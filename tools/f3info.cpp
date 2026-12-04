@@ -27,7 +27,7 @@
 using namespace f3;
 
 static int usage() {
-    std::puts("uso: f3info bsa|extract|checkbsa|esm|cells|cell|creatures ...");
+    std::puts("uso: f3info bsa|extract|checkbsa|esm|cells|cell|creatures|kfcheck ...");
     return 2;
 }
 
@@ -465,6 +465,35 @@ int main(int argc, char** argv) {
             const Record* b = esm.byFormId(base);
             std::printf("  %s %08X flags %08X -> %s %08X %s\n", fourccStr(r->type).c_str(), r->formId, r->flags,
                         b ? fourccStr(b->type).c_str() : "?", base, b ? esm.editorId(*b).c_str() : "");
+        }
+        return 0;
+    }
+
+    if (cmd == "kfcheck") {
+        // f3info kfcheck <Meshes.bsa> <animación.kf>...: versión del fichero y si el lector de .kf lo entiende
+        if (argc < 4) return usage();
+        BsaArchive bsa;
+        if (!bsa.open(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        for (int i = 3; i < argc; ++i) {
+            std::vector<uint8_t> buf;
+            const auto* e = bsa.find(argv[i]);
+            if (!e || !bsa.read(*e, buf, &err)) { std::printf("%s: no se pudo leer\n", argv[i]); continue; }
+            const uint8_t* nl = static_cast<const uint8_t*>(std::memchr(buf.data(), '\n', std::min<size_t>(buf.size(), 128)));
+            std::string line = nl ? std::string(reinterpret_cast<const char*>(buf.data()), size_t(nl - buf.data())) : "?";
+            uint32_t ver = 0, user = 0, bs = 0;
+            if (nl && size_t(nl - buf.data()) + 18 <= buf.size()) {
+                const uint8_t* p = nl + 1;
+                std::memcpy(&ver, p, 4);
+                std::memcpy(&user, p + 5, 4);
+                if (user >= 10) std::memcpy(&bs, p + 13, 4);
+            }
+            KfAnim anim;
+            std::string why;
+            bool ok = loadKf(buf.data(), buf.size(), anim, &why);
+            std::printf("%s: \"%s\" versión %08X user %u bs %u -> %s", argv[i], line.c_str(), ver, user, bs,
+                        ok ? "se lee" : ("falla: " + why).c_str());
+            if (ok) std::printf(", %.2f s, %zu pistas", anim.duration, anim.tracks.size());
+            std::printf("\n");
         }
         return 0;
     }
