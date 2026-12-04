@@ -586,12 +586,16 @@ bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
                 std::vector<uint8_t> v(nv * kStride, 0);
                 const float up[3] = {0, 0, 1};
                 const uint8_t white[4] = {255, 255, 255, 255};
+                // El alfa de los colores de vértice solo cuenta si el shader lo pide (bit Vertex_Alpha). Si no, en
+                // piezas como las carreteras rotas el recorte por alfa tiraba la cara de abajo entera.
+                bool vertexAlpha = s.shaderFlags < 0 || (s.shaderFlags & 0x8);
                 for (size_t i = 0; i < nv; ++i) {
                     uint8_t* o = &v[i * kStride];
                     std::memcpy(o, &s.positions[i * 3], 12);
                     std::memcpy(o + 12, s.normals.size() >= (i + 1) * 3 ? &s.normals[i * 3] : up, 12);
                     if (s.uvs.size() >= (i + 1) * 2) std::memcpy(o + 24, &s.uvs[i * 2], 8);
                     std::memcpy(o + 32, s.colors.size() >= (i + 1) * 4 ? &s.colors[i * 4] : white, 4);
+                    if (!vertexAlpha) o[35] = 255;
                 }
                 Shape g;
                 glGenVertexArrays(1, &g.vao);
@@ -883,30 +887,58 @@ bool ExteriorView::ready(const float player[3]) const {
     return c && c->uploaded;
 }
 
-bool ExteriorView::groundHeight(float x, float y, float zTop, float zBottom, float& z) const {
-    const Cell* c = objectsCellAt(x, y);
-    if (!c) return false;
-    if (c->data->collision.groundHeight(x, y, zTop, zBottom, z)) return true;
-    if (c->data->hasLand) {  // por si la búsqueda se queda corta: el terreno siempre está
-        z = c->data->terrain.heightAt(x, y);
-        return z <= zTop && z >= zBottom;
+bool ExteriorView::terrainHeight(float x, float y, float& h) const {
+    int cx = f3::cellCoord(x), cy = f3::cellCoord(y);
+    for (f3::ExteriorKind k : {f3::ExteriorKind::Objects, f3::ExteriorKind::Terrain}) {
+        auto it = cells_.find(f3::ExteriorStreamer::jobKey(k, 0, cx, cy));
+        if (it != cells_.end() && it->second.data->hasLand) {
+            h = it->second.data->terrain.heightAt(x, y);
+            return true;
+        }
     }
     return false;
+}
+
+bool ExteriorView::groundHeight(float x, float y, float zTop, float zBottom, float& z) const {
+    // El más alto entre los objetos (colisión de la celda) y el terreno (campo de alturas)
+    const Cell* c = objectsCellAt(x, y);
+    bool found = false;
+    float best = zBottom, h;
+    if (c && c->data->collision.groundHeight(x, y, zTop, zBottom, h)) { best = h; found = true; }
+    if (terrainHeight(x, y, h) && h <= zTop && h >= best) { best = h; found = true; }
+    if (found) z = best;
+    return found;
 }
 
 bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt) const {
     const Cell* c = objectsCellAt(pos[0] + dx, pos[1] + dy);
     if (!c) c = objectsCellAt(pos[0], pos[1]);
     if (!c) return false;  // aún no ha llegado: el jugador espera quieto
+    bool wasOnGround = velZ == 0;
+    const float start[2] = {pos[0], pos[1]};
+    // Objetos: paredes y suelos de la celda (sin el terreno, que no frena)
     bool onGround = c->data->collision.move(pos, dx, dy, velZ, dt);
-    // Nunca por debajo del terreno (bordes de celda, triángulos que no ha visto la colisión)
-    if (c->data->hasLand) {
-        const f3::TerrainChunk& t = c->data->terrain;
-        float cx = std::min(std::max(pos[0], t.originX()), t.originX() + f3::kExteriorCellSize);
-        float cy = std::min(std::max(pos[1], t.originY()), t.originY() + f3::kExteriorCellSize);
-        float h = t.heightAt(cx, cy);
-        if (pos[2] < h) {
+    // Terreno: nunca por debajo; y al bajar una cuesta andando se sigue pegado al suelo en vez de caer a saltos
+    float h;
+    if (terrainHeight(pos[0], pos[1], h)) {
+        bool snapDown = wasOnGround && pos[2] - h < f3::CollisionWorld::kStepHeight * 2;
+        if (pos[2] < h || (snapDown && !onGround)) {
             pos[2] = h;
+            velZ = 0;
+            onGround = true;
+        }
+    }
+    // Desatascar: si se intenta andar y no se avanza durante un rato (metido en una roca o entre varias), se sube
+    // al jugador encima de lo que tenga debajo, como mucho kUnstuckClimb más arriba.
+    float want = dx * dx + dy * dy, got = (pos[0] - start[0]) * (pos[0] - start[0]) + (pos[1] - start[1]) * (pos[1] - start[1]);
+    if (want > 1.0f && got < want * 0.01f) stuckTime_ += dt;
+    else stuckTime_ = 0;
+    if (stuckTime_ > kUnstuckSeconds) {
+        stuckTime_ = 0;
+        float top;
+        if (c->data->collision.groundHeight(pos[0] + dx, pos[1] + dy, pos[2] + kUnstuckClimb, pos[2], top) ||
+            c->data->collision.groundHeight(pos[0], pos[1], pos[2] + kUnstuckClimb, pos[2], top)) {
+            pos[2] = top + 1;
             velZ = 0;
             onGround = true;
         }

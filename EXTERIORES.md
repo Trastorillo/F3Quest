@@ -24,8 +24,10 @@ en las gafas**. Lo primero es pasar por `f3info` en el PC (abajo).
     gafas, el LOD no se pinta dentro del rectángulo de celdas que ya está con detalle (se recorta en el shader).
 - `android/exterior_gl.*`: sube las celdas a la GPU poco a poco (2 texturas y 8 modelos por fotograma), comparte
   modelos y texturas entre celdas, pinta el terreno con su propio shader (base + 6 capas mezcladas por vértice),
-  los objetos con luz de sol y niebla, y el agua como un plano. También las colisiones (las de la celda donde
-  está el jugador, nunca por debajo del terreno) y las puertas.
+  los objetos con luz de sol y niebla, y el agua como un plano. También las colisiones (los objetos de la celda donde
+  está el jugador; el terreno solo como suelo, nunca como pared; si se intenta andar y no se avanza 1,5 s, se sube
+  al jugador encima de lo que lo atasca) y las puertas. El alfa de los colores de vértice solo se usa si el shader
+  del modelo lo pide (bit 0x8 de BSShaderPPLightingProperty).
 - `android/main.cpp` solo llama a `ExteriorView`: al cruzar una puerta que da al exterior, al volver a un
   interior y al arrancar con una celda de inicio `@Mundo x y`.
 

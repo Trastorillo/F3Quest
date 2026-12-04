@@ -304,8 +304,11 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                 Reader s = blockReader(pr);
                 s.i32(); s.skip(size_t(s.u32()) * 4); s.i32();  // NiObjectNET
                 s.u16();                                        // flags de NiShadeProperty
-                s.u32(); s.u32(); s.u32(); s.f32();             // tipo, flags, flags2, escala del mapa de entorno
+                s.u32();                                        // tipo
+                uint32_t flags = s.u32();
+                s.u32(); s.f32();                               // flags2, escala del mapa de entorno
                 s.u32();                                        // modo de repetición de textura
+                if (!s.bad) sh.shaderFlags = flags;
                 int32_t set = s.i32();
                 if (typeOf(set) == "BSShaderTextureSet") {
                     Reader ts = blockReader(set);

@@ -118,6 +118,9 @@ private:
     void releaseTex(const std::string& path);
     void freeCell(Cell& c);
     const Cell* objectsCellAt(float x, float y) const;
+    bool terrainHeight(float x, float y, float& h) const;
+    static constexpr float kUnstuckSeconds = 1.5f, kUnstuckClimb = 600.0f;
+    mutable float stuckTime_ = 0;  // tiempo intentando andar sin avanzar (move() es const para main.cpp)  // de la celda cargada (entera o solo terreno) en (x, y)
     void updateHoles();
     float holeTerrain_[4] = {1, 1, 0, 0}, holeObjects_[4] = {1, 1, 0, 0};
 

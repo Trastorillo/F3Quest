@@ -8,6 +8,7 @@
 //   f3info nifinfo  <Data> <ruta.nif>...                 formas de un modelo: textura, propiedades, sentido de los triángulos
 //   f3info lodcheck <Data> <mundo> <x> <y>               bloques de LOD que se eligen desde esa celda y qué traen
 //   f3info lodrender <Data> <mundo> <x> <y> <salida.png> [giro] [altura extra] [inclinación]   solo el LOD
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -156,6 +157,14 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                         if (n[0] * N[0] + n[1] * N[1] + n[2] * N[2] > 0) ++agree;
                     }
                 }
+                // Alfa de los colores de vértice (mínimo y media): si es bajo, el recorte puede tirar caras enteras
+                unsigned aMin = 255, aSum = 0, nc = unsigned(sh.colors.size() / 4);
+                for (unsigned k = 0; k < nc; ++k) {
+                    aMin = std::min<unsigned>(aMin, sh.colors[k * 4 + 3]);
+                    aSum += sh.colors[k * 4 + 3];
+                }
+                std::printf("  forma %zu: flags del shader %llx, alfa de vértice min %u media %u%s\n", i,
+                            (long long)sh.shaderFlags, nc ? aMin : 255, nc ? aSum / nc : 255, nc ? "" : " (sin colores)");
                 std::printf("  forma %zu: %zu vértices, %zu triángulos (%zu%% de acuerdo con las normales, %zu%% mirando abajo), "
                             "%s%s%s%s textura '%s' [%s]\n",
                             i, sh.positions.size() / 3, nt, nt ? agree * 100 / nt : 0, nt ? down * 100 / nt : 0,

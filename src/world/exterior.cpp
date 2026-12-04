@@ -695,6 +695,9 @@ void ExteriorStreamer::run() {
             if (ok && job.kind == ExteriorKind::Objects) {
                 cell->collision.build(cell->scene);
                 placeActorsOnGround(cell->scene, cell->collision);
+                // El terreno no hace de pared: es un campo de alturas y el suelo sale de heightAt() (si no, en las
+                // pendientes fuertes el jugador se queda atascado). Solo sirvió para apoyar a los personajes.
+                if (cell->terrainPlacement >= 0) cell->collision.setEnabled(cell->terrainPlacement, false);
             }
         }
         if (ok && prepare_) prepare_(*cell);
