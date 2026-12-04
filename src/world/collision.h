@@ -9,20 +9,26 @@
 
 namespace f3 {
 
-// Apoya a los personajes en el suelo (la Z del ESM no siempre es exacta). Llamar después de build().
+// Apoya a los personajes en el suelo (la Z del ESM no siempre es exacta) y les pone su cilindro de colisión.
+// Llamar después de build().
 class CollisionWorld;
-void placeActorsOnGround(CellScene& scene, const CollisionWorld& cw);
+void placeActorsOnGround(CellScene& scene, CollisionWorld& cw);
 
 class CollisionWorld {
 public:
     static constexpr float kRadius = 18.0f;      // ~26 cm
     static constexpr float kHeight = 120.0f;     // ~1,7 m
     static constexpr float kStepHeight = 28.0f;  // escalón que se sube sin saltar (~40 cm)
+    static constexpr float kActorRadius = 20.0f; // cilindro de un personaje (~28 cm), por su escala
+    static constexpr float kActorHeight = 128.0f;
 
     void build(const CellScene& scene);
     size_t triangleCount() const { return tris_.size(); }
     // Quita o pone los triángulos de una colocación (puertas que se abren)
     void setEnabled(int placement, bool on);
+    // Cilindros de los personajes, con su posición actual (pies) y su escala
+    void setActors(const CellScene& scene);
+    size_t actorCount() const { return actors_.size(); }
 
     // Altura del suelo bajo (x, y) entre zBottom y zTop. Devuelve false si no hay nada.
     bool groundHeight(float x, float y, float zTop, float zBottom, float& z) const;
@@ -38,6 +44,11 @@ private:
         bool wall;  // casi vertical: frena el paso
         int placement;
     };
+    struct Actor {
+        float x, y, z, radius, height;
+        int placement;
+    };
+    std::vector<Actor> actors_;
     std::vector<uint8_t> off_;  // por colocación: 1 si está desactivada
     static constexpr float kCell = 128.0f;
     std::vector<Tri> tris_;

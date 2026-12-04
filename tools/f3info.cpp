@@ -285,6 +285,26 @@ int main(int argc, char** argv) {
             std::printf("  %3d°: avanza %6.0f de %6.0f, z %7.1f..%7.1f, en el aire %d/%d, fin (%+.0f %+.0f)\n", d * 45, moved,
                         seconds * speed, zmin, zmax, airborne, int(seconds / dt), p[0] - start[0], p[1] - start[1]);
         }
+        // Personajes: andar derecho hacia cada uno desde 150 unidades; no debe poder atravesarlo
+        std::printf("personajes con colisión: %zu\n", cw.actorCount());
+        int tested = 0, crossed = 0;
+        float minGap = 1e9f;
+        for (const Placement& a : sc.placements) {
+            if (!a.actor || a.hidden) continue;
+            float ax = a.m[12], ay = a.m[13];
+            float p[3] = {ax - 150.0f, ay, a.m[14]}, vz = 0;
+            if (!cw.groundHeight(p[0], p[1], p[2] + 64, p[2] - 256, p[2])) continue;
+            ++tested;
+            float closest = 1e9f;
+            for (int i = 0; i < int(3.0f / dt); ++i) {
+                cw.move(p, speed * dt, 0, vz, dt);
+                closest = std::min(closest, std::sqrt((p[0] - ax) * (p[0] - ax) + (p[1] - ay) * (p[1] - ay)));
+            }
+            if (p[0] > ax + CollisionWorld::kRadius) ++crossed;  // acabó al otro lado
+            minGap = std::min(minGap, closest);
+        }
+        std::printf("  probados %d, atravesados %d, distancia mínima al centro %.1f (cilindros %.0f + %.0f)\n", tested,
+                    crossed, tested ? minGap : 0.0f, CollisionWorld::kRadius, CollisionWorld::kActorRadius);
         std::printf("(%.1f s)\n", secs());
         return 0;
     }

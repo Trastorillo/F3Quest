@@ -100,6 +100,17 @@ void CollisionWorld::build(const CellScene& scene) {
     stamp_.assign(tris_.size(), 0);
 }
 
+void CollisionWorld::setActors(const CellScene& scene) {
+    actors_.clear();
+    for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
+        const Placement& p = scene.placements[pi];
+        if (!p.actor) continue;
+        float s = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
+        if (!(s > 0.01f)) s = 1.0f;
+        actors_.push_back({p.m[12], p.m[13], p.m[14], kActorRadius * s, kActorHeight * s, int(pi)});
+    }
+}
+
 void CollisionWorld::setEnabled(int placement, bool on) {
     if (placement >= 0 && size_t(placement) < off_.size()) off_[size_t(placement)] = on ? 0 : 1;
 }
@@ -182,6 +193,24 @@ void CollisionWorld::pushOut(float pos[3]) const {
                 moved = true;
             }
         });
+        // Personajes: el cilindro del jugador no entra en el suyo
+        for (const Actor& a : actors_) {
+            if (off_[size_t(a.placement)]) continue;
+            if (pos[2] + kHeight <= a.z || pos[2] >= a.z + a.height) continue;
+            float dx = pos[0] - a.x, dy = pos[1] - a.y;
+            float minD = kRadius + a.radius;
+            float d2 = dx * dx + dy * dy;
+            if (d2 >= minD * minD) continue;
+            float d = std::sqrt(d2);
+            if (d < 1e-3f) {
+                dx = 1.0f;
+                dy = 0.0f;
+                d = 1.0f;
+            }
+            pos[0] = a.x + dx / d * minD;
+            pos[1] = a.y + dy / d * minD;
+            moved = true;
+        }
         if (!moved) break;
     }
 }
@@ -215,7 +244,7 @@ bool CollisionWorld::move(float pos[3], float dx, float dy, float& velZ, float d
     return false;
 }
 
-void placeActorsOnGround(CellScene& scene, const CollisionWorld& cw) {
+void placeActorsOnGround(CellScene& scene, CollisionWorld& cw) {
     for (Placement& p : scene.placements) {
         if (!p.actor) continue;
         float g;
@@ -224,6 +253,7 @@ void placeActorsOnGround(CellScene& scene, const CollisionWorld& cw) {
             p.m[14] = g;
         }
     }
+    cw.setActors(scene);
 }
 
 }  // namespace f3
