@@ -373,8 +373,9 @@ void exteriorDaylight(CellScene& scene) {
         scene.directionalDir[k] = dir[k] / len;
         scene.fogColor[k] = fog[k];
     }
-    scene.fogNear = 4000;
-    scene.fogFar = 18000;
+    // La niebla empieza pasadas las celdas con detalle y se cierra al final del LOD (~2,3 km)
+    scene.fogNear = 12000;
+    scene.fogFar = 160000;
     scene.hasCellLighting = true;
 }
 
@@ -384,6 +385,7 @@ bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspac
     out.x = x;
     out.y = y;
     out.objects = objects;
+    out.kind = objects ? ExteriorKind::Objects : ExteriorKind::Terrain;
     const Worldspace::CellInfo* ci = ws.cell(x, y);
     if (!ci) { setErr(error, "no hay celda en " + std::to_string(x) + "," + std::to_string(y)); return false; }
     std::string terr;
@@ -438,13 +440,140 @@ bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspac
     return true;
 }
 
+// ---------------------------------------------------------------- LOD lejano
+
+namespace {
+
+std::string lodPath(const std::string& w, const LodBlockId& id, const char* suffix) {
+    char b[160];
+    if (id.kind == ExteriorKind::LodTerrain)
+        std::snprintf(b, sizeof(b), "meshes\\landscape\\lod\\%s\\%s.level%d.x%d.y%d.nif", w.c_str(), w.c_str(), id.level,
+                      id.x, id.y);
+    else
+        std::snprintf(b, sizeof(b), "meshes\\landscape\\lod\\%s\\blocks\\%s.level%d%s.x%d.y%d.nif", w.c_str(), w.c_str(),
+                      id.level, suffix, id.x, id.y);
+    return b;
+}
+
+int floorDiv(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+
+// Distancia en celdas (Chebyshev) de la celda (cx, cy) al bloque [x, x+n) x [y, y+n)
+int blockDistance(int cx, int cy, int x, int y, int n) {
+    int dx = cx < x ? x - cx : cx >= x + n ? cx - (x + n - 1) : 0;
+    int dy = cy < y ? y - cy : cy >= y + n ? cy - (y + n - 1) : 0;
+    return std::max(dx, dy);
+}
+
+// ¿Cae el bloque entero dentro de las celdas a menos de r de (cx, cy)?
+bool insideRadius(int cx, int cy, int x, int y, int n, int r) {
+    return r >= 0 && x >= cx - r && y >= cy - r && x + n - 1 <= cx + r && y + n - 1 <= cy + r;
+}
+
+}  // namespace
+
+std::vector<LodBlockId> selectLod(const GameData& data, const std::string& world, int cx, int cy, int maxCells,
+                                  int maxObjectCells, int skipTerrain, int skipObjects) {
+    std::vector<LodBlockId> out;
+    std::string w = BsaArchive::normalize(world);
+    constexpr int kTop = 32;
+    constexpr float kSplit = 1.5f;  // se afina un bloque si el jugador está a menos de 1,5 veces su lado
+    std::function<void(int, int, int)> visit = [&](int level, int x, int y) {
+        int d = blockDistance(cx, cy, x, y, level);
+        if (d > maxCells) return;
+        if (insideRadius(cx, cy, x, y, level, skipTerrain)) return;
+        if (level > 4 && float(d) < kSplit * float(level)) {
+            int h = level / 2;
+            for (int k = 0; k < 4; ++k) visit(h, x + (k & 1) * h, y + (k >> 1) * h);
+            return;
+        }
+        LodBlockId id{ExteriorKind::LodTerrain, level, x, y};
+        if (data.exists(lodPath(w, id, ""))) out.push_back(id);
+    };
+    for (int by = floorDiv(cy - maxCells, kTop); by <= floorDiv(cy + maxCells, kTop); ++by)
+        for (int bx = floorDiv(cx - maxCells, kTop); bx <= floorDiv(cx + maxCells, kTop); ++bx) visit(kTop, bx * kTop, by * kTop);
+    for (int by = floorDiv(cy - maxObjectCells, 4); by <= floorDiv(cy + maxObjectCells, 4); ++by)
+        for (int bx = floorDiv(cx - maxObjectCells, 4); bx <= floorDiv(cx + maxObjectCells, 4); ++bx) {
+            LodBlockId id{ExteriorKind::LodObjects, 4, bx * 4, by * 4};
+            if (blockDistance(cx, cy, id.x, id.y, 4) > maxObjectCells) continue;
+            if (insideRadius(cx, cy, id.x, id.y, 4, skipObjects)) continue;
+            if (data.exists(lodPath(w, id, ""))) out.push_back(id);
+        }
+    return out;
+}
+
+bool buildLodBlock(const GameData& data, const std::string& world, const LodBlockId& id, ExteriorCell& out,
+                   std::string* error) {
+    out = ExteriorCell();
+    out.x = id.x;
+    out.y = id.y;
+    out.kind = id.kind;
+    out.lodLevel = id.level;
+    std::string w = BsaArchive::normalize(world);
+    CellScene& sc = out.scene;
+    sc.cellEditorId = world + " LOD";
+    std::vector<std::string> paths{lodPath(w, id, "")};
+    if (id.kind == ExteriorKind::LodObjects) paths.push_back(lodPath(w, id, ".high"));  // detalle extra encima
+    std::vector<uint8_t> bytes;
+    for (const std::string& path : paths) {
+        NifModel nif;
+        std::string nerr;
+        if (!data.read(path, bytes)) continue;
+        if (!loadNif(bytes.data(), bytes.size(), nif, &nerr)) { setErr(error, path + ": " + nerr); continue; }
+        // Solo las formas con textura (el nivel 32 trae un plano de agua suelto sin textura)
+        nif.shapes.erase(std::remove_if(nif.shapes.begin(), nif.shapes.end(),
+                                        [](const NifShape& s) { return s.diffuse.empty() || s.indices.empty(); }),
+                         nif.shapes.end());
+        if (nif.shapes.empty()) continue;
+        std::vector<int> st;
+        for (NifShape& s : nif.shapes) {
+            // Las rutas del LOD empiezan por "Data\Textures\..."
+            std::string t = BsaArchive::normalize(s.diffuse);
+            if (t.rfind("data\\", 0) == 0) t.erase(0, 5);
+            if (t.rfind("textures\\", 0) != 0) t = "textures\\" + t;
+            s.diffuse = t;
+            auto it = std::find(sc.textures.begin(), sc.textures.end(), t);
+            st.push_back(int(it - sc.textures.begin()));
+            if (it == sc.textures.end()) sc.textures.push_back(t);
+        }
+        float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+        for (const NifShape& s : nif.shapes)
+            for (size_t i = 0; i + 2 < s.positions.size(); i += 3)
+                for (int k = 0; k < 3; ++k) {
+                    lo[k] = std::min(lo[k], s.positions[i + k]);
+                    hi[k] = std::max(hi[k], s.positions[i + k]);
+                }
+        Placement p;
+        p.model = int(sc.models.size());
+        const float idm[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        std::memcpy(p.m, idm, sizeof(idm));
+        float r2 = 0;
+        for (int k = 0; k < 3; ++k) {
+            p.center[k] = (lo[k] + hi[k]) / 2;
+            r2 += (hi[k] - lo[k]) * (hi[k] - lo[k]) / 4;
+        }
+        p.radius = std::sqrt(r2);
+        sc.models.push_back(std::move(nif));
+        sc.modelKeys.push_back(path);
+        sc.shapeTexture.push_back(std::move(st));
+        sc.modelRig.push_back(-1);
+        sc.placements.push_back(p);
+    }
+    if (sc.models.empty()) {
+        if (error && error->empty()) *error = "bloque de LOD vacío: " + paths[0];
+        return false;
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------- carga en segundo plano
 
 ExteriorStreamer::ExteriorStreamer(std::shared_ptr<const EsmFile> esm, std::shared_ptr<const GameData> data,
                                    std::shared_ptr<const Worldspace> ws, int objectRadius, int terrainRadius,
-                                   std::function<void(ExteriorCell&)> prepare)
+                                   std::function<void(ExteriorCell&)> prepare, int lodCells, int lodObjectCells)
     : esm_(std::move(esm)), data_(std::move(data)), ws_(std::move(ws)), objectRadius_(objectRadius),
-      terrainRadius_(std::max(terrainRadius, objectRadius)), prepare_(std::move(prepare)) {
+      terrainRadius_(std::max(terrainRadius, objectRadius)), lodCells_(lodCells), lodObjectCells_(lodObjectCells),
+      prepare_(std::move(prepare)) {
+    lodWorld_ = BsaArchive::normalize(ws_->editorId());
     thread_ = std::thread([this] { run(); });
 }
 
@@ -460,37 +589,60 @@ ExteriorStreamer::~ExteriorStreamer() {
 
 std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
     std::vector<Unload> out;
+    // El LOD se elige fuera del cerrojo (solo mira qué ficheros hay)
+    std::vector<LodBlockId> lod;
+    if (lodCells_ > 0 || lodObjectCells_ > 0)
+        lod = selectLod(*data_, lodWorld_, cx, cy, lodCells_, lodObjectCells_, terrainRadius_, objectRadius_);
     std::lock_guard<std::mutex> lk(mu_);
     auto dist = [&](int x, int y) { return std::max(std::abs(x - cx), std::abs(y - cy)); };
     // Lo que ya está en cola y no se ha empezado se vuelve a decidir
-    for (const Job& j : queue_) wanted_.erase(jobKey(j.x, j.y, j.objects));
+    for (const Job& j : queue_) wanted_.erase(j.key());
     queue_.clear();
+    std::set<uint64_t> lodWanted;
     for (int dy = -terrainRadius_; dy <= terrainRadius_; ++dy)
         for (int dx = -terrainRadius_; dx <= terrainRadius_; ++dx) {
             int x = cx + dx, y = cy + dy;
             bool objects = dist(x, y) <= objectRadius_;
-            uint64_t k = jobKey(x, y, objects);
-            if (wanted_.count(k) || !ws_->cell(x, y)) continue;
-            queue_.push_back({x, y, objects});
-            wanted_.insert(k);
+            Job j{objects ? ExteriorKind::Objects : ExteriorKind::Terrain, 0, x, y};
+            if (wanted_.count(j.key()) || !ws_->cell(x, y)) continue;
+            queue_.push_back(j);
+            wanted_.insert(j.key());
         }
-    // Primero las celdas con objetos, de cerca a lejos; luego el anillo de terreno
+    for (const LodBlockId& b : lod) {
+        Job j{b.kind, b.level, b.x, b.y};
+        lodWanted.insert(j.key());
+        if (wanted_.count(j.key())) continue;
+        queue_.push_back(j);
+        wanted_.insert(j.key());
+    }
+    // Primero las celdas con objetos, de cerca a lejos; luego el anillo de terreno; luego el LOD
+    auto rank = [](const Job& j) {
+        switch (j.kind) {
+            case ExteriorKind::Objects: return 0;
+            case ExteriorKind::Terrain: return 1;
+            case ExteriorKind::LodTerrain: return 2;
+            default: return 3;
+        }
+    };
     std::stable_sort(queue_.begin(), queue_.end(), [&](const Job& a, const Job& b) {
-        if (a.objects != b.objects) return a.objects;
-        return dist(a.x, a.y) < dist(b.x, b.y);
+        if (rank(a) != rank(b)) return rank(a) < rank(b);
+        int n = std::max(a.level, 1), m = std::max(b.level, 1);
+        return blockDistance(cx, cy, a.x, a.y, n) < blockDistance(cx, cy, b.x, b.y, m);
     });
-    // Descargas: con un margen de una celda. El terreno solo se va cuando ya está entregada la celda entera.
+    // Descargas: las celdas con una celda de margen; el terreno medio, cuando ya está entregada su celda entera;
+    // el LOD, cuando ya no se ha elegido.
     std::set<uint64_t> fullDelivered;
     for (const Job& j : delivered_)
-        if (j.objects) fullDelivered.insert(Worldspace::key(j.x, j.y));
+        if (j.kind == ExteriorKind::Objects) fullDelivered.insert(Worldspace::key(j.x, j.y));
     for (size_t i = 0; i < delivered_.size();) {
         const Job& j = delivered_[i];
-        int d = dist(j.x, j.y);
-        bool drop = j.objects ? d > objectRadius_ + 1
-                              : d > terrainRadius_ + 1 || fullDelivered.count(Worldspace::key(j.x, j.y)) != 0;
+        bool drop;
+        if (j.lod()) drop = !lodWanted.count(j.key());
+        else if (j.kind == ExteriorKind::Objects) drop = dist(j.x, j.y) > objectRadius_ + 1;
+        else drop = dist(j.x, j.y) > terrainRadius_ + 1 || fullDelivered.count(Worldspace::key(j.x, j.y)) != 0;
         if (drop) {
-            out.push_back({j.x, j.y, j.objects});
-            wanted_.erase(jobKey(j.x, j.y, j.objects));
+            out.push_back({j.kind, j.level, j.x, j.y});
+            wanted_.erase(j.key());
             delivered_[i] = delivered_.back();
             delivered_.pop_back();
         } else {
@@ -513,6 +665,14 @@ size_t ExteriorStreamer::pending() const {
     return queue_.size() + size_t(busy_) + ready_.size();
 }
 
+size_t ExteriorStreamer::pendingLod() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    size_t n = size_t(busyLod_);
+    for (const Job& j : queue_) n += j.lod() ? 1 : 0;
+    for (const auto& c : ready_) n += c->kind == ExteriorKind::LodTerrain || c->kind == ExteriorKind::LodObjects;
+    return n;
+}
+
 void ExteriorStreamer::run() {
     LandTextures tex(*esm_, *data_);  // solo la usa este hilo
     for (;;) {
@@ -524,16 +684,23 @@ void ExteriorStreamer::run() {
             job = queue_.front();
             queue_.pop_front();
             ++busy_;
+            if (job.lod()) ++busyLod_;
         }
         auto cell = std::make_unique<ExteriorCell>();
-        bool ok = buildExteriorCell(*esm_, *data_, *ws_, tex, job.x, job.y, job.objects, *cell);
-        if (ok && job.objects) {
-            cell->collision.build(cell->scene);
-            placeActorsOnGround(cell->scene, cell->collision);
+        bool ok;
+        if (job.lod()) {
+            ok = buildLodBlock(*data_, lodWorld_, {job.kind, job.level, job.x, job.y}, *cell);
+        } else {
+            ok = buildExteriorCell(*esm_, *data_, *ws_, tex, job.x, job.y, job.kind == ExteriorKind::Objects, *cell);
+            if (ok && job.kind == ExteriorKind::Objects) {
+                cell->collision.build(cell->scene);
+                placeActorsOnGround(cell->scene, cell->collision);
+            }
         }
         if (ok && prepare_) prepare_(*cell);
         std::lock_guard<std::mutex> lk(mu_);
         --busy_;
+        if (job.lod()) --busyLod_;
         delivered_.push_back(job);  // también las vacías, para no pedirlas otra vez
         if (ok && !stop_) ready_.push_back(std::move(cell));
     }

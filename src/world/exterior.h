@@ -120,10 +120,20 @@ bool buildTerrain(const EsmFile& esm, const Worldspace& ws, int x, int y, LandTe
 // Sirve para las colisiones y para la vista previa del PC; en las gafas el terreno se pinta con su propio shader.
 NifModel terrainModel(const TerrainChunk& t);
 
-// Una celda exterior lista para subir a la GPU
+// Qué lleva una entrega del hilo de carga
+enum class ExteriorKind : uint8_t {
+    Objects,     // celda cercana: terreno + objetos + colisión
+    Terrain,     // celda del anillo medio: solo terreno
+    LodTerrain,  // bloque de terreno lejano (LOD), de lodLevel x lodLevel celdas
+    LodObjects,  // bloque de edificios lejanos (LOD), de 4x4 celdas
+};
+
+// Una celda exterior (o un bloque de LOD) lista para subir a la GPU
 struct ExteriorCell {
-    int x = 0, y = 0;
-    bool objects = false;          // false: solo terreno (anillo lejano); true: terreno + objetos + colisión
+    int x = 0, y = 0;              // celda; en el LOD, la celda de la esquina suroeste del bloque
+    ExteriorKind kind = ExteriorKind::Objects;
+    int lodLevel = 0;              // solo LOD: lado del bloque en celdas (4, 8, 16, 32)
+    bool objects = false;          // kind == Objects
     bool hasLand = false;
     TerrainChunk terrain;
     CellScene scene;               // objetos (solo si objects); incluye el terreno como modelo para chocar
@@ -134,6 +144,21 @@ struct ExteriorCell {
     std::vector<Image> images;     // por scene.textures (objects) o terrain.textures (solo terreno); vacías si
                                    // ya estaban en la GPU
 };
+
+// LOD lejano. Los ficheros son meshes\landscape\lod\<mundo>\<mundo>.level<L>.x<X>.y<Y>.nif (terreno, L = 4, 8,
+// 16, 32; X e Y múltiplos de L) y ...\blocks\<mundo>.level4.x<X>.y<Y>[.high].nif (edificios, BSSegmentedTriShape con
+// un atlas compartido). Los vértices ya vienen en coordenadas del mundo.
+struct LodBlockId {
+    ExteriorKind kind;
+    int level, x, y;
+};
+// Bloques que tocan desde la celda (cx, cy): de terreno, un árbol cuádruple que afina cerca del jugador, hasta
+// maxCells celdas; de edificios, los de nivel 4 hasta maxObjectCells. Se quitan los que caen enteros dentro de
+// las celdas que ya se cargan con detalle (skipTerrain / skipObjects celdas alrededor). Solo los que existen.
+std::vector<LodBlockId> selectLod(const GameData& data, const std::string& world, int cx, int cy, int maxCells,
+                                  int maxObjectCells, int skipTerrain, int skipObjects);
+bool buildLodBlock(const GameData& data, const std::string& world, const LodBlockId& id, ExteriorCell& out,
+                   std::string* error = nullptr);
 
 // Luz de día fija para los exteriores (hasta que se lean el clima y la hora)
 void exteriorDaylight(CellScene& scene);
@@ -147,14 +172,15 @@ bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspac
 class ExteriorStreamer {
 public:
     // prepare: se llama en el hilo de carga con cada celda montada (decodificar texturas, colisiones...)
+    // lodCells: hasta dónde llega el LOD de terreno (0: sin LOD); lodObjectCells, el de edificios.
     ExteriorStreamer(std::shared_ptr<const EsmFile> esm, std::shared_ptr<const GameData> data,
                      std::shared_ptr<const Worldspace> ws, int objectRadius, int terrainRadius,
-                     std::function<void(ExteriorCell&)> prepare);
+                     std::function<void(ExteriorCell&)> prepare, int lodCells = 0, int lodObjectCells = 0);
     ~ExteriorStreamer();
 
     struct Unload {
-        int x, y;
-        bool objects;
+        ExteriorKind kind;
+        int level, x, y;
     };
     // Centra la carga en la celda (cx, cy). Devuelve lo que ya se entregó y ahora sobra (con un margen de
     // una celda para no cargar y descargar al andar por el borde).
@@ -162,20 +188,29 @@ public:
     // Celdas terminadas desde la última llamada
     std::vector<std::unique_ptr<ExteriorCell>> takeReady();
     size_t pending() const;
+    size_t pendingLod() const;  // bloques de LOD en cola o cargándose
+    // Clave única de una entrega (tipo, nivel, x, y)
+    static uint64_t jobKey(ExteriorKind kind, int level, int x, int y) {
+        return (uint64_t(kind) << 60) ^ (uint64_t(uint32_t(level) & 0x3F) << 54) ^
+               (uint64_t(uint32_t(x) & 0x7FFFFFF) << 27) ^ uint64_t(uint32_t(y) & 0x7FFFFFF);
+    }
+    static uint64_t jobKey(const ExteriorCell& c) { return jobKey(c.kind, c.lodLevel, c.x, c.y); }
     const Worldspace& world() const { return *ws_; }
 
 private:
     struct Job {
-        int x, y;
-        bool objects;
+        ExteriorKind kind;
+        int level, x, y;
+        uint64_t key() const { return jobKey(kind, level, x, y); }
+        bool lod() const { return kind == ExteriorKind::LodTerrain || kind == ExteriorKind::LodObjects; }
     };
     void run();
-    static uint64_t jobKey(int x, int y, bool objects) { return (Worldspace::key(x, y) << 1) ^ (objects ? 1u : 0u); }
 
     std::shared_ptr<const EsmFile> esm_;
     std::shared_ptr<const GameData> data_;
     std::shared_ptr<const Worldspace> ws_;
-    int objectRadius_, terrainRadius_;
+    int objectRadius_, terrainRadius_, lodCells_, lodObjectCells_;
+    std::string lodWorld_;  // nombre del mundo en minúsculas (como en las rutas del LOD)
     std::function<void(ExteriorCell&)> prepare_;
 
     mutable std::mutex mu_;
@@ -184,7 +219,7 @@ private:
     std::set<uint64_t> wanted_;  // en cola, cargándose o entregadas
     std::vector<std::unique_ptr<ExteriorCell>> ready_;
     std::vector<Job> delivered_;
-    int busy_ = 0;
+    int busy_ = 0, busyLod_ = 0;
     bool stop_ = false;
     std::thread thread_;
 };

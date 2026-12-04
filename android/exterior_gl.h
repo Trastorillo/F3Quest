@@ -26,6 +26,11 @@ public:
     // Radios en celdas (4096 unidades): objetos y colisión cerca, solo terreno más lejos
     static constexpr int kObjectRadius = 2;
     static constexpr int kTerrainRadius = 4;
+    // LOD lejano (bloques de terreno y edificios de la carpeta landscape\lod del mundo), en celdas
+    static constexpr int kLodCells = 40;        // ~2,3 km
+    static constexpr int kLodObjectCells = 24;  // ~1,4 km
+    // Plano lejano de la proyección en el exterior (metros): tiene que llegar hasta el LOD
+    static constexpr float kFarMeters = 2500.0f;
 
     ExteriorView() = default;
     ~ExteriorView();
@@ -102,7 +107,6 @@ private:
         bool terrainUp = false;
         bool uploaded = false;
     };
-    static uint64_t cellKey(int x, int y, bool objects) { return (f3::Worldspace::key(x, y) << 1) ^ (objects ? 1u : 0u); }
     static std::vector<std::string> texturePaths(const f3::ExteriorCell& c);
 
     void prepare(f3::ExteriorCell& c);  // hilo de carga: decodifica las texturas que aún no están
@@ -113,6 +117,8 @@ private:
     void releaseTex(const std::string& path);
     void freeCell(Cell& c);
     const Cell* objectsCellAt(float x, float y) const;
+    void updateHoles();
+    float holeTerrain_[4] = {1, 1, 0, 0}, holeObjects_[4] = {1, 1, 0, 0};
 
     bool active_ = false;
     std::string error_;
@@ -141,7 +147,7 @@ private:
     } tu_{};
     struct {
         GLint vp, model, eye, ambient, sun, sunDir, fogColor, fog, tex, hasTex, unlit, alphaRef, matAlpha, emissive,
-            additive, tint;
+            additive, tint, hole;
     } ou_{};
 };
 

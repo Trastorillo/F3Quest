@@ -1127,7 +1127,7 @@ void renderFrame(App& app) {
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
             if (app.exterior.active()) {
-                Mat4 vp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose) * w2s;
+                Mat4 vp = projection(views[e].fov, 0.1f, f3x::ExteriorView::kFarMeters) * viewFromPose(views[e].pose) * w2s;
                 float eye[3];
                 stageToWorld(app, views[e].pose.position, eye);
                 app.exterior.draw(vp.m, eye);

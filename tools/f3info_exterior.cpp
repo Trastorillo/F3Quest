@@ -4,6 +4,8 @@
 //   f3info extrender <Data> <mundo> <x> <y> <salida.png> [giro] [altura extra] [inclinación]
 //   f3info lod      <Data> <mundo>                       ficheros de LOD del mundo en los BSA
 //   f3info extdoors <Data> <celda interior>              puertas de una celda que llevan al exterior
+//   f3info lodcheck <Data> <mundo> <x> <y>               bloques de LOD que se eligen desde esa celda y qué traen
+//   f3info lodrender <Data> <mundo> <x> <y> <salida.png> [giro] [altura extra] [inclinación]   solo el LOD
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -117,6 +119,73 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                         w ? esm.editorId(*w).c_str() : "?", cellCoord(d.destPos[0]), cellCoord(d.destPos[1]),
                         d.destPos[0], d.destPos[1], d.destPos[2]);
         }
+        return 0;
+    }
+
+    if (cmd == "lodcheck" || cmd == "lodrender") {
+        if (argc < 6 || (cmd == "lodrender" && argc < 7)) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        Worldspace ws;
+        if (!ws.open(esm, argv[3], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        int cx = std::atoi(argv[4]), cy = std::atoi(argv[5]);
+        // Los mismos radios que las gafas (android/exterior_gl.h)
+        std::vector<LodBlockId> ids = selectLod(gd, ws.editorId(), cx, cy, 40, 24, 4, 2);
+        std::map<int, size_t> perLevel;
+        size_t tris = 0, objBlocks = 0, failed = 0;
+        std::map<std::string, size_t> missing;
+        CellScene all;
+        bool first = true;
+        float zSum = 0;
+        size_t zN = 0;
+        for (const LodBlockId& id : ids) {
+            ExteriorCell c;
+            std::string e;
+            if (!buildLodBlock(gd, ws.editorId(), id, c, &e)) {
+                std::printf("  fallo %s nivel %d x%d y%d: %s\n", id.kind == ExteriorKind::LodTerrain ? "terreno" : "edificios",
+                            id.level, id.x, id.y, e.c_str());
+                ++failed;
+                continue;
+            }
+            if (id.kind == ExteriorKind::LodTerrain) perLevel[id.level]++;
+            else ++objBlocks;
+            for (const auto& m : c.scene.models)
+                for (const auto& sh : m.shapes) {
+                    tris += sh.indices.size() / 3;
+                    if (id.kind == ExteriorKind::LodTerrain)
+                        for (size_t k = 2; k < sh.positions.size(); k += 3) { zSum += sh.positions[k]; ++zN; }
+                }
+            for (const auto& t : c.scene.textures)
+                if (!gd.exists(t)) missing[t]++;
+            if (cmd == "lodrender") {
+                if (first) { all = std::move(c.scene); first = false; }
+                else mergeScene(all, std::move(c.scene));
+            }
+        }
+        std::printf("%zu bloques desde %d,%d: terreno", ids.size(), cx, cy);
+        for (auto& [l, n] : perLevel) std::printf(" nivel %d: %zu,", l, n);
+        std::printf(" edificios: %zu; %zu fallidos; %zu triángulos; altura media del terreno %.0f; %.1f s\n", objBlocks,
+                    failed, tris, zN ? zSum / float(zN) : 0.0f, secs());
+        for (auto& [t, n] : missing) std::printf("  textura que falta: %s\n", t.c_str());
+        if (cmd == "lodcheck") return 0;
+        exteriorDaylight(all);
+        std::vector<Image> imgs(all.textures.size());
+        std::vector<uint8_t> buf;
+        for (size_t i = 0; i < all.textures.size(); ++i)
+            if (gd.read(all.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 256);
+        PreviewCamera cam;
+        cam.pos[0] = (float(cx) + 0.5f) * kExteriorCellSize;
+        cam.pos[1] = (float(cy) + 0.5f) * kExteriorCellSize;
+        // Sin terreno de detalle: la altura se saca del LAND de la celda si lo hay
+        LandTextures tex(esm, gd);
+        TerrainChunk t;
+        cam.pos[2] = buildTerrain(esm, ws, cx, cy, tex, t) ? t.heightAt(cam.pos[0], cam.pos[1]) : (zN ? zSum / float(zN) : 0.0f);
+        cam.pos[2] += 112 + (argc > 8 ? float(std::atof(argv[8])) : 0.0f);
+        cam.heading = argc > 7 ? float(std::atof(argv[7])) * 3.14159265f / 180 : 0.0f;
+        if (argc > 9) cam.pitch = float(std::atof(argv[9])) * 3.14159265f / 180;
+        if (!renderPreview(all, imgs, cam, 1280, 720, argv[6])) { std::fprintf(stderr, "no se pudo escribir\n"); return 1; }
+        std::printf("%s (%.1f s)\n", argv[6], secs());
         return 0;
     }
 

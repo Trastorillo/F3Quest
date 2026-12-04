@@ -16,7 +16,12 @@ en las gafas**. Lo primero es pasar por `f3info` en el PC (abajo).
   - `buildExteriorCell`: objetos, luces, puertas y personajes de la celda (con `addReferences()`, el mismo código
     que los interiores) y el terreno como modelo, para las colisiones y la vista previa.
   - `ExteriorStreamer`: hilo que carga las celdas alrededor del jugador. Hasta 2 celdas (~146 m) se carga todo;
-    hasta 4 (~290 m), solo el terreno. Se descarga con una celda de margen.
+    hasta 4 (~290 m), solo el terreno. Se descarga con una celda de margen. Más allá, el LOD lejano.
+  - LOD lejano (`selectLod`, `buildLodBlock`): bloques de `meshes\landscape\lod\<mundo>\` (terreno, niveles 4,
+    8, 16 y 32 celdas, con su textura en `textures\landscape\lod\<mundo>\diffuse\`) elegidos como un árbol
+    cuádruple que afina cerca del jugador, hasta 40 celdas (~2,3 km); y bloques de edificios de `...\blocks\`
+    (nivel 4, más los `.high` encima) hasta 24 celdas. Los vértices ya vienen en coordenadas del mundo. En las
+    gafas, el LOD no se pinta dentro del rectángulo de celdas que ya está con detalle (se recorta en el shader).
 - `android/exterior_gl.*`: sube las celdas a la GPU poco a poco (2 texturas y 8 modelos por fotograma), comparte
   modelos y texturas entre celdas, pinta el terreno con su propio shader (base + 6 capas mezcladas por vértice),
   los objetos con luz de sol y niebla, y el agua como un plano. También las colisiones (las de la celda donde
@@ -31,6 +36,8 @@ en las gafas**. Lo primero es pasar por `f3info` en el PC (abajo).
     f3info exterior  <Data> Wasteland -3 -1 2       # monta 5x5 celdas: terreno, capas, refs, tiempos
     f3info extrender <Data> Wasteland -3 -1 yermo.png 0 200 -10   # vista previa (giro, altura extra, inclinación)
     f3info lod       <Data> Wasteland               # ficheros de LOD que hay en los BSA
+    f3info lodcheck  <Data> Wasteland -4 -4         # bloques de LOD que se eligen desde una celda
+    f3info lodrender <Data> Wasteland -4 -4 lod.png 0 2000 -10   # vista previa solo con el LOD
 
 Qué mirar: que `worlds` encuentre Wasteland con miles de celdas y terreno; que `exterior` no diga "terreno NO"
 en celdas normales ni dé texturas que faltan; que la vista previa enseñe el suelo con relieve y los edificios
@@ -47,8 +54,8 @@ También se puede salir por cualquier puerta que dé al exterior.
   gafas.
 - Textura del suelo sin pintar: se prueban `landscape\dirtwasteland01.dds` y otras; `f3info exterior` dice cuál usa.
 - Luz fija de mediodía (`exteriorDaylight`). Falta leer el clima (CLMT/WTHR) y la hora.
-- LOD lejano: ni terreno ni objetos más allá de 4 celdas (la niebla lo tapa). `f3info lod` enseña qué ficheros
-  hay para hacerlo después.
+- LOD: los árboles lejanos (`trees\*.dtl`) no se pintan; entre bloques de distinto nivel y en el borde con el
+  terreno de detalle puede verse alguna rendija; las variantes `.postapocalypse` no se usan.
 - Los personajes del exterior salen quietos (sin la piel en la GPU) y sin luces puntuales.
 - Rendimiento en las Quest 3: medir con el registro (`ExteriorView::stats()`); si va justo, bajar
   `kTerrainRadius` o `kObjectRadius` en `exterior_gl.h`.

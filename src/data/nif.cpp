@@ -468,7 +468,8 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         visited[b] = true;
         const std::string& t = typeOf(b);
         bool isNode = endsWith(t, "Node");
-        bool isGeom = t == "NiTriShape" || t == "NiTriStrips";
+        // BSSegmentedTriShape (bloques de LOD lejano) es un NiTriShape con una lista de segmentos al final
+        bool isGeom = t == "NiTriShape" || t == "NiTriStrips" || t == "BSSegmentedTriShape";
         if (!isNode && !isGeom) return;
         Reader rd = blockReader(b);
         AvObject av;

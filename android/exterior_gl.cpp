@@ -99,8 +99,10 @@ out vec2 vUv;
 out vec4 vCol;
 out vec3 vLit;
 out float vDist;
+out highp vec2 vWorld;
 void main() {
     vec4 w = uModel * vec4(aPos, 1.0);
+    vWorld = w.xy;
     vec3 n = normalize(mat3(uModel) * aNrm);
     vLit = uAmbient + uSun * max(dot(n, uSunDir), 0.0);
     vUv = aUv;
@@ -125,8 +127,11 @@ uniform vec3 uEmissive;
 uniform vec4 uTint;
 uniform vec3 uFogColor;
 uniform vec2 uFog;
+uniform highp vec4 uHole;  // LOD: no se pinta dentro de este rectángulo (xmin, ymin, xmax, ymax), que ya está con detalle
+in highp vec2 vWorld;
 out vec4 oColor;
 void main() {
+    if (vWorld.x > uHole.x && vWorld.y > uHole.y && vWorld.x < uHole.z && vWorld.y < uHole.w) discard;
     vec4 c = uHasTex == 1 ? texture(uTex, vUv) : vec4(1.0);
     c *= vCol * uTint;
     c.a *= uMatAlpha;
@@ -224,6 +229,7 @@ bool ExteriorView::init() {
     ou_.sunDir = O("uSunDir"); ou_.fogColor = O("uFogColor"); ou_.fog = O("uFog"); ou_.tex = O("uTex");
     ou_.hasTex = O("uHasTex"); ou_.unlit = O("uUnlit"); ou_.alphaRef = O("uAlphaRef"); ou_.matAlpha = O("uMatAlpha");
     ou_.emissive = O("uEmissive"); ou_.additive = O("uAdditive"); ou_.tint = O("uTint");
+    ou_.hole = O("uHole");
 
     // Textura de reserva (tierra parda) para el suelo sin textura
     const uint8_t px[4] = {120, 104, 84, 255};
@@ -312,7 +318,7 @@ void ExteriorView::stop() {
 }
 
 std::vector<std::string> ExteriorView::texturePaths(const f3::ExteriorCell& c) {
-    std::vector<std::string> out = c.objects ? c.scene.textures : std::vector<std::string>();
+    std::vector<std::string> out = c.kind != f3::ExteriorKind::Terrain ? c.scene.textures : std::vector<std::string>();
     for (const std::string& p : c.terrain.textures)
         if (std::find(out.begin(), out.end(), p) == out.end()) out.push_back(p);
     return out;
@@ -346,7 +352,8 @@ void ExteriorView::update(const float player[3]) {
             return;
         }
         streamer_ = std::make_unique<f3::ExteriorStreamer>(esm_, data_, world_, kObjectRadius, kTerrainRadius,
-                                                            [this](f3::ExteriorCell& c) { prepare(c); });
+                                                            [this](f3::ExteriorCell& c) { prepare(c); },
+                                                            kLodCells, kLodObjectCells);
     }
     int cx = f3::cellCoord(player[0]), cy = f3::cellCoord(player[1]);
     std::vector<f3::ExteriorStreamer::Unload> unloads;
@@ -360,22 +367,32 @@ void ExteriorView::update(const float player[3]) {
     }
     for (auto& c : streamer_->takeReady()) {
         arrived_ = true;
-        uint64_t k = cellKey(c->x, c->y, c->objects);
+        uint64_t k = f3::ExteriorStreamer::jobKey(*c);
         Cell& cell = cells_[k];
         if (cell.data) freeCell(cell);  // no debería pasar
         cell = Cell();
         cell.data = std::move(c);
         uploadOrder_.push_back(k);
     }
-    for (const auto& u : unloads) deferredUnload_.push_back(cellKey(u.x, u.y, u.objects));
-    // Descargas: el terreno lejano de una celda espera a que la celda entera esté en la GPU (sin huecos)
+    for (const auto& u : unloads) deferredUnload_.push_back(f3::ExteriorStreamer::jobKey(u.kind, u.level, u.x, u.y));
+    // Descargas sin huecos: el terreno medio de una celda espera a que la celda entera esté en la GPU, y el LOD,
+    // a que haya llegado y esté subido el que lo sustituye.
+    bool lodBusy = streamer_->pendingLod() > 0;
+    for (const auto& [k, c] : cells_)
+        if (!c.uploaded && (c.data->kind == f3::ExteriorKind::LodTerrain || c.data->kind == f3::ExteriorKind::LodObjects))
+            lodBusy = true;
     for (size_t i = 0; i < deferredUnload_.size();) {
         uint64_t k = deferredUnload_[i];
         auto it = cells_.find(k);
         bool wait = false;
-        if (it != cells_.end() && !(k & 1)) {
-            auto full = cells_.find(k | 1);
-            wait = full != cells_.end() && !full->second.uploaded;
+        if (it != cells_.end()) {
+            const f3::ExteriorCell& d = *it->second.data;
+            if (d.kind == f3::ExteriorKind::Terrain) {
+                auto full = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, d.x, d.y));
+                wait = full != cells_.end() && !full->second.uploaded;
+            } else if (d.kind == f3::ExteriorKind::LodTerrain || d.kind == f3::ExteriorKind::LodObjects) {
+                wait = lodBusy;
+            }
         }
         if (it != cells_.end() && !it->second.uploaded) wait = true;  // primero se termina de subir
         if (wait) { ++i; continue; }
@@ -387,6 +404,45 @@ void ExteriorView::update(const float player[3]) {
         deferredUnload_.pop_back();
     }
     uploadSome();
+    updateHoles();
+}
+
+// Rectángulo de celdas alrededor del centro que ya está entero en la GPU (para recortar el LOD encima).
+// Se crece anillo a anillo mientras todas las celdas que existen estén subidas.
+void ExteriorView::updateHoles() {
+    auto ring = [&](int maxR, bool objects) -> int {
+        int best = -1;
+        for (int r = 0; r <= maxR; ++r) {
+            bool ok = true;
+            for (int dy = -r; dy <= r && ok; ++dy)
+                for (int dx = -r; dx <= r && ok; ++dx) {
+                    if (std::max(std::abs(dx), std::abs(dy)) != r) continue;
+                    int x = centerX_ + dx, y = centerY_ + dy;
+                    const f3::Worldspace::CellInfo* ci = world_->cell(x, y);
+                    if (!ci || (!objects && !ci->land)) continue;  // no hay nada que esperar
+                    auto full = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, x, y));
+                    bool up = full != cells_.end() && full->second.uploaded;
+                    if (!up && !objects) {
+                        auto t = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Terrain, 0, x, y));
+                        up = t != cells_.end() && t->second.uploaded;
+                    }
+                    ok = up;
+                }
+            if (!ok) break;
+            best = r;
+        }
+        return best;
+    };
+    auto rect = [&](int r, float out[4]) {
+        if (r < 0) { out[0] = out[1] = 1; out[2] = out[3] = 0; return; }  // vacío
+        out[0] = float(centerX_ - r) * f3::kExteriorCellSize;
+        out[1] = float(centerY_ - r) * f3::kExteriorCellSize;
+        out[2] = float(centerX_ + r + 1) * f3::kExteriorCellSize;
+        out[3] = float(centerY_ + r + 1) * f3::kExteriorCellSize;
+    };
+    if (!world_) return;
+    rect(ring(kTerrainRadius, false), holeTerrain_);
+    rect(ring(kObjectRadius, true), holeObjects_);
 }
 
 GLuint ExteriorView::acquireTex(const std::string& path, const f3::Image* img) {
@@ -453,7 +509,7 @@ bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
         c.terrainUp = true;
     }
     const f3::CellScene& sc = d.scene;
-    if (d.objects) {
+    if (d.kind != f3::ExteriorKind::Terrain) {
         c.models.resize(sc.models.size(), nullptr);
         std::vector<char> isTerrain(sc.models.size(), 0);
         if (d.terrainPlacement >= 0) isTerrain[size_t(sc.placements[size_t(d.terrainPlacement)].model)] = 1;
@@ -672,14 +728,18 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glUniform2f(ou_.fog, light_.fogNear, light_.fogFar);
     glUniform1i(ou_.tex, 0);
     glUniform4f(ou_.tint, 1, 1, 1, 1);
+    const float noHole[4] = {1, 1, 0, 0};
     for (int pass = 0; pass < 2; ++pass) {
         if (pass == 1) {
             glEnable(GL_BLEND);
             glDepthMask(GL_FALSE);
         }
         for (const auto& [k, c] : cells_) {
-            if (!c.uploaded || !c.data->objects) continue;
+            if (!c.uploaded || c.data->kind == f3::ExteriorKind::Terrain) continue;
             const f3::CellScene& sc = c.data->scene;
+            glUniform4fv(ou_.hole, 1, c.data->kind == f3::ExteriorKind::LodTerrain   ? holeTerrain_
+                                      : c.data->kind == f3::ExteriorKind::LodObjects ? holeObjects_
+                                                                                     : noHole);
             for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
                 const f3::Placement& p = sc.placements[pi];
                 if (p.hidden || int(pi) == c.data->terrainPlacement) continue;
@@ -719,6 +779,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     const float noEmissive[3] = {0, 0, 0};
     glUniform3fv(ou_.emissive, 1, noEmissive);
     glUniform1i(ou_.additive, 0);
+    glUniform4fv(ou_.hole, 1, noHole);
     glUniform4f(ou_.tint, 0.16f, 0.20f, 0.17f, 0.8f);  // agua turbia del Potomac
     glBindVertexArray(waterVao_);
     for (const auto& [k, c] : cells_) {
@@ -739,7 +800,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
 }
 
 const ExteriorView::Cell* ExteriorView::objectsCellAt(float x, float y) const {
-    auto it = cells_.find(cellKey(f3::cellCoord(x), f3::cellCoord(y), true));
+    auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, f3::cellCoord(x), f3::cellCoord(y)));
     return it == cells_.end() || !it->second.data ? nullptr : &it->second;
 }
 
@@ -785,7 +846,7 @@ ExteriorView::DoorRef ExteriorView::aimedDoor(const float player[3], float yaw) 
     DoorRef best;
     float bestCos = std::cos(0.6f);
     for (const auto& [k, c] : cells_) {
-        if (!c.data->objects) continue;
+        if (c.data->kind != f3::ExteriorKind::Objects) continue;
         const f3::CellScene& sc = c.data->scene;
         for (size_t i = 0; i < sc.doors.size(); ++i) {
             const f3::Door& d = sc.doors[i];
@@ -824,11 +885,12 @@ void ExteriorView::toggleDoor(const DoorRef& d) {
 }
 
 std::string ExteriorView::stats() const {
-    size_t full = 0, terrain = 0;
-    for (const auto& [k, c] : cells_) (k & 1 ? full : terrain)++;
-    char b[160];
-    std::snprintf(b, sizeof(b), "exterior: %zu celdas enteras, %zu solo terreno, %zu modelos, %zu texturas, %zu pendientes",
-                  full, terrain, models_.size(), textures_.size(), streamer_ ? streamer_->pending() : size_t(0));
+    size_t n[4] = {0, 0, 0, 0};
+    for (const auto& [k, c] : cells_) n[size_t(c.data->kind)]++;
+    char b[200];
+    std::snprintf(b, sizeof(b), "exterior: %zu celdas enteras, %zu solo terreno, %zu bloques LOD de terreno, %zu de edificios, "
+                  "%zu modelos, %zu texturas, %zu pendientes",
+                  n[0], n[1], n[2], n[3], models_.size(), textures_.size(), streamer_ ? streamer_->pending() : size_t(0));
     return b;
 }
 
