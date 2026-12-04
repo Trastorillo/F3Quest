@@ -20,7 +20,7 @@ en las gafas**. Lo primero es pasar por `f3info` en el PC (abajo).
   - LOD lejano (`selectLod`, `buildLodBlock`): bloques de `meshes\landscape\lod\<mundo>\` (terreno, niveles 4,
     8, 16 y 32 celdas, con su textura en `textures\landscape\lod\<mundo>\diffuse\`) elegidos como un árbol
     cuádruple que afina cerca del jugador, hasta 40 celdas (~2,3 km); y bloques de edificios de `...\blocks\`
-    (nivel 4, más los `.high` encima) hasta 24 celdas. Los vértices ya vienen en coordenadas del mundo. En las
+    (nivel 4, más los `.high` encima) hasta 12 celdas (~700 m). Los vértices ya vienen en coordenadas del mundo. En las
     gafas, el LOD no se pinta dentro del rectángulo de celdas que ya está con detalle (se recorta en el shader).
 - `android/exterior_gl.*`: sube las celdas a la GPU poco a poco (2 texturas y 8 modelos por fotograma), comparte
   modelos y texturas entre celdas, pinta el terreno con su propio shader (base + 6 capas mezcladas por vértice),

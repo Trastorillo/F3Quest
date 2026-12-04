@@ -28,7 +28,7 @@ public:
     static constexpr int kTerrainRadius = 4;
     // LOD lejano (bloques de terreno y edificios de la carpeta landscape\lod del mundo), en celdas
     static constexpr int kLodCells = 40;        // ~2,3 km
-    static constexpr int kLodObjectCells = 24;  // ~1,4 km
+    static constexpr int kLodObjectCells = 12;  // ~700 m (los bloques de edificios pesan mucho: ~6.500 triángulos de media)
     // Plano lejano de la proyección en el exterior (metros): tiene que llegar hasta el LOD
     static constexpr float kFarMeters = 2500.0f;
 

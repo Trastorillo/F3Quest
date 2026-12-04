@@ -131,7 +131,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         if (!ws.open(esm, argv[3], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         int cx = std::atoi(argv[4]), cy = std::atoi(argv[5]);
         // Los mismos radios que las gafas (android/exterior_gl.h)
-        std::vector<LodBlockId> ids = selectLod(gd, ws.editorId(), cx, cy, 40, 24, 4, 2);
+        std::vector<LodBlockId> ids = selectLod(gd, ws.editorId(), cx, cy, 40, 12, 4, 2);
         std::map<int, size_t> perLevel;
         size_t tris = 0, objBlocks = 0, failed = 0;
         std::map<std::string, size_t> missing;
