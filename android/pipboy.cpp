@@ -15,9 +15,9 @@ constexpr int kTexW = 384, kTexH = 256;  // panel de 32×16 caracteres (5×7 a e
 constexpr int kScale = 2, kCellW = 12, kCellH = 16;
 constexpr int kCols = kTexW / kCellW;
 // Medidas sobre el antebrazo (metros, en el espacio de agarre de la mano izquierda)
-constexpr float kPanelW = 0.16f, kPanelH = kPanelW * kTexH / kTexW;
-constexpr float kAlongArm = 0.15f;  // hacia el codo (+Z)
-constexpr float kAboveArm = 0.035f; // hacia el dorso de la mano (+X)
+constexpr float kPanelW = 0.12f, kPanelH = kPanelW * kTexH / kTexW;
+constexpr float kAlongArm = 0.07f;  // hacia el codo (+Z): en la muñeca, como un reloj
+constexpr float kAboveArm = 0.03f;  // hacia el dorso de la mano (+X)
 
 const char* kTabs[] = {"ESTADO", "DATOS", "RADIO"};
 constexpr int kTabCount = 3;
