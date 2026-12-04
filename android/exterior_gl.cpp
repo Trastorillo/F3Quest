@@ -25,6 +25,8 @@ constexpr int kObjectTexSize = 512;
 // Lo que se sube a la GPU por fotograma, para no dar tirones
 constexpr int kTexturesPerFrame = 2;
 constexpr int kModelsPerFrame = 8;
+// Agua turbia del Potomac (multiplica al gris de "sin textura", 0,6)
+const float kWaterTint[4] = {0.27f, 0.33f, 0.28f, 0.8f};
 // Objetos pequeños (radio menor que esto) que se dejan de pintar a partir de kSmallObjectDistance
 constexpr float kSmallObjectRadius = 64.0f;
 constexpr float kSmallObjectDistance = 6000.0f;
@@ -132,7 +134,7 @@ in highp vec2 vWorld;
 out vec4 oColor;
 void main() {
     if (vWorld.x > uHole.x && vWorld.y > uHole.y && vWorld.x < uHole.z && vWorld.y < uHole.w) discard;
-    vec4 c = uHasTex == 1 ? texture(uTex, vUv) : vec4(1.0);
+    vec4 c = uHasTex == 1 ? texture(uTex, vUv) : vec4(0.6, 0.6, 0.6, 1.0);  // sin textura: gris, como en los interiores
     c *= vCol * uTint;
     c.a *= uMatAlpha;
     if (c.a < uAlphaRef) discard;
@@ -140,6 +142,28 @@ void main() {
     float f = uFog.y > uFog.x ? clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0) : 0.0;
     rgb = uAdditive == 1 ? rgb * (1.0 - f) : mix(rgb, uFogColor, f);
     oColor = vec4(rgb, c.a);
+})";
+
+// Cielo: un cubo alrededor del ojo con un degradado del color de la niebla (horizonte) al cénit
+const char* kSkyVs = R"(#version 300 es
+layout(location=0) in vec3 aPos;
+uniform mat4 uVp;
+uniform vec3 uEye;
+out vec3 vDir;
+void main() {
+    vDir = aPos;
+    gl_Position = uVp * vec4(uEye + aPos * 1000.0, 1.0);
+})";
+
+const char* kSkyFs = R"(#version 300 es
+precision mediump float;
+in vec3 vDir;
+uniform vec3 uHorizon;
+uniform vec3 uZenith;
+out vec4 oColor;
+void main() {
+    vec3 d = normalize(vDir);
+    oColor = vec4(mix(uHorizon, uZenith, smoothstep(-0.02, 0.45, d.z)), 1.0);
 })";
 
 GLuint compileShader(GLenum type, const char* src) {
@@ -215,6 +239,27 @@ bool ExteriorView::init() {
     tvs.replace(tvs.find("TILE"), 4, tile);
     terrainProg_ = link(tvs, kTerrainFs);
     objectProg_ = link(kObjectVs, kObjectFs);
+    skyProg_ = link(kSkyVs, kSkyFs);
+    su_.vp = glGetUniformLocation(skyProg_, "uVp");
+    su_.eye = glGetUniformLocation(skyProg_, "uEye");
+    su_.horizon = glGetUniformLocation(skyProg_, "uHorizon");
+    su_.zenith = glGetUniformLocation(skyProg_, "uZenith");
+    {
+        const float cube[] = {-1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1};
+        const uint16_t idx[] = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1,
+                                1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0};
+        glGenVertexArrays(1, &skyVao_);
+        glBindVertexArray(skyVao_);
+        glGenBuffers(1, &skyVbo_);
+        glBindBuffer(GL_ARRAY_BUFFER, skyVbo_);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(cube), cube, GL_STATIC_DRAW);
+        glGenBuffers(1, &skyIbo_);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, skyIbo_);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(idx), idx, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 12, (void*)0);
+        glBindVertexArray(0);
+    }
     auto T = [&](const char* n) { return glGetUniformLocation(terrainProg_, n); };
     tu_.vp = T("uVp"); tu_.eye = T("uEye"); tu_.ambient = T("uAmbient"); tu_.sun = T("uSun"); tu_.sunDir = T("uSunDir");
     tu_.fogColor = T("uFogColor"); tu_.fog = T("uFog"); tu_.origin = T("uOrigin"); tu_.layers = T("uLayers");
@@ -405,6 +450,10 @@ void ExteriorView::update(const float player[3]) {
     }
     uploadSome();
     updateHoles();
+    // Cada ~10 s (a 72-90 fps), cifras de carga y posición, para el registro
+    if (++frames_ % 800 == 0)
+        XLOGI("%s; jugador en (%.0f, %.0f, %.0f), celda %d,%d", stats().c_str(), double(player[0]), double(player[1]),
+              double(player[2]), cx, cy);
 }
 
 // Rectángulo de celdas alrededor del centro que ya está entero en la GPU (para recortar el LOD encima).
@@ -577,6 +626,16 @@ bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
                 g.doubleSided = s.doubleSided || s.alphaBlend;
                 std::memcpy(g.emissive, s.emissive, sizeof(g.emissive));
                 g.matAlpha = s.materialAlpha;
+                // Agua de los modelos (charcos, estanques): sin textura difusa; se pinta como el agua de las celdas
+                if (s.propertyTypes.find("WaterShaderProperty") != std::string::npos) {
+                    g.water = true;
+                    g.blend = true;
+                    g.src = GL_SRC_ALPHA;
+                    g.dst = GL_ONE_MINUS_SRC_ALPHA;
+                    g.alphaRef = -1;
+                    g.doubleSided = true;
+                    g.unlit = false;
+                }
                 (g.blend ? m.hasBlend : m.hasOpaque) = true;
                 m.shapes.push_back(g);
             }
@@ -686,6 +745,19 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glCullFace(GL_BACK);
     glEnable(GL_CULL_FACE);
 
+    // Cielo, sin profundidad: todo lo demás se pinta encima
+    glUseProgram(skyProg_);
+    glUniformMatrix4fv(su_.vp, 1, GL_FALSE, vp);
+    glUniform3fv(su_.eye, 1, eye);
+    glUniform3fv(su_.horizon, 1, light_.fogColor);
+    glUniform3f(su_.zenith, 0.20f, 0.27f, 0.36f);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glBindVertexArray(skyVao_);
+    glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_SHORT, nullptr);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+
     // Terreno
     glUseProgram(terrainProg_);
     glUniformMatrix4fv(tu_.vp, 1, GL_FALSE, vp);
@@ -753,6 +825,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
                 glUniformMatrix4fv(ou_.model, 1, GL_FALSE, p.m);
                 for (const Shape& g : m->shapes) {
                     if (g.blend != (pass == 1)) continue;
+                    if (g.water) glUniform4fv(ou_.tint, 1, kWaterTint);
+                    else glUniform4f(ou_.tint, 1, 1, 1, 1);
                     glUniform1i(ou_.hasTex, g.tex ? 1 : 0);
                     glUniform1i(ou_.unlit, g.unlit ? 1 : 0);
                     glUniform1f(ou_.alphaRef, g.alphaRef);
@@ -780,7 +854,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glUniform3fv(ou_.emissive, 1, noEmissive);
     glUniform1i(ou_.additive, 0);
     glUniform4fv(ou_.hole, 1, noHole);
-    glUniform4f(ou_.tint, 0.16f, 0.20f, 0.17f, 0.8f);  // agua turbia del Potomac
+    glUniform4fv(ou_.tint, 1, kWaterTint);
     glBindVertexArray(waterVao_);
     for (const auto& [k, c] : cells_) {
         const f3::ExteriorCell& d = *c.data;

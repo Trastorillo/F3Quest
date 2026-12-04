@@ -4,6 +4,7 @@
 //   f3info extrender <Data> <mundo> <x> <y> <salida.png> [giro] [altura extra] [inclinación]
 //   f3info lod      <Data> <mundo>                       ficheros de LOD del mundo en los BSA
 //   f3info extdoors <Data> <celda interior>              puertas de una celda que llevan al exterior
+//   f3info extnear  <Data> <mundo> <x> <y> <z> [radio]   objetos cerca de un punto (unidades del juego)
 //   f3info lodcheck <Data> <mundo> <x> <y>               bloques de LOD que se eligen desde esa celda y qué traen
 //   f3info lodrender <Data> <mundo> <x> <y> <salida.png> [giro] [altura extra] [inclinación]   solo el LOD
 #include <chrono>
@@ -118,6 +119,36 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             std::printf("%08X '%s' -> mundo %s, celda %d,%d, en (%.0f, %.0f, %.0f)\n", d.refId, d.name.c_str(),
                         w ? esm.editorId(*w).c_str() : "?", cellCoord(d.destPos[0]), cellCoord(d.destPos[1]),
                         d.destPos[0], d.destPos[1], d.destPos[2]);
+        }
+        return 0;
+    }
+
+    if (cmd == "extnear") {
+        if (argc < 7) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        Worldspace ws;
+        if (!ws.open(esm, argv[3], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        float p[3] = {float(std::atof(argv[4])), float(std::atof(argv[5])), float(std::atof(argv[6]))};
+        float r = argc > 7 ? float(std::atof(argv[7])) : 1500.0f;
+        LandTextures tex(esm, gd);
+        ExteriorCell c;
+        if (!buildExteriorCell(esm, gd, ws, tex, cellCoord(p[0]), cellCoord(p[1]), true, c, &err)) {
+            std::fprintf(stderr, "error: %s\n", err.c_str());
+            return 1;
+        }
+        if (c.hasLand) std::printf("suelo bajo el punto: %.0f\n", c.terrain.heightAt(p[0], p[1]));
+        for (size_t i = 0; i < c.scene.placements.size(); ++i) {
+            const Placement& pl = c.scene.placements[i];
+            float d[3] = {pl.center[0] - p[0], pl.center[1] - p[1], pl.center[2] - p[2]};
+            float dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (dist > r + pl.radius || int(i) == c.terrainPlacement) continue;
+            float sc = std::sqrt(pl.m[0] * pl.m[0] + pl.m[1] * pl.m[1] + pl.m[2] * pl.m[2]);
+            float ground = c.hasLand ? c.terrain.heightAt(pl.m[12], pl.m[13]) : 0.0f;
+            std::printf("  %-60s origen (%.0f, %.0f, %.0f) %+.0f sobre el suelo, escala %.2f, radio %.0f, a %.0f\n",
+                        c.scene.modelKeys[size_t(pl.model)].c_str(), pl.m[12], pl.m[13], pl.m[14], pl.m[14] - ground, sc,
+                        pl.radius, dist);
         }
         return 0;
     }

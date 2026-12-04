@@ -84,6 +84,7 @@ private:
         GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;
         float alphaRef = -1;
         bool unlit = false, doubleSided = false;
+        bool water = false;  // WaterShaderProperty: se pinta como agua
         float emissive[3] = {0, 0, 0};
         float matAlpha = 1;
     };
@@ -142,6 +143,11 @@ private:
     GLuint terrainProg_ = 0, objectProg_ = 0;
     GLuint fallbackTex_ = 0;
     GLuint waterVao_ = 0, waterVbo_ = 0;
+    GLuint skyProg_ = 0, skyVao_ = 0, skyVbo_ = 0, skyIbo_ = 0;
+    struct {
+        GLint vp, eye, horizon, zenith;
+    } su_{};
+    unsigned frames_ = 0;
     struct {
         GLint vp, eye, ambient, sun, sunDir, fogColor, fog, origin, layers, base, layer[f3::kMaxLandLayers];
     } tu_{};
