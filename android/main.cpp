@@ -300,6 +300,7 @@ struct App {
     bool snapTurn = false;
     bool snapLatched = false;
     float velZ = 0;
+    bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
     bool useLatched = false;
     int aimedDoor = -1;
     XrTime lastTime = 0;
@@ -543,6 +544,7 @@ void uploadSome(App& app) {
         if (L.collision.groundHeight(app.player[0], app.player[1], app.player[2] + 64, app.player[2] - 512, ground))
             app.player[2] = ground;
         app.velZ = 0;
+        app.headToPlayer = true;
         app.ready = true;
         LOGI("celda lista en la GPU");
     }
@@ -838,6 +840,7 @@ void useDoor(App& app, const f3::Door& d) {
         if (app.loaded->collision.groundHeight(app.player[0], app.player[1], app.player[2] + 64, app.player[2] - 512, ground))
             app.player[2] = ground;
         app.velZ = 0;
+        app.headToPlayer = true;
         app.aimedDoor = -1;
         return;
     }
@@ -910,6 +913,14 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     // Las colisiones van donde está la cabeza (el cuerpo debajo), no en el centro de la zona de juego
     float head[3];
     stageToWorld(app, headPos, head);
+    if (app.headToPlayer) {
+        // Si el jugador no está en el centro de su zona de juego, la cabeza (y el cuerpo, que va debajo) podría
+        // aparecer dentro de una pared: se desplaza todo para que la cabeza quede en el punto de inicio.
+        app.player[0] -= head[0] - app.player[0];
+        app.player[1] -= head[1] - app.player[1];
+        stageToWorld(app, headPos, head);
+        app.headToPlayer = false;
+    }
     float offX = head[0] - app.player[0], offY = head[1] - app.player[1];
     if (app.ready && app.loaded && dt > 0) {
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
