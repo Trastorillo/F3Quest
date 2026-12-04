@@ -440,6 +440,17 @@ bool ActorBuilder::buildCreature(const Record& crea, NifModel& out, std::string&
             idles.push_back(dir + a);
             idles.push_back(dir + "idleanims\\" + a);
         }
+    // Y si tampoco, cualquier .kf de la carpeta (o sus subcarpetas) con "idle" en el nombre; las de "mt" primero
+    {
+        std::vector<std::string> found = data_.list("meshes\\" + dir, ".kf"), mt, other;
+        for (const std::string& f : found) {
+            std::string name = f.substr(f.find_last_of('\\') + 1);
+            if (name.find("idle") == std::string::npos) continue;
+            (name.rfind("mt", 0) == 0 ? mt : other).push_back(f);
+        }
+        idles.insert(idles.end(), mt.begin(), mt.end());
+        idles.insert(idles.end(), other.begin(), other.end());
+    }
     const Skeleton* sk = skeleton(info.skeleton, idles);
     if (!sk) { if (why) *why = "sin esqueleto " + info.skeleton; return false; }
     rig = sk->rig;

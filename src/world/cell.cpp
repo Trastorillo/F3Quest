@@ -22,6 +22,19 @@ bool GameData::read(const std::string& path, std::vector<uint8_t>& out) const {
     return false;
 }
 
+std::vector<std::string> GameData::list(const std::string& prefix, const std::string& suffix) const {
+    std::string pre = BsaArchive::normalize(prefix), suf = BsaArchive::normalize(suffix);
+    std::vector<std::string> out;
+    for (const auto& a : archives_)
+        for (const auto& e : a->entries())
+            if (e.path.size() >= pre.size() + suf.size() && e.path.compare(0, pre.size(), pre) == 0 &&
+                e.path.compare(e.path.size() - suf.size(), suf.size(), suf) == 0)
+                out.push_back(e.path);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 namespace {
 
 constexpr uint32_t kCocMarkerHeading = 0x00000032;  // marcador de destino de "coc" que tienen casi todas las celdas
@@ -181,7 +194,10 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
     for (const Record* ref : esm.cellChildren(*cell)) {
         bool isActor = ref->type == fourcc("ACHR") || ref->type == fourcc("ACRE");  // personaje o criatura
         if (ref->type != fourcc("REFR") && !isActor) continue;
-        if (!initiallyEnabled(esm, *ref)) continue;              // desactivada al empezar (o su padre)
+        if (!initiallyEnabled(esm, *ref)) {                      // desactivada al empezar (o su padre)
+            if (isActor) out.diagnostics["actor desactivado al empezar (lo activa un script)"]++;
+            continue;
+        }
         if (!esm.subRecords(*ref, subs, scratch)) continue;
         uint32_t baseId = 0;
         float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0}, scale = 1, radiusOverride = 0;
