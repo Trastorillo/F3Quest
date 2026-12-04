@@ -1,0 +1,4 @@
+build-pc/
+build-android/
+dist/
+*.apk

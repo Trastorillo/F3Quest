@@ -1,0 +1,26 @@
+package io.f3quest;
+
+import android.app.NativeActivity;
+
+/** Parte VR (código nativo con OpenXR). El código nativo le pide aquí los ficheros del usuario. */
+public class VrActivity extends NativeActivity {
+    private DataFolder data;
+
+    private DataFolder data() {
+        if (data == null) data = new DataFolder(this);
+        return data;
+    }
+
+    /** Llamado desde C++: descriptor de un fichero de Data, o -1 si no está. */
+    public int openDataFile(String name) {
+        return data().open(name);
+    }
+
+    public String getStartCell() {
+        return getSharedPreferences("f3quest", MODE_PRIVATE).getString("cell", "Vault101d");
+    }
+
+    public boolean getSnapTurn() {
+        return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("snap", false);
+    }
+}

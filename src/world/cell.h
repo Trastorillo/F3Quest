@@ -1,0 +1,102 @@
+// Monta una celda interior a partir de los datos del usuario: referencias del ESM, modelos de
+// los BSA y texturas. No hay nada del juego dentro del programa: todo sale de sus ficheros.
+#pragma once
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "data/bsa.h"
+#include "data/dds.h"
+#include "data/esm.h"
+#include "data/nif.h"
+
+namespace f3 {
+
+// Acceso a los ficheros del usuario (todos los BSA de la carpeta Data)
+class GameData {
+public:
+    bool addArchive(std::unique_ptr<BsaArchive> a);
+    bool read(const std::string& path, std::vector<uint8_t>& out) const;  // el último BSA añadido gana
+    size_t archiveCount() const { return archives_.size(); }
+
+private:
+    std::vector<std::unique_ptr<BsaArchive>> archives_;
+};
+
+constexpr int kMaxLightsPerObject = 8;
+
+// Esqueleto y animación de un personaje (compartidos entre los que usan el mismo esqueleto)
+struct ActorRig {
+    std::shared_ptr<const NifModel> skeleton;
+    std::shared_ptr<const KfAnim> anim;
+    PoseFix fix;
+};
+
+struct Placement {
+    int model;       // índice en CellScene::models
+    float m[16];     // matriz modelo -> mundo (columnas, espacio de Bethesda: Z arriba, unidades del juego)
+    float center[3] = {0, 0, 0};  // esfera envolvente en el mundo
+    float radius = 0;
+    int lights[kMaxLightsPerObject];  // índices en CellScene::lights que le afectan (las más fuertes)
+    int lightCount = 0;
+    bool hidden = false;  // puerta abierta: no se pinta ni choca
+    bool actor = false;   // personaje (NPC)
+    float animPhase = 0;  // desfase de la animación (s), para que no se muevan todos a la vez
+};
+
+struct PointLight {
+    float pos[3];
+    float color[3];  // lineal, ya multiplicado por la intensidad (FNAM)
+    float radius;
+    uint32_t flags;
+    uint32_t baseId;
+};
+
+// Puerta. Con destino (XTEL) lleva a otra celda; sin destino se abre y se cierra en el sitio.
+struct Door {
+    bool teleport = false;
+    bool open = false;
+    int placement = -1;          // índice en CellScene::placements (-1 si no se pinta)
+    float pos[3] = {0, 0, 0};
+    uint32_t refId = 0, baseId = 0;
+    uint32_t destRef = 0;        // puerta del otro lado
+    float destPos[3] = {0, 0, 0};  // donde aparece el jugador (unidades del juego)
+    float destRot[3] = {0, 0, 0};
+    std::string destCell;        // EditorID de la celda de destino
+    bool destInterior = false;   // de momento solo se puede ir a interiores
+    std::string name;            // FULL de la base ("Puerta de la Sala de...")
+};
+
+struct CellScene {
+    std::string cellEditorId;
+    std::vector<NifModel> models;
+    std::vector<std::string> textures;                 // rutas normalizadas
+    std::vector<std::vector<int>> shapeTexture;        // por modelo y forma: índice en textures o -1
+    std::vector<int> modelRig;                         // por modelo: índice en rigs o -1 (modelo fijo)
+    std::vector<ActorRig> rigs;
+    std::vector<Placement> placements;
+    std::vector<PointLight> lights;
+    std::vector<Door> doors;
+    // Iluminación de la celda (XCLL), en color lineal
+    float ambient[3] = {0.25f, 0.25f, 0.25f};
+    float directional[3] = {0, 0, 0};
+    float directionalDir[3] = {0, 0, 1};  // hacia la luz
+    float fogColor[3] = {0, 0, 0};
+    float fogNear = 0, fogFar = 0;
+    bool hasCellLighting = false;
+    std::vector<std::string> lightDebug;  // diagnóstico: DATA en hex de las primeras luces
+    float spawn[3] = {0, 0, 0};                        // posición inicial (unidades del juego)
+    float spawnYaw = 0;                                // radianes, giro sobre Z
+    bool hasSpawn = false;
+    size_t actors = 0;
+    size_t refsTotal = 0, refsWithoutModel = 0, modelsFailed = 0;
+    std::map<std::string, size_t> diagnostics;         // motivo -> veces (para la herramienta de PC)
+};
+
+bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cellEditorId, CellScene& out,
+               std::string* error = nullptr);
+
+}  // namespace f3

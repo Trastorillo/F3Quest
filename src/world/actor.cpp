@@ -1,0 +1,369 @@
+#include "actor.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+
+#include "data/bsa.h"
+#include "world/cell.h"
+
+namespace f3 {
+namespace {
+
+uint32_t rd32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24); }
+uint16_t rd16(const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); }
+float rdf(const uint8_t* p) {
+    float f;
+    std::memcpy(&f, p, 4);
+    return f;
+}
+std::string zstr(const SubRecord& s) {
+    return std::string(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+}
+std::string lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(uint8_t(c)));
+    return s;
+}
+
+// Ranuras del cuerpo (BMDT)
+constexpr uint32_t kSlotHead = 0x1, kSlotHair = 0x2, kSlotUpper = 0x4, kSlotLeftHand = 0x8, kSlotRightHand = 0x10;
+constexpr uint32_t kSlotHat = 0x400, kSlotMask = 0x4000;
+
+// Plantilla (ACBS, bytes 22-23)
+constexpr uint16_t kTplTraits = 0x1, kTplModel = 0x40, kTplInventory = 0x100;
+
+const char* kIdleAnim = "meshes\\characters\\_male\\locomotion\\mtidle.kf";
+
+}  // namespace
+
+bool initiallyEnabled(const EsmFile& esm, const Record& ref) {
+    const Record* r = &ref;
+    bool invert = false;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    for (int depth = 0; depth < 16 && r; ++depth) {
+        bool enabled = (r->flags & 0x800) == 0;
+        if (!enabled) return invert;
+        uint32_t parent = 0;
+        bool opposite = false;
+        if (esm.subRecords(*r, subs, scratch))
+            for (const SubRecord& s : subs)
+                if (s.type == fourcc("XESP") && s.size >= 5) {
+                    parent = rd32(s.data);
+                    opposite = (s.data[4] & 1) != 0;
+                }
+        if (!parent) return !invert;
+        // Activada si el padre lo está (o al revés, con la opción "opposite")
+        if (opposite) invert = !invert;
+        r = esm.byFormId(parent);
+    }
+    return !invert;
+}
+
+void rigWorld(const ActorRig& rig, float t, std::vector<NifXform>& world) {
+    std::map<std::string, KfKey> pose;
+    if (rig.anim && rig.anim->duration > 0) {
+        float d = rig.anim->duration;
+        t = std::fmod(t, d);
+        if (t < 0) t += d;
+        rig.anim->sample(t, pose);
+    }
+    PoseFix fix = rig.fix;
+    poseSkeleton(*rig.skeleton, pose, world, &fix);
+}
+
+void skinPalette(const NifSkin& skin, const std::vector<NifXform>& world, std::vector<NifXform>& out) {
+    out.resize(skin.bones.size());
+    for (size_t b = 0; b < skin.bones.size(); ++b) {
+        int n = b < skin.node.size() ? skin.node[b] : -1;
+        out[b] = (n >= 0 && size_t(n) < world.size()) ? world[size_t(n)] * skin.boneSkin[b] : NifXform();
+    }
+}
+
+uint32_t ActorBuilder::firstOfLeveled(uint32_t id, uint32_t wantType, int depth) {
+    const Record* r = esm_.byFormId(id);
+    if (!r || depth > 6) return 0;
+    if (r->type == wantType) return id;
+    if (r->type != fourcc("LVLI") && r->type != fourcc("LVLN")) return 0;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!esm_.subRecords(*r, subs, scratch)) return 0;
+    for (const SubRecord& s : subs)
+        if (s.type == fourcc("LVLO") && s.size >= 8)
+            if (uint32_t got = firstOfLeveled(rd32(s.data + 4), wantType, depth + 1)) return got;
+    return 0;
+}
+
+bool ActorBuilder::resolveNpc(const Record& npc, NpcInfo& info, int depth) {
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (depth > 6 || !esm_.subRecords(npc, subs, scratch)) return false;
+    uint16_t tpl = 0;
+    uint32_t tplId = 0;
+    uint32_t flags = 0;
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("ACBS") && s.size >= 24) {
+            flags = rd32(s.data);
+            tpl = rd16(s.data + 22);
+        } else if (s.type == fourcc("TPLT") && s.size >= 4) {
+            tplId = rd32(s.data);
+        }
+    }
+    NpcInfo base;
+    bool hasBase = false;
+    if (tplId && tpl) {
+        uint32_t t = firstOfLeveled(tplId, fourcc("NPC_"), 0);
+        if (const Record* tr = t ? esm_.byFormId(t) : nullptr) hasBase = resolveNpc(*tr, base, depth + 1);
+    }
+    bool useTraits = hasBase && (tpl & kTplTraits);
+    bool useInv = hasBase && (tpl & kTplInventory);
+    bool useModel = hasBase && (tpl & kTplModel);
+    info.female = useTraits ? base.female : (flags & 1) != 0;
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("RNAM") && s.size >= 4 && !useTraits) info.race = rd32(s.data);
+        else if (s.type == fourcc("HNAM") && s.size >= 4 && !useTraits) info.hair = rd32(s.data);
+        else if (s.type == fourcc("ENAM") && s.size >= 4 && !useTraits) info.eyes = rd32(s.data);
+        else if (s.type == fourcc("HCLR") && s.size >= 3 && !useTraits) {
+            info.hasHairColor = true;
+            for (int k = 0; k < 3; ++k) info.hairColor[k] = s.data[k] / 255.0f;
+        } else if (s.type == fourcc("CNTO") && s.size >= 8 && !useInv) {
+            info.items.push_back(rd32(s.data));
+        } else if (s.type == fourcc("MODL") && !useModel) {
+            info.skeleton = zstr(s);
+        }
+    }
+    if (useTraits) {
+        info.race = base.race;
+        info.hair = base.hair;
+        info.eyes = base.eyes;
+        info.hasHairColor = base.hasHairColor;
+        std::memcpy(info.hairColor, base.hairColor, sizeof(info.hairColor));
+    }
+    if (useInv) info.items = base.items;
+    if (useModel) info.skeleton = base.skeleton;
+    return info.race != 0;
+}
+
+bool ActorBuilder::loadModel(const std::string& path, NifModel& out) {
+    std::vector<uint8_t> bytes;
+    std::string key = BsaArchive::normalize(path);
+    if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
+    return data_.read(key, bytes) && loadNif(bytes.data(), bytes.size(), out, nullptr);
+}
+
+const ActorBuilder::Skeleton* ActorBuilder::skeleton(const std::string& path) {
+    std::string key = lower(path);
+    auto it = skeletons_.find(key);
+    if (it != skeletons_.end()) return it->second.get();
+    auto& slot = skeletons_[key];
+    auto skel = std::make_shared<NifModel>();
+    if (!loadModel(path, *skel) || skel->nodes.empty()) return nullptr;
+    auto anim = std::make_shared<KfAnim>();
+    std::vector<uint8_t> bytes;
+    if (!data_.read(kIdleAnim, bytes) || !loadKf(bytes.data(), bytes.size(), *anim, nullptr)) anim.reset();
+    auto sk = std::make_unique<Skeleton>();
+    std::map<std::string, KfKey> pose;
+    if (anim) anim->sample(0, pose);
+    std::vector<NifXform> world;
+    poseSkeleton(*skel, pose, world, &sk->rig.fix);
+    for (size_t i = 0; i < skel->nodes.size(); ++i) {
+        std::string n = lower(skel->nodes[i].name);
+        sk->frame0[n] = world[i];
+        sk->index.emplace(n, int(i));
+    }
+    sk->rig.skeleton = skel;
+    sk->rig.anim = anim;
+    slot = std::move(sk);
+    return slot.get();
+}
+
+bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, float& scale, ActorRig& rig, std::string* why) {
+    out = {};
+    scale = 1;
+    NpcInfo info;
+    if (!resolveNpc(npc, info, 0)) { if (why) *why = "sin raza"; return false; }
+    if (info.skeleton.empty()) info.skeleton = "characters\\_male\\skeleton.nif";
+    const Record* race = esm_.byFormId(info.race);
+    if (!race || race->type != fourcc("RACE")) { if (why) *why = "raza desconocida"; return false; }
+
+    // Raza: cabeza (NAM0) y cuerpo (NAM1), cada uno con su parte de hombre (MNAM) y de mujer (FNAM).
+    // Cada pieza empieza con INDX y lleva MODL y/o ICON (textura).
+    struct Part { std::string model, texture; };
+    std::map<int, Part> head, body;
+    {
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        esm_.subRecords(*race, subs, scratch);
+        int section = -1;  // 0 cabeza, 1 cuerpo
+        bool sexOk = false;
+        int index = -1;
+        for (const SubRecord& s : subs) {
+            if (s.type == fourcc("NAM0")) { section = 0; index = -1; }
+            else if (s.type == fourcc("NAM1")) { section = 1; index = -1; }
+            else if (s.type == fourcc("MNAM")) { sexOk = !info.female; index = -1; }
+            else if (s.type == fourcc("FNAM")) { sexOk = info.female; index = -1; }
+            else if (s.type == fourcc("INDX") && s.size >= 4) index = int(rd32(s.data));
+            else if (s.type == fourcc("DATA") && s.size >= 28 && section < 0)
+                scale = rdf(s.data + (info.female ? 24 : 20));
+            else if ((s.type == fourcc("MODL") || s.type == fourcc("ICON")) && section >= 0 && sexOk && index >= 0) {
+                Part& p = (section == 0 ? head : body)[index];
+                (s.type == fourcc("MODL") ? p.model : p.texture) = zstr(s);
+            }
+        }
+    }
+    if (!(scale > 0.3f && scale < 3.0f)) scale = 1;
+
+    // Ropa: lo primero de cada ranura en el inventario
+    uint32_t taken = 0;
+    std::vector<std::pair<std::string, uint32_t>> armor;
+    for (uint32_t item : info.items) {
+        uint32_t id = firstOfLeveled(item, fourcc("ARMO"), 0);
+        const Record* a = id ? esm_.byFormId(id) : nullptr;
+        if (!a) continue;
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (!esm_.subRecords(*a, subs, scratch)) continue;
+        uint32_t slots = 0;
+        std::string male, female;
+        for (const SubRecord& s : subs) {
+            if (s.type == fourcc("BMDT") && s.size >= 4) slots = rd32(s.data);
+            else if (s.type == fourcc("MODL")) male = zstr(s);
+            else if (s.type == fourcc("MOD3")) female = zstr(s);
+        }
+        std::string m = info.female && !female.empty() ? female : male;
+        if (!slots || (slots & taken) || m.empty()) continue;
+        taken |= slots;
+        armor.push_back({m, slots});
+    }
+
+    // Textura de los ojos (EYES)
+    std::string eyeTex;
+    if (const Record* e = info.eyes ? esm_.byFormId(info.eyes) : nullptr) {
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (esm_.subRecords(*e, subs, scratch))
+            for (const SubRecord& s : subs)
+                if (s.type == fourcc("ICON")) eyeTex = zstr(s);
+    }
+
+    // Piezas: (modelo, textura que sustituye a la del NIF, tinte de pelo, dónde cuelgan sus partes rígidas).
+    // Las partes rígidas vienen en el espacio de un hueso: el pelo y los sombreros en el de la malla de la cabeza
+    // (ejes del cuerpo, origen a la altura de la cabeza), los ojos en el del hueso de la cabeza y el Pip-Boy en el
+    // del antebrazo izquierdo.
+    enum Attach { kRoot, kHeadBone, kHeadSkin, kForearm };
+    constexpr uint32_t kHeadSlots = kSlotHead | kSlotHair | kSlotHat | kSlotMask | 0x800 | 0x200;
+    constexpr uint32_t kSlotPipBoy = 0x40;
+    struct Piece { std::string model, texture; bool hair; Attach attach; };
+    std::vector<Piece> pieces;
+    for (const auto& [m, slots] : armor)
+        pieces.push_back({m, "", false, (slots & kSlotPipBoy) ? kForearm : (slots & kHeadSlots) ? kHeadSkin : kRoot});
+    if (!(taken & kSlotUpper) && !body[0].model.empty()) pieces.push_back({body[0].model, body[0].texture, false, kRoot});
+    if (!(taken & kSlotLeftHand) && !body[1].model.empty()) pieces.push_back({body[1].model, body[1].texture, false, kRoot});
+    if (!(taken & kSlotRightHand) && !body[2].model.empty()) pieces.push_back({body[2].model, body[2].texture, false, kRoot});
+    if (!(taken & (kSlotHead | kSlotMask)) && !head[0].model.empty()) {
+        pieces.push_back({head[0].model, head[0].texture, false, kHeadSkin});
+        for (int e : {6, 7})  // ojos
+            if (!head[e].model.empty()) pieces.push_back({head[e].model, eyeTex, false, kHeadBone});
+    }
+    if (!(taken & (kSlotHair | kSlotHat)) && info.hair) {
+        if (const Record* h = esm_.byFormId(info.hair)) {
+            std::vector<SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            if (esm_.subRecords(*h, subs, scratch))
+                for (const SubRecord& s : subs)
+                    if (s.type == fourcc("MODL")) { pieces.push_back({zstr(s), "", true, kHeadSkin}); break; }
+        }
+    }
+    if (pieces.empty()) { if (why) *why = "sin piezas"; return false; }
+
+    const Skeleton* sk = skeleton(info.skeleton);
+    if (!sk) { if (why) *why = "sin esqueleto " + info.skeleton; return false; }
+    rig = sk->rig;
+    const auto* bones = &sk->frame0;
+    auto nodeOf = [&](const std::string& bone) {
+        auto it = sk->index.find(lower(bone));
+        return it == sk->index.end() ? 0 : it->second;  // como el juego: hueso que falta -> raíz del esqueleto
+    };
+
+    NifXform headBone, forearm;
+    if (auto hb = bones->find("bip01 head"); hb != bones->end()) headBone = hb->second;
+    if (auto fb = bones->find("bip01 l forearm"); fb != bones->end()) forearm = fb->second;
+    // Espacio de la malla de la cabeza -> actor: hueso de la cabeza posado · (malla -> hueso) de la piel de la cabeza
+    NifXform headSkin = headBone;
+    NifXform headBoneInv = headBone.inverse();
+    {
+        NifModel hm;
+        std::string hp = head[0].model.empty() ? std::string() : head[0].model;
+        if (!hp.empty() && loadModel(hp, hm))
+            for (const NifShape& sh : hm.shapes) {
+                if (!sh.skinned) continue;
+                for (size_t b = 0; b < sh.skin.bones.size(); ++b)
+                    if (lower(sh.skin.bones[b]) == "bip01 head") headSkin = headBone * sh.skin.boneSkin[b];
+                break;
+            }
+    }
+
+    key = lower(info.skeleton);
+    for (const Piece& p : pieces) key += "|" + lower(p.model) + "#" + lower(p.texture);
+    if (info.hasHairColor) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "|hc%.2f,%.2f,%.2f", info.hairColor[0], info.hairColor[1], info.hairColor[2]);
+        key += buf;
+    }
+
+    for (const Piece& p : pieces) {
+        NifModel m;
+        if (!loadModel(p.model, m)) continue;
+        poseSkinnedShapes(m, [](const void* ctx, const std::string& bone, NifXform& w) {
+            const auto& b = *static_cast<const std::map<std::string, NifXform>*>(ctx);
+            auto it = b.find(lower(bone));
+            if (it == b.end()) return false;
+            w = it->second;
+            return true;
+        }, bones);
+        for (NifShape& sh : m.shapes) {
+            // Tapas de desmembramiento: solo se ven al cortar un miembro
+            if (lower(sh.diffuse).find("\\gore\\") != std::string::npos) continue;
+            if (!p.texture.empty()) {
+                std::string t = p.texture;
+                if (lower(t).rfind("textures\\", 0) != 0) t = "textures\\" + t;
+                sh.diffuse = t;
+            }
+            if (p.hair && info.hasHairColor) {
+                size_t nv = sh.positions.size() / 3;
+                sh.colors.assign(nv * 4, 255);
+                for (size_t v = 0; v < nv; ++v)
+                    for (int k = 0; k < 3; ++k) sh.colors[v * 4 + k] = uint8_t(info.hairColor[k] * 255.0f + 0.5f);
+            }
+            // Parte rígida: cuelga de su hueso. Se convierte en una piel de un solo hueso para animarla igual.
+            if (!sh.skinned) {
+                const char* bone = p.attach == kForearm ? "bip01 l forearm" : p.attach == kRoot ? "" : "bip01 head";
+                NifXform toBone;  // espacio de la pieza -> espacio del hueso
+                if (p.attach == kHeadSkin) toBone = headBoneInv * headSkin;
+                size_t nv = sh.positions.size() / 3;
+                sh.rawPositions = sh.positions;
+                sh.rawNormals = sh.normals;
+                sh.skin = {};
+                sh.skin.bones.push_back(bone);
+                sh.skin.boneSkin.push_back(toBone);
+                sh.skin.vBone.assign(nv * 4, 0);
+                sh.skin.vWeight.assign(nv * 4, 0.0f);
+                for (size_t v = 0; v < nv; ++v) sh.skin.vWeight[v * 4] = 1.0f;
+                sh.skinned = true;
+                NifXform x = (p.attach == kRoot ? NifXform() : bones->count(bone) ? bones->at(bone) : NifXform()) * toBone;
+                if (p.attach == kRoot) x = NifXform();
+                for (size_t v = 0; v < nv; ++v) x.apply(&sh.positions[v * 3], &sh.positions[v * 3]);
+                if (sh.normals.size() == nv * 3)
+                    for (size_t v = 0; v < nv; ++v) x.applyDir(&sh.normals[v * 3], &sh.normals[v * 3]);
+            }
+            sh.skin.node.clear();
+            for (const std::string& b : sh.skin.bones) sh.skin.node.push_back(b.empty() ? -1 : nodeOf(b));
+            out.shapes.push_back(std::move(sh));
+        }
+    }
+    if (out.shapes.empty()) { if (why) *why = "piezas sin geometría"; return false; }
+    return true;
+}
+
+}  // namespace f3

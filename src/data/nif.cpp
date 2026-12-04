@@ -1,0 +1,846 @@
+#include "nif.h"
+
+#include <cstdio>
+#include <cctype>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <functional>
+
+namespace f3 {
+
+NifXform NifXform::operator*(const NifXform& c) const {
+    NifXform o;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            o.r[i * 3 + j] = r[i * 3 + 0] * c.r[0 * 3 + j] + r[i * 3 + 1] * c.r[1 * 3 + j] + r[i * 3 + 2] * c.r[2 * 3 + j];
+    for (int i = 0; i < 3; ++i)
+        o.t[i] = t[i] + s * (r[i * 3 + 0] * c.t[0] + r[i * 3 + 1] * c.t[1] + r[i * 3 + 2] * c.t[2]);
+    o.s = s * c.s;
+    return o;
+}
+
+NifXform NifXform::inverse() const {
+    NifXform o;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) o.r[i * 3 + j] = r[j * 3 + i];
+    o.s = s != 0 ? 1.0f / s : 1.0f;
+    for (int i = 0; i < 3; ++i)
+        o.t[i] = -o.s * (o.r[i * 3 + 0] * t[0] + o.r[i * 3 + 1] * t[1] + o.r[i * 3 + 2] * t[2]);
+    return o;
+}
+
+void NifXform::apply(const float* in, float* out) const {
+    float v[3];
+    for (int i = 0; i < 3; ++i) v[i] = t[i] + s * (r[i * 3 + 0] * in[0] + r[i * 3 + 1] * in[1] + r[i * 3 + 2] * in[2]);
+    out[0] = v[0]; out[1] = v[1]; out[2] = v[2];
+}
+
+void NifXform::applyDir(const float* in, float* out) const {
+    float v[3];
+    for (int i = 0; i < 3; ++i) v[i] = r[i * 3 + 0] * in[0] + r[i * 3 + 1] * in[1] + r[i * 3 + 2] * in[2];
+    out[0] = v[0]; out[1] = v[1]; out[2] = v[2];
+}
+
+int NifModel::findNode(const std::string& name) const {
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        const std::string& n = nodes[i].name;
+        if (n.size() != name.size()) continue;
+        bool eq = true;
+        for (size_t k = 0; k < n.size() && eq; ++k) eq = std::tolower(uint8_t(n[k])) == std::tolower(uint8_t(name[k]));
+        if (eq) return int(i);
+    }
+    return -1;
+}
+
+void poseSkinnedShapes(NifModel& model, BonePoseFn pose, const void* ctx) {
+    for (NifShape& sh : model.shapes) {
+        if (!sh.skinned) continue;
+        const NifSkin& sk = sh.skin;
+        size_t nb = sk.bones.size();
+        std::vector<NifXform> m(nb);
+        for (size_t b = 0; b < nb; ++b) {
+            NifXform world;
+            if (!pose || !pose(ctx, sk.bones[b], world)) {
+                int n = model.findNode(sk.bones[b]);
+                if (n >= 0) world = model.nodes[size_t(n)].world;
+            }
+            m[b] = world * sk.boneSkin[b];  // la global (raíz -> piel) no se aplica: el hueso ya da el mundo
+        }
+        size_t nv = sh.rawPositions.size() / 3;
+        sh.positions.assign(nv * 3, 0.0f);
+        bool nrm = sh.rawNormals.size() == nv * 3;
+        if (nrm) sh.normals.assign(nv * 3, 0.0f);
+        for (size_t v = 0; v < nv; ++v) {
+            float tot = 0;
+            for (int k = 0; k < 4; ++k) {
+                float w = sk.vWeight[v * 4 + k];
+                if (w <= 0) continue;
+                const NifXform& x = m[sk.vBone[v * 4 + k]];
+                float p[3], n[3];
+                x.apply(&sh.rawPositions[v * 3], p);
+                for (int c = 0; c < 3; ++c) sh.positions[v * 3 + c] += p[c] * w;
+                if (nrm) {
+                    x.applyDir(&sh.rawNormals[v * 3], n);
+                    for (int c = 0; c < 3; ++c) sh.normals[v * 3 + c] += n[c] * w;
+                }
+                tot += w;
+            }
+            if (tot > 0 && tot != 1) {
+                for (int c = 0; c < 3; ++c) sh.positions[v * 3 + c] /= tot;
+            } else if (tot == 0) {
+                std::memcpy(&sh.positions[v * 3], &sh.rawPositions[v * 3], 12);
+            }
+        }
+    }
+}
+
+namespace {
+
+struct Reader {
+    const uint8_t* p;
+    size_t len;
+    size_t pos = 0;
+    bool bad = false;
+
+    bool need(size_t n) {
+        if (pos + n > len) { bad = true; return false; }
+        return true;
+    }
+    uint8_t u8() { if (!need(1)) return 0; return p[pos++]; }
+    uint16_t u16() { if (!need(2)) return 0; uint16_t v; std::memcpy(&v, p + pos, 2); pos += 2; return v; }
+    uint32_t u32() { if (!need(4)) return 0; uint32_t v; std::memcpy(&v, p + pos, 4); pos += 4; return v; }
+    int32_t i32() { return int32_t(u32()); }
+    float f32() { if (!need(4)) return 0; float v; std::memcpy(&v, p + pos, 4); pos += 4; return v; }
+    void skip(size_t n) { if (need(n)) pos += n; }
+    std::string sized() {
+        uint32_t n = u32();
+        if (!need(n)) return {};
+        std::string s(reinterpret_cast<const char*>(p + pos), n);
+        pos += n;
+        return s;
+    }
+    std::string shortStr() {
+        uint8_t n = u8();
+        if (!need(n)) return {};
+        std::string s(reinterpret_cast<const char*>(p + pos), n);
+        pos += n;
+        while (!s.empty() && s.back() == '\0') s.pop_back();
+        return s;
+    }
+    void floats(std::vector<float>& v, size_t n) {
+        if (!need(n * 4)) return;
+        size_t old = v.size();
+        v.resize(old + n);
+        std::memcpy(v.data() + old, p + pos, n * 4);
+        pos += n * 4;
+    }
+};
+
+using Xform = NifXform;
+
+struct AvObject {
+    int32_t name = -1;
+    uint32_t flags = 0;
+    Xform xf;
+    std::vector<int32_t> properties;
+};
+
+void setErr(std::string* e, const std::string& m) {
+    if (e) *e = m;
+}
+
+bool endsWith(const std::string& s, const char* suf) {
+    size_t n = std::strlen(suf);
+    return s.size() >= n && s.compare(s.size() - n, n, suf) == 0;
+}
+
+// NiObjectNET + NiAVObject (Fallout 3: flags de 32 bits, lista de propiedades)
+void readAvObject(Reader& r, AvObject& o) {
+    o.name = r.i32();              // nombre (índice en la tabla de cadenas)
+    uint32_t nExtra = r.u32();
+    r.skip(size_t(nExtra) * 4);    // extra data
+    r.i32();                       // controlador
+    o.flags = r.u32();
+    o.xf.t[0] = r.f32(); o.xf.t[1] = r.f32(); o.xf.t[2] = r.f32();
+    for (float& v : o.xf.r) v = r.f32();
+    o.xf.s = r.f32();
+    uint32_t nProps = r.u32();
+    if (nProps > 64) { r.bad = true; return; }
+    for (uint32_t i = 0; i < nProps; ++i) o.properties.push_back(r.i32());
+    r.i32();                       // objeto de colisión
+}
+
+struct Header {
+    std::vector<std::string> typeNames;
+    std::vector<uint16_t> blockType;
+    std::vector<uint32_t> blockSize;
+    std::vector<size_t> blockStart;
+    std::vector<std::string> strings;  // tabla de cadenas (nombres de nodos, etc.)
+};
+
+bool parseHeader(const uint8_t* data, size_t size, Header& h, std::string* error) {
+    Reader r{data, size};
+    // Línea de texto de la cabecera
+    const char* nl = static_cast<const char*>(std::memchr(data, '\n', size < 128 ? size : 128));
+    if (!nl) { setErr(error, "no es un NIF"); return false; }
+    r.pos = size_t(nl - reinterpret_cast<const char*>(data)) + 1;
+    uint32_t version = r.u32();
+    if (version != 0x14020007) { setErr(error, "versión NIF no soportada"); return false; }
+    r.u8();                         // endian
+    uint32_t userVersion = r.u32();
+    uint32_t numBlocks = r.u32();
+    uint32_t bsVersion = 0;
+    if (userVersion >= 10) {
+        bsVersion = r.u32();
+        r.shortStr(); r.shortStr(); r.shortStr();  // autor, scripts de exportación
+    }
+    if (bsVersion != 34) { setErr(error, "BS version " + std::to_string(bsVersion) + " no es de Fallout 3"); return false; }
+    uint16_t numTypes = r.u16();
+    h.typeNames.resize(numTypes);
+    for (auto& t : h.typeNames) t = r.sized();
+    h.blockType.resize(numBlocks);
+    for (auto& t : h.blockType) t = r.u16() & 0x7FFF;
+    h.blockSize.resize(numBlocks);
+    for (auto& s : h.blockSize) s = r.u32();
+    uint32_t numStrings = r.u32();
+    r.u32();  // longitud máxima
+    for (uint32_t i = 0; i < numStrings && !r.bad; ++i) h.strings.push_back(r.sized());
+    uint32_t numGroups = r.u32();
+    r.skip(size_t(numGroups) * 4);
+    if (r.bad) { setErr(error, "cabecera NIF truncada"); return false; }
+
+    h.blockStart.resize(numBlocks);
+    size_t pos = r.pos;
+    for (uint32_t i = 0; i < numBlocks; ++i) {
+        if (h.blockType[i] >= numTypes) { setErr(error, "tipo de bloque inválido"); return false; }
+        h.blockStart[i] = pos;
+        pos += h.blockSize[i];
+    }
+    if (pos > size) { setErr(error, "bloques NIF truncados"); return false; }
+    return true;
+}
+
+}  // namespace
+
+bool dumpNifBlocks(const uint8_t* data, size_t size, const std::string& type, std::string& out) {
+    Header h;
+    if (!parseHeader(data, size, h, nullptr)) return false;
+    char line[128];
+    for (size_t b = 0; b < h.blockType.size(); ++b) {
+        const std::string& t = h.typeNames[h.blockType[b]];
+        if (!type.empty() && t != type) continue;
+        std::snprintf(line, sizeof(line), "bloque %zu %s (%u bytes)\n", b, t.c_str(), h.blockSize[b]);
+        out += line;
+        const uint8_t* p = data + h.blockStart[b];
+        for (uint32_t i = 0; i < h.blockSize[b] && i < 256; i += 16) {
+            std::string hex, txt;
+            for (uint32_t j = i; j < i + 16 && j < h.blockSize[b]; ++j) {
+                std::snprintf(line, sizeof(line), "%02x ", p[j]);
+                hex += line;
+                txt += (p[j] >= 32 && p[j] < 127) ? char(p[j]) : '.';
+            }
+            std::snprintf(line, sizeof(line), "  %04x  %-48s %s\n", i, hex.c_str(), txt.c_str());
+            out += line;
+        }
+    }
+    return true;
+}
+
+bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error) {
+    out = {};
+    Header h;
+    if (!parseHeader(data, size, h, error)) return false;
+    const auto& typeNames = h.typeNames;
+    const auto& blockType = h.blockType;
+    const auto& blockSize = h.blockSize;
+    const auto& blockStart = h.blockStart;
+    uint32_t numBlocks = uint32_t(blockType.size());
+
+    auto typeOf = [&](int32_t b) -> const std::string& {
+        static const std::string none;
+        return (b >= 0 && uint32_t(b) < numBlocks) ? typeNames[blockType[b]] : none;
+    };
+    auto blockReader = [&](int32_t b) { return Reader{data + blockStart[b], blockSize[b]}; };
+
+    // Textura difusa y modo alfa a partir de la lista de propiedades
+    auto shadeInfo = [&](const std::vector<int32_t>& props, NifShape& sh) {
+        for (int32_t pr : props) {
+            const std::string& t = typeOf(pr);
+            if (!sh.propertyTypes.empty()) sh.propertyTypes += ',';
+            sh.propertyTypes += t;
+            if (t == "NiAlphaProperty") {
+                Reader a = blockReader(pr);
+                a.i32(); a.skip(size_t(a.u32()) * 4); a.i32();
+                uint16_t fl = a.u16();
+                uint8_t ref = a.u8();
+                sh.alphaBlend = (fl & 1) != 0;
+                sh.blendSrc = uint8_t((fl >> 1) & 0xF);
+                sh.blendDst = uint8_t((fl >> 5) & 0xF);
+                sh.alphaTest = (fl & 0x200) != 0;
+                sh.alphaRef = ref;
+            } else if (t == "NiStencilProperty") {
+                // Bits 10-11 de las flags: modo de caras (3 = las dos). En la práctica, Fallout 3 solo la usa
+                // para pintar las dos caras.
+                Reader s = blockReader(pr);
+                s.i32(); s.skip(size_t(s.u32()) * 4); s.i32();
+                uint16_t fl = s.u16();
+                int mode = (fl >> 10) & 3;
+                sh.doubleSided = s.bad || mode == 3 || mode == 0;
+            } else if (t == "NiMaterialProperty") {
+                // Fallout 3: sin colores ambiente/difuso; especular, emisivo, brillo, alfa, multiplicador
+                Reader m = blockReader(pr);
+                m.i32(); m.skip(size_t(m.u32()) * 4); m.i32();
+                m.skip(12);  // especular
+                float e[3] = {m.f32(), m.f32(), m.f32()};
+                m.f32();     // brillo
+                float alpha = m.f32();
+                float mult = m.f32();
+                if (!m.bad) {
+                    for (int k = 0; k < 3; ++k) sh.emissive[k] = e[k] * mult;
+                    sh.materialAlpha = alpha;
+                }
+            } else if (t == "BSShaderPPLightingProperty") {
+                Reader s = blockReader(pr);
+                s.i32(); s.skip(size_t(s.u32()) * 4); s.i32();  // NiObjectNET
+                s.u16();                                        // flags de NiShadeProperty
+                s.u32(); s.u32(); s.u32(); s.f32();             // tipo, flags, flags2, escala del mapa de entorno
+                s.u32();                                        // modo de repetición de textura
+                int32_t set = s.i32();
+                if (typeOf(set) == "BSShaderTextureSet") {
+                    Reader ts = blockReader(set);
+                    int32_t n = ts.i32();
+                    if (n > 0 && n < 16) sh.diffuse = ts.sized();
+                }
+            } else if (t == "BSShaderNoLightingProperty") {
+                Reader s = blockReader(pr);
+                s.i32(); s.skip(size_t(s.u32()) * 4); s.i32();
+                s.u16();
+                s.u32(); s.u32(); s.u32(); s.f32();
+                s.u32();
+                sh.diffuse = s.sized();  // a menudo vacío: entonces se pinta con colores de vértice y material
+                sh.unlit = true;
+            } else if (t == "NiTexturingProperty" && sh.diffuse.empty()) {
+                // poco habitual en Fallout 3; se deja sin textura
+            }
+        }
+    };
+
+    auto readGeometry = [&](int32_t dataBlock, const Xform& xf, NifShape& sh) -> bool {
+        const std::string& t = typeOf(dataBlock);
+        bool strips = t == "NiTriStripsData";
+        if (!strips && t != "NiTriShapeData") return false;
+        Reader g = blockReader(dataBlock);
+        g.i32();                 // id de grupo
+        uint16_t nv = g.u16();
+        g.u8(); g.u8();          // keep / compress flags
+        bool hasVerts = g.u8() != 0;
+        std::vector<float> pos, nrm, uv, col;
+        if (hasVerts) g.floats(pos, size_t(nv) * 3);
+        uint16_t bsFlags = g.u16();
+        bool hasNormals = g.u8() != 0;
+        if (hasNormals) {
+            g.floats(nrm, size_t(nv) * 3);
+            if (bsFlags & 0x1000) g.skip(size_t(nv) * 24);  // tangentes y bitangentes
+        }
+        g.skip(16);              // centro y radio
+        bool hasColors = g.u8() != 0;
+        if (hasColors) g.floats(col, size_t(nv) * 4);
+        int uvSets = bsFlags & 1;
+        if (uvSets) {
+            g.floats(uv, size_t(nv) * 2);
+        }
+        g.u16();                 // consistency flags
+        g.i32();                 // additional data
+        uint16_t numTris = g.u16();
+        std::vector<uint16_t> idx;
+        if (!strips) {
+            g.u32();             // nº de puntos
+            bool hasTris = g.u8() != 0;
+            if (hasTris) {
+                idx.resize(size_t(numTris) * 3);
+                for (auto& v : idx) v = g.u16();
+            }
+        } else {
+            uint16_t numStrips = g.u16();
+            std::vector<uint16_t> lens(numStrips);
+            for (auto& l : lens) l = g.u16();
+            bool hasPoints = g.u8() != 0;
+            if (hasPoints) {
+                for (uint16_t l : lens) {
+                    std::vector<uint16_t> s(l);
+                    for (auto& v : s) v = g.u16();
+                    for (size_t k = 2; k < s.size(); ++k) {
+                        uint16_t a = s[k - 2], b = s[k - 1], c = s[k];
+                        if (a == b || b == c || a == c) continue;
+                        if (k & 1) { idx.push_back(a); idx.push_back(c); idx.push_back(b); }
+                        else { idx.push_back(a); idx.push_back(b); idx.push_back(c); }
+                    }
+                }
+            }
+        }
+        if (g.bad || pos.empty() || idx.empty()) return false;
+        for (uint16_t i : idx)
+            if (i >= nv) return false;
+
+        sh.positions.resize(pos.size());
+        for (size_t v = 0; v < nv; ++v) xf.apply(&pos[v * 3], &sh.positions[v * 3]);
+        if (!nrm.empty()) {
+            sh.normals.resize(nrm.size());
+            for (size_t v = 0; v < nv; ++v) xf.applyDir(&nrm[v * 3], &sh.normals[v * 3]);
+        }
+        sh.uvs = std::move(uv);
+        if (col.size() == size_t(nv) * 4) {
+            sh.colors.resize(col.size());
+            for (size_t k = 0; k < col.size(); ++k) {
+                float c = col[k] < 0 ? 0 : col[k] > 1 ? 1 : col[k];
+                sh.colors[k] = uint8_t(c * 255.0f + 0.5f);
+            }
+        }
+        sh.indices = std::move(idx);
+        return true;
+    };
+
+    std::vector<bool> visited(numBlocks, false);
+    auto nameOf = [&](int32_t idx) -> std::string {
+        return (idx >= 0 && size_t(idx) < h.strings.size()) ? h.strings[size_t(idx)] : std::string();
+    };
+
+    // NiSkinInstance / BSDismemberSkinInstance + NiSkinData -> NifSkin. false si no se entiende.
+    auto readSkin = [&](int32_t inst, size_t nv, NifSkin& sk) -> bool {
+        const std::string& it = typeOf(inst);
+        if (it != "NiSkinInstance" && it != "BSDismemberSkinInstance") return false;
+        Reader r = blockReader(inst);
+        int32_t dataRef = r.i32();
+        r.i32();  // partición
+        r.i32();  // raíz del esqueleto
+        uint32_t nb = r.u32();
+        if (r.bad || nb > 256) return false;
+        std::vector<int32_t> boneRefs(nb);
+        for (auto& b : boneRefs) b = r.i32();
+        for (int32_t b : boneRefs) {
+            if (b < 0 || uint32_t(b) >= numBlocks) return false;
+            Reader nr = blockReader(b);
+            sk.bones.push_back(nameOf(nr.i32()));
+        }
+        if (typeOf(dataRef) != "NiSkinData") return false;
+        Reader d = blockReader(dataRef);
+        auto readXf = [&](Xform& x) {
+            for (float& v : x.r) v = d.f32();
+            for (float& v : x.t) v = d.f32();
+            x.s = d.f32();
+        };
+        readXf(sk.overall);
+        uint32_t nb2 = d.u32();
+        bool hasWeights = d.u8() != 0;
+        if (nb2 != nb || !hasWeights) return false;
+        sk.boneSkin.resize(nb);
+        sk.vBone.assign(nv * 4, 0);
+        sk.vWeight.assign(nv * 4, 0.0f);
+        for (uint32_t b = 0; b < nb; ++b) {
+            readXf(sk.boneSkin[b]);
+            d.skip(16);  // esfera envolvente
+            uint16_t n = d.u16();
+            for (uint16_t k = 0; k < n; ++k) {
+                uint16_t v = d.u16();
+                float w = d.f32();
+                if (v >= nv || w <= 0) continue;
+                // Se guardan los 4 pesos mayores
+                int slot = -1;
+                for (int q = 0; q < 4; ++q)
+                    if (sk.vWeight[v * 4 + q] == 0) { slot = q; break; }
+                if (slot < 0) {
+                    int lo = 0;
+                    for (int q = 1; q < 4; ++q)
+                        if (sk.vWeight[v * 4 + q] < sk.vWeight[v * 4 + lo]) lo = q;
+                    if (sk.vWeight[v * 4 + lo] >= w) continue;
+                    slot = lo;
+                }
+                sk.vBone[v * 4 + slot] = uint16_t(b);
+                sk.vWeight[v * 4 + slot] = w;
+            }
+        }
+        return !d.bad;
+    };
+
+    std::function<void(int32_t, const Xform&, int)> walk = [&](int32_t b, const Xform& parent, int parentNode) {
+        if (b < 0 || uint32_t(b) >= numBlocks || visited[b]) return;
+        visited[b] = true;
+        const std::string& t = typeOf(b);
+        bool isNode = endsWith(t, "Node");
+        bool isGeom = t == "NiTriShape" || t == "NiTriStrips";
+        if (!isNode && !isGeom) return;
+        Reader rd = blockReader(b);
+        AvObject av;
+        readAvObject(rd, av);
+        if (rd.bad || (av.flags & 1)) return;  // oculto
+        std::string name = (av.name >= 0 && size_t(av.name) < h.strings.size()) ? h.strings[size_t(av.name)] : "";
+        // Los nodos "EditorMarker" solo se ven en el editor del juego: el motor los descarta por el nombre.
+        if (name.size() >= 12) {
+            std::string low = name.substr(0, 12);
+            for (char& ch : low) ch = char(std::tolower(uint8_t(ch)));
+            if (low == "editormarker") { out.skippedEditorMarkers++; return; }
+        }
+        Xform xf = parent * av.xf;
+        if (isNode) {
+            NifNode node;
+            node.name = name;
+            node.parent = parentNode;
+            node.local = av.xf;
+            node.world = xf;
+            int me = int(out.nodes.size());
+            out.nodes.push_back(std::move(node));
+            uint32_t n = rd.u32();
+            if (n > 4096) return;
+            std::vector<int32_t> kids(n);
+            for (auto& k : kids) k = rd.i32();
+            if (rd.bad) return;
+            // NiSwitchNode / NiLODNode: solo el primer hijo (el de más detalle)
+            if (t == "NiSwitchNode" || t == "NiLODNode") {
+                if (!kids.empty()) walk(kids[0], xf, me);
+                return;
+            }
+            for (int32_t k : kids) walk(k, xf, me);
+        } else {
+            int32_t dataRef = rd.i32();
+            int32_t skin = rd.i32();
+            // Mallas con esqueleto: de momento se pintan quietas, en su pose de reposo (vale para objetos
+            // como el osito o la fregona; los personajes necesitarán el esqueleto de verdad).
+            if (skin >= 0) out.skippedSkinned++;
+            NifShape sh;
+            shadeInfo(av.properties, sh);
+            if (!readGeometry(dataRef, xf, sh)) return;
+            if (skin >= 0) {
+                // Se guarda la geometría sin transformar para poder deformarla con otra pose
+                Xform inv = xf.inverse();
+                size_t nv = sh.positions.size() / 3;
+                sh.rawPositions.resize(nv * 3);
+                for (size_t v = 0; v < nv; ++v) inv.apply(&sh.positions[v * 3], &sh.rawPositions[v * 3]);
+                if (!sh.normals.empty()) {
+                    sh.rawNormals.resize(nv * 3);
+                    for (size_t v = 0; v < nv; ++v) inv.applyDir(&sh.normals[v * 3], &sh.rawNormals[v * 3]);
+                }
+                sh.skinned = readSkin(skin, nv, sh.skin);
+                if (!sh.skinned) {
+                    sh.rawPositions.clear();
+                    sh.rawNormals.clear();
+                    sh.skin = {};
+                }
+            }
+            out.shapes.push_back(std::move(sh));
+        }
+    };
+
+    // Las raíces vienen al final del fichero (footer); en la práctica la raíz es el bloque 0.
+    Xform identity;
+    walk(0, identity, -1);
+    return true;
+}
+
+namespace {
+
+std::string lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(uint8_t(c)));
+    return s;
+}
+
+bool validF(float v) { return std::fabs(v) < 1e30f; }  // el NIF marca "sin valor" con FLT_MAX
+
+void quatToRows(const float q[4], float r[9]) {
+    float w = q[0], x = q[1], y = q[2], z = q[3];
+    float n = std::sqrt(w * w + x * x + y * y + z * z);
+    if (n > 0) { w /= n; x /= n; y /= n; z /= n; }
+    r[0] = 1 - 2 * (y * y + z * z); r[1] = 2 * (x * y - w * z);     r[2] = 2 * (x * z + w * y);
+    r[3] = 2 * (x * y + w * z);     r[4] = 1 - 2 * (x * x + z * z); r[5] = 2 * (y * z - w * x);
+    r[6] = 2 * (x * z - w * y);     r[7] = 2 * (y * z + w * x);     r[8] = 1 - 2 * (x * x + y * y);
+}
+
+}  // namespace
+
+namespace {
+
+// B-spline cúbica abierta y uniforme (nudos repetidos en los extremos), evaluada con de Boor.
+// cp: n puntos de dim componentes. x en [0, 1].
+void bsplineEval(const std::vector<float>& cp, int n, int dim, float x, float* out) {
+    if (n <= 0) return;
+    if (n < 4) {
+        for (int c = 0; c < dim; ++c) out[c] = cp[size_t(c)];
+        return;
+    }
+    const int p = 3;
+    auto knot = [&](int j) -> float {
+        if (j <= p) return 0.0f;
+        if (j >= n) return 1.0f;
+        return float(j - p) / float(n - p);
+    };
+    x = x < 0 ? 0 : x > 1 ? 1 : x;
+    int s = p + int(x * float(n - p));
+    if (s > n - 1) s = n - 1;
+    float d[4][4];
+    for (int j = 0; j <= p; ++j)
+        for (int c = 0; c < dim; ++c) d[j][c] = cp[size_t((j + s - p) * dim + c)];
+    for (int r = 1; r <= p; ++r)
+        for (int j = p; j >= r; --j) {
+            float k0 = knot(j + s - p), k1 = knot(j + 1 + s - r);
+            float a = k1 > k0 ? (x - k0) / (k1 - k0) : 0.0f;
+            for (int c = 0; c < dim; ++c) d[j][c] = (1 - a) * d[j - 1][c] + a * d[j][c];
+        }
+    for (int c = 0; c < dim; ++c) out[c] = d[p][c];
+}
+
+// Claves con tiempo: interpolación lineal (cuaterniones normalizados por el camino corto)
+void keyEval(const std::vector<float>& times, const std::vector<float>& vals, int dim, float t, float* out, bool quat) {
+    size_t n = times.size();
+    if (n == 0) return;
+    if (t <= times[0] || n == 1) { for (int c = 0; c < dim; ++c) out[c] = vals[size_t(c)]; return; }
+    if (t >= times[n - 1]) { for (int c = 0; c < dim; ++c) out[c] = vals[(n - 1) * dim + c]; return; }
+    size_t i = 0;
+    while (i + 1 < n && times[i + 1] < t) ++i;
+    float span = times[i + 1] - times[i];
+    float f = span > 0 ? (t - times[i]) / span : 0.0f;
+    const float* a = &vals[i * dim];
+    const float* b = &vals[(i + 1) * dim];
+    float sign = 1;
+    if (quat) {
+        float dp = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+        if (dp < 0) sign = -1;
+    }
+    for (int c = 0; c < dim; ++c) out[c] = a[c] * (1 - f) + b[c] * sign * f;
+}
+
+}  // namespace
+
+bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error) {
+    anim = {};
+    Header h;
+    if (!parseHeader(data, size, h, error)) return false;
+    uint32_t numBlocks = uint32_t(h.blockType.size());
+    auto typeOf = [&](int32_t b) -> std::string {
+        return (b >= 0 && uint32_t(b) < numBlocks) ? h.typeNames[h.blockType[size_t(b)]] : std::string();
+    };
+    auto blockReader = [&](int32_t b) { return Reader{data + h.blockStart[size_t(b)], h.blockSize[size_t(b)]}; };
+    auto str = [&](int32_t i) { return (i >= 0 && size_t(i) < h.strings.size()) ? h.strings[size_t(i)] : std::string(); };
+
+    for (uint32_t b = 0; b < numBlocks; ++b) {
+        if (typeOf(int32_t(b)) != "NiControllerSequence") continue;
+        Reader r = blockReader(int32_t(b));
+        r.i32();                      // nombre
+        uint32_t n = r.u32();
+        r.u32();                      // array grow by
+        if (n > 1024) break;
+        for (uint32_t i = 0; i < n && !r.bad; ++i) {
+            int32_t interp = r.i32();
+            r.i32();                  // controlador
+            r.u8();                   // prioridad
+            std::string node = str(r.i32());
+            r.i32(); r.i32(); r.i32(); r.i32();  // propiedad, tipo de controlador, ids
+            if (node.empty()) continue;
+            std::string it = typeOf(interp);
+            KfTrack tr;
+            tr.node = lower(node);
+            KfKey& k = tr.base;
+            if (it == "NiTransformInterpolator") {
+                Reader t = blockReader(interp);
+                float tv[3] = {t.f32(), t.f32(), t.f32()};
+                float q[4] = {t.f32(), t.f32(), t.f32(), t.f32()};
+                float sc = t.f32();
+                int32_t dataRef = t.i32();
+                if (validF(tv[0])) { k.hasT = true; std::memcpy(k.t, tv, 12); }
+                if (validF(q[0])) { k.hasR = true; std::memcpy(k.q, q, 16); }
+                if (validF(sc)) { k.hasS = true; k.s = sc; }
+                if (typeOf(dataRef) == "NiTransformData") {
+                    Reader d = blockReader(dataRef);
+                    uint32_t nr = d.u32();
+                    if (nr > 0) {
+                        uint32_t type = d.u32();
+                        if (type == 4) {
+                            d.bad = true;  // rotación por ejes (XYZ): se queda la del interpolador
+                        } else {
+                            for (uint32_t j = 0; j < nr && !d.bad; ++j) {
+                                tr.rTime.push_back(d.f32());
+                                for (int c = 0; c < 4; ++c) tr.rVal.push_back(d.f32());
+                                if (type == 3) d.skip(12);
+                            }
+                        }
+                    }
+                    if (!d.bad) {
+                        uint32_t nt = d.u32();
+                        uint32_t type = nt > 0 ? d.u32() : 0;
+                        for (uint32_t j = 0; j < nt && !d.bad; ++j) {
+                            tr.tTime.push_back(d.f32());
+                            for (int c = 0; c < 3; ++c) tr.tVal.push_back(d.f32());
+                            if (type == 2) d.skip(24);
+                            else if (type == 3) d.skip(12);
+                        }
+                    }
+                    if (!d.bad) {
+                        uint32_t ns = d.u32();
+                        uint32_t type = ns > 0 ? d.u32() : 0;
+                        for (uint32_t j = 0; j < ns && !d.bad; ++j) {
+                            tr.sTime.push_back(d.f32());
+                            tr.sVal.push_back(d.f32());
+                            if (type == 2) d.skip(8);
+                            else if (type == 3) d.skip(12);
+                        }
+                    }
+                    if (d.bad) {
+                        // Si algo no se entiende, mejor quieto que roto
+                        if (tr.rVal.size() != tr.rTime.size() * 4) { tr.rTime.clear(); tr.rVal.clear(); }
+                        if (tr.tVal.size() != tr.tTime.size() * 3) { tr.tTime.clear(); tr.tVal.clear(); }
+                        if (tr.sVal.size() != tr.sTime.size()) { tr.sTime.clear(); tr.sVal.clear(); }
+                    }
+                }
+            } else if (it == "NiBSplineCompTransformInterpolator") {
+                Reader t = blockReader(interp);
+                tr.start = t.f32();
+                tr.stop = t.f32();
+                int32_t splineRef = t.i32();
+                int32_t basisRef = t.i32();
+                float tv[3] = {t.f32(), t.f32(), t.f32()};
+                float q[4] = {t.f32(), t.f32(), t.f32(), t.f32()};
+                float sc = t.f32();
+                uint32_t hT = t.u32(), hR = t.u32(), hS = t.u32();
+                float tOff = t.f32(), tHalf = t.f32(), rOff = t.f32(), rHalf = t.f32(), sOff = t.f32(), sHalf = t.f32();
+                if (t.bad) continue;
+                if (validF(tv[0])) { k.hasT = true; std::memcpy(k.t, tv, 12); }
+                if (validF(q[0])) { k.hasR = true; std::memcpy(k.q, q, 16); }
+                if (validF(sc)) { k.hasS = true; k.s = sc; }
+                if (typeOf(basisRef) == "NiBSplineBasisData") {
+                    Reader bd = blockReader(basisRef);
+                    tr.nCp = int(bd.u32());
+                }
+                if (typeOf(splineRef) == "NiBSplineData" && tr.nCp > 0) {
+                    Reader d = blockReader(splineRef);
+                    uint32_t nf = d.u32();
+                    d.skip(size_t(nf) * 4);
+                    uint32_t nc = d.u32();
+                    size_t base = d.pos;
+                    auto comp = [&](uint32_t idx, float off, float half) {
+                        Reader c = d;
+                        c.pos = base + size_t(idx) * 2;
+                        int16_t v = int16_t(c.u16());
+                        return off + (float(v) / 32767.0f) * half;
+                    };
+                    uint32_t cpn = uint32_t(tr.nCp);
+                    if (hT != 0xFFFF && hT + cpn * 3 <= nc)
+                        for (uint32_t j = 0; j < cpn * 3; ++j) tr.cT.push_back(comp(hT + j, tOff, tHalf));
+                    if (hR != 0xFFFF && hR + cpn * 4 <= nc)
+                        for (uint32_t j = 0; j < cpn * 4; ++j) tr.cR.push_back(comp(hR + j, rOff, rHalf));
+                    if (hS != 0xFFFF && hS + cpn <= nc)
+                        for (uint32_t j = 0; j < cpn; ++j) tr.cS.push_back(comp(hS + j, sOff, sHalf));
+                }
+            } else {
+                continue;
+            }
+            bool any = k.hasT || k.hasR || k.hasS || !tr.rTime.empty() || !tr.tTime.empty() || !tr.sTime.empty() ||
+                       !tr.cT.empty() || !tr.cR.empty() || !tr.cS.empty();
+            if (any) anim.tracks.push_back(std::move(tr));
+        }
+        // Tras los bloques controlados: peso, claves de texto, tipo de ciclo, frecuencia, inicio, fin
+        float w = r.f32();
+        (void)w;
+        r.i32();
+        r.u32();
+        r.f32();
+        float st = r.f32(), en = r.f32();
+        if (!r.bad && en > st) anim.duration = en - st;
+        break;  // la primera secuencia
+    }
+    if (anim.tracks.empty()) {
+        setErr(error, "sin pistas de transformación");
+        return false;
+    }
+    if (anim.duration <= 0)
+        for (const KfTrack& t : anim.tracks) {
+            anim.duration = std::max(anim.duration, t.stop - t.start);
+            if (!t.rTime.empty()) anim.duration = std::max(anim.duration, t.rTime.back());
+            if (!t.tTime.empty()) anim.duration = std::max(anim.duration, t.tTime.back());
+        }
+    return true;
+}
+
+void KfAnim::sample(float t, std::map<std::string, KfKey>& out) const {
+    out.clear();
+    for (const KfTrack& tr : tracks) {
+        KfKey k = tr.base;
+        float span = tr.stop - tr.start;
+        float x = span > 0 ? (t - tr.start) / span : 0.0f;
+        if (!tr.cT.empty()) { bsplineEval(tr.cT, tr.nCp, 3, x, k.t); k.hasT = true; }
+        if (!tr.cR.empty()) { bsplineEval(tr.cR, tr.nCp, 4, x, k.q); k.hasR = true; }
+        if (!tr.cS.empty()) { bsplineEval(tr.cS, tr.nCp, 1, x, &k.s); k.hasS = true; }
+        if (!tr.rTime.empty()) { keyEval(tr.rTime, tr.rVal, 4, t, k.q, true); k.hasR = true; }
+        if (!tr.tTime.empty()) { keyEval(tr.tTime, tr.tVal, 3, t, k.t, false); k.hasT = true; }
+        if (!tr.sTime.empty()) { keyEval(tr.sTime, tr.sVal, 1, t, &k.s, false); k.hasS = true; }
+        out[tr.node] = k;
+    }
+}
+
+bool loadKfFirstFrame(const uint8_t* data, size_t size, std::map<std::string, KfKey>& out, std::string* error) {
+    KfAnim a;
+    if (!loadKf(data, size, a, error)) return false;
+    a.sample(0, out);
+    return true;
+}
+
+void poseSkeleton(const NifModel& skel, const std::map<std::string, KfKey>& pose, std::vector<NifXform>& world,
+                  PoseFix* fix) {
+    world.resize(skel.nodes.size());
+    for (size_t i = 0; i < skel.nodes.size(); ++i) {
+        const NifNode& n = skel.nodes[i];
+        NifXform local = n.local;
+        std::string nm = lower(n.name);
+        // "Bip01" es la raíz de acumulación: su movimiento lo aplica el juego al actor (giro y avance), no al esqueleto
+        auto it = nm == "bip01" ? pose.end() : pose.find(nm);
+        if (it != pose.end()) {
+            const KfKey& k = it->second;
+            if (k.hasT) std::memcpy(local.t, k.t, 12);
+            if (k.hasR) quatToRows(k.q, local.r);
+            if (k.hasS) local.s = k.s;
+        }
+        world[i] = n.parent >= 0 ? world[size_t(n.parent)] * local : local;
+    }
+    PoseFix local;
+    if (!fix) fix = &local;
+    if (!fix->valid) {
+        fix->valid = true;
+        // La animación lleva la altura de la cadera por su cuenta: se apoya la pose en el suelo igualando la
+        // altura del pie más bajo con la del reposo.
+        float restFoot = 1e9f, poseFoot = 1e9f;
+        for (size_t i = 0; i < skel.nodes.size(); ++i) {
+            std::string nm = lower(skel.nodes[i].name);
+            if (nm != "bip01 l foot" && nm != "bip01 r foot") continue;
+            restFoot = std::min(restFoot, skel.nodes[i].world.t[2]);
+            poseFoot = std::min(poseFoot, world[i].t[2]);
+        }
+        if (restFoot < 1e8f) fix->dz = poseFoot - restFoot;
+        // Que mire hacia donde mira el reposo: se compara la línea entre los muslos (izquierda -> derecha)
+        int l = skel.findNode("Bip01 L Thigh"), r = skel.findNode("Bip01 R Thigh");
+        if (l >= 0 && r >= 0) {
+            const float* rl = skel.nodes[size_t(l)].world.t;
+            const float* rr = skel.nodes[size_t(r)].world.t;
+            float a0 = std::atan2(rr[1] - rl[1], rr[0] - rl[0]);
+            float a1 = std::atan2(world[size_t(r)].t[1] - world[size_t(l)].t[1], world[size_t(r)].t[0] - world[size_t(l)].t[0]);
+            fix->yaw = a0 - a1;
+            int p = skel.findNode("Bip01 Pelvis");
+            if (p >= 0) {
+                fix->pivot[0] = world[size_t(p)].t[0];
+                fix->pivot[1] = world[size_t(p)].t[1];
+                fix->target[0] = skel.nodes[size_t(p)].world.t[0];
+                fix->target[1] = skel.nodes[size_t(p)].world.t[1];
+            }
+        }
+    }
+    NifXform rot;
+    float c = std::cos(fix->yaw), sn = std::sin(fix->yaw);
+    rot.r[0] = c; rot.r[1] = -sn; rot.r[3] = sn; rot.r[4] = c;
+    for (NifXform& w : world) {
+        w.t[2] -= fix->dz;
+        w.t[0] -= fix->pivot[0];
+        w.t[1] -= fix->pivot[1];
+        w = rot * w;
+        w.t[0] += fix->target[0];
+        w.t[1] += fix->target[1];
+    }
+}
+
+}  // namespace f3

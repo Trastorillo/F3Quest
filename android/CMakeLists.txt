@@ -1,0 +1,16 @@
+# Parte nativa del APK: OpenXR (cargador de Khronos, Apache 2.0) + OpenGL ES 3
+set(OPENXR_DIR ${CMAKE_SOURCE_DIR}/third_party/openxr_loader_1.1.63)
+
+add_library(openxr_loader SHARED IMPORTED)
+set_target_properties(openxr_loader PROPERTIES
+    IMPORTED_LOCATION ${OPENXR_DIR}/jni/arm64-v8a/libopenxr_loader.so
+    INTERFACE_INCLUDE_DIRECTORIES ${OPENXR_DIR}/prefab/modules/headers/include)
+
+add_library(native_app_glue STATIC ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c)
+target_include_directories(native_app_glue PUBLIC ${ANDROID_NDK}/sources/android/native_app_glue)
+set_target_properties(native_app_glue PROPERTIES LINKER_LANGUAGE C)
+
+add_library(f3quest SHARED main.cpp)
+target_link_libraries(f3quest PRIVATE f3data native_app_glue openxr_loader EGL GLESv3 android log)
+# ANativeActivity_onCreate tiene que quedar exportada aunque nadie la llame desde C
+target_link_options(f3quest PRIVATE -u ANativeActivity_onCreate)

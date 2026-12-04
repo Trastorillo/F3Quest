@@ -1,0 +1,81 @@
+# Siguiente paso: animar a los personajes en las gafas
+
+Nota para quien continúe el proyecto (diciembre de 2026). El README.md explica qué es F3Quest, cómo se compila
+y cómo se prepara en las Quest. Léelo primero.
+
+## Normas del proyecto
+
+- El APK no lleva código ni datos propietarios. Los datos del juego los elige el usuario al arrancar, con el selector
+  de carpetas de Android. En las gafas de prueba están en /sdcard/Download/F3Quest/Data.
+- La decompilación de Fallout 3 (github.com/momusdigital/f3_decomp) solo se consulta para entender formatos y
+  comportamiento. No se copia nada de ella.
+- Los comentarios del código van en castellano.
+- Antes de tocar las gafas, valida en el PC con `f3info`: es más rápido y no necesita las Quest.
+
+## Dónde estamos
+
+Ya funcionan en las Quest:
+
+- las celdas interiores, con su iluminación y su niebla;
+- las colisiones;
+- las puertas, que se abren con el gatillo derecho o con A, y las que cambian de celda;
+- los personajes (NPC_): esqueleto, cuerpo, cabeza, ojos, pelo, ropa y Pip-Boy.
+
+Los personajes salen quietos, en el primer fotograma de la animación de reposo
+(`meshes\characters\_male\locomotion\mtidle.kf`).
+
+En el PC la animación ya está resuelta (en src/world/actor.cpp):
+
+- `f3::rigWorld(rig, t, world)` da la posición de cada hueso del esqueleto en el instante t. La animación va en
+  bucle y dura 4 s.
+- `f3::skinPalette(shape.skin, world, pal)` da las matrices de piel de cada forma, una por hueso.
+- Cada forma de un personaje tiene piel. Las piezas rígidas (ojos, pelo, sombreros, Pip-Boy) llevan un solo hueso.
+- `NifShape::rawPositions` y `rawNormals` son los vértices sin deformar.
+- `skin.vBone` y `skin.vWeight` traen 4 huesos y 4 pesos por vértice. **Los pesos no suman 1, porque se recortan
+  a 4: hay que normalizarlos.**
+- `CellScene::modelRig[modelo]` indica qué entrada de `scene.rigs` anima ese modelo (-1 si no se anima).
+- Cada colocación de personaje tiene `actor = true` y un desfase `animPhase`, para que no respiren todos a la vez.
+
+Comprobación en el PC:
+
+```
+build-pc\f3info.exe cell <Data> Vault101d detalle
+```
+
+Esa orden debe imprimir una línea `piel en GPU: error en t=0 0.000 ...`, con un máximo de unos 25 huesos por forma.
+
+## Lo que falta (todo en android/main.cpp)
+
+1. **Formato de vértice.** En `uploadSome`, pasa el paso de vértice de 36 a 44 bytes:
+   - índices de hueso como u8×4, en location 4;
+   - pesos como u8×4 normalizados, en location 5.
+
+   Para las formas con piel de modelos con `scene.modelRig[mi] >= 0` y como mucho 64 huesos, sube `rawPositions` y
+   `rawNormals` en vez de las posiciones ya deformadas. Guarda en `GpuShape` si la forma lleva piel, y su índice de
+   modelo y de forma.
+2. **Shader.** Añade `uniform int uSkinned;` y `uniform vec4 uBones[192];` (3 filas de una matriz 3×4 por hueso, con
+   la escala incluida). Normaliza los pesos y deforma la posición y la normal antes de aplicar `uModel`.
+3. **Cada fotograma**, por cada colocación con `actor`, antes del bucle de cada ojo:
+   - llama a `f3::rigWorld(scene.rigs[ri], app.animTime + p.animPhase, world)`;
+   - por cada forma, llama a `f3::skinPalette` y sube las filas con `glUniform4fv`;
+   - avanza `app.animTime += dt`.
+4. **Compilar y probar:**
+   - PC: `cmd /c tools\build_pc.cmd`
+   - APK: `python tools/build_apk.py`
+   - Instalar: `adb install -r` con el APK de `dist\`
+
+   La prueba es entrar en Vault101d: los NPC deben respirar y moverse con la animación de reposo.
+
+Puede que este paso ya esté empezado en `android/main.cpp`. Mira el estado del código antes de empezar.
+
+Hay algo que aún no se ha comprobado en las gafas: si el pelo y el Pip-Boy quedan bien colocados. El pelo va en el
+espacio de la malla de la cabeza; el Pip-Boy, en el antebrazo izquierdo.
+
+## Después de esto (por orden de interés)
+
+1. Criaturas (ACRE / CREA).
+2. Caras con FaceGen. Ahora todos tienen la cara por defecto de la raza.
+3. Colisión con los personajes.
+4. Exteriores (mundo, terreno, LOD).
+5. Menú del Pip-Boy.
+6. Sonido.

@@ -1,0 +1,369 @@
+#include "cell.h"
+
+#include "world/actor.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace f3 {
+
+bool GameData::addArchive(std::unique_ptr<BsaArchive> a) {
+    if (!a) return false;
+    archives_.push_back(std::move(a));
+    return true;
+}
+
+bool GameData::read(const std::string& path, std::vector<uint8_t>& out) const {
+    for (auto it = archives_.rbegin(); it != archives_.rend(); ++it)
+        if (const auto* e = (*it)->find(path)) return (*it)->read(*e, out);
+    return false;
+}
+
+namespace {
+
+constexpr uint32_t kCocMarkerHeading = 0x00000032;  // marcador de destino de "coc" que tienen casi todas las celdas
+
+float rdf(const uint8_t* p) {
+    float f;
+    std::memcpy(&f, p, 4);
+    return f;
+}
+uint32_t rd32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24); }
+
+float srgbToLinear(uint8_t c) { return std::pow(c / 255.0f, 2.2f); }
+
+// Iluminación de la celda (XCLL, 40 bytes): ambiente, direccional y niebla (colores RGBA de 8 bits),
+// niebla cerca/lejos, giro de la luz direccional (grados, enteros) y su atenuación.
+void readCellLighting(const EsmFile& esm, const Record& cell, CellScene& out) {
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!esm.subRecords(cell, subs, scratch)) return;
+    for (const SubRecord& s : subs) {
+        if (s.type != fourcc("XCLL") || s.size < 28) continue;
+        for (int k = 0; k < 3; ++k) {
+            out.ambient[k] = srgbToLinear(s.data[k]);
+            out.directional[k] = srgbToLinear(s.data[4 + k]);
+            out.fogColor[k] = srgbToLinear(s.data[8 + k]);
+        }
+        out.fogNear = rdf(s.data + 12);
+        out.fogFar = rdf(s.data + 16);
+        float rx = float(int32_t(rd32(s.data + 20))) * 3.14159265f / 180.0f;
+        float rz = float(int32_t(rd32(s.data + 24))) * 3.14159265f / 180.0f;
+        // Dirección de la luz: se parte de "hacia arriba" y se gira (X, luego Z)
+        float v[3] = {0, -std::sin(rx), std::cos(rx)};
+        out.directionalDir[0] = v[0] * std::cos(rz) - v[1] * std::sin(rz);
+        out.directionalDir[1] = v[0] * std::sin(rz) + v[1] * std::cos(rz);
+        out.directionalDir[2] = v[2];
+        out.hasCellLighting = true;
+    }
+}
+
+// Luz (LIGH). DATA: tiempo (i32), radio (u32), color RGBA de 8 bits, flags (u32), exponente de caída,
+// FOV, ... FNAM: intensidad.
+bool readLight(const EsmFile& esm, const Record& base, PointLight& L, std::string* debug) {
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!esm.subRecords(base, subs, scratch)) return false;
+    bool have = false;
+    float fade = 1;
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("DATA") && s.size >= 16) {
+            L.radius = float(rd32(s.data + 4));
+            for (int k = 0; k < 3; ++k) L.color[k] = srgbToLinear(s.data[8 + k]);
+            L.flags = rd32(s.data + 12);
+            have = true;
+            if (debug) {
+                char b[8];
+                for (uint32_t i = 0; i < s.size; ++i) { std::snprintf(b, sizeof(b), "%02x ", s.data[i]); *debug += b; }
+            }
+        } else if (s.type == fourcc("FNAM") && s.size >= 4) {
+            fade = rdf(s.data);
+        }
+    }
+    if (debug) *debug += " FNAM=" + std::to_string(fade);
+    if (!have) return false;
+    for (float& c : L.color) c *= fade;
+    return true;
+}
+
+// Peso de una luz sobre una esfera: intensidad * atenuación en el punto más cercano
+float lightWeight(const PointLight& L, const float* c, float r) {
+    float d[3] = {L.pos[0] - c[0], L.pos[1] - c[1], L.pos[2] - c[2]};
+    float dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) - r;
+    if (dist < 0) dist = 0;
+    if (dist >= L.radius) return 0;
+    float a = 1 - (dist * dist) / (L.radius * L.radius);
+    return a * (L.color[0] + L.color[1] + L.color[2]);
+}
+
+// Giro de una referencia: se aplica X, luego Y, luego Z, con los ángulos en sentido horario.
+void refMatrix(const float pos[3], const float rot[3], float scale, float m[16]) {
+    float cx = std::cos(-rot[0]), sx = std::sin(-rot[0]);
+    float cy = std::cos(-rot[1]), sy = std::sin(-rot[1]);
+    float cz = std::cos(-rot[2]), sz = std::sin(-rot[2]);
+    // R = Rz * Ry * Rx (vectores columna)
+    float r[9] = {
+        cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx,
+        sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx,
+        -sy,     cy * sx,                cy * cx,
+    };
+    for (int c = 0; c < 3; ++c) {
+        for (int rr = 0; rr < 3; ++rr) m[c * 4 + rr] = r[rr * 3 + c] * scale;
+        m[c * 4 + 3] = 0;
+    }
+    m[12] = pos[0];
+    m[13] = pos[1];
+    m[14] = pos[2];
+    m[15] = 1;
+}
+
+std::string modelPathOf(const EsmFile& esm, const Record& base, std::vector<SubRecord>& subs, std::vector<uint8_t>& scratch) {
+    if (!esm.subRecords(base, subs, scratch)) return {};
+    // Ropa y armaduras: MODL es el modelo puesto en el cuerpo; el de suelo es MOD2.
+    uint32_t want = base.type == fourcc("ARMO") ? fourcc("MOD2") : fourcc("MODL");
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        for (const SubRecord& s : subs)
+            if (s.type == want && s.size > 1)
+                return std::string(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+        want = fourcc("MODL");
+    }
+    return {};
+}
+
+}  // namespace
+
+bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cellEditorId, CellScene& out,
+               std::string* error) {
+    out = {};
+    out.cellEditorId = cellEditorId;
+    const Record* cell = esm.byEditorId(cellEditorId);
+    if (!cell || cell->type != fourcc("CELL")) {
+        if (error) *error = "no hay una celda llamada " + cellEditorId;
+        return false;
+    }
+
+    std::unordered_map<std::string, int> modelIndex, texIndex;
+    std::vector<SubRecord> subs, baseSubs;
+    std::vector<uint8_t> scratch, baseScratch, bytes;
+    float sum[3] = {0, 0, 0};
+    size_t sumN = 0;
+    readCellLighting(esm, *cell, out);
+
+    // Registra un modelo con sus texturas; devuelve su índice
+    auto addModel = [&](NifModel&& nif, const std::string& key) -> int {
+        std::vector<int> st;
+        for (const NifShape& sh : nif.shapes) {
+            if (sh.diffuse.empty()) {
+                st.push_back(-1);
+                out.diagnostics["forma sin textura [" + sh.propertyTypes + "]: " + key]++;
+                continue;
+            }
+            std::string tk = BsaArchive::normalize(sh.diffuse);
+            if (tk.rfind("textures\\", 0) != 0) tk = "textures\\" + tk;
+            auto ti = texIndex.find(tk);
+            if (ti == texIndex.end()) {
+                ti = texIndex.emplace(tk, int(out.textures.size())).first;
+                out.textures.push_back(tk);
+            }
+            st.push_back(ti->second);
+        }
+        int mi = int(out.models.size());
+        out.models.push_back(std::move(nif));
+        out.shapeTexture.push_back(std::move(st));
+        out.modelRig.push_back(-1);
+        return mi;
+    };
+    ActorBuilder actors(esm, data);
+
+    for (const Record* ref : esm.cellChildren(*cell)) {
+        bool isActor = ref->type == fourcc("ACHR");
+        if (ref->type != fourcc("REFR") && !isActor) continue;  // ACRE (criaturas) llegan más adelante
+        if (!initiallyEnabled(esm, *ref)) continue;              // desactivada al empezar (o su padre)
+        if (!esm.subRecords(*ref, subs, scratch)) continue;
+        uint32_t baseId = 0;
+        float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0}, scale = 1, radiusOverride = 0;
+        bool hasXtel = false;
+        uint32_t xtelRef = 0;
+        float xtelPos[3] = {0, 0, 0}, xtelRot[3] = {0, 0, 0};
+        for (const SubRecord& s : subs) {
+            if (s.type == fourcc("NAME") && s.size >= 4) baseId = rd32(s.data);
+            else if (s.type == fourcc("DATA") && s.size >= 24)
+                for (int i = 0; i < 3; ++i) { pos[i] = rdf(s.data + i * 4); rot[i] = rdf(s.data + 12 + i * 4); }
+            else if (s.type == fourcc("XSCL") && s.size >= 4) scale = rdf(s.data);
+            else if (s.type == fourcc("XRDS") && s.size >= 4) radiusOverride = rdf(s.data);
+            else if (s.type == fourcc("XTEL") && s.size >= 28) {
+                hasXtel = true;
+                xtelRef = rd32(s.data);
+                for (int i = 0; i < 3; ++i) { xtelPos[i] = rdf(s.data + 4 + i * 4); xtelRot[i] = rdf(s.data + 16 + i * 4); }
+            }
+        }
+        if (const Record* lb = esm.byFormId(baseId); lb && lb->type == fourcc("LIGH")) {
+            PointLight L{};
+            std::string dbg;
+            if (readLight(esm, *lb, L, out.lightDebug.size() < 6 ? &dbg : nullptr)) {
+                std::memcpy(L.pos, pos, sizeof(pos));
+                if (radiusOverride > 0) L.radius = radiusOverride;
+                L.baseId = baseId;
+                if (L.radius > 0) out.lights.push_back(L);
+                if (!dbg.empty()) out.lightDebug.push_back(esm.editorId(*lb) + ": " + dbg);
+            }
+        }
+        if (isActor) {
+            const Record* npc = esm.byFormId(baseId);
+            if (!npc || npc->type != fourcc("NPC_")) continue;
+            NifModel nif;
+            std::string key, why;
+            float height = 1;
+            ActorRig rig;
+            if (!actors.build(*npc, nif, key, height, rig, &why)) {
+                out.diagnostics["personaje sin montar (" + why + "): " + esm.editorId(*npc)]++;
+                continue;
+            }
+            int mi;
+            auto it = modelIndex.find(key);
+            if (it != modelIndex.end()) mi = it->second;
+            else {
+                modelIndex[key] = mi = addModel(std::move(nif), key);
+                if (rig.anim) {
+                    out.modelRig[size_t(mi)] = int(out.rigs.size());
+                    out.rigs.push_back(rig);
+                }
+            }
+            Placement p;
+            p.model = mi;
+            p.actor = true;
+            p.animPhase = float(ref->formId % 997) * 0.37f;  // cada uno a su ritmo
+            float r0[3] = {0, 0, rot[2]};  // de pie: solo el giro
+            refMatrix(pos, r0, scale * height, p.m);
+            out.placements.push_back(p);
+            ++out.actors;
+            out.diagnostics["personaje: " + esm.editorId(*npc)]++;
+            continue;
+        }
+        ++out.refsTotal;
+        for (int i = 0; i < 3; ++i) sum[i] += pos[i];
+        ++sumN;
+        if (baseId == kCocMarkerHeading && !out.hasSpawn) {
+            std::memcpy(out.spawn, pos, sizeof(pos));
+            out.spawnYaw = rot[2];
+            out.hasSpawn = true;
+            continue;
+        }
+        const Record* base = esm.byFormId(baseId);
+        if (!base) { ++out.refsWithoutModel; out.diagnostics["sin base (formID de otro plugin)"]++; continue; }
+        int doorIdx = -1;
+        if (hasXtel || base->type == fourcc("DOOR")) {
+            Door d;
+            d.teleport = hasXtel;
+            std::memcpy(d.pos, pos, sizeof(pos));
+            d.refId = ref->formId;
+            d.baseId = baseId;
+            d.destRef = xtelRef;
+            std::memcpy(d.destPos, xtelPos, sizeof(xtelPos));
+            std::memcpy(d.destRot, xtelRot, sizeof(xtelRot));
+            if (const Record* dr = hasXtel ? esm.byFormId(xtelRef) : nullptr) {
+                if (const Record* dc = esm.cellOf(*dr)) {
+                    d.destCell = esm.editorId(*dc);
+                    d.destInterior = !esm.inWorldspace(*dr);
+                }
+            }
+            if (esm.subRecords(*base, baseSubs, baseScratch))
+                for (const SubRecord& s : baseSubs)
+                    if (s.type == fourcc("FULL") && s.size > 1)
+                        d.name.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+            doorIdx = int(out.doors.size());
+            out.doors.push_back(std::move(d));
+        }
+        std::string model = modelPathOf(esm, *base, baseSubs, baseScratch);
+        if (model.empty()) {
+            ++out.refsWithoutModel;
+            out.diagnostics["sin MODL: base " + fourccStr(base->type)]++;
+            continue;
+        }
+        std::string key = BsaArchive::normalize("meshes\\" + model);
+        if (key.find("marker") != std::string::npos) { out.diagnostics["marcador omitido: " + key]++; continue; }
+
+        int mi;
+        auto it = modelIndex.find(key);
+        if (it != modelIndex.end()) {
+            mi = it->second;
+        } else {
+            NifModel nif;
+            std::string nerr;
+            bool found = data.read(key, bytes);
+            if (!found || !loadNif(bytes.data(), bytes.size(), nif, &nerr) || nif.shapes.empty()) {
+                modelIndex[key] = -1;
+                ++out.modelsFailed;
+                std::string why = !found ? "no está en los BSA" : !nerr.empty() ? nerr
+                                : nif.skippedSkinned ? "solo mallas con esqueleto" : "sin formas";
+                out.diagnostics["modelo fallido (" + why + "): " + key]++;
+                continue;
+            }
+            // Brillos de las lámparas: planos sin iluminación y con mezcla. En el juego se desvanecen según el ángulo de
+            // vista; aquí se verían como discos blancos, y la luz real ya la ponen las LIGH. Se quitan.
+            nif.shapes.erase(std::remove_if(nif.shapes.begin(), nif.shapes.end(), [&](const NifShape& sh) {
+                                 bool glow = sh.unlit && sh.alphaBlend;
+                                 if (glow) out.diagnostics["brillo omitido: " + key + " [" + sh.diffuse + "]"]++;
+                                 return glow;
+                             }),
+                             nif.shapes.end());
+            if (nif.shapes.empty()) {
+                modelIndex[key] = -1;
+                continue;
+            }
+            if (nif.skippedSkinned) out.diagnostics["formas con esqueleto omitidas en " + key] += nif.skippedSkinned;
+            mi = addModel(std::move(nif), key);
+            modelIndex[key] = mi;
+        }
+        if (mi < 0) continue;
+        Placement p;
+        p.model = mi;
+        refMatrix(pos, rot, scale, p.m);
+        if (doorIdx >= 0) out.doors[size_t(doorIdx)].placement = int(out.placements.size());
+        out.placements.push_back(p);
+    }
+    if (!out.hasSpawn && sumN) {
+        for (int i = 0; i < 3; ++i) out.spawn[i] = sum[i] / float(sumN);
+    }
+
+    // Esfera envolvente de cada modelo (espacio del modelo)
+    std::vector<std::array<float, 4>> bounds(out.models.size());
+    for (size_t mi = 0; mi < out.models.size(); ++mi) {
+        float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+        for (const NifShape& s : out.models[mi].shapes)
+            for (size_t i = 0; i + 2 < s.positions.size(); i += 3)
+                for (int k = 0; k < 3; ++k) {
+                    lo[k] = std::min(lo[k], s.positions[i + k]);
+                    hi[k] = std::max(hi[k], s.positions[i + k]);
+                }
+        float c[3], r2 = 0;
+        for (int k = 0; k < 3; ++k) c[k] = (lo[k] + hi[k]) * 0.5f;
+        for (const NifShape& s : out.models[mi].shapes)
+            for (size_t i = 0; i + 2 < s.positions.size(); i += 3) {
+                float d0 = s.positions[i] - c[0], d1 = s.positions[i + 1] - c[1], d2 = s.positions[i + 2] - c[2];
+                r2 = std::max(r2, d0 * d0 + d1 * d1 + d2 * d2);
+            }
+        bounds[mi] = {c[0], c[1], c[2], std::sqrt(r2)};
+    }
+    // A cada objeto, las luces que más le afectan (como hace el juego, que limita las luces por objeto)
+    for (Placement& p : out.placements) {
+        const auto& b = bounds[size_t(p.model)];
+        for (int r = 0; r < 3; ++r) p.center[r] = p.m[r] * b[0] + p.m[4 + r] * b[1] + p.m[8 + r] * b[2] + p.m[12 + r];
+        float sc = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
+        p.radius = b[3] * sc;
+        std::vector<std::pair<float, int>> cand;
+        for (size_t li = 0; li < out.lights.size(); ++li) {
+            float w = lightWeight(out.lights[li], p.center, p.radius);
+            if (w > 0) cand.push_back({w, int(li)});
+        }
+        std::sort(cand.rbegin(), cand.rend());
+        p.lightCount = int(std::min<size_t>(cand.size(), kMaxLightsPerObject));
+        for (int i = 0; i < p.lightCount; ++i) p.lights[i] = cand[size_t(i)].second;
+    }
+    return true;
+}
+
+}  // namespace f3

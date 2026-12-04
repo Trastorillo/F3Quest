@@ -1,0 +1,279 @@
+#include "preview.h"
+
+#include "world/lighting.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace f3 {
+namespace {
+
+// ------------------------------------------------------------------ PNG sin comprimir (bloques "stored")
+uint32_t crcTable[256];
+void initCrc() {
+    for (uint32_t n = 0; n < 256; ++n) {
+        uint32_t c = n;
+        for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+        crcTable[n] = c;
+    }
+}
+uint32_t crc(const uint8_t* p, size_t n, uint32_t c = 0xFFFFFFFFu) {
+    for (size_t i = 0; i < n; ++i) c = crcTable[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+    return c;
+}
+void put32(std::vector<uint8_t>& v, uint32_t x) {
+    v.push_back(uint8_t(x >> 24)); v.push_back(uint8_t(x >> 16)); v.push_back(uint8_t(x >> 8)); v.push_back(uint8_t(x));
+}
+void chunk(std::vector<uint8_t>& out, const char* type, const std::vector<uint8_t>& data) {
+    put32(out, uint32_t(data.size()));
+    std::vector<uint8_t> td(type, type + 4);
+    td.insert(td.end(), data.begin(), data.end());
+    out.insert(out.end(), td.begin(), td.end());
+    put32(out, crc(td.data(), td.size()) ^ 0xFFFFFFFFu);
+}
+
+// ------------------------------------------------------------------ color
+float toLinear(uint8_t c) { return std::pow(c / 255.0f, 2.2f); }
+uint8_t toSrgb(float c) {
+    c = c < 0 ? 0 : c > 1 ? 1 : c;
+    return uint8_t(std::pow(c, 1 / 2.2f) * 255.0f + 0.5f);
+}
+
+struct LinearImage {
+    int w = 0, h = 0;
+    std::vector<float> px;  // rgba lineal (alfa sin convertir)
+};
+
+float blendF(uint8_t f, const float* src, const float* dst, int ch) {
+    switch (f) {
+        case 0: return 1;
+        case 1: return 0;
+        case 2: return src[ch];
+        case 3: return 1 - src[ch];
+        case 4: return dst[ch];
+        case 5: return 1 - dst[ch];
+        case 6: return src[3];
+        case 7: return 1 - src[3];
+        case 8: return dst[3];
+        case 9: return 1 - dst[3];
+        default: return 1;
+    }
+}
+
+struct V {  // vértice en espacio de cámara
+    float x, y, z;
+    float u, v;
+    float c[4];
+    float n[3];  // normal en el mundo
+    float lit[3];  // luz del vértice (lineal)
+};
+
+}  // namespace
+
+bool writePng(const std::string& path, int w, int h, const std::vector<uint8_t>& rgb) {
+    initCrc();
+    std::vector<uint8_t> raw;
+    raw.reserve(size_t(h) * (w * 3 + 1));
+    for (int y = 0; y < h; ++y) {
+        raw.push_back(0);
+        raw.insert(raw.end(), rgb.begin() + size_t(y) * w * 3, rgb.begin() + size_t(y + 1) * w * 3);
+    }
+    std::vector<uint8_t> z = {0x78, 0x01};
+    uint32_t a = 1, b = 0;
+    for (uint8_t c : raw) { a = (a + c) % 65521; b = (b + a) % 65521; }
+    for (size_t p = 0; p < raw.size() || p == 0;) {
+        size_t n = std::min<size_t>(65535, raw.size() - p);
+        bool last = p + n >= raw.size();
+        z.push_back(last ? 1 : 0);
+        z.push_back(uint8_t(n)); z.push_back(uint8_t(n >> 8));
+        z.push_back(uint8_t(~n)); z.push_back(uint8_t(~n >> 8));
+        z.insert(z.end(), raw.begin() + p, raw.begin() + p + n);
+        p += n;
+        if (last) break;
+    }
+    put32(z, (b << 16) | a);
+    std::vector<uint8_t> out = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    std::vector<uint8_t> ihdr;
+    put32(ihdr, uint32_t(w)); put32(ihdr, uint32_t(h));
+    ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0});
+    chunk(out, "IHDR", ihdr);
+    chunk(out, "IDAT", z);
+    chunk(out, "IEND", {});
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    std::fwrite(out.data(), 1, out.size(), f);
+    std::fclose(f);
+    return true;
+}
+
+bool renderPreview(const CellScene& scene, const std::vector<Image>& images, const PreviewCamera& cam, int W, int H,
+                   const std::string& pngPath) {
+    // Texturas a lineal
+    std::vector<LinearImage> tex(images.size());
+    for (size_t i = 0; i < images.size(); ++i) {
+        const Image& im = images[i];
+        tex[i].w = im.width;
+        tex[i].h = im.height;
+        tex[i].px.resize(im.rgba.size());
+        for (size_t k = 0; k < im.rgba.size(); ++k)
+            tex[i].px[k] = (k % 4 == 3) ? im.rgba[k] / 255.0f : toLinear(im.rgba[k]);
+    }
+
+    // Base de la cámara (mundo del juego, Z arriba)
+    float sh = std::sin(cam.heading), ch = std::cos(cam.heading);
+    float sp = std::sin(cam.pitch), cp = std::cos(cam.pitch);
+    float fwd[3] = {sh * cp, ch * cp, sp};
+    float right[3] = {ch, -sh, 0};
+    float up[3] = {-sh * sp, -ch * sp, cp};
+    float focal = (W * 0.5f) / std::tan(cam.fovDeg * 3.14159265f / 360.0f);
+    const float nearZ = 3.0f;
+
+    std::vector<float> color(size_t(W) * H * 4, 0.0f);
+    for (size_t i = 0; i < color.size(); i += 4) { color[i] = color[i + 1] = color[i + 2] = 0.0006f; color[i + 3] = 1; }
+    std::vector<float> depth(size_t(W) * H, 1e30f);
+
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const Placement& pl : scene.placements) {
+            const NifModel& model = scene.models[size_t(pl.model)];
+            const float* m = pl.m;
+            for (size_t si = 0; si < model.shapes.size(); ++si) {
+                const NifShape& s = model.shapes[si];
+                if (s.alphaBlend != (pass == 1)) continue;
+                int ti = scene.shapeTexture[size_t(pl.model)][si];
+                const LinearImage* T = (ti >= 0 && tex[size_t(ti)].w > 0) ? &tex[size_t(ti)] : nullptr;
+                bool doubleSided = s.doubleSided || s.alphaBlend;
+                float alphaRef = s.alphaTest ? s.alphaRef / 255.0f : s.alphaBlend ? 0.004f : -1.0f;
+
+                size_t nv = s.positions.size() / 3;
+                std::vector<V> cv(nv);
+                for (size_t i = 0; i < nv; ++i) {
+                    const float* p = &s.positions[i * 3];
+                    float w[3];
+                    for (int r = 0; r < 3; ++r) w[r] = m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r];
+                    float d[3] = {w[0] - cam.pos[0], w[1] - cam.pos[1], w[2] - cam.pos[2]};
+                    V& o = cv[i];
+                    o.x = d[0] * right[0] + d[1] * right[1] + d[2] * right[2];
+                    o.y = d[0] * up[0] + d[1] * up[1] + d[2] * up[2];
+                    o.z = d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2];
+                    o.u = s.uvs.empty() ? 0 : s.uvs[i * 2];
+                    o.v = s.uvs.empty() ? 0 : s.uvs[i * 2 + 1];
+                    for (int k = 0; k < 4; ++k) o.c[k] = s.colors.empty() ? 1.0f : s.colors[i * 4 + k] / 255.0f;
+                    float n[3] = {0, 0, 1};
+                    if (!s.normals.empty()) std::memcpy(n, &s.normals[i * 3], 12);
+                    float len = 0;
+                    for (int r = 0; r < 3; ++r) {
+                        o.n[r] = m[r] * n[0] + m[4 + r] * n[1] + m[8 + r] * n[2];
+                        len += o.n[r] * o.n[r];
+                    }
+                    len = std::sqrt(len) + 1e-9f;
+                    for (float& c : o.n) c /= len;
+                    vertexLight(scene, pl, w, o.n, o.lit);
+                }
+
+                for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
+                    V tri[3] = {cv[s.indices[t]], cv[s.indices[t + 1]], cv[s.indices[t + 2]]};
+                    // Recorte contra el plano cercano
+                    V poly[4];
+                    int np = 0;
+                    for (int i = 0; i < 3; ++i) {
+                        const V& A = tri[i];
+                        const V& B = tri[(i + 1) % 3];
+                        bool ain = A.z >= nearZ, bin = B.z >= nearZ;
+                        if (ain) poly[np++] = A;
+                        if (ain != bin) {
+                            float k = (nearZ - A.z) / (B.z - A.z);
+                            V c;
+                            c.x = A.x + (B.x - A.x) * k; c.y = A.y + (B.y - A.y) * k; c.z = nearZ;
+                            c.u = A.u + (B.u - A.u) * k; c.v = A.v + (B.v - A.v) * k;
+                            for (int q = 0; q < 4; ++q) c.c[q] = A.c[q] + (B.c[q] - A.c[q]) * k;
+                            for (int q = 0; q < 3; ++q) c.n[q] = A.n[q] + (B.n[q] - A.n[q]) * k;
+                            for (int q = 0; q < 3; ++q) c.lit[q] = A.lit[q] + (B.lit[q] - A.lit[q]) * k;
+                            if (np < 4) poly[np++] = c;
+                        }
+                    }
+                    for (int f = 1; f + 1 < np; ++f) {
+                        const V* P[3] = {&poly[0], &poly[f], &poly[f + 1]};
+                        float sx[3], sy[3], iz[3];
+                        for (int i = 0; i < 3; ++i) {
+                            iz[i] = 1.0f / P[i]->z;
+                            sx[i] = W * 0.5f + P[i]->x * iz[i] * focal;
+                            sy[i] = H * 0.5f - P[i]->y * iz[i] * focal;
+                        }
+                        float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
+                        if (std::fabs(area) < 1e-6f) continue;
+                        // Pantalla con Y hacia abajo: antihorario en GL = área negativa aquí
+                        if (!doubleSided && area > 0) continue;
+                        int x0 = std::max(0, int(std::floor(std::min({sx[0], sx[1], sx[2]}))));
+                        int x1 = std::min(W - 1, int(std::ceil(std::max({sx[0], sx[1], sx[2]}))));
+                        int y0 = std::max(0, int(std::floor(std::min({sy[0], sy[1], sy[2]}))));
+                        int y1 = std::min(H - 1, int(std::ceil(std::max({sy[0], sy[1], sy[2]}))));
+                        for (int y = y0; y <= y1; ++y)
+                            for (int x = x0; x <= x1; ++x) {
+                                float px = x + 0.5f, py = y + 0.5f;
+                                float w0 = ((sx[1] - px) * (sy[2] - py) - (sx[2] - px) * (sy[1] - py)) / area;
+                                float w1 = ((sx[2] - px) * (sy[0] - py) - (sx[0] - px) * (sy[2] - py)) / area;
+                                float w2 = 1 - w0 - w1;
+                                if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+                                float izp = w0 * iz[0] + w1 * iz[1] + w2 * iz[2];
+                                float z = 1.0f / izp;
+                                size_t di = size_t(y) * W + x;
+                                if (z >= depth[di]) continue;
+                                float b[3] = {w0 * iz[0] * z, w1 * iz[1] * z, w2 * iz[2] * z};
+                                auto lerp = [&](float V::*f) { return b[0] * (P[0]->*f) + b[1] * (P[1]->*f) + b[2] * (P[2]->*f); };
+                                float c[4];
+                                if (T) {
+                                    float u = lerp(&V::u), v = lerp(&V::v);
+                                    int tx = int(std::floor(u * T->w)) % T->w; if (tx < 0) tx += T->w;
+                                    int ty = int(std::floor(v * T->h)) % T->h; if (ty < 0) ty += T->h;
+                                    std::memcpy(c, &T->px[(size_t(ty) * T->w + tx) * 4], 16);
+                                } else {
+                                    c[0] = c[1] = c[2] = c[3] = 1;
+                                }
+                                for (int k = 0; k < 4; ++k) {
+                                    float vc = b[0] * P[0]->c[k] + b[1] * P[1]->c[k] + b[2] * P[2]->c[k];
+                                    c[k] *= (k < 3) ? std::pow(vc, 2.2f) : vc;
+                                }
+                                c[3] *= s.materialAlpha;
+                                if (c[3] < alphaRef) continue;
+                                if (!s.unlit) {
+                                    if (!T) for (int k = 0; k < 3; ++k) c[k] *= 0.6f;
+                                    for (int k = 0; k < 3; ++k) {
+                                        float l = b[0] * P[0]->lit[k] + b[1] * P[1]->lit[k] + b[2] * P[2]->lit[k];
+                                        c[k] = c[k] * l + c[k] * s.emissive[k];
+                                    }
+                                }
+                                {
+                                    float rx = (px - W * 0.5f) / focal, ry = (py - H * 0.5f) / focal;
+                                    float fog = fogFactor(scene, z * std::sqrt(1 + rx * rx + ry * ry));
+                                    bool additive = s.alphaBlend && s.blendDst == 0;
+                                    for (int k = 0; k < 3; ++k)
+                                        c[k] = additive ? c[k] * (1 - fog) : c[k] + (scene.fogColor[k] - c[k]) * fog;
+                                }
+                                float* dst = &color[di * 4];
+                                if (pass == 0) {
+                                    std::memcpy(dst, c, 12);
+                                    depth[di] = z;
+                                } else {
+                                    float sf[3], df[3];
+                                    for (int k = 0; k < 3; ++k) {
+                                        sf[k] = blendF(s.blendSrc, c, dst, k);
+                                        df[k] = blendF(s.blendDst, c, dst, k);
+                                    }
+                                    for (int k = 0; k < 3; ++k) dst[k] = c[k] * sf[k] + dst[k] * df[k];
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    std::vector<uint8_t> rgb(size_t(W) * H * 3);
+    for (size_t i = 0; i < size_t(W) * H; ++i)
+        for (int k = 0; k < 3; ++k) rgb[i * 3 + k] = toSrgb(color[i * 4 + k]);
+    return writePng(pngPath, W, H, rgb);
+}
+
+}  // namespace f3

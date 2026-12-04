@@ -1,0 +1,571 @@
+// Herramienta de PC para comprobar los lectores con los datos del usuario.
+//   f3info bsa <archivo.bsa> [filtro]         lista los ficheros
+//   f3info extract <archivo.bsa> <ruta> <salida>
+//   f3info checkbsa <archivo.bsa>             descomprime todo y cuenta errores
+//   f3info esm <archivo.esm>                  registros por tipo
+//   f3info cells <archivo.esm> [filtro]       celdas interiores con su nÂº de referencias
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "data/bsa.h"
+#include "data/dds.h"
+#include "data/esm.h"
+#include "data/nif.h"
+#include "preview.h"
+#include "world/cell.h"
+#include "world/actor.h"
+#include "world/collision.h"
+
+using namespace f3;
+
+static int usage() {
+    std::puts("uso: f3info bsa|extract|checkbsa|esm|cells ...");
+    return 2;
+}
+
+int main(int argc, char** argv) {
+    if (argc < 3) return usage();
+    std::string cmd = argv[1], err;
+    auto t0 = std::chrono::steady_clock::now();
+    auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+
+    if (cmd == "bsa" || cmd == "extract" || cmd == "checkbsa") {
+        BsaArchive bsa;
+        if (!bsa.open(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        if (cmd == "bsa") {
+            std::string filt = argc > 3 ? BsaArchive::normalize(argv[3]) : "";
+            size_t shown = 0;
+            for (const auto& e : bsa.entries())
+                if (filt.empty() || e.path.find(filt) != std::string::npos) {
+                    std::printf("%10u %c %s\n", e.size, e.compressed ? 'z' : ' ', e.path.c_str());
+                    ++shown;
+                }
+            std::printf("%zu de %zu ficheros\n", shown, bsa.entries().size());
+        } else if (cmd == "extract") {
+            if (argc < 5) return usage();
+            const auto* e = bsa.find(argv[3]);
+            if (!e) { std::fprintf(stderr, "no estÃ¡: %s\n", argv[3]); return 1; }
+            std::vector<uint8_t> out;
+            if (!bsa.read(*e, out, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+            FILE* f = std::fopen(argv[4], "wb");
+            if (!f) return 1;
+            std::fwrite(out.data(), 1, out.size(), f);
+            std::fclose(f);
+            std::printf("%zu bytes -> %s\n", out.size(), argv[4]);
+        } else {
+            size_t bad = 0, total = 0;
+            uint64_t bytes = 0;
+            std::vector<uint8_t> out;
+            for (const auto& e : bsa.entries()) {
+                ++total;
+                if (!bsa.read(e, out, &err)) {
+                    if (bad++ < 10) std::printf("FALLO %s: %s\n", e.path.c_str(), err.c_str());
+                } else {
+                    bytes += out.size();
+                }
+            }
+            std::printf("%zu ficheros, %zu fallos, %.1f MB descomprimidos, %.1f s\n", total, bad, bytes / 1e6, secs());
+            return bad ? 1 : 0;
+        }
+        return 0;
+    }
+
+    if (cmd == "esm" || cmd == "cells") {
+        EsmFile esm;
+        if (!esm.load(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        std::printf("%zu registros, %zu grupos, cargado en %.1f s\n", esm.records().size(), esm.groups().size(), secs());
+        for (const auto& m : esm.masters()) std::printf("mÃ¡ster: %s\n", m.c_str());
+        if (cmd == "esm") {
+            std::map<std::string, size_t> counts;
+            size_t badSubs = 0;
+            std::vector<SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            for (const auto& r : esm.records()) {
+                counts[fourccStr(r.type)]++;
+                if (!esm.subRecords(r, subs, scratch)) ++badSubs;
+            }
+            std::vector<std::pair<size_t, std::string>> v;
+            for (auto& [k, n] : counts) v.push_back({n, k});
+            std::sort(v.rbegin(), v.rend());
+            for (auto& [n, k] : v) std::printf("%-5s %8zu\n", k.c_str(), n);
+            std::printf("registros con subregistros ilegibles: %zu (%.1f s)\n", badSubs, secs());
+            return badSubs ? 1 : 0;
+        }
+        std::string filt = argc > 3 ? argv[3] : "";
+        std::transform(filt.begin(), filt.end(), filt.begin(), ::tolower);
+        size_t n = 0;
+        for (const auto& r : esm.records()) {
+            if (r.type != fourcc("CELL")) continue;
+            const Group* g = r.parentGroup >= 0 ? &esm.groups()[r.parentGroup] : nullptr;
+            if (!g || g->type != kGroupInteriorSubBlock) continue;
+            std::string id = esm.editorId(r), lid = id;
+            std::transform(lid.begin(), lid.end(), lid.begin(), ::tolower);
+            if (!filt.empty() && lid.find(filt) == std::string::npos) continue;
+            std::printf("%08X %-40s %zu refs\n", r.formId, id.c_str(), esm.cellChildren(r).size());
+            ++n;
+        }
+        std::printf("%zu celdas interiores\n", n);
+        return 0;
+    }
+    if (cmd == "nifcheck" || cmd == "ddscheck") {
+        // f3info nifcheck <archivo.bsa>: lee todos los .nif (o .dds) del archivo
+        BsaArchive bsa;
+        if (!bsa.open(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        const char* ext = cmd == "nifcheck" ? ".nif" : ".dds";
+        size_t ok = 0, bad = 0, shapes = 0, skinned = 0, noTex = 0, tris = 0;
+        std::map<std::string, size_t> reasons;
+        std::vector<uint8_t> buf;
+        for (const auto& e : bsa.entries()) {
+            if (e.path.size() < 4 || e.path.compare(e.path.size() - 4, 4, ext) != 0) continue;
+            if (!bsa.read(e, buf, &err)) { ++bad; reasons["lectura BSA"]++; continue; }
+            if (cmd == "nifcheck") {
+                NifModel m;
+                if (!loadNif(buf.data(), buf.size(), m, &err)) {
+                    ++bad;
+                    if (reasons[err]++ < 2) std::printf("  %s: %s\n", e.path.c_str(), err.c_str());
+                    continue;
+                }
+                ++ok;
+                // Sentido de los triángulos: ¿el producto vectorial (b-a)x(c-a) apunta como la normal?
+                for (const auto& s : m.shapes) {
+                    if (s.normals.empty()) continue;
+                    for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
+                        const float* a = &s.positions[s.indices[t] * 3];
+                        const float* b = &s.positions[s.indices[t + 1] * 3];
+                        const float* c = &s.positions[s.indices[t + 2] * 3];
+                        float u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+                        float v[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+                        float n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+                        const float* vn = &s.normals[s.indices[t] * 3];
+                        float d = n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2];
+                        if (d > 0) reasons["(sentido) antihorario = normal"]++;
+                        else if (d < 0) reasons["(sentido) horario = normal"]++;
+                    }
+                }
+                if (m.skippedEditorMarkers) reasons["(marcador) modelos con EditorMarker"]++;
+                shapes += m.shapes.size();
+                skinned += m.skippedSkinned;
+                for (const auto& s : m.shapes) {
+                    if (s.diffuse.empty()) ++noTex;
+                    tris += s.indices.size() / 3;
+                }
+            } else {
+                Image img;
+                if (!decodeDds(buf.data(), buf.size(), img, 512, &err)) {
+                    ++bad;
+                    if (reasons[err]++ < 2) std::printf("  %s: %s\n", e.path.c_str(), err.c_str());
+                    continue;
+                }
+                ++ok;
+            }
+        }
+        std::printf("%zu bien, %zu mal", ok, bad);
+        if (cmd == "nifcheck") std::printf(", %zu formas, %zu triÃ¡ngulos, %zu sin textura, %zu con esqueleto (saltadas)", shapes, tris, noTex, skinned);
+        std::printf(", %.1f s\n", secs());
+        for (auto& [k, n] : reasons) std::printf("  %6zu  %s\n", n, k.c_str());
+        return 0;
+    }
+
+    if (cmd == "nifdump") {
+        // f3info nifdump <archivo.bsa> <ruta.nif> <tipo de bloque>: muestra en hexadecimal los bloques de ese tipo
+        if (argc < 5) return usage();
+        BsaArchive bsa;
+        if (!bsa.open(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        std::vector<uint8_t> buf;
+        const auto* e = bsa.find(argv[3]);
+        if (!e || !bsa.read(*e, buf, &err)) { std::fprintf(stderr, "no se pudo leer\n"); return 1; }
+        std::string out;
+        if (!dumpNifBlocks(buf.data(), buf.size(), argv[4], out)) { std::fprintf(stderr, "NIF no válido\n"); return 1; }
+        std::fputs(out.c_str(), stdout);
+        return 0;
+    }
+
+    if (cmd == "record") {
+        // f3info record <archivo.esm> <EditorID o formID hex> [más...]: subregistros en hexadecimal
+        if (argc < 4) return usage();
+        EsmFile esm;
+        if (!esm.load(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        for (int a = 3; a < argc; ++a) {
+            const Record* r = esm.byEditorId(argv[a]);
+            if (!r) r = esm.byFormId(uint32_t(std::strtoul(argv[a], nullptr, 16)));
+            if (!r) { std::printf("%s: no está\n", argv[a]); continue; }
+            std::printf("== %s %08X %s flags=%08X\n", fourccStr(r->type).c_str(), r->formId, esm.editorId(*r).c_str(), r->flags);
+            std::vector<SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            esm.subRecords(*r, subs, scratch);
+            for (const auto& s : subs) {
+                std::printf("  %s %4u:", fourccStr(s.type).c_str(), s.size);
+                for (uint32_t i = 0; i < s.size && i < 48; ++i) std::printf(" %02x", s.data[i]);
+                if (s.size > 48) std::printf(" ...");
+                std::printf("\n");
+            }
+        }
+        return 0;
+    }
+
+    if (cmd == "render") {
+        // f3info render <carpeta Data> <celda> <salida.png> [giro en grados] [dx dy dz] [inclinación]
+        if (argc < 5) return usage();
+        std::string dir = argv[2];
+        EsmFile esm;
+        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        GameData gd;
+        for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
+            auto a = std::make_unique<BsaArchive>();
+            if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+            gd.addArchive(std::move(a));
+        }
+        CellScene sc;
+        if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        std::vector<Image> imgs(sc.textures.size());
+        std::vector<uint8_t> buf;
+        for (size_t i = 0; i < sc.textures.size(); ++i)
+            if (gd.read(sc.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 256);
+        PreviewCamera cam;
+        cam.pos[0] = sc.spawn[0];
+        cam.pos[1] = sc.spawn[1];
+        cam.pos[2] = sc.spawn[2] + 112;  // ojos a 1,6 m
+        cam.heading = sc.spawnYaw + (argc > 5 ? float(std::atof(argv[5])) * 3.14159265f / 180 : 0.0f);
+        if (argc > 8)
+            for (int i = 0; i < 3; ++i) cam.pos[i] += float(std::atof(argv[6 + i]));
+        if (argc > 9) cam.pitch = float(std::atof(argv[9])) * 3.14159265f / 180;
+        if (!renderPreview(sc, imgs, cam, 1280, 720, argv[4])) { std::fprintf(stderr, "no se pudo escribir\n"); return 1; }
+        std::printf("%s (%.1f s)\n", argv[4], secs());
+        return 0;
+    }
+
+    if (cmd == "walk") {
+        // f3info walk <carpeta Data> <celda> [segundos]: simula al jugador andando desde el inicio en 8 direcciones
+        if (argc < 4) return usage();
+        std::string dir = argv[2];
+        EsmFile esm;
+        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        GameData gd;
+        for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
+            auto a = std::make_unique<BsaArchive>();
+            if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+            gd.addArchive(std::move(a));
+        }
+        CellScene sc;
+        if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        CollisionWorld cw;
+        cw.build(sc);
+        placeActorsOnGround(sc, cw);
+        std::printf("colisiones: %zu triángulos (%.1f s)\n", cw.triangleCount(), secs());
+        float start[3] = {sc.spawn[0], sc.spawn[1], sc.spawn[2]};
+        float g;
+        if (cw.groundHeight(start[0], start[1], start[2] + 64, start[2] - 512, g)) {
+            std::printf("inicio (%.0f, %.0f, %.0f), suelo a %.1f\n", start[0], start[1], start[2], g);
+            start[2] = g;
+        } else {
+            std::printf("inicio (%.0f, %.0f, %.0f): SIN SUELO debajo\n", start[0], start[1], start[2]);
+        }
+        float seconds = argc > 4 ? float(std::atof(argv[4])) : 6.0f;
+        const float dt = 1.0f / 72, speed = 2.0f * 70.0f;
+        for (int d = 0; d < 8; ++d) {
+            float a = sc.spawnYaw + d * 3.14159265f / 4;   // rumbo del juego: horario desde +Y
+            float fx = std::sin(a), fy = std::cos(a);
+            float p[3] = {start[0], start[1], start[2]}, vz = 0;
+            float zmin = p[2], zmax = p[2];
+            int airborne = 0;
+            for (int i = 0; i < int(seconds / dt); ++i) {
+                if (!cw.move(p, fx * speed * dt, fy * speed * dt, vz, dt)) ++airborne;
+                zmin = std::min(zmin, p[2]);
+                zmax = std::max(zmax, p[2]);
+            }
+            float moved = std::sqrt((p[0] - start[0]) * (p[0] - start[0]) + (p[1] - start[1]) * (p[1] - start[1]));
+            std::printf("  %3d°: avanza %6.0f de %6.0f, z %7.1f..%7.1f, en el aire %d/%d, fin (%+.0f %+.0f)\n", d * 45, moved,
+                        seconds * speed, zmin, zmax, airborne, int(seconds / dt), p[0] - start[0], p[1] - start[1]);
+        }
+        std::printf("(%.1f s)\n", secs());
+        return 0;
+    }
+
+    if (cmd == "doors") {
+        // f3info doors <carpeta Data> <celda>: puertas con destino y comprobación del suelo al otro lado
+        if (argc < 4) return usage();
+        std::string dir = argv[2];
+        EsmFile esm;
+        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        GameData gd;
+        for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
+            auto a = std::make_unique<BsaArchive>();
+            if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+            gd.addArchive(std::move(a));
+        }
+        CellScene sc;
+        if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        size_t tp = 0;
+        for (const Door& d : sc.doors) tp += d.teleport;
+        std::printf("%zu puertas: %zu con destino, %zu que se abren en el sitio\n", sc.doors.size(), tp, sc.doors.size() - tp);
+        std::map<std::string, std::unique_ptr<CollisionWorld>> cache;
+        for (const Door& d : sc.doors) {
+            if (!d.teleport) continue;
+            std::printf("  %08X '%s' en (%.0f, %.0f, %.0f)%s -> %s %s (%.0f, %.0f, %.0f) giro %.0f°", d.refId, d.name.c_str(),
+                        d.pos[0], d.pos[1], d.pos[2], d.placement < 0 ? " [sin modelo]" : "",
+                        d.destCell.empty() ? "?" : d.destCell.c_str(), d.destInterior ? "(interior)" : "(exterior)",
+                        d.destPos[0], d.destPos[1], d.destPos[2], d.destRot[2] * 180 / 3.14159265f);
+            if (d.destInterior && !d.destCell.empty()) {
+                auto& cw = cache[d.destCell];
+                if (!cw) {
+                    CellScene dsc;
+                    cw = std::make_unique<CollisionWorld>();
+                    if (buildCell(esm, gd, d.destCell, dsc, &err)) cw->build(dsc);
+                }
+                float g;
+                if (cw->groundHeight(d.destPos[0], d.destPos[1], d.destPos[2] + 64, d.destPos[2] - 512, g))
+                    std::printf(", suelo a %+.1f", g - d.destPos[2]);
+                else
+                    std::printf(", SIN SUELO");
+            }
+            std::printf("\n");
+        }
+        std::printf("(%.1f s)\n", secs());
+        return 0;
+    }
+
+    if (cmd == "skincheck") {
+        // f3info skincheck <archivo.bsa> <ruta.nif>...: deforma con los huesos del propio fichero y compara
+        if (argc < 4) return usage();
+        BsaArchive bsa;
+        if (!bsa.open(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        for (int a = 3; a < argc; ++a) {
+            const BsaArchive::Entry* e = bsa.find(argv[a]);
+            std::vector<uint8_t> bytes;
+            NifModel m;
+            if (!e || !bsa.read(*e, bytes) || !loadNif(bytes.data(), bytes.size(), m, &err)) {
+                std::printf("%s: no se pudo leer (%s)\n", argv[a], err.c_str());
+                continue;
+            }
+            std::vector<std::vector<float>> before;
+            for (const auto& sh : m.shapes) before.push_back(sh.positions);
+            static NifModel skel;
+            if (skel.nodes.empty()) {
+                std::vector<uint8_t> sb;
+                if (const auto* se = bsa.find("meshes/characters/_male/skeleton.nif"))
+                    if (bsa.read(*se, sb)) loadNif(sb.data(), sb.size(), skel, &err);
+                std::printf("esqueleto: %zu nodos\n", skel.nodes.size());
+            }
+            poseSkinnedShapes(m, [](const void* ctx, const std::string& bone, NifXform& w) {
+                const NifModel& sk = *static_cast<const NifModel*>(ctx);
+                int n = sk.findNode(bone);
+                if (n < 0) return false;
+                w = sk.nodes[size_t(n)].world;
+                return true;
+            }, &skel);
+            for (const auto& nd : m.nodes)
+                std::printf("    nodo '%s' padre %d t (%.1f %.1f %.1f)\n", nd.name.c_str(), nd.parent, nd.world.t[0], nd.world.t[1], nd.world.t[2]);
+            std::printf("%s: %zu nodos, %zu formas\n", argv[a], m.nodes.size(), m.shapes.size());
+            for (size_t i = 0; i < m.shapes.size(); ++i) {
+                const auto& sh = m.shapes[i];
+                float maxErr = 0;
+                for (size_t k = 0; k < sh.positions.size(); ++k) maxErr = std::max(maxErr, std::fabs(sh.positions[k] - before[i][k]));
+                if (sh.skinned) {
+                    float rz0 = 1e9f, rz1 = -1e9f;
+                    for (size_t k = 2; k < sh.rawPositions.size(); k += 3) { rz0 = std::min(rz0, sh.rawPositions[k]); rz1 = std::max(rz1, sh.rawPositions[k]); }
+                    const auto& o = sh.skin.overall;
+                    std::printf("    crudo z %.1f..%.1f; global t (%.1f %.1f %.1f) s %.2f r0 (%.2f %.2f %.2f)\n", rz0, rz1, o.t[0], o.t[1], o.t[2], o.s, o.r[0], o.r[1], o.r[2]);
+                    for (size_t b = 0; b < sh.skin.bones.size() && b < 3; ++b) {
+                        const auto& bs = sh.skin.boneSkin[b];
+                        int n = skel.findNode(sh.skin.bones[b]);
+                        int own = m.findNode(sh.skin.bones[b]);
+                        std::printf("    hueso %s: piel t (%.1f %.1f %.1f); esqueleto t (%.1f %.1f %.1f); propio t (%.1f %.1f %.1f)\n", sh.skin.bones[b].c_str(),
+                                    bs.t[0], bs.t[1], bs.t[2], n >= 0 ? skel.nodes[size_t(n)].world.t[0] : 0.f, n >= 0 ? skel.nodes[size_t(n)].world.t[1] : 0.f,
+                                    n >= 0 ? skel.nodes[size_t(n)].world.t[2] : 0.f, own >= 0 ? m.nodes[size_t(own)].world.t[0] : 0.f,
+                                    own >= 0 ? m.nodes[size_t(own)].world.t[1] : 0.f, own >= 0 ? m.nodes[size_t(own)].world.t[2] : 0.f);
+                    }
+                }
+                float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+                for (size_t k = 0; k < sh.positions.size(); ++k) {
+                    lo[k % 3] = std::min(lo[k % 3], sh.positions[k]);
+                    hi[k % 3] = std::max(hi[k % 3], sh.positions[k]);
+                }
+                std::printf("  forma %zu: %s, %zu vértices, %zu huesos, error máx %.3f, x %.0f..%.0f y %.0f..%.0f z %.0f..%.0f [%s]\n", i, sh.skinned ? "con piel" : "rígida",
+                            sh.positions.size() / 3, sh.skin.bones.size(), maxErr, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], sh.diffuse.c_str());
+            }
+        }
+        return 0;
+    }
+
+    if (cmd == "posecheck") {
+        // f3info posecheck <Meshes.bsa> <esqueleto.nif> <animación.kf>: huesos clave en reposo y con el primer fotograma
+        if (argc < 5) return usage();
+        BsaArchive bsa;
+        if (!bsa.open(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        std::vector<uint8_t> sb, kb;
+        NifModel skel;
+        std::map<std::string, KfKey> kf;
+        const auto* se = bsa.find(argv[3]);
+        const auto* ke = bsa.find(argv[4]);
+        if (!se || !ke || !bsa.read(*se, sb) || !bsa.read(*ke, kb) || !loadNif(sb.data(), sb.size(), skel, &err) ||
+            !loadKfFirstFrame(kb.data(), kb.size(), kf, &err)) {
+            std::fprintf(stderr, "error: %s\n", err.c_str());
+            return 1;
+        }
+        std::printf("%zu nodos, %zu pistas\n", skel.nodes.size(), kf.size());
+        {
+            KfAnim anim;
+            if (loadKf(kb.data(), kb.size(), anim, &err)) {
+                std::printf("duración %.2f s, %zu pistas\n", anim.duration, anim.tracks.size());
+                PoseFix fix;
+                for (int i = 0; i <= 8; ++i) {
+                    float t = anim.duration * float(i) / 8.0f;
+                    std::map<std::string, KfKey> k;
+                    anim.sample(t, k);
+                    std::vector<NifXform> w;
+                    poseSkeleton(skel, k, w, &fix);
+                    int h = skel.findNode("Bip01 Head"), lh = skel.findNode("Bip01 L Hand"), sp = skel.findNode("Bip01 Spine2");
+                    std::printf("  t %.2f: cabeza (%5.1f %5.1f %5.1f) mano izq (%5.1f %5.1f %5.1f) pecho (%5.1f %5.1f %5.1f)\n", t,
+                                w[size_t(h)].t[0], w[size_t(h)].t[1], w[size_t(h)].t[2], w[size_t(lh)].t[0], w[size_t(lh)].t[1], w[size_t(lh)].t[2],
+                                w[size_t(sp)].t[0], w[size_t(sp)].t[1], w[size_t(sp)].t[2]);
+                }
+            }
+        }
+        for (int variant = 0; variant < 2; ++variant) {
+            auto k2 = kf;
+            if (variant == 1)
+                for (auto& [n, k] : k2) { k.q[1] = -k.q[1]; k.q[2] = -k.q[2]; k.q[3] = -k.q[3]; }
+            std::vector<NifXform> w;
+            poseSkeleton(skel, k2, w);
+            std::printf("%s\n", variant == 0 ? "cuaternión tal cual:" : "cuaternión conjugado:");
+            for (const char* b : {"Bip01 Pelvis", "Bip01 Head", "Bip01 L Hand", "Bip01 R Hand", "Bip01 L Foot", "Bip01 R Foot"}) {
+                int i = skel.findNode(b);
+                if (i < 0) continue;
+                const auto& r = skel.nodes[size_t(i)].world.t;
+                const auto& p = w[size_t(i)].t;
+                std::printf("  %-14s reposo (%6.1f %6.1f %6.1f)  pose (%6.1f %6.1f %6.1f)\n", b, r[0], r[1], r[2], p[0], p[1], p[2]);
+            }
+        }
+        return 0;
+    }
+
+    if (cmd == "actors") {
+        // f3info actors <archivo.esm> <celda>: ACHR/ACRE de la celda con su base
+        if (argc < 4) return usage();
+        EsmFile esm;
+        if (!esm.load(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        const Record* cell = esm.byEditorId(argv[3]);
+        if (!cell) { std::fprintf(stderr, "no está la celda\n"); return 1; }
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        for (const Record* r : esm.cellChildren(*cell)) {
+            if (r->type != fourcc("ACHR") && r->type != fourcc("ACRE")) continue;
+            esm.subRecords(*r, subs, scratch);
+            uint32_t base = 0;
+            for (const auto& sr : subs)
+                if (sr.type == fourcc("NAME") && sr.size >= 4) std::memcpy(&base, sr.data, 4);
+            const Record* b = esm.byFormId(base);
+            std::printf("  %s %08X flags %08X -> %s %08X %s\n", fourccStr(r->type).c_str(), r->formId, r->flags,
+                        b ? fourccStr(b->type).c_str() : "?", base, b ? esm.editorId(*b).c_str() : "");
+        }
+        return 0;
+    }
+
+    if (cmd == "cell") {
+        // f3info cell <carpeta Data> <EditorID de la celda>
+        if (argc < 4) return usage();
+        std::string dir = argv[2];
+        EsmFile esm;
+        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        GameData gd;
+        for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
+            auto a = std::make_unique<BsaArchive>();
+            if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+            gd.addArchive(std::move(a));
+        }
+        CellScene sc;
+        if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        size_t tris = 0, texOk = 0;
+        for (const auto& m : sc.models)
+            for (const auto& s : m.shapes) tris += s.indices.size() / 3;
+        std::vector<uint8_t> buf;
+        for (const auto& t : sc.textures) {
+            Image img;
+            if (gd.read(t, buf) && decodeDds(buf.data(), buf.size(), img, 512)) ++texOk;
+            else std::printf("  textura que falta: %s\n", t.c_str());
+        }
+        std::printf("celda %s: %zu referencias, %zu colocadas, %zu modelos distintos (%zu triÃ¡ngulos), %zu sin modelo, %zu modelos fallidos\n",
+                    argv[3], sc.refsTotal, sc.placements.size(), sc.models.size(), tris, sc.refsWithoutModel, sc.modelsFailed);
+        std::printf("texturas: %zu de %zu\n", texOk, sc.textures.size());
+        for (const auto& pl : sc.placements) {
+            if (!pl.actor) continue;
+            float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+            size_t nt = 0;
+            for (const auto& sh : sc.models[size_t(pl.model)].shapes) {
+                nt += sh.indices.size() / 3;
+                for (size_t k = 0; k + 2 < sh.positions.size(); k += 3)
+                    for (int c = 0; c < 3; ++c) {
+                        float w = pl.m[c] * sh.positions[k] + pl.m[4 + c] * sh.positions[k + 1] + pl.m[8 + c] * sh.positions[k + 2] + pl.m[12 + c];
+                        lo[c] = std::min(lo[c], w);
+                        hi[c] = std::max(hi[c], w);
+                    }
+            }
+            if (argc > 4)
+                for (const auto& sh : sc.models[size_t(pl.model)].shapes) {
+                    float z0 = 1e9f, z1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+                    for (size_t k = 0; k + 2 < sh.positions.size(); k += 3) {
+                        z0 = std::min(z0, sh.positions[k + 2]); z1 = std::max(z1, sh.positions[k + 2]);
+                        y0 = std::min(y0, sh.positions[k + 1]); y1 = std::max(y1, sh.positions[k + 1]);
+                    }
+                    std::printf("    z %6.1f..%6.1f  y %6.1f..%6.1f  %s\n", z0, z1, y0, y1, sh.diffuse.c_str());
+                }
+            if (int ri = sc.modelRig[size_t(pl.model)]; ri >= 0) {
+                std::vector<NifXform> w, pal;
+                float maxErr = 0, maxMove = 0;
+                size_t maxBones = 0;
+                for (float t : {0.0f, 1.0f, 2.0f}) {
+                    rigWorld(sc.rigs[size_t(ri)], t, w);
+                    for (const auto& sh : sc.models[size_t(pl.model)].shapes) {
+                        if (!sh.skinned) continue;
+                        maxBones = std::max(maxBones, sh.skin.bones.size());
+                        skinPalette(sh.skin, w, pal);
+                        for (size_t v = 0; v * 3 < sh.rawPositions.size(); ++v) {
+                            float acc[3] = {0, 0, 0};
+                            for (int q = 0; q < 4; ++q) {
+                                float wt = sh.skin.vWeight[v * 4 + q];
+                                if (wt <= 0) continue;
+                                float o[3];
+                                pal[sh.skin.vBone[v * 4 + q]].apply(&sh.rawPositions[v * 3], o);
+                                for (int c = 0; c < 3; ++c) acc[c] += o[c] * wt;
+                            }
+                            float tw = 0;
+                            for (int q = 0; q < 4; ++q) tw += std::max(0.0f, sh.skin.vWeight[v * 4 + q]);
+                            if (tw > 0) for (float& c : acc) c /= tw;
+                            for (int c = 0; c < 3; ++c) {
+                                float d = std::fabs(acc[c] - sh.positions[v * 3 + c]);
+                                if (t == 0.0f) maxErr = std::max(maxErr, d); else maxMove = std::max(maxMove, d);
+                            }
+                        }
+                    }
+                }
+                std::printf("    piel en GPU: error en t=0 %.3f, movimiento máx en 1-2 s %.1f, máx huesos por forma %zu\n", maxErr, maxMove, maxBones);
+            }
+            float g = 0;
+            std::printf("personaje en (%.0f, %.0f, %.0f): %zu formas, %zu triángulos, alto %.0f, ancho %.0f x %.0f, pies a %+.0f del origen\n",
+                        pl.m[12], pl.m[13], pl.m[14], sc.models[size_t(pl.model)].shapes.size(), nt, hi[2] - lo[2], hi[0] - lo[0], hi[1] - lo[1], lo[2] - pl.m[14] + g);
+        }
+        std::printf("luces: %zu; ambiente %.3f %.3f %.3f; direccional %.3f %.3f %.3f; niebla %.0f-%.0f\n", sc.lights.size(), sc.ambient[0], sc.ambient[1], sc.ambient[2], sc.directional[0], sc.directional[1], sc.directional[2], sc.fogNear, sc.fogFar);
+        for (const auto& l : sc.lightDebug) std::printf("  %s\n", l.c_str());
+        { size_t tot = 0; for (const auto& p : sc.placements) tot += size_t(p.lightCount); std::printf("luces por objeto (media): %.2f\n", sc.placements.empty() ? 0.0 : double(tot) / sc.placements.size()); }
+        std::map<std::string, size_t> byKind;
+        for (auto& [k, n] : sc.diagnostics) byKind[k.substr(0, k.find(':'))] += n;
+        std::puts("resumen de lo que no se pinta:");
+        for (auto& [k, n] : byKind) std::printf("  %5zu  %s\n", n, k.c_str());
+        if (argc > 4) {
+            std::puts("detalle:");
+            for (auto& [k, n] : sc.diagnostics) std::printf("  %5zu  %s\n", n, k.c_str());
+        }
+        std::printf("inicio: (%.0f, %.0f, %.0f) %s, %.1f s\n", sc.spawn[0], sc.spawn[1], sc.spawn[2],
+                    sc.hasSpawn ? "COCMarkerHeading" : "centro de las referencias", secs());
+        return 0;
+    }
+    return usage();
+}

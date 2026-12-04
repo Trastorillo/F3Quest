@@ -1,0 +1,121 @@
+// Lector mínimo de modelos NIF de Fallout 3 (20.2.0.7, user version 11, BS version 34).
+// Solo saca geometría rígida (NiTriShape / NiTriStrips) con su transformación y textura difusa.
+// Los bloques desconocidos se saltan gracias a la tabla de tamaños de la cabecera.
+#pragma once
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace f3 {
+
+// Transformación de NiAVObject: x' = R * (s * x) + t (R en filas, como lo guarda el NIF)
+struct NifXform {
+    float r[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    float t[3] = {0, 0, 0};
+    float s = 1;
+
+    NifXform operator*(const NifXform& c) const;  // this = padre, c = hijo
+    NifXform inverse() const;
+    void apply(const float* in, float* out) const;
+    void applyDir(const float* in, float* out) const;
+};
+
+// Piel de una malla con esqueleto (NiSkinInstance + NiSkinData)
+struct NifSkin {
+    std::vector<std::string> bones;   // nombres de los huesos
+    std::vector<NifXform> boneSkin;   // por hueso: espacio de la malla -> espacio del hueso (pose de unión)
+    NifXform overall;                 // transformación global de NiSkinData
+    std::vector<uint16_t> vBone;      // 4 por vértice
+    std::vector<float> vWeight;       // 4 por vértice (suman ~1)
+    std::vector<int> node;            // por hueso: nodo del esqueleto que lo mueve (-1: ninguno, se queda fijo)
+};
+
+// Nodo del árbol (para esqueletos)
+struct NifNode {
+    std::string name;
+    int parent = -1;     // índice en NifModel::nodes
+    NifXform local;
+    NifXform world;      // respecto a la raíz del fichero
+};
+
+struct NifShape {
+    std::vector<float> positions;  // xyz, ya en el espacio del modelo (transformaciones de nodos aplicadas)
+    std::vector<float> normals;    // xyz (puede estar vacío)
+    std::vector<float> uvs;        // uv (puede estar vacío)
+    std::vector<uint8_t> colors;   // rgba por vértice (puede estar vacío)
+    std::vector<uint16_t> indices; // triángulos
+    std::string diffuse;           // ruta de textura tal como la guarda el NIF ("textures\..."), puede estar vacía
+    bool alphaTest = false;
+    bool alphaBlend = false;
+    uint8_t alphaRef = 128;        // umbral del recorte por alfa (0-255)
+    uint8_t blendSrc = 6, blendDst = 7;  // factores de NiAlphaProperty (6 = SRC_ALPHA, 7 = ONE_MINUS_SRC_ALPHA)
+    bool unlit = false;            // BSShaderNoLightingProperty: sin iluminación
+    bool doubleSided = false;      // NiStencilProperty: se pintan las dos caras
+    float emissive[3] = {0, 0, 0};
+    float materialAlpha = 1;
+    std::string propertyTypes;     // diagnóstico: tipos de las propiedades, separados por comas
+    // Solo en mallas con esqueleto: posiciones y normales sin transformar (espacio de la malla) y la piel.
+    // positions/normals llevan la pose en la que vienen guardadas, que sirve si no se anima.
+    bool skinned = false;
+    std::vector<float> rawPositions, rawNormals;
+    NifSkin skin;
+};
+
+struct NifModel {
+    std::vector<NifShape> shapes;
+    size_t skippedEditorMarkers = 0;  // nodos EditorMarker descartados
+    size_t skippedSkinned = 0;  // formas con esqueleto (se pintan quietas, en pose de reposo)
+    std::vector<NifNode> nodes;  // todos los nodos recorridos, en orden (el padre antes que el hijo)
+    int findNode(const std::string& name) const;  // sin distinguir mayúsculas, -1 si no está
+};
+
+// Primer fotograma de una animación .kf: transformación local de cada nodo animado (por nombre en minúsculas).
+// Los componentes que la animación no toca quedan marcados como ausentes.
+struct KfKey {
+    bool hasT = false, hasR = false, hasS = false;
+    float t[3] = {0, 0, 0};
+    float q[4] = {1, 0, 0, 0};  // w, x, y, z
+    float s = 1;
+};
+// Animación .kf completa (primera secuencia): pistas por nodo, con B-splines comprimidas o claves.
+struct KfTrack {
+    std::string node;  // en minúsculas
+    KfKey base;        // valores fijos del interpolador
+    int nCp = 0;
+    float start = 0, stop = 0;
+    std::vector<float> cT, cR, cS;  // puntos de control (3, 4 y 1 componentes)
+    std::vector<float> rTime, rVal, tTime, tVal, sTime, sVal;  // claves con tiempo
+};
+struct KfAnim {
+    float duration = 0;
+    std::vector<KfTrack> tracks;
+    void sample(float t, std::map<std::string, KfKey>& out) const;  // t en segundos desde el principio
+};
+bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error = nullptr);
+bool loadKfFirstFrame(const uint8_t* data, size_t size, std::map<std::string, KfKey>& out, std::string* error = nullptr);
+
+// Ajuste que se calcula con el primer fotograma y se aplica igual a todos: apoya los pies en el suelo y orienta
+// el cuerpo como en el reposo.
+struct PoseFix {
+    bool valid = false;
+    float dz = 0, yaw = 0;
+    float pivot[2] = {0, 0}, target[2] = {0, 0};
+};
+
+// Mundo de cada nodo del esqueleto con la pose aplicada (mismo orden que skel.nodes)
+void poseSkeleton(const NifModel& skel, const std::map<std::string, KfKey>& pose, std::vector<NifXform>& world,
+                  PoseFix* fix = nullptr);
+
+// Deforma las mallas con esqueleto de un modelo según la pose de los huesos (mundo de cada hueso por nombre,
+// en el espacio de la raíz del esqueleto). Las formas sin piel no cambian. Huesos que falten: se usan los
+// del propio fichero.
+using BonePoseFn = bool (*)(const void* ctx, const std::string& bone, NifXform& world);
+void poseSkinnedShapes(NifModel& model, BonePoseFn pose, const void* ctx);
+
+bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error = nullptr);
+
+// Diagnóstico: volcado hexadecimal de los bloques de un tipo (o de todos si type está vacío)
+bool dumpNifBlocks(const uint8_t* data, size_t size, const std::string& type, std::string& out);
+
+}  // namespace f3

@@ -1,0 +1,229 @@
+#include "collision.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace f3 {
+namespace {
+
+void sub(const float* a, const float* b, float* o) { o[0] = a[0] - b[0]; o[1] = a[1] - b[1]; o[2] = a[2] - b[2]; }
+float dot(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+void cross(const float* a, const float* b, float* o) {
+    o[0] = a[1] * b[2] - a[2] * b[1];
+    o[1] = a[2] * b[0] - a[0] * b[2];
+    o[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+// Punto del triángulo más cercano a p (Ericson, "Real-Time Collision Detection", 5.1.5)
+void closestOnTri(const float* p, const float* a, const float* b, const float* c, float* out) {
+    float ab[3], ac[3], ap[3];
+    sub(b, a, ab); sub(c, a, ac); sub(p, a, ap);
+    float d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0 && d2 <= 0) { std::memcpy(out, a, 12); return; }
+    float bp[3]; sub(p, b, bp);
+    float d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0 && d4 <= d3) { std::memcpy(out, b, 12); return; }
+    float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+        float v = d1 / (d1 - d3);
+        for (int k = 0; k < 3; ++k) out[k] = a[k] + v * ab[k];
+        return;
+    }
+    float cp[3]; sub(p, c, cp);
+    float d5 = dot(ab, cp), d6 = dot(ac, cp);
+    if (d6 >= 0 && d5 <= d6) { std::memcpy(out, c, 12); return; }
+    float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+        float w = d2 / (d2 - d6);
+        for (int k = 0; k < 3; ++k) out[k] = a[k] + w * ac[k];
+        return;
+    }
+    float va = d3 * d6 - d5 * d4;
+    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+        float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        for (int k = 0; k < 3; ++k) out[k] = b[k] + w * (c[k] - b[k]);
+        return;
+    }
+    float denom = 1.0f / (va + vb + vc);
+    float v = vb * denom, w = vc * denom;
+    for (int k = 0; k < 3; ++k) out[k] = a[k] + ab[k] * v + ac[k] * w;
+}
+
+}  // namespace
+
+void CollisionWorld::build(const CellScene& scene) {
+    tris_.clear();
+    grid_.clear();
+    off_.assign(scene.placements.size(), 0);
+    for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
+        const Placement& p = scene.placements[pi];
+        if (p.hidden) off_[pi] = 1;
+        if (p.actor) continue;  // los personajes no hacen de suelo ni de pared (de momento)
+        const NifModel& model = scene.models[size_t(p.model)];
+        for (const NifShape& s : model.shapes) {
+            // Brillos, conos de luz, cristales: no chocan
+            if (s.unlit || s.alphaBlend) continue;
+            size_t nv = s.positions.size() / 3;
+            std::vector<float> w(nv * 3);
+            for (size_t i = 0; i < nv; ++i)
+                for (int r = 0; r < 3; ++r)
+                    w[i * 3 + r] = p.m[r] * s.positions[i * 3] + p.m[4 + r] * s.positions[i * 3 + 1] +
+                                   p.m[8 + r] * s.positions[i * 3 + 2] + p.m[12 + r];
+            for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
+                Tri tr;
+                tr.placement = int(pi);
+                std::memcpy(tr.a, &w[s.indices[t] * 3], 12);
+                std::memcpy(tr.b, &w[s.indices[t + 1] * 3], 12);
+                std::memcpy(tr.c, &w[s.indices[t + 2] * 3], 12);
+                float e1[3], e2[3];
+                sub(tr.b, tr.a, e1);
+                sub(tr.c, tr.a, e2);
+                cross(e1, e2, tr.n);
+                float len = std::sqrt(dot(tr.n, tr.n));
+                if (len < 1e-4f) continue;
+                for (float& v : tr.n) v /= len;
+                tr.wall = std::fabs(tr.n[2]) < 0.7f;  // más de ~45°: pared
+                uint32_t idx = uint32_t(tris_.size());
+                tris_.push_back(tr);
+                float lo[2], hi[2];
+                for (int k = 0; k < 2; ++k) {
+                    lo[k] = std::min({tr.a[k], tr.b[k], tr.c[k]});
+                    hi[k] = std::max({tr.a[k], tr.b[k], tr.c[k]});
+                }
+                for (int gx = int(std::floor(lo[0] / kCell)); gx <= int(std::floor(hi[0] / kCell)); ++gx)
+                    for (int gy = int(std::floor(lo[1] / kCell)); gy <= int(std::floor(hi[1] / kCell)); ++gy)
+                        grid_[key(gx, gy)].push_back(idx);
+            }
+        }
+    }
+    stamp_.assign(tris_.size(), 0);
+}
+
+void CollisionWorld::setEnabled(int placement, bool on) {
+    if (placement >= 0 && size_t(placement) < off_.size()) off_[size_t(placement)] = on ? 0 : 1;
+}
+
+template <typename F>
+void CollisionWorld::forNear(float x0, float y0, float x1, float y1, F&& f) const {
+    if (++stampValue_ == 0) {
+        std::fill(stamp_.begin(), stamp_.end(), 0);
+        stampValue_ = 1;
+    }
+    for (int gx = int(std::floor(x0 / kCell)); gx <= int(std::floor(x1 / kCell)); ++gx)
+        for (int gy = int(std::floor(y0 / kCell)); gy <= int(std::floor(y1 / kCell)); ++gy) {
+            auto it = grid_.find(key(gx, gy));
+            if (it == grid_.end()) continue;
+            for (uint32_t i : it->second) {
+                if (stamp_[i] == stampValue_) continue;
+                stamp_[i] = stampValue_;
+                if (off_[size_t(tris_[i].placement)]) continue;
+                f(tris_[i]);
+            }
+        }
+}
+
+bool CollisionWorld::groundHeight(float x, float y, float zTop, float zBottom, float& z) const {
+    bool found = false;
+    float best = zBottom;
+    forNear(x, y, x, y, [&](const Tri& t) {
+        if (t.wall) return;
+        // Rayo vertical contra el triángulo (coordenadas baricéntricas en XY)
+        float v0x = t.b[0] - t.a[0], v0y = t.b[1] - t.a[1];
+        float v1x = t.c[0] - t.a[0], v1y = t.c[1] - t.a[1];
+        float v2x = x - t.a[0], v2y = y - t.a[1];
+        float den = v0x * v1y - v1x * v0y;
+        if (std::fabs(den) < 1e-6f) return;
+        float u = (v2x * v1y - v1x * v2y) / den;
+        float v = (v0x * v2y - v2x * v0y) / den;
+        if (u < 0 || v < 0 || u + v > 1) return;
+        float h = t.a[2] + u * (t.b[2] - t.a[2]) + v * (t.c[2] - t.a[2]);
+        if (h <= zTop && h >= best) {
+            best = h;
+            found = true;
+        }
+    });
+    if (found) z = best;
+    return found;
+}
+
+// Empuja el cuerpo fuera de las paredes cercanas (solo en horizontal)
+void CollisionWorld::pushOut(float pos[3]) const {
+    // Tres esferas a lo largo del cuerpo, por encima de la altura de escalón
+    const float heights[3] = {kStepHeight + kRadius, (kStepHeight + kHeight) * 0.5f, kHeight - kRadius};
+    for (int iter = 0; iter < 3; ++iter) {
+        bool moved = false;
+        forNear(pos[0] - kRadius, pos[1] - kRadius, pos[0] + kRadius, pos[1] + kRadius, [&](const Tri& t) {
+            for (float hz : heights) {
+                float c[3] = {pos[0], pos[1], pos[2] + hz};
+                float q[3];
+                closestOnTri(c, t.a, t.b, t.c, q);
+                float d[3];
+                sub(c, q, d);
+                d[2] = 0;  // solo empuje horizontal
+                float dist2 = d[0] * d[0] + d[1] * d[1];
+                float dz = c[2] - q[2];
+                if (std::fabs(dz) > kRadius) continue;
+                if (dist2 >= kRadius * kRadius) continue;
+                float dist = std::sqrt(dist2);
+                float nx, ny;
+                if (dist > 1e-3f) {
+                    nx = d[0] / dist;
+                    ny = d[1] / dist;
+                } else {
+                    float hl = std::sqrt(t.n[0] * t.n[0] + t.n[1] * t.n[1]);
+                    if (hl < 1e-3f) continue;
+                    nx = t.n[0] / hl;
+                    ny = t.n[1] / hl;
+                }
+                float push = kRadius - dist;
+                pos[0] += nx * push;
+                pos[1] += ny * push;
+                moved = true;
+            }
+        });
+        if (!moved) break;
+    }
+}
+
+bool CollisionWorld::move(float pos[3], float dx, float dy, float& velZ, float dt) const {
+    // Pasos cortos para no atravesar paredes finas
+    float len = std::sqrt(dx * dx + dy * dy);
+    int steps = std::max(1, int(std::ceil(len / (kRadius * 0.5f))));
+    for (int s = 0; s < steps; ++s) {
+        pos[0] += dx / steps;
+        pos[1] += dy / steps;
+        pushOut(pos);
+    }
+    // Suelo: el más alto entre los pies + escalón y un poco por debajo
+    float ground;
+    const float gravity = 1400.0f;  // unidades/s² (~20 m/s², la del juego es más fuerte que la real)
+    bool has = groundHeight(pos[0], pos[1], pos[2] + kStepHeight, pos[2] - 4096.0f, ground);
+    if (has && ground >= pos[2] - 2.0f) {  // en el suelo (o subiendo un escalón)
+        pos[2] = ground;
+        velZ = 0;
+        return true;
+    }
+    velZ -= gravity * dt;
+    float nz = pos[2] + velZ * dt;
+    if (has && nz <= ground) {
+        pos[2] = ground;
+        velZ = 0;
+        return true;
+    }
+    pos[2] = nz;
+    return false;
+}
+
+void placeActorsOnGround(CellScene& scene, const CollisionWorld& cw) {
+    for (Placement& p : scene.placements) {
+        if (!p.actor) continue;
+        float g;
+        if (cw.groundHeight(p.m[12], p.m[13], p.m[14] + 40.0f, p.m[14] - 300.0f, g)) {
+            p.center[2] += g - p.m[14];
+            p.m[14] = g;
+        }
+    }
+}
+
+}  // namespace f3
