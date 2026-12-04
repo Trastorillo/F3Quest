@@ -28,6 +28,7 @@
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/collision.h"
+#include "pipboy.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "F3Quest", __VA_ARGS__)
@@ -300,6 +301,7 @@ struct App {
     bool snapTurn = false;
     bool snapLatched = false;
     float velZ = 0;
+    PipBoy pip;  // menú de muñeca
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
     bool useLatched = false;
     int aimedDoor = -1;
@@ -689,13 +691,14 @@ bool initXr(App& app) {
     xrStringToPath(app.instance, "/user/hand/right/input/trigger/value", &rightTrigger);
     xrStringToPath(app.instance, "/user/hand/right/input/a/click", &aClick);
     xrStringToPath(app.instance, "/user/hand/right/output/haptic", &rightHaptic);
-    XrActionSuggestedBinding b[] = {{app.moveAction, leftStick}, {app.turnAction, rightStick},
-                                    {app.useAction, rightTrigger}, {app.useAction, aClick},
-                                    {app.hapticAction, rightHaptic}};
+    std::vector<XrActionSuggestedBinding> b = {{app.moveAction, leftStick}, {app.turnAction, rightStick},
+                                               {app.useAction, rightTrigger}, {app.useAction, aClick},
+                                               {app.hapticAction, rightHaptic}};
+    pipboyCreateActions(app.pip, app.instance, app.session, app.actionSet, b);
     XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
     sb.interactionProfile = profile;
-    sb.suggestedBindings = b;
-    sb.countSuggestedBindings = uint32_t(sizeof(b) / sizeof(b[0]));
+    sb.suggestedBindings = b.data();
+    sb.countSuggestedBindings = uint32_t(b.size());
     xrOk(xrSuggestInteractionProfileBindings(app.instance, &sb), "bindings");
     XrSessionActionSetsAttachInfo at{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
     at.countActionSets = 1;
@@ -728,6 +731,7 @@ bool initXr(App& app) {
     app.uAdditive = glGetUniformLocation(app.program, "uAdditive");
     app.uSkinned = glGetUniformLocation(app.program, "uSkinned");
     app.uBones = glGetUniformLocation(app.program, "uBones");
+    pipboyInitGl(app.pip);
     return true;
 }
 
@@ -1004,6 +1008,17 @@ void renderFrame(App& app) {
     headPos.y = (views[0].pose.position.y + views[1].pose.position.y) * 0.5f;
     headPos.z = (views[0].pose.position.z + views[1].pose.position.z) * 0.5f;
     updatePlayer(app, fs.predictedDisplayTime, headYaw, headPos);
+    {
+        PipInfo info;
+        if (app.ready) {
+            const f3::CellScene& sc = app.loaded->scene;
+            info.cell = sc.cellEditorId;
+            std::memcpy(info.pos, app.player, sizeof(info.pos));
+            for (const f3::Placement& p : sc.placements) info.npcs += p.actor ? 1 : 0;
+            info.doors = int(sc.doors.size());
+        }
+        pipboyUpdate(app.pip, app.session, app.space, fs.predictedDisplayTime, double(fs.predictedDisplayTime) * 1e-9, info);
+    }
 
     XrCompositionLayerProjectionView pv[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                               {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
@@ -1109,6 +1124,10 @@ void renderFrame(App& app) {
                 glDisable(GL_BLEND);
                 glDepthMask(GL_TRUE);
                 glBindVertexArray(0);
+            }
+            {
+                Mat4 eyeVp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose);
+                pipboyDraw(app.pip, eyeVp.m);
             }
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
