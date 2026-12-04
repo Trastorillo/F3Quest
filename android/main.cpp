@@ -397,8 +397,14 @@ void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFd
                 app.gameData = gd;
             }
         }
-        if (out->error.empty() && !cell.empty() && cell[0] == '@') {
-            out->exteriorStart = cell.substr(1);  // lo monta el hilo principal (exterior_gl)
+        // Exterior: "@Mundo x y", o el EditorID de un WRLD como primera palabra ("Wasteland -4 -4")
+        bool exterior = !cell.empty() && cell[0] == '@';
+        if (out->error.empty() && !exterior && !cell.empty()) {
+            const f3::Record* w = esm->byEditorId(cell.substr(0, cell.find(' ')));
+            exterior = w && w->type == f3::fourcc("WRLD");
+        }
+        if (out->error.empty() && exterior) {
+            out->exteriorStart = cell[0] == '@' ? cell.substr(1) : cell;  // lo monta el hilo principal (exterior_gl)
             app.loaded = std::move(out);
             app.loadDone = true;
             return;
