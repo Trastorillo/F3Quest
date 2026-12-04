@@ -110,6 +110,7 @@ layout(location=4) in vec4 aBone;    // índices de hueso (bytes sin normalizar)
 layout(location=5) in vec4 aWeight;  // pesos (bytes normalizados)
 uniform int uSkinned;      // 1: personaje animado, la posición está en espacio de la malla
 uniform vec4 uBones[192];  // 3 filas (rotación·escala | traslación) por hueso, hasta 64 huesos
+uniform mat4 uMvp;         // modelo -> recorte
 uniform mat4 uModel;       // modelo -> mundo del juego
 uniform vec3 uAmbient;
 uniform vec3 uDirColor;
