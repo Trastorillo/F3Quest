@@ -85,7 +85,7 @@ uint32_t ActorBuilder::firstOfLeveled(uint32_t id, uint32_t wantType, int depth)
     const Record* r = esm_.byFormId(id);
     if (!r || depth > 6) return 0;
     if (r->type == wantType) return id;
-    if (r->type != fourcc("LVLI") && r->type != fourcc("LVLN")) return 0;
+    if (r->type != fourcc("LVLI") && r->type != fourcc("LVLN") && r->type != fourcc("LVLC")) return 0;
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
     if (!esm_.subRecords(*r, subs, scratch)) return 0;
@@ -152,16 +152,27 @@ bool ActorBuilder::loadModel(const std::string& path, NifModel& out) {
     return data_.read(key, bytes) && loadNif(bytes.data(), bytes.size(), out, nullptr);
 }
 
-const ActorBuilder::Skeleton* ActorBuilder::skeleton(const std::string& path) {
+const ActorBuilder::Skeleton* ActorBuilder::skeleton(const std::string& path, const std::vector<std::string>& idleAnims) {
     std::string key = lower(path);
+    for (const std::string& a : idleAnims) key += "|" + lower(a);
     auto it = skeletons_.find(key);
     if (it != skeletons_.end()) return it->second.get();
     auto& slot = skeletons_[key];
     auto skel = std::make_shared<NifModel>();
     if (!loadModel(path, *skel) || skel->nodes.empty()) return nullptr;
     auto anim = std::make_shared<KfAnim>();
+    bool haveAnim = false;
     std::vector<uint8_t> bytes;
-    if (!data_.read(kIdleAnim, bytes) || !loadKf(bytes.data(), bytes.size(), *anim, nullptr)) anim.reset();
+    for (const std::string& a : idleAnims) {
+        std::string ak = BsaArchive::normalize(a);
+        if (ak.rfind("meshes\\", 0) != 0) ak = "meshes\\" + ak;
+        if (data_.read(ak, bytes) && loadKf(bytes.data(), bytes.size(), *anim, nullptr) && anim->duration > 0) {
+            haveAnim = true;
+            break;
+        }
+        *anim = {};
+    }
+    if (!haveAnim) anim.reset();
     auto sk = std::make_unique<Skeleton>();
     std::map<std::string, KfKey> pose;
     if (anim) anim->sample(0, pose);
@@ -277,7 +288,7 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
     }
     if (pieces.empty()) { if (why) *why = "sin piezas"; return false; }
 
-    const Skeleton* sk = skeleton(info.skeleton);
+    const Skeleton* sk = skeleton(info.skeleton, {kIdleAnim});
     if (!sk) { if (why) *why = "sin esqueleto " + info.skeleton; return false; }
     rig = sk->rig;
     const auto* bones = &sk->frame0;
@@ -359,6 +370,131 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
             }
             sh.skin.node.clear();
             for (const std::string& b : sh.skin.bones) sh.skin.node.push_back(b.empty() ? -1 : nodeOf(b));
+            out.shapes.push_back(std::move(sh));
+        }
+    }
+    if (out.shapes.empty()) { if (why) *why = "piezas sin geometría"; return false; }
+    return true;
+}
+
+// Lista de nombres separados por ceros (NIFZ, KFFZ)
+static std::vector<std::string> zlist(const SubRecord& s) {
+    std::vector<std::string> out;
+    const char* p = reinterpret_cast<const char*>(s.data);
+    size_t i = 0;
+    while (i < s.size) {
+        size_t n = strnlen(p + i, s.size - i);
+        if (n) out.emplace_back(p + i, n);
+        i += n + 1;
+    }
+    return out;
+}
+
+bool ActorBuilder::resolveCreature(const Record& crea, CreatureInfo& info, int depth) {
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (depth > 6 || !esm_.subRecords(crea, subs, scratch)) return false;
+    uint16_t tpl = 0;
+    uint32_t tplId = 0;
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("ACBS") && s.size >= 24) tpl = rd16(s.data + 22);
+        else if (s.type == fourcc("TPLT") && s.size >= 4) tplId = rd32(s.data);
+    }
+    // Plantilla con "usar modelo y animación": el cuerpo sale de otra criatura (o de una lista de criaturas)
+    if (tplId && (tpl & kTplModel)) {
+        uint32_t t = firstOfLeveled(tplId, fourcc("CREA"), 0);
+        if (const Record* tr = t ? esm_.byFormId(t) : nullptr)
+            if (resolveCreature(*tr, info, depth + 1)) {
+                for (const SubRecord& s : subs)
+                    if (s.type == fourcc("BNAM") && s.size >= 4 && !(tpl & kTplTraits)) info.scale = rdf(s.data);
+                return true;
+            }
+    }
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("MODL")) info.skeleton = zstr(s);
+        else if (s.type == fourcc("NIFZ")) info.parts = zlist(s);
+        else if (s.type == fourcc("KFFZ")) info.anims = zlist(s);
+        else if (s.type == fourcc("BNAM") && s.size >= 4) info.scale = rdf(s.data);
+    }
+    return !info.skeleton.empty() && !info.parts.empty();
+}
+
+bool ActorBuilder::buildCreature(const Record& crea, NifModel& out, std::string& key, float& scale, ActorRig& rig,
+                                 std::string* why) {
+    out = {};
+    scale = 1;
+    CreatureInfo info;
+    if (!resolveCreature(crea, info, 0)) { if (why) *why = "sin esqueleto o sin piezas"; return false; }
+    if (info.scale > 0.05f && info.scale < 20.0f) scale = info.scale;
+
+    // Todo cuelga de la carpeta del esqueleto
+    std::string dir = info.skeleton;
+    for (char& c : dir) if (c == '/') c = '\\';
+    size_t slash = dir.find_last_of('\\');
+    dir = slash == std::string::npos ? std::string() : dir.substr(0, slash + 1);
+
+    // Reposo: mtidle.kf de la carpeta (o de locomotion\), y si no hay, la primera especial con "idle" en el nombre
+    std::vector<std::string> idles = {dir + "mtidle.kf", dir + "locomotion\\mtidle.kf"};
+    for (const std::string& a : info.anims)
+        if (lower(a).find("idle") != std::string::npos) {
+            idles.push_back(dir + a);
+            idles.push_back(dir + "idleanims\\" + a);
+        }
+    const Skeleton* sk = skeleton(info.skeleton, idles);
+    if (!sk) { if (why) *why = "sin esqueleto " + info.skeleton; return false; }
+    rig = sk->rig;
+    const auto* bones = &sk->frame0;
+
+    key = "crea|" + lower(info.skeleton);
+    for (const std::string& p : info.parts) key += "|" + lower(p);
+
+    for (const std::string& part : info.parts) {
+        NifModel m;
+        if (!loadModel(dir + part, m)) continue;
+        poseSkinnedShapes(m, [](const void* ctx, const std::string& bone, NifXform& w) {
+            const auto& b = *static_cast<const std::map<std::string, NifXform>*>(ctx);
+            auto it = b.find(lower(bone));
+            if (it == b.end()) return false;
+            w = it->second;
+            return true;
+        }, bones);
+        for (NifShape& sh : m.shapes) {
+            if (lower(sh.diffuse).find("\\gore\\") != std::string::npos) continue;  // tapas de desmembramiento
+            if (!sh.skinned) {
+                // Pieza rígida (frecuente en robots): sigue al primer nodo de su fichero que sea un hueso del
+                // esqueleto. Se convierte en una piel de un solo hueso, como las de los personajes.
+                std::string bone;
+                NifXform toBone;  // espacio del fichero de la pieza -> espacio del hueso
+                for (int n = sh.parentNode; n >= 0 && size_t(n) < m.nodes.size(); n = m.nodes[size_t(n)].parent) {
+                    std::string nm = lower(m.nodes[size_t(n)].name);
+                    if (bones->count(nm)) {
+                        bone = nm;
+                        toBone = m.nodes[size_t(n)].world.inverse();
+                        break;
+                    }
+                }
+                size_t nv = sh.positions.size() / 3;
+                sh.rawPositions = sh.positions;
+                sh.rawNormals = sh.normals;
+                sh.skin = {};
+                sh.skin.bones.push_back(bone);
+                sh.skin.boneSkin.push_back(toBone);
+                sh.skin.vBone.assign(nv * 4, 0);
+                sh.skin.vWeight.assign(nv * 4, 0.0f);
+                for (size_t v = 0; v < nv; ++v) sh.skin.vWeight[v * 4] = 1.0f;
+                sh.skinned = true;
+                if (!bone.empty()) {
+                    NifXform x = bones->at(bone) * toBone;
+                    for (size_t v = 0; v < nv; ++v) x.apply(&sh.rawPositions[v * 3], &sh.positions[v * 3]);
+                    if (sh.normals.size() == nv * 3)
+                        for (size_t v = 0; v < nv; ++v) x.applyDir(&sh.rawNormals[v * 3], &sh.normals[v * 3]);
+                }
+            }
+            sh.skin.node.clear();
+            for (const std::string& b : sh.skin.bones) {
+                auto it = b.empty() ? sk->index.end() : sk->index.find(lower(b));
+                sh.skin.node.push_back(b.empty() ? -1 : it == sk->index.end() ? 0 : it->second);
+            }
             out.shapes.push_back(std::move(sh));
         }
     }

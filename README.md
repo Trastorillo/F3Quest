@@ -60,6 +60,7 @@ Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/buil
     f3info render   "<Data>" Vault101d vista.png   # vista previa por software desde el inicio
     f3info walk     "<Data>" Vault101d             # simula andar en 8 direcciones (colisiones)
     f3info doors    "<Data>" Vault101d             # puertas, destino y suelo al otro lado
+    f3info creatures "<Data>" [filtro]             # monta cada criatura (CREA) y resume los fallos
 
 ## Estructura
 

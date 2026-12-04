@@ -508,6 +508,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             // como el osito o la fregona; los personajes necesitarán el esqueleto de verdad).
             if (skin >= 0) out.skippedSkinned++;
             NifShape sh;
+            sh.parentNode = parentNode;
             shadeInfo(av.properties, sh);
             if (!readGeometry(dataRef, xf, sh)) return;
             if (skin >= 0) {

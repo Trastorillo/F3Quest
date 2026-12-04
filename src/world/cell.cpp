@@ -179,8 +179,8 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
     ActorBuilder actors(esm, data);
 
     for (const Record* ref : esm.cellChildren(*cell)) {
-        bool isActor = ref->type == fourcc("ACHR");
-        if (ref->type != fourcc("REFR") && !isActor) continue;  // ACRE (criaturas) llegan más adelante
+        bool isActor = ref->type == fourcc("ACHR") || ref->type == fourcc("ACRE");  // personaje o criatura
+        if (ref->type != fourcc("REFR") && !isActor) continue;
         if (!initiallyEnabled(esm, *ref)) continue;              // desactivada al empezar (o su padre)
         if (!esm.subRecords(*ref, subs, scratch)) continue;
         uint32_t baseId = 0;
@@ -213,13 +213,17 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
         }
         if (isActor) {
             const Record* npc = esm.byFormId(baseId);
-            if (!npc || npc->type != fourcc("NPC_")) continue;
+            bool creature = npc && npc->type == fourcc("CREA");
+            if (!npc || (npc->type != fourcc("NPC_") && !creature)) continue;
+            const char* kind = creature ? "criatura" : "personaje";
             NifModel nif;
             std::string key, why;
             float height = 1;
             ActorRig rig;
-            if (!actors.build(*npc, nif, key, height, rig, &why)) {
-                out.diagnostics["personaje sin montar (" + why + "): " + esm.editorId(*npc)]++;
+            bool built = creature ? actors.buildCreature(*npc, nif, key, height, rig, &why)
+                                  : actors.build(*npc, nif, key, height, rig, &why);
+            if (!built) {
+                out.diagnostics[std::string(kind) + " sin montar (" + why + "): " + esm.editorId(*npc)]++;
                 continue;
             }
             int mi;
@@ -240,7 +244,7 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
             refMatrix(pos, r0, scale * height, p.m);
             out.placements.push_back(p);
             ++out.actors;
-            out.diagnostics["personaje: " + esm.editorId(*npc)]++;
+            out.diagnostics[std::string(kind) + ": " + esm.editorId(*npc)]++;
             continue;
         }
         ++out.refsTotal;
