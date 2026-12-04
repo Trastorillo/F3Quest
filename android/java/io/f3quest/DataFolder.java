@@ -59,6 +59,7 @@ final class DataFolder {
         tree = treeUri;
         docId = id;
         children = null;
+        dirCache.clear();
         Log.i(TAG, "se usa " + id + ": " + kids().keySet());
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_TREE, treeUri.toString()).putString(KEY_DOC, id).apply();
@@ -83,8 +84,12 @@ final class DataFolder {
         return kids().containsKey(name.toLowerCase(Locale.ROOT));
     }
 
-    /** Abre un fichero de Data para leer. Devuelve un descriptor que pasa a ser del código nativo, o -1. */
+    /**
+     * Abre un fichero de Data para leer. Devuelve un descriptor que pasa a ser del código nativo, o -1.
+     * Acepta subcarpetas ("Music/Explore/x.mp3"), sin distinguir mayúsculas.
+     */
     int open(String name) {
+        if (name.indexOf('/') >= 0) return openNested(name);
         try {
             ParcelFileDescriptor pfd;
             if (localDir != null) {
@@ -110,6 +115,82 @@ final class DataFolder {
             Log.e(TAG, "no se pudo abrir " + name, e);
             return -1;
         }
+    }
+
+    // ---- Subcarpetas (la música suelta: Data/Music/...)
+    private final Map<String, Map<String, String>> dirCache = new HashMap<>();  // id de carpeta -> hijos
+
+    private Map<String, String> childrenOf(String id) {
+        Map<String, String> m = dirCache.get(id);
+        if (m == null) {
+            m = list(tree, id);
+            dirCache.put(id, m);
+        }
+        return m;
+    }
+
+    /** Id de documento de una ruta relativa a Data ("Music/Explore"), o null. */
+    private String resolve(String path) {
+        if (tree == null || docId == null) return null;
+        String id = docId;
+        for (String part : path.split("/")) {
+            if (part.isEmpty()) continue;
+            id = childrenOf(id).get(part.toLowerCase(Locale.ROOT));
+            if (id == null) return null;
+        }
+        return id;
+    }
+
+    /** Fichero de la carpeta propia, sin distinguir mayúsculas. */
+    private File resolveLocal(String path) {
+        File cur = localDir;
+        for (String part : path.split("/")) {
+            if (part.isEmpty()) continue;
+            File next = null;
+            File[] kids = cur.listFiles();
+            if (kids != null)
+                for (File k : kids)
+                    if (k.getName().equalsIgnoreCase(part)) { next = k; break; }
+            if (next == null) return null;
+            cur = next;
+        }
+        return cur;
+    }
+
+    private int openNested(String path) {
+        try {
+            ParcelFileDescriptor pfd;
+            if (localDir != null) {
+                File f = resolveLocal(path);
+                if (f == null || !f.isFile()) return -1;
+                pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+            } else {
+                String id = resolve(path);
+                if (id == null) return -1;
+                pfd = ctx.getContentResolver().openFileDescriptor(DocumentsContract.buildDocumentUriUsingTree(tree, id), "r");
+                if (pfd == null) return -1;
+            }
+            return pfd.detachFd();
+        } catch (Exception e) {
+            Log.e(TAG, "no se pudo abrir " + path, e);
+            return -1;
+        }
+    }
+
+    /** Nombres de los ficheros de una carpeta de Data ("Music/Explore"). Vacío si no existe. */
+    String[] listDir(String path) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (localDir != null) {
+            File d = resolveLocal(path);
+            File[] kids = d == null ? null : d.listFiles();
+            if (kids != null)
+                for (File k : kids)
+                    if (k.isFile()) out.add(k.getName());
+        } else {
+            String id = resolve(path);
+            if (id != null) out.addAll(childrenOf(id).keySet());  // en minúsculas; open() no distingue
+        }
+        return out.toArray(new String[0]);
     }
 
     private Map<String, String> kids() {

@@ -1,0 +1,184 @@
+#include "audio_android.h"
+
+#include <aaudio/AAudio.h>
+#include <android/log.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <mutex>
+#include <thread>
+
+#include "audio/mixer.h"
+#include "audio/soundscape.h"
+#include "data/bsa.h"
+#include "data/esm.h"
+
+#define ALOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
+#define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, "F3Quest", __VA_ARGS__)
+
+namespace f3a {
+namespace {
+
+struct State {
+    std::unique_ptr<f3::audio::Mixer> mixer;
+    f3::audio::SoundFiles files;
+    std::unique_ptr<f3::audio::SoundWorld> world;
+    std::mutex streamMu;
+    AAudioStream* stream = nullptr;
+    int rate = 48000;
+    bool paused = false;
+    std::atomic<bool> restarting{false};
+};
+State* g = nullptr;
+
+aaudio_data_callback_result_t onData(AAudioStream*, void* user, void* audioData, int32_t frames) {
+    auto* s = static_cast<State*>(user);
+    s->mixer->render(static_cast<float*>(audioData), size_t(frames));
+    return AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
+
+bool openStream(State& s);
+
+void onError(AAudioStream*, void* user, aaudio_result_t error) {
+    // P. ej. al cambiar de salida (auriculares). No se puede cerrar aquí: se reabre desde otro hilo.
+    auto* s = static_cast<State*>(user);
+    ALOGE("audio: error %s, se reabre la salida", AAudio_convertResultToText(error));
+    if (s->restarting.exchange(true)) return;
+    std::thread([s]() {
+        {
+            std::lock_guard<std::mutex> lk(s->streamMu);
+            if (s->stream) {
+                AAudioStream_requestStop(s->stream);
+                AAudioStream_close(s->stream);
+                s->stream = nullptr;
+            }
+            if (!s->paused) openStream(*s);
+        }
+        s->restarting = false;
+    }).detach();
+}
+
+// Con streamMu tomado
+bool openStream(State& s) {
+    AAudioStreamBuilder* b = nullptr;
+    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return false;
+    AAudioStreamBuilder_setDirection(b, AAUDIO_DIRECTION_OUTPUT);
+    AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_FLOAT);
+    AAudioStreamBuilder_setChannelCount(b, 2);
+    AAudioStreamBuilder_setSampleRate(b, s.rate);
+    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setSharingMode(b, AAUDIO_SHARING_MODE_SHARED);
+    AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_GAME);
+    AAudioStreamBuilder_setContentType(b, AAUDIO_CONTENT_TYPE_MUSIC);
+    AAudioStreamBuilder_setDataCallback(b, onData, &s);
+    AAudioStreamBuilder_setErrorCallback(b, onError, &s);
+    aaudio_result_t r = AAudioStreamBuilder_openStream(b, &s.stream);
+    AAudioStreamBuilder_delete(b);
+    if (r != AAUDIO_OK) {
+        ALOGE("audio: no se pudo abrir la salida: %s", AAudio_convertResultToText(r));
+        s.stream = nullptr;
+        return false;
+    }
+    int got = AAudioStream_getSampleRate(s.stream);
+    if (got != s.rate) ALOGI("audio: la salida va a %d Hz (pedido %d)", got, s.rate);
+    // Dos ráfagas de margen: poca latencia sin cortes
+    AAudioStream_setBufferSizeInFrames(s.stream, AAudioStream_getFramesPerBurst(s.stream) * 2);
+    r = AAudioStream_requestStart(s.stream);
+    if (r != AAUDIO_OK) {
+        ALOGE("audio: no arranca: %s", AAudio_convertResultToText(r));
+        AAudioStream_close(s.stream);
+        s.stream = nullptr;
+        return false;
+    }
+    ALOGI("audio: salida abierta, %d Hz, ráfaga de %d tramos", got, AAudioStream_getFramesPerBurst(s.stream));
+    return true;
+}
+
+}  // namespace
+
+bool start(const std::vector<int>& bsaFds, LooseFiles loose) {
+    if (g) return true;
+    g = new State();
+    for (int fd : bsaFds) {
+        if (fd < 0) continue;
+        FILE* f = fdopen(fd, "rb");
+        auto a = std::make_unique<f3::BsaArchive>();
+        std::string err;
+        if (!f || !a->open(f, &err)) {
+            ALOGE("audio: BSA de sonido no válido: %s", err.c_str());
+            continue;
+        }
+        g->files.addArchive(std::move(a));
+    }
+    g->files.openLoose = std::move(loose.open);
+    g->files.listLoose = std::move(loose.list);
+    ALOGI("audio: %zu BSA de sonido", g->files.archiveCount());
+
+    // La frecuencia real de la salida decide la del mezclador
+    std::lock_guard<std::mutex> lk(g->streamMu);
+    g->mixer = std::make_unique<f3::audio::Mixer>(g->rate);
+    g->world = std::make_unique<f3::audio::SoundWorld>(*g->mixer, g->files);
+    if (!openStream(*g)) return false;
+    int real = AAudioStream_getSampleRate(g->stream);
+    if (real > 0 && real != g->rate) {
+        AAudioStream_requestStop(g->stream);
+        AAudioStream_close(g->stream);
+        g->stream = nullptr;
+        g->rate = real;
+        g->world.reset();
+        g->mixer = std::make_unique<f3::audio::Mixer>(g->rate);
+        g->world = std::make_unique<f3::audio::SoundWorld>(*g->mixer, g->files);
+        openStream(*g);
+    }
+    return g->stream != nullptr;
+}
+
+void shutdown() {
+    if (!g) return;
+    {
+        std::lock_guard<std::mutex> lk(g->streamMu);
+        g->paused = true;
+        if (g->stream) {
+            AAudioStream_requestStop(g->stream);
+            AAudioStream_close(g->stream);
+            g->stream = nullptr;
+        }
+    }
+    // Los hilos de carga que sigan vivos usan g->files: se deja la memoria sin liberar a propósito
+    // (el proceso termina enseguida).
+}
+
+void pause(bool paused) {
+    if (!g) return;
+    std::lock_guard<std::mutex> lk(g->streamMu);
+    if (g->paused == paused) return;
+    g->paused = paused;
+    if (!g->stream) {
+        if (!paused) openStream(*g);
+        return;
+    }
+    if (paused) AAudioStream_requestPause(g->stream);
+    else AAudioStream_requestStart(g->stream);
+}
+
+void enterCell(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEditorId) {
+    if (g && g->files.archiveCount() && esm) g->world->enterCell(std::move(esm), cellEditorId);
+}
+
+void leaveCell() {
+    if (g) g->world->leaveCell();
+}
+
+void listener(const float pos[3], const float forward[3], const float up[3]) {
+    if (g) g->mixer->setListener(pos, forward, up);
+}
+
+void update(float dt) {
+    if (g) g->world->update(dt);
+}
+
+void door(uint32_t doorBaseId, const float pos[3], bool opening) {
+    if (g) g->world->playDoor(doorBaseId, pos, opening);
+}
+
+}  // namespace f3a

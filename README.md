@@ -2,8 +2,9 @@
 
 Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu propia copia de Fallout 3 para PC**.
 
-- **Sin código propietario.** Todo el código es propio. La única biblioteca de terceros es el cargador OpenXR de
-  Khronos (Apache 2.0, `third_party/openxr_loader_1.1.63`). No se usa ningún SDK cerrado de Meta.
+- **Sin código propietario.** Todo el código es propio. Las únicas bibliotecas de terceros son el cargador OpenXR de
+  Khronos (Apache 2.0, `third_party/openxr_loader_1.1.63`) y dos decodificadores de sonido de dominio público
+  (`third_party/stb_vorbis` para OGG y `third_party/dr_mp3` para MP3). No se usa ningún SDK cerrado de Meta.
 - **Sin nada del juego.** El APK no lleva ningún fichero de Fallout 3. Al abrirlo, pide la carpeta `Data` de tu copia
   con el selector de archivos de Android y lee de ahí el `.esm`, los modelos y las texturas.
 - **Referencia.** La decompilación [f3_decomp](https://github.com/momusdigital/f3_decomp) sirve solo para consultar
@@ -28,13 +29,17 @@ Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu pro
 - Puertas: mira una puerta de cerca (vibra un poco el mando derecho) y pulsa el **gatillo derecho** o **A** para
   cruzarla. Se carga la celda del otro lado. Las puertas que llevan al exterior todavía no funcionan (vibración larga).
 
-Falta casi todo lo demás: exteriores, personajes y criaturas (mallas con esqueleto), niebla, scripts, diálogo,
-inventario, Pip-Boy, combate, sonido...
+- Sonido (si está `Fallout - Sound.bsa`): el ambiente de cada celda (su espacio acústico), los emisores colocados
+  y las actividades y luces que zumban, en 3D respecto a la cabeza (nivel y retardo entre oídos y sombra de la
+  cabeza), los sonidos de las puertas y la música de la celda (los MP3 sueltos de `Data/Music`). Sale por AAudio.
+
+Falta casi todo lo demás: exteriores, criaturas, scripts, diálogo (y sus voces), inventario, Pip-Boy, combate...
 
 ## Cómo se prepara en las gafas
 
 1. Copia al Quest la carpeta `Data` de tu Fallout 3 (por cable, por ejemplo a `Download/Fallout3/Data`). Bastan
-   `Fallout3.esm`, `Fallout - Meshes.bsa`, `Fallout - Textures.bsa` y `Fallout - Misc.bsa`.
+   `Fallout3.esm`, `Fallout - Meshes.bsa`, `Fallout - Textures.bsa` y `Fallout - Misc.bsa`. Para el sonido, añade
+   `Fallout - Sound.bsa` y, para la música, la carpeta `Music`.
 2. Abre F3Quest, pulsa **Elegir carpeta Data** y elige esa carpeta. También vale la carpeta del juego que la
    contiene.
 3. Pulsa **Entrar en VR**.
@@ -60,6 +65,9 @@ Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/buil
     f3info render   "<Data>" Vault101d vista.png   # vista previa por software desde el inicio
     f3info walk     "<Data>" Vault101d             # simula andar en 8 direcciones (colisiones)
     f3info doors    "<Data>" Vault101d             # puertas, destino y suelo al otro lado
+    f3info soundcheck "<Data>/Fallout - Sound.bsa"  # decodifica todos los sonidos
+    f3info sound    "<Data>" Vault101d [mezcla.wav] [segundos]  # qué suena en la celda (y una mezcla para oírla)
+    f3info soundpan "<Data>" sound\fx\...\x.wav vuelta.wav    # un sonido dando vueltas a la cabeza (auriculares)
 
 ## Estructura
 
@@ -67,9 +75,10 @@ Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/buil
 |---|---|
 | `src/data/` | Lectores de formatos: `inflate`, `bsa`, `esm`, `nif`, `dds` |
 | `src/world/` | Montaje de una celda a partir de las referencias del ESM, iluminación y colisiones |
-| `android/` | Parte VR nativa (`main.cpp`), las actividades Java (selector de carpeta) y el manifiesto |
+| `src/audio/` | Sonido: decodificadores (WAV, OGG, MP3), mezclador con sonido 3D y lo que suena en cada celda |
+| `android/` | Parte VR nativa (`main.cpp`), salida de sonido (`audio_android.cpp`), las actividades Java (selector de carpeta) y el manifiesto |
 | `tools/` | `build_apk.py`, `build_pc.cmd` y la herramienta de PC `f3info` |
-| `third_party/` | Cargador OpenXR de Khronos |
+| `third_party/` | Cargador OpenXR de Khronos, stb_vorbis y dr_mp3 |
 
 Fallout 3 es una marca de ZeniMax Media Inc. Este proyecto no está afiliado ni respaldado por Bethesda ni por
 ZeniMax.

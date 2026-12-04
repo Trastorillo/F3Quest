@@ -22,11 +22,26 @@ else()
     target_compile_options(f3data PRIVATE -Wall -Wextra)
 endif()
 
+# Sonido: decodificadores (WAV propio; OGG y MP3 con stb_vorbis y dr_mp3, de dominio público),
+# mezclador con sonido 3D y lo que suena en cada celda.
+add_library(f3audio STATIC
+    src/audio/decode.cpp
+    src/audio/mixer.cpp
+    src/audio/soundscape.cpp)
+target_link_libraries(f3audio PUBLIC f3data)
+if(MSVC)
+    target_compile_options(f3audio PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(f3audio PRIVATE -Wall -Wextra)
+    find_package(Threads REQUIRED)
+    target_link_libraries(f3audio PUBLIC Threads::Threads)
+endif()
+
 if(ANDROID)
     add_subdirectory(android)
 else()
-    add_executable(f3info tools/f3info.cpp tools/preview.cpp)
-    target_link_libraries(f3info PRIVATE f3data)
+    add_executable(f3info tools/f3info.cpp tools/preview.cpp tools/f3sound.cpp)
+    target_link_libraries(f3info PRIVATE f3data f3audio)
     if(MSVC)
         target_compile_options(f3info PRIVATE /utf-8)
     endif()

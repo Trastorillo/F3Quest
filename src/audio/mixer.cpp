@@ -1,0 +1,393 @@
+#include "mixer.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace f3::audio {
+namespace {
+
+constexpr size_t kMaxVoices = 64;
+constexpr float kPi = 3.14159265f;
+constexpr float kHeadRadiusSeconds = 0.00066f;  // retardo interaural máximo (~0,66 ms)
+constexpr float kNearField = 30.0f;             // por debajo de ~40 cm el sonido "está en la cabeza": sin dirección
+constexpr double kMusicAhead = 0.75;            // segundos de música decodificados por adelantado
+
+float dot(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+void normalize(float* v) {
+    float l = std::sqrt(dot(v, v));
+    if (l > 1e-6f) for (int i = 0; i < 3; ++i) v[i] /= l;
+}
+
+// Coeficiente de un filtro paso bajo de un polo para la frecuencia de corte fc
+float onePole(float fc, int rate) { return 1.0f - std::exp(-2.0f * kPi * fc / float(rate)); }
+
+// Muestra (mezclada a mono) en una posición fraccionaria, con interpolación lineal
+float monoAt(const Pcm& p, double t, bool loop) {
+    size_t n = p.frames();
+    if (n == 0) return 0;
+    if (loop) {
+        t = std::fmod(t, double(n));
+        if (t < 0) t += double(n);
+    } else if (t < 0 || t >= double(n)) {
+        return 0;
+    }
+    size_t i = size_t(t);
+    float f = float(t - double(i));
+    size_t j = i + 1;
+    if (j >= n) j = loop ? 0 : i;
+    const int16_t* s = p.samples.data();
+    if (p.channels == 1) return (s[i] * (1 - f) + s[j] * f) * (1.0f / 32768.0f);
+    float a = (s[i * 2] + s[i * 2 + 1]) * 0.5f, b = (s[j * 2] + s[j * 2 + 1]) * 0.5f;
+    return (a * (1 - f) + b * f) * (1.0f / 32768.0f);
+}
+
+void stereoAt(const Pcm& p, double t, bool loop, float& l, float& r) {
+    size_t n = p.frames();
+    l = r = 0;
+    if (n == 0) return;
+    if (loop) t = std::fmod(t, double(n));
+    else if (t < 0 || t >= double(n)) return;
+    size_t i = size_t(t);
+    float f = float(t - double(i));
+    size_t j = i + 1;
+    if (j >= n) j = loop ? 0 : i;
+    const int16_t* s = p.samples.data();
+    if (p.channels == 1) {
+        l = r = (s[i] * (1 - f) + s[j] * f) * (1.0f / 32768.0f);
+        return;
+    }
+    l = (s[i * 2] * (1 - f) + s[j * 2] * f) * (1.0f / 32768.0f);
+    r = (s[i * 2 + 1] * (1 - f) + s[j * 2 + 1] * f) * (1.0f / 32768.0f);
+}
+
+}  // namespace
+
+Mixer::Mixer(int outRate) : rate_(outRate) { voices_.reserve(kMaxVoices); }
+
+void Mixer::setListener(const float pos[3], const float forward[3], const float up[3]) {
+    float f[3] = {forward[0], forward[1], forward[2]}, u[3] = {up[0], up[1], up[2]};
+    normalize(f);
+    normalize(u);
+    // derecha = adelante × arriba (Z arriba, sistema dextrógiro)
+    float r[3] = {f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]};
+    normalize(r);
+    std::lock_guard<std::mutex> lk(mu_);
+    std::memcpy(lpos_, pos, sizeof(lpos_));
+    std::memcpy(lfwd_, f, sizeof(lfwd_));
+    std::memcpy(lup_, u, sizeof(lup_));
+    std::memcpy(lright_, r, sizeof(lright_));
+}
+
+void Mixer::setMasterGain(float g) {
+    std::lock_guard<std::mutex> lk(mu_);
+    master_ = g;
+}
+
+int Mixer::play(std::shared_ptr<const Pcm> pcm, const VoiceParams& p) {
+    if (!pcm || pcm->frames() == 0 || pcm->rate <= 0) return 0;
+    Voice v;
+    v.pcm = std::move(pcm);
+    v.p = p;
+    if (v.p.maxDist <= v.p.minDist) v.p.maxDist = v.p.minDist + 1;
+    v.step = double(v.pcm->rate) / rate_ * std::max(0.05f, p.pitch);
+    std::lock_guard<std::mutex> lk(mu_);
+    if (voices_.size() >= kMaxVoices) {
+        // Sin hueco: se quita la voz que no hace bucle y más avanzada va; si todas hacen bucle, no suena.
+        auto victim = voices_.end();
+        double best = -1;
+        for (auto it = voices_.begin(); it != voices_.end(); ++it)
+            if (!it->p.loop && it->pos / double(it->pcm->frames()) > best) {
+                best = it->pos / double(it->pcm->frames());
+                victim = it;
+            }
+        if (victim == voices_.end()) return 0;
+        voices_.erase(victim);
+    }
+    v.id = nextId_++;
+    if (nextId_ <= 0) nextId_ = 1;
+    voices_.push_back(std::move(v));
+    return voices_.back().id;
+}
+
+void Mixer::stop(int id, float fadeSeconds) {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (Voice& v : voices_)
+        if (v.id == id && !v.stopping) {
+            v.stopping = true;
+            v.fadeStep = 1.0f / std::max(1.0f, fadeSeconds * float(rate_));
+        }
+}
+
+void Mixer::stopAll(float fadeSeconds) {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (Voice& v : voices_)
+        if (!v.stopping) {
+            v.stopping = true;
+            v.fadeStep = 1.0f / std::max(1.0f, fadeSeconds * float(rate_));
+        }
+}
+
+void Mixer::setPosition(int id, const float pos[3]) {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (Voice& v : voices_)
+        if (v.id == id) std::memcpy(v.p.pos, pos, sizeof(v.p.pos));
+}
+
+void Mixer::setGain(int id, float gain) {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (Voice& v : voices_)
+        if (v.id == id) v.p.gain = gain;
+}
+
+bool Mixer::playing(int id) const {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (const Voice& v : voices_)
+        if (v.id == id) return true;
+    return false;
+}
+
+size_t Mixer::activeVoices() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return voices_.size();
+}
+
+// ---------------------------------------------------------------- música
+void Mixer::playMusic(std::unique_ptr<Stream> s, float gain, float fadeSeconds) {
+    if (!s || s->rate() <= 0 || s->channels() <= 0) return;
+    std::lock_guard<std::mutex> lk(mu_);
+    float rate = 1.0f / std::max(0.01f, fadeSeconds);
+    // La actual pasa a irse (si había otra yéndose, se corta: el hilo principal la libera en pumpMusic)
+    std::swap(music_[0], music_[1]);
+    music_[1].fadeTarget = 0;
+    music_[1].fadeRate = rate;
+    Music& m = music_[0];
+    m.fifo.clear();
+    m.head = 0;
+    m.ended = false;
+    m.pos = 0;
+    m.step = double(s->rate()) / rate_;
+    m.gain = gain;
+    m.fade = 0;
+    m.fadeTarget = 1;
+    m.fadeRate = rate;
+    m.s = std::move(s);  // si había una tercera, se libera aquí (hilo principal)
+}
+
+void Mixer::stopMusic(float fadeSeconds) {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (Music& m : music_) {
+        m.fadeTarget = 0;
+        m.fadeRate = 1.0f / std::max(0.01f, fadeSeconds);
+    }
+}
+
+bool Mixer::musicPlaying() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    const Music& m = music_[0];
+    return m.s && !(m.ended && m.head >= m.fifo.size()) && m.fadeTarget > 0;
+}
+
+void Mixer::pumpMusic() {
+    for (int k = 0; k < 2; ++k) {
+        Music& m = music_[k];
+        size_t have, want;
+        Stream* s;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            s = m.s.get();
+            if (!s) continue;
+            bool done = (m.ended && m.head >= m.fifo.size()) || (m.fadeTarget == 0 && m.fade <= 0);
+            if (done) {
+                // Liberarla aquí (hilo principal), no en el hilo de audio
+                std::unique_ptr<Stream> old = std::move(m.s);
+                m.fifo.clear();
+                m.head = 0;
+                m.ended = true;
+                m.fade = 0;
+                continue;
+            }
+            if (m.ended) continue;
+            have = (m.fifo.size() - m.head) / 2;
+            want = size_t(kMusicAhead * s->rate());
+        }
+        if (have >= want) continue;
+        size_t need = want - have;
+        int ch = s->channels();
+        pumpBuf_.resize(need * size_t(ch));
+        size_t got = s->read(pumpBuf_.data(), need);
+        std::lock_guard<std::mutex> lk(mu_);
+        if (m.s.get() != s) continue;  // cambió mientras se decodificaba
+        if (m.head > 0 && m.head * 2 > m.fifo.size()) {  // compactar
+            m.fifo.erase(m.fifo.begin(), m.fifo.begin() + long(m.head));
+            m.head = 0;
+        }
+        for (size_t i = 0; i < got; ++i) {
+            float l = pumpBuf_[i * size_t(ch)] * (1.0f / 32768.0f);
+            float r = ch > 1 ? pumpBuf_[i * size_t(ch) + 1] * (1.0f / 32768.0f) : l;
+            m.fifo.push_back(l);
+            m.fifo.push_back(r);
+        }
+        if (got < need) m.ended = true;
+    }
+}
+
+void Mixer::mixMusic(Music& m, float* out, size_t frames) {
+    if (!m.s || m.fifo.size() <= m.head) return;
+    float fadeDelta = m.fadeRate / float(rate_);
+    for (size_t i = 0; i < frames; ++i) {
+        size_t avail = (m.fifo.size() - m.head) / 2;
+        size_t idx = size_t(m.pos);
+        if (idx + 1 >= avail) {
+            if (m.ended) {  // se acabó la pista: fuera lo que quede
+                m.head = m.fifo.size();
+                m.pos = 0;
+                return;
+            }
+            break;  // sin datos: se espera al hilo principal
+        }
+        float f = float(m.pos - double(idx));
+        const float* a = &m.fifo[m.head + idx * 2];
+        float l = a[0] + (a[2] - a[0]) * f, r = a[1] + (a[3] - a[1]) * f;
+        if (m.fade < m.fadeTarget) m.fade = std::min(m.fadeTarget, m.fade + fadeDelta);
+        else if (m.fade > m.fadeTarget) m.fade = std::max(m.fadeTarget, m.fade - fadeDelta);
+        float g = m.gain * m.fade * m.fade;  // curva cuadrática: el fundido suena más natural
+        out[i * 2] += l * g;
+        out[i * 2 + 1] += r * g;
+        m.pos += m.step;
+    }
+    // Lo consumido sale de la cola
+    size_t used = size_t(m.pos);
+    m.head += used * 2;
+    m.pos -= double(used);
+}
+
+// ---------------------------------------------------------------- 3D
+// Ganancias por oído, filtros de sombra de la cabeza y retardo interaural para una voz posicional.
+void Mixer::spatialize(const Voice& v, float& gl, float& gr, float& kl, float& kr, float& itd) const {
+    const VoiceParams& p = v.p;
+    float d[3] = {p.pos[0] - lpos_[0], p.pos[1] - lpos_[1], p.pos[2] - lpos_[2]};
+    float dist = std::sqrt(dot(d, d));
+
+    // Atenuación por distancia
+    float g;
+    if (dist <= p.minDist) {
+        g = 1;
+    } else if (dist >= p.maxDist) {
+        g = 0;
+    } else if (p.hasCurve) {
+        float t = (dist - p.minDist) / (p.maxDist - p.minDist) * 4.0f;
+        int i = std::min(3, int(t));
+        float f = t - float(i);
+        g = p.curve[i] + (p.curve[i + 1] - p.curve[i]) * f;
+    } else {
+        g = p.minDist / dist;  // ley de la inversa de la distancia
+        float edge = (p.maxDist - dist) / (0.25f * (p.maxDist - p.minDist));
+        g *= std::clamp(edge, 0.0f, 1.0f);  // y se apaga del todo al llegar a maxDist
+    }
+    g *= p.gain;
+
+    // Dirección en los ejes de la cabeza
+    float x = 0, y = 1;
+    if (dist > 1e-3f) {
+        x = dot(d, lright_) / dist;
+        y = dot(d, lfwd_) / dist;
+    }
+    float near = std::clamp(dist / kNearField, 0.0f, 1.0f);
+    x *= near;
+    y = y * near + (1 - near);
+
+    // Diferencia de nivel: panorama de igual potencia, sin llegar a anular el oído lejano
+    float a = (x * 0.8f + 1.0f) * (kPi * 0.25f);
+    gl = g * std::cos(a) * 1.41421356f;
+    gr = g * std::sin(a) * 1.41421356f;
+
+    // Sombra de la cabeza: el oído lejano oye menos agudos; detrás, los dos un poco menos
+    float fcL = 18000.0f - 15000.0f * std::max(0.0f, x);
+    float fcR = 18000.0f - 15000.0f * std::max(0.0f, -x);
+    if (y < 0) {
+        float back = 1.0f + 0.6f * y;  // hasta un 40 % de la frecuencia de corte
+        fcL *= back;
+        fcR *= back;
+    }
+    kl = onePole(fcL, rate_);
+    kr = onePole(fcR, rate_);
+
+    itd = kHeadRadiusSeconds * x * float(v.pcm->rate);
+}
+
+void Mixer::mixVoice(Voice& v, float* out, size_t frames) {
+    const Pcm& pcm = *v.pcm;
+    bool loop = v.p.loop;
+    if (!v.p.positional) {
+        float g = v.p.gain;
+        for (size_t i = 0; i < frames; ++i) {
+            float l, r;
+            stereoAt(pcm, v.pos, loop, l, r);
+            float f = v.fade;
+            out[i * 2] += l * g * f;
+            out[i * 2 + 1] += r * g * f;
+            v.pos += v.step;
+            if (v.stopping) v.fade = std::max(0.0f, v.fade - v.fadeStep);
+        }
+        return;
+    }
+    float gl, gr, kl, kr, itd;
+    spatialize(v, gl, gr, kl, kr, itd);
+    if (!v.primed) {
+        v.gl = gl;
+        v.gr = gr;
+        v.itd = itd;
+        v.primed = true;
+    }
+    v.lpKL = kl;
+    v.lpKR = kr;
+    // Las ganancias y el retardo se interpolan a lo largo del bloque para que no haya chasquidos
+    float inv = 1.0f / float(frames);
+    float dgl = (gl - v.gl) * inv, dgr = (gr - v.gr) * inv, ditd = (itd - v.itd) * inv;
+    bool silent = v.gl == 0 && v.gr == 0 && gl == 0 && gr == 0;
+    if (silent) {  // lejos: no se oye, pero el sonido sigue avanzando
+        v.pos += v.step * double(frames);
+        if (loop) v.pos = std::fmod(v.pos, double(pcm.frames()));
+        if (v.stopping) v.fade = std::max(0.0f, v.fade - v.fadeStep * float(frames));
+        return;
+    }
+    for (size_t i = 0; i < frames; ++i) {
+        v.gl += dgl;
+        v.gr += dgr;
+        v.itd += ditd;
+        double tl = v.pos - std::max(0.0f, v.itd), tr = v.pos - std::max(0.0f, -v.itd);
+        float sl = monoAt(pcm, tl, loop), sr = monoAt(pcm, tr, loop);
+        v.lpL += (sl - v.lpL) * v.lpKL;
+        v.lpR += (sr - v.lpR) * v.lpKR;
+        out[i * 2] += v.lpL * v.gl * v.fade;
+        out[i * 2 + 1] += v.lpR * v.gr * v.fade;
+        v.pos += v.step;
+        if (v.stopping) v.fade = std::max(0.0f, v.fade - v.fadeStep);
+    }
+    if (loop) v.pos = std::fmod(v.pos, double(pcm.frames()));
+}
+
+void Mixer::render(float* out, size_t frames) {
+    std::memset(out, 0, frames * 2 * sizeof(float));
+    std::lock_guard<std::mutex> lk(mu_);
+    for (Voice& v : voices_) mixVoice(v, out, frames);
+    // Fuera las que han acabado o se han fundido
+    voices_.erase(std::remove_if(voices_.begin(), voices_.end(),
+                                 [](const Voice& v) {
+                                     if (v.stopping && v.fade <= 0) return true;
+                                     double tail = std::abs(v.itd) + 2;
+                                     return !v.p.loop && v.pos >= double(v.pcm->frames()) + tail;
+                                 }),
+                  voices_.end());
+    for (Music& m : music_) mixMusic(m, out, frames);
+    // Volumen general y un limitador suave para que la suma de muchas voces no sature
+    for (size_t i = 0; i < frames * 2; ++i) {
+        float x = out[i] * master_, ax = std::abs(x);
+        if (ax > 0.8f) x = std::copysign(0.8f + 0.2f * std::tanh((ax - 0.8f) * 5.0f), x);
+        out[i] = x;
+    }
+}
+
+}  // namespace f3::audio

@@ -78,4 +78,21 @@ espacio de la malla de la cabeza; el Pip-Boy, en el antebrazo izquierdo.
 3. Colisión con los personajes.
 4. Exteriores (mundo, terreno, LOD).
 5. Menú del Pip-Boy.
-6. Sonido.
+6. Sonido: hecho lo básico (ver abajo).
+
+## Sonido (src/audio y android/audio_android.cpp)
+
+- `decode`: WAV (PCM e IMA ADPCM) propio; OGG con stb_vorbis y MP3 con dr_mp3 (dominio público). La música se
+  decodifica por trozos en el hilo principal (`Mixer::pumpMusic`), nunca en el hilo de audio.
+- `Mixer`: hasta 64 voces, sonido 3D respecto a la cabeza (panorama de igual potencia, retardo interaural de
+  hasta 0,66 ms, paso bajo en el oído lejano y detrás), atenuación con la curva de SNDD o 1/distancia.
+- `SoundWorld`: al quedar lista una celda, un hilo lee del ESM su espacio acústico (CELL XCAS -> ASPC SNAM), la
+  música (XCMO -> MUSC FNAM, carpeta de `Data/Music`; sin ella, `music\dungeon`), los emisores (REFR de SOUN, y
+  ACTI/LIGH/MSTT con SNAM) y los sonidos de las puertas (DOOR SNAM/ANAM), y los decodifica.
+- SNDD (36 bytes en Fallout 3): distancia mínima ×5, máxima ×100, ajuste de frecuencia (%), indicadores
+  (0x10 bucle, 0x40 2D, 0x01 frecuencia al azar, 0x02 suena al azar), atenuación fija en centésimas de dB y
+  5 puntos de la curva. FNAM es relativo a `Data\Sound` y puede ser una carpeta (se elige un fichero al azar).
+- Validado en el PC con datos sintéticos; falta probarlo con los datos de verdad:
+  `f3info soundcheck "<Data>/Fallout - Sound.bsa"` y `f3info sound <Data> Vault101d mezcla.wav`.
+- Pendiente: pasos, voces del diálogo (`Fallout - Voices.bsa` ya se abre), reverberación según el espacio
+  acústico, radio del Pip-Boy, sonidos al azar con posición al azar (indicador 0x08) y horas de inicio y fin.

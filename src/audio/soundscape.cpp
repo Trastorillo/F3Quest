@@ -1,0 +1,551 @@
+#include "soundscape.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <thread>
+
+namespace f3::audio {
+namespace {
+
+uint32_t rd32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24); }
+int16_t rd16s(const uint8_t* p) { return int16_t(p[0] | (p[1] << 8)); }
+float rdf(const uint8_t* p) {
+    float f;
+    std::memcpy(&f, p, 4);
+    return f;
+}
+
+std::string zstr(const SubRecord& s) {
+    std::string out(reinterpret_cast<const char*>(s.data), s.size);
+    out.resize(std::strlen(out.c_str()));
+    return out;
+}
+
+bool hasExtension(const std::string& p) {
+    size_t slash = p.find_last_of('\\');
+    size_t dot = p.find_last_of('.');
+    return dot != std::string::npos && (slash == std::string::npos || dot > slash);
+}
+
+bool isSoundFile(const std::string& name) {
+    size_t dot = name.find_last_of('.');
+    if (dot == std::string::npos) return false;
+    std::string e = name.substr(dot);
+    return e == ".wav" || e == ".ogg" || e == ".mp3";
+}
+
+// Ruta de un fichero de sonido tal como la guarda el ESM -> ruta dentro de los BSA ("sound\...")
+std::string soundPath(const std::string& fnam, bool& isDir) {
+    std::string p = BsaArchive::normalize(fnam);
+    if (p.rfind("data\\", 0) == 0) p.erase(0, 5);
+    if (p.rfind("sound\\", 0) != 0) p = "sound\\" + p;
+    while (!p.empty() && p.back() == '\\') p.pop_back();
+    isDir = !hasExtension(p);
+    return p;
+}
+
+// Ruta de la música (MUSC) relativa a Data, sin barra final
+std::string musicPathOf(const std::string& fnam) {
+    std::string p = BsaArchive::normalize(fnam);
+    if (p.rfind("data\\", 0) == 0) p.erase(0, 5);
+    while (!p.empty() && p.back() == '\\') p.pop_back();
+    if (!p.empty() && p.rfind("music\\", 0) != 0 && p.find('\\') == std::string::npos) p = "music\\" + p;
+    return p;
+}
+
+uint32_t firstFormId(const EsmFile& esm, const Record& r, uint32_t sub) {
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!esm.subRecords(r, subs, scratch)) return 0;
+    for (const SubRecord& s : subs)
+        if (s.type == sub && s.size >= 4 && rd32(s.data)) return rd32(s.data);
+    return 0;
+}
+
+float randomIn(std::mt19937& rng, float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); }
+
+}  // namespace
+
+// ---------------------------------------------------------------- ficheros
+void SoundFiles::addArchive(std::unique_ptr<BsaArchive> a) {
+    if (!a) return;
+    std::lock_guard<std::mutex> lk(mu_);
+    archives_.push_back(std::move(a));
+    dirIndex_.clear();
+}
+
+bool SoundFiles::readArchived(const std::string& path, std::vector<uint8_t>& out) const {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (auto it = archives_.rbegin(); it != archives_.rend(); ++it)
+        if (const auto* e = (*it)->find(path)) return (*it)->read(*e, out);
+    return false;
+}
+
+bool SoundFiles::hasArchived(const std::string& path) const {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (const auto& a : archives_)
+        if (a->find(path)) return true;
+    return false;
+}
+
+std::vector<std::string> SoundFiles::listArchived(const std::string& dir) const {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (dirIndex_.empty()) {
+        for (const auto& a : archives_)
+            for (const auto& e : a->entries()) {
+                if (!isSoundFile(e.path)) continue;
+                size_t slash = e.path.find_last_of('\\');
+                dirIndex_[slash == std::string::npos ? "" : e.path.substr(0, slash)].push_back(e.path);
+            }
+        for (auto& [k, v] : dirIndex_) std::sort(v.begin(), v.end());
+        if (dirIndex_.empty()) dirIndex_[""];  // marca de "ya indexado"
+    }
+    auto it = dirIndex_.find(BsaArchive::normalize(dir));
+    return it == dirIndex_.end() ? std::vector<std::string>{} : it->second;
+}
+
+// ---------------------------------------------------------------- SOUN
+bool readSoundDef(const EsmFile& esm, uint32_t formId, SoundDef& out) {
+    const Record* r = esm.byFormId(formId);
+    if (!r || r->type != fourcc("SOUN")) return false;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!esm.subRecords(*r, subs, scratch)) return false;
+    out = SoundDef{};
+    out.id = formId;
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("EDID")) out.editorId = zstr(s);
+        else if (s.type == fourcc("FNAM")) out.file = soundPath(zstr(s), out.isDir);
+        else if ((s.type == fourcc("SNDD") || s.type == fourcc("SNDX")) && s.size >= 12) {
+            // SNDD (36 bytes): distancia mínima (×5), máxima (×100), ajuste de frecuencia (%), relleno,
+            // indicadores, atenuación fija (centésimas de dB), horas de fin e inicio, 5 puntos de la curva...
+            if (s.data[0]) out.minDist = s.data[0] * 5.0f;
+            if (s.data[1]) out.maxDist = s.data[1] * 100.0f;
+            out.pitch = 1.0f + int8_t(s.data[2]) / 100.0f;
+            out.flags = rd32(s.data + 4);
+            out.gain = std::pow(10.0f, -std::abs(float(rd16s(s.data + 8))) / 2000.0f);
+            if (s.size >= 22) {
+                int16_t pts[5];
+                bool sane = true;
+                for (int i = 0; i < 5; ++i) {
+                    pts[i] = rd16s(s.data + 12 + i * 2);
+                    sane &= pts[i] >= 0 && pts[i] <= 100;
+                }
+                if (sane && pts[0] > 0) {
+                    out.hasCurve = true;
+                    for (int i = 0; i < 5; ++i) out.curve[i] = pts[i] / 100.0f;
+                }
+            }
+        }
+    }
+    if (out.maxDist <= out.minDist) out.maxDist = out.minDist * 4;
+    return !out.file.empty();
+}
+
+VoiceParams voiceParams(const SoundDef& d, std::mt19937& rng) {
+    VoiceParams p;
+    p.gain = d.gain;
+    p.pitch = d.pitch;
+    if (d.flags & SoundDef::kRandomFreq) p.pitch *= randomIn(rng, 0.94f, 1.06f);
+    p.loop = d.loop();
+    p.positional = !d.is2D();
+    p.minDist = d.minDist;
+    p.maxDist = d.maxDist;
+    p.hasCurve = d.hasCurve;
+    std::memcpy(p.curve, d.curve, sizeof(p.curve));
+    return p;
+}
+
+// ---------------------------------------------------------------- caché
+std::shared_ptr<const Pcm> PcmCache::get(const SoundFiles& files, const std::string& path, std::string* error) {
+    std::string key = BsaArchive::normalize(path);
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        auto it = map_.find(key);
+        if (it != map_.end()) return it->second;
+    }
+    std::vector<uint8_t> bytes;
+    if (!files.readArchived(key, bytes)) {
+        if (error) *error = "no está en los BSA: " + key;
+        return nullptr;
+    }
+    auto pcm = std::make_shared<Pcm>();
+    std::string err;
+    if (!decode(bytes.data(), bytes.size(), *pcm, &err)) {
+        if (error) *error = key + ": " + err;
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    map_[key] = pcm;
+    return pcm;
+}
+
+void PcmCache::trim(size_t maxBytes) {
+    std::lock_guard<std::mutex> lk(mu_);
+    size_t total = 0;
+    for (auto& [k, v] : map_) total += v->samples.size() * 2;
+    for (auto it = map_.begin(); it != map_.end() && total > maxBytes;) {
+        if (it->second.use_count() == 1) {
+            total -= it->second->samples.size() * 2;
+            it = map_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+std::shared_ptr<const Pcm> loadSound(const SoundFiles& files, PcmCache& cache, const SoundDef& d, std::mt19937& rng,
+                                     std::string* error) {
+    std::string path = d.file;
+    if (d.isDir) {
+        std::vector<std::string> list = files.listArchived(d.file);
+        if (list.empty()) {
+            if (error) *error = "carpeta vacía o inexistente: " + d.file;
+            return nullptr;
+        }
+        path = list[std::uniform_int_distribution<size_t>(0, list.size() - 1)(rng)];
+    }
+    return cache.get(files, path, error);
+}
+
+// ---------------------------------------------------------------- celda
+bool gatherCellSounds(const EsmFile& esm, const SoundFiles& files, PcmCache& cache, const std::string& cellEditorId,
+                      CellSounds& out, uint32_t seed) {
+    out = CellSounds{};
+    out.cell = cellEditorId;
+    std::mt19937 rng(seed);
+    const Record* cell = esm.byEditorId(cellEditorId);
+    if (!cell || cell->type != fourcc("CELL")) return false;
+    out.found = true;
+
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    uint32_t aspc = 0, musc = 0;
+    if (esm.subRecords(*cell, subs, scratch))
+        for (const SubRecord& s : subs) {
+            if (s.type == fourcc("XCAS") && s.size >= 4) aspc = rd32(s.data);
+            else if (s.type == fourcc("XCMO") && s.size >= 4) musc = rd32(s.data);
+        }
+
+    auto note = [&](const std::string& what) {
+        if (out.problems.size() < 50) out.problems.push_back(what);
+    };
+
+    // Espacio acústico: el primer SNAM es el bucle de ambiente
+    if (aspc) {
+        if (const Record* a = esm.byFormId(aspc)) {
+            uint32_t snd = firstFormId(esm, *a, fourcc("SNAM"));
+            if (snd && readSoundDef(esm, snd, out.ambientDef)) {
+                std::string err;
+                out.ambient = loadSound(files, cache, out.ambientDef, rng, &err);
+                if (!out.ambient) note(err);
+            }
+        }
+    }
+    // Música
+    if (musc) {
+        if (const Record* m = esm.byFormId(musc)) {
+            std::vector<SubRecord> ms;
+            std::vector<uint8_t> msc;
+            if (esm.subRecords(*m, ms, msc))
+                for (const SubRecord& s : ms) {
+                    if (s.type == fourcc("FNAM")) out.musicPath = musicPathOf(zstr(s));
+                    else if (s.type == fourcc("EDID")) out.musicEditorId = zstr(s);
+                }
+        }
+    }
+
+    // Referencias de la celda
+    std::map<uint32_t, SoundDef> defs;
+    auto def = [&](uint32_t id) -> const SoundDef* {
+        auto it = defs.find(id);
+        if (it == defs.end()) {
+            SoundDef d;
+            if (!readSoundDef(esm, id, d)) d.id = 0;
+            it = defs.emplace(id, d).first;
+        }
+        return it->second.id ? &it->second : nullptr;
+    };
+    for (const Record* ref : esm.cellChildren(*cell)) {
+        if (ref->type != fourcc("REFR")) continue;
+        uint32_t base = 0;
+        float pos[3] = {0, 0, 0};
+        bool disabled = (ref->flags & 0x800) != 0;  // referencia desactivada de inicio
+        if (!esm.subRecords(*ref, subs, scratch)) continue;
+        for (const SubRecord& s : subs) {
+            if (s.type == fourcc("NAME") && s.size >= 4) base = rd32(s.data);
+            else if (s.type == fourcc("DATA") && s.size >= 12)
+                for (int i = 0; i < 3; ++i) pos[i] = rdf(s.data + i * 4);
+        }
+        const Record* b = base ? esm.byFormId(base) : nullptr;
+        if (!b || disabled) continue;
+        uint32_t snd = 0;
+        const char* source = nullptr;
+        if (b->type == fourcc("SOUN")) {
+            snd = base;
+            source = "SOUN";
+        } else if (b->type == fourcc("ACTI") || b->type == fourcc("LIGH") || b->type == fourcc("MSTT")) {
+            snd = firstFormId(esm, *b, fourcc("SNAM"));
+            source = b->type == fourcc("ACTI") ? "ACTI" : b->type == fourcc("LIGH") ? "LIGH" : "MSTT";
+        } else if (b->type == fourcc("DOOR")) {
+            if (out.doors.count(base)) continue;
+            CellSounds::DoorSounds ds;
+            uint32_t o = firstFormId(esm, *b, fourcc("SNAM")), c = firstFormId(esm, *b, fourcc("ANAM"));
+            std::string err;
+            if (o && def(o)) {
+                ds.open = *def(o);
+                if (!(ds.openPcm = loadSound(files, cache, ds.open, rng, &err))) note(err);
+            }
+            if (c && def(c)) {
+                ds.close = *def(c);
+                if (!(ds.closePcm = loadSound(files, cache, ds.close, rng, &err))) note(err);
+            }
+            if (ds.openPcm || ds.closePcm) out.doors[base] = std::move(ds);
+            continue;
+        }
+        if (!snd) continue;
+        const SoundDef* d = def(snd);
+        if (!d) continue;
+        CellSounds::Emitter e;
+        e.refId = ref->formId;
+        std::memcpy(e.pos, pos, sizeof(pos));
+        e.def = *d;
+        e.source = source;
+        std::string err;
+        e.pcm = loadSound(files, cache, e.def, rng, &err);
+        if (!e.pcm) {
+            note(err);
+            continue;
+        }
+        out.emitters.push_back(std::move(e));
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------- mundo
+SoundWorld::SoundWorld(Mixer& mixer, SoundFiles& files)
+    : mixer_(mixer), files_(files), cache_(std::make_shared<PcmCache>()), inbox_(std::make_shared<Inbox>()) {}
+
+SoundWorld::~SoundWorld() {
+    std::lock_guard<std::mutex> lk(inbox_->mu);
+    ++inbox_->generation;  // que los hilos que sigan vivos no entreguen nada
+}
+
+void SoundWorld::enterCell(std::shared_ptr<const EsmFile> esm, const std::string& cellEditorId) {
+    esm_ = esm;
+    uint32_t gen;
+    {
+        std::lock_guard<std::mutex> lk(inbox_->mu);
+        gen = ++inbox_->generation;
+        inbox_->cell.reset();
+    }
+    std::shared_ptr<Inbox> inbox = inbox_;
+    std::shared_ptr<PcmCache> cache = cache_;
+    const SoundFiles* files = &files_;
+    uint32_t seed = rng_();
+    std::thread([esm, files, cache, inbox, gen, seed, cellEditorId]() {
+        auto cs = std::make_unique<CellSounds>();
+        gatherCellSounds(*esm, *files, *cache, cellEditorId, *cs, seed);
+        cache->trim(48u << 20);
+        std::lock_guard<std::mutex> lk(inbox->mu);
+        if (inbox->generation == gen) inbox->cell = std::move(cs);
+    }).detach();
+}
+
+void SoundWorld::leaveCell() {
+    {
+        std::lock_guard<std::mutex> lk(inbox_->mu);
+        ++inbox_->generation;
+        inbox_->cell.reset();
+    }
+    stopLoops(0.4f);  // los sueltos (la puerta que se acaba de abrir) terminan solos
+    cur_.reset();
+}
+
+void SoundWorld::stopLoops(float fade) {
+    if (ambientVoice_) mixer_.stop(ambientVoice_, fade);
+    for (const Running& r : running_)
+        if (r.voice) mixer_.stop(r.voice, fade);
+    ambientVoice_ = 0;
+    running_.clear();
+}
+
+void SoundWorld::startCell() {
+    stopLoops(0.5f);
+    if (cur_->ambient) {
+        VoiceParams p = voiceParams(cur_->ambientDef, rng_);
+        p.positional = false;  // el ambiente del espacio acústico envuelve
+        p.loop = true;
+        p.gain *= ambientGain;
+        ambientVoice_ = mixer_.play(cur_->ambient, p);
+    }
+    for (size_t i = 0; i < cur_->emitters.size(); ++i) {
+        const CellSounds::Emitter& e = cur_->emitters[i];
+        Running r{i, 0, 0};
+        if (e.def.loop()) {
+            VoiceParams p = voiceParams(e.def, rng_);
+            p.gain *= effectsGain;
+            std::memcpy(p.pos, e.pos, sizeof(p.pos));
+            r.voice = mixer_.play(e.pcm, p);
+        } else {
+            r.wait = randomIn(rng_, 1.0f, 12.0f);  // sueltos: el primero pronto, luego cada rato
+        }
+        running_.push_back(r);
+    }
+    // Música: la de la celda o, en interiores sin música, la carpeta por defecto
+    std::string dir = cur_->musicPath.empty() ? fallbackInteriorMusic : cur_->musicPath;
+    if (dir != musicDir_) {
+        musicDir_ = dir;
+        mixer_.stopMusic(3.0f);
+        musicWait_ = 2.0f;
+    }
+}
+
+void SoundWorld::update(float dt) {
+    {
+        std::unique_ptr<CellSounds> ready;
+        {
+            std::lock_guard<std::mutex> lk(inbox_->mu);
+            ready = std::move(inbox_->cell);
+        }
+        if (ready) {
+            cur_ = std::move(ready);
+            startCell();
+        }
+    }
+    if (cur_) {
+        for (Running& r : running_) {
+            const CellSounds::Emitter& e = cur_->emitters[r.emitter];
+            if (e.def.loop()) continue;
+            if (r.voice && mixer_.playing(r.voice)) continue;
+            r.voice = 0;
+            r.wait -= dt;
+            if (r.wait > 0) continue;
+            VoiceParams p = voiceParams(e.def, rng_);
+            p.gain *= effectsGain;
+            p.loop = false;
+            std::memcpy(p.pos, e.pos, sizeof(p.pos));
+            std::shared_ptr<const Pcm> pcm = e.pcm;
+            if (e.def.isDir) {  // carpeta: otra variante cada vez
+                std::shared_ptr<const Pcm> other = loadSound(files_, *cache_, e.def, rng_);
+                if (other) pcm = other;
+            }
+            r.voice = mixer_.play(pcm, p);
+            r.wait = randomIn(rng_, 6.0f, 25.0f);
+        }
+    }
+    updateMusic(dt);
+    mixer_.pumpMusic();
+}
+
+std::string SoundWorld::pickMusicFile(const std::string& path) {
+    if (path.empty()) return {};
+    if (hasExtension(path)) return path;
+    auto it = looseDirs_.find(path);
+    if (it == looseDirs_.end()) {
+        std::vector<std::string> names;
+        if (files_.listLoose) {
+            for (std::string n : files_.listLoose(path)) {
+                n = BsaArchive::normalize(n);
+                if (isSoundFile(n)) names.push_back(path + "\\" + n);
+            }
+        }
+        for (const std::string& n : files_.listArchived(path)) names.push_back(n);
+        std::sort(names.begin(), names.end());
+        it = looseDirs_.emplace(path, std::move(names)).first;
+    }
+    const auto& list = it->second;
+    if (list.empty()) return {};
+    size_t i = std::uniform_int_distribution<size_t>(0, list.size() - 1)(rng_);
+    if (list.size() > 1 && list[i] == lastTrack_) i = (i + 1) % list.size();  // no repetir la última
+    return list[i];
+}
+
+void SoundWorld::updateMusic(float dt) {
+    // ¿Ha llegado una pista que se estaba leyendo?
+    if (musicLoading_) {
+        std::unique_ptr<Stream> s;
+        bool done;
+        {
+            std::lock_guard<std::mutex> lk(inbox_->mu);
+            done = inbox_->musicDone;
+            s = std::move(inbox_->music);
+            if (done) inbox_->musicDone = false;
+        }
+        if (!done) return;
+        musicLoading_ = false;
+        if (s) mixer_.playMusic(std::move(s), musicGain, 2.0f);
+        else musicWait_ = 30.0f;  // no se pudo: se reintenta más tarde
+        return;
+    }
+    if (musicDir_.empty() || mixer_.musicPlaying()) return;
+    musicWait_ -= dt;
+    if (musicWait_ > 0) return;
+    musicWait_ = randomIn(rng_, 8.0f, 20.0f);  // silencio entre pistas, como en el juego
+
+    std::string file = pickMusicFile(musicDir_);
+    if (file.empty()) {
+        musicWait_ = 1e9f;  // carpeta vacía: no se insiste hasta cambiar de celda
+        return;
+    }
+    lastTrack_ = file;
+    // Primero en los BSA; si no, suelto (en Android, el descriptor se pide aquí, en el hilo principal)
+    FILE* f = nullptr;
+    if (!files_.hasArchived(file)) {
+        if (!files_.openLoose) return;
+        f = files_.openLoose(file);
+        if (!f) return;
+    }
+    musicLoading_ = true;
+    std::shared_ptr<Inbox> inbox = inbox_;
+    const SoundFiles* files = &files_;
+    std::thread([f, file, files, inbox]() {
+        std::vector<uint8_t> bytes;
+        if (f) {
+            uint8_t buf[1 << 16];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof(buf), f)) > 0) bytes.insert(bytes.end(), buf, buf + n);
+            fclose(f);
+        } else {
+            files->readArchived(file, bytes);
+        }
+        std::unique_ptr<Stream> s = bytes.empty() ? nullptr : openStream(std::move(bytes));
+        std::lock_guard<std::mutex> lk(inbox->mu);
+        inbox->music = std::move(s);
+        inbox->musicDone = true;
+    }).detach();
+}
+
+void SoundWorld::playDoor(uint32_t doorBaseId, const float pos[3], bool opening) {
+    if (!cur_) return;
+    auto it = cur_->doors.find(doorBaseId);
+    if (it == cur_->doors.end()) return;
+    const SoundDef& d = opening ? it->second.open : it->second.close;
+    std::shared_ptr<const Pcm> pcm = opening ? it->second.openPcm : it->second.closePcm;
+    if (!pcm) {  // sin sonido de cerrar: vale el de abrir
+        pcm = it->second.openPcm;
+        if (!pcm) return;
+    }
+    VoiceParams p = voiceParams(pcm == it->second.openPcm ? it->second.open : d, rng_);
+    p.gain *= effectsGain;
+    p.loop = false;
+    std::memcpy(p.pos, pos, sizeof(p.pos));
+    mixer_.play(pcm, p);
+}
+
+void SoundWorld::playSound(uint32_t sounFormId, const float* pos) {
+    if (!esm_) return;
+    SoundDef d;
+    if (!readSoundDef(*esm_, sounFormId, d)) return;
+    std::shared_ptr<const Pcm> pcm = loadSound(files_, *cache_, d, rng_);
+    if (!pcm) return;
+    VoiceParams p = voiceParams(d, rng_);
+    p.gain *= effectsGain;
+    p.loop = false;
+    if (pos) std::memcpy(p.pos, pos, sizeof(p.pos));
+    else p.positional = false;
+    mixer_.play(pcm, p);
+}
+
+}  // namespace f3::audio
