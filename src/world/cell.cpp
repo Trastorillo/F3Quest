@@ -54,24 +54,50 @@ void readCellLighting(const EsmFile& esm, const Record& cell, CellScene& out) {
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
     if (!esm.subRecords(cell, subs, scratch)) return;
+    uint8_t d[40] = {};
+    bool have = false;
+    uint32_t tplId = 0, inherit = 0;
     for (const SubRecord& s : subs) {
-        if (s.type != fourcc("XCLL") || s.size < 28) continue;
-        for (int k = 0; k < 3; ++k) {
-            out.ambient[k] = srgbToLinear(s.data[k]);
-            out.directional[k] = srgbToLinear(s.data[4 + k]);
-            out.fogColor[k] = srgbToLinear(s.data[8 + k]);
+        if (s.type == fourcc("XCLL") && s.size >= 28) {
+            std::memcpy(d, s.data, std::min<size_t>(s.size, sizeof(d)));
+            have = true;
+        } else if (s.type == fourcc("LTMP") && s.size >= 4) {
+            tplId = rd32(s.data);
+        } else if (s.type == fourcc("LNAM") && s.size >= 4) {
+            inherit = rd32(s.data);
         }
-        out.fogNear = rdf(s.data + 12);
-        out.fogFar = rdf(s.data + 16);
-        float rx = float(int32_t(rd32(s.data + 20))) * 3.14159265f / 180.0f;
-        float rz = float(int32_t(rd32(s.data + 24))) * 3.14159265f / 180.0f;
-        // Dirección de la luz: se parte de "hacia arriba" y se gira (X, luego Z)
-        float v[3] = {0, -std::sin(rx), std::cos(rx)};
-        out.directionalDir[0] = v[0] * std::cos(rz) - v[1] * std::sin(rz);
-        out.directionalDir[1] = v[0] * std::sin(rz) + v[1] * std::cos(rz);
-        out.directionalDir[2] = v[2];
-        out.hasCellLighting = true;
     }
+    // Plantilla de iluminación (LGTM): cada bit de LNAM dice qué parte se toma de ella en vez del XCLL
+    // (ambiente, direccional, color de niebla, niebla cerca, niebla lejos, giro, ...)
+    if (const Record* t = tplId ? esm.byFormId(tplId) : nullptr; t && t->type == fourcc("LGTM") && inherit) {
+        std::vector<SubRecord> ts;
+        std::vector<uint8_t> tscratch;
+        if (esm.subRecords(*t, ts, tscratch))
+            for (const SubRecord& s : ts) {
+                if (s.type != fourcc("DATA") || s.size < 28) continue;
+                struct Field { uint32_t bit; size_t off, len; };
+                const Field fields[] = {{0x1, 0, 4}, {0x2, 4, 4}, {0x4, 8, 4}, {0x8, 12, 4}, {0x10, 16, 4}, {0x20, 20, 8}};
+                for (const Field& f : fields)
+                    if ((inherit & f.bit) && f.off + f.len <= s.size) std::memcpy(d + f.off, s.data + f.off, f.len);
+                have = true;
+            }
+    }
+    if (!have) return;
+    for (int k = 0; k < 3; ++k) {
+        out.ambient[k] = srgbToLinear(d[k]);
+        out.directional[k] = srgbToLinear(d[4 + k]);
+        out.fogColor[k] = srgbToLinear(d[8 + k]);
+    }
+    out.fogNear = rdf(d + 12);
+    out.fogFar = rdf(d + 16);
+    float rx = float(int32_t(rd32(d + 20))) * 3.14159265f / 180.0f;
+    float rz = float(int32_t(rd32(d + 24))) * 3.14159265f / 180.0f;
+    // Dirección de la luz: se parte de "hacia arriba" y se gira (X, luego Z)
+    float v[3] = {0, -std::sin(rx), std::cos(rx)};
+    out.directionalDir[0] = v[0] * std::cos(rz) - v[1] * std::sin(rz);
+    out.directionalDir[1] = v[0] * std::sin(rz) + v[1] * std::cos(rz);
+    out.directionalDir[2] = v[2];
+    out.hasCellLighting = true;
 }
 
 // Luz (LIGH). DATA: tiempo (i32), radio (u32), color RGBA de 8 bits, flags (u32), exponente de caída,
