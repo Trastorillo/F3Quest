@@ -567,5 +567,8 @@ int main(int argc, char** argv) {
                     sc.hasSpawn ? "COCMarkerHeading" : "centro de las referencias", secs());
         return 0;
     }
+    // Exteriores: worlds, exterior, extrender, lod, extdoors (tools/f3info_exterior.cpp)
+    int exteriorCommand(const std::string& cmd, int argc, char** argv);
+    if (int r = exteriorCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     return usage();
 }

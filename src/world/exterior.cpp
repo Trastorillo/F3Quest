@@ -1,0 +1,541 @@
+#include "exterior.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+
+#include "data/bsa.h"
+
+namespace f3 {
+namespace {
+
+float rdf(const uint8_t* p) {
+    float f;
+    std::memcpy(&f, p, 4);
+    return f;
+}
+uint32_t rd32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24); }
+uint16_t rd16(const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); }
+
+void setErr(std::string* e, const std::string& msg) {
+    if (e) *e = msg;
+}
+
+std::string texturePath(const char* p, size_t n) {
+    std::string s(p, strnlen(p, n));
+    if (s.empty()) return s;
+    s = BsaArchive::normalize(s);
+    if (s.rfind("textures\\", 0) != 0) s = "textures\\" + s;
+    return s;
+}
+
+bool isRef(uint32_t type) {
+    return type == fourcc("REFR") || type == fourcc("ACHR") || type == fourcc("ACRE");
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------- Worldspace
+
+bool Worldspace::open(const EsmFile& esm, const std::string& name, std::string* error) {
+    const Record* w = esm.byEditorId(name);
+    if (!w || w->type != fourcc("WRLD")) {
+        char* end = nullptr;
+        unsigned long id = std::strtoul(name.c_str(), &end, 16);
+        if (end && *end == 0 && !name.empty()) w = esm.byFormId(uint32_t(id));
+    }
+    if (!w || w->type != fourcc("WRLD")) { setErr(error, "no hay un espacio de mundo llamado " + name); return false; }
+    return open(esm, w->formId, error);
+}
+
+bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error) {
+    *this = Worldspace();
+    const Record* w = esm.byFormId(worldId);
+    if (!w || w->type != fourcc("WRLD")) { setErr(error, "el formID no es un WRLD"); return false; }
+    formId_ = worldId;
+    editorId_ = esm.editorId(*w);
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (esm.subRecords(*w, subs, scratch))
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("DNAM") && s.size >= 8) {
+                defaultLand_ = rdf(s.data);
+                defaultWater_ = rdf(s.data + 4);
+            }
+
+    // Por cada GRUP: si cuelga de este mundo y de qué celda (el GRUP de hijos lleva el formID de la celda).
+    // Los padres van antes que los hijos en groups(), así que basta una pasada.
+    const auto& groups = esm.groups();
+    std::vector<uint8_t> inWorld(groups.size(), 0);
+    std::vector<uint32_t> cellLabel(groups.size(), 0);
+    for (size_t g = 0; g < groups.size(); ++g) {
+        const Group& G = groups[g];
+        bool mine = G.type == kGroupWorldChildren && G.label == worldId;
+        inWorld[g] = mine || (G.parent >= 0 && inWorld[size_t(G.parent)]);
+        bool cellGroup = G.type == kGroupCellChildren || G.type == kGroupCellPersistent ||
+                         G.type == kGroupCellTemporary || G.type == kGroupCellVisibleDistant;
+        cellLabel[g] = cellGroup ? G.label : G.parent >= 0 ? cellLabel[size_t(G.parent)] : 0;
+    }
+
+    std::unordered_map<uint32_t, uint64_t> cellKey;  // formID de la celda -> (x, y)
+    uint32_t persistentCell = 0;                       // celda sin coordenadas que guarda los persistentes
+    bool first = true;
+    for (const Record& r : esm.records()) {
+        if (r.parentGroup < 0 || !inWorld[size_t(r.parentGroup)]) continue;
+        if (r.type == fourcc("CELL")) {
+            if (!esm.subRecords(r, subs, scratch)) continue;
+            bool hasXclc = false;
+            int x = 0, y = 0;
+            uint8_t flags = 0;
+            float water = defaultWater_;
+            bool waterSet = false;
+            for (const SubRecord& s : subs) {
+                if (s.type == fourcc("XCLC") && s.size >= 8) {
+                    x = int32_t(rd32(s.data));
+                    y = int32_t(rd32(s.data + 4));
+                    hasXclc = true;
+                } else if (s.type == fourcc("DATA") && s.size >= 1) {
+                    flags = s.data[0];
+                } else if (s.type == fourcc("XCLW") && s.size >= 4) {
+                    water = rdf(s.data);
+                    waterSet = true;
+                }
+            }
+            // La celda persistente cuelga directamente del GRUP del mundo, sin bloques
+            const Group& pg = groups[size_t(r.parentGroup)];
+            if (!hasXclc || pg.type == kGroupWorldChildren) {
+                if (!persistentCell) persistentCell = r.formId;
+                continue;
+            }
+            uint64_t k = key(x, y);
+            CellInfo& ci = cells_[k];
+            ci.cell = &r;
+            ci.hasWater = (flags & 0x02) != 0;
+            ci.waterHeight = water;
+            (void)waterSet;
+            cellKey[r.formId] = k;
+            if (first) { minX_ = maxX_ = x; minY_ = maxY_ = y; first = false; }
+            minX_ = std::min(minX_, x); maxX_ = std::max(maxX_, x);
+            minY_ = std::min(minY_, y); maxY_ = std::max(maxY_, y);
+            continue;
+        }
+        uint32_t cl = cellLabel[size_t(r.parentGroup)];
+        if (!cl) continue;
+        if (cl == persistentCell) {
+            if (!isRef(r.type) || !esm.subRecords(r, subs, scratch)) continue;
+            for (const SubRecord& s : subs)
+                if (s.type == fourcc("DATA") && s.size >= 12) {
+                    int x = cellCoord(rdf(s.data)), y = cellCoord(rdf(s.data + 4));
+                    cells_[key(x, y)].refs.push_back(&r);  // la celda puede no tener CELL propio
+                    ++persistent_;
+                    break;
+                }
+            continue;
+        }
+        auto it = cellKey.find(cl);
+        if (it == cellKey.end()) continue;
+        if (r.type == fourcc("LAND")) cells_[it->second].land = &r;
+        else if (isRef(r.type)) cells_[it->second].refs.push_back(&r);
+    }
+    if (cells_.empty()) { setErr(error, "el espacio de mundo " + editorId_ + " no tiene celdas"); return false; }
+    return true;
+}
+
+const Worldspace::CellInfo* Worldspace::cell(int x, int y) const {
+    auto it = cells_.find(key(x, y));
+    return it == cells_.end() ? nullptr : &it->second;
+}
+
+// ---------------------------------------------------------------- texturas del suelo
+
+LandTextures::LandTextures(const EsmFile& esm, const GameData& data) : esm_(esm), data_(data) {}
+
+const std::string& LandTextures::path(uint32_t ltexId) {
+    auto it = cache_.find(ltexId);
+    if (it != cache_.end()) return it->second;
+    std::string& out = cache_[ltexId];
+    const Record* lt = esm_.byFormId(ltexId);
+    if (!lt || lt->type != fourcc("LTEX")) return out;
+    std::vector<SubRecord> subs, tsubs;
+    std::vector<uint8_t> scratch, tscratch;
+    if (!esm_.subRecords(*lt, subs, scratch)) return out;
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("TNAM") && s.size >= 4) {  // Fallout 3: conjunto de texturas (TXST)
+            const Record* ts = esm_.byFormId(rd32(s.data));
+            if (ts && ts->type == fourcc("TXST") && esm_.subRecords(*ts, tsubs, tscratch))
+                for (const SubRecord& t : tsubs)
+                    if (t.type == fourcc("TX00") && t.size > 1) out = texturePath(reinterpret_cast<const char*>(t.data), t.size);
+        } else if (s.type == fourcc("ICON") && s.size > 1 && out.empty()) {  // estilo Oblivion
+            out = texturePath(("landscape\\" + std::string(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size))).c_str(), 512);
+        }
+    }
+    return out;
+}
+
+const std::string& LandTextures::defaultPath() {
+    if (!defaultResolved_) {
+        defaultResolved_ = true;
+        // El juego usa una textura fija para el terreno sin pintar. Se prueban las conocidas.
+        for (const char* c : {"textures\\landscape\\dirtwasteland01.dds", "textures\\landscape\\dirt02.dds",
+                              "textures\\landscape\\terrainhddirt01.dds", "textures\\landscape\\default.dds"})
+            if (data_.exists(c)) { default_ = c; break; }
+        if (default_.empty()) {
+            std::vector<std::string> all = data_.list("textures\\landscape\\", ".dds");
+            for (const std::string& p : all)
+                if (p.find("\\lod\\") == std::string::npos && p.find("dirt") != std::string::npos &&
+                    p.size() > 4 && p.compare(p.size() - 6, 6, "_n.dds") != 0) { default_ = p; break; }
+        }
+    }
+    return default_;
+}
+
+// ---------------------------------------------------------------- terreno
+
+float TerrainChunk::heightAt(float wx, float wy) const {
+    float fx = (wx - originX()) / kLandSpacing, fy = (wy - originY()) / kLandSpacing;
+    fx = std::min(std::max(fx, 0.0f), float(kLandSide - 1) - 1e-4f);
+    fy = std::min(std::max(fy, 0.0f), float(kLandSide - 1) - 1e-4f);
+    int c = int(fx), r = int(fy);
+    float tx = fx - float(c), ty = fy - float(r);
+    float h00 = heights[r * kLandSide + c], h10 = heights[r * kLandSide + c + 1];
+    float h01 = heights[(r + 1) * kLandSide + c], h11 = heights[(r + 1) * kLandSide + c + 1];
+    // Los triángulos son (00, 10, 11) y (00, 11, 01), como en terrainModel()
+    if (tx >= ty) return h00 + tx * (h10 - h00) + ty * (h11 - h10);
+    return h00 + ty * (h01 - h00) + tx * (h11 - h01);
+}
+
+bool buildTerrain(const EsmFile& esm, const Worldspace& ws, int x, int y, LandTextures& tex, TerrainChunk& out,
+                  std::string* error) {
+    out = TerrainChunk();
+    out.x = x;
+    out.y = y;
+    const Worldspace::CellInfo* ci = ws.cell(x, y);
+    if (!ci || !ci->land) { setErr(error, "la celda no tiene terreno"); return false; }
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!esm.subRecords(*ci->land, subs, scratch)) { setErr(error, "LAND ilegible"); return false; }
+
+    bool hasHeights = false, hasNormals = false;
+    std::memset(out.colors, 255, sizeof(out.colors));
+    struct Layer {
+        int layer;
+        uint32_t ltex;
+        std::vector<uint8_t> alpha;
+        float total = 0;
+    };
+    uint32_t base[4] = {0, 0, 0, 0};
+    std::vector<Layer> layers[4];
+    int curQuad = -1;
+    size_t curLayer = 0;
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("VHGT") && s.size >= 4 + kLandSide * kLandSide) {
+            // Alturas en pasos de 8 unidades: la primera columna acumula hacia el norte; cada fila, hacia el este
+            const int8_t* d = reinterpret_cast<const int8_t*>(s.data + 4);
+            float rowStart = rdf(s.data);
+            for (int r = 0; r < kLandSide; ++r) {
+                rowStart += float(d[r * kLandSide]);
+                float h = rowStart;
+                out.heights[r * kLandSide] = h * 8.0f;
+                for (int c = 1; c < kLandSide; ++c) {
+                    h += float(d[r * kLandSide + c]);
+                    out.heights[r * kLandSide + c] = h * 8.0f;
+                }
+            }
+            hasHeights = true;
+        } else if (s.type == fourcc("VNML") && s.size >= kLandSide * kLandSide * 3) {
+            for (int i = 0; i < kLandSide * kLandSide; ++i) {
+                float n[3];
+                for (int k = 0; k < 3; ++k) n[k] = float(int8_t(s.data[i * 3 + k]));
+                float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                if (len < 1e-3f) { n[0] = n[1] = 0; n[2] = 1; len = 1; }
+                for (int k = 0; k < 3; ++k) out.normals[i * 3 + k] = n[k] / len;
+            }
+            hasNormals = true;
+        } else if (s.type == fourcc("VCLR") && s.size >= kLandSide * kLandSide * 3) {
+            std::memcpy(out.colors, s.data, sizeof(out.colors));
+        } else if (s.type == fourcc("BTXT") && s.size >= 5) {
+            uint8_t q = s.data[4];
+            if (q < 4) base[q] = rd32(s.data);
+            curQuad = -1;
+        } else if (s.type == fourcc("ATXT") && s.size >= 8) {
+            uint8_t q = s.data[4];
+            curQuad = q < 4 ? q : -1;
+            if (curQuad >= 0) {
+                layers[curQuad].push_back({int(rd16(s.data + 6)), rd32(s.data), std::vector<uint8_t>(kQuadSide * kQuadSide, 0)});
+                curLayer = layers[curQuad].size() - 1;
+            }
+        } else if (s.type == fourcc("VTXT") && curQuad >= 0) {
+            Layer& L = layers[curQuad][curLayer];
+            for (uint32_t o = 0; o + 8 <= s.size; o += 8) {
+                uint16_t pos = rd16(s.data + o);
+                float op = rdf(s.data + o + 4);
+                if (pos >= kQuadSide * kQuadSide) continue;
+                op = std::min(std::max(op, 0.0f), 1.0f);
+                L.alpha[pos] = uint8_t(std::lround(op * 255.0f));
+                L.total += op;
+            }
+        }
+    }
+    if (!hasHeights) { setErr(error, "LAND sin alturas (VHGT)"); return false; }
+    if (!hasNormals) {
+        // Normales a partir de las alturas
+        for (int r = 0; r < kLandSide; ++r)
+            for (int c = 0; c < kLandSide; ++c) {
+                auto h = [&](int rr, int cc) {
+                    rr = std::min(std::max(rr, 0), kLandSide - 1);
+                    cc = std::min(std::max(cc, 0), kLandSide - 1);
+                    return out.heights[rr * kLandSide + cc];
+                };
+                float dx = (h(r, c + 1) - h(r, c - 1)), dy = (h(r + 1, c) - h(r - 1, c));
+                float n[3] = {-dx, -dy, 2 * kLandSpacing};
+                float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                for (int k = 0; k < 3; ++k) out.normals[(r * kLandSide + c) * 3 + k] = n[k] / len;
+            }
+    }
+    out.minZ = *std::min_element(out.heights, out.heights + kLandSide * kLandSide);
+    out.maxZ = *std::max_element(out.heights, out.heights + kLandSide * kLandSide);
+
+    auto texIndex = [&](const std::string& p) -> int {
+        if (p.empty()) return -1;
+        for (size_t i = 0; i < out.textures.size(); ++i)
+            if (out.textures[i] == p) return int(i);
+        out.textures.push_back(p);
+        return int(out.textures.size() - 1);
+    };
+    for (int q = 0; q < 4; ++q) {
+        TerrainQuadrant& Q = out.quad[q];
+        const std::string& bp = base[q] ? tex.path(base[q]) : std::string();
+        Q.baseTexture = texIndex(bp.empty() ? tex.defaultPath() : bp);
+        std::vector<Layer>& ls = layers[q];
+        ls.erase(std::remove_if(ls.begin(), ls.end(), [&](const Layer& L) { return L.total <= 0 || tex.path(L.ltex).empty(); }),
+                 ls.end());
+        // Si hay más capas de las que caben, se quitan las que menos se ven
+        while (int(ls.size()) > kMaxLandLayers) {
+            auto weakest = std::min_element(ls.begin(), ls.end(), [](const Layer& a, const Layer& b) { return a.total < b.total; });
+            ls.erase(weakest);
+            ++Q.droppedLayers;
+        }
+        std::stable_sort(ls.begin(), ls.end(), [](const Layer& a, const Layer& b) { return a.layer < b.layer; });
+        Q.layerCount = int(ls.size());
+        for (int i = 0; i < Q.layerCount; ++i) {
+            Q.layerTexture[i] = texIndex(tex.path(ls[size_t(i)].ltex));
+            Q.alpha[i] = std::move(ls[size_t(i)].alpha);
+        }
+    }
+    out.valid = true;
+    return true;
+}
+
+NifModel terrainModel(const TerrainChunk& t) {
+    NifModel m;
+    // UV continuas entre celdas: se parte del resto de la posición del origen
+    float u0 = std::fmod(t.originX() / kLandTextureTile, 1.0f), v0 = std::fmod(t.originY() / kLandTextureTile, 1.0f);
+    for (int q = 0; q < 4; ++q) {
+        NifShape s;
+        int c0 = (q & 1) ? kQuadSide - 1 : 0, r0 = (q & 2) ? kQuadSide - 1 : 0;
+        for (int r = 0; r < kQuadSide; ++r)
+            for (int c = 0; c < kQuadSide; ++c) {
+                int i = (r0 + r) * kLandSide + (c0 + c);
+                float lx = float(c0 + c) * kLandSpacing, ly = float(r0 + r) * kLandSpacing;
+                s.positions.insert(s.positions.end(), {lx, ly, t.heights[i]});
+                s.normals.insert(s.normals.end(), {t.normals[i * 3], t.normals[i * 3 + 1], t.normals[i * 3 + 2]});
+                s.uvs.insert(s.uvs.end(), {u0 + lx / kLandTextureTile, -(v0 + ly / kLandTextureTile)});
+                s.colors.insert(s.colors.end(), {t.colors[i * 3], t.colors[i * 3 + 1], t.colors[i * 3 + 2], 255});
+            }
+        for (int r = 0; r + 1 < kQuadSide; ++r)
+            for (int c = 0; c + 1 < kQuadSide; ++c) {
+                uint16_t v00 = uint16_t(r * kQuadSide + c), v10 = uint16_t(v00 + 1);
+                uint16_t v01 = uint16_t(v00 + kQuadSide), v11 = uint16_t(v01 + 1);
+                s.indices.insert(s.indices.end(), {v00, v10, v11, v00, v11, v01});
+            }
+        const TerrainQuadrant& Q = t.quad[q];
+        if (Q.baseTexture >= 0) s.diffuse = t.textures[size_t(Q.baseTexture)];
+        s.propertyTypes = "terreno";
+        m.shapes.push_back(std::move(s));
+    }
+    return m;
+}
+
+// ---------------------------------------------------------------- celdas exteriores
+
+void exteriorDaylight(CellScene& scene) {
+    // Mediodía con el cielo neblinoso del Yermo (color lineal)
+    const float amb[3] = {0.30f, 0.30f, 0.32f};
+    const float sun[3] = {0.95f, 0.88f, 0.75f};
+    const float dir[3] = {0.35f, 0.45f, 0.82f};
+    const float fog[3] = {0.42f, 0.45f, 0.46f};
+    float len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    for (int k = 0; k < 3; ++k) {
+        scene.ambient[k] = amb[k];
+        scene.directional[k] = sun[k];
+        scene.directionalDir[k] = dir[k] / len;
+        scene.fogColor[k] = fog[k];
+    }
+    scene.fogNear = 4000;
+    scene.fogFar = 18000;
+    scene.hasCellLighting = true;
+}
+
+bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspace& ws, LandTextures& tex, int x, int y,
+                       bool objects, ExteriorCell& out, std::string* error) {
+    out = ExteriorCell();
+    out.x = x;
+    out.y = y;
+    out.objects = objects;
+    const Worldspace::CellInfo* ci = ws.cell(x, y);
+    if (!ci) { setErr(error, "no hay celda en " + std::to_string(x) + "," + std::to_string(y)); return false; }
+    std::string terr;
+    out.hasLand = ci->land && buildTerrain(esm, ws, x, y, tex, out.terrain, &terr);
+    out.hasWater = ci->hasWater;
+    out.waterHeight = ci->waterHeight;
+    if (!objects) {
+        if (!out.hasLand) { setErr(error, terr.empty() ? "sin terreno" : terr); return false; }
+        return true;
+    }
+    CellScene& sc = out.scene;
+    sc.cellEditorId = ws.editorId() + " " + std::to_string(x) + "," + std::to_string(y);
+    if (ci->cell) {
+        std::string e = esm.editorId(*ci->cell);
+        if (!e.empty()) sc.cellEditorId += " (" + e + ")";
+    }
+    addReferences(esm, data, ci->refs, sc);
+    exteriorDaylight(sc);
+    sc.spawn[0] = float(x) * kExteriorCellSize + kExteriorCellSize / 2;
+    sc.spawn[1] = float(y) * kExteriorCellSize + kExteriorCellSize / 2;
+    sc.spawn[2] = out.hasLand ? out.terrain.heightAt(sc.spawn[0], sc.spawn[1]) : 0;
+    sc.hasSpawn = true;
+    if (out.hasLand) {
+        NifModel m = terrainModel(out.terrain);
+        std::vector<int> st;
+        for (const NifShape& s : m.shapes) {
+            int ti = -1;
+            if (!s.diffuse.empty()) {
+                auto it = std::find(sc.textures.begin(), sc.textures.end(), s.diffuse);
+                ti = int(it - sc.textures.begin());
+                if (it == sc.textures.end()) sc.textures.push_back(s.diffuse);
+            }
+            st.push_back(ti);
+        }
+        int mi = int(sc.models.size());
+        sc.models.push_back(std::move(m));
+        sc.modelKeys.push_back("terreno " + std::to_string(x) + "," + std::to_string(y));
+        sc.shapeTexture.push_back(std::move(st));
+        sc.modelRig.push_back(-1);
+        Placement p;
+        p.model = mi;
+        const float id[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, out.terrain.originX(), out.terrain.originY(), 0, 1};
+        std::memcpy(p.m, id, sizeof(id));
+        p.center[0] = out.terrain.originX() + kExteriorCellSize / 2;
+        p.center[1] = out.terrain.originY() + kExteriorCellSize / 2;
+        p.center[2] = (out.terrain.minZ + out.terrain.maxZ) / 2;
+        float hz = (out.terrain.maxZ - out.terrain.minZ) / 2;
+        p.radius = std::sqrt(2 * (kExteriorCellSize / 2) * (kExteriorCellSize / 2) + hz * hz);
+        out.terrainPlacement = int(sc.placements.size());
+        sc.placements.push_back(p);
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------- carga en segundo plano
+
+ExteriorStreamer::ExteriorStreamer(std::shared_ptr<const EsmFile> esm, std::shared_ptr<const GameData> data,
+                                   std::shared_ptr<const Worldspace> ws, int objectRadius, int terrainRadius,
+                                   std::function<void(ExteriorCell&)> prepare)
+    : esm_(std::move(esm)), data_(std::move(data)), ws_(std::move(ws)), objectRadius_(objectRadius),
+      terrainRadius_(std::max(terrainRadius, objectRadius)), prepare_(std::move(prepare)) {
+    thread_ = std::thread([this] { run(); });
+}
+
+ExteriorStreamer::~ExteriorStreamer() {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        stop_ = true;
+        queue_.clear();
+    }
+    cv_.notify_all();
+    if (thread_.joinable()) thread_.join();
+}
+
+std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
+    std::vector<Unload> out;
+    std::lock_guard<std::mutex> lk(mu_);
+    auto dist = [&](int x, int y) { return std::max(std::abs(x - cx), std::abs(y - cy)); };
+    // Lo que ya está en cola y no se ha empezado se vuelve a decidir
+    for (const Job& j : queue_) wanted_.erase(jobKey(j.x, j.y, j.objects));
+    queue_.clear();
+    for (int dy = -terrainRadius_; dy <= terrainRadius_; ++dy)
+        for (int dx = -terrainRadius_; dx <= terrainRadius_; ++dx) {
+            int x = cx + dx, y = cy + dy;
+            bool objects = dist(x, y) <= objectRadius_;
+            uint64_t k = jobKey(x, y, objects);
+            if (wanted_.count(k) || !ws_->cell(x, y)) continue;
+            queue_.push_back({x, y, objects});
+            wanted_.insert(k);
+        }
+    // Primero las celdas con objetos, de cerca a lejos; luego el anillo de terreno
+    std::stable_sort(queue_.begin(), queue_.end(), [&](const Job& a, const Job& b) {
+        if (a.objects != b.objects) return a.objects;
+        return dist(a.x, a.y) < dist(b.x, b.y);
+    });
+    // Descargas: con un margen de una celda. El terreno solo se va cuando ya está entregada la celda entera.
+    std::set<uint64_t> fullDelivered;
+    for (const Job& j : delivered_)
+        if (j.objects) fullDelivered.insert(Worldspace::key(j.x, j.y));
+    for (size_t i = 0; i < delivered_.size();) {
+        const Job& j = delivered_[i];
+        int d = dist(j.x, j.y);
+        bool drop = j.objects ? d > objectRadius_ + 1
+                              : d > terrainRadius_ + 1 || fullDelivered.count(Worldspace::key(j.x, j.y)) != 0;
+        if (drop) {
+            out.push_back({j.x, j.y, j.objects});
+            wanted_.erase(jobKey(j.x, j.y, j.objects));
+            delivered_[i] = delivered_.back();
+            delivered_.pop_back();
+        } else {
+            ++i;
+        }
+    }
+    if (!queue_.empty()) cv_.notify_one();
+    return out;
+}
+
+std::vector<std::unique_ptr<ExteriorCell>> ExteriorStreamer::takeReady() {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::vector<std::unique_ptr<ExteriorCell>> out;
+    out.swap(ready_);
+    return out;
+}
+
+size_t ExteriorStreamer::pending() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return queue_.size() + size_t(busy_) + ready_.size();
+}
+
+void ExteriorStreamer::run() {
+    LandTextures tex(*esm_, *data_);  // solo la usa este hilo
+    for (;;) {
+        Job job;
+        {
+            std::unique_lock<std::mutex> lk(mu_);
+            cv_.wait(lk, [&] { return stop_ || !queue_.empty(); });
+            if (stop_) return;
+            job = queue_.front();
+            queue_.pop_front();
+            ++busy_;
+        }
+        auto cell = std::make_unique<ExteriorCell>();
+        bool ok = buildExteriorCell(*esm_, *data_, *ws_, tex, job.x, job.y, job.objects, *cell);
+        if (ok && job.objects) {
+            cell->collision.build(cell->scene);
+            placeActorsOnGround(cell->scene, cell->collision);
+        }
+        if (ok && prepare_) prepare_(*cell);
+        std::lock_guard<std::mutex> lk(mu_);
+        --busy_;
+        delivered_.push_back(job);  // también las vacías, para no pedirlas otra vez
+        if (ok && !stop_) ready_.push_back(std::move(cell));
+    }
+}
+
+}  // namespace f3

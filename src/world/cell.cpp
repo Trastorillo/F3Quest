@@ -16,10 +16,29 @@ bool GameData::addArchive(std::unique_ptr<BsaArchive> a) {
     return true;
 }
 
+bool GameData::exists(const std::string& path) const {
+    for (const auto& a : archives_)
+        if (a->find(path)) return true;
+    return false;
+}
+
 bool GameData::read(const std::string& path, std::vector<uint8_t>& out) const {
     for (auto it = archives_.rbegin(); it != archives_.rend(); ++it)
         if (const auto* e = (*it)->find(path)) return (*it)->read(*e, out);
     return false;
+}
+
+std::vector<std::string> GameData::list(const std::string& prefix, const std::string& suffix) const {
+    std::string pre = BsaArchive::normalize(prefix), suf = BsaArchive::normalize(suffix);
+    std::vector<std::string> out;
+    for (const auto& a : archives_)
+        for (const auto& e : a->entries())
+            if (e.path.size() >= pre.size() + suf.size() && e.path.compare(0, pre.size(), pre) == 0 &&
+                e.path.compare(e.path.size() - suf.size(), suf.size(), suf) == 0)
+                out.push_back(e.path);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
 }
 
 namespace {
@@ -145,12 +164,17 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
         return false;
     }
 
+    readCellLighting(esm, *cell, out);
+    addReferences(esm, data, esm.cellChildren(*cell), out);
+    return true;
+}
+
+void addReferences(const EsmFile& esm, const GameData& data, const std::vector<const Record*>& refs, CellScene& out) {
     std::unordered_map<std::string, int> modelIndex, texIndex;
     std::vector<SubRecord> subs, baseSubs;
     std::vector<uint8_t> scratch, baseScratch, bytes;
     float sum[3] = {0, 0, 0};
     size_t sumN = 0;
-    readCellLighting(esm, *cell, out);
 
     // Registra un modelo con sus texturas; devuelve su índice
     auto addModel = [&](NifModel&& nif, const std::string& key) -> int {
@@ -172,13 +196,14 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
         }
         int mi = int(out.models.size());
         out.models.push_back(std::move(nif));
+        out.modelKeys.push_back(key);
         out.shapeTexture.push_back(std::move(st));
         out.modelRig.push_back(-1);
         return mi;
     };
     ActorBuilder actors(esm, data);
 
-    for (const Record* ref : esm.cellChildren(*cell)) {
+    for (const Record* ref : refs) {
         bool isActor = ref->type == fourcc("ACHR");
         if (ref->type != fourcc("REFR") && !isActor) continue;  // ACRE (criaturas) llegan más adelante
         if (!initiallyEnabled(esm, *ref)) continue;              // desactivada al empezar (o su padre)
@@ -268,6 +293,10 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
                 if (const Record* dc = esm.cellOf(*dr)) {
                     d.destCell = esm.editorId(*dc);
                     d.destInterior = !esm.inWorldspace(*dr);
+                }
+                if (esm.inWorldspace(*dr)) {
+                    d.destInterior = false;
+                    d.destWorld = esm.worldOf(*dr);
                 }
             }
             if (esm.subRecords(*base, baseSubs, baseScratch))
@@ -363,7 +392,6 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
         p.lightCount = int(std::min<size_t>(cand.size(), kMaxLightsPerObject));
         for (int i = 0; i < p.lightCount; ++i) p.lights[i] = cand[size_t(i)].second;
     }
-    return true;
 }
 
 }  // namespace f3

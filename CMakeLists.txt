@@ -13,8 +13,12 @@ add_library(f3data STATIC
     src/data/dds.cpp
     src/world/cell.cpp
     src/world/collision.cpp
-    src/world/actor.cpp)
+    src/world/actor.cpp
+    src/world/exterior.cpp)
 target_include_directories(f3data PUBLIC src)
+# Hilo de carga de los exteriores
+find_package(Threads REQUIRED)
+target_link_libraries(f3data PUBLIC Threads::Threads)
 if(MSVC)
     target_compile_options(f3data PRIVATE /W4 /utf-8)
     target_compile_definitions(f3data PUBLIC _CRT_SECURE_NO_WARNINGS)
@@ -30,4 +34,9 @@ else()
     if(MSVC)
         target_compile_options(f3info PRIVATE /utf-8)
     endif()
+endif()
+
+# Órdenes de f3info para los exteriores
+if(NOT ANDROID)
+    target_sources(f3info PRIVATE tools/f3info_exterior.cpp)
 endif()

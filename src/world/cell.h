@@ -19,8 +19,11 @@ namespace f3 {
 class GameData {
 public:
     bool addArchive(std::unique_ptr<BsaArchive> a);
+    bool exists(const std::string& path) const;  // está en algún BSA
     bool read(const std::string& path, std::vector<uint8_t>& out) const;  // el último BSA añadido gana
     size_t archiveCount() const { return archives_.size(); }
+    // Rutas (normalizadas, sin repetir) que empiezan por prefix y acaban en suffix, en todos los BSA
+    std::vector<std::string> list(const std::string& prefix, const std::string& suffix) const;
 
 private:
     std::vector<std::unique_ptr<BsaArchive>> archives_;
@@ -65,14 +68,16 @@ struct Door {
     uint32_t destRef = 0;        // puerta del otro lado
     float destPos[3] = {0, 0, 0};  // donde aparece el jugador (unidades del juego)
     float destRot[3] = {0, 0, 0};
-    std::string destCell;        // EditorID de la celda de destino
-    bool destInterior = false;   // de momento solo se puede ir a interiores
+    std::string destCell;        // EditorID de la celda de destino (las exteriores no suelen tenerlo)
+    bool destInterior = false;   // true: celda interior; false: exterior (destWorld) o desconocido
+    uint32_t destWorld = 0;      // espacio de mundo (WRLD) del destino si es exterior
     std::string name;            // FULL de la base ("Puerta de la Sala de...")
 };
 
 struct CellScene {
     std::string cellEditorId;
     std::vector<NifModel> models;
+    std::vector<std::string> modelKeys;                // por modelo: ruta normalizada (o clave del personaje)
     std::vector<std::string> textures;                 // rutas normalizadas
     std::vector<std::vector<int>> shapeTexture;        // por modelo y forma: índice en textures o -1
     std::vector<int> modelRig;                         // por modelo: índice en rigs o -1 (modelo fijo)
@@ -98,5 +103,10 @@ struct CellScene {
 
 bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cellEditorId, CellScene& out,
                std::string* error = nullptr);
+
+// Añade a la escena los objetos, luces, puertas y personajes de una lista de referencias (REFR/ACHR), y calcula
+// sus esferas envolventes y luces. Lo usan las celdas interiores y las exteriores (src/world/exterior.h).
+// Se llama una sola vez por escena: recalcula las luces de todas las colocaciones.
+void addReferences(const EsmFile& esm, const GameData& data, const std::vector<const Record*>& refs, CellScene& out);
 
 }  // namespace f3

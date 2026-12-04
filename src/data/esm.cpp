@@ -180,4 +180,10 @@ bool EsmFile::inWorldspace(const Record& ref) const {
     return false;
 }
 
+uint32_t EsmFile::worldOf(const Record& ref) const {
+    for (int32_t g = ref.parentGroup; g >= 0; g = groups_[size_t(g)].parent)
+        if (groups_[size_t(g)].type == kGroupWorldChildren) return groups_[size_t(g)].label;
+    return 0;
+}
+
 }  // namespace f3

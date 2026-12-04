@@ -1,0 +1,148 @@
+// Exteriores en las gafas: carga de celdas alrededor del jugador (src/world/exterior.h), subida a la GPU poco a
+// poco, terreno con sus capas de textura, objetos, agua, colisiones y puertas. Va aparte de main.cpp para que
+// el resto del motor no dependa de esto: main.cpp solo llama a update(), draw(), move() y a las puertas.
+#pragma once
+#include <GLES3/gl3.h>
+
+#include <atomic>
+#include <cstdint>
+#include <future>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "data/esm.h"
+#include "world/cell.h"
+#include "world/exterior.h"
+
+namespace f3x {
+
+class ExteriorView {
+public:
+    // Radios en celdas (4096 unidades): objetos y colisión cerca, solo terreno más lejos
+    static constexpr int kObjectRadius = 2;
+    static constexpr int kTerrainRadius = 4;
+
+    ExteriorView() = default;
+    ~ExteriorView();
+    ExteriorView(const ExteriorView&) = delete;
+    ExteriorView& operator=(const ExteriorView&) = delete;
+
+    // Compila los shaders (con el contexto GL activo). Una vez.
+    bool init();
+    // Empieza a cargar un espacio de mundo. El índice del mundo se monta en otro hilo.
+    // world: formID del WRLD; si es 0, se busca por worldName (EditorID).
+    void start(std::shared_ptr<const f3::EsmFile> esm, std::shared_ptr<const f3::GameData> data, uint32_t world,
+               const std::string& worldName);
+    // Libera la GPU y para el hilo de carga
+    void stop();
+    bool active() const { return active_; }
+    const std::string& error() const { return error_; }
+
+    // Cada fotograma, antes de pintar: pide celdas según la posición y sube un poco a la GPU
+    void update(const float player[3]);
+    // La celda del jugador está en la GPU y tiene colisiones
+    bool ready(const float player[3]) const;
+    // Pinta el mundo. vp: vista-proyección (mundo del juego -> recorte, columnas). eye: ojo en el mundo.
+    void draw(const float vp[16], const float eye[3]);
+    // Color del cielo (lineal) para borrar la pantalla
+    const float* skyColor() const { return light_.fogColor; }
+
+    // Colisiones (las de la celda donde está el punto: terreno + objetos)
+    bool groundHeight(float x, float y, float zTop, float zBottom, float& z) const;
+    bool move(float pos[3], float dx, float dy, float& velZ, float dt) const;
+
+    // Puertas de las celdas cercanas
+    struct DoorRef {
+        uint64_t cell = 0;
+        int index = -1;
+        bool valid() const { return index >= 0; }
+        bool operator!=(const DoorRef& o) const { return cell != o.cell || index != o.index; }
+    };
+    DoorRef aimedDoor(const float player[3], float yaw) const;
+    const f3::Door* door(const DoorRef& d) const;
+    // Abre o cierra una puerta sin destino (se oculta y deja de chocar)
+    void toggleDoor(const DoorRef& d);
+
+    std::string stats() const;  // para el registro
+
+private:
+    struct Shape {
+        GLuint vao = 0, vbo = 0, ibo = 0;
+        GLsizei count = 0;
+        GLuint tex = 0;
+        bool blend = false;
+        GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;
+        float alphaRef = -1;
+        bool unlit = false, doubleSided = false;
+        float emissive[3] = {0, 0, 0};
+        float matAlpha = 1;
+    };
+    struct Model {
+        std::vector<Shape> shapes;
+        int refs = 0;
+        bool hasBlend = false, hasOpaque = false;
+    };
+    struct Tex {
+        GLuint id = 0;
+        int refs = 0;
+    };
+    struct Cell {
+        std::unique_ptr<f3::ExteriorCell> data;
+        std::vector<std::string> texPaths;  // las que ha contado (para soltarlas)
+        size_t texUp = 0, modelUp = 0;
+        std::vector<Model*> models;         // por scene.models (nullptr: terreno o sin formas)
+        GLuint tVao = 0, tVbo = 0, tIbo = 0;
+        GLuint quadTex[4][1 + f3::kMaxLandLayers] = {};
+        int quadLayers[4] = {0, 0, 0, 0};
+        bool terrainUp = false;
+        bool uploaded = false;
+    };
+    static uint64_t cellKey(int x, int y, bool objects) { return (f3::Worldspace::key(x, y) << 1) ^ (objects ? 1u : 0u); }
+    static std::vector<std::string> texturePaths(const f3::ExteriorCell& c);
+
+    void prepare(f3::ExteriorCell& c);  // hilo de carga: decodifica las texturas que aún no están
+    void uploadSome();
+    bool uploadCell(Cell& c, int& texBudget, int& modelBudget);
+    void uploadTerrain(Cell& c);
+    GLuint acquireTex(const std::string& path, const f3::Image* img);
+    void releaseTex(const std::string& path);
+    void freeCell(Cell& c);
+    const Cell* objectsCellAt(float x, float y) const;
+
+    bool active_ = false;
+    std::string error_;
+    std::shared_ptr<const f3::EsmFile> esm_;
+    std::shared_ptr<const f3::GameData> data_;
+    std::future<std::shared_ptr<const f3::Worldspace>> opening_;
+    std::shared_ptr<const f3::Worldspace> world_;
+    std::unique_ptr<f3::ExteriorStreamer> streamer_;
+    int centerX_ = 1 << 30, centerY_ = 1 << 30;
+    bool arrived_ = false;
+
+    std::map<uint64_t, Cell> cells_;
+    std::vector<uint64_t> uploadOrder_;     // celdas por subir, en el orden en que llegaron
+    std::vector<uint64_t> deferredUnload_;  // terreno lejano que espera a que su celda entera esté subida
+    std::unordered_map<std::string, Tex> textures_;
+    std::unordered_map<std::string, Model> models_;
+    std::mutex claimMu_;
+    std::set<std::string> claimed_;  // texturas ya decodificadas o en la GPU (las decide el hilo de carga)
+
+    f3::CellScene light_;  // luz y niebla del exterior
+    GLuint terrainProg_ = 0, objectProg_ = 0;
+    GLuint fallbackTex_ = 0;
+    GLuint waterVao_ = 0, waterVbo_ = 0;
+    struct {
+        GLint vp, eye, ambient, sun, sunDir, fogColor, fog, origin, layers, base, layer[f3::kMaxLandLayers];
+    } tu_{};
+    struct {
+        GLint vp, model, eye, ambient, sun, sunDir, fogColor, fog, tex, hasTex, unlit, alphaRef, matAlpha, emissive,
+            additive, tint;
+    } ou_{};
+};
+
+}  // namespace f3x

@@ -28,6 +28,7 @@
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/collision.h"
+#include "exterior_gl.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "F3Quest", __VA_ARGS__)
@@ -110,6 +111,7 @@ layout(location=4) in vec4 aBone;    // índices de hueso (bytes sin normalizar)
 layout(location=5) in vec4 aWeight;  // pesos (bytes normalizados)
 uniform int uSkinned;      // 1: personaje animado, la posición está en espacio de la malla
 uniform vec4 uBones[192];  // 3 filas (rotación·escala | traslación) por hueso, hasta 64 huesos
+uniform mat4 uMvp;         // modelo -> recorte
 uniform mat4 uModel;       // modelo -> mundo del juego
 uniform vec3 uAmbient;
 uniform vec3 uDirColor;
@@ -242,6 +244,7 @@ struct Loaded {
     bool hasSpawnOverride = false;  // al entrar por una puerta: donde dice la puerta, no el marcador de la celda
     float spawnPos[3] = {0, 0, 0};
     float spawnYaw = 0;
+    std::string exteriorStart;      // "@Mundo x y": empezar en el exterior en vez de en una celda interior
     std::string error;
 };
 
@@ -305,6 +308,12 @@ struct App {
     float animTime = 0;   // reloj de las animaciones (s)
     // Paleta de huesos de cada personaje en este fotograma: [colocación][forma] -> 12 floats por hueso
     std::vector<std::vector<std::vector<float>>> palettes;
+
+    // Exteriores (android/exterior_gl.*): mientras está activo, no hay celda interior cargada
+    f3x::ExteriorView exterior;
+    bool exteriorInit = false;
+    bool exteriorSnap = false;  // poner al jugador sobre el suelo en cuanto llegue su celda
+    f3x::ExteriorView::DoorRef aimedExtDoor;
 };
 
 bool xrOk(XrResult r, const char* what) {
@@ -388,6 +397,12 @@ void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFd
                 app.gameData = gd;
             }
         }
+        if (out->error.empty() && !cell.empty() && cell[0] == '@') {
+            out->exteriorStart = cell.substr(1);  // lo monta el hilo principal (exterior_gl)
+            app.loaded = std::move(out);
+            app.loadDone = true;
+            return;
+        }
         if (out->error.empty() && !f3::buildCell(*esm, *gd, cell, out->scene, &err)) out->error = err;
         if (out->error.empty()) {
             std::vector<uint8_t> buf;
@@ -418,8 +433,8 @@ void startLoading(App& app) {
     loadCellAsync(app, cell, esmFd, bsa, nullptr, 0);
 }
 
-// Libera la celda actual de la GPU y carga otra (al cruzar una puerta)
-void changeCell(App& app, const std::string& cell, const float spawnPos[3], float spawnYaw) {
+// Libera de la GPU la celda interior actual
+void releaseCell(App& app) {
     for (auto& shapes : app.models)
         for (GpuShape& g : shapes) {
             glDeleteVertexArrays(1, &g.vao);
@@ -435,8 +450,42 @@ void changeCell(App& app, const std::string& cell, const float spawnPos[3], floa
     app.aimedDoor = -1;
     app.palettes.clear();
     app.loaded.reset();
+}
+
+// Libera la celda actual de la GPU y carga otra (al cruzar una puerta)
+void changeCell(App& app, const std::string& cell, const float spawnPos[3], float spawnYaw) {
+    if (app.exterior.active()) app.exterior.stop();  // su hilo lee los BSA: se para antes de cargar
+    releaseCell(app);
     LOGI("cambiando a la celda %s", cell.c_str());
     loadCellAsync(app, cell, -1, {}, spawnPos, spawnYaw);
+}
+
+// Pasa al exterior: suelta la celda interior y empieza a cargar las celdas de alrededor de pos.
+// world: formID del WRLD (0: se busca por worldName).
+void enterExterior(App& app, uint32_t world, const std::string& worldName, const float pos[3], float yaw, bool snap) {
+    releaseCell(app);
+    if (!app.exteriorInit) app.exteriorInit = app.exterior.init();
+    app.exterior.start(app.esm, app.gameData, world, worldName);
+    std::memcpy(app.player, pos, sizeof(app.player));
+    app.playerYaw = -yaw;  // el juego gira en sentido horario; aquí, antihorario
+    app.velZ = 0;
+    app.exteriorSnap = snap;
+    app.aimedExtDoor = {};
+    LOGI("entrando en el exterior %s (%.0f, %.0f, %.0f)", worldName.c_str(), pos[0], pos[1], pos[2]);
+}
+
+// Arranque directo en el exterior: celda de inicio "@Mundo x y" (por ejemplo "@Wasteland -3 -1")
+void checkExteriorStart(App& app) {
+    if (!app.loadDone || !app.loaded || app.loaded->exteriorStart.empty()) return;
+    std::string spec = app.loaded->exteriorStart, name = spec;
+    int x = 0, y = 0;
+    size_t sp = spec.find(' ');
+    if (sp != std::string::npos) {
+        name = spec.substr(0, sp);
+        std::sscanf(spec.c_str() + sp, "%d %d", &x, &y);
+    }
+    float pos[3] = {(float(x) + 0.5f) * f3::kExteriorCellSize, (float(y) + 0.5f) * f3::kExteriorCellSize, 0};
+    enterExterior(app, 0, name, pos, 0, true);
 }
 
 // Sube a la GPU un poco cada fotograma para no congelar la imagen
@@ -824,8 +873,14 @@ void useDoor(App& app, const f3::Door& d) {
         haptic(app, 0.5f, 60);
         return;
     }
+    if (!d.destInterior && d.destWorld) {
+        float pos[3];
+        std::memcpy(pos, d.destPos, sizeof(pos));
+        enterExterior(app, d.destWorld, "", pos, d.destRot[2], false);  // d deja de ser válida aquí
+        return;
+    }
     if (d.destCell.empty() || !d.destInterior) {
-        LOGI("destino exterior o desconocido: todavía no se puede");
+        LOGI("destino desconocido: todavía no se puede");
         haptic(app, 0.8f, 250);  // zumbido largo: no disponible
         return;
     }
@@ -845,6 +900,29 @@ void useDoor(App& app, const f3::Door& d) {
     std::string cell = d.destCell;
     float yaw = d.destRot[2];
     changeCell(app, cell, pos, yaw);  // d deja de ser válida aquí
+}
+
+// Puerta en el exterior: se abre en el sitio, lleva a un interior o a otro punto del mundo
+void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
+    const f3::Door* d = app.exterior.door(ref);
+    if (!d) return;
+    LOGI("puerta %08X '%s' -> %s", d->refId, d->name.c_str(), d->destCell.c_str());
+    if (!d->teleport) {
+        app.exterior.toggleDoor(ref);
+        haptic(app, 0.5f, 60);
+        return;
+    }
+    float pos[3];
+    std::memcpy(pos, d->destPos, sizeof(pos));
+    float yaw = d->destRot[2];
+    if (d->destInterior && !d->destCell.empty()) {
+        std::string cell = d->destCell;
+        changeCell(app, cell, pos, yaw);  // para el exterior antes de cargar
+    } else if (d->destWorld) {
+        enterExterior(app, d->destWorld, "", pos, yaw, false);
+    } else {
+        haptic(app, 0.8f, 250);
+    }
 }
 
 void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
@@ -910,7 +988,21 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     float head[3];
     stageToWorld(app, headPos, head);
     float offX = head[0] - app.player[0], offY = head[1] - app.player[1];
-    if (app.ready && app.loaded && dt > 0) {
+    if (app.exterior.active()) {
+        // Exterior: hasta que llega la celda del jugador, se espera quieto (sin caer)
+        float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
+        if (app.exterior.ready(body) && dt > 0) {
+            float ground;
+            if (app.exteriorSnap && app.exterior.groundHeight(body[0], body[1], 1e6f, -1e6f, ground)) {
+                app.player[2] = body[2] = ground;
+                app.exteriorSnap = false;
+            }
+            app.exterior.move(body, dx, dy, app.velZ, dt);
+            app.player[0] = body[0] - offX;
+            app.player[1] = body[1] - offY;
+            app.player[2] = body[2];
+        }
+    } else if (app.ready && app.loaded && dt > 0) {
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
         app.loaded->collision.move(body, dx, dy, app.velZ, dt);
         app.player[0] = body[0] - offX;
@@ -926,7 +1018,17 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     }
 
     // Puertas: la que se mira de cerca; gatillo o A para cruzarla
-    if (app.ready && app.loaded) {
+    if (app.exterior.active() && app.exterior.ready(app.player)) {
+        float eye[3];
+        stageToWorld(app, headPos, eye);
+        eye[2] = app.player[2];
+        f3x::ExteriorView::DoorRef aimed = app.exterior.aimedDoor(eye, app.playerYaw + headYaw);
+        if (aimed.valid() && aimed != app.aimedExtDoor) haptic(app, 0.25f, 30);
+        app.aimedExtDoor = aimed;
+        bool pressed = use.isActive && use.currentState;
+        if (pressed && !app.useLatched && aimed.valid()) useExteriorDoor(app, aimed);
+        app.useLatched = pressed;
+    } else if (app.ready && app.loaded) {
         float eye[3];
         stageToWorld(app, headPos, eye);
         eye[2] = app.player[2];  // la altura se compara desde los pies
@@ -975,6 +1077,10 @@ void renderFrame(App& app) {
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
     xrBeginFrame(app.session, &bi);
 
+    checkExteriorStart(app);
+    if (app.exterior.active()) {
+        app.exterior.update(app.player);  // pide celdas alrededor del jugador y sube un poco a la GPU
+    }
     uploadSome(app);
 
     XrViewLocateInfo vli{XR_TYPE_VIEW_LOCATE_INFO};
@@ -1013,11 +1119,19 @@ void renderFrame(App& app) {
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sc.images[idx].image, 0);
             glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sc.depth);
             glViewport(0, 0, sc.width, sc.height);
-            if (app.ready) glClearColor(0.02f, 0.02f, 0.02f, 1);
+            bool outside = app.exterior.active() && app.exterior.ready(app.player);
+            if (outside) glClearColor(app.exterior.skyColor()[0], app.exterior.skyColor()[1], app.exterior.skyColor()[2], 1);
+            else if (app.ready) glClearColor(0.02f, 0.02f, 0.02f, 1);
             else if (app.loadDone && app.loaded && !app.loaded->error.empty()) glClearColor(0.35f, 0.05f, 0.05f, 1);  // error: rojo
             else glClearColor(0.05f, 0.12f, 0.06f, 1);  // cargando: verde Pip-Boy oscuro
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
+            if (app.exterior.active()) {
+                Mat4 vp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose) * w2s;
+                float eye[3];
+                stageToWorld(app, views[e].pose.position, eye);
+                app.exterior.draw(vp.m, eye);
+            }
             if (app.ready) {
                 glEnable(GL_DEPTH_TEST);
                 glFrontFace(GL_CCW);  // el 99,7 % de los triángulos de Fallout 3 van en sentido antihorario
