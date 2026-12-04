@@ -21,15 +21,31 @@ Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu pro
   - 10.961 de 10.989 modelos se leen (los 28 restantes son ficheros viejos que el juego no pinta);
   - las 12.261 texturas se decodifican.
 - VR: carga una celda interior (por defecto `Vault101d`) y la pinta a escala real con sus texturas, materiales,
-  transparencias y la iluminación de la celda (ambiente, direccional y hasta 8 luces por objeto, por vértice).
+  transparencias y la iluminación de la celda (ambiente, direccional y hasta 8 luces por objeto, por vértice), con
+  la niebla lineal de la celda.
 - Controles: stick izquierdo para andar (hacia donde miras), stick derecho para girar (suave o por saltos de 45°).
 - Colisiones con la geometría que se pinta: el suelo se sigue (escaleras y rampas de hasta ~40 cm por paso), las
   paredes frenan y se desliza a lo largo de ellas, y hay gravedad.
 - Puertas: mira una puerta de cerca (vibra un poco el mando derecho) y pulsa el **gatillo derecho** o **A** para
   cruzarla. Se carga la celda del otro lado. Las puertas que llevan al exterior todavía no funcionan (vibración larga).
+- Personajes (NPC_): se montan con su esqueleto, cuerpo, cabeza, ojos, pelo, ropa y Pip-Boy, y se colocan donde
+  los pone el ESM. Por ahora salen quietos, en el primer fotograma de la animación de reposo.
+- Animación de reposo: resuelta en el PC (`src/world/actor.cpp`) y con la piel en GPU ya escrita en
+  `android/main.cpp`, pero aún sin probar en las gafas.
 
-Falta casi todo lo demás: exteriores, personajes y criaturas (mallas con esqueleto), niebla, scripts, diálogo,
-inventario, Pip-Boy, combate, sonido...
+## Qué falta
+
+Por orden de interés (detalles en [SIGUIENTE_PASO.md](SIGUIENTE_PASO.md)):
+
+1. Confirmar en las gafas la animación de reposo de los personajes y la colocación del pelo y del Pip-Boy.
+2. Criaturas (ACRE / CREA).
+3. Caras con FaceGen. Ahora todos tienen la cara por defecto de la raza.
+4. Colisión con los personajes.
+5. Exteriores (espacios de mundo, terreno y LOD) y las puertas que llevan a ellos.
+6. Menú del Pip-Boy, inventario.
+7. Sonido.
+
+Y todo lo que es juego en sí: scripts, diálogo, combate, IA...
 
 ## Cómo se prepara en las gafas
 
@@ -50,6 +66,8 @@ un JDK y Python 3.
     python tools/build_apk.py            # deja el APK en dist/F3Quest.apk
     python tools/build_apk.py --install  # y lo instala por adb
 
+También se puede instalar a mano con `adb install -r dist/F3Quest.apk`.
+
 Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/build_pc.cmd`):
 
     f3info checkbsa "<Data>/Fallout - Meshes.bsa"
@@ -60,13 +78,15 @@ Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/buil
     f3info render   "<Data>" Vault101d vista.png   # vista previa por software desde el inicio
     f3info walk     "<Data>" Vault101d             # simula andar en 8 direcciones (colisiones)
     f3info doors    "<Data>" Vault101d             # puertas, destino y suelo al otro lado
+    f3info actors   "<Data>/Fallout3.esm" Vault101d  # personajes de la celda y su base
+    f3info cell     "<Data>" Vault101d detalle     # incluye la prueba de piel en GPU
 
 ## Estructura
 
 | Ruta | Contenido |
 |---|---|
 | `src/data/` | Lectores de formatos: `inflate`, `bsa`, `esm`, `nif`, `dds` |
-| `src/world/` | Montaje de una celda a partir de las referencias del ESM, iluminación y colisiones |
+| `src/world/` | Montaje de una celda a partir de las referencias del ESM, iluminación, colisiones y personajes (`actor`) |
 | `android/` | Parte VR nativa (`main.cpp`), las actividades Java (selector de carpeta) y el manifiesto |
 | `tools/` | `build_apk.py`, `build_pc.cmd` y la herramienta de PC `f3info` |
 | `third_party/` | Cargador OpenXR de Khronos |
