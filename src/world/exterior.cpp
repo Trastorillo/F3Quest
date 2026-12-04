@@ -111,9 +111,10 @@ bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error) 
             uint64_t k = key(x, y);
             CellInfo& ci = cells_[k];
             ci.cell = &r;
-            ci.hasWater = (flags & 0x02) != 0;
+            // XCLW = FLT_MAX (o sin XCLW): la celda usa la altura del agua del mundo
+            if (!waterSet || !(water < 1e30f)) water = defaultWater_;
+            ci.hasWater = (flags & 0x02) != 0 && water < 1e30f;
             ci.waterHeight = water;
-            (void)waterSet;
             cellKey[r.formId] = k;
             if (first) { minX_ = maxX_ = x; minY_ = maxY_ = y; first = false; }
             minX_ = std::min(minX_, x); maxX_ = std::max(maxX_, x);
