@@ -75,7 +75,7 @@ espacio de la malla de la cabeza; el Pip-Boy, en el antebrazo izquierdo.
 
 1. Criaturas (ACRE / CREA).
 2. Caras con FaceGen. Ahora todos tienen la cara por defecto de la raza.
-3. Colisión con los personajes.
+3. ~~Colisión con los personajes~~ (hecho: un cilindro por NPC, `f3info walk` lo comprueba).
 4. Exteriores (mundo, terreno, LOD).
-5. Menú del Pip-Boy.
+5. Menú del Pip-Boy. Hay un prototipo en `android/pipboy.cpp` (Y abre y cierra, X cambia de pestaña). El panel va pegado a la pose de agarre de la mano izquierda y **todavía no está bien colocado**: se colocará sobre el modelo del Pip-Boy cuando el jugador tenga cuerpo.
 6. Sonido.
