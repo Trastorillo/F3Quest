@@ -5,6 +5,7 @@
 //   f3info lod      <Data> <mundo>                       ficheros de LOD del mundo en los BSA
 //   f3info extdoors <Data> <celda interior>              puertas de una celda que llevan al exterior
 //   f3info extnear  <Data> <mundo> <x> <y> <z> [radio]   objetos cerca de un punto (unidades del juego)
+//   f3info nifinfo  <Data> <ruta.nif>...                 formas de un modelo: textura, propiedades, sentido de los triángulos
 //   f3info lodcheck <Data> <mundo> <x> <y>               bloques de LOD que se eligen desde esa celda y qué traen
 //   f3info lodrender <Data> <mundo> <x> <y> <salida.png> [giro] [altura extra] [inclinación]   solo el LOD
 #include <chrono>
@@ -20,6 +21,7 @@
 #include "data/bsa.h"
 #include "data/dds.h"
 #include "data/esm.h"
+#include "data/nif.h"
 #include "preview.h"
 #include "world/cell.h"
 #include "world/exterior.h"
@@ -119,6 +121,48 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             std::printf("%08X '%s' -> mundo %s, celda %d,%d, en (%.0f, %.0f, %.0f)\n", d.refId, d.name.c_str(),
                         w ? esm.editorId(*w).c_str() : "?", cellCoord(d.destPos[0]), cellCoord(d.destPos[1]),
                         d.destPos[0], d.destPos[1], d.destPos[2]);
+        }
+        return 0;
+    }
+
+    if (cmd == "nifinfo") {
+        if (argc < 4) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        std::vector<uint8_t> bytes;
+        for (int a = 3; a < argc; ++a) {
+            std::string path = BsaArchive::normalize(argv[a]);
+            if (path.rfind("meshes\\", 0) != 0) path = "meshes\\" + path;
+            NifModel m;
+            if (!gd.read(path, bytes) || !loadNif(bytes.data(), bytes.size(), m, &err)) {
+                std::printf("%s: no se pudo leer (%s)\n", path.c_str(), err.c_str());
+                continue;
+            }
+            std::printf("%s: %zu formas, %zu nodos\n", path.c_str(), m.shapes.size(), m.nodes.size());
+            for (size_t i = 0; i < m.shapes.size(); ++i) {
+                const NifShape& sh = m.shapes[i];
+                // Triángulos cuyo sentido (antihorario) coincide con las normales de sus vértices; y los que miran abajo
+                size_t agree = 0, down = 0, nt = sh.indices.size() / 3;
+                for (size_t t = 0; t < nt; ++t) {
+                    const float* A = &sh.positions[sh.indices[t * 3] * 3];
+                    const float* B = &sh.positions[sh.indices[t * 3 + 1] * 3];
+                    const float* C = &sh.positions[sh.indices[t * 3 + 2] * 3];
+                    float u[3] = {B[0] - A[0], B[1] - A[1], B[2] - A[2]}, v[3] = {C[0] - A[0], C[1] - A[1], C[2] - A[2]};
+                    float n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+                    if (n[2] < 0) ++down;
+                    if (!sh.normals.empty()) {
+                        const float* N = &sh.normals[sh.indices[t * 3] * 3];
+                        if (n[0] * N[0] + n[1] * N[1] + n[2] * N[2] > 0) ++agree;
+                    }
+                }
+                std::printf("  forma %zu: %zu vértices, %zu triángulos (%zu%% de acuerdo con las normales, %zu%% mirando abajo), "
+                            "%s%s%s%s textura '%s' [%s]\n",
+                            i, sh.positions.size() / 3, nt, nt ? agree * 100 / nt : 0, nt ? down * 100 / nt : 0,
+                            sh.doubleSided ? "dos caras, " : "", sh.alphaBlend ? "mezcla, " : "",
+                            sh.alphaTest ? "recorte, " : "", sh.unlit ? "sin luz, " : "", sh.diffuse.c_str(),
+                            sh.propertyTypes.c_str());
+            }
         }
         return 0;
     }
