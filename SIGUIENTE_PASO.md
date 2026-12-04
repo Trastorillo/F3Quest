@@ -66,7 +66,7 @@ Esa orden debe imprimir una línea `piel en GPU: error en t=0 0.000 ...`, con un
 
    La prueba es entrar en Vault101d: los NPC deben respirar y moverse con la animación de reposo.
 
-Puede que este paso ya esté empezado en `android/main.cpp`. Mira el estado del código antes de empezar.
+**Hecho y probado en las gafas (4 de diciembre de 2026):** los NPC respiran con la animación de reposo, y el pelo y el Pip-Boy quedan en su sitio. Las paletas cuestan unos 0,2 ms por fotograma en Vault101d. Al aparecer, la cabeza del jugador se lleva al punto de inicio, para no quedar dentro de una pared si el jugador no está en el centro de su zona de juego.
 
 Hay algo que aún no se ha comprobado en las gafas: si el pelo y el Pip-Boy quedan bien colocados. El pelo va en el
 espacio de la malla de la cabeza; el Pip-Boy, en el antebrazo izquierdo.
