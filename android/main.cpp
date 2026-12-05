@@ -280,9 +280,10 @@ struct App {
              hapticAction = XR_NULL_HANDLE;
     XrPath rightHand = XR_NULL_PATH;
     // Puntero láser de depuración (exterior): pose del mando derecho y botón B para marcar
-    XrAction aimAction = XR_NULL_HANDLE, markAction = XR_NULL_HANDLE;
+    XrAction aimAction = XR_NULL_HANDLE, markAction = XR_NULL_HANDLE, pointerToggleAction = XR_NULL_HANDLE;
     XrSpace aimSpace = XR_NULL_HANDLE;
-    bool markLatched = false;
+    bool markLatched = false, toggleLatched = false;
+    bool pointerOn = false;  // apagado al empezar; se enciende y apaga pulsando el stick derecho
 
     // Mundo
     GLuint program = 0;
@@ -746,7 +747,11 @@ bool initXr(App& app) {
     std::strcpy(ac.actionName, "marcar");
     std::strcpy(ac.localizedActionName, "Marcar");
     xrCreateAction(app.actionSet, &ac, &app.markAction);
-    XrPath rightAim, bClick;
+    std::strcpy(ac.actionName, "puntero");
+    std::strcpy(ac.localizedActionName, "Puntero");
+    xrCreateAction(app.actionSet, &ac, &app.pointerToggleAction);
+    XrPath rightAim, bClick, rightStickClick;
+    xrStringToPath(app.instance, "/user/hand/right/input/thumbstick/click", &rightStickClick);
     xrStringToPath(app.instance, "/user/hand/right/input/aim/pose", &rightAim);
     xrStringToPath(app.instance, "/user/hand/right/input/b/click", &bClick);
     XrPath profile, leftStick, rightStick, rightTrigger, aClick, rightHaptic;
@@ -759,7 +764,7 @@ bool initXr(App& app) {
     XrActionSuggestedBinding b[] = {{app.moveAction, leftStick}, {app.turnAction, rightStick},
                                     {app.useAction, rightTrigger}, {app.useAction, aClick},
                                     {app.hapticAction, rightHaptic}, {app.aimAction, rightAim},
-                                    {app.markAction, bClick}};
+                                    {app.markAction, bClick}, {app.pointerToggleAction, rightStickClick}};
     XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
     sb.interactionProfile = profile;
     sb.suggestedBindings = b;
@@ -952,10 +957,25 @@ void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
     }
 }
 
-// Puntero láser de depuración en el exterior: el rayo del mando derecho señala objetos y B escribe en el
-// registro qué es cada uno (para localizar los fallos de las pruebas). Va después de mover al jugador.
+// Puntero láser de depuración en el exterior: se enciende y apaga pulsando el stick derecho. El rayo del mando
+// derecho señala objetos y B escribe en el registro qué es cada uno (para localizar los fallos de las pruebas).
+// Va después de mover al jugador.
 void updatePointer(App& app, XrTime now) {
     if (!app.exterior.active() || app.aimSpace == XR_NULL_HANDLE) return;
+    XrActionStateGetInfo ti{XR_TYPE_ACTION_STATE_GET_INFO};
+    ti.action = app.pointerToggleAction;
+    XrActionStateBoolean tog{XR_TYPE_ACTION_STATE_BOOLEAN};
+    xrGetActionStateBoolean(app.session, &ti, &tog);
+    bool tdown = tog.isActive && tog.currentState;
+    if (tdown && !app.toggleLatched) {
+        app.pointerOn = !app.pointerOn;
+        haptic(app, 0.3f, 40);
+    }
+    app.toggleLatched = tdown;
+    if (!app.pointerOn) {
+        app.exterior.setPointer(false, nullptr, nullptr);
+        return;
+    }
     XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
     const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     bool ok = XR_SUCCEEDED(xrLocateSpace(app.aimSpace, app.space, now, &loc)) && (loc.locationFlags & need) == need;

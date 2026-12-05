@@ -1,7 +1,7 @@
 # Exteriores (Yermo Capital y demás espacios de mundo)
 
-Estado: primera versión, compilada y probada con un ESM sintético, **sin probar todavía con los datos del juego ni
-en las gafas**. Lo primero es pasar por `f3info` en el PC (abajo).
+Estado: probado en las Quest 3 con los datos del juego (salida del Refugio 101, celdas -4,-4 a -1,-3) el 5/12/2026:
+terreno, objetos, LOD, agua, cielo y colisiones correctos.
 
 ## Cómo funciona
 
@@ -28,6 +28,12 @@ en las gafas**. Lo primero es pasar por `f3info` en el PC (abajo).
   está el jugador; el terreno solo como suelo, nunca como pared; si se intenta andar y no se avanza 1,5 s, se sube
   al jugador encima de lo que lo atasca) y las puertas. El alfa de los colores de vértice solo se usa si el shader
   del modelo lo pide (bit 0x8 de BSShaderPPLightingProperty).
+- Giros de las referencias: R = Rx·Ry·Rz con los ángulos negados (`refMatrix` en `cell.cpp`), comprobado con
+  `f3info rotcheck` (las carreteras inclinadas quedan pegadas al terreno).
+- Colisión en el exterior: paredes de la celda del jugador; suelo (con la gravedad) en esa celda, sus 8 vecinas y
+  el terreno, con un escalón de ~80 cm sobre objetos. Las formas con mezcla y recorte chocan y se pintan como
+  opacas recortadas; las transparentes se ordenan de lejos a cerca. El LOD de edificios se recorta celda a celda
+  donde ya están los objetos.
 - `android/main.cpp` solo llama a `ExteriorView`: al cruzar una puerta que da al exterior, al volver a un
   interior y al arrancar con una celda de inicio `@Mundo x y`.
 
@@ -40,6 +46,10 @@ en las gafas**. Lo primero es pasar por `f3info` en el PC (abajo).
     f3info lod       <Data> Wasteland               # ficheros de LOD que hay en los BSA
     f3info lodcheck  <Data> Wasteland -4 -4         # bloques de LOD que se eligen desde una celda
     f3info lodrender <Data> Wasteland -4 -4 lod.png 0 2000 -10   # vista previa solo con el LOD
+    f3info extnear   <Data> Wasteland x y z [radio]  # objetos cerca de un punto (los de las líneas MARCA)
+    f3info extground <Data> Wasteland x y z          # suelo de colisión en un punto (celda y vecinas)
+    f3info rotcheck  <Data> Wasteland -4 -4 2        # convenciones de giro frente al terreno
+    f3info nifinfo   <Data> meshes\...nif           # formas, propiedades, flags y alfa de un modelo
 
 Qué mirar: que `worlds` encuentre Wasteland con miles de celdas y terreno; que `exterior` no diga "terreno NO"
 en celdas normales ni dé texturas que faltan; que la vista previa enseñe el suelo con relieve y los edificios
@@ -50,7 +60,8 @@ apoyados en él (la vista previa solo pinta la textura base de cada cuadrante, n
 En la pantalla de inicio, como celda escribe `@Wasteland -3 -1` (mundo, x, y) para empezar directamente fuera.
 También se puede salir por cualquier puerta que dé al exterior.
 
-Puntero de depuración: en el exterior sale un rayo rojo del mando derecho y el objeto al que apunta se resalta.
+Puntero de depuración: en el exterior, pulsando el stick derecho se enciende (o apaga) un rayo rojo que sale del
+mando derecho; el objeto al que apunta se resalta. Empieza apagado.
 Con el botón B se escribe en el registro una línea `MARCA n:` con la referencia, el objeto base, el modelo, la
 forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra fuerte si ha señalado un objeto.
 
