@@ -82,45 +82,31 @@ espacio de la malla de la cabeza; el Pip-Boy, en el antebrazo izquierdo.
 5. Menú del Pip-Boy. Hay un prototipo en `android/pipboy.cpp` (Y abre y cierra, X cambia de pestaña). El panel va pegado a la pose de agarre de la mano izquierda y **todavía no está bien colocado**: se colocará sobre el modelo del Pip-Boy cuando el jugador tenga cuerpo.
 6. Sonido: hecho lo básico (ver abajo).
 
-## En pausa: cuerpo del jugador, salto y colisión con personajes (rama claude/cuerpo-salto)
+## Cuerpo del jugador, salto y colisión con personajes (rama claude/cuerpo-salto)
 
-Aprobado por Trasto el 5 de diciembre de 2026. Aún no hay código: solo está estudiado y planificado.
+Hecho el 5 de diciembre de 2026 y probado en el PC; **falta probarlo en las gafas**.
 
-Lo que ya se sabe:
+- **Colisión con personajes:** cada cilindro sale de la caja de su modelo (radio ≈ 0,25·(ancho+fondo), alto =
+  Z máx.), así que una cucaracha ya no ocupa lo mismo que un behemoth. En el exterior también chocan los de las
+  8 celdas vecinas (`CollisionWorld::pushOutActors`). `f3info walk <Data> Vault101d`: 7 de 7 sin atravesar.
+- **Salto:** stick derecho hacia arriba, solo desde el suelo. fJumpHeightMin no viene en Fallout3.esm: se usan
+  64 unidades (~0,9 m) con la gravedad del motor (1400 u/s²). Mientras sube no se pega al suelo y el techo lo
+  para (`CollisionWorld::ceilingHeight`). `f3info walk` lo mide: sube 61, 0,58 s en el aire.
+- **Cuerpo** (`src/world/player_body.*`, pintado en `android/main.cpp`): el NPC_ Player con `VaultSuit101`, su
+  Pip-Boy y el guante, sin las formas de la cabeza. Va bajo los ojos (la cabeza 10 unidades por detrás), gira con
+  la cabeza pasados ~35° y se hunde si el jugador se agacha. Brazos con IK de dos huesos a la pose de agarre de
+  cada mando; el antebrazo coge el giro de la muñeca (el Pip-Boy la sigue), el brazo se estira hasta un 20 % y
+  los dedos se cierran sobre el mando. El stick izquierdo pulsado enseña o esconde el cuerpo.
+  `f3info body <Data> <salida>` monta y posa el cuerpo con mandos de prueba y deja PNG de frente y desde los ojos.
 
-- La colisión con NPC y criaturas existe (`CollisionWorld::setActors`/`pushOut`), pero con un cilindro fijo
-  (`kActorRadius` 20, `kActorHeight` 128, por la escala): una cucaracha y un behemoth tienen el mismo. En el
-  exterior, `ExteriorView::move` solo mira los personajes de la celda del jugador, no los de las 8 vecinas.
-- `Fallout3.esm` no trae `fJumpHeightMin` (el valor por defecto está en el ejecutable; se usará 64 unidades,
-  ~0,9 m). Gravedad del motor: 1400 u/s² (`collision.cpp` y `ExteriorView::kGravity`).
-- El NPC_ `Player` (00000007) usa `Characters\_Male\Skeleton.NIF`, raza 0x19 y lleva `PipBoy` (00015038,
-  `PipBoy3000\PipBoyArm.NIF`, cuelga del antebrazo izquierdo) y `PipBoyGlove` (00025B83). Sin ropa: el mono es
-  `VaultSuit101` (0000431E, `Armor\VaultSuit\M\Outfit.NIF`). Existen también `lefthand1st.nif`/`righthand1st.nif`.
+Lo siguiente:
 
-Plan:
-
-1. **Colisión.** En `setActors`, cilindro según la caja del modelo (radio ≈ 0,25·(ancho+fondo), alto = Z máx.,
-   por la escala, con límites). Método público para empujar solo contra personajes y llamarlo en
-   `ExteriorView::move` con las celdas vecinas. Comprobar con `f3info walk`.
-2. **Salto.** Stick derecho hacia arriba (|y| > 0,75 y |x| < 0,5, con enganche). Velocidad inicial
-   √(2·g·64). En `CollisionWorld::move` y `ExteriorView::move` no pegar al suelo mientras `velZ > 0`; techo:
-   rayo hacia arriba (triángulo no pared más bajo por encima de la cabeza) que anula la subida. `move` ya
-   devuelve si pisa suelo: guardarlo en `App` y saltar solo desde el suelo. Añadir la prueba a `f3info walk`.
-3. **Cuerpo.** Nuevo `src/world/player_body.{h,cpp}` (para poder probarlo en el PC):
-   - montar con `ActorBuilder::build` el NPC_ Player más `VaultSuit101`; no pintar las formas cuyo peso va
-     sobre todo al hueso de la cabeza (cabeza, ojos, pelo);
-   - cuerpo bajo la cabeza, un poco hacia atrás (~9 cm), girando con la cabeza con zona muerta; pies a
-     min(suelo, ojos − altura de los ojos del modelo);
-   - IK de dos huesos por brazo (UpperArm, Forearm, Hand; polo abajo, afuera y atrás); giro del antebrazo según
-     el de la mano para que el Pip-Boy siga a la muñeca; orientación de la mano = pose de agarre · calibración
-     sacada del esqueleto (dirección muñeca→Finger1 = −Z del mando, pulgar = +Y); el centro de la palma en el
-     origen del agarre. Recalcular los hijos con sus transformaciones locales del reposo.
-   - `f3info body <Data>`: pose con mandos de prueba, errores de la IK y PNG con `renderPreview`.
-4. **Gafas.** En main.cpp, sacar la subida de formas y texturas y el pintado de una forma a funciones para
-   reutilizarlas con el cuerpo; pintarlo dentro y fuera (luz del exterior con un accesor en `ExteriorView`;
-   dentro, las luces de la celda más cercanas). Stick izquierdo pulsado: mostrar u ocultar el cuerpo.
-   Después, recolocar el panel de `pipboy.cpp` sobre el modelo del Pip-Boy.
-
+1. Probar en las gafas: que las manos coincidan con los mandos (si no, ajustar `gripToHand`/`palm` en
+   `buildPlayerBody`: el puño mira a -Z del agarre y el índice queda arriba), que el cuello no tape la vista y
+   que el Pip-Boy se vea al girar la muñeca.
+2. Colocar el panel de `android/pipboy.cpp` sobre la pantalla del modelo del Pip-Boy (forma con
+   `textures\pipboy3000\screen.dds`), en vez de en la pose de agarre.
+3. Las piernas están quietas (reposo): animarlas al andar.
 ## Sonido (src/audio y android/audio_android.cpp)
 
 - `decode`: WAV (PCM e IMA ADPCM) propio; OGG con stb_vorbis y MP3 con dr_mp3 (dominio público). La música se

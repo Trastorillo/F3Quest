@@ -29,6 +29,7 @@
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/collision.h"
+#include "world/player_body.h"
 #include "pipboy.h"
 #include "exterior_gl.h"
 
@@ -320,6 +321,21 @@ struct App {
     // Paleta de huesos de cada personaje en este fotograma: [colocación][forma] -> 12 floats por hueso
     std::vector<std::vector<std::vector<float>>> palettes;
 
+    // Cuerpo del jugador (src/world/player_body): lo monta el hilo de carga la primera vez
+    std::shared_ptr<f3::PlayerBody> body;
+    std::vector<f3::Image> bodyImages;      // texturas decodificadas, hasta que se suben
+    std::atomic<bool> bodyLoaded{false};
+    bool bodyUp = false;
+    std::vector<GpuShape> bodyShapes;
+    std::vector<GLuint> bodyTextures;
+    f3::BodyPoseState bodyState;
+    std::vector<std::vector<float>> bodyPalette;  // por forma
+    bool bodyOn = true;  // el stick izquierdo pulsado lo enseña o lo esconde
+    bool bodyToggleLatched = false;
+    XrAction handPoseAction = XR_NULL_HANDLE, bodyToggleAction = XR_NULL_HANDLE;
+    XrPath handPath[2] = {XR_NULL_PATH, XR_NULL_PATH};
+    XrSpace gripSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+
     // Exteriores (android/exterior_gl.*): mientras está activo, no hay celda interior cargada
     f3x::ExteriorView exterior;
     bool exteriorInit = false;
@@ -450,6 +466,21 @@ void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFd
                 app.gameData = gd;
             }
         }
+        if (out->error.empty() && !app.bodyLoaded) {
+            auto body = std::make_shared<f3::PlayerBody>();
+            std::string why;
+            if (f3::buildPlayerBody(*esm, *gd, *body, &why)) {
+                std::vector<uint8_t> buf;
+                app.bodyImages.resize(body->textures.size());
+                for (size_t i = 0; i < body->textures.size(); ++i)
+                    if (gd->read(body->textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), app.bodyImages[i], 1024);
+                app.body = body;
+                LOGI("cuerpo del jugador: %zu formas, %zu texturas", body->model.shapes.size(), body->textures.size());
+            } else {
+                LOGE("cuerpo del jugador: %s", why.c_str());
+            }
+            app.bodyLoaded = true;
+        }
         // Exterior: "@Mundo x y", o el EditorID de un WRLD como primera palabra ("Wasteland -4 -4")
         bool exterior = !cell.empty() && cell[0] == '@';
         if (out->error.empty() && !exterior && !cell.empty()) {
@@ -549,6 +580,85 @@ void checkExteriorStart(App& app) {
     enterExterior(app, 0, name, pos, 0, true);
 }
 
+GLuint makeTexture(const f3::Image& im) {
+    GLuint t = 0;
+    if (im.width <= 0) return 0;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, im.width, im.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, im.rgba.data());
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    return t;
+}
+
+// Sube una forma. animated: su modelo tiene esqueleto animado (la piel se hace en la GPU si cabe en la paleta).
+GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture) {
+    size_t nv = s.positions.size() / 3;
+    bool gpuSkin = s.skinned && animated && !s.skin.bones.empty() && s.skin.bones.size() <= 64 &&
+                   s.rawPositions.size() == s.positions.size() && s.skin.vBone.size() == nv * 4 &&
+                   s.skin.vWeight.size() == nv * 4;
+    const std::vector<float>& pos = gpuSkin ? s.rawPositions : s.positions;
+    const std::vector<float>& nrm = gpuSkin && s.rawNormals.size() == s.positions.size() ? s.rawNormals : s.normals;
+    // posición, normal, uv (floats) + color rgba, huesos y pesos (bytes)
+    constexpr size_t kStride = 44;
+    std::vector<uint8_t> v(nv * kStride, 0);
+    const float up[3] = {0, 0, 1};
+    const uint8_t white[4] = {255, 255, 255, 255};
+    for (size_t i = 0; i < nv; ++i) {
+        uint8_t* o = &v[i * kStride];
+        std::memcpy(o, &pos[i * 3], 12);
+        std::memcpy(o + 12, nrm.empty() ? up : &nrm[i * 3], 12);
+        if (!s.uvs.empty()) std::memcpy(o + 24, &s.uvs[i * 2], 8);
+        std::memcpy(o + 32, s.colors.empty() ? white : &s.colors[i * 4], 4);
+        if (gpuSkin)
+            for (int q = 0; q < 4; ++q) {
+                float wt = std::max(0.0f, s.skin.vWeight[i * 4 + q]);
+                o[36 + q] = wt > 0 ? uint8_t(s.skin.vBone[i * 4 + q]) : 0;
+                o[40 + q] = uint8_t(std::lround(std::min(wt, 1.0f) * 255.0f));
+            }
+    }
+    GpuShape g;
+    glGenVertexArrays(1, &g.vao);
+    glBindVertexArray(g.vao);
+    glGenBuffers(1, &g.vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, g.vbo);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size()), v.data(), GL_STATIC_DRAW);
+    glGenBuffers(1, &g.ibo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g.ibo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(s.indices.size() * 2), s.indices.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, kStride, (void*)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, kStride, (void*)12);
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, kStride, (void*)24);
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, kStride, (void*)32);
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, GL_FALSE, kStride, (void*)36);
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5, 4, GL_UNSIGNED_BYTE, GL_TRUE, kStride, (void*)40);
+    glBindVertexArray(0);
+    g.skinned = gpuSkin;
+    g.shape = si;
+    g.count = GLsizei(s.indices.size());
+    g.texture = texture;
+    g.hasColors = !s.colors.empty();
+    g.blend = s.alphaBlend;
+    g.src = blendFactor(s.blendSrc);
+    g.dst = blendFactor(s.blendDst);
+    if (s.alphaTest) g.alphaRef = s.alphaRef / 255.0f;
+    else if (s.alphaBlend) g.alphaRef = 0.004f;  // descarta lo totalmente transparente
+    g.unlit = s.unlit;
+    g.doubleSided = s.doubleSided || s.alphaBlend;
+    std::memcpy(g.emissive, s.emissive, sizeof(g.emissive));
+    g.matAlpha = s.materialAlpha;
+    return g;
+}
+
 // Sube a la GPU un poco cada fotograma para no congelar la imagen
 void uploadSome(App& app) {
     if (!app.loadDone || app.ready || !app.loaded) return;
@@ -556,90 +666,15 @@ void uploadSome(App& app) {
     if (!L.error.empty()) return;
     int budget = 24;
     while (app.uploadedTextures < L.images.size() && budget-- > 0) {
-        const f3::Image& im = L.images[app.uploadedTextures++];
-        GLuint t = 0;
-        if (im.width > 0) {
-            glGenTextures(1, &t);
-            glBindTexture(GL_TEXTURE_2D, t);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, im.width, im.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, im.rgba.data());
-            glGenerateMipmap(GL_TEXTURE_2D);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        }
-        app.textures.push_back(t);
+        app.textures.push_back(makeTexture(L.images[app.uploadedTextures++]));
     }
     budget = 48;
     while (app.uploadedModels < L.scene.models.size() && budget-- > 0) {
         size_t mi = app.uploadedModels++;
         const f3::NifModel& m = L.scene.models[mi];
         std::vector<GpuShape> shapes;
-        for (size_t si = 0; si < m.shapes.size(); ++si) {
-            const f3::NifShape& s = m.shapes[si];
-            size_t nv = s.positions.size() / 3;
-            // Piel en la GPU: solo si el modelo tiene animación y la forma cabe en la paleta del shader
-            bool gpuSkin = s.skinned && L.scene.modelRig[mi] >= 0 && !s.skin.bones.empty() &&
-                           s.skin.bones.size() <= 64 && s.rawPositions.size() == s.positions.size() &&
-                           s.skin.vBone.size() == nv * 4 && s.skin.vWeight.size() == nv * 4;
-            const std::vector<float>& pos = gpuSkin ? s.rawPositions : s.positions;
-            const std::vector<float>& nrm = gpuSkin && s.rawNormals.size() == s.positions.size() ? s.rawNormals : s.normals;
-            // posición, normal, uv (floats) + color rgba, huesos y pesos (bytes)
-            constexpr size_t kStride = 44;
-            std::vector<uint8_t> v(nv * kStride, 0);
-            const float up[3] = {0, 0, 1};
-            const uint8_t white[4] = {255, 255, 255, 255};
-            for (size_t i = 0; i < nv; ++i) {
-                uint8_t* o = &v[i * kStride];
-                std::memcpy(o, &pos[i * 3], 12);
-                std::memcpy(o + 12, nrm.empty() ? up : &nrm[i * 3], 12);
-                if (!s.uvs.empty()) std::memcpy(o + 24, &s.uvs[i * 2], 8);
-                std::memcpy(o + 32, s.colors.empty() ? white : &s.colors[i * 4], 4);
-                if (gpuSkin)
-                    for (int q = 0; q < 4; ++q) {
-                        float wt = std::max(0.0f, s.skin.vWeight[i * 4 + q]);
-                        o[36 + q] = wt > 0 ? uint8_t(s.skin.vBone[i * 4 + q]) : 0;
-                        o[40 + q] = uint8_t(std::lround(std::min(wt, 1.0f) * 255.0f));
-                    }
-            }
-            GpuShape g;
-            glGenVertexArrays(1, &g.vao);
-            glBindVertexArray(g.vao);
-            glGenBuffers(1, &g.vbo);
-            glBindBuffer(GL_ARRAY_BUFFER, g.vbo);
-            glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size()), v.data(), GL_STATIC_DRAW);
-            glGenBuffers(1, &g.ibo);
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g.ibo);
-            glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(s.indices.size() * 2), s.indices.data(), GL_STATIC_DRAW);
-            glEnableVertexAttribArray(0);
-            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, kStride, (void*)0);
-            glEnableVertexAttribArray(1);
-            glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, kStride, (void*)12);
-            glEnableVertexAttribArray(2);
-            glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, kStride, (void*)24);
-            glEnableVertexAttribArray(3);
-            glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, kStride, (void*)32);
-            glEnableVertexAttribArray(4);
-            glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, GL_FALSE, kStride, (void*)36);
-            glEnableVertexAttribArray(5);
-            glVertexAttribPointer(5, 4, GL_UNSIGNED_BYTE, GL_TRUE, kStride, (void*)40);
-            glBindVertexArray(0);
-            g.skinned = gpuSkin;
-            g.shape = int(si);
-            g.count = GLsizei(s.indices.size());
-            g.texture = L.scene.shapeTexture[mi][si];
-            g.hasColors = !s.colors.empty();
-            g.blend = s.alphaBlend;
-            g.src = blendFactor(s.blendSrc);
-            g.dst = blendFactor(s.blendDst);
-            if (s.alphaTest) g.alphaRef = s.alphaRef / 255.0f;
-            else if (s.alphaBlend) g.alphaRef = 0.004f;  // descarta lo totalmente transparente
-            g.unlit = s.unlit;
-            g.doubleSided = s.doubleSided || s.alphaBlend;
-            std::memcpy(g.emissive, s.emissive, sizeof(g.emissive));
-            g.matAlpha = s.materialAlpha;
-            shapes.push_back(g);
-        }
+        for (size_t si = 0; si < m.shapes.size(); ++si)
+            shapes.push_back(makeGpuShape(m.shapes[si], int(si), L.scene.modelRig[mi] >= 0, L.scene.shapeTexture[mi][si]));
         app.models.push_back(std::move(shapes));
     }
     if (app.uploadedTextures == L.images.size() && app.uploadedModels == L.scene.models.size()) {
@@ -817,6 +852,30 @@ bool initXr(App& app) {
                                                {app.useAction, rightTrigger}, {app.useAction, aClick},
                                                {app.hapticAction, rightHaptic}, {app.aimAction, rightAim},
                                                {app.markAction, bClick}, {app.pointerToggleAction, rightStickClick}};
+    // Cuerpo: pose de agarre de las dos manos (los brazos van a los mandos); stick izquierdo pulsado: enseñarlo o no
+    xrStringToPath(app.instance, "/user/hand/left", &app.handPath[0]);
+    xrStringToPath(app.instance, "/user/hand/right", &app.handPath[1]);
+    ac.actionType = XR_ACTION_TYPE_POSE_INPUT;
+    ac.countSubactionPaths = 2;
+    ac.subactionPaths = app.handPath;
+    std::strcpy(ac.actionName, "manos");
+    std::strcpy(ac.localizedActionName, "Manos");
+    xrCreateAction(app.actionSet, &ac, &app.handPoseAction);
+    ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+    ac.countSubactionPaths = 0;
+    ac.subactionPaths = nullptr;
+    std::strcpy(ac.actionName, "cuerpo");
+    std::strcpy(ac.localizedActionName, "Ver el cuerpo");
+    xrCreateAction(app.actionSet, &ac, &app.bodyToggleAction);
+    {
+        XrPath gl, gr, leftStickClick;
+        xrStringToPath(app.instance, "/user/hand/left/input/grip/pose", &gl);
+        xrStringToPath(app.instance, "/user/hand/right/input/grip/pose", &gr);
+        xrStringToPath(app.instance, "/user/hand/left/input/thumbstick/click", &leftStickClick);
+        b.push_back({app.handPoseAction, gl});
+        b.push_back({app.handPoseAction, gr});
+        b.push_back({app.bodyToggleAction, leftStickClick});
+    }
     pipboyCreateActions(app.pip, app.instance, app.session, app.actionSet, b);
     XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
     sb.interactionProfile = profile;
@@ -832,6 +891,11 @@ bool initXr(App& app) {
     asi.subactionPath = app.rightHand;
     asi.poseInActionSpace.orientation.w = 1;
     xrCreateActionSpace(app.session, &asi, &app.aimSpace);
+    for (int h = 0; h < 2; ++h) {
+        asi.action = app.handPoseAction;
+        asi.subactionPath = app.handPath[h];
+        xrCreateActionSpace(app.session, &asi, &app.gripSpace[h]);
+    }
 
     // Shaders
     app.program = glCreateProgram();
@@ -1257,6 +1321,162 @@ void updatePalettes(App& app) {
     }
 }
 
+// Rotación de un cuaternión de OpenXR (espacio STAGE) pasada al mundo del juego, en filas (R(i, j) = r[i*3+j])
+void stageRotToWorld(const App& app, const XrQuaternionf& q, float out[9]) {
+    float x = q.x, y = q.y, z = q.z, w = q.w;
+    // Columnas de la rotación en STAGE
+    const float cs[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)},
+                            {2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)},
+                            {2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)}};
+    float c = std::cos(app.playerYaw), sn = std::sin(app.playerYaw);
+    for (int col = 0; col < 3; ++col) {
+        // STAGE (Y arriba, -Z adelante) -> juego (Z arriba, +Y adelante), girado por el jugador
+        float ax = cs[col][0], ay = -cs[col][2], az = cs[col][1];
+        out[0 * 3 + col] = c * ax - sn * ay;
+        out[1 * 3 + col] = sn * ax + c * ay;
+        out[2 * 3 + col] = az;
+    }
+}
+
+// Sube el cuerpo a la GPU (una vez, en cuanto el hilo de carga lo tiene)
+void uploadBody(App& app) {
+    if (app.bodyUp || !app.bodyLoaded || !app.body) return;
+    const f3::PlayerBody& b = *app.body;
+    for (const f3::Image& im : app.bodyImages) app.bodyTextures.push_back(makeTexture(im));
+    app.bodyImages.clear();
+    app.bodyImages.shrink_to_fit();
+    for (size_t si = 0; si < b.model.shapes.size(); ++si)
+        app.bodyShapes.push_back(makeGpuShape(b.model.shapes[si], int(si), true, b.shapeTexture[si]));
+    app.bodyUp = true;
+}
+
+// Pose del cuerpo en este fotograma: bajo los ojos, con las manos en los mandos. Va después de mover al jugador.
+void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
+    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+    gi.action = app.bodyToggleAction;
+    XrActionStateBoolean tog{XR_TYPE_ACTION_STATE_BOOLEAN};
+    xrGetActionStateBoolean(app.session, &gi, &tog);
+    bool down = tog.isActive && tog.currentState;
+    if (down && !app.bodyToggleLatched) app.bodyOn = !app.bodyOn;
+    app.bodyToggleLatched = down;
+    app.bodyPalette.clear();
+    if (!app.bodyUp || !app.bodyOn || !(app.ready || app.exterior.active())) return;
+    const f3::PlayerBody& b = *app.body;
+    f3::BodyPoseInput in;
+    stageToWorld(app, headPos, in.eye);
+    in.headYaw = app.playerYaw + headYaw;
+    in.feetZ = app.player[2];
+    const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    for (int h = 0; h < 2; ++h) {
+        XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+        in.hand[h] = app.gripSpace[h] != XR_NULL_HANDLE &&
+                     XR_SUCCEEDED(xrLocateSpace(app.gripSpace[h], app.space, now, &loc)) && (loc.locationFlags & need) == need;
+        if (!in.hand[h]) continue;
+        stageToWorld(app, loc.pose.position, in.handPos[h]);
+        stageRotToWorld(app, loc.pose.orientation, in.handRot[h]);
+    }
+    std::vector<f3::NifXform> world, pal;
+    f3::posePlayerBody(b, app.bodyState, in, app.animTime, world);
+    app.bodyPalette.resize(b.model.shapes.size());
+    for (const GpuShape& g : app.bodyShapes) {
+        if (!g.skinned || !b.visible[size_t(g.shape)]) continue;
+        f3::skinPalette(b.model.shapes[size_t(g.shape)].skin, world, pal);
+        std::vector<float>& rows = app.bodyPalette[size_t(g.shape)];
+        rows.resize(pal.size() * 12);
+        for (size_t k = 0; k < pal.size(); ++k)
+            for (int i = 0; i < 3; ++i) {
+                float* r = &rows[k * 12 + size_t(i) * 4];
+                for (int c = 0; c < 3; ++c) r[c] = pal[k].s * pal[k].r[i * 3 + c];
+                r[3] = pal[k].t[i];
+            }
+    }
+}
+
+// Pinta el cuerpo con el programa del mundo. vp: la misma vista-proyección que el mundo (comparten profundidad).
+void drawBody(App& app, const Mat4& vp, const float eye[3]) {
+    if (app.bodyPalette.empty()) return;
+    const f3::CellScene* light = nullptr;
+    if (app.exterior.active()) light = &app.exterior.lighting();
+    else if (app.ready && app.loaded) light = &app.loaded->scene;
+    if (!light) return;
+    glEnable(GL_DEPTH_TEST);
+    glFrontFace(GL_CCW);
+    glCullFace(GL_BACK);
+    glUseProgram(app.program);
+    glUniform1i(app.uTex, 0);
+    glActiveTexture(GL_TEXTURE0);
+    Mat4 id = Mat4::identity();  // la paleta ya lleva al mundo del juego
+    glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, vp.m);
+    glUniformMatrix4fv(app.uModel, 1, GL_FALSE, id.m);
+    glUniform3fv(app.uAmbient, 1, light->ambient);
+    glUniform3fv(app.uDirColor, 1, light->directional);
+    glUniform3fv(app.uDirVec, 1, light->directionalDir);
+    glUniform3fv(app.uEye, 1, eye);
+    glUniform3fv(app.uFogColor, 1, light->fogColor);
+    glUniform2f(app.uFog, light->fogNear, light->fogFar);
+    // Dentro: las luces de la celda más fuertes que llegan al pecho
+    float lpos[8 * 3], lcol[8 * 3], lrad[8];
+    int nl = 0;
+    if (!app.exterior.active() && app.ready && app.loaded) {
+        const float chest[3] = {eye[0], eye[1], eye[2] - 40.0f};
+        std::vector<std::pair<float, size_t>> near;
+        const auto& lights = app.loaded->scene.lights;
+        for (size_t i = 0; i < lights.size(); ++i) {
+            const f3::PointLight& L = lights[i];
+            float d2 = 0;
+            for (int k = 0; k < 3; ++k) d2 += (L.pos[k] - chest[k]) * (L.pos[k] - chest[k]);
+            if (d2 >= L.radius * L.radius) continue;
+            float strength = (L.color[0] + L.color[1] + L.color[2]) * (1.0f - d2 / (L.radius * L.radius));
+            near.push_back({-strength, i});
+        }
+        std::sort(near.begin(), near.end());
+        for (const auto& [neg, i] : near) {
+            if (nl >= 8) break;
+            const f3::PointLight& L = lights[i];
+            std::memcpy(&lpos[nl * 3], L.pos, 12);
+            std::memcpy(&lcol[nl * 3], L.color, 12);
+            lrad[nl] = L.radius;
+            ++nl;
+        }
+    }
+    glUniform1i(app.uLightCount, nl);
+    if (nl > 0) {
+        glUniform3fv(app.uLightPos, nl, lpos);
+        glUniform3fv(app.uLightColor, nl, lcol);
+        glUniform1fv(app.uLightRadius, nl, lrad);
+    }
+    const f3::PlayerBody& b = *app.body;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass == 1) {
+            glEnable(GL_BLEND);
+            glDepthMask(GL_FALSE);
+        }
+        for (const GpuShape& g : app.bodyShapes) {
+            if (g.blend != (pass == 1) || !g.skinned || !b.visible[size_t(g.shape)]) continue;
+            const std::vector<float>& rows = app.bodyPalette[size_t(g.shape)];
+            if (rows.empty()) continue;
+            glUniform1i(app.uSkinned, 1);
+            glUniform4fv(app.uBones, GLsizei(rows.size() / 4), rows.data());
+            GLuint tex = g.texture >= 0 ? app.bodyTextures[size_t(g.texture)] : 0;
+            glUniform1i(app.uHasTex, tex ? 1 : 0);
+            glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
+            glUniform1f(app.uAlphaRef, g.alphaRef);
+            glUniform1f(app.uMatAlpha, g.matAlpha);
+            glUniform3fv(app.uEmissive, 1, g.emissive);
+            if (g.doubleSided) glDisable(GL_CULL_FACE);
+            else glEnable(GL_CULL_FACE);
+            if (pass == 1) glBlendFunc(g.src, g.dst);
+            glUniform1i(app.uAdditive, g.blend && g.dst == GL_ONE ? 1 : 0);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glBindVertexArray(g.vao);
+            glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+        }
+    }
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+    glBindVertexArray(0);
+}
+
 void renderFrame(App& app) {
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState fs{XR_TYPE_FRAME_STATE};
@@ -1269,6 +1489,7 @@ void renderFrame(App& app) {
         app.exterior.update(app.player);  // pide celdas alrededor del jugador y sube un poco a la GPU
     }
     uploadSome(app);
+    uploadBody(app);
 
     XrViewLocateInfo vli{XR_TYPE_VIEW_LOCATE_INFO};
     vli.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -1300,6 +1521,7 @@ void renderFrame(App& app) {
         pipboyUpdate(app.pip, app.session, app.space, fs.predictedDisplayTime, double(fs.predictedDisplayTime) * 1e-9, info);
     }
     updatePointer(app, fs.predictedDisplayTime);
+    updateBody(app, fs.predictedDisplayTime, headYaw, headPos);
     {
         XrPosef head = views[0].pose;
         head.position = headPos;
@@ -1418,6 +1640,15 @@ void renderFrame(App& app) {
                 glDisable(GL_BLEND);
                 glDepthMask(GL_TRUE);
                 glBindVertexArray(0);
+            }
+            {
+                // Mismos planos que el mundo pintado (comparten el búfer de profundidad)
+                bool ext = app.exterior.active();
+                Mat4 bodyVp = projection(views[e].fov, ext ? 0.1f : 0.05f, ext ? f3x::ExteriorView::kFarMeters : 400.0f) *
+                              viewFromPose(views[e].pose) * w2s;
+                float eye[3];
+                stageToWorld(app, views[e].pose.position, eye);
+                drawBody(app, bodyVp, eye);
             }
             {
                 Mat4 eyeVp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose);

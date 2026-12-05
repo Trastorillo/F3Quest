@@ -56,6 +56,8 @@ public:
     void draw(const float vp[16], const float eye[3]);
     // Color del cielo (lineal) para borrar la pantalla
     const float* skyColor() const { return light_.fogColor; }
+    // Luz y niebla del exterior (para pintar con ellas lo que no es del mundo: el cuerpo del jugador)
+    const f3::CellScene& lighting() const { return light_; }
 
     // Colisiones (las de la celda donde está el punto: terreno + objetos)
     bool groundHeight(float x, float y, float zTop, float zBottom, float& z) const;
