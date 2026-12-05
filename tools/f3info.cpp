@@ -306,8 +306,44 @@ int main(int argc, char** argv) {
             if (p[0] > ax + CollisionWorld::kRadius) ++crossed;  // acabó al otro lado
             minGap = std::min(minGap, closest);
         }
-        std::printf("  probados %d, atravesados %d, distancia mínima al centro %.1f (cilindros %.0f + %.0f)\n", tested,
-                    crossed, tested ? minGap : 0.0f, CollisionWorld::kRadius, CollisionWorld::kActorRadius);
+        std::printf("  probados %d, atravesados %d, distancia mínima al centro %.1f (jugador %.0f)\n", tested,
+                    crossed, tested ? minGap : 0.0f, CollisionWorld::kRadius);
+        // Tamaño de cada cilindro (sale de la caja del modelo)
+        for (size_t i = 0; i < cw.actorCount() && i < 12; ++i) {
+            int pi;
+            float r, h;
+            cw.actorCylinder(i, pi, r, h);
+            const Placement& a = sc.placements[size_t(pi)];
+            const Record* base = esm.byFormId(a.baseId);
+            std::printf("    %-28s radio %5.1f alto %5.1f\n", base ? esm.editorId(*base).c_str() : "?", r, h);
+        }
+        // Salto en el sitio desde el inicio: altura máxima, tiempo en el aire y que vuelva al mismo suelo
+        {
+            float p[3] = {start[0], start[1], start[2]}, vz = CollisionWorld::jumpVelocity();
+            float top = p[2];
+            int frames = 0;
+            bool landed = false;
+            for (; frames < int(3.0f / dt); ++frames) {
+                landed = cw.move(p, 0, 0, vz, dt) && frames > 0;
+                top = std::max(top, p[2]);
+                if (landed) break;
+            }
+            std::printf("salto: v0 %.0f u/s, sube %.1f (esperado %.0f), en el aire %.2f s, aterriza %s a z %.1f (salió de %.1f)\n",
+                        CollisionWorld::jumpVelocity(), top - start[2], CollisionWorld::kJumpHeight, frames * dt,
+                        landed ? "sí" : "NO", p[2], start[2]);
+            // Salto andando hacia delante, con techo: no debe atravesar nada ni quedarse flotando
+            float q[3] = {start[0], start[1], start[2]};
+            float a = sc.spawnYaw;
+            int jumps = 0, stuckAir = 0;
+            float vz2 = 0;
+            for (int i = 0; i < int(seconds / dt); ++i) {
+                bool on = cw.move(q, std::sin(a) * speed * dt, std::cos(a) * speed * dt, vz2, dt);
+                if (on) { vz2 = CollisionWorld::jumpVelocity(); ++jumps; stuckAir = 0; }
+                else if (++stuckAir > int(2.0f / dt)) break;
+            }
+            std::printf("saltando hacia delante %.0f s: %d saltos, %s\n", seconds, jumps,
+                        stuckAir > int(2.0f / dt) ? "SE QUEDA EN EL AIRE" : "bien");
+        }
         std::printf("(%.1f s)\n", secs());
         return 0;
     }

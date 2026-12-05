@@ -309,6 +309,8 @@ struct App {
     bool snapTurn = false;
     bool snapLatched = false;
     float velZ = 0;
+    bool onGround = false;   // pisa suelo (se puede saltar)
+    bool jumpLatched = false;
     PipBoy pip;  // menú de muñeca
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
     bool useLatched = false;
@@ -1088,6 +1090,18 @@ void updatePointer(App& app, XrTime now) {
     app.markLatched = down;
 }
 
+// Salto: stick derecho hacia arriba (sin mucho giro a los lados), solo desde el suelo y una vez por pulsación
+void jump(App& app, const XrActionStateVector2f& tv) {
+    float x = tv.isActive ? tv.currentState.x : 0.0f, y = tv.isActive ? tv.currentState.y : 0.0f;
+    bool up = y > 0.75f && std::fabs(x) < 0.5f;
+    if (up && !app.jumpLatched && app.onGround) {
+        app.velZ = f3::CollisionWorld::jumpVelocity();
+        app.onGround = false;
+    }
+    if (y < 0.4f) app.jumpLatched = false;
+    else if (up) app.jumpLatched = true;
+}
+
 void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
     XrActiveActionSet aas{app.actionSet, XR_NULL_PATH};
     XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO};
@@ -1168,14 +1182,16 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
                 app.player[2] = body[2] = ground;
                 app.exteriorSnap = false;
             }
-            app.exterior.move(body, dx, dy, app.velZ, dt);
+            jump(app, tv);
+            app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
             app.player[0] = body[0] - offX;
             app.player[1] = body[1] - offY;
             app.player[2] = body[2];
         }
     } else if (app.ready && app.loaded && dt > 0) {
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
-        app.loaded->collision.move(body, dx, dy, app.velZ, dt);
+        jump(app, tv);
+        app.onGround = app.loaded->collision.move(body, dx, dy, app.velZ, dt);
         app.player[0] = body[0] - offX;
         app.player[1] = body[1] - offY;
         app.player[2] = body[2];

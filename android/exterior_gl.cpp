@@ -1176,6 +1176,17 @@ bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt)
     float vz = velZ;
     c->data->collision.move(pos, dx, dy, vz, dt);
     pos[2] = z0;
+    // Personajes de las celdas vecinas (los de la propia ya los ha mirado move)
+    {
+        int cx = int(std::floor(pos[0] / f3::kExteriorCellSize)), cy = int(std::floor(pos[1] / f3::kExteriorCellSize));
+        for (int oy = -1; oy <= 1; ++oy)
+            for (int ox = -1; ox <= 1; ++ox) {
+                auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, cx + ox, cy + oy));
+                if (it == cells_.end() || !it->second.uploaded || &it->second == c) continue;
+                it->second.data->collision.pushOutActors(pos);
+            }
+    }
+    const bool rising = velZ > 0;  // saltando: no se pega al suelo hasta que empiece a caer
     // Lo que se sube andando: escombros y trozos de carretera (en el juego la cápsula se sube a ellos)
     const float climb = wasOnGround ? kExteriorStep : f3::CollisionWorld::kStepHeight;
     float ground = -1e30f, h;
@@ -1184,13 +1195,19 @@ bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt)
     if (terrainHeight(pos[0], pos[1], h) && h <= z0 + climb && h > ground) { ground = h; has = true; }
     bool onGround = false;
     // De pie: se sigue el suelo, también cuesta abajo (hasta 2 escalones) en vez de caer a saltos
-    if (has && (ground >= z0 - 2.0f || (wasOnGround && z0 - ground < f3::CollisionWorld::kStepHeight * 2))) {
+    if (!rising && has && (ground >= z0 - 2.0f || (wasOnGround && z0 - ground < f3::CollisionWorld::kStepHeight * 2))) {
         pos[2] = ground;
         velZ = 0;
         onGround = true;
     } else {
         velZ -= kGravity * dt;
         float nz = z0 + velZ * dt;
+        float top;
+        if (velZ > 0 && c->data->collision.ceilingHeight(pos[0], pos[1], z0 + f3::CollisionWorld::kHeight - 1.0f,
+                                                         nz + f3::CollisionWorld::kHeight, top)) {
+            nz = std::max(z0, top - f3::CollisionWorld::kHeight);
+            velZ = 0;
+        }
         if (has && nz <= ground) {
             nz = ground;
             velZ = 0;
