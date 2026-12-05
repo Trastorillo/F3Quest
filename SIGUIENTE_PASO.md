@@ -89,14 +89,14 @@ Hecho el 5 de diciembre de 2026 y probado en el PC; **falta probarlo en las gafa
 - **Colisión con personajes:** cada cilindro sale de la caja de su modelo (radio ≈ 0,25·(ancho+fondo), alto =
   Z máx.), así que una cucaracha ya no ocupa lo mismo que un behemoth. En el exterior también chocan los de las
   8 celdas vecinas (`CollisionWorld::pushOutActors`). `f3info walk <Data> Vault101d`: 7 de 7 sin atravesar.
-- **Salto:** stick derecho hacia arriba, solo desde el suelo. fJumpHeightMin no viene en Fallout3.esm: se usan
+- **Salto:** botón Y (como en la consola; los controles están en la tabla del README), solo desde el suelo. fJumpHeightMin no viene en Fallout3.esm: se usan
   64 unidades (~0,9 m) con la gravedad del motor (1400 u/s²). Mientras sube no se pega al suelo y el techo lo
   para (`CollisionWorld::ceilingHeight`). `f3info walk` lo mide: sube 61, 0,58 s en el aire.
 - **Cuerpo** (`src/world/player_body.*`, pintado en `android/main.cpp`): el NPC_ Player con `VaultSuit101`, su
   Pip-Boy y el guante, sin las formas de la cabeza. Va bajo los ojos (la cabeza 10 unidades por detrás), gira con
   la cabeza pasados ~35° y se hunde si el jugador se agacha. Brazos con IK de dos huesos a la pose de agarre de
   cada mando; el antebrazo coge el giro de la muñeca (el Pip-Boy la sigue), el brazo se estira hasta un 20 % y
-  los dedos se cierran sobre el mando. El stick izquierdo pulsado enseña o esconde el cuerpo.
+  los dedos se cierran sobre el mando.
   `f3info body <Data> <salida>` monta y posa el cuerpo con mandos de prueba y deja PNG de frente y desde los ojos.
 
 Lo siguiente:

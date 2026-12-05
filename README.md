@@ -24,10 +24,10 @@ Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu pro
 - VR: carga una celda interior (por defecto `Vault101d`) y la pinta a escala real con sus texturas, materiales,
   transparencias y la iluminación de la celda (ambiente, direccional y hasta 8 luces por objeto, por vértice), con
   la niebla lineal de la celda.
-- Controles: stick izquierdo para andar (hacia donde miras), stick derecho para girar (suave o por saltos de 45°).
+- Controles: los de Fallout 3 en consola, pasados a los mandos Touch (ver la tabla de abajo).
 - Colisiones con la geometría que se pinta: el suelo se sigue (escaleras y rampas de hasta ~40 cm por paso), las
   paredes frenan y se desliza a lo largo de ellas, y hay gravedad.
-- Puertas: mira una puerta de cerca (vibra un poco el mando derecho) y pulsa el **gatillo derecho** o **A** para
+- Puertas: mira una puerta de cerca (vibra un poco el mando derecho) y pulsa **A** (o el gatillo derecho) para
   cruzarla. Se carga la celda del otro lado. Las puertas que llevan al exterior todavía no funcionan (vibración larga).
 - Personajes (NPC_): se montan con su esqueleto, cuerpo, cabeza, ojos, pelo, ropa y Pip-Boy, y se colocan donde
   los pone el ESM. Por ahora salen quietos, en el primer fotograma de la animación de reposo.
@@ -36,6 +36,27 @@ Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu pro
 - Sonido (si está `Fallout - Sound.bsa`): el ambiente de cada celda (su espacio acústico), los emisores colocados
   y las actividades y luces que zumban, en 3D respecto a la cabeza (nivel y retardo entre oídos y sombra de la
   cabeza), los sonidos de las puertas y la música de la celda (los MP3 sueltos de `Data/Music`). Sale por AAudio.
+
+## Controles
+
+Como Fallout 3 en consola (Xbox 360 / PS3; no salió en PS4): cada acción va al botón que ocupa el mismo sitio en
+los mandos Touch. Lo que aún no existe en el port queda reservado.
+
+| Mando Touch | Fallout 3 en consola | En F3Quest |
+|---|---|---|
+| Stick izquierdo | Moverse | Andar hacia donde miras |
+| Stick izquierdo pulsado | Agacharse (sigilo) | Reservado |
+| Stick derecho | Cámara | Girar (suave o por saltos de 45°, según el ajuste del lanzador) |
+| Stick derecho pulsado | Cambiar de cámara | Puntero láser de depuración (solo en el exterior) |
+| A | Activar | Abrir y cruzar puertas |
+| B | Pip-Boy | Abrir y cerrar el Pip-Boy |
+| X | Recargar | Con el Pip-Boy abierto, cambiar de pestaña |
+| Y | Saltar | Saltar |
+| Gatillo derecho | Disparar | Sin armas todavía: también activa. Con el puntero de depuración, marca el objeto en el registro |
+| Gatillo izquierdo | Apuntar | Reservado |
+| Agarres | Granada / V.A.T.S. | Reservados |
+
+Los brazos del cuerpo siguen a los mandos; el Pip-Boy va en la muñeca izquierda.
 
 ## Qué falta
 

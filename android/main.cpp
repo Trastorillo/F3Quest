@@ -279,6 +279,9 @@ struct App {
     Swapchain swapchains[2];
     std::vector<XrViewConfigurationView> viewConfigs;
     XrActionSet actionSet = XR_NULL_HANDLE;
+    // Controles como en Fallout 3 de consola (ver README): stick izq. andar, stick der. girar, A activar,
+    // Y saltar, B Pip-Boy, gatillo derecho disparar (sin armas todavía: también activa)
+    XrAction jumpAction = XR_NULL_HANDLE, fireAction = XR_NULL_HANDLE;
     XrAction moveAction = XR_NULL_HANDLE, turnAction = XR_NULL_HANDLE, useAction = XR_NULL_HANDLE,
              hapticAction = XR_NULL_HANDLE;
     XrPath rightHand = XR_NULL_PATH;
@@ -330,9 +333,7 @@ struct App {
     std::vector<GLuint> bodyTextures;
     f3::BodyPoseState bodyState;
     std::vector<std::vector<float>> bodyPalette;  // por forma
-    bool bodyOn = true;  // el stick izquierdo pulsado lo enseña o lo esconde
-    bool bodyToggleLatched = false;
-    XrAction handPoseAction = XR_NULL_HANDLE, bodyToggleAction = XR_NULL_HANDLE;
+    XrAction handPoseAction = XR_NULL_HANDLE;
     XrPath handPath[2] = {XR_NULL_PATH, XR_NULL_PATH};
     XrSpace gripSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 
@@ -814,12 +815,18 @@ bool initXr(App& app) {
     std::strcpy(ac.actionName, "girar");
     std::strcpy(ac.localizedActionName, "Girar");
     xrCreateAction(app.actionSet, &ac, &app.turnAction);
-    // Usar (puertas): gatillo derecho o botón A
+    // Activar (puertas): A, como en la consola. Saltar: Y. Disparar: gatillo derecho.
     xrStringToPath(app.instance, "/user/hand/right", &app.rightHand);
     ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
     std::strcpy(ac.actionName, "usar");
-    std::strcpy(ac.localizedActionName, "Usar");
+    std::strcpy(ac.localizedActionName, "Activar");
     xrCreateAction(app.actionSet, &ac, &app.useAction);
+    std::strcpy(ac.actionName, "saltar");
+    std::strcpy(ac.localizedActionName, "Saltar");
+    xrCreateAction(app.actionSet, &ac, &app.jumpAction);
+    std::strcpy(ac.actionName, "disparar");
+    std::strcpy(ac.localizedActionName, "Disparar");
+    xrCreateAction(app.actionSet, &ac, &app.fireAction);
     ac.actionType = XR_ACTION_TYPE_VIBRATION_OUTPUT;
     ac.countSubactionPaths = 1;
     ac.subactionPaths = &app.rightHand;
@@ -837,10 +844,10 @@ bool initXr(App& app) {
     std::strcpy(ac.actionName, "puntero");
     std::strcpy(ac.localizedActionName, "Puntero");
     xrCreateAction(app.actionSet, &ac, &app.pointerToggleAction);
-    XrPath rightAim, bClick, rightStickClick;
+    XrPath rightAim, yClick, rightStickClick;
     xrStringToPath(app.instance, "/user/hand/right/input/thumbstick/click", &rightStickClick);
     xrStringToPath(app.instance, "/user/hand/right/input/aim/pose", &rightAim);
-    xrStringToPath(app.instance, "/user/hand/right/input/b/click", &bClick);
+    xrStringToPath(app.instance, "/user/hand/left/input/y/click", &yClick);
     XrPath profile, leftStick, rightStick, rightTrigger, aClick, rightHaptic;
     xrStringToPath(app.instance, "/interaction_profiles/oculus/touch_controller", &profile);
     xrStringToPath(app.instance, "/user/hand/left/input/thumbstick", &leftStick);
@@ -849,10 +856,11 @@ bool initXr(App& app) {
     xrStringToPath(app.instance, "/user/hand/right/input/a/click", &aClick);
     xrStringToPath(app.instance, "/user/hand/right/output/haptic", &rightHaptic);
     std::vector<XrActionSuggestedBinding> b = {{app.moveAction, leftStick}, {app.turnAction, rightStick},
-                                               {app.useAction, rightTrigger}, {app.useAction, aClick},
+                                               {app.useAction, aClick}, {app.fireAction, rightTrigger},
+                                               {app.jumpAction, yClick},
                                                {app.hapticAction, rightHaptic}, {app.aimAction, rightAim},
-                                               {app.markAction, bClick}, {app.pointerToggleAction, rightStickClick}};
-    // Cuerpo: pose de agarre de las dos manos (los brazos van a los mandos); stick izquierdo pulsado: enseñarlo o no
+                                               {app.markAction, rightTrigger}, {app.pointerToggleAction, rightStickClick}};
+    // Cuerpo: pose de agarre de las dos manos (los brazos van a los mandos)
     xrStringToPath(app.instance, "/user/hand/left", &app.handPath[0]);
     xrStringToPath(app.instance, "/user/hand/right", &app.handPath[1]);
     ac.actionType = XR_ACTION_TYPE_POSE_INPUT;
@@ -861,20 +869,14 @@ bool initXr(App& app) {
     std::strcpy(ac.actionName, "manos");
     std::strcpy(ac.localizedActionName, "Manos");
     xrCreateAction(app.actionSet, &ac, &app.handPoseAction);
-    ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
     ac.countSubactionPaths = 0;
     ac.subactionPaths = nullptr;
-    std::strcpy(ac.actionName, "cuerpo");
-    std::strcpy(ac.localizedActionName, "Ver el cuerpo");
-    xrCreateAction(app.actionSet, &ac, &app.bodyToggleAction);
     {
-        XrPath gl, gr, leftStickClick;
+        XrPath gl, gr;
         xrStringToPath(app.instance, "/user/hand/left/input/grip/pose", &gl);
         xrStringToPath(app.instance, "/user/hand/right/input/grip/pose", &gr);
-        xrStringToPath(app.instance, "/user/hand/left/input/thumbstick/click", &leftStickClick);
         b.push_back({app.handPoseAction, gl});
         b.push_back({app.handPoseAction, gr});
-        b.push_back({app.bodyToggleAction, leftStickClick});
     }
     pipboyCreateActions(app.pip, app.instance, app.session, app.actionSet, b);
     XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
@@ -1109,7 +1111,7 @@ void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
 }
 
 // Puntero láser de depuración en el exterior: se enciende y apaga pulsando el stick derecho. El rayo del mando
-// derecho señala objetos y B escribe en el registro qué es cada uno (para localizar los fallos de las pruebas).
+// derecho señala objetos y el gatillo derecho escribe en el registro qué es cada uno (para localizar los fallos de las pruebas).
 // Va después de mover al jugador.
 void updatePointer(App& app, XrTime now) {
     if (!app.exterior.active() || app.aimSpace == XR_NULL_HANDLE) return;
@@ -1154,16 +1156,18 @@ void updatePointer(App& app, XrTime now) {
     app.markLatched = down;
 }
 
-// Salto: stick derecho hacia arriba (sin mucho giro a los lados), solo desde el suelo y una vez por pulsación
-void jump(App& app, const XrActionStateVector2f& tv) {
-    float x = tv.isActive ? tv.currentState.x : 0.0f, y = tv.isActive ? tv.currentState.y : 0.0f;
-    bool up = y > 0.75f && std::fabs(x) < 0.5f;
-    if (up && !app.jumpLatched && app.onGround) {
+// Salto: botón Y (como en la consola), solo desde el suelo y una vez por pulsación
+void jump(App& app) {
+    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+    gi.action = app.jumpAction;
+    XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
+    xrGetActionStateBoolean(app.session, &gi, &st);
+    bool down = st.isActive && st.currentState;
+    if (down && !app.jumpLatched && app.onGround) {
         app.velZ = f3::CollisionWorld::jumpVelocity();
         app.onGround = false;
     }
-    if (y < 0.4f) app.jumpLatched = false;
-    else if (up) app.jumpLatched = true;
+    app.jumpLatched = down;
 }
 
 void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
@@ -1179,9 +1183,14 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     gi.action = app.turnAction;
     xrGetActionStateVector2f(app.session, &gi, &tv);
 
-    XrActionStateBoolean use{XR_TYPE_ACTION_STATE_BOOLEAN};
+    XrActionStateBoolean use{XR_TYPE_ACTION_STATE_BOOLEAN}, fire{XR_TYPE_ACTION_STATE_BOOLEAN};
     gi.action = app.useAction;
     xrGetActionStateBoolean(app.session, &gi, &use);
+    gi.action = app.fireAction;
+    xrGetActionStateBoolean(app.session, &gi, &fire);
+    // Sin armas todavía, el gatillo también activa (salvo con el puntero de depuración, que lo usa para marcar)
+    bool usePressed = (use.isActive && use.currentState) ||
+                      (fire.isActive && fire.currentState && !(app.pointerOn && app.exterior.active()));
 
     float dt = app.lastTime ? float(double(now - app.lastTime) * 1e-9) : 0.0f;
     app.lastTime = now;
@@ -1246,7 +1255,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
                 app.player[2] = body[2] = ground;
                 app.exteriorSnap = false;
             }
-            jump(app, tv);
+            jump(app);
             app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
             app.player[0] = body[0] - offX;
             app.player[1] = body[1] - offY;
@@ -1254,7 +1263,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         }
     } else if (app.ready && app.loaded && dt > 0) {
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
-        jump(app, tv);
+        jump(app);
         app.onGround = app.loaded->collision.move(body, dx, dy, app.velZ, dt);
         app.player[0] = body[0] - offX;
         app.player[1] = body[1] - offY;
@@ -1276,7 +1285,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         f3x::ExteriorView::DoorRef aimed = app.exterior.aimedDoor(eye, app.playerYaw + headYaw);
         if (aimed.valid() && aimed != app.aimedExtDoor) haptic(app, 0.25f, 30);
         app.aimedExtDoor = aimed;
-        bool pressed = use.isActive && use.currentState;
+        bool pressed = usePressed;
         if (pressed && !app.useLatched && aimed.valid()) useExteriorDoor(app, aimed);
         app.useLatched = pressed;
     } else if (app.ready && app.loaded) {
@@ -1286,7 +1295,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         int aimed = aimedDoor(*app.loaded, eye, app.playerYaw + headYaw);
         if (aimed >= 0 && aimed != app.aimedDoor) haptic(app, 0.25f, 30);  // aviso suave: se puede usar
         app.aimedDoor = aimed;
-        bool pressed = use.isActive && use.currentState;
+        bool pressed = usePressed;
         if (pressed && !app.useLatched && aimed >= 0) useDoor(app, app.loaded->scene.doors[size_t(aimed)]);
         app.useLatched = pressed;
     }
@@ -1352,15 +1361,8 @@ void uploadBody(App& app) {
 
 // Pose del cuerpo en este fotograma: bajo los ojos, con las manos en los mandos. Va después de mover al jugador.
 void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
-    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
-    gi.action = app.bodyToggleAction;
-    XrActionStateBoolean tog{XR_TYPE_ACTION_STATE_BOOLEAN};
-    xrGetActionStateBoolean(app.session, &gi, &tog);
-    bool down = tog.isActive && tog.currentState;
-    if (down && !app.bodyToggleLatched) app.bodyOn = !app.bodyOn;
-    app.bodyToggleLatched = down;
     app.bodyPalette.clear();
-    if (!app.bodyUp || !app.bodyOn || !(app.ready || app.exterior.active())) return;
+    if (!app.bodyUp || !(app.ready || app.exterior.active())) return;
     const f3::PlayerBody& b = *app.body;
     f3::BodyPoseInput in;
     stageToWorld(app, headPos, in.eye);

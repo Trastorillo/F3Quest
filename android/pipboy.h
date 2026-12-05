@@ -1,5 +1,5 @@
 // Menú de muñeca (prototipo): un panel plano sobre el antebrazo izquierdo, con pestañas de texto.
-// Se abre y se cierra con Y; X cambia de pestaña. Va aparte de main.cpp para no mezclarse con el resto.
+// Se abre y se cierra con B (como en la consola); X cambia de pestaña. Va aparte de main.cpp para no mezclarse con el resto.
 #pragma once
 #include <GLES3/gl3.h>
 #include <openxr/openxr.h>

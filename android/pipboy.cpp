@@ -143,7 +143,7 @@ void redraw(PipBoy& pb, const PipInfo& info, float fps) {
         text(px, 1, 4, "LA RADIO LLEGARA CON EL SONIDO");
     }
     fill(px, 0, kTexH - kCellH - 4, kTexW, kTexH - kCellH - 2, kInk);
-    text(px, 1, kTexH / kCellH - 1, "Y: CERRAR   X: PESTANA");
+    text(px, 1, kTexH / kCellH - 1, "B: CERRAR   X: PESTANA");
     // Líneas de barrido: una de cada tres filas algo más oscura
     for (int y = 0; y < kTexH; y += 3)
         for (int x = 0; x < kTexW; ++x) {
@@ -219,12 +219,13 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
     std::strcpy(ac.localizedActionName, "Cambiar de pestaña");
     xrCreateAction(set, &ac, &pb.tabAction);
 
-    XrPath grip, y, x;
+    // Como en la consola: B abre y cierra el Pip-Boy. X cambia de pestaña (solo con el Pip-Boy abierto).
+    XrPath grip, b, x;
     xrStringToPath(instance, "/user/hand/left/input/grip/pose", &grip);
-    xrStringToPath(instance, "/user/hand/left/input/y/click", &y);
+    xrStringToPath(instance, "/user/hand/right/input/b/click", &b);
     xrStringToPath(instance, "/user/hand/left/input/x/click", &x);
     bindings.push_back({pb.poseAction, grip});
-    bindings.push_back({pb.toggleAction, y});
+    bindings.push_back({pb.toggleAction, b});
     bindings.push_back({pb.tabAction, x});
 
     XrActionSpaceCreateInfo si{XR_TYPE_ACTION_SPACE_CREATE_INFO};
