@@ -125,6 +125,7 @@ private:
     void freeCell(Cell& c);
     const Cell* objectsCellAt(float x, float y) const;
     bool terrainHeight(float x, float y, float& h) const;
+    bool objectGround(float x, float y, float zTop, float zBottom, float& z) const;  // objetos de esta celda y vecinas
     static constexpr float kExteriorStep = 56.0f;  // ~80 cm: lo que se sube andando en el exterior (objetos)
     struct Blended {
         float dist2;

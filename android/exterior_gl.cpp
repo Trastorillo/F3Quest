@@ -1109,12 +1109,29 @@ bool ExteriorView::terrainHeight(float x, float y, float& h) const {
     return false;
 }
 
-bool ExteriorView::groundHeight(float x, float y, float zTop, float zBottom, float& z) const {
-    // El más alto entre los objetos (colisión de la celda) y el terreno (campo de alturas)
-    const Cell* c = objectsCellAt(x, y);
+bool ExteriorView::objectGround(float x, float y, float zTop, float zBottom, float& z) const {
+    // Suelo de objetos en (x, y): la celda del punto y sus 8 vecinas (los objetos grandes cruzan el borde)
+    int cx = f3::cellCoord(x), cy = f3::cellCoord(y);
     bool found = false;
     float best = zBottom, h;
-    if (c && c->data->collision.groundHeight(x, y, zTop, zBottom, h)) { best = h; found = true; }
+    for (int oy = -1; oy <= 1; ++oy)
+        for (int ox = -1; ox <= 1; ++ox) {
+            auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, cx + ox, cy + oy));
+            if (it == cells_.end() || !it->second.uploaded) continue;
+            if (it->second.data->collision.groundHeight(x, y, zTop, best, h) && h >= best) {
+                best = h;
+                found = true;
+            }
+        }
+    if (found) z = best;
+    return found;
+}
+
+bool ExteriorView::groundHeight(float x, float y, float zTop, float zBottom, float& z) const {
+    // El más alto entre los objetos (colisión de la celda) y el terreno (campo de alturas)
+    bool found = false;
+    float best = zBottom, h;
+    if (objectGround(x, y, zTop, zBottom, h)) { best = h; found = true; }
     if (terrainHeight(x, y, h) && h <= zTop && h >= best) { best = h; found = true; }
     if (found) z = best;
     return found;
@@ -1130,9 +1147,9 @@ bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt)
     bool onGround = c->data->collision.move(pos, dx, dy, velZ, dt);
     // Escalón del exterior: piedras, escombros y trozos de carretera más altos que el escalón normal (en el juego
     // la cápsula se sube a ellos). Solo andando por el suelo y sobre suelos de objetos, no paredes.
+    // Se miran también las celdas vecinas: un objeto es de la celda donde está su origen, pero puede asomar a la de al lado.
     float step;
-    if ((wasOnGround || onGround) &&
-        c->data->collision.groundHeight(pos[0], pos[1], pos[2] + kExteriorStep, pos[2] + 1.0f, step)) {
+    if ((wasOnGround || onGround) && objectGround(pos[0], pos[1], pos[2] + kExteriorStep, pos[2] + 1.0f, step)) {
         pos[2] = step;
         velZ = 0;
         onGround = true;
