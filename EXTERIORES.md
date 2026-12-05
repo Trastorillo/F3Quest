@@ -50,6 +50,10 @@ apoyados en él (la vista previa solo pinta la textura base de cada cuadrante, n
 En la pantalla de inicio, como celda escribe `@Wasteland -3 -1` (mundo, x, y) para empezar directamente fuera.
 También se puede salir por cualquier puerta que dé al exterior.
 
+Puntero de depuración: en el exterior sale un rayo rojo del mando derecho y el objeto al que apunta se resalta.
+Con el botón B se escribe en el registro una línea `MARCA n:` con la referencia, el objeto base, el modelo, la
+forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra fuerte si ha señalado un objeto.
+
 ## Pendiente / por comprobar
 
 - `kLandTextureTile` (cada cuántas unidades se repite la textura del suelo, ahora 512): ajustarlo a ojo en las

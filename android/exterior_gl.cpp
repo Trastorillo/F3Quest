@@ -887,7 +887,204 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
     glEnable(GL_CULL_FACE);
+    if (pointerOn_) drawPointer();
     glBindVertexArray(0);
+}
+
+// ---------------------------------------------------------------- puntero de depuración
+
+namespace {
+// Rayo contra triángulo (Möller-Trumbore). Devuelve la distancia o -1.
+float rayTri(const float o[3], const float d[3], const float a[3], const float b[3], const float c[3]) {
+    float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    float p[3] = {d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
+    float det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+    if (std::fabs(det) < 1e-9f) return -1;
+    float inv = 1.0f / det;
+    float t0[3] = {o[0] - a[0], o[1] - a[1], o[2] - a[2]};
+    float u = (t0[0] * p[0] + t0[1] * p[1] + t0[2] * p[2]) * inv;
+    if (u < 0 || u > 1) return -1;
+    float q[3] = {t0[1] * e1[2] - t0[2] * e1[1], t0[2] * e1[0] - t0[0] * e1[2], t0[0] * e1[1] - t0[1] * e1[0]};
+    float v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) * inv;
+    if (v < 0 || u + v > 1) return -1;
+    float t = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) * inv;
+    return t > 0 ? t : -1;
+}
+void xform(const float m[16], const float* v, float o[3]) {
+    for (int i = 0; i < 3; ++i) o[i] = m[i] * v[0] + m[4 + i] * v[1] + m[8 + i] * v[2] + m[12 + i];
+}
+}  // namespace
+
+void ExteriorView::setPointer(bool on, const float origin[3], const float dir[3]) {
+    pointerOn_ = on;
+    ptrPlacement_ = ptrShape_ = -1;
+    if (!on) return;
+    std::memcpy(ptrOrigin_, origin, sizeof(ptrOrigin_));
+    std::memcpy(ptrDir_, dir, sizeof(ptrDir_));
+    float best = kPointerRange;
+    for (const auto& [k, c] : cells_) {
+        if (!c.uploaded || c.data->kind != f3::ExteriorKind::Objects) continue;
+        const f3::CellScene& sc = c.data->scene;
+        for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
+            const f3::Placement& p = sc.placements[pi];
+            if (p.hidden || size_t(p.model) >= sc.models.size()) continue;
+            // Primero la esfera envolvente
+            float oc[3] = {p.center[0] - origin[0], p.center[1] - origin[1], p.center[2] - origin[2]};
+            float t = oc[0] * dir[0] + oc[1] * dir[1] + oc[2] * dir[2];
+            float d2 = oc[0] * oc[0] + oc[1] * oc[1] + oc[2] * oc[2] - t * t;
+            if (p.radius > 0 && (d2 > p.radius * p.radius || t + p.radius < 0 || t - p.radius > best)) continue;
+            const f3::NifModel& nm = sc.models[size_t(p.model)];
+            for (size_t si = 0; si < nm.shapes.size(); ++si) {
+                const f3::NifShape& sh = nm.shapes[si];
+                for (size_t i = 0; i + 2 < sh.indices.size(); i += 3) {
+                    float a[3], b[3], cc[3];
+                    xform(p.m, &sh.positions[sh.indices[i] * 3], a);
+                    xform(p.m, &sh.positions[sh.indices[i + 1] * 3], b);
+                    xform(p.m, &sh.positions[sh.indices[i + 2] * 3], cc);
+                    float h = rayTri(origin, dir, a, b, cc);
+                    if (h > 0 && h < best) {
+                        best = h;
+                        ptrCell_ = k;
+                        ptrPlacement_ = int(pi);
+                        ptrShape_ = int(si);
+                    }
+                }
+            }
+        }
+    }
+    ptrDist_ = best;
+    for (int i = 0; i < 3; ++i) ptrHit_[i] = origin[i] + dir[i] * best;
+}
+
+bool ExteriorView::markPointed() {
+    if (!pointerOn_) return false;
+    ++marks_;
+    auto it = cells_.find(ptrCell_);
+    if (ptrPlacement_ < 0 || it == cells_.end() || size_t(ptrPlacement_) >= it->second.data->scene.placements.size()) {
+        XLOGI("MARCA %u: nada a menos de %.0f; punto (%.0f, %.0f, %.0f)", marks_, double(kPointerRange),
+              double(ptrHit_[0]), double(ptrHit_[1]), double(ptrHit_[2]));
+        return false;
+    }
+    const f3::ExteriorCell& d = *it->second.data;
+    const f3::Placement& p = d.scene.placements[size_t(ptrPlacement_)];
+    if (ptrPlacement_ == d.terrainPlacement) {
+        XLOGI("MARCA %u: terreno de la celda %d,%d en (%.0f, %.0f, %.0f), cuadrante %d", marks_, d.x, d.y,
+              double(ptrHit_[0]), double(ptrHit_[1]), double(ptrHit_[2]), ptrShape_);
+        return true;
+    }
+    std::string base = "?", type = "?";
+    if (esm_) {
+        if (const f3::Record* r = esm_->byFormId(p.baseId)) {
+            base = esm_->editorId(*r);
+            type.assign(reinterpret_cast<const char*>(&r->type), 4);
+        }
+    }
+    const f3::NifModel& nm = d.scene.models[size_t(p.model)];
+    if (size_t(ptrShape_) >= nm.shapes.size()) return false;
+    const f3::NifShape& sh = nm.shapes[size_t(ptrShape_)];
+    const std::string& key = size_t(p.model) < d.scene.modelKeys.size() ? d.scene.modelKeys[size_t(p.model)] : base;
+    XLOGI("MARCA %u: ref %08X, base %08X %s (%s), modelo %s, forma %d de %zu (textura '%s'%s%s%s%s), celda %d,%d, "
+          "objeto en (%.0f, %.0f, %.0f), punto (%.0f, %.0f, %.0f) a %.0f",
+          marks_, p.refId, p.baseId, base.c_str(), type.c_str(), key.c_str(), ptrShape_, nm.shapes.size(),
+          sh.diffuse.c_str(), sh.alphaTest ? ", recorte" : "", sh.alphaBlend ? ", mezcla" : "",
+          sh.doubleSided ? ", dos caras" : "", sh.mirrored ? ", espejo" : "", d.x, d.y, double(p.m[12]),
+          double(p.m[13]), double(p.m[14]), double(ptrHit_[0]), double(ptrHit_[1]), double(ptrHit_[2]),
+          double(ptrDist_));
+    return true;
+}
+
+void ExteriorView::drawPointer() {
+    // El rayo: un prisma fino de 3 caras, rojo y sin luz, del mando al punto (o hasta el alcance)
+    const float* o = ptrOrigin_;
+    const float* d = ptrDir_;
+    float up[3] = {0, 0, 1};
+    if (std::fabs(d[2]) > 0.9f) up[0] = 1, up[2] = 0;
+    float u[3] = {d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]};
+    float ul = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    for (float& x : u) x /= ul;
+    float v[3] = {d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]};
+    const float r = 0.5f, start = 8.0f;  // ~7 mm de grueso; empieza un poco por delante del mando
+    float ring[3][3];
+    for (int k = 0; k < 3; ++k) {
+        float a = float(k) * 2.0943951f;
+        for (int i = 0; i < 3; ++i) ring[k][i] = (std::cos(a) * u[i] + std::sin(a) * v[i]) * r;
+    }
+    float len = std::max(ptrDist_, start + 1.0f);
+    uint8_t buf[18 * 36] = {};
+    int n = 0;
+    auto put = [&](int k, float t) {
+        float pnt[3];
+        for (int i = 0; i < 3; ++i) pnt[i] = o[i] + d[i] * t + ring[k][i];
+        std::memcpy(buf + n * 36, pnt, 12);
+        std::memcpy(buf + n * 36 + 12, up, 12);
+        for (int i = 0; i < 4; ++i) buf[n * 36 + 32 + i] = 255;
+        ++n;
+    };
+    for (int k = 0; k < 3; ++k) {
+        int k2 = (k + 1) % 3;
+        put(k, start); put(k2, start); put(k2, len);
+        put(k, start); put(k2, len); put(k, len);
+    }
+    if (!ptrVao_) {
+        glGenVertexArrays(1, &ptrVao_);
+        glBindVertexArray(ptrVao_);
+        glGenBuffers(1, &ptrVbo_);
+        glBindBuffer(GL_ARRAY_BUFFER, ptrVbo_);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(buf), nullptr, GL_DYNAMIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 36, (void*)0);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 36, (void*)12);
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 36, (void*)24);
+        glEnableVertexAttribArray(3);
+        glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, 36, (void*)32);
+    }
+    glBindVertexArray(ptrVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, ptrVbo_);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(buf), buf);
+    const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const float noHole[4] = {1, 1, 0, 0};
+    glUniformMatrix4fv(ou_.model, 1, GL_FALSE, identity);
+    glUniform4fv(ou_.hole, 1, noHole);
+    glUniform1i(ou_.hasTex, 0);
+    glUniform1i(ou_.unlit, 1);
+    glUniform1f(ou_.alphaRef, -1);
+    glUniform1f(ou_.matAlpha, 1);
+    glUniform1i(ou_.additive, 0);
+    glUniform4f(ou_.tint, 1.6f, 0.1f, 0.1f, 1);
+    glDisable(GL_CULL_FACE);
+    glDrawArrays(GL_TRIANGLES, 0, n);
+
+    // Resalte del objeto señalado: se vuelve a pintar encima, sumando rojo
+    auto it = cells_.find(ptrCell_);
+    if (ptrPlacement_ >= 0 && it != cells_.end() && ptrPlacement_ != it->second.data->terrainPlacement &&
+        size_t(ptrPlacement_) < it->second.data->scene.placements.size()) {
+        const Cell& c = it->second;
+        const f3::Placement& p = c.data->scene.placements[size_t(ptrPlacement_)];
+        const Model* m = size_t(p.model) < c.models.size() ? c.models[size_t(p.model)] : nullptr;
+        if (m) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_ONE, GL_ONE);
+            glDepthMask(GL_FALSE);
+            glDepthFunc(GL_LEQUAL);
+            glUniformMatrix4fv(ou_.model, 1, GL_FALSE, p.m);
+            glUniform4f(ou_.tint, 0.5f, 0.08f, 0.0f, 1);
+            glUniform1i(ou_.additive, 1);
+            for (const Shape& g : m->shapes) {
+                glUniform1i(ou_.hasTex, 0);
+                glBindVertexArray(g.vao);
+                glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+            }
+            glDepthFunc(GL_LESS);
+            glDepthMask(GL_TRUE);
+            glUniform1i(ou_.additive, 0);
+            glDisable(GL_BLEND);
+        }
+    }
+    glUniform4f(ou_.tint, 1, 1, 1, 1);
+    glUniform1i(ou_.unlit, 0);
+    glEnable(GL_CULL_FACE);
 }
 
 const ExteriorView::Cell* ExteriorView::objectsCellAt(float x, float y) const {

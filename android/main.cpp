@@ -279,6 +279,10 @@ struct App {
     XrAction moveAction = XR_NULL_HANDLE, turnAction = XR_NULL_HANDLE, useAction = XR_NULL_HANDLE,
              hapticAction = XR_NULL_HANDLE;
     XrPath rightHand = XR_NULL_PATH;
+    // Puntero láser de depuración (exterior): pose del mando derecho y botón B para marcar
+    XrAction aimAction = XR_NULL_HANDLE, markAction = XR_NULL_HANDLE;
+    XrSpace aimSpace = XR_NULL_HANDLE;
+    bool markLatched = false;
 
     // Mundo
     GLuint program = 0;
@@ -734,6 +738,17 @@ bool initXr(App& app) {
     std::strcpy(ac.actionName, "vibrar");
     std::strcpy(ac.localizedActionName, "Vibrar");
     xrCreateAction(app.actionSet, &ac, &app.hapticAction);
+    ac.actionType = XR_ACTION_TYPE_POSE_INPUT;
+    std::strcpy(ac.actionName, "apuntar");
+    std::strcpy(ac.localizedActionName, "Apuntar");
+    xrCreateAction(app.actionSet, &ac, &app.aimAction);
+    ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+    std::strcpy(ac.actionName, "marcar");
+    std::strcpy(ac.localizedActionName, "Marcar");
+    xrCreateAction(app.actionSet, &ac, &app.markAction);
+    XrPath rightAim, bClick;
+    xrStringToPath(app.instance, "/user/hand/right/input/aim/pose", &rightAim);
+    xrStringToPath(app.instance, "/user/hand/right/input/b/click", &bClick);
     XrPath profile, leftStick, rightStick, rightTrigger, aClick, rightHaptic;
     xrStringToPath(app.instance, "/interaction_profiles/oculus/touch_controller", &profile);
     xrStringToPath(app.instance, "/user/hand/left/input/thumbstick", &leftStick);
@@ -743,7 +758,8 @@ bool initXr(App& app) {
     xrStringToPath(app.instance, "/user/hand/right/output/haptic", &rightHaptic);
     XrActionSuggestedBinding b[] = {{app.moveAction, leftStick}, {app.turnAction, rightStick},
                                     {app.useAction, rightTrigger}, {app.useAction, aClick},
-                                    {app.hapticAction, rightHaptic}};
+                                    {app.hapticAction, rightHaptic}, {app.aimAction, rightAim},
+                                    {app.markAction, bClick}};
     XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
     sb.interactionProfile = profile;
     sb.suggestedBindings = b;
@@ -753,6 +769,11 @@ bool initXr(App& app) {
     at.countActionSets = 1;
     at.actionSets = &app.actionSet;
     xrAttachSessionActionSets(app.session, &at);
+    XrActionSpaceCreateInfo asi{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+    asi.action = app.aimAction;
+    asi.subactionPath = app.rightHand;
+    asi.poseInActionSpace.orientation.w = 1;
+    xrCreateActionSpace(app.session, &asi, &app.aimSpace);
 
     // Shaders
     app.program = glCreateProgram();
@@ -931,6 +952,37 @@ void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
     }
 }
 
+// Puntero láser de depuración en el exterior: el rayo del mando derecho señala objetos y B escribe en el
+// registro qué es cada uno (para localizar los fallos de las pruebas). Va después de mover al jugador.
+void updatePointer(App& app, XrTime now) {
+    if (!app.exterior.active() || app.aimSpace == XR_NULL_HANDLE) return;
+    XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+    const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    bool ok = XR_SUCCEEDED(xrLocateSpace(app.aimSpace, app.space, now, &loc)) && (loc.locationFlags & need) == need;
+    float origin[3] = {0, 0, 0}, dir[3] = {0, 0, 1};
+    if (ok) {
+        stageToWorld(app, loc.pose.position, origin);
+        // Adelante del mando (-Z en su espacio), girado por su orientación, y del espacio STAGE al del juego
+        const XrQuaternionf& q = loc.pose.orientation;
+        float sx = -2 * (q.x * q.z + q.w * q.y), sy = -2 * (q.y * q.z - q.w * q.x), sz = -(1 - 2 * (q.x * q.x + q.y * q.y));
+        float ax = sx, ay = -sz, az = sy;
+        float c = std::cos(app.playerYaw), sn = std::sin(app.playerYaw);
+        dir[0] = c * ax - sn * ay;
+        dir[1] = sn * ax + c * ay;
+        dir[2] = az;
+        float l = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        if (l > 0) for (float& v : dir) v /= l;
+    }
+    app.exterior.setPointer(ok, origin, dir);
+    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+    gi.action = app.markAction;
+    XrActionStateBoolean mark{XR_TYPE_ACTION_STATE_BOOLEAN};
+    xrGetActionStateBoolean(app.session, &gi, &mark);
+    bool down = mark.isActive && mark.currentState;
+    if (down && !app.markLatched) haptic(app, app.exterior.markPointed() ? 0.6f : 0.2f, 60);
+    app.markLatched = down;
+}
+
 void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
     XrActiveActionSet aas{app.actionSet, XR_NULL_PATH};
     XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO};
@@ -1104,6 +1156,7 @@ void renderFrame(App& app) {
     headPos.y = (views[0].pose.position.y + views[1].pose.position.y) * 0.5f;
     headPos.z = (views[0].pose.position.z + views[1].pose.position.z) * 0.5f;
     updatePlayer(app, fs.predictedDisplayTime, headYaw, headPos);
+    updatePointer(app, fs.predictedDisplayTime);
 
     XrCompositionLayerProjectionView pv[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                               {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};

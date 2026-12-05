@@ -163,8 +163,8 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                     aMin = std::min<unsigned>(aMin, sh.colors[k * 4 + 3]);
                     aSum += sh.colors[k * 4 + 3];
                 }
-                std::printf("  forma %zu: flags del shader %llx, alfa de vértice min %u media %u%s\n", i,
-                            (long long)sh.shaderFlags, nc ? aMin : 255, nc ? aSum / nc : 255, nc ? "" : " (sin colores)");
+                std::printf("  forma %zu: flags del shader %llx, alfa de vértice min %u media %u%s%s\n", i,
+                            (long long)sh.shaderFlags, nc ? aMin : 255, nc ? aSum / nc : 255, nc ? "" : " (sin colores)", sh.mirrored ? ", ESPEJO" : "");
                 std::printf("  forma %zu: %zu vértices, %zu triángulos (%zu%% de acuerdo con las normales, %zu%% mirando abajo), "
                             "%s%s%s%s textura '%s' [%s]\n",
                             i, sh.positions.size() / 3, nt, nt ? agree * 100 / nt : 0, nt ? down * 100 / nt : 0,

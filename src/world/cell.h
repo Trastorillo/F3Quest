@@ -48,6 +48,7 @@ struct Placement {
     bool hidden = false;  // puerta abierta: no se pinta ni choca
     bool actor = false;   // personaje (NPC)
     float animPhase = 0;  // desfase de la animación (s), para que no se muevan todos a la vez
+    uint32_t refId = 0, baseId = 0;  // referencia (REFR/ACHR) y objeto base, para depurar
 };
 
 struct PointLight {

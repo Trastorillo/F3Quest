@@ -260,6 +260,8 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
             Placement p;
             p.model = mi;
             p.actor = true;
+            p.refId = ref->formId;
+            p.baseId = baseId;
             p.animPhase = float(ref->formId % 997) * 0.37f;  // cada uno a su ritmo
             float r0[3] = {0, 0, rot[2]};  // de pie: solo el giro
             refMatrix(pos, r0, scale * height, p.m);
@@ -350,6 +352,8 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
         if (mi < 0) continue;
         Placement p;
         p.model = mi;
+        p.refId = ref->formId;
+        p.baseId = baseId;
         refMatrix(pos, rot, scale, p.m);
         if (doorIdx >= 0) out.doors[size_t(doorIdx)].placement = int(out.placements.size());
         out.placements.push_back(p);

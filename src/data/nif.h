@@ -56,6 +56,7 @@ struct NifShape {
     float materialAlpha = 1;
     // Flags de BSShaderPPLightingProperty (-1 si no tiene). Bit 3 (0x8): usa el alfa de los colores de vértice.
     int64_t shaderFlags = -1;
+    bool mirrored = false;         // la transformación de sus nodos es un espejo: se dio la vuelta a los triángulos
     std::string propertyTypes;     // diagnóstico: tipos de las propiedades, separados por comas
     // Solo en mallas con esqueleto: posiciones y normales sin transformar (espacio de la malla) y la piel.
     // positions/normals llevan la pose en la que vienen guardadas, que sirve si no se anima.

@@ -73,6 +73,12 @@ public:
     // Abre o cierra una puerta sin destino (se oculta y deja de chocar)
     void toggleDoor(const DoorRef& d);
 
+    // Puntero láser de depuración (mando derecho): rayo en el mundo del juego (dir normalizada). Busca el objeto
+    // al que apunta y lo resalta. markPointed() escribe en el registro qué es (referencia, base, modelo, forma).
+    void setPointer(bool on, const float origin[3], const float dir[3]);
+    bool markPointed();
+    static constexpr float kPointerRange = 6000.0f;  // ~85 m
+
     std::string stats() const;  // para el registro
 
 private:
@@ -126,7 +132,15 @@ private:
         size_t placement;
         const Model* model;
     };
-    std::vector<Blended> blended_;  // transparentes de este fotograma, para ordenarlos
+    std::vector<Blended> blended_;
+    void drawPointer();
+    bool pointerOn_ = false;
+    float ptrOrigin_[3] = {0, 0, 0}, ptrDir_[3] = {0, 0, 1}, ptrDist_ = 0;
+    uint64_t ptrCell_ = 0;
+    int ptrPlacement_ = -1, ptrShape_ = -1;
+    float ptrHit_[3] = {0, 0, 0};
+    unsigned marks_ = 0;
+    GLuint ptrVao_ = 0, ptrVbo_ = 0;  // transparentes de este fotograma, para ordenarlos
     static constexpr float kUnstuckSeconds = 1.5f, kUnstuckClimb = 600.0f;
     mutable float stuckTime_ = 0;  // tiempo intentando andar sin avanzar (move() es const para main.cpp)  // de la celda cargada (entera o solo terreno) en (x, y)
     void updateHoles();
