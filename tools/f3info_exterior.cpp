@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "data/bsa.h"
+#include "world/collision.h"
 #include "data/dds.h"
 #include "data/esm.h"
 #include "data/nif.h"
@@ -289,6 +290,61 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             }
         std::printf("\n%zu carreteras inclinadas. Separación media del terreno con cada convención:\n", refsUsed);
         for (int v = 0; v < 4; ++v) std::printf("  %-14s %.1f\n", names[v], refsUsed ? total[v] / double(refsUsed) : 0.0);
+        return 0;
+    }
+
+    // Suelo en un punto como lo ve el jugador en las gafas: colisión de la celda y de sus 8 vecinas (sin terreno),
+    // y además, objeto a objeto, qué formas cruza una línea vertical en (x, y) y si cuentan para chocar.
+    if (cmd == "extground") {
+        if (argc < 7) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        Worldspace ws;
+        if (!ws.open(esm, argv[3], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        float x = float(std::atof(argv[4])), y = float(std::atof(argv[5])), z = float(std::atof(argv[6]));
+        LandTextures tex(esm, gd);
+        int cx = cellCoord(x), cy = cellCoord(y);
+        for (int oy = -1; oy <= 1; ++oy)
+            for (int ox = -1; ox <= 1; ++ox) {
+                ExteriorCell c;
+                if (!buildExteriorCell(esm, gd, ws, tex, cx + ox, cy + oy, true, c, &err)) continue;
+                if (ox == 0 && oy == 0 && c.hasLand) std::printf("terreno en el punto: %.0f\n", c.terrain.heightAt(x, y));
+                CollisionWorld cw;
+                cw.build(c.scene);
+                if (c.terrainPlacement >= 0) cw.setEnabled(c.terrainPlacement, false);
+                float g;
+                bool has = cw.groundHeight(x, y, z + 56.0f, z - 4096.0f, g);
+                std::printf("celda %d,%d: %zu triángulos de colisión; suelo de objetos bajo z+56: %s%.0f\n", cx + ox, cy + oy,
+                            cw.triangleCount(), has ? "" : "NADA ", has ? g : 0.0f);
+                for (size_t pi = 0; pi < c.scene.placements.size(); ++pi) {
+                    const Placement& pl = c.scene.placements[pi];
+                    if (int(pi) == c.terrainPlacement) continue;
+                    const NifModel& nm = c.scene.models[size_t(pl.model)];
+                    for (size_t si = 0; si < nm.shapes.size(); ++si) {
+                        const NifShape& sh = nm.shapes[si];
+                        for (size_t t = 0; t + 2 < sh.indices.size(); t += 3) {
+                            float w[3][3];
+                            for (int k = 0; k < 3; ++k) {
+                                const float* q = &sh.positions[sh.indices[t + k] * 3];
+                                for (int r = 0; r < 3; ++r)
+                                    w[k][r] = pl.m[r] * q[0] + pl.m[4 + r] * q[1] + pl.m[8 + r] * q[2] + pl.m[12 + r];
+                            }
+                            float v0x = w[1][0] - w[0][0], v0y = w[1][1] - w[0][1], v1x = w[2][0] - w[0][0], v1y = w[2][1] - w[0][1];
+                            float v2x = x - w[0][0], v2y = y - w[0][1];
+                            float den = v0x * v1y - v1x * v0y;
+                            if (std::fabs(den) < 1e-6f) continue;
+                            float u = (v2x * v1y - v1x * v2y) / den, v = (v0x * v2y - v2x * v0y) / den;
+                            if (u < 0 || v < 0 || u + v > 1) continue;
+                            float h = w[0][2] + u * (w[1][2] - w[0][2]) + v * (w[2][2] - w[0][2]);
+                            bool skipped = sh.unlit || (sh.alphaBlend && !sh.alphaTest);
+                            std::printf("    %s forma %zu ('%s'%s%s%s): cruza a z=%.0f%s\n", c.scene.modelKeys[size_t(pl.model)].c_str(), si,
+                                        sh.diffuse.c_str(), sh.alphaTest ? ", recorte" : "", sh.alphaBlend ? ", mezcla" : "",
+                                        sh.unlit ? ", sin luz" : "", h, skipped ? " (NO choca)" : "");
+                        }
+                    }
+                }
+            }
         return 0;
     }
 
