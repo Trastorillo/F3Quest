@@ -22,6 +22,19 @@ bool GameData::read(const std::string& path, std::vector<uint8_t>& out) const {
     return false;
 }
 
+std::vector<std::string> GameData::list(const std::string& prefix, const std::string& suffix) const {
+    std::string pre = BsaArchive::normalize(prefix), suf = BsaArchive::normalize(suffix);
+    std::vector<std::string> out;
+    for (const auto& a : archives_)
+        for (const auto& e : a->entries())
+            if (e.path.size() >= pre.size() + suf.size() && e.path.compare(0, pre.size(), pre) == 0 &&
+                e.path.compare(e.path.size() - suf.size(), suf.size(), suf) == 0)
+                out.push_back(e.path);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 namespace {
 
 constexpr uint32_t kCocMarkerHeading = 0x00000032;  // marcador de destino de "coc" que tienen casi todas las celdas
@@ -41,24 +54,50 @@ void readCellLighting(const EsmFile& esm, const Record& cell, CellScene& out) {
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
     if (!esm.subRecords(cell, subs, scratch)) return;
+    uint8_t d[40] = {};
+    bool have = false;
+    uint32_t tplId = 0, inherit = 0;
     for (const SubRecord& s : subs) {
-        if (s.type != fourcc("XCLL") || s.size < 28) continue;
-        for (int k = 0; k < 3; ++k) {
-            out.ambient[k] = srgbToLinear(s.data[k]);
-            out.directional[k] = srgbToLinear(s.data[4 + k]);
-            out.fogColor[k] = srgbToLinear(s.data[8 + k]);
+        if (s.type == fourcc("XCLL") && s.size >= 28) {
+            std::memcpy(d, s.data, std::min<size_t>(s.size, sizeof(d)));
+            have = true;
+        } else if (s.type == fourcc("LTMP") && s.size >= 4) {
+            tplId = rd32(s.data);
+        } else if (s.type == fourcc("LNAM") && s.size >= 4) {
+            inherit = rd32(s.data);
         }
-        out.fogNear = rdf(s.data + 12);
-        out.fogFar = rdf(s.data + 16);
-        float rx = float(int32_t(rd32(s.data + 20))) * 3.14159265f / 180.0f;
-        float rz = float(int32_t(rd32(s.data + 24))) * 3.14159265f / 180.0f;
-        // Dirección de la luz: se parte de "hacia arriba" y se gira (X, luego Z)
-        float v[3] = {0, -std::sin(rx), std::cos(rx)};
-        out.directionalDir[0] = v[0] * std::cos(rz) - v[1] * std::sin(rz);
-        out.directionalDir[1] = v[0] * std::sin(rz) + v[1] * std::cos(rz);
-        out.directionalDir[2] = v[2];
-        out.hasCellLighting = true;
     }
+    // Plantilla de iluminación (LGTM): cada bit de LNAM dice qué parte se toma de ella en vez del XCLL
+    // (ambiente, direccional, color de niebla, niebla cerca, niebla lejos, giro, ...)
+    if (const Record* t = tplId ? esm.byFormId(tplId) : nullptr; t && t->type == fourcc("LGTM") && inherit) {
+        std::vector<SubRecord> ts;
+        std::vector<uint8_t> tscratch;
+        if (esm.subRecords(*t, ts, tscratch))
+            for (const SubRecord& s : ts) {
+                if (s.type != fourcc("DATA") || s.size < 28) continue;
+                struct Field { uint32_t bit; size_t off, len; };
+                const Field fields[] = {{0x1, 0, 4}, {0x2, 4, 4}, {0x4, 8, 4}, {0x8, 12, 4}, {0x10, 16, 4}, {0x20, 20, 8}};
+                for (const Field& f : fields)
+                    if ((inherit & f.bit) && f.off + f.len <= s.size) std::memcpy(d + f.off, s.data + f.off, f.len);
+                have = true;
+            }
+    }
+    if (!have) return;
+    for (int k = 0; k < 3; ++k) {
+        out.ambient[k] = srgbToLinear(d[k]);
+        out.directional[k] = srgbToLinear(d[4 + k]);
+        out.fogColor[k] = srgbToLinear(d[8 + k]);
+    }
+    out.fogNear = rdf(d + 12);
+    out.fogFar = rdf(d + 16);
+    float rx = float(int32_t(rd32(d + 20))) * 3.14159265f / 180.0f;
+    float rz = float(int32_t(rd32(d + 24))) * 3.14159265f / 180.0f;
+    // Dirección de la luz: se parte de "hacia arriba" y se gira (X, luego Z)
+    float v[3] = {0, -std::sin(rx), std::cos(rx)};
+    out.directionalDir[0] = v[0] * std::cos(rz) - v[1] * std::sin(rz);
+    out.directionalDir[1] = v[0] * std::sin(rz) + v[1] * std::cos(rz);
+    out.directionalDir[2] = v[2];
+    out.hasCellLighting = true;
 }
 
 // Luz (LIGH). DATA: tiempo (i32), radio (u32), color RGBA de 8 bits, flags (u32), exponente de caída,
@@ -179,9 +218,12 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
     ActorBuilder actors(esm, data);
 
     for (const Record* ref : esm.cellChildren(*cell)) {
-        bool isActor = ref->type == fourcc("ACHR");
-        if (ref->type != fourcc("REFR") && !isActor) continue;  // ACRE (criaturas) llegan más adelante
-        if (!initiallyEnabled(esm, *ref)) continue;              // desactivada al empezar (o su padre)
+        bool isActor = ref->type == fourcc("ACHR") || ref->type == fourcc("ACRE");  // personaje o criatura
+        if (ref->type != fourcc("REFR") && !isActor) continue;
+        if (!initiallyEnabled(esm, *ref)) {                      // desactivada al empezar (o su padre)
+            if (isActor) out.diagnostics["actor desactivado al empezar (lo activa un script)"]++;
+            continue;
+        }
         if (!esm.subRecords(*ref, subs, scratch)) continue;
         uint32_t baseId = 0;
         float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0}, scale = 1, radiusOverride = 0;
@@ -213,13 +255,17 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
         }
         if (isActor) {
             const Record* npc = esm.byFormId(baseId);
-            if (!npc || npc->type != fourcc("NPC_")) continue;
+            bool creature = npc && npc->type == fourcc("CREA");
+            if (!npc || (npc->type != fourcc("NPC_") && !creature)) continue;
+            const char* kind = creature ? "criatura" : "personaje";
             NifModel nif;
             std::string key, why;
             float height = 1;
             ActorRig rig;
-            if (!actors.build(*npc, nif, key, height, rig, &why)) {
-                out.diagnostics["personaje sin montar (" + why + "): " + esm.editorId(*npc)]++;
+            bool built = creature ? actors.buildCreature(*npc, nif, key, height, rig, &why)
+                                  : actors.build(*npc, nif, key, height, rig, &why);
+            if (!built) {
+                out.diagnostics[std::string(kind) + " sin montar (" + why + "): " + esm.editorId(*npc)]++;
                 continue;
             }
             int mi;
@@ -240,7 +286,7 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
             refMatrix(pos, r0, scale * height, p.m);
             out.placements.push_back(p);
             ++out.actors;
-            out.diagnostics["personaje: " + esm.editorId(*npc)]++;
+            out.diagnostics[std::string(kind) + ": " + esm.editorId(*npc)]++;
             continue;
         }
         ++out.refsTotal;

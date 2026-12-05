@@ -73,7 +73,9 @@ espacio de la malla de la cabeza; el Pip-Boy, en el antebrazo izquierdo.
 
 ## Después de esto (por orden de interés)
 
-1. Criaturas (ACRE / CREA).
+1. Criaturas (ACRE / CREA): montaje hecho en `ActorBuilder::buildCreature` (esqueleto MODL, piezas NIFZ,
+   reposo `mtidle.kf` de su carpeta). Falta comprobarlas en las gafas y revisar las que fallen con
+   `f3info creatures <Data>`.
 2. Caras con FaceGen. Ahora todos tienen la cara por defecto de la raza.
 3. ~~Colisión con los personajes~~ (hecho: un cilindro por NPC, `f3info walk` lo comprueba).
 4. Exteriores (mundo, terreno, LOD).

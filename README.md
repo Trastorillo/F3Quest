@@ -80,6 +80,7 @@ Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/buil
     f3info doors    "<Data>" Vault101d             # puertas, destino y suelo al otro lado
     f3info actors   "<Data>/Fallout3.esm" Vault101d  # personajes de la celda y su base
     f3info cell     "<Data>" Vault101d detalle     # incluye la prueba de piel en GPU
+    f3info creatures "<Data>" [filtro]             # monta cada criatura (CREA) y resume los fallos
 
 ## Estructura
 

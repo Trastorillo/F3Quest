@@ -179,7 +179,9 @@ struct Header {
     std::vector<std::string> strings;  // tabla de cadenas (nombres de nodos, etc.)
 };
 
-bool parseHeader(const uint8_t* data, size_t size, Header& h, std::string* error) {
+// minBs: BS version más antigua que se acepta. Los modelos piden la 34; algunas animaciones de criaturas
+// (cucarachas, torretas, eyebots...) vienen con la 32 o la 33, y sus bloques de animación son iguales.
+bool parseHeader(const uint8_t* data, size_t size, Header& h, std::string* error, uint32_t minBs = 34) {
     Reader r{data, size};
     // Línea de texto de la cabecera
     const char* nl = static_cast<const char*>(std::memchr(data, '\n', size < 128 ? size : 128));
@@ -195,7 +197,7 @@ bool parseHeader(const uint8_t* data, size_t size, Header& h, std::string* error
         bsVersion = r.u32();
         r.shortStr(); r.shortStr(); r.shortStr();  // autor, scripts de exportación
     }
-    if (bsVersion != 34) { setErr(error, "BS version " + std::to_string(bsVersion) + " no es de Fallout 3"); return false; }
+    if (bsVersion < minBs || bsVersion > 34) { setErr(error, "BS version " + std::to_string(bsVersion) + " no es de Fallout 3"); return false; }
     uint16_t numTypes = r.u16();
     h.typeNames.resize(numTypes);
     for (auto& t : h.typeNames) t = r.sized();
@@ -508,6 +510,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             // como el osito o la fregona; los personajes necesitarán el esqueleto de verdad).
             if (skin >= 0) out.skippedSkinned++;
             NifShape sh;
+            sh.parentNode = parentNode;
             shadeInfo(av.properties, sh);
             if (!readGeometry(dataRef, xf, sh)) return;
             if (skin >= 0) {
@@ -613,7 +616,7 @@ void keyEval(const std::vector<float>& times, const std::vector<float>& vals, in
 bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error) {
     anim = {};
     Header h;
-    if (!parseHeader(data, size, h, error)) return false;
+    if (!parseHeader(data, size, h, error, 32)) return false;
     uint32_t numBlocks = uint32_t(h.blockType.size());
     auto typeOf = [&](int32_t b) -> std::string {
         return (b >= 0 && uint32_t(b) < numBlocks) ? h.typeNames[h.blockType[size_t(b)]] : std::string();

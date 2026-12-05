@@ -27,7 +27,7 @@
 using namespace f3;
 
 static int usage() {
-    std::puts("uso: f3info bsa|extract|checkbsa|esm|cells ...");
+    std::puts("uso: f3info bsa|extract|checkbsa|esm|cells|cell|creatures|kfcheck ...");
     return 2;
 }
 
@@ -489,6 +489,82 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (cmd == "kfcheck") {
+        // f3info kfcheck <Meshes.bsa> <animación.kf>...: versión del fichero y si el lector de .kf lo entiende
+        if (argc < 4) return usage();
+        BsaArchive bsa;
+        if (!bsa.open(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        for (int i = 3; i < argc; ++i) {
+            std::vector<uint8_t> buf;
+            const auto* e = bsa.find(argv[i]);
+            if (!e || !bsa.read(*e, buf, &err)) { std::printf("%s: no se pudo leer\n", argv[i]); continue; }
+            const uint8_t* nl = static_cast<const uint8_t*>(std::memchr(buf.data(), '\n', std::min<size_t>(buf.size(), 128)));
+            std::string line = nl ? std::string(reinterpret_cast<const char*>(buf.data()), size_t(nl - buf.data())) : "?";
+            uint32_t ver = 0, user = 0, bs = 0;
+            if (nl && size_t(nl - buf.data()) + 18 <= buf.size()) {
+                const uint8_t* p = nl + 1;
+                std::memcpy(&ver, p, 4);
+                std::memcpy(&user, p + 5, 4);
+                if (user >= 10) std::memcpy(&bs, p + 13, 4);
+            }
+            KfAnim anim;
+            std::string why;
+            bool ok = loadKf(buf.data(), buf.size(), anim, &why);
+            std::printf("%s: \"%s\" versión %08X user %u bs %u -> %s", argv[i], line.c_str(), ver, user, bs,
+                        ok ? "se lee" : ("falla: " + why).c_str());
+            if (ok) std::printf(", %.2f s, %zu pistas", anim.duration, anim.tracks.size());
+            std::printf("\n");
+        }
+        return 0;
+    }
+
+    if (cmd == "creatures") {
+        // f3info creatures <carpeta Data> [filtro]: intenta montar cada criatura (CREA) y resume los fallos
+        std::string dir = argv[2];
+        std::string filt = argc > 3 ? argv[3] : "";
+        for (char& c : filt) c = char(std::tolower(uint8_t(c)));
+        EsmFile esm;
+        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        GameData gd;
+        for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
+            auto a = std::make_unique<BsaArchive>();
+            if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+            gd.addArchive(std::move(a));
+        }
+        ActorBuilder ab(esm, gd);
+        size_t ok = 0, animated = 0, total = 0;
+        std::map<std::string, size_t> fails;
+        for (const Record& r : esm.records()) {
+            if (r.type != fourcc("CREA")) continue;
+            std::string id = esm.editorId(r), low = id;
+            for (char& c : low) c = char(std::tolower(uint8_t(c)));
+            if (!filt.empty() && low.find(filt) == std::string::npos) continue;
+            ++total;
+            NifModel m;
+            std::string key, why;
+            float scale = 1;
+            ActorRig rig;
+            if (!ab.buildCreature(r, m, key, scale, rig, &why)) { fails[why]++; if (!filt.empty()) std::printf("  falla %s: %s\n", id.c_str(), why.c_str()); continue; }
+            ++ok;
+            if (rig.anim) ++animated;
+            if (!filt.empty()) {
+                size_t nt = 0, maxBones = 0;
+                float lo = 1e9f, hi = -1e9f;
+                for (const auto& sh : m.shapes) {
+                    nt += sh.indices.size() / 3;
+                    maxBones = std::max(maxBones, sh.skin.bones.size());
+                    for (size_t k = 2; k < sh.positions.size(); k += 3) { lo = std::min(lo, sh.positions[k]); hi = std::max(hi, sh.positions[k]); }
+                }
+                std::printf("  %s: %zu formas, %zu triángulos, alto %.0f (escala %.2f), máx huesos %zu, %s\n", id.c_str(),
+                            m.shapes.size(), nt, (hi - lo) * scale, scale, maxBones,
+                            rig.anim ? "con animación de reposo" : "SIN animación");
+            }
+        }
+        std::printf("criaturas: %zu de %zu montadas, %zu con animación de reposo, %.1f s\n", ok, total, animated, secs());
+        for (auto& [k, n] : fails) std::printf("  %5zu  %s\n", n, k.c_str());
+        return 0;
+    }
+
     if (cmd == "cell") {
         // f3info cell <carpeta Data> <EditorID de la celda>
         if (argc < 4) return usage();
@@ -569,7 +645,7 @@ int main(int argc, char** argv) {
                 std::printf("    piel en GPU: error en t=0 %.3f, movimiento máx en 1-2 s %.1f, máx huesos por forma %zu\n", maxErr, maxMove, maxBones);
             }
             float g = 0;
-            std::printf("personaje en (%.0f, %.0f, %.0f): %zu formas, %zu triángulos, alto %.0f, ancho %.0f x %.0f, pies a %+.0f del origen\n",
+            std::printf("actor en (%.0f, %.0f, %.0f): %zu formas, %zu triángulos, alto %.0f, ancho %.0f x %.0f, pies a %+.0f del origen\n",
                         pl.m[12], pl.m[13], pl.m[14], sc.models[size_t(pl.model)].shapes.size(), nt, hi[2] - lo[2], hi[0] - lo[0], hi[1] - lo[1], lo[2] - pl.m[14] + g);
         }
         std::printf("luces: %zu; ambiente %.3f %.3f %.3f; direccional %.3f %.3f %.3f; niebla %.0f-%.0f\n", sc.lights.size(), sc.ambient[0], sc.ambient[1], sc.ambient[2], sc.directional[0], sc.directional[1], sc.directional[2], sc.fogNear, sc.fogFar);

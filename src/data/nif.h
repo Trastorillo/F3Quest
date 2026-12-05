@@ -54,6 +54,7 @@ struct NifShape {
     bool doubleSided = false;      // NiStencilProperty: se pintan las dos caras
     float emissive[3] = {0, 0, 0};
     float materialAlpha = 1;
+    int parentNode = -1;           // nodo que la contiene (índice en NifModel::nodes), para colgar piezas rígidas
     std::string propertyTypes;     // diagnóstico: tipos de las propiedades, separados por comas
     // Solo en mallas con esqueleto: posiciones y normales sin transformar (espacio de la malla) y la piel.
     // positions/normals llevan la pose en la que vienen guardadas, que sirve si no se anima.
