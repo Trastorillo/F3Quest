@@ -97,7 +97,33 @@ bool openStream(State& s) {
 }  // namespace
 
 bool start(const std::vector<int>& bsaFds, LooseFiles loose) {
-    if (g) return true;
+    if (g) {
+        // La biblioteca nativa sigue cargada si se vuelve al selector y se entra otra vez (quizá con otra
+        // carpeta Data): se renuevan los ficheros sueltos (su función apunta a la App nueva) y, si la
+        // primera vez no había BSA de sonido, se abren ahora.
+        g->world->leaveCell();
+        g->files.openLoose = std::move(loose.open);
+        g->files.listLoose = std::move(loose.list);
+        bool add = g->files.archiveCount() == 0;
+        for (int fd : bsaFds) {
+            if (fd < 0) continue;
+            if (!add) {
+                close(fd);
+                continue;
+            }
+            FILE* f = fdopen(fd, "rb");
+            auto a = std::make_unique<f3::BsaArchive>();
+            std::string err;
+            if (!f || !a->open(f, &err)) {
+                ALOGE("audio: BSA de sonido no válido: %s", err.c_str());
+                continue;
+            }
+            g->files.addArchive(std::move(a));
+        }
+        ALOGI("audio: de nuevo, %zu BSA de sonido", g->files.archiveCount());
+        pause(false);
+        return true;
+    }
     g = new State();
     for (int fd : bsaFds) {
         if (fd < 0) continue;
