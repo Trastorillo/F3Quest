@@ -130,10 +130,19 @@ uniform vec4 uTint;
 uniform vec3 uFogColor;
 uniform vec2 uFog;
 uniform highp vec4 uHole;  // LOD: no se pinta dentro de este rectángulo (xmin, ymin, xmax, ymax), que ya está con detalle
+// LOD de edificios: no se pinta en las celdas que ya tienen sus objetos (bit y * HOLE_SIDE + x de las celdas
+// alrededor del jugador, empezando en la esquina suroeste uHoleCell0)
+uniform highp int uHoleBits;
+uniform highp vec2 uHoleCell0;
 in highp vec2 vWorld;
 out vec4 oColor;
 void main() {
     if (vWorld.x > uHole.x && vWorld.y > uHole.y && vWorld.x < uHole.z && vWorld.y < uHole.w) discard;
+    if (uHoleBits != 0) {
+        highp ivec2 hc = ivec2(floor((vWorld - uHoleCell0) / 4096.0));
+        if (hc.x >= 0 && hc.y >= 0 && hc.x < HOLE_SIDE && hc.y < HOLE_SIDE && ((uHoleBits >> (hc.y * HOLE_SIDE + hc.x)) & 1) != 0)
+            discard;
+    }
     vec4 c = uHasTex == 1 ? texture(uTex, vUv) : vec4(0.6, 0.6, 0.6, 1.0);  // sin textura: gris, como en los interiores
     c *= vCol * uTint;
     c.a *= uMatAlpha;
@@ -238,7 +247,9 @@ bool ExteriorView::init() {
     std::string tvs = kTerrainVs;
     tvs.replace(tvs.find("TILE"), 4, tile);
     terrainProg_ = link(tvs, kTerrainFs);
-    objectProg_ = link(kObjectVs, kObjectFs);
+    std::string ofs = kObjectFs;
+    for (size_t at; (at = ofs.find("HOLE_SIDE")) != std::string::npos;) ofs.replace(at, 9, std::to_string(kHoleSide));
+    objectProg_ = link(kObjectVs, ofs.c_str());
     skyProg_ = link(kSkyVs, kSkyFs);
     su_.vp = glGetUniformLocation(skyProg_, "uVp");
     su_.eye = glGetUniformLocation(skyProg_, "uEye");
@@ -275,6 +286,8 @@ bool ExteriorView::init() {
     ou_.hasTex = O("uHasTex"); ou_.unlit = O("uUnlit"); ou_.alphaRef = O("uAlphaRef"); ou_.matAlpha = O("uMatAlpha");
     ou_.emissive = O("uEmissive"); ou_.additive = O("uAdditive"); ou_.tint = O("uTint");
     ou_.hole = O("uHole");
+    ou_.holeBits = O("uHoleBits");
+    ou_.holeCell0 = O("uHoleCell0");
 
     // Textura de reserva (tierra parda) para el suelo sin textura
     const uint8_t px[4] = {120, 104, 84, 255};
@@ -491,7 +504,15 @@ void ExteriorView::updateHoles() {
     };
     if (!world_) return;
     rect(ring(kTerrainRadius, false), holeTerrain_);
-    rect(ring(kObjectRadius, true), holeObjects_);
+    // Edificios lejanos: se quitan celda a celda, en cuanto los objetos de esa celda están en la GPU. (Con un
+    // rectángulo, una sola celda que tardase dejaba el LOD encima de todo y la carretera se veía doble.)
+    holeBits_ = 0;
+    for (int dy = 0; dy < kHoleSide; ++dy)
+        for (int dx = 0; dx < kHoleSide; ++dx) {
+            auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, centerX_ - kObjectRadius + dx,
+                                                               centerY_ - kObjectRadius + dy));
+            if (it != cells_.end() && it->second.uploaded) holeBits_ |= 1u << (dy * kHoleSide + dx);
+        }
 }
 
 GLuint ExteriorView::acquireTex(const std::string& path, const f3::Image* img) {
@@ -807,6 +828,12 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glUniform1i(ou_.tex, 0);
     glUniform4f(ou_.tint, 1, 1, 1, 1);
     const float noHole[4] = {1, 1, 0, 0};
+    auto setHole = [&](f3::ExteriorKind kind) {
+        glUniform4fv(ou_.hole, 1, kind == f3::ExteriorKind::LodTerrain ? holeTerrain_ : noHole);
+        glUniform1i(ou_.holeBits, kind == f3::ExteriorKind::LodObjects ? int(holeBits_) : 0);
+    };
+    glUniform2f(ou_.holeCell0, float(centerX_ - kObjectRadius) * f3::kExteriorCellSize,
+                float(centerY_ - kObjectRadius) * f3::kExteriorCellSize);
     auto drawShapes = [&](const Model& m, bool blendPass) {
         for (const Shape& g : m.shapes) {
             if (g.blend != blendPass) continue;
@@ -831,9 +858,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     for (const auto& [k, c] : cells_) {
         if (!c.uploaded || c.data->kind == f3::ExteriorKind::Terrain) continue;
         const f3::CellScene& sc = c.data->scene;
-        glUniform4fv(ou_.hole, 1, c.data->kind == f3::ExteriorKind::LodTerrain   ? holeTerrain_
-                                  : c.data->kind == f3::ExteriorKind::LodObjects ? holeObjects_
-                                                                                 : noHole);
+        setHole(c.data->kind);
         for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
             const f3::Placement& p = sc.placements[pi];
             if (p.hidden || int(pi) == c.data->terrainPlacement) continue;
@@ -854,9 +879,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glDepthMask(GL_FALSE);
     for (const Blended& b : blended_) {
         const f3::ExteriorKind kind = b.cell->data->kind;
-        glUniform4fv(ou_.hole, 1, kind == f3::ExteriorKind::LodTerrain   ? holeTerrain_
-                                  : kind == f3::ExteriorKind::LodObjects ? holeObjects_
-                                                                         : noHole);
+        setHole(kind);
         glUniformMatrix4fv(ou_.model, 1, GL_FALSE, b.cell->data->scene.placements[b.placement].m);
         drawShapes(*b.model, true);
     }
@@ -871,6 +894,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glUniform3fv(ou_.emissive, 1, noEmissive);
     glUniform1i(ou_.additive, 0);
     glUniform4fv(ou_.hole, 1, noHole);
+    glUniform1i(ou_.holeBits, 0);
     glUniform4fv(ou_.tint, 1, kWaterTint);
     glBindVertexArray(waterVao_);
     for (const auto& [k, c] : cells_) {
@@ -1047,6 +1071,7 @@ void ExteriorView::drawPointer() {
     const float noHole[4] = {1, 1, 0, 0};
     glUniformMatrix4fv(ou_.model, 1, GL_FALSE, identity);
     glUniform4fv(ou_.hole, 1, noHole);
+    glUniform1i(ou_.holeBits, 0);
     glUniform1i(ou_.hasTex, 0);
     glUniform1i(ou_.unlit, 1);
     glUniform1f(ou_.alphaRef, -1);

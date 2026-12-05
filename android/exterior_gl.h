@@ -145,7 +145,9 @@ private:
     static constexpr float kUnstuckSeconds = 1.5f, kUnstuckClimb = 600.0f;
     mutable float stuckTime_ = 0;  // tiempo intentando andar sin avanzar (move() es const para main.cpp)  // de la celda cargada (entera o solo terreno) en (x, y)
     void updateHoles();
-    float holeTerrain_[4] = {1, 1, 0, 0}, holeObjects_[4] = {1, 1, 0, 0};
+    float holeTerrain_[4] = {1, 1, 0, 0};
+    static constexpr int kHoleSide = 2 * kObjectRadius + 1;  // celdas con objetos alrededor del jugador (5x5 = 25 bits)
+    uint32_t holeBits_ = 0;
 
     bool active_ = false;
     std::string error_;
@@ -179,7 +181,7 @@ private:
     } tu_{};
     struct {
         GLint vp, model, eye, ambient, sun, sunDir, fogColor, fog, tex, hasTex, unlit, alphaRef, matAlpha, emissive,
-            additive, tint, hole;
+            additive, tint, hole, holeBits, holeCell0;
     } ou_{};
 };
 
