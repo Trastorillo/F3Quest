@@ -1,0 +1,78 @@
+# Exteriores (Yermo Capital y demás espacios de mundo)
+
+Estado: probado en las Quest 3 con los datos del juego (salida del Refugio 101, celdas -4,-4 a -1,-3) el 5/12/2026:
+terreno, objetos, LOD, agua, cielo y colisiones correctos.
+
+## Cómo funciona
+
+- `src/world/exterior.*` (sin OpenGL, lo usan las gafas y `f3info`):
+  - `Worldspace`: índice de un WRLD. Recorre el ESM una vez y guarda, por cada (x, y), su CELL, su LAND, sus
+    referencias temporales y las persistentes del mundo que caen dentro (las persistentes van todas en una celda
+    sin coordenadas; se reparten por su posición).
+  - `buildTerrain`: decodifica el LAND. Alturas (VHGT, en pasos de 8 unidades y acumuladas), normales (VNML),
+    color de vértice (VCLR), textura base por cuadrante (BTXT) y capas (ATXT + VTXT, opacidad en una rejilla de
+    17x17 por cuadrante). Las texturas salen de LTEX -> TXST -> TX00. Caben 6 capas por cuadrante; si hay más,
+    se quitan las que menos se ven.
+  - `buildExteriorCell`: objetos, luces, puertas y personajes de la celda (con `addReferences()`, el mismo código
+    que los interiores) y el terreno como modelo, para las colisiones y la vista previa.
+  - `ExteriorStreamer`: hilo que carga las celdas alrededor del jugador. Hasta 2 celdas (~146 m) se carga todo;
+    hasta 4 (~290 m), solo el terreno. Se descarga con una celda de margen. Más allá, el LOD lejano.
+  - LOD lejano (`selectLod`, `buildLodBlock`): bloques de `meshes\landscape\lod\<mundo>\` (terreno, niveles 4,
+    8, 16 y 32 celdas, con su textura en `textures\landscape\lod\<mundo>\diffuse\`) elegidos como un árbol
+    cuádruple que afina cerca del jugador, hasta 40 celdas (~2,3 km); y bloques de edificios de `...\blocks\`
+    (nivel 4, más los `.high` encima) hasta 12 celdas (~700 m). Los vértices ya vienen en coordenadas del mundo. En las
+    gafas, el LOD no se pinta dentro del rectángulo de celdas que ya está con detalle (se recorta en el shader).
+- `android/exterior_gl.*`: sube las celdas a la GPU poco a poco (2 texturas y 8 modelos por fotograma), comparte
+  modelos y texturas entre celdas, pinta el terreno con su propio shader (base + 6 capas mezcladas por vértice),
+  los objetos con luz de sol y niebla, y el agua como un plano. También las colisiones (los objetos de la celda donde
+  está el jugador; el terreno solo como suelo, nunca como pared; si se intenta andar y no se avanza 1,5 s, se sube
+  al jugador encima de lo que lo atasca) y las puertas. El alfa de los colores de vértice solo se usa si el shader
+  del modelo lo pide (bit 0x8 de BSShaderPPLightingProperty).
+- Giros de las referencias: R = Rx·Ry·Rz con los ángulos negados (`refMatrix` en `cell.cpp`), comprobado con
+  `f3info rotcheck` (las carreteras inclinadas quedan pegadas al terreno).
+- Colisión en el exterior: paredes de la celda del jugador; suelo (con la gravedad) en esa celda, sus 8 vecinas y
+  el terreno, con un escalón de ~80 cm sobre objetos. Las formas con mezcla y recorte chocan y se pintan como
+  opacas recortadas; las transparentes se ordenan de lejos a cerca. El LOD de edificios se recorta celda a celda
+  donde ya están los objetos.
+- `android/main.cpp` solo llama a `ExteriorView`: al cruzar una puerta que da al exterior, al volver a un
+  interior y al arrancar con una celda de inicio `@Mundo x y`.
+
+## Probar en el PC
+
+    f3info worlds    <Data>                         # mundos, celdas, límites, altura del agua
+    f3info extdoors  <Data> Vault101d               # puertas al exterior y la celda (x, y) a la que llevan
+    f3info exterior  <Data> Wasteland -3 -1 2       # monta 5x5 celdas: terreno, capas, refs, tiempos
+    f3info extrender <Data> Wasteland -3 -1 yermo.png 0 200 -10   # vista previa (giro, altura extra, inclinación)
+    f3info lod       <Data> Wasteland               # ficheros de LOD que hay en los BSA
+    f3info lodcheck  <Data> Wasteland -4 -4         # bloques de LOD que se eligen desde una celda
+    f3info lodrender <Data> Wasteland -4 -4 lod.png 0 2000 -10   # vista previa solo con el LOD
+    f3info extnear   <Data> Wasteland x y z [radio]  # objetos cerca de un punto (los de las líneas MARCA)
+    f3info extground <Data> Wasteland x y z          # suelo de colisión en un punto (celda y vecinas)
+    f3info rotcheck  <Data> Wasteland -4 -4 2        # convenciones de giro frente al terreno
+    f3info nifinfo   <Data> meshes\...nif           # formas, propiedades, flags y alfa de un modelo
+
+Qué mirar: que `worlds` encuentre Wasteland con miles de celdas y terreno; que `exterior` no diga "terreno NO"
+en celdas normales ni dé texturas que faltan; que la vista previa enseñe el suelo con relieve y los edificios
+apoyados en él (la vista previa solo pinta la textura base de cada cuadrante, no las capas).
+
+## Probar en las gafas
+
+En la pantalla de inicio, como celda escribe `@Wasteland -3 -1` (mundo, x, y) para empezar directamente fuera.
+También se puede salir por cualquier puerta que dé al exterior.
+
+Puntero de depuración: en el exterior, pulsando el stick derecho se enciende (o apaga) un rayo rojo que sale del
+mando derecho; el objeto al que apunta se resalta. Empieza apagado.
+Con el botón B se escribe en el registro una línea `MARCA n:` con la referencia, el objeto base, el modelo, la
+forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra fuerte si ha señalado un objeto.
+
+## Pendiente / por comprobar
+
+- `kLandTextureTile` (cada cuántas unidades se repite la textura del suelo, ahora 512): ajustarlo a ojo en las
+  gafas.
+- Textura del suelo sin pintar: se prueban `landscape\dirtwasteland01.dds` y otras; `f3info exterior` dice cuál usa.
+- Luz fija de mediodía (`exteriorDaylight`). Falta leer el clima (CLMT/WTHR) y la hora.
+- LOD: los árboles lejanos (`trees\*.dtl`) no se pintan; entre bloques de distinto nivel y en el borde con el
+  terreno de detalle puede verse alguna rendija; las variantes `.postapocalypse` no se usan.
+- Los personajes del exterior salen quietos (sin la piel en la GPU) y sin luces puntuales.
+- Rendimiento en las Quest 3: medir con el registro (`ExteriorView::stats()`); si va justo, bajar
+  `kTerrainRadius` o `kObjectRadius` en `exterior_gl.h`.

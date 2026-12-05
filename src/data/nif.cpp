@@ -306,8 +306,11 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                 Reader s = blockReader(pr);
                 s.i32(); s.skip(size_t(s.u32()) * 4); s.i32();  // NiObjectNET
                 s.u16();                                        // flags de NiShadeProperty
-                s.u32(); s.u32(); s.u32(); s.f32();             // tipo, flags, flags2, escala del mapa de entorno
+                s.u32();                                        // tipo
+                uint32_t flags = s.u32();
+                s.u32(); s.f32();                               // flags2, escala del mapa de entorno
                 s.u32();                                        // modo de repetición de textura
+                if (!s.bad) sh.shaderFlags = flags;
                 int32_t set = s.i32();
                 if (typeOf(set) == "BSShaderTextureSet") {
                     Reader ts = blockReader(set);
@@ -399,6 +402,15 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                 sh.colors[k] = uint8_t(c * 255.0f + 0.5f);
             }
         }
+        // Si la transformación acumulada es un espejo (determinante negativo, p. ej. la puerta izquierda de un
+        // armario hecha reflejando la derecha), los triángulos quedan del revés y se descartarían por la cara de atrás
+        const float* r = xf.r;
+        float det = (r[0] * (r[4] * r[8] - r[5] * r[7]) - r[1] * (r[3] * r[8] - r[5] * r[6]) +
+                     r[2] * (r[3] * r[7] - r[4] * r[6])) * xf.s;
+        if (det < 0) {
+            for (size_t k = 0; k + 2 < idx.size(); k += 3) std::swap(idx[k + 1], idx[k + 2]);
+            sh.mirrored = true;
+        }
         sh.indices = std::move(idx);
         return true;
     };
@@ -470,7 +482,8 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         visited[b] = true;
         const std::string& t = typeOf(b);
         bool isNode = endsWith(t, "Node");
-        bool isGeom = t == "NiTriShape" || t == "NiTriStrips";
+        // BSSegmentedTriShape (bloques de LOD lejano) es un NiTriShape con una lista de segmentos al final
+        bool isGeom = t == "NiTriShape" || t == "NiTriStrips" || t == "BSSegmentedTriShape";
         if (!isNode && !isGeom) return;
         Reader rd = blockReader(b);
         AvObject av;

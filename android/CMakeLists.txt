@@ -14,3 +14,6 @@ add_library(f3quest SHARED main.cpp pipboy.cpp)
 target_link_libraries(f3quest PRIVATE f3data native_app_glue openxr_loader EGL GLESv3 android log)
 # ANativeActivity_onCreate tiene que quedar exportada aunque nadie la llame desde C
 target_link_options(f3quest PRIVATE -u ANativeActivity_onCreate)
+
+# Exteriores (terreno, celdas alrededor del jugador)
+target_sources(f3quest PRIVATE exterior_gl.cpp)

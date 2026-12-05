@@ -16,6 +16,12 @@ bool GameData::addArchive(std::unique_ptr<BsaArchive> a) {
     return true;
 }
 
+bool GameData::exists(const std::string& path) const {
+    for (const auto& a : archives_)
+        if (a->find(path)) return true;
+    return false;
+}
+
 bool GameData::read(const std::string& path, std::vector<uint8_t>& out) const {
     for (auto it = archives_.rbegin(); it != archives_.rend(); ++it)
         if (const auto* e = (*it)->find(path)) return (*it)->read(*e, out);
@@ -143,11 +149,12 @@ void refMatrix(const float pos[3], const float rot[3], float scale, float m[16])
     float cx = std::cos(-rot[0]), sx = std::sin(-rot[0]);
     float cy = std::cos(-rot[1]), sy = std::sin(-rot[1]);
     float cz = std::cos(-rot[2]), sz = std::sin(-rot[2]);
-    // R = Rz * Ry * Rx (vectores columna)
+    // R = Rx * Ry * Rz (vectores columna), con los ángulos negados. Comprobado con f3info rotcheck: las carreteras
+    // inclinadas del exterior quedan pegadas al terreno con este orden (con Rz * Ry * Rx salían giradas de más).
     float r[9] = {
-        cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx,
-        sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx,
-        -sy,     cy * sx,                cy * cx,
+        cy * cz,                -cy * sz,                sy,
+        sx * sy * cz + cx * sz, -sx * sy * sz + cx * cz, -sx * cy,
+        -cx * sy * cz + sx * sz, cx * sy * sz + sx * cz, cx * cy,
     };
     for (int c = 0; c < 3; ++c) {
         for (int rr = 0; rr < 3; ++rr) m[c * 4 + rr] = r[rr * 3 + c] * scale;
@@ -184,12 +191,17 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
         return false;
     }
 
+    readCellLighting(esm, *cell, out);
+    addReferences(esm, data, esm.cellChildren(*cell), out);
+    return true;
+}
+
+void addReferences(const EsmFile& esm, const GameData& data, const std::vector<const Record*>& refs, CellScene& out) {
     std::unordered_map<std::string, int> modelIndex, texIndex;
     std::vector<SubRecord> subs, baseSubs;
     std::vector<uint8_t> scratch, baseScratch, bytes;
     float sum[3] = {0, 0, 0};
     size_t sumN = 0;
-    readCellLighting(esm, *cell, out);
 
     // Registra un modelo con sus texturas; devuelve su índice
     auto addModel = [&](NifModel&& nif, const std::string& key) -> int {
@@ -211,13 +223,14 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
         }
         int mi = int(out.models.size());
         out.models.push_back(std::move(nif));
+        out.modelKeys.push_back(key);
         out.shapeTexture.push_back(std::move(st));
         out.modelRig.push_back(-1);
         return mi;
     };
     ActorBuilder actors(esm, data);
 
-    for (const Record* ref : esm.cellChildren(*cell)) {
+    for (const Record* ref : refs) {
         bool isActor = ref->type == fourcc("ACHR") || ref->type == fourcc("ACRE");  // personaje o criatura
         if (ref->type != fourcc("REFR") && !isActor) continue;
         if (!initiallyEnabled(esm, *ref)) {                      // desactivada al empezar (o su padre)
@@ -281,6 +294,8 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
             Placement p;
             p.model = mi;
             p.actor = true;
+            p.refId = ref->formId;
+            p.baseId = baseId;
             p.animPhase = float(ref->formId % 997) * 0.37f;  // cada uno a su ritmo
             float r0[3] = {0, 0, rot[2]};  // de pie: solo el giro
             refMatrix(pos, r0, scale * height, p.m);
@@ -314,6 +329,10 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
                 if (const Record* dc = esm.cellOf(*dr)) {
                     d.destCell = esm.editorId(*dc);
                     d.destInterior = !esm.inWorldspace(*dr);
+                }
+                if (esm.inWorldspace(*dr)) {
+                    d.destInterior = false;
+                    d.destWorld = esm.worldOf(*dr);
                 }
             }
             if (esm.subRecords(*base, baseSubs, baseScratch))
@@ -367,6 +386,8 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
         if (mi < 0) continue;
         Placement p;
         p.model = mi;
+        p.refId = ref->formId;
+        p.baseId = baseId;
         refMatrix(pos, rot, scale, p.m);
         if (doorIdx >= 0) out.doors[size_t(doorIdx)].placement = int(out.placements.size());
         out.placements.push_back(p);
@@ -409,7 +430,6 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
         p.lightCount = int(std::min<size_t>(cand.size(), kMaxLightsPerObject));
         for (int i = 0; i < p.lightCount; ++i) p.lights[i] = cand[size_t(i)].second;
     }
-    return true;
 }
 
 }  // namespace f3

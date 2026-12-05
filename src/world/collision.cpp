@@ -62,8 +62,9 @@ void CollisionWorld::build(const CellScene& scene) {
         if (p.actor) continue;  // los personajes no hacen de suelo ni de pared (de momento)
         const NifModel& model = scene.models[size_t(p.model)];
         for (const NifShape& s : model.shapes) {
-            // Brillos, conos de luz, cristales: no chocan
-            if (s.unlit || s.alphaBlend) continue;
+            // Brillos, conos de luz, cristales: no chocan. Lo que lleva mezcla y recorte a la vez (carreteras,
+            // aceras, bordes rotos) es sólido: el recorte solo quita los bordes.
+            if (s.unlit || (s.alphaBlend && !s.alphaTest)) continue;
             size_t nv = s.positions.size() / 3;
             std::vector<float> w(nv * 3);
             for (size_t i = 0; i < nv; ++i)

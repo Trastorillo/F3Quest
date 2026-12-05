@@ -80,6 +80,8 @@ public:
     const Record* cellOf(const Record& ref) const;
     // true si la referencia cuelga de un espacio de mundo (celda exterior)
     bool inWorldspace(const Record& ref) const;
+    // formID del espacio de mundo (WRLD) del que cuelga el registro, o 0 si no cuelga de ninguno
+    uint32_t worldOf(const Record& ref) const;
 
 private:
     bool parseRange(size_t begin, size_t end, int32_t parent, std::string* error);
