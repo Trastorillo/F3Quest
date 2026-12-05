@@ -9,6 +9,7 @@
 //   f3info lodcheck <Data> <mundo> <x> <y>               bloques de LOD que se eligen desde esa celda y qué traen
 //   f3info lodrender <Data> <mundo> <x> <y> <salida.png> [giro] [altura extra] [inclinación]   solo el LOD
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -203,6 +204,91 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                         c.scene.modelKeys[size_t(pl.model)].c_str(), pl.m[12], pl.m[13], pl.m[14], pl.m[14] - ground, sc,
                         pl.radius, dist);
         }
+        return 0;
+    }
+
+    // Comprueba el orden de los giros de las referencias: con cada convención, cuánto se separan del terreno los
+    // vértices de las carreteras (que van pegadas al suelo). La buena debería dar el error más pequeño.
+    if (cmd == "rotcheck") {
+        if (argc < 6) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        Worldspace ws;
+        if (!ws.open(esm, argv[3], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        int cx0 = std::atoi(argv[4]), cy0 = std::atoi(argv[5]);
+        int rad = argc > 6 ? std::atoi(argv[6]) : 1;
+        LandTextures tex(esm, gd);
+        // 0: Rz·Ry·Rx (la actual), 1: Rx·Ry·Rz; con ángulos negados (a) o tal cual (b)
+        const char* names[4] = {"Rz*Ry*Rx -a", "Rx*Ry*Rz -a", "Rz*Ry*Rx +a", "Rx*Ry*Rz +a"};
+        double total[4] = {0, 0, 0, 0};
+        size_t refsUsed = 0;
+        auto mul = [](const float a[9], const float b[9], float o[9]) {
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c) o[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+        };
+        for (int cy = cy0 - rad; cy <= cy0 + rad; ++cy)
+            for (int cx = cx0 - rad; cx <= cx0 + rad; ++cx) {
+                ExteriorCell c;
+                if (!buildExteriorCell(esm, gd, ws, tex, cx, cy, true, c, &err) || !c.hasLand) continue;
+                for (size_t i = 0; i < c.scene.placements.size(); ++i) {
+                    const Placement& pl = c.scene.placements[i];
+                    if (int(i) == c.terrainPlacement || !pl.refId) continue;
+                    const std::string& key = c.scene.modelKeys[size_t(pl.model)];
+                    if (key.find("road") == std::string::npos) continue;
+                    const Record* ref = esm.byFormId(pl.refId);
+                    if (!ref) continue;
+                    std::vector<SubRecord> subs;
+                    std::vector<uint8_t> scratch;
+                    if (!esm.subRecords(*ref, subs, scratch)) continue;
+                    float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0}, scale = 1;
+                    for (const SubRecord& sr : subs) {
+                        if (sr.type == fourcc("DATA") && sr.size >= 24) {
+                            std::memcpy(pos, sr.data, 12);
+                            std::memcpy(rot, sr.data + 12, 12);
+                        } else if (sr.type == fourcc("XSCL") && sr.size >= 4) {
+                            std::memcpy(&scale, sr.data, 4);
+                        }
+                    }
+                    if (std::fabs(rot[0]) < 0.03f && std::fabs(rot[1]) < 0.03f) continue;  // sin inclinación no distingue
+                    const NifModel& nm = c.scene.models[size_t(pl.model)];
+                    double err4[4];
+                    size_t nv = 0;
+                    for (int v = 0; v < 4; ++v) {
+                        float sgn = v < 2 ? -1.0f : 1.0f;
+                        float ax = sgn * rot[0], ay = sgn * rot[1], az = sgn * rot[2];
+                        float X[9] = {1, 0, 0, 0, std::cos(ax), -std::sin(ax), 0, std::sin(ax), std::cos(ax)};
+                        float Y[9] = {std::cos(ay), 0, std::sin(ay), 0, 1, 0, -std::sin(ay), 0, std::cos(ay)};
+                        float Z[9] = {std::cos(az), -std::sin(az), 0, std::sin(az), std::cos(az), 0, 0, 0, 1};
+                        float t[9], R[9];
+                        if (v % 2 == 0) { mul(Z, Y, t); mul(t, X, R); }
+                        else { mul(X, Y, t); mul(t, Z, R); }
+                        double e = 0;
+                        nv = 0;
+                        for (const NifShape& sh : nm.shapes) {
+                            std::string d = sh.diffuse;
+                            for (char& ch : d) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+                            if (d.find("road") == std::string::npos) continue;
+                            for (size_t k = 0; k + 2 < sh.positions.size(); k += 3) {
+                                const float* q = &sh.positions[k];
+                                float w[3];
+                                for (int r = 0; r < 3; ++r) w[r] = pos[r] + scale * (R[r * 3] * q[0] + R[r * 3 + 1] * q[1] + R[r * 3 + 2] * q[2]);
+                                if (cellCoord(w[0]) != cx || cellCoord(w[1]) != cy) continue;
+                                e += std::fabs(w[2] - c.terrain.heightAt(w[0], w[1]));
+                                ++nv;
+                            }
+                        }
+                        err4[v] = nv ? e / double(nv) : 0;
+                    }
+                    if (!nv) continue;
+                    ++refsUsed;
+                    for (int v = 0; v < 4; ++v) total[v] += err4[v];
+                    std::printf("%08X %-50s giro (%.3f, %.3f, %.3f): %.0f / %.0f / %.0f / %.0f\n", pl.refId, key.c_str(),
+                                rot[0], rot[1], rot[2], err4[0], err4[1], err4[2], err4[3]);
+                }
+            }
+        std::printf("\n%zu carreteras inclinadas. Separación media del terreno con cada convención:\n", refsUsed);
+        for (int v = 0; v < 4; ++v) std::printf("  %-14s %.1f\n", names[v], refsUsed ? total[v] / double(refsUsed) : 0.0);
         return 0;
     }
 
