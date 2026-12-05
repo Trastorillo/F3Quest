@@ -23,6 +23,7 @@
 #include "world/cell.h"
 #include "world/actor.h"
 #include "world/collision.h"
+#include "world/player_body.h"
 
 using namespace f3;
 
@@ -345,6 +346,143 @@ int main(int argc, char** argv) {
                         stuckAir > int(2.0f / dt) ? "SE QUEDA EN EL AIRE" : "bien");
         }
         std::printf("(%.1f s)\n", secs());
+        return 0;
+    }
+
+    if (cmd == "body") {
+        // f3info body <carpeta Data> [salida sin extensión]: monta el cuerpo del jugador, lo posa con unos mandos de
+        // prueba, mide la IK y pinta dos PNG (de frente y desde los ojos mirando abajo)
+        std::string dir = argv[2];
+        std::string outBase = argc > 3 ? argv[3] : "cuerpo";
+        EsmFile esm;
+        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        GameData gd;
+        for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
+            auto a = std::make_unique<BsaArchive>();
+            if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+            gd.addArchive(std::move(a));
+        }
+        PlayerBody body;
+        if (!buildPlayerBody(esm, gd, body, &err)) { std::fprintf(stderr, "cuerpo: %s\n", err.c_str()); return 1; }
+        size_t hidden = 0, maxBones = 0;
+        for (size_t i = 0; i < body.model.shapes.size(); ++i) {
+            hidden += body.visible[i] ? 0 : 1;
+            maxBones = std::max(maxBones, body.model.shapes[i].skin.bones.size());
+        }
+        std::printf("cuerpo: %zu formas (%zu ocultas: cabeza), %zu texturas, escala %.2f, hasta %zu huesos por forma\n",
+                    body.model.shapes.size(), hidden, body.textures.size(), body.scale, maxBones);
+        for (size_t i = 0; i < body.model.shapes.size(); ++i)
+            std::printf("  forma %zu %s %s\n", i, body.visible[i] ? "  " : "X ", body.model.shapes[i].diffuse.c_str());
+
+        // Mandos de prueba: puños delante del pecho (ejes del agarre: X derecha, Y arriba, -Z adelante)
+        BodyPoseInput in;
+        in.eye[0] = 0; in.eye[1] = 0; in.eye[2] = 120;
+        in.headYaw = 0;
+        in.feetZ = 0;
+        const float fist[9] = {1, 0, 0, 0, 0, -1, 0, 1, 0};
+        // Mano izquierda girada para mirar el Pip-Boy: el dorso de la muñeca hacia los ojos
+        const float c = std::cos(1.4f), s = std::sin(1.4f);  // ~80° alrededor del eje del brazo (adelante, +Y)
+        const float roll[9] = {c, 0, s, 0, 1, 0, -s, 0, c};
+        float watch[9];
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                watch[i * 3 + j] = roll[i * 3] * fist[j] + roll[i * 3 + 1] * fist[3 + j] + roll[i * 3 + 2] * fist[6 + j];
+        struct Pose { const char* name; float l[3], r[3]; const float* lr; };
+        const Pose poses[] = {{"punos", {-14, 32, 75}, {14, 32, 75}, fist},
+                              {"reloj", {-6, 26, 88}, {22, 28, 60}, watch}};
+        for (const Pose& ps : poses) {
+            for (int h = 0; h < 2; ++h) {
+                in.hand[h] = true;
+                std::memcpy(in.handPos[h], h == 0 ? ps.l : ps.r, sizeof(ps.l));
+                std::memcpy(in.handRot[h], h == 0 ? ps.lr : fist, sizeof(fist));
+            }
+            BodyPoseState st;
+            std::vector<NifXform> world;
+            posePlayerBody(body, st, in, 0, world);
+            for (int h = 0; h < 2; ++h) {
+                const float* hp = world[size_t(body.hand[h])].t;
+                const float* up = world[size_t(body.upper[h])].t;
+                const float* fp = world[size_t(body.fore[h])].t;
+                auto dist = [](const float* a, const float* b) {
+                    return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+                };
+                std::printf("%s, mano %s: hombro (%.0f %.0f %.0f) codo (%.0f %.0f %.0f) muñeca (%.0f %.0f %.0f), "
+                            "muñeca-agarre %.1f\n", ps.name, h == 0 ? "izq" : "der", up[0], up[1], up[2], fp[0], fp[1],
+                            fp[2], hp[0], hp[1], hp[2], dist(hp, in.handPos[h]));
+                // Hacia dónde quedan los dedos y el lado del índice (con los puños: adelante +Y y arriba +Z)
+                const char* sn = h == 0 ? "L" : "R";
+                int mid = body.rig.skeleton->findNode(std::string("Bip01 ") + sn + " Finger2");
+                int i1 = body.rig.skeleton->findNode(std::string("Bip01 ") + sn + " Finger1");
+                int i4 = body.rig.skeleton->findNode(std::string("Bip01 ") + sn + " Finger4");
+                auto nd = [](const float* a, const float* b, float* o) {
+                    float l = 0;
+                    for (int k = 0; k < 3; ++k) { o[k] = a[k] - b[k]; l += o[k] * o[k]; }
+                    l = std::sqrt(l);
+                    for (int k = 0; k < 3; ++k) o[k] /= l > 0 ? l : 1;
+                };
+                float fw[3], sd[3];
+                nd(world[size_t(mid)].t, hp, fw);
+                nd(world[size_t(i1)].t, world[size_t(i4)].t, sd);
+                std::printf("      dedos (%.2f %.2f %.2f), meñique->índice (%.2f %.2f %.2f)\n", fw[0], fw[1], fw[2], sd[0],
+                            sd[1], sd[2]);
+            }
+            // Piel en la CPU (como el shader) y vista previa
+            CellScene sc;
+            NifModel posed;
+            std::vector<NifXform> pal;
+            std::vector<int> st2;
+            for (size_t i = 0; i < body.model.shapes.size(); ++i) {
+                if (!body.visible[i]) continue;
+                NifShape sh = body.model.shapes[i];
+                skinPalette(sh.skin, world, pal);
+                size_t nv = sh.rawPositions.size() / 3;
+                sh.positions.assign(nv * 3, 0.0f);
+                for (size_t v = 0; v < nv; ++v) {
+                    float tw = 0;
+                    for (int k = 0; k < 4; ++k) tw += std::max(0.0f, sh.skin.vWeight[v * 4 + k]);
+                    for (int k = 0; k < 4; ++k) {
+                        float w = std::max(0.0f, sh.skin.vWeight[v * 4 + k]) / (tw > 0 ? tw : 1);
+                        if (w <= 0) continue;
+                        float o[3];
+                        pal[sh.skin.vBone[v * 4 + k]].apply(&sh.rawPositions[v * 3], o);
+                        for (int q = 0; q < 3; ++q) sh.positions[v * 3 + q] += w * o[q];
+                    }
+                }
+                posed.shapes.push_back(std::move(sh));
+                st2.push_back(body.shapeTexture[i]);
+            }
+            sc.models.push_back(std::move(posed));
+            sc.shapeTexture.push_back(st2);
+            sc.modelRig.push_back(-1);
+            sc.textures = body.textures;
+            Placement p;
+            p.model = 0;
+            std::memset(p.m, 0, sizeof(p.m));
+            p.m[0] = p.m[5] = p.m[10] = p.m[15] = 1;
+            p.center[2] = 80;
+            p.radius = 150;
+            sc.placements.push_back(p);
+            for (float& a : sc.ambient) a = 0.6f;
+            sc.directional[0] = sc.directional[1] = sc.directional[2] = 0.5f;
+            sc.directionalDir[0] = 0.3f; sc.directionalDir[1] = 0.5f; sc.directionalDir[2] = 0.8f;
+            std::vector<Image> imgs(sc.textures.size());
+            std::vector<uint8_t> buf;
+            for (size_t i = 0; i < sc.textures.size(); ++i)
+                if (gd.read(sc.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 512);
+            PreviewCamera front;
+            front.pos[0] = 40; front.pos[1] = 170; front.pos[2] = 100;
+            front.heading = 3.14159265f + 0.23f;
+            front.pitch = -0.1f;
+            front.fovDeg = 60;
+            renderPreview(sc, imgs, front, 800, 800, outBase + "_" + ps.name + "_frente.png");
+            PreviewCamera eye;
+            std::memcpy(eye.pos, in.eye, sizeof(eye.pos));
+            eye.heading = 0;
+            eye.pitch = -0.75f;
+            eye.fovDeg = 100;
+            renderPreview(sc, imgs, eye, 800, 800, outBase + "_" + ps.name + "_ojos.png");
+        }
+        std::printf("PNG: %s_*.png (%.1f s)\n", outBase.c_str(), secs());
         return 0;
     }
 

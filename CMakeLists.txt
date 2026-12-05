@@ -14,6 +14,7 @@ add_library(f3data STATIC
     src/world/cell.cpp
     src/world/collision.cpp
     src/world/actor.cpp
+    src/world/player_body.cpp
     src/world/exterior.cpp)
 target_include_directories(f3data PUBLIC src)
 # Hilo de carga de los exteriores
