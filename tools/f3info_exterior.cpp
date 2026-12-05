@@ -219,7 +219,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         int cx0 = std::atoi(argv[4]), cy0 = std::atoi(argv[5]);
         int rad = argc > 6 ? std::atoi(argv[6]) : 1;
         LandTextures tex(esm, gd);
-        // 0: Rz·Ry·Rx (la actual), 1: Rx·Ry·Rz; con ángulos negados (a) o tal cual (b)
+        // 0: Rz·Ry·Rx, 1: Rx·Ry·Rz (la de refMatrix); con ángulos negados (a) o tal cual (b)
         const char* names[4] = {"Rz*Ry*Rx -a", "Rx*Ry*Rz -a", "Rz*Ry*Rx +a", "Rx*Ry*Rz +a"};
         double total[4] = {0, 0, 0, 0};
         size_t refsUsed = 0;

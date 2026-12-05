@@ -123,11 +123,12 @@ void refMatrix(const float pos[3], const float rot[3], float scale, float m[16])
     float cx = std::cos(-rot[0]), sx = std::sin(-rot[0]);
     float cy = std::cos(-rot[1]), sy = std::sin(-rot[1]);
     float cz = std::cos(-rot[2]), sz = std::sin(-rot[2]);
-    // R = Rz * Ry * Rx (vectores columna)
+    // R = Rx * Ry * Rz (vectores columna), con los ángulos negados. Comprobado con f3info rotcheck: las carreteras
+    // inclinadas del exterior quedan pegadas al terreno con este orden (con Rz * Ry * Rx salían giradas de más).
     float r[9] = {
-        cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx,
-        sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx,
-        -sy,     cy * sx,                cy * cx,
+        cy * cz,                -cy * sz,                sy,
+        sx * sy * cz + cx * sz, -sx * sy * sz + cx * cz, -sx * cy,
+        -cx * sy * cz + sx * sz, cx * sy * sz + sx * cz, cx * cy,
     };
     for (int c = 0; c < 3; ++c) {
         for (int rr = 0; rr < 3; ++rr) m[c * 4 + rr] = r[rr * 3 + c] * scale;
