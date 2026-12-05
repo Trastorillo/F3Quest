@@ -246,6 +246,7 @@ bool gatherCellSounds(const EsmFile& esm, const SoundFiles& files, PcmCache& cac
     // Música
     if (musc) {
         if (const Record* m = esm.byFormId(musc)) {
+            out.hasMusicRecord = true;
             std::vector<SubRecord> ms;
             std::vector<uint8_t> msc;
             if (esm.subRecords(*m, ms, msc))
@@ -394,7 +395,8 @@ void SoundWorld::startCell() {
         running_.push_back(r);
     }
     // Música: la de la celda o, en interiores sin música, la carpeta por defecto
-    std::string dir = cur_->musicPath.empty() ? fallbackInteriorMusic : cur_->musicPath;
+    // Si la celda trae un MUSC sin fichero (p. ej. "1NoMusic" en el Refugio 101), es silencio a propósito
+    std::string dir = cur_->hasMusicRecord ? cur_->musicPath : fallbackInteriorMusic;
     if (dir != musicDir_) {
         musicDir_ = dir;
         mixer_.stopMusic(3.0f);

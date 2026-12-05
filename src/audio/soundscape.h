@@ -80,6 +80,7 @@ struct CellSounds {
     std::shared_ptr<const Pcm> ambient;
     std::string musicPath;  // MUSC (XCMO), relativo a Data: carpeta o fichero
     std::string musicEditorId;
+    bool hasMusicRecord = false;  // la celda elige música (XCMO), aunque sea "sin música"
     std::vector<Emitter> emitters;
     struct DoorSounds {
         SoundDef open, close;

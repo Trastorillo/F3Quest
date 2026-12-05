@@ -182,7 +182,7 @@ int sound(int argc, char** argv) {
         std::printf("  ambiente: %s (%s), %.1f s\n", cs.ambientDef.editorId.c_str(), cs.ambientDef.file.c_str(), cs.ambient->seconds());
     else
         std::printf("  ambiente: ninguno\n");
-    std::printf("  música: %s %s\n", cs.musicPath.empty() ? "(ninguna: se usa la de interiores por defecto)" : cs.musicPath.c_str(),
+    std::printf("  música: %s %s\n", cs.musicPath.empty() ? (cs.hasMusicRecord ? "(silencio)" : "(ninguna: se usa la de interiores por defecto)") : cs.musicPath.c_str(),
                 cs.musicEditorId.c_str());
     std::printf("  %zu emisores:\n", cs.emitters.size());
     for (const auto& e : cs.emitters)
