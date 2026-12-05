@@ -16,6 +16,11 @@ public class VrActivity extends NativeActivity {
         return data().open(name);
     }
 
+    /** Llamado desde C++: ficheros de una subcarpeta de Data (la música suelta). */
+    public String[] listDataDir(String path) {
+        return data().listDir(path);
+    }
+
     public String getStartCell() {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getString("cell", "Vault101d");
     }

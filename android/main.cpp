@@ -22,6 +22,7 @@
 #include <thread>
 #include <vector>
 
+#include "audio_android.h"
 #include "data/bsa.h"
 #include "data/dds.h"
 #include "data/esm.h"
@@ -366,6 +367,48 @@ bool javaBool(App& app, const char* method) {
     return v;
 }
 
+std::vector<std::string> javaList(App& app, const std::string& dir) {
+    std::vector<std::string> out;
+    jobject act = app.android->activity->clazz;
+    jclass cls = app.env->GetObjectClass(act);
+    jmethodID mid = app.env->GetMethodID(cls, "listDataDir", "(Ljava/lang/String;)[Ljava/lang/String;");
+    jstring s = app.env->NewStringUTF(dir.c_str());
+    auto arr = static_cast<jobjectArray>(app.env->CallObjectMethod(act, mid, s));
+    if (arr) {
+        jsize n = app.env->GetArrayLength(arr);
+        for (jsize i = 0; i < n; ++i) {
+            auto js = static_cast<jstring>(app.env->GetObjectArrayElement(arr, i));
+            const char* c = app.env->GetStringUTFChars(js, nullptr);
+            out.emplace_back(c);
+            app.env->ReleaseStringUTFChars(js, c);
+            app.env->DeleteLocalRef(js);
+        }
+        app.env->DeleteLocalRef(arr);
+    }
+    app.env->DeleteLocalRef(s);
+    app.env->DeleteLocalRef(cls);
+    return out;
+}
+
+// ---------------------------------------------------------------- sonido (android/audio_android.cpp)
+// Ruta de Data con '\' (como la guarda el juego) -> ruta para el selector de Android, con '/'
+std::string slashPath(std::string p) {
+    std::replace(p.begin(), p.end(), '\\', '/');
+    return p;
+}
+
+void startAudio(App& app) {
+    std::vector<int> fds;
+    for (const char* n : {"Fallout - Sound.bsa", "Fallout - Voices.bsa"}) fds.push_back(javaOpen(app, n));
+    f3a::LooseFiles loose;
+    loose.open = [&app](const std::string& path) -> FILE* {
+        int fd = javaOpen(app, slashPath(path).c_str());
+        return fd >= 0 ? fdopen(fd, "rb") : nullptr;
+    };
+    loose.list = [&app](const std::string& dir) { return javaList(app, slashPath(dir)); };
+    if (!f3a::start(fds, std::move(loose))) LOGE("sin sonido");
+}
+
 // ---------------------------------------------------------------- carga (hilo aparte)
 // Hilo de carga: abre los datos (la primera vez) y monta la celda.
 void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFds, const float* spawnPos, float spawnYaw) {
@@ -442,6 +485,7 @@ void startLoading(App& app) {
     std::vector<int> bsa;
     for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"})
         bsa.push_back(javaOpen(app, n));
+    startAudio(app);
     std::string cell = javaString(app, "getStartCell");
     app.snapTurn = javaBool(app, "getSnapTurn");
     loadCellAsync(app, cell, esmFd, bsa, nullptr, 0);
@@ -464,6 +508,7 @@ void releaseCell(App& app) {
     app.aimedDoor = -1;
     app.palettes.clear();
     app.loaded.reset();
+    f3a::leaveCell();
 }
 
 // Libera la celda actual de la GPU y carga otra (al cruzar una puerta)
@@ -607,6 +652,7 @@ void uploadSome(App& app) {
         app.velZ = 0;
         app.headToPlayer = true;
         app.ready = true;
+        f3a::enterCell(app.esm, L.scene.cellEditorId);
         LOGI("celda lista en la GPU");
     }
 }
@@ -866,6 +912,36 @@ void stageToWorld(const App& app, const XrVector3f& s, float out[3]) {
     out[2] = app.player[2] + az;
 }
 
+// Oyente: la cabeza (punto medio de los ojos) y su orientación, pasadas al mundo del juego
+void updateAudio(App& app, const XrPosef& head, float dt) {
+    if (app.ready) {
+        auto rot = [](const XrQuaternionf& q, float x, float y, float z, float out[3]) {
+            // v' = v + 2w(q×v) + 2q×(q×v)
+            float cx = q.y * z - q.z * y, cy = q.z * x - q.x * z, cz = q.x * y - q.y * x;
+            float ccx = q.y * cz - q.z * cy, ccy = q.z * cx - q.x * cz, ccz = q.x * cy - q.y * cx;
+            out[0] = x + 2 * (q.w * cx + ccx);
+            out[1] = y + 2 * (q.w * cy + ccy);
+            out[2] = z + 2 * (q.w * cz + ccz);
+        };
+        // STAGE (Y arriba, -Z adelante) -> juego (Z arriba, +Y adelante con yaw 0), girado por el jugador
+        float c = std::cos(app.playerYaw), sn = std::sin(app.playerYaw);
+        auto toWorld = [&](const float v[3], float out[3]) {
+            float ax = v[0], ay = -v[2], az = v[1];
+            out[0] = c * ax - sn * ay;
+            out[1] = sn * ax + c * ay;
+            out[2] = az;
+        };
+        float f[3], u[3], fw[3], uw[3], pos[3];
+        rot(head.orientation, 0, 0, -1, f);
+        rot(head.orientation, 0, 1, 0, u);
+        toWorld(f, fw);
+        toWorld(u, uw);
+        stageToWorld(app, head.position, pos);
+        f3a::listener(pos, fw, uw);
+    }
+    f3a::update(dt);
+}
+
 void haptic(App& app, float amplitude, int ms) {
     XrHapticVibration v{XR_TYPE_HAPTIC_VIBRATION};
     v.amplitude = amplitude;
@@ -904,6 +980,7 @@ void useDoor(App& app, const f3::Door& d) {
         // Puerta normal: se abre (desaparece y deja pasar) o se cierra
         f3::Door& door = const_cast<f3::Door&>(d);
         door.open = !door.open;
+        f3a::door(d.baseId, d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos, door.open);
         if (door.placement >= 0) {
             app.loaded->scene.placements[size_t(door.placement)].hidden = door.open;
             app.loaded->collision.setEnabled(door.placement, !door.open);
@@ -934,6 +1011,7 @@ void useDoor(App& app, const f3::Door& d) {
         app.aimedDoor = -1;
         return;
     }
+    f3a::door(d.baseId, d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos, true);
     float pos[3];
     std::memcpy(pos, d.destPos, sizeof(pos));
     std::string cell = d.destCell;
@@ -1190,6 +1268,7 @@ void renderFrame(App& app) {
     headPos.x = (views[0].pose.position.x + views[1].pose.position.x) * 0.5f;
     headPos.y = (views[0].pose.position.y + views[1].pose.position.y) * 0.5f;
     headPos.z = (views[0].pose.position.z + views[1].pose.position.z) * 0.5f;
+    float animBefore = app.animTime;
     updatePlayer(app, fs.predictedDisplayTime, headYaw, headPos);
     {
         PipInfo info;
@@ -1205,6 +1284,11 @@ void renderFrame(App& app) {
         pipboyUpdate(app.pip, app.session, app.space, fs.predictedDisplayTime, double(fs.predictedDisplayTime) * 1e-9, info);
     }
     updatePointer(app, fs.predictedDisplayTime);
+    {
+        XrPosef head = views[0].pose;
+        head.position = headPos;
+        updateAudio(app, head, app.animTime - animBefore);
+    }
 
     XrCompositionLayerProjectionView pv[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                               {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
@@ -1349,8 +1433,13 @@ void renderFrame(App& app) {
 
 void onCmd(android_app* a, int32_t cmd) {
     auto* app = static_cast<App*>(a->userData);
-    if (cmd == APP_CMD_RESUME) app->resumed = true;
-    else if (cmd == APP_CMD_PAUSE) app->resumed = false;
+    if (cmd == APP_CMD_RESUME) {
+        app->resumed = true;
+        f3a::pause(false);
+    } else if (cmd == APP_CMD_PAUSE) {
+        app->resumed = false;
+        f3a::pause(true);
+    }
 }
 
 }  // namespace
@@ -1383,6 +1472,7 @@ void android_main(android_app* a) {
         if (app.running) renderFrame(app);
     }
 
+    f3a::shutdown();
     if (app.session) xrDestroySession(app.session);
     if (app.instance) xrDestroyInstance(app.instance);
     a->activity->vm->DetachCurrentThread();

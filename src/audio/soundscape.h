@@ -1,0 +1,168 @@
+// Sonido del mundo a partir de los datos del usuario: qué suena en cada celda (espacio acústico,
+// emisores colocados, actividades y luces con sonido en bucle, música) y los sonidos de las puertas.
+//
+// Hilos: SoundWorld se usa desde el hilo principal. Lo pesado (leer el ESM y decodificar) va en un hilo
+// aparte por cada celda; update() recoge el resultado cuando está listo.
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "audio/decode.h"
+#include "audio/mixer.h"
+#include "data/bsa.h"
+#include "data/esm.h"
+
+namespace f3::audio {
+
+// Ficheros de sonido: los BSA de sonido y voces, y los ficheros sueltos de Data (la música).
+class SoundFiles {
+public:
+    void addArchive(std::unique_ptr<BsaArchive> a);
+    size_t archiveCount() const { return archives_.size(); }
+    // Desde cualquier hilo
+    bool readArchived(const std::string& path, std::vector<uint8_t>& out) const;
+    bool hasArchived(const std::string& path) const;
+    std::vector<std::string> listArchived(const std::string& dir) const;  // ficheros de sonido de esa carpeta
+
+    // Ficheros sueltos (rutas relativas a Data, con '\'). Solo desde el hilo principal: en Android
+    // pasan por Java. Si no se ponen, no hay música suelta.
+    std::function<FILE*(const std::string& path)> openLoose;
+    std::function<std::vector<std::string>(const std::string& dir)> listLoose;  // nombres, sin carpeta
+
+private:
+    std::vector<std::unique_ptr<BsaArchive>> archives_;
+    mutable std::mutex mu_;  // los BSA comparten un FILE* cada uno
+    mutable std::unordered_map<std::string, std::vector<std::string>> dirIndex_;
+};
+
+// Registro SOUN ya interpretado
+struct SoundDef {
+    uint32_t id = 0;
+    std::string editorId;
+    std::string file;  // ruta normalizada dentro de los BSA ("sound\fx\..."); si es carpeta, se elige al azar
+    bool isDir = false;
+    uint32_t flags = 0;
+    float minDist = 100, maxDist = 2000;
+    float pitch = 1, gain = 1;
+    bool hasCurve = false;
+    float curve[5] = {1, 1, 1, 1, 1};
+
+    static constexpr uint32_t kRandomFreq = 0x01, kPlayAtRandom = 0x02, kRandomLocation = 0x08, kLoop = 0x10,
+                              kMenu = 0x20, k2D = 0x40;
+    bool loop() const { return (flags & kLoop) != 0; }
+    bool is2D() const { return (flags & (k2D | kMenu)) != 0; }
+};
+
+bool readSoundDef(const EsmFile& esm, uint32_t formId, SoundDef& out);
+VoiceParams voiceParams(const SoundDef& d, std::mt19937& rng);
+
+// Lo que suena en una celda (lo prepara el hilo de carga)
+struct CellSounds {
+    struct Emitter {
+        uint32_t refId = 0;
+        float pos[3] = {0, 0, 0};
+        SoundDef def;
+        std::shared_ptr<const Pcm> pcm;
+        std::string source;  // de dónde sale: "SOUN", "ACTI", "LIGH"...
+    };
+    std::string cell;
+    bool found = false;
+    SoundDef ambientDef;  // espacio acústico (XCAS -> ASPC): bucle 2D
+    std::shared_ptr<const Pcm> ambient;
+    std::string musicPath;  // MUSC (XCMO), relativo a Data: carpeta o fichero
+    std::string musicEditorId;
+    bool hasMusicRecord = false;  // la celda elige música (XCMO), aunque sea "sin música"
+    std::vector<Emitter> emitters;
+    struct DoorSounds {
+        SoundDef open, close;
+        std::shared_ptr<const Pcm> openPcm, closePcm;
+    };
+    std::map<uint32_t, DoorSounds> doors;  // por forma base de la puerta
+    std::vector<std::string> problems;     // ficheros que faltan o no se decodifican
+};
+
+// Caché de sonidos decodificados (compartida entre celdas, protegida para el hilo de carga)
+class PcmCache {
+public:
+    std::shared_ptr<const Pcm> get(const SoundFiles& files, const std::string& path, std::string* error = nullptr);
+    void trim(size_t maxBytes);  // suelta los que nadie usa si se pasa de maxBytes
+
+private:
+    std::mutex mu_;
+    std::unordered_map<std::string, std::shared_ptr<const Pcm>> map_;
+};
+
+// Elige un fichero concreto de un SoundDef (al azar si es una carpeta) y lo decodifica
+std::shared_ptr<const Pcm> loadSound(const SoundFiles& files, PcmCache& cache, const SoundDef& d, std::mt19937& rng,
+                                     std::string* error = nullptr);
+
+// Lee la celda del ESM y decodifica todo lo que va a sonar en ella. Sin hilos: lo usa también f3info.
+bool gatherCellSounds(const EsmFile& esm, const SoundFiles& files, PcmCache& cache, const std::string& cellEditorId,
+                      CellSounds& out, uint32_t seed = 1);
+
+class SoundWorld {
+public:
+    SoundWorld(Mixer& mixer, SoundFiles& files);
+    ~SoundWorld();
+
+    // Carpeta de música para los interiores sin música propia (vacío: silencio)
+    std::string fallbackInteriorMusic = "music\\dungeon";
+    float musicGain = 0.45f, ambientGain = 0.8f, effectsGain = 1.0f;
+
+    void enterCell(std::shared_ptr<const EsmFile> esm, const std::string& cellEditorId);
+    void leaveCell();  // funde todo (al cruzar una puerta, mientras carga la siguiente)
+    void update(float dt);
+    void playDoor(uint32_t doorBaseId, const float pos[3], bool opening);
+    void playSound(uint32_t sounFormId, const float* pos /* nullptr: 2D */);
+
+    const CellSounds* current() const { return cur_.get(); }
+
+private:
+    struct Running {
+        size_t emitter;
+        int voice = 0;
+        float wait = 0;  // sonidos sueltos que se repiten al azar: segundos hasta el siguiente
+    };
+    void startCell();
+    void stopLoops(float fade);
+    void updateMusic(float dt);
+    std::string pickMusicFile(const std::string& path);
+
+    // Buzón de los hilos de carga (compartido: puede sobrevivir a SoundWorld si un hilo sigue vivo)
+    struct Inbox {
+        std::mutex mu;
+        std::unique_ptr<CellSounds> cell;
+        uint32_t generation = 0;
+        std::unique_ptr<Stream> music;
+        bool musicDone = false;
+    };
+
+    Mixer& mixer_;
+    SoundFiles& files_;
+    std::shared_ptr<PcmCache> cache_;
+    std::shared_ptr<Inbox> inbox_;
+    std::mt19937 rng_{12345};
+    std::shared_ptr<const EsmFile> esm_;
+
+    std::unique_ptr<CellSounds> cur_;
+    int ambientVoice_ = 0;
+    std::vector<Running> running_;
+
+    // Música
+    std::string musicDir_;
+    float musicWait_ = 0;
+    bool musicLoading_ = false;
+    std::unordered_map<std::string, std::vector<std::string>> looseDirs_;
+    std::string lastTrack_;
+};
+
+}  // namespace f3::audio

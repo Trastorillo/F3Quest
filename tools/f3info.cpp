@@ -26,6 +26,8 @@
 
 using namespace f3;
 
+int soundCommand(int argc, char** argv);  // f3sound.cpp
+
 static int usage() {
     std::puts("uso: f3info bsa|extract|checkbsa|esm|cells|cell|creatures|kfcheck ...");
     return 2;
@@ -36,6 +38,7 @@ int main(int argc, char** argv) {
     std::string cmd = argv[1], err;
     auto t0 = std::chrono::steady_clock::now();
     auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+    if (int r = soundCommand(argc, argv); r >= 0) return r;
 
     if (cmd == "bsa" || cmd == "extract" || cmd == "checkbsa") {
         BsaArchive bsa;
