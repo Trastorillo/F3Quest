@@ -126,6 +126,7 @@ private:
     const Cell* objectsCellAt(float x, float y) const;
     bool terrainHeight(float x, float y, float& h) const;
     bool objectGround(float x, float y, float zTop, float zBottom, float& z) const;  // objetos de esta celda y vecinas
+    static constexpr float kGravity = 1400.0f;     // unidades/s², la misma que CollisionWorld
     static constexpr float kExteriorStep = 56.0f;  // ~80 cm: lo que se sube andando en el exterior (objetos)
     struct Blended {
         float dist2;

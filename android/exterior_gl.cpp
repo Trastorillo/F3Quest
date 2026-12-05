@@ -1166,28 +1166,43 @@ bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt)
     const Cell* c = objectsCellAt(pos[0] + dx, pos[1] + dy);
     if (!c) c = objectsCellAt(pos[0], pos[1]);
     if (!c) return false;  // aún no ha llegado: el jugador espera quieto
-    bool wasOnGround = velZ == 0;
+    const bool wasOnGround = velZ == 0;
     const float start[2] = {pos[0], pos[1]};
-    // Objetos: paredes y suelos de la celda (sin el terreno, que no frena)
-    bool onGround = c->data->collision.move(pos, dx, dy, velZ, dt);
-    // Escalón del exterior: piedras, escombros y trozos de carretera más altos que el escalón normal (en el juego
-    // la cápsula se sube a ellos). Solo andando por el suelo y sobre suelos de objetos, no paredes.
-    // Se miran también las celdas vecinas: un objeto es de la celda donde está su origen, pero puede asomar a la de al lado.
-    float step;
-    if ((wasOnGround || onGround) && objectGround(pos[0], pos[1], pos[2] + kExteriorStep, pos[2] + 1.0f, step)) {
-        pos[2] = step;
+    const float z0 = pos[2];
+    // Paredes: las de la celda de los objetos. Del movimiento de CollisionWorld solo se usa la parte horizontal; el
+    // suelo se busca aquí, en la celda y en sus 8 vecinas (un objeto es de la celda donde está su origen, pero puede
+    // asomar a la de al lado: una curva de carretera larga) y en el terreno. Si no, el jugador saltaba cada
+    // fotograma entre el asfalto de la celda vecina y el terreno, y se veía doble.
+    float vz = velZ;
+    c->data->collision.move(pos, dx, dy, vz, dt);
+    pos[2] = z0;
+    // Lo que se sube andando: escombros y trozos de carretera (en el juego la cápsula se sube a ellos)
+    const float climb = wasOnGround ? kExteriorStep : f3::CollisionWorld::kStepHeight;
+    float ground = -1e30f, h;
+    bool has = false;
+    if (objectGround(pos[0], pos[1], z0 + climb, z0 - 4096.0f, h)) { ground = h; has = true; }
+    if (terrainHeight(pos[0], pos[1], h) && h <= z0 + climb && h > ground) { ground = h; has = true; }
+    bool onGround = false;
+    // De pie: se sigue el suelo, también cuesta abajo (hasta 2 escalones) en vez de caer a saltos
+    if (has && (ground >= z0 - 2.0f || (wasOnGround && z0 - ground < f3::CollisionWorld::kStepHeight * 2))) {
+        pos[2] = ground;
         velZ = 0;
         onGround = true;
-    }
-    // Terreno: nunca por debajo; y al bajar una cuesta andando se sigue pegado al suelo en vez de caer a saltos
-    float h;
-    if (terrainHeight(pos[0], pos[1], h)) {
-        bool snapDown = wasOnGround && pos[2] - h < f3::CollisionWorld::kStepHeight * 2;
-        if (pos[2] < h || (snapDown && !onGround)) {
-            pos[2] = h;
+    } else {
+        velZ -= kGravity * dt;
+        float nz = z0 + velZ * dt;
+        if (has && nz <= ground) {
+            nz = ground;
             velZ = 0;
             onGround = true;
         }
+        pos[2] = nz;
+    }
+    // Nunca por debajo del terreno
+    if (terrainHeight(pos[0], pos[1], h) && pos[2] < h) {
+        pos[2] = h;
+        velZ = 0;
+        onGround = true;
     }
     // Desatascar: si se intenta andar y no se avanza durante un rato (metido en una roca o entre varias), se sube
     // al jugador encima de lo que tenga debajo, como mucho kUnstuckClimb más arriba.
