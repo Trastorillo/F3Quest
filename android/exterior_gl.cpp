@@ -621,7 +621,9 @@ bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
                     auto t = textures_.find(sc.textures[size_t(ti)]);
                     if (t != textures_.end()) g.tex = t->second.id;
                 }
-                g.blend = s.alphaBlend;
+                // Con mezcla y recorte a la vez (muy común en Fallout 3: rejillas, bordes rotos, hojas), se pinta como
+                // opaca recortada: escribe profundidad y no depende del orden. Si no, lo de detrás podía taparla.
+                g.blend = s.alphaBlend && !s.alphaTest;
                 g.src = blendFactor(s.blendSrc);
                 g.dst = blendFactor(s.blendDst);
                 if (s.alphaTest) g.alphaRef = s.alphaRef / 255.0f;
@@ -805,47 +807,58 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glUniform1i(ou_.tex, 0);
     glUniform4f(ou_.tint, 1, 1, 1, 1);
     const float noHole[4] = {1, 1, 0, 0};
-    for (int pass = 0; pass < 2; ++pass) {
-        if (pass == 1) {
-            glEnable(GL_BLEND);
-            glDepthMask(GL_FALSE);
+    auto drawShapes = [&](const Model& m, bool blendPass) {
+        for (const Shape& g : m.shapes) {
+            if (g.blend != blendPass) continue;
+            if (g.water) glUniform4fv(ou_.tint, 1, kWaterTint);
+            else glUniform4f(ou_.tint, 1, 1, 1, 1);
+            glUniform1i(ou_.hasTex, g.tex ? 1 : 0);
+            glUniform1i(ou_.unlit, g.unlit ? 1 : 0);
+            glUniform1f(ou_.alphaRef, g.alphaRef);
+            glUniform1f(ou_.matAlpha, g.matAlpha);
+            glUniform3fv(ou_.emissive, 1, g.emissive);
+            glUniform1i(ou_.additive, g.blend && g.dst == GL_ONE ? 1 : 0);
+            if (g.doubleSided) glDisable(GL_CULL_FACE);
+            else glEnable(GL_CULL_FACE);
+            if (blendPass) glBlendFunc(g.src, g.dst);
+            glBindTexture(GL_TEXTURE_2D, g.tex);
+            glBindVertexArray(g.vao);
+            glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
         }
-        for (const auto& [k, c] : cells_) {
-            if (!c.uploaded || c.data->kind == f3::ExteriorKind::Terrain) continue;
-            const f3::CellScene& sc = c.data->scene;
-            glUniform4fv(ou_.hole, 1, c.data->kind == f3::ExteriorKind::LodTerrain   ? holeTerrain_
-                                      : c.data->kind == f3::ExteriorKind::LodObjects ? holeObjects_
-                                                                                     : noHole);
-            for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
-                const f3::Placement& p = sc.placements[pi];
-                if (p.hidden || int(pi) == c.data->terrainPlacement) continue;
-                const Model* m = size_t(p.model) < c.models.size() ? c.models[size_t(p.model)] : nullptr;
-                if (!m || !(pass ? m->hasBlend : m->hasOpaque)) continue;
-                float dx = p.center[0] - eye[0], dy = p.center[1] - eye[1], dz = p.center[2] - eye[2];
-                if (p.radius < kSmallObjectRadius &&
-                    dx * dx + dy * dy + dz * dz > kSmallObjectDistance * kSmallObjectDistance)
-                    continue;
-                if (p.radius > 0 && !fr.sphere(p.center, p.radius)) continue;
-                glUniformMatrix4fv(ou_.model, 1, GL_FALSE, p.m);
-                for (const Shape& g : m->shapes) {
-                    if (g.blend != (pass == 1)) continue;
-                    if (g.water) glUniform4fv(ou_.tint, 1, kWaterTint);
-                    else glUniform4f(ou_.tint, 1, 1, 1, 1);
-                    glUniform1i(ou_.hasTex, g.tex ? 1 : 0);
-                    glUniform1i(ou_.unlit, g.unlit ? 1 : 0);
-                    glUniform1f(ou_.alphaRef, g.alphaRef);
-                    glUniform1f(ou_.matAlpha, g.matAlpha);
-                    glUniform3fv(ou_.emissive, 1, g.emissive);
-                    glUniform1i(ou_.additive, g.blend && g.dst == GL_ONE ? 1 : 0);
-                    if (g.doubleSided) glDisable(GL_CULL_FACE);
-                    else glEnable(GL_CULL_FACE);
-                    if (pass == 1) glBlendFunc(g.src, g.dst);
-                    glBindTexture(GL_TEXTURE_2D, g.tex);
-                    glBindVertexArray(g.vao);
-                    glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
-                }
-            }
+    };
+    // Transparentes que se ven: se pintan después, de lejos a cerca, para que lo de detrás no tape lo de delante
+    blended_.clear();
+    for (const auto& [k, c] : cells_) {
+        if (!c.uploaded || c.data->kind == f3::ExteriorKind::Terrain) continue;
+        const f3::CellScene& sc = c.data->scene;
+        glUniform4fv(ou_.hole, 1, c.data->kind == f3::ExteriorKind::LodTerrain   ? holeTerrain_
+                                  : c.data->kind == f3::ExteriorKind::LodObjects ? holeObjects_
+                                                                                 : noHole);
+        for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
+            const f3::Placement& p = sc.placements[pi];
+            if (p.hidden || int(pi) == c.data->terrainPlacement) continue;
+            const Model* m = size_t(p.model) < c.models.size() ? c.models[size_t(p.model)] : nullptr;
+            if (!m) continue;
+            float dx = p.center[0] - eye[0], dy = p.center[1] - eye[1], dz = p.center[2] - eye[2];
+            float d2 = dx * dx + dy * dy + dz * dz;
+            if (p.radius < kSmallObjectRadius && d2 > kSmallObjectDistance * kSmallObjectDistance) continue;
+            if (p.radius > 0 && !fr.sphere(p.center, p.radius)) continue;
+            if (m->hasBlend) blended_.push_back({d2, &c, pi, m});
+            if (!m->hasOpaque) continue;
+            glUniformMatrix4fv(ou_.model, 1, GL_FALSE, p.m);
+            drawShapes(*m, false);
         }
+    }
+    std::sort(blended_.begin(), blended_.end(), [](const Blended& a, const Blended& b) { return a.dist2 > b.dist2; });
+    glEnable(GL_BLEND);
+    glDepthMask(GL_FALSE);
+    for (const Blended& b : blended_) {
+        const f3::ExteriorKind kind = b.cell->data->kind;
+        glUniform4fv(ou_.hole, 1, kind == f3::ExteriorKind::LodTerrain   ? holeTerrain_
+                                  : kind == f3::ExteriorKind::LodObjects ? holeObjects_
+                                                                         : noHole);
+        glUniformMatrix4fv(ou_.model, 1, GL_FALSE, b.cell->data->scene.placements[b.placement].m);
+        drawShapes(*b.model, true);
     }
     // Agua: un plano a la altura del agua de cada celda que la tenga
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -918,6 +931,15 @@ bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt)
     const float start[2] = {pos[0], pos[1]};
     // Objetos: paredes y suelos de la celda (sin el terreno, que no frena)
     bool onGround = c->data->collision.move(pos, dx, dy, velZ, dt);
+    // Escalón del exterior: piedras, escombros y trozos de carretera más altos que el escalón normal (en el juego
+    // la cápsula se sube a ellos). Solo andando por el suelo y sobre suelos de objetos, no paredes.
+    float step;
+    if ((wasOnGround || onGround) &&
+        c->data->collision.groundHeight(pos[0], pos[1], pos[2] + kExteriorStep, pos[2] + 1.0f, step)) {
+        pos[2] = step;
+        velZ = 0;
+        onGround = true;
+    }
     // Terreno: nunca por debajo; y al bajar una cuesta andando se sigue pegado al suelo en vez de caer a saltos
     float h;
     if (terrainHeight(pos[0], pos[1], h)) {

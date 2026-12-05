@@ -119,6 +119,14 @@ private:
     void freeCell(Cell& c);
     const Cell* objectsCellAt(float x, float y) const;
     bool terrainHeight(float x, float y, float& h) const;
+    static constexpr float kExteriorStep = 56.0f;  // ~80 cm: lo que se sube andando en el exterior (objetos)
+    struct Blended {
+        float dist2;
+        const Cell* cell;
+        size_t placement;
+        const Model* model;
+    };
+    std::vector<Blended> blended_;  // transparentes de este fotograma, para ordenarlos
     static constexpr float kUnstuckSeconds = 1.5f, kUnstuckClimb = 600.0f;
     mutable float stuckTime_ = 0;  // tiempo intentando andar sin avanzar (move() es const para main.cpp)  // de la celda cargada (entera o solo terreno) en (x, y)
     void updateHoles();
