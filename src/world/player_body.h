@@ -28,6 +28,11 @@ struct PlayerBody {
     // en el espacio del hueso (va al origen del agarre)
     float gripToHand[2][9];
     float palm[2][3];
+    // Pantalla del modelo del Pip-Boy, en el espacio del hueso del antebrazo izquierdo: centro, ejes (derecha del
+    // texto, arriba, hacia fuera) y medidas. Sirve de colocación por defecto del panel del menú.
+    bool screenValid = false;
+    float screenCenter[3], screenRight[3], screenUp[3], screenNormal[3];
+    float screenW = 0, screenH = 0;
     bool valid() const { return !model.shapes.empty() && upper[0] >= 0 && upper[1] >= 0; }
 };
 
@@ -48,6 +53,7 @@ struct BodyPoseInput {
 struct BodyPoseState {
     bool init = false;
     float yaw = 0;
+    float standEye = 0;  // altura de los ojos de pie (lo más alto reciente): da la escala del cuerpo
 };
 
 // Pose del esqueleto en el mundo del juego (un NifXform por nodo de rig.skeleton). t: reloj de la animación.

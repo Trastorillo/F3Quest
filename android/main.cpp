@@ -333,7 +333,7 @@ struct App {
     std::vector<GLuint> bodyTextures;
     f3::BodyPoseState bodyState;
     std::vector<std::vector<float>> bodyPalette;  // por forma
-    XrAction handPoseAction = XR_NULL_HANDLE;
+    XrAction handPoseAction = XR_NULL_HANDLE, grabAction = XR_NULL_HANDLE;  // agarrar: grip derecho
     XrPath handPath[2] = {XR_NULL_PATH, XR_NULL_PATH};
     XrSpace gripSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 
@@ -871,12 +871,18 @@ bool initXr(App& app) {
     xrCreateAction(app.actionSet, &ac, &app.handPoseAction);
     ac.countSubactionPaths = 0;
     ac.subactionPaths = nullptr;
+    ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+    std::strcpy(ac.actionName, "agarrar");
+    std::strcpy(ac.localizedActionName, "Agarrar");
+    xrCreateAction(app.actionSet, &ac, &app.grabAction);
     {
-        XrPath gl, gr;
+        XrPath gl, gr, rightSqueeze;
         xrStringToPath(app.instance, "/user/hand/left/input/grip/pose", &gl);
         xrStringToPath(app.instance, "/user/hand/right/input/grip/pose", &gr);
+        xrStringToPath(app.instance, "/user/hand/right/input/squeeze/value", &rightSqueeze);
         b.push_back({app.handPoseAction, gl});
         b.push_back({app.handPoseAction, gr});
+        b.push_back({app.grabAction, rightSqueeze});
     }
     pipboyCreateActions(app.pip, app.instance, app.session, app.actionSet, b);
     XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
@@ -1360,9 +1366,70 @@ void uploadBody(App& app) {
 }
 
 // Pose del cuerpo en este fotograma: bajo los ojos, con las manos en los mandos. Va después de mover al jugador.
-void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
+// Pose de OpenXR -> matriz en columnas (espacio STAGE)
+void poseMatrix(const XrPosef& p, float m[16]) {
+    const XrQuaternionf& q = p.orientation;
+    float x = q.x, y = q.y, z = q.z, w = q.w;
+    m[0] = 1 - 2 * (y * y + z * z); m[1] = 2 * (x * y + w * z);     m[2] = 2 * (x * z - w * y);     m[3] = 0;
+    m[4] = 2 * (x * y - w * z);     m[5] = 1 - 2 * (x * x + z * z); m[6] = 2 * (y * z + w * x);     m[7] = 0;
+    m[8] = 2 * (x * z + w * y);     m[9] = 2 * (y * z - w * x);     m[10] = 1 - 2 * (x * x + y * y); m[11] = 0;
+    m[12] = p.position.x;           m[13] = p.position.y;           m[14] = p.position.z;           m[15] = 1;
+}
+
+// NifXform (mundo del juego) -> matriz en columnas
+Mat4 xformMatrix(const f3::NifXform& x) {
+    Mat4 m = Mat4::identity();
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c) m.m[c * 4 + r] = x.s * x.r[r * 3 + c];
+    for (int r = 0; r < 3; ++r) m.m[12 + r] = x.t[r];
+    return m;
+}
+
+// Panel del Pip-Boy: va con el antebrazo izquierdo del cuerpo; el grip derecho lo agarra y lo recoloca
+void updatePipPanel(App& app, bool forearmValid, const Mat4& forearmStage, bool rightValid, const float rightHand[16],
+                    float dt) {
+    if (forearmValid && app.body && app.body->screenValid) {
+        // Por defecto, sobre la pantalla del modelo (un poco por encima para que no se meta en ella)
+        const f3::PlayerBody& b = *app.body;
+        float k = std::min(b.screenH, b.screenW / 1.5f) * 0.95f;
+        float off[16] = {0};
+        for (int r = 0; r < 3; ++r) {
+            off[0 + r] = b.screenRight[r] * k;
+            off[4 + r] = b.screenUp[r] * k;
+            off[8 + r] = b.screenNormal[r] * k;
+            off[12 + r] = b.screenCenter[r] + b.screenNormal[r] * 0.15f;
+        }
+        off[15] = 1;
+        pipboySetDefault(app.pip, off);
+    }
+    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+    gi.action = app.grabAction;
+    XrActionStateBoolean g{XR_TYPE_ACTION_STATE_BOOLEAN};
+    xrGetActionStateBoolean(app.session, &gi, &g);
+    gi.action = app.turnAction;
+    XrActionStateVector2f tv{XR_TYPE_ACTION_STATE_VECTOR2F};
+    xrGetActionStateVector2f(app.session, &gi, &tv);
+    if (pipboyFollow(app.pip, forearmValid, forearmStage.m, rightValid, rightHand, g.isActive && g.currentState,
+                     tv.isActive ? tv.currentState.y : 0.0f, dt))
+        haptic(app, 0.4f, 40);
+}
+
+void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, float dt) {
     app.bodyPalette.clear();
-    if (!app.bodyUp || !(app.ready || app.exterior.active())) return;
+    // Mano derecha (para agarrar el panel), aunque no haya cuerpo
+    float rightHand[16];
+    bool rightValid = false;
+    {
+        XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+        const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        rightValid = app.gripSpace[1] != XR_NULL_HANDLE &&
+                     XR_SUCCEEDED(xrLocateSpace(app.gripSpace[1], app.space, now, &loc)) && (loc.locationFlags & need) == need;
+        if (rightValid) poseMatrix(loc.pose, rightHand);
+    }
+    if (!app.bodyUp || !(app.ready || app.exterior.active())) {
+        updatePipPanel(app, false, Mat4::identity(), rightValid, rightHand, dt);
+        return;
+    }
     const f3::PlayerBody& b = *app.body;
     f3::BodyPoseInput in;
     stageToWorld(app, headPos, in.eye);
@@ -1379,6 +1446,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos) 
     }
     std::vector<f3::NifXform> world, pal;
     f3::posePlayerBody(b, app.bodyState, in, app.animTime, world);
+    updatePipPanel(app, true, worldToStage(app) * xformMatrix(world[size_t(b.fore[0])]), rightValid, rightHand, dt);
     app.bodyPalette.resize(b.model.shapes.size());
     for (const GpuShape& g : app.bodyShapes) {
         if (!g.skinned || !b.visible[size_t(g.shape)]) continue;
@@ -1523,7 +1591,7 @@ void renderFrame(App& app) {
         pipboyUpdate(app.pip, app.session, app.space, fs.predictedDisplayTime, double(fs.predictedDisplayTime) * 1e-9, info);
     }
     updatePointer(app, fs.predictedDisplayTime);
-    updateBody(app, fs.predictedDisplayTime, headYaw, headPos);
+    updateBody(app, fs.predictedDisplayTime, headYaw, headPos, app.animTime - animBefore);
     {
         XrPosef head = views[0].pose;
         head.position = headPos;
@@ -1653,7 +1721,9 @@ void renderFrame(App& app) {
                 drawBody(app, bodyVp, eye);
             }
             {
-                Mat4 eyeVp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose);
+                bool ext = app.exterior.active();
+                Mat4 eyeVp = projection(views[e].fov, ext ? 0.1f : 0.05f, ext ? f3x::ExteriorView::kFarMeters : 400.0f) *
+                             viewFromPose(views[e].pose);
                 pipboyDraw(app.pip, eyeVp.m);
             }
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1704,6 +1774,8 @@ void android_main(android_app* a) {
         LOGE("no se pudo iniciar OpenXR");
         ANativeActivity_finish(a->activity);
     } else {
+        pipboyLoad(app.pip, std::string(a->activity->internalDataPath ? a->activity->internalDataPath : "") +
+                                "/pipboy_panel.txt");
         startLoading(app);
     }
 

@@ -373,6 +373,12 @@ int main(int argc, char** argv) {
                     body.model.shapes.size(), hidden, body.textures.size(), body.scale, maxBones);
         for (size_t i = 0; i < body.model.shapes.size(); ++i)
             std::printf("  forma %zu %s %s\n", i, body.visible[i] ? "  " : "X ", body.model.shapes[i].diffuse.c_str());
+        if (body.screenValid)
+            std::printf("pantalla del Pip-Boy (antebrazo): centro (%.1f %.1f %.1f) normal (%.2f %.2f %.2f) %.1f x %.1f\n",
+                        body.screenCenter[0], body.screenCenter[1], body.screenCenter[2], body.screenNormal[0],
+                        body.screenNormal[1], body.screenNormal[2], body.screenW, body.screenH);
+        else
+            std::printf("pantalla del Pip-Boy: NO ENCONTRADA\n");
 
         // Mandos de prueba: puños delante del pecho (ejes del agarre: X derecha, Y arriba, -Z adelante)
         BodyPoseInput in;

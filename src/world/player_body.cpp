@@ -192,7 +192,10 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
         float bl[9], blT[9], bc[9];
         columns(fl, tl, cross(fl, tl), bl);
         transpose(bl, blT);
-        const V3 F{0, 0, -1}, T{0, 1, 0};
+        // Con el mando en la mano, los dedos no siguen a -Z del agarre: van más hacia abajo (si no, la mano
+        // queda apuntando hacia arriba). Se inclinan kHandPitch alrededor del eje X del agarre.
+        const float kHandPitch = 0.6f;  // ~35°
+        const V3 F{0, -std::sin(kHandPitch), -std::cos(kHandPitch)}, T{0, std::cos(kHandPitch), -std::sin(kHandPitch)};
         columns(F, T, cross(F, T), bc);
         mul(bc, blT, out.gripToHand[h]);  // mano (hueso) -> agarre: rotación del hueso = agarre · esto
         // Centro de la palma: a medio camino entre la muñeca y la base del dedo corazón, en el espacio del hueso
@@ -200,6 +203,64 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
         NifXform inv = hx.inverse();
         float m[3] = {mid.x, mid.y, mid.z};
         inv.apply(m, out.palm[h]);
+    }
+
+    // Pantalla del Pip-Boy: las formas con textura ...\screen.dds que cuelgan del antebrazo izquierdo
+    {
+        std::vector<V3> pts;
+        V3 nsum{0, 0, 0};
+        for (const NifShape& sh : out.model.shapes) {
+            std::string d = lower(sh.diffuse);
+            if (d.size() < 11 || d.compare(d.size() - 11, 11, "\\screen.dds") != 0) continue;
+            if (sh.skin.node.size() != 1 || sh.skin.node[0] != out.fore[0]) continue;
+            const NifXform& toBone = sh.skin.boneSkin[0];
+            size_t nv = sh.rawPositions.size() / 3;
+            for (size_t v = 0; v < nv; ++v) {
+                float p[3];
+                toBone.apply(&sh.rawPositions[v * 3], p);
+                pts.push_back(v3(p));
+            }
+            for (size_t t = 0; t + 2 < sh.indices.size(); t += 3) {
+                float a[3], bb[3], c[3];
+                toBone.apply(&sh.rawPositions[sh.indices[t] * 3], a);
+                toBone.apply(&sh.rawPositions[sh.indices[t + 1] * 3], bb);
+                toBone.apply(&sh.rawPositions[sh.indices[t + 2] * 3], c);
+                nsum = nsum + cross(v3(bb) - v3(a), v3(c) - v3(a));  // ponderada por el área
+            }
+        }
+        if (pts.size() >= 3 && len(nsum) > 1e-6f) {
+            V3 n = norm(nsum);
+            // Derecha del texto: a lo largo del antebrazo, hacia la mano
+            V3 along = norm(v3(rest[size_t(out.hand[0])].t) - v3(rest[size_t(out.fore[0])].t));
+            float rt[9];
+            transpose(rest[size_t(out.fore[0])].r, rt);
+            along = apply(rt, along);  // al espacio del hueso
+            V3 right = along - n * dot(along, n);
+            if (len(right) < 1e-3f) right = cross(n, V3{0, 0, 1});
+            right = norm(right);
+            V3 up = cross(n, right);
+            V3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f}, sum{0, 0, 0};
+            for (V3 p : pts) sum = sum + p;
+            V3 ctr = sum * (1.0f / float(pts.size()));
+            float rmin = 1e30f, rmax = -1e30f, umin = 1e30f, umax = -1e30f, nmax = -1e30f;
+            for (V3 p : pts) {
+                V3 q = p - ctr;
+                rmin = std::min(rmin, dot(q, right)); rmax = std::max(rmax, dot(q, right));
+                umin = std::min(umin, dot(q, up));    umax = std::max(umax, dot(q, up));
+                nmax = std::max(nmax, dot(q, n));
+            }
+            (void)lo; (void)hi;
+            V3 c = ctr + right * (0.5f * (rmin + rmax)) + up * (0.5f * (umin + umax)) + n * nmax;
+            const float cc[3] = {c.x, c.y, c.z}, rr[3] = {right.x, right.y, right.z}, uu[3] = {up.x, up.y, up.z},
+                        nn[3] = {n.x, n.y, n.z};
+            std::memcpy(out.screenCenter, cc, sizeof(cc));
+            std::memcpy(out.screenRight, rr, sizeof(rr));
+            std::memcpy(out.screenUp, uu, sizeof(uu));
+            std::memcpy(out.screenNormal, nn, sizeof(nn));
+            out.screenW = rmax - rmin;
+            out.screenH = umax - umin;
+            out.screenValid = out.screenW > 0.1f && out.screenH > 0.1f;
+        }
     }
     return true;
 }
@@ -220,20 +281,25 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
     else if (d < -kDeadZone) st.yaw += d + kDeadZone;
 
     // Raíz: el hueso de la cabeza queda un poco por detrás de los ojos (así el cuello no tapa la vista) y los pies
-    // en el suelo, o más abajo si el jugador se agacha.
+    // en el suelo, o más abajo si el jugador se agacha. El cuerpo se escala a la altura del jugador: la de sus ojos
+    // de pie (lo más alto de los últimos segundos; al agacharse no encoge, se hunde).
     const float kBehind = 10.0f, kEyeAboveHead = 8.0f;
+    float eyeH = in.eye[2] - in.feetZ;
+    if (st.standEye <= 0) st.standEye = eyeH;
+    st.standEye = std::max(eyeH, st.standEye * 0.9995f + eyeH * 0.0005f);
     const float kFingerCurl = 0.5f;  // radianes por falange (~29°, unos 85° el dedo entero)
     NifXform root;
-    root.s = b.scale;
     float c = std::cos(st.yaw), s = std::sin(st.yaw);
     const float rz[9] = {c, -s, 0, s, c, 0, 0, 0, 1};
     std::memcpy(root.r, rz, sizeof(rz));
     V3 hb = b.head >= 0 ? v3(act[size_t(b.head)].t) : V3{0, 0, 115};
-    V3 hbW = apply(rz, V3{hb.x, hb.y, 0}) * b.scale;
+    float modelEye = hb.z + kEyeAboveHead;
+    root.s = std::clamp(st.standEye / modelEye, 0.7f, 1.3f);
+    V3 hbW = apply(rz, V3{hb.x, hb.y, 0}) * root.s;
     V3 fwd{-s, c, 0};
     root.t[0] = in.eye[0] - hbW.x - fwd.x * kBehind;
     root.t[1] = in.eye[1] - hbW.y - fwd.y * kBehind;
-    root.t[2] = std::min(in.feetZ, in.eye[2] - (hb.z + kEyeAboveHead) * b.scale);
+    root.t[2] = std::min(in.feetZ, in.eye[2] - modelEye * root.s);
 
     // Locales de la pose animada, para recolocar a los hijos de lo que mueva la IK
     std::vector<NifXform> local(act.size());

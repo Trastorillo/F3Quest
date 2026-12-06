@@ -14,10 +14,9 @@ namespace {
 constexpr int kTexW = 384, kTexH = 256;  // panel de 32×16 caracteres (5×7 a escala 2, celda 12×16)
 constexpr int kScale = 2, kCellW = 12, kCellH = 16;
 constexpr int kCols = kTexW / kCellW;
-// Medidas sobre el antebrazo (metros, en el espacio de agarre de la mano izquierda)
-constexpr float kPanelW = 0.12f, kPanelH = kPanelW * kTexH / kTexW;
-constexpr float kAlongArm = 0.07f;  // hacia el codo (+Z): en la muñeca, como un reloj
-constexpr float kAboveArm = 0.03f;  // hacia el dorso de la mano (+X)
+// El cuadro mide 1,5 × 1 (como la textura); su tamaño real lo da la colocación (PipBoy::offset)
+constexpr float kAspect = float(kTexW) / float(kTexH);
+constexpr float kGrabReach = 0.15f;  // metros: la mano derecha tiene que estar así de cerca del centro para agarrarlo
 
 const char* kTabs[] = {"ESTADO", "DATOS", "RADIO"};
 constexpr int kTabCount = 3;
@@ -243,13 +242,12 @@ void pipboyInitGl(PipBoy& pb) {
     pb.uMvp = glGetUniformLocation(pb.program, "uMvp");
     pb.uTex = glGetUniformLocation(pb.program, "uTex");
 
-    // Cuadro en el espacio de la mano: a lo largo del antebrazo (derecha del texto = -Z, hacia la mano),
-    // arriba del texto = +Y, y mirando hacia el dorso (+X)
-    const float cz = kAlongArm, cx = kAboveArm, hw = kPanelW / 2, hh = kPanelH / 2;
+    // Cuadro centrado en el origen: derecha del texto = +X, arriba = +Y, mirando a +Z
+    const float hw = kAspect / 2, hh = 0.5f;
     // posición (x, y, z) + uv; v = 0 arriba
     const float v[] = {
-        cx, -hh, cz + hw, 0, 1,  cx, -hh, cz - hw, 1, 1,  cx, hh, cz - hw, 1, 0,
-        cx, -hh, cz + hw, 0, 1,  cx, hh,  cz - hw, 1, 0,  cx, hh, cz + hw, 0, 0,
+        -hw, -hh, 0, 0, 1,  hw, -hh, 0, 1, 1,  hw, hh, 0, 1, 0,
+        -hw, -hh, 0, 0, 1,  hw, hh,  0, 1, 0,  -hw, hh, 0, 0, 0,
     };
     glGenVertexArrays(1, &pb.vao);
     glBindVertexArray(pb.vao);
@@ -318,17 +316,105 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
     }
 }
 
+// Inversa de una matriz afín (rotación · escala + traslación), en columnas
+void inverseAffine(const float* m, float* o) {
+    float a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], g = m[2], h = m[6], i = m[10];
+    float A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+    float det = a * A + b * B + c * C;
+    float k = std::fabs(det) > 1e-12f ? 1.0f / det : 0.0f;
+    float r[9] = {A * k, -(b * i - c * h) * k, (b * f - c * e) * k,
+                  B * k, (a * i - c * g) * k,  -(a * f - c * d) * k,
+                  C * k, -(a * h - b * g) * k, (a * e - b * d) * k};  // en filas
+    std::memset(o, 0, 16 * sizeof(float));
+    for (int row = 0; row < 3; ++row)
+        for (int col = 0; col < 3; ++col) o[col * 4 + row] = r[row * 3 + col];
+    for (int row = 0; row < 3; ++row)
+        o[12 + row] = -(o[row] * m[12] + o[4 + row] * m[13] + o[8 + row] * m[14]);
+    o[15] = 1;
+}
+
+void pipboySetDefault(PipBoy& pb, const float offset[16]) {
+    if (pb.hasOffset) return;
+    std::memcpy(pb.offset, offset, sizeof(pb.offset));
+    pb.hasOffset = true;
+}
+
+void pipboyLoad(PipBoy& pb, const std::string& path) {
+    pb.savePath = path;
+    FILE* f = std::fopen(path.c_str(), "r");
+    if (!f) return;
+    float m[16];
+    int n = 0;
+    while (n < 16 && std::fscanf(f, "%f", &m[n]) == 1) ++n;
+    std::fclose(f);
+    if (n == 16) {
+        std::memcpy(pb.offset, m, sizeof(m));
+        pb.hasOffset = true;
+        __android_log_print(ANDROID_LOG_INFO, "F3Quest", "Pip-Boy: colocación guardada leída de %s", path.c_str());
+    }
+}
+
+static void saveOffset(const PipBoy& pb) {
+    if (pb.savePath.empty()) return;
+    FILE* f = std::fopen(pb.savePath.c_str(), "w");
+    if (!f) return;
+    for (int i = 0; i < 16; ++i) std::fprintf(f, "%.6f%c", pb.offset[i], i % 4 == 3 ? '\n' : ' ');
+    std::fclose(f);
+    __android_log_print(ANDROID_LOG_INFO, "F3Quest", "Pip-Boy: colocación guardada en %s", pb.savePath.c_str());
+}
+
+bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool handValid, const float rightHand[16],
+                  bool grip, float stickY, float dt) {
+    bool started = false;
+    bool edge = grip && !pb.grabLatched;
+    pb.grabLatched = grip;
+    if (forearmValid && pb.hasOffset) mul(forearm, pb.offset, pb.anchor);
+    pb.anchorValid = forearmValid && pb.hasOffset;
+    if (!pb.grabbing && edge && pb.open && pb.anchorValid && handValid) {
+        float dx = rightHand[12] - pb.anchor[12], dy = rightHand[13] - pb.anchor[13], dz = rightHand[14] - pb.anchor[14];
+        if (dx * dx + dy * dy + dz * dz < kGrabReach * kGrabReach) {
+            float inv[16];
+            inverseAffine(rightHand, inv);
+            mul(inv, pb.anchor, pb.grabRel);
+            pb.grabbing = true;
+            started = true;
+        }
+    }
+    if (pb.grabbing) {
+        if (handValid) {
+            // Stick derecho arriba o abajo: más grande o más pequeño (alrededor de su centro)
+            if (std::fabs(stickY) > 0.2f) {
+                float f = 1.0f + stickY * 0.8f * dt;
+                for (int c = 0; c < 3; ++c)
+                    for (int r = 0; r < 3; ++r) pb.grabRel[c * 4 + r] *= f;
+            }
+            mul(rightHand, pb.grabRel, pb.anchor);
+            pb.anchorValid = true;
+        }
+        if (!grip) {
+            pb.grabbing = false;
+            if (forearmValid) {
+                float inv[16];
+                inverseAffine(forearm, inv);
+                mul(inv, pb.anchor, pb.offset);
+                saveOffset(pb);
+            }
+        }
+    }
+    return started;
+}
+
 void pipboyDraw(const PipBoy& pb, const float viewProj[16]) {
-    if (!pb.open || !pb.handValid || pb.pixels.empty()) return;
+    if (!(pb.open || pb.grabbing) || !pb.anchorValid || pb.pixels.empty()) return;
     float mvp[16];
-    mul(viewProj, pb.hand, mvp);
+    mul(viewProj, pb.anchor, mvp);
     glUseProgram(pb.program);
     glUniformMatrix4fv(pb.uMvp, 1, GL_FALSE, mvp);
     glUniform1i(pb.uTex, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, pb.tex);
-    // Siempre encima del mundo: el panel está pegado al brazo y no debe meterse en las paredes
-    glDisable(GL_DEPTH_TEST);
+    // Con profundidad: queda encajado en el modelo del Pip-Boy (va un poco por encima de su pantalla)
+    glEnable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
