@@ -379,6 +379,13 @@ int main(int argc, char** argv) {
                         body.screenNormal[1], body.screenNormal[2], body.screenW, body.screenH);
         else
             std::printf("pantalla del Pip-Boy: NO ENCONTRADA\n");
+        std::string weapName = argc > 4 ? argv[4] : "Weap10mmPistol";
+        if (loadPlayerWeapon(esm, gd, weapName, body, &err))
+            std::printf("arma %s: %zu formas, boca (%.1f %.1f %.1f), cañón (%.0f %.0f %.0f)\n", body.weaponName.c_str(),
+                        body.weapon.shapes.size(), body.muzzle[0], body.muzzle[1], body.muzzle[2], body.barrel[0],
+                        body.barrel[1], body.barrel[2]);
+        else
+            std::printf("arma: %s\n", err.c_str());
 
         // Mandos de prueba: puños delante del pecho (ejes del agarre: X derecha, Y arriba, -Z adelante)
         BodyPoseInput in;
@@ -393,15 +400,21 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 3; ++j)
                 watch[i * 3 + j] = roll[i * 3] * fist[j] + roll[i * 3 + 1] * fist[3 + j] + roll[i * 3 + 2] * fist[6 + j];
-        struct Pose { const char* name; float l[3], r[3]; const float* lr; };
-        const Pose poses[] = {{"punos", {-14, 32, 75}, {14, 32, 75}, fist},
-                              {"reloj", {-6, 26, 88}, {22, 28, 60}, watch}};
+        // Apuntar: mano derecha a la altura del pecho, el mando inclinado como se sujeta al apuntar (los dedos
+        // del agarre, F, van rectos adelante: el mando se levanta kHandPitch)
+        const float pc = std::cos(0.6f), pss = std::sin(0.6f);
+        const float aim[9] = {1, 0, 0, 0, -pss, -pc, 0, pc, -pss};
+        struct Pose { const char* name; float l[3], r[3]; const float* lr; const float* rr; bool armed; };
+        const Pose poses[] = {{"punos", {-14, 32, 75}, {14, 32, 75}, fist, fist, false},
+                              {"reloj", {-6, 26, 88}, {22, 28, 60}, watch, fist, false},
+                              {"arma", {-14, 30, 75}, {10, 38, 98}, fist, aim, true}};
         for (const Pose& ps : poses) {
             for (int h = 0; h < 2; ++h) {
                 in.hand[h] = true;
                 std::memcpy(in.handPos[h], h == 0 ? ps.l : ps.r, sizeof(ps.l));
-                std::memcpy(in.handRot[h], h == 0 ? ps.lr : fist, sizeof(fist));
+                std::memcpy(in.handRot[h], h == 0 ? ps.lr : ps.rr, sizeof(fist));
             }
+            in.weaponDrawn = ps.armed && body.hasWeapon();
             BodyPoseState st;
             std::vector<NifXform> world;
             posePlayerBody(body, st, in, 0, world);
@@ -457,6 +470,37 @@ int main(int argc, char** argv) {
                 posed.shapes.push_back(std::move(sh));
                 st2.push_back(body.shapeTexture[i]);
             }
+            if (in.weaponDrawn) {
+                // Arma: formas rígidas llevadas con el nodo Weapon
+                const NifXform& wx = world[size_t(body.weaponBone)];
+                for (size_t i = 0; i < body.weapon.shapes.size(); ++i) {
+                    NifShape sh = body.weapon.shapes[i];
+                    for (size_t v = 0; v * 3 < sh.positions.size(); ++v) {
+                        float o[3];
+                        wx.apply(&sh.positions[v * 3], o);
+                        std::memcpy(&sh.positions[v * 3], o, sizeof(o));
+                    }
+                    for (size_t v = 0; v * 3 < sh.normals.size(); ++v) {
+                        float o[3];
+                        wx.applyDir(&sh.normals[v * 3], o);
+                        std::memcpy(&sh.normals[v * 3], o, sizeof(o));
+                    }
+                    sh.skinned = false;
+                    posed.shapes.push_back(std::move(sh));
+                    st2.push_back(body.weaponTexture[i]);
+                }
+                float mz[3], b0[3] = {0, 0, 0}, o0[3];
+                wx.apply(body.muzzle, mz);
+                wx.apply(b0, o0);
+                float d[3] = {mz[0] - o0[0], mz[1] - o0[1], mz[2] - o0[2]};
+                float dl = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                float bw[3];
+                wx.applyDir(body.barrel, bw);
+                float bl = std::sqrt(bw[0] * bw[0] + bw[1] * bw[1] + bw[2] * bw[2]);
+                std::printf("      arma: boca (%.0f %.0f %.0f), cañón hacia (%.2f %.2f %.2f) (adelante = 0 1 0)\n", mz[0],
+                            mz[1], mz[2], bw[0] / bl, bw[1] / bl, bw[2] / bl);
+                (void)dl;
+            }
             sc.models.push_back(std::move(posed));
             sc.shapeTexture.push_back(st2);
             sc.modelRig.push_back(-1);
@@ -487,8 +531,40 @@ int main(int argc, char** argv) {
             eye.pitch = -0.75f;
             eye.fovDeg = 100;
             renderPreview(sc, imgs, eye, 800, 800, outBase + "_" + ps.name + "_ojos.png");
+            if (in.weaponDrawn) {  // de lado y de cerca: cómo empuña la mano
+                PreviewCamera side;
+                side.pos[0] = in.handPos[1][0] + 45; side.pos[1] = in.handPos[1][1] + 5; side.pos[2] = in.handPos[1][2] + 5;
+                side.heading = -1.5707963f;
+                side.pitch = -0.1f;
+                side.fovDeg = 50;
+                renderPreview(sc, imgs, side, 800, 800, outBase + "_" + ps.name + "_lado.png");
+            }
         }
         std::printf("PNG: %s_*.png (%.1f s)\n", outBase.c_str(), secs());
+        return 0;
+    }
+
+    if (cmd == "weaps") {
+        // f3info weaps <carpeta Data> [filtro]: armas (WEAP) con su editor ID y su modelo
+        if (argc < 3) return usage();
+        std::string dir = argv[2];
+        std::string filter = argc > 3 ? argv[3] : "";
+        for (char& ch : filter) ch = char(std::tolower(uint8_t(ch)));
+        EsmFile esm;
+        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        for (const Record& r : esm.records()) {
+            if (r.type != fourcc("WEAP")) continue;
+            std::string ed = esm.editorId(r), low = ed;
+            for (char& ch : low) ch = char(std::tolower(uint8_t(ch)));
+            if (!filter.empty() && low.find(filter) == std::string::npos) continue;
+            std::string model;
+            if (esm.subRecords(r, subs, scratch))
+                for (const SubRecord& s : subs)
+                    if (s.type == fourcc("MODL")) { model.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size)); break; }
+            std::printf("%08X %-32s %s\n", r.formId, ed.c_str(), model.c_str());
+        }
         return 0;
     }
 

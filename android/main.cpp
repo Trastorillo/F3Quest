@@ -336,6 +336,9 @@ struct App {
     std::atomic<bool> bodyLoaded{false};
     bool bodyUp = false;
     std::vector<GpuShape> bodyShapes;
+    std::vector<GpuShape> weaponShapes;  // arma de la mano derecha (rígida, con el nodo Weapon)
+    bool weaponShown = false;
+    f3::NifXform weaponWorld;
     std::vector<GLuint> bodyTextures;
     f3::BodyPoseState bodyState;
     std::vector<std::vector<float>> bodyPalette;  // por forma
@@ -480,6 +483,12 @@ void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFd
             auto body = std::make_shared<f3::PlayerBody>();
             std::string why;
             if (f3::buildPlayerBody(*esm, *gd, *body, &why)) {
+                // Arma en la mano derecha: de momento la pistola de 10 mm (aún no hay inventario)
+                std::string whyW;
+                if (f3::loadPlayerWeapon(*esm, *gd, "Weap10mmPistol", *body, &whyW))
+                    LOGI("arma: %s, %zu formas", body->weaponName.c_str(), body->weapon.shapes.size());
+                else
+                    LOGE("arma: %s", whyW.c_str());
                 std::vector<uint8_t> buf;
                 app.bodyImages.resize(body->textures.size());
                 for (size_t i = 0; i < body->textures.size(); ++i)
@@ -1411,6 +1420,8 @@ void uploadBody(App& app) {
     app.bodyImages.shrink_to_fit();
     for (size_t si = 0; si < b.model.shapes.size(); ++si)
         app.bodyShapes.push_back(makeGpuShape(b.model.shapes[si], int(si), true, b.shapeTexture[si]));
+    for (size_t si = 0; si < b.weapon.shapes.size(); ++si)
+        app.weaponShapes.push_back(makeGpuShape(b.weapon.shapes[si], int(si), false, b.weaponTexture[si]));
     app.bodyUp = true;
 }
 
@@ -1512,8 +1523,11 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         in.grip[h] = 0.15f + 0.85f * squeeze;
         in.thumb[h] = thumbTouch ? 1.0f : 0.0f;
     }
+    in.weaponDrawn = b.hasWeapon();
     std::vector<f3::NifXform> world, pal;
     f3::posePlayerBody(b, app.bodyState, in, app.animTime, world);
+    app.weaponShown = in.weaponDrawn && in.hand[1];
+    if (app.weaponShown) app.weaponWorld = world[size_t(b.weaponBone)];
     updatePipPanel(app, true, worldToStage(app) * xformMatrix(world[size_t(b.fore[0])]), rightValid, rightHand, dt);
     app.bodyPalette.resize(b.model.shapes.size());
     for (const GpuShape& g : app.bodyShapes) {
@@ -1609,6 +1623,32 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
             glBindTexture(GL_TEXTURE_2D, tex);
             glBindVertexArray(g.vao);
             glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+        }
+        // Arma: rígida, con la matriz del nodo Weapon
+        if (app.weaponShown && !app.weaponShapes.empty()) {
+            Mat4 model = xformMatrix(app.weaponWorld);
+            Mat4 mvp = vp * model;
+            glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, mvp.m);
+            glUniformMatrix4fv(app.uModel, 1, GL_FALSE, model.m);
+            glUniform1i(app.uSkinned, 0);
+            for (const GpuShape& g : app.weaponShapes) {
+                if (g.blend != (pass == 1)) continue;
+                GLuint tex = g.texture >= 0 ? app.bodyTextures[size_t(g.texture)] : 0;
+                glUniform1i(app.uHasTex, tex ? 1 : 0);
+                glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
+                glUniform1f(app.uAlphaRef, g.alphaRef);
+                glUniform1f(app.uMatAlpha, g.matAlpha);
+                glUniform3fv(app.uEmissive, 1, g.emissive);
+                if (g.doubleSided) glDisable(GL_CULL_FACE);
+                else glEnable(GL_CULL_FACE);
+                if (pass == 1) glBlendFunc(g.src, g.dst);
+                glUniform1i(app.uAdditive, g.blend && g.dst == GL_ONE ? 1 : 0);
+                glBindTexture(GL_TEXTURE_2D, tex);
+                glBindVertexArray(g.vao);
+                glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+            }
+            glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, vp.m);
+            glUniformMatrix4fv(app.uModel, 1, GL_FALSE, id.m);
         }
     }
     glDisable(GL_BLEND);

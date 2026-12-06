@@ -7,6 +7,7 @@
 
 #include "data/bsa.h"
 #include "world/actor.h"
+#include "world/cell.h"
 
 namespace f3 {
 namespace {
@@ -269,6 +270,93 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
     return true;
 }
 
+bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::string& edid, PlayerBody& b,
+                      std::string* why) {
+    b.weapon = {};
+    b.weaponTexture.clear();
+    b.weaponBone = -1;
+    if (!b.valid()) { if (why) *why = "sin cuerpo"; return false; }
+    const NifModel& skel = *b.rig.skeleton;
+    int bone = skel.findNode("Weapon");
+    if (bone < 0) { if (why) *why = "el esqueleto no tiene nodo Weapon"; return false; }
+    const Record* w = esm.byEditorId(edid);
+    if (!w || w->type != fourcc("WEAP")) { if (why) *why = "no está el arma " + edid; return false; }
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch, bytes;
+    std::string model;
+    if (esm.subRecords(*w, subs, scratch))
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("MODL")) {
+                model.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+                break;
+            }
+    if (model.empty()) { if (why) *why = edid + " sin modelo"; return false; }
+    std::string key = BsaArchive::normalize(model);
+    if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
+    if (!data.read(key, bytes) || !loadNif(bytes.data(), bytes.size(), b.weapon, why)) {
+        if (why && why->empty()) *why = "no se pudo leer " + key;
+        b.weapon = {};
+        return false;
+    }
+    // Fuera lo que no se ve en la mano: formas con esqueleto (no hay) y sin geometría
+    std::vector<NifShape> keep;
+    for (NifShape& sh : b.weapon.shapes)
+        if (!sh.positions.empty() && !sh.indices.empty()) keep.push_back(std::move(sh));
+    b.weapon.shapes = std::move(keep);
+    if (b.weapon.shapes.empty()) { if (why) *why = key + " sin formas"; return false; }
+    for (const NifShape& sh : b.weapon.shapes) {
+        if (sh.diffuse.empty()) { b.weaponTexture.push_back(-1); continue; }
+        std::string tk = BsaArchive::normalize(sh.diffuse);
+        if (tk.rfind("textures\\", 0) != 0) tk = "textures\\" + tk;
+        auto it = std::find(b.textures.begin(), b.textures.end(), tk);
+        b.weaponTexture.push_back(int(it - b.textures.begin()));
+        if (it == b.textures.end()) b.textures.push_back(tk);
+    }
+    b.weaponName = edid;
+    b.weaponBone = bone;
+
+    // Boca del cañón y dirección del cañón: el eje dominante del origen a la boca
+    int pn = b.weapon.findNode("ProjectileNode");
+    V3 m{0, 20, 0};
+    if (pn >= 0) m = v3(b.weapon.nodes[size_t(pn)].world.t);
+    std::memcpy(b.muzzle, &m, sizeof(b.muzzle));
+    V3 ax{0, 1, 0};
+    float ex = std::fabs(m.x), ey = std::fabs(m.y), ez = std::fabs(m.z);
+    if (ex >= ey && ex >= ez) ax = V3{m.x > 0 ? 1.0f : -1.0f, 0, 0};
+    else if (ez >= ey) ax = V3{0, 0, m.z > 0 ? 1.0f : -1.0f};
+    else ax = V3{0, m.y > 0 ? 1.0f : -1.0f, 0};
+    std::memcpy(b.barrel, &ax, sizeof(b.barrel));
+
+    // El arma respecto a la mano en reposo
+    std::vector<NifXform> rest;
+    rigWorld(b.rig, 0, rest);
+    NifXform rel = rest[size_t(b.hand[1])].inverse() * rest[size_t(bone)];
+    std::memcpy(b.handToWeapon, rel.r, sizeof(rel.r));
+    std::memcpy(b.handToWeapon + 9, rel.t, sizeof(rel.t));
+
+    // Empuñada: el cañón va a la dirección de los dedos con el mando (F, como en buildPlayerBody) y el arriba del
+    // arma a T. Arriba del arma: el eje +Z (o +Y si el cañón va por Z).
+    const float kHandPitch = 0.6f;
+    const V3 F{0, -std::sin(kHandPitch), -std::cos(kHandPitch)}, T{0, std::cos(kHandPitch), -std::sin(kHandPitch)};
+    // El cañón va por encima de la empuñadura: lo que la boca se aparta del eje del cañón marca el arriba del arma
+    V3 off = m - ax * dot(m, ax);
+    V3 upL = std::fabs(ax.z) > 0.5f ? V3{0, 1, 0} : V3{0, 0, 1};
+    if (len(off) > 0.5f) {
+        float ox = std::fabs(off.x), oy = std::fabs(off.y), oz = std::fabs(off.z);
+        if (ox >= oy && ox >= oz) upL = V3{off.x > 0 ? 1.0f : -1.0f, 0, 0};
+        else if (oy >= oz) upL = V3{0, off.y > 0 ? 1.0f : -1.0f, 0};
+        else upL = V3{0, 0, off.z > 0 ? 1.0f : -1.0f};
+    }
+    float wg[9], wl[9], wlT[9], weapG[9], relT[9];
+    columns(F, T, cross(F, T), wg);
+    columns(ax, upL, cross(ax, upL), wl);
+    transpose(wl, wlT);
+    mul(wg, wlT, weapG);                 // arma respecto al agarre
+    transpose(rel.r, relT);
+    mul(weapG, relT, b.gripToHandWeapon);  // mano respecto al agarre: mano = arma · rel⁻¹
+    return true;
+}
+
 void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput& in, float t, std::vector<NifXform>& world) {
     const NifModel& skel = *b.rig.skeleton;
     std::vector<NifXform> act;
@@ -320,8 +408,9 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         const int U = b.upper[h], F = b.fore[h], H = b.hand[h];
         // Objetivo en el espacio del actor: rotación de la mano y posición de la muñeca
         float gripA[9], handR[9];
+        const bool armed = h == 1 && in.weaponDrawn && b.hasWeapon();
         mul(rootInv.r, in.handRot[h], gripA);
-        mul(gripA, b.gripToHand[h], handR);
+        mul(gripA, armed ? b.gripToHandWeapon : b.gripToHand[h], handR);
         float gp[3];
         rootInv.apply(in.handPos[h], gp);
         V3 palmA = apply(handR, v3(b.palm[h])) * act[size_t(H)].s;
@@ -388,7 +477,9 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         V3 axis = h == 0 ? side * -1.0f : side;
         float curl[9];
         for (int f = 0; f < 4; ++f) {
-            float amount = std::clamp(f == 0 ? in.index[h] : in.grip[h], 0.0f, 1.0f);
+            // Con el arma, los otros tres dedos la agarran siempre y el índice va al gatillo
+            float amount = std::clamp(f == 0 ? (armed ? 0.3f + 0.5f * in.index[h] : in.index[h])
+                                             : (armed ? 0.9f : in.grip[h]), 0.0f, 1.0f);
             rotAxis(axis, kCurlOpen + (kCurlClosed - kCurlOpen) * amount, curl);
             for (int seg = 0; seg < 3; ++seg) {
                 int n = b.fingers[h][f][seg];
@@ -400,19 +491,27 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         }
         // Pulgar: hacia la palma si toca los botones o el stick; si no, estirado (pulgar arriba)
         V3 palmN = cross(axis, V3{gripA[2] * -1.0f, gripA[5] * -1.0f, gripA[8] * -1.0f});  // hacia la palma
-        float th = std::clamp(in.thumb[h], 0.0f, 1.0f);
+        float th = armed ? 1.0f : std::clamp(in.thumb[h], 0.0f, 1.0f);
         for (int seg = 0; seg < 3; ++seg) {
             int n = b.thumbs[h][seg];
             int child = seg < 2 ? b.thumbs[h][seg + 1] : -1;
             if (n < 0 || child < 0) continue;
-            V3 dir = v3(act[size_t(child)].t) - v3(act[size_t(n)].t);
-            V3 k = cross(dir, palmN);
+            V3 tdir = v3(act[size_t(child)].t) - v3(act[size_t(n)].t);
+            V3 k = cross(tdir, palmN);
             if (len(k) < 1e-4f) continue;
             rotAxis(k, kThumbOpen + (kThumbClosed - kThumbOpen) * th * (seg == 0 ? 0.6f : 1.0f), curl);
             mul(curl, act[size_t(n)].r, r);
             setRot(act[size_t(n)], r);
             propagate(skel, local, act, n);
         }
+    }
+
+    // Arma: pegada a la mano con su pose de reposo (el nodo Weapon puede no colgar de la mano)
+    if (b.hasWeapon()) {
+        NifXform rel;
+        std::memcpy(rel.r, b.handToWeapon, sizeof(rel.r));
+        std::memcpy(rel.t, b.handToWeapon + 9, sizeof(rel.t));
+        act[size_t(b.weaponBone)] = act[size_t(b.hand[1])] * rel;
     }
 
     world.resize(act.size());

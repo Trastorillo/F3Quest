@@ -24,8 +24,8 @@ struct PlayerBody {
     // Huesos (índices en rig.skeleton->nodes) de cada brazo: 0 izquierdo, 1 derecho
     int upper[2] = {-1, -1}, fore[2] = {-1, -1}, hand[2] = {-1, -1};
     int head = -1;
-    int fingers[2][4][3];
-    int thumbs[2][3];      // falanges del pulgar (Thumb1, Thumb11, Thumb12), -1 si falta  // falanges de los dedos (índice a meñique; Finger1, Finger11, Finger12...), -1 si falta
+    int fingers[2][4][3];  // falanges de los dedos (índice a meñique; Finger1, Finger11, Finger12...), -1 si falta
+    int thumbs[2][3];      // falanges del pulgar (Thumb1, Thumb11, Thumb12), -1 si falta
     // Calibración de cada mano: espacio del mando (agarre) -> espacio del hueso de la mano, y el centro de la palma
     // en el espacio del hueso (va al origen del agarre)
     float gripToHand[2][9];
@@ -35,11 +35,26 @@ struct PlayerBody {
     bool screenValid = false;
     float screenCenter[3], screenRight[3], screenUp[3], screenNormal[3];
     float screenW = 0, screenH = 0;
+    // Arma en la mano derecha (de momento la pistola de 10 mm): formas rígidas en el espacio del nodo "Weapon"
+    // del esqueleto, como en el juego. La mano se gira para que el cañón apunte hacia donde apunta el mando.
+    NifModel weapon;
+    std::vector<int> weaponTexture;    // por forma: índice en textures o -1
+    std::string weaponName;            // editor ID
+    int weaponBone = -1;               // nodo "Weapon" del esqueleto
+    float handToWeapon[12];            // pose de reposo: arma respecto a la mano (r en filas 3×3, luego t)
+    float gripToHandWeapon[9];         // como gripToHand[1], pero con el arma empuñada
+    float muzzle[3] = {0, 0, 0};       // boca del cañón (ProjectileNode) en el espacio del arma
+    float barrel[3] = {0, 1, 0};       // dirección del cañón en el espacio del arma
+    bool hasWeapon() const { return weaponBone >= 0 && !weapon.shapes.empty(); }
     bool valid() const { return !model.shapes.empty() && upper[0] >= 0 && upper[1] >= 0; }
 };
 
 // Monta el cuerpo a partir del NPC_ Player (00000007) y el mono VaultSuit101. why: motivo si falla.
 bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, std::string* why = nullptr);
+
+// Carga un arma (WEAP por editor ID) para la mano derecha. Después de buildPlayerBody. why: motivo si falla.
+bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::string& edid, PlayerBody& b,
+                      std::string* why = nullptr);
 
 // Lo que se sabe del jugador en este fotograma, en el mundo del juego (unidades, Z arriba)
 struct BodyPoseInput {
@@ -52,6 +67,7 @@ struct BodyPoseInput {
     // Dedos según el mando (0 abierto, 1 cerrado): índice (gatillo), los otros tres (grip) y pulgar (tocando los
     // botones o el stick). Sin datos, un puño suave sobre el mando.
     float index[2] = {0.6f, 0.6f}, grip[2] = {0.8f, 0.8f}, thumb[2] = {1.0f, 1.0f};
+    bool weaponDrawn = false;  // el arma está en la mano derecha (la mano la empuña y el cañón sigue al mando)
 };
 
 // Estado que dura entre fotogramas (el cuerpo no gira con cada vistazo de la cabeza)
