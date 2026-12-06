@@ -19,6 +19,7 @@ struct PlayerBody {
     float scale = 1;                   // altura de la raza
     std::vector<std::string> textures; // rutas normalizadas ("textures\...")
     std::vector<int> shapeTexture;     // por forma: índice en textures o -1
+    std::vector<bool> glow;            // por forma: brillo de la pantalla del Pip-Boy (se quita con el menú abierto)
     std::vector<bool> visible;         // por forma: false en la cabeza, los ojos y el pelo (se verían por dentro)
     // Huesos (índices en rig.skeleton->nodes) de cada brazo: 0 izquierdo, 1 derecho
     int upper[2] = {-1, -1}, fore[2] = {-1, -1}, hand[2] = {-1, -1};

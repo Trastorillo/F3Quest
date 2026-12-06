@@ -174,6 +174,8 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
                 if (bi < isHead.size() && isHead[bi]) headW += w;
             }
         out.visible.push_back(!(total > 0 && headW > 0.5 * total));
+        std::string d = lower(sh.diffuse);
+        out.glow.push_back(d.find("screenglare") != std::string::npos || d.find("fxwhite") != std::string::npos);
     }
 
     // Calibración de las manos con la pose de reposo. En el mando (agarre de OpenXR) el puño cerrado mira a -Z y el

@@ -1523,6 +1523,7 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
         }
         for (const GpuShape& g : app.bodyShapes) {
             if (g.blend != (pass == 1) || !g.skinned || !b.visible[size_t(g.shape)]) continue;
+            if (app.pip.open && b.glow[size_t(g.shape)]) continue;  // el brillo taparía el menú
             const std::vector<float>& rows = app.bodyPalette[size_t(g.shape)];
             if (rows.empty()) continue;
             glUniform1i(app.uSkinned, 1);
