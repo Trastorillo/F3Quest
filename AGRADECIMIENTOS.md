@@ -1,0 +1,26 @@
+# Agradecimientos
+
+F3Quest no existiría sin el trabajo de estos proyectos. Este texto va también al final de las notas de cada release
+(ver `tools/NOTAS_RELEASE.md`).
+
+## Juego
+
+- **Fallout 3**, de Bethesda Game Studios. F3Quest no incluye nada del juego: hace falta tener una copia legal y
+  elegir su carpeta Data. Este proyecto no está afiliado a Bethesda ni a ZeniMax.
+
+## Referencias
+
+- [f3_decomp](https://github.com/momusdigital/f3_decomp): la decompilación de Fallout 3, consultada para entender
+  cómo funciona el original. No se copia código de ella.
+- [FRIK](https://www.nexusmods.com/fallout4/mods/53464) (Fallout 4 VR): cuerpo completo con IK y dedos movidos con
+  los botones táctiles del mando. La idea de nuestro cuerpo y nuestros dedos viene de ahí.
+- [VRIK](https://www.nexusmods.com/skyrimspecialedition/mods/23416) (Skyrim VR): el cuerpo con IK y los gestos de la
+  mano que inspiraron a FRIK.
+- [Fallout: New Virtual Reality](https://www.nexusmods.com/newvegas/mods/91589) (New Vegas): por enseñar cómo se
+  juega un Fallout de esta época en VR.
+
+## Bibliotecas incluidas
+
+- [OpenXR SDK](https://github.com/KhronosGroup/OpenXR-SDK) de Khronos Group: el cargador de OpenXR (Apache 2.0).
+- [stb_vorbis](https://github.com/nothings/stb) de Sean Barrett: decodificación de OGG (dominio público / MIT).
+- [dr_mp3](https://github.com/mackron/dr_libs) de David Reid: decodificación de MP3 (dominio público / MIT-0).

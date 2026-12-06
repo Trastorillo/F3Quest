@@ -123,5 +123,9 @@ Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/buil
 | `tools/` | `build_apk.py`, `build_pc.cmd` y la herramienta de PC `f3info` |
 | `third_party/` | Cargador OpenXR de Khronos, stb_vorbis y dr_mp3 |
 
+## Agradecimientos
+
+A los proyectos que han hecho posible F3Quest (f3_decomp, FRIK, VRIK, Fallout: New Virtual Reality, OpenXR, stb_vorbis y dr_mp3): ver [AGRADECIMIENTOS.md](AGRADECIMIENTOS.md). Las notas de cada release los incluyen siempre ([plantilla](tools/NOTAS_RELEASE.md)).
+
 Fallout 3 es una marca de ZeniMax Media Inc. Este proyecto no está afiliado ni respaldado por Bethesda ni por
 ZeniMax.
