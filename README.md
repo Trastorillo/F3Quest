@@ -45,20 +45,20 @@ los mandos Touch. Lo que aún no existe en el port queda reservado.
 | Mando Touch | Fallout 3 en consola | En F3Quest |
 |---|---|---|
 | Stick izquierdo | Moverse | Andar hacia donde miras |
-| Stick izquierdo pulsado | Agacharse (sigilo) | Reservado |
+| Stick izquierdo pulsado | Agacharse (sigilo) | Agacharse y levantarse: la vista baja y se anda más despacio. Agacharse de verdad también agacha el cuerpo |
 | Stick derecho | Cámara | Girar (suave o por saltos de 45°, según el ajuste del lanzador) |
 | Stick derecho pulsado | Cambiar de cámara | Puntero láser de depuración (solo en el exterior) |
 | A | Activar | Abrir y cruzar puertas |
 | B | Pip-Boy | Abrir y cerrar el Pip-Boy |
 | X | Recargar | Con el Pip-Boy abierto, cambiar de pestaña |
 | Y | Saltar | Saltar |
-| Gatillo derecho | Disparar | Sin armas todavía: también activa. Con el puntero de depuración, marca el objeto en el registro |
+| Gatillo derecho | Disparar | La pistola de 10 mm va en la mano derecha, pero aún no dispara: también activa. Con el puntero de depuración, marca el objeto en el registro |
 | Gatillo izquierdo | Apuntar | Reservado |
 | Agarres | Granada / V.A.T.S. | Reservados |
 
 Los brazos del cuerpo siguen a los mandos; el Pip-Boy va en la muñeca izquierda. Con el Pip-Boy abierto, el grip
 derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño). En el lanzador, "Postura: sentado"
-sube la vista a la altura de pie (se mide al entrar y al recentrar la vista).
+sube la vista a la altura de pie (se mide al entrar y al recentrar la vista). Al moverse, las piernas andan con las animaciones del juego (de pie o agachado, hacia donde se va).
 
 ## Qué falta
 

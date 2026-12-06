@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <map>
 
 #include "data/bsa.h"
 #include "world/actor.h"
@@ -270,6 +271,139 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
     return true;
 }
 
+namespace {
+
+// Huesos que mueve la animación de andar (el resto del cuerpo va con el reposo)
+bool isLegBone(const std::string& n) {
+    return n.find("thigh") != std::string::npos || n.find("calf") != std::string::npos ||
+           n.find("foot") != std::string::npos || n.find("toe") != std::string::npos ||
+           n.find("pelvis") != std::string::npos;
+}
+
+// Suma ponderada de poses (cuaterniones alineados con el primero que llega; luego se normaliza)
+struct PoseAcc {
+    float t[3] = {0, 0, 0}, q[4] = {0, 0, 0, 0}, s = 0;
+    float wt = 0, wr = 0, ws = 0;
+};
+void accumulate(std::map<std::string, PoseAcc>& acc, const std::map<std::string, KfKey>& pose, float wUpper, float wLeg) {
+    for (const auto& [name, k] : pose) {
+        float w = isLegBone(name) ? wLeg : wUpper;
+        if (w <= 0) continue;
+        PoseAcc& a = acc[name];
+        if (k.hasT) {
+            for (int i = 0; i < 3; ++i) a.t[i] += w * k.t[i];
+            a.wt += w;
+        }
+        if (k.hasR) {
+            float d = a.q[0] * k.q[0] + a.q[1] * k.q[1] + a.q[2] * k.q[2] + a.q[3] * k.q[3];
+            float sg = d < 0 ? -1.0f : 1.0f;
+            for (int i = 0; i < 4; ++i) a.q[i] += w * sg * k.q[i];
+            a.wr += w;
+        }
+        if (k.hasS) {
+            a.s += w * k.s;
+            a.ws += w;
+        }
+    }
+}
+void resolve(const std::map<std::string, PoseAcc>& acc, std::map<std::string, KfKey>& out) {
+    out.clear();
+    for (const auto& [name, a] : acc) {
+        KfKey k;
+        if (a.wt > 0) {
+            k.hasT = true;
+            for (int i = 0; i < 3; ++i) k.t[i] = a.t[i] / a.wt;
+        }
+        float ql = std::sqrt(a.q[0] * a.q[0] + a.q[1] * a.q[1] + a.q[2] * a.q[2] + a.q[3] * a.q[3]);
+        if (a.wr > 0 && ql > 1e-6f) {
+            k.hasR = true;
+            for (int i = 0; i < 4; ++i) k.q[i] = a.q[i] / ql;
+        }
+        if (a.ws > 0) {
+            k.hasS = true;
+            k.s = a.s / a.ws;
+        }
+        if (k.hasT || k.hasR || k.hasS) out[name] = k;
+    }
+}
+void sampleLoop(const KfAnim& a, float t, std::map<std::string, KfKey>& out) {
+    out.clear();
+    if (a.duration <= 0) { a.sample(0, out); return; }
+    t = std::fmod(t, a.duration);
+    if (t < 0) t += a.duration;
+    a.sample(t, out);
+}
+
+// Avance de la animación: lo que se desplaza la raíz (Bip01) en horizontal en una vuelta, por segundo
+float rootSpeed(const KfAnim& a) {
+    if (a.duration <= 0) return 0;
+    std::map<std::string, KfKey> p0, p1;
+    a.sample(0, p0);
+    a.sample(a.duration * 0.999f, p1);
+    for (const char* n : {"bip01", "bip01 nonaccum"}) {
+        auto i0 = p0.find(n), i1 = p1.find(n);
+        if (i0 == p0.end() || i1 == p1.end() || !i0->second.hasT || !i1->second.hasT) continue;
+        float dx = i1->second.t[0] - i0->second.t[0], dy = i1->second.t[1] - i0->second.t[1];
+        float d = std::sqrt(dx * dx + dy * dy);
+        if (d > 1) return d / a.duration;
+    }
+    return 0;
+}
+
+}  // namespace
+
+bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why) {
+    static const char* const kNames[2][PlayerBody::kLocoCount] = {
+        {"locomotion\\mtidle", "locomotion\\male\\mtforward", "locomotion\\male\\mtbackward",
+         "locomotion\\male\\mtleft", "locomotion\\male\\mtright"},
+        {"sneakmtidle", "sneakmtforward", "sneakmtbackward", "sneakmtleft", "sneakmtright"}};
+    std::vector<uint8_t> bytes;
+    int loaded = 0;
+    for (int p = 0; p < 2; ++p)
+        for (int k = 0; k < PlayerBody::kLocoCount; ++k) {
+            b.loco[p][k].reset();
+            std::string path = std::string("meshes\\characters\\_male\\") + kNames[p][k] + ".kf";
+            auto a = std::make_shared<KfAnim>();
+            if (data.read(path, bytes) && loadKf(bytes.data(), bytes.size(), *a, nullptr) && !a->tracks.empty()) {
+                b.loco[p][k] = a;
+                ++loaded;
+            } else if (why) {
+                *why += (why->empty() ? "" : ", ") + path;
+            }
+        }
+    for (int p = 0; p < 2; ++p)
+        if (b.loco[p][PlayerBody::kLocoForward])
+            if (float v = rootSpeed(*b.loco[p][PlayerBody::kLocoForward]); v > 10) b.locoSpeed[p] = v;
+    // Cuánto bajan los ojos agachado: el hueso de la cabeza en el reposo de pie y en el agachado
+    if (b.valid() && b.head >= 0 && b.loco[0][0] && b.loco[1][0]) {
+        float z[2];
+        for (int p = 0; p < 2; ++p) {
+            std::map<std::string, KfKey> pose;
+            sampleLoop(*b.loco[p][0], 0, pose);
+            std::vector<NifXform> w;
+            PoseFix fix = b.rig.fix;
+            poseSkeleton(*b.rig.skeleton, pose, w, &fix);
+            z[p] = w[size_t(b.head)].t[2];
+        }
+        b.crouchDrop = std::max(0.0f, z[0] - z[1]);
+    }
+    // Pies: al mezclar animaciones (el tronco de una, las piernas de otra) los pies pueden quedar en el aire o
+    // bajo el suelo; se apoya el más bajo a la altura que tiene en el reposo de pie
+    if (b.valid() && b.loco[0][0]) {
+        b.feet[0] = b.rig.skeleton->findNode("Bip01 L Foot");
+        b.feet[1] = b.rig.skeleton->findNode("Bip01 R Foot");
+        if (b.feet[0] >= 0 && b.feet[1] >= 0) {
+            std::map<std::string, KfKey> pose;
+            sampleLoop(*b.loco[0][0], 0, pose);
+            std::vector<NifXform> w;
+            PoseFix fix = b.rig.fix;
+            poseSkeleton(*b.rig.skeleton, pose, w, &fix);
+            b.footRest = std::min(w[size_t(b.feet[0])].t[2], w[size_t(b.feet[1])].t[2]);
+        }
+    }
+    return loaded == 2 * PlayerBody::kLocoCount;
+}
+
 bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::string& edid, PlayerBody& b,
                       std::string* why) {
     b.weapon = {};
@@ -360,7 +494,6 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
 void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput& in, float t, std::vector<NifXform>& world) {
     const NifModel& skel = *b.rig.skeleton;
     std::vector<NifXform> act;
-    rigWorld(b.rig, t, act);  // espacio del actor: pies en el origen, mirando a +Y
 
     // El cuerpo sigue a la cabeza solo cuando se gira más de ~35° (mirar a un lado no gira el tronco)
     const float kDeadZone = 0.6f;
@@ -378,7 +511,63 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
     const float kBehind = 10.0f, kEyeAboveHead = 8.0f;
     float eyeH = in.eye[2] - in.feetZ;
     if (st.standEye <= 0) st.standEye = eyeH;
-    st.standEye = std::max(eyeH, st.standEye * 0.9995f + eyeH * 0.0005f);
+    // Agachado (con el botón o de verdad): los ojos bajan. La altura de pie solo se olvida poco a poco si se está
+    // de pie (si no, al rato agachado el cuerpo encogería).
+    if (eyeH > st.standEye * 0.85f) st.standEye = std::max(eyeH, st.standEye * 0.9995f + eyeH * 0.0005f);
+    else st.standEye = std::max(st.standEye, eyeH);
+
+    // Pose del esqueleto (espacio del actor: pies en el origen, mirando a +Y)
+    if (b.hasLocomotion()) {
+        // Agachado: de 0 a 1 según lo que han bajado los ojos respecto a la bajada del agachado del juego
+        float drop = b.crouchDrop > 1 ? b.crouchDrop * std::clamp(st.standEye / 128.0f, 0.7f, 1.3f) : 40.0f;
+        float target = std::clamp((st.standEye - eyeH - drop * 0.2f) / (drop * 0.6f), 0.0f, 1.0f);
+        float kSmooth = in.dt > 0 ? std::min(1.0f, in.dt * 8.0f) : 1.0f;
+        st.crouch += (target - st.crouch) * kSmooth;
+        // Movimiento respecto al cuerpo: adelante (-sin, cos) y derecha (cos, sin)
+        float cy = std::cos(st.yaw), sy = std::sin(st.yaw);
+        float vf = in.vel[0] * -sy + in.vel[1] * cy, vr = in.vel[0] * cy + in.vel[1] * sy;
+        float speed = std::sqrt(vf * vf + vr * vr);
+        st.move += ((speed > 5 ? 1.0f : 0.0f) - st.move) * kSmooth;
+        // Fase del paso: la animación avanza lo que avanza el jugador
+        float animSpeed = b.locoSpeed[0] * (1 - st.crouch) + b.locoSpeed[1] * st.crouch;
+        st.phase = std::fmod(st.phase + in.dt * std::clamp(speed / std::max(animSpeed, 1.0f), 0.0f, 3.0f), 1.0f);
+        float dirW[PlayerBody::kLocoCount] = {0, 0, 0, 0, 0};
+        float sum = std::fabs(vf) + std::fabs(vr);
+        if (sum > 1e-3f) {
+            dirW[PlayerBody::kLocoForward] = std::max(0.0f, vf) / sum;
+            dirW[PlayerBody::kLocoBackward] = std::max(0.0f, -vf) / sum;
+            dirW[PlayerBody::kLocoRight] = std::max(0.0f, vr) / sum;
+            dirW[PlayerBody::kLocoLeft] = std::max(0.0f, -vr) / sum;
+        } else {
+            dirW[PlayerBody::kLocoForward] = 1;  // se está parando: termina el paso hacia delante
+        }
+        std::map<std::string, PoseAcc> acc;
+        std::map<std::string, KfKey> pose;
+        for (int p = 0; p < 2; ++p) {
+            float pw = p == 0 ? 1 - st.crouch : st.crouch;
+            if (pw <= 1e-3f) continue;
+            for (int k = 0; k < PlayerBody::kLocoCount; ++k) {
+                const KfAnim* a = b.loco[p][k].get();
+                if (!a) a = b.loco[0][k].get();  // sin la agachada, la de pie
+                if (!a) continue;
+                float wUp = k == PlayerBody::kLocoIdle ? pw : 0;
+                float wLeg = k == PlayerBody::kLocoIdle ? pw * (1 - st.move) : pw * st.move * dirW[k];
+                if (wUp <= 1e-3f && wLeg <= 1e-3f) continue;
+                if (k == PlayerBody::kLocoIdle) sampleLoop(*a, t, pose);
+                else sampleLoop(*a, st.phase * a->duration, pose);
+                accumulate(acc, pose, wUp, wLeg);
+            }
+        }
+        resolve(acc, pose);
+        PoseFix fix = b.rig.fix;
+        poseSkeleton(skel, pose, act, &fix);
+        if (b.feet[0] >= 0 && b.feet[1] >= 0) {
+            float dz = b.footRest - std::min(act[size_t(b.feet[0])].t[2], act[size_t(b.feet[1])].t[2]);
+            for (NifXform& x : act) x.t[2] += dz;
+        }
+    } else {
+        rigWorld(b.rig, t, act);
+    }
     // Radianes por falange: abierto (un poco curvado, como una mano relajada) y cerrado (~95° el dedo entero)
     const float kCurlOpen = 0.08f, kCurlClosed = 0.55f;
     const float kThumbOpen = 0.0f, kThumbClosed = 0.45f;
@@ -388,7 +577,8 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
     std::memcpy(root.r, rz, sizeof(rz));
     V3 hb = b.head >= 0 ? v3(act[size_t(b.head)].t) : V3{0, 0, 115};
     float modelEye = hb.z + kEyeAboveHead;
-    root.s = std::clamp(st.standEye / modelEye, 0.7f, 1.3f);
+    // La escala sale de la altura de pie del modelo (agachado, la cabeza del modelo está más baja)
+    root.s = std::clamp(st.standEye / (modelEye + st.crouch * b.crouchDrop), 0.7f, 1.3f);
     V3 hbW = apply(rz, V3{hb.x, hb.y, 0}) * root.s;
     V3 fwd{-s, c, 0};
     root.t[0] = in.eye[0] - hbW.x - fwd.x * kBehind;

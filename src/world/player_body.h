@@ -2,6 +2,7 @@
 // colocado bajo los ojos y con los brazos llevados a los mandos (IK de dos huesos). Todo sale de los datos del
 // usuario; aquí solo está el montaje y la pose.
 #pragma once
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -46,11 +47,24 @@ struct PlayerBody {
     float muzzle[3] = {0, 0, 0};       // boca del cañón (ProjectileNode) en el espacio del arma
     float barrel[3] = {0, 1, 0};       // dirección del cañón en el espacio del arma
     bool hasWeapon() const { return weaponBone >= 0 && !weapon.shapes.empty(); }
+    // Andar y agacharse con las animaciones del juego: [0] de pie, [1] agachado (sneak); en cada una reposo,
+    // adelante, atrás, izquierda y derecha. Las piernas van con la que toque según hacia dónde se mueve el jugador;
+    // el resto del cuerpo, con el reposo de pie o agachado.
+    enum { kLocoIdle, kLocoForward, kLocoBackward, kLocoLeft, kLocoRight, kLocoCount };
+    std::shared_ptr<const KfAnim> loco[2][kLocoCount];
+    float locoSpeed[2] = {100, 60};    // unidades/s a las que la animación de andar adelante va a su ritmo
+    float crouchDrop = 0;              // cuánto bajan los ojos al agacharse (unidades del modelo, sin escalar)
+    int feet[2] = {-1, -1};            // huesos de los pies: el más bajo se apoya en el suelo
+    float footRest = 0;                // altura de los huesos de los pies en el reposo de pie
+    bool hasLocomotion() const { return loco[0][kLocoIdle] && loco[0][kLocoForward]; }
     bool valid() const { return !model.shapes.empty() && upper[0] >= 0 && upper[1] >= 0; }
 };
 
 // Monta el cuerpo a partir del NPC_ Player (00000007) y el mono VaultSuit101. why: motivo si falla.
 bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, std::string* why = nullptr);
+
+// Animaciones de andar y de agacharse (de pie y sneak). Después de buildPlayerBody. why: las que falten.
+bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why = nullptr);
 
 // Carga un arma (WEAP por editor ID) para la mano derecha. Después de buildPlayerBody. why: motivo si falla.
 bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::string& edid, PlayerBody& b,
@@ -68,6 +82,8 @@ struct BodyPoseInput {
     // botones o el stick). Sin datos, un puño suave sobre el mando.
     float index[2] = {0.6f, 0.6f}, grip[2] = {0.8f, 0.8f}, thumb[2] = {1.0f, 1.0f};
     bool weaponDrawn = false;  // el arma está en la mano derecha (la mano la empuña y el cañón sigue al mando)
+    float vel[2] = {0, 0};     // velocidad en horizontal (unidades/s) con la que el jugador se mueve con el stick
+    float dt = 0;              // tiempo desde el fotograma anterior (s)
 };
 
 // Estado que dura entre fotogramas (el cuerpo no gira con cada vistazo de la cabeza)
@@ -75,6 +91,9 @@ struct BodyPoseState {
     bool init = false;
     float yaw = 0;
     float standEye = 0;  // altura de los ojos de pie (lo más alto reciente): da la escala del cuerpo
+    float phase = 0;     // fase del paso (0-1), común a todas las animaciones de andar
+    float crouch = 0;    // 0 de pie, 1 agachado (sale de la altura de los ojos, suavizado)
+    float move = 0;      // 0 quieto, 1 andando (suavizado)
 };
 
 // Pose del esqueleto en el mundo del juego (un NifXform por nodo de rig.skeleton). t: reloj de la animación.

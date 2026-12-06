@@ -282,6 +282,7 @@ struct App {
     // Controles como en Fallout 3 de consola (ver README): stick izq. andar, stick der. girar, A activar,
     // Y saltar, B Pip-Boy, gatillo derecho disparar (sin armas todavía: también activa)
     XrAction jumpAction = XR_NULL_HANDLE, fireAction = XR_NULL_HANDLE;
+    XrAction crouchAction = XR_NULL_HANDLE;  // agacharse: clic del stick izquierdo (como en la consola)
     XrAction moveAction = XR_NULL_HANDLE, turnAction = XR_NULL_HANDLE, useAction = XR_NULL_HANDLE,
              hapticAction = XR_NULL_HANDLE;
     XrPath rightHand = XR_NULL_PATH;
@@ -321,6 +322,11 @@ struct App {
     float velZ = 0;
     bool onGround = false;   // pisa suelo (se puede saltar)
     bool jumpLatched = false;
+    // Agacharse: el botón baja la vista lo que baja la cabeza agachada en el juego; el cuerpo se agacha al ver los
+    // ojos más bajos (igual que si el jugador se agacha de verdad)
+    bool crouched = false, crouchLatched = false;
+    float crouchView = 0;   // unidades del juego que se baja la vista ahora (suavizado)
+    float moveVel[2] = {0, 0};  // velocidad del stick en el último fotograma (unidades/s), para las piernas
     PipBoy pip;  // menú de muñeca
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
     bool useLatched = false;
@@ -485,6 +491,12 @@ void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFd
             if (f3::buildPlayerBody(*esm, *gd, *body, &why)) {
                 // Arma en la mano derecha: de momento la pistola de 10 mm (aún no hay inventario)
                 std::string whyW;
+                std::string whyL;
+                if (f3::loadPlayerLocomotion(*gd, *body, &whyL))
+                    LOGI("andar: animaciones cargadas (%.0f u/s de pie, %.0f agachado; agachado baja %.0f)",
+                         body->locoSpeed[0], body->locoSpeed[1], body->crouchDrop);
+                else
+                    LOGE("andar: faltan %s", whyL.c_str());
                 if (f3::loadPlayerWeapon(*esm, *gd, "Weap10mmPistol", *body, &whyW))
                     LOGI("arma: %s, %zu formas", body->weaponName.c_str(), body->weapon.shapes.size());
                 else
@@ -846,6 +858,9 @@ bool initXr(App& app) {
     std::strcpy(ac.actionName, "disparar");
     std::strcpy(ac.localizedActionName, "Disparar");
     xrCreateAction(app.actionSet, &ac, &app.fireAction);
+    std::strcpy(ac.actionName, "agacharse");
+    std::strcpy(ac.localizedActionName, "Agacharse");
+    xrCreateAction(app.actionSet, &ac, &app.crouchAction);
     ac.actionType = XR_ACTION_TYPE_VIBRATION_OUTPUT;
     ac.countSubactionPaths = 1;
     ac.subactionPaths = &app.rightHand;
@@ -865,6 +880,8 @@ bool initXr(App& app) {
     xrCreateAction(app.actionSet, &ac, &app.pointerToggleAction);
     XrPath rightAim, yClick, rightStickClick;
     xrStringToPath(app.instance, "/user/hand/right/input/thumbstick/click", &rightStickClick);
+    XrPath leftStickClick;
+    xrStringToPath(app.instance, "/user/hand/left/input/thumbstick/click", &leftStickClick);
     xrStringToPath(app.instance, "/user/hand/right/input/aim/pose", &rightAim);
     xrStringToPath(app.instance, "/user/hand/left/input/y/click", &yClick);
     XrPath profile, leftStick, rightStick, rightTrigger, aClick, rightHaptic;
@@ -876,7 +893,7 @@ bool initXr(App& app) {
     xrStringToPath(app.instance, "/user/hand/right/output/haptic", &rightHaptic);
     std::vector<XrActionSuggestedBinding> b = {{app.moveAction, leftStick}, {app.turnAction, rightStick},
                                                {app.useAction, aClick}, {app.fireAction, rightTrigger},
-                                               {app.jumpAction, yClick},
+                                               {app.jumpAction, yClick}, {app.crouchAction, leftStickClick},
                                                {app.hapticAction, rightHaptic}, {app.aimAction, rightAim},
                                                {app.markAction, rightTrigger}, {app.pointerToggleAction, rightStickClick}};
     // Cuerpo: pose de agarre de las dos manos (los brazos van a los mandos)
@@ -1020,7 +1037,7 @@ Mat4 worldToStage(const App& app) {
     Mat4 t = Mat4::identity();
     t.m[12] = -app.player[0];
     t.m[13] = -app.player[1];
-    t.m[14] = -(app.player[2] + app.heightOffset);
+    t.m[14] = -(app.player[2] + app.heightOffset - app.crouchView);
     float c = std::cos(-app.playerYaw), s = std::sin(-app.playerYaw);
     Mat4 rz = Mat4::identity();
     rz.m[0] = c; rz.m[1] = s; rz.m[4] = -s; rz.m[5] = c;
@@ -1041,7 +1058,7 @@ void stageToWorld(const App& app, const XrVector3f& s, float out[3]) {
     float c = std::cos(app.playerYaw), sn = std::sin(app.playerYaw);
     out[0] = app.player[0] + c * ax - sn * ay;
     out[1] = app.player[1] + sn * ax + c * ay;
-    out[2] = app.player[2] + app.heightOffset + az;
+    out[2] = app.player[2] + app.heightOffset - app.crouchView + az;
 }
 
 // Oyente: la cabeza (punto medio de los ojos) y su orientación, pasadas al mundo del juego
@@ -1261,6 +1278,24 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     if (dt > 0.1f) dt = 0.1f;
     app.animTime += dt;
 
+    // Agacharse (clic del stick izquierdo, cambia cada vez): la vista baja poco a poco
+    {
+        XrActionStateBoolean cs{XR_TYPE_ACTION_STATE_BOOLEAN};
+        gi.action = app.crouchAction;
+        xrGetActionStateBoolean(app.session, &gi, &cs);
+        bool down = cs.isActive && cs.currentState;
+        if (down && !app.crouchLatched) app.crouched = !app.crouched;
+        app.crouchLatched = down;
+        float drop = 0;
+        if (app.crouched && app.body && app.body->crouchDrop > 1) {
+            float s = app.bodyState.standEye > 0 ? std::clamp(app.bodyState.standEye / 128.0f, 0.7f, 1.3f) : 1.0f;
+            drop = app.body->crouchDrop * s;
+        } else if (app.crouched) {
+            drop = 50;
+        }
+        app.crouchView += (drop - app.crouchView) * std::min(1.0f, dt * 6.0f);
+    }
+
     // Girar alrededor de la cabeza (no del centro de la zona de juego): se recoloca al jugador para que la
     // cabeza quede en el mismo sitio del mundo después del giro.
     float headBefore[3];
@@ -1290,6 +1325,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         float x = mv.currentState.x, y = mv.currentState.y;
         if (std::fabs(x) > 0.15f || std::fabs(y) > 0.15f) {
             float speed = 2.0f * kUnitsPerMeter;  // 2 m/s
+            if (app.bodyState.crouch > 0.5f) speed *= 0.6f;  // agachado se va más despacio (como en el juego)
             // En el espacio STAGE, adelante es -Z rotado por headYaw. En el juego, adelante (yaw 0) es +Y.
             float yaw = app.playerYaw + headYaw;
             float fx = -std::sin(yaw), fy = std::cos(yaw);   // adelante en el juego
@@ -1298,6 +1334,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             dy = (fy * y + ry * x) * speed * dt;
         }
     }
+    app.moveVel[0] = dt > 0 ? dx / dt : 0.0f;
+    app.moveVel[1] = dt > 0 ? dy / dt : 0.0f;
     // Las colisiones van donde está la cabeza (el cuerpo debajo), no en el centro de la zona de juego
     float head[3];
     stageToWorld(app, headPos, head);
@@ -1524,6 +1562,9 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         in.thumb[h] = thumbTouch ? 1.0f : 0.0f;
     }
     in.weaponDrawn = b.hasWeapon();
+    in.vel[0] = app.moveVel[0];
+    in.vel[1] = app.moveVel[1];
+    in.dt = dt;
     std::vector<f3::NifXform> world, pal;
     f3::posePlayerBody(b, app.bodyState, in, app.animTime, world);
     app.weaponShown = in.weaponDrawn && in.hand[1];

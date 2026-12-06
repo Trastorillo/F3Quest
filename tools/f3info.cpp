@@ -386,6 +386,11 @@ int main(int argc, char** argv) {
                         body.barrel[1], body.barrel[2]);
         else
             std::printf("arma: %s\n", err.c_str());
+        err.clear();
+        bool loco = loadPlayerLocomotion(gd, body, &err);
+        std::printf("andar: %s, ritmo de pie %.0f u/s, agachado %.0f u/s, los ojos bajan %.1f agachado\n",
+                    loco ? "todas las animaciones" : ("faltan " + err).c_str(), body.locoSpeed[0], body.locoSpeed[1],
+                    body.crouchDrop);
 
         // Mandos de prueba: puños delante del pecho (ejes del agarre: X derecha, Y arriba, -Z adelante)
         BodyPoseInput in;
@@ -404,20 +409,37 @@ int main(int argc, char** argv) {
         // del agarre, F, van rectos adelante: el mando se levanta kHandPitch)
         const float pc = std::cos(0.6f), pss = std::sin(0.6f);
         const float aim[9] = {1, 0, 0, 0, -pss, -pc, 0, pc, -pss};
-        struct Pose { const char* name; float l[3], r[3]; const float* lr; const float* rr; bool armed; };
+        // Andar y agacharse: velocidad del stick (adelante = +Y), fase del paso y cuánto bajan los ojos
+        struct Pose {
+            const char* name; float l[3], r[3]; const float* lr; const float* rr; bool armed;
+            float vy = 0, phase = 0, drop = 0;
+        };
+        const float crouch = body.crouchDrop > 1 ? body.crouchDrop : 40;
         const Pose poses[] = {{"punos", {-14, 32, 75}, {14, 32, 75}, fist, fist, false},
                               {"reloj", {-6, 26, 88}, {22, 28, 60}, watch, fist, false},
-                              {"arma", {-14, 30, 75}, {10, 38, 98}, fist, aim, true}};
+                              {"arma", {-14, 30, 75}, {10, 38, 98}, fist, aim, true},
+                              {"andar", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 140, 0.25f, 0},
+                              {"andar2", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 140, 0.75f, 0},
+                              {"agachado", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 0, 0, crouch},
+                              {"agachado_andar", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 84, 0.25f, crouch}};
         for (const Pose& ps : poses) {
+            in.eye[2] = 120 - ps.drop;
             for (int h = 0; h < 2; ++h) {
                 in.hand[h] = true;
                 std::memcpy(in.handPos[h], h == 0 ? ps.l : ps.r, sizeof(ps.l));
+                in.handPos[h][2] -= ps.drop;
                 std::memcpy(in.handRot[h], h == 0 ? ps.lr : ps.rr, sizeof(fist));
             }
             in.weaponDrawn = ps.armed && body.hasWeapon();
+            in.vel[0] = 0;
+            in.vel[1] = ps.vy;
+            in.dt = 0;
             BodyPoseState st;
+            st.standEye = 120;
+            st.phase = ps.phase;
             std::vector<NifXform> world;
             posePlayerBody(body, st, in, 0, world);
+            std::printf("%s: agachado %.2f, andando %.2f, fase %.2f\n", ps.name, st.crouch, st.move, st.phase);
             for (int h = 0; h < 2; ++h) {
                 const float* hp = world[size_t(body.hand[h])].t;
                 const float* up = world[size_t(body.upper[h])].t;
@@ -531,7 +553,14 @@ int main(int argc, char** argv) {
             eye.pitch = -0.75f;
             eye.fovDeg = 100;
             renderPreview(sc, imgs, eye, 800, 800, outBase + "_" + ps.name + "_ojos.png");
-            if (in.weaponDrawn) {  // de lado y de cerca: cómo empuña la mano
+            if (ps.vy > 0 || ps.drop > 0) {  // de lado, el cuerpo entero: las piernas
+                PreviewCamera side;
+                side.pos[0] = 190; side.pos[1] = 10; side.pos[2] = 70;
+                side.heading = -1.5707963f;
+                side.pitch = -0.05f;
+                side.fovDeg = 55;
+                renderPreview(sc, imgs, side, 800, 800, outBase + "_" + ps.name + "_cuerpo_lado.png");
+            } else if (in.weaponDrawn) {  // de lado y de cerca: cómo empuña la mano
                 PreviewCamera side;
                 side.pos[0] = in.handPos[1][0] + 45; side.pos[1] = in.handPos[1][1] + 5; side.pos[2] = in.handPos[1][2] + 5;
                 side.heading = -1.5707963f;
