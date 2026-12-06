@@ -24,7 +24,8 @@ struct PlayerBody {
     // Huesos (índices en rig.skeleton->nodes) de cada brazo: 0 izquierdo, 1 derecho
     int upper[2] = {-1, -1}, fore[2] = {-1, -1}, hand[2] = {-1, -1};
     int head = -1;
-    int fingers[2][4][3];  // falanges de los dedos (índice a meñique; Finger1, Finger11, Finger12...), -1 si falta
+    int fingers[2][4][3];
+    int thumbs[2][3];      // falanges del pulgar (Thumb1, Thumb11, Thumb12), -1 si falta  // falanges de los dedos (índice a meñique; Finger1, Finger11, Finger12...), -1 si falta
     // Calibración de cada mano: espacio del mando (agarre) -> espacio del hueso de la mano, y el centro de la palma
     // en el espacio del hueso (va al origen del agarre)
     float gripToHand[2][9];
@@ -48,6 +49,9 @@ struct BodyPoseInput {
     bool hand[2] = {false, false};
     float handPos[2][3];   // origen del agarre de cada mando
     float handRot[2][9];   // ejes del agarre en el mundo del juego, en filas: R(i, j) = r[i*3+j], columnas X, Y, Z
+    // Dedos según el mando (0 abierto, 1 cerrado): índice (gatillo), los otros tres (grip) y pulgar (tocando los
+    // botones o el stick). Sin datos, un puño suave sobre el mando.
+    float index[2] = {0.6f, 0.6f}, grip[2] = {0.8f, 0.8f}, thumb[2] = {1.0f, 1.0f};
 };
 
 // Estado que dura entre fotogramas (el cuerpo no gira con cada vistazo de la cabeza)

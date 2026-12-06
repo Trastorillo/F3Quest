@@ -340,6 +340,9 @@ struct App {
     f3::BodyPoseState bodyState;
     std::vector<std::vector<float>> bodyPalette;  // por forma
     XrAction handPoseAction = XR_NULL_HANDLE, grabAction = XR_NULL_HANDLE;  // agarrar: grip derecho
+    // Dedos (por mano): gatillo (valor y toque), grip (valor) y pulgar tocando botones o stick
+    XrAction fingerIndexAction = XR_NULL_HANDLE, fingerIndexTouchAction = XR_NULL_HANDLE,
+             fingerGripAction = XR_NULL_HANDLE, fingerThumbAction = XR_NULL_HANDLE;
     XrPath handPath[2] = {XR_NULL_PATH, XR_NULL_PATH};
     XrSpace gripSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 
@@ -882,6 +885,43 @@ bool initXr(App& app) {
     std::strcpy(ac.actionName, "agarrar");
     std::strcpy(ac.localizedActionName, "Agarrar");
     xrCreateAction(app.actionSet, &ac, &app.grabAction);
+    {
+        // Dedos: acciones con las dos manos como subacción
+        ac.countSubactionPaths = 2;
+        ac.subactionPaths = app.handPath;
+        ac.actionType = XR_ACTION_TYPE_FLOAT_INPUT;
+        std::strcpy(ac.actionName, "dedo_indice");
+        std::strcpy(ac.localizedActionName, "Dedo índice");
+        xrCreateAction(app.actionSet, &ac, &app.fingerIndexAction);
+        std::strcpy(ac.actionName, "dedos_grip");
+        std::strcpy(ac.localizedActionName, "Dedos del grip");
+        xrCreateAction(app.actionSet, &ac, &app.fingerGripAction);
+        ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+        std::strcpy(ac.actionName, "dedo_indice_toque");
+        std::strcpy(ac.localizedActionName, "Índice en el gatillo");
+        xrCreateAction(app.actionSet, &ac, &app.fingerIndexTouchAction);
+        std::strcpy(ac.actionName, "pulgar_toque");
+        std::strcpy(ac.localizedActionName, "Pulgar en los botones");
+        xrCreateAction(app.actionSet, &ac, &app.fingerThumbAction);
+        ac.countSubactionPaths = 0;
+        ac.subactionPaths = nullptr;
+        const char* hands[2] = {"left", "right"};
+        for (int h = 0; h < 2; ++h) {
+            auto bind = [&](XrAction a, const char* input) {
+                XrPath p;
+                std::string s = std::string("/user/hand/") + hands[h] + "/input/" + input;
+                xrStringToPath(app.instance, s.c_str(), &p);
+                b.push_back({a, p});
+            };
+            bind(app.fingerIndexAction, "trigger/value");
+            bind(app.fingerIndexTouchAction, "trigger/touch");
+            bind(app.fingerGripAction, "squeeze/value");
+            bind(app.fingerThumbAction, "thumbstick/touch");
+            bind(app.fingerThumbAction, "thumbrest/touch");
+            bind(app.fingerThumbAction, h == 0 ? "x/touch" : "a/touch");
+            bind(app.fingerThumbAction, h == 0 ? "y/touch" : "b/touch");
+        }
+    }
     {
         XrPath gl, gr, rightSqueeze;
         xrStringToPath(app.instance, "/user/hand/left/input/grip/pose", &gl);
@@ -1452,6 +1492,25 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         if (!in.hand[h]) continue;
         stageToWorld(app, loc.pose.position, in.handPos[h]);
         stageRotToWorld(app, loc.pose.orientation, in.handRot[h]);
+        // Dedos
+        XrActionStateGetInfo fi{XR_TYPE_ACTION_STATE_GET_INFO};
+        fi.subactionPath = app.handPath[h];
+        XrActionStateFloat fv{XR_TYPE_ACTION_STATE_FLOAT};
+        XrActionStateBoolean bv{XR_TYPE_ACTION_STATE_BOOLEAN};
+        fi.action = app.fingerIndexAction;
+        float trigger = XR_SUCCEEDED(xrGetActionStateFloat(app.session, &fi, &fv)) && fv.isActive ? fv.currentState : 0.0f;
+        fi.action = app.fingerIndexTouchAction;
+        bool triggerTouch = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &fi, &bv)) && bv.isActive && bv.currentState;
+        fv = {XR_TYPE_ACTION_STATE_FLOAT};
+        fi.action = app.fingerGripAction;
+        float squeeze = XR_SUCCEEDED(xrGetActionStateFloat(app.session, &fi, &fv)) && fv.isActive ? fv.currentState : 0.0f;
+        bv = {XR_TYPE_ACTION_STATE_BOOLEAN};
+        fi.action = app.fingerThumbAction;
+        bool thumbTouch = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &fi, &bv)) && bv.isActive && bv.currentState;
+        // Índice: estirado si no toca el gatillo (señalar), apoyado si lo toca y cerrándose al apretarlo
+        in.index[h] = triggerTouch || trigger > 0.05f ? 0.35f + 0.65f * trigger : 0.0f;
+        in.grip[h] = 0.15f + 0.85f * squeeze;
+        in.thumb[h] = thumbTouch ? 1.0f : 0.0f;
     }
     std::vector<f3::NifXform> world, pal;
     f3::posePlayerBody(b, app.bodyState, in, app.animTime, world);

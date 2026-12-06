@@ -144,6 +144,8 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
         if (finger[h] < 0) finger[h] = skel.findNode(b + "Finger1");
         index[h] = skel.findNode(b + "Finger1");
         pinky[h] = skel.findNode(b + "Finger4");
+        for (int seg = 0; seg < 3; ++seg)
+            out.thumbs[h][seg] = skel.findNode(b + "Thumb1" + (seg ? std::to_string(seg) : std::string()));
         for (int f = 0; f < 4; ++f)
             for (int seg = 0; seg < 3; ++seg)
                 out.fingers[h][f][seg] = skel.findNode(b + "Finger" + std::to_string(f + 1) + (seg ? std::to_string(seg) : std::string()));
@@ -289,7 +291,9 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
     float eyeH = in.eye[2] - in.feetZ;
     if (st.standEye <= 0) st.standEye = eyeH;
     st.standEye = std::max(eyeH, st.standEye * 0.9995f + eyeH * 0.0005f);
-    const float kFingerCurl = 0.5f;  // radianes por falange (~29°, unos 85° el dedo entero)
+    // Radianes por falange: abierto (un poco curvado, como una mano relajada) y cerrado (~95° el dedo entero)
+    const float kCurlOpen = 0.08f, kCurlClosed = 0.55f;
+    const float kThumbOpen = 0.0f, kThumbClosed = 0.45f;
     NifXform root;
     float c = std::cos(st.yaw), s = std::sin(st.yaw);
     const float rz[9] = {c, -s, 0, s, c, 0, 0, 0, 1};
@@ -378,20 +382,38 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         setRot(act[size_t(H)], handR);
         propagate(skel, local, act, H);
 
-        // Dedos medio cerrados alrededor del mando: cada falange gira hacia la palma (el eje es el lado del índice
-        // del agarre, +Y, con el signo de cada mano). El pulgar se queda como está, encima del mando.
+        // Dedos según el mando: cada falange gira hacia la palma (el eje es el lado del índice del agarre, +Y,
+        // con el signo de cada mano). El índice sigue al gatillo y los otros tres al grip.
         V3 side{gripA[1], gripA[4], gripA[7]};  // columna Y del agarre
         V3 axis = h == 0 ? side * -1.0f : side;
         float curl[9];
-        rotAxis(axis, kFingerCurl, curl);
-        for (int f = 0; f < 4; ++f)
+        for (int f = 0; f < 4; ++f) {
+            float amount = std::clamp(f == 0 ? in.index[h] : in.grip[h], 0.0f, 1.0f);
+            rotAxis(axis, kCurlOpen + (kCurlClosed - kCurlOpen) * amount, curl);
             for (int seg = 0; seg < 3; ++seg) {
                 int n = b.fingers[h][f][seg];
                 if (n < 0) continue;
                 mul(curl, act[size_t(n)].r, r);
                 setRot(act[size_t(n)], r);
                 propagate(skel, local, act, n);
-            }    }
+            }
+        }
+        // Pulgar: hacia la palma si toca los botones o el stick; si no, estirado (pulgar arriba)
+        V3 palmN = cross(axis, V3{gripA[2] * -1.0f, gripA[5] * -1.0f, gripA[8] * -1.0f});  // hacia la palma
+        float th = std::clamp(in.thumb[h], 0.0f, 1.0f);
+        for (int seg = 0; seg < 3; ++seg) {
+            int n = b.thumbs[h][seg];
+            int child = seg < 2 ? b.thumbs[h][seg + 1] : -1;
+            if (n < 0 || child < 0) continue;
+            V3 dir = v3(act[size_t(child)].t) - v3(act[size_t(n)].t);
+            V3 k = cross(dir, palmN);
+            if (len(k) < 1e-4f) continue;
+            rotAxis(k, kThumbOpen + (kThumbClosed - kThumbOpen) * th * (seg == 0 ? 0.6f : 1.0f), curl);
+            mul(curl, act[size_t(n)].r, r);
+            setRot(act[size_t(n)], r);
+            propagate(skel, local, act, n);
+        }
+    }
 
     world.resize(act.size());
     for (size_t i = 0; i < act.size(); ++i) world[i] = root * act[i];
