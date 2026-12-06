@@ -311,6 +311,12 @@ struct App {
     float player[3] = {0, 0, 0};
     float playerYaw = 0;  // radianes alrededor de Z
     bool snapTurn = false;
+    // Modo sentado: la cabeza se sube hasta la altura de los ojos de pie (el cuerpo no se hunde en el suelo).
+    // heightOffset (unidades del juego) se suma a todo lo que viene de las gafas; se calcula al empezar y al
+    // recentrar la vista.
+    bool seated = false;
+    float heightOffset = 0;
+    bool calibrateHeight = true;
     bool snapLatched = false;
     float velZ = 0;
     bool onGround = false;   // pisa suelo (se puede saltar)
@@ -522,6 +528,7 @@ void startLoading(App& app) {
     startAudio(app);
     std::string cell = javaString(app, "getStartCell");
     app.snapTurn = javaBool(app, "getSnapTurn");
+    app.seated = javaBool(app, "getSeated");
     loadCellAsync(app, cell, esmFd, bsa, nullptr, 0);
 }
 
@@ -938,7 +945,9 @@ bool initXr(App& app) {
 void pollEvents(App& app) {
     XrEventDataBuffer ev{XR_TYPE_EVENT_DATA_BUFFER};
     while (xrPollEvent(app.instance, &ev) == XR_SUCCESS) {
-        if (ev.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
+        if (ev.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
+            app.calibrateHeight = true;  // el jugador ha recentrado la vista: se vuelve a medir la altura sentado
+        } else if (ev.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             auto* sc = reinterpret_cast<XrEventDataSessionStateChanged*>(&ev);
             app.state = sc->state;
             if (app.state == XR_SESSION_STATE_READY) {
@@ -962,7 +971,7 @@ Mat4 worldToStage(const App& app) {
     Mat4 t = Mat4::identity();
     t.m[12] = -app.player[0];
     t.m[13] = -app.player[1];
-    t.m[14] = -app.player[2];
+    t.m[14] = -(app.player[2] + app.heightOffset);
     float c = std::cos(-app.playerYaw), s = std::sin(-app.playerYaw);
     Mat4 rz = Mat4::identity();
     rz.m[0] = c; rz.m[1] = s; rz.m[4] = -s; rz.m[5] = c;
@@ -983,7 +992,7 @@ void stageToWorld(const App& app, const XrVector3f& s, float out[3]) {
     float c = std::cos(app.playerYaw), sn = std::sin(app.playerYaw);
     out[0] = app.player[0] + c * ax - sn * ay;
     out[1] = app.player[1] + sn * ax + c * ay;
-    out[2] = app.player[2] + az;
+    out[2] = app.player[2] + app.heightOffset + az;
 }
 
 // Oyente: la cabeza (punto medio de los ojos) y su orientación, pasadas al mundo del juego
@@ -1577,6 +1586,14 @@ void renderFrame(App& app) {
     headPos.y = (views[0].pose.position.y + views[1].pose.position.y) * 0.5f;
     headPos.z = (views[0].pose.position.z + views[1].pose.position.z) * 0.5f;
     float animBefore = app.animTime;
+    // Sentado: los ojos se suben a la altura de pie (~1,75 m) con la altura que tengan ahora
+    if (app.calibrateHeight && (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT)) {
+        const float kStandingEye = 1.75f;
+        app.heightOffset = app.seated ? std::max(0.0f, kStandingEye - headPos.y) * kUnitsPerMeter : 0.0f;
+        app.calibrateHeight = false;
+        LOGI("altura: ojos a %.2f m, %s, se suben %.2f m", headPos.y, app.seated ? "sentado" : "de pie",
+             app.heightOffset / kUnitsPerMeter);
+    }
     updatePlayer(app, fs.predictedDisplayTime, headYaw, headPos);
     {
         PipInfo info;

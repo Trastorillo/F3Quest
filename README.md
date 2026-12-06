@@ -56,7 +56,9 @@ los mandos Touch. Lo que aún no existe en el port queda reservado.
 | Gatillo izquierdo | Apuntar | Reservado |
 | Agarres | Granada / V.A.T.S. | Reservados |
 
-Los brazos del cuerpo siguen a los mandos; el Pip-Boy va en la muñeca izquierda.
+Los brazos del cuerpo siguen a los mandos; el Pip-Boy va en la muñeca izquierda. Con el Pip-Boy abierto, el grip
+derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño). En el lanzador, "Postura: sentado"
+sube la vista a la altura de pie (se mide al entrar y al recentrar la vista).
 
 ## Qué falta
 
