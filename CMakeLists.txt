@@ -15,7 +15,11 @@ add_library(f3data STATIC
     src/world/collision.cpp
     src/world/actor.cpp
     src/world/player_body.cpp
-    src/world/exterior.cpp)
+    src/world/exterior.cpp
+    src/world/quest.cpp
+    src/script/script_data.cpp
+    src/script/bytecode.cpp
+    src/script/opcodes.cpp)
 target_include_directories(f3data PUBLIC src)
 # Hilo de carga de los exteriores
 find_package(Threads REQUIRED)
@@ -54,5 +58,5 @@ endif()
 
 # Órdenes de f3info para los exteriores
 if(NOT ANDROID)
-    target_sources(f3info PRIVATE tools/f3info_exterior.cpp)
+    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp)
 endif()
