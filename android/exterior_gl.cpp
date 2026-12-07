@@ -322,6 +322,19 @@ bool ExteriorView::init() {
     glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, 36, (void*)32);
     glBindVertexArray(0);
 
+    // ¿La GPU acepta DXT en sRGB? (Quest 3: sí, GL_EXT_texture_compression_s3tc_srgb)
+    GLint nExt = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &nExt);
+    bool s3tc = false, srgb = false;
+    for (GLint i = 0; i < nExt; ++i) {
+        const char* e = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, GLuint(i)));
+        if (!e) continue;
+        if (!std::strcmp(e, "GL_EXT_texture_compression_s3tc")) s3tc = true;
+        if (!std::strcmp(e, "GL_EXT_texture_compression_s3tc_srgb")) srgb = true;
+    }
+    s3tc_ = s3tc && srgb;
+    XLOGI("exterior: texturas DXT %s", s3tc_ ? "directas a la GPU" : "descomprimidas (la GPU no tiene S3TC sRGB)");
+
     f3::exteriorDaylight(light_);
     return terrainProg_ && objectProg_;
 }
@@ -398,7 +411,12 @@ void ExteriorView::prepare(f3::ExteriorCell& c) {
         int maxSize = terrain ? kTerrainTexSize : kObjectTexSize;
         if (c.kind == f3::ExteriorKind::LodTerrain) maxSize = c.lodLevel <= 4 ? 512 : 256;
         else if (c.kind == f3::ExteriorKind::LodObjects) maxSize = 1024;
-        if (data_->read(paths[i], buf)) f3::decodeDds(buf.data(), buf.size(), c.images[i], maxSize);
+        if (data_->read(paths[i], buf)) {
+            // Con S3TC en la GPU (las Quest 3 lo tienen) los DXT se suben tal cual: 4 a 8 veces menos memoria que
+            // RGBA y sin descomprimir en la CPU. Si no, se descomprimen.
+            if (!s3tc_ || !f3::ddsBlocks(buf.data(), buf.size(), c.images[i], maxSize))
+                f3::decodeDds(buf.data(), buf.size(), c.images[i], maxSize);
+        }
     }
 }
 
@@ -528,7 +546,28 @@ GLuint ExteriorView::acquireTex(const std::string& path, const f3::Image* img) {
     }
     Tex t;
     t.refs = 1;
-    if (img && img->width > 0) {
+    if (img && img->width > 0 && img->dxt) {
+        // Bloques DXT con sus mips (sRGB; DXT1 con su alfa de un bit para los recortes)
+        constexpr GLenum kSrgbDxt1A = 0x8C4D, kSrgbDxt3 = 0x8C4E, kSrgbDxt5 = 0x8C4F;
+        GLenum fmt = img->dxt == 1 ? kSrgbDxt1A : img->dxt == 3 ? kSrgbDxt3 : kSrgbDxt5;
+        glGenTextures(1, &t.id);
+        glBindTexture(GL_TEXTURE_2D, t.id);
+        size_t off = 0;
+        int w = img->width, h = img->height;
+        for (size_t m = 0; m < img->mipSizes.size(); ++m) {
+            glCompressedTexImage2D(GL_TEXTURE_2D, GLint(m), fmt, w, h, 0, GLsizei(img->mipSizes[m]), img->blocks.data() + off);
+            off += img->mipSizes[m];
+            w = w > 1 ? w / 2 : 1;
+            h = h > 1 ? h / 2 : 1;
+        }
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, GLint(img->mipSizes.size()) - 1);
+        t.bytes = img->blocks.size();
+        texBytes_ += t.bytes;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    } else if (img && img->width > 0) {
         t.bytes = size_t(img->width) * size_t(img->height) * 4 * 4 / 3;  // RGBA con mipmaps
         texBytes_ += t.bytes;
         glGenTextures(1, &t.id);

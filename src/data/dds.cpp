@@ -158,4 +158,46 @@ bool decodeDds(const uint8_t* data, size_t size, Image& out, int maxSize, std::s
     return true;
 }
 
+bool ddsBlocks(const uint8_t* data, size_t size, Image& out, int maxSize) {
+    if (size < 128 || std::memcmp(data, "DDS ", 4) != 0) return false;
+    int h = int(rd32(data + 12)), w = int(rd32(data + 16));
+    uint32_t mips = rd32(data + 28);
+    if (mips == 0) mips = 1;
+    uint32_t pfFlags = rd32(data + 80), fourCC = rd32(data + 84);
+    if (!(pfFlags & 4) || w <= 0 || h <= 0 || w > 8192 || h > 8192) return false;
+    int fmt = fourCC == 0x31545844 ? 1 : fourCC == 0x33545844 ? 3 : fourCC == 0x35545844 ? 5 : 0;
+    if (!fmt) return false;
+    size_t blockBytes = fmt == 1 ? 8 : 16;
+    auto levelSize = [&](int lw, int lh) { return size_t((lw + 3) / 4) * size_t((lh + 3) / 4) * blockBytes; };
+    size_t off = 128;
+    int lw = w, lh = h;
+    uint32_t m = 0;
+    for (; m + 1 < mips && (lw > maxSize || lh > maxSize); ++m) {
+        off += levelSize(lw, lh);
+        lw = lw > 1 ? lw / 2 : 1;
+        lh = lh > 1 ? lh / 2 : 1;
+    }
+    // El nivel de arriba tiene que ser múltiplo de 4 (los pequeños de abajo no)
+    if ((lw % 4) || (lh % 4)) return false;
+    out = Image();
+    out.width = lw;
+    out.height = lh;
+    out.dxt = fmt;
+    for (; m < mips; ++m) {
+        size_t ls = levelSize(lw, lh);
+        if (off + ls > size) break;  // truncado: se usan los niveles que haya
+        out.blocks.insert(out.blocks.end(), data + off, data + off + ls);
+        out.mipSizes.push_back(uint32_t(ls));
+        off += ls;
+        if (lw == 1 && lh == 1) break;
+        lw = lw > 1 ? lw / 2 : 1;
+        lh = lh > 1 ? lh / 2 : 1;
+    }
+    if (out.mipSizes.empty()) {
+        out = Image();
+        return false;
+    }
+    return true;
+}
+
 }  // namespace f3

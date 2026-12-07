@@ -34,6 +34,9 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
   el terreno, con un escalón de ~80 cm sobre objetos. Las formas con mezcla y recorte chocan y se pintan como
   opacas recortadas; las transparentes se ordenan de lejos a cerca. El LOD de edificios se recorta celda a celda
   donde ya están los objetos.
+- Memoria: si la GPU tiene S3TC sRGB (las Quest 3 sí), las texturas DXT se suben tal cual con sus mips (4 a 8
+  veces menos que RGBA); si no, se descomprimen. El LOD de terreno usa texturas de 256 (512 los bloques de 4
+  celdas). Cada ~11 s el registro dice los MB de texturas y la memoria del proceso.
 - `android/main.cpp` solo llama a `ExteriorView`: al cruzar una puerta que da al exterior, al volver a un
   interior y al arrancar con una celda de inicio `@Mundo x y`.
 

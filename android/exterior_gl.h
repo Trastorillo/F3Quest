@@ -105,6 +105,7 @@ private:
         size_t bytes = 0;  // en la GPU (aprox.)
     };
     size_t texBytes_ = 0;
+    bool s3tc_ = false;  // la GPU acepta DXT (sRGB): se suben comprimidas
     struct Cell {
         std::unique_ptr<f3::ExteriorCell> data;
         std::vector<std::string> texPaths;  // las que ha contado (para soltarlas)
