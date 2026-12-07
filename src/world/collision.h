@@ -36,6 +36,9 @@ public:
     // Mueve al jugador (pies en pos) con el desplazamiento horizontal (dx, dy) y la gravedad.
     // velZ: velocidad vertical (se actualiza). dt en segundos. Devuelve true si está pisando suelo.
     bool move(float pos[3], float dx, float dy, float& velZ, float dt) const;
+    // Empuja al jugador (pies en pos) fuera de las paredes cercanas, solo en horizontal. Los exteriores lo usan con
+    // la celda del jugador y sus vecinas.
+    void pushOut(float pos[3]) const;
 
 private:
     struct Tri {
@@ -58,7 +61,7 @@ private:
 
     static uint64_t key(int gx, int gy) { return (uint64_t(uint32_t(gx)) << 32) | uint32_t(gy); }
     template <typename F> void forNear(float x0, float y0, float x1, float y1, F&& f) const;
-    void pushOut(float pos[3]) const;
+
 };
 
 }  // namespace f3

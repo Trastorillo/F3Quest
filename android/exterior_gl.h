@@ -102,7 +102,9 @@ private:
     struct Tex {
         GLuint id = 0;
         int refs = 0;
+        size_t bytes = 0;  // en la GPU (aprox.)
     };
+    size_t texBytes_ = 0;
     struct Cell {
         std::unique_ptr<f3::ExteriorCell> data;
         std::vector<std::string> texPaths;  // las que ha contado (para soltarlas)

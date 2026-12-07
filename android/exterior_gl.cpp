@@ -359,6 +359,7 @@ void ExteriorView::stop() {
     for (auto& [p, t] : textures_)
         if (t.id) glDeleteTextures(1, &t.id);
     textures_.clear();
+    texBytes_ = 0;
     for (auto& [k, m] : models_)
         for (Shape& s : m.shapes) {
             glDeleteVertexArrays(1, &s.vao);
@@ -392,8 +393,12 @@ void ExteriorView::prepare(f3::ExteriorCell& c) {
             if (!claimed_.insert(paths[i]).second) continue;  // ya la tiene otra celda
         }
         bool terrain = std::find(c.terrain.textures.begin(), c.terrain.textures.end(), paths[i]) != c.terrain.textures.end();
-        if (data_->read(paths[i], buf))
-            f3::decodeDds(buf.data(), buf.size(), c.images[i], terrain ? kTerrainTexSize : kObjectTexSize);
+        // LOD: desde lejos no se nota el detalle. Terreno lejano a 256 (512 los bloques de 4 celdas, los más
+        // cercanos); el atlas de edificios, compartido por todos los bloques, a 1024.
+        int maxSize = terrain ? kTerrainTexSize : kObjectTexSize;
+        if (c.kind == f3::ExteriorKind::LodTerrain) maxSize = c.lodLevel <= 4 ? 512 : 256;
+        else if (c.kind == f3::ExteriorKind::LodObjects) maxSize = 1024;
+        if (data_->read(paths[i], buf)) f3::decodeDds(buf.data(), buf.size(), c.images[i], maxSize);
     }
 }
 
@@ -524,6 +529,8 @@ GLuint ExteriorView::acquireTex(const std::string& path, const f3::Image* img) {
     Tex t;
     t.refs = 1;
     if (img && img->width > 0) {
+        t.bytes = size_t(img->width) * size_t(img->height) * 4 * 4 / 3;  // RGBA con mipmaps
+        texBytes_ += t.bytes;
         glGenTextures(1, &t.id);
         glBindTexture(GL_TEXTURE_2D, t.id);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, img->width, img->height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
@@ -543,6 +550,7 @@ void ExteriorView::releaseTex(const std::string& path) {
     if (it == textures_.end()) return;
     if (--it->second.refs > 0) return;
     if (it->second.id) glDeleteTextures(1, &it->second.id);
+    texBytes_ -= it->second.bytes;
     textures_.erase(it);
     std::lock_guard<std::mutex> lk(claimMu_);
     claimed_.erase(path);
@@ -1169,12 +1177,27 @@ bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt)
     const bool wasOnGround = velZ == 0;
     const float start[2] = {pos[0], pos[1]};
     const float z0 = pos[2];
-    // Paredes: las de la celda de los objetos. Del movimiento de CollisionWorld solo se usa la parte horizontal; el
-    // suelo se busca aquí, en la celda y en sus 8 vecinas (un objeto es de la celda donde está su origen, pero puede
+    // Paredes y suelo se buscan aquí, en la celda y en sus 8 vecinas (un objeto es de la celda donde está su origen, pero puede
     // asomar a la de al lado: una curva de carretera larga) y en el terreno. Si no, el jugador saltaba cada
     // fotograma entre el asfalto de la celda vecina y el terreno, y se veía doble.
-    float vz = velZ;
-    c->data->collision.move(pos, dx, dy, vz, dt);
+    // Paredes: las de la celda y sus 8 vecinas, en pasos cortos para no atravesar paredes finas
+    const Cell* near[9];
+    int nNear = 0;
+    {
+        int cx = f3::cellCoord(pos[0] + dx), cy = f3::cellCoord(pos[1] + dy);
+        for (int oy = -1; oy <= 1; ++oy)
+            for (int ox = -1; ox <= 1; ++ox) {
+                auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, cx + ox, cy + oy));
+                if (it != cells_.end() && it->second.data) near[nNear++] = &it->second;
+            }
+    }
+    float len = std::sqrt(dx * dx + dy * dy);
+    int steps = std::max(1, int(std::ceil(len / (f3::CollisionWorld::kRadius * 0.5f))));
+    for (int st = 0; st < steps; ++st) {
+        pos[0] += dx / float(steps);
+        pos[1] += dy / float(steps);
+        for (int k = 0; k < nNear; ++k) near[k]->data->collision.pushOut(pos);
+    }
     pos[2] = z0;
     // Lo que se sube andando: escombros y trozos de carretera (en el juego la cápsula se sube a ellos)
     const float climb = wasOnGround ? kExteriorStep : f3::CollisionWorld::kStepHeight;
@@ -1269,10 +1292,18 @@ void ExteriorView::toggleDoor(const DoorRef& d) {
 std::string ExteriorView::stats() const {
     size_t n[4] = {0, 0, 0, 0};
     for (const auto& [k, c] : cells_) n[size_t(c.data->kind)]++;
-    char b[200];
+    // Memoria: texturas en la GPU (calculada) y memoria residente del proceso (CPU + GPU, la que cuenta el sistema)
+    long rssPages = 0;
+    if (FILE* f = std::fopen("/proc/self/statm", "r")) {
+        long total = 0;
+        if (std::fscanf(f, "%ld %ld", &total, &rssPages) != 2) rssPages = 0;
+        std::fclose(f);
+    }
+    char b[300];
     std::snprintf(b, sizeof(b), "exterior: %zu celdas enteras, %zu solo terreno, %zu bloques LOD de terreno, %zu de edificios, "
-                  "%zu modelos, %zu texturas, %zu pendientes",
-                  n[0], n[1], n[2], n[3], models_.size(), textures_.size(), streamer_ ? streamer_->pending() : size_t(0));
+                  "%zu modelos, %zu texturas (%zu MB), %zu pendientes, memoria del proceso %ld MB",
+                  n[0], n[1], n[2], n[3], models_.size(), textures_.size(), texBytes_ >> 20,
+                  streamer_ ? streamer_->pending() : size_t(0), rssPages * 4096 / (1024 * 1024));
     return b;
 }
 
