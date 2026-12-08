@@ -1,7 +1,19 @@
-# Siguiente paso: animar a los personajes en las gafas
+# Siguiente paso: clima y hora del día en el exterior, y FaceGen
 
 Nota para quien continúe el proyecto (diciembre de 2026). El README.md explica qué es F3Quest, cómo se compila
 y cómo se prepara en las Quest. Léelo primero.
+
+**Estado (8 de diciembre de 2026).** Funcionan en las gafas los interiores, los exteriores (EXTERIORES.md), las
+puertas en los dos sentidos (salir del Refugio 101 al Yermo y volver a entrar), los personajes con su animación
+de reposo, las criaturas, el sonido (también el del exterior), el cuerpo del jugador con brazos IK, el Pip-Boy, la
+pistola de 10 mm, andar y agacharse. Lo que sigue, por orden de interés:
+
+1. Exterior: clima (CLMT/WTHR) y hora del día en vez de la luz fija de mediodía; los sonidos de la región
+   según el tiempo y la hora (RDSD trae indicadores que ahora no se miran); árboles lejanos del LOD.
+2. Caras con FaceGen. Ahora todos tienen la cara por defecto de la raza.
+3. Menú del Pip-Boy sobre la pantalla del modelo e inventario.
+
+Las secciones de abajo son el historial de cada paso, por si hace falta el detalle.
 
 ## Normas del proyecto
 
@@ -67,10 +79,6 @@ Esa orden debe imprimir una línea `piel en GPU: error en t=0 0.000 ...`, con un
    La prueba es entrar en Vault101d: los NPC deben respirar y moverse con la animación de reposo.
 
 **Hecho y probado en las gafas (4 de diciembre de 2026):** los NPC respiran con la animación de reposo, y el pelo y el Pip-Boy quedan en su sitio. Las paletas cuestan unos 0,2 ms por fotograma en Vault101d. Al aparecer, la cabeza del jugador se lleva al punto de inicio, para no quedar dentro de una pared si el jugador no está en el centro de su zona de juego.
-
-Hay algo que aún no se ha comprobado en las gafas: si el pelo y el Pip-Boy quedan bien colocados. El pelo va en el
-espacio de la malla de la cabeza; el Pip-Boy, en el antebrazo izquierdo.
-
 ## Después de esto (por orden de interés)
 
 1. Criaturas (ACRE / CREA): montaje hecho en `ActorBuilder::buildCreature` (esqueleto MODL, piezas NIFZ,
@@ -78,7 +86,7 @@ espacio de la malla de la cabeza; el Pip-Boy, en el antebrazo izquierdo.
    `f3info creatures <Data>`.
 2. Caras con FaceGen. Ahora todos tienen la cara por defecto de la raza.
 3. ~~Colisión con los personajes~~ (hecho: un cilindro por NPC, `f3info walk` lo comprueba).
-4. Exteriores (mundo, terreno, LOD).
+4. ~~Exteriores (mundo, terreno, LOD)~~ (hecho, con puertas de ida y vuelta y sonido: ver EXTERIORES.md).
 5. Menú del Pip-Boy. Hay un prototipo en `android/pipboy.cpp` (Y abre y cierra, X cambia de pestaña). El panel va pegado a la pose de agarre de la mano izquierda y **todavía no está bien colocado**: se colocará sobre el modelo del Pip-Boy cuando el jugador tenga cuerpo.
 6. Sonido: hecho lo básico (ver abajo).
 

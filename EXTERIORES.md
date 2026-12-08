@@ -39,11 +39,24 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
   celdas). Cada ~11 s el registro dice los MB de texturas y la memoria del proceso.
 - `android/main.cpp` solo llama a `ExteriorView`: al cruzar una puerta que da al exterior, al volver a un
   interior y al arrancar con una celda de inicio `@Mundo x y`.
+- Puertas (`useDoor` y `useExteriorDoor` en `main.cpp`): la XTEL de la puerta da la referencia del otro lado; si
+  esa referencia cuelga de un WRLD (`EsmFile::worldOf`), el destino es el exterior. Se suelta la celda interior, se
+  arranca `ExteriorView` en ese mundo y el jugador (la cabeza, no el centro de la zona de juego) aparece en la
+  posición y el giro de la XTEL; espera quieto hasta que llega su celda y luego cae con la gravedad (la XTEL está
+  a pocas unidades del suelo). Desde el exterior, una puerta con destino interior para `ExteriorView` y carga la
+  celda como siempre. El índice del mundo se guarda al entrar: al volver a salir no se recorre otra vez el ESM.
+- Sonido (`src/audio/soundscape.*`, `gatherExteriorSounds`): al cambiar de celda se monta lo que suena en ella:
+  su espacio acústico y su música (XCAS, XCMO), sus emisores y los sonidos de sus regiones (XCLR -> REGN, bloque
+  RDAT de tipo 7: RDSD, sonido + indicadores + probabilidad en millonésimas; RDMO, música). Los de la región suenan
+  sueltos en un punto al azar a 5-20 m del oyente, más espaciados cuanto menor es su probabilidad. Sin música en
+  la celda ni en la región suena `Music\Explore`. El ambiente y lo que ya suena no se cortan al cruzar de celda.
 
 ## Probar en el PC
 
     f3info worlds    <Data>                         # mundos, celdas, límites, altura del agua
     f3info extdoors  <Data> Vault101d               # puertas al exterior y la celda (x, y) a la que llevan
+    f3info exttrip   <Data> Vault101a               # ida y vuelta: suelo al llegar, puerta de vuelta, suelo dentro
+    f3info sound     <Data> @10C1 [mezcla.wav] [s]  # qué suena en una celda exterior (formID del CELL con @)
     f3info exterior  <Data> Wasteland -3 -1 2       # monta 5x5 celdas: terreno, capas, refs, tiempos
     f3info extrender <Data> Wasteland -3 -1 yermo.png 0 200 -10   # vista previa (giro, altura extra, inclinación)
     f3info lod       <Data> Wasteland               # ficheros de LOD que hay en los BSA
@@ -61,7 +74,10 @@ apoyados en él (la vista previa solo pinta la textura base de cada cuadrante, n
 ## Probar en las gafas
 
 En la pantalla de inicio, como celda escribe `@Wasteland -3 -1` (mundo, x, y) para empezar directamente fuera.
-También se puede salir por cualquier puerta que dé al exterior.
+También se puede salir por cualquier puerta que dé al exterior: la prueba de referencia es la salida del Refugio
+101 (celda de inicio `Vault101a`, la puerta grande del túnel) al Yermo, y volver a entrar por la misma puerta.
+`f3info exttrip <Data> Vault101a` da: llegada en Wasteland -4,-4 a 3 unidades sobre el suelo, puerta de vuelta
+00018612 que lleva a Vault101a, 0 fallos.
 
 Puntero de depuración: en el exterior, pulsando el stick derecho se enciende (o apaga) un rayo rojo que sale del
 mando derecho; el objeto al que apunta se resalta. Empieza apagado.
@@ -74,6 +90,9 @@ forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra f
   gafas.
 - Textura del suelo sin pintar: se prueban `landscape\dirtwasteland01.dds` y otras; `f3info exterior` dice cuál usa.
 - Luz fija de mediodía (`exteriorDaylight`). Falta leer el clima (CLMT/WTHR) y la hora.
+- Sonido: los indicadores de RDSD (tiempo atmosférico y hora) no se miran, así que los grillos suenan también a
+  mediodía; tampoco se usan los sonidos del clima (WTHR). Los emisores de las referencias persistentes del mundo
+  (las que no están en la celda) no suenan.
 - LOD: los árboles lejanos (`trees\*.dtl`) no se pintan; entre bloques de distinto nivel y en el borde con el
   terreno de detalle puede verse alguna rendija; las variantes `.postapocalypse` no se usan.
 - Los personajes del exterior salen quietos (sin la piel en la GPU) y sin luces puntuales.
