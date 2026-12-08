@@ -191,6 +191,10 @@ void enterCell(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEd
     if (g && g->files.archiveCount() && esm) g->world->enterCell(std::move(esm), cellEditorId);
 }
 
+void enterExteriorCell(std::shared_ptr<const f3::EsmFile> esm, uint32_t cellFormId) {
+    if (g && g->files.archiveCount() && esm && cellFormId) g->world->enterExteriorCell(std::move(esm), cellFormId);
+}
+
 void leaveCell() {
     if (g) g->world->leaveCell();
 }

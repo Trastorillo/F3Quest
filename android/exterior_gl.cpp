@@ -347,6 +347,15 @@ void ExteriorView::start(std::shared_ptr<const f3::EsmFile> esm, std::shared_ptr
     error_.clear();
     active_ = true;
     auto e = esm_;
+    // Ya abierto antes (ida y vuelta por una puerta): se reutiliza
+    if (lastWorld_ && lastEsm_.lock() == esm_ && (world ? lastWorld_->formId() == world
+                             : f3::BsaArchive::normalize(lastWorld_->editorId()) == f3::BsaArchive::normalize(worldName))) {
+        std::promise<std::shared_ptr<const f3::Worldspace>> ready;
+        ready.set_value(lastWorld_);
+        opening_ = ready.get_future();
+        XLOGI("exterior: mundo %s (ya indexado)", lastWorld_->editorId().c_str());
+        return;
+    }
     // El índice del mundo recorre todo el ESM: en otro hilo, para no congelar la imagen
     opening_ = std::async(std::launch::async, [e, world, worldName]() -> std::shared_ptr<const f3::Worldspace> {
         auto ws = std::make_shared<f3::Worldspace>();
@@ -383,6 +392,10 @@ void ExteriorView::stop() {
     {
         std::lock_guard<std::mutex> lk(claimMu_);
         claimed_.clear();
+    }
+    if (world_) {
+        lastWorld_ = world_;
+        lastEsm_ = esm_;
     }
     world_.reset();
     centerX_ = centerY_ = 1 << 30;
@@ -1343,6 +1356,12 @@ void ExteriorView::toggleDoor(const DoorRef& d) {
         c.scene.placements[size_t(door.placement)].hidden = door.open;
         c.collision.setEnabled(door.placement, !door.open);
     }
+}
+
+uint32_t ExteriorView::cellFormId(int x, int y) const {
+    if (!world_) return 0;
+    const f3::Worldspace::CellInfo* ci = world_->cell(x, y);
+    return ci && ci->cell ? ci->cell->formId : 0;
 }
 
 std::string ExteriorView::stats() const {

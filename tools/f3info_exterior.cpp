@@ -4,6 +4,7 @@
 //   f3info extrender <Data> <mundo> <x> <y> <salida.png> [giro] [altura extra] [inclinación]
 //   f3info lod      <Data> <mundo>                       ficheros de LOD del mundo en los BSA
 //   f3info extdoors <Data> <celda interior>              puertas de una celda que llevan al exterior
+//   f3info exttrip  <Data> <celda interior>              ida y vuelta por esas puertas: suelo al llegar y puerta de vuelta
 //   f3info extnear  <Data> <mundo> <x> <y> <z> [radio]   objetos cerca de un punto (unidades del juego)
 //   f3info nifinfo  <Data> <ruta.nif>...                 formas de un modelo: textura, propiedades, sentido de los triángulos
 //   f3info lodcheck <Data> <mundo> <x> <y>               bloques de LOD que se eligen desde esa celda y qué traen
@@ -126,6 +127,101 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                         d.destPos[0], d.destPos[1], d.destPos[2]);
         }
         return 0;
+    }
+
+    // Ida y vuelta por las puertas que dan al exterior, como en las gafas: celda interior -> puerta -> mundo
+    // (celdas de alrededor del destino, suelo en el punto de llegada) -> la puerta del otro lado -> de vuelta dentro.
+    if (cmd == "exttrip") {
+        if (argc < 4) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        const std::string from = argv[3];
+        CellScene sc;
+        if (!buildCell(esm, gd, from, sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        int fails = 0, tested = 0;
+        // Suelo como en las gafas (ExteriorView::move): objetos de la celda y sus vecinas, y el terreno
+        auto exteriorGround = [&](const Worldspace& ws, LandTextures& tex, const float p[3],
+                                  std::vector<std::unique_ptr<ExteriorCell>>& cells, float& ground) {
+            int cx = cellCoord(p[0]), cy = cellCoord(p[1]);
+            bool has = false;
+            ground = -1e30f;
+            for (int oy = -1; oy <= 1; ++oy)
+                for (int ox = -1; ox <= 1; ++ox) {
+                    auto c = std::make_unique<ExteriorCell>();
+                    if (!buildExteriorCell(esm, gd, ws, tex, cx + ox, cy + oy, true, *c, &err)) continue;
+                    CollisionWorld cw;
+                    cw.build(c->scene);
+                    if (c->terrainPlacement >= 0) cw.setEnabled(c->terrainPlacement, false);
+                    float g;
+                    if (cw.groundHeight(p[0], p[1], p[2] + 56.0f, p[2] - 4096.0f, g) && g > ground) { ground = g; has = true; }
+                    if (ox == 0 && oy == 0 && c->hasLand) {
+                        float h = c->terrain.heightAt(p[0], p[1]);
+                        if (h <= p[2] + 56.0f && h > ground) { ground = h; has = true; }
+                    }
+                    cells.push_back(std::move(c));
+                }
+            return has;
+        };
+        for (const Door& d : sc.doors) {
+            if (!d.teleport) continue;
+            if (d.destInterior) {
+                std::printf("%08X '%s' -> interior %s (no se prueba aquí)\n", d.refId, d.name.c_str(), d.destCell.c_str());
+                continue;
+            }
+            ++tested;
+            Worldspace ws;
+            if (!d.destWorld || !ws.open(esm, d.destWorld, &err)) {
+                std::printf("%08X '%s' -> exterior sin mundo: FALLO (%s)\n", d.refId, d.name.c_str(), err.c_str());
+                ++fails;
+                continue;
+            }
+            LandTextures tex(esm, gd);
+            std::vector<std::unique_ptr<ExteriorCell>> cells;
+            float ground = 0;
+            bool has = exteriorGround(ws, tex, d.destPos, cells, ground);
+            const Worldspace::CellInfo* ci = ws.cell(cellCoord(d.destPos[0]), cellCoord(d.destPos[1]));
+            std::printf("%08X '%s' -> %s celda %d,%d (CELL %08X) en (%.0f, %.0f, %.0f), giro %.0f grados\n", d.refId,
+                        d.name.c_str(), ws.editorId().c_str(), cellCoord(d.destPos[0]), cellCoord(d.destPos[1]),
+                        ci && ci->cell ? ci->cell->formId : 0u, d.destPos[0], d.destPos[1], d.destPos[2], d.destRot[2] * 57.2958f);
+            if (!has || std::fabs(ground - d.destPos[2]) > 128.0f) {
+                std::printf("  suelo: %s%.0f  FALLO (lejos del punto de llegada)\n", has ? "" : "NADA ", has ? ground : 0.0f);
+                ++fails;
+            } else {
+                std::printf("  suelo a %.0f (%+.0f): el jugador cae %.0f y queda de pie\n", ground, ground - d.destPos[2],
+                            std::max(0.0f, d.destPos[2] - ground));
+            }
+            // La puerta del otro lado (XTEL de esta puerta) tiene que estar entre las celdas montadas y llevar de vuelta
+            const Door* back = nullptr;
+            for (const auto& c : cells)
+                for (const Door& e : c->scene.doors)
+                    if (e.refId == d.destRef) back = &e;
+            if (!back) {
+                std::printf("  puerta de vuelta %08X: no está en las celdas de alrededor  FALLO\n", d.destRef);
+                ++fails;
+                continue;
+            }
+            bool returns = back->teleport && back->destInterior &&
+                           BsaArchive::normalize(back->destCell) == BsaArchive::normalize(from);
+            std::printf("  puerta de vuelta %08X '%s' en (%.0f, %.0f, %.0f) -> %s %s\n", back->refId, back->name.c_str(),
+                        back->pos[0], back->pos[1], back->pos[2], back->destCell.empty() ? "?" : back->destCell.c_str(),
+                        returns ? "" : " FALLO (no lleva a la celda de partida)");
+            if (!returns) { ++fails; continue; }
+            // De vuelta dentro: suelo en el punto de llegada de la celda interior
+            CollisionWorld icw;
+            icw.build(sc);
+            float g;
+            if (icw.groundHeight(back->destPos[0], back->destPos[1], back->destPos[2] + 64.0f, back->destPos[2] - 512.0f, g))
+                std::printf("  dentro: aparece en (%.0f, %.0f, %.0f), suelo a %.0f\n", back->destPos[0], back->destPos[1],
+                            back->destPos[2], g);
+            else {
+                std::printf("  dentro: aparece en (%.0f, %.0f, %.0f) SIN suelo  FALLO\n", back->destPos[0], back->destPos[1],
+                            back->destPos[2]);
+                ++fails;
+            }
+        }
+        std::printf("%d puertas al exterior probadas, %d fallos\n", tested, fails);
+        return fails ? 1 : 0;
     }
 
     if (cmd == "nifinfo") {

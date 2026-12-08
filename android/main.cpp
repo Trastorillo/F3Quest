@@ -595,6 +595,7 @@ void enterExterior(App& app, uint32_t world, const std::string& worldName, const
     app.velZ = 0;
     app.exteriorSnap = snap;
     app.aimedExtDoor = {};
+    app.headToPlayer = true;  // la cabeza (no el centro de la zona de juego) en el punto de llegada de la puerta
     LOGI("entrando en el exterior %s (%.0f, %.0f, %.0f)", worldName.c_str(), pos[0], pos[1], pos[2]);
 }
 
@@ -1138,6 +1139,7 @@ void useDoor(App& app, const f3::Door& d) {
         return;
     }
     if (!d.destInterior && d.destWorld) {
+        f3a::door(d.baseId, d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos, true);
         float pos[3];
         std::memcpy(pos, d.destPos, sizeof(pos));
         enterExterior(app, d.destWorld, "", pos, d.destRot[2], false);  // d deja de ser válida aquí
@@ -1174,10 +1176,12 @@ void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
     if (!d) return;
     LOGI("puerta %08X '%s' -> %s", d->refId, d->name.c_str(), d->destCell.c_str());
     if (!d->teleport) {
+        f3a::door(d->baseId, d->pos, !d->open);
         app.exterior.toggleDoor(ref);
         haptic(app, 0.5f, 60);
         return;
     }
+    if (d->destInterior || d->destWorld) f3a::door(d->baseId, d->pos, true);
     float pos[3];
     std::memcpy(pos, d->destPos, sizeof(pos));
     float yaw = d->destRot[2];
@@ -1707,6 +1711,8 @@ void renderFrame(App& app) {
     checkExteriorStart(app);
     if (app.exterior.active()) {
         app.exterior.update(app.player);  // pide celdas alrededor del jugador y sube un poco a la GPU
+        // Sonido del exterior: el de la celda del jugador y sus regiones (solo se monta al cambiar de celda)
+        f3a::enterExteriorCell(app.esm, app.exterior.cellFormId(f3::cellCoord(app.player[0]), f3::cellCoord(app.player[1])));
     }
     uploadSome(app);
     uploadBody(app);

@@ -83,6 +83,9 @@ public:
 
     std::string stats() const;  // para el registro
 
+    // formID del registro CELL de la celda (x, y) del mundo cargado (0 si aún no está o no existe). Para el sonido.
+    uint32_t cellFormId(int x, int y) const;
+
 private:
     struct Shape {
         GLuint vao = 0, vbo = 0, ibo = 0;
@@ -161,6 +164,9 @@ private:
     std::shared_ptr<const f3::GameData> data_;
     std::future<std::shared_ptr<const f3::Worldspace>> opening_;
     std::shared_ptr<const f3::Worldspace> world_;
+    // Índice del último mundo abierto: se guarda al parar para no recorrer otra vez el ESM al volver a salir
+    std::shared_ptr<const f3::Worldspace> lastWorld_;
+    std::weak_ptr<const f3::EsmFile> lastEsm_;  // el ESM de lastWorld_ (otra carpeta Data: no vale)
     std::unique_ptr<f3::ExteriorStreamer> streamer_;
     int centerX_ = 1 << 30, centerY_ = 1 << 30;
     bool arrived_ = false;
