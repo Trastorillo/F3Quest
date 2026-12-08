@@ -118,6 +118,8 @@ Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/buil
     f3info soundcheck "<Data>/Fallout - Sound.bsa"  # decodifica todos los sonidos
     f3info sound    "<Data>" Vault101d [mezcla.wav] [segundos]  # qué suena en la celda (y una mezcla para oírla)
     f3info exttrip  "<Data>" Vault101a             # ida y vuelta por las puertas al exterior (suelo y puerta de vuelta)
+    f3info partida  "<Data>/Fallout3.esm" 120      # simula en seco la partida nueva (misiones y guiones, ver INICIO.md)
+    f3info vmcheck  "<Data>/Fallout3.esm"          # ejecuta en seco todos los guiones del juego
     f3info doorinfo "<Data>" Vault101a             # modelo de cada puerta y las animaciones que trae
     f3info doorrender "<Data>" Vault101a 24710 0.5 v.png [-1]  # la puerta a medio abrir (fracción 0-1), vista de frente
     f3info sound    "<Data>" @10C1                 # qué suena en una celda exterior (formID con @)

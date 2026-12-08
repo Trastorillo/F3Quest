@@ -1,0 +1,93 @@
+// Estado de las misiones en una partida: cuáles están activas, su etapa, las etapas hechas, sus variables y las
+// globales. Ejecuta los guiones de misión (GameMode cada cierto tiempo), los de resultado de las etapas y los de
+// los objetos (OnActivate...). Las funciones de misión las resuelve aquí; el resto se lo pasa a un WorldHost.
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <unordered_map>
+
+#include "data/esm.h"
+#include "script/script_data.h"
+#include "script/vm.h"
+#include "world/quest.h"
+
+namespace f3 {
+
+// El mundo: mover, activar, habilitar, hablar... Lo implementa el juego (o una herramienta que solo lo cuenta).
+class WorldHost {
+public:
+    virtual ~WorldHost() = default;
+    virtual double call(const ScriptCall& c) = 0;
+};
+
+class QuestRuntime : public ScriptHost {
+public:
+    static constexpr uint32_t kPlayerRef = 0x14;
+    static constexpr float kDefaultDelay = 5.0f;  // segundos entre ejecuciones del guion de una misión
+
+    QuestRuntime(const EsmFile& esm, const QuestDb& db, WorldHost* world = nullptr);
+
+    // Partida nueva: las misiones marcadas "empieza activa" y las globales con su valor inicial
+    void newGame();
+    void startQuest(uint32_t quest);
+    void stopQuest(uint32_t quest);
+    void setStage(uint32_t quest, uint16_t stage);
+    int getStage(uint32_t quest) const;
+    bool stageDone(uint32_t quest, uint16_t stage) const;
+    bool running(uint32_t quest) const;
+
+    // Cada fotograma (o cada paso de la simulación): guiones de misión cuyo retardo se ha cumplido
+    void tick(float dt);
+    // Bloques MenuMode de las misiones activas (al abrir un menú; la partida nueva empieza así)
+    void runMenuMode();
+    // Guion de un objeto: bloque blockType del guion de su base, con las variables de esa referencia
+    bool runObjectScript(uint32_t ref, uint32_t script, uint16_t blockType, uint32_t actionRef = 0);
+
+    // Trazas (etapas, llamadas que no son de misión); vacío: nada
+    std::function<void(const std::string&)> log;
+
+    // ScriptHost
+    double call(const ScriptCall& c) override;
+    double getRemoteVar(uint32_t owner, uint32_t index) override;
+    void setRemoteVar(uint32_t owner, uint32_t index, double value) override;
+    double getGlobal(uint32_t glob) override;
+    void setGlobal(uint32_t glob, double value) override;
+    bool blockMatches(uint16_t blockType, const std::vector<ScriptArg>& params, uint16_t wanted) override;
+
+    uint32_t actionRef() const { return actionRef_; }
+    const QuestDb& db() const { return db_; }
+
+private:
+    struct QuestState {
+        bool running = false;
+        int stage = -1;  // última etapa puesta
+        std::set<uint16_t> done;
+        ScriptLocals locals;
+        float timer = 0;
+    };
+    const ScriptCode* script(uint32_t formId);
+    QuestState& state(uint32_t quest) { return quests_[quest]; }
+    void runQuestScript(uint32_t quest, uint16_t blockType, float secondsPassed);
+    void trace(const std::string& s) {
+        if (log) log(s);
+    }
+    std::string name(uint32_t formId) const;
+
+    const EsmFile& esm_;
+    const QuestDb& db_;
+    WorldHost* world_;
+    std::unordered_map<uint32_t, QuestState> quests_;
+    std::unordered_map<uint32_t, ScriptLocals> refLocals_;   // variables del guion de cada referencia
+    std::unordered_map<uint32_t, uint32_t> refScript_;       // referencia -> su guion (para las variables remotas)
+    std::unordered_map<uint32_t, double> globals_;
+    std::unordered_map<uint32_t, std::unique_ptr<ScriptCode>> scripts_;
+    float secondsPassed_ = 0;
+    uint32_t actionRef_ = 0;
+    int depth_ = 0;  // SetStage dentro de SetStage
+};
+
+}  // namespace f3

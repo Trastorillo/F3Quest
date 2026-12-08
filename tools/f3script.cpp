@@ -7,6 +7,9 @@
 //   f3info opcount <esm> <misión...> [--celdas prefijo]  inventario de funciones usadas
 //   f3info scriptcheck <esm>                  desensambla todo y cuenta lo que no entiende
 //   f3info usos <esm> <EditorID>              guiones y registros que lo nombran; celda si es una referencia
+//   f3info etapa <esm> <misión> <n>           ejecuta en seco una etapa: lo que haría en el mundo
+//   f3info partida <esm> [segundos] [paso]    simula una partida nueva desde CG00 (en seco)
+//   f3info vmcheck <esm>                      ejecuta todos los guiones en seco y cuenta los errores
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -20,6 +23,7 @@
 #include "data/esm.h"
 #include "script/bytecode.h"
 #include "script/opcodes.h"
+#include "script/quest_runtime.h"
 #include "script/script_data.h"
 #include "world/quest.h"
 
@@ -340,8 +344,65 @@ uint32_t scriptOfBase(const EsmFile& esm, uint32_t base) {
 
 }  // namespace
 
+namespace {
+
+// Mundo de mentira: escribe cada llamada y cuenta las funciones. Devuelve 0 salvo lo que haría atascarse
+// (GetButtonPressed: -1, ningún botón).
+class PrintWorld : public WorldHost {
+public:
+    PrintWorld(const EsmFile& esm, bool quiet) : esm_(esm), quiet_(quiet) {}
+    double call(const ScriptCall& c) override {
+        std::string f = funcLabel(c.op);
+        ++counts[f];
+        if (f == "GetButtonPressed") return -1;
+        if (quiet_ || f.rfind("Get", 0) == 0 || f.rfind("Is", 0) == 0 || f.rfind("Has", 0) == 0) return 0;  // consultas: no se escriben
+        std::string line = "    ";
+        if (c.explicitTarget) line += formName(esm_, c.target) + ".";
+        line += f;
+        for (const ScriptArg& a : c.args) {
+            line += " ";
+            if (a.kind == ScriptArg::kForm) line += formName(esm_, a.form);
+            else if (a.kind == ScriptArg::kString) line += "\"" + a.str + "\"";
+            else {
+                char b[32];
+                std::snprintf(b, sizeof b, "%g", a.num);
+                line += b;
+            }
+        }
+        if (line == last_) { ++repeat_; return 0; }
+        flush();
+        std::printf("%s\n", line.c_str());
+        last_ = line;
+        return 0;
+    }
+    void flush() {
+        if (repeat_) std::printf("    (x%d)\n", repeat_ + 1);
+        repeat_ = 0;
+        last_.clear();
+    }
+    std::map<std::string, int> counts;
+
+private:
+    const EsmFile& esm_;
+    bool quiet_;
+    std::string last_;
+    int repeat_ = 0;
+};
+
+void printCounts(const std::map<std::string, int>& counts) {
+    std::vector<std::pair<int, std::string>> v;
+    for (const auto& [f, n] : counts) v.push_back({n, f});
+    std::sort(v.rbegin(), v.rend());
+    std::printf("funciones del mundo llamadas (%zu distintas):", v.size());
+    for (size_t i = 0; i < v.size(); ++i) std::printf("%s %s %d", i % 6 ? "," : "\n ", v[i].second.c_str(), v[i].first);
+    std::printf("\n");
+}
+
+}  // namespace
+
 int scriptCommand(const std::string& cmd, int argc, char** argv) {
-    static const std::set<std::string> mine = {"quests", "quest", "script", "dialog", "opderive", "opcount", "scriptcheck", "usos"};
+    static const std::set<std::string> mine = {"quests", "quest", "script", "dialog", "opderive", "opcount",
+                                               "scriptcheck", "usos", "etapa", "partida", "vmcheck"};
     if (!mine.count(cmd)) return -1;
     if (argc < 3) return 2;
     EsmFile esm;
@@ -349,6 +410,75 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
     if (!esm.load(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     QuestDb db;
     if (cmd != "script" && !db.load(esm, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+
+    if (cmd == "etapa") {
+        if (argc < 5) return 2;
+        const Quest* q = db.questByEdid(argv[3]);
+        if (!q) { std::fprintf(stderr, "no está la misión %s\n", argv[3]); return 1; }
+        PrintWorld world(esm, false);
+        QuestRuntime rt(esm, db, &world);
+        rt.log = [&](const std::string& s) { world.flush(); std::printf("%s\n", s.c_str()); };
+        rt.newGame();
+        rt.setStage(q->formId, uint16_t(std::atoi(argv[4])));
+        world.flush();
+        printCounts(world.counts);
+        return 0;
+    }
+
+    if (cmd == "partida") {
+        // Partida nueva: StartQuest CG00, su MenuMode (pone la etapa 0) y luego el tiempo pasando
+        float total = argc > 3 ? float(std::atof(argv[3])) : 60.0f;
+        float step = argc > 4 ? float(std::atof(argv[4])) : 0.05f;
+        const Quest* cg00 = db.questByEdid("CG00");
+        if (!cg00) { std::fprintf(stderr, "no está CG00\n"); return 1; }
+        PrintWorld world(esm, false);
+        QuestRuntime rt(esm, db, &world);
+        float t = 0;
+        rt.log = [&](const std::string& s) {
+            world.flush();
+            std::printf("[%6.2f] %s\n", t, s.c_str());
+        };
+        rt.newGame();
+        rt.startQuest(cg00->formId);
+        rt.runMenuMode();
+        for (; t < total; t += step) rt.tick(step);
+        world.flush();
+        std::printf("al cabo de %.0f s:", total);
+        for (const char* n : {"CG00", "CG01", "CG02", "CG03", "CG04", "CGTutorial"})
+            if (const Quest* q = db.questByEdid(n))
+                std::printf(" %s etapa %d%s", n, rt.getStage(q->formId), rt.running(q->formId) ? " (activa)" : "");
+        std::printf("\n");
+        printCounts(world.counts);
+        return 0;
+    }
+
+    if (cmd == "vmcheck") {
+        // Todos los guiones en seco: cada bloque de cada guion, y los de etapas y diálogos enteros
+        PrintWorld world(esm, true);
+        QuestRuntime rt(esm, db, &world);
+        size_t n = 0, bad = 0;
+        std::map<std::string, int> errors;
+        forEachScript(esm, db, [&](const ScriptCode& sc, const std::string& where) {
+            ++n;
+            ScriptLocals locals;
+            std::string err;
+            bool ok = true;
+            for (uint16_t bt = 0; bt < 40 && ok; ++bt) {
+                if (!hasBlock(sc, bt)) continue;
+                ok = runScript(sc, locals, 0, rt, bt, &err);
+            }
+            if (ok && sc.code.size() && !hasBlock(sc, 0) && !hasBlock(sc, 1) && !hasBlock(sc, 2))
+                ok = runScript(sc, locals, 0, rt, 0xFFFF, &err);
+            if (!ok) {
+                ++bad;
+                if (errors[err]++ < 3) std::printf("%s: %s\n", where.c_str(), err.c_str());
+            }
+        });
+        std::printf("%zu guiones ejecutados en seco, %zu con errores\n", n, bad);
+        for (const auto& [e, k] : errors) std::printf("  %5d  %s\n", k, e.c_str());
+        printCounts(world.counts);
+        return 0;
+    }
 
     if (cmd == "quests") {
         std::string filt = argc > 3 ? lower(argv[3]) : "";

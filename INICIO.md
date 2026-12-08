@@ -1,6 +1,6 @@
 # Principio del juego (Refugio 101): lo averiguado y lo que sigue
 
-Estado del 7 de diciembre de 2026. Es la fase 1 y está pausada a medias. Todo se ha medido con `f3info` sobre el
+Estado del 7 de diciembre de 2026. Fase 1 (lectores) y fase 2 (intérprete) hechas; falta enganchar el mundo. Todo se ha medido con `f3info` sobre el
 Fallout3.esm del usuario. Aquí no se copia nada del juego: solo identificadores y recuentos.
 
 ## Secuencia
@@ -60,18 +60,43 @@ Orden: `f3info opcount <esm> CG00 CG01 CG02 CG03 CG04 CGTutorial --celdas Vault1
   - ShowMessage lleva 6 bytes al final.
 - En las expresiones, `Z` + u16 es una referencia usada como valor y `~` es el menos unario.
 
+## Intérprete (fase 2, 9 de diciembre de 2026)
+
+- `src/script/vm.cpp` ejecuta el bytecode:
+  - pila de if/elseif/else/endif (los saltos del bytecode no se usan; 3 guiones del juego tienen un endif de más
+    antes de un elseif y esa rama se salta);
+  - `set` sobre locales, variables de otro guion (`ref.var`, `misión.var`) y globales;
+  - expresiones en notación polaca inversa;
+  - argumentos con etiqueta (`r`, `G`, `s/l/f`, `n`, `z`) y sin ella (código de 16 bits: valor de actor, sexo,
+    grupo de animación; cadena en PlayBink);
+  - condiciones CTDA agrupadas por OR.
+- `src/script/quest_runtime.*` (`QuestRuntime`):
+  - lleva qué misiones están activas, su etapa, las etapas hechas, sus variables y las globales;
+  - `SetStage` ejecuta la primera entrada de la etapa cuyas condiciones se cumplen;
+  - `tick` corre el GameMode de cada misión con su retardo (5 s por defecto);
+  - `runObjectScript` ejecuta los bloques de los guiones de objeto (OnActivate...) con las variables de esa
+    referencia.
+  - Resuelve aquí las funciones de misión (GetStage, SetStage, StartQuest, GetQuestVariable, GetSecondsPassed,
+    GetActionRef...). El resto se pasa a un `WorldHost`, que hará el juego.
+- Pruebas en el PC:
+  - `f3info vmcheck <esm>` ejecuta en seco los 7480 guiones (todos los bloques): 0 errores;
+  - `f3info etapa <esm> CG00 0` ejecuta una etapa y escribe lo que haría en el mundo;
+  - `f3info partida <esm> 120` simula la partida nueva. CG00 avanza sola por las etapas 0, 5, 6, 8, 9 y 10 (parto,
+    pantalla negra, llanto) y se para en la 10. Para seguir hacen falta el guion del padre, sus paquetes de IA y
+    `SayTo` / `SayToDone`, es decir, el mundo.
+
 ## Siguiente paso (donde se pausó)
 
-1. **Intérprete.** Hay que escribir `src/script/vm.cpp`. `vm.h` ya está escrito y aún no se compila. Debe hacer:
+1. ~~**Intérprete.**~~ Hecho (ver arriba). Lo que se planeó: escribir `src/script/vm.cpp`. Hace:
    - pila de if, elseif, else y endif;
    - `set` sobre variables locales, de otro guion o globales;
    - expresiones en notación polaca inversa;
    - argumentos con su tabla de tipos;
    - condiciones CTDA agrupadas por OR.
-2. **`quest_runtime`.** Guarda el estado de cada misión: si está activa, su etapa, las etapas hechas y sus variables.
+2. ~~**`quest_runtime`.**~~ Hecho. Guarda el estado de cada misión: si está activa, su etapa, las etapas hechas y sus variables.
    `SetStage` ejecuta las entradas de la etapa cuyas condiciones se cumplan. En cada tick corre el GameMode de los
    guiones de misión, respetando su retardo (5 s por defecto). Lo demás se pasa a un `WorldHost`.
-3. **`f3info etapa <esm> <misión> <n>`.** Ejecuta en seco e imprime lo que se haría. Después, `f3info partida` para
+3. ~~**`f3info etapa <esm> <misión> <n>`.**~~ Hecho, también `f3info partida` y `f3info vmcheck`. Ejecuta en seco e imprime lo que se haría. Después, `f3info partida` para
    simular la partida nueva desde CG00.
 4. **Arranque de partida nueva en las gafas.** Después vienen:
    - el diálogo en VR: subtítulos, opciones TCLT y voz OGG;

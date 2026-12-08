@@ -20,7 +20,9 @@ add_library(f3data STATIC
     src/world/quest.cpp
     src/script/script_data.cpp
     src/script/bytecode.cpp
-    src/script/opcodes.cpp)
+    src/script/opcodes.cpp
+    src/script/vm.cpp
+    src/script/quest_runtime.cpp)
 target_include_directories(f3data PUBLIC src)
 # Hilo de carga de los exteriores
 find_package(Threads REQUIRED)
