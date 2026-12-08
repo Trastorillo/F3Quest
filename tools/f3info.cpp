@@ -954,5 +954,8 @@ int main(int argc, char** argv) {
     // Exteriores: worlds, exterior, extrender, lod, extdoors (tools/f3info_exterior.cpp)
     int exteriorCommand(const std::string& cmd, int argc, char** argv);
     if (int r = exteriorCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
+    // Misiones, diálogos y guiones (tools/f3script.cpp)
+    int scriptCommand(const std::string& cmd, int argc, char** argv);
+    if (int r = scriptCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     return usage();
 }
