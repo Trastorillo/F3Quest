@@ -2,3 +2,22 @@ build-pc/
 build-android/
 dist/
 *.apk
+
+# Nada del juego: los datos los pone cada usuario desde su propia copia
+Data/
+*.esm
+*.esp
+*.bsa
+*.nif
+*.dds
+*.kf
+*.wav
+*.ogg
+*.mp3
+*.xwm
+*.fuz
+*.lip
+*.bik
+*.egm
+*.egt
+*.tri
