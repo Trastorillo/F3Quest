@@ -9,9 +9,17 @@ namespace f3 {
 struct Image {
     int width = 0, height = 0;
     std::vector<uint8_t> rgba;
+    // Si no está vacío, la textura va en bloques DXT tal cual (para GPUs con S3TC): format 1, 3 o 5 y los niveles
+    // de mip desde width x height hacia abajo, seguidos en `blocks` (mipSizes da los bytes de cada uno). rgba vacío.
+    int dxt = 0;
+    std::vector<uint8_t> blocks;
+    std::vector<uint32_t> mipSizes;
 };
 
 // maxSize: elige el primer nivel de mip cuyo lado mayor no pase de maxSize (para ahorrar memoria en las gafas).
 bool decodeDds(const uint8_t* data, size_t size, Image& out, int maxSize = 1024, std::string* error = nullptr);
+// Igual, pero sin descomprimir: copia los bloques DXT1/3/5 del primer nivel que cabe en maxSize y sus mips.
+// false si el DDS no es DXT (entonces hay que usar decodeDds).
+bool ddsBlocks(const uint8_t* data, size_t size, Image& out, int maxSize = 1024);
 
 }  // namespace f3
