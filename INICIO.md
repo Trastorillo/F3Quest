@@ -85,6 +85,26 @@ Orden: `f3info opcount <esm> CG00 CG01 CG02 CG03 CG04 CGTutorial --celdas Vault1
     pantalla negra, llanto) y se para en la 10. Para seguir hacen falta el guion del padre, sus paquetes de IA y
     `SayTo` / `SayToDone`, es decir, el mundo.
 
+## Conectado al juego (fase 3, 9 de diciembre de 2026)
+
+- Lanzador: botón **"Partida nueva (desde el nacimiento, con guiones)"**. Carga Vault101d, lee las misiones
+  (QuestDb, menos de 1 s), hace `newGame()`, `StartQuest CG00` y su MenuMode (etapa 0), y en cada fotograma corre
+  las misiones (`updateScripts` en android/main.cpp).
+- Las referencias desactivadas al empezar ya no se tiran: se cargan ocultas (`Placement::disabled`, con su padre
+  XESP), para que `Enable` las muestre. En Vault101d son 47 personajes.
+- El mundo de los guiones (`ScriptGame` en android/main.cpp) hace:
+  - Enable / Disable / GetDisabled, siguiendo los padres de activación;
+  - MoveTo (del jugador, en la celda o a otra celda; y de personajes de la celda, con su colisión);
+  - Activate, SetOpenState y GetOpenState de puertas (con animación);
+  - PlaySound y PlaySound3D;
+  - GetInCell, GetInSameCell, GetDistance, GetIsID, GetIsReference y GetPos.
+  - Al usar una puerta cuya base tiene guion con OnActivate, decide el guion. La puerta-engranaje dice entonces
+    "se abre desde otro sitio", como en el juego.
+  - DisablePlayerControls se apunta pero no bloquea el movimiento: sin diálogo ni IA, nadie lo devolvería.
+  - Lo demás se apunta en el registro (`guion: X (aún no se hace)`).
+- `f3info partidavista <Data> 25 v.png` hace lo mismo en el PC sobre Vault101d y pinta lo que ve el jugador: la
+  sala del parto, a la altura del bebé, con un personaje de pie al lado.
+
 ## Siguiente paso (donde se pausó)
 
 1. ~~**Intérprete.**~~ Hecho (ver arriba). Lo que se planeó: escribir `src/script/vm.cpp`. Hace:

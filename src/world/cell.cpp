@@ -233,11 +233,23 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
     for (const Record* ref : refs) {
         bool isActor = ref->type == fourcc("ACHR") || ref->type == fourcc("ACRE");  // personaje o criatura
         if (ref->type != fourcc("REFR") && !isActor) continue;
-        if (!initiallyEnabled(esm, *ref)) {                      // desactivada al empezar (o su padre)
-            if (isActor) out.diagnostics["actor desactivado al empezar (lo activa un script)"]++;
-            continue;
-        }
+        // Desactivada al empezar (o su padre): se carga oculta, para que un guion la pueda activar
+        const bool enabledNow = initiallyEnabled(esm, *ref);
+        if (!enabledNow && isActor) out.diagnostics["actor desactivado al empezar (lo activa un script)"]++;
         if (!esm.subRecords(*ref, subs, scratch)) continue;
+        uint32_t enableParent = 0;
+        bool enableOpposite = false;
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("XESP") && s.size >= 5) {
+                enableParent = rd32(s.data);
+                enableOpposite = (s.data[4] & 1) != 0;
+            }
+        auto markEnable = [&](Placement& p) {
+            p.disabled = p.hidden = !enabledNow;
+            p.flagDisabled = (ref->flags & 0x800) != 0;
+            p.enableParent = enableParent;
+            p.enableOpposite = enableOpposite;
+        };
         uint32_t baseId = 0;
         float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0}, scale = 1, radiusOverride = 0;
         bool hasXtel = false;
@@ -255,7 +267,7 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
                 for (int i = 0; i < 3; ++i) { xtelPos[i] = rdf(s.data + 4 + i * 4); xtelRot[i] = rdf(s.data + 16 + i * 4); }
             }
         }
-        if (const Record* lb = esm.byFormId(baseId); lb && lb->type == fourcc("LIGH")) {
+        if (const Record* lb = esm.byFormId(baseId); enabledNow && lb && lb->type == fourcc("LIGH")) {
             PointLight L{};
             std::string dbg;
             if (readLight(esm, *lb, L, out.lightDebug.size() < 6 ? &dbg : nullptr)) {
@@ -299,6 +311,7 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
             p.animPhase = float(ref->formId % 997) * 0.37f;  // cada uno a su ritmo
             float r0[3] = {0, 0, rot[2]};  // de pie: solo el giro
             refMatrix(pos, r0, scale * height, p.m);
+            markEnable(p);
             out.placements.push_back(p);
             ++out.actors;
             out.diagnostics[std::string(kind) + ": " + esm.editorId(*npc)]++;
@@ -307,7 +320,7 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
         ++out.refsTotal;
         for (int i = 0; i < 3; ++i) sum[i] += pos[i];
         ++sumN;
-        if (baseId == kCocMarkerHeading && !out.hasSpawn) {
+        if (baseId == kCocMarkerHeading && !out.hasSpawn && enabledNow) {
             std::memcpy(out.spawn, pos, sizeof(pos));
             out.spawnYaw = rot[2];
             out.hasSpawn = true;
@@ -343,10 +356,14 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
                     d.destWorld = esm.worldOf(*dr);
                 }
             }
-            if (esm.subRecords(*base, baseSubs, baseScratch))
-                for (const SubRecord& s : baseSubs)
+            if (esm.subRecords(*base, baseSubs, baseScratch)) {
+                for (const SubRecord& s : baseSubs) {
                     if (s.type == fourcc("FULL") && s.size > 1)
                         d.name.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+                    else if (s.type == fourcc("SCRI") && s.size >= 4)
+                        d.script = rd32(s.data);
+                }
+            }
             doorIdx = int(out.doors.size());
             out.doors.push_back(std::move(d));
         }
@@ -411,6 +428,7 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
         p.refId = ref->formId;
         p.baseId = baseId;
         refMatrix(pos, rot, scale, p.m);
+        markEnable(p);
         if (doorIdx >= 0) out.doors[size_t(doorIdx)].placement = int(out.placements.size());
         out.placements.push_back(p);
     }

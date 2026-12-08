@@ -8,6 +8,7 @@
 //   f3info extnear  <Data> <mundo> <x> <y> <z> [radio]   objetos cerca de un punto (unidades del juego)
 //   f3info doorinfo <Data> <celda>                       puertas de la celda, su modelo y sus animaciones
 //   f3info doorrender <Data> <celda> <ref> <0-1> <salida.png> [lado] [cerrar]   la puerta a medio abrir
+//   f3info partidavista <Data> <segundos> <salida.png> [giro] [inclinación]   partida nueva y lo que ve el jugador
 //   f3info nifinfo  <Data> <ruta.nif>...                 formas de un modelo: textura, propiedades, sentido de los triángulos
 //   f3info lodcheck <Data> <mundo> <x> <y>               bloques de LOD que se eligen desde esa celda y qué traen
 //   f3info lodrender <Data> <mundo> <x> <y> <salida.png> [giro] [altura extra] [inclinación]   solo el LOD
@@ -29,6 +30,9 @@
 #include "data/esm.h"
 #include "data/nif.h"
 #include "preview.h"
+#include "script/opcodes.h"
+#include "script/quest_runtime.h"
+#include "world/quest.h"
 #include "world/cell.h"
 #include "world/door_anim.h"
 #include "world/exterior.h"
@@ -286,6 +290,101 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                 }
             }
         }
+        return 0;
+    }
+
+    if (cmd == "partidavista") {
+        // f3info partidavista <Data> <segundos> <salida.png> [giro]: partida nueva sobre Vault101d con Enable,
+        // Disable y MoveTo hechos de verdad en la escena (como en las gafas), y la vista del jugador al final
+        if (argc < 5) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        QuestDb db;
+        if (!db.load(esm, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        CellScene sc;
+        if (!buildCell(esm, gd, "Vault101d", sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        struct World : WorldHost {
+            const EsmFile& esm;
+            CellScene& sc;
+            std::map<uint32_t, bool> enabled;
+            float player[3] = {0, 0, 0}, yaw = 0;
+            World(const EsmFile& e, CellScene& s) : esm(e), sc(s) {}
+            int placementOf(uint32_t ref) {
+                for (size_t i = 0; i < sc.placements.size(); ++i)
+                    if (sc.placements[i].refId == ref) return int(i);
+                return -1;
+            }
+            bool refEnabled(uint32_t ref, int depth = 0) {
+                auto it = enabled.find(ref);
+                if (it != enabled.end()) return it->second;
+                int pi = placementOf(ref);
+                if (pi < 0 || depth > 16) return true;
+                const Placement& p = sc.placements[size_t(pi)];
+                if (p.flagDisabled) return false;
+                if (!p.enableParent) return true;
+                bool pe = refEnabled(p.enableParent, depth + 1);
+                return p.enableOpposite ? !pe : pe;
+            }
+            bool markerPose(uint32_t id, float pos[3], float& rz) {
+                const Record* r = esm.byFormId(id);
+                std::vector<SubRecord> subs;
+                std::vector<uint8_t> scratch;
+                if (!r || !esm.subRecords(*r, subs, scratch)) return false;
+                for (const SubRecord& s : subs)
+                    if (s.type == fourcc("DATA") && s.size >= 24) {
+                        std::memcpy(pos, s.data, 12);
+                        std::memcpy(&rz, s.data + 20, 4);
+                        return true;
+                    }
+                return false;
+            }
+            double call(const ScriptCall& c) override {
+                const char* n = opcodeName(c.op);
+                std::string name = n ? n : "";
+                if (name == "Enable" || name == "Disable") {
+                    enabled[c.target] = name == "Enable";
+                    for (Placement& p : sc.placements) p.hidden = p.disabled = !refEnabled(p.refId);
+                    std::printf("    %s %08X\n", name.c_str(), c.target);
+                } else if (name == "MoveTo" && !c.args.empty()) {
+                    float pos[3], rz = 0;
+                    if (!markerPose(c.args[0].form, pos, rz)) return 0;
+                    if (c.target == QuestRuntime::kPlayerRef) {
+                        std::memcpy(player, pos, 12);
+                        yaw = rz;
+                        std::printf("    jugador a (%.0f, %.0f, %.0f)\n", pos[0], pos[1], pos[2]);
+                    } else if (int pi = placementOf(c.target); pi >= 0) {
+                        for (int i = 0; i < 3; ++i) sc.placements[size_t(pi)].m[12 + i] = pos[i];
+                    }
+                }
+                return name == "GetButtonPressed" ? -1 : 0;
+            }
+        } world(esm, sc);
+        QuestRuntime rt(esm, db, &world);
+        rt.log = [](const std::string& s) {
+            if (s.rfind("StartQuest", 0) != 0) std::printf("%s\n", s.c_str());
+        };
+        rt.newGame();
+        if (const Quest* q = db.questByEdid("CG00")) {
+            rt.startQuest(q->formId);
+            rt.runMenuMode();
+        }
+        float total = float(std::atof(argv[3]));
+        for (float t = 0; t < total; t += 0.05f) rt.tick(0.05f);
+        size_t hidden = 0;
+        for (const Placement& p : sc.placements) hidden += p.hidden;
+        std::printf("ocultas al final: %zu de %zu\n", hidden, sc.placements.size());
+        std::vector<Image> imgs(sc.textures.size());
+        std::vector<uint8_t> buf;
+        for (size_t i = 0; i < sc.textures.size(); ++i)
+            if (gd.read(sc.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 256);
+        PreviewCamera cam;
+        std::memcpy(cam.pos, world.player, 12);
+        cam.pos[2] += 40;  // en la cama: la vista cerca del colchón
+        cam.heading = world.yaw + (argc > 5 ? float(std::atof(argv[5])) * 3.14159265f / 180 : 0.0f);
+        cam.pitch = argc > 6 ? float(std::atof(argv[6])) * 3.14159265f / 180 : 0.0f;
+        if (!renderPreview(sc, imgs, cam, 1280, 720, argv[4])) return 1;
+        std::printf("%s\n", argv[4]);
         return 0;
     }
 

@@ -136,6 +136,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
 
     for (int pass = 0; pass < 2; ++pass) {
         for (const Placement& pl : scene.placements) {
+            if (pl.hidden) continue;  // puerta abierta o desactivada
             const NifModel& model = scene.models[size_t(pl.model)];
             const float* m = pl.m;
             for (size_t si = 0; si < model.shapes.size(); ++si) {

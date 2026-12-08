@@ -30,6 +30,10 @@
 #include "world/cell.h"
 #include "world/collision.h"
 #include "world/door_anim.h"
+#include "world/quest.h"
+#include "script/opcodes.h"
+#include "script/quest_runtime.h"
+#include <unordered_map>
 #include "world/player_body.h"
 #include "pipboy.h"
 #include "exterior_gl.h"
@@ -313,6 +317,10 @@ struct App {
     float player[3] = {0, 0, 0};
     float playerYaw = 0;  // radianes alrededor de Z
     bool snapTurn = false;
+    // Partida nueva con guiones (botón del lanzador): misiones del ESM y su intérprete
+    bool newGame = false;
+    std::shared_ptr<f3::QuestDb> questDb;  // lo lee el hilo de carga
+    std::shared_ptr<struct ScriptGame> game;  // se crea cuando la primera celda está lista
     // Modo sentado: la cabeza se sube hasta la altura de los ojos de pie (el cuerpo no se hunde en el suelo).
     // heightOffset (unidades del juego) se suma a todo lo que viene de las gafas; se calcula al empezar y al
     // recentrar la vista.
@@ -514,6 +522,16 @@ void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFd
             }
             app.bodyLoaded = true;
         }
+        if (out->error.empty() && app.newGame && !app.questDb) {
+            // Misiones, diálogos y globales para los guiones
+            auto db = std::make_shared<f3::QuestDb>();
+            if (db->load(*esm, &err)) {
+                LOGI("guiones: %zu misiones, %zu INFO, %zu globales", db->quests.size(), db->infos.size(), db->globals.size());
+                app.questDb = db;
+            } else {
+                LOGE("guiones: no se pudieron leer las misiones: %s", err.c_str());
+            }
+        }
         // Exterior: "@Mundo x y", o el EditorID de un WRLD como primera palabra ("Wasteland -4 -4")
         bool exterior = !cell.empty() && cell[0] == '@';
         if (out->error.empty() && !exterior && !cell.empty()) {
@@ -553,6 +571,8 @@ void startLoading(App& app) {
         bsa.push_back(javaOpen(app, n));
     startAudio(app);
     std::string cell = javaString(app, "getStartCell");
+    app.newGame = javaBool(app, "getNewGame");
+    if (app.newGame) cell = "Vault101d";  // la partida nueva empieza en el Refugio (CG00 coloca al jugador)
     app.snapTurn = javaBool(app, "getSnapTurn");
     app.seated = javaBool(app, "getSeated");
     loadCellAsync(app, cell, esmFd, bsa, nullptr, 0);
@@ -1113,6 +1133,7 @@ int aimedDoor(const Loaded& L, const float player[3], float yaw) {
     float bestCos = std::cos(0.6f);  // ±35°
     for (size_t i = 0; i < L.scene.doors.size(); ++i) {
         const f3::Door& d = L.scene.doors[i];
+        if (d.placement >= 0 && L.scene.placements[size_t(d.placement)].disabled) continue;  // desactivada
         const float* c = d.placement >= 0 ? L.scene.placements[size_t(d.placement)].center : d.pos;
         float vx = c[0] - player[0], vy = c[1] - player[1], vz = c[2] - player[2];
         float dist = std::sqrt(vx * vx + vy * vy);
@@ -1129,7 +1150,8 @@ int aimedDoor(const Loaded& L, const float player[3], float yaw) {
     return best;
 }
 
-void useDoor(App& app, const f3::Door& d) {
+// Lo que hace una puerta al usarla (sin su guion)
+void doorDefault(App& app, const f3::Door& d) {
     const f3::CellScene& sc = app.loaded->scene;
     LOGI("puerta %08X '%s' -> %s", d.refId, d.name.c_str(), d.destCell.c_str());
     if (!d.teleport) {
@@ -1179,6 +1201,299 @@ void useDoor(App& app, const f3::Door& d) {
     std::string cell = d.destCell;
     float yaw = d.destRot[2];
     changeCell(app, cell, pos, yaw);  // d deja de ser válida aquí
+}
+
+// ---------------------------------------------------------------- guiones (partida nueva)
+// El mundo que ven los guiones de misión y de objeto (src/script/quest_runtime.h). Funciona en la celda interior
+// cargada: activar y desactivar referencias, MoveTo, abrir puertas, sonidos y las consultas más usadas. Lo que
+// aún no hace (diálogo, paquetes de IA, menús, efectos de imagen) solo se apunta en el registro.
+
+namespace fn {
+// Opcodes por nombre (tabla propia, src/script/opcodes_table.inc)
+const uint16_t enable = f3::opcodeByName("Enable"), disable = f3::opcodeByName("Disable"),
+               getDisabled = f3::opcodeByName("GetDisabled"), moveTo = f3::opcodeByName("MoveTo"),
+               activate = f3::opcodeByName("Activate"), setOpenState = f3::opcodeByName("SetOpenState"),
+               getOpenState = f3::opcodeByName("GetOpenState"), playSound = f3::opcodeByName("PlaySound"),
+               playSound3D = f3::opcodeByName("PlaySound3D"), getInCell = f3::opcodeByName("GetInCell"),
+               getInSameCell = f3::opcodeByName("GetInSameCell"), getDistance = f3::opcodeByName("GetDistance"),
+               getIsID = f3::opcodeByName("GetIsID"), getIsReference = f3::opcodeByName("GetIsReference"),
+               getPos = f3::opcodeByName("GetPos"), getButtonPressed = f3::opcodeByName("GetButtonPressed"),
+               disableControls = f3::opcodeByName("DisablePlayerControls"),
+               enableControls = f3::opcodeByName("EnablePlayerControls");
+}  // namespace fn
+
+void useDoor(App& app, const f3::Door& d);
+
+struct ScriptGame : f3::WorldHost {
+    App& app;
+    std::unique_ptr<f3::QuestRuntime> rt;
+    std::unordered_map<uint32_t, bool> enabled;  // lo que han cambiado Enable/Disable
+    std::unordered_map<std::string, int> logged;  // funciones sin hacer: se apuntan pocas veces
+    bool controlsDisabled = false;
+    std::string pendingCell;                      // MoveTo del jugador a otra celda: se hace tras el guion
+    float pendingPos[3] = {0, 0, 0}, pendingYaw = 0;
+    bool hasPending = false;
+
+    explicit ScriptGame(App& a) : app(a) {}
+
+    const f3::Record* rec(uint32_t id) const { return app.esm ? app.esm->byFormId(id) : nullptr; }
+
+    // Índice referencia -> colocación de la celda cargada (se rehace al cambiar de celda)
+    mutable const Loaded* indexed = nullptr;
+    mutable std::unordered_map<uint32_t, int> byRef;
+    int placementOf(uint32_t ref) const {
+        if (!app.loaded || !ref) return -1;
+        if (indexed != app.loaded.get()) {
+            byRef.clear();
+            const auto& ps = app.loaded->scene.placements;
+            for (size_t i = 0; i < ps.size(); ++i) byRef[ps[i].refId] = int(i);
+            indexed = app.loaded.get();
+        }
+        auto it = byRef.find(ref);
+        return it == byRef.end() ? -1 : it->second;
+    }
+    int doorOf(uint32_t ref) const {
+        if (!app.loaded) return -1;
+        const auto& ds = app.loaded->scene.doors;
+        for (size_t i = 0; i < ds.size(); ++i)
+            if (ds[i].refId == ref) return int(i);
+        return -1;
+    }
+
+    // Posición y giro (el del juego, sobre Z) de una referencia: el jugador, una colocación de la celda (puede
+    // haberla movido un MoveTo) o lo que dice el ESM. El giro de las colocaciones sale también del ESM.
+    bool refPose(uint32_t ref, float pos[3], float* yaw = nullptr) const {
+        if (ref == f3::QuestRuntime::kPlayerRef) {
+            std::memcpy(pos, app.player, 12);
+            if (yaw) *yaw = -app.playerYaw;
+            return true;
+        }
+        bool found = false;
+        int pi = placementOf(ref);
+        if (pi >= 0) {
+            const f3::Placement& p = app.loaded->scene.placements[size_t(pi)];
+            for (int i = 0; i < 3; ++i) pos[i] = p.m[12 + i];
+            found = true;
+            if (!yaw) return true;
+        }
+        const f3::Record* r = rec(ref);
+        if (!r) return found;
+        std::vector<f3::SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (!app.esm->subRecords(*r, subs, scratch)) return found;
+        for (const f3::SubRecord& s : subs)
+            if (s.type == f3::fourcc("DATA") && s.size >= 24) {
+                if (!found) std::memcpy(pos, s.data, 12);
+                if (yaw) std::memcpy(yaw, s.data + 20, 4);
+                return true;
+            }
+        return found;
+    }
+
+    // ¿Activada? Lo que digan Enable/Disable; si no, la marca del registro y su padre (XESP)
+    bool refEnabled(uint32_t ref, int depth = 0) const {
+        auto it = enabled.find(ref);
+        if (it != enabled.end()) return it->second;
+        if (depth > 16) return true;
+        uint32_t parent = 0;
+        bool opposite = false, flagOff = false;
+        int pi = placementOf(ref);
+        if (pi >= 0) {
+            const f3::Placement& p = app.loaded->scene.placements[size_t(pi)];
+            parent = p.enableParent;
+            opposite = p.enableOpposite;
+            flagOff = p.flagDisabled;
+        } else if (const f3::Record* r = rec(ref)) {
+            flagOff = (r->flags & 0x800) != 0;
+            std::vector<f3::SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            if (app.esm->subRecords(*r, subs, scratch))
+                for (const f3::SubRecord& s : subs)
+                    if (s.type == f3::fourcc("XESP") && s.size >= 5) {
+                        parent = uint32_t(s.data[0] | (s.data[1] << 8) | (s.data[2] << 16) | (uint32_t(s.data[3]) << 24));
+                        opposite = (s.data[4] & 1) != 0;
+                    }
+        }
+        if (flagOff) return false;
+        if (!parent) return true;
+        bool pe = refEnabled(parent, depth + 1);
+        return opposite ? !pe : pe;
+    }
+
+    // Tras un Enable/Disable: cada colocación de la celda a su estado (pintarse y chocar)
+    void applyEnables() {
+        if (!app.loaded) return;
+        auto& ps = app.loaded->scene.placements;
+        for (size_t i = 0; i < ps.size(); ++i) {
+            bool on = refEnabled(ps[i].refId);
+            if (on == !ps[i].disabled) continue;
+            ps[i].disabled = !on;
+            ps[i].hidden = !on;
+            app.loaded->collision.setEnabled(int(i), on);
+        }
+    }
+
+    void note(const std::string& what) {
+        if (logged[what]++ < 3) LOGI("guion: %s (aún no se hace)", what.c_str());
+    }
+
+    double call(const f3::ScriptCall& c) override {
+        const char* nameC = f3::opcodeName(c.op);
+        std::string name = nameC ? nameC : "?";
+        uint32_t a0 = c.args.empty() ? 0 : c.args[0].form;
+        if (c.op == fn::enable || c.op == fn::disable) {
+            enabled[c.target] = c.op == fn::enable;
+            applyEnables();
+            return 0;
+        }
+        if (c.op == fn::getDisabled) return refEnabled(c.target) ? 0 : 1;
+        if (c.op == fn::moveTo) {
+            float pos[3], yaw = 0;
+            if (!refPose(a0, pos, &yaw)) { note("MoveTo a un sitio desconocido"); return 0; }
+            for (size_t i = 1; i < 4 && i < c.args.size(); ++i) pos[i - 1] += float(c.args[i].num);
+            const f3::Record* mr = rec(a0);
+            const f3::Record* cell = mr && app.esm ? app.esm->cellOf(*mr) : nullptr;
+            std::string cellId = cell ? app.esm->editorId(*cell) : "";
+            bool here = app.loaded && (cellId.empty() || f3::BsaArchive::normalize(cellId) ==
+                                                             f3::BsaArchive::normalize(app.loaded->scene.cellEditorId));
+            if (c.target == f3::QuestRuntime::kPlayerRef) {
+                if (here) {
+                    std::memcpy(app.player, pos, 12);
+                    app.playerYaw = -yaw;
+                    float g;
+                    if (app.loaded->collision.groundHeight(pos[0], pos[1], pos[2] + 64, pos[2] - 512, g)) app.player[2] = g;
+                    app.velZ = 0;
+                    app.headToPlayer = true;
+                    LOGI("guion: el jugador va a (%.0f, %.0f, %.0f)", pos[0], pos[1], pos[2]);
+                } else {
+                    pendingCell = cellId;
+                    std::memcpy(pendingPos, pos, 12);
+                    pendingYaw = yaw;
+                    hasPending = !cellId.empty();
+                }
+                return 0;
+            }
+            int pi = placementOf(c.target);
+            if (pi >= 0 && here) {
+                f3::Placement& p = app.loaded->scene.placements[size_t(pi)];
+                float d[3] = {pos[0] - p.m[12], pos[1] - p.m[13], pos[2] - p.m[14]};
+                for (int i = 0; i < 3; ++i) {
+                    p.m[12 + i] = pos[i];
+                    p.center[i] += d[i];
+                }
+                if (p.actor) app.loaded->collision.moveActor(pi, pos);
+            }
+            return 0;
+        }
+        if (c.op == fn::activate) {
+            int di = doorOf(c.target);
+            if (di < 0) { note("Activate de algo que no es una puerta"); return 0; }
+            // Con "ref 1": se ejecuta su OnActivate; sin argumentos (dentro de su OnActivate): lo normal
+            bool runScript = c.args.size() >= 2 && c.args[1].num != 0;
+            const f3::Door& d = app.loaded->scene.doors[size_t(di)];
+            if (runScript && d.script && rt->runObjectScript(d.refId, d.script, 2, a0 ? a0 : f3::QuestRuntime::kPlayerRef))
+                return 0;
+            doorDefault(app, d);
+            return 0;
+        }
+        if (c.op == fn::setOpenState) {
+            int di = doorOf(c.target);
+            if (di < 0) return 0;
+            const f3::Door& d = app.loaded->scene.doors[size_t(di)];
+            bool want = !c.args.empty() && c.args[0].num != 0;
+            if (!d.teleport && d.open != want) doorDefault(app, d);
+            return 0;
+        }
+        if (c.op == fn::getOpenState) {
+            int di = doorOf(c.target);
+            if (di < 0) return 0;
+            const f3::Door& d = app.loaded->scene.doors[size_t(di)];
+            bool moving = d.placement >= 0 && app.doorAnim.moving(d.placement);
+            return d.open ? (moving ? 2 : 1) : (moving ? 4 : 3);  // 1 abierta, 2 abriéndose, 3 cerrada, 4 cerrándose
+        }
+        if (c.op == fn::playSound) { f3a::playSound(a0, nullptr); return 0; }
+        if (c.op == fn::playSound3D) {
+            float pos[3];
+            if (refPose(c.target, pos)) f3a::playSound(a0, pos);
+            return 0;
+        }
+        if (c.op == fn::getInCell) {
+            if (!app.loaded || !app.esm) return 0;
+            const f3::Record* cr = rec(a0);
+            return cr && f3::BsaArchive::normalize(app.esm->editorId(*cr)) ==
+                             f3::BsaArchive::normalize(app.loaded->scene.cellEditorId);
+        }
+        if (c.op == fn::getInSameCell) {
+            float p[3];
+            bool t = c.target == f3::QuestRuntime::kPlayerRef || placementOf(c.target) >= 0;
+            bool o = a0 == f3::QuestRuntime::kPlayerRef || placementOf(a0) >= 0;
+            return t && o && refPose(a0, p);
+        }
+        if (c.op == fn::getDistance) {
+            float a[3], b[3];
+            if (!refPose(c.target, a) || !refPose(a0, b)) return 1e9;
+            return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+        }
+        if (c.op == fn::getIsReference) return c.target == a0;
+        if (c.op == fn::getIsID) {
+            uint32_t base = c.target == f3::QuestRuntime::kPlayerRef ? 0x7 : 0;
+            int pi = placementOf(c.target);
+            if (pi >= 0) base = app.loaded->scene.placements[size_t(pi)].baseId;
+            return base && base == a0;
+        }
+        if (c.op == fn::getPos) {
+            float p[3];
+            if (c.args.empty() || !refPose(c.target, p)) return 0;
+            int axis = int(c.args[0].num) - 'X';
+            return axis >= 0 && axis < 3 ? p[axis] : 0;
+        }
+        if (c.op == fn::getButtonPressed) return -1;  // aún no hay mensajes con botones
+        if (c.op == fn::disableControls || c.op == fn::enableControls) {
+            // De momento no se bloquea el movimiento: sin diálogo ni paquetes de IA, el guion no los devolvería
+            controlsDisabled = c.op == fn::disableControls;
+            return 0;
+        }
+        if (name.rfind("Get", 0) == 0 || name.rfind("Is", 0) == 0 || name.rfind("Has", 0) == 0) return 0;
+        note(name);
+        return 0;
+    }
+};
+
+// El jugador usa una puerta: si tiene guion con OnActivate (en la partida con guiones), lo decide el guion
+void useDoor(App& app, const f3::Door& d) {
+    if (app.game && app.game->rt && d.script &&
+        app.game->rt->runObjectScript(d.refId, d.script, 2 /* OnActivate */, f3::QuestRuntime::kPlayerRef)) {
+        haptic(app, 0.3f, 40);
+        return;
+    }
+    doorDefault(app, d);
+}
+
+// Cada fotograma en la partida con guiones: crea el estado al tener la primera celda y corre las misiones
+void updateScripts(App& app, float dt) {
+    if (!app.newGame || !app.questDb || !app.esm) return;
+    if (!app.game) {
+        if (!app.ready || !app.loaded) return;
+        app.game = std::make_shared<ScriptGame>(app);
+        app.game->rt = std::make_unique<f3::QuestRuntime>(*app.esm, *app.questDb, app.game.get());
+        app.game->rt->log = [](const std::string& s) { LOGI("misiones: %s", s.c_str()); };
+        app.game->rt->newGame();
+        // Nadie hace StartQuest CG00: lo hace el motor en la partida nueva. Su MenuMode pone la etapa 0.
+        if (const f3::Quest* q = app.questDb->questByEdid("CG00")) {
+            app.game->rt->startQuest(q->formId);
+            app.game->rt->runMenuMode();
+        }
+        return;
+    }
+    if (!app.ready || !app.loaded || app.exterior.active()) return;
+    app.game->rt->tick(dt);
+    if (app.game->hasPending) {
+        app.game->hasPending = false;
+        float pos[3];
+        std::memcpy(pos, app.game->pendingPos, sizeof(pos));
+        LOGI("guion: el jugador pasa a la celda %s", app.game->pendingCell.c_str());
+        changeCell(app, app.game->pendingCell, pos, app.game->pendingYaw);
+    }
 }
 
 // Puerta en el exterior: se abre en el sitio, lleva a un interior o a otro punto del mundo
@@ -1292,6 +1607,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     app.lastTime = now;
     if (dt > 0.1f) dt = 0.1f;
     app.animTime += dt;
+    updateScripts(app, dt);  // partida con guiones: misiones y lo que piden al mundo
     if (app.exterior.active()) app.exterior.animate(dt);
     if (app.ready && app.loaded && !app.exterior.active()) {
         // Puertas que se mueven: al acabar de abrirse dejan pasar
@@ -1408,7 +1724,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         stageToWorld(app, headPos, eye);
         eye[2] = app.player[2];
         f3x::ExteriorView::DoorRef aimed = app.exterior.aimedDoor(eye, app.playerYaw + headYaw);
-        if (aimed.valid() && aimed != app.aimedExtDoor) haptic(app, 0.25f, 30);
+        if (aimed.valid() && aimed != app.aimedExtDoor) haptic(app, 0.25f, 30);  // aviso suave
         app.aimedExtDoor = aimed;
         bool pressed = usePressed;
         if (pressed && !app.useLatched && aimed.valid()) useExteriorDoor(app, aimed);

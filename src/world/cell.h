@@ -45,7 +45,12 @@ struct Placement {
     float radius = 0;
     int lights[kMaxLightsPerObject];  // índices en CellScene::lights que le afectan (las más fuertes)
     int lightCount = 0;
-    bool hidden = false;  // puerta abierta: no se pinta ni choca
+    bool hidden = false;  // puerta abierta o referencia desactivada: no se pinta ni choca
+    // Activación (lo que cambian Enable/Disable de los guiones): desactivada en el ESM, o por su padre (XESP)
+    bool disabled = false;        // ahora mismo desactivada (también oculta)
+    bool flagDisabled = false;    // marca "desactivada al empezar" del propio registro
+    uint32_t enableParent = 0;    // XESP: sigue el estado de esta referencia
+    bool enableOpposite = false;  // ... al revés
     bool actor = false;   // personaje (NPC)
     float animPhase = 0;  // desfase de la animación (s), para que no se muevan todos a la vez
     uint32_t refId = 0, baseId = 0;  // referencia (REFR/ACHR) y objeto base, para depurar
@@ -73,6 +78,7 @@ struct Door {
     bool destInterior = false;   // true: celda interior; false: exterior (destWorld) o desconocido
     uint32_t destWorld = 0;      // espacio de mundo (WRLD) del destino si es exterior
     std::string name;            // FULL de la base ("Puerta de la Sala de...")
+    uint32_t script = 0;         // SCRI de la base: guion con OnActivate (lo ejecuta la partida con guiones)
 };
 
 struct CellScene {

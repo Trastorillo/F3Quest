@@ -211,4 +211,8 @@ void door(uint32_t doorBaseId, const float pos[3], bool opening) {
     if (g) g->world->playDoor(doorBaseId, pos, opening);
 }
 
+void playSound(uint32_t sounFormId, const float* pos) {
+    if (g) g->world->playSound(sounFormId, pos);
+}
+
 }  // namespace f3a

@@ -33,5 +33,7 @@ void enterExteriorCell(std::shared_ptr<const f3::EsmFile> esm, uint32_t cellForm
 void listener(const float pos[3], const float forward[3], const float up[3]);
 void update(float dt);
 void door(uint32_t doorBaseId, const float pos[3], bool opening);
+// Un sonido (SOUN) de un guion: en pos, o sin posición si pos es nullptr
+void playSound(uint32_t sounFormId, const float* pos);
 
 }  // namespace f3a

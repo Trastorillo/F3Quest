@@ -1343,6 +1343,7 @@ ExteriorView::DoorRef ExteriorView::aimedDoor(const float player[3], float yaw) 
         const f3::CellScene& sc = c.data->scene;
         for (size_t i = 0; i < sc.doors.size(); ++i) {
             const f3::Door& d = sc.doors[i];
+            if (d.placement >= 0 && sc.placements[size_t(d.placement)].disabled) continue;
             const float* p = d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos;
             float vx = p[0] - player[0], vy = p[1] - player[1], vz = p[2] - player[2];
             float dist = std::sqrt(vx * vx + vy * vy);

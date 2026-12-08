@@ -33,6 +33,9 @@ Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu pro
   cierres, correderas) y dejan pasar al acabar de abrirse. La puerta grande del Refugio con forma de engranaje
   (un activador, que en el juego abre un script desde la consola del supervisor) se abre igual, mirándola desde la
   plataforma y pulsando A: tarda 25 s, como en el juego.
+- Partida nueva (botón del lanzador): empieza en el Refugio 101 con las misiones y los guiones del juego, desde
+  el nacimiento (CG00). Funcionan las etapas, mostrar y ocultar, mover y las puertas; faltan el diálogo y la IA,
+  así que la escena se para pronto (ver [INICIO.md](INICIO.md)).
 - Exteriores: terreno con sus capas, objetos, LOD lejano, agua, cielo y colisiones, cargados alrededor del jugador
   (ver [EXTERIORES.md](EXTERIORES.md)).
 - Personajes (NPC_): se montan con su esqueleto, cuerpo, cabeza, ojos, pelo, ropa y Pip-Boy, y se colocan donde

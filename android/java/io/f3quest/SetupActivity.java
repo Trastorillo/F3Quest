@@ -21,6 +21,7 @@ public class SetupActivity extends Activity {
     private TextView status;
     private EditText cell;
     private Button play;
+    private Button newGame;
     private Button turn;
     private Button posture;
 
@@ -95,11 +96,21 @@ public class SetupActivity extends Activity {
         play.setText("Entrar en VR");
         play.setOnClickListener(v -> {
             getSharedPreferences("f3quest", MODE_PRIVATE).edit()
-                .putString("cell", cell.getText().toString().trim()).apply();
+                .putString("cell", cell.getText().toString().trim()).putBoolean("newGame", false).apply();
             startActivity(new Intent(this, VrActivity.class));
             finish();
         });
         root.addView(play);
+
+        // Partida nueva: empieza en el Refugio 101 con las misiones y los guiones del juego (nacimiento, CG00)
+        newGame = new Button(this);
+        newGame.setText("Partida nueva (desde el nacimiento, con guiones)");
+        newGame.setOnClickListener(v -> {
+            getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("newGame", true).apply();
+            startActivity(new Intent(this, VrActivity.class));
+            finish();
+        });
+        root.addView(newGame);
 
         root.setGravity(Gravity.TOP);
         setContentView(root);
@@ -125,6 +136,7 @@ public class SetupActivity extends Activity {
             status.setText("Datos listos: " + where);
         }
         play.setEnabled(where != null && missing.isEmpty());
+        newGame.setEnabled(where != null && missing.isEmpty());
     }
 
     @Override

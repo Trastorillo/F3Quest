@@ -29,6 +29,10 @@ public class VrActivity extends NativeActivity {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("seated", false);
     }
 
+    public boolean getNewGame() {
+        return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("newGame", false);
+    }
+
     public boolean getSnapTurn() {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("snap", false);
     }

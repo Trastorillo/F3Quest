@@ -34,6 +34,11 @@ public:
     // Cilindros de los personajes, con su posición actual (pies) y su escala
     void setActors(const CellScene& scene);
     size_t actorCount() const { return actors_.size(); }
+    // Un personaje se ha movido (MoveTo de un guion): su cilindro va con él
+    void moveActor(int placement, const float pos[3]) {
+        for (Actor& a : actors_)
+            if (a.placement == placement) { a.x = pos[0]; a.y = pos[1]; a.z = pos[2]; }
+    }
     // Diagnóstico: cilindro del personaje i (colocación, radio y altura)
     void actorCylinder(size_t i, int& placement, float& radius, float& height) const {
         placement = actors_[i].placement;
