@@ -51,11 +51,11 @@ los mandos Touch. Lo que aún no existe en el port queda reservado.
 
 | Mando Touch | Fallout 3 en consola | En F3Quest |
 |---|---|---|
-| Stick izquierdo | Moverse | Andar hacia donde miras |
+| Stick izquierdo | Moverse | Andar hacia donde miras. Con un mensaje de la partida delante, arriba y abajo eligen (también el derecho) |
 | Stick izquierdo pulsado | Agacharse (sigilo) | Agacharse y levantarse: la vista baja y se anda más despacio. Agacharse de verdad también agacha el cuerpo |
 | Stick derecho | Cámara | Girar (suave o por saltos de 45°, según el ajuste del lanzador) |
 | Stick derecho pulsado | Cambiar de cámara | Puntero láser de depuración (solo en el exterior) |
-| A | Activar | Abrir y cruzar puertas |
+| A | Activar | Abrir y cruzar puertas. Con un mensaje o un menú de la partida delante: aceptar la opción marcada |
 | B | Pip-Boy | Abrir y cerrar el Pip-Boy |
 | X | Recargar | Con el Pip-Boy abierto, cambiar de pestaña |
 | Y | Saltar | Saltar |

@@ -105,7 +105,7 @@ void CollisionWorld::setActors(const CellScene& scene) {
     actors_.clear();
     for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
         const Placement& p = scene.placements[pi];
-        if (!p.actor) continue;
+        if (!p.actor || p.hidden) continue;  // escondido (Disable): no choca
         float s = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
         if (!(s > 0.01f)) s = 1.0f;
         // Tamaño según la caja de su modelo (en reposo, espacio del actor: pies en el origen). Una cucaracha y un

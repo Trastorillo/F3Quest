@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <strings.h>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -31,6 +32,7 @@
 #include "world/collision.h"
 #include "world/door_anim.h"
 #include "world/player_body.h"
+#include "game_vr.h"
 #include "pipboy.h"
 #include "exterior_gl.h"
 
@@ -329,6 +331,10 @@ struct App {
     float crouchView = 0;   // unidades del juego que se baja la vista ahora (suavizado)
     float moveVel[2] = {0, 0};  // velocidad del stick en el último fotograma (unidades/s), para las piernas
     PipBoy pip;  // menú de muñeca
+    // Partida nueva (android/game_vr): misiones, diálogo, subtítulos y mensajes. newGame: elegida en el selector.
+    GameVr game;
+    bool newGame = false;
+    GameVrInput gameInput;
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
     bool useLatched = false;
     int aimedDoor = -1;
@@ -553,6 +559,8 @@ void startLoading(App& app) {
         bsa.push_back(javaOpen(app, n));
     startAudio(app);
     std::string cell = javaString(app, "getStartCell");
+    app.newGame = javaBool(app, "getNewGame");
+    if (app.newGame) cell = "Vault101d";  // la partida nueva empieza en el Refugio 101 (CG00)
     app.snapTurn = javaBool(app, "getSnapTurn");
     app.seated = javaBool(app, "getSeated");
     loadCellAsync(app, cell, esmFd, bsa, nullptr, 0);
@@ -1009,6 +1017,7 @@ bool initXr(App& app) {
     app.uSkinned = glGetUniformLocation(app.program, "uSkinned");
     app.uBones = glGetUniformLocation(app.program, "uBones");
     pipboyInitGl(app.pip);
+    app.game.initGl();
     return true;
 }
 
@@ -1287,6 +1296,14 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     // Sin armas todavía, el gatillo también activa (salvo con el puntero de depuración, que lo usa para marcar)
     bool usePressed = (use.isActive && use.currentState) ||
                       (fire.isActive && fire.currentState && !(app.pointerOn && app.exterior.active()));
+    // Partida: con un menú abierto, A y el gatillo eligen (no abren puertas) y los sticks mueven la selección.
+    // Con los controles desactivados (CG00: el jugador es un recién nacido) el stick no anda.
+    app.gameInput.select = usePressed;
+    app.gameInput.stickY = 0;
+    if (mv.isActive && std::fabs(mv.currentState.y) > std::fabs(app.gameInput.stickY)) app.gameInput.stickY = mv.currentState.y;
+    if (tv.isActive && std::fabs(tv.currentState.y) > std::fabs(app.gameInput.stickY)) app.gameInput.stickY = tv.currentState.y;
+    if (app.game.menuOpen()) usePressed = false;
+    if (app.game.menuOpen() || app.game.movementLocked()) mv.isActive = XR_FALSE;
 
     float dt = app.lastTime ? float(double(now - app.lastTime) * 1e-9) : 0.0f;
     app.lastTime = now;
@@ -1720,6 +1737,58 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
     glBindVertexArray(0);
 }
 
+// ---------------------------------------------------------------- partida (android/game_vr)
+// Placement de una referencia en la celda interior cargada (-1 si no se pinta)
+int placementOfRef(const App& app, uint32_t ref) {
+    if (!app.loaded) return -1;
+    const auto& pl = app.loaded->scene.placements;
+    for (size_t i = 0; i < pl.size(); ++i)
+        if (pl[i].refId == ref) return int(i);
+    return -1;
+}
+
+void connectGame(App& app) {
+    app.game.onMovePlayer = [&app](const std::string& cell, const float pos[3], float yaw) {
+        bool same = app.loaded && !app.exterior.active() && strcasecmp(app.loaded->scene.cellEditorId.c_str(), cell.c_str()) == 0;
+        if (same && app.ready) {
+            std::memcpy(app.player, pos, sizeof(app.player));
+            float ground;
+            if (app.loaded->collision.groundHeight(app.player[0], app.player[1], app.player[2] + 64, app.player[2] - 512, ground))
+                app.player[2] = ground;
+            app.playerYaw = -yaw;  // el juego gira en sentido horario; aquí, antihorario
+            app.velZ = 0;
+            app.headToPlayer = true;
+            LOGI("partida: jugador a (%.0f, %.0f, %.0f) en %s", pos[0], pos[1], pos[2], cell.c_str());
+        } else if (!cell.empty() && !same) {
+            changeCell(app, cell, pos, yaw);
+        }
+    };
+    app.game.onMoveRef = [&app](uint32_t ref, const float pos[3], const float rot[3]) {
+        int pi = placementOfRef(app, ref);
+        if (pi < 0) return;
+        f3::CellScene& sc = app.loaded->scene;
+        f3::Placement& p = sc.placements[size_t(pi)];
+        float s = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
+        float cz = std::cos(-rot[2]), sz = std::sin(-rot[2]);  // de pie: solo el giro (como refMatrix)
+        float z = pos[2], ground;
+        if (p.actor && app.loaded->collision.groundHeight(pos[0], pos[1], pos[2] + 40, pos[2] - 300, ground)) z = ground;
+        float d[3] = {pos[0] - p.m[12], pos[1] - p.m[13], z - p.m[14]};
+        float m[16] = {cz * s, sz * s, 0, 0, -sz * s, cz * s, 0, 0, 0, 0, s, 0, pos[0], pos[1], z, 1};
+        std::memcpy(p.m, m, sizeof(m));
+        for (int i = 0; i < 3; ++i) p.center[i] += d[i];
+        app.loaded->collision.setActors(sc);
+    };
+    app.game.onEnableRef = [&app](uint32_t ref, bool on) {
+        int pi = placementOfRef(app, ref);
+        if (pi < 0) {
+            if (on) LOGI("partida: %08X aparece, pero no está montada en la celda (los desactivados al empezar no se cargan)", ref);
+            return;
+        }
+        app.loaded->scene.placements[size_t(pi)].hidden = !on;
+        app.loaded->collision.setActors(app.loaded->scene);
+    };
+}
+
 void renderFrame(App& app) {
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState fs{XR_TYPE_FRAME_STATE};
@@ -1774,6 +1843,15 @@ void renderFrame(App& app) {
         pipboyUpdate(app.pip, app.session, app.space, fs.predictedDisplayTime, double(fs.predictedDisplayTime) * 1e-9, info);
     }
     updatePointer(app, fs.predictedDisplayTime);
+    {
+        // Partida nueva: en cuanto esté el ESM leído y la celda en la GPU
+        if (app.newGame && app.esm && app.ready && !app.game.requested())
+            app.game.request(app.esm, app.loaded ? app.loaded->scene.cellEditorId : "Vault101d");
+        XrPosef head = views[0].pose;
+        head.position = headPos;
+        bool cellReady = app.ready && app.loaded && !app.exterior.active();
+        app.game.update(app.animTime - animBefore, cellReady, app.player, -app.playerYaw, head, app.gameInput);
+    }
     updateBody(app, fs.predictedDisplayTime, headYaw, headPos, app.animTime - animBefore);
     {
         XrPosef head = views[0].pose;
@@ -1916,6 +1994,7 @@ void renderFrame(App& app) {
                 Mat4 eyeVp = projection(views[e].fov, ext ? 0.1f : 0.05f, ext ? f3x::ExteriorView::kFarMeters : 400.0f) *
                              viewFromPose(views[e].pose);
                 pipboyDraw(app.pip, eyeVp.m);
+                app.game.draw(eyeVp.m);
             }
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -1967,6 +2046,7 @@ void android_main(android_app* a) {
     } else {
         pipboyLoad(app.pip, std::string(a->activity->internalDataPath ? a->activity->internalDataPath : "") +
                                 "/pipboy_panel.txt");
+        connectGame(app);
         startLoading(app);
     }
 

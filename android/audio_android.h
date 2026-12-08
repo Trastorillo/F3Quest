@@ -33,5 +33,10 @@ void enterExteriorCell(std::shared_ptr<const f3::EsmFile> esm, uint32_t cellForm
 void listener(const float pos[3], const float forward[3], const float up[3]);
 void update(float dt);
 void door(uint32_t doorBaseId, const float pos[3], bool opening);
+// Sonido pedido por un guion (PlaySound): SOUN del ESM, en pos o en 2D si pos es nullptr
+void sound(uint32_t sounFormId, const float* pos);
+// Voz de una frase: el fichero de la carpeta (en Fallout - Voices.bsa) que acaba en suffix, sonando en pos.
+// Devuelve cuánto dura (s), o -1 si no está.
+float voice(const std::string& folder, const std::string& suffix, const float pos[3]);
 
 }  // namespace f3a

@@ -9,6 +9,10 @@ animación de su modelo (también la del Refugio con forma de engranaje), los pe
 de reposo, las criaturas, el sonido (también el del exterior), el cuerpo del jugador con brazos IK, el Pip-Boy, la
 pistola de 10 mm, andar y agacharse. Lo que sigue, por orden de interés:
 
+0. **Partida nueva (INICIO.md):** el nacimiento en el Refugio 101 (CG00) ya se juega entero en el PC
+   (`f3info partida`) y está montado en las gafas: voces, subtítulos, elección de sexo con una caja de botones y
+   carteles para el editor de cara y los vídeos. Falta probarlo en las gafas; después, efectos de imagen,
+   paquetes de IA y CG01.
 1. Exterior: clima (CLMT/WTHR) y hora del día en vez de la luz fija de mediodía; los sonidos de la región
    según el tiempo y la hora (RDSD trae indicadores que ahora no se miran); árboles lejanos del LOD.
 2. Caras con FaceGen. Ahora todos tienen la cara por defecto de la raza.

@@ -1,6 +1,8 @@
 # Principio del juego (Refugio 101): lo averiguado y lo que sigue
 
-Estado del 7 de diciembre de 2026. Fase 1 (lectores) y fase 2 (intérprete) hechas; falta enganchar el mundo. Todo se ha medido con `f3info` sobre el
+Estado del 9 de diciembre de 2026. Fases 1 (lectores), 2 (intérprete) y 3 (mundo y CG00 entera) hechas: en el PC
+`f3info partida` llega al final de CG00, y en las gafas hay partida nueva con voces, subtítulos y elección de sexo
+(pendiente de probar). Todo se ha medido con `f3info` sobre el
 Fallout3.esm del usuario. Aquí no se copia nada del juego: solo identificadores y recuentos.
 
 ## Secuencia
@@ -85,6 +87,51 @@ Orden: `f3info opcount <esm> CG00 CG01 CG02 CG03 CG04 CGTutorial --celdas Vault1
     pantalla negra, llanto) y se para en la 10. Para seguir hacen falta el guion del padre, sus paquetes de IA y
     `SayTo` / `SayToDone`, es decir, el mundo.
 
+## Mundo y partida nueva (fase 3, 9 de diciembre de 2026)
+
+- `src/world/game_world.*` (`GameWorld`, el `WorldHost` de verdad). No pinta ni suena: se lo pide a un `GameView`
+  (las gafas o la consola).
+  - Referencias: posición, celda, activada o no, guion de la base, sexo y tipo de voz (también de la plantilla),
+    valores de actor (S.P.E.C.I.A.L. 5, salud y partes del cuerpo 100 si nadie los pone).
+  - `MoveTo` (jugador y NPC, también a otra celda), `Enable`/`Disable`, `SexChange`, `Disable/EnablePlayerControls`,
+    `PlaySound`, `Activate`, `AddScriptPackage` (solo se apunta), objetivos.
+  - Consultas: `GetIsID`, `GetIsReference`, `GetInCell`, `GetInSameCell`, `GetDistance`, `GetIsSex`, `GetPCIsSex`,
+    `GetIsVoiceType` (también con lista FLST), `IsTalking`, `GetButtonPressed`, `GetAV`...
+  - GameMode de los guiones de objeto de la celda del jugador cada fotograma (con `GetSecondsPassed`), OnLoad al
+    entrar en la celda.
+  - Diálogo: `SayTo`/`Say` eligen la primera INFO del tema (en el orden del fichero) que cumple sus condiciones,
+    sujeto = quien habla, objetivo = a quien habla, sin repetir las "di una vez". Guion de inicio, cada respuesta
+    con su duración (la de la voz), guion de fin y el bloque `SayToDone <tema>` del que habla. Al acabar, si la
+    INFO tiene opciones TCLT y habla con el jugador, se abre un menú con ellas.
+  - `ShowMessage`: caja con botones si el MESG lo pide (DNAM 1), aviso si no. Mientras hay una caja o un menú
+    abierto solo corren los bloques MenuMode.
+  - Carteles con un botón "Continuar" en lugar de lo que aún no existe: `ShowRaceMenu` (editor de cara),
+    `GetPlayerName`, `PlayBink` (el vídeo de los saltos de tiempo, con su nombre: "1 year later").
+  - Lo que aún no se hace se apunta una vez en la traza (`unsupported()`).
+- **Arreglo importante:** las INFO de cada tema salían desordenadas (se recorrían desde un `unordered_map`). Ahora
+  van en el orden del fichero, que es el que decide qué frase se dice: Fallout3.esm no trae PNAM.
+- `f3info partida <esm> [segundos] [paso] [--mujer]` usa el mundo, busca cada voz en `Fallout - Voices.bsa` y
+  contesta solo los menús al cabo de 1 s. Resultado: **CG00 entera en ~110 s**: etapas 0, 5, 6, 8, 9, 10, 18, 20
+  (elección de sexo), 22, 38, 40 (nombre), 42, 60 (editor de cara), 61, 62, 65, 80, 85, 90 y 100, que hace
+  `SetStage CG01 0`. 17 frases, las 17 con su fichero de voz; con `--mujer` salen las frases de niña.
+- **Paquetes de IA:** medido con `f3info partida`, CG00 llega al final sin ellos (`EvaluatePackage` y
+  `AddScriptPackage` solo se apuntan). Los paquetes de CG00 son la coreografía visual (el parto, la cámara del
+  bebé); quedan para después, junto con `PlayGroup`.
+- En las gafas (`android/game_vr.*`, `android/vr_text.*`):
+  - opción "Partida nueva" en el lanzador (activada por defecto): carga Vault101d, lee misiones y diálogos en un
+    hilo y, con la celda en la GPU, hace `StartQuest CG00` y su MenuMode (etapa 0);
+  - `GameWorld::tick` cada fotograma; `MoveTo` del jugador lo pone en el marcador (o cambia de celda), el de un NPC
+    mueve su colocación; `Disable` lo esconde y deja de chocar;
+  - subtítulos abajo, con el nombre de quien habla; la voz OGG suena en la posición del NPC (`f3a::voice`);
+  - cajas de mensaje y menús delante de la cabeza: el stick elige, A o el gatillo aceptan (y no abren puertas);
+  - mientras dura CG00 con los controles desactivados, el stick no anda (girar sí);
+  - la tipografía de 5×7 del Pip-Boy pasa a `vr_text` (con `'`, `"`, `;`, `=`, `*`, `&`, `#`).
+- Pendiente en las gafas: los efectos de imagen (`ApplyImageSpaceModifier`: pantalla en negro al principio,
+  fundido en blanco), la sangre en pantalla, la postura del bebé (el jugador está de pie junto a la cama), las
+  animaciones (`PlayGroup`, paquetes) y los NPC desactivados al empezar, que no se cargan (CG01DadREF aparece en
+  la etapa 80, pero no se ve hasta CG01).
+- Después de CG00 sigue CG01 (cartel "1 year later" y `SetPCToddler`): ahí ya hacen falta paquetes de IA.
+
 ## Siguiente paso (donde se pausó)
 
 1. ~~**Intérprete.**~~ Hecho (ver arriba). Lo que se planeó: escribir `src/script/vm.cpp`. Hace:
@@ -98,10 +145,10 @@ Orden: `f3info opcount <esm> CG00 CG01 CG02 CG03 CG04 CGTutorial --celdas Vault1
    guiones de misión, respetando su retardo (5 s por defecto). Lo demás se pasa a un `WorldHost`.
 3. ~~**`f3info etapa <esm> <misión> <n>`.**~~ Hecho, también `f3info partida` y `f3info vmcheck`. Ejecuta en seco e imprime lo que se haría. Después, `f3info partida` para
    simular la partida nueva desde CG00.
-4. **Arranque de partida nueva en las gafas.** Después vienen:
-   - el diálogo en VR: subtítulos, opciones TCLT y voz OGG;
-   - enable/disable y MoveTo;
-   - paquetes de IA (lo mínimo).
+4. ~~**Arranque de partida nueva en las gafas.**~~ Hecho (ver "Mundo y partida nueva"): diálogo en VR con
+   subtítulos, voz y opciones TCLT; Enable/Disable y MoveTo. Falta probarlo en las gafas.
+5. **Siguiente:** efectos de imagen de CG00 (negro y fundidos), paquetes de IA y `PlayGroup` para la coreografía,
+   cargar los NPC desactivados al empezar, y seguir con CG01 (bebé que anda: `SetPCToddler`, escala 0,4).
 
 ## Lo más difícil
 
