@@ -82,6 +82,9 @@ struct CellScene {
     std::vector<std::string> textures;                 // rutas normalizadas
     std::vector<std::vector<int>> shapeTexture;        // por modelo y forma: índice en textures o -1
     std::vector<int> modelRig;                         // por modelo: índice en rigs o -1 (modelo fijo)
+    // Por modelo: animaciones que trae dentro ("Open", "Close"...). Solo se cargan para las puertas; puede ser más
+    // corto que models (los que faltan no tienen).
+    std::vector<std::shared_ptr<const NifSequences>> modelAnims;
     std::vector<ActorRig> rigs;
     std::vector<Placement> placements;
     std::vector<PointLight> lights;

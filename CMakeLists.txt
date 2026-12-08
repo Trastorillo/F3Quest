@@ -13,6 +13,7 @@ add_library(f3data STATIC
     src/data/dds.cpp
     src/world/cell.cpp
     src/world/collision.cpp
+    src/world/door_anim.cpp
     src/world/actor.cpp
     src/world/player_body.cpp
     src/world/exterior.cpp)

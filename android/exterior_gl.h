@@ -17,6 +17,7 @@
 
 #include "data/esm.h"
 #include "world/cell.h"
+#include "world/door_anim.h"
 #include "world/exterior.h"
 
 namespace f3x {
@@ -72,8 +73,11 @@ public:
     };
     DoorRef aimedDoor(const float player[3], float yaw) const;
     const f3::Door* door(const DoorRef& d) const;
-    // Abre o cierra una puerta sin destino (se oculta y deja de chocar)
+    // Abre o cierra una puerta sin destino: con la animación de su modelo si la trae (deja de chocar al acabar de
+    // abrirse); si no, se oculta y deja de chocar
     void toggleDoor(const DoorRef& d);
+    // Cada fotograma: avanza las puertas que se están moviendo
+    void animate(float dt);
 
     // Puntero láser de depuración (mando derecho): rayo en el mundo del juego (dir normalizada). Busca el objeto
     // al que apunta y lo resalta. markPointed() escribe en el registro qué es (referencia, base, modelo, forma).
@@ -98,6 +102,7 @@ private:
         bool water = false;  // WaterShaderProperty: se pinta como agua
         float emissive[3] = {0, 0, 0};
         float matAlpha = 1;
+        int shape = -1;  // índice en NifModel::shapes (para las piezas animadas)
     };
     struct Model {
         std::vector<Shape> shapes;
@@ -121,6 +126,7 @@ private:
         int quadLayers[4] = {0, 0, 0, 0};
         bool terrainUp = false;
         bool uploaded = false;
+        f3::DoorAnimator doors;             // puertas de la celda que se mueven o están abiertas
     };
     static std::vector<std::string> texturePaths(const f3::ExteriorCell& c);
 

@@ -316,7 +316,15 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
         const Record* base = esm.byFormId(baseId);
         if (!base) { ++out.refsWithoutModel; out.diagnostics["sin base (formID de otro plugin)"]++; continue; }
         int doorIdx = -1;
-        if (hasXtel || base->type == fourcc("DOOR")) {
+        // Activadores que son puertas (la del Refugio con forma de engranaje: en el juego la abre un script desde
+        // la consola del supervisor). Aquí se abren como una puerta más si su modelo trae la animación "Open".
+        bool actDoor = false;
+        if (base->type == fourcc("ACTI")) {
+            std::string m = modelPathOf(esm, *base, baseSubs, baseScratch);
+            for (char& ch : m) ch = char(std::tolower(uint8_t(ch)));
+            actDoor = m.find("door") != std::string::npos;
+        }
+        if (hasXtel || base->type == fourcc("DOOR") || actDoor) {
             Door d;
             d.teleport = hasXtel;
             std::memcpy(d.pos, pos, sizeof(pos));
@@ -382,6 +390,20 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
             if (nif.skippedSkinned) out.diagnostics["formas con esqueleto omitidas en " + key] += nif.skippedSkinned;
             mi = addModel(std::move(nif), key);
             modelIndex[key] = mi;
+            if (doorIdx >= 0) {
+                // Puertas: sus animaciones de abrir y cerrar
+                auto seqs = std::make_shared<NifSequences>();
+                if (loadNifSequences(bytes.data(), bytes.size(), *seqs) && (seqs->find("Open") || seqs->find("Close"))) {
+                    if (out.modelAnims.size() <= size_t(mi)) out.modelAnims.resize(size_t(mi) + 1);
+                    out.modelAnims[size_t(mi)] = std::move(seqs);
+                }
+            }
+        }
+        if (actDoor && doorIdx >= 0 && mi >= 0 &&
+            (size_t(mi) >= out.modelAnims.size() || !out.modelAnims[size_t(mi)])) {
+            // Activador sin animación: no es una puerta
+            out.doors.pop_back();
+            doorIdx = -1;
         }
         if (mi < 0) continue;
         Placement p;

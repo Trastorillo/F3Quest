@@ -77,7 +77,13 @@ En la pantalla de inicio, como celda escribe `@Wasteland -3 -1` (mundo, x, y) pa
 También se puede salir por cualquier puerta que dé al exterior: la prueba de referencia es la salida del Refugio
 101 (celda de inicio `Vault101a`, la puerta grande del túnel) al Yermo, y volver a entrar por la misma puerta.
 `f3info exttrip <Data> Vault101a` da: llegada en Wasteland -4,-4 a 3 unidades sobre el suelo, puerta de vuelta
-00018612 que lleva a Vault101a, 0 fallos.
+00018612 que lleva a Vault101a, 0 fallos. Entre el Refugio y la puerta de la cueva está la puerta con forma de
+engranaje (00024710): se abre desde la plataforma con A y tarda 25 s.
+
+Las puertas que se abren en el sitio, dentro y fuera, usan la animación de su modelo (`f3::DoorAnimator`,
+src/world/door_anim.h; `ExteriorView::animate` en el exterior). Pendiente: las que llevan a otra celda cruzan
+sin animarse, y los bloques de visibilidad de las animaciones (NiAlphaController, NiBlendBoolInterpolator) no se
+leen.
 
 Puntero de depuración: en el exterior, pulsando el stick derecho se enciende (o apaga) un rayo rojo que sale del
 mando derecho; el objeto al que apunta se resalta. Empieza apagado.

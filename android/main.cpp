@@ -29,6 +29,7 @@
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/collision.h"
+#include "world/door_anim.h"
 #include "world/player_body.h"
 #include "pipboy.h"
 #include "exterior_gl.h"
@@ -333,6 +334,7 @@ struct App {
     int aimedDoor = -1;
     XrTime lastTime = 0;
     float animTime = 0;   // reloj de las animaciones (s)
+    f3::DoorAnimator doorAnim;  // puertas de la celda interior que se están abriendo o cerrando (o abiertas)
     // Paleta de huesos de cada personaje en este fotograma: [colocación][forma] -> 12 floats por hueso
     std::vector<std::vector<std::vector<float>>> palettes;
 
@@ -572,6 +574,7 @@ void releaseCell(App& app) {
     app.ready = false;
     app.aimedDoor = -1;
     app.palettes.clear();
+    app.doorAnim.clear();
     app.loaded.reset();
     f3a::leaveCell();
 }
@@ -1113,7 +1116,10 @@ int aimedDoor(const Loaded& L, const float player[3], float yaw) {
         const float* c = d.placement >= 0 ? L.scene.placements[size_t(d.placement)].center : d.pos;
         float vx = c[0] - player[0], vy = c[1] - player[1], vz = c[2] - player[2];
         float dist = std::sqrt(vx * vx + vy * vy);
-        if (dist > 160.0f || vz < -100.0f || vz > 250.0f) continue;
+        // Las puertas muy grandes (la del Refugio) tienen el centro lejos de donde se puede estar
+        float radius = d.placement >= 0 ? L.scene.placements[size_t(d.placement)].radius : 0.0f;
+        float reach = std::max(160.0f, std::min(radius * 0.7f, 450.0f));
+        if (dist > reach || vz < -100.0f || vz > std::max(250.0f, std::min(radius, 450.0f))) continue;
         float cosA = dist < 1.0f ? 1.0f : (vx * fx + vy * fy) / dist;
         if (cosA > bestCos) {
             bestCos = cosA;
@@ -1127,13 +1133,18 @@ void useDoor(App& app, const f3::Door& d) {
     const f3::CellScene& sc = app.loaded->scene;
     LOGI("puerta %08X '%s' -> %s", d.refId, d.name.c_str(), d.destCell.c_str());
     if (!d.teleport) {
-        // Puerta normal: se abre (desaparece y deja pasar) o se cierra
+        // Puerta normal: se abre con su animación (deja pasar al acabar de abrirse) o se cierra (choca en cuanto
+        // empieza a cerrarse). Si su modelo no trae animación, desaparece y deja pasar.
         f3::Door& door = const_cast<f3::Door&>(d);
         door.open = !door.open;
         f3a::door(d.baseId, d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos, door.open);
         if (door.placement >= 0) {
-            app.loaded->scene.placements[size_t(door.placement)].hidden = door.open;
-            app.loaded->collision.setEnabled(door.placement, !door.open);
+            if (app.doorAnim.start(sc, door.placement, door.open)) {
+                if (!door.open) app.loaded->collision.setEnabled(door.placement, true);
+            } else {
+                app.loaded->scene.placements[size_t(door.placement)].hidden = door.open;
+                app.loaded->collision.setEnabled(door.placement, !door.open);
+            }
         }
         haptic(app, 0.5f, 60);
         return;
@@ -1281,6 +1292,14 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     app.lastTime = now;
     if (dt > 0.1f) dt = 0.1f;
     app.animTime += dt;
+    if (app.exterior.active()) app.exterior.animate(dt);
+    if (app.ready && app.loaded && !app.exterior.active()) {
+        // Puertas que se mueven: al acabar de abrirse dejan pasar
+        std::vector<f3::DoorAnimator::Finished> fin;
+        app.doorAnim.update(app.loaded->scene, dt, &fin);
+        for (const auto& f : fin)
+            if (f.open) app.loaded->collision.setEnabled(f.placement, false);
+    }
 
     // Agacharse (clic del stick izquierdo, cambia cada vez): la vista baja poco a poco
     {
@@ -1845,8 +1864,16 @@ void renderFrame(App& app) {
                         }
                         const auto* pals = &p - placements.data() < ptrdiff_t(app.palettes.size())
                                                ? &app.palettes[size_t(&p - placements.data())] : nullptr;
+                        // Puerta abriéndose o abierta: cada pieza con su propia matriz
+                        const std::vector<f3::NifXform>* deltas = app.doorAnim.shapeDeltas(int(&p - placements.data()));
                         for (const GpuShape& g : shapes) {
                             if (g.blend != (pass == 1)) continue;
+                            if (deltas && size_t(g.shape) < deltas->size()) {
+                                Mat4 pm = model * xformMatrix((*deltas)[size_t(g.shape)]);
+                                Mat4 pmvp = vp * pm;
+                                glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, pmvp.m);
+                                glUniformMatrix4fv(app.uModel, 1, GL_FALSE, pm.m);
+                            }
                             const std::vector<float>* rows =
                                 g.skinned && pals && size_t(g.shape) < pals->size() ? &(*pals)[size_t(g.shape)] : nullptr;
                             if (rows && !rows->empty()) {

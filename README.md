@@ -29,6 +29,10 @@ Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu pro
   paredes frenan y se desliza a lo largo de ellas, y hay gravedad.
 - Puertas: mira una puerta de cerca (vibra un poco el mando derecho) y pulsa **A** (o el gatillo derecho) para
   cruzarla. Se carga la celda del otro lado, también si es el exterior (salida del Refugio 101 al Yermo y vuelta).
+  Las que se abren en el sitio lo hacen con la animación de su modelo ("Open" / "Close": bisagras, engranajes,
+  cierres, correderas) y dejan pasar al acabar de abrirse. La puerta grande del Refugio con forma de engranaje
+  (un activador, que en el juego abre un script desde la consola del supervisor) se abre igual, mirándola desde la
+  plataforma y pulsando A: tarda 25 s, como en el juego.
 - Exteriores: terreno con sus capas, objetos, LOD lejano, agua, cielo y colisiones, cargados alrededor del jugador
   (ver [EXTERIORES.md](EXTERIORES.md)).
 - Personajes (NPC_): se montan con su esqueleto, cuerpo, cabeza, ojos, pelo, ropa y Pip-Boy, y se colocan donde
@@ -114,6 +118,8 @@ Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/buil
     f3info soundcheck "<Data>/Fallout - Sound.bsa"  # decodifica todos los sonidos
     f3info sound    "<Data>" Vault101d [mezcla.wav] [segundos]  # qué suena en la celda (y una mezcla para oírla)
     f3info exttrip  "<Data>" Vault101a             # ida y vuelta por las puertas al exterior (suelo y puerta de vuelta)
+    f3info doorinfo "<Data>" Vault101a             # modelo de cada puerta y las animaciones que trae
+    f3info doorrender "<Data>" Vault101a 24710 0.5 v.png [-1]  # la puerta a medio abrir (fracción 0-1), vista de frente
     f3info sound    "<Data>" @10C1                 # qué suena en una celda exterior (formID con @)
     f3info soundpan "<Data>" sound\fx\...\x.wav vuelta.wav    # un sonido dando vueltas a la cabeza (auriculares)
 

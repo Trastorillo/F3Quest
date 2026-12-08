@@ -724,6 +724,7 @@ bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
                     g.unlit = false;
                 }
                 (g.blend ? m.hasBlend : m.hasOpaque) = true;
+                g.shape = int(si);
                 m.shapes.push_back(g);
             }
             if (key.empty()) {
@@ -894,9 +895,26 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     };
     glUniform2f(ou_.holeCell0, float(centerX_ - kObjectRadius) * f3::kExteriorCellSize,
                 float(centerY_ - kObjectRadius) * f3::kExteriorCellSize);
-    auto drawShapes = [&](const Model& m, bool blendPass) {
+    // deltas: puerta animada (una transformación por forma, encima de la de la colocación)
+    auto drawShapes = [&](const Model& m, bool blendPass, const float* placeM = nullptr,
+                          const std::vector<f3::NifXform>* deltas = nullptr) {
         for (const Shape& g : m.shapes) {
             if (g.blend != blendPass) continue;
+            if (deltas && placeM && g.shape >= 0 && size_t(g.shape) < deltas->size()) {
+                const f3::NifXform& x = (*deltas)[size_t(g.shape)];
+                float dm[16] = {0}, pm[16];
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 3; ++c) dm[c * 4 + r] = x.s * x.r[r * 3 + c];
+                for (int r = 0; r < 3; ++r) dm[12 + r] = x.t[r];
+                dm[15] = 1;
+                for (int c = 0; c < 4; ++c)
+                    for (int r = 0; r < 4; ++r) {
+                        float v = 0;
+                        for (int k = 0; k < 4; ++k) v += placeM[k * 4 + r] * dm[c * 4 + k];
+                        pm[c * 4 + r] = v;
+                    }
+                glUniformMatrix4fv(ou_.model, 1, GL_FALSE, pm);
+            }
             if (g.water) glUniform4fv(ou_.tint, 1, kWaterTint);
             else glUniform4f(ou_.tint, 1, 1, 1, 1);
             glUniform1i(ou_.hasTex, g.tex ? 1 : 0);
@@ -931,7 +949,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             if (m->hasBlend) blended_.push_back({d2, &c, pi, m});
             if (!m->hasOpaque) continue;
             glUniformMatrix4fv(ou_.model, 1, GL_FALSE, p.m);
-            drawShapes(*m, false);
+            drawShapes(*m, false, p.m, c.doors.shapeDeltas(int(pi)));
         }
     }
     std::sort(blended_.begin(), blended_.end(), [](const Blended& a, const Blended& b) { return a.dist2 > b.dist2; });
@@ -940,8 +958,9 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     for (const Blended& b : blended_) {
         const f3::ExteriorKind kind = b.cell->data->kind;
         setHole(kind);
-        glUniformMatrix4fv(ou_.model, 1, GL_FALSE, b.cell->data->scene.placements[b.placement].m);
-        drawShapes(*b.model, true);
+        const float* pm = b.cell->data->scene.placements[b.placement].m;
+        glUniformMatrix4fv(ou_.model, 1, GL_FALSE, pm);
+        drawShapes(*b.model, true, pm, b.cell->doors.shapeDeltas(int(b.placement)));
     }
     // Agua: un plano a la altura del agua de cada celda que la tenga
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -1353,8 +1372,23 @@ void ExteriorView::toggleDoor(const DoorRef& d) {
     f3::Door& door = c.scene.doors[size_t(d.index)];
     door.open = !door.open;
     if (door.placement >= 0) {
-        c.scene.placements[size_t(door.placement)].hidden = door.open;
-        c.collision.setEnabled(door.placement, !door.open);
+        if (it->second.doors.start(c.scene, door.placement, door.open)) {
+            if (!door.open) c.collision.setEnabled(door.placement, true);  // se cierra: choca ya
+        } else {
+            c.scene.placements[size_t(door.placement)].hidden = door.open;
+            c.collision.setEnabled(door.placement, !door.open);
+        }
+    }
+}
+
+void ExteriorView::animate(float dt) {
+    std::vector<f3::DoorAnimator::Finished> fin;
+    for (auto& [k, c] : cells_) {
+        if (!c.data) continue;
+        fin.clear();
+        c.doors.update(c.data->scene, dt, &fin);
+        for (const auto& f : fin)
+            if (f.open) c.data->collision.setEnabled(f.placement, false);  // abierta del todo: deja pasar
     }
 }
 

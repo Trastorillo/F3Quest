@@ -6,6 +6,8 @@
 //   f3info extdoors <Data> <celda interior>              puertas de una celda que llevan al exterior
 //   f3info exttrip  <Data> <celda interior>              ida y vuelta por esas puertas: suelo al llegar y puerta de vuelta
 //   f3info extnear  <Data> <mundo> <x> <y> <z> [radio]   objetos cerca de un punto (unidades del juego)
+//   f3info doorinfo <Data> <celda>                       puertas de la celda, su modelo y sus animaciones
+//   f3info doorrender <Data> <celda> <ref> <0-1> <salida.png> [lado] [cerrar]   la puerta a medio abrir
 //   f3info nifinfo  <Data> <ruta.nif>...                 formas de un modelo: textura, propiedades, sentido de los triángulos
 //   f3info lodcheck <Data> <mundo> <x> <y>               bloques de LOD que se eligen desde esa celda y qué traen
 //   f3info lodrender <Data> <mundo> <x> <y> <salida.png> [giro] [altura extra] [inclinación]   solo el LOD
@@ -28,6 +30,7 @@
 #include "data/nif.h"
 #include "preview.h"
 #include "world/cell.h"
+#include "world/door_anim.h"
 #include "world/exterior.h"
 
 using namespace f3;
@@ -222,6 +225,139 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         }
         std::printf("%d puertas al exterior probadas, %d fallos\n", tested, fails);
         return fails ? 1 : 0;
+    }
+
+    if (cmd == "doorinfo") {
+        // Modelos de las puertas de una celda y los bloques de animación que traen dentro
+        if (argc < 4) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        CellScene sc;
+        if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        std::map<std::string, int> seen;
+        // Otros objetos con "door" o "gear" en el modelo que no son puertas (activadores: la del Refugio)
+        for (const Placement& p : sc.placements) {
+            const std::string& k = sc.modelKeys[size_t(p.model)];
+            bool isDoor = false;
+            for (const Door& d : sc.doors) isDoor |= d.refId == p.refId;
+            if (!isDoor && (k.find("door") != std::string::npos || k.find("gear") != std::string::npos)) {
+                const Record* b = esm.byFormId(p.baseId);
+                std::printf("(no es puerta) %08X base %08X %s %s %s\n", p.refId, p.baseId,
+                            b ? fourccStr(b->type).c_str() : "?", b ? esm.editorId(*b).c_str() : "", k.c_str());
+                std::vector<uint8_t> bytes;
+                NifSequences seqs;
+                if (gd.read(k, bytes) && loadNifSequences(bytes.data(), bytes.size(), seqs))
+                    for (const auto& q : seqs.sequences)
+                        std::printf("      secuencia '%s' %.2f s, %zu pistas\n", q.name.c_str(), q.anim.duration,
+                                    q.anim.tracks.size());
+            }
+        }
+        for (const Door& d : sc.doors) {
+            std::string key = d.placement >= 0 ? sc.modelKeys[size_t(sc.placements[size_t(d.placement)].model)] : "";
+            std::printf("%08X base %08X %s '%s' %s\n", d.refId, d.baseId, d.teleport ? "[destino]" : "[en el sitio]",
+                        d.name.c_str(), key.c_str());
+            if (d.placement >= 0) {
+                const Placement& p = sc.placements[size_t(d.placement)];
+                std::printf("      centro (%.0f, %.0f, %.0f), radio %.0f\n", p.center[0], p.center[1], p.center[2], p.radius);
+            }
+            if (key.empty() || seen[key]++) continue;
+            std::vector<uint8_t> bytes;
+            std::string dump;
+            if (!gd.read(key, bytes) || !dumpNifBlocks(bytes.data(), bytes.size(), "", dump)) continue;
+            std::map<std::string, int> types;
+            for (size_t pos = 0; (pos = dump.find("bloque ", pos)) != std::string::npos; ++pos) {
+                size_t a = dump.find(' ', pos + 7) + 1, b = dump.find(' ', a);
+                std::string t = dump.substr(a, b - a);
+                if (t.find("Controller") != std::string::npos || t.find("Sequence") != std::string::npos ||
+                    t.find("Interpolator") != std::string::npos || t.find("Data") != std::string::npos ||
+                    t.find("Palette") != std::string::npos)
+                    ++types[t];
+            }
+            for (auto& [t, n] : types) std::printf("      %s x%d\n", t.c_str(), n);
+            NifModel m;
+            NifSequences seqs;
+            if (loadNif(bytes.data(), bytes.size(), m) && loadNifSequences(bytes.data(), bytes.size(), seqs)) {
+                for (const auto& s : seqs.sequences) {
+                    std::printf("      secuencia '%s' %.2f s, %zu pistas:", s.name.c_str(), s.anim.duration, s.anim.tracks.size());
+                    for (const auto& t : s.anim.tracks)
+                        std::printf(" %s%s", t.node.c_str(), m.findNode(t.node) < 0 ? "(?)" : "");
+                    std::printf("\n");
+                }
+            }
+        }
+        return 0;
+    }
+
+    if (cmd == "doorrender") {
+        // f3info doorrender <Data> <celda> <ref hex> <fracción 0-1> <salida.png> [lado: 1 o -1] [cerrar]
+        // Pinta la puerta con su animación de abrir (o de cerrar) en ese punto, vista de frente desde 3 m.
+        if (argc < 7) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        CellScene sc;
+        if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        uint32_t ref = uint32_t(std::strtoul(argv[4], nullptr, 16));
+        float frac = float(std::atof(argv[5]));
+        float side = argc > 7 ? float(std::atof(argv[7])) : 1.0f;
+        bool closing = argc > 8;
+        const Door* door = nullptr;
+        for (const Door& d : sc.doors)
+            if (d.refId == ref) door = &d;
+        if (!door || door->placement < 0) { std::fprintf(stderr, "no está esa puerta\n"); return 1; }
+        bool reverse = false;
+        const KfAnim* anim = DoorAnimator::animFor(sc, door->placement, !closing, &reverse);
+        if (!anim) { std::fprintf(stderr, "su modelo no trae animación\n"); return 1; }
+        float t = frac * anim->duration;
+        if (reverse) t = anim->duration - t;
+        std::map<std::string, KfKey> keys;
+        anim->sample(anim->start + t, keys);
+        Placement& p = sc.placements[size_t(door->placement)];
+        NifModel moved = sc.models[size_t(p.model)];
+        std::vector<NifXform> delta;
+        poseRigidShapes(moved, keys, delta);
+        float maxMove = 0;
+        for (size_t si = 0; si < moved.shapes.size(); ++si) {
+            NifShape& sh = moved.shapes[si];
+            for (size_t v = 0; v + 2 < sh.positions.size(); v += 3) {
+                float o[3];
+                delta[si].apply(&sh.positions[v], o);
+                for (int c = 0; c < 3; ++c) maxMove = std::max(maxMove, std::fabs(o[c] - sh.positions[v + c]));
+                std::memcpy(&sh.positions[v], o, 12);
+            }
+            if (!sh.normals.empty())
+                for (size_t v = 0; v + 2 < sh.normals.size(); v += 3) {
+                    float o[3];
+                    delta[si].applyDir(&sh.normals[v], o);
+                    std::memcpy(&sh.normals[v], o, 12);
+                }
+        }
+        std::printf("'%s' %.2f s, %s, t = %.2f: lo que más se mueve un vértice: %.0f unidades\n",
+                    sc.modelKeys[size_t(p.model)].c_str(), anim->duration, reverse ? "al revés" : "tal cual", t, maxMove);
+        sc.models.push_back(std::move(moved));
+        sc.shapeTexture.push_back(sc.shapeTexture[size_t(p.model)]);
+        sc.modelRig.push_back(-1);
+        sc.modelKeys.push_back("puerta movida");
+        p.model = int(sc.models.size() - 1);
+        std::vector<Image> imgs(sc.textures.size());
+        std::vector<uint8_t> buf;
+        for (size_t i = 0; i < sc.textures.size(); ++i)
+            if (gd.read(sc.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 256);
+        // Cámara a 3 m por delante (eje Y local de la puerta), a la altura de los ojos, mirándola
+        float fy[3] = {p.m[4] * side, p.m[5] * side, 0};
+        float n = std::sqrt(fy[0] * fy[0] + fy[1] * fy[1]);
+        if (n < 1e-4f) { fy[0] = 0; fy[1] = side; n = 1; }
+        fy[0] /= n; fy[1] /= n;
+        PreviewCamera cam;
+        cam.pos[0] = p.center[0] + fy[0] * 210;
+        cam.pos[1] = p.center[1] + fy[1] * 210;
+        cam.pos[2] = p.center[2] + 20;
+        cam.heading = std::atan2(-fy[0], -fy[1]);
+        cam.fovDeg = 80;
+        if (!renderPreview(sc, imgs, cam, 960, 720, argv[6])) { std::fprintf(stderr, "no se pudo escribir\n"); return 1; }
+        std::printf("%s\n", argv[6]);
+        return 0;
     }
 
     if (cmd == "nifinfo") {

@@ -1,0 +1,45 @@
+// Puertas que se abren con su animación ("Open" / "Close" del propio modelo). Lleva el reloj de cada puerta que se
+// mueve y calcula cuánto se desplaza cada forma. Lo usan el interior (main.cpp) y el exterior (exterior_gl.cpp).
+#pragma once
+#include <memory>
+#include <unordered_map>
+#include <vector>
+
+#include "data/nif.h"
+#include "world/cell.h"
+
+namespace f3 {
+
+class DoorAnimator {
+public:
+    // La animación de abrir o cerrar del modelo de esta colocación, o nullptr si no tiene
+    static const KfAnim* animFor(const CellScene& sc, int placement, bool open, bool* reverse = nullptr);
+
+    // Empieza a abrir (open = true) o cerrar. Devuelve false si el modelo no trae animación: entonces la puerta
+    // se abre a la antigua (se oculta). Si ya se estaba moviendo, sigue desde donde iba.
+    bool start(const CellScene& sc, int placement, bool open);
+    // Avanza el reloj. finished: colocaciones que acaban de terminar de moverse (con su estado final)
+    struct Finished {
+        int placement;
+        bool open;
+    };
+    void update(const CellScene& sc, float dt, std::vector<Finished>* finished = nullptr);
+    // Desplazamiento de cada forma de la colocación (nullptr: está en su pose guardada)
+    const std::vector<NifXform>* shapeDeltas(int placement) const;
+    bool moving(int placement) const;
+    void clear() { states_.clear(); }
+
+private:
+    struct State {
+        const KfAnim* anim = nullptr;
+        bool reverse = false;  // sin "Close": "Open" hacia atrás
+        bool open = false;     // hacia dónde va
+        float t = 0;           // segundos desde el principio de la animación
+        bool running = false;
+        std::vector<NifXform> delta;
+    };
+    void pose(const CellScene& sc, int placement, State& s);
+    std::unordered_map<int, State> states_;
+};
+
+}  // namespace f3

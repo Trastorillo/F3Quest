@@ -4,7 +4,8 @@ Nota para quien continúe el proyecto (diciembre de 2026). El README.md explica 
 y cómo se prepara en las Quest. Léelo primero.
 
 **Estado (8 de diciembre de 2026).** Funcionan en las gafas los interiores, los exteriores (EXTERIORES.md), las
-puertas en los dos sentidos (salir del Refugio 101 al Yermo y volver a entrar), los personajes con su animación
+puertas en los dos sentidos (salir del Refugio 101 al Yermo y volver a entrar), las puertas que se abren con la
+animación de su modelo (también la del Refugio con forma de engranaje), los personajes con su animación
 de reposo, las criaturas, el sonido (también el del exterior), el cuerpo del jugador con brazos IK, el Pip-Boy, la
 pistola de 10 mm, andar y agacharse. Lo que sigue, por orden de interés:
 
@@ -30,7 +31,8 @@ Ya funcionan en las Quest:
 
 - las celdas interiores, con su iluminación y su niebla;
 - las colisiones;
-- las puertas, que se abren con el gatillo derecho o con A, y las que cambian de celda;
+- las puertas, que se abren con el gatillo derecho o con A (con su animación "Open"/"Close", src/world/door_anim.h),
+  y las que cambian de celda;
 - los personajes (NPC_): esqueleto, cuerpo, cabeza, ojos, pelo, ropa y Pip-Boy.
 
 Los personajes salen quietos, en el primer fotograma de la animación de reposo
