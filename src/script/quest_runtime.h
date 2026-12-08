@@ -44,8 +44,14 @@ public:
     void tick(float dt);
     // Bloques MenuMode de las misiones activas (al abrir un menú; la partida nueva empieza así)
     void runMenuMode();
-    // Guion de un objeto: bloque blockType del guion de su base, con las variables de esa referencia
-    bool runObjectScript(uint32_t ref, uint32_t script, uint16_t blockType, uint32_t actionRef = 0);
+    // Guion de un objeto: bloque blockType del guion de su base, con las variables de esa referencia.
+    // blockParam: tema de SayToDone (solo corre el bloque de ese tema). seconds: GetSecondsPassed (GameMode).
+    bool runObjectScript(uint32_t ref, uint32_t script, uint16_t blockType, uint32_t actionRef = 0,
+                         uint32_t blockParam = 0, float seconds = 0);
+    // Guion suelto sin variables propias (resultado de una INFO), ejecutado por self
+    void runResultScript(const ScriptCode& sc, uint32_t self, const std::string& what);
+    // ¿Tiene este guion un bloque de ese tipo? (carga el SCPT la primera vez)
+    bool scriptHasBlock(uint32_t script, uint16_t blockType);
 
     // Trazas (etapas, llamadas que no son de misión); vacío: nada
     std::function<void(const std::string&)> log;
@@ -87,6 +93,7 @@ private:
     std::unordered_map<uint32_t, std::unique_ptr<ScriptCode>> scripts_;
     float secondsPassed_ = 0;
     uint32_t actionRef_ = 0;
+    uint32_t blockParam_ = 0;
     int depth_ = 0;  // SetStage dentro de SetStage
 };
 

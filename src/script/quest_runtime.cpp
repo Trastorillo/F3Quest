@@ -166,21 +166,44 @@ void QuestRuntime::runMenuMode() {
     for (uint32_t id : active) runQuestScript(id, 1 /* MenuMode */, 0);
 }
 
-bool QuestRuntime::runObjectScript(uint32_t ref, uint32_t scriptId, uint16_t blockType, uint32_t actionRef) {
+bool QuestRuntime::runObjectScript(uint32_t ref, uint32_t scriptId, uint16_t blockType, uint32_t actionRef,
+                                   uint32_t blockParam, float seconds) {
     const ScriptCode* sc = script(scriptId);
     if (!sc || !hasBlock(*sc, blockType)) return false;
     refScript_[ref] = scriptId;
-    uint32_t prev = actionRef_;
+    uint32_t prevAction = actionRef_, prevParam = blockParam_;
+    float prevSeconds = secondsPassed_;
     actionRef_ = actionRef;
+    blockParam_ = blockParam;
+    secondsPassed_ = seconds;
     std::string err;
     bool ok = runScript(*sc, refLocals_[ref], ref, *this, blockType, &err);
-    actionRef_ = prev;
+    actionRef_ = prevAction;
+    blockParam_ = prevParam;
+    secondsPassed_ = prevSeconds;
     if (!ok) trace("error en " + sc->edid + ": " + err);
     return true;
 }
 
+bool QuestRuntime::scriptHasBlock(uint32_t scriptId, uint16_t blockType) {
+    const ScriptCode* sc = script(scriptId);
+    return sc && hasBlock(*sc, blockType);
+}
+
+void QuestRuntime::runResultScript(const ScriptCode& sc, uint32_t self, const std::string& what) {
+    if (sc.empty()) return;
+    ScriptLocals locals;
+    ++depth_;
+    std::string err;
+    if (!runScript(sc, locals, self, *this, 0xFFFF, &err)) trace("error en " + what + ": " + err);
+    --depth_;
+}
+
 bool QuestRuntime::blockMatches(uint16_t blockType, const std::vector<ScriptArg>& params, uint16_t wanted) {
     if (blockType != wanted) return false;
+    // SayToDone con tema: solo el de la frase que acaba de terminar
+    if (wanted == 7 && !params.empty() && params[0].kind == ScriptArg::kForm && params[0].form && blockParam_)
+        return params[0].form == blockParam_;
     // OnActivate / OnTrigger... con parámetro: solo si quien lo hace es ese
     if (!params.empty() && params[0].kind == ScriptArg::kForm && params[0].form && actionRef_ &&
         (wanted == 2 || wanted == 24 || wanted == 26 || wanted == 27))

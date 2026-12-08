@@ -8,7 +8,7 @@
 //   f3info scriptcheck <esm>                  desensambla todo y cuenta lo que no entiende
 //   f3info usos <esm> <EditorID>              guiones y registros que lo nombran; celda si es una referencia
 //   f3info etapa <esm> <misión> <n>           ejecuta en seco una etapa: lo que haría en el mundo
-//   f3info partida <esm> [segundos] [paso]    simula una partida nueva desde CG00 (en seco)
+//   f3info partida <esm> [segundos] [paso] [--mujer]  partida nueva desde CG00 con el mundo (game_world)
 //   f3info vmcheck <esm>                      ejecuta todos los guiones en seco y cuenta los errores
 #include <algorithm>
 #include <cctype>
@@ -25,6 +25,11 @@
 #include "script/opcodes.h"
 #include "script/quest_runtime.h"
 #include "script/script_data.h"
+#include "audio/decode.h"
+#include "audio/soundscape.h"
+#include "data/bsa.h"
+#include "world/game_world.h"
+#include <memory>
 #include "world/quest.h"
 
 using namespace f3;
@@ -389,6 +394,67 @@ private:
     int repeat_ = 0;
 };
 
+// Vista de consola de "f3info partida": escribe lo que pasa con la hora de la simulación y busca cada voz en
+// Fallout - Voices.bsa (si está junto al ESM) para dar a la frase su duración de verdad.
+class PartidaView : public GameView {
+public:
+    PartidaView(const EsmFile& esm, const std::string& esmPath) : esm_(esm) {
+        std::string dir = esmPath;
+        size_t sl = dir.find_last_of("\\/");
+        dir = sl == std::string::npos ? std::string(".") : dir.substr(0, sl);
+        auto a = std::make_unique<BsaArchive>();
+        std::string err;
+        if (a->open(dir + "/Fallout - Voices.bsa", &err)) files_.addArchive(std::move(a));
+        else std::printf("(sin Fallout - Voices.bsa: duración de las frases por su longitud)\n");
+    }
+    void log(const std::string& s) override { std::printf("[%6.2f] %s\n", t, s.c_str()); }
+    void movePlayer(uint32_t, const std::string& cell, const float pos[3], float yaw) override {
+        std::printf("[%6.2f]   jugador -> %s (%.0f, %.0f, %.0f) giro %.0f\n", t, cell.c_str(), pos[0], pos[1], pos[2],
+                    yaw * 57.2958f);
+    }
+    void moveRef(uint32_t ref, const float pos[3], const float*) override {
+        std::printf("[%6.2f]   %s -> (%.0f, %.0f, %.0f)\n", t, formName(esm_, ref).c_str(), pos[0], pos[1], pos[2]);
+    }
+    void enableRef(uint32_t ref, bool on) override {
+        std::printf("[%6.2f]   %s %s\n", t, formName(esm_, ref).c_str(), on ? "aparece" : "desaparece");
+    }
+    float speak(const SpeechLine& l) override {
+        ++lines;
+        float d = -1;
+        std::string file;
+        if (files_.archiveCount() && !l.voiceFolder.empty()) {
+            for (const std::string& f : files_.listArchived(l.voiceFolder))
+                if (f.size() >= l.voiceSuffix.size() &&
+                    f.compare(f.size() - l.voiceSuffix.size(), std::string::npos, l.voiceSuffix) == 0) {
+                    file = f;
+                    break;
+                }
+            std::vector<uint8_t> bytes;
+            f3::audio::Pcm pcm;
+            if (!file.empty() && files_.readArchived(file, bytes) && f3::audio::decode(bytes.data(), bytes.size(), pcm))
+                d = float(pcm.seconds());
+            if (d > 0) ++voiced;
+            else ++missing;
+        }
+        std::string shortFile = file.empty() ? "" : " [" + file.substr(file.find_last_of('\\') + 1) + "]";
+        std::printf("[%6.2f]   %s (%s, INFO %08X) %.1f s: \"%s\"%s\n", t, l.speakerName.c_str(),
+                    formName(esm_, l.speaker).c_str(), l.info, d, l.text.c_str(), shortFile.c_str());
+        return d;
+    }
+    void playSound(uint32_t soun, const float*) override {
+        std::printf("[%6.2f]   suena %s\n", t, formName(esm_, soun).c_str());
+    }
+    void playerControls(bool on) override {
+        std::printf("[%6.2f]   controles %s\n", t, on ? "activados" : "desactivados");
+    }
+    float t = 0;
+    int lines = 0, voiced = 0, missing = 0;
+
+private:
+    const EsmFile& esm_;
+    f3::audio::SoundFiles files_;
+};
+
 void printCounts(const std::map<std::string, int>& counts) {
     std::vector<std::pair<int, std::string>> v;
     for (const auto& [f, n] : counts) v.push_back({n, f});
@@ -426,29 +492,43 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
     }
 
     if (cmd == "partida") {
-        // Partida nueva: StartQuest CG00, su MenuMode (pone la etapa 0) y luego el tiempo pasando
+        // Partida nueva con el mundo de verdad (src/world/game_world): CG00 desde el principio, el tiempo pasando,
+        // las frases con su duración (la de la voz si está Fallout - Voices.bsa junto al ESM) y los menús
+        // contestados solos al cabo de 1 s (botón 0; con --mujer, el 1 en la elección de sexo).
         float total = argc > 3 ? float(std::atof(argv[3])) : 60.0f;
-        float step = argc > 4 ? float(std::atof(argv[4])) : 0.05f;
-        const Quest* cg00 = db.questByEdid("CG00");
-        if (!cg00) { std::fprintf(stderr, "no está CG00\n"); return 1; }
-        PrintWorld world(esm, false);
-        QuestRuntime rt(esm, db, &world);
-        float t = 0;
-        rt.log = [&](const std::string& s) {
-            world.flush();
-            std::printf("[%6.2f] %s\n", t, s.c_str());
-        };
-        rt.newGame();
-        rt.startQuest(cg00->formId);
-        rt.runMenuMode();
-        for (; t < total; t += step) rt.tick(step);
-        world.flush();
-        std::printf("al cabo de %.0f s:", total);
+        float step = argc > 4 && argv[4][0] != '-' ? float(std::atof(argv[4])) : 0.05f;
+        bool female = false;
+        for (int i = 3; i < argc; ++i)
+            if (std::string(argv[i]) == "--mujer") female = true;
+        PartidaView view(esm, argv[2]);
+        GameWorld world(esm, db, view);
+        if (!world.newGame()) return 1;
+        const Quest* cg01 = db.questByEdid("CG01");
+        float menuTime = 0;
+        for (; view.t < total; view.t += step) {
+            world.tick(step);
+            if (world.menuOpen()) {
+                menuTime += step;
+                if (menuTime > 1.0f) {
+                    const MessageBox& m = world.menu();
+                    world.pressButton(female && m.kind == MessageBox::kMessage && m.buttons.size() == 2 ? 1 : 0);
+                    menuTime = 0;
+                }
+            }
+            if (cg01 && world.quests().stageDone(cg01->formId, 0)) {
+                std::printf("[%6.2f] CG00 terminada: ya se ha hecho SetStage CG01 0\n", view.t);
+                break;
+            }
+        }
+        std::printf("al cabo de %.1f s:", view.t);
         for (const char* n : {"CG00", "CG01", "CG02", "CG03", "CG04", "CGTutorial"})
             if (const Quest* q = db.questByEdid(n))
-                std::printf(" %s etapa %d%s", n, rt.getStage(q->formId), rt.running(q->formId) ? " (activa)" : "");
-        std::printf("\n");
-        printCounts(world.counts);
+                std::printf(" %s etapa %d%s", n, world.quests().getStage(q->formId),
+                            world.quests().running(q->formId) ? " (activa)" : "");
+        std::printf("\nfrases %d (con voz %d, sin fichero de voz %d), jugador %s\n", view.lines, view.voiced,
+                    view.missing, world.playerFemale() ? "mujer" : "hombre");
+        std::printf("aún sin hacer: ");
+        printCounts(world.unsupported());
         return 0;
     }
 
@@ -562,7 +642,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                         t != db.topics.end() ? t->second.name.c_str() : "", list.size());
             for (const DialogInfo* d : list) {
                 if (shown++ >= maxInfos) continue;
-                std::printf("  INFO %08X flags=%04X respuestas=%zu", d->formId, d->flags, d->responses.size());
+                std::printf("  INFO %08X flags=%04X anterior=%08X respuestas=%zu", d->formId, d->flags, d->prevInfo, d->responses.size());
                 if (d->speaker) std::printf(" habla=%s", formName(esm, d->speaker).c_str());
                 std::printf("\n");
                 for (const Condition& c : d->conditions) std::printf("    si %s\n", condText(esm, db, c).c_str());
