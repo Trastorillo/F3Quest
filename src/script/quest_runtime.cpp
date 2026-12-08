@@ -1,6 +1,8 @@
 #include "script/quest_runtime.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 #include "script/opcodes.h"
 
@@ -15,7 +17,9 @@ struct QuestOps {
              getQuestVariable = opcodeByName("GetQuestVariable"), getGlobalValue = opcodeByName("GetGlobalValue"),
              getSecondsPassed = opcodeByName("GetSecondsPassed"), completeQuest = opcodeByName("CompleteQuest"),
              getActionRef = opcodeByName("GetActionRef"), isActionRef = opcodeByName("IsActionRef"),
-             getSelf = opcodeByName("GetSelf");
+             getSelf = opcodeByName("GetSelf"), say = opcodeByName("Say"), sayTo = opcodeByName("SayTo"),
+             getIsVoiceType = opcodeByName("GetIsVoiceType"), getPCIsSex = opcodeByName("GetPCIsSex"),
+             getIsSex = opcodeByName("GetIsSex"), sexChange = opcodeByName("SexChange");
 };
 const QuestOps& ops() {
     static QuestOps o;
@@ -60,6 +64,8 @@ const ScriptCode* QuestRuntime::script(uint32_t formId) {
 void QuestRuntime::newGame() {
     quests_.clear();
     refLocals_.clear();
+    speeches_.clear();
+    saidOnce_.clear();
     for (const auto& [id, g] : db_.globals) globals_[id] = g.value;
     for (const auto& [id, q] : db_.quests)
         if (q.flags & 0x01) startQuest(id);
@@ -157,6 +163,183 @@ void QuestRuntime::tick(float dt) {
         s.timer = 0;
         runQuestScript(id, 0 /* GameMode */, passed);
     }
+    // Guiones de los actores de la celda: cada fotograma
+    std::vector<std::pair<uint32_t, uint32_t>> actors = actors_;
+    for (const auto& [ref, sc] : actors) {
+        secondsPassed_ = dt;
+        runObjectScript(ref, sc, 0 /* GameMode */);
+    }
+    tickSpeech(dt);
+}
+
+void QuestRuntime::setActors(std::vector<std::pair<uint32_t, uint32_t>> actors) {
+    actors_ = std::move(actors);
+    for (const auto& [ref, sc] : actors_) refScript_[ref] = sc;
+}
+
+// ---------------------------------------------------------------- diálogo
+uint32_t QuestRuntime::baseOf(uint32_t ref) const {
+    if (ref == kPlayerRef) return 7;
+    const Record* r = esm_.byFormId(ref);
+    if (!r) return 0;
+    if (r->type != fourcc("ACHR") && r->type != fourcc("ACRE") && r->type != fourcc("REFR")) return ref;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!esm_.subRecords(*r, subs, scratch)) return 0;
+    for (const SubRecord& s : subs)
+        if (s.type == fourcc("NAME") && s.size >= 4) {
+            uint32_t v;
+            std::memcpy(&v, s.data, 4);
+            return v;
+        }
+    return 0;
+}
+
+uint32_t QuestRuntime::voiceTypeOf(uint32_t ref) const {
+    const Record* r = esm_.byFormId(baseOf(ref));
+    if (!r) return 0;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!esm_.subRecords(*r, subs, scratch)) return 0;
+    for (const SubRecord& s : subs)
+        if (s.type == fourcc("VTCK") && s.size >= 4) {
+            uint32_t v;
+            std::memcpy(&v, s.data, 4);
+            return v;
+        }
+    return 0;
+}
+
+bool QuestRuntime::isFemale(uint32_t ref) const {
+    if (ref == kPlayerRef) return playerFemale;
+    const Record* r = esm_.byFormId(baseOf(ref));
+    if (!r || r->type != fourcc("NPC_")) return false;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!esm_.subRecords(*r, subs, scratch)) return false;
+    for (const SubRecord& s : subs)
+        if (s.type == fourcc("ACBS") && s.size >= 4) return s.data[0] & 0x01;  // bandera "mujer"
+    return false;
+}
+
+const DialogInfo* QuestRuntime::pickInfo(uint32_t topic, uint32_t speaker, uint32_t target) {
+    auto t = db_.topics.find(topic);
+    if (t == db_.topics.end()) return nullptr;
+    // Las INFO "aleatorias" seguidas que se cumplen forman un grupo y se elige una al azar
+    std::vector<const DialogInfo*> random;
+    for (uint32_t id : t->second.infos) {
+        const DialogInfo& d = db_.infos.at(id);
+        if ((d.flags & 0x04) && saidOnce_.count(id)) continue;
+        if (d.quest && !running(d.quest)) continue;
+        if (!evalConditions(d.conditions, speaker, target, *this)) continue;
+        if (d.flags & 0x02) {
+            random.push_back(&d);
+            if (!(d.flags & 0x10)) continue;  // "aleatorio final" cierra el grupo
+        }
+        if (!random.empty()) break;
+        return &d;
+    }
+    if (random.empty()) return nullptr;
+    return random[size_t(std::rand()) % random.size()];
+}
+
+bool QuestRuntime::speaking(uint32_t speaker) const {
+    for (const Speech& s : speeches_)
+        if (s.speaker == speaker) return true;
+    return false;
+}
+
+bool QuestRuntime::say(uint32_t speaker, uint32_t target, uint32_t topic) {
+    const DialogInfo* d = pickInfo(topic, speaker, target);
+    if (!d) {
+        trace("Say " + name(speaker) + " " + name(topic) + ": ninguna INFO se cumple");
+        return false;
+    }
+    // Lo que estuviera diciendo se corta
+    for (size_t i = 0; i < speeches_.size(); ++i)
+        if (speeches_[i].speaker == speaker) {
+            if (onLineEnd) onLineEnd(speaker);
+            speeches_.erase(speeches_.begin() + long(i));
+            break;
+        }
+    if (d->flags & 0x04) saidOnce_.insert(d->formId);
+    char b[16];
+    std::snprintf(b, sizeof b, "%08X", d->formId);
+    trace("Say " + name(speaker) + " " + name(topic) + " INFO " + b);
+    if (!d->beginScript.empty() && depth_ < 32) {
+        ++depth_;
+        ScriptLocals tmp;
+        std::string err;
+        if (!runScript(d->beginScript, tmp, speaker, *this, 0xFFFF, &err)) trace("  error al empezar: " + err);
+        --depth_;
+    }
+    Speech s;
+    s.speaker = speaker;
+    s.target = target;
+    s.topic = topic;
+    s.info = d->formId;
+    speeches_.push_back(s);
+    advanceSpeech(speeches_.size() - 1);
+    return true;
+}
+
+void QuestRuntime::advanceSpeech(size_t i) {
+    Speech& s = speeches_[i];
+    const DialogInfo& d = db_.infos.at(s.info);
+    if (s.next >= d.responses.size()) {
+        finishSpeech(i);
+        return;
+    }
+    Line l;
+    l.speaker = s.speaker;
+    l.target = s.target;
+    l.topic = s.topic;
+    l.info = s.info;
+    l.response = &d.responses[s.next];
+    l.index = s.next;
+    l.count = d.responses.size();
+    float dur = onLine ? onLine(l) : 0;
+    // Sin voz: lo que se tarda en leer el subtítulo
+    if (dur <= 0) dur = std::max(2.0f, 0.07f * float(l.response->text.size()));
+    s.left = dur;
+    ++s.next;
+}
+
+void QuestRuntime::finishSpeech(size_t i) {
+    Speech s = speeches_[i];
+    speeches_.erase(speeches_.begin() + long(i));
+    if (onLineEnd) onLineEnd(s.speaker);
+    const DialogInfo& d = db_.infos.at(s.info);
+    if (!d.endScript.empty() && depth_ < 32) {
+        ++depth_;
+        ScriptLocals tmp;
+        std::string err;
+        if (!runScript(d.endScript, tmp, s.speaker, *this, 0xFFFF, &err)) trace("  error al acabar: " + err);
+        --depth_;
+    }
+    // SayToDone del que habla, con este tema
+    auto sc = refScript_.find(s.speaker);
+    if (sc != refScript_.end()) {
+        uint32_t prev = doneTopic_;
+        doneTopic_ = s.topic;
+        runObjectScript(s.speaker, sc->second, 7 /* SayToDone */);
+        doneTopic_ = prev;
+    }
+}
+
+void QuestRuntime::tickSpeech(float dt) {
+    for (size_t i = 0; i < speeches_.size();) {
+        uint32_t who = speeches_[i].speaker;
+        speeches_[i].left -= dt;
+        if (speeches_[i].left > 0) {
+            ++i;
+            continue;
+        }
+        size_t before = speeches_.size();
+        advanceSpeech(i);
+        // Si sigue en la misma posición y es del mismo, pasa al siguiente; si se quitó, la posición vale
+        if (speeches_.size() == before && i < speeches_.size() && speeches_[i].speaker == who) ++i;
+    }
 }
 
 void QuestRuntime::runMenuMode() {
@@ -181,6 +364,9 @@ bool QuestRuntime::runObjectScript(uint32_t ref, uint32_t scriptId, uint16_t blo
 
 bool QuestRuntime::blockMatches(uint16_t blockType, const std::vector<ScriptArg>& params, uint16_t wanted) {
     if (blockType != wanted) return false;
+    // SayToDone con tema: solo el de lo que se acaba de decir
+    if (wanted == 7 && !params.empty() && params[0].kind == ScriptArg::kForm && params[0].form)
+        return params[0].form == doneTopic_;
     // OnActivate / OnTrigger... con parámetro: solo si quien lo hace es ese
     if (!params.empty() && params[0].kind == ScriptArg::kForm && params[0].form && actionRef_ &&
         (wanted == 2 || wanted == 24 || wanted == 26 || wanted == 27))
@@ -203,6 +389,16 @@ double QuestRuntime::call(const ScriptCall& c) {
     if (c.op == o.getActionRef) return double(actionRef_);
     if (c.op == o.isActionRef) return actionRef_ && actionRef_ == form(c, 0);
     if (c.op == o.getSelf) return double(c.self);
+    if (c.op == o.say) { say(c.target ? c.target : c.self, 0, form(c, 0)); return 0; }
+    if (c.op == o.sayTo) { say(c.target ? c.target : c.self, form(c, 0), form(c, 1)); return 0; }
+    if (c.op == o.getIsVoiceType) return voiceTypeOf(c.target) == form(c, 0);
+    if (c.op == o.getPCIsSex) return playerFemale == (num(c, 0) != 0);
+    if (c.op == o.getIsSex) return isFemale(c.target) == (num(c, 0) != 0);
+    if (c.op == o.sexChange) {
+        playerFemale = num(c, 0) != 0;
+        trace(std::string("SexChange: el jugador es ") + (playerFemale ? "mujer" : "hombre"));
+        return 0;
+    }
     if (world_) return world_->call(c);
     return 0;
 }

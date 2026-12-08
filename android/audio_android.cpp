@@ -215,4 +215,8 @@ void playSound(uint32_t sounFormId, const float* pos) {
     if (g) g->world->playSound(sounFormId, pos);
 }
 
+float playVoice(const std::string& path, const std::string& suffix, const float* pos) {
+    return g ? g->world->playVoice(path, suffix, pos) : 0.0f;
+}
+
 }  // namespace f3a

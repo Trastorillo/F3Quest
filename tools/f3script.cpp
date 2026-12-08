@@ -354,7 +354,14 @@ public:
     double call(const ScriptCall& c) override {
         std::string f = funcLabel(c.op);
         ++counts[f];
-        if (f == "GetButtonPressed") return -1;
+        if (f == "GetButtonPressed") {
+            int b = button;
+            button = -1;
+            return b;
+        }
+        if (f == "ShowMessage") button = answer;  // el jugador contesta enseguida
+        if (f == "ShowRaceMenu" || f == "ShowNameMenu" || f == "ShowSpecialMenu" || f == "ShowTagSkillMenu")
+            menu = true;  // el menú se abre (MenuMode) y se cierra
         if (quiet_ || f.rfind("Get", 0) == 0 || f.rfind("Is", 0) == 0 || f.rfind("Has", 0) == 0) return 0;  // consultas: no se escriben
         std::string line = "    ";
         if (c.explicitTarget) line += formName(esm_, c.target) + ".";
@@ -381,6 +388,9 @@ public:
         last_.clear();
     }
     std::map<std::string, int> counts;
+    int answer = 0;   // botón que elige el jugador en los mensajes
+    int button = -1;
+    bool menu = false;
 
 private:
     const EsmFile& esm_;
@@ -438,10 +448,37 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             world.flush();
             std::printf("[%6.2f] %s\n", t, s.c_str());
         };
+        world.answer = argc > 5 ? std::atoi(argv[5]) : 0;  // 0 chico, 1 chica
+        // Actores con guion de la celda del nacimiento
+        std::vector<std::pair<uint32_t, uint32_t>> actors;
+        if (const Record* cell = esm.byEditorId("Vault101d")) {
+            const auto& groups = esm.groups();
+            for (const Record& r : esm.records()) {
+                if (r.type != fourcc("ACHR") && r.type != fourcc("ACRE")) continue;
+                if (r.parentGroup < 0) continue;
+                const Group& g = groups[size_t(r.parentGroup)];
+                if ((g.type != kGroupCellPersistent && g.type != kGroupCellTemporary) || g.label != cell->formId) continue;
+                uint32_t sc = scriptOfBase(esm, rt.baseOf(r.formId));
+                if (sc) actors.push_back({r.formId, sc});
+            }
+        }
+        std::printf("%zu actores con guion en Vault101d\n", actors.size());
+        rt.setActors(actors);
+        rt.onLine = [&](const QuestRuntime::Line& l) {
+            world.flush();
+            std::printf("[%6.2f]   %s: \"%s\"\n", t, formName(esm, l.speaker).c_str(), l.response->text.c_str());
+            return 0.0f;
+        };
         rt.newGame();
         rt.startQuest(cg00->formId);
         rt.runMenuMode();
-        for (; t < total; t += step) rt.tick(step);
+        for (; t < total; t += step) {
+            rt.tick(step);
+            if (world.menu) {
+                world.menu = false;
+                rt.runMenuMode();
+            }
+        }
         world.flush();
         std::printf("al cabo de %.0f s:", total);
         for (const char* n : {"CG00", "CG01", "CG02", "CG03", "CG04", "CGTutorial"})
@@ -562,12 +599,12 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                         t != db.topics.end() ? t->second.name.c_str() : "", list.size());
             for (const DialogInfo* d : list) {
                 if (shown++ >= maxInfos) continue;
-                std::printf("  INFO %08X flags=%04X respuestas=%zu", d->formId, d->flags, d->responses.size());
+                std::printf("  INFO %08X flags=%04X respuestas=%zu previa=%08X", d->formId, d->flags, d->responses.size(), d->prevInfo);
                 if (d->speaker) std::printf(" habla=%s", formName(esm, d->speaker).c_str());
                 std::printf("\n");
                 for (const Condition& c : d->conditions) std::printf("    si %s\n", condText(esm, db, c).c_str());
                 for (const Response& r : d->responses)
-                    std::printf("    %u: (%zu caracteres, emoción %u %d)\n", r.number, r.text.size(), r.emotionType, r.emotionValue);
+                    std::printf("    %u: \"%s\" (emoción %u %d)\n", r.number, r.text.c_str(), r.emotionType, r.emotionValue);
                 for (uint32_t c : d->choices) std::printf("    opción -> %s\n", formName(esm, c).c_str());
                 for (uint32_t c : d->addTopics) std::printf("    añade tema %s\n", formName(esm, c).c_str());
                 if (!d->beginScript.empty()) { std::printf("    al empezar:\n"); printScript(esm, d->beginScript, "      ", false); }

@@ -35,5 +35,7 @@ void update(float dt);
 void door(uint32_t doorBaseId, const float pos[3], bool opening);
 // Un sonido (SOUN) de un guion: en pos, o sin posición si pos es nullptr
 void playSound(uint32_t sounFormId, const float* pos);
+// Una voz de diálogo (ver SoundWorld::playVoice); devuelve su duración en segundos, 0 si no hay
+float playVoice(const std::string& path, const std::string& suffix, const float* pos);
 
 }  // namespace f3a

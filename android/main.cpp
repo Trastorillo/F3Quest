@@ -36,6 +36,7 @@
 #include <unordered_map>
 #include "world/player_body.h"
 #include "pipboy.h"
+#include "subtitles.h"
 #include "exterior_gl.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
@@ -337,6 +338,8 @@ struct App {
     float crouchView = 0;   // unidades del juego que se baja la vista ahora (suavizado)
     float moveVel[2] = {0, 0};  // velocidad del stick en el último fotograma (unidades/s), para las piernas
     PipBoy pip;  // menú de muñeca
+    Subtitles subs;  // subtítulos del diálogo y mensajes de los guiones
+    bool swallowUse = false;  // A o el gatillo se usaron en un mensaje: no cuentan hasta soltarlos
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
     bool useLatched = false;
     int aimedDoor = -1;
@@ -1029,6 +1032,7 @@ bool initXr(App& app) {
     app.uSkinned = glGetUniformLocation(app.program, "uSkinned");
     app.uBones = glGetUniformLocation(app.program, "uBones");
     pipboyInitGl(app.pip);
+    subtitlesInitGl(app.subs);
     return true;
 }
 
@@ -1205,8 +1209,9 @@ void doorDefault(App& app, const f3::Door& d) {
 
 // ---------------------------------------------------------------- guiones (partida nueva)
 // El mundo que ven los guiones de misión y de objeto (src/script/quest_runtime.h). Funciona en la celda interior
-// cargada: activar y desactivar referencias, MoveTo, abrir puertas, sonidos y las consultas más usadas. Lo que
-// aún no hace (diálogo, paquetes de IA, menús, efectos de imagen) solo se apunta en el registro.
+// cargada: activar y desactivar referencias, MoveTo, abrir puertas, sonidos, mensajes con botones y las consultas
+// más usadas. El diálogo (Say, SayTo) lo lleva QuestRuntime; aquí se ponen sus subtítulos y su voz. Lo que aún no
+// hace (paquetes de IA, menús de personaje, efectos de imagen) solo se apunta en el registro.
 
 namespace fn {
 // Opcodes por nombre (tabla propia, src/script/opcodes_table.inc)
@@ -1219,6 +1224,8 @@ const uint16_t enable = f3::opcodeByName("Enable"), disable = f3::opcodeByName("
                getIsID = f3::opcodeByName("GetIsID"), getIsReference = f3::opcodeByName("GetIsReference"),
                getPos = f3::opcodeByName("GetPos"), getButtonPressed = f3::opcodeByName("GetButtonPressed"),
                disableControls = f3::opcodeByName("DisablePlayerControls"),
+               showMessage = f3::opcodeByName("ShowMessage"), showRaceMenu = f3::opcodeByName("ShowRaceMenu"),
+               showNameMenu = f3::opcodeByName("ShowNameMenu"),
                enableControls = f3::opcodeByName("EnablePlayerControls");
 }  // namespace fn
 
@@ -1233,6 +1240,13 @@ struct ScriptGame : f3::WorldHost {
     std::string pendingCell;                      // MoveTo del jugador a otra celda: se hace tras el guion
     float pendingPos[3] = {0, 0, 0}, pendingYaw = 0;
     bool hasPending = false;
+    float noticeTime = 0;     // aviso de ShowMessage sin botones: segundos que le quedan
+    int button = -1;          // botón elegido en el último mensaje (GetButtonPressed lo consume)
+    bool menuPending = false; // un guion abrió un menú (raza, nombre): se corre su MenuMode y se da por cerrado
+    // Actores con guion de la celda: se rehace al cambiar de celda o al activar o desactivar algo
+    const Loaded* actorsFor = nullptr;
+    int enableVersion = 0, actorsVersion = -1;
+    std::unordered_map<uint32_t, uint32_t> baseScripts;
 
     explicit ScriptGame(App& a) : app(a) {}
 
@@ -1331,6 +1345,68 @@ struct ScriptGame : f3::WorldHost {
             ps[i].hidden = !on;
             app.loaded->collision.setEnabled(int(i), on);
         }
+        ++enableVersion;
+    }
+
+    // Subregistro de un registro (el primero de ese tipo) como texto
+    std::string subText(uint32_t id, uint32_t type) const {
+        const f3::Record* r = rec(id);
+        if (!r) return "";
+        std::vector<f3::SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (!app.esm->subRecords(*r, subs, scratch)) return "";
+        for (const f3::SubRecord& s : subs)
+            if (s.type == type && s.size) return std::string((const char*)s.data, strnlen((const char*)s.data, s.size));
+        return "";
+    }
+    uint32_t scriptOfBase(uint32_t base) {
+        auto it = baseScripts.find(base);
+        if (it != baseScripts.end()) return it->second;
+        uint32_t sc = 0;
+        if (const f3::Record* r = rec(base)) {
+            std::vector<f3::SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            if (app.esm->subRecords(*r, subs, scratch))
+                for (const f3::SubRecord& s : subs)
+                    if (s.type == f3::fourcc("SCRI") && s.size >= 4) std::memcpy(&sc, s.data, 4);
+        }
+        baseScripts[base] = sc;
+        return sc;
+    }
+    // Actores activados de la celda con guion: su GameMode corre cada fotograma (los desactivados no)
+    void refreshActors() {
+        if (!app.loaded || (actorsFor == app.loaded.get() && actorsVersion == enableVersion)) return;
+        actorsFor = app.loaded.get();
+        actorsVersion = enableVersion;
+        std::vector<std::pair<uint32_t, uint32_t>> list;
+        for (const f3::Placement& p : app.loaded->scene.placements) {
+            if (!p.actor || p.disabled || !p.refId) continue;
+            if (uint32_t sc = scriptOfBase(p.baseId)) list.push_back({p.refId, sc});
+        }
+        rt->setActors(std::move(list));
+    }
+
+    // Una respuesta del diálogo: subtítulo y voz (sound\voice\<esm>\<tipo de voz>\<misión>_<tema>_<INFO>_<n>.ogg)
+    float speak(const f3::QuestRuntime::Line& l) {
+        std::string who = subText(rt->baseOf(l.speaker), f3::fourcc("FULL"));
+        subtitlesSay(app.subs, l.speaker, who, l.response->text);
+        LOGI("diálogo: %s: %s", who.c_str(), l.response->text.c_str());
+        const f3::DialogInfo& d = app.questDb->infos.at(l.info);
+        uint32_t vt = rt->voiceTypeOf(l.speaker);
+        const f3::Record* vr = rec(vt);
+        const f3::Record* qr = rec(d.quest);
+        const f3::Record* tr = rec(l.topic);
+        if (!vr || !qr || !tr) return 0;
+        char tail[40];
+        std::snprintf(tail, sizeof tail, "_%08x_%u.ogg", l.info, unsigned(l.response->number));
+        std::string path = "sound\\voice\\fallout3.esm\\" + app.esm->editorId(*vr) + "\\" + app.esm->editorId(*qr) +
+                           "_" + app.esm->editorId(*tr) + tail;
+        float pos[3];
+        bool has = l.speaker != f3::QuestRuntime::kPlayerRef && refPose(l.speaker, pos);
+        if (has) pos[2] += 100;  // la boca, no los pies
+        float dur = f3a::playVoice(path, tail, has ? pos : nullptr);
+        if (dur > 0) dur += 0.3f;  // una pausa entre frases
+        return dur;
     }
 
     void note(const std::string& what) {
@@ -1447,7 +1523,41 @@ struct ScriptGame : f3::WorldHost {
             int axis = int(c.args[0].num) - 'X';
             return axis >= 0 && axis < 3 ? p[axis] : 0;
         }
-        if (c.op == fn::getButtonPressed) return -1;  // aún no hay mensajes con botones
+        if (c.op == fn::getButtonPressed) {
+            int b = button;
+            button = -1;
+            return b;
+        }
+        if (c.op == fn::showMessage) {
+            std::string text = subText(a0, f3::fourcc("DESC"));
+            std::string title = subText(a0, f3::fourcc("FULL"));
+            if (text.empty()) text = title;
+            std::vector<std::string> buttons;
+            if (const f3::Record* r = rec(a0)) {
+                std::vector<f3::SubRecord> subs;
+                std::vector<uint8_t> scratch;
+                if (app.esm->subRecords(*r, subs, scratch))
+                    for (const f3::SubRecord& s : subs)
+                        if (s.type == f3::fourcc("ITXT") && s.size)
+                            buttons.emplace_back((const char*)s.data, strnlen((const char*)s.data, s.size));
+            }
+            LOGI("guion: mensaje \"%s\" con %zu botones", text.c_str(), buttons.size());
+            if (buttons.empty()) {
+                // Sin botones es un aviso: se enseña como un subtítulo un rato
+                subtitlesSay(app.subs, 0xFFFFFFFF, "", text);
+                noticeTime = 4;
+            } else {
+                subtitlesMessage(app.subs, text, buttons);
+            }
+            button = -1;
+            return 0;
+        }
+        if (c.op == fn::showRaceMenu || c.op == fn::showNameMenu) {
+            // Sin menús de personaje todavía: se abre y se cierra (corre su MenuMode), y se sigue igual
+            menuPending = true;
+            note(name);
+            return 0;
+        }
         if (c.op == fn::disableControls || c.op == fn::enableControls) {
             // De momento no se bloquea el movimiento: sin diálogo ni paquetes de IA, el guion no los devolvería
             controlsDisabled = c.op == fn::disableControls;
@@ -1477,6 +1587,9 @@ void updateScripts(App& app, float dt) {
         app.game = std::make_shared<ScriptGame>(app);
         app.game->rt = std::make_unique<f3::QuestRuntime>(*app.esm, *app.questDb, app.game.get());
         app.game->rt->log = [](const std::string& s) { LOGI("misiones: %s", s.c_str()); };
+        ScriptGame* g = app.game.get();
+        app.game->rt->onLine = [g](const f3::QuestRuntime::Line& l) { return g->speak(l); };
+        app.game->rt->onLineEnd = [&app](uint32_t speaker) { subtitlesEnd(app.subs, speaker); };
         app.game->rt->newGame();
         // Nadie hace StartQuest CG00: lo hace el motor en la partida nueva. Su MenuMode pone la etapa 0.
         if (const f3::Quest* q = app.questDb->questByEdid("CG00")) {
@@ -1486,7 +1599,14 @@ void updateScripts(App& app, float dt) {
         return;
     }
     if (!app.ready || !app.loaded || app.exterior.active()) return;
-    app.game->rt->tick(dt);
+    ScriptGame& g = *app.game;
+    g.refreshActors();
+    g.rt->tick(dt);
+    if (g.menuPending) {
+        g.menuPending = false;
+        g.rt->runMenuMode();
+    }
+    if (g.noticeTime > 0 && (g.noticeTime -= dt) <= 0) subtitlesEnd(app.subs, 0xFFFFFFFF);
     if (app.game->hasPending) {
         app.game->hasPending = false;
         float pos[3];
@@ -1602,6 +1722,21 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     // Sin armas todavía, el gatillo también activa (salvo con el puntero de depuración, que lo usa para marcar)
     bool usePressed = (use.isActive && use.currentState) ||
                       (fire.isActive && fire.currentState && !(app.pointerOn && app.exterior.active()));
+    // Mensaje de un guion abierto: el stick derecho arriba y abajo elige y A (o el gatillo) acepta; no se usa nada
+    if (app.subs.message) {
+        int chosen = subtitlesInput(app.subs, tv.isActive ? tv.currentState.y : 0.0f, usePressed);
+        if (chosen >= 0) {
+            if (app.game) app.game->button = chosen;
+            LOGI("guion: botón %d", chosen);
+            haptic(app, 0.4f, 40);
+        }
+        app.swallowUse = true;
+    }
+    // Lo que se apretó para un mensaje no activa nada hasta soltarlo
+    if (app.swallowUse) {
+        if (!usePressed) app.swallowUse = false;
+        usePressed = false;
+    }
 
     float dt = app.lastTime ? float(double(now - app.lastTime) * 1e-9) : 0.0f;
     app.lastTime = now;
@@ -2090,6 +2225,10 @@ void renderFrame(App& app) {
         pipboyUpdate(app.pip, app.session, app.space, fs.predictedDisplayTime, double(fs.predictedDisplayTime) * 1e-9, info);
     }
     updatePointer(app, fs.predictedDisplayTime);
+    {
+        float hp[3] = {headPos.x, headPos.y, headPos.z};
+        subtitlesUpdate(app.subs, hp, headYaw, app.animTime - animBefore);
+    }
     updateBody(app, fs.predictedDisplayTime, headYaw, headPos, app.animTime - animBefore);
     {
         XrPosef head = views[0].pose;
@@ -2232,6 +2371,7 @@ void renderFrame(App& app) {
                 Mat4 eyeVp = projection(views[e].fov, ext ? 0.1f : 0.05f, ext ? f3x::ExteriorView::kFarMeters : 400.0f) *
                              viewFromPose(views[e].pose);
                 pipboyDraw(app.pip, eyeVp.m);
+                subtitlesDraw(app.subs, eyeVp.m);
             }
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
 

@@ -137,6 +137,10 @@ public:
     void update(float dt);
     void playDoor(uint32_t doorBaseId, const float pos[3], bool opening);
     void playSound(uint32_t sounFormId, const float* pos /* nullptr: 2D */);
+    // Una voz de diálogo: fichero de los BSA (ruta exacta) o, si no está, el de su carpeta cuyo nombre acaba en
+    // suffix (los nombres largos van recortados). Devuelve su duración en segundos (0 si no hay fichero).
+    float playVoice(const std::string& path, const std::string& suffix, const float* pos /* nullptr: 2D */);
+    float voiceGain = 1.0f;
 
     const CellSounds* current() const { return cur_.get(); }
 

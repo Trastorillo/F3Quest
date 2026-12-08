@@ -54,6 +54,7 @@ const char* topicTypeName(uint8_t t) {
 
 bool QuestDb::load(const EsmFile& esm, std::string* error) {
     const auto& groups = esm.groups();
+    std::vector<uint32_t> infoOrder;  // INFO en el orden del ESM: es el orden en que se evalúan
     for (const Record& r : esm.records()) {
         if (r.type == fourcc("QUST"))
             loadQuest(esm, r);
@@ -67,9 +68,11 @@ bool QuestDb::load(const EsmFile& esm, std::string* error) {
             if (r.parentGroup >= 0 && groups[size_t(r.parentGroup)].type == kGroupTopicChildren)
                 topic = groups[size_t(r.parentGroup)].label;
             loadInfo(esm, r, topic);
+            infoOrder.push_back(r.formId);
         }
     }
-    for (auto& [id, info] : infos) {
+    for (uint32_t id : infoOrder) {
+        const DialogInfo& info = infos.at(id);
         auto t = topics.find(info.topic);
         if (t != topics.end()) t->second.infos.push_back(id);
         if (info.quest) infosByQuest[info.quest].push_back(id);

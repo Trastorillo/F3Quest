@@ -660,4 +660,36 @@ void SoundWorld::playSound(uint32_t sounFormId, const float* pos) {
     mixer_.play(pcm, p);
 }
 
+float SoundWorld::playVoice(const std::string& path, const std::string& suffix, const float* pos) {
+    std::string file = BsaArchive::normalize(path);
+    if (!files_.hasArchived(file)) {
+        file.clear();
+        size_t slash = path.find_last_of("\\/");
+        std::string sfx = BsaArchive::normalize(suffix);
+        if (slash != std::string::npos && !sfx.empty())
+            for (const std::string& f : files_.listArchived(path.substr(0, slash)))
+                if (f.size() >= sfx.size() && f.compare(f.size() - sfx.size(), sfx.size(), sfx) == 0) {
+                    file = f;
+                    break;
+                }
+        if (file.empty()) return 0;
+    }
+    // Las voces no se guardan en la caché: cada una suena una vez
+    std::vector<uint8_t> bytes;
+    if (!files_.readArchived(file, bytes)) return 0;
+    auto pcm = std::make_shared<Pcm>();
+    if (!decode(bytes.data(), bytes.size(), *pcm)) return 0;
+    VoiceParams p;
+    p.gain = voiceGain;
+    if (pos) {
+        std::memcpy(p.pos, pos, sizeof(p.pos));
+        p.positional = true;
+        p.minDist = 150;
+        p.maxDist = 3000;
+    }
+    float seconds = float(pcm->seconds());
+    mixer_.play(pcm, p);
+    return seconds;
+}
+
 }  // namespace f3::audio

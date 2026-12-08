@@ -105,6 +105,40 @@ Orden: `f3info opcount <esm> CG00 CG01 CG02 CG03 CG04 CGTutorial --celdas Vault1
 - `f3info partidavista <Data> 25 v.png` hace lo mismo en el PC sobre Vault101d y pinta lo que ve el jugador: la
   sala del parto, a la altura del bebé, con un personaje de pie al lado.
 
+## Diálogo (fase 4, 9 de diciembre de 2026)
+
+- **Orden de las INFO.** En Fallout3.esm no traen PNAM: el orden en que se evalúan es el del fichero. QuestDb las
+  guardaba recorriendo un `unordered_map` y salían desordenadas; ahora siguen el orden del ESM.
+- **QuestRuntime** lleva el diálogo:
+  - `Say` y `SayTo` eligen la primera INFO del tema que cumple tres cosas: sus condiciones pasan (sujeto: el que
+    habla; objetivo: a quien habla), su misión está activa y no es una "di una vez" ya dicha.
+  - Las INFO aleatorias seguidas forman un grupo y se elige una al azar.
+  - Al elegirla se corre su guion de inicio. Sus respuestas se dicen una tras otra (`onLine` devuelve cuánto dura
+    cada una; sin voz, lo que se tarda en leerla).
+  - Al terminar se corre su guion de fin y el bloque `SayToDone <tema>` del que habla.
+  - Funciones de condición nuevas: GetIsVoiceType (VTCK de la base), GetIsSex, GetPCIsSex y SexChange.
+  - `setActors()`: los actores con guion de la celda corren su GameMode en cada tick. Es lo que hace hablar a
+    CG00DadREF y CG00MomREF: su `doTalk` lo ponen las etapas y los guiones de fin de las INFO.
+- **En las gafas** (`ScriptGame` en android/main.cpp y android/subtitles.*):
+  - Subtítulos en un panel flotante, por debajo de la vista, que sigue a la cabeza con retraso. Llevan el nombre
+    del que habla (FULL de su base).
+  - La voz sale de "Fallout - Voices.bsa": `sound\voice\fallout3.esm\<tipo de voz>\<misión>_<tema>_<INFO>_<n>.ogg`.
+    Si el nombre va recortado, se busca el fichero de esa carpeta acabado en `_<INFO>_<n>.ogg`. Suena en la
+    posición del que habla.
+  - ShowMessage con botones (elegir sexo): el panel enseña el texto y las opciones. Se elige con el stick derecho
+    arriba y abajo y se acepta con A o el gatillo; GetButtonPressed devuelve la elegida.
+  - ShowRaceMenu y ShowNameMenu aún no tienen menú: se abren y se cierran enseguida (corre su MenuMode) y la
+    escena sigue.
+  - La tipografía 5×7 del Pip-Boy pasa a android/font5x7.* para que la usen los dos paneles; tiene también ' " ; *.
+- **En el PC:** `f3info partida <esm> 120 0.05 [0 chico | 1 chica]` simula la escena del nacimiento entera. CG00 va
+  de la etapa 0 a la 100 con las 17 frases de James y Catherine en orden (cambian según el sexo elegido). Después
+  arranca CG01 (el primer cumpleaños), donde CG01DadSpeech aún no encuentra INFO porque el simulador no sabe en
+  qué celda está nadie.
+- **Pendiente del diálogo:**
+  - conversaciones con el jugador (temas con opciones TCLT, StartConversation);
+  - la voz se decodifica en el hilo principal (un tirón de unos ms por frase);
+  - los labios (.lip) no se usan.
+
 ## Siguiente paso (donde se pausó)
 
 1. ~~**Intérprete.**~~ Hecho (ver arriba). Lo que se planeó: escribir `src/script/vm.cpp`. Hace:
@@ -118,10 +152,11 @@ Orden: `f3info opcount <esm> CG00 CG01 CG02 CG03 CG04 CGTutorial --celdas Vault1
    guiones de misión, respetando su retardo (5 s por defecto). Lo demás se pasa a un `WorldHost`.
 3. ~~**`f3info etapa <esm> <misión> <n>`.**~~ Hecho, también `f3info partida` y `f3info vmcheck`. Ejecuta en seco e imprime lo que se haría. Después, `f3info partida` para
    simular la partida nueva desde CG00.
-4. **Arranque de partida nueva en las gafas.** Después vienen:
-   - el diálogo en VR: subtítulos, opciones TCLT y voz OGG;
-   - enable/disable y MoveTo;
-   - paquetes de IA (lo mínimo).
+4. ~~**Arranque de partida nueva en las gafas.**~~ Hecho (fase 3), y también el diálogo con subtítulos y voz
+   (fase 4). Falta probarlo en las gafas. Después vienen:
+   - las opciones del jugador (TCLT) para las conversaciones de CG01 en adelante;
+   - paquetes de IA (lo mínimo);
+   - los menús de personaje (nombre, cara, S.P.E.C.I.A.L.).
 
 ## Lo más difícil
 
