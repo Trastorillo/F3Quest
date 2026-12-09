@@ -16,15 +16,14 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 
 | Tarea | Quién | Rama | Estado | Ficheros |
 |---|---|---|---|---|
-| Partida nueva jugable (CG00): mundo del juego, diálogo con voz y subtítulos, mensajes, NPC ocultos hasta que el guion los activa | Claude (hilo partida-nueva) | `claude/partida-nueva-f76925` | Falta probar en las gafas; luego se fusiona en `main` | `src/world/game_world.*`, `src/world/quest.*`, `src/script/*`, `android/main.cpp` |
+| CG01 «Baby Steps»: del final de CG00 al primer año (pantalla del salto de tiempo, jugador bebé, paquetes de IA mínimos) | Claude (hilo cg01) | `claude/cg01-*` | En curso | `src/world/game_world.*`, `src/script/*`, `android/main.cpp` |
 
-## Hecho en ramas, pendiente de entrar en `main`
+## Hecho y en `main`
 
-Todo esto va dentro de `claude/partida-nueva-f76925` y entrará en `main` con ella:
-
-- Cuerpo del jugador, salto, colisión con personajes, arma, piernas al andar (`claude/cuerpo-salto`).
-- Exteriores: texturas DXT en la GPU y paredes de las celdas vecinas (`claude/project-thread-54t8p0`).
-- Inicio del juego fases 1 y 2: lectores de misiones/diálogos/guiones e intérprete (`claude/project-thread-udgvpe`).
+- 9 dic. 2026 — Partida nueva jugable (CG00): mundo del juego, diálogo con voz y subtítulos, mensajes, NPC ocultos
+  hasta que el guion los activa, recorte por frustum y foveación. Probada en las gafas. Entraron con ella el cuerpo
+  del jugador y el salto (`claude/cuerpo-salto`), las texturas DXT de exteriores (`claude/project-thread-54t8p0`) y
+  las fases 1 y 2 de los guiones (`claude/project-thread-udgvpe`).
 
 ## Descartado (solo como referencia)
 
@@ -32,9 +31,10 @@ Todo esto va dentro de `claude/partida-nueva-f76925` y entrará en `main` con el
 
 ## Pendientes (sin asignar, por orden)
 
-1. CG01–CG04: el resto de la infancia en el Refugio (paquetes de IA, G.O.A.T., huida con combate).
-2. Caras con FaceGen y editor de cara (`ShowRaceMenu`).
-3. Criaturas: comprobarlas en las gafas (`f3info creatures`).
-4. Menú del Pip-Boy sobre el modelo del brazo.
-5. Sonido: pasos, reverberación, radio.
-6. Vídeos de los saltos de tiempo (ahora, un cartel con texto).
+1. CG02–CG04: el resto de la infancia en el Refugio (cumpleaños, G.O.A.T., huida con combate).
+2. Clima y hora del día en el exterior (ahora, luz fija de mediodía; nadie lo ha empezado).
+3. Caras con FaceGen y editor de cara (`ShowRaceMenu`).
+4. Criaturas: comprobarlas en las gafas (`f3info creatures`).
+5. Menú del Pip-Boy sobre el modelo del brazo.
+6. Sonido: pasos, reverberación, radio.
+7. Vídeos de los saltos de tiempo (ahora, un cartel con texto).
