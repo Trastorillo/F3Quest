@@ -907,6 +907,11 @@ void ExteriorView::uploadTerrain(Cell& c) {
     constexpr int kQv = f3::kQuadSide * f3::kQuadSide;
     std::vector<uint8_t> v(size_t(4 * kQv) * kStride, 0);
     std::vector<uint16_t> idx;
+    // Faldón: en los bordes de la celda, una tira que cuelga kSkirt unidades. Tapa las rendijas con el LOD de al
+    // lado, que tiene menos vértices y no casa con este borde. Mismos datos que el vértice del borde, más abajo.
+    constexpr float kSkirt = 384.0f;
+    std::vector<uint8_t> skirt;
+    std::vector<std::pair<int, std::vector<uint16_t>>> skirtIdx;  // por cuadrante, sus triángulos del faldón
     for (int q = 0; q < 4; ++q) {
         const f3::TerrainQuadrant& Q = t.quad[q];
         int c0 = (q & 1) ? f3::kQuadSide - 1 : 0, r0 = (q & 2) ? f3::kQuadSide - 1 : 0;
@@ -930,6 +935,33 @@ void ExteriorView::uploadTerrain(Cell& c) {
                 uint16_t v01 = uint16_t(v00 + f3::kQuadSide), v11 = uint16_t(v01 + 1);
                 idx.insert(idx.end(), {v00, v10, v11, v00, v11, v01});
             }
+        // Bordes de la celda que toca este cuadrante: sur u oeste (lado 0) o norte o este (lado 16)
+        std::vector<uint16_t> si;
+        const int last = f3::kQuadSide - 1;
+        for (int e = 0; e < 2; ++e) {
+            bool row = e == 0;  // e 0: borde sur/norte (fila fija); e 1: oeste/este (columna fija)
+            int fixed = row ? ((q & 2) ? last : 0) : ((q & 1) ? last : 0);
+            uint16_t first = uint16_t(4 * kQv + skirt.size() / kStride);
+            for (int k = 0; k <= last; ++k) {
+                int li = row ? fixed * f3::kQuadSide + k : k * f3::kQuadSide + fixed;
+                const uint8_t* src = &v[size_t(q * kQv + li) * kStride];
+                size_t at = skirt.size();
+                skirt.insert(skirt.end(), src, src + kStride);
+                float z;
+                std::memcpy(&z, &skirt[at + 8], 4);
+                z -= kSkirt;
+                std::memcpy(&skirt[at + 8], &z, 4);
+            }
+            for (int k = 0; k < last; ++k) {
+                int la = row ? fixed * f3::kQuadSide + k : k * f3::kQuadSide + fixed;
+                int lb = row ? fixed * f3::kQuadSide + k + 1 : (k + 1) * f3::kQuadSide + fixed;
+                uint16_t a = uint16_t(q * kQv + la), b = uint16_t(q * kQv + lb);
+                uint16_t a2 = uint16_t(first + k), b2 = uint16_t(first + k + 1);
+                // Las dos caras: se ve desde fuera sea cual sea el borde
+                si.insert(si.end(), {a, b, b2, a, b2, a2, a, b2, b, a, a2, b2});
+            }
+        }
+        skirtIdx.emplace_back(q, std::move(si));
         auto texOf = [&](int ti) -> GLuint {
             if (ti < 0) return 0;
             auto it = textures_.find(t.textures[size_t(ti)]);
@@ -938,6 +970,19 @@ void ExteriorView::uploadTerrain(Cell& c) {
         c.quadTex[q][0] = texOf(Q.baseTexture);
         c.quadLayers[q] = Q.layerCount;
         for (int l = 0; l < Q.layerCount; ++l) c.quadTex[q][1 + l] = texOf(Q.layerTexture[l]);
+    }
+    // Los índices quedan por cuadrante: su rejilla y luego su faldón, para pintarlo con las mismas texturas
+    {
+        std::vector<uint16_t> all;
+        constexpr int kPerQuad = (f3::kQuadSide - 1) * (f3::kQuadSide - 1) * 6;
+        for (int q = 0; q < 4; ++q) {
+            c.quadFirst[q] = int(all.size());
+            all.insert(all.end(), idx.begin() + q * kPerQuad, idx.begin() + (q + 1) * kPerQuad);
+            all.insert(all.end(), skirtIdx[size_t(q)].second.begin(), skirtIdx[size_t(q)].second.end());
+            c.quadCount[q] = int(all.size()) - c.quadFirst[q];
+        }
+        idx.swap(all);
+        v.insert(v.end(), skirt.begin(), skirt.end());
     }
     glGenVertexArrays(1, &c.tVao);
     glBindVertexArray(c.tVao);
@@ -1027,8 +1072,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
                 glBindTexture(GL_TEXTURE_2D, c.quadTex[q][u] ? c.quadTex[q][u] : fallbackTex_);
             }
             glUniform1i(tu_.layers, c.quadLayers[q]);
-            constexpr GLsizei kPerQuad = (f3::kQuadSide - 1) * (f3::kQuadSide - 1) * 6;
-            glDrawElements(GL_TRIANGLES, kPerQuad, GL_UNSIGNED_SHORT, (void*)(size_t(q) * kPerQuad * 2));
+            glDrawElements(GL_TRIANGLES, c.quadCount[q], GL_UNSIGNED_SHORT, (void*)(size_t(c.quadFirst[q]) * 2));
         }
     }
     glActiveTexture(GL_TEXTURE0);

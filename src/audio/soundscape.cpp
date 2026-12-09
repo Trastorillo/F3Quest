@@ -215,7 +215,7 @@ std::shared_ptr<const Pcm> loadSound(const SoundFiles& files, PcmCache& cache, c
 // ---------------------------------------------------------------- celda
 // Común a interiores y exteriores: espacio acústico, música, regiones (exterior) y referencias de la celda
 static void gatherFromCell(const EsmFile& esm, const SoundFiles& files, PcmCache& cache, const Record* cell,
-                           CellSounds& out, std::mt19937& rng) {
+                           CellSounds& out, std::mt19937& rng, const std::vector<const Record*>* extraRefs = nullptr) {
     out.found = true;
     out.cellFormId = cell->formId;
 
@@ -307,7 +307,9 @@ static void gatherFromCell(const EsmFile& esm, const SoundFiles& files, PcmCache
         }
         return it->second.id ? &it->second : nullptr;
     };
-    for (const Record* ref : esm.cellChildren(*cell)) {
+    std::vector<const Record*> refs = esm.cellChildren(*cell);
+    if (extraRefs) refs.insert(refs.end(), extraRefs->begin(), extraRefs->end());
+    for (const Record* ref : refs) {
         if (ref->type != fourcc("REFR")) continue;
         uint32_t base = 0;
         float pos[3] = {0, 0, 0};
@@ -373,6 +375,42 @@ bool gatherCellSounds(const EsmFile& esm, const SoundFiles& files, PcmCache& cac
     return true;
 }
 
+// Referencias persistentes de un espacio de mundo (las de su celda persistente, que no tiene coordenadas), por la
+// celda en la que caen según su posición. Se calcula una vez por mundo y se guarda.
+static const std::vector<const Record*>* persistentRefsAt(const EsmFile& esm, uint32_t worldId, int x, int y) {
+    using Map = std::map<std::pair<int, int>, std::vector<const Record*>>;
+    static std::mutex mu;
+    static std::map<std::pair<const EsmFile*, uint32_t>, Map> cache;
+    std::lock_guard<std::mutex> lk(mu);
+    auto key = std::make_pair(&esm, worldId);
+    auto it = cache.find(key);
+    if (it == cache.end()) {
+        Map m;
+        const auto& groups = esm.groups();
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        for (const Record& c : esm.records()) {
+            // La celda persistente cuelga directamente del GRUP del mundo
+            if (c.type != fourcc("CELL") || c.parentGroup < 0) continue;
+            const Group& g = groups[size_t(c.parentGroup)];
+            if (g.type != kGroupWorldChildren || g.label != worldId) continue;
+            for (const Record* r : esm.cellChildren(c)) {
+                if (r->type != fourcc("REFR") || !esm.subRecords(*r, subs, scratch)) continue;
+                for (const SubRecord& s : subs)
+                    if (s.type == fourcc("DATA") && s.size >= 12) {
+                        int cx = int(std::floor(rdf(s.data) / 4096.0f)), cy = int(std::floor(rdf(s.data + 4) / 4096.0f));
+                        m[{cx, cy}].push_back(r);
+                        break;
+                    }
+            }
+        }
+        // Sin límite de tamaño: un mundo por partida, y son solo punteros
+        it = cache.emplace(key, std::move(m)).first;
+    }
+    auto c = it->second.find({x, y});
+    return c == it->second.end() ? nullptr : &c->second;
+}
+
 bool gatherExteriorSounds(const EsmFile& esm, const SoundFiles& files, PcmCache& cache, uint32_t cellFormId,
                           CellSounds& out, uint32_t seed) {
     out = CellSounds{};
@@ -381,7 +419,21 @@ bool gatherExteriorSounds(const EsmFile& esm, const SoundFiles& files, PcmCache&
     const Record* cell = esm.byFormId(cellFormId);
     if (!cell || cell->type != fourcc("CELL")) return false;
     out.cell = esm.editorId(*cell);
-    gatherFromCell(esm, files, cache, cell, out, rng);
+    // Coordenadas de la celda (XCLC) para añadir las referencias persistentes del mundo que caen en ella: muchas
+    // fuentes de sonido (hogueras, radios, máquinas) son persistentes y no cuelgan de la celda.
+    const std::vector<const Record*>* extra = nullptr;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (uint32_t world = esm.worldOf(*cell); world && esm.subRecords(*cell, subs, scratch))
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("XCLC") && s.size >= 8) {
+                int32_t x, y;
+                std::memcpy(&x, s.data, 4);
+                std::memcpy(&y, s.data + 4, 4);
+                extra = persistentRefsAt(esm, world, x, y);
+                break;
+            }
+    gatherFromCell(esm, files, cache, cell, out, rng, extra);
     return true;
 }
 

@@ -22,6 +22,18 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
     cuádruple que afina cerca del jugador, hasta 40 celdas (~2,3 km); y bloques de edificios de `...\blocks\`
     (nivel 4, más los `.high` encima) hasta 12 celdas (~700 m). Los vértices ya vienen en coordenadas del mundo. En las
     gafas, el LOD no se pinta dentro del rectángulo de celdas que ya está con detalle (se recorta en el shader).
+  - Árboles lejanos: van en los bloques de edificios (un bloque puede tener solo árboles). Se leen de
+    `...\trees\<mundo>.level8.x<X>.y<Y>.dtl` (grupos por tipo; por árbol x, y, z, giro, escala, referencia) y
+    `...\trees\treetypes.lst` (ancho, alto y rectángulo de cada tipo en el atlas
+    `textures\landscape\trees\treedeadlod.dds`; en los mundos `DLC4*`, `treeswamplod.dds`). Cada árbol son dos
+    planos cruzados con recorte por alfa, a dos caras. Un tipo del Yermo trae el rectángulo estropeado y toma el
+    de otro con las mismas medidas. `f3info lodcheck` los cuenta (~4000 alrededor de una celda) y
+    `f3info ddspng <Data> <textura> <salida.png> [alfa]` vuelca el atlas.
+  - Rendijas: el terreno de LOD lleva un faldón (una tira que cuelga del borde del bloque, 96 unidades por celda
+    de lado) y el terreno de detalle otro de 384 unidades en el borde de cada celda; tapan las rendijas entre
+    bloques de distinto nivel y entre el detalle y el LOD.
+  - `.postapocalypse`: dos bloques de edificios junto a Megaton tienen otra versión para cuando Megaton ha
+    volado. `setLodPostApocalypse(true)` la activa (empieza apagada; falta llamarlo cuando la bomba explote).
 - `android/exterior_gl.*`: sube las celdas a la GPU poco a poco (2 texturas y 8 modelos por fotograma), comparte
   modelos y texturas entre celdas, pinta el terreno con su propio shader (base + 6 capas mezcladas por vértice),
   los objetos con luz de sol y niebla, y el agua como un plano. También las colisiones (los objetos de la celda donde
@@ -128,21 +140,24 @@ forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra f
 
 ## Pendiente / por comprobar
 
-- `kLandTextureTile` (cada cuántas unidades se repite la textura del suelo, ahora 512): ajustarlo a ojo en las
-  gafas.
-- Textura del suelo sin pintar: se prueban `landscape\dirtwasteland01.dds` y otras; `f3info exterior` dice cuál usa.
+- `kLandTextureTile` (cada cuántas unidades se repite la textura del suelo, ahora 512): en la decompilación no se
+  ha encontrado el valor; ajustarlo a ojo en las gafas.
+- Textura del suelo sin pintar: la del juego es `Landscape\DirtWasteland01.dds` (`sDefaultLandDiffuseTexture`,
+  confirmado en la decompilación), la que ya se usa.
 - Clima (por comprobar en las gafas): brillo de día y de noche, el tamaño del sol, las nubes (de PC solo se ha
   visto la luz y el cielo sin nubes, con `extrender ... "6,13,18,22"`). No se hace: lluvia, relámpagos y truenos,
   la luna con sus fases, los otros efectos de los IMAD (brillo, contraste, saturación) ni la imagen base (IMGS).
   El tinte de los IMAD se toma de su primera clave.
-- Sonido: los emisores de las referencias persistentes del mundo (las que no están en la celda) no suenan.
+- Sonido: los emisores de las referencias persistentes del mundo (de la celda persistente, sin coordenadas) se
+  suman a la celda en la que caen (`gatherExteriorSounds`). En el Yermo hay pocos (dos SOUN; `f3info clima` los
+  lista). Solo suenan los de la celda del jugador, no los de las vecinas.
 - Interiores desde el Yermo (`f3info extinteriors <Data> Wasteland`): 235 puertas a 185 interiores; 177 se montan
   con suelo donde se aparece. Fallan 8 estaciones de metro (FriendshipMetro02, FriendshipMetroUtility,
   MarigoldStation01, MetroCenter08, NorthwestSenecaMetro01, WarringtonStation02, zFairfaxMetro,
   zcArlingtonToWasteland): no hay ninguna colisión en el punto de llegada (ni más arriba ni más abajo). Está en
   `collision.*`/`cell.*`, fuera de este hilo.
-- LOD: los árboles lejanos (`trees\*.dtl`) no se pintan; entre bloques de distinto nivel y en el borde con el
-  terreno de detalle puede verse alguna rendija; las variantes `.postapocalypse` no se usan.
+- LOD (por comprobar en las gafas): los árboles lejanos (planos cruzados, no giran hacia la cámara), los
+  faldones contra las rendijas. Nadie llama aún a `setLodPostApocalypse` (haría falta al volar Megaton).
 - Personajes del exterior: solo la animación de reposo (no andan, no tienen IA). Las luces de una celda no
   alumbran a los objetos de la celda de al lado.
 - Rendimiento en las Quest 3: medir con el registro (`ExteriorView::stats()`); si va justo, bajar

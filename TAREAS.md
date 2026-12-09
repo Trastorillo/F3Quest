@@ -16,7 +16,7 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 
 | Tarea | Quién | Rama | Estado | Ficheros |
 |---|---|---|---|---|
-| Exterior jugable: 1) clima y hora ✔; 2) NPC y criaturas animados y luces ✔ (los dos, falta probarlos en las gafas); 3) árboles lejanos, LOD y suelo; 4) rendimiento | Claude (hilo exterior) | `claude/exterior-016dce` | Bloques 1 y 2 hechos, esperando prueba | `src/world/exterior.*`, `src/world/weather.*`, `android/exterior_gl.*`, `src/audio/*`, `android/audio_android.*`, `tools/*`, `EXTERIORES.md` |
+| Exterior jugable: 1) clima y hora ✔; 2) NPC y criaturas animados y luces ✔; 3) árboles lejanos, LOD y suelo ✔ (los tres, falta probarlos en las gafas); 4) rendimiento | Claude (hilo exterior) | `claude/exterior-016dce` | Bloques 1, 2 y 3 hechos, esperando prueba | `src/world/exterior.*`, `src/world/weather.*`, `android/exterior_gl.*`, `src/audio/*`, `android/audio_android.*`, `tools/*`, `EXTERIORES.md` |
 | CG01 «Baby Steps»: del final de CG00 al primer año (pantalla del salto de tiempo, jugador bebé, paquetes de IA mínimos) | Claude (hilo cg01) | `claude/cg01-*` | En curso | `src/world/game_world.*`, `src/script/*`, `android/main.cpp` |
 
 ## Hecho y en `main`

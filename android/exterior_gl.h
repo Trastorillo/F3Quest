@@ -132,6 +132,7 @@ private:
         GLuint tVao = 0, tVbo = 0, tIbo = 0;
         GLuint quadTex[4][1 + f3::kMaxLandLayers] = {};
         int quadLayers[4] = {0, 0, 0, 0};
+        int quadFirst[4] = {0, 0, 0, 0}, quadCount[4] = {0, 0, 0, 0};  // índices de cada cuadrante (con faldón)
         bool terrainUp = false;
         bool uploaded = false;
         f3::DoorAnimator doors;             // puertas de la celda que se mueven o están abiertas

@@ -104,6 +104,27 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         return 0;
     }
 
+    if (cmd == "ddspng") {
+        // f3info ddspng <Data> <textura> <salida.png> [color|alfa]: vuelca una textura de los BSA a PNG
+        if (argc < 5) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        std::vector<uint8_t> bytes;
+        Image img;
+        if (!gd.read(BsaArchive::normalize(argv[3]), bytes) || !decodeDds(bytes.data(), bytes.size(), img, 4096, &err) ||
+            img.rgba.empty()) {
+            std::fprintf(stderr, "error: %s\n", err.empty() ? "no se puede leer" : err.c_str());
+            return 1;
+        }
+        bool alpha = argc > 5 && std::string(argv[5]) == "alfa";
+        std::vector<uint8_t> rgb(size_t(img.width) * img.height * 3);
+        for (size_t i = 0; i < size_t(img.width) * img.height; ++i)
+            for (int k = 0; k < 3; ++k) rgb[i * 3 + k] = alpha ? img.rgba[i * 4 + 3] : img.rgba[i * 4 + k];
+        std::printf("%dx%d\n", img.width, img.height);
+        return writePng(argv[4], img.width, img.height, rgb) ? 0 : 1;
+    }
+
     if (cmd == "lod") {
         if (argc < 4) return 2;
         EsmFile esm;
@@ -152,7 +173,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         std::printf("hora inicial %.2f, escala %.0f\n", sky.hour(), sky.timeScale);
         {
             // Luces puntuales del mundo (referencias a LIGH), por si alguna celda las tiene
-            size_t n = 0;
+            size_t n = 0, persistentSounds = 0;
             std::map<std::string, size_t> byBase;
             std::vector<SubRecord> ss;
             std::vector<uint8_t> sc2;
@@ -164,9 +185,23 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                         std::memcpy(&b, s.data, 4);
                         const Record* br = esm.byFormId(b);
                         if (br && br->type == fourcc("LIGH")) { ++n; byBase[esm.editorId(*br)]++; }
+                        // Sonidos colocados en la celda persistente del mundo (sin XCLC): f3info sound los suma a
+                        // la celda en la que caen
+                        const Record* cell = esm.cellOf(r);
+                        if (br && br->type == fourcc("SOUN") && cell && cell->parentGroup >= 0 &&
+                            esm.groups()[size_t(cell->parentGroup)].type == kGroupWorldChildren) {
+                            for (const SubRecord& d : ss)
+                                if (d.type == fourcc("DATA") && d.size >= 12 && persistentSounds++ < 6) {
+                                    float px, py;
+                                    std::memcpy(&px, d.data, 4);
+                                    std::memcpy(&py, d.data + 4, 4);
+                                    std::printf("  sonido persistente %s en la celda %d,%d\n", esm.editorId(*br).c_str(),
+                                                int(std::floor(px / kExteriorCellSize)), int(std::floor(py / kExteriorCellSize)));
+                                }
+                        }
                     }
             }
-            std::printf("referencias a luces (LIGH) en el mundo: %zu\n", n);
+            std::printf("referencias a luces (LIGH) en el mundo: %zu; sonidos persistentes: %zu\n", n, persistentSounds);
             size_t shown = 0;
             for (auto& [k, v] : byBase)
                 if (shown++ < 12) std::printf("  %5zu %s\n", v, k.c_str());
@@ -814,7 +849,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         // Los mismos radios que las gafas (android/exterior_gl.h)
         std::vector<LodBlockId> ids = selectLod(gd, ws.editorId(), cx, cy, 40, 12, 4, 2);
         std::map<int, size_t> perLevel;
-        size_t tris = 0, objBlocks = 0, failed = 0;
+        size_t tris = 0, objBlocks = 0, failed = 0, trees = 0;
         std::map<std::string, size_t> missing;
         CellScene all;
         bool first = true;
@@ -831,9 +866,10 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             }
             if (id.kind == ExteriorKind::LodTerrain) perLevel[id.level]++;
             else ++objBlocks;
-            for (const auto& m : c.scene.models)
-                for (const auto& sh : m.shapes) {
+            for (size_t mi = 0; mi < c.scene.models.size(); ++mi)
+                for (const auto& sh : c.scene.models[mi].shapes) {
                     tris += sh.indices.size() / 3;
+                    if (c.scene.modelKeys[mi] == "arboles lejanos") trees += sh.indices.size() / 12;
                     if (id.kind == ExteriorKind::LodTerrain)
                         for (size_t k = 2; k < sh.positions.size(); k += 3) { zSum += sh.positions[k]; ++zN; }
                 }
@@ -846,8 +882,8 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         }
         std::printf("%zu bloques desde %d,%d: terreno", ids.size(), cx, cy);
         for (auto& [l, n] : perLevel) std::printf(" nivel %d: %zu,", l, n);
-        std::printf(" edificios: %zu; %zu fallidos; %zu triángulos; altura media del terreno %.0f; %.1f s\n", objBlocks,
-                    failed, tris, zN ? zSum / float(zN) : 0.0f, secs());
+        std::printf(" edificios: %zu; %zu árboles lejanos; %zu fallidos; %zu triángulos; altura media del terreno %.0f; "
+                    "%.1f s\n", objBlocks, trees, failed, tris, zN ? zSum / float(zN) : 0.0f, secs());
         for (auto& [t, n] : missing) std::printf("  textura que falta: %s\n", t.c_str());
         if (cmd == "lodcheck") return 0;
         exteriorDaylight(all);
@@ -933,7 +969,9 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                                 if (br && br->type == fourcc("LIGH")) { ++lr; le += initiallyEnabled(esm, *r); }
                             }
                     }
-                    std::printf("  referencias a luces: %zu (%zu activadas); luces montadas %zu\n", lr, le, c.scene.lights.size());
+                    std::printf("  referencias a luces: %zu (%zu activadas); luces montadas %zu; celda @%08X (para "
+                                "f3info sound)\n", lr, le, c.scene.lights.size(),
+                                ws.cell(x, y)->cell ? ws.cell(x, y)->cell->formId : 0u);
                 }
                 for (const Placement& p : c.scene.placements) {
                     lit += p.lightCount > 0;
