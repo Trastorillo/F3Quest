@@ -16,7 +16,7 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 
 | Tarea | Quién | Rama | Estado | Ficheros |
 |---|---|---|---|---|
-| CG01 «Baby Steps»: del final de CG00 al primer año (pantalla del salto de tiempo, jugador bebé, paquetes de IA mínimos) | Claude (hilo cg01) | `claude/cg01-*` | En curso | `src/world/game_world.*`, `src/script/*`, `android/main.cpp` |
+| CG01 «Baby Steps»: del final de CG00 al primer año (pantalla del salto de tiempo, jugador bebé, paquetes de IA mínimos) | Claude (hilo cg01) | `claude/cg01-48f73e` | Hecho en el PC (`f3info partida` llega a `SetStage CG02 0`); APK instalado, falta probarlo en las gafas | `src/world/game_world.*`, `src/script/quest_runtime.cpp`, `android/main.cpp`, `android/game_vr.*`, `tools/f3script.cpp` |
 
 ## Hecho y en `main`
 

@@ -350,6 +350,11 @@ struct App {
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
     bool useLatched = false;
     int aimedDoor = -1;
+    uint32_t aimedUsable = 0;  // objeto activable de la partida (el libro de CG01...) que se mira de cerca
+    // Partida: tamaño del jugador (SetScale, 0,4 de bebé en CG01) y si anda como un bebé (SetPCToddler).
+    // De bebé la vista baja a esa proporción de la altura de los ojos, se anda más despacio y no se pinta el cuerpo.
+    float playerScale = 1;
+    bool toddler = false;
     XrTime lastTime = 0;
     float animTime = 0;   // reloj de las animaciones (s)
     f3::DoorAnimator doorAnim;  // puertas de la celda interior que se están abriendo o cerrando (o abiertas)
@@ -1190,26 +1195,33 @@ int aimedDoor(const Loaded& L, const float player[3], float yaw) {
     return best;
 }
 
-void useDoor(App& app, const f3::Door& d) {
+// Puerta normal: se abre con su animación (deja pasar al acabar de abrirse) o se cierra (choca en cuanto empieza a
+// cerrarse). Si su modelo no trae animación, desaparece y deja pasar.
+void setDoorOpen(App& app, f3::Door& door, bool open) {
+    if (door.open == open) return;
     const f3::CellScene& sc = app.loaded->scene;
+    door.open = open;
+    f3a::door(door.baseId, door.placement >= 0 ? sc.placements[size_t(door.placement)].center : door.pos, door.open);
+    if (door.placement >= 0) {
+        if (app.doorAnim.start(sc, door.placement, door.open)) {
+            if (!door.open) app.loaded->collision.setEnabled(door.placement, true);
+        } else {
+            app.loaded->scene.placements[size_t(door.placement)].hidden = door.open;
+            app.loaded->collision.setEnabled(door.placement, !door.open);
+        }
+    }
+}
+
+void useDoor(App& app, const f3::Door& d) {
     LOGI("puerta %08X '%s' -> %s", d.refId, d.name.c_str(), d.destCell.c_str());
     if (!d.teleport) {
-        // Puerta normal: se abre con su animación (deja pasar al acabar de abrirse) o se cierra (choca en cuanto
-        // empieza a cerrarse). Si su modelo no trae animación, desaparece y deja pasar.
-        f3::Door& door = const_cast<f3::Door&>(d);
-        door.open = !door.open;
-        f3a::door(d.baseId, d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos, door.open);
-        if (door.placement >= 0) {
-            if (app.doorAnim.start(sc, door.placement, door.open)) {
-                if (!door.open) app.loaded->collision.setEnabled(door.placement, true);
-            } else {
-                app.loaded->scene.placements[size_t(door.placement)].hidden = door.open;
-                app.loaded->collision.setEnabled(door.placement, !door.open);
-            }
-        }
+        // En una partida decide el mundo (su guion, si está cerrada con llave) y la abre con onSetOpenState
+        if (!app.game.active() || !app.game.activate(d.refId))
+            setDoorOpen(app, const_cast<f3::Door&>(d), !d.open);
         haptic(app, 0.5f, 60);
         return;
     }
+    const f3::CellScene& sc = app.loaded->scene;
     if (!d.destInterior && d.destWorld) {
         f3a::door(d.baseId, d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos, true);
         float pos[3];
@@ -1385,6 +1397,11 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         } else if (app.crouched) {
             drop = 50;
         }
+        if (app.playerScale < 0.99f) {
+            // Bebé (CG01): los ojos a esa proporción de su altura de ahora (sentado, ya subida a la de pie)
+            float eyeUnits = headPos.y * kUnitsPerMeter + app.heightOffset;
+            drop = std::max(drop, eyeUnits * (1.0f - app.playerScale));
+        }
         app.crouchView += (drop - app.crouchView) * std::min(1.0f, dt * 6.0f);
     }
 
@@ -1417,7 +1434,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         float x = mv.currentState.x, y = mv.currentState.y;
         if (std::fabs(x) > 0.15f || std::fabs(y) > 0.15f) {
             float speed = 2.0f * kUnitsPerMeter;  // 2 m/s
-            if (app.bodyState.crouch > 0.5f) speed *= 0.6f;  // agachado se va más despacio (como en el juego)
+            if (app.toddler) speed *= 0.45f;  // un bebé no corre (CG01)
+            else if (app.bodyState.crouch > 0.5f) speed *= 0.6f;  // agachado se va más despacio (como en el juego)
             // En el espacio STAGE, adelante es -Z rotado por headYaw. En el juego, adelante (yaw 0) es +Y.
             float yaw = app.playerYaw + headYaw;
             float fx = -std::sin(yaw), fy = std::cos(yaw);   // adelante en el juego
@@ -1489,8 +1507,13 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         int aimed = aimedDoor(*app.loaded, eye, app.playerYaw + headYaw);
         if (aimed >= 0 && aimed != app.aimedDoor) haptic(app, 0.25f, 30);  // aviso suave: se puede usar
         app.aimedDoor = aimed;
+        // Objetos de la partida que se activan (el libro de CG01): si no se mira una puerta
+        uint32_t usable = aimed < 0 ? app.game.aimedUsable(eye, app.playerYaw + headYaw) : 0;
+        if (usable && usable != app.aimedUsable) haptic(app, 0.25f, 30);
+        app.aimedUsable = usable;
         bool pressed = usePressed;
         if (pressed && !app.useLatched && aimed >= 0) useDoor(app, app.loaded->scene.doors[size_t(aimed)]);
+        else if (pressed && !app.useLatched && usable && app.game.activate(usable)) haptic(app, 0.5f, 60);
         app.useLatched = pressed;
     }
 }
@@ -1616,7 +1639,9 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
                      XR_SUCCEEDED(xrLocateSpace(app.gripSpace[1], app.space, now, &loc)) && (loc.locationFlags & need) == need;
         if (rightValid) poseMatrix(loc.pose, rightHand);
     }
-    if (!app.bodyUp || !(app.ready || app.exterior.active())) {
+    if (!app.bodyUp || !(app.ready || app.exterior.active()) || app.playerScale < 0.9f) {
+        // Sin cuerpo (tampoco de bebé: el de adulto no cabe bajo unos ojos tan bajos)
+        app.bodyPalette.clear();
         updatePipPanel(app, false, Mat4::identity(), rightValid, rightHand, dt);
         return;
     }
@@ -1830,6 +1855,16 @@ void connectGame(App& app) {
         for (int i = 0; i < 3; ++i) p.center[i] += d[i];
         app.loaded->collision.setActors(sc);
     };
+    app.game.onSetOpenState = [&app](uint32_t ref, bool open) {
+        if (!app.loaded || app.exterior.active()) return;
+        for (f3::Door& d : app.loaded->scene.doors)
+            if (d.refId == ref && !d.teleport) setDoorOpen(app, d, open);
+    };
+    app.game.onPlayerScale = [&app](float scale, bool toddler) {
+        app.playerScale = std::clamp(scale, 0.2f, 1.5f);
+        app.toddler = toddler;
+        LOGI("partida: jugador a escala %.2f%s", scale, toddler ? ", de bebé" : "");
+    };
     app.game.onEnableRef = [&app](uint32_t ref, bool on) {
         int pi = placementOfRef(app, ref);
         if (pi < 0) {
@@ -1922,7 +1957,10 @@ void renderFrame(App& app) {
         XrPosef head = views[0].pose;
         head.position = headPos;
         bool cellReady = app.ready && app.loaded && !app.exterior.active();
-        app.game.update(app.animTime - animBefore, cellReady, app.player, -app.playerYaw, head, app.gameInput);
+        float body[3];
+        stageToWorld(app, headPos, body);
+        body[2] = app.player[2];
+        app.game.update(app.animTime - animBefore, cellReady, body, -app.playerYaw, head, app.gameInput);
     }
     updateBody(app, fs.predictedDisplayTime, headYaw, headPos, app.animTime - animBefore);
     {

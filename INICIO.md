@@ -133,6 +133,56 @@ Orden: `f3info opcount <esm> CG00 CG01 CG02 CG03 CG04 CGTutorial --celdas Vault1
   204.000) y `Enable` los muestra; los demás objetos desactivados siguen sin cargarse.
 - Después de CG00 sigue CG01 (cartel "1 year later" y `SetPCToddler`): ahí ya hacen falta paquetes de IA.
 
+## CG01 «Baby Steps» (rama claude/cg01-48f73e, 9 de diciembre de 2026)
+
+Medido con `f3info partida` pasado CG00: la misión se quedaba en la etapa 10 (el padre repite "You can make it!")
+porque faltaban los disparadores, los paquetes de IA del padre y activar objetos. Cómo avanza CG01:
+
+| Etapa | Quién la pone | Qué pasa |
+|---|---|---|
+| 0, 5 | CG00 etapa 100 | Padre a su marcador, `SetScale 0.4`, `SetPCToddler 1`, cartel "1 YEAR LATER" |
+| 10 | INFO del padre ("Walk to Daddy!") | Se puede andar. Objetivo: ir con papá |
+| 12 | disparador `CG01DadTrigger` (OnTriggerEnter player) | Charla; al acabar, 14 |
+| 14 → 16 | paquete `CG01DadCloseGate` (viajar; su guion POEA pone la 16) | El padre sale del parque |
+| 18 → 20 | OnPackageDone `CG01DadCloseDoor` | Cierra la puerta de la habitación con llave. Objetivo: abrir la puerta del parque |
+| 30 | OnActivate de la puerta del parque | La puerta se abre (su `Activate` sin más) |
+| 40 | disparador `CG01ExitCribTrigger` | Objetivo: mirar el libro "You're SPECIAL!" |
+| 50 | OnActivate del libro (`BabyBookActivator`) | 10 s de espera (guion de la misión) y 70 |
+| 70 → 72 | paquete `CG01DadReturn`, OnPackageDone | Vuelve el padre, abre la puerta |
+| 73 → 74 | INFO; paquete `CG01DadShowBibleVerse` (POEA) | El cuadro del Apocalipsis 21:6 |
+| 75 → 80 | INFO; `SayToDone` del padre | Escoltar (`CG01DadLeaveRoom2`): el padre espera si el jugador se queda atrás |
+| 90 → 100 | disparador `CG01EndQuestTrigger` (OnTrigger); 2,2 s | Fundido, escala 1, `SetStage CG02 0` |
+
+Lo hecho:
+
+- **Paquetes de IA mínimos** (`GameWorld::evaluatePackage` / `runPackages`): se lee PACK (tipo, PLDT, CTDA,
+  guiones POBA/POEA). Cada personaje de la celda del jugador sigue el primer paquete de su lista PKID cuyas
+  condiciones se cumplen (o el de `AddScriptPackage`), mirando otra vez cada segundo o con `EvaluatePackage`. Si
+  lleva a una referencia (PLDT 0) anda hacia ella en línea recta a 85 unidades/s (sin malla de navegación); al
+  llegar, en viajar/buscar/escoltar, corre el POEA y `OnPackageDone <paquete>`. Escoltar espera al jugador a más
+  de 350 unidades. Los demás tipos y destinos aún no. El jugador no se mueve con paquetes.
+- **Disparadores:** las referencias con caja XPRM (medias medidas, gira con la referencia) y guion con OnTrigger,
+  OnTriggerEnter u OnTriggerLeave; el jugador se prueba en dos puntos (pies y media altura).
+- **Activar:** `GameWorld::activate` corre el OnActivate; dentro de él, `Activate` sin más es lo de siempre (una
+  puerta se abre o se cierra, salvo con llave). `SetOpenState`, `Lock`/`Unlock`, `GetOpenState`, `GetLocked`.
+- **Jugador bebé:** `SetScale` (del jugador) y `SetPCToddler` pasan a la vista. En las gafas la vista baja al 40 % de
+  la altura de los ojos, se anda al 45 % de velocidad y no se pinta el cuerpo de adulto.
+- `Look` gira al personaje hacia el otro (si no va andando). Objetivos: `SetObjectiveCompleted`,
+  `CompleteAllObjectives` y un aviso con el texto del objetivo al mostrarlo.
+- Cartel del salto de tiempo: título "1 YEAR LATER" y un botón "Continuar".
+- En las gafas: las puertas normales las abre el mundo (guion, llave); el libro y otros objetos con OnActivate se
+  activan con A o el gatillo mirándolos de cerca (vibra al apuntar); el stick no anda mientras CG01 tiene los
+  controles desactivados. El mundo recibe la posición de la cabeza (en horizontal), no el centro de la zona de
+  juego.
+- `f3info partida` sigue hasta `SetStage CG02 0` (`--hasta CG03` para ir más lejos) con un piloto automático: con
+  los controles activados anda hacia el primer objetivo con destino (o al disparador más cercano en el que no ha
+  estado) y lo activa al llegar. Resultado: **CG01 entera en ~93 s** (de 109,5 a 202,2 s), 12 frases más, también
+  con `--mujer`. `f3info vmcheck`: 0 errores. `f3info refs <esm> <celda> [filtro]` lista marcadores, disparadores
+  (con su caja) y puertas.
+- Pendiente: el padre se desliza en su pose de reposo (falta la animación de andar y `PlayGroup`); atraviesa
+  paredes si el marcador está detrás de una; efectos de imagen (`imod`), `SetPCYoung`, juguetes y la silla
+  (objetivos 50-70, que la misión no exige).
+
 ## Siguiente paso (donde se pausó)
 
 1. ~~**Intérprete.**~~ Hecho (ver arriba). Lo que se planeó: escribir `src/script/vm.cpp`. Hace:

@@ -61,7 +61,7 @@ struct GameVr::Impl : public f3::GameView {
     std::shared_ptr<f3::QuestDb> db;
     std::shared_ptr<std::atomic<bool>> dbReady;
     std::unique_ptr<f3::GameWorld> world;
-    uint32_t cg00 = 0;
+    uint32_t cg00 = 0, cg01 = 0;
     bool failed = false;
 
     // Lo que se ve
@@ -89,6 +89,12 @@ struct GameVr::Impl : public f3::GameView {
     }
     void enableRef(uint32_t ref, bool on) override {
         if (owner->onEnableRef) owner->onEnableRef(ref, on);
+    }
+    void setOpenState(uint32_t ref, bool open) override {
+        if (owner->onSetOpenState) owner->onSetOpenState(ref, open);
+    }
+    void playerScale(float scale, bool toddler) override {
+        if (owner->onPlayerScale) owner->onPlayerScale(scale, toddler);
     }
     float speak(const f3::SpeechLine& l) override {
         float d = f3a::voice(l.voiceFolder, l.voiceSuffix, l.pos);
@@ -197,7 +203,39 @@ bool GameVr::requested() const { return d->db != nullptr; }
 bool GameVr::menuOpen() const { return d->world && d->world->menuOpen(); }
 
 bool GameVr::movementLocked() const {
-    return d->world && !d->world->controlsEnabled() && d->cg00 && d->world->quests().running(d->cg00);
+    // Solo en lo que ya se juega (CG00 y CG01): CG02 desactiva los controles y aún no los devuelve
+    if (!d->world || d->world->controlsEnabled()) return false;
+    const f3::QuestRuntime& q = d->world->quests();
+    return (d->cg00 && q.running(d->cg00)) || (d->cg01 && q.running(d->cg01));
+}
+
+bool GameVr::active() const { return d->world != nullptr; }
+
+bool GameVr::activate(uint32_t ref) {
+    if (!d->world || d->world->menuOpen()) return false;
+    bool handled = d->world->activate(ref);
+    GLOGI("partida: activa %08X%s", ref, handled ? "" : " (nada)");
+    return handled;
+}
+
+uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
+    if (!d->world) return 0;
+    float fx = -std::sin(yaw), fy = std::cos(yaw);
+    uint32_t best = 0;
+    float bestCos = std::cos(0.5f);  // ±29°
+    for (uint32_t id : d->world->usables()) {
+        float p[3];
+        if (!d->world->refPos(id, p)) continue;
+        float vx = p[0] - eye[0], vy = p[1] - eye[1], vz = p[2] - eye[2];
+        float dist = std::sqrt(vx * vx + vy * vy);
+        if (dist > 110.0f || vz < -80.0f || vz > 150.0f) continue;
+        float cosA = dist < 1.0f ? 1.0f : (vx * fx + vy * fy) / dist;
+        if (cosA > bestCos) {
+            bestCos = cosA;
+            best = id;
+        }
+    }
+    return best;
 }
 
 void GameVr::initGl() {
@@ -222,6 +260,7 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
     if (!s.world && !s.failed && s.dbReady && *s.dbReady && cellReady) {
         s.world = std::make_unique<f3::GameWorld>(*s.esm, *s.db, s);
         if (const f3::Quest* q = s.db->questByEdid("CG00")) s.cg00 = q->formId;
+        if (const f3::Quest* q = s.db->questByEdid("CG01")) s.cg01 = q->formId;
         s.world->setPlayerPos(player, yaw);
         if (!s.world->newGame(s.cell, "CG00")) {
             s.world.reset();
