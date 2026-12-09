@@ -16,7 +16,9 @@ pistola de 10 mm, andar y agacharse. Lo que sigue, por orden de interés:
 0b. **Rendimiento (9 de diciembre de 2026):** los interiores descartan lo que queda fuera de la vista de cada ojo
    (`android/frustum.h`, el mismo recorte que el exterior) y hay foveación fija alta y dinámica (`XR_FB_foveation`).
    Cada 5 s el registro escribe `rendimiento: fps, CPU ms, pintadas/descartadas por ojo` (`adb logcat -s F3Quest`).
-   Si sigue sin llegar a 72, el siguiente paso es la reproyección con profundidad de opengp-quest (`reproj.cpp`).
+   Medido en las gafas (escena del parto): 72 fps estables, GPU al 22-26 %, CPU 2,5-9 ms por fotograma;
+   por ojo se pintan 20-450 de las ~1.185 colocaciones. No hace falta reproyección por ahora.
+   Quedan tirones sueltos de 15-28 ms (posiblemente la decodificación síncrona de las voces OGG).
 1. Exterior: clima (CLMT/WTHR) y hora del día en vez de la luz fija de mediodía; los sonidos de la región
    según el tiempo y la hora (RDSD trae indicadores que ahora no se miran); árboles lejanos del LOD.
 2. Caras con FaceGen. Ahora todos tienen la cara por defecto de la raza.
