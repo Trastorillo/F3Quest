@@ -28,6 +28,15 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
   está el jugador; el terreno solo como suelo, nunca como pared; si se intenta andar y no se avanza 1,5 s, se sube
   al jugador encima de lo que lo atasca) y las puertas. El alfa de los colores de vértice solo se usa si el shader
   del modelo lo pide (bit 0x8 de BSShaderPPLightingProperty).
+- Personajes y criaturas: se montan como en los interiores (`addReferences`, `ActorBuilder`). Las formas con piel
+  de los que tienen animación de reposo se suben con sus huesos y pesos (hasta 64 huesos) y se deforman en la GPU
+  con el mismo shader de piel que los interiores. `ExteriorView::animate` calcula cada fotograma la pose de reposo
+  en bucle (`rigWorld`, `skinPalette`) de los que están a menos de ~43 m; los más lejanos, uno de cada 8 fotogramas.
+  `f3info exterior` cuenta personajes, animados y formas con piel (en las celdas probadas, todas caben).
+- Luces puntuales (LIGH): las de cada objeto (las 8 más fuertes de su celda, como en los interiores) y, en el
+  terreno, las 8 más fuertes de la celda; se suman a la luz del cielo ya pasada a lineal. En el Yermo hay muy pocas:
+  14 referencias a LIGH en todo el mundo (bidones con fuego y hogueras), ninguna en Megaton; las farolas y
+  ventanas brillan por su textura, no por una luz (`f3info clima <Data> <mundo>` las cuenta).
 - Giros de las referencias: R = Rx·Ry·Rz con los ángulos negados (`refMatrix` en `cell.cpp`), comprobado con
   `f3info rotcheck` (las carreteras inclinadas quedan pegadas al terreno).
 - Colisión en el exterior: paredes de la celda del jugador; suelo (con la gravedad) en esa celda, sus 8 vecinas y
@@ -134,6 +143,7 @@ forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra f
   `collision.*`/`cell.*`, fuera de este hilo.
 - LOD: los árboles lejanos (`trees\*.dtl`) no se pintan; entre bloques de distinto nivel y en el borde con el
   terreno de detalle puede verse alguna rendija; las variantes `.postapocalypse` no se usan.
-- Los personajes del exterior salen quietos (sin la piel en la GPU) y sin luces puntuales.
+- Personajes del exterior: solo la animación de reposo (no andan, no tienen IA). Las luces de una celda no
+  alumbran a los objetos de la celda de al lado.
 - Rendimiento en las Quest 3: medir con el registro (`ExteriorView::stats()`); si va justo, bajar
   `kTerrainRadius` o `kObjectRadius` en `exterior_gl.h`.

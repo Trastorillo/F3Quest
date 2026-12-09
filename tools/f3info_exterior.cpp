@@ -31,6 +31,7 @@
 #include "data/nif.h"
 #include "preview.h"
 #include "world/cell.h"
+#include "world/actor.h"
 #include "world/door_anim.h"
 #include "world/exterior.h"
 #include "world/weather.h"
@@ -149,6 +150,27 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                     c.id, c.editorId.c_str(), c.sunTex.c_str(), c.glareTex.c_str(), c.sunriseBegin, c.sunriseEnd,
                     c.sunsetBegin, c.sunsetEnd, c.volatility);
         std::printf("hora inicial %.2f, escala %.0f\n", sky.hour(), sky.timeScale);
+        {
+            // Luces puntuales del mundo (referencias a LIGH), por si alguna celda las tiene
+            size_t n = 0;
+            std::map<std::string, size_t> byBase;
+            std::vector<SubRecord> ss;
+            std::vector<uint8_t> sc2;
+            for (const Record& r : esm.records()) {
+                if (r.type != fourcc("REFR") || esm.worldOf(r) != wr->formId || !esm.subRecords(r, ss, sc2)) continue;
+                for (const SubRecord& s : ss)
+                    if (s.type == fourcc("NAME") && s.size >= 4) {
+                        uint32_t b;
+                        std::memcpy(&b, s.data, 4);
+                        const Record* br = esm.byFormId(b);
+                        if (br && br->type == fourcc("LIGH")) { ++n; byBase[esm.editorId(*br)]++; }
+                    }
+            }
+            std::printf("referencias a luces (LIGH) en el mundo: %zu\n", n);
+            size_t shown = 0;
+            for (auto& [k, v] : byBase)
+                if (shown++ < 12) std::printf("  %5zu %s\n", v, k.c_str());
+        }
         std::set<uint32_t> ids;
         for (const auto& e : c.weathers) ids.insert(e.weather);
         // Tiempos de las regiones
@@ -864,6 +886,8 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         CellScene all;
         bool firstScene = true;
         size_t placements = 0, models = 0, refs = 0, doors = 0, collTris = 0;
+        // Personajes (con y sin animación), formas con piel que caben en la GPU (64 huesos) y luces
+        size_t actors = 0, animated = 0, gpuShapes = 0, bigShapes = 0, lights = 0, lit = 0;
         std::map<std::string, size_t> missing, diag;
         float spawn[3] = {0, 0, 0};
         for (int dy = -radius; dy <= radius; ++dy)
@@ -893,6 +917,40 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                 refs += c.scene.refsTotal;
                 doors += c.scene.doors.size();
                 collTris += c.collision.triangleCount();
+                lights += c.scene.lights.size();
+                if (radius == 0) {
+                    // Referencias a LIGH de la celda: cuántas hay y cuántas están activadas al empezar
+                    size_t lr = 0, le = 0;
+                    std::vector<SubRecord> ss;
+                    std::vector<uint8_t> sc2;
+                    for (const Record* r : ws.cell(x, y)->refs) {
+                        if (r->type != fourcc("REFR") || !esm.subRecords(*r, ss, sc2)) continue;
+                        for (const SubRecord& s : ss)
+                            if (s.type == fourcc("NAME") && s.size >= 4) {
+                                uint32_t b;
+                                std::memcpy(&b, s.data, 4);
+                                const Record* br = esm.byFormId(b);
+                                if (br && br->type == fourcc("LIGH")) { ++lr; le += initiallyEnabled(esm, *r); }
+                            }
+                    }
+                    std::printf("  referencias a luces: %zu (%zu activadas); luces montadas %zu\n", lr, le, c.scene.lights.size());
+                }
+                for (const Placement& p : c.scene.placements) {
+                    lit += p.lightCount > 0;
+                    if (!p.actor) continue;
+                    ++actors;
+                    int ri = size_t(p.model) < c.scene.modelRig.size() ? c.scene.modelRig[size_t(p.model)] : -1;
+                    if (ri < 0) continue;
+                    ++animated;
+                    for (const NifShape& s : c.scene.models[size_t(p.model)].shapes) {
+                        if (!s.skinned) continue;
+                        size_t nv = s.positions.size() / 3;
+                        bool ok = !s.skin.bones.empty() && s.skin.bones.size() <= 64 &&
+                                  s.rawPositions.size() == s.positions.size() && s.skin.vBone.size() == nv * 4 &&
+                                  s.skin.vWeight.size() == nv * 4;
+                        (ok ? gpuShapes : bigShapes)++;
+                    }
+                }
                 for (const auto& p : t.textures)
                     if (!gd.exists(p)) missing[p]++;
                 for (const auto& p : c.scene.textures)
@@ -905,6 +963,8 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             }
         std::printf("total: %zu refs, %zu colocadas, %zu modelos (con repetidos entre celdas), %zu puertas, %zu "
                     "triángulos de colisión\n", refs, placements, models, doors, collTris);
+        std::printf("personajes y criaturas: %zu (%zu animados; %zu formas con piel en la GPU, %zu que no caben); %zu "
+                    "luces, %zu colocadas con luz\n", actors, animated, gpuShapes, bigShapes, lights, lit);
         for (auto& [p, n] : missing) std::printf("  textura que falta: %s\n", p.c_str());
         std::puts("resumen de lo que no se pinta:");
         for (auto& [k, n] : diag) std::printf("  %5zu  %s\n", n, k.c_str());

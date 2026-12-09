@@ -110,6 +110,7 @@ private:
         float emissive[3] = {0, 0, 0};
         float matAlpha = 1;
         int shape = -1;  // índice en NifModel::shapes (para las piezas animadas)
+        bool skinned = false;  // personaje: piel en la GPU (posiciones en espacio de la malla, huesos y pesos)
     };
     struct Model {
         std::vector<Shape> shapes;
@@ -134,7 +135,20 @@ private:
         bool terrainUp = false;
         bool uploaded = false;
         f3::DoorAnimator doors;             // puertas de la celda que se mueven o están abiertas
+        // Personajes: paleta de huesos de cada forma con piel, por colocación (filas de 4 floats, 3 por hueso)
+        std::vector<std::vector<std::vector<float>>> palettes;
+        // Luces puntuales que tocan al terreno de la celda (las más fuertes de la celda)
+        int terrainLights[f3::kMaxLightsPerObject];
+        int terrainLightCount = 0;
     };
+    float animTime_ = 0;  // reloj de las animaciones de los personajes (s)
+    static constexpr float kActorNear = 3000.0f;  // ~43 m: más cerca, la pose se calcula cada fotograma
+    float lastEye_[3] = {0, 0, 0};  // ojo del último draw()
+    bool lastEyeValid_ = false;
+    unsigned animFrame_ = 0;
+    void updateActors();
+    // Las luces de una colocación (o del terreno) a los uniformes del programa
+    void setLights(GLint count, GLint pos, GLint color, GLint radius, const f3::CellScene& sc, const int* lights, int n);
     static std::vector<std::string> texturePaths(const f3::ExteriorCell& c);
 
     void prepare(f3::ExteriorCell& c);  // hilo de carga: decodifica las texturas que aún no están
@@ -223,11 +237,13 @@ private:
     } cu_{};
     unsigned frames_ = 0;
     struct {
-        GLint vp, eye, ambient, sun, sunDir, fogColor, fog, origin, layers, base, layer[f3::kMaxLandLayers], grade;
+        GLint vp, eye, ambient, sun, sunDir, fogColor, fog, origin, layers, base, layer[f3::kMaxLandLayers], grade,
+            lightCount, lightPos, lightColor, lightRadius;
     } tu_{};
     struct {
         GLint vp, model, eye, ambient, sun, sunDir, fogColor, fog, tex, hasTex, unlit, alphaRef, matAlpha, emissive,
-            additive, tint, hole, holeBits, holeCell0, grade;
+            additive, tint, hole, holeBits, holeCell0, grade, skinned, bones, lightCount, lightPos, lightColor,
+            lightRadius;
     } ou_{};
 };
 

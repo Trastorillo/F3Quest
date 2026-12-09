@@ -9,6 +9,7 @@
 
 #include "data/dds.h"
 #include "audio_android.h"
+#include "world/actor.h"
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -22,7 +23,7 @@
 namespace f3x {
 namespace {
 
-// Tamaño máximo al decodificar: el suelo se ve de cerca; los objetos, a menos resolución para ahorrar memoria
+// TamaÃ±o mÃ¡ximo al decodificar: el suelo se ve de cerca; los objetos, a menos resoluciÃ³n para ahorrar memoria
 constexpr int kTerrainTexSize = 1024;
 constexpr int kObjectTexSize = 512;
 // Lo que se sube a la GPU por fotograma, para no dar tirones
@@ -30,7 +31,7 @@ constexpr int kTexturesPerFrame = 2;
 constexpr int kModelsPerFrame = 8;
 // Agua turbia del Potomac (multiplica al gris de "sin textura", 0,6)
 const float kWaterTint[4] = {0.27f, 0.33f, 0.28f, 0.8f};
-// Objetos pequeños (radio menor que esto) que se dejan de pintar a partir de kSmallObjectDistance
+// Objetos pequeÃ±os (radio menor que esto) que se dejan de pintar a partir de kSmallObjectDistance
 constexpr float kSmallObjectRadius = 64.0f;
 constexpr float kSmallObjectDistance = 6000.0f;
 
@@ -43,10 +44,14 @@ layout(location=3) in vec4 aW0;      // opacidad de las capas 0-3
 layout(location=4) in vec2 aW1;      // capas 4-5
 uniform mat4 uVp;
 uniform vec3 uEye;
-uniform vec3 uAmbient;               // ambiente y sol en gamma: se suman así y se pasan a lineal (como el juego)
+uniform vec3 uAmbient;               // ambiente y sol en gamma: se suman asÃ­ y se pasan a lineal (como el juego)
 uniform vec3 uSun;
 uniform vec3 uSunDir;
-uniform vec2 uOrigin;                // esquina de la celda (múltiplo de la repetición de la textura)
+uniform vec2 uOrigin;                // esquina de la celda (mÃºltiplo de la repeticiÃ³n de la textura)
+uniform int uLightCount;             // luces puntuales (lineales, se suman a la luz ya pasada a lineal)
+uniform vec3 uLightPos[8];
+uniform vec3 uLightColor[8];
+uniform float uLightRadius[8];
 out highp vec2 vUv;
 out vec3 vLit;
 out vec4 vW0;
@@ -54,7 +59,18 @@ out vec2 vW1;
 out float vDist;
 void main() {
     vUv = (aPos.xy - uOrigin) / TILE;
-    vLit = pow(min(uAmbient + uSun * max(dot(normalize(aNrm), uSunDir), 0.0), vec3(1.0)), vec3(2.2)) * aCol.rgb;
+    vec3 n = normalize(aNrm);
+    vec3 lit = pow(min(uAmbient + uSun * max(dot(n, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
+    for (int i = 0; i < 8; ++i) {
+        if (i >= uLightCount) break;
+        vec3 d = uLightPos[i] - aPos;
+        float d2 = dot(d, d);
+        float att = 1.0 - d2 / (uLightRadius[i] * uLightRadius[i]);
+        if (att <= 0.0) continue;
+        float nl = dot(n, d) / (sqrt(d2) + 1e-4);
+        if (nl > 0.0) lit += uLightColor[i] * att * nl;
+    }
+    vLit = lit * aCol.rgb;
     vW0 = aW0;
     vW1 = aW1;
     vDist = length(aPos - uEye);
@@ -73,7 +89,7 @@ uniform sampler2D uL0, uL1, uL2, uL3, uL4, uL5;
 uniform int uLayers;
 uniform vec3 uFogColor;
 uniform vec3 uFog;    // cerca, lejos, potencia
-uniform vec4 uGrade;  // tinte de la imagen: rgb y cuánto
+uniform vec4 uGrade;  // tinte de la imagen: rgb y cuÃ¡nto
 out vec4 oColor;
 float fogAmount(float d) {
     return uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - d) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
@@ -81,7 +97,7 @@ float fogAmount(float d) {
 vec3 grade(vec3 c) { return mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a); }
 void main() {
     vec3 c = texture(uBase, vUv).rgb;
-    // Las capas se pintan encima en orden, cada una con su opacidad por vértice
+    // Las capas se pintan encima en orden, cada una con su opacidad por vÃ©rtice
     if (uLayers > 0) c = mix(c, texture(uL0, vUv).rgb, vW0.x);
     if (uLayers > 1) c = mix(c, texture(uL1, vUv).rgb, vW0.y);
     if (uLayers > 2) c = mix(c, texture(uL2, vUv).rgb, vW0.z);
@@ -92,12 +108,21 @@ void main() {
     oColor = vec4(grade(mix(c, uFogColor, fogAmount(vDist))), 1.0);
 })";
 
-// Objetos: como el shader de los interiores, pero solo con el sol (sin luces puntuales ni piel)
+// Objetos: como el shader de los interiores (piel en la GPU para los personajes, luces puntuales), con la luz
+// del cielo sumada en gamma
 const char* kObjectVs = R"(#version 300 es
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNrm;
 layout(location=2) in vec2 aUv;
 layout(location=3) in vec4 aCol;
+layout(location=4) in vec4 aBone;    // Ã­ndices de hueso (bytes sin normalizar)
+layout(location=5) in vec4 aWeight;  // pesos (bytes normalizados)
+uniform int uSkinned;                // 1: personaje animado, la posiciÃ³n estÃ¡ en espacio de la malla
+uniform vec4 uBones[192];            // 3 filas (rotaciÃ³nÂ·escala | traslaciÃ³n) por hueso, hasta 64 huesos
+uniform int uLightCount;
+uniform vec3 uLightPos[8];
+uniform vec3 uLightColor[8];
+uniform float uLightRadius[8];
 uniform mat4 uVp;
 uniform mat4 uModel;
 uniform vec3 uEye;
@@ -110,10 +135,37 @@ out vec3 vLit;
 out float vDist;
 out highp vec2 vWorld;
 void main() {
-    vec4 w = uModel * vec4(aPos, 1.0);
+    vec3 pos = aPos;
+    vec3 nrm = aNrm;
+    if (uSkinned == 1) {
+        // Los 4 pesos mÃ¡s fuertes no suman 1: se normalizan (como en los interiores)
+        float tw = aWeight.x + aWeight.y + aWeight.z + aWeight.w;
+        vec4 wt = tw > 0.0 ? aWeight / tw : vec4(1.0, 0.0, 0.0, 0.0);
+        vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
+        for (int k = 0; k < 4; ++k) {
+            int b = int(aBone[k]) * 3;
+            r0 += uBones[b] * wt[k];
+            r1 += uBones[b + 1] * wt[k];
+            r2 += uBones[b + 2] * wt[k];
+        }
+        vec4 p4 = vec4(aPos, 1.0);
+        pos = vec3(dot(r0, p4), dot(r1, p4), dot(r2, p4));
+        nrm = vec3(dot(r0.xyz, aNrm), dot(r1.xyz, aNrm), dot(r2.xyz, aNrm));
+    }
+    vec4 w = uModel * vec4(pos, 1.0);
     vWorld = w.xy;
-    vec3 n = normalize(mat3(uModel) * aNrm);
-    vLit = pow(min(uAmbient + uSun * max(dot(n, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
+    vec3 n = normalize(mat3(uModel) * nrm);
+    vec3 lit = pow(min(uAmbient + uSun * max(dot(n, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
+    for (int i = 0; i < 8; ++i) {
+        if (i >= uLightCount) break;
+        vec3 d = uLightPos[i] - w.xyz;
+        float d2 = dot(d, d);
+        float att = 1.0 - d2 / (uLightRadius[i] * uLightRadius[i]);
+        if (att <= 0.0) continue;
+        float nl = dot(n, d) / (sqrt(d2) + 1e-4);
+        if (nl > 0.0) lit += uLightColor[i] * att * nl;
+    }
+    vLit = lit;
     vUv = aUv;
     vCol = aCol;
     vDist = length(w.xyz - uEye);
@@ -137,7 +189,7 @@ uniform vec4 uTint;
 uniform vec3 uFogColor;
 uniform vec3 uFog;    // cerca, lejos, potencia
 uniform vec4 uGrade;  // tinte de la imagen
-uniform highp vec4 uHole;  // LOD: no se pinta dentro de este rectángulo (xmin, ymin, xmax, ymax), que ya está con detalle
+uniform highp vec4 uHole;  // LOD: no se pinta dentro de este rectÃ¡ngulo (xmin, ymin, xmax, ymax), que ya estÃ¡ con detalle
 // LOD de edificios: no se pinta en las celdas que ya tienen sus objetos (bit y * HOLE_SIDE + x de las celdas
 // alrededor del jugador, empezando en la esquina suroeste uHoleCell0)
 uniform highp int uHoleBits;
@@ -163,7 +215,7 @@ void main() {
 })";
 
 // Cielo: un cubo alrededor del ojo. Degradado del WTHR (niebla en el horizonte, cielo arriba y abajo; la misma
-// fórmula que skyColorAt en src/world/weather.h), estrellas, el sol y su brillo.
+// fÃ³rmula que skyColorAt en src/world/weather.h), estrellas, el sol y su brillo.
 const char* kSkyVs = R"(#version 300 es
 layout(location=0) in vec3 aPos;
 uniform mat4 uVp;
@@ -336,6 +388,8 @@ bool ExteriorView::init() {
     tu_.vp = T("uVp"); tu_.eye = T("uEye"); tu_.ambient = T("uAmbient"); tu_.sun = T("uSun"); tu_.sunDir = T("uSunDir");
     tu_.fogColor = T("uFogColor"); tu_.fog = T("uFog"); tu_.origin = T("uOrigin"); tu_.layers = T("uLayers");
     tu_.grade = T("uGrade");
+    tu_.lightCount = T("uLightCount"); tu_.lightPos = T("uLightPos"); tu_.lightColor = T("uLightColor");
+    tu_.lightRadius = T("uLightRadius");
     tu_.base = T("uBase");
     for (int i = 0; i < f3::kMaxLandLayers; ++i) {
         char n[8];
@@ -349,6 +403,9 @@ bool ExteriorView::init() {
     ou_.emissive = O("uEmissive"); ou_.additive = O("uAdditive"); ou_.tint = O("uTint");
     ou_.hole = O("uHole");
     ou_.grade = O("uGrade");
+    ou_.skinned = O("uSkinned"); ou_.bones = O("uBones");
+    ou_.lightCount = O("uLightCount"); ou_.lightPos = O("uLightPos"); ou_.lightColor = O("uLightColor");
+    ou_.lightRadius = O("uLightRadius");
     ou_.holeBits = O("uHoleBits");
     ou_.holeCell0 = O("uHoleCell0");
 
@@ -364,7 +421,7 @@ bool ExteriorView::init() {
                           1, 0, 0, 0, 0, 1, 0, 0, 255, 255, 255, 255,  //
                           1, 1, 0, 0, 0, 1, 0, 0, 255, 255, 255, 255,  //
                           0, 1, 0, 0, 0, 1, 0, 0, 255, 255, 255, 255};
-    // Se reempaqueta al formato de vértice de los objetos (36 bytes)
+    // Se reempaqueta al formato de vÃ©rtice de los objetos (36 bytes)
     uint8_t v[4 * 36];
     for (int i = 0; i < 4; ++i) {
         std::memcpy(v + i * 36, quad + i * 12, 32);
@@ -385,7 +442,7 @@ bool ExteriorView::init() {
     glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, 36, (void*)32);
     glBindVertexArray(0);
 
-    // ¿La GPU acepta DXT en sRGB? (Quest 3: sí, GL_EXT_texture_compression_s3tc_srgb)
+    // Â¿La GPU acepta DXT en sRGB? (Quest 3: sÃ­, GL_EXT_texture_compression_s3tc_srgb)
     GLint nExt = 0;
     glGetIntegerv(GL_NUM_EXTENSIONS, &nExt);
     bool s3tc = false, srgb = false;
@@ -399,7 +456,7 @@ bool ExteriorView::init() {
     XLOGI("exterior: texturas DXT %s", s3tc_ ? "directas a la GPU" : "descomprimidas (la GPU no tiene S3TC sRGB)");
 
     f3::exteriorDaylight(light_);
-    sky_.setHour(12);  // sin clima aún: el mediodía fijo (el reloj de verdad empieza al abrir el mundo)
+    sky_.setHour(12);  // sin clima aÃºn: el mediodÃ­a fijo (el reloj de verdad empieza al abrir el mundo)
     return terrainProg_ && objectProg_;
 }
 
@@ -420,7 +477,7 @@ void ExteriorView::start(std::shared_ptr<const f3::EsmFile> esm, std::shared_ptr
         XLOGI("exterior: mundo %s (ya indexado)", lastWorld_->editorId().c_str());
         return;
     }
-    // El índice del mundo recorre todo el ESM: en otro hilo, para no congelar la imagen
+    // El Ã­ndice del mundo recorre todo el ESM: en otro hilo, para no congelar la imagen
     opening_ = std::async(std::launch::async, [e, world, worldName]() -> std::shared_ptr<const f3::Worldspace> {
         auto ws = std::make_shared<f3::Worldspace>();
         std::string err;
@@ -483,7 +540,7 @@ void ExteriorView::prepare(f3::ExteriorCell& c) {
             if (!claimed_.insert(paths[i]).second) continue;  // ya la tiene otra celda
         }
         bool terrain = std::find(c.terrain.textures.begin(), c.terrain.textures.end(), paths[i]) != c.terrain.textures.end();
-        // LOD: desde lejos no se nota el detalle. Terreno lejano a 256 (512 los bloques de 4 celdas, los más
+        // LOD: desde lejos no se nota el detalle. Terreno lejano a 256 (512 los bloques de 4 celdas, los mÃ¡s
         // cercanos); el atlas de edificios, compartido por todos los bloques, a 1024.
         int maxSize = terrain ? kTerrainTexSize : kObjectTexSize;
         if (c.kind == f3::ExteriorKind::LodTerrain) maxSize = c.lodLevel <= 4 ? 512 : 256;
@@ -506,7 +563,7 @@ void ExteriorView::update(const float player[3]) {
         if (!world_) {
             error_ = "no se pudo abrir el espacio de mundo";
             XLOGE("%s", error_.c_str());
-            active_ = false;  // se queda en la pantalla de carga; el registro dice por qué
+            active_ = false;  // se queda en la pantalla de carga; el registro dice por quÃ©
             return;
         }
         openSky();
@@ -516,7 +573,7 @@ void ExteriorView::update(const float player[3]) {
     }
     int cx = f3::cellCoord(player[0]), cy = f3::cellCoord(player[1]);
     if (cx != skyCellX_ || cy != skyCellY_) {
-        // Tiempo atmosférico de la región de la celda (al pasar de una región a otra cambia, con transición)
+        // Tiempo atmosfÃ©rico de la regiÃ³n de la celda (al pasar de una regiÃ³n a otra cambia, con transiciÃ³n)
         skyCellX_ = cx;
         skyCellY_ = cy;
         const f3::Worldspace::CellInfo* ci = world_->cell(cx, cy);
@@ -535,14 +592,14 @@ void ExteriorView::update(const float player[3]) {
         arrived_ = true;
         uint64_t k = f3::ExteriorStreamer::jobKey(*c);
         Cell& cell = cells_[k];
-        if (cell.data) freeCell(cell);  // no debería pasar
+        if (cell.data) freeCell(cell);  // no deberÃ­a pasar
         cell = Cell();
         cell.data = std::move(c);
         uploadOrder_.push_back(k);
     }
     for (const auto& u : unloads) deferredUnload_.push_back(f3::ExteriorStreamer::jobKey(u.kind, u.level, u.x, u.y));
-    // Descargas sin huecos: el terreno medio de una celda espera a que la celda entera esté en la GPU, y el LOD,
-    // a que haya llegado y esté subido el que lo sustituye.
+    // Descargas sin huecos: el terreno medio de una celda espera a que la celda entera estÃ© en la GPU, y el LOD,
+    // a que haya llegado y estÃ© subido el que lo sustituye.
     bool lodBusy = streamer_->pendingLod() > 0;
     for (const auto& [k, c] : cells_)
         if (!c.uploaded && (c.data->kind == f3::ExteriorKind::LodTerrain || c.data->kind == f3::ExteriorKind::LodObjects))
@@ -571,14 +628,14 @@ void ExteriorView::update(const float player[3]) {
     }
     uploadSome();
     updateHoles();
-    // Cada ~10 s (a 72-90 fps), cifras de carga y posición, para el registro
+    // Cada ~10 s (a 72-90 fps), cifras de carga y posiciÃ³n, para el registro
     if (++frames_ % 800 == 0)
         XLOGI("%s; jugador en (%.0f, %.0f, %.0f), celda %d,%d", stats().c_str(), double(player[0]), double(player[1]),
               double(player[2]), cx, cy);
 }
 
-// Rectángulo de celdas alrededor del centro que ya está entero en la GPU (para recortar el LOD encima).
-// Se crece anillo a anillo mientras todas las celdas que existen estén subidas.
+// RectÃ¡ngulo de celdas alrededor del centro que ya estÃ¡ entero en la GPU (para recortar el LOD encima).
+// Se crece anillo a anillo mientras todas las celdas que existen estÃ©n subidas.
 void ExteriorView::updateHoles() {
     auto ring = [&](int maxR, bool objects) -> int {
         int best = -1;
@@ -604,7 +661,7 @@ void ExteriorView::updateHoles() {
         return best;
     };
     auto rect = [&](int r, float out[4]) {
-        if (r < 0) { out[0] = out[1] = 1; out[2] = out[3] = 0; return; }  // vacío
+        if (r < 0) { out[0] = out[1] = 1; out[2] = out[3] = 0; return; }  // vacÃ­o
         out[0] = float(centerX_ - r) * f3::kExteriorCellSize;
         out[1] = float(centerY_ - r) * f3::kExteriorCellSize;
         out[2] = float(centerX_ + r + 1) * f3::kExteriorCellSize;
@@ -612,8 +669,8 @@ void ExteriorView::updateHoles() {
     };
     if (!world_) return;
     rect(ring(kTerrainRadius, false), holeTerrain_);
-    // Edificios lejanos: se quitan celda a celda, en cuanto los objetos de esa celda están en la GPU. (Con un
-    // rectángulo, una sola celda que tardase dejaba el LOD encima de todo y la carretera se veía doble.)
+    // Edificios lejanos: se quitan celda a celda, en cuanto los objetos de esa celda estÃ¡n en la GPU. (Con un
+    // rectÃ¡ngulo, una sola celda que tardase dejaba el LOD encima de todo y la carretera se veÃ­a doble.)
     holeBits_ = 0;
     for (int dy = 0; dy < kHoleSide; ++dy)
         for (int dx = 0; dx < kHoleSide; ++dx) {
@@ -709,6 +766,15 @@ bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
     if (!c.terrainUp) {
         if (d.hasLand) uploadTerrain(c);
         c.terrainUp = true;
+        // Luces que tocan al terreno: las mÃ¡s fuertes de la celda (color Â· radio)
+        std::vector<std::pair<float, int>> cand;
+        for (size_t li = 0; li < d.scene.lights.size(); ++li) {
+            const f3::PointLight& L = d.scene.lights[li];
+            cand.push_back({(L.color[0] + L.color[1] + L.color[2]) * L.radius, int(li)});
+        }
+        std::sort(cand.rbegin(), cand.rend());
+        c.terrainLightCount = int(std::min<size_t>(cand.size(), f3::kMaxLightsPerObject));
+        for (int i = 0; i < c.terrainLightCount; ++i) c.terrainLights[i] = cand[size_t(i)].second;
     }
     const f3::CellScene& sc = d.scene;
     if (d.kind != f3::ExteriorKind::Terrain) {
@@ -731,24 +797,37 @@ bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
             Model m;
             m.refs = 1;
             const f3::NifModel& nm = sc.models[mi];
+            bool animated = mi < sc.modelRig.size() && sc.modelRig[mi] >= 0;
             for (size_t si = 0; si < nm.shapes.size(); ++si) {
                 const f3::NifShape& s = nm.shapes[si];
                 size_t nv = s.positions.size() / 3;
                 if (!nv || s.indices.empty()) continue;
-                constexpr size_t kStride = 36;
+                // Personaje con esqueleto animado: la piel se hace en la GPU si cabe en la paleta (64 huesos)
+                bool gpuSkin = animated && s.skinned && !s.skin.bones.empty() && s.skin.bones.size() <= 64 &&
+                               s.rawPositions.size() == s.positions.size() && s.skin.vBone.size() == nv * 4 &&
+                               s.skin.vWeight.size() == nv * 4;
+                const std::vector<float>& pos = gpuSkin ? s.rawPositions : s.positions;
+                const std::vector<float>& nrm = gpuSkin && s.rawNormals.size() == s.positions.size() ? s.rawNormals : s.normals;
+                const size_t kStride = gpuSkin ? 44 : 36;  // + huesos y pesos (bytes)
                 std::vector<uint8_t> v(nv * kStride, 0);
                 const float up[3] = {0, 0, 1};
                 const uint8_t white[4] = {255, 255, 255, 255};
-                // El alfa de los colores de vértice solo cuenta si el shader lo pide (bit Vertex_Alpha). Si no, en
+                // El alfa de los colores de vÃ©rtice solo cuenta si el shader lo pide (bit Vertex_Alpha). Si no, en
                 // piezas como las carreteras rotas el recorte por alfa tiraba la cara de abajo entera.
                 bool vertexAlpha = s.shaderFlags < 0 || (s.shaderFlags & 0x8);
                 for (size_t i = 0; i < nv; ++i) {
                     uint8_t* o = &v[i * kStride];
-                    std::memcpy(o, &s.positions[i * 3], 12);
-                    std::memcpy(o + 12, s.normals.size() >= (i + 1) * 3 ? &s.normals[i * 3] : up, 12);
+                    std::memcpy(o, &pos[i * 3], 12);
+                    std::memcpy(o + 12, nrm.size() >= (i + 1) * 3 ? &nrm[i * 3] : up, 12);
                     if (s.uvs.size() >= (i + 1) * 2) std::memcpy(o + 24, &s.uvs[i * 2], 8);
                     std::memcpy(o + 32, s.colors.size() >= (i + 1) * 4 ? &s.colors[i * 4] : white, 4);
                     if (!vertexAlpha) o[35] = 255;
+                    if (gpuSkin)
+                        for (int q = 0; q < 4; ++q) {
+                            float wt = std::max(0.0f, s.skin.vWeight[i * 4 + q]);
+                            o[36 + q] = wt > 0 ? uint8_t(s.skin.vBone[i * 4 + q]) : 0;
+                            o[40 + q] = uint8_t(std::lround(std::min(wt, 1.0f) * 255.0f));
+                        }
                 }
                 Shape g;
                 glGenVertexArrays(1, &g.vao);
@@ -767,15 +846,22 @@ bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
                 glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, kStride, (void*)24);
                 glEnableVertexAttribArray(3);
                 glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, kStride, (void*)32);
+                if (gpuSkin) {
+                    glEnableVertexAttribArray(4);
+                    glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, GL_FALSE, kStride, (void*)36);
+                    glEnableVertexAttribArray(5);
+                    glVertexAttribPointer(5, 4, GL_UNSIGNED_BYTE, GL_TRUE, kStride, (void*)40);
+                }
                 glBindVertexArray(0);
+                g.skinned = gpuSkin;
                 g.count = GLsizei(s.indices.size());
                 int ti = si < sc.shapeTexture[mi].size() ? sc.shapeTexture[mi][si] : -1;
                 if (ti >= 0) {
                     auto t = textures_.find(sc.textures[size_t(ti)]);
                     if (t != textures_.end()) g.tex = t->second.id;
                 }
-                // Con mezcla y recorte a la vez (muy común en Fallout 3: rejillas, bordes rotos, hojas), se pinta como
-                // opaca recortada: escribe profundidad y no depende del orden. Si no, lo de detrás podía taparla.
+                // Con mezcla y recorte a la vez (muy comÃºn en Fallout 3: rejillas, bordes rotos, hojas), se pinta como
+                // opaca recortada: escribe profundidad y no depende del orden. Si no, lo de detrÃ¡s podÃ­a taparla.
                 g.blend = s.alphaBlend && !s.alphaTest;
                 g.src = blendFactor(s.blendSrc);
                 g.dst = blendFactor(s.blendDst);
@@ -800,7 +886,7 @@ bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
                 m.shapes.push_back(g);
             }
             if (key.empty()) {
-                // Sin clave no se puede compartir: se guarda con una única
+                // Sin clave no se puede compartir: se guarda con una Ãºnica
                 char k[64];
                 std::snprintf(k, sizeof(k), "#%p:%zu", static_cast<void*>(&c), mi);
                 c.models[mi] = &(models_[k] = std::move(m));
@@ -816,7 +902,7 @@ bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
 
 void ExteriorView::uploadTerrain(Cell& c) {
     const f3::TerrainChunk& t = c.data->terrain;
-    // Por cuadrante, sus 17x17 vértices: posición (mundo), normal (bytes con signo), color y 6 opacidades
+    // Por cuadrante, sus 17x17 vÃ©rtices: posiciÃ³n (mundo), normal (bytes con signo), color y 6 opacidades
     constexpr size_t kStride = 28;
     constexpr int kQv = f3::kQuadSide * f3::kQuadSide;
     std::vector<uint8_t> v(size_t(4 * kQv) * kStride, 0);
@@ -899,13 +985,15 @@ void ExteriorView::freeCell(Cell& c) {
 
 void ExteriorView::draw(const float vp[16], const float eye[3]) {
     if (!active_) return;
+    std::memcpy(lastEye_, eye, sizeof(lastEye_));
+    lastEyeValid_ = true;
     Frustum fr(vp);
     glEnable(GL_DEPTH_TEST);
     glFrontFace(GL_CCW);
     glCullFace(GL_BACK);
     glEnable(GL_CULL_FACE);
 
-    // Cielo y nubes, sin profundidad: todo lo demás se pinta encima
+    // Cielo y nubes, sin profundidad: todo lo demÃ¡s se pinta encima
     drawSky(vp, eye);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
@@ -930,6 +1018,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         float center[3] = {t.originX() + half, t.originY() + half, (t.minZ + t.maxZ) / 2};
         if (!fr.sphere(center, std::sqrt(2 * half * half + hz * hz))) continue;
         glUniform2f(tu_.origin, t.originX(), t.originY());
+        setLights(tu_.lightCount, tu_.lightPos, tu_.lightColor, tu_.lightRadius, c.data->scene, c.terrainLights,
+                  c.terrainLightCount);
         glBindVertexArray(c.tVao);
         for (int q = 0; q < 4; ++q) {
             for (int u = 0; u <= c.quadLayers[q]; ++u) {
@@ -962,11 +1052,22 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     };
     glUniform2f(ou_.holeCell0, float(centerX_ - kObjectRadius) * f3::kExteriorCellSize,
                 float(centerY_ - kObjectRadius) * f3::kExteriorCellSize);
-    // deltas: puerta animada (una transformación por forma, encima de la de la colocación)
+    // deltas: puerta animada (una transformaciÃ³n por forma, encima de la de la colocaciÃ³n)
+    // pals: paletas de huesos de la colocaciÃ³n (personajes), por forma
     auto drawShapes = [&](const Model& m, bool blendPass, const float* placeM = nullptr,
-                          const std::vector<f3::NifXform>* deltas = nullptr) {
+                          const std::vector<f3::NifXform>* deltas = nullptr,
+                          const std::vector<std::vector<float>>* pals = nullptr) {
         for (const Shape& g : m.shapes) {
             if (g.blend != blendPass) continue;
+            if (g.skinned) {
+                const std::vector<float>* rows =
+                    pals && g.shape >= 0 && size_t(g.shape) < pals->size() ? &(*pals)[size_t(g.shape)] : nullptr;
+                if (!rows || rows->empty()) continue;  // aÃºn sin pose: no se pinta en espacio de la malla
+                glUniform1i(ou_.skinned, 1);
+                glUniform4fv(ou_.bones, GLsizei(rows->size() / 4), rows->data());
+            } else {
+                glUniform1i(ou_.skinned, 0);
+            }
             if (deltas && placeM && g.shape >= 0 && size_t(g.shape) < deltas->size()) {
                 const f3::NifXform& x = (*deltas)[size_t(g.shape)];
                 float dm[16] = {0}, pm[16];
@@ -998,7 +1099,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
         }
     };
-    // Transparentes que se ven: se pintan después, de lejos a cerca, para que lo de detrás no tape lo de delante
+    // Transparentes que se ven: se pintan despuÃ©s, de lejos a cerca, para que lo de detrÃ¡s no tape lo de delante
     blended_.clear();
     for (const auto& [k, c] : cells_) {
         if (!c.uploaded || c.data->kind == f3::ExteriorKind::Terrain) continue;
@@ -1016,7 +1117,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             if (m->hasBlend) blended_.push_back({d2, &c, pi, m});
             if (!m->hasOpaque) continue;
             glUniformMatrix4fv(ou_.model, 1, GL_FALSE, p.m);
-            drawShapes(*m, false, p.m, c.doors.shapeDeltas(int(pi)));
+            setLights(ou_.lightCount, ou_.lightPos, ou_.lightColor, ou_.lightRadius, sc, p.lights, p.lightCount);
+            drawShapes(*m, false, p.m, c.doors.shapeDeltas(int(pi)), pi < c.palettes.size() ? &c.palettes[pi] : nullptr);
         }
     }
     std::sort(blended_.begin(), blended_.end(), [](const Blended& a, const Blended& b) { return a.dist2 > b.dist2; });
@@ -1025,9 +1127,12 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     for (const Blended& b : blended_) {
         const f3::ExteriorKind kind = b.cell->data->kind;
         setHole(kind);
-        const float* pm = b.cell->data->scene.placements[b.placement].m;
+        const f3::Placement& bp = b.cell->data->scene.placements[b.placement];
+        const float* pm = bp.m;
         glUniformMatrix4fv(ou_.model, 1, GL_FALSE, pm);
-        drawShapes(*b.model, true, pm, b.cell->doors.shapeDeltas(int(b.placement)));
+        setLights(ou_.lightCount, ou_.lightPos, ou_.lightColor, ou_.lightRadius, b.cell->data->scene, bp.lights, bp.lightCount);
+        drawShapes(*b.model, true, pm, b.cell->doors.shapeDeltas(int(b.placement)),
+                   b.placement < b.cell->palettes.size() ? &b.cell->palettes[b.placement] : nullptr);
     }
     // Agua: un plano a la altura del agua de cada celda que la tenga
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -1042,6 +1147,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glUniform4fv(ou_.hole, 1, noHole);
     glUniform1i(ou_.holeBits, 0);
     glUniform4fv(ou_.tint, 1, kWaterTint);
+    glUniform1i(ou_.skinned, 0);
+    glUniform1i(ou_.lightCount, 0);
     glBindVertexArray(waterVao_);
     for (const auto& [k, c] : cells_) {
         const f3::ExteriorCell& d = *c.data;
@@ -1061,10 +1168,10 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glBindVertexArray(0);
 }
 
-// ---------------------------------------------------------------- puntero de depuración
+// ---------------------------------------------------------------- puntero de depuraciÃ³n
 
 namespace {
-// Rayo contra triángulo (Möller-Trumbore). Devuelve la distancia o -1.
+// Rayo contra triÃ¡ngulo (MÃ¶ller-Trumbore). Devuelve la distancia o -1.
 float rayTri(const float o[3], const float d[3], const float a[3], const float b[3], const float c[3]) {
     float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
     float p[3] = {d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
@@ -1231,7 +1338,7 @@ void ExteriorView::drawPointer() {
     glDisable(GL_CULL_FACE);
     glDrawArrays(GL_TRIANGLES, 0, n);
 
-    // Resalte del objeto señalado: se vuelve a pintar encima, sumando rojo
+    // Resalte del objeto seÃ±alado: se vuelve a pintar encima, sumando rojo
     auto it = cells_.find(ptrCell_);
     if (ptrPlacement_ >= 0 && it != cells_.end() && ptrPlacement_ != it->second.data->terrainPlacement &&
         size_t(ptrPlacement_) < it->second.data->scene.placements.size()) {
@@ -1303,7 +1410,7 @@ bool ExteriorView::objectGround(float x, float y, float zTop, float zBottom, flo
 }
 
 bool ExteriorView::groundHeight(float x, float y, float zTop, float zBottom, float& z) const {
-    // El más alto entre los objetos (colisión de la celda) y el terreno (campo de alturas)
+    // El mÃ¡s alto entre los objetos (colisiÃ³n de la celda) y el terreno (campo de alturas)
     bool found = false;
     float best = zBottom, h;
     if (objectGround(x, y, zTop, zBottom, h)) { best = h; found = true; }
@@ -1315,13 +1422,13 @@ bool ExteriorView::groundHeight(float x, float y, float zTop, float zBottom, flo
 bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt) const {
     const Cell* c = objectsCellAt(pos[0] + dx, pos[1] + dy);
     if (!c) c = objectsCellAt(pos[0], pos[1]);
-    if (!c) return false;  // aún no ha llegado: el jugador espera quieto
+    if (!c) return false;  // aÃºn no ha llegado: el jugador espera quieto
     const bool wasOnGround = velZ == 0;
     const float start[2] = {pos[0], pos[1]};
     const float z0 = pos[2];
-    // Paredes y suelo se buscan aquí, en la celda y en sus 8 vecinas (un objeto es de la celda donde está su origen, pero puede
+    // Paredes y suelo se buscan aquÃ­, en la celda y en sus 8 vecinas (un objeto es de la celda donde estÃ¡ su origen, pero puede
     // asomar a la de al lado: una curva de carretera larga) y en el terreno. Si no, el jugador saltaba cada
-    // fotograma entre el asfalto de la celda vecina y el terreno, y se veía doble.
+    // fotograma entre el asfalto de la celda vecina y el terreno, y se veÃ­a doble.
     // Paredes: las de la celda y sus 8 vecinas, en pasos cortos para no atravesar paredes finas
     const Cell* near[9];
     int nNear = 0;
@@ -1352,14 +1459,14 @@ bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt)
             }
     }
     const bool rising = velZ > 0;  // saltando: no se pega al suelo hasta que empiece a caer
-    // Lo que se sube andando: escombros y trozos de carretera (en el juego la cápsula se sube a ellos)
+    // Lo que se sube andando: escombros y trozos de carretera (en el juego la cÃ¡psula se sube a ellos)
     const float climb = wasOnGround ? kExteriorStep : f3::CollisionWorld::kStepHeight;
     float ground = -1e30f, h;
     bool has = false;
     if (objectGround(pos[0], pos[1], z0 + climb, z0 - 4096.0f, h)) { ground = h; has = true; }
     if (terrainHeight(pos[0], pos[1], h) && h <= z0 + climb && h > ground) { ground = h; has = true; }
     bool onGround = false;
-    // De pie: se sigue el suelo, también cuesta abajo (hasta 2 escalones) en vez de caer a saltos
+    // De pie: se sigue el suelo, tambiÃ©n cuesta abajo (hasta 2 escalones) en vez de caer a saltos
     if (!rising && has && (ground >= z0 - 2.0f || (wasOnGround && z0 - ground < f3::CollisionWorld::kStepHeight * 2))) {
         pos[2] = ground;
         velZ = 0;
@@ -1387,7 +1494,7 @@ bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt)
         onGround = true;
     }
     // Desatascar: si se intenta andar y no se avanza durante un rato (metido en una roca o entre varias), se sube
-    // al jugador encima de lo que tenga debajo, como mucho kUnstuckClimb más arriba.
+    // al jugador encima de lo que tenga debajo, como mucho kUnstuckClimb mÃ¡s arriba.
     float want = dx * dx + dy * dy, got = (pos[0] - start[0]) * (pos[0] - start[0]) + (pos[1] - start[1]) * (pos[1] - start[1]);
     if (want > 1.0f && got < want * 0.01f) stuckTime_ += dt;
     else stuckTime_ = 0;
@@ -1405,7 +1512,7 @@ bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt)
 }
 
 ExteriorView::DoorRef ExteriorView::aimedDoor(const float player[3], float yaw) const {
-    // Igual que en los interiores: la más centrada en la mirada (±35°) a menos de ~2,3 m
+    // Igual que en los interiores: la mÃ¡s centrada en la mirada (Â±35Â°) a menos de ~2,3 m
     float fx = -std::sin(yaw), fy = std::cos(yaw);
     DoorRef best;
     float bestCos = std::cos(0.6f);
@@ -1454,6 +1561,8 @@ void ExteriorView::toggleDoor(const DoorRef& d) {
 
 void ExteriorView::animate(float dt) {
     updateSky(dt);
+    animTime_ += dt;
+    updateActors();
     std::vector<f3::DoorAnimator::Finished> fin;
     for (auto& [k, c] : cells_) {
         if (!c.data) continue;
@@ -1494,7 +1603,7 @@ void ExteriorView::openSky() {
     float keep = sky_.hour();
     std::string err;
     if (!sky_.open(*esm_, world_->formId(), &err)) {
-        XLOGI("cielo: %s; luz fija de mediodía", err.c_str());
+        XLOGI("cielo: %s; luz fija de mediodÃ­a", err.c_str());
     } else {
         if (skyOpened_) sky_.setHour(keep);  // al volver de un interior sigue la misma hora
         skyOpened_ = true;
@@ -1517,19 +1626,19 @@ void ExteriorView::updateSky(float dt) {
         const f3::WeatherDef* w = sky_.weather(st.weather);
         XLOGI("cielo: cambia el tiempo a %s a las %.1f", w ? w->editorId.c_str() : "-", double(st.hour));
     }
-    // Sonido: la hora y la clase del tiempo para los sonidos de región, y el bucle del WTHR (viento, lluvia)
+    // Sonido: la hora y la clase del tiempo para los sonidos de regiÃ³n, y el bucle del WTHR (viento, lluvia)
     skyAudioWait_ -= dt;
     if (skyAudioWait_ <= 0) {
         skyAudioWait_ = 1.0f;
         uint32_t loop = 0;
         if (const f3::WeatherDef* w = sky_.weather(st.weather))
             for (const auto& snd : w->sounds)
-                if (snd.type != 3) { loop = snd.sound; break; }  // el trueno va suelto (sin hacer aún)
+                if (snd.type != 3) { loop = snd.sound; break; }  // el trueno va suelto (sin hacer aÃºn)
         f3a::sky(st.hour, st.classification, loop);
     }
     if (frames_ % 800 == 400) {
         const f3::WeatherDef* w = sky_.weather(st.weather);
-        XLOGI("cielo: %.2f h, %s (transición %.2f), sol z %+.2f, niebla %.0f-%.0f^%.2f", double(st.hour),
+        XLOGI("cielo: %.2f h, %s (transiciÃ³n %.2f), sol z %+.2f, niebla %.0f-%.0f^%.2f", double(st.hour),
               w ? w->editorId.c_str() : "-", double(st.transition), double(st.sunPos[2]), double(st.fogNear),
               double(st.fogFar), double(st.fogPower));
     }
@@ -1566,7 +1675,7 @@ GLuint ExteriorView::skyTexture(const std::string& path) {
         }
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        // El sol y su brillo no se repiten; las nubes y las estrellas, sí
+        // El sol y su brillo no se repiten; las nubes y las estrellas, sÃ­
         bool clamp = path.find("\\sun") != std::string::npos;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, clamp ? GL_CLAMP_TO_EDGE : GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, clamp ? GL_CLAMP_TO_EDGE : GL_REPEAT);
@@ -1687,6 +1796,71 @@ void ExteriorView::drawSky(const float vp[16], const float eye[3]) {
         glDisable(GL_BLEND);
     }
     glBindVertexArray(0);
+}
+
+// ---------------------------------------------------------------- personajes y luces
+
+void ExteriorView::setLights(GLint count, GLint pos, GLint color, GLint radius, const f3::CellScene& sc,
+                             const int* lights, int n) {
+    float lp[8 * 3], lc[8 * 3], lr[8];
+    int k = 0;
+    for (int i = 0; i < n && k < 8; ++i) {
+        if (lights[i] < 0 || size_t(lights[i]) >= sc.lights.size()) continue;
+        const f3::PointLight& L = sc.lights[size_t(lights[i])];
+        std::memcpy(&lp[k * 3], L.pos, 12);
+        std::memcpy(&lc[k * 3], L.color, 12);
+        lr[k] = L.radius;
+        ++k;
+    }
+    glUniform1i(count, k);
+    if (k > 0) {
+        glUniform3fv(pos, k, lp);
+        glUniform3fv(color, k, lc);
+        glUniform1fv(radius, k, lr);
+    }
+}
+
+// Pose de los personajes de las celdas cercanas: su animaciÃ³n de reposo en bucle (como en los interiores). Los
+// cercanos, cada fotograma; los lejanos, uno de cada 8 (no se nota y ahorra CPU).
+void ExteriorView::updateActors() {
+    ++animFrame_;
+    float eye[3] = {ptrOrigin_[0], ptrOrigin_[1], ptrOrigin_[2]};
+    bool haveEye = lastEyeValid_;
+    if (haveEye) std::memcpy(eye, lastEye_, sizeof(eye));
+    std::vector<f3::NifXform> world, pal;
+    for (auto& [k, c] : cells_) {
+        if (!c.uploaded || !c.data || c.data->kind != f3::ExteriorKind::Objects) continue;
+        const f3::CellScene& sc = c.data->scene;
+        if (sc.rigs.empty()) continue;
+        if (c.palettes.size() != sc.placements.size()) c.palettes.resize(sc.placements.size());
+        for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
+            const f3::Placement& p = sc.placements[pi];
+            int ri = p.actor && !p.hidden && size_t(p.model) < sc.modelRig.size() ? sc.modelRig[size_t(p.model)] : -1;
+            const Model* m = size_t(p.model) < c.models.size() ? c.models[size_t(p.model)] : nullptr;
+            if (ri < 0 || !m) continue;
+            auto& out = c.palettes[pi];
+            if (haveEye && !out.empty()) {
+                float dx = p.center[0] - eye[0], dy = p.center[1] - eye[1];
+                bool near = dx * dx + dy * dy < kActorNear * kActorNear;
+                if (!near && (animFrame_ + unsigned(pi)) % 8 != 0) continue;
+            }
+            f3::rigWorld(sc.rigs[size_t(ri)], animTime_ + p.animPhase, world);
+            const f3::NifModel& nm = sc.models[size_t(p.model)];
+            out.resize(nm.shapes.size());
+            for (const Shape& g : m->shapes) {
+                if (!g.skinned || g.shape < 0 || size_t(g.shape) >= nm.shapes.size()) continue;
+                f3::skinPalette(nm.shapes[size_t(g.shape)].skin, world, pal);
+                std::vector<float>& rows = out[size_t(g.shape)];
+                rows.resize(pal.size() * 12);
+                for (size_t b = 0; b < pal.size(); ++b)
+                    for (int i = 0; i < 3; ++i) {
+                        float* r = &rows[b * 12 + size_t(i) * 4];
+                        for (int cc = 0; cc < 3; ++cc) r[cc] = pal[b].s * pal[b].r[i * 3 + cc];
+                        r[3] = pal[b].t[i];
+                    }
+            }
+        }
+    }
 }
 
 }  // namespace f3x
