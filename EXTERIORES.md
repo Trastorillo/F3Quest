@@ -45,11 +45,34 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
   posición y el giro de la XTEL; espera quieto hasta que llega su celda y luego cae con la gravedad (la XTEL está
   a pocas unidades del suelo). Desde el exterior, una puerta con destino interior para `ExteriorView` y carga la
   celda como siempre. El índice del mundo se guarda al entrar: al volver a salir no se recorre otra vez el ESM.
+- Clima y hora (`src/world/weather.*`, `SkySystem`): el WRLD da su clima (CNAM -> CLMT: horas de amanecer y
+  atardecer, sol, tiempos posibles). Cada WTHR trae 10 colores para amanecer, día, atardecer y noche (cielo arriba,
+  abajo, horizonte, niebla, ambiente, luz del sol, sol, estrellas), la niebla de día y de noche con su potencia, 4
+  capas de nubes, sus sonidos y, por momento del día, un IMAD cuyo tinte (TNAM) da al Yermo su tono amarillento.
+  En el Yermo el clima solo trae `WastelandClear`: el tiempo lo eligen las regiones (XCLR de la celda -> REGN,
+  datos de tipo 3, RDWT; la de más prioridad). Hay 14 (norte, este, ciudad, Megaton, oasis...): al pasar de una a
+  otra cambia el tiempo con una transición de ~20 s. El reloj empieza en `GameHour` (12:00) y avanza con
+  `TimeScale` (30: un día dura 48 minutos); se conserva al entrar y salir de interiores.
+  - Luz: ambiente + sol·max(n·d, 0) sumados en gamma, como el juego, y pasados a lineal. El sol hace un arco del
+    principio del amanecer (5:00) al final del atardecer (20:00) por el sur; de noche, la luna (el color "luz del
+    sol" de la noche) en el arco que falta. Se apaga cerca del horizonte para que no haya saltos.
+  - Niebla: `1 - ((lejos - d) / (lejos - cerca)) ^ potencia` (el juego pasa al shader lejos, lejos - cerca y la
+    potencia): con potencia 0,4 apenas hay de cerca y se cierra al final.
+  - Cielo: degradado (niebla en el horizonte, "cielo arriba" en lo alto, "cielo abajo" por debajo), estrellas
+    (`skystars.dds`) de noche, el sol (`sun.dds` y `sunglare.dds` del clima) y las nubes: las formas de
+    `meshes\sky\clouds.nif` (CloudDome, HorizonLayerClear, HorizonLayerOvercast, LowerLayer = DNAM, CNAM, ANAM,
+    BNAM del WTHR) con la textura y el color de la capa, desplazándose con su velocidad.
+  - Las fórmulas están en `weather.h` (`skyVertexLight`, `skyFog`, `skyGrade`, `skyColorAt`) y repetidas en los
+    shaders de `exterior_gl.cpp`; la vista previa del PC usa las de `weather.h`.
 - Sonido (`src/audio/soundscape.*`, `gatherExteriorSounds`): al cambiar de celda se monta lo que suena en ella:
   su espacio acústico y su música (XCAS, XCMO), sus emisores y los sonidos de sus regiones (XCLR -> REGN, bloque
   RDAT de tipo 7: RDSD, sonido + indicadores + probabilidad en millonésimas; RDMO, música). Los de la región suenan
   sueltos en un punto al azar a 5-20 m del oyente, más espaciados cuanto menor es su probabilidad. Sin música en
   la celda ni en la región suena `Music\Explore`. El ambiente y lo que ya suena no se cortan al cruzar de celda.
+  Cada sonido suelto suena solo a sus horas (SNDD, bytes 10 y 11: fin e inicio en pasos de 24/256 h; los grillos,
+  de 20:00 a 7:30) y, los de región, con su tiempo atmosférico (indicadores de RDSD: 1 agradable, 2 nublado, 4
+  lluvioso, 8 nieve, frente a la clase del WTHR). El viento del WTHR (SNAM) suena en bucle. `ExteriorView` le pasa
+  la hora y el tiempo al sonido (`f3a::sky`) cada segundo.
 
 ## Probar en el PC
 
@@ -59,6 +82,9 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
     f3info sound     <Data> @10C1 [mezcla.wav] [s]  # qué suena en una celda exterior (formID del CELL con @)
     f3info exterior  <Data> Wasteland -3 -1 2       # monta 5x5 celdas: terreno, capas, refs, tiempos
     f3info extrender <Data> Wasteland -3 -1 yermo.png 0 200 -10   # vista previa (giro, altura extra, inclinación)
+    f3info extrender <Data> Wasteland -3 -1 yermo.png 90 400 -5 "6,13,18,22" [WTHR]   # con el cielo a esas horas
+    f3info clima     <Data> Wasteland [regiones|cielo]  # clima, tiempos, colores, el cielo hora a hora
+    f3info extinteriors <Data> Wasteland [rapido|celda] # puertas del mundo a interiores: se montan y hay suelo
     f3info lod       <Data> Wasteland               # ficheros de LOD que hay en los BSA
     f3info lodcheck  <Data> Wasteland -4 -4         # bloques de LOD que se eligen desde una celda
     f3info lodrender <Data> Wasteland -4 -4 lod.png 0 2000 -10   # vista previa solo con el LOD
@@ -86,7 +112,8 @@ sin animarse, y los bloques de visibilidad de las animaciones (NiAlphaController
 leen.
 
 Puntero de depuración: en el exterior, pulsando el stick derecho se enciende (o apaga) un rayo rojo que sale del
-mando derecho; el objeto al que apunta se resalta. Empieza apagado.
+mando derecho; el objeto al que apunta se resalta. Empieza apagado. Con el rayo apuntando al cielo (a nada), el
+botón B adelanta el reloj 3 horas (el registro dice `cielo: ahora son las ...`), para ver la luz a otras horas.
 Con el botón B se escribe en el registro una línea `MARCA n:` con la referencia, el objeto base, el modelo, la
 forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra fuerte si ha señalado un objeto.
 
@@ -95,10 +122,16 @@ forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra f
 - `kLandTextureTile` (cada cuántas unidades se repite la textura del suelo, ahora 512): ajustarlo a ojo en las
   gafas.
 - Textura del suelo sin pintar: se prueban `landscape\dirtwasteland01.dds` y otras; `f3info exterior` dice cuál usa.
-- Luz fija de mediodía (`exteriorDaylight`). Falta leer el clima (CLMT/WTHR) y la hora.
-- Sonido: los indicadores de RDSD (tiempo atmosférico y hora) no se miran, así que los grillos suenan también a
-  mediodía; tampoco se usan los sonidos del clima (WTHR). Los emisores de las referencias persistentes del mundo
-  (las que no están en la celda) no suenan.
+- Clima (por comprobar en las gafas): brillo de día y de noche, el tamaño del sol, las nubes (de PC solo se ha
+  visto la luz y el cielo sin nubes, con `extrender ... "6,13,18,22"`). No se hace: lluvia, relámpagos y truenos,
+  la luna con sus fases, los otros efectos de los IMAD (brillo, contraste, saturación) ni la imagen base (IMGS).
+  El tinte de los IMAD se toma de su primera clave.
+- Sonido: los emisores de las referencias persistentes del mundo (las que no están en la celda) no suenan.
+- Interiores desde el Yermo (`f3info extinteriors <Data> Wasteland`): 235 puertas a 185 interiores; 177 se montan
+  con suelo donde se aparece. Fallan 8 estaciones de metro (FriendshipMetro02, FriendshipMetroUtility,
+  MarigoldStation01, MetroCenter08, NorthwestSenecaMetro01, WarringtonStation02, zFairfaxMetro,
+  zcArlingtonToWasteland): no hay ninguna colisión en el punto de llegada (ni más arriba ni más abajo). Está en
+  `collision.*`/`cell.*`, fuera de este hilo.
 - LOD: los árboles lejanos (`trees\*.dtl`) no se pintan; entre bloques de distinto nivel y en el borde con el
   terreno de detalle puede verse alguna rendija; las variantes `.postapocalypse` no se usan.
 - Los personajes del exterior salen quietos (sin la piel en la GPU) y sin luces puntuales.

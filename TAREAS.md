@@ -16,6 +16,7 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 
 | Tarea | Quién | Rama | Estado | Ficheros |
 |---|---|---|---|---|
+| Exterior jugable: 1) clima y hora ✔ (falta probar en las gafas); 2) NPC y criaturas animados y luces; 3) árboles lejanos, LOD y suelo; 4) rendimiento | Claude (hilo exterior) | `claude/exterior-016dce` | Bloque 1 hecho, esperando prueba | `src/world/exterior.*`, `src/world/weather.*`, `android/exterior_gl.*`, `src/audio/*`, `android/audio_android.*`, `tools/*`, `EXTERIORES.md` |
 | CG01 «Baby Steps»: del final de CG00 al primer año (pantalla del salto de tiempo, jugador bebé, paquetes de IA mínimos) | Claude (hilo cg01) | `claude/cg01-*` | En curso | `src/world/game_world.*`, `src/script/*`, `android/main.cpp` |
 
 ## Hecho y en `main`
@@ -32,7 +33,8 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 ## Pendientes (sin asignar, por orden)
 
 1. CG02–CG04: el resto de la infancia en el Refugio (cumpleaños, G.O.A.T., huida con combate).
-2. Clima y hora del día en el exterior (ahora, luz fija de mediodía; nadie lo ha empezado).
+2. Estaciones de metro a las que no se puede entrar desde el Yermo: sin colisión en el punto de llegada (8 de
+   185 interiores; lista en `EXTERIORES.md`).
 3. Caras con FaceGen y editor de cara (`ShowRaceMenu`).
 4. Criaturas: comprobarlas en las gafas (`f3info creatures`).
 5. Menú del Pip-Boy sobre el modelo del brazo.
