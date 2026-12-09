@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -32,6 +33,7 @@
 #include "world/cell.h"
 #include "world/door_anim.h"
 #include "world/exterior.h"
+#include "world/weather.h"
 
 using namespace f3;
 
@@ -130,6 +132,205 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                         d.destPos[0], d.destPos[1], d.destPos[2]);
         }
         return 0;
+    }
+
+    // Clima del mundo: CLMT, sus WTHR (colores por momento del día, niebla, nubes, tinte), los tiempos de las
+    // regiones y cómo queda el cielo a cada hora. Con "regiones", también los sonidos de región con sus indicadores.
+    if (cmd == "clima") {
+        if (argc < 4) return 2;
+        EsmFile esm;
+        if (!esm.load(std::string(argv[2]) + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        const Record* wr = esm.byEditorId(argv[3]);
+        if (!wr || wr->type != fourcc("WRLD")) { std::fprintf(stderr, "error: no hay un mundo %s\n", argv[3]); return 1; }
+        SkySystem sky;
+        if (!sky.open(esm, wr->formId, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        const ClimateDef& c = sky.climate();
+        std::printf("clima %08X %s: sol %s, brillo %s, amanecer %.2f-%.2f h, atardecer %.2f-%.2f h, volatilidad %d\n",
+                    c.id, c.editorId.c_str(), c.sunTex.c_str(), c.glareTex.c_str(), c.sunriseBegin, c.sunriseEnd,
+                    c.sunsetBegin, c.sunsetEnd, c.volatility);
+        std::printf("hora inicial %.2f, escala %.0f\n", sky.hour(), sky.timeScale);
+        std::set<uint32_t> ids;
+        for (const auto& e : c.weathers) ids.insert(e.weather);
+        // Tiempos de las regiones
+        std::map<uint32_t, std::vector<ClimateDef::Entry>> regs;
+        for (const Record& r : esm.records())
+            if (r.type == fourcc("REGN")) {
+                auto l = regionWeathers(esm, r.formId);
+                if (l.empty()) continue;
+                regs[r.formId] = l;
+                for (const auto& e : l) ids.insert(e.weather);
+            }
+        std::printf("%zu regiones con tiempos propios\n", regs.size());
+        for (const auto& [id, l] : regs) {
+            const Record* r = esm.byFormId(id);
+            std::printf("  %s:", esm.editorId(*r).c_str());
+            for (const auto& e : l) {
+                const Record* w = esm.byFormId(e.weather);
+                std::printf(" %s %d%%", w ? esm.editorId(*w).c_str() : "?", e.chance);
+            }
+            std::printf("\n");
+        }
+        static const char* times[] = {"amanecer", "día", "atardecer", "noche"};
+        static const char* names[] = {"cielo arriba", "niebla", "(nubes abajo)", "ambiente", "luz del sol", "sol",
+                                      "estrellas", "cielo abajo", "horizonte", "(nubes arriba)"};
+        for (uint32_t id : ids) {
+            const WeatherDef* w = sky.weather(id);
+            if (!w) { std::printf("WTHR %08X: no se lee\n", id); continue; }
+            std::printf("\nWTHR %08X %s: clase %02X, viento %d, niebla día %.0f-%.0f^%.2f, noche %.0f-%.0f^%.2f\n", id,
+                        w->editorId.c_str(), w->classification, w->windSpeed, w->fogNear[0], w->fogFar[0],
+                        w->fogPower[0], w->fogNear[1], w->fogFar[1], w->fogPower[1]);
+            for (int i = 0; i < kWeatherColors; ++i) {
+                std::printf("  %-15s", names[i]);
+                for (int k = 0; k < kSkyTimes; ++k)
+                    std::printf(" %s %.2f %.2f %.2f |", times[k], w->color[i][k][0], w->color[i][k][1], w->color[i][k][2]);
+                std::printf("\n");
+            }
+            for (int l = 0; l < 4; ++l)
+                if (!w->cloudTex[l].empty())
+                    std::printf("  nubes %d: %s, velocidad %.4f, color día %.2f %.2f %.2f\n", l, w->cloudTex[l].c_str(),
+                                w->cloudSpeed[l], w->cloudColor[l][kDay][0], w->cloudColor[l][kDay][1], w->cloudColor[l][kDay][2]);
+            for (int k = 0; k < kSkyTimes; ++k)
+                std::printf("  tinte %s: %.2f %.2f %.2f x %.2f\n", times[k], w->tint[k][0], w->tint[k][1], w->tint[k][2], w->tint[k][3]);
+            for (const auto& s : w->sounds) {
+                const Record* r = esm.byFormId(s.sound);
+                std::printf("  sonido %s (tipo %u)\n", r ? esm.editorId(*r).c_str() : "?", s.type);
+            }
+        }
+        std::printf("\nhora  ambiente          sol (dir z)              niebla            cielo arriba     estrellas\n");
+        for (int h = 0; h < 24; ++h) {
+            sky.setHour(float(h));
+            const SkyState& s = sky.state();
+            std::printf("%5.1f %.2f %.2f %.2f  %.2f %.2f %.2f (%+.2f)  %.2f %.2f %.2f  %.2f %.2f %.2f  %.2f\n", s.hour,
+                        s.ambient[0], s.ambient[1], s.ambient[2], s.sunlight[0], s.sunlight[1], s.sunlight[2], s.sunDir[2],
+                        s.fogColor[0], s.fogColor[1], s.fogColor[2], s.skyUpper[0], s.skyUpper[1], s.skyUpper[2], s.stars);
+        }
+        if (argc > 4 && std::string(argv[4]) == "cielo") {
+            // Modelos del cielo: formas, tamaño, coordenadas de textura y alfa de los vértices
+            GameData gd;
+            for (const char* n : {"Fallout - Meshes.bsa"}) {
+                auto a = std::make_unique<BsaArchive>();
+                if (a->open(std::string(argv[2]) + "/" + n, &err)) gd.addArchive(std::move(a));
+            }
+            for (const char* path : {"meshes\\sky\\clouds.nif", "meshes\\sky\\atmosphere.nif", "meshes\\sky\\stars.nif"}) {
+                std::vector<uint8_t> buf;
+                NifModel m;
+                if (!gd.read(path, buf) || !loadNif(buf.data(), buf.size(), m, &err)) { std::printf("%s: no\n", path); continue; }
+                std::printf("%s\n", path);
+                for (size_t i = 0; i < m.shapes.size(); ++i) {
+                    const NifShape& s = m.shapes[i];
+                    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}, ulo[2] = {1e9f, 1e9f}, uhi[2] = {-1e9f, -1e9f};
+                    for (size_t v = 0; v * 3 < s.positions.size(); ++v)
+                        for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], s.positions[v * 3 + k]); hi[k] = std::max(hi[k], s.positions[v * 3 + k]); }
+                    for (size_t v = 0; v * 2 < s.uvs.size(); ++v)
+                        for (int k = 0; k < 2; ++k) { ulo[k] = std::min(ulo[k], s.uvs[v * 2 + k]); uhi[k] = std::max(uhi[k], s.uvs[v * 2 + k]); }
+                    std::printf("  %zu '%s': x %.0f..%.0f y %.0f..%.0f z %.0f..%.0f, uv %.2f..%.2f %.2f..%.2f, colores %zu\n", i,
+                                s.name.c_str(), lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], ulo[0], uhi[0], ulo[1], uhi[1],
+                                s.colors.size() / 4);
+                }
+            }
+        }
+        if (argc > 4 && std::string(argv[4]) == "regiones") {
+            // Sonidos de región (RDSD: SOUN, indicadores, probabilidad) y horas de los SOUN (SNDD)
+            std::vector<SubRecord> subs, ss;
+            std::vector<uint8_t> scratch, ssc;
+            std::printf("\nsonidos de región (indicadores: 1 agradable, 2 nublado, 4 lluvioso, 8 nieve)\n");
+            for (const Record& r : esm.records()) {
+                if (r.type != fourcc("REGN") || !esm.subRecords(r, subs, scratch)) continue;
+                uint32_t kind = 0;
+                for (const SubRecord& s : subs) {
+                    if (s.type == fourcc("RDAT") && s.size >= 4) std::memcpy(&kind, s.data, 4);
+                    if (kind != 7 || s.type != fourcc("RDSD")) continue;
+                    for (uint32_t i = 0; i + 12 <= s.size; i += 12) {
+                        uint32_t snd, fl, ch;
+                        std::memcpy(&snd, s.data + i, 4);
+                        std::memcpy(&fl, s.data + i + 4, 4);
+                        std::memcpy(&ch, s.data + i + 8, 4);
+                        const Record* so = esm.byFormId(snd);
+                        int start = -1, stop = -1;
+                        if (so && esm.subRecords(*so, ss, ssc))
+                            for (const SubRecord& d : ss)
+                                if (d.type == fourcc("SNDD") && d.size >= 12) { stop = d.data[10]; start = d.data[11]; }
+                        std::printf("  %-28s %-32s ind %02X prob %7u  SNDD inicio %3d fin %3d\n", esm.editorId(r).c_str(),
+                                    so ? esm.editorId(*so).c_str() : "?", fl, ch, start, stop);
+                    }
+                }
+            }
+        }
+        return 0;
+    }
+
+    // Todas las puertas del mundo que llevan a un interior: que el interior tenga EditorID (las gafas lo cargan por
+    // él), que se monte y que haya suelo donde se aparece. "rapido" no monta los interiores; con un EditorID, solo
+    // ese interior.
+    if (cmd == "extinteriors") {
+        if (argc < 4) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        bool quick = argc > 4 && std::string(argv[4]) == "rapido";
+        const Record* wr = esm.byEditorId(argv[3]);
+        if (!wr || wr->type != fourcc("WRLD")) { std::fprintf(stderr, "error: no hay un mundo %s\n", argv[3]); return 1; }
+        struct Dest { std::vector<uint32_t> doors; float pos[3]; };
+        std::map<std::string, Dest> dests;
+        size_t doors = 0, noEdid = 0;
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        for (const Record& r : esm.records()) {
+            if (r.type != fourcc("REFR") || esm.worldOf(r) != wr->formId) continue;
+            if (!esm.subRecords(r, subs, scratch)) continue;
+            for (const SubRecord& s : subs) {
+                if (s.type != fourcc("XTEL") || s.size < 28) continue;
+                uint32_t to;
+                std::memcpy(&to, s.data, 4);
+                const Record* dr = esm.byFormId(to);
+                if (!dr || esm.inWorldspace(*dr)) break;
+                ++doors;
+                const Record* dc = esm.cellOf(*dr);
+                std::string name = dc ? esm.editorId(*dc) : "";
+                if (name.empty()) { ++noEdid; std::printf("  %08X -> interior SIN EditorID\n", r.formId); break; }
+                Dest& d = dests[name];
+                if (d.doors.empty()) std::memcpy(d.pos, s.data + 4, 12);
+                d.doors.push_back(r.formId);
+                break;
+            }
+        }
+        std::printf("%zu puertas a %zu interiores (%zu sin EditorID)\n", doors, dests.size(), noEdid);
+        if (quick) return noEdid ? 1 : 0;
+        int fails = 0, n = 0;
+        for (auto& [name, d] : dests) {
+            if (argc > 4 && BsaArchive::normalize(name) != BsaArchive::normalize(argv[4])) continue;  // solo uno
+            ++n;
+            CellScene sc;
+            std::string e;
+            if (!buildCell(esm, gd, name, sc, &e)) {
+                ++fails;
+                std::printf("  FALLA %s (puerta %08X): %s\n", name.c_str(), d.doors[0], e.c_str());
+                continue;
+            }
+            CollisionWorld cw;
+            cw.build(sc);
+            float g;
+            bool ground = cw.groundHeight(d.pos[0], d.pos[1], d.pos[2] + 64, d.pos[2] - 512, g);
+            size_t back = 0;
+            for (const Door& dd : sc.doors) back += dd.teleport && !dd.destInterior && dd.destWorld;
+            if (!ground) {
+                ++fails;
+                // ¿Dónde está el suelo más cercano? (más arriba o mucho más abajo)
+                float up, down;
+                bool hu = cw.groundHeight(d.pos[0], d.pos[1], d.pos[2] + 2048, d.pos[2] - 512, up);
+                bool hd = cw.groundHeight(d.pos[0], d.pos[1], d.pos[2] - 512, d.pos[2] - 8192, down);
+                std::printf("    llegada (%.0f, %.0f, %.0f); suelo%s%+.0f%s%+.0f\n", d.pos[0], d.pos[1], d.pos[2],
+                            hu ? " arriba " : " arriba no", hu ? up - d.pos[2] : 0.f, hd ? ", abajo " : ", abajo no",
+                            hd ? down - d.pos[2] : 0.f);
+            }
+            if (!ground || back == 0)
+                std::printf("  %s %s (puerta %08X): %zu colocadas, %s, %zu puertas de vuelta al mundo\n",
+                            ground ? "ojo" : "FALLA", name.c_str(), d.doors[0], sc.placements.size(),
+                            ground ? "suelo bien" : "SIN SUELO", back);
+            if (n % 50 == 0) std::fprintf(stderr, "%d/%zu\n", n, dests.size());
+        }
+        std::printf("%d fallos de %zu interiores\n", fails, dests.size());
+        return fails ? 1 : 0;
     }
 
     // Ida y vuelta por las puertas que dan al exterior, como en las gafas: celda interior -> puerta -> mundo
@@ -720,8 +921,36 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         cam.pos[2] += 112 + (argc > 8 ? float(std::atof(argv[8])) : 0.0f);
         cam.heading = argc > 7 ? float(std::atof(argv[7])) * 3.14159265f / 180 : 0.0f;
         if (argc > 9) cam.pitch = float(std::atof(argv[9])) * 3.14159265f / 180;
-        if (!renderPreview(all, imgs, cam, 1280, 720, argv[6])) { std::fprintf(stderr, "no se pudo escribir\n"); return 1; }
-        std::printf("%s (%.1f s)\n", argv[6], secs());
+        if (argc <= 10) {
+            if (!renderPreview(all, imgs, cam, 1280, 720, argv[6])) { std::fprintf(stderr, "no se pudo escribir\n"); return 1; }
+            std::printf("%s (%.1f s)\n", argv[6], secs());
+            return 0;
+        }
+        // Con horas ("6,12,21"): el cielo del clima a cada hora, con el tiempo de la región de la celda (o el que
+        // se dé como 11º argumento, por EditorID). Una imagen por hora: <salida>_<hora>.png
+        SkySystem sky;
+        if (!sky.open(esm, ws.formId(), &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        if (const Worldspace::CellInfo* ci = ws.cell(cx, cy); ci && ci->cell) sky.setRegionWeathers(cellWeathers(esm, *ci->cell));
+        if (argc > 11) {
+            const Record* w = esm.byEditorId(argv[11]);
+            if (w) sky.forceWeather(w->formId, true);
+        } else {
+            sky.forceWeather(0, true);
+        }
+        setPreviewSky(&sky.state());
+        std::string base = argv[6];
+        if (base.size() > 4 && base.compare(base.size() - 4, 4, ".png") == 0) base.resize(base.size() - 4);
+        for (const char* p = argv[10]; *p;) {
+            float h = float(std::atof(p));
+            sky.setHour(h);
+            const WeatherDef* w = sky.weather(sky.state().weather);
+            std::string out = base + "_" + std::to_string(int(h)) + ".png";
+            renderPreview(all, imgs, cam, 1280, 720, out);
+            std::printf("%s: %s a las %.1f (%.1f s)\n", out.c_str(), w ? w->editorId.c_str() : "?", h, secs());
+            while (*p && *p != ',') ++p;
+            if (*p == ',') ++p;
+        }
+        setPreviewSky(nullptr);
         return 0;
     }
     return -1;  // no es una orden de exteriores

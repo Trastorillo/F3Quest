@@ -125,6 +125,9 @@ bool readSoundDef(const EsmFile& esm, uint32_t formId, SoundDef& out) {
             out.pitch = 1.0f + int8_t(s.data[2]) / 100.0f;
             out.flags = rd32(s.data + 4);
             out.gain = std::pow(10.0f, -std::abs(float(rd16s(s.data + 8))) / 2000.0f);
+            // Horas: byte 10 el fin, byte 11 el inicio (los grillos, de 214 a 80: de 20:00 a 7:30)
+            out.stopHour = s.data[10] * 24.0f / 256.0f;
+            out.startHour = s.data[11] * 24.0f / 256.0f;
             if (s.size >= 22) {
                 int16_t pts[5];
                 bool sane = true;
@@ -276,6 +279,7 @@ static void gatherFromCell(const EsmFile& esm, const SoundFiles& files, PcmCache
                 uint32_t snd = rd32(s.data + i);
                 uint32_t chance = rd32(s.data + i + 8);
                 CellSounds::Emitter e;
+                e.weatherFlags = rd32(s.data + i + 4) & 0x0F;
                 e.refId = rid;
                 e.source = "REGN";
                 e.around = true;
@@ -434,6 +438,9 @@ void SoundWorld::leaveCell() {
     }
     stopLoops(0.4f);  // los sueltos (la puerta que se acaba de abrir) terminan solos
     cur_.reset();
+    setWeatherLoop(0);  // dentro no hay tiempo atmosférico
+    skyHour_ = -1;
+    skyClass_ = 0;
 }
 
 void SoundWorld::stopLoops(float fade) {
@@ -513,6 +520,10 @@ void SoundWorld::update(float dt) {
             r.voice = 0;
             r.wait -= dt;
             if (r.wait > 0) continue;
+            if (!mayPlay(e)) {  // no es su hora o su tiempo: se vuelve a mirar dentro de un rato
+                r.wait = randomIn(rng_, 5.0f, 15.0f);
+                continue;
+            }
             VoiceParams p = voiceParams(e.def, rng_);
             p.gain *= e.around ? regionGain : effectsGain;
             p.loop = false;
@@ -644,6 +655,33 @@ void SoundWorld::playDoor(uint32_t doorBaseId, const float pos[3], bool opening)
     p.loop = false;
     std::memcpy(p.pos, pos, sizeof(p.pos));
     mixer_.play(pcm, p);
+}
+
+bool SoundWorld::mayPlay(const CellSounds::Emitter& e) const {
+    if (!e.def.activeAt(skyHour_)) return false;
+    if (e.around && e.weatherFlags && skyClass_ && !(e.weatherFlags & skyClass_)) return false;
+    return true;
+}
+
+void SoundWorld::setSky(float hour, uint32_t weatherClass) {
+    skyHour_ = hour;
+    skyClass_ = weatherClass & 0x0F;
+}
+
+void SoundWorld::setWeatherLoop(uint32_t sounFormId) {
+    if (sounFormId == weatherSound_) return;
+    weatherSound_ = sounFormId;
+    if (weatherVoice_) mixer_.stop(weatherVoice_, 3.0f);
+    weatherVoice_ = 0;
+    SoundDef d;
+    if (!esm_ || !sounFormId || !readSoundDef(*esm_, sounFormId, d)) return;
+    std::shared_ptr<const Pcm> pcm = loadSound(files_, *cache_, d, rng_);
+    if (!pcm) return;
+    VoiceParams p = voiceParams(d, rng_);
+    p.positional = false;
+    p.loop = true;
+    p.gain *= ambientGain;
+    weatherVoice_ = mixer_.play(pcm, p);
 }
 
 void SoundWorld::playSound(uint32_t sounFormId, const float* pos) {

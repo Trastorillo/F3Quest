@@ -1,6 +1,7 @@
 #include "preview.h"
 
 #include "world/lighting.h"
+#include "world/weather.h"
 
 #include <algorithm>
 #include <cmath>
@@ -70,7 +71,11 @@ struct V {  // vértice en espacio de cámara
     float lit[3];  // luz del vértice (lineal)
 };
 
+const SkyState* gSky = nullptr;
+
 }  // namespace
+
+void setPreviewSky(const SkyState* sky) { gSky = sky; }
 
 bool writePng(const std::string& path, int w, int h, const std::vector<uint8_t>& rgb) {
     initCrc();
@@ -132,6 +137,15 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
 
     std::vector<float> color(size_t(W) * H * 4, 0.0f);
     for (size_t i = 0; i < color.size(); i += 4) { color[i] = color[i + 1] = color[i + 2] = 0.0006f; color[i + 3] = 1; }
+    if (gSky)
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                float rx = (x + 0.5f - W * 0.5f) / focal, ry = (H * 0.5f - y - 0.5f) / focal, d[3];
+                for (int k = 0; k < 3; ++k) d[k] = fwd[k] + right[k] * rx + up[k] * ry;
+                float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                for (float& v : d) v /= l;
+                skyColorAt(*gSky, d, &color[(size_t(y) * W + x) * 4]);
+            }
     std::vector<float> depth(size_t(W) * H, 1e30f);
 
     for (int pass = 0; pass < 2; ++pass) {
@@ -170,7 +184,8 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                     }
                     len = std::sqrt(len) + 1e-9f;
                     for (float& c : o.n) c /= len;
-                    vertexLight(scene, pl, w, o.n, o.lit);
+                    if (gSky) skyVertexLight(*gSky, o.n, o.lit);
+                    else vertexLight(scene, pl, w, o.n, o.lit);
                 }
 
                 for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
@@ -247,10 +262,12 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                 }
                                 {
                                     float rx = (px - W * 0.5f) / focal, ry = (py - H * 0.5f) / focal;
-                                    float fog = fogFactor(scene, z * std::sqrt(1 + rx * rx + ry * ry));
+                                    float dist = z * std::sqrt(1 + rx * rx + ry * ry);
+                                    float fog = gSky ? skyFog(*gSky, dist) : fogFactor(scene, dist);
+                                    const float* fc = gSky ? gSky->fogColor : scene.fogColor;
                                     bool additive = s.alphaBlend && s.blendDst == 0;
                                     for (int k = 0; k < 3; ++k)
-                                        c[k] = additive ? c[k] * (1 - fog) : c[k] + (scene.fogColor[k] - c[k]) * fog;
+                                        c[k] = additive ? c[k] * (1 - fog) : c[k] + (fc[k] - c[k]) * fog;
                                 }
                                 float* dst = &color[di * 4];
                                 if (pass == 0) {
@@ -271,6 +288,8 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
         }
     }
 
+    if (gSky)
+        for (size_t i = 0; i < size_t(W) * H; ++i) skyGrade(*gSky, &color[i * 4]);
     std::vector<uint8_t> rgb(size_t(W) * H * 3);
     for (size_t i = 0; i < size_t(W) * H; ++i)
         for (int k = 0; k < 3; ++k) rgb[i * 3 + k] = toSrgb(color[i * 4 + k]);

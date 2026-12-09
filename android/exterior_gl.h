@@ -19,6 +19,7 @@
 #include "world/cell.h"
 #include "world/door_anim.h"
 #include "world/exterior.h"
+#include "world/weather.h"
 
 namespace f3x {
 
@@ -57,6 +58,11 @@ public:
     void draw(const float vp[16], const float eye[3]);
     // Color del cielo (lineal) para borrar la pantalla
     const float* skyColor() const { return light_.fogColor; }
+    // Hora del juego (0-24) y tiempo atmosférico. El reloj avanza en animate() (TimeScale del ESM: 30 = un día
+    // en 48 minutos reales). Empieza en GameHour del ESM y se conserva al entrar y salir de interiores.
+    float hour() const { return sky_.hour(); }
+    void setHour(float h) { sky_.setHour(h); }
+    const f3::SkySystem& sky() const { return sky_; }
     // Luz y niebla del exterior (para pintar con ellas lo que no es del mundo: el cuerpo del jugador)
     const f3::CellScene& lighting() const { return light_; }
 
@@ -80,7 +86,8 @@ public:
     void animate(float dt);
 
     // Puntero láser de depuración (mando derecho): rayo en el mundo del juego (dir normalizada). Busca el objeto
-    // al que apunta y lo resalta. markPointed() escribe en el registro qué es (referencia, base, modelo, forma).
+    // al que apunta y lo resalta. markPointed() escribe en el registro qué es (referencia, base, modelo, forma);
+    // si apunta al cielo (nada), adelanta el reloj 3 horas (para probar la luz a otras horas).
     void setPointer(bool on, const float origin[3], const float dir[3]);
     bool markPointed();
     static constexpr float kPointerRange = 6000.0f;  // ~85 m
@@ -190,16 +197,37 @@ private:
     GLuint fallbackTex_ = 0;
     GLuint waterVao_ = 0, waterVbo_ = 0;
     GLuint skyProg_ = 0, skyVao_ = 0, skyVbo_ = 0, skyIbo_ = 0;
+    // Cielo: clima, hora, nubes, sol y estrellas
+    f3::SkySystem sky_;
+    bool skyOpened_ = false;
+    int skyCellX_ = 1 << 30, skyCellY_ = 1 << 30;
+    float skyAudioWait_ = 0;
+    void openSky();
+    void updateSky(float dt);
+    void drawSky(const float vp[16], const float eye[3]);
+    GLuint skyTexture(const std::string& path);  // carga una textura del cielo (se queda para siempre; 0 si falta)
+    std::unordered_map<std::string, GLuint> skyTex_;
+    struct CloudMesh {
+        GLuint vao = 0, vbo = 0, ibo = 0;
+        GLsizei count = 0;
+    };
+    CloudMesh clouds_[4];  // capas de meshes\sky\clouds.nif: CloudDome, HorizonLayerClear, HorizonLayerOvercast, LowerLayer
+    bool cloudsLoaded_ = false;
+    void loadClouds();
+    GLuint cloudProg_ = 0;
     struct {
-        GLint vp, eye, horizon, zenith;
+        GLint vp, eye, upper, lower, horizon, fogColor, sunPos, sunColor, sunVis, stars, grade, hasSun, hasGlare, hasStars;
     } su_{};
+    struct {
+        GLint vp, eye, scroll, color, alpha, grade;
+    } cu_{};
     unsigned frames_ = 0;
     struct {
-        GLint vp, eye, ambient, sun, sunDir, fogColor, fog, origin, layers, base, layer[f3::kMaxLandLayers];
+        GLint vp, eye, ambient, sun, sunDir, fogColor, fog, origin, layers, base, layer[f3::kMaxLandLayers], grade;
     } tu_{};
     struct {
         GLint vp, model, eye, ambient, sun, sunDir, fogColor, fog, tex, hasTex, unlit, alphaRef, matAlpha, emissive,
-            additive, tint, hole, holeBits, holeCell0;
+            additive, tint, hole, holeBits, holeCell0, grade;
     } ou_{};
 };
 

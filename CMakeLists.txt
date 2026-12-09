@@ -17,6 +17,7 @@ add_library(f3data STATIC
     src/world/actor.cpp
     src/world/player_body.cpp
     src/world/exterior.cpp
+    src/world/weather.cpp
     src/world/quest.cpp
     src/script/script_data.cpp
     src/script/bytecode.cpp

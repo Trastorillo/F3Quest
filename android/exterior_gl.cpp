@@ -2,11 +2,13 @@
 #include "frustum.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
 #include "data/dds.h"
+#include "audio_android.h"
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -41,7 +43,7 @@ layout(location=3) in vec4 aW0;      // opacidad de las capas 0-3
 layout(location=4) in vec2 aW1;      // capas 4-5
 uniform mat4 uVp;
 uniform vec3 uEye;
-uniform vec3 uAmbient;
+uniform vec3 uAmbient;               // ambiente y sol en gamma: se suman así y se pasan a lineal (como el juego)
 uniform vec3 uSun;
 uniform vec3 uSunDir;
 uniform vec2 uOrigin;                // esquina de la celda (múltiplo de la repetición de la textura)
@@ -52,7 +54,7 @@ out vec2 vW1;
 out float vDist;
 void main() {
     vUv = (aPos.xy - uOrigin) / TILE;
-    vLit = (uAmbient + uSun * max(dot(normalize(aNrm), uSunDir), 0.0)) * aCol.rgb;
+    vLit = pow(min(uAmbient + uSun * max(dot(normalize(aNrm), uSunDir), 0.0), vec3(1.0)), vec3(2.2)) * aCol.rgb;
     vW0 = aW0;
     vW1 = aW1;
     vDist = length(aPos - uEye);
@@ -70,8 +72,13 @@ uniform sampler2D uBase;
 uniform sampler2D uL0, uL1, uL2, uL3, uL4, uL5;
 uniform int uLayers;
 uniform vec3 uFogColor;
-uniform vec2 uFog;
+uniform vec3 uFog;    // cerca, lejos, potencia
+uniform vec4 uGrade;  // tinte de la imagen: rgb y cuánto
 out vec4 oColor;
+float fogAmount(float d) {
+    return uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - d) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
+}
+vec3 grade(vec3 c) { return mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a); }
 void main() {
     vec3 c = texture(uBase, vUv).rgb;
     // Las capas se pintan encima en orden, cada una con su opacidad por vértice
@@ -82,8 +89,7 @@ void main() {
     if (uLayers > 4) c = mix(c, texture(uL4, vUv).rgb, vW1.x);
     if (uLayers > 5) c = mix(c, texture(uL5, vUv).rgb, vW1.y);
     c *= vLit;
-    float f = uFog.y > uFog.x ? clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0) : 0.0;
-    oColor = vec4(mix(c, uFogColor, f), 1.0);
+    oColor = vec4(grade(mix(c, uFogColor, fogAmount(vDist))), 1.0);
 })";
 
 // Objetos: como el shader de los interiores, pero solo con el sol (sin luces puntuales ni piel)
@@ -107,7 +113,7 @@ void main() {
     vec4 w = uModel * vec4(aPos, 1.0);
     vWorld = w.xy;
     vec3 n = normalize(mat3(uModel) * aNrm);
-    vLit = uAmbient + uSun * max(dot(n, uSunDir), 0.0);
+    vLit = pow(min(uAmbient + uSun * max(dot(n, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
     vUv = aUv;
     vCol = aCol;
     vDist = length(w.xyz - uEye);
@@ -129,7 +135,8 @@ uniform float uMatAlpha;
 uniform vec3 uEmissive;
 uniform vec4 uTint;
 uniform vec3 uFogColor;
-uniform vec2 uFog;
+uniform vec3 uFog;    // cerca, lejos, potencia
+uniform vec4 uGrade;  // tinte de la imagen
 uniform highp vec4 uHole;  // LOD: no se pinta dentro de este rectángulo (xmin, ymin, xmax, ymax), que ya está con detalle
 // LOD de edificios: no se pinta en las celdas que ya tienen sus objetos (bit y * HOLE_SIDE + x de las celdas
 // alrededor del jugador, empezando en la esquina suroeste uHoleCell0)
@@ -149,12 +156,14 @@ void main() {
     c.a *= uMatAlpha;
     if (c.a < uAlphaRef) discard;
     vec3 rgb = uUnlit == 1 ? c.rgb : c.rgb * vLit + c.rgb * uEmissive;
-    float f = uFog.y > uFog.x ? clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0) : 0.0;
+    float f = uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
     rgb = uAdditive == 1 ? rgb * (1.0 - f) : mix(rgb, uFogColor, f);
+    rgb = mix(rgb, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a);
     oColor = vec4(rgb, c.a);
 })";
 
-// Cielo: un cubo alrededor del ojo con un degradado del color de la niebla (horizonte) al cénit
+// Cielo: un cubo alrededor del ojo. Degradado del WTHR (niebla en el horizonte, cielo arriba y abajo; la misma
+// fórmula que skyColorAt en src/world/weather.h), estrellas, el sol y su brillo.
 const char* kSkyVs = R"(#version 300 es
 layout(location=0) in vec3 aPos;
 uniform mat4 uVp;
@@ -168,12 +177,72 @@ void main() {
 const char* kSkyFs = R"(#version 300 es
 precision mediump float;
 in vec3 vDir;
-uniform vec3 uHorizon;
-uniform vec3 uZenith;
+uniform vec3 uUpper, uLower, uHorizon, uFogColor;
+uniform vec3 uSunPos, uSunColor;
+uniform float uSunVis, uStars;
+uniform vec4 uGrade;
+uniform sampler2D uSunTex, uGlareTex, uStarsTex;
+uniform int uHasSun, uHasGlare, uHasStars;
 out vec4 oColor;
 void main() {
     vec3 d = normalize(vDir);
-    oColor = vec4(mix(uHorizon, uZenith, smoothstep(-0.02, 0.45, d.z)), 1.0);
+    float band = smoothstep(0.0, 0.05, abs(d.z));
+    vec3 h = mix(uFogColor, uHorizon, band);
+    vec3 c = d.z >= 0.0 ? mix(h, uUpper, smoothstep(0.0, 0.5, d.z)) : mix(h, uLower, smoothstep(0.0, -0.3, d.z));
+    if (uHasStars == 1 && uStars > 0.0 && d.z > 0.0) {
+        vec2 st = d.xy / (1.0 + d.z) * 2.0;
+        c += texture(uStarsTex, st).rgb * uStars * smoothstep(0.0, 0.25, d.z);
+    }
+    if (uSunVis > 0.0) {
+        vec3 r = normalize(cross(uSunPos, vec3(0.0, 0.0, 1.0)));
+        vec3 u = cross(r, uSunPos);
+        float facing = dot(d, uSunPos);
+        if (facing > 0.0) {
+            vec2 p = vec2(dot(d, r), dot(d, u)) / facing;  // plano tangente al cielo en el sol
+            if (uHasGlare == 1) {
+                vec2 g = p / 0.5 * 0.5 + 0.5;
+                if (all(greaterThan(g, vec2(0.0))) && all(lessThan(g, vec2(1.0))))
+                    c += texture(uGlareTex, g).rgb * uSunColor * 0.5 * uSunVis;
+            }
+            vec2 q = p / 0.12 * 0.5 + 0.5;
+            if (all(greaterThan(q, vec2(0.0))) && all(lessThan(q, vec2(1.0)))) {
+                vec4 s = uHasSun == 1 ? texture(uSunTex, q) : vec4(1.0, 1.0, 1.0, step(length(q - 0.5), 0.25));
+                c = mix(c, s.rgb * uSunColor * 1.5, s.a * uSunVis);
+            }
+        }
+    }
+    oColor = vec4(mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a), 1.0);
+})";
+
+// Nubes: las capas de meshes\sky\clouds.nif alrededor del ojo, con la textura y el color de la capa del WTHR
+const char* kCloudVs = R"(#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec2 aUv;
+layout(location=2) in vec4 aCol;
+uniform mat4 uVp;
+uniform vec3 uEye;
+uniform float uScroll;
+out vec2 vUv;
+out float vA;
+void main() {
+    vUv = aUv + vec2(uScroll, 0.0);
+    vA = aCol.a;
+    gl_Position = uVp * vec4(uEye + aPos * 2.0, 1.0);
+})";
+
+const char* kCloudFs = R"(#version 300 es
+precision mediump float;
+in vec2 vUv;
+in float vA;
+uniform sampler2D uTex;
+uniform vec3 uColor;
+uniform float uAlpha;
+uniform vec4 uGrade;
+out vec4 oColor;
+void main() {
+    vec4 t = texture(uTex, vUv);
+    vec3 c = t.rgb * uColor;
+    oColor = vec4(mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a), t.a * vA * uAlpha);
 })";
 
 GLuint compileShader(GLenum type, const char* src) {
@@ -229,10 +298,24 @@ bool ExteriorView::init() {
     for (size_t at; (at = ofs.find("HOLE_SIDE")) != std::string::npos;) ofs.replace(at, 9, std::to_string(kHoleSide));
     objectProg_ = link(kObjectVs, ofs.c_str());
     skyProg_ = link(kSkyVs, kSkyFs);
-    su_.vp = glGetUniformLocation(skyProg_, "uVp");
-    su_.eye = glGetUniformLocation(skyProg_, "uEye");
-    su_.horizon = glGetUniformLocation(skyProg_, "uHorizon");
-    su_.zenith = glGetUniformLocation(skyProg_, "uZenith");
+    {
+        auto S = [&](const char* n) { return glGetUniformLocation(skyProg_, n); };
+        su_.vp = S("uVp"); su_.eye = S("uEye"); su_.upper = S("uUpper"); su_.lower = S("uLower");
+        su_.horizon = S("uHorizon"); su_.fogColor = S("uFogColor"); su_.sunPos = S("uSunPos"); su_.sunColor = S("uSunColor");
+        su_.sunVis = S("uSunVis"); su_.stars = S("uStars"); su_.grade = S("uGrade"); su_.hasSun = S("uHasSun");
+        su_.hasGlare = S("uHasGlare"); su_.hasStars = S("uHasStars");
+        glUseProgram(skyProg_);
+        glUniform1i(S("uSunTex"), 0);
+        glUniform1i(S("uGlareTex"), 1);
+        glUniform1i(S("uStarsTex"), 2);
+        cloudProg_ = link(kCloudVs, kCloudFs);
+        auto C = [&](const char* n) { return glGetUniformLocation(cloudProg_, n); };
+        cu_.vp = C("uVp"); cu_.eye = C("uEye"); cu_.scroll = C("uScroll"); cu_.color = C("uColor");
+        cu_.alpha = C("uAlpha"); cu_.grade = C("uGrade");
+        glUseProgram(cloudProg_);
+        glUniform1i(C("uTex"), 0);
+        glUseProgram(0);
+    }
     {
         const float cube[] = {-1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1};
         const uint16_t idx[] = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1,
@@ -252,6 +335,7 @@ bool ExteriorView::init() {
     auto T = [&](const char* n) { return glGetUniformLocation(terrainProg_, n); };
     tu_.vp = T("uVp"); tu_.eye = T("uEye"); tu_.ambient = T("uAmbient"); tu_.sun = T("uSun"); tu_.sunDir = T("uSunDir");
     tu_.fogColor = T("uFogColor"); tu_.fog = T("uFog"); tu_.origin = T("uOrigin"); tu_.layers = T("uLayers");
+    tu_.grade = T("uGrade");
     tu_.base = T("uBase");
     for (int i = 0; i < f3::kMaxLandLayers; ++i) {
         char n[8];
@@ -264,6 +348,7 @@ bool ExteriorView::init() {
     ou_.hasTex = O("uHasTex"); ou_.unlit = O("uUnlit"); ou_.alphaRef = O("uAlphaRef"); ou_.matAlpha = O("uMatAlpha");
     ou_.emissive = O("uEmissive"); ou_.additive = O("uAdditive"); ou_.tint = O("uTint");
     ou_.hole = O("uHole");
+    ou_.grade = O("uGrade");
     ou_.holeBits = O("uHoleBits");
     ou_.holeCell0 = O("uHoleCell0");
 
@@ -314,6 +399,7 @@ bool ExteriorView::init() {
     XLOGI("exterior: texturas DXT %s", s3tc_ ? "directas a la GPU" : "descomprimidas (la GPU no tiene S3TC sRGB)");
 
     f3::exteriorDaylight(light_);
+    sky_.setHour(12);  // sin clima aún: el mediodía fijo (el reloj de verdad empieza al abrir el mundo)
     return terrainProg_ && objectProg_;
 }
 
@@ -423,11 +509,19 @@ void ExteriorView::update(const float player[3]) {
             active_ = false;  // se queda en la pantalla de carga; el registro dice por qué
             return;
         }
+        openSky();
         streamer_ = std::make_unique<f3::ExteriorStreamer>(esm_, data_, world_, kObjectRadius, kTerrainRadius,
                                                             [this](f3::ExteriorCell& c) { prepare(c); },
                                                             kLodCells, kLodObjectCells);
     }
     int cx = f3::cellCoord(player[0]), cy = f3::cellCoord(player[1]);
+    if (cx != skyCellX_ || cy != skyCellY_) {
+        // Tiempo atmosférico de la región de la celda (al pasar de una región a otra cambia, con transición)
+        skyCellX_ = cx;
+        skyCellY_ = cy;
+        const f3::Worldspace::CellInfo* ci = world_->cell(cx, cy);
+        if (ci && ci->cell) sky_.setRegionWeathers(f3::cellWeathers(*esm_, *ci->cell));
+    }
     std::vector<f3::ExteriorStreamer::Unload> unloads;
     // Se vuelve a centrar al cambiar de celda y cuando llegan celdas nuevas (para soltar el terreno lejano que
     // ya tiene su celda entera)
@@ -811,28 +905,22 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glCullFace(GL_BACK);
     glEnable(GL_CULL_FACE);
 
-    // Cielo, sin profundidad: todo lo demás se pinta encima
-    glUseProgram(skyProg_);
-    glUniformMatrix4fv(su_.vp, 1, GL_FALSE, vp);
-    glUniform3fv(su_.eye, 1, eye);
-    glUniform3fv(su_.horizon, 1, light_.fogColor);
-    glUniform3f(su_.zenith, 0.20f, 0.27f, 0.36f);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_CULL_FACE);
-    glBindVertexArray(skyVao_);
-    glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_SHORT, nullptr);
+    // Cielo y nubes, sin profundidad: todo lo demás se pinta encima
+    drawSky(vp, eye);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
+    const f3::SkyState& sky = sky_.state();
 
     // Terreno
     glUseProgram(terrainProg_);
     glUniformMatrix4fv(tu_.vp, 1, GL_FALSE, vp);
     glUniform3fv(tu_.eye, 1, eye);
-    glUniform3fv(tu_.ambient, 1, light_.ambient);
-    glUniform3fv(tu_.sun, 1, light_.directional);
-    glUniform3fv(tu_.sunDir, 1, light_.directionalDir);
-    glUniform3fv(tu_.fogColor, 1, light_.fogColor);
-    glUniform2f(tu_.fog, light_.fogNear, light_.fogFar);
+    glUniform3fv(tu_.ambient, 1, sky.ambientG);
+    glUniform3fv(tu_.sun, 1, sky.sunlightG);
+    glUniform3fv(tu_.sunDir, 1, sky.sunDir);
+    glUniform3fv(tu_.fogColor, 1, sky.fogColor);
+    glUniform3f(tu_.fog, sky.fogNear, sky.fogFar, sky.fogPower);
+    glUniform4fv(tu_.grade, 1, sky.tint);
     glUniform1i(tu_.base, 0);
     for (int i = 0; i < f3::kMaxLandLayers; ++i) glUniform1i(tu_.layer[i], 1 + i);
     for (const auto& [k, c] : cells_) {
@@ -859,11 +947,12 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glUseProgram(objectProg_);
     glUniformMatrix4fv(ou_.vp, 1, GL_FALSE, vp);
     glUniform3fv(ou_.eye, 1, eye);
-    glUniform3fv(ou_.ambient, 1, light_.ambient);
-    glUniform3fv(ou_.sun, 1, light_.directional);
-    glUniform3fv(ou_.sunDir, 1, light_.directionalDir);
-    glUniform3fv(ou_.fogColor, 1, light_.fogColor);
-    glUniform2f(ou_.fog, light_.fogNear, light_.fogFar);
+    glUniform3fv(ou_.ambient, 1, sky.ambientG);
+    glUniform3fv(ou_.sun, 1, sky.sunlightG);
+    glUniform3fv(ou_.sunDir, 1, sky.sunDir);
+    glUniform3fv(ou_.fogColor, 1, sky.fogColor);
+    glUniform3f(ou_.fog, sky.fogNear, sky.fogFar, sky.fogPower);
+    glUniform4fv(ou_.grade, 1, sky.tint);
     glUniform1i(ou_.tex, 0);
     glUniform4f(ou_.tint, 1, 1, 1, 1);
     const float noHole[4] = {1, 1, 0, 0};
@@ -1044,6 +1133,10 @@ bool ExteriorView::markPointed() {
     if (ptrPlacement_ < 0 || it == cells_.end() || size_t(ptrPlacement_) >= it->second.data->scene.placements.size()) {
         XLOGI("MARCA %u: nada a menos de %.0f; punto (%.0f, %.0f, %.0f)", marks_, double(kPointerRange),
               double(ptrHit_[0]), double(ptrHit_[1]), double(ptrHit_[2]));
+        // Apuntando al cielo: el reloj avanza 3 horas (para ver la luz a otras horas)
+        sky_.setHour(sky_.hour() + 3);
+        const f3::WeatherDef* w = sky_.weather(sky_.state().weather);
+        XLOGI("cielo: ahora son las %.1f, tiempo %s", double(sky_.hour()), w ? w->editorId.c_str() : "-");
         return false;
     }
     const f3::ExteriorCell& d = *it->second.data;
@@ -1360,6 +1453,7 @@ void ExteriorView::toggleDoor(const DoorRef& d) {
 }
 
 void ExteriorView::animate(float dt) {
+    updateSky(dt);
     std::vector<f3::DoorAnimator::Finished> fin;
     for (auto& [k, c] : cells_) {
         if (!c.data) continue;
@@ -1392,6 +1486,207 @@ std::string ExteriorView::stats() const {
                   n[0], n[1], n[2], n[3], models_.size(), textures_.size(), texBytes_ >> 20,
                   streamer_ ? streamer_->pending() : size_t(0), rssPages * 4096 / (1024 * 1024));
     return b;
+}
+
+// ---------------------------------------------------------------- cielo
+
+void ExteriorView::openSky() {
+    float keep = sky_.hour();
+    std::string err;
+    if (!sky_.open(*esm_, world_->formId(), &err)) {
+        XLOGI("cielo: %s; luz fija de mediodía", err.c_str());
+    } else {
+        if (skyOpened_) sky_.setHour(keep);  // al volver de un interior sigue la misma hora
+        skyOpened_ = true;
+        const f3::WeatherDef* w = sky_.weather(sky_.state().weather);
+        XLOGI("cielo: clima %s, %zu tiempos, son las %.1f (escala %.0f), tiempo %s", sky_.climate().editorId.c_str(),
+              sky_.climate().weathers.size(), double(sky_.hour()), double(sky_.timeScale), w ? w->editorId.c_str() : "-");
+    }
+    skyCellX_ = skyCellY_ = 1 << 30;
+    skyAudioWait_ = 0;
+    loadClouds();
+}
+
+void ExteriorView::updateSky(float dt) {
+    if (!active_) return;
+    uint32_t before = sky_.state().weather;
+    sky_.update(dt);
+    sky_.apply(light_);
+    const f3::SkyState& st = sky_.state();
+    if (st.weather != before) {
+        const f3::WeatherDef* w = sky_.weather(st.weather);
+        XLOGI("cielo: cambia el tiempo a %s a las %.1f", w ? w->editorId.c_str() : "-", double(st.hour));
+    }
+    // Sonido: la hora y la clase del tiempo para los sonidos de región, y el bucle del WTHR (viento, lluvia)
+    skyAudioWait_ -= dt;
+    if (skyAudioWait_ <= 0) {
+        skyAudioWait_ = 1.0f;
+        uint32_t loop = 0;
+        if (const f3::WeatherDef* w = sky_.weather(st.weather))
+            for (const auto& snd : w->sounds)
+                if (snd.type != 3) { loop = snd.sound; break; }  // el trueno va suelto (sin hacer aún)
+        f3a::sky(st.hour, st.classification, loop);
+    }
+    if (frames_ % 800 == 400) {
+        const f3::WeatherDef* w = sky_.weather(st.weather);
+        XLOGI("cielo: %.2f h, %s (transición %.2f), sol z %+.2f, niebla %.0f-%.0f^%.2f", double(st.hour),
+              w ? w->editorId.c_str() : "-", double(st.transition), double(st.sunPos[2]), double(st.fogNear),
+              double(st.fogFar), double(st.fogPower));
+    }
+}
+
+GLuint ExteriorView::skyTexture(const std::string& path) {
+    if (path.empty() || !data_) return 0;
+    auto it = skyTex_.find(path);
+    if (it != skyTex_.end()) return it->second;
+    GLuint id = 0;
+    std::vector<uint8_t> buf;
+    f3::Image img;
+    if (data_->read(path, buf)) {
+        if (!s3tc_ || !f3::ddsBlocks(buf.data(), buf.size(), img, 1024)) f3::decodeDds(buf.data(), buf.size(), img, 1024);
+    }
+    if (img.width > 0) {
+        glGenTextures(1, &id);
+        glBindTexture(GL_TEXTURE_2D, id);
+        if (img.dxt) {
+            constexpr GLenum kSrgbDxt1A = 0x8C4D, kSrgbDxt3 = 0x8C4E, kSrgbDxt5 = 0x8C4F;
+            GLenum fmt = img.dxt == 1 ? kSrgbDxt1A : img.dxt == 3 ? kSrgbDxt3 : kSrgbDxt5;
+            size_t off = 0;
+            int w = img.width, h = img.height;
+            for (size_t m = 0; m < img.mipSizes.size(); ++m) {
+                glCompressedTexImage2D(GL_TEXTURE_2D, GLint(m), fmt, w, h, 0, GLsizei(img.mipSizes[m]), img.blocks.data() + off);
+                off += img.mipSizes[m];
+                w = w > 1 ? w / 2 : 1;
+                h = h > 1 ? h / 2 : 1;
+            }
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, GLint(img.mipSizes.size()) - 1);
+        } else {
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, img.width, img.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, img.rgba.data());
+            glGenerateMipmap(GL_TEXTURE_2D);
+        }
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        // El sol y su brillo no se repiten; las nubes y las estrellas, sí
+        bool clamp = path.find("\\sun") != std::string::npos;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, clamp ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, clamp ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+    } else {
+        XLOGE("cielo: no se pudo cargar %s", path.c_str());
+    }
+    skyTex_[path] = id;
+    return id;
+}
+
+void ExteriorView::loadClouds() {
+    if (cloudsLoaded_ || !data_) return;
+    cloudsLoaded_ = true;
+    std::vector<uint8_t> buf;
+    f3::NifModel m;
+    std::string err;
+    if (!data_->read("meshes\\sky\\clouds.nif", buf) || !f3::loadNif(buf.data(), buf.size(), m, &err)) {
+        XLOGE("cielo: sin meshes\\sky\\clouds.nif (%s): sin nubes", err.c_str());
+        return;
+    }
+    // Las capas del WTHR van en este orden (DNAM, CNAM, ANAM, BNAM)
+    static const char* names[4] = {"clouddome", "horizonlayerclear", "horizonlayerovercast", "lowerlayer"};
+    for (int l = 0; l < 4; ++l) {
+        const f3::NifShape* sh = nullptr;
+        for (const f3::NifShape& c : m.shapes) {
+            std::string n = c.name;
+            for (char& ch : n) ch = char(std::tolower(uint8_t(ch)));
+            if (n.rfind(names[l], 0) == 0) sh = &c;
+        }
+        if (!sh && size_t(l) < m.shapes.size()) sh = &m.shapes[size_t(l)];
+        if (!sh || sh->positions.empty() || sh->indices.empty()) continue;
+        size_t nv = sh->positions.size() / 3;
+        std::vector<uint8_t> v(nv * 24);
+        for (size_t i = 0; i < nv; ++i) {
+            uint8_t* o = v.data() + i * 24;
+            std::memcpy(o, &sh->positions[i * 3], 12);
+            float uv[2] = {0, 0};
+            if (sh->uvs.size() >= (i + 1) * 2) { uv[0] = sh->uvs[i * 2]; uv[1] = sh->uvs[i * 2 + 1]; }
+            std::memcpy(o + 12, uv, 8);
+            for (int k = 0; k < 4; ++k) o[20 + k] = sh->colors.size() >= (i + 1) * 4 ? sh->colors[i * 4 + k] : 255;
+        }
+        CloudMesh& cm = clouds_[l];
+        glGenVertexArrays(1, &cm.vao);
+        glBindVertexArray(cm.vao);
+        glGenBuffers(1, &cm.vbo);
+        glBindBuffer(GL_ARRAY_BUFFER, cm.vbo);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size()), v.data(), GL_STATIC_DRAW);
+        glGenBuffers(1, &cm.ibo);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, cm.ibo);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(sh->indices.size() * 2), sh->indices.data(), GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 24, (void*)0);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 24, (void*)12);
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 24, (void*)20);
+        glBindVertexArray(0);
+        cm.count = GLsizei(sh->indices.size());
+    }
+}
+
+void ExteriorView::drawSky(const float vp[16], const float eye[3]) {
+    const f3::SkyState& st = sky_.state();
+    const f3::ClimateDef& cl = sky_.climate();
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glUseProgram(skyProg_);
+    glUniformMatrix4fv(su_.vp, 1, GL_FALSE, vp);
+    glUniform3fv(su_.eye, 1, eye);
+    glUniform3fv(su_.upper, 1, st.skyUpper);
+    glUniform3fv(su_.lower, 1, st.skyLower);
+    glUniform3fv(su_.horizon, 1, st.horizon);
+    glUniform3fv(su_.fogColor, 1, st.fogColor);
+    glUniform3fv(su_.sunPos, 1, st.sunPos);
+    glUniform3fv(su_.sunColor, 1, st.sunColor);
+    glUniform1f(su_.sunVis, st.sunVisible);
+    glUniform1f(su_.stars, st.stars);
+    glUniform4fv(su_.grade, 1, st.tint);
+    GLuint sun = st.sunVisible > 0 ? skyTexture(cl.sunTex) : 0;
+    GLuint glare = st.sunVisible > 0 ? skyTexture(cl.glareTex) : 0;
+    GLuint stars = st.stars > 0 ? skyTexture("textures\\sky\\skystars.dds") : 0;
+    glUniform1i(su_.hasSun, sun ? 1 : 0);
+    glUniform1i(su_.hasGlare, glare ? 1 : 0);
+    glUniform1i(su_.hasStars, stars ? 1 : 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, sun ? sun : fallbackTex_);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, glare ? glare : fallbackTex_);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, stars ? stars : fallbackTex_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindVertexArray(skyVao_);
+    glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_SHORT, nullptr);
+
+    // Nubes: primero las del tiempo anterior (se van) y encima las del actual
+    bool any = false;
+    for (const auto& c : st.clouds) any |= c.alpha > 0;
+    if (any && cloudProg_) {
+        glUseProgram(cloudProg_);
+        glUniformMatrix4fv(cu_.vp, 1, GL_FALSE, vp);
+        glUniform3fv(cu_.eye, 1, eye);
+        glUniform4fv(cu_.grade, 1, st.tint);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        for (int set = 1; set >= 0; --set)
+            for (int l = 0; l < 4; ++l) {
+                const f3::SkyState::Cloud& c = st.clouds[set * 4 + l];
+                if (c.alpha <= 0 || !clouds_[l].count) continue;
+                GLuint t = skyTexture(c.tex);
+                if (!t) continue;
+                glBindTexture(GL_TEXTURE_2D, t);
+                glUniform1f(cu_.scroll, c.scroll);
+                glUniform3fv(cu_.color, 1, c.color);
+                glUniform1f(cu_.alpha, c.alpha);
+                glBindVertexArray(clouds_[l].vao);
+                glDrawElements(GL_TRIANGLES, clouds_[l].count, GL_UNSIGNED_SHORT, nullptr);
+            }
+        glDisable(GL_BLEND);
+    }
+    glBindVertexArray(0);
 }
 
 }  // namespace f3x

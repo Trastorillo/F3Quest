@@ -20,6 +20,11 @@ struct PreviewCamera {
 bool renderPreview(const CellScene& scene, const std::vector<Image>& images, const PreviewCamera& cam, int width,
                    int height, const std::string& pngPath);
 
+// Exterior: si se da un cielo, la vista previa usa su luz, su niebla, su tinte y su degradado de fondo (como las
+// gafas) en vez de la luz de la escena. nullptr: lo de siempre.
+struct SkyState;
+void setPreviewSky(const SkyState* sky);
+
 bool writePng(const std::string& path, int w, int h, const std::vector<uint8_t>& rgb);
 
 }  // namespace f3

@@ -56,6 +56,14 @@ struct SoundDef {
     bool hasCurve = false;
     float curve[5] = {1, 1, 1, 1, 1};
 
+    // Horas en que suena (SNDD: inicio y fin en pasos de 24/256 h). Iguales: a cualquier hora.
+    float startHour = 0, stopHour = 0;
+    bool hasHours() const { return startHour != stopHour; }
+    bool activeAt(float hour) const {
+        if (!hasHours() || hour < 0) return true;
+        return startHour < stopHour ? hour >= startHour && hour < stopHour : hour >= startHour || hour < stopHour;
+    }
+
     static constexpr uint32_t kRandomFreq = 0x01, kPlayAtRandom = 0x02, kRandomLocation = 0x08, kLoop = 0x10,
                               kMenu = 0x20, k2D = 0x40;
     bool loop() const { return (flags & kLoop) != 0; }
@@ -75,6 +83,8 @@ struct CellSounds {
         std::string source;  // de dónde sale: "SOUN", "ACTI", "LIGH"... o "REGN"
         bool around = false;  // sonido de la región (exterior): suena en un punto al azar alrededor del oyente
         float chance = 1;     // región: probabilidad relativa (0..1); cuanto menor, más espaciado
+        // Región (RDSD): con qué tiempo atmosférico suena (1 agradable, 2 nublado, 4 lluvioso, 8 nieve; 0: siempre)
+        uint32_t weatherFlags = 0;
     };
     std::string cell;
     uint32_t cellFormId = 0;
@@ -137,6 +147,12 @@ public:
     void update(float dt);
     void playDoor(uint32_t doorBaseId, const float pos[3], bool opening);
     void playSound(uint32_t sounFormId, const float* pos /* nullptr: 2D */);
+    // Exterior: hora del juego (0-24; negativa: sin hora, suena todo) y clase del tiempo atmosférico (indicadores
+    // de WTHR: 1 agradable, 2 nublado, 4 lluvioso, 8 nieve). Los sonidos que no tocan a esa hora o con ese tiempo
+    // esperan.
+    void setSky(float hour, uint32_t weatherClass);
+    // Bucle 2D del tiempo atmosférico (viento, lluvia: SNAM del WTHR). 0: ninguno. Se funde al cambiar.
+    void setWeatherLoop(uint32_t sounFormId);
 
     const CellSounds* current() const { return cur_.get(); }
 
@@ -175,6 +191,11 @@ private:
     uint32_t exteriorCell_ = 0;  // celda exterior pedida (o sonando); 0 en interiores
     int ambientVoice_ = 0;
     std::shared_ptr<const Pcm> ambientPcm_;  // lo que suena en ambientVoice_
+    float skyHour_ = -1;
+    uint32_t skyClass_ = 0;
+    uint32_t weatherSound_ = 0;
+    int weatherVoice_ = 0;
+    bool mayPlay(const CellSounds::Emitter& e) const;
     std::vector<Running> running_;
 
     // Música
