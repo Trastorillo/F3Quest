@@ -15,7 +15,9 @@
 #include <atomic>
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <cstring>
+#include <strings.h>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -29,6 +31,10 @@
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/collision.h"
+#include "world/door_anim.h"
+#include "world/player_body.h"
+#include "frustum.h"
+#include "game_vr.h"
 #include "pipboy.h"
 #include "exterior_gl.h"
 
@@ -278,6 +284,10 @@ struct App {
     Swapchain swapchains[2];
     std::vector<XrViewConfigurationView> viewConfigs;
     XrActionSet actionSet = XR_NULL_HANDLE;
+    // Controles como en Fallout 3 de consola (ver README): stick izq. andar, stick der. girar, A activar,
+    // Y saltar, B Pip-Boy, gatillo derecho disparar (sin armas todavía: también activa)
+    XrAction jumpAction = XR_NULL_HANDLE, fireAction = XR_NULL_HANDLE;
+    XrAction crouchAction = XR_NULL_HANDLE;  // agacharse: clic del stick izquierdo (como en la consola)
     XrAction moveAction = XR_NULL_HANDLE, turnAction = XR_NULL_HANDLE, useAction = XR_NULL_HANDLE,
              hapticAction = XR_NULL_HANDLE;
     XrPath rightHand = XR_NULL_PATH;
@@ -307,16 +317,63 @@ struct App {
     float player[3] = {0, 0, 0};
     float playerYaw = 0;  // radianes alrededor de Z
     bool snapTurn = false;
+    // Modo sentado: la cabeza se sube hasta la altura de los ojos de pie (el cuerpo no se hunde en el suelo).
+    // heightOffset (unidades del juego) se suma a todo lo que viene de las gafas; se calcula al empezar y al
+    // recentrar la vista.
+    bool seated = false;
+    float heightOffset = 0;
+    bool calibrateHeight = true;
     bool snapLatched = false;
     float velZ = 0;
+    bool onGround = false;   // pisa suelo (se puede saltar)
+    bool jumpLatched = false;
+    // Agacharse: el botón baja la vista lo que baja la cabeza agachada en el juego; el cuerpo se agacha al ver los
+    // ojos más bajos (igual que si el jugador se agacha de verdad)
+    bool crouched = false, crouchLatched = false;
+    float crouchView = 0;   // unidades del juego que se baja la vista ahora (suavizado)
+    float moveVel[2] = {0, 0};  // velocidad del stick en el último fotograma (unidades/s), para las piernas
     PipBoy pip;  // menú de muñeca
+    // Partida nueva (android/game_vr): misiones, diálogo, subtítulos y mensajes. newGame: elegida en el selector.
+    GameVr game;
+    bool newGame = false;
+    GameVrInput gameInput;
+    // Rendimiento: se escribe en el registro cada 5 s (ms de CPU por fotograma, intervalo entre fotogramas,
+    // colocaciones pintadas y descartadas por ojo)
+    struct Perf {
+        double cpuMs = 0, maxCpuMs = 0, intervalMs = 0;
+        int frames = 0;
+        long drawn = 0, culled = 0;
+        XrTime lastDisplay = 0;
+        double windowStart = 0;
+    } perf;
+    bool foveation = false;
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
     bool useLatched = false;
     int aimedDoor = -1;
     XrTime lastTime = 0;
     float animTime = 0;   // reloj de las animaciones (s)
+    f3::DoorAnimator doorAnim;  // puertas de la celda interior que se están abriendo o cerrando (o abiertas)
     // Paleta de huesos de cada personaje en este fotograma: [colocación][forma] -> 12 floats por hueso
     std::vector<std::vector<std::vector<float>>> palettes;
+
+    // Cuerpo del jugador (src/world/player_body): lo monta el hilo de carga la primera vez
+    std::shared_ptr<f3::PlayerBody> body;
+    std::vector<f3::Image> bodyImages;      // texturas decodificadas, hasta que se suben
+    std::atomic<bool> bodyLoaded{false};
+    bool bodyUp = false;
+    std::vector<GpuShape> bodyShapes;
+    std::vector<GpuShape> weaponShapes;  // arma de la mano derecha (rígida, con el nodo Weapon)
+    bool weaponShown = false;
+    f3::NifXform weaponWorld;
+    std::vector<GLuint> bodyTextures;
+    f3::BodyPoseState bodyState;
+    std::vector<std::vector<float>> bodyPalette;  // por forma
+    XrAction handPoseAction = XR_NULL_HANDLE, grabAction = XR_NULL_HANDLE;  // agarrar: grip derecho
+    // Dedos (por mano): gatillo (valor y toque), grip (valor) y pulgar tocando botones o stick
+    XrAction fingerIndexAction = XR_NULL_HANDLE, fingerIndexTouchAction = XR_NULL_HANDLE,
+             fingerGripAction = XR_NULL_HANDLE, fingerThumbAction = XR_NULL_HANDLE;
+    XrPath handPath[2] = {XR_NULL_PATH, XR_NULL_PATH};
+    XrSpace gripSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 
     // Exteriores (android/exterior_gl.*): mientras está activo, no hay celda interior cargada
     f3x::ExteriorView exterior;
@@ -448,6 +505,33 @@ void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFd
                 app.gameData = gd;
             }
         }
+        if (out->error.empty() && !app.bodyLoaded) {
+            auto body = std::make_shared<f3::PlayerBody>();
+            std::string why;
+            if (f3::buildPlayerBody(*esm, *gd, *body, &why)) {
+                // Arma en la mano derecha: de momento la pistola de 10 mm (aún no hay inventario)
+                std::string whyW;
+                std::string whyL;
+                if (f3::loadPlayerLocomotion(*gd, *body, &whyL))
+                    LOGI("andar: animaciones cargadas (%.0f u/s de pie, %.0f agachado; agachado baja %.0f)",
+                         body->locoSpeed[0], body->locoSpeed[1], body->crouchDrop);
+                else
+                    LOGE("andar: faltan %s", whyL.c_str());
+                if (f3::loadPlayerWeapon(*esm, *gd, "Weap10mmPistol", *body, &whyW))
+                    LOGI("arma: %s, %zu formas", body->weaponName.c_str(), body->weapon.shapes.size());
+                else
+                    LOGE("arma: %s", whyW.c_str());
+                std::vector<uint8_t> buf;
+                app.bodyImages.resize(body->textures.size());
+                for (size_t i = 0; i < body->textures.size(); ++i)
+                    if (gd->read(body->textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), app.bodyImages[i], 1024);
+                app.body = body;
+                LOGI("cuerpo del jugador: %zu formas, %zu texturas", body->model.shapes.size(), body->textures.size());
+            } else {
+                LOGE("cuerpo del jugador: %s", why.c_str());
+            }
+            app.bodyLoaded = true;
+        }
         // Exterior: "@Mundo x y", o el EditorID de un WRLD como primera palabra ("Wasteland -4 -4")
         bool exterior = !cell.empty() && cell[0] == '@';
         if (out->error.empty() && !exterior && !cell.empty()) {
@@ -487,7 +571,10 @@ void startLoading(App& app) {
         bsa.push_back(javaOpen(app, n));
     startAudio(app);
     std::string cell = javaString(app, "getStartCell");
+    app.newGame = javaBool(app, "getNewGame");
+    if (app.newGame) cell = "Vault101d";  // la partida nueva empieza en el Refugio 101 (CG00)
     app.snapTurn = javaBool(app, "getSnapTurn");
+    app.seated = javaBool(app, "getSeated");
     loadCellAsync(app, cell, esmFd, bsa, nullptr, 0);
 }
 
@@ -507,6 +594,7 @@ void releaseCell(App& app) {
     app.ready = false;
     app.aimedDoor = -1;
     app.palettes.clear();
+    app.doorAnim.clear();
     app.loaded.reset();
     f3a::leaveCell();
 }
@@ -530,6 +618,7 @@ void enterExterior(App& app, uint32_t world, const std::string& worldName, const
     app.velZ = 0;
     app.exteriorSnap = snap;
     app.aimedExtDoor = {};
+    app.headToPlayer = true;  // la cabeza (no el centro de la zona de juego) en el punto de llegada de la puerta
     LOGI("entrando en el exterior %s (%.0f, %.0f, %.0f)", worldName.c_str(), pos[0], pos[1], pos[2]);
 }
 
@@ -547,6 +636,85 @@ void checkExteriorStart(App& app) {
     enterExterior(app, 0, name, pos, 0, true);
 }
 
+GLuint makeTexture(const f3::Image& im) {
+    GLuint t = 0;
+    if (im.width <= 0) return 0;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, im.width, im.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, im.rgba.data());
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    return t;
+}
+
+// Sube una forma. animated: su modelo tiene esqueleto animado (la piel se hace en la GPU si cabe en la paleta).
+GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture) {
+    size_t nv = s.positions.size() / 3;
+    bool gpuSkin = s.skinned && animated && !s.skin.bones.empty() && s.skin.bones.size() <= 64 &&
+                   s.rawPositions.size() == s.positions.size() && s.skin.vBone.size() == nv * 4 &&
+                   s.skin.vWeight.size() == nv * 4;
+    const std::vector<float>& pos = gpuSkin ? s.rawPositions : s.positions;
+    const std::vector<float>& nrm = gpuSkin && s.rawNormals.size() == s.positions.size() ? s.rawNormals : s.normals;
+    // posición, normal, uv (floats) + color rgba, huesos y pesos (bytes)
+    constexpr size_t kStride = 44;
+    std::vector<uint8_t> v(nv * kStride, 0);
+    const float up[3] = {0, 0, 1};
+    const uint8_t white[4] = {255, 255, 255, 255};
+    for (size_t i = 0; i < nv; ++i) {
+        uint8_t* o = &v[i * kStride];
+        std::memcpy(o, &pos[i * 3], 12);
+        std::memcpy(o + 12, nrm.empty() ? up : &nrm[i * 3], 12);
+        if (!s.uvs.empty()) std::memcpy(o + 24, &s.uvs[i * 2], 8);
+        std::memcpy(o + 32, s.colors.empty() ? white : &s.colors[i * 4], 4);
+        if (gpuSkin)
+            for (int q = 0; q < 4; ++q) {
+                float wt = std::max(0.0f, s.skin.vWeight[i * 4 + q]);
+                o[36 + q] = wt > 0 ? uint8_t(s.skin.vBone[i * 4 + q]) : 0;
+                o[40 + q] = uint8_t(std::lround(std::min(wt, 1.0f) * 255.0f));
+            }
+    }
+    GpuShape g;
+    glGenVertexArrays(1, &g.vao);
+    glBindVertexArray(g.vao);
+    glGenBuffers(1, &g.vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, g.vbo);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size()), v.data(), GL_STATIC_DRAW);
+    glGenBuffers(1, &g.ibo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g.ibo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(s.indices.size() * 2), s.indices.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, kStride, (void*)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, kStride, (void*)12);
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, kStride, (void*)24);
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, kStride, (void*)32);
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, GL_FALSE, kStride, (void*)36);
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5, 4, GL_UNSIGNED_BYTE, GL_TRUE, kStride, (void*)40);
+    glBindVertexArray(0);
+    g.skinned = gpuSkin;
+    g.shape = si;
+    g.count = GLsizei(s.indices.size());
+    g.texture = texture;
+    g.hasColors = !s.colors.empty();
+    g.blend = s.alphaBlend;
+    g.src = blendFactor(s.blendSrc);
+    g.dst = blendFactor(s.blendDst);
+    if (s.alphaTest) g.alphaRef = s.alphaRef / 255.0f;
+    else if (s.alphaBlend) g.alphaRef = 0.004f;  // descarta lo totalmente transparente
+    g.unlit = s.unlit;
+    g.doubleSided = s.doubleSided || s.alphaBlend;
+    std::memcpy(g.emissive, s.emissive, sizeof(g.emissive));
+    g.matAlpha = s.materialAlpha;
+    return g;
+}
+
 // Sube a la GPU un poco cada fotograma para no congelar la imagen
 void uploadSome(App& app) {
     if (!app.loadDone || app.ready || !app.loaded) return;
@@ -554,90 +722,15 @@ void uploadSome(App& app) {
     if (!L.error.empty()) return;
     int budget = 24;
     while (app.uploadedTextures < L.images.size() && budget-- > 0) {
-        const f3::Image& im = L.images[app.uploadedTextures++];
-        GLuint t = 0;
-        if (im.width > 0) {
-            glGenTextures(1, &t);
-            glBindTexture(GL_TEXTURE_2D, t);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, im.width, im.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, im.rgba.data());
-            glGenerateMipmap(GL_TEXTURE_2D);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        }
-        app.textures.push_back(t);
+        app.textures.push_back(makeTexture(L.images[app.uploadedTextures++]));
     }
     budget = 48;
     while (app.uploadedModels < L.scene.models.size() && budget-- > 0) {
         size_t mi = app.uploadedModels++;
         const f3::NifModel& m = L.scene.models[mi];
         std::vector<GpuShape> shapes;
-        for (size_t si = 0; si < m.shapes.size(); ++si) {
-            const f3::NifShape& s = m.shapes[si];
-            size_t nv = s.positions.size() / 3;
-            // Piel en la GPU: solo si el modelo tiene animación y la forma cabe en la paleta del shader
-            bool gpuSkin = s.skinned && L.scene.modelRig[mi] >= 0 && !s.skin.bones.empty() &&
-                           s.skin.bones.size() <= 64 && s.rawPositions.size() == s.positions.size() &&
-                           s.skin.vBone.size() == nv * 4 && s.skin.vWeight.size() == nv * 4;
-            const std::vector<float>& pos = gpuSkin ? s.rawPositions : s.positions;
-            const std::vector<float>& nrm = gpuSkin && s.rawNormals.size() == s.positions.size() ? s.rawNormals : s.normals;
-            // posición, normal, uv (floats) + color rgba, huesos y pesos (bytes)
-            constexpr size_t kStride = 44;
-            std::vector<uint8_t> v(nv * kStride, 0);
-            const float up[3] = {0, 0, 1};
-            const uint8_t white[4] = {255, 255, 255, 255};
-            for (size_t i = 0; i < nv; ++i) {
-                uint8_t* o = &v[i * kStride];
-                std::memcpy(o, &pos[i * 3], 12);
-                std::memcpy(o + 12, nrm.empty() ? up : &nrm[i * 3], 12);
-                if (!s.uvs.empty()) std::memcpy(o + 24, &s.uvs[i * 2], 8);
-                std::memcpy(o + 32, s.colors.empty() ? white : &s.colors[i * 4], 4);
-                if (gpuSkin)
-                    for (int q = 0; q < 4; ++q) {
-                        float wt = std::max(0.0f, s.skin.vWeight[i * 4 + q]);
-                        o[36 + q] = wt > 0 ? uint8_t(s.skin.vBone[i * 4 + q]) : 0;
-                        o[40 + q] = uint8_t(std::lround(std::min(wt, 1.0f) * 255.0f));
-                    }
-            }
-            GpuShape g;
-            glGenVertexArrays(1, &g.vao);
-            glBindVertexArray(g.vao);
-            glGenBuffers(1, &g.vbo);
-            glBindBuffer(GL_ARRAY_BUFFER, g.vbo);
-            glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size()), v.data(), GL_STATIC_DRAW);
-            glGenBuffers(1, &g.ibo);
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g.ibo);
-            glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(s.indices.size() * 2), s.indices.data(), GL_STATIC_DRAW);
-            glEnableVertexAttribArray(0);
-            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, kStride, (void*)0);
-            glEnableVertexAttribArray(1);
-            glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, kStride, (void*)12);
-            glEnableVertexAttribArray(2);
-            glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, kStride, (void*)24);
-            glEnableVertexAttribArray(3);
-            glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, kStride, (void*)32);
-            glEnableVertexAttribArray(4);
-            glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, GL_FALSE, kStride, (void*)36);
-            glEnableVertexAttribArray(5);
-            glVertexAttribPointer(5, 4, GL_UNSIGNED_BYTE, GL_TRUE, kStride, (void*)40);
-            glBindVertexArray(0);
-            g.skinned = gpuSkin;
-            g.shape = int(si);
-            g.count = GLsizei(s.indices.size());
-            g.texture = L.scene.shapeTexture[mi][si];
-            g.hasColors = !s.colors.empty();
-            g.blend = s.alphaBlend;
-            g.src = blendFactor(s.blendSrc);
-            g.dst = blendFactor(s.blendDst);
-            if (s.alphaTest) g.alphaRef = s.alphaRef / 255.0f;
-            else if (s.alphaBlend) g.alphaRef = 0.004f;  // descarta lo totalmente transparente
-            g.unlit = s.unlit;
-            g.doubleSided = s.doubleSided || s.alphaBlend;
-            std::memcpy(g.emissive, s.emissive, sizeof(g.emissive));
-            g.matAlpha = s.materialAlpha;
-            shapes.push_back(g);
-        }
+        for (size_t si = 0; si < m.shapes.size(); ++si)
+            shapes.push_back(makeGpuShape(m.shapes[si], int(si), L.scene.modelRig[mi] >= 0, L.scene.shapeTexture[mi][si]));
         app.models.push_back(std::move(shapes));
     }
     if (app.uploadedTextures == L.images.size() && app.uploadedModels == L.scene.models.size()) {
@@ -682,7 +775,26 @@ bool initXr(App& app) {
         li.applicationContext = app.android->activity->clazz;
         initLoader((const XrLoaderInitInfoBaseHeaderKHR*)&li);
     }
-    const char* exts[] = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME};
+    // Foveación fija (XR_FB_foveation): menos resolución en los bordes de la imagen, si el sistema la tiene
+    std::vector<const char*> exts = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME};
+    {
+        uint32_t n = 0;
+        xrEnumerateInstanceExtensionProperties(nullptr, 0, &n, nullptr);
+        std::vector<XrExtensionProperties> props(n, {XR_TYPE_EXTENSION_PROPERTIES});
+        xrEnumerateInstanceExtensionProperties(nullptr, n, &n, props.data());
+        auto has = [&](const char* name) {
+            for (const auto& p : props)
+                if (!std::strcmp(p.extensionName, name)) return true;
+            return false;
+        };
+        if (has(XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME) && has(XR_FB_FOVEATION_EXTENSION_NAME) &&
+            has(XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME)) {
+            exts.push_back(XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME);
+            exts.push_back(XR_FB_FOVEATION_EXTENSION_NAME);
+            exts.push_back(XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME);
+            app.foveation = true;
+        }
+    }
     XrInstanceCreateInfoAndroidKHR android{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     android.applicationVM = app.android->activity->vm;
     android.applicationActivity = app.android->activity->clazz;
@@ -692,8 +804,8 @@ bool initXr(App& app) {
     ci.applicationInfo.applicationVersion = 1;
     std::strcpy(ci.applicationInfo.engineName, "F3Quest");
     ci.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 34);
-    ci.enabledExtensionCount = 2;
-    ci.enabledExtensionNames = exts;
+    ci.enabledExtensionCount = uint32_t(exts.size());
+    ci.enabledExtensionNames = exts.data();
     if (!xrOk(xrCreateInstance(&ci, &app.instance), "xrCreateInstance")) return false;
 
     XrSystemGetInfo sg{XR_TYPE_SYSTEM_GET_INFO};
@@ -763,6 +875,27 @@ bool initXr(App& app) {
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, sc.width, sc.height);
         glGenFramebuffers(1, &sc.fbo);
     }
+    // Foveación alta y dinámica: el sistema la sube hasta ese nivel solo cuando la GPU va justa
+    if (app.foveation) {
+        PFN_xrCreateFoveationProfileFB createProfile = nullptr;
+        PFN_xrUpdateSwapchainFB updateSwapchain = nullptr;
+        xrGetInstanceProcAddr(app.instance, "xrCreateFoveationProfileFB", (PFN_xrVoidFunction*)&createProfile);
+        xrGetInstanceProcAddr(app.instance, "xrUpdateSwapchainFB", (PFN_xrVoidFunction*)&updateSwapchain);
+        XrFoveationLevelProfileCreateInfoFB level{XR_TYPE_FOVEATION_LEVEL_PROFILE_CREATE_INFO_FB};
+        level.level = XR_FOVEATION_LEVEL_HIGH_FB;
+        level.verticalOffset = 0;
+        level.dynamic = XR_FOVEATION_DYNAMIC_LEVEL_ENABLED_FB;
+        XrFoveationProfileCreateInfoFB pci{XR_TYPE_FOVEATION_PROFILE_CREATE_INFO_FB};
+        pci.next = &level;
+        XrFoveationProfileFB profile = XR_NULL_HANDLE;
+        app.foveation = createProfile && updateSwapchain && XR_SUCCEEDED(createProfile(app.session, &pci, &profile));
+        for (uint32_t i = 0; app.foveation && i < 2 && i < nViews; ++i) {
+            XrSwapchainStateFoveationFB st{XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB};
+            st.profile = profile;
+            if (XR_FAILED(updateSwapchain(app.swapchains[i].handle, (XrSwapchainStateBaseHeaderFB*)&st))) app.foveation = false;
+        }
+        LOGI("foveación fija: %s", app.foveation ? "alta y dinámica" : "no se pudo poner");
+    }
 
     // Controles: stick izquierdo para andar, derecho para girar
     XrActionSetCreateInfo as{XR_TYPE_ACTION_SET_CREATE_INFO};
@@ -777,12 +910,21 @@ bool initXr(App& app) {
     std::strcpy(ac.actionName, "girar");
     std::strcpy(ac.localizedActionName, "Girar");
     xrCreateAction(app.actionSet, &ac, &app.turnAction);
-    // Usar (puertas): gatillo derecho o botón A
+    // Activar (puertas): A, como en la consola. Saltar: Y. Disparar: gatillo derecho.
     xrStringToPath(app.instance, "/user/hand/right", &app.rightHand);
     ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
     std::strcpy(ac.actionName, "usar");
-    std::strcpy(ac.localizedActionName, "Usar");
+    std::strcpy(ac.localizedActionName, "Activar");
     xrCreateAction(app.actionSet, &ac, &app.useAction);
+    std::strcpy(ac.actionName, "saltar");
+    std::strcpy(ac.localizedActionName, "Saltar");
+    xrCreateAction(app.actionSet, &ac, &app.jumpAction);
+    std::strcpy(ac.actionName, "disparar");
+    std::strcpy(ac.localizedActionName, "Disparar");
+    xrCreateAction(app.actionSet, &ac, &app.fireAction);
+    std::strcpy(ac.actionName, "agacharse");
+    std::strcpy(ac.localizedActionName, "Agacharse");
+    xrCreateAction(app.actionSet, &ac, &app.crouchAction);
     ac.actionType = XR_ACTION_TYPE_VIBRATION_OUTPUT;
     ac.countSubactionPaths = 1;
     ac.subactionPaths = &app.rightHand;
@@ -800,10 +942,12 @@ bool initXr(App& app) {
     std::strcpy(ac.actionName, "puntero");
     std::strcpy(ac.localizedActionName, "Puntero");
     xrCreateAction(app.actionSet, &ac, &app.pointerToggleAction);
-    XrPath rightAim, bClick, rightStickClick;
+    XrPath rightAim, yClick, rightStickClick;
     xrStringToPath(app.instance, "/user/hand/right/input/thumbstick/click", &rightStickClick);
+    XrPath leftStickClick;
+    xrStringToPath(app.instance, "/user/hand/left/input/thumbstick/click", &leftStickClick);
     xrStringToPath(app.instance, "/user/hand/right/input/aim/pose", &rightAim);
-    xrStringToPath(app.instance, "/user/hand/right/input/b/click", &bClick);
+    xrStringToPath(app.instance, "/user/hand/left/input/y/click", &yClick);
     XrPath profile, leftStick, rightStick, rightTrigger, aClick, rightHaptic;
     xrStringToPath(app.instance, "/interaction_profiles/oculus/touch_controller", &profile);
     xrStringToPath(app.instance, "/user/hand/left/input/thumbstick", &leftStick);
@@ -812,9 +956,71 @@ bool initXr(App& app) {
     xrStringToPath(app.instance, "/user/hand/right/input/a/click", &aClick);
     xrStringToPath(app.instance, "/user/hand/right/output/haptic", &rightHaptic);
     std::vector<XrActionSuggestedBinding> b = {{app.moveAction, leftStick}, {app.turnAction, rightStick},
-                                               {app.useAction, rightTrigger}, {app.useAction, aClick},
+                                               {app.useAction, aClick}, {app.fireAction, rightTrigger},
+                                               {app.jumpAction, yClick}, {app.crouchAction, leftStickClick},
                                                {app.hapticAction, rightHaptic}, {app.aimAction, rightAim},
-                                               {app.markAction, bClick}, {app.pointerToggleAction, rightStickClick}};
+                                               {app.markAction, rightTrigger}, {app.pointerToggleAction, rightStickClick}};
+    // Cuerpo: pose de agarre de las dos manos (los brazos van a los mandos)
+    xrStringToPath(app.instance, "/user/hand/left", &app.handPath[0]);
+    xrStringToPath(app.instance, "/user/hand/right", &app.handPath[1]);
+    ac.actionType = XR_ACTION_TYPE_POSE_INPUT;
+    ac.countSubactionPaths = 2;
+    ac.subactionPaths = app.handPath;
+    std::strcpy(ac.actionName, "manos");
+    std::strcpy(ac.localizedActionName, "Manos");
+    xrCreateAction(app.actionSet, &ac, &app.handPoseAction);
+    ac.countSubactionPaths = 0;
+    ac.subactionPaths = nullptr;
+    ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+    std::strcpy(ac.actionName, "agarrar");
+    std::strcpy(ac.localizedActionName, "Agarrar");
+    xrCreateAction(app.actionSet, &ac, &app.grabAction);
+    {
+        // Dedos: acciones con las dos manos como subacción
+        ac.countSubactionPaths = 2;
+        ac.subactionPaths = app.handPath;
+        ac.actionType = XR_ACTION_TYPE_FLOAT_INPUT;
+        std::strcpy(ac.actionName, "dedo_indice");
+        std::strcpy(ac.localizedActionName, "Dedo índice");
+        xrCreateAction(app.actionSet, &ac, &app.fingerIndexAction);
+        std::strcpy(ac.actionName, "dedos_grip");
+        std::strcpy(ac.localizedActionName, "Dedos del grip");
+        xrCreateAction(app.actionSet, &ac, &app.fingerGripAction);
+        ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+        std::strcpy(ac.actionName, "dedo_indice_toque");
+        std::strcpy(ac.localizedActionName, "Índice en el gatillo");
+        xrCreateAction(app.actionSet, &ac, &app.fingerIndexTouchAction);
+        std::strcpy(ac.actionName, "pulgar_toque");
+        std::strcpy(ac.localizedActionName, "Pulgar en los botones");
+        xrCreateAction(app.actionSet, &ac, &app.fingerThumbAction);
+        ac.countSubactionPaths = 0;
+        ac.subactionPaths = nullptr;
+        const char* hands[2] = {"left", "right"};
+        for (int h = 0; h < 2; ++h) {
+            auto bind = [&](XrAction a, const char* input) {
+                XrPath p;
+                std::string s = std::string("/user/hand/") + hands[h] + "/input/" + input;
+                xrStringToPath(app.instance, s.c_str(), &p);
+                b.push_back({a, p});
+            };
+            bind(app.fingerIndexAction, "trigger/value");
+            bind(app.fingerIndexTouchAction, "trigger/touch");
+            bind(app.fingerGripAction, "squeeze/value");
+            bind(app.fingerThumbAction, "thumbstick/touch");
+            bind(app.fingerThumbAction, "thumbrest/touch");
+            bind(app.fingerThumbAction, h == 0 ? "x/touch" : "a/touch");
+            bind(app.fingerThumbAction, h == 0 ? "y/touch" : "b/touch");
+        }
+    }
+    {
+        XrPath gl, gr, rightSqueeze;
+        xrStringToPath(app.instance, "/user/hand/left/input/grip/pose", &gl);
+        xrStringToPath(app.instance, "/user/hand/right/input/grip/pose", &gr);
+        xrStringToPath(app.instance, "/user/hand/right/input/squeeze/value", &rightSqueeze);
+        b.push_back({app.handPoseAction, gl});
+        b.push_back({app.handPoseAction, gr});
+        b.push_back({app.grabAction, rightSqueeze});
+    }
     pipboyCreateActions(app.pip, app.instance, app.session, app.actionSet, b);
     XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
     sb.interactionProfile = profile;
@@ -830,6 +1036,11 @@ bool initXr(App& app) {
     asi.subactionPath = app.rightHand;
     asi.poseInActionSpace.orientation.w = 1;
     xrCreateActionSpace(app.session, &asi, &app.aimSpace);
+    for (int h = 0; h < 2; ++h) {
+        asi.action = app.handPoseAction;
+        asi.subactionPath = app.handPath[h];
+        xrCreateActionSpace(app.session, &asi, &app.gripSpace[h]);
+    }
 
     // Shaders
     app.program = glCreateProgram();
@@ -858,13 +1069,16 @@ bool initXr(App& app) {
     app.uSkinned = glGetUniformLocation(app.program, "uSkinned");
     app.uBones = glGetUniformLocation(app.program, "uBones");
     pipboyInitGl(app.pip);
+    app.game.initGl();
     return true;
 }
 
 void pollEvents(App& app) {
     XrEventDataBuffer ev{XR_TYPE_EVENT_DATA_BUFFER};
     while (xrPollEvent(app.instance, &ev) == XR_SUCCESS) {
-        if (ev.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
+        if (ev.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
+            app.calibrateHeight = true;  // el jugador ha recentrado la vista: se vuelve a medir la altura sentado
+        } else if (ev.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             auto* sc = reinterpret_cast<XrEventDataSessionStateChanged*>(&ev);
             app.state = sc->state;
             if (app.state == XR_SESSION_STATE_READY) {
@@ -888,7 +1102,7 @@ Mat4 worldToStage(const App& app) {
     Mat4 t = Mat4::identity();
     t.m[12] = -app.player[0];
     t.m[13] = -app.player[1];
-    t.m[14] = -app.player[2];
+    t.m[14] = -(app.player[2] + app.heightOffset - app.crouchView);
     float c = std::cos(-app.playerYaw), s = std::sin(-app.playerYaw);
     Mat4 rz = Mat4::identity();
     rz.m[0] = c; rz.m[1] = s; rz.m[4] = -s; rz.m[5] = c;
@@ -909,7 +1123,7 @@ void stageToWorld(const App& app, const XrVector3f& s, float out[3]) {
     float c = std::cos(app.playerYaw), sn = std::sin(app.playerYaw);
     out[0] = app.player[0] + c * ax - sn * ay;
     out[1] = app.player[1] + sn * ax + c * ay;
-    out[2] = app.player[2] + az;
+    out[2] = app.player[2] + app.heightOffset - app.crouchView + az;
 }
 
 // Oyente: la cabeza (punto medio de los ojos) y su orientación, pasadas al mundo del juego
@@ -963,7 +1177,10 @@ int aimedDoor(const Loaded& L, const float player[3], float yaw) {
         const float* c = d.placement >= 0 ? L.scene.placements[size_t(d.placement)].center : d.pos;
         float vx = c[0] - player[0], vy = c[1] - player[1], vz = c[2] - player[2];
         float dist = std::sqrt(vx * vx + vy * vy);
-        if (dist > 160.0f || vz < -100.0f || vz > 250.0f) continue;
+        // Las puertas muy grandes (la del Refugio) tienen el centro lejos de donde se puede estar
+        float radius = d.placement >= 0 ? L.scene.placements[size_t(d.placement)].radius : 0.0f;
+        float reach = std::max(160.0f, std::min(radius * 0.7f, 450.0f));
+        if (dist > reach || vz < -100.0f || vz > std::max(250.0f, std::min(radius, 450.0f))) continue;
         float cosA = dist < 1.0f ? 1.0f : (vx * fx + vy * fy) / dist;
         if (cosA > bestCos) {
             bestCos = cosA;
@@ -977,18 +1194,24 @@ void useDoor(App& app, const f3::Door& d) {
     const f3::CellScene& sc = app.loaded->scene;
     LOGI("puerta %08X '%s' -> %s", d.refId, d.name.c_str(), d.destCell.c_str());
     if (!d.teleport) {
-        // Puerta normal: se abre (desaparece y deja pasar) o se cierra
+        // Puerta normal: se abre con su animación (deja pasar al acabar de abrirse) o se cierra (choca en cuanto
+        // empieza a cerrarse). Si su modelo no trae animación, desaparece y deja pasar.
         f3::Door& door = const_cast<f3::Door&>(d);
         door.open = !door.open;
         f3a::door(d.baseId, d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos, door.open);
         if (door.placement >= 0) {
-            app.loaded->scene.placements[size_t(door.placement)].hidden = door.open;
-            app.loaded->collision.setEnabled(door.placement, !door.open);
+            if (app.doorAnim.start(sc, door.placement, door.open)) {
+                if (!door.open) app.loaded->collision.setEnabled(door.placement, true);
+            } else {
+                app.loaded->scene.placements[size_t(door.placement)].hidden = door.open;
+                app.loaded->collision.setEnabled(door.placement, !door.open);
+            }
         }
         haptic(app, 0.5f, 60);
         return;
     }
     if (!d.destInterior && d.destWorld) {
+        f3a::door(d.baseId, d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos, true);
         float pos[3];
         std::memcpy(pos, d.destPos, sizeof(pos));
         enterExterior(app, d.destWorld, "", pos, d.destRot[2], false);  // d deja de ser válida aquí
@@ -1025,10 +1248,12 @@ void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
     if (!d) return;
     LOGI("puerta %08X '%s' -> %s", d->refId, d->name.c_str(), d->destCell.c_str());
     if (!d->teleport) {
+        f3a::door(d->baseId, d->pos, !d->open);
         app.exterior.toggleDoor(ref);
         haptic(app, 0.5f, 60);
         return;
     }
+    if (d->destInterior || d->destWorld) f3a::door(d->baseId, d->pos, true);
     float pos[3];
     std::memcpy(pos, d->destPos, sizeof(pos));
     float yaw = d->destRot[2];
@@ -1043,7 +1268,7 @@ void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
 }
 
 // Puntero láser de depuración en el exterior: se enciende y apaga pulsando el stick derecho. El rayo del mando
-// derecho señala objetos y B escribe en el registro qué es cada uno (para localizar los fallos de las pruebas).
+// derecho señala objetos y el gatillo derecho escribe en el registro qué es cada uno (para localizar los fallos de las pruebas).
 // Va después de mover al jugador.
 void updatePointer(App& app, XrTime now) {
     if (!app.exterior.active() || app.aimSpace == XR_NULL_HANDLE) return;
@@ -1088,6 +1313,20 @@ void updatePointer(App& app, XrTime now) {
     app.markLatched = down;
 }
 
+// Salto: botón Y (como en la consola), solo desde el suelo y una vez por pulsación
+void jump(App& app) {
+    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+    gi.action = app.jumpAction;
+    XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
+    xrGetActionStateBoolean(app.session, &gi, &st);
+    bool down = st.isActive && st.currentState;
+    if (down && !app.jumpLatched && app.onGround) {
+        app.velZ = f3::CollisionWorld::jumpVelocity();
+        app.onGround = false;
+    }
+    app.jumpLatched = down;
+}
+
 void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
     XrActiveActionSet aas{app.actionSet, XR_NULL_PATH};
     XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO};
@@ -1101,14 +1340,53 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     gi.action = app.turnAction;
     xrGetActionStateVector2f(app.session, &gi, &tv);
 
-    XrActionStateBoolean use{XR_TYPE_ACTION_STATE_BOOLEAN};
+    XrActionStateBoolean use{XR_TYPE_ACTION_STATE_BOOLEAN}, fire{XR_TYPE_ACTION_STATE_BOOLEAN};
     gi.action = app.useAction;
     xrGetActionStateBoolean(app.session, &gi, &use);
+    gi.action = app.fireAction;
+    xrGetActionStateBoolean(app.session, &gi, &fire);
+    // Sin armas todavía, el gatillo también activa (salvo con el puntero de depuración, que lo usa para marcar)
+    bool usePressed = (use.isActive && use.currentState) ||
+                      (fire.isActive && fire.currentState && !(app.pointerOn && app.exterior.active()));
+    // Partida: con un menú abierto, A y el gatillo eligen (no abren puertas) y los sticks mueven la selección.
+    // Con los controles desactivados (CG00: el jugador es un recién nacido) el stick no anda.
+    app.gameInput.select = usePressed;
+    app.gameInput.stickY = 0;
+    if (mv.isActive && std::fabs(mv.currentState.y) > std::fabs(app.gameInput.stickY)) app.gameInput.stickY = mv.currentState.y;
+    if (tv.isActive && std::fabs(tv.currentState.y) > std::fabs(app.gameInput.stickY)) app.gameInput.stickY = tv.currentState.y;
+    if (app.game.menuOpen()) usePressed = false;
+    if (app.game.menuOpen() || app.game.movementLocked()) mv.isActive = XR_FALSE;
 
     float dt = app.lastTime ? float(double(now - app.lastTime) * 1e-9) : 0.0f;
     app.lastTime = now;
     if (dt > 0.1f) dt = 0.1f;
     app.animTime += dt;
+    if (app.exterior.active()) app.exterior.animate(dt);
+    if (app.ready && app.loaded && !app.exterior.active()) {
+        // Puertas que se mueven: al acabar de abrirse dejan pasar
+        std::vector<f3::DoorAnimator::Finished> fin;
+        app.doorAnim.update(app.loaded->scene, dt, &fin);
+        for (const auto& f : fin)
+            if (f.open) app.loaded->collision.setEnabled(f.placement, false);
+    }
+
+    // Agacharse (clic del stick izquierdo, cambia cada vez): la vista baja poco a poco
+    {
+        XrActionStateBoolean cs{XR_TYPE_ACTION_STATE_BOOLEAN};
+        gi.action = app.crouchAction;
+        xrGetActionStateBoolean(app.session, &gi, &cs);
+        bool down = cs.isActive && cs.currentState;
+        if (down && !app.crouchLatched) app.crouched = !app.crouched;
+        app.crouchLatched = down;
+        float drop = 0;
+        if (app.crouched && app.body && app.body->crouchDrop > 1) {
+            float s = app.bodyState.standEye > 0 ? std::clamp(app.bodyState.standEye / 128.0f, 0.7f, 1.3f) : 1.0f;
+            drop = app.body->crouchDrop * s;
+        } else if (app.crouched) {
+            drop = 50;
+        }
+        app.crouchView += (drop - app.crouchView) * std::min(1.0f, dt * 6.0f);
+    }
 
     // Girar alrededor de la cabeza (no del centro de la zona de juego): se recoloca al jugador para que la
     // cabeza quede en el mismo sitio del mundo después del giro.
@@ -1139,6 +1417,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         float x = mv.currentState.x, y = mv.currentState.y;
         if (std::fabs(x) > 0.15f || std::fabs(y) > 0.15f) {
             float speed = 2.0f * kUnitsPerMeter;  // 2 m/s
+            if (app.bodyState.crouch > 0.5f) speed *= 0.6f;  // agachado se va más despacio (como en el juego)
             // En el espacio STAGE, adelante es -Z rotado por headYaw. En el juego, adelante (yaw 0) es +Y.
             float yaw = app.playerYaw + headYaw;
             float fx = -std::sin(yaw), fy = std::cos(yaw);   // adelante en el juego
@@ -1147,6 +1426,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             dy = (fy * y + ry * x) * speed * dt;
         }
     }
+    app.moveVel[0] = dt > 0 ? dx / dt : 0.0f;
+    app.moveVel[1] = dt > 0 ? dy / dt : 0.0f;
     // Las colisiones van donde está la cabeza (el cuerpo debajo), no en el centro de la zona de juego
     float head[3];
     stageToWorld(app, headPos, head);
@@ -1168,14 +1449,16 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
                 app.player[2] = body[2] = ground;
                 app.exteriorSnap = false;
             }
-            app.exterior.move(body, dx, dy, app.velZ, dt);
+            jump(app);
+            app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
             app.player[0] = body[0] - offX;
             app.player[1] = body[1] - offY;
             app.player[2] = body[2];
         }
     } else if (app.ready && app.loaded && dt > 0) {
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
-        app.loaded->collision.move(body, dx, dy, app.velZ, dt);
+        jump(app);
+        app.onGround = app.loaded->collision.move(body, dx, dy, app.velZ, dt);
         app.player[0] = body[0] - offX;
         app.player[1] = body[1] - offY;
         app.player[2] = body[2];
@@ -1196,7 +1479,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         f3x::ExteriorView::DoorRef aimed = app.exterior.aimedDoor(eye, app.playerYaw + headYaw);
         if (aimed.valid() && aimed != app.aimedExtDoor) haptic(app, 0.25f, 30);
         app.aimedExtDoor = aimed;
-        bool pressed = use.isActive && use.currentState;
+        bool pressed = usePressed;
         if (pressed && !app.useLatched && aimed.valid()) useExteriorDoor(app, aimed);
         app.useLatched = pressed;
     } else if (app.ready && app.loaded) {
@@ -1206,7 +1489,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         int aimed = aimedDoor(*app.loaded, eye, app.playerYaw + headYaw);
         if (aimed >= 0 && aimed != app.aimedDoor) haptic(app, 0.25f, 30);  // aviso suave: se puede usar
         app.aimedDoor = aimed;
-        bool pressed = use.isActive && use.currentState;
+        bool pressed = usePressed;
         if (pressed && !app.useLatched && aimed >= 0) useDoor(app, app.loaded->scene.doors[size_t(aimed)]);
         app.useLatched = pressed;
     }
@@ -1241,18 +1524,358 @@ void updatePalettes(App& app) {
     }
 }
 
+// Rotación de un cuaternión de OpenXR (espacio STAGE) pasada al mundo del juego, en filas (R(i, j) = r[i*3+j])
+void stageRotToWorld(const App& app, const XrQuaternionf& q, float out[9]) {
+    float x = q.x, y = q.y, z = q.z, w = q.w;
+    // Columnas de la rotación en STAGE
+    const float cs[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)},
+                            {2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)},
+                            {2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)}};
+    float c = std::cos(app.playerYaw), sn = std::sin(app.playerYaw);
+    for (int col = 0; col < 3; ++col) {
+        // STAGE (Y arriba, -Z adelante) -> juego (Z arriba, +Y adelante), girado por el jugador
+        float ax = cs[col][0], ay = -cs[col][2], az = cs[col][1];
+        out[0 * 3 + col] = c * ax - sn * ay;
+        out[1 * 3 + col] = sn * ax + c * ay;
+        out[2 * 3 + col] = az;
+    }
+}
+
+// Sube el cuerpo a la GPU (una vez, en cuanto el hilo de carga lo tiene)
+void uploadBody(App& app) {
+    if (app.bodyUp || !app.bodyLoaded || !app.body) return;
+    const f3::PlayerBody& b = *app.body;
+    for (const f3::Image& im : app.bodyImages) app.bodyTextures.push_back(makeTexture(im));
+    app.bodyImages.clear();
+    app.bodyImages.shrink_to_fit();
+    for (size_t si = 0; si < b.model.shapes.size(); ++si)
+        app.bodyShapes.push_back(makeGpuShape(b.model.shapes[si], int(si), true, b.shapeTexture[si]));
+    for (size_t si = 0; si < b.weapon.shapes.size(); ++si)
+        app.weaponShapes.push_back(makeGpuShape(b.weapon.shapes[si], int(si), false, b.weaponTexture[si]));
+    app.bodyUp = true;
+}
+
+// Pose del cuerpo en este fotograma: bajo los ojos, con las manos en los mandos. Va después de mover al jugador.
+// Pose de OpenXR -> matriz en columnas (espacio STAGE)
+void poseMatrix(const XrPosef& p, float m[16]) {
+    const XrQuaternionf& q = p.orientation;
+    float x = q.x, y = q.y, z = q.z, w = q.w;
+    m[0] = 1 - 2 * (y * y + z * z); m[1] = 2 * (x * y + w * z);     m[2] = 2 * (x * z - w * y);     m[3] = 0;
+    m[4] = 2 * (x * y - w * z);     m[5] = 1 - 2 * (x * x + z * z); m[6] = 2 * (y * z + w * x);     m[7] = 0;
+    m[8] = 2 * (x * z + w * y);     m[9] = 2 * (y * z - w * x);     m[10] = 1 - 2 * (x * x + y * y); m[11] = 0;
+    m[12] = p.position.x;           m[13] = p.position.y;           m[14] = p.position.z;           m[15] = 1;
+}
+
+// NifXform (mundo del juego) -> matriz en columnas
+Mat4 xformMatrix(const f3::NifXform& x) {
+    Mat4 m = Mat4::identity();
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c) m.m[c * 4 + r] = x.s * x.r[r * 3 + c];
+    for (int r = 0; r < 3; ++r) m.m[12 + r] = x.t[r];
+    return m;
+}
+
+// Panel del Pip-Boy: va con el antebrazo izquierdo del cuerpo; el grip derecho lo agarra y lo recoloca
+void updatePipPanel(App& app, bool forearmValid, const Mat4& forearmStage, bool rightValid, const float rightHand[16],
+                    float dt) {
+    if (forearmValid && app.body && app.body->screenValid) {
+        // Por defecto, sobre la pantalla del modelo (un poco por encima para que no se meta en ella)
+        const f3::PlayerBody& b = *app.body;
+        float k = std::min(b.screenH, b.screenW / 1.5f) * 0.95f;
+        float off[16] = {0};
+        for (int r = 0; r < 3; ++r) {
+            off[0 + r] = b.screenRight[r] * k;
+            off[4 + r] = b.screenUp[r] * k;
+            off[8 + r] = b.screenNormal[r] * k;
+            off[12 + r] = b.screenCenter[r] + b.screenNormal[r] * 0.15f;
+        }
+        off[15] = 1;
+        pipboySetDefault(app.pip, off);
+    }
+    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+    gi.action = app.grabAction;
+    XrActionStateBoolean g{XR_TYPE_ACTION_STATE_BOOLEAN};
+    xrGetActionStateBoolean(app.session, &gi, &g);
+    gi.action = app.turnAction;
+    XrActionStateVector2f tv{XR_TYPE_ACTION_STATE_VECTOR2F};
+    xrGetActionStateVector2f(app.session, &gi, &tv);
+    if (pipboyFollow(app.pip, forearmValid, forearmStage.m, rightValid, rightHand, g.isActive && g.currentState,
+                     tv.isActive ? tv.currentState.y : 0.0f, dt))
+        haptic(app, 0.4f, 40);
+}
+
+void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, float dt) {
+    app.bodyPalette.clear();
+    // Mano derecha (para agarrar el panel), aunque no haya cuerpo
+    float rightHand[16];
+    bool rightValid = false;
+    {
+        XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+        const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        rightValid = app.gripSpace[1] != XR_NULL_HANDLE &&
+                     XR_SUCCEEDED(xrLocateSpace(app.gripSpace[1], app.space, now, &loc)) && (loc.locationFlags & need) == need;
+        if (rightValid) poseMatrix(loc.pose, rightHand);
+    }
+    if (!app.bodyUp || !(app.ready || app.exterior.active())) {
+        updatePipPanel(app, false, Mat4::identity(), rightValid, rightHand, dt);
+        return;
+    }
+    const f3::PlayerBody& b = *app.body;
+    f3::BodyPoseInput in;
+    stageToWorld(app, headPos, in.eye);
+    in.headYaw = app.playerYaw + headYaw;
+    in.feetZ = app.player[2];
+    const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    for (int h = 0; h < 2; ++h) {
+        XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+        in.hand[h] = app.gripSpace[h] != XR_NULL_HANDLE &&
+                     XR_SUCCEEDED(xrLocateSpace(app.gripSpace[h], app.space, now, &loc)) && (loc.locationFlags & need) == need;
+        if (!in.hand[h]) continue;
+        stageToWorld(app, loc.pose.position, in.handPos[h]);
+        stageRotToWorld(app, loc.pose.orientation, in.handRot[h]);
+        // Dedos
+        XrActionStateGetInfo fi{XR_TYPE_ACTION_STATE_GET_INFO};
+        fi.subactionPath = app.handPath[h];
+        XrActionStateFloat fv{XR_TYPE_ACTION_STATE_FLOAT};
+        XrActionStateBoolean bv{XR_TYPE_ACTION_STATE_BOOLEAN};
+        fi.action = app.fingerIndexAction;
+        float trigger = XR_SUCCEEDED(xrGetActionStateFloat(app.session, &fi, &fv)) && fv.isActive ? fv.currentState : 0.0f;
+        fi.action = app.fingerIndexTouchAction;
+        bool triggerTouch = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &fi, &bv)) && bv.isActive && bv.currentState;
+        fv = {XR_TYPE_ACTION_STATE_FLOAT};
+        fi.action = app.fingerGripAction;
+        float squeeze = XR_SUCCEEDED(xrGetActionStateFloat(app.session, &fi, &fv)) && fv.isActive ? fv.currentState : 0.0f;
+        bv = {XR_TYPE_ACTION_STATE_BOOLEAN};
+        fi.action = app.fingerThumbAction;
+        bool thumbTouch = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &fi, &bv)) && bv.isActive && bv.currentState;
+        // Índice: estirado si no toca el gatillo (señalar), apoyado si lo toca y cerrándose al apretarlo
+        in.index[h] = triggerTouch || trigger > 0.05f ? 0.35f + 0.65f * trigger : 0.0f;
+        in.grip[h] = 0.15f + 0.85f * squeeze;
+        in.thumb[h] = thumbTouch ? 1.0f : 0.0f;
+    }
+    in.weaponDrawn = b.hasWeapon();
+    in.vel[0] = app.moveVel[0];
+    in.vel[1] = app.moveVel[1];
+    in.dt = dt;
+    std::vector<f3::NifXform> world, pal;
+    f3::posePlayerBody(b, app.bodyState, in, app.animTime, world);
+    app.weaponShown = in.weaponDrawn && in.hand[1];
+    if (app.weaponShown) app.weaponWorld = world[size_t(b.weaponBone)];
+    updatePipPanel(app, true, worldToStage(app) * xformMatrix(world[size_t(b.fore[0])]), rightValid, rightHand, dt);
+    app.bodyPalette.resize(b.model.shapes.size());
+    for (const GpuShape& g : app.bodyShapes) {
+        if (!g.skinned || !b.visible[size_t(g.shape)]) continue;
+        f3::skinPalette(b.model.shapes[size_t(g.shape)].skin, world, pal);
+        std::vector<float>& rows = app.bodyPalette[size_t(g.shape)];
+        rows.resize(pal.size() * 12);
+        for (size_t k = 0; k < pal.size(); ++k)
+            for (int i = 0; i < 3; ++i) {
+                float* r = &rows[k * 12 + size_t(i) * 4];
+                for (int c = 0; c < 3; ++c) r[c] = pal[k].s * pal[k].r[i * 3 + c];
+                r[3] = pal[k].t[i];
+            }
+    }
+}
+
+// Pinta el cuerpo con el programa del mundo. vp: la misma vista-proyección que el mundo (comparten profundidad).
+void drawBody(App& app, const Mat4& vp, const float eye[3]) {
+    if (app.bodyPalette.empty()) return;
+    const f3::CellScene* light = nullptr;
+    if (app.exterior.active()) light = &app.exterior.lighting();
+    else if (app.ready && app.loaded) light = &app.loaded->scene;
+    if (!light) return;
+    glEnable(GL_DEPTH_TEST);
+    glFrontFace(GL_CCW);
+    glCullFace(GL_BACK);
+    glUseProgram(app.program);
+    glUniform1i(app.uTex, 0);
+    glActiveTexture(GL_TEXTURE0);
+    Mat4 id = Mat4::identity();  // la paleta ya lleva al mundo del juego
+    glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, vp.m);
+    glUniformMatrix4fv(app.uModel, 1, GL_FALSE, id.m);
+    glUniform3fv(app.uAmbient, 1, light->ambient);
+    glUniform3fv(app.uDirColor, 1, light->directional);
+    glUniform3fv(app.uDirVec, 1, light->directionalDir);
+    glUniform3fv(app.uEye, 1, eye);
+    glUniform3fv(app.uFogColor, 1, light->fogColor);
+    glUniform2f(app.uFog, light->fogNear, light->fogFar);
+    // Dentro: las luces de la celda más fuertes que llegan al pecho
+    float lpos[8 * 3], lcol[8 * 3], lrad[8];
+    int nl = 0;
+    if (!app.exterior.active() && app.ready && app.loaded) {
+        const float chest[3] = {eye[0], eye[1], eye[2] - 40.0f};
+        std::vector<std::pair<float, size_t>> near;
+        const auto& lights = app.loaded->scene.lights;
+        for (size_t i = 0; i < lights.size(); ++i) {
+            const f3::PointLight& L = lights[i];
+            float d2 = 0;
+            for (int k = 0; k < 3; ++k) d2 += (L.pos[k] - chest[k]) * (L.pos[k] - chest[k]);
+            if (d2 >= L.radius * L.radius) continue;
+            float strength = (L.color[0] + L.color[1] + L.color[2]) * (1.0f - d2 / (L.radius * L.radius));
+            near.push_back({-strength, i});
+        }
+        std::sort(near.begin(), near.end());
+        for (const auto& [neg, i] : near) {
+            if (nl >= 8) break;
+            const f3::PointLight& L = lights[i];
+            std::memcpy(&lpos[nl * 3], L.pos, 12);
+            std::memcpy(&lcol[nl * 3], L.color, 12);
+            lrad[nl] = L.radius;
+            ++nl;
+        }
+    }
+    glUniform1i(app.uLightCount, nl);
+    if (nl > 0) {
+        glUniform3fv(app.uLightPos, nl, lpos);
+        glUniform3fv(app.uLightColor, nl, lcol);
+        glUniform1fv(app.uLightRadius, nl, lrad);
+    }
+    const f3::PlayerBody& b = *app.body;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass == 1) {
+            glEnable(GL_BLEND);
+            glDepthMask(GL_FALSE);
+        }
+        for (const GpuShape& g : app.bodyShapes) {
+            if (g.blend != (pass == 1) || !g.skinned || !b.visible[size_t(g.shape)]) continue;
+            if (app.pip.open && b.glow[size_t(g.shape)]) continue;  // el brillo taparía el menú
+            const std::vector<float>& rows = app.bodyPalette[size_t(g.shape)];
+            if (rows.empty()) continue;
+            glUniform1i(app.uSkinned, 1);
+            glUniform4fv(app.uBones, GLsizei(rows.size() / 4), rows.data());
+            GLuint tex = g.texture >= 0 ? app.bodyTextures[size_t(g.texture)] : 0;
+            glUniform1i(app.uHasTex, tex ? 1 : 0);
+            glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
+            glUniform1f(app.uAlphaRef, g.alphaRef);
+            glUniform1f(app.uMatAlpha, g.matAlpha);
+            glUniform3fv(app.uEmissive, 1, g.emissive);
+            if (g.doubleSided) glDisable(GL_CULL_FACE);
+            else glEnable(GL_CULL_FACE);
+            if (pass == 1) glBlendFunc(g.src, g.dst);
+            glUniform1i(app.uAdditive, g.blend && g.dst == GL_ONE ? 1 : 0);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glBindVertexArray(g.vao);
+            glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+        }
+        // Arma: rígida, con la matriz del nodo Weapon
+        if (app.weaponShown && !app.weaponShapes.empty()) {
+            Mat4 model = xformMatrix(app.weaponWorld);
+            Mat4 mvp = vp * model;
+            glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, mvp.m);
+            glUniformMatrix4fv(app.uModel, 1, GL_FALSE, model.m);
+            glUniform1i(app.uSkinned, 0);
+            for (const GpuShape& g : app.weaponShapes) {
+                if (g.blend != (pass == 1)) continue;
+                GLuint tex = g.texture >= 0 ? app.bodyTextures[size_t(g.texture)] : 0;
+                glUniform1i(app.uHasTex, tex ? 1 : 0);
+                glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
+                glUniform1f(app.uAlphaRef, g.alphaRef);
+                glUniform1f(app.uMatAlpha, g.matAlpha);
+                glUniform3fv(app.uEmissive, 1, g.emissive);
+                if (g.doubleSided) glDisable(GL_CULL_FACE);
+                else glEnable(GL_CULL_FACE);
+                if (pass == 1) glBlendFunc(g.src, g.dst);
+                glUniform1i(app.uAdditive, g.blend && g.dst == GL_ONE ? 1 : 0);
+                glBindTexture(GL_TEXTURE_2D, tex);
+                glBindVertexArray(g.vao);
+                glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+            }
+            glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, vp.m);
+            glUniformMatrix4fv(app.uModel, 1, GL_FALSE, id.m);
+        }
+    }
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+    glBindVertexArray(0);
+}
+
+// ---------------------------------------------------------------- partida (android/game_vr)
+// Placement de una referencia en la celda interior cargada (-1 si no se pinta)
+int placementOfRef(const App& app, uint32_t ref) {
+    if (!app.loaded) return -1;
+    const auto& pl = app.loaded->scene.placements;
+    for (size_t i = 0; i < pl.size(); ++i)
+        if (pl[i].refId == ref) return int(i);
+    return -1;
+}
+
+void connectGame(App& app) {
+    app.game.onMovePlayer = [&app](const std::string& cell, const float pos[3], float yaw) {
+        bool same = app.loaded && !app.exterior.active() && strcasecmp(app.loaded->scene.cellEditorId.c_str(), cell.c_str()) == 0;
+        if (same && app.ready) {
+            std::memcpy(app.player, pos, sizeof(app.player));
+            float ground;
+            if (app.loaded->collision.groundHeight(app.player[0], app.player[1], app.player[2] + 64, app.player[2] - 512, ground))
+                app.player[2] = ground;
+            app.playerYaw = -yaw;  // el juego gira en sentido horario; aquí, antihorario
+            app.velZ = 0;
+            app.headToPlayer = true;
+            LOGI("partida: jugador a (%.0f, %.0f, %.0f) en %s", pos[0], pos[1], pos[2], cell.c_str());
+        } else if (!cell.empty() && !same) {
+            changeCell(app, cell, pos, yaw);
+        }
+    };
+    app.game.onMoveRef = [&app](uint32_t ref, const float pos[3], const float rot[3]) {
+        int pi = placementOfRef(app, ref);
+        if (pi < 0) return;
+        f3::CellScene& sc = app.loaded->scene;
+        f3::Placement& p = sc.placements[size_t(pi)];
+        float s = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
+        float cz = std::cos(-rot[2]), sz = std::sin(-rot[2]);  // de pie: solo el giro (como refMatrix)
+        float z = pos[2], ground;
+        if (p.actor && app.loaded->collision.groundHeight(pos[0], pos[1], pos[2] + 40, pos[2] - 300, ground)) z = ground;
+        float d[3] = {pos[0] - p.m[12], pos[1] - p.m[13], z - p.m[14]};
+        float m[16] = {cz * s, sz * s, 0, 0, -sz * s, cz * s, 0, 0, 0, 0, s, 0, pos[0], pos[1], z, 1};
+        std::memcpy(p.m, m, sizeof(m));
+        for (int i = 0; i < 3; ++i) p.center[i] += d[i];
+        app.loaded->collision.setActors(sc);
+    };
+    app.game.onEnableRef = [&app](uint32_t ref, bool on) {
+        int pi = placementOfRef(app, ref);
+        if (pi < 0) {
+            if (on) LOGI("partida: %08X aparece, pero no está montada en esta celda", ref);
+            return;
+        }
+        f3::Placement& p = app.loaded->scene.placements[size_t(pi)];
+        p.hidden = p.disabled = !on;
+        app.loaded->collision.setActors(app.loaded->scene);
+    };
+}
+
+void notePerf(App& app, XrTime display, double cpuMs) {
+    App::Perf& P = app.perf;
+    if (P.lastDisplay) P.intervalMs += double(display - P.lastDisplay) * 1e-6;
+    P.lastDisplay = display;
+    P.cpuMs += cpuMs;
+    P.maxCpuMs = std::max(P.maxCpuMs, cpuMs);
+    ++P.frames;
+    double now = double(display) * 1e-9;
+    if (P.windowStart == 0) P.windowStart = now;
+    if (now - P.windowStart < 5.0 || P.frames < 2) return;
+    LOGI("rendimiento: %.1f fps, CPU %.1f ms (máx. %.1f), por ojo %ld pintadas y %ld descartadas, foveación %s",
+         1000.0 / (P.intervalMs / (P.frames - 1)), P.cpuMs / P.frames, P.maxCpuMs, P.drawn / (2 * P.frames),
+         P.culled / (2 * P.frames), app.foveation ? "sí" : "no");
+    P = App::Perf{};
+    P.lastDisplay = display;
+    P.windowStart = now;
+}
+
 void renderFrame(App& app) {
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState fs{XR_TYPE_FRAME_STATE};
     if (XR_FAILED(xrWaitFrame(app.session, &wi, &fs))) return;
+    auto cpuStart = std::chrono::steady_clock::now();
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
     xrBeginFrame(app.session, &bi);
 
     checkExteriorStart(app);
     if (app.exterior.active()) {
         app.exterior.update(app.player);  // pide celdas alrededor del jugador y sube un poco a la GPU
+        // Sonido del exterior: el de la celda del jugador y sus regiones (solo se monta al cambiar de celda)
+        f3a::enterExteriorCell(app.esm, app.exterior.cellFormId(f3::cellCoord(app.player[0]), f3::cellCoord(app.player[1])));
     }
     uploadSome(app);
+    uploadBody(app);
 
     XrViewLocateInfo vli{XR_TYPE_VIEW_LOCATE_INFO};
     vli.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -1269,6 +1892,14 @@ void renderFrame(App& app) {
     headPos.y = (views[0].pose.position.y + views[1].pose.position.y) * 0.5f;
     headPos.z = (views[0].pose.position.z + views[1].pose.position.z) * 0.5f;
     float animBefore = app.animTime;
+    // Sentado: los ojos se suben a la altura de pie (~1,75 m) con la altura que tengan ahora
+    if (app.calibrateHeight && (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT)) {
+        const float kStandingEye = 1.75f;
+        app.heightOffset = app.seated ? std::max(0.0f, kStandingEye - headPos.y) * kUnitsPerMeter : 0.0f;
+        app.calibrateHeight = false;
+        LOGI("altura: ojos a %.2f m, %s, se suben %.2f m", headPos.y, app.seated ? "sentado" : "de pie",
+             app.heightOffset / kUnitsPerMeter);
+    }
     updatePlayer(app, fs.predictedDisplayTime, headYaw, headPos);
     {
         PipInfo info;
@@ -1284,6 +1915,16 @@ void renderFrame(App& app) {
         pipboyUpdate(app.pip, app.session, app.space, fs.predictedDisplayTime, double(fs.predictedDisplayTime) * 1e-9, info);
     }
     updatePointer(app, fs.predictedDisplayTime);
+    {
+        // Partida nueva: en cuanto esté el ESM leído y la celda en la GPU
+        if (app.newGame && app.esm && app.ready && !app.game.requested())
+            app.game.request(app.esm, app.loaded ? app.loaded->scene.cellEditorId : "Vault101d");
+        XrPosef head = views[0].pose;
+        head.position = headPos;
+        bool cellReady = app.ready && app.loaded && !app.exterior.active();
+        app.game.update(app.animTime - animBefore, cellReady, app.player, -app.playerYaw, head, app.gameInput);
+    }
+    updateBody(app, fs.predictedDisplayTime, headYaw, headPos, app.animTime - animBefore);
     {
         XrPosef head = views[0].pose;
         head.position = headPos;
@@ -1331,6 +1972,7 @@ void renderFrame(App& app) {
                 glUniform1i(app.uTex, 0);
                 glActiveTexture(GL_TEXTURE0);
                 Mat4 vp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose) * w2s;
+                const Frustum fr(vp.m);
                 const f3::CellScene& scene = app.loaded->scene;
                 const auto& placements = scene.placements;
                 glUniform3fv(app.uAmbient, 1, scene.ambient);
@@ -1350,6 +1992,12 @@ void renderFrame(App& app) {
                     }
                     for (const f3::Placement& p : placements) {
                         if (p.hidden) continue;
+                        // Fuera de la vista de este ojo: no se pinta (margen para las animaciones y las puertas)
+                        if (p.radius > 0 && !fr.sphere(p.center, p.radius * 1.2f + 20.0f)) {
+                            if (pass == 0) ++app.perf.culled;
+                            continue;
+                        }
+                        if (pass == 0) ++app.perf.drawn;
                         const auto& shapes = app.models[size_t(p.model)];
                         bool any = false;
                         for (const GpuShape& g : shapes) any |= (g.blend == (pass == 1));
@@ -1373,8 +2021,16 @@ void renderFrame(App& app) {
                         }
                         const auto* pals = &p - placements.data() < ptrdiff_t(app.palettes.size())
                                                ? &app.palettes[size_t(&p - placements.data())] : nullptr;
+                        // Puerta abriéndose o abierta: cada pieza con su propia matriz
+                        const std::vector<f3::NifXform>* deltas = app.doorAnim.shapeDeltas(int(&p - placements.data()));
                         for (const GpuShape& g : shapes) {
                             if (g.blend != (pass == 1)) continue;
+                            if (deltas && size_t(g.shape) < deltas->size()) {
+                                Mat4 pm = model * xformMatrix((*deltas)[size_t(g.shape)]);
+                                Mat4 pmvp = vp * pm;
+                                glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, pmvp.m);
+                                glUniformMatrix4fv(app.uModel, 1, GL_FALSE, pm.m);
+                            }
                             const std::vector<float>* rows =
                                 g.skinned && pals && size_t(g.shape) < pals->size() ? &(*pals)[size_t(g.shape)] : nullptr;
                             if (rows && !rows->empty()) {
@@ -1404,8 +2060,20 @@ void renderFrame(App& app) {
                 glBindVertexArray(0);
             }
             {
-                Mat4 eyeVp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose);
+                // Mismos planos que el mundo pintado (comparten el búfer de profundidad)
+                bool ext = app.exterior.active();
+                Mat4 bodyVp = projection(views[e].fov, ext ? 0.1f : 0.05f, ext ? f3x::ExteriorView::kFarMeters : 400.0f) *
+                              viewFromPose(views[e].pose) * w2s;
+                float eye[3];
+                stageToWorld(app, views[e].pose.position, eye);
+                drawBody(app, bodyVp, eye);
+            }
+            {
+                bool ext = app.exterior.active();
+                Mat4 eyeVp = projection(views[e].fov, ext ? 0.1f : 0.05f, ext ? f3x::ExteriorView::kFarMeters : 400.0f) *
+                             viewFromPose(views[e].pose);
                 pipboyDraw(app.pip, eyeVp.m);
+                app.game.draw(eyeVp.m);
             }
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -1428,6 +2096,8 @@ void renderFrame(App& app) {
     ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     ei.layerCount = render ? 1 : 0;
     ei.layers = layers;
+    notePerf(app, fs.predictedDisplayTime,
+             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cpuStart).count());
     xrEndFrame(app.session, &ei);
 }
 
@@ -1455,6 +2125,9 @@ void android_main(android_app* a) {
         LOGE("no se pudo iniciar OpenXR");
         ANativeActivity_finish(a->activity);
     } else {
+        pipboyLoad(app.pip, std::string(a->activity->internalDataPath ? a->activity->internalDataPath : "") +
+                                "/pipboy_panel.txt");
+        connectGame(app);
         startLoading(app);
     }
 

@@ -45,7 +45,8 @@ struct Placement {
     float radius = 0;
     int lights[kMaxLightsPerObject];  // índices en CellScene::lights que le afectan (las más fuertes)
     int lightCount = 0;
-    bool hidden = false;  // puerta abierta: no se pinta ni choca
+    bool hidden = false;  // puerta abierta o personaje desactivado: no se pinta ni choca
+    bool disabled = false;  // personaje desactivado (al empezar o con Disable); Enable lo muestra
     bool actor = false;   // personaje (NPC)
     float animPhase = 0;  // desfase de la animación (s), para que no se muevan todos a la vez
     uint32_t refId = 0, baseId = 0;  // referencia (REFR/ACHR) y objeto base, para depurar
@@ -82,6 +83,9 @@ struct CellScene {
     std::vector<std::string> textures;                 // rutas normalizadas
     std::vector<std::vector<int>> shapeTexture;        // por modelo y forma: índice en textures o -1
     std::vector<int> modelRig;                         // por modelo: índice en rigs o -1 (modelo fijo)
+    // Por modelo: animaciones que trae dentro ("Open", "Close"...). Solo se cargan para las puertas; puede ser más
+    // corto que models (los que faltan no tienen).
+    std::vector<std::shared_ptr<const NifSequences>> modelAnims;
     std::vector<ActorRig> rigs;
     std::vector<Placement> placements;
     std::vector<PointLight> lights;

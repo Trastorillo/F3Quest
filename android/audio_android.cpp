@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstring>
 #include <mutex>
 #include <thread>
 
@@ -191,6 +192,10 @@ void enterCell(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEd
     if (g && g->files.archiveCount() && esm) g->world->enterCell(std::move(esm), cellEditorId);
 }
 
+void enterExteriorCell(std::shared_ptr<const f3::EsmFile> esm, uint32_t cellFormId) {
+    if (g && g->files.archiveCount() && esm && cellFormId) g->world->enterExteriorCell(std::move(esm), cellFormId);
+}
+
 void leaveCell() {
     if (g) g->world->leaveCell();
 }
@@ -205,6 +210,40 @@ void update(float dt) {
 
 void door(uint32_t doorBaseId, const float pos[3], bool opening) {
     if (g) g->world->playDoor(doorBaseId, pos, opening);
+}
+
+void sound(uint32_t sounFormId, const float* pos) {
+    if (g && g->files.archiveCount()) g->world->playSound(sounFormId, pos);
+}
+
+float voice(const std::string& folder, const std::string& suffix, const float pos[3]) {
+    if (!g || !g->files.archiveCount() || folder.empty()) return -1;
+    std::string file;
+    for (const std::string& f : g->files.listArchived(folder))
+        if (f.size() >= suffix.size() && f.compare(f.size() - suffix.size(), std::string::npos, suffix) == 0) {
+            file = f;
+            break;
+        }
+    std::vector<uint8_t> bytes;
+    if (file.empty() || !g->files.readArchived(file, bytes)) {
+        ALOGI("voz: no está %s (...%s)", folder.c_str(), suffix.c_str());
+        return -1;
+    }
+    auto pcm = std::make_shared<f3::audio::Pcm>();
+    std::string err;
+    if (!f3::audio::decode(bytes.data(), bytes.size(), *pcm, &err)) {
+        ALOGE("voz: %s no se decodifica: %s", file.c_str(), err.c_str());
+        return -1;
+    }
+    f3::audio::VoiceParams p;
+    p.positional = true;
+    std::memcpy(p.pos, pos, sizeof(p.pos));
+    p.pos[2] += 110;  // la boca, no los pies
+    p.minDist = 250;   // se oye bien en toda la sala
+    p.maxDist = 4000;
+    p.gain = 1.4f;
+    g->mixer->play(pcm, p);
+    return float(pcm->seconds());
 }
 
 }  // namespace f3a

@@ -24,18 +24,48 @@ Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu pro
 - VR: carga una celda interior (por defecto `Vault101d`) y la pinta a escala real con sus texturas, materiales,
   transparencias y la iluminación de la celda (ambiente, direccional y hasta 8 luces por objeto, por vértice), con
   la niebla lineal de la celda.
-- Controles: stick izquierdo para andar (hacia donde miras), stick derecho para girar (suave o por saltos de 45°).
+- Controles: los de Fallout 3 en consola, pasados a los mandos Touch (ver la tabla de abajo).
 - Colisiones con la geometría que se pinta: el suelo se sigue (escaleras y rampas de hasta ~40 cm por paso), las
   paredes frenan y se desliza a lo largo de ellas, y hay gravedad.
-- Puertas: mira una puerta de cerca (vibra un poco el mando derecho) y pulsa el **gatillo derecho** o **A** para
-  cruzarla. Se carga la celda del otro lado. Las puertas que llevan al exterior todavía no funcionan (vibración larga).
+- Puertas: mira una puerta de cerca (vibra un poco el mando derecho) y pulsa **A** (o el gatillo derecho) para
+  cruzarla. Se carga la celda del otro lado, también si es el exterior (salida del Refugio 101 al Yermo y vuelta).
+  Las que se abren en el sitio lo hacen con la animación de su modelo ("Open" / "Close": bisagras, engranajes,
+  cierres, correderas) y dejan pasar al acabar de abrirse. La puerta grande del Refugio con forma de engranaje
+  (un activador, que en el juego abre un script desde la consola del supervisor) se abre igual, mirándola desde la
+  plataforma y pulsando A: tarda 25 s, como en el juego.
+- Exteriores: terreno con sus capas, objetos, LOD lejano, agua, cielo y colisiones, cargados alrededor del jugador
+  (ver [EXTERIORES.md](EXTERIORES.md)).
 - Personajes (NPC_): se montan con su esqueleto, cuerpo, cabeza, ojos, pelo, ropa y Pip-Boy, y se colocan donde
   los pone el ESM. Por ahora salen quietos, en el primer fotograma de la animación de reposo.
 - Animación de reposo: resuelta en el PC (`src/world/actor.cpp`) y con la piel en GPU ya escrita en
   `android/main.cpp`, pero aún sin probar en las gafas.
 - Sonido (si está `Fallout - Sound.bsa`): el ambiente de cada celda (su espacio acústico), los emisores colocados
   y las actividades y luces que zumban, en 3D respecto a la cabeza (nivel y retardo entre oídos y sombra de la
-  cabeza), los sonidos de las puertas y la música de la celda (los MP3 sueltos de `Data/Music`). Sale por AAudio.
+  cabeza), los sonidos de las puertas y la música de la celda (los MP3 sueltos de `Data/Music`). En el exterior, el
+  viento, los grillos y demás sonidos de la región y la música de explorar. Sale por AAudio.
+
+## Controles
+
+Como Fallout 3 en consola (Xbox 360 / PS3; no salió en PS4): cada acción va al botón que ocupa el mismo sitio en
+los mandos Touch. Lo que aún no existe en el port queda reservado.
+
+| Mando Touch | Fallout 3 en consola | En F3Quest |
+|---|---|---|
+| Stick izquierdo | Moverse | Andar hacia donde miras. Con un mensaje de la partida delante, arriba y abajo eligen (también el derecho) |
+| Stick izquierdo pulsado | Agacharse (sigilo) | Agacharse y levantarse: la vista baja y se anda más despacio. Agacharse de verdad también agacha el cuerpo |
+| Stick derecho | Cámara | Girar (suave o por saltos de 45°, según el ajuste del lanzador) |
+| Stick derecho pulsado | Cambiar de cámara | Puntero láser de depuración (solo en el exterior) |
+| A | Activar | Abrir y cruzar puertas. Con un mensaje o un menú de la partida delante: aceptar la opción marcada |
+| B | Pip-Boy | Abrir y cerrar el Pip-Boy |
+| X | Recargar | Con el Pip-Boy abierto, cambiar de pestaña |
+| Y | Saltar | Saltar |
+| Gatillo derecho | Disparar | La pistola de 10 mm va en la mano derecha, pero aún no dispara: también activa. Con el puntero de depuración, marca el objeto en el registro |
+| Gatillo izquierdo | Apuntar | Reservado |
+| Agarres | Granada / V.A.T.S. | Reservados |
+
+Los brazos del cuerpo siguen a los mandos; el Pip-Boy va en la muñeca izquierda. Con el Pip-Boy abierto, el grip
+derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño). En el lanzador, "Postura: sentado"
+sube la vista a la altura de pie (se mide al entrar y al recentrar la vista). Al moverse, las piernas andan con las animaciones del juego (de pie o agachado, hacia donde se va).
 
 ## Qué falta
 
@@ -45,7 +75,7 @@ Por orden de interés (detalles en [SIGUIENTE_PASO.md](SIGUIENTE_PASO.md)):
 2. Criaturas (ACRE / CREA): montadas, falta revisarlas en las gafas.
 3. Caras con FaceGen. Ahora todos tienen la cara por defecto de la raza.
 4. ~~Colisión con los personajes~~ (hecho).
-5. Exteriores: terreno, LOD y celdas alrededor del jugador ya funcionan; faltan las puertas que llevan a ellos y su sonido.
+5. Exteriores: hechos, con puertas de ida y vuelta y sonido. Faltan el clima, la hora del día y los árboles lejanos.
 6. Menú del Pip-Boy, inventario.
 
 Y todo lo que es juego en sí: scripts, diálogo, combate, IA...
@@ -87,6 +117,12 @@ Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/buil
     f3info creatures "<Data>" [filtro]             # monta cada criatura (CREA) y resume los fallos
     f3info soundcheck "<Data>/Fallout - Sound.bsa"  # decodifica todos los sonidos
     f3info sound    "<Data>" Vault101d [mezcla.wav] [segundos]  # qué suena en la celda (y una mezcla para oírla)
+    f3info exttrip  "<Data>" Vault101a             # ida y vuelta por las puertas al exterior (suelo y puerta de vuelta)
+    f3info partida  "<Data>/Fallout3.esm" 120      # simula en seco la partida nueva (misiones y guiones, ver INICIO.md)
+    f3info vmcheck  "<Data>/Fallout3.esm"          # ejecuta en seco todos los guiones del juego
+    f3info doorinfo "<Data>" Vault101a             # modelo de cada puerta y las animaciones que trae
+    f3info doorrender "<Data>" Vault101a 24710 0.5 v.png [-1]  # la puerta a medio abrir (fracción 0-1), vista de frente
+    f3info sound    "<Data>" @10C1                 # qué suena en una celda exterior (formID con @)
     f3info soundpan "<Data>" sound\fx\...\x.wav vuelta.wav    # un sonido dando vueltas a la cabeza (auriculares)
 
 ## Estructura
@@ -99,6 +135,10 @@ Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/buil
 | `android/` | Parte VR nativa (`main.cpp`), salida de sonido (`audio_android.cpp`), el menú de muñeca (`pipboy.cpp`), las actividades Java (selector de carpeta) y el manifiesto |
 | `tools/` | `build_apk.py`, `build_pc.cmd` y la herramienta de PC `f3info` |
 | `third_party/` | Cargador OpenXR de Khronos, stb_vorbis y dr_mp3 |
+
+## Agradecimientos
+
+A los proyectos que han hecho posible F3Quest (f3_decomp, FRIK, VRIK, Fallout: New Virtual Reality, OpenXR, stb_vorbis y dr_mp3): ver [AGRADECIMIENTOS.md](AGRADECIMIENTOS.md). Las notas de cada release los incluyen siempre ([plantilla](tools/NOTAS_RELEASE.md)).
 
 Fallout 3 es una marca de ZeniMax Media Inc. Este proyecto no está afiliado ni respaldado por Bethesda ni por
 ZeniMax.

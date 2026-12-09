@@ -25,6 +25,15 @@ public class VrActivity extends NativeActivity {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getString("cell", "Vault101d");
     }
 
+    /** Partida nueva: empieza en el Refugio 101 con la misión del nacimiento (CG00). */
+    public boolean getNewGame() {
+        return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("newgame", true);
+    }
+
+    public boolean getSeated() {
+        return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("seated", false);
+    }
+
     public boolean getSnapTurn() {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("snap", false);
     }

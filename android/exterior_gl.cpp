@@ -1,4 +1,5 @@
 #include "exterior_gl.h"
+#include "frustum.h"
 
 #include <algorithm>
 #include <cmath>
@@ -214,29 +215,6 @@ GLenum blendFactor(uint8_t f) {
     return f < 11 ? t[f] : GL_ONE;
 }
 
-// Planos del volumen de visión a partir de la matriz vista-proyección (Gribb y Hartmann)
-struct Frustum {
-    float p[6][4];
-    explicit Frustum(const float* m) {
-        auto row = [&](int r, int c) { return m[c * 4 + r]; };
-        for (int i = 0; i < 6; ++i) {
-            int r = i / 2;
-            float s = (i % 2) ? -1.0f : 1.0f;
-            float len = 0;
-            for (int c = 0; c < 4; ++c) p[i][c] = row(3, c) + s * row(r, c);
-            for (int c = 0; c < 3; ++c) len += p[i][c] * p[i][c];
-            len = std::sqrt(len);
-            if (len > 0)
-                for (float& v : p[i]) v /= len;
-        }
-    }
-    bool sphere(const float* c, float r) const {
-        for (const auto& q : p)
-            if (q[0] * c[0] + q[1] * c[1] + q[2] * c[2] + q[3] < -r) return false;
-        return true;
-    }
-};
-
 }  // namespace
 
 ExteriorView::~ExteriorView() { stop(); }
@@ -322,6 +300,19 @@ bool ExteriorView::init() {
     glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, 36, (void*)32);
     glBindVertexArray(0);
 
+    // ¿La GPU acepta DXT en sRGB? (Quest 3: sí, GL_EXT_texture_compression_s3tc_srgb)
+    GLint nExt = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &nExt);
+    bool s3tc = false, srgb = false;
+    for (GLint i = 0; i < nExt; ++i) {
+        const char* e = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, GLuint(i)));
+        if (!e) continue;
+        if (!std::strcmp(e, "GL_EXT_texture_compression_s3tc")) s3tc = true;
+        if (!std::strcmp(e, "GL_EXT_texture_compression_s3tc_srgb")) srgb = true;
+    }
+    s3tc_ = s3tc && srgb;
+    XLOGI("exterior: texturas DXT %s", s3tc_ ? "directas a la GPU" : "descomprimidas (la GPU no tiene S3TC sRGB)");
+
     f3::exteriorDaylight(light_);
     return terrainProg_ && objectProg_;
 }
@@ -334,6 +325,15 @@ void ExteriorView::start(std::shared_ptr<const f3::EsmFile> esm, std::shared_ptr
     error_.clear();
     active_ = true;
     auto e = esm_;
+    // Ya abierto antes (ida y vuelta por una puerta): se reutiliza
+    if (lastWorld_ && lastEsm_.lock() == esm_ && (world ? lastWorld_->formId() == world
+                             : f3::BsaArchive::normalize(lastWorld_->editorId()) == f3::BsaArchive::normalize(worldName))) {
+        std::promise<std::shared_ptr<const f3::Worldspace>> ready;
+        ready.set_value(lastWorld_);
+        opening_ = ready.get_future();
+        XLOGI("exterior: mundo %s (ya indexado)", lastWorld_->editorId().c_str());
+        return;
+    }
     // El índice del mundo recorre todo el ESM: en otro hilo, para no congelar la imagen
     opening_ = std::async(std::launch::async, [e, world, worldName]() -> std::shared_ptr<const f3::Worldspace> {
         auto ws = std::make_shared<f3::Worldspace>();
@@ -359,6 +359,7 @@ void ExteriorView::stop() {
     for (auto& [p, t] : textures_)
         if (t.id) glDeleteTextures(1, &t.id);
     textures_.clear();
+    texBytes_ = 0;
     for (auto& [k, m] : models_)
         for (Shape& s : m.shapes) {
             glDeleteVertexArrays(1, &s.vao);
@@ -369,6 +370,10 @@ void ExteriorView::stop() {
     {
         std::lock_guard<std::mutex> lk(claimMu_);
         claimed_.clear();
+    }
+    if (world_) {
+        lastWorld_ = world_;
+        lastEsm_ = esm_;
     }
     world_.reset();
     centerX_ = centerY_ = 1 << 30;
@@ -392,8 +397,17 @@ void ExteriorView::prepare(f3::ExteriorCell& c) {
             if (!claimed_.insert(paths[i]).second) continue;  // ya la tiene otra celda
         }
         bool terrain = std::find(c.terrain.textures.begin(), c.terrain.textures.end(), paths[i]) != c.terrain.textures.end();
-        if (data_->read(paths[i], buf))
-            f3::decodeDds(buf.data(), buf.size(), c.images[i], terrain ? kTerrainTexSize : kObjectTexSize);
+        // LOD: desde lejos no se nota el detalle. Terreno lejano a 256 (512 los bloques de 4 celdas, los más
+        // cercanos); el atlas de edificios, compartido por todos los bloques, a 1024.
+        int maxSize = terrain ? kTerrainTexSize : kObjectTexSize;
+        if (c.kind == f3::ExteriorKind::LodTerrain) maxSize = c.lodLevel <= 4 ? 512 : 256;
+        else if (c.kind == f3::ExteriorKind::LodObjects) maxSize = 1024;
+        if (data_->read(paths[i], buf)) {
+            // Con S3TC en la GPU (las Quest 3 lo tienen) los DXT se suben tal cual: 4 a 8 veces menos memoria que
+            // RGBA y sin descomprimir en la CPU. Si no, se descomprimen.
+            if (!s3tc_ || !f3::ddsBlocks(buf.data(), buf.size(), c.images[i], maxSize))
+                f3::decodeDds(buf.data(), buf.size(), c.images[i], maxSize);
+        }
     }
 }
 
@@ -523,7 +537,30 @@ GLuint ExteriorView::acquireTex(const std::string& path, const f3::Image* img) {
     }
     Tex t;
     t.refs = 1;
-    if (img && img->width > 0) {
+    if (img && img->width > 0 && img->dxt) {
+        // Bloques DXT con sus mips (sRGB; DXT1 con su alfa de un bit para los recortes)
+        constexpr GLenum kSrgbDxt1A = 0x8C4D, kSrgbDxt3 = 0x8C4E, kSrgbDxt5 = 0x8C4F;
+        GLenum fmt = img->dxt == 1 ? kSrgbDxt1A : img->dxt == 3 ? kSrgbDxt3 : kSrgbDxt5;
+        glGenTextures(1, &t.id);
+        glBindTexture(GL_TEXTURE_2D, t.id);
+        size_t off = 0;
+        int w = img->width, h = img->height;
+        for (size_t m = 0; m < img->mipSizes.size(); ++m) {
+            glCompressedTexImage2D(GL_TEXTURE_2D, GLint(m), fmt, w, h, 0, GLsizei(img->mipSizes[m]), img->blocks.data() + off);
+            off += img->mipSizes[m];
+            w = w > 1 ? w / 2 : 1;
+            h = h > 1 ? h / 2 : 1;
+        }
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, GLint(img->mipSizes.size()) - 1);
+        t.bytes = img->blocks.size();
+        texBytes_ += t.bytes;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    } else if (img && img->width > 0) {
+        t.bytes = size_t(img->width) * size_t(img->height) * 4 * 4 / 3;  // RGBA con mipmaps
+        texBytes_ += t.bytes;
         glGenTextures(1, &t.id);
         glBindTexture(GL_TEXTURE_2D, t.id);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, img->width, img->height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
@@ -543,6 +580,7 @@ void ExteriorView::releaseTex(const std::string& path) {
     if (it == textures_.end()) return;
     if (--it->second.refs > 0) return;
     if (it->second.id) glDeleteTextures(1, &it->second.id);
+    texBytes_ -= it->second.bytes;
     textures_.erase(it);
     std::lock_guard<std::mutex> lk(claimMu_);
     claimed_.erase(path);
@@ -664,6 +702,7 @@ bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
                     g.unlit = false;
                 }
                 (g.blend ? m.hasBlend : m.hasOpaque) = true;
+                g.shape = int(si);
                 m.shapes.push_back(g);
             }
             if (key.empty()) {
@@ -834,9 +873,26 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     };
     glUniform2f(ou_.holeCell0, float(centerX_ - kObjectRadius) * f3::kExteriorCellSize,
                 float(centerY_ - kObjectRadius) * f3::kExteriorCellSize);
-    auto drawShapes = [&](const Model& m, bool blendPass) {
+    // deltas: puerta animada (una transformación por forma, encima de la de la colocación)
+    auto drawShapes = [&](const Model& m, bool blendPass, const float* placeM = nullptr,
+                          const std::vector<f3::NifXform>* deltas = nullptr) {
         for (const Shape& g : m.shapes) {
             if (g.blend != blendPass) continue;
+            if (deltas && placeM && g.shape >= 0 && size_t(g.shape) < deltas->size()) {
+                const f3::NifXform& x = (*deltas)[size_t(g.shape)];
+                float dm[16] = {0}, pm[16];
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 3; ++c) dm[c * 4 + r] = x.s * x.r[r * 3 + c];
+                for (int r = 0; r < 3; ++r) dm[12 + r] = x.t[r];
+                dm[15] = 1;
+                for (int c = 0; c < 4; ++c)
+                    for (int r = 0; r < 4; ++r) {
+                        float v = 0;
+                        for (int k = 0; k < 4; ++k) v += placeM[k * 4 + r] * dm[c * 4 + k];
+                        pm[c * 4 + r] = v;
+                    }
+                glUniformMatrix4fv(ou_.model, 1, GL_FALSE, pm);
+            }
             if (g.water) glUniform4fv(ou_.tint, 1, kWaterTint);
             else glUniform4f(ou_.tint, 1, 1, 1, 1);
             glUniform1i(ou_.hasTex, g.tex ? 1 : 0);
@@ -871,7 +927,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             if (m->hasBlend) blended_.push_back({d2, &c, pi, m});
             if (!m->hasOpaque) continue;
             glUniformMatrix4fv(ou_.model, 1, GL_FALSE, p.m);
-            drawShapes(*m, false);
+            drawShapes(*m, false, p.m, c.doors.shapeDeltas(int(pi)));
         }
     }
     std::sort(blended_.begin(), blended_.end(), [](const Blended& a, const Blended& b) { return a.dist2 > b.dist2; });
@@ -880,8 +936,9 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     for (const Blended& b : blended_) {
         const f3::ExteriorKind kind = b.cell->data->kind;
         setHole(kind);
-        glUniformMatrix4fv(ou_.model, 1, GL_FALSE, b.cell->data->scene.placements[b.placement].m);
-        drawShapes(*b.model, true);
+        const float* pm = b.cell->data->scene.placements[b.placement].m;
+        glUniformMatrix4fv(ou_.model, 1, GL_FALSE, pm);
+        drawShapes(*b.model, true, pm, b.cell->doors.shapeDeltas(int(b.placement)));
     }
     // Agua: un plano a la altura del agua de cada celda que la tenga
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -1169,13 +1226,39 @@ bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt)
     const bool wasOnGround = velZ == 0;
     const float start[2] = {pos[0], pos[1]};
     const float z0 = pos[2];
-    // Paredes: las de la celda de los objetos. Del movimiento de CollisionWorld solo se usa la parte horizontal; el
-    // suelo se busca aquí, en la celda y en sus 8 vecinas (un objeto es de la celda donde está su origen, pero puede
+    // Paredes y suelo se buscan aquí, en la celda y en sus 8 vecinas (un objeto es de la celda donde está su origen, pero puede
     // asomar a la de al lado: una curva de carretera larga) y en el terreno. Si no, el jugador saltaba cada
     // fotograma entre el asfalto de la celda vecina y el terreno, y se veía doble.
-    float vz = velZ;
-    c->data->collision.move(pos, dx, dy, vz, dt);
+    // Paredes: las de la celda y sus 8 vecinas, en pasos cortos para no atravesar paredes finas
+    const Cell* near[9];
+    int nNear = 0;
+    {
+        int cx = f3::cellCoord(pos[0] + dx), cy = f3::cellCoord(pos[1] + dy);
+        for (int oy = -1; oy <= 1; ++oy)
+            for (int ox = -1; ox <= 1; ++ox) {
+                auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, cx + ox, cy + oy));
+                if (it != cells_.end() && it->second.data) near[nNear++] = &it->second;
+            }
+    }
+    float len = std::sqrt(dx * dx + dy * dy);
+    int steps = std::max(1, int(std::ceil(len / (f3::CollisionWorld::kRadius * 0.5f))));
+    for (int st = 0; st < steps; ++st) {
+        pos[0] += dx / float(steps);
+        pos[1] += dy / float(steps);
+        for (int k = 0; k < nNear; ++k) near[k]->data->collision.pushOut(pos);
+    }
     pos[2] = z0;
+    // Personajes de las celdas vecinas (los de la propia ya los ha mirado move)
+    {
+        int cx = int(std::floor(pos[0] / f3::kExteriorCellSize)), cy = int(std::floor(pos[1] / f3::kExteriorCellSize));
+        for (int oy = -1; oy <= 1; ++oy)
+            for (int ox = -1; ox <= 1; ++ox) {
+                auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, cx + ox, cy + oy));
+                if (it == cells_.end() || !it->second.uploaded || &it->second == c) continue;
+                it->second.data->collision.pushOutActors(pos);
+            }
+    }
+    const bool rising = velZ > 0;  // saltando: no se pega al suelo hasta que empiece a caer
     // Lo que se sube andando: escombros y trozos de carretera (en el juego la cápsula se sube a ellos)
     const float climb = wasOnGround ? kExteriorStep : f3::CollisionWorld::kStepHeight;
     float ground = -1e30f, h;
@@ -1184,13 +1267,19 @@ bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt)
     if (terrainHeight(pos[0], pos[1], h) && h <= z0 + climb && h > ground) { ground = h; has = true; }
     bool onGround = false;
     // De pie: se sigue el suelo, también cuesta abajo (hasta 2 escalones) en vez de caer a saltos
-    if (has && (ground >= z0 - 2.0f || (wasOnGround && z0 - ground < f3::CollisionWorld::kStepHeight * 2))) {
+    if (!rising && has && (ground >= z0 - 2.0f || (wasOnGround && z0 - ground < f3::CollisionWorld::kStepHeight * 2))) {
         pos[2] = ground;
         velZ = 0;
         onGround = true;
     } else {
         velZ -= kGravity * dt;
         float nz = z0 + velZ * dt;
+        float top;
+        if (velZ > 0 && c->data->collision.ceilingHeight(pos[0], pos[1], z0 + f3::CollisionWorld::kHeight - 1.0f,
+                                                         nz + f3::CollisionWorld::kHeight, top)) {
+            nz = std::max(z0, top - f3::CollisionWorld::kHeight);
+            velZ = 0;
+        }
         if (has && nz <= ground) {
             nz = ground;
             velZ = 0;
@@ -1261,18 +1350,47 @@ void ExteriorView::toggleDoor(const DoorRef& d) {
     f3::Door& door = c.scene.doors[size_t(d.index)];
     door.open = !door.open;
     if (door.placement >= 0) {
-        c.scene.placements[size_t(door.placement)].hidden = door.open;
-        c.collision.setEnabled(door.placement, !door.open);
+        if (it->second.doors.start(c.scene, door.placement, door.open)) {
+            if (!door.open) c.collision.setEnabled(door.placement, true);  // se cierra: choca ya
+        } else {
+            c.scene.placements[size_t(door.placement)].hidden = door.open;
+            c.collision.setEnabled(door.placement, !door.open);
+        }
     }
+}
+
+void ExteriorView::animate(float dt) {
+    std::vector<f3::DoorAnimator::Finished> fin;
+    for (auto& [k, c] : cells_) {
+        if (!c.data) continue;
+        fin.clear();
+        c.doors.update(c.data->scene, dt, &fin);
+        for (const auto& f : fin)
+            if (f.open) c.data->collision.setEnabled(f.placement, false);  // abierta del todo: deja pasar
+    }
+}
+
+uint32_t ExteriorView::cellFormId(int x, int y) const {
+    if (!world_) return 0;
+    const f3::Worldspace::CellInfo* ci = world_->cell(x, y);
+    return ci && ci->cell ? ci->cell->formId : 0;
 }
 
 std::string ExteriorView::stats() const {
     size_t n[4] = {0, 0, 0, 0};
     for (const auto& [k, c] : cells_) n[size_t(c.data->kind)]++;
-    char b[200];
+    // Memoria: texturas en la GPU (calculada) y memoria residente del proceso (CPU + GPU, la que cuenta el sistema)
+    long rssPages = 0;
+    if (FILE* f = std::fopen("/proc/self/statm", "r")) {
+        long total = 0;
+        if (std::fscanf(f, "%ld %ld", &total, &rssPages) != 2) rssPages = 0;
+        std::fclose(f);
+    }
+    char b[300];
     std::snprintf(b, sizeof(b), "exterior: %zu celdas enteras, %zu solo terreno, %zu bloques LOD de terreno, %zu de edificios, "
-                  "%zu modelos, %zu texturas, %zu pendientes",
-                  n[0], n[1], n[2], n[3], models_.size(), textures_.size(), streamer_ ? streamer_->pending() : size_t(0));
+                  "%zu modelos, %zu texturas (%zu MB), %zu pendientes, memoria del proceso %ld MB",
+                  n[0], n[1], n[2], n[3], models_.size(), textures_.size(), texBytes_ >> 20,
+                  streamer_ ? streamer_->pending() : size_t(0), rssPages * 4096 / (1024 * 1024));
     return b;
 }
 

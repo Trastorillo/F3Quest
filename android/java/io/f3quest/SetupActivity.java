@@ -22,6 +22,8 @@ public class SetupActivity extends Activity {
     private EditText cell;
     private Button play;
     private Button turn;
+    private Button posture;
+    private Button newGame;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -72,6 +74,15 @@ public class SetupActivity extends Activity {
         cell.setTextColor(Color.WHITE);
         root.addView(cell);
 
+        newGame = new Button(this);
+        updateNewGame(p.getBoolean("newgame", true));
+        newGame.setOnClickListener(v -> {
+            boolean on = !getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("newgame", true);
+            getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("newgame", on).apply();
+            updateNewGame(on);
+        });
+        root.addView(newGame);
+
         turn = new Button(this);
         updateTurn(p.getBoolean("snap", false));
         turn.setOnClickListener(v -> {
@@ -80,6 +91,15 @@ public class SetupActivity extends Activity {
             updateTurn(snap);
         });
         root.addView(turn);
+
+        posture = new Button(this);
+        updatePosture(p.getBoolean("seated", false));
+        posture.setOnClickListener(v -> {
+            boolean seated = !getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("seated", false);
+            getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("seated", seated).apply();
+            updatePosture(seated);
+        });
+        root.addView(posture);
 
         play = new Button(this);
         play.setText("Entrar en VR");
@@ -94,6 +114,15 @@ public class SetupActivity extends Activity {
         root.setGravity(Gravity.TOP);
         setContentView(root);
         refresh();
+    }
+
+    private void updateNewGame(boolean on) {
+        newGame.setText(on ? "Partida nueva: sí (nacimiento en el Refugio 101; ignora la celda)"
+                           : "Partida nueva: no (solo explorar la celda inicial)");
+    }
+
+    private void updatePosture(boolean seated) {
+        posture.setText(seated ? "Postura: sentado (la vista sube a la altura de pie)" : "Postura: de pie");
     }
 
     private void updateTurn(boolean snap) {

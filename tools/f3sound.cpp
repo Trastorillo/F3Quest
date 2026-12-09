@@ -1,6 +1,6 @@
 // Órdenes de sonido de f3info (para probar el módulo de audio en el PC, sin las gafas):
 //   f3info soundcheck <Fallout - Sound.bsa>              decodifica todos los sonidos y cuenta errores
-//   f3info sound <Data> <celda> [salida.wav] [segundos]  qué suena en la celda y, opcionalmente, una mezcla
+//   f3info sound <Data> <celda o @formID exterior> [salida.wav] [segundos]  qué suena en la celda y, opcionalmente, una mezcla
 //                                                         con la cabeza girando despacio en el centro de la celda
 //   f3info soundpan <Data> <ruta en el BSA> <salida.wav>  un sonido dando vueltas alrededor de la cabeza
 //                                                         (para comprobar el 3D con auriculares)
@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <map>
@@ -176,19 +177,27 @@ int sound(int argc, char** argv) {
     if (!openSoundData(dir, files)) { std::fprintf(stderr, "error: no hay BSA de sonido en %s\n", dir.c_str()); return 1; }
     PcmCache cache;
     CellSounds cs;
-    if (!gatherCellSounds(*esm, files, cache, cell, cs)) { std::fprintf(stderr, "error: no existe la celda %s\n", cell.c_str()); return 1; }
+    // Exterior: la celda por su formID con '@' delante (p. ej. @10C1, la salida del Refugio 101)
+    const bool exterior = !cell.empty() && cell[0] == '@';
+    const uint32_t extId = exterior ? uint32_t(std::strtoul(cell.c_str() + 1, nullptr, 16)) : 0;
+    bool ok = exterior ? gatherExteriorSounds(*esm, files, cache, extId, cs) : gatherCellSounds(*esm, files, cache, cell, cs);
+    if (!ok) { std::fprintf(stderr, "error: no existe la celda %s\n", cell.c_str()); return 1; }
     std::printf("celda %s\n", cell.c_str());
     if (cs.ambient)
         std::printf("  ambiente: %s (%s), %.1f s\n", cs.ambientDef.editorId.c_str(), cs.ambientDef.file.c_str(), cs.ambient->seconds());
     else
         std::printf("  ambiente: ninguno\n");
-    std::printf("  música: %s %s\n", cs.musicPath.empty() ? (cs.hasMusicRecord ? "(silencio)" : "(ninguna: se usa la de interiores por defecto)") : cs.musicPath.c_str(),
+    std::printf("  música: %s %s\n", cs.musicPath.empty() ? (cs.hasMusicRecord ? "(silencio)" : exterior ? "(ninguna: se usa la de explorar por defecto)" : "(ninguna: se usa la de interiores por defecto)") : cs.musicPath.c_str(),
                 cs.musicEditorId.c_str());
     std::printf("  %zu emisores:\n", cs.emitters.size());
     for (const auto& e : cs.emitters)
-        std::printf("    %08X %-4s %-32s %s%s%s dist %.0f-%.0f  (%.0f, %.0f, %.0f)\n", e.refId, e.source.c_str(),
-                    e.def.editorId.c_str(), e.def.loop() ? "bucle" : "suelto", e.def.is2D() ? " 2D" : "",
-                    e.def.hasCurve ? " curva" : "", e.def.minDist, e.def.maxDist, e.pos[0], e.pos[1], e.pos[2]);
+        if (e.around)
+            std::printf("    %08X %-4s %-32s suelto, alrededor del oyente, probabilidad %.0f %%\n", e.refId, e.source.c_str(),
+                        e.def.editorId.c_str(), e.chance * 100);
+        else
+            std::printf("    %08X %-4s %-32s %s%s%s dist %.0f-%.0f  (%.0f, %.0f, %.0f)\n", e.refId, e.source.c_str(),
+                        e.def.editorId.c_str(), e.def.loop() ? "bucle" : "suelto", e.def.is2D() ? " 2D" : "",
+                        e.def.hasCurve ? " curva" : "", e.def.minDist, e.def.maxDist, e.pos[0], e.pos[1], e.pos[2]);
     std::printf("  %zu tipos de puerta con sonido\n", cs.doors.size());
     for (const auto& [id, d] : cs.doors)
         std::printf("    %08X abrir %s, cerrar %s\n", id, d.open.editorId.c_str(), d.close.editorId.c_str());
@@ -198,11 +207,15 @@ int sound(int argc, char** argv) {
     // Mezcla: la cabeza en el centro de los emisores, girando una vuelta entera
     float secs = argc >= 6 ? float(std::atof(argv[5])) : 20.0f;
     float c[3] = {0, 0, 0};
+    size_t placed = 0;
+    for (const auto& e : cs.emitters) placed += e.around ? 0 : 1;
     for (const auto& e : cs.emitters)
-        for (int i = 0; i < 3; ++i) c[i] += e.pos[i] / float(cs.emitters.size());
+        if (!e.around)
+            for (int i = 0; i < 3; ++i) c[i] += e.pos[i] / float(placed);
     Mixer mx(48000);
     SoundWorld world(mx, files);
-    world.enterCell(esm, cell);
+    if (exterior) world.enterExteriorCell(esm, extId);
+    else world.enterCell(esm, cell);
     for (int i = 0; i < 2000 && !world.current(); ++i) {
         world.update(0);
         std::this_thread::sleep_for(std::chrono::milliseconds(5));

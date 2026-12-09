@@ -72,10 +72,14 @@ struct CellSounds {
         float pos[3] = {0, 0, 0};
         SoundDef def;
         std::shared_ptr<const Pcm> pcm;
-        std::string source;  // de dónde sale: "SOUN", "ACTI", "LIGH"...
+        std::string source;  // de dónde sale: "SOUN", "ACTI", "LIGH"... o "REGN"
+        bool around = false;  // sonido de la región (exterior): suena en un punto al azar alrededor del oyente
+        float chance = 1;     // región: probabilidad relativa (0..1); cuanto menor, más espaciado
     };
     std::string cell;
+    uint32_t cellFormId = 0;
     bool found = false;
+    bool exterior = false;  // celda de un espacio de mundo: sin música propia suena la de explorar
     SoundDef ambientDef;  // espacio acústico (XCAS -> ASPC): bucle 2D
     std::shared_ptr<const Pcm> ambient;
     std::string musicPath;  // MUSC (XCMO), relativo a Data: carpeta o fichero
@@ -108,6 +112,11 @@ std::shared_ptr<const Pcm> loadSound(const SoundFiles& files, PcmCache& cache, c
 // Lee la celda del ESM y decodifica todo lo que va a sonar en ella. Sin hilos: lo usa también f3info.
 bool gatherCellSounds(const EsmFile& esm, const SoundFiles& files, PcmCache& cache, const std::string& cellEditorId,
                       CellSounds& out, uint32_t seed = 1);
+// Lo mismo para una celda exterior (por formID: casi ninguna tiene EditorID). Además de lo de la celda (XCAS,
+// XCMO, emisores de sus referencias temporales), los sonidos y la música de sus regiones (XCLR -> REGN, datos de
+// tipo 7: RDSD y RDMO).
+bool gatherExteriorSounds(const EsmFile& esm, const SoundFiles& files, PcmCache& cache, uint32_t cellFormId,
+                          CellSounds& out, uint32_t seed = 1);
 
 class SoundWorld {
 public:
@@ -116,10 +125,15 @@ public:
 
     // Carpeta de música para los interiores sin música propia (vacío: silencio)
     std::string fallbackInteriorMusic = "music\\dungeon";
-    float musicGain = 0.45f, ambientGain = 0.8f, effectsGain = 1.0f;
+    // Y para los exteriores sin música en la celda ni en sus regiones
+    std::string fallbackExteriorMusic = "music\\explore";
+    float musicGain = 0.45f, ambientGain = 0.8f, effectsGain = 1.0f, regionGain = 0.7f;
 
     void enterCell(std::shared_ptr<const EsmFile> esm, const std::string& cellEditorId);
     void leaveCell();  // funde todo (al cruzar una puerta, mientras carga la siguiente)
+    // Exterior: al entrar y cada vez que el jugador cambia de celda (el mismo formID no hace nada). El ambiente y
+    // la música siguen sonando si la celda nueva tiene los mismos.
+    void enterExteriorCell(std::shared_ptr<const EsmFile> esm, uint32_t cellFormId);
     void update(float dt);
     void playDoor(uint32_t doorBaseId, const float pos[3], bool opening);
     void playSound(uint32_t sounFormId, const float* pos /* nullptr: 2D */);
@@ -131,8 +145,12 @@ private:
         size_t emitter;
         int voice = 0;
         float wait = 0;  // sonidos sueltos que se repiten al azar: segundos hasta el siguiente
+        bool loop = false;  // suena en bucle desde que entra en la celda
     };
     void startCell();
+    // Monta en otro hilo lo que suena (fn llama a gather*Sounds) y lo deja en el buzón
+    void gatherAsync(std::shared_ptr<const EsmFile> esm,
+                     std::function<void(const EsmFile&, const SoundFiles&, PcmCache&, CellSounds&, uint32_t)> fn);
     void stopLoops(float fade);
     void updateMusic(float dt);
     std::string pickMusicFile(const std::string& path);
@@ -154,7 +172,9 @@ private:
     std::shared_ptr<const EsmFile> esm_;
 
     std::unique_ptr<CellSounds> cur_;
+    uint32_t exteriorCell_ = 0;  // celda exterior pedida (o sonando); 0 en interiores
     int ambientVoice_ = 0;
+    std::shared_ptr<const Pcm> ambientPcm_;  // lo que suena en ambientVoice_
     std::vector<Running> running_;
 
     // Música

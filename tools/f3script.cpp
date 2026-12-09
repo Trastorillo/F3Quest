@@ -1,0 +1,795 @@
+// Órdenes de f3info para misiones, diálogos y guiones (el principio del juego, ver INICIO.md):
+//   f3info quests <esm> [filtro]              misiones: EditorID, nombre, etapas, objetivos
+//   f3info quest <esm> <EditorID> [fuente]    etapas, objetivos y guiones de resultado desensamblados
+//   f3info script <esm> <EditorID|formID> [fuente]  un SCPT desensamblado
+//   f3info dialog <esm> <misión> [max]        temas e INFO de una misión
+//   f3info opderive <esm>                     deduce opcode -> nombre comparando bytecode y texto
+//   f3info opcount <esm> <misión...> [--celdas prefijo]  inventario de funciones usadas
+//   f3info scriptcheck <esm>                  desensambla todo y cuenta lo que no entiende
+//   f3info usos <esm> <EditorID>              guiones y registros que lo nombran; celda si es una referencia
+//   f3info etapa <esm> <misión> <n>           ejecuta en seco una etapa: lo que haría en el mundo
+//   f3info partida <esm> [segundos] [paso] [--mujer]  partida nueva desde CG00 con el mundo (game_world)
+//   f3info vmcheck <esm>                      ejecuta todos los guiones en seco y cuenta los errores
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "data/esm.h"
+#include "script/bytecode.h"
+#include "script/opcodes.h"
+#include "script/quest_runtime.h"
+#include "script/script_data.h"
+#include "audio/decode.h"
+#include "audio/soundscape.h"
+#include "data/bsa.h"
+#include "world/game_world.h"
+#include <memory>
+#include "world/quest.h"
+
+using namespace f3;
+
+namespace {
+
+uint32_t rd32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24); }
+uint16_t rd16(const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); }
+
+std::string lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(uint8_t(c)));
+    return s;
+}
+
+ScriptNames makeNames(const EsmFile& esm) {
+    ScriptNames n;
+    n.function = [](uint16_t op) -> std::string {
+        const char* s = opcodeName(op);
+        return s ? s : "";
+    };
+    n.form = [&esm](uint32_t id) -> std::string {
+        const Record* r = esm.byFormId(id);
+        return r ? esm.editorId(*r) : "";
+    };
+    return n;
+}
+
+std::string formName(const EsmFile& esm, uint32_t id) {
+    if (!id) return "-";
+    const Record* r = esm.byFormId(id);
+    std::string e = r ? esm.editorId(*r) : "";
+    char b[16];
+    std::snprintf(b, sizeof b, "%08X", id);
+    return e.empty() ? std::string(b) : e;
+}
+
+std::string funcLabel(uint16_t op) {
+    const char* s = opcodeName(op);
+    char b[24];
+    std::snprintf(b, sizeof b, "Func%04X", op);
+    return s ? s : b;
+}
+
+std::string condText(const EsmFile& esm, const QuestDb& db, const Condition& c) {
+    std::string s;
+    static const char* runOn[] = {"", "objetivo.", "", "combate.", "enlazada."};
+    if (c.runOn == 2) s += formName(esm, c.reference) + ".";
+    else if (c.runOn < 5) s += runOn[c.runOn];
+    s += funcLabel(uint16_t(c.function + 0x1000));
+    // Los parámetros pueden ser formID o números: se muestran como formID si existen
+    for (uint32_t p : {c.param1, c.param2}) {
+        if (!p) continue;
+        if (esm.byFormId(p)) s += " " + formName(esm, p);
+        else s += " " + std::to_string(p);
+    }
+    s += std::string(" ") + conditionOpText(c.op) + " ";
+    if (c.flags & 4) {
+        auto g = db.globals.find(c.global);
+        s += g != db.globals.end() ? g->second.edid : formName(esm, c.global);
+    } else {
+        char b[32];
+        std::snprintf(b, sizeof b, "%g", c.value);
+        s += b;
+    }
+    if (c.flags & 1) s += " OR";
+    return s;
+}
+
+void printScript(const EsmFile& esm, const ScriptCode& sc, const std::string& indent, bool source) {
+    std::string txt = disassemble(sc, makeNames(esm));
+    size_t a = 0;
+    while (a < txt.size()) {
+        size_t b = txt.find('\n', a);
+        if (b == std::string::npos) b = txt.size();
+        std::printf("%s%s\n", indent.c_str(), txt.substr(a, b - a).c_str());
+        a = b + 1;
+    }
+    if (source && !sc.source.empty()) {
+        std::printf("%s--- texto (SCTX) ---\n", indent.c_str());
+        std::string s = sc.source;
+        s.erase(std::remove(s.begin(), s.end(), '\r'), s.end());
+        size_t p = 0;
+        while (p < s.size()) {
+            size_t q = s.find('\n', p);
+            if (q == std::string::npos) q = s.size();
+            std::printf("%s| %s\n", indent.c_str(), s.substr(p, q - p).c_str());
+            p = q + 1;
+        }
+    }
+}
+
+// Todos los guiones del ESM: SCPT y los incrustados en QUST/INFO
+void forEachScript(const EsmFile& esm, const QuestDb& db, const std::function<void(const ScriptCode&, const std::string&)>& fn) {
+    for (const Record& r : esm.records()) {
+        if (r.type != fourcc("SCPT")) continue;
+        ScriptCode sc;
+        if (loadScript(esm, r, sc)) fn(sc, sc.edid);
+    }
+    for (const auto& [id, q] : db.quests)
+        for (const QuestStage& st : q.stages)
+            for (const QuestLogEntry& e : st.entries)
+                if (!e.script.empty()) fn(e.script, q.edid + " etapa " + std::to_string(st.index));
+    for (const auto& [id, info] : db.infos) {
+        char b[32];
+        std::snprintf(b, sizeof b, "INFO %08X", id);
+        if (!info.beginScript.empty()) fn(info.beginScript, b);
+        if (!info.endScript.empty()) fn(info.endScript, std::string(b) + " fin");
+    }
+}
+
+// ---- Deducción de la tabla de opcodes a partir del texto de los guiones ----
+
+std::string stripComment(const std::string& l) {
+    std::string s;
+    bool inStr = false;
+    for (char c : l) {
+        if (c == '"') inStr = !inStr;
+        if (c == ';' && !inStr) break;
+        s += c;
+    }
+    size_t a = s.find_first_not_of(" \t"), b = s.find_last_not_of(" \t\r");
+    return a == std::string::npos ? "" : s.substr(a, b - a + 1);
+}
+
+std::vector<std::string> identifiers(const std::string& l) {
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (i < l.size()) {
+        if (l[i] == '"') {  // cadenas: fuera
+            size_t j = l.find('"', i + 1);
+            i = j == std::string::npos ? l.size() : j + 1;
+            continue;
+        }
+        if (std::isalpha(uint8_t(l[i])) || l[i] == '_') {
+            size_t j = i;
+            while (j < l.size() && (std::isalnum(uint8_t(l[j])) || l[j] == '_')) ++j;
+            out.push_back(l.substr(i, j - i));
+            i = j;
+        } else if (std::isdigit(uint8_t(l[i]))) {
+            while (i < l.size() && (std::isalnum(uint8_t(l[i])) || l[i] == '.' || l[i] == '_')) ++i;
+        } else {
+            ++i;
+        }
+    }
+    return out;
+}
+
+bool isDecl(const std::string& first) {
+    static const std::set<std::string> d = {"short", "long", "float", "int", "ref", "reference"};
+    return d.count(lower(first)) != 0;
+}
+
+struct Votes {
+    std::map<std::string, int> byLower;          // nombre en minúsculas -> votos
+    std::map<std::string, std::map<std::string, int>> spelling;  // minúsculas -> forma escrita -> veces
+};
+
+int opderive(const EsmFile& esm, const QuestDb& db) {
+    std::map<uint16_t, Votes> votes;
+    std::map<uint16_t, int> blockVotesTotal;
+    std::map<uint16_t, std::map<std::string, int>> blockVotes;
+    int scripts = 0, aligned = 0;
+    static const std::set<std::string> keywords = {"if", "elseif", "else", "endif", "set", "to", "begin", "end",
+                                                   "return", "scn", "scriptname", "player", "playerref"};
+    forEachScript(esm, db, [&](const ScriptCode& sc, const std::string&) {
+        if (sc.source.empty()) return;
+        ++scripts;
+        std::vector<Statement> st;
+        if (!parseStatements(sc.code, st)) return;
+        // Líneas de código del texto
+        std::vector<std::string> lines;
+        std::string src = sc.source;
+        size_t p = 0;
+        while (p <= src.size()) {
+            size_t q = src.find('\n', p);
+            if (q == std::string::npos) q = src.size();
+            std::string l = stripComment(src.substr(p, q - p));
+            p = q + 1;
+            if (l.empty()) continue;
+            auto ids = identifiers(l);
+            if (!ids.empty() && isDecl(ids[0])) continue;
+            lines.push_back(l);
+        }
+        if (lines.size() != st.size()) return;
+        ++aligned;
+        // Nombres que no pueden ser funciones: variables locales y EditorID de las referencias
+        std::set<std::string> notFunc;
+        for (const ScriptVar& v : sc.vars) notFunc.insert(lower(v.name));
+        for (const ScriptRef& r : sc.refs)
+            if (!r.isLocal) {
+                const Record* rr = esm.byFormId(r.id);
+                if (rr) notFunc.insert(lower(esm.editorId(*rr)));
+            }
+        for (size_t k = 0; k < st.size(); ++k) {
+            const Statement& s = st[k];
+            auto ids = identifiers(lines[k]);
+            if (s.op == kOpBegin && s.len >= 2 && ids.size() >= 2) {
+                uint16_t bt = rd16(s.data);
+                blockVotes[bt][ids[1]]++;
+                blockVotesTotal[bt]++;
+                continue;
+            }
+            std::vector<uint16_t> calls;
+            if (s.op >= kOpFunctionBase) {
+                calls.push_back(s.op);
+                // ref.Funcion: el nombre es el identificador tras el punto
+                std::string l = lines[k];
+                size_t sp = l.find_first_of(" \t,");
+                std::string head = l.substr(0, sp);
+                size_t dot = head.find('.');
+                std::string name = dot != std::string::npos ? head.substr(dot + 1) : head;
+                auto& v = votes[s.op];
+                v.byLower[lower(name)] += 4;  // el primer identificador de la sentencia es casi seguro el nombre
+                v.spelling[lower(name)][name]++;
+                continue;
+            }
+            // Llamadas dentro de expresiones: se reparten entre los identificadores candidatos
+            std::vector<Statement> one = {s};
+            std::vector<uint8_t> tmp;
+            tmp.resize(4 + s.len);
+            tmp[0] = uint8_t(s.op), tmp[1] = uint8_t(s.op >> 8), tmp[2] = uint8_t(s.len), tmp[3] = uint8_t(s.len >> 8);
+            if (s.len) std::memcpy(&tmp[4], s.data, s.len);
+            forEachCall(tmp, [&](const CallSite& c) { calls.push_back(c.op); });
+            if (calls.empty()) continue;
+            std::vector<std::string> cand;
+            for (const std::string& id : ids)
+                if (!keywords.count(lower(id)) && !notFunc.count(lower(id))) cand.push_back(id);
+            if (cand.size() == calls.size()) {
+                for (size_t c = 0; c < calls.size(); ++c) {
+                    votes[calls[c]].byLower[lower(cand[c])] += 2;
+                    votes[calls[c]].spelling[lower(cand[c])][cand[c]]++;
+                }
+            } else {
+                for (uint16_t op : calls)
+                    for (const std::string& id : cand) {
+                        votes[op].byLower[lower(id)] += 1;
+                        votes[op].spelling[lower(id)][id]++;
+                    }
+            }
+        }
+    });
+    std::fprintf(stderr, "%d guiones con texto, %d alineados línea a línea\n", scripts, aligned);
+    for (auto& [op, v] : votes) {
+        // Ganador: el más votado. Se avisa si el segundo está cerca.
+        std::vector<std::pair<int, std::string>> s;
+        for (auto& [n, c] : v.byLower) s.push_back({c, n});
+        std::sort(s.rbegin(), s.rend());
+        // Abreviaturas (evp, imod, cios...): si el segundo es más largo y empieza igual o le gana en
+        // letras, se toma el largo como nombre y la abreviatura queda en el comentario.
+        size_t win = 0;
+        if (s.size() > 1 && s[0].second.size() <= 5 && s[1].second.size() > s[0].second.size() + 2 &&
+            s[1].first * 8 >= s[0].first && s[1].second[0] == s[0].second[0])
+            win = 1;
+        auto spell = [&](const std::string& low) {
+            // La forma escrita más frecuente que empiece por mayúscula y tenga otra mayúscula dentro
+            std::string best, any;
+            int bc = -1, ac = -1;
+            for (auto& [w, c] : v.spelling[low]) {
+                int up = 0;
+                for (char ch : w) up += (ch >= 'A' && ch <= 'Z');
+                if (std::isupper(uint8_t(w[0])) && up >= 2 && c > bc) bc = c, best = w;
+                if (c > ac) ac = c, any = w;
+            }
+            if (best.empty()) { best = any; best[0] = char(std::toupper(uint8_t(best[0]))); }
+            return best;
+        };
+        std::printf("    {0x%04X, \"%s\"},", op, spell(s[win].second).c_str());
+        if (win) std::printf("  // también %s", spell(s[0].second).c_str());
+        else if (s.size() > 1 && s[1].first * 4 >= s[0].first) std::printf("  // DUDA: %d frente a %s %d", s[0].first, s[1].second.c_str(), s[1].first);
+        std::printf("\n");
+    }
+    for (auto& [bt, m] : blockVotes) {
+        std::string best;
+        int bc = -1;
+        for (auto& [n, c] : m)
+            if (c > bc) bc = c, best = n;
+        std::printf("// bloque %u = %s (%d/%d)\n", bt, best.c_str(), bc, blockVotesTotal[bt]);
+    }
+    return 0;
+}
+
+// ---- Inventario de funciones ----
+
+struct Inventory {
+    std::map<uint16_t, int> calls;       // opcode -> veces en guiones
+    std::map<uint16_t, int> conditions;  // opcode -> veces en condiciones
+    std::map<uint16_t, int> blocks;      // tipo de bloque -> veces
+    int scripts = 0, failed = 0, bytes = 0;
+    std::set<const void*> seen;
+
+    void add(const ScriptCode& sc) {
+        if (sc.empty() || seen.count(&sc)) return;
+        seen.insert(&sc);
+        ++scripts;
+        bytes += int(sc.code.size());
+        if (!forEachCall(sc.code, [&](const CallSite& c) { calls[c.op]++; })) ++failed;
+        std::vector<Statement> st;
+        if (parseStatements(sc.code, st))
+            for (const Statement& s : st)
+                if (s.op == kOpBegin && s.len >= 2) blocks[rd16(s.data)]++;
+    }
+    void add(const std::vector<Condition>& cs) {
+        for (const Condition& c : cs) conditions[uint16_t(c.function + 0x1000)]++;
+    }
+};
+
+uint32_t scriptOfBase(const EsmFile& esm, uint32_t base) {
+    const Record* r = esm.byFormId(base);
+    if (!r) return 0;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!esm.subRecords(*r, subs, scratch)) return 0;
+    for (const SubRecord& s : subs)
+        if (s.type == fourcc("SCRI") && s.size >= 4) return rd32(s.data);
+    return 0;
+}
+
+}  // namespace
+
+namespace {
+
+// Mundo de mentira: escribe cada llamada y cuenta las funciones. Devuelve 0 salvo lo que haría atascarse
+// (GetButtonPressed: -1, ningún botón).
+class PrintWorld : public WorldHost {
+public:
+    PrintWorld(const EsmFile& esm, bool quiet) : esm_(esm), quiet_(quiet) {}
+    double call(const ScriptCall& c) override {
+        std::string f = funcLabel(c.op);
+        ++counts[f];
+        if (f == "GetButtonPressed") return -1;
+        if (quiet_ || f.rfind("Get", 0) == 0 || f.rfind("Is", 0) == 0 || f.rfind("Has", 0) == 0) return 0;  // consultas: no se escriben
+        std::string line = "    ";
+        if (c.explicitTarget) line += formName(esm_, c.target) + ".";
+        line += f;
+        for (const ScriptArg& a : c.args) {
+            line += " ";
+            if (a.kind == ScriptArg::kForm) line += formName(esm_, a.form);
+            else if (a.kind == ScriptArg::kString) line += "\"" + a.str + "\"";
+            else {
+                char b[32];
+                std::snprintf(b, sizeof b, "%g", a.num);
+                line += b;
+            }
+        }
+        if (line == last_) { ++repeat_; return 0; }
+        flush();
+        std::printf("%s\n", line.c_str());
+        last_ = line;
+        return 0;
+    }
+    void flush() {
+        if (repeat_) std::printf("    (x%d)\n", repeat_ + 1);
+        repeat_ = 0;
+        last_.clear();
+    }
+    std::map<std::string, int> counts;
+
+private:
+    const EsmFile& esm_;
+    bool quiet_;
+    std::string last_;
+    int repeat_ = 0;
+};
+
+// Vista de consola de "f3info partida": escribe lo que pasa con la hora de la simulación y busca cada voz en
+// Fallout - Voices.bsa (si está junto al ESM) para dar a la frase su duración de verdad.
+class PartidaView : public GameView {
+public:
+    PartidaView(const EsmFile& esm, const std::string& esmPath) : esm_(esm) {
+        std::string dir = esmPath;
+        size_t sl = dir.find_last_of("\\/");
+        dir = sl == std::string::npos ? std::string(".") : dir.substr(0, sl);
+        auto a = std::make_unique<BsaArchive>();
+        std::string err;
+        if (a->open(dir + "/Fallout - Voices.bsa", &err)) files_.addArchive(std::move(a));
+        else std::printf("(sin Fallout - Voices.bsa: duración de las frases por su longitud)\n");
+    }
+    void log(const std::string& s) override { std::printf("[%6.2f] %s\n", t, s.c_str()); }
+    void movePlayer(uint32_t, const std::string& cell, const float pos[3], float yaw) override {
+        std::printf("[%6.2f]   jugador -> %s (%.0f, %.0f, %.0f) giro %.0f\n", t, cell.c_str(), pos[0], pos[1], pos[2],
+                    yaw * 57.2958f);
+    }
+    void moveRef(uint32_t ref, const float pos[3], const float*) override {
+        std::printf("[%6.2f]   %s -> (%.0f, %.0f, %.0f)\n", t, formName(esm_, ref).c_str(), pos[0], pos[1], pos[2]);
+    }
+    void enableRef(uint32_t ref, bool on) override {
+        std::printf("[%6.2f]   %s %s\n", t, formName(esm_, ref).c_str(), on ? "aparece" : "desaparece");
+    }
+    float speak(const SpeechLine& l) override {
+        ++lines;
+        float d = -1;
+        std::string file;
+        if (files_.archiveCount() && !l.voiceFolder.empty()) {
+            for (const std::string& f : files_.listArchived(l.voiceFolder))
+                if (f.size() >= l.voiceSuffix.size() &&
+                    f.compare(f.size() - l.voiceSuffix.size(), std::string::npos, l.voiceSuffix) == 0) {
+                    file = f;
+                    break;
+                }
+            std::vector<uint8_t> bytes;
+            f3::audio::Pcm pcm;
+            if (!file.empty() && files_.readArchived(file, bytes) && f3::audio::decode(bytes.data(), bytes.size(), pcm))
+                d = float(pcm.seconds());
+            if (d > 0) ++voiced;
+            else ++missing;
+        }
+        std::string shortFile = file.empty() ? "" : " [" + file.substr(file.find_last_of('\\') + 1) + "]";
+        std::printf("[%6.2f]   %s (%s, INFO %08X) %.1f s: \"%s\"%s\n", t, l.speakerName.c_str(),
+                    formName(esm_, l.speaker).c_str(), l.info, d, l.text.c_str(), shortFile.c_str());
+        return d;
+    }
+    void playSound(uint32_t soun, const float*) override {
+        std::printf("[%6.2f]   suena %s\n", t, formName(esm_, soun).c_str());
+    }
+    void playerControls(bool on) override {
+        std::printf("[%6.2f]   controles %s\n", t, on ? "activados" : "desactivados");
+    }
+    float t = 0;
+    int lines = 0, voiced = 0, missing = 0;
+
+private:
+    const EsmFile& esm_;
+    f3::audio::SoundFiles files_;
+};
+
+void printCounts(const std::map<std::string, int>& counts) {
+    std::vector<std::pair<int, std::string>> v;
+    for (const auto& [f, n] : counts) v.push_back({n, f});
+    std::sort(v.rbegin(), v.rend());
+    std::printf("funciones del mundo llamadas (%zu distintas):", v.size());
+    for (size_t i = 0; i < v.size(); ++i) std::printf("%s %s %d", i % 6 ? "," : "\n ", v[i].second.c_str(), v[i].first);
+    std::printf("\n");
+}
+
+}  // namespace
+
+int scriptCommand(const std::string& cmd, int argc, char** argv) {
+    static const std::set<std::string> mine = {"quests", "quest", "script", "dialog", "opderive", "opcount",
+                                               "scriptcheck", "usos", "etapa", "partida", "vmcheck"};
+    if (!mine.count(cmd)) return -1;
+    if (argc < 3) return 2;
+    EsmFile esm;
+    std::string err;
+    if (!esm.load(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    QuestDb db;
+    if (cmd != "script" && !db.load(esm, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+
+    if (cmd == "etapa") {
+        if (argc < 5) return 2;
+        const Quest* q = db.questByEdid(argv[3]);
+        if (!q) { std::fprintf(stderr, "no está la misión %s\n", argv[3]); return 1; }
+        PrintWorld world(esm, false);
+        QuestRuntime rt(esm, db, &world);
+        rt.log = [&](const std::string& s) { world.flush(); std::printf("%s\n", s.c_str()); };
+        rt.newGame();
+        rt.setStage(q->formId, uint16_t(std::atoi(argv[4])));
+        world.flush();
+        printCounts(world.counts);
+        return 0;
+    }
+
+    if (cmd == "partida") {
+        // Partida nueva con el mundo de verdad (src/world/game_world): CG00 desde el principio, el tiempo pasando,
+        // las frases con su duración (la de la voz si está Fallout - Voices.bsa junto al ESM) y los menús
+        // contestados solos al cabo de 1 s (botón 0; con --mujer, el 1 en la elección de sexo).
+        float total = argc > 3 ? float(std::atof(argv[3])) : 60.0f;
+        float step = argc > 4 && argv[4][0] != '-' ? float(std::atof(argv[4])) : 0.05f;
+        bool female = false;
+        for (int i = 3; i < argc; ++i)
+            if (std::string(argv[i]) == "--mujer") female = true;
+        PartidaView view(esm, argv[2]);
+        GameWorld world(esm, db, view);
+        if (!world.newGame()) return 1;
+        const Quest* cg01 = db.questByEdid("CG01");
+        float menuTime = 0;
+        for (; view.t < total; view.t += step) {
+            world.tick(step);
+            if (world.menuOpen()) {
+                menuTime += step;
+                if (menuTime > 1.0f) {
+                    const MessageBox& m = world.menu();
+                    world.pressButton(female && m.kind == MessageBox::kMessage && m.buttons.size() == 2 ? 1 : 0);
+                    menuTime = 0;
+                }
+            }
+            if (cg01 && world.quests().stageDone(cg01->formId, 0)) {
+                std::printf("[%6.2f] CG00 terminada: ya se ha hecho SetStage CG01 0\n", view.t);
+                break;
+            }
+        }
+        std::printf("al cabo de %.1f s:", view.t);
+        for (const char* n : {"CG00", "CG01", "CG02", "CG03", "CG04", "CGTutorial"})
+            if (const Quest* q = db.questByEdid(n))
+                std::printf(" %s etapa %d%s", n, world.quests().getStage(q->formId),
+                            world.quests().running(q->formId) ? " (activa)" : "");
+        std::printf("\nfrases %d (con voz %d, sin fichero de voz %d), jugador %s\n", view.lines, view.voiced,
+                    view.missing, world.playerFemale() ? "mujer" : "hombre");
+        std::printf("aún sin hacer: ");
+        printCounts(world.unsupported());
+        return 0;
+    }
+
+    if (cmd == "vmcheck") {
+        // Todos los guiones en seco: cada bloque de cada guion, y los de etapas y diálogos enteros
+        PrintWorld world(esm, true);
+        QuestRuntime rt(esm, db, &world);
+        size_t n = 0, bad = 0;
+        std::map<std::string, int> errors;
+        forEachScript(esm, db, [&](const ScriptCode& sc, const std::string& where) {
+            ++n;
+            ScriptLocals locals;
+            std::string err;
+            bool ok = true;
+            for (uint16_t bt = 0; bt < 40 && ok; ++bt) {
+                if (!hasBlock(sc, bt)) continue;
+                ok = runScript(sc, locals, 0, rt, bt, &err);
+            }
+            if (ok && sc.code.size() && !hasBlock(sc, 0) && !hasBlock(sc, 1) && !hasBlock(sc, 2))
+                ok = runScript(sc, locals, 0, rt, 0xFFFF, &err);
+            if (!ok) {
+                ++bad;
+                if (errors[err]++ < 3) std::printf("%s: %s\n", where.c_str(), err.c_str());
+            }
+        });
+        std::printf("%zu guiones ejecutados en seco, %zu con errores\n", n, bad);
+        for (const auto& [e, k] : errors) std::printf("  %5d  %s\n", k, e.c_str());
+        printCounts(world.counts);
+        return 0;
+    }
+
+    if (cmd == "quests") {
+        std::string filt = argc > 3 ? lower(argv[3]) : "";
+        std::vector<const Quest*> v;
+        for (const auto& [id, q] : db.quests)
+            if (filt.empty() || lower(q.edid).find(filt) != std::string::npos || lower(q.name).find(filt) != std::string::npos)
+                v.push_back(&q);
+        std::sort(v.begin(), v.end(), [](const Quest* a, const Quest* b) { return a->edid < b->edid; });
+        for (const Quest* q : v) {
+            size_t infos = db.infosByQuest.count(q->formId) ? db.infosByQuest.at(q->formId).size() : 0;
+            std::printf("%08X %-24s %-36s etapas %3zu objetivos %2zu INFO %4zu%s guion %s\n", q->formId, q->edid.c_str(),
+                        q->name.c_str(), q->stages.size(), q->objectives.size(), infos,
+                        (q->flags & 1) ? " [al empezar]" : "", formName(esm, q->script).c_str());
+        }
+        return 0;
+    }
+
+    if (cmd == "quest") {
+        if (argc < 4) return 2;
+        const Quest* q = db.questByEdid(argv[3]);
+        if (!q) { std::fprintf(stderr, "no está la misión %s\n", argv[3]); return 1; }
+        bool src = argc > 4 && std::string(argv[4]) == "fuente";
+        std::printf("== %s %08X \"%s\" flags=%02X prioridad=%u retardo=%g guion=%s\n", q->edid.c_str(), q->formId,
+                    q->name.c_str(), q->flags, q->priority, q->delay, formName(esm, q->script).c_str());
+        for (const Condition& c : q->conditions) std::printf("  condición: %s\n", condText(esm, db, c).c_str());
+        for (const QuestStage& st : q->stages) {
+            std::printf("  etapa %u\n", st.index);
+            for (const QuestLogEntry& e : st.entries) {
+                if (e.flags) std::printf("    flags %02X%s%s\n", e.flags, (e.flags & 1) ? " completa" : "", (e.flags & 2) ? " falla" : "");
+                for (const Condition& c : e.conditions) std::printf("    si %s\n", condText(esm, db, c).c_str());
+                if (!e.logText.empty()) std::printf("    diario: %zu caracteres\n", e.logText.size());
+                if (!e.script.empty()) printScript(esm, e.script, "      ", src);
+                if (e.nextQuest) std::printf("    siguiente misión %s\n", formName(esm, e.nextQuest).c_str());
+            }
+        }
+        for (const QuestObjective& o : q->objectives) {
+            std::printf("  objetivo %d: %s\n", o.index, o.text.c_str());
+            for (const QuestTarget& t : o.targets) {
+                std::printf("    destino %s\n", formName(esm, t.ref).c_str());
+                for (const Condition& c : t.conditions) std::printf("      si %s\n", condText(esm, db, c).c_str());
+            }
+        }
+        if (q->script) {
+            const Record* r = esm.byFormId(q->script);
+            ScriptCode sc;
+            if (r && loadScript(esm, *r, sc)) {
+                std::printf("  guion de misión %s (%zu bytes, %zu variables)\n", sc.edid.c_str(), sc.code.size(), sc.vars.size());
+                printScript(esm, sc, "    ", src);
+            }
+        }
+        return 0;
+    }
+
+    if (cmd == "script") {
+        if (argc < 4) return 2;
+        const Record* r = esm.byEditorId(argv[3]);
+        if (!r) r = esm.byFormId(uint32_t(std::strtoul(argv[3], nullptr, 16)));
+        if (!r || r->type != fourcc("SCPT")) { std::fprintf(stderr, "no hay SCPT %s\n", argv[3]); return 1; }
+        ScriptCode sc;
+        loadScript(esm, *r, sc);
+        std::printf("== %s %08X tipo %u, %zu bytes, %zu variables, %zu referencias\n", sc.edid.c_str(), sc.formId,
+                    sc.type, sc.code.size(), sc.vars.size(), sc.refs.size());
+        for (const ScriptVar& v : sc.vars) std::printf("  var %u %s %s\n", v.index, v.isInt ? "int" : "float", v.name.c_str());
+        printScript(esm, sc, "  ", argc > 4 && std::string(argv[4]) == "fuente");
+        return 0;
+    }
+
+    if (cmd == "dialog") {
+        if (argc < 4) return 2;
+        const Quest* q = db.questByEdid(argv[3]);
+        if (!q) { std::fprintf(stderr, "no está la misión %s\n", argv[3]); return 1; }
+        int maxInfos = argc > 4 ? std::atoi(argv[4]) : 1000000;
+        std::map<uint32_t, std::vector<const DialogInfo*>> byTopic;
+        if (db.infosByQuest.count(q->formId))
+            for (uint32_t id : db.infosByQuest.at(q->formId)) byTopic[db.infos.at(id).topic].push_back(&db.infos.at(id));
+        int shown = 0;
+        for (auto& [tid, list] : byTopic) {
+            auto t = db.topics.find(tid);
+            std::printf("tema %s [%s] \"%s\": %zu INFO\n", formName(esm, tid).c_str(),
+                        t != db.topics.end() ? topicTypeName(t->second.type) : "?",
+                        t != db.topics.end() ? t->second.name.c_str() : "", list.size());
+            for (const DialogInfo* d : list) {
+                if (shown++ >= maxInfos) continue;
+                std::printf("  INFO %08X flags=%04X anterior=%08X respuestas=%zu", d->formId, d->flags, d->prevInfo, d->responses.size());
+                if (d->speaker) std::printf(" habla=%s", formName(esm, d->speaker).c_str());
+                std::printf("\n");
+                for (const Condition& c : d->conditions) std::printf("    si %s\n", condText(esm, db, c).c_str());
+                for (const Response& r : d->responses)
+                    std::printf("    %u: (%zu caracteres, emoción %u %d)\n", r.number, r.text.size(), r.emotionType, r.emotionValue);
+                for (uint32_t c : d->choices) std::printf("    opción -> %s\n", formName(esm, c).c_str());
+                for (uint32_t c : d->addTopics) std::printf("    añade tema %s\n", formName(esm, c).c_str());
+                if (!d->beginScript.empty()) { std::printf("    al empezar:\n"); printScript(esm, d->beginScript, "      ", false); }
+                if (!d->endScript.empty()) { std::printf("    al acabar:\n"); printScript(esm, d->endScript, "      ", false); }
+            }
+        }
+        return 0;
+    }
+
+    if (cmd == "opderive") return opderive(esm, db);
+
+    if (cmd == "usos") {
+        if (argc < 4) return 2;
+        for (int a = 3; a < argc; ++a) {
+            const Record* t = esm.byEditorId(argv[a]);
+            if (!t) t = esm.byFormId(uint32_t(std::strtoul(argv[a], nullptr, 16)));
+            if (!t) { std::printf("%s: no está\n", argv[a]); continue; }
+            uint32_t id = t->formId;
+            std::printf("== %s %s %08X", esm.editorId(*t).c_str(), fourccStr(t->type).c_str(), id);
+            if (const Record* c = esm.cellOf(*t)) std::printf(" en la celda %s", formName(esm, c->formId).c_str());
+            std::printf("\n");
+            forEachScript(esm, db, [&](const ScriptCode& sc, const std::string& where) {
+                for (const ScriptRef& r : sc.refs)
+                    if (!r.isLocal && r.id == id) { std::printf("  guion %s\n", where.c_str()); break; }
+            });
+            // Registros (no guiones) que llevan el formID en algún subregistro de 4 bytes
+            int n = 0;
+            for (const Record& r : esm.records()) {
+                if (r.type == fourcc("SCPT") || r.type == fourcc("REFR") || r.type == fourcc("NAVM")) continue;
+                std::vector<SubRecord> subs;
+                std::vector<uint8_t> scratch;
+                if (!esm.subRecords(r, subs, scratch)) continue;
+                for (const SubRecord& s : subs)
+                    if (s.size == 4 && rd32(s.data) == id && !isScriptSub(s.type)) {
+                        if (n++ < 40) std::printf("  %s %s (%s)\n", fourccStr(r.type).c_str(), formName(esm, r.formId).c_str(), fourccStr(s.type).c_str());
+                        break;
+                    }
+            }
+        }
+        return 0;
+    }
+
+    if (cmd == "scriptcheck") {
+        int total = 0, bad = 0, unknownFunc = 0;
+        std::map<uint16_t, int> unknown;
+        forEachScript(esm, db, [&](const ScriptCode& sc, const std::string& where) {
+            ++total;
+            std::string e;
+            if (!forEachCall(sc.code, [&](const CallSite& c) {
+                    if (!opcodeName(c.op) && unknown[c.op]++ == 0) std::printf("  %04X sin nombre, p. ej. en %s\n", c.op, where.c_str());
+                }, &e)) {
+                if (++bad <= 10) std::printf("  %s: %s\n", where.c_str(), e.c_str());
+            }
+        });
+        for (auto& [op, n] : unknown) unknownFunc += n;
+        std::printf("%d guiones, %d con bytecode que no se entiende, %zu opcodes sin nombre (%d usos)\n", total, bad,
+                    unknown.size(), unknownFunc);
+        return 0;
+    }
+
+    if (cmd == "opcount") {
+        Inventory inv;
+        std::string cellPrefix;
+        std::vector<std::string> qs;
+        for (int a = 3; a < argc; ++a) {
+            if (std::string(argv[a]) == "--celdas" && a + 1 < argc) cellPrefix = lower(argv[++a]);
+            else qs.push_back(argv[a]);
+        }
+        int infos = 0, stages = 0, responses = 0;
+        for (const std::string& name : qs) {
+            const Quest* q = db.questByEdid(name);
+            if (!q) { std::fprintf(stderr, "no está la misión %s\n", name.c_str()); continue; }
+            inv.add(q->conditions);
+            for (const QuestStage& st : q->stages) {
+                ++stages;
+                for (const QuestLogEntry& e : st.entries) { inv.add(e.script); inv.add(e.conditions); }
+            }
+            for (const QuestObjective& o : q->objectives)
+                for (const QuestTarget& t : o.targets) inv.add(t.conditions);
+            static std::vector<ScriptCode> keep;
+            keep.reserve(4096);
+            if (q->script) {
+                const Record* r = esm.byFormId(q->script);
+                keep.emplace_back();
+                if (r) loadScript(esm, *r, keep.back());
+                inv.add(keep.back());
+            }
+            if (db.infosByQuest.count(q->formId))
+                for (uint32_t id : db.infosByQuest.at(q->formId)) {
+                    const DialogInfo& d = db.infos.at(id);
+                    ++infos;
+                    responses += int(d.responses.size());
+                    inv.add(d.conditions);
+                    inv.add(d.beginScript);
+                    inv.add(d.endScript);
+                }
+        }
+        int objScripts = 0, cells = 0;
+        static std::vector<ScriptCode> objs;
+        if (!cellPrefix.empty()) {
+            std::set<uint32_t> scr;
+            for (const Record& c : esm.records()) {
+                if (c.type != fourcc("CELL") || esm.inWorldspace(c)) continue;
+                if (lower(esm.editorId(c)).rfind(cellPrefix, 0) != 0) continue;
+                ++cells;
+                for (const Record* ch : esm.cellChildren(c)) {
+                    if (ch->type != fourcc("REFR") && ch->type != fourcc("ACHR") && ch->type != fourcc("ACRE")) continue;
+                    std::vector<SubRecord> subs;
+                    std::vector<uint8_t> scratch;
+                    if (!esm.subRecords(*ch, subs, scratch)) continue;
+                    for (const SubRecord& s : subs)
+                        if (s.type == fourcc("NAME") && s.size >= 4) {
+                            uint32_t sid = scriptOfBase(esm, rd32(s.data));
+                            if (sid) scr.insert(sid);
+                        }
+                }
+            }
+            objs.reserve(scr.size());
+            for (uint32_t sid : scr) {
+                const Record* r = esm.byFormId(sid);
+                if (!r) continue;
+                objs.emplace_back();
+                if (loadScript(esm, *r, objs.back())) { inv.add(objs.back()); ++objScripts; }
+            }
+        }
+        std::printf("misiones %zu, etapas %d, INFO %d, frases %d, celdas %d, guiones de objeto %d\n", qs.size(), stages,
+                    infos, responses, cells, objScripts);
+        std::printf("guiones %d (%d bytes), %d sin entender\n", inv.scripts, inv.bytes, inv.failed);
+        std::vector<std::pair<int, uint16_t>> v;
+        std::map<uint16_t, int> all;
+        for (auto& [op, n] : inv.calls) all[op] += n;
+        for (auto& [op, n] : inv.conditions) all[op] += n;
+        for (auto& [op, n] : all) v.push_back({n, op});
+        std::sort(v.rbegin(), v.rend());
+        std::printf("%zu funciones distintas (%zu en guiones, %zu en condiciones)\n", all.size(), inv.calls.size(),
+                    inv.conditions.size());
+        for (auto& [n, op] : v)
+            std::printf("  %04X %-32s %5d  (guion %d, condición %d)\n", op, funcLabel(op).c_str(), n,
+                        inv.calls.count(op) ? inv.calls[op] : 0, inv.conditions.count(op) ? inv.conditions[op] : 0);
+        std::printf("bloques:\n");
+        for (auto& [b, n] : inv.blocks) std::printf("  %-24s %d\n", blockTypeName(b), n);
+        return 0;
+    }
+    return -1;
+}

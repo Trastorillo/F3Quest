@@ -189,11 +189,13 @@ const ActorBuilder::Skeleton* ActorBuilder::skeleton(const std::string& path, co
     return slot.get();
 }
 
-bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, float& scale, ActorRig& rig, std::string* why) {
+bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, float& scale, ActorRig& rig, std::string* why,
+                         const std::vector<uint32_t>* extraItems) {
     out = {};
     scale = 1;
     NpcInfo info;
     if (!resolveNpc(npc, info, 0)) { if (why) *why = "sin raza"; return false; }
+    if (extraItems) info.items.insert(info.items.begin(), extraItems->begin(), extraItems->end());
     if (info.skeleton.empty()) info.skeleton = "characters\\_male\\skeleton.nif";
     const Record* race = esm_.byFormId(info.race);
     if (!race || race->type != fourcc("RACE")) { if (why) *why = "raza desconocida"; return false; }

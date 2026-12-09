@@ -17,6 +17,7 @@
 
 #include "data/esm.h"
 #include "world/cell.h"
+#include "world/door_anim.h"
 #include "world/exterior.h"
 
 namespace f3x {
@@ -56,6 +57,8 @@ public:
     void draw(const float vp[16], const float eye[3]);
     // Color del cielo (lineal) para borrar la pantalla
     const float* skyColor() const { return light_.fogColor; }
+    // Luz y niebla del exterior (para pintar con ellas lo que no es del mundo: el cuerpo del jugador)
+    const f3::CellScene& lighting() const { return light_; }
 
     // Colisiones (las de la celda donde está el punto: terreno + objetos)
     bool groundHeight(float x, float y, float zTop, float zBottom, float& z) const;
@@ -70,8 +73,11 @@ public:
     };
     DoorRef aimedDoor(const float player[3], float yaw) const;
     const f3::Door* door(const DoorRef& d) const;
-    // Abre o cierra una puerta sin destino (se oculta y deja de chocar)
+    // Abre o cierra una puerta sin destino: con la animación de su modelo si la trae (deja de chocar al acabar de
+    // abrirse); si no, se oculta y deja de chocar
     void toggleDoor(const DoorRef& d);
+    // Cada fotograma: avanza las puertas que se están moviendo
+    void animate(float dt);
 
     // Puntero láser de depuración (mando derecho): rayo en el mundo del juego (dir normalizada). Busca el objeto
     // al que apunta y lo resalta. markPointed() escribe en el registro qué es (referencia, base, modelo, forma).
@@ -80,6 +86,9 @@ public:
     static constexpr float kPointerRange = 6000.0f;  // ~85 m
 
     std::string stats() const;  // para el registro
+
+    // formID del registro CELL de la celda (x, y) del mundo cargado (0 si aún no está o no existe). Para el sonido.
+    uint32_t cellFormId(int x, int y) const;
 
 private:
     struct Shape {
@@ -93,6 +102,7 @@ private:
         bool water = false;  // WaterShaderProperty: se pinta como agua
         float emissive[3] = {0, 0, 0};
         float matAlpha = 1;
+        int shape = -1;  // índice en NifModel::shapes (para las piezas animadas)
     };
     struct Model {
         std::vector<Shape> shapes;
@@ -102,7 +112,10 @@ private:
     struct Tex {
         GLuint id = 0;
         int refs = 0;
+        size_t bytes = 0;  // en la GPU (aprox.)
     };
+    size_t texBytes_ = 0;
+    bool s3tc_ = false;  // la GPU acepta DXT (sRGB): se suben comprimidas
     struct Cell {
         std::unique_ptr<f3::ExteriorCell> data;
         std::vector<std::string> texPaths;  // las que ha contado (para soltarlas)
@@ -113,6 +126,7 @@ private:
         int quadLayers[4] = {0, 0, 0, 0};
         bool terrainUp = false;
         bool uploaded = false;
+        f3::DoorAnimator doors;             // puertas de la celda que se mueven o están abiertas
     };
     static std::vector<std::string> texturePaths(const f3::ExteriorCell& c);
 
@@ -156,6 +170,9 @@ private:
     std::shared_ptr<const f3::GameData> data_;
     std::future<std::shared_ptr<const f3::Worldspace>> opening_;
     std::shared_ptr<const f3::Worldspace> world_;
+    // Índice del último mundo abierto: se guarda al parar para no recorrer otra vez el ESM al volver a salir
+    std::shared_ptr<const f3::Worldspace> lastWorld_;
+    std::weak_ptr<const f3::EsmFile> lastEsm_;  // el ESM de lastWorld_ (otra carpeta Data: no vale)
     std::unique_ptr<f3::ExteriorStreamer> streamer_;
     int centerX_ = 1 << 30, centerY_ = 1 << 30;
     bool arrived_ = false;

@@ -33,6 +33,7 @@ public:
 
     // Oyente: posición de la cabeza y sus ejes adelante y arriba, en el mundo del juego.
     void setListener(const float pos[3], const float forward[3], const float up[3]);
+    void listenerPosition(float out[3]) const;
     void setMasterGain(float g);
 
     // Devuelve un identificador (> 0) o 0 si no hay hueco.

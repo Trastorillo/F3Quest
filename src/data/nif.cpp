@@ -524,6 +524,8 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             if (skin >= 0) out.skippedSkinned++;
             NifShape sh;
             sh.parentNode = parentNode;
+            sh.name = name;
+            sh.local = av.xf;
             shadeInfo(av.properties, sh);
             if (!readGeometry(dataRef, xf, sh)) return;
             if (skin >= 0) {
@@ -626,10 +628,10 @@ void keyEval(const std::vector<float>& times, const std::vector<float>& vals, in
 
 }  // namespace
 
-bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error) {
-    anim = {};
-    Header h;
-    if (!parseHeader(data, size, h, error, 32)) return false;
+namespace {
+
+// Lee un bloque NiControllerSequence (en un .kf o dentro de un NIF): pistas, inicio y fin
+void parseSequence(const uint8_t* data, const Header& h, uint32_t b, KfAnim& anim, std::string* name) {
     uint32_t numBlocks = uint32_t(h.blockType.size());
     auto typeOf = [&](int32_t b) -> std::string {
         return (b >= 0 && uint32_t(b) < numBlocks) ? h.typeNames[h.blockType[size_t(b)]] : std::string();
@@ -637,13 +639,13 @@ bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error) 
     auto blockReader = [&](int32_t b) { return Reader{data + h.blockStart[size_t(b)], h.blockSize[size_t(b)]}; };
     auto str = [&](int32_t i) { return (i >= 0 && size_t(i) < h.strings.size()) ? h.strings[size_t(i)] : std::string(); };
 
-    for (uint32_t b = 0; b < numBlocks; ++b) {
-        if (typeOf(int32_t(b)) != "NiControllerSequence") continue;
+    {
         Reader r = blockReader(int32_t(b));
-        r.i32();                      // nombre
+        std::string seqName = str(r.i32());
+        if (name) *name = seqName;
         uint32_t n = r.u32();
         r.u32();                      // array grow by
-        if (n > 1024) break;
+        if (n > 1024) return;
         for (uint32_t i = 0; i < n && !r.bad; ++i) {
             int32_t interp = r.i32();
             r.i32();                  // controlador
@@ -670,7 +672,18 @@ bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error) 
                     if (nr > 0) {
                         uint32_t type = d.u32();
                         if (type == 4) {
-                            d.bad = true;  // rotación por ejes (XYZ): se queda la del interpolador
+                            // Rotación por ejes (XYZ): tres grupos de claves de un ángulo cada uno
+                            for (int ax = 0; ax < 3 && !d.bad; ++ax) {
+                                uint32_t nk = d.u32();
+                                uint32_t kt = nk > 0 ? d.u32() : 0;
+                                if (nk > 4096) { d.bad = true; break; }
+                                for (uint32_t j = 0; j < nk && !d.bad; ++j) {
+                                    tr.eTime[ax].push_back(d.f32());
+                                    tr.eVal[ax].push_back(d.f32());
+                                    if (kt == 2) d.skip(8);        // tangentes
+                                    else if (kt == 3) d.skip(12);  // tensión, continuidad, sesgo
+                                }
+                            }
                         } else {
                             for (uint32_t j = 0; j < nr && !d.bad; ++j) {
                                 tr.rTime.push_back(d.f32());
@@ -704,6 +717,8 @@ bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error) 
                         if (tr.rVal.size() != tr.rTime.size() * 4) { tr.rTime.clear(); tr.rVal.clear(); }
                         if (tr.tVal.size() != tr.tTime.size() * 3) { tr.tTime.clear(); tr.tVal.clear(); }
                         if (tr.sVal.size() != tr.sTime.size()) { tr.sTime.clear(); tr.sVal.clear(); }
+                        for (int ax = 0; ax < 3; ++ax)
+                            if (tr.eVal[ax].size() != tr.eTime[ax].size()) { tr.eTime[ax].clear(); tr.eVal[ax].clear(); }
                     }
                 }
             } else if (it == "NiBSplineCompTransformInterpolator") {
@@ -749,6 +764,7 @@ bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error) 
                 continue;
             }
             bool any = k.hasT || k.hasR || k.hasS || !tr.rTime.empty() || !tr.tTime.empty() || !tr.sTime.empty() ||
+                       !tr.eTime[0].empty() || !tr.eTime[1].empty() || !tr.eTime[2].empty() ||
                        !tr.cT.empty() || !tr.cR.empty() || !tr.cS.empty();
             if (any) anim.tracks.push_back(std::move(tr));
         }
@@ -759,20 +775,59 @@ bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error) 
         r.u32();
         r.f32();
         float st = r.f32(), en = r.f32();
-        if (!r.bad && en > st) anim.duration = en - st;
-        break;  // la primera secuencia
-    }
-    if (anim.tracks.empty()) {
-        setErr(error, "sin pistas de transformación");
-        return false;
+        if (!r.bad && en > st) {
+            anim.duration = en - st;
+            anim.start = st;
+        }
     }
     if (anim.duration <= 0)
         for (const KfTrack& t : anim.tracks) {
             anim.duration = std::max(anim.duration, t.stop - t.start);
             if (!t.rTime.empty()) anim.duration = std::max(anim.duration, t.rTime.back());
             if (!t.tTime.empty()) anim.duration = std::max(anim.duration, t.tTime.back());
+            for (int ax = 0; ax < 3; ++ax)
+                if (!t.eTime[ax].empty()) anim.duration = std::max(anim.duration, t.eTime[ax].back());
         }
+}
+
+}  // namespace
+
+bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error) {
+    anim = {};
+    Header h;
+    if (!parseHeader(data, size, h, error, 32)) return false;
+    for (uint32_t b = 0; b < h.blockType.size(); ++b) {
+        if (h.typeNames[h.blockType[b]] != "NiControllerSequence") continue;
+        parseSequence(data, h, b, anim, nullptr);
+        break;  // la primera secuencia
+    }
+    if (anim.tracks.empty()) {
+        setErr(error, "sin pistas de transformación");
+        return false;
+    }
     return true;
+}
+
+bool loadNifSequences(const uint8_t* data, size_t size, NifSequences& out, std::string* error) {
+    out = {};
+    Header h;
+    if (!parseHeader(data, size, h, error)) return false;
+    for (uint32_t b = 0; b < h.blockType.size(); ++b) {
+        if (h.typeNames[h.blockType[b]] != "NiControllerSequence") continue;
+        NifSequence s;
+        parseSequence(data, h, b, s.anim, &s.name);
+        if (!s.anim.tracks.empty()) out.sequences.push_back(std::move(s));
+    }
+    return true;
+}
+
+const NifSequence* NifSequences::find(const std::string& name) const {
+    for (const NifSequence& s : sequences)
+        if (s.name.size() == name.size() &&
+            std::equal(s.name.begin(), s.name.end(), name.begin(),
+                       [](char a, char b) { return std::tolower(uint8_t(a)) == std::tolower(uint8_t(b)); }))
+            return &s;
+    return nullptr;
 }
 
 void KfAnim::sample(float t, std::map<std::string, KfKey>& out) const {
@@ -785,6 +840,24 @@ void KfAnim::sample(float t, std::map<std::string, KfKey>& out) const {
         if (!tr.cR.empty()) { bsplineEval(tr.cR, tr.nCp, 4, x, k.q); k.hasR = true; }
         if (!tr.cS.empty()) { bsplineEval(tr.cS, tr.nCp, 1, x, &k.s); k.hasS = true; }
         if (!tr.rTime.empty()) { keyEval(tr.rTime, tr.rVal, 4, t, k.q, true); k.hasR = true; }
+        if (!tr.eTime[0].empty() || !tr.eTime[1].empty() || !tr.eTime[2].empty()) {
+            // Ángulos por eje -> cuaternión de Rx * Ry * Rz
+            float a[3] = {0, 0, 0};
+            for (int ax = 0; ax < 3; ++ax)
+                if (!tr.eTime[ax].empty()) keyEval(tr.eTime[ax], tr.eVal[ax], 1, t, &a[ax], false);
+            float q[4] = {1, 0, 0, 0};
+            for (int ax = 0; ax < 3; ++ax) {
+                float h = a[ax] * 0.5f, c = std::cos(h), sn = std::sin(h);
+                float b[4] = {c, ax == 0 ? sn : 0, ax == 1 ? sn : 0, ax == 2 ? sn : 0};
+                float r[4] = {q[0] * b[0] - q[1] * b[1] - q[2] * b[2] - q[3] * b[3],
+                              q[0] * b[1] + q[1] * b[0] + q[2] * b[3] - q[3] * b[2],
+                              q[0] * b[2] - q[1] * b[3] + q[2] * b[0] + q[3] * b[1],
+                              q[0] * b[3] + q[1] * b[2] - q[2] * b[1] + q[3] * b[0]};
+                std::memcpy(q, r, sizeof(q));
+            }
+            std::memcpy(k.q, q, sizeof(q));
+            k.hasR = true;
+        }
         if (!tr.tTime.empty()) { keyEval(tr.tTime, tr.tVal, 3, t, k.t, false); k.hasT = true; }
         if (!tr.sTime.empty()) { keyEval(tr.sTime, tr.sVal, 1, t, &k.s, false); k.hasS = true; }
         out[tr.node] = k;
@@ -856,6 +929,35 @@ void poseSkeleton(const NifModel& skel, const std::map<std::string, KfKey>& pose
         w = rot * w;
         w.t[0] += fix->target[0];
         w.t[1] += fix->target[1];
+    }
+}
+
+void poseRigidShapes(const NifModel& model, const std::map<std::string, KfKey>& pose, std::vector<NifXform>& delta) {
+    auto posed = [&](const std::string& name, NifXform local) {
+        auto it = pose.find(lower(name));
+        if (it != pose.end()) {
+            const KfKey& k = it->second;
+            if (k.hasT) std::memcpy(local.t, k.t, 12);
+            if (k.hasR) quatToRows(k.q, local.r);
+            if (k.hasS) local.s = k.s;
+        }
+        return local;
+    };
+    std::vector<NifXform> world(model.nodes.size());
+    for (size_t i = 0; i < model.nodes.size(); ++i) {
+        const NifNode& n = model.nodes[i];
+        NifXform local = posed(n.name, n.local);
+        world[i] = n.parent >= 0 ? world[size_t(n.parent)] * local : local;
+    }
+    delta.assign(model.shapes.size(), NifXform{});
+    for (size_t i = 0; i < model.shapes.size(); ++i) {
+        const NifShape& sh = model.shapes[i];
+        if (sh.skinned) continue;
+        size_t p = size_t(sh.parentNode);
+        bool hasParent = sh.parentNode >= 0 && p < model.nodes.size();
+        NifXform rest = hasParent ? model.nodes[p].world * sh.local : sh.local;
+        NifXform now = hasParent ? world[p] * posed(sh.name, sh.local) : posed(sh.name, sh.local);
+        delta[i] = now * rest.inverse();
     }
 }
 

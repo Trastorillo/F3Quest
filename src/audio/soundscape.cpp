@@ -210,22 +210,22 @@ std::shared_ptr<const Pcm> loadSound(const SoundFiles& files, PcmCache& cache, c
 }
 
 // ---------------------------------------------------------------- celda
-bool gatherCellSounds(const EsmFile& esm, const SoundFiles& files, PcmCache& cache, const std::string& cellEditorId,
-                      CellSounds& out, uint32_t seed) {
-    out = CellSounds{};
-    out.cell = cellEditorId;
-    std::mt19937 rng(seed);
-    const Record* cell = esm.byEditorId(cellEditorId);
-    if (!cell || cell->type != fourcc("CELL")) return false;
+// Común a interiores y exteriores: espacio acústico, música, regiones (exterior) y referencias de la celda
+static void gatherFromCell(const EsmFile& esm, const SoundFiles& files, PcmCache& cache, const Record* cell,
+                           CellSounds& out, std::mt19937& rng) {
     out.found = true;
+    out.cellFormId = cell->formId;
 
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
     uint32_t aspc = 0, musc = 0;
+    std::vector<uint32_t> regions;
     if (esm.subRecords(*cell, subs, scratch))
         for (const SubRecord& s : subs) {
             if (s.type == fourcc("XCAS") && s.size >= 4) aspc = rd32(s.data);
             else if (s.type == fourcc("XCMO") && s.size >= 4) musc = rd32(s.data);
+            else if (s.type == fourcc("XCLR"))
+                for (uint32_t i = 0; i + 4 <= s.size; i += 4) regions.push_back(rd32(s.data + i));
         }
 
     auto note = [&](const std::string& what) {
@@ -244,16 +244,51 @@ bool gatherCellSounds(const EsmFile& esm, const SoundFiles& files, PcmCache& cac
         }
     }
     // Música
-    if (musc) {
-        if (const Record* m = esm.byFormId(musc)) {
-            out.hasMusicRecord = true;
-            std::vector<SubRecord> ms;
-            std::vector<uint8_t> msc;
-            if (esm.subRecords(*m, ms, msc))
-                for (const SubRecord& s : ms) {
-                    if (s.type == fourcc("FNAM")) out.musicPath = musicPathOf(zstr(s));
-                    else if (s.type == fourcc("EDID")) out.musicEditorId = zstr(s);
+    auto useMusic = [&](uint32_t id) {
+        const Record* m = id ? esm.byFormId(id) : nullptr;
+        if (!m || m->type != fourcc("MUSC")) return;
+        out.hasMusicRecord = true;
+        std::vector<SubRecord> ms;
+        std::vector<uint8_t> msc;
+        if (esm.subRecords(*m, ms, msc))
+            for (const SubRecord& s : ms) {
+                if (s.type == fourcc("FNAM")) out.musicPath = musicPathOf(zstr(s));
+                else if (s.type == fourcc("EDID")) out.musicEditorId = zstr(s);
+            }
+    };
+    useMusic(musc);
+
+    // Regiones (exterior): los datos van en bloques que empiezan por RDAT (tipo en los 4 primeros bytes). Los de
+    // tipo 7 son de sonido: RDMO, la música (si la celda no trae la suya), y RDSD, una lista de sonidos sueltos
+    // de 12 bytes (SOUN, indicadores de tiempo atmosférico, probabilidad en millonésimas).
+    std::vector<SubRecord> rs;
+    std::vector<uint8_t> rsc;
+    for (uint32_t rid : regions) {
+        const Record* reg = esm.byFormId(rid);
+        if (!reg || reg->type != fourcc("REGN") || !esm.subRecords(*reg, rs, rsc)) continue;
+        uint32_t kind = 0;
+        for (const SubRecord& s : rs) {
+            if (s.type == fourcc("RDAT") && s.size >= 4) kind = rd32(s.data);
+            if (kind != 7) continue;
+            if (s.type == fourcc("RDMO") && s.size >= 4 && !musc && !out.hasMusicRecord) useMusic(rd32(s.data));
+            if (s.type != fourcc("RDSD")) continue;
+            for (uint32_t i = 0; i + 12 <= s.size; i += 12) {
+                uint32_t snd = rd32(s.data + i);
+                uint32_t chance = rd32(s.data + i + 8);
+                CellSounds::Emitter e;
+                e.refId = rid;
+                e.source = "REGN";
+                e.around = true;
+                e.chance = std::min(1.0f, std::max(0.05f, float(chance) / 1e6f));
+                if (!readSoundDef(esm, snd, e.def)) continue;
+                std::string err;
+                e.pcm = loadSound(files, cache, e.def, rng, &err);
+                if (!e.pcm) {
+                    if (out.problems.size() < 50) out.problems.push_back(err);
+                    continue;
                 }
+                out.emitters.push_back(std::move(e));
+            }
         }
     }
 
@@ -321,6 +356,28 @@ bool gatherCellSounds(const EsmFile& esm, const SoundFiles& files, PcmCache& cac
         }
         out.emitters.push_back(std::move(e));
     }
+}
+
+bool gatherCellSounds(const EsmFile& esm, const SoundFiles& files, PcmCache& cache, const std::string& cellEditorId,
+                      CellSounds& out, uint32_t seed) {
+    out = CellSounds{};
+    out.cell = cellEditorId;
+    std::mt19937 rng(seed);
+    const Record* cell = esm.byEditorId(cellEditorId);
+    if (!cell || cell->type != fourcc("CELL")) return false;
+    gatherFromCell(esm, files, cache, cell, out, rng);
+    return true;
+}
+
+bool gatherExteriorSounds(const EsmFile& esm, const SoundFiles& files, PcmCache& cache, uint32_t cellFormId,
+                          CellSounds& out, uint32_t seed) {
+    out = CellSounds{};
+    out.exterior = true;
+    std::mt19937 rng(seed);
+    const Record* cell = esm.byFormId(cellFormId);
+    if (!cell || cell->type != fourcc("CELL")) return false;
+    out.cell = esm.editorId(*cell);
+    gatherFromCell(esm, files, cache, cell, out, rng);
     return true;
 }
 
@@ -333,7 +390,8 @@ SoundWorld::~SoundWorld() {
     ++inbox_->generation;  // que los hilos que sigan vivos no entreguen nada
 }
 
-void SoundWorld::enterCell(std::shared_ptr<const EsmFile> esm, const std::string& cellEditorId) {
+void SoundWorld::gatherAsync(std::shared_ptr<const EsmFile> esm,
+                             std::function<void(const EsmFile&, const SoundFiles&, PcmCache&, CellSounds&, uint32_t)> fn) {
     esm_ = esm;
     uint32_t gen;
     {
@@ -345,16 +403,30 @@ void SoundWorld::enterCell(std::shared_ptr<const EsmFile> esm, const std::string
     std::shared_ptr<PcmCache> cache = cache_;
     const SoundFiles* files = &files_;
     uint32_t seed = rng_();
-    std::thread([esm, files, cache, inbox, gen, seed, cellEditorId]() {
+    std::thread([esm, files, cache, inbox, gen, seed, fn = std::move(fn)]() {
         auto cs = std::make_unique<CellSounds>();
-        gatherCellSounds(*esm, *files, *cache, cellEditorId, *cs, seed);
+        fn(*esm, *files, *cache, *cs, seed);
         cache->trim(48u << 20);
         std::lock_guard<std::mutex> lk(inbox->mu);
         if (inbox->generation == gen) inbox->cell = std::move(cs);
     }).detach();
 }
 
+void SoundWorld::enterCell(std::shared_ptr<const EsmFile> esm, const std::string& cellEditorId) {
+    exteriorCell_ = 0;
+    gatherAsync(std::move(esm), [cellEditorId](const EsmFile& e, const SoundFiles& f, PcmCache& c, CellSounds& out,
+                                               uint32_t seed) { gatherCellSounds(e, f, c, cellEditorId, out, seed); });
+}
+
+void SoundWorld::enterExteriorCell(std::shared_ptr<const EsmFile> esm, uint32_t cellFormId) {
+    if (!cellFormId || cellFormId == exteriorCell_) return;
+    exteriorCell_ = cellFormId;
+    gatherAsync(std::move(esm), [cellFormId](const EsmFile& e, const SoundFiles& f, PcmCache& c, CellSounds& out,
+                                             uint32_t seed) { gatherExteriorSounds(e, f, c, cellFormId, out, seed); });
+}
+
 void SoundWorld::leaveCell() {
+    exteriorCell_ = 0;
     {
         std::lock_guard<std::mutex> lk(inbox_->mu);
         ++inbox_->generation;
@@ -373,8 +445,21 @@ void SoundWorld::stopLoops(float fade) {
 }
 
 void SoundWorld::startCell() {
-    stopLoops(0.5f);
-    if (cur_->ambient) {
+    // De una celda exterior a otra: el ambiente sigue si es el mismo, y los sueltos que suenan terminan solos
+    // (si no, cada vez que se cruza el borde de una celda se cortarían los grillos).
+    bool keepAmbient = cur_->ambient && cur_->ambient == ambientPcm_ && ambientVoice_ && mixer_.playing(ambientVoice_);
+    if (cur_->exterior) {
+        if (ambientVoice_ && !keepAmbient) mixer_.stop(ambientVoice_, 1.0f);
+        for (const Running& r : running_)
+            if (r.voice && r.loop) mixer_.stop(r.voice, 0.5f);
+        running_.clear();
+        if (!keepAmbient) ambientVoice_ = 0;
+    } else {
+        stopLoops(0.5f);
+        keepAmbient = false;
+    }
+    ambientPcm_ = cur_->ambient;
+    if (cur_->ambient && !keepAmbient) {
         VoiceParams p = voiceParams(cur_->ambientDef, rng_);
         p.positional = false;  // el ambiente del espacio acústico envuelve
         p.loop = true;
@@ -383,20 +468,24 @@ void SoundWorld::startCell() {
     }
     for (size_t i = 0; i < cur_->emitters.size(); ++i) {
         const CellSounds::Emitter& e = cur_->emitters[i];
-        Running r{i, 0, 0};
-        if (e.def.loop()) {
+        Running r{i, 0, 0, e.def.loop()};
+        if (e.def.loop() && !e.around) {
             VoiceParams p = voiceParams(e.def, rng_);
             p.gain *= effectsGain;
             std::memcpy(p.pos, e.pos, sizeof(p.pos));
             r.voice = mixer_.play(e.pcm, p);
+        } else if (e.around) {
+            r.loop = false;  // los de la región siempre sueltos, aunque el SOUN diga bucle
+            r.wait = randomIn(rng_, 2.0f, 20.0f) / e.chance;
         } else {
             r.wait = randomIn(rng_, 1.0f, 12.0f);  // sueltos: el primero pronto, luego cada rato
         }
         running_.push_back(r);
     }
-    // Música: la de la celda o, en interiores sin música, la carpeta por defecto
+    // Música: la de la celda (o su región) o, sin música, la carpeta por defecto de interiores o de exteriores.
     // Si la celda trae un MUSC sin fichero (p. ej. "1NoMusic" en el Refugio 101), es silencio a propósito
-    std::string dir = cur_->hasMusicRecord ? cur_->musicPath : fallbackInteriorMusic;
+    std::string dir = cur_->hasMusicRecord ? cur_->musicPath
+                                           : cur_->exterior ? fallbackExteriorMusic : fallbackInteriorMusic;
     if (dir != musicDir_) {
         musicDir_ = dir;
         mixer_.stopMusic(3.0f);
@@ -419,22 +508,32 @@ void SoundWorld::update(float dt) {
     if (cur_) {
         for (Running& r : running_) {
             const CellSounds::Emitter& e = cur_->emitters[r.emitter];
-            if (e.def.loop()) continue;
+            if (r.loop) continue;
             if (r.voice && mixer_.playing(r.voice)) continue;
             r.voice = 0;
             r.wait -= dt;
             if (r.wait > 0) continue;
             VoiceParams p = voiceParams(e.def, rng_);
-            p.gain *= effectsGain;
+            p.gain *= e.around ? regionGain : effectsGain;
             p.loop = false;
-            std::memcpy(p.pos, e.pos, sizeof(p.pos));
+            if (e.around) {
+                // Región: en un punto al azar alrededor del oyente (5 a 20 m), un poco por encima del suelo
+                float l[3];
+                mixer_.listenerPosition(l);
+                float a = randomIn(rng_, 0.0f, 6.2831853f), d = randomIn(rng_, 350.0f, 1400.0f);
+                p.pos[0] = l[0] + std::cos(a) * d;
+                p.pos[1] = l[1] + std::sin(a) * d;
+                p.pos[2] = l[2] + randomIn(rng_, -60.0f, 60.0f);
+            } else {
+                std::memcpy(p.pos, e.pos, sizeof(p.pos));
+            }
             std::shared_ptr<const Pcm> pcm = e.pcm;
             if (e.def.isDir) {  // carpeta: otra variante cada vez
                 std::shared_ptr<const Pcm> other = loadSound(files_, *cache_, e.def, rng_);
                 if (other) pcm = other;
             }
             r.voice = mixer_.play(pcm, p);
-            r.wait = randomIn(rng_, 6.0f, 25.0f);
+            r.wait = e.around ? randomIn(rng_, 8.0f, 30.0f) / e.chance : randomIn(rng_, 6.0f, 25.0f);
         }
     }
     updateMusic(dt);
@@ -522,6 +621,17 @@ void SoundWorld::updateMusic(float dt) {
 void SoundWorld::playDoor(uint32_t doorBaseId, const float pos[3], bool opening) {
     if (!cur_) return;
     auto it = cur_->doors.find(doorBaseId);
+    if (it == cur_->doors.end() && esm_) {
+        // Puerta que no es de la celda del sonido (en el exterior, las de las celdas vecinas): se lee ahora
+        CellSounds::DoorSounds ds;
+        const Record* b = esm_->byFormId(doorBaseId);
+        if (b && b->type == fourcc("DOOR")) {
+            uint32_t o = firstFormId(*esm_, *b, fourcc("SNAM")), c = firstFormId(*esm_, *b, fourcc("ANAM"));
+            if (o && readSoundDef(*esm_, o, ds.open)) ds.openPcm = loadSound(files_, *cache_, ds.open, rng_);
+            if (c && readSoundDef(*esm_, c, ds.close)) ds.closePcm = loadSound(files_, *cache_, ds.close, rng_);
+        }
+        it = cur_->doors.emplace(doorBaseId, std::move(ds)).first;  // aunque no tenga sonido: no se vuelve a buscar
+    }
     if (it == cur_->doors.end()) return;
     const SoundDef& d = opening ? it->second.open : it->second.close;
     std::shared_ptr<const Pcm> pcm = opening ? it->second.openPcm : it->second.closePcm;

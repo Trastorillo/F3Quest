@@ -105,10 +105,26 @@ void CollisionWorld::setActors(const CellScene& scene) {
     actors_.clear();
     for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
         const Placement& p = scene.placements[pi];
-        if (!p.actor) continue;
+        if (!p.actor || p.hidden) continue;  // escondido (Disable): no choca
         float s = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
         if (!(s > 0.01f)) s = 1.0f;
-        actors_.push_back({p.m[12], p.m[13], p.m[14], kActorRadius * s, kActorHeight * s, int(pi)});
+        // Tamaño según la caja de su modelo (en reposo, espacio del actor: pies en el origen). Una cucaracha y un
+        // behemoth no ocupan lo mismo. El radio sale de la media del ancho y el fondo (los brazos abiertos de una
+        // persona no cuentan entero); sin geometría, el cilindro por defecto.
+        float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+        if (p.model >= 0 && size_t(p.model) < scene.models.size())
+            for (const NifShape& sh : scene.models[size_t(p.model)].shapes)
+                for (size_t i = 0; i + 2 < sh.positions.size(); i += 3)
+                    for (int k = 0; k < 3; ++k) {
+                        lo[k] = std::min(lo[k], sh.positions[i + size_t(k)]);
+                        hi[k] = std::max(hi[k], sh.positions[i + size_t(k)]);
+                    }
+        float radius = kActorRadius, height = kActorHeight;
+        if (hi[0] > lo[0] && hi[1] > lo[1] && hi[2] > 0) {
+            radius = std::clamp(0.25f * ((hi[0] - lo[0]) + (hi[1] - lo[1])), 6.0f, 250.0f);
+            height = std::clamp(hi[2], 12.0f, 800.0f);
+        }
+        actors_.push_back({p.m[12], p.m[13], p.m[14], radius * s, height * s, int(pi)});
     }
 }
 
@@ -194,26 +210,55 @@ void CollisionWorld::pushOut(float pos[3]) const {
                 moved = true;
             }
         });
-        // Personajes: el cilindro del jugador no entra en el suyo
-        for (const Actor& a : actors_) {
-            if (off_[size_t(a.placement)]) continue;
-            if (pos[2] + kHeight <= a.z || pos[2] >= a.z + a.height) continue;
-            float dx = pos[0] - a.x, dy = pos[1] - a.y;
-            float minD = kRadius + a.radius;
-            float d2 = dx * dx + dy * dy;
-            if (d2 >= minD * minD) continue;
-            float d = std::sqrt(d2);
-            if (d < 1e-3f) {
-                dx = 1.0f;
-                dy = 0.0f;
-                d = 1.0f;
-            }
-            pos[0] = a.x + dx / d * minD;
-            pos[1] = a.y + dy / d * minD;
-            moved = true;
-        }
+        moved |= pushOutActors(pos);
         if (!moved) break;
     }
+}
+
+// Personajes: el cilindro del jugador no entra en el suyo (se puede pasar por encima de uno bajo saltando)
+bool CollisionWorld::pushOutActors(float pos[3]) const {
+    bool moved = false;
+    for (const Actor& a : actors_) {
+        if (off_[size_t(a.placement)]) continue;
+        if (pos[2] + kHeight <= a.z || pos[2] >= a.z + a.height) continue;
+        float dx = pos[0] - a.x, dy = pos[1] - a.y;
+        float minD = kRadius + a.radius;
+        float d2 = dx * dx + dy * dy;
+        if (d2 >= minD * minD) continue;
+        float d = std::sqrt(d2);
+        if (d < 1e-3f) {
+            dx = 1.0f;
+            dy = 0.0f;
+            d = 1.0f;
+        }
+        pos[0] = a.x + dx / d * minD;
+        pos[1] = a.y + dy / d * minD;
+        moved = true;
+    }
+    return moved;
+}
+
+bool CollisionWorld::ceilingHeight(float x, float y, float zBottom, float zTop, float& z) const {
+    bool found = false;
+    float best = zTop;
+    forNear(x, y, x, y, [&](const Tri& t) {
+        if (t.wall) return;
+        float v0x = t.b[0] - t.a[0], v0y = t.b[1] - t.a[1];
+        float v1x = t.c[0] - t.a[0], v1y = t.c[1] - t.a[1];
+        float v2x = x - t.a[0], v2y = y - t.a[1];
+        float den = v0x * v1y - v1x * v0y;
+        if (std::fabs(den) < 1e-6f) return;
+        float u = (v2x * v1y - v1x * v2y) / den;
+        float v = (v0x * v2y - v2x * v0y) / den;
+        if (u < 0 || v < 0 || u + v > 1) return;
+        float h = t.a[2] + u * (t.b[2] - t.a[2]) + v * (t.c[2] - t.a[2]);
+        if (h >= zBottom && h <= best) {
+            best = h;
+            found = true;
+        }
+    });
+    if (found) z = best;
+    return found;
 }
 
 bool CollisionWorld::move(float pos[3], float dx, float dy, float& velZ, float dt) const {
@@ -227,15 +272,20 @@ bool CollisionWorld::move(float pos[3], float dx, float dy, float& velZ, float d
     }
     // Suelo: el más alto entre los pies + escalón y un poco por debajo
     float ground;
-    const float gravity = 1400.0f;  // unidades/s² (~20 m/s², la del juego es más fuerte que la real)
     bool has = groundHeight(pos[0], pos[1], pos[2] + kStepHeight, pos[2] - 4096.0f, ground);
-    if (has && ground >= pos[2] - 2.0f) {  // en el suelo (o subiendo un escalón)
+    if (velZ <= 0 && has && ground >= pos[2] - 2.0f) {  // en el suelo (o subiendo un escalón); no al subir de un salto
         pos[2] = ground;
         velZ = 0;
         return true;
     }
-    velZ -= gravity * dt;
+    velZ -= kGravity * dt;
     float nz = pos[2] + velZ * dt;
+    // Subiendo: la cabeza no atraviesa el techo
+    float top;
+    if (velZ > 0 && ceilingHeight(pos[0], pos[1], pos[2] + kHeight - 1.0f, nz + kHeight, top)) {
+        nz = std::max(pos[2], top - kHeight);
+        velZ = 0;
+    }
     if (has && nz <= ground) {
         pos[2] = ground;
         velZ = 0;

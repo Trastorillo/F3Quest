@@ -66,6 +66,11 @@ void stereoAt(const Pcm& p, double t, bool loop, float& l, float& r) {
 
 Mixer::Mixer(int outRate) : rate_(outRate) { voices_.reserve(kMaxVoices); }
 
+void Mixer::listenerPosition(float out[3]) const {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::memcpy(out, lpos_, sizeof(lpos_));
+}
+
 void Mixer::setListener(const float pos[3], const float forward[3], const float up[3]) {
     float f[3] = {forward[0], forward[1], forward[2]}, u[3] = {up[0], up[1], up[2]};
     normalize(f);

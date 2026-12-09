@@ -55,6 +55,8 @@ struct NifShape {
     float emissive[3] = {0, 0, 0};
     float materialAlpha = 1;
     int parentNode = -1;           // nodo que la contiene (índice en NifModel::nodes), para colgar piezas rígidas
+    std::string name;              // nombre del bloque (las animaciones pueden mover la forma directamente)
+    NifXform local;                // su transformación respecto al nodo padre
     // Flags de BSShaderPPLightingProperty (-1 si no tiene). Bit 3 (0x8): usa el alfa de los colores de vértice.
     int64_t shaderFlags = -1;
     bool mirrored = false;         // la transformación de sus nodos es un espejo: se dio la vuelta a los triángulos
@@ -90,13 +92,25 @@ struct KfTrack {
     float start = 0, stop = 0;
     std::vector<float> cT, cR, cS;  // puntos de control (3, 4 y 1 componentes)
     std::vector<float> rTime, rVal, tTime, tVal, sTime, sVal;  // claves con tiempo
+    std::vector<float> eTime[3], eVal[3];  // rotación por ejes X, Y, Z (radianes), si viene así
 };
 struct KfAnim {
     float duration = 0;
+    float start = 0;   // tiempo de inicio de la secuencia (las claves van en ese tiempo)
     std::vector<KfTrack> tracks;
     void sample(float t, std::map<std::string, KfKey>& out) const;  // t en segundos desde el principio
 };
 bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error = nullptr);
+// Secuencias de animación que trae un modelo dentro (NiControllerManager): puertas, trampas, activadores...
+struct NifSequence {
+    std::string name;  // "Open", "Close"... tal como viene
+    KfAnim anim;
+};
+struct NifSequences {
+    std::vector<NifSequence> sequences;
+    const NifSequence* find(const std::string& name) const;  // sin distinguir mayúsculas
+};
+bool loadNifSequences(const uint8_t* data, size_t size, NifSequences& out, std::string* error = nullptr);
 bool loadKfFirstFrame(const uint8_t* data, size_t size, std::map<std::string, KfKey>& out, std::string* error = nullptr);
 
 // Ajuste que se calcula con el primer fotograma y se aplica igual a todos: apoya los pies en el suelo y orienta
@@ -118,6 +132,10 @@ using BonePoseFn = bool (*)(const void* ctx, const std::string& bone, NifXform& 
 void poseSkinnedShapes(NifModel& model, BonePoseFn pose, const void* ctx);
 
 bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error = nullptr);
+
+// Piezas rígidas animadas (puertas, engranajes...): con una pose de los nodos (por nombre en minúsculas), lo que se
+// mueve cada forma respecto a como viene guardada (delta * posición guardada = posición animada). Una por forma.
+void poseRigidShapes(const NifModel& model, const std::map<std::string, KfKey>& pose, std::vector<NifXform>& delta);
 
 // Diagnóstico: volcado hexadecimal de los bloques de un tipo (o de todos si type está vacío)
 bool dumpNifBlocks(const uint8_t* data, size_t size, const std::string& type, std::string& out);

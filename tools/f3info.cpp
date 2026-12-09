@@ -23,6 +23,7 @@
 #include "world/cell.h"
 #include "world/actor.h"
 #include "world/collision.h"
+#include "world/player_body.h"
 
 using namespace f3;
 
@@ -306,9 +307,293 @@ int main(int argc, char** argv) {
             if (p[0] > ax + CollisionWorld::kRadius) ++crossed;  // acabó al otro lado
             minGap = std::min(minGap, closest);
         }
-        std::printf("  probados %d, atravesados %d, distancia mínima al centro %.1f (cilindros %.0f + %.0f)\n", tested,
-                    crossed, tested ? minGap : 0.0f, CollisionWorld::kRadius, CollisionWorld::kActorRadius);
+        std::printf("  probados %d, atravesados %d, distancia mínima al centro %.1f (jugador %.0f)\n", tested,
+                    crossed, tested ? minGap : 0.0f, CollisionWorld::kRadius);
+        // Tamaño de cada cilindro (sale de la caja del modelo)
+        for (size_t i = 0; i < cw.actorCount() && i < 12; ++i) {
+            int pi;
+            float r, h;
+            cw.actorCylinder(i, pi, r, h);
+            const Placement& a = sc.placements[size_t(pi)];
+            const Record* base = esm.byFormId(a.baseId);
+            std::printf("    %-28s radio %5.1f alto %5.1f\n", base ? esm.editorId(*base).c_str() : "?", r, h);
+        }
+        // Salto en el sitio desde el inicio: altura máxima, tiempo en el aire y que vuelva al mismo suelo
+        {
+            float p[3] = {start[0], start[1], start[2]}, vz = CollisionWorld::jumpVelocity();
+            float top = p[2];
+            int frames = 0;
+            bool landed = false;
+            for (; frames < int(3.0f / dt); ++frames) {
+                landed = cw.move(p, 0, 0, vz, dt) && frames > 0;
+                top = std::max(top, p[2]);
+                if (landed) break;
+            }
+            std::printf("salto: v0 %.0f u/s, sube %.1f (esperado %.0f), en el aire %.2f s, aterriza %s a z %.1f (salió de %.1f)\n",
+                        CollisionWorld::jumpVelocity(), top - start[2], CollisionWorld::kJumpHeight, frames * dt,
+                        landed ? "sí" : "NO", p[2], start[2]);
+            // Salto andando hacia delante, con techo: no debe atravesar nada ni quedarse flotando
+            float q[3] = {start[0], start[1], start[2]};
+            float a = sc.spawnYaw;
+            int jumps = 0, stuckAir = 0;
+            float vz2 = 0;
+            for (int i = 0; i < int(seconds / dt); ++i) {
+                bool on = cw.move(q, std::sin(a) * speed * dt, std::cos(a) * speed * dt, vz2, dt);
+                if (on) { vz2 = CollisionWorld::jumpVelocity(); ++jumps; stuckAir = 0; }
+                else if (++stuckAir > int(2.0f / dt)) break;
+            }
+            std::printf("saltando hacia delante %.0f s: %d saltos, %s\n", seconds, jumps,
+                        stuckAir > int(2.0f / dt) ? "SE QUEDA EN EL AIRE" : "bien");
+        }
         std::printf("(%.1f s)\n", secs());
+        return 0;
+    }
+
+    if (cmd == "body") {
+        // f3info body <carpeta Data> [salida sin extensión]: monta el cuerpo del jugador, lo posa con unos mandos de
+        // prueba, mide la IK y pinta dos PNG (de frente y desde los ojos mirando abajo)
+        std::string dir = argv[2];
+        std::string outBase = argc > 3 ? argv[3] : "cuerpo";
+        EsmFile esm;
+        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        GameData gd;
+        for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
+            auto a = std::make_unique<BsaArchive>();
+            if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+            gd.addArchive(std::move(a));
+        }
+        PlayerBody body;
+        if (!buildPlayerBody(esm, gd, body, &err)) { std::fprintf(stderr, "cuerpo: %s\n", err.c_str()); return 1; }
+        size_t hidden = 0, maxBones = 0;
+        for (size_t i = 0; i < body.model.shapes.size(); ++i) {
+            hidden += body.visible[i] ? 0 : 1;
+            maxBones = std::max(maxBones, body.model.shapes[i].skin.bones.size());
+        }
+        std::printf("cuerpo: %zu formas (%zu ocultas: cabeza), %zu texturas, escala %.2f, hasta %zu huesos por forma\n",
+                    body.model.shapes.size(), hidden, body.textures.size(), body.scale, maxBones);
+        for (size_t i = 0; i < body.model.shapes.size(); ++i)
+            std::printf("  forma %zu %s %s\n", i, body.visible[i] ? "  " : "X ", body.model.shapes[i].diffuse.c_str());
+        if (body.screenValid)
+            std::printf("pantalla del Pip-Boy (antebrazo): centro (%.1f %.1f %.1f) normal (%.2f %.2f %.2f) %.1f x %.1f\n",
+                        body.screenCenter[0], body.screenCenter[1], body.screenCenter[2], body.screenNormal[0],
+                        body.screenNormal[1], body.screenNormal[2], body.screenW, body.screenH);
+        else
+            std::printf("pantalla del Pip-Boy: NO ENCONTRADA\n");
+        std::string weapName = argc > 4 ? argv[4] : "Weap10mmPistol";
+        if (loadPlayerWeapon(esm, gd, weapName, body, &err))
+            std::printf("arma %s: %zu formas, boca (%.1f %.1f %.1f), cañón (%.0f %.0f %.0f)\n", body.weaponName.c_str(),
+                        body.weapon.shapes.size(), body.muzzle[0], body.muzzle[1], body.muzzle[2], body.barrel[0],
+                        body.barrel[1], body.barrel[2]);
+        else
+            std::printf("arma: %s\n", err.c_str());
+        err.clear();
+        bool loco = loadPlayerLocomotion(gd, body, &err);
+        std::printf("andar: %s, ritmo de pie %.0f u/s, agachado %.0f u/s, los ojos bajan %.1f agachado\n",
+                    loco ? "todas las animaciones" : ("faltan " + err).c_str(), body.locoSpeed[0], body.locoSpeed[1],
+                    body.crouchDrop);
+
+        // Mandos de prueba: puños delante del pecho (ejes del agarre: X derecha, Y arriba, -Z adelante)
+        BodyPoseInput in;
+        in.eye[0] = 0; in.eye[1] = 0; in.eye[2] = 120;
+        in.headYaw = 0;
+        in.feetZ = 0;
+        const float fist[9] = {1, 0, 0, 0, 0, -1, 0, 1, 0};
+        // Mano izquierda girada para mirar el Pip-Boy: el dorso de la muñeca hacia los ojos
+        const float c = std::cos(1.4f), s = std::sin(1.4f);  // ~80° alrededor del eje del brazo (adelante, +Y)
+        const float roll[9] = {c, 0, s, 0, 1, 0, -s, 0, c};
+        float watch[9];
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                watch[i * 3 + j] = roll[i * 3] * fist[j] + roll[i * 3 + 1] * fist[3 + j] + roll[i * 3 + 2] * fist[6 + j];
+        // Apuntar: mano derecha a la altura del pecho, el mando inclinado como se sujeta al apuntar (los dedos
+        // del agarre, F, van rectos adelante: el mando se levanta kHandPitch)
+        const float pc = std::cos(0.6f), pss = std::sin(0.6f);
+        const float aim[9] = {1, 0, 0, 0, -pss, -pc, 0, pc, -pss};
+        // Andar y agacharse: velocidad del stick (adelante = +Y), fase del paso y cuánto bajan los ojos
+        struct Pose {
+            const char* name; float l[3], r[3]; const float* lr; const float* rr; bool armed;
+            float vy = 0, phase = 0, drop = 0;
+        };
+        const float crouch = body.crouchDrop > 1 ? body.crouchDrop : 40;
+        const Pose poses[] = {{"punos", {-14, 32, 75}, {14, 32, 75}, fist, fist, false},
+                              {"reloj", {-6, 26, 88}, {22, 28, 60}, watch, fist, false},
+                              {"arma", {-14, 30, 75}, {10, 38, 98}, fist, aim, true},
+                              {"andar", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 140, 0.25f, 0},
+                              {"andar2", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 140, 0.75f, 0},
+                              {"agachado", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 0, 0, crouch},
+                              {"agachado_andar", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 84, 0.25f, crouch}};
+        for (const Pose& ps : poses) {
+            in.eye[2] = 120 - ps.drop;
+            for (int h = 0; h < 2; ++h) {
+                in.hand[h] = true;
+                std::memcpy(in.handPos[h], h == 0 ? ps.l : ps.r, sizeof(ps.l));
+                in.handPos[h][2] -= ps.drop;
+                std::memcpy(in.handRot[h], h == 0 ? ps.lr : ps.rr, sizeof(fist));
+            }
+            in.weaponDrawn = ps.armed && body.hasWeapon();
+            in.vel[0] = 0;
+            in.vel[1] = ps.vy;
+            in.dt = 0;
+            BodyPoseState st;
+            st.standEye = 120;
+            st.phase = ps.phase;
+            std::vector<NifXform> world;
+            posePlayerBody(body, st, in, 0, world);
+            std::printf("%s: agachado %.2f, andando %.2f, fase %.2f\n", ps.name, st.crouch, st.move, st.phase);
+            for (int h = 0; h < 2; ++h) {
+                const float* hp = world[size_t(body.hand[h])].t;
+                const float* up = world[size_t(body.upper[h])].t;
+                const float* fp = world[size_t(body.fore[h])].t;
+                auto dist = [](const float* a, const float* b) {
+                    return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+                };
+                std::printf("%s, mano %s: hombro (%.0f %.0f %.0f) codo (%.0f %.0f %.0f) muñeca (%.0f %.0f %.0f), "
+                            "muñeca-agarre %.1f\n", ps.name, h == 0 ? "izq" : "der", up[0], up[1], up[2], fp[0], fp[1],
+                            fp[2], hp[0], hp[1], hp[2], dist(hp, in.handPos[h]));
+                // Hacia dónde quedan los dedos y el lado del índice (con los puños: adelante +Y y arriba +Z)
+                const char* sn = h == 0 ? "L" : "R";
+                int mid = body.rig.skeleton->findNode(std::string("Bip01 ") + sn + " Finger2");
+                int i1 = body.rig.skeleton->findNode(std::string("Bip01 ") + sn + " Finger1");
+                int i4 = body.rig.skeleton->findNode(std::string("Bip01 ") + sn + " Finger4");
+                auto nd = [](const float* a, const float* b, float* o) {
+                    float l = 0;
+                    for (int k = 0; k < 3; ++k) { o[k] = a[k] - b[k]; l += o[k] * o[k]; }
+                    l = std::sqrt(l);
+                    for (int k = 0; k < 3; ++k) o[k] /= l > 0 ? l : 1;
+                };
+                float fw[3], sd[3];
+                nd(world[size_t(mid)].t, hp, fw);
+                nd(world[size_t(i1)].t, world[size_t(i4)].t, sd);
+                std::printf("      dedos (%.2f %.2f %.2f), meñique->índice (%.2f %.2f %.2f)\n", fw[0], fw[1], fw[2], sd[0],
+                            sd[1], sd[2]);
+            }
+            // Piel en la CPU (como el shader) y vista previa
+            CellScene sc;
+            NifModel posed;
+            std::vector<NifXform> pal;
+            std::vector<int> st2;
+            for (size_t i = 0; i < body.model.shapes.size(); ++i) {
+                if (!body.visible[i]) continue;
+                NifShape sh = body.model.shapes[i];
+                skinPalette(sh.skin, world, pal);
+                size_t nv = sh.rawPositions.size() / 3;
+                sh.positions.assign(nv * 3, 0.0f);
+                for (size_t v = 0; v < nv; ++v) {
+                    float tw = 0;
+                    for (int k = 0; k < 4; ++k) tw += std::max(0.0f, sh.skin.vWeight[v * 4 + k]);
+                    for (int k = 0; k < 4; ++k) {
+                        float w = std::max(0.0f, sh.skin.vWeight[v * 4 + k]) / (tw > 0 ? tw : 1);
+                        if (w <= 0) continue;
+                        float o[3];
+                        pal[sh.skin.vBone[v * 4 + k]].apply(&sh.rawPositions[v * 3], o);
+                        for (int q = 0; q < 3; ++q) sh.positions[v * 3 + q] += w * o[q];
+                    }
+                }
+                posed.shapes.push_back(std::move(sh));
+                st2.push_back(body.shapeTexture[i]);
+            }
+            if (in.weaponDrawn) {
+                // Arma: formas rígidas llevadas con el nodo Weapon
+                const NifXform& wx = world[size_t(body.weaponBone)];
+                for (size_t i = 0; i < body.weapon.shapes.size(); ++i) {
+                    NifShape sh = body.weapon.shapes[i];
+                    for (size_t v = 0; v * 3 < sh.positions.size(); ++v) {
+                        float o[3];
+                        wx.apply(&sh.positions[v * 3], o);
+                        std::memcpy(&sh.positions[v * 3], o, sizeof(o));
+                    }
+                    for (size_t v = 0; v * 3 < sh.normals.size(); ++v) {
+                        float o[3];
+                        wx.applyDir(&sh.normals[v * 3], o);
+                        std::memcpy(&sh.normals[v * 3], o, sizeof(o));
+                    }
+                    sh.skinned = false;
+                    posed.shapes.push_back(std::move(sh));
+                    st2.push_back(body.weaponTexture[i]);
+                }
+                float mz[3], b0[3] = {0, 0, 0}, o0[3];
+                wx.apply(body.muzzle, mz);
+                wx.apply(b0, o0);
+                float d[3] = {mz[0] - o0[0], mz[1] - o0[1], mz[2] - o0[2]};
+                float dl = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                float bw[3];
+                wx.applyDir(body.barrel, bw);
+                float bl = std::sqrt(bw[0] * bw[0] + bw[1] * bw[1] + bw[2] * bw[2]);
+                std::printf("      arma: boca (%.0f %.0f %.0f), cañón hacia (%.2f %.2f %.2f) (adelante = 0 1 0)\n", mz[0],
+                            mz[1], mz[2], bw[0] / bl, bw[1] / bl, bw[2] / bl);
+                (void)dl;
+            }
+            sc.models.push_back(std::move(posed));
+            sc.shapeTexture.push_back(st2);
+            sc.modelRig.push_back(-1);
+            sc.textures = body.textures;
+            Placement p;
+            p.model = 0;
+            std::memset(p.m, 0, sizeof(p.m));
+            p.m[0] = p.m[5] = p.m[10] = p.m[15] = 1;
+            p.center[2] = 80;
+            p.radius = 150;
+            sc.placements.push_back(p);
+            for (float& a : sc.ambient) a = 0.6f;
+            sc.directional[0] = sc.directional[1] = sc.directional[2] = 0.5f;
+            sc.directionalDir[0] = 0.3f; sc.directionalDir[1] = 0.5f; sc.directionalDir[2] = 0.8f;
+            std::vector<Image> imgs(sc.textures.size());
+            std::vector<uint8_t> buf;
+            for (size_t i = 0; i < sc.textures.size(); ++i)
+                if (gd.read(sc.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 512);
+            PreviewCamera front;
+            front.pos[0] = 40; front.pos[1] = 170; front.pos[2] = 100;
+            front.heading = 3.14159265f + 0.23f;
+            front.pitch = -0.1f;
+            front.fovDeg = 60;
+            renderPreview(sc, imgs, front, 800, 800, outBase + "_" + ps.name + "_frente.png");
+            PreviewCamera eye;
+            std::memcpy(eye.pos, in.eye, sizeof(eye.pos));
+            eye.heading = 0;
+            eye.pitch = -0.75f;
+            eye.fovDeg = 100;
+            renderPreview(sc, imgs, eye, 800, 800, outBase + "_" + ps.name + "_ojos.png");
+            if (ps.vy > 0 || ps.drop > 0) {  // de lado, el cuerpo entero: las piernas
+                PreviewCamera side;
+                side.pos[0] = 190; side.pos[1] = 10; side.pos[2] = 70;
+                side.heading = -1.5707963f;
+                side.pitch = -0.05f;
+                side.fovDeg = 55;
+                renderPreview(sc, imgs, side, 800, 800, outBase + "_" + ps.name + "_cuerpo_lado.png");
+            } else if (in.weaponDrawn) {  // de lado y de cerca: cómo empuña la mano
+                PreviewCamera side;
+                side.pos[0] = in.handPos[1][0] + 45; side.pos[1] = in.handPos[1][1] + 5; side.pos[2] = in.handPos[1][2] + 5;
+                side.heading = -1.5707963f;
+                side.pitch = -0.1f;
+                side.fovDeg = 50;
+                renderPreview(sc, imgs, side, 800, 800, outBase + "_" + ps.name + "_lado.png");
+            }
+        }
+        std::printf("PNG: %s_*.png (%.1f s)\n", outBase.c_str(), secs());
+        return 0;
+    }
+
+    if (cmd == "weaps") {
+        // f3info weaps <carpeta Data> [filtro]: armas (WEAP) con su editor ID y su modelo
+        if (argc < 3) return usage();
+        std::string dir = argv[2];
+        std::string filter = argc > 3 ? argv[3] : "";
+        for (char& ch : filter) ch = char(std::tolower(uint8_t(ch)));
+        EsmFile esm;
+        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        for (const Record& r : esm.records()) {
+            if (r.type != fourcc("WEAP")) continue;
+            std::string ed = esm.editorId(r), low = ed;
+            for (char& ch : low) ch = char(std::tolower(uint8_t(ch)));
+            if (!filter.empty() && low.find(filter) == std::string::npos) continue;
+            std::string model;
+            if (esm.subRecords(r, subs, scratch))
+                for (const SubRecord& s : subs)
+                    if (s.type == fourcc("MODL")) { model.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size)); break; }
+            std::printf("%08X %-32s %s\n", r.formId, ed.c_str(), model.c_str());
+        }
         return 0;
     }
 
@@ -669,5 +954,8 @@ int main(int argc, char** argv) {
     // Exteriores: worlds, exterior, extrender, lod, extdoors (tools/f3info_exterior.cpp)
     int exteriorCommand(const std::string& cmd, int argc, char** argv);
     if (int r = exteriorCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
+    // Misiones, diálogos y guiones (tools/f3script.cpp)
+    int scriptCommand(const std::string& cmd, int argc, char** argv);
+    if (int r = scriptCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     return usage();
 }

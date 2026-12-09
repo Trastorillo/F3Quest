@@ -32,7 +32,9 @@ public:
     // Modelo en el primer fotograma de la animación de reposo (espacio del actor: pies en el origen, Z arriba,
     // mirando a +Y). Todas las formas llevan piel (las rígidas, con un solo hueso) y skin.node apunta a los nodos
     // de rig.skeleton, para poder animarlas. key: identifica la combinación de piezas. scale: altura de la raza.
-    bool build(const Record& npc, NifModel& out, std::string& key, float& scale, ActorRig& rig, std::string* why = nullptr);
+    // extraItems: objetos que se ponen antes que los del inventario (la ropa del jugador, que el juego le da por guion)
+    bool build(const Record& npc, NifModel& out, std::string& key, float& scale, ActorRig& rig, std::string* why = nullptr,
+               const std::vector<uint32_t>* extraItems = nullptr);
     // Criatura (CREA): esqueleto (MODL), piezas del cuerpo (NIFZ) y su animación de reposo, si la tiene.
     // Mismo resultado que build(): espacio de la criatura, formas con piel y skin.node apuntando al esqueleto.
     // scale: escala base de la criatura (BNAM).
