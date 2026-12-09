@@ -17,6 +17,7 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 | Tarea | Quién | Rama | Estado | Ficheros |
 |---|---|---|---|---|
 | CG01 «Baby Steps»: del final de CG00 al primer año (pantalla del salto de tiempo, jugador bebé, paquetes de IA mínimos) | Claude (hilo cg01) | `claude/cg01-*` | En curso | `src/world/game_world.*`, `src/script/*`, `android/main.cpp` |
+| Mundo exterior completo: clima y hora (CLMT/WTHR, cielo), NPC animados y luces fuera, árboles y huecos del LOD, sonido según hora y clima | Claude (hilo exterior) | `claude/exterior-*` | En curso | `src/world/exterior.*`, `android/exterior_gl.*`, `src/world/weather.*`, `src/audio/*`, `android/audio_android.*` |
 
 ## Hecho y en `main`
 
@@ -32,9 +33,8 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 ## Pendientes (sin asignar, por orden)
 
 1. CG02–CG04: el resto de la infancia en el Refugio (cumpleaños, G.O.A.T., huida con combate).
-2. Clima y hora del día en el exterior (ahora, luz fija de mediodía; nadie lo ha empezado).
-3. Caras con FaceGen y editor de cara (`ShowRaceMenu`).
-4. Criaturas: comprobarlas en las gafas (`f3info creatures`).
-5. Menú del Pip-Boy sobre el modelo del brazo.
-6. Sonido: pasos, reverberación, radio.
-7. Vídeos de los saltos de tiempo (ahora, un cartel con texto).
+2. Caras con FaceGen y editor de cara (`ShowRaceMenu`).
+3. Criaturas: comprobarlas en las gafas (`f3info creatures`).
+4. Menú del Pip-Boy sobre el modelo del brazo.
+5. Sonido: pasos, reverberación, radio.
+6. Vídeos de los saltos de tiempo (ahora, un cartel con texto).
