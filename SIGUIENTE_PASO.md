@@ -13,6 +13,10 @@ pistola de 10 mm, andar y agacharse. Lo que sigue, por orden de interés:
    (`f3info partida`) y está montado en las gafas: voces, subtítulos, elección de sexo con una caja de botones y
    carteles para el editor de cara y los vídeos. Falta probarlo en las gafas; después, efectos de imagen,
    paquetes de IA y CG01.
+0b. **Rendimiento (9 de diciembre de 2026):** los interiores descartan lo que queda fuera de la vista de cada ojo
+   (`android/frustum.h`, el mismo recorte que el exterior) y hay foveación fija alta y dinámica (`XR_FB_foveation`).
+   Cada 5 s el registro escribe `rendimiento: fps, CPU ms, pintadas/descartadas por ojo` (`adb logcat -s F3Quest`).
+   Si sigue sin llegar a 72, el siguiente paso es la reproyección con profundidad de opengp-quest (`reproj.cpp`).
 1. Exterior: clima (CLMT/WTHR) y hora del día en vez de la luz fija de mediodía; los sonidos de la región
    según el tiempo y la hora (RDSD trae indicadores que ahora no se miran); árboles lejanos del LOD.
 2. Caras con FaceGen. Ahora todos tienen la cara por defecto de la raza.

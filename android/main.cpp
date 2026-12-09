@@ -15,6 +15,7 @@
 #include <atomic>
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <cstring>
 #include <strings.h>
 #include <memory>
@@ -32,6 +33,7 @@
 #include "world/collision.h"
 #include "world/door_anim.h"
 #include "world/player_body.h"
+#include "frustum.h"
 #include "game_vr.h"
 #include "pipboy.h"
 #include "exterior_gl.h"
@@ -335,6 +337,16 @@ struct App {
     GameVr game;
     bool newGame = false;
     GameVrInput gameInput;
+    // Rendimiento: se escribe en el registro cada 5 s (ms de CPU por fotograma, intervalo entre fotogramas,
+    // colocaciones pintadas y descartadas por ojo)
+    struct Perf {
+        double cpuMs = 0, maxCpuMs = 0, intervalMs = 0;
+        int frames = 0;
+        long drawn = 0, culled = 0;
+        XrTime lastDisplay = 0;
+        double windowStart = 0;
+    } perf;
+    bool foveation = false;
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
     bool useLatched = false;
     int aimedDoor = -1;
@@ -763,7 +775,26 @@ bool initXr(App& app) {
         li.applicationContext = app.android->activity->clazz;
         initLoader((const XrLoaderInitInfoBaseHeaderKHR*)&li);
     }
-    const char* exts[] = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME};
+    // Foveación fija (XR_FB_foveation): menos resolución en los bordes de la imagen, si el sistema la tiene
+    std::vector<const char*> exts = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME};
+    {
+        uint32_t n = 0;
+        xrEnumerateInstanceExtensionProperties(nullptr, 0, &n, nullptr);
+        std::vector<XrExtensionProperties> props(n, {XR_TYPE_EXTENSION_PROPERTIES});
+        xrEnumerateInstanceExtensionProperties(nullptr, n, &n, props.data());
+        auto has = [&](const char* name) {
+            for (const auto& p : props)
+                if (!std::strcmp(p.extensionName, name)) return true;
+            return false;
+        };
+        if (has(XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME) && has(XR_FB_FOVEATION_EXTENSION_NAME) &&
+            has(XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME)) {
+            exts.push_back(XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME);
+            exts.push_back(XR_FB_FOVEATION_EXTENSION_NAME);
+            exts.push_back(XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME);
+            app.foveation = true;
+        }
+    }
     XrInstanceCreateInfoAndroidKHR android{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     android.applicationVM = app.android->activity->vm;
     android.applicationActivity = app.android->activity->clazz;
@@ -773,8 +804,8 @@ bool initXr(App& app) {
     ci.applicationInfo.applicationVersion = 1;
     std::strcpy(ci.applicationInfo.engineName, "F3Quest");
     ci.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 34);
-    ci.enabledExtensionCount = 2;
-    ci.enabledExtensionNames = exts;
+    ci.enabledExtensionCount = uint32_t(exts.size());
+    ci.enabledExtensionNames = exts.data();
     if (!xrOk(xrCreateInstance(&ci, &app.instance), "xrCreateInstance")) return false;
 
     XrSystemGetInfo sg{XR_TYPE_SYSTEM_GET_INFO};
@@ -843,6 +874,27 @@ bool initXr(App& app) {
         glBindRenderbuffer(GL_RENDERBUFFER, sc.depth);
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, sc.width, sc.height);
         glGenFramebuffers(1, &sc.fbo);
+    }
+    // Foveación alta y dinámica: el sistema la sube hasta ese nivel solo cuando la GPU va justa
+    if (app.foveation) {
+        PFN_xrCreateFoveationProfileFB createProfile = nullptr;
+        PFN_xrUpdateSwapchainFB updateSwapchain = nullptr;
+        xrGetInstanceProcAddr(app.instance, "xrCreateFoveationProfileFB", (PFN_xrVoidFunction*)&createProfile);
+        xrGetInstanceProcAddr(app.instance, "xrUpdateSwapchainFB", (PFN_xrVoidFunction*)&updateSwapchain);
+        XrFoveationLevelProfileCreateInfoFB level{XR_TYPE_FOVEATION_LEVEL_PROFILE_CREATE_INFO_FB};
+        level.level = XR_FOVEATION_LEVEL_HIGH_FB;
+        level.verticalOffset = 0;
+        level.dynamic = XR_FOVEATION_DYNAMIC_LEVEL_ENABLED_FB;
+        XrFoveationProfileCreateInfoFB pci{XR_TYPE_FOVEATION_PROFILE_CREATE_INFO_FB};
+        pci.next = &level;
+        XrFoveationProfileFB profile = XR_NULL_HANDLE;
+        app.foveation = createProfile && updateSwapchain && XR_SUCCEEDED(createProfile(app.session, &pci, &profile));
+        for (uint32_t i = 0; app.foveation && i < 2 && i < nViews; ++i) {
+            XrSwapchainStateFoveationFB st{XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB};
+            st.profile = profile;
+            if (XR_FAILED(updateSwapchain(app.swapchains[i].handle, (XrSwapchainStateBaseHeaderFB*)&st))) app.foveation = false;
+        }
+        LOGI("foveación fija: %s", app.foveation ? "alta y dinámica" : "no se pudo poner");
     }
 
     // Controles: stick izquierdo para andar, derecho para girar
@@ -1790,10 +1842,29 @@ void connectGame(App& app) {
     };
 }
 
+void notePerf(App& app, XrTime display, double cpuMs) {
+    App::Perf& P = app.perf;
+    if (P.lastDisplay) P.intervalMs += double(display - P.lastDisplay) * 1e-6;
+    P.lastDisplay = display;
+    P.cpuMs += cpuMs;
+    P.maxCpuMs = std::max(P.maxCpuMs, cpuMs);
+    ++P.frames;
+    double now = double(display) * 1e-9;
+    if (P.windowStart == 0) P.windowStart = now;
+    if (now - P.windowStart < 5.0 || P.frames < 2) return;
+    LOGI("rendimiento: %.1f fps, CPU %.1f ms (máx. %.1f), por ojo %ld pintadas y %ld descartadas, foveación %s",
+         1000.0 / (P.intervalMs / (P.frames - 1)), P.cpuMs / P.frames, P.maxCpuMs, P.drawn / (2 * P.frames),
+         P.culled / (2 * P.frames), app.foveation ? "sí" : "no");
+    P = App::Perf{};
+    P.lastDisplay = display;
+    P.windowStart = now;
+}
+
 void renderFrame(App& app) {
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState fs{XR_TYPE_FRAME_STATE};
     if (XR_FAILED(xrWaitFrame(app.session, &wi, &fs))) return;
+    auto cpuStart = std::chrono::steady_clock::now();
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
     xrBeginFrame(app.session, &bi);
 
@@ -1901,6 +1972,7 @@ void renderFrame(App& app) {
                 glUniform1i(app.uTex, 0);
                 glActiveTexture(GL_TEXTURE0);
                 Mat4 vp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose) * w2s;
+                const Frustum fr(vp.m);
                 const f3::CellScene& scene = app.loaded->scene;
                 const auto& placements = scene.placements;
                 glUniform3fv(app.uAmbient, 1, scene.ambient);
@@ -1920,6 +1992,12 @@ void renderFrame(App& app) {
                     }
                     for (const f3::Placement& p : placements) {
                         if (p.hidden) continue;
+                        // Fuera de la vista de este ojo: no se pinta (margen para las animaciones y las puertas)
+                        if (p.radius > 0 && !fr.sphere(p.center, p.radius * 1.2f + 20.0f)) {
+                            if (pass == 0) ++app.perf.culled;
+                            continue;
+                        }
+                        if (pass == 0) ++app.perf.drawn;
                         const auto& shapes = app.models[size_t(p.model)];
                         bool any = false;
                         for (const GpuShape& g : shapes) any |= (g.blend == (pass == 1));
@@ -2018,6 +2096,8 @@ void renderFrame(App& app) {
     ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     ei.layerCount = render ? 1 : 0;
     ei.layers = layers;
+    notePerf(app, fs.predictedDisplayTime,
+             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cpuStart).count());
     xrEndFrame(app.session, &ei);
 }
 
