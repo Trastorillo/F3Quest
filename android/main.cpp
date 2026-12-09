@@ -1781,10 +1781,11 @@ void connectGame(App& app) {
     app.game.onEnableRef = [&app](uint32_t ref, bool on) {
         int pi = placementOfRef(app, ref);
         if (pi < 0) {
-            if (on) LOGI("partida: %08X aparece, pero no está montada en la celda (los desactivados al empezar no se cargan)", ref);
+            if (on) LOGI("partida: %08X aparece, pero no está montada en esta celda", ref);
             return;
         }
-        app.loaded->scene.placements[size_t(pi)].hidden = !on;
+        f3::Placement& p = app.loaded->scene.placements[size_t(pi)];
+        p.hidden = p.disabled = !on;
         app.loaded->collision.setActors(app.loaded->scene);
     };
 }

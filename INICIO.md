@@ -128,8 +128,9 @@ Orden: `f3info opcount <esm> CG00 CG01 CG02 CG03 CG04 CGTutorial --celdas Vault1
   - la tipografía de 5×7 del Pip-Boy pasa a `vr_text` (con `'`, `"`, `;`, `=`, `*`, `&`, `#`).
 - Pendiente en las gafas: los efectos de imagen (`ApplyImageSpaceModifier`: pantalla en negro al principio,
   fundido en blanco), la sangre en pantalla, la postura del bebé (el jugador está de pie junto a la cama), las
-  animaciones (`PlayGroup`, paquetes) y los NPC desactivados al empezar, que no se cargan (CG01DadREF aparece en
-  la etapa 80, pero no se ve hasta CG01).
+  animaciones (`PlayGroup`, paquetes) y la postura del bebé.
+- Los NPC desactivados al empezar se cargan ocultos (47 en Vault101d: unos 580.000 triángulos en total en vez de
+  204.000) y `Enable` los muestra; los demás objetos desactivados siguen sin cargarse.
 - Después de CG00 sigue CG01 (cartel "1 year later" y `SetPCToddler`): ahí ya hacen falta paquetes de IA.
 
 ## Siguiente paso (donde se pausó)
@@ -148,7 +149,7 @@ Orden: `f3info opcount <esm> CG00 CG01 CG02 CG03 CG04 CGTutorial --celdas Vault1
 4. ~~**Arranque de partida nueva en las gafas.**~~ Hecho (ver "Mundo y partida nueva"): diálogo en VR con
    subtítulos, voz y opciones TCLT; Enable/Disable y MoveTo. Falta probarlo en las gafas.
 5. **Siguiente:** efectos de imagen de CG00 (negro y fundidos), paquetes de IA y `PlayGroup` para la coreografía,
-   cargar los NPC desactivados al empezar, y seguir con CG01 (bebé que anda: `SetPCToddler`, escala 0,4).
+   y seguir con CG01 (bebé que anda: `SetPCToddler`, escala 0,4).
 
 ## Lo más difícil
 

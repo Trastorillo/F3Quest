@@ -45,7 +45,8 @@ struct Placement {
     float radius = 0;
     int lights[kMaxLightsPerObject];  // índices en CellScene::lights que le afectan (las más fuertes)
     int lightCount = 0;
-    bool hidden = false;  // puerta abierta: no se pinta ni choca
+    bool hidden = false;  // puerta abierta o personaje desactivado: no se pinta ni choca
+    bool disabled = false;  // personaje desactivado (al empezar o con Disable); Enable lo muestra
     bool actor = false;   // personaje (NPC)
     float animPhase = 0;  // desfase de la animación (s), para que no se muevan todos a la vez
     uint32_t refId = 0, baseId = 0;  // referencia (REFR/ACHR) y objeto base, para depurar
