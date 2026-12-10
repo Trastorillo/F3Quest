@@ -18,6 +18,11 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 |---|---|---|---|---|
 | CG01 «Baby Steps»: del final de CG00 al primer año (pantalla del salto de tiempo, jugador bebé, paquetes de IA mínimos) | Claude (hilo cg01) | `claude/cg01-*` | En curso | `src/world/game_world.*`, `src/script/*`, `android/main.cpp` |
 | Mundo exterior completo: clima y hora (CLMT/WTHR, cielo), NPC animados y luces fuera, árboles y huecos del LOD, sonido según hora y clima | Claude (hilo exterior) | `claude/exterior-*` | En curso | `src/world/exterior.*`, `android/exterior_gl.*`, `src/world/weather.*`, `src/audio/*`, `android/audio_android.*` |
+| Comienzo completo hasta salir del Refugio: rama de integración (CG01 + exterior + lo de abajo) | Coordinador | `claude/inicio-completo` | Juntando ramas; prueba en las gafas al final | — |
+| CG02–CG04: cumpleaños, G.O.A.T., huida hasta salir del Refugio | Claude (hilo infancia) | `claude/infancia-*` | En curso | `src/world/game_world.*`, `src/script/*`, `src/world/quest.*`, `android/main.cpp`, `android/game_vr.*`, cabecera de enganches |
+| Personaje: SPECIAL, habilidades, inventario, libro S.P.E.C.I.A.L., habilidades destacadas, Pip-Boy | Claude (hilo personaje) | `claude/personaje-*` | En curso | `src/world/player_stats.*`, `src/world/inventory.*`, `android/pipboy.*` |
+| Combate: armas, daño, muerte, IA de combate | Claude (hilo combate) | `claude/combate-*` | En curso | `src/world/combat*.*`, parte del arma en `player_body.*`, rayos en `collision.*` |
+| Caras FaceGen y editor de cara (`ShowRaceMenu`) | Claude (hilo caras) | `claude/caras-*` | En curso | `src/world/facegen.*`, `android/race_menu.*`, `src/world/actor.*` |
 
 ## Hecho y en `main`
 
