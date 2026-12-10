@@ -10,6 +10,7 @@
 //   f3info etapa <esm> <misión> <n>           ejecuta en seco una etapa: lo que haría en el mundo
 //   f3info partida <esm> [segundos] [paso] [--mujer] [--hasta CG02]  partida nueva desde CG00 con el mundo (game_world)
 //   f3info refs <esm> <celda> [filtro]        referencias de una celda: base, posición, caja de disparo (XPRM)
+//   f3info pack <esm> <filtro>               paquetes de IA cuyo EditorID contiene el filtro: tipo, sitio, objetivo
 //   f3info vmcheck <esm>                      ejecuta todos los guiones en seco y cuenta los errores
 #include <algorithm>
 #include <cctype>
@@ -482,7 +483,7 @@ void printCounts(const std::map<std::string, int>& counts) {
 
 int scriptCommand(const std::string& cmd, int argc, char** argv) {
     static const std::set<std::string> mine = {"quests", "quest", "script", "dialog", "opderive", "opcount",
-                                               "scriptcheck", "usos", "etapa", "partida", "vmcheck", "refs"};
+                                               "scriptcheck", "usos", "etapa", "partida", "vmcheck", "refs", "pack"};
     if (!mine.count(cmd)) return -1;
     if (argc < 3) return 2;
     EsmFile esm;
@@ -524,22 +525,36 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::set<uint32_t> announced;
         float menuTime = 0;
         // Piloto automático (CG01 en adelante): con los controles activados, el jugador anda hacia el primer
-        // objetivo mostrado y sin cumplir que tiene destino, y lo activa al llegar si tiene OnActivate. Si ningún
-        // objetivo tiene destino, va al disparador más cercano en el que aún no ha estado.
-        std::set<uint32_t> visited, activated;
+        // objetivo mostrado y sin cumplir que tiene destino y lo activa al llegar (a un personaje, le habla). Si
+        // un objetivo tiene varios destinos, va de uno en uno. Si ningún objetivo tiene destino, va al disparador
+        // más cercano en el que aún no ha estado. En los menús de diálogo elige la primera opción que aún no ha
+        // elegido (y si ya las ha probado todas, la última: adiós).
+        std::set<uint32_t> visited;
+        std::map<uint32_t, float> activatedAt;
+        std::set<std::string> chosen;
         uint32_t lastTarget = 0;
+        const Quest* cg01 = db.questByEdid("CG01");
         auto autopilot = [&]() {
             for (uint32_t tr : world.triggers())
                 if (world.playerInside(tr)) visited.insert(tr);
-            if (world.menuOpen() || !world.controlsEnabled() || !world.quests().stageDone(db.questByEdid("CG01")->formId, 0))
+            if (world.menuOpen() || !world.controlsEnabled() || world.conversationWith() ||
+                (cg01 && !world.quests().stageDone(cg01->formId, 0)))
                 return;
             uint32_t target = 0;
             for (const auto& k : world.objectivesShown()) {
                 if (world.objectivesDone().count(k) || target) continue;
                 auto qi = db.quests.find(k.first);
                 if (qi == db.quests.end()) continue;
-                for (const QuestObjective& o : qi->second.objectives)
-                    if (uint32_t(o.index) == k.second && !o.targets.empty()) target = o.targets[0].ref;
+                for (const QuestObjective& o : qi->second.objectives) {
+                    if (uint32_t(o.index) != k.second) continue;
+                    for (const auto& tg : o.targets) {
+                        if (!world.enabled(tg.ref) || world.combatHooks().isDead(tg.ref)) continue;
+                        auto a = activatedAt.find(tg.ref);
+                        if (a != activatedAt.end() && view.t - a->second < 20.0f) continue;
+                        target = tg.ref;
+                        break;
+                    }
+                }
             }
             float me[3], to[3];
             world.refPos(QuestRuntime::kPlayerRef, me);
@@ -557,15 +572,19 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 lastTarget = target;
             }
             float dx = to[0] - me[0], dy = to[1] - me[1], d = std::hypot(dx, dy);
-            bool usable = world.hasActivate(target);
+            bool usable = world.hasActivate(target) || world.isActor(target);
+            float speed = world.playerToddler() ? 100.0f : 250.0f;
             if (d > 30.0f) {
-                float s = std::min(d - 29.0f, 100.0f * step);  // un bebé no corre: 100 unidades/s
+                float s = std::min(d - 29.0f, speed * step);
                 me[0] += dx / d * s;
                 me[1] += dy / d * s;
+                me[2] += (to[2] - me[2]) * std::min(1.0f, s / std::max(d, 1.0f));
                 world.setPlayerPos(me, std::atan2(dx, dy));
             }
-            if (usable && d < 60.0f && activated.insert(target).second) {
+            auto a = activatedAt.find(target);
+            if (usable && d < 90.0f && (a == activatedAt.end() || view.t - a->second >= 20.0f)) {
                 std::printf("[%6.2f]   (piloto) el jugador activa %s\n", view.t, formName(esm, target).c_str());
+                activatedAt[target] = view.t;
                 world.activate(target);
             }
         };
@@ -576,7 +595,17 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 menuTime += step;
                 if (menuTime > 1.0f) {
                     const MessageBox& m = world.menu();
-                    world.pressButton(female && m.kind == MessageBox::kMessage && m.buttons.size() == 2 ? 1 : 0);
+                    int b = female && m.kind == MessageBox::kMessage && m.buttons.size() == 2 ? 1 : 0;
+                    if (m.kind == MessageBox::kDialogue) {
+                        b = int(m.buttons.size()) - 1;
+                        for (size_t i = 0; i < m.buttons.size(); ++i)
+                            if (!chosen.count(m.title + "|" + m.buttons[i])) {
+                                b = int(i);
+                                break;
+                            }
+                        chosen.insert(m.title + "|" + m.buttons[size_t(b)]);
+                    }
+                    world.pressButton(b);
                     menuTime = 0;
                 }
             }
@@ -606,6 +635,38 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     view.missing, world.playerFemale() ? "mujer" : "hombre");
         std::printf("aún sin hacer: ");
         printCounts(world.unsupported());
+        return 0;
+    }
+
+    if (cmd == "pack") {
+        if (argc < 4) return 2;
+        std::string filt = lower(argv[3]);
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        for (const Record& r : esm.records()) {
+            if (r.type != fourcc("PACK")) continue;
+            std::string e = esm.editorId(r);
+            if (lower(e).find(filt) == std::string::npos || !esm.subRecords(r, subs, scratch)) continue;
+            std::printf("%s %08X:", e.c_str(), r.formId);
+            int ctda = 0;
+            for (const SubRecord& sr : subs) {
+                uint32_t a = sr.size >= 4 ? uint32_t(sr.data[0] | sr.data[1] << 8 | sr.data[2] << 16 | uint32_t(sr.data[3]) << 24) : 0;
+                auto u32 = [&](size_t o) { return sr.size >= o + 4 ? uint32_t(sr.data[o] | sr.data[o + 1] << 8 | sr.data[o + 2] << 16 | uint32_t(sr.data[o + 3]) << 24) : 0u; };
+                if (sr.type == fourcc("PKDT") && sr.size >= 5) std::printf(" tipo %d banderas %08X", sr.data[4], a);
+                else if (sr.type == fourcc("PLDT")) std::printf(" sitio %d %s r=%d", int(a), formName(esm, u32(4)).c_str(), int(u32(8)));
+                else if (sr.type == fourcc("PLD2")) std::printf(" sitio2 %d %s", int(a), formName(esm, u32(4)).c_str());
+                else if (sr.type == fourcc("PTDT")) std::printf(" objetivo %d %s n=%d", int(a), formName(esm, u32(4)).c_str(), int(u32(8)));
+                else if (sr.type == fourcc("PSDT") && sr.size >= 8) std::printf(" horario mes%d dia%d hora%d dur%d", int8_t(sr.data[0]), int8_t(sr.data[1]), int8_t(sr.data[2]), int(u32(4)));
+                else if (sr.type == fourcc("PKDD") && sr.size >= 8) std::printf(" diálogo tema %s", formName(esm, u32(4)).c_str());
+                else if (sr.type == fourcc("PKW3") || sr.type == fourcc("PKFD") || sr.type == fourcc("PKPT") || sr.type == fourcc("PKED") || sr.type == fourcc("PUID") || sr.type == fourcc("IDLA") || sr.type == fourcc("PKE2"))
+                    std::printf(" %s(%u)", fourccStr(sr.type).c_str(), sr.size);
+                else if (sr.type == fourcc("CTDA")) ++ctda;
+                else if (sr.type == fourcc("POBA") || sr.type == fourcc("POEA") || sr.type == fourcc("POCA")) std::printf(" %s", fourccStr(sr.type).c_str());
+                else if (sr.type == fourcc("INAM") && sr.size >= 4 && a) std::printf(" INAM %s", formName(esm, a).c_str());
+                else if (sr.type == fourcc("TNAM") && sr.size >= 4 && a) std::printf(" TNAM %s", formName(esm, a).c_str());
+            }
+            std::printf(" condiciones %d\n", ctda);
+        }
         return 0;
     }
 

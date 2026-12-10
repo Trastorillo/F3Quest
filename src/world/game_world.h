@@ -14,6 +14,7 @@
 
 #include "data/esm.h"
 #include "script/quest_runtime.h"
+#include "world/hooks.h"
 #include "world/quest.h"
 
 namespace f3 {
@@ -58,10 +59,26 @@ public:
     virtual void setOpenState(uint32_t ref, bool open) { (void)ref; (void)open; }
     // El jugador cambia de tamaño (SetScale: 0,4 de bebé) o anda como un bebé (SetPCToddler)
     virtual void playerScale(float scale, bool toddler) { (void)scale; (void)toddler; }
+    // AgeRace: el jugador crece o vuelve a ser niño (age -1 niño, 0 adulto). La altura de los ojos y el cuerpo.
+    virtual void playerAge(bool child) { (void)child; }
+    // Efecto de imagen (ApplyImageSpaceModifier / imod): fundidos, destello de la cámara... on=false lo quita
+    virtual void imageEffect(uint32_t imad, const std::string& edid, bool on) { (void)imad; (void)edid; (void)on; }
+    // Un personaje hace una animación suelta (PlayGroup / PlayIdle): nombre del grupo o EditorID del IDLE
+    virtual void playAnim(uint32_t ref, const std::string& anim) { (void)ref; (void)anim; }
+    // Un personaje se sienta (furniture != 0) o se levanta (0)
+    virtual void sit(uint32_t ref, uint32_t furniture) { (void)ref; (void)furniture; }
+    // Aparece una referencia nueva (PlaceAtMe): base y sitio
+    virtual void placed(uint32_t ref, uint32_t base, const float pos[3], const float rot[3]) {
+        (void)ref; (void)base; (void)pos; (void)rot;
+    }
+    // Un personaje muere (para tumbarlo)
+    virtual void actorDied(uint32_t ref) { (void)ref; }
+    // Se termina la creación de personaje: SetInCharGen 0 y StartQuest MS16 (la vista puede guardar la partida)
+    virtual void charGenDone() {}
     virtual void log(const std::string& s) { (void)s; }
 };
 
-class GameWorld : public WorldHost {
+class GameWorld : public WorldHost, public WorldQuery, public WorldEvents {
 public:
     GameWorld(const EsmFile& esm, const QuestDb& db, GameView& view);
 
@@ -81,21 +98,23 @@ public:
     bool activate(uint32_t ref);
     // Lo que se puede activar en la celda del jugador sin ser puerta ni personaje (el libro de CG01...)
     std::vector<uint32_t> usables();
-    bool refPos(uint32_t ref, float out[3]);
     // Disparadores (cajas XPRM con guion) de la celda del jugador, y si el jugador está dentro
     std::vector<uint32_t> triggers() const;
     bool playerInside(uint32_t trigger) const;
     bool hasActivate(uint32_t ref);
+    // Conversación con el jugador (activar a un personaje): saludo y menú de temas. 0: tema GREETING.
+    bool startConversation(uint32_t speaker, uint32_t topic);
+    uint32_t conversationWith() const { return conversation_; }
     // Objetivos (misión, índice) mostrados y cumplidos
     const std::set<std::pair<uint32_t, uint32_t>>& objectivesShown() const { return objectivesShown_; }
     const std::set<std::pair<uint32_t, uint32_t>>& objectivesDone() const { return objectivesDone_; }
     float playerScale() const { return scale_; }
     bool playerToddler() const { return toddler_; }
 
-    bool menuOpen() const { return menu_.kind != MessageBox::kNotification && !menu_.buttons.empty(); }
+    bool menuOpen() const { return hookMenu_ || menu_.kind != MessageBox::kNotification && !menu_.buttons.empty(); }
     const MessageBox& menu() const { return menu_; }
     bool controlsEnabled() const { return controls_; }
-    uint32_t playerCell() const { return player().cell; }
+    uint32_t playerCellId() const { return player().cell; }
     std::string cellName(uint32_t cell) const;
     QuestRuntime& quests() { return rt_; }
     const QuestRuntime& quests() const { return rt_; }
@@ -103,21 +122,75 @@ public:
     const std::map<std::string, int>& unsupported() const { return unsupported_; }
     bool playerFemale() const { return female_; }
 
+    // Enchufes de los otros hilos (hooks.h). Los nulos usan la versión por defecto.
+    void setHooks(const GameHooks& h);
+    ActorHooks& actorHooks() { return *hooks_.actors; }
+    CombatHooks& combatHooks() { return *hooks_.combat; }
+    // Un menú de los enchufes (editor de cara...) está abierto: el mundo está en MenuMode
+    bool hookMenuOpen() const { return hookMenu_; }
+    bool inCharGen() const { return inCharGen_; }
+    bool playerChild() const { return child_; }
+    bool enabled(uint32_t ref);
+    // Personajes de la celda del jugador (activados o no)
+    const std::vector<uint32_t>& actorsHere() const { return actors_; }
+    // Paquete que sigue un personaje y si ya ha llegado (para el piloto de f3info)
+    uint32_t currentPackage(uint32_t actor);
+    // Para el piloto de f3info: las puertas de la celda del jugador que llevan a otra celda (XTEL)
+    std::vector<std::pair<uint32_t, uint32_t>> doorsHere();  // (puerta, celda de destino)
+    // El jugador cruza una puerta con destino (XTEL): MoveTo al otro lado. false si no tiene destino o está cerrada.
+    bool useTeleportDoor(uint32_t door);
+    bool doorLocked(uint32_t door);
+
     // WorldHost
     double call(const ScriptCall& c) override;
+
+    // WorldQuery
+    bool refPos(uint32_t ref, float out[3]) override;
+    uint32_t refBase(uint32_t ref) override;
+    uint32_t refCell(uint32_t ref) override;
+    bool refEnabled(uint32_t ref) override { return enabled(ref); }
+    bool isActor(uint32_t ref) override;
+    uint32_t playerCell() override { return player().cell; }
+    std::vector<uint32_t> actorsInPlayerCell() override;
+    int factionRank(uint32_t ref, uint32_t faction) override;
+    double actorValue(uint32_t ref, int av) override { return hooks_.actors->getAV(ref, av); }
+    std::string editorId(uint32_t form) override { return name(form); }
+
+    // WorldEvents
+    void actorDied(uint32_t ref, uint32_t killer) override;
+    void actorHit(uint32_t ref, uint32_t attacker, uint32_t weapon) override;
+    void combatStarted(uint32_t ref, uint32_t target) override;
+    void combatEnded(uint32_t ref) override;
+    void grabbed(uint32_t ref, bool grab) override;
 
 private:
     struct RefState {
         uint32_t ref = 0, base = 0, cell = 0;
         float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0};
-        bool enabled = true;
+        bool enabled = true;      // activada de verdad (la suya y la de su padre de activación)
+        bool selfEnabled = true;  // Enable/Disable sobre ella
+        uint32_t enableParent = 0;  // XESP
+        bool enableOpposite = false;
         bool actor = false;
+        bool creature = false;
+        bool child = false;       // su raza es de niño (IsChild)
+        uint32_t race = 0;
+        std::map<uint32_t, int> factions;  // SNAM de la base y AddToFaction
+        uint32_t linkedRef = 0;   // XLKR
+        uint32_t teleport = 0;    // XTEL: puerta de destino
+        float teleportPos[6] = {0, 0, 0, 0, 0, 0};
+        uint32_t talkingActor = 0;  // SetTalkingActivatorActor
+        uint32_t sittingOn = 0;   // mueble en el que está sentado
+        bool talkedToPC = false;
+        float waitLeft = 0;       // paquete de esperar: segundos que quedan
+        uint32_t arrivedAt = 0;   // paquete con el que ya ha llegado
+        bool packageTalked = false;  // paquete de diálogo: ya ha empezado a hablar
+        uint32_t talkPackage = 0;    // paquete de diálogo cuya charla está en curso
         bool female = false;
         uint32_t script = 0;     // SCRI de la base
         uint32_t voiceType = 0;  // VTCK
         uint32_t package = 0;    // AddScriptPackage
         std::string name;        // FULL de la base
-        std::map<int, double> av;  // valores de actor puestos con SetAV/ModAV
         uint32_t baseType = 0;   // tipo de registro de la base (DOOR, ACTI, NPC_...)
         // Paquetes de IA: los de la base (PKID, en orden) y el que se está siguiendo
         std::vector<uint32_t> packages;
@@ -126,6 +199,7 @@ private:
         float evalTimer = 0;
         // Puertas
         bool open = false, locked = false;
+        uint32_t lockKey = 0;
         // Disparador: caja (medias medidas, XPRM) y si el jugador está dentro
         bool trigger = false, inside = false;
         float box[3] = {0, 0, 0};
@@ -134,9 +208,15 @@ private:
     struct Package {
         uint32_t id = 0;
         uint8_t type = 0;            // 0 buscar, 1 seguir, 2 escoltar, 5 vagar, 6 viajar, 12 sandbox...
-        int32_t locType = -1;        // PLDT: 0 cerca de una referencia; otros aún no
+        int32_t locType = -1;        // PLDT: 0 cerca de una referencia, 1 de su sitio de siempre, 2 donde está, 3 del editor
         uint32_t locRef = 0;
         float radius = 0;
+        int32_t targetType = -1;     // PTDT: 0 referencia concreta, 1 objeto base, 2 tipo
+        uint32_t target = 0;         // PTDT: a quién seguir, escoltar, qué mueble usar
+        float duration = 0;          // PSDT: horas (esperar)
+        float targetDist = 0;        // PTDT: distancia (seguir, diálogo)
+        uint32_t topic = 0;          // PKDD: tema del paquete de diálogo (0: GREETING)
+        uint32_t flags = 0;          // PKDT
         std::vector<Condition> conditions;
         ScriptCode begin, end;       // POBA / POEA
     };
@@ -165,6 +245,15 @@ private:
     bool defaultActivate(uint32_t ref);
     void setOpen(uint32_t ref, bool open);
     void unsupported(const std::string& f, const ScriptCall& c);
+    void setEnabled(uint32_t ref, bool on);
+    void refreshEnabled(uint32_t ref);
+    bool computeEnabled(RefState& s);
+    void packageArrived(uint32_t actor, const Package& p);
+    bool packageGoal(RefState& a, const Package& p, float out[3], uint32_t& goalRef);
+    void openHookMenu(GameMenu menu, int arg, const std::string& title, const std::string& text);
+    uint32_t placeAtMe(uint32_t at, uint32_t base, int count);
+    uint32_t greetingTopic();
+    bool openTopicMenu(uint32_t speaker);
     std::string name(uint32_t id) const;
     void log(const std::string& s) { view_.log(s); }
 
@@ -192,6 +281,19 @@ private:
     std::set<uint32_t> activating_;    // OnActivate en curso (su Activate sin más es lo de siempre)
     float scale_ = 1;
     bool toddler_ = false;
+    bool child_ = false;      // AgeRace -1
+    bool inCharGen_ = false;
+    bool hookMenu_ = false;
+    bool crossed_ = false;
+    uint32_t conversation_ = 0;  // con quién habla el jugador (menú de temas al acabar cada frase)
+    uint32_t greeting_ = 0;
+    std::set<uint32_t> choiceTopics_;  // temas que solo salen como respuesta (TCLT) de otra INFO    // useTeleportDoor: el OnActivate de la puerta la ha cruzado
+    std::multimap<uint32_t, uint32_t> enableChildren_;  // padre de activación -> hijas
+    uint32_t nextPlaced_ = 0xFF000800;  // formID de las referencias de PlaceAtMe
+    ActorHooks defaultActors_;
+    CombatHooks defaultCombat_;
+    MenuHooks noMenus_;
+    GameHooks hooks_;
 };
 
 }  // namespace f3

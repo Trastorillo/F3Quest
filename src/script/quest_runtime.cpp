@@ -15,7 +15,7 @@ struct QuestOps {
              getQuestVariable = opcodeByName("GetQuestVariable"), getGlobalValue = opcodeByName("GetGlobalValue"),
              getSecondsPassed = opcodeByName("GetSecondsPassed"), completeQuest = opcodeByName("CompleteQuest"),
              getActionRef = opcodeByName("GetActionRef"), isActionRef = opcodeByName("IsActionRef"),
-             getSelf = opcodeByName("GetSelf");
+             getSelf = opcodeByName("GetSelf"), getScriptVariable = opcodeByName("GetScriptVariable");
 };
 const QuestOps& ops() {
     static QuestOps o;
@@ -208,10 +208,27 @@ bool QuestRuntime::blockMatches(uint16_t blockType, const std::vector<ScriptArg>
     if ((wanted == 15 || wanted == 16 || wanted == 20) && !params.empty() && params[0].kind == ScriptArg::kForm &&
         params[0].form)
         return params[0].form == blockParam_;
-    // OnActivate / OnTrigger... con parámetro: solo si quien lo hace es ese
-    if (!params.empty() && params[0].kind == ScriptArg::kForm && params[0].form && actionRef_ &&
-        (wanted == 2 || wanted == 24 || wanted == 26 || wanted == 27))
-        return params[0].form == actionRef_;
+    // OnActivate, OnTrigger..., OnAdd/OnEquip (contenedor), OnHit (atacante), OnHitWith (arma), OnDeath
+    // (asesino), OnStartCombat (objetivo), OnGrab... con parámetro: solo si es ese. Puede ser una lista (FLST).
+    if (!params.empty() && params[0].kind == ScriptArg::kForm && params[0].form &&
+        (wanted == 2 || wanted == 3 || wanted == 4 || wanted == 8 || wanted == 9 || wanted == 10 || wanted == 24 ||
+         wanted == 25 || wanted == 26 || wanted == 27 || wanted == 33 || wanted == 34)) {
+        if (!actionRef_) return false;
+        if (params[0].form == actionRef_) return true;
+        // La referencia del parámetro puede ser la base (OnHitWith arma) o una lista de formularios
+        if (const Record* r = esm_.byFormId(params[0].form); r && r->type == fourcc("FLST")) {
+            std::vector<SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            if (esm_.subRecords(*r, subs, scratch))
+                for (const SubRecord& s : subs)
+                    if (s.type == fourcc("LNAM") && s.size >= 4) {
+                        uint32_t v = uint32_t(s.data[0]) | (uint32_t(s.data[1]) << 8) | (uint32_t(s.data[2]) << 16) |
+                                     (uint32_t(s.data[3]) << 24);
+                        if (v == actionRef_) return true;
+                    }
+        }
+        return false;
+    }
     return true;
 }
 
@@ -230,6 +247,7 @@ double QuestRuntime::call(const ScriptCall& c) {
     if (c.op == o.getActionRef) return double(actionRef_);
     if (c.op == o.isActionRef) return actionRef_ && actionRef_ == form(c, 0);
     if (c.op == o.getSelf) return double(c.self);
+    if (c.op == o.getScriptVariable) return getRemoteVar(form(c, 0), uint32_t(num(c, 1)));
     if (world_) return world_->call(c);
     return 0;
 }
