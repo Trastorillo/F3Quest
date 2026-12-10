@@ -53,7 +53,14 @@ double defaultAV(int av) {
     return 0;
 }
 
-constexpr uint16_t kBlockGameMode = 0, kBlockOnActivate = 2, kBlockSayToDone = 7, kBlockOnLoad = 21;
+constexpr uint16_t kBlockGameMode = 0, kBlockOnActivate = 2, kBlockSayToDone = 7, kBlockOnPackageStart = 15,
+                   kBlockOnPackageDone = 16, kBlockOnPackageChange = 20, kBlockOnLoad = 21, kBlockOnTrigger = 24,
+                   kBlockOnTriggerEnter = 26, kBlockOnTriggerLeave = 27;
+// Paquetes de IA
+constexpr float kWalkSpeed = 85;        // unidades/s de un personaje que anda
+constexpr float kEscortWait = 350;      // escoltar: espera si el jugador está más lejos
+constexpr float kReevaluate = 1.0f;     // cada cuánto se mira otra vez qué paquete toca (s)
+constexpr uint8_t kPackFind = 0, kPackEscort = 2, kPackTravel = 6;
 constexpr uint32_t kPlayerBase = 0x7;
 
 }  // namespace
@@ -99,7 +106,10 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
                 s.pos[i] = rdf(sr.data + i * 4);
                 s.rot[i] = rdf(sr.data + 12 + i * 4);
             }
+        else if (sr.type == fourcc("XPRM") && sr.size >= 12)
+            for (int i = 0; i < 3; ++i) s.box[i] = rdf(sr.data + i * 4);  // medias medidas de la caja
     }
+    if (const Record* b = esm_.byFormId(s.base)) s.baseType = b->type;
     if (const Record* c = esm_.cellOf(*r)) s.cell = c->formId;
     s.enabled = initiallyEnabled(esm_, *r);
     // La base: guion, nombre; si es un personaje, sexo y tipo de voz (de la plantilla si los hereda)
@@ -113,8 +123,10 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
         uint16_t tplFlags = 0;
         uint32_t flags = 0, vtck = 0, scri = 0;
         std::string full;
+        std::vector<uint32_t> pkid;
         for (const SubRecord& sr : subs) {
-            if (sr.type == fourcc("SCRI") && sr.size >= 4) scri = rd32(sr.data);
+            if (sr.type == fourcc("PKID") && sr.size >= 4) pkid.push_back(rd32(sr.data));
+            else if (sr.type == fourcc("SCRI") && sr.size >= 4) scri = rd32(sr.data);
             else if (sr.type == fourcc("VTCK") && sr.size >= 4) vtck = rd32(sr.data);
             else if (sr.type == fourcc("TPLT") && sr.size >= 4) tpl = rd32(sr.data);
             else if (sr.type == fourcc("FULL")) full = utf8(sr.data, sr.size);
@@ -128,13 +140,15 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
             s.name = full;
             s.female = isActor && b->type == fourcc("NPC_") && (flags & 1);
             s.voiceType = vtck;
+            s.packages = pkid;
         } else {
-            // Plantilla: lo que se hereda (rasgos 0x1: sexo y voz; guion 0x200; nombre 0x1...)
+            // Plantilla: lo que se hereda (rasgos 0x1: sexo y voz; guion 0x200; paquetes 0x10; nombre 0x1...)
             if (!s.voiceType) s.voiceType = vtck;
+            if (s.packages.empty() && (tplFlags & 0x10)) s.packages = pkid;
             if (!s.script && (tplFlags & 0x200)) s.script = scri;
             if (s.name.empty()) s.name = full;
         }
-        baseId = (tpl && (tplFlags & 0x201)) ? tpl : 0;
+        baseId = (tpl && (tplFlags & 0x211)) ? tpl : 0;
         if (depth == 0 && tpl && (tplFlags & 0x1) && b->type == fourcc("NPC_")) {
             const Record* tb = esm_.byFormId(tpl);
             if (tb && tb->type == fourcc("NPC_") && esm_.subRecords(*tb, subs, scratch))
@@ -163,18 +177,34 @@ bool GameWorld::newGame(const std::string& cellEdid, const std::string& questEdi
 void GameWorld::enterCell(uint32_t cell) {
     enteredCell_ = cell;
     scripted_.clear();
-    std::set<uint32_t> seen;
+    actors_.clear();
+    std::set<uint32_t> seen, seenActors;
     if (const Record* c = esm_.byFormId(cell))
         for (const Record* r : esm_.cellChildren(*c)) {
             if (r->type != fourcc("REFR") && r->type != fourcc("ACHR") && r->type != fourcc("ACRE")) continue;
             RefState* s = ref(r->formId);
             if (s && s->script && s->cell == cell && seen.insert(s->ref).second) scripted_.push_back(s->ref);
+            if (s && s->actor && s->cell == cell && seenActors.insert(s->ref).second) actors_.push_back(s->ref);
         }
     // Las que han llegado con MoveTo desde otra celda
-    for (auto& [id, s] : refs_)
-        if (s.cell == cell && s.script && id != QuestRuntime::kPlayerRef && seen.insert(id).second)
-            scripted_.push_back(id);
-    log("celda " + name(cell) + ": " + std::to_string(scripted_.size()) + " referencias con guion");
+    for (auto& [id, s] : refs_) {
+        if (id == QuestRuntime::kPlayerRef || s.cell != cell) continue;
+        if (s.script && seen.insert(id).second) scripted_.push_back(id);
+        if (s.actor && seenActors.insert(id).second) actors_.push_back(id);
+    }
+    // Disparadores: caja con guion que tiene OnTrigger, OnTriggerEnter u OnTriggerLeave
+    int nTriggers = 0;
+    for (uint32_t id : scripted_) {
+        RefState* s = ref(id);
+        if (!s) continue;
+        s->trigger = s->box[0] > 0 && s->box[1] > 0 && s->box[2] > 0 &&
+                     (rt_.scriptHasBlock(s->script, kBlockOnTrigger) || rt_.scriptHasBlock(s->script, kBlockOnTriggerEnter) ||
+                      rt_.scriptHasBlock(s->script, kBlockOnTriggerLeave));
+        s->inside = false;
+        nTriggers += s->trigger;
+    }
+    log("celda " + name(cell) + ": " + std::to_string(scripted_.size()) + " referencias con guion, " +
+        std::to_string(nTriggers) + " disparadores, " + std::to_string(actors_.size()) + " personajes");
     for (uint32_t id : scripted_) {
         RefState* s = ref(id);
         if (s && s->enabled) rt_.runObjectScript(id, s->script, kBlockOnLoad);
@@ -212,6 +242,9 @@ void GameWorld::tick(float dt) {
     for (const Talk& t : finished) finishTalk(t);
     rt_.tick(dt);
     if (!cellReady_) return;
+    runTriggers();
+    if (menuOpen()) return;
+    runPackages(dt);
     // GameMode de los objetos de la celda del jugador, cada fotograma
     std::vector<uint32_t> list = scripted_;
     for (uint32_t id : list) {
@@ -420,6 +453,220 @@ void GameWorld::moveTo(uint32_t who, uint32_t marker, const float offset[3]) {
     else if (fromCell == player().cell) view_.enableRef(who, false);  // se va de la celda
 }
 
+// ---------------------------------------------------------------- activar, puertas y disparadores
+
+bool GameWorld::hasActivate(uint32_t id) {
+    RefState* s = ref(id);
+    return s && s->script && rt_.scriptHasBlock(s->script, kBlockOnActivate);
+}
+
+bool GameWorld::activate(uint32_t id) {
+    RefState* s = ref(id);
+    if (!s || !s->enabled) return false;
+    if (hasActivate(id) && !activating_.count(id)) {
+        activating_.insert(id);
+        rt_.runObjectScript(id, s->script, kBlockOnActivate, QuestRuntime::kPlayerRef);
+        activating_.erase(id);
+        return true;
+    }
+    return defaultActivate(id);
+}
+
+// Lo que hace una referencia al activarla si su guion no dice otra cosa (o su guion llama a Activate)
+bool GameWorld::defaultActivate(uint32_t id) {
+    RefState* s = ref(id);
+    if (!s || s->baseType != fourcc("DOOR")) return false;
+    if (s->locked) {
+        log("  " + name(id) + " está cerrada con llave");
+        return true;
+    }
+    setOpen(id, !s->open);
+    return true;
+}
+
+void GameWorld::setOpen(uint32_t id, bool open) {
+    RefState* s = ref(id);
+    if (!s || s->open == open) return;
+    s->open = open;
+    log("  " + name(id) + (open ? " se abre" : " se cierra"));
+    if (s->cell == player().cell) view_.setOpenState(id, open);
+}
+
+std::vector<uint32_t> GameWorld::usables() {
+    std::vector<uint32_t> out;
+    for (uint32_t id : scripted_) {
+        RefState* s = ref(id);
+        if (s && s->enabled && s->cell == player().cell && !s->actor && !s->trigger && s->baseType != fourcc("DOOR") &&
+            hasActivate(id))
+            out.push_back(id);
+    }
+    return out;
+}
+
+bool GameWorld::refPos(uint32_t id, float out[3]) {
+    RefState* s = ref(id);
+    if (!s) return false;
+    std::memcpy(out, s->pos, sizeof(s->pos));
+    return true;
+}
+
+std::vector<uint32_t> GameWorld::triggers() const {
+    std::vector<uint32_t> out;
+    for (uint32_t id : scripted_) {
+        auto it = refs_.find(id);
+        if (it != refs_.end() && it->second.trigger && it->second.cell == player().cell) out.push_back(id);
+    }
+    return out;
+}
+
+bool GameWorld::playerInside(uint32_t trigger) const {
+    auto it = refs_.find(trigger);
+    return it != refs_.end() && it->second.inside;
+}
+
+// El jugador en las cajas de los disparadores: OnTriggerEnter al entrar, OnTrigger mientras está dentro y
+// OnTriggerLeave al salir. La caja gira con la referencia (solo alrededor de Z); se prueban dos puntos del
+// jugador, cerca de los pies y a media altura.
+void GameWorld::runTriggers() {
+    const RefState& p = player();
+    std::vector<uint32_t> list = scripted_;
+    for (uint32_t id : list) {
+        RefState* s = ref(id);
+        if (!s || !s->trigger || s->cell != p.cell) continue;
+        bool inside = false;
+        if (s->enabled) {
+            float dx = p.pos[0] - s->pos[0], dy = p.pos[1] - s->pos[1];
+            float c = std::cos(s->rot[2]), sn = std::sin(s->rot[2]);
+            float lx = c * dx - sn * dy, ly = sn * dx + c * dy;
+            for (float h : {10.0f, 60.0f * scale_}) {
+                float lz = p.pos[2] + h - s->pos[2];
+                if (std::fabs(lx) <= s->box[0] && std::fabs(ly) <= s->box[1] && std::fabs(lz) <= s->box[2]) inside = true;
+            }
+        }
+        bool was = s->inside;
+        s->inside = inside;
+        if (inside && !was) {
+            log("  el jugador entra en " + name(id));
+            rt_.runObjectScript(id, s->script, kBlockOnTriggerEnter, QuestRuntime::kPlayerRef);
+        }
+        if (inside) rt_.runObjectScript(id, s->script, kBlockOnTrigger, QuestRuntime::kPlayerRef);
+        if (!inside && was) rt_.runObjectScript(id, s->script, kBlockOnTriggerLeave, QuestRuntime::kPlayerRef);
+    }
+}
+
+// ---------------------------------------------------------------- paquetes de IA
+//
+// Lo mínimo para la coreografía de CG01: cada personaje sigue el primer paquete de su lista (PKID) cuyas
+// condiciones se cumplen (o el que le ha puesto AddScriptPackage). Si el paquete lleva a una referencia (PLDT
+// tipo 0), anda hacia ella en línea recta (aún no hay malla de navegación); al llegar, en los de viajar, buscar y
+// escoltar, corre el guion del final (POEA) y el bloque OnPackageDone. Escoltar espera si el jugador se queda atrás.
+
+const GameWorld::Package* GameWorld::package(uint32_t id) {
+    if (!id) return nullptr;
+    auto it = packs_.find(id);
+    if (it != packs_.end()) return &it->second;
+    const Record* r = esm_.byFormId(id);
+    if (!r || r->type != fourcc("PACK")) return nullptr;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!esm_.subRecords(*r, subs, scratch)) return nullptr;
+    Package p;
+    p.id = id;
+    ScriptCode* next = nullptr;  // guion que viene detrás de POBA / POEA / POCA
+    ScriptCode change;
+    for (size_t i = 0; i < subs.size();) {
+        const SubRecord& s = subs[i];
+        if (s.type == fourcc("PKDT") && s.size >= 5) p.type = s.data[4];
+        else if (s.type == fourcc("PLDT") && s.size >= 12) {
+            p.locType = int32_t(rd32(s.data));
+            p.locRef = rd32(s.data + 4);
+            p.radius = float(int32_t(rd32(s.data + 8)));
+        } else if (s.type == fourcc("CTDA")) {
+            Condition c;
+            if (readCondition(s, c)) p.conditions.push_back(c);
+        } else if (s.type == fourcc("POBA")) next = &p.begin;
+        else if (s.type == fourcc("POEA")) next = &p.end;
+        else if (s.type == fourcc("POCA")) next = &change;
+        else if (s.type == fourcc("SCHR") && next) {
+            size_t j = readScriptSubs(subs, i, *next);
+            i = j > i ? j : i + 1;
+            next = nullptr;
+            continue;
+        }
+        ++i;
+    }
+    return &packs_.emplace(id, std::move(p)).first->second;
+}
+
+void GameWorld::evaluatePackage(uint32_t actor) {
+    RefState* a = ref(actor);
+    if (!a || !a->actor || actor == QuestRuntime::kPlayerRef) return;
+    uint32_t pick = a->package;
+    if (!pick)
+        for (uint32_t pid : a->packages) {
+            const Package* p = package(pid);
+            if (p && evalConditions(p->conditions, actor, 0, rt_)) {
+                pick = pid;
+                break;
+            }
+        }
+    if (pick == a->current) return;
+    uint32_t old = a->current;
+    a->current = pick;
+    a->packageDone = false;
+    log("  " + name(actor) + ": paquete " + (pick ? name(pick) : std::string("ninguno")));
+    if (old && a->script) rt_.runObjectScript(actor, a->script, kBlockOnPackageChange, 0, old);
+    if (const Package* p = package(pick)) {
+        rt_.runResultScript(p->begin, actor, name(pick) + " (al empezar)");
+        if (a->script) rt_.runObjectScript(actor, a->script, kBlockOnPackageStart, 0, pick);
+    }
+}
+
+void GameWorld::runPackages(float dt) {
+    std::vector<uint32_t> list = actors_;
+    const RefState& pl = player();
+    for (uint32_t id : list) {
+        RefState* a = ref(id);
+        if (!a || !a->enabled || a->cell != pl.cell || (a->packages.empty() && !a->package)) continue;
+        a->evalTimer -= dt;
+        if (a->evalTimer <= 0) {
+            a->evalTimer = kReevaluate;
+            evaluatePackage(id);
+            a = ref(id);
+        }
+        if (!a->current || a->packageDone) continue;
+        const Package* p = package(a->current);
+        if (!p || p->locType != 0) continue;  // solo "cerca de una referencia"
+        RefState* m = ref(p->locRef);
+        if (!m || m->cell != a->cell) continue;
+        float dx = m->pos[0] - a->pos[0], dy = m->pos[1] - a->pos[1];
+        float dist = std::sqrt(dx * dx + dy * dy);
+        float arrive = std::max(p->radius, 24.0f);
+        if (dist > arrive) {
+            if (p->type == kPackEscort) {
+                float px = pl.pos[0] - a->pos[0], py = pl.pos[1] - a->pos[1];
+                if (px * px + py * py > kEscortWait * kEscortWait) continue;  // espera al jugador
+            }
+            float step = std::min(dist, kWalkSpeed * dt);
+            a->pos[0] += dx / dist * step;
+            a->pos[1] += dy / dist * step;
+            a->rot[2] = std::atan2(dx, dy);  // el giro del juego va en sentido horario desde +Y
+            view_.moveRef(id, a->pos, a->rot);
+            if (dist - step > arrive) continue;
+        }
+        // Ha llegado
+        a->packageDone = true;
+        if (m->baseType == fourcc("STAT")) a->rot[2] = m->rot[2];  // los marcadores dicen hacia dónde mirar
+        view_.moveRef(id, a->pos, a->rot);
+        uint32_t pid = a->current;
+        log("  " + name(id) + " llega a " + name(p->locRef) + " (" + name(pid) + ")");
+        if (p->type != kPackTravel && p->type != kPackEscort && p->type != kPackFind) continue;
+        if (a->package == pid) a->package = 0;  // los paquetes de guion se quitan al acabar
+        rt_.runResultScript(p->end, id, name(pid) + " (al acabar)");
+        if (RefState* b = ref(id); b && b->script) rt_.runObjectScript(id, b->script, kBlockOnPackageDone, 0, pid);
+    }
+}
+
 void GameWorld::unsupported(const std::string& f, const ScriptCall& c) {
     if (unsupported_[f]++ == 0) {
         std::string line = "  (aún no se hace) ";
@@ -480,7 +727,11 @@ double GameWorld::call(const ScriptCall& c) {
             if (k.speaker == t) return 1;
         return 0;
     }
-    if (f == "GetIsCurrentPackage") return T && T->package == argForm(c, 0);
+    if (f == "GetIsCurrentPackage") return T && T->current == argForm(c, 0);
+    if (f == "GetOpenState") return T && T->baseType == fourcc("DOOR") ? (T->open ? 1 : 3) : 0;  // 1 abierta, 3 cerrada
+    if (f == "GetLocked") return T && T->locked;
+    if (f == "GetScale") return t == QuestRuntime::kPlayerRef ? scale_ : 1;
+    if (f == "GetObjectiveCompleted") return (double)objectivesDone_.count({argForm(c, 0), uint32_t(argNum(c, 1))});
     if (f == "GetButtonPressed") {
         int b = button_;
         button_ = -1;
@@ -557,20 +808,73 @@ double GameWorld::call(const ScriptCall& c) {
             size_t sl = v.find_last_of("\\/");
             if (sl != std::string::npos) v = v.substr(sl + 1);
             if (v.size() > 4 && lower(v.substr(v.size() - 4)) == ".bik") v.resize(v.size() - 4);
-            m.title = "VIDEO";
-            m.text = v;
+            // Salto de tiempo ("1 year later"): el nombre del vídeo de título, en mayúsculas
+            for (char& ch : v) ch = char(std::toupper(uint8_t(ch)));
+            m.title = v;
+            m.text = "(Salto de tiempo. El video aun no se reproduce.)";
         } else m.title = f, m.text = "Aun no esta hecho.";
         m.buttons.push_back("Continuar");
         openMenu(m);
         return 0;
     }
     if (f == "AddScriptPackage") {
-        if (T) T->package = argForm(c, 0);
-        log("  " + name(t) + ".AddScriptPackage " + name(argForm(c, 0)) + " (paquetes de IA: aún no)");
+        if (!T) return 0;
+        T->package = argForm(c, 0);
+        log("  " + name(t) + ".AddScriptPackage " + name(argForm(c, 0)) +
+            (t == QuestRuntime::kPlayerRef ? " (el jugador no se mueve solo)" : ""));
+        evaluatePackage(t);
         return 0;
     }
     if (f == "RemoveScriptPackage") {
-        if (T) T->package = 0;
+        if (!T) return 0;
+        T->package = 0;
+        evaluatePackage(t);
+        return 0;
+    }
+    if (f == "EvaluatePackage") {
+        if (T) T->evalTimer = kReevaluate;
+        evaluatePackage(t);
+        return 0;
+    }
+    if (f == "SetOpenState") {
+        setOpen(t, argNum(c, 0) != 0);
+        return 0;
+    }
+    if (f == "Lock" || f == "Unlock") {
+        if (T) T->locked = f == "Lock";
+        return 0;
+    }
+    if (f == "SetScale") {
+        if (t != QuestRuntime::kPlayerRef) { unsupported(f, c); return 0; }
+        scale_ = float(argNum(c, 0));
+        log("  el jugador mide " + std::to_string(scale_));
+        view_.playerScale(scale_, toddler_);
+        return 0;
+    }
+    if (f == "SetPCToddler") {
+        toddler_ = argNum(c, 0) != 0;
+        log(std::string("  el jugador ") + (toddler_ ? "anda como un bebé" : "anda como siempre"));
+        view_.playerScale(scale_, toddler_);
+        return 0;
+    }
+    if (f == "Look" || f == "LookAt") {
+        // Mirar a alguien: de momento se gira el cuerpo, si no va andando a algún sitio
+        RefState* o = ref(argForm(c, 0));
+        if (!T || !o || !T->actor || t == QuestRuntime::kPlayerRef || T->cell != o->cell) return 0;
+        if (T->current && !T->packageDone) return 0;
+        T->rot[2] = std::atan2(o->pos[0] - T->pos[0], o->pos[1] - T->pos[1]);
+        if (T->cell == player().cell) view_.moveRef(t, T->pos, T->rot);
+        return 0;
+    }
+    if (f == "SetObjectiveCompleted") {
+        std::pair<uint32_t, uint32_t> k{argForm(c, 0), uint32_t(argNum(c, 1))};
+        if (argNum(c, 2) != 0) objectivesDone_.insert(k);
+        else objectivesDone_.erase(k);
+        return 0;
+    }
+    if (f == "CompleteAllObjectives") {
+        for (const auto& k : objectivesShown_)
+            if (k.first == argForm(c, 0)) objectivesDone_.insert(k);
         return 0;
     }
     if (f == "SetAV" || f == "ForceAV" || f == "ModAV" || f == "SetActorValue" || f == "ModActorValue") {
@@ -582,14 +886,39 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "SetObjectiveDisplayed") {
-        if (argNum(c, 2) != 0) objectivesShown_.insert({argForm(c, 0), uint32_t(argNum(c, 1))});
-        else objectivesShown_.erase({argForm(c, 0), uint32_t(argNum(c, 1))});
+        std::pair<uint32_t, uint32_t> k{argForm(c, 0), uint32_t(argNum(c, 1))};
+        if (argNum(c, 2) == 0) {
+            objectivesShown_.erase(k);
+            return 0;
+        }
+        if (!objectivesShown_.insert(k).second) return 0;
+        // Aviso con el texto del objetivo
+        auto qi = db_.quests.find(k.first);
+        if (qi != db_.quests.end())
+            for (const QuestObjective& o : qi->second.objectives)
+                if (uint32_t(o.index) == k.second && !o.text.empty()) {
+                    MessageBox m;
+                    m.kind = MessageBox::kNotification;
+                    m.title = "Objetivo";
+                    m.text = utf8(reinterpret_cast<const uint8_t*>(o.text.data()), o.text.size());
+                    openMenu(m);
+                }
         return 0;
     }
     if (f == "Activate") {
-        RefState* a = ref(t);
-        if (a && a->script && rt_.scriptHasBlock(a->script, kBlockOnActivate))
-            rt_.runObjectScript(t, a->script, kBlockOnActivate, c.self ? c.self : QuestRuntime::kPlayerRef);
+        // Dentro de su propio OnActivate, "Activate" es hacer lo de siempre (abrir la puerta...)
+        if (activating_.count(t)) defaultActivate(t);
+        else {
+            RefState* a = ref(t);
+            if (a && hasActivate(t)) {
+                uint32_t who = argForm(c, 0) ? argForm(c, 0) : c.self ? c.self : QuestRuntime::kPlayerRef;
+                activating_.insert(t);
+                rt_.runObjectScript(t, a->script, kBlockOnActivate, who);
+                activating_.erase(t);
+            } else {
+                defaultActivate(t);
+            }
+        }
         return 0;
     }
     // Sin efecto visible todavía, pero conocidas: se dejan en la traza una vez

@@ -204,6 +204,10 @@ bool QuestRuntime::blockMatches(uint16_t blockType, const std::vector<ScriptArg>
     // SayToDone con tema: solo el de la frase que acaba de terminar
     if (wanted == 7 && !params.empty() && params[0].kind == ScriptArg::kForm && params[0].form && blockParam_)
         return params[0].form == blockParam_;
+    // OnPackageStart / OnPackageDone / OnPackageChange con paquete: solo ese
+    if ((wanted == 15 || wanted == 16 || wanted == 20) && !params.empty() && params[0].kind == ScriptArg::kForm &&
+        params[0].form)
+        return params[0].form == blockParam_;
     // OnActivate / OnTrigger... con parámetro: solo si quien lo hace es ese
     if (!params.empty() && params[0].kind == ScriptArg::kForm && params[0].form && actionRef_ &&
         (wanted == 2 || wanted == 24 || wanted == 26 || wanted == 27))

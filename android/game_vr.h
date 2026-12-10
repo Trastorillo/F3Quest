@@ -28,6 +28,10 @@ public:
     std::function<void(const std::string& cellEdid, const float pos[3], float yaw)> onMovePlayer;
     std::function<void(uint32_t ref, const float pos[3], const float rot[3])> onMoveRef;
     std::function<void(uint32_t ref, bool enabled)> onEnableRef;
+    // Una puerta se abre o se cierra (SetOpenState, o el jugador la activa y el mundo lo deja)
+    std::function<void(uint32_t ref, bool open)> onSetOpenState;
+    // El jugador cambia de tamaño o pasa a andar como un bebé (CG01)
+    std::function<void(float scale, bool toddler)> onPlayerScale;
 
     // Partida nueva: lee las misiones y los diálogos en un hilo; cuando estén y la celda esté lista, empieza CG00
     void request(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEdid);
@@ -39,7 +43,13 @@ public:
     void draw(const float eyeVp[16]);
 
     bool menuOpen() const;       // hay que elegir: el gatillo y A no abren puertas
-    bool movementLocked() const; // DisablePlayerControls mientras dura CG00: el stick no anda
+    bool movementLocked() const; // DisablePlayerControls mientras duran CG00 y CG01: el stick no anda
+    bool active() const;         // hay partida (el mundo decide qué hacen las puertas)
+    // El jugador activa una referencia (puerta, libro...). false: el mundo no hace nada con ella.
+    bool activate(uint32_t ref);
+    // Objeto activable (no puerta) más centrado en la mirada, a menos de ~1,6 m; 0 si ninguno.
+    // eye: ojos del jugador con la altura de los pies; yaw: hacia dónde mira (como aimedDoor de main.cpp).
+    uint32_t aimedUsable(const float eye[3], float yaw);
 
 private:
     struct Impl;

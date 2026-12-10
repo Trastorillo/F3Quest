@@ -8,10 +8,12 @@
 //   f3info scriptcheck <esm>                  desensambla todo y cuenta lo que no entiende
 //   f3info usos <esm> <EditorID>              guiones y registros que lo nombran; celda si es una referencia
 //   f3info etapa <esm> <misión> <n>           ejecuta en seco una etapa: lo que haría en el mundo
-//   f3info partida <esm> [segundos] [paso] [--mujer]  partida nueva desde CG00 con el mundo (game_world)
+//   f3info partida <esm> [segundos] [paso] [--mujer] [--hasta CG02]  partida nueva desde CG00 con el mundo (game_world)
+//   f3info refs <esm> <celda> [filtro]        referencias de una celda: base, posición, caja de disparo (XPRM)
 //   f3info vmcheck <esm>                      ejecuta todos los guiones en seco y cuenta los errores
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -28,6 +30,7 @@
 #include "audio/decode.h"
 #include "audio/soundscape.h"
 #include "data/bsa.h"
+#include "world/actor.h"
 #include "world/game_world.h"
 #include <memory>
 #include "world/quest.h"
@@ -413,6 +416,10 @@ public:
                     yaw * 57.2958f);
     }
     void moveRef(uint32_t ref, const float pos[3], const float*) override {
+        // Los que andan (paquetes) se mueven en cada paso: como mucho una línea cada 2 s por personaje
+        auto it = lastMove_.find(ref);
+        if (it != lastMove_.end() && t - it->second < 2.0f) return;
+        lastMove_[ref] = t;
         std::printf("[%6.2f]   %s -> (%.0f, %.0f, %.0f)\n", t, formName(esm_, ref).c_str(), pos[0], pos[1], pos[2]);
     }
     void enableRef(uint32_t ref, bool on) override {
@@ -447,12 +454,19 @@ public:
     void playerControls(bool on) override {
         std::printf("[%6.2f]   controles %s\n", t, on ? "activados" : "desactivados");
     }
+    void setOpenState(uint32_t ref, bool open) override {
+        std::printf("[%6.2f]   puerta %s %s\n", t, formName(esm_, ref).c_str(), open ? "abierta" : "cerrada");
+    }
+    void playerScale(float scale, bool toddler) override {
+        std::printf("[%6.2f]   jugador: escala %.2f%s\n", t, scale, toddler ? ", anda como un bebé" : "");
+    }
     float t = 0;
     int lines = 0, voiced = 0, missing = 0;
 
 private:
     const EsmFile& esm_;
     f3::audio::SoundFiles files_;
+    std::map<uint32_t, float> lastMove_;
 };
 
 void printCounts(const std::map<std::string, int>& counts) {
@@ -468,7 +482,7 @@ void printCounts(const std::map<std::string, int>& counts) {
 
 int scriptCommand(const std::string& cmd, int argc, char** argv) {
     static const std::set<std::string> mine = {"quests", "quest", "script", "dialog", "opderive", "opcount",
-                                               "scriptcheck", "usos", "etapa", "partida", "vmcheck"};
+                                               "scriptcheck", "usos", "etapa", "partida", "vmcheck", "refs"};
     if (!mine.count(cmd)) return -1;
     if (argc < 3) return 2;
     EsmFile esm;
@@ -498,15 +512,66 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         float total = argc > 3 ? float(std::atof(argv[3])) : 60.0f;
         float step = argc > 4 && argv[4][0] != '-' ? float(std::atof(argv[4])) : 0.05f;
         bool female = false;
-        for (int i = 3; i < argc; ++i)
+        std::string until = "CG02";  // se para cuando se hace SetStage <until> 0
+        for (int i = 3; i < argc; ++i) {
             if (std::string(argv[i]) == "--mujer") female = true;
+            if (std::string(argv[i]) == "--hasta" && i + 1 < argc) until = argv[++i];
+        }
         PartidaView view(esm, argv[2]);
         GameWorld world(esm, db, view);
         if (!world.newGame()) return 1;
-        const Quest* cg01 = db.questByEdid("CG01");
+        const Quest* goal = db.questByEdid(until);
+        std::set<uint32_t> announced;
         float menuTime = 0;
+        // Piloto automático (CG01 en adelante): con los controles activados, el jugador anda hacia el primer
+        // objetivo mostrado y sin cumplir que tiene destino, y lo activa al llegar si tiene OnActivate. Si ningún
+        // objetivo tiene destino, va al disparador más cercano en el que aún no ha estado.
+        std::set<uint32_t> visited, activated;
+        uint32_t lastTarget = 0;
+        auto autopilot = [&]() {
+            for (uint32_t tr : world.triggers())
+                if (world.playerInside(tr)) visited.insert(tr);
+            if (world.menuOpen() || !world.controlsEnabled() || !world.quests().stageDone(db.questByEdid("CG01")->formId, 0))
+                return;
+            uint32_t target = 0;
+            for (const auto& k : world.objectivesShown()) {
+                if (world.objectivesDone().count(k) || target) continue;
+                auto qi = db.quests.find(k.first);
+                if (qi == db.quests.end()) continue;
+                for (const QuestObjective& o : qi->second.objectives)
+                    if (uint32_t(o.index) == k.second && !o.targets.empty()) target = o.targets[0].ref;
+            }
+            float me[3], to[3];
+            world.refPos(QuestRuntime::kPlayerRef, me);
+            if (!target) {
+                float best = 1e9f;
+                for (uint32_t tr : world.triggers()) {
+                    if (visited.count(tr) || !world.refPos(tr, to)) continue;
+                    float d = std::hypot(to[0] - me[0], to[1] - me[1]);
+                    if (d < best) best = d, target = tr;
+                }
+            }
+            if (!target || !world.refPos(target, to)) return;
+            if (target != lastTarget) {
+                std::printf("[%6.2f]   (piloto) el jugador va hacia %s\n", view.t, formName(esm, target).c_str());
+                lastTarget = target;
+            }
+            float dx = to[0] - me[0], dy = to[1] - me[1], d = std::hypot(dx, dy);
+            bool usable = world.hasActivate(target);
+            if (d > 30.0f) {
+                float s = std::min(d - 29.0f, 100.0f * step);  // un bebé no corre: 100 unidades/s
+                me[0] += dx / d * s;
+                me[1] += dy / d * s;
+                world.setPlayerPos(me, std::atan2(dx, dy));
+            }
+            if (usable && d < 60.0f && activated.insert(target).second) {
+                std::printf("[%6.2f]   (piloto) el jugador activa %s\n", view.t, formName(esm, target).c_str());
+                world.activate(target);
+            }
+        };
         for (; view.t < total; view.t += step) {
             world.tick(step);
+            autopilot();
             if (world.menuOpen()) {
                 menuTime += step;
                 if (menuTime > 1.0f) {
@@ -515,10 +580,22 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     menuTime = 0;
                 }
             }
-            if (cg01 && world.quests().stageDone(cg01->formId, 0)) {
-                std::printf("[%6.2f] CG00 terminada: ya se ha hecho SetStage CG01 0\n", view.t);
-                break;
+            for (const char* n : {"CG01", "CG02", "CG03", "CG04"}) {
+                const Quest* q = db.questByEdid(n);
+                if (q && !announced.count(q->formId) && world.quests().stageDone(q->formId, 0)) {
+                    announced.insert(q->formId);
+                    std::printf("[%6.2f] ya se ha hecho SetStage %s 0\n", view.t, n);
+                }
             }
+            if (goal && world.quests().stageDone(goal->formId, 0)) break;
+        }
+        {
+            float me[3];
+            world.refPos(QuestRuntime::kPlayerRef, me);
+            std::printf("jugador en (%.0f, %.0f, %.0f)", me[0], me[1], me[2]);
+            for (uint32_t tr : world.triggers())
+                if (world.playerInside(tr)) std::printf(", dentro de %s", formName(esm, tr).c_str());
+            std::printf("\n");
         }
         std::printf("al cabo de %.1f s:", view.t);
         for (const char* n : {"CG00", "CG01", "CG02", "CG03", "CG04", "CGTutorial"})
@@ -529,6 +606,39 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     view.missing, world.playerFemale() ? "mujer" : "hombre");
         std::printf("aún sin hacer: ");
         printCounts(world.unsupported());
+        return 0;
+    }
+
+    if (cmd == "refs") {
+        // Referencias de una celda (las de las misiones: marcadores, disparadores, puertas...)
+        if (argc < 4) return 2;
+        const Record* cell = esm.byEditorId(argv[3]);
+        if (!cell || cell->type != fourcc("CELL")) { std::fprintf(stderr, "no hay celda %s\n", argv[3]); return 1; }
+        std::string filt = argc > 4 ? lower(argv[4]) : "";
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        for (const Record* r : esm.cellChildren(*cell)) {
+            if (r->type != fourcc("REFR") && r->type != fourcc("ACHR") && r->type != fourcc("ACRE")) continue;
+            if (!esm.subRecords(*r, subs, scratch)) continue;
+            uint32_t base = 0;
+            float pos[6] = {0, 0, 0, 0, 0, 0}, prim[3] = {0, 0, 0}, scale = 1;
+            bool hasPrim = false;
+            for (const SubRecord& sr : subs) {
+                if (sr.type == fourcc("NAME") && sr.size >= 4) std::memcpy(&base, sr.data, 4);
+                else if (sr.type == fourcc("DATA") && sr.size >= 24) std::memcpy(pos, sr.data, 24);
+                else if (sr.type == fourcc("XPRM") && sr.size >= 12) std::memcpy(prim, sr.data, 12), hasPrim = true;
+                else if (sr.type == fourcc("XSCL") && sr.size >= 4) std::memcpy(&scale, sr.data, 4);
+            }
+            std::string line = formName(esm, r->formId) + " " + formName(esm, base);
+            if (!filt.empty() && lower(line).find(filt) == std::string::npos) continue;
+            const Record* b = esm.byFormId(base);
+            std::printf("%s %-28s %s %-28s (%.0f, %.0f, %.0f) giro %.0f", fourccStr(r->type).c_str(),
+                        formName(esm, r->formId).c_str(), b ? fourccStr(b->type).c_str() : "?",
+                        formName(esm, base).c_str(), pos[0], pos[1], pos[2], pos[5] * 57.2958f);
+            if (hasPrim) std::printf(" caja %.0f x %.0f x %.0f", prim[0], prim[1], prim[2]);
+            if (scale != 1) std::printf(" escala %.2f", scale);
+            std::printf("%s\n", initiallyEnabled(esm, *r) ? "" : " [desactivada]");
+        }
         return 0;
     }
 
