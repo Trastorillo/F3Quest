@@ -55,6 +55,7 @@ void closestOnTri(const float* p, const float* a, const float* b, const float* c
 void CollisionWorld::build(const CellScene& scene) {
     tris_.clear();
     grid_.clear();
+    nonSolid_.clear();
     off_.assign(scene.placements.size(), 0);
     for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
         const Placement& p = scene.placements[pi];
@@ -124,7 +125,8 @@ void CollisionWorld::setActors(const CellScene& scene) {
             radius = std::clamp(0.25f * ((hi[0] - lo[0]) + (hi[1] - lo[1])), 6.0f, 250.0f);
             height = std::clamp(hi[2], 12.0f, 800.0f);
         }
-        actors_.push_back({p.m[12], p.m[13], p.m[14], radius * s, height * s, int(pi)});
+        bool solid = std::find(nonSolid_.begin(), nonSolid_.end(), int(pi)) == nonSolid_.end();
+        actors_.push_back({p.m[12], p.m[13], p.m[14], radius * s, height * s, int(pi), solid});
     }
 }
 
@@ -219,7 +221,7 @@ void CollisionWorld::pushOut(float pos[3]) const {
 bool CollisionWorld::pushOutActors(float pos[3]) const {
     bool moved = false;
     for (const Actor& a : actors_) {
-        if (off_[size_t(a.placement)]) continue;
+        if (off_[size_t(a.placement)] || !a.solid) continue;
         if (pos[2] + kHeight <= a.z || pos[2] >= a.z + a.height) continue;
         float dx = pos[0] - a.x, dy = pos[1] - a.y;
         float minD = kRadius + a.radius;
@@ -305,6 +307,143 @@ void placeActorsOnGround(CellScene& scene, CollisionWorld& cw) {
         }
     }
     cw.setActors(scene);
+}
+
+// --- Rayos (combate) ---
+
+namespace {
+// Möller-Trumbore, con las dos caras
+bool rayTri(const float* o, const float* d, const float* a, const float* b, const float* c, float& t) {
+    float e1[3], e2[3], p[3], q[3], s[3];
+    sub(b, a, e1);
+    sub(c, a, e2);
+    cross(d, e2, p);
+    float det = dot(e1, p);
+    if (std::fabs(det) < 1e-8f) return false;
+    float inv = 1.0f / det;
+    sub(o, a, s);
+    float u = dot(s, p) * inv;
+    if (u < 0 || u > 1) return false;
+    cross(s, e1, q);
+    float v = dot(d, q) * inv;
+    if (v < 0 || u + v > 1) return false;
+    t = dot(e2, q) * inv;
+    return t >= 0;
+}
+}  // namespace
+
+bool CollisionWorld::raycast(const float o[3], const float dir[3], float maxDist, RayHit& hit) const {
+    if (tris_.empty() || !(maxDist > 0)) return false;
+    // Se recorre el rayo por tramos: cada tramo mira las casillas de su caja y se para en cuanto lo más cercano
+    // tocado queda dentro de lo ya recorrido
+    const float kStep = kCell * 2;
+    float best = maxDist;
+    const Tri* bestTri = nullptr;
+    for (float a = 0; a < maxDist && a < best; a += kStep) {
+        float b = std::min(a + kStep, maxDist);
+        float x0 = o[0] + dir[0] * a, y0 = o[1] + dir[1] * a, x1 = o[0] + dir[0] * b, y1 = o[1] + dir[1] * b;
+        forNear(std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1), [&](const Tri& t) {
+            float d;
+            if (rayTri(o, dir, t.a, t.b, t.c, d) && d < best) {
+                best = d;
+                bestTri = &t;
+            }
+        });
+    }
+    if (!bestTri) return false;
+    hit.t = best;
+    std::memcpy(hit.n, bestTri->n, sizeof(hit.n));
+    if (dot(hit.n, dir) > 0)
+        for (float& v : hit.n) v = -v;
+    hit.placement = bestTri->placement;
+    return true;
+}
+
+bool CollisionWorld::raycastActors(const float o[3], const float dir[3], float maxDist, RayHit& hit,
+                                   int ignorePlacement) const {
+    bool found = false;
+    float best = maxDist;
+    for (const Actor& a : actors_) {
+        if (a.placement == ignorePlacement || off_[size_t(a.placement)]) continue;
+        // Círculo en XY: o + d·t dentro del radio
+        float ox = o[0] - a.x, oy = o[1] - a.y;
+        float A = dir[0] * dir[0] + dir[1] * dir[1];
+        float B = 2 * (ox * dir[0] + oy * dir[1]);
+        float C = ox * ox + oy * oy - a.radius * a.radius;
+        float t0, t1;
+        if (A < 1e-9f) {
+            if (C > 0) continue;  // vertical y fuera
+            t0 = 0;
+            t1 = best;
+        } else {
+            float disc = B * B - 4 * A * C;
+            if (disc < 0) continue;
+            float sq = std::sqrt(disc);
+            t0 = (-B - sq) / (2 * A);
+            t1 = (-B + sq) / (2 * A);
+        }
+        // Y las tapas: el tramo con z entre a.z y a.z + alto
+        float zlo = a.z, zhi = a.z + a.height;
+        if (std::fabs(dir[2]) > 1e-9f) {
+            float u0 = (zlo - o[2]) / dir[2], u1 = (zhi - o[2]) / dir[2];
+            if (u0 > u1) std::swap(u0, u1);
+            t0 = std::max(t0, u0);
+            t1 = std::min(t1, u1);
+        } else if (o[2] < zlo || o[2] > zhi) {
+            continue;
+        }
+        if (t1 < t0 || t1 < 0) continue;
+        float t = std::max(t0, 0.0f);
+        if (t >= best) continue;
+        best = t;
+        found = true;
+        hit.t = t;
+        hit.placement = a.placement;
+        float px = o[0] + dir[0] * t - a.x, py = o[1] + dir[1] * t - a.y, l = std::sqrt(px * px + py * py);
+        hit.n[0] = l > 1e-4f ? px / l : -dir[0];
+        hit.n[1] = l > 1e-4f ? py / l : -dir[1];
+        hit.n[2] = 0;
+    }
+    return found;
+}
+
+bool CollisionWorld::lineOfSight(const float a[3], const float b[3]) const {
+    float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    float l = std::sqrt(dot(d, d));
+    if (l < 1e-3f) return true;
+    for (float& v : d) v /= l;
+    RayHit h;
+    return !raycast(a, d, l - 1.0f, h);
+}
+
+void CollisionWorld::updateActor(int placement, const float pos[3]) {
+    for (Actor& a : actors_)
+        if (a.placement == placement) {
+            a.x = pos[0];
+            a.y = pos[1];
+            a.z = pos[2];
+        }
+}
+
+void CollisionWorld::setActorSolid(int placement, bool solid) {
+    auto it = std::find(nonSolid_.begin(), nonSolid_.end(), placement);
+    if (solid && it != nonSolid_.end()) nonSolid_.erase(it);
+    if (!solid && it == nonSolid_.end()) nonSolid_.push_back(placement);
+    for (Actor& a : actors_)
+        if (a.placement == placement) a.solid = solid;
+}
+
+bool CollisionWorld::actorCylinderOf(int placement, float pos[3], float& radius, float& height) const {
+    for (const Actor& a : actors_)
+        if (a.placement == placement) {
+            pos[0] = a.x;
+            pos[1] = a.y;
+            pos[2] = a.z;
+            radius = a.radius;
+            height = a.height;
+            return true;
+        }
+    return false;
 }
 
 }  // namespace f3
