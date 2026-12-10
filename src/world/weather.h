@@ -1,0 +1,184 @@
+// Clima y hora del día de los exteriores: CLMT (clima del espacio de mundo), WTHR (colores del cielo, la luz y la
+// niebla por momento del día, nubes, sonidos) e IMAD (el tinte de la imagen, que da al Yermo su tono amarillento).
+// Un reloj de juego (GameHour, TimeScale) y los cambios de tiempo atmosférico. Sin OpenGL: lo usan las gafas y f3info.
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <random>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "data/esm.h"
+#include "world/cell.h"
+
+namespace f3 {
+
+// Momentos del día de los colores de un WTHR
+enum SkyTime : int { kSunrise = 0, kDay = 1, kSunset = 2, kNight = 3, kSkyTimes = 4 };
+// Colores de un WTHR (NAM0), en este orden
+enum WeatherColor : int {
+    kSkyUpper = 0,
+    kFogColor,
+    kCloudsLower,  // sin uso en Fallout 3
+    kAmbientColor,
+    kSunlightColor,
+    kSunColor,
+    kStarsColor,
+    kSkyLower,
+    kHorizonColor,
+    kCloudsUpper,  // sin uso
+    kWeatherColors
+};
+
+struct WeatherDef {
+    uint32_t id = 0;
+    std::string editorId;
+    float color[kWeatherColors][kSkyTimes][3] = {};  // lineales
+    float fogNear[2] = {1000, 1000}, fogFar[2] = {250000, 200000}, fogPower[2] = {1, 1};  // [0] día, [1] noche
+    // Capas de nubes (DNAM, CNAM, ANAM, BNAM): textura ("" si es sky\alpha.dds, que no pinta nada), velocidad y
+    // color por momento del día
+    std::string cloudTex[4];
+    float cloudSpeed[4] = {};
+    float cloudColor[4][kSkyTimes][3] = {};
+    // Tinte de la imagen por momento del día (de los IMAD): rgb y cuánto (0: nada)
+    float tint[kSkyTimes][4] = {};
+    uint8_t windSpeed = 0;
+    float transDelta = 0;    // velocidad de la transición a este tiempo (DATA[3] / 1000 por segundo, aprox.)
+    uint8_t classification = 0;  // 0x01 agradable, 0x02 nublado, 0x04 lluvioso, 0x08 nieve
+    struct Sound {
+        uint32_t sound = 0;
+        uint32_t type = 0;  // 0 por defecto, 1 precipitación, 2 viento, 3 trueno
+    };
+    std::vector<Sound> sounds;
+};
+
+struct ClimateDef {
+    uint32_t id = 0;
+    std::string editorId;
+    struct Entry {
+        uint32_t weather = 0;
+        int chance = 0;
+        uint32_t global = 0;
+    };
+    std::vector<Entry> weathers;
+    std::string sunTex, glareTex;  // rutas normalizadas ("textures\sky\sun.dds")
+    // Horas (0-24) de principio y fin del amanecer y del atardecer
+    float sunriseBegin = 5, sunriseEnd = 9, sunsetBegin = 16, sunsetEnd = 20;
+    uint8_t volatility = 0;
+};
+
+bool readWeather(const EsmFile& esm, uint32_t id, WeatherDef& out, std::string* error = nullptr);
+bool readClimate(const EsmFile& esm, uint32_t id, ClimateDef& out, std::string* error = nullptr);
+// Clima de un espacio de mundo (CNAM; si no tiene, el del mundo padre, WNAM). 0 si ninguno.
+uint32_t worldClimate(const EsmFile& esm, uint32_t worldId);
+// Tiempos atmosféricos de una región (REGN, datos de tipo 3: RDWT)
+std::vector<ClimateDef::Entry> regionWeathers(const EsmFile& esm, uint32_t regionId);
+// Tiempos de una celda exterior: los de la región con tiempos de más prioridad de su lista (XCLR). Vacío si
+// ninguna los trae (entonces valen los del clima).
+std::vector<ClimateDef::Entry> cellWeathers(const EsmFile& esm, const Record& cell);
+// Valor inicial de una variable global (GLOB) por EditorID
+bool globalValue(const EsmFile& esm, const std::string& editorId, float& out);
+
+// Cómo está el cielo en un momento: lo que usan los shaders
+struct SkyState {
+    float hour = 12;
+    uint32_t weather = 0;  // el tiempo al que se va (o el actual si no hay transición)
+    float transition = 1;  // 0..1 desde el anterior
+    float ambient[3] = {}, sunlight[3] = {}, sunDir[3] = {0, 0, 1};  // lineales
+    float ambientG[3] = {}, sunlightG[3] = {};  // los mismos en gamma (la luz se suma así, como en el juego)
+    float fogColor[3] = {}, fogNear = 0, fogFar = 0, fogPower = 1;
+    float skyUpper[3] = {}, skyLower[3] = {}, horizon[3] = {};
+    float sunColor[3] = {}, sunVisible = 0;  // disco del sol (0 de noche)
+    float sunPos[3] = {0, 0, 1};             // dirección al sol (aunque esté bajo el horizonte)
+    float stars = 0;                         // brillo de las estrellas (0 de día)
+    float tint[4] = {};                      // tinte de la imagen
+    struct Cloud {
+        std::string tex;
+        float color[3] = {};
+        float alpha = 0;   // 0 si la capa no se pinta
+        float scroll = 0;  // desplazamiento acumulado
+    } clouds[4 * 2];       // capas del tiempo actual y, durante la transición, las del anterior
+    uint8_t classification = 0;  // del tiempo dominante
+};
+
+// ---- Fórmulas del exterior. Las mismas están en los shaders de android/exterior_gl.cpp: si se cambian aquí, hay
+// que cambiarlas allí.
+
+// Tope de la luz sumada (en gamma) antes de pasar a lineal
+constexpr float kSkyLightMax = 1.0f;
+inline float skyToGamma(float lin) { return std::pow(std::max(lin, 0.0f), 1.0f / 2.2f); }
+// Luz de un vértice con normal n: ambiente + sol·max(n·d, 0), sumados en gamma y pasados a lineal
+inline void skyVertexLight(const SkyState& s, const float n[3], float out[3]) {
+    float nd = std::max(0.0f, n[0] * s.sunDir[0] + n[1] * s.sunDir[1] + n[2] * s.sunDir[2]);
+    for (int k = 0; k < 3; ++k) out[k] = std::pow(std::min(s.ambientG[k] + s.sunlightG[k] * nd, kSkyLightMax), 2.2f);
+}
+// Niebla: 1 - ((lejos - d) / (lejos - cerca)) ^ potencia, entre 0 y 1 (el juego le pasa al shader lejos,
+// lejos - cerca y la potencia). Con potencia < 1 apenas hay de cerca y se cierra deprisa al final.
+inline float skyFog(const SkyState& s, float dist) {
+    if (s.fogFar <= s.fogNear) return 0;
+    float f = std::min(1.0f, std::max(0.0f, (s.fogFar - dist) / (s.fogFar - s.fogNear)));
+    return 1.0f - std::pow(f, s.fogPower);
+}
+// Tinte de la imagen: hacia la luminancia teñida, en la cantidad del IMAD
+inline void skyGrade(const SkyState& s, float c[3]) {
+    float lum = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+    for (int k = 0; k < 3; ++k) c[k] += (lum * s.tint[k] - c[k]) * s.tint[3];
+}
+// Color del cielo en una dirección (normalizada; z arriba): del color de la niebla en el horizonte al de arriba,
+// y por debajo, al de abajo
+inline void skyColorAt(const SkyState& s, const float d[3], float out[3]) {
+    auto sm = [](float e0, float e1, float x) {
+        float t = std::min(1.0f, std::max(0.0f, (x - e0) / (e1 - e0)));
+        return t * t * (3 - 2 * t);
+    };
+    float up = sm(0.0f, 0.5f, d[2]), band = sm(0.0f, 0.08f, std::fabs(d[2])), down = sm(0.0f, -0.3f, d[2]);
+    for (int k = 0; k < 3; ++k) {
+        float h = s.fogColor[k] + (s.horizon[k] - s.fogColor[k]) * band;
+        out[k] = d[2] >= 0 ? h + (s.skyUpper[k] - h) * up : h + (s.skyLower[k] - h) * down;
+    }
+}
+
+// Reloj, clima y transiciones. Se le llama cada fotograma con los segundos reales.
+class SkySystem {
+public:
+    bool open(const EsmFile& esm, uint32_t worldId, std::string* error = nullptr);
+    bool valid() const { return !climate_.weathers.empty() || !weathers_.empty(); }
+    const ClimateDef& climate() const { return climate_; }
+
+    float timeScale = 30;  // minutos de juego por minuto real (GLOB TimeScale)
+    float hour() const { return hour_; }
+    int day() const { return day_; }
+    void setHour(float h);
+    // Tiempos posibles aquí (de la región del jugador). Vacío: los del clima.
+    void setRegionWeathers(const std::vector<ClimateDef::Entry>& list);
+    // Cambia ya (con transición) a otro tiempo; 0: vuelve a elegir al azar
+    void forceWeather(uint32_t id, bool instant = false);
+    void update(float realSeconds);
+    const SkyState& state() const { return state_; }
+    const WeatherDef* weather(uint32_t id);
+    // Copia la luz y la niebla a una escena (para pintar con ellas)
+    void apply(CellScene& scene) const;
+    // Momento del día como pesos de los cuatro colores (suman 1)
+    void timeWeights(float h, float w[kSkyTimes]) const;
+
+private:
+    void pickWeather(bool instant);
+    void compute();
+
+    const EsmFile* esm_ = nullptr;
+    ClimateDef climate_;
+    std::unordered_map<uint32_t, WeatherDef> weathers_;
+    std::vector<ClimateDef::Entry> region_;
+    float hour_ = 12;
+    int day_ = 0;
+    uint32_t cur_ = 0, prev_ = 0;
+    float trans_ = 1;          // 0..1
+    float nextChange_ = 0;     // horas de juego hasta el próximo cambio
+    float scroll_[4] = {};
+    std::mt19937 rng_{20261209};
+    SkyState state_;
+};
+
+}  // namespace f3

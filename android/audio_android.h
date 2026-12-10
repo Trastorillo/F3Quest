@@ -32,6 +32,9 @@ void enterExteriorCell(std::shared_ptr<const f3::EsmFile> esm, uint32_t cellForm
 // Oyente en el mundo del juego (unidades, Z arriba): posición de la cabeza y sus ejes.
 void listener(const float pos[3], const float forward[3], const float up[3]);
 void update(float dt);
+// Exterior: hora del juego y clase del tiempo atmosférico (para los sonidos de región) y el bucle del WTHR
+// (0: ninguno). Lo llama ExteriorView.
+void sky(float hour, uint32_t weatherClass, uint32_t weatherLoopSound);
 void door(uint32_t doorBaseId, const float pos[3], bool opening);
 // Sonido pedido por un guion (PlaySound): SOUN del ESM, en pos o en 2D si pos es nullptr
 void sound(uint32_t sounFormId, const float* pos);

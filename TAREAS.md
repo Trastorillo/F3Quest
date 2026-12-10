@@ -17,7 +17,7 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 | Tarea | Quién | Rama | Estado | Ficheros |
 |---|---|---|---|---|
 | CG01 «Baby Steps»: del final de CG00 al primer año (pantalla del salto de tiempo, jugador bebé, paquetes de IA mínimos) | Claude (hilo cg01) | `claude/cg01-48f73e` | Hecho en el PC (`f3info partida` llega a `SetStage CG02 0`); APK instalado, falta probarlo en las gafas | `src/world/game_world.*`, `src/script/quest_runtime.cpp`, `android/main.cpp`, `android/game_vr.*`, `tools/f3script.cpp` |
-| Mundo exterior completo: clima y hora (CLMT/WTHR, cielo), NPC animados y luces fuera, árboles y huecos del LOD, sonido según hora y clima | Claude (hilo exterior) | `claude/exterior-*` | En curso | `src/world/exterior.*`, `android/exterior_gl.*`, `src/world/weather.*`, `src/audio/*`, `android/audio_android.*` |
+| Exterior jugable: 1) clima y hora ✔; 2) NPC y criaturas animados y luces ✔; 3) árboles lejanos, LOD y suelo ✔ (los tres, falta probarlos en las gafas); 4) rendimiento | Claude (hilo exterior) | `claude/exterior-016dce` | Bloques 1, 2 y 3 hechos, esperando prueba | `src/world/exterior.*`, `src/world/weather.*`, `android/exterior_gl.*`, `src/audio/*`, `android/audio_android.*`, `tools/*`, `EXTERIORES.md` |
 
 ## Hecho y en `main`
 
@@ -33,8 +33,10 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 ## Pendientes (sin asignar, por orden)
 
 1. CG02–CG04: el resto de la infancia en el Refugio (cumpleaños, G.O.A.T., huida con combate).
-2. Caras con FaceGen y editor de cara (`ShowRaceMenu`).
-3. Criaturas: comprobarlas en las gafas (`f3info creatures`).
-4. Menú del Pip-Boy sobre el modelo del brazo.
-5. Sonido: pasos, reverberación, radio.
-6. Vídeos de los saltos de tiempo (ahora, un cartel con texto).
+2. Estaciones de metro a las que no se puede entrar desde el Yermo: sin colisión en el punto de llegada (8 de
+   185 interiores; lista en `EXTERIORES.md`).
+3. Caras con FaceGen y editor de cara (`ShowRaceMenu`).
+4. Criaturas: comprobarlas en las gafas (`f3info creatures`).
+5. Menú del Pip-Boy sobre el modelo del brazo.
+6. Sonido: pasos, reverberación, radio.
+7. Vídeos de los saltos de tiempo (ahora, un cartel con texto).

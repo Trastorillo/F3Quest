@@ -145,7 +145,7 @@ struct ExteriorCell {
                                    // ya estaban en la GPU
 };
 
-// LOD lejano. Los ficheros son meshes\landscape\lod\<mundo>\<mundo>.level<L>.x<X>.y<Y>.nif (terreno, L = 4, 8,
+// LOD lejano (los bloques de edificios llevan también los árboles lejanos, de trees\*.dtl). Los ficheros son meshes\landscape\lod\<mundo>\<mundo>.level<L>.x<X>.y<Y>.nif (terreno, L = 4, 8,
 // 16, 32; X e Y múltiplos de L) y ...\blocks\<mundo>.level4.x<X>.y<Y>[.high].nif (edificios, BSSegmentedTriShape con
 // un atlas compartido). Los vértices ya vienen en coordenadas del mundo.
 struct LodBlockId {
@@ -159,6 +159,9 @@ std::vector<LodBlockId> selectLod(const GameData& data, const std::string& world
                                   int maxObjectCells, int skipTerrain, int skipObjects);
 bool buildLodBlock(const GameData& data, const std::string& world, const LodBlockId& id, ExteriorCell& out,
                    std::string* error = nullptr);
+// Los bloques de edificios lejanos con versión ".postapocalypse" (Megaton destruida) la usan si se activa. Empieza
+// apagado (Megaton sigue en pie al empezar); afecta a los bloques que se carguen desde entonces.
+void setLodPostApocalypse(bool on);
 
 // Luz de día fija para los exteriores (hasta que se lean el clima y la hora)
 void exteriorDaylight(CellScene& scene);

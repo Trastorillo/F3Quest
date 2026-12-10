@@ -125,6 +125,9 @@ bool readSoundDef(const EsmFile& esm, uint32_t formId, SoundDef& out) {
             out.pitch = 1.0f + int8_t(s.data[2]) / 100.0f;
             out.flags = rd32(s.data + 4);
             out.gain = std::pow(10.0f, -std::abs(float(rd16s(s.data + 8))) / 2000.0f);
+            // Horas: byte 10 el fin, byte 11 el inicio (los grillos, de 214 a 80: de 20:00 a 7:30)
+            out.stopHour = s.data[10] * 24.0f / 256.0f;
+            out.startHour = s.data[11] * 24.0f / 256.0f;
             if (s.size >= 22) {
                 int16_t pts[5];
                 bool sane = true;
@@ -212,7 +215,7 @@ std::shared_ptr<const Pcm> loadSound(const SoundFiles& files, PcmCache& cache, c
 // ---------------------------------------------------------------- celda
 // Común a interiores y exteriores: espacio acústico, música, regiones (exterior) y referencias de la celda
 static void gatherFromCell(const EsmFile& esm, const SoundFiles& files, PcmCache& cache, const Record* cell,
-                           CellSounds& out, std::mt19937& rng) {
+                           CellSounds& out, std::mt19937& rng, const std::vector<const Record*>* extraRefs = nullptr) {
     out.found = true;
     out.cellFormId = cell->formId;
 
@@ -276,6 +279,7 @@ static void gatherFromCell(const EsmFile& esm, const SoundFiles& files, PcmCache
                 uint32_t snd = rd32(s.data + i);
                 uint32_t chance = rd32(s.data + i + 8);
                 CellSounds::Emitter e;
+                e.weatherFlags = rd32(s.data + i + 4) & 0x0F;
                 e.refId = rid;
                 e.source = "REGN";
                 e.around = true;
@@ -303,7 +307,9 @@ static void gatherFromCell(const EsmFile& esm, const SoundFiles& files, PcmCache
         }
         return it->second.id ? &it->second : nullptr;
     };
-    for (const Record* ref : esm.cellChildren(*cell)) {
+    std::vector<const Record*> refs = esm.cellChildren(*cell);
+    if (extraRefs) refs.insert(refs.end(), extraRefs->begin(), extraRefs->end());
+    for (const Record* ref : refs) {
         if (ref->type != fourcc("REFR")) continue;
         uint32_t base = 0;
         float pos[3] = {0, 0, 0};
@@ -369,6 +375,42 @@ bool gatherCellSounds(const EsmFile& esm, const SoundFiles& files, PcmCache& cac
     return true;
 }
 
+// Referencias persistentes de un espacio de mundo (las de su celda persistente, que no tiene coordenadas), por la
+// celda en la que caen según su posición. Se calcula una vez por mundo y se guarda.
+static const std::vector<const Record*>* persistentRefsAt(const EsmFile& esm, uint32_t worldId, int x, int y) {
+    using Map = std::map<std::pair<int, int>, std::vector<const Record*>>;
+    static std::mutex mu;
+    static std::map<std::pair<const EsmFile*, uint32_t>, Map> cache;
+    std::lock_guard<std::mutex> lk(mu);
+    auto key = std::make_pair(&esm, worldId);
+    auto it = cache.find(key);
+    if (it == cache.end()) {
+        Map m;
+        const auto& groups = esm.groups();
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        for (const Record& c : esm.records()) {
+            // La celda persistente cuelga directamente del GRUP del mundo
+            if (c.type != fourcc("CELL") || c.parentGroup < 0) continue;
+            const Group& g = groups[size_t(c.parentGroup)];
+            if (g.type != kGroupWorldChildren || g.label != worldId) continue;
+            for (const Record* r : esm.cellChildren(c)) {
+                if (r->type != fourcc("REFR") || !esm.subRecords(*r, subs, scratch)) continue;
+                for (const SubRecord& s : subs)
+                    if (s.type == fourcc("DATA") && s.size >= 12) {
+                        int cx = int(std::floor(rdf(s.data) / 4096.0f)), cy = int(std::floor(rdf(s.data + 4) / 4096.0f));
+                        m[{cx, cy}].push_back(r);
+                        break;
+                    }
+            }
+        }
+        // Sin límite de tamaño: un mundo por partida, y son solo punteros
+        it = cache.emplace(key, std::move(m)).first;
+    }
+    auto c = it->second.find({x, y});
+    return c == it->second.end() ? nullptr : &c->second;
+}
+
 bool gatherExteriorSounds(const EsmFile& esm, const SoundFiles& files, PcmCache& cache, uint32_t cellFormId,
                           CellSounds& out, uint32_t seed) {
     out = CellSounds{};
@@ -377,7 +419,21 @@ bool gatherExteriorSounds(const EsmFile& esm, const SoundFiles& files, PcmCache&
     const Record* cell = esm.byFormId(cellFormId);
     if (!cell || cell->type != fourcc("CELL")) return false;
     out.cell = esm.editorId(*cell);
-    gatherFromCell(esm, files, cache, cell, out, rng);
+    // Coordenadas de la celda (XCLC) para añadir las referencias persistentes del mundo que caen en ella: muchas
+    // fuentes de sonido (hogueras, radios, máquinas) son persistentes y no cuelgan de la celda.
+    const std::vector<const Record*>* extra = nullptr;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (uint32_t world = esm.worldOf(*cell); world && esm.subRecords(*cell, subs, scratch))
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("XCLC") && s.size >= 8) {
+                int32_t x, y;
+                std::memcpy(&x, s.data, 4);
+                std::memcpy(&y, s.data + 4, 4);
+                extra = persistentRefsAt(esm, world, x, y);
+                break;
+            }
+    gatherFromCell(esm, files, cache, cell, out, rng, extra);
     return true;
 }
 
@@ -434,6 +490,9 @@ void SoundWorld::leaveCell() {
     }
     stopLoops(0.4f);  // los sueltos (la puerta que se acaba de abrir) terminan solos
     cur_.reset();
+    setWeatherLoop(0);  // dentro no hay tiempo atmosférico
+    skyHour_ = -1;
+    skyClass_ = 0;
 }
 
 void SoundWorld::stopLoops(float fade) {
@@ -513,6 +572,10 @@ void SoundWorld::update(float dt) {
             r.voice = 0;
             r.wait -= dt;
             if (r.wait > 0) continue;
+            if (!mayPlay(e)) {  // no es su hora o su tiempo: se vuelve a mirar dentro de un rato
+                r.wait = randomIn(rng_, 5.0f, 15.0f);
+                continue;
+            }
             VoiceParams p = voiceParams(e.def, rng_);
             p.gain *= e.around ? regionGain : effectsGain;
             p.loop = false;
@@ -644,6 +707,33 @@ void SoundWorld::playDoor(uint32_t doorBaseId, const float pos[3], bool opening)
     p.loop = false;
     std::memcpy(p.pos, pos, sizeof(p.pos));
     mixer_.play(pcm, p);
+}
+
+bool SoundWorld::mayPlay(const CellSounds::Emitter& e) const {
+    if (!e.def.activeAt(skyHour_)) return false;
+    if (e.around && e.weatherFlags && skyClass_ && !(e.weatherFlags & skyClass_)) return false;
+    return true;
+}
+
+void SoundWorld::setSky(float hour, uint32_t weatherClass) {
+    skyHour_ = hour;
+    skyClass_ = weatherClass & 0x0F;
+}
+
+void SoundWorld::setWeatherLoop(uint32_t sounFormId) {
+    if (sounFormId == weatherSound_) return;
+    weatherSound_ = sounFormId;
+    if (weatherVoice_) mixer_.stop(weatherVoice_, 3.0f);
+    weatherVoice_ = 0;
+    SoundDef d;
+    if (!esm_ || !sounFormId || !readSoundDef(*esm_, sounFormId, d)) return;
+    std::shared_ptr<const Pcm> pcm = loadSound(files_, *cache_, d, rng_);
+    if (!pcm) return;
+    VoiceParams p = voiceParams(d, rng_);
+    p.positional = false;
+    p.loop = true;
+    p.gain *= ambientGain;
+    weatherVoice_ = mixer_.play(pcm, p);
 }
 
 void SoundWorld::playSound(uint32_t sounFormId, const float* pos) {

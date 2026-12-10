@@ -208,6 +208,12 @@ void update(float dt) {
     if (g) g->world->update(dt);
 }
 
+void sky(float hour, uint32_t weatherClass, uint32_t weatherLoopSound) {
+    if (!g || !g->files.archiveCount()) return;
+    g->world->setSky(hour, weatherClass);
+    g->world->setWeatherLoop(weatherLoopSound);
+}
+
 void door(uint32_t doorBaseId, const float pos[3], bool opening) {
     if (g) g->world->playDoor(doorBaseId, pos, opening);
 }
