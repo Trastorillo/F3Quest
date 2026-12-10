@@ -31,7 +31,7 @@ public class VrActivity extends NativeActivity {
     }
 
     public boolean getSeated() {
-        return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("seated", false);
+        return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("seated", true);
     }
 
     public boolean getSnapTurn() {

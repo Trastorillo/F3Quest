@@ -93,9 +93,9 @@ public class SetupActivity extends Activity {
         root.addView(turn);
 
         posture = new Button(this);
-        updatePosture(p.getBoolean("seated", false));
+        updatePosture(p.getBoolean("seated", true));
         posture.setOnClickListener(v -> {
-            boolean seated = !getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("seated", false);
+            boolean seated = !getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("seated", true);
             getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("seated", seated).apply();
             updatePosture(seated);
         });
