@@ -463,7 +463,8 @@ bool faceDetailMap(const GameData& gd, const std::string& headModel, const FaceG
     out.rgba.assign(size_t(egt->w) * size_t(egt->h) * 4, 255);
     for (size_t i = 0; i < size_t(egt->w) * size_t(egt->h); ++i)
         for (int k = 0; k < 3; ++k) {
-            float v = 128.0f + s[i * 3 + size_t(k)];
+            // Medido contra los facemods del juego (f3info facegen-egt): detalle = 128 + Σ/2, filas volteadas
+            float v = 128.0f + 0.5f * s[i * 3 + size_t(k)];
             out.rgba[i * 4 + size_t(k)] = uint8_t(std::clamp(v + 0.5f, 0.0f, 255.0f));
         }
     if (source) *source = "egt";
