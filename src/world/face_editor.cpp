@@ -265,4 +265,24 @@ bool FaceEditor::accept() {
     return false;
 }
 
+bool RaceMenuAuto::open(GameMenu menu, int arg, std::function<void()> done) {
+    (void)arg;
+    if (menu != GameMenu::kRace) return false;
+    FaceState& fs = FaceState::get();
+    fs.ensurePlayer(esm_);
+    ActorLook l;
+    if (fs.playerLook(l)) {
+        FaceEditor ed(esm_, gd_);
+        ed.begin(l);
+        if (preset_ > 0) {
+            for (int i = 0; i < 64 && ed.rows()[size_t(ed.selected())].kind != FaceEditor::Kind::kPreset; ++i) ed.move(+1);
+            for (int i = 0; i < preset_; ++i) ed.change(+1);
+        }
+        fs.setPlayerLook(ed.look());
+        if (log) log("  (caras) editor de cara: " + describeLook(esm_, ed.look()));
+    }
+    if (done) done();
+    return true;
+}
+
 }  // namespace f3

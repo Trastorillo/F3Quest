@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "world/facegen.h"
+#include "world/hooks.h"
 
 namespace f3 {
 
@@ -60,6 +61,20 @@ private:
     int preset_ = 0;    // 0: media de la raza; 1..: al azar con esa semilla
     int hairColor_ = 0;
     uint32_t rev_ = 1;
+};
+
+// ShowRaceMenu sin pantalla (f3info partida en el PC): se cierra en el acto. Si preset > 0, el jugador sale con
+// una cara al azar (la de esa fila "Cara"); si no, con la que ya tenía.
+class RaceMenuAuto : public MenuHooks {
+public:
+    RaceMenuAuto(const EsmFile& esm, const GameData& gd, int preset = 0) : esm_(esm), gd_(gd), preset_(preset) {}
+    bool open(GameMenu menu, int arg, std::function<void()> done) override;
+    std::function<void(const std::string&)> log;
+
+private:
+    const EsmFile& esm_;
+    const GameData& gd_;
+    int preset_;
 };
 
 // Colores de pelo que ofrece el editor (RGB 0-1)

@@ -139,6 +139,27 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
             ab.build(*dad, m, key, scale, rig, &why);
             std::printf("  textura de MQDad: %s\n", ab.lastFaceSource().c_str());
         }
+        {
+            // Rehacer en una celda los personajes cambiados (el jugador no está en ella; los Papás de CG sí)
+            CellScene sc;
+            std::string e2;
+            if (buildCell(esm, gd, "Vault101d", sc, &e2)) {
+                std::vector<uint32_t> bases;
+                for (const Placement& p : sc.placements)
+                    if (p.actor) {
+                        const Record* b = esm.byFormId(p.baseId);
+                        if (b && esm.editorId(*b).find("Dad") != std::string::npos &&
+                            std::find(bases.begin(), bases.end(), p.baseId) == bases.end()) {
+                            bases.push_back(p.baseId);
+                            fs.matchRace(esm, p.baseId, pl);
+                        }
+                    }
+                size_t t0 = 0, models = sc.models.size();
+                auto changed = refreshActors(esm, gd, sc, bases, &t0);
+                std::printf("Vault101d: %zu Papás, %zu modelos nuevos (había %zu), %zu texturas nuevas\n", bases.size(),
+                            changed.size(), models, sc.textures.size() - t0);
+            }
+        }
         std::printf("cambiados desde la revisión %u:", rev);
         for (uint32_t b : fs.changedSince(rev)) std::printf(" %08X", b);
         std::string saved = fs.save();

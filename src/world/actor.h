@@ -27,6 +27,14 @@ void rigWorld(const ActorRig& rig, float t, std::vector<NifXform>& world);
 // Matrices de piel de una forma: hueso posado · (malla -> hueso). Es lo que recibe el shader.
 void skinPalette(const NifSkin& skin, const std::vector<NifXform>& world, std::vector<NifXform>& out);
 
+// Vuelve a montar en una escena ya hecha los personajes de esas bases (los que cambió FaceState: el jugador tras el
+// editor, Papá tras MatchRace...; FaceState::changedSince da la lista). Los modelos nuevos se añaden al final de
+// scene.models (los viejos se quedan, los puede usar otro) y sus colocaciones pasan a apuntarlos; las texturas
+// nuevas, al final de scene.textures. Devuelve los índices de los modelos nuevos (para subirlos a la GPU; las
+// texturas nuevas son las de firstNewTexture en adelante).
+std::vector<int> refreshActors(const EsmFile& esm, const GameData& data, CellScene& scene,
+                               const std::vector<uint32_t>& bases, size_t* firstNewTexture = nullptr);
+
 class ActorBuilder {
 public:
     ActorBuilder(const EsmFile& esm, const GameData& data) : esm_(esm), data_(data) {}

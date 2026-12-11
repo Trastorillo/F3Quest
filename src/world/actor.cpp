@@ -576,4 +576,48 @@ bool ActorBuilder::buildCreature(const Record& crea, NifModel& out, std::string&
     return true;
 }
 
+std::vector<int> refreshActors(const EsmFile& esm, const GameData& data, CellScene& scene,
+                               const std::vector<uint32_t>& bases, size_t* firstNewTexture) {
+    std::vector<int> out;
+    if (firstNewTexture) *firstNewTexture = scene.textures.size();
+    ActorBuilder ab(esm, data);
+    std::map<uint32_t, int> built;  // base -> modelo nuevo
+    for (Placement& p : scene.placements) {
+        if (!p.actor || std::find(bases.begin(), bases.end(), p.baseId) == bases.end()) continue;
+        auto it = built.find(p.baseId);
+        if (it == built.end()) {
+            const Record* npc = esm.byFormId(p.baseId);
+            if (!npc || npc->type != fourcc("NPC_")) continue;
+            NifModel m;
+            std::string key, why;
+            float height = 1;
+            ActorRig rig;
+            if (!ab.build(*npc, m, key, height, rig, &why)) continue;
+            std::vector<int> st;
+            for (const NifShape& sh : m.shapes) {
+                if (sh.diffuse.empty()) { st.push_back(-1); continue; }
+                std::string tk = BsaArchive::normalize(sh.diffuse);
+                if (tk.rfind("textures\\", 0) != 0) tk = "textures\\" + tk;
+                auto ti = std::find(scene.textures.begin(), scene.textures.end(), tk);
+                st.push_back(int(ti - scene.textures.begin()));
+                if (ti == scene.textures.end()) scene.textures.push_back(tk);
+            }
+            int mi = int(scene.models.size());
+            scene.models.push_back(std::move(m));
+            scene.modelKeys.push_back(key);
+            scene.shapeTexture.push_back(std::move(st));
+            int ri = -1;
+            if (rig.anim) {
+                ri = int(scene.rigs.size());
+                scene.rigs.push_back(rig);
+            }
+            scene.modelRig.push_back(ri);
+            it = built.emplace(p.baseId, mi).first;
+            out.push_back(mi);
+        }
+        p.model = it->second;
+    }
+    return out;
+}
+
 }  // namespace f3
