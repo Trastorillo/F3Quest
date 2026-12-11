@@ -534,7 +534,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::map<uint32_t, float> activatedAt;
         std::set<std::string> chosen;
         uint32_t lastTarget = 0;
-        float lastShot = -10;
+        float lastShot = -10, spin = 0;
         const Quest* cg01 = db.questByEdid("CG01");
         auto autopilot = [&]() {
             for (uint32_t tr : world.triggers())
@@ -574,6 +574,16 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 }
             }
             if (!target || !world.refPos(target, to)) return;
+            // "Ponte junto a X": si hay un disparador cerca del personaje del objetivo, se va al disparador
+            if (world.isActor(target) && !approach)
+                for (uint32_t tr : world.triggers()) {
+                    float tp[3];
+                    if (world.refPos(tr, tp) && std::hypot(tp[0] - to[0], tp[1] - to[1]) < 120.0f) {
+                        target = tr;
+                        std::memcpy(to, tp, sizeof(to));
+                        break;
+                    }
+                }
             if (target != lastTarget) {
                 std::printf("[%6.2f]   (piloto) el jugador va hacia %s\n", view.t, formName(esm, target).c_str());
                 lastTarget = target;
@@ -594,12 +604,20 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 return;
             }
             float speed = world.playerToddler() ? 100.0f : 250.0f;
-            if (d > 30.0f) {
-                float s = std::min(d - 29.0f, speed * step);
+            bool isTrigger = false;
+            for (uint32_t tr : world.triggers()) isTrigger = isTrigger || tr == target;
+            float stop = isTrigger ? 4.0f : 30.0f;  // a un disparador se entra hasta el centro
+            if (d > stop) {
+                float s = std::min(d - stop + 1.0f, speed * step);
                 me[0] += dx / d * s;
                 me[1] += dy / d * s;
                 me[2] += (to[2] - me[2]) * std::min(1.0f, s / std::max(d, 1.0f));
                 world.setPlayerPos(me, std::atan2(dx, dy));
+                spin = std::atan2(dx, dy);
+            } else {
+                // Ha llegado: mira alrededor despacio (algunos disparadores piden mirar hacia alguien)
+                spin += 0.8f * step;
+                world.setPlayerPos(me, spin);
             }
             auto a = activatedAt.find(target);
             if (usable && d < 90.0f && (a == activatedAt.end() || view.t - a->second >= 20.0f)) {
