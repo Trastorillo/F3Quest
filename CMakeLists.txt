@@ -27,6 +27,8 @@ add_library(f3data STATIC
     src/world/game_world.cpp
     src/world/player_stats.cpp
     src/world/inventory.cpp
+    src/world/character.cpp
+    src/world/char_menus.cpp
     src/world/hooks.cpp)
 target_include_directories(f3data PUBLIC src)
 # Hilo de carga de los exteriores

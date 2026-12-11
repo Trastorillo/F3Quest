@@ -1,0 +1,439 @@
+#include "world/character.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include "world/esm_text.h"
+
+namespace f3 {
+namespace {
+
+uint32_t rd32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24); }
+
+}  // namespace
+
+CharacterSystem::CharacterSystem(const EsmFile& esm) : esm_(esm), items_(esm), menus_(*this) {}
+
+bool CharacterSystem::load(std::string* error) { return statsDb_.load(esm_, error); }
+
+void CharacterSystem::attachQuests(const QuestDb* db, const std::set<std::pair<uint32_t, uint32_t>>* shown,
+                                   const std::set<std::pair<uint32_t, uint32_t>>* done) {
+    questDb_ = db;
+    shown_ = shown;
+    done_ = done;
+}
+
+uint32_t CharacterSystem::baseOf(uint32_t ref) {
+    if (ref == kPlayerRef) return kPlayerBase;
+    if (query)
+        if (uint32_t b = query->refBase(ref)) return b;
+    const Record* r = esm_.byFormId(ref);
+    if (!r) return 0;
+    if (r->type != fourcc("REFR") && r->type != fourcc("ACHR") && r->type != fourcc("ACRE")) return ref;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (esm_.subRecords(*r, subs, scratch))
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("NAME") && s.size >= 4) return rd32(s.data);
+    return 0;
+}
+
+std::string CharacterSystem::formName(uint32_t form) const {
+    const Record* r = esm_.byFormId(form);
+    if (!r) return "?";
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    std::string edid;
+    if (esm_.subRecords(*r, subs, scratch))
+        for (const SubRecord& s : subs) {
+            if (s.type == fourcc("FULL")) return cp1252ToUtf8(s.data, s.size);
+            if (s.type == fourcc("EDID")) edid = zstring(s);
+        }
+    return edid;
+}
+
+CharacterSystem::Actor& CharacterSystem::actor(uint32_t ref, uint32_t base) {
+    Actor& a = actors_[ref];
+    if (!a.base) a.base = base ? base : baseOf(ref);
+    if (!a.stats.initialized()) {
+        ActorBase b;
+        statsDb_.actorBase(a.base, b);  // si no es un NPC_ (criatura, contenedor), valores por defecto
+        if (!b.valid) b.health = 100;
+        a.stats.init(b, statsDb_, ref == kPlayerRef);
+        if (ref == kPlayerRef) female_ = b.female;
+    }
+    if (!a.invInit) {
+        a.invInit = true;
+        int lv = ref == kPlayerRef ? 1 : a.stats.level();
+        for (const auto& [form, n] : items_.contents(a.base, lv)) a.inv.add(form, n);
+        a.inv.autoEquip(items_);
+    }
+    return a;
+}
+
+ActorStats& CharacterSystem::stats(uint32_t ref, uint32_t base) { return actor(ref, base).stats; }
+Inventory& CharacterSystem::inventory(uint32_t ref, uint32_t base) { return actor(ref, base).inv; }
+
+// ------------------------------------------------------------------ valores de actor
+
+double CharacterSystem::getAV(uint32_t ref, int a) {
+    if (a == av::InventoryWeight) return inventory(ref).weight(items_);
+    return stats(ref).get(a);
+}
+double CharacterSystem::getBaseAV(uint32_t ref, int a) { return stats(ref).base(a); }
+void CharacterSystem::setAV(uint32_t ref, int a, double v) {
+    stats(ref).setBase(a, v);
+    if (ref == kPlayerRef) menus_.touch();
+}
+void CharacterSystem::forceAV(uint32_t ref, int a, double v) {
+    stats(ref).force(a, v);
+    if (ref == kPlayerRef) menus_.touch();
+}
+void CharacterSystem::modAV(uint32_t ref, int a, double d) {
+    stats(ref).modify(a, d);
+    if (ref == kPlayerRef) menus_.touch();
+}
+void CharacterSystem::restoreAV(uint32_t ref, int a, double d) {
+    stats(ref).restore(a, d);
+    if (ref == kPlayerRef) menus_.touch();
+}
+void CharacterSystem::damageAV(uint32_t ref, int a, double d) {
+    stats(ref).damage(a, d);
+    if (ref == kPlayerRef) menus_.touch();
+}
+int CharacterSystem::level(uint32_t ref) { return stats(ref).level(); }
+
+void CharacterSystem::setSPECIALPoints(int points) {
+    specialPoints_ = points;
+    trace("  (personaje) S.P.E.C.I.A.L.: " + std::to_string(points) + " puntos en total");
+}
+
+void CharacterSystem::setTagSkills(int count) {
+    tagCount_ = count;
+    trace("  (personaje) habilidades destacadas por elegir: " + std::to_string(count));
+}
+
+void CharacterSystem::setPlayerTagSkill(int a) {
+    if (!av::usedSkill(a)) return;
+    // El G.O.A.T. destaca tres: las nuevas sustituyen a las más antiguas
+    std::set<int> t = player().tags();
+    if (t.count(a)) return;
+    std::vector<int>& order = tagOrder_;
+    order.push_back(a);
+    int maxTags = tagCount_ > 0 ? tagCount_ : 3;
+    t.insert(a);
+    while (int(t.size()) > maxTags && !order.empty()) {
+        int old = order.front();
+        order.erase(order.begin());
+        if (old != a) t.erase(old);
+    }
+    player().setTags(t);
+    menus_.touch();
+    trace("  (personaje) habilidad destacada: " + statsDb_.name(a));
+}
+
+bool CharacterSystem::isTagSkill(int a) { return player().tagged(a); }
+
+void CharacterSystem::setSpecial(const int values[7]) {
+    for (int i = 0; i < 7; ++i) player().setBase(av::Strength + i, std::clamp(values[i], 1, 10));
+    menus_.touch();
+}
+
+void CharacterSystem::setTags(const std::set<int>& skills) {
+    player().setTags(skills);
+    menus_.touch();
+}
+
+double CharacterSystem::miscStat(int index) {
+    auto it = misc_.find(index);
+    return it == misc_.end() ? 0 : it->second;
+}
+void CharacterSystem::modMiscStat(int index, double delta) { misc_[index] += delta; }
+
+void CharacterSystem::rewardXP(int xp) {
+    int up = player().addXP(xp);
+    trace("  (personaje) +" + std::to_string(xp) + " PE");
+    if (up) notice("Nivel " + std::to_string(player().level()));
+    menus_.touch();
+}
+
+void CharacterSystem::rewardKarma(int karma) {
+    player().setBase(av::Karma, player().base(av::Karma) + karma);
+    menus_.touch();
+}
+
+// ------------------------------------------------------------------ inventario
+
+void CharacterSystem::addItem(uint32_t ref, uint32_t item, int count, bool silent) {
+    if (!item || count <= 0) return;
+    std::vector<std::pair<uint32_t, int>> got;
+    std::vector<uint32_t> list = items_.formList(item);
+    if (!list.empty()) {
+        for (uint32_t f : list) items_.resolve(f, count, level(kPlayerRef), got);
+    } else {
+        items_.resolve(item, count, level(kPlayerRef), got);
+    }
+    Inventory& inv = inventory(ref);
+    for (const auto& [f, n] : got) {
+        inv.add(f, n);
+        if (ref == kPlayerRef) {
+            const ItemInfo* in = items_.item(f);
+            if (in && in->kind == ItemKind::Note) {
+                // Las notas van al Pip-Boy, no al inventario
+                inv.remove(f, n);
+                addNote(f);
+                continue;
+            }
+            if (!silent && in) notice(in->name + (n > 1 ? " (" + std::to_string(n) + ")" : "") + " añadido");
+        }
+    }
+    if (ref == kPlayerRef) menus_.touch();
+}
+
+void CharacterSystem::removeItem(uint32_t ref, uint32_t item, int count, bool silent) {
+    Inventory& inv = inventory(ref);
+    bool wasEquipped = inv.equipped(item);
+    int n = inv.remove(item, count);
+    if (n && wasEquipped && !inv.count(item)) outfitChanged(ref);
+    if (ref == kPlayerRef && n) {
+        if (!silent) notice(formName(item) + (n > 1 ? " (" + std::to_string(n) + ")" : "") + " quitado");
+        menus_.touch();
+    }
+}
+
+void CharacterSystem::removeAllItems(uint32_t ref, uint32_t dest) {
+    Inventory& inv = inventory(ref);
+    std::vector<InvEntry> all = inv.items();
+    inv.clear();
+    actor(ref).locked.clear();
+    if (dest)
+        for (const InvEntry& e : all) inventory(dest).add(e.form, e.count, e.condition);
+    outfitChanged(ref);
+    if (ref == kPlayerRef) menus_.touch();
+    trace("  (personaje) " + std::string(ref == kPlayerRef ? "el jugador" : formName(baseOf(ref))) + " se queda sin nada");
+}
+
+int CharacterSystem::itemCount(uint32_t ref, uint32_t item) {
+    Inventory& inv = inventory(ref);
+    std::vector<uint32_t> list = items_.formList(item);
+    if (list.empty()) return inv.count(item);
+    int n = 0;
+    for (uint32_t f : list) n += inv.count(f);
+    return n;
+}
+
+void CharacterSystem::equipItem(uint32_t ref, uint32_t item, bool noUnequip, bool silent) {
+    Actor& a = actor(ref);
+    if (!a.inv.equip(items_, item)) return;
+    if (noUnequip) a.locked.insert(item);
+    outfitChanged(ref);
+    if (ref == kPlayerRef) {
+        if (!silent) notice(formName(item) + " puesto");
+        menus_.touch();
+    }
+}
+
+void CharacterSystem::unequipItem(uint32_t ref, uint32_t item, bool silent) {
+    Actor& a = actor(ref);
+    if (!a.inv.unequip(items_, item)) return;
+    a.locked.erase(item);
+    outfitChanged(ref);
+    if (ref == kPlayerRef) {
+        if (!silent) notice(formName(item) + " quitado");
+        menus_.touch();
+    }
+}
+
+bool CharacterSystem::isEquipped(uint32_t ref, uint32_t item) { return inventory(ref).equipped(item); }
+
+std::vector<uint32_t> CharacterSystem::equipped(uint32_t ref) {
+    std::vector<uint32_t> out = inventory(ref).equippedArmor(items_);
+    if (uint32_t w = inventory(ref).equippedWeapon(items_)) out.push_back(w);
+    return out;
+}
+
+void CharacterSystem::addNote(uint32_t note) {
+    if (std::find(noteList_.begin(), noteList_.end(), note) != noteList_.end()) return;
+    noteList_.push_back(note);
+    notes_.insert(note);
+    notice("Nota: " + formName(note));
+    menus_.touch();
+}
+
+bool CharacterSystem::hasNote(uint32_t note) {
+    return std::find(noteList_.begin(), noteList_.end(), note) != noteList_.end();
+}
+
+void CharacterSystem::applyEffects(uint32_t ref, const ItemInfo& in) {
+    for (const ItemEffect& e : in.effects) {
+        if (e.av < 0 || e.av >= av::Count) continue;
+        double amount = e.magnitude;
+        if (e.detrimental) {
+            if (e.duration > 0 && e.recover) {
+                modAV(ref, e.av, -amount);
+                temps_.push_back({ref, e.av, -amount, float(e.duration)});
+            } else {
+                damageAV(ref, e.av, amount * std::max(1, e.duration));
+            }
+        } else if (e.av == av::Health || (e.av >= av::PerceptionCondition && e.av <= av::BrainCondition)) {
+            // Curar: lo que dure, de golpe
+            restoreAV(ref, e.av, amount * std::max(1, e.duration));
+        } else if (e.av == av::RadiationRads) {
+            damageAV(ref, e.av, amount);  // RadAway & co. llevan magnitud que resta rads como "dañino" o no
+        } else if (e.duration > 0) {
+            modAV(ref, e.av, amount);
+            temps_.push_back({ref, e.av, amount, float(e.duration)});
+        } else {
+            restoreAV(ref, e.av, amount);
+        }
+    }
+}
+
+bool CharacterSystem::useItem(uint32_t form) {
+    Actor& p = actor(kPlayerRef);
+    const ItemInfo* in = items_.item(form);
+    if (!in || !p.inv.count(form)) return false;
+    switch (in->kind) {
+        case ItemKind::Weapon:
+        case ItemKind::Apparel:
+            if (!in->playable) return false;
+            if (p.inv.equipped(form)) {
+                if (p.locked.count(form)) {
+                    notice("No te lo puedes quitar");
+                    return false;
+                }
+                unequipItem(kPlayerRef, form, true);
+            } else {
+                equipItem(kPlayerRef, form, false, true);
+            }
+            return true;
+        case ItemKind::Aid:
+            applyEffects(kPlayerRef, *in);
+            p.inv.remove(form, 1);
+            notice(in->name + " (usado)");
+            menus_.touch();
+            return true;
+        case ItemKind::Book:
+            if (in->bookSkill >= 0) {
+                setAV(kPlayerRef, in->bookSkill, getBaseAV(kPlayerRef, in->bookSkill) + 1);
+                p.inv.remove(form, 1);
+                notice(statsDb_.name(in->bookSkill) + " +1");
+                menus_.touch();
+                return true;
+            }
+            return false;
+        default:
+            return false;
+    }
+}
+
+int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toPlayer) {
+    Inventory& from = toPlayer ? inventory(container) : playerInventory();
+    Inventory& to = toPlayer ? playerInventory() : inventory(container);
+    if (!toPlayer) {
+        const ItemInfo* in = items_.item(form);
+        if (in && (in->quest || !in->playable)) return 0;  // lo de misión y el Pip-Boy no se dejan
+        if (actor(kPlayerRef).locked.count(form)) return 0;
+    }
+    int have = from.count(form);
+    if (n < 0 || n > have) n = have;
+    if (n <= 0) return 0;
+    bool wasEq = !toPlayer && from.equipped(form) && n == have;
+    from.remove(form, n);
+    to.add(form, n);
+    if (wasEq) outfitChanged(kPlayerRef);
+    menus_.touch();
+    return n;
+}
+
+// ------------------------------------------------------------------ mundo
+
+bool CharacterSystem::isActivatable(uint32_t t) { return ItemDb::isItemType(t) || t == fourcc("CONT"); }
+
+CharacterSystem::Activation CharacterSystem::activate(uint32_t ref, uint32_t base) {
+    if (!base) base = baseOf(ref);
+    const Record* r = esm_.byFormId(base);
+    if (!r) return Activation::None;
+    if (r->type == fourcc("CONT")) {
+        menus_.openContainer(ref);
+        menuDone_ = nullptr;
+        return Activation::Container;
+    }
+    if (!ItemDb::isItemType(r->type)) return Activation::None;
+    // Cantidad de la referencia (XCNT), si la lleva
+    int count = 1;
+    if (const Record* rr = esm_.byFormId(ref)) {
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (esm_.subRecords(*rr, subs, scratch))
+            for (const SubRecord& s : subs)
+                if (s.type == fourcc("XCNT") && s.size >= 4) count = std::max(1, int(int32_t(rd32(s.data))));
+    }
+    addItem(kPlayerRef, base, count, false);
+    return Activation::PickedUp;
+}
+
+void CharacterSystem::tick(float dt) {
+    for (size_t i = 0; i < temps_.size();) {
+        TempEffect& t = temps_[i];
+        t.left -= dt;
+        if (t.left > 0) { ++i; continue; }
+        modAV(t.ref, t.av, -t.amount);
+        temps_.erase(temps_.begin() + long(i));
+    }
+}
+
+// ------------------------------------------------------------------ menús
+
+bool CharacterSystem::open(GameMenu menu, int arg, std::function<void()> done) {
+    switch (menu) {
+        case GameMenu::kSpecialBook:
+            menus_.openSpecial(arg > 0 ? arg : specialPoints_ > 0 ? specialPoints_ : 40);
+            break;
+        case GameMenu::kTagSkills:
+            menus_.openTags(arg > 0 ? arg : tagCount_ > 0 ? tagCount_ : 3, true);
+            break;
+        case GameMenu::kPipboy:
+            if (!pipBoyAvailable()) return false;
+            menus_.openPipBoy();
+            break;
+        default:
+            return false;
+    }
+    menuDone_ = std::move(done);
+    return true;
+}
+
+void CharacterSystem::closeMenu() {
+    menus_.close();
+    if (menuDone_) {
+        auto d = std::move(menuDone_);
+        menuDone_ = nullptr;
+        d();
+    }
+}
+
+bool CharacterSystem::pipBoyAvailable() {
+    if (toddler_) return false;
+    for (uint32_t f : inventory(kPlayerRef).equippedArmor(items_))
+        if (const ItemInfo* in = items_.item(f); in && (in->slots & slot::PipBoy)) return true;
+    return false;
+}
+
+std::vector<std::string> CharacterSystem::takeNotices() {
+    std::vector<std::string> v;
+    v.swap(notices_);
+    return v;
+}
+
+bool CharacterSystem::takeBodyDirty() {
+    bool d = bodyDirty_;
+    bodyDirty_ = false;
+    return d;
+}
+
+std::vector<uint32_t> CharacterSystem::playerOutfit() { return inventory(kPlayerRef).equippedArmor(items_); }
+uint32_t CharacterSystem::playerWeapon() { return inventory(kPlayerRef).equippedWeapon(items_); }
+
+}  // namespace f3
