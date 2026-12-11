@@ -17,3 +17,6 @@ target_link_options(f3quest PRIVATE -u ANativeActivity_onCreate)
 
 # Exteriores (terreno, celdas alrededor del jugador)
 target_sources(f3quest PRIVATE exterior_gl.cpp)
+
+# Editor de cara (ShowRaceMenu) con la vista previa de la cabeza
+target_sources(f3quest PRIVATE race_menu.cpp)
