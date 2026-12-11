@@ -1,10 +1,12 @@
 // Órdenes de f3info para FaceGen (caras).
 //   f3info facegen <Data> <NPC_ EditorID>...   monta cada NPC con y sin FaceGen y dice de dónde sale la textura
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>
 
 #include "data/dds.h"
+#include "preview.h"
 #include <memory>
 #include <string>
 
@@ -78,9 +80,31 @@ int egtCheck(int argc, char** argv) {
 
 int faceCommand(const std::string& cmd, int argc, char** argv) {
     if (cmd == "facegen-egt") return egtCheck(argc, argv);
+    if (cmd == "facegen-nif") {
+        // f3info facegen-nif <Data> <ruta.nif>...: vértices de cada forma y del .egm de al lado
+        EsmFile esm;
+        GameData gd;
+        if (!openFace(argv[2], esm, gd)) return 1;
+        for (int i = 3; i < argc; ++i) {
+            std::string k = BsaArchive::normalize(argv[i]);
+            if (k.rfind("meshes\\", 0) != 0) k = "meshes\\" + k;
+            std::vector<uint8_t> b;
+            NifModel m;
+            if (!gd.read(k, b) || !loadNif(b.data(), b.size(), m)) { std::printf("%s: no\n", k.c_str()); continue; }
+            auto egm = FaceGenLibrary::get().egm(gd, k);
+            std::printf("%s: egm %u vértices\n", k.c_str(), egm ? egm->nv : 0);
+            for (const NifShape& sh : m.shapes)
+                std::printf("  %s: %zu vértices (%zu crudos), %s\n", sh.name.c_str(), sh.positions.size() / 3,
+                            sh.rawPositions.size() / 3, sh.skinned ? "con piel" : "rígida");
+        }
+        return 0;
+    }
     if (cmd != "facegen") return -1;
     if (argc < 4) return 2;
-    std::string dir = argv[2], err;
+    std::string dir = argv[2], err, outDir;
+    // --png <carpeta>: además, una imagen de la cara con y sin FaceGen
+    for (int i = 3; i + 1 < argc; ++i)
+        if (std::string(argv[i]) == "--png") { outDir = argv[i + 1]; argc = i; break; }
     EsmFile esm;
     if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     GameData gd;
@@ -108,6 +132,49 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
             if (!ab.build(*r, m, key, scale, rig, &why)) { std::printf("  sin montar: %s\n", why.c_str()); continue; }
             std::printf("  %s: %zu formas, textura de la cara: %s\n", fg ? "con FaceGen" : "por defecto", m.shapes.size(),
                         fg ? (ab.lastFaceSource().empty() ? "(ninguna)" : ab.lastFaceSource().c_str()) : "la de la raza");
+            if (!outDir.empty()) {
+                // Vista previa de la cara: solo la cabeza, la cámara delante (el actor mira a +Y)
+                ActorBuilder hb(esm, gd);
+                hb.setFaceGen(fg != 0);
+                NifModel hm;
+                if (!hb.build(*r, hm, key, scale, rig, &why, nullptr, nullptr, true)) continue;
+                CellScene sc;
+                float zmin = 1e9f, zmax = -1e9f;
+                for (const NifShape& sh : hm.shapes)
+                    for (size_t v = 2; v < sh.positions.size(); v += 3) {
+                        zmin = std::min(zmin, sh.positions[v]);
+                        zmax = std::max(zmax, sh.positions[v]);
+                    }
+                std::vector<int> st;
+                std::vector<Image> imgs;
+                for (const NifShape& sh : hm.shapes) {
+                    std::string t = BsaArchive::normalize(sh.diffuse);
+                    if (!t.empty() && t.rfind("textures\\", 0) != 0) t = "textures\\" + t;
+                    st.push_back(int(sc.textures.size()));
+                    sc.textures.push_back(t);
+                    Image im;
+                    std::vector<uint8_t> b;
+                    if (gd.read(t, b)) decodeDds(b.data(), b.size(), im, 512);
+                    imgs.push_back(std::move(im));
+                }
+                sc.models.push_back(std::move(hm));
+                sc.modelKeys.push_back(key);
+                sc.shapeTexture.push_back(st);
+                sc.modelRig.push_back(-1);
+                Placement pl{};
+                pl.model = 0;
+                for (int k = 0; k < 16; ++k) pl.m[k] = (k % 5 == 0) ? 1.0f : 0.0f;
+                pl.radius = 1e6f;
+                sc.placements.push_back(pl);
+                sc.ambient[0] = sc.ambient[1] = sc.ambient[2] = 0.45f;
+                sc.directional[0] = sc.directional[1] = sc.directional[2] = 0.8f;
+                sc.directionalDir[0] = 0.3f; sc.directionalDir[1] = 1.0f; sc.directionalDir[2] = 0.5f;
+                sc.hasCellLighting = true;
+                float zc = zmax - 0.45f * (zmax - zmin < 40 ? zmax - zmin : 30.0f);
+                PreviewCamera cam{{0, 38, zc}, 3.14159265f, 0, 40};
+                std::string png = outDir + "/" + argv[i] + (fg ? "_facegen.png" : "_defecto.png");
+                if (renderPreview(sc, imgs, cam, 320, 320, png)) std::printf("    -> %s\n", png.c_str());
+            }
         }
     }
     return 0;

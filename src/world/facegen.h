@@ -82,8 +82,10 @@ struct Egm {
     std::vector<float> scale;   // por modo (simétricos y después asimétricos)
     std::vector<int16_t> delta; // [modo][vértice][3]
     bool load(const uint8_t* data, size_t size);
-    // Suma a xyz (nv × 3, espacio de los datos de la malla) el desplazamiento de las coordenadas
-    void apply(const FaceGenCoords& c, float* xyz) const;
+    // Suma a xyz (count × 3, espacio de los datos de la malla) el desplazamiento de las coordenadas. El EGM trae
+    // primero los vértices de la malla (los del .nif, en su orden) y después los "de modificador" del .tri, que
+    // aquí no se usan: count <= nv.
+    void apply(const FaceGenCoords& c, float* xyz, size_t count) const;
 };
 
 struct Egt {
@@ -129,7 +131,7 @@ private:
 };
 
 // Deforma con el EGM las formas de un modelo recién cargado (antes de posarlo): las que tienen tantos vértices
-// como el EGM. Las normales giran con la superficie. Devuelve cuántas formas ha cambiado.
+// como el EGM o menos (los del .tri sin los de modificador). Las normales giran con la superficie. Devuelve cuántas formas ha cambiado.
 int applyFaceGeometry(const Egm& egm, const FaceGenCoords& c, NifModel& m);
 
 // Mapa de detalle de la cara (RGB, fila 0 arriba, 128 = sin cambio), del tamaño del EGT.

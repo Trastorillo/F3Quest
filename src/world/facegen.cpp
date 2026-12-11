@@ -226,14 +226,15 @@ bool Egm::load(const uint8_t* data, size_t size) {
     return true;
 }
 
-void Egm::apply(const FaceGenCoords& c, float* xyz) const {
+void Egm::apply(const FaceGenCoords& c, float* xyz, size_t count) const {
+    if (count > nv) count = nv;
     int n = nSym + nAsym;
     for (int m = 0; m < n; ++m) {
         float coef = m < nSym ? (m < kFaceGS ? c.gs[m] : 0.0f) : (m - nSym < kFaceGA ? c.ga[m - nSym] : 0.0f);
         if (coef == 0) continue;
         float k = coef * scale[size_t(m)];
         const int16_t* d = &delta[size_t(m) * nv * 3];
-        for (size_t i = 0; i < size_t(nv) * 3; ++i) xyz[i] += k * float(d[i]);
+        for (size_t i = 0; i < count * 3; ++i) xyz[i] += k * float(d[i]);
     }
 }
 
@@ -402,23 +403,25 @@ int applyFaceGeometry(const Egm& egm, const FaceGenCoords& c, NifModel& m) {
     int changed = 0;
     for (NifShape& sh : m.shapes) {
         if (sh.skinned) {
-            if (sh.rawPositions.size() != size_t(egm.nv) * 3) continue;
+            size_t nv = sh.rawPositions.size() / 3;
+            if (nv == 0 || nv > egm.nv) continue;
             std::vector<float> before = sh.rawPositions;
-            egm.apply(c, sh.rawPositions.data());
+            egm.apply(c, sh.rawPositions.data(), nv);
             rotateNormals(before, sh.rawPositions, sh.indices, sh.rawNormals);
             // Lo posado se vuelve a calcular al posar; mientras, igual que los datos
             sh.positions = sh.rawPositions;
             sh.normals = sh.rawNormals;
         } else {
-            if (sh.positions.size() != size_t(egm.nv) * 3) continue;
+            size_t nv = sh.positions.size() / 3;
+            if (nv == 0 || nv > egm.nv) continue;
             // Los desplazamientos van en el espacio de los datos: se pasan al del modelo con el giro y la escala
             // de la forma
             NifXform x = sh.local;
             if (sh.parentNode >= 0 && size_t(sh.parentNode) < m.nodes.size()) x = m.nodes[size_t(sh.parentNode)].world * sh.local;
-            std::vector<float> d(size_t(egm.nv) * 3, 0.0f);
-            egm.apply(c, d.data());
+            std::vector<float> d(nv * 3, 0.0f);
+            egm.apply(c, d.data(), nv);
             std::vector<float> before = sh.positions;
-            for (size_t v = 0; v < egm.nv; ++v) {
+            for (size_t v = 0; v < nv; ++v) {
                 float o[3];
                 x.applyDir(&d[v * 3], o);
                 for (int k = 0; k < 3; ++k) sh.positions[v * 3 + size_t(k)] += o[k] * x.s;
