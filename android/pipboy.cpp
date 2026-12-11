@@ -1,6 +1,9 @@
 #include "pipboy.h"
 #include "vr_text.h"
 
+#include "world/char_menus.h"
+#include "world/character.h"
+
 #include <android/log.h>
 
 #include <algorithm>
@@ -101,6 +104,81 @@ void redraw(PipBoy& pb, const PipInfo& info, float fps) {
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kTexW, kTexH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
 }
 
+// Pantalla de un menú del personaje (src/world/char_menus.h): pestañas arriba, líneas con la seleccionada en
+// negativo (y desplazadas para que se vea), información debajo y la ayuda en la última fila
+void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
+    constexpr int kRows = kTexH / kCellH;
+    std::vector<uint8_t>& px = pb.pixels;
+    px.resize(size_t(kTexW) * kTexH * 4);
+    fill(px, 0, 0, kTexW, kTexH, kPaper);
+    int row = 0;
+    auto tabRow = [&](const std::vector<std::string>& tabs, int sel) {
+        int col = 1;
+        for (size_t t = 0; t < tabs.size(); ++t) {
+            std::string name = std::string(" ") + tabs[t] + " ";
+            if (col + int(plain(name).size()) > kCols) break;
+            text(px, col, row, name, int(t) == sel);
+            col += int(plain(name).size());
+        }
+        ++row;
+    };
+    if (!m.title.empty()) text(px, 1, row++, m.title);
+    if (!m.tabs.empty()) tabRow(m.tabs, m.tab);
+    if (!m.subtabs.empty()) tabRow(m.subtabs, m.subtab);
+    fill(px, 0, row * kCellH - 2, kTexW, row * kCellH, kInk);
+    // Información: hasta 4 filas, partida por palabras y por saltos de línea
+    std::vector<std::string> info;
+    for (const std::string& t : m.info) {
+        size_t a = 0;
+        while (a <= t.size() && info.size() < 4) {
+            size_t b = t.find('\n', a);
+            std::string part = t.substr(a, b == std::string::npos ? std::string::npos : b - a);
+            if (!part.empty() && part.back() == '\r') part.pop_back();
+            for (const std::string& w : vrtext::wrap(part, kCols - 2))
+                if (info.size() < 4) info.push_back(w);
+            if (b == std::string::npos) break;
+            a = b + 1;
+        }
+    }
+    int listEnd = kRows - 1 - (info.empty() ? 0 : int(info.size()) + 1);
+    int visible = std::max(1, listEnd - row);
+    int first = 0;
+    if (m.selected >= visible) first = m.selected - visible + 1;
+    for (int i = first; i < int(m.lines.size()) && row < listEnd; ++i, ++row) {
+        const f3::MenuLine& l = m.lines[size_t(i)];
+        std::string v = plain(l.value);
+        std::string t = std::string(l.mark ? "* " : "  ") + plain(l.text);
+        int room = kCols - 2 - int(v.size()) - 1;
+        if (int(t.size()) > room) t.resize(size_t(std::max(0, room)));
+        while (int(t.size()) < room) t += ' ';
+        std::string line = t + " " + v;
+        bool sel = i == m.selected;
+        text(px, 1, row, line, sel);
+        if (l.dim && !sel)  // apagado: tinta a media luz
+            for (int y = row * kCellH; y < (row + 1) * kCellH; ++y)
+                for (int x = 0; x < kTexW; ++x) {
+                    uint8_t* p = &px[size_t(y * kTexW + x) * 4];
+                    p[1] = uint8_t(p[1] / 2);
+                }
+    }
+    if (!info.empty()) {
+        int y0 = (kRows - 1 - int(info.size())) * kCellH - 2;
+        fill(px, 0, y0, kTexW, y0 + 2, kInk);
+        for (size_t i = 0; i < info.size(); ++i) text(px, 1, kRows - 1 - int(info.size()) + int(i), info[i]);
+    }
+    fill(px, 0, kTexH - kCellH - 2, kTexW, kTexH - kCellH, kInk);
+    text(px, 1, kRows - 1, m.footer);
+    for (int y = 0; y < kTexH; y += 3)
+        for (int x = 0; x < kTexW; ++x) {
+            uint8_t* p = &px[size_t(y * kTexW + x) * 4];
+            p[0] = uint8_t(p[0] * 3 / 4);
+            p[1] = uint8_t(p[1] * 3 / 4);
+            p[2] = uint8_t(p[2] * 3 / 4);
+        }
+    glBindTexture(GL_TEXTURE_2D, pb.tex);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kTexW, kTexH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+}
+
 GLuint compileShader(GLenum type, const char* src) {
     GLuint s = glCreateShader(type);
     glShaderSource(s, 1, &src, nullptr);
@@ -163,6 +241,13 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
     std::strcpy(ac.actionName, "menu_pestana");
     std::strcpy(ac.localizedActionName, "Cambiar de pestaña");
     xrCreateAction(set, &ac, &pb.tabAction);
+    std::strcpy(ac.actionName, "menu_aceptar");
+    std::strcpy(ac.localizedActionName, "Aceptar en el menú");
+    xrCreateAction(set, &ac, &pb.acceptAction);
+    ac.actionType = XR_ACTION_TYPE_VECTOR2F_INPUT;
+    std::strcpy(ac.actionName, "menu_mover");
+    std::strcpy(ac.localizedActionName, "Moverse por el menú");
+    xrCreateAction(set, &ac, &pb.navAction);
 
     // Como en la consola: B abre y cierra el Pip-Boy. X cambia de pestaña (solo con el Pip-Boy abierto).
     XrPath grip, b, x;
@@ -172,6 +257,15 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
     bindings.push_back({pb.poseAction, grip});
     bindings.push_back({pb.toggleAction, b});
     bindings.push_back({pb.tabAction, x});
+    // Menús: stick derecho para moverse, A o el gatillo derecho para aceptar (main.cpp no los usa mientras
+    // pipboyCapturesInput)
+    XrPath stick, aClick, trigger;
+    xrStringToPath(instance, "/user/hand/right/input/thumbstick", &stick);
+    xrStringToPath(instance, "/user/hand/right/input/a/click", &aClick);
+    xrStringToPath(instance, "/user/hand/right/input/trigger/value", &trigger);
+    bindings.push_back({pb.navAction, stick});
+    bindings.push_back({pb.acceptAction, aClick});
+    bindings.push_back({pb.acceptAction, trigger});
 
     XrActionSpaceCreateInfo si{XR_TYPE_ACTION_SPACE_CREATE_INFO};
     si.action = pb.poseAction;
@@ -226,20 +320,56 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
     gi.action = pb.toggleAction;
     xrGetActionStateBoolean(session, &gi, &b);
     bool down = b.isActive && b.currentState;
-    if (down && !pb.toggleLatched) {
+    bool toggleEdge = down && !pb.toggleLatched;
+    pb.toggleLatched = down;
+    f3::CharacterSystem* cs = pb.character;
+    if (toggleEdge && !cs) {
         pb.open = !pb.open;
         changed = true;
+    } else if (toggleEdge && cs) {
+        // B: atrás en un contenedor, cierra el Pip-Boy, o lo abre (por el mundo, para que pare el juego)
+        f3::CharacterMenus& mm = cs->menus();
+        if (mm.open()) mm.input(f3::MenuInput::Back);
+        else if (cs->pipBoyAvailable()) {
+            if (!(pb.requestOpen && pb.requestOpen())) cs->open(f3::GameMenu::kPipboy, 0, nullptr);
+        }
     }
-    pb.toggleLatched = down;
     gi.action = pb.tabAction;
     b = {XR_TYPE_ACTION_STATE_BOOLEAN};
     xrGetActionStateBoolean(session, &gi, &b);
     down = b.isActive && b.currentState;
-    if (down && !pb.tabLatched && pb.open) {
+    if (down && !pb.tabLatched && cs && cs->menus().open()) cs->menus().input(f3::MenuInput::NextTab);
+    else if (down && !pb.tabLatched && pb.open) {
         pb.tab = (pb.tab + 1) % kTabCount;
         changed = true;
     }
     pb.tabLatched = down;
+    // Menús del personaje: stick (con repetición al mantenerlo) y aceptar
+    if (cs && cs->menus().open()) {
+        XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};
+        gi.action = pb.navAction;
+        xrGetActionStateVector2f(session, &gi, &v);
+        float x = v.isActive ? v.currentState.x : 0, y = v.isActive ? v.currentState.y : 0;
+        int dir = std::fabs(y) > 0.6f ? (y > 0 ? 1 : 2) : std::fabs(x) > 0.6f ? (x > 0 ? 3 : 4) : 0;
+        int lastDir = std::fabs(pb.navLast[1]) > 0.6f ? (pb.navLast[1] > 0 ? 1 : 2)
+                      : std::fabs(pb.navLast[0]) > 0.6f ? (pb.navLast[0] > 0 ? 3 : 4) : 0;
+        if (dir && (dir != lastDir || now >= pb.navRepeat)) {
+            static const f3::MenuInput kDir[5] = {f3::MenuInput::Up, f3::MenuInput::Up, f3::MenuInput::Down,
+                                                  f3::MenuInput::Right, f3::MenuInput::Left};
+            cs->menus().input(kDir[dir]);
+            pb.navRepeat = now + (dir != lastDir ? 0.45 : 0.15);
+        }
+        pb.navLast[0] = x;
+        pb.navLast[1] = y;
+        XrActionStateBoolean ab{XR_TYPE_ACTION_STATE_BOOLEAN};
+        gi.action = pb.acceptAction;
+        xrGetActionStateBoolean(session, &gi, &ab);
+        bool acc = ab.isActive && ab.currentState;
+        if (acc && !pb.acceptLatched) cs->menus().input(f3::MenuInput::Accept);
+        pb.acceptLatched = acc;
+    } else {
+        pb.acceptLatched = true;  // la pulsación que abrió el menú no cuenta
+    }
 
     XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
     pb.handValid = false;
@@ -256,7 +386,15 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
         pb.handValid = true;
     }
 
-    if (pb.open && (changed || now >= pb.nextRedraw)) {
+    if (cs) {
+        bool was = pb.open;
+        pb.open = cs->menus().open();
+        if (pb.open && (!was || cs->menus().revision() != pb.drawnRevision)) {
+            redrawMenu(pb, cs->menus().screen());
+            pb.drawnRevision = cs->menus().revision();
+        }
+        if (!pb.open) pb.floatingSet = false;
+    } else if (pb.open && (changed || now >= pb.nextRedraw)) {
         redraw(pb, info, float(fps));
         pb.nextRedraw = now + 0.5;
     }
@@ -316,6 +454,29 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
     pb.grabLatched = grip;
     if (forearmValid && pb.hasOffset) mul(forearm, pb.offset, pb.anchor);
     pb.anchorValid = forearmValid && pb.hasOffset;
+    if (!pb.anchorValid && pb.open && pb.headValid) {
+        // Sin antebrazo (bebé, o el cuerpo aún no está): el menú queda quieto delante de la cabeza, a 0,6 m, en
+        // horizontal, con 0,5 m de ancho
+        if (!pb.floatingSet) {
+            float fx = -pb.head[8], fz = -pb.head[10];
+            float l = std::sqrt(fx * fx + fz * fz);
+            if (l < 1e-3f) fx = 0, fz = -1, l = 1;
+            fx /= l, fz /= l;
+            const float w = 0.5f / kAspect;
+            float* m = pb.floating;
+            std::memset(m, 0, sizeof(pb.floating));
+            m[0] = -fz * w; m[2] = fx * w;   // derecha
+            m[5] = w;                        // arriba
+            m[8] = -fx * w; m[10] = -fz * w; // hacia la cabeza
+            m[12] = pb.head[12] + fx * 0.6f;
+            m[13] = pb.head[13] - 0.1f;
+            m[14] = pb.head[14] + fz * 0.6f;
+            m[15] = 1;
+            pb.floatingSet = true;
+        }
+        std::memcpy(pb.anchor, pb.floating, sizeof(pb.anchor));
+        pb.anchorValid = true;
+    }
     if (!pb.grabbing && edge && pb.open && pb.anchorValid && handValid) {
         float dx = rightHand[12] - pb.anchor[12], dy = rightHand[13] - pb.anchor[13], dz = rightHand[14] - pb.anchor[14];
         if (dx * dx + dy * dy + dz * dz < kGrabReach * kGrabReach) {
@@ -369,4 +530,11 @@ void pipboyDraw(const PipBoy& pb, const float viewProj[16]) {
     glBindVertexArray(0);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
+}
+
+bool pipboyCapturesInput(const PipBoy& pb) { return pb.character && pb.character->menus().open(); }
+
+void pipboySetHead(PipBoy& pb, const float headStage[16]) {
+    std::memcpy(pb.head, headStage, sizeof(pb.head));
+    pb.headValid = true;
 }

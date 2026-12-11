@@ -6,8 +6,11 @@
 #include <GLES3/gl3.h>
 #include <openxr/openxr.h>
 
+#include <functional>
 #include <string>
 #include <vector>
+
+namespace f3 { class CharacterSystem; }
 
 struct PipInfo {
     std::string cell;      // celda actual
@@ -20,6 +23,24 @@ struct PipInfo {
 struct PipBoy {
     bool open = false;
     int tab = 0;
+    // Personaje (src/world/character.h). Con él, el panel enseña sus menús (Pip-Boy, libro S.P.E.C.I.A.L.,
+    // habilidades destacadas, contenedores) en vez del prototipo, y B lo abre y lo cierra.
+    f3::CharacterSystem* character = nullptr;
+    // Abrir el Pip-Boy a través del mundo, para que vaya en MenuMode (GameWorld: openHookMenu(GameMenu::kPipboy)).
+    // Sin ella se abre directamente en el personaje (sin parar el juego).
+    std::function<bool()> requestOpen;
+    // Mandos para moverse por los menús: stick derecho (arriba/abajo elige, izquierda/derecha cambia), A o
+    // gatillo derecho aceptan, X cambia de pestaña, B atrás/cierra
+    XrAction navAction = XR_NULL_HANDLE, acceptAction = XR_NULL_HANDLE;
+    float navLast[2] = {0, 0};
+    double navRepeat = 0;
+    bool acceptLatched = false;
+    uint32_t drawnRevision = 0;
+    // Cabeza (vista -> STAGE): si no hay antebrazo (el jugador es un bebé), un menú abierto va delante de ella
+    float head[16];
+    bool headValid = false;
+    float floating[16];
+    bool floatingSet = false;
     // OpenXR
     XrAction poseAction = XR_NULL_HANDLE, toggleAction = XR_NULL_HANDLE, tabAction = XR_NULL_HANDLE;
     XrSpace handSpace = XR_NULL_HANDLE;
@@ -49,6 +70,10 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
 void pipboyInitGl(PipBoy& pb);
 // Después de xrSyncActions: lee los botones y la pose de la mano. now en segundos.
 void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTime, double now, const PipInfo& info);
+// Hay un menú del personaje abierto: main.cpp no debe usar el stick derecho, A ni el gatillo derecho para el juego
+bool pipboyCapturesInput(const PipBoy& pb);
+// Cada fotograma, antes de pipboyFollow: pose de la cabeza (vista -> STAGE, en columnas)
+void pipboySetHead(PipBoy& pb, const float headStage[16]);
 // viewProj: proyección · vista del ojo, en el espacio STAGE (sin el paso del mundo del juego)
 void pipboyDraw(const PipBoy& pb, const float viewProj[16]);
 
