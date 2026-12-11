@@ -137,14 +137,16 @@ int applyFaceGeometry(const Egm& egm, const FaceGenCoords& c, NifModel& m);
 // Mapa de detalle de la cara (RGB, fila 0 arriba, 128 = sin cambio), del tamaño del EGT.
 // Primero el ya hecho del juego (facemods) si npcFormId != 0 y existe; si no, con el EGT de la cabeza.
 // source (opcional): "facemods <ruta>" o "egt".
+// genericOk: vale el mapa general del NPC (<formID>_0.dds), que es de su raza del ESM; con otra raza, solo el
+// específico (m|f<raza>_<formID>_0.dds).
 bool faceDetailMap(const GameData& gd, const std::string& headModel, const FaceGenCoords& c, uint32_t npcFormId,
-                   uint32_t race, bool female, Image& out, std::string* source = nullptr);
+                   uint32_t race, bool female, Image& out, std::string* source = nullptr, bool genericOk = true);
 
 // Textura de la cara horneada (base · 2 · detalle), en DXT1 con mips, registrada en gd. Devuelve su ruta
 // ("textures\facegen\<huella>.dds") o "" si no se pudo (entonces se queda la textura de la raza).
 std::string bakeFaceTexture(const GameData& gd, const std::string& baseTexture, const std::string& headModel,
                             const FaceGenCoords& c, uint32_t npcFormId, uint32_t race, bool female,
-                            int maxSize = 512, std::string* source = nullptr);
+                            int maxSize = 512, std::string* source = nullptr, bool genericOk = true);
 
 // DDS DXT1 con todos sus mips a partir de una imagen RGBA (ancho y alto múltiplos de 4)
 std::vector<uint8_t> encodeDxt1Dds(const Image& img);
@@ -169,7 +171,8 @@ public:
     void setPlayerYoung(bool young);
     bool playerYoung() const;
 
-    // MatchRace: npcBase pasa a tener la raza (y el sexo no) de src
+    // MatchRace: npcBase pasa a tener la raza de src (no el sexo), con la edad del NPC: si el NPC es de una raza
+    // "Old" (la ONAM de otra), la ONAM de la de src; si es de una de niño, la YNAM
     void matchRace(const EsmFile& esm, uint32_t npcBase, const ActorLook& src);
     // MatchFaceGeometry: la geometría de npcBase se mezcla con la de src (percent 0-100: cuánto de src)
     void matchFaceGeometry(const EsmFile& esm, uint32_t npcBase, const ActorLook& src, float percent);

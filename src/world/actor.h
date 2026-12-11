@@ -61,6 +61,7 @@ private:
         bool hasFace = false;
         FaceGenCoords face;
         bool faceChanged = false;  // la cara no es la del ESM: no vale el mapa de detalle ya hecho del juego
+        bool raceChanged = false;  // otra raza que la del ESM: solo vale el mapa hecho para esa raza
     };
     bool resolveNpc(const Record& npc, NpcInfo& info, int depth);
     struct CreatureInfo {

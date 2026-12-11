@@ -14,6 +14,7 @@
 #include "data/esm.h"
 #include "world/actor.h"
 #include "world/cell.h"
+#include "world/face_editor.h"
 #include "world/facegen.h"
 
 using namespace f3;
@@ -80,6 +81,73 @@ int egtCheck(int argc, char** argv) {
 
 int faceCommand(const std::string& cmd, int argc, char** argv) {
     if (cmd == "facegen-egt") return egtCheck(argc, argv);
+    if (cmd == "caraeditor") {
+        // f3info caraeditor <Data>: abre el editor con el jugador, cambia unas filas, lo guarda en FaceState,
+        // vuelve a montar al jugador, prueba AgeRace, SetPCYoung, MatchRace y guardar/cargar
+        EsmFile esm;
+        GameData gd;
+        if (!openFace(argv[2], esm, gd)) return 1;
+        FaceState& fs = FaceState::get();
+        fs.reset();
+        fs.ensurePlayer(esm);
+        ActorLook pl;
+        fs.playerLook(pl);
+        std::printf("jugador del ESM: %s\n", describeLook(esm, pl).c_str());
+        FaceEditor ed(esm, gd);
+        ed.begin(pl);
+        std::printf("%zu filas\n", ed.rows().size());
+        for (size_t i = 0; i < ed.rows().size() && i < 12; ++i)
+            std::printf("  %s %-32s %s\n", int(i) == ed.selected() ? ">" : " ", ed.rows()[i].label.c_str(), ed.valueText(i).c_str());
+        // Raza siguiente, mujer, cara al azar 3, otro pelo, color 2, nariz +1
+        ed.change(+1);                    // raza
+        ed.move(+1); ed.change(+1);       // sexo
+        ed.move(+1); for (int k = 0; k < 3; ++k) ed.change(+1);  // cara
+        ed.move(+1); ed.change(+1);       // pelo
+        ed.move(+1); ed.change(+1); ed.change(+1);  // color
+        for (int k = 0; k < 60 && ed.rows()[size_t(ed.selected())].label.find("Nose - short") == std::string::npos; ++k) ed.move(+1);
+        for (int k = 0; k < 4; ++k) ed.change(+1);
+        std::printf("fila %s = %s\n", ed.rows()[size_t(ed.selected())].label.c_str(), ed.valueText(size_t(ed.selected())).c_str());
+        fs.setPlayerLook(ed.look());
+        fs.playerLook(pl);
+        std::printf("tras el editor: %s\n", describeLook(esm, pl).c_str());
+        const Record* player = esm.byFormId(kFacePlayerNpc);
+        ActorBuilder ab(esm, gd);
+        NifModel m;
+        std::string key, why;
+        float scale = 1;
+        ActorRig rig;
+        bool ok = ab.build(*player, m, key, scale, rig, &why);
+        std::printf("montar al jugador: %s, %zu formas, altura %.2f, textura: %s\n", ok ? "bien" : why.c_str(),
+                    m.shapes.size(), scale, ab.lastFaceSource().c_str());
+        uint32_t rev = fs.revision();
+        std::printf("AgeRace -1: %s", fs.agePlayer(esm, -1) ? "cambia" : "no cambia");
+        fs.playerLook(pl);
+        std::printf(" -> %s\n", describeLook(esm, pl).c_str());
+        fs.setPlayerYoung(true);
+        ActorLook young;
+        fs.lookFor(esm, kFacePlayerNpc, young);
+        std::printf("SetPCYoung 1: %s\n", describeLook(esm, young).c_str());
+        ok = ab.build(*player, m, key, scale, rig, &why);
+        std::printf("montar al jugador niño: %s, altura %.2f\n", ok ? "bien" : why.c_str(), scale);
+        std::printf("AgeRace 1: %s\n", fs.agePlayer(esm, 1) ? "cambia" : "no cambia");
+        if (const Record* dad = esm.byEditorId("MQDad")) {
+            fs.matchRace(esm, dad->formId, pl);
+            fs.matchFaceGeometry(esm, dad->formId, pl, 50);
+            ActorLook dl;
+            fs.lookFor(esm, dad->formId, dl);
+            std::printf("MatchRace/MatchFaceGeometry de MQDad: %s\n", describeLook(esm, dl).c_str());
+            ab.build(*dad, m, key, scale, rig, &why);
+            std::printf("  textura de MQDad: %s\n", ab.lastFaceSource().c_str());
+        }
+        std::printf("cambiados desde la revisión %u:", rev);
+        for (uint32_t b : fs.changedSince(rev)) std::printf(" %08X", b);
+        std::string saved = fs.save();
+        fs.reset();
+        bool loaded = fs.load(saved);
+        std::printf("\nguardar y cargar: %zu bytes, %s, igual: %s\n", saved.size(), loaded ? "bien" : "MAL",
+                    fs.save() == saved ? "sí" : "NO");
+        return 0;
+    }
     if (cmd == "facegen-nif") {
         // f3info facegen-nif <Data> <ruta.nif>...: vértices de cada forma y del .egm de al lado
         EsmFile esm;

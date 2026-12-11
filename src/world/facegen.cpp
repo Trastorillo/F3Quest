@@ -436,7 +436,7 @@ int applyFaceGeometry(const Egm& egm, const FaceGenCoords& c, NifModel& m) {
 // ------------------------------------------------------------------ textura
 
 bool faceDetailMap(const GameData& gd, const std::string& headModel, const FaceGenCoords& c, uint32_t npcFormId,
-                   uint32_t race, bool female, Image& out, std::string* source) {
+                   uint32_t race, bool female, Image& out, std::string* source, bool genericOk) {
     std::vector<uint8_t> bytes;
     // El mapa que exportó el editor del juego para este NPC (con su raza, o el general)
     if (npcFormId && (npcFormId >> 24) == 0) {
@@ -445,6 +445,7 @@ bool faceDetailMap(const GameData& gd, const std::string& headModel, const FaceG
                       race, npcFormId);
         std::snprintf(b, sizeof(b), "textures\\characters\\facemods\\fallout3.esm\\%08x_0.dds", npcFormId);
         for (const char* p : {a, b}) {
+            if (p == b && !genericOk) continue;
             Image img;
             if (gd.read(p, bytes) && decodeDds(bytes.data(), bytes.size(), img, 4096) && img.width > 0) {
                 out = Image();
@@ -617,7 +618,7 @@ std::vector<uint8_t> encodeDxt1Dds(const Image& img) {
 
 std::string bakeFaceTexture(const GameData& gd, const std::string& baseTexture, const std::string& headModel,
                             const FaceGenCoords& c, uint32_t npcFormId, uint32_t race, bool female, int maxSize,
-                            std::string* source) {
+                            std::string* source, bool genericOk) {
     std::string base = BsaArchive::normalize(baseTexture);
     if (base.empty()) return "";
     if (base.rfind("textures\\", 0) != 0) base = "textures\\" + base;
@@ -627,7 +628,7 @@ std::string bakeFaceTexture(const GameData& gd, const std::string& baseTexture, 
     std::string hm = lower(headModel);
     hsh = fnv(hsh, hm.data(), hm.size());
     hsh = fnv(hsh, c.ts, sizeof(c.ts));
-    uint32_t ids[4] = {npcFormId, race, female ? 1u : 0u, uint32_t(maxSize)};
+    uint32_t ids[5] = {npcFormId, race, female ? 1u : 0u, uint32_t(maxSize), genericOk ? 1u : 0u};
     hsh = fnv(hsh, ids, sizeof(ids));
     char path[64];
     std::snprintf(path, sizeof(path), "textures\\facegen\\%016llx.dds", static_cast<unsigned long long>(hsh));
@@ -642,7 +643,7 @@ std::string bakeFaceTexture(const GameData& gd, const std::string& baseTexture, 
         img.height < 4 || (img.width % 4) || (img.height % 4))
         return "";
     Image detail;
-    if (!faceDetailMap(gd, headModel, c, npcFormId, race, female, detail, source)) return "";
+    if (!faceDetailMap(gd, headModel, c, npcFormId, race, female, detail, source, genericOk)) return "";
     // base · 2 · detalle, con el detalle muestreado (bilineal) a la resolución de la base
     int W = img.width, H = img.height, dw = detail.width, dh = detail.height;
     for (int y = 0; y < H; ++y) {
@@ -743,12 +744,41 @@ FaceState::Npc& FaceState::npc(uint32_t base) {
 }
 
 void FaceState::matchRace(const EsmFile& esm, uint32_t npcBase, const ActorLook& src) {
-    (void)esm;
     if (npcBase == kFacePlayerNpc) return;
+    // Edad del NPC: ¿su raza del ESM es la "vieja" o la "joven" de otra?
+    int age = 0;
+    ActorLook mine;
+    if (const Record* r = esm.byFormId(npcBase); r && readNpcLook(esm, *r, mine))
+        for (const Record& rr : esm.records()) {
+            if (rr.type != fourcc("RACE")) continue;
+            RaceInfo ri;
+            if (!readRace(esm, rr.formId, ri)) continue;
+            if (ri.older == mine.race) { age = 1; break; }
+            if (ri.younger == mine.race) { age = -1; break; }
+        }
+    // La raza de src llevada a la edad del NPC: primero a la adulta (la vieja de una de niño, la joven de una vieja)
+    uint32_t race = src.race;
+    RaceInfo si;
+    if (readRace(esm, race, si)) {
+        if (si.child && si.older) race = si.older;
+        else
+            for (const Record& rr : esm.records()) {
+                RaceInfo ri;
+                if (rr.type == fourcc("RACE") && readRace(esm, rr.formId, ri) && ri.older == race && !ri.child) {
+                    race = rr.formId;
+                    break;
+                }
+            }
+        RaceInfo ai;
+        if (age != 0 && readRace(esm, race, ai)) {
+            uint32_t t = age > 0 ? ai.older : ai.younger;
+            if (t) race = t;
+        }
+    }
     std::lock_guard<std::mutex> lk(mu_);
     Npc& n = npc(npcBase);
     n.hasRace = true;
-    n.race = src.race;
+    n.race = race;
     n.rev = ++rev_;
 }
 

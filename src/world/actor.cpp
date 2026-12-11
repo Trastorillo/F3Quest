@@ -213,6 +213,7 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
             info.hasFace = l.hasFace;
             info.face = l.face;
             info.faceChanged = !hasEsm || !esmLook.hasFace || std::memcmp(l.face.ts, esmLook.face.ts, sizeof(l.face.ts)) != 0;
+            info.raceChanged = !hasEsm || l.race != esmLook.race;
         } else if (hasEsm) {
             info.hasFace = esmLook.hasFace;
             info.face = esmLook.face;
@@ -315,7 +316,7 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
         if (faceGen_ && info.hasFace && !headTex.empty()) {
             std::string baked = bakeFaceTexture(data_, headTex, head[0].model, info.face,
                                                 info.faceChanged ? 0 : npc.formId, info.race, info.female, 512,
-                                                &faceSource_);
+                                                &faceSource_, !info.raceChanged);
             if (!baked.empty()) headTex = baked;
         }
         pieces.push_back({head[0].model, headTex, false, kHeadSkin});
