@@ -68,5 +68,5 @@ endif()
 
 # Órdenes de f3info para los exteriores
 if(NOT ANDROID)
-    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp)
+    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3combat.cpp)
 endif()

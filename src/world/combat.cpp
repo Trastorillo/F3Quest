@@ -751,6 +751,13 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
     sound(w.soundShoot2D ? w.soundShoot2D : w.soundShoot3D, nullptr);
     effect(CombatEffect::kMuzzleFlash, from, dir, w.projectile.muzzleFlashTime + 0.02f, 7);
     if (onHaptic) onHaptic(0.7f, 0.06f);
+    // El ruido del disparo: los que odian al jugador y están cerca se enteran aunque no lo vean
+    for (Combatant& c : actors_) {
+        if (c.off || c.state == Combatant::kDead || c.state == Combatant::kDown || fighting_.count(c.ref)) continue;
+        float dx = c.pos[0] - from[0], dy = c.pos[1] - from[1];
+        if (dx * dx + dy * dy < 1800.0f * 1800.0f && c.aggression > 0 && hostileTo(c, kHookPlayerRef))
+            beginCombat(c, kHookPlayerRef);
+    }
     float critChance = 0.05f * w.critChanceMult;  // Suerte 5
     for (int i = 0; i < w.numProjectiles; ++i) {
         // Dispersión: en VR la puntería es la de la mano, así que solo una parte de la del arma
@@ -1043,6 +1050,9 @@ void CombatWorld::meleeStrike(Combatant& a, uint32_t target) {
     float dx = t.pos[0] - a.pos[0], dy = t.pos[1] - a.pos[1];
     float reach = a.radius + t.radius + (a.creature ? 30.0f : 50.0f * (a.hasWeapon ? a.weapon.reach : 1.0f)) + 15;
     if (dx * dx + dy * dy > reach * reach || std::fabs(t.pos[2] - a.pos[2]) > 90) return;  // se apartó a tiempo
+    // Sin pared en medio (una ventana o una reja no se atraviesan de un mordisco)
+    float mid[3] = {t.pos[0], t.pos[1], t.pos[2] + std::min(40.0f, (t.eye[2] - t.pos[2]) * 0.5f)};
+    if (!canSee(a, mid) && !canSee(a, t.eye)) return;
     // Probabilidad de acertar según la habilidad
     if (rnd() > std::clamp(0.55f + a.combatSkill / 250.0f, 0.4f, 0.95f)) return;
     float dmg = a.creature || !a.hasWeapon || !a.weapon.melee() ? float(a.unarmedDamage) : float(a.weapon.damage);

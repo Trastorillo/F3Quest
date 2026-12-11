@@ -955,6 +955,8 @@ int main(int argc, char** argv) {
     int exteriorCommand(const std::string& cmd, int argc, char** argv);
     if (int r = exteriorCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     // Misiones, diálogos y guiones (tools/f3script.cpp)
+    int combatCommand(const std::string& cmd, int argc, char** argv);  // f3combat.cpp
+    if (int r = combatCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     int scriptCommand(const std::string& cmd, int argc, char** argv);
     if (int r = scriptCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     return usage();

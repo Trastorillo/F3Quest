@@ -1,0 +1,320 @@
+// Órdenes de f3info para el combate (src/world/combat.*):
+//   f3info armas <Data> [EDID...]       lo que se lee de cada arma (WEAP y su PROJ)
+//   f3info combate <Data> <celda> [segundos] [--activar filtro]... [--arma EDID] [--municion n] [--enemigo FACT]
+//                  [--quieto] [--precision]
+//       Monta la celda, activa los personajes cuyo editor ID contiene el filtro, pone al jugador cerca de ellos con
+//       el arma y simula: el jugador apunta y dispara solo (o golpea si el arma es de cuerpo a cuerpo y se acerca),
+//       la IA ataca, se escribe cada golpe, muerte y la salud del jugador.
+//       --enemigo: mete al jugador en esa facción (CG04: Vault101SecurityEnemyFaction).
+//       --precision: dispara a la cabeza y al tronco de cada uno y dice qué parte tocó.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "data/bsa.h"
+#include "data/esm.h"
+#include "world/actor.h"
+#include "world/cell.h"
+#include "world/collision.h"
+#include "world/combat.h"
+#include "world/weapon.h"
+
+using namespace f3;
+
+namespace {
+
+std::string lowerStr(std::string s) {
+    for (char& c : s) c = char(std::tolower(uint8_t(c)));
+    return s;
+}
+
+void printWeapon(const WeaponStats& w) {
+    std::printf("%-22s %08X \"%s\" anim %u, daño %d, cargador %d, munición %s (%08X)\n", w.edid.c_str(), w.formId,
+                w.name.c_str(), w.anim, w.damage, w.clipSize, w.ammoName.c_str(), w.ammo);
+    std::printf("    %s%s, alcance %.2f, cadencia %.2f/s, disparos/s %.2f, entre disparos %.2f s, recarga %.2f s, "
+                "dispersión %.2f+%.2f°, crítico +%d ×%.2f, partes ×%.2f\n",
+                w.melee() ? "cuerpo a cuerpo" : "de fuego", w.automatic() ? " automática" : "", w.reach, w.fireRate,
+                w.attackShotsPerSec, w.shotInterval(), w.reloadTime, w.minSpread, w.spread, w.critDamage,
+                w.critChanceMult, w.limbDamageMult);
+    std::printf("    sonidos: disparo 3D %08X, 2D %08X, golpe/vacío %08X, equipar %08X, impactos %08X\n", w.soundShoot3D,
+                w.soundShoot2D, w.soundSwingOrEmpty, w.soundEquip, w.impactData);
+    if (w.projectileId)
+        std::printf("    proyectil %s: %s, velocidad %.0f, alcance %.0f, gravedad %.2f, fogonazo %.3f s %s\n",
+                    w.projectile.edid.c_str(), w.projectile.hitscan ? "instantáneo" : "viaja", w.projectile.speed,
+                    w.projectile.range, w.projectile.gravity, w.projectile.muzzleFlashTime,
+                    w.projectile.muzzleFlashModel.c_str());
+}
+
+bool openData(const std::string& dir, EsmFile& esm, GameData& gd) {
+    std::string err;
+    if (!esm.load(dir + "/Fallout3.esm", &err)) {
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        return false;
+    }
+    for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
+        auto a = std::make_unique<BsaArchive>();
+        if (!a->open(dir + "/" + n, &err)) {
+            std::fprintf(stderr, "error: %s\n", err.c_str());
+            return false;
+        }
+        gd.addArchive(std::move(a));
+    }
+    return true;
+}
+
+}  // namespace
+
+int combatCommand(const std::string& cmd, int argc, char** argv) {
+    if (cmd != "armas" && cmd != "combate") return -1;
+    if (argc < 3) return 2;
+    std::string dir = argv[2];
+
+    if (cmd == "armas") {
+        EsmFile esm;
+        std::string err;
+        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        std::vector<std::string> names;
+        for (int i = 3; i < argc; ++i) names.push_back(argv[i]);
+        if (names.empty()) names = {"CG02WeapBBGun", "WeapBBGun", "Weap10mmPistol", "WeapPoliceBaton", "WeapBaseballBat"};
+        for (const std::string& n : names) {
+            WeaponStats w;
+            std::string why;
+            if (!readWeapon(esm, n, w, &why)) { std::printf("%s: %s\n", n.c_str(), why.c_str()); continue; }
+            printWeapon(w);
+        }
+        return 0;
+    }
+
+    // combate
+    if (argc < 4) return 2;
+    std::string cellName = argv[3];
+    float seconds = argc > 4 && argv[4][0] != '-' ? float(std::atof(argv[4])) : 30.0f;
+    std::vector<std::string> enable;
+    std::string weapon = "Weap10mmPistol", enemyFaction, npcWeapon;
+    int ammo = 60;
+    bool still = false, precision = false, verbose = false;
+    for (int i = 4; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--activar" && i + 1 < argc) enable.push_back(lowerStr(argv[++i]));
+        else if (a == "--arma" && i + 1 < argc) weapon = argv[++i];
+        else if (a == "--municion" && i + 1 < argc) ammo = std::atoi(argv[++i]);
+        else if (a == "--enemigo" && i + 1 < argc) enemyFaction = argv[++i];
+        else if (a == "--quieto") still = true;
+        else if (a == "--precision") precision = true;
+        else if (a == "--detalle") verbose = true;
+        else if (a == "--arma-npc" && i + 1 < argc) npcWeapon = argv[++i];
+    }
+    EsmFile esm;
+    GameData gd;
+    if (!openData(dir, esm, gd)) return 1;
+    CellScene sc;
+    std::string err;
+    if (!buildCell(esm, gd, cellName, sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    // Activar los pedidos
+    for (Placement& p : sc.placements) {
+        if (!p.actor || !p.hidden) continue;
+        const Record* b = esm.byFormId(p.baseId);
+        std::string ed = b ? lowerStr(esm.editorId(*b)) : "";
+        for (const std::string& f : enable)
+            if (ed.find(f) != std::string::npos) p.hidden = p.disabled = false;
+    }
+    CollisionWorld cw;
+    cw.build(sc);
+    placeActorsOnGround(sc, cw);
+
+    CombatWorld w(esm, gd);
+    float t = 0;
+    w.log = [&](const std::string& s) { std::printf("%6.2f %s\n", t, s.c_str()); };
+    w.onPlayerDeath = [&] { std::printf("%6.2f EL JUGADOR HA MUERTO\n", t); };
+    int sounds = 0, haptics = 0;
+    w.onSound = [&](uint32_t, const float*) { ++sounds; };
+    w.onHaptic = [&](float, float) { ++haptics; };
+    w.setScene(&sc, &cw);
+    if (const Record* pf = esm.byEditorId("PlayerFaction")) w.addToFaction(kHookPlayerRef, pf->formId, 0);
+    if (!enemyFaction.empty()) {
+        if (const Record* f = esm.byEditorId(enemyFaction)) w.addToFaction(kHookPlayerRef, f->formId, 0);
+        else std::printf("no está la facción %s\n", enemyFaction.c_str());
+    }
+
+    // --arma-npc: las personas activadas llevan esa arma (para probar la IA con armas de fuego)
+    if (!npcWeapon.empty())
+        for (const Combatant& c0 : w.combatants())
+            if (!c0.creature && !enable.empty())
+                for (const std::string& f : enable)
+                    if (lowerStr(c0.edid).find(f) != std::string::npos) {
+                        Combatant* c = w.combatant(c0.ref);
+                        c->hasWeapon = readWeapon(esm, npcWeapon, c->weapon);
+                    }
+    // Quiénes hay
+    int active = 0;
+    std::printf("%-30s %6s %5s %4s %4s %4s %-20s %s\n", "personaje", "salud", "agr.", "conf", "asis", "rad", "arma", "facciones");
+    for (const Combatant& c : w.combatants()) {
+        if (c.off) continue;
+        ++active;
+        std::string facs;
+        for (uint32_t f : c.factions)
+            if (const Record* r = esm.byFormId(f)) facs += esm.editorId(*r) + " ";
+        std::printf("%-30s %6.0f %5d %4d %4d %4.0f %-20s %s%s\n", c.edid.c_str(), c.maxHealth, c.aggression, c.confidence,
+                    c.assistance, c.radius, c.hasWeapon ? c.weapon.edid.c_str() : (c.creature ? "(muerde)" : "(puños)"),
+                    facs.c_str(), c.essential ? " ESENCIAL" : "");
+    }
+    std::printf("%d activos de %zu\n", active, w.combatants().size());
+    for (const std::string& s : w.animReport()) std::printf("  anim %s\n", s.c_str());
+
+    // Jugador: en el inicio de la celda, o a ~600 unidades del primer activo que lo odie
+    float feet[3] = {sc.spawn[0], sc.spawn[1], sc.spawn[2]};
+    auto wanted = [&](const Combatant& c) {
+        if (enable.empty()) return true;
+        for (const std::string& f : enable)
+            if (lowerStr(c.edid).find(f) != std::string::npos) return true;
+        return false;
+    };
+    for (const Combatant& c : w.combatants()) {
+        if (c.off || !wanted(c)) continue;
+        for (int k = 0; k < 8; ++k) {
+            float a = k * 0.785f;
+            float p[3] = {c.pos[0] + std::sin(a) * 500, c.pos[1] + std::cos(a) * 500, c.pos[2]};
+            float g;
+            if (!cw.groundHeight(p[0], p[1], p[2] + 60, p[2] - 200, g)) continue;
+            p[2] = g;
+            float e1[3] = {p[0], p[1], g + 110}, e2[3] = {c.pos[0], c.pos[1], c.pos[2] + c.height * 0.6f};
+            if (!cw.lineOfSight(e1, e2)) continue;
+            std::memcpy(feet, p, sizeof(feet));
+            k = 99;
+        }
+        break;
+    }
+    std::printf("jugador en (%.0f, %.0f, %.0f)\n", feet[0], feet[1], feet[2]);
+    const Record* wr = esm.byEditorId(weapon);
+    if (wr) {
+        WeaponStats ws;
+        readWeapon(esm, wr->formId, ws);
+        printWeapon(ws);
+        if (ws.ammo) w.addAmmo(ws.ammo, ammo);
+        w.equipPlayerWeapon(wr->formId);
+    }
+
+    if (precision) {
+        // A la cabeza y al pecho de cada uno, desde los ojos del jugador
+        int ok = 0, tests = 0;
+        for (const Combatant& c : w.combatants()) {
+            if (c.off) continue;
+            for (float hf : {0.92f, 0.6f}) {
+                float eye[3] = {feet[0], feet[1], feet[2] + 110};
+                float aim[3] = {c.pos[0], c.pos[1], c.pos[2] + c.height * hf};
+                float d[3] = {aim[0] - eye[0], aim[1] - eye[1], aim[2] - eye[2]};
+                float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                for (float& v : d) v /= l;
+                Combatant* cc = w.combatant(c.ref);
+                float before = cc->health;
+                w.playerFired(0, eye, d);
+                ++tests;
+                bool see = cw.lineOfSight(eye, aim);
+                if (!see) --tests;
+                else if (cc->health < before) ++ok;
+                std::printf("  disparo a %s al %.0f%% de su altura: %s\n", c.edid.c_str(), hf * 100,
+                            !see ? "no se ve (pared)" : cc->health < before ? "acierta" : "falla");
+                w.resurrect(c.ref);
+                w.stopCombat(c.ref);
+            }
+        }
+        std::printf("precisión: %d de %d\n", ok, tests);
+    }
+
+    const float dt = 1.0f / 72;
+    float vz = 0, fireT = 0, swingT = 0;
+    int shots = 0;
+    for (; t < seconds; t += dt) {
+        // Objetivo del jugador: el vivo más cercano que esté en combate o sea hostil
+        const Combatant* tgt = nullptr;
+        const Combatant* hidden = nullptr;
+        float best = 1e18f, bestHidden = 1e18f;
+        for (const Combatant& c : w.combatants()) {
+            if (c.off || c.state == Combatant::kDead || c.state == Combatant::kDown) continue;
+            if (!w.isInCombat(c.ref) && !w.hostileTo(c, kHookPlayerRef) && !(wanted(c) && !enable.empty())) continue;
+            float dx = c.pos[0] - feet[0], dy = c.pos[1] - feet[1], d2 = dx * dx + dy * dy;
+            float e1[3] = {feet[0], feet[1], feet[2] + 100}, e2[3] = {c.pos[0], c.pos[1], c.pos[2] + c.height * 0.5f};
+            float e3[3] = {c.pos[0], c.pos[1], c.pos[2] + c.height * 0.95f};
+            if (!cw.lineOfSight(e1, e2) && !cw.lineOfSight(e1, e3)) {
+                // No se ve: se apunta como destino por si no hay ninguno a la vista
+                if (d2 < bestHidden) { bestHidden = d2; hidden = &c; }
+                continue;
+            }
+            if (d2 < best) { best = d2; tgt = &c; }
+        }
+        if (!tgt && hidden && !still) {
+            float dx = hidden->pos[0] - feet[0], dy = hidden->pos[1] - feet[1], l = std::sqrt(dx * dx + dy * dy);
+            cw.move(feet, dx / l * 140 * dt, dy / l * 140 * dt, vz, dt);
+        }
+        PlayerCombatInput in;
+        std::memcpy(in.feet, feet, sizeof(in.feet));
+        in.eye[0] = feet[0];
+        in.eye[1] = feet[1];
+        in.eye[2] = feet[2] + 110;
+        const WeaponStats* pw = w.playerWeapon();
+        if (tgt && pw && !w.playerDead()) {
+            float aim[3] = {tgt->pos[0], tgt->pos[1], tgt->pos[2] + tgt->height * 0.7f};
+            in.weaponPose = true;
+            in.muzzle[0] = feet[0];
+            in.muzzle[1] = feet[1];
+            in.muzzle[2] = feet[2] + 95;
+            float d[3] = {aim[0] - in.muzzle[0], aim[1] - in.muzzle[1], aim[2] - in.muzzle[2]};
+            float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            for (int k = 0; k < 3; ++k) in.aim[k] = d[k] / l;
+            if (pw->melee()) {
+                // Acercarse y dar golpes de arriba abajo delante del objetivo
+                float dist = std::sqrt(best);
+                if (dist > 60 && !still) cw.move(feet, d[0] / l * 200 * dt, d[1] / l * 200 * dt, vz, dt);
+                swingT += dt;
+                float ph = std::fmod(swingT, 0.8f) / 0.8f;
+                float hx = feet[0] + in.aim[0] * 25, hy = feet[1] + in.aim[1] * 25, hz = feet[2] + 100;
+                float down = ph < 0.3f ? ph / 0.3f : 0.0f;  // golpe rápido, luego vuelta lenta
+                float up = ph >= 0.3f ? (ph - 0.3f) / 0.7f : 0.0f;
+                float k = ph < 0.3f ? down : 1 - up;
+                in.grip[0] = hx; in.grip[1] = hy; in.grip[2] = hz - 50 * k;
+                in.tip[0] = hx + in.aim[0] * (20 + 40 * k); in.tip[1] = hy + in.aim[1] * (20 + 40 * k);
+                in.tip[2] = hz + 35 - 85 * k;
+            } else {
+                fireT += dt;
+                if (fireT > 0.45f) { fireT = 0; in.trigger = 1; ++shots; }
+                if (w.clip() == 0 && w.reserve() > 0) in.reload = true;
+            }
+        } else if (!still) {
+            cw.move(feet, 0, 0, vz, dt);
+        }
+        w.playerInput(in);
+        w.tick(dt);
+        if (verbose && std::fmod(t, 2.0f) < dt) {
+            for (const Combatant& c : w.combatants()) {
+                if (c.off || c.state == Combatant::kDead) continue;
+                float dx = c.pos[0] - feet[0], dy = c.pos[1] - feet[1];
+                float e1[3] = {feet[0], feet[1], feet[2] + 100}, e2[3] = {c.pos[0], c.pos[1], c.pos[2] + c.height * 0.5f};
+                std::string why;
+                {
+                    float d[3] = {e2[0] - e1[0], e2[1] - e1[1], e2[2] - e1[2]};
+                    float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                    for (float& v : d) v /= l;
+                    CollisionWorld::RayHit h;
+                    if (cw.raycast(e1, d, l - 1, h) && h.placement >= 0)
+                        why = " tapa " + sc.modelKeys[size_t(sc.placements[size_t(h.placement)].model)] + " a " +
+                              std::to_string(int(h.t)) + " de " + std::to_string(int(l));
+                }
+                std::printf("%6.2f     %s a %.0f (dz %.0f), alto %.0f, estado %d, %s%s\n", t, c.edid.c_str(), std::sqrt(dx * dx + dy * dy),
+                            c.pos[2] - feet[2], c.height, int(c.state), cw.lineOfSight(e1, e2) ? "se ve" : "no se ve", why.c_str());
+            }
+        }
+    }
+    int dead = 0, alive = 0;
+    for (const Combatant& c : w.combatants()) {
+        if (c.off) continue;
+        (c.state == Combatant::kDead ? dead : alive)++;
+    }
+    std::printf("fin: %d muertos, %d vivos; jugador con %.0f de %.0f; %d gatillazos, cargador %d + %d; %d sonidos, %d vibraciones\n",
+                dead, alive, w.playerHealth(), w.playerMaxHealth(), shots, w.clip(), w.reserve(), sounds, haptics);
+    return 0;
+}

@@ -111,7 +111,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         if (a.driven && a.anim.blend >= 1 && a.anim.clip == kClipIdle && a.anim.flip < 0) a.driven = false;
         if (a.aggression > 0 && !a.restrained && a.think <= 0) {
             a.think = 0.4f + w.rnd() * 0.3f;
-            float range = a.aggroRadius > 0 ? a.aggroRadius : (a.alert ? 2500.0f : 1500.0f);
+            float range = std::max(a.aggroRadius, a.alert ? 2500.0f : 1000.0f);
             if (uint32_t e = lookForEnemy(w, a, range)) w.beginCombat(a, e);
         }
         return;
@@ -184,7 +184,8 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         default: {
             if (usesMelee(a)) {
                 float reach = (a.creature ? 30.0f : 50.0f * (a.hasWeapon ? a.weapon.reach : 1.0f));
-                if (gap > reach) {
+                bool see = w.canSee(a, t.eye);
+                if (gap > reach || !see) {
                     a.state = Combatant::kChase;
                     if (w.moveActor(a, dx, dy, runSpeed(a), dt)) w.faceTowards(a, t.pos, dt * 3);
                     else w.faceTowards(a, t.pos, dt);
