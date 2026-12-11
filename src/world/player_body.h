@@ -46,6 +46,7 @@ struct PlayerBody {
     float gripToHandWeapon[9];         // como gripToHand[1], pero con el arma empuñada
     float muzzle[3] = {0, 0, 0};       // boca del cañón (ProjectileNode) en el espacio del arma
     float barrel[3] = {0, 1, 0};       // dirección del cañón en el espacio del arma
+    float tip[3] = {0, 20, 0};         // punta del arma (lo más lejano de la empuñadura): golpes cuerpo a cuerpo
     bool hasWeapon() const { return weaponBone >= 0 && !weapon.shapes.empty(); }
     // Andar y agacharse con las animaciones del juego: [0] de pie, [1] agachado (sneak); en cada una reposo,
     // adelante, atrás, izquierda y derecha. Las piernas van con la que toque según hacia dónde se mueve el jugador;
@@ -69,6 +70,11 @@ bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why 
 // Carga un arma (WEAP por editor ID) para la mano derecha. Después de buildPlayerBody. why: motivo si falla.
 bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::string& edid, PlayerBody& b,
                       std::string* why = nullptr);
+
+// Puntos del arma en el mundo con la pose del nodo Weapon (weaponWorld): boca del cañón, dirección del cañón
+// (unitaria), empuñadura (origen del arma) y punta. Para disparar y golpear (src/world/combat).
+void weaponPoints(const PlayerBody& b, const NifXform& weaponWorld, float muzzle[3], float dir[3], float grip[3],
+                  float tip[3]);
 
 // Lo que se sabe del jugador en este fotograma, en el mundo del juego (unidades, Z arriba)
 struct BodyPoseInput {

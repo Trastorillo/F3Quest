@@ -18,6 +18,7 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 |---|---|---|---|---|
 | CG01 «Baby Steps»: del final de CG00 al primer año (pantalla del salto de tiempo, jugador bebé, paquetes de IA mínimos) | Claude (hilo cg01) | `claude/cg01-48f73e` | Hecho en el PC (`f3info partida` llega a `SetStage CG02 0`); APK instalado, falta probarlo en las gafas | `src/world/game_world.*`, `src/script/quest_runtime.cpp`, `android/main.cpp`, `android/game_vr.*`, `tools/f3script.cpp` |
 | Exterior jugable: 1) clima y hora ✔; 2) NPC y criaturas animados y luces ✔; 3) árboles lejanos, LOD y suelo ✔ (los tres, falta probarlos en las gafas); 4) rendimiento | Claude (hilo exterior) | `claude/exterior-016dce` | Bloques 1, 2 y 3 hechos, esperando prueba | `src/world/exterior.*`, `src/world/weather.*`, `android/exterior_gl.*`, `src/audio/*`, `android/audio_android.*`, `tools/*`, `EXTERIORES.md` |
+| Combate de la infancia (CG02 escopeta de aire comprimido y cucaracha; CG04 cucarachas, guardias, porra y pistola): armas del jugador, daño por huesos, muerte, IA, `CombatHooks` | Claude (hilo combate) | `claude/combate-f4b3ec` | Hecho en el PC (`f3info armas`, `f3info combate`); la APK compila; falta enchufarlo en `main.cpp`/`GameWorld` (lo hace infancia) y probarlo en las gafas | `src/world/weapon.*`, `src/world/combat*.*`, `src/world/collision.*` (rayos), `src/world/player_body.*` (arma), `android/combat_vr.*`, `tools/f3combat.cpp` |
 
 ## Hecho y en `main`
 

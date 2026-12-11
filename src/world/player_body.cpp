@@ -451,7 +451,18 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
 
     // Boca del cañón y dirección del cañón: el eje dominante del origen a la boca
     int pn = b.weapon.findNode("ProjectileNode");
-    V3 m{0, 20, 0};
+    // Punta: el vértice más lejano de la empuñadura (el origen del arma)
+    V3 far{0, 20, 0};
+    float farD = 0;
+    for (const NifShape& sh : b.weapon.shapes)
+        for (size_t i = 0; i + 2 < sh.positions.size(); i += 3) {
+            V3 p = v3(&sh.positions[i]);
+            float d = dot(p, p);
+            if (d > farD) { farD = d; far = p; }
+        }
+    std::memcpy(b.tip, &far, sizeof(b.tip));
+    // Sin boca de cañón (porra, bate): el arma apunta con la punta
+    V3 m = far;
     if (pn >= 0) m = v3(b.weapon.nodes[size_t(pn)].world.t);
     std::memcpy(b.muzzle, &m, sizeof(b.muzzle));
     V3 ax{0, 1, 0};
@@ -489,6 +500,17 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
     transpose(rel.r, relT);
     mul(weapG, relT, b.gripToHandWeapon);  // mano respecto al agarre: mano = arma · rel⁻¹
     return true;
+}
+
+void weaponPoints(const PlayerBody& b, const NifXform& w, float muzzle[3], float dir[3], float grip[3], float tip[3]) {
+    w.apply(b.muzzle, muzzle);
+    w.applyDir(b.barrel, dir);
+    float l = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    if (l > 1e-6f)
+        for (int i = 0; i < 3; ++i) dir[i] /= l;
+    const float zero[3] = {0, 0, 0};
+    w.apply(zero, grip);
+    w.apply(b.tip, tip);
 }
 
 void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput& in, float t, std::vector<NifXform>& world) {
