@@ -11,6 +11,7 @@
 //   f3info partida <esm> [segundos] [paso] [--mujer] [--hasta CG02]  partida nueva desde CG00 con el mundo (game_world)
 //   f3info refs <esm> <celda> [filtro]        referencias de una celda: base, posición, caja de disparo (XPRM)
 //   f3info pack <esm> <filtro>               paquetes de IA cuyo EditorID contiene el filtro: tipo, sitio, objetivo
+//   f3info info <esm> <formID hex>            una INFO: misión, tema, condiciones
 //   f3info vmcheck <esm>                      ejecuta todos los guiones en seco y cuenta los errores
 #include <algorithm>
 #include <cctype>
@@ -483,7 +484,7 @@ void printCounts(const std::map<std::string, int>& counts) {
 
 int scriptCommand(const std::string& cmd, int argc, char** argv) {
     static const std::set<std::string> mine = {"quests", "quest", "script", "dialog", "opderive", "opcount",
-                                               "scriptcheck", "usos", "etapa", "partida", "vmcheck", "refs", "pack"};
+                                               "scriptcheck", "usos", "etapa", "partida", "vmcheck", "refs", "pack", "info"};
     if (!mine.count(cmd)) return -1;
     if (argc < 3) return 2;
     EsmFile esm;
@@ -638,6 +639,20 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         return 0;
     }
 
+    if (cmd == "info") {
+        // Una INFO por formID: misión, tema y condiciones
+        if (argc < 4) return 2;
+        uint32_t id = uint32_t(std::strtoul(argv[3], nullptr, 16));
+        auto it = db.infos.find(id);
+        if (it == db.infos.end()) { std::fprintf(stderr, "no hay INFO %08X\n", id); return 1; }
+        const DialogInfo& in = it->second;
+        std::printf("INFO %08X misión %s tema %s banderas %04X\n", id, formName(esm, in.quest).c_str(),
+                    formName(esm, in.topic).c_str(), in.flags);
+        for (const Condition& c : in.conditions)
+            std::printf("  si %s (función %u, sobre %u)\n", condText(esm, db, c).c_str(), c.function, c.runOn);
+        return 0;
+    }
+
     if (cmd == "pack") {
         if (argc < 4) return 2;
         std::string filt = lower(argv[3]);
@@ -660,12 +675,33 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 else if (sr.type == fourcc("PKDD") && sr.size >= 8) std::printf(" diálogo tema %s", formName(esm, u32(4)).c_str());
                 else if (sr.type == fourcc("PKW3") || sr.type == fourcc("PKFD") || sr.type == fourcc("PKPT") || sr.type == fourcc("PKED") || sr.type == fourcc("PUID") || sr.type == fourcc("IDLA") || sr.type == fourcc("PKE2"))
                     std::printf(" %s(%u)", fourccStr(sr.type).c_str(), sr.size);
-                else if (sr.type == fourcc("CTDA")) ++ctda;
+                else if (sr.type == fourcc("CTDA")) {
+                    ++ctda;
+                    Condition c;
+                    if (readCondition(sr, c)) std::printf(" [si %s]", condText(esm, db, c).c_str());
+                }
                 else if (sr.type == fourcc("POBA") || sr.type == fourcc("POEA") || sr.type == fourcc("POCA")) std::printf(" %s", fourccStr(sr.type).c_str());
                 else if (sr.type == fourcc("INAM") && sr.size >= 4 && a) std::printf(" INAM %s", formName(esm, a).c_str());
                 else if (sr.type == fourcc("TNAM") && sr.size >= 4 && a) std::printf(" TNAM %s", formName(esm, a).c_str());
             }
             std::printf(" condiciones %d\n", ctda);
+            // Guiones del principio, del final y del cambio
+            const char* what = nullptr;
+            for (size_t i = 0; i < subs.size(); ++i) {
+                const SubRecord& sr = subs[i];
+                if (sr.type == fourcc("POBA")) what = "al empezar";
+                else if (sr.type == fourcc("POEA")) what = "al acabar";
+                else if (sr.type == fourcc("POCA")) what = "al cambiar";
+                else if (sr.type == fourcc("SCHR") && what) {
+                    ScriptCode sc;
+                    readScriptSubs(subs, i, sc);
+                    if (!sc.empty()) {
+                        std::printf("    %s:\n", what);
+                        printScript(esm, sc, "      ", false);
+                    }
+                    what = nullptr;
+                }
+            }
         }
         return 0;
     }

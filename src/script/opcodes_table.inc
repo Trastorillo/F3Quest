@@ -132,6 +132,7 @@
     {0x10F2, "GetUnconscious"},
     {0x10F3, "SetRestrained"},
     {0x10F4, "GetRestrained"},  // lista pública de funciones de condición
+    {0x10FF, "GetOffersServicesNow"},  // lista pública de funciones de condición
     {0x1100, "GetGameSetting"},  // también GetGS
     {0x1101, "StopCombatAlarmOnActor"},  // también SCAOnActor
     {0x110D, "SetQuestObject"},
@@ -198,6 +199,7 @@
     {0x11A8, "RemovePerk"},
     {0x11AB, "GetIsVoiceType"},  // lista pública de funciones de condición
     {0x11AD, "CompleteAllObjectives"},
+    {0x11AE, "IsActorTalkingThroughActivator"},  // lista pública de funciones de condición
     {0x11AF, "GetHealthPercentage"},
     {0x11B1, "GetIsObjectType"},  // lista pública de funciones de condición
     {0x11B3, "GetDialogueEmotion"},  // lista pública de funciones de condición
@@ -231,7 +233,9 @@
     {0x11E5, "MatchRace"},
     {0x11E6, "SetPCYoung"},
     {0x11E7, "SexChange"},  // visto en CG00SCRIPT
+    {0x11D0, "IsPlayerTagSkill"},  // lista pública de funciones de condición
     {0x11EA, "SetZoneRespawns"},
+    {0x11EC, "GetMapMarkerVisible"},  // lista pública de funciones de condición
     {0x11EE, "Ssbmp"},
     {0x11EF, "GetPermanentActorValue"},
     {0x11F0, "GetKillingBlowLimb"},

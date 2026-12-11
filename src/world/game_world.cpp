@@ -132,11 +132,12 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
         std::string full;
         std::vector<uint32_t> pkid;
         std::map<uint32_t, int> facs;
-        uint32_t race = 0;
+        uint32_t race = 0, cls = 0;
         for (const SubRecord& sr : subs) {
             if (sr.type == fourcc("PKID") && sr.size >= 4) pkid.push_back(rd32(sr.data));
             else if (sr.type == fourcc("SNAM") && sr.size >= 5 && isActor) facs[rd32(sr.data)] = sr.data[4];
             else if (sr.type == fourcc("RNAM") && sr.size >= 4 && b->type == fourcc("NPC_")) race = rd32(sr.data);
+            else if (sr.type == fourcc("CNAM") && sr.size >= 4 && b->type == fourcc("NPC_")) cls = rd32(sr.data);
             else if (sr.type == fourcc("SCRI") && sr.size >= 4) scri = rd32(sr.data);
             else if (sr.type == fourcc("VTCK") && sr.size >= 4) vtck = rd32(sr.data);
             else if (sr.type == fourcc("TPLT") && sr.size >= 4) tpl = rd32(sr.data);
@@ -155,7 +156,9 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
             s.creature = b->type == fourcc("CREA");
             s.factions = facs;
             s.race = race;
+            s.npcClass = cls;
         } else {
+            if (!s.npcClass) s.npcClass = cls;
             if (s.factions.empty() && (tplFlags & 0x4)) s.factions = facs;
             if (tplFlags & 0x1) s.race = race ? race : s.race;
             // Plantilla: lo que se hereda (rasgos 0x1: sexo y voz; guion 0x200; paquetes 0x10; nombre 0x1...)
@@ -381,6 +384,10 @@ const std::vector<uint32_t>& GameWorld::orderedInfos(uint32_t topic) {
 bool GameWorld::infoUsable(const DialogInfo& in, uint32_t speaker, uint32_t target) {
     if ((in.flags & 0x04) && said_.count(in.formId)) return false;
     if (in.quest && !rt_.running(in.quest)) return false;
+    // Condiciones de diálogo de la misión (facción, tipo de voz...): valen para todas sus frases
+    if (auto qi = db_.quests.find(in.quest); qi != db_.quests.end() && !qi->second.conditions.empty() &&
+                                             !evalConditions(qi->second.conditions, speaker, target, rt_))
+        return false;
     return evalConditions(in.conditions, speaker, target, rt_);
 }
 
@@ -442,6 +449,7 @@ void GameWorld::startLine(Talk& t) {
 void GameWorld::finishTalk(const Talk& t) {
     const DialogInfo& in = db_.infos.at(t.info);
     said_.insert(t.info);
+    for (uint32_t a : in.addTopics) knownTopics_.insert(a);
     if (t.target == QuestRuntime::kPlayerRef)
         if (RefState* sp = ref(t.speaker)) sp->talkedToPC = true;
     rt_.runResultScript(in.endScript, t.speaker, "INFO " + name(t.info) + " (al acabar)");
@@ -875,7 +883,6 @@ const GameWorld::Package* GameWorld::package(uint32_t id) {
     Package p;
     p.id = id;
     ScriptCode* next = nullptr;  // guion que viene detrás de POBA / POEA / POCA
-    ScriptCode change;
     bool firstLoc = true;
     for (size_t i = 0; i < subs.size();) {
         const SubRecord& s = subs[i];
@@ -891,6 +898,8 @@ const GameWorld::Package* GameWorld::package(uint32_t id) {
             p.targetType = int32_t(rd32(s.data));
             p.target = rd32(s.data + 4);
             p.targetDist = float(int32_t(rd32(s.data + 8)));
+        } else if (s.type == fourcc("INAM") && s.size >= 4) {
+            if (uint32_t idle = rd32(s.data)) p.idle = name(idle);
         } else if (s.type == fourcc("PKDD") && s.size >= 8) {
             p.topic = rd32(s.data + 4);
         } else if (s.type == fourcc("CTDA")) {
@@ -898,7 +907,7 @@ const GameWorld::Package* GameWorld::package(uint32_t id) {
             if (readCondition(s, c)) p.conditions.push_back(c);
         } else if (s.type == fourcc("POBA")) next = &p.begin;
         else if (s.type == fourcc("POEA")) next = &p.end;
-        else if (s.type == fourcc("POCA")) next = &change;
+        else if (s.type == fourcc("POCA")) next = &p.change;
         else if (s.type == fourcc("SCHR") && next) {
             size_t j = readScriptSubs(subs, i, *next);
             i = j > i ? j : i + 1;
@@ -917,7 +926,12 @@ void GameWorld::evaluatePackage(uint32_t actor) {
     if (!pick)
         for (uint32_t pid : a->packages) {
             const Package* p = package(pid);
-            if (p && evalConditions(p->conditions, actor, 0, rt_)) {
+            if (!p) continue;
+            bool ok = evalConditions(p->conditions, actor, 0, rt_);
+            // "Una vez al día" (0x400) ya hecho: se salta mientras sus condiciones se sigan cumpliendo
+            if (ok && (p->flags & 0x400) && a->donePackages.count(pid)) continue;
+            if (!ok) a->donePackages.erase(pid);
+            if (ok) {
                 pick = pid;
                 break;
             }
@@ -932,7 +946,9 @@ void GameWorld::evaluatePackage(uint32_t actor) {
         if (a->cell == player().cell) view_.sit(actor, 0);
     }
     log("  " + name(actor) + ": paquete " + (pick ? name(pick) : std::string("ninguno")));
-    if (old && a->script) rt_.runObjectScript(actor, a->script, kBlockOnPackageChange, 0, old);
+    if (const Package* op = package(old)) rt_.runResultScript(op->change, actor, name(old) + " (al cambiar)");
+    if (RefState* b = ref(actor); old && b && b->script) rt_.runObjectScript(actor, b->script, kBlockOnPackageChange, 0, old);
+    a = ref(actor);
     if (const Package* p = package(pick)) {
         rt_.runResultScript(p->begin, actor, name(pick) + " (al empezar)");
         if (RefState* b = ref(actor); b && b->script) rt_.runObjectScript(actor, b->script, kBlockOnPackageStart, 0, pick);
@@ -971,6 +987,11 @@ void GameWorld::packageArrived(uint32_t id, const Package& p) {
     a->packageDone = true;
     uint32_t pid = a->current;
     if (a->package == pid) a->package = 0;  // los paquetes de guion se quitan al acabar
+    if (p.flags & 0x400) {                  // una vez al día: hecho, y se mira el siguiente
+        a->donePackages.insert(pid);
+        a->evalTimer = 0;
+    }
+    if (!p.idle.empty()) view_.playAnim(id, p.idle);
     rt_.runResultScript(p.end, id, name(pid) + " (al acabar)");
     if (RefState* b = ref(id); b && b->script) rt_.runObjectScript(id, b->script, kBlockOnPackageDone, 0, pid);
 }
@@ -1082,6 +1103,19 @@ void GameWorld::runPackages(float dt) {
 
 // ---------------------------------------------------------------- conversación con el jugador
 
+// ¿La INFO dice quién la puede decir? (GetIsID, GetIsReference, GetInFaction, GetIsVoiceType, GetIsClass o
+// GetIsRace sobre quien habla). Las que no lo dicen son genéricas (combate, avisos) y no van al menú de temas.
+bool GameWorld::speakerSpecific(const DialogInfo& in) {
+    static const std::set<std::string> who = {"GetIsID", "GetIsReference", "GetInFaction", "GetIsVoiceType",
+                                              "GetIsClass", "GetIsRace"};
+    for (const Condition& c : in.conditions) {
+        if (c.runOn != 0) continue;
+        const char* n = opcodeName(uint16_t(c.function + 0x1000));
+        if (n && who.count(n)) return true;
+    }
+    return false;
+}
+
 uint32_t GameWorld::greetingTopic() {
     if (!greeting_)
         if (const Record* r = esm_.byEditorId("GREETING")) greeting_ = r->formId;
@@ -1117,8 +1151,12 @@ bool GameWorld::openTopicMenu(uint32_t speaker) {
         if (topic.type != 0 || tid == greetingTopic() || choiceTopics_.count(tid) || topic.edid == "GOODBYE") continue;
         for (uint32_t id : orderedInfos(tid)) {
             auto ii = db_.infos.find(id);
-            if (ii == db_.infos.end() || !ii->second.quest || !infoUsable(ii->second, speaker, QuestRuntime::kPlayerRef))
-                continue;
+            if (ii == db_.infos.end() || !ii->second.quest) continue;
+            // Solo temas que el jugador ya conoce (otra frase los ha añadido, o son de primer nivel) y frases que
+            // son de este personaje
+            if (!knownTopics_.count(tid) && !(topic.flags & 0x01)) continue;
+            if (!speakerSpecific(ii->second)) continue;
+            if (!infoUsable(ii->second, speaker, QuestRuntime::kPlayerRef)) continue;
             const std::string& prompt = ii->second.prompt;
             std::string text = !prompt.empty() ? prompt : topic.name;
             m.buttons.push_back(utf8(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
@@ -1237,6 +1275,14 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "GetSitting") return T && T->sittingOn ? 3 : 0;  // 3: sentado
     if (f == "GetTalkedToPC") return T && T->talkedToPC;
     if (f == "GetDetected") return 1;
+    if (f == "IsPlayerTagSkill") return A.isTagSkill(int(argNum(c, 0)));
+    if (f == "GetDestroyed" || f == "IsInDangerousWater" || f == "GetOffersServicesNow" || f == "IsActorTalkingThroughActivator" || f == "GetMapMarkerVisible" || f == "GetPlayerTeammate") return 0;
+    if (f == "IsInInterior") {
+        const Record* cr = T ? esm_.byFormId(T->cell) : nullptr;
+        return cr && esm_.worldOf(*cr) == 0;
+    }
+    if (f == "GetIsClass") return T && T->npcClass == argForm(c, 0);
+    if (f == "GetIsPlayableRace") return t == QuestRuntime::kPlayerRef;
     if (f == "IsXBox" || f == "IsPS3") return 0;
     if (f == "GetInWorldSpace") {
         const Record* cr = T ? esm_.byFormId(T->cell) : nullptr;

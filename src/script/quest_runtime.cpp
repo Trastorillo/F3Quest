@@ -98,7 +98,9 @@ void QuestRuntime::setStage(uint32_t quest, uint16_t stage) {
     if (depth_ > 32) return;  // cadenas de etapas sin fin
     const QuestStage* st = q.stage(stage);
     if (!st) return;
-    // La primera entrada cuyas condiciones se cumplan
+    // Todas las entradas cuyas condiciones se cumplan, en orden (CG02 da un regalo en la primera entrada de las
+    // etapas 20/21/23 y, en la segunda, si ya están los tres, pasa a la 34)
+    bool stop = false;
     for (const QuestLogEntry& e : st->entries) {
         if (!evalConditions(e.conditions, kPlayerRef, 0, *this)) continue;
         if (!e.script.empty()) {
@@ -110,9 +112,9 @@ void QuestRuntime::setStage(uint32_t quest, uint16_t stage) {
         }
         if (e.flags & 0x01) trace("  misión completada: " + q.edid);
         if (e.flags & 0x02) trace("  misión fallida: " + q.edid);
-        if (e.flags & 0x03) stopQuest(quest);
-        break;
+        if (e.flags & 0x03) stop = true;
     }
+    if (stop) stopQuest(quest);
 }
 
 int QuestRuntime::getStage(uint32_t quest) const {

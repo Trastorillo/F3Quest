@@ -174,7 +174,7 @@ private:
         bool actor = false;
         bool creature = false;
         bool child = false;       // su raza es de niño (IsChild)
-        uint32_t race = 0;
+        uint32_t race = 0, npcClass = 0;
         std::map<uint32_t, int> factions;  // SNAM de la base y AddToFaction
         uint32_t linkedRef = 0;   // XLKR
         uint32_t teleport = 0;    // XTEL: puerta de destino
@@ -186,6 +186,7 @@ private:
         uint32_t arrivedAt = 0;   // paquete con el que ya ha llegado
         bool packageTalked = false;  // paquete de diálogo: ya ha empezado a hablar
         uint32_t talkPackage = 0;    // paquete de diálogo cuya charla está en curso
+        std::set<uint32_t> donePackages;  // "una vez al día" ya hechos
         bool female = false;
         uint32_t script = 0;     // SCRI de la base
         uint32_t voiceType = 0;  // VTCK
@@ -218,7 +219,8 @@ private:
         uint32_t topic = 0;          // PKDD: tema del paquete de diálogo (0: GREETING)
         uint32_t flags = 0;          // PKDT
         std::vector<Condition> conditions;
-        ScriptCode begin, end;       // POBA / POEA
+        ScriptCode begin, end, change;  // POBA / POEA / POCA
+        std::string idle;            // INAM: animación al llegar
     };
     struct Talk {
         uint32_t speaker = 0, target = 0, topic = 0, info = 0;
@@ -254,6 +256,7 @@ private:
     uint32_t placeAtMe(uint32_t at, uint32_t base, int count);
     uint32_t greetingTopic();
     bool openTopicMenu(uint32_t speaker);
+    bool speakerSpecific(const DialogInfo& in);
     std::string name(uint32_t id) const;
     void log(const std::string& s) { view_.log(s); }
 
@@ -287,7 +290,8 @@ private:
     bool crossed_ = false;
     uint32_t conversation_ = 0;  // con quién habla el jugador (menú de temas al acabar cada frase)
     uint32_t greeting_ = 0;
-    std::set<uint32_t> choiceTopics_;  // temas que solo salen como respuesta (TCLT) de otra INFO    // useTeleportDoor: el OnActivate de la puerta la ha cruzado
+    std::set<uint32_t> choiceTopics_;
+    std::set<uint32_t> knownTopics_;   // temas que alguna frase ya ha añadido (NAME)  // temas que solo salen como respuesta (TCLT) de otra INFO    // useTeleportDoor: el OnActivate de la puerta la ha cruzado
     std::multimap<uint32_t, uint32_t> enableChildren_;  // padre de activación -> hijas
     uint32_t nextPlaced_ = 0xFF000800;  // formID de las referencias de PlaceAtMe
     ActorHooks defaultActors_;
