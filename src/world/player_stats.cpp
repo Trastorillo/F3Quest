@@ -234,6 +234,7 @@ void ActorStats::init(const ActorBase& b, const StatsDb& db, bool isPlayer) {
     mod_.fill(0);
     damage_.fill(0);
     hasSet_.fill(false);
+    skillExtra_.fill(0);
     init_ = true;
 }
 
@@ -287,6 +288,7 @@ double ActorStats::derived(int a) const {
 
 double ActorStats::base(int a) const {
     if (!valid(a)) return 0;
+    if (player_ && av::isSkill(a)) return derived(a) + skillExtra_[size_t(a - av::Barter)];
     return hasSet_[size_t(a)] ? set_[size_t(a)] : derived(a);
 }
 
@@ -296,6 +298,12 @@ double ActorStats::get(int a) const { return valid(a) ? permanent(a) - damage_[s
 
 void ActorStats::setBase(int a, double v) {
     if (!valid(a)) return;
+    if (player_ && av::isSkill(a)) {
+        // Habilidad del jugador: se guarda lo que se aparta de la fórmula (puntos puestos, libros), para que siga
+        // al S.P.E.C.I.A.L. y a las destacadas
+        skillExtra_[size_t(a - av::Barter)] = v - derived(a);
+        return;
+    }
     set_[size_t(a)] = v;
     hasSet_[size_t(a)] = true;
 }

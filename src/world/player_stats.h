@@ -138,6 +138,7 @@ private:
     int level_ = 1;
     std::array<double, av::Count> set_{}, mod_{}, damage_{};
     std::array<bool, av::Count> hasSet_{};
+    std::array<double, av::kSkillCount> skillExtra_{};  // jugador: habilidad - fórmula
     std::set<int> tags_;
 };
 
