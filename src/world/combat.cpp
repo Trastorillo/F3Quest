@@ -1,0 +1,1134 @@
+#include "combat.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "data/bsa.h"
+#include "world/actor.h"
+#include "world/collision.h"
+
+namespace f3 {
+
+void combatThink(CombatWorld& w, Combatant& a, float dt);  // combat_ai.cpp
+
+namespace {
+
+constexpr float kPi = 3.14159265f;
+uint32_t u32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
+uint16_t u16(const uint8_t* p) { return uint16_t(p[0] | p[1] << 8); }
+float len3(const float* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+std::string lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(uint8_t(c)));
+    return s;
+}
+// Punto del mundo de un punto del actor (matriz de la colocación, en columnas)
+void xform(const float* m, const float* p, float* o) {
+    for (int r = 0; r < 3; ++r) o[r] = m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r];
+}
+// Distancia entre el rayo o + d·t (t en [0, maxT]) y el segmento ab: devuelve t y la distancia al cuadrado
+float raySegment(const float* o, const float* d, float maxT, const float* a, const float* b, float& t) {
+    float u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    float w[3] = {o[0] - a[0], o[1] - a[1], o[2] - a[2]};
+    float A = 1, B = d[0] * u[0] + d[1] * u[1] + d[2] * u[2], C = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+    float D = d[0] * w[0] + d[1] * w[1] + d[2] * w[2], E = u[0] * w[0] + u[1] * w[1] + u[2] * w[2];
+    float den = A * C - B * B, s, q;
+    if (den < 1e-6f) {
+        s = 0;
+        q = C > 1e-6f ? E / C : 0;
+    } else {
+        s = (B * E - C * D) / den;
+        q = (A * E - B * D) / den;
+    }
+    s = std::clamp(s, 0.0f, maxT);
+    q = C > 1e-6f ? std::clamp((s * B + E) / C, 0.0f, 1.0f) : 0.0f;
+    float p1[3], p2[3];
+    for (int i = 0; i < 3; ++i) {
+        p1[i] = o[i] + d[i] * s;
+        p2[i] = a[i] + u[i] * q;
+    }
+    t = s;
+    float dd = 0;
+    for (int i = 0; i < 3; ++i) dd += (p1[i] - p2[i]) * (p1[i] - p2[i]);
+    return dd;
+}
+// Parte del cuerpo de un hueso por su nombre (personas y criaturas: Bip01 ...)
+int partOfBone(const std::string& name) {
+    std::string n = lower(name);
+    if (n.find("head") != std::string::npos || n.find("neck") != std::string::npos) return kPartHead;
+    bool right = n.find(" r ") != std::string::npos || n.find("right") != std::string::npos;
+    bool arm = n.find("arm") != std::string::npos || n.find("hand") != std::string::npos ||
+               n.find("clavicle") != std::string::npos || n.find("finger") != std::string::npos;
+    bool leg = n.find("thigh") != std::string::npos || n.find("calf") != std::string::npos ||
+               n.find("foot") != std::string::npos || n.find("toe") != std::string::npos || n.find("leg") != std::string::npos;
+    if (arm) return right ? kPartRightArm : kPartLeftArm;
+    if (leg) return right ? kPartRightLeg : kPartLeftLeg;
+    return kPartTorso;
+}
+// Multiplicador de daño por parte (aproximado: la cabeza duele el doble, las extremidades algo menos)
+float partMult(int part) {
+    switch (part) {
+        case kPartHead: return 2.0f;
+        case kPartTorso: return 1.0f;
+        default: return 0.75f;
+    }
+}
+
+}  // namespace
+
+const char* bodyPartName(int part) {
+    static const char* n[] = {"tronco", "cabeza", "brazo izq.", "brazo der.", "pierna izq.", "pierna der."};
+    return part >= 0 && part < kPartCount ? n[part] : "?";
+}
+
+CombatWorld::CombatWorld(const EsmFile& esm, const GameData& data) : esm_(esm), data_(data), anims_(data) {
+    autoKillSeconds = 0;  // aquí hay combate de verdad
+}
+CombatWorld::~CombatWorld() = default;
+
+float CombatWorld::rnd() {
+    rng_ ^= rng_ << 13;
+    rng_ ^= rng_ >> 17;
+    rng_ ^= rng_ << 5;
+    return float(rng_ & 0xFFFFFF) / float(0x1000000);
+}
+
+Combatant* CombatWorld::combatant(uint32_t ref) {
+    for (Combatant& c : actors_)
+        if (c.ref == ref) return &c;
+    return nullptr;
+}
+
+// ------------------------------------------------------------------ datos del ESM
+
+namespace {
+struct Subs {
+    std::vector<SubRecord> s;
+    std::vector<uint8_t> scratch;
+    const SubRecord* get(uint32_t t) const {
+        for (const SubRecord& x : s)
+            if (x.type == t) return &x;
+        return nullptr;
+    }
+};
+// Primera entrada de una lista por niveles hasta llegar a un registro de ese tipo
+const Record* firstOf(const EsmFile& esm, uint32_t id, uint32_t type, int depth = 0) {
+    const Record* r = esm.byFormId(id);
+    if (!r || depth > 6) return nullptr;
+    if (r->type == type) return r;
+    if (r->type != fourcc("LVLI") && r->type != fourcc("LVLN") && r->type != fourcc("LVLC")) return nullptr;
+    Subs sb;
+    if (!esm.subRecords(*r, sb.s, sb.scratch)) return nullptr;
+    for (const SubRecord& s : sb.s)
+        if (s.type == fourcc("LVLO") && s.size >= 8)
+            if (const Record* got = firstOf(esm, u32(s.data + 4), type, depth + 1)) return got;
+    return nullptr;
+}
+// Registro del que sale un grupo de datos, siguiendo la plantilla (TPLT) mientras su indicador lo diga
+const Record* fromTemplate(const EsmFile& esm, const Record* r, uint16_t flag) {
+    for (int depth = 0; r && depth < 8; ++depth) {
+        Subs sb;
+        if (!esm.subRecords(*r, sb.s, sb.scratch)) return r;
+        const SubRecord* acbs = sb.get(fourcc("ACBS"));
+        const SubRecord* tplt = sb.get(fourcc("TPLT"));
+        if (!acbs || acbs->size < 24 || !tplt || tplt->size < 4) return r;
+        if (!(u16(acbs->data + 22) & flag)) return r;
+        uint32_t t = u32(tplt->data);
+        const Record* next = firstOf(esm, t, r->type);
+        if (!next) return r;
+        r = next;
+    }
+    return r;
+}
+}  // namespace
+
+void CombatWorld::loadStats(Combatant& c, const Record& base) {
+    c.creature = base.type == fourcc("CREA");
+    c.edid = esm_.editorId(base);
+    Subs sb;
+    if (esm_.subRecords(base, sb.s, sb.scratch))
+        if (const SubRecord* f = sb.get(fourcc("FULL"))) c.name.assign(reinterpret_cast<const char*>(f->data), strnlen(reinterpret_cast<const char*>(f->data), f->size));
+    // Datos de base (ACBS): esencial, velocidad, nivel
+    const Record* rb = fromTemplate(esm_, &base, 0x80);
+    int level = 1;
+    if (Subs s; esm_.subRecords(*rb, s.s, s.scratch))
+        if (const SubRecord* a = s.get(fourcc("ACBS")); a && a->size >= 24) {
+            uint32_t fl = u32(a->data);
+            c.essential = (fl & 0x02) != 0;
+            c.speedMult = std::clamp(u16(a->data + 14) / 100.0f, 0.3f, 3.0f);
+            level = int16_t(u16(a->data + 8));
+            if (fl & 0x80) level = std::max(1, level / 1000);  // nivel relativo al del jugador (nivel 1)
+        }
+    // Estadísticas (DATA) y habilidades
+    const Record* rs = fromTemplate(esm_, &base, 0x02);
+    if (Subs s; esm_.subRecords(*rs, s.s, s.scratch)) {
+        if (const SubRecord* d = s.get(fourcc("DATA"))) {
+            if (c.creature && d->size >= 17) {
+                c.combatSkill = d->data[1];
+                c.maxHealth = u16(d->data + 4);
+                c.unarmedDamage = int16_t(u16(d->data + 8));
+            } else if (!c.creature && d->size >= 11) {
+                // salud base + Resistencia × 5 + nivel × 10 (las cuentas de los NPC del juego, aproximadas)
+                c.maxHealth = float(int32_t(u32(d->data)) + d->data[6] * 5 + std::max(1, level) * 10);
+                c.unarmedDamage = 2 + d->data[4] / 2;
+            }
+        }
+        if (const SubRecord* k = s.get(fourcc("DNAM")); k && !c.creature && k->size >= 14)
+            c.combatSkill = std::max<int>(k->data[9], k->data[6]) * 2 + 20;  // armas pequeñas o cuerpo a cuerpo
+    }
+    c.maxHealth = std::clamp(c.maxHealth, 1.0f, 5000.0f);
+    c.health = c.maxHealth;
+    // IA (AIDT)
+    const Record* ra = fromTemplate(esm_, &base, 0x10);
+    if (Subs s; esm_.subRecords(*ra, s.s, s.scratch))
+        if (const SubRecord* a = s.get(fourcc("AIDT")); a && a->size >= 20) {
+            c.aggression = a->data[0];
+            c.confidence = a->data[1];
+            c.assistance = a->data[14];
+            if (a->data[15]) c.aggroRadius = float(int32_t(u32(a->data + 16)));
+        }
+    // Facciones
+    const Record* rf = fromTemplate(esm_, &base, 0x04);
+    if (Subs s; esm_.subRecords(*rf, s.s, s.scratch))
+        for (const SubRecord& x : s.s)
+            if (x.type == fourcc("SNAM") && x.size >= 5) c.factions.push_back(u32(x.data));
+    // Arma: la primera del inventario (las listas por niveles, su primera entrada)
+    const Record* ri = fromTemplate(esm_, &base, 0x100);
+    if (Subs s; esm_.subRecords(*ri, s.s, s.scratch))
+        for (const SubRecord& x : s.s)
+            if (x.type == fourcc("CNTO") && x.size >= 4)
+                if (const Record* w = firstOf(esm_, u32(x.data), fourcc("WEAP"))) {
+                    if (readWeapon(esm_, w->formId, c.weapon)) {
+                        c.hasWeapon = true;
+                        break;
+                    }
+                }
+    // Sonidos de la criatura (CSDT tipo + CSDI sonido): 5 alerta, 6 ataque, 7 golpe, 8 muerte
+    if (c.creature) {
+        const Record* rm = &base;
+        for (int depth = 0; rm && depth < 4; ++depth) {
+            Subs s;
+            if (!esm_.subRecords(*rm, s.s, s.scratch)) break;
+            int type = -1;
+            bool any = false;
+            uint32_t cscr = 0;
+            for (const SubRecord& x : s.s) {
+                if (x.type == fourcc("CSDT") && x.size >= 4) type = int(u32(x.data));
+                else if (x.type == fourcc("CSDI") && x.size >= 4) {
+                    any = true;
+                    uint32_t snd = u32(x.data);
+                    if (type == 5 && !c.soundAware) c.soundAware = snd;
+                    if (type == 6 && !c.soundAttack) c.soundAttack = snd;
+                    if (type == 7 && !c.soundHit) c.soundHit = snd;
+                    if (type == 8 && !c.soundDeath) c.soundDeath = snd;
+                } else if (x.type == fourcc("CSCR") && x.size >= 4) cscr = u32(x.data);
+            }
+            if (any || !cscr) break;
+            rm = esm_.byFormId(cscr);
+        }
+    }
+}
+
+bool CombatWorld::isRestrained(uint32_t actor) { return restrained_.count(actor) != 0; }
+void CombatWorld::setRestrained(uint32_t actor, bool on) {
+    if (on) restrained_.insert(actor);
+    else restrained_.erase(actor);
+    if (Combatant* c = combatant(actor)) c->restrained = on;
+}
+void CombatWorld::setAlert(uint32_t actor, bool alert) {
+    if (Combatant* c = combatant(actor)) c->alert = alert;
+}
+
+void CombatWorld::setEnemy(uint32_t a, uint32_t b) {
+    relOverride_[a][b] = 1;
+    relOverride_[b][a] = 1;
+}
+void CombatWorld::setAlly(uint32_t a, uint32_t b) {
+    relOverride_[a][b] = 2;
+    relOverride_[b][a] = 2;
+}
+void CombatWorld::addToFaction(uint32_t ref, uint32_t faction, int rank) { extraFactions_[ref][faction] = rank; }
+
+// ------------------------------------------------------------------ escena
+
+void CombatWorld::setScene(CellScene* scene, CollisionWorld* cw) {
+    // Lo que queda en la celda que se deja: salud de los vivos
+    for (const Combatant& c : actors_) healthKeep_[c.ref] = c.health;
+    actors_.clear();
+    projectiles_.clear();
+    effects_.clear();
+    scene_ = scene;
+    cw_ = cw;
+    if (scene_) registerScene();
+}
+
+void CombatWorld::registerScene() {
+    animReport_.clear();
+    std::set<std::string> reported;
+    for (size_t pi = 0; pi < scene_->placements.size(); ++pi) {
+        const Placement& p = scene_->placements[pi];
+        if (!p.actor || !p.refId) continue;
+        const Record* base = esm_.byFormId(p.baseId);
+        if (!base || (base->type != fourcc("NPC_") && base->type != fourcc("CREA"))) continue;
+        Combatant c;
+        c.ref = p.refId;
+        c.base = p.baseId;
+        c.placement = int(pi);
+        loadStats(c, *base);
+        c.restrained = restrained_.count(c.ref) != 0;
+        auto hk = healthKeep_.find(c.ref);
+        if (hk != healthKeep_.end()) c.health = std::min(hk->second, c.maxHealth);
+        c.scale = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
+        if (!(c.scale > 0.01f)) c.scale = 1;
+        float cp[3];
+        if (cw_ && cw_->actorCylinderOf(int(pi), cp, c.radius, c.height)) c.modelHeight = c.height / c.scale;
+        syncFromScene(c);
+        // Animaciones
+        int ri = p.model >= 0 && size_t(p.model) < scene_->modelRig.size() ? scene_->modelRig[size_t(p.model)] : -1;
+        std::shared_ptr<const KfAnim> idle = ri >= 0 ? scene_->rigs[size_t(ri)].anim : nullptr;
+        if (c.creature) {
+            const Record* rm = fromTemplate(esm_, base, 0x40);
+            Subs s;
+            std::string folder;
+            if (esm_.subRecords(*rm, s.s, s.scratch))
+                if (const SubRecord* m = s.get(fourcc("MODL"))) {
+                    std::string path = BsaArchive::normalize(std::string(reinterpret_cast<const char*>(m->data), strnlen(reinterpret_cast<const char*>(m->data), m->size)));
+                    size_t sl = path.rfind('\\');
+                    folder = "meshes\\" + (sl == std::string::npos ? std::string() : path.substr(0, sl + 1));
+                }
+            c.anims = anims_.creatureSet(folder, idle);
+            if (reported.insert(folder).second) {
+                animReport_.push_back(folder + ": " + std::to_string(c.anims->loaded.size()) + " animaciones");
+                for (const std::string& m : c.anims->missing) animReport_.push_back("  falta " + m);
+            }
+        } else {
+            c.anims = anims_.humanSet(c.hasWeapon ? int(c.weapon.anim) : -1, idle);
+            std::string k = "persona " + std::to_string(c.hasWeapon ? int(c.weapon.anim) : -1);
+            if (reported.insert(k).second) {
+                animReport_.push_back(k + ": " + std::to_string(c.anims->loaded.size()) + " animaciones");
+                for (const std::string& m : c.anims->missing) animReport_.push_back("  falta " + m);
+            }
+        }
+        actors_.push_back(std::move(c));
+        Combatant& a = actors_.back();
+        // Los que ya murieron en otra visita: tendidos
+        if (dead_.count(a.ref)) {
+            a.health = 0;
+            a.state = Combatant::kDead;
+            a.driven = true;
+            if (!a.anims->deaths.empty()) {
+                a.anim.play(a.anims->deaths[0], kClipDeath, false, 1, 0);
+                a.anim.t = a.anims->deaths[0]->duration;
+            } else {
+                a.anim.flip = 1;
+                a.anim.flipHeight = a.modelHeight;
+            }
+            if (cw_) cw_->setActorSolid(a.placement, false);
+        }
+    }
+}
+
+void CombatWorld::syncFromScene(Combatant& c) {
+    if (!scene_ || c.placement < 0) return;
+    const Placement& p = scene_->placements[size_t(c.placement)];
+    c.pos[0] = p.m[12];
+    c.pos[1] = p.m[13];
+    c.pos[2] = p.m[14];
+    c.yaw = std::atan2(p.m[4], p.m[5]);
+    c.off = p.hidden;
+}
+
+void CombatWorld::writePlacement(Combatant& c) {
+    if (!scene_ || c.placement < 0) return;
+    Placement& p = scene_->placements[size_t(c.placement)];
+    float s = c.scale;
+    float cz = std::cos(-c.yaw), sz = std::sin(-c.yaw);
+    float d[3] = {c.pos[0] - p.m[12], c.pos[1] - p.m[13], c.pos[2] - p.m[14]};
+    float m[16] = {cz * s, sz * s, 0, 0, -sz * s, cz * s, 0, 0, 0, 0, s, 0, c.pos[0], c.pos[1], c.pos[2], 1};
+    std::memcpy(p.m, m, sizeof(m));
+    for (int i = 0; i < 3; ++i) p.center[i] += d[i];
+    if (cw_) cw_->updateActor(c.placement, c.pos);
+    if (onActorMoved && (d[0] != 0 || d[1] != 0 || d[2] != 0)) onActorMoved(c.ref, c.pos, c.yaw);
+}
+
+void CombatWorld::restWorld(const Combatant& c, std::vector<NifXform>& world) {
+    world.clear();
+    if (!scene_ || c.placement < 0) return;
+    const Placement& p = scene_->placements[size_t(c.placement)];
+    int ri = p.model >= 0 && size_t(p.model) < scene_->modelRig.size() ? scene_->modelRig[size_t(p.model)] : -1;
+    if (ri < 0) return;
+    rigWorld(scene_->rigs[size_t(ri)], animTime_ + p.animPhase, world);
+}
+
+bool CombatWorld::actorPose(int placement, std::vector<NifXform>& world) {
+    if (!scene_) return false;
+    for (Combatant& c : actors_) {
+        if (c.placement != placement) continue;
+        if (!c.driven) return false;
+        const Placement& p = scene_->placements[size_t(placement)];
+        int ri = p.model >= 0 && size_t(p.model) < scene_->modelRig.size() ? scene_->modelRig[size_t(p.model)] : -1;
+        if (ri < 0) return false;
+        combatPose(scene_->rigs[size_t(ri)], c.anim, world);
+        return true;
+    }
+    return false;
+}
+
+void CombatWorld::playClip(Combatant& a, int clip, bool loop, float rate, float fade) {
+    if (!a.anims) return;
+    std::shared_ptr<const KfAnim> k;
+    switch (clip) {
+        case kClipIdle: k = a.anims->aim ? a.anims->aim : a.anims->idle; break;
+        case kClipWalk: k = a.anims->walk; break;
+        case kClipRun: k = a.anims->run; break;
+        case kClipHit: k = a.anims->hit; break;
+        case kClipReload: k = a.anims->reload; break;
+        case kClipAttack:
+            if (!a.anims->attacks.empty()) k = a.anims->attacks[size_t(rnd() * a.anims->attacks.size()) % a.anims->attacks.size()];
+            break;
+        case kClipDeath:
+            if (!a.anims->deaths.empty()) k = a.anims->deaths[size_t(rnd() * a.anims->deaths.size()) % a.anims->deaths.size()];
+            break;
+    }
+    if (!k) k = a.anims->idle;
+    if (!k) return;
+    a.anim.play(k, clip, loop, rate, fade);
+    a.driven = true;
+}
+
+// ------------------------------------------------------------------ hostilidad
+
+namespace {
+// Relaciones de una facción (FACT XNAM: facción, modificador, reacción 0 neutral / 1 enemigo / 2 aliado / 3 amigo)
+const std::vector<std::pair<uint32_t, int>>& factionRelations(const EsmFile& esm, uint32_t fac) {
+    static std::map<const EsmFile*, std::map<uint32_t, std::vector<std::pair<uint32_t, int>>>> cache;
+    auto& m = cache[&esm];
+    auto it = m.find(fac);
+    if (it != m.end()) return it->second;
+    auto& v = m[fac];
+    if (const Record* r = esm.byFormId(fac); r && r->type == fourcc("FACT")) {
+        Subs s;
+        if (esm.subRecords(*r, s.s, s.scratch))
+            for (const SubRecord& x : s.s)
+                if (x.type == fourcc("XNAM") && x.size >= 12) v.push_back({u32(x.data), int(u32(x.data + 8))});
+    }
+    return v;
+}
+}  // namespace
+
+int CombatWorld::reaction(const Combatant& a, uint32_t other) const {
+    auto inFaction = [&](uint32_t ref, uint32_t fac) -> bool {
+        if (query) return query->factionRank(ref, fac) >= 0;
+        auto ex = extraFactions_.find(ref);
+        if (ex != extraFactions_.end() && ex->second.count(fac)) return true;
+        for (const Combatant& c : actors_)
+            if (c.ref == ref) return std::find(c.factions.begin(), c.factions.end(), fac) != c.factions.end();
+        return false;
+    };
+    bool enemy = false, friendly = false;
+    int best = 0;
+    for (uint32_t fa : a.factions) {
+        auto consider = [&](uint32_t x, int r) {
+            if (!inFaction(other, x)) return;
+            if (r == 1) enemy = true;
+            else if (r >= 2) { friendly = true; best = std::max(best, r); }
+        };
+        auto ov = relOverride_.find(fa);
+        if (ov != relOverride_.end())
+            for (const auto& [x, r] : ov->second) consider(x, r);
+        for (const auto& [x, r] : factionRelations(esm_, fa)) {
+            if (ov != relOverride_.end() && ov->second.count(x)) continue;
+            consider(x, r);
+        }
+    }
+    if (enemy) return 1;
+    return friendly ? best : 0;
+}
+
+bool CombatWorld::hostileTo(const Combatant& a, uint32_t other) const {
+    if (a.grudges.count(other)) return true;
+    int r = reaction(a, other);
+    if (r >= 2) return false;
+    switch (a.aggression) {
+        case 0: return false;
+        case 1: return r == 1 || (a.creature && other == kHookPlayerRef);  // las criaturas agresivas van a por el jugador
+        case 2: return true;
+        default: return true;
+    }
+}
+
+CombatWorld::Target CombatWorld::targetOf(uint32_t ref) const {
+    Target t;
+    t.ref = ref;
+    if (ref == kHookPlayerRef) {
+        if (playerDead_ || !haveInput_) return t;
+        std::memcpy(t.pos, input_.feet, sizeof(t.pos));
+        std::memcpy(t.eye, input_.eye, sizeof(t.eye));
+        t.radius = 18;
+        t.valid = true;
+        return t;
+    }
+    for (const Combatant& c : actors_)
+        if (c.ref == ref) {
+            if (c.off || c.state == Combatant::kDead) return t;
+            std::memcpy(t.pos, c.pos, sizeof(t.pos));
+            eyeOf(c, t.eye);
+            t.radius = c.radius;
+            t.valid = true;
+        }
+    return t;
+}
+
+void CombatWorld::eyeOf(const Combatant& a, float out[3]) const {
+    out[0] = a.pos[0];
+    out[1] = a.pos[1];
+    out[2] = a.pos[2] + std::max(8.0f, a.height * 0.85f);
+}
+
+bool CombatWorld::canSee(const Combatant& a, const float eye[3]) const {
+    float e[3];
+    eyeOf(a, e);
+    return !cw_ || cw_->lineOfSight(e, eye);
+}
+
+void CombatWorld::beginCombat(Combatant& a, uint32_t target) {
+    if (a.state == Combatant::kDead || a.state == Combatant::kDown || dead_.count(a.ref) || target == a.ref) return;
+    bool was = fighting_.count(a.ref) != 0;
+    fighting_[a.ref] = target;
+    if (a.state == Combatant::kIdle) {
+        a.state = Combatant::kChase;
+        a.stateTime = 0;
+        a.attackCd = 0.3f + rnd() * 0.5f;
+    }
+    if (!was) {
+        fightTime_[a.ref] = 0;
+        if (a.soundAware) sound(a.soundAware, a.pos);
+        say("  combate: " + a.edid + " ataca a " + (target == kHookPlayerRef ? std::string("jugador") : (query ? query->editorId(target) : std::to_string(target))));
+        if (events) events->combatStarted(a.ref, target);
+    }
+}
+
+void CombatWorld::startCombat(uint32_t actor, uint32_t target) {
+    if (!target) target = kHookPlayerRef;
+    if (Combatant* c = combatant(actor)) beginCombat(*c, target);
+    else CombatHooks::startCombat(actor, target);
+}
+
+void CombatWorld::stopCombat(uint32_t actor) {
+    CombatHooks::stopCombat(actor);
+    if (Combatant* c = combatant(actor)) {
+        if (c->state != Combatant::kDead && c->state != Combatant::kDown) {
+            c->state = Combatant::kIdle;
+            c->grudges.clear();
+            playClip(*c, kClipIdle, true);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ daño y muerte
+
+void CombatWorld::effect(CombatEffect::Kind k, const float p[3], const float d[3], float life, float size) {
+    if (effects_.size() > 64) effects_.erase(effects_.begin());
+    CombatEffect e;
+    e.kind = k;
+    std::memcpy(e.pos, p, sizeof(e.pos));
+    if (d) std::memcpy(e.dir, d, sizeof(e.dir));
+    e.life = life;
+    e.size = size;
+    effects_.push_back(e);
+}
+
+void CombatWorld::assistFriends(const Combatant& victim, uint32_t attacker) {
+    for (Combatant& h : actors_) {
+        if (h.ref == victim.ref || h.ref == attacker || h.off || h.assistance <= 0) continue;
+        if (h.state == Combatant::kDead || h.state == Combatant::kDown || fighting_.count(h.ref)) continue;
+        float dx = h.pos[0] - victim.pos[0], dy = h.pos[1] - victim.pos[1];
+        if (dx * dx + dy * dy > 1500.0f * 1500.0f) continue;
+        int r = reaction(h, victim.ref);
+        bool sameFaction = false;
+        for (uint32_t f : h.factions)
+            sameFaction |= std::find(victim.factions.begin(), victim.factions.end(), f) != victim.factions.end();
+        // asistencia 1: ayuda a los aliados; 2: también a los amigos
+        if (r == 2 || sameFaction || (h.assistance >= 2 && r == 3)) {
+            h.grudges.insert(attacker);
+            beginCombat(h, attacker);
+        }
+    }
+}
+
+void CombatWorld::applyDamage(Combatant& v, float dmg, int part, uint32_t attacker, uint32_t weapon, float limbMult) {
+    if (v.state == Combatant::kDead || v.state == Combatant::kDown || dmg <= 0) return;
+    float d = dmg * partMult(part);
+    v.health -= d;
+    v.limb[part] = std::max(0.0f, v.limb[part] - d * limbMult * 100.0f / std::max(v.maxHealth, 1.0f));
+    v.lastAttacker = attacker;
+    say("  " + v.edid + " recibe " + std::to_string(int(std::lround(d))) + " en " + bodyPartName(part) + " (salud " +
+        std::to_string(int(std::max(0.0f, v.health))) + "/" + std::to_string(int(v.maxHealth)) + ")");
+    if (events) events->actorHit(v.ref, attacker, weapon);
+    if (v.soundHit) sound(v.soundHit, v.pos);
+    if (v.health <= 0) {
+        if (v.essential) {
+            // Esencial: cae inconsciente un rato y se levanta
+            v.health = 0;
+            v.state = Combatant::kDown;
+            v.downTime = 10;
+            CombatHooks::stopCombat(v.ref);
+            playClip(v, kClipDeath, false, 1, 0.1f);
+            say("  " + v.edid + " queda inconsciente (esencial)");
+        } else {
+            die(v, attacker);
+        }
+        return;
+    }
+    // Reacción: un tirón si no está atacando
+    if (v.state != Combatant::kMelee && v.anims && v.anims->hit && rnd() < 0.6f) {
+        playClip(v, kClipHit, false, 1, 0.08f);
+        v.hitStun = std::min(0.5f, v.anims->hit->duration);
+    }
+    // Responde o huye, y avisa a los suyos
+    if (attacker && attacker != v.ref) {
+        v.grudges.insert(attacker);
+        if (!fighting_.count(v.ref)) beginCombat(v, attacker);
+        assistFriends(v, attacker);
+    }
+}
+
+void CombatWorld::die(Combatant& v, uint32_t killer) {
+    v.health = 0;
+    v.state = Combatant::kDead;
+    v.stateTime = 0;
+    dead_.insert(v.ref);
+    fighting_.erase(v.ref);
+    fightTime_.erase(v.ref);
+    if (v.soundDeath) sound(v.soundDeath, v.pos);
+    if (v.anims && !v.anims->deaths.empty()) {
+        playClip(v, kClipDeath, false, 1, 0.1f);
+    } else {
+        // Sin animación de muerte (la cucaracha): se da la vuelta
+        if (v.anims && v.anims->idle) playClip(v, kClipIdle, false, 0.0f, 0.1f);
+        v.anim.flip = 0;
+        v.anim.flipHeight = v.modelHeight;
+        v.driven = true;
+    }
+    if (cw_) cw_->setActorSolid(v.placement, false);
+    say("  " + v.edid + " muere");
+    if (events) events->actorDied(v.ref, killer);
+    // Quien luchaba contra él busca otro
+    std::vector<uint32_t> free;
+    for (const auto& [a, t] : fighting_)
+        if (t == v.ref) free.push_back(a);
+    for (uint32_t a : free) {
+        if (Combatant* c = combatant(a)) c->think = 0;  // la IA busca otro objetivo o deja el combate
+        else CombatHooks::stopCombat(a);
+    }
+}
+
+void CombatWorld::kill(uint32_t ref, uint32_t killer) {
+    if (Combatant* c = combatant(ref)) {
+        if (c->state != Combatant::kDead) die(*c, killer);
+        return;
+    }
+    CombatHooks::kill(ref, killer);
+}
+
+void CombatWorld::resurrect(uint32_t ref) {
+    CombatHooks::resurrect(ref);
+    if (Combatant* c = combatant(ref)) {
+        c->health = c->maxHealth;
+        for (float& l : c->limb) l = 100;
+        c->state = Combatant::kIdle;
+        c->anim = CombatAnimState{};
+        c->driven = false;
+        if (cw_) cw_->setActorSolid(c->placement, true);
+    }
+}
+
+float CombatWorld::healthPercentage(uint32_t ref) const {
+    if (ref == kHookPlayerRef) return playerHealth() / std::max(1.0f, playerMaxHealth());
+    for (const Combatant& c : actors_)
+        if (c.ref == ref) return std::max(0.0f, c.health) / std::max(1.0f, c.maxHealth);
+    if (dead_.count(ref)) return 0;
+    auto it = healthKeep_.find(ref);
+    return it != healthKeep_.end() ? -1.0f : -1.0f;
+}
+
+float CombatWorld::health(uint32_t ref) const {
+    if (ref == kHookPlayerRef) return playerHealth();
+    for (const Combatant& c : actors_)
+        if (c.ref == ref) return std::max(0.0f, c.health);
+    return dead_.count(ref) ? 0.0f : -1.0f;
+}
+
+void CombatWorld::setHealth(uint32_t ref, float h) {
+    if (ref == kHookPlayerRef) {
+        ownHealth_ = h;
+        return;
+    }
+    if (Combatant* c = combatant(ref)) {
+        c->health = std::min(h, c->maxHealth);
+        if (c->health <= 0 && c->state != Combatant::kDead) die(*c, 0);
+    }
+}
+
+// ------------------------------------------------------------------ jugador
+
+float CombatWorld::playerMaxHealth() const {
+    if (actors && actors->getBaseAV(kHookPlayerRef, 16) > 0) return float(actors->getBaseAV(kHookPlayerRef, 16));
+    return ownMaxHealth_;
+}
+float CombatWorld::playerHealth() const {
+    if (actors && actors->getBaseAV(kHookPlayerRef, 16) > 0) return float(actors->getAV(kHookPlayerRef, 16));
+    return ownHealth_ < 0 ? ownMaxHealth_ : ownHealth_;
+}
+
+void CombatWorld::damagePlayer(float amount, uint32_t attacker, uint32_t weapon) {
+    (void)weapon;
+    if (playerDead_ || amount <= 0) return;
+    if (actors && actors->getBaseAV(kHookPlayerRef, 16) > 0) actors->damageAV(kHookPlayerRef, 16, amount);
+    else ownHealth_ = playerHealth() - amount;
+    flash_ = std::min(1.0f, flash_ + 0.35f + amount / 30.0f);
+    if (onHaptic) onHaptic(std::min(1.0f, 0.45f + amount / 20.0f), 0.15f);
+    say("  el jugador recibe " + std::to_string(int(std::lround(amount))) + (attacker && query ? " de " + query->editorId(attacker) : std::string()) +
+        " (salud " + std::to_string(int(std::max(0.0f, playerHealth()))) + ")");
+    if (playerHealth() <= 0) {
+        playerDead_ = true;
+        say("  el jugador muere");
+        if (onPlayerDeath) onPlayerDeath();
+    }
+}
+
+bool CombatWorld::equipPlayerWeapon(uint32_t weap) {
+    WeaponStats w;
+    if (!readWeapon(esm_, weap, w)) return false;
+    if (playerWeapon_.formId == weap) return true;
+    playerWeapon_ = w;
+    clip_ = w.usesAmmo() ? std::min(w.clipSize, playerAmmoCount()) : 0;
+    shotCd_ = 0.3f;
+    reloadLeft_ = 0;
+    sound(w.soundEquip, nullptr);
+    say("  el jugador empuña " + w.edid + " (daño " + std::to_string(w.damage) + ", cargador " + std::to_string(clip_) + "/" +
+        std::to_string(w.clipSize) + ")");
+    return true;
+}
+
+void CombatWorld::unequipPlayerWeapon() {
+    if (playerWeapon_.formId) sound(playerWeapon_.soundUnequip, nullptr);
+    playerWeapon_ = {};
+    clip_ = 0;
+}
+
+int CombatWorld::playerAmmoCount() const {
+    if (!playerWeapon_.ammo) return 0;
+    if (actors) {
+        int n = actors->itemCount(kHookPlayerRef, playerWeapon_.ammo);
+        auto it = ammo_.find(playerWeapon_.ammo);
+        return std::max(n, it == ammo_.end() ? 0 : it->second);
+    }
+    auto it = ammo_.find(playerWeapon_.ammo);
+    return it == ammo_.end() ? 0 : it->second;
+}
+int CombatWorld::reserve() const { return std::max(0, playerAmmoCount() - clip_); }
+void CombatWorld::addAmmo(uint32_t ammo, int count) { ammo_[ammo] += count; }
+void CombatWorld::useAmmo(int n) {
+    auto it = ammo_.find(playerWeapon_.ammo);
+    if (it != ammo_.end() && it->second > 0) it->second = std::max(0, it->second - n);
+    else if (actors) actors->removeItem(kHookPlayerRef, playerWeapon_.ammo, n, true);
+}
+
+void CombatWorld::playerInput(const PlayerCombatInput& in) {
+    input_ = in;
+    haveInput_ = true;
+}
+
+void CombatWorld::playerFired(uint32_t weapon, const float from[3], const float dir[3]) {
+    if (weapon && weapon != playerWeapon_.formId) equipPlayerWeapon(weapon);
+    if (!playerWeapon_.formId) return;
+    fireOnce(from, dir);
+}
+
+void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
+    const WeaponStats& w = playerWeapon_;
+    sound(w.soundShoot2D ? w.soundShoot2D : w.soundShoot3D, nullptr);
+    effect(CombatEffect::kMuzzleFlash, from, dir, w.projectile.muzzleFlashTime + 0.02f, 7);
+    if (onHaptic) onHaptic(0.7f, 0.06f);
+    float critChance = 0.05f * w.critChanceMult;  // Suerte 5
+    for (int i = 0; i < w.numProjectiles; ++i) {
+        // Dispersión: en VR la puntería es la de la mano, así que solo una parte de la del arma
+        float cone = (w.minSpread + w.spread * 0.25f) * kPi / 180.0f * 0.5f;
+        float a = rnd() * 2 * kPi, r = std::sqrt(rnd()) * std::tan(cone);
+        float up[3] = {0, 0, 1};
+        if (std::fabs(dir[2]) > 0.9f) up[0] = 1, up[2] = 0;
+        float s1[3] = {dir[1] * up[2] - dir[2] * up[1], dir[2] * up[0] - dir[0] * up[2], dir[0] * up[1] - dir[1] * up[0]};
+        float l = len3(s1);
+        for (float& v : s1) v /= l;
+        float s2[3] = {dir[1] * s1[2] - dir[2] * s1[1], dir[2] * s1[0] - dir[0] * s1[2], dir[0] * s1[1] - dir[1] * s1[0]};
+        float d[3];
+        for (int k = 0; k < 3; ++k) d[k] = dir[k] + s1[k] * r * std::cos(a) + s2[k] * r * std::sin(a);
+        float dl = len3(d);
+        for (float& v : d) v /= dl;
+        if (w.projectile.hitscan || !w.projectileId) {
+            traceShot(from, d, w.projectile.range, kHookPlayerRef, w.formId, float(w.damage), float(w.critDamage),
+                      critChance, w.limbDamageMult, w.impactData);
+        } else {
+            Projectile p;
+            std::memcpy(p.pos, from, sizeof(p.pos));
+            for (int k = 0; k < 3; ++k) p.vel[k] = d[k] * w.projectile.speed;
+            p.life = w.projectile.range / w.projectile.speed;
+            p.gravity = w.projectile.gravity;
+            p.owner = kHookPlayerRef;
+            p.weapon = w.formId;
+            p.impactData = w.impactData;
+            p.damage = float(w.damage);
+            p.critDamage = float(w.critDamage);
+            p.critChance = critChance;
+            p.limbMult = w.limbDamageMult;
+            projectiles_.push_back(p);
+        }
+    }
+}
+
+bool CombatWorld::hitBones(const Combatant& c, const float o[3], const float d[3], float maxDist, float radiusScale,
+                           float& tOut, int& part) {
+    if (!scene_ || c.placement < 0) return false;
+    // Antes, el cilindro (con holgura): la mayoría de los rayos no pasan ni cerca
+    {
+        float ox = o[0] - c.pos[0], oy = o[1] - c.pos[1];
+        float r = c.radius * 1.6f + 10;
+        float A = d[0] * d[0] + d[1] * d[1], B = 2 * (ox * d[0] + oy * d[1]), C = ox * ox + oy * oy - r * r;
+        if (A > 1e-9f) {
+            float disc = B * B - 4 * A * C;
+            if (disc < 0) return false;
+            float t1 = (-B + std::sqrt(disc)) / (2 * A);
+            if (t1 < 0) return false;
+        } else if (C > 0) {
+            return false;
+        }
+    }
+    std::vector<NifXform> world;
+    const Placement& p = scene_->placements[size_t(c.placement)];
+    int ri = p.model >= 0 && size_t(p.model) < scene_->modelRig.size() ? scene_->modelRig[size_t(p.model)] : -1;
+    if (ri < 0) return false;
+    const ActorRig& rig = scene_->rigs[size_t(ri)];
+    if (c.driven) {
+        CombatAnimState st = c.anim;
+        combatPose(rig, st, world);
+    } else {
+        restWorld(c, world);
+    }
+    const NifModel& skel = *rig.skeleton;
+    if (world.size() != skel.nodes.size()) return false;
+    float best = maxDist;
+    bool found = false;
+    float s = c.scale;
+    float h = c.modelHeight;
+    for (size_t i = 0; i < skel.nodes.size(); ++i) {
+        int pa = skel.nodes[i].parent;
+        if (pa < 0) continue;
+        const std::string& nm = skel.nodes[i].name;
+        const std::string& pn = skel.nodes[size_t(pa)].name;
+        if (nm.rfind("Bip01", 0) != 0 || pn.rfind("Bip01", 0) != 0 || pn == "Bip01" || nm.find("Nub") != std::string::npos) continue;
+        int pt = partOfBone(pn);
+        float rad;
+        if (c.creature) rad = (pt == kPartTorso || pt == kPartHead) ? std::max(3.0f, h * 0.3f) : std::max(2.0f, h * 0.12f);
+        else rad = pt == kPartHead ? 8.0f : pt == kPartTorso ? 11.0f : (pt == kPartLeftLeg || pt == kPartRightLeg) ? 6.0f : 4.5f;
+        rad *= s * radiusScale;
+        float a[3], b[3];
+        xform(p.m, world[size_t(pa)].t, a);
+        xform(p.m, world[i].t, b);
+        float t;
+        float dd = raySegment(o, d, best, a, b, t);
+        if (dd <= rad * rad && t < best) {
+            best = t;
+            part = pt;
+            found = true;
+        }
+    }
+    if (found) tOut = best;
+    return found;
+}
+
+bool CombatWorld::traceShot(const float from[3], const float dir[3], float maxDist, uint32_t owner, uint32_t weapon,
+                            float damage, float critDamage, float critChance, float limbMult, uint32_t impactData) {
+    float wallT = maxDist;
+    CollisionWorld::RayHit wh;
+    bool wall = cw_ && cw_->raycast(from, dir, maxDist, wh);
+    if (wall) wallT = wh.t;
+    Combatant* hitC = nullptr;
+    int part = kPartTorso;
+    float hitT = wallT;
+    for (Combatant& c : actors_) {
+        if (c.off || c.ref == owner) continue;
+        float t;
+        int pt = kPartTorso;
+        if (hitBones(c, from, dir, hitT, 1.0f, t, pt) && t < hitT) {
+            hitT = t;
+            hitC = &c;
+            part = pt;
+        }
+    }
+    float p[3] = {from[0] + dir[0] * hitT, from[1] + dir[1] * hitT, from[2] + dir[2] * hitT};
+    if (hitC) {
+        float back[3] = {-dir[0], -dir[1], -dir[2]};
+        effect(CombatEffect::kBlood, p, back, 0.35f, 5);
+        sound(impactSound(esm_, impactData, hitC->creature ? kMatOrganicBug : kMatOrganic), p);
+        float dmg = damage;
+        if (rnd() < critChance) dmg += critDamage;
+        applyDamage(*hitC, dmg, part, owner, weapon, limbMult);
+        return true;
+    }
+    if (wall) {
+        effect(CombatEffect::kImpact, p, wh.n, 0.25f, 3);
+        sound(impactSound(esm_, impactData, kMatMetal), p);
+        // Objetos con guion (dianas, botellas): OnHit
+        if (events && scene_ && wh.placement >= 0 && size_t(wh.placement) < scene_->placements.size() &&
+            scene_->placements[size_t(wh.placement)].refId)
+            events->objectHit(scene_->placements[size_t(wh.placement)].refId, owner, weapon);
+        return true;
+    }
+    return false;
+}
+
+void CombatWorld::updateMelee(float dt) {
+    const WeaponStats& w = playerWeapon_;
+    swingCd_ = std::max(0.0f, swingCd_ - dt);
+    if (!input_.weaponPose) {
+        havePrevTip_ = false;
+        return;
+    }
+    float speed = 0;
+    if (havePrevTip_ && dt > 0) {
+        float d[3] = {input_.tip[0] - prevTip_[0], input_.tip[1] - prevTip_[1], input_.tip[2] - prevTip_[2]};
+        speed = len3(d) / dt;
+    }
+    // Golpe: la punta del arma va deprisa (~3 m/s)
+    const float kSwingSpeed = 210.0f;
+    if (speed > kSwingSpeed && swingLeft_ <= 0 && swingCd_ <= 0) {
+        swingLeft_ = 0.3f;
+        swingHit_ = false;
+        swingSpeed_ = speed;
+        sound(w.soundSwingOrEmpty, nullptr);
+    }
+    if (swingLeft_ > 0) {
+        swingLeft_ -= dt;
+        swingSpeed_ = std::max(swingSpeed_, speed);
+        if (!swingHit_) {
+            // El arma de la empuñadura a la punta (y el barrido desde la punta anterior)
+            const float* segs[2][2] = {{input_.grip, input_.tip}, {havePrevTip_ ? prevTip_ : input_.tip, input_.tip}};
+            for (auto& sg : segs) {
+                float d[3] = {sg[1][0] - sg[0][0], sg[1][1] - sg[0][1], sg[1][2] - sg[0][2]};
+                float l = len3(d);
+                if (l < 0.5f) continue;
+                for (float& v : d) v /= l;
+                for (Combatant& c : actors_) {
+                    if (c.off || c.state == Combatant::kDead) continue;
+                    float t;
+                    int part = kPartTorso;
+                    if (!hitBones(c, sg[0], d, l, 1.6f, t, part)) continue;
+                    swingHit_ = true;
+                    float k = std::clamp(swingSpeed_ / 300.0f, 0.6f, 1.5f);
+                    float p[3] = {sg[0][0] + d[0] * t, sg[0][1] + d[1] * t, sg[0][2] + d[2] * t};
+                    effect(CombatEffect::kBlood, p, d, 0.3f, 4);
+                    sound(impactSound(esm_, w.impactData, c.creature ? kMatOrganicBug : kMatOrganic), p);
+                    if (onHaptic) onHaptic(0.9f, 0.12f);
+                    float dmg = float(w.damage) * k;
+                    if (rnd() < 0.05f * w.critChanceMult) dmg += float(w.critDamage);
+                    applyDamage(c, dmg, part, kHookPlayerRef, w.formId, w.limbDamageMult);
+                    break;
+                }
+                if (swingHit_) break;
+            }
+        }
+        if (swingLeft_ <= 0) swingCd_ = std::max(0.15f, w.shotInterval() * 0.5f);
+    }
+    std::memcpy(prevTip_, input_.tip, sizeof(prevTip_));
+    havePrevTip_ = true;
+}
+
+void CombatWorld::updatePlayerWeapon(float dt) {
+    shotCd_ = std::max(0.0f, shotCd_ - dt);
+    if (!playerWeapon_.formId || playerDead_ || !haveInput_) {
+        triggerWas_ = false;
+        return;
+    }
+    const WeaponStats& w = playerWeapon_;
+    if (w.melee()) {
+        updateMelee(dt);
+        return;
+    }
+    // Recarga (X, o sola al vaciar el cargador)
+    if (reloadLeft_ > 0) {
+        reloadLeft_ -= dt;
+        if (reloadLeft_ <= 0) {
+            clip_ = std::min(w.clipSize, playerAmmoCount());
+            reloadLeft_ = 0;
+            if (onHaptic) onHaptic(0.3f, 0.05f);
+        }
+    } else if (input_.reload && clip_ < w.clipSize && reserve() > 0) {
+        reloadLeft_ = w.reloadTime;
+        if (onHaptic) onHaptic(0.25f, 0.04f);
+    }
+    bool pressed = input_.trigger > 0.55f && !input_.triggerBlocked;
+    bool edge = pressed && !triggerWas_;
+    triggerWas_ = pressed;
+    if (!(edge || (w.automatic() && pressed)) || shotCd_ > 0 || reloadLeft_ > 0 || !input_.weaponPose) return;
+    shotCd_ = w.shotInterval();
+    if (w.usesAmmo() && clip_ <= 0) {
+        sound(w.soundSwingOrEmpty, nullptr);  // clic de cargador vacío
+        if (reserve() > 0) reloadLeft_ = w.reloadTime;
+        return;
+    }
+    fireOnce(input_.muzzle, input_.aim);
+    if (w.usesAmmo()) {
+        clip_ -= w.ammoUse;
+        useAmmo(w.ammoUse);
+    }
+}
+
+// ------------------------------------------------------------------ IA: lo que necesita de aquí
+
+void CombatWorld::faceTowards(Combatant& a, const float p[3], float dt) {
+    float want = std::atan2(p[0] - a.pos[0], p[1] - a.pos[1]);
+    float d = std::remainder(want - a.yaw, 2 * kPi);
+    float step = 6.0f * dt;
+    a.yaw += std::clamp(d, -step, step);
+}
+
+bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float dt) {
+    float l = std::sqrt(dx * dx + dy * dy);
+    if (l < 1e-4f || speed <= 0 || dt <= 0) return false;
+    dx /= l;
+    dy /= l;
+    float step = speed * dt;
+    // Prueba la dirección y, si hay pared delante, a los lados
+    static const float tries[] = {0, 0.6f, -0.6f, 1.2f, -1.2f};
+    for (float tr : tries) {
+        float c = std::cos(tr), s = std::sin(tr);
+        float mx = dx * c - dy * s, my = dx * s + dy * c;
+        if (cw_) {
+            float o[3] = {a.pos[0], a.pos[1], a.pos[2] + std::clamp(a.height * 0.5f, 6.0f, 40.0f)};
+            float d[3] = {mx, my, 0};
+            CollisionWorld::RayHit h;
+            if (cw_->raycast(o, d, a.radius + step + 4, h)) continue;
+        }
+        float nx = a.pos[0] + mx * step, ny = a.pos[1] + my * step, nz = a.pos[2];
+        if (cw_) {
+            float g;
+            if (!cw_->groundHeight(nx, ny, a.pos[2] + CollisionWorld::kStepHeight, a.pos[2] - 150, g)) continue;
+            nz = g;
+        }
+        // No meterse en otros (ni en el jugador)
+        bool blocked = false;
+        for (const Combatant& o : actors_) {
+            if (&o == &a || o.off || o.state == Combatant::kDead) continue;
+            float ex = nx - o.pos[0], ey = ny - o.pos[1], minD = a.radius + o.radius;
+            if (ex * ex + ey * ey < minD * minD && ex * mx + ey * my < 0) { blocked = true; break; }
+        }
+        if (!blocked && haveInput_) {
+            float ex = nx - input_.feet[0], ey = ny - input_.feet[1], minD = a.radius + CollisionWorld::kRadius;
+            if (ex * ex + ey * ey < minD * minD && ex * mx + ey * my < 0) blocked = true;
+        }
+        if (blocked) continue;
+        a.pos[0] = nx;
+        a.pos[1] = ny;
+        a.pos[2] = nz;
+        a.moveSpeed = speed;
+        return true;
+    }
+    return false;
+}
+
+void CombatWorld::meleeStrike(Combatant& a, uint32_t target) {
+    Target t = targetOf(target);
+    if (!t.valid) return;
+    float dx = t.pos[0] - a.pos[0], dy = t.pos[1] - a.pos[1];
+    float reach = a.radius + t.radius + (a.creature ? 30.0f : 50.0f * (a.hasWeapon ? a.weapon.reach : 1.0f)) + 15;
+    if (dx * dx + dy * dy > reach * reach || std::fabs(t.pos[2] - a.pos[2]) > 90) return;  // se apartó a tiempo
+    // Probabilidad de acertar según la habilidad
+    if (rnd() > std::clamp(0.55f + a.combatSkill / 250.0f, 0.4f, 0.95f)) return;
+    float dmg = a.creature || !a.hasWeapon || !a.weapon.melee() ? float(a.unarmedDamage) : float(a.weapon.damage);
+    dmg *= 0.8f + rnd() * 0.4f;
+    if (target == kHookPlayerRef) damagePlayer(dmg, a.ref, a.hasWeapon ? a.weapon.formId : 0);
+    else if (Combatant* v = combatant(target)) applyDamage(*v, dmg, kPartTorso, a.ref, a.hasWeapon ? a.weapon.formId : 0, 1);
+}
+
+void CombatWorld::rangedShot(Combatant& a, uint32_t target) {
+    Target t = targetOf(target);
+    if (!t.valid) return;
+    const WeaponStats& w = a.weapon;
+    float fwd[2] = {std::sin(a.yaw), std::cos(a.yaw)};
+    float muzzle[3] = {a.pos[0] + fwd[0] * (a.radius + 8), a.pos[1] + fwd[1] * (a.radius + 8), a.pos[2] + a.height * 0.72f};
+    float aimAt[3] = {t.pos[0], t.pos[1], t.pos[2] + (t.eye[2] - t.pos[2]) * 0.7f};
+    float d[3] = {aimAt[0] - muzzle[0], aimAt[1] - muzzle[1], aimAt[2] - muzzle[2]};
+    float dist = len3(d);
+    for (float& v : d) v /= std::max(dist, 1e-3f);
+    sound(w.soundShoot3D, muzzle);
+    effect(CombatEffect::kMuzzleFlash, muzzle, d, w.projectile.muzzleFlashTime + 0.02f, 7);
+    bool clear = !cw_ || cw_->lineOfSight(muzzle, aimAt);
+    float chance = std::clamp(0.3f + a.combatSkill / 200.0f - dist / 3500.0f, 0.1f, 0.85f);
+    if (clear && rnd() < chance) {
+        float dmg = float(w.damage) * (0.85f + rnd() * 0.3f);
+        if (target == kHookPlayerRef) damagePlayer(dmg, a.ref, w.formId);
+        else if (Combatant* v = combatant(target)) applyDamage(*v, dmg, kPartTorso, a.ref, w.formId, w.limbDamageMult);
+        effect(CombatEffect::kTracer, muzzle, d, 0.05f, 1);
+        CombatEffect& e = effects_.back();
+        std::memcpy(e.end, aimAt, sizeof(e.end));
+    } else {
+        // Fallo: la bala da en la pared de detrás (o donde sea)
+        float off[3] = {d[0] + (rnd() - 0.5f) * 0.12f, d[1] + (rnd() - 0.5f) * 0.12f, d[2] + (rnd() - 0.5f) * 0.08f};
+        float l = len3(off);
+        for (float& v : off) v /= l;
+        CollisionWorld::RayHit h;
+        if (cw_ && cw_->raycast(muzzle, off, 4000, h)) {
+            float p[3] = {muzzle[0] + off[0] * h.t, muzzle[1] + off[1] * h.t, muzzle[2] + off[2] * h.t};
+            effect(CombatEffect::kImpact, p, h.n, 0.25f, 3);
+            sound(impactSound(esm_, w.impactData, kMatMetal), p);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ cada fotograma
+
+void CombatWorld::tick(float dt) {
+    clock_ += dt;
+    if (!scene_) {
+        CombatHooks::tick(dt);  // sin escena no hay combate de verdad
+        return;
+    }
+    flash_ = std::max(0.0f, flash_ - dt * 1.5f);
+    for (CombatEffect& e : effects_) e.age += dt;
+    effects_.erase(std::remove_if(effects_.begin(), effects_.end(), [](const CombatEffect& e) { return e.age >= e.life; }),
+                   effects_.end());
+    // Proyectiles en vuelo
+    for (size_t i = 0; i < projectiles_.size();) {
+        Projectile& p = projectiles_[i];
+        float from[3] = {p.pos[0], p.pos[1], p.pos[2]};
+        p.vel[2] -= p.gravity * CollisionWorld::kGravity * dt;
+        for (int k = 0; k < 3; ++k) p.pos[k] += p.vel[k] * dt;
+        p.life -= dt;
+        float d[3] = {p.pos[0] - from[0], p.pos[1] - from[1], p.pos[2] - from[2]};
+        float l = len3(d);
+        bool hit = false;
+        if (l > 1e-3f) {
+            for (float& v : d) v /= l;
+            hit = traceShot(from, d, l, p.owner, p.weapon, p.damage, p.critDamage, p.critChance, p.limbMult, p.impactData);
+        }
+        if (hit || p.life <= 0) projectiles_.erase(projectiles_.begin() + long(i));
+        else ++i;
+    }
+    updatePlayerWeapon(dt);
+    for (Combatant& a : actors_) {
+        bool wasOff = a.off;
+        if (!a.driven) syncFromScene(a);
+        else a.off = scene_->placements[size_t(a.placement)].hidden;
+        if (a.off && !wasOff && fighting_.count(a.ref)) CombatHooks::stopCombat(a.ref);
+        float before[4] = {a.pos[0], a.pos[1], a.pos[2], a.yaw};
+        a.moveSpeed = 0;
+        a.hitStun = std::max(0.0f, a.hitStun - dt);
+        if (!a.off) combatThink(*this, a, dt);
+        if (a.driven) a.anim.advance(dt);
+        if (fighting_.count(a.ref)) fightTime_[a.ref] += dt;
+        if (a.pos[0] != before[0] || a.pos[1] != before[1] || a.pos[2] != before[2] || a.yaw != before[3]) writePlacement(a);
+    }
+}
+
+}  // namespace f3
