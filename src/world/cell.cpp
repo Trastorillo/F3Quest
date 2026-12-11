@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
+#include <mutex>
 
 namespace f3 {
 
@@ -16,13 +18,60 @@ bool GameData::addArchive(std::unique_ptr<BsaArchive> a) {
     return true;
 }
 
+// Ficheros generados en memoria (caras horneadas): ruta normalizada -> bytes, con orden de llegada para olvidar
+// los más viejos
+struct GameData::Generated {
+    std::mutex mu;
+    std::unordered_map<std::string, std::shared_ptr<const std::vector<uint8_t>>> files;
+    std::deque<std::string> order;
+    size_t bytes = 0;
+    std::shared_ptr<const std::vector<uint8_t>> find(const std::string& path) {
+        std::lock_guard<std::mutex> lk(mu);
+        if (files.empty()) return nullptr;
+        auto it = files.find(BsaArchive::normalize(path));
+        return it == files.end() ? nullptr : it->second;
+    }
+};
+
+GameData::GameData() : generated_(std::make_shared<Generated>()) {}
+
+void GameData::putGenerated(const std::string& path, std::vector<uint8_t> bytes) const {
+    constexpr size_t kMaxBytes = 48u << 20;
+    std::string key = BsaArchive::normalize(path);
+    auto data = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+    Generated& g = *generated_;
+    std::lock_guard<std::mutex> lk(g.mu);
+    auto it = g.files.find(key);
+    if (it != g.files.end()) {
+        g.bytes -= it->second->size();
+        it->second = data;
+    } else {
+        g.files.emplace(key, data);
+        g.order.push_back(key);
+    }
+    g.bytes += data->size();
+    while (g.bytes > kMaxBytes && g.order.size() > 1) {
+        auto old = g.files.find(g.order.front());
+        if (old != g.files.end()) {
+            g.bytes -= old->second->size();
+            g.files.erase(old);
+        }
+        g.order.pop_front();
+    }
+}
+
 bool GameData::exists(const std::string& path) const {
+    if (generated_->find(path)) return true;
     for (const auto& a : archives_)
         if (a->find(path)) return true;
     return false;
 }
 
 bool GameData::read(const std::string& path, std::vector<uint8_t>& out) const {
+    if (auto g = generated_->find(path)) {
+        out = *g;
+        return true;
+    }
     for (auto it = archives_.rbegin(); it != archives_.rend(); ++it)
         if (const auto* e = (*it)->find(path)) return (*it)->read(*e, out);
     return false;

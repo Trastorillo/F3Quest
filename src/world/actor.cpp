@@ -190,11 +190,43 @@ const ActorBuilder::Skeleton* ActorBuilder::skeleton(const std::string& path, co
 }
 
 bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, float& scale, ActorRig& rig, std::string* why,
-                         const std::vector<uint32_t>* extraItems) {
+                         const std::vector<uint32_t>* extraItems, const ActorLook* look, bool headOnly) {
     out = {};
     scale = 1;
+    faceSource_.clear();
     NpcInfo info;
     if (!resolveNpc(npc, info, 0)) { if (why) *why = "sin raza"; return false; }
+    // Cara: la del ESM (con su plantilla), o la que manda (editor de cara, FaceState: jugador, MatchRace...)
+    {
+        ActorLook esmLook, l;
+        bool hasEsm = readNpcLook(esm_, npc, esmLook);
+        bool over = false;
+        if (look) { l = *look; over = true; }
+        else if (FaceState::get().lookFor(esm_, npc.formId, l)) over = true;
+        if (over) {
+            info.race = l.race;
+            info.female = l.female;
+            if (l.hair) info.hair = l.hair;
+            if (l.eyes) info.eyes = l.eyes;
+            info.hasHairColor = l.hasHairColor;
+            std::memcpy(info.hairColor, l.hairColor, sizeof(info.hairColor));
+            info.hasFace = l.hasFace;
+            info.face = l.face;
+            info.faceChanged = !hasEsm || !esmLook.hasFace || std::memcmp(l.face.ts, esmLook.face.ts, sizeof(l.face.ts)) != 0;
+        } else if (hasEsm) {
+            info.hasFace = esmLook.hasFace;
+            info.face = esmLook.face;
+        }
+        if (!info.hasFace) {
+            // Sin FaceGen propio: la cara media de la raza
+            RaceInfo ri;
+            if (readRace(esm_, info.race, ri) && ri.hasFace[info.female ? 1 : 0]) {
+                info.face = ri.face[info.female ? 1 : 0];
+                info.hasFace = true;
+            }
+            info.faceChanged = true;
+        }
+    }
     if (extraItems) info.items.insert(info.items.begin(), extraItems->begin(), extraItems->end());
     if (info.skeleton.empty()) info.skeleton = "characters\\_male\\skeleton.nif";
     const Record* race = esm_.byFormId(info.race);
@@ -218,7 +250,7 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
             else if (s.type == fourcc("FNAM")) { sexOk = info.female; index = -1; }
             else if (s.type == fourcc("INDX") && s.size >= 4) index = int(rd32(s.data));
             else if (s.type == fourcc("DATA") && s.size >= 28 && section < 0)
-                scale = rdf(s.data + (info.female ? 24 : 20));
+                scale = rdf(s.data + (info.female ? 20 : 16));  // altura de hombre (16) o de mujer (20)
             else if ((s.type == fourcc("MODL") || s.type == fourcc("ICON")) && section >= 0 && sexOk && index >= 0) {
                 Part& p = (section == 0 ? head : body)[index];
                 (s.type == fourcc("MODL") ? p.model : p.texture) = zstr(s);
@@ -246,6 +278,7 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
         }
         std::string m = info.female && !female.empty() ? female : male;
         if (!slots || (slots & taken) || m.empty()) continue;
+        if (headOnly && !(slots & (kSlotHead | kSlotHair | kSlotHat | kSlotMask | 0x800 | 0x200))) continue;
         taken |= slots;
         armor.push_back({m, slots});
     }
@@ -271,11 +304,21 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
     std::vector<Piece> pieces;
     for (const auto& [m, slots] : armor)
         pieces.push_back({m, "", false, (slots & kSlotPipBoy) ? kForearm : (slots & kHeadSlots) ? kHeadSkin : kRoot});
-    if (!(taken & kSlotUpper) && !body[0].model.empty()) pieces.push_back({body[0].model, body[0].texture, false, kRoot});
-    if (!(taken & kSlotLeftHand) && !body[1].model.empty()) pieces.push_back({body[1].model, body[1].texture, false, kRoot});
-    if (!(taken & kSlotRightHand) && !body[2].model.empty()) pieces.push_back({body[2].model, body[2].texture, false, kRoot});
+    if (!headOnly) {
+        if (!(taken & kSlotUpper) && !body[0].model.empty()) pieces.push_back({body[0].model, body[0].texture, false, kRoot});
+        if (!(taken & kSlotLeftHand) && !body[1].model.empty()) pieces.push_back({body[1].model, body[1].texture, false, kRoot});
+        if (!(taken & kSlotRightHand) && !body[2].model.empty()) pieces.push_back({body[2].model, body[2].texture, false, kRoot});
+    }
     if (!(taken & (kSlotHead | kSlotMask)) && !head[0].model.empty()) {
-        pieces.push_back({head[0].model, head[0].texture, false, kHeadSkin});
+        // Textura de la cara: la de la raza con el mapa de detalle de FaceGen, horneada
+        std::string headTex = head[0].texture;
+        if (faceGen_ && info.hasFace && !headTex.empty()) {
+            std::string baked = bakeFaceTexture(data_, headTex, head[0].model, info.face,
+                                                info.faceChanged ? 0 : npc.formId, info.race, info.female, 512,
+                                                &faceSource_);
+            if (!baked.empty()) headTex = baked;
+        }
+        pieces.push_back({head[0].model, headTex, false, kHeadSkin});
         for (int e : {6, 7})  // ojos
             if (!head[e].model.empty()) pieces.push_back({head[e].model, eyeTex, false, kHeadBone});
     }
@@ -318,7 +361,21 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
     }
 
     key = lower(info.skeleton);
+    if (headOnly) key += "|cabeza";
     for (const Piece& p : pieces) key += "|" + lower(p.model) + "#" + lower(p.texture);
+    if (faceGen_ && info.hasFace) {
+        // Cada cara es distinta: la geometría entra en la clave
+        uint64_t h = 1469598103934665603ull;
+        auto mix = [&](const void* d, size_t n) {
+            const uint8_t* b = static_cast<const uint8_t*>(d);
+            for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ull; }
+        };
+        mix(info.face.gs, sizeof(info.face.gs));
+        mix(info.face.ga, sizeof(info.face.ga));
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "|fg%016llx", static_cast<unsigned long long>(h));
+        key += buf;
+    }
     if (info.hasHairColor) {
         char buf[32];
         std::snprintf(buf, sizeof(buf), "|hc%.2f,%.2f,%.2f", info.hairColor[0], info.hairColor[1], info.hairColor[2]);
@@ -328,6 +385,9 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
     for (const Piece& p : pieces) {
         NifModel m;
         if (!loadModel(p.model, m)) continue;
+        // FaceGen: las piezas de la cabeza con su .egm (cabeza, ojos, pelo, sombreros) se deforman antes de posar
+        if (faceGen_ && info.hasFace && p.attach != kRoot && p.attach != kForearm)
+            if (auto egm = FaceGenLibrary::get().egm(data_, p.model)) applyFaceGeometry(*egm, info.face, m);
         poseSkinnedShapes(m, [](const void* ctx, const std::string& bone, NifXform& w) {
             const auto& b = *static_cast<const std::map<std::string, NifXform>*>(ctx);
             auto it = b.find(lower(bone));

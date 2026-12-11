@@ -18,15 +18,21 @@ namespace f3 {
 // Acceso a los ficheros del usuario (todos los BSA de la carpeta Data)
 class GameData {
 public:
+    GameData();
     bool addArchive(std::unique_ptr<BsaArchive> a);
     bool exists(const std::string& path) const;  // está en algún BSA
     bool read(const std::string& path, std::vector<uint8_t>& out) const;  // el último BSA añadido gana
     size_t archiveCount() const { return archives_.size(); }
     // Rutas (normalizadas, sin repetir) que empiezan por prefix y acaban en suffix, en todos los BSA
     std::vector<std::string> list(const std::string& prefix, const std::string& suffix) const;
+    // Ficheros hechos en memoria (las caras horneadas de FaceGen, src/world/facegen.h): exists() y read() los
+    // encuentran antes que los de los BSA. Seguro entre hilos. Si pasan de ~48 MB se olvidan los más viejos.
+    void putGenerated(const std::string& path, std::vector<uint8_t> bytes) const;
 
 private:
     std::vector<std::unique_ptr<BsaArchive>> archives_;
+    struct Generated;
+    std::shared_ptr<Generated> generated_;
 };
 
 constexpr int kMaxLightsPerObject = 8;

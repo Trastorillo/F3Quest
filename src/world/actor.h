@@ -1,6 +1,7 @@
 // Monta el modelo de un personaje (NPC_) a partir de los datos del usuario: esqueleto, raza (cabeza, cuerpo,
 // manos, ojos), pelo y ropa del inventario, todo deformado en la primera pose de la animación de reposo.
-// Sin FaceGen todavía: las caras son la de la raza sin retocar.
+// La cara sale de FaceGen (src/world/facegen.h): la geometría de la cabeza, los ojos, el pelo y los sombreros con
+// sus .egm, y la textura de la cabeza horneada con el mapa de detalle del NPC.
 #pragma once
 #include <map>
 #include <string>
@@ -11,6 +12,7 @@
 #include "data/esm.h"
 #include "data/nif.h"
 #include "world/cell.h"
+#include "world/facegen.h"
 
 namespace f3 {
 
@@ -33,8 +35,15 @@ public:
     // mirando a +Y). Todas las formas llevan piel (las rígidas, con un solo hueso) y skin.node apunta a los nodos
     // de rig.skeleton, para poder animarlas. key: identifica la combinación de piezas. scale: altura de la raza.
     // extraItems: objetos que se ponen antes que los del inventario (la ropa del jugador, que el juego le da por guion)
+    // look: aspecto que manda sobre el del ESM (el editor de cara). Sin él se usa FaceState (el jugador, los NPC
+    // que han copiado su cara) y, si no, el ESM. headOnly: solo cabeza, ojos, pelo y lo que va en la cabeza.
     bool build(const Record& npc, NifModel& out, std::string& key, float& scale, ActorRig& rig, std::string* why = nullptr,
-               const std::vector<uint32_t>* extraItems = nullptr);
+               const std::vector<uint32_t>* extraItems = nullptr, const ActorLook* look = nullptr,
+               bool headOnly = false);
+    // Desactiva FaceGen (para comparar con la cara por defecto de la raza en f3info)
+    void setFaceGen(bool on) { faceGen_ = on; }
+    // De dónde salió la textura de la última cara montada ("facemods ...", "egt", "" si ninguna)
+    const std::string& lastFaceSource() const { return faceSource_; }
     // Criatura (CREA): esqueleto (MODL), piezas del cuerpo (NIFZ) y su animación de reposo, si la tiene.
     // Mismo resultado que build(): espacio de la criatura, formas con piel y skin.node apuntando al esqueleto.
     // scale: escala base de la criatura (BNAM).
@@ -49,6 +58,9 @@ private:
         float hairColor[3] = {1, 1, 1};
         std::vector<uint32_t> items;
         std::string skeleton;
+        bool hasFace = false;
+        FaceGenCoords face;
+        bool faceChanged = false;  // la cara no es la del ESM: no vale el mapa de detalle ya hecho del juego
     };
     bool resolveNpc(const Record& npc, NpcInfo& info, int depth);
     struct CreatureInfo {
@@ -70,6 +82,8 @@ private:
 
     const EsmFile& esm_;
     const GameData& data_;
+    bool faceGen_ = true;
+    std::string faceSource_;
     std::map<std::string, std::unique_ptr<Skeleton>> skeletons_;  // por ruta y animaciones (vacío si no se pudo)
 };
 
