@@ -1224,6 +1224,12 @@ bool GameWorld::speakerSpecific(const DialogInfo& in) {
     return false;
 }
 
+uint32_t GameWorld::goodbyeTopic() {
+    if (!goodbye_)
+        if (const Record* r = esm_.byEditorId("GOODBYE")) goodbye_ = r->formId;
+    return goodbye_;
+}
+
 uint32_t GameWorld::greetingTopic() {
     if (!greeting_)
         if (const Record* r = esm_.byEditorId("GREETING")) greeting_ = r->formId;
@@ -1262,7 +1268,7 @@ bool GameWorld::openTopicMenu(uint32_t speaker) {
             if (ii == db_.infos.end() || !ii->second.quest) continue;
             // Solo temas que el jugador ya conoce (otra frase los ha añadido, o son de primer nivel) y frases que
             // son de este personaje
-            if (!knownTopics_.count(tid) && !(topic.flags & 0x01)) continue;
+            if (!knownTopics_.count(tid) && !(topic.flags & 0x02)) continue;  // DIAL DATA 0x02: de primer nivel
             if (!speakerSpecific(ii->second)) continue;
             if (!infoUsable(ii->second, speaker, QuestRuntime::kPlayerRef)) continue;
             const std::string& prompt = ii->second.prompt;
@@ -1272,12 +1278,28 @@ bool GameWorld::openTopicMenu(uint32_t speaker) {
             break;
         }
     }
-    if (topics.empty()) {
+    // Adiós: la frase de despedida (tema GOODBYE) si este personaje tiene una; si no, sin más
+    uint32_t bye = goodbyeTopic();
+    bool hasBye = false;
+    for (uint32_t id : orderedInfos(bye)) {
+        auto ii = db_.infos.find(id);
+        if (ii != db_.infos.end() && ii->second.quest && speakerSpecific(ii->second) &&
+            infoUsable(ii->second, speaker, QuestRuntime::kPlayerRef)) {
+            hasBye = true;
+            break;
+        }
+    }
+    if (topics.empty() && !hasBye) {
         conversation_ = 0;
         return false;
     }
-    m.buttons.push_back("Adios");
-    topics.push_back(0);
+    std::string byeText = "Adios";
+    if (hasBye && db_.topics.count(bye) && !db_.topics.at(bye).name.empty()) {
+        const std::string& n = db_.topics.at(bye).name;
+        byeText = utf8(reinterpret_cast<const uint8_t*>(n.data()), n.size());
+    }
+    m.buttons.push_back(byeText);
+    topics.push_back(hasBye ? bye : 0);
     menuTopics_ = topics;
     menuSpeaker_ = speaker;
     openMenu(m);

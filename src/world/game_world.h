@@ -262,6 +262,7 @@ private:
     void openHookMenu(GameMenu menu, int arg, const std::string& title, const std::string& text);
     uint32_t placeAtMe(uint32_t at, uint32_t base, int count);
     uint32_t greetingTopic();
+    uint32_t goodbyeTopic();
     bool openTopicMenu(uint32_t speaker);
     bool speakerSpecific(const DialogInfo& in);
     uint32_t speaksThrough(uint32_t speaker);
@@ -297,7 +298,7 @@ private:
     bool hookMenu_ = false;
     bool crossed_ = false;
     uint32_t conversation_ = 0;  // con quién habla el jugador (menú de temas al acabar cada frase)
-    uint32_t greeting_ = 0;
+    uint32_t greeting_ = 0, goodbye_ = 0;
     std::set<uint32_t> choiceTopics_;
     std::set<uint32_t> knownTopics_;
     double time_ = 0;  // segundos de juego desde la partida nueva
