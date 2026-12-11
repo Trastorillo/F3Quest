@@ -112,11 +112,17 @@ void setRot(NifXform& x, const float* r) { std::memcpy(x.r, r, sizeof(x.r)); }
 }  // namespace
 
 bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, std::string* why) {
+    std::vector<uint32_t> extra;
+    if (const Record* suit = esm.byEditorId("VaultSuit101"); suit && suit->type == fourcc("ARMO")) extra.push_back(suit->formId);
+    return buildPlayerBody(esm, data, out, extra, why);
+}
+
+bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, const std::vector<uint32_t>& outfit,
+                     std::string* why) {
     out = {};
     const Record* npc = esm.byFormId(kPlayerNpc);
     if (!npc || npc->type != fourcc("NPC_")) { if (why) *why = "no está el NPC_ Player"; return false; }
-    std::vector<uint32_t> extra;
-    if (const Record* suit = esm.byEditorId("VaultSuit101"); suit && suit->type == fourcc("ARMO")) extra.push_back(suit->formId);
+    std::vector<uint32_t> extra = outfit;
     ActorBuilder builder(esm, data);
     std::string key;
     if (!builder.build(*npc, out.model, key, out.scale, out.rig, why, &extra)) return false;
