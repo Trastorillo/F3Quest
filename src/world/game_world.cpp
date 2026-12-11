@@ -301,6 +301,7 @@ void GameWorld::setPlayerPos(const float pos[3], float yaw) {
 }
 
 void GameWorld::tick(float dt) {
+    time_ += dt;
     if (menuOpen() || hookMenu_) {
         rt_.runMenuMode();
         return;
@@ -392,10 +393,13 @@ bool GameWorld::infoUsable(const DialogInfo& in, uint32_t speaker, uint32_t targ
 }
 
 bool GameWorld::say(uint32_t speaker, uint32_t target, uint32_t topic) {
+    // Hablar con un activador que habla (el interfono): se habla con quien está detrás (SetTalkingActivatorActor)
+    if (RefState* tr = ref(target); tr && !tr->actor && tr->talkingActor) target = tr->talkingActor;
     for (const Talk& t : talks_)
         if (t.speaker == speaker) return false;  // ya está hablando
     RefState* s = ref(speaker);
-    if (!s || !s->enabled || s->cell != player().cell) return false;  // fuera de la celda del jugador: nada
+    if (!s || !s->enabled) return false;
+    if (s->cell != player().cell && !speaksThrough(speaker)) return false;  // fuera de la celda del jugador: nada
     for (uint32_t id : orderedInfos(topic)) {
         auto ii = db_.infos.find(id);
         if (ii == db_.infos.end() || !infoUsable(ii->second, speaker, target)) continue;
@@ -418,6 +422,17 @@ bool GameWorld::say(uint32_t speaker, uint32_t target, uint32_t topic) {
     return false;
 }
 
+// Activador de la celda del jugador por el que habla este personaje (el interfono), o 0
+uint32_t GameWorld::speaksThrough(uint32_t speaker) {
+    for (uint32_t id : scripted_) {
+        RefState* r = ref(id);
+        if (r && r->talkingActor == speaker && r->cell == player().cell) return id;
+    }
+    for (auto& [id, r] : refs_)
+        if (r.talkingActor == speaker && r.cell == player().cell) return id;
+    return 0;
+}
+
 void GameWorld::startLine(Talk& t) {
     const DialogInfo& in = db_.infos.at(t.info);
     SpeechLine l;
@@ -430,6 +445,8 @@ void GameWorld::startLine(Talk& t) {
     if (s) {
         l.speakerName = s->name;
         std::memcpy(l.pos, s->pos, sizeof(l.pos));
+        if (uint32_t via = speaksThrough(t.speaker); via && (s->cell != player().cell))
+            if (RefState* v = ref(via)) std::memcpy(l.pos, v->pos, sizeof(l.pos));  // la voz sale del interfono
         if (s->voiceType) l.voiceFolder = "sound\\voice\\fallout3.esm\\" + lower(name(s->voiceType));
     }
     int number = 1;
@@ -470,6 +487,21 @@ void GameWorld::finishTalk(const Talk& t) {
     if (inConversation && in.choices.empty()) {
         // Sin respuestas: el menú de temas (si no hay, se acaba)
         if (!menuOpen()) openTopicMenu(t.speaker);
+        return;
+    }
+    // Entre personajes: el que escucha contesta con la primera opción (TCLT) que puede decir
+    if (t.target && t.target != QuestRuntime::kPlayerRef && !in.choices.empty() && !(in.flags & 0x01)) {
+        for (uint32_t topic : in.choices) {
+            bool any = false;
+            for (uint32_t id : orderedInfos(topic)) {
+                auto ii = db_.infos.find(id);
+                if (ii != db_.infos.end() && infoUsable(ii->second, t.target, t.speaker)) {
+                    any = true;
+                    break;
+                }
+            }
+            if (any && say(t.target, t.speaker, topic)) break;
+        }
         return;
     }
     // Opciones para el jugador (TCLT): los temas que el que habla puede contestar
@@ -662,6 +694,74 @@ int GameWorld::factionRank(uint32_t id, uint32_t faction) {
     if (!s) return -1;
     auto it = s->factions.find(faction);
     return it == s->factions.end() ? -1 : it->second;
+}
+
+uint32_t GameWorld::playerWeapon() {
+    for (uint32_t it : hooks_.actors->equipped(QuestRuntime::kPlayerRef))
+        if (const Record* r = esm_.byFormId(it); r && r->type == fourcc("WEAP")) return it;
+    return 0;
+}
+
+bool GameWorld::isCreature(uint32_t id) {
+    RefState* s = ref(id);
+    return s && s->creature;
+}
+
+bool GameWorld::shootable(uint32_t id) {
+    RefState* s = ref(id);
+    if (!s || !s->enabled || id == QuestRuntime::kPlayerRef) return false;
+    if (s->actor) return !hooks_.combat->isDead(id);
+    return s->script && (rt_.scriptHasBlock(s->script, kBlockOnHit) || rt_.scriptHasBlock(s->script, kBlockOnHitWith));
+}
+
+// El jugador dispara (gatillo en las gafas, o el piloto de f3info). Primero se lo dice al combate (hilo combate).
+// Si el combate es el de por defecto, aquí se busca lo que hay en la línea de tiro (un cono estrecho, sin mirar
+// paredes): una diana o un objeto con OnHit recibe el golpe; un personaje, además, pierde salud y muere a cero.
+uint32_t GameWorld::playerFired(uint32_t weapon, const float from[3], const float dir[3]) {
+    if (!weapon) weapon = playerWeapon();
+    hooks_.combat->playerFired(weapon, from, dir);
+    if (hooks_.combat != &defaultCombat_) return 0;
+    float len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    if (len <= 0) return 0;
+    uint32_t best = 0;
+    float bestD = 1e9f;
+    std::vector<uint32_t> cands = scripted_;
+    cands.insert(cands.end(), actors_.begin(), actors_.end());
+    for (uint32_t id : cands) {
+        RefState* s = ref(id);
+        if (!s || s->cell != player().cell || !shootable(id)) continue;
+        float c[3] = {s->pos[0] - from[0], s->pos[1] - from[1], s->pos[2] + (s->actor && !s->creature ? 60.0f : 10.0f) - from[2]};
+        float along = (c[0] * dir[0] + c[1] * dir[1] + c[2] * dir[2]) / len;
+        if (along <= 0 || along > 4000) continue;
+        float d2 = c[0] * c[0] + c[1] * c[1] + c[2] * c[2] - along * along;
+        float r = s->actor ? 40.0f : 25.0f;
+        if (d2 > r * r || along >= bestD) continue;
+        bestD = along;
+        best = id;
+    }
+    if (!best) return 0;
+    log("  el jugador da a " + name(best) + " con " + name(weapon));
+    RefState* s = ref(best);
+    if (s && s->actor) {
+        hooks_.actors->damageAV(best, 16, 25);
+        actorHit(best, QuestRuntime::kPlayerRef, weapon);
+        if (hooks_.actors->getAV(best, 16) <= 0) hooks_.combat->kill(best, QuestRuntime::kPlayerRef);
+        else if (s->creature && !hooks_.combat->isInCombat(best)) hooks_.combat->startCombat(best, QuestRuntime::kPlayerRef);
+    } else {
+        objectHit(best, QuestRuntime::kPlayerRef, weapon);
+    }
+    return best;
+}
+
+std::vector<uint32_t> GameWorld::wantToTalk() {
+    std::vector<uint32_t> out;
+    for (uint32_t id : actors_) {
+        RefState* a = ref(id);
+        if (!a || !a->enabled || a->cell != player().cell || !a->current || a->packageDone || a->packageTalked) continue;
+        const Package* p = package(a->current);
+        if (p && p->type == kPackDialogue && (p->target == QuestRuntime::kPlayerRef || !p->target)) out.push_back(id);
+    }
+    return out;
 }
 
 uint32_t GameWorld::currentPackage(uint32_t actor) {
@@ -1074,6 +1174,10 @@ void GameWorld::runPackages(float dt) {
                 break;
             case kPackDialogue: {
                 if (a->packageTalked) break;
+                if (a->waitLeft > 0) {
+                    a->waitLeft -= dt;
+                    break;
+                }
                 uint32_t to = p->target ? p->target : QuestRuntime::kPlayerRef;
                 RefState* tr = ref(to);
                 if (!tr || !tr->enabled || tr->cell != a->cell) break;
@@ -1091,8 +1195,12 @@ void GameWorld::runPackages(float dt) {
                 bool ok;
                 if (to == QuestRuntime::kPlayerRef) ok = startConversation(id, topic);
                 else ok = say(id, to, topic);
-                if (!ok) packageArrived(id, *p);  // nada que decir: acabado
-                else a->talkPackage = a->current;
+                if (ok) a->talkPackage = a->current;
+                else {
+                    // Nada que decir todavía: se vuelve a probar dentro de un rato
+                    a->packageTalked = false;
+                    a->waitLeft = 2.0f;
+                }
                 break;
             }
             default:
@@ -1271,7 +1379,12 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "GetIsCreature") return T && T->creature;
     if (f == "GetIsRace") return T && T->race == argForm(c, 0);
     if (f == "GetLinkedRef") return T ? double(T->linkedRef) : 0;
-    if (f == "GetRandomPercent") return double(std::rand() % 100);
+    if (f == "GetRandomPercent") {
+        // En las condiciones de los paquetes, el mismo número durante un rato (si no, cambian cada segundo)
+        auto& r = random_[t];
+        if (time_ >= r.second) r = {std::rand() % 100, time_ + 15.0};
+        return r.first;
+    }
     if (f == "GetSitting") return T && T->sittingOn ? 3 : 0;  // 3: sentado
     if (f == "GetTalkedToPC") return T && T->talkedToPC;
     if (f == "GetDetected") return 1;

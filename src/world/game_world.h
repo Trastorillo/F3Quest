@@ -135,6 +135,13 @@ public:
     const std::vector<uint32_t>& actorsHere() const { return actors_; }
     // Paquete que sigue un personaje y si ya ha llegado (para el piloto de f3info)
     uint32_t currentPackage(uint32_t actor);
+    // Personajes cuyo paquete de diálogo quiere hablar con el jugador (para el piloto de f3info)
+    std::vector<uint32_t> wantToTalk();
+    // El jugador dispara: from y dir en unidades del juego. Devuelve a quién da (combate por defecto) o 0.
+    uint32_t playerFired(uint32_t weapon, const float from[3], const float dir[3]);
+    uint32_t playerWeapon();                // arma que lleva equipada (0: ninguna)
+    bool isCreature(uint32_t ref);
+    bool shootable(uint32_t ref);           // diana, objeto con OnHit o personaje vivo
     // Para el piloto de f3info: las puertas de la celda del jugador que llevan a otra celda (XTEL)
     std::vector<std::pair<uint32_t, uint32_t>> doorsHere();  // (puerta, celda de destino)
     // El jugador cruza una puerta con destino (XTEL): MoveTo al otro lado. false si no tiene destino o está cerrada.
@@ -257,6 +264,7 @@ private:
     uint32_t greetingTopic();
     bool openTopicMenu(uint32_t speaker);
     bool speakerSpecific(const DialogInfo& in);
+    uint32_t speaksThrough(uint32_t speaker);
     std::string name(uint32_t id) const;
     void log(const std::string& s) { view_.log(s); }
 
@@ -291,7 +299,9 @@ private:
     uint32_t conversation_ = 0;  // con quién habla el jugador (menú de temas al acabar cada frase)
     uint32_t greeting_ = 0;
     std::set<uint32_t> choiceTopics_;
-    std::set<uint32_t> knownTopics_;   // temas que alguna frase ya ha añadido (NAME)  // temas que solo salen como respuesta (TCLT) de otra INFO    // useTeleportDoor: el OnActivate de la puerta la ha cruzado
+    std::set<uint32_t> knownTopics_;
+    double time_ = 0;  // segundos de juego desde la partida nueva
+    std::unordered_map<uint32_t, std::pair<int, double>> random_;  // GetRandomPercent: valor y hasta cuándo   // temas que alguna frase ya ha añadido (NAME)  // temas que solo salen como respuesta (TCLT) de otra INFO    // useTeleportDoor: el OnActivate de la puerta la ha cruzado
     std::multimap<uint32_t, uint32_t> enableChildren_;  // padre de activación -> hijas
     uint32_t nextPlaced_ = 0xFF000800;  // formID de las referencias de PlaceAtMe
     ActorHooks defaultActors_;

@@ -534,6 +534,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::map<uint32_t, float> activatedAt;
         std::set<std::string> chosen;
         uint32_t lastTarget = 0;
+        float lastShot = -10;
         const Quest* cg01 = db.questByEdid("CG01");
         auto autopilot = [&]() {
             for (uint32_t tr : world.triggers())
@@ -559,6 +560,11 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             }
             float me[3], to[3];
             world.refPos(QuestRuntime::kPlayerRef, me);
+            bool approach = false;  // solo acercarse (le habla él)
+            if (!target) {
+                auto w = world.wantToTalk();
+                if (!w.empty()) target = w[0], approach = true;
+            }
             if (!target) {
                 float best = 1e9f;
                 for (uint32_t tr : world.triggers()) {
@@ -573,7 +579,20 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 lastTarget = target;
             }
             float dx = to[0] - me[0], dy = to[1] - me[1], d = std::hypot(dx, dy);
-            bool usable = world.hasActivate(target) || world.isActor(target);
+            // Dianas y criaturas: se dispara desde cerca (una vez por segundo)
+            bool shoot = !approach && world.playerWeapon() && world.shootable(target) &&
+                         (!world.isActor(target) || world.isCreature(target));
+            bool usable = !approach && !shoot && (world.hasActivate(target) || world.isActor(target));
+            if (shoot && d < 400.0f) {
+                if (view.t - lastShot >= 1.0f) {
+                    lastShot = view.t;
+                    float eye[3] = {me[0], me[1], me[2] + 50.0f};
+                    float dir[3] = {to[0] - eye[0], to[1] - eye[1], to[2] + 10.0f - eye[2]};
+                    std::printf("[%6.2f]   (piloto) el jugador dispara a %s\n", view.t, formName(esm, target).c_str());
+                    world.playerFired(0, eye, dir);
+                }
+                return;
+            }
             float speed = world.playerToddler() ? 100.0f : 250.0f;
             if (d > 30.0f) {
                 float s = std::min(d - 29.0f, speed * step);
@@ -659,6 +678,17 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::vector<SubRecord> subs;
         std::vector<uint8_t> scratch;
         for (const Record& r : esm.records()) {
+            if ((r.type == fourcc("NPC_") || r.type == fourcc("CREA")) && lower(esm.editorId(r)) == filt &&
+                esm.subRecords(r, subs, scratch)) {
+                std::printf("%s: paquetes", esm.editorId(r).c_str());
+                for (const SubRecord& sr : subs)
+                    if (sr.type == fourcc("PKID") && sr.size >= 4) {
+                        uint32_t v;
+                        std::memcpy(&v, sr.data, 4);
+                        std::printf(" %s", formName(esm, v).c_str());
+                    }
+                std::printf("\n");
+            }
             if (r.type != fourcc("PACK")) continue;
             std::string e = esm.editorId(r);
             if (lower(e).find(filt) == std::string::npos || !esm.subRecords(r, subs, scratch)) continue;

@@ -92,7 +92,8 @@ void QuestRuntime::setStage(uint32_t quest, uint16_t stage) {
         trace("SetStage " + q.edid + " " + std::to_string(stage) + " (ya hecha)");
         return;
     }
-    s.stage = stage;
+    // La etapa de la misión es la más alta puesta: CG02 pone la 32 (charla con Amata) después de la 38
+    if (int(stage) > s.stage) s.stage = stage;
     s.done.insert(stage);
     trace("SetStage " + q.edid + " " + std::to_string(stage));
     if (depth_ > 32) return;  // cadenas de etapas sin fin
