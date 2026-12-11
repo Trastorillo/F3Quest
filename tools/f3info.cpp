@@ -957,5 +957,8 @@ int main(int argc, char** argv) {
     // Misiones, diálogos y guiones (tools/f3script.cpp)
     int scriptCommand(const std::string& cmd, int argc, char** argv);
     if (int r = scriptCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
+    // Personaje: valores de actor, inventario, menús (tools/f3personaje.cpp)
+    int personajeCommand(const std::string& cmd, int argc, char** argv);
+    if (int r = personajeCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     return usage();
 }
