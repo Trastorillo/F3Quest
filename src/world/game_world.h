@@ -132,6 +132,10 @@ public:
     CombatHooks& combatHooks() { return *hooks_.combat; }
     // Un menú de los enchufes (editor de cara...) está abierto: el mundo está en MenuMode
     bool hookMenuOpen() const { return hookMenu_; }
+    // El jugador abre el Pip-Boy (B): pasa por el enchufe del personaje y el mundo va en MenuMode.
+    // false si no se puede (no lo lleva, es un bebé o ya hay un menú abierto).
+    bool openPipBoy();
+    const QuestDb& questDb() const { return db_; }
     bool inCharGen() const { return inCharGen_; }
     bool playerChild() const { return child_; }
     bool enabled(uint32_t ref);

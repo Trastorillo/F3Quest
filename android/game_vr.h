@@ -10,8 +10,11 @@
 #include <memory>
 #include <string>
 
+#include "world/hooks.h"
+
 namespace f3 {
 class EsmFile;
+class GameWorld;
 }
 
 struct GameVrInput {
@@ -32,6 +35,16 @@ public:
     std::function<void(uint32_t ref, bool open)> onSetOpenState;
     // El jugador cambia de tamaño o pasa a andar como un bebé (CG01)
     std::function<void(float scale, bool toddler)> onPlayerScale;
+    // AgeRace (child) y SetPCYoung (young); FaceState ha cambiado (hay que volver a montar a esos personajes)
+    std::function<void(bool child)> onPlayerAge;
+    std::function<void(bool young)> onPlayerYoung;
+    std::function<void()> onFacesChanged;
+    // Recién creado el mundo, con los enchufes puestos y antes de la partida nueva
+    std::function<void(f3::GameWorld&)> onWorldCreated;
+
+    // Enchufes de los otros hilos (personaje, combate, editor de cara): se ponen antes de que empiece la partida
+    f3::GameHooks hooks;
+    f3::GameWorld* world();
 
     // Partida nueva: lee las misiones y los diálogos en un hilo; cuando estén y la celda esté lista, empieza CG00
     void request(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEdid);

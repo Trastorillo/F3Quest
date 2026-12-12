@@ -96,6 +96,15 @@ struct GameVr::Impl : public f3::GameView {
     void playerScale(float scale, bool toddler) override {
         if (owner->onPlayerScale) owner->onPlayerScale(scale, toddler);
     }
+    void playerAge(bool child) override {
+        if (owner->onPlayerAge) owner->onPlayerAge(child);
+    }
+    void playerYoung(bool young) override {
+        if (owner->onPlayerYoung) owner->onPlayerYoung(young);
+    }
+    void facesChanged() override {
+        if (owner->onFacesChanged) owner->onFacesChanged();
+    }
     float speak(const f3::SpeechLine& l) override {
         float d = f3a::voice(l.voiceFolder, l.voiceSuffix, l.pos);
         subWho = l.speakerName;
@@ -238,6 +247,8 @@ uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
     return best;
 }
 
+f3::GameWorld* GameVr::world() { return d->world.get(); }
+
 void GameVr::initGl() {
     if (d->gl) return;
     d->subPanel.init(kSubW, kSubH);
@@ -261,6 +272,8 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
         s.world = std::make_unique<f3::GameWorld>(*s.esm, *s.db, s);
         if (const f3::Quest* q = s.db->questByEdid("CG00")) s.cg00 = q->formId;
         if (const f3::Quest* q = s.db->questByEdid("CG01")) s.cg01 = q->formId;
+        s.world->setHooks(hooks);
+        if (onWorldCreated) onWorldCreated(*s.world);
         s.world->setPlayerPos(player, yaw);
         if (!s.world->newGame(s.cell, "CG00")) {
             s.world.reset();

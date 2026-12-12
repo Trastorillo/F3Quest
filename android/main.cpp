@@ -30,12 +30,17 @@
 #include "data/esm.h"
 #include "world/actor.h"
 #include "world/cell.h"
+#include "world/character.h"
+#include "world/combat.h"
+#include "world/game_world.h"
 #include "world/collision.h"
 #include "world/door_anim.h"
 #include "world/player_body.h"
 #include "frustum.h"
+#include "combat_vr.h"
 #include "game_vr.h"
 #include "pipboy.h"
+#include "race_menu.h"
 #include "exterior_gl.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
@@ -337,6 +342,15 @@ struct App {
     GameVr game;
     bool newGame = false;
     GameVrInput gameInput;
+    // Sistemas de los otros hilos, enchufados al mundo (src/world/hooks.h): personaje (valores, inventario,
+    // menús del Pip-Boy), combate (android/combat_vr) y editor de cara (android/race_menu). Se montan en cuanto
+    // están el ESM y los BSA (systemsUp); combatScene: el combate ya tiene la celda interior actual.
+    std::unique_ptr<f3::CharacterSystem> character;
+    CombatVr combat;
+    RaceMenuVr raceMenu;
+    bool systemsUp = false, combatScene = false;
+    bool fireHeld = false, reloadHeld = false;
+    uint32_t equippedWeapon = 0;
     // Rendimiento: se escribe en el registro cada 5 s (ms de CPU por fotograma, intervalo entre fotogramas,
     // colocaciones pintadas y descartadas por ojo)
     struct Perf {
@@ -600,6 +614,8 @@ void releaseCell(App& app) {
     app.aimedDoor = -1;
     app.palettes.clear();
     app.doorAnim.clear();
+    if (app.combatScene) app.combat.setScene(nullptr, nullptr);  // antes de soltar la escena
+    app.combatScene = false;
     app.loaded.reset();
     f3a::leaveCell();
 }
@@ -1075,6 +1091,8 @@ bool initXr(App& app) {
     app.uBones = glGetUniformLocation(app.program, "uBones");
     pipboyInitGl(app.pip);
     app.game.initGl();
+    app.combat.initGl();
+    app.raceMenu.initGl();
     return true;
 }
 
@@ -1366,8 +1384,18 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     app.gameInput.stickY = 0;
     if (mv.isActive && std::fabs(mv.currentState.y) > std::fabs(app.gameInput.stickY)) app.gameInput.stickY = mv.currentState.y;
     if (tv.isActive && std::fabs(tv.currentState.y) > std::fabs(app.gameInput.stickY)) app.gameInput.stickY = tv.currentState.y;
-    if (app.game.menuOpen()) usePressed = false;
-    if (app.game.menuOpen() || app.game.movementLocked()) mv.isActive = XR_FALSE;
+    app.fireHeld = fire.isActive && fire.currentState;
+    // X recarga (con el Pip-Boy cerrado; abierto, X cambia de pestaña)
+    {
+        XrActionStateBoolean x{XR_TYPE_ACTION_STATE_BOOLEAN};
+        gi.action = app.pip.tabAction;
+        app.reloadHeld = app.pip.tabAction != XR_NULL_HANDLE && !app.pip.open &&
+                         XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &x)) && x.isActive && x.currentState;
+    }
+    bool sysMenu = app.raceMenu.isOpen() || pipboyCapturesInput(app.pip);
+    if (app.game.menuOpen() || sysMenu) usePressed = false;
+    if (app.game.menuOpen() || app.game.movementLocked() || sysMenu) mv.isActive = XR_FALSE;
+    if (sysMenu) tv.isActive = XR_FALSE;
 
     float dt = app.lastTime ? float(double(now - app.lastTime) * 1e-9) : 0.0f;
     app.lastTime = now;
@@ -1528,7 +1556,8 @@ void updatePalettes(App& app) {
         auto& out = app.palettes[pi];
         int ri = p.actor && !p.hidden ? scene.modelRig[size_t(p.model)] : -1;
         if (ri < 0) { out.clear(); continue; }
-        f3::rigWorld(scene.rigs[size_t(ri)], app.animTime + p.animPhase, world);
+        if (!(app.combatScene && app.combat.actorPose(int(pi), world)))
+            f3::rigWorld(scene.rigs[size_t(ri)], app.animTime + p.animPhase, world);
         const f3::NifModel& m = scene.models[size_t(p.model)];
         const auto& shapes = app.models[size_t(p.model)];
         out.resize(m.shapes.size());
@@ -1824,6 +1853,96 @@ int placementOfRef(const App& app, uint32_t ref) {
     return -1;
 }
 
+// Personaje, combate y editor de cara: en cuanto están el ESM y los BSA (una vez), antes de la partida nueva
+void initSystems(App& app) {
+    if (app.systemsUp || !app.loadDone || !app.esm || !app.gameData) return;
+    app.systemsUp = true;
+    app.character = std::make_unique<f3::CharacterSystem>(*app.esm);
+    std::string err;
+    if (!app.character->load(&err)) LOGE("personaje: %s", err.c_str());
+    app.character->log = [](const std::string& l) { LOGI("personaje: %s", l.c_str()); };
+    app.combat.init(app.esm, *app.gameData);
+    app.combat.haptic = [&app](float a, float s) { haptic(app, a, int(s * 1000)); };
+    app.combat.onPlayerDeath = [] { LOGI("combate: el jugador ha muerto"); };
+    app.raceMenu.setData(app.esm, app.gameData.get());
+    app.raceMenu.onSexChanged = [&app](bool female) {
+        if (app.character) app.character->setPlayerFemale(female);
+        LOGI("editor de cara: jugador %s", female ? "mujer" : "hombre");
+    };
+    app.game.hooks.actors = app.character.get();
+    app.game.hooks.character = app.character.get();
+    app.game.hooks.combat = app.combat.combat();
+    app.game.hooks.race = &app.raceMenu;
+    app.pip.character = app.character.get();
+    app.pip.requestOpen = [&app]() {
+        // true: ya está resuelto (abierto por el mundo, o no toca abrirlo porque hay otro menú delante)
+        if (app.raceMenu.isOpen()) return true;
+        f3::GameWorld* w = app.game.world();
+        if (!w) return false;  // sin partida: se abre directamente en el personaje
+        return w->openPipBoy() || w->menuOpen();
+    };
+    LOGI("enchufes: personaje, combate y editor de cara listos");
+}
+
+// Cada fotograma, con la partida: personaje y combate
+void updateSystems(App& app, float dt, const XrPosef& head) {
+    if (!app.systemsUp) return;
+    // El combate conoce la celda interior en cuanto está en la GPU
+    bool interior = app.ready && app.loaded && !app.exterior.active();
+    if (interior && !app.combatScene) {
+        app.combat.setScene(&app.loaded->scene, &app.loaded->collision);
+        app.combatScene = true;
+    }
+    if (app.character) {
+        app.character->tick(dt);
+        // Arma del jugador (EquipItem de los guiones o el Pip-Boy): al combate y, si cambia, el modelo de la mano
+        uint32_t w = app.character->playerWeapon();
+        if (w != app.equippedWeapon) {
+            app.equippedWeapon = w;
+            if (w) app.combat.combat()->equipPlayerWeapon(w);
+            else app.combat.combat()->unequipPlayerWeapon();
+            LOGI("combate: el jugador empuña %08X", w);
+        }
+        for (const std::string& n : app.character->takeNotices()) LOGI("personaje: %s", n.c_str());
+    }
+    // Editor de cara: los sticks eligen y cambian, A o el gatillo aceptan, B cierra
+    if (app.raceMenu.isOpen()) {
+        XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+        XrActionStateVector2f mv{XR_TYPE_ACTION_STATE_VECTOR2F}, tv{XR_TYPE_ACTION_STATE_VECTOR2F};
+        gi.action = app.moveAction;
+        xrGetActionStateVector2f(app.session, &gi, &mv);
+        gi.action = app.turnAction;
+        xrGetActionStateVector2f(app.session, &gi, &tv);
+        RaceMenuInput in;
+        const XrVector2f& st = tv.isActive && (std::fabs(tv.currentState.x) + std::fabs(tv.currentState.y) > 0.1f)
+                                   ? tv.currentState : mv.currentState;
+        in.stickX = st.x;
+        in.stickY = st.y;
+        in.select = app.gameInput.select;
+        XrActionStateBoolean b{XR_TYPE_ACTION_STATE_BOOLEAN};
+        gi.action = app.pip.toggleAction;
+        in.back = app.pip.toggleAction != XR_NULL_HANDLE && XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &b)) &&
+                  b.isActive && b.currentState;
+        app.raceMenu.update(dt, head, in);
+    }
+    // Combate: arma de la mano derecha, gatillo y X (después de updateBody)
+    CombatVrInput ci;
+    ci.dt = dt;
+    ci.animTime = app.animTime;
+    std::memcpy(ci.feet, app.player, sizeof(ci.feet));
+    std::memcpy(ci.eye, app.player, sizeof(ci.eye));
+    ci.eye[2] += 120.0f * app.playerScale;
+    ci.weaponShown = app.weaponShown;
+    ci.body = app.body.get();
+    ci.weaponWorld = app.weaponWorld;
+    bool menus = app.game.menuOpen() || app.raceMenu.isOpen() || pipboyCapturesInput(app.pip);
+    ci.trigger = app.fireHeld && !menus ? 1.0f : 0.0f;
+    ci.triggerBlocked = app.aimedDoor >= 0 || app.aimedUsable != 0;
+    ci.reload = app.reloadHeld && !menus;
+    app.combat.update(ci);
+    if (!app.game.active()) app.combat.tickWithoutGame(dt);
+}
+
 void connectGame(App& app) {
     app.game.onMovePlayer = [&app](const std::string& cell, const float pos[3], float yaw) {
         bool same = app.loaded && !app.exterior.active() && strcasecmp(app.loaded->scene.cellEditorId.c_str(), cell.c_str()) == 0;
@@ -1865,6 +1984,16 @@ void connectGame(App& app) {
         app.toddler = toddler;
         LOGI("partida: jugador a escala %.2f%s", scale, toddler ? ", de bebé" : "");
     };
+    app.game.onWorldCreated = [&app](f3::GameWorld& w) {
+        if (app.character) app.character->attachQuests(&w.questDb(), &w.objectivesShown(), &w.objectivesDone());
+    };
+    app.game.onPlayerAge = [&app](bool child) {
+        if (app.character) app.character->setPlayerYoung(child);
+    };
+    app.game.onPlayerYoung = [&app](bool young) {
+        if (app.character) app.character->setPlayerYoung(young);
+    };
+    app.game.onFacesChanged = [] { LOGI("partida: caras cambiadas (se verán al volver a cargar la celda)"); };
     app.game.onEnableRef = [&app](uint32_t ref, bool on) {
         int pi = placementOfRef(app, ref);
         if (pi < 0) {
@@ -1951,6 +2080,7 @@ void renderFrame(App& app) {
     }
     updatePointer(app, fs.predictedDisplayTime);
     {
+        initSystems(app);
         // Partida nueva: en cuanto esté el ESM leído y la celda en la GPU
         if (app.newGame && app.esm && app.ready && !app.game.requested())
             app.game.request(app.esm, app.loaded ? app.loaded->scene.cellEditorId : "Vault101d");
@@ -1963,6 +2093,11 @@ void renderFrame(App& app) {
         app.game.update(app.animTime - animBefore, cellReady, body, -app.playerYaw, head, app.gameInput);
     }
     updateBody(app, fs.predictedDisplayTime, headYaw, headPos, app.animTime - animBefore);
+    {
+        XrPosef head = views[0].pose;
+        head.position = headPos;
+        updateSystems(app, app.animTime - animBefore, head);
+    }
     {
         XrPosef head = views[0].pose;
         head.position = headPos;
@@ -2105,6 +2240,7 @@ void renderFrame(App& app) {
                 float eye[3];
                 stageToWorld(app, views[e].pose.position, eye);
                 drawBody(app, bodyVp, eye);
+                if (app.systemsUp) app.combat.draw(bodyVp.m, eye);
             }
             {
                 bool ext = app.exterior.active();
@@ -2112,6 +2248,7 @@ void renderFrame(App& app) {
                              viewFromPose(views[e].pose);
                 pipboyDraw(app.pip, eyeVp.m);
                 app.game.draw(eyeVp.m);
+                if (app.raceMenu.isOpen()) app.raceMenu.draw(eyeVp.m);
             }
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
 

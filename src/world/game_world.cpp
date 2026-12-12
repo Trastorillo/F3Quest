@@ -806,6 +806,14 @@ void GameWorld::grabbed(uint32_t id, bool grab) {
     if (s && s->script) rt_.runObjectScript(id, s->script, grab ? kBlockOnGrab : kBlockOnRelease, QuestRuntime::kPlayerRef);
 }
 
+bool GameWorld::openPipBoy() {
+    if (hookMenu_ || menuOpen()) return false;
+    hookMenu_ = true;
+    bool opened = hooks_.character->open(GameMenu::kPipboy, 0, [this]() { hookMenu_ = false; });
+    if (!opened) hookMenu_ = false;
+    return opened;
+}
+
 // Menú de un enchufe (editor de cara, libro...). Si el enchufe no lo tiene, un cartel con "Continuar".
 void GameWorld::openHookMenu(GameMenu menu, int arg, const std::string& title, const std::string& text) {
     MenuHooks* h = menu == GameMenu::kRace ? hooks_.race : hooks_.character;
