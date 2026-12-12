@@ -33,6 +33,9 @@
 #include "audio/soundscape.h"
 #include "data/bsa.h"
 #include "world/actor.h"
+#include "world/character.h"
+#include "world/face_editor.h"
+#include "world/facegen.h"
 #include "world/game_world.h"
 #include <memory>
 #include "world/quest.h"
@@ -318,7 +321,7 @@ int opderive(const EsmFile& esm, const QuestDb& db) {
 
 // ---- Inventario de funciones ----
 
-struct Inventory {
+struct FuncInventory {
     std::map<uint16_t, int> calls;       // opcode -> veces en guiones
     std::map<uint16_t, int> conditions;  // opcode -> veces en condiciones
     std::map<uint16_t, int> blocks;      // tipo de bloque -> veces
@@ -513,14 +516,42 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         // contestados solos al cabo de 1 s (botón 0; con --mujer, el 1 en la elección de sexo).
         float total = argc > 3 ? float(std::atof(argv[3])) : 60.0f;
         float step = argc > 4 && argv[4][0] != '-' ? float(std::atof(argv[4])) : 0.05f;
-        bool female = false;
+        bool female = false, plugs = true;
         std::string until = "CG02";  // se para cuando se hace SetStage <until> 0
         for (int i = 3; i < argc; ++i) {
             if (std::string(argv[i]) == "--mujer") female = true;
+            if (std::string(argv[i]) == "--sin-enchufes") plugs = false;
             if (std::string(argv[i]) == "--hasta" && i + 1 < argc) until = argv[++i];
         }
         PartidaView view(esm, argv[2]);
         GameWorld world(esm, db, view);
+        // Enchufes de los otros hilos (src/world/hooks.h): el personaje (valores de actor, inventario, libro
+        // S.P.E.C.I.A.L., habilidades) y el editor de cara sin pantalla. Los menús del personaje se cierran solos
+        // al cabo de 1 s, como los de mensajes. El combate sigue con el de por defecto: sin escena no hay a quién.
+        CharacterSystem character(esm);
+        GameData faceData;
+        std::unique_ptr<RaceMenuAuto> race;
+        if (plugs) {
+            std::string err2;
+            if (!character.load(&err2)) { std::fprintf(stderr, "error: %s\n", err2.c_str()); return 1; }
+            std::string dir = argv[2];
+            size_t sl = dir.find_last_of("/\\");
+            dir = sl == std::string::npos ? "." : dir.substr(0, sl);
+            for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
+                auto a = std::make_unique<BsaArchive>();
+                if (a->open(dir + "/" + n, &err2)) faceData.addArchive(std::move(a));
+            }
+            FaceState::get().reset();
+            race = std::make_unique<RaceMenuAuto>(esm, faceData);
+            race->log = [&](const std::string& l) { std::printf("[%6.2f]   (cara) %s\n", view.t, l.c_str()); };
+            character.attachQuests(&db, &world.objectivesShown(), &world.objectivesDone());
+            GameHooks h;
+            h.actors = &character;
+            h.character = &character;
+            h.race = race.get();
+            world.setHooks(h);
+        }
+        float charMenuTime = 0;
         if (!world.newGame()) return 1;
         const Quest* goal = db.questByEdid(until);
         std::set<uint32_t> announced;
@@ -628,6 +659,17 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         };
         for (; view.t < total; view.t += step) {
             world.tick(step);
+            if (plugs) {
+                character.tick(step);
+                if (character.menus().open()) {
+                    charMenuTime += step;
+                    if (charMenuTime > 1.0f) {
+                        std::printf("[%6.2f]   (piloto) cierra el menú del personaje\n", view.t);
+                        character.closeMenu();
+                        charMenuTime = 0;
+                    }
+                }
+            }
             autopilot();
             if (world.menuOpen()) {
                 menuTime += step;
@@ -671,6 +713,15 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                             world.quests().running(q->formId) ? " (activa)" : "");
         std::printf("\nfrases %d (con voz %d, sin fichero de voz %d), jugador %s\n", view.lines, view.voiced,
                     view.missing, world.playerFemale() ? "mujer" : "hombre");
+        if (plugs) {
+
+            std::printf("personaje: nivel %d, salud %.0f, inventario %zu objetos; cara: %s\n",
+                        character.level(CharacterSystem::kPlayerRef), character.getAV(CharacterSystem::kPlayerRef, 16),
+                        character.playerInventory().items().size(), [&] {
+                            ActorLook l;
+                            return FaceState::get().playerLook(l) ? describeLook(esm, l) : std::string("la del ESM");
+                        }().c_str());
+        }
         std::printf("aún sin hacer: ");
         printCounts(world.unsupported());
         return 0;
@@ -964,7 +1015,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
     }
 
     if (cmd == "opcount") {
-        Inventory inv;
+        FuncInventory inv;
         std::string cellPrefix;
         std::vector<std::string> qs;
         for (int a = 3; a < argc; ++a) {

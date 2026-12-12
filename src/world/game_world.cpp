@@ -7,6 +7,7 @@
 
 #include "script/opcodes.h"
 #include "world/actor.h"
+#include "world/facegen.h"
 
 namespace f3 {
 namespace {
@@ -1650,6 +1651,37 @@ double GameWorld::call(const ScriptCall& c) {
         child_ = argNum(c, 0) < 0;
         log(std::string("  el jugador es ") + (child_ ? "niño" : "adulto"));
         view_.playerAge(child_);
+        if (FaceState::get().agePlayer(esm_, int(argNum(c, 0)))) view_.facesChanged();
+        return 0;
+    }
+    if (f == "SetPCYoung") {
+        bool young = argNum(c, 0) != 0;
+        FaceState::get().setPlayerYoung(young);
+        view_.playerYoung(young);
+        view_.facesChanged();
+        return 0;
+    }
+    if (f == "MatchRace" || f == "MatchFaceGeometry") {
+        // ref.MatchRace src / ref.MatchFaceGeometry src porcentaje: la cara de src pasa al NPC_ de ref
+        uint32_t src = argForm(c, 0), base = refBase(t);
+        const Record* npc = base ? esm_.byFormId(base) : nullptr;
+        if (!npc || npc->type != fourcc("NPC_")) return 0;
+        FaceState& fs = FaceState::get();
+        ActorLook look;
+        bool ok = false;
+        if (src == QuestRuntime::kPlayerRef) {
+            fs.ensurePlayer(esm_);
+            ok = fs.playerLook(look);
+        } else if (uint32_t sb = refBase(src)) {
+            ok = fs.lookFor(esm_, sb, look);
+            if (!ok)
+                if (const Record* r = esm_.byFormId(sb)) ok = readNpcLook(esm_, *r, look);
+        }
+        if (!ok) return 0;
+        if (f == "MatchRace") fs.matchRace(esm_, base, look);
+        else fs.matchFaceGeometry(esm_, base, look, float(argNum(c, 1)));
+        log("  " + f + ": " + name(t) + " copia a " + name(src));
+        view_.facesChanged();
         return 0;
     }
     if (f == "ApplyImageSpaceModifier" || f == "RemoveImageSpaceModifier") {
@@ -1669,13 +1701,13 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "PlaceAtMe") return double(placeAtMe(t, argForm(c, 0), std::max(1, int(argNum(c, 1)))));
-    if (f == "StopLook" || f == "IgnoreCrime" || f == "SetLocationSpecificLoadScreensOnly" || f == "SetPCYoung" ||
+    if (f == "StopLook" || f == "IgnoreCrime" || f == "SetLocationSpecificLoadScreensOnly" ||
         f == "SetNoActivationSound" || f == "ClearNoActivationSound" || f == "KillQuestUpdates" ||
         f == "AutoDisplayObjectives" || f == "Autosave" || f == "ForceSave" || f == "SetQuestObject" ||
         f == "CreateDetectionEvent" || f == "AddAchievement" || f == "SetGhost" || f == "SetDestroyed" ||
         f == "ResetAI" || f == "SetBroadcastState" || f == "ForceRadioStationUpdate" || f == "Ssbmp" ||
-        f == "TriggerScreenBlood" || f == "CastImmediateOnSelf" || f == "UseWeapon" || f == "MatchRace" ||
-        f == "MatchFaceGeometry" || f == "StartRadioConversation" || f == "SetPlayerTeammate") {
+        f == "TriggerScreenBlood" || f == "CastImmediateOnSelf" || f == "UseWeapon" ||
+        f == "StartRadioConversation" || f == "SetPlayerTeammate") {
         // Sin efecto que se note en las gafas (o lo hará otro hilo): se cuentan sin traza
         ++unsupported_[f];
         return 0;
