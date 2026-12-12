@@ -567,6 +567,20 @@ void GameWorld::pressButton(int index) {
         if (!say(menuSpeaker_, QuestRuntime::kPlayerRef, topic) && conversation_ == menuSpeaker_) openTopicMenu(menuSpeaker_);
         return;
     }
+    if (m.kind == MessageBox::kTerminal) {
+        if (index < 0 || size_t(index) >= termItems_.size()) {  // Salir
+            termItems_.clear();
+            return;
+        }
+        TermItem it = termItems_[size_t(index)];
+        uint32_t tref = termRef_, tbase = termBase_;
+        rt_.runResultScript(it.script, tref, "terminal " + name(tbase) + " (" + it.text + ")");
+        if (it.note) hooks_.actors->addNote(it.note);
+        if (menuOpen()) return;  // el guion ha abierto otro menú
+        if (it.submenu) openTerminal(tref, it.submenu);
+        else openTerminal(tref, tbase, it.result);
+        return;
+    }
     if (m.kind == MessageBox::kMessage) button_ = index;
 }
 
@@ -657,8 +671,73 @@ uint32_t GameWorld::freeFurnitureNear(const float pos[3], float r) {
     return pick;
 }
 
+std::vector<uint32_t> GameWorld::usablesInPlayerCell() {
+    std::vector<uint32_t> out;
+    const uint32_t cell = player().cell;
+    for (auto& [id, s] : refs_)
+        if (s.cell == cell && s.enabled && !s.actor && id != QuestRuntime::kPlayerRef &&
+            (s.baseType == fourcc("TERM") || (s.baseType == fourcc("ACTI") && hasActivate(id))))
+            out.push_back(id);
+    return out;
+}
+
+bool GameWorld::isTerminal(uint32_t id) {
+    RefState* s = ref(id);
+    return s && s->baseType == fourcc("TERM");
+}
+
+bool GameWorld::openTerminal(uint32_t ref, uint32_t term, const std::string& shown) {
+    const Record* r = esm_.byFormId(term);
+    if (!r || r->type != fourcc("TERM")) return false;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!esm_.subRecords(*r, subs, scratch)) return false;
+    MessageBox m;
+    m.kind = MessageBox::kTerminal;
+    m.id = term;
+    std::vector<TermItem> all;
+    for (size_t i = 0; i < subs.size(); ++i) {
+        const SubRecord& s = subs[i];
+        if (s.type == fourcc("FULL")) m.title = utf8(s.data, s.size);
+        else if (s.type == fourcc("DESC")) m.text = utf8(s.data, s.size);
+        else if (s.type == fourcc("ITXT")) {
+            all.push_back({});
+            all.back().text = utf8(s.data, s.size);
+        } else if (all.empty()) continue;
+        else if (s.type == fourcc("RNAM")) all.back().result = utf8(s.data, s.size);
+        else if (s.type == fourcc("ANAM") && s.size >= 1) all.back().flags = s.data[0];
+        else if (s.type == fourcc("INAM") && s.size >= 4) all.back().note = rd32(s.data);
+        else if (s.type == fourcc("TNAM") && s.size >= 4) all.back().submenu = rd32(s.data);
+        else if (s.type == fourcc("SCHR")) {
+            i = readScriptSubs(subs, i, all.back().script) - 1;
+        } else if (s.type == fourcc("CTDA")) {
+            Condition c;
+            if (readCondition(s, c)) all.back().conditions.push_back(c);
+        }
+    }
+    termRef_ = ref;
+    termBase_ = term;
+    termItems_.clear();
+    for (TermItem& it : all)
+        if (evalConditions(it.conditions, ref, QuestRuntime::kPlayerRef, rt_)) {
+            m.buttons.push_back(it.text);
+            termItems_.push_back(std::move(it));
+        }
+    if (!shown.empty()) m.text = shown;
+    m.buttons.push_back("Salir");
+    log("  terminal " + name(term) + ": " + std::to_string(termItems_.size()) + " opciones");
+    openMenu(m);
+    return true;
+}
+
 bool GameWorld::defaultActivate(uint32_t id) {
     RefState* s = ref(id);
+    if (s && s->baseType == fourcc("TERM")) return openTerminal(id, s->base);
+    // Activador que se abre y se cierra con su animación (la puerta engranaje del Refugio: su guion llama a Activate)
+    if (s && s->baseType == fourcc("ACTI")) {
+        setOpen(id, !s->open);
+        return true;
+    }
     if (s && s->baseType == fourcc("FURN")) {
         // Sentarse (GetSitting 3): el jugador va al mueble y se queda hasta que se aleja
         for (auto& [oid, o] : refs_)
@@ -919,6 +998,29 @@ std::vector<std::pair<uint32_t, uint32_t>> GameWorld::doorsHere() {
 bool GameWorld::doorLocked(uint32_t door) {
     RefState* s = ref(door);
     return s && s->locked;
+}
+
+uint32_t GameWorld::doorToward(uint32_t cell) {
+    const uint32_t start = player().cell;
+    if (!cell || cell == start) return 0;
+    // Anchura: celda -> (puerta de la celda del jugador por la que se empezó)
+    std::map<uint32_t, uint32_t> firstDoor;
+    std::vector<uint32_t> frontier = {start};
+    firstDoor[start] = 0;
+    while (!frontier.empty()) {
+        std::vector<uint32_t> next;
+        for (uint32_t c : frontier)
+            for (auto& [id, d] : refs_) {
+                if (d.cell != c || !d.teleport || !d.enabled) continue;
+                RefState* to = ref(d.teleport);
+                if (!to || firstDoor.count(to->cell)) continue;
+                firstDoor[to->cell] = c == start ? id : firstDoor[c];
+                if (to->cell == cell) return firstDoor[to->cell];
+                next.push_back(to->cell);
+            }
+        frontier = std::move(next);
+    }
+    return 0;
 }
 
 bool GameWorld::useTeleportDoor(uint32_t door) {
@@ -1451,7 +1553,8 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "GetIsCurrentPackage") return T && T->current == argForm(c, 0);
-    if (f == "GetOpenState") return T && T->baseType == fourcc("DOOR") ? (T->open ? 1 : 3) : 0;  // 1 abierta, 3 cerrada
+    // 1 abierta, 3 cerrada; también muebles y activadores con animación de abrir (el escritorio del supervisor)
+    if (f == "GetOpenState") return T ? (T->open ? 1 : 3) : 0;
     if (f == "GetLocked") return T && T->locked;
     if (f == "GetScale") return t == QuestRuntime::kPlayerRef ? scale_ : 1;
     if (f == "GetObjectiveCompleted") return (double)objectivesDone_.count({argForm(c, 0), uint32_t(argNum(c, 1))});
@@ -1822,6 +1925,7 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "Activate") {
+        if (!activating_.count(t)) log("  " + name(t) + ".Activate");
         // Dentro de su propio OnActivate, "Activate" es hacer lo de siempre (abrir la puerta...)
         if (activating_.count(t)) {
             RefState* a = ref(t);

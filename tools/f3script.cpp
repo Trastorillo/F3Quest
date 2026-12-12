@@ -568,6 +568,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::set<std::pair<uint32_t, uint32_t>> lastShown;
         float anchor[3] = {0, 0, 0};  // dónde estaba el jugador al cambiar los objetivos
         std::set<std::string> chosen;
+        std::map<std::string, int> msgSeen;
         uint32_t lastTarget = 0;
         float lastShot = -10, spin = 0;
         const Quest* cg01 = db.questByEdid("CG01");
@@ -585,6 +586,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 (cg01 && !world.quests().stageDone(cg01->formId, 0)))
                 return;
             uint32_t target = 0;
+            bool objTarget = false;  // destino de un objetivo (marcador...)
+            uint32_t blocked = 0;    // destino ya usado sin éxito ("se activa desde otro sitio")
             for (const auto& k : world.objectivesShown()) {
                 if (world.objectivesDone().count(k) || target) continue;
                 auto qi = db.quests.find(k.first);
@@ -594,8 +597,12 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     for (const auto& tg : o.targets) {
                         if (!world.enabled(tg.ref) || world.combatHooks().isDead(tg.ref)) continue;
                         auto a = activatedAt.find(tg.ref);
-                        if (a != activatedAt.end() && view.t - a->second < 20.0f) continue;
+                        if (a != activatedAt.end() && view.t - a->second < 20.0f) {
+                            if (world.refCell(tg.ref) == world.refCell(QuestRuntime::kPlayerRef) && world.hasActivate(tg.ref)) blocked = tg.ref;
+                            continue;
+                        }
                         target = tg.ref;
+                        objTarget = true;
                         break;
                     }
                 }
@@ -604,6 +611,19 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             world.refPos(QuestRuntime::kPlayerRef, me);
             bool approach = false;  // solo acercarse (le habla él)
             if (!target && committed && !visited.count(committed) && view.t - committedAt < 40.0f) target = committed;
+            // Destino que no se deja usar: probar lo que se puede usar cerca (paneles, terminales, interruptores)
+            if (!target && blocked) {
+                float bp[3], best = 1500.0f * 1500.0f;
+                world.refPos(blocked, bp);
+                for (uint32_t u : world.usablesInPlayerCell()) {
+                    auto a = activatedAt.find(u);
+                    if (u == blocked || (a != activatedAt.end() && view.t - a->second < 60.0f)) continue;
+                    float up[3];
+                    if (!world.refPos(u, up)) continue;
+                    float d = (up[0] - bp[0]) * (up[0] - bp[0]) + (up[1] - bp[1]) * (up[1] - bp[1]);
+                    if (d < best) best = d, target = u;
+                }
+            }
             if (!target) {
                 // Quien quiere hablar: una vez cada 30 s (si no dice nada, se sigue con lo demás)
                 for (uint32_t w : world.wantToTalk()) {
@@ -640,6 +660,10 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 if (undirected)
                     if (uint32_t ch = world.freeFurnitureNear(me, 600.0f)) target = ch, approach = false, sitTarget = true;
             }
+            // Destino en otra celda: primero la puerta que lleva hacia ella
+            uint32_t door = 0;
+            if (target && world.refCell(target) && world.refCell(target) != world.refCell(QuestRuntime::kPlayerRef))
+                if ((door = world.doorToward(world.refCell(target)))) target = door;
             if (!target || !world.refPos(target, to)) return;
             // "Ponte junto a X": si hay un disparador cerca del personaje del objetivo, se va al disparador
             if (world.isActor(target) && !approach)
@@ -659,7 +683,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             // Dianas y criaturas: se dispara desde cerca (una vez por segundo)
             bool shoot = !approach && world.playerWeapon() && world.shootable(target) &&
                          (!world.isActor(target) || world.isCreature(target));
-            bool usable = !approach && !shoot && (world.hasActivate(target) || world.isActor(target) || sitTarget);
+            bool usable = !approach && !shoot && (world.hasActivate(target) || world.isActor(target) || sitTarget ||
+                                                     world.isTerminal(target));
             if (shoot && d < 400.0f) {
                 if (view.t - lastShot >= 1.0f) {
                     lastShot = view.t;
@@ -685,6 +710,17 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 // Ha llegado: mira alrededor despacio (algunos disparadores piden mirar hacia alguien)
                 spin += 0.8f * step;
                 world.setPlayerPos(me, spin);
+                // Un marcador de objetivo al que se llega sin que pase nada: 20 s a los disparadores de alrededor
+                if (objTarget && !usable && !door && !activatedAt.count(target)) {
+                    activatedAt[target] = view.t;
+                    std::memcpy(anchor, me, sizeof(anchor));
+                    visited.clear();
+                }
+            }
+            if (door && d < 90.0f) {
+                std::printf("[%6.2f]   (piloto) el jugador cruza %s\n", view.t, formName(esm, door).c_str());
+                world.useTeleportDoor(door);
+                return;
             }
             auto a = activatedAt.find(target);
             if (usable && d < 90.0f && (a == activatedAt.end() || view.t - a->second >= 20.0f)) {
@@ -712,7 +748,10 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 if (menuTime > 1.0f) {
                     const MessageBox& m = world.menu();
                     int b = female && m.kind == MessageBox::kMessage && m.buttons.size() == 2 ? 1 : 0;
-                    if (m.kind == MessageBox::kDialogue) {
+                    // El mismo mensaje una y otra vez (el menú de "revisar el personaje" al salir): el último botón
+                    if (m.kind == MessageBox::kMessage && ++msgSeen[m.title + "|" + m.text] > 2)
+                        b = int(m.buttons.size()) - 1;
+                    if (m.kind == MessageBox::kDialogue || m.kind == MessageBox::kTerminal) {
                         b = int(m.buttons.size()) - 1;
                         for (size_t i = 0; i < m.buttons.size(); ++i)
                             if (!chosen.count(m.title + "|" + m.buttons[i])) {

@@ -32,7 +32,7 @@ struct SpeechLine {
 
 // Caja de mensaje (MESG), o un menú que todavía no existe (editor de cara, vídeo...) con un botón para seguir
 struct MessageBox {
-    enum Kind { kMessage, kNotification, kDialogue, kPlaceholder } kind = kMessage;
+    enum Kind { kMessage, kNotification, kDialogue, kPlaceholder, kTerminal } kind = kMessage;
     uint32_t id = 0;
     std::string title, text;
     std::vector<std::string> buttons;  // vacío en las notificaciones
@@ -140,6 +140,10 @@ public:
     // Mueble libre (FURN, nadie sentado) más cercano a pos dentro de r unidades, en la celda del jugador; 0 si no hay
     uint32_t freeFurnitureNear(const float pos[3], float r);
     bool playerSitting() const { return player().sittingOn != 0; }
+    // Se usa sin guion: terminal o mueble
+    bool isTerminal(uint32_t ref);
+    // Lo que se puede usar en la celda del jugador (guion con OnActivate o terminal), activado y sin ser personaje
+    std::vector<uint32_t> usablesInPlayerCell();
     bool inCharGen() const { return inCharGen_; }
     bool playerChild() const { return child_; }
     bool enabled(uint32_t ref);
@@ -158,6 +162,9 @@ public:
     std::vector<std::pair<uint32_t, uint32_t>> doorsHere();  // (puerta, celda de destino)
     // El jugador cruza una puerta con destino (XTEL): MoveTo al otro lado. false si no tiene destino o está cerrada.
     bool useTeleportDoor(uint32_t door);
+    // Puerta con destino de la celda del jugador por la que se va (camino más corto de puertas) a la celda dada;
+    // 0 si ya está en ella o no hay camino
+    uint32_t doorToward(uint32_t cell);
     bool doorLocked(uint32_t door);
 
     // WorldHost
@@ -259,6 +266,18 @@ private:
     bool infoUsable(const DialogInfo& in, uint32_t speaker, uint32_t target);
     void showMessage(uint32_t mesg);
     void openMenu(const MessageBox& m);
+    // Terminales (TERM): menú con las opciones visibles; cada una corre su guion, enseña su texto, añade su nota
+    // o abre otro terminal. La última opción sale.
+    struct TermItem {
+        std::string text, result;
+        uint8_t flags = 0;
+        uint32_t note = 0, submenu = 0;
+        ScriptCode script;
+        std::vector<Condition> conditions;
+    };
+    bool openTerminal(uint32_t ref, uint32_t term, const std::string& shown = std::string());
+    uint32_t termRef_ = 0, termBase_ = 0;
+    std::vector<TermItem> termItems_;   // las visibles, en el orden de los botones
     void moveTo(uint32_t who, uint32_t marker, const float offset[3]);
     const Package* package(uint32_t id);
     void evaluatePackage(uint32_t actor);
