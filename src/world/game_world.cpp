@@ -1060,6 +1060,12 @@ std::vector<uint32_t> GameWorld::usables() {
             hasActivate(id))
             out.push_back(id);
     }
+    // Terminales y muebles (sentarse) se usan sin guion
+    const uint32_t cell = player().cell;
+    for (auto& [id, s] : refs_)
+        if (s.cell == cell && s.enabled && !s.script &&
+            (s.baseType == fourcc("TERM") || s.baseType == fourcc("FURN")))
+            out.push_back(id);
     return out;
 }
 

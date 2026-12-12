@@ -351,6 +351,7 @@ struct App {
     bool systemsUp = false, combatScene = false;
     bool fireHeld = false, reloadHeld = false;
     uint32_t equippedWeapon = 0;
+    uint32_t weaponModel = 0;  // arma cuyo modelo lleva la mano (0: la de 10 mm con la que se monta el cuerpo)
     // Rendimiento: se escribe en el registro cada 5 s (ms de CPU por fotograma, intervalo entre fotogramas,
     // colocaciones pintadas y descartadas por ojo)
     struct Perf {
@@ -1707,7 +1708,8 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         in.grip[h] = 0.15f + 0.85f * squeeze;
         in.thumb[h] = thumbTouch ? 1.0f : 0.0f;
     }
-    in.weaponDrawn = b.hasWeapon();
+    // En la partida, solo con un arma equipada (de niño no hay); sin partida, la de 10 mm como siempre
+    in.weaponDrawn = b.hasWeapon() && (!app.game.active() || app.equippedWeapon != 0);
     in.vel[0] = app.moveVel[0];
     in.vel[1] = app.moveVel[1];
     in.dt = dt;
@@ -1884,6 +1886,35 @@ void initSystems(App& app) {
     LOGI("enchufes: personaje, combate y editor de cara listos");
 }
 
+// Cambia el modelo del arma de la mano derecha (EquipItem de un WEAP): lo lee, sube sus texturas nuevas y sus formas
+void swapWeaponModel(App& app, uint32_t weap) {
+    app.weaponModel = weap;
+    const f3::Record* r = app.esm->byFormId(weap);
+    if (!r) return;
+    std::string edid = app.esm->editorId(*r), why;
+    f3::PlayerBody& b = *app.body;
+    size_t oldTextures = b.textures.size();
+    if (!f3::loadPlayerWeapon(*app.esm, *app.gameData, edid, b, &why)) {
+        LOGE("arma: %s", why.c_str());
+        return;
+    }
+    std::vector<uint8_t> buf;
+    for (size_t i = oldTextures; i < b.textures.size(); ++i) {
+        f3::Image im;
+        if (app.gameData->read(b.textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), im, 1024);
+        app.bodyTextures.push_back(makeTexture(im));
+    }
+    for (GpuShape& g : app.weaponShapes) {
+        glDeleteVertexArrays(1, &g.vao);
+        glDeleteBuffers(1, &g.vbo);
+        glDeleteBuffers(1, &g.ibo);
+    }
+    app.weaponShapes.clear();
+    for (size_t si = 0; si < b.weapon.shapes.size(); ++si)
+        app.weaponShapes.push_back(makeGpuShape(b.weapon.shapes[si], int(si), false, b.weaponTexture[si]));
+    LOGI("arma en la mano: %s, %zu formas", edid.c_str(), b.weapon.shapes.size());
+}
+
 // Cada fotograma, con la partida: personaje y combate
 void updateSystems(App& app, float dt, const XrPosef& head) {
     if (!app.systemsUp) return;
@@ -1903,6 +1934,9 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
             else app.combat.combat()->unequipPlayerWeapon();
             LOGI("combate: el jugador empuña %08X", w);
         }
+        // Modelo del arma en la mano: se cambia cuando nadie más lee los BSA (sin carga ni exterior en marcha)
+        if (w && w != app.weaponModel && app.bodyUp && app.body && app.loadDone && !app.exterior.active())
+            swapWeaponModel(app, w);
         for (const std::string& n : app.character->takeNotices()) LOGI("personaje: %s", n.c_str());
     }
     // Editor de cara: los sticks eligen y cambian, A o el gatillo aceptan, B cierra
@@ -1977,7 +2011,17 @@ void connectGame(App& app) {
     app.game.onSetOpenState = [&app](uint32_t ref, bool open) {
         if (!app.loaded || app.exterior.active()) return;
         for (f3::Door& d : app.loaded->scene.doors)
-            if (d.refId == ref && !d.teleport) setDoorOpen(app, d, open);
+            if (d.refId == ref) {
+                if (!d.teleport) setDoorOpen(app, d, open);
+                return;
+            }
+        // No es una puerta (la puerta engranaje del Refugio, el escritorio del supervisor): de momento, abierta =
+        // se quita de en medio (sin pintarla ni chocar con ella) en vez de animarla
+        int pi = placementOfRef(app, ref);
+        if (pi < 0) return;
+        app.loaded->scene.placements[size_t(pi)].hidden = open;
+        app.loaded->collision.setEnabled(pi, !open);
+        LOGI("partida: %08X %s (sin animación)", ref, open ? "abierta" : "cerrada");
     };
     app.game.onPlayerScale = [&app](float scale, bool toddler) {
         app.playerScale = std::clamp(scale, 0.2f, 1.5f);
