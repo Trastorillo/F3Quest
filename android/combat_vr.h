@@ -1,0 +1,70 @@
+// Combate en las gafas: une el combate del mundo (src/world/combat) con el mando derecho, el sonido y la imagen.
+//   - Cada fotograma toma la pose del arma de la mano derecha (PlayerBody + nodo Weapon), el gatillo y X (recargar)
+//     y se los da al combate; hace sonar sus sonidos (f3a::sound) y vibrar el mando (función haptic).
+//   - Pinta los fogonazos, los impactos, la sangre y las trazadoras, y tiñe la vista de rojo al recibir daño.
+//   - Da la pose de los personajes que el combate anima (correr, atacar, caer muertos).
+// main.cpp la llama; ver la lista de llamadas en combat_vr.cpp (arriba del todo).
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <vector>
+
+#include "data/nif.h"
+
+namespace f3 {
+class EsmFile;
+class GameData;
+struct CellScene;
+class CollisionWorld;
+class CombatWorld;
+struct PlayerBody;
+}  // namespace f3
+
+struct CombatVrInput {
+    float dt = 0;
+    float animTime = 0;           // app.animTime (reloj de las animaciones de la escena)
+    float feet[3] = {0, 0, 0};    // pies del jugador (mundo del juego)
+    float eye[3] = {0, 0, 0};     // ojos (mundo del juego)
+    bool weaponShown = false;     // app.weaponShown: el arma está en la mano derecha y se pinta
+    const f3::PlayerBody* body = nullptr;
+    f3::NifXform weaponWorld;     // app.weaponWorld
+    float trigger = 0;            // gatillo derecho (0-1)
+    bool triggerBlocked = false;  // el gatillo apunta a una puerta o a un objeto que se usa
+    bool reload = false;          // X (con el Pip-Boy cerrado)
+};
+
+class CombatVr {
+public:
+    CombatVr();
+    ~CombatVr();
+
+    // Con el ESM y los BSA ya abiertos (una vez)
+    void init(std::shared_ptr<const f3::EsmFile> esm, const f3::GameData& data);
+    // El combate (para GameWorld: hooks.combat = combat(); y para equipar armas)
+    f3::CombatWorld* combat();
+    // Celda nueva del jugador (o nullptr, nullptr al salir o en el exterior)
+    void setScene(f3::CellScene* scene, f3::CollisionWorld* cw);
+    // Cada fotograma, después de updateBody (necesita app.weaponWorld). Llama a CombatWorld::playerInput; el tick del
+    // combate lo hace GameWorld (CombatHooks::tick) o, si no hay partida, tickWithoutGame.
+    void update(const CombatVrInput& in);
+    void tickWithoutGame(float dt);
+    // updatePalettes: si devuelve true, world ya trae la pose (si no, rigWorld como siempre)
+    bool actorPose(int placement, std::vector<f3::NifXform>& world);
+    // ¿El arma dispara con el gatillo? (true: el gatillo no debe abrir puertas mientras se apunta a un enemigo)
+    bool weaponReady() const;
+
+    void initGl();
+    // Por ojo, después de pintar la escena: efectos en el mundo (worldToClip = proyección · vista · mundo->STAGE)
+    // y el tinte rojo a toda la vista
+    void draw(const float worldToClip[16], const float eyeWorld[3]);
+
+    // Vibración del mando derecho (main.cpp: haptic(app, amplitud, ms))
+    std::function<void(float amplitude, float seconds)> haptic;
+    // El jugador ha muerto (main.cpp o GameWorld deciden: cargar, volver al lanzador...)
+    std::function<void()> onPlayerDeath;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> d;
+};

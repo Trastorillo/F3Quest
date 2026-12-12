@@ -56,6 +56,25 @@ public:
     // la celda del jugador y sus vecinas.
     void pushOut(float pos[3]) const;
 
+    // --- Consultas de rayo y cilindros que se mueven (combate, src/world/combat.*) ---
+    struct RayHit {
+        float t = 0;                 // distancia desde el origen
+        float n[3] = {0, 0, 1};      // normal de lo tocado (hacia el rayo)
+        int placement = -1;          // colocación tocada
+    };
+    // Rayo (dir unitario) contra la geometría que choca: el primer impacto a menos de maxDist
+    bool raycast(const float o[3], const float dir[3], float maxDist, RayHit& hit) const;
+    // Rayo contra los cilindros de los personajes (sin contar ignorePlacement): el más cercano
+    bool raycastActors(const float o[3], const float dir[3], float maxDist, RayHit& hit, int ignorePlacement = -1) const;
+    // ¿Se ve b desde a? (sin geometría en medio)
+    bool lineOfSight(const float a[3], const float b[3]) const;
+    // Un personaje se mueve (sin volver a medir su modelo) o deja de estorbar (muerto). Lo recuerda aunque se
+    // vuelva a llamar a setActors.
+    void updateActor(int placement, const float pos[3]);
+    void setActorSolid(int placement, bool solid);
+    // Cilindro de la colocación de un personaje; false si no lo tiene
+    bool actorCylinderOf(int placement, float pos[3], float& radius, float& height) const;
+
 private:
     struct Tri {
         float a[3], b[3], c[3];
@@ -66,7 +85,9 @@ private:
     struct Actor {
         float x, y, z, radius, height;
         int placement;
+        bool solid = true;
     };
+    std::vector<int> nonSolid_;  // colocaciones que no estorban (personajes muertos)
     std::vector<Actor> actors_;
     std::vector<uint8_t> off_;  // por colocación: 1 si está desactivada
     static constexpr float kCell = 128.0f;
