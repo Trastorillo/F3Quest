@@ -62,6 +62,11 @@ struct PlayerBody {
 
 // Monta el cuerpo a partir del NPC_ Player (00000007) y el mono VaultSuit101. why: motivo si falla.
 bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, std::string* why = nullptr);
+// Igual, con la ropa que lleva puesta el jugador (ARMO, en orden: CharacterSystem::playerOutfit()) en vez del mono.
+// Lo que no cubre esa ropa lo pone el NPC_ Player (Pip-Boy y guante) o la raza (cuerpo y manos). Hay que llamarlo
+// otra vez cuando CharacterSystem::takeBodyDirty() lo diga (y volver a cargar la locomoción y el arma).
+bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, const std::vector<uint32_t>& outfit,
+                     std::string* why = nullptr);
 
 // Animaciones de andar y de agacharse (de pie y sneak). Después de buildPlayerBody. why: las que falten.
 bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why = nullptr);

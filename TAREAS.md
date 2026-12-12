@@ -18,6 +18,7 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 |---|---|---|---|---|
 | CG01 «Baby Steps»: del final de CG00 al primer año (pantalla del salto de tiempo, jugador bebé, paquetes de IA mínimos) | Claude (hilo cg01) | `claude/cg01-48f73e` | Hecho en el PC (`f3info partida` llega a `SetStage CG02 0`); APK instalado, falta probarlo en las gafas | `src/world/game_world.*`, `src/script/quest_runtime.cpp`, `android/main.cpp`, `android/game_vr.*`, `tools/f3script.cpp` |
 | Exterior jugable: 1) clima y hora ✔; 2) NPC y criaturas animados y luces ✔; 3) árboles lejanos, LOD y suelo ✔ (los tres, falta probarlos en las gafas); 4) rendimiento | Claude (hilo exterior) | `claude/exterior-016dce` | Bloques 1, 2 y 3 hechos, esperando prueba | `src/world/exterior.*`, `src/world/weather.*`, `android/exterior_gl.*`, `src/audio/*`, `android/audio_android.*`, `tools/*`, `EXTERIORES.md` |
+| Personaje: valores de actor (S.P.E.C.I.A.L., habilidades, salud, PA, nivel), inventario y contenedores, libro S.P.E.C.I.A.L., habilidades destacadas y Pip-Boy (ESTADO, OBJETOS, DATOS) | Claude (hilo personaje) | `claude/personaje-808f29` | Hecho en el PC (`f3info personaje`, `stats`, `inventario`, `menu`); APK compila; faltan los enganches en `game_world`/`main.cpp` (los hace infancia) y probarlo en las gafas | `src/world/player_stats.*`, `inventory.*`, `character.*`, `char_menus.*`, `esm_text.h`, `player_body.*` (solo la API de la ropa), `android/pipboy.*`, `tools/f3personaje.cpp` |
 
 ## Hecho y en `main`
 

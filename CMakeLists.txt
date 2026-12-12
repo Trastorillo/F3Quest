@@ -25,6 +25,10 @@ add_library(f3data STATIC
     src/script/vm.cpp
     src/script/quest_runtime.cpp
     src/world/game_world.cpp
+    src/world/player_stats.cpp
+    src/world/inventory.cpp
+    src/world/character.cpp
+    src/world/char_menus.cpp
     src/world/hooks.cpp)
 target_include_directories(f3data PUBLIC src)
 # Hilo de carga de los exteriores
@@ -64,5 +68,5 @@ endif()
 
 # Órdenes de f3info para los exteriores
 if(NOT ANDROID)
-    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp)
+    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3personaje.cpp)
 endif()
