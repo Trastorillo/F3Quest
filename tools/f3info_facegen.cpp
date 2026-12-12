@@ -1,0 +1,270 @@
+// Órdenes de f3info para FaceGen (caras).
+//   f3info facegen <Data> <NPC_ EditorID>...   monta cada NPC con y sin FaceGen y dice de dónde sale la textura
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+#include "data/dds.h"
+#include "preview.h"
+#include <memory>
+#include <string>
+
+#include "data/bsa.h"
+#include "data/esm.h"
+#include "world/actor.h"
+#include "world/cell.h"
+#include "world/face_editor.h"
+#include "world/facegen.h"
+
+using namespace f3;
+
+namespace {
+
+bool openFace(const std::string& dir, EsmFile& esm, GameData& gd) {
+    std::string err;
+    if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return false; }
+    for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
+        auto a = std::make_unique<BsaArchive>();
+        if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return false; }
+        gd.addArchive(std::move(a));
+    }
+    return true;
+}
+
+// f3info facegen-egt <Data> <NPC>...: compara el mapa de detalle del juego (facemods) con Σ FGTS·EGT, con y sin
+// voltear las filas y restando o no la cara media de la raza. Ajusta detalle = a + b·suma (recta) por canal.
+int egtCheck(int argc, char** argv) {
+    if (argc < 4) return 2;
+    EsmFile esm;
+    GameData gd;
+    if (!openFace(argv[2], esm, gd)) return 1;
+    for (int i = 3; i < argc; ++i) {
+        const Record* r = esm.byEditorId(argv[i]);
+        ActorLook l;
+        if (!r || !readNpcLook(esm, *r, l)) { std::printf("%s: no\n", argv[i]); continue; }
+        RaceInfo ri;
+        readRace(esm, l.race, ri);
+        Image fm;
+        std::string src;
+        if (!faceDetailMap(gd, "characters\\head\\headhuman.nif", l.face, r->formId, l.race, l.female, fm, &src) ||
+            src == "egt") { std::printf("%s: sin facemods\n", argv[i]); continue; }
+        std::string head = l.female ? "characters\\head\\headfemale.nif" : "characters\\head\\headhuman.nif";
+        auto egt = FaceGenLibrary::get().egt(gd, head);
+        if (!egt || egt->w != fm.width) { std::printf("%s: EGT %dx%d, facemods %dx%d\n", argv[i], egt ? egt->w : 0, egt ? egt->h : 0, fm.width, fm.height); continue; }
+        std::printf("== %s (%s)\n", argv[i], src.c_str());
+        for (int rel = 0; rel < 2; ++rel)
+            for (int flip = 0; flip < 2; ++flip) {
+                float ts[kFaceTS];
+                for (int k = 0; k < kFaceTS; ++k) ts[k] = l.face.ts[k] - (rel ? ri.face[l.female ? 1 : 0].ts[k] : 0.0f);
+                std::vector<float> s;
+                egt->sum(ts, s, flip != 0);
+                std::printf("  %s, %s:", rel ? "menos la raza" : "absoluto", flip ? "filas volteadas" : "filas tal cual");
+                for (int c = 0; c < 3; ++c) {
+                    double n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+                    for (size_t p = 0; p < size_t(fm.width) * size_t(fm.height); ++p) {
+                        double x = s[p * 3 + size_t(c)], y = fm.rgba[p * 4 + size_t(c)];
+                        n += 1; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+                    }
+                    double cov = sxy / n - sx / n * sy / n, vx = sxx / n - sx / n * sx / n, vy = syy / n - sy / n * sy / n;
+                    double b = vx > 0 ? cov / vx : 0, a = sy / n - b * sx / n;
+                    double corr = vx > 0 && vy > 0 ? cov / std::sqrt(vx * vy) : 0;
+                    std::printf("  %c r=%.3f a=%.1f b=%.3f", "RGB"[c], corr, a, b);
+                }
+                std::printf("\n");
+            }
+    }
+    return 0;
+}
+
+}  // namespace
+
+int faceCommand(const std::string& cmd, int argc, char** argv) {
+    if (cmd == "facegen-egt") return egtCheck(argc, argv);
+    if (cmd == "caraeditor") {
+        // f3info caraeditor <Data>: abre el editor con el jugador, cambia unas filas, lo guarda en FaceState,
+        // vuelve a montar al jugador, prueba AgeRace, SetPCYoung, MatchRace y guardar/cargar
+        EsmFile esm;
+        GameData gd;
+        if (!openFace(argv[2], esm, gd)) return 1;
+        FaceState& fs = FaceState::get();
+        fs.reset();
+        fs.ensurePlayer(esm);
+        ActorLook pl;
+        fs.playerLook(pl);
+        std::printf("jugador del ESM: %s\n", describeLook(esm, pl).c_str());
+        FaceEditor ed(esm, gd);
+        ed.begin(pl);
+        std::printf("%zu filas\n", ed.rows().size());
+        for (size_t i = 0; i < ed.rows().size() && i < 12; ++i)
+            std::printf("  %s %-32s %s\n", int(i) == ed.selected() ? ">" : " ", ed.rows()[i].label.c_str(), ed.valueText(i).c_str());
+        // Raza siguiente, mujer, cara al azar 3, otro pelo, color 2, nariz +1
+        ed.change(+1);                    // raza
+        ed.move(+1); ed.change(+1);       // sexo
+        ed.move(+1); for (int k = 0; k < 3; ++k) ed.change(+1);  // cara
+        ed.move(+1); ed.change(+1);       // pelo
+        ed.move(+1); ed.change(+1); ed.change(+1);  // color
+        for (int k = 0; k < 60 && ed.rows()[size_t(ed.selected())].label.find("Nose - short") == std::string::npos; ++k) ed.move(+1);
+        for (int k = 0; k < 4; ++k) ed.change(+1);
+        std::printf("fila %s = %s\n", ed.rows()[size_t(ed.selected())].label.c_str(), ed.valueText(size_t(ed.selected())).c_str());
+        fs.setPlayerLook(ed.look());
+        fs.playerLook(pl);
+        std::printf("tras el editor: %s\n", describeLook(esm, pl).c_str());
+        const Record* player = esm.byFormId(kFacePlayerNpc);
+        ActorBuilder ab(esm, gd);
+        NifModel m;
+        std::string key, why;
+        float scale = 1;
+        ActorRig rig;
+        bool ok = ab.build(*player, m, key, scale, rig, &why);
+        std::printf("montar al jugador: %s, %zu formas, altura %.2f, textura: %s\n", ok ? "bien" : why.c_str(),
+                    m.shapes.size(), scale, ab.lastFaceSource().c_str());
+        uint32_t rev = fs.revision();
+        std::printf("AgeRace -1: %s", fs.agePlayer(esm, -1) ? "cambia" : "no cambia");
+        fs.playerLook(pl);
+        std::printf(" -> %s\n", describeLook(esm, pl).c_str());
+        fs.setPlayerYoung(true);
+        ActorLook young;
+        fs.lookFor(esm, kFacePlayerNpc, young);
+        std::printf("SetPCYoung 1: %s\n", describeLook(esm, young).c_str());
+        ok = ab.build(*player, m, key, scale, rig, &why);
+        std::printf("montar al jugador niño: %s, altura %.2f\n", ok ? "bien" : why.c_str(), scale);
+        std::printf("AgeRace 1: %s\n", fs.agePlayer(esm, 1) ? "cambia" : "no cambia");
+        if (const Record* dad = esm.byEditorId("MQDad")) {
+            fs.matchRace(esm, dad->formId, pl);
+            fs.matchFaceGeometry(esm, dad->formId, pl, 50);
+            ActorLook dl;
+            fs.lookFor(esm, dad->formId, dl);
+            std::printf("MatchRace/MatchFaceGeometry de MQDad: %s\n", describeLook(esm, dl).c_str());
+            ab.build(*dad, m, key, scale, rig, &why);
+            std::printf("  textura de MQDad: %s\n", ab.lastFaceSource().c_str());
+        }
+        {
+            // Rehacer en una celda los personajes cambiados (el jugador no está en ella; los Papás de CG sí)
+            CellScene sc;
+            std::string e2;
+            if (buildCell(esm, gd, "Vault101d", sc, &e2)) {
+                std::vector<uint32_t> bases;
+                for (const Placement& p : sc.placements)
+                    if (p.actor) {
+                        const Record* b = esm.byFormId(p.baseId);
+                        if (b && esm.editorId(*b).find("Dad") != std::string::npos &&
+                            std::find(bases.begin(), bases.end(), p.baseId) == bases.end()) {
+                            bases.push_back(p.baseId);
+                            fs.matchRace(esm, p.baseId, pl);
+                        }
+                    }
+                size_t t0 = 0, models = sc.models.size();
+                auto changed = refreshActors(esm, gd, sc, bases, &t0);
+                std::printf("Vault101d: %zu Papás, %zu modelos nuevos (había %zu), %zu texturas nuevas\n", bases.size(),
+                            changed.size(), models, sc.textures.size() - t0);
+            }
+        }
+        std::printf("cambiados desde la revisión %u:", rev);
+        for (uint32_t b : fs.changedSince(rev)) std::printf(" %08X", b);
+        std::string saved = fs.save();
+        fs.reset();
+        bool loaded = fs.load(saved);
+        std::printf("\nguardar y cargar: %zu bytes, %s, igual: %s\n", saved.size(), loaded ? "bien" : "MAL",
+                    fs.save() == saved ? "sí" : "NO");
+        return 0;
+    }
+    if (cmd == "facegen-nif") {
+        // f3info facegen-nif <Data> <ruta.nif>...: vértices de cada forma y del .egm de al lado
+        EsmFile esm;
+        GameData gd;
+        if (!openFace(argv[2], esm, gd)) return 1;
+        for (int i = 3; i < argc; ++i) {
+            std::string k = BsaArchive::normalize(argv[i]);
+            if (k.rfind("meshes\\", 0) != 0) k = "meshes\\" + k;
+            std::vector<uint8_t> b;
+            NifModel m;
+            if (!gd.read(k, b) || !loadNif(b.data(), b.size(), m)) { std::printf("%s: no\n", k.c_str()); continue; }
+            auto egm = FaceGenLibrary::get().egm(gd, k);
+            std::printf("%s: egm %u vértices\n", k.c_str(), egm ? egm->nv : 0);
+            for (const NifShape& sh : m.shapes)
+                std::printf("  %s: %zu vértices (%zu crudos), %s\n", sh.name.c_str(), sh.positions.size() / 3,
+                            sh.rawPositions.size() / 3, sh.skinned ? "con piel" : "rígida");
+        }
+        return 0;
+    }
+    if (cmd != "facegen") return -1;
+    if (argc < 4) return 2;
+    std::string dir = argv[2], err, outDir;
+    // --png <carpeta>: además, una imagen de la cara con y sin FaceGen
+    for (int i = 3; i + 1 < argc; ++i)
+        if (std::string(argv[i]) == "--png") { outDir = argv[i + 1]; argc = i; break; }
+    EsmFile esm;
+    if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    GameData gd;
+    for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
+        auto a = std::make_unique<BsaArchive>();
+        if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        gd.addArchive(std::move(a));
+    }
+    if (auto c = FaceGenLibrary::get().controls(gd))
+        std::printf("si.ctl: %zu controles de geometría simétrica, %zu asimétrica, %zu de textura\n", c->gs.size(),
+                    c->ga.size(), c->ts.size());
+    for (int i = 3; i < argc; ++i) {
+        const Record* r = esm.byEditorId(argv[i]);
+        if (!r || r->type != fourcc("NPC_")) { std::printf("%s: no es un NPC_\n", argv[i]); continue; }
+        ActorLook look;
+        readNpcLook(esm, *r, look);
+        std::printf("== %s %08X: %s\n", argv[i], r->formId, describeLook(esm, look).c_str());
+        for (int fg = 0; fg < 2; ++fg) {
+            ActorBuilder ab(esm, gd);
+            ab.setFaceGen(fg != 0);
+            NifModel m;
+            std::string key, why;
+            float scale = 1;
+            ActorRig rig;
+            if (!ab.build(*r, m, key, scale, rig, &why)) { std::printf("  sin montar: %s\n", why.c_str()); continue; }
+            std::printf("  %s: %zu formas, textura de la cara: %s\n", fg ? "con FaceGen" : "por defecto", m.shapes.size(),
+                        fg ? (ab.lastFaceSource().empty() ? "(ninguna)" : ab.lastFaceSource().c_str()) : "la de la raza");
+            if (!outDir.empty()) {
+                // Vista previa de la cara: solo la cabeza, la cámara delante (el actor mira a +Y)
+                ActorBuilder hb(esm, gd);
+                hb.setFaceGen(fg != 0);
+                NifModel hm;
+                if (!hb.build(*r, hm, key, scale, rig, &why, nullptr, nullptr, true)) continue;
+                CellScene sc;
+                float zmin = 1e9f, zmax = -1e9f;
+                for (const NifShape& sh : hm.shapes)
+                    for (size_t v = 2; v < sh.positions.size(); v += 3) {
+                        zmin = std::min(zmin, sh.positions[v]);
+                        zmax = std::max(zmax, sh.positions[v]);
+                    }
+                std::vector<int> st;
+                std::vector<Image> imgs;
+                for (const NifShape& sh : hm.shapes) {
+                    std::string t = BsaArchive::normalize(sh.diffuse);
+                    if (!t.empty() && t.rfind("textures\\", 0) != 0) t = "textures\\" + t;
+                    st.push_back(int(sc.textures.size()));
+                    sc.textures.push_back(t);
+                    Image im;
+                    std::vector<uint8_t> b;
+                    if (gd.read(t, b)) decodeDds(b.data(), b.size(), im, 512);
+                    imgs.push_back(std::move(im));
+                }
+                sc.models.push_back(std::move(hm));
+                sc.modelKeys.push_back(key);
+                sc.shapeTexture.push_back(st);
+                sc.modelRig.push_back(-1);
+                Placement pl{};
+                pl.model = 0;
+                for (int k = 0; k < 16; ++k) pl.m[k] = (k % 5 == 0) ? 1.0f : 0.0f;
+                pl.radius = 1e6f;
+                sc.placements.push_back(pl);
+                sc.ambient[0] = sc.ambient[1] = sc.ambient[2] = 0.45f;
+                sc.directional[0] = sc.directional[1] = sc.directional[2] = 0.8f;
+                sc.directionalDir[0] = 0.3f; sc.directionalDir[1] = 1.0f; sc.directionalDir[2] = 0.5f;
+                sc.hasCellLighting = true;
+                float zc = zmax - 0.45f * (zmax - zmin < 40 ? zmax - zmin : 30.0f);
+                PreviewCamera cam{{0, 38, zc}, 3.14159265f, 0, 40};
+                std::string png = outDir + "/" + argv[i] + (fg ? "_facegen.png" : "_defecto.png");
+                if (renderPreview(sc, imgs, cam, 320, 320, png)) std::printf("    -> %s\n", png.c_str());
+            }
+        }
+    }
+    return 0;
+}

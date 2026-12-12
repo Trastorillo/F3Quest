@@ -20,3 +20,5 @@ target_sources(f3quest PRIVATE exterior_gl.cpp)
 
 # Combate en las gafas (fogonazos, impactos, destello rojo, sonidos y vibración del combate)
 target_sources(f3quest PRIVATE combat_vr.cpp)
+# Editor de cara (ShowRaceMenu) con la vista previa de la cabeza
+target_sources(f3quest PRIVATE race_menu.cpp)

@@ -15,6 +15,8 @@ add_library(f3data STATIC
     src/world/collision.cpp
     src/world/door_anim.cpp
     src/world/actor.cpp
+    src/world/facegen.cpp
+    src/world/face_editor.cpp
     src/world/player_body.cpp
     src/world/exterior.cpp
     src/world/weather.cpp
@@ -72,5 +74,5 @@ endif()
 
 # Órdenes de f3info para los exteriores
 if(NOT ANDROID)
-    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3personaje.cpp tools/f3combat.cpp)
+    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3personaje.cpp tools/f3combat.cpp tools/f3info_facegen.cpp)
 endif()
