@@ -118,6 +118,7 @@ public:
     bool menuOpen() const { return hookMenu_ || menu_.kind != MessageBox::kNotification && !menu_.buttons.empty(); }
     const MessageBox& menu() const { return menu_; }
     bool controlsEnabled() const { return controls_; }
+    bool fightingEnabled() const { return fightControls_; }
     uint32_t playerCellId() const { return player().cell; }
     std::string cellName(uint32_t cell) const;
     QuestRuntime& quests() { return rt_; }
@@ -136,6 +137,9 @@ public:
     // false si no se puede (no lo lleva, es un bebé o ya hay un menú abierto).
     bool openPipBoy();
     const QuestDb& questDb() const { return db_; }
+    // Mueble libre (FURN, nadie sentado) más cercano a pos dentro de r unidades, en la celda del jugador; 0 si no hay
+    uint32_t freeFurnitureNear(const float pos[3], float r);
+    bool playerSitting() const { return player().sittingOn != 0; }
     bool inCharGen() const { return inCharGen_; }
     bool playerChild() const { return child_; }
     bool enabled(uint32_t ref);
@@ -196,6 +200,7 @@ private:
         float teleportPos[6] = {0, 0, 0, 0, 0, 0};
         uint32_t talkingActor = 0;  // SetTalkingActivatorActor
         uint32_t sittingOn = 0;   // mueble en el que está sentado
+        uint32_t furnitureGoal = 0;  // mueble libre al que va (paquete de buscar un mueble)
         bool talkedToPC = false;
         float waitLeft = 0;       // paquete de esperar: segundos que quedan
         uint32_t arrivedAt = 0;   // paquete con el que ya ha llegado
@@ -291,6 +296,7 @@ private:
     uint32_t menuSpeaker_ = 0;
     int button_ = -1;                   // GetButtonPressed: último botón pulsado, una sola vez
     bool controls_ = true;
+    bool pipBoyControls_ = true, fightControls_ = true;  // DisablePlayerControls con argumentos
     bool female_ = false;
     bool cellReady_ = true;
     uint32_t enteredCell_ = 0;

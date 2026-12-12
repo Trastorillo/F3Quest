@@ -27,7 +27,7 @@ std::string lower(std::string s) {
 }  // namespace
 
 bool readCondition(const SubRecord& s, Condition& c) {
-    if (s.size < 24) return false;
+    if (s.size < 20) return false;  // hay CTDA antiguas de 20 bytes (sin "sobre quién")
     c.op = uint8_t(s.data[0] >> 5);
     c.flags = uint8_t(s.data[0] & 0x1f);
     if (c.flags & 0x04)

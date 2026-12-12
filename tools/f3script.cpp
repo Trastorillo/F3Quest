@@ -562,14 +562,25 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         // más cercano en el que aún no ha estado. En los menús de diálogo elige la primera opción que aún no ha
         // elegido (y si ya las ha probado todas, la última: adiós).
         std::set<uint32_t> visited;
-        std::map<uint32_t, float> activatedAt;
+        std::map<uint32_t, float> activatedAt, approachedAt;
+        uint32_t committed = 0;  // disparador elegido: se va hasta él (40 s como mucho) aunque alguien quiera hablar
+        float committedAt = 0;
+        std::set<std::pair<uint32_t, uint32_t>> lastShown;
+        float anchor[3] = {0, 0, 0};  // dónde estaba el jugador al cambiar los objetivos
         std::set<std::string> chosen;
         uint32_t lastTarget = 0;
         float lastShot = -10, spin = 0;
         const Quest* cg01 = db.questByEdid("CG01");
         auto autopilot = [&]() {
+            // Objetivos nuevos: los disparadores se pueden volver a pisar ("Sal de la clase")
+            if (world.objectivesShown() != lastShown) {
+                lastShown = world.objectivesShown();
+                visited.clear();
+                world.refPos(QuestRuntime::kPlayerRef, anchor);
+            }
             for (uint32_t tr : world.triggers())
                 if (world.playerInside(tr)) visited.insert(tr);
+
             if (world.menuOpen() || !world.controlsEnabled() || world.conversationWith() ||
                 (cg01 && !world.quests().stageDone(cg01->formId, 0)))
                 return;
@@ -592,17 +603,42 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             float me[3], to[3];
             world.refPos(QuestRuntime::kPlayerRef, me);
             bool approach = false;  // solo acercarse (le habla él)
+            if (!target && committed && !visited.count(committed) && view.t - committedAt < 40.0f) target = committed;
             if (!target) {
-                auto w = world.wantToTalk();
-                if (!w.empty()) target = w[0], approach = true;
+                // Quien quiere hablar: una vez cada 30 s (si no dice nada, se sigue con lo demás)
+                for (uint32_t w : world.wantToTalk()) {
+                    auto a = approachedAt.find(w);
+                    if (a != approachedAt.end() && view.t - a->second < 30.0f) continue;
+                    float wp[3];
+                    if (world.refPos(w, wp) && std::hypot(wp[0] - me[0], wp[1] - me[1]) < 100.0f) approachedAt[w] = view.t;
+                    target = w, approach = true;
+                    break;
+                }
             }
             if (!target) {
                 float best = 1e9f;
                 for (uint32_t tr : world.triggers()) {
                     if (visited.count(tr) || !world.refPos(tr, to)) continue;
-                    float d = std::hypot(to[0] - me[0], to[1] - me[1]);
+                    float d = std::hypot(to[0] - anchor[0], to[1] - anchor[1]);  // cerca de donde salió el objetivo
                     if (d < best) best = d, target = tr;
                 }
+                if (target && target != committed) committed = target, committedAt = view.t;
+            }
+            // Objetivo sin destino con un mueble libre cerca ("Siéntate"): ir a sentarse
+            bool sitTarget = false;
+            if (!world.playerSitting()) {
+                bool undirected = false;
+                for (const auto& k : world.objectivesShown()) {
+                    if (world.objectivesDone().count(k)) continue;
+                    auto qi = db.quests.find(k.first);
+                    if (qi == db.quests.end()) continue;
+                    for (const QuestObjective& o : qi->second.objectives)
+                        if (uint32_t(o.index) == k.second && o.targets.empty() && !o.text.empty() &&
+                            lower(o.text).find("sit") != std::string::npos)
+                            undirected = true;
+                }
+                if (undirected)
+                    if (uint32_t ch = world.freeFurnitureNear(me, 600.0f)) target = ch, approach = false, sitTarget = true;
             }
             if (!target || !world.refPos(target, to)) return;
             // "Ponte junto a X": si hay un disparador cerca del personaje del objetivo, se va al disparador
@@ -623,7 +659,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             // Dianas y criaturas: se dispara desde cerca (una vez por segundo)
             bool shoot = !approach && world.playerWeapon() && world.shootable(target) &&
                          (!world.isActor(target) || world.isCreature(target));
-            bool usable = !approach && !shoot && (world.hasActivate(target) || world.isActor(target));
+            bool usable = !approach && !shoot && (world.hasActivate(target) || world.isActor(target) || sitTarget);
             if (shoot && d < 400.0f) {
                 if (view.t - lastShot >= 1.0f) {
                     lastShot = view.t;

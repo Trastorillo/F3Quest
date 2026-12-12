@@ -1,6 +1,7 @@
 #include "world/game_world.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -297,6 +298,15 @@ void GameWorld::enterCell(uint32_t cell) {
 
 void GameWorld::setPlayerPos(const float pos[3], float yaw) {
     RefState& p = player();
+    // Sentado: se levanta en cuanto se aleja del mueble (anda con el stick)
+    if (p.sittingOn)
+        if (RefState* f = ref(p.sittingOn)) {
+            float dx = pos[0] - f->pos[0], dy = pos[1] - f->pos[1];
+            if (dx * dx + dy * dy > 60.0f * 60.0f) {
+                p.sittingOn = 0;
+                log("  el jugador se levanta");
+            }
+        }
     std::memcpy(p.pos, pos, sizeof(p.pos));
     p.rot[2] = yaw;
 }
@@ -632,8 +642,36 @@ bool GameWorld::activate(uint32_t id) {
 }
 
 // Lo que hace una referencia al activarla si su guion no dice otra cosa (o su guion llama a Activate)
+uint32_t GameWorld::freeFurnitureNear(const float pos[3], float r) {
+    uint32_t pick = 0;
+    float best = r * r;
+    const uint32_t cell = player().cell;
+    for (auto& [id, f] : refs_) {
+        if (f.cell != cell || !f.enabled || f.baseType != fourcc("FURN")) continue;
+        bool taken = false;
+        for (auto& [oid, o] : refs_)
+            if (oid != QuestRuntime::kPlayerRef && (o.sittingOn == id || o.furnitureGoal == id)) taken = true;
+        float dx = f.pos[0] - pos[0], dy = f.pos[1] - pos[1], d = dx * dx + dy * dy;
+        if (!taken && d < best) best = d, pick = id;
+    }
+    return pick;
+}
+
 bool GameWorld::defaultActivate(uint32_t id) {
     RefState* s = ref(id);
+    if (s && s->baseType == fourcc("FURN")) {
+        // Sentarse (GetSitting 3): el jugador va al mueble y se queda hasta que se aleja
+        for (auto& [oid, o] : refs_)
+            if (oid != QuestRuntime::kPlayerRef && o.sittingOn == id) return false;  // ocupado
+        RefState& p = player();
+        p.sittingOn = id;
+        std::memcpy(p.pos, s->pos, sizeof(p.pos));
+        p.rot[2] = s->rot[2];
+        log("  el jugador se sienta en " + name(id));
+        view_.movePlayer(p.cell, cellName(p.cell), p.pos, p.rot[2]);
+        view_.sit(QuestRuntime::kPlayerRef, id);
+        return true;
+    }
     if (!s || s->baseType != fourcc("DOOR")) return false;
     if (s->locked) {
         if (s->lockKey && hooks_.actors->itemCount(QuestRuntime::kPlayerRef, s->lockKey) > 0) {
@@ -807,7 +845,7 @@ void GameWorld::grabbed(uint32_t id, bool grab) {
 }
 
 bool GameWorld::openPipBoy() {
-    if (hookMenu_ || menuOpen()) return false;
+    if (hookMenu_ || menuOpen() || !pipBoyControls_) return false;
     hookMenu_ = true;
     bool opened = hooks_.character->open(GameMenu::kPipboy, 0, [this]() { hookMenu_ = false; });
     if (!opened) hookMenu_ = false;
@@ -1084,6 +1122,31 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
             if (hasLoc) return at(p.locRef);
             return hasTarget && at(p.target);
         default:
+            // Buscar/usar un mueble por su base (PTDT 1) o por tipo (PTDT 2, 11 = muebles) cerca del sitio: el
+            // libre más cercano (CG03: los alumnos se sientan en los pupitres de la clase)
+            if (p.type == kPackFind && (p.targetType == 1 || (p.targetType == 2 && p.target == 11))) {
+                float c[3];
+                std::memcpy(c, a.pos, sizeof(c));
+                if (hasLoc)
+                    if (RefState* m = ref(p.locRef)) std::memcpy(c, m->pos, sizeof(c));
+                float r = std::max(p.radius, 200.0f), best = 1e18f;
+                uint32_t pick = 0;
+                for (auto& [id, f] : refs_) {
+                    if (f.cell != a.cell || !f.enabled || f.baseType != fourcc("FURN")) continue;
+                    if (p.targetType == 1 && f.base != p.target) continue;
+                    float dx = f.pos[0] - c[0], dy = f.pos[1] - c[1];
+                    if (dx * dx + dy * dy > r * r) continue;
+                    bool taken = false;
+                    for (auto& [oid, o] : refs_)
+                        if (&o != &a && (o.sittingOn == id || o.furnitureGoal == id)) taken = true;
+                    if (taken) continue;
+                    float ex = f.pos[0] - a.pos[0], ey = f.pos[1] - a.pos[1], d = ex * ex + ey * ey;
+                    if (a.sittingOn == id || a.furnitureGoal == id) d = -1;  // el que ya tiene
+                    if (d < best) best = d, pick = id;
+                }
+                a.furnitureGoal = pick;
+                if (pick) return at(pick);
+            }
             if (hasLoc) return at(p.locRef);
             if (hasTarget) return at(p.target);
             return false;
@@ -1345,7 +1408,19 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "GetIsID") return T && T->base == argForm(c, 0);
     if (f == "GetIsReference") return t == argForm(c, 0);
     if (f == "GetDisabled") return T ? !T->enabled : 0;
-    if (f == "GetInCell") return T && T->cell == argForm(c, 0);
+    if (f == "GetInCell") {
+        // Como en el juego: vale cualquier celda cuyo EditorID empiece por el de la dada (Vault101 -> Vault101d)
+        if (!T) return 0;
+        if (T->cell == argForm(c, 0)) return 1;
+        const Record* a = esm_.byFormId(T->cell);
+        const Record* b = esm_.byFormId(argForm(c, 0));
+        if (!a || !b) return 0;
+        std::string ea = esm_.editorId(*a), eb = esm_.editorId(*b);
+        if (eb.empty() || ea.size() < eb.size()) return 0;
+        for (size_t i = 0; i < eb.size(); ++i)
+            if (std::tolower(uint8_t(ea[i])) != std::tolower(uint8_t(eb[i]))) return 0;
+        return 1;
+    }
     if (f == "GetInSameCell") return sameCell(T, ref(argForm(c, 0)));
     if (f == "GetIsSex") return T && double(t == QuestRuntime::kPlayerRef ? female_ : T->female) == argNum(c, 0);
     if (f == "GetPCIsSex") return double(female_) == argNum(c, 0);
@@ -1488,7 +1563,13 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "DisablePlayerControls" || f == "EnablePlayerControls") {
-        controls_ = f == "EnablePlayerControls";
+        // Argumentos: andar, Pip-Boy, pelear, vista, mirar... (1 = este sí). Sin ellos: andar, Pip-Boy, pelear y
+        // vista. "DisablePlayerControls 0 0 1" solo quita pelear: el jugador sigue andando.
+        bool on = f == "EnablePlayerControls";
+        auto flag = [&](size_t i) { return c.args.empty() ? i < 4 : i < c.args.size() && argNum(c, i) != 0; };
+        if (flag(0)) controls_ = on;
+        if (flag(1)) pipBoyControls_ = on;
+        if (flag(2)) fightControls_ = on;
         view_.playerControls(controls_);
         return 0;
     }
