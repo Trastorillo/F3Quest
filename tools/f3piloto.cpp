@@ -33,6 +33,8 @@ const std::vector<Hint> kHints = {
     // Fawkes trae el GECK de la cámara con radiación (si se le sigue); si no, se coge a mano
     {"MQ08", 20, {0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x22FC2}},
     {"MQ08", 30, {0x22FC1}},
+    // Alejarse de la puerta de Raven Rock
+    {"MQ09", 50, {0x711AC}},
     {"MQ06", 5, {0x19FC5, 0x210E6, 0x19FC5, 0x210E6, 0x19FC5}},
 };
 }  // namespace
