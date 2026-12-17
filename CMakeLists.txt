@@ -28,6 +28,7 @@ add_library(f3data STATIC
     src/script/quest_runtime.cpp
     src/world/game_world.cpp
     src/world/savegame.cpp
+    src/world/navmesh.cpp
     src/world/player_stats.cpp
     src/world/inventory.cpp
     src/world/character.cpp
@@ -75,5 +76,5 @@ endif()
 
 # Órdenes de f3info para los exteriores
 if(NOT ANDROID)
-    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3personaje.cpp tools/f3combat.cpp tools/f3info_facegen.cpp)
+    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3nav.cpp tools/f3personaje.cpp tools/f3combat.cpp tools/f3info_facegen.cpp)
 endif()

@@ -19,6 +19,7 @@
 
 #include "data/esm.h"
 #include "world/cell.h"
+#include "world/collision.h"
 #include "world/combat_anim.h"
 #include "world/hooks.h"
 #include "world/weapon.h"
@@ -58,6 +59,8 @@ struct PlayerCombatInput {
 struct Combatant {
     uint32_t ref = 0, base = 0;
     int placement = -1;
+    CellScene* scene = nullptr;      // dónde está su colocación y con qué choca
+    CollisionWorld* cw = nullptr;
     bool creature = false, essential = false;
     std::string name, edid;
     // Salud y partes del cuerpo (100 cada una; a 0, tullida)
@@ -92,6 +95,7 @@ struct Combatant {
     std::set<uint32_t> grudges;      // le han pegado: los ataca aunque no sean enemigos
     float downTime = 0;              // inconsciente (esencial)
     float moveSpeed = 0;             // de este fotograma (para la animación)
+    float walk = 0;                  // anda por su cuenta (paquetes de IA) a esta velocidad
     bool off = false;                // desactivado (Disable) o escondido: ni pelea ni se le da
     float modelHeight = 120;         // alto del modelo sin escalar (para la vuelta de las criaturas)
     float scale = 1;
@@ -105,12 +109,16 @@ public:
     // Celda nueva del jugador (o nullptr al salir): registra sus personajes. La escena y la colisión siguen siendo
     // de quien las creó; el combate mueve las colocaciones de los suyos y sus cilindros.
     void setScene(CellScene* scene, CollisionWorld* cw);
+    // Exterior: varias celdas a la vez. Se quita cada una antes de soltarla.
+    void addArea(CellScene* scene, CollisionWorld* cw);
+    void removeArea(const CellScene* scene);
     // Reloj de las animaciones de la escena (el de main.cpp) para las poses de reposo
     void setAnimTime(float t) { animTime_ = t; }
     // Antes de tick, cada fotograma
     void playerInput(const PlayerCombatInput& in);
 
     // --- CombatHooks
+    void walking(uint32_t actor, float speed) override;
     void tick(float dt) override;
     void startCombat(uint32_t actor, uint32_t target) override;
     void stopCombat(uint32_t actor) override;
@@ -148,7 +156,7 @@ public:
 
     // --- Para pintar
     // Pose del esqueleto (espacio del actor) de una colocación que lleva el combate. false: la de siempre.
-    bool actorPose(int placement, std::vector<NifXform>& world);
+    bool actorPose(const CellScene* scene, int placement, std::vector<NifXform>& world);
     const std::vector<CombatEffect>& effects() const { return effects_; }
 
     // --- Salida (sonidos, vibración, que el mundo sepa que alguien se movió)
@@ -181,6 +189,8 @@ public:
     void meleeStrike(Combatant& a, uint32_t target);   // en el fotograma del golpe
     void rangedShot(Combatant& a, uint32_t target);
     void playClip(Combatant& a, int clip, bool loop, float rate = 1, float fade = 0.2f);
+    // Hacia dónde andar para llegar a 'to' (navegación del mundo): dirección en dx, dy. Si no hay camino, recto.
+    void steer(const Combatant& a, const float to[3], float& dx, float& dy);
     void sound(uint32_t soun, const float* pos) { if (soun && onSound) onSound(soun, pos); }
     float rnd();                                      // 0-1
     const std::vector<Combatant>& all() const { return actors_; }
@@ -200,7 +210,12 @@ private:
     };
     struct StatsCache;
     void loadStats(Combatant& c, const Record& base);
-    void registerScene();
+    void registerScene(CellScene* scene, CollisionWorld* cw);
+    // Contra todas las escenas
+    bool rayWorld(const float o[3], const float dir[3], float maxDist, CollisionWorld::RayHit& hit,
+                  const CellScene** scene = nullptr) const;
+    bool groundAt(float x, float y, float zTop, float zBottom, float& z) const;
+    bool clearLine(const float a[3], const float b[3]) const;
     void syncFromScene(Combatant& c);
     void writePlacement(Combatant& c);
     void updatePlayerWeapon(float dt);
@@ -223,8 +238,8 @@ private:
     const EsmFile& esm_;
     const GameData& data_;
     CombatAnimLibrary anims_;
-    CellScene* scene_ = nullptr;
-    CollisionWorld* cw_ = nullptr;
+    struct Area { CellScene* scene; CollisionWorld* cw; };
+    std::vector<Area> areas_;
     std::vector<Combatant> actors_;
     std::map<uint32_t, std::map<uint32_t, int>> relOverride_;  // facción -> otra -> reacción (SetEnemy/SetAlly)
     std::map<uint32_t, std::map<uint32_t, int>> extraFactions_; // AddToFaction sin WorldQuery

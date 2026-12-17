@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <cstdio>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -29,6 +30,7 @@ public:
 
 private:
     FILE* f_ = nullptr;
+    mutable std::mutex mu_;  // varios hilos leen a la vez (celdas, animaciones, armas)
     uint32_t archiveFlags_ = 0;
     std::vector<Entry> entries_;
     std::unordered_map<std::string, size_t> index_;

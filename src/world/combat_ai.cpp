@@ -107,6 +107,17 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
             a.state = Combatant::kIdle;
             w.playClip(a, kClipIdle, true, 1, 0.3f);
         }
+        // Anda por un paquete de IA: animación de andar o correr a su velocidad
+        if (a.walk > 1 && a.anims) {
+            bool run = a.walk > 150;
+            float nominal = run ? a.anims->runSpeed : a.anims->walkSpeed;
+            if (nominal < 10) nominal = run ? 230.0f : 85.0f;
+            w.playClip(a, run ? kClipRun : kClipWalk, true, std::clamp(a.walk / (nominal * a.scale), 0.4f, 2.0f), 0.25f);
+            a.moveSpeed = a.walk;
+        } else if (a.driven && (a.anim.clip == kClipWalk || a.anim.clip == kClipRun)) {
+            w.playClip(a, kClipRest, true, 1, 0.3f);
+        }
+        if (a.driven && a.anim.blend >= 1 && a.anim.clip == kClipRest) a.driven = false;
         // Vuelve a manos del reposo de la escena cuando acaba de mezclar
         if (a.driven && a.anim.blend >= 1 && a.anim.clip == kClipIdle && a.anim.flip < 0) a.driven = false;
         if (a.aggression > 0 && !a.restrained && a.think <= 0) {
@@ -171,6 +182,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         case Combatant::kCover: {
             float gx = a.goal[0] - a.pos[0], gy = a.goal[1] - a.pos[1];
             if (gx * gx + gy * gy > 20 * 20 && a.stateTime < 4) {
+                w.steer(a, a.goal, gx, gy);
                 if (w.moveActor(a, gx, gy, runSpeed(a), dt)) a.yaw = std::atan2(gx, gy);
             } else {
                 w.faceTowards(a, t.pos, dt);
@@ -187,8 +199,12 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
                 bool see = w.canSee(a, t.eye);
                 if (gap > reach || !see) {
                     a.state = Combatant::kChase;
-                    if (w.moveActor(a, dx, dy, runSpeed(a), dt)) w.faceTowards(a, t.pos, dt * 3);
-                    else w.faceTowards(a, t.pos, dt);
+                    float gx, gy;
+                    w.steer(a, t.pos, gx, gy);
+                    if (w.moveActor(a, gx, gy, runSpeed(a), dt)) {
+                        float ahead[3] = {a.pos[0] + gx, a.pos[1] + gy, a.pos[2]};
+                        w.faceTowards(a, ahead, dt * 3);
+                    } else w.faceTowards(a, t.pos, dt);
                 } else {
                     w.faceTowards(a, t.pos, dt);
                     if (a.attackCd <= 0) {
@@ -207,7 +223,12 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
                 bool see = w.canSee(a, t.eye);
                 if (!see || dist > maxR) {
                     a.state = Combatant::kChase;
-                    if (w.moveActor(a, dx, dy, runSpeed(a), dt)) w.faceTowards(a, t.pos, dt * 3);
+                    float gx, gy;
+                    w.steer(a, t.pos, gx, gy);
+                    if (w.moveActor(a, gx, gy, runSpeed(a), dt)) {
+                        float ahead[3] = {a.pos[0] + gx, a.pos[1] + gy, a.pos[2]};
+                        w.faceTowards(a, ahead, dt * 3);
+                    }
                 } else if (dist < 120) {
                     w.moveActor(a, -dx, -dy, runSpeed(a) * 0.5f, dt);  // demasiado cerca: un paso atrás
                     w.faceTowards(a, t.pos, dt);

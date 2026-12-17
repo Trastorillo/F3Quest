@@ -1627,7 +1627,7 @@ void updatePalettes(App& app) {
         auto& out = app.palettes[pi];
         int ri = p.actor && !p.hidden ? scene.modelRig[size_t(p.model)] : -1;
         if (ri < 0) { out.clear(); continue; }
-        if (!(app.combatScene && app.combat.actorPose(int(pi), world)))
+        if (!(app.combatScene && app.combat.actorPose(&app.loaded->scene, int(pi), world)))
             f3::rigWorld(scene.rigs[size_t(ri)], app.animTime + p.animPhase, world);
         const f3::NifModel& m = scene.models[size_t(p.model)];
         const auto& shapes = app.models[size_t(p.model)];
@@ -1947,6 +1947,15 @@ void initSystems(App& app) {
         if (app.character) app.character->setPlayerFemale(female);
         LOGI("editor de cara: jugador %s", female ? "mujer" : "hombre");
     };
+    // Exterior: el combate y los que andan necesitan las celdas que van entrando
+    app.exterior.onArea = [&app](f3::CellScene& sc, f3::CollisionWorld& cw, bool up) {
+        if (up) app.combat.addArea(&sc, &cw);
+        else app.combat.removeArea(&sc);
+    };
+    app.exterior.actorPose = [&app](const f3::CellScene& sc, int pi, std::vector<f3::NifXform>& w) {
+        return app.combat.actorPose(&sc, pi, w);
+    };
+    app.exterior.reannounce();
     app.game.hooks.actors = app.character.get();
     app.game.hooks.character = app.character.get();
     app.game.hooks.combat = app.combat.combat();
@@ -2010,8 +2019,8 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
             else app.combat.combat()->unequipPlayerWeapon();
             LOGI("combate: el jugador empuña %08X", w);
         }
-        // Modelo del arma en la mano: se cambia cuando nadie más lee los BSA (sin carga ni exterior en marcha)
-        if (w && w != app.weaponModel && app.bodyUp && app.body && app.loadDone && !app.exterior.active())
+        // Modelo del arma en la mano
+        if (w && w != app.weaponModel && app.bodyUp && app.body && app.loadDone)
             swapWeaponModel(app, w);
         for (const std::string& n : app.character->takeNotices()) LOGI("personaje: %s", n.c_str());
     }

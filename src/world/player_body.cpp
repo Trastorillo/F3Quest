@@ -340,6 +340,8 @@ void sampleLoop(const KfAnim& a, float t, std::map<std::string, KfKey>& out) {
     a.sample(t, out);
 }
 
+}  // namespace
+
 // Avance de la animación: lo que se desplaza la raíz (Bip01) en horizontal en una vuelta, por segundo
 float rootSpeed(const KfAnim& a) {
     if (a.duration <= 0) return 0;
@@ -356,7 +358,6 @@ float rootSpeed(const KfAnim& a) {
     return 0;
 }
 
-}  // namespace
 
 bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why) {
     static const char* const kNames[2][PlayerBody::kLocoCount] = {

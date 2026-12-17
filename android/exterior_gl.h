@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -87,8 +88,17 @@ public:
     bool moveRef(uint32_t ref, const float pos[3], const float rot[3]);
     bool enableRef(uint32_t ref, bool on);
     bool openRef(uint32_t ref, bool open);
+    // Celda con objetos que entra (ya subida) o que se va a soltar: el combate lleva a sus personajes
+    std::function<void(f3::CellScene& scene, f3::CollisionWorld& cw, bool up)> onArea;
+    // Pose de un personaje que lleva otro (combate, andar). false: la de reposo.
+    std::function<bool(const f3::CellScene& scene, int placement, std::vector<f3::NifXform>& world)> actorPose;
     // Celdas con objetos que han terminado de subir desde la última llamada: el mundo les pone lo que ha cambiado
     std::vector<std::pair<int, int>> takeShown();
+    // Vuelve a llamar a onArea con las celdas que ya estaban subidas (se acaba de poner)
+    void reannounce() {
+        for (auto& [k, c] : cells_)
+            if (onArea && c.uploaded && c.data && c.data->kind == f3::ExteriorKind::Objects) onArea(c.data->scene, c.data->collision, true);
+    }
     uint32_t worldId() const { return world_ ? world_->formId() : wanted_; }
     // Índice de un mundo que ya ha abierto otro (GameWorld): start() no lo vuelve a leer
     void offerWorld(std::shared_ptr<const f3::EsmFile> esm, std::shared_ptr<const f3::Worldspace> ws) {

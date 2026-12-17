@@ -959,6 +959,10 @@ int main(int argc, char** argv) {
     if (int r = combatCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     int faceCommand(const std::string& cmd, int argc, char** argv);
     if (int r = faceCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
+    int navCommand(int argc, char** argv);
+    if (cmd == "nav")
+        if (int r = navCommand(argc, argv)) return r == 2 ? usage() : r;
+        else return 0;
     int scriptCommand(const std::string& cmd, int argc, char** argv);
     if (int r = scriptCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     // Personaje: valores de actor, inventario, menús (tools/f3personaje.cpp)

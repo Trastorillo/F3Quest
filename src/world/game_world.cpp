@@ -53,6 +53,8 @@ constexpr uint16_t kBlockGameMode = 0, kBlockOnActivate = 2, kBlockOnAdd = 3, kB
                    kBlockOnTriggerEnter = 26, kBlockOnTriggerLeave = 27;
 // Paquetes de IA
 constexpr float kWalkSpeed = 85;        // unidades/s de un personaje que anda
+constexpr float kRunSpeed = 230;         // corriendo
+constexpr uint32_t kPackAlwaysRun = 0x2000;
 constexpr float kEscortWait = 350;      // escoltar: espera si el jugador está más lejos
 constexpr float kReevaluate = 1.0f;     // cada cuánto se mira otra vez qué paquete toca (s)
 constexpr uint8_t kPackFind = 0, kPackFollow = 1, kPackEscort = 2, kPackEat = 3, kPackWander = 5, kPackTravel = 6,
@@ -401,12 +403,15 @@ void GameWorld::enterCell(uint32_t cell) {
     hereRefs_.clear();
     scripted_.clear();
     actors_.clear();
+    doors_.clear();
+    if (!moving) walkers_.clear();
     std::set<uint32_t> seen;
     auto add = [&](RefState* s) {
         if (!s || s->ref == QuestRuntime::kPlayerRef || !here(*s) || !seen.insert(s->ref).second) return;
         hereRefs_.push_back(s->ref);
         if (s->script) scripted_.push_back(s->ref);
         if (s->actor) actors_.push_back(s->ref);
+        if (s->baseType == fourcc("DOOR") && !s->teleport) doors_.push_back(s->ref);
     };
     if (world) {
         auto ws = worldspace(world);
@@ -1161,6 +1166,7 @@ void GameWorld::combatStarted(uint32_t id, uint32_t target) {
 }
 
 void GameWorld::combatEnded(uint32_t id) {
+    walkers_.erase(id);
     RefState* s = ref(id);
     if (s && s->script) rt_.runObjectScript(id, s->script, kBlockOnCombatEnd);
 }
@@ -1508,11 +1514,185 @@ void GameWorld::evaluatePackage(uint32_t actor) {
 }
 
 // Adónde va un personaje con su paquete. false: se queda donde está.
+NavWorld& GameWorld::nav() {
+    if (!nav_) nav_ = std::make_unique<NavWorld>(esm_);
+    return *nav_;
+}
+
+// Celdas en las que buscar la malla de un punto: la interior, o la del punto y sus vecinas
+std::vector<uint32_t> GameWorld::navCells(uint32_t world, uint32_t cell, const float p[3]) {
+    if (!world) return {cell};
+    std::vector<uint32_t> out;
+    if (auto ws = worldspace(world))
+        for (int y = -1; y <= 1; ++y)
+            for (int x = -1; x <= 1; ++x)
+                if (const Worldspace::CellInfo* ci = ws->cell(cellCoord(p[0]) + x, cellCoord(p[1]) + y); ci && ci->cell)
+                    out.push_back(ci->cell->formId);
+    return out;
+}
+
+bool GameWorld::plan(uint32_t id, Walker& w, const float from[3], const float goal[3]) {
+    float gx = goal[0] - w.goal[0], gy = goal[1] - w.goal[1], gz = goal[2] - w.goal[2];
+    const bool moved = gx * gx + gy * gy + gz * gz > 48 * 48;
+    if (w.planned && (!moved || w.retry > 0)) return w.found;
+    if (plansLeft_ <= 0) return w.found;
+    --plansLeft_;
+    const RefState* a = ref(id);
+    w.planned = true;
+    w.retry = 0.7f;
+    w.waited = 0;
+    std::memcpy(w.goal, goal, sizeof(w.goal));
+    w.next = 0;
+    w.found = w.complete = false;
+    if (!a) return false;
+    NavWorld::Spot s = nav().locate(navCells(a->world, a->cell, from), from, 250);
+    NavWorld::Spot e = nav().locate(navCells(a->world, a->cell, goal), goal, 500);
+    if (!s || !e) return false;
+    // Las puertas cerradas con llave se evitan si hay otro camino
+    std::vector<const RefState*> locked;
+    for (uint32_t d : doors_)
+        if (const RefState* r = ref(d); r && r->locked && !r->open) locked.push_back(r);
+    auto penalty = [&locked](const NavPoint& p) {
+        for (const RefState* r : locked) {
+            float x = r->pos[0] - p[0], y = r->pos[1] - p[1];
+            if (x * x + y * y < 70 * 70 && std::fabs(r->pos[2] - p[2]) < 100) return 4000.0f;
+        }
+        return 0.0f;
+    };
+    w.found = nav().path(s, e, w.pts, w.complete, 12000, locked.empty() ? std::function<float(const NavPoint&)>() : penalty);
+    return w.found;
+}
+
+// Las puertas que se encuentra al andar las abre
+void GameWorld::openDoorsNear(const RefState& a) {
+    for (uint32_t d : doors_) {
+        RefState* r = ref(d);
+        if (!r || r->open || !r->enabled) continue;
+        float x = r->pos[0] - a.pos[0], y = r->pos[1] - a.pos[1], z = r->pos[2] - a.pos[2];
+        if (x * x + y * y < 90 * 90 && std::fabs(z) < 110) setOpen(d, true);
+    }
+}
+
+void GameWorld::stopWalking(uint32_t id) {
+    auto it = walkers_.find(id);
+    if (it == walkers_.end()) return;
+    if (it->second.speed > 0) hooks_.combat->walking(id, 0);
+    walkers_.erase(it);
+}
+
+float GameWorld::walkStep(RefState& a, const float goal[3], float arrive, float speed, float dt) {
+    const uint32_t id = a.ref;
+    Walker& w = walkers_[id];
+    w.retry -= dt;
+    const bool onMesh = plan(id, w, a.pos, goal);
+    if (!w.planned) return 1e9f;  // le toca en otro paso
+    auto flat = [](const float* p, const float* q) { return std::hypot(p[0] - q[0], p[1] - q[1]); };
+    float left = speed * dt, yaw = a.rot[2];
+    if (!onMesh) {
+        // Sin malla: en línea recta, como último recurso
+        float d = flat(goal, a.pos);
+        if (d > 1) {
+            float s = std::min(left, d);
+            yaw = std::atan2(goal[0] - a.pos[0], goal[1] - a.pos[1]);
+            a.pos[2] += (goal[2] - a.pos[2]) * s / d;
+            a.pos[0] += (goal[0] - a.pos[0]) * s / d;
+            a.pos[1] += (goal[1] - a.pos[1]) * s / d;
+        }
+        left = 0;
+    } else {
+        while (left > 0 && w.next < w.pts.size()) {
+            const NavPoint& p = w.pts[w.next];
+            float d = flat(p.data(), a.pos);
+            if (d < 1) {
+                a.pos[2] = p[2];
+                ++w.next;
+                continue;
+            }
+            float s = std::min(left, d);
+            yaw = std::atan2(p[0] - a.pos[0], p[1] - a.pos[1]);
+            a.pos[2] += (p[2] - a.pos[2]) * s / d;
+            a.pos[0] += (p[0] - a.pos[0]) * s / d;
+            a.pos[1] += (p[1] - a.pos[1]) * s / d;
+            left -= s;
+        }
+    }
+    // Gira hacia donde anda, sin saltos
+    float turn = std::remainder(yaw - a.rot[2], 6.2831853f);
+    a.rot[2] += std::clamp(turn, -6.0f * dt, 6.0f * dt);
+    float rest = 0;
+    if (onMesh) {
+        const float* q = a.pos;
+        for (size_t i = w.next; i < w.pts.size(); ++i) {
+            rest += flat(q, w.pts[i].data());
+            q = w.pts[i].data();
+        }
+        rest = std::max(rest, flat(a.pos, goal) * (w.next < w.pts.size() ? 1.0f : 0.0f));
+        if (w.next >= w.pts.size() && !w.complete) {
+            // El camino no llega (una compuerta, un hueco): espera a que se abra y, si no, se le deja en el sitio
+            w.waited += dt;
+            if (w.speed > 0) hooks_.combat->walking(id, w.speed = 0);
+            if (w.waited < 8) {
+                if (w.waited > 4 && w.retry <= -4) w.planned = false;
+                return 1e9f;
+            }
+            log("  " + name(id) + " no encuentra camino: aparece en su destino");
+            std::memcpy(a.pos, goal, sizeof(a.pos));
+            rest = 0;
+        }
+    } else {
+        rest = flat(a.pos, goal);
+    }
+    if (w.speed != speed && rest > arrive) {
+        w.speed = speed;
+        hooks_.combat->walking(id, speed);
+    }
+    float at[3], rot[3];
+    std::memcpy(at, a.pos, sizeof(at));
+    std::memcpy(rot, a.rot, sizeof(rot));
+    openDoorsNear(a);
+    view_.moveRef(id, at, rot);
+    return rest;
+}
+
+void GameWorld::passDoor(uint32_t id, uint32_t door) {
+    RefState* a = ref(id);
+    RefState* d = ref(door);
+    if (!a || !d || !d->teleport) return;
+    RefState* o = ref(d->teleport);
+    if (!o) return;
+    for (int i = 0; i < 3; ++i) a->pos[i] = d->teleportPos[i];
+    a->rot[2] = d->teleportPos[5];
+    setCell(*a, o->cell);
+    a->arrivedAt = 0;
+    walkers_.erase(id);
+    log("  " + name(id) + " cruza " + name(door) + " hacia " + cellName(a->cell));
+    if (here(*a)) view_.moveRef(id, a->pos, a->rot);
+    else view_.enableRef(id, false);
+}
+
+bool GameWorld::navStep(uint32_t id, const float from[3], const float to[3], float next[3]) {
+    Walker& w = walkers_[id];
+    if (!plan(id, w, from, to) || w.pts.empty()) return false;
+    // Los que ya ha pasado
+    while (w.next + 1 < w.pts.size() && std::hypot(w.pts[w.next][0] - from[0], w.pts[w.next][1] - from[1]) < 20) ++w.next;
+    if (w.next >= w.pts.size()) return false;
+    for (size_t i = 0; i < 3; ++i) next[i] = w.pts[w.next][i];
+    if (const RefState* a = ref(id)) openDoorsNear(*a);
+    return true;
+}
+
 bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_t& goalRef) {
     goalRef = 0;
     auto at = [&](uint32_t id) {
         RefState* m = ref(id);
-        if (!m || !sameSpace(*m, a)) return false;
+        if (!m || m->ref == a.ref) return false;
+        if (!sameSpace(*m, a)) {
+            // Está en otra celda: se va por la puerta que lleva allí
+            uint32_t d = doorBetween(spaceOf(a), spaceOf(*m), a.pos);
+            m = ref(d);
+            if (!m || !m->teleport) return false;
+            id = d;
+        }
         std::memcpy(out, m->pos, sizeof(m->pos));
         goalRef = id;
         return true;
@@ -1574,25 +1754,36 @@ void GameWorld::packageArrived(uint32_t id, const Package& p) {
 }
 
 void GameWorld::runPackages(float dt) {
+    plansLeft_ = 3;
     std::vector<uint32_t> list = actors_;
     for (uint32_t id : list) {
         RefState* a = ref(id);
         const RefState& pl = player();
         if (!a || !a->enabled || !here(*a) || (a->packages.empty() && !a->package)) continue;
-        if (hooks_.combat->isDead(id) || hooks_.combat->isInCombat(id) || hooks_.combat->isRestrained(id)) continue;
+        if (hooks_.combat->isInCombat(id)) continue;  // el combate usa su camino (navStep)
+        if (hooks_.combat->isDead(id) || hooks_.combat->isRestrained(id)) {
+            stopWalking(id);
+            continue;
+        }
         a->evalTimer -= dt;
         if (a->evalTimer <= 0) {
             a->evalTimer = kReevaluate;
             evaluatePackage(id);
             a = ref(id);
         }
-        if (!a->current || a->packageDone) continue;
+        if (!a->current || a->packageDone) {
+            stopWalking(id);
+            continue;
+        }
         const Package* p = package(a->current);
         if (!p) continue;
         bool talking = false;
         for (const Talk& k : talks_)
             if (k.speaker == id) talking = true;
-        if (talking) continue;
+        if (talking) {
+            stopWalking(id);
+            continue;
+        }
         float goal[3];
         uint32_t goalRef = 0;
         bool moving = packageGoal(*a, *p, goal, goalRef);
@@ -1600,14 +1791,18 @@ void GameWorld::runPackages(float dt) {
         float arrive = std::max(p->radius, 24.0f);
         if (p->type == kPackFollow || p->type == kPackAccompany) arrive = std::max(p->targetDist * 0.5f, 120.0f);
         if (p->type == kPackDialogue && goalRef == p->target) arrive = 100.0f;
+        // Va a otra celda por esta puerta
+        const bool viaDoor = moving && g && g->teleport && goalRef != p->locRef && goalRef != p->target;
         if ((p->type == kPackSandbox || p->type == kPackWander || p->type == kPackGuard || p->type == kPackPatrol))
             arrive = std::max(arrive * 0.5f, 60.0f);
         if (g && g->baseType == fourcc("FURN")) arrive = 30.0f;
+        if (viaDoor) arrive = 60.0f;
         float dist = 0;
         if (moving) {
             float dx = goal[0] - a->pos[0], dy = goal[1] - a->pos[1];
             dist = std::sqrt(dx * dx + dy * dy);
-            if (dist > arrive) {
+            const bool floorOff = std::fabs(goal[2] - a->pos[2]) > 110;  // otro piso
+            if (dist > arrive || floorOff) {
                 bool wait = false;
                 if (p->type == kPackEscort) {
                     float px = pl.pos[0] - a->pos[0], py = pl.pos[1] - a->pos[1];
@@ -1618,14 +1813,21 @@ void GameWorld::runPackages(float dt) {
                         a->sittingOn = 0;
                         view_.sit(id, 0);
                     }
-                    float step = std::min(dist - arrive * 0.5f, kWalkSpeed * dt);
-                    a->pos[0] += dx / dist * step;
-                    a->pos[1] += dy / dist * step;
-                    a->rot[2] = std::atan2(dx, dy);  // el giro del juego va en sentido horario desde +Y
-                    view_.moveRef(id, a->pos, a->rot);
-                    dist -= step;
+                    const bool follows = p->type == kPackFollow || p->type == kPackAccompany;
+                    float speed = (p->flags & kPackAlwaysRun) || (follows && dist > 400) ? kRunSpeed : kWalkSpeed;
+                    dist = walkStep(*a, goal, arrive, speed, dt);
+                    a = ref(id);
+                    g = ref(goalRef);
+                    if (dist > arrive) continue;
+                } else {
+                    stopWalking(id);
+                    continue;
                 }
-                if (dist > arrive) continue;
+            }
+            stopWalking(id);
+            if (viaDoor) {
+                passDoor(id, goalRef);
+                continue;
             }
         }
         // Ha llegado (o se queda en su sitio)

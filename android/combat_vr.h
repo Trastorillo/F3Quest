@@ -45,12 +45,15 @@ public:
     f3::CombatWorld* combat();
     // Celda nueva del jugador (o nullptr, nullptr al salir o en el exterior)
     void setScene(f3::CellScene* scene, f3::CollisionWorld* cw);
+    // Exterior: las celdas que llegan y se van
+    void addArea(f3::CellScene* scene, f3::CollisionWorld* cw);
+    void removeArea(const f3::CellScene* scene);
     // Cada fotograma, después de updateBody (necesita app.weaponWorld). Llama a CombatWorld::playerInput; el tick del
     // combate lo hace GameWorld (CombatHooks::tick) o, si no hay partida, tickWithoutGame.
     void update(const CombatVrInput& in);
     void tickWithoutGame(float dt);
     // updatePalettes: si devuelve true, world ya trae la pose (si no, rigWorld como siempre)
-    bool actorPose(int placement, std::vector<f3::NifXform>& world);
+    bool actorPose(const f3::CellScene* scene, int placement, std::vector<f3::NifXform>& world);
     // ¿El arma dispara con el gatillo? (true: el gatillo no debe abrir puertas mientras se apunta a un enemigo)
     bool weaponReady() const;
 

@@ -137,8 +137,15 @@ void CombatVr::tickWithoutGame(float dt) {
     if (d->world) d->world->tick(dt);
 }
 
-bool CombatVr::actorPose(int placement, std::vector<f3::NifXform>& world) {
-    return d->world && d->world->actorPose(placement, world);
+void CombatVr::addArea(f3::CellScene* scene, f3::CollisionWorld* cw) {
+    if (d->world) d->world->addArea(scene, cw);
+}
+void CombatVr::removeArea(const f3::CellScene* scene) {
+    if (d->world) d->world->removeArea(scene);
+}
+
+bool CombatVr::actorPose(const f3::CellScene* scene, int placement, std::vector<f3::NifXform>& world) {
+    return d->world && d->world->actorPose(scene, placement, world);
 }
 
 void CombatVr::initGl() {

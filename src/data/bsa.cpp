@@ -121,7 +121,10 @@ const BsaArchive::Entry* BsaArchive::find(const std::string& path) const {
 
 bool BsaArchive::read(const Entry& e, std::vector<uint8_t>& out, std::string* error) const {
     std::vector<uint8_t> raw(e.size);
-    if (seek64(f_, e.offset) != 0 || !readAll(f_, raw.data(), raw.size())) {
+    std::unique_lock<std::mutex> lk(mu_);
+    const bool got = seek64(f_, e.offset) == 0 && readAll(f_, raw.data(), raw.size());
+    lk.unlock();
+    if (!got) {
         setErr(error, "datos truncados: " + e.path);
         return false;
     }

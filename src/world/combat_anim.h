@@ -22,17 +22,22 @@ enum CombatClip {
     kClipHit,
     kClipDeath,
     kClipReload,
+    kClipRest,     // reposo normal (sin combate)
     kClipCount
 };
 
 // Juego de animaciones de un esqueleto y un tipo de arma (compartido entre los que lo usan)
 struct CombatAnimSet {
     std::shared_ptr<const KfAnim> idle, aim, walk, run, hit, reload;
+    float walkSpeed = 0, runSpeed = 0;  // a la que avanzan walk y run (unidades/s); 0 si no se sabe
     std::vector<std::shared_ptr<const KfAnim>> attacks;
     std::vector<std::shared_ptr<const KfAnim>> deaths;
     std::vector<std::string> loaded, missing;  // diagnóstico: rutas
     bool creature = false;
 };
+
+// Velocidad a la que avanza una animación de andar (desplazamiento de la raíz por segundo; en player_body.cpp)
+float rootSpeed(const KfAnim& a);
 
 // Carga y guarda los .kf (cada fichero una vez)
 class CombatAnimLibrary {

@@ -899,7 +899,10 @@ bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
         }
     }
     c.uploaded = true;
-    if (d.kind == f3::ExteriorKind::Objects) shown_.push_back({d.x, d.y});
+    if (d.kind == f3::ExteriorKind::Objects) {
+        shown_.push_back({d.x, d.y});
+        if (onArea) onArea(d.scene, d.collision, true);
+    }
     return true;
 }
 
@@ -1009,6 +1012,7 @@ void ExteriorView::uploadTerrain(Cell& c) {
 }
 
 void ExteriorView::freeCell(Cell& c) {
+    if (onArea && c.uploaded && c.data && c.data->kind == f3::ExteriorKind::Objects) onArea(c.data->scene, c.data->collision, false);
     if (c.tVao) glDeleteVertexArrays(1, &c.tVao);
     if (c.tVbo) glDeleteBuffers(1, &c.tVbo);
     if (c.tIbo) glDeleteBuffers(1, &c.tIbo);
@@ -1962,7 +1966,8 @@ void ExteriorView::updateActors() {
                 bool near = dx * dx + dy * dy < kActorNear * kActorNear;
                 if (!near && (animFrame_ + unsigned(pi)) % 8 != 0) continue;
             }
-            f3::rigWorld(sc.rigs[size_t(ri)], animTime_ + p.animPhase, world);
+            if (!actorPose || !actorPose(sc, int(pi), world))
+                f3::rigWorld(sc.rigs[size_t(ri)], animTime_ + p.animPhase, world);
             const f3::NifModel& nm = sc.models[size_t(p.model)];
             out.resize(nm.shapes.size());
             for (const Shape& g : m->shapes) {

@@ -15,6 +15,7 @@
 #include "data/esm.h"
 #include "script/quest_runtime.h"
 #include "world/hooks.h"
+#include "world/navmesh.h"
 #include "world/quest.h"
 #include "world/exterior.h"
 #include "world/savegame.h"
@@ -211,6 +212,7 @@ public:
     int factionRank(uint32_t ref, uint32_t faction) override;
     double actorValue(uint32_t ref, int av) override { return hooks_.actors->getAV(ref, av); }
     std::string editorId(uint32_t form) override { return name(form); }
+    bool navStep(uint32_t actor, const float from[3], const float to[3], float next[3]) override;
 
     // WorldEvents
     void actorDied(uint32_t ref, uint32_t killer) override;
@@ -357,6 +359,31 @@ private:
     void refreshEnabled(uint32_t ref);
     bool computeEnabled(RefState& s);
     void packageArrived(uint32_t actor, const Package& p);
+    // ---- Andar por las mallas de navegación. No se guarda: se vuelve a calcular.
+    struct Walker {
+        std::vector<NavPoint> pts;
+        size_t next = 0;
+        float goal[3] = {0, 0, 0};
+        bool planned = false;   // hay camino calculado para goal
+        bool found = false;     // por la malla (si no, en línea recta)
+        bool complete = false;  // llega hasta goal
+        float retry = 0;        // segundos hasta poder calcular otro
+        float speed = 0;        // a la que anda ahora (para la animación)
+        float waited = 0;       // parado sin poder llegar
+    };
+    std::unordered_map<uint32_t, Walker> walkers_;
+    int plansLeft_ = 0;         // caminos que se pueden calcular todavía en este paso
+    std::unique_ptr<NavWorld> nav_;
+    NavWorld& nav();
+    std::vector<uint32_t> navCells(uint32_t world, uint32_t cell, const float p[3]);
+    // Sigue (o calcula) el camino hacia goal. false si no hay malla.
+    bool plan(uint32_t id, Walker& w, const float from[3], const float goal[3]);
+    // Un paso hacia goal. Devuelve lo que falta por andar (0: no puede acercarse más).
+    float walkStep(RefState& a, const float goal[3], float arrive, float speed, float dt);
+    void stopWalking(uint32_t id);
+    void openDoorsNear(const RefState& a);
+    void passDoor(uint32_t actor, uint32_t door);   // un personaje cruza una puerta con destino
+    std::vector<uint32_t> doors_;                   // puertas sin destino de la zona
     bool packageGoal(RefState& a, const Package& p, float out[3], uint32_t& goalRef);
     void openHookMenu(GameMenu menu, int arg, const std::string& title, const std::string& text);
     uint32_t placeAtMe(uint32_t at, uint32_t base, int count);

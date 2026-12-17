@@ -1,0 +1,83 @@
+// Navegación: mallas NAVM del ESM (triángulos por los que se puede andar, unidos entre celdas por NVEX) y búsqueda de
+// caminos A* con embudo (funnel). Se leen del fichero del usuario la primera vez que hacen falta.
+//
+// NAVM: DATA (celda, nº de vértices, triángulos...), NVVX (vértices), NVTR (3 vértices, 3 vecinos y banderas; si el bit
+// i de las banderas está puesto, el vecino i es un índice de NVEX), NVEX (malla y triángulo de otra malla), NVDP
+// (puertas: referencia y triángulo). El lado i de un triángulo va del vértice i al i+1.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+
+#include "data/esm.h"
+
+namespace f3 {
+
+struct NavMesh {
+    struct Tri {
+        uint16_t v[3];
+        int16_t n[3];  // vecino de cada lado (-1: borde)
+        uint32_t flags;
+        bool external(int side) const { return (flags >> side) & 1; }
+    };
+    struct Link { uint32_t mesh; uint16_t tri; };
+    struct DoorTri { uint32_t ref; uint16_t tri; };
+    uint32_t id = 0, cell = 0;
+    uint32_t first = 0;  // número de su primer triángulo entre todas las mallas leídas
+    std::vector<float> verts;
+    std::vector<Tri> tris;
+    std::vector<Link> links;
+    std::vector<DoorTri> doors;
+    const float* vert(int i) const { return &verts[size_t(i) * 3]; }
+    void centroid(int t, float out[3]) const;
+    // Altura del triángulo en (x, y); inside: si el punto cae dentro
+    bool heightAt(int t, float x, float y, float& z) const;
+
+    // Rejilla para buscar por posición
+    static constexpr float kCell = 256;
+    float min[2] = {0, 0};
+    int nx = 0, ny = 0;
+    std::vector<std::vector<uint16_t>> grid;
+};
+
+using NavPoint = std::array<float, 3>;
+
+class NavWorld {
+public:
+    explicit NavWorld(const EsmFile& esm);
+    size_t meshCount() const { return cellOf_.size(); }
+    const NavMesh* mesh(uint32_t id);
+    const std::vector<uint32_t>& ofCell(uint32_t cell) const;
+
+    struct Spot {
+        const NavMesh* mesh = nullptr;
+        int tri = -1;
+        NavPoint p{};       // el punto sobre la malla (el más cercano si el pedido cae fuera)
+        float off = 0;      // a qué distancia queda del pedido
+        explicit operator bool() const { return mesh != nullptr; }
+    };
+    // Punto de la malla más cercano a p en esas celdas, a menos de maxOff
+    Spot locate(const std::vector<uint32_t>& cells, const float p[3], float maxOff = 300);
+
+    // Camino de a a b: puntos por los que pasar (sin el de salida; el último es b). Si no se llega (o se pasa de
+    // maxNodes triángulos), hasta lo más cerca posible y complete = false.
+    // penalty: coste de más de un triángulo (puertas cerradas con llave...); puede ser nulo.
+    bool path(const Spot& a, const Spot& b, std::vector<NavPoint>& out, bool& complete, int maxNodes = 12000,
+              const std::function<float(const NavPoint&)>& penalty = nullptr);
+    int lastNodes() const { return lastNodes_; }
+
+private:
+    const EsmFile& esm_;
+    std::unordered_map<uint32_t, std::vector<uint32_t>> byCell_;
+    std::unordered_map<uint32_t, uint32_t> cellOf_;  // malla -> celda
+    std::unordered_map<uint32_t, std::unique_ptr<NavMesh>> meshes_;
+    std::vector<uint32_t> none_;
+    uint32_t next_ = 0;
+    int lastNodes_ = 0;
+};
+
+}  // namespace f3

@@ -68,6 +68,8 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureSet(const std::s
     all(*this, *s, folder, {"death.kf", "idleanims\\death.kf", "idleanims\\specialidle_death.kf"}, s->deaths);
     if (!s->walk) s->walk = s->run;
     if (!s->run) s->run = s->walk;
+    if (s->walk) s->walkSpeed = rootSpeed(*s->walk);
+    if (s->run) s->runSpeed = rootSpeed(*s->run);
     sets_[key] = s;
     return s;
 }
@@ -103,6 +105,8 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::humanSet(int weaponAnim,
         s->deaths);
     if (!s->walk) s->walk = s->run;
     if (!s->run) s->run = s->walk;
+    if (s->walk) s->walkSpeed = rootSpeed(*s->walk);
+    if (s->run) s->runSpeed = rootSpeed(*s->run);
     sets_[key] = s;
     return s;
 }

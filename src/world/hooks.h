@@ -53,6 +53,12 @@ public:
     // Valor de actor (pasa por ActorHooks); comodidad para el combate
     virtual double actorValue(uint32_t ref, int av) = 0;
     virtual std::string editorId(uint32_t form) = 0;
+    // Navegación (src/world/navmesh): hacia dónde tiene que andar ahora un personaje que está en from para llegar a
+    // to sin atravesar paredes. false: no hay malla o no hay camino (que vaya recto).
+    virtual bool navStep(uint32_t actor, const float from[3], const float to[3], float next[3]) {
+        (void)actor; (void)from; (void)to; (void)next;
+        return false;
+    }
 };
 
 // Lo que los sistemas avisan al mundo (lo implementa GameWorld: corre los bloques de guion y las condiciones)
@@ -148,6 +154,8 @@ public:
     virtual ~CombatHooks() = default;
     void attach(WorldQuery* q, WorldEvents* e, ActorHooks* a) { query = q, events = e, actors = a; }
 
+    // Un personaje anda por su cuenta (paquetes de IA) a speed unidades/s; 0: se ha parado. Para su animación.
+    virtual void walking(uint32_t actor, float speed) { (void)actor; (void)speed; }
     // Cada fotograma, después de los paquetes de IA. El combate mueve a los suyos y decide golpes y muertes.
     virtual void tick(float dt);
     // StartCombat: actor ataca a target (0: a quien quiera, el jugador si está cerca)

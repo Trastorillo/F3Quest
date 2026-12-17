@@ -257,13 +257,72 @@ void CombatWorld::setScene(CellScene* scene, CollisionWorld* cw) {
     actors_.clear();
     projectiles_.clear();
     effects_.clear();
-    scene_ = scene;
-    cw_ = cw;
-    if (scene_) registerScene();
+    areas_.clear();
+    animReport_.clear();
+    if (scene) addArea(scene, cw);
 }
 
-void CombatWorld::registerScene() {
-    animReport_.clear();
+void CombatWorld::addArea(CellScene* scene, CollisionWorld* cw) {
+    if (!scene) return;
+    areas_.push_back({scene, cw});
+    registerScene(scene, cw);
+}
+
+void CombatWorld::removeArea(const CellScene* scene) {
+    for (size_t i = 0; i < actors_.size();) {
+        if (actors_[i].scene != scene) { ++i; continue; }
+        healthKeep_[actors_[i].ref] = actors_[i].health;
+        actors_.erase(actors_.begin() + long(i));
+    }
+    for (size_t i = 0; i < areas_.size();)
+        if (areas_[i].scene == scene) areas_.erase(areas_.begin() + long(i));
+        else ++i;
+}
+
+bool CombatWorld::rayWorld(const float o[3], const float dir[3], float maxDist, CollisionWorld::RayHit& hit,
+                           const CellScene** scene) const {
+    bool any = false;
+    for (const Area& a : areas_) {
+        CollisionWorld::RayHit h;
+        if (!a.cw || !a.cw->raycast(o, dir, maxDist, h)) continue;
+        any = true;
+        maxDist = h.t;
+        hit = h;
+        if (scene) *scene = a.scene;
+    }
+    return any;
+}
+
+bool CombatWorld::groundAt(float x, float y, float zTop, float zBottom, float& z) const {
+    bool any = false;
+    for (const Area& a : areas_) {
+        float g;
+        if (a.cw && a.cw->groundHeight(x, y, zTop, zBottom, g) && (!any || g > z)) z = g, any = true;
+    }
+    return any;
+}
+
+bool CombatWorld::clearLine(const float a[3], const float b[3]) const {
+    for (const Area& r : areas_)
+        if (r.cw && !r.cw->lineOfSight(a, b)) return false;
+    return true;
+}
+
+void CombatWorld::walking(uint32_t actor, float speed) {
+    if (Combatant* c = combatant(actor)) c->walk = speed;
+}
+
+void CombatWorld::steer(const Combatant& a, const float to[3], float& dx, float& dy) {
+    dx = to[0] - a.pos[0];
+    dy = to[1] - a.pos[1];
+    float next[3];
+    if (dx * dx + dy * dy > 60 * 60 && query && query->navStep(a.ref, a.pos, to, next)) {
+        float x = next[0] - a.pos[0], y = next[1] - a.pos[1];
+        if (x * x + y * y > 1) dx = x, dy = y;
+    }
+}
+
+void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
     std::set<std::string> reported;
     for (size_t pi = 0; pi < scene_->placements.size(); ++pi) {
         const Placement& p = scene_->placements[pi];
@@ -274,6 +333,8 @@ void CombatWorld::registerScene() {
         c.ref = p.refId;
         c.base = p.baseId;
         c.placement = int(pi);
+        c.scene = scene_;
+        c.cw = cw_;
         loadStats(c, *base);
         c.restrained = restrained_.count(c.ref) != 0;
         auto hk = healthKeep_.find(c.ref);
@@ -329,6 +390,7 @@ void CombatWorld::registerScene() {
 }
 
 void CombatWorld::syncFromScene(Combatant& c) {
+    CellScene* scene_ = c.scene;
     if (!scene_ || c.placement < 0) return;
     const Placement& p = scene_->placements[size_t(c.placement)];
     c.pos[0] = p.m[12];
@@ -339,6 +401,7 @@ void CombatWorld::syncFromScene(Combatant& c) {
 }
 
 void CombatWorld::writePlacement(Combatant& c) {
+    CellScene* scene_ = c.scene;
     if (!scene_ || c.placement < 0) return;
     Placement& p = scene_->placements[size_t(c.placement)];
     float s = c.scale;
@@ -347,7 +410,7 @@ void CombatWorld::writePlacement(Combatant& c) {
     float m[16] = {cz * s, sz * s, 0, 0, -sz * s, cz * s, 0, 0, 0, 0, s, 0, c.pos[0], c.pos[1], c.pos[2], 1};
     std::memcpy(p.m, m, sizeof(m));
     for (int i = 0; i < 3; ++i) p.center[i] += d[i];
-    if (cw_) cw_->updateActor(c.placement, c.pos);
+    if (c.cw) c.cw->updateActor(c.placement, c.pos);
     if (d[0] != 0 || d[1] != 0 || d[2] != 0) {
         if (events) events->actorMoved(c.ref, c.pos, c.yaw);
         if (onActorMoved) onActorMoved(c.ref, c.pos, c.yaw);
@@ -355,6 +418,7 @@ void CombatWorld::writePlacement(Combatant& c) {
 }
 
 void CombatWorld::restWorld(const Combatant& c, std::vector<NifXform>& world) {
+    CellScene* scene_ = c.scene;
     world.clear();
     if (!scene_ || c.placement < 0) return;
     const Placement& p = scene_->placements[size_t(c.placement)];
@@ -363,11 +427,11 @@ void CombatWorld::restWorld(const Combatant& c, std::vector<NifXform>& world) {
     rigWorld(scene_->rigs[size_t(ri)], animTime_ + p.animPhase, world);
 }
 
-bool CombatWorld::actorPose(int placement, std::vector<NifXform>& world) {
-    if (!scene_) return false;
+bool CombatWorld::actorPose(const CellScene* scene, int placement, std::vector<NifXform>& world) {
     for (Combatant& c : actors_) {
-        if (c.placement != placement) continue;
+        if (c.placement != placement || c.scene != scene) continue;
         if (!c.driven) return false;
+        CellScene* scene_ = c.scene;
         const Placement& p = scene_->placements[size_t(placement)];
         int ri = p.model >= 0 && size_t(p.model) < scene_->modelRig.size() ? scene_->modelRig[size_t(p.model)] : -1;
         if (ri < 0) return false;
@@ -386,6 +450,7 @@ void CombatWorld::playClip(Combatant& a, int clip, bool loop, float rate, float 
         case kClipRun: k = a.anims->run; break;
         case kClipHit: k = a.anims->hit; break;
         case kClipReload: k = a.anims->reload; break;
+        case kClipRest: k = a.anims->idle; break;
         case kClipAttack:
             if (!a.anims->attacks.empty()) k = a.anims->attacks[size_t(rnd() * a.anims->attacks.size()) % a.anims->attacks.size()];
             break;
@@ -491,7 +556,7 @@ void CombatWorld::eyeOf(const Combatant& a, float out[3]) const {
 bool CombatWorld::canSee(const Combatant& a, const float eye[3]) const {
     float e[3];
     eyeOf(a, e);
-    return !cw_ || cw_->lineOfSight(e, eye);
+    return clearLine(e, eye);
 }
 
 void CombatWorld::beginCombat(Combatant& a, uint32_t target) {
@@ -613,7 +678,7 @@ void CombatWorld::die(Combatant& v, uint32_t killer) {
         v.anim.flipHeight = v.modelHeight;
         v.driven = true;
     }
-    if (cw_) cw_->setActorSolid(v.placement, false);
+    if (v.cw) v.cw->setActorSolid(v.placement, false);
     say("  " + v.edid + " muere");
     if (events) events->actorDied(v.ref, killer);
     // Quien luchaba contra él busca otro
@@ -642,7 +707,7 @@ void CombatWorld::resurrect(uint32_t ref) {
         c->state = Combatant::kIdle;
         c->anim = CombatAnimState{};
         c->driven = false;
-        if (cw_) cw_->setActorSolid(c->placement, true);
+        if (c->cw) c->cw->setActorSolid(c->placement, true);
     }
 }
 
@@ -799,6 +864,7 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
 
 bool CombatWorld::hitBones(const Combatant& c, const float o[3], const float d[3], float maxDist, float radiusScale,
                            float& tOut, int& part) {
+    CellScene* scene_ = c.scene;
     if (!scene_ || c.placement < 0) return false;
     // Antes, el cilindro (con holgura): la mayoría de los rayos no pasan ni cerca
     {
@@ -861,7 +927,8 @@ bool CombatWorld::traceShot(const float from[3], const float dir[3], float maxDi
                             float damage, float critDamage, float critChance, float limbMult, uint32_t impactData) {
     float wallT = maxDist;
     CollisionWorld::RayHit wh;
-    bool wall = cw_ && cw_->raycast(from, dir, maxDist, wh);
+    const CellScene* scene_ = nullptr;
+    bool wall = rayWorld(from, dir, maxDist, wh, &scene_);
     if (wall) wallT = wh.t;
     Combatant* hitC = nullptr;
     int part = kPartTorso;
@@ -1014,16 +1081,16 @@ bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float
     for (float tr : tries) {
         float c = std::cos(tr), s = std::sin(tr);
         float mx = dx * c - dy * s, my = dx * s + dy * c;
-        if (cw_) {
+        if (!areas_.empty()) {
             float o[3] = {a.pos[0], a.pos[1], a.pos[2] + std::clamp(a.height * 0.5f, 6.0f, 40.0f)};
             float d[3] = {mx, my, 0};
             CollisionWorld::RayHit h;
-            if (cw_->raycast(o, d, a.radius + step + 4, h)) continue;
+            if (rayWorld(o, d, a.radius + step + 4, h)) continue;
         }
         float nx = a.pos[0] + mx * step, ny = a.pos[1] + my * step, nz = a.pos[2];
-        if (cw_) {
+        if (!areas_.empty()) {
             float g;
-            if (!cw_->groundHeight(nx, ny, a.pos[2] + CollisionWorld::kStepHeight, a.pos[2] - 150, g)) continue;
+            if (!groundAt(nx, ny, a.pos[2] + CollisionWorld::kStepHeight, a.pos[2] - 150, g)) continue;
             nz = g;
         }
         // No meterse en otros (ni en el jugador)
@@ -1076,7 +1143,7 @@ void CombatWorld::rangedShot(Combatant& a, uint32_t target) {
     for (float& v : d) v /= std::max(dist, 1e-3f);
     sound(w.soundShoot3D, muzzle);
     effect(CombatEffect::kMuzzleFlash, muzzle, d, w.projectile.muzzleFlashTime + 0.02f, 7);
-    bool clear = !cw_ || cw_->lineOfSight(muzzle, aimAt);
+    bool clear = clearLine(muzzle, aimAt);
     float chance = std::clamp(0.3f + a.combatSkill / 200.0f - dist / 3500.0f, 0.1f, 0.85f);
     if (clear && rnd() < chance) {
         float dmg = float(w.damage) * (0.85f + rnd() * 0.3f);
@@ -1091,7 +1158,7 @@ void CombatWorld::rangedShot(Combatant& a, uint32_t target) {
         float l = len3(off);
         for (float& v : off) v /= l;
         CollisionWorld::RayHit h;
-        if (cw_ && cw_->raycast(muzzle, off, 4000, h)) {
+        if (rayWorld(muzzle, off, 4000, h)) {
             float p[3] = {muzzle[0] + off[0] * h.t, muzzle[1] + off[1] * h.t, muzzle[2] + off[2] * h.t};
             effect(CombatEffect::kImpact, p, h.n, 0.25f, 3);
             sound(impactSound(esm_, w.impactData, kMatMetal), p);
@@ -1103,7 +1170,7 @@ void CombatWorld::rangedShot(Combatant& a, uint32_t target) {
 
 void CombatWorld::tick(float dt) {
     clock_ += dt;
-    if (!scene_) {
+    if (areas_.empty()) {
         CombatHooks::tick(dt);  // sin escena no hay combate de verdad
         return;
     }
@@ -1132,7 +1199,11 @@ void CombatWorld::tick(float dt) {
     for (Combatant& a : actors_) {
         bool wasOff = a.off;
         if (!a.driven) syncFromScene(a);
-        else a.off = scene_->placements[size_t(a.placement)].hidden;
+        else {
+            // Andando por su cuenta, el sitio lo lleva el mundo; en combate, el combate
+            if (!fighting_.count(a.ref) && a.state == Combatant::kIdle) syncFromScene(a);
+            a.off = a.scene->placements[size_t(a.placement)].hidden;
+        }
         if (a.off && !wasOff && fighting_.count(a.ref)) CombatHooks::stopCombat(a.ref);
         float before[4] = {a.pos[0], a.pos[1], a.pos[2], a.yaw};
         a.moveSpeed = 0;
