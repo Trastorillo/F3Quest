@@ -63,18 +63,28 @@ private:
     uint32_t rev_ = 1;
 };
 
-// ShowRaceMenu sin pantalla (f3info partida en el PC): se cierra en el acto. Si preset > 0, el jugador sale con
+// ShowRaceMenu sin pantalla (f3info partida en el PC): se cierra en el acto (o a los hold s). Si preset > 0, el jugador sale con
 // una cara al azar (la de esa fila "Cara"); si no, con la que ya tenía.
 class RaceMenuAuto : public MenuHooks {
 public:
     RaceMenuAuto(const EsmFile& esm, const GameData& gd, int preset = 0) : esm_(esm), gd_(gd), preset_(preset) {}
     bool open(GameMenu menu, int arg, std::function<void()> done) override;
     std::function<void(const std::string&)> log;
+    // Segundos que tarda en cerrarse (tick los cuenta), para que corran los MenuMode como con una persona delante
+    float hold = 0;
+    void tick(float dt) {
+        if (!done_ || (left_ -= dt) > 0) return;
+        auto d = std::move(done_);
+        done_ = nullptr;
+        d();
+    }
 
 private:
     const EsmFile& esm_;
     const GameData& gd_;
     int preset_;
+    float left_ = 0;
+    std::function<void()> done_;
 };
 
 // Colores de pelo que ofrece el editor (RGB 0-1)

@@ -49,6 +49,11 @@ public:
     std::function<std::shared_ptr<const f3::Worldspace>(uint32_t world)> worldspace;
     // PlayGroup sobre un objeto: lo que dura, < 0 si su modelo no trae esa animación
     std::function<float(uint32_t ref, int group)> onPlayGroup;
+    // Animación suelta de un personaje, o del jugador (0x14: la cámara de CG00); vacía, la quita. Lo que dura, o < 0
+    std::function<float(uint32_t ref, const std::string& idle)> onPlayAnim;
+    std::function<void(uint32_t ref, uint32_t furniture)> onSit;  // 0: se levanta
+    std::function<void(uint32_t ref, uint32_t furniture, int place, float pos[3], float rot[3])> onSeat;
+    std::function<void(uint32_t imad, bool on)> onImageEffect;    // fundidos (ApplyImageSpaceModifier)
     std::function<void(uint32_t ref)> onPlaced;  // referencia que no está en la celda (PlaceAtMe, llega de otra)
     std::function<void(uint32_t musc)> onMusic;
     std::function<void()> onExit;                // ExitGame: se acabó la historia

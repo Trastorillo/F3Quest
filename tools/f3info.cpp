@@ -977,6 +977,8 @@ int main(int argc, char** argv) {
     if (int r = combatCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     int faceCommand(const std::string& cmd, int argc, char** argv);
     if (int r = faceCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
+    int idleCommand(int argc, char** argv);  // f3idle.cpp
+    if (cmd == "idle") return idleCommand(argc, argv) == 2 ? usage() : 0;
     int navCommand(int argc, char** argv);
     if (cmd == "nav")
         if (int r = navCommand(argc, argv)) return r == 2 ? usage() : r;

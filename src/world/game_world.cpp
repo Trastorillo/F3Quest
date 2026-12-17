@@ -744,6 +744,15 @@ void GameWorld::startLine(Talk& t) {
     std::snprintf(b, sizeof b, "_%08x_%d.ogg", t.info, number);
     l.voiceSuffix = b;
     float d = view_.speak(l);
+    if (t.response < in.responses.size()) {  // gestos de la frase
+        const Response& rs = in.responses[t.response];
+        if (rs.speakerIdle && s && here(*s)) {
+            view_.playAnim(t.speaker, name(rs.speakerIdle));
+            speechIdles_.insert(t.speaker);
+        }
+        if (RefState* o = ref(t.target); rs.listenerIdle && o && here(*o) && t.target != QuestRuntime::kPlayerRef)
+            view_.playAnim(t.target, name(rs.listenerIdle)), speechIdles_.insert(t.target);
+    }
     if (d < 0) d = std::max(2.0f, float(l.text.size()) * 0.07f);
     t.left = d + 0.4f;  // un respiro entre frases
 }
@@ -756,6 +765,8 @@ void GameWorld::finishTalk(const Talk& t) {
         if (RefState* sp = ref(t.speaker)) sp->talkedToPC = true;
     rt_.runResultScript(in.endScript, t.speaker, "INFO " + name(t.info) + " (al acabar)");
     view_.speechDone(t.speaker);
+    for (uint32_t who : {t.speaker, t.target})
+        if (speechIdles_.erase(who)) view_.playAnim(who, "");  // deja el gesto con el que hablaba
     if (t.speaker == voiceRef_) {  // se acabó la holocinta
         if (RefState* s = ref(voiceRef_)) s->enabled = false;
         voiceRef_ = 0;
@@ -1700,6 +1711,7 @@ const GameWorld::Package* GameWorld::package(uint32_t id) {
     Package p;
     p.id = id;
     ScriptCode* next = nullptr;  // guion que viene detrás de POBA / POEA / POCA
+    std::string* nextIdle = &p.idleBegin;  // y su animación (INAM)
     bool firstLoc = true;
     for (size_t i = 0; i < subs.size();) {
         const SubRecord& s = subs[i];
@@ -1724,15 +1736,22 @@ const GameWorld::Package* GameWorld::package(uint32_t id) {
             p.startHour = int8_t(s.data[3]);
             p.duration = int32_t(rd32(s.data + 4));
         } else if (s.type == fourcc("INAM") && s.size >= 4) {
-            if (uint32_t idle = rd32(s.data)) p.idle = name(idle);
+            if (uint32_t idle = rd32(s.data)) *nextIdle = name(idle);
+        } else if (s.type == fourcc("IDLA")) {
+            for (size_t k = 0; k + 4 <= s.size; k += 4)
+                if (uint32_t idle = rd32(s.data + k)) p.idles.push_back(name(idle));
+        } else if (s.type == fourcc("IDLT") && s.size >= 4) {
+            std::memcpy(&p.idleEvery, s.data, 4);
+        } else if (s.type == fourcc("IDLF") && s.size >= 1) {
+            p.idleFlags = s.data[0];
         } else if (s.type == fourcc("PKDD") && s.size >= 8) {
             p.topic = rd32(s.data + 4);
         } else if (s.type == fourcc("CTDA")) {
             Condition c;
             if (readCondition(s, c)) p.conditions.push_back(c);
-        } else if (s.type == fourcc("POBA")) next = &p.begin;
-        else if (s.type == fourcc("POEA")) next = &p.end;
-        else if (s.type == fourcc("POCA")) next = &p.change;
+        } else if (s.type == fourcc("POBA")) next = &p.begin, nextIdle = &p.idleBegin;
+        else if (s.type == fourcc("POEA")) next = &p.end, nextIdle = &p.idleEnd;
+        else if (s.type == fourcc("POCA")) next = &p.change, nextIdle = &p.idleChange;
         else if (s.type == fourcc("SCHR") && next) {
             size_t j = readScriptSubs(subs, i, *next);
             i = j > i ? j : i + 1;
@@ -1757,9 +1776,51 @@ bool GameWorld::inScene(uint32_t actor) {
     return false;
 }
 
+int GameWorld::seatedIn(uint32_t furniture, uint32_t but) {
+    int n = 0;
+    for (uint32_t id : actors_)
+        if (const RefState* o = id == but ? nullptr : ref(id); o && o->sittingOn == furniture && o->enabled && here(*o)) ++n;
+    return n;
+}
+
+// La animación de un paquete que empieza; si no trae, la que el anterior deja al cambiar
+void GameWorld::startPackageIdle(uint32_t actor, const Package* old, const Package* now) {
+    idleRuns_.erase(actor);
+    std::string idle = now && !now->idleBegin.empty() ? now->idleBegin : old ? old->idleChange : std::string();
+    // Con una de las suyas en marcha, la quita (las que se repiten no acaban solas)
+    if (!idle.empty()) view_.playAnim(actor, idle);
+    else if (old && (!old->idleBegin.empty() || !old->idles.empty())) view_.playAnim(actor, "");
+}
+
+// Animaciones que un personaje hace mientras dura su paquete, ya en su sitio
+void GameWorld::runIdles(uint32_t id, const Package& p, float dt) {
+    if (p.idles.empty()) return;
+    IdleRun& r = idleRuns_[id];
+    if (r.pack != p.id) {
+        r = IdleRun();
+        r.pack = p.id;
+        if (p.idles.front() == p.idleBegin) r.done = p.idles.size() == 1;  // ya la ha puesto startPackageIdle
+    }
+    if (r.done || (r.left -= dt) > 0) return;
+    for (const Talk& t : talks_)
+        if (t.speaker == id || t.target == id) return;  // no se pone a otra cosa en mitad de una frase
+    size_t i = p.idleFlags & 1 ? r.next % p.idles.size() : size_t(std::rand()) % p.idles.size();
+    float d = view_.playAnim(id, p.idles[i]);
+    r.left = (d > 0 ? d : 5.0f) + p.idleEvery;
+    if (++r.next >= p.idles.size() && (p.idleFlags & 4)) r.done = true;
+}
+
 void GameWorld::evaluatePackage(uint32_t actor) {
     RefState* a = ref(actor);
-    if (!a || !a->actor || actor == QuestRuntime::kPlayerRef) return;
+    if (actor == QuestRuntime::kPlayerRef && a) {
+        // El jugador no sigue paquetes, pero los de CG00 llevan su animación: la cámara del recién nacido
+        if (a->current == a->package) return;
+        const Package* old = package(a->current);
+        a->current = a->package;
+        startPackageIdle(actor, old, package(a->current));
+        return;
+    }
+    if (!a || !a->actor) return;
     // En mitad de la charla de su paquete: no cambia hasta que se acabe, aunque sus condiciones ya no se cumplan
     if (inScene(actor)) return;
     uint32_t pick = a->package;
@@ -1792,6 +1853,7 @@ void GameWorld::evaluatePackage(uint32_t actor) {
     if (!here(*a)) away_.insert(actor), awayFor_[actor] = 0;
     roam_.erase(actor);
     if (const Package* p = package(pick)) {
+        if (here(*a)) startPackageIdle(actor, package(old), p);
         rt_.runResultScript(p->begin, actor, name(pick) + " (al empezar)");
         if (RefState* b = ref(actor); b && b->script) rt_.runObjectScript(actor, b->script, kBlockOnPackageStart, 0, pick);
     }
@@ -2032,7 +2094,7 @@ void GameWorld::packageArrived(uint32_t id, const Package& p) {
         a->donePackages.insert(pid);
         a->evalTimer = 0;
     }
-    if (!p.idle.empty()) view_.playAnim(id, p.idle);
+    if (!p.idleEnd.empty()) view_.playAnim(id, p.idleEnd);
     rt_.runResultScript(p.end, id, name(pid) + " (al acabar)");
     if (RefState* b = ref(id); b && b->script) rt_.runObjectScript(id, b->script, kBlockOnPackageDone, 0, pid);
 }
@@ -2056,6 +2118,7 @@ void GameWorld::runPackages(float dt) {
             a = ref(id);
         }
         if (!a->current || a->packageDone) {
+            if (const Package* done = a->current ? package(a->current) : nullptr) runIdles(id, *done, dt);
             stopWalking(id);
             continue;
         }
@@ -2080,7 +2143,7 @@ void GameWorld::runPackages(float dt) {
         const bool viaDoor = moving && g && g->teleport && goalRef != p->locRef && goalRef != p->target;
         if ((p->type == kPackSandbox || p->type == kPackWander || p->type == kPackGuard || p->type == kPackPatrol))
             arrive = std::max(arrive * 0.5f, 60.0f);
-        if (g && g->baseType == fourcc("FURN")) arrive = 30.0f;
+        if (g && g->baseType == fourcc("FURN")) arrive = a->sittingOn == goalRef ? 120.0f : 30.0f;  // el asiento no es el origen
         // Una criatura enorme entra de lleno en el sitio, no se queda en el borde (Liberty Prime ante las barreras)
         if (a->creature && p->type == kPackTravel && bodyRadius(a->base) > 80) arrive = std::max(24.0f, p->radius * 0.4f);
         if (viaDoor) arrive = 60.0f;
@@ -2125,6 +2188,7 @@ void GameWorld::runPackages(float dt) {
                 a->sittingOn = goalRef;
                 std::memcpy(a->pos, g->pos, sizeof(a->pos));
                 a->rot[2] = g->rot[2];
+                view_.seat(id, goalRef, seatedIn(goalRef, id), a->pos, a->rot);
                 view_.sit(id, goalRef);
             }
             if (moving) {
@@ -2132,6 +2196,7 @@ void GameWorld::runPackages(float dt) {
                 log("  " + name(id) + " llega a " + name(goalRef) + " (" + name(a->current) + ")");
             }
         }
+        runIdles(id, *p, dt);
         switch (p->type) {
             case kPackUseWeapon:
                 if (p->target2) useWeaponAt(id, p->targetType == 1 ? p->target : 0, p->target2, 3);
@@ -2159,7 +2224,7 @@ void GameWorld::runPackages(float dt) {
                     if (k.speaker == to) to = 0;  // el otro está hablando: luego
                 if (!to) break;
                 a->packageTalked = true;
-                a->rot[2] = std::atan2(tx, ty);
+                if (!a->sittingOn) a->rot[2] = std::atan2(tx, ty);
                 view_.moveRef(id, a->pos, a->rot);
                 uint32_t topic = p->topic ? p->topic : greetingTopic();
                 bool ok;
@@ -2562,7 +2627,7 @@ double GameWorld::call(const ScriptCall& c) {
         // Mirar a alguien: de momento se gira el cuerpo, si no va andando a algún sitio
         RefState* o = ref(argForm(c, 0));
         if (!T || !o || !T->actor || t == QuestRuntime::kPlayerRef || !sameSpace(*T, *o)) return 0;
-        if (T->current && !T->packageDone) return 0;
+        if ((T->current && !T->packageDone) || T->sittingOn) return 0;
         T->rot[2] = std::atan2(o->pos[0] - T->pos[0], o->pos[1] - T->pos[1]);
         if (here(*T)) view_.moveRef(t, T->pos, T->rot);
         return 0;
@@ -2587,8 +2652,17 @@ double GameWorld::call(const ScriptCall& c) {
         if (int(argNum(c, 0)) == 16 && T && T->actor && A.getAV(t, 16) <= 0) healthGone(t, 0);
         return 0;
     }
-    if (f == "SetSPECIALPoints") { A.setSPECIALPoints(int(argNum(c, 0))); return 0; }
-    if (f == "SetTagSkills") { A.setTagSkills(int(argNum(c, 0))); return 0; }
+    if (f == "SetSPECIALPoints") { 
+        // Salida del Refugio: volver a repartir los puntos (abre el libro)
+        A.setSPECIALPoints(int(argNum(c, 0)));
+        openHookMenu(GameMenu::kSpecialBook, int(argNum(c, 0)), "S.P.E.C.I.A.L.", "");
+        return 0;
+    }
+    if (f == "SetTagSkills") { 
+        A.setTagSkills(int(argNum(c, 0)));
+        openHookMenu(GameMenu::kTagSkills, int(argNum(c, 0)), "HABILIDADES", "");
+        return 0;
+    }
     if (f == "SetPlayerTagSkill") { A.setPlayerTagSkill(int(argNum(c, 0))); return 0; }
     if (f == "ModPCMiscStat") { A.modMiscStat(int(argNum(c, 0)), argNum(c, 1)); return 0; }
     if (f == "RewardXP") { A.rewardXP(int(argNum(c, 0))); return 0; }
@@ -2701,7 +2775,7 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "PlayIdle") {
-        if (T) view_.playAnim(t, name(argForm(c, 0)));
+        if (T && here(*T)) view_.playAnim(t, name(argForm(c, 0)));
         return 0;
     }
     if (f == "SetTalkingActivatorActor") {

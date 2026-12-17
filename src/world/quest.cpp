@@ -214,6 +214,8 @@ void QuestDb::loadInfo(const EsmFile& esm, const Record& r, uint32_t topic) {
             rs.sound = s.size >= 20 ? rd32(s.data + 16) : 0;
             d.responses.push_back(rs);
         } else if (t == fourcc("NAM1")) { if (!d.responses.empty()) d.responses.back().text = cstr(s); }
+        else if (t == fourcc("SNAM")) { if (!d.responses.empty()) d.responses.back().speakerIdle = fid(s); }
+        else if (t == fourcc("LNAM")) { if (!d.responses.empty()) d.responses.back().listenerIdle = fid(s); }
         else if (t == fourcc("NAM2")) { if (!d.responses.empty()) d.responses.back().notes = cstr(s); }
         else if (t == fourcc("CTDA")) {
             Condition c;

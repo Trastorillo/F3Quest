@@ -82,6 +82,7 @@ struct Response {
     uint32_t sound = 0;
     std::string text;     // NAM1: subtítulo
     std::string notes;    // NAM2: nota para el actor
+    uint32_t speakerIdle = 0, listenerIdle = 0;  // SNAM, LNAM: animaciones (IDLE) del que habla y del que escucha
 };
 
 struct DialogInfo {

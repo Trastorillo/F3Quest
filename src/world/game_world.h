@@ -73,10 +73,17 @@ public:
     virtual void facesChanged() {}
     // Efecto de imagen (ApplyImageSpaceModifier / imod): fundidos, destello de la cámara... on=false lo quita
     virtual void imageEffect(uint32_t imad, const std::string& edid, bool on) { (void)imad; (void)edid; (void)on; }
-    // Un personaje hace una animación suelta (PlayGroup / PlayIdle): nombre del grupo o EditorID del IDLE
-    virtual void playAnim(uint32_t ref, const std::string& anim) { (void)ref; (void)anim; }
+    // Un personaje (o el jugador, 0x14: su esqueleto lleva la cámara de CG00) hace una animación suelta: EditorID del
+    // IDLE, de un paquete, un guion (PlayIdle) o una frase. Vacía: la quita.
+    // Devuelve cuánto dura, o < 0 si no se sabe.
+    virtual float playAnim(uint32_t ref, const std::string& anim) { (void)ref; (void)anim; return -1; }
     // Un personaje se sienta (furniture != 0) o se levanta (0)
     virtual void sit(uint32_t ref, uint32_t furniture) { (void)ref; (void)furniture; }
+    // Dónde queda quien se sienta en ese mueble: pos y rot traen los del mueble y la vista los cambia por los del asiento
+    // place: cuántos hay ya sentados en él
+    virtual void seat(uint32_t ref, uint32_t furniture, int place, float pos[3], float rot[3]) {
+        (void)ref; (void)furniture; (void)place; (void)pos; (void)rot;
+    }
     // Aparece una referencia nueva (PlaceAtMe): base y sitio
     virtual void placed(uint32_t ref, uint32_t base, const float pos[3], const float rot[3]) {
         (void)ref; (void)base; (void)pos; (void)rot;
@@ -92,7 +99,7 @@ public:
     }
     // Animación del propio objeto (PlayGroup): cuánto dura, o < 0 si no se sabe
     virtual float animGroup(uint32_t ref, int group) {
-        playAnim(ref, "grupo " + std::to_string(group));
+        (void)ref; (void)group;
         return -1;
     }
     virtual void playMusic(uint32_t musc) { (void)musc; }
@@ -168,6 +175,7 @@ public:
     bool fightingEnabled() const { return fightControls_; }
     uint32_t playerCellId() const { return player().cell; }
     std::string cellName(uint32_t cell) const;
+    uint32_t baseOf(uint32_t id) { RefState* s = ref(id); return s ? s->base : 0; }
     QuestRuntime& quests() { return rt_; }
     const QuestRuntime& quests() const { return rt_; }
     // Funciones del mundo que se han pedido y aún no se hacen (nombre -> veces)
@@ -374,8 +382,18 @@ private:
         uint32_t flags = 0;          // PKDT
         std::vector<Condition> conditions;
         ScriptCode begin, end, change;  // POBA / POEA / POCA
-        std::string idle;            // INAM: animación al llegar
+        std::string idleBegin, idleEnd, idleChange;  // INAM detrás de POBA, POEA y POCA: al empezar, acabar y cambiar
+        std::vector<std::string> idles;  // IDLA: mientras dura
+        float idleEvery = 0;             // IDLT: s entre una y otra
+        uint8_t idleFlags = 0;           // IDLF: 1 en orden (si no, al azar), 4 una sola vez
     };
+    // Animaciones de un paquete en marcha (IDLA). No se guarda: al cargar vuelven a empezar.
+    struct IdleRun { uint32_t pack = 0; size_t next = 0; float left = 0; bool done = false; };
+    std::map<uint32_t, IdleRun> idleRuns_;
+    std::set<uint32_t> speechIdles_;  // los que están con el gesto de una frase
+    int seatedIn(uint32_t furniture, uint32_t but);  // cuántos personajes hay sentados en ese mueble
+    void runIdles(uint32_t id, const Package& p, float dt);
+    void startPackageIdle(uint32_t actor, const Package* old, const Package* now);
     struct Talk {
         uint32_t speaker = 0, target = 0, topic = 0, info = 0;
         size_t response = 0;

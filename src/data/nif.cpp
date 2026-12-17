@@ -795,17 +795,52 @@ void parseSequence(const uint8_t* data, const Header& h, uint32_t b, KfAnim& ani
 bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error) {
     anim = {};
     Header h;
-    if (!parseHeader(data, size, h, error, 32)) return false;
+    if (!parseHeader(data, size, h, error, 24)) return false;  // las hay de antes (BS 26 a 31), con las mismas pistas
     for (uint32_t b = 0; b < h.blockType.size(); ++b) {
         if (h.typeNames[h.blockType[b]] != "NiControllerSequence") continue;
         parseSequence(data, h, b, anim, nullptr);
         break;  // la primera secuencia
     }
+    for (uint32_t b = 0; b < h.blockType.size(); ++b) {
+        if (h.typeNames[h.blockType[b]] != "NiTextKeyExtraData") continue;
+        Reader r{data + h.blockStart[b], h.blockSize[b]};
+        r.i32();
+        uint32_t n = r.u32();
+        for (uint32_t i = 0; i < n && i < 256 && !r.bad; ++i) {
+            float t = r.f32() - anim.start;
+            int32_t si = r.i32();
+            std::string k = si >= 0 && size_t(si) < h.strings.size() ? lower(h.strings[size_t(si)]) : std::string();
+            if (k == "startloop") anim.loopStart = std::max(0.0f, t);
+            else if (k == "endloop") anim.loopStop = t;
+        }
+        break;
+    }
+    if (anim.loopStart >= 0 && anim.loopStop <= anim.loopStart) anim.loopStart = anim.loopStop = -1;
     if (anim.tracks.empty()) {
         setErr(error, "sin pistas de transformación");
         return false;
     }
     return true;
+}
+
+bool loadFurnitureMarkers(const uint8_t* data, size_t size, std::vector<FurnitureMarker>& out) {
+    Header h;
+    if (!parseHeader(data, size, h, nullptr)) return false;
+    for (uint32_t b = 0; b < h.blockType.size(); ++b) {
+        if (h.typeNames[h.blockType[b]] != "BSFurnitureMarker") continue;
+        Reader r{data + h.blockStart[b], h.blockSize[b]};
+        r.i32();
+        uint32_t n = r.u32();
+        for (uint32_t i = 0; i < n && i < 64 && !r.bad; ++i) {
+            FurnitureMarker m;
+            for (float& c : m.offset) c = r.f32();
+            m.heading = float(r.u16()) / 1000.0f;  // milirradianes
+            m.id = r.u8();
+            r.u8();
+            if (!r.bad) out.push_back(m);
+        }
+    }
+    return !out.empty();
 }
 
 bool loadNifSequences(const uint8_t* data, size_t size, NifSequences& out, std::string* error) {

@@ -567,7 +567,9 @@ void pipboyDraw(const PipBoy& pb, const float viewProj[16]) {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, pb.tex);
     // Con profundidad: queda encajado en el modelo del Pip-Boy (va un poco por encima de su pantalla)
-    glEnable(GL_DEPTH_TEST);
+    // Delante de la cabeza no: una pared o un mueble cercano lo taparía y parecería que no se abre.
+    if (pb.floatingSet) glDisable(GL_DEPTH_TEST);
+    else glEnable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

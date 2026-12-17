@@ -146,6 +146,16 @@ struct GameVr::Impl : public f3::GameView {
         if (owner->onPlaced) owner->onPlaced(ref);
     }
     float animGroup(uint32_t ref, int group) override { return owner->onPlayGroup ? owner->onPlayGroup(ref, group) : -1; }
+    float playAnim(uint32_t ref, const std::string& a) override { return owner->onPlayAnim ? owner->onPlayAnim(ref, a) : -1; }
+    void sit(uint32_t ref, uint32_t furniture) override {
+        if (owner->onSit) owner->onSit(ref, furniture);
+    }
+    void seat(uint32_t ref, uint32_t furniture, int place, float pos[3], float rot[3]) override {
+        if (owner->onSeat) owner->onSeat(ref, furniture, place, pos, rot);
+    }
+    void imageEffect(uint32_t imad, const std::string&, bool on) override {
+        if (owner->onImageEffect) owner->onImageEffect(imad, on);
+    }
     void playMusic(uint32_t musc) override {
         if (owner->onMusic) owner->onMusic(musc);
     }
@@ -349,10 +359,9 @@ bool GameVr::requested() const { return d->db != nullptr; }
 bool GameVr::menuOpen() const { return d->world && d->world->menuOpen(); }
 
 bool GameVr::movementLocked() const {
-    // Solo en lo que ya se juega (CG00 y CG01): CG02 desactiva los controles y aún no los devuelve
-    if (!d->world || d->world->controlsEnabled()) return false;
-    const f3::QuestRuntime& q = d->world->quests();
-    return (d->cg00 && q.running(d->cg00)) || (d->cg01 && q.running(d->cg01));
+    // Hasta salir del Refugio: ahí los guiones siempre los devuelven (f3info partida). Fuera aún no está comprobado,
+    // y quedarse clavado es peor que poder andar durante una escena.
+    return d->world && !d->world->controlsEnabled() && d->world->inCharGen();
 }
 
 bool GameVr::active() const { return d->world != nullptr; }

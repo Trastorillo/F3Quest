@@ -321,6 +321,7 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
         a.sittingOn = r.at;
         std::memcpy(a.pos, f->pos, sizeof(a.pos));
         a.rot[2] = f->rot[2];
+        view_.seat(id, r.at, seatedIn(r.at, id), a.pos, a.rot);
         view_.moveRef(id, a.pos, a.rot);
         view_.sit(id, r.at);
         r.wait += 30;

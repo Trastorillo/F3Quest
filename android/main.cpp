@@ -36,6 +36,7 @@
 #include "world/collision.h"
 #include "world/door_anim.h"
 #include "world/facegen.h"
+#include "world/idle.h"
 #include "world/player_body.h"
 #include "extra_refs.h"
 #include "frustum.h"
@@ -349,6 +350,19 @@ struct App {
         double windowStart = 0;
     } perf;
     bool foveation = false;
+    // Animaciones sueltas de los personajes, y la del jugador al nacer: su cámara manda sobre la posición
+    f3::IdlePlayer idles;
+    std::shared_ptr<f3::NifModel> cameraSkeleton;  // esqueleto de primera persona (nodo Camera1st)
+    struct Cine {
+        bool on = false;
+        float pos[3] = {0, 0, 0}, yaw = 0;  // marcador en el que está (último MoveTo del jugador)
+        XrVector3f head{0, 0, 0};           // cabeza al empezar: lo que se mueva desde ahí se suma
+    } cine;
+    // Efectos de imagen en marcha (fundidos) y el cuadro que los pinta
+    struct Effect { uint32_t imad; double start; f3::ImageEffect fx; };
+    std::vector<Effect> effects;
+    GLuint fadeProgram = 0, fadeVao = 0;
+    GLint fadeColor = -1;
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
     bool useLatched = false;
     int aimedDoor = -1;
@@ -1621,6 +1635,84 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     }
 }
 
+// Cámara del jugador animada (CG00: el recién nacido). La cabeza va donde diga el nodo de la cámara y el giro se pone
+// una vez, al empezar: a partir de ahí se mira con la cabeza de verdad (girar la vista sola marea).
+void updateCine(App& app, float headYaw, const XrVector3f& headPos) {
+    const bool want = app.game.active() && app.ready && app.idles.playing(0x14) && app.gameData;
+    if (!want) {
+        if (app.cine.on) app.player[2] = app.cine.pos[2];  // de la altura de la cámara al suelo del marcador
+        app.cine.on = false;
+        return;
+    }
+    if (!app.cameraSkeleton) {
+        app.cameraSkeleton = std::make_shared<f3::NifModel>();
+        std::vector<uint8_t> buf;
+        if (app.gameData->read("meshes\\characters\\_1stperson\\skeleton.nif", buf)) f3::loadNif(buf.data(), buf.size(), *app.cameraSkeleton);
+    }
+    const int cam = app.cameraSkeleton->findNode("Camera1st");
+    std::vector<f3::NifXform> w;
+    if (cam < 0 || !app.idles.pose(0x14, *app.cameraSkeleton, app.animTime, w)) return;
+    const f3::NifXform& x = w[size_t(cam)];
+    const float c = std::cos(app.cine.yaw), s = std::sin(app.cine.yaw);  // horario desde +Y
+    const float at[3] = {app.cine.pos[0] + c * x.t[0] + s * x.t[1], app.cine.pos[1] - s * x.t[0] + c * x.t[1],
+                         app.cine.pos[2] + x.t[2]};
+    if (!app.cine.on) {
+        app.cine.on = true;
+        app.cine.head = headPos;
+        const float fx = c * x.r[1] + s * x.r[4], fy = -s * x.r[1] + c * x.r[4];  // hacia dónde mira (eje Y del nodo)
+        app.playerYaw = -std::atan2(fx, fy) - headYaw;
+        app.headToPlayer = false;
+    }
+    const XrVector3f& h = app.cine.head;
+    const float ax = h.x * kUnitsPerMeter, ay = -h.z * kUnitsPerMeter;
+    const float cy = std::cos(app.playerYaw), sy = std::sin(app.playerYaw);
+    app.player[0] = at[0] - (cy * ax - sy * ay);
+    app.player[1] = at[1] - (sy * ax + cy * ay);
+    app.player[2] = at[2] - (app.heightOffset - app.crouchView + h.y * kUnitsPerMeter);
+    app.velZ = 0;
+}
+
+// Color que tapa la vista (fundidos de los guiones), por encima del mundo y por debajo de los carteles
+void drawFade(App& app) {
+    float out[4] = {0, 0, 0, 0};
+    for (size_t i = 0; i < app.effects.size();) {
+        float k[4];
+        if (!app.effects[i].fx.at(float(app.animTime - app.effects[i].start), k)) {
+            app.effects.erase(app.effects.begin() + long(i));
+            continue;
+        }
+        for (int c = 0; c < 3; ++c) out[c] = out[c] * (1 - k[3]) + k[c] * k[3];
+        out[3] = out[3] + (1 - out[3]) * k[3];
+        ++i;
+    }
+    if (out[3] < 0.004f) return;
+    if (!app.fadeProgram) {
+        GLuint vs = compile(GL_VERTEX_SHADER, "#version 300 es\nvoid main() { vec2 p = vec2(float((gl_VertexID & 1) * 4 - 1), "
+                                              "float((gl_VertexID & 2) * 2 - 1)); gl_Position = vec4(p, 0.0, 1.0); }");
+        GLuint fs = compile(GL_FRAGMENT_SHADER, "#version 300 es\nprecision mediump float; uniform vec4 uColor; out vec4 o; "
+                                                "void main() { o = uColor; }");
+        app.fadeProgram = glCreateProgram();
+        glAttachShader(app.fadeProgram, vs);
+        glAttachShader(app.fadeProgram, fs);
+        glLinkProgram(app.fadeProgram);
+        app.fadeColor = glGetUniformLocation(app.fadeProgram, "uColor");
+        glGenVertexArrays(1, &app.fadeVao);
+    }
+    glUseProgram(app.fadeProgram);
+    glUniform4f(app.fadeColor, out[0], out[1], out[2], out[3]);  // color ya multiplicado por lo que tapa
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glBindVertexArray(app.fadeVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+}
+
 // Pose de cada personaje en este instante: una paleta de huesos por forma (se usa en los dos ojos)
 // Las de una escena: la celda interior o una tanda de referencias sueltas
 void posePalettes(App& app, const f3::CellScene& scene, const std::vector<std::vector<GpuShape>>& models, bool combat,
@@ -1632,8 +1724,10 @@ void posePalettes(App& app, const f3::CellScene& scene, const std::vector<std::v
         auto& out = palettes[pi];
         int ri = p.actor && !p.hidden ? scene.modelRig[size_t(p.model)] : -1;
         if (ri < 0) { out.clear(); continue; }
-        if (!(combat && app.combat.actorPose(&scene, int(pi), world)))
+        if (!(combat && app.combat.actorPose(&scene, int(pi), world))) {
             f3::rigWorld(scene.rigs[size_t(ri)], app.animTime + p.animPhase, world);
+            app.idles.pose(p.refId, *scene.rigs[size_t(ri)].skeleton, app.animTime, world);
+        }
         const f3::NifModel& m = scene.models[size_t(p.model)];
         out.resize(m.shapes.size());
         for (const GpuShape& g : models[size_t(p.model)]) {
@@ -1962,6 +2056,7 @@ int placementOfRef(const App& app, uint32_t ref) {
 void initSystems(App& app) {
     if (app.systemsUp || !app.loadDone || !app.esm || !app.gameData) return;
     app.systemsUp = true;
+    app.idles.init(app.esm.get(), app.gameData.get());
     app.character = std::make_unique<f3::CharacterSystem>(*app.esm);
     std::string err;
     if (!app.character->load(&err)) LOGE("personaje: %s", err.c_str());
@@ -1986,7 +2081,13 @@ void initSystems(App& app) {
         else app.combat.removeArea(&sc);
     };
     app.exterior.actorPose = [&app](const f3::CellScene& sc, int pi, std::vector<f3::NifXform>& w) {
-        return app.combat.actorPose(&sc, pi, w);
+        if (app.combat.actorPose(&sc, pi, w)) return true;
+        const f3::Placement& p = sc.placements[size_t(pi)];
+        if (!app.idles.active(p.refId)) return false;
+        const f3::ActorRig& rig = sc.rigs[size_t(sc.modelRig[size_t(p.model)])];
+        f3::rigWorld(rig, app.animTime + p.animPhase, w);
+        app.idles.pose(p.refId, *rig.skeleton, app.animTime, w);
+        return true;
     };
     app.exterior.reannounce();
     app.game.hooks.actors = app.character.get();
@@ -2220,6 +2321,8 @@ void connectGame(App& app) {
     app.game.onMovePlayer = [&app](uint32_t cellId, const std::string& cell, const float pos[3], float yaw, bool reload) {
         const f3::Record* rec = app.esm ? app.esm->byFormId(cellId) : nullptr;
         uint32_t world = rec ? app.esm->worldOf(*rec) : 0;
+        std::memcpy(app.cine.pos, pos, sizeof(app.cine.pos));
+        app.cine.yaw = yaw;
         auto later = [&] {
             app.move.wanted = true;
             app.move.world = world;
@@ -2277,6 +2380,37 @@ void connectGame(App& app) {
         if (app.exterior.active()) return app.exterior.playGroup(ref, group);
         int pi = placementOfRef(app, ref);
         return pi < 0 ? -1.0f : app.doorAnim.playGroup(app.loaded->scene, pi, group);
+    };
+    app.game.onPlayAnim = [&app](uint32_t ref, const std::string& idle) {
+        if (ref != 0x14) return app.idles.play(ref, idle, app.animTime);
+        if (idle.empty()) {
+            app.idles.forget(ref);
+            return 0.0f;
+        }
+        float d = app.idles.play(ref, idle, app.animTime);
+        LOGI("partida: cámara %s (%.1f s)", idle.c_str(), d);
+        return d;
+    };
+    app.game.onSeat = [&app](uint32_t ref, uint32_t furniture, int place, float pos[3], float rot[3]) {
+        f3::GameWorld* w = app.game.world();
+        const uint32_t f = w ? w->baseOf(furniture) : 0, a = w ? w->baseOf(ref) : 0;
+        std::string kf;
+        if (f && a && app.gameData) f3::furnitureSeat(*app.esm, *app.gameData, f, a, pos, rot, kf, place);
+    };
+    app.game.onSit = [&app](uint32_t ref, uint32_t furniture) {
+        if (ref == 0x14) return;
+        f3::GameWorld* w = app.game.world();
+        const uint32_t f = w && furniture ? w->baseOf(furniture) : 0, a = w ? w->baseOf(ref) : 0;
+        std::string kf;
+        float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0};
+        if (f && a && app.gameData) f3::furnitureSeat(*app.esm, *app.gameData, f, a, pos, rot, kf);
+        app.idles.setBase(ref, kf, app.animTime);
+    };
+    app.game.onImageEffect = [&app](uint32_t imad, bool on) {
+        app.effects.erase(std::remove_if(app.effects.begin(), app.effects.end(), [&](const App::Effect& e) { return e.imad == imad; }),
+                          app.effects.end());
+        App::Effect e{imad, app.animTime, {}};
+        if (on && app.esm && f3::loadImageEffect(*app.esm, imad, e.fx)) app.effects.push_back(std::move(e));
     };
     app.game.onPlaced = [&app](uint32_t ref) { app.extras.want(ref); };
     app.game.onMusic = [&app](uint32_t musc) { f3a::scriptMusic(app.esm, musc); };
@@ -2550,6 +2684,15 @@ void renderFrame(App& app) {
     }
     if (app.game.active() && (app.exterior.active() || (app.ready && app.loaded)))
         app.extras.update(app.esm, app.gameData, app.exterior.active() ? nullptr : &app.loaded->scene, app.animTime - animBefore);
+    updateCine(app, headYaw, headPos);
+    {
+        // El menú de un bebé (libro S.P.E.C.I.A.L.) va delante de la cabeza: no tiene antebrazo donde ponerlo
+        XrPosef head = views[0].pose;
+        head.position = headPos;
+        float m[16];
+        poseMatrix(head, m);
+        if (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) pipboySetHead(app.pip, m);
+    }
     updateBody(app, fs.predictedDisplayTime, headYaw, headPos, app.animTime - animBefore);
     {
         XrPosef head = views[0].pose;
@@ -2627,6 +2770,7 @@ void renderFrame(App& app) {
                 bool ext = app.exterior.active();
                 Mat4 eyeVp = projection(views[e].fov, ext ? 0.1f : 0.05f, ext ? f3x::ExteriorView::kFarMeters : 400.0f) *
                              viewFromPose(views[e].pose);
+                drawFade(app);
                 pipboyDraw(app.pip, eyeVp.m);
                 app.game.draw(eyeVp.m);
                 if (app.raceMenu.isOpen()) app.raceMenu.draw(eyeVp.m);

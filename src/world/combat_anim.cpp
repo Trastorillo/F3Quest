@@ -112,7 +112,8 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::humanSet(int weaponAnim,
 }
 
 void CombatAnimState::play(std::shared_ptr<const KfAnim> a, int clipId, bool loopIt, float rateIt, float fade) {
-    if (a == cur && clipId == clip && loopIt == loop) {
+    // La misma otra vez: si ya había acabado (dos golpes iguales seguidos) vuelve a empezar; la de morir no
+    if (a == cur && clipId == clip && loopIt == loop && (loop || clip == kClipDeath || !finished())) {
         rate = rateIt;
         return;
     }

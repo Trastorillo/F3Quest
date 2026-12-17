@@ -43,6 +43,7 @@
 #include "world/game_world.h"
 #include <memory>
 #include "world/quest.h"
+#include "world/idle.h"
 #include "f3piloto.h"
 
 using namespace f3;
@@ -422,6 +423,9 @@ public:
             if (a->open(dir + "/" + n, &err)) files_.addArchive(std::move(a));
             else std::printf("(sin %s: duración de las frases por su longitud)\n", n);
         }
+        auto m = std::make_unique<BsaArchive>();
+        std::string err;
+        if (m->open(dir + "/Fallout - Meshes.bsa", &err)) meshes_.addArchive(std::move(m));
     }
     void log(const std::string& s) override { std::printf("[%6.2f] %s\n", t, s.c_str()); }
     void movePlayer(uint32_t, const std::string& cell, const float pos[3], float yaw) override {
@@ -461,6 +465,37 @@ public:
                     formName(esm_, l.speaker).c_str(), l.info, d, l.text.c_str(), shortFile.c_str());
         return d;
     }
+    // Las mismas animaciones, asientos y fundidos que en las gafas: que existan los ficheros y se pidan cuando toca
+    GameWorld* world = nullptr;
+    int anims = 0, animsMissing = 0;
+    IdlePlayer idles;
+    float playAnim(uint32_t ref, const std::string& a) override {
+        if (!idlesUp_) idles.init(&esm_, &meshes_), idlesUp_ = true;
+        float d = idles.play(ref, a, t);
+        if (a.empty()) {
+            std::printf("[%6.2f]   %s deja su animación\n", t, formName(esm_, ref).c_str());
+            return d;
+        }
+        ++(d < 0 ? animsMissing : anims);
+        std::printf("[%6.2f]   anima %s: %s (%.1f s)%s\n", t, formName(esm_, ref).c_str(), a.c_str(), d, d < 0 ? " SIN FICHERO" : "");
+        return d;
+    }
+    void seat(uint32_t ref, uint32_t f, int place, float pos[3], float rot[3]) override {
+        std::string kf;
+        bool ok = world && furnitureSeat(esm_, meshes_, world->baseOf(f), world->baseOf(ref), pos, rot, kf, place);
+        std::printf("[%6.2f]   asiento de %s para %s: %s (%.0f, %.0f, %.0f) giro %.0f\n", t, formName(esm_, f).c_str(),
+                    formName(esm_, ref).c_str(), ok ? kf.substr(kf.find_last_of('\\') + 1).c_str() : "NO", pos[0], pos[1], pos[2],
+                    rot[2] * 57.2958f);
+    }
+    void sit(uint32_t ref, uint32_t f) override {
+        if (!f) std::printf("[%6.2f]   %s se levanta\n", t, formName(esm_, ref).c_str());
+    }
+    void imageEffect(uint32_t imad, const std::string&, bool on) override {
+        ImageEffect e;
+        bool ok = loadImageEffect(esm_, imad, e);
+        std::printf("[%6.2f]   efecto %s %s (%s, %.1f s, %d claves)\n", t, formName(esm_, imad).c_str(), on ? "empieza" : "acaba",
+                    ok ? e.animated ? "animado" : "fijo" : "NO SE LEE", e.duration, int(e.fade.size() / 5));
+    }
     void playSound(uint32_t soun, const float*) override {
         std::printf("[%6.2f]   suena %s\n", t, formName(esm_, soun).c_str());
     }
@@ -483,6 +518,8 @@ public:
 private:
     const EsmFile& esm_;
     f3::audio::SoundFiles files_;
+    GameData meshes_;
+    bool idlesUp_ = false;
     std::map<uint32_t, float> lastMove_;
 };
 
@@ -585,6 +622,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         }
         PartidaView view(esm, argv[2]);
         GameWorld world(esm, db, view);
+        view.world = &world;
         // Enchufes de los otros hilos (src/world/hooks.h): el personaje (valores de actor, inventario, libro
         // S.P.E.C.I.A.L., habilidades) y el editor de cara sin pantalla. Los menús del personaje se cierran solos
         // al cabo de 1 s, como los de mensajes. El combate sigue con el de por defecto: sin escena no hay a quién.
@@ -603,6 +641,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             }
             FaceState::get().reset();
             race = std::make_unique<RaceMenuAuto>(esm, faceData);
+            race->hold = 1;
             race->log = [&](const std::string& l) { std::printf("[%6.2f]   (cara) %s\n", view.t, l.c_str()); };
             character.attachQuests(&db, &world.objectivesShown(), &world.objectivesDone());
             GameHooks h;
@@ -813,6 +852,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             }
         };
         for (; view.t < total; view.t += step) {
+            if (race) race->tick(step);
             world.tick(step);
             if (plugs) {
                 character.tick(step);

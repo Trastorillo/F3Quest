@@ -28,7 +28,7 @@ bool usesMelee(const Combatant& a) { return a.creature || !a.hasWeapon || a.weap
 
 // Anima según lo que hace: correr si se ha movido, si no el reposo de combate
 void locomotion(CombatWorld& w, Combatant& a) {
-    if (a.anim.clip == kClipAttack || a.anim.clip == kClipReload || (a.anim.clip == kClipHit && !a.anim.finished())) return;
+    if ((a.anim.clip == kClipAttack || a.anim.clip == kClipReload || a.anim.clip == kClipHit) && !a.anim.finished()) return;
     if (a.moveSpeed > 1) {
         float nominal = a.creature ? 260.0f : 230.0f;
         w.playClip(a, kClipRun, true, std::clamp(a.moveSpeed / (nominal * a.scale), 0.5f, 2.0f), 0.15f);

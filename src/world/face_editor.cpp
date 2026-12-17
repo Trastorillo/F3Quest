@@ -281,7 +281,10 @@ bool RaceMenuAuto::open(GameMenu menu, int arg, std::function<void()> done) {
         fs.setPlayerLook(ed.look());
         if (log) log("  (caras) editor de cara: " + describeLook(esm_, ed.look()));
     }
-    if (done) done();
+    if (hold > 0 && done) {
+        left_ = hold;
+        done_ = std::move(done);
+    } else if (done) done();
     return true;
 }
 

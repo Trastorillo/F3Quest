@@ -97,6 +97,7 @@ struct KfTrack {
 struct KfAnim {
     float duration = 0;
     float start = 0;   // tiempo de inicio de la secuencia (las claves van en ese tiempo)
+    float loopStart = -1, loopStop = -1;  // tramo que se repite (marcas StartLoop y EndLoop), -1 si no las trae
     std::vector<KfTrack> tracks;
     void sample(float t, std::map<std::string, KfKey>& out) const;  // t en segundos desde el principio
 };
@@ -110,6 +111,9 @@ struct NifSequences {
     std::vector<NifSequence> sequences;
     const NifSequence* find(const std::string& name) const;  // sin distinguir mayúsculas
 };
+// Marcas de un mueble (BSFurnitureMarker): por dónde se entra y hacia dónde se mira, en el espacio del modelo
+struct FurnitureMarker { float offset[3]; float heading; int id; };
+bool loadFurnitureMarkers(const uint8_t* data, size_t size, std::vector<FurnitureMarker>& out);
 bool loadNifSequences(const uint8_t* data, size_t size, NifSequences& out, std::string* error = nullptr);
 bool loadKfFirstFrame(const uint8_t* data, size_t size, std::map<std::string, KfKey>& out, std::string* error = nullptr);
 
