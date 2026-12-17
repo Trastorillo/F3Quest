@@ -373,6 +373,9 @@ void GameWorld::persist(A& a) {
     std::vector<uint32_t> changed;
     if constexpr (!A::loading) {
         for (auto& [id, s] : refs_) {
+            // La voz de una holocinta que ya calló no vuelve (cargada sería una persona de verdad)
+            if (s.placed && !s.actor && id != voiceRef_ &&
+                (s.baseType == fourcc("NPC_") || s.baseType == fourcc("CREA"))) continue;
             if (s.placed) placed[id] = s.base;
             if (id == QuestRuntime::kPlayerRef || s.placed || refHash(s) != s.pristine) changed.push_back(id);
         }
@@ -408,6 +411,9 @@ void GameWorld::persist(A& a) {
     io(a, talks_, said_, knownTopics_, objectivesShown_, objectivesDone_, conversation_, button_, controls_,
        pipBoyControls_, fightControls_, female_, scale_, toddler_, child_, inCharGen_, time_);
     if (a.version >= 2) io(a, x_);
+    if (a.version >= 3) io(a, voiceRef_);
+    if constexpr (A::loading)
+        if (auto v = refs_.find(voiceRef_); voiceRef_ && v != refs_.end()) v->second.actor = false;
 }
 
 bool GameWorld::canSave() const {

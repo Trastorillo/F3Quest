@@ -33,6 +33,8 @@ const std::vector<Hint> kHints = {
     // Fawkes trae el GECK de la cámara con radiación (si se le sigue); si no, se coge a mano
     {"MQ08", 20, {0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x22FC2}},
     {"MQ08", 30, {0x22FC1}},
+    // El código de la depuradora (2-1-6)
+    {"MQ11", 60, {0xA6B2F, 0xA6B2E, 0xA6ADD, 0xA6ADE, 0xA6B2F, 0xA6B2E, 0xA6ADD, 0xA6ADE}},
     // Alejarse de la puerta de Raven Rock
     {"MQ09", 50, {0x711AC}},
     {"MQ06", 5, {0x19FC5, 0x210E6, 0x19FC5, 0x210E6, 0x19FC5}},
@@ -125,7 +127,9 @@ uint32_t QuestPilot::nearThing(const float at[3], float r) {
 }
 
 uint32_t QuestPilot::hint() {
-    if (t_ - lastProgress_ < stuckAfter * 0.4f) return 0;
+    const Quest* end = db_.questByEdid("MQ11");  // la depuradora tiene cuenta atrás: sin esperar
+    const bool hurry = end && w_.quests().getStage(end->formId) == 60;
+    if (!hurry && t_ - lastProgress_ < stuckAfter * 0.4f) return 0;
     for (const Hint& h : kHints) {
         const Quest* q = db_.questByEdid(h.quest);
         if (!q || !w_.quests().running(q->formId) || w_.quests().getStage(q->formId) != h.stage) continue;
@@ -138,6 +142,8 @@ uint32_t QuestPilot::hint() {
 void QuestPilot::act(const Goal& g) {
     uint32_t ref = g.ref;
     const uint32_t h = hint();
+    if (!h && hintAt_ > 0 && t_ - lastProgress_ > stuckAfter * 0.4f && low(g.text).find("activate project") != std::string::npos)
+        return;  // ya está puesto el código: que pase lo que tenga que pasar
     if (h) ref = h, used_.erase(h);
     float me[3], to[3];
     w_.refPos(kPlayer, me);
