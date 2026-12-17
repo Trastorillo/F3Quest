@@ -29,6 +29,8 @@ const std::vector<Hint> kHints = {
     // Los supermutantes del Jefferson Memorial
     {"MQ05", 25, {0x9AF53, 0x9AF54, 0x78801, 0x78804, 0x78805, 0x78806, 0x9AF51, 0x9AF52, 0x9AF55, 0x9AF56, 0x9AF57,
                   0x9AF58, 0x9AF59, 0x9AF5A}},
+    // La doctora Li ya está dentro, con Lyons
+    {"MQ06", 5, {0x19FC5, 0x210E6, 0x19FC5, 0x210E6, 0x19FC5}},
 };
 }  // namespace
 

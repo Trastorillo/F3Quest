@@ -745,14 +745,25 @@ void GameWorld::finishTalk(const Talk& t) {
         if (RefState* sp = ref(t.speaker)) sp->talkedToPC = true;
     rt_.runResultScript(in.endScript, t.speaker, "INFO " + name(t.info) + " (al acabar)");
     view_.speechDone(t.speaker);
+    if (t.speaker == voiceRef_) {  // se acabó la holocinta
+        if (RefState* s = ref(voiceRef_)) s->enabled = false;
+        voiceRef_ = 0;
+        return;
+    }
     if (RefState* s = ref(t.speaker); s && s->script)
         rt_.runObjectScript(t.speaker, s->script, kBlockSayToDone, 0, t.topic);
-    // Paquete de diálogo: la charla que lo acaba
-    if (RefState* s = ref(t.speaker); s && s->talkPackage && s->talkPackage == s->current && !s->packageDone)
+    // Paquete de diálogo: se acaba con la charla entera, la diga quien la diga
+    auto endPackage = [&](uint32_t who) {
+        RefState* s = ref(who);
+        if (!s || !s->talkPackage || s->talkPackage != s->current || s->packageDone) return;
         if (const Package* p = package(s->current)) {
             s->talkPackage = 0;
-            packageArrived(t.speaker, *p);
+            s->evalTimer = 0;
+            packageArrived(who, *p);
         }
+    };
+    const bool amongActors = t.target && t.target != QuestRuntime::kPlayerRef;
+    if (!amongActors) endPackage(t.speaker);
     bool inConversation = conversation_ == t.speaker && t.target == QuestRuntime::kPlayerRef;
     if (inConversation && (in.flags & 0x01)) {  // adiós
         conversation_ = 0;
@@ -763,18 +774,25 @@ void GameWorld::finishTalk(const Talk& t) {
         if (!menuOpen()) openTopicMenu(t.speaker);
         return;
     }
-    // Entre personajes: el que escucha contesta con la primera opción (TCLT) que puede decir
-    if (t.target && t.target != QuestRuntime::kPlayerRef && !in.choices.empty() && !(in.flags & 0x01)) {
-        for (uint32_t topic : in.choices) {
-            bool any = false;
-            for (uint32_t id : orderedInfos(topic)) {
-                auto ii = db_.infos.find(id);
-                if (ii != db_.infos.end() && infoUsable(ii->second, t.target, t.speaker)) {
-                    any = true;
+    // Entre personajes: el que escucha contesta con la primera opción (TCLT) que puede decir; si no le toca a él,
+    // sigue el mismo
+    if (amongActors) {
+        bool more = false;
+        auto next = [&](uint32_t who, uint32_t to) {
+            for (uint32_t topic : in.choices) {
+                for (uint32_t id : orderedInfos(topic)) {
+                    auto ii = db_.infos.find(id);
+                    if (ii == db_.infos.end() || !infoUsable(ii->second, who, to)) continue;
+                    if (say(who, to, topic)) return true;
                     break;
                 }
             }
-            if (any && say(t.target, t.speaker, topic)) break;
+            return false;
+        };
+        if (!(in.flags & 0x01)) more = next(t.target, t.speaker) || next(t.speaker, t.target);
+        if (!more) {
+            endPackage(t.speaker);
+            endPackage(t.target);
         }
         return;
     }
@@ -1611,9 +1629,24 @@ const GameWorld::Package* GameWorld::package(uint32_t id) {
     return &packs_.emplace(id, std::move(p)).first->second;
 }
 
+// ¿Está en una charla entre personajes que empezó un paquete de diálogo, suyo o del otro?
+bool GameWorld::inScene(uint32_t actor) {
+    auto owner = [&](uint32_t who) {
+        RefState* s = ref(who);
+        return s && s->talkPackage && s->talkPackage == s->current && !s->packageDone;
+    };
+    for (const Talk& t : talks_)
+        if (t.target && t.target != QuestRuntime::kPlayerRef && (t.speaker == actor || t.target == actor) &&
+            (owner(t.speaker) || owner(t.target)))
+            return true;
+    return false;
+}
+
 void GameWorld::evaluatePackage(uint32_t actor) {
     RefState* a = ref(actor);
     if (!a || !a->actor || actor == QuestRuntime::kPlayerRef) return;
+    // En mitad de la charla de su paquete: no cambia hasta que se acabe, aunque sus condiciones ya no se cumplan
+    if (inScene(actor)) return;
     uint32_t pick = a->package;
     if (!pick)
         for (uint32_t pid : a->packages) {
@@ -1913,7 +1946,7 @@ void GameWorld::runPackages(float dt) {
         }
         const Package* p = package(a->current);
         if (!p) continue;
-        bool talking = false;
+        bool talking = inScene(id);
         for (const Talk& k : talks_)
             if (k.speaker == id) talking = true;
         if (talking) {

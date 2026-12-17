@@ -119,6 +119,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             })},
         {"SetFactionReaction", DO(
             k.w.x_.relations[k.form(0)][k.form(1)] = k.num(2) < 0 ? 1 : 2)},
+        {"GetFactionCombatReaction", FN(k.w.reaction(k.t, k.form(0) ? k.form(0) : kPlayer))},
         {"GetFactionRelation", FN(k.w.reaction(k.t, k.form(0) ? k.form(0) : kPlayer))},
         {"HasFriendDisposition", FN(disposition(k) >= 50)},
         {"GetDisposition", FN(disposition(k))},
@@ -139,8 +140,12 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsWeaponOut", FN(k.combat().isInCombat(k.t) || (k.t == kPlayer && k.w.playerWeapon()))},
         {"GetIsAlerted", FN(k.combat().isInCombat(k.t))},
         {"GetCurrentAIPackage", [](const Call& k) -> double {
+            // Los guiones solo distinguen: 4 dormir, 5 combate, 6 diálogo
+            if (k.combat().isInCombat(k.t)) return 5;
             const GameWorld::Package* p = k.T ? k.w.package(k.T->current) : nullptr;
-            return p ? p->type : -1;
+            if (!p) return -1;
+            if (p->type == 15) return k.T->packageDone ? 0 : 6;
+            return p->type == 4 ? 4 : 0;
         }},
         {"GetCurrentAIProcedure", [](const Call& k) -> double {
             // 0 ir, 3 esperar, 4 diálogo, 7 vagar, 8 dormir, 10 comer, 11 seguir, 12 escoltar, 13 combate
@@ -308,7 +313,8 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsGreetingPlayer", NOOP}, {"HasBeenEaten", NOOP}, {"GetIsLockBroken", NOOP},
         {"ClearActorsFactionsPlayerEnemyFlag", NOOP}, {"ClearFactionPlayerEnemyFlag", NOOP}, {"SetMinimalUse", NOOP},
         {"SetLastExtDoorActivated", NOOP}, {"PushActorAway", NOOP}, {"AttachAshPile", NOOP}, {"Wait", NOOP},
-        {"StopWaiting", NOOP}, {"ShowTutorialMenu", NOOP}, {"EnterTrigger", NOOP}, {"GetLastPlayerAction", NOOP},
+        {"StopWaiting", NOOP}, {"ShowTutorialMenu", NOOP}, {"EnterTrigger", NOOP}, {"EnableNavmesh", NOOP},
+        {"DisableAllMines", NOOP}, {"GetLastPlayerAction", NOOP},
     };
     return all;
 }

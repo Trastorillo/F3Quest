@@ -146,10 +146,18 @@ void CombatHooks::tick(float dt) {
                 break;
             }
         }
-        // Entre ellos: al cabo del tiempo cae el que es enemigo del jugador
-        for (const auto& [a, target] : fighting_)
-            if (target != kHookPlayerRef && query->hostile(a, kHookPlayerRef) && ++fightTime_[a] > autoKillSeconds * 2)
-                die.push_back(a);
+        // Entre ellos: al cabo del tiempo cae el que es enemigo del jugador; si no se puede, el atacado
+        std::vector<std::pair<uint32_t, uint32_t>> fallen;
+        for (const auto& [a, target] : fighting_) {
+            if (target == kHookPlayerRef || dead_.count(a) || ++fightTime_[a] <= autoKillSeconds * 2) continue;
+            if (query->hostile(a, kHookPlayerRef) && !query->isEssential(a)) die.push_back(a);
+            else if (!query->isEssential(target)) fallen.emplace_back(target, a);
+            else fightTime_[a] = 0;
+        }
+        for (const auto& [who, by] : fallen) {
+            if (log) log("  (combate por defecto) " + query->editorId(by) + " vence a " + query->editorId(who));
+            kill(who, by);
+        }
     }
     for (auto& [a, target] : fighting_) {
         if (target != kHookPlayerRef || dead_.count(a)) continue;

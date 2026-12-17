@@ -401,6 +401,7 @@ private:
     void moveTo(uint32_t who, uint32_t marker, const float offset[3]);
     const Package* package(uint32_t id);
     void evaluatePackage(uint32_t actor);
+    bool inScene(uint32_t actor);
     void runPackages(float dt);
     // ---- Mundo en marcha (src/world/world_sim.cpp)
     // Lo que las funciones de guion cambian y no es de una referencia cargada. Se guarda entero.

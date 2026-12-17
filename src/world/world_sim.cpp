@@ -528,6 +528,7 @@ void GameWorld::notePlayed(uint32_t note) {
     s.base = who;
     s.placed = true;
     fillBase(s);
+    s.actor = false;  // solo es una voz: ni anda ni se le puede hablar
     setCell(s, player().cell);
     std::memcpy(s.pos, player().pos, sizeof(s.pos));
     refs_.emplace(s.ref, std::move(s));
