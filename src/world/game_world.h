@@ -209,6 +209,8 @@ public:
     bool doorLocked(uint32_t door);
     bool isLoadDoor(uint32_t r) { RefState* s = ref(r); return s && s->teleport; }  // lleva a otra celda
     void crossDoor(uint32_t door);          // la cruza sin preguntar (llave, guion)
+    bool refRot(uint32_t ref, float out[3]);
+    std::string useText(uint32_t ref);      // "Abrir: Taquilla", para enseñarlo al mirarlo de cerca
     bool sameSpaceAsPlayer(uint32_t ref);   // el mismo interior o el mismo mundo
     // Destinos de un objetivo (QSTA) que valen ahora: cumplen sus condiciones
     std::vector<uint32_t> objectiveTargets(uint32_t quest, int index);

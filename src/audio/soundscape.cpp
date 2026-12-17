@@ -736,6 +736,21 @@ void SoundWorld::setWeatherLoop(uint32_t sounFormId) {
     weatherVoice_ = mixer_.play(pcm, p);
 }
 
+void SoundWorld::setScriptMusic(const EsmFile& esm, uint32_t muscFormId) {
+    const Record* m = esm.byFormId(muscFormId);
+    if (!m || m->type != fourcc("MUSC")) return;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    std::string dir;
+    if (esm.subRecords(*m, subs, scratch))
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("FNAM")) dir = musicPathOf(zstr(s));
+    if (dir == musicDir_) return;  // hay guiones que la piden cada fotograma
+    musicDir_ = dir;
+    mixer_.stopMusic(1.0f);
+    musicWait_ = 0.5f;
+}
+
 void SoundWorld::playSound(uint32_t sounFormId, const float* pos) {
     if (!esm_) return;
     SoundDef d;

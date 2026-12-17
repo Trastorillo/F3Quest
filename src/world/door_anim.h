@@ -18,6 +18,10 @@ public:
     // Empieza a abrir (open = true) o cerrar. Devuelve false si el modelo no trae animación: entonces la puerta
     // se abre a la antigua (se oculta). Si ya se estaba moviendo, sigue desde donde iba.
     bool start(const CellScene& sc, int placement, bool open);
+    // PlayGroup de un guion sobre un activador: número del grupo (3 Forward, 4 Backward, 5 Left...). Devuelve lo que
+    // dura, o < 0 si el modelo no la trae. Al acabar se queda como esté.
+    float playGroup(const CellScene& sc, int placement, int group);
+    static const char* groupName(int group);  // nullptr si no es de objeto
     // Avanza el reloj. finished: colocaciones que acaban de terminar de moverse (con su estado final)
     struct Finished {
         int placement;
@@ -36,6 +40,7 @@ private:
         bool open = false;     // hacia dónde va
         float t = 0;           // segundos desde el principio de la animación
         bool running = false;
+        bool group = false;    // PlayGroup: no es una puerta, no avisa al acabar
         std::vector<NifXform> delta;
     };
     void pose(const CellScene& sc, int placement, State& s);

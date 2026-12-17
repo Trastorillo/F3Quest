@@ -33,11 +33,46 @@ bool DoorAnimator::start(const CellScene& sc, int placement, bool open) {
     }
     s.anim = anim;
     s.reverse = reverse;
+    s.group = false;
     s.open = open;
     s.t = t;
     s.running = true;
     pose(sc, placement, s);
     return true;
+}
+
+const char* DoorAnimator::groupName(int group) {
+    switch (group) {
+        case 0: return "Idle";
+        case 2: return "SpecialIdle";
+        case 3: return "Forward";
+        case 4: return "Backward";
+        case 5: return "Left";
+        case 6: return "Right";
+        case 7: return "FastForward";
+        case 8: return "FastBackward";
+        case 9: return "FastLeft";
+        case 10: return "FastRight";
+        case 15: return "TurnLeft";
+        case 24: return "Equip";
+        case 25: return "Unequip";
+        default: return nullptr;
+    }
+}
+
+float DoorAnimator::playGroup(const CellScene& sc, int placement, int group) {
+    const char* n = groupName(group);
+    if (!n || placement < 0 || size_t(placement) >= sc.placements.size()) return -1;
+    const size_t mi = size_t(sc.placements[size_t(placement)].model);
+    if (mi >= sc.modelAnims.size() || !sc.modelAnims[mi]) return -1;
+    const NifSequence* q = sc.modelAnims[mi]->find(n);
+    if (!q || q->anim.duration <= 0) return -1;
+    State& s = states_[placement];
+    s = {};
+    s.anim = &q->anim;
+    s.open = s.running = s.group = true;
+    pose(sc, placement, s);
+    return q->anim.duration;
 }
 
 void DoorAnimator::update(const CellScene& sc, float dt, std::vector<Finished>* finished) {
@@ -48,7 +83,7 @@ void DoorAnimator::update(const CellScene& sc, float dt, std::vector<Finished>* 
         if (s.t >= s.anim->duration) {
             s.t = s.anim->duration;
             s.running = false;
-            if (finished) finished->push_back({it->first, s.open});
+            if (finished && !s.group) finished->push_back({it->first, s.open});
         }
         pose(sc, it->first, s);
         // Cerrada y quieta: vuelve a su pose guardada

@@ -25,6 +25,7 @@ namespace {
 constexpr int kSubW = 768, kSubH = 144;
 constexpr int kMenuW = 640, kMenuH = 400;
 constexpr int kNoteW = 640, kNoteH = 96;
+constexpr int kAimW = 640, kAimH = 34;  // nombre de lo que se mira
 const uint8_t kPaper[4] = {0, 0, 0, 170};
 const uint8_t kMenuPaper[4] = {6, 28, 12, 235};
 const uint8_t kInk[4] = {60, 255, 120, 255};
@@ -76,6 +77,7 @@ struct GameVr::Impl : public f3::GameView {
     std::string wantSave, wantLoad;
     bool saveAsked = false, loadAsked = false;
     float deathLeft = 0;
+    bool exitAsked = false;      // se acabó la historia: al cerrar el último mensaje, al menú del principio
 
     void notice(const std::string& t) {
         note = t;
@@ -123,8 +125,10 @@ struct GameVr::Impl : public f3::GameView {
     float anchorYaw = 0;
     bool anchorSet = false;
     bool turning = false;
-    vrtext::Canvas subCanvas, menuCanvas, noteCanvas;
-    vrtext::Panel subPanel, menuPanel, notePanel;
+    uint32_t aim = 0;
+    std::string aimText;
+    vrtext::Canvas subCanvas, menuCanvas, noteCanvas, aimCanvas;
+    vrtext::Panel subPanel, menuPanel, notePanel, aimPanel;
     bool gl = false;
     XrPosef head{};
 
@@ -138,6 +142,14 @@ struct GameVr::Impl : public f3::GameView {
     std::shared_ptr<const f3::Worldspace> worldspace(uint32_t w) override {
         return owner->worldspace ? owner->worldspace(w) : nullptr;
     }
+    void placed(uint32_t ref, uint32_t, const float*, const float*) override {
+        if (owner->onPlaced) owner->onPlaced(ref);
+    }
+    float animGroup(uint32_t ref, int group) override { return owner->onPlayGroup ? owner->onPlayGroup(ref, group) : -1; }
+    void playMusic(uint32_t musc) override {
+        if (owner->onMusic) owner->onMusic(musc);
+    }
+    void exitGame() override { exitAsked = true; }
     void autosave() override {
         if (world && !store.dir().empty()) saveTo("", true);
     }
@@ -233,6 +245,15 @@ struct GameVr::Impl : public f3::GameView {
         int n = std::min<int>(int(lines.size()), 4);
         noteCanvas.fill(0, 0, kNoteW, 12 + n * 20, kPaper);
         for (int i = 0; i < n; ++i) noteCanvas.text(12, 8 + i * 20, lines[size_t(i)], kInk);
+    }
+
+    void drawAim() {
+        aimCanvas.resize(kAimW, kAimH);
+        if (aimText.empty()) return;
+        std::string t = vrtext::plain("A: " + aimText).substr(0, size_t(kAimW / 12 - 2));
+        const int w = int(t.size()) * 12 + 20, x = (kAimW - w) / 2;
+        aimCanvas.fill(x, 0, x + w, kAimH, kPaper);
+        aimCanvas.text(x + 10, 8, t, kInk);
     }
 
     // Modelo de un panel de width × height metros, a dist metros delante del ancla y dy por encima de los ojos
@@ -337,7 +358,7 @@ uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
     std::vector<uint32_t> all = d->world->usables();
     // Los personajes: se les habla
     for (uint32_t id : d->world->actorsInPlayerCell())
-        if (d->world->enabled(id) && !d->world->isCreature(id) && !d->world->combatHooks().isDead(id)) all.push_back(id);
+        if (d->world->enabled(id) && !d->world->isCreature(id) && !d->world->hostile(id, f3::kHookPlayerRef) && !d->world->combatHooks().isDead(id)) all.push_back(id);
     for (uint32_t id : all) {
         float p[3];
         if (!d->world->refPos(id, p)) continue;
@@ -353,6 +374,17 @@ uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
     return best;
 }
 
+void GameVr::setAim(uint32_t ref) {
+    Impl& s = *d;
+    std::string t = ref && s.world && !s.world->menuOpen() ? s.world->useText(ref) : std::string();
+    if (ref == s.aim && t == s.aimText) return;
+    s.aim = ref;
+    s.aimText = t;
+    if (!s.gl) return;
+    s.drawAim();
+    s.aimPanel.upload(s.aimCanvas);
+}
+
 f3::GameWorld* GameVr::world() { return d->world.get(); }
 
 void GameVr::initGl() {
@@ -360,6 +392,9 @@ void GameVr::initGl() {
     d->subPanel.init(kSubW, kSubH);
     d->menuPanel.init(kMenuW, kMenuH);
     d->notePanel.init(kNoteW, kNoteH);
+    d->aimPanel.init(kAimW, kAimH);
+    d->aimCanvas.resize(kAimW, kAimH);
+    d->aimPanel.upload(d->aimCanvas);
     d->subCanvas.resize(kSubW, kSubH);
     d->menuCanvas.resize(kMenuW, kMenuH);
     d->noteCanvas.resize(kNoteW, kNoteH);
@@ -436,6 +471,12 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
         }
     }
     s.selectLatched = in.select;
+    if (s.exitAsked && !w.menuOpen()) {
+        s.exitAsked = false;
+        s.waitWrite();
+        GLOGI("partida: fin de la historia");
+        if (onExit) onExit();
+    }
     if (wasOpen != w.menuOpen()) s.menuDirty = true;
     // Tiempos de los textos
     if (s.subLeft > 0) {
@@ -473,6 +514,11 @@ void GameVr::draw(const float eyeVp[16]) {
         s.panelModel(1.1f, 1.1f * kSubH / kSubW, 1.5f, -0.38f, model);
         mul(eyeVp, model, mvp);
         s.subPanel.draw(mvp);
+    }
+    if (!s.aimText.empty() && !s.world->menuOpen()) {
+        s.panelModel(0.8f, 0.8f * kAimH / kAimW, 1.4f, -0.2f, model);
+        mul(eyeVp, model, mvp);
+        s.aimPanel.draw(mvp);
     }
     if (s.world->menuOpen()) {
         s.panelModel(0.9f, 0.9f * kMenuH / kMenuW, 1.2f, -0.05f, model);

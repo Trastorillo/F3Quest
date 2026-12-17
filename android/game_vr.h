@@ -46,6 +46,11 @@ public:
     std::function<void()> onFacesChanged;
     // Índice de un mundo exterior si la vista lo tiene abierto
     std::function<std::shared_ptr<const f3::Worldspace>(uint32_t world)> worldspace;
+    // PlayGroup sobre un objeto: lo que dura, < 0 si su modelo no trae esa animación
+    std::function<float(uint32_t ref, int group)> onPlayGroup;
+    std::function<void(uint32_t ref)> onPlaced;  // referencia que no está en la celda (PlaceAtMe, llega de otra)
+    std::function<void(uint32_t musc)> onMusic;
+    std::function<void()> onExit;                // ExitGame: se acabó la historia
     // Recién creado el mundo, con los enchufes puestos y antes de la partida nueva
     std::function<void(f3::GameWorld&)> onWorldCreated;
 
@@ -80,6 +85,7 @@ public:
     // Objeto activable (no puerta) más centrado en la mirada, a menos de ~1,6 m; 0 si ninguno.
     // eye: ojos del jugador con la altura de los pies; yaw: hacia dónde mira (como aimedDoor de main.cpp).
     uint32_t aimedUsable(const float eye[3], float yaw);
+    void setAim(uint32_t ref);  // lo que se mira de cerca: se enseña su nombre (0: nada)
 
 private:
     struct Impl;

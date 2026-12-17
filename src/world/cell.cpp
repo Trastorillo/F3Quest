@@ -246,7 +246,57 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
     return true;
 }
 
+void movePlacement(Placement& p, const float pos[3], const float rot[3]) {
+    const float s = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
+    // El centro, en el espacio del modelo: gira con él
+    float c[3], d[3] = {p.center[0] - p.m[12], p.center[1] - p.m[13], p.center[2] - p.m[14]};
+    for (int i = 0; i < 3; ++i) c[i] = s > 0 ? (p.m[i * 4] * d[0] + p.m[i * 4 + 1] * d[1] + p.m[i * 4 + 2] * d[2]) / (s * s) : 0;
+    const float r[3] = {p.actor ? 0 : rot[0], p.actor ? 0 : rot[1], rot[2]};
+    refMatrix(pos, r, s, p.m);
+    for (int i = 0; i < 3; ++i) p.center[i] = p.m[i] * c[0] + p.m[4 + i] * c[1] + p.m[8 + i] * c[2] + p.m[12 + i];
+}
+
+void relight(const CellScene& scene, Placement& p) {
+    std::vector<std::pair<float, int>> cand;
+    for (size_t li = 0; li < scene.lights.size(); ++li) {
+        float w = lightWeight(scene.lights[li], p.center, p.radius);
+        if (w > 0) cand.push_back({w, int(li)});
+    }
+    std::sort(cand.rbegin(), cand.rend());
+    p.lightCount = int(std::min<size_t>(cand.size(), kMaxLightsPerObject));
+    for (int i = 0; i < p.lightCount; ++i) p.lights[i] = cand[size_t(i)].second;
+}
+
+static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<const Record*>& refs,
+                    const std::vector<RefPlace>* places, CellScene& out);
+
 void addReferences(const EsmFile& esm, const GameData& data, const std::vector<const Record*>& refs, CellScene& out) {
+    addRefs(esm, data, refs, nullptr, out);
+}
+
+void addPlaced(const EsmFile& esm, const GameData& data, const std::vector<RefPlace>& places, CellScene& out) {
+    // Las que están en el ESM se leen de allí (puerta, escala...); las demás llevan un registro vacío
+    std::vector<Record> blank(places.size());
+    std::vector<const Record*> refs;
+    for (size_t i = 0; i < places.size(); ++i) {
+        const RefPlace& p = places[i];
+        if (const Record* r = esm.byFormId(p.ref)) {
+            refs.push_back(r);
+            continue;
+        }
+        const Record* base = esm.byFormId(p.base);
+        blank[i] = {};
+        blank[i].type = base && base->type == fourcc("NPC_") ? fourcc("ACHR")
+                        : base && base->type == fourcc("CREA") ? fourcc("ACRE") : fourcc("REFR");
+        blank[i].formId = p.ref;
+        blank[i].parentGroup = -1;
+        refs.push_back(&blank[i]);
+    }
+    addRefs(esm, data, refs, &places, out);
+}
+
+static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<const Record*>& refs,
+                    const std::vector<RefPlace>* places, CellScene& out) {
     std::unordered_map<std::string, int> modelIndex, texIndex;
     std::vector<SubRecord> subs, baseSubs;
     std::vector<uint8_t> scratch, baseScratch, bytes;
@@ -280,17 +330,20 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
     };
     ActorBuilder actors(esm, data);
 
-    for (const Record* ref : refs) {
+    for (size_t refIndex = 0; refIndex < refs.size(); ++refIndex) {
+        const Record* ref = refs[refIndex];
+        const RefPlace* place = places ? &(*places)[refIndex] : nullptr;
         bool isActor = ref->type == fourcc("ACHR") || ref->type == fourcc("ACRE");  // personaje o criatura
         if (ref->type != fourcc("REFR") && !isActor) continue;
         // Desactivada al empezar (o su padre). Los personajes se cargan ocultos, para que el Enable de un guion los
         // pueda mostrar; lo demás no se carga.
-        const bool enabledNow = initiallyEnabled(esm, *ref);
+        const bool enabledNow = place ? place->enabled : initiallyEnabled(esm, *ref);
         if (!enabledNow) {
             if (!isActor) continue;
             out.diagnostics["actor desactivado al empezar (se carga oculto)"]++;
         }
-        if (!esm.subRecords(*ref, subs, scratch)) continue;
+        subs.clear();
+        if (!(place && ref->dataSize == 0) && !esm.subRecords(*ref, subs, scratch)) continue;
         uint32_t baseId = 0;
         float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0}, scale = 1, radiusOverride = 0;
         bool hasXtel = false;
@@ -307,6 +360,11 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
                 xtelRef = rd32(s.data);
                 for (int i = 0; i < 3; ++i) { xtelPos[i] = rdf(s.data + 4 + i * 4); xtelRot[i] = rdf(s.data + 16 + i * 4); }
             }
+        }
+        if (place) {
+            baseId = place->base;
+            std::memcpy(pos, place->pos, sizeof(pos));
+            std::memcpy(rot, place->rot, sizeof(rot));
         }
         if (const Record* lb = esm.byFormId(baseId); enabledNow && lb && lb->type == fourcc("LIGH")) {
             PointLight L{};
@@ -445,17 +503,18 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
             if (nif.skippedSkinned) out.diagnostics["formas con esqueleto omitidas en " + key] += nif.skippedSkinned;
             mi = addModel(std::move(nif), key);
             modelIndex[key] = mi;
-            if (doorIdx >= 0) {
-                // Puertas: sus animaciones de abrir y cerrar
+            if (doorIdx >= 0 || base->type == fourcc("ACTI") || base->type == fourcc("TACT") || base->type == fourcc("FURN")) {
+                // Puertas: sus animaciones de abrir y cerrar. Activadores: las que pone PlayGroup
                 auto seqs = std::make_shared<NifSequences>();
-                if (loadNifSequences(bytes.data(), bytes.size(), *seqs) && (seqs->find("Open") || seqs->find("Close"))) {
+                if (loadNifSequences(bytes.data(), bytes.size(), *seqs) && !seqs->sequences.empty()) {
                     if (out.modelAnims.size() <= size_t(mi)) out.modelAnims.resize(size_t(mi) + 1);
                     out.modelAnims[size_t(mi)] = std::move(seqs);
                 }
             }
         }
         if (actDoor && doorIdx >= 0 && mi >= 0 &&
-            (size_t(mi) >= out.modelAnims.size() || !out.modelAnims[size_t(mi)])) {
+            (size_t(mi) >= out.modelAnims.size() || !out.modelAnims[size_t(mi)] ||
+             !(out.modelAnims[size_t(mi)]->find("Open") || out.modelAnims[size_t(mi)]->find("Close")))) {
             // Activador sin animación: no es una puerta
             out.doors.pop_back();
             doorIdx = -1;
@@ -498,14 +557,7 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
         for (int r = 0; r < 3; ++r) p.center[r] = p.m[r] * b[0] + p.m[4 + r] * b[1] + p.m[8 + r] * b[2] + p.m[12 + r];
         float sc = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
         p.radius = b[3] * sc;
-        std::vector<std::pair<float, int>> cand;
-        for (size_t li = 0; li < out.lights.size(); ++li) {
-            float w = lightWeight(out.lights[li], p.center, p.radius);
-            if (w > 0) cand.push_back({w, int(li)});
-        }
-        std::sort(cand.rbegin(), cand.rend());
-        p.lightCount = int(std::min<size_t>(cand.size(), kMaxLightsPerObject));
-        for (int i = 0; i < p.lightCount; ++i) p.lights[i] = cand[size_t(i)].second;
+        relight(out, p);
     }
 }
 

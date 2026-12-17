@@ -88,6 +88,8 @@ public:
     bool moveRef(uint32_t ref, const float pos[3], const float rot[3]);
     bool enableRef(uint32_t ref, bool on);
     bool openRef(uint32_t ref, bool open);
+    bool hasRef(uint32_t ref) { int pi; return cellOfRef(ref, pi) != nullptr; }
+    float playGroup(uint32_t ref, int group);  // PlayGroup: lo que dura, < 0 si no la trae
     // Celda con objetos que entra (ya subida) o que se va a soltar: el combate lleva a sus personajes
     std::function<void(f3::CellScene& scene, f3::CollisionWorld& cw, bool up)> onArea;
     // Pose de un personaje que lleva otro (combate, andar). false: la de reposo.

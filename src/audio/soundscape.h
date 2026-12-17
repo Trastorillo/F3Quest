@@ -154,6 +154,9 @@ public:
     // Bucle 2D del tiempo atmosférico (viento, lluvia: SNAM del WTHR). 0: ninguno. Se funde al cambiar.
     void setWeatherLoop(uint32_t sounFormId);
 
+    // PlayMusic de un guion: suena esa música (MUSC) hasta cambiar de celda
+    void setScriptMusic(const EsmFile& esm, uint32_t muscFormId);
+
     const CellSounds* current() const { return cur_.get(); }
 
 private:

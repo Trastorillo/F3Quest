@@ -485,6 +485,52 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         return fails ? 1 : 0;
     }
 
+    if (cmd == "sueltas") {
+        // f3info sueltas <Data> <ref o base en hex>...: monta referencias fuera de su celda, como hace la partida en
+        // las gafas con PlaceAtMe y con quien llega de otra celda
+        EsmFile esm;
+        GameData gd;
+        if (argc < 4 || !openData(argv[2], esm, gd)) return 2;
+        std::vector<RefPlace> places;
+        for (int i = 3; i < argc; ++i) {
+            RefPlace p;
+            const uint32_t id = uint32_t(std::strtoul(argv[i], nullptr, 16));
+            const Record* r = esm.byFormId(id);
+            std::vector<SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            p.ref = 0xFF000000u + uint32_t(i), p.base = id;
+            if (r && (r->type == fourcc("REFR") || r->type == fourcc("ACHR") || r->type == fourcc("ACRE")) &&
+                esm.subRecords(*r, subs, scratch))
+                for (const SubRecord& s : subs)
+                    if (s.type == fourcc("NAME")) p.ref = id, std::memcpy(&p.base, s.data, 4);
+            p.pos[0] = 1000.0f * float(i), p.rot[2] = 1;
+            places.push_back(p);
+        }
+        CellScene sc;
+        addPlaced(esm, gd, places, sc);
+        for (const RefPlace& p : places) {
+            const Placement* f = nullptr;
+            for (const Placement& q : sc.placements)
+                if (q.refId == p.ref) f = &q;
+            const Record* b = esm.byFormId(p.base);
+            std::printf("%08X %s %s: ", p.ref, b ? fourccStr(b->type).c_str() : "?", b ? esm.editorId(*b).c_str() : "?");
+            if (!f) { std::printf("nada que pintar\n"); continue; }
+            Placement m = *f;
+            const float to[3] = {5, 6, 7}, rot[3] = {0.3f, 0.2f, 2};
+            movePlacement(m, to, rot);
+            movePlacement(m, p.pos, p.rot);
+            float off = 0;
+            for (int k = 0; k < 3; ++k) off = std::max(off, std::fabs(m.center[k] - f->center[k]));
+            const size_t mi = size_t(f->model);
+            std::printf("modelo %s, %zu formas, radio %.0f, a (%.0f, %.0f, %.0f), esqueleto %s, ida y vuelta %.3f", sc.modelKeys[mi].c_str(),
+                        sc.models[mi].shapes.size(), f->radius, f->m[12], f->m[13], f->m[14], sc.modelRig[mi] >= 0 ? "si" : "no", off);
+            if (mi < sc.modelAnims.size() && sc.modelAnims[mi])
+                for (const auto& q : sc.modelAnims[mi]->sequences) std::printf(" [%s %.1f s]", q.name.c_str(), q.anim.duration);
+            std::printf("\n");
+        }
+        for (const auto& [k, n] : sc.diagnostics) std::printf("  %s: %zu\n", k.c_str(), n);
+        return 0;
+    }
     if (cmd == "doorinfo") {
         // Modelos de las puertas de una celda y los bloques de animación que traen dentro
         if (argc < 4) return 2;

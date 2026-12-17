@@ -1619,14 +1619,9 @@ bool ExteriorView::moveRef(uint32_t ref, const float pos[3], const float rot[3])
     Cell* c = cellOfRef(ref, pi);
     if (!c) return false;
     f3::Placement& p = c->data->scene.placements[size_t(pi)];
-    float s = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
-    float cz = std::cos(-rot[2]), sz = std::sin(-rot[2]);
-    float z = pos[2], ground;
-    if (p.actor && groundHeight(pos[0], pos[1], pos[2] + 60, pos[2] - 400, ground)) z = ground;
-    float d[3] = {pos[0] - p.m[12], pos[1] - p.m[13], z - p.m[14]};
-    float m[16] = {cz * s, sz * s, 0, 0, -sz * s, cz * s, 0, 0, 0, 0, s, 0, pos[0], pos[1], z, 1};
-    std::memcpy(p.m, m, sizeof(m));
-    for (int i = 0; i < 3; ++i) p.center[i] += d[i];
+    float to[3] = {pos[0], pos[1], pos[2]}, ground;
+    if (p.actor && groundHeight(pos[0], pos[1], pos[2] + 60, pos[2] - 400, ground)) to[2] = ground;
+    f3::movePlacement(p, to, rot);
     c->data->collision.setActors(c->data->scene);
     return true;
 }
@@ -1640,6 +1635,12 @@ bool ExteriorView::enableRef(uint32_t ref, bool on) {
     if (p.actor) c->data->collision.setActors(c->data->scene);
     else c->data->collision.setEnabled(pi, on);
     return true;
+}
+
+float ExteriorView::playGroup(uint32_t ref, int group) {
+    int pi;
+    Cell* c = cellOfRef(ref, pi);
+    return c ? c->doors.playGroup(c->data->scene, pi, group) : -1.0f;
 }
 
 bool ExteriorView::openRef(uint32_t ref, bool open) {

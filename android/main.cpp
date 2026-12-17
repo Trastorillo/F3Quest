@@ -37,7 +37,9 @@
 #include "world/door_anim.h"
 #include "world/facegen.h"
 #include "world/player_body.h"
+#include "extra_refs.h"
 #include "frustum.h"
+#include "gpu_shape.h"
 #include "combat_vr.h"
 #include "game_vr.h"
 #include "pipboy.h"
@@ -235,22 +237,6 @@ GLuint compile(GLenum type, const char* src) {
 }
 
 // ---------------------------------------------------------------- estado
-struct GpuShape {
-    GLuint vao = 0, vbo = 0, ibo = 0;
-    GLsizei count = 0;
-    int texture = -1;
-    bool hasColors = false;
-    bool blend = false;
-    GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;
-    float alphaRef = -1;     // < 0: sin recorte
-    bool unlit = false;
-    bool doubleSided = false;
-    float emissive[3] = {0, 0, 0};
-    float matAlpha = 1;
-    bool skinned = false;    // se deforma en el shader con la paleta de huesos de su forma
-    int shape = -1;          // índice de la forma dentro de su modelo
-};
-
 struct Loaded {
     f3::CellScene scene;
     std::vector<f3::Image> images;  // en el mismo orden que scene.textures
@@ -415,6 +401,8 @@ struct App {
     std::vector<uint8_t> startSave;  // partida guardada con la que se empieza (botón Continuar)
     bool exteriorSnap = false;  // poner al jugador sobre el suelo en cuanto llegue su celda
     f3x::ExteriorView::DoorRef aimedExtDoor;
+    ExtraRefs extras;  // lo que la partida pone en escena y la celda no trae montado
+    unsigned frame = 0;
 };
 
 bool xrOk(XrResult r, const char* what) {
@@ -658,6 +646,7 @@ void releaseCell(App& app) {
     app.aimedDoor = -1;
     app.palettes.clear();
     app.doorAnim.clear();
+    app.extras.clear();
     if (app.combatScene) app.combat.setScene(nullptr, nullptr);  // antes de soltar la escena
     app.combatScene = false;
     app.loaded.reset();
@@ -1572,6 +1561,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             }
             jump(app);
             app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
+            app.extras.collide(body, app.velZ, app.onGround);
             app.player[0] = body[0] - offX;
             app.player[1] = body[1] - offY;
             app.player[2] = body[2];
@@ -1580,6 +1570,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
         jump(app);
         app.onGround = app.loaded->collision.move(body, dx, dy, app.velZ, dt);
+        app.extras.collide(body, app.velZ, app.onGround);
         app.player[0] = body[0] - offX;
         app.player[1] = body[1] - offY;
         app.player[2] = body[2];
@@ -1603,6 +1594,10 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         uint32_t usable = !aimed.valid() ? app.game.aimedUsable(eye, app.playerYaw + headYaw) : 0;
         if (usable && usable != app.aimedUsable) haptic(app, 0.25f, 30);
         app.aimedUsable = usable;
+        {
+            const f3::Door* door = app.exterior.door(aimed);
+            app.game.setAim(door ? door->refId : usable);
+        }
         bool pressed = usePressed;
         if (pressed && !app.useLatched && aimed.valid()) useExteriorDoor(app, aimed);
         else if (pressed && !app.useLatched && usable && app.game.activate(usable)) haptic(app, 0.5f, 60);
@@ -1618,6 +1613,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         uint32_t usable = aimed < 0 ? app.game.aimedUsable(eye, app.playerYaw + headYaw) : 0;
         if (usable && usable != app.aimedUsable) haptic(app, 0.25f, 30);
         app.aimedUsable = usable;
+        app.game.setAim(aimed >= 0 ? app.loaded->scene.doors[size_t(aimed)].refId : usable);
         bool pressed = usePressed;
         if (pressed && !app.useLatched && aimed >= 0) useDoor(app, app.loaded->scene.doors[size_t(aimed)]);
         else if (pressed && !app.useLatched && usable && app.game.activate(usable)) haptic(app, 0.5f, 60);
@@ -1626,21 +1622,21 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
 }
 
 // Pose de cada personaje en este instante: una paleta de huesos por forma (se usa en los dos ojos)
-void updatePalettes(App& app) {
-    const f3::CellScene& scene = app.loaded->scene;
-    app.palettes.resize(scene.placements.size());
+// Las de una escena: la celda interior o una tanda de referencias sueltas
+void posePalettes(App& app, const f3::CellScene& scene, const std::vector<std::vector<GpuShape>>& models, bool combat,
+                  std::vector<std::vector<std::vector<float>>>& palettes) {
+    palettes.resize(scene.placements.size());
     std::vector<f3::NifXform> world, pal;
     for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
         const f3::Placement& p = scene.placements[pi];
-        auto& out = app.palettes[pi];
+        auto& out = palettes[pi];
         int ri = p.actor && !p.hidden ? scene.modelRig[size_t(p.model)] : -1;
         if (ri < 0) { out.clear(); continue; }
-        if (!(app.combatScene && app.combat.actorPose(&app.loaded->scene, int(pi), world)))
+        if (!(combat && app.combat.actorPose(&scene, int(pi), world)))
             f3::rigWorld(scene.rigs[size_t(ri)], app.animTime + p.animPhase, world);
         const f3::NifModel& m = scene.models[size_t(p.model)];
-        const auto& shapes = app.models[size_t(p.model)];
         out.resize(m.shapes.size());
-        for (const GpuShape& g : shapes) {
+        for (const GpuShape& g : models[size_t(p.model)]) {
             if (!g.skinned) continue;
             f3::skinPalette(m.shapes[size_t(g.shape)].skin, world, pal);
             std::vector<float>& rows = out[size_t(g.shape)];
@@ -1652,6 +1648,24 @@ void updatePalettes(App& app) {
                     r[3] = pal[b].t[i];
                 }
         }
+    }
+}
+
+void updatePalettes(App& app) {
+    ++app.frame;
+    // Los que andan cambian de luces: se vuelven a elegir de vez en cuando, unos pocos por fotograma
+    auto lights = [&](f3::CellScene& sc) {
+        if (sc.lights.empty()) return;
+        for (size_t i = app.frame % 16; i < sc.placements.size(); i += 16)
+            if (f3::Placement& p = sc.placements[i]; p.actor && !p.hidden) f3::relight(sc, p);
+    };
+    if (app.ready && app.loaded) {
+        lights(app.loaded->scene);
+        posePalettes(app, app.loaded->scene, app.models, app.combatScene, app.palettes);
+    }
+    for (auto& b : app.extras.batches()) {
+        lights(b->scene);
+        posePalettes(app, b->scene, b->models, app.systemsUp, b->palettes);
     }
 }
 
@@ -2107,10 +2121,17 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
                 }
                 if (!bases.empty()) refreshFaces(app, bases);
             }
-            if (app.bodyStale && app.bodyLoaded && app.bodyUp) {
-                app.bodyStale = false;
-                rebuildBody(app);
-            }
+        }
+        // El cuerpo, también en el exterior (los BSA los pueden leer varios hilos)
+        const bool playing = interior || (app.exterior.active() && app.exterior.ready(app.player));
+        if (app.exterior.active() && rev != app.facesSeen) {
+            std::vector<uint32_t> bases = f3::FaceState::get().changedSince(app.facesSeen);
+            app.facesSeen = rev;
+            if (std::find(bases.begin(), bases.end(), f3::kFacePlayerNpc) != bases.end()) app.bodyStale = true;
+        }
+        if (playing && app.loadDone && !app.raceMenu.isOpen() && app.game.active() && app.bodyStale && app.bodyLoaded && app.bodyUp) {
+            app.bodyStale = false;
+            rebuildBody(app);
         }
         // Arma del jugador (EquipItem de los guiones o el Pip-Boy): al combate y, si cambia, el modelo de la mano
         uint32_t w = app.character->playerWeapon();
@@ -2163,7 +2184,37 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     if (!app.game.active()) app.combat.tickWithoutGame(dt);
 }
 
+// Las referencias sueltas: de dónde sale su estado y cómo se suben a la GPU
+void connectExtras(App& app) {
+    app.extras.describe = [&app](uint32_t ref, f3::RefPlace& p) {
+        f3::GameWorld* w = app.game.world();
+        if (!w || !w->enabled(ref) || !w->sameSpaceAsPlayer(ref) || !w->refPos(ref, p.pos)) return false;
+        w->refRot(ref, p.rot);
+        p.ref = ref;
+        p.base = w->refBase(ref);
+        return p.base != 0;
+    };
+    app.extras.siteReady = [&app](const f3::RefPlace& p) { return app.exterior.active() ? app.exterior.ready(p.pos) : app.ready; };
+    app.extras.inScene = [&app](uint32_t ref) {
+        return app.exterior.active() ? app.exterior.hasRef(ref) : placementOfRef(app, ref) >= 0;
+    };
+    app.extras.ground = [&app](float x, float y, float top, float bottom, float& z) {
+        if (app.exterior.active()) return app.exterior.groundHeight(x, y, top, bottom, z);
+        return app.ready && app.loaded && app.loaded->collision.groundHeight(x, y, top, bottom, z);
+    };
+    app.extras.makeTexture = [](const f3::Image& im) { return makeTexture(im); };
+    app.extras.makeShape = [](const f3::CellScene& sc, size_t mi, size_t si) {
+        return makeGpuShape(sc.models[mi].shapes[si], int(si), sc.modelRig[mi] >= 0, sc.shapeTexture[mi][si]);
+    };
+    app.extras.onBatch = [&app](ExtraRefs::Batch& b, bool up) {
+        if (!app.systemsUp) return;
+        if (up) app.combat.addArea(&b.scene, &b.collision);
+        else app.combat.removeArea(&b.scene);
+    };
+}
+
 void connectGame(App& app) {
+    connectExtras(app);
     app.game.setSaveDir(saveDir(app));
     app.game.worldspace = [&app](uint32_t w) { return app.exterior.worldspace(w); };
     app.game.onMovePlayer = [&app](uint32_t cellId, const std::string& cell, const float pos[3], float yaw, bool reload) {
@@ -2203,25 +2254,35 @@ void connectGame(App& app) {
         }
     };
     app.game.onMoveRef = [&app](uint32_t ref, const float pos[3], const float rot[3]) {
+        if (app.extras.moveRef(ref, pos, rot)) return;
         if (app.exterior.active()) {
-            app.exterior.moveRef(ref, pos, rot);
+            if (!app.exterior.moveRef(ref, pos, rot)) app.extras.want(ref);
             return;
         }
         int pi = placementOfRef(app, ref);
-        if (pi < 0) return;
+        if (pi < 0) {
+            app.extras.want(ref);
+            return;
+        }
         f3::CellScene& sc = app.loaded->scene;
         f3::Placement& p = sc.placements[size_t(pi)];
-        float s = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
-        float cz = std::cos(-rot[2]), sz = std::sin(-rot[2]);  // de pie: solo el giro (como refMatrix)
-        float z = pos[2], ground;
-        if (p.actor && app.loaded->collision.groundHeight(pos[0], pos[1], pos[2] + 40, pos[2] - 300, ground)) z = ground;
-        float d[3] = {pos[0] - p.m[12], pos[1] - p.m[13], z - p.m[14]};
-        float m[16] = {cz * s, sz * s, 0, 0, -sz * s, cz * s, 0, 0, 0, 0, s, 0, pos[0], pos[1], z, 1};
-        std::memcpy(p.m, m, sizeof(m));
-        for (int i = 0; i < 3; ++i) p.center[i] += d[i];
+        float to[3] = {pos[0], pos[1], pos[2]}, ground;
+        if (p.actor && app.loaded->collision.groundHeight(pos[0], pos[1], pos[2] + 40, pos[2] - 300, ground)) to[2] = ground;
+        f3::movePlacement(p, to, rot);
         app.loaded->collision.setActors(sc);
     };
+    app.game.onPlayGroup = [&app](uint32_t ref, int group) {
+        float d = app.extras.playGroup(ref, group);
+        if (d >= 0) return d;
+        if (app.exterior.active()) return app.exterior.playGroup(ref, group);
+        int pi = placementOfRef(app, ref);
+        return pi < 0 ? -1.0f : app.doorAnim.playGroup(app.loaded->scene, pi, group);
+    };
+    app.game.onPlaced = [&app](uint32_t ref) { app.extras.want(ref); };
+    app.game.onMusic = [&app](uint32_t musc) { f3a::scriptMusic(app.esm, musc); };
+    app.game.onExit = [&app] { ANativeActivity_finish(app.android->activity); };
     app.game.onSetOpenState = [&app](uint32_t ref, bool open) {
+        if (app.extras.openRef(ref, open)) return;
         if (app.exterior.active()) {
             app.exterior.openRef(ref, open);
             return;
@@ -2232,13 +2293,13 @@ void connectGame(App& app) {
                 if (!d.teleport) setDoorOpen(app, d, open);
                 return;
             }
-        // No es una puerta (la puerta engranaje del Refugio, el escritorio del supervisor): de momento, abierta =
-        // se quita de en medio (sin pintarla ni chocar con ella) en vez de animarla
+        // No es una puerta: si su modelo no trae la animación, abierta = se quita de en medio (ni se pinta ni choca)
         int pi = placementOfRef(app, ref);
         if (pi < 0) return;
-        app.loaded->scene.placements[size_t(pi)].hidden = open;
+        bool moves = app.doorAnim.start(app.loaded->scene, pi, open);
+        if (!moves) app.loaded->scene.placements[size_t(pi)].hidden = open;
         app.loaded->collision.setEnabled(pi, !open);
-        LOGI("partida: %08X %s (sin animación)", ref, open ? "abierta" : "cerrada");
+        LOGI("partida: %08X %s%s", ref, open ? "abierta" : "cerrada", moves ? "" : " (sin animación)");
     };
     app.game.onPlayerScale = [&app](float scale, bool toddler) {
         app.playerScale = std::clamp(scale, 0.2f, 1.5f);
@@ -2259,18 +2320,20 @@ void connectGame(App& app) {
     };
     app.game.onFacesChanged = [] { LOGI("partida: caras cambiadas (se verán al volver a cargar la celda)"); };
     app.game.onEnableRef = [&app](uint32_t ref, bool on) {
+        if (app.extras.enableRef(ref, on)) return;
         if (app.exterior.active()) {
-            app.exterior.enableRef(ref, on);
+            if (!app.exterior.enableRef(ref, on) && on) app.extras.want(ref);
             return;
         }
         int pi = placementOfRef(app, ref);
         if (pi < 0) {
-            if (on) LOGI("partida: %08X aparece, pero no está montada en esta celda", ref);
+            if (on) app.extras.want(ref);
             return;
         }
         f3::Placement& p = app.loaded->scene.placements[size_t(pi)];
         p.hidden = p.disabled = !on;
-        app.loaded->collision.setActors(app.loaded->scene);
+        if (p.actor) app.loaded->collision.setActors(app.loaded->scene);
+        else app.loaded->collision.setEnabled(pi, on);
     };
 }
 
@@ -2300,6 +2363,103 @@ void notePerf(App& app, XrTime display, double cpuMs) {
     P = App::Perf{};
     P.lastDisplay = display;
     P.windowStart = now;
+}
+
+// Pinta una escena (la celda interior o una tanda de referencias sueltas) para un ojo. light: de dónde salen la luz
+// ambiente, la del sol y la niebla.
+void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
+               const std::vector<std::vector<GpuShape>>& models, const std::vector<GLuint>& textures,
+               const std::vector<std::vector<std::vector<float>>>& palettes, const f3::DoorAnimator& doors, const Mat4& vp,
+               const float eye[3]) {
+    glEnable(GL_DEPTH_TEST);
+    glFrontFace(GL_CCW);  // el 99,7 % de los triángulos de Fallout 3 van en sentido antihorario
+    glCullFace(GL_BACK);
+    glUseProgram(app.program);
+    glUniform1i(app.uTex, 0);
+    glActiveTexture(GL_TEXTURE0);
+    const Frustum fr(vp.m);
+    const auto& placements = scene.placements;
+    glUniform3fv(app.uAmbient, 1, light.ambient);
+    glUniform3fv(app.uDirColor, 1, light.directional);
+    glUniform3fv(app.uDirVec, 1, light.directionalDir);
+    glUniform3fv(app.uEye, 1, eye);
+    glUniform3fv(app.uFogColor, 1, light.fogColor);
+    glUniform2f(app.uFog, light.fogNear, light.fogFar);
+    // Pasada 0: opacos. Pasada 1: transparentes (brillos, cristales, conos de luz) con la
+    // mezcla de cada modelo y sin escribir profundidad.
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass == 1) {
+            glEnable(GL_BLEND);
+            glDepthMask(GL_FALSE);
+        }
+        for (const f3::Placement& p : placements) {
+            if (p.hidden) continue;
+            // Fuera de la vista de este ojo: no se pinta (margen para las animaciones y las puertas)
+            if (p.radius > 0 && !fr.sphere(p.center, p.radius * 1.2f + 20.0f)) {
+                if (pass == 0) ++app.perf.culled;
+                continue;
+            }
+            if (pass == 0) ++app.perf.drawn;
+            const auto& shapes = models[size_t(p.model)];
+            bool any = false;
+            for (const GpuShape& g : shapes) any |= (g.blend == (pass == 1));
+            if (!any) continue;
+            Mat4 model = fromArray(p.m);
+            Mat4 mvp = vp * model;
+            glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, mvp.m);
+            glUniformMatrix4fv(app.uModel, 1, GL_FALSE, model.m);
+            float lpos[8 * 3], lcol[8 * 3], lrad[8];
+            for (int i = 0; i < p.lightCount; ++i) {
+                const f3::PointLight& L = scene.lights[size_t(p.lights[i])];
+                std::memcpy(&lpos[i * 3], L.pos, 12);
+                std::memcpy(&lcol[i * 3], L.color, 12);
+                lrad[i] = L.radius;
+            }
+            glUniform1i(app.uLightCount, p.lightCount);
+            if (p.lightCount > 0) {
+                glUniform3fv(app.uLightPos, p.lightCount, lpos);
+                glUniform3fv(app.uLightColor, p.lightCount, lcol);
+                glUniform1fv(app.uLightRadius, p.lightCount, lrad);
+            }
+            const auto* pals = &p - placements.data() < ptrdiff_t(palettes.size())
+                                   ? &palettes[size_t(&p - placements.data())] : nullptr;
+            // Puerta abriéndose o abierta: cada pieza con su propia matriz
+            const std::vector<f3::NifXform>* deltas = doors.shapeDeltas(int(&p - placements.data()));
+            for (const GpuShape& g : shapes) {
+                if (g.blend != (pass == 1)) continue;
+                if (deltas && size_t(g.shape) < deltas->size()) {
+                    Mat4 pm = model * xformMatrix((*deltas)[size_t(g.shape)]);
+                    Mat4 pmvp = vp * pm;
+                    glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, pmvp.m);
+                    glUniformMatrix4fv(app.uModel, 1, GL_FALSE, pm.m);
+                }
+                const std::vector<float>* rows =
+                    g.skinned && pals && size_t(g.shape) < pals->size() ? &(*pals)[size_t(g.shape)] : nullptr;
+                if (rows && !rows->empty()) {
+                    glUniform1i(app.uSkinned, 1);
+                    glUniform4fv(app.uBones, GLsizei(rows->size() / 4), rows->data());
+                } else {
+                    glUniform1i(app.uSkinned, 0);
+                }
+                GLuint tex = g.texture >= 0 ? textures[size_t(g.texture)] : 0;
+                glUniform1i(app.uHasTex, tex ? 1 : 0);
+                glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
+                glUniform1f(app.uAlphaRef, g.alphaRef);
+                glUniform1f(app.uMatAlpha, g.matAlpha);
+                glUniform3fv(app.uEmissive, 1, g.emissive);
+                if (g.doubleSided) glDisable(GL_CULL_FACE);
+                else glEnable(GL_CULL_FACE);
+                if (pass == 1) glBlendFunc(g.src, g.dst);
+                glUniform1i(app.uAdditive, g.blend && g.dst == GL_ONE ? 1 : 0);
+                glBindTexture(GL_TEXTURE_2D, tex);
+                glBindVertexArray(g.vao);
+                glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+            }
+        }
+    }
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+    glBindVertexArray(0);
 }
 
 void renderFrame(App& app) {
@@ -2372,10 +2532,23 @@ void renderFrame(App& app) {
         body[2] = app.player[2];
         app.game.update(app.animTime - animBefore, cellReady, body, -app.playerYaw, head, app.gameInput);
         if (f3::GameWorld* w = app.game.world(); w && app.exterior.active()) {
-            for (auto [x, y] : app.exterior.takeShown()) w->exteriorCellShown(x, y);
+            for (auto [x, y] : app.exterior.takeShown()) {
+                // Si la celda que llega trae a alguien que ya estaba suelto, se queda la celda con él
+                for (auto& b : app.extras.batches())
+                    for (f3::Placement& p : b->scene.placements)
+                        if (!p.hidden && app.exterior.hasRef(p.refId)) {
+                            const uint32_t ref = p.refId;
+                            f3::RefPlace at;
+                            app.extras.remove(ref);
+                            if (app.extras.describe(ref, at)) app.exterior.enableRef(ref, true), app.exterior.moveRef(ref, at.pos, at.rot);
+                        }
+                w->exteriorCellShown(x, y);
+            }
             app.exterior.setHour(float(w->hour()));  // el reloj es el de la partida
         }
     }
+    if (app.game.active() && (app.exterior.active() || (app.ready && app.loaded)))
+        app.extras.update(app.esm, app.gameData, app.exterior.active() ? nullptr : &app.loaded->scene, app.animTime - animBefore);
     updateBody(app, fs.predictedDisplayTime, headYaw, headPos, app.animTime - animBefore);
     {
         XrPosef head = views[0].pose;
@@ -2393,7 +2566,7 @@ void renderFrame(App& app) {
                                               {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
     bool render = fs.shouldRender && nViews == 2 &&
                   (vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) != 0;
-    if (render && app.ready) updatePalettes(app);
+    if (render) updatePalettes(app);
     if (render) {
         Mat4 w2s = worldToStage(app);
         for (uint32_t e = 0; e < 2; ++e) {
@@ -2423,99 +2596,21 @@ void renderFrame(App& app) {
                 app.exterior.draw(vp.m, eye);
             }
             if (app.ready) {
-                glEnable(GL_DEPTH_TEST);
-                glFrontFace(GL_CCW);  // el 99,7 % de los triángulos de Fallout 3 van en sentido antihorario
-                glCullFace(GL_BACK);
-                glUseProgram(app.program);
-                glUniform1i(app.uTex, 0);
-                glActiveTexture(GL_TEXTURE0);
                 Mat4 vp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose) * w2s;
-                const Frustum fr(vp.m);
-                const f3::CellScene& scene = app.loaded->scene;
-                const auto& placements = scene.placements;
-                glUniform3fv(app.uAmbient, 1, scene.ambient);
-                glUniform3fv(app.uDirColor, 1, scene.directional);
-                glUniform3fv(app.uDirVec, 1, scene.directionalDir);
                 float eye[3];
                 stageToWorld(app, views[e].pose.position, eye);
-                glUniform3fv(app.uEye, 1, eye);
-                glUniform3fv(app.uFogColor, 1, scene.fogColor);
-                glUniform2f(app.uFog, scene.fogNear, scene.fogFar);
-                // Pasada 0: opacos. Pasada 1: transparentes (brillos, cristales, conos de luz) con la
-                // mezcla de cada modelo y sin escribir profundidad.
-                for (int pass = 0; pass < 2; ++pass) {
-                    if (pass == 1) {
-                        glEnable(GL_BLEND);
-                        glDepthMask(GL_FALSE);
-                    }
-                    for (const f3::Placement& p : placements) {
-                        if (p.hidden) continue;
-                        // Fuera de la vista de este ojo: no se pinta (margen para las animaciones y las puertas)
-                        if (p.radius > 0 && !fr.sphere(p.center, p.radius * 1.2f + 20.0f)) {
-                            if (pass == 0) ++app.perf.culled;
-                            continue;
-                        }
-                        if (pass == 0) ++app.perf.drawn;
-                        const auto& shapes = app.models[size_t(p.model)];
-                        bool any = false;
-                        for (const GpuShape& g : shapes) any |= (g.blend == (pass == 1));
-                        if (!any) continue;
-                        Mat4 model = fromArray(p.m);
-                        Mat4 mvp = vp * model;
-                        glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, mvp.m);
-                        glUniformMatrix4fv(app.uModel, 1, GL_FALSE, model.m);
-                        float lpos[8 * 3], lcol[8 * 3], lrad[8];
-                        for (int i = 0; i < p.lightCount; ++i) {
-                            const f3::PointLight& L = scene.lights[size_t(p.lights[i])];
-                            std::memcpy(&lpos[i * 3], L.pos, 12);
-                            std::memcpy(&lcol[i * 3], L.color, 12);
-                            lrad[i] = L.radius;
-                        }
-                        glUniform1i(app.uLightCount, p.lightCount);
-                        if (p.lightCount > 0) {
-                            glUniform3fv(app.uLightPos, p.lightCount, lpos);
-                            glUniform3fv(app.uLightColor, p.lightCount, lcol);
-                            glUniform1fv(app.uLightRadius, p.lightCount, lrad);
-                        }
-                        const auto* pals = &p - placements.data() < ptrdiff_t(app.palettes.size())
-                                               ? &app.palettes[size_t(&p - placements.data())] : nullptr;
-                        // Puerta abriéndose o abierta: cada pieza con su propia matriz
-                        const std::vector<f3::NifXform>* deltas = app.doorAnim.shapeDeltas(int(&p - placements.data()));
-                        for (const GpuShape& g : shapes) {
-                            if (g.blend != (pass == 1)) continue;
-                            if (deltas && size_t(g.shape) < deltas->size()) {
-                                Mat4 pm = model * xformMatrix((*deltas)[size_t(g.shape)]);
-                                Mat4 pmvp = vp * pm;
-                                glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, pmvp.m);
-                                glUniformMatrix4fv(app.uModel, 1, GL_FALSE, pm.m);
-                            }
-                            const std::vector<float>* rows =
-                                g.skinned && pals && size_t(g.shape) < pals->size() ? &(*pals)[size_t(g.shape)] : nullptr;
-                            if (rows && !rows->empty()) {
-                                glUniform1i(app.uSkinned, 1);
-                                glUniform4fv(app.uBones, GLsizei(rows->size() / 4), rows->data());
-                            } else {
-                                glUniform1i(app.uSkinned, 0);
-                            }
-                            GLuint tex = g.texture >= 0 ? app.textures[size_t(g.texture)] : 0;
-                            glUniform1i(app.uHasTex, tex ? 1 : 0);
-                            glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
-                            glUniform1f(app.uAlphaRef, g.alphaRef);
-                            glUniform1f(app.uMatAlpha, g.matAlpha);
-                            glUniform3fv(app.uEmissive, 1, g.emissive);
-                            if (g.doubleSided) glDisable(GL_CULL_FACE);
-                            else glEnable(GL_CULL_FACE);
-                            if (pass == 1) glBlendFunc(g.src, g.dst);
-                            glUniform1i(app.uAdditive, g.blend && g.dst == GL_ONE ? 1 : 0);
-                            glBindTexture(GL_TEXTURE_2D, tex);
-                            glBindVertexArray(g.vao);
-                            glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
-                        }
-                    }
-                }
-                glDisable(GL_BLEND);
-                glDepthMask(GL_TRUE);
-                glBindVertexArray(0);
+                drawScene(app, app.loaded->scene, app.loaded->scene, app.models, app.textures, app.palettes, app.doorAnim, vp, eye);
+            }
+            // Lo que ha puesto la partida (PlaceAtMe, los que llegan de otra celda)
+            if (!app.extras.batches().empty() && (app.ready || app.exterior.active())) {
+                bool ext = app.exterior.active();
+                Mat4 vp = projection(views[e].fov, ext ? 0.1f : 0.05f, ext ? f3x::ExteriorView::kFarMeters : 400.0f) *
+                          viewFromPose(views[e].pose) * w2s;
+                float eye[3];
+                stageToWorld(app, views[e].pose.position, eye);
+                const f3::CellScene& light = ext ? app.exterior.lighting() : app.loaded->scene;
+                for (auto& b : app.extras.batches())
+                    drawScene(app, b->scene, light, b->models, b->textures, b->palettes, b->anim, vp, eye);
             }
             {
                 // Mismos planos que el mundo pintado (comparten el búfer de profundidad)

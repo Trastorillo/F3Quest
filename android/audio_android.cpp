@@ -222,6 +222,10 @@ void sound(uint32_t sounFormId, const float* pos) {
     if (g && g->files.archiveCount()) g->world->playSound(sounFormId, pos);
 }
 
+void scriptMusic(std::shared_ptr<const f3::EsmFile> esm, uint32_t muscFormId) {
+    if (g && esm) g->world->setScriptMusic(*esm, muscFormId);
+}
+
 float voice(const std::string& folder, const std::string& suffix, const float pos[3]) {
     if (!g || !g->files.archiveCount() || folder.empty()) return -1;
     std::string file;

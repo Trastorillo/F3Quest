@@ -1,0 +1,19 @@
+// Una forma de un modelo en la GPU (interiores, cuerpo del jugador y referencias sueltas)
+#pragma once
+#include <GLES3/gl3.h>
+
+struct GpuShape {
+    GLuint vao = 0, vbo = 0, ibo = 0;
+    GLsizei count = 0;
+    int texture = -1;
+    bool hasColors = false;
+    bool blend = false;
+    GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;
+    float alphaRef = -1;     // < 0: sin recorte
+    bool unlit = false;
+    bool doubleSided = false;
+    float emissive[3] = {0, 0, 0};
+    float matAlpha = 1;
+    bool skinned = false;    // se deforma en el shader con la paleta de huesos de su forma
+    int shape = -1;          // índice de la forma dentro de su modelo
+};

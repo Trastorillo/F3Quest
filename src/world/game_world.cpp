@@ -1506,6 +1506,42 @@ std::vector<uint32_t> GameWorld::objectiveTargets(uint32_t quest, int index) {
     return out;
 }
 
+std::string GameWorld::useText(uint32_t id) {
+    RefState* s = ref(id);
+    if (!s) return {};
+    std::string what = refName(id);
+    const char* verb = "Usar";
+    if (s->actor) verb = isDead(id) ? "Registrar" : "Hablar con";
+    else if (s->baseType == fourcc("DOOR")) {
+        verb = s->open ? "Cerrar" : "Abrir";
+        if (const RefState* to = s->teleport ? ref(s->teleport) : nullptr) {
+            const Record* c = esm_.byFormId(to->cell);
+            std::vector<SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            if (c && esm_.subRecords(*c, subs, scratch))
+                for (const SubRecord& r : subs)
+                    if (r.type == fourcc("FULL")) what = utf8(r.data, r.size), verb = "Ir a";
+        }
+    } else if (isContainer(id)) verb = "Abrir";
+    else if (isItem(id)) verb = "Coger";
+    else if (s->baseType == fourcc("FURN")) verb = "Sentarse:";
+    else if (s->baseType == fourcc("ACTI") && what.empty()) verb = "Activar";
+    std::string out = std::string(verb) + (what.empty() ? "" : " " + what);
+    if (isItem(id) && s->count > 1) out += " (" + std::to_string(s->count) + ")";
+    if (s->locked) {
+        const int d = s->lockDiff;
+        out += d == 255 ? " [cerrado: falta la llave]"
+                        : std::string(" [cerrado: ") + (d >= 100 ? "muy difícil" : d >= 75 ? "difícil" : d >= 50 ? "normal" : d >= 25 ? "fácil" : "muy fácil") + "]";
+    }
+    return out;
+}
+
+bool GameWorld::refRot(uint32_t id, float out[3]) {
+    const RefState* s = ref(id);
+    if (s) std::memcpy(out, s->rot, sizeof(s->rot));
+    return s != nullptr;
+}
+
 std::vector<uint32_t> GameWorld::usables() {
     std::vector<uint32_t> out;
     for (uint32_t id : scripted_) {

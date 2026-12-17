@@ -120,4 +120,17 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
 // Se llama una sola vez por escena: recalcula las luces de todas las colocaciones.
 void addReferences(const EsmFile& esm, const GameData& data, const std::vector<const Record*>& refs, CellScene& out);
 
+// Una referencia donde la tiene la partida, no donde dice el ESM: lo que crea PlaceAtMe (no está en el ESM), los que
+// llegan de otra celda y lo que estaba desactivado al empezar y un guion activa.
+struct RefPlace {
+    uint32_t ref = 0, base = 0;
+    float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0};
+    bool enabled = true;
+};
+void addPlaced(const EsmFile& esm, const GameData& data, const std::vector<RefPlace>& refs, CellScene& out);
+// Lleva una colocación a otro sitio (los personajes solo giran sobre Z), con su escala
+void movePlacement(Placement& p, const float pos[3], const float rot[3]);
+// Vuelve a elegir las luces de una colocación (un personaje que ha andado)
+void relight(const CellScene& scene, Placement& p);
+
 }  // namespace f3
