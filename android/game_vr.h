@@ -9,12 +9,15 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "world/hooks.h"
 
 namespace f3 {
 class EsmFile;
 class GameWorld;
+class Worldspace;
 }
 
 struct GameVrInput {
@@ -28,7 +31,8 @@ public:
     ~GameVr();
 
     // El jugador va a otro sitio (cellEdid: celda interior; pos y yaw del juego)
-    std::function<void(const std::string& cellEdid, const float pos[3], float yaw)> onMovePlayer;
+    // cell: formID de la CELL (interior o exterior). reload: montarla otra vez aunque ya esté (partida cargada)
+    std::function<void(uint32_t cell, const std::string& cellEdid, const float pos[3], float yaw, bool reload)> onMovePlayer;
     std::function<void(uint32_t ref, const float pos[3], const float rot[3])> onMoveRef;
     std::function<void(uint32_t ref, bool enabled)> onEnableRef;
     // Una puerta se abre o se cierra (SetOpenState, o el jugador la activa y el mundo lo deja)
@@ -39,6 +43,8 @@ public:
     std::function<void(bool child)> onPlayerAge;
     std::function<void(bool young)> onPlayerYoung;
     std::function<void()> onFacesChanged;
+    // Índice de un mundo exterior si la vista lo tiene abierto
+    std::function<std::shared_ptr<const f3::Worldspace>(uint32_t world)> worldspace;
     // Recién creado el mundo, con los enchufes puestos y antes de la partida nueva
     std::function<void(f3::GameWorld&)> onWorldCreated;
 
@@ -47,7 +53,8 @@ public:
     f3::GameWorld* world();
 
     // Partida nueva: lee las misiones y los diálogos en un hilo; cuando estén y la celda esté lista, empieza CG00
-    void request(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEdid);
+    // startSave: si no está vacía, en vez de partida nueva se carga esta (la celda ya es la suya)
+    void request(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEdid, std::vector<uint8_t> startSave = {});
     bool requested() const;
     // Cada fotograma. head: pose de la cabeza en el espacio STAGE. player/yaw: el jugador en el juego.
     void update(float dt, bool cellReady, const float player[3], float yaw, const XrPosef& head, const GameVrInput& in);
@@ -60,6 +67,15 @@ public:
     bool active() const;         // hay partida (el mundo decide qué hacen las puertas)
     // El jugador activa una referencia (puerta, libro...). false: el mundo no hace nada con ella.
     bool activate(uint32_t ref);
+    // El jugador cruza una puerta con destino: decide el mundo (guion, llave) y llama a onMovePlayer
+    bool crossDoor(uint32_t ref);
+
+    // ---- Partidas guardadas (src/world/savegame.h), en la carpeta privada de la aplicación
+    void setSaveDir(const std::string& dir);
+    std::vector<std::pair<std::string, std::string>> saveList();  // (nombre, texto para el menú), la última primero
+    void askSave(const std::string& name);  // "": una nueva. Se hace en cuanto el mundo deja
+    void askLoad(const std::string& name);
+    void playerDied();                      // a los pocos segundos, la última partida guardada
     // Objeto activable (no puerta) más centrado en la mirada, a menos de ~1,6 m; 0 si ninguno.
     // eye: ojos del jugador con la altura de los pies; yaw: hacia dónde mira (como aimedDoor de main.cpp).
     uint32_t aimedUsable(const float eye[3], float yaw);

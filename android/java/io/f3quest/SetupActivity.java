@@ -21,6 +21,7 @@ public class SetupActivity extends Activity {
     private TextView status;
     private EditText cell;
     private Button play;
+    private Button resume;
     private Button turn;
     private Button posture;
     private Button newGame;
@@ -101,19 +102,35 @@ public class SetupActivity extends Activity {
         });
         root.addView(posture);
 
+        resume = new Button(this);
+        resume.setText("Continuar la última partida guardada");
+        resume.setOnClickListener(v -> launch(true));
+        root.addView(resume);
+
         play = new Button(this);
         play.setText("Entrar en VR");
-        play.setOnClickListener(v -> {
-            getSharedPreferences("f3quest", MODE_PRIVATE).edit()
-                .putString("cell", cell.getText().toString().trim()).apply();
-            startActivity(new Intent(this, VrActivity.class));
-            finish();
-        });
+        play.setOnClickListener(v -> launch(false));
         root.addView(play);
 
         root.setGravity(Gravity.TOP);
         setContentView(root);
         refresh();
+    }
+
+    private void launch(boolean resumeSave) {
+        getSharedPreferences("f3quest", MODE_PRIVATE).edit()
+            .putString("cell", cell.getText().toString().trim())
+            .putBoolean("continue", resumeSave).apply();
+        startActivity(new Intent(this, VrActivity.class));
+        finish();
+    }
+
+    /** Hay alguna partida guardada (las escribe la parte nativa en files/partidas). */
+    private boolean hasSaves() {
+        String[] names = new java.io.File(getFilesDir(), "partidas").list();
+        if (names == null) return false;
+        for (String n : names) if (n.endsWith(".f3q")) return true;
+        return false;
     }
 
     private void updateNewGame(boolean on) {
@@ -140,6 +157,7 @@ public class SetupActivity extends Activity {
             status.setText("Datos listos: " + where);
         }
         play.setEnabled(where != null && missing.isEmpty());
+        resume.setEnabled(play.isEnabled() && hasSaves());
     }
 
     @Override

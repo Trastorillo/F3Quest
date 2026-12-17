@@ -6,6 +6,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <ctime>
+#include <future>
 #include <thread>
 
 #include "audio_android.h"
@@ -64,6 +66,52 @@ struct GameVr::Impl : public f3::GameView {
     uint32_t cg00 = 0, cg01 = 0;
     bool failed = false;
 
+    // Partidas guardadas
+    f3::SaveStore store;
+    std::vector<f3::SaveStore::Entry> saves;
+    bool savesRead = false;
+    std::future<void> writing;   // el fichero se escribe en otro hilo
+    std::vector<uint8_t> startSave;
+    bool starting = false;       // cargando la de inicio: la celda ya está montada
+    std::string wantSave, wantLoad;
+    bool saveAsked = false, loadAsked = false;
+    float deathLeft = 0;
+
+    void notice(const std::string& t) {
+        note = t;
+        noteLeft = 4;
+        noteDirty = true;
+    }
+    void waitWrite() {
+        if (writing.valid()) writing.get();
+    }
+    void saveTo(const std::string& name, bool automatic) {
+        waitWrite();
+        std::vector<uint8_t> bytes = world->saveGame();
+        std::string n = name.empty() && !automatic ? store.newName() : name;
+        GLOGI("partida: se guarda %s (%zu bytes)", automatic ? "sola" : n.c_str(), bytes.size());
+        savesRead = false;
+        writing = std::async(std::launch::async, [st = store, b = std::move(bytes), n, automatic]() {
+            std::string err;
+            if (!(automatic ? st.writeAuto(b, &err) : st.write(n, b, &err))) GLOGE("partida: %s", err.c_str());
+        });
+        notice(automatic ? "Guardado automatico" : "Partida guardada");
+    }
+    bool loadFrom(const std::string& name) {
+        waitWrite();
+        std::vector<uint8_t> bytes;
+        std::string err;
+        if (!store.read(name, bytes, &err) || !world->loadGame(bytes, &err)) {
+            GLOGE("partida: no se carga %s: %s", name.c_str(), err.c_str());
+            notice("No se pudo cargar la partida");
+            return false;
+        }
+        subLeft = 0;
+        subDirty = menuDirty = true;
+        notice("Partida cargada");
+        return true;
+    }
+
     // Lo que se ve
     std::string subWho, subText;
     float subLeft = 0;
@@ -81,8 +129,17 @@ struct GameVr::Impl : public f3::GameView {
     XrPosef head{};
 
     // GameView
-    void movePlayer(uint32_t, const std::string& cellEdid, const float pos[3], float yaw) override {
-        if (owner->onMovePlayer) owner->onMovePlayer(cellEdid, pos, yaw);
+    void movePlayer(uint32_t cellId, const std::string& cellEdid, const float pos[3], float yaw) override {
+        if (owner->onMovePlayer) owner->onMovePlayer(cellId, cellEdid, pos, yaw, false);
+    }
+    void loadCell(uint32_t cellId, const std::string& cellEdid, const float pos[3], float yaw) override {
+        if (owner->onMovePlayer) owner->onMovePlayer(cellId, cellEdid, pos, yaw, !starting);
+    }
+    std::shared_ptr<const f3::Worldspace> worldspace(uint32_t w) override {
+        return owner->worldspace ? owner->worldspace(w) : nullptr;
+    }
+    void autosave() override {
+        if (world && !store.dir().empty()) saveTo("", true);
     }
     void moveRef(uint32_t ref, const float pos[3], const float rot[3]) override {
         if (owner->onMoveRef) owner->onMoveRef(ref, pos, rot);
@@ -191,8 +248,50 @@ struct GameVr::Impl : public f3::GameView {
 GameVr::GameVr() : d(new Impl) { d->owner = this; }
 GameVr::~GameVr() = default;
 
-void GameVr::request(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEdid) {
+void GameVr::setSaveDir(const std::string& dir) { d->store = f3::SaveStore(dir); }
+
+std::vector<std::pair<std::string, std::string>> GameVr::saveList() {
+    if (!d->savesRead) {
+        d->waitWrite();
+        d->saves = d->store.list();
+        d->savesRead = true;
+    }
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const auto& e : d->saves) {
+        std::time_t t = std::time_t(e.header.when);
+        std::tm tm{};
+        localtime_r(&t, &tm);
+        char b[48];
+        std::snprintf(b, sizeof b, " N%d %02d/%02d %02d:%02d", e.header.level, tm.tm_mday, tm.tm_mon + 1, tm.tm_hour, tm.tm_min);
+        out.push_back({e.name, (e.name.rfind("auto", 0) == 0 ? "(AUTO) " : "") + e.header.place + b});
+    }
+    return out;
+}
+
+void GameVr::askSave(const std::string& name) {
+    d->wantSave = name;
+    d->saveAsked = true;
+}
+
+void GameVr::askLoad(const std::string& name) {
+    d->wantLoad = name;
+    d->loadAsked = true;
+}
+
+void GameVr::playerDied() {
+    if (d->deathLeft > 0) return;
+    d->deathLeft = 4;
+    d->notice("Has muerto");
+}
+
+bool GameVr::crossDoor(uint32_t ref) {
+    if (!d->world || d->world->menuOpen()) return false;
+    return d->world->useTeleportDoor(ref);
+}
+
+void GameVr::request(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEdid, std::vector<uint8_t> startSave) {
     if (d->db || !esm) return;
+    d->startSave = std::move(startSave);
     d->esm = esm;
     d->cell = cellEdid;
     d->db = std::make_shared<f3::QuestDb>();
@@ -232,7 +331,11 @@ uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
     float fx = -std::sin(yaw), fy = std::cos(yaw);
     uint32_t best = 0;
     float bestCos = std::cos(0.5f);  // ±29°
-    for (uint32_t id : d->world->usables()) {
+    std::vector<uint32_t> all = d->world->usables();
+    // Los personajes: se les habla
+    for (uint32_t id : d->world->actorsInPlayerCell())
+        if (d->world->enabled(id) && !d->world->isCreature(id) && !d->world->combatHooks().isDead(id)) all.push_back(id);
+    for (uint32_t id : all) {
         float p[3];
         if (!d->world->refPos(id, p)) continue;
         float vx = p[0] - eye[0], vy = p[1] - eye[1], vz = p[2] - eye[2];
@@ -275,7 +378,18 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
         s.world->setHooks(hooks);
         if (onWorldCreated) onWorldCreated(*s.world);
         s.world->setPlayerPos(player, yaw);
-        if (!s.world->newGame(s.cell, "CG00")) {
+        bool loaded = false;
+        if (!s.startSave.empty()) {
+            std::string err;
+            s.starting = true;
+            loaded = s.world->loadGame(s.startSave, &err);
+            s.starting = false;
+            if (!loaded) GLOGE("partida: no se carga la guardada: %s", err.c_str());
+            s.startSave.clear();
+        }
+        if (loaded) {
+            GLOGI("partida: se sigue una guardada");
+        } else if (!s.world->newGame(s.cell, "CG00")) {
             s.world.reset();
             s.failed = true;
         } else {
@@ -287,7 +401,23 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
     w.setPlayerPos(player, yaw);
     w.cellReady(cellReady);
     bool wasOpen = w.menuOpen();
-    if (dt > 0) w.tick(std::min(dt, 0.1f));
+    if (dt > 0 && s.deathLeft <= 0) w.tick(std::min(dt, 0.1f));
+    if (s.deathLeft > 0) {
+        // El jugador ha muerto: la partida se para y al rato vuelve a la última guardada
+        s.deathLeft -= dt;
+        if (s.deathLeft <= 0) {
+            auto all = saveList();
+            if (all.empty() || !s.loadFrom(all[0].first))
+                w.actorHooks().restoreAV(f3::kHookPlayerRef, 16, 1e6);
+        }
+    }
+    if (s.loadAsked) {
+        s.loadAsked = s.saveAsked = false;
+        s.loadFrom(s.wantLoad);
+    } else if (s.saveAsked && w.canSave()) {
+        s.saveAsked = false;
+        s.saveTo(s.wantSave, false);
+    }
     // Menú: el stick mueve la selección, A o el gatillo aceptan
     if (w.menuOpen()) {
         int n = int(w.menu().buttons.size());

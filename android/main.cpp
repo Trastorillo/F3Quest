@@ -398,6 +398,15 @@ struct App {
     // Exteriores (android/exterior_gl.*): mientras está activo, no hay celda interior cargada
     f3x::ExteriorView exterior;
     bool exteriorInit = false;
+    // Cambio de celda pedido por la partida (guion, puerta, partida cargada): se hace entre sistemas, cuando nadie
+    // está recorriendo la escena
+    struct {
+        bool wanted = false;
+        uint32_t world = 0;   // != 0: exterior
+        std::string cell;
+        float pos[3] = {0, 0, 0}, yaw = 0;
+    } move;
+    std::vector<uint8_t> startSave;  // partida guardada con la que se empieza (botón Continuar)
     bool exteriorSnap = false;  // poner al jugador sobre el suelo en cuanto llegue su celda
     f3x::ExteriorView::DoorRef aimedExtDoor;
 };
@@ -583,6 +592,11 @@ void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFd
     }).detach();
 }
 
+std::string saveDir(const App& app) {
+    const char* p = app.android->activity->internalDataPath;
+    return std::string(p ? p : "") + "/partidas";
+}
+
 void startLoading(App& app) {
     // Los descriptores se piden en el hilo principal (JNI); el resto va en otro hilo.
     int esmFd = javaOpen(app, "Fallout3.esm");
@@ -593,9 +607,32 @@ void startLoading(App& app) {
     std::string cell = javaString(app, "getStartCell");
     app.newGame = javaBool(app, "getNewGame");
     if (app.newGame) cell = "Vault101d";  // la partida nueva empieza en el Refugio 101 (CG00)
+    f3::SaveHeader last;
+    bool resume = false;
+    if (javaBool(app, "getContinue")) {
+        // Seguir la última guardada: su cabecera dice en qué celda se empieza a cargar
+        f3::SaveStore store(saveDir(app));
+        for (const auto& e : store.list()) {
+            std::string err;
+            if (!store.read(e.name, app.startSave, &err)) {
+                LOGE("partida %s: %s", e.name.c_str(), err.c_str());
+                continue;
+            }
+            last = e.header;
+            resume = app.newGame = true;
+            cell = last.cellEdid;
+            if (last.world) {
+                char w[40];
+                std::snprintf(w, sizeof w, "@#%08X 0 0", last.world);
+                cell = w;
+            }
+            LOGI("se sigue la partida %s: %s", e.name.c_str(), last.place.c_str());
+            break;
+        }
+    }
     app.snapTurn = javaBool(app, "getSnapTurn");
     app.seated = javaBool(app, "getSeated");
-    loadCellAsync(app, cell, esmFd, bsa, nullptr, 0);
+    loadCellAsync(app, cell, esmFd, bsa, resume ? last.pos : nullptr, last.yaw);
 }
 
 // Libera de la GPU la celda interior actual
@@ -624,6 +661,7 @@ void releaseCell(App& app) {
 // Libera la celda actual de la GPU y carga otra (al cruzar una puerta)
 void changeCell(App& app, const std::string& cell, const float spawnPos[3], float spawnYaw) {
     if (app.exterior.active()) app.exterior.stop();  // su hilo lee los BSA: se para antes de cargar
+    app.move.wanted = false;
     releaseCell(app);
     LOGI("cambiando a la celda %s", cell.c_str());
     loadCellAsync(app, cell, -1, {}, spawnPos, spawnYaw);
@@ -633,7 +671,10 @@ void changeCell(App& app, const std::string& cell, const float spawnPos[3], floa
 // world: formID del WRLD (0: se busca por worldName).
 void enterExterior(App& app, uint32_t world, const std::string& worldName, const float pos[3], float yaw, bool snap) {
     releaseCell(app);
+    app.move.wanted = false;
     if (!app.exteriorInit) app.exteriorInit = app.exterior.init();
+    if (world && app.game.world() && !app.exterior.worldspace(world))
+        app.exterior.offerWorld(app.esm, app.game.world()->worldspace(world));
     app.exterior.start(app.esm, app.gameData, world, worldName);
     std::memcpy(app.player, pos, sizeof(app.player));
     app.playerYaw = -yaw;  // el juego gira en sentido horario; aquí, antihorario
@@ -655,7 +696,15 @@ void checkExteriorStart(App& app) {
         std::sscanf(spec.c_str() + sp, "%d %d", &x, &y);
     }
     float pos[3] = {(float(x) + 0.5f) * f3::kExteriorCellSize, (float(y) + 0.5f) * f3::kExteriorCellSize, 0};
-    enterExterior(app, 0, name, pos, 0, true);
+    float yaw = 0;
+    bool exact = app.loaded->hasSpawnOverride;  // partida guardada: donde estaba
+    if (exact) {
+        std::memcpy(pos, app.loaded->spawnPos, sizeof(pos));
+        yaw = app.loaded->spawnYaw;
+    }
+    uint32_t world = 0;
+    if (!name.empty() && name[0] == '#') world = uint32_t(std::strtoul(name.c_str() + 1, nullptr, 16));
+    enterExterior(app, world, name, pos, yaw, !exact);
 }
 
 GLuint makeTexture(const f3::Image& im) {
@@ -1231,6 +1280,17 @@ void setDoorOpen(App& app, f3::Door& door, bool open) {
     }
 }
 
+// Cruza una puerta con destino. En una partida lo decide el mundo (guion de la puerta, llave) y él mueve al jugador.
+// Devuelve false si no hay partida: la puerta se cruza sin más.
+bool gameCrossDoor(App& app, const f3::Door& d, const float center[3]) {
+    if (!app.game.active()) return false;
+    uint32_t base = d.baseId;
+    float c[3] = {center[0], center[1], center[2]};
+    if (app.game.crossDoor(d.refId)) f3a::door(base, c, true);
+    else if (!app.game.menuOpen()) haptic(app, 0.8f, 250);  // cerrada con llave, o su guion no deja
+    return true;
+}
+
 void useDoor(App& app, const f3::Door& d) {
     LOGI("puerta %08X '%s' -> %s", d.refId, d.name.c_str(), d.destCell.c_str());
     if (!d.teleport) {
@@ -1241,6 +1301,7 @@ void useDoor(App& app, const f3::Door& d) {
         return;
     }
     const f3::CellScene& sc = app.loaded->scene;
+    if (gameCrossDoor(app, d, d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos)) return;
     if (!d.destInterior && d.destWorld) {
         f3a::door(d.baseId, d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos, true);
         float pos[3];
@@ -1279,11 +1340,16 @@ void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
     if (!d) return;
     LOGI("puerta %08X '%s' -> %s", d->refId, d->name.c_str(), d->destCell.c_str());
     if (!d->teleport) {
+        if (app.game.active() && app.game.activate(d->refId)) {  // su guion, la llave; abre con onSetOpenState
+            haptic(app, 0.5f, 60);
+            return;
+        }
         f3a::door(d->baseId, d->pos, !d->open);
         app.exterior.toggleDoor(ref);
         haptic(app, 0.5f, 60);
         return;
     }
+    if (gameCrossDoor(app, *d, d->pos)) return;
     if (d->destInterior || d->destWorld) f3a::door(d->baseId, d->pos, true);
     float pos[3];
     std::memcpy(pos, d->destPos, sizeof(pos));
@@ -1526,8 +1592,12 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         f3x::ExteriorView::DoorRef aimed = app.exterior.aimedDoor(eye, app.playerYaw + headYaw);
         if (aimed.valid() && aimed != app.aimedExtDoor) haptic(app, 0.25f, 30);
         app.aimedExtDoor = aimed;
+        uint32_t usable = !aimed.valid() ? app.game.aimedUsable(eye, app.playerYaw + headYaw) : 0;
+        if (usable && usable != app.aimedUsable) haptic(app, 0.25f, 30);
+        app.aimedUsable = usable;
         bool pressed = usePressed;
         if (pressed && !app.useLatched && aimed.valid()) useExteriorDoor(app, aimed);
+        else if (pressed && !app.useLatched && usable && app.game.activate(usable)) haptic(app, 0.5f, 60);
         app.useLatched = pressed;
     } else if (app.ready && app.loaded) {
         float eye[3];
@@ -1865,7 +1935,13 @@ void initSystems(App& app) {
     app.character->log = [](const std::string& l) { LOGI("personaje: %s", l.c_str()); };
     app.combat.init(app.esm, *app.gameData);
     app.combat.haptic = [&app](float a, float s) { haptic(app, a, int(s * 1000)); };
-    app.combat.onPlayerDeath = [] { LOGI("combate: el jugador ha muerto"); };
+    app.combat.onPlayerDeath = [&app] {
+        LOGI("combate: el jugador ha muerto");
+        if (app.game.active()) app.game.playerDied();  // vuelve a la última partida guardada
+    };
+    app.character->saves.list = [&app] { return app.game.saveList(); };
+    app.character->saves.save = [&app](const std::string& n) { app.game.askSave(n); };
+    app.character->saves.load = [&app](const std::string& n) { app.game.askLoad(n); };
     app.raceMenu.setData(app.esm, app.gameData.get());
     app.raceMenu.onSexChanged = [&app](bool female) {
         if (app.character) app.character->setPlayerFemale(female);
@@ -1978,8 +2054,31 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
 }
 
 void connectGame(App& app) {
-    app.game.onMovePlayer = [&app](const std::string& cell, const float pos[3], float yaw) {
-        bool same = app.loaded && !app.exterior.active() && strcasecmp(app.loaded->scene.cellEditorId.c_str(), cell.c_str()) == 0;
+    app.game.setSaveDir(saveDir(app));
+    app.game.worldspace = [&app](uint32_t w) { return app.exterior.worldspace(w); };
+    app.game.onMovePlayer = [&app](uint32_t cellId, const std::string& cell, const float pos[3], float yaw, bool reload) {
+        const f3::Record* rec = app.esm ? app.esm->byFormId(cellId) : nullptr;
+        uint32_t world = rec ? app.esm->worldOf(*rec) : 0;
+        auto later = [&] {
+            app.move.wanted = true;
+            app.move.world = world;
+            app.move.cell = cell;
+            std::memcpy(app.move.pos, pos, sizeof(app.move.pos));
+            app.move.yaw = yaw;
+        };
+        if (world) {
+            if (app.exterior.active() && app.exterior.worldId() == world && !reload && !app.move.wanted) {
+                std::memcpy(app.player, pos, sizeof(app.player));  // las celdas de alrededor se cargan solas
+                app.playerYaw = -yaw;
+                app.velZ = 0;
+                app.headToPlayer = true;
+            } else {
+                later();
+            }
+            return;
+        }
+        bool same = !reload && !app.move.wanted && app.loaded && !app.exterior.active() &&
+                    strcasecmp(app.loaded->scene.cellEditorId.c_str(), cell.c_str()) == 0;
         if (same && app.ready) {
             std::memcpy(app.player, pos, sizeof(app.player));
             float ground;
@@ -1990,10 +2089,14 @@ void connectGame(App& app) {
             app.headToPlayer = true;
             LOGI("partida: jugador a (%.0f, %.0f, %.0f) en %s", pos[0], pos[1], pos[2], cell.c_str());
         } else if (!cell.empty() && !same) {
-            changeCell(app, cell, pos, yaw);
+            later();
         }
     };
     app.game.onMoveRef = [&app](uint32_t ref, const float pos[3], const float rot[3]) {
+        if (app.exterior.active()) {
+            app.exterior.moveRef(ref, pos, rot);
+            return;
+        }
         int pi = placementOfRef(app, ref);
         if (pi < 0) return;
         f3::CellScene& sc = app.loaded->scene;
@@ -2009,7 +2112,11 @@ void connectGame(App& app) {
         app.loaded->collision.setActors(sc);
     };
     app.game.onSetOpenState = [&app](uint32_t ref, bool open) {
-        if (!app.loaded || app.exterior.active()) return;
+        if (app.exterior.active()) {
+            app.exterior.openRef(ref, open);
+            return;
+        }
+        if (!app.loaded) return;
         for (f3::Door& d : app.loaded->scene.doors)
             if (d.refId == ref) {
                 if (!d.teleport) setDoorOpen(app, d, open);
@@ -2039,6 +2146,10 @@ void connectGame(App& app) {
     };
     app.game.onFacesChanged = [] { LOGI("partida: caras cambiadas (se verán al volver a cargar la celda)"); };
     app.game.onEnableRef = [&app](uint32_t ref, bool on) {
+        if (app.exterior.active()) {
+            app.exterior.enableRef(ref, on);
+            return;
+        }
         int pi = placementOfRef(app, ref);
         if (pi < 0) {
             if (on) LOGI("partida: %08X aparece, pero no está montada en esta celda", ref);
@@ -2048,6 +2159,16 @@ void connectGame(App& app) {
         p.hidden = p.disabled = !on;
         app.loaded->collision.setActors(app.loaded->scene);
     };
+}
+
+// Hace el cambio de celda que ha pedido la partida
+void applyMove(App& app) {
+    if (!app.move.wanted || !app.esm || !app.gameData) return;
+    app.move.wanted = false;
+    float pos[3];
+    std::memcpy(pos, app.move.pos, sizeof(pos));
+    if (app.move.world) enterExterior(app, app.move.world, "", pos, app.move.yaw, false);
+    else changeCell(app, std::string(app.move.cell), pos, app.move.yaw);
 }
 
 void notePerf(App& app, XrTime display, double cpuMs) {
@@ -2126,21 +2247,28 @@ void renderFrame(App& app) {
     {
         initSystems(app);
         // Partida nueva: en cuanto esté el ESM leído y la celda en la GPU
-        if (app.newGame && app.esm && app.ready && !app.game.requested())
-            app.game.request(app.esm, app.loaded ? app.loaded->scene.cellEditorId : "Vault101d");
+        applyMove(app);
+        bool outside = app.exterior.active();
+        bool cellReady = outside ? app.exterior.ready(app.player) : app.ready && app.loaded;
+        if (app.newGame && app.esm && cellReady && !app.game.requested())
+            app.game.request(app.esm, app.loaded ? app.loaded->scene.cellEditorId : "Vault101d", std::move(app.startSave));
         XrPosef head = views[0].pose;
         head.position = headPos;
-        bool cellReady = app.ready && app.loaded && !app.exterior.active();
         float body[3];
         stageToWorld(app, headPos, body);
         body[2] = app.player[2];
         app.game.update(app.animTime - animBefore, cellReady, body, -app.playerYaw, head, app.gameInput);
+        if (f3::GameWorld* w = app.game.world(); w && app.exterior.active()) {
+            for (auto [x, y] : app.exterior.takeShown()) w->exteriorCellShown(x, y);
+            app.exterior.setHour(float(w->hour()));  // el reloj es el de la partida
+        }
     }
     updateBody(app, fs.predictedDisplayTime, headYaw, headPos, app.animTime - animBefore);
     {
         XrPosef head = views[0].pose;
         head.position = headPos;
         updateSystems(app, app.animTime - animBefore, head);
+        applyMove(app);
     }
     {
         XrPosef head = views[0].pose;

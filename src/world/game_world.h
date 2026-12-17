@@ -124,6 +124,8 @@ public:
     void cellReady(bool ready) { cellReady_ = ready; }
     // Exterior: la vista acaba de montar la celda (x, y); el mundo le cuenta lo que ha cambiado en ella
     void exteriorCellShown(int x, int y);
+    // Índice de un mundo exterior (se abre la primera vez)
+    std::shared_ptr<const Worldspace> worldspace(uint32_t world);
     // El jugador activa una referencia (gatillo o A). Corre su OnActivate si lo tiene; si no, lo de siempre: una
     // puerta se abre o se cierra (salvo con llave). Devuelve false si el mundo no hace nada con ella (la vista
     // hace lo suyo, p. ej. cruzar una puerta a otra celda).
@@ -302,7 +304,6 @@ private:
     static constexpr int kAreaRadius = 2;  // celdas exteriores alrededor del jugador que están en marcha
     uint32_t worldOfCell(uint32_t cell);
     void setCell(RefState& s, uint32_t cell);
-    std::shared_ptr<const Worldspace> worldspace(uint32_t world);
     uint32_t cellAt(uint32_t world, float x, float y);
     uint32_t cellOf(const RefState& s);
     bool here(const RefState& s) const;                         // en la celda (o la zona exterior) del jugador

@@ -467,6 +467,7 @@ void ExteriorView::start(std::shared_ptr<const f3::EsmFile> esm, std::shared_ptr
     data_ = std::move(data);
     error_.clear();
     active_ = true;
+    wanted_ = world;
     auto e = esm_;
     // Ya abierto antes (ida y vuelta por una puerta): se reutiliza
     if (lastWorld_ && lastEsm_.lock() == esm_ && (world ? lastWorld_->formId() == world
@@ -499,6 +500,7 @@ void ExteriorView::stop() {
     cells_.clear();
     uploadOrder_.clear();
     deferredUnload_.clear();
+    shown_.clear();
     for (auto& [p, t] : textures_)
         if (t.id) glDeleteTextures(1, &t.id);
     textures_.clear();
@@ -897,6 +899,7 @@ bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
         }
     }
     c.uploaded = true;
+    if (d.kind == f3::ExteriorKind::Objects) shown_.push_back({d.x, d.y});
     return true;
 }
 
@@ -1584,6 +1587,77 @@ const f3::Door* ExteriorView::door(const DoorRef& d) const {
     auto it = cells_.find(d.cell);
     if (!d.valid() || it == cells_.end() || size_t(d.index) >= it->second.data->scene.doors.size()) return nullptr;
     return &it->second.data->scene.doors[size_t(d.index)];
+}
+
+std::vector<std::pair<int, int>> ExteriorView::takeShown() {
+    std::vector<std::pair<int, int>> out;
+    out.swap(shown_);
+    return out;
+}
+
+ExteriorView::Cell* ExteriorView::cellOfRef(uint32_t ref, int& placement) {
+    placement = -1;
+    if (!ref) return nullptr;
+    for (auto& [k, c] : cells_) {
+        if (!c.data || !c.uploaded || c.data->kind != f3::ExteriorKind::Objects) continue;
+        const auto& pl = c.data->scene.placements;
+        for (size_t i = 0; i < pl.size(); ++i)
+            if (pl[i].refId == ref) {
+                placement = int(i);
+                return &c;
+            }
+    }
+    return nullptr;
+}
+
+bool ExteriorView::moveRef(uint32_t ref, const float pos[3], const float rot[3]) {
+    int pi;
+    Cell* c = cellOfRef(ref, pi);
+    if (!c) return false;
+    f3::Placement& p = c->data->scene.placements[size_t(pi)];
+    float s = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
+    float cz = std::cos(-rot[2]), sz = std::sin(-rot[2]);
+    float z = pos[2], ground;
+    if (p.actor && groundHeight(pos[0], pos[1], pos[2] + 60, pos[2] - 400, ground)) z = ground;
+    float d[3] = {pos[0] - p.m[12], pos[1] - p.m[13], z - p.m[14]};
+    float m[16] = {cz * s, sz * s, 0, 0, -sz * s, cz * s, 0, 0, 0, 0, s, 0, pos[0], pos[1], z, 1};
+    std::memcpy(p.m, m, sizeof(m));
+    for (int i = 0; i < 3; ++i) p.center[i] += d[i];
+    c->data->collision.setActors(c->data->scene);
+    return true;
+}
+
+bool ExteriorView::enableRef(uint32_t ref, bool on) {
+    int pi;
+    Cell* c = cellOfRef(ref, pi);
+    if (!c) return false;
+    f3::Placement& p = c->data->scene.placements[size_t(pi)];
+    p.hidden = p.disabled = !on;
+    if (p.actor) c->data->collision.setActors(c->data->scene);
+    else c->data->collision.setEnabled(pi, on);
+    return true;
+}
+
+bool ExteriorView::openRef(uint32_t ref, bool open) {
+    for (auto& [k, c] : cells_) {
+        if (!c.data || c.data->kind != f3::ExteriorKind::Objects) continue;
+        const auto& doors = c.data->scene.doors;
+        for (size_t i = 0; i < doors.size(); ++i)
+            if (doors[i].refId == ref) {
+                DoorRef d;
+                d.cell = k;
+                d.index = int(i);
+                if (!doors[i].teleport && doors[i].open != open) toggleDoor(d);
+                return true;
+            }
+    }
+    // No es una puerta (las de Megaton son activadores): abierta, se quita de en medio
+    int pi;
+    Cell* c = cellOfRef(ref, pi);
+    if (!c) return false;
+    if (!c->doors.start(c->data->scene, pi, open)) c->data->scene.placements[size_t(pi)].hidden = open;
+    c->data->collision.setEnabled(pi, !open);
+    return true;
 }
 
 void ExteriorView::toggleDoor(const DoorRef& d) {

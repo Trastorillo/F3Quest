@@ -30,6 +30,11 @@ public class VrActivity extends NativeActivity {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("newgame", true);
     }
 
+    /** Seguir la última partida guardada (botón "Continuar"). */
+    public boolean getContinue() {
+        return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("continue", false);
+    }
+
     public boolean getSeated() {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("seated", true);
     }

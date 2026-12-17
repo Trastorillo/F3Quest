@@ -82,6 +82,22 @@ public:
     // Abre o cierra una puerta sin destino: con la animación de su modelo si la trae (deja de chocar al acabar de
     // abrirse); si no, se oculta y deja de chocar
     void toggleDoor(const DoorRef& d);
+
+    // ---- Partida (GameWorld): cambios en las referencias de las celdas cargadas. Devuelven false si no está montada.
+    bool moveRef(uint32_t ref, const float pos[3], const float rot[3]);
+    bool enableRef(uint32_t ref, bool on);
+    bool openRef(uint32_t ref, bool open);
+    // Celdas con objetos que han terminado de subir desde la última llamada: el mundo les pone lo que ha cambiado
+    std::vector<std::pair<int, int>> takeShown();
+    uint32_t worldId() const { return world_ ? world_->formId() : wanted_; }
+    // Índice de un mundo que ya ha abierto otro (GameWorld): start() no lo vuelve a leer
+    void offerWorld(std::shared_ptr<const f3::EsmFile> esm, std::shared_ptr<const f3::Worldspace> ws) {
+        if (ws) lastWorld_ = std::move(ws), lastEsm_ = esm;
+    }
+    std::shared_ptr<const f3::Worldspace> worldspace(uint32_t world) const {
+        if (world_ && world_->formId() == world) return world_;
+        return lastWorld_ && lastWorld_->formId() == world ? lastWorld_ : nullptr;
+    }
     // Cada fotograma: avanza las puertas que se están moviendo
     void animate(float dt);
 
@@ -185,6 +201,10 @@ private:
     float holeTerrain_[4] = {1, 1, 0, 0};
     static constexpr int kHoleSide = 2 * kObjectRadius + 1;  // celdas con objetos alrededor del jugador (5x5 = 25 bits)
     uint32_t holeBits_ = 0;
+
+    Cell* cellOfRef(uint32_t ref, int& placement);
+    std::vector<std::pair<int, int>> shown_;
+    uint32_t wanted_ = 0;  // mundo pedido, mientras se abre
 
     bool active_ = false;
     std::string error_;
