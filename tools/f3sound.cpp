@@ -85,7 +85,7 @@ fs::path findCaseless(const fs::path& root, const std::string& rel) {
 
 bool openSoundData(const std::string& dir, SoundFiles& files) {
     std::string err;
-    for (const char* n : {"Fallout - Sound.bsa", "Fallout - Voices.bsa"}) {
+    for (const char* n : {"Fallout - Sound.bsa", "Fallout - Voices.bsa", "Fallout - MenuVoices.bsa"}) {
         auto a = std::make_unique<BsaArchive>();
         if (!a->open(dir + "/" + n, &err)) {
             std::fprintf(stderr, "aviso: %s: %s\n", n, err.c_str());

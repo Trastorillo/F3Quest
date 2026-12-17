@@ -38,6 +38,7 @@ public:
     // AgeRace (child) y SetPCYoung (young); FaceState ha cambiado (hay que volver a montar a esos personajes)
     std::function<void(bool child)> onPlayerAge;
     std::function<void(bool young)> onPlayerYoung;
+    std::function<void(bool female)> onPlayerSex;
     std::function<void()> onFacesChanged;
     // Recién creado el mundo, con los enchufes puestos y antes de la partida nueva
     std::function<void(f3::GameWorld&)> onWorldCreated;

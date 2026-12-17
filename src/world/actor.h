@@ -39,6 +39,8 @@ class ActorBuilder {
 public:
     ActorBuilder(const EsmFile& esm, const GameData& data) : esm_(esm), data_(data) {}
 
+    bool onlyExtraItems = false;  // build: solo lo de extraItems, sin el inventario del NPC_ (ropa del jugador)
+
     // Modelo en el primer fotograma de la animación de reposo (espacio del actor: pies en el origen, Z arriba,
     // mirando a +Y). Todas las formas llevan piel (las rígidas, con un solo hueso) y skin.node apunta a los nodos
     // de rig.skeleton, para poder animarlas. key: identifica la combinación de piezas. scale: altura de la raza.

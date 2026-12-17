@@ -723,6 +723,21 @@ bool FaceState::agePlayer(const EsmFile& esm, int steps) {
     return true;
 }
 
+bool FaceState::setPlayerFemale(const EsmFile& esm, bool female) {
+    ensurePlayer(esm);
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!hasPlayer_ || player_.female == female) return false;
+    player_.female = female;
+    RaceInfo ri;
+    if (readRace(esm, player_.race, ri)) {
+        int i = female ? 1 : 0;
+        if (ri.hasFace[i]) player_.face = ri.face[i], player_.hasFace = true;
+        if (ri.defaultHair[i]) player_.hair = ri.defaultHair[i];
+    }
+    playerRev_ = ++rev_;
+    return true;
+}
+
 void FaceState::setPlayerYoung(bool young) {
     std::lock_guard<std::mutex> lk(mu_);
     if (young_ == young) return;
