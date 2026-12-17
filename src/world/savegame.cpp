@@ -541,6 +541,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     log("partida cargada: " + head.place + ", nivel " + std::to_string(head.level) + ", " +
         std::to_string(int(time_ / 60)) + " min");
     view_.playerScale(scale_, toddler_);
+    view_.playerSex(female_);
     view_.playerAge(child_);
     view_.playerYoung(FaceState::get().playerYoung());
     view_.playerControls(controls_);

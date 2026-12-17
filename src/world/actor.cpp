@@ -226,6 +226,7 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
             info.faceChanged = true;
         }
     }
+    if (onlyExtraItems) info.items.clear();
     if (extraItems) info.items.insert(info.items.begin(), extraItems->begin(), extraItems->end());
     if (info.skeleton.empty()) info.skeleton = "characters\\_male\\skeleton.nif";
     const Record* race = esm_.byFormId(info.race);

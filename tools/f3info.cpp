@@ -23,6 +23,7 @@
 #include "world/cell.h"
 #include "world/actor.h"
 #include "world/collision.h"
+#include "world/facegen.h"
 #include "world/player_body.h"
 
 using namespace f3;
@@ -363,7 +364,24 @@ int main(int argc, char** argv) {
             gd.addArchive(std::move(a));
         }
         PlayerBody body;
-        if (!buildPlayerBody(esm, gd, body, &err)) { std::fprintf(stderr, "cuerpo: %s\n", err.c_str()); return 1; }
+        // --mujer, --nino (AgeRace -1) y --ropa EDID[,EDID...] ("--ropa -" sin nada): como en la partida
+        bool custom = false;
+        std::vector<uint32_t> outfit;
+        for (int i = 4; i < argc; ++i) {
+            std::string o = argv[i];
+            if (o == "--mujer") FaceState::get().setPlayerFemale(esm, true);
+            if (o == "--nino") FaceState::get().agePlayer(esm, -1);
+            if (o == "--ropa" && i + 1 < argc) {
+                custom = true;
+                std::string l = argv[++i];
+                for (size_t at = 0; at <= l.size();) {
+                    size_t c = std::min(l.find(',', at), l.size());
+                    if (const Record* r = esm.byEditorId(l.substr(at, c - at))) outfit.push_back(r->formId);
+                    at = c + 1;
+                }
+            }
+        }
+        if (!(custom ? buildPlayerBody(esm, gd, body, outfit, &err, true) : buildPlayerBody(esm, gd, body, &err))) { std::fprintf(stderr, "cuerpo: %s\n", err.c_str()); return 1; }
         size_t hidden = 0, maxBones = 0;
         for (size_t i = 0; i < body.model.shapes.size(); ++i) {
             hidden += body.visible[i] ? 0 : 1;

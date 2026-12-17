@@ -156,6 +156,9 @@ struct GameVr::Impl : public f3::GameView {
     void playerAge(bool child) override {
         if (owner->onPlayerAge) owner->onPlayerAge(child);
     }
+    void playerSex(bool female) override {
+        if (owner->onPlayerSex) owner->onPlayerSex(female);
+    }
     void playerYoung(bool young) override {
         if (owner->onPlayerYoung) owner->onPlayerYoung(young);
     }

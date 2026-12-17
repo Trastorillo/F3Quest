@@ -67,7 +67,7 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
 // Lo que no cubre esa ropa lo pone el NPC_ Player (Pip-Boy y guante) o la raza (cuerpo y manos). Hay que llamarlo
 // otra vez cuando CharacterSystem::takeBodyDirty() lo diga (y volver a cargar la locomoción y el arma).
 bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, const std::vector<uint32_t>& outfit,
-                     std::string* why = nullptr);
+                     std::string* why = nullptr, bool onlyOutfit = false);  // onlyOutfit: sin el Pip-Boy ni lo demás del NPC_ Player
 
 // Animaciones de andar y de agacharse (de pie y sneak). Después de buildPlayerBody. why: las que falten.
 bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why = nullptr);

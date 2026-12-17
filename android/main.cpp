@@ -35,6 +35,7 @@
 #include "world/game_world.h"
 #include "world/collision.h"
 #include "world/door_anim.h"
+#include "world/facegen.h"
 #include "world/player_body.h"
 #include "frustum.h"
 #include "combat_vr.h"
@@ -388,6 +389,11 @@ struct App {
     std::vector<GLuint> bodyTextures;
     f3::BodyPoseState bodyState;
     std::vector<std::vector<float>> bodyPalette;  // por forma
+    // El cuerpo se vuelve a montar al cambiar la ropa, el sexo, la raza o la edad del jugador (rebuildBody)
+    bool bodyStale = false;
+    uint32_t facesSeen = 0;      // FaceState::revision() ya aplicada a la celda y al cuerpo
+    float bodySettle = 0;        // s que faltan para volver a medir la altura de pie (la vista baja poco a poco)
+    float bodyHeight = 1;        // altura de la raza: de niño, los ojos quedan más bajos
     XrAction handPoseAction = XR_NULL_HANDLE, grabAction = XR_NULL_HANDLE;  // agarrar: grip derecho
     // Dedos (por mano): gatillo (valor y toque), grip (valor) y pulgar tocando botones o stick
     XrAction fingerIndexAction = XR_NULL_HANDLE, fingerIndexTouchAction = XR_NULL_HANDLE,
@@ -485,7 +491,7 @@ std::string slashPath(std::string p) {
 
 void startAudio(App& app) {
     std::vector<int> fds;
-    for (const char* n : {"Fallout - Sound.bsa", "Fallout - Voices.bsa"}) fds.push_back(javaOpen(app, n));
+    for (const char* n : {"Fallout - Sound.bsa", "Fallout - Voices.bsa", "Fallout - MenuVoices.bsa"}) fds.push_back(javaOpen(app, n));
     f3a::LooseFiles loose;
     loose.open = [&app](const std::string& path) -> FILE* {
         int fd = javaOpen(app, slashPath(path).c_str());
@@ -1492,10 +1498,12 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         } else if (app.crouched) {
             drop = 50;
         }
-        if (app.playerScale < 0.99f) {
+        // Escala del guion (bebé) por la altura de la raza (niño)
+        float viewScale = app.playerScale * (app.game.active() ? app.bodyHeight : 1.0f);
+        if (viewScale < 0.99f) {
             // Bebé (CG01): los ojos a esa proporción de su altura de ahora (sentado, ya subida a la de pie)
             float eyeUnits = headPos.y * kUnitsPerMeter + app.heightOffset;
-            drop = std::max(drop, eyeUnits * (1.0f - app.playerScale));
+            drop = std::max(drop, eyeUnits * (1.0f - viewScale));
         }
         app.crouchView += (drop - app.crouchView) * std::min(1.0f, dt * 6.0f);
     }
@@ -1727,6 +1735,13 @@ void updatePipPanel(App& app, bool forearmValid, const Mat4& forearmStage, bool 
         haptic(app, 0.4f, 40);
 }
 
+// El jugador está naciendo (CG00 sin acabar): todavía no tiene un cuerpo que enseñar
+bool beingBorn(App& app) {
+    f3::GameWorld* w = app.game.active() ? app.game.world() : nullptr;
+    const f3::Quest* q = w ? w->questDb().questByEdid("CG00") : nullptr;
+    return q && w->quests().running(q->formId) && !w->quests().stageDone(q->formId, 100);
+}
+
 void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, float dt) {
     app.bodyPalette.clear();
     // Mano derecha (para agarrar el panel), aunque no haya cuerpo
@@ -1739,7 +1754,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
                      XR_SUCCEEDED(xrLocateSpace(app.gripSpace[1], app.space, now, &loc)) && (loc.locationFlags & need) == need;
         if (rightValid) poseMatrix(loc.pose, rightHand);
     }
-    if (!app.bodyUp || !(app.ready || app.exterior.active()) || app.playerScale < 0.9f) {
+    if (!app.bodyUp || !(app.ready || app.exterior.active()) || app.playerScale < 0.9f || beingBorn(app)) {
         // Sin cuerpo (tampoco de bebé: el de adulto no cabe bajo unos ojos tan bajos)
         app.bodyPalette.clear();
         updatePipPanel(app, false, Mat4::identity(), rightValid, rightHand, dt);
@@ -1784,6 +1799,10 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
     in.vel[1] = app.moveVel[1];
     in.dt = dt;
     std::vector<f3::NifXform> world, pal;
+    if (app.bodySettle > 0) {
+        app.bodySettle -= dt;
+        app.bodyState.standEye = 0;  // si no, un niño recién crecido o encogido parecería agachado
+    }
     f3::posePlayerBody(b, app.bodyState, in, app.animTime, world);
     app.weaponShown = in.weaponDrawn && in.hand[1];
     if (app.weaponShown) app.weaponWorld = world[size_t(b.weaponBone)];
@@ -2000,6 +2019,68 @@ void swapWeaponModel(App& app, uint32_t weap) {
     LOGI("arma en la mano: %s, %zu formas", edid.c_str(), b.weapon.shapes.size());
 }
 
+// Vuelve a montar el cuerpo del jugador con la ropa que lleva y su raza, sexo y edad de ahora. Va en el hilo
+// principal (tarda unas décimas): solo cuando nadie más lee los BSA.
+void rebuildBody(App& app) {
+    auto body = std::make_shared<f3::PlayerBody>();
+    std::string why;
+    if (!f3::buildPlayerBody(*app.esm, *app.gameData, *body, app.character->playerOutfit(), &why, true)) {
+        LOGE("cuerpo del jugador: %s", why.c_str());
+        return;
+    }
+    if (!f3::loadPlayerLocomotion(*app.gameData, *body, &why)) LOGE("andar: faltan %s", why.c_str());
+    if (app.weaponModel)
+        if (const f3::Record* r = app.esm->byFormId(app.weaponModel))
+            if (!f3::loadPlayerWeapon(*app.esm, *app.gameData, app.esm->editorId(*r), *body, &why)) LOGE("arma: %s", why.c_str());
+    for (auto* shapes : {&app.bodyShapes, &app.weaponShapes}) {
+        for (GpuShape& g : *shapes) {
+            glDeleteVertexArrays(1, &g.vao);
+            glDeleteBuffers(1, &g.vbo);
+            glDeleteBuffers(1, &g.ibo);
+        }
+        shapes->clear();
+    }
+    for (GLuint t : app.bodyTextures)
+        if (t) glDeleteTextures(1, &t);
+    app.bodyTextures.clear();
+    std::vector<uint8_t> buf;
+    app.bodyImages.clear();
+    app.bodyImages.resize(body->textures.size());
+    for (size_t i = 0; i < body->textures.size(); ++i)
+        if (app.gameData->read(body->textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), app.bodyImages[i], 1024);
+    app.body = body;
+    app.bodyHeight = std::clamp(body->scale, 0.5f, 1.2f);
+    app.bodyState = {};
+    app.bodySettle = 1.5f;
+    app.bodyPalette.clear();
+    app.weaponShown = false;
+    app.bodyUp = false;
+    uploadBody(app);
+    LOGI("cuerpo del jugador: %zu formas, altura %.2f", body->model.shapes.size(), body->scale);
+}
+
+// Personajes de la celda cuya cara o raza ha cambiado (MatchRace...): se montan otra vez y se suben a la GPU
+void refreshFaces(App& app, const std::vector<uint32_t>& bases) {
+    f3::CellScene& scene = app.loaded->scene;
+    size_t firstTexture = 0;
+    std::vector<int> models = f3::refreshActors(*app.esm, *app.gameData, scene, bases, &firstTexture);
+    std::vector<uint8_t> buf;
+    for (size_t i = firstTexture; i < scene.textures.size(); ++i) {
+        f3::Image im;
+        if (app.gameData->read(scene.textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), im, 1024);
+        app.textures.push_back(makeTexture(im));
+    }
+    for (int mi : models) {
+        const f3::NifModel& m = scene.models[size_t(mi)];
+        std::vector<GpuShape> shapes;
+        for (size_t si = 0; si < m.shapes.size(); ++si)
+            shapes.push_back(makeGpuShape(m.shapes[si], int(si), scene.modelRig[size_t(mi)] >= 0, scene.shapeTexture[size_t(mi)][si]));
+        app.models.push_back(std::move(shapes));
+    }
+    app.uploadedModels = scene.models.size();
+    LOGI("caras: %zu modelos montados otra vez", models.size());
+}
+
 // Cada fotograma, con la partida: personaje y combate
 void updateSystems(App& app, float dt, const XrPosef& head) {
     if (!app.systemsUp) return;
@@ -2011,6 +2092,26 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     }
     if (app.character) {
         app.character->tick(dt);
+        // Ropa, sexo, raza y edad: se rehacen el cuerpo y los personajes cambiados, cuando nadie más lee los BSA (ni
+        // carga, ni exterior, ni la vista previa del editor de cara)
+        if (app.character->takeBodyDirty()) app.bodyStale = true;
+        uint32_t rev = f3::FaceState::get().revision();
+        if (interior && app.loadDone && !app.raceMenu.isOpen() && app.game.active()) {
+            if (rev != app.facesSeen) {
+                std::vector<uint32_t> bases = f3::FaceState::get().changedSince(app.facesSeen);
+                app.facesSeen = rev;
+                auto me = std::find(bases.begin(), bases.end(), f3::kFacePlayerNpc);
+                if (me != bases.end()) {
+                    app.bodyStale = true;
+                    bases.erase(me);
+                }
+                if (!bases.empty()) refreshFaces(app, bases);
+            }
+            if (app.bodyStale && app.bodyLoaded && app.bodyUp) {
+                app.bodyStale = false;
+                rebuildBody(app);
+            }
+        }
         // Arma del jugador (EquipItem de los guiones o el Pip-Boy): al combate y, si cambia, el modelo de la mano
         uint32_t w = app.character->playerWeapon();
         if (w != app.equippedWeapon) {
@@ -2050,7 +2151,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     ci.animTime = app.animTime;
     std::memcpy(ci.feet, app.player, sizeof(ci.feet));
     std::memcpy(ci.eye, app.player, sizeof(ci.eye));
-    ci.eye[2] += 120.0f * app.playerScale;
+    ci.eye[2] += 120.0f * app.playerScale * app.bodyHeight;
     ci.weaponShown = app.weaponShown;
     ci.body = app.body.get();
     ci.weaponWorld = app.weaponWorld;
@@ -2149,6 +2250,9 @@ void connectGame(App& app) {
     };
     app.game.onPlayerAge = [&app](bool child) {
         if (app.character) app.character->setPlayerYoung(child);
+    };
+    app.game.onPlayerSex = [&app](bool female) {
+        if (app.character) app.character->setPlayerFemale(female);
     };
     app.game.onPlayerYoung = [&app](bool young) {
         if (app.character) app.character->setPlayerYoung(young);

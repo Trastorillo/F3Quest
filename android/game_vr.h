@@ -42,6 +42,7 @@ public:
     // AgeRace (child) y SetPCYoung (young); FaceState ha cambiado (hay que volver a montar a esos personajes)
     std::function<void(bool child)> onPlayerAge;
     std::function<void(bool young)> onPlayerYoung;
+    std::function<void(bool female)> onPlayerSex;
     std::function<void()> onFacesChanged;
     // Índice de un mundo exterior si la vista lo tiene abierto
     std::function<std::shared_ptr<const f3::Worldspace>(uint32_t world)> worldspace;

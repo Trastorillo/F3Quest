@@ -415,10 +415,13 @@ public:
         std::string dir = esmPath;
         size_t sl = dir.find_last_of("\\/");
         dir = sl == std::string::npos ? std::string(".") : dir.substr(0, sl);
-        auto a = std::make_unique<BsaArchive>();
-        std::string err;
-        if (a->open(dir + "/Fallout - Voices.bsa", &err)) files_.addArchive(std::move(a));
-        else std::printf("(sin Fallout - Voices.bsa: duración de las frases por su longitud)\n");
+        // MenuVoices: lo que se dice en las conversaciones con el jugador (menú de temas)
+        for (const char* n : {"Fallout - Voices.bsa", "Fallout - MenuVoices.bsa"}) {
+            auto a = std::make_unique<BsaArchive>();
+            std::string err;
+            if (a->open(dir + "/" + n, &err)) files_.addArchive(std::move(a));
+            else std::printf("(sin %s: duración de las frases por su longitud)\n", n);
+        }
     }
     void log(const std::string& s) override { std::printf("[%6.2f] %s\n", t, s.c_str()); }
     void movePlayer(uint32_t, const std::string& cell, const float pos[3], float yaw) override {

@@ -167,6 +167,9 @@ public:
     void ensurePlayer(const EsmFile& esm);
     // AgeRace: steps < 0 a la raza más joven (YNAM), > 0 a la más vieja (ONAM). Devuelve false si no cambia.
     bool agePlayer(const EsmFile& esm, int steps);
+    // SexChange: el jugador cambia de sexo, con la cara y el pelo por defecto de su raza para ese sexo.
+    // Devuelve false si ya era de ese sexo.
+    bool setPlayerFemale(const EsmFile& esm, bool female);
     // SetPCYoung: con 1, el jugador lleva el pelo por defecto de su raza (de niño y de adolescente)
     void setPlayerYoung(bool young);
     bool playerYoung() const;

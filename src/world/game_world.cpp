@@ -1284,8 +1284,14 @@ void GameWorld::openHookMenu(GameMenu menu, int arg, const std::string& title, c
     MenuHooks* h = menu == GameMenu::kRace ? hooks_.race : hooks_.character;
     if (h && !hookMenu_) {
         hookMenu_ = true;
-        bool opened = h->open(menu, arg, [this]() {
+        bool opened = h->open(menu, arg, [this, menu]() {
             hookMenu_ = false;
+            // En el editor de cara se puede cambiar de sexo: los guiones (GetPCIsSex) tienen que enterarse
+            ActorLook look;
+            if (menu == GameMenu::kRace && FaceState::get().playerLook(look) && look.female != female_) {
+                female_ = look.female;
+                view_.playerSex(female_);
+            }
             log("  se cierra el menú");
         });
         if (opened) {
@@ -2293,6 +2299,8 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "SexChange") {
         female_ = argNum(c, 0) != 0;
         log(std::string("  el jugador es ") + (female_ ? "mujer" : "hombre"));
+        view_.playerSex(female_);
+        if (FaceState::get().setPlayerFemale(esm_, female_)) view_.facesChanged();
         return 0;
     }
     if (f == "DisablePlayerControls" || f == "EnablePlayerControls") {
@@ -2314,8 +2322,9 @@ double GameWorld::call(const ScriptCall& c) {
         openHookMenu(GameMenu::kRace, int(argNum(c, 0)), "EDITOR DE CARA", "Aun no esta hecho: se queda la cara por defecto.");
         return 0;
     }
-    if (f == "ShowSPECIALBookMenu") {
-        openHookMenu(GameMenu::kSpecialBook, 0, "S.P.E.C.I.A.L.", "Aun no esta hecho: todo a 5.");
+    if (f == "ShowSPECIALBookMenu" || f == "Ssbmp") {
+        // Ssbmp es el nombre corto: lo usa el libro de CG01, con los puntos que se reparten
+        openHookMenu(GameMenu::kSpecialBook, int(argNum(c, 0)), "S.P.E.C.I.A.L.", "Aun no esta hecho: todo a 5.");
         return 0;
     }
     if (f == "ShowTagSkillsMenu") {

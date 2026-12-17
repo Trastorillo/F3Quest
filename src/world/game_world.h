@@ -64,6 +64,8 @@ public:
     virtual void playerScale(float scale, bool toddler) { (void)scale; (void)toddler; }
     // AgeRace: el jugador crece o vuelve a ser niño (age -1 niño, 0 adulto). La altura de los ojos y el cuerpo.
     virtual void playerAge(bool child) { (void)child; }
+    // SexChange o el editor de cara: el sexo del jugador (cuerpo y ropa)
+    virtual void playerSex(bool female) { (void)female; }
     // SetPCYoung: el jugador lleva el pelo de niño (la cara ya la cambia FaceState)
     virtual void playerYoung(bool young) { (void)young; }
     // FaceState ha cambiado (editor de cara, AgeRace, MatchRace...): hay que volver a montar a esos personajes
