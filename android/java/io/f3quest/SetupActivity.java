@@ -7,9 +7,11 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.List;
@@ -24,7 +26,10 @@ public class SetupActivity extends Activity {
     private Button resume;
     private Button turn;
     private Button posture;
-    private Button newGame;
+    private Button pick;
+    private Button explore;
+    private TextView info;
+    private boolean sure;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -43,83 +48,91 @@ public class SetupActivity extends Activity {
         title.setTextColor(Color.rgb(120, 255, 140));
         root.addView(title);
 
-        TextView info = new TextView(this);
+        info = new TextView(this);
         info.setText("Motor libre para jugar en VR con tu copia de Fallout 3 (PC, 1.7.0.3).\n"
             + "Esta app no incluye ningún archivo del juego: elige la carpeta Data de tu copia.\n"
             + "Hacen falta: Fallout3.esm, Fallout - Meshes.bsa, Fallout - Textures.bsa y Fallout - Misc.bsa.");
         info.setTextColor(Color.LTGRAY);
-        info.setPadding(0, 16, 0, 24);
+        info.setPadding(0, 16, 0, 8);
         root.addView(info);
-
-        Button pick = new Button(this);
-        pick.setText("Elegir carpeta Data");
-        pick.setOnClickListener(v -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            startActivityForResult(i, PICK);
-        });
-        root.addView(pick);
 
         status = new TextView(this);
         status.setTextColor(Color.WHITE);
-        status.setPadding(0, 16, 0, 16);
+        status.setPadding(0, 16, 0, 24);
         root.addView(status);
 
-        TextView cellLabel = new TextView(this);
-        cellLabel.setText("Celda inicial (EditorID):");
-        cellLabel.setTextColor(Color.LTGRAY);
-        root.addView(cellLabel);
-        cell = new EditText(this);
-        cell.setSingleLine(true);
-        cell.setText(p.getString("cell", "Vault101d"));
-        cell.setTextColor(Color.WHITE);
-        root.addView(cell);
-
-        newGame = new Button(this);
-        updateNewGame(p.getBoolean("newgame", true));
-        newGame.setOnClickListener(v -> {
-            boolean on = !getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("newgame", true);
-            getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("newgame", on).apply();
-            updateNewGame(on);
+        resume = button(root, "Continuar", v -> launch(true, true));
+        play = button(root, "Partida nueva", v -> {
+            // Con partidas guardadas pide otra pulsación: las automáticas se van pisando
+            if (hasSaves() && !sure) {
+                sure = true;
+                play.setText("¿Empezar de cero? Pulsa otra vez (se pisarán los guardados automáticos)");
+                return;
+            }
+            launch(false, true);
         });
-        root.addView(newGame);
 
-        turn = new Button(this);
-        updateTurn(p.getBoolean("snap", false));
-        turn.setOnClickListener(v -> {
+        turn = button(root, "", v -> {
             boolean snap = !getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("snap", false);
             getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("snap", snap).apply();
             updateTurn(snap);
         });
-        root.addView(turn);
-
-        posture = new Button(this);
-        updatePosture(p.getBoolean("seated", true));
-        posture.setOnClickListener(v -> {
+        updateTurn(p.getBoolean("snap", false));
+        posture = button(root, "", v -> {
             boolean seated = !getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("seated", true);
             getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("seated", seated).apply();
             updatePosture(seated);
         });
-        root.addView(posture);
+        updatePosture(p.getBoolean("seated", true));
+        pick = button(root, "Elegir la carpeta Data", v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(i, PICK);
+        });
 
-        resume = new Button(this);
-        resume.setText("Continuar la última partida guardada");
-        resume.setOnClickListener(v -> launch(true));
-        root.addView(resume);
-
-        play = new Button(this);
-        play.setText("Entrar en VR");
-        play.setOnClickListener(v -> launch(false));
-        root.addView(play);
+        // Para pruebas, plegado: entrar a una celda suelta, sin partida
+        LinearLayout tests = new LinearLayout(this);
+        tests.setOrientation(LinearLayout.VERTICAL);
+        tests.setVisibility(View.GONE);
+        TextView more = new TextView(this);
+        more.setText("Pruebas");
+        more.setTextColor(Color.GRAY);
+        more.setPadding(0, 32, 0, 16);
+        more.setOnClickListener(v -> tests.setVisibility(tests.getVisibility() == View.GONE ? View.VISIBLE : View.GONE));
+        root.addView(more);
+        root.addView(tests);
+        TextView cellLabel = new TextView(this);
+        cellLabel.setText("Celda (EditorID):");
+        cellLabel.setTextColor(Color.LTGRAY);
+        tests.addView(cellLabel);
+        cell = new EditText(this);
+        cell.setSingleLine(true);
+        cell.setText(p.getString("cell", "Vault101d"));
+        cell.setTextColor(Color.WHITE);
+        tests.addView(cell);
+        explore = button(tests, "Explorar la celda, sin partida", v -> launch(false, false));
 
         root.setGravity(Gravity.TOP);
-        setContentView(root);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.rgb(18, 22, 18));
+        scroll.addView(root);
+        setContentView(scroll);
         refresh();
     }
 
-    private void launch(boolean resumeSave) {
+    private Button button(LinearLayout where, String text, View.OnClickListener l) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setOnClickListener(l);
+        where.addView(b);
+        return b;
+    }
+
+    private void launch(boolean resumeSave, boolean game) {
         getSharedPreferences("f3quest", MODE_PRIVATE).edit()
             .putString("cell", cell.getText().toString().trim())
+            .putBoolean("newgame", game)
             .putBoolean("continue", resumeSave).apply();
         startActivity(new Intent(this, VrActivity.class));
         finish();
@@ -131,11 +144,6 @@ public class SetupActivity extends Activity {
         if (names == null) return false;
         for (String n : names) if (n.endsWith(".f3q")) return true;
         return false;
-    }
-
-    private void updateNewGame(boolean on) {
-        newGame.setText(on ? "Partida nueva: sí (nacimiento en el Refugio 101; ignora la celda)"
-                           : "Partida nueva: no (solo explorar la celda inicial)");
     }
 
     private void updatePosture(boolean seated) {
@@ -156,8 +164,13 @@ public class SetupActivity extends Activity {
         } else {
             status.setText("Datos listos: " + where);
         }
-        play.setEnabled(where != null && missing.isEmpty());
-        resume.setEnabled(play.isEnabled() && hasSaves());
+        boolean ready = where != null && missing.isEmpty();
+        info.setVisibility(ready ? View.GONE : View.VISIBLE);  // con los datos puestos ya no hace falta explicarlo
+        pick.setText(ready ? "Cambiar la carpeta Data" : "Elegir la carpeta Data");
+        play.setEnabled(ready);
+        explore.setEnabled(ready);
+        resume.setEnabled(ready && hasSaves());
+        resume.setText(hasSaves() ? "Continuar" : "Continuar (aún no hay partidas guardadas)");
     }
 
     @Override
