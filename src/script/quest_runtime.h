@@ -54,6 +54,8 @@ public:
     // Guion suelto sin variables propias (resultado de una INFO), ejecutado por self
     void runResultScript(const ScriptCode& sc, uint32_t self, const std::string& what);
     // ¿Tiene este guion un bloque de ese tipo? (carga el SCPT la primera vez)
+    // Guion de un efecto de magia sobre self: sus variables son de la instancia, no de quien lo recibe
+    void runEffectScript(uint32_t instance, uint32_t scriptId, uint16_t blockType, uint32_t self, float seconds);
     bool scriptHasBlock(uint32_t script, uint16_t blockType);
 
     // Trazas (etapas, llamadas que no son de misión); vacío: nada

@@ -9,7 +9,10 @@
 //   base      lo que pone SetAV (o lo que sale de los datos o de la fórmula, si nadie lo ha puesto);
 //   modif.    lo que suman ModAV y los efectos que duran;
 //   daño      lo que restan DamageAV y los golpes; RestoreAV lo devuelve (nunca por encima de base + modif.).
-// GetAV = base + modif. - daño. GetBaseAV = base. GetPermanentAV = base + modif.
+// y aparte, la magia: lo que suman ahora mismo las habilidades, la ropa y los efectos que duran. La calcula entera
+// el personaje (character_effects.cpp) y no se guarda.
+// GetAV = base + modif. + magia - daño. GetBaseAV = base. GetPermanentAV = base + modif. + magia
+// La radiación (RadiationRads) va al revés: DamageAV la sube y RestoreAV la baja.
 //
 // Del jugador, las habilidades, la salud, los puntos de acción y la carga salen del S.P.E.C.I.A.L. con las fórmulas
 // del juego (si se cambia el S.P.E.C.I.A.L. cambian también), más las habilidades destacadas (+15) y los puntos
@@ -116,6 +119,8 @@ public:
     void force(int a, double v);        // ForceAV: queda en v (cambiando el modificador)
     void damage(int a, double d);       // DamageAV (d > 0 resta)
     void restore(int a, double d);      // RestoreAV
+    void setMagic(const std::array<double, av::Count>& m) { magic_ = m; }
+    double magicOf(int a) const { return valid(a) ? magic_[size_t(a)] : 0; }
     void resetHealth();                 // ResetHealth: sin daño en la salud ni en las partes del cuerpo
     double healthFraction() const;      // GetHealthPercentage (0-1)
 
@@ -141,7 +146,7 @@ private:
     const StatsDb* db_ = nullptr;
     ActorBase b_;
     int level_ = 1;
-    std::array<double, av::Count> set_{}, mod_{}, damage_{};
+    std::array<double, av::Count> set_{}, mod_{}, damage_{}, magic_{};
     std::array<bool, av::Count> hasSet_{};
     std::array<double, av::kSkillCount> skillExtra_{};  // jugador: habilidad - fórmula
     std::set<int> tags_;

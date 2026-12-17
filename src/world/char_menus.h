@@ -3,14 +3,20 @@
 // (android/pipboy.cpp) o la consola (f3info), y recibe pulsaciones (MenuInput).
 #pragma once
 #include <cstdint>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace f3 {
 
 class CharacterSystem;
+class WorldServices;
+struct ItemInfo;
+struct InvEntry;
 
-enum class MenuInput { Up, Down, Left, Right, Accept, Back, NextTab, PrevTab };
+// Alt: qué más se puede hacer con lo que está elegido (reparar o soltar un objeto)
+enum class MenuInput { Up, Down, Left, Right, Accept, Back, NextTab, PrevTab, Alt };
 
 struct MenuLine {
     std::string text;    // izquierda
@@ -19,6 +25,13 @@ struct MenuLine {
     bool mark = false;   // marcado (habilidad destacada, objeto puesto, objetivo cumplido)
     bool dim = false;    // apagado (objetivo cumplido, opción que aún no se puede elegir)
     int indent = 0;
+};
+
+// Punto del mapa, en unidades del juego
+struct MapDot {
+    float x = 0, y = 0;
+    int kind = 0;       // 0 señalado, 1 descubierto, 2 el elegido, 3 el jugador
+    float yaw = 0;
 };
 
 struct MenuScreen {
@@ -30,25 +43,36 @@ struct MenuScreen {
     std::vector<MenuLine> lines;
     int selected = -1;                 // índice en lines
     std::vector<std::string> info;     // texto de la derecha o de debajo: descripción, peso, valor...
+    std::vector<MapDot> map;           // si no está vacío, se pinta un mapa con ellos junto a la lista
     std::string footer;                // ayuda de los botones / puntos que quedan
 };
 
 class CharacterMenus {
 public:
-    enum Kind { kNone, kPipBoy, kSpecial, kTags, kContainer };
+    enum Kind { kNone, kPipBoy, kSpecial, kTags, kContainer,
+                // src/world/player_menus.cpp
+                kLevelUp, kLockpick, kHack, kBarter, kRepair, kWait };
     explicit CharacterMenus(CharacterSystem& cs) : cs_(cs) {}
 
     Kind kind() const { return kind_; }
     bool open() const { return kind_ != kNone; }
     uint32_t container() const { return kind_ == kContainer ? container_ : 0; }
     // Modales: el libro, las habilidades y los contenedores no se cierran hasta terminar (el contenedor sí, con Back)
-    bool modal() const { return kind_ == kSpecial || kind_ == kTags || kind_ == kContainer; }
+    bool modal() const { return kind_ != kNone && kind_ != kPipBoy; }
+    uint32_t target() const { return container_; }  // de quién o de qué es el menú
 
     void openPipBoy();
     void openSpecial(int totalPoints);              // SetSPECIALPoints / Ssbmp
     void openTags(int count, bool keepCurrent);     // SetTagSkills
     void openContainer(uint32_t ref);
     void close();
+    void openLevelUp();
+    bool openLock(uint32_t ref);     // false: no se puede ni intentar (ya lo ha dicho)
+    bool openHack(uint32_t ref);
+    void openBarter(uint32_t merchant);
+    void openRepair(uint32_t who);
+    void openWait(bool sleeping);
+    void openMap();
 
     void input(MenuInput in);
     MenuScreen screen() const;
@@ -57,12 +81,28 @@ public:
     void touch() { ++revision_; }
 
 private:
+    enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave,
+                   kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait };
+    // Páginas del Pip-Boy: ESTADO y DATOS
+    enum { kSubStatus, kSubEffects, kSubSpecial, kSubSkills, kSubPerks };
+    enum { kSubQuests, kSubMap, kSubNotes, kSubRadio, kSubSaves };
     struct Row { int kind = 0; uint32_t id = 0; int index = 0; };  // qué hay en cada línea seleccionable
     void build(MenuScreen& s, std::vector<Row>* rows) const;
     void buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const;
     void buildSpecial(MenuScreen& s, std::vector<Row>* rows) const;
     void buildTags(MenuScreen& s, std::vector<Row>* rows) const;
     void buildContainer(MenuScreen& s, std::vector<Row>* rows) const;
+    void itemInfo(const ItemInfo& in, const InvEntry* e, std::vector<std::string>& out) const;
+    // Los de player_menus.cpp. true: es cosa suya
+    WorldServices* world() const;
+    void start(Kind k, uint32_t ref);
+    bool inputPlayer(MenuInput in, const Row* row);
+    void inputLock(MenuInput in, const Row* row);
+    bool buildPlayer(MenuScreen& s, std::vector<Row>* rows) const;
+    void buildLevel(MenuScreen& s, std::vector<Row>* rows) const;
+    bool buildPages(MenuScreen& s, std::vector<Row>* rows) const;
+    int pointsLeft() const;
+    void finishLevel(uint32_t perk);
     void clampSelection();
     int selectableCount() const;
 
@@ -79,7 +119,21 @@ private:
     std::vector<int> tagPick_;
     // Contenedor
     uint32_t container_ = 0;
-    int side_ = 0;  // 0 el contenedor, 1 el jugador
+    int side_ = 0;  // 0 el contenedor (o comprar), 1 el jugador (o vender)
+    // Subir de nivel
+    int step_ = 0;
+    std::map<int, int> points_;
+    // Cerradura (ángulos de la ganzúa, 0-180) y terminal (palabras)
+    int level_ = 0, target_ = 0, pin_ = 90, turned_ = -1, tries_ = 4;
+    double pinLife_ = 1;
+    std::vector<std::string> words_;
+    std::set<int> tried_;
+    // Esperar
+    int hours_ = 1;
+    bool sleeping_ = false;
+    // Objeto del Pip-Boy con sus acciones abiertas
+    uint32_t item_ = 0;
+    int itemSel_ = 0;
 };
 
 }  // namespace f3

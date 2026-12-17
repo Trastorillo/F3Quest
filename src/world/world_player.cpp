@@ -1,0 +1,450 @@
+// Lo que el mundo hace para los sistemas del jugador: lo que piden sus menús (WorldServices: mapa, esperar, comercio,
+// cerraduras, terminales, soltar cosas), la radio, la radiación de las marcas, la experiencia por matar, los retos
+// de Conversación y los guiones de los efectos de magia.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include "world/esm_text.h"
+#include "world/game_world.h"
+
+namespace f3 {
+namespace {
+
+uint32_t rd32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24); }
+float rdf(const uint8_t* p) {
+    float f;
+    std::memcpy(&f, p, 4);
+    return f;
+}
+constexpr uint32_t kPlayer = QuestRuntime::kPlayerRef;
+constexpr int kHealth = 16, kSpeech = 43, kCharisma = 8, kRads = 54;
+constexpr uint32_t kRadiationMarker = 0x33;   // base de las marcas de radiación
+constexpr uint32_t kRadioHello = 0x126;       // tema por el que empieza a emitir cada emisora
+constexpr uint8_t kTermUnlocked = 0x2;        // TERM DNAM: no hay que piratearlo
+constexpr uint16_t kInfoRandom = 0x2, kInfoRandomEnd = 0x20, kInfoChallenge = 0x80;
+enum MiscStat { kLocations = 1, kPeopleKilled = 2, kCreaturesKilled = 3, kLocksPicked = 4, kComputersHacked = 5, kSpeechWins = 12 };
+const char* const kGrades[5] = {"VeryEasy", "Easy", "Average", "Hard", "VeryHard"};
+
+int gradeOf(int level) { return std::clamp((level + 12) / 25, 0, 4); }
+
+}  // namespace
+
+// ------------------------------------------------------------------ lo que piden los menús
+
+std::vector<WorldServices::Place> GameWorld::places() {
+    std::vector<Place> out;
+    for (const MapMarker& m : mapMarkers()) {
+        Place p;
+        p.ref = m.ref, p.name = m.name, p.type = m.type, p.state = m.state;
+        std::memcpy(p.pos, m.pos, sizeof(p.pos));
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
+bool GameWorld::playerOnMap(float pos[3], float& yaw) {
+    const bool out = player().world != 0;
+    std::memcpy(pos, out ? player().pos : x_.outsidePos, sizeof(x_.outsidePos));
+    yaw = player().rot[2];
+    return out;
+}
+
+std::string GameWorld::clock() {
+    const double h = hour();
+    char b[48];
+    std::snprintf(b, sizeof b, "%02d:%02d, día %d", int(h), int((h - std::floor(h)) * 60), int(daysPassed()) + 1);
+    return b;
+}
+
+void GameWorld::passHours(double hours, bool sleeping) {
+    passTime(hours, sleeping);
+    if (RefState& p = player(); sleeping) p.sittingOn = 0;
+}
+
+int GameWorld::itemValue(uint32_t form) {
+    auto it = x_.itemValue.find(form);
+    return it == x_.itemValue.end() ? -1 : it->second;
+}
+
+uint32_t GameWorld::merchantStock(uint32_t merchant) {
+    const uint32_t box = merchantBox(merchant);
+    return box ? box : merchant;
+}
+
+bool GameWorld::jammed(uint32_t id) { return x_.jammed.count(id) != 0; }
+
+void GameWorld::lockPicked(uint32_t id) {
+    const int level = lockLevel(id);
+    if (!level) return;
+    unlock(id);
+    hooks_.actors->modMiscStat(kLocksPicked, 1);
+    const std::string n = std::string("iXPRewardPickLock") + kGrades[gradeOf(level)];
+    hooks_.actors->rewardXP(int(hooks_.actors->gameSetting(n, 20 + 10 * gradeOf(level))));
+}
+
+void GameWorld::lockBroken(uint32_t id) {
+    x_.jammed.insert(id);
+    log("  " + name(id) + ": la cerradura queda inservible");
+}
+
+// TERM DNAM: dificultad (0 muy fácil ... 4 muy difícil, 5 solo con contraseña) y banderas
+int GameWorld::terminalOf(uint32_t id) {
+    RefState* s = ref(id);
+    const Record* r = s && !x_.hacked.count(id) ? esm_.byFormId(s->base) : nullptr;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!r || r->type != fourcc("TERM") || !esm_.subRecords(*r, subs, scratch)) return -1;
+    int level = -1;
+    for (const SubRecord& x : subs) {
+        if (x.type == fourcc("DNAM") && x.size >= 2) level = x.data[1] & kTermUnlocked ? -1 : x.data[0] >= 5 ? 255 : x.data[0] * 25;
+        // Su contraseña, si el jugador la ha encontrado
+        if (x.type == fourcc("PNAM") && x.size >= 4 && rd32(x.data) && hooks_.actors->hasNote(rd32(x.data))) return -1;
+    }
+    return level;
+}
+
+void GameWorld::terminalDone(uint32_t id, bool hacked) {
+    if (!hacked) {
+        x_.jammed.insert(id);
+        log("  " + name(id) + ": terminal bloqueado");
+        return;
+    }
+    const int g = gradeOf(std::max(0, terminalOf(id)));
+    x_.hacked.insert(id);
+    log("  " + name(id) + ": terminal pirateado");
+    hooks_.actors->modMiscStat(kComputersHacked, 1);
+    hooks_.actors->rewardXP(int(hooks_.actors->gameSetting(std::string("iXPRewardHackComputer") + kGrades[g], 20 + 10 * g)));
+}
+
+// Un terminal cerrado: a piratearlo. true si ya se puede usar
+bool GameWorld::tryTerminal(uint32_t id) {
+    const int level = terminalOf(id);
+    if (level < 0) return true;
+    MessageBox m;
+    m.kind = MessageBox::kNotification;
+    m.title = level > 100 ? "Hace falta la contraseña" : "Terminal bloqueado";
+    if (level <= 100 && !hookMenu_) {
+        hookMenu_ = true;
+        const bool opened = hooks_.character->open(GameMenu::kHack, int(id), [this, id] {
+            hookMenu_ = false;
+            if (RefState* s = ref(id); s && x_.hacked.count(id)) openTerminal(id, s->base);
+        });
+        if (opened) return false;
+        hookMenu_ = false;
+    }
+    openMenu(m);
+    return false;
+}
+
+void GameWorld::dropItem(uint32_t form, int count, float condition) {
+    const uint32_t id = placeAtMe(kPlayer, form, 1);
+    RefState* s = id ? ref(id) : nullptr;
+    if (!s) return;
+    s->count = count;
+    x_.dropped[id] = {count, condition};
+    s->pos[0] += 50 * std::sin(player().rot[2]);
+    s->pos[1] += 50 * std::cos(player().rot[2]);
+    view_.moveRef(id, s->pos, s->rot);
+}
+
+// ------------------------------------------------------------------ salud, ventajas y efectos
+
+void GameWorld::healthGone(uint32_t id, uint32_t cause) {
+    if (id == kPlayer) {
+        log("  el jugador se queda sin salud");
+        hooks_.combat->playerDies();
+        return;
+    }
+    if (!isActor(id) || hooks_.combat->isDead(id)) return;
+    if (isEssential(id)) {  // cae, pero no muere
+        hooks_.actors->restoreAV(id, kHealth, 1 - hooks_.actors->getAV(id, kHealth));
+        return;
+    }
+    hooks_.combat->kill(id, cause);
+}
+
+void GameWorld::perkStage(uint32_t quest, int stage) { rt_.setStage(quest, uint16_t(stage)); }
+
+void GameWorld::effectScript(uint32_t id, uint32_t instance, uint32_t script, int block, float seconds) {
+    const float before = effectSeconds_;
+    effectSeconds_ = seconds;
+    rt_.runEffectScript(instance, script, uint16_t(block), id, seconds);
+    effectSeconds_ = before;
+}
+
+void GameWorld::paralyzed(uint32_t id, bool on) {
+    if (id != kPlayer) hooks_.combat->setRestrained(id, on);
+}
+
+bool GameWorld::conditions(const std::vector<Condition>& c, uint32_t subject, uint32_t target) {
+    return evalConditions(c, subject, target, rt_);
+}
+
+// Experiencia por una muerte: según el nivel de la víctima, si la mata el jugador o uno de los suyos
+void GameWorld::rewardKill(uint32_t id, uint32_t killer) {
+    if (killer != kPlayer && !x_.teammates.count(killer)) return;
+    const bool creature = isCreature(id);
+    hooks_.actors->modMiscStat(creature ? kCreaturesKilled : kPeopleKilled, 1);
+    const int level = hooks_.actors->level(id);
+    const std::string kind = creature ? "iXPLevelKillCreature" : "iXPLevelKillNPC";
+    int grade = 0;
+    for (int g = 1; g < 5; ++g)
+        if (level >= hooks_.actors->gameSetting(kind + kGrades[g], 3 * g)) grade = g;
+    hooks_.actors->rewardXP(int(hooks_.actors->gameSetting(std::string("iXPRewardKillOpponent") + kGrades[grade], 10)));
+}
+
+// Marcas de radiación cerca (XRAD rads/s, XRDS radio) y subir de nivel: cada segundo
+void GameWorld::runPlayer(float dt) {
+    if (player().world) {
+        std::memcpy(x_.outsidePos, player().pos, sizeof(x_.outsidePos));
+        x_.outsideWorld = player().world;
+    }
+    if ((playerTimer_ += dt) < 1) return;
+    const float secs = playerTimer_;
+    playerTimer_ = 0;
+    double rads = 0;
+    for (uint32_t id : hereRefs_) {
+        const RefState* s = ref(id);
+        if (!s || s->base != kRadiationMarker || !s->enabled) continue;
+        auto it = radiation_.find(id);
+        if (it == radiation_.end()) {
+            std::pair<float, float> v{0, 0};
+            std::vector<SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            if (const Record* r = esm_.byFormId(id); r && esm_.subRecords(*r, subs, scratch))
+                for (const SubRecord& x : subs) {
+                    if (x.type == fourcc("XRAD") && x.size >= 4) v.first = rdf(x.data);
+                    if (x.type == fourcc("XRDS") && x.size >= 4) v.second = rdf(x.data);
+                }
+            it = radiation_.emplace(id, v).first;
+        }
+        const auto& [strength, radius] = it->second;
+        float d2 = 0;
+        for (int i = 0; i < 3; ++i) d2 += (s->pos[i] - player().pos[i]) * (s->pos[i] - player().pos[i]);
+        if (radius > 0 && d2 < radius * radius) rads += strength * (1 - std::sqrt(d2) / radius);
+    }
+    if (rads > 0) hooks_.actors->radiate(kPlayer, rads * secs);
+    radsNow_ = rads;
+    if (inCharGen_ || conversation_ || !controls_ || hookMenu_ || menuOpen() || !hooks_.actors->levelUpPending()) return;
+    for (uint32_t id : actors_)
+        if (hooks_.combat->isInCombat(id) && hooks_.combat->combatTarget(id) == kPlayer) return;
+    hookMenu_ = true;
+    if (!hooks_.character->open(GameMenu::kLevelUp, 0, [this] { hookMenu_ = false; })) hookMenu_ = false;
+}
+
+// ------------------------------------------------------------------ retos de Conversación
+
+// Tanto por ciento de salir bien; -1 si la frase no es un reto
+int GameWorld::speechChance(const DialogInfo& in) {
+    if (!(in.flags & kInfoChallenge) || in.challenge < 1) return -1;
+    const int g = std::min<int>(in.challenge, 5) - 1;
+    static const int kDefault[5] = {10, 40, 55, 70, 80};
+    const double need = hooks_.actors->gameSetting(std::string("iSpeechChallengeDifficulty") + kGrades[g], kDefault[g]);
+    const double skill = hooks_.actors->getAV(kPlayer, kSpeech) + 2 * (hooks_.actors->getAV(kPlayer, kCharisma) - 5);
+    const double chance = 50 + (skill - need) * hooks_.actors->gameSetting("fSpeechChallengeMultiplier", 2) / 2;
+    // A partir de cierto punto sale siempre
+    if (chance >= 100 * hooks_.actors->gameSetting("fSpeechAutoSuccessThreshold", 0.9)) return 100;
+    return std::max(5, int(chance));
+}
+
+uint32_t GameWorld::infoFor(uint32_t topic, uint32_t speaker, uint32_t target) {
+    for (uint32_t id : orderedInfos(topic))
+        if (auto ii = db_.infos.find(id); ii != db_.infos.end() && infoUsable(ii->second, speaker, target)) return id;
+    return 0;
+}
+
+// El texto de una opción lleva delante la probabilidad
+std::string GameWorld::challengeTag(const DialogInfo& in) {
+    const int c = speechChance(in);
+    return c < 0 ? std::string() : "[Conversación " + std::to_string(c) + " %] ";
+}
+
+// El jugador ha elegido un tema: si es un reto y sale mal, contesta con la frase de fracaso. true: ya está dicha
+bool GameWorld::speechFails(uint32_t speaker, uint32_t topic) {
+    const uint32_t id = infoFor(topic, speaker, kPlayer);
+    if (!id) return false;
+    const int chance = speechChance(db_.infos.at(id));
+    if (chance < 0 || alwaysPersuade) return false;
+    const int g = std::min<int>(db_.infos.at(id).challenge, 5) - 1;
+    if (int(std::uniform_int_distribution<int>(0, 99)(dice_)) < chance) {
+        log("  reto de Conversación superado (" + std::to_string(chance) + " %)");
+        hooks_.actors->modMiscStat(kSpeechWins, 1);
+        hooks_.actors->rewardXP(int(hooks_.actors->gameSetting(std::string("iXPRewardSpeechChallenge") + kGrades[g], 5 * (g + 1))));
+        return false;
+    }
+    log("  reto de Conversación fallado (" + std::to_string(chance) + " %)");
+    x_.failedSpeech.insert(id);
+    const DialogTopic* fail = nullptr;
+    for (const auto& [tid, t] : db_.topics)
+        if (t.edid == "SpeechChallengeFailure") fail = &t;
+    return fail && say(speaker, kPlayer, fail->formId);
+}
+
+// ------------------------------------------------------------------ radio
+
+void GameWorld::readStations() {
+    if (stationsRead_) return;
+    stationsRead_ = true;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    for (const Record& r : esm_.records()) {
+        if (r.type != fourcc("REFR") || !(r.flags & 0x400) || !esm_.subRecords(r, subs, scratch)) continue;
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("XRDO") && s.size >= 16) {
+                Emitter e;
+                e.ref = r.formId;
+                e.range = rdf(s.data);
+                e.type = int(rd32(s.data + 4));
+                e.at = rd32(s.data + 12);
+                emitters_.push_back(e);
+            }
+    }
+}
+
+// 0-1: con qué fuerza llega (0: no se oye)
+float GameWorld::signalOf(const Emitter& e) {
+    RefState* s = ref(e.ref);
+    if (!s || !s->enabled) return 0;
+    if (auto it = x_.broadcast.find(e.ref); it != x_.broadcast.end() && !it->second) return 0;
+    const RefState* at = e.at ? ref(e.at) : s;
+    if (!at) at = s;
+    const RefState& p = player();
+    switch (e.type) {
+        case 1: return 1;
+        case 2: return (at->world ? at->world == (p.world ? p.world : x_.outsideWorld) : sameSpace(*at, p)) ? 1.0f : 0.0f;
+        case 3:
+        case 4: return sameSpace(*at, p) ? 1.0f : 0.0f;
+        default: break;
+    }
+    const uint32_t world = p.world ? p.world : x_.outsideWorld;
+    if (!at->world) return sameSpace(*at, p) ? 1.0f : 0.0f;
+    if (at->world != world || e.range <= 0) return 0;
+    const float* from = p.world ? p.pos : x_.outsidePos;
+    const float dx = at->pos[0] - from[0], dy = at->pos[1] - from[1], d = std::sqrt(dx * dx + dy * dy) / e.range;
+    return d >= 1 ? 0.0f : std::min(1.0f, 2 * (1 - d));
+}
+
+std::vector<WorldServices::Station> GameWorld::stations() {
+    readStations();
+    std::vector<Station> out;
+    for (const Emitter& e : emitters_) {
+        Station s;
+        s.ref = e.ref;
+        s.signal = signalOf(e);
+        s.name = refName(e.ref);
+        if (s.signal <= 0 || s.name.empty()) continue;
+        // Dos emisores de la misma emisora: el que mejor llega
+        auto same = std::find_if(out.begin(), out.end(), [&](const Station& o) { return o.name == s.name; });
+        if (same == out.end()) out.push_back(s);
+        else if (s.signal > same->signal || s.ref == x_.station) *same = s;
+    }
+    std::sort(out.begin(), out.end(), [](const Station& a, const Station& b) { return a.name < b.name; });
+    return out;
+}
+
+void GameWorld::tune(uint32_t id) {
+    if (id == x_.station) return;
+    x_.station = id;
+    radio_ = {};
+    view_.radioStop();
+    log(id ? "  radio: " + refName(id) : std::string("  radio apagada"));
+}
+
+// Empieza la conversación de una emisora por otro tema (StartRadioConversation)
+void GameWorld::radioTopic(uint32_t id, uint32_t topic) {
+    if (id != x_.station) return;
+    if (radio_.info) view_.radioStop();
+    radio_ = {};
+    radio_.next = {topic ? topic : kRadioHello};
+}
+
+// Elige qué dice ahora: la primera frase que se puede, o una al azar de las que van juntas
+bool GameWorld::radioPick(uint32_t topic) {
+    std::vector<uint32_t> group;
+    for (uint32_t id : orderedInfos(topic)) {
+        auto ii = db_.infos.find(id);
+        if (ii == db_.infos.end() || !infoUsable(ii->second, x_.station, kPlayer)) continue;
+        const uint16_t f = ii->second.flags;
+        if (!group.empty() && !(f & kInfoRandom)) break;
+        group.push_back(id);
+        if (!(f & kInfoRandom) || (f & kInfoRandomEnd)) break;
+    }
+    if (group.empty()) return false;
+    radio_.info = group[std::uniform_int_distribution<size_t>(0, group.size() - 1)(dice_)];
+    radio_.response = 0;
+    rt_.runResultScript(db_.infos.at(radio_.info).beginScript, x_.station, "radio");
+    return radio_.info != 0;
+}
+
+void GameWorld::radioLine() {
+    const DialogInfo& in = db_.infos.at(radio_.info);
+    SpeechLine l;
+    l.speaker = x_.station, l.info = radio_.info, l.response = int(radio_.response);
+    uint32_t sound = 0;
+    int number = int(radio_.response) + 1;
+    if (radio_.response < in.responses.size()) {
+        const Response& r = in.responses[radio_.response];
+        l.text = textOf(r.text);
+        sound = r.sound;
+        if (r.number) number = r.number;
+    }
+    // La voz es la de quien habla (ANAM); si no lo dice, la de la emisora
+    uint32_t voice = 0;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    RefState* s = ref(x_.station);
+    for (uint32_t who : {in.speaker, s ? s->base : 0u})
+        if (const Record* r = !voice && who ? esm_.byFormId(who) : nullptr; r && esm_.subRecords(*r, subs, scratch))
+            for (const SubRecord& x : subs)
+                if ((x.type == fourcc("VTCK") || x.type == fourcc("VNAM")) && x.size == 4) voice = rd32(x.data);
+    std::string folder = voice ? name(voice) : std::string();
+    for (char& c : folder) c = char(std::tolower(uint8_t(c)));
+    if (!folder.empty()) l.voiceFolder = "sound\\voice\\fallout3.esm\\" + folder;
+    char b[32];
+    std::snprintf(b, sizeof b, "_%08x_%d.ogg", radio_.info, number);
+    l.voiceSuffix = b;
+    l.speakerName = refName(x_.station);
+    const float d = view_.radio(l, sound);
+    radio_.left = (d >= 0 ? d : sound ? 60.0f : std::max(2.0f, float(l.text.size()) * 0.07f)) + 0.3f;
+}
+
+void GameWorld::runRadio(float dt) {
+    if (!x_.station) return;
+    if ((radio_.check += dt) > 2) {  // sin señal: se calla, y vuelve cuando llega
+        radio_.check = 0;
+        readStations();
+        float signal = 0;
+        for (const Emitter& e : emitters_)
+            if (e.ref == x_.station) signal = signalOf(e);
+        if (signal <= 0 && !radio_.lost) view_.radioStop(), radio_.info = 0;
+        radio_.lost = signal <= 0;
+    }
+    if (radio_.lost) return;
+    if ((radio_.left -= dt) > 0) return;
+    const uint32_t station = x_.station;
+    if (radio_.info) {
+        const DialogInfo& in = db_.infos.at(radio_.info);
+        if (++radio_.response < in.responses.size()) {
+            radioLine();
+            return;
+        }
+        radio_.info = 0;
+        said_.insert(in.formId);
+        radio_.next = (in.flags & 0x01) ? std::vector<uint32_t>{} : in.choices;
+        rt_.runResultScript(in.endScript, station, "radio (al acabar)");
+        if (station != x_.station) return;
+    }
+    if (radio_.next.empty()) radio_.next = {kRadioHello};
+    const std::vector<uint32_t> next = radio_.next;
+    radio_.next.clear();
+    for (uint32_t t : next)
+        if (radioPick(t)) {
+            radioLine();
+            return;
+        }
+    radio_.left = next.front() == kRadioHello ? 5.0f : 0.0f;  // nada que decir: otra vez desde el principio
+}
+
+}  // namespace f3

@@ -11,12 +11,10 @@ namespace {
 
 // Etiquetas propias del menú (no son textos del juego)
 const char* const kTabs[] = {"ESTADO", "OBJETOS", "DATOS"};
-const char* const kStatSub[] = {"ESTADO", "S.P.E.C.I.A.L.", "HABILIDADES"};
+const char* const kStatSub[] = {"ESTADO", "EFECTOS", "S.P.E.C.I.A.L.", "HABILIDADES", "VENTAJAS"};
 const char* const kItemSub[] = {"ARMAS", "ROPA", "AYUDA", "VARIOS", "MUNICION"};
-const char* const kDataSub[] = {"MISIONES", "NOTAS", "PARTIDA"};
-const int kSubCount[3] = {3, 5, 3};
-
-enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave, kRowLoad };
+const char* const kDataSub[] = {"MISIONES", "MAPA", "NOTAS", "RADIO", "PARTIDA"};
+const int kSubCount[3] = {5, 5, 5};
 
 std::string fmt(const char* f, double v) {
     char b[48];
@@ -39,23 +37,32 @@ bool kindInSub(ItemKind k, int sub) {
     }
 }
 
-void itemInfo(CharacterSystem& cs, const ItemInfo& in, const InvEntry* e, std::vector<std::string>& out) {
+}  // namespace
+
+void CharacterMenus::itemInfo(const ItemInfo& in, const InvEntry* e, std::vector<std::string>& out) const {
+    const bool wear = in.kind == ItemKind::Weapon || in.kind == ItemKind::Apparel;
     if (in.kind == ItemKind::Weapon) out.push_back("DAÑO " + std::to_string(in.damage));
     if (in.kind == ItemKind::Apparel) out.push_back("RD " + fmt("%.0f", in.dr));
-    out.push_back("PESO " + fmt("%.1f", in.weight) + "   VALOR " + std::to_string(in.value));
-    if (e && in.health > 0 && (in.kind == ItemKind::Weapon || in.kind == ItemKind::Apparel))
-        out.push_back("ESTADO " + fmt("%.0f", e->condition * 100) + "%");
-    for (const ItemEffect& ef : in.effects)
-        if (ef.av >= 0)
-            out.push_back(cs.statsDb().name(ef.av) + (ef.detrimental ? " -" : " +") + fmt("%.0f", ef.magnitude) +
-                          (ef.duration > 0 ? " (" + std::to_string(ef.duration) + " s)" : ""));
-    if (in.bookSkill >= 0) out.push_back("ENSEÑA " + cs.statsDb().name(in.bookSkill) + " +1");
+    out.push_back("PESO " + fmt("%.1f", in.weight) + "  VALOR " +
+                  fmt("%.0f", cs_.itemWorth(in.form, e ? e->condition : 1)) +
+                  (e && in.health > 0 && wear ? "  ESTADO " + fmt("%.0f", e->condition * 100) + "%" : ""));
+    // Lo que hace al usarlo o al llevarlo puesto
+    const uint32_t from = in.kind == ItemKind::Aid ? in.form : wear ? cs_.effects().enchantment(in.form) : 0;
+    if (const EffectSource* src = from ? cs_.effects().source(from) : nullptr) {
+        std::string line;
+        for (const Effect& ef : src->effects)
+            if (ef.av >= 0 && (ef.kind == EffectKind::Value || ef.kind == EffectKind::Stimpak) &&
+                (ef.conditions.empty() || !cs_.query || cs_.query->conditions(ef.conditions, CharacterSystem::kPlayerRef, 0)))
+                line += (line.empty() ? "" : ", ") + cs_.statsDb().name(ef.av) + (ef.detrimental ? " -" : " +") +
+                        fmt("%.0f", ef.magnitude) + (ef.duration > 0 ? " (" + std::to_string(ef.duration) + " s)" : "");
+        if (!line.empty()) out.push_back(line);
+    }
+    if (in.bookSkill >= 0) out.push_back("ENSEÑA " + cs_.statsDb().name(in.bookSkill) + " +1");
 }
-
-}  // namespace
 
 void CharacterMenus::openPipBoy() {
     kind_ = kPipBoy;
+    item_ = 0;
     sel_ = 0;
     touch();
 }
@@ -89,6 +96,7 @@ void CharacterMenus::openContainer(uint32_t ref) {
 
 void CharacterMenus::close() {
     kind_ = kNone;
+    item_ = 0;
     touch();
 }
 
@@ -114,6 +122,7 @@ void CharacterMenus::input(MenuInput in) {
     touch();
     if (in == MenuInput::Up) { if (sel_ > 0) --sel_; return; }
     if (in == MenuInput::Down) { if (sel_ + 1 < int(rows.size())) ++sel_; return; }
+    if (inputPlayer(in, row)) return;
 
     if (kind_ == kPipBoy) {
         int nsub = kSubCount[tab_];
@@ -206,6 +215,7 @@ MenuScreen CharacterMenus::screen() const {
 }
 
 void CharacterMenus::build(MenuScreen& s, std::vector<Row>* rows) const {
+    if (buildPlayer(s, rows)) return;
     switch (kind_) {
         case kPipBoy: buildPipBoy(s, rows); break;
         case kSpecial: buildSpecial(s, rows); break;
@@ -290,7 +300,7 @@ void CharacterMenus::buildContainer(MenuScreen& s, std::vector<Row>* rows) const
         MenuLine l;
         l.text = in->name + (e.count > 1 ? " (" + std::to_string(e.count) + ")" : "");
         l.mark = e.equipped;
-        if (k++ == sel_) itemInfo(cs_, *in, &e, s.info);
+        if (k++ == sel_) itemInfo(*in, &e, s.info);
         ADD_ROW(l, (Row{kRowItem, e.form, 0}));
     }
     if (s.lines.empty()) s.lines.push_back({"(VACIO)", "", false});
@@ -306,10 +316,15 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
     const char* const* names = tab_ == 0 ? kStatSub : tab_ == 1 ? kItemSub : kDataSub;
     for (int i = 0; i < kSubCount[tab_]; ++i) s.subtabs.push_back(names[i]);
     s.subtab = sub;
-    s.footer = "X: PESTAÑA  STICK: MOVER  A: USAR  B: CERRAR";
+    s.footer = tab_ == 1 ? "A: USAR  Y: MAS  X: PESTAÑA" : "X: PESTAÑA  STICK: MOVER  A: USAR";
+    if (buildPages(s, rows)) return;
 
-    if (tab_ == 0 && sub == 0) {
+    if (tab_ == 0 && sub == kSubStatus) {
         auto info = [&](const std::string& t, const std::string& v) { s.lines.push_back({t, v, false}); };
+        if (WorldServices* w = world()) {
+            info("HORA", w->clock());
+            ADD_ROW((MenuLine{"ESPERAR...", ""}), (Row{kRowWait, 0, 0}));
+        }
         info("NIVEL", std::to_string(p.level()));
         info(db.name(av::Health), fmt("%.0f", p.get(av::Health)) + "/" + fmt("%.0f", p.permanent(av::Health)));
         info(db.name(av::ActionPoints), fmt("%.0f", p.get(av::ActionPoints)) + "/" + fmt("%.0f", p.permanent(av::ActionPoints)));
@@ -317,12 +332,13 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
         info(db.name(av::RadiationRads), fmt("%.0f", p.get(av::RadiationRads)));
         info(db.name(av::Karma), fmt("%.0f", p.get(av::Karma)));
         info(db.name(av::CarryWeight), fmt("%.0f", cs_.playerInventory().weight(cs_.items())) + "/" +
-                                           fmt("%.0f", p.get(av::CarryWeight)));
+                                           fmt("%.0f", cs_.getAV(CharacterSystem::kPlayerRef, av::CarryWeight)));
+        info(db.name(av::DamageResist), fmt("%.0f", cs_.getAV(CharacterSystem::kPlayerRef, av::DamageResist)));
         for (int a = av::PerceptionCondition; a <= av::RightMobilityCondition; ++a)
             info(db.name(a), fmt("%.0f", p.get(a)));
         return;
     }
-    if (tab_ == 0 && sub == 1) {
+    if (tab_ == 0 && sub == kSubSpecial) {
         for (int i = 0; i < 7; ++i) {
             MenuLine l{db.name(av::Strength + i), fmt("%.0f", p.get(av::Strength + i))};
             if (i == sel_) {
@@ -333,7 +349,7 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
         }
         return;
     }
-    if (tab_ == 0 && sub == 2) {
+    if (tab_ == 0 && sub == kSubSkills) {
         int k = 0;
         for (int a = av::Barter; a <= av::Unarmed; ++a) {
             if (!av::usedSkill(a)) continue;
@@ -355,13 +371,13 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
             MenuLine l;
             l.text = in->name + (e.count > 1 ? " (" + std::to_string(e.count) + ")" : "");
             l.mark = e.equipped;
-            if (k++ == sel_) itemInfo(cs_, *in, &e, s.info);
+            if (k++ == sel_) itemInfo(*in, &e, s.info);
             ADD_ROW(l, (Row{kRowItem, e.form, 0}));
         }
         if (s.lines.empty()) s.lines.push_back({"(NADA)", "", false});
         return;
     }
-    if (tab_ == 2 && sub == 0) {
+    if (tab_ == 2 && sub == kSubQuests) {
         // Misiones con algún objetivo a la vista, y los objetivos de la seleccionada
         const QuestDb* qdb = cs_.questDb();
         const auto* shown = cs_.objectivesShown();
@@ -395,7 +411,7 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
         if (s.lines.empty()) s.lines.push_back({"(SIN MISIONES)", "", false});
         return;
     }
-    if (tab_ == 2 && sub == 1) {
+    if (tab_ == 2 && sub == kSubNotes) {
         int k = 0;
         for (uint32_t n : cs_.noteList()) {
             MenuLine l;
@@ -411,7 +427,7 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
         if (s.lines.empty()) s.lines.push_back({"(SIN NOTAS)", "", false});
         return;
     }
-    if (tab_ == 2 && sub == 2) {
+    if (tab_ == 2 && sub == kSubSaves) {
         if (cs_.saves.save) {
             MenuLine l;
             l.text = "GUARDAR LA PARTIDA";

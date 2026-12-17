@@ -60,3 +60,20 @@ partidas guardadas a mitad de este bloque (versión 2) pueden no cargar.
 En un exterior, GameWorld lleva 5x5 celdas alrededor del jugador (`here()`, `sameSpace()`). Las referencias persistentes
 del mundo se sitúan por su posición. En las gafas, los cambios de celda de la partida se apuntan (`app.move`) y se hacen
 entre sistemas. Las puertas con destino pasan por `GameWorld::useTeleportDoor`.
+
+## Pausa del 17-12-2026: bloque 4 a medias
+
+Hecho en el PC (compila; CG04 llega a la etapa 200 en las 3 partidas de regresión, 28 guardados y cargas sin fallos):
+- `src/world/effects.*` (lee MGEF, SPEL, ENCH, ALCH, RADS, PERK) y `character_effects.cpp` (efectos, adicción, radiación,
+  ventajas, niveles, cuentas de daño y armadura, desgaste, comercio, reparar).
+- `src/world/world_player.cpp` (lo que el mundo da a los menús, radio, radiación, experiencia, retos de Conversación).
+- `src/world/player_menus.cpp` (subir de nivel, ganzúa, terminales, comercio, reparar, esperar, mapa, radio, objeto).
+- `f3info sistemas <esm> <partida.sav>` lo prueba todo sobre una partida guardada ya fuera del Refugio.
+
+Falta:
+1. `f3info sistemas` da 4 MAL: la abstinencia de Buffout no baja la Fuerza, y el Pip-Boy no se abre en la prueba (los
+   otros dos, esperar, dependen de él). Sin investigar.
+2. Gafas, nada hecho: `combat.cpp` tiene que usar `hit`, `weaponSpread` y `weaponFired`, igualar la salud de los personajes
+   con la de CharacterSystem, e implementar `fireWeapon` y `playerDies`; `game_vr` `radio` y `radioStop`; `pipboy.cpp` el
+   botón Y (`MenuInput::Alt`; que no salte con un menú abierto), las pestañas que no caben y pintar `MenuScreen::map`.
+3. Repetir la misión principal entera en el PC, compilar el APK y poner al día este documento y TAREAS.md.

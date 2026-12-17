@@ -252,6 +252,11 @@ void CharacterSystem::TempEffect::persist(A& a) {
     io(a, ref, av, amount, left);
 }
 
+template <class A>
+void CharacterSystem::ActiveEffect::persist(A& a) {
+    io(a, ref, source, index, left, amount, instance);
+}
+
 void ActorHooks::save(SaveWriter& w) {
     io(w, base_, damage_, items_, equipped_, tags_, notes_, perks_, spells_, specialPoints_, tagCount_);
 }
@@ -276,6 +281,7 @@ void CharacterSystem::save(SaveWriter& w) {
         io(w, a.invInit, a.inv.items_, a.locked);
     }
     io(w, perks_, spells_, noteList_, temps_, misc_, tagOrder_, specialPoints_, tagCount_, female_, toddler_, young_);
+    io(w, active_, addicted_, pendingLevels_, nextInstance_);
 }
 
 bool CharacterSystem::load(SaveReader& r) {
@@ -300,6 +306,14 @@ bool CharacterSystem::load(SaveReader& r) {
     }
     if (r.version >= 2) io(r, perks_, spells_);
     io(r, noteList_, temps_, misc_, tagOrder_, specialPoints_, tagCount_, female_, toddler_, young_);
+    active_.clear();
+    addicted_.clear();
+    pendingLevels_ = 0;
+    if (r.version >= 4) io(r, active_, addicted_, pendingLevels_, nextInstance_);
+    dirtyMagic_.clear();
+    for (const auto& [id, a] : actors_) dirtyMagic_.insert(id);  // la magia no se guarda: se vuelve a calcular
+    magicTimer_ = secondTimer_ = 0;
+    radStage_ = 1 << 20;  // que no anuncie la que ya tenía
     notes_ = std::set<uint32_t>(noteList_.begin(), noteList_.end());
     notices_.clear();
     menus_.close();
@@ -351,6 +365,7 @@ void GameWorld::Extras::persist(A& a) {
        disposition, itemValue, owner, merchantBox, combatStyle, names, carried, relations, cellLeft, zoneRespawns, canTravel,
        powerArmor, forceSneak, sleepHours);
     if (a.version >= 3) io(a, objectHealth, inTrigger);
+    if (a.version >= 4) io(a, jammed, hacked, failedSpeech, broadcast, dropped, station, outsideWorld, outsidePos);
 }
 
 template <class A>

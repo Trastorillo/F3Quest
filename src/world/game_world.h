@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -95,6 +96,10 @@ public:
         return -1;
     }
     virtual void playMusic(uint32_t musc) { (void)musc; }
+    // La radio del Pip-Boy: una frase (voz) o, si soun no es 0, una canción. Suena en los oídos, no en un sitio.
+    // Devuelve cuánto dura, o < 0 si no se sabe.
+    virtual float radio(const SpeechLine& l, uint32_t soun) { (void)l; (void)soun; return -1; }
+    virtual void radioStop() {}
     // ExitGame: se acabó la historia; se vuelve al menú del principio
     virtual void exitGame() {}
     // Buen momento para el guardado automático (celda nueva, Autosave de un guion): la vista llama a saveGame()
@@ -104,7 +109,7 @@ public:
     virtual void log(const std::string& s) { (void)s; }
 };
 
-class GameWorld : public WorldHost, public WorldQuery, public WorldEvents {
+class GameWorld : public WorldHost, public WorldQuery, public WorldEvents, public WorldServices {
 public:
     GameWorld(const EsmFile& esm, const QuestDb& db, GameView& view);
 
@@ -228,19 +233,39 @@ public:
         float pos[3] = {0, 0, 0};
     };
     std::vector<MapMarker> mapMarkers(bool hidden = false);
-    bool canFastTravel(std::string* why = nullptr);
-    bool fastTravel(uint32_t marker);       // pasa el tiempo del viaje y aparece allí
+    bool canFastTravel(std::string* why = nullptr) override;
+    bool fastTravel(uint32_t marker) override;       // pasa el tiempo del viaje y aparece allí
     void passTime(double hours, bool sleeping = false);  // esperar o dormir
-    bool canWait(std::string* why = nullptr);
+    bool canWait(std::string* why = nullptr) override;
     bool powerArmorTrained() const { return x_.powerArmor; }
     void itemEvent(uint32_t owner, uint32_t item, ItemEvent what) override;
     void notePlayed(uint32_t note) override;
     void setPlayerSneaking(bool on) { sneaking_ = on; }
-    bool playerSneaking() const { return sneaking_; }
+    bool playerSneaking() const override { return sneaking_; }
     uint32_t merchantBox(uint32_t merchant);  // contenedor con lo que vende (0: lo que lleva encima)
-    int lockLevel(uint32_t ref);              // 0 sin cerradura; 1-100; 255 solo con llave
+    int lockLevel(uint32_t ref) override;     // 0 sin cerradura; 1-100; 255 solo con llave
     void unlock(uint32_t ref);
     std::string editorIdOf(uint32_t id) const { return name(id); }
+
+    // ---- Sistemas del jugador (src/world/world_player.cpp)
+    bool alwaysPersuade = false;              // los retos de Conversación salen siempre (piloto de f3info)
+    double radiation() const { return radsNow_; }  // rads/s que recibe ahora, para el medidor
+    // WorldServices
+    std::vector<Place> places() override;
+    bool playerOnMap(float pos[3], float& yaw) override;
+    void passHours(double hours, bool sleeping) override;
+    std::string clock() override;
+    std::vector<Station> stations() override;
+    uint32_t station() const override { return x_.station; }
+    void tune(uint32_t ref) override;
+    uint32_t merchantStock(uint32_t merchant) override;
+    int itemValue(uint32_t form) override;
+    bool jammed(uint32_t ref) override;
+    void lockPicked(uint32_t ref) override;
+    void lockBroken(uint32_t ref) override;
+    int terminalOf(uint32_t ref) override;
+    void terminalDone(uint32_t ref, bool hacked) override;
+    void dropItem(uint32_t form, int count, float condition) override;
 
     // WorldHost
     double call(const ScriptCall& c) override;
@@ -261,6 +286,8 @@ public:
     double actorValue(uint32_t ref, int av) override { return hooks_.actors->getAV(ref, av); }
     std::string editorId(uint32_t form) override { return name(form); }
     bool navStep(uint32_t actor, const float from[3], const float to[3], float next[3]) override;
+    bool conditions(const std::vector<Condition>& c, uint32_t subject, uint32_t target) override;
+    WorldServices* services() override { return this; }
 
     // WorldEvents
     void actorDied(uint32_t ref, uint32_t killer) override;
@@ -269,6 +296,10 @@ public:
     void combatEnded(uint32_t ref) override;
     void grabbed(uint32_t ref, bool grab) override;
     void actorMoved(uint32_t ref, const float pos[3], float yaw) override;
+    void healthGone(uint32_t ref, uint32_t cause) override;
+    void perkStage(uint32_t quest, int stage) override;
+    void effectScript(uint32_t ref, uint32_t instance, uint32_t script, int block, float seconds) override;
+    void paralyzed(uint32_t ref, bool on) override;
 
 private:
     struct RefState {
@@ -428,9 +459,43 @@ private:
         std::map<uint32_t, bool> zoneRespawns;
         bool canTravel = true, powerArmor = false, forceSneak = false;
         double sleepHours = 0;
+        std::set<uint32_t> jammed, hacked, failedSpeech;  // cerraduras y terminales inservibles; pirateados; retos fallados
+        std::map<uint32_t, int> broadcast;           // emisora -> emite o no (SetBroadcastState)
+        std::map<uint32_t, std::pair<int, float>> dropped;  // lo que ha soltado el jugador: cuántos y en qué estado
+        uint32_t station = 0, outsideWorld = 0;      // radio; último sitio del exterior donde ha estado
+        float outsidePos[3] = {0, 0, 0};
         template <class A>
         void persist(A& a);
     } x_;
+    // Sistemas del jugador (world_player.cpp)
+    bool tryTerminal(uint32_t id);
+    bool isBed(uint32_t base);
+    void rewardKill(uint32_t id, uint32_t killer);
+    void runPlayer(float dt);
+    int speechChance(const DialogInfo& in);
+    uint32_t infoFor(uint32_t topic, uint32_t speaker, uint32_t target);
+    std::string challengeTag(const DialogInfo& in);
+    bool speechFails(uint32_t speaker, uint32_t topic);
+    struct Emitter { uint32_t ref = 0, at = 0; float range = 0; int type = 0; };  // XRDO
+    struct Radio {
+        uint32_t info = 0;
+        size_t response = 0;
+        std::vector<uint32_t> next;   // temas con los que sigue
+        float left = 0, check = 10;
+        bool lost = false;
+    } radio_;
+    void readStations();
+    float signalOf(const Emitter& e);
+    void radioTopic(uint32_t ref, uint32_t topic);
+    bool radioPick(uint32_t topic);
+    void radioLine();
+    void runRadio(float dt);
+    std::vector<Emitter> emitters_;
+    bool stationsRead_ = false;
+    std::unordered_map<uint32_t, std::pair<float, float>> radiation_;  // marca -> rads/s, radio
+    float playerTimer_ = 0, effectSeconds_ = 0;
+    double radsNow_ = 0;
+    std::mt19937 dice_{4177};
     struct Roam {
         float goal[3] = {0, 0, 0};
         float wait = 0;

@@ -107,6 +107,8 @@ public:
     // ARMO puestas, en orden (para montar el cuerpo)
     std::vector<uint32_t> equippedArmor(ItemDb& db) const;
     uint32_t equippedWeapon(ItemDb& db) const;
+    float condition(uint32_t form) const;
+    void setCondition(uint32_t form, float c);
     const std::vector<InvEntry>& items() const { return items_; }
 
 private:

@@ -72,7 +72,7 @@ const ItemInfo* ItemDb::item(uint32_t form) {
             if (in.noteType == 3 && s.size == 4) in.noteTopic = rd32(s.data);
             else in.text = cp1252ToUtf8(s.data, s.size);
         } else if (s.type == fourcc("SNAM") && t == fourcc("NOTE") && s.size >= 4) in.noteSpeaker = rd32(s.data);
-        else if (s.type == fourcc("DNAM") && s.size >= 2 && t == fourcc("ARMO")) in.dr = float(int16_t(rd16(s.data)));
+        else if (s.type == fourcc("DNAM") && s.size >= 2 && t == fourcc("ARMO")) in.dr = float(int16_t(rd16(s.data))) / 100;
         else if (s.type == fourcc("DATA")) {
             if (t == fourcc("WEAP") && s.size >= 15) {
                 in.value = int32_t(rd32(s.data));
@@ -223,6 +223,7 @@ int Inventory::add(uint32_t form, int count, float condition) {
     for (InvEntry& e : items_)
         if (e.form == form) {
             e.count += count;
+            e.condition = std::max(e.condition, condition);  // el montón vale lo que la mejor
             return count;
         }
     items_.push_back({form, count, false, condition});
@@ -315,6 +316,17 @@ uint32_t Inventory::equippedWeapon(ItemDb& db) const {
         if (e.equipped)
             if (const ItemInfo* in = db.item(e.form); in && in->kind == ItemKind::Weapon) return e.form;
     return 0;
+}
+
+float Inventory::condition(uint32_t form) const {
+    for (const InvEntry& e : items_)
+        if (e.form == form) return e.condition;
+    return 1;
+}
+
+void Inventory::setCondition(uint32_t form, float c) {
+    for (InvEntry& e : items_)
+        if (e.form == form) e.condition = std::clamp(c, 0.0f, 1.0f);
 }
 
 }  // namespace f3

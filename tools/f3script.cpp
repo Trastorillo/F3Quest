@@ -497,6 +497,34 @@ void printCounts(const std::map<std::string, int>& counts) {
 
 }  // namespace
 
+
+// El piloto contesta a los menús del jugador: sube de nivel, abre cerraduras y terminales (sin fallar) y compra nada.
+// false: es de los que se cierran sin más
+static bool pilotMenu(f3::CharacterSystem& cs, f3::GameWorld& world, const f3::EsmFile& esm, float t) {
+    using M = f3::CharacterMenus;
+    const uint32_t ref = cs.menus().target();
+    switch (cs.menus().kind()) {
+        case M::kLevelUp: {
+            cs.autoLevelUp();
+            std::string perks;
+            for (const auto& [id, rank] : cs.perkRanks()) perks += " " + cs.effects().perk(id)->edid + ":" + std::to_string(rank);
+            std::printf("[%6.2f]   (piloto) sube al nivel %d; ventajas:%s\n", t, cs.player().level(), perks.c_str());
+            break;
+        }
+        case M::kLockpick:
+            std::printf("[%6.2f]   (piloto) abre la cerradura de %s con la ganzúa\n", t, formName(esm, ref).c_str());
+            world.lockPicked(ref);
+            break;
+        case M::kHack:
+            std::printf("[%6.2f]   (piloto) piratea %s\n", t, formName(esm, ref).c_str());
+            world.terminalDone(ref, true);
+            break;
+        default: return false;
+    }
+    cs.closeMenu();
+    return true;
+}
+
 int scriptCommand(const std::string& cmd, int argc, char** argv) {
     static const std::set<std::string> mine = {"quests", "quest", "script", "dialog", "opderive", "opcount",
                                                "scriptcheck", "usos", "etapa", "partida", "vmcheck", "refs", "pack", "info"};
@@ -582,6 +610,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             h.character = &character;
             h.race = race.get();
             world.setHooks(h);
+            world.alwaysPersuade = true;
         }
         float charMenuTime = 0;
         if (!loadFrom.empty()) {
@@ -789,7 +818,9 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 character.tick(step);
                 if (character.menus().open()) {
                     charMenuTime += step;
-                    if (charMenuTime > 1.0f) {
+                    if (charMenuTime > 1.0f && pilotMenu(character, world, esm, view.t)) {
+                        charMenuTime = 0;
+                    } else if (charMenuTime > 1.0f) {
                         std::printf("[%6.2f]   (piloto) cierra el menú del personaje\n", view.t);
                         if (uint32_t box = character.menus().container()) {  // se lo lleva todo
                             std::vector<uint32_t> forms;

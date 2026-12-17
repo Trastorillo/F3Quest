@@ -14,7 +14,7 @@ uint32_t rd32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (ui
 
 }  // namespace
 
-CharacterSystem::CharacterSystem(const EsmFile& esm) : esm_(esm), items_(esm), menus_(*this) {}
+CharacterSystem::CharacterSystem(const EsmFile& esm) : esm_(esm), items_(esm), menus_(*this), effects_(esm) {}
 
 bool CharacterSystem::load(std::string* error) { return statsDb_.load(esm_, error); }
 
@@ -71,8 +71,14 @@ CharacterSystem::Actor& CharacterSystem::actor(uint32_t ref, uint32_t base) {
     if (!a.invInit) {
         a.invInit = true;
         int lv = ref == kPlayerRef ? 1 : currentSpawn().level;  // las listas miran el nivel del jugador
-        for (const auto& [form, n] : items_.contents(a.base, lv)) a.inv.add(form, n);
+        uint32_t h = ref * 2654435761u;
+        for (const auto& [form, n] : items_.contents(a.base, lv)) {
+            h = h * 1664525u + 1013904223u;
+            // Lo del Yermo está gastado: entre el 35 % y el 85 % (lo del jugador, nuevo)
+            a.inv.add(form, n, ref == kPlayerRef ? 1.0f : 0.35f + 0.5f * float(h >> 16) / 65535.0f);
+        }
         a.inv.autoEquip(items_);
+        dirtyMagic_.insert(ref);
     }
     return a;
 }
@@ -84,6 +90,16 @@ Inventory& CharacterSystem::inventory(uint32_t ref, uint32_t base) { return acto
 
 double CharacterSystem::getAV(uint32_t ref, int a) {
     if (a == av::InventoryWeight) return inventory(ref).weight(items_);
+    if (a == av::DamageResist) {  // la de la ropa, según su estado
+        Actor& ac = actor(ref);
+        const double lo = statsDb_.gmst("fArmorRatingBase", 0.2f), hi = statsDb_.gmst("fArmorRatingMax", 1);
+        double dr = ac.stats.get(a);
+        for (const InvEntry& e : ac.inv.items())
+            if (e.equipped)
+                if (const ItemInfo* in = items_.item(e.form); in && in->dr > 0) dr += in->dr * (lo + (hi - lo) * e.condition);
+        return std::min(dr, double(statsDb_.gmst("fMaxArmorRating", 85)));
+    }
+    if (a == av::CarryWeight && ref == kPlayerRef) return perkValue(entry::MaxCarry, stats(ref).get(a));
     return stats(ref).get(a);
 }
 double CharacterSystem::getBaseAV(uint32_t ref, int a) { return stats(ref).base(a); }
@@ -157,7 +173,9 @@ double CharacterSystem::miscStat(int index) {
 void CharacterSystem::modMiscStat(int index, double delta) { misc_[index] += delta; }
 
 void CharacterSystem::rewardXP(int xp) {
+    xp = int(perkValue(entry::Experience, xp) + 0.5);
     int up = player().addXP(xp);
+    pendingLevels_ += up;
     trace("  (personaje) +" + std::to_string(xp) + " PE");
     if (up) notice("Nivel " + std::to_string(player().level()));
     menus_.touch();
@@ -314,31 +332,6 @@ bool CharacterSystem::hasNote(uint32_t note) {
     return std::find(noteList_.begin(), noteList_.end(), note) != noteList_.end();
 }
 
-void CharacterSystem::applyEffects(uint32_t ref, const ItemInfo& in) {
-    for (const ItemEffect& e : in.effects) {
-        if (e.av < 0 || e.av >= av::Count) continue;
-        double amount = e.magnitude;
-        if (e.detrimental) {
-            if (e.duration > 0 && e.recover) {
-                modAV(ref, e.av, -amount);
-                temps_.push_back({ref, e.av, -amount, float(e.duration)});
-            } else {
-                damageAV(ref, e.av, amount * std::max(1, e.duration));
-            }
-        } else if (e.av == av::Health || (e.av >= av::PerceptionCondition && e.av <= av::BrainCondition)) {
-            // Curar: lo que dure, de golpe
-            restoreAV(ref, e.av, amount * std::max(1, e.duration));
-        } else if (e.av == av::RadiationRads) {
-            damageAV(ref, e.av, amount);  // RadAway & co. llevan magnitud que resta rads como "dañino" o no
-        } else if (e.duration > 0) {
-            modAV(ref, e.av, amount);
-            temps_.push_back({ref, e.av, amount, float(e.duration)});
-        } else {
-            restoreAV(ref, e.av, amount);
-        }
-    }
-}
-
 bool CharacterSystem::useItem(uint32_t form) {
     Actor& p = actor(kPlayerRef);
     const ItemInfo* in = items_.item(form);
@@ -358,16 +351,17 @@ bool CharacterSystem::useItem(uint32_t form) {
             }
             return true;
         case ItemKind::Aid:
-            applyEffects(kPlayerRef, *in);
             p.inv.remove(form, 1);
+            cast(kPlayerRef, form);
             notice(in->name + " (usado)");
             menus_.touch();
             return true;
         case ItemKind::Book:
             if (in->bookSkill >= 0) {
-                setAV(kPlayerRef, in->bookSkill, getBaseAV(kPlayerRef, in->bookSkill) + 1);
+                setAV(kPlayerRef, in->bookSkill, getBaseAV(kPlayerRef, in->bookSkill) + perkValue(entry::BookSkill, 1));
                 p.inv.remove(form, 1);
-                notice(statsDb_.name(in->bookSkill) + " +1");
+                modMiscStat(15, 1);
+                notice(statsDb_.name(in->bookSkill) + " +" + std::to_string(int(perkValue(entry::BookSkill, 1))));
                 menus_.touch();
                 return true;
             }
@@ -389,8 +383,9 @@ int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toP
     if (n < 0 || n > have) n = have;
     if (n <= 0) return 0;
     bool wasEq = !toPlayer && from.equipped(form) && n == have;
+    const float condition = from.condition(form);
     from.remove(form, n);
-    to.add(form, n);
+    to.add(form, n, condition);
     if (wasEq) outfitChanged(kPlayerRef);
     if (wasEq) itemEvent(kPlayerRef, form, WorldEvents::kUnequipped);
     itemEvent(toPlayer ? kPlayerRef : container, form, WorldEvents::kAdded);
@@ -430,6 +425,7 @@ CharacterSystem::Activation CharacterSystem::activate(uint32_t ref, uint32_t bas
 }
 
 void CharacterSystem::tick(float dt) {
+    tickEffects(dt);
     for (size_t i = 0; i < temps_.size();) {
         TempEffect& t = temps_[i];
         t.left -= dt;
@@ -456,6 +452,23 @@ bool CharacterSystem::open(GameMenu menu, int arg, std::function<void()> done) {
             if (!pipBoyAvailable()) return false;
             menus_.openPipBoy();
             break;
+        case GameMenu::kMap:
+            if (!pipBoyAvailable()) return false;
+            menus_.openMap();
+            break;
+        case GameMenu::kLevelUp:
+            if (pendingLevels_ <= 0) return false;
+            menus_.openLevelUp();
+            break;
+        case GameMenu::kLockpick:
+            if (!menus_.openLock(uint32_t(arg))) return false;
+            break;
+        case GameMenu::kHack:
+            if (!menus_.openHack(uint32_t(arg))) return false;
+            break;
+        case GameMenu::kBarter: menus_.openBarter(uint32_t(arg)); break;
+        case GameMenu::kRepair: menus_.openRepair(uint32_t(arg)); break;
+        case GameMenu::kWait: menus_.openWait(arg == 1); break;
         default:
             return false;
     }

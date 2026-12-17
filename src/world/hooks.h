@@ -36,6 +36,45 @@ class SaveReader;
 
 constexpr uint32_t kHookPlayerRef = 0x14;
 
+struct Condition;  // src/world/quest.h
+
+// Lo que los menús del personaje (mapa, esperar, radio, comercio, cerraduras, terminales) piden al mundo.
+// Lo implementa GameWorld (src/world/world_player.cpp).
+class WorldServices {
+public:
+    virtual ~WorldServices() = default;
+    struct Place {
+        uint32_t ref = 0;
+        std::string name;
+        int type = 0, state = 0;        // 1 señalado, 2 descubierto
+        float pos[3] = {0, 0, 0};
+    };
+    struct Station {
+        uint32_t ref = 0;
+        std::string name;
+        float signal = 1;               // 0-1
+    };
+    virtual std::vector<Place> places() = 0;
+    virtual bool playerOnMap(float pos[3], float& yaw) = 0;  // false: dentro de un interior
+    virtual bool canFastTravel(std::string* why) = 0;
+    virtual bool fastTravel(uint32_t place) = 0;
+    virtual bool canWait(std::string* why) = 0;
+    virtual void passHours(double hours, bool sleeping) = 0;
+    virtual std::string clock() = 0;                          // "14:30, día 3"
+    virtual std::vector<Station> stations() = 0;
+    virtual uint32_t station() const = 0;                     // la que suena (0: apagada)
+    virtual void tune(uint32_t ref) = 0;
+    virtual uint32_t merchantStock(uint32_t merchant) = 0;    // de dónde sale lo que vende (él mismo, si no tiene caja)
+    virtual int itemValue(uint32_t form) = 0;                 // valor que le ha puesto un guion (-1: el suyo)
+    virtual int lockLevel(uint32_t ref) = 0;                  // 0 abierta, 1-100, 255 solo con llave
+    virtual bool jammed(uint32_t ref) = 0;                    // cerradura o terminal que ya no se puede intentar
+    virtual void lockPicked(uint32_t ref) = 0;
+    virtual void lockBroken(uint32_t ref) = 0;                // al forzarla mal: ya no se puede con ganzúa
+    virtual int terminalOf(uint32_t ref) = 0;                 // -1 abierto, 0-100 de Ciencia, 255 contraseña
+    virtual void terminalDone(uint32_t ref, bool hacked) = 0; // true: abierto; false: bloqueado
+    virtual void dropItem(uint32_t form, int count, float condition) = 0;  // aparece a los pies del jugador
+};
+
 // Lo que los sistemas pueden preguntar al mundo (lo implementa GameWorld)
 class WorldQuery {
 public:
@@ -66,6 +105,13 @@ public:
     // Valor de actor (pasa por ActorHooks); comodidad para el combate
     virtual double actorValue(uint32_t ref, int av) = 0;
     virtual std::string editorId(uint32_t form) = 0;
+    // Condiciones de los datos (ventajas, efectos) sobre un personaje y, si la hay, su víctima
+    virtual bool conditions(const std::vector<Condition>& c, uint32_t subject, uint32_t target) {
+        (void)c; (void)subject; (void)target;
+        return true;
+    }
+    virtual WorldServices* services() { return nullptr; }
+    virtual bool playerSneaking() const { return false; }
     // Navegación (src/world/navmesh): hacia dónde tiene que andar ahora un personaje que está en from para llegar a
     // to sin atravesar paredes. false: no hay malla o no hay camino (que vaya recto).
     virtual bool navStep(uint32_t actor, const float from[3], const float to[3], float next[3]) {
@@ -94,6 +140,16 @@ public:
     // Un objeto pasa a llevarlo alguien, se lo pone, se lo quita o lo suelta: los bloques de su guion
     enum ItemEvent { kAdded = 3, kEquipped = 4, kUnequipped = 5, kDropped = 6 };
     virtual void itemEvent(uint32_t owner, uint32_t item, ItemEvent what) { (void)owner; (void)item; (void)what; }
+    // Se ha quedado sin salud por algo que no es un golpe (veneno, radiación, un guion): muere, salvo los esenciales
+    virtual void healthGone(uint32_t ref, uint32_t cause) { (void)ref; (void)cause; }
+    // Ventaja que pone una etapa de misión
+    virtual void perkStage(uint32_t quest, int stage) { (void)quest; (void)stage; }
+    // Guion de un efecto de magia: block 17 empieza, 18 acaba, 19 sigue. instance: sus variables
+    virtual void effectScript(uint32_t ref, uint32_t instance, uint32_t script, int block, float seconds) {
+        (void)ref; (void)instance; (void)script; (void)block; (void)seconds;
+    }
+    // Efecto que deja sin moverse a un personaje (parálisis)
+    virtual void paralyzed(uint32_t ref, bool on) { (void)ref; (void)on; }
     // El jugador pone una holocinta en el Pip-Boy: suena (NOTE de voz: su tema de diálogo)
     virtual void notePlayed(uint32_t note) { (void)note; }
 };
@@ -120,6 +176,28 @@ public:
     // Ajuste del juego (GMST) por su nombre; fallback si no está
     virtual double gameSetting(const std::string& name, double fallback) { (void)name; return fallback; }
     virtual double xpForNextLevel() { return 0; }
+    // Niveles subidos que el jugador aún no ha repartido (menú de subir de nivel)
+    virtual bool levelUpPending() { return false; }
+    // Radiación que recibe alguien (antes de su resistencia)
+    virtual void radiate(uint32_t ref, double rads) { (void)ref; (void)rads; }
+
+    // ---- Combate: lo que cambian las habilidades, el estado del arma, la ropa y las ventajas
+    struct HitInfo {
+        uint32_t attacker = 0, target = 0, weapon = 0;
+        bool melee = false;
+        bool sneak = false;    // el objetivo no se lo espera
+        double damage = 0;     // entra: el del arma; sale: el que se quita de la salud
+        double critDamage = 0, critChance = 0;  // del arma: daño y multiplicador de la probabilidad
+        bool critical = false;                   // sale
+        double limb = 1;       // sale: multiplicador de las partes del cuerpo
+    };
+    virtual void hit(HitInfo& h) { (void)h; }
+    // Dispersión (grados) con la habilidad del que dispara; def: la que tendría sin este enchufe
+    virtual double weaponSpread(uint32_t who, uint32_t weapon, double minSpread, double spread, double def) {
+        (void)who; (void)weapon; (void)minSpread; (void)spread;
+        return def;
+    }
+    virtual void weaponFired(uint32_t who, uint32_t weapon) { (void)who; (void)weapon; }  // se desgasta
     // Esperar o dormir: pasan horas de golpe (efectos que se acaban; dormir cura)
     virtual void timePassed(double hours, bool sleeping) { (void)hours; if (sleeping) resetHealth(0x14); }
 
@@ -164,6 +242,9 @@ public:
     virtual void resetInventory(uint32_t ref) { items_.erase(ref); equipped_.erase(ref); }
     // El mundo lo ha devuelto a como estaba en los datos (celda restablecida): valores e inventario
     virtual void forget(uint32_t ref) { resetInventory(ref); }
+    // Estado (0-1) de un arma o una ropa que lleva
+    virtual float itemCondition(uint32_t ref, uint32_t item) { (void)ref; (void)item; return 1; }
+    virtual void setItemCondition(uint32_t ref, uint32_t item, float c) { (void)ref; (void)item; (void)c; }
     // El Pip-Boy (ResetPipboyManager, PipBoyRadioOff): avisos sin efecto por defecto
     virtual void pipboyReset() {}
     virtual void pipboyRadioOff() {}
@@ -226,6 +307,8 @@ public:
     virtual bool lineOfSight(uint32_t a, uint32_t b) { (void)a; (void)b; return true; }
     // Un personaje dispara su arma (FireWeapon, UseWeapon) hacia target (0: hacia delante)
     virtual void fireWeapon(uint32_t actor, uint32_t weapon, uint32_t target) { (void)actor; (void)weapon; (void)target; }
+    // El jugador se ha quedado sin salud sin que nadie le pegue
+    virtual void playerDies() { if (actors) actors->resetHealth(kHookPlayerRef), actors->restoreAV(kHookPlayerRef, 54, 1000); }
 
     virtual void save(SaveWriter& w);
     virtual bool load(SaveReader& r);

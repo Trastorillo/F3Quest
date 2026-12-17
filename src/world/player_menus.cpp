@@ -1,0 +1,497 @@
+// Menús del jugador que llegan con el Yermo: subir de nivel, forzar cerraduras, piratear terminales, comerciar,
+// reparar, esperar y dormir, qué hacer con un objeto, y las páginas del Pip-Boy de mapa, radio, ventajas y efectos.
+// Son parte de CharacterMenus (char_menus.h). Los textos son nuestros; los nombres y descripciones, del ESM.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+#include "world/char_menus.h"
+#include "world/character.h"
+
+namespace f3 {
+namespace {
+
+std::string pad(int v) { return std::to_string(v); }
+
+// Palabras para las contraseñas, por dificultad (5 a 9 letras). Son nuestras.
+const std::vector<std::vector<const char*>> kWords = {
+    {"ARENA", "BARCO", "CABLE", "DATOS", "FUSIL", "GRANO", "HIELO", "LINEA", "METAL", "NORTE", "PLOMO", "RADIO", "TUNEL", "VIGIA"},
+    {"ACCESO", "BOTIJO", "CODIGO", "DISCOS", "ESCALA", "FRENOS", "GALERA", "HELICE", "MOTORES", "PUENTE", "RELOJES", "SENDAS", "TIMBRE", "VALVULA"},
+    {"ALMACEN", "BATERIA", "CAMINOS", "DEPOSITO", "ESTACION", "FABRICA", "GRANERO", "LAMPARA", "MARTILLO", "PALANCA", "REFUGIO", "SOLDADO", "TORNILLO", "VENTANA"},
+    {"ARCHIVOS", "BARRERAS", "CALDERAS", "DESCARGA", "ELEVADOR", "FRONTERA", "GENERADO", "LADRILLO", "MEDICINA", "PATRULLA", "REACTIVO", "SUBSUELO", "TERMINAL", "VOLCADOS"},
+    {"AUTOMATAS", "CENTINELA", "CONTADORES", "DIRECTIVA", "ENGRANAJE", "FRECUENCIA", "HIDRAULICO", "LABERINTO", "MECANISMO", "PROTOCOLO", "RESERVADO", "SECUENCIA", "TRANSISTOR", "VIGILANCIA"},
+};
+
+int alike(const std::string& a, const std::string& b) {
+    int n = 0;
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i) n += a[i] == b[i];
+    return n;
+}
+
+}  // namespace
+
+#define ADD_ROW(line, rowv)              \
+    do {                                 \
+        s.lines.push_back(line);         \
+        if (rows) rows->push_back(rowv); \
+    } while (0)
+
+WorldServices* CharacterMenus::world() const { return cs_.query ? cs_.query->services() : nullptr; }
+
+// ------------------------------------------------------------------ abrir
+
+void CharacterMenus::start(Kind k, uint32_t ref) {
+    kind_ = k;
+    container_ = ref;
+    sel_ = side_ = step_ = 0;
+    touch();
+}
+
+void CharacterMenus::openLevelUp() {
+    start(kLevelUp, 0);
+    points_.clear();
+}
+
+bool CharacterMenus::openLock(uint32_t ref) {
+    WorldServices* w = world();
+    if (!w) return false;
+    const int level = w->lockLevel(ref) <= 1 ? 0 : w->lockLevel(ref);
+    if (w->jammed(ref) && cs_.perkValue(entry::RetryLock, 0) <= 0) {
+        cs_.tell("La cerradura está rota");
+        return false;
+    }
+    if (cs_.getAV(CharacterSystem::kPlayerRef, av::Lockpick) < level) {
+        cs_.tell("Cerradura: hace falta " + pad(level) + " de " + cs_.statsDb().name(av::Lockpick));
+        return false;
+    }
+    if (!cs_.playerInventory().count(CharacterSystem::kLockpick)) {
+        cs_.tell("No tienes con qué forzarla");
+        return false;
+    }
+    start(kLockpick, ref);
+    level_ = level;
+    target_ = 10 + int(cs_.random() * 160);
+    pin_ = 90;
+    pinLife_ = 1;
+    turned_ = -1;
+    return true;
+}
+
+bool CharacterMenus::openHack(uint32_t ref) {
+    WorldServices* w = world();
+    const int level = w ? w->terminalOf(ref) : -1;
+    if (level < 0 || level > 100) return false;
+    if (w->jammed(ref) && cs_.perkValue(entry::RetryTerminal, 0) <= 0) return false;
+    if (cs_.getAV(CharacterSystem::kPlayerRef, av::Science) < level) {
+        cs_.tell("Terminal: hace falta " + pad(level) + " de " + cs_.statsDb().name(av::Science));
+        return false;
+    }
+    start(kHack, ref);
+    level_ = level;
+    tries_ = 4;
+    // Todas las palabras, del mismo largo
+    std::vector<std::string> all;
+    const std::vector<const char*>& group = kWords[size_t(std::clamp(level / 25, 0, 4))];
+    const size_t len = std::string(group.front()).size();
+    for (const char* p : group)
+        if (std::string(p).size() == len) all.push_back(p);
+    for (size_t i = all.size(); i > 1; --i) std::swap(all[i - 1], all[size_t(cs_.random() * double(i)) % i]);
+    // Cuanta más Ciencia sobre, menos palabras
+    const double over = cs_.getAV(CharacterSystem::kPlayerRef, av::Science) - level;
+    all.resize(std::min(all.size(), size_t(std::max(6, 12 - int(over / 12)))));
+    words_ = all;
+    tried_.clear();
+    target_ = int(cs_.random() * double(words_.size())) % int(words_.size());
+    return true;
+}
+
+void CharacterMenus::openBarter(uint32_t merchant) { start(kBarter, merchant); }
+void CharacterMenus::openRepair(uint32_t who) { start(kRepair, who); }
+
+void CharacterMenus::openWait(bool sleeping) {
+    start(kWait, 0);
+    sleeping_ = sleeping;
+    hours_ = sleeping ? 8 : 1;
+}
+
+void CharacterMenus::openMap() {
+    openPipBoy();
+    tab_ = 2;
+    subtab_[2] = kSubMap;
+    touch();
+}
+
+// ------------------------------------------------------------------ pulsaciones
+
+// true: lo ha atendido un menú de aquí
+bool CharacterMenus::inputPlayer(MenuInput in, const Row* row) {
+    const bool left = in == MenuInput::Left, right = in == MenuInput::Right, ok = in == MenuInput::Accept;
+    if (item_) {  // qué hacer con un objeto del Pip-Boy
+        if (in == MenuInput::Back || in == MenuInput::Alt) item_ = 0, sel_ = itemSel_;
+        else if (ok && row) {
+            const uint32_t form = item_;
+            item_ = 0;
+            sel_ = itemSel_;
+            if (row->index == 0) cs_.useItem(form);
+            else if (row->index == 1) cs_.repairOwn(form);
+            else cs_.dropItem(form);
+            clampSelection();
+        }
+        return true;
+    }
+    switch (kind_) {
+        case kPipBoy: {
+            if (in == MenuInput::Alt && row && row->kind == kRowItem) {
+                itemSel_ = sel_;
+                item_ = row->id;
+                sel_ = 0;
+                return true;
+            }
+            if (!ok || !row) return false;
+            WorldServices* w = world();
+            if (row->kind == kRowWait) {
+                std::string why;
+                if (w && w->canWait(&why)) openWait(false);
+                else cs_.tell(why.empty() ? "Ahora no puedes esperar" : why);
+                return true;
+            }
+            if (row->kind == kRowPlace && w) {
+                std::string why;
+                if (!row->index) cs_.tell("Aún no has estado allí");
+                else if (!w->canFastTravel(&why)) cs_.tell(why);
+                else {
+                    const uint32_t place = row->id;
+                    cs_.closeMenu();
+                    w->fastTravel(place);
+                }
+                return true;
+            }
+            if (row->kind == kRowStation && w) {
+                w->tune(row->id == w->station() ? 0 : row->id);
+                return true;
+            }
+            return false;
+        }
+        case kLevelUp: {
+            if (step_ == 0) {
+                int used = 0;
+                for (const auto& [a, n] : points_) used += n;
+                if (row && row->kind == kRowSkill && (left || right || ok)) {
+                    int& n = points_[row->index];
+                    if (left && n > 0) --n;
+                    if (!left && used < cs_.skillPoints() && cs_.player().base(row->index) + n < 100) ++n;
+                } else if (ok && row && row->kind == kRowDone && pointsLeft() == 0) {
+                    step_ = 1;
+                    sel_ = 0;
+                    if (cs_.perkChoices().empty()) finishLevel(0);
+                }
+            } else if (ok && row && row->kind == kRowPerk) {
+                finishLevel(row->id);
+            } else if (in == MenuInput::Back) {
+                step_ = 0;
+                sel_ = 0;
+            }
+            return true;
+        }
+        case kLockpick: inputLock(in, row); return true;
+        case kHack: {
+            if (in == MenuInput::Back) cs_.closeMenu();
+            if (!ok || !row || tried_.count(row->index)) return true;
+            WorldServices* w = world();
+            const uint32_t ref = container_;
+            if (row->index == target_) {
+                if (w) w->terminalDone(ref, true);
+                cs_.closeMenu();
+                return true;
+            }
+            tried_.insert(row->index);
+            if (--tries_ <= 0) {
+                if (w && cs_.perkValue(entry::RetryTerminal, 0) <= 0) w->terminalDone(ref, false);
+                cs_.tell("Terminal bloqueado");
+                cs_.closeMenu();
+            }
+            return true;
+        }
+        case kBarter:
+            if (left || right || in == MenuInput::NextTab) side_ = 1 - side_, sel_ = 0;
+            else if (ok && row) cs_.trade(container_, row->id, side_ == 0);
+            else if (in == MenuInput::Back) {
+                cs_.closeMenu();
+                return true;
+            }
+            clampSelection();
+            return true;
+        case kRepair:
+            if (ok && row) cs_.repairBy(row->id, container_);
+            else if (in == MenuInput::Back) {
+                cs_.closeMenu();
+                return true;
+            }
+            clampSelection();
+            return true;
+        case kWait: {
+            if (left || right) hours_ = std::clamp(hours_ + (right ? 1 : -1), 1, 24);
+            else if (in == MenuInput::Back) cs_.closeMenu();
+            else if (ok) {
+                WorldServices* w = world();
+                const int h = hours_;
+                const bool sleep = sleeping_;
+                cs_.closeMenu();
+                if (w) w->passHours(h, sleep);
+            }
+            return true;
+        }
+        default: return false;
+    }
+}
+
+int CharacterMenus::pointsLeft() const {
+    int used = 0;
+    bool room = false;
+    for (const auto& [a, n] : points_) used += n;
+    for (int a = av::Barter; a <= av::Unarmed; ++a) {
+        auto it = points_.find(a);
+        if (av::usedSkill(a) && cs_.player().base(a) + (it == points_.end() ? 0 : it->second) < 100) room = true;
+    }
+    return room ? cs_.skillPoints() - used : 0;
+}
+
+void CharacterMenus::finishLevel(uint32_t perk) {
+    cs_.levelUp(points_, perk);
+    points_.clear();
+    step_ = sel_ = 0;
+    if (cs_.pendingLevels() <= 0) cs_.closeMenu();
+}
+
+void CharacterMenus::inputLock(MenuInput in, const Row* row) {
+    if (in == MenuInput::Left || in == MenuInput::Right) {
+        pin_ = std::clamp(pin_ + (in == MenuInput::Right ? 4 : -4), 0, 180);
+        turned_ = -1;
+        return;
+    }
+    if (in == MenuInput::Back) {
+        cs_.closeMenu();
+        return;
+    }
+    if (in != MenuInput::Accept || !row) return;
+    WorldServices* w = world();
+    const double skill = cs_.getAV(CharacterSystem::kPlayerRef, av::Lockpick);
+    if (row->index == 1) {  // forzarla por las bravas: o se abre, o se rompe
+        if (cs_.random() * 100 < std::clamp(30 + (skill - level_) * 0.7, 10.0, 95.0)) {
+            if (w) w->lockPicked(container_);
+        } else {
+            if (w) w->lockBroken(container_);
+            cs_.tell("La has roto");
+        }
+        cs_.closeMenu();
+        return;
+    }
+    // Girar: cuanto más cerca del punto bueno, más gira
+    const double sweet = 4 + std::max(0.0, skill - level_) * 0.12, d = std::abs(pin_ - target_);
+    if (d <= sweet) {
+        if (w) w->lockPicked(container_);
+        cs_.tell("Cerradura abierta");
+        cs_.closeMenu();
+        return;
+    }
+    turned_ = int(std::clamp(1 - (d - sweet) / 60, 0.0, 0.95) * 100);
+    pinLife_ -= 0.25 + 0.002 * level_;
+    if (pinLife_ > 0) return;
+    cs_.removeItem(CharacterSystem::kPlayerRef, CharacterSystem::kLockpick, 1, true);
+    pinLife_ = 1;
+    cs_.tell("Se ha partido");
+    if (!cs_.playerInventory().count(CharacterSystem::kLockpick)) cs_.closeMenu();
+}
+
+// ------------------------------------------------------------------ pantallas
+
+// true: la pantalla es de aquí
+bool CharacterMenus::buildPlayer(MenuScreen& s, std::vector<Row>* rows) const {
+    StatsDb& db = cs_.statsDb();
+    if (kind_ == kPipBoy && item_) {
+        const ItemInfo* in = cs_.items().item(item_);
+        if (!in) return false;
+        s.title = in->name;
+        const bool worn = cs_.playerInventory().equipped(item_);
+        const bool wear = in->kind == ItemKind::Weapon || in->kind == ItemKind::Apparel;
+        MenuLine use{wear ? (worn ? "QUITARSELO" : "PONERSELO") : "USAR", ""};
+        ADD_ROW(use, (Row{kRowItem, item_, 0}));
+        if (cs_.canRepair(item_)) {
+            MenuLine fix{"REPARAR CON OTRO IGUAL", pad(int(cs_.repairLimit(CharacterSystem::kPlayerRef) * 100)) + "% MAX"};
+            ADD_ROW(fix, (Row{kRowItem, item_, 1}));
+        }
+        if (!in->quest) {
+            MenuLine drop{"SOLTAR", ""};
+            ADD_ROW(drop, (Row{kRowItem, item_, 2}));
+        }
+        s.footer = "A: ELEGIR   B: VOLVER";
+        return true;
+    }
+    switch (kind_) {
+        case kLevelUp: buildLevel(s, rows); return true;
+        case kLockpick: {
+            s.title = "FORZAR LA CERRADURA";
+            // Una regla con la ganzúa; debajo, cuánto ha girado la última vez
+            std::string bar(31, '-');
+            bar[size_t(pin_ * 30 / 180)] = '|';
+            s.lines.push_back({bar, "", false});
+            s.lines.push_back({"GIRO", turned_ < 0 ? "" : pad(turned_) + "%", false});
+            s.lines.push_back({"GANZUA", pad(std::max(0, int(pinLife_ * 100))) + "%", false});
+            s.lines.push_back({"TE QUEDAN", pad(cs_.playerInventory().count(CharacterSystem::kLockpick)), false});
+            ADD_ROW((MenuLine{"GIRAR", ""}), (Row{kRowDone, 0, 0}));
+            ADD_ROW((MenuLine{"FORZARLA (SE PUEDE ROMPER)", ""}), (Row{kRowDone, 0, 1}));
+            s.info.push_back("Mueve la ganzúa y prueba a girar: cuanto más gira, más cerca estás.");
+            s.footer = "STICK: MOVER   A: GIRAR   B: DEJARLO";
+            return true;
+        }
+        case kHack: {
+            s.title = "CONTRASEÑA";
+            for (size_t i = 0; i < words_.size(); ++i) {
+                MenuLine l{words_[i], ""};
+                if (tried_.count(int(i))) {
+                    l.dim = true;
+                    l.value = pad(alike(words_[i], words_[size_t(target_)])) + "/" + pad(int(words_[i].size()));
+                }
+                ADD_ROW(l, (Row{kRowDone, 0, int(i)}));
+            }
+            s.info.push_back("Cada fallo dice cuántas letras están en su sitio.");
+            s.footer = "INTENTOS: " + pad(tries_) + "   A: PROBAR   B: DEJARLO";
+            return true;
+        }
+        case kBarter: {
+            s.title = cs_.formName(cs_.baseOf(container_));
+            s.tabs = {"COMPRAR", "VENDER"};
+            s.tab = side_;
+            const Inventory& inv = side_ == 0 ? cs_.inventory(cs_.stockOf(container_)) : cs_.playerInventory();
+            int k = 0;
+            for (const InvEntry& e : inv.items()) {
+                const ItemInfo* in = cs_.items().item(e.form);
+                if (!in || !in->playable || in->quest || e.form == CharacterSystem::kCaps || in->kind == ItemKind::Note) continue;
+                MenuLine l;
+                l.text = in->name + (e.count > 1 ? " (" + pad(e.count) + ")" : "");
+                l.value = pad(cs_.price(e.form, e.condition, side_ == 0));
+                l.mark = side_ == 1 && e.equipped;
+                if (k++ == sel_) itemInfo(*in, &e, s.info);
+                ADD_ROW(l, (Row{kRowItem, e.form, 0}));
+            }
+            if (s.lines.empty()) s.lines.push_back({"(NADA)", "", false});
+            s.footer = "CHAPAS: TU " + pad(cs_.playerInventory().count(CharacterSystem::kCaps)) + "  EL " +
+                       pad(cs_.merchantCaps(container_));
+            return true;
+        }
+        case kRepair: {
+            s.title = "REPARAR";
+            for (const InvEntry& e : cs_.playerInventory().items()) {
+                const ItemInfo* in = cs_.items().item(e.form);
+                const int cost = in && in->playable ? cs_.repairCost(e.form, container_) : 0;
+                if (!cost) continue;
+                MenuLine l;
+                l.text = in->name + " " + pad(int(e.condition * 100)) + "%";
+                l.value = pad(cost);
+                ADD_ROW(l, (Row{kRowItem, e.form, 0}));
+            }
+            if (s.lines.empty()) s.lines.push_back({"(NADA QUE PUEDA ARREGLAR)", "", false});
+            s.info.push_back("Lo deja al " + pad(int(cs_.repairLimit(container_) * 100)) + "%");
+            s.footer = "CHAPAS: " + pad(cs_.playerInventory().count(CharacterSystem::kCaps)) + "  A: REPARAR  B: CERRAR";
+            return true;
+        }
+        case kWait: {
+            s.title = sleeping_ ? "DORMIR" : "ESPERAR";
+            if (WorldServices* w = world()) s.lines.push_back({"SON LAS", w->clock(), false});
+            ADD_ROW((MenuLine{sleeping_ ? "DORMIR HASTA DENTRO DE" : "ESPERAR", "< " + pad(hours_) + " H >"}), (Row{kRowDone, 0, 0}));
+            if (sleeping_) s.info.push_back("Dormir cura la salud y las heridas.");
+            s.footer = "STICK: HORAS   A: EMPEZAR   B: CERRAR";
+            return true;
+        }
+        default: break;
+    }
+    if (kind_ != kPipBoy) return false;
+    (void)db;
+    return false;
+}
+
+void CharacterMenus::buildLevel(MenuScreen& s, std::vector<Row>* rows) const {
+    StatsDb& db = cs_.statsDb();
+    ActorStats& p = cs_.player();
+    s.title = "NIVEL " + pad(p.level() - cs_.pendingLevels() + 1);
+    if (step_ == 0) {
+        int k = 0;
+        for (int a = av::Barter; a <= av::Unarmed; ++a) {
+            if (!av::usedSkill(a)) continue;
+            auto it = points_.find(a);
+            const int n = it == points_.end() ? 0 : it->second;
+            MenuLine l{db.name(a), "< " + pad(int(p.base(a)) + n) + (n ? " (+" + pad(n) + ")" : "") + " >"};
+            l.mark = p.tagged(a);
+            if (k++ == sel_)
+                if (std::string d = db.description(a); !d.empty()) s.info.push_back(d);
+            ADD_ROW(l, (Row{kRowSkill, 0, a}));
+        }
+        MenuLine done{"SEGUIR", ""};
+        done.dim = pointsLeft() != 0;
+        ADD_ROW(done, (Row{kRowDone, 0, 0}));
+        s.footer = "PUNTOS: " + pad(pointsLeft()) + "   STICK: REPARTIR";
+        return;
+    }
+    int k = 0;
+    for (uint32_t id : cs_.perkChoices()) {
+        const Perk* perk = cs_.effects().perk(id);
+        MenuLine l{perk->name, perk->ranks > 1 ? pad(cs_.perkRank(id)) + "/" + pad(perk->ranks) : ""};
+        if (k++ == sel_) s.info.push_back(perk->text);
+        ADD_ROW(l, (Row{kRowPerk, id, 0}));
+    }
+    s.footer = "ELIGE UNA VENTAJA   A: ELEGIR   B: ATRAS";
+}
+
+// Las páginas nuevas del Pip-Boy. true: es una de ellas
+bool CharacterMenus::buildPages(MenuScreen& s, std::vector<Row>* rows) const {
+    const int sub = subtab_[tab_];
+    if (tab_ == 0 && sub == kSubEffects) {
+        for (const auto& [name, what] : cs_.effectList()) ADD_ROW((MenuLine{name, what}), (Row{kRowInfo, 0, 0}));
+        if (s.lines.empty()) s.lines.push_back({"(NADA TE AFECTA)", "", false});
+        return true;
+    }
+    if (tab_ == 0 && sub == kSubPerks) {
+        int k = 0;
+        for (const auto& [id, rank] : cs_.perkRanks()) {
+            const Perk* p = cs_.effects().perk(id);
+            if (!p || p->hidden) continue;
+            if (k++ == sel_) s.info.push_back(p->text);
+            ADD_ROW((MenuLine{p->name, p->ranks > 1 ? pad(rank) + "/" + pad(p->ranks) : ""}), (Row{kRowInfo, id, 0}));
+        }
+        if (s.lines.empty()) s.lines.push_back({"(SIN VENTAJAS)", "", false});
+        return true;
+    }
+    WorldServices* w = world();
+    if (tab_ == 2 && sub == kSubRadio) {
+        if (w)
+            for (const WorldServices::Station& st : w->stations()) {
+                MenuLine l{st.name, pad(int(st.signal * 100)) + "%"};
+                l.mark = st.ref == w->station();
+                ADD_ROW(l, (Row{kRowStation, st.ref, 0}));
+            }
+        if (s.lines.empty()) s.lines.push_back({"(SIN SEÑAL)", "", false});
+        s.footer = "A: ESCUCHAR O APAGAR   B: CERRAR";
+        return true;
+    }
+    if (tab_ == 2 && sub == kSubMap) {
+        std::vector<WorldServices::Place> all = w ? w->places() : std::vector<WorldServices::Place>{};
+        float me[3] = {0, 0, 0}, yaw = 0;
+        if (w) w->playerOnMap(me, yaw);
+        auto far = [&](const WorldServices::Place& p) { return std::hypot(p.pos[0] - me[0], p.pos[1] - me[1]); };
+        std::sort(all.begin(), all.end(), [&](const auto& a, const auto& b) { return far(a) < far(b); });
+        for (size_t i = 0; i < all.size(); ++i) {
+            MenuLine l{all[i].name, pad(int(far(all[i]) / 70 + 0.5f)) + " m"};  // 70 unidades ~ 1 m
+            l.dim = all[i].state < 2;
+            ADD_ROW(l, (Row{kRowPlace, all[i].ref, all[i].state == 2 ? 1 : 0}));
+            s.map.push_back({all[i].pos[0], all[i].pos[1], int(i) == sel_ ? 2 : all[i].state == 2 ? 1 : 0});
+        }
+        if (w) s.map.push_back({me[0], me[1], 3, yaw});
+        if (s.lines.empty()) s.lines.push_back({"(NADA DESCUBIERTO)", "", false});
+        s.footer = "A: VIAJAR   B: CERRAR";
+        return true;
+    }
+    return false;
+}
+
+}  // namespace f3

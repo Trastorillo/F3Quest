@@ -8,6 +8,8 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <random>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -15,10 +17,12 @@
 
 #include "data/esm.h"
 #include "world/char_menus.h"
+#include "world/effects.h"
 #include "world/hooks.h"
 #include "world/inventory.h"
 #include "world/player_stats.h"
 #include "world/quest.h"
+#include "world/weapon.h"
 
 namespace f3 {
 
@@ -61,6 +65,26 @@ public:
     bool notePlayable(uint32_t note);
     void resetInventory(uint32_t ref) override;
     void forget(uint32_t ref) override;
+    // Efectos, ventajas, niveles y combate (src/world/character_effects.cpp)
+    bool hasPerk(uint32_t ref, uint32_t perk) override;
+    void addPerk(uint32_t perk) override;
+    void removePerk(uint32_t perk) override;
+    void addSpell(uint32_t ref, uint32_t spell) override;
+    void removeSpell(uint32_t ref, uint32_t spell) override;
+    bool hasSpell(uint32_t ref, uint32_t spell) override;
+    void castOnSelf(uint32_t ref, uint32_t spell) override { cast(ref, spell); }
+    void dispel(uint32_t ref, uint32_t spell) override;
+    bool hasMagicEffect(uint32_t ref, uint32_t mgef) override;
+    void timePassed(double hours, bool sleeping) override;
+    bool levelUpPending() override { return pendingLevels_ > 0; }
+    double xpForNextLevel() override { return player().xpForLevel(player().level() + 1); }
+    void radiate(uint32_t ref, double rads) override;
+    float itemCondition(uint32_t ref, uint32_t item) override { return inventory(ref).condition(item); }
+    void setItemCondition(uint32_t ref, uint32_t item, float c) override { inventory(ref).setCondition(item, c); }
+    void hit(HitInfo& h) override;
+    double weaponSpread(uint32_t who, uint32_t weapon, double minSpread, double spread, double def) override;
+    void weaponFired(uint32_t who, uint32_t weapon) override;
+
     double getPermanentAV(uint32_t ref, int a) override { return stats(ref).permanent(a); }
     void resetHealth(uint32_t ref) override { stats(ref).resetHealth(); }
     double gameSetting(const std::string& name, double fallback) override { return statsDb_.gmst(name, float(fallback)); }
@@ -104,6 +128,8 @@ public:
     void closeMenu();            // cierra el menú abierto (avisa al mundo si lo abrió él)
 
     // ---- Para la vista
+    void tell(const std::string& s) { notice(s); }
+    double random() { return roll(); }
     std::vector<std::string> takeNotices();  // "Pip-Boy 3000 añadido"... se vacía al leerlo
     bool takeBodyDirty();                    // la ropa del jugador ha cambiado: montar otra vez el cuerpo
     std::vector<uint32_t> playerOutfit();    // ARMO puestas, en orden (para buildPlayerBody)
@@ -111,6 +137,34 @@ public:
     bool playerFemale() const { return female_; }
     bool playerToddler() const { return toddler_; }
     bool playerYoung() const { return young_; }
+
+    // ---- Ventajas y niveles
+    EffectDb& effects() { return effects_; }
+    double perkValue(int point, double v, uint32_t target = 0, uint32_t weapon = 0);  // lo que cambian las del jugador
+    int perkRank(uint32_t perk) const { auto i = perks_.find(perk); return i == perks_.end() ? 0 : i->second; }
+    const std::map<uint32_t, int>& perkRanks() const { return perks_; }
+    bool perkAllowed(uint32_t perk);       // la puede coger ahora
+    std::vector<uint32_t> perkChoices();
+    int pendingLevels() const { return pendingLevels_; }
+    int skillPoints();                     // los que da subir de nivel
+    void levelUp(const std::map<int, int>& points, uint32_t perk);  // reparte uno de los niveles pendientes
+    void autoLevelUp();                    // sin menú (f3info): a las destacadas y la primera ventaja
+    std::vector<std::pair<std::string, std::string>> effectList();  // lo que le afecta ahora (para el Pip-Boy)
+    void cast(uint32_t ref, uint32_t source, uint32_t caster = 0);
+
+    // ---- Comercio, reparar y soltar
+    static constexpr uint32_t kCaps = 0xF, kLockpick = 0xA;
+    double itemWorth(uint32_t form, float condition);
+    int price(uint32_t form, float condition, bool buying);
+    bool trade(uint32_t merchant, uint32_t form, bool buying);  // una unidad
+    int merchantCaps(uint32_t merchant);
+    uint32_t stockOf(uint32_t merchant);   // de dónde sale lo que vende
+    float repairLimit(uint32_t who);       // hasta qué estado sabe reparar (0-1)
+    int repairCost(uint32_t form, uint32_t who);
+    bool repairBy(uint32_t form, uint32_t who);   // pagando
+    bool canRepair(uint32_t form);         // con otro igual
+    bool repairOwn(uint32_t form);
+    bool dropItem(uint32_t form);
 
     // ---- API
     ActorStats& stats(uint32_t ref, uint32_t base = 0);
@@ -141,6 +195,17 @@ private:
         bool invInit = false;
         uint32_t base = 0;
         std::set<uint32_t> locked;  // EquipItem ... 1: no se lo puede quitar
+        std::vector<std::pair<int, double>> perSecond;  // habilidades que curan o dañan sin parar (no se guarda)
+    };
+    // Efecto en marcha: el index-ésimo de source sobre ref
+    struct ActiveEffect {
+        uint32_t ref = 0, source = 0;
+        int index = 0;
+        float left = 0;            // segundos; < 0: mientras dure lo que lo pone (habilidad, ropa)
+        double amount = 0;
+        uint32_t instance = 0;     // variables de su guion
+        template <class A>
+        void persist(A& a);
     };
     struct TempEffect {
         uint32_t ref = 0;
@@ -153,8 +218,18 @@ private:
     Actor& actor(uint32_t ref, uint32_t base = 0);
     void notice(const std::string& s) { notices_.push_back(s); }
     void trace(const std::string& s) { if (log) log(s); }
-    void applyEffects(uint32_t ref, const ItemInfo& in);
-    void outfitChanged(uint32_t ref) { if (ref == kPlayerRef) bodyDirty_ = true; }
+    void outfitChanged(uint32_t ref) { if (ref == kPlayerRef) bodyDirty_ = true; dirtyMagic_.insert(ref); }
+    bool allowed(const std::vector<Condition>& c, uint32_t ref, uint32_t target = 0);
+    void refreshMagic(uint32_t ref);
+    void change(uint32_t ref, const Effect& e, double amount, int spellType);  // al momento
+    void hurt(uint32_t ref, double amount, uint32_t cause);
+    void startEffect(ActiveEffect a, const Effect& e);
+    void endEffect(const ActiveEffect& a);
+    void stopEffects(uint32_t ref, uint32_t source);
+    void tickEffects(float dt);
+    void wear(uint32_t ref, uint32_t form, double amount);
+    const WeaponStats* weaponStats(uint32_t form);
+    double roll() { return std::uniform_real_distribution<double>(0, 1)(dice_); }
 
     const EsmFile& esm_;
     StatsDb statsDb_;
@@ -165,6 +240,16 @@ private:
     std::vector<std::string> notices_;
     std::vector<uint32_t> noteList_;
     std::vector<TempEffect> temps_;
+    EffectDb effects_;
+    std::vector<ActiveEffect> active_;
+    std::set<uint32_t> addicted_;            // SPEL de abstinencia
+    int pendingLevels_ = 0;
+    uint32_t nextInstance_ = 0xFE000001;
+    std::set<uint32_t> dirtyMagic_;
+    std::unordered_map<uint32_t, WeaponStats> weapons_;
+    std::mt19937 dice_{20771};
+    float magicTimer_ = 0, secondTimer_ = 0, radsShown_ = 0;
+    int radStage_ = 0;
     std::unordered_map<int, double> misc_;
     std::vector<int> tagOrder_;  // orden de SetPlayerTagSkill (las más antiguas salen primero)
     bool bodyDirty_ = true;

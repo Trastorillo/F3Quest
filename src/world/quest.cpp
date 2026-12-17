@@ -202,6 +202,7 @@ void QuestDb::loadInfo(const EsmFile& esm, const Record& r, uint32_t topic) {
             d.nextSpeaker = s.data[1];
             d.flags = uint16_t(s.size >= 3 ? s.data[2] : 0) | uint16_t(s.size >= 4 ? s.data[3] << 8 : 0);
         } else if (t == fourcc("QSTI")) d.quest = fid(s);
+        else if (t == fourcc("DNAM") && s.size >= 1) d.challenge = s.data[0];
         else if (t == fourcc("TPIC")) { if (!d.topic) d.topic = fid(s); }
         else if (t == fourcc("PNAM")) d.prevInfo = fid(s);
         else if (t == fourcc("NAME")) d.addTopics.push_back(fid(s));

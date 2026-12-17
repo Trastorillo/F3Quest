@@ -460,9 +460,18 @@ bool GameWorld::take(uint32_t id) {
     RefState* s = ref(id);
     if (!s || !s->enabled) return false;
     const uint32_t base = s->base;
-    const int n = std::max(1, s->count);
+    const auto mine = x_.dropped.find(id);
+    const int n = std::max(1, mine != x_.dropped.end() ? mine->second.first : s->count);
     log("  el jugador coge " + name(base) + (n > 1 ? " x" + std::to_string(n) : ""));
+    // Lo que hay por el mundo está gastado; lo que ha soltado el jugador, como lo dejó
+    const bool first = hooks_.actors->itemCount(QuestRuntime::kPlayerRef, base) == 0;
     hooks_.actors->addItem(QuestRuntime::kPlayerRef, base, n, false);
+    float condition = 0.4f + 0.5f * float((id * 2654435761u) >> 16) / 65535.0f;
+    if (auto it = x_.dropped.find(id); it != x_.dropped.end()) {
+        condition = it->second.second;
+        x_.dropped.erase(it);
+    }
+    if (first) hooks_.actors->setItemCondition(QuestRuntime::kPlayerRef, base, condition);
     setEnabled(id, false);
     return true;
 }
@@ -634,6 +643,7 @@ std::vector<GameWorld::MapMarker> GameWorld::mapMarkers(bool hidden) {
         if (const Record* y = esm_.byEditorId("Wasteland")) w = y->formId;
     for (uint32_t id : markersOf_[w]) {
         MapMarker m;
+        if (RefState* s = ref(id); !s || (!s->enabled && !hidden)) continue;
         readMarker(id, m);
         if (m.state || hidden) out.push_back(m);
     }

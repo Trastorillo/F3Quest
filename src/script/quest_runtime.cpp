@@ -214,6 +214,24 @@ bool QuestRuntime::runObjectScript(uint32_t ref, uint32_t scriptId, uint16_t blo
     return true;
 }
 
+void QuestRuntime::runEffectScript(uint32_t instance, uint32_t scriptId, uint16_t blockType, uint32_t self, float seconds) {
+    const ScriptCode* sc = script(scriptId);
+    if (sc && hasBlock(*sc, blockType) && depth_ <= 40) {
+        ++depth_;
+        refScript_[instance] = scriptId;
+        const float before = secondsPassed_;
+        secondsPassed_ = seconds;
+        std::string err;
+        if (!runScript(*sc, refLocals_[instance], self, *this, blockType, &err)) trace("error en " + sc->edid + ": " + err);
+        secondsPassed_ = before;
+        --depth_;
+    }
+    if (blockType == 18) {  // ScriptEffectFinish: se acabó
+        refLocals_.erase(instance);
+        refScript_.erase(instance);
+    }
+}
+
 bool QuestRuntime::scriptHasBlock(uint32_t scriptId, uint16_t blockType) {
     const ScriptCode* sc = script(scriptId);
     return sc && hasBlock(*sc, blockType);

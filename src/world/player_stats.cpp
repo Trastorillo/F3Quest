@@ -246,6 +246,7 @@ void ActorStats::init(const ActorBase& b, const StatsDb& db, bool isPlayer) {
     damage_.fill(0);
     hasSet_.fill(false);
     skillExtra_.fill(0);
+    magic_.fill(0);
     init_ = true;
 }
 
@@ -305,9 +306,15 @@ double ActorStats::base(int a) const {
     return hasSet_[size_t(a)] ? set_[size_t(a)] : derived(a);
 }
 
-double ActorStats::permanent(int a) const { return valid(a) ? base(a) + mod_[size_t(a)] : 0; }
+double ActorStats::permanent(int a) const { return valid(a) ? base(a) + mod_[size_t(a)] + magic_[size_t(a)] : 0; }
 
-double ActorStats::get(int a) const { return valid(a) ? permanent(a) - damage_[size_t(a)] : 0; }
+double ActorStats::get(int a) const {
+    if (!valid(a)) return 0;
+    const double v = permanent(a) - damage_[size_t(a)];
+    if (av::isSpecial(a)) return std::clamp(v, 1.0, std::max(10.0, base(a)));
+    if (av::isSkill(a)) return std::clamp(v, 0.0, std::max(100.0, base(a)));
+    return v;
+}
 
 void ActorStats::setBase(int a, double v) {
     if (!valid(a)) return;
@@ -332,11 +339,19 @@ void ActorStats::force(int a, double v) {
 
 void ActorStats::damage(int a, double d) {
     if (!valid(a)) return;
+    if (a == av::RadiationRads) {
+        setBase(a, std::clamp(base(a) + d, 0.0, 1000.0));
+        return;
+    }
     damage_[size_t(a)] = std::max(0.0, damage_[size_t(a)] + d);
 }
 
 void ActorStats::restore(int a, double d) {
     if (!valid(a)) return;
+    if (a == av::RadiationRads) {
+        damage(a, -d);
+        return;
+    }
     damage_[size_t(a)] = std::max(0.0, damage_[size_t(a)] - d);
 }
 

@@ -252,6 +252,13 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             R* r = k.w.ref(who);
             return r && (r->base == o || r->factions.count(o));
         }},
+        {"GetIsLockBroken", FN(k.w.jammed(k.t))},
+        {"ScriptEffectElapsedSeconds", FN(k.w.effectSeconds_)},
+        // ---- radio
+        {"SetBroadcastState", DO(k.w.x_.broadcast[k.t] = k.on(0))},
+        {"StartRadioConversation", DO(k.w.radioTopic(k.t, k.form(0)))},
+        {"ForceRadioStationUpdate", DO(k.w.radioTopic(k.w.x_.station, 0))},
+        {"PipBoyRadioOff", DO(k.w.tune(0))},
         {"GetLockLevel", FN(k.T && k.T->locked ? k.T->lockDiff : 0)},
         {"SetDestroyed", DO(toggle(k.w.x_.destroyed, k.t, k.on(0)))},
         {"DamageObject", DO(k.w.damageObject(k.t, float(k.num(0))))},
@@ -313,7 +320,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsActorTalkingThroughActivator", NOOP}, {"IsSwimming", NOOP}, {"GetGroupMemberCount", NOOP},
         {"GetGroupTargetCount", NOOP}, {"GetVATSMode", NOOP}, {"GetDialogueEmotion", NOOP},
         {"StartMisterSandman", NOOP}, {"StartCannibal", NOOP}, {"GetSandman", NOOP}, {"GetCannibal", NOOP},
-        {"IsGreetingPlayer", NOOP}, {"HasBeenEaten", NOOP}, {"GetIsLockBroken", NOOP},
+        {"IsGreetingPlayer", NOOP}, {"HasBeenEaten", NOOP},
         {"ClearActorsFactionsPlayerEnemyFlag", NOOP}, {"ClearFactionPlayerEnemyFlag", NOOP}, {"SetMinimalUse", NOOP},
         {"SetLastExtDoorActivated", NOOP}, {"PushActorAway", NOOP}, {"AttachAshPile", NOOP}, {"Wait", NOOP},
         {"StopWaiting", NOOP}, {"ShowTutorialMenu", NOOP}, {"EnterTrigger", NOOP}, {"EnableNavmesh", NOOP},

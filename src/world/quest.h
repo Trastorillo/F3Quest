@@ -99,6 +99,7 @@ struct DialogInfo {
     std::vector<uint32_t> addTopics;  // NAME
     ScriptCode beginScript, endScript;
     std::string prompt;     // RNAM: lo que dice el jugador al elegirla
+    uint8_t challenge = 0;  // DNAM: dificultad del reto de Conversación (1-5), si la bandera 0x80 está puesta
     uint32_t speaker = 0;   // ANAM
 };
 
