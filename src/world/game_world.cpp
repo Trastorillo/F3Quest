@@ -229,6 +229,7 @@ void GameWorld::fillBase(RefState& s) {
             else if (sr.type == fourcc("CNAM") && sr.size >= 4 && b->type == fourcc("NPC_")) cls = rd32(sr.data);
             else if (sr.type == fourcc("SCRI") && sr.size >= 4) scri = rd32(sr.data);
             else if (sr.type == fourcc("VTCK") && sr.size >= 4) vtck = rd32(sr.data);
+            else if (sr.type == fourcc("VNAM") && sr.size == 4 && b->type == fourcc("TACT")) vtck = rd32(sr.data);
             else if (sr.type == fourcc("TPLT") && sr.size >= 4) tpl = rd32(sr.data);
             else if (sr.type == fourcc("FULL")) full = utf8(sr.data, sr.size);
             else if (sr.type == fourcc("ACBS") && sr.size >= 24) {
@@ -242,6 +243,7 @@ void GameWorld::fillBase(RefState& s) {
         if (!isActor) {
             s.script = scri;
             s.name = full;
+            s.voiceType = vtck;
             break;
         }
         if (depth == 0) s.creature = b->type == fourcc("CREA");
@@ -989,7 +991,7 @@ std::vector<uint32_t> GameWorld::usablesInPlayerCell() {
 
 bool GameWorld::isTerminal(uint32_t id) {
     RefState* s = ref(id);
-    return s && s->baseType == fourcc("TERM");
+    return s && (s->baseType == fourcc("TERM") || s->baseType == fourcc("TACT"));
 }
 
 bool GameWorld::openTerminal(uint32_t ref, uint32_t term, const std::string& shown) {
@@ -1039,6 +1041,7 @@ bool GameWorld::openTerminal(uint32_t ref, uint32_t term, const std::string& sho
 bool GameWorld::defaultActivate(uint32_t id) {
     RefState* s = ref(id);
     if (s && s->actor && isDead(id)) return loot(id);
+    if (s && s->baseType == fourcc("TACT")) return startConversation(id, 0);
     if (isItem(id)) return take(id);
     if (isContainer(id)) return loot(id);
     if (s && s->baseType == fourcc("TERM")) return openTerminal(id, s->base);
@@ -1491,7 +1494,7 @@ std::vector<uint32_t> GameWorld::usables() {
         RefState* s = ref(id);
         if (!s || !s->enabled || !here(*s) || s->trigger) continue;
         if (s->actor ? isDead(id) && !hasActivate(id)
-                     : !hasActivate(id) && (s->baseType == fourcc("TERM") || s->baseType == fourcc("FURN") || isItem(id) || isContainer(id)))
+                     : !hasActivate(id) && (s->baseType == fourcc("TERM") || s->baseType == fourcc("FURN") || s->baseType == fourcc("TACT") || isItem(id) || isContainer(id)))
             out.push_back(id);
     }
     return out;
@@ -2053,9 +2056,11 @@ uint32_t GameWorld::greetingTopic() {
 // no se dice otro) y, al acabar cada frase, el menú con las respuestas o los temas.
 bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {
     RefState* s = ref(speaker);
-    if (!s || !s->enabled || !s->actor || hooks_.combat->isDead(speaker)) return false;
+    // Un personaje o un activador que habla (TACT: interfonos, ordenadores)
+    if (!s || !s->enabled || (!s->actor && s->baseType != fourcc("TACT")) || hooks_.combat->isDead(speaker)) return false;
     for (const Talk& t : talks_)
-        if (t.speaker == speaker) return false;
+        // Está hablando con otro, o le están hablando a él: no se le interrumpe
+        if (t.speaker == speaker || (t.target == speaker && t.speaker != QuestRuntime::kPlayerRef)) return false;
     conversation_ = speaker;
     if (say(speaker, QuestRuntime::kPlayerRef, topic ? topic : greetingTopic())) return true;
     // Sin saludo: el menú de temas directamente

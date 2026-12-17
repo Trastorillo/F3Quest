@@ -139,7 +139,7 @@ void CombatHooks::tick(float dt) {
             float p[3], q[3];
             if (!query->refPos(a, p)) continue;
             for (uint32_t b : near) {
-                if (b == a || dead_.count(b) || query->reaction(a, b) != 1 || !query->refPos(b, q)) continue;
+                if (b == a || dead_.count(b) || !query->hostile(a, b) || !query->refPos(b, q)) continue;
                 const float dx = p[0] - q[0], dy = p[1] - q[1], dz = p[2] - q[2];
                 if (dx * dx + dy * dy > 1500.0f * 1500.0f || dz * dz > 400.0f * 400.0f) continue;
                 startCombat(a, b);
@@ -148,7 +148,7 @@ void CombatHooks::tick(float dt) {
         }
         // Entre ellos: al cabo del tiempo cae el que es enemigo del jugador
         for (const auto& [a, target] : fighting_)
-            if (target != kHookPlayerRef && query->reaction(a, kHookPlayerRef) == 1 && ++fightTime_[a] > autoKillSeconds * 2)
+            if (target != kHookPlayerRef && query->hostile(a, kHookPlayerRef) && ++fightTime_[a] > autoKillSeconds * 2)
                 die.push_back(a);
     }
     for (auto& [a, target] : fighting_) {

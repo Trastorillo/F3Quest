@@ -207,6 +207,7 @@ public:
     // 0 si ya está en ella o no hay camino
     uint32_t doorToward(uint32_t cell);
     bool doorLocked(uint32_t door);
+    bool isLoadDoor(uint32_t r) { RefState* s = ref(r); return s && s->teleport; }  // lleva a otra celda
     void crossDoor(uint32_t door);          // la cruza sin preguntar (llave, guion)
     bool sameSpaceAsPlayer(uint32_t ref);   // el mismo interior o el mismo mundo
     // Destinos de un objetivo (QSTA) que valen ahora: cumplen sus condiciones

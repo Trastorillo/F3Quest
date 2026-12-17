@@ -35,6 +35,7 @@ private:
     void say(const std::string& s) const;
     Goal pick();
     void act(const Goal& g);
+    uint32_t hint();  // lo que un jugador sabría hacer y el objetivo no dice
     bool walk(const float to[3], float stop);  // true: ha llegado
     uint32_t nearThing(const float at[3], float r);
     void watchProgress(const Goal& g);
@@ -48,6 +49,7 @@ private:
     std::map<uint32_t, float> used_;        // cuándo se usó cada cosa
     std::map<uint32_t, int> uses_;
     std::set<uint32_t> played_;
+    size_t hintAt_ = 0;
     std::map<std::string, int> chosen_;
     std::map<uint32_t, int> stages_;        // misión -> última etapa vista
     size_t doneCount_ = 0;                  // etapas hechas + objetivos: cuando cambia, hay progreso

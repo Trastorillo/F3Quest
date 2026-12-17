@@ -16,6 +16,20 @@ std::string low(std::string s) {
     return s;
 }
 constexpr uint32_t kPlayer = QuestRuntime::kPlayerRef;
+
+// Lo que hay que saber: cosas que usar, en orden, en una etapa (si al cabo de un rato no avanza)
+struct Hint {
+    const char* quest;
+    int stage;
+    std::vector<uint32_t> use;
+};
+const std::vector<Hint> kHints = {
+    // Tranquility Lane: la melodía de la casa abandonada y su terminal
+    {"MQ04", 25, {0x2B804, 0x2B800, 0x2B802, 0x2B800, 0x2B7FE, 0x2B802, 0x2B7FC, 0x2B80C}},
+    // Los supermutantes del Jefferson Memorial
+    {"MQ05", 25, {0x9AF53, 0x9AF54, 0x78801, 0x78804, 0x78805, 0x78806, 0x9AF51, 0x9AF52, 0x9AF55, 0x9AF56, 0x9AF57,
+                  0x9AF58, 0x9AF59, 0x9AF5A}},
+};
 }  // namespace
 
 std::string QuestPilot::name(uint32_t id) const {
@@ -99,12 +113,25 @@ uint32_t QuestPilot::nearThing(const float at[3], float r) {
         if (w_.hasActivate(u) || w_.isTerminal(u) || w_.isContainer(u)) consider(u, w_.isContainer(u) ? 600.0f : 0.0f);
     for (uint32_t tr : w_.triggers()) consider(tr, 100);
     for (uint32_t a : w_.actorsHere())
-        if (w_.enabled(a) && !w_.isDead(a) && (w_.reaction(a, kPlayer) == 1 || !w_.isCreature(a))) consider(a, 300);
+        if (w_.enabled(a) && !w_.isDead(a) && (w_.hostile(a, kPlayer) || !w_.isCreature(a))) consider(a, 300);
     return best;
+}
+
+uint32_t QuestPilot::hint() {
+    if (t_ - lastProgress_ < stuckAfter * 0.4f) return 0;
+    for (const Hint& h : kHints) {
+        const Quest* q = db_.questByEdid(h.quest);
+        if (!q || !w_.quests().running(q->formId) || w_.quests().getStage(q->formId) != h.stage) continue;
+        while (hintAt_ < h.use.size() && (!w_.enabled(h.use[hintAt_]) || w_.isDead(h.use[hintAt_]))) ++hintAt_;
+        if (hintAt_ < h.use.size()) return h.use[hintAt_];
+    }
+    return 0;
 }
 
 void QuestPilot::act(const Goal& g) {
     uint32_t ref = g.ref;
+    const uint32_t h = hint();
+    if (h) ref = h, used_.erase(h);
     float me[3], to[3];
     w_.refPos(kPlayer, me);
     // "Escucha la holocinta": se ponen las que aún no han sonado
@@ -115,6 +142,15 @@ void QuestPilot::act(const Goal& g) {
                 cs_.playNote(n);
                 return;
             }
+    // "Ponte...": la ropa que lleva encima y que tiene guion
+    if (low(g.text).find("put on") != std::string::npos || low(g.text).find("wear") != std::string::npos)
+        for (uint32_t it : cs_.itemsOf(kPlayer)) {
+            const ItemInfo* in = cs_.items().item(it);
+            if (!in || in->kind != ItemKind::Apparel || !in->script || cs_.isEquipped(kPlayer, it)) continue;
+            say("se pone " + name(it));
+            cs_.equipItem(kPlayer, it, false, false);
+            return;
+        }
     if (!ref || (used_.count(ref) && t_ - used_[ref] < 15)) {
         // Sin destino (o ya usado sin que pase nada): lo que haya alrededor
         float at[3];
@@ -151,16 +187,22 @@ void QuestPilot::act(const Goal& g) {
     bool trigger = false;
     for (uint32_t tr : w_.triggers()) trigger = trigger || tr == ref;
     if (!walk(to, trigger ? 4.0f : 60.0f)) return;
+    if (ref == h) ++hintAt_;
     used_[ref] = t_;
     const int n = ++uses_[ref];
     if (trigger) return;
     const std::string goal = low(g.text);
-    const bool kill = goal.find("kill") != std::string::npos || goal.find("eliminate") != std::string::npos ||
+    const bool kill = goal.find("without") == std::string::npos && goal.find("kill") != std::string::npos || goal.find("eliminate") != std::string::npos ||
                       goal.find("destroy") != std::string::npos || goal.find("clear ") != std::string::npos ||
                       goal.find("defeat") != std::string::npos;
-    if (w_.isActor(ref) && !w_.isDead(ref) && (w_.reaction(ref, kPlayer) == 1 || w_.isCreature(ref) || (kill && ref == g.ref))) {
+    if (w_.isActor(ref) && !w_.isDead(ref) && (w_.hostile(ref, kPlayer) || w_.isCreature(ref) || (kill && ref == g.ref))) {
         say("mata a " + name(ref));
         w_.combatHooks().kill(ref, kPlayer);
+        return;
+    }
+    if (w_.isLoadDoor(ref)) {
+        say("cruza " + name(ref));
+        if (!w_.doorLocked(ref) || uses_[ref] < 2) w_.useTeleportDoor(ref);  // cerrada: ya la abrirá la misión
         return;
     }
     if (w_.isActor(ref) || w_.hasActivate(ref) || w_.isTerminal(ref) || w_.isItem(ref) || w_.isContainer(ref)) {
@@ -195,6 +237,7 @@ void QuestPilot::watchProgress(const Goal& g) {
             if (quests.empty() || std::count(quests.begin(), quests.end(), id)) {
                 path_.push_back(q.edid + " " + std::to_string(st) + " (" + std::to_string(int(t_)) + " s)");
                 ++doneCount_;
+                hintAt_ = 0;
                 lastProgress_ = t_;
                 chosen_.clear();
                 used_.clear();
@@ -251,6 +294,8 @@ int QuestPilot::chooseButton(const MessageBox& m) {
     int b = 0, least = 1 << 30;
     for (size_t i = 0; i < m.buttons.size(); ++i) {
         int n = chosen_[m.title + "|" + m.buttons[i]];
+        // De un terminal se sale cuando ya se ha probado todo dos veces (unas opciones abren otras)
+        if (m.kind == MessageBox::kTerminal && i + 1 == m.buttons.size()) n = std::max(n, 2);
         if (n < least) least = n, b = int(i);
     }
     if (least >= 2) b = int(m.buttons.size()) - 1;
