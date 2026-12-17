@@ -189,6 +189,11 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
         else if (sr.type == fourcc("XOWN") && sr.size >= 4) s.ownerForm = rd32(sr.data);
     }
     s.selfEnabled = (r->flags & 0x800) == 0;
+    // Con "enable parent" manda el padre: si los dos empiezan desactivados, al activarlo aparecen los dos
+    if (!s.selfEnabled && s.enableParent && s.enableParent != s.ref) {
+        const Record* p = esm_.byFormId(s.enableParent);
+        s.selfEnabled = s.enableOpposite || (p && (p->flags & 0x800));
+    }
     if (const Record* c = esm_.cellOf(*r)) setCell(s, c->formId);
     s.homeCell = s.cell;
     std::memcpy(s.homePos, s.pos, sizeof(s.pos));

@@ -178,6 +178,7 @@ void CombatHooks::tick(float dt) {
 void CombatHooks::startCombat(uint32_t actor, uint32_t target) {
     if (dead_.count(actor)) return;
     if (!target) target = kHookPlayerRef;
+    if (dead_.count(target)) return;
     bool was = fighting_.count(actor) != 0;
     fighting_[actor] = target;
     if (!was) {
