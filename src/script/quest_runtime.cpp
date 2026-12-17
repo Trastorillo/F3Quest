@@ -237,6 +237,8 @@ bool QuestRuntime::blockMatches(uint16_t blockType, const std::vector<ScriptArg>
     if ((wanted == 15 || wanted == 16 || wanted == 20) && !params.empty() && params[0].kind == ScriptArg::kForm &&
         params[0].form)
         return params[0].form == blockParam_;
+    // OnDestructionStageChange con número: solo esa clase de daño
+    if (wanted == 35 && !params.empty()) return uint32_t(params[0].num) == blockParam_;
     // OnActivate, OnTrigger..., OnAdd/OnEquip (contenedor), OnHit (atacante), OnHitWith (arma), OnDeath
     // (asesino), OnStartCombat (objetivo), OnGrab... con parámetro: solo si es ese. Puede ser una lista (FLST).
     if (!params.empty() && params[0].kind == ScriptArg::kForm && params[0].form &&

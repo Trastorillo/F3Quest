@@ -350,6 +350,7 @@ void GameWorld::Extras::persist(A& a) {
     io(a, unconscious, teammates, ghosts, deleted, questItems, destroyed, pickedLocks, alarmed, essential, mapMarkers,
        disposition, itemValue, owner, merchantBox, combatStyle, names, carried, relations, cellLeft, zoneRespawns, canTravel,
        powerArmor, forceSneak, sleepHours);
+    if (a.version >= 3) io(a, objectHealth, inTrigger);
 }
 
 template <class A>

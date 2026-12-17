@@ -59,7 +59,8 @@ constexpr uint32_t kPackAlwaysRun = 0x2000;
 constexpr float kEscortWait = 350;      // escoltar: espera si el jugador está más lejos
 constexpr float kReevaluate = 1.0f;     // cada cuánto se mira otra vez qué paquete toca (s)
 constexpr uint8_t kPackFind = 0, kPackFollow = 1, kPackEscort = 2, kPackEat = 3, kPackWander = 5, kPackTravel = 6,
-                  kPackAccompany = 7, kPackSandbox = 12, kPackPatrol = 13, kPackGuard = 14, kPackDialogue = 15;
+                  kPackAccompany = 7, kPackSandbox = 12, kPackPatrol = 13, kPackGuard = 14, kPackDialogue = 15,
+                  kPackUseWeapon = 16;
 constexpr uint32_t kPlayerBase = 0x7;
 
 }  // namespace
@@ -1541,6 +1542,22 @@ bool GameWorld::playerInside(uint32_t trigger) const {
 // El jugador en las cajas de los disparadores: OnTriggerEnter al entrar, OnTrigger mientras está dentro y
 // OnTriggerLeave al salir. La caja gira con la referencia (solo alrededor de Z); se prueban dos puntos del
 // jugador, cerca de los pies y a media altura.
+float GameWorld::bodyRadius(uint32_t base) {
+    auto it = bodyRadius_.find(base);
+    if (it != bodyRadius_.end()) return it->second;
+    float r = 16;
+    const Record* b = esm_.byFormId(base);
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (b && b->type == fourcc("CREA") && esm_.subRecords(*b, subs, scratch))
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("OBND") && s.size >= 12) {
+                auto i16 = [&](int i) { return float(int16_t(s.data[i * 2] | (s.data[i * 2 + 1] << 8))); };
+                r = std::max(r, std::min(i16(3) - i16(0), i16(4) - i16(1)) / 2);
+            }
+    return bodyRadius_[base] = r;
+}
+
 void GameWorld::runTriggers() {
     const RefState& p = player();
     std::vector<uint32_t> list = scripted_;
@@ -1565,6 +1582,39 @@ void GameWorld::runTriggers() {
         }
         if (inside) rt_.runObjectScript(id, s->script, kBlockOnTrigger, QuestRuntime::kPlayerRef);
         if (!inside && was) rt_.runObjectScript(id, s->script, kBlockOnTriggerLeave, QuestRuntime::kPlayerRef);
+    }
+    // Los demás personajes también los pisan (Liberty Prime abre así las barreras)
+    for (uint32_t id : list) {
+        RefState* s = ref(id);
+        if (!s || !s->trigger || !here(*s) || !s->script) continue;
+        if (!rt_.scriptHasBlock(s->script, kBlockOnTriggerEnter) && !rt_.scriptHasBlock(s->script, kBlockOnTriggerLeave) &&
+            !rt_.scriptHasBlock(s->script, kBlockOnTrigger))
+            continue;
+        const std::set<uint32_t> was = x_.inTrigger.count(id) ? x_.inTrigger[id] : std::set<uint32_t>{};
+        std::set<uint32_t> now;
+        if (s->enabled) {
+            const float c = std::cos(s->rot[2]), sn = std::sin(s->rot[2]);
+            for (uint32_t who : actors_) {
+                RefState* a = ref(who);
+                if (!a || !a->enabled || hooks_.combat->isDead(who)) continue;
+                const float dx = a->pos[0] - s->pos[0], dy = a->pos[1] - s->pos[1], dz = a->pos[2] - s->pos[2];
+                const float wide = bodyRadius(a->base);  // basta con que lo toque el cuerpo
+                if (std::fabs(c * dx - sn * dy) > s->box[0] + wide || std::fabs(sn * dx + c * dy) > s->box[1] + wide)
+                    continue;
+                if (dz > s->box[2] || dz + 100 < -s->box[2]) continue;  // de los pies a la altura del pecho
+                now.insert(who);
+            }
+        }
+        if (now.empty() && was.empty()) continue;
+        if (now.empty()) x_.inTrigger.erase(id);
+        else x_.inTrigger[id] = now;
+        const uint32_t script = s->script;
+        for (uint32_t who : now) {
+            if (!was.count(who)) rt_.runObjectScript(id, script, kBlockOnTriggerEnter, who);
+            rt_.runObjectScript(id, script, kBlockOnTrigger, who);
+        }
+        for (uint32_t who : was)
+            if (!now.count(who)) rt_.runObjectScript(id, script, kBlockOnTriggerLeave, who);
     }
 }
 
@@ -1608,6 +1658,8 @@ const GameWorld::Package* GameWorld::package(uint32_t id) {
             p.targetType = int32_t(rd32(s.data));
             p.target = rd32(s.data + 4);
             p.targetDist = float(int32_t(rd32(s.data + 8)));
+        } else if (s.type == fourcc("PTD2") && s.size >= 8) {
+            if (rd32(s.data) == 0) p.target2 = rd32(s.data + 4);
         } else if (s.type == fourcc("PSDT") && s.size >= 8) {
             p.month = int8_t(s.data[0]);
             p.weekDay = int8_t(s.data[1]);
@@ -1972,6 +2024,8 @@ void GameWorld::runPackages(float dt) {
         if ((p->type == kPackSandbox || p->type == kPackWander || p->type == kPackGuard || p->type == kPackPatrol))
             arrive = std::max(arrive * 0.5f, 60.0f);
         if (g && g->baseType == fourcc("FURN")) arrive = 30.0f;
+        // Una criatura enorme entra de lleno en el sitio, no se queda en el borde (Liberty Prime ante las barreras)
+        if (a->creature && p->type == kPackTravel && bodyRadius(a->base) > 80) arrive = std::max(24.0f, p->radius * 0.4f);
         if (viaDoor) arrive = 60.0f;
         float dist = 0;
         if (moving) {
@@ -2022,6 +2076,10 @@ void GameWorld::runPackages(float dt) {
             }
         }
         switch (p->type) {
+            case kPackUseWeapon:
+                if (p->target2) useWeaponAt(id, p->targetType == 1 ? p->target : 0, p->target2, 3);
+                packageArrived(id, *p);
+                break;
             case kPackFind:
             case kPackTravel:
             case kPackEscort:

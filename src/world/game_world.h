@@ -335,6 +335,7 @@ private:
         int duration = 0;            // PSDT: horas que dura desde startHour
         int startHour = -1, weekDay = -1, month = -1, date = 0;  // -1 (0 en date): cualquiera
         float targetDist = 0;        // PTDT: distancia (seguir, diálogo)
+        uint32_t target2 = 0;        // PTD2: a qué se dispara (usar un arma)
         uint32_t topic = 0;          // PKDD: tema del paquete de diálogo (0: GREETING)
         uint32_t flags = 0;          // PKDT
         std::vector<Condition> conditions;
@@ -401,6 +402,12 @@ private:
     void moveTo(uint32_t who, uint32_t marker, const float offset[3]);
     const Package* package(uint32_t id);
     void evaluatePackage(uint32_t actor);
+    float bodyRadius(uint32_t base);  // medio ancho de una criatura (OBND)
+    std::map<uint32_t, float> bodyRadius_;
+    // Objetos que se rompen (DEST del ESM): el daño los pasa de una etapa a otra y avisa a su guion
+    void damageObject(uint32_t ref, float damage);
+    void useWeaponAt(uint32_t actor, uint32_t weapon, uint32_t target, int shots);
+    void objectHit(uint32_t ref, uint32_t attacker, uint32_t weapon) override;
     bool inScene(uint32_t actor);
     void runPackages(float dt);
     // ---- Mundo en marcha (src/world/world_sim.cpp)
@@ -413,6 +420,8 @@ private:
         std::map<uint32_t, std::string> names;
         std::map<std::pair<uint32_t, uint32_t>, uint32_t> carried;  // (dueño, objeto) -> referencia
         std::map<uint32_t, std::map<uint32_t, int>> relations;  // facción -> otra -> trato (SetEnemy, SetAlly)
+        std::map<uint32_t, float> objectHealth;      // lo que le queda a lo que se puede romper
+        std::map<uint32_t, std::set<uint32_t>> inTrigger;  // disparador -> personajes que están dentro
         std::map<uint32_t, double> cellLeft;         // celda -> día en que la dejó el jugador
         std::map<uint32_t, bool> zoneRespawns;
         bool canTravel = true, powerArmor = false, forceSneak = false;

@@ -740,4 +740,70 @@ bool GameWorld::fastTravel(uint32_t marker) {
     return true;
 }
 
+// ------------------------------------------------------------------ objetos que se rompen
+
+void GameWorld::damageObject(uint32_t id, float damage) {
+    RefState* s = ref(id);
+    if (!s || damage <= 0 || x_.destroyed.count(id)) return;
+    const Record* r = esm_.byFormId(s->base);
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!r || !esm_.subRecords(*r, subs, scratch)) return;
+    float full = 0;
+    struct Stage { int percent, kind; };
+    std::vector<Stage> stages;
+    for (const SubRecord& sr : subs) {
+        if (sr.type == fourcc("DEST") && sr.size >= 4) full = float(int32_t(rd32(sr.data)));
+        else if (sr.type == fourcc("DSTD") && sr.size >= 4) stages.push_back({sr.data[0], sr.data[2]});
+    }
+    if (full <= 0) {  // sin datos de rotura: un golpe de guion basta
+        x_.destroyed.insert(id);
+        return;
+    }
+    auto it = x_.objectHealth.emplace(id, full).first;
+    const float before = it->second / full * 100, after = (it->second - damage) / full * 100;
+    it->second -= damage;
+    if (after <= 0) {
+        x_.destroyed.insert(id);
+        log("  se rompe " + name(id));
+    }
+    const uint32_t script = s->script;
+    for (const Stage& st : stages)
+        if (before > float(st.percent) && after <= float(st.percent) && script)
+            rt_.runObjectScript(id, script, 35, 0, uint32_t(st.kind));
+}
+
+// Un disparo mandado (UseWeapon, o un paquete de usar un arma). Contra un objeto da siempre en el blanco; si el
+// blanco es una marca, en lo que haya allí que se pueda romper (los helicópteros de la misión final).
+void GameWorld::useWeaponAt(uint32_t actor, uint32_t weapon, uint32_t target, int shots) {
+    hooks_.combat->fireWeapon(actor, weapon, target);
+    const RefState* t = ref(target);
+    if (!t || t->actor) return;
+    uint32_t hit = target;
+    if (t->baseType == fourcc("STAT") || t->trigger) {
+        hit = 0;
+        float best = 700;
+        const float at[3] = {t->pos[0], t->pos[1], t->pos[2]};
+        for (uint32_t id : scripted_) {
+            const RefState* o = ref(id);
+            if (!o || !o->enabled || o->actor || o->trigger || x_.destroyed.count(id) || !rt_.scriptHasBlock(o->script, 35)) continue;
+            const float dx = o->pos[0] - at[0], dy = o->pos[1] - at[1], d = std::sqrt(dx * dx + dy * dy);
+            if (d < best) best = d, hit = id;
+        }
+    }
+    for (int i = 0; hit && i < std::max(1, shots); ++i) objectHit(hit, actor, weapon);
+}
+
+void GameWorld::objectHit(uint32_t id, uint32_t attacker, uint32_t weapon) {
+    float damage = 10;
+    const Record* r = esm_.byFormId(weapon);
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (r && r->type == fourcc("WEAP") && esm_.subRecords(*r, subs, scratch))
+        for (const SubRecord& sr : subs)  // valor, salud, peso, daño
+            if (sr.type == fourcc("DATA") && sr.size >= 14) damage = float(int16_t(sr.data[12] | (sr.data[13] << 8)));
+    if (RefState* s = ref(id); s && !s->actor) damageObject(id, damage);
+    actorHit(id, attacker, weapon);
+}
+
 }  // namespace f3

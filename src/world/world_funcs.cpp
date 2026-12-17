@@ -179,7 +179,10 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             return 0;
         }},
         {"FireWeapon", DO(k.combat().fireWeapon(k.t, k.form(0), 0))},
-        {"UseWeapon", DO(k.combat().fireWeapon(k.t, k.form(0), k.form(2)))},
+        {"UseWeapon", [](const Call& k) -> double {
+            k.w.useWeaponAt(k.t, k.form(0), k.form(2), int(k.num(3)));
+            return 0;
+        }},
         {"IsKiller", FN(k.w.killedBy_.count(k.t) && k.w.killedBy_[k.t] == k.form(0))},
         {"SetActorFullName", DO(k.w.setFullName(k.T ? k.T->base : k.t, k.form(0)))},
         {"SetCellFullName", DO(k.w.setFullName(k.form(0), k.form(1)))},
@@ -251,7 +254,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         }},
         {"GetLockLevel", FN(k.T && k.T->locked ? k.T->lockDiff : 0)},
         {"SetDestroyed", DO(toggle(k.w.x_.destroyed, k.t, k.on(0)))},
-        {"DamageObject", DO(k.w.x_.destroyed.insert(k.t))},
+        {"DamageObject", DO(k.w.damageObject(k.t, float(k.num(0))))},
         {"GetDestroyed", FN(k.w.x_.destroyed.count(k.t))},
         {"GetDestructionStage", FN(k.w.x_.destroyed.count(k.t))},
         // ---- misiones, mapa y tiempo

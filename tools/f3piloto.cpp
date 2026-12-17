@@ -158,6 +158,16 @@ void QuestPilot::act(const Goal& g) {
             cs_.equipItem(kPlayer, it, false, false);
             return;
         }
+    // "Sigue a...": pegado a él, sin hacer otra cosa
+    if (!h && low(g.text).find("follow") != std::string::npos)
+        for (uint32_t a : w_.actorsHere())
+            if (w_.enabled(a) && !w_.isDead(a) && w_.refName(a).size() > 3 &&
+                low(g.text).find(low(w_.refName(a))) != std::string::npos) {
+                w_.refPos(a, to);
+                if (a != lastRef_) say("sigue a " + name(a)), lastRef_ = a;
+                walk(to, 400);
+                return;
+            }
     if (!ref || (used_.count(ref) && t_ - used_[ref] < 15)) {
         // Sin destino (o ya usado sin que pase nada): lo que haya alrededor
         float at[3];
