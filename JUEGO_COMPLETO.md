@@ -10,7 +10,7 @@ Comprobación de siempre: `f3info partida <Fallout3.esm> 2600 --hasta MS16` tien
 |---|---|
 | 1. Guardar y cargar | Hecho en el PC; el APK compila; **falta probarlo en las gafas** |
 | 2. Navegación (NAVM, A*) | Hecho en el PC; el APK compila; **falta probarlo en las gafas** |
-| 3. Mundo de misiones fuera del Refugio | Pendiente |
+| 3. Mundo de misiones fuera del Refugio | **A medias**: en el PC la misión principal llega a MQ03 etapa 65; falta la parte de las gafas |
 | 4. Sistemas del jugador | Pendiente |
 
 ## 1. Guardar y cargar
@@ -32,6 +32,28 @@ Comprobación de siempre: `f3info partida <Fallout3.esm> 2600 --hasta MS16` tien
   celdas (`passDoor`). Si el camino no llega, esperan 8 s y aparecen en el destino (sale en la traza).
 - El combate pide su camino con `WorldQuery::navStep`. La animación de andar y correr la lleva `CombatWorld::walking`.
 - `CombatWorld` lleva varias escenas a la vez (`addArea`/`removeArea`): en el exterior, una por celda cargada.
+
+## 3. Mundo de misiones (a medias)
+
+- `src/world/world_sim.cpp`: horarios (PSDT), personajes que van a su sitio sin que se les vea, pasear/patrullar,
+  compañeros que cruzan puertas, celdas que se restablecen, coger objetos, contenedores, marcadores del mapa, y las
+  funciones `fastTravel` y `passTime` (aún sin menú y sin probar).
+- `src/world/world_funcs.cpp`: tabla con el resto de funciones de guion. Varias son vacías a propósito (final de la
+  tabla: delitos, `GetHitLocation`, `GetAttacked`...): no salen en "aún sin hacer", pero tampoco hacen nada.
+- `src/world/leveled.*`: cada referencia tiene su entrada de las listas por nivel, y se guarda.
+- Objetos con guion que lleva alguien (OnAdd, OnEquip...) y holocintas de voz (Pip-Boy, NOTAS).
+- Piloto (`tools/f3piloto.*`): `partida <esm> 9000 --hasta NADA --cargar <f3q> --mision MQ01,MQ02,MQ03 --atasco 250`.
+  La partida de salida se hace con `partida <esm> 1580 --hasta MS16 --guardar 1575 <f3q>`. `--saltar` fuerza etapas.
+  El piloto no pelea de verdad (los enemigos caen solos), atraviesa paredes y se quita cerraduras si no puede pasar.
+- Medido sin forzar etapas: Megaton, Moriarty, GNR, Three Dog, Rivet City, Li, Jefferson Memorial, garaje de Smith
+  Casey. MQ01 entera y MQ03 hasta la 65. MQ02 no se ha recorrido.
+
+**Siguiente paso**: MQ03 65 ("Put on a Vault 112 suit"). `VaultSuit112Script` (0004B1D0) pone la 70; mirar qué bloque
+usa y que el piloto se ponga el traje (`equipItem`), porque ahora no se pone nada. Después MQ04 en adelante.
+
+**Falta en las gafas**: pintar lo creado con PlaceAtMe y los que llegan de otra celda; A sobre objetos, contenedores y
+cadáveres; animaciones PlayGroup. Comercio, reparar, cerraduras y pirateo enseñan un aviso provisional o nada. Las
+partidas guardadas a mitad de este bloque (versión 2) pueden no cargar.
 
 ## Zona exterior
 

@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "world/esm_text.h"
+#include "world/leveled.h"
 #include "world/player_stats.h"
 
 namespace f3 {
@@ -66,7 +67,11 @@ const ItemInfo* ItemDb::item(uint32_t form) {
             in.slots = rd32(s.data);
             if (s.size >= 5) in.playable = (s.data[4] & kBmdtNonPlayable) == 0;
         } else if (s.type == fourcc("NAM0") && s.size >= 4 && t == fourcc("WEAP")) in.ammo = rd32(s.data);
-        else if (s.type == fourcc("TNAM") && t == fourcc("NOTE")) in.text = cp1252ToUtf8(s.data, s.size);
+        else if (s.type == fourcc("DATA") && t == fourcc("NOTE") && s.size >= 1) in.noteType = s.data[0];
+        else if (s.type == fourcc("TNAM") && t == fourcc("NOTE")) {
+            if (in.noteType == 3 && s.size == 4) in.noteTopic = rd32(s.data);
+            else in.text = cp1252ToUtf8(s.data, s.size);
+        } else if (s.type == fourcc("SNAM") && t == fourcc("NOTE") && s.size >= 4) in.noteSpeaker = rd32(s.data);
         else if (s.type == fourcc("DNAM") && s.size >= 2 && t == fourcc("ARMO")) in.dr = float(int16_t(rd16(s.data)));
         else if (s.type == fourcc("DATA")) {
             if (t == fourcc("WEAP") && s.size >= 15) {
@@ -180,8 +185,8 @@ void ItemDb::contentsRec(const Record& r, int level, std::vector<std::pair<uint3
         if (s.type == fourcc("ACBS") && s.size >= 24) tpl = rd16(s.data + 22);
         else if (s.type == fourcc("TPLT") && s.size >= 4) tplId = rd32(s.data);
     }
-    if (r.type == fourcc("NPC_") && tplId && (tpl & kTplInventory)) {
-        if (const Record* t = esm_.byFormId(tplId); t && t->type == fourcc("NPC_")) {
+    if ((r.type == fourcc("NPC_") || r.type == fourcc("CREA")) && tplId && (tpl & kTplInventory)) {
+        if (const Record* t = esm_.byFormId(pickLeveled(esm_, tplId, r.type))) {
             contentsRec(*t, level, out, depth + 1);
             return;
         }
@@ -192,6 +197,7 @@ void ItemDb::contentsRec(const Record& r, int level, std::vector<std::pair<uint3
 
 std::vector<std::pair<uint32_t, int>> ItemDb::contents(uint32_t baseForm, int level) {
     std::vector<std::pair<uint32_t, int>> out;
+    if (LeveledScope::current()) rng_.seed(spawnSeed(baseForm));
     if (const Record* r = esm_.byFormId(baseForm); r && (r->type == fourcc("NPC_") || r->type == fourcc("CONT") ||
                                                         r->type == fourcc("CREA")))
         contentsRec(*r, level, out, 0);

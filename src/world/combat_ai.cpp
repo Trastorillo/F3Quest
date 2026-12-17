@@ -96,7 +96,8 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         }
         return;
     }
-    if (a.state == Combatant::kDead) return;
+    if (a.state == Combatant::kDead || (w.query && w.query->isUnconscious(a.ref))) return;
+    if (w.query && a.think <= 0) a.aggression = int(w.query->actorValue(a.ref, 0));  // SetAV Aggression
 
     uint32_t tref = w.combatTarget(a.ref);
     bool fighting = w.isInCombat(a.ref);

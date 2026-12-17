@@ -111,7 +111,10 @@ void QuestRuntime::setStage(uint32_t quest, uint16_t stage) {
                 trace("  error en el guion de la etapa: " + err);
             --depth_;
         }
-        if (e.flags & 0x01) trace("  misión completada: " + q.edid);
+        if (e.flags & 0x01) {
+            trace("  misión completada: " + q.edid);
+            state(quest).completed = true;
+        }
         if (e.flags & 0x02) trace("  misión fallida: " + q.edid);
         if (e.flags & 0x03) stop = true;
     }
@@ -131,6 +134,23 @@ bool QuestRuntime::stageDone(uint32_t quest, uint16_t stage) const {
 bool QuestRuntime::running(uint32_t quest) const {
     auto it = quests_.find(quest);
     return it != quests_.end() && it->second.running;
+}
+
+bool QuestRuntime::completed(uint32_t quest) const {
+    auto it = quests_.find(quest);
+    return it != quests_.end() && it->second.completed;
+}
+
+void QuestRuntime::setDelay(uint32_t quest, float seconds) {
+    if (db_.quests.count(quest)) state(quest).delay = seconds;
+}
+
+void QuestRuntime::resetQuest(uint32_t quest) {
+    auto it = quests_.find(quest);
+    if (it == quests_.end()) return;
+    it->second.stage = -1;
+    it->second.done.clear();
+    it->second.completed = false;
 }
 
 void QuestRuntime::runQuestScript(uint32_t quest, uint16_t blockType, float secondsPassed) {
@@ -153,7 +173,7 @@ void QuestRuntime::tick(float dt) {
         QuestState& s = state(id);
         if (!s.running) continue;
         const Quest& q = db_.quests.at(id);
-        float delay = q.delay > 0 ? q.delay : kDefaultDelay;
+        float delay = s.delay > 0 ? s.delay : q.delay > 0 ? q.delay : kDefaultDelay;
         s.timer += dt;
         if (s.timer < delay) continue;
         float passed = s.timer;
@@ -248,7 +268,7 @@ double QuestRuntime::call(const ScriptCall& c) {
     if (c.op == o.getStageDone) return stageDone(form(c, 0), uint16_t(num(c, 1)));
     if (c.op == o.startQuest) { startQuest(form(c, 0)); return 0; }
     if (c.op == o.stopQuest) { stopQuest(form(c, 0)); return 0; }
-    if (c.op == o.completeQuest) { trace("CompleteQuest " + name(form(c, 0))); stopQuest(form(c, 0)); return 0; }
+    if (c.op == o.completeQuest) { trace("CompleteQuest " + name(form(c, 0))); state(form(c, 0)).completed = true; stopQuest(form(c, 0)); return 0; }
     if (c.op == o.getQuestRunning) return running(form(c, 0));
     if (c.op == o.getQuestVariable) return getRemoteVar(form(c, 0), uint32_t(num(c, 1)));
     if (c.op == o.getGlobalValue) return getGlobal(form(c, 0));

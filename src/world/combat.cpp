@@ -1,4 +1,6 @@
 #include "combat.h"
+#include "world/inventory.h"
+#include "world/leveled.h"
 
 #include <algorithm>
 #include <cmath>
@@ -111,18 +113,9 @@ struct Subs {
         return nullptr;
     }
 };
-// Primera entrada de una lista por niveles hasta llegar a un registro de ese tipo
-const Record* firstOf(const EsmFile& esm, uint32_t id, uint32_t type, int depth = 0) {
-    const Record* r = esm.byFormId(id);
-    if (!r || depth > 6) return nullptr;
-    if (r->type == type) return r;
-    if (r->type != fourcc("LVLI") && r->type != fourcc("LVLN") && r->type != fourcc("LVLC")) return nullptr;
-    Subs sb;
-    if (!esm.subRecords(*r, sb.s, sb.scratch)) return nullptr;
-    for (const SubRecord& s : sb.s)
-        if (s.type == fourcc("LVLO") && s.size >= 8)
-            if (const Record* got = firstOf(esm, u32(s.data + 4), type, depth + 1)) return got;
-    return nullptr;
+// Lo que le toca de una lista por niveles (LeveledScope), o el propio registro
+const Record* firstOf(const EsmFile& esm, uint32_t id, uint32_t type) {
+    return esm.byFormId(pickLeveled(esm, id, type));
 }
 // Registro del que sale un grupo de datos, siguiendo la plantilla (TPLT) mientras su indicador lo diga
 const Record* fromTemplate(const EsmFile& esm, const Record* r, uint16_t flag) {
@@ -192,17 +185,13 @@ void CombatWorld::loadStats(Combatant& c, const Record& base) {
     if (Subs s; esm_.subRecords(*rf, s.s, s.scratch))
         for (const SubRecord& x : s.s)
             if (x.type == fourcc("SNAM") && x.size >= 5) c.factions.push_back(u32(x.data));
-    // Arma: la primera del inventario (las listas por niveles, su primera entrada)
-    const Record* ri = fromTemplate(esm_, &base, 0x100);
-    if (Subs s; esm_.subRecords(*ri, s.s, s.scratch))
-        for (const SubRecord& x : s.s)
-            if (x.type == fourcc("CNTO") && x.size >= 4)
-                if (const Record* w = firstOf(esm_, u32(x.data), fourcc("WEAP"))) {
-                    if (readWeapon(esm_, w->formId, c.weapon)) {
-                        c.hasWeapon = true;
-                        break;
-                    }
-                }
+    // Arma: la primera del inventario
+    ItemDb items(esm_);
+    for (const auto& [form, n] : items.contents(base.formId, currentSpawn().level))
+        if (const Record* w = esm_.byFormId(form); w && w->type == fourcc("WEAP") && readWeapon(esm_, form, c.weapon)) {
+            c.hasWeapon = true;
+            break;
+        }
     // Sonidos de la criatura (CSDT tipo + CSDI sonido): 5 alerta, 6 ataque, 7 golpe, 8 muerte
     if (c.creature) {
         const Record* rm = &base;
@@ -335,6 +324,7 @@ void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
         c.placement = int(pi);
         c.scene = scene_;
         c.cw = cw_;
+        LeveledScope leveled(c.ref);
         loadStats(c, *base);
         c.restrained = restrained_.count(c.ref) != 0;
         auto hk = healthKeep_.find(c.ref);
@@ -485,6 +475,8 @@ const std::vector<std::pair<uint32_t, int>>& factionRelations(const EsmFile& esm
 }  // namespace
 
 int CombatWorld::reaction(const Combatant& a, uint32_t other) const {
+    if (query)
+        if (int r = query->reaction(a.ref, other); r >= 0) return r;
     auto inFaction = [&](uint32_t ref, uint32_t fac) -> bool {
         if (query) return query->factionRank(ref, fac) >= 0;
         auto ex = extraFactions_.find(ref);
@@ -626,6 +618,8 @@ void CombatWorld::assistFriends(const Combatant& victim, uint32_t attacker) {
 
 void CombatWorld::applyDamage(Combatant& v, float dmg, int part, uint32_t attacker, uint32_t weapon, float limbMult) {
     if (v.state == Combatant::kDead || v.state == Combatant::kDown || dmg <= 0) return;
+    if (query && query->isGhost(v.ref)) return;
+    if (query) v.essential = query->isEssential(v.ref);
     float d = dmg * partMult(part);
     v.health -= d;
     v.limb[part] = std::max(0.0f, v.limb[part] - d * limbMult * 100.0f / std::max(v.maxHealth, 1.0f));

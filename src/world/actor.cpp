@@ -7,6 +7,8 @@
 
 #include "data/bsa.h"
 #include "world/cell.h"
+#include "world/inventory.h"
+#include "world/leveled.h"
 
 namespace f3 {
 namespace {
@@ -82,17 +84,7 @@ void skinPalette(const NifSkin& skin, const std::vector<NifXform>& world, std::v
 }
 
 uint32_t ActorBuilder::firstOfLeveled(uint32_t id, uint32_t wantType, int depth) {
-    const Record* r = esm_.byFormId(id);
-    if (!r || depth > 6) return 0;
-    if (r->type == wantType) return id;
-    if (r->type != fourcc("LVLI") && r->type != fourcc("LVLN") && r->type != fourcc("LVLC")) return 0;
-    std::vector<SubRecord> subs;
-    std::vector<uint8_t> scratch;
-    if (!esm_.subRecords(*r, subs, scratch)) return 0;
-    for (const SubRecord& s : subs)
-        if (s.type == fourcc("LVLO") && s.size >= 8)
-            if (uint32_t got = firstOfLeveled(rd32(s.data + 4), wantType, depth + 1)) return got;
-    return 0;
+    return pickLeveled(esm_, id, wantType, depth);
 }
 
 bool ActorBuilder::resolveNpc(const Record& npc, NpcInfo& info, int depth) {
@@ -196,6 +188,12 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
     faceSource_.clear();
     NpcInfo info;
     if (!resolveNpc(npc, info, 0)) { if (why) *why = "sin raza"; return false; }
+    // Lo mismo que lleva en la partida (el reparto de las listas de objetos sale igual)
+    if (LeveledScope::current()) {
+        info.items.clear();
+        ItemDb items(esm_);
+        for (const auto& [form, n] : items.contents(npc.formId, currentSpawn().level)) info.items.push_back(form);
+    }
     // Cara: la del ESM (con su plantilla), o la que manda (editor de cara, FaceState: jugador, MatchRace...)
     {
         ActorLook esmLook, l;
@@ -581,10 +579,12 @@ std::vector<int> refreshActors(const EsmFile& esm, const GameData& data, CellSce
     std::vector<int> out;
     if (firstNewTexture) *firstNewTexture = scene.textures.size();
     ActorBuilder ab(esm, data);
-    std::map<uint32_t, int> built;  // base -> modelo nuevo
+    std::map<uint32_t, int> built;  // base -> modelo nuevo (o la referencia, si sale de una lista por nivel)
     for (Placement& p : scene.placements) {
         if (!p.actor || std::find(bases.begin(), bases.end(), p.baseId) == bases.end()) continue;
-        auto it = built.find(p.baseId);
+        LeveledScope scope(p.refId);
+        const uint32_t who = usesLeveledTemplate(esm, p.baseId) ? p.refId : p.baseId;
+        auto it = built.find(who);
         if (it == built.end()) {
             const Record* npc = esm.byFormId(p.baseId);
             if (!npc || npc->type != fourcc("NPC_")) continue;
@@ -612,7 +612,7 @@ std::vector<int> refreshActors(const EsmFile& esm, const GameData& data, CellSce
                 scene.rigs.push_back(rig);
             }
             scene.modelRig.push_back(ri);
-            it = built.emplace(p.baseId, mi).first;
+            it = built.emplace(who, mi).first;
             out.push_back(mi);
         }
         p.model = it->second;

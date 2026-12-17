@@ -54,7 +54,16 @@ public:
     void unequipItem(uint32_t ref, uint32_t item, bool silent) override;
     bool isEquipped(uint32_t ref, uint32_t item) override;
     std::vector<uint32_t> equipped(uint32_t ref) override;
+    std::vector<uint32_t> itemsOf(uint32_t ref) override;
     void addNote(uint32_t note) override;
+    void removeNote(uint32_t note) override;
+    void playNote(uint32_t note);  // Pip-Boy: si es de voz, suena
+    bool notePlayable(uint32_t note);
+    void resetInventory(uint32_t ref) override;
+    void forget(uint32_t ref) override;
+    double getPermanentAV(uint32_t ref, int a) override { return stats(ref).permanent(a); }
+    void resetHealth(uint32_t ref) override { stats(ref).resetHealth(); }
+    double gameSetting(const std::string& name, double fallback) override { return statsDb_.gmst(name, float(fallback)); }
     bool hasNote(uint32_t note) override;
     void save(SaveWriter& w) override;  // src/world/savegame.cpp
     bool load(SaveReader& r) override;
@@ -159,6 +168,7 @@ private:
     std::unordered_map<int, double> misc_;
     std::vector<int> tagOrder_;  // orden de SetPlayerTagSkill (las más antiguas salen primero)
     bool bodyDirty_ = true;
+    void itemEvent(uint32_t ref, uint32_t item, WorldEvents::ItemEvent what);
     bool female_ = false, toddler_ = false, young_ = false;
     const QuestDb* questDb_ = nullptr;
     const std::set<std::pair<uint32_t, uint32_t>>* shown_ = nullptr;

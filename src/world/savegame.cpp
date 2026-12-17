@@ -1,3 +1,4 @@
+#include "world/leveled.h"
 #include "world/savegame.h"
 
 #include <chrono>
@@ -13,7 +14,7 @@ namespace f3 {
 namespace {
 
 constexpr uint32_t kMagic = fourcc("F3QS");
-constexpr uint32_t kHead = fourcc("HEAD"), kQust = fourcc("QUST"), kWrld = fourcc("WRLD"), kChar = fourcc("CHAR"),
+constexpr uint32_t kHead = fourcc("HEAD"), kSpwn = fourcc("SPWN"), kQust = fourcc("QUST"), kWrld = fourcc("WRLD"), kChar = fourcc("CHAR"),
                    kCmbt = fourcc("CMBT"), kFace = fourcc("FACE");
 
 uint32_t crc32(const uint8_t* p, size_t n) {
@@ -168,6 +169,7 @@ std::string SaveStore::newName() const {
 template <class A>
 void QuestRuntime::QuestState::persist(A& a) {
     io(a, running, stage, done, locals.v, timer);
+    if (a.version >= 2) io(a, completed, delay);
 }
 
 template <class A>
@@ -251,10 +253,12 @@ void CharacterSystem::TempEffect::persist(A& a) {
 }
 
 void ActorHooks::save(SaveWriter& w) {
-    io(w, base_, damage_, items_, equipped_, tags_, notes_, specialPoints_, tagCount_);
+    io(w, base_, damage_, items_, equipped_, tags_, notes_, perks_, spells_, specialPoints_, tagCount_);
 }
 bool ActorHooks::load(SaveReader& r) {
-    io(r, base_, damage_, items_, equipped_, tags_, notes_, specialPoints_, tagCount_);
+    io(r, base_, damage_, items_, equipped_, tags_, notes_);
+    if (r.version >= 2) io(r, perks_, spells_);
+    io(r, specialPoints_, tagCount_);
     return r.ok();
 }
 
@@ -271,7 +275,7 @@ void CharacterSystem::save(SaveWriter& w) {
         if (st) a.stats.persist(w);
         io(w, a.invInit, a.inv.items_, a.locked);
     }
-    io(w, noteList_, temps_, misc_, tagOrder_, specialPoints_, tagCount_, female_, toddler_, young_);
+    io(w, perks_, spells_, noteList_, temps_, misc_, tagOrder_, specialPoints_, tagCount_, female_, toddler_, young_);
 }
 
 bool CharacterSystem::load(SaveReader& r) {
@@ -285,6 +289,7 @@ bool CharacterSystem::load(SaveReader& r) {
         io(r, id, a.base, st);
         if (st) {
             ActorBase b;
+            LeveledScope scope(id == kPlayerRef ? 0 : id);
             statsDb_.actorBase(a.base, b);
             if (!b.valid) b.health = 100;
             a.stats.init(b, statsDb_, id == kPlayerRef);
@@ -293,6 +298,7 @@ bool CharacterSystem::load(SaveReader& r) {
         io(r, a.invInit, a.inv.items_, a.locked);
         actors_[id] = std::move(a);
     }
+    if (r.version >= 2) io(r, perks_, spells_);
     io(r, noteList_, temps_, misc_, tagOrder_, specialPoints_, tagCount_, female_, toddler_, young_);
     notes_ = std::set<uint32_t>(noteList_.begin(), noteList_.end());
     notices_.clear();
@@ -337,6 +343,13 @@ void GameWorld::RefState::persist(A& a) {
     io(a, cell, pos, rot, selfEnabled, factions, talkingActor, sittingOn, furnitureGoal, talkedToPC, waitLeft,
        arrivedAt, packageTalked, talkPackage, donePackages, package, current, packageDone, evalTimer, open, locked,
        inside);
+}
+
+template <class A>
+void GameWorld::Extras::persist(A& a) {
+    io(a, unconscious, teammates, ghosts, deleted, questItems, destroyed, pickedLocks, alarmed, essential, mapMarkers,
+       disposition, itemValue, owner, merchantBox, combatStyle, names, carried, relations, cellLeft, zoneRespawns, canTravel,
+       powerArmor, forceSneak, sleepHours);
 }
 
 template <class A>
@@ -393,6 +406,7 @@ void GameWorld::persist(A& a) {
     }
     io(a, talks_, said_, knownTopics_, objectivesShown_, objectivesDone_, conversation_, button_, controls_,
        pipBoyControls_, fightControls_, female_, scale_, toddler_, child_, inCharGen_, time_);
+    if (a.version >= 2) io(a, x_);
 }
 
 bool GameWorld::canSave() const {
@@ -433,6 +447,10 @@ std::vector<uint8_t> GameWorld::saveGame() {
         SaveHeader h = saveHeader();
         io(w, h);
     });
+    add(kSpwn, [&](SaveWriter& w) {
+        auto m = dumpSpawns();
+        io(w, m);
+    });
     add(kQust, [&](SaveWriter& w) { rt_.persist(w); });
     add(kWrld, [&](SaveWriter& w) { persist(w); });
     add(kChar, [&](SaveWriter& w) { hooks_.actors->save(w); });
@@ -464,9 +482,25 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     areaWorld_ = 0;
     RefState me = player();
     refs_.clear();
+    x_ = Extras{};
+    roam_.clear();
+    walkers_.clear();
+    away_.clear();
+    awayFor_.clear();
+    animUntil_.clear();
     enableChildren_.clear();
     refs_[QuestRuntime::kPlayerRef] = me;
-    // Los que había antes de cargar una partida que no los trae
+    // Las listas por nivel se reparten como en la partida guardada: antes de leer ninguna referencia
+    {
+        std::map<uint32_t, std::pair<int, uint32_t>> m;
+        for (const SaveSection& s : secs)
+            if (s.tag == kSpwn) {
+                SaveReader r(s.data, s.size);
+                r.version = s.version;
+                io(r, m);
+            }
+        restoreSpawns(m);
+    }
     bool ok = true;
     for (const SaveSection& s : secs) {
         SaveReader r(s.data, s.size);
@@ -498,6 +532,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         }
         if (!moved) break;
     }
+    for (const auto& [id, s] : refs_)
+        if (s.actor && s.current && id != QuestRuntime::kPlayerRef) away_.insert(id);
     restoring_ = true;
     replayTalks_ = !talks_.empty();
     enteredCell_ = 0;

@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "world/esm_text.h"
+#include "world/leveled.h"
 
 namespace f3 {
 namespace {
@@ -55,6 +56,7 @@ std::string CharacterSystem::formName(uint32_t form) const {
 
 CharacterSystem::Actor& CharacterSystem::actor(uint32_t ref, uint32_t base) {
     Actor& a = actors_[ref];
+    LeveledScope scope(ref == kPlayerRef ? 0 : ref);
     if (!a.base) a.base = base ? base : baseOf(ref);
     if (!a.stats.initialized()) {
         ActorBase b;
@@ -62,10 +64,13 @@ CharacterSystem::Actor& CharacterSystem::actor(uint32_t ref, uint32_t base) {
         if (!b.valid) b.health = 100;
         a.stats.init(b, statsDb_, ref == kPlayerRef);
         if (ref == kPlayerRef) female_ = b.female;
+        // "Nivel del jugador por..." (ACBS 0x80)
+        if (b.pcLevelMult && ref != kPlayerRef)
+            a.stats.setLevel(int(float(currentSpawn().level) * (b.levelMult > 0 ? b.levelMult : 1)));
     }
     if (!a.invInit) {
         a.invInit = true;
-        int lv = ref == kPlayerRef ? 1 : a.stats.level();
+        int lv = ref == kPlayerRef ? 1 : currentSpawn().level;  // las listas miran el nivel del jugador
         for (const auto& [form, n] : items_.contents(a.base, lv)) a.inv.add(form, n);
         a.inv.autoEquip(items_);
     }
@@ -177,6 +182,7 @@ void CharacterSystem::addItem(uint32_t ref, uint32_t item, int count, bool silen
     Inventory& inv = inventory(ref);
     for (const auto& [f, n] : got) {
         inv.add(f, n);
+        itemEvent(ref, f, WorldEvents::kAdded);
         if (ref == kPlayerRef) {
             const ItemInfo* in = items_.item(f);
             if (in && in->kind == ItemKind::Note) {
@@ -228,6 +234,7 @@ void CharacterSystem::equipItem(uint32_t ref, uint32_t item, bool noUnequip, boo
     if (!a.inv.equip(items_, item)) return;
     if (noUnequip) a.locked.insert(item);
     outfitChanged(ref);
+    itemEvent(ref, item, WorldEvents::kEquipped);
     if (ref == kPlayerRef) {
         if (!silent) notice(formName(item) + " puesto");
         menus_.touch();
@@ -239,6 +246,7 @@ void CharacterSystem::unequipItem(uint32_t ref, uint32_t item, bool silent) {
     if (!a.inv.unequip(items_, item)) return;
     a.locked.erase(item);
     outfitChanged(ref);
+    itemEvent(ref, item, WorldEvents::kUnequipped);
     if (ref == kPlayerRef) {
         if (!silent) notice(formName(item) + " quitado");
         menus_.touch();
@@ -259,6 +267,47 @@ void CharacterSystem::addNote(uint32_t note) {
     notes_.insert(note);
     notice("Nota: " + formName(note));
     menus_.touch();
+}
+
+// Guion de un objeto que alguien lleva (solo si lo tiene)
+void CharacterSystem::itemEvent(uint32_t ref, uint32_t item, WorldEvents::ItemEvent what) {
+    const ItemInfo* in = events ? items_.item(item) : nullptr;
+    if (in && in->script) events->itemEvent(ref, item, what);
+}
+
+std::vector<uint32_t> CharacterSystem::itemsOf(uint32_t ref) {
+    std::vector<uint32_t> out;
+    for (const InvEntry& e : inventory(ref).items()) out.push_back(e.form);
+    return out;
+}
+
+void CharacterSystem::removeNote(uint32_t note) {
+    noteList_.erase(std::remove(noteList_.begin(), noteList_.end(), note), noteList_.end());
+    notes_.erase(note);
+    menus_.touch();
+}
+
+bool CharacterSystem::notePlayable(uint32_t note) {
+    const ItemInfo* in = items_.item(note);
+    return in && in->noteTopic;
+}
+
+void CharacterSystem::playNote(uint32_t note) {
+    if (events && notePlayable(note)) events->notePlayed(note);
+}
+
+// El contenido de los datos, otra vez (al volver a pedirlo se lee)
+void CharacterSystem::resetInventory(uint32_t ref) {
+    Actor& a = actor(ref);
+    a.inv = Inventory{};
+    a.invInit = false;
+    a.locked.clear();
+    if (ref == kPlayerRef) a.invInit = true;
+    outfitChanged(ref);
+}
+
+void CharacterSystem::forget(uint32_t ref) {
+    if (ref != kPlayerRef) actors_.erase(ref);
 }
 
 bool CharacterSystem::hasNote(uint32_t note) {
@@ -343,6 +392,12 @@ int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toP
     from.remove(form, n);
     to.add(form, n);
     if (wasEq) outfitChanged(kPlayerRef);
+    if (wasEq) itemEvent(kPlayerRef, form, WorldEvents::kUnequipped);
+    itemEvent(toPlayer ? kPlayerRef : container, form, WorldEvents::kAdded);
+    if (const ItemInfo* in = items_.item(form); in && toPlayer && in->kind == ItemKind::Note) {
+        to.remove(form, n);
+        addNote(form);
+    }
     menus_.touch();
     return n;
 }
@@ -393,6 +448,9 @@ bool CharacterSystem::open(GameMenu menu, int arg, std::function<void()> done) {
             break;
         case GameMenu::kTagSkills:
             menus_.openTags(arg > 0 ? arg : tagCount_ > 0 ? tagCount_ : 3, true);
+            break;
+        case GameMenu::kContainer:
+            menus_.openContainer(uint32_t(arg));
             break;
         case GameMenu::kPipboy:
             if (!pipBoyAvailable()) return false;

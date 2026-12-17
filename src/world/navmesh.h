@@ -62,6 +62,8 @@ public:
     };
     // Punto de la malla más cercano a p en esas celdas, a menos de maxOff
     Spot locate(const std::vector<uint32_t>& cells, const float p[3], float maxOff = 300);
+    // Un punto al azar (según seed) de la malla a menos de r de p; si no hay, false
+    bool randomNear(const std::vector<uint32_t>& cells, const float p[3], float r, uint32_t seed, NavPoint& out);
 
     // Camino de a a b: puntos por los que pasar (sin el de salida; el último es b). Si no se llega (o se pasa de
     // maxNodes triángulos), hasta lo más cerca posible y complete = false.

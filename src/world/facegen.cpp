@@ -10,6 +10,7 @@
 #include <sstream>
 
 #include "data/bsa.h"
+#include "world/leveled.h"
 #include "data/esm.h"
 #include "data/nif.h"
 #include "world/cell.h"
@@ -127,17 +128,8 @@ bool readNpcLook(const EsmFile& esm, const Record& npc, ActorLook& out) {
             }
         }
         if (tplId && (tpl & kTplTraits)) {
-            // Plantilla: un NPC_ o una lista de NPC (se coge el primero)
-            const Record* t = esm.byFormId(tplId);
-            for (int k = 0; k < 6 && t && t->type == fourcc("LVLN"); ++k) {
-                std::vector<SubRecord> ls;
-                std::vector<uint8_t> lsc;
-                const Record* next = nullptr;
-                if (esm.subRecords(*t, ls, lsc))
-                    for (const SubRecord& s : ls)
-                        if (s.type == fourcc("LVLO") && s.size >= 8) { next = esm.byFormId(rd32(s.data + 4)); break; }
-                t = next;
-            }
+            // Plantilla: un NPC_ o el que le toca de una lista
+            const Record* t = esm.byFormId(pickLeveled(esm, tplId, fourcc("NPC_")));
             if (t && t->type == fourcc("NPC_")) { r = t; continue; }
         }
         out = ActorLook();

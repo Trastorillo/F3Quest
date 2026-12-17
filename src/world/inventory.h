@@ -44,6 +44,8 @@ struct ItemInfo {
     uint32_t script = 0;
     std::vector<ItemEffect> effects;
     std::string text;       // NOTE: texto (TNAM), UTF-8
+    int noteType = 1;       // NOTE DATA: 0 sonido, 1 texto, 2 imagen, 3 voz (TNAM tema, SNAM quien habla)
+    uint32_t noteTopic = 0, noteSpeaker = 0;
     bool quest = false;     // objeto de misión (no se puede soltar)
 };
 

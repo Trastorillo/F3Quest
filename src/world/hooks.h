@@ -50,6 +50,12 @@ public:
     virtual std::vector<uint32_t> actorsInPlayerCell() = 0;
     // Facción (GetInFaction): rango en la facción o -1 si no está (de la base y de AddToFaction)
     virtual int factionRank(uint32_t ref, uint32_t faction) = 0;
+    // Trato de a hacia b por sus facciones (FACT XNAM y SetEnemy/SetAlly): 0 neutral, 1 enemigo, 2 aliado, 3 amigo;
+    // -1 si el mundo no lo sabe. El jugador y los suyos (SetPlayerTeammate) cuentan como aliados.
+    virtual int reaction(uint32_t a, uint32_t b) { (void)a; (void)b; return -1; }
+    virtual bool isEssential(uint32_t ref) { (void)ref; return false; }    // cae, pero no muere
+    virtual bool isGhost(uint32_t ref) { (void)ref; return false; }        // SetGhost: no recibe daño
+    virtual bool isUnconscious(uint32_t ref) { (void)ref; return false; }  // ni anda ni pelea
     // Valor de actor (pasa por ActorHooks); comodidad para el combate
     virtual double actorValue(uint32_t ref, int av) = 0;
     virtual std::string editorId(uint32_t form) = 0;
@@ -78,6 +84,11 @@ public:
     virtual void grabbed(uint32_t ref, bool grab) = 0;
     // Un objeto (diana, arma...) recibe un disparo: OnHit / OnHitWith de una referencia que no es personaje
     virtual void objectHit(uint32_t ref, uint32_t attacker, uint32_t weapon) { actorHit(ref, attacker, weapon); }
+    // Un objeto pasa a llevarlo alguien, se lo pone, se lo quita o lo suelta: los bloques de su guion
+    enum ItemEvent { kAdded = 3, kEquipped = 4, kUnequipped = 5, kDropped = 6 };
+    virtual void itemEvent(uint32_t owner, uint32_t item, ItemEvent what) { (void)owner; (void)item; (void)what; }
+    // El jugador pone una holocinta en el Pip-Boy: suena (NOTE de voz: su tema de diálogo)
+    virtual void notePlayed(uint32_t note) { (void)note; }
 };
 
 // ------------------------------------------------------------------ hilo personaje
@@ -97,6 +108,13 @@ public:
     virtual void restoreAV(uint32_t ref, int av, double amount);
     virtual void damageAV(uint32_t ref, int av, double amount);
     virtual int level(uint32_t ref) { (void)ref; return 1; }
+    virtual double getPermanentAV(uint32_t ref, int av) { return getBaseAV(ref, av); }
+    virtual void resetHealth(uint32_t ref) { restoreAV(ref, 16, 1e9); }
+    // Ajuste del juego (GMST) por su nombre; fallback si no está
+    virtual double gameSetting(const std::string& name, double fallback) { (void)name; return fallback; }
+    virtual double xpForNextLevel() { return 0; }
+    // Esperar o dormir: pasan horas de golpe (efectos que se acaban; dormir cura)
+    virtual void timePassed(double hours, bool sleeping) { (void)hours; if (sleeping) resetHealth(0x14); }
 
     // Creación de personaje (CG01 libro, CG03 G.O.A.T., CG04 Vault101ExitScript)
     virtual void setSPECIALPoints(int points);          // SetSPECIALPoints: puntos para repartir en el libro
@@ -106,7 +124,16 @@ public:
     // Estadísticas varias del Pip-Boy (GetPCMiscStat / ModPCMiscStat): índice del juego
     virtual double miscStat(int index) { (void)index; return 0; }
     virtual void modMiscStat(int index, double delta) { (void)index; (void)delta; }
-    virtual bool hasPerk(uint32_t ref, uint32_t perk) { (void)ref; (void)perk; return false; }
+    virtual bool hasPerk(uint32_t ref, uint32_t perk) { (void)ref; return perks_.count(perk) != 0; }
+    virtual void addPerk(uint32_t perk) { ++perks_[perk]; }
+    virtual void removePerk(uint32_t perk) { perks_.erase(perk); }
+    // Efectos de magia (SPEL, ENCH, ALCH): AddSpell/RemoveSpell, CastImmediateOnSelf, Dispel
+    virtual void addSpell(uint32_t ref, uint32_t spell) { spells_[ref].insert(spell); }
+    virtual void removeSpell(uint32_t ref, uint32_t spell) { spells_[ref].erase(spell); }
+    virtual bool hasSpell(uint32_t ref, uint32_t spell) { auto i = spells_.find(ref); return i != spells_.end() && i->second.count(spell); }
+    virtual void castOnSelf(uint32_t ref, uint32_t spell) { (void)ref; (void)spell; }
+    virtual void dispel(uint32_t ref, uint32_t spell) { (void)ref; (void)spell; }
+    virtual bool hasMagicEffect(uint32_t ref, uint32_t mgef) { (void)ref; (void)mgef; return false; }
     virtual void rewardXP(int xp) { (void)xp; }
     virtual void rewardKarma(int karma) { (void)karma; }
 
@@ -124,6 +151,12 @@ public:
     virtual std::vector<uint32_t> equipped(uint32_t ref);
     virtual void addNote(uint32_t note) { notes_.insert(note); }
     virtual bool hasNote(uint32_t note) { return notes_.count(note) != 0; }
+    virtual void removeNote(uint32_t note) { notes_.erase(note); }
+    // Lo que tenía al principio, otra vez (ResetInventory, contenedor que se restablece)
+    virtual std::vector<uint32_t> itemsOf(uint32_t ref);  // qué objetos lleva (bases)
+    virtual void resetInventory(uint32_t ref) { items_.erase(ref); equipped_.erase(ref); }
+    // El mundo lo ha devuelto a como estaba en los datos (celda restablecida): valores e inventario
+    virtual void forget(uint32_t ref) { resetInventory(ref); }
     // El Pip-Boy (ResetPipboyManager, PipBoyRadioOff): avisos sin efecto por defecto
     virtual void pipboyReset() {}
     virtual void pipboyRadioOff() {}
@@ -144,6 +177,8 @@ protected:
     std::map<uint32_t, std::set<uint32_t>> equipped_;
     std::set<int> tags_;
     std::set<uint32_t> notes_;
+    std::map<uint32_t, int> perks_;                  // ventaja -> rango
+    std::map<uint32_t, std::set<uint32_t>> spells_;
     int specialPoints_ = 0, tagCount_ = 0;
 };
 
@@ -171,9 +206,7 @@ public:
     // Kill / KillActor: muere ya (el mundo recibe actorDied)
     virtual void kill(uint32_t ref, uint32_t killer);
     virtual void resurrect(uint32_t ref);
-    // Relaciones que cambian los guiones (SetEnemy, SetAlly, SetAlert, StopCombatAlarmOnActor)
-    virtual void setEnemy(uint32_t factionA, uint32_t factionB) { (void)factionA; (void)factionB; }
-    virtual void setAlly(uint32_t factionA, uint32_t factionB) { (void)factionA; (void)factionB; }
+    // SetAlert
     virtual void setAlert(uint32_t actor, bool alert) { (void)actor; (void)alert; }
     virtual void stopCombatAlarm(uint32_t actor) { stopCombat(actor); }
     // El jugador dispara (las gafas): arma y rayo en unidades del juego. Por defecto no hace nada.
@@ -183,6 +216,9 @@ public:
     // Restraint (SetRestrained): no se mueve ni ataca
     virtual void setRestrained(uint32_t actor, bool on) { (void)actor; (void)on; }
     virtual bool isRestrained(uint32_t actor) { (void)actor; return false; }
+    virtual bool lineOfSight(uint32_t a, uint32_t b) { (void)a; (void)b; return true; }
+    // Un personaje dispara su arma (FireWeapon, UseWeapon) hacia target (0: hacia delante)
+    virtual void fireWeapon(uint32_t actor, uint32_t weapon, uint32_t target) { (void)actor; (void)weapon; (void)target; }
 
     virtual void save(SaveWriter& w);
     virtual bool load(SaveReader& r);
@@ -194,10 +230,13 @@ public:
 
     // Versión por defecto: un enemigo que lleva este tiempo en combate contra el jugador muere solo (para que la
     // huida de CG04 avance sin combate de verdad). 0: nunca.
+    // Además, los enemigos que se encuentran (por facciones) pelean: gana el bando del jugador
+    bool autoFights = false;
     float autoKillSeconds = 6.0f;
 
 protected:
     std::map<uint32_t, uint32_t> fighting_;  // actor -> objetivo
+    float lookTime_ = 0;
     std::map<uint32_t, float> fightTime_;
     std::set<uint32_t> dead_;
 };
@@ -213,6 +252,14 @@ enum class GameMenu {
     kTagSkills,     // ShowTagSkillsMenu (hilo personaje)
     kName,          // ShowNameMenu / GetPlayerName (hilo personaje)
     kPipboy,        // Pip-Boy (hilo personaje)
+    kContainer,     // contenedor, muerto o compañero: arg es la referencia
+    kBarter,        // comerciar: arg es la referencia del comerciante
+    kRepair,        // ShowRepairMenu: arg es quien repara
+    kWait,          // esperar o dormir (arg 1: dormir)
+    kLevelUp,       // subir de nivel
+    kLockpick,      // forzar una cerradura: arg es la referencia
+    kHack,          // piratear un terminal: arg es la referencia
+    kMap,           // mapa (ShowMap): arg es el marcador
 };
 
 class MenuHooks {

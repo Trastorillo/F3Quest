@@ -169,6 +169,25 @@ NavWorld::Spot NavWorld::locate(const std::vector<uint32_t>& cells, const float 
     return best;
 }
 
+bool NavWorld::randomNear(const std::vector<uint32_t>& cells, const float p[3], float r, uint32_t seed, NavPoint& out) {
+    int n = 0;
+    for (uint32_t c : cells)
+        for (uint32_t id : ofCell(c)) {
+            const NavMesh* m = mesh(id);
+            if (!m) continue;
+            for (int t = 0; t < int(m->tris.size()); ++t) {
+                float q[3];
+                m->centroid(t, q);
+                float dx = q[0] - p[0], dy = q[1] - p[1];
+                if (dx * dx + dy * dy > r * r || std::fabs(q[2] - p[2]) > 300) continue;
+                // Muestreo de embalse: todos con la misma probabilidad
+                seed = seed * 1664525u + 1013904223u;
+                if ((seed >> 8) % uint32_t(++n) == 0) out = {q[0], q[1], q[2]};
+            }
+        }
+    return n > 0;
+}
+
 bool NavWorld::path(const Spot& a, const Spot& b, std::vector<NavPoint>& out, bool& complete, int maxNodes,
                     const std::function<float(const NavPoint&)>& penalty) {
     out.clear();

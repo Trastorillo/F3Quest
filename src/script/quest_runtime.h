@@ -39,6 +39,9 @@ public:
     int getStage(uint32_t quest) const;
     bool stageDone(uint32_t quest, uint16_t stage) const;
     bool running(uint32_t quest) const;
+    bool completed(uint32_t quest) const;          // GetQuestCompleted
+    void setDelay(uint32_t quest, float seconds);  // SetQuestDelay
+    void resetQuest(uint32_t quest);               // ResetQuest: sin etapas hechas
 
     // Cada fotograma (o cada paso de la simulación): guiones de misión cuyo retardo se ha cumplido
     void tick(float dt);
@@ -78,6 +81,8 @@ private:
         std::set<uint16_t> done;
         ScriptLocals locals;
         float timer = 0;
+        bool completed = false;
+        float delay = -1;  // SetQuestDelay; < 0: la de los datos
         template <class A>
         void persist(A& a);
     };

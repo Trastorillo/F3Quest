@@ -87,6 +87,14 @@ public:
     virtual void loadCell(uint32_t cell, const std::string& cellEdid, const float pos[3], float yaw) {
         movePlayer(cell, cellEdid, pos, yaw);
     }
+    // Animación del propio objeto (PlayGroup): cuánto dura, o < 0 si no se sabe
+    virtual float animGroup(uint32_t ref, int group) {
+        playAnim(ref, "grupo " + std::to_string(group));
+        return -1;
+    }
+    virtual void playMusic(uint32_t musc) { (void)musc; }
+    // ExitGame: se acabó la historia; se vuelve al menú del principio
+    virtual void exitGame() {}
     // Buen momento para el guardado automático (celda nueva, Autosave de un guion): la vista llama a saveGame()
     virtual void autosave() {}
     // Índice de un mundo exterior, si la vista ya lo tiene abierto (si no, lo abre GameWorld)
@@ -197,6 +205,37 @@ public:
     // 0 si ya está en ella o no hay camino
     uint32_t doorToward(uint32_t cell);
     bool doorLocked(uint32_t door);
+    void crossDoor(uint32_t door);          // la cruza sin preguntar (llave, guion)
+    bool sameSpaceAsPlayer(uint32_t ref);   // el mismo interior o el mismo mundo
+    // Destinos de un objetivo (QSTA) que valen ahora: cumplen sus condiciones
+    std::vector<uint32_t> objectiveTargets(uint32_t quest, int index);
+
+    // Objeto que se puede coger, contenedor o cadáver de la celda del jugador (src/world/world_sim.cpp)
+    bool isItem(uint32_t ref);
+    bool isContainer(uint32_t ref);
+    bool isDead(uint32_t ref) { return hooks_.combat->isDead(ref); }
+    std::string refName(uint32_t ref);      // para enseñarlo: el nombre de la base (o el que le ha puesto un guion)
+    // Marcadores del mapa del mundo del jugador: descubiertos (2) o solo señalados (1)
+    struct MapMarker {
+        uint32_t ref = 0;
+        std::string name;
+        int type = 0, state = 0;
+        float pos[3] = {0, 0, 0};
+    };
+    std::vector<MapMarker> mapMarkers(bool hidden = false);
+    bool canFastTravel(std::string* why = nullptr);
+    bool fastTravel(uint32_t marker);       // pasa el tiempo del viaje y aparece allí
+    void passTime(double hours, bool sleeping = false);  // esperar o dormir
+    bool canWait(std::string* why = nullptr);
+    bool powerArmorTrained() const { return x_.powerArmor; }
+    void itemEvent(uint32_t owner, uint32_t item, ItemEvent what) override;
+    void notePlayed(uint32_t note) override;
+    void setPlayerSneaking(bool on) { sneaking_ = on; }
+    bool playerSneaking() const { return sneaking_; }
+    uint32_t merchantBox(uint32_t merchant);  // contenedor con lo que vende (0: lo que lleva encima)
+    int lockLevel(uint32_t ref);              // 0 sin cerradura; 1-100; 255 solo con llave
+    void unlock(uint32_t ref);
+    std::string editorIdOf(uint32_t id) const { return name(id); }
 
     // WorldHost
     double call(const ScriptCall& c) override;
@@ -210,6 +249,10 @@ public:
     uint32_t playerCell() override { return player().cell; }
     std::vector<uint32_t> actorsInPlayerCell() override;
     int factionRank(uint32_t ref, uint32_t faction) override;
+    int reaction(uint32_t a, uint32_t b) override;
+    bool isEssential(uint32_t ref) override;
+    bool isGhost(uint32_t ref) override { return x_.ghosts.count(ref) != 0; }
+    bool isUnconscious(uint32_t ref) override { return x_.unconscious.count(ref) != 0; }
     double actorValue(uint32_t ref, int av) override { return hooks_.actors->getAV(ref, av); }
     std::string editorId(uint32_t form) override { return name(form); }
     bool navStep(uint32_t actor, const float from[3], const float to[3], float next[3]) override;
@@ -233,6 +276,7 @@ private:
         bool enableOpposite = false;
         bool actor = false;
         bool creature = false;
+        bool essential = false;   // ACBS 0x2
         bool child = false;       // su raza es de niño (IsChild)
         uint32_t race = 0, npcClass = 0;
         std::map<uint32_t, int> factions;  // SNAM de la base y AddToFaction
@@ -262,6 +306,9 @@ private:
         // Puertas
         bool open = false, locked = false;
         uint32_t lockKey = 0;
+        uint8_t lockDiff = 0;       // XLOC: 0-100, 255 solo con llave
+        int count = 1;              // XCNT
+        uint32_t ownerForm = 0;     // XOWN
         // Disparador: caja (medias medidas, XPRM) y si el jugador está dentro
         bool trigger = false, inside = false;
         float box[3] = {0, 0, 0};
@@ -282,7 +329,8 @@ private:
         float radius = 0;
         int32_t targetType = -1;     // PTDT: 0 referencia concreta, 1 objeto base, 2 tipo
         uint32_t target = 0;         // PTDT: a quién seguir, escoltar, qué mueble usar
-        float duration = 0;          // PSDT: horas (esperar)
+        int duration = 0;            // PSDT: horas que dura desde startHour
+        int startHour = -1, weekDay = -1, month = -1, date = 0;  // -1 (0 en date): cualquiera
         float targetDist = 0;        // PTDT: distancia (seguir, diálogo)
         uint32_t topic = 0;          // PKDD: tema del paquete de diálogo (0: GREETING)
         uint32_t flags = 0;          // PKDT
@@ -333,7 +381,7 @@ private:
     void finishTalk(const Talk& t);
     const std::vector<uint32_t>& orderedInfos(uint32_t topic);
     bool infoUsable(const DialogInfo& in, uint32_t speaker, uint32_t target);
-    void showMessage(uint32_t mesg);
+    void showMessage(uint32_t mesg, const std::vector<double>& args = {});
     void openMenu(const MessageBox& m);
     // Terminales (TERM): menú con las opciones visibles; cada una corre su guion, enseña su texto, añade su nota
     // o abre otro terminal. La última opción sale.
@@ -351,6 +399,71 @@ private:
     const Package* package(uint32_t id);
     void evaluatePackage(uint32_t actor);
     void runPackages(float dt);
+    // ---- Mundo en marcha (src/world/world_sim.cpp)
+    // Lo que las funciones de guion cambian y no es de una referencia cargada. Se guarda entero.
+    struct Extras {
+        std::set<uint32_t> unconscious, teammates, ghosts, deleted, questItems, destroyed, pickedLocks, alarmed;
+        std::map<uint32_t, bool> essential;
+        std::map<uint32_t, int> mapMarkers, disposition, itemValue;
+        std::map<uint32_t, uint32_t> owner, merchantBox, combatStyle;
+        std::map<uint32_t, std::string> names;
+        std::map<std::pair<uint32_t, uint32_t>, uint32_t> carried;  // (dueño, objeto) -> referencia
+        std::map<uint32_t, std::map<uint32_t, int>> relations;  // facción -> otra -> trato (SetEnemy, SetAlly)
+        std::map<uint32_t, double> cellLeft;         // celda -> día en que la dejó el jugador
+        std::map<uint32_t, bool> zoneRespawns;
+        bool canTravel = true, powerArmor = false, forceSneak = false;
+        double sleepHours = 0;
+        template <class A>
+        void persist(A& a);
+    } x_;
+    struct Roam {
+        float goal[3] = {0, 0, 0};
+        float wait = 0;
+        bool going = false;
+        uint32_t at = 0;        // patrulla: marcador; si no, mueble en el que va a sentarse
+        int dir = 1;
+    };
+    std::unordered_map<uint32_t, Roam> roam_;       // pasear y patrullar; no se guarda
+    std::set<uint32_t> away_;                       // personajes con paquete fuera de la zona del jugador
+    float awayTimer_ = 0, slowTimer_ = 0;
+    std::unordered_map<uint32_t, float> awayFor_;   // cuánto llevan con el paquete de ahora
+    std::map<uint32_t, std::vector<uint32_t>> actorsOf_;  // sitio -> persistentes con algún paquete en él
+    bool actorsIndexed_ = false;
+    std::unordered_map<uint32_t, double> animUntil_;
+    bool sneaking_ = false;
+    float quiet_ = 0;  // segundos con una conversación abierta en la que nadie dice nada
+    bool sleeping_ = false;
+    bool scheduleOk(const Package& p);
+    void indexActors();
+    void settleArrivals(uint32_t space);
+    bool packagePlace(RefState& a, const Package& p, uint32_t& cell, float pos[3], float& radius);
+    bool settle(uint32_t id);       // lo pone donde lo tendría su paquete
+    void runAway(float dt);
+    bool roam(RefState& a, const Package& p, float dt);  // true: se ocupa él de moverlo
+    std::vector<uint32_t> followers();
+    void bringFollowers(const std::vector<uint32_t>& who);
+    void maybeReset(const std::vector<uint32_t>& refs);
+    void respawn(uint32_t id);
+    void discoverMarkers();
+    void readMarker(uint32_t ref, MapMarker& out);
+    std::unordered_map<uint32_t, std::map<uint32_t, int>> factionRelations_;  // FACT XNAM
+    std::map<uint32_t, std::vector<uint32_t>> markersOf_;  // mundo -> marcadores
+    uint32_t zoneOf(const RefState& s);
+    bool take(uint32_t id);
+    bool tryLock(uint32_t id);
+    bool loot(uint32_t id);
+    void addHere(uint32_t id);
+    // Objetos con guion que lleva alguien: cada uno tiene una referencia de mentira (variables del guion)
+    uint32_t carriedRef(uint32_t owner, uint32_t item, bool make);
+    void runCarried();  // GameMode de los del jugador
+    uint32_t voiceRef_ = 0;  // quien habla por la holocinta
+    uint32_t scriptOf(uint32_t base);
+    std::unordered_map<uint32_t, uint32_t> scriptOf_;
+    // Funciones de guion que no están en call() (src/world/world_funcs.cpp). false: no la conoce.
+    bool callMore(const std::string& f, const ScriptCall& c, uint32_t t, RefState* T, double& out);
+    friend struct WorldFuncs;
+    void setFullName(uint32_t id, uint32_t mesg);   // SetActorFullName, SetCellFullName
+    std::unordered_map<uint32_t, uint32_t> killedBy_;  // quién mató a quién (IsKiller); no se guarda
     void runTriggers();
     bool defaultActivate(uint32_t ref);
     void setOpen(uint32_t ref, bool open);

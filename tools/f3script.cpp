@@ -10,6 +10,8 @@
 //   f3info etapa <esm> <misión> <n>           ejecuta en seco una etapa: lo que haría en el mundo
 //   f3info partida <esm> [segundos] [paso] [--mujer] [--hasta CG02]  partida nueva desde CG00 con el mundo (game_world)
 //       --guardar <s> <fichero>: guarda la partida en ese segundo; --cargar <fichero>: empieza desde ella
+//       --mision MQ01,MQ02: al salir del Refugio, el piloto sigue esas misiones (tools/f3piloto); --saltar: fuerza la
+//       etapa siguiente donde se atasca; --atasco <s>: cuánto espera. --inicio <misión> <etapa>: la pone al empezar.
 //       --guardar-cada <s>: cada s segundos guarda, carga en la misma partida y comprueba que sale lo mismo
 //   f3info refs <esm> <celda> [filtro]        referencias de una celda: base, posición, caja de disparo (XPRM)
 //   f3info pack <esm> <filtro>               paquetes de IA cuyo EditorID contiene el filtro: tipo, sitio, objetivo
@@ -41,6 +43,7 @@
 #include "world/game_world.h"
 #include <memory>
 #include "world/quest.h"
+#include "f3piloto.h"
 
 using namespace f3;
 
@@ -526,6 +529,10 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::string loadFrom, saveTo;
         float saveAt = -1, saveEvery = 0, nextCheck = 0;
         int roundTrips = 0, badTrips = 0;
+        std::vector<std::string> follow;
+        bool pushOn = false;
+        float stuckAfter = 300;
+        std::vector<std::pair<std::string, int>> setFirst;
         std::string until = "CG02";  // se para cuando se hace SetStage <until> 0
         for (int i = 3; i < argc; ++i) {
             if (std::string(argv[i]) == "--mujer") female = true;
@@ -533,6 +540,16 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             if (std::string(argv[i]) == "--cargar" && i + 1 < argc) loadFrom = argv[++i];
             else if (std::string(argv[i]) == "--guardar" && i + 2 < argc) saveAt = float(std::atof(argv[++i])), saveTo = argv[++i];
             else if (std::string(argv[i]) == "--guardar-cada" && i + 1 < argc) nextCheck = saveEvery = float(std::atof(argv[++i]));
+            else if (std::string(argv[i]) == "--saltar") pushOn = true;
+            else if (std::string(argv[i]) == "--atasco" && i + 1 < argc) stuckAfter = float(std::atof(argv[++i]));
+            else if (std::string(argv[i]) == "--inicio" && i + 2 < argc) setFirst.push_back({argv[i + 1], std::atoi(argv[i + 2])}), i += 2;
+            else if (std::string(argv[i]) == "--mision" && i + 1 < argc) {
+                std::string all = argv[++i];
+                for (size_t a = 0, b; a <= all.size(); a = b + 1) {
+                    b = std::min(all.find(',', a), all.size());
+                    if (b > a) follow.push_back(all.substr(a, b - a));
+                }
+            }
             else if (std::string(argv[i]) == "--hasta" && i + 1 < argc) until = argv[++i];
         }
         PartidaView view(esm, argv[2]);
@@ -598,6 +615,14 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         uint32_t lastTarget = 0;
         float lastShot = -10, spin = 0;
         const Quest* cg01 = db.questByEdid("CG01");
+        QuestPilot pilot(esm, db, world, character);
+        pilot.push = pushOn;
+        pilot.stuckAfter = stuckAfter;
+        for (const std::string& n : follow)
+            if (const Quest* q = db.questByEdid(n)) pilot.quests.push_back(q->formId);
+        for (const auto& [n, st] : setFirst)
+            if (const Quest* q = db.questByEdid(n)) world.quests().setStage(q->formId, uint16_t(st));
+        auto outside = [&] { return !follow.empty() && !world.inCharGen(); };
         auto autopilot = [&]() {
             // Objetivos nuevos: los disparadores se pueden volver a pisar ("Sal de la clase")
             if (world.objectivesShown() != lastShown) {
@@ -763,12 +788,24 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     charMenuTime += step;
                     if (charMenuTime > 1.0f) {
                         std::printf("[%6.2f]   (piloto) cierra el menú del personaje\n", view.t);
+                        if (uint32_t box = character.menus().container()) {  // se lo lleva todo
+                            std::vector<uint32_t> forms;
+                            for (const auto& s : character.inventory(box).items()) forms.push_back(s.form);
+                            for (uint32_t f : forms) {
+                                std::printf("[%6.2f]     coge %s\n", view.t, formName(esm, f).c_str());
+                                character.transfer(box, f, -1, true);
+                            }
+                        }
                         character.closeMenu();
                         charMenuTime = 0;
                     }
                 }
             }
-            autopilot();
+            if (outside()) {
+                world.combatHooks().autoFights = true;
+                pilot.tick(view.t, step);
+            }
+            else autopilot();
             if (world.menuOpen()) {
                 menuTime += step;
                 if (menuTime > 1.0f) {
@@ -786,6 +823,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                             }
                         chosen.insert(m.title + "|" + m.buttons[size_t(b)]);
                     }
+                    if (outside()) b = pilot.chooseButton(m);
                     world.pressButton(b);
                     menuTime = 0;
                 }
@@ -851,6 +889,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                             return FaceState::get().playerLook(l) ? describeLook(esm, l) : std::string("la del ESM");
                         }().c_str());
         }
+        if (!follow.empty()) pilot.summary();
         if (roundTrips) std::printf("guardar y cargar: %d veces, %d mal\n", roundTrips, badTrips);
         std::printf("guardados automáticos: %d; reloj: día %.2f, %05.2f h\n", view.autosaves, world.daysPassed(), world.hour());
         std::printf("aún sin hacer: ");

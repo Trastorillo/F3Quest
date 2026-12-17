@@ -99,6 +99,13 @@ void ActorHooks::equipItem(uint32_t ref, uint32_t item, bool noUnequip, bool sil
     equipped_[ref].insert(item);
 }
 
+std::vector<uint32_t> ActorHooks::itemsOf(uint32_t ref) {
+    std::vector<uint32_t> out;
+    if (auto it = items_.find(ref); it != items_.end())
+        for (const auto& [item, n] : it->second) out.push_back(item);
+    return out;
+}
+
 void ActorHooks::unequipItem(uint32_t ref, uint32_t item, bool silent) {
     (void)silent;
     equipped_[ref].erase(item);
@@ -120,6 +127,30 @@ std::vector<uint32_t> ActorHooks::equipped(uint32_t ref) {
 void CombatHooks::tick(float dt) {
     if (autoKillSeconds <= 0) return;
     std::vector<uint32_t> die;
+    lookTime_ += dt;
+    if (autoFights && query && lookTime_ > 1) {
+        lookTime_ = 0;
+        std::vector<uint32_t> near = query->actorsInPlayerCell();
+        near.push_back(kHookPlayerRef);
+        for (uint32_t a : near) {
+            if (a == kHookPlayerRef || fighting_.count(a) || dead_.count(a) || query->actorValue(a, 0) < 1 ||
+                query->isUnconscious(a) || isRestrained(a))
+                continue;
+            float p[3], q[3];
+            if (!query->refPos(a, p)) continue;
+            for (uint32_t b : near) {
+                if (b == a || dead_.count(b) || query->reaction(a, b) != 1 || !query->refPos(b, q)) continue;
+                const float dx = p[0] - q[0], dy = p[1] - q[1], dz = p[2] - q[2];
+                if (dx * dx + dy * dy > 1500.0f * 1500.0f || dz * dz > 400.0f * 400.0f) continue;
+                startCombat(a, b);
+                break;
+            }
+        }
+        // Entre ellos: al cabo del tiempo cae el que es enemigo del jugador
+        for (const auto& [a, target] : fighting_)
+            if (target != kHookPlayerRef && query->reaction(a, kHookPlayerRef) == 1 && ++fightTime_[a] > autoKillSeconds * 2)
+                die.push_back(a);
+    }
     for (auto& [a, target] : fighting_) {
         if (target != kHookPlayerRef || dead_.count(a)) continue;
         float& t = fightTime_[a];
@@ -127,6 +158,10 @@ void CombatHooks::tick(float dt) {
         if (t >= autoKillSeconds) die.push_back(a);
     }
     for (uint32_t a : die) {
+        if (query && query->isEssential(a)) {
+            stopCombat(a);
+            continue;
+        }
         if (log) log("  (combate por defecto) el jugador vence a " + (query ? query->editorId(a) : std::to_string(a)));
         kill(a, kHookPlayerRef);
     }

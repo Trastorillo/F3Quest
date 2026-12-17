@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "world/esm_text.h"
+#include "world/leveled.h"
 
 namespace f3 {
 namespace {
@@ -142,7 +143,7 @@ bool StatsDb::actorBase(uint32_t npcForm, ActorBase& out) const {
     out = {};
     if (!esm_) return false;
     const Record* r = esm_->byFormId(npcForm);
-    if (!r || r->type != fourcc("NPC_")) return false;
+    if (!r || (r->type != fourcc("NPC_") && r->type != fourcc("CREA"))) return false;
     return baseRec(*r, out, 0);
 }
 
@@ -152,6 +153,7 @@ bool StatsDb::baseRec(const Record& npc, ActorBase& out, int depth) const {
     if (depth > 6 || !esm_->subRecords(npc, subs, scratch)) return false;
     out.valid = true;
     out.npc = npc.formId;
+    out.creature = npc.type == fourcc("CREA");
     uint16_t tpl = 0;
     uint32_t tplId = 0, flags = 0;
     for (const SubRecord& s : subs) {
@@ -168,18 +170,27 @@ bool StatsDb::baseRec(const Record& npc, ActorBase& out, int depth) const {
             tplId = rd32(s.data);
         }
     }
-    // Plantilla: solo si es otro NPC_ (las listas LVLN se dejan, el nivel y los valores salen de este registro)
+    // Plantilla: otro personaje, o el que le toca de una lista por nivel
     ActorBase tb;
     bool hasTpl = false;
     if (tplId && tpl)
-        if (const Record* t = esm_->byFormId(tplId); t && t->type == fourcc("NPC_")) hasTpl = baseRec(*t, tb, depth + 1);
+        if (const Record* t = esm_->byFormId(pickLeveled(*esm_, tplId, npc.type))) hasTpl = baseRec(*t, tb, depth + 1);
     bool tplTraits = hasTpl && (tpl & kTplTraits), tplStats = hasTpl && (tpl & kTplStats),
-         tplBase = hasTpl && (tpl & kTplBaseData);
+         tplBase = hasTpl && (tpl & kTplBaseData), tplAi = hasTpl && (tpl & 0x10);
+    if (tplAi) out.aggression = tb.aggression, out.confidence = tb.confidence;
     out.female = tplTraits ? tb.female : (flags & kAcbsFemale) != 0;
     for (const SubRecord& s : subs) {
-        if (s.type == fourcc("RNAM") && s.size >= 4 && !tplTraits) out.race = rd32(s.data);
+        if (s.type == fourcc("AIDT") && s.size >= 2 && !tplAi) out.aggression = s.data[0], out.confidence = s.data[1];
+        else if (s.type == fourcc("RNAM") && s.size >= 4 && !tplTraits) out.race = rd32(s.data);
         else if (s.type == fourcc("CNAM") && s.size >= 4 && !tplTraits) out.cls = rd32(s.data);
-        else if (s.type == fourcc("DATA") && s.size >= 11 && !tplStats) {
+        else if (s.type == fourcc("DATA") && s.size >= 17 && out.creature) {
+            if (tplStats) continue;
+            // Criatura: tipo, habilidad de combate, magia, sigilo, salud (u16), daño, S.P.E.C.I.A.L.
+            out.health = rd16(s.data + 4);
+            for (int i = 0; i < 7; ++i) out.special[i] = s.data[10 + i];
+            for (int i = 0; i < 14; ++i) out.skills[i] = s.data[1];
+            out.skills[av::Sneak - av::Barter] = s.data[3];
+        } else if (s.type == fourcc("DATA") && s.size >= 11 && !tplStats) {
             out.health = int32_t(rd32(s.data));
             for (int i = 0; i < 7; ++i) out.special[i] = s.data[4 + i];
         } else if (s.type == fourcc("DNAM") && s.size >= 28 && !tplStats) {
@@ -263,6 +274,7 @@ double ActorStats::derived(int a) const {
             if (player_)
                 return b_.health + sp(av::Endurance) * g("fAVDHealthEnduranceMult", 20) +
                        g("fAVDHealthEnduranceOffset", 0) + (level_ - 1) * g("fAVDHealthLevelMult", 10);
+            if (b_.creature) return b_.health;
             return b_.health + sp(av::Endurance) * g("fAVDNPCHealthEnduranceMult", 5) +
                    (level_ - 1) * g("fAVDNPCHealthLevelMult", 5);
         case av::ActionPoints:
@@ -281,7 +293,8 @@ double ActorStats::derived(int a) const {
         case av::RightAttackCondition: case av::LeftMobilityCondition: case av::RightMobilityCondition:
         case av::BrainCondition:
             return 100;
-        case av::Confidence: return 0;
+        case av::Aggression: return player_ ? 0 : b_.aggression;
+        case av::Confidence: return player_ ? 0 : b_.confidence;
         default: return 0;
     }
 }

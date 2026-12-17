@@ -28,7 +28,7 @@
 
 namespace f3 {
 
-constexpr uint32_t kSaveVersion = 1;
+constexpr uint32_t kSaveVersion = 2;  // 2: ventajas, hechizos y lo de world_sim
 
 class SaveWriter {
 public:

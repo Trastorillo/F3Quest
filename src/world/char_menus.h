@@ -40,6 +40,7 @@ public:
 
     Kind kind() const { return kind_; }
     bool open() const { return kind_ != kNone; }
+    uint32_t container() const { return kind_ == kContainer ? container_ : 0; }
     // Modales: el libro, las habilidades y los contenedores no se cierran hasta terminar (el contenedor sí, con Back)
     bool modal() const { return kind_ == kSpecial || kind_ == kTags || kind_ == kContainer; }
 

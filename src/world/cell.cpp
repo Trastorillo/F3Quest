@@ -1,5 +1,6 @@
 #include "cell.h"
 
+#include "world/leveled.h"
 #include "world/actor.h"
 
 #include <algorithm>
@@ -327,6 +328,7 @@ void addReferences(const EsmFile& esm, const GameData& data, const std::vector<c
             std::string key, why;
             float height = 1;
             ActorRig rig;
+            LeveledScope scope(ref->formId);
             bool built = creature ? actors.buildCreature(*npc, nif, key, height, rig, &why)
                                   : actors.build(*npc, nif, key, height, rig, &why);
             if (!built) {

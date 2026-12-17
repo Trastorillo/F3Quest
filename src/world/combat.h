@@ -124,8 +124,8 @@ public:
     void stopCombat(uint32_t actor) override;
     void kill(uint32_t ref, uint32_t killer) override;
     void resurrect(uint32_t ref) override;
-    void setEnemy(uint32_t factionA, uint32_t factionB) override;
-    void setAlly(uint32_t factionA, uint32_t factionB) override;
+    void setEnemy(uint32_t factionA, uint32_t factionB);  // sin WorldQuery (f3info); con él manda GameWorld
+    void setAlly(uint32_t factionA, uint32_t factionB);
     void setAlert(uint32_t actor, bool alert) override;
     void playerFired(uint32_t weapon, const float from[3], const float dir[3]) override;
     void setRestrained(uint32_t actor, bool on) override;

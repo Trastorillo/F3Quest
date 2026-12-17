@@ -35,15 +35,25 @@ bool firstParamIsCode(uint16_t op) {
         opcodeByName("GetAV"), opcodeByName("SetAV"), opcodeByName("ModAV"), opcodeByName("RestoreAV"),
         opcodeByName("ForceAV"), opcodeByName("GetBaseAV"), opcodeByName("GetPermanentAV"), opcodeByName("DamageAV"),
         opcodeByName("SetPlayerTagSkill"), opcodeByName("SexChange"), opcodeByName("PlayGroup"),
-        opcodeByName("LoopGroup"), opcodeByName("PickIdle"), opcodeByName("GetActorValue")};
+        opcodeByName("LoopGroup"), opcodeByName("PickIdle"), opcodeByName("GetActorValue"),
+        opcodeByName("GetPermanentActorValue"), opcodeByName("IsAnimPlaying")};
     for (uint16_t c : codes)
         if (c && c == op) return true;
     return false;
 }
 
 bool firstParamIsString(uint16_t op) {
-    static const uint16_t bink = opcodeByName("PlayBink");
-    return bink && op == bink;
+    static const uint16_t bink = opcodeByName("PlayBink"), gs = opcodeByName("GetGameSetting");
+    return (bink && op == bink) || (gs && op == gs);
+}
+
+// Funciones cuyo primer parámetro es un eje: un solo byte, 'X', 'Y' o 'Z'
+bool firstParamIsAxis(uint16_t op) {
+    static const uint16_t ops[] = {opcodeByName("GetPos"), opcodeByName("SetPos"), opcodeByName("GetAngle"),
+                                   opcodeByName("SetAngle")};
+    for (uint16_t o : ops)
+        if (o && o == op) return true;
+    return false;
 }
 
 class Runner {
@@ -256,6 +266,12 @@ std::vector<ScriptArg> decodeArgs(uint16_t op, const uint8_t* p, uint16_t len, c
             a.kind = ScriptArg::kString;
             a.str.assign(reinterpret_cast<const char*>(p + i + 2), l);
             i += 2 + l;
+            out.push_back(std::move(a));
+            continue;
+        }
+        if (k == 0 && firstParamIsAxis(op)) {
+            a.kind = ScriptArg::kCode;
+            a.num = p[i++];
             out.push_back(std::move(a));
             continue;
         }

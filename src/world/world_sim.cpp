@@ -1,0 +1,742 @@
+// Mundo en marcha: lo que pasa donde el jugador no mira (GameWorld, ver game_world.h).
+//   - Los personajes persistentes siguen su horario: al llegar el jugador a un sitio, cada uno está donde lo tendría
+//     su paquete a esa hora; los que iban de camino por un guion llegan al cabo de un rato.
+//   - Pasean, patrullan y se sientan cerca de su sitio (vagar, sandbox, patrulla).
+//   - Los que siguen al jugador cruzan las puertas con él.
+//   - Las celdas en las que hace tres días que no entra se restablecen (los muertos que reaparecen, los contenedores).
+//   - Objetos que se cogen, contenedores y cadáveres; marcadores del mapa, viaje rápido y pasar el tiempo.
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "world/game_world.h"
+#include "world/inventory.h"
+#include "world/leveled.h"
+#include "world/player_stats.h"
+
+namespace f3 {
+namespace {
+
+uint32_t rd32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24); }
+
+constexpr uint8_t kFind = 0, kFollow = 1, kEscort = 2, kEat = 3, kWander = 5, kTravel = 6, kAccompany = 7,
+                  kSandbox = 12, kPatrol = 13, kDialogue = 15;
+constexpr uint32_t kPersistent = 0x400;
+constexpr uint32_t kMapMarkerBase = 0x10;
+constexpr float kAwaySeconds = 20;    // lo que tarda en llegar un personaje al que no se ve
+constexpr float kFollowReach = 4000;  // los compañeros más lejos se quedan
+constexpr float kDiscover = 2000;     // a qué distancia se descubre un marcador del mapa
+
+float flat(const float* a, const float* b) { return std::hypot(a[0] - b[0], a[1] - b[1]); }
+
+}  // namespace
+
+// ---------------------------------------------------------------- horarios
+
+bool GameWorld::scheduleOk(const Package& p) {
+    if (p.startHour >= 0) {
+        double d = hour() - p.startHour;
+        if (d < 0) d += 24;
+        if (d >= (p.duration > 0 ? p.duration : 24)) return false;
+    }
+    if (p.month >= 0 && int(rt_.getGlobal(monthGlob_)) != p.month) return false;
+    if (p.date > 0 && int(rt_.getGlobal(dayGlob_)) != p.date) return false;
+    if (p.weekDay >= 0) {
+        // Día de la semana de la fecha del juego (0 domingo), con la fórmula de Sakamoto
+        static const int t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+        int y = int(rt_.getGlobal(yearGlob_)), m = int(rt_.getGlobal(monthGlob_)), d = int(rt_.getGlobal(dayGlob_));
+        if (m < 2) --y;
+        int w = (y + y / 4 - y / 100 + y / 400 + t[std::clamp(m, 0, 11)] + d) % 7;
+        bool ok = p.weekDay < 7    ? w == p.weekDay
+                  : p.weekDay == 7 ? w >= 1 && w <= 5
+                  : p.weekDay == 8 ? w == 0 || w == 6
+                  : p.weekDay == 9 ? w == 1 || w == 3 || w == 5
+                                   : w == 2 || w == 4;
+        if (!ok) return false;
+    }
+    return true;
+}
+
+// Dónde pasa el tiempo un personaje con este paquete: celda, punto y a qué distancia puede andar de él
+bool GameWorld::packagePlace(RefState& a, const Package& p, uint32_t& cell, float pos[3], float& radius) {
+    radius = p.radius;
+    auto at = [&](uint32_t id) {
+        RefState* m = id == QuestRuntime::kPlayerRef ? nullptr : ref(id);
+        if (!m || m->ref == a.ref || !m->cell) return false;
+        cell = m->cell;
+        std::memcpy(pos, m->pos, sizeof(m->pos));
+        return true;
+    };
+    const bool target = p.targetType == 0 && p.target;
+    if (p.type == kFollow || p.type == kAccompany) return target && at(p.target);
+    if (p.type == kDialogue) return p.locType == 0 && p.locRef && at(p.locRef);
+    if (p.locType == 0) return p.locRef && at(p.locRef);
+    if (p.locType == 1) {  // en una celda: si ya está en ella, ahí mismo
+        const Record* c = esm_.byFormId(p.locRef);
+        if (a.cell == p.locRef || !c || c->type != fourcc("CELL") || worldOfCell(c->formId)) return false;
+        NavPoint q;
+        const float zero[3] = {0, 0, 0};
+        if (!nav().randomNear({c->formId}, zero, 1e7f, a.ref, q)) return false;
+        cell = c->formId;
+        for (size_t i = 0; i < 3; ++i) pos[i] = q[i];
+        radius = 1e7f;
+        return true;
+    }
+    if (p.locType == 2) return false;  // donde esté
+    if (p.locType == 3) {              // donde lo puso el editor
+        if (a.placed || !a.homeCell) return false;
+        cell = a.homeCell;
+        std::memcpy(pos, a.homePos, sizeof(a.homePos));
+        return true;
+    }
+    return target && at(p.target);
+}
+
+// Qué persistentes tienen algún paquete en cada interior o mundo (una vez por partida)
+void GameWorld::indexActors() {
+    actorsIndexed_ = true;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    std::unordered_map<uint32_t, std::vector<uint32_t>> packsOf;  // base -> paquetes
+    auto packs = [&](uint32_t first) -> const std::vector<uint32_t>& {
+        auto it = packsOf.find(first);
+        if (it != packsOf.end()) return it->second;
+        std::vector<uint32_t> v;
+        uint32_t base = first;
+        for (int depth = 0; base && depth < 4; ++depth) {
+            const Record* b = esm_.byFormId(base);
+            if (!b || !esm_.subRecords(*b, subs, scratch)) break;
+            uint32_t tpl = 0;
+            uint16_t fl = 0;
+            for (const SubRecord& s : subs) {
+                if (s.type == fourcc("PKID") && s.size >= 4) v.push_back(rd32(s.data));
+                else if (s.type == fourcc("TPLT") && s.size >= 4) tpl = rd32(s.data);
+                else if (s.type == fourcc("ACBS") && s.size >= 24) fl = uint16_t(s.data[22] | (s.data[23] << 8));
+            }
+            base = v.empty() && (fl & 0x20) ? tpl : 0;
+        }
+        return packsOf[first] = v;
+    };
+    auto spaceOfRecord = [&](const Record* r) -> uint32_t {
+        const Record* c = r ? esm_.cellOf(*r) : nullptr;
+        if (!c) return 0;
+        uint32_t w = worldOfCell(c->formId);
+        return w ? w : c->formId;
+    };
+    int n = 0;
+    for (const Record& r : esm_.records()) {
+        if ((r.type != fourcc("ACHR") && r.type != fourcc("ACRE")) || !(r.flags & kPersistent)) continue;
+        if (!esm_.subRecords(r, subs, scratch)) continue;
+        uint32_t base = 0;
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("NAME") && s.size >= 4) base = rd32(s.data);
+        const std::vector<uint32_t>& list = packs(base);
+        if (list.empty()) continue;
+        ++n;
+        std::set<uint32_t> places{spaceOfRecord(&r)};
+        for (uint32_t pid : list) {
+            const Package* p = package(pid);
+            if (!p) continue;
+            if (p->locType == 1) places.insert(p->locRef);
+            uint32_t at = p->locType == 0 ? p->locRef : p->locType < 0 && p->targetType == 0 ? p->target : 0;
+            if (at) places.insert(spaceOfRecord(esm_.byFormId(at)));
+        }
+        for (uint32_t s : places)
+            if (s) actorsOf_[s].push_back(r.formId);
+    }
+    log("horarios: " + std::to_string(n) + " personajes con paquetes en " + std::to_string(actorsOf_.size()) + " sitios");
+}
+
+// Lo pone donde lo tendría su paquete a esta hora. true si lo ha movido.
+bool GameWorld::settle(uint32_t id) {
+    RefState* a = ref(id);
+    if (!a || !a->actor || !a->enabled || id == QuestRuntime::kPlayerRef || (a->packages.empty() && !a->package)) return false;
+    if (hooks_.combat->isDead(id) || hooks_.combat->isRestrained(id) || x_.unconscious.count(id)) return false;
+    evaluatePackage(id);
+    a = ref(id);
+    const Package* p = package(a->current);
+    if (!p || a->packageDone) return false;
+    uint32_t cell = 0;
+    float pos[3], radius = 0;
+    if (!packagePlace(*a, *p, cell, pos, radius)) return false;
+    const uint32_t world = worldOfCell(cell);
+    const bool same = world ? a->world == world : a->cell == cell;
+    if (same && flat(a->pos, pos) <= std::max(radius, 200.0f) && std::fabs(a->pos[2] - pos[2]) < 250) return false;
+    const bool exact = p->type == kFind || p->type == kTravel || p->type == kEscort;
+    if (!exact) {
+        NavPoint q;
+        if (nav().randomNear(navCells(world, cell, pos), pos, std::clamp(radius, 120.0f, 1200.0f),
+                             id * 31u + uint32_t(hour()), q))
+            for (size_t i = 0; i < 3; ++i) pos[i] = q[i];
+    }
+    setCell(*a, cell);
+    std::memcpy(a->pos, pos, sizeof(a->pos));
+    a->sittingOn = a->furnitureGoal = 0;
+    a->arrivedAt = 0;
+    walkers_.erase(id);
+    return true;
+}
+
+// El jugador entra en un sitio: los persistentes que a esta hora tienen aquí su paquete vienen
+void GameWorld::settleArrivals(uint32_t space) {
+    if (restoring_ || inCharGen_ || !space) return;
+    if (!actorsIndexed_) indexActors();
+    auto it = actorsOf_.find(space);
+    if (it == actorsOf_.end()) return;
+    const std::vector<uint32_t> list = it->second;
+    for (uint32_t id : list) {
+        RefState* a = ref(id);
+        if (a && !here(*a)) settle(id);
+    }
+}
+
+// Los que tienen un paquete en marcha lejos del jugador: se les vuelve a mirar y, al cabo de un rato, han llegado
+void GameWorld::runAway(float dt) {
+    slowTimer_ += dt;
+    if (slowTimer_ >= 1) {
+        slowTimer_ = 0;
+        setLeveledPlayerLevel(hooks_.actors->level(QuestRuntime::kPlayerRef));
+        if (!inCharGen_) discoverMarkers();
+    }
+    awayTimer_ += dt;
+    if (awayTimer_ < 5 || inCharGen_) return;
+    const float passed = awayTimer_;
+    awayTimer_ = 0;
+    const std::vector<uint32_t> list(away_.begin(), away_.end());
+    for (uint32_t id : list) {
+        RefState* a = ref(id);
+        if (!a || here(*a) || !a->enabled || hooks_.combat->isDead(id)) {
+            away_.erase(id);
+            awayFor_.erase(id);
+            continue;
+        }
+        const uint32_t before = a->current;
+        evaluatePackage(id);
+        a = ref(id);
+        float& t = awayFor_[id];
+        if (a->current != before) t = 0;
+        t += passed;
+        if (t < kAwaySeconds || a->packageDone || !a->current) continue;
+        t = -120;  // ya está en su sitio: se le vuelve a mirar dentro de un rato
+        const uint32_t cur = a->current;
+        settle(id);
+        a = ref(id);
+        const Package* p = package(cur);
+        if (p && a->current == cur && !a->packageDone && (p->type == kFind || p->type == kTravel || p->type == kEscort)) {
+            log("  " + name(id) + " llega a su sitio (" + name(cur) + ")");
+            packageArrived(id, *p);
+        }
+        a = ref(id);
+        if (here(*a)) {  // ha llegado a donde está el jugador
+            addHere(id);
+            syncView({id});
+        }
+    }
+}
+
+void GameWorld::addHere(uint32_t id) {
+    RefState* s = ref(id);
+    if (!s || std::find(hereRefs_.begin(), hereRefs_.end(), id) != hereRefs_.end()) return;
+    hereRefs_.push_back(id);
+    if (s->script) scripted_.push_back(id);
+    if (s->actor) actors_.push_back(id);
+}
+
+// ---------------------------------------------------------------- pasear y patrullar
+
+bool GameWorld::roam(RefState& a, const Package& p, float dt) {
+    if (inCharGen_ || (p.type != kWander && p.type != kSandbox && p.type != kPatrol && p.type != kEat)) return false;
+    const uint32_t id = a.ref;
+    uint32_t cell = a.cell;
+    float c[3], radius = p.radius;
+    if (!packagePlace(a, p, cell, c, radius)) {
+        if (p.type == kPatrol) return false;
+        const bool nearHome = !a.placed && (a.world ? worldOfCell(a.homeCell) == a.world : a.homeCell == a.cell);
+        std::memcpy(c, nearHome ? a.homePos : a.pos, sizeof(c));
+    } else if (worldOfCell(cell) ? worldOfCell(cell) != a.world : cell != a.cell) {
+        return false;  // está en otra parte: primero va (packageGoal)
+    }
+    radius = std::clamp(radius, 250.0f, 1500.0f);
+    if (p.type != kPatrol && flat(a.pos, c) > radius * 1.5f && p.locType == 0) return false;
+    Roam& r = roam_[id];
+    if (!r.going) {
+        stopWalking(id);
+        r.wait -= dt;
+        if (r.wait > 0) return true;
+        const uint32_t dice = uint32_t(std::rand());
+        if (p.type == kPatrol) {
+            RefState* m = ref(r.at ? r.at : p.locRef);
+            if (r.at && m) m = ref(m->linkedRef);  // el marcador siguiente
+            if (!m) m = ref(p.locRef);
+            if (!m || !sameSpace(*m, a) || m->ref == r.at) {
+                r.wait = 20;
+                return true;
+            }
+            r.at = m->ref;
+            std::memcpy(r.goal, m->pos, sizeof(r.goal));
+        } else {
+            r.at = 0;
+            // Sentarse un rato en un mueble libre de alrededor, o andar hasta un punto cualquiera
+            if (p.type != kWander && dice % 3 == 0) {
+                const std::set<uint32_t> taken = takenFurniture(id);
+                std::vector<uint32_t> free;
+                for (uint32_t f : hereRefs_) {
+                    const RefState* o = ref(f);
+                    if (o && o->enabled && o->baseType == fourcc("FURN") && !taken.count(f) && player().sittingOn != f &&
+                        flat(o->pos, c) < radius && std::fabs(o->pos[2] - a.pos[2]) < 200)
+                        free.push_back(f);
+                }
+                if (!free.empty()) {
+                    r.at = free[dice / 3 % free.size()];
+                    std::memcpy(r.goal, ref(r.at)->pos, sizeof(r.goal));
+                    a.furnitureGoal = r.at;
+                }
+            }
+            if (!r.at) {
+                NavPoint q;
+                if (!nav().randomNear(navCells(a.world, a.cell, c), c, radius, dice, q)) {
+                    r.wait = 30;
+                    return true;
+                }
+                for (size_t i = 0; i < 3; ++i) r.goal[i] = q[i];
+            }
+        }
+        if (a.sittingOn) {
+            a.sittingOn = 0;
+            view_.sit(id, 0);
+        }
+        r.going = true;
+    }
+    const float goal[3] = {r.goal[0], r.goal[1], r.goal[2]};
+    const float left = walkStep(a, goal, 30, 85, dt);
+    if (left > 30 && left < 1e8f) return true;
+    if (left >= 1e8f) {  // aún sin camino, o el camino no llega: a otro sitio
+        auto w = walkers_.find(id);
+        if (w == walkers_.end() || !w->second.planned || w->second.waited < 1) return true;
+    }
+    r.going = false;
+    r.wait = p.type == kPatrol ? 2.0f : 6.0f + float(std::rand() % 200) / 10;
+    stopWalking(id);
+    if (const RefState* f = r.at && left <= 30 ? ref(r.at) : nullptr; f && f->baseType == fourcc("FURN")) {
+        a.sittingOn = r.at;
+        std::memcpy(a.pos, f->pos, sizeof(a.pos));
+        a.rot[2] = f->rot[2];
+        view_.moveRef(id, a.pos, a.rot);
+        view_.sit(id, r.at);
+        r.wait += 30;
+    }
+    a.furnitureGoal = 0;
+    return true;
+}
+
+// ---------------------------------------------------------------- compañeros
+
+std::vector<uint32_t> GameWorld::followers() {
+    std::vector<uint32_t> out;
+    if (inCharGen_) return out;
+    for (uint32_t id : actors_) {
+        RefState* a = ref(id);
+        if (!a || !a->enabled || !here(*a) || hooks_.combat->isDead(id) || x_.unconscious.count(id)) continue;
+        const Package* p = package(a->current);
+        if (!p || (p->type != kFollow && p->type != kAccompany) || p->target != QuestRuntime::kPlayerRef) continue;
+        if (flat(a->pos, player().pos) < kFollowReach) out.push_back(id);
+    }
+    return out;
+}
+
+void GameWorld::bringFollowers(const std::vector<uint32_t>& who) {
+    const RefState& pl = player();
+    int n = 0;
+    for (uint32_t id : who) {
+        RefState* a = ref(id);
+        if (!a) continue;
+        setCell(*a, pl.cell);
+        // Detrás del jugador, sobre la malla si la hay
+        const float yaw = pl.rot[2] + 3.14159f + (n % 2 ? 0.6f : -0.6f) * float((n + 1) / 2);
+        ++n;
+        float at[3] = {pl.pos[0] + std::sin(yaw) * 90, pl.pos[1] + std::cos(yaw) * 90, pl.pos[2]};
+        if (NavWorld::Spot s = nav().locate(navCells(pl.world, pl.cell, at), at, 200))
+            for (size_t i = 0; i < 3; ++i) at[i] = s.p[i];
+        std::memcpy(a->pos, at, sizeof(a->pos));
+        a->rot[2] = pl.rot[2];
+        a->arrivedAt = 0;
+        walkers_.erase(id);
+        log("  " + name(id) + " va con el jugador");
+    }
+}
+
+// ---------------------------------------------------------------- restablecer celdas
+
+// Zona de encuentro (ECZN) de la celda o, si no tiene, del mundo
+uint32_t GameWorld::zoneOf(const RefState& s) {
+    auto xezn = [&](uint32_t id) -> uint32_t {
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (const Record* r = id ? esm_.byFormId(id) : nullptr; r && esm_.subRecords(*r, subs, scratch))
+            for (const SubRecord& x : subs)
+                if (x.type == fourcc("XEZN") && x.size >= 4) return rd32(x.data);
+        return 0;
+    };
+    const uint32_t z = xezn(cellOf(s));
+    return z || !s.world ? z : xezn(s.world);
+}
+
+// Las celdas de estas referencias se restablecen si hace tiempo que se dejaron y su zona lo permite
+void GameWorld::maybeReset(const std::vector<uint32_t>& refs) {
+    const double hours = hooks_.actors->gameSetting("iHoursToRespawnCell", 72);
+    std::map<uint32_t, bool> due;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    int n = 0;
+    for (uint32_t id : refs) {
+        RefState* s = ref(id);
+        if (!s || s->placed) continue;
+        auto left = x_.cellLeft.find(s->homeCell);
+        if (left == x_.cellLeft.end() || (daysPassed() - left->second) * 24 < hours) continue;
+        auto d = due.find(s->homeCell);
+        if (d == due.end()) {
+            bool ok = true;
+            if (const uint32_t z = zoneOf(*s)) {
+                if (const Record* r = esm_.byFormId(z); r && esm_.subRecords(*r, subs, scratch))
+                    for (const SubRecord& x : subs)
+                        if (x.type == fourcc("DATA") && x.size >= 7) ok = !(x.data[6] & 1);  // "nunca se restablece"
+                if (auto o = x_.zoneRespawns.find(z); o != x_.zoneRespawns.end()) ok = o->second;
+            }
+            d = due.emplace(s->homeCell, ok).first;
+        }
+        const Record* b = d->second ? esm_.byFormId(s->base) : nullptr;
+        if (!b || !esm_.subRecords(*b, subs, scratch)) continue;
+        uint32_t flags = 0;
+        const uint32_t where = s->actor ? fourcc("ACBS") : fourcc("DATA");
+        for (const SubRecord& x : subs)
+            if (x.type == where && x.size >= 1) flags = x.data[0];
+        if (s->actor && (flags & 0x8) && hooks_.combat->isDead(id)) {  // reaparece
+            respawn(id);
+            ++n;
+        } else if (b->type == fourcc("CONT") && (flags & 2)) {
+            hooks_.actors->forget(id);
+            ++n;
+        }
+    }
+    for (const auto& [c, ok] : due) x_.cellLeft.erase(c);
+    if (n) log("  celda restablecida: " + std::to_string(n) + " personajes y contenedores");
+}
+
+void GameWorld::respawn(uint32_t id) {
+    RefState* s = ref(id);
+    if (!s) return;
+    hooks_.combat->resurrect(id);
+    hooks_.actors->forget(id);
+    forgetSpawn(id);
+    setCell(*s, s->homeCell);
+    std::memcpy(s->pos, s->homePos, sizeof(s->pos));
+    std::memcpy(s->rot, s->homeRot, sizeof(s->rot));
+    s->current = s->package = s->sittingOn = s->arrivedAt = 0;
+    s->packageDone = false;
+    fillBase(*s);
+}
+
+// ---------------------------------------------------------------- objetos, contenedores y cadáveres
+
+bool GameWorld::isItem(uint32_t id) {
+    RefState* s = ref(id);
+    return s && !s->actor && ItemDb::isItemType(s->baseType);
+}
+
+bool GameWorld::isContainer(uint32_t id) {
+    RefState* s = ref(id);
+    return s && s->baseType == fourcc("CONT");
+}
+
+std::string GameWorld::refName(uint32_t id) {
+    if (auto it = x_.names.find(id); it != x_.names.end()) return it->second;
+    RefState* s = ref(id);
+    if (!s) return {};
+    if (auto it = x_.names.find(s->base); it != x_.names.end()) return it->second;
+    return s->name;
+}
+
+bool GameWorld::take(uint32_t id) {
+    RefState* s = ref(id);
+    if (!s || !s->enabled) return false;
+    const uint32_t base = s->base;
+    const int n = std::max(1, s->count);
+    log("  el jugador coge " + name(base) + (n > 1 ? " x" + std::to_string(n) : ""));
+    hooks_.actors->addItem(QuestRuntime::kPlayerRef, base, n, false);
+    setEnabled(id, false);
+    return true;
+}
+
+uint32_t GameWorld::scriptOf(uint32_t base) {
+    auto it = scriptOf_.find(base);
+    if (it != scriptOf_.end()) return it->second;
+    uint32_t script = 0;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (const Record* r = esm_.byFormId(base); r && esm_.subRecords(*r, subs, scratch))
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("SCRI") && s.size >= 4) script = rd32(s.data);
+    return scriptOf_[base] = script;
+}
+
+uint32_t GameWorld::carriedRef(uint32_t owner, uint32_t item, bool make) {
+    auto it = x_.carried.find({owner, item});
+    if (it != x_.carried.end() || !make) return it != x_.carried.end() ? it->second : 0;
+    RefState s;
+    s.ref = nextPlaced_++;
+    s.base = item;
+    s.placed = true;
+    s.enabled = s.selfEnabled = false;
+    fillBase(s);
+    const uint32_t id = s.ref;
+    refs_.emplace(id, std::move(s));
+    return x_.carried[{owner, item}] = id;
+}
+
+void GameWorld::itemEvent(uint32_t owner, uint32_t item, ItemEvent what) {
+    const uint32_t script = scriptOf(item);
+    if (!script || restoring_) return;
+    rt_.runObjectScript(carriedRef(owner, item, true), script, uint16_t(what), owner);
+}
+
+void GameWorld::runCarried() {
+    std::vector<std::pair<uint32_t, uint32_t>> run;
+    for (const auto& [k, id] : x_.carried)
+        if (k.first == QuestRuntime::kPlayerRef && rt_.scriptHasBlock(scriptOf(k.second), 0) &&
+            hooks_.actors->itemCount(k.first, k.second) > 0)
+            run.push_back({id, scriptOf(k.second)});
+    for (const auto& [id, script] : run) rt_.runObjectScript(id, script, 0);
+}
+
+// Holocinta: habla su NPC (NOTE SNAM) con el tema TNAM, desde donde está el jugador. Las frases llevan guiones.
+void GameWorld::notePlayed(uint32_t note) {
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    const Record* r = esm_.byFormId(note);
+    if (!r || !esm_.subRecords(*r, subs, scratch)) return;
+    uint32_t topic = 0, who = 0;
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("TNAM") && s.size == 4) topic = rd32(s.data);
+        else if (s.type == fourcc("SNAM") && s.size >= 4) who = rd32(s.data);
+    }
+    if (!topic || !who) return;
+    if (voiceRef_)  // la de antes se calla
+        talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& t) { return t.speaker == voiceRef_; }),
+                     talks_.end());
+    RefState s;
+    s.ref = voiceRef_ = nextPlaced_++;
+    s.base = who;
+    s.placed = true;
+    fillBase(s);
+    setCell(s, player().cell);
+    std::memcpy(s.pos, player().pos, sizeof(s.pos));
+    refs_.emplace(s.ref, std::move(s));
+    log("  suena " + name(note));
+    say(voiceRef_, QuestRuntime::kPlayerRef, topic);
+}
+
+int GameWorld::lockLevel(uint32_t id) {
+    RefState* s = ref(id);
+    return s && s->locked ? std::max<int>(1, s->lockDiff) : 0;
+}
+
+void GameWorld::unlock(uint32_t id) {
+    RefState* s = ref(id);
+    if (!s || !s->locked) return;
+    s->locked = false;
+    x_.pickedLocks.insert(id);
+    log("  " + name(id) + ": cerradura abierta");
+}
+
+// Algo cerrado que el jugador intenta abrir: con su llave; si no, a forzarla. true si ya está abierto.
+bool GameWorld::tryLock(uint32_t id) {
+    RefState* s = ref(id);
+    if (!s || !s->locked) return true;
+    if (s->lockKey && hooks_.actors->itemCount(QuestRuntime::kPlayerRef, s->lockKey) > 0) {
+        log("  " + name(id) + ": el jugador la abre con " + name(s->lockKey));
+        s->locked = false;
+        return true;
+    }
+    log("  " + name(id) + " está cerrada con llave");
+    if (s->lockDiff < 255 && !hookMenu_) {
+        // Forzar: si el enchufe no tiene ese menú, solo el aviso
+        hookMenu_ = true;
+        if (hooks_.character->open(GameMenu::kLockpick, int(id), [this] { hookMenu_ = false; })) return false;
+        hookMenu_ = false;
+    }
+    MessageBox m;
+    m.kind = MessageBox::kNotification;
+    m.title = s->lockDiff >= 255 ? "Hace falta una llave" : "Cerrado con llave";
+    openMenu(m);
+    return false;
+}
+
+bool GameWorld::loot(uint32_t id) {
+    RefState* s = ref(id);
+    if (!s || !s->enabled) return false;
+    if (!tryLock(id)) return true;
+    openHookMenu(GameMenu::kContainer, int(id), refName(id), "");
+    return true;
+}
+
+// Contenedor con lo que vende: el que le ha puesto un guion o el de su referencia (XMRC)
+uint32_t GameWorld::merchantBox(uint32_t merchant) {
+    if (auto it = x_.merchantBox.find(merchant); it != x_.merchantBox.end()) return it->second;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (const Record* r = esm_.byFormId(merchant); r && esm_.subRecords(*r, subs, scratch))
+        for (const SubRecord& x : subs)
+            if (x.type == fourcc("XMRC") && x.size >= 4) return rd32(x.data);
+    return 0;
+}
+
+// ---------------------------------------------------------------- mapa y viajes
+
+// Marcador (REFR con XMRK): FULL nombre, FNAM banderas (1 visible, 2 se puede viajar), TNAM tipo de dibujo
+void GameWorld::readMarker(uint32_t id, MapMarker& m) {
+    m = {};
+    m.ref = id;
+    int flags = 0;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    const Record* r = esm_.byFormId(id);
+    if (!r || !esm_.subRecords(*r, subs, scratch)) return;
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("FULL")) m.name = textOf(std::string(reinterpret_cast<const char*>(s.data), s.size));
+        else if (s.type == fourcc("FNAM") && s.size >= 1) flags = s.data[0];
+        else if (s.type == fourcc("TNAM") && s.size >= 1) m.type = s.data[0];
+    }
+    if (RefState* p = ref(id)) std::memcpy(m.pos, p->pos, sizeof(m.pos));
+    auto it = x_.mapMarkers.find(id);
+    m.state = it != x_.mapMarkers.end() ? it->second : (flags & 2) ? 2 : (flags & 1) ? 1 : 0;
+}
+
+std::vector<GameWorld::MapMarker> GameWorld::mapMarkers(bool hidden) {
+    std::vector<MapMarker> out;
+    if (markersOf_.empty()) {
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        for (const Record& r : esm_.records()) {
+            if (r.type != fourcc("REFR") || !(r.flags & kPersistent)) continue;
+            const uint32_t w = esm_.worldOf(r);
+            if (!w || !esm_.subRecords(r, subs, scratch)) continue;
+            for (const SubRecord& s : subs)
+                if (s.type == fourcc("NAME") && s.size >= 4) {
+                    if (rd32(s.data) == kMapMarkerBase) markersOf_[w].push_back(r.formId);
+                    break;
+                }
+        }
+    }
+    // Dentro de un interior (o de una ciudad con su mundo aparte), el mapa es el del Yermo
+    uint32_t w = player().world;
+    if (!markersOf_.count(w))
+        if (const Record* y = esm_.byEditorId("Wasteland")) w = y->formId;
+    for (uint32_t id : markersOf_[w]) {
+        MapMarker m;
+        readMarker(id, m);
+        if (m.state || hidden) out.push_back(m);
+    }
+    return out;
+}
+
+// Al pasar cerca de un marcador, se descubre
+void GameWorld::discoverMarkers() {
+    if (!player().world) return;
+    if (markersOf_.empty()) mapMarkers();
+    auto it = markersOf_.find(player().world);
+    if (it == markersOf_.end()) return;
+    for (uint32_t id : it->second) {
+        if (auto st = x_.mapMarkers.find(id); st != x_.mapMarkers.end() && st->second == 2) continue;
+        RefState* s = ref(id);
+        if (!s || !s->enabled || flat(s->pos, player().pos) > kDiscover) continue;
+        MapMarker m;
+        readMarker(id, m);
+        if (m.state == 2) continue;
+        x_.mapMarkers[id] = 2;
+        MessageBox b;
+        b.kind = MessageBox::kNotification;
+        b.title = "Has descubierto";
+        b.text = m.name;
+        openMenu(b);
+        hooks_.actors->rewardXP(int(hooks_.actors->gameSetting("iXPRewardDiscoverMapMarker", 10)));
+    }
+}
+
+bool GameWorld::canWait(std::string* why) {
+    auto no = [&](const char* s) {
+        if (why) *why = s;
+        return false;
+    };
+    if ((menuOpen() && !hookMenu_) || conversation_) return no("Ahora no puedes");
+    if (inCharGen_) return no("Todavía no puedes");
+    for (uint32_t id : actors_)
+        if (hooks_.combat->isInCombat(id) && hooks_.combat->combatTarget(id) == QuestRuntime::kPlayerRef)
+            return no("No puedes con enemigos cerca");
+    return true;
+}
+
+bool GameWorld::canFastTravel(std::string* why) {
+    if (!canWait(why)) return false;
+    auto no = [&](const char* s) {
+        if (why) *why = s;
+        return false;
+    };
+    if (!x_.canTravel || !controls_) return no("Ahora no puedes viajar");
+    if (!player().world) return no("No puedes viajar desde un interior");
+    return true;
+}
+
+// El tiempo pasa de golpe: reloj, misiones, y cada cual en su sitio
+void GameWorld::passTime(double hours, bool sleeping) {
+    if (hours <= 0) return;
+    sleeping_ = sleeping;
+    x_.sleepHours = sleeping ? hours : 0;
+    // Por horas, para que los guiones de misión vean pasar el reloj
+    for (double left = hours; left > 0; left -= 1) {
+        advanceHours(std::min(1.0, left));
+        rt_.tick(QuestRuntime::kDefaultDelay);
+        if (menu_.kind != MessageBox::kNotification && !menu_.buttons.empty()) break;  // un guion interrumpe
+    }
+    hooks_.actors->timePassed(hours, sleeping);
+    sleeping_ = false;
+    if (!inCharGen_) {
+        const std::vector<uint32_t> list = actors_;
+        for (uint32_t id : list) {
+            RefState* a = ref(id);
+            if (!a || !here(*a) || !settle(id)) continue;
+            a = ref(id);
+            if (here(*a)) view_.moveRef(id, a->pos, a->rot);
+            else view_.enableRef(id, false);
+        }
+        const uint32_t space = player().world ? player().world : player().cell;
+        settleArrivals(space);
+        std::vector<uint32_t> came;
+        if (auto it = actorsOf_.find(space); it != actorsOf_.end())
+            for (uint32_t id : it->second)
+                if (RefState* a = ref(id);
+                    a && here(*a) && std::find(hereRefs_.begin(), hereRefs_.end(), id) == hereRefs_.end())
+                    came.push_back(id);
+        for (uint32_t id : came) addHere(id);
+        syncView(came);
+    }
+    log("  pasan " + std::to_string(int(hours + 0.5)) + " horas: son las " + std::to_string(int(hour())));
+}
+
+bool GameWorld::fastTravel(uint32_t marker) {
+    if (!canFastTravel()) return false;
+    MapMarker m;
+    readMarker(marker, m);
+    RefState* s = ref(marker);
+    if (!s || m.state != 2) return false;
+    // El jugador aparece en el punto enlazado al marcador, si lo tiene
+    const RefState* to = s->linkedRef ? ref(s->linkedRef) : s;
+    if (!to) to = s;
+    const double hours = flat(to->pos, player().pos) / 170.0 * 30.0 / 3600.0;  // a paso ligero, con el reloj del juego
+    log("  viaje rápido a " + m.name + " (" + std::to_string(int(hours * 60)) + " min)");
+    advanceHours(hours);
+    const float none[3] = {0, 0, 0};
+    moveTo(QuestRuntime::kPlayerRef, to->ref, none);
+    return true;
+}
+
+}  // namespace f3

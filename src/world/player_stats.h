@@ -62,6 +62,7 @@ struct ActorBase {
     bool valid = false;
     uint32_t npc = 0, race = 0, cls = 0;
     bool female = false;
+    bool creature = false;      // CREA
     int level = 1;
     bool pcLevelMult = false;   // nivel = nivel del jugador × levelMult
     float levelMult = 1;
@@ -71,6 +72,7 @@ struct ActorBase {
     int skillOffsets[14] = {};
     float karma = 0;
     int fatigue = 0;
+    int aggression = 0, confidence = 2;  // AIDT
     // RACE DATA: extras de habilidades (código -> cuánto)
     std::vector<std::pair<int, int>> raceBoosts;
 };
@@ -87,7 +89,7 @@ public:
     std::string icon(int a) const;          // ICON del AVIF (ruta de textura), puede ir vacío
     float gmst(const std::string& name, float fallback) const;
 
-    // NPC_ con su plantilla (TPLT) resuelta. false si no es un NPC_.
+    // NPC_ o CREA con su plantilla (TPLT) resuelta. false si no es ninguno de los dos.
     bool actorBase(uint32_t npcForm, ActorBase& out) const;
 
 private:

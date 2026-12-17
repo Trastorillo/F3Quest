@@ -9,6 +9,7 @@
 #include "script/opcodes.h"
 #include "world/actor.h"
 #include "world/facegen.h"
+#include "world/leveled.h"
 
 namespace f3 {
 namespace {
@@ -70,6 +71,13 @@ GameWorld::GameWorld(const EsmFile& esm, const QuestDb& db, GameView& view)
     RefState& p = refs_[QuestRuntime::kPlayerRef];
     p.ref = QuestRuntime::kPlayerRef;
     p.base = kPlayerBase;
+    {   // Sus facciones (PlayerFaction...): de ellas sale quién es su enemigo
+        RefState b;
+        b.ref = QuestRuntime::kPlayerRef;
+        b.base = kPlayerBase;
+        fillBase(b);
+        p.factions = b.factions;
+    }
     p.actor = true;
     p.name = "Player";
     for (const auto& [id, g] : db_.globals) {
@@ -120,6 +128,7 @@ std::string GameWorld::placeName(uint32_t cell) const {
                 if (s.type == fourcc("FULL")) return utf8(s.data, s.size);
         return std::string();
     };
+    if (auto it = x_.names.find(cell); it != x_.names.end()) return it->second;
     std::string n = full(cell);
     if (n.empty())
         if (const Record* c = esm_.byFormId(cell)) n = full(esm_.worldOf(*c));
@@ -174,8 +183,10 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
             for (int i = 0; i < 6; ++i) s.teleportPos[i] = rdf(sr.data + 4 + i * 4);
         } else if (sr.type == fourcc("XLOC") && sr.size >= 8) {  // cerradura: nivel, llave
             s.locked = true;
+            s.lockDiff = sr.data[0];
             s.lockKey = rd32(sr.data + 4);
-        }
+        } else if (sr.type == fourcc("XCNT") && sr.size >= 4) s.count = std::max(1, int(int32_t(rd32(sr.data))));
+        else if (sr.type == fourcc("XOWN") && sr.size >= 4) s.ownerForm = rd32(sr.data);
     }
     s.selfEnabled = (r->flags & 0x800) == 0;
     if (const Record* c = esm_.cellOf(*r)) setCell(s, c->formId);
@@ -197,6 +208,8 @@ void GameWorld::fillBase(RefState& s) {
     if (const Record* b = esm_.byFormId(s.base)) s.baseType = b->type;
     // La base: guion, nombre; si es un personaje, sexo y tipo de voz (de la plantilla si los hereda)
     uint32_t baseId = s.base;
+    LeveledScope leveled(s.ref);
+    uint16_t wanted = 0xFFFF;
     for (int depth = 0; depth < 4 && baseId; ++depth) {
         const Record* b = esm_.byFormId(baseId);
         if (!b || !esm_.subRecords(*b, subs, scratch)) break;
@@ -223,33 +236,30 @@ void GameWorld::fillBase(RefState& s) {
                 tplFlags = uint16_t(sr.data[22] | (sr.data[23] << 8));
             }
         }
-        if (depth == 0) {
+        // Plantilla (ACBS): cada dato marcado sale de ella y no de este registro. have() dice si a este nivel le toca
+        // darlo: lo han pedido todos los de antes y este lo tiene propio.
+        auto have = [&](uint16_t f) { return (wanted & f) && (!tpl || !(tplFlags & f)); };
+        if (!isActor) {
             s.script = scri;
             s.name = full;
-            s.female = isActor && b->type == fourcc("NPC_") && (flags & 1);
+            break;
+        }
+        if (depth == 0) s.creature = b->type == fourcc("CREA");
+        if (have(0x1)) {  // rasgos
+            s.female = b->type == fourcc("NPC_") && (flags & 1);
             s.voiceType = vtck;
-            s.packages = pkid;
-            s.creature = b->type == fourcc("CREA");
-            s.factions = facs;
             s.race = race;
             s.npcClass = cls;
-        } else {
-            if (!s.npcClass) s.npcClass = cls;
-            if (s.factions.empty() && (tplFlags & 0x4)) s.factions = facs;
-            if (tplFlags & 0x1) s.race = race ? race : s.race;
-            // Plantilla: lo que se hereda (rasgos 0x1: sexo y voz; guion 0x200; paquetes 0x10; nombre 0x1...)
-            if (!s.voiceType) s.voiceType = vtck;
-            if (s.packages.empty() && (tplFlags & 0x10)) s.packages = pkid;
-            if (!s.script && (tplFlags & 0x200)) s.script = scri;
-            if (s.name.empty()) s.name = full;
         }
-        baseId = (tpl && (tplFlags & 0x211)) ? tpl : 0;
-        if (depth == 0 && tpl && (tplFlags & 0x1) && b->type == fourcc("NPC_")) {
-            const Record* tb = esm_.byFormId(tpl);
-            if (tb && tb->type == fourcc("NPC_") && esm_.subRecords(*tb, subs, scratch))
-                for (const SubRecord& sr : subs)
-                    if (sr.type == fourcc("ACBS") && sr.size >= 4) s.female = rd32(sr.data) & 1;
+        if (have(0x4)) s.factions = facs;
+        if (have(0x20)) s.packages = pkid;
+        if (have(0x80)) {  // datos de base
+            s.name = full;
+            s.essential = (flags & 2) != 0;
         }
+        if (have(0x200)) s.script = scri;
+        wanted &= tplFlags;
+        baseId = tpl && wanted ? pickLeveled(esm_, tpl, b->type) : 0;
     }
     // Raza de niño (RACE DATA, banderas tras las bonificaciones, alturas y pesos: 0x4 niño)
     if (const Record* rr = esm_.byFormId(s.race); rr && rr->type == fourcc("RACE") && esm_.subRecords(*rr, subs, scratch))
@@ -399,7 +409,12 @@ void GameWorld::enterCell(uint32_t cell) {
     const bool moving = world && world == areaWorld_ && !restoring_;
     areaWorld_ = world;
     std::set<uint32_t> before;
+    for (uint32_t id : actors_)
+        if (RefState* s = ref(id); s && s->current && !here(*s)) away_.insert(id), awayFor_[id] = 0;
+    for (uint32_t id : hereRefs_)  // cuándo se ha dejado cada celda, para restablecerlas
+        if (RefState* s = ref(id); s && !s->placed && !here(*s)) x_.cellLeft[s->homeCell] = daysPassed();
     if (moving) before.insert(hereRefs_.begin(), hereRefs_.end());
+    settleArrivals(world ? world : cell);
     hereRefs_.clear();
     scripted_.clear();
     actors_.clear();
@@ -423,6 +438,18 @@ void GameWorld::enterCell(uint32_t cell) {
     } else if (const Record* c = esm_.byFormId(cell)) {
         for (const Record* r : esm_.cellChildren(*c))
             if (r->type == fourcc("REFR") || r->type == fourcc("ACHR") || r->type == fourcc("ACRE")) add(ref(r->formId));
+    }
+    // Los que a esta hora estarían en otra parte (o en otro punto) se van a su sitio antes de que se les vea
+    if (!restoring_ && !inCharGen_) {
+        std::vector<uint32_t> fresh;
+        for (uint32_t id : hereRefs_)
+            if (!before.count(id)) fresh.push_back(id);
+        maybeReset(fresh);
+        for (uint32_t id : fresh)
+            if (RefState* s = ref(id); s && s->actor && settle(id)) { s = ref(id); }
+        auto gone = [&](uint32_t id) { const RefState* s = ref(id); return !s || !here(*s); };
+        for (std::vector<uint32_t>* v : {&hereRefs_, &scripted_, &actors_})
+            v->erase(std::remove_if(v->begin(), v->end(), gone), v->end());
     }
     // Las que han llegado con MoveTo desde otra celda (o las de PlaceAtMe)
     std::vector<uint32_t> arrived;
@@ -558,6 +585,19 @@ void GameWorld::tick(float dt) {
     for (const Talk& t : finished) finishTalk(t);
     rt_.tick(dt);
     if (!cellReady_) return;
+    runAway(dt);
+    runCarried();
+    // Conversación parada (se ha cerrado la tienda que abrió una frase...): otra vez el menú de temas
+    if (conversation_ && !menuOpen()) {
+        bool talking = false;
+        for (const Talk& t : talks_) talking = talking || t.speaker == conversation_ || t.target == conversation_;
+        quiet_ = talking ? 0 : quiet_ + dt;
+        if (quiet_ > 0.3f) {
+            quiet_ = 0;
+            const uint32_t who = conversation_;
+            if (hooks_.combat->isDead(who) || !enabled(who) || !openTopicMenu(who)) conversation_ = 0;
+        }
+    } else quiet_ = 0;
     runTriggers();
     if (menuOpen()) return;
     runPackages(dt);
@@ -675,7 +715,7 @@ void GameWorld::startLine(Talk& t) {
     l.response = int(t.response);
     RefState* s = ref(t.speaker);
     if (s) {
-        l.speakerName = s->name;
+        l.speakerName = refName(t.speaker);
         std::memcpy(l.pos, s->pos, sizeof(l.pos));
         if (uint32_t via = speaksThrough(t.speaker); via && !here(*s))
             if (RefState* v = ref(via)) std::memcpy(l.pos, v->pos, sizeof(l.pos));  // la voz sale del interfono
@@ -805,7 +845,7 @@ void GameWorld::pressButton(int index) {
     if (m.kind == MessageBox::kMessage) button_ = index;
 }
 
-void GameWorld::showMessage(uint32_t mesg) {
+void GameWorld::showMessage(uint32_t mesg, const std::vector<double>& args) {
     const Record* r = esm_.byFormId(mesg);
     if (!r || r->type != fourcc("MESG")) return;
     std::vector<SubRecord> subs;
@@ -829,6 +869,27 @@ void GameWorld::showMessage(uint32_t mesg) {
         m.buttons.clear();
     }
     if (m.title.empty() && m.text.empty()) m.title = name(mesg);
+    // Los números del texto ("%.0f") son los argumentos de ShowMessage, en orden
+    std::string text;
+    size_t used = 0;
+    for (size_t i = 0; i < m.text.size(); ++i) {
+        if (m.text[i] != '%') { text += m.text[i]; continue; }
+        if (i + 1 < m.text.size() && m.text[i + 1] == '%') { text += '%'; ++i; continue; }
+        size_t j = i + 1;
+        int prec = 0;
+        bool dot = false;
+        while (j < m.text.size() && (std::isdigit(uint8_t(m.text[j])) || m.text[j] == '.')) {
+            if (m.text[j] == '.') dot = true;
+            else if (dot) prec = m.text[j] - '0';
+            ++j;
+        }
+        if (j >= m.text.size() || !std::strchr("fgdeu", m.text[j]) || used >= args.size()) { text += '%'; continue; }
+        char b[48];
+        std::snprintf(b, sizeof b, "%.*f", prec, args[used++]);
+        text += b;
+        i = j;
+    }
+    m.text = text;
     button_ = -1;
     openMenu(m);
 }
@@ -843,11 +904,14 @@ void GameWorld::moveTo(uint32_t who, uint32_t marker, const float offset[3]) {
         return;
     }
     bool wasHere = here(*w);
+    std::vector<uint32_t> with;
+    if (who == QuestRuntime::kPlayerRef) with = followers();
     for (int i = 0; i < 3; ++i) w->pos[i] = m->pos[i] + offset[i];
     w->rot[2] = m->rot[2];
     setCell(*w, m->cell);
     if (who == QuestRuntime::kPlayerRef) {
         fixPlayerCell();
+        bringFollowers(with);
         view_.movePlayer(w->cell, cellName(w->cell), w->pos, w->rot[2]);
         return;
     }
@@ -855,15 +919,12 @@ void GameWorld::moveTo(uint32_t who, uint32_t marker, const float offset[3]) {
         if (wasHere) {
             view_.moveRef(who, w->pos, w->rot);
         } else {  // llega de otra parte
-            if (std::find(hereRefs_.begin(), hereRefs_.end(), who) == hereRefs_.end()) {
-                hereRefs_.push_back(who);
-                if (w->script) scripted_.push_back(who);
-                if (w->actor) actors_.push_back(who);
-            }
+            addHere(who);
             syncView({who});
         }
-    } else if (wasHere) {
-        view_.enableRef(who, false);  // se va de la celda
+    } else {
+        if (wasHere) view_.enableRef(who, false);  // se va de la celda
+        if (w->actor) away_.insert(who), awayFor_[who] = 0;
     }
 }
 
@@ -883,7 +944,7 @@ bool GameWorld::activate(uint32_t id) {
         activating_.erase(id);
         return true;
     }
-    if (s->actor && id != QuestRuntime::kPlayerRef) return startConversation(id, 0);
+    if (s->actor && id != QuestRuntime::kPlayerRef) return isDead(id) ? loot(id) : startConversation(id, 0);
     // Activador que habla (SetTalkingActivatorActor: el interfono)
     if (s->talkingActor) return startConversation(s->talkingActor, 0);
     return defaultActivate(id);
@@ -977,6 +1038,9 @@ bool GameWorld::openTerminal(uint32_t ref, uint32_t term, const std::string& sho
 
 bool GameWorld::defaultActivate(uint32_t id) {
     RefState* s = ref(id);
+    if (s && s->actor && isDead(id)) return loot(id);
+    if (isItem(id)) return take(id);
+    if (isContainer(id)) return loot(id);
     if (s && s->baseType == fourcc("TERM")) return openTerminal(id, s->base);
     // Activador que se abre y se cierra con su animación (la puerta engranaje del Refugio: su guion llama a Activate)
     if (s && s->baseType == fourcc("ACTI")) {
@@ -997,15 +1061,7 @@ bool GameWorld::defaultActivate(uint32_t id) {
         return true;
     }
     if (!s || s->baseType != fourcc("DOOR")) return false;
-    if (s->locked) {
-        if (s->lockKey && hooks_.actors->itemCount(QuestRuntime::kPlayerRef, s->lockKey) > 0) {
-            s->locked = false;
-            log("  " + name(id) + ": el jugador la abre con " + name(s->lockKey));
-        } else {
-            log("  " + name(id) + " está cerrada con llave");
-            return true;
-        }
-    }
+    if (!tryLock(id)) return true;
     if (s->teleport) return false;  // cruzarla es cosa de la vista (o useTeleportDoor)
     setOpen(id, !s->open);
     return true;
@@ -1057,6 +1113,44 @@ int GameWorld::factionRank(uint32_t id, uint32_t faction) {
     if (!s) return -1;
     auto it = s->factions.find(faction);
     return it == s->factions.end() ? -1 : it->second;
+}
+
+int GameWorld::reaction(uint32_t a, uint32_t b) {
+    RefState *x = ref(a), *y = ref(b);
+    if (!x || !y || a == b) return 0;
+    auto ours = [&](uint32_t id) { return id == QuestRuntime::kPlayerRef || x_.teammates.count(id) != 0; };
+    if (ours(a) && ours(b)) return 2;
+    // Entre facciones: la peor gana; lo que han cambiado los guiones va por delante de los datos (FACT XNAM)
+    int best = 0;
+    for (const auto& [fa, ra] : x->factions) {
+        auto rel = factionRelations_.find(fa);
+        if (rel == factionRelations_.end()) {
+            rel = factionRelations_.emplace(fa, std::map<uint32_t, int>{}).first;
+            std::vector<SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            if (const Record* r = esm_.byFormId(fa); r && esm_.subRecords(*r, subs, scratch))
+                for (const SubRecord& s : subs)
+                    if (s.type == fourcc("XNAM") && s.size >= 12) rel->second[rd32(s.data)] = int(rd32(s.data + 8));
+        }
+        auto over = x_.relations.find(fa);
+        for (const auto& [fb, rb] : y->factions) {
+            int r = 0;
+            if (auto i = rel->second.find(fb); i != rel->second.end()) r = i->second;
+            if (over != x_.relations.end())
+                if (auto i = over->second.find(fb); i != over->second.end()) r = i->second;
+            if (r == 1) return 1;
+            best = std::max(best, r);
+        }
+    }
+    return best;
+}
+
+bool GameWorld::isEssential(uint32_t id) {
+    RefState* s = ref(id);
+    if (!s || !s->actor) return false;
+    for (uint32_t k : {id, s->base})
+        if (auto it = x_.essential.find(k); it != x_.essential.end()) return it->second;
+    return s->essential;
 }
 
 uint32_t GameWorld::playerWeapon() {
@@ -1138,6 +1232,7 @@ void GameWorld::actorDied(uint32_t id, uint32_t killer) {
     RefState* s = ref(id);
     if (!s) return;
     log("  muere " + name(id) + (killer ? " (lo mata " + name(killer) + ")" : ""));
+    killedBy_[id] = killer;
     s->current = 0;
     s->package = 0;
     talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& k) { return k.speaker == id; }),
@@ -1216,6 +1311,12 @@ uint32_t GameWorld::placeAtMe(uint32_t at, uint32_t base, int count) {
         RefState s;
         s.ref = nextPlaced_++;
         s.base = base;
+        {   // Una lista por nivel: el que toque
+            LeveledScope leveled(s.ref);
+            if (const Record* b = esm_.byFormId(base); b && (b->type == fourcc("LVLN") || b->type == fourcc("LVLC")))
+                s.base = pickLeveled(esm_, base, b->type == fourcc("LVLN") ? fourcc("NPC_") : fourcc("CREA"));
+        }
+        if (!s.base) continue;
         s.placed = true;
         setCell(s, a->cell);
         std::memcpy(s.pos, a->pos, sizeof(s.pos));
@@ -1224,13 +1325,10 @@ uint32_t GameWorld::placeAtMe(uint32_t at, uint32_t base, int count) {
         last = s.ref;
         RefState& r = refs_.emplace(s.ref, std::move(s)).first->second;
         const bool in = here(r);
-        if (in) {
-            hereRefs_.push_back(r.ref);
-            if (r.actor) actors_.push_back(r.ref);
-            if (r.script) scripted_.push_back(r.ref);
-        }
+        if (in) addHere(r.ref);
         log("  aparece " + name(base) + " junto a " + name(at));
-        if (in) view_.placed(r.ref, base, r.pos, r.rot);
+        if (in) view_.placed(r.ref, r.base, r.pos, r.rot);
+        if (in && r.script && !restoring_) rt_.runObjectScript(r.ref, r.script, kBlockOnLoad);
     }
     return last;
 }
@@ -1336,23 +1434,42 @@ bool GameWorld::useTeleportDoor(uint32_t door) {
         activating_.erase(door);
         return crossed_;
     }
-    if (s->locked) {
-        if (s->lockKey && hooks_.actors->itemCount(QuestRuntime::kPlayerRef, s->lockKey) > 0) s->locked = false;
-        else {
-            log("  " + name(door) + " está cerrada con llave");
-            return false;
-        }
-    }
+    if (!tryLock(door)) return false;
+    crossDoor(door);
+    return true;
+}
+
+void GameWorld::crossDoor(uint32_t door) {
+    RefState* s = ref(door);
+    if (!s || !s->teleport) return;
     RefState* d = ref(s->teleport);
     RefState& p = player();
+    std::vector<uint32_t> with = followers();
     for (int i = 0; i < 3; ++i) p.pos[i] = s->teleportPos[i];
     p.rot[2] = s->teleportPos[5];
     if (d) setCell(p, d->cell);
     fixPlayerCell();
     crossed_ = true;
+    bringFollowers(with);
     log("  el jugador cruza " + name(door) + " hacia " + cellName(p.cell));
     view_.movePlayer(p.cell, cellName(p.cell), p.pos, p.rot[2]);
-    return true;
+}
+
+bool GameWorld::sameSpaceAsPlayer(uint32_t id) {
+    RefState* s = ref(id);
+    return s && sameSpace(*s, player());
+}
+
+std::vector<uint32_t> GameWorld::objectiveTargets(uint32_t quest, int index) {
+    std::vector<uint32_t> out;
+    auto q = db_.quests.find(quest);
+    if (q == db_.quests.end()) return out;
+    for (const QuestObjective& o : q->second.objectives)
+        if (o.index == index)
+            for (const QuestTarget& t : o.targets)
+                if (ref(t.ref) && enabled(t.ref) && evalConditions(t.conditions, QuestRuntime::kPlayerRef, t.ref, rt_))
+                    out.push_back(t.ref);
+    return out;
 }
 
 std::vector<uint32_t> GameWorld::usables() {
@@ -1363,10 +1480,12 @@ std::vector<uint32_t> GameWorld::usables() {
             hasActivate(id))
             out.push_back(id);
     }
-    // Terminales y muebles (sentarse) se usan sin guion
+    // Terminales, muebles (sentarse), objetos, contenedores y muertos se usan sin guion
     for (uint32_t id : hereRefs_) {
         RefState* s = ref(id);
-        if (s && s->enabled && !s->script && here(*s) && (s->baseType == fourcc("TERM") || s->baseType == fourcc("FURN")))
+        if (!s || !s->enabled || !here(*s) || s->trigger) continue;
+        if (s->actor ? isDead(id) && !hasActivate(id)
+                     : !hasActivate(id) && (s->baseType == fourcc("TERM") || s->baseType == fourcc("FURN") || isItem(id) || isContainer(id)))
             out.push_back(id);
     }
     return out;
@@ -1456,6 +1575,12 @@ const GameWorld::Package* GameWorld::package(uint32_t id) {
             p.targetType = int32_t(rd32(s.data));
             p.target = rd32(s.data + 4);
             p.targetDist = float(int32_t(rd32(s.data + 8)));
+        } else if (s.type == fourcc("PSDT") && s.size >= 8) {
+            p.month = int8_t(s.data[0]);
+            p.weekDay = int8_t(s.data[1]);
+            p.date = s.data[2];
+            p.startHour = int8_t(s.data[3]);
+            p.duration = int32_t(rd32(s.data + 4));
         } else if (s.type == fourcc("INAM") && s.size >= 4) {
             if (uint32_t idle = rd32(s.data)) p.idle = name(idle);
         } else if (s.type == fourcc("PKDD") && s.size >= 8) {
@@ -1485,7 +1610,7 @@ void GameWorld::evaluatePackage(uint32_t actor) {
         for (uint32_t pid : a->packages) {
             const Package* p = package(pid);
             if (!p) continue;
-            bool ok = evalConditions(p->conditions, actor, 0, rt_);
+            bool ok = scheduleOk(*p) && evalConditions(p->conditions, actor, 0, rt_);
             // "Una vez al día" (0x400) ya hecho: se salta mientras sus condiciones se sigan cumpliendo
             if (ok && (p->flags & 0x400) && a->donePackages.count(pid)) continue;
             if (!ok) a->donePackages.erase(pid);
@@ -1507,6 +1632,8 @@ void GameWorld::evaluatePackage(uint32_t actor) {
     if (const Package* op = package(old)) rt_.runResultScript(op->change, actor, name(old) + " (al cambiar)");
     if (RefState* b = ref(actor); old && b && b->script) rt_.runObjectScript(actor, b->script, kBlockOnPackageChange, 0, old);
     a = ref(actor);
+    if (!here(*a)) away_.insert(actor), awayFor_[actor] = 0;
+    roam_.erase(actor);
     if (const Package* p = package(pick)) {
         rt_.runResultScript(p->begin, actor, name(pick) + " (al empezar)");
         if (RefState* b = ref(actor); b && b->script) rt_.runObjectScript(actor, b->script, kBlockOnPackageStart, 0, pick);
@@ -1761,7 +1888,7 @@ void GameWorld::runPackages(float dt) {
         const RefState& pl = player();
         if (!a || !a->enabled || !here(*a) || (a->packages.empty() && !a->package)) continue;
         if (hooks_.combat->isInCombat(id)) continue;  // el combate usa su camino (navStep)
-        if (hooks_.combat->isDead(id) || hooks_.combat->isRestrained(id)) {
+        if (hooks_.combat->isDead(id) || hooks_.combat->isRestrained(id) || x_.unconscious.count(id)) {
             stopWalking(id);
             continue;
         }
@@ -1784,6 +1911,7 @@ void GameWorld::runPackages(float dt) {
             stopWalking(id);
             continue;
         }
+        if (roam(*a, *p, dt)) continue;
         float goal[3];
         uint32_t goalRef = 0;
         bool moving = packageGoal(*a, *p, goal, goalRef);
@@ -2052,8 +2180,7 @@ double GameWorld::call(const ScriptCall& c) {
         float dx = T->pos[0] - o->pos[0], dy = T->pos[1] - o->pos[1], dz = T->pos[2] - o->pos[2];
         return std::sqrt(dx * dx + dy * dy + dz * dz);
     }
-    if (f == "IsTalking" || f == "GetTalkedToPC") {
-        if (f == "GetTalkedToPC") return 0;
+    if (f == "IsTalking") {
         for (const Talk& k : talks_)
             if (k.speaker == t) return 1;
         return 0;
@@ -2104,7 +2231,6 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "GetTalkedToPC") return T && T->talkedToPC;
     if (f == "GetDetected") return 1;
     if (f == "IsPlayerTagSkill") return A.isTagSkill(int(argNum(c, 0)));
-    if (f == "GetDestroyed" || f == "IsInDangerousWater" || f == "GetOffersServicesNow" || f == "IsActorTalkingThroughActivator" || f == "GetMapMarkerVisible" || f == "GetPlayerTeammate") return 0;
     if (f == "IsInInterior") return T && !T->world;
     if (f == "GetIsClass") return T && T->npcClass == argForm(c, 0);
     if (f == "GetIsPlayableRace") return t == QuestRuntime::kPlayerRef;
@@ -2134,7 +2260,7 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "GetScriptVariable") return rt_.getRemoteVar(argForm(c, 0), uint32_t(argNum(c, 1)));
     if (f == "GetCurrentTime") return hour();
     if (f == "GetObjectiveDisplayed") return (double)objectivesShown_.count({argForm(c, 0), uint32_t(argNum(c, 1))});
-    if (f == "GetLevel") return 1;
+    if (double v; callMore(f, c, t, T, v)) return v;
     if (f.rfind("Get", 0) == 0 || f.rfind("Is", 0) == 0 || f.rfind("Has", 0) == 0) {
         ++unsupported_[f];  // consulta sin hacer: 0 (sin traza, que salen en cada fotograma)
         return 0;
@@ -2158,8 +2284,10 @@ double GameWorld::call(const ScriptCall& c) {
         say(t, 0, argForm(c, 0));
         return 0;
     }
-    if (f == "ShowMessage") {
-        showMessage(argForm(c, 0));
+    if (f == "ShowMessage" || f == "ShowWarning") {
+        std::vector<double> args;
+        for (size_t i = 1; i < c.args.size(); ++i) args.push_back(c.args[i].num);
+        showMessage(argForm(c, 0), args);
         return 0;
     }
     if (f == "SexChange") {
@@ -2241,6 +2369,7 @@ double GameWorld::call(const ScriptCall& c) {
     }
     if (f == "Lock" || f == "Unlock") {
         if (T) T->locked = f == "Lock";
+        if (T && f == "Lock" && !c.args.empty()) T->lockDiff = uint8_t(argNum(c, 0));
         return 0;
     }
     if (f == "SetScale") {
@@ -2319,8 +2448,13 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "StopCombatAlarmOnActor") { C.stopCombatAlarm(t); return 0; }
     if (f == "Kill" || f == "KillActor") { C.kill(t, argForm(c, 0)); return 0; }
     if (f == "Resurrect") { C.resurrect(t); return 0; }
-    if (f == "SetEnemy") { C.setEnemy(argForm(c, 0), argForm(c, 1)); return 0; }
-    if (f == "SetAlly") { C.setAlly(argForm(c, 0), argForm(c, 1)); return 0; }
+    if (f == "SetEnemy" || f == "SetAlly") {
+        // Con 1 en cada bandera, solo neutral (enemigos) o amigos (aliados) en ese sentido
+        const bool enemy = f == "SetEnemy";
+        x_.relations[argForm(c, 0)][argForm(c, 1)] = argNum(c, 2) != 0 ? (enemy ? 0 : 3) : (enemy ? 1 : 2);
+        x_.relations[argForm(c, 1)][argForm(c, 0)] = argNum(c, 3) != 0 ? (enemy ? 0 : 3) : (enemy ? 1 : 2);
+        return 0;
+    }
     if (f == "SetAlert") { C.setAlert(t, argNum(c, 0) != 0); return 0; }
     if (f == "SetRestrained") { C.setRestrained(t, argNum(c, 0) != 0); return 0; }
     if (f == "AddToFaction") {
@@ -2383,7 +2517,10 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "PlayGroup") {
-        if (T) view_.playAnim(t, "grupo " + std::to_string(int(argNum(c, 0))));
+        if (T) {
+            float d = here(*T) ? view_.animGroup(t, int(argNum(c, 0))) : 0;
+            animUntil_[t] = time_ + (d < 0 ? 3.0f : d);
+        }
         return 0;
     }
     if (f == "PlayIdle") {
@@ -2399,17 +2536,6 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "PlaceAtMe") return double(placeAtMe(t, argForm(c, 0), std::max(1, int(argNum(c, 1)))));
-    if (f == "StopLook" || f == "IgnoreCrime" || f == "SetLocationSpecificLoadScreensOnly" ||
-        f == "SetNoActivationSound" || f == "ClearNoActivationSound" || f == "KillQuestUpdates" ||
-        f == "AutoDisplayObjectives" || f == "SetQuestObject" ||
-        f == "CreateDetectionEvent" || f == "AddAchievement" || f == "SetGhost" || f == "SetDestroyed" ||
-        f == "ResetAI" || f == "SetBroadcastState" || f == "ForceRadioStationUpdate" || f == "Ssbmp" ||
-        f == "TriggerScreenBlood" || f == "CastImmediateOnSelf" || f == "UseWeapon" ||
-        f == "StartRadioConversation" || f == "SetPlayerTeammate") {
-        // Sin efecto que se note en las gafas (o lo hará otro hilo): se cuentan sin traza
-        ++unsupported_[f];
-        return 0;
-    }
     if (f == "SetObjectiveDisplayed") {
         std::pair<uint32_t, uint32_t> k{argForm(c, 0), uint32_t(argNum(c, 1))};
         if (argNum(c, 2) == 0) {

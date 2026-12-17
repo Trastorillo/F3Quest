@@ -125,6 +125,11 @@ void CharacterMenus::input(MenuInput in) {
             sel_ = 0;
         } else if (in == MenuInput::Accept && row && row->kind == kRowItem) {
             cs_.useItem(row->id);
+        } else if (in == MenuInput::Accept && row && row->kind == kRowNote && cs_.notePlayable(row->id)) {
+            const uint32_t note = row->id;  // la holocinta se oye con el Pip-Boy cerrado
+            cs_.closeMenu();
+            cs_.playNote(note);
+            return;
         } else if (in == MenuInput::Accept && row && row->kind == kRowSave && cs_.saves.save) {
             cs_.closeMenu();
             cs_.saves.save("");
@@ -395,6 +400,10 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
         for (uint32_t n : cs_.noteList()) {
             MenuLine l;
             l.text = cs_.formName(n);
+            if (cs_.notePlayable(n)) {
+                l.value = "VOZ";
+                if (k == sel_) s.info.push_back("Holocinta. A: escuchar.");
+            }
             if (k++ == sel_)
                 if (const ItemInfo* in = cs_.items().item(n); in && !in->text.empty()) s.info.push_back(in->text);
             ADD_ROW(l, (Row{kRowNote, n, 0}));
