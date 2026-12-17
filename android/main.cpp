@@ -1412,7 +1412,7 @@ void jump(App& app) {
     XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
     xrGetActionStateBoolean(app.session, &gi, &st);
     bool down = st.isActive && st.currentState;
-    if (down && !app.jumpLatched && app.onGround) {
+    if (down && !app.jumpLatched && app.onGround && !pipboyCapturesInput(app.pip)) {
         app.velZ = f3::CollisionWorld::jumpVelocity();
         app.onGround = false;
     }
@@ -2530,6 +2530,7 @@ void renderFrame(App& app) {
         float body[3];
         stageToWorld(app, headPos, body);
         body[2] = app.player[2];
+        app.gameInput.sneaking = app.crouched;
         app.game.update(app.animTime - animBefore, cellReady, body, -app.playerYaw, head, app.gameInput);
         if (f3::GameWorld* w = app.game.world(); w && app.exterior.active()) {
             for (auto [x, y] : app.exterior.takeShown()) {

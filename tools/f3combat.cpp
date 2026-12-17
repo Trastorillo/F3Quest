@@ -18,6 +18,7 @@
 
 #include "data/bsa.h"
 #include "data/esm.h"
+#include "world/character.h"
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/collision.h"
@@ -97,6 +98,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
     std::vector<std::string> enable;
     std::string weapon = "Weap10mmPistol", enemyFaction, npcWeapon;
     int ammo = 60;
+    bool character = false;  // --personaje: con habilidades, armadura y desgaste (CharacterSystem)
     bool still = false, precision = false, verbose = false;
     for (int i = 4; i < argc; ++i) {
         std::string a = argv[i];
@@ -107,6 +109,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
         else if (a == "--quieto") still = true;
         else if (a == "--precision") precision = true;
         else if (a == "--detalle") verbose = true;
+        else if (a == "--personaje") character = true;
         else if (a == "--arma-npc" && i + 1 < argc) npcWeapon = argv[++i];
     }
     EsmFile esm;
@@ -134,6 +137,12 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
     int sounds = 0, haptics = 0;
     w.onSound = [&](uint32_t, const float*) { ++sounds; };
     w.onHaptic = [&](float, float) { ++haptics; };
+    CharacterSystem cs(esm);
+    if (character) {
+        if (!cs.load(&err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        w.attach(nullptr, nullptr, &cs);
+        if (const Record* wp = esm.byEditorId(weapon)) cs.addItem(kHookPlayerRef, wp->formId, 1, true), cs.equipItem(kHookPlayerRef, wp->formId, false, true);
+    }
     w.setScene(&sc, &cw);
     if (const Record* pf = esm.byEditorId("PlayerFaction")) w.addToFaction(kHookPlayerRef, pf->formId, 0);
     if (!enemyFaction.empty()) {
@@ -167,6 +176,9 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
     for (const std::string& s : w.animReport()) std::printf("  anim %s\n", s.c_str());
 
     // Jugador: en el inicio de la celda, o a ~600 unidades del primer activo que lo odie
+    WeaponStats first;  // con un arma de cuerpo a cuerpo se empieza al lado
+    if (const Record* r = esm.byEditorId(weapon)) readWeapon(esm, r->formId, first);
+    const float away = first.formId && first.melee() ? 75.0f : 500.0f;
     float feet[3] = {sc.spawn[0], sc.spawn[1], sc.spawn[2]};
     auto wanted = [&](const Combatant& c) {
         if (enable.empty()) return true;
@@ -178,7 +190,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
         if (c.off || !wanted(c)) continue;
         for (int k = 0; k < 8; ++k) {
             float a = k * 0.785f;
-            float p[3] = {c.pos[0] + std::sin(a) * 500, c.pos[1] + std::cos(a) * 500, c.pos[2]};
+            float p[3] = {c.pos[0] + std::sin(a) * away, c.pos[1] + std::cos(a) * away, c.pos[2]};
             float g;
             if (!cw.groundHeight(p[0], p[1], p[2] + 60, p[2] - 200, g)) continue;
             p[2] = g;
@@ -314,6 +326,8 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
         if (c.off) continue;
         (c.state == Combatant::kDead ? dead : alive)++;
     }
+    if (character)
+        std::printf("arma del jugador al %.1f%%\n", double(w.playerWeapon() ? cs.itemCondition(kHookPlayerRef, w.playerWeapon()->formId) : 0) * 100);
     std::printf("fin: %d muertos, %d vivos; jugador con %.0f de %.0f; %d gatillazos, cargador %d + %d; %d sonidos, %d vibraciones\n",
                 dead, alive, w.playerHealth(), w.playerMaxHealth(), shots, w.clip(), w.reserve(), sounds, haptics);
     return 0;

@@ -422,7 +422,7 @@ void GameWorld::runRadio(float dt) {
         radio_.lost = signal <= 0;
     }
     if (radio_.lost) return;
-    if ((radio_.left -= dt) > 0) return;
+    if ((radio_.left -= dt) > 0 || view_.radioBusy()) return;
     const uint32_t station = x_.station;
     if (radio_.info) {
         const DialogInfo& in = db_.infos.at(radio_.info);

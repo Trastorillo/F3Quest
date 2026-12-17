@@ -438,6 +438,7 @@ void CharacterSystem::tick(float dt) {
 // ------------------------------------------------------------------ menús
 
 bool CharacterSystem::open(GameMenu menu, int arg, std::function<void()> done) {
+    if (menuDone_) closeMenu();  // uno encima de otro: el primero se da por cerrado, que alguien lo espera
     switch (menu) {
         case GameMenu::kSpecialBook:
             menus_.openSpecial(arg > 0 ? arg : specialPoints_ > 0 ? specialPoints_ : 40);

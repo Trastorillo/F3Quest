@@ -130,6 +130,8 @@ public:
     void playerFired(uint32_t weapon, const float from[3], const float dir[3]) override;
     void setRestrained(uint32_t actor, bool on) override;
     bool isRestrained(uint32_t actor) override;
+    void fireWeapon(uint32_t actor, uint32_t weapon, uint32_t target) override;
+    void playerDies() override;
     void save(SaveWriter& w) override;  // src/world/savegame.cpp
     bool load(SaveReader& r) override;
 
@@ -188,6 +190,7 @@ public:
     void faceTowards(Combatant& a, const float p[3], float dt);
     void meleeStrike(Combatant& a, uint32_t target);   // en el fotograma del golpe
     void rangedShot(Combatant& a, uint32_t target);
+    void shoot(Combatant& a, const WeaponStats& w, uint32_t target, const float aimAt[3]);
     void playClip(Combatant& a, int clip, bool loop, float rate = 1, float fade = 0.2f);
     // Hacia dónde andar para llegar a 'to' (navegación del mundo): dirección en dx, dy. Si no hay camino, recto.
     void steer(const Combatant& a, const float to[3], float& dx, float& dy);
@@ -229,6 +232,11 @@ private:
     void updateMelee(float dt);
     void applyDamage(Combatant& v, float dmg, int part, uint32_t attacker, uint32_t weapon, float limbMult);
     void die(Combatant& v, uint32_t killer);
+    // Con ActorHooks la salud de todos es su valor de actor (guiones, medicinas, veneno); sin ellos, la de aquí
+    void readHealth(Combatant& c);
+    // Daño de un golpe con habilidades, estado del arma, críticos y armadura. limb entra y sale.
+    float strike(uint32_t attacker, uint32_t target, uint32_t weapon, bool melee, float damage, float critDamage,
+                 float critChance, float& limb);
     void assistFriends(const Combatant& victim, uint32_t attacker);
     void effect(CombatEffect::Kind k, const float p[3], const float d[3], float life, float size);
     void restWorld(const Combatant& c, std::vector<NifXform>& world);
@@ -259,7 +267,8 @@ private:
     float shotCd_ = 0, reloadLeft_ = 0;
     bool triggerWas_ = false;
     float ownHealth_ = -1, ownMaxHealth_ = 200;
-    float flash_ = 0;
+    float flash_ = 0, healthTimer_ = 0;
+    std::map<uint32_t, WeaponStats> shotWeapons_;  // armas que dispara un guion
     bool playerDead_ = false;
     float prevTip_[3] = {0, 0, 0};
     bool havePrevTip_ = false;

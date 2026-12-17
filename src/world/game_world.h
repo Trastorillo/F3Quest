@@ -100,6 +100,7 @@ public:
     // Devuelve cuánto dura, o < 0 si no se sabe.
     virtual float radio(const SpeechLine& l, uint32_t soun) { (void)l; (void)soun; return -1; }
     virtual void radioStop() {}
+    virtual bool radioBusy() { return false; }  // aún suena lo último (si radio() no supo cuánto dura)
     // ExitGame: se acabó la historia; se vuelve al menú del principio
     virtual void exitGame() {}
     // Buen momento para el guardado automático (celda nueva, Autosave de un guion): la vista llama a saveGame()

@@ -329,6 +329,7 @@ void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
         c.restrained = restrained_.count(c.ref) != 0;
         auto hk = healthKeep_.find(c.ref);
         if (hk != healthKeep_.end()) c.health = std::min(hk->second, c.maxHealth);
+        readHealth(c);
         c.scale = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
         if (!(c.scale > 0.01f)) c.scale = 1;
         float cp[3];
@@ -616,12 +617,40 @@ void CombatWorld::assistFriends(const Combatant& victim, uint32_t attacker) {
     }
 }
 
+void CombatWorld::readHealth(Combatant& c) {
+    if (!actors) return;
+    const float most = float(actors->getPermanentAV(c.ref, 16));
+    if (most <= 0) return;
+    c.maxHealth = most;
+    c.health = std::min(most, float(actors->getAV(c.ref, 16)));
+}
+
+float CombatWorld::strike(uint32_t attacker, uint32_t target, uint32_t weapon, bool melee, float damage, float critDamage,
+                          float critChance, float& limb) {
+    if (!actors) return rnd() < 0.05f * critChance ? damage + critDamage : damage;
+    if (target != kHookPlayerRef) {
+        const Combatant* v = combatant(target);
+        if (!v || v->state == Combatant::kDead || v->state == Combatant::kDown || (query && query->isGhost(target))) return 0;
+    }
+    ActorHooks::HitInfo h;
+    h.attacker = attacker, h.target = target, h.weapon = weapon;
+    h.melee = melee;
+    h.damage = damage, h.critDamage = critDamage, h.critChance = critChance, h.limb = limb;
+    h.sneak = attacker == kHookPlayerRef && query && query->playerSneaking() && !fighting_.count(target);
+    actors->hit(h);
+    limb = float(h.limb);
+    if (h.critical && attacker == kHookPlayerRef) say(h.sneak ? "  crítico por sorpresa" : "  crítico");
+    return float(h.damage);
+}
+
 void CombatWorld::applyDamage(Combatant& v, float dmg, int part, uint32_t attacker, uint32_t weapon, float limbMult) {
     if (v.state == Combatant::kDead || v.state == Combatant::kDown || dmg <= 0) return;
     if (query && query->isGhost(v.ref)) return;
     if (query) v.essential = query->isEssential(v.ref);
     float d = dmg * partMult(part);
+    if (actors) actors->damageAV(v.ref, 16, d);
     v.health -= d;
+    readHealth(v);
     v.limb[part] = std::max(0.0f, v.limb[part] - d * limbMult * 100.0f / std::max(v.maxHealth, 1.0f));
     v.lastAttacker = attacker;
     say("  " + v.edid + " recibe " + std::to_string(int(std::lround(d))) + " en " + bodyPartName(part) + " (salud " +
@@ -696,7 +725,7 @@ void CombatWorld::kill(uint32_t ref, uint32_t killer) {
 void CombatWorld::resurrect(uint32_t ref) {
     CombatHooks::resurrect(ref);
     if (Combatant* c = combatant(ref)) {
-        c->health = c->maxHealth;
+        setHealth(ref, c->maxHealth);
         for (float& l : c->limb) l = 100;
         c->state = Combatant::kIdle;
         c->anim = CombatAnimState{};
@@ -727,6 +756,11 @@ void CombatWorld::setHealth(uint32_t ref, float h) {
         return;
     }
     if (Combatant* c = combatant(ref)) {
+        if (actors) {
+            const double d = std::min(h, c->maxHealth) - actors->getAV(ref, 16);
+            if (d > 0) actors->restoreAV(ref, 16, d);
+            else if (d < 0) actors->damageAV(ref, 16, -d);
+        }
         c->health = std::min(h, c->maxHealth);
         if (c->health <= 0 && c->state != Combatant::kDead) die(*c, 0);
     }
@@ -735,7 +769,7 @@ void CombatWorld::setHealth(uint32_t ref, float h) {
 // ------------------------------------------------------------------ jugador
 
 float CombatWorld::playerMaxHealth() const {
-    if (actors && actors->getBaseAV(kHookPlayerRef, 16) > 0) return float(actors->getBaseAV(kHookPlayerRef, 16));
+    if (actors && actors->getBaseAV(kHookPlayerRef, 16) > 0) return float(actors->getPermanentAV(kHookPlayerRef, 16));
     return ownMaxHealth_;
 }
 float CombatWorld::playerHealth() const {
@@ -752,11 +786,19 @@ void CombatWorld::damagePlayer(float amount, uint32_t attacker, uint32_t weapon)
     if (onHaptic) onHaptic(std::min(1.0f, 0.45f + amount / 20.0f), 0.15f);
     say("  el jugador recibe " + std::to_string(int(std::lround(amount))) + (attacker && query ? " de " + query->editorId(attacker) : std::string()) +
         " (salud " + std::to_string(int(std::max(0.0f, playerHealth()))) + ")");
-    if (playerHealth() <= 0) {
-        playerDead_ = true;
-        say("  el jugador muere");
-        if (onPlayerDeath) onPlayerDeath();
+    if (playerHealth() <= 0) playerDies();
+}
+
+// Sin salud, o con toda la radiación que se aguanta
+void CombatWorld::playerDies() {
+    if (playerDead_) return;
+    if (!onPlayerDeath) {
+        CombatHooks::playerDies();
+        return;
     }
+    playerDead_ = true;
+    say("  el jugador muere");
+    onPlayerDeath();
 }
 
 bool CombatWorld::equipPlayerWeapon(uint32_t weap) {
@@ -820,10 +862,14 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
         if (dx * dx + dy * dy < 1800.0f * 1800.0f && c.aggression > 0 && hostileTo(c, kHookPlayerRef))
             beginCombat(c, kHookPlayerRef);
     }
-    float critChance = 0.05f * w.critChanceMult;  // Suerte 5
+    float spread = w.minSpread + w.spread * 0.25f;
+    if (actors) {
+        spread = float(actors->weaponSpread(kHookPlayerRef, w.formId, w.minSpread, w.spread, spread));
+        actors->weaponFired(kHookPlayerRef, w.formId);
+    }
     for (int i = 0; i < w.numProjectiles; ++i) {
         // Dispersión: en VR la puntería es la de la mano, así que solo una parte de la del arma
-        float cone = (w.minSpread + w.spread * 0.25f) * kPi / 180.0f * 0.5f;
+        float cone = spread * kPi / 180.0f * 0.5f;
         float a = rnd() * 2 * kPi, r = std::sqrt(rnd()) * std::tan(cone);
         float up[3] = {0, 0, 1};
         if (std::fabs(dir[2]) > 0.9f) up[0] = 1, up[2] = 0;
@@ -837,7 +883,7 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
         for (float& v : d) v /= dl;
         if (w.projectile.hitscan || !w.projectileId) {
             traceShot(from, d, w.projectile.range, kHookPlayerRef, w.formId, float(w.damage), float(w.critDamage),
-                      critChance, w.limbDamageMult, w.impactData);
+                      w.critChanceMult, w.limbDamageMult, w.impactData);
         } else {
             Projectile p;
             std::memcpy(p.pos, from, sizeof(p.pos));
@@ -849,7 +895,7 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
             p.impactData = w.impactData;
             p.damage = float(w.damage);
             p.critDamage = float(w.critDamage);
-            p.critChance = critChance;
+            p.critChance = w.critChanceMult;
             p.limbMult = w.limbDamageMult;
             projectiles_.push_back(p);
         }
@@ -942,8 +988,7 @@ bool CombatWorld::traceShot(const float from[3], const float dir[3], float maxDi
         float back[3] = {-dir[0], -dir[1], -dir[2]};
         effect(CombatEffect::kBlood, p, back, 0.35f, 5);
         sound(impactSound(esm_, impactData, hitC->creature ? kMatOrganicBug : kMatOrganic), p);
-        float dmg = damage;
-        if (rnd() < critChance) dmg += critDamage;
+        float dmg = strike(owner, hitC->ref, weapon, false, damage, critDamage, critChance, limbMult);
         applyDamage(*hitC, dmg, part, owner, weapon, limbMult);
         return true;
     }
@@ -1001,9 +1046,10 @@ void CombatWorld::updateMelee(float dt) {
                     effect(CombatEffect::kBlood, p, d, 0.3f, 4);
                     sound(impactSound(esm_, w.impactData, c.creature ? kMatOrganicBug : kMatOrganic), p);
                     if (onHaptic) onHaptic(0.9f, 0.12f);
-                    float dmg = float(w.damage) * k;
-                    if (rnd() < 0.05f * w.critChanceMult) dmg += float(w.critDamage);
-                    applyDamage(c, dmg, part, kHookPlayerRef, w.formId, w.limbDamageMult);
+                    float limb = w.limbDamageMult;
+                    float dmg = strike(kHookPlayerRef, c.ref, w.formId, true, float(w.damage) * k, float(w.critDamage),
+                                       w.critChanceMult, limb);
+                    applyDamage(c, dmg, part, kHookPlayerRef, w.formId, limb);
                     break;
                 }
                 if (swingHit_) break;
@@ -1121,17 +1167,50 @@ void CombatWorld::meleeStrike(Combatant& a, uint32_t target) {
     if (rnd() > std::clamp(0.55f + a.combatSkill / 250.0f, 0.4f, 0.95f)) return;
     float dmg = a.creature || !a.hasWeapon || !a.weapon.melee() ? float(a.unarmedDamage) : float(a.weapon.damage);
     dmg *= 0.8f + rnd() * 0.4f;
+    const bool armed = !a.creature && a.hasWeapon && a.weapon.melee();
+    float limb = 1;
+    if (actors) dmg = strike(a.ref, target, armed ? a.weapon.formId : 0, true, dmg, armed ? float(a.weapon.critDamage) : 0,
+                             armed ? a.weapon.critChanceMult : 0, limb);
     if (target == kHookPlayerRef) damagePlayer(dmg, a.ref, a.hasWeapon ? a.weapon.formId : 0);
-    else if (Combatant* v = combatant(target)) applyDamage(*v, dmg, kPartTorso, a.ref, a.hasWeapon ? a.weapon.formId : 0, 1);
+    else if (Combatant* v = combatant(target)) applyDamage(*v, dmg, kPartTorso, a.ref, a.hasWeapon ? a.weapon.formId : 0, limb);
 }
 
 void CombatWorld::rangedShot(Combatant& a, uint32_t target) {
     Target t = targetOf(target);
     if (!t.valid) return;
-    const WeaponStats& w = a.weapon;
+    float aimAt[3] = {t.pos[0], t.pos[1], t.pos[2] + (t.eye[2] - t.pos[2]) * 0.7f};
+    shoot(a, a.weapon, target, aimAt);
+}
+
+// Disparo que manda un guion (FireWeapon, UseWeapon): hacia el blanco, o hacia delante si no hay
+void CombatWorld::fireWeapon(uint32_t actor, uint32_t weapon, uint32_t target) {
+    Combatant* a = combatant(actor);
+    if (!a || a->off || a->state == Combatant::kDead || a->state == Combatant::kDown) return;
+    const WeaponStats* w = a->hasWeapon ? &a->weapon : nullptr;
+    if (weapon && (!w || w->formId != weapon)) {
+        auto it = shotWeapons_.find(weapon);
+        if (it == shotWeapons_.end()) {
+            it = shotWeapons_.emplace(weapon, WeaponStats{}).first;
+            if (!readWeapon(esm_, weapon, it->second)) it->second.formId = 0;
+        }
+        w = it->second.formId ? &it->second : nullptr;
+    }
+    if (!w || w->melee()) return;
+    const Target t = targetOf(target);
+    float aimAt[3] = {a->pos[0] + std::sin(a->yaw) * 2000, a->pos[1] + std::cos(a->yaw) * 2000, a->pos[2] + a->height * 0.72f};
+    if (target && t.valid) {
+        aimAt[0] = t.pos[0], aimAt[1] = t.pos[1], aimAt[2] = t.pos[2] + (t.eye[2] - t.pos[2]) * 0.7f;
+    } else if (target && query) {
+        float p[3];
+        if (query->refPos(target, p)) std::memcpy(aimAt, p, sizeof aimAt);
+    }
+    if (target) a->yaw = std::atan2(aimAt[0] - a->pos[0], aimAt[1] - a->pos[1]);
+    shoot(*a, *w, t.valid ? target : 0, aimAt);
+}
+
+void CombatWorld::shoot(Combatant& a, const WeaponStats& w, uint32_t target, const float aimAt[3]) {
     float fwd[2] = {std::sin(a.yaw), std::cos(a.yaw)};
     float muzzle[3] = {a.pos[0] + fwd[0] * (a.radius + 8), a.pos[1] + fwd[1] * (a.radius + 8), a.pos[2] + a.height * 0.72f};
-    float aimAt[3] = {t.pos[0], t.pos[1], t.pos[2] + (t.eye[2] - t.pos[2]) * 0.7f};
     float d[3] = {aimAt[0] - muzzle[0], aimAt[1] - muzzle[1], aimAt[2] - muzzle[2]};
     float dist = len3(d);
     for (float& v : d) v /= std::max(dist, 1e-3f);
@@ -1141,8 +1220,10 @@ void CombatWorld::rangedShot(Combatant& a, uint32_t target) {
     float chance = std::clamp(0.3f + a.combatSkill / 200.0f - dist / 3500.0f, 0.1f, 0.85f);
     if (clear && rnd() < chance) {
         float dmg = float(w.damage) * (0.85f + rnd() * 0.3f);
+        float limb = w.limbDamageMult;
+        if (actors && target) dmg = strike(a.ref, target, w.formId, false, dmg, float(w.critDamage), w.critChanceMult, limb);
         if (target == kHookPlayerRef) damagePlayer(dmg, a.ref, w.formId);
-        else if (Combatant* v = combatant(target)) applyDamage(*v, dmg, kPartTorso, a.ref, w.formId, w.limbDamageMult);
+        else if (Combatant* v = combatant(target)) applyDamage(*v, dmg, kPartTorso, a.ref, w.formId, limb);
         effect(CombatEffect::kTracer, muzzle, d, 0.05f, 1);
         CombatEffect& e = effects_.back();
         std::memcpy(e.end, aimAt, sizeof(e.end));
@@ -1190,6 +1271,12 @@ void CombatWorld::tick(float dt) {
         else ++i;
     }
     updatePlayerWeapon(dt);
+    // Lo que cambian los guiones y los efectos en la salud de los demás
+    if ((healthTimer_ += dt) > 0.5f) {
+        healthTimer_ = 0;
+        for (Combatant& a : actors_)
+            if (a.state != Combatant::kDead && a.state != Combatant::kDown) readHealth(a);
+    }
     for (Combatant& a : actors_) {
         bool wasOff = a.off;
         if (!a.driven) syncFromScene(a);

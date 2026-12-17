@@ -187,6 +187,20 @@ struct GameVr::Impl : public f3::GameView {
         GLOGI("partida: %s: \"%s\" (%.1f s%s)", l.speakerName.c_str(), l.text.c_str(), shown, d > 0 ? "" : ", sin voz");
         return d;
     }
+    // Radio del Pip-Boy
+    float radio(const f3::SpeechLine& l, uint32_t soun) override {
+        if (soun) return esm && f3a::radioSong(*esm, soun) ? 0 : 1;  // lo que dure lo dice radioBusy
+        const float d = f3a::radioVoice(l.voiceFolder, l.voiceSuffix);
+        if (subLeft <= 0 && !l.text.empty()) {  // sin tapar a los que hablan de verdad
+            subWho = l.speakerName;
+            subText = l.text;
+            subLeft = (d > 0 ? d : std::max(2.0f, float(l.text.size()) * 0.07f)) + 0.3f;
+            subDirty = true;
+        }
+        return d;
+    }
+    void radioStop() override { f3a::radioStop(); }
+    bool radioBusy() override { return f3a::radioBusy(); }
     void showMessage(const f3::MessageBox& m) override {
         if (m.kind == f3::MessageBox::kNotification) {
             note = m.title.empty() ? m.text : m.text.empty() ? m.title : m.title + ": " + m.text;
@@ -437,6 +451,7 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
     if (!s.world) return;
     f3::GameWorld& w = *s.world;
     w.setPlayerPos(player, yaw);
+    w.setPlayerSneaking(in.sneaking);
     w.cellReady(cellReady);
     bool wasOpen = w.menuOpen();
     if (dt > 0 && s.deathLeft <= 0) w.tick(std::min(dt, 0.1f));

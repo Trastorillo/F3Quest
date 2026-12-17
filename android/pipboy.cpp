@@ -106,6 +106,31 @@ void redraw(PipBoy& pb, const PipInfo& info, float fps) {
 
 // Pantalla de un menú del personaje (src/world/char_menus.h): pestañas arriba, líneas con la seleccionada en
 // negativo (y desplazadas para que se vea), información debajo y la ayuda en la última fila
+// El mapa: el jugador en el centro (con su rumbo) y, a la escala del sitio elegido, lo que hay alrededor. Norte arriba.
+void drawMap(std::vector<uint8_t>& px, const std::vector<f3::MapDot>& dots, int top, int bottom) {
+    f3::MapDot me, to;
+    for (const f3::MapDot& d : dots) {
+        if (d.kind == 3) me = d, to = to.kind == 2 ? to : d;
+        if (d.kind == 2) to = d;
+    }
+    const int cx = kTexW / 2, cy = (top + bottom) / 2, half = (bottom - top) / 2 - 6;
+    const float far = std::max({std::fabs(to.x - me.x) * float(half) / float(cx - 6), std::fabs(to.y - me.y), 6000.0f});
+    const float k = float(half) / far;
+    auto box = [&](int x, int y, int r, const uint8_t* c) {
+        if (x - r >= 0 && x + r < kTexW && y - r >= top && y + r < bottom) fill(px, x - r, y - r, x + r + 1, y + r + 1, c);
+    };
+    for (const f3::MapDot& d : dots) {
+        if (d.kind == 3) continue;
+        const float fx = (d.x - me.x) * k, fy = (d.y - me.y) * k;
+        if (std::fabs(fx) > float(cx) || std::fabs(fy) > float(half + 6)) continue;
+        const int x = cx + int(fx), y = cy - int(fy), r = d.kind == 2 ? 5 : 3;
+        box(x, y, r, kInk);
+        if (d.kind != 1) box(x, y, r - 2, kPaper);  // hueco: sin visitar, o el elegido
+        if (d.kind == 2) box(x, y, 1, kInk);
+    }
+    for (int i = 0; i < 9; ++i) box(cx + int(std::sin(me.yaw) * float(i)), cy - int(std::cos(me.yaw) * float(i)), i < 4 ? 2 : 1, kInk);
+}
+
 void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
     constexpr int kRows = kTexH / kCellH;
     std::vector<uint8_t>& px = pb.pixels;
@@ -114,7 +139,15 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
     int row = 0;
     auto tabRow = [&](const std::vector<std::string>& tabs, int sel) {
         int col = 1;
-        for (size_t t = 0; t < tabs.size(); ++t) {
+        // Si no caben todas, desde la primera que deja ver la elegida
+        int wide = 1;
+        size_t from = size_t(std::clamp(sel, 0, int(tabs.size()) - 1));
+        for (size_t t = from + 1; t-- > 0;) {
+            wide += int(plain(tabs[t]).size()) + 2;
+            if (wide > kCols) break;
+            from = t;
+        }
+        for (size_t t = from; t < tabs.size(); ++t) {
             std::string name = std::string(" ") + tabs[t] + " ";
             if (col + int(plain(name).size()) > kCols) break;
             text(px, col, row, name, int(t) == sel);
@@ -128,8 +161,9 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
     fill(px, 0, row * kCellH - 2, kTexW, row * kCellH, kInk);
     // Información: hasta 4 filas, partida por palabras y por saltos de línea
     std::vector<std::string> info;
-    for (const std::string& t : m.info) {
+    for (const std::string& t : m.map.empty() ? m.info : std::vector<std::string>(6, " ")) {
         size_t a = 0;
+        while (!m.map.empty() && info.size() < 6) info.push_back("");  // sitio para el mapa
         while (a <= t.size() && info.size() < 4) {
             size_t b = t.find('\n', a);
             std::string part = t.substr(a, b == std::string::npos ? std::string::npos : b - a);
@@ -165,6 +199,7 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
         int y0 = (kRows - 1 - int(info.size())) * kCellH - 2;
         fill(px, 0, y0, kTexW, y0 + 2, kInk);
         for (size_t i = 0; i < info.size(); ++i) text(px, 1, kRows - 1 - int(info.size()) + int(i), info[i]);
+        if (!m.map.empty()) drawMap(px, m.map, y0 + 2, kTexH - kCellH - 2);
     }
     fill(px, 0, kTexH - kCellH - 2, kTexW, kTexH - kCellH, kInk);
     text(px, 1, kRows - 1, m.footer);
@@ -241,6 +276,9 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
     std::strcpy(ac.actionName, "menu_pestana");
     std::strcpy(ac.localizedActionName, "Cambiar de pestaña");
     xrCreateAction(set, &ac, &pb.tabAction);
+    std::strcpy(ac.actionName, "menu_mas");
+    std::strcpy(ac.localizedActionName, "Más opciones en el menú");
+    xrCreateAction(set, &ac, &pb.moreAction);
     std::strcpy(ac.actionName, "menu_aceptar");
     std::strcpy(ac.localizedActionName, "Aceptar en el menú");
     xrCreateAction(set, &ac, &pb.acceptAction);
@@ -250,7 +288,9 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
     xrCreateAction(set, &ac, &pb.navAction);
 
     // Como en la consola: B abre y cierra el Pip-Boy. X cambia de pestaña (solo con el Pip-Boy abierto).
-    XrPath grip, b, x;
+    XrPath grip, b, x, y;
+    xrStringToPath(instance, "/user/hand/left/input/y/click", &y);
+    bindings.push_back({pb.moreAction, y});
     xrStringToPath(instance, "/user/hand/left/input/grip/pose", &grip);
     xrStringToPath(instance, "/user/hand/right/input/b/click", &b);
     xrStringToPath(instance, "/user/hand/left/input/x/click", &x);
@@ -344,6 +384,12 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
         changed = true;
     }
     pb.tabLatched = down;
+    gi.action = pb.moreAction;
+    b = {XR_TYPE_ACTION_STATE_BOOLEAN};
+    xrGetActionStateBoolean(session, &gi, &b);
+    down = b.isActive && b.currentState;
+    if (down && !pb.moreLatched && cs && cs->menus().open()) cs->menus().input(f3::MenuInput::Alt);
+    pb.moreLatched = down;
     // Menús del personaje: stick (con repetición al mantenerlo) y aceptar
     if (cs && cs->menus().open()) {
         XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};

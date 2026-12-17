@@ -43,5 +43,11 @@ void scriptMusic(std::shared_ptr<const f3::EsmFile> esm, uint32_t muscFormId);
 // Voz de una frase: el fichero de la carpeta (en Fallout - Voices.bsa) que acaba en suffix, sonando en pos.
 // Devuelve cuánto dura (s), o -1 si no está.
 float voice(const std::string& folder, const std::string& suffix, const float pos[3]);
+// Radio del Pip-Boy, en los oídos: una frase (como voice) o una canción (SOUN), que se decodifica en otro hilo.
+// radioBusy: sigue preparándose o sonando; hay que llamarla cada fotograma para que empiece.
+float radioVoice(const std::string& folder, const std::string& suffix);
+bool radioSong(const f3::EsmFile& esm, uint32_t sounFormId);
+bool radioBusy();
+void radioStop();
 
 }  // namespace f3a

@@ -226,8 +226,8 @@ void scriptMusic(std::shared_ptr<const f3::EsmFile> esm, uint32_t muscFormId) {
     if (g && esm) g->world->setScriptMusic(*esm, muscFormId);
 }
 
-float voice(const std::string& folder, const std::string& suffix, const float pos[3]) {
-    if (!g || !g->files.archiveCount() || folder.empty()) return -1;
+static std::shared_ptr<f3::audio::Pcm> readVoice(const std::string& folder, const std::string& suffix) {
+    if (!g || !g->files.archiveCount() || folder.empty()) return nullptr;
     std::string file;
     for (const std::string& f : g->files.listArchived(folder))
         if (f.size() >= suffix.size() && f.compare(f.size() - suffix.size(), std::string::npos, suffix) == 0) {
@@ -237,14 +237,20 @@ float voice(const std::string& folder, const std::string& suffix, const float po
     std::vector<uint8_t> bytes;
     if (file.empty() || !g->files.readArchived(file, bytes)) {
         ALOGI("voz: no está %s (...%s)", folder.c_str(), suffix.c_str());
-        return -1;
+        return nullptr;
     }
     auto pcm = std::make_shared<f3::audio::Pcm>();
     std::string err;
     if (!f3::audio::decode(bytes.data(), bytes.size(), *pcm, &err)) {
         ALOGE("voz: %s no se decodifica: %s", file.c_str(), err.c_str());
-        return -1;
+        return nullptr;
     }
+    return pcm;
+}
+
+float voice(const std::string& folder, const std::string& suffix, const float pos[3]) {
+    auto pcm = readVoice(folder, suffix);
+    if (!pcm) return -1;
     f3::audio::VoiceParams p;
     p.positional = true;
     std::memcpy(p.pos, pos, sizeof(p.pos));
@@ -254,6 +260,76 @@ float voice(const std::string& folder, const std::string& suffix, const float po
     p.gain = 1.4f;
     g->mixer->play(pcm, p);
     return float(pcm->seconds());
+}
+
+// ------------------------------------------------------------------ radio
+
+namespace {
+struct Song {
+    f3::audio::Pcm pcm;
+    std::atomic<int> state{0};  // 0 decodificando, 1 lista, 2 no se puede
+};
+std::shared_ptr<Song> radioNext;
+int radioId = 0;
+constexpr float kRadioGain = 0.55f;
+}  // namespace
+
+float radioVoice(const std::string& folder, const std::string& suffix) {
+    radioStop();
+    auto pcm = readVoice(folder, suffix);
+    if (!pcm) return -1;
+    f3::audio::VoiceParams p;
+    p.gain = kRadioGain;
+    radioId = g->mixer->play(pcm, p);
+    return float(pcm->seconds());
+}
+
+bool radioSong(const f3::EsmFile& esm, uint32_t soun) {
+    radioStop();
+    f3::audio::SoundDef d;
+    if (!g || !f3::audio::readSoundDef(esm, soun, d)) return false;
+    std::string file = d.file;
+    if (d.isDir) {
+        const std::vector<std::string> all = g->files.listArchived(file);
+        if (all.empty()) return false;
+        file = all[size_t(rand()) % all.size()];
+    }
+    auto bytes = std::make_shared<std::vector<uint8_t>>();
+    if (!g->files.readArchived(file, *bytes)) {
+        FILE* f = g->files.openLoose ? g->files.openLoose(file) : nullptr;
+        if (!f) {
+            ALOGI("radio: no está %s", file.c_str());
+            return false;
+        }
+        uint8_t buf[65536];
+        while (size_t n = std::fread(buf, 1, sizeof(buf), f)) bytes->insert(bytes->end(), buf, buf + n);
+        std::fclose(f);
+    }
+    auto song = std::make_shared<Song>();
+    radioNext = song;
+    std::thread([song, bytes]() {
+        std::string err;
+        song->state = f3::audio::decode(bytes->data(), bytes->size(), song->pcm, &err) ? 1 : 2;
+    }).detach();
+    return true;
+}
+
+bool radioBusy() {
+    if (!g) return false;
+    if (radioNext && radioNext->state == 0) return true;
+    if (radioNext && radioNext->state == 1) {
+        f3::audio::VoiceParams p;
+        p.gain = kRadioGain;
+        radioId = g->mixer->play(std::shared_ptr<const f3::audio::Pcm>(radioNext, &radioNext->pcm), p);
+    }
+    radioNext = nullptr;
+    return radioId && g->mixer->playing(radioId);
+}
+
+void radioStop() {
+    radioNext = nullptr;
+    if (g && radioId) g->mixer->stop(radioId, 0.2f);
+    radioId = 0;
 }
 
 }  // namespace f3a

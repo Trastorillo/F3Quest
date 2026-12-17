@@ -206,7 +206,9 @@ void CharacterSystem::refreshMagic(uint32_t ref) {
         for (uint32_t w : addicted_) {
             bool eased = false;
             for (const ActiveEffect& x : active_)
-                if (const EffectSource* s = x.ref == ref ? effects_.source(x.source) : nullptr; s && s->withdrawal == w) eased = true;
+                if (const EffectSource* s = x.ref == ref ? effects_.source(x.source) : nullptr; 
+                    s && s->withdrawal == w && size_t(x.index) < s->effects.size() && s->effects[size_t(x.index)].av >= 0)
+                    eased = true;  // (el que lleva la cuenta del consumo, sin valor, dura 30 horas y no alivia)
             if (!eased) always(w, true);
         }
     }

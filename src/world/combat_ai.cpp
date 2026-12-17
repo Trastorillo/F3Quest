@@ -88,7 +88,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
     if (a.state == Combatant::kDown) {
         a.downTime -= dt;
         if (a.downTime <= 0) {
-            a.health = a.maxHealth * 0.5f;
+            w.setHealth(a.ref, a.maxHealth * 0.5f);
             a.state = Combatant::kIdle;
             a.anim.deathFixed = false;
             w.playClip(a, kClipIdle, true, 1, 0.6f);
