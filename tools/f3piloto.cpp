@@ -30,6 +30,9 @@ const std::vector<Hint> kHints = {
     {"MQ05", 25, {0x9AF53, 0x9AF54, 0x78801, 0x78804, 0x78805, 0x78806, 0x9AF51, 0x9AF52, 0x9AF55, 0x9AF56, 0x9AF57,
                   0x9AF58, 0x9AF59, 0x9AF5A}},
     // La doctora Li ya está dentro, con Lyons
+    // Fawkes trae el GECK de la cámara con radiación (si se le sigue); si no, se coge a mano
+    {"MQ08", 20, {0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x2D9CF, 0x22FC2}},
+    {"MQ08", 30, {0x22FC1}},
     {"MQ06", 5, {0x19FC5, 0x210E6, 0x19FC5, 0x210E6, 0x19FC5}},
 };
 }  // namespace
@@ -197,7 +200,7 @@ void QuestPilot::act(const Goal& g) {
     const bool kill = goal.find("without") == std::string::npos && goal.find("kill") != std::string::npos || goal.find("eliminate") != std::string::npos ||
                       goal.find("destroy") != std::string::npos || goal.find("clear ") != std::string::npos ||
                       goal.find("defeat") != std::string::npos;
-    if (w_.isActor(ref) && !w_.isDead(ref) && (w_.hostile(ref, kPlayer) || w_.isCreature(ref) || (kill && ref == g.ref))) {
+    if (w_.isActor(ref) && !w_.isDead(ref) && (w_.hostile(ref, kPlayer) || (kill && ref == g.ref))) {
         say("mata a " + name(ref));
         w_.combatHooks().kill(ref, kPlayer);
         return;

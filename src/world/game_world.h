@@ -525,6 +525,9 @@ private:
     std::vector<uint32_t> menuTopics_;  // opciones de diálogo (kDialogue): tema de cada botón
     uint32_t menuSpeaker_ = 0;
     int button_ = -1;                   // GetButtonPressed: último botón pulsado, una sola vez
+    float buttonAge_ = 0;               // segundos desde que se pulsó
+    const ScriptCode* asked_ = nullptr; // guion (y su referencia) que enseñó el mensaje: el botón es suyo
+    uint32_t askedBy_ = 0;
     bool controls_ = true;
     bool pipBoyControls_ = true, fightControls_ = true;  // DisablePlayerControls con argumentos
     bool female_ = false;

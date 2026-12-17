@@ -585,6 +585,7 @@ void GameWorld::tick(float dt) {
         talks_.erase(talks_.begin() + long(i));
     }
     for (const Talk& t : finished) finishTalk(t);
+    if (button_ >= 0 && (buttonAge_ += dt) > 2) button_ = -1;
     rt_.tick(dt);
     if (!cellReady_) return;
     runAway(dt);
@@ -862,7 +863,7 @@ void GameWorld::pressButton(int index) {
         else openTerminal(tref, tbase, it.result);
         return;
     }
-    if (m.kind == MessageBox::kMessage) button_ = index;
+    if (m.kind == MessageBox::kMessage) button_ = index, buttonAge_ = 0;
 }
 
 void GameWorld::showMessage(uint32_t mesg, const std::vector<double>& args) {
@@ -2236,6 +2237,9 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "GetScale") return t == QuestRuntime::kPlayerRef ? scale_ : 1;
     if (f == "GetObjectiveCompleted") return (double)objectivesDone_.count({argForm(c, 0), uint32_t(argNum(c, 1))});
     if (f == "GetButtonPressed") {
+        // Primero el guion que preguntó; si no lo recoge, cualquier otro, pero solo un rato
+        if (button_ < 0) return -1;
+        if (asked_ && !(asked_ == c.script && askedBy_ == c.self) && buttonAge_ < 0.5f) return -1;
         int b = button_;
         button_ = -1;
         return b;
@@ -2331,6 +2335,8 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "ShowMessage" || f == "ShowWarning") {
         std::vector<double> args;
         for (size_t i = 1; i < c.args.size(); ++i) args.push_back(c.args[i].num);
+        asked_ = c.script;
+        askedBy_ = c.self;
         showMessage(argForm(c, 0), args);
         return 0;
     }
@@ -2616,7 +2622,8 @@ double GameWorld::call(const ScriptCall& c) {
         }
         else {
             RefState* a = ref(t);
-            if (a && hasActivate(t)) {
+            // "Activate" a secas desde otro bloque de su guion: lo de siempre. Con 1 detrás, su OnActivate
+            if (a && hasActivate(t) && !(t == c.self && argNum(c, 1) == 0)) {
                 uint32_t who = argForm(c, 0) ? argForm(c, 0) : c.self ? c.self : QuestRuntime::kPlayerRef;
                 activating_.insert(t);
                 rt_.runObjectScript(t, a->script, kBlockOnActivate, who);
