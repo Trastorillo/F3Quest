@@ -64,6 +64,10 @@ public:
     void setGlobal(uint32_t glob, double value) override;
     bool blockMatches(uint16_t blockType, const std::vector<ScriptArg>& params, uint16_t wanted) override;
 
+    // Estado para guardar y cargar la partida (src/world/savegame.cpp)
+    template <class A>
+    void persist(A& a);
+
     uint32_t actionRef() const { return actionRef_; }
     const QuestDb& db() const { return db_; }
 
@@ -74,6 +78,8 @@ private:
         std::set<uint16_t> done;
         ScriptLocals locals;
         float timer = 0;
+        template <class A>
+        void persist(A& a);
     };
     const ScriptCode* script(uint32_t formId);
     QuestState& state(uint32_t quest) { return quests_[quest]; }

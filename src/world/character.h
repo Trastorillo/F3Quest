@@ -56,6 +56,8 @@ public:
     std::vector<uint32_t> equipped(uint32_t ref) override;
     void addNote(uint32_t note) override;
     bool hasNote(uint32_t note) override;
+    void save(SaveWriter& w) override;  // src/world/savegame.cpp
+    bool load(SaveReader& r) override;
 
     // ---- MenuHooks: kSpecialBook (arg: puntos en total; 0 = los de SetSPECIALPoints o 40), kTagSkills (arg:
     // cuántas; 0 = las de SetTagSkills o 3), kPipboy. kName: false (sigue el cartel del mundo).
@@ -77,6 +79,14 @@ public:
     void setPlayerFemale(bool f) { if (female_ != f) { female_ = f; bodyDirty_ = true; } }
     void setPlayerToddler(bool t) { toddler_ = t; }
     void setPlayerYoung(bool y) { if (young_ != y) { young_ = y; bodyDirty_ = true; } }
+
+    // ---- Partidas guardadas en el Pip-Boy (DATOS, PARTIDA): lo pone la vista. Al elegir una línea se cierra el
+    // Pip-Boy y se llama a la función; la vista lo hace en cuanto el mundo deja (GameWorld::canSave).
+    struct SaveMenu {
+        std::function<std::vector<std::pair<std::string, std::string>>()> list;  // (nombre, texto), la última primero
+        std::function<void(const std::string& name)> save;                       // "": una nueva
+        std::function<void(const std::string& name)> load;
+    } saves;
 
     // ---- Menús
     CharacterMenus& menus() { return menus_; }
@@ -123,7 +133,14 @@ private:
         uint32_t base = 0;
         std::set<uint32_t> locked;  // EquipItem ... 1: no se lo puede quitar
     };
-    struct TempEffect { uint32_t ref; int av; double amount; float left; };
+    struct TempEffect {
+        uint32_t ref = 0;
+        int av = 0;
+        double amount = 0;
+        float left = 0;
+        template <class A>
+        void persist(A& a);
+    };
     Actor& actor(uint32_t ref, uint32_t base = 0);
     void notice(const std::string& s) { notices_.push_back(s); }
     void trace(const std::string& s) { if (log) log(s); }

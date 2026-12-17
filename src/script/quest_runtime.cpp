@@ -173,6 +173,11 @@ bool QuestRuntime::runObjectScript(uint32_t ref, uint32_t scriptId, uint16_t blo
                                    uint32_t blockParam, float seconds) {
     const ScriptCode* sc = script(scriptId);
     if (!sc || !hasBlock(*sc, blockType)) return false;
+    if (depth_ > 40) {  // guiones que se activan unos a otros sin fin
+        trace("demasiados guiones anidados: " + sc->edid + " en " + name(ref) + ", bloque " + std::to_string(blockType));
+        return false;
+    }
+    ++depth_;
     refScript_[ref] = scriptId;
     uint32_t prevAction = actionRef_, prevParam = blockParam_;
     float prevSeconds = secondsPassed_;
@@ -181,6 +186,7 @@ bool QuestRuntime::runObjectScript(uint32_t ref, uint32_t scriptId, uint16_t blo
     secondsPassed_ = seconds;
     std::string err;
     bool ok = runScript(*sc, refLocals_[ref], ref, *this, blockType, &err);
+    --depth_;
     actionRef_ = prevAction;
     blockParam_ = prevParam;
     secondsPassed_ = prevSeconds;

@@ -27,6 +27,7 @@ add_library(f3data STATIC
     src/script/vm.cpp
     src/script/quest_runtime.cpp
     src/world/game_world.cpp
+    src/world/savegame.cpp
     src/world/player_stats.cpp
     src/world/inventory.cpp
     src/world/character.cpp

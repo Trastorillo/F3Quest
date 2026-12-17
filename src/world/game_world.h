@@ -16,6 +16,8 @@
 #include "script/quest_runtime.h"
 #include "world/hooks.h"
 #include "world/quest.h"
+#include "world/exterior.h"
+#include "world/savegame.h"
 
 namespace f3 {
 
@@ -79,6 +81,15 @@ public:
     virtual void actorDied(uint32_t ref) { (void)ref; }
     // Se termina la creación de personaje: SetInCharGen 0 y StartQuest MS16 (la vista puede guardar la partida)
     virtual void charGenDone() {}
+    // Se ha cargado una partida: hay que montar otra vez la celda del jugador, aunque ya esté en ella (las
+    // referencias han cambiado). Igual que movePlayer en lo demás.
+    virtual void loadCell(uint32_t cell, const std::string& cellEdid, const float pos[3], float yaw) {
+        movePlayer(cell, cellEdid, pos, yaw);
+    }
+    // Buen momento para el guardado automático (celda nueva, Autosave de un guion): la vista llama a saveGame()
+    virtual void autosave() {}
+    // Índice de un mundo exterior, si la vista ya lo tiene abierto (si no, lo abre GameWorld)
+    virtual std::shared_ptr<const Worldspace> worldspace(uint32_t world) { (void)world; return nullptr; }
     virtual void log(const std::string& s) { (void)s; }
 };
 
@@ -88,6 +99,21 @@ public:
 
     // Partida nueva: el jugador en la celda cellEdid (Vault101d), StartQuest CG00 y su MenuMode (etapa 0)
     bool newGame(const std::string& cellEdid = "Vault101d", const std::string& quest = "CG00");
+    // ---- Partidas guardadas (src/world/savegame.cpp)
+    bool canSave() const;  // no hay menús abiertos ni un guion a medias
+    std::vector<uint8_t> saveGame();
+    // En vez de newGame, o en marcha: sustituye toda la partida y pide a la vista que monte la celda (loadCell)
+    bool loadGame(const std::vector<uint8_t>& bytes, std::string* error = nullptr);
+    SaveHeader saveHeader() const;
+    // Nombre de un sitio para el jugador: FULL de la celda o, en el exterior, del mundo
+    std::string placeName(uint32_t cell) const;
+    static std::string textOf(const std::string& cp1252);  // texto del ESM en UTF-8
+
+    // ---- Reloj del juego (globales GameHour, GameDay, GameMonth, GameYear, GameDaysPassed y TimeScale)
+    double hour() const;
+    double daysPassed() const;
+    void advanceHours(double h);
+
     // Cada fotograma (o paso de la simulación). Mientras hay un menú abierto solo corren los MenuMode.
     void tick(float dt);
     // El jugador elige un botón del mensaje o del menú abierto
@@ -96,6 +122,8 @@ public:
     void setPlayerPos(const float pos[3], float yaw);
     // La vista ya tiene cargada la celda del jugador (hasta entonces no corren los guiones de objeto)
     void cellReady(bool ready) { cellReady_ = ready; }
+    // Exterior: la vista acaba de montar la celda (x, y); el mundo le cuenta lo que ha cambiado en ella
+    void exteriorCellShown(int x, int y);
     // El jugador activa una referencia (gatillo o A). Corre su OnActivate si lo tiene; si no, lo de siempre: una
     // puerta se abre o se cierra (salvo con llave). Devuelve false si el mundo no hace nada con ella (la vista
     // hace lo suyo, p. ej. cruzar una puerta a otra celda).
@@ -188,10 +216,12 @@ public:
     void combatStarted(uint32_t ref, uint32_t target) override;
     void combatEnded(uint32_t ref) override;
     void grabbed(uint32_t ref, bool grab) override;
+    void actorMoved(uint32_t ref, const float pos[3], float yaw) override;
 
 private:
     struct RefState {
         uint32_t ref = 0, base = 0, cell = 0;
+        uint32_t world = 0;       // mundo de la celda (0: interior); lo pone setCell
         float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0};
         bool enabled = true;      // activada de verdad (la suya y la de su padre de activación)
         bool selfEnabled = true;  // Enable/Disable sobre ella
@@ -231,6 +261,13 @@ private:
         // Disparador: caja (medias medidas, XPRM) y si el jugador está dentro
         bool trigger = false, inside = false;
         float box[3] = {0, 0, 0};
+        // Dónde la pone el ESM, si la ha creado la partida (PlaceAtMe) y la huella de su estado recién leído
+        uint32_t homeCell = 0;
+        float homePos[3] = {0, 0, 0}, homeRot[3] = {0, 0, 0};
+        bool placed = false;
+        uint64_t pristine = 0;
+        template <class A>
+        void persist(A& a);
     };
     // Paquete de IA (PACK), lo poco que hace falta: ir a una referencia, con sus condiciones y sus guiones
     struct Package {
@@ -253,7 +290,36 @@ private:
         uint32_t speaker = 0, target = 0, topic = 0, info = 0;
         size_t response = 0;
         float left = 0;
+        template <class A>
+        void persist(A& a);
     };
+    template <class A>
+    void persist(A& a);
+    static uint64_t refHash(RefState& s);
+    void fillBase(RefState& s);   // lo que sale de la base: guion, nombre, facciones, paquetes...
+    void syncView(const std::vector<uint32_t>& refs);  // le dice a la vista lo que ya no está como en el ESM
+    // Dónde está cada cosa (ver game_world.cpp)
+    static constexpr int kAreaRadius = 2;  // celdas exteriores alrededor del jugador que están en marcha
+    uint32_t worldOfCell(uint32_t cell);
+    void setCell(RefState& s, uint32_t cell);
+    std::shared_ptr<const Worldspace> worldspace(uint32_t world);
+    uint32_t cellAt(uint32_t world, float x, float y);
+    uint32_t cellOf(const RefState& s);
+    bool here(const RefState& s) const;                         // en la celda (o la zona exterior) del jugador
+    bool sameSpace(const RefState& a, const RefState& b) const;  // misma celda interior o mismo mundo
+    uint32_t spaceOf(const RefState& s) const { return s.world ? s.world : s.cell; }
+    void fixPlayerCell();
+    std::set<uint32_t> takenFurniture(uint32_t except);
+    struct DoorLink { uint32_t door = 0, other = 0, space = 0, toSpace = 0; };
+    const std::map<uint32_t, std::vector<DoorLink>>& doorGraph();
+    uint32_t doorBetween(uint32_t start, uint32_t goal, const float from[3]);
+    std::map<uint32_t, std::vector<DoorLink>> doorGraph_;
+    std::unordered_map<uint32_t, uint32_t> cellWorld_;
+    std::map<uint32_t, std::shared_ptr<const Worldspace>> worlds_;
+    std::vector<uint32_t> reading_;       // ref() en curso
+    std::set<uint32_t> notRefs_;
+    std::vector<uint32_t> hereRefs_;  // todas las de la celda o zona del jugador
+    uint32_t areaWorld_ = 0;
 
     RefState* ref(uint32_t id);
     const RefState& player() const { return refs_.at(QuestRuntime::kPlayerRef); }
@@ -318,6 +384,10 @@ private:
     bool pipBoyControls_ = true, fightControls_ = true;  // DisablePlayerControls con argumentos
     bool female_ = false;
     bool cellReady_ = true;
+    bool restoring_ = false;    // la próxima entrada en la celda es de una partida cargada
+    bool replayTalks_ = false;  // partida cargada a media frase: se vuelve a decir
+    bool autosavePending_ = false;
+    uint32_t hourGlob_ = 0, dayGlob_ = 0, monthGlob_ = 0, yearGlob_ = 0, daysGlob_ = 0, scaleGlob_ = 0;
     uint32_t enteredCell_ = 0;
     std::map<std::string, int> unsupported_;
     std::set<std::pair<uint32_t, uint32_t>> objectivesShown_, objectivesDone_;

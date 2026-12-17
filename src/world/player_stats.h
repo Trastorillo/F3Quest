@@ -129,6 +129,9 @@ public:
     int addXP(double xp);
     double xpForLevel(int level) const;  // experiencia total para llegar a ese nivel
 
+    template <class A>
+    void persist(A& a);  // src/world/savegame.cpp
+
 private:
     static bool valid(int a) { return a >= 0 && a < av::Count; }
     double derived(int a) const;  // lo que sale de los datos o de la fórmula, sin SetAV

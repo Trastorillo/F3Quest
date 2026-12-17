@@ -1,0 +1,516 @@
+#include "world/savegame.h"
+
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+
+#include "world/character.h"
+#include "world/combat.h"
+#include "world/facegen.h"
+#include "world/game_world.h"
+
+namespace f3 {
+namespace {
+
+constexpr uint32_t kMagic = fourcc("F3QS");
+constexpr uint32_t kHead = fourcc("HEAD"), kQust = fourcc("QUST"), kWrld = fourcc("WRLD"), kChar = fourcc("CHAR"),
+                   kCmbt = fourcc("CMBT"), kFace = fourcc("FACE");
+
+uint32_t crc32(const uint8_t* p, size_t n) {
+    static const std::vector<uint32_t> table = [] {
+        std::vector<uint32_t> t(256);
+        for (uint32_t i = 0; i < 256; ++i) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; ++k) c = (c >> 1) ^ ((c & 1) ? 0xEDB88320u : 0);
+            t[i] = c;
+        }
+        return t;
+    }();
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; ++i) c = table[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+    return ~c;
+}
+
+}  // namespace
+
+// ------------------------------------------------------------------ fichero
+
+std::vector<uint8_t> packSave(const std::vector<std::pair<uint32_t, std::vector<uint8_t>>>& sections) {
+    SaveWriter body;
+    for (const auto& [tag, data] : sections) {
+        uint32_t t = tag, v = kSaveVersion, n = uint32_t(data.size());
+        io(body, t, v, n);
+        body.out.insert(body.out.end(), data.begin(), data.end());
+    }
+    SaveWriter w;
+    uint32_t m = kMagic, v = kSaveVersion, crc = crc32(body.out.data(), body.out.size());
+    io(w, m, v, crc);
+    w.out.insert(w.out.end(), body.out.begin(), body.out.end());
+    return std::move(w.out);
+}
+
+bool unpackSave(const std::vector<uint8_t>& bytes, std::vector<SaveSection>& out, std::string* error) {
+    auto fail = [&](const char* e) {
+        if (error) *error = e;
+        return false;
+    };
+    out.clear();
+    SaveReader r(bytes.data(), bytes.size());
+    uint32_t m = 0, v = 0, crc = 0;
+    io(r, m, v, crc);
+    if (!r.ok() || m != kMagic) return fail("no es una partida de F3Quest");
+    if (v > kSaveVersion) return fail("la partida es de una versión más nueva de F3Quest");
+    if (crc32(bytes.data() + 12, bytes.size() - 12) != crc) return fail("la partida está dañada (CRC)");
+    size_t at = 12;
+    while (at + 12 <= bytes.size()) {
+        SaveReader h(bytes.data() + at, 12);
+        SaveSection s;
+        uint32_t n = 0;
+        io(h, s.tag, s.version, n);
+        at += 12;
+        if (n > bytes.size() - at) return fail("la partida está cortada");
+        s.data = bytes.data() + at;
+        s.size = n;
+        out.push_back(s);
+        at += n;
+    }
+    return true;
+}
+
+bool readSaveHeader(const std::vector<uint8_t>& bytes, SaveHeader& out, std::string* error) {
+    std::vector<SaveSection> secs;
+    if (!unpackSave(bytes, secs, error)) return false;
+    for (const SaveSection& s : secs)
+        if (s.tag == kHead) {
+            SaveReader r(s.data, s.size);
+            r.version = s.version;
+            io(r, out);
+            if (r.ok()) return true;
+        }
+    if (error) *error = "la partida no tiene cabecera";
+    return false;
+}
+
+bool SaveStore::write(const std::string& name, const std::vector<uint8_t>& bytes, std::string* error) const {
+    std::error_code ec;
+    std::filesystem::create_directories(dir_, ec);
+    const std::string dst = path(name), tmp = dst + ".tmp";
+    FILE* f = std::fopen(tmp.c_str(), "wb");
+    bool ok = f && std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+    if (f) ok = std::fclose(f) == 0 && ok;
+    if (ok) {
+        std::filesystem::rename(tmp, dst, ec);
+        ok = !ec;
+    }
+    if (!ok) {
+        std::filesystem::remove(tmp, ec);
+        if (error) *error = "no se pudo escribir " + dst;
+    }
+    return ok;
+}
+
+bool SaveStore::read(const std::string& name, std::vector<uint8_t>& bytes, std::string* error) const {
+    bytes.clear();
+    FILE* f = std::fopen(path(name).c_str(), "rb");
+    if (!f) {
+        if (error) *error = "no está la partida " + name;
+        return false;
+    }
+    uint8_t buf[65536];
+    while (size_t n = std::fread(buf, 1, sizeof buf, f)) bytes.insert(bytes.end(), buf, buf + n);
+    std::fclose(f);
+    return true;
+}
+
+bool SaveStore::remove(const std::string& name) const {
+    std::error_code ec;
+    return std::filesystem::remove(path(name), ec);
+}
+
+bool SaveStore::writeAuto(const std::vector<uint8_t>& bytes, std::string* error) const {
+    // Primero se escribe la nueva y luego se corren los nombres: si algo falla, no se pierde ninguna
+    if (!write("autonueva", bytes, error)) return false;
+    std::error_code ec;
+    std::filesystem::rename(path("auto2"), path("auto3"), ec);
+    std::filesystem::rename(path("auto1"), path("auto2"), ec);
+    ec.clear();
+    std::filesystem::rename(path("autonueva"), path("auto1"), ec);
+    if (ec && error) *error = ec.message();
+    return !ec;
+}
+
+std::vector<SaveStore::Entry> SaveStore::list() const {
+    std::vector<Entry> out;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir_, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().extension() != ".f3q") continue;
+        Entry e;
+        e.name = it->path().stem().string();
+        std::vector<uint8_t> bytes;
+        if (read(e.name, bytes) && readSaveHeader(bytes, e.header)) out.push_back(std::move(e));
+    }
+    std::sort(out.begin(), out.end(), [](const Entry& a, const Entry& b) {
+        return a.header.when != b.header.when ? a.header.when > b.header.when : a.name < b.name;
+    });
+    return out;
+}
+
+std::string SaveStore::newName() const {
+    std::error_code ec;
+    for (int i = 1;; ++i) {
+        std::string n = "partida" + std::to_string(i);
+        if (!std::filesystem::exists(path(n), ec)) return n;
+    }
+}
+
+// ------------------------------------------------------------------ misiones y guiones
+
+template <class A>
+void QuestRuntime::QuestState::persist(A& a) {
+    io(a, running, stage, done, locals.v, timer);
+}
+
+template <class A>
+void QuestRuntime::persist(A& a) {
+    io(a, quests_);
+    uint32_t n = uint32_t(refLocals_.size());
+    if constexpr (A::loading) {
+        io(a, n);
+        refLocals_.clear();
+        for (uint32_t i = 0; i < n && a.ok(); ++i) {
+            uint32_t id = 0;
+            io(a, id);
+            io(a, refLocals_[id].v);
+        }
+    } else {
+        std::vector<uint32_t> ids;
+        for (const auto& [id, l] : refLocals_)
+            if (!l.v.empty()) ids.push_back(id);
+        std::sort(ids.begin(), ids.end());
+        n = uint32_t(ids.size());
+        io(a, n);
+        for (uint32_t id : ids) {
+            io(a, id);
+            io(a, refLocals_[id].v);
+        }
+    }
+    io(a, refScript_);
+    // Globales: solo las que no valen lo del ESM
+    std::map<uint32_t, double> g;
+    if constexpr (!A::loading)
+        for (const auto& [id, v] : globals_) {
+            auto it = db_.globals.find(id);
+            if (it == db_.globals.end() || double(it->second.value) != v) g[id] = v;
+        }
+    io(a, g);
+    if constexpr (A::loading) {
+        globals_.clear();
+        for (const auto& [id, x] : db_.globals) globals_[id] = x.value;
+        for (const auto& [id, v] : g) globals_[id] = v;
+        secondsPassed_ = 0;
+        actionRef_ = blockParam_ = 0;
+        depth_ = 0;
+    }
+}
+
+// ------------------------------------------------------------------ personaje
+
+template <class A>
+void ActorStats::persist(A& a) {
+    io(a, level_, tags_);
+    for (int i = 0; i < av::kSkillCount; ++i) io(a, skillExtra_[size_t(i)]);
+    // Solo los valores tocados
+    std::map<int, std::pair<double, std::pair<double, double>>> vals;  // código -> puesto, modificador, daño
+    std::set<int> has;
+    if constexpr (!A::loading)
+        for (int i = 0; i < av::Count; ++i) {
+            size_t k = size_t(i);
+            if (hasSet_[k]) has.insert(i);
+            if (hasSet_[k] || mod_[k] != 0 || damage_[k] != 0) vals[i] = {set_[k], {mod_[k], damage_[k]}};
+        }
+    io(a, vals, has);
+    if constexpr (A::loading)
+        for (const auto& [i, v] : vals) {
+            if (!valid(i)) continue;
+            size_t k = size_t(i);
+            hasSet_[k] = has.count(i) != 0;
+            set_[k] = v.first;
+            mod_[k] = v.second.first;
+            damage_[k] = v.second.second;
+        }
+}
+
+template <class A>
+void InvEntry::persist(A& a) {
+    io(a, form, count, equipped, condition);
+}
+
+template <class A>
+void CharacterSystem::TempEffect::persist(A& a) {
+    io(a, ref, av, amount, left);
+}
+
+void ActorHooks::save(SaveWriter& w) {
+    io(w, base_, damage_, items_, equipped_, tags_, notes_, specialPoints_, tagCount_);
+}
+bool ActorHooks::load(SaveReader& r) {
+    io(r, base_, damage_, items_, equipped_, tags_, notes_, specialPoints_, tagCount_);
+    return r.ok();
+}
+
+void CharacterSystem::save(SaveWriter& w) {
+    std::vector<uint32_t> ids;
+    for (const auto& [id, a] : actors_) ids.push_back(id);
+    std::sort(ids.begin(), ids.end());
+    uint32_t n = uint32_t(ids.size());
+    io(w, n);
+    for (uint32_t id : ids) {
+        Actor& a = actors_[id];
+        bool st = a.stats.initialized();
+        io(w, id, a.base, st);
+        if (st) a.stats.persist(w);
+        io(w, a.invInit, a.inv.items_, a.locked);
+    }
+    io(w, noteList_, temps_, misc_, tagOrder_, specialPoints_, tagCount_, female_, toddler_, young_);
+}
+
+bool CharacterSystem::load(SaveReader& r) {
+    actors_.clear();
+    uint32_t n = 0;
+    io(r, n);
+    for (uint32_t i = 0; i < n && r.ok(); ++i) {
+        uint32_t id = 0;
+        bool st = false;
+        Actor a;
+        io(r, id, a.base, st);
+        if (st) {
+            ActorBase b;
+            statsDb_.actorBase(a.base, b);
+            if (!b.valid) b.health = 100;
+            a.stats.init(b, statsDb_, id == kPlayerRef);
+            a.stats.persist(r);
+        }
+        io(r, a.invInit, a.inv.items_, a.locked);
+        actors_[id] = std::move(a);
+    }
+    io(r, noteList_, temps_, misc_, tagOrder_, specialPoints_, tagCount_, female_, toddler_, young_);
+    notes_ = std::set<uint32_t>(noteList_.begin(), noteList_.end());
+    notices_.clear();
+    menus_.close();
+    menuDone_ = nullptr;
+    bodyDirty_ = true;
+    return r.ok();
+}
+
+// ------------------------------------------------------------------ combate
+
+void CombatHooks::save(SaveWriter& w) { io(w, fighting_, fightTime_, dead_); }
+bool CombatHooks::load(SaveReader& r) {
+    io(r, fighting_, fightTime_, dead_);
+    return r.ok();
+}
+
+void CombatWorld::save(SaveWriter& w) {
+    CombatHooks::save(w);
+    std::map<uint32_t, float> health = healthKeep_;
+    for (const Combatant& c : actors_) health[c.ref] = c.health;
+    io(w, health, relOverride_, extraFactions_, restrained_, ammo_, clip_, ownHealth_);
+}
+
+bool CombatWorld::load(SaveReader& r) {
+    bool ok = CombatHooks::load(r);
+    // La escena se vuelve a montar (la vista recarga la celda): los de ahora no cuentan
+    actors_.clear();
+    projectiles_.clear();
+    effects_.clear();
+    io(r, healthKeep_, relOverride_, extraFactions_, restrained_, ammo_, clip_, ownHealth_);
+    playerDead_ = false;
+    flash_ = reloadLeft_ = shotCd_ = 0;
+    return ok && r.ok();
+}
+
+// ------------------------------------------------------------------ mundo
+
+// Lo que puede cambiar en una partida; lo demás se lee del ESM con el formID
+template <class A>
+void GameWorld::RefState::persist(A& a) {
+    io(a, cell, pos, rot, selfEnabled, factions, talkingActor, sittingOn, furnitureGoal, talkedToPC, waitLeft,
+       arrivedAt, packageTalked, talkPackage, donePackages, package, current, packageDone, evalTimer, open, locked,
+       inside);
+}
+
+template <class A>
+void GameWorld::Talk::persist(A& a) {
+    uint64_t resp = response;
+    io(a, speaker, target, topic, info, resp, left);
+    if constexpr (A::loading) response = size_t(resp);
+}
+
+uint64_t GameWorld::refHash(RefState& s) {
+    SaveHash h;
+    s.persist(h);
+    return h.h;
+}
+
+template <class A>
+void GameWorld::persist(A& a) {
+    // Referencias puestas en la partida (PlaceAtMe), con su base
+    std::map<uint32_t, uint32_t> placed;
+    std::vector<uint32_t> changed;
+    if constexpr (!A::loading) {
+        for (auto& [id, s] : refs_) {
+            if (s.placed) placed[id] = s.base;
+            if (id == QuestRuntime::kPlayerRef || s.placed || refHash(s) != s.pristine) changed.push_back(id);
+        }
+        std::sort(changed.begin(), changed.end());
+    }
+    io(a, nextPlaced_, placed);
+    uint32_t n = uint32_t(changed.size());
+    io(a, n);
+    for (uint32_t i = 0; i < n && a.ok(); ++i) {
+        uint32_t id = A::loading ? 0 : changed[i];
+        io(a, id);
+        RefState* s = nullptr;
+        if constexpr (A::loading) {
+            auto p = placed.find(id);
+            if (p != placed.end()) {
+                RefState ps;
+                ps.ref = id;
+                ps.base = p->second;
+                ps.placed = true;
+                fillBase(ps);
+                s = &refs_.insert_or_assign(id, std::move(ps)).first->second;
+            } else {
+                s = ref(id);
+            }
+        } else {
+            s = &refs_.at(id);
+        }
+        RefState gone;  // ya no está en el ESM: se lee y se olvida
+        (s ? s : &gone)->persist(a);
+        if constexpr (A::loading)
+            if (s) setCell(*s, s->cell);
+    }
+    io(a, talks_, said_, knownTopics_, objectivesShown_, objectivesDone_, conversation_, button_, controls_,
+       pipBoyControls_, fightControls_, female_, scale_, toddler_, child_, inCharGen_, time_);
+}
+
+bool GameWorld::canSave() const {
+    return !menuOpen() && !hookMenu_ && activating_.empty() && player().cell != 0;
+}
+
+SaveHeader GameWorld::saveHeader() const {
+    SaveHeader h;
+    h.esmRecords = uint32_t(esm_.records().size());
+    h.when = uint64_t(std::chrono::duration_cast<std::chrono::seconds>(
+                          std::chrono::system_clock::now().time_since_epoch()).count());
+    h.played = time_;
+    h.level = hooks_.actors->level(QuestRuntime::kPlayerRef);
+    h.hour = float(hour());
+    h.day = uint32_t(daysPassed());
+    const RefState& p = player();
+    h.cell = p.cell;
+    h.cellEdid = cellName(p.cell);
+    std::memcpy(h.pos, p.pos, sizeof(h.pos));
+    h.yaw = p.rot[2];
+    h.place = placeName(p.cell);
+    if (const Record* c = esm_.byFormId(p.cell)) h.world = esm_.worldOf(*c);
+    for (const auto& k : objectivesShown_)
+        if (!objectivesDone_.count(k))
+            if (auto q = db_.quests.find(k.first); q != db_.quests.end() && !q->second.name.empty())
+                h.quest = textOf(q->second.name);
+    return h;
+}
+
+std::vector<uint8_t> GameWorld::saveGame() {
+    std::vector<std::pair<uint32_t, std::vector<uint8_t>>> secs;
+    auto add = [&](uint32_t tag, auto fn) {
+        SaveWriter w;
+        fn(w);
+        secs.push_back({tag, std::move(w.out)});
+    };
+    add(kHead, [&](SaveWriter& w) {
+        SaveHeader h = saveHeader();
+        io(w, h);
+    });
+    add(kQust, [&](SaveWriter& w) { rt_.persist(w); });
+    add(kWrld, [&](SaveWriter& w) { persist(w); });
+    add(kChar, [&](SaveWriter& w) { hooks_.actors->save(w); });
+    add(kCmbt, [&](SaveWriter& w) { hooks_.combat->save(w); });
+    add(kFace, [&](SaveWriter& w) {
+        std::string s = FaceState::get().save();
+        io(w, s);
+    });
+    return packSave(secs);
+}
+
+bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) {
+    std::vector<SaveSection> secs;
+    SaveHeader head;
+    if (!readSaveHeader(bytes, head, error) || !unpackSave(bytes, secs, error)) return false;
+    if (head.esmRecords != uint32_t(esm_.records().size()))
+        log("cargar: la partida se guardó con otro Fallout3.esm; lo que falte se ignora");
+    // Como recién creado
+    menu_ = MessageBox{};
+    menu_.kind = MessageBox::kNotification;
+    hookMenu_ = false;
+    menuTopics_.clear();
+    termItems_.clear();
+    activating_.clear();
+    random_.clear();
+    scripted_.clear();
+    actors_.clear();
+    hereRefs_.clear();
+    areaWorld_ = 0;
+    RefState me = player();
+    refs_.clear();
+    enableChildren_.clear();
+    refs_[QuestRuntime::kPlayerRef] = me;
+    // Los que había antes de cargar una partida que no los trae
+    bool ok = true;
+    for (const SaveSection& s : secs) {
+        SaveReader r(s.data, s.size);
+        r.version = s.version;
+        if (s.tag == kQust) rt_.persist(r);
+        else if (s.tag == kWrld) persist(r);
+        else if (s.tag == kChar) hooks_.actors->load(r);
+        else if (s.tag == kCmbt) hooks_.combat->load(r);
+        else if (s.tag == kFace) {
+            std::string t;
+            io(r, t);
+            if (r.ok() && !FaceState::get().load(t)) r.fail();
+        }
+        if (!r.ok()) {
+            ok = false;
+            if (error) *error = "sección " + fourccStr(s.tag) + " ilegible";
+        }
+    }
+    if (!ok) return false;
+    // Activadas según sus padres (que también han podido cambiar). De padres a hijas: hasta que nada cambie.
+    std::vector<uint32_t> ids;
+    for (const auto& [id, s] : refs_) ids.push_back(id);
+    for (int pass = 0; pass < 8; ++pass) {
+        bool moved = false;
+        for (uint32_t id : ids) {
+            RefState* s = ref(id);
+            bool was = s->enabled;
+            if (computeEnabled(*s) != was) moved = true;
+        }
+        if (!moved) break;
+    }
+    restoring_ = true;
+    replayTalks_ = !talks_.empty();
+    enteredCell_ = 0;
+    const RefState& p = player();
+    log("partida cargada: " + head.place + ", nivel " + std::to_string(head.level) + ", " +
+        std::to_string(int(time_ / 60)) + " min");
+    view_.playerScale(scale_, toddler_);
+    view_.playerAge(child_);
+    view_.playerYoung(FaceState::get().playerYoung());
+    view_.playerControls(controls_);
+    view_.facesChanged();
+    view_.loadCell(p.cell, cellName(p.cell), p.pos, p.rot[2]);
+    return true;
+}
+
+}  // namespace f3

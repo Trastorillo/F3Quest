@@ -9,6 +9,8 @@
 //   f3info usos <esm> <EditorID>              guiones y registros que lo nombran; celda si es una referencia
 //   f3info etapa <esm> <misión> <n>           ejecuta en seco una etapa: lo que haría en el mundo
 //   f3info partida <esm> [segundos] [paso] [--mujer] [--hasta CG02]  partida nueva desde CG00 con el mundo (game_world)
+//       --guardar <s> <fichero>: guarda la partida en ese segundo; --cargar <fichero>: empieza desde ella
+//       --guardar-cada <s>: cada s segundos guarda, carga en la misma partida y comprueba que sale lo mismo
 //   f3info refs <esm> <celda> [filtro]        referencias de una celda: base, posición, caja de disparo (XPRM)
 //   f3info pack <esm> <filtro>               paquetes de IA cuyo EditorID contiene el filtro: tipo, sitio, objetivo
 //   f3info info <esm> <formID hex>            una INFO: misión, tema, condiciones
@@ -465,8 +467,12 @@ public:
     void playerScale(float scale, bool toddler) override {
         std::printf("[%6.2f]   jugador: escala %.2f%s\n", t, scale, toddler ? ", anda como un bebé" : "");
     }
+    void autosave() override {
+        ++autosaves;
+        std::printf("[%6.2f]   (guardado automático)\n", t);
+    }
     float t = 0;
-    int lines = 0, voiced = 0, missing = 0;
+    int lines = 0, voiced = 0, missing = 0, autosaves = 0;
 
 private:
     const EsmFile& esm_;
@@ -517,11 +523,17 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         float total = argc > 3 ? float(std::atof(argv[3])) : 60.0f;
         float step = argc > 4 && argv[4][0] != '-' ? float(std::atof(argv[4])) : 0.05f;
         bool female = false, plugs = true;
+        std::string loadFrom, saveTo;
+        float saveAt = -1, saveEvery = 0, nextCheck = 0;
+        int roundTrips = 0, badTrips = 0;
         std::string until = "CG02";  // se para cuando se hace SetStage <until> 0
         for (int i = 3; i < argc; ++i) {
             if (std::string(argv[i]) == "--mujer") female = true;
             if (std::string(argv[i]) == "--sin-enchufes") plugs = false;
-            if (std::string(argv[i]) == "--hasta" && i + 1 < argc) until = argv[++i];
+            if (std::string(argv[i]) == "--cargar" && i + 1 < argc) loadFrom = argv[++i];
+            else if (std::string(argv[i]) == "--guardar" && i + 2 < argc) saveAt = float(std::atof(argv[++i])), saveTo = argv[++i];
+            else if (std::string(argv[i]) == "--guardar-cada" && i + 1 < argc) nextCheck = saveEvery = float(std::atof(argv[++i]));
+            else if (std::string(argv[i]) == "--hasta" && i + 1 < argc) until = argv[++i];
         }
         PartidaView view(esm, argv[2]);
         GameWorld world(esm, db, view);
@@ -552,7 +564,21 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             world.setHooks(h);
         }
         float charMenuTime = 0;
-        if (!world.newGame()) return 1;
+        if (!loadFrom.empty()) {
+            std::vector<uint8_t> bytes;
+            FILE* f = std::fopen(loadFrom.c_str(), "rb");
+            if (f) {
+                uint8_t buf[65536];
+                while (size_t n = std::fread(buf, 1, sizeof buf, f)) bytes.insert(bytes.end(), buf, buf + n);
+                std::fclose(f);
+            }
+            SaveHeader head;
+            if (!readSaveHeader(bytes, head, &err) || !world.loadGame(bytes, &err)) {
+                std::fprintf(stderr, "no se pudo cargar %s: %s\n", loadFrom.c_str(), err.c_str());
+                return 1;
+            }
+            view.t = float(head.played);
+        } else if (!world.newGame()) return 1;
         const Quest* goal = db.questByEdid(until);
         std::set<uint32_t> announced;
         float menuTime = 0;
@@ -771,6 +797,34 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     std::printf("[%6.2f] ya se ha hecho SetStage %s 0\n", view.t, n);
                 }
             }
+            if (saveAt >= 0 && view.t >= saveAt && world.canSave()) {
+                std::vector<uint8_t> bytes = world.saveGame();
+                FILE* f = std::fopen(saveTo.c_str(), "wb");
+                bool ok = f && std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+                if (f) std::fclose(f);
+                std::printf("[%6.2f] partida guardada en %s: %zu bytes%s\n", view.t, saveTo.c_str(), bytes.size(), ok ? "" : " (ERROR)");
+                saveAt = -1;
+            }
+            if (saveEvery > 0 && view.t >= nextCheck && world.canSave()) {
+                // Ida y vuelta: guardar, cargar y volver a guardar tiene que dar los mismos bytes (menos la fecha de
+                // la cabecera), y la partida sigue desde lo cargado
+                nextCheck = view.t + saveEvery;
+                std::vector<uint8_t> a = world.saveGame();
+                std::string why;
+                bool ok = world.loadGame(a, &why);
+                std::vector<uint8_t> b = world.saveGame();
+                std::vector<SaveSection> sa, sb;
+                unpackSave(a, sa);
+                unpackSave(b, sb);
+                ok = ok && sa.size() == sb.size();
+                for (size_t i = 0; ok && i < sa.size(); ++i)
+                    if (sa[i].tag != fourcc("HEAD") &&
+                        (sa[i].size != sb[i].size || std::memcmp(sa[i].data, sb[i].data, sa[i].size)))
+                        ok = false, why = "distinta la sección " + fourccStr(sa[i].tag);
+                ++roundTrips;
+                badTrips += !ok;
+                std::printf("[%6.2f] guardar y cargar: %zu bytes, %s\n", view.t, a.size(), ok ? "igual" : why.c_str());
+            }
             if (goal && world.quests().stageDone(goal->formId, 0)) break;
         }
         {
@@ -797,6 +851,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                             return FaceState::get().playerLook(l) ? describeLook(esm, l) : std::string("la del ESM");
                         }().c_str());
         }
+        if (roundTrips) std::printf("guardar y cargar: %d veces, %d mal\n", roundTrips, badTrips);
+        std::printf("guardados automáticos: %d; reloj: día %.2f, %05.2f h\n", view.autosaves, world.daysPassed(), world.hour());
         std::printf("aún sin hacer: ");
         printCounts(world.unsupported());
         return 0;

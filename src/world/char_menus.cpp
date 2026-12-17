@@ -13,10 +13,10 @@ namespace {
 const char* const kTabs[] = {"ESTADO", "OBJETOS", "DATOS"};
 const char* const kStatSub[] = {"ESTADO", "S.P.E.C.I.A.L.", "HABILIDADES"};
 const char* const kItemSub[] = {"ARMAS", "ROPA", "AYUDA", "VARIOS", "MUNICION"};
-const char* const kDataSub[] = {"MISIONES", "NOTAS"};
-const int kSubCount[3] = {3, 5, 2};
+const char* const kDataSub[] = {"MISIONES", "NOTAS", "PARTIDA"};
+const int kSubCount[3] = {3, 5, 3};
 
-enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll };
+enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave, kRowLoad };
 
 std::string fmt(const char* f, double v) {
     char b[48];
@@ -125,6 +125,16 @@ void CharacterMenus::input(MenuInput in) {
             sel_ = 0;
         } else if (in == MenuInput::Accept && row && row->kind == kRowItem) {
             cs_.useItem(row->id);
+        } else if (in == MenuInput::Accept && row && row->kind == kRowSave && cs_.saves.save) {
+            cs_.closeMenu();
+            cs_.saves.save("");
+            return;
+        } else if (in == MenuInput::Accept && row && row->kind == kRowLoad && cs_.saves.load && cs_.saves.list) {
+            auto all = cs_.saves.list();
+            if (size_t(row->index) >= all.size()) return;
+            cs_.closeMenu();
+            cs_.saves.load(all[size_t(row->index)].first);
+            return;
         } else if (in == MenuInput::Back) {
             cs_.closeMenu();
             return;
@@ -390,6 +400,23 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
             ADD_ROW(l, (Row{kRowNote, n, 0}));
         }
         if (s.lines.empty()) s.lines.push_back({"(SIN NOTAS)", "", false});
+        return;
+    }
+    if (tab_ == 2 && sub == 2) {
+        if (cs_.saves.save) {
+            MenuLine l;
+            l.text = "GUARDAR LA PARTIDA";
+            ADD_ROW(l, (Row{kRowSave, 0, 0}));
+        }
+        if (cs_.saves.list && cs_.saves.load) {
+            auto all = cs_.saves.list();
+            for (size_t i = 0; i < all.size(); ++i) {
+                MenuLine l;
+                l.text = "CARGAR " + all[i].second;
+                ADD_ROW(l, (Row{kRowLoad, 0, int(i)}));
+            }
+        }
+        if (s.lines.empty()) s.lines.push_back({"(NO DISPONIBLE)", "", false});
     }
 }
 

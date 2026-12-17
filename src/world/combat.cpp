@@ -348,7 +348,10 @@ void CombatWorld::writePlacement(Combatant& c) {
     std::memcpy(p.m, m, sizeof(m));
     for (int i = 0; i < 3; ++i) p.center[i] += d[i];
     if (cw_) cw_->updateActor(c.placement, c.pos);
-    if (onActorMoved && (d[0] != 0 || d[1] != 0 || d[2] != 0)) onActorMoved(c.ref, c.pos, c.yaw);
+    if (d[0] != 0 || d[1] != 0 || d[2] != 0) {
+        if (events) events->actorMoved(c.ref, c.pos, c.yaw);
+        if (onActorMoved) onActorMoved(c.ref, c.pos, c.yaw);
+    }
 }
 
 void CombatWorld::restWorld(const Combatant& c, std::vector<NifXform>& world) {

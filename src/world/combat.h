@@ -122,6 +122,8 @@ public:
     void playerFired(uint32_t weapon, const float from[3], const float dir[3]) override;
     void setRestrained(uint32_t actor, bool on) override;
     bool isRestrained(uint32_t actor) override;
+    void save(SaveWriter& w) override;  // src/world/savegame.cpp
+    bool load(SaveReader& r) override;
 
     // --- Más para los guiones (si GameWorld quiere): GetHealthPercentage y la salud de un personaje
     float healthPercentage(uint32_t ref) const;  // 0-1 (-1 si no lo conoce)

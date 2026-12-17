@@ -70,6 +70,58 @@ GameWorld::GameWorld(const EsmFile& esm, const QuestDb& db, GameView& view)
     p.base = kPlayerBase;
     p.actor = true;
     p.name = "Player";
+    for (const auto& [id, g] : db_.globals) {
+        std::string e = lower(g.edid);
+        if (e == "gamehour") hourGlob_ = id;
+        else if (e == "gameday") dayGlob_ = id;
+        else if (e == "gamemonth") monthGlob_ = id;
+        else if (e == "gameyear") yearGlob_ = id;
+        else if (e == "gamedayspassed") daysGlob_ = id;
+        else if (e == "timescale") scaleGlob_ = id;
+    }
+}
+
+// ---------------------------------------------------------------- reloj
+
+double GameWorld::hour() const { return const_cast<QuestRuntime&>(rt_).getGlobal(hourGlob_); }
+double GameWorld::daysPassed() const { return const_cast<QuestRuntime&>(rt_).getGlobal(daysGlob_); }
+
+void GameWorld::advanceHours(double h) {
+    if (h <= 0 || !hourGlob_) return;
+    double hr = hour() + h;
+    rt_.setGlobal(daysGlob_, daysPassed() + h / 24.0);
+    static const int kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    while (hr >= 24) {
+        hr -= 24;
+        double d = rt_.getGlobal(dayGlob_) + 1, m = rt_.getGlobal(monthGlob_);
+        if (d > kDays[std::clamp(int(m), 0, 11)]) {
+            d = 1;
+            if (++m > 11) m = 0, rt_.setGlobal(yearGlob_, rt_.getGlobal(yearGlob_) + 1);
+            rt_.setGlobal(monthGlob_, m);
+        }
+        rt_.setGlobal(dayGlob_, d);
+    }
+    rt_.setGlobal(hourGlob_, hr);
+}
+
+std::string GameWorld::textOf(const std::string& s) {
+    return utf8(reinterpret_cast<const uint8_t*>(s.data()), s.size());
+}
+
+std::string GameWorld::placeName(uint32_t cell) const {
+    auto full = [&](uint32_t id) {
+        const Record* r = id ? esm_.byFormId(id) : nullptr;
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (r && esm_.subRecords(*r, subs, scratch))
+            for (const SubRecord& s : subs)
+                if (s.type == fourcc("FULL")) return utf8(s.data, s.size);
+        return std::string();
+    };
+    std::string n = full(cell);
+    if (n.empty())
+        if (const Record* c = esm_.byFormId(cell)) n = full(esm_.worldOf(*c));
+    return n.empty() ? cellName(cell) : n;
 }
 
 std::string GameWorld::name(uint32_t id) const {
@@ -89,8 +141,14 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
     if (!id) return nullptr;
     auto it = refs_.find(id);
     if (it != refs_.end()) return &it->second;
+    if (notRefs_.count(id)) return nullptr;
+    for (uint32_t r : reading_)
+        if (r == id) return nullptr;  // padres de activación en círculo
     const Record* r = esm_.byFormId(id);
-    if (!r || (r->type != fourcc("REFR") && r->type != fourcc("ACHR") && r->type != fourcc("ACRE"))) return nullptr;
+    if (!r || (r->type != fourcc("REFR") && r->type != fourcc("ACHR") && r->type != fourcc("ACRE"))) {
+        notRefs_.insert(id);
+        return nullptr;
+    }
     RefState s;
     s.ref = id;
     std::vector<SubRecord> subs;
@@ -118,9 +176,23 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
         }
     }
     s.selfEnabled = (r->flags & 0x800) == 0;
-    if (const Record* b = esm_.byFormId(s.base)) s.baseType = b->type;
-    if (const Record* c = esm_.cellOf(*r)) s.cell = c->formId;
+    if (const Record* c = esm_.cellOf(*r)) setCell(s, c->formId);
+    s.homeCell = s.cell;
+    std::memcpy(s.homePos, s.pos, sizeof(s.pos));
+    std::memcpy(s.homeRot, s.rot, sizeof(s.rot));
+    reading_.push_back(id);
     computeEnabled(s);
+    reading_.pop_back();
+    fillBase(s);
+    s.pristine = refHash(s);
+    if (s.enableParent) enableChildren_.emplace(s.enableParent, id);
+    return &refs_.emplace(id, std::move(s)).first->second;
+}
+
+void GameWorld::fillBase(RefState& s) {
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (const Record* b = esm_.byFormId(s.base)) s.baseType = b->type;
     // La base: guion, nombre; si es un personaje, sexo y tipo de voz (de la plantilla si los hereda)
     uint32_t baseId = s.base;
     for (int depth = 0; depth < 4 && baseId; ++depth) {
@@ -181,8 +253,6 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
     if (const Record* rr = esm_.byFormId(s.race); rr && rr->type == fourcc("RACE") && esm_.subRecords(*rr, subs, scratch))
         for (const SubRecord& sr : subs)
             if (sr.type == fourcc("DATA") && sr.size >= 36) s.child = (rd32(sr.data + 32) & 0x4) != 0;
-    if (s.enableParent) enableChildren_.emplace(s.enableParent, id);
-    return &refs_.emplace(id, std::move(s)).first->second;
 }
 
 // Activada de verdad: la suya, y la de su padre de activación (XESP), al revés si lo pide
@@ -223,7 +293,7 @@ void GameWorld::refreshEnabled(uint32_t id) {
         if (computeEnabled(*s) == was && r != id) continue;
         if (s->enabled != was) {
             log("  " + std::string(s->enabled ? "Enable " : "Disable ") + name(r));
-            if (s->cell == player().cell) view_.enableRef(r, s->enabled);
+            if (here(*s)) view_.enableRef(r, s->enabled);
         }
         auto range = enableChildren_.equal_range(r);
         for (auto it = range.first; it != range.second; ++it) todo.push_back(it->second);
@@ -249,7 +319,7 @@ bool GameWorld::newGame(const std::string& cellEdid, const std::string& questEdi
         log("partida nueva: no está la celda " + cellEdid + " o la misión " + questEdid);
         return false;
     }
-    player().cell = cell->formId;
+    setCell(player(), cell->formId);
     enterCell(cell->formId);
     rt_.newGame();
     rt_.startQuest(q->formId);
@@ -257,26 +327,104 @@ bool GameWorld::newGame(const std::string& cellEdid, const std::string& questEdi
     return true;
 }
 
+// ---------------------------------------------------------------- dónde está cada cosa
+//
+// En un interior, lo que cuenta es la celda. En el exterior, la zona cargada: las celdas a kAreaRadius o menos de la
+// del jugador (5x5). Las referencias persistentes del mundo cuelgan de una celda sin coordenadas: dónde están lo
+// dice su posición. La celda del jugador en el exterior es siempre la de la rejilla.
+
+uint32_t GameWorld::worldOfCell(uint32_t cell) {
+    if (!cell) return 0;
+    auto it = cellWorld_.find(cell);
+    if (it != cellWorld_.end()) return it->second;
+    const Record* c = esm_.byFormId(cell);
+    return cellWorld_[cell] = c ? esm_.worldOf(*c) : 0;
+}
+
+void GameWorld::setCell(RefState& s, uint32_t cell) {
+    s.cell = cell;
+    s.world = worldOfCell(cell);
+}
+
+std::shared_ptr<const Worldspace> GameWorld::worldspace(uint32_t world) {
+    if (!world) return nullptr;
+    auto it = worlds_.find(world);
+    if (it != worlds_.end()) return it->second;
+    std::shared_ptr<const Worldspace> ws = view_.worldspace(world);  // la vista puede tenerlo ya
+    if (!ws) {
+        auto w = std::make_shared<Worldspace>();
+        if (w->open(esm_, world)) ws = w;
+    }
+    return worlds_[world] = ws;
+}
+
+uint32_t GameWorld::cellAt(uint32_t world, float x, float y) {
+    auto ws = worldspace(world);
+    const Worldspace::CellInfo* ci = ws ? ws->cell(cellCoord(x), cellCoord(y)) : nullptr;
+    return ci && ci->cell ? ci->cell->formId : 0;
+}
+
+// Celda de verdad: en el exterior, la de la rejilla
+uint32_t GameWorld::cellOf(const RefState& s) {
+    if (!s.world) return s.cell;
+    uint32_t c = cellAt(s.world, s.pos[0], s.pos[1]);
+    return c ? c : s.cell;
+}
+
+bool GameWorld::here(const RefState& s) const {
+    const RefState& p = player();
+    if (s.world != p.world) return false;
+    if (!s.world) return s.cell == p.cell;
+    return std::abs(cellCoord(s.pos[0]) - cellCoord(p.pos[0])) <= kAreaRadius &&
+           std::abs(cellCoord(s.pos[1]) - cellCoord(p.pos[1])) <= kAreaRadius;
+}
+
+bool GameWorld::sameSpace(const RefState& a, const RefState& b) const {
+    return a.world == b.world && (a.world || a.cell == b.cell);
+}
+
+// El jugador en el exterior: su celda es la de la rejilla donde está (si existe)
+void GameWorld::fixPlayerCell() {
+    RefState& p = player();
+    if (!p.world) return;
+    if (uint32_t c = cellAt(p.world, p.pos[0], p.pos[1])) p.cell = c;
+}
+
 void GameWorld::enterCell(uint32_t cell) {
     enteredCell_ = cell;
+    const uint32_t world = worldOfCell(cell);
+    // Si se sigue en el mismo mundo, lo que ya estaba en la zona se queda y solo entra lo nuevo
+    const bool moving = world && world == areaWorld_ && !restoring_;
+    areaWorld_ = world;
+    std::set<uint32_t> before;
+    if (moving) before.insert(hereRefs_.begin(), hereRefs_.end());
+    hereRefs_.clear();
     scripted_.clear();
     actors_.clear();
-    std::set<uint32_t> seen, seenActors;
-    if (const Record* c = esm_.byFormId(cell))
-        for (const Record* r : esm_.cellChildren(*c)) {
-            if (r->type != fourcc("REFR") && r->type != fourcc("ACHR") && r->type != fourcc("ACRE")) continue;
-            RefState* s = ref(r->formId);
-            // La vista carga la celda con lo que dice el ESM: lo que han cambiado los guiones se le dice ahora
-            if (s && s->cell == cell && s->enabled != initiallyEnabled(esm_, *r)) view_.enableRef(s->ref, s->enabled);
-            if (s && s->script && s->cell == cell && seen.insert(s->ref).second) scripted_.push_back(s->ref);
-            if (s && s->actor && s->cell == cell && seenActors.insert(s->ref).second) actors_.push_back(s->ref);
-        }
-    // Las que han llegado con MoveTo desde otra celda
-    for (auto& [id, s] : refs_) {
-        if (id == QuestRuntime::kPlayerRef || s.cell != cell) continue;
-        if (s.script && seen.insert(id).second) scripted_.push_back(id);
-        if (s.actor && seenActors.insert(id).second) actors_.push_back(id);
+    std::set<uint32_t> seen;
+    auto add = [&](RefState* s) {
+        if (!s || s->ref == QuestRuntime::kPlayerRef || !here(*s) || !seen.insert(s->ref).second) return;
+        hereRefs_.push_back(s->ref);
+        if (s->script) scripted_.push_back(s->ref);
+        if (s->actor) actors_.push_back(s->ref);
+    };
+    if (world) {
+        auto ws = worldspace(world);
+        const RefState& p = player();
+        for (int dy = -kAreaRadius; dy <= kAreaRadius; ++dy)
+            for (int dx = -kAreaRadius; dx <= kAreaRadius; ++dx)
+                if (const Worldspace::CellInfo* ci = ws ? ws->cell(cellCoord(p.pos[0]) + dx, cellCoord(p.pos[1]) + dy) : nullptr)
+                    for (const Record* r : ci->refs) add(ref(r->formId));
+    } else if (const Record* c = esm_.byFormId(cell)) {
+        for (const Record* r : esm_.cellChildren(*c))
+            if (r->type == fourcc("REFR") || r->type == fourcc("ACHR") || r->type == fourcc("ACRE")) add(ref(r->formId));
     }
+    // Las que han llegado con MoveTo desde otra celda (o las de PlaceAtMe)
+    std::vector<uint32_t> arrived;
+    for (auto& [id, s] : refs_)
+        if (here(s) && !seen.count(id)) arrived.push_back(id);
+    std::sort(arrived.begin(), arrived.end());
+    for (uint32_t id : arrived) add(ref(id));
     // Disparadores: caja con guion que tiene OnTrigger, OnTriggerEnter u OnTriggerLeave
     int nTriggers = 0;
     for (uint32_t id : scripted_) {
@@ -285,15 +433,64 @@ void GameWorld::enterCell(uint32_t cell) {
         s->trigger = s->box[0] > 0 && s->box[1] > 0 && s->box[2] > 0 &&
                      (rt_.scriptHasBlock(s->script, kBlockOnTrigger) || rt_.scriptHasBlock(s->script, kBlockOnTriggerEnter) ||
                       rt_.scriptHasBlock(s->script, kBlockOnTriggerLeave));
-        s->inside = false;
+        if (!restoring_ && !before.count(id)) s->inside = false;
         nTriggers += s->trigger;
     }
-    log("celda " + name(cell) + ": " + std::to_string(scripted_.size()) + " referencias con guion, " +
+    log((moving ? "zona " : "celda ") + name(cell) + ": " + std::to_string(scripted_.size()) + " referencias con guion, " +
         std::to_string(nTriggers) + " disparadores, " + std::to_string(actors_.size()) + " personajes");
-    for (uint32_t id : scripted_) {
+    std::vector<uint32_t> fresh;
+    for (uint32_t id : hereRefs_)
+        if (!before.count(id)) fresh.push_back(id);
+    // Las de la celda que se han ido a otra parte: la vista las ha montado donde dice el ESM
+    if (!world)
+        if (const Record* c = esm_.byFormId(cell))
+            for (const Record* r : esm_.cellChildren(*c))
+                if (auto it = refs_.find(r->formId); it != refs_.end() && !here(it->second)) fresh.push_back(r->formId);
+    syncView(fresh);
+    bool restored = restoring_;
+    restoring_ = false;
+    (void)restored;
+    for (uint32_t id : fresh) {
         RefState* s = ref(id);
-        if (s && s->enabled) rt_.runObjectScript(id, s->script, kBlockOnLoad);
+        if (s && s->script && s->enabled && here(*s)) rt_.runObjectScript(id, s->script, kBlockOnLoad);
     }
+}
+
+// La vista monta la celda con lo que dice el ESM: aquí se le cuenta lo que ha cambiado en la partida
+void GameWorld::syncView(const std::vector<uint32_t>& refs) {
+    for (uint32_t id : refs) {
+        RefState* p = ref(id);
+        if (!p || id == QuestRuntime::kPlayerRef) continue;
+        RefState& s = *p;
+        bool in = here(s);
+        // ¿La vista la ha montado aquí? En un interior, si es de esta celda; en el exterior, donde la pone el ESM
+        bool native = !s.placed && (player().world ? worldOfCell(s.homeCell) == player().world : s.homeCell == player().cell);
+        if (native) {
+            const Record* r = esm_.byFormId(id);
+            bool on = in && s.enabled;
+            if (r && on != initiallyEnabled(esm_, *r)) view_.enableRef(id, on);
+        }
+        if (!in) continue;
+        if (!native) {
+            if (s.enabled) view_.placed(id, s.base, s.pos, s.rot);
+        } else if (std::memcmp(s.pos, s.homePos, sizeof(s.pos)) || std::memcmp(s.rot, s.homeRot, sizeof(s.rot))) {
+            view_.moveRef(id, s.pos, s.rot);
+        }
+        if (s.open) view_.setOpenState(id, true);
+        if (s.actor && s.sittingOn) view_.sit(id, s.sittingOn);
+        if (s.actor && hooks_.combat->isDead(id)) view_.actorDied(id);
+    }
+}
+
+void GameWorld::exteriorCellShown(int x, int y) {
+    auto ws = worldspace(player().world);
+    const Worldspace::CellInfo* ci = ws ? ws->cell(x, y) : nullptr;
+    if (!ci) return;
+    std::vector<uint32_t> ids;
+    for (const Record* r : ci->refs) ids.push_back(r->formId);
+    for (uint32_t id : hereRefs_)  // y las que no son de aquí pero han venido
+        if (RefState* s = ref(id); s && s->placed && cellCoord(s->pos[0]) == x && cellCoord(s->pos[1]) == y) ids.push_back(id);
+    syncView(ids);
 }
 
 void GameWorld::setPlayerPos(const float pos[3], float yaw) {
@@ -309,6 +506,7 @@ void GameWorld::setPlayerPos(const float pos[3], float yaw) {
         }
     std::memcpy(p.pos, pos, sizeof(p.pos));
     p.rot[2] = yaw;
+    fixPlayerCell();
 }
 
 void GameWorld::tick(float dt) {
@@ -317,7 +515,25 @@ void GameWorld::tick(float dt) {
         rt_.runMenuMode();
         return;
     }
-    if (player().cell != enteredCell_) enterCell(player().cell);
+    if (player().cell != enteredCell_ && cellReady_) {
+        // De una celda a otra por una puerta o un guion; en el exterior, andar de una a otra no cuenta
+        bool arrived = enteredCell_ != 0 && !restoring_ && !(player().world && player().world == areaWorld_);
+        enterCell(player().cell);
+        if (arrived) autosavePending_ = true;
+    }
+    if (replayTalks_ && cellReady_) {
+        replayTalks_ = false;
+        for (Talk& t : talks_)
+            if (db_.infos.count(t.info)) startLine(t);
+    }
+    {
+        double scale = scaleGlob_ ? rt_.getGlobal(scaleGlob_) : 30.0;
+        advanceHours(double(dt) * scale / 3600.0);
+    }
+    if (autosavePending_ && canSave()) {
+        autosavePending_ = false;
+        view_.autosave();
+    }
     // Frases: cuando acaba una, la siguiente respuesta de la misma INFO o se termina la INFO
     std::vector<Talk> finished;
     for (size_t i = 0; i < talks_.size();) {
@@ -345,7 +561,7 @@ void GameWorld::tick(float dt) {
     std::vector<uint32_t> list = scripted_;
     for (uint32_t id : list) {
         RefState* s = ref(id);
-        if (!s || !s->enabled || s->cell != player().cell || menuOpen()) continue;
+        if (!s || !s->enabled || !here(*s) || menuOpen()) continue;
         rt_.runObjectScript(id, s->script, kBlockGameMode, 0, 0, dt);
     }
 }
@@ -410,7 +626,7 @@ bool GameWorld::say(uint32_t speaker, uint32_t target, uint32_t topic) {
         if (t.speaker == speaker) return false;  // ya está hablando
     RefState* s = ref(speaker);
     if (!s || !s->enabled) return false;
-    if (s->cell != player().cell && !speaksThrough(speaker)) return false;  // fuera de la celda del jugador: nada
+    if (!here(*s) && !speaksThrough(speaker)) return false;  // fuera de la celda del jugador: nada
     for (uint32_t id : orderedInfos(topic)) {
         auto ii = db_.infos.find(id);
         if (ii == db_.infos.end() || !infoUsable(ii->second, speaker, target)) continue;
@@ -437,10 +653,10 @@ bool GameWorld::say(uint32_t speaker, uint32_t target, uint32_t topic) {
 uint32_t GameWorld::speaksThrough(uint32_t speaker) {
     for (uint32_t id : scripted_) {
         RefState* r = ref(id);
-        if (r && r->talkingActor == speaker && r->cell == player().cell) return id;
+        if (r && r->talkingActor == speaker && here(*r)) return id;
     }
-    for (auto& [id, r] : refs_)
-        if (r.talkingActor == speaker && r.cell == player().cell) return id;
+    for (uint32_t id : hereRefs_)
+        if (RefState* r = ref(id); r && r->talkingActor == speaker && here(*r)) return id;
     return 0;
 }
 
@@ -456,7 +672,7 @@ void GameWorld::startLine(Talk& t) {
     if (s) {
         l.speakerName = s->name;
         std::memcpy(l.pos, s->pos, sizeof(l.pos));
-        if (uint32_t via = speaksThrough(t.speaker); via && (s->cell != player().cell))
+        if (uint32_t via = speaksThrough(t.speaker); via && !here(*s))
             if (RefState* v = ref(via)) std::memcpy(l.pos, v->pos, sizeof(l.pos));  // la voz sale del interfono
         if (s->voiceType) l.voiceFolder = "sound\\voice\\fallout3.esm\\" + lower(name(s->voiceType));
     }
@@ -621,16 +837,29 @@ void GameWorld::moveTo(uint32_t who, uint32_t marker, const float offset[3]) {
         log("  MoveTo: no se encuentra " + name(who) + " o " + name(marker));
         return;
     }
-    uint32_t fromCell = w->cell;
+    bool wasHere = here(*w);
     for (int i = 0; i < 3; ++i) w->pos[i] = m->pos[i] + offset[i];
     w->rot[2] = m->rot[2];
-    w->cell = m->cell;
+    setCell(*w, m->cell);
     if (who == QuestRuntime::kPlayerRef) {
+        fixPlayerCell();
         view_.movePlayer(w->cell, cellName(w->cell), w->pos, w->rot[2]);
         return;
     }
-    if (w->cell == player().cell) view_.moveRef(who, w->pos, w->rot);
-    else if (fromCell == player().cell) view_.enableRef(who, false);  // se va de la celda
+    if (here(*w)) {
+        if (wasHere) {
+            view_.moveRef(who, w->pos, w->rot);
+        } else {  // llega de otra parte
+            if (std::find(hereRefs_.begin(), hereRefs_.end(), who) == hereRefs_.end()) {
+                hereRefs_.push_back(who);
+                if (w->script) scripted_.push_back(who);
+                if (w->actor) actors_.push_back(who);
+            }
+            syncView({who});
+        }
+    } else if (wasHere) {
+        view_.enableRef(who, false);  // se va de la celda
+    }
 }
 
 // ---------------------------------------------------------------- activar, puertas y disparadores
@@ -659,25 +888,36 @@ bool GameWorld::activate(uint32_t id) {
 uint32_t GameWorld::freeFurnitureNear(const float pos[3], float r) {
     uint32_t pick = 0;
     float best = r * r;
-    const uint32_t cell = player().cell;
-    for (auto& [id, f] : refs_) {
-        if (f.cell != cell || !f.enabled || f.baseType != fourcc("FURN")) continue;
-        bool taken = false;
-        for (auto& [oid, o] : refs_)
-            if (oid != QuestRuntime::kPlayerRef && (o.sittingOn == id || o.furnitureGoal == id)) taken = true;
-        float dx = f.pos[0] - pos[0], dy = f.pos[1] - pos[1], d = dx * dx + dy * dy;
-        if (!taken && d < best) best = d, pick = id;
+    std::set<uint32_t> taken = takenFurniture(QuestRuntime::kPlayerRef);
+    for (uint32_t id : hereRefs_) {
+        RefState* f = ref(id);
+        if (!f || f->baseType != fourcc("FURN") || !f->enabled || !here(*f) || taken.count(id)) continue;
+        float dx = f->pos[0] - pos[0], dy = f->pos[1] - pos[1], d = dx * dx + dy * dy;
+        if (d < best) best = d, pick = id;
     }
     return pick;
 }
 
+// Muebles ocupados (o a los que ya va alguien), sin contar a 'except'
+std::set<uint32_t> GameWorld::takenFurniture(uint32_t except) {
+    std::set<uint32_t> out;
+    for (uint32_t id : actors_) {
+        RefState* o = ref(id);
+        if (!o || id == except) continue;
+        if (o->sittingOn) out.insert(o->sittingOn);
+        if (o->furnitureGoal) out.insert(o->furnitureGoal);
+    }
+    return out;
+}
+
 std::vector<uint32_t> GameWorld::usablesInPlayerCell() {
     std::vector<uint32_t> out;
-    const uint32_t cell = player().cell;
-    for (auto& [id, s] : refs_)
-        if (s.cell == cell && s.enabled && !s.actor && id != QuestRuntime::kPlayerRef &&
-            (s.baseType == fourcc("TERM") || (s.baseType == fourcc("ACTI") && hasActivate(id))))
+    for (uint32_t id : hereRefs_) {
+        RefState* s = ref(id);
+        if (s && here(*s) && s->enabled && !s->actor &&
+            (s->baseType == fourcc("TERM") || (s->baseType == fourcc("ACTI") && hasActivate(id))))
             out.push_back(id);
+    }
     return out;
 }
 
@@ -740,8 +980,8 @@ bool GameWorld::defaultActivate(uint32_t id) {
     }
     if (s && s->baseType == fourcc("FURN")) {
         // Sentarse (GetSitting 3): el jugador va al mueble y se queda hasta que se aleja
-        for (auto& [oid, o] : refs_)
-            if (oid != QuestRuntime::kPlayerRef && o.sittingOn == id) return false;  // ocupado
+        for (uint32_t oid : actors_)
+            if (RefState* o = ref(oid); o && o->sittingOn == id) return false;  // ocupado
         RefState& p = player();
         p.sittingOn = id;
         std::memcpy(p.pos, s->pos, sizeof(p.pos));
@@ -771,7 +1011,7 @@ void GameWorld::setOpen(uint32_t id, bool open) {
     if (!s || s->open == open) return;
     s->open = open;
     log("  " + name(id) + (open ? " se abre" : " se cierra"));
-    if (s->cell == player().cell) view_.setOpenState(id, open);
+    if (here(*s)) view_.setOpenState(id, open);
 }
 
 // ---------------------------------------------------------------- consultas de los enchufes (WorldQuery)
@@ -790,7 +1030,7 @@ uint32_t GameWorld::refBase(uint32_t id) {
 
 uint32_t GameWorld::refCell(uint32_t id) {
     RefState* s = ref(id);
-    return s ? s->cell : 0;
+    return s ? cellOf(*s) : 0;
 }
 
 bool GameWorld::isActor(uint32_t id) {
@@ -802,7 +1042,7 @@ std::vector<uint32_t> GameWorld::actorsInPlayerCell() {
     std::vector<uint32_t> out;
     for (uint32_t id : actors_) {
         RefState* s = ref(id);
-        if (s && s->enabled && s->cell == player().cell) out.push_back(id);
+        if (s && s->enabled && here(*s)) out.push_back(id);
     }
     return out;
 }
@@ -847,7 +1087,7 @@ uint32_t GameWorld::playerFired(uint32_t weapon, const float from[3], const floa
     cands.insert(cands.end(), actors_.begin(), actors_.end());
     for (uint32_t id : cands) {
         RefState* s = ref(id);
-        if (!s || s->cell != player().cell || !shootable(id)) continue;
+        if (!s || !here(*s) || !shootable(id)) continue;
         float c[3] = {s->pos[0] - from[0], s->pos[1] - from[1], s->pos[2] + (s->actor && !s->creature ? 60.0f : 10.0f) - from[2]};
         float along = (c[0] * dir[0] + c[1] * dir[1] + c[2] * dir[2]) / len;
         if (along <= 0 || along > 4000) continue;
@@ -875,7 +1115,7 @@ std::vector<uint32_t> GameWorld::wantToTalk() {
     std::vector<uint32_t> out;
     for (uint32_t id : actors_) {
         RefState* a = ref(id);
-        if (!a || !a->enabled || a->cell != player().cell || !a->current || a->packageDone || a->packageTalked) continue;
+        if (!a || !a->enabled || !here(*a) || !a->current || a->packageDone || a->packageTalked) continue;
         const Package* p = package(a->current);
         if (p && p->type == kPackDialogue && (p->target == QuestRuntime::kPlayerRef || !p->target)) out.push_back(id);
     }
@@ -906,6 +1146,13 @@ void GameWorld::actorHit(uint32_t id, uint32_t attacker, uint32_t weapon) {
     if (!s || !s->script) return;
     rt_.runObjectScript(id, s->script, kBlockOnHit, attacker);
     if (weapon) rt_.runObjectScript(id, s->script, kBlockOnHitWith, weapon);
+}
+
+void GameWorld::actorMoved(uint32_t id, const float pos[3], float yaw) {
+    RefState* s = ref(id);
+    if (!s) return;
+    std::memcpy(s->pos, pos, sizeof(s->pos));
+    s->rot[2] = yaw;
 }
 
 void GameWorld::combatStarted(uint32_t id, uint32_t target) {
@@ -963,19 +1210,21 @@ uint32_t GameWorld::placeAtMe(uint32_t at, uint32_t base, int count) {
         RefState s;
         s.ref = nextPlaced_++;
         s.base = base;
-        s.cell = a->cell;
+        s.placed = true;
+        setCell(s, a->cell);
         std::memcpy(s.pos, a->pos, sizeof(s.pos));
         s.pos[0] += 40.0f * float(i);
-        if (const Record* b = esm_.byFormId(base)) {
-            s.baseType = b->type;
-            s.actor = b->type == fourcc("NPC_") || b->type == fourcc("CREA");
-            s.creature = b->type == fourcc("CREA");
-        }
+        fillBase(s);
         last = s.ref;
         RefState& r = refs_.emplace(s.ref, std::move(s)).first->second;
-        if (r.actor && r.cell == player().cell) actors_.push_back(r.ref);
+        const bool in = here(r);
+        if (in) {
+            hereRefs_.push_back(r.ref);
+            if (r.actor) actors_.push_back(r.ref);
+            if (r.script) scripted_.push_back(r.ref);
+        }
         log("  aparece " + name(base) + " junto a " + name(at));
-        if (r.cell == player().cell) view_.placed(r.ref, base, r.pos, r.rot);
+        if (in) view_.placed(r.ref, base, r.pos, r.rot);
     }
     return last;
 }
@@ -984,15 +1233,44 @@ uint32_t GameWorld::placeAtMe(uint32_t at, uint32_t base, int count) {
 
 std::vector<std::pair<uint32_t, uint32_t>> GameWorld::doorsHere() {
     std::vector<std::pair<uint32_t, uint32_t>> out;
-    if (const Record* c = esm_.byFormId(player().cell))
-        for (const Record* r : esm_.cellChildren(*c)) {
-            if (r->type != fourcc("REFR")) continue;
-            RefState* s = ref(r->formId);
-            if (!s || !s->teleport || s->baseType != fourcc("DOOR")) continue;
-            RefState* d = ref(s->teleport);
-            out.push_back({s->ref, d ? d->cell : 0});
-        }
+    for (uint32_t id : hereRefs_) {
+        RefState* s = ref(id);
+        if (!s || !s->teleport || s->baseType != fourcc("DOOR")) continue;
+        RefState* d = ref(s->teleport);
+        out.push_back({id, d ? cellOf(*d) : 0});
+    }
     return out;
+}
+
+// Todas las puertas con destino del juego, por el sitio donde están (una celda interior o un mundo). Se lee una vez:
+// son referencias persistentes.
+const std::map<uint32_t, std::vector<GameWorld::DoorLink>>& GameWorld::doorGraph() {
+    if (!doorGraph_.empty()) return doorGraph_;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    std::map<uint32_t, DoorLink> all;
+    for (const Record& r : esm_.records()) {
+        if (r.type != fourcc("REFR") || !(r.flags & 0x400) || !esm_.subRecords(r, subs, scratch)) continue;
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("XTEL") && s.size >= 4) {
+                DoorLink l;
+                l.door = r.formId;
+                l.other = rd32(s.data);
+                if (const Record* c = esm_.cellOf(r)) {
+                    uint32_t w = esm_.worldOf(*c);
+                    l.space = w ? w : c->formId;
+                }
+                all[r.formId] = l;
+            }
+    }
+    for (auto& [id, l] : all) {
+        auto o = all.find(l.other);
+        if (o != all.end()) l.toSpace = o->second.space;
+        else if (const Record* r = esm_.byFormId(l.other))
+            if (const Record* c = esm_.cellOf(*r)) l.toSpace = esm_.worldOf(*c) ? esm_.worldOf(*c) : c->formId;
+        if (l.space && l.toSpace) doorGraph_[l.space].push_back(l);
+    }
+    return doorGraph_;
 }
 
 bool GameWorld::doorLocked(uint32_t door) {
@@ -1001,26 +1279,44 @@ bool GameWorld::doorLocked(uint32_t door) {
 }
 
 uint32_t GameWorld::doorToward(uint32_t cell) {
-    const uint32_t start = player().cell;
-    if (!cell || cell == start) return 0;
-    // Anchura: celda -> (puerta de la celda del jugador por la que se empezó)
-    std::map<uint32_t, uint32_t> firstDoor;
-    std::vector<uint32_t> frontier = {start};
-    firstDoor[start] = 0;
-    while (!frontier.empty()) {
+    uint32_t w = worldOfCell(cell);
+    return doorBetween(spaceOf(player()), w ? w : cell, player().pos);
+}
+
+// Primera puerta para ir de un sitio a otro: el camino de menos puertas y, entre las que lo empiezan igual, la más
+// cercana a 'from'. 0 si es el mismo sitio o no hay camino.
+uint32_t GameWorld::doorBetween(uint32_t start, uint32_t goal, const float from[3]) {
+    if (!start || !goal || start == goal) return 0;
+    const auto& graph = doorGraph();
+    // Distancia en puertas desde el destino (las puertas van en los dos sentidos)
+    std::map<uint32_t, int> dist{{goal, 0}};
+    std::vector<uint32_t> frontier{goal};
+    for (int d = 1; !frontier.empty() && !dist.count(start); ++d) {
         std::vector<uint32_t> next;
-        for (uint32_t c : frontier)
-            for (auto& [id, d] : refs_) {
-                if (d.cell != c || !d.teleport || !d.enabled) continue;
-                RefState* to = ref(d.teleport);
-                if (!to || firstDoor.count(to->cell)) continue;
-                firstDoor[to->cell] = c == start ? id : firstDoor[c];
-                if (to->cell == cell) return firstDoor[to->cell];
-                next.push_back(to->cell);
+        for (uint32_t c : frontier) {
+            auto g = graph.find(c);
+            if (g == graph.end()) continue;
+            for (const DoorLink& l : g->second) {
+                if (RefState* o = ref(l.other); !o || !o->enabled) continue;
+                if (dist.emplace(l.toSpace, d).second) next.push_back(l.toSpace);
             }
+        }
         frontier = std::move(next);
     }
-    return 0;
+    auto ds = dist.find(start);
+    auto g = graph.find(start);
+    if (ds == dist.end() || g == graph.end()) return 0;
+    uint32_t best = 0;
+    float bestD = 1e18f;
+    for (const DoorLink& l : g->second) {
+        auto t = dist.find(l.toSpace);
+        if (t == dist.end() || t->second != ds->second - 1) continue;
+        RefState* s = ref(l.door);
+        if (!s || !s->enabled) continue;
+        float dx = s->pos[0] - from[0], dy = s->pos[1] - from[1], d2 = dx * dx + dy * dy;
+        if (d2 < bestD) bestD = d2, best = l.door;
+    }
+    return best;
 }
 
 bool GameWorld::useTeleportDoor(uint32_t door) {
@@ -1045,7 +1341,8 @@ bool GameWorld::useTeleportDoor(uint32_t door) {
     RefState& p = player();
     for (int i = 0; i < 3; ++i) p.pos[i] = s->teleportPos[i];
     p.rot[2] = s->teleportPos[5];
-    p.cell = d ? d->cell : p.cell;
+    if (d) setCell(p, d->cell);
+    fixPlayerCell();
     crossed_ = true;
     log("  el jugador cruza " + name(door) + " hacia " + cellName(p.cell));
     view_.movePlayer(p.cell, cellName(p.cell), p.pos, p.rot[2]);
@@ -1056,16 +1353,16 @@ std::vector<uint32_t> GameWorld::usables() {
     std::vector<uint32_t> out;
     for (uint32_t id : scripted_) {
         RefState* s = ref(id);
-        if (s && s->enabled && s->cell == player().cell && !s->actor && !s->trigger && s->baseType != fourcc("DOOR") &&
+        if (s && s->enabled && here(*s) && !s->actor && !s->trigger && s->baseType != fourcc("DOOR") &&
             hasActivate(id))
             out.push_back(id);
     }
     // Terminales y muebles (sentarse) se usan sin guion
-    const uint32_t cell = player().cell;
-    for (auto& [id, s] : refs_)
-        if (s.cell == cell && s.enabled && !s.script &&
-            (s.baseType == fourcc("TERM") || s.baseType == fourcc("FURN")))
+    for (uint32_t id : hereRefs_) {
+        RefState* s = ref(id);
+        if (s && s->enabled && !s->script && here(*s) && (s->baseType == fourcc("TERM") || s->baseType == fourcc("FURN")))
             out.push_back(id);
+    }
     return out;
 }
 
@@ -1073,7 +1370,7 @@ std::vector<uint32_t> GameWorld::triggers() const {
     std::vector<uint32_t> out;
     for (uint32_t id : scripted_) {
         auto it = refs_.find(id);
-        if (it != refs_.end() && it->second.trigger && it->second.cell == player().cell) out.push_back(id);
+        if (it != refs_.end() && it->second.trigger && here(it->second)) out.push_back(id);
     }
     return out;
 }
@@ -1091,7 +1388,7 @@ void GameWorld::runTriggers() {
     std::vector<uint32_t> list = scripted_;
     for (uint32_t id : list) {
         RefState* s = ref(id);
-        if (!s || !s->trigger || s->cell != p.cell) continue;
+        if (!s || !s->trigger || !here(*s)) continue;
         bool inside = false;
         if (s->enabled) {
             float dx = p.pos[0] - s->pos[0], dy = p.pos[1] - s->pos[1];
@@ -1198,7 +1495,7 @@ void GameWorld::evaluatePackage(uint32_t actor) {
     a->packageTalked = false;
     if (a->sittingOn) {  // se levanta
         a->sittingOn = 0;
-        if (a->cell == player().cell) view_.sit(actor, 0);
+        if (here(*a)) view_.sit(actor, 0);
     }
     log("  " + name(actor) + ": paquete " + (pick ? name(pick) : std::string("ninguno")));
     if (const Package* op = package(old)) rt_.runResultScript(op->change, actor, name(old) + " (al cambiar)");
@@ -1215,7 +1512,7 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
     goalRef = 0;
     auto at = [&](uint32_t id) {
         RefState* m = ref(id);
-        if (!m || m->cell != a.cell) return false;
+        if (!m || !sameSpace(*m, a)) return false;
         std::memcpy(out, m->pos, sizeof(m->pos));
         goalRef = id;
         return true;
@@ -1239,15 +1536,15 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
                     if (RefState* m = ref(p.locRef)) std::memcpy(c, m->pos, sizeof(c));
                 float r = std::max(p.radius, 200.0f), best = 1e18f;
                 uint32_t pick = 0;
-                for (auto& [id, f] : refs_) {
-                    if (f.cell != a.cell || !f.enabled || f.baseType != fourcc("FURN")) continue;
+                std::set<uint32_t> taken = takenFurniture(a.ref);
+                for (uint32_t id : hereRefs_) {
+                    RefState* fp = ref(id);
+                    if (!fp || fp->baseType != fourcc("FURN") || !fp->enabled || !sameSpace(*fp, a)) continue;
+                    const RefState& f = *fp;
                     if (p.targetType == 1 && f.base != p.target) continue;
                     float dx = f.pos[0] - c[0], dy = f.pos[1] - c[1];
                     if (dx * dx + dy * dy > r * r) continue;
-                    bool taken = false;
-                    for (auto& [oid, o] : refs_)
-                        if (&o != &a && (o.sittingOn == id || o.furnitureGoal == id)) taken = true;
-                    if (taken) continue;
+                    if (taken.count(id) || player().sittingOn == id) continue;
                     float ex = f.pos[0] - a.pos[0], ey = f.pos[1] - a.pos[1], d = ex * ex + ey * ey;
                     if (a.sittingOn == id || a.furnitureGoal == id) d = -1;  // el que ya tiene
                     if (d < best) best = d, pick = id;
@@ -1281,7 +1578,7 @@ void GameWorld::runPackages(float dt) {
     for (uint32_t id : list) {
         RefState* a = ref(id);
         const RefState& pl = player();
-        if (!a || !a->enabled || a->cell != pl.cell || (a->packages.empty() && !a->package)) continue;
+        if (!a || !a->enabled || !here(*a) || (a->packages.empty() && !a->package)) continue;
         if (hooks_.combat->isDead(id) || hooks_.combat->isInCombat(id) || hooks_.combat->isRestrained(id)) continue;
         a->evalTimer -= dt;
         if (a->evalTimer <= 0) {
@@ -1360,7 +1657,7 @@ void GameWorld::runPackages(float dt) {
                 }
                 uint32_t to = p->target ? p->target : QuestRuntime::kPlayerRef;
                 RefState* tr = ref(to);
-                if (!tr || !tr->enabled || tr->cell != a->cell) break;
+                if (!tr || !tr->enabled || !sameSpace(*tr, *a)) break;
                 float tx = tr->pos[0] - a->pos[0], ty = tr->pos[1] - a->pos[1];
                 float reach = std::max(150.0f, std::min(p->targetDist, 400.0f));
                 if (tx * tx + ty * ty > reach * reach) break;
@@ -1510,7 +1807,7 @@ double GameWorld::call(const ScriptCall& c) {
     std::string f = nm ? nm : [&] { char b[16]; std::snprintf(b, sizeof b, "op%04X", c.op); return std::string(b); }();
     uint32_t t = c.target ? c.target : c.self;
     RefState* T = ref(t);
-    auto sameCell = [&](RefState* a, RefState* b) { return a && b && a->cell == b->cell; };
+    auto sameCell = [&](RefState* a, RefState* b) { return a && b && sameSpace(*a, *b); };
 
     // Consultas
     if (f == "GetIsID") return T && T->base == argForm(c, 0);
@@ -1519,8 +1816,9 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "GetInCell") {
         // Como en el juego: vale cualquier celda cuyo EditorID empiece por el de la dada (Vault101 -> Vault101d)
         if (!T) return 0;
-        if (T->cell == argForm(c, 0)) return 1;
-        const Record* a = esm_.byFormId(T->cell);
+        const uint32_t tc = cellOf(*T);
+        if (tc == argForm(c, 0) || T->cell == argForm(c, 0)) return 1;
+        const Record* a = esm_.byFormId(tc);
         const Record* b = esm_.byFormId(argForm(c, 0));
         if (!a || !b) return 0;
         std::string ea = esm_.editorId(*a), eb = esm_.editorId(*b);
@@ -1605,16 +1903,12 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "GetDetected") return 1;
     if (f == "IsPlayerTagSkill") return A.isTagSkill(int(argNum(c, 0)));
     if (f == "GetDestroyed" || f == "IsInDangerousWater" || f == "GetOffersServicesNow" || f == "IsActorTalkingThroughActivator" || f == "GetMapMarkerVisible" || f == "GetPlayerTeammate") return 0;
-    if (f == "IsInInterior") {
-        const Record* cr = T ? esm_.byFormId(T->cell) : nullptr;
-        return cr && esm_.worldOf(*cr) == 0;
-    }
+    if (f == "IsInInterior") return T && !T->world;
     if (f == "GetIsClass") return T && T->npcClass == argForm(c, 0);
     if (f == "GetIsPlayableRace") return t == QuestRuntime::kPlayerRef;
     if (f == "IsXBox" || f == "IsPS3") return 0;
     if (f == "GetInWorldSpace") {
-        const Record* cr = T ? esm_.byFormId(T->cell) : nullptr;
-        return cr && esm_.worldOf(*cr) == argForm(c, 0);
+        return T && T->world && T->world == argForm(c, 0);
     }
     if (f == "IsInList") {
         uint32_t want = T ? T->base : 0;
@@ -1636,7 +1930,7 @@ double GameWorld::call(const ScriptCall& c) {
         return a * 57.29578f;
     }
     if (f == "GetScriptVariable") return rt_.getRemoteVar(argForm(c, 0), uint32_t(argNum(c, 1)));
-    if (f == "GetCurrentTime") return 10;
+    if (f == "GetCurrentTime") return hour();
     if (f == "GetObjectiveDisplayed") return (double)objectivesShown_.count({argForm(c, 0), uint32_t(argNum(c, 1))});
     if (f == "GetLevel") return 1;
     if (f.rfind("Get", 0) == 0 || f.rfind("Is", 0) == 0 || f.rfind("Has", 0) == 0) {
@@ -1763,10 +2057,10 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "Look" || f == "LookAt") {
         // Mirar a alguien: de momento se gira el cuerpo, si no va andando a algún sitio
         RefState* o = ref(argForm(c, 0));
-        if (!T || !o || !T->actor || t == QuestRuntime::kPlayerRef || T->cell != o->cell) return 0;
+        if (!T || !o || !T->actor || t == QuestRuntime::kPlayerRef || !sameSpace(*T, *o)) return 0;
         if (T->current && !T->packageDone) return 0;
         T->rot[2] = std::atan2(o->pos[0] - T->pos[0], o->pos[1] - T->pos[1]);
-        if (T->cell == player().cell) view_.moveRef(t, T->pos, T->rot);
+        if (here(*T)) view_.moveRef(t, T->pos, T->rot);
         return 0;
     }
     if (f == "SetObjectiveCompleted") {
@@ -1898,10 +2192,14 @@ double GameWorld::call(const ScriptCall& c) {
         if (T) T->talkingActor = argForm(c, 0);
         return 0;
     }
+    if (f == "Autosave" || f == "ForceSave") {
+        autosavePending_ = true;
+        return 0;
+    }
     if (f == "PlaceAtMe") return double(placeAtMe(t, argForm(c, 0), std::max(1, int(argNum(c, 1)))));
     if (f == "StopLook" || f == "IgnoreCrime" || f == "SetLocationSpecificLoadScreensOnly" ||
         f == "SetNoActivationSound" || f == "ClearNoActivationSound" || f == "KillQuestUpdates" ||
-        f == "AutoDisplayObjectives" || f == "Autosave" || f == "ForceSave" || f == "SetQuestObject" ||
+        f == "AutoDisplayObjectives" || f == "SetQuestObject" ||
         f == "CreateDetectionEvent" || f == "AddAchievement" || f == "SetGhost" || f == "SetDestroyed" ||
         f == "ResetAI" || f == "SetBroadcastState" || f == "ForceRadioStationUpdate" || f == "Ssbmp" ||
         f == "TriggerScreenBlood" || f == "CastImmediateOnSelf" || f == "UseWeapon" ||
@@ -1936,9 +2234,7 @@ double GameWorld::call(const ScriptCall& c) {
         if (activating_.count(t)) {
             RefState* a = ref(t);
             if (a && a->teleport && !crossed_) {
-                activating_.erase(t);
-                useTeleportDoor(t);
-                activating_.insert(t);
+                useTeleportDoor(t);  // sigue en activating_: cruza sin volver a correr el guion
             } else if (a && a->actor && t != QuestRuntime::kPlayerRef) {
                 startConversation(t, 0);
             } else defaultActivate(t);

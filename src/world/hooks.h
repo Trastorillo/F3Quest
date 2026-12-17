@@ -31,6 +31,9 @@
 
 namespace f3 {
 
+class SaveWriter;
+class SaveReader;
+
 constexpr uint32_t kHookPlayerRef = 0x14;
 
 // Lo que los sistemas pueden preguntar al mundo (lo implementa GameWorld)
@@ -63,6 +66,8 @@ public:
     // Bloques OnStartCombat (target) y OnCombatEnd
     virtual void combatStarted(uint32_t ref, uint32_t target) = 0;
     virtual void combatEnded(uint32_t ref) = 0;
+    // El combate ha movido a uno de los suyos (el mundo guarda dónde está; la vista ya lo sabe)
+    virtual void actorMoved(uint32_t ref, const float pos[3], float yaw) { (void)ref; (void)pos; (void)yaw; }
     // El jugador coge o suelta algo con la mano (OnGrab / OnRelease del objeto)
     virtual void grabbed(uint32_t ref, bool grab) = 0;
     // Un objeto (diana, arma...) recibe un disparo: OnHit / OnHitWith de una referencia que no es personaje
@@ -117,6 +122,10 @@ public:
     virtual void pipboyReset() {}
     virtual void pipboyRadioOff() {}
 
+    // Guardar y cargar la partida (src/world/savegame.h). load() sustituye todo el estado.
+    virtual void save(SaveWriter& w);
+    virtual bool load(SaveReader& r);
+
     WorldQuery* query = nullptr;
     WorldEvents* events = nullptr;
     // Traza (la pone GameWorld)
@@ -166,6 +175,9 @@ public:
     // Restraint (SetRestrained): no se mueve ni ataca
     virtual void setRestrained(uint32_t actor, bool on) { (void)actor; (void)on; }
     virtual bool isRestrained(uint32_t actor) { (void)actor; return false; }
+
+    virtual void save(SaveWriter& w);
+    virtual bool load(SaveReader& r);
 
     WorldQuery* query = nullptr;
     WorldEvents* events = nullptr;

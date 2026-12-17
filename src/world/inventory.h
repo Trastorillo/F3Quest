@@ -83,6 +83,8 @@ struct InvEntry {
     int count = 0;
     bool equipped = false;
     float condition = 1;  // estado (0-1) de armas y ropa
+    template <class A>
+    void persist(A& a);  // src/world/savegame.cpp
 };
 
 class Inventory {
@@ -106,6 +108,7 @@ public:
     const std::vector<InvEntry>& items() const { return items_; }
 
 private:
+    friend class CharacterSystem;  // guardar y cargar
     std::vector<InvEntry> items_;
 };
 
