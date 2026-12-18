@@ -171,6 +171,18 @@ void CombatWorld::loadStats(Combatant& c, const Record& base) {
     }
     c.maxHealth = std::clamp(c.maxHealth, 1.0f, 5000.0f);
     c.health = c.maxHealth;
+    // Partes del cuerpo: las de la criatura (PNAM) o las de las personas (DefaultBodyPartData)
+    {
+        uint32_t bptd = 0x1D;
+        if (c.creature) {
+            const Record* rm = fromTemplate(esm_, &base, 0x01);
+            if (Subs s; esm_.subRecords(*rm, s.s, s.scratch))
+                if (const SubRecord* pn = s.get(fourcc("PNAM")); pn && pn->size >= 4) bptd = u32(pn->data);
+        }
+        auto it = bodyCache_.find(bptd);
+        if (it == bodyCache_.end()) it = bodyCache_.emplace(bptd, readBodyParts(esm_, bptd)).first;
+        c.bodyParts = it->second;
+    }
     // IA (AIDT)
     const Record* ra = fromTemplate(esm_, &base, 0x10);
     if (Subs s; esm_.subRecords(*ra, s.s, s.scratch))
@@ -246,6 +258,9 @@ void CombatWorld::setScene(CellScene* scene, CollisionWorld* cw) {
     actors_.clear();
     projectiles_.clear();
     effects_.clear();
+    mines_.clear();
+    casings_.clear();
+    vatsCancel();
     areas_.clear();
     animReport_.clear();
     index_.clear();
@@ -271,6 +286,7 @@ void CombatWorld::removeArea(const CellScene* scene) {
     for (auto it = materials_.begin(); it != materials_.end();)
         if (it->first.first == scene) it = materials_.erase(it);
         else ++it;
+    mines_.erase(std::remove_if(mines_.begin(), mines_.end(), [scene](const Mine& m) { return m.scene == scene; }), mines_.end());
     rebuildIndex();
 }
 
@@ -448,6 +464,7 @@ void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
         }
     }
     rebuildIndex();
+    registerMines(scene_);
 }
 
 void CombatWorld::syncFromScene(Combatant& c) {
@@ -496,7 +513,58 @@ bool CombatWorld::actorPose(const CellScene* scene, int placement, std::vector<N
     const Placement& p = scene_->placements[size_t(placement)];
     int ri = p.model >= 0 && size_t(p.model) < scene_->modelRig.size() ? scene_->modelRig[size_t(p.model)] : -1;
     if (ri < 0) return false;
-    combatPose(scene_->rigs[size_t(ri)], c.anim, world);
+    const ActorRig& rig = scene_->rigs[size_t(ri)];
+    combatPose(rig, c.anim, world);
+    // Muñones de los miembros cortados (en su hueso, antes de quitar el miembro del dibujo)
+    c.gore.clear();
+    if (c.limbsGone && c.bodyParts && !c.ashed && world.size() == rig.skeleton->nodes.size())
+        for (const BodyPartDef& bp : c.bodyParts->parts) {
+            if (!((c.limbsGone >> bp.limb) & 1) || bp.goreModel.empty() || bp.limb == kLimbTorso) continue;
+            const std::string& bone = bp.goreBone.empty() ? bp.node : bp.goreBone;
+            for (size_t i = 0; i < rig.skeleton->nodes.size(); ++i) {
+                if (rig.skeleton->nodes[i].name != bone) continue;
+                const NifXform& x = world[i];
+                float m[16] = {x.r[0] * x.s, x.r[3] * x.s, x.r[6] * x.s, 0, x.r[1] * x.s, x.r[4] * x.s, x.r[7] * x.s, 0,
+                               x.r[2] * x.s, x.r[5] * x.s, x.r[8] * x.s, 0, x.t[0], x.t[1], x.t[2], 1};
+                HeldWeapon g;
+                g.scene = c.scene;
+                g.model = bp.goreModel;
+                for (int col = 0; col < 4; ++col)
+                    for (int row = 0; row < 4; ++row) {
+                        float v = 0;
+                        for (int k = 0; k < 4; ++k) v += p.m[k * 4 + row] * m[col * 4 + k];
+                        g.m[col * 4 + row] = v;
+                    }
+                c.gore.push_back(std::move(g));
+                break;
+            }
+        }
+    hideGone(c, rig, world);
+    // Apuntar arriba o abajo: gira desde Bip01 Spine1 hacia arriba alrededor del eje lateral del cuerpo
+    if (std::fabs(c.aimPitch) > 0.02f && c.state != Combatant::kDead && c.state != Combatant::kDown) {
+        const NifModel& skel = *rig.skeleton;
+        int sp = -1;
+        for (size_t i = 0; i < skel.nodes.size() && sp < 0; ++i)
+            if (skel.nodes[i].name == "Bip01 Spine1") sp = int(i);
+        if (sp >= 0 && world.size() == skel.nodes.size()) {
+            const float a = c.aimPitch, ca = std::cos(a), sa = std::sin(a);
+            const float R[9] = {1, 0, 0, 0, ca, -sa, 0, sa, ca};  // Rx: el frente (+Y) sube hacia +Z
+            const float o[3] = {world[size_t(sp)].t[0], world[size_t(sp)].t[1], world[size_t(sp)].t[2]};
+            for (size_t i = 0; i < skel.nodes.size(); ++i) {
+                bool under = false;
+                for (int k = int(i); k >= 0 && !under; k = skel.nodes[size_t(k)].parent) under = k == sp;
+                if (!under) continue;
+                NifXform& x = world[i];
+                float d[3] = {x.t[0] - o[0], x.t[1] - o[1], x.t[2] - o[2]};
+                for (int r = 0; r < 3; ++r) x.t[r] = o[r] + R[r * 3] * d[0] + R[r * 3 + 1] * d[1] + R[r * 3 + 2] * d[2];
+                float m[9];
+                for (int r = 0; r < 3; ++r)
+                    for (int col = 0; col < 3; ++col)
+                        m[r * 3 + col] = R[r * 3] * x.r[col] + R[r * 3 + 1] * x.r[3 + col] + R[r * 3 + 2] * x.r[6 + col];
+                std::memcpy(x.r, m, sizeof(m));
+            }
+        }
+    }
     return true;
 }
 
@@ -521,18 +589,6 @@ void CombatWorld::notePose(const CellScene* scene, int placement, const std::vec
             c.weaponM[col * 4 + row] = v;
         }
     c.weaponShown = true;
-}
-
-void CombatWorld::heldWeapons(std::vector<HeldWeapon>& out) const {
-    out.clear();
-    for (const Combatant& c : actors_) {
-        if (!c.weaponShown || c.off || !c.scene || c.placement < 0 || c.scene->placements[size_t(c.placement)].hidden) continue;
-        HeldWeapon h;
-        h.scene = c.scene;
-        h.model = c.weapon.model;
-        std::memcpy(h.m, c.weaponM, sizeof(h.m));
-        out.push_back(std::move(h));
-    }
 }
 
 bool CombatWorld::drawWeapon(Combatant& a) {
@@ -759,7 +815,13 @@ void CombatWorld::stopCombat(uint32_t actor) {
 // ------------------------------------------------------------------ daño y muerte
 
 CombatEffect& CombatWorld::effect(CombatEffect::Kind k, const float p[3], const float d[3], float life, float size) {
-    if (effects_.size() > 64) effects_.erase(effects_.begin());
+    // Como mucho 64 de vida corta (las marcas de las paredes van aparte: wallImpact)
+    if (effects_.size() > 64) {
+        auto it = std::find_if(effects_.begin(), effects_.end(), [](const CombatEffect& e) { return e.kind != CombatEffect::kDecal; });
+        if (it != effects_.end() && effects_.size() - size_t(std::count_if(effects_.begin(), effects_.end(), [](const CombatEffect& e) {
+                                        return e.kind == CombatEffect::kDecal; })) > 64)
+            effects_.erase(it);
+    }
     CombatEffect e;
     e.kind = k;
     std::memcpy(e.pos, p, sizeof(e.pos));
@@ -792,6 +854,20 @@ void CombatWorld::wallImpact(const float p[3], const float n[3], uint32_t impact
     CombatEffect& e = effect(CombatEffect::kImpact, p, n, 0.35f, 3);
     e.model = info.model;
     sound(info.sound, p);
+    // La marca: dura un rato y, si hay muchas, se va la más vieja
+    if (!info.decal.empty()) {
+        int count = 0;
+        size_t oldest = effects_.size();
+        for (size_t i = 0; i < effects_.size(); ++i)
+            if (effects_[i].kind == CombatEffect::kDecal && (++count, oldest == effects_.size())) oldest = i;
+        if (count >= 60 && oldest < effects_.size()) effects_.erase(effects_.begin() + long(oldest));
+        float at[3] = {p[0] + n[0] * 0.3f, p[1] + n[1] * 0.3f, p[2] + n[2] * 0.3f};
+        CombatEffect& dc = effect(CombatEffect::kDecal, at, n, 40.0f, 1);
+        dc.texture = info.decal;
+        dc.end[0] = 0.5f * (info.decalW[0] + rnd() * std::max(0.0f, info.decalW[1] - info.decalW[0]));
+        dc.end[1] = 0.5f * (info.decalH[0] + rnd() * std::max(0.0f, info.decalH[1] - info.decalH[0]));
+        dc.end[2] = rnd() * 6.2832f;
+    }
 }
 
 void CombatWorld::bodyImpact(const float p[3], const float back[3], uint32_t impactData, const Combatant& c) {
@@ -835,7 +911,9 @@ float CombatWorld::strike(uint32_t attacker, uint32_t target, uint32_t weapon, b
     if (!actors) return rnd() < 0.05f * critChance ? damage + critDamage : damage;
     if (target != kHookPlayerRef) {
         const Combatant* v = combatant(target);
-        if (!v || v->state == Combatant::kDead || v->state == Combatant::kDown || (query && query->isGhost(target))) return 0;
+        if (!v || v->state == Combatant::kDead || (v->state == Combatant::kDown && v->health <= 0) ||
+            (query && query->isGhost(target)))
+            return 0;
     }
     ActorHooks::HitInfo h;
     h.attacker = attacker, h.target = target, h.weapon = weapon;
@@ -844,20 +922,30 @@ float CombatWorld::strike(uint32_t attacker, uint32_t target, uint32_t weapon, b
     h.sneak = attacker == kHookPlayerRef && query && query->playerSneaking() && !fighting_.count(target);
     actors->hit(h);
     limb = float(h.limb);
+    if (Combatant* v = combatant(target)) v->lastCrit = h.critical;
     if (h.critical && attacker == kHookPlayerRef) say(h.sneak ? "  crítico por sorpresa" : "  crítico");
     return float(h.damage);
 }
 
 void CombatWorld::applyDamage(Combatant& v, float dmg, int part, uint32_t attacker, uint32_t weapon, float limbMult) {
-    if (v.state == Combatant::kDead || v.state == Combatant::kDown || dmg <= 0) return;
+    if (v.state == Combatant::kDead || (v.state == Combatant::kDown && v.health <= 0) || dmg <= 0) return;
     if (query && query->isGhost(v.ref)) return;
+    v.lastHitLimb = limbOfBodyPart(part);
+    v.lastExplosive = explosiveHit_;
+    v.lastWeapon = weapon;
     if (query) v.essential = query->isEssential(v.ref);
     float d = dmg * partMult(part);
     if (actors) actors->damageAV(v.ref, 16, d);
     v.health -= d;
     readHealth(v);
     v.limb[part] = std::max(0.0f, v.limb[part] - d * limbMult * 100.0f / std::max(v.maxHealth, 1.0f));
+    v.lastDamage = d;
     v.lastAttacker = attacker;
+    for (int k = 0; k < kPartCount; ++k)
+        if (v.limb[k] <= 0 && !(v.crippledSaid & (1 << k)) && k != kPartTorso) {
+            v.crippledSaid |= uint8_t(1 << k);
+            say("  " + v.edid + ": " + bodyPartName(k) + " tullido");
+        }
     say("  " + v.edid + " recibe " + std::to_string(int(std::lround(d))) + " en " + bodyPartName(part) + " (salud " +
         std::to_string(int(std::max(0.0f, v.health))) + "/" + std::to_string(int(v.maxHealth)) + ")");
     if (events) events->actorHit(v.ref, attacker, weapon);
@@ -872,6 +960,7 @@ void CombatWorld::applyDamage(Combatant& v, float dmg, int part, uint32_t attack
             playClip(v, kClipDeath, false, 1, 0.1f);
             say("  " + v.edid + " queda inconsciente (esencial)");
         } else {
+            v.killLimb = v.lastHitLimb;
             die(v, attacker);
         }
         return;
@@ -930,6 +1019,21 @@ void CombatWorld::die(Combatant& v, uint32_t killer) {
     }
     if (v.cw) v.cw->setActorSolid(v.placement, false);
     say("  " + v.edid + " muere");
+    // Crítico de un arma de energía que desintegra (su efecto se llama así): ceniza o baba (plasma)
+    bool melted = false;
+    if (v.lastCrit && v.lastWeapon) {
+        WeaponStats w;
+        if (readWeapon(esm_, v.lastWeapon, w) && w.critEffect)
+            if (const Record* e = esm_.byFormId(w.critEffect)) {
+                const std::string n = esm_.editorId(*e);
+                if (n.find("Disintegrat") != std::string::npos) {
+                    attachAshPile(v.ref, 0);
+                    if (n.find("Plasma") != std::string::npos) v.ashModel = "Effects\\GooPile01.NIF";
+                    melted = true;
+                }
+            }
+    }
+    if (!melted) dismember(v);
     if (events) events->actorDied(v.ref, killer);
     // Quien luchaba contra él busca otro
     std::vector<uint32_t> free;
@@ -954,6 +1058,10 @@ void CombatWorld::resurrect(uint32_t ref) {
     if (Combatant* c = combatant(ref)) {
         setHealth(ref, c->maxHealth);
         for (float& l : c->limb) l = 100;
+        c->limbsGone = 0;
+        c->crippledSaid = 0;
+        c->ashed = false;
+        c->gore.clear();
         c->state = Combatant::kIdle;
         c->anim = CombatAnimState{};
         c->driven = false;
@@ -1028,12 +1136,33 @@ void CombatWorld::playerDies() {
     onPlayerDeath();
 }
 
+void CombatWorld::revivePlayer() {
+    if (!playerDead_) return;
+    playerDead_ = false;
+    flash_ = 0;
+    triggerWas_ = true;
+    vatsCancel();
+    say("  el jugador vuelve a la vida");
+}
+
 bool CombatWorld::equipPlayerWeapon(uint32_t weap) {
     WeaponStats w;
     if (!readWeapon(esm_, weap, w)) return false;
     if (playerWeapon_.formId == weap) return true;
     playerWeapon_ = w;
     clip_ = w.usesAmmo() ? std::min(w.clipSize, playerAmmoCount()) : 0;
+    {
+        // La animación de recarga de su tipo (1hpreloada.kf...): de ella salen los sonidos de la recarga
+        static const char* kPrefix[] = {"h2h", "1hm", "2hm", "1hp", "1hp", "2hr", "2ha", "2hl", "2hh", "2hl", "1gt", "1lm", "1md"};
+        const std::string dir = "meshes\\characters\\_male\\";
+        const std::string pre = w.anim < 13 ? kPrefix[w.anim] : "h2h";
+        playerReloadKf_ = anims_.load(dir + pre + "reload" + char('a' + w.reloadAnim) + ".kf");
+        if (!playerReloadKf_) playerReloadKf_ = anims_.load(dir + pre + "reloada.kf");
+        int n = 0;
+        if (playerReloadKf_)
+            for (const auto& k : playerReloadKf_->textKeys) n += k.second.rfind("Sound:", 0) == 0;
+        if (n) say("  recarga con " + std::to_string(n) + " sonidos (" + anims_.nameOf(playerReloadKf_.get()) + ")");
+    }
     shotCd_ = 0.3f;
     reloadLeft_ = 0;
     sound(w.soundEquip, nullptr);
@@ -1066,9 +1195,30 @@ void CombatWorld::useAmmo(int n) {
     else if (actors) actors->removeItem(kHookPlayerRef, playerWeapon_.ammo, n, true);
 }
 
+uint32_t CombatWorld::soundNamed(const std::string& edid) {
+    auto it = soundIds_.find(edid);
+    if (it != soundIds_.end()) return it->second;
+    const Record* r = esm_.byEditorId(edid);
+    const uint32_t id = r && r->type == fourcc("SOUN") ? r->formId : 0;
+    soundIds_[edid] = id;
+    return id;
+}
+
+void CombatWorld::keySounds(const KfAnim& k, float t0, float t1, const float* pos) {
+    if (t1 == t0) return;
+    for (const auto& [kt, name] : k.textKeys) {
+        const bool in = t1 > t0 ? (kt > t0 && kt <= t1) : (kt > t0 || kt <= t1);
+        if (!in || name.size() < 7 || name.compare(0, 6, "Sound:") != 0) continue;
+        size_t b = 6;
+        while (b < name.size() && name[b] == ' ') ++b;
+        sound(soundNamed(name.substr(b)), pos);
+    }
+}
+
 void CombatWorld::playerInput(const PlayerCombatInput& in) {
     input_ = in;
     haveInput_ = true;
+    vatsInput(in);
 }
 
 void CombatWorld::playerFired(uint32_t weapon, const float from[3], const float dir[3]) {
@@ -1083,6 +1233,7 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
     effect(CombatEffect::kMuzzleFlash, from, dir, w.projectile.muzzleFlashTime + 0.02f, 7).model = w.projectile.muzzleFlashModel;
     recoil_ = 1;
     if (onHaptic) onHaptic(0.7f, 0.06f);
+    ejectCasing(from, dir);
     // El ruido del disparo: los que odian al jugador y están cerca se enteran aunque no lo vean
     for (Combatant& c : actors_) {
         if (c.off || c.state == Combatant::kDead || c.state == Combatant::kDown || fighting_.count(c.ref)) continue;
@@ -1125,6 +1276,8 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
             p.critDamage = float(w.critDamage);
             p.critChance = w.critChanceMult;
             p.limbMult = w.limbDamageMult;
+            if (w.projectile.explosion) p.explosion = w.projectile.explosionId;
+            p.model = w.projectile.model;
             projectiles_.push_back(p);
         }
     }
@@ -1133,7 +1286,7 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
 bool CombatWorld::hitBones(const Combatant& c, const float o[3], const float d[3], float maxDist, float radiusScale,
                            float& tOut, int& part) {
     CellScene* scene_ = c.scene;
-    if (!scene_ || c.placement < 0) return false;
+    if (!scene_ || c.placement < 0 || c.ashed) return false;
     // Antes, el cilindro (con holgura): la mayoría de los rayos no pasan ni cerca
     {
         float ox = o[0] - c.pos[0], oy = o[1] - c.pos[1];
@@ -1172,6 +1325,7 @@ bool CombatWorld::hitBones(const Combatant& c, const float o[3], const float d[3
         const std::string& pn = skel.nodes[size_t(pa)].name;
         if (nm.rfind("Bip01", 0) != 0 || pn.rfind("Bip01", 0) != 0 || pn == "Bip01" || nm.find("Nub") != std::string::npos) continue;
         int pt = partOfBone(pn);
+        if (pt != kPartTorso && c.limbsGone && ((c.limbsGone >> limbOfBodyPart(pt)) & 1)) continue;  // ya no está
         float rad;
         if (c.creature) rad = (pt == kPartTorso || pt == kPartHead) ? std::max(3.0f, h * 0.3f) : std::max(2.0f, h * 0.12f);
         else rad = pt == kPartHead ? 8.0f : pt == kPartTorso ? 11.0f : (pt == kPartLeftLeg || pt == kPartRightLeg) ? 6.0f : 4.5f;
@@ -1307,13 +1461,30 @@ void CombatWorld::updatePlayerWeapon(float dt) {
         return;
     }
     const WeaponStats& w = playerWeapon_;
+    if (vatsMode_ != 0) {  // en V.A.T.S. el gatillo pone disparos en la cola
+        triggerWas_ = true;
+        return;
+    }
+    if (w.thrown()) {
+        playerThrow(dt);
+        return;
+    }
+    if (w.mine()) {
+        dropMine();
+        return;
+    }
     if (w.melee()) {
         updateMelee(dt);
         return;
     }
-    // Recarga (X, o sola al vaciar el cargador)
+    // Recarga (X, o sola al vaciar el cargador), con los sonidos de su animación al ritmo de la recarga
     if (reloadLeft_ > 0) {
+        const float before = reloadLeft_;
         reloadLeft_ -= dt;
+        if (playerReloadKf_ && playerReloadKf_->duration > 0) {
+            const float k = playerReloadKf_->duration / std::max(0.1f, w.reloadTime);
+            keySounds(*playerReloadKf_, (w.reloadTime - before) * k, (w.reloadTime - std::max(0.0f, reloadLeft_)) * k, nullptr);
+        }
         if (reloadLeft_ <= 0) {
             clip_ = std::min(w.clipSize, playerAmmoCount());
             reloadLeft_ = 0;
@@ -1352,6 +1523,7 @@ void CombatWorld::faceTowards(Combatant& a, const float p[3], float dt) {
 bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float dt) {
     float l = std::sqrt(dx * dx + dy * dy);
     if (l < 1e-4f || speed <= 0 || dt <= 0) return false;
+    if (a.pushTime <= 0 && (a.crippled(kPartLeftLeg) || a.crippled(kPartRightLeg))) speed *= 0.55f;  // cojea
     dx /= l;
     dy /= l;
     float step = speed * dt;
@@ -1485,6 +1657,7 @@ void CombatWorld::shoot(Combatant& a, const WeaponStats& w, uint32_t target, con
     // Puntería: la bala sale con un error que depende de la habilidad y de la dispersión del arma (en grados), y lo
     // que toque el rayo es lo que recibe: pared, el blanco u otro que se cruce
     float sigma = 0.6f + w.minSpread * 0.5f + w.spread * 0.15f + (100.0f - std::clamp(float(a.combatSkill), 0.0f, 100.0f)) * 0.04f;
+    if (a.crippled(kPartLeftArm) || a.crippled(kPartRightArm)) sigma *= 1.6f;  // brazo tullido: tiembla
     for (int shot = 0; shot < std::max(1, w.numProjectiles); ++shot) {
         float ang = sigma * kPi / 180.0f * std::sqrt(-2.0f * std::log(std::max(1e-4f, rnd())));
         float rot = rnd() * 2 * kPi;
@@ -1500,6 +1673,21 @@ void CombatWorld::shoot(Combatant& a, const WeaponStats& w, uint32_t target, con
         float dl = len3(dir);
         for (float& v : dir) v /= dl;
         const float range = std::max(w.projectile.range, 4000.0f);
+        // Misiles: vuelan y explotan al tocar algo
+        if (!w.projectile.hitscan && w.projectileId && w.projectile.explosion && w.projectile.explosionId) {
+            Projectile pr;
+            std::memcpy(pr.pos, muzzle, sizeof(pr.pos));
+            for (int k = 0; k < 3; ++k) pr.vel[k] = dir[k] * w.projectile.speed;
+            pr.life = w.projectile.range / w.projectile.speed;
+            pr.gravity = w.projectile.gravity;
+            pr.owner = a.ref, pr.weapon = w.formId, pr.impactData = w.impactData;
+            pr.damage = float(w.damage), pr.critDamage = float(w.critDamage), pr.critChance = w.critChanceMult;
+            pr.limbMult = w.limbDamageMult;
+            pr.explosion = w.projectile.explosionId;
+            pr.model = w.projectile.model;
+            projectiles_.push_back(pr);
+            continue;
+        }
         // Paredes
         CollisionWorld::RayHit wh;
         const CellScene* wallScene = nullptr;
@@ -1577,23 +1765,15 @@ void CombatWorld::tick(float dt) {
     for (CombatEffect& e : effects_) e.age += dt;
     effects_.erase(std::remove_if(effects_.begin(), effects_.end(), [](const CombatEffect& e) { return e.age >= e.life; }),
                    effects_.end());
-    // Proyectiles en vuelo
+    // Proyectiles en vuelo (una explosión puede añadir otros: por índice)
     for (size_t i = 0; i < projectiles_.size();) {
-        Projectile& p = projectiles_[i];
-        float from[3] = {p.pos[0], p.pos[1], p.pos[2]};
-        p.vel[2] -= p.gravity * CollisionWorld::kGravity * dt;
-        for (int k = 0; k < 3; ++k) p.pos[k] += p.vel[k] * dt;
-        p.life -= dt;
-        float d[3] = {p.pos[0] - from[0], p.pos[1] - from[1], p.pos[2] - from[2]};
-        float l = len3(d);
-        bool hit = false;
-        if (l > 1e-3f) {
-            for (float& v : d) v /= l;
-            hit = traceShot(from, d, l, p.owner, p.weapon, p.damage, p.critDamage, p.critChance, p.limbMult, p.impactData);
-        }
-        if (hit || p.life <= 0) projectiles_.erase(projectiles_.begin() + long(i));
-        else ++i;
+        Projectile p = projectiles_[i];
+        const bool gone = flyProjectile(p, dt);
+        if (gone) projectiles_.erase(projectiles_.begin() + long(i));
+        else projectiles_[i++] = p;
     }
+    vatsTick(dt);
+    updateExplosives(dt);
     updatePlayerWeapon(dt);
     // Lo que cambian los guiones y los efectos en la salud de los demás
     if ((healthTimer_ += dt) > 0.5f) {
@@ -1615,7 +1795,34 @@ void CombatWorld::tick(float dt) {
         a.hitStun = std::max(0.0f, a.hitStun - dt);
         a.yawBefore = a.yaw;
         if (!a.off) combatThink(*this, a, dt);
-        if (a.driven) a.anim.advance(dt);
+        // Inclinación hacia el blanco (personas con arma de fuego en combate)
+        {
+            float want = 0;
+            if (!a.creature && a.hasWeapon && !a.weapon.melee() && a.weaponOut && a.state != Combatant::kDead &&
+                a.state != Combatant::kDown && fighting_.count(a.ref)) {
+                const Target t = targetOf(fighting_[a.ref]);
+                if (t.valid) {
+                    float dx = t.pos[0] - a.pos[0], dy = t.pos[1] - a.pos[1];
+                    float dz = t.pos[2] + (t.eye[2] - t.pos[2]) * 0.7f - (a.pos[2] + a.height * 0.72f);
+                    want = std::clamp(std::atan2(dz, std::max(30.0f, std::sqrt(dx * dx + dy * dy))), -0.8f, 0.8f);
+                }
+            }
+            a.aimPitch += (want - a.aimPitch) * std::min(1.0f, dt * 6.0f);
+        }
+        // Empujón (explosión, PushActorAway): resbala por el suelo y se frena
+        if (a.pushTime > 0 && !a.off) {
+            float sp = std::sqrt(a.push[0] * a.push[0] + a.push[1] * a.push[1]);
+            if (sp > 1) moveActor(a, a.push[0], a.push[1], sp, dt);
+            a.moveSpeed = 0;
+            a.push[0] *= std::max(0.0f, 1 - 4 * dt), a.push[1] *= std::max(0.0f, 1 - 4 * dt);
+            a.pushTime -= dt;
+        }
+        if (a.driven) {
+            const KfAnim* k = a.anim.cur.get();
+            const float t0 = a.anim.t;
+            a.anim.advance(dt);
+            if (k && k == a.anim.cur.get() && !a.anim.reverse && !k->textKeys.empty() && !a.off) keySounds(*k, t0, a.anim.t, a.pos);
+        }
         if (fighting_.count(a.ref)) fightTime_[a.ref] += dt;
         if (a.pos[0] != before[0] || a.pos[1] != before[1] || a.pos[2] != before[2] || a.yaw != before[3]) writePlacement(a);
     }

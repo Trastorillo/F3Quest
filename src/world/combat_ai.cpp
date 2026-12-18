@@ -138,7 +138,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
     if (a.state == Combatant::kDown) {
         a.downTime -= dt;
         if (a.downTime <= 0) {
-            w.setHealth(a.ref, a.maxHealth * 0.5f);
+            if (a.health <= 0) w.setHealth(a.ref, a.maxHealth * 0.5f);  // esencial que vuelve en sí
             a.state = Combatant::kIdle;
             a.anim.deathFixed = false;
             // Se levanta con la animación de la caída hacia delante (si cayó con una); si no, mezcla al reposo

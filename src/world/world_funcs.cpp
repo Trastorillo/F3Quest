@@ -65,6 +65,7 @@ struct WorldFuncs {
 #define FN(expr) [](const Call& k) -> double { return double(expr); }
 #define DO(...) [](const Call& k) -> double { __VA_ARGS__; return 0; }
 #define NOOP [](const Call&) -> double { return 0; }
+#define CRIME(n) {n, [](const Call& k) -> double { return k.w.crimeFunction(n, k.t, k.form(0), k.form(1), k.num(0), k.num(1)); }}
 
 const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
     static const std::unordered_map<std::string, Fn> all = {
@@ -102,7 +103,12 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             R* f = k.T && k.T->sittingOn ? k.w.ref(k.T->sittingOn) : nullptr;
             return f && f->base == k.form(0);
         }},
-        {"GetSleeping", FN(k.t == kPlayer && k.w.sleeping_ ? 3 : 0)},
+        // El jugador cuando duerme; los demás, tumbados en una cama (Mister Sandman lo mira)
+        {"GetSleeping", [](const Call& k) -> double {
+            if (k.t == kPlayer) return k.w.sleeping_ ? 3 : 0;
+            R* f = k.T && k.T->sittingOn ? k.w.ref(k.T->sittingOn) : nullptr;
+            return f && k.w.isBed(f->base) ? 3 : 0;
+        }},
         // ---- personajes
         {"SetUnconscious", DO(toggle(k.w.x_.unconscious, k.t, k.on(0)); if (k.on(0)) k.combat().stopCombat(k.t))},
         {"GetUnconscious", FN(k.w.x_.unconscious.count(k.t))},
@@ -135,6 +141,25 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             return 0;
         }},
         {"IsSneaking", FN(k.t == kPlayer && k.w.sneaking_)},
+        // Agua y tiempo: los da la vista cada fotograma (GameWorld::setPlayerEnv). Solo el jugador nada.
+        {"IsSwimming", FN(k.t == kPlayer && k.w.env_.swimming)},
+        {"IsInDangerousWater", FN(k.t == kPlayer && k.w.env_.inWater && k.w.env_.dangerousWater)},
+        {"IsRaining", FN(k.w.env_.raining)},
+        // FadeSFX segundos: los efectos se apagan en esos segundos (lo usa el final, MQ11). Vuelven al cambiar de
+        // celda.
+        {"FadeSFX", DO(k.w.sfxFade_ = true; k.w.sfxFadeOut_ = true; k.w.sfxFadeSeconds_ = float(k.num(0)))},
+        // IsMoving: 1 adelante (aquí no se distingue hacia dónde); IsRunning: más deprisa que andando. Los
+        // personajes, por lo que andan con sus paquetes; el jugador, por la vista.
+        {"IsMoving", [](const Call& k) -> double {
+            if (k.t == kPlayer) return k.w.env_.speed > 10 ? 1 : 0;
+            auto it = k.w.walkers_.find(k.t);
+            return it != k.w.walkers_.end() && it->second.speed > 0 ? 1 : 0;
+        }},
+        {"IsRunning", [](const Call& k) -> double {
+            if (k.t == kPlayer) return k.w.env_.speed > 200 ? 1 : 0;
+            auto it = k.w.walkers_.find(k.t);
+            return it != k.w.walkers_.end() && it->second.speed > 150 ? 1 : 0;
+        }},
         {"GetForceSneak", FN(k.w.x_.forceSneak)},
         {"SetForceSneak", DO(if (k.t == kPlayer) k.w.x_.forceSneak = k.on(0))},
         {"IsWeaponOut", FN(k.combat().isInCombat(k.t) || (k.t == kPlayer && k.w.playerWeapon()))},
@@ -188,7 +213,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"SetCellFullName", DO(k.w.setFullName(k.form(0), k.form(1)))},
         {"SetCriticalStage", DO(  // 2 y 4: desintegrado o fundido, el cuerpo desaparece
             if (k.T && (k.num(0) == 2 || k.num(0) == 4)) k.w.setEnabled(k.t, false))},
-        {"GetPCIsRace", FN(k.w.player().race == k.form(0))},
+        {"GetPCIsRace", FN(k.w.playerRace() == k.form(0))},
         {"GetLevel", FN(k.actors().level(k.t))},
         {"GetXPForNextLevel", FN(k.actors().xpForNextLevel())},
         {"GetArmorRating", FN(k.actors().getAV(k.t, av::DamageResist))},
@@ -234,6 +259,24 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
                     if (s.type == fourcc("LNAM") && s.size >= 4 && rd32(s.data) == it) return 1;
             return 0;
         }},
+        // ---- funciones de los DLC (src/script/opcodes_table.inc, marcadas "DLC:")
+        {"Abs", FN(std::fabs(k.num(0)))},
+        // Sin en grados; con un 1 detrás es el arcoseno (así lo usa Broken Steel)
+        {"Sin", FN(k.on(1) ? std::asin(std::clamp(k.num(0), -1.0, 1.0)) * kDeg : std::sin(k.num(0) / kDeg))},
+        {"AddFormToFormList", DO({
+            auto& v = k.w.listAdds_[k.form(0)];
+            if (k.form(1) && std::find(v.begin(), v.end(), k.form(1)) == v.end()) v.push_back(k.form(1));
+        })},
+        {"GetActorFactionPlayerEnemy", FN(k.w.reaction(k.t, kPlayer) == 1)},
+        {"ClearDestruction", DO(k.w.x_.destroyed.erase(k.t); k.w.x_.objectHealth.erase(k.t))},
+        {"GetAnimAction", NOOP},          // sin animaciones de acción del jugador todavía: 0
+        {"Rotate", NOOP},                 // giro continuo de un objeto (solo un guion de prueba de Zeta)
+        {"SetActorAlpha", NOOP},          // transparencia de un personaje (teletransporte de Zeta): solo se ve
+        {"TriggerHitShader", NOOP},       // sacudida de pantalla (cañones de Anchorage): solo se ve
+        {"SetActorsAI", NOOP},            // parar la IA de todos (cinemáticas de los DLC)
+        {"SetWeaponHealthPerc", NOOP},    // GetWeaponHealthPerc da siempre 100
+        {"AddItemToLeveledList", NOOP},   // listas de nivel de los vendedores (Point Lookout): aún no
+        {"RemapWaterType", NOOP},         // agua de Broken Steel (purificada): aún no
         {"OpenTeammateContainer", DO(k.w.openHookMenu(GameMenu::kContainer, int(k.t), k.w.refName(k.t), ""))},
         {"ShowBarterMenu", DO(k.w.openHookMenu(GameMenu::kBarter, int(k.t), "COMERCIAR", "Todavía no se puede."))},
         {"ShowRepairMenu", DO(k.w.openHookMenu(GameMenu::kRepair, int(k.t), "REPARAR", "Todavía no se puede."))},
@@ -259,6 +302,8 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"StartRadioConversation", DO(k.w.radioTopic(k.t, k.form(0)))},
         {"ForceRadioStationUpdate", DO(k.w.radioTopic(k.w.x_.station, 0))},
         {"PipBoyRadioOff", DO(k.w.tune(0))},
+        // SetNPCRadio encendida emisora: el personaje suena como una radio de esa emisora (GNRBroadcastEffect)
+        {"SetNPCRadio", DO(if (k.on(0) && k.form(1)) k.w.npcRadio_[k.t] = k.form(1); else k.w.npcRadio_.erase(k.t))},
         {"GetLockLevel", FN(k.T && k.T->locked ? k.T->lockDiff : 0)},
         {"SetDestroyed", DO(toggle(k.w.x_.destroyed, k.t, k.on(0)))},
         {"DamageObject", DO(k.w.damageObject(k.t, float(k.num(0))))},
@@ -302,9 +347,35 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"SetZoneRespawns", DO(k.w.x_.zoneRespawns[k.form(0)] = k.on(1))},
         {"ResetInterior", DO(k.w.x_.cellLeft[k.form(0)] = -1000)},
         {"PlayMusic", DO(k.w.view_.playMusic(k.form(0)))},
-        {"ExitGame", DO(k.w.view_.exitGame())},
+        {"ExitGame", DO(k.w.exitGame())},
         {"IsPC1stPerson", [](const Call&) -> double { return 1; }},
         {"Tan", FN(std::tan(k.num(0) / kDeg))},
+        // ---- combate (CombatHooks: V.A.T.S., partes del cuerpo, empujones, cenizas, minas)
+        {"GetVATSMode", FN(k.combat().vatsMode())},
+        {"SetVATSTarget", DO(k.combat().setVatsTarget(k.t, k.c.args.empty() || k.on(0)))},
+        {"IsLimbGone", FN(k.combat().isLimbGone(k.t, int(k.num(0))))},
+        {"GetHitLocation", FN(k.combat().hitLocation(k.t))},
+        {"GetKillingBlowLimb", FN(k.combat().killingBlowLimb(k.t))},
+        {"PushActorAway", DO(k.combat().pushActorAway(k.form(0), k.t, float(k.num(1))))},
+        {"AttachAshPile", DO(k.combat().attachAshPile(k.t, k.form(0)))},
+        {"DisableAllMines", DO(k.combat().disableAllMines(k.t))},
+        // ---- delitos, sigilo y las ventajas Mister Sandman y Caníbal (el personaje: character_crime.cpp)
+        CRIME("IgnoreCrime"),
+        CRIME("CreateDetectionEvent"),
+        CRIME("SetCellPublicFlag"),
+        CRIME("SetCellOwnership"),
+        CRIME("GetTrespassWarningLevel"),
+        CRIME("IsTrespassing"),
+        CRIME("GetMinorCrimeCount"),
+        CRIME("GetMajorCrimeCount"),
+        CRIME("GetIgnoreCrime"),
+        CRIME("StartMisterSandman"),
+        CRIME("StartCannibal"),
+        CRIME("GetSandman"),
+        CRIME("GetCannibal"),
+        CRIME("HasBeenEaten"),
+        CRIME("ClearActorsFactionsPlayerEnemyFlag"),
+        CRIME("ClearFactionPlayerEnemyFlag"),
         // ---- compañeros y grupos (companions.cpp)
         {"GetGroupMemberCount", FN(k.w.groupMemberCount(k.t))},
         {"GetGroupTargetCount", FN(k.w.groupTargetCount(k.t))},
@@ -312,26 +383,24 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"Wait", DO(k.w.waitIn(k.t, k.form(0), true))},
         {"StopWaiting", DO(k.w.waitIn(k.t, k.form(0), false))},
         {"EnterTrigger", DO(k.w.enterTrigger(k.t, k.form(0)))},
-        // ---- sin efecto aquí (cámara, mando, logros, delitos, efectos que no se pintan): se conocen y dan 0
-        {"AddAchievement", NOOP}, {"SetRumble", NOOP}, {"StopLook", NOOP}, {"IgnoreCrime", NOOP},
+        // ---- sin efecto aquí (cámara, mando, logros, efectos que no se pintan): se conocen y dan 0
+        {"AddAchievement", NOOP}, {"SetRumble", NOOP}, {"StopLook", NOOP},
         {"KillQuestUpdates", NOOP}, {"SetLocationSpecificLoadScreensOnly", NOOP}, {"SetNoActivationSound", NOOP},
-        {"ClearNoActivationSound", NOOP}, {"AutoDisplayObjectives", NOOP}, {"CreateDetectionEvent", NOOP},
-        {"TriggerScreenBlood", NOOP}, {"ForceTerminalBack", NOOP}, {"SetVATSTarget", NOOP},
-        {"PlayMagicShaderVisuals", NOOP}, {"StopMagicShaderVisuals", NOOP}, {"FadeSFX", NOOP},
-        {"SetCellPublicFlag", NOOP}, {"SetCellOwnership", NOOP}, {"IsWin32", NOOP}, {"IsGoreDisabled", NOOP},
-        {"GetFriendHit", NOOP}, {"GetTrespassWarningLevel", NOOP}, {"IsTrespassing", NOOP},
-        {"GetMinorCrimeCount", NOOP}, {"GetMajorCrimeCount", NOOP}, {"GetIgnoreCrime", NOOP}, {"GetAttacked", NOOP},
-        {"IsRaining", NOOP}, {"IsMoving", NOOP}, {"IsRunning", NOOP}, {"IsLeftUp", NOOP}, {"IsFacingUp", NOOP},
-        {"GetKnockedState", NOOP}, {"IsLimbGone", NOOP}, {"GetHitLocation", NOOP}, {"GetKillingBlowLimb", NOOP},
-        {"IsPlayerActionActive", NOOP}, {"IsPlayerMovingIntoNewSpace", NOOP}, {"IsInDangerousWater", NOOP},
-        {"IsActorTalkingThroughActivator", NOOP}, {"IsSwimming", NOOP},
-        {"GetVATSMode", NOOP}, {"GetDialogueEmotion", NOOP},
-        {"StartMisterSandman", NOOP}, {"StartCannibal", NOOP}, {"GetSandman", NOOP}, {"GetCannibal", NOOP},
-        {"HasBeenEaten", NOOP},
-        {"ClearActorsFactionsPlayerEnemyFlag", NOOP}, {"ClearFactionPlayerEnemyFlag", NOOP}, {"SetMinimalUse", NOOP},
-        {"SetLastExtDoorActivated", NOOP}, {"PushActorAway", NOOP}, {"AttachAshPile", NOOP},
-        {"ShowTutorialMenu", NOOP}, {"EnableNavmesh", NOOP},
-        {"DisableAllMines", NOOP}, {"GetLastPlayerAction", NOOP},
+        {"ClearNoActivationSound", NOOP}, {"AutoDisplayObjectives", NOOP},
+        {"TriggerScreenBlood", NOOP}, {"ForceTerminalBack", NOOP}, 
+        {"PlayMagicShaderVisuals", NOOP}, {"StopMagicShaderVisuals", NOOP},
+        {"IsWin32", NOOP}, {"IsGoreDisabled", NOOP},
+        {"GetFriendHit", NOOP}, {"GetAttacked", NOOP},
+        {"IsLeftUp", NOOP}, {"IsFacingUp", NOOP},
+        {"GetKnockedState", NOOP}, 
+        {"IsPlayerActionActive", NOOP}, {"IsPlayerMovingIntoNewSpace", NOOP},
+        {"IsActorTalkingThroughActivator", NOOP},
+        {"GetDialogueEmotion", NOOP},
+       
+        {"SetMinimalUse", NOOP},
+        {"SetLastExtDoorActivated", NOOP},
+        {"ShowTutorialMenu", NOOP},
+        {"GetLastPlayerAction", NOOP},
     };
     return all;
 }
@@ -339,6 +408,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
 #undef FN
 #undef DO
 #undef NOOP
+#undef CRIME
 
 void GameWorld::setFullName(uint32_t id, uint32_t mesg) {
     const Record* r = esm_.byFormId(mesg);

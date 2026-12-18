@@ -103,6 +103,13 @@ struct CellScene {
     float fogColor[3] = {0, 0, 0};
     float fogNear = 0, fogFar = 0;
     bool hasCellLighting = false;
+    // Agua de toda la celda (DATA 0x02 y XCLW; en el exterior, la de la celda o la del mundo), dentro de
+    // waterArea (x0, y0, x1, y1; el interior entero si no se dice). waterType: el WATR (XCWT o el del mundo).
+    bool hasWater = false;
+    float waterHeight = 0;
+    uint32_t waterType = 0;
+    float waterArea[4] = {-1e30f, -1e30f, 1e30f, 1e30f};
+    uint32_t imageSpace = 0;  // IMGS de la celda interior (XCIM; 0: ninguna)
     std::vector<std::string> lightDebug;  // diagnóstico: DATA en hex de las primeras luces
     float spawn[3] = {0, 0, 0};                        // posición inicial (unidades del juego)
     float spawnYaw = 0;                                // radianes, giro sobre Z
@@ -113,6 +120,17 @@ struct CellScene {
 };
 
 class CollisionWorld;
+
+// Un tipo de agua (WATR): lo que pasa al beberla (XNAM, un hechizo: el del Potomac, WaterHeal4Bad, da 20 de
+// salud y 10 rads) y si hace daño (FNAM 0x01). Se lee una vez por tipo.
+struct WaterKind {
+    uint32_t form = 0;
+    uint32_t drinkSpell = 0;
+    float drinkRads = 0, drinkHealth = 0;
+    bool damages = false;
+    bool dangerous() const { return damages || drinkRads > 0; }
+};
+const WaterKind& waterKind(const EsmFile& esm, uint32_t watr);
 
 // Llegada por una puerta a un punto sin suelo debajo. Pasa en 8 estaciones de metro (FriendshipMetro02,
 // MetroCenter08...): el pasillo de después de la verja está unas 250 unidades más allá y 128 más abajo, sin nada

@@ -15,6 +15,7 @@
 
 #include "data/esm.h"
 #include "script/quest_runtime.h"
+#include "world/character_crime.h"
 #include "world/hooks.h"
 #include "world/navmesh.h"
 #include "world/quest.h"
@@ -73,6 +74,10 @@ public:
     virtual void facesChanged() {}
     // Efecto de imagen (ApplyImageSpaceModifier / imod): fundidos, destello de la cámara... on=false lo quita
     virtual void imageEffect(uint32_t imad, const std::string& edid, bool on) { (void)imad; (void)edid; (void)on; }
+    // SetCellImageSpace: la imagen (IMGS) con la que se ve una celda interior (0: la suya del ESM)
+    virtual void cellImageSpace(uint32_t cell, uint32_t imgs) { (void)cell; (void)imgs; }
+    // TriggerLODApocalypse: Megatón ha volado; lo lejano tiene que verse destruido (también al cargar la partida)
+    virtual void lodApocalypse() {}
     // Un personaje (o el jugador, 0x14: su esqueleto lleva la cámara de CG00) hace una animación suelta: EditorID del
     // IDLE, de un paquete, un guion (PlayIdle) o una frase. Vacía: la quita.
     // Devuelve cuánto dura, o < 0 si no se sabe.
@@ -129,7 +134,7 @@ public:
     virtual void log(const std::string& s) { (void)s; }
 };
 
-class GameWorld : public WorldHost, public WorldQuery, public WorldEvents, public WorldServices {
+class GameWorld : public WorldHost, public WorldQuery, public WorldEvents, public WorldServices, public CrimeWorld {
 public:
     GameWorld(const EsmFile& esm, const QuestDb& db, GameView& view);
 
@@ -201,6 +206,10 @@ public:
     const std::string& playerName() const { return playerName_; }
     // Un vídeo, con el mundo parado mientras dura (PlayBink, la introducción). false si la vista no puede.
     bool playVideo(const std::string& file);
+    // ExitGame: al acabar los vídeos que quedan (el final pide el último y sale en el mismo fotograma)
+    void exitGame();
+    // Raza del jugador: la del editor de cara, o la del registro del jugador en el ESM
+    uint32_t playerRace();
     bool redrawing() const { return redrawing_; }
     bool controlsEnabled() const { return controls_; }
     bool fightingEnabled() const { return fightControls_; }
@@ -222,6 +231,15 @@ public:
     // El jugador abre el Pip-Boy (B): pasa por el enchufe del personaje y el mundo va en MenuMode.
     // false si no se puede (no lo lleva, es un bebé o ya hay un menú abierto).
     bool openPipBoy();
+    // Un menú propio de la vista o del personaje (muerte, pausa) que para el mundo hasta que avise con done.
+    // false si ya hay uno de los enchufes abierto.
+    template <class Open>
+    bool holdMenu(const Open& open) {
+        if (hookMenu_) return false;
+        hookMenu_ = true;
+        if (!open([this]() { hookMenu_ = false; })) hookMenu_ = false;
+        return hookMenu_;
+    }
     const QuestDb& questDb() const { return db_; }
     // Mueble libre (FURN, nadie sentado) más cercano a pos dentro de r unidades, en la celda del jugador; 0 si no hay
     uint32_t freeFurnitureNear(const float pos[3], float r);
@@ -281,6 +299,29 @@ public:
     void itemEvent(uint32_t owner, uint32_t item, ItemEvent what) override;
     void notePlayed(uint32_t note) override;
     void setPlayerSneaking(bool on) { sneaking_ = on; }
+    // Lo que la vista sabe del jugador y de su alrededor cada fotograma (IsSwimming, IsInDangerousWater,
+    // IsRaining, IsMoving e IsRunning del jugador)
+    struct PlayerEnv {
+        bool swimming = false, underwater = false, inWater = false, dangerousWater = false, raining = false;
+        float speed = 0;  // unidades/s en horizontal
+    };
+    void setPlayerEnv(const PlayerEnv& e) { env_ = e; }
+    const PlayerEnv& playerEnv() const { return env_; }
+    // FadeSFX de un guion, para la vista: true (una vez) si se ha pedido; out: apagar los efectos (si no, volver)
+    // La radio que se oye sale de un objeto del mundo (no del Pip-Boy): dónde está
+    bool radioSpeaker(float pos[3]);
+    // Personas (NPC_, no criaturas) que andan ahora por donde está el jugador: los pies y la velocidad (pasos)
+    struct Mover {
+        uint32_t id;
+        float pos[3];
+        float speed;
+    };
+    void movers(std::vector<Mover>& out);
+    bool takeSfxFade(bool& out, float& seconds) {
+        if (!sfxFade_) return false;
+        out = sfxFadeOut_, seconds = sfxFadeSeconds_, sfxFade_ = false;
+        return true;
+    }
     bool playerSneaking() const override { return sneaking_; }
     uint32_t merchantBox(uint32_t merchant);  // contenedor con lo que vende (0: lo que lleva encima)
     int lockLevel(uint32_t ref) override;     // 0 sin cerradura; 1-100; 255 solo con llave
@@ -316,6 +357,20 @@ public:
     uint32_t refCell(uint32_t ref) override;
     bool refEnabled(uint32_t ref) override { return enabled(ref); }
     bool isActor(uint32_t ref) override;
+    // ---- Delitos (CrimeWorld, src/world/world_crime.cpp)
+    uint32_t refOwner(uint32_t ref) override;
+    uint32_t cellOwnerData(uint32_t cell) override;
+    bool cellPublicData(uint32_t cell) override;
+    std::vector<uint32_t> onlookers() override;
+    double hourNow() override { return hour(); }
+    void attackPlayer(uint32_t actor) override;
+    bool fightingPlayer(uint32_t actor) override;
+    void killActor(uint32_t actor, uint32_t killer) override;
+    void runPerkScript(const ScriptCode& sc, uint32_t target) override;
+    void activateDefault(uint32_t ref) override;
+    double crimeFunction(const char* fn, uint32_t self, uint32_t form0, uint32_t form1, double num0, double num1) {
+        return crimeListener ? crimeListener->crimeCall(fn, self, form0, form1, num0, num1) : 0;
+    }
     uint32_t playerCell() override { return player().cell; }
     std::vector<uint32_t> actorsInPlayerCell() override;
     int factionRank(uint32_t ref, uint32_t faction) override;
@@ -516,6 +571,9 @@ private:
         std::map<uint32_t, bool> zoneRespawns;
         bool canTravel = true, powerArmor = false, forceSneak = false;
         double sleepHours = 0;
+        std::map<uint32_t, uint32_t> cellImageSpace;  // celda -> IMGS (SetCellImageSpace)
+        std::set<uint32_t> navOff;                    // mallas de navegación apagadas (DisableNavMesh)
+        bool lodApocalypse = false;
         std::set<uint32_t> jammed, hacked, failedSpeech;  // cerraduras y terminales inservibles; pirateados; retos fallados
         std::map<uint32_t, int> broadcast;           // emisora -> emite o no (SetBroadcastState)
         std::map<uint32_t, std::pair<int, float>> dropped;  // lo que ha soltado el jugador: cuántos y en qué estado
@@ -549,7 +607,23 @@ private:
     void runRadio(float dt);
     std::vector<Emitter> emitters_;
     bool stationsRead_ = false;
+    // Radios del mundo: activadores con emisora (RNAM; encendidos = open, que se guarda; activarlos los
+    // enciende o apaga) y las que un guion le pone a un personaje (SetNPCRadio). Se oye la del Pip-Boy o, si
+    // está apagado, la radio encendida más cercana, desde donde está.
+    uint32_t radioStationOf(uint32_t base);              // RNAM del ACTI (0: no es una radio)
+    uint32_t stationRef(uint32_t station);               // el emisor que mejor llega de esa emisora (TACT o ref)
+    uint32_t worldRadio(uint32_t& from);                 // emisora de la radio encendida más cercana; from: ella
+    std::unordered_map<uint32_t, uint32_t> radioBase_;   // ACTI -> RNAM
+    // Lavabos, retretes, fuentes, bocas de riego: ACTI con agua (WNAM) que se bebe al activarlo (sonido: VNAM)
+    uint32_t drinkWaterOf(uint32_t base, uint32_t* sound = nullptr);
+    bool drinkFrom(uint32_t id);
+    std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> drinkBase_;  // ACTI -> WNAM, VNAM
+    std::unordered_map<uint32_t, uint32_t> npcRadio_;    // personaje -> emisora (SetNPCRadio)
+    uint32_t listen_ = 0, radioFrom_ = 0;                // emisora que suena ahora y la radio del mundo (0: Pip-Boy)
     std::unordered_map<uint32_t, std::pair<float, float>> radiation_;  // marca -> rads/s, radio
+    // AddFormToFormList (los DLC añaden sus objetos a las listas del juego base): lista -> lo añadido.
+    // Aún no va en la partida guardada: los guiones de los DLC lo vuelven a hacer al cargar si su variable lo pide.
+    std::map<uint32_t, std::vector<uint32_t>> listAdds_;
     float playerTimer_ = 0, effectSeconds_ = 0;
     double radsNow_ = 0;
     std::mt19937 dice_{4177};
@@ -568,6 +642,14 @@ private:
     bool actorsIndexed_ = false;
     std::unordered_map<uint32_t, double> animUntil_;
     bool sneaking_ = false;
+    // Vídeos pedidos mientras suena otro (el final los encadena todos de golpe), y salir al acabarlos
+    std::vector<std::string> videoQueue_;
+    std::map<uint32_t, double> imageOn_;  // efectos de imagen en marcha -> hasta cuándo (time_; infinito: sin fin)
+    bool videoPlaying_ = false, exitAfterVideos_ = false;
+    void nextVideo();
+    PlayerEnv env_;
+    bool sfxFade_ = false, sfxFadeOut_ = false;
+    float sfxFadeSeconds_ = 0;
     float quiet_ = 0;  // segundos con una conversación abierta en la que nadie dice nada
     bool sleeping_ = false;
     bool scheduleOk(const Package& p);
@@ -679,6 +761,7 @@ private:
     std::unordered_map<uint32_t, Package> packs_;
     std::vector<uint32_t> actors_;     // personajes de la celda del jugador (para los paquetes)
     std::set<uint32_t> activating_;    // OnActivate en curso (su Activate sin más es lo de siempre)
+    bool plainActivate_ = false;       // activar sin las opciones de las ventajas ni robar del bolsillo
     float scale_ = 1;
     bool toddler_ = false;
     bool child_ = false;      // AgeRace -1

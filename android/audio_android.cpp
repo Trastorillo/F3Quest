@@ -5,6 +5,8 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstdlib>
+#include <map>
 #include <functional>
 #include <cstring>
 #include <mutex>
@@ -191,6 +193,7 @@ void pause(bool paused) {
 
 void enterCell(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEditorId) {
     if (g && g->files.archiveCount() && esm) g->world->enterCell(std::move(esm), cellEditorId);
+    if (g) g->mixer->fadeEffects(1.0f, 0.5f);  // lo que haya apagado un FadeSFX vuelve en otra celda
 }
 
 void enterExteriorCell(std::shared_ptr<const f3::EsmFile> esm, uint32_t cellFormId) {
@@ -213,6 +216,106 @@ void update(float dt) {
     g->world->update(dt);
     startReadyVoices();
     startRadioIfReady();
+}
+
+// ---------------------------------------------------------------- pasos
+
+namespace {
+struct Walk {
+    float dist = 0, air = 0;
+    bool left = false;
+    uint32_t frame = 0;  // la última vez que se le vio andar
+};
+struct Steps {
+    Walk player;
+    std::map<uint32_t, Walk> npcs;                                             // por referencia
+    uint32_t frame = 0;
+    std::map<std::string, std::vector<std::string>> folders;                   // carpeta -> ficheros
+    std::map<std::string, std::shared_ptr<const f3::audio::Pcm>> pcms;         // fichero -> sonido
+} steps;
+
+// Un fichero al azar de sound\fx\fst\<material>\<parte>\ (o de conc_solid si ese material no la tiene)
+std::shared_ptr<const f3::audio::Pcm> stepSound(const std::string& material, const std::string& part) {
+    for (const std::string& m : {material, std::string("conc_solid")}) {
+        const std::string dir = "sound\\fx\\fst\\" + m + "\\" + part;  // el índice va sin la barra final
+        auto it = steps.folders.find(dir);
+        if (it == steps.folders.end()) it = steps.folders.emplace(dir, g->files.listArchived(dir)).first;
+        if (it->second.empty()) continue;
+        const std::string& f = it->second[size_t(std::rand()) % it->second.size()];
+        auto pit = steps.pcms.find(f);
+        if (pit != steps.pcms.end()) return pit->second;
+        std::vector<uint8_t> bytes;
+        auto pcm = std::make_shared<f3::audio::Pcm>();
+        std::string err;
+        // Los pasos son WAV cortos (unos pocos KB): decodificarlos aquí cuesta poco, y se guardan
+        if (!g->files.readArchived(f, bytes) || !f3::audio::decode(bytes.data(), bytes.size(), *pcm, &err)) pcm = nullptr;
+        steps.pcms[f] = pcm;
+        return pcm;
+    }
+    return nullptr;
+}
+
+void playStep(const float feet[3], const std::shared_ptr<const f3::audio::Pcm>& pcm, float gain) {
+    if (!pcm) return;
+    f3::audio::VoiceParams p;
+    p.positional = true;
+    std::memcpy(p.pos, feet, sizeof(p.pos));
+    p.minDist = 60;
+    p.maxDist = 1500;
+    p.gain = gain;
+    p.pitch = 0.94f + float(std::rand() % 120) / 1000.0f;  // que no suenen todos iguales
+    g->mixer->play(pcm, p);
+}
+}  // namespace
+
+void walkSteps(Walk& st, const float feet[3], float dt, float speed, bool onGround, bool sneaking,
+               const char* material, float gain) {
+    if (!onGround) {
+        st.air += dt;
+        return;
+    }
+    if (st.air > 0.35f) {  // vuelve al suelo después de un salto o una caída
+        playStep(feet, stepSound(material, "land"), 0.8f * gain);
+        st.dist = 0;
+    }
+    st.air = 0;
+    if (speed < 20) {
+        st.dist = std::min(st.dist, 40.0f);  // al echar a andar, el primer paso enseguida
+        return;
+    }
+    // Una zancada cada ~70 unidades (1 m) andando; más larga corriendo
+    const bool run = speed > 200;
+    const float stride = run ? 100.0f : sneaking ? 55.0f : 70.0f;
+    st.dist += speed * dt;
+    if (st.dist < stride) return;
+    st.dist -= stride;
+    st.left = !st.left;
+    const std::string part = std::string(sneaking ? "sneak" : run ? "run" : "walk") + (st.left ? "\\left" : "\\right");
+    playStep(feet, stepSound(material, part), (sneaking ? 0.35f : 0.6f) * gain);
+}
+
+void footsteps(const float feet[3], float dt, float speed, bool onGround, bool sneaking, const char* material) {
+    if (!g || !g->files.archiveCount() || !material) return;
+    ++steps.frame;
+    walkSteps(steps.player, feet, dt, speed, onGround, sneaking, material, 1.0f);
+    // Los que llevan un rato sin andar se olvidan (el primer paso al volver a andar sale enseguida)
+    for (auto it = steps.npcs.begin(); it != steps.npcs.end();)
+        it = steps.frame - it->second.frame > 30 ? steps.npcs.erase(it) : std::next(it);
+}
+
+void npcFootsteps(uint32_t ref, const float feet[3], float dt, float speed, const char* material) {
+    if (!g || !g->files.archiveCount() || !material) return;
+    Walk& st = steps.npcs[ref];
+    st.frame = steps.frame;
+    walkSteps(st, feet, dt, speed, true, false, material, 0.8f);
+}
+
+void underwater(bool on) {
+    if (g) g->mixer->setUnderwater(on);
+}
+
+void fadeEffects(bool out, float seconds) {
+    if (g) g->mixer->fadeEffects(out ? 0.0f : 1.0f, seconds);
 }
 
 void videoSound(std::unique_ptr<f3::audio::Stream> s) {
@@ -361,7 +464,30 @@ struct Song {
 std::shared_ptr<Song> radioNext;
 int radioId = 0;
 constexpr float kRadioGain = 0.55f;
+// Radio del mundo (no la del Pip-Boy): suena desde ese punto
+bool radioPlaced = false;
+float radioAt[3] = {0, 0, 0};
+
+f3::audio::VoiceParams radioParams() {
+    f3::audio::VoiceParams p;
+    p.gain = kRadioGain;
+    if (radioPlaced) {
+        p.positional = true;
+        std::memcpy(p.pos, radioAt, sizeof(p.pos));
+        p.minDist = 100;
+        p.maxDist = 1500;
+        p.gain = 0.8f;
+    }
+    return p;
+}
 }  // namespace
+
+void radioSpeaker(const float* pos) {
+    radioPlaced = pos != nullptr;
+    if (!pos) return;
+    std::memcpy(radioAt, pos, sizeof(radioAt));
+    if (g && radioId) g->mixer->setPosition(radioId, radioAt);
+}
 
 float radioVoice(const std::string& folder, const std::string& suffix) {
     radioStop();
@@ -383,9 +509,7 @@ float radioVoice(const std::string& folder, const std::string& suffix) {
     }
     auto pcm = readVoice(folder, suffix);
     if (!pcm) return -1;
-    f3::audio::VoiceParams p;
-    p.gain = kRadioGain;
-    radioId = g->mixer->play(pcm, p);
+    radioId = g->mixer->play(pcm, radioParams());
     return float(pcm->seconds());
 }
 
@@ -422,11 +546,8 @@ bool radioSong(const f3::EsmFile& esm, uint32_t soun) {
 // La canción o voz de la radio que se estaba decodificando, a sonar en cuanto está
 static void startRadioIfReady() {
     if (!g || !radioNext || radioNext->state == 0) return;
-    if (radioNext->state == 1) {
-        f3::audio::VoiceParams p;
-        p.gain = kRadioGain;
-        radioId = g->mixer->play(std::shared_ptr<const f3::audio::Pcm>(radioNext, &radioNext->pcm), p);
-    }
+    if (radioNext->state == 1)
+        radioId = g->mixer->play(std::shared_ptr<const f3::audio::Pcm>(radioNext, &radioNext->pcm), radioParams());
     radioNext = nullptr;
 }
 

@@ -43,11 +43,12 @@ struct PipBoy {
     bool floatingSet = false;
     // OpenXR
     XrAction poseAction = XR_NULL_HANDLE, toggleAction = XR_NULL_HANDLE, tabAction = XR_NULL_HANDLE,
-             moreAction = XR_NULL_HANDLE;  // Y: qué más se puede hacer con lo elegido
+             moreAction = XR_NULL_HANDLE,  // Y: qué más se puede hacer con lo elegido
+             pauseAction = XR_NULL_HANDLE; // botón de menú izquierdo: pausa (seguir, guardar, cargar)
     XrSpace handSpace = XR_NULL_HANDLE;
     bool handValid = false;
     float hand[16];  // mano izquierda (agarre) -> espacio de la escena (STAGE), en columnas
-    bool toggleLatched = false, tabLatched = false, moreLatched = false;
+    bool toggleLatched = false, tabLatched = false, moreLatched = false, pauseLatched = false;
     // Colocación: panel (cuadro de 1,5 × 1 centrado en el origen, mirando a +Z) -> espacio del hueso del antebrazo
     // (unidades del juego). Se guarda en savePath.
     float offset[16];

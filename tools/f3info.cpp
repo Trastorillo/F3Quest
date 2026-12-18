@@ -18,6 +18,7 @@
 #include "data/bsa.h"
 #include "data/dds.h"
 #include "data/esm.h"
+#include "data/game_files.h"
 #include "data/nif.h"
 #include "preview.h"
 #include "world/cell.h"
@@ -29,6 +30,22 @@
 using namespace f3;
 
 int soundCommand(int argc, char** argv);  // f3sound.cpp
+
+// BSA de mallas y texturas de los plugins cargados (los de Fallout3.esm son obligatorios; el de un DLC, si falta,
+// se avisa y se sigue)
+static bool openGameArchives(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err) {
+    for (const std::string& pl : esm.plugins())
+        for (const std::string& n : pluginArchives(pl)) {
+            auto a = std::make_unique<BsaArchive>();
+            if (!a->open(dir + "/" + n, err)) {
+                if (pl == esm.plugins()[0]) return false;
+                std::fprintf(stderr, "aviso: %s\n", err->c_str());
+                continue;
+            }
+            gd.addArchive(std::move(a));
+        }
+    return true;
+}
 
 static int usage() {
     std::puts("uso: f3info bsa|extract|checkbsa|esm|cells|cell|creatures|kfcheck ...");
@@ -85,8 +102,15 @@ int main(int argc, char** argv) {
 
     if (cmd == "esm" || cmd == "cells") {
         EsmFile esm;
-        if (!esm.load(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        std::vector<std::string> missing;
+        if (!loadGame(esm, argv[2], &err, &missing)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         std::printf("%zu registros, %zu grupos, cargado en %.1f s\n", esm.records().size(), esm.groups().size(), secs());
+        for (size_t i = 0; i < esm.plugins().size(); ++i) {
+            const auto& st = esm.pluginStats(i);
+            std::printf("plugin %02zX %-18s %7zu nuevos, %6zu sustituidos, %7zu formID renumerados\n", i,
+                        esm.plugins()[i].c_str(), st.added, st.overridden, st.remapped);
+        }
+        for (const auto& m : missing) std::printf("no está: %s (se juega sin él)\n", m.c_str());
         for (const auto& m : esm.masters()) std::printf("mÃ¡ster: %s\n", m.c_str());
         if (cmd == "esm") {
             std::map<std::string, size_t> counts;
@@ -102,6 +126,24 @@ int main(int argc, char** argv) {
             std::sort(v.rbegin(), v.rend());
             for (auto& [n, k] : v) std::printf("%-5s %8zu\n", k.c_str(), n);
             std::printf("registros con subregistros ilegibles: %zu (%.1f s)\n", badSubs, secs());
+            // Comprobación de los formID de cada plugin: la base (NAME) de las referencias y la celda o el
+            // mundo de sus grupos tienen que existir
+            std::vector<size_t> refs(esm.plugins().size()), badRefs(esm.plugins().size());
+            for (const auto& r : esm.records()) {
+                if (r.type != fourcc("REFR") && r.type != fourcc("ACHR") && r.type != fourcc("ACRE")) continue;
+                ++refs[r.file];
+                uint32_t base = 0;
+                if (esm.subRecords(r, subs, scratch))
+                    for (const auto& s : subs)
+                        if (s.type == fourcc("NAME") && s.size >= 4) std::memcpy(&base, s.data, 4);
+                if (!esm.byFormId(base) || !esm.cellOf(r)) ++badRefs[r.file];
+            }
+            size_t bad = 0;
+            for (size_t i = 0; i < refs.size(); ++i) {
+                std::printf("%-18s %7zu referencias, %zu sin base o sin celda\n", esm.plugins()[i].c_str(), refs[i], badRefs[i]);
+                bad += badRefs[i];
+            }
+            (void)bad;  // Fallout3.esm ya trae unas 800 así: solo se informa
             return badSubs ? 1 : 0;
         }
         std::string filt = argc > 3 ? argv[3] : "";
@@ -197,7 +239,7 @@ int main(int argc, char** argv) {
         // f3info record <archivo.esm> <EditorID o formID hex> [más...]: subregistros en hexadecimal
         if (argc < 4) return usage();
         EsmFile esm;
-        if (!esm.load(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        if (!loadGame(esm, argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         for (int a = 3; a < argc; ++a) {
             const Record* r = esm.byEditorId(argv[a]);
             if (!r) r = esm.byFormId(uint32_t(std::strtoul(argv[a], nullptr, 16)));
@@ -221,13 +263,9 @@ int main(int argc, char** argv) {
         if (argc < 5) return usage();
         std::string dir = argv[2];
         EsmFile esm;
-        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        if (!loadGame(esm, dir, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         GameData gd;
-        for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
-            auto a = std::make_unique<BsaArchive>();
-            if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
-            gd.addArchive(std::move(a));
-        }
+        if (!openGameArchives(esm, dir, gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         CellScene sc;
         if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         std::vector<Image> imgs(sc.textures.size());
@@ -252,13 +290,9 @@ int main(int argc, char** argv) {
         if (argc < 4) return usage();
         std::string dir = argv[2];
         EsmFile esm;
-        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        if (!loadGame(esm, dir, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         GameData gd;
-        for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
-            auto a = std::make_unique<BsaArchive>();
-            if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
-            gd.addArchive(std::move(a));
-        }
+        if (!openGameArchives(esm, dir, gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         CellScene sc;
         if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         CollisionWorld cw;
@@ -356,13 +390,9 @@ int main(int argc, char** argv) {
         std::string dir = argv[2];
         std::string outBase = argc > 3 ? argv[3] : "cuerpo";
         EsmFile esm;
-        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        if (!loadGame(esm, dir, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         GameData gd;
-        for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
-            auto a = std::make_unique<BsaArchive>();
-            if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
-            gd.addArchive(std::move(a));
-        }
+        if (!openGameArchives(esm, dir, gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         PlayerBody body;
         // --mujer, --nino (AgeRace -1) y --ropa EDID[,EDID...] ("--ropa -" sin nada): como en la partida
         bool custom = false;
@@ -598,7 +628,7 @@ int main(int argc, char** argv) {
         std::string filter = argc > 3 ? argv[3] : "";
         for (char& ch : filter) ch = char(std::tolower(uint8_t(ch)));
         EsmFile esm;
-        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        if (!loadGame(esm, dir, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         std::vector<SubRecord> subs;
         std::vector<uint8_t> scratch;
         for (const Record& r : esm.records()) {
@@ -620,13 +650,9 @@ int main(int argc, char** argv) {
         if (argc < 4) return usage();
         std::string dir = argv[2];
         EsmFile esm;
-        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        if (!loadGame(esm, dir, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         GameData gd;
-        for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
-            auto a = std::make_unique<BsaArchive>();
-            if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
-            gd.addArchive(std::move(a));
-        }
+        if (!openGameArchives(esm, dir, gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         CellScene sc;
         if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         size_t tp = 0;
@@ -777,7 +803,7 @@ int main(int argc, char** argv) {
         // f3info actors <archivo.esm> <celda>: ACHR/ACRE de la celda con su base
         if (argc < 4) return usage();
         EsmFile esm;
-        if (!esm.load(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        if (!loadGame(esm, argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         const Record* cell = esm.byEditorId(argv[3]);
         if (!cell) { std::fprintf(stderr, "no está la celda\n"); return 1; }
         std::vector<SubRecord> subs;
@@ -830,13 +856,9 @@ int main(int argc, char** argv) {
         std::string filt = argc > 3 ? argv[3] : "";
         for (char& c : filt) c = char(std::tolower(uint8_t(c)));
         EsmFile esm;
-        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        if (!loadGame(esm, dir, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         GameData gd;
-        for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
-            auto a = std::make_unique<BsaArchive>();
-            if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
-            gd.addArchive(std::move(a));
-        }
+        if (!openGameArchives(esm, dir, gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         ActorBuilder ab(esm, gd);
         size_t ok = 0, animated = 0, total = 0;
         std::map<std::string, size_t> fails;
@@ -876,13 +898,9 @@ int main(int argc, char** argv) {
         if (argc < 4) return usage();
         std::string dir = argv[2];
         EsmFile esm;
-        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        if (!loadGame(esm, dir, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         GameData gd;
-        for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
-            auto a = std::make_unique<BsaArchive>();
-            if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
-            gd.addArchive(std::move(a));
-        }
+        if (!openGameArchives(esm, dir, gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         CellScene sc;
         if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         size_t tris = 0, texOk = 0;

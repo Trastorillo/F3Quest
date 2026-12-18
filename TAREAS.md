@@ -17,6 +17,14 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 | Tarea | Quién | Rama | Estado | Ficheros |
 |---|---|---|---|---|
 | Comienzo completo y juego completo: rama de integración | Coordinador | `claude/inicio-completo` | Lleva dentro todo lo de abajo. 18 dic.: vídeos (introducción y saltos de tiempo) con FFmpeg; nombre del jugador con teclado, avisos de objetos, notas largas por páginas, sentarse y levantarse. 17 dic.: animaciones de los paquetes, guiones y frases, cámara del nacimiento, sentarse, fundidos, libro S.P.E.C.I.A.L. visible de bebé. `f3info partida --hasta MS16` acaba con hombre y con mujer. **Falta probarlo en las gafas**; si va bien, a `main` | `android/*`, `src/world/*`, `tools/*` |
+| DLC: cargar los 5 ESM, sus BSA y sus funciones | partida-nueva | `claude/partida-nueva-f76925` | En marcha (18 dic.) | `src/data/*`, carga en `android/main.cpp`, `tools/f3info.cpp` |
+| Final del juego y misión principal entera (MQ01–MQ12) | juego-completo | `claude/juego-completo-2055d0` | En marcha (18 dic.) | `src/world/quest*`, guiones en `game_world.*`, `world_funcs.cpp`, `world_sim.cpp` |
+| V.A.T.S., explosivos, miembros tullidos y desmembrar | combate | `claude/combate-f4b3ec` | En marcha (18 dic.) | `src/world/combat*`, `weapon*`, `player_body*`, `android/combat_vr.*` |
+| Agua y nadar, pasos, reverberación, radios del mundo | exterior | `claude/exterior-016dce` | En marcha (18 dic.) | `src/world/exterior*`, `cell*`, `collision*`, `weather*`, `src/audio/*`, `android/audio_android.*` |
+| Muerte y cargar partida, delitos y sigilo, Sandman y Caníbal | personaje | `claude/personaje-808f29` | En marcha (18 dic.) | `src/world/character*`, `inventory*`, `player_*`, `char_menus*`, `savegame*`, `android/pipboy.*` |
+| Compañeros (Dogmeat, seguidores) y paquetes de IA | infancia | `claude/infancia-4d752e` | En marcha (18 dic.) | `src/world/actor*`, `navmesh*`, `world_sim.cpp`, fichero nuevo |
+
+En `game_world.*`, `world_funcs.cpp` y `android/main.cpp` todos ponen solo enganches mínimos.
 
 Ya fusionadas en esa rama (no seguir en ellas): `claude/cg01-48f73e`, `claude/exterior-016dce`, `claude/personaje-808f29`,
 `claude/combate-f4b3ec`, `claude/caras-13c4cb`, `claude/juego-completo-2055d0`.
@@ -66,7 +74,7 @@ recarga del jugador; fogonazos e impactos con los modelos del juego; sangre visi
 
 1. Exterior, bloque 4: hecho en el PC (subidas por tiempo, poses espaciadas, voces en otro hilo); falta medir en
    las gafas con la línea `exterior, ms de CPU` del registro.
-2. V.A.T.S., explosiones, radiación del agua, radios del mundo.
+2. V.A.T.S., explosiones. (Agua, pasos, reverberación y radios del mundo: hechos en el PC, ver EXTERIORES.md.)
 3. `SetScale` en NPC, números dentro de los mensajes, listas REPL; el nivel de los NPC cuenta como si el jugador
    empezara en el 1.
 4. Paisaje lejano en los mundos con otra rejilla (DCWorld09, DCWorld18, WashMonTop, ParadiseFalls): hecho en el
@@ -74,7 +82,7 @@ recarga del jugador; fogonazos e impactos con los modelos del juego; sangre visi
 5. Las 8 estaciones de metro sin suelo en la llegada: se aparece en el suelo más cercano hacia adelante (hecho
    en el PC; comprobar en las gafas que se entra andando).
 6. Controles desactivados por un guion: fuera del Refugio no se bloquean (por si alguno no los devuelve).
-7. Sonido: pasos y reverberación.
+7. Sonido: pasos y reverberación hechos en el PC (falta oírlos en las gafas).
 
 ### Juego completo (repaso del 18 dic. 2026)
 
@@ -84,17 +92,19 @@ nada (lista `NOOP` en `src/world/world_funcs.cpp`); de ahí salen varios de esto
 
 1. **DLC**: solo se carga `Fallout3.esm`. Faltan Anchorage, The Pitt, Broken Steel, Point Lookout y Mothership Zeta
    (cargar varios ESM con sus índices de formID, BSA de cada uno, y sus 17 funciones propias).
-2. **Final del juego**: Purificador (MQ11), diapositivas del final con su narración y su vídeo; con Broken Steel,
-   seguir jugando después.
+2. **Final del juego**: hecho en el PC (ver `JUEGO_COMPLETO.md`, «Final»). Falta: en las gafas, volver al menú en vez
+   de cerrar la app; pintar `cellImageSpace` y `lodApocalypse`; con Broken Steel, seguir jugando después.
 3. **V.A.T.S.**: no existe (en VR, una pausa con lista de partes del cuerpo y probabilidad).
 4. **Explosivos**: granadas y minas (lanzar, detectar, desactivar), explosiones con daño en área, misiles, Fat Man.
 5. **Cuerpos**: desmembramiento, miembros tullidos (el daño por parte del cuerpo ya existe), ragdoll, empujones
    (PushActorAway), montones de ceniza y de baba de las armas de energía.
 6. **Compañeros**: Dogmeat y los seguidores contratables (seguir, esperar, órdenes, su inventario, karma).
 7. **Delitos y sigilo**: robar, carterista, allanamiento, testigos, recompensas; ventajas Mister Sandman y Caníbal.
-8. **Agua y nadar**: nadar, bucear, radiación del agua, ahogarse.
+8. **Agua y nadar**: hecho en el PC (nadar, bucear, ahogarse, radiación del agua, beber del agua y de lavabos y
+   fuentes; `f3info nadar`, `f3info sistemas`). Falta verlo en las gafas.
 9. **Muerte del jugador**: pantalla de muerte y cargar la última partida; un menú de cargar partida.
-10. **Sonido**: pasos según el suelo, reverberación de interiores, radios colocadas en el mundo, sonidos de recarga.
+10. **Sonido**: hecho en el PC: pasos según el suelo, reverberación de interiores, bajo el agua, radios del mundo,
+   FadeSFX, pasos de los NPC (`f3info pasos`). Falta: sonidos de recarga, pasos de las criaturas.
 11. Lo que ya está en «Comienzo», «Combate» y «Fuera del Refugio» de arriba.
 
 Lo que sí está (ver `tools/f3sistemas.cpp`, prueba en el PC): inventario, efectos, medicinas, adicción, radiación,

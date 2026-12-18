@@ -270,6 +270,12 @@ struct GameVr::Impl : public f3::GameView {
     void playerYoung(bool young) override {
         if (owner->onPlayerYoung) owner->onPlayerYoung(young);
     }
+    void cellImageSpace(uint32_t cell, uint32_t imgs) override {
+        if (owner->onCellImageSpace) owner->onCellImageSpace(cell, imgs);
+    }
+    void lodApocalypse() override {
+        if (owner->onLodApocalypse) owner->onLodApocalypse();
+    }
     void facesChanged() override {
         if (owner->onFacesChanged) owner->onFacesChanged();
     }

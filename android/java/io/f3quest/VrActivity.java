@@ -35,6 +35,15 @@ public class VrActivity extends NativeActivity {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("continue", false);
     }
 
+    /** Llamado desde C++ al acabar la historia: vuelve a la pantalla de inicio (Partida nueva / Continuar). */
+    public boolean backToMenu() {
+        runOnUiThread(() -> {
+            startActivity(new android.content.Intent(this, SetupActivity.class));
+            finish();
+        });
+        return true;
+    }
+
     public boolean getSeated() {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("seated", true);
     }

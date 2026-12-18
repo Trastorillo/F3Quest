@@ -43,6 +43,7 @@ struct Record {
     uint32_t fileOffset;  // inicio de la cabecera en el fichero
     uint32_t dataSize;    // tamaño en disco (comprimido si lo está)
     int32_t parentGroup;  // índice en EsmFile::groups(), -1 si ninguno
+    uint16_t file = 0;    // plugin del que viene (índice en EsmFile::plugins())
 
     bool compressed() const { return (flags & 0x00040000) != 0; }
 };
@@ -53,13 +54,38 @@ struct Group {
     uint32_t fileOffset;
     uint32_t size;  // incluye la cabecera
     int32_t parent;
+    uint16_t file = 0;  // plugin del que viene
 };
 
+// Uno o varios plugins (Fallout3.esm y los DLC) vistos como un solo juego:
+//   - load() lee el primero (Fallout3.esm) y addPlugin() añade los demás en el orden de carga del juego;
+//   - los formID de cada plugin se pasan al orden de carga: el byte alto es el índice del plugin (00 Fallout3.esm,
+//     01 el siguiente...). Los de sus másters se quedan como están en el máster;
+//   - un registro que ya existía (mismo formID) se sustituye en su sitio: records() trae solo la versión que gana,
+//     en el orden del juego base, y lo nuevo va detrás;
+//   - los hijos de una celda son los de todos los plugins que la tocan (cellChildren).
+// Para que los formID que hay dentro de los subregistros también vayan en el orden de carga, addPlugin() reescribe
+// el plugin en memoria: descomprime los registros y cambia cada palabra de 4 bytes alineada que tenga el índice
+// local de un plugin que no coincide con su orden de carga y nombre un registro que existe (las de datos binarios
+// grandes, como mallas de navegación o alturas del terreno, no se tocan).
 class EsmFile {
 public:
     bool load(const std::string& path, std::string* error = nullptr);
     // Con un fichero ya abierto; lo lee entero y lo cierra.
     bool load(FILE* f, const std::string& name, std::string* error = nullptr);
+    // Añade un plugin detrás de los cargados. Sus másters tienen que estar ya cargados.
+    bool addPlugin(const std::string& path, std::string* error = nullptr);
+    bool addPlugin(FILE* f, const std::string& name, std::string* error = nullptr);
+
+    // Plugins cargados, en orden de carga (nombre del fichero, sin carpeta)
+    std::vector<std::string> plugins() const;
+    // Índice de carga de un plugin por su nombre (sin distinguir mayúsculas), -1 si no está cargado
+    int pluginIndex(const std::string& name) const;
+    // Cifras de la última carga de un plugin: registros nuevos, sustituidos y palabras renumeradas
+    struct PluginStats {
+        size_t added = 0, overridden = 0, remapped = 0;
+    };
+    const PluginStats& pluginStats(size_t i) const { return files_[i].stats; }
 
     const std::vector<Record>& records() const { return records_; }
     const std::vector<Group>& groups() const { return groups_; }
@@ -84,10 +110,17 @@ public:
     uint32_t worldOf(const Record& ref) const;
 
 private:
-    bool parseRange(size_t begin, size_t end, int32_t parent, std::string* error);
+    struct Plugin {
+        std::string name;
+        std::vector<uint8_t> data;
+        std::vector<std::string> masters;
+        PluginStats stats;
+    };
+    bool parseRange(uint16_t file, size_t begin, size_t end, int32_t parent, std::string* error);
+    const uint8_t* recordData(const Record& r) const { return &files_[r.file].data[r.fileOffset]; }
 
     std::string path_;
-    std::vector<uint8_t> data_;
+    std::vector<Plugin> files_;
     std::vector<Record> records_;
     std::vector<Group> groups_;
     std::vector<std::string> masters_;

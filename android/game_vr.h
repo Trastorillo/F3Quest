@@ -46,6 +46,8 @@ public:
     std::function<void(bool young)> onPlayerYoung;
     std::function<void(bool female)> onPlayerSex;
     std::function<void()> onFacesChanged;
+    std::function<void(uint32_t cell, uint32_t imgs)> onCellImageSpace;
+    std::function<void()> onLodApocalypse;
     // Índice de un mundo exterior si la vista lo tiene abierto
     std::function<std::shared_ptr<const f3::Worldspace>(uint32_t world)> worldspace;
     // PlayGroup sobre un objeto: lo que dura, < 0 si su modelo no trae esa animación

@@ -41,7 +41,23 @@ struct ProjectileStats {
     uint32_t sound = 0;         // SOUN del vuelo
     uint32_t muzzleLight = 0;   // LIGH del fogonazo
     std::string muzzleFlashModel;  // NAM1: modelo del fogonazo ("Effects\MuzzleFlashes\...")
+    std::string model;          // MODL: lo que vuela (granada, misil)
+    bool altTrigger = false;    // 0x4: explota por tiempo o por proximidad (granadas, minas)
+    float proximity = 0;        // unidades: explota si alguien se acerca tanto (minas)
+    float timer = 0;            // s: explota a los tantos segundos (granadas) o tras el aviso (minas)
+    uint32_t explosionId = 0;   // EXPL
+    uint32_t countdownSound = 0, disableSound = 0;
 };
+
+// Explosión (EXPL): daño en área, empujón, modelo y sonido
+struct ExplosionStats {
+    uint32_t formId = 0;
+    std::string edid, model;
+    float force = 0, damage = 0, radius = 0;
+    uint32_t light = 0, sound = 0, sound2 = 0, impactData = 0, flags = 0;
+    float radiation = 0, radiationTime = 0, radiationRadius = 0;
+};
+bool readExplosion(const EsmFile& esm, uint32_t formId, ExplosionStats& out);
 
 struct WeaponStats {
     uint32_t formId = 0;
@@ -68,10 +84,13 @@ struct WeaponStats {
     float reloadTime = 1.5f;     // s
     float limbDamageMult = 1;
     float semiAutoDelayMin = 0, semiAutoDelayMax = 0;  // s entre disparos de las semiautomáticas
+    int vatsChance = 0;          // suma a la probabilidad de acertar en V.A.T.S. (puntos de porcentaje)
+    float apCost = 0;            // puntos de acción por disparo en V.A.T.S. (0: el del tipo de arma)
     uint32_t skill = 0;          // valor de actor de la habilidad que la gobierna
     // CRDT
     int critDamage = 0;
     float critChanceMult = 1;
+    uint32_t critEffect = 0;     // efecto del crítico (desintegrar con las de energía...)
     // Munición (NAM0) y sonidos
     uint32_t ammo = 0;           // AMMO; 0: no gasta (cuerpo a cuerpo)
     std::string ammoName;
@@ -87,6 +106,10 @@ struct WeaponStats {
     bool melee() const { return anim <= kAnimMelee2H; }
     bool automatic() const { return (flags1 & 0x02) != 0; }
     bool usesAmmo() const { return !melee() && ammo != 0; }
+    bool thrown() const { return anim == kAnimGrenadeThrow; }
+    bool mine() const { return anim == kAnimLandMine || anim == kAnimMineDrop; }
+    // Puntos de acción por ataque en V.A.T.S.
+    float actionCost() const;
     // Tiempo mínimo entre dos disparos (o golpes) seguidos
     float shotInterval() const;
 };
@@ -104,6 +127,8 @@ uint32_t impactSound(const EsmFile& esm, uint32_t impactData, ImpactMaterial m);
 struct ImpactInfo {
     uint32_t sound = 0;
     std::string model;
+    std::string decal;              // textura de la marca que deja (TX00 del TXST de DNAM), vacía si no deja
+    float decalW[2] = {8, 16}, decalH[2] = {8, 16};  // ancho y alto mínimos y máximos (DODT)
 };
 ImpactInfo impactInfo(const EsmFile& esm, uint32_t impactData, ImpactMaterial m);
 // Material de lo que toca un disparo, por los nombres del modelo y de sus texturas (sin la física de Havok no se sabe

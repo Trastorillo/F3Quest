@@ -11,6 +11,8 @@
 //      sea, app.combat.notePose(&scene, int(pi), world) (también en el exterior, en exterior.actorPose).
 //      En updateBody: in.weaponKick = app.combat.recoil(); in.weaponReload = app.combat.reloadProgress();
 //   6. En cada ojo, después de la escena: app.combat.draw(proyección · vista · mundo->STAGE, ojo en el mundo).
+//   8. V.A.T.S.: ci.vats = gatillo izquierdo, ci.stick = stick derecho; app.animTime += dt * timeScale(); con
+//      vatsActive() los sticks no mueven al jugador.
 //   7. Equipar un arma (EquipItem de un WEAP en el jugador): combat()->equipPlayerWeapon(formId) y
 //      f3::loadPlayerWeapon(...) con su editor ID para cambiar el modelo de la mano.
 #include "combat_vr.h"
@@ -20,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 #include <map>
@@ -33,6 +36,7 @@
 #include "world/collision.h"
 #include "world/combat.h"
 #include "world/player_body.h"
+#include "vr_text.h"
 
 #define CLOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
 
@@ -163,6 +167,12 @@ struct CombatVr::Impl {
     std::map<std::string, GLuint> textures;
     std::vector<f3::HeldWeapon> held;
     int loadsThisFrame = 0;
+    // Cartel de V.A.T.S.
+    vrtext::Canvas canvas;
+    vrtext::Panel panel;
+    std::string panelText;
+    // Cuadrado de -1 a 1 mirando a +Z (las marcas de las paredes)
+    GLuint quadVao = 0, quadVbo = 0, quadIbo = 0;
 
     GLuint texture(const std::string& path);
     const GpuModel* model(const std::string& path);
@@ -207,6 +217,8 @@ void CombatVr::update(const CombatVrInput& in) {
     pi.trigger = in.trigger;
     pi.triggerBlocked = in.triggerBlocked;
     pi.reload = in.reload;
+    pi.vats = in.vats;
+    pi.stick[0] = in.stick[0], pi.stick[1] = in.stick[1];
     if (in.weaponShown && in.body && in.body->hasWeapon()) {
         pi.weaponPose = true;
         f3::weaponPoints(*in.body, in.weaponWorld, pi.muzzle, pi.aim, pi.grip, pi.tip);
@@ -215,8 +227,11 @@ void CombatVr::update(const CombatVrInput& in) {
 }
 
 void CombatVr::tickWithoutGame(float dt) {
-    if (d->world) d->world->tick(dt);
+    if (d->world) d->world->tick(dt * d->world->timeScale());
 }
+
+float CombatVr::timeScale() const { return d->world ? d->world->timeScale() : 1.0f; }
+bool CombatVr::vatsActive() const { return d->world && d->world->vatsMode() != 0; }
 
 void CombatVr::addArea(f3::CellScene* scene, f3::CollisionWorld* cw) {
     if (d->world) d->world->addArea(scene, cw);
@@ -364,6 +379,33 @@ void CombatVr::initGl() {
     glUseProgram(d->mprog);
     glUniform1i(glGetUniformLocation(d->mprog, "uTex"), 0);
     glUseProgram(0);
+    d->canvas.resize(320, 208);
+    d->panel.init(320, 208);
+    {
+        ModelVtx q[4] = {};
+        const float k[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+        for (int i = 0; i < 4; ++i) {
+            q[i].p[0] = k[i][0], q[i].p[1] = k[i][1], q[i].p[2] = 0;
+            q[i].uv[0] = (k[i][0] + 1) * 0.5f, q[i].uv[1] = (1 - k[i][1]) * 0.5f;
+            for (int c = 0; c < 4; ++c) q[i].c[c] = 255;
+        }
+        const uint16_t idx[6] = {0, 1, 2, 0, 2, 3};
+        glGenVertexArrays(1, &d->quadVao);
+        glGenBuffers(1, &d->quadVbo);
+        glGenBuffers(1, &d->quadIbo);
+        glBindVertexArray(d->quadVao);
+        glBindBuffer(GL_ARRAY_BUFFER, d->quadVbo);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(q), q, GL_STATIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, d->quadIbo);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(idx), idx, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(ModelVtx), reinterpret_cast<void*>(offsetof(ModelVtx, p)));
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(ModelVtx), reinterpret_cast<void*>(offsetof(ModelVtx, uv)));
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(ModelVtx), reinterpret_cast<void*>(offsetof(ModelVtx, c)));
+        glBindVertexArray(0);
+    }
 }
 
 namespace {
@@ -446,6 +488,54 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
             drawModel(g, worldToClip, h.m, 0, tint);
         }
         if (any) glEnable(GL_CULL_FACE);
+        // Marcas de los disparos en las paredes: su textura, pegada a la pared (un poco por delante en profundidad)
+        bool decals = false;
+        for (const f3::CombatEffect& e : d->world->effects()) {
+            if (e.kind != f3::CombatEffect::kDecal || !d->quadVao) continue;
+            const GLuint tex = d->texture(e.texture);
+            if (!tex) continue;
+            if (!decals) {
+                glUseProgram(d->mprog);
+                glActiveTexture(GL_TEXTURE0);
+                glEnable(GL_BLEND);
+                glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                glDepthMask(GL_FALSE);
+                glDisable(GL_CULL_FACE);
+                glEnable(GL_POLYGON_OFFSET_FILL);
+                glPolygonOffset(-1.0f, -4.0f);
+                glUniform1i(d->muMode, 1);
+                glUniform1i(d->muHasTex, 1);
+                glUniform1f(d->muAlphaRef, 0.0f);
+                glBindVertexArray(d->quadVao);
+                decals = true;
+            }
+            const float* n = e.dir;
+            float up[3] = {0, 0, 1};
+            if (std::fabs(n[2]) > 0.9f) up[0] = 1, up[2] = 0;
+            float tx[3] = {up[1] * n[2] - up[2] * n[1], up[2] * n[0] - up[0] * n[2], up[0] * n[1] - up[1] * n[0]};
+            float tl = std::max(1e-4f, std::sqrt(tx[0] * tx[0] + tx[1] * tx[1] + tx[2] * tx[2]));
+            for (float& x : tx) x /= tl;
+            float ty[3] = {n[1] * tx[2] - n[2] * tx[1], n[2] * tx[0] - n[0] * tx[2], n[0] * tx[1] - n[1] * tx[0]};
+            const float c = std::cos(e.end[2]), sn = std::sin(e.end[2]);
+            float ax[3], ay[3];
+            for (int k = 0; k < 3; ++k) ax[k] = (tx[k] * c + ty[k] * sn) * e.end[0], ay[k] = (ty[k] * c - tx[k] * sn) * e.end[1];
+            const float m[16] = {ax[0], ax[1], ax[2], 0, ay[0], ay[1], ay[2], 0, n[0], n[1], n[2], 0, e.pos[0], e.pos[1], e.pos[2], 1};
+            float mvp[16];
+            mul4(worldToClip, m, mvp);
+            const float fade = std::clamp((e.life - e.age) / 3.0f, 0.0f, 1.0f);  // se borra en los últimos 3 s
+            const float tint[4] = {0.75f, 0.75f, 0.75f, fade};
+            glUniformMatrix4fv(d->muMvp, 1, GL_FALSE, mvp);
+            glUniform4fv(d->muTint, 1, tint);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, nullptr);
+        }
+        if (decals) {
+            glBindVertexArray(0);
+            glDisable(GL_POLYGON_OFFSET_FILL);
+            glDepthMask(GL_TRUE);
+            glDisable(GL_BLEND);
+            glEnable(GL_CULL_FACE);
+        }
     }
     auto& v = d->verts;
     v.clear();
@@ -488,7 +578,7 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
                     const float tint[4] = {1, 1, 1, std::min(1.0f, life * 1.5f)};
                     drawModel(g, worldToClip, m, 1, tint);
                 }
-                continue;
+                if (e.kind != f3::CombatEffect::kExplosion) continue;  // la explosión lleva además su bola
             }
         }
         // Ejes de la mancha: perpendiculares a la línea de vista
@@ -529,6 +619,28 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
             }
             case f3::CombatEffect::kBlood:
                 break;  // se pinta aparte, con mezcla normal (sumada no se vería)
+            case f3::CombatEffect::kDecal:
+                break;  // pintadas antes, con su textura
+            case f3::CombatEffect::kExplosion: {
+                // Bola de fuego que crece y se apaga, con un núcleo más claro
+                const float age = 1 - life;
+                const float c1[4] = {1.0f, 0.5f, 0.15f, std::min(1.0f, life * 1.6f)};
+                const float c2[4] = {1.0f, 0.9f, 0.6f, std::max(0.0f, life * 2 - 1)};
+                float k = s * (0.35f + 0.9f * std::sqrt(age));
+                float sx[3] = {ax[0] * k, ax[1] * k, ax[2] * k}, sy[3] = {ay[0] * k, ay[1] * k, ay[2] * k};
+                float p[3] = {e.pos[0], e.pos[1], e.pos[2] + k * 0.4f};
+                quad(p, sx, sy, c1);
+                for (float& x : sx) x *= 0.5f;
+                for (float& x : sy) x *= 0.5f;
+                quad(p, sx, sy, c2);
+                break;
+            }
+            case f3::CombatEffect::kMarker: {
+                const float c[4] = {e.color[0], e.color[1], e.color[2], life};
+                float sx[3] = {ax[0] * s, ax[1] * s, ax[2] * s}, sy[3] = {ay[0] * s, ay[1] * s, ay[2] * s};
+                quad(e.pos, sx, sy, c);
+                break;
+            }
             case f3::CombatEffect::kTracer: {
                 const float c[4] = {1.0f, 0.9f, 0.6f, 0.6f * life};
                 std::memcpy(col, c, sizeof(col));
@@ -547,6 +659,28 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
         glEnable(GL_CULL_FACE);
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
+    }
+    // V.A.T.S.: una luz verde en cada parte (grande en la elegida)
+    const int vatsMode = d->world->vatsMode();
+    if (vatsMode == 1) {
+        const auto& ts = d->world->vatsTargets();
+        for (size_t i = 0; i < ts.size(); ++i)
+            for (size_t k = 0; k < ts[i].parts.size(); ++k) {
+                const auto& vp = ts[i].parts[k];
+                const bool sel = int(i) == d->world->vatsTargetIndex() && int(k) == d->world->vatsPartIndex();
+                float toEye[3] = {eyeWorld[0] - vp.pos[0], eyeWorld[1] - vp.pos[1], eyeWorld[2] - vp.pos[2]};
+                float l = std::sqrt(toEye[0] * toEye[0] + toEye[1] * toEye[1] + toEye[2] * toEye[2]);
+                if (l < 1) continue;
+                float ax[3] = {-toEye[1] / l, toEye[0] / l, 0};
+                float al = std::max(1e-3f, std::sqrt(ax[0] * ax[0] + ax[1] * ax[1]));
+                for (float& x : ax) x /= al;
+                float ay[3] = {0, 0, 1};
+                const float r = sel ? 4.0f : 2.0f;
+                float sx[3] = {ax[0] * r, ax[1] * r, 0}, sy[3] = {0, 0, r};
+                (void)ay;
+                const float c[4] = {0.3f, 1.0f, 0.4f, sel ? 0.9f : (vp.chance > 0 ? 0.45f : 0.15f)};
+                quad(vp.pos, sx, sy, c);
+            }
     }
     // Sangre sin modelo: manchas rojas con mezcla normal
     std::vector<Vtx> blood;
@@ -581,7 +715,10 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
         for (int i : {0, 1, 2, 0, 2, 3}) blood.push_back(q[i]);
     }
     float flash = d->world->damageFlash();
-    if (v.empty() && blood.empty() && flash <= 0.01f) return;
+    if (v.empty() && blood.empty() && flash <= 0.01f) {
+        if (vatsMode == 1) drawVatsPanel(worldToClip, eyeWorld);
+        return;
+    }
 
     glUseProgram(d->prog);
     glBindVertexArray(d->vao);
@@ -627,4 +764,61 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glBindVertexArray(0);
+    if (vatsMode == 1) drawVatsPanel(worldToClip, eyeWorld);
+}
+
+// Cartel de V.A.T.S. junto a la parte elegida, mirando al ojo: blanco, partes con su probabilidad (y cuántos
+// disparos lleva cada una en la cola), puntos de acción y qué hace cada botón
+void CombatVr::drawVatsPanel(const float worldToClip[16], const float eyeWorld[3]) {
+    const auto& ts = d->world->vatsTargets();
+    const int ti = d->world->vatsTargetIndex(), pi = d->world->vatsPartIndex();
+    if (ti >= int(ts.size()) || !d->panel.program) return;
+    const auto& t = ts[size_t(ti)];
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "PA %d/%d", int(d->world->vatsPointsLeft()), int(d->world->maxActionPoints()));
+    std::string text = vrtext::plain(t.name) + "\n" + buf + "\n";
+    for (size_t k = 0; k < t.parts.size(); ++k) {
+        int queued = 0;
+        for (const auto& s : d->world->vatsShots()) queued += s.ref == t.ref && s.limb == t.parts[k].limb;
+        std::snprintf(buf, sizeof buf, "%s%-12.12s %3d%%%s", int(k) == pi ? ">" : " ", vrtext::plain(t.parts[k].name).c_str(),
+                      int(std::lround(t.parts[k].chance * 100)), queued ? (" X" + std::to_string(queued)).c_str() : "");
+        text += buf;
+        text += "\n";
+    }
+    text += d->world->vatsShots().empty() ? "GATILLO: APUNTAR" : "GATILLO IZQ.: DISPARAR";
+    if (text != d->panelText) {
+        d->panelText = text;
+        const uint8_t bg[4] = {0, 18, 6, 200}, ink[4] = {90, 255, 120, 255};
+        d->canvas.fill(0, 0, d->canvas.w, d->canvas.h, bg);
+        int y = 6;
+        size_t at = 0;
+        while (at < text.size()) {
+            size_t nl = text.find('\n', at);
+            if (nl == std::string::npos) nl = text.size();
+            d->canvas.text(6, y, text.substr(at, nl - at), ink, 2);
+            y += 16;
+            at = nl + 1;
+        }
+        d->panel.upload(d->canvas);
+    }
+    // Junto a la parte elegida, un poco hacia el ojo y a la derecha
+    const float* q = t.parts[size_t(std::min(pi, int(t.parts.size()) - 1))].pos;
+    float toEye[3] = {eyeWorld[0] - q[0], eyeWorld[1] - q[1], eyeWorld[2] - q[2]};
+    float l = std::sqrt(toEye[0] * toEye[0] + toEye[1] * toEye[1] + toEye[2] * toEye[2]);
+    if (l < 1) return;
+    for (float& x : toEye) x /= l;
+    float right[3] = {-toEye[1], toEye[0], 0};
+    float rl = std::max(1e-3f, std::sqrt(right[0] * right[0] + right[1] * right[1]));
+    for (float& x : right) x /= rl;
+    // Más lejos, más grande (que se lea igual): unos 0,35 m a 3 m
+    const float w = std::clamp(l * 0.18f, 18.0f, 140.0f), h = w * float(d->canvas.h) / float(d->canvas.w);
+    float up[3] = {toEye[1] * right[2] - toEye[2] * right[1], toEye[2] * right[0] - toEye[0] * right[2],
+                   toEye[0] * right[1] - toEye[1] * right[0]};
+    float c[3];
+    for (int k = 0; k < 3; ++k) c[k] = q[k] + toEye[k] * std::min(40.0f, l * 0.3f) - right[k] * (w * 0.5f + 6);
+    const float m[16] = {right[0] * w, right[1] * w, right[2] * w, 0, up[0] * h, up[1] * h, up[2] * h, 0,
+                         toEye[0], toEye[1], toEye[2], 0, c[0], c[1], c[2], 1};
+    float mvp[16];
+    mul4(worldToClip, m, mvp);
+    d->panel.draw(mvp);
 }

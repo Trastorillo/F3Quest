@@ -54,11 +54,18 @@ bool readProjectile(const EsmFile& esm, uint32_t id, ProjectileStats& p) {
             p.muzzleLight = u32(s.data + 20);
             p.sound = u32(s.data + 40);
             p.muzzleFlashTime = f32(s.data + 44);
+            p.altTrigger = (fl & 0x4) != 0;
+            p.proximity = f32(s.data + 28);
+            p.timer = f32(s.data + 32);
+            p.explosionId = u32(s.data + 36);
+            if (s.size >= 64) p.countdownSound = u32(s.data + 56), p.disableSound = u32(s.data + 60);
             if (!(p.speed > 1)) p.speed = 10000;
             if (!(p.range > 1)) p.range = 10000;
             if (!(p.muzzleFlashTime > 0.005f) || p.muzzleFlashTime > 1) p.muzzleFlashTime = 0.05f;
         } else if (s.type == fourcc("NAM1")) {
             p.muzzleFlashModel = zstr(s);
+        } else if (s.type == fourcc("MODL")) {
+            p.model = zstr(s);
         }
     }
     return true;
@@ -73,6 +80,48 @@ float WeaponStats::shotInterval() const {
     float d = std::max(semiAutoDelayMin, 0.0f);
     if (attackShotsPerSec > 0) d = std::max(d, 1.0f / std::min(attackShotsPerSec, 30.0f));
     return std::max(d, 0.12f);
+}
+
+float WeaponStats::actionCost() const {
+    if (apCost > 0.5f) return apCost;
+    // Sin el del arma: según cómo se coge (valores redondos, del orden de los del juego)
+    switch (anim) {
+        case kAnimHandToHand: return 15;
+        case kAnimMelee1H: return 20;
+        case kAnimMelee2H: return 25;
+        case kAnimPistolBallistic: case kAnimPistolEnergy: return 17;
+        case kAnimRifleAutomatic: return 25;
+        case kAnimLauncher: return 40;
+        default: return 22;
+    }
+}
+
+bool readExplosion(const EsmFile& esm, uint32_t formId, ExplosionStats& x) {
+    x = {};
+    const Record* r = esm.byFormId(formId);
+    if (!r || r->type != fourcc("EXPL")) return false;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!esm.subRecords(*r, subs, scratch)) return false;
+    x.formId = formId;
+    x.edid = esm.editorId(*r);
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("MODL")) x.model = zstr(s);
+        else if (s.type == fourcc("DATA") && s.size >= 36) {
+            // fuerza, daño, radio, luz, sonido, indicadores, radio del efecto de imagen, impactos, sonido 2,
+            // radiación (nivel, tiempo, radio)
+            x.force = f32(s.data);
+            x.damage = f32(s.data + 4);
+            x.radius = f32(s.data + 8);
+            x.light = u32(s.data + 12);
+            x.sound = u32(s.data + 16);
+            x.flags = u32(s.data + 20);
+            x.impactData = u32(s.data + 28);
+            x.sound2 = u32(s.data + 32);
+            if (s.size >= 48) x.radiation = f32(s.data + 36), x.radiationTime = f32(s.data + 40), x.radiationRadius = f32(s.data + 44);
+        }
+    }
+    return true;
 }
 
 bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& w, std::string* why) {
@@ -123,7 +172,9 @@ bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& w, std::string
             w.minSpread = f32(d + 16);
             w.spread = f32(d + 20);
             w.projectileId = u32(d + 36);
+            w.vatsChance = d[40];
             w.numProjectiles = std::max<int>(1, d[42]);
+            w.apCost = f32(d + 68);
             w.minRange = f32(d + 44);
             w.maxRange = f32(d + 48);
             w.flags2 = u32(d + 56);
@@ -138,6 +189,7 @@ bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& w, std::string
         } else if (t == fourcc("CRDT") && s.size >= 8) {
             w.critDamage = int16_t(u16(s.data));
             w.critChanceMult = f32(s.data + 4);
+            if (s.size >= 16) w.critEffect = u32(s.data + 12);
         }
     }
     if (!haveData) {
@@ -179,6 +231,18 @@ ImpactInfo impactInfo(const EsmFile& esm, uint32_t impactData, ImpactMaterial m)
     for (const SubRecord& s : subs) {
         if (s.type == fourcc("SNAM") && s.size >= 4 && !out.sound) out.sound = u32(s.data);
         else if (s.type == fourcc("MODL") && out.model.empty()) out.model = zstr(s);
+        else if (s.type == fourcc("DODT") && s.size >= 16) {
+            // ancho mínimo y máximo, alto mínimo y máximo, profundidad, brillo...
+            out.decalW[0] = f32(s.data), out.decalW[1] = f32(s.data + 4);
+            out.decalH[0] = f32(s.data + 8), out.decalH[1] = f32(s.data + 12);
+        } else if (s.type == fourcc("DNAM") && s.size >= 4) {
+            std::vector<SubRecord> ts;
+            std::vector<uint8_t> tscratch;
+            const Record* tx = esm.byFormId(u32(s.data));
+            if (tx && tx->type == fourcc("TXST") && esm.subRecords(*tx, ts, tscratch))
+                for (const SubRecord& t : ts)
+                    if (t.type == fourcc("TX00")) out.decal = zstr(t);
+        }
     }
     return out;
 }

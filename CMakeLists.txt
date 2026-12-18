@@ -9,6 +9,7 @@ add_library(f3data STATIC
     src/data/inflate.cpp
     src/data/bsa.cpp
     src/data/esm.cpp
+    src/data/game_files.cpp
     src/data/nif.cpp
     src/data/dds.cpp
     src/world/cell.cpp
@@ -39,6 +40,8 @@ add_library(f3data STATIC
     src/world/inventory.cpp
     src/world/character.cpp
     src/world/character_effects.cpp
+    src/world/character_crime.cpp
+    src/world/world_crime.cpp
     src/world/effects.cpp
     src/world/player_menus.cpp
     src/world/world_player.cpp
@@ -47,7 +50,10 @@ add_library(f3data STATIC
     src/world/weapon.cpp
     src/world/combat_anim.cpp
     src/world/combat.cpp
-    src/world/combat_ai.cpp)
+    src/world/combat_ai.cpp
+    src/world/combat_body.cpp
+    src/world/combat_vats.cpp
+    src/world/combat_explosive.cpp)
 target_include_directories(f3data PUBLIC src)
 # Hilo de carga de los exteriores
 find_package(Threads REQUIRED)

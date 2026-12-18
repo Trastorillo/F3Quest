@@ -64,7 +64,78 @@ void stereoAt(const Pcm& p, double t, bool loop, float& l, float& r) {
 
 }  // namespace
 
-Mixer::Mixer(int outRate) : rate_(outRate) { voices_.reserve(kMaxVoices); }
+Mixer::Mixer(int outRate) : rate_(outRate) {
+    voices_.reserve(kMaxVoices);
+    reverb_.setup(rate_);
+}
+
+void Mixer::Reverb::setup(int rate) {
+    // Retardos (ms) de los peines y los pasatodo: números primos entre sí para que los ecos no coincidan
+    static const float combMs[4] = {29.7f, 37.1f, 41.1f, 43.7f}, apMs[2] = {5.0f, 1.7f};
+    for (int ch = 0; ch < 2; ++ch) {
+        const float extra = ch ? 0.5f : 0.0f;
+        for (int i = 0; i < 4; ++i) comb[ch][i].assign(size_t((combMs[i] + extra) * 0.001f * float(rate)), 0.0f);
+        for (int i = 0; i < 2; ++i) allpass[ch][i].assign(size_t((apMs[i] + extra) * 0.001f * float(rate)), 0.0f);
+    }
+}
+
+void Mixer::Reverb::setDecay(float seconds, int rate) {
+    decay = seconds;
+    // Cada vuelta por un peine de d segundos baja 60 dB * d / T60
+    for (int i = 0; i < 4; ++i) {
+        float d = float(comb[0][i].size()) / float(rate);
+        feedback[i] = seconds > 0.01f ? std::min(0.97f, std::pow(10.0f, -3.0f * d / seconds)) : 0.0f;
+    }
+}
+
+void Mixer::Reverb::process(const float* in, float* out, size_t frames) {
+    if (wet <= 0.0001f && wetTarget <= 0.0001f) return;
+    const float k = 1.0f / 2048;  // cambio suave del nivel
+    for (size_t f = 0; f < frames; ++f) {
+        wet += (wetTarget - wet) * k;
+        const float x = (in[f * 2] + in[f * 2 + 1]) * 0.5f;
+        for (int ch = 0; ch < 2; ++ch) {
+            float y = 0;
+            for (int i = 0; i < 4; ++i) {
+                std::vector<float>& b = comb[ch][i];
+                size_t& p = combPos[ch][i];
+                float o = b[p];
+                combStore[ch][i] = o * (1 - damp) + combStore[ch][i] * damp;
+                b[p] = x + combStore[ch][i] * feedback[i];
+                if (++p >= b.size()) p = 0;
+                y += o;
+            }
+            for (int i = 0; i < 2; ++i) {
+                std::vector<float>& b = allpass[ch][i];
+                size_t& p = apPos[ch][i];
+                float o = b[p];
+                b[p] = y + o * 0.5f;
+                if (++p >= b.size()) p = 0;
+                y = o - y * 0.5f;
+            }
+            out[f * 2 + size_t(ch)] += y * wet * 0.25f;
+        }
+    }
+}
+
+void Mixer::setReverb(float wet, float decaySeconds) {
+    std::lock_guard<std::mutex> lk(mu_);
+    reverb_.wetTarget = std::clamp(wet, 0.0f, 1.0f);
+    decaySeconds = std::clamp(decaySeconds, 0.0f, 6.0f);
+    if (std::fabs(decaySeconds - reverb_.decay) > 0.01f) reverb_.setDecay(decaySeconds, rate_);
+}
+
+void Mixer::setUnderwater(bool on) {
+    std::lock_guard<std::mutex> lk(mu_);
+    // Paso bajo de un polo: k = 1 - e^(-2π fc / fs), a unos 500 Hz bajo el agua
+    uwTarget_ = on ? 1.0f - std::exp(-6.2831853f * 500.0f / float(rate_)) : 1.0f;
+}
+
+void Mixer::fadeEffects(float to, float seconds) {
+    std::lock_guard<std::mutex> lk(mu_);
+    fxTarget_ = std::clamp(to, 0.0f, 1.0f);
+    fxStep_ = seconds > 0.01f ? std::fabs(fxTarget_ - fxGain_) / (seconds * float(rate_)) : 1.0f;
+}
 
 void Mixer::listenerPosition(float out[3]) const {
     std::lock_guard<std::mutex> lk(mu_);
@@ -377,7 +448,22 @@ void Mixer::mixVoice(Voice& v, float* out, size_t frames) {
 void Mixer::render(float* out, size_t frames) {
     std::memset(out, 0, frames * 2 * sizeof(float));
     std::lock_guard<std::mutex> lk(mu_);
-    for (Voice& v : voices_) mixVoice(v, out, frames);
+    // Las voces, aparte: las que tienen posición van también a la reverberación
+    flat_.assign(frames * 2, 0.0f);
+    placed_.assign(frames * 2, 0.0f);
+    for (Voice& v : voices_) mixVoice(v, v.p.positional ? placed_.data() : flat_.data(), frames);
+    for (size_t i = 0; i < frames * 2; ++i) flat_[i] += placed_[i];
+    reverb_.process(placed_.data(), flat_.data(), frames);
+    // Bajo el agua (paso bajo) y FadeSFX, y a la salida
+    for (size_t f = 0; f < frames; ++f) {
+        uwK_ += (uwTarget_ - uwK_) * (1.0f / 1024);
+        uwL_ += (flat_[f * 2] - uwL_) * uwK_;
+        uwR_ += (flat_[f * 2 + 1] - uwR_) * uwK_;
+        if (fxGain_ != fxTarget_)
+            fxGain_ = fxGain_ < fxTarget_ ? std::min(fxTarget_, fxGain_ + fxStep_) : std::max(fxTarget_, fxGain_ - fxStep_);
+        out[f * 2] = uwL_ * fxGain_;
+        out[f * 2 + 1] = uwR_ * fxGain_;
+    }
     // Fuera las que han acabado o se han fundido
     voices_.erase(std::remove_if(voices_.begin(), voices_.end(),
                                  [](const Voice& v) {

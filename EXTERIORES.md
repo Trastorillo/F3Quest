@@ -119,6 +119,8 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
     f3info nifinfo   <Data> meshes\...nif           # formas, propiedades, flags y alfa de un modelo
     f3info extperf   <Data> Wasteland -3 -1 2       # coste por celda en el hilo de pintar (empaquetar, poses, cielo)
     f3info voztiempo "<Data>\Fallout - Voices.bsa" 2000   # decodificar una voz frente a sacar su duración
+    f3info nadar     <Data> Wasteland 7 -7           # orilla, nadar, bucear y volver a la orilla (agua del Potomac)
+    f3info pasos     <Data> metal_solid 14 pasos.wav  # 8 pasos por un material con la acústica de un ASPC
 
 Qué mirar: que `worlds` encuentre Wasteland con miles de celdas y terreno; que `exterior` no diga "terreno NO"
 en celdas normales ni dé texturas que faltan; que la vista previa enseñe el suelo con relieve y los edificios
@@ -144,6 +146,31 @@ botón B adelanta el reloj 3 horas (el registro dice `cielo: ahora son las ...`)
 Con el botón B se escribe en el registro una línea `MARCA n:` con la referencia, el objeto base, el modelo, la
 forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra fuerte si ha señalado un objeto.
 
+## Agua y sonido del jugador
+
+- Agua: la altura y el tipo (WATR) salen de la celda (DATA 0x02, XCLW, XCWT) o del mundo (NAM2); las formas con
+  `WaterShaderProperty` no chocan y cuentan como agua. Con el agua por encima de 92 unidades sobre los pies se
+  nada (flota con los ojos fuera); mirando hacia abajo o arriba se bucea. Bajo el agua el aire dura 20 s y luego
+  quita 10 de salud por segundo (el ESM no tiene GMST de esto: valores a ojo), salvo con WaterBreathing. Un agua
+  con daño (FNAM 0x01) irradia mientras se está en ella: los rad del hechizo de beberla (XNAM) por
+  `fSwimRadiationDamageMult`. IsSwimming, IsInDangerousWater, IsRaining (clase del WTHR 0x04), IsMoving e
+  IsRunning (jugador y NPC) ya no son NOOP.
+- Pasos: cada ~1 m (andando), con el material de lo que se pisa adivinado por la textura (el del juego está en
+  la colisión de Havok, que no se lee) o, en el terreno, por la capa que más se ve; `sound\fx\fst\<material>`.
+- Reverberación de los interiores con la acústica de la celda (ANAM del ASPC, lista de entornos de siempre:
+  pasillo, cueva, alcantarilla...), solo para los sonidos con posición. Bajo el agua, todo apagado (paso bajo).
+- Radios del mundo: los activadores con emisora (RNAM: radios antiguas, gramolas, altavoces) se encienden y apagan
+  al activarlos (las `...STARTON` se encienden solas al cargar). Con el Pip-Boy apagado se oye la radio encendida
+  más cercana (hasta ~17 m) desde donde está; también los personajes con SetNPCRadio.
+- FadeSFX (el final, MQ11) apaga los efectos en esos segundos; vuelven al cambiar de celda.
+- Beber: activar mirando hacia abajo con el agua al alcance, o un activador con agua (WNAM: lavabos, retretes,
+  fuentes, bocas de riego; su sonido en VNAM). Se lanza el hechizo de beber del WATR (XNAM).
+- Pasos de los NPC (personas, no criaturas) que andan a menos de ~20 m, con el material de lo que pisan.
+- Imagen de los interiores (IMGS de la celda, XCIM, o de SetCellImageSpace): saturación, contraste, brillo y
+  tinte en el shader de los interiores; brillo y contraste a la mitad y el tinte sin oscurecer, porque aquí no
+  hay el HDR del juego (`f3info imagen <Data> <celda>`). Megatón destruida en el LOD (TriggerLODApocalypse):
+  `f3info lodcheck <Data> Wasteland 8 -6 apocalipsis`.
+
 ## Pendiente / por comprobar
 
 - `kLandTextureTile` (cada cuántas unidades se repite la textura del suelo, ahora 512): en la decompilación no se
@@ -168,7 +195,8 @@ forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra f
   que falle, las piezas cercanas, sus formas y un mapa del suelo alrededor. Por comprobar en las gafas que
   desde ahí se entra andando en la estación.
 - LOD (por comprobar en las gafas): los árboles lejanos (planos cruzados, no giran hacia la cámara), los
-  faldones contra las rendijas. Nadie llama aún a `setLodPostApocalypse` (haría falta al volar Megaton).
+  faldones contra las rendijas. Al cargar una partida anterior a la explosión después de otra posterior, el LOD sigue destruido
+  (GameView no tiene un aviso para deshacerlo).
 - Personajes del exterior: solo la animación de reposo (no andan, no tienen IA). Las luces de una celda no
   alumbran a los objetos de la celda de al lado.
 - Rendimiento en las Quest 3: medir con el registro (`ExteriorView::stats()`); si va justo, bajar

@@ -30,7 +30,9 @@ namespace f3 {
 
 // 2: ventajas, hechizos y lo de world_sim; 3: quién pisa cada disparador; 4: efectos en marcha, adicciones, niveles por
 // repartir y radio
-constexpr uint32_t kSaveVersion = 5;
+// 6: imagen de las celdas, mallas apagadas y el Megatón del horizonte
+// 7: delitos del personaje
+constexpr uint32_t kSaveVersion = 7;
 
 class SaveWriter {
 public:

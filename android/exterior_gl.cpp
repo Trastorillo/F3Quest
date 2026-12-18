@@ -1502,6 +1502,57 @@ bool ExteriorView::groundHeight(float x, float y, float zTop, float zBottom, flo
     return found;
 }
 
+bool ExteriorView::waterAt(float x, float y, float zTop, float& z, uint32_t* type) const {
+    int cx = f3::cellCoord(x), cy = f3::cellCoord(y);
+    bool found = false;
+    float best = -1e30f, h;
+    for (int oy = -1; oy <= 1; ++oy)
+        for (int ox = -1; ox <= 1; ++ox) {
+            auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, cx + ox, cy + oy));
+            if (it == cells_.end() || !it->second.uploaded) continue;
+            const f3::CollisionWorld& cw = it->second.data->collision;
+            if (cw.waterAt(x, y, zTop, h) && h > best) {
+                best = h;
+                found = true;
+                if (type) *type = cw.waterType();
+            }
+        }
+    if (found) z = best;
+    return found;
+}
+
+f3::Surface ExteriorView::groundSurface(float x, float y, float z) const {
+    // Un objeto bajo los pies (a la altura del suelo): su material
+    int cx = f3::cellCoord(x), cy = f3::cellCoord(y);
+    for (int oy = -1; oy <= 1; ++oy)
+        for (int ox = -1; ox <= 1; ++ox) {
+            auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, cx + ox, cy + oy));
+            if (it == cells_.end() || !it->second.uploaded) continue;
+            f3::Surface s;
+            float h;
+            const f3::CollisionWorld& cw = it->second.data->collision;
+            if (cw.groundHeight(x, y, z + 8, z - 16, h) && cw.groundSurface(x, y, z + 8, z - 16, s)) return s;
+        }
+    // El terreno: la textura que más se ve en el vértice más cercano (la base o la capa más opaca)
+    auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, cx, cy));
+    if (it == cells_.end() || !it->second.data || !it->second.data->hasLand) return f3::Surface::Dirt;
+    const f3::TerrainChunk& t = it->second.data->terrain;
+    const float step = f3::kExteriorCellSize / float(f3::kLandSide - 1);
+    int vx = std::clamp(int(std::lround((x - t.originX()) / step)), 0, f3::kLandSide - 1);
+    int vy = std::clamp(int(std::lround((y - t.originY()) / step)), 0, f3::kLandSide - 1);
+    int qx = vx >= f3::kQuadSide - 1 ? 1 : 0, qy = vy >= f3::kQuadSide - 1 ? 1 : 0;
+    const f3::TerrainQuadrant& q = t.quad[qy * 2 + qx];
+    int lx = vx - qx * (f3::kQuadSide - 1), ly = vy - qy * (f3::kQuadSide - 1);
+    int tex = q.baseTexture, best = 96;  // una capa tiene que verse bastante para mandar
+    for (int l = 0; l < q.layerCount; ++l) {
+        size_t i = size_t(ly * f3::kQuadSide + lx);
+        if (i < q.alpha[l].size() && q.alpha[l][i] > best) best = q.alpha[l][i], tex = q.layerTexture[l];
+    }
+    if (tex < 0 || size_t(tex) >= t.textures.size()) return f3::Surface::Dirt;
+    f3::Surface s = f3::surfaceFromTexture(t.textures[size_t(tex)]);
+    return s == f3::Surface::ConcSolid && t.textures[size_t(tex)].find("road") == std::string::npos ? f3::Surface::Dirt : s;
+}
+
 bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt) const {
     const Cell* c = objectsCellAt(pos[0] + dx, pos[1] + dy);
     if (!c) c = objectsCellAt(pos[0], pos[1]);
@@ -1673,6 +1724,13 @@ float ExteriorView::playGroup(uint32_t ref, int group) {
     int pi;
     Cell* c = cellOfRef(ref, pi);
     return c ? c->doors.playGroup(c->data->scene, pi, group) : -1.0f;
+}
+
+void ExteriorView::lodApocalypse() {
+    f3::setLodPostApocalypse(true);
+    if (!streamer_) return;  // los que se carguen desde ahora ya salen destruidos
+    const size_t n = streamer_->reloadLodObjects();
+    XLOGI("exterior: Megatón destruida, %zu bloques de LOD otra vez", n);
 }
 
 bool ExteriorView::openRef(uint32_t ref, bool open) {

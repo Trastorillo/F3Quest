@@ -99,6 +99,8 @@ struct KfAnim {
     float start = 0;   // tiempo de inicio de la secuencia (las claves van en ese tiempo)
     float loopStart = -1, loopStop = -1;  // tramo que se repite (marcas StartLoop y EndLoop), -1 si no las trae
     std::vector<KfTrack> tracks;
+    // Marcas de texto (NiTextKeyExtraData) tal como vienen, con su tiempo desde el principio: "Sound: ...", "Hit"...
+    std::vector<std::pair<float, std::string>> textKeys;
     void sample(float t, std::map<std::string, KfKey>& out) const;  // t en segundos desde el principio
 };
 bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error = nullptr);

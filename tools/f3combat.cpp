@@ -165,6 +165,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
                             a.c_str(), f * 100, kf.duration, at(wn, 0) - at(pelvis, 0), at(wn, 1) - at(pelvis, 1),
                             at(wn, 2) - at(pelvis, 2), std::sqrt(dh), at(root, 2), at(pelvis, 2), world[size_t(pelvis)].r[2], world[size_t(pelvis)].r[5], up);
             }
+            for (const auto& [kt, kn] : kf.textKeys) std::printf("    marca %.2f s: %s\n", kt, kn.c_str());
         }
         return 0;
     }
@@ -193,6 +194,8 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
     int ammo = 60;
     bool character = false;  // --personaje: con habilidades, armadura y desgaste (CharacterSystem)
     bool still = false, precision = false, verbose = false, animLog = false;
+    bool vats = false, pushTest = false;  // --vats: dispara con V.A.T.S.; --empujar: PushActorAway al primero
+    std::string explosionTest;            // --explosion EDID: explota junto al primer enemigo a los 2 s
     for (int i = 4; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--activar" && i + 1 < argc) enable.push_back(lowerStr(argv[++i]));
@@ -206,6 +209,9 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
         else if (a == "--animaciones") animLog = true;
         else if (a == "--personaje") character = true;
         else if (a == "--arma-npc" && i + 1 < argc) npcWeapon = argv[++i];
+        else if (a == "--vats") vats = true;
+        else if (a == "--empujar") pushTest = true;
+        else if (a == "--explosion" && i + 1 < argc) explosionTest = argv[++i];
     }
     EsmFile esm;
     GameData gd;
@@ -230,7 +236,12 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
     w.log = [&](const std::string& s) { std::printf("%6.2f %s\n", t, s.c_str()); };
     w.onPlayerDeath = [&] { std::printf("%6.2f EL JUGADOR HA MUERTO\n", t); };
     int sounds = 0, haptics = 0;
-    w.onSound = [&](uint32_t, const float*) { ++sounds; };
+    w.onSound = [&](uint32_t id, const float*) {
+        ++sounds;
+        if (animLog)
+            if (const Record* r = esm.byFormId(id); r && esm.editorId(*r).find("Reload") != std::string::npos)
+                std::printf("%6.2f     sonido %s\n", t, esm.editorId(*r).c_str());
+    };
     w.onHaptic = [&](float, float) { ++haptics; };
     CharacterSystem cs(esm);
     if (character) {
@@ -393,6 +404,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
             float d[3] = {aim[0] - in.muzzle[0], aim[1] - in.muzzle[1], aim[2] - in.muzzle[2]};
             float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
             for (int k = 0; k < 3; ++k) in.aim[k] = d[k] / l;
+            for (int k = 0; k < 3; ++k) in.grip[k] = in.muzzle[k] - in.aim[k] * 10, in.tip[k] = in.muzzle[k];
             if (pw->melee()) {
                 // Acercarse y dar golpes de arriba abajo delante del objetivo
                 float dist = std::sqrt(best);
@@ -406,7 +418,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
                 in.grip[0] = hx; in.grip[1] = hy; in.grip[2] = hz - 50 * k;
                 in.tip[0] = hx + in.aim[0] * (20 + 40 * k); in.tip[1] = hy + in.aim[1] * (20 + 40 * k);
                 in.tip[2] = hz + 35 - 85 * k;
-            } else {
+            } else if (!vats) {
                 fireT += dt;
                 if (fireT > 0.45f) { fireT = 0; in.trigger = 1; ++shots; }
                 if (w.clip() == 0 && w.reserve() > 0) in.reload = true;
@@ -415,7 +427,30 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
             cw.move(feet, 0, 0, vz, dt);
         }
         w.playerInput(in);
-        w.tick(dt);
+        // V.A.T.S.: entra, enseña blancos y partes, llena la cola apuntando a la cabeza (o al tronco) y dispara
+        if (vats && tgt && w.vatsMode() == 0 && w.actionPoints() >= (pw ? pw->actionCost() : 20) && w.vatsEnter()) {
+            for (const auto& vt : w.vatsTargets()) {
+                std::printf("%6.2f     V.A.T.S. %s a %.0f:", t, vt.name.c_str(), vt.dist);
+                for (const auto& vp : vt.parts) std::printf(" %s %.0f%%", vp.name.c_str(), vp.chance * 100);
+                std::printf("\n");
+            }
+            const auto& parts = w.vatsTargets()[size_t(w.vatsTargetIndex())].parts;
+            int want = -1;
+            for (size_t k = 0; k < parts.size(); ++k)
+                if (parts[k].limb == 1 && parts[k].chance > 0.25f) want = int(k);
+            while (want >= 0 && w.vatsPartIndex() != want) w.vatsSelect(0, 1);
+            while (w.vatsAddShot()) {}
+            std::printf("%6.2f     V.A.T.S.: %zu disparos, quedan %.0f puntos\n", t, w.vatsShots().size(), w.vatsPointsLeft());
+            w.vatsExecute();
+        }
+        if (!explosionTest.empty() && t < 2 && t + dt >= 2 && tgt) {
+            const Record* ex = esm.byEditorId(explosionTest);
+            float at[3] = {tgt->pos[0] + 30, tgt->pos[1], tgt->pos[2]};
+            if (ex) w.explode(ex->formId, at, kHookPlayerRef);
+            else std::printf("no hay %s\n", explosionTest.c_str());
+        }
+        if (pushTest && t < 1 && t + dt >= 1 && tgt) w.pushActorAway(tgt->ref, kHookPlayerRef, 120);
+        w.tick(dt * w.timeScale());
         // Como en las gafas: la pose con la que se pinta cada personaje coloca su arma (mano o funda)
         std::vector<NifXform> pose;
         for (const Combatant& c : w.combatants()) {
@@ -428,8 +463,9 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
             if (animLog && c.weaponShown && std::fmod(t, 3.0f) < dt) {
                 // Dónde va el arma respecto a los pies, y si es la mano
                 const float* m = c.weaponM;
-                std::printf("%6.2f     arma de %s %s: (%.0f, %.0f, %.0f) respecto a los pies\n", t, c.edid.c_str(),
-                            c.weaponOut ? "en la mano" : "guardada", m[12] - c.pos[0], m[13] - c.pos[1], m[14] - c.pos[2]);
+                std::printf("%6.2f     arma de %s %s: (%.0f, %.0f, %.0f) respecto a los pies, inclinación %.0f°\n", t,
+                            c.edid.c_str(), c.weaponOut ? "en la mano" : "guardada", m[12] - c.pos[0], m[13] - c.pos[1],
+                            m[14] - c.pos[2], c.aimPitch * 57.3f);
             }
         }
         if (verbose && std::fmod(t, 2.0f) < dt) {
@@ -460,6 +496,16 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
     if (character)
         std::printf("arma del jugador al %.1f%%\n", double(w.playerWeapon() ? cs.itemCondition(kHookPlayerRef, w.playerWeapon()->formId) : 0) * 100);
     if (animLog) std::printf("%d animaciones empezadas\n", clipsSeen);
+    for (const Combatant& c : w.combatants()) {
+        if (!c.limbsGone && !c.ashed && !c.crippledSaid) continue;
+        std::printf("cuerpo de %s:%s", c.edid.c_str(), c.ashed ? " ceniza" : "");
+        for (int k = 0; k < kLimbCount; ++k)
+            if ((c.limbsGone >> k) & 1) std::printf(" sin %s;", limbName(k));
+        for (int k = 1; k < kPartCount; ++k)
+            if (c.crippled(k)) std::printf(" %s tullido;", bodyPartName(k));
+        std::printf("\n");
+    }
+    if (w.explosions()) std::printf("%d explosiones\n", w.explosions());
     std::printf("fin: %d muertos, %d vivos; jugador con %.0f de %.0f; %d gatillazos, cargador %d + %d; %d sonidos, %d vibraciones\n",
                 dead, alive, w.playerHealth(), w.playerMaxHealth(), shots, w.clip(), w.reserve(), sounds, haptics);
     return 0;

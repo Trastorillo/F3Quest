@@ -312,6 +312,23 @@ public:
     virtual void fireWeapon(uint32_t actor, uint32_t weapon, uint32_t target);
     // El jugador se ha quedado sin salud sin que nadie le pegue
     virtual void playerDies() { if (actors) actors->resetHealth(kHookPlayerRef), actors->restoreAV(kHookPlayerRef, 54, 1000); }
+    // --- Funciones de guion del combate (hilo combate; por defecto no hacen nada)
+    // GetVATSMode: 0 fuera, 1 eligiendo blancos, 2 disparando. SetVATSTarget ref 0/1: se le puede apuntar o no.
+    virtual int vatsMode() { return 0; }
+    virtual void setVatsTarget(uint32_t ref, bool on) { (void)ref; (void)on; }
+    // Partes del cuerpo como en el juego: 0 tronco, 1 cabeza 1, 2 cabeza 2, 3 brazo izq. 1, 4 brazo izq. 2,
+    // 5 brazo der. 1, 6 brazo der. 2, 7 pierna izq. 1... 13 cerebro, 14 arma. -1: ninguna.
+    virtual bool isLimbGone(uint32_t ref, int limb) { (void)ref; (void)limb; return false; }  // IsLimbGone
+    virtual int hitLocation(uint32_t ref) { (void)ref; return -1; }                            // GetHitLocation
+    virtual int killingBlowLimb(uint32_t ref) { (void)ref; return -1; }                        // GetKillingBlowLimb
+    // PushActorAway ref (desde from) con fuerza
+    virtual void pushActorAway(uint32_t ref, uint32_t from, float force) { (void)ref; (void)from; (void)force; }
+    // AttachAshPile: el muerto se vuelve un montón de ceniza (0) o de baba (1); base: el ACTI del montón (0 si no)
+    virtual void attachAshPile(uint32_t ref, uint32_t base) { (void)ref; (void)base; }
+    // DisableAllMines: las minas de la celda (o de ref) dejan de explotar
+    virtual void disableAllMines(uint32_t ref) { (void)ref; }
+    // Una explosión (EXPL) en pos que causa owner (PlaceAtMe de una explosión, un arma o una mina)
+    virtual void explode(uint32_t expl, const float pos[3], uint32_t owner) { (void)expl; (void)pos; (void)owner; }
 
     virtual void save(SaveWriter& w);
     virtual bool load(SaveReader& r);

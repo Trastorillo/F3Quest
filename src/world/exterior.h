@@ -44,6 +44,7 @@ public:
         std::vector<const Record*> refs;  // temporales de la celda + persistentes del mundo que caen dentro
         float waterHeight = 0;
         bool hasWater = false;
+        uint32_t waterType = 0;  // WATR: el de la celda (XCWT) o el del mundo (NAM2)
     };
 
     // name: EditorID del WRLD ("Wasteland") o su formID en hexadecimal
@@ -58,6 +59,7 @@ public:
     void bounds(int& x0, int& y0, int& x1, int& y1) const { x0 = minX_; y0 = minY_; x1 = maxX_; y1 = maxY_; }
     float defaultLandHeight() const { return defaultLand_; }
     float defaultWaterHeight() const { return defaultWater_; }
+    uint32_t defaultWaterType() const { return defaultWaterType_; }
 
     static uint64_t key(int x, int y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
 
@@ -65,6 +67,7 @@ private:
     uint32_t formId_ = 0;
     std::string editorId_;
     float defaultLand_ = 0, defaultWater_ = 0;
+    uint32_t defaultWaterType_ = 0x18;  // DefaultWater
     std::unordered_map<uint64_t, CellInfo> cells_;
     size_t persistent_ = 0;
     int minX_ = 0, minY_ = 0, maxX_ = 0, maxY_ = 0;
@@ -192,6 +195,9 @@ public:
     std::vector<std::unique_ptr<ExteriorCell>> takeReady();
     size_t pending() const;
     size_t pendingLod() const;  // bloques de LOD en cola o cargándose
+    // Megatón ha volado (setLodPostApocalypse): los bloques de edificios ya entregados que tienen la versión
+    // destruida se vuelven a cargar (llegan otra vez por takeReady y sustituyen a los de antes). Cuántos.
+    size_t reloadLodObjects();
     // Clave única de una entrega (tipo, nivel, x, y)
     static uint64_t jobKey(ExteriorKind kind, int level, int x, int y) {
         return (uint64_t(kind) << 60) ^ (uint64_t(uint32_t(level) & 0x3F) << 54) ^

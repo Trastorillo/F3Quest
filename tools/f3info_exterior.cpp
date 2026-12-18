@@ -9,11 +9,14 @@
 //   f3info doorinfo <Data> <celda>                       puertas de la celda, su modelo y sus animaciones
 //   f3info doorrender <Data> <celda> <ref> <0-1> <salida.png> [lado] [cerrar]   la puerta a medio abrir
 //   f3info nifinfo  <Data> <ruta.nif>...                 formas de un modelo: textura, propiedades, sentido de los triángulos
-//   f3info lodcheck <Data> <mundo> <x> <y>               bloques de LOD que se eligen desde esa celda y qué traen
+//   f3info imagen <Data> <celda|IMGS>...                  imagen (IMGS) de celdas interiores, como la aplica el visor
+//   f3info lodcheck <Data> <mundo> <x> <y> [apocalipsis] bloques de LOD que se eligen desde esa celda y qué traen
+//                                                        (apocalipsis: Megatón vuela y vuelven los que cambian)
 //   f3info lodrender <Data> <mundo> <x> <y> <salida.png> [giro] [altura extra] [inclinación]   solo el LOD
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1003,6 +1006,28 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         return 0;
     }
 
+    if (cmd == "imagen") {
+        // Imagen (IMGS) de celdas interiores: la de su XCIM, como la aplica el visor
+        if (argc < 4) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        for (int a = 3; a < argc; ++a) {
+            CellScene sc;
+            std::string e;
+            uint32_t imgs = 0;
+            const Record* r = esm.byEditorId(argv[a]);
+            if (r && r->type == fourcc("IMGS")) imgs = r->formId;
+            else if (buildCell(esm, gd, argv[a], sc, &e)) imgs = sc.imageSpace;
+            else { std::printf("%s: %s\n", argv[a], e.c_str()); continue; }
+            ImageSpace is;
+            if (!loadImageSpace(esm, imgs, is)) { std::printf("%s: sin imagen (%08X)\n", argv[a], imgs); continue; }
+            std::printf("%s: %08X saturación %.2f contraste %.2f (centro %.2f) brillo %.2f tinte %.2f %.2f %.2f x%.2f\n",
+                        argv[a], imgs, is.saturation, is.contrast, is.contrastLum, is.brightness, is.tint[0], is.tint[1],
+                        is.tint[2], is.tint[3]);
+        }
+        return 0;
+    }
     if (cmd == "lodcheck" || cmd == "lodrender") {
         if (argc < 6 || (cmd == "lodrender" && argc < 7)) return 2;
         EsmFile esm;
@@ -1050,6 +1075,27 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         std::printf(" edificios: %zu; %zu árboles lejanos; %zu fallidos; %zu triángulos; altura media del terreno %.0f; "
                     "%.1f s\n", objBlocks, trees, failed, tris, zN ? zSum / float(zN) : 0.0f, secs());
         for (auto& [t, n] : missing) std::printf("  textura que falta: %s\n", t.c_str());
+        if (cmd == "lodcheck" && argc > 6 && std::string(argv[6]) == "apocalipsis") {
+            // Como en las gafas: el cargador con todo entregado, Megatón vuela y vuelven los bloques que cambian
+            auto esmP = std::make_shared<EsmFile>();
+            auto gdP = std::make_shared<GameData>();
+            if (!openData(argv[2], *esmP, *gdP)) return 1;
+            auto wsP = std::make_shared<Worldspace>();
+            if (!wsP->open(*esmP, argv[3], &err)) return 1;
+            ExteriorStreamer st(esmP, gdP, wsP, 0, 0, nullptr, 40, 12);
+            st.center(cx, cy);
+            size_t first = 0;
+            while (st.pending()) first += st.takeReady().size(), std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            first += st.takeReady().size();
+            setLodPostApocalypse(true);
+            const size_t n = st.reloadLodObjects();
+            size_t again = 0;
+            while (st.pending()) again += st.takeReady().size(), std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            again += st.takeReady().size();
+            std::printf("apocalipsis: %zu entregados; %zu bloques con versión destruida, %zu vuelven a llegar\n", first, n,
+                        again);
+            return n > 0 && again == n ? 0 : 1;
+        }
         if (cmd == "lodcheck") return 0;
         exteriorDaylight(all);
         std::vector<Image> imgs(all.textures.size());
@@ -1068,6 +1114,112 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         if (argc > 9) cam.pitch = float(std::atof(argv[9])) * 3.14159265f / 180;
         if (!renderPreview(all, imgs, cam, 1280, 720, argv[6])) { std::fprintf(stderr, "no se pudo escribir\n"); return 1; }
         std::printf("%s (%.1f s)\n", argv[6], secs());
+        return 0;
+    }
+
+    if (cmd == "nadar") {
+        // f3info nadar <Data> <mundo> <x> <y>: busca cerca de (x, y) una celda con agua honda y anda desde la orilla
+        // hacia lo más hondo, con swimStep como en las gafas: altura, si nada, si tiene la cabeza bajo el agua.
+        // Después bucea (mirando 45° abajo) y vuelve a la orilla.
+        if (argc < 6) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        Worldspace ws;
+        if (!ws.open(esm, argv[3], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        LandTextures tex(esm, gd);
+        int x0 = std::atoi(argv[4]), y0 = std::atoi(argv[5]);
+        ExteriorCell c;
+        bool found = false;
+        for (int r = 0; r <= 8 && !found; ++r)
+            for (int dy = -r; dy <= r && !found; ++dy)
+                for (int dx = -r; dx <= r && !found; ++dx) {
+                    if (std::max(std::abs(dx), std::abs(dy)) != r) continue;
+                    const Worldspace::CellInfo* ci = ws.cell(x0 + dx, y0 + dy);
+                    if (!ci || !ci->hasWater || !ci->land) continue;
+                    if (!buildExteriorCell(esm, gd, ws, tex, x0 + dx, y0 + dy, true, c, &err) || !c.hasLand) continue;
+                    found = c.terrain.minZ < c.waterHeight - 300 && c.terrain.maxZ > c.waterHeight + 20;
+                }
+        if (!found) { std::puts("no hay agua honda con orilla cerca"); return 1; }
+        CollisionWorld& cw = c.collision;
+        cw.build(c.scene);  // en las gafas lo hace el hilo de carga (ExteriorStreamer)
+        const WaterKind& wk = waterKind(esm, c.scene.waterType);
+        std::printf("celda %d,%d: agua a %.0f (WATR %08X, %s; beber: %.0f rads, %.0f salud), fondo hasta %.0f\n", c.x,
+                    c.y, c.waterHeight, c.scene.waterType, wk.dangerous() ? "peligrosa" : "limpia", wk.drinkRads,
+                    wk.drinkHealth, c.terrain.minZ);
+        // Orilla: un punto con el terreno un poco por encima del agua; lo más hondo: el vértice más bajo
+        const float step = kExteriorCellSize / float(kLandSide - 1);
+        float shore[2] = {0, 0}, deep[2] = {0, 0}, bestShore = 1e30f, low = 1e30f;
+        for (int vy = 0; vy < kLandSide; ++vy)
+            for (int vx = 0; vx < kLandSide; ++vx) {
+                float h = c.terrain.heights[vy * kLandSide + vx], px = c.terrain.originX() + vx * step,
+                      py = c.terrain.originY() + vy * step;
+                if (h < low) low = h, deep[0] = px, deep[1] = py;
+            }
+        for (int vy = 0; vy < kLandSide; ++vy)
+            for (int vx = 0; vx < kLandSide; ++vx) {
+                float h = c.terrain.heights[vy * kLandSide + vx], px = c.terrain.originX() + vx * step,
+                      py = c.terrain.originY() + vy * step;
+                float d = std::hypot(px - deep[0], py - deep[1]);
+                if (h > c.waterHeight + 10 && h < c.waterHeight + 120 && d < bestShore) bestShore = d, shore[0] = px, shore[1] = py;
+            }
+        if (bestShore >= 1e30f) { std::puts("sin orilla"); return 1; }
+        // Suelo como en las gafas (ExteriorView): objetos y terreno (campo de alturas), el más alto
+        GroundFn ground = [&](float x, float y, float top, float bottom, float& z) {
+            float best = bottom, h;
+            bool any = false;
+            if (cw.groundHeight(x, y, top, bottom, h)) best = h, any = true;
+            h = c.terrain.heightAt(x, y);
+            if (h <= top && h >= best) best = h, any = true;
+            if (any) z = best;
+            return any;
+        };
+        // Andar: los choques de la celda y, con el terreno como suelo, la gravedad
+        WalkFn walk = [&](float* p, float dx, float dy, float& vz, float t) {
+            float tmp = 0;
+            cw.move(p, dx, dy, tmp, t);
+            float g;
+            bool has = ground(p[0], p[1], p[2] + CollisionWorld::kStepHeight, p[2] - 4096, g);
+            if (vz <= 0 && has && g >= p[2] - 2) { p[2] = g; vz = 0; return true; }
+            vz -= CollisionWorld::kGravity * t;
+            float nz = p[2] + vz * t;
+            if (has && nz <= g) { p[2] = g; vz = 0; return true; }
+            p[2] = nz;
+            return false;
+        };
+        float pos[3] = {shore[0], shore[1], c.terrain.heightAt(shore[0], shore[1])}, velZ = 0;
+        if (c.terrainPlacement >= 0) cw.setEnabled(c.terrainPlacement, false);
+        SwimState st;
+        const float speed = 2.0f * 70.0f * 0.75f;
+        auto run = [&](const char* what, float seconds, const float* to, float pitch) {
+            std::printf("%s\n", what);
+            const float dt = 1.0f / 72;
+            for (int f = 0; f < int(seconds / dt); ++f) {
+                float dx = to[0] - pos[0], dy = to[1] - pos[1], d = std::hypot(dx, dy);
+                float vel[3] = {d > 5 ? dx / d * speed : 0, d > 5 ? dy / d * speed : 0, 0};
+                if (st.swimming && std::fabs(pitch) > 0.25f) {
+                    float sp = std::hypot(vel[0], vel[1]);
+                    vel[0] *= std::cos(pitch), vel[1] *= std::cos(pitch), vel[2] = sp * std::sin(pitch);
+                }
+                float wz = -1e30f;
+                bool water = cw.waterAt(pos[0], pos[1], pos[2] + 400, wz);
+                if (!water || !swimStep(st, pos, vel, wz, velZ, dt, walk, ground)) {
+                    st.swimming = false;
+                    walk(pos, vel[0] * dt, vel[1] * dt, velZ, dt);
+                }
+                if (f % 72 == 0) {
+                    float g = 0;
+                    ground(pos[0], pos[1], pos[2] + 28, pos[2] - 4096, g);
+                    std::printf("  %4.1f s  pies %6.0f (agua %+5.0f, fondo %+5.0f)  %s%s\n", f * dt, pos[2],
+                                pos[2] - c.waterHeight, g - pos[2], st.swimming ? "nada" : st.wading ? "vadea" : "anda",
+                                st.underwater ? ", bajo el agua" : "");
+                }
+            }
+        };
+        run("hacia lo hondo:", 12, deep, 0);
+        run("buceando (45° abajo):", 4, deep, -0.785f);
+        run("quieto bajo el agua:", 4, pos, 0);
+        run("vuelta a la orilla:", 14, shore, 0);
         return 0;
     }
 

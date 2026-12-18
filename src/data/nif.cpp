@@ -809,6 +809,7 @@ bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error) 
         for (uint32_t i = 0; i < n && i < 256 && !r.bad; ++i) {
             float t = r.f32() - anim.start;
             int32_t si = r.i32();
+            if (si >= 0 && size_t(si) < h.strings.size()) anim.textKeys.emplace_back(std::max(0.0f, t), h.strings[size_t(si)]);
             std::string k = si >= 0 && size_t(si) < h.strings.size() ? lower(h.strings[size_t(si)]) : std::string();
             if (k == "startloop") anim.loopStart = std::max(0.0f, t);
             else if (k == "endloop") anim.loopStop = t;

@@ -243,6 +243,24 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
     }
 
     readCellLighting(esm, *cell, out);
+    {
+        // Agua de la celda: DATA 0x02, a la altura de XCLW, del tipo de XCWT (si no, el agua por defecto)
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        uint8_t flags = 0;
+        float h = 1e31f;
+        uint32_t type = 0x18;  // DefaultWater
+        if (esm.subRecords(*cell, subs, scratch))
+            for (const SubRecord& s : subs) {
+                if (s.type == fourcc("DATA") && s.size >= 1) flags = s.data[0];
+                else if (s.type == fourcc("XCLW") && s.size >= 4) h = rdf(s.data);
+                else if (s.type == fourcc("XCWT") && s.size >= 4) type = rd32(s.data);
+                else if (s.type == fourcc("XCIM") && s.size >= 4) out.imageSpace = rd32(s.data);
+            }
+        out.hasWater = (flags & 0x02) && h < 1e30f && h > -1e30f;
+        out.waterHeight = h;
+        out.waterType = type;
+    }
     addReferences(esm, data, esm.cellChildren(*cell), out);
     return true;
 }
@@ -560,6 +578,39 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         p.radius = b[3] * sc;
         relight(out, p);
     }
+}
+
+const WaterKind& waterKind(const EsmFile& esm, uint32_t watr) {
+    static std::mutex mu;
+    static std::map<std::pair<const EsmFile*, uint32_t>, WaterKind> cache;
+    std::lock_guard<std::mutex> lk(mu);
+    auto [it, fresh] = cache.try_emplace({&esm, watr});
+    WaterKind& k = it->second;
+    if (!fresh) return k;
+    k.form = watr;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    const Record* r = esm.byFormId(watr);
+    if (!r || r->type != fourcc("WATR") || !esm.subRecords(*r, subs, scratch)) return k;
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("FNAM") && s.size >= 1) k.damages = (s.data[0] & 0x01) != 0;
+        else if (s.type == fourcc("XNAM") && s.size >= 4) k.drinkSpell = rd32(s.data);
+    }
+    // Efectos del hechizo de beber: EFID (el efecto) y EFIT (magnitud, el primer uint32)
+    const Record* sp = k.drinkSpell ? esm.byFormId(k.drinkSpell) : nullptr;
+    if (!sp || !esm.subRecords(*sp, subs, scratch)) return k;
+    std::string effect;
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("EFID") && s.size >= 4) {
+            const Record* m = esm.byFormId(rd32(s.data));
+            effect = m ? esm.editorId(*m) : "";
+        } else if (s.type == fourcc("EFIT") && s.size >= 4) {
+            float mag = float(rd32(s.data));
+            if (effect == "DamageRadiationLevel") k.drinkRads += mag;
+            else if (effect == "RestoreHealth") k.drinkHealth += mag;
+        }
+    }
+    return k;
 }
 
 bool findLanding(const CollisionWorld& cw, float pos[3], const float forward[2]) {
