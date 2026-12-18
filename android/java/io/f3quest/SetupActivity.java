@@ -78,6 +78,9 @@ public class SetupActivity extends Activity {
             updateTurn(snap);
         });
         updateTurn(p.getBoolean("snap", false));
+        // Cada vez que se abre la app empieza sentado (Trasto juega en el sofá); este botón y el menú de pausa lo
+        // cambian solo para esta vez
+        getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("seated", true).apply();
         posture = button(root, "", v -> {
             boolean seated = !getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("seated", true);
             getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("seated", seated).apply();
