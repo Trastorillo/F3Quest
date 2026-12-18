@@ -188,7 +188,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"SetCellFullName", DO(k.w.setFullName(k.form(0), k.form(1)))},
         {"SetCriticalStage", DO(  // 2 y 4: desintegrado o fundido, el cuerpo desaparece
             if (k.T && (k.num(0) == 2 || k.num(0) == 4)) k.w.setEnabled(k.t, false))},
-        {"GetPCIsRace", FN(k.w.player().race == k.form(0))},
+        {"GetPCIsRace", FN(k.w.playerRace() == k.form(0))},
         {"GetLevel", FN(k.actors().level(k.t))},
         {"GetXPForNextLevel", FN(k.actors().xpForNextLevel())},
         {"GetArmorRating", FN(k.actors().getAV(k.t, av::DamageResist))},
@@ -302,7 +302,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"SetZoneRespawns", DO(k.w.x_.zoneRespawns[k.form(0)] = k.on(1))},
         {"ResetInterior", DO(k.w.x_.cellLeft[k.form(0)] = -1000)},
         {"PlayMusic", DO(k.w.view_.playMusic(k.form(0)))},
-        {"ExitGame", DO(k.w.view_.exitGame())},
+        {"ExitGame", DO(k.w.exitGame())},
         {"IsPC1stPerson", [](const Call&) -> double { return 1; }},
         {"Tan", FN(std::tan(k.num(0) / kDeg))},
         // ---- sin efecto aquí (cámara, mando, logros, delitos, efectos que no se pintan): se conocen y dan 0
@@ -323,7 +323,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsGreetingPlayer", NOOP}, {"HasBeenEaten", NOOP},
         {"ClearActorsFactionsPlayerEnemyFlag", NOOP}, {"ClearFactionPlayerEnemyFlag", NOOP}, {"SetMinimalUse", NOOP},
         {"SetLastExtDoorActivated", NOOP}, {"PushActorAway", NOOP}, {"AttachAshPile", NOOP}, {"Wait", NOOP},
-        {"StopWaiting", NOOP}, {"ShowTutorialMenu", NOOP}, {"EnterTrigger", NOOP}, {"EnableNavmesh", NOOP},
+        {"StopWaiting", NOOP}, {"ShowTutorialMenu", NOOP}, {"EnterTrigger", NOOP},
         {"DisableAllMines", NOOP}, {"GetLastPlayerAction", NOOP},
     };
     return all;

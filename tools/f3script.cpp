@@ -13,6 +13,7 @@
 //       --mision MQ01,MQ02: al salir del Refugio, el piloto sigue esas misiones (tools/f3piloto); --saltar: fuerza la
 //       etapa siguiente donde se atasca; --atasco <s>: cuánto espera. --inicio <misión> <etapa>: la pone al empezar.
 //       --guardar-cada <s>: cada s segundos guarda, carga en la misma partida y comprueba que sale lo mismo
+//       --boton <texto>: el piloto elige el botón que lo contenga (para probar una decisión; se puede repetir)
 //   f3info refs <esm> <celda> [filtro]        referencias de una celda: base, posición, caja de disparo (XPRM)
 //   f3info pack <esm> <filtro>               paquetes de IA cuyo EditorID contiene el filtro: tipo, sitio, objetivo
 //   f3info info <esm> <formID hex>            una INFO: misión, tema, condiciones
@@ -496,6 +497,11 @@ public:
         return f != nullptr;
     }
     std::string videoDir;
+    bool exited = false;
+    void exitGame() override {
+        exited = true;
+        std::printf("[%6.2f]   FIN: el juego vuelve al menú\n", t);
+    }
     bool askName(const std::string&, std::function<void(const std::string&)> done) override {
         done("Prueba");
         return true;
@@ -612,6 +618,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         int roundTrips = 0, badTrips = 0;
         std::vector<std::string> follow;
         bool pushOn = false;
+        std::vector<std::string> preferButtons;
         float stuckAfter = 300;
         std::vector<std::pair<std::string, int>> setFirst;
         std::string until = "CG02";  // se para cuando se hace SetStage <until> 0
@@ -622,6 +629,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             else if (std::string(argv[i]) == "--guardar" && i + 2 < argc) saveAt = float(std::atof(argv[++i])), saveTo = argv[++i];
             else if (std::string(argv[i]) == "--guardar-cada" && i + 1 < argc) nextCheck = saveEvery = float(std::atof(argv[++i]));
             else if (std::string(argv[i]) == "--saltar") pushOn = true;
+            else if (std::string(argv[i]) == "--boton" && i + 1 < argc) preferButtons.push_back(argv[++i]);
             else if (std::string(argv[i]) == "--atasco" && i + 1 < argc) stuckAfter = float(std::atof(argv[++i]));
             else if (std::string(argv[i]) == "--inicio" && i + 2 < argc) setFirst.push_back({argv[i + 1], std::atoi(argv[i + 2])}), i += 2;
             else if (std::string(argv[i]) == "--mision" && i + 1 < argc) {
@@ -706,6 +714,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         const Quest* cg01 = db.questByEdid("CG01");
         QuestPilot pilot(esm, db, world, character);
         pilot.push = pushOn;
+        pilot.prefer = preferButtons;
         pilot.stuckAfter = stuckAfter;
         for (const std::string& n : follow)
             if (const Quest* q = db.questByEdid(n)) pilot.quests.push_back(q->formId);
@@ -869,7 +878,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 world.activate(target);
             }
         };
-        for (; view.t < total; view.t += step) {
+        for (; view.t < total && !view.exited; view.t += step) {  // tras el final (ExitGame) no hay más partida
             if (race) race->tick(step);
             world.tick(step);
             if (plugs) {

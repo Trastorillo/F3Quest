@@ -366,6 +366,7 @@ void GameWorld::Extras::persist(A& a) {
        powerArmor, forceSneak, sleepHours);
     if (a.version >= 3) io(a, objectHealth, inTrigger);
     if (a.version >= 4) io(a, jammed, hacked, failedSpeech, broadcast, dropped, station, outsideWorld, outsidePos);
+    if (a.version >= 6) io(a, cellImageSpace, navOff, lodApocalypse);
 }
 
 template <class A>
@@ -569,6 +570,10 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     view_.playerYoung(FaceState::get().playerYoung());
     view_.playerControls(controls_);
     view_.facesChanged();
+    for (const auto& [cell, imgs] : x_.cellImageSpace) view_.cellImageSpace(cell, imgs);
+    if (x_.lodApocalypse) view_.lodApocalypse();
+    nav().disabled = x_.navOff;
+    imageOn_.clear();
     view_.loadCell(p.cell, cellName(p.cell), p.pos, p.rot[2]);
     return true;
 }

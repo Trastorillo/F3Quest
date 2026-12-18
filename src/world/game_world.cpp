@@ -1,4 +1,5 @@
 #include "world/game_world.h"
+#include "world/idle.h"
 
 #include <algorithm>
 #include <cctype>
@@ -852,20 +853,61 @@ void GameWorld::finishTalk(const Talk& t) {
 // ---------------------------------------------------------------- menús
 
 bool GameWorld::playVideo(const std::string& path) {
-    if (hookMenu_ || path.empty()) return false;
+    if (path.empty()) return false;
     std::string file = path;
     if (size_t sl = file.find_last_of("\\/"); sl != std::string::npos) file = file.substr(sl + 1);
     if (file.size() < 4 || lower(file.substr(file.size() - 4)) != ".bik") file += ".bik";
-    hookMenu_ = true;
-    if (view_.playVideo(file, [this, file] {
-            hookMenu_ = false;
-            log("  fin del vídeo " + file);
-        })) {
-        if (hookMenu_) log("  [vídeo] " + file);
+    if (videoPlaying_) {  // detrás del que suena
+        videoQueue_.push_back(file);
+        log("  [vídeo, en cola] " + file);
         return true;
     }
-    hookMenu_ = false;
+    if (hookMenu_) return false;
+    hookMenu_ = videoPlaying_ = true;
+    if (view_.playVideo(file, [this, file] {
+            hookMenu_ = videoPlaying_ = false;
+            log("  fin del vídeo " + file);
+            nextVideo();
+        })) {
+        if (videoPlaying_) log("  [vídeo] " + file);
+        return true;
+    }
+    hookMenu_ = videoPlaying_ = false;
     return false;
+}
+
+void GameWorld::nextVideo() {
+    while (!videoQueue_.empty() && !videoPlaying_) {
+        const std::string file = videoQueue_.front();
+        videoQueue_.erase(videoQueue_.begin());
+        if (!playVideo(file)) log("  no se puede poner el vídeo " + file);
+    }
+    if (!videoPlaying_ && videoQueue_.empty() && exitAfterVideos_) {
+        exitAfterVideos_ = false;
+        log("  se sale del juego");
+        view_.exitGame();
+    }
+}
+
+uint32_t GameWorld::playerRace() {
+    ActorLook look;
+    if (FaceState::get().playerLook(look) && look.race) return look.race;
+    if (const RefState* p = ref(QuestRuntime::kPlayerRef); p && p->race) return p->race;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (const Record* r = esm_.byFormId(7); r && esm_.subRecords(*r, subs, scratch))  // el NPC_ del jugador
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("RNAM") && s.size >= 4) return uint32_t(s.data[0] | s.data[1] << 8 | s.data[2] << 16 | uint32_t(s.data[3]) << 24);
+    return 0;
+}
+
+void GameWorld::exitGame() {
+    if (videoPlaying_ || !videoQueue_.empty()) {
+        exitAfterVideos_ = true;
+        return;
+    }
+    log("  se sale del juego");
+    view_.exitGame();
 }
 
 // Aviso de objeto que entra o sale del inventario del jugador ("Recibes: Pistola BB", "... (50)")
@@ -2835,7 +2877,39 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "ApplyImageSpaceModifier" || f == "RemoveImageSpaceModifier") {
-        view_.imageEffect(argForm(c, 0), name(argForm(c, 0)), f[0] == 'A');
+        const uint32_t imad = argForm(c, 0);
+        view_.imageEffect(imad, name(imad), f[0] == 'A');
+        if (f[0] == 'R') imageOn_.erase(imad);
+        else {
+            ImageEffect e;
+            const bool ends = loadImageEffect(esm_, imad, e) && e.animated && e.duration > 0;
+            imageOn_[imad] = ends ? time_ + e.duration : 1e300;
+        }
+        return 0;
+    }
+    if (f == "IsImageSpaceActive") {
+        auto it = imageOn_.find(argForm(c, 0));
+        return it != imageOn_.end() && it->second > time_;
+    }
+    if (f == "SetCellImageSpace") {
+        const uint32_t cell = argForm(c, 0), imgs = argForm(c, 1);
+        x_.cellImageSpace[cell] = imgs;
+        log("  la celda " + name(cell) + " se ve con " + name(imgs));
+        view_.cellImageSpace(cell, imgs);
+        return 0;
+    }
+    if (f == "DisableNavMesh" || f == "EnableNavmesh" || f == "EnableNavMesh") {
+        const uint32_t mesh = argForm(c, 0);
+        if (f[0] == 'D') x_.navOff.insert(mesh);
+        else x_.navOff.erase(mesh);
+        nav().disabled = x_.navOff;
+        log("  malla " + name(mesh) + (f[0] == 'D' ? " apagada" : " encendida"));
+        return 0;
+    }
+    if (f == "TriggerLODApocalypse") {
+        x_.lodApocalypse = true;
+        log("  Megatón destruido en el horizonte");
+        view_.lodApocalypse();
         return 0;
     }
     if (f == "PlayGroup") {
@@ -2846,7 +2920,9 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "PlayIdle") {
-        if (T && here(*T)) view_.playAnim(t, name(argForm(c, 0)));
+        // El guion compilado lleva el nombre de la animación (texto), no su formulario
+        const std::string idle = !c.args.empty() && c.args[0].kind == ScriptArg::kString ? c.args[0].str : name(argForm(c, 0));
+        if (T && here(*T)) view_.playAnim(t, idle);
         return 0;
     }
     if (f == "SetTalkingActivatorActor") {
