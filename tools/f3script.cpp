@@ -487,6 +487,10 @@ public:
                     formName(esm_, ref).c_str(), ok ? kf.substr(kf.find_last_of('\\') + 1).c_str() : "NO", pos[0], pos[1], pos[2],
                     rot[2] * 57.2958f);
     }
+    bool askName(const std::string&, std::function<void(const std::string&)> done) override {
+        done("Prueba");
+        return true;
+    }
     void sit(uint32_t ref, uint32_t f) override {
         if (!f) std::printf("[%6.2f]   %s se levanta\n", t, formName(esm_, ref).c_str());
     }

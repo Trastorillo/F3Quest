@@ -80,6 +80,12 @@ public:
     // Un personaje se sienta (furniture != 0) o se levanta (0)
     virtual void sit(uint32_t ref, uint32_t furniture) { (void)ref; (void)furniture; }
     // Dónde queda quien se sienta en ese mueble: pos y rot traen los del mueble y la vista los cambia por los del asiento
+    // Escribir el nombre del jugador (ShowNameMenu). false: la vista no sabe (sale un cartel). done con el nombre, vacío
+    // si se cancela; mientras, el mundo está en MenuMode.
+    virtual bool askName(const std::string& now, std::function<void(const std::string&)> done) {
+        (void)now; (void)done;
+        return false;
+    }
     // place: cuántos hay ya sentados en él
     virtual void seat(uint32_t ref, uint32_t furniture, int place, float pos[3], float rot[3]) {
         (void)ref; (void)furniture; (void)place; (void)pos; (void)rot;
@@ -171,6 +177,8 @@ public:
 
     bool menuOpen() const { return hookMenu_ || menu_.kind != MessageBox::kNotification && !menu_.buttons.empty(); }
     const MessageBox& menu() const { return menu_; }
+    const std::string& playerName() const { return playerName_; }
+    bool redrawing() const { return redrawing_; }
     bool controlsEnabled() const { return controls_; }
     bool fightingEnabled() const { return fightControls_; }
     uint32_t playerCellId() const { return player().cell; }
@@ -624,6 +632,10 @@ private:
     const ScriptCode* asked_ = nullptr; // guion (y su referencia) que enseñó el mensaje: el botón es suyo
     uint32_t askedBy_ = 0;
     bool controls_ = true;
+    bool redrawing_ = false;  // la vista recibe el estado de lo que ya había (al entrar en la celda o cargar)
+    std::string playerName_;  // el que se escribe en CG00 (vacío: aún no tiene)
+    std::string expandText(const std::string& s) const;  // &PCName; y compañía
+    void itemNotice(const char* verb, uint32_t item, int n);
     bool pipBoyControls_ = true, fightControls_ = true;  // DisablePlayerControls con argumentos
     bool female_ = false;
     bool cellReady_ = true;

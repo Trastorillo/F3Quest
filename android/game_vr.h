@@ -24,6 +24,7 @@ struct GameVrInput {
     bool sneaking = false;        // agachado: el ataque por sorpresa y los guiones lo tienen en cuenta
     bool select = false;  // A o gatillo derecho
     float stickY = 0;     // stick izquierdo o derecho, arriba +1
+    float stickX = 0;     // derecha +1 (teclado del nombre)
 };
 
 class GameVr {

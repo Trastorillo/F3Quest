@@ -427,6 +427,7 @@ void GameWorld::persist(A& a) {
        pipBoyControls_, fightControls_, female_, scale_, toddler_, child_, inCharGen_, time_);
     if (a.version >= 2) io(a, x_);
     if (a.version >= 3) io(a, voiceRef_);
+    if (a.version >= 5) io(a, playerName_);
     if constexpr (A::loading)
         if (auto v = refs_.find(voiceRef_); voiceRef_ && v != refs_.end()) v->second.actor = false;
 }

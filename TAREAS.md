@@ -16,7 +16,7 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 
 | Tarea | Quién | Rama | Estado | Ficheros |
 |---|---|---|---|---|
-| Comienzo completo y juego completo: rama de integración | Coordinador | `claude/inicio-completo` | Lleva dentro todo lo de abajo. 17 dic.: animaciones de los paquetes, guiones y frases, cámara del nacimiento, sentarse, fundidos, libro S.P.E.C.I.A.L. visible de bebé. `f3info partida --hasta MS16` acaba con hombre y con mujer. **Falta probarlo en las gafas**; si va bien, a `main` | `android/*`, `src/world/*`, `tools/*` |
+| Comienzo completo y juego completo: rama de integración | Coordinador | `claude/inicio-completo` | Lleva dentro todo lo de abajo. 18 dic.: nombre del jugador con teclado, avisos de objetos, notas largas por páginas, sentarse y levantarse. 17 dic.: animaciones de los paquetes, guiones y frases, cámara del nacimiento, sentarse, fundidos, libro S.P.E.C.I.A.L. visible de bebé. `f3info partida --hasta MS16` acaba con hombre y con mujer. **Falta probarlo en las gafas**; si va bien, a `main` | `android/*`, `src/world/*`, `tools/*` |
 
 Ya fusionadas en esa rama (no seguir en ellas): `claude/cg01-48f73e`, `claude/exterior-016dce`, `claude/personaje-808f29`,
 `claude/combate-f4b3ec`, `claude/caras-13c4cb`, `claude/juego-completo-2055d0`.
@@ -43,12 +43,13 @@ Repaso del 17 dic. 2026 con todos los hilos.
 2. **Caras**: sin movimiento de labios (`.lip`, `.tri`), parpadeo ni gestos; sin boca, dientes ni lengua.
 3. **Pelo y piel**: no se usan `hat.egm` / `nohat.egm`, puede salir pelo doble, el tono del cuerpo no casa con el de la
    cara, Amata parece llevar bigote. Editor: sin barba, colores de pelo inventados, etiquetas en inglés.
-4. **Nombre del jugador**: no se puede escribir (`GetPlayerName`, y «Edit Name» a la salida).
 5. **Bebé**: ni cuerpo ni manos, no gatea.
-6. **Animaciones de entrada y salida** de los asientos (ahora se pasa de pie a sentado de golpe) y postura en camas.
+6. Postura en camas y en el suelo (las sillas, pupitres y taburetes ya se sientan y se levantan con su animación).
 7. Desenfoque y tinte de los efectos de imagen (hechos solo los fundidos), sangre en la pantalla.
 8. Guiones al coger objetos (la caja de juguetes de CG01).
-9. Avisos de objeto recibido (solo salen en el registro) y notas largas, cortadas a 4 líneas.
+
+En marcha (18 dic.): caras (labios, boca, pelo, editor) en el hilo de caras; armas y animaciones de los NPC en el
+de combate; rendimiento y paisaje en el de exterior. Cada uno en su rama, sobre `claude/inicio-completo`.
 
 ### Combate
 

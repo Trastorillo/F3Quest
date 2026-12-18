@@ -352,6 +352,7 @@ struct App {
     bool foveation = false;
     // Animaciones sueltas de los personajes, y la del jugador al nacer: su cámara manda sobre la posición
     f3::IdlePlayer idles;
+    std::map<uint32_t, std::pair<std::string, std::string>> sitters;  // quien está sentado: su postura y cómo levantarse
     std::shared_ptr<f3::NifModel> cameraSkeleton;  // esqueleto de primera persona (nodo Camera1st)
     struct Cine {
         bool on = false;
@@ -1458,6 +1459,9 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     // Con los controles desactivados (CG00: el jugador es un recién nacido) el stick no anda.
     app.gameInput.select = usePressed;
     app.gameInput.stickY = 0;
+    app.gameInput.stickX = 0;
+    if (mv.isActive && std::fabs(mv.currentState.x) > std::fabs(app.gameInput.stickX)) app.gameInput.stickX = mv.currentState.x;
+    if (tv.isActive && std::fabs(tv.currentState.x) > std::fabs(app.gameInput.stickX)) app.gameInput.stickX = tv.currentState.x;
     if (mv.isActive && std::fabs(mv.currentState.y) > std::fabs(app.gameInput.stickY)) app.gameInput.stickY = mv.currentState.y;
     if (tv.isActive && std::fabs(tv.currentState.y) > std::fabs(app.gameInput.stickY)) app.gameInput.stickY = tv.currentState.y;
     app.fireHeld = fire.isActive && fire.currentState;
@@ -2400,11 +2404,25 @@ void connectGame(App& app) {
     app.game.onSit = [&app](uint32_t ref, uint32_t furniture) {
         if (ref == 0x14) return;
         f3::GameWorld* w = app.game.world();
-        const uint32_t f = w && furniture ? w->baseOf(furniture) : 0, a = w ? w->baseOf(ref) : 0;
-        std::string kf;
+        if (!furniture) {
+            // Se levanta: la de salir, desde la postura de sentado
+            auto it = app.sitters.find(ref);
+            if (it != app.sitters.end()) {
+                app.idles.play(ref, it->second.second, app.animTime, 0, it->second.first);
+                app.sitters.erase(it);
+            }
+            app.idles.setBase(ref, "", app.animTime);
+            return;
+        }
+        const uint32_t f = w ? w->baseOf(furniture) : 0, a = w ? w->baseOf(ref) : 0;
+        std::string kf, enter, exit;
         float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0};
-        if (f && a && app.gameData) f3::furnitureSeat(*app.esm, *app.gameData, f, a, pos, rot, kf);
-        app.idles.setBase(ref, kf, app.animTime);
+        if (!f || !a || !app.gameData || !f3::furnitureSeat(*app.esm, *app.gameData, f, a, pos, rot, kf, 0, &enter, &exit)) return;
+        // Al cargar una partida o entrar en la celda ya está sentado: sin la de sentarse
+        const bool fresh = w && !w->redrawing() && !app.sitters.count(ref);
+        const float d = fresh ? app.idles.play(ref, enter, app.animTime, 1, kf) : -1;
+        app.idles.setBase(ref, kf, app.animTime + std::max(0.0f, d - 0.3f));
+        app.sitters[ref] = {kf, exit};
     };
     app.game.onImageEffect = [&app](uint32_t imad, bool on) {
         app.effects.erase(std::remove_if(app.effects.begin(), app.effects.end(), [&](const App::Effect& e) { return e.imad == imad; }),
