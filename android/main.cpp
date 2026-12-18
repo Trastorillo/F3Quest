@@ -28,6 +28,7 @@
 #include "data/bsa.h"
 #include "data/dds.h"
 #include "data/esm.h"
+#include "data/game_files.h"
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/character.h"
@@ -497,8 +498,13 @@ std::string slashPath(std::string p) {
 }
 
 void startAudio(App& app) {
+    // Sonido y voces del juego base y de cada DLC que esté en la carpeta (sus voces van en "<DLC> - Main.bsa")
     std::vector<int> fds;
-    for (const char* n : {"Fallout - Sound.bsa", "Fallout - Voices.bsa", "Fallout - MenuVoices.bsa"}) fds.push_back(javaOpen(app, n));
+    for (const std::string& pl : f3::gamePlugins())
+        for (const std::string& n : f3::pluginSoundArchives(pl)) {
+            int fd = javaOpen(app, n.c_str());
+            if (fd >= 0 || pl == f3::gamePlugins()[0]) fds.push_back(fd);
+        }
     f3a::LooseFiles loose;
     loose.open = [&app](const std::string& path) -> FILE* {
         int fd = javaOpen(app, slashPath(path).c_str());
@@ -510,7 +516,14 @@ void startAudio(App& app) {
 
 // ---------------------------------------------------------------- carga (hilo aparte)
 // Hilo de carga: abre los datos (la primera vez) y monta la celda.
-void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFds, const float* spawnPos, float spawnYaw) {
+// Ficheros del juego abiertos por Java: cada plugin (Fallout3.esm y los DLC que estén) con sus BSA de mallas y texturas
+struct PluginFds {
+    std::string name;
+    int esm = -1;
+    std::vector<int> bsa;
+};
+
+void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, const float* spawnPos, float spawnYaw) {
     app.loadDone = false;
     auto out = std::make_unique<Loaded>();
     if (spawnPos) {
@@ -520,7 +533,7 @@ void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFd
     }
     std::shared_ptr<f3::EsmFile> esm = app.esm;
     std::shared_ptr<f3::GameData> gd = app.gameData;
-    std::thread([&app, out = std::move(out), cell, esmFd, bsaFds, esm, gd]() mutable {
+    std::thread([&app, out = std::move(out), cell, plugins, esm, gd]() mutable {
         std::string err;
         if (!esm) {
             // Se lee directamente del descriptor que da el selector de Android: reabrirlo por ruta
@@ -528,19 +541,42 @@ void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFd
             auto adopt = [](int fd) -> FILE* { return fd >= 0 ? fdopen(fd, "rb") : nullptr; };
             esm = std::make_shared<f3::EsmFile>();
             gd = std::make_shared<f3::GameData>();
-            FILE* esmFile = adopt(esmFd);
-            bool esmOk = esmFile && esm->load(esmFile, "Fallout3.esm", &err);  // load() lo cierra
-            if (!esmOk) {
-                out->error = "no se pudo leer Fallout3.esm " + err;
-                for (int fd : bsaFds)
-                    if (fd >= 0) close(fd);
-            } else {
-                for (int fd : bsaFds) {
+            auto closeAll = [&](size_t from) {
+                for (size_t i = from; i < plugins.size(); ++i) {
+                    if (plugins[i].esm >= 0) close(plugins[i].esm);
+                    for (int fd : plugins[i].bsa)
+                        if (fd >= 0) close(fd);
+                }
+            };
+            for (size_t i = 0; i < plugins.size() && out->error.empty(); ++i) {
+                const PluginFds& pl = plugins[i];
+                FILE* f = adopt(pl.esm);
+                bool ok = f && (i == 0 ? esm->load(f, pl.name, &err) : esm->addPlugin(f, pl.name, &err));  // lo cierran
+                if (!ok) {
+                    for (int fd : pl.bsa)
+                        if (fd >= 0) close(fd);
+                    if (i == 0) {
+                        out->error = "no se pudo leer " + pl.name + " " + err;
+                        closeAll(i + 1);
+                        break;
+                    }
+                    LOGE("%s no se carga (se juega sin él): %s", pl.name.c_str(), err.c_str());
+                    continue;
+                }
+                const auto& st = esm->pluginStats(size_t(esm->pluginIndex(pl.name)));
+                LOGI("plugin %s: %zu registros nuevos, %zu sustituidos, %zu formID renumerados", pl.name.c_str(), st.added,
+                     st.overridden, st.remapped);
+                for (int fd : pl.bsa) {
                     auto a = std::make_unique<f3::BsaArchive>();
-                    FILE* f = adopt(fd);
-                    if (!f || !a->open(f, &err)) { out->error = "no se pudo abrir un BSA: " + err; break; }
+                    FILE* bf = adopt(fd);
+                    if (!bf || !a->open(bf, &err)) {
+                        if (i == 0) { out->error = "no se pudo abrir un BSA: " + err; break; }
+                        LOGE("%s: un BSA no se abre: %s", pl.name.c_str(), err.c_str());
+                        continue;
+                    }
                     gd->addArchive(std::move(a));  // el BSA se queda el fichero abierto
                 }
+                if (!out->error.empty()) closeAll(i + 1);
             }
             if (out->error.empty()) {
                 app.esm = esm;
@@ -612,10 +648,19 @@ std::string saveDir(const App& app) {
 
 void startLoading(App& app) {
     // Los descriptores se piden en el hilo principal (JNI); el resto va en otro hilo.
-    int esmFd = javaOpen(app, "Fallout3.esm");
-    std::vector<int> bsa;
-    for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"})
-        bsa.push_back(javaOpen(app, n));
+    // Fallout3.esm (obligatorio) y los DLC que haya en la carpeta, en el orden de carga del juego
+    std::vector<PluginFds> plugins;
+    for (const std::string& name : f3::gamePlugins()) {
+        PluginFds p;
+        p.name = name;
+        p.esm = javaOpen(app, name.c_str());
+        if (p.esm < 0 && !plugins.empty()) {
+            LOGI("%s no está: se juega sin él", name.c_str());
+            continue;
+        }
+        for (const std::string& b : f3::pluginArchives(name)) p.bsa.push_back(javaOpen(app, b.c_str()));
+        plugins.push_back(std::move(p));
+    }
     startAudio(app);
     std::string cell = javaString(app, "getStartCell");
     app.newGame = javaBool(app, "getNewGame");
@@ -645,7 +690,7 @@ void startLoading(App& app) {
     }
     app.snapTurn = javaBool(app, "getSnapTurn");
     app.seated = javaBool(app, "getSeated");
-    loadCellAsync(app, cell, esmFd, bsa, resume ? last.pos : nullptr, last.yaw);
+    loadCellAsync(app, cell, std::move(plugins), resume ? last.pos : nullptr, last.yaw);
 }
 
 // Libera de la GPU la celda interior actual
@@ -678,7 +723,7 @@ void changeCell(App& app, const std::string& cell, const float spawnPos[3], floa
     app.move.wanted = false;
     releaseCell(app);
     LOGI("cambiando a la celda %s", cell.c_str());
-    loadCellAsync(app, cell, -1, {}, spawnPos, spawnYaw);
+    loadCellAsync(app, cell, {}, spawnPos, spawnYaw);
 }
 
 // Pasa al exterior: suelta la celda interior y empieza a cargar las celdas de alrededor de pos.

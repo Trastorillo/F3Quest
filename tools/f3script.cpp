@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "data/esm.h"
+#include "data/game_files.h"
 #include "script/bytecode.h"
 #include "script/opcodes.h"
 #include "script/quest_runtime.h"
@@ -415,14 +416,17 @@ class PartidaView : public GameView {
 public:
     PartidaView(const EsmFile& esm, const std::string& esmPath) : esm_(esm) {
         std::string dir = esmPath;
-        size_t sl = dir.find_last_of("\\/");
-        dir = sl == std::string::npos ? std::string(".") : dir.substr(0, sl);
+        dir = gameDataDir(dir);
         // MenuVoices: lo que se dice en las conversaciones con el jugador (menú de temas)
-        for (const char* n : {"Fallout - Voices.bsa", "Fallout - MenuVoices.bsa"}) {
+        // Los DLC traen sus voces en "<DLC> - Main.bsa"
+        std::vector<std::string> names = {"Fallout - Voices.bsa", "Fallout - MenuVoices.bsa"};
+        for (size_t i = 1; i < esm.plugins().size(); ++i)
+            for (const std::string& n : pluginSoundArchives(esm.plugins()[i])) names.push_back(n);
+        for (const std::string& n : names) {
             auto a = std::make_unique<BsaArchive>();
             std::string err;
             if (a->open(dir + "/" + n, &err)) files_.addArchive(std::move(a));
-            else std::printf("(sin %s: duración de las frases por su longitud)\n", n);
+            else std::printf("(sin %s: duración de las frases por su longitud)\n", n.c_str());
         }
         auto m = std::make_unique<BsaArchive>();
         std::string err;
@@ -588,7 +592,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
     if (argc < 3) return 2;
     EsmFile esm;
     std::string err;
-    if (!esm.load(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    if (!loadGame(esm, argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     QuestDb db;
     if (cmd != "script" && !db.load(esm, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
 
