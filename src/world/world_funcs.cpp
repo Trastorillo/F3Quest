@@ -116,7 +116,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsEssential", FN(k.w.isEssential(k.t))},
         {"SetGhost", DO(toggle(k.w.x_.ghosts, k.t, k.on(0)))},
         {"GetIsGhost", FN(k.w.x_.ghosts.count(k.t))},
-        {"SetPlayerTeammate", DO(toggle(k.w.x_.teammates, k.t, k.on(0)))},
+        {"SetPlayerTeammate", DO(toggle(k.w.x_.teammates, k.t, k.on(0)); k.w.teammateChanged(k.t, k.on(0)))},
         {"GetPlayerTeammate", FN(k.w.x_.teammates.count(k.t))},
         {"SetFactionRank", DO(
             if (k.T) {
@@ -376,6 +376,13 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         CRIME("HasBeenEaten"),
         CRIME("ClearActorsFactionsPlayerEnemyFlag"),
         CRIME("ClearFactionPlayerEnemyFlag"),
+        // ---- compañeros y grupos (companions.cpp)
+        {"GetGroupMemberCount", FN(k.w.groupMemberCount(k.t))},
+        {"GetGroupTargetCount", FN(k.w.groupTargetCount(k.t))},
+        {"IsGreetingPlayer", FN(k.w.isGreetingPlayer(k.t))},
+        {"Wait", DO(k.w.waitIn(k.t, k.form(0), true))},
+        {"StopWaiting", DO(k.w.waitIn(k.t, k.form(0), false))},
+        {"EnterTrigger", DO(k.w.enterTrigger(k.t, k.form(0)))},
         // ---- sin efecto aquí (cámara, mando, logros, efectos que no se pintan): se conocen y dan 0
         {"AddAchievement", NOOP}, {"SetRumble", NOOP}, {"StopLook", NOOP},
         {"KillQuestUpdates", NOOP}, {"SetLocationSpecificLoadScreensOnly", NOOP}, {"SetNoActivationSound", NOOP},
@@ -387,12 +394,12 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsLeftUp", NOOP}, {"IsFacingUp", NOOP},
         {"GetKnockedState", NOOP}, 
         {"IsPlayerActionActive", NOOP}, {"IsPlayerMovingIntoNewSpace", NOOP},
-        {"IsActorTalkingThroughActivator", NOOP}, {"GetGroupMemberCount", NOOP},
-        {"GetGroupTargetCount", NOOP}, {"GetDialogueEmotion", NOOP},
-        {"IsGreetingPlayer", NOOP},
+        {"IsActorTalkingThroughActivator", NOOP},
+        {"GetDialogueEmotion", NOOP},
+       
         {"SetMinimalUse", NOOP},
-        {"SetLastExtDoorActivated", NOOP}, {"Wait", NOOP},
-        {"StopWaiting", NOOP}, {"ShowTutorialMenu", NOOP}, {"EnterTrigger", NOOP},
+        {"SetLastExtDoorActivated", NOOP},
+        {"ShowTutorialMenu", NOOP},
         {"GetLastPlayerAction", NOOP},
     };
     return all;

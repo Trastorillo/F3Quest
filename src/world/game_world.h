@@ -188,6 +188,21 @@ public:
 
     bool menuOpen() const { return hookMenu_ || menu_.kind != MessageBox::kNotification && !menu_.buttons.empty(); }
     const MessageBox& menu() const { return menu_; }
+    const std::vector<uint32_t>& menuTopics() const { return menuTopics_; }  // kDialogue: tema de cada botón
+    // Compañeros (companions.cpp): si su paquete es seguir al jugador; ejecutar el guion de una INFO (f3info)
+    bool followsPlayer(uint32_t actor);
+    void teammateChanged(uint32_t actor, bool on);
+    // Funciones de guion de companions.cpp
+    void waitIn(uint32_t actor, uint32_t pkg, bool on);           // Wait / StopWaiting <paquete>
+    bool waitingIn(uint32_t actor, uint32_t pkg) const;
+    void enterTrigger(uint32_t trigger, uint32_t who);           // EnterTrigger: como si who entrara en la caja
+    bool isGreetingPlayer(uint32_t actor);                       // dice ahora un saludo al jugador
+    int groupMemberCount(uint32_t actor);                        // su grupo de combate (él y los suyos que luchan)
+    int groupTargetCount(uint32_t actor);                        // contra cuántos lucha ese grupo
+    void runInfoScript(const DialogInfo& in, uint32_t speaker);
+    void setScriptVar(uint32_t owner, uint32_t index, double v) { rt_.setRemoteVar(owner, index, v); }
+    void setQuestStage(uint32_t quest, int stage) { rt_.setStage(quest, uint16_t(stage)); }
+    void stopQuest(uint32_t quest) { rt_.stopQuest(quest); }
     const std::string& playerName() const { return playerName_; }
     // Un vídeo, con el mundo parado mientras dura (PlayBink, la introducción). false si la vista no puede.
     bool playVideo(const std::string& file);
@@ -360,6 +375,7 @@ public:
     std::vector<uint32_t> actorsInPlayerCell() override;
     int factionRank(uint32_t ref, uint32_t faction) override;
     int reaction(uint32_t a, uint32_t b) override;
+    bool isTeammate(uint32_t ref) override { return x_.teammates.count(ref) != 0; }
     bool isEssential(uint32_t ref) override;
     bool isGhost(uint32_t ref) override { return x_.ghosts.count(ref) != 0; }
     bool isUnconscious(uint32_t ref) override { return x_.unconscious.count(ref) != 0; }
@@ -497,6 +513,11 @@ private:
     std::vector<uint32_t> reading_;       // ref() en curso
     std::set<uint32_t> notRefs_;
     std::vector<uint32_t> hereRefs_;  // todas las de la celda o zona del jugador
+    // Compañeros (companions.cpp): objeto que va a buscar un personaje (paquete de buscar por tipo, Dogmeat)
+    std::map<uint32_t, uint32_t> fetching_;
+    std::map<uint32_t, uint32_t> waiting_;  // Wait: personaje -> paquete en el que espera (no se guarda)
+    uint32_t findItem(const RefState& a, const Package& p);
+    void fetchArrived(uint32_t actor);
     uint32_t areaWorld_ = 0;
 
     RefState* ref(uint32_t id);

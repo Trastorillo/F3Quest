@@ -6,6 +6,7 @@
 //       el arma y simula: el jugador apunta y dispara solo (o golpea si el arma es de cuerpo a cuerpo y se acerca),
 //       la IA ataca, se escribe cada golpe, muerte y la salud del jugador.
 //       --enemigo: mete al jugador en esa facción (CG04: Vault101SecurityEnemyFaction).
+//       --companero filtro: los que encajen son compañeros del jugador (SetPlayerTeammate): luchan a su lado.
 //       --precision: dispara a la cabeza y al tronco de cada uno y dice qué parte tocó.
 //       --animaciones: cada animación que empieza un personaje (fichero .kf) y dónde lleva el arma (mano o funda).
 //   f3info armas <Data> --nodo [--esqueleto ruta] kf...   dónde deja cada .kf el nodo Weapon (funda o mano)
@@ -31,6 +32,34 @@
 using namespace f3;
 
 namespace {
+
+// Lo mínimo del mundo para --companero: quiénes van con el jugador; lo demás, lo que ya sabe el combate
+struct TeammateQuery : WorldQuery {
+    CombatWorld* w = nullptr;
+    std::vector<uint32_t> mates;
+    bool refPos(uint32_t, float*) override { return false; }
+    uint32_t refBase(uint32_t) override { return 0; }
+    uint32_t refCell(uint32_t) override { return 0; }
+    bool refEnabled(uint32_t) override { return true; }
+    bool isActor(uint32_t) override { return true; }
+    uint32_t playerCell() override { return 0; }
+    std::vector<uint32_t> actorsInPlayerCell() override { return {}; }
+    std::vector<uint32_t> playerFactions;
+    int factionRank(uint32_t ref, uint32_t fac) override {
+        if (ref == kHookPlayerRef) return std::count(playerFactions.begin(), playerFactions.end(), fac) ? 0 : -1;
+        const Combatant* c = w->combatant(ref);
+        return c && std::count(c->factions.begin(), c->factions.end(), fac) ? 0 : -1;
+    }
+    double actorValue(uint32_t ref, int av) override {
+        const Combatant* c = av == 0 ? w->combatant(ref) : nullptr;
+        return c ? c->aggression : 0;
+    }
+    std::string editorId(uint32_t ref) override {
+        const Combatant* c = w->combatant(ref);
+        return c ? c->edid : ref == kHookPlayerRef ? "jugador" : std::string();
+    }
+    bool isTeammate(uint32_t ref) override { return std::find(mates.begin(), mates.end(), ref) != mates.end(); }
+};
 
 std::string lowerStr(std::string s) {
     for (char& c : s) c = char(std::tolower(uint8_t(c)));
@@ -161,7 +190,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
     std::string cellName = argv[3];
     float seconds = argc > 4 && argv[4][0] != '-' ? float(std::atof(argv[4])) : 30.0f;
     std::vector<std::string> enable;
-    std::string weapon = "Weap10mmPistol", enemyFaction, npcWeapon;
+    std::string weapon = "Weap10mmPistol", enemyFaction, npcWeapon, mate;
     int ammo = 60;
     bool character = false;  // --personaje: con habilidades, armadura y desgaste (CharacterSystem)
     bool still = false, precision = false, verbose = false, animLog = false;
@@ -173,6 +202,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
         else if (a == "--arma" && i + 1 < argc) weapon = argv[++i];
         else if (a == "--municion" && i + 1 < argc) ammo = std::atoi(argv[++i]);
         else if (a == "--enemigo" && i + 1 < argc) enemyFaction = argv[++i];
+        else if (a == "--companero" && i + 1 < argc) mate = lowerStr(argv[++i]);
         else if (a == "--quieto") still = true;
         else if (a == "--precision") precision = true;
         else if (a == "--detalle") verbose = true;
@@ -232,10 +262,18 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
             if (sl != std::string::npos) f = f.substr(sl + 6);
             std::printf("%6.2f     anim %s: %s (%s)\n", t, a.edid.c_str(), clip >= 0 && clip < kClipCount ? kClipNames[clip] : "?", f.c_str());
         };
+    TeammateQuery tq;
+    tq.w = &w;
     w.setScene(&sc, &cw);
-    if (const Record* pf = esm.byEditorId("PlayerFaction")) w.addToFaction(kHookPlayerRef, pf->formId, 0);
+    if (!mate.empty()) {
+        for (const Combatant& c : w.combatants())
+            if (lowerStr(c.edid).find(mate) != std::string::npos) tq.mates.push_back(c.ref), std::printf("compañero: %s\n", c.edid.c_str());
+        if (tq.mates.empty()) std::printf("ningún personaje encaja con %s\n", mate.c_str());
+        w.attach(&tq, nullptr, character ? &cs : nullptr);
+    }
+    if (const Record* pf = esm.byEditorId("PlayerFaction")) w.addToFaction(kHookPlayerRef, pf->formId, 0), tq.playerFactions.push_back(pf->formId);
     if (!enemyFaction.empty()) {
-        if (const Record* f = esm.byEditorId(enemyFaction)) w.addToFaction(kHookPlayerRef, f->formId, 0);
+        if (const Record* f = esm.byEditorId(enemyFaction)) w.addToFaction(kHookPlayerRef, f->formId, 0), tq.playerFactions.push_back(f->formId);
         else std::printf("no está la facción %s\n", enemyFaction.c_str());
     }
 
@@ -335,7 +373,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
         const Combatant* hidden = nullptr;
         float best = 1e18f, bestHidden = 1e18f;
         for (const Combatant& c : w.combatants()) {
-            if (c.off || c.state == Combatant::kDead || c.state == Combatant::kDown) continue;
+            if (c.off || c.state == Combatant::kDead || c.state == Combatant::kDown || tq.isTeammate(c.ref)) continue;
             if (!w.isInCombat(c.ref) && !w.hostileTo(c, kHookPlayerRef) && !(wanted(c) && !enable.empty())) continue;
             float dx = c.pos[0] - feet[0], dy = c.pos[1] - feet[1], d2 = dx * dx + dy * dy;
             float e1[3] = {feet[0], feet[1], feet[2] + 100}, e2[3] = {c.pos[0], c.pos[1], c.pos[2] + c.height * 0.5f};

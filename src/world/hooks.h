@@ -92,6 +92,8 @@ public:
     // Trato de a hacia b por sus facciones (FACT XNAM y SetEnemy/SetAlly): 0 neutral, 1 enemigo, 2 aliado, 3 amigo;
     // -1 si el mundo no lo sabe. El jugador y los suyos (SetPlayerTeammate) cuentan como aliados.
     virtual int reaction(uint32_t a, uint32_t b) { (void)a; (void)b; return -1; }
+    // Compañero del jugador (SetPlayerTeammate): lucha contra quien luche contra él
+    virtual bool isTeammate(uint32_t ref) { (void)ref; return false; }
     // a atacaría a b nada más verlo: por sus facciones y su agresividad (0 nunca, 1 a enemigos, 2 también a neutrales,
     // 3 a todos)
     bool hostile(uint32_t a, uint32_t b) {
@@ -305,8 +307,9 @@ public:
     virtual void setRestrained(uint32_t actor, bool on) { (void)actor; (void)on; }
     virtual bool isRestrained(uint32_t actor) { (void)actor; return false; }
     virtual bool lineOfSight(uint32_t a, uint32_t b) { (void)a; (void)b; return true; }
-    // Un personaje dispara su arma (FireWeapon, UseWeapon) hacia target (0: hacia delante)
-    virtual void fireWeapon(uint32_t actor, uint32_t weapon, uint32_t target) { (void)actor; (void)weapon; (void)target; }
+    // Un personaje dispara su arma (FireWeapon, UseWeapon) hacia target (0: hacia delante). Por defecto, sin
+    // combate de verdad: un personaje al que se dispara así cae (Charon y Ahzrukhal)
+    virtual void fireWeapon(uint32_t actor, uint32_t weapon, uint32_t target);
     // El jugador se ha quedado sin salud sin que nadie le pegue
     virtual void playerDies() { if (actors) actors->resetHealth(kHookPlayerRef), actors->restoreAV(kHookPlayerRef, 54, 1000); }
     // --- Funciones de guion del combate (hilo combate; por defecto no hacen nada)

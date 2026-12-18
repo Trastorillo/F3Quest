@@ -610,7 +610,9 @@ void GameWorld::tick(float dt) {
         if (quiet_ > 0.3f) {
             quiet_ = 0;
             const uint32_t who = conversation_;
-            if (hooks_.combat->isDead(who) || !enabled(who) || !openTopicMenu(who)) conversation_ = 0;
+            RefState* w = ref(who);
+            if (hooks_.combat->isDead(who) || !enabled(who) || !w || (!here(*w) && !speaksThrough(who)) || !openTopicMenu(who))
+                conversation_ = 0;
         }
     } else quiet_ = 0;
     runTriggers();
@@ -686,7 +688,10 @@ bool GameWorld::say(uint32_t speaker, uint32_t target, uint32_t topic) {
     // Hablar con un activador que habla (el interfono): se habla con quien está detrás (SetTalkingActivatorActor)
     if (RefState* tr = ref(target); tr && !tr->actor && tr->talkingActor) target = tr->talkingActor;
     for (const Talk& t : talks_)
-        if (t.speaker == speaker) return false;  // ya está hablando
+        if (t.speaker == speaker) {  // ya está hablando
+            log("  " + name(speaker) + " aún está diciendo " + name(t.info));
+            return false;
+        }
     RefState* s = ref(speaker);
     if (!s || !s->enabled) return false;
     if (!here(*s) && !speaksThrough(speaker)) return false;  // fuera de la celda del jugador: nada
@@ -792,8 +797,9 @@ void GameWorld::finishTalk(const Talk& t) {
     const bool amongActors = t.target && t.target != QuestRuntime::kPlayerRef;
     if (!amongActors) endPackage(t.speaker);
     bool inConversation = conversation_ == t.speaker && t.target == QuestRuntime::kPlayerRef;
-    if (inConversation && (in.flags & 0x01)) {  // adiós
+    if (inConversation && ((in.flags & 0x01) || t.topic == goodbyeTopic())) {  // adiós (o la frase del tema GOODBYE)
         conversation_ = 0;
+        log("  fin de la conversación con " + name(t.speaker));
         return;
     }
     if (inConversation && in.choices.empty()) {
@@ -825,6 +831,10 @@ void GameWorld::finishTalk(const Talk& t) {
     }
     // Opciones para el jugador (TCLT): los temas que el que habla puede contestar
     if (t.target != QuestRuntime::kPlayerRef || in.choices.empty() || (in.flags & 0x01)) return;
+    if (RefState* sp = ref(t.speaker); !sp || (!here(*sp) && !speaksThrough(t.speaker))) {  // ya no está aquí
+        if (conversation_ == t.speaker) conversation_ = 0;
+        return;
+    }
     MessageBox m;
     m.kind = MessageBox::kDialogue;
     m.title = ref(t.speaker) ? ref(t.speaker)->name : name(t.speaker);
@@ -963,6 +973,15 @@ void GameWorld::pressButton(int index) {
             conversation_ = 0;
             return;
         }
+        // El que hablaba ya no está aquí (un guion se ha llevado al jugador): se acaba la conversación
+        if (RefState* sp = ref(menuSpeaker_); !sp || (!here(*sp) && !speaksThrough(menuSpeaker_))) {
+            log("  " + name(menuSpeaker_) + " ya no está: se acaba la conversación");
+            conversation_ = 0;
+            return;
+        }
+        // Lo que estuviera diciendo por su cuenta (un saludo al pasar) se corta: ahora contesta al jugador
+        talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& k) { return k.speaker == menuSpeaker_; }),
+                     talks_.end());
         if (speechFails(menuSpeaker_, topic)) return;
         if (!say(menuSpeaker_, QuestRuntime::kPlayerRef, topic) && conversation_ == menuSpeaker_) openTopicMenu(menuSpeaker_);
         return;
@@ -2189,6 +2208,11 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
         default:
             // Buscar/usar un mueble por su base (PTDT 1) o por tipo (PTDT 2, 11 = muebles) cerca del sitio: el
             // libre más cercano (CG03: los alumnos se sientan en los pupitres de la clase)
+            if (p.type == kPackFind)  // un objeto que se coge (Dogmeat: armas, munición, químicos, comida)
+                if (uint32_t item = findItem(a, p)) {
+                    fetching_[a.ref] = item;
+                    return at(item);
+                }
             if (p.type == kPackFind && (p.targetType == 1 || (p.targetType == 2 && p.target == 11))) {
                 float c[3];
                 std::memcpy(c, a.pos, sizeof(c));
@@ -2261,7 +2285,7 @@ void GameWorld::runPackages(float dt) {
         bool talking = inScene(id);
         for (const Talk& k : talks_)
             if (k.speaker == id) talking = true;
-        if (talking) {
+        if (talking || waitingIn(id, a->current)) {  // Wait: parado en este paquete hasta StopWaiting
             stopWalking(id);
             continue;
         }
@@ -2337,6 +2361,9 @@ void GameWorld::runPackages(float dt) {
                 packageArrived(id, *p);
                 break;
             case kPackFind:
+                fetchArrived(id);
+                packageArrived(id, *p);
+                break;
             case kPackTravel:
             case kPackEscort:
                 packageArrived(id, *p);
@@ -2353,7 +2380,12 @@ void GameWorld::runPackages(float dt) {
                 float tx = tr->pos[0] - a->pos[0], ty = tr->pos[1] - a->pos[1];
                 float reach = std::max(150.0f, std::min(p->targetDist, 400.0f));
                 if (tx * tx + ty * ty > reach * reach) break;
-                if (to == QuestRuntime::kPlayerRef && (menuOpen() || conversation_ || !talks_.empty())) break;
+                // Al jugador: cuando nadie le esté hablando (lo que digan otros entre ellos, Cromwell predicando, no cuenta)
+                if (to == QuestRuntime::kPlayerRef &&
+                    (menuOpen() || conversation_ || std::any_of(talks_.begin(), talks_.end(), [](const Talk& k) {
+                         return k.target == QuestRuntime::kPlayerRef || k.speaker == QuestRuntime::kPlayerRef;
+                     })))
+                    break;
                 for (const Talk& k : talks_)
                     if (k.speaker == to) to = 0;  // el otro está hablando: luego
                 if (!to) break;
@@ -2362,6 +2394,13 @@ void GameWorld::runPackages(float dt) {
                 view_.moveRef(id, a->pos, a->rot);
                 uint32_t topic = p->topic ? p->topic : greetingTopic();
                 bool ok;
+                // Al jugador solo si tiene algo que decirle: sin frase (la de saludo ya dicha, "di una vez") el
+                // paquete se da por hecho, en vez de abrirle el menú de temas una y otra vez
+                if (to == QuestRuntime::kPlayerRef && !infoFor(topic, id, to)) {
+                    log("  " + name(id) + " no tiene nada que decir al jugador (" + name(a->current) + ")");
+                    packageArrived(id, *p);
+                    break;
+                }
                 if (to == QuestRuntime::kPlayerRef) ok = startConversation(id, topic);
                 else ok = say(id, to, topic);
                 if (ok) a->talkPackage = a->current;
@@ -2411,6 +2450,7 @@ bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {
     RefState* s = ref(speaker);
     // Un personaje o un activador que habla (TACT: interfonos, ordenadores)
     if (!s || !s->enabled || (!s->actor && s->baseType != fourcc("TACT")) || hooks_.combat->isDead(speaker)) return false;
+    if (!here(*s) && !speaksThrough(speaker)) return false;  // no está donde el jugador
     for (const Talk& t : talks_)
         // Está hablando con otro, o le están hablando a él: no se le interrumpe
         if (t.speaker == speaker || (t.target == speaker && t.speaker != QuestRuntime::kPlayerRef)) return false;
@@ -2425,6 +2465,14 @@ bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {
 // Temas que el jugador puede sacar con este personaje: los de tipo "Topic" de las misiones activas que no son
 // solo respuestas (TCLT) de otra INFO, con alguna INFO que este personaje pueda decir. Y "adiós".
 bool GameWorld::openTopicMenu(uint32_t speaker) {
+    // Ya no está donde el jugador (un guion se lo ha llevado, o la partida se guardó a mitad de charla): se acaba
+    if (RefState* sp = ref(speaker); !sp || (!here(*sp) && !speaksThrough(speaker))) {
+        if (conversation_ == speaker) conversation_ = 0;
+        return false;
+    }
+    // Aún dice una frase (la de abrir el inventario, al volver de él): el menú, cuando acabe (lo abre tick)
+    for (const Talk& t : talks_)
+        if (t.speaker == speaker && conversation_ == speaker) return true;
     if (choiceTopics_.empty())
         for (const auto& [id, in] : db_.infos)
             for (uint32_t c : in.choices) choiceTopics_.insert(c);

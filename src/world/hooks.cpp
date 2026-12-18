@@ -229,4 +229,9 @@ void CombatHooks::kill(uint32_t ref, uint32_t killer) {
 
 void CombatHooks::resurrect(uint32_t ref) { dead_.erase(ref); }
 
+void CombatHooks::fireWeapon(uint32_t actor, uint32_t weapon, uint32_t target) {
+    (void)weapon;
+    if (target && target != kHookPlayerRef && query && query->isActor(target) && !isDead(target)) kill(target, actor);
+}
+
 }  // namespace f3
