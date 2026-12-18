@@ -39,6 +39,17 @@ struct CombatEffect {
     float end[3] = {0, 0, 0};  // trazadora: punto final
     float age = 0, life = 0.06f;
     float size = 6;            // unidades
+    // Modelo del juego para el efecto (NAM1 del proyectil para el fogonazo, MODL del IPCT para el impacto); vacío:
+    // la vista pinta una mancha
+    std::string model;
+    bool bug = false;          // sangre de bicho (otra textura de respaldo)
+};
+
+// Arma que lleva un personaje, para pintarla: modelo del WEAP y dónde está (en la mano o en la funda)
+struct HeldWeapon {
+    const CellScene* scene = nullptr;
+    std::string model;         // MODL del arma ("Weapons\1HandPistol\10mmPistol.NIF")
+    float m[16];               // modelo -> mundo (columnas, como Placement::m)
 };
 
 // Lo que hace el jugador en este fotograma (las gafas o la simulación de f3info)
@@ -84,8 +95,21 @@ struct Combatant {
     std::shared_ptr<const CombatAnimSet> anims;
     CombatAnimState anim;
     bool driven = false;             // el combate lleva su esqueleto (si no, el reposo de la escena)
+    // Arma en la mano o en la funda
+    bool weaponOut = false;          // sacada (o saliendo)
+    int weaponNode = -1;             // nodo Weapon del esqueleto
+    int holsterNode = -1;            // hueso del que cuelga la funda (pelvis, o espalda con armas largas)
+    NifXform holster;                // arma respecto a ese hueso cuando está guardada (último fotograma de guardarla)
+    bool weaponShown = false;        // weaponM vale (se ha posado este personaje)
+    float weaponM[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    int rounds = 0;                  // balas en el cargador (personajes con arma de fuego)
+    // Lo que hizo este fotograma (para elegir la animación)
+    float yawBefore = 0;
+    float moveDir[2] = {0, 0};
+    float strafeTime = 0, strafeSide = 1;
+    float blockTime = 0;             // se cubre con el arma
     // Estado
-    enum State { kIdle, kChase, kMelee, kShoot, kCover, kFlee, kDown, kDead } state = kIdle;
+    enum State { kIdle, kChase, kMelee, kShoot, kCover, kFlee, kDown, kDead, kBlock } state = kIdle;
     float stateTime = 0, think = 0, attackCd = 0, hitStun = 0;
     bool attackHitDone = false;
     int burst = 0;
@@ -140,6 +164,8 @@ public:
     float health(uint32_t ref) const;
     void setHealth(uint32_t ref, float h);
     void addToFaction(uint32_t ref, uint32_t faction, int rank);  // sin WorldQuery (f3info)
+    // Cambia el arma de un personaje (sus animaciones, la funda y el cargador van con ella). false si no puede.
+    bool setActorWeapon(uint32_t ref, uint32_t weapon);
 
     // --- Jugador
     bool equipPlayerWeapon(uint32_t weap);  // false si no es un arma
@@ -159,7 +185,16 @@ public:
     // --- Para pintar
     // Pose del esqueleto (espacio del actor) de una colocación que lleva el combate. false: la de siempre.
     bool actorPose(const CellScene* scene, int placement, std::vector<NifXform>& world);
+    // La pose con la que se ha pintado (la de actorPose o la de reposo de la escena): con ella se coloca el arma
+    void notePose(const CellScene* scene, int placement, const std::vector<NifXform>& world);
+    // Armas de los personajes que se ven (las que se han posado con notePose), en la mano o en la funda
+    void heldWeapons(std::vector<HeldWeapon>& out) const;
     const std::vector<CombatEffect>& effects() const { return effects_; }
+    // Gesto del arma del jugador (para la mano en VR): retroceso 0-1 (baja solo) y recarga 0-1 (-1: no recarga)
+    float playerRecoil() const { return recoil_; }
+    float playerReloadProgress() const;
+    // El jugador está dando un golpe con un arma de cuerpo a cuerpo (los que pelean con porra se cubren)
+    bool playerSwinging() const { return swingLeft_ > 0; }
 
     // --- Salida (sonidos, vibración, que el mundo sepa que alguien se movió)
     std::function<void(uint32_t soun, const float* pos)> onSound;    // pos nullptr: 2D
@@ -191,7 +226,13 @@ public:
     void meleeStrike(Combatant& a, uint32_t target);   // en el fotograma del golpe
     void rangedShot(Combatant& a, uint32_t target);
     void shoot(Combatant& a, const WeaponStats& w, uint32_t target, const float aimAt[3]);
-    void playClip(Combatant& a, int clip, bool loop, float rate = 1, float fade = 0.2f);
+    void playClip(Combatant& a, int clip, bool loop, float rate = 1, float fade = 0.2f, bool restart = false);
+    // Personas con arma: la saca (animación) si no la tiene en la mano. true mientras dura la animación.
+    bool drawWeapon(Combatant& a);
+    // La guarda (animación); true mientras dura
+    bool holsterWeapon(Combatant& a);
+    // Recarga de un personaje con arma de fuego (animación y cargador lleno al acabar)
+    void reloadActor(Combatant& a);
     // Hacia dónde andar para llegar a 'to' (navegación del mundo): dirección en dx, dy. Si no hay camino, recto.
     void steer(const Combatant& a, const float to[3], float& dx, float& dy);
     void sound(uint32_t soun, const float* pos) { if (soun && onSound) onSound(soun, pos); }
@@ -200,6 +241,8 @@ public:
     std::vector<Combatant>& all() { return actors_; }
     float playerPos(int i) const { return input_.feet[i]; }
     void say(const std::string& s) { if (log) log(s); }
+    // Diagnóstico de animaciones (f3info combate --animaciones): cada animación que empieza un personaje
+    std::function<void(const Combatant& a, int clip, const std::string& file)> onClip;
     void beginCombat(Combatant& a, uint32_t target);    // como startCombat, sin buscar
     float clockSeconds() const { return clock_; }
 
@@ -238,7 +281,14 @@ private:
     float strike(uint32_t attacker, uint32_t target, uint32_t weapon, bool melee, float damage, float critDamage,
                  float critChance, float& limb);
     void assistFriends(const Combatant& victim, uint32_t attacker);
-    void effect(CombatEffect::Kind k, const float p[3], const float d[3], float life, float size);
+    CombatEffect& effect(CombatEffect::Kind k, const float p[3], const float d[3], float life, float size);
+    // Sonido y efecto del impacto en una pared o un objeto (según su material) o en un personaje
+    void wallImpact(const float p[3], const float n[3], uint32_t impactData, const CellScene* scene, int placement);
+    void bodyImpact(const float p[3], const float back[3], uint32_t impactData, const Combatant& c);
+    ImpactMaterial materialAt(const CellScene* scene, int placement);
+    Combatant* byPlacement(const CellScene* scene, int placement);
+    void rebuildIndex();
+    void setupHolster(Combatant& c, const ActorRig& rig);
     void restWorld(const Combatant& c, std::vector<NifXform>& world);
     int playerAmmoCount() const;
     void useAmmo(int n);
@@ -249,6 +299,8 @@ private:
     struct Area { CellScene* scene; CollisionWorld* cw; };
     std::vector<Area> areas_;
     std::vector<Combatant> actors_;
+    std::map<std::pair<const CellScene*, int>, size_t> index_;     // colocación -> actors_
+    std::map<std::pair<const CellScene*, int>, int> materials_;    // modelo -> ImpactMaterial
     std::map<uint32_t, std::map<uint32_t, int>> relOverride_;  // facción -> otra -> reacción (SetEnemy/SetAlly)
     std::map<uint32_t, std::map<uint32_t, int>> extraFactions_; // AddToFaction sin WorldQuery
     std::set<uint32_t> restrained_;
@@ -275,6 +327,7 @@ private:
     float swingLeft_ = 0, swingCd_ = 0;
     bool swingHit_ = false;
     float swingSpeed_ = 0;
+    float recoil_ = 0;
 };
 
 }  // namespace f3

@@ -51,9 +51,16 @@ de combate; rendimiento y paisaje en el de exterior. Cada uno en su rama, sobre 
 
 ### Combate
 
-1. Los NPC disparan, recargan, giran, se cubren y sacan el arma sin animación, y **no llevan el arma en la mano**.
-2. El jugador no tiene retroceso ni gesto de recarga.
-3. Impactos al azar, sangre y fogonazos sencillos, todas las paredes suenan a metal, la muerte de la cucaracha es inventada.
+Hecho en la rama `claude/combate-f4b3ec` y probado en el PC (`f3info combate ... --animaciones`); el APK compila;
+**falta verlo en las gafas**: arma de los NPC en la mano y en la funda, animaciones de sacar, guardar, disparar,
+recargar, girar, paso lateral y atrás, cubrirse; caídas al morir (los muertos ya no se levantan); retroceso y gesto de
+recarga del jugador; fogonazos e impactos con los modelos del juego; sangre visible; sonido del impacto según el material.
+
+1. Material del impacto adivinado por los nombres del modelo y sus texturas (no hay física de Havok).
+2. Sin sonidos de recarga (van en las marcas de texto de los .kf), sin casquillos ni marcas en las paredes, sin
+   apuntar arriba y abajo (aimup/aimdown), sin ataques fuertes ni de salto.
+3. Las criaturas no tienen otras animaciones de muerte que las de su carpeta; la cucaracha cae con la de levantarse
+   al revés. Sin ragdoll.
 
 ### Fuera del Refugio (nada de esto probado en las gafas)
 
@@ -68,3 +75,28 @@ de combate; rendimiento y paisaje en el de exterior. Cada uno en su rama, sobre 
    en el PC; comprobar en las gafas que se entra andando).
 6. Controles desactivados por un guion: fuera del Refugio no se bloquean (por si alguno no los devuelve).
 7. Sonido: pasos y reverberación.
+
+### Juego completo (repaso del 18 dic. 2026)
+
+Guiones: de las 286 funciones que llaman los guiones del juego y de los 5 DLC (`f3info opall <esm>`), el motor
+conoce todas las del juego base; faltan 17 opcodes sin nombre, todos de los DLC. Pero unas 60 se conocen y no hacen
+nada (lista `NOOP` en `src/world/world_funcs.cpp`); de ahí salen varios de estos huecos.
+
+1. **DLC**: solo se carga `Fallout3.esm`. Faltan Anchorage, The Pitt, Broken Steel, Point Lookout y Mothership Zeta
+   (cargar varios ESM con sus índices de formID, BSA de cada uno, y sus 17 funciones propias).
+2. **Final del juego**: Purificador (MQ11), diapositivas del final con su narración y su vídeo; con Broken Steel,
+   seguir jugando después.
+3. **V.A.T.S.**: no existe (en VR, una pausa con lista de partes del cuerpo y probabilidad).
+4. **Explosivos**: granadas y minas (lanzar, detectar, desactivar), explosiones con daño en área, misiles, Fat Man.
+5. **Cuerpos**: desmembramiento, miembros tullidos (el daño por parte del cuerpo ya existe), ragdoll, empujones
+   (PushActorAway), montones de ceniza y de baba de las armas de energía.
+6. **Compañeros**: Dogmeat y los seguidores contratables (seguir, esperar, órdenes, su inventario, karma).
+7. **Delitos y sigilo**: robar, carterista, allanamiento, testigos, recompensas; ventajas Mister Sandman y Caníbal.
+8. **Agua y nadar**: nadar, bucear, radiación del agua, ahogarse.
+9. **Muerte del jugador**: pantalla de muerte y cargar la última partida; un menú de cargar partida.
+10. **Sonido**: pasos según el suelo, reverberación de interiores, radios colocadas en el mundo, sonidos de recarga.
+11. Lo que ya está en «Comienzo», «Combate» y «Fuera del Refugio» de arriba.
+
+Lo que sí está (ver `tools/f3sistemas.cpp`, prueba en el PC): inventario, efectos, medicinas, adicción, radiación,
+niveles y ventajas, cerraduras, terminales, comercio, reparar, esperar, dormir, mapa, viaje rápido, radio del Pip-Boy,
+guardar y cargar, clima y hora.

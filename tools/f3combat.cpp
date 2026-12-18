@@ -7,6 +7,9 @@
 //       la IA ataca, se escribe cada golpe, muerte y la salud del jugador.
 //       --enemigo: mete al jugador en esa facción (CG04: Vault101SecurityEnemyFaction).
 //       --precision: dispara a la cabeza y al tronco de cada uno y dice qué parte tocó.
+//       --animaciones: cada animación que empieza un personaje (fichero .kf) y dónde lleva el arma (mano o funda).
+//   f3info armas <Data> --nodo [--esqueleto ruta] kf...   dónde deja cada .kf el nodo Weapon (funda o mano)
+//   f3info armas <Data> --modelo nif...                    formas y texturas de un modelo de efecto
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -75,6 +78,67 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
     if (argc < 3) return 2;
     std::string dir = argv[2];
 
+    if (cmd == "armas" && argc > 3 && std::string(argv[3]) == "--modelo") {
+        // Lo que se lee de un modelo de efecto (fogonazo, impacto): formas, texturas y mezcla
+        EsmFile esm;
+        GameData gd;
+        if (!openData(dir, esm, gd)) return 1;
+        for (int i = 4; i < argc; ++i) {
+            std::vector<uint8_t> bytes;
+            NifModel m;
+            std::string why, p = BsaArchive::normalize(argv[i]);
+            if (p.rfind("meshes\\", 0) != 0) p = "meshes\\" + p;
+            if (!gd.read(p, bytes) || !loadNif(bytes.data(), bytes.size(), m, &why)) { std::printf("%s: %s\n", p.c_str(), why.c_str()); continue; }
+            std::printf("%s: %zu formas, %zu nodos\n", p.c_str(), m.shapes.size(), m.nodes.size());
+            for (const NifShape& s : m.shapes)
+                std::printf("  %zu vértices, %zu índices, textura %s, mezcla %d (%d,%d), alfa %d, sin luz %d\n", s.positions.size() / 3,
+                            s.indices.size(), s.diffuse.c_str(), int(s.alphaBlend), int(s.blendSrc), int(s.blendDst),
+                            int(s.alphaTest), int(s.unlit));
+        }
+        return 0;
+    }
+    if (cmd == "armas" && argc > 3 && std::string(argv[3]) == "--nodo") {
+        // Dónde deja cada animación el nodo Weapon (respecto a la pelvis y a la mano derecha), al principio y al final:
+        // así se ve si la animación lleva el arma a la funda o a la mano
+        EsmFile esm;
+        GameData gd;
+        if (!openData(dir, esm, gd)) return 1;
+        std::vector<uint8_t> bytes;
+        NifModel skel;
+        std::string skelPath = "meshes\\characters\\_male\\skeleton.nif";
+        for (int i = 4; i < argc; ++i)
+            if (std::string(argv[i]) == "--esqueleto" && i + 1 < argc) skelPath = argv[++i];
+        if (!gd.read(skelPath, bytes) || !loadNif(bytes.data(), bytes.size(), skel)) { std::printf("sin %s\n", skelPath.c_str()); return 1; }
+        int wn = skel.findNode("Weapon"), hand = skel.findNode("Bip01 R Hand"), pelvis = skel.findNode("Bip01 Pelvis");
+        std::printf("Weapon %d (cuelga de %s), mano %d, pelvis %d\n", wn,
+                    wn >= 0 && skel.nodes[size_t(wn)].parent >= 0 ? skel.nodes[size_t(skel.nodes[size_t(wn)].parent)].name.c_str() : "-",
+                    hand, pelvis);
+        for (const auto& n : skel.nodes)
+            if (n.name.rfind("Bip01", 0) != 0) std::printf("  nodo %s (de %s)\n", n.name.c_str(), n.parent >= 0 ? skel.nodes[size_t(n.parent)].name.c_str() : "-");
+        for (int i = 4; i < argc; ++i) {
+            std::string a = argv[i];
+            if (a == "--esqueleto") { ++i; continue; }
+            std::string path = a.rfind("meshes", 0) != 0 ? "meshes\\characters\\_male\\" + a : a;
+            KfAnim kf;
+            if (!gd.read(path, bytes) || !loadKf(bytes.data(), bytes.size(), kf)) { std::printf("%-40s no está\n", a.c_str()); continue; }
+            for (float f : {0.0f, 0.5f, 1.0f}) {
+                std::map<std::string, KfKey> pose;
+                kf.sample(kf.duration * f, pose);
+                std::vector<NifXform> world;
+                poseSkeleton(skel, pose, world);
+                auto at = [&](int n, int k) { return n >= 0 && size_t(n) < world.size() ? world[size_t(n)].t[k] : 0.0f; };
+                float dh = 0;
+                for (int k = 0; k < 3; ++k) dh += (at(wn, k) - at(hand, k)) * (at(wn, k) - at(hand, k));
+                // Arriba del nodo raíz del esqueleto (Bip01): para ver si un cuerpo está boca arriba
+                int root = skel.findNode("Bip01");
+                float up = pelvis >= 0 ? world[size_t(pelvis)].r[8] : 0;  // eje Z de la pelvis hacia arriba
+                std::printf("%-34s %3.0f%% (%.2f s) arma (%6.1f %6.1f %6.1f), a %5.1f de la mano; raíz z %.0f, pelvis z %.1f, Z pelvis %.2f %.2f %.2f\n",
+                            a.c_str(), f * 100, kf.duration, at(wn, 0) - at(pelvis, 0), at(wn, 1) - at(pelvis, 1),
+                            at(wn, 2) - at(pelvis, 2), std::sqrt(dh), at(root, 2), at(pelvis, 2), world[size_t(pelvis)].r[2], world[size_t(pelvis)].r[5], up);
+            }
+        }
+        return 0;
+    }
     if (cmd == "armas") {
         EsmFile esm;
         std::string err;
@@ -99,7 +163,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
     std::string weapon = "Weap10mmPistol", enemyFaction, npcWeapon;
     int ammo = 60;
     bool character = false;  // --personaje: con habilidades, armadura y desgaste (CharacterSystem)
-    bool still = false, precision = false, verbose = false;
+    bool still = false, precision = false, verbose = false, animLog = false;
     for (int i = 4; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--activar" && i + 1 < argc) enable.push_back(lowerStr(argv[++i]));
@@ -109,6 +173,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
         else if (a == "--quieto") still = true;
         else if (a == "--precision") precision = true;
         else if (a == "--detalle") verbose = true;
+        else if (a == "--animaciones") animLog = true;
         else if (a == "--personaje") character = true;
         else if (a == "--arma-npc" && i + 1 < argc) npcWeapon = argv[++i];
     }
@@ -143,6 +208,19 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
         w.attach(nullptr, nullptr, &cs);
         if (const Record* wp = esm.byEditorId(weapon)) cs.addItem(kHookPlayerRef, wp->formId, 1, true), cs.equipItem(kHookPlayerRef, wp->formId, false, true);
     }
+    static const char* kClipNames[] = {"reposo de combate", "andar", "correr", "ataque", "golpe recibido", "muerte", "recarga",
+                                       "reposo", "sacar arma", "guardar arma", "girar izq.", "girar der.", "paso izq.",
+                                       "paso der.", "atrás", "cubrirse", "golpe parado", "andar (arma guardada)",
+                                       "correr (arma guardada)", "levantarse"};
+    int clipsSeen = 0;
+    if (animLog)
+        w.onClip = [&](const Combatant& a, int clip, const std::string& file) {
+            ++clipsSeen;
+            std::string f = file;
+            size_t sl = f.rfind("_male\\");
+            if (sl != std::string::npos) f = f.substr(sl + 6);
+            std::printf("%6.2f     anim %s: %s (%s)\n", t, a.edid.c_str(), clip >= 0 && clip < kClipCount ? kClipNames[clip] : "?", f.c_str());
+        };
     w.setScene(&sc, &cw);
     if (const Record* pf = esm.byEditorId("PlayerFaction")) w.addToFaction(kHookPlayerRef, pf->formId, 0);
     if (!enemyFaction.empty()) {
@@ -156,8 +234,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
             if (!c0.creature && !enable.empty())
                 for (const std::string& f : enable)
                     if (lowerStr(c0.edid).find(f) != std::string::npos) {
-                        Combatant* c = w.combatant(c0.ref);
-                        c->hasWeapon = readWeapon(esm, npcWeapon, c->weapon);
+                        if (const Record* nw = esm.byEditorId(npcWeapon)) w.setActorWeapon(c0.ref, nw->formId);
                     }
     // Quiénes hay
     int active = 0;
@@ -301,6 +378,22 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
         }
         w.playerInput(in);
         w.tick(dt);
+        // Como en las gafas: la pose con la que se pinta cada personaje coloca su arma (mano o funda)
+        std::vector<NifXform> pose;
+        for (const Combatant& c : w.combatants()) {
+            if (c.off || c.placement < 0) continue;
+            const Placement& p = sc.placements[size_t(c.placement)];
+            int ri = p.model >= 0 && size_t(p.model) < sc.modelRig.size() ? sc.modelRig[size_t(p.model)] : -1;
+            if (ri < 0) continue;
+            if (!w.actorPose(&sc, c.placement, pose)) rigWorld(sc.rigs[size_t(ri)], t + p.animPhase, pose);
+            w.notePose(&sc, c.placement, pose);
+            if (animLog && c.weaponShown && std::fmod(t, 3.0f) < dt) {
+                // Dónde va el arma respecto a los pies, y si es la mano
+                const float* m = c.weaponM;
+                std::printf("%6.2f     arma de %s %s: (%.0f, %.0f, %.0f) respecto a los pies\n", t, c.edid.c_str(),
+                            c.weaponOut ? "en la mano" : "guardada", m[12] - c.pos[0], m[13] - c.pos[1], m[14] - c.pos[2]);
+            }
+        }
         if (verbose && std::fmod(t, 2.0f) < dt) {
             for (const Combatant& c : w.combatants()) {
                 if (c.off || c.state == Combatant::kDead) continue;
@@ -328,6 +421,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
     }
     if (character)
         std::printf("arma del jugador al %.1f%%\n", double(w.playerWeapon() ? cs.itemCondition(kHookPlayerRef, w.playerWeapon()->formId) : 0) * 100);
+    if (animLog) std::printf("%d animaciones empezadas\n", clipsSeen);
     std::printf("fin: %d muertos, %d vivos; jugador con %.0f de %.0f; %d gatillazos, cargador %d + %d; %d sonidos, %d vibraciones\n",
                 dead, alive, w.playerHealth(), w.playerMaxHealth(), shots, w.clip(), w.reserve(), sounds, haptics);
     return 0;

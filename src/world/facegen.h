@@ -49,6 +49,7 @@ struct ActorLook {
     uint32_t race = 0;
     bool female = false;
     uint32_t hair = 0, eyes = 0;
+    std::vector<uint32_t> headParts;  // PNAM: HDPT extra (barba, cejas...)
     bool hasHairColor = false;
     float hairColor[3] = {1, 1, 1};
     bool hasFace = false;  // trae FGGS/FGGA/FGTS (si no, se usan los de la raza)
@@ -73,6 +74,13 @@ struct RaceInfo {
 bool readRace(const EsmFile& esm, uint32_t race, RaceInfo& out);
 // Razas jugables (las que salen en el editor), en el orden del ESM
 std::vector<uint32_t> playableRaces(const EsmFile& esm);
+// Barbas: partes de la cabeza (HDPT) cuyo EDID empieza por "Beard" (las cejas de viejo con barba, "EyebrowOld...",
+// son cejas). playableBeards: las que tienen DATA bit 0 (jugable), en el orden del ESM.
+bool isBeard(const EsmFile& esm, uint32_t hdpt);
+std::vector<uint32_t> playableBeards(const EsmFile& esm);
+// Al cambiar de sexo: las partes con versión de hombre y de mujer (EDID acabado en M / F, como EyebrowM y
+// EyebrowF) pasan a la del otro sexo
+void swapSexParts(const EsmFile& esm, std::vector<uint32_t>& parts, bool female);
 
 // ------------------------------------------------------------------ formatos
 
@@ -133,6 +141,10 @@ private:
 // Deforma con el EGM las formas de un modelo recién cargado (antes de posarlo): las que tienen tantos vértices
 // como el EGM o menos (los del .tri sin los de modificador). Las normales giran con la superficie. Devuelve cuántas formas ha cambiado.
 int applyFaceGeometry(const Egm& egm, const FaceGenCoords& c, NifModel& m);
+
+// Ruta del .egm del pelo: los NIF de pelo traen dos formas ("NoHat" y "Hat") y cada una su .egm al lado
+// (<pelo>nohat.egm, <pelo>hat.egm). Devuelve el .nif ficticio cuyo .egm toca (para FaceGenLibrary::egm).
+std::string hairEgmModel(const std::string& hairModel, bool hat);
 
 // Mapa de detalle de la cara (RGB, fila 0 arriba, 128 = sin cambio), del tamaño del EGT.
 // Primero el ya hecho del juego (facemods) si npcFormId != 0 y existe; si no, con el EGT de la cabeza.

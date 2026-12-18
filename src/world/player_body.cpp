@@ -629,10 +629,34 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         // Objetivo en el espacio del actor: rotación de la mano y posición de la muñeca
         float gripA[9], handR[9];
         const bool armed = h == 1 && in.weaponDrawn && b.hasWeapon();
-        mul(rootInv.r, in.handRot[h], gripA);
+        // Retroceso y recarga: se gira y se mueve el agarre (en su espacio: X a un lado, el cañón va por
+        // F = (0, -sin p, -cos p), como en loadPlayerWeapon) antes de poner la mano en él
+        float gripRot[9], gripPos[3];
+        std::memcpy(gripRot, in.handRot[h], sizeof(gripRot));
+        std::memcpy(gripPos, in.handPos[h], sizeof(gripPos));
+        if (armed && (in.weaponKick > 0.001f || in.weaponReload >= 0)) {
+            const float kHandPitch = 0.6f;
+            const V3 barrelF{0, -std::sin(kHandPitch), -std::cos(kHandPitch)};
+            float bump = in.weaponReload >= 0 ? std::sin(3.14159265f * std::clamp(in.weaponReload, 0.0f, 1.0f)) : 0.0f;
+            float pitch = 0.22f * in.weaponKick - 0.65f * bump;  // + el cañón sube
+            float roll = 0.55f * bump;                           // gira el arma hacia dentro
+            float rx[9], rf[9], tmp[9], loc[9];
+            rotAxis(V3{1, 0, 0}, pitch, rx);
+            rotAxis(barrelF, roll, rf);
+            mul(rx, rf, loc);
+            mul(in.handRot[h], loc, tmp);
+            std::memcpy(gripRot, tmp, sizeof(gripRot));
+            V3 fw = apply(in.handRot[h], barrelF);
+            const float back = 2.5f * in.weaponKick + 4.0f * bump;
+            gripPos[0] -= fw.x * back;
+            gripPos[1] -= fw.y * back;
+            gripPos[2] -= fw.z * back;
+            gripPos[2] -= 7.0f * bump;
+        }
+        mul(rootInv.r, gripRot, gripA);
         mul(gripA, armed ? b.gripToHandWeapon : b.gripToHand[h], handR);
         float gp[3];
-        rootInv.apply(in.handPos[h], gp);
+        rootInv.apply(gripPos, gp);
         V3 palmA = apply(handR, v3(b.palm[h])) * act[size_t(H)].s;
         V3 W = v3(gp) - palmA;
 

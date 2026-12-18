@@ -18,6 +18,7 @@ add_library(f3data STATIC
     src/world/idle.cpp
     src/world/facegen.cpp
     src/world/face_editor.cpp
+    src/world/face_anim.cpp
     src/world/player_body.cpp
     src/world/exterior.cpp
     src/world/weather.cpp

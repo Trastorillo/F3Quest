@@ -1,9 +1,13 @@
 #include "face_editor.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <mutex>
+#include <utility>
 
 #include "data/esm.h"
 #include "world/cell.h"
@@ -11,19 +15,139 @@
 namespace f3 {
 namespace {
 
-struct HairColor {
-    const char* name;
-    float rgb[3];
-};
-const HairColor kHairColors[] = {
-    {"Natural", {1.0f, 1.0f, 1.0f}},       {"Negro", {0.10f, 0.09f, 0.08f}},
-    {"Castano oscuro", {0.22f, 0.15f, 0.10f}}, {"Castano", {0.38f, 0.25f, 0.15f}},
-    {"Castano claro", {0.55f, 0.40f, 0.26f}},  {"Rubio oscuro", {0.70f, 0.56f, 0.36f}},
-    {"Rubio", {0.86f, 0.74f, 0.50f}},      {"Pelirrojo", {0.58f, 0.24f, 0.10f}},
-    {"Cobrizo", {0.72f, 0.38f, 0.18f}},    {"Gris", {0.55f, 0.55f, 0.55f}},
-    {"Blanco", {0.85f, 0.85f, 0.82f}},
+// Nombres en español de los controles de facegen\si.ctl (en minúsculas el original)
+const std::pair<const char*, const char*> kControlNames[] = {
+    {"brow ridge - high / low", "Arco de las cejas - alto / bajo"},
+    {"brow ridge inner - up / down", "Arco de las cejas, interior - arriba / abajo"},
+    {"brow ridge outer - up / down", "Arco de las cejas, exterior - arriba / abajo"},
+    {"cheekbones - low / high", "Pómulos - bajos / altos"},
+    {"cheekbones - shallow / pronounced", "Pómulos - planos / marcados"},
+    {"cheekbones - thin / wide", "Pómulos - estrechos / anchos"},
+    {"cheeks - concave / convex", "Mejillas - hundidas / abultadas"},
+    {"cheeks - round / gaunt", "Mejillas - redondas / chupadas"},
+    {"chin - forward / backward", "Barbilla - adelantada / atrasada"},
+    {"chin - pronounced / recessed", "Barbilla - marcada / hundida"},
+    {"chin - retracted / jutting", "Barbilla - metida / saliente"},
+    {"chin - shallow / deep", "Barbilla - plana / profunda"},
+    {"chin - small / large", "Barbilla - pequeña / grande"},
+    {"chin - tall / short", "Barbilla - alta / baja"},
+    {"chin - wide / thin", "Barbilla - ancha / estrecha"},
+    {"eyes - down / up", "Ojos - abajo / arriba"},
+    {"eyes - small / large", "Ojos - pequeños / grandes"},
+    {"eyes - tilt inward / outward", "Ojos - inclinados hacia dentro / hacia fuera"},
+    {"eyes - together / apart", "Ojos - juntos / separados"},
+    {"face - brow-nose-chin ratio", "Cara - proporción cejas-nariz-barbilla"},
+    {"face - forehead-sellion-nose ratio", "Cara - proporción frente-entrecejo-nariz"},
+    {"face - heavy / light", "Cara - pesada / ligera"},
+    {"face - round / gaunt", "Cara - redonda / chupada"},
+    {"face - thin / wide", "Cara - estrecha / ancha"},
+    {"forehead - small / large", "Frente - pequeña / grande"},
+    {"forehead - tall / short", "Frente - alta / baja"},
+    {"forehead - tilt forward / back", "Frente - inclinada hacia delante / hacia atrás"},
+    {"jaw - retracted / jutting", "Mandíbula - metida / saliente"},
+    {"jaw - wide / thin", "Mandíbula - ancha / estrecha"},
+    {"jaw-neck slope high / low", "Mandíbula-cuello - pendiente alta / baja"},
+    {"jawline - concave / convex", "Línea de la mandíbula - cóncava / convexa"},
+    {"mouth - drawn / pursed", "Boca - estirada / fruncida"},
+    {"mouth - happy / sad", "Boca - alegre / triste"},
+    {"mouth - high / low", "Boca - alta / baja"},
+    {"mouth - lips deflated / inflated", "Boca - labios finos / gruesos"},
+    {"mouth - lips large / small", "Boca - labios grandes / pequeños"},
+    {"mouth - lips puckered / retracted", "Boca - labios hacia fuera / hacia dentro"},
+    {"mouth - protruding / retracted", "Boca - saliente / metida"},
+    {"mouth - tilt up / down", "Boca - inclinada hacia arriba / hacia abajo"},
+    {"mouth - underbite / overbite", "Boca - mandíbula adelantada / atrasada"},
+    {"mouth-chin distance - short / long", "Distancia boca-barbilla - corta / larga"},
+    {"nose - bridge shallow / deep", "Nariz - puente plano / marcado"},
+    {"nose - bridge short / long", "Nariz - puente corto / largo"},
+    {"nose - down / up", "Nariz - abajo / arriba"},
+    {"nose - flat / pointed", "Nariz - chata / puntiaguda"},
+    {"nose - nostril tilt down / up", "Nariz - fosas inclinadas hacia abajo / arriba"},
+    {"nose - nostrils small / large", "Nariz - fosas pequeñas / grandes"},
+    {"nose - nostrils wide / thin", "Nariz - fosas anchas / estrechas"},
+    {"nose - region concave / convex", "Nariz - zona cóncava / convexa"},
+    {"nose - sellion down / up", "Nariz - entrecejo abajo / arriba"},
+    {"nose - sellion shallow / deep", "Nariz - entrecejo plano / hundido"},
+    {"nose - sellion thin / wide", "Nariz - entrecejo estrecho / ancho"},
+    {"nose - short / long", "Nariz - corta / larga"},
+    {"nose - tilt down / up", "Nariz - inclinada hacia abajo / arriba"},
+    {"temples - thin / wide", "Sienes - estrechas / anchas"},
+    {"beard flushed / pale", "Barba - sonrosada / pálida"},
+    {"beard light / dark", "Barba - clara / oscura"},
+    {"beard cheeks light / dark", "Barba de las mejillas - clara / oscura"},
+    {"beard circle light / dark", "Barba en círculo - clara / oscura"},
+    {"beard goatee light / dark", "Perilla - clara / oscura"},
+    {"beard moustache light / dark", "Bigote - claro / oscuro"},
+    {"cheek blush light / red", "Colorete - suave / rojo"},
+    {"eye sockets bruised / bright", "Cuencas de los ojos - amoratadas / claras"},
+    {"eye sockets dark / light", "Cuencas de los ojos - oscuras / claras"},
+    {"eyebrows dark / light", "Cejas - oscuras / claras"},
+    {"eyebrows low / high", "Cejas - bajas / altas"},
+    {"eyebrows thick / thin", "Cejas - gruesas / finas"},
+    {"eyebrows very thin / thick", "Cejas - muy finas / gruesas"},
+    {"eyebrows lower light / dark", "Cejas, parte de abajo - clara / oscura"},
+    {"eyebrows outer light / dark", "Cejas, parte de fuera - clara / oscura"},
+    {"eyebrows upper dark / light", "Cejas, parte de arriba - oscura / clara"},
+    {"eyelids light / dark", "Párpados - claros / oscuros"},
+    {"eyelids pale / red", "Párpados - pálidos / rojos"},
+    {"eyeliner light / dark", "Raya de los ojos - suave / oscura"},
+    {"eyeshadow light / dark", "Sombra de ojos - suave / oscura"},
+    {"eyes dark brown / light blue", "Ojos - marrón oscuro / azul claro"},
+    {"eyes whites dim / bright", "Blanco de los ojos - apagado / brillante"},
+    {"lips flushed / pale", "Labios - sonrosados / pálidos"},
+    {"lipstick dark red / light blue", "Pintalabios - rojo oscuro / azul claro"},
+    {"lipstick dark blue / light red", "Pintalabios - azul oscuro / rojo claro"},
+    {"naso labial lines light / dark", "Surcos de la nariz a la boca - suaves / marcados"},
+    {"nares small / large", "Fosas nasales - pequeñas / grandes"},
+    {"nose pale / red", "Nariz - pálida / roja"},
+    {"skin flushed / pale", "Piel - sonrosada / pálida"},
+    {"skin shade dark / light", "Piel - oscura / clara"},
+    {"skin tint orange / blue", "Tono de piel - naranja / azul"},
+    {"skin tint purple / yellow", "Tono de piel - morado / amarillo"},
+    {"skin tint red / green", "Tono de piel - rojo / verde"},
+    {"brow ridge - forward axis twist", "Arco de las cejas - giro hacia delante"},
+    {"cheekbones - protrusion asymmetry", "Pómulos - uno más saliente"},
+    {"chin - chin axis twist", "Barbilla - giro sobre sí misma"},
+    {"chin - forward axis twist", "Barbilla - giro hacia delante"},
+    {"chin - transverse shift", "Barbilla - desplazada a un lado"},
+    {"eyes - height disparity", "Ojos - uno más alto"},
+    {"eyes - transverse shift", "Ojos - desplazados a un lado"},
+    {"face - coronal bend", "Cara - doblada a un lado"},
+    {"face - coronal shear", "Cara - torcida a un lado"},
+    {"face - vertical axis twist", "Cara - girada"},
+    {"forehead - forward axis twist", "Frente - giro hacia delante"},
+    {"mouth - corners transverse shift", "Boca - comisuras desplazadas"},
+    {"mouth - forward axis twist", "Boca - giro hacia delante"},
+    {"mouth - transverse shift", "Boca - desplazada a un lado"},
+    {"mouth - twist and shift", "Boca - girada y desplazada"},
+    {"mouth-nose - coronal shear", "Boca y nariz - torcidas a un lado"},
+    {"mouth-nose - transverse shift", "Boca y nariz - desplazadas a un lado"},
+    {"nose - bridge transverse shift", "Nariz - puente desplazado"},
+    {"nose - frontal axis twist", "Nariz - giro de frente"},
+    {"nose - sellion transverse shift", "Nariz - entrecejo desplazado"},
+    {"nose - tip transverse shift", "Nariz - punta desplazada"},
+    {"nose - transverse shift", "Nariz - desplazada a un lado"},
+    {"nose - vertical axis twist", "Nariz - girada"},
+    {"nose region - frontal axis twist", "Zona de la nariz - giro de frente"},
+    {"nostrils - frontal axis twist", "Fosas nasales - giro de frente"},
+    {"nostrils - transverse shift", "Fosas nasales - desplazadas"},
 };
 
+// Nombre de un color de pelo según su tono (RGB 0-255)
+std::string toneName(const float c[3]) {
+    float r = c[0] * 255, g = c[1] * 255, b = c[2] * 255;
+    float mx = std::max({r, g, b}), mn = std::min({r, g, b});
+    float sat = mx > 0 ? (mx - mn) / mx : 0;
+    if (mx < 30) return "Negro";
+    if (sat < 0.14f) return mx < 70 ? "Negro grisáceo" : mx < 130 ? "Gris oscuro" : mx < 190 ? "Gris" : "Canoso";
+    if (r > g * 1.45f && r - b > 50 && mx >= 90) return mx < 110 ? "Caoba" : mx < 170 ? "Pelirrojo" : "Cobrizo";
+    if (mx < 55) return "Castaño muy oscuro";
+    if (mx < 90) return "Castaño oscuro";
+    if (mx < 130) return "Castaño";
+    if (mx < 175) return "Castaño claro";
+    if (mx < 210) return "Rubio oscuro";
+    return "Rubio";
+}
 
 // Normal(0, 1) con una semilla fija (Box-Muller sobre un generador lineal)
 struct Rng {
@@ -40,18 +164,98 @@ struct Rng {
 
 }  // namespace
 
-int hairColorCount() { return int(sizeof(kHairColors) / sizeof(kHairColors[0])); }
+std::string spanishControlName(const std::string& name) {
+    std::string l = name;
+    for (char& ch : l) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+    for (const auto& [en, es] : kControlNames)
+        if (l == en) return es;
+    return name;
+}
 
-void hairColor(int i, float out[3], const char** name) {
-    i = std::clamp(i, 0, hairColorCount() - 1);
-    std::memcpy(out, kHairColors[i].rgb, sizeof(float) * 3);
-    if (name) *name = kHairColors[i].name;
+const std::vector<HairTone>& hairTones(const EsmFile& esm) {
+    static std::mutex mu;
+    static const EsmFile* forEsm = nullptr;
+    static std::vector<HairTone> tones;
+    std::lock_guard<std::mutex> lk(mu);
+    if (forEsm == &esm && !tones.empty()) return tones;
+    forEsm = &esm;
+    tones.clear();
+    tones.push_back({"Natural", {1, 1, 1}, 0});
+    // HCLR de todos los NPC_, agrupados: cada color se suma al grupo más parecido (distancia < 30 en 0-255) o
+    // abre uno nuevo; se quedan los 20 grupos con más NPC
+    struct Group { double sum[3] = {0, 0, 0}; int n = 0; float c[3] = {0, 0, 0}; };
+    std::vector<Group> groups;
+    for (const Record& r : esm.records()) {
+        if (r.type != fourcc("NPC_")) continue;
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (!esm.subRecords(r, subs, scratch)) continue;
+        for (const SubRecord& s : subs) {
+            if (s.type != fourcc("HCLR") || s.size < 3) continue;
+            float c[3] = {float(s.data[0]), float(s.data[1]), float(s.data[2])};
+            Group* best = nullptr;
+            float bestD = 30 * 30;
+            for (Group& g : groups) {
+                float d = 0;
+                for (int k = 0; k < 3; ++k) d += (g.c[k] - c[k]) * (g.c[k] - c[k]);
+                if (d < bestD) { bestD = d; best = &g; }
+            }
+            if (!best) { groups.emplace_back(); best = &groups.back(); }
+            best->n++;
+            for (int k = 0; k < 3; ++k) {
+                best->sum[k] += c[k];
+                best->c[k] = float(best->sum[k] / best->n);
+            }
+            break;
+        }
+    }
+    std::sort(groups.begin(), groups.end(), [](const Group& a, const Group& b) { return a.n > b.n; });
+    if (groups.size() > 20) groups.resize(20);
+    auto lum = [](const Group& g) { return 0.3f * g.c[0] + 0.59f * g.c[1] + 0.11f * g.c[2]; };
+    std::sort(groups.begin(), groups.end(), [&](const Group& a, const Group& b) { return lum(a) < lum(b); });
+    std::map<std::string, int> seen;
+    for (const Group& g : groups) {
+        HairTone t;
+        for (int k = 0; k < 3; ++k) t.rgb[k] = g.c[k] / 255.0f;
+        t.npcs = g.n;
+        t.name = toneName(t.rgb);
+        if (int n = ++seen[t.name]; n > 1) t.name += " " + std::to_string(n);
+        tones.push_back(t);
+    }
+    return tones;
 }
 
 FaceEditor::FaceEditor(const EsmFile& esm, const GameData& gd) : esm_(esm), gd_(gd) {
     ctl_ = FaceGenLibrary::get().controls(gd_);
     races_ = playableRaces(esm_);
+    beards_ = playableBeards(esm_);
+    hairTones(esm_);
     buildRows();
+}
+
+uint32_t FaceEditor::beard() const {
+    for (uint32_t h : look_.headParts)
+        if (isBeard(esm_, h)) return h;
+    return 0;
+}
+
+void FaceEditor::setBeard(uint32_t hdpt) {
+    auto& v = look_.headParts;
+    v.erase(std::remove_if(v.begin(), v.end(), [&](uint32_t h) { return isBeard(esm_, h); }), v.end());
+    if (hdpt) v.push_back(hdpt);
+}
+
+int FaceEditor::nearestHairColor() const {
+    if (!look_.hasHairColor) return 0;
+    const auto& tones = hairTones(esm_);
+    int best = 0;
+    float bestD = 1e9f;
+    for (size_t i = 1; i < tones.size(); ++i) {
+        float d = 0;
+        for (int k = 0; k < 3; ++k) d += (tones[i].rgb[k] - look_.hairColor[k]) * (tones[i].rgb[k] - look_.hairColor[k]);
+        if (d < bestD) { bestD = d; best = int(i); }
+    }
+    return best;
 }
 
 void FaceEditor::buildRows() {
@@ -62,15 +266,16 @@ void FaceEditor::buildRows() {
     rows_.push_back({Kind::kPreset, -1, "Cara"});
     rows_.push_back({Kind::kHair, -1, "Pelo"});
     rows_.push_back({Kind::kHairColor, -1, "Color del pelo"});
+    rows_.push_back({Kind::kBeard, -1, "Barba"});
     rows_.push_back({Kind::kEyes, -1, "Ojos"});
     rows_.push_back({Kind::kDone, -1, "Hecho"});
     if (!ctl_) return;
     rows_.push_back({Kind::kHeader, -1, "FORMA DE LA CARA"});
-    for (size_t i = 0; i < ctl_->gs.size(); ++i) rows_.push_back({Kind::kGeoSym, int(i), ctl_->gs[i].name});
+    for (size_t i = 0; i < ctl_->gs.size(); ++i) rows_.push_back({Kind::kGeoSym, int(i), spanishControlName(ctl_->gs[i].name)});
     rows_.push_back({Kind::kHeader, -1, "TONO Y DETALLES"});
-    for (size_t i = 0; i < ctl_->ts.size(); ++i) rows_.push_back({Kind::kTexSym, int(i), ctl_->ts[i].name});
-    rows_.push_back({Kind::kHeader, -1, "ASIMETRIA"});
-    for (size_t i = 0; i < ctl_->ga.size(); ++i) rows_.push_back({Kind::kGeoAsym, int(i), ctl_->ga[i].name});
+    for (size_t i = 0; i < ctl_->ts.size(); ++i) rows_.push_back({Kind::kTexSym, int(i), spanishControlName(ctl_->ts[i].name)});
+    rows_.push_back({Kind::kHeader, -1, "ASIMETRÍA"});
+    for (size_t i = 0; i < ctl_->ga.size(); ++i) rows_.push_back({Kind::kGeoAsym, int(i), spanishControlName(ctl_->ga[i].name)});
     rows_.push_back({Kind::kDone, -1, "Hecho"});
 }
 
@@ -79,7 +284,8 @@ void FaceEditor::begin(const ActorLook& look) {
     if (!look_.race && !races_.empty()) look_.race = races_.front();
     if (!look_.hasFace) resetFace();
     fixHairAndEyes();
-    hairColor_ = 0;
+    // El color que ya lleva (no se pierde al abrir el editor): el de la paleta más parecido, para moverse desde ahí
+    hairColor_ = nearestHairColor();
     preset_ = 0;
     sel_ = 1;
     ++rev_;
@@ -145,10 +351,14 @@ std::string FaceEditor::valueText(size_t row) const {
             return buf;
         case Kind::kHair: return nameOf(look_.hair);
         case Kind::kHairColor: {
-            const char* n = "";
-            float c[3];
-            hairColor(hairColor_, c, &n);
-            return n;
+            const auto& tones = hairTones(esm_);
+            if (hairColor_ <= 0 || size_t(hairColor_) >= tones.size()) return look_.hasHairColor ? "El suyo" : "Natural";
+            return tones[size_t(hairColor_)].name;
+        }
+        case Kind::kBeard: {
+            if (look_.female) return "-";
+            uint32_t b = beard();
+            return b ? nameOf(b) : "Ninguna";
         }
         case Kind::kEyes: return nameOf(look_.eyes);
         case Kind::kGeoSym:
@@ -199,6 +409,8 @@ bool FaceEditor::change(int dir) {
         }
         case Kind::kSex:
             look_.female = !look_.female;
+            if (look_.female) setBeard(0);
+            swapSexParts(esm_, look_.headParts, look_.female);  // cejas de hombre <-> de mujer
             resetFace();
             preset_ = 0;
             fixHairAndEyes();
@@ -222,10 +434,21 @@ bool FaceEditor::change(int dir) {
             break;
         }
         case Kind::kHairColor: {
-            int n = hairColorCount();
+            const auto& tones = hairTones(esm_);
+            int n = int(tones.size());
             hairColor_ = ((hairColor_ + dir) % n + n) % n;
             look_.hasHairColor = hairColor_ != 0;
-            hairColor(hairColor_, look_.hairColor);
+            std::memcpy(look_.hairColor, tones[size_t(hairColor_)].rgb, sizeof(look_.hairColor));
+            break;
+        }
+        case Kind::kBeard: {
+            if (look_.female || beards_.empty()) return false;
+            // Ninguna y después las del juego, en orden
+            std::vector<uint32_t> opts{0};
+            opts.insert(opts.end(), beards_.begin(), beards_.end());
+            uint32_t next = cycle(opts, beard(), dir);
+            if (next == beard()) return false;
+            setBeard(next);
             break;
         }
         case Kind::kEyes: {

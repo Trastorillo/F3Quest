@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "data/esm.h"
 
@@ -55,6 +56,7 @@ struct WeaponStats {
     float animMult = 1, reach = 1;
     uint8_t flags1 = 0;          // 0x02 automática, 0x04 mira telescópica...
     uint8_t ammoUse = 1;         // balas por disparo
+    uint8_t reloadAnim = 0;      // animación de recarga: 0 = A (1hpreloada.kf), 1 = B...
     float minSpread = 0, spread = 0;  // grados
     uint32_t projectileId = 0;
     int numProjectiles = 1;
@@ -98,5 +100,14 @@ enum ImpactMaterial { kMatStone, kMatDirt, kMatGrass, kMatGlass, kMatMetal, kMat
                       kMatWater, kMatHollowMetal, kMatOrganicBug, kMatOrganicGlow, kMatCount };
 // SOUN del impacto (0 si no hay). Lee IPDS -> IPCT -> SNAM.
 uint32_t impactSound(const EsmFile& esm, uint32_t impactData, ImpactMaterial m);
+// Impacto completo (IPCT): sonido y modelo del efecto ("Effects\ImpactBallisticBlood01.NIF"), vacío si no hay
+struct ImpactInfo {
+    uint32_t sound = 0;
+    std::string model;
+};
+ImpactInfo impactInfo(const EsmFile& esm, uint32_t impactData, ImpactMaterial m);
+// Material de lo que toca un disparo, por los nombres del modelo y de sus texturas (sin la física de Havok no se sabe
+// mejor): metal, madera, cristal, tela, tierra, piedra...
+ImpactMaterial guessMaterial(const std::string& model, const std::vector<std::string>& textures);
 
 }  // namespace f3
