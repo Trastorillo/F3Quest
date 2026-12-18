@@ -3,6 +3,7 @@
 // opciones que llevan a contratarlo (las que acaban en SetPlayerTeammate 1); después le sigue al cruzar una puerta,
 // espera, cambia de táctica, intercambia y se le despide. Cada comprobación dice OK o MAL.
 // Si una condición del juego no deja contratarlo (karma, chapas, una misión), se dice cuál y se fuerza con --forzar.
+// --limites: al revés, con el karma que no quiere o con otro seguidor ya contratado no se le tiene que poder contratar.
 // Aquí solo hay EditorID; los textos y los datos son los del usuario.
 #include <algorithm>
 #include <cstdlib>
@@ -73,11 +74,12 @@ const Companion kAll[] = {
 int companerosCommand(int argc, char** argv) {
     if (argc < 4) return 2;
     std::string only;
-    bool force = false, verbose = false;
+    bool force = false, verbose = false, limits = false;
     for (int i = 4; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--forzar") force = true;
         else if (a == "--detalle") verbose = true;
+        else if (a == "--limites") limits = true;
         else only = a;
     }
     EsmFile esm;
@@ -135,10 +137,44 @@ int companerosCommand(int argc, char** argv) {
 
     const uint16_t opMoveTo = opOf("MoveTo");
     int tested = 0;
+    // Lo que se prueba: cada compañero entero, o con --limites lo que le impide ir con el jugador (el karma que no
+    // quiere, otro seguidor ya contratado): entonces no se le tiene que poder contratar
+    struct Trial {
+        Companion c;
+        std::string why;  // vacío: contratarle y todo lo demás
+        std::vector<std::string> steps;
+    };
+    std::vector<Trial> trials;
     for (const Companion& c : kAll) {
+        std::vector<std::string> base(c.setup.begin(), c.setup.end());
+        if (!limits) {
+            trials.push_back({c, "", base});
+            continue;
+        }
+        for (const std::string& st : base)
+            if (st.rfind("karma:", 0) == 0) {
+                const int k = std::atoi(st.c_str() + 6);
+                for (int other : {1000, 0, -1000}) {
+                    if ((k > 0) == (other > 0) && (k < 0) == (other < 0)) continue;
+                    std::vector<std::string> v = base;
+                    for (std::string& x : v)
+                        if (x == st) x = "karma:" + std::to_string(other);
+                    trials.push_back({c, "karma " + std::to_string(other), v});
+                }
+            }
+        // Dogmeat va aparte del otro seguidor; el diálogo de Fawkes en Raven Rock (FollowersHireFawkes) no lo mira,
+        // así que en el juego también se le contrata con otro
+        if (std::string(c.label) != "Dogmeat" && std::string(c.label) != "Fawkes") {
+            std::vector<std::string> v = base;
+            v.insert(v.begin(), "var:Followers:24:1");
+            trials.push_back({c, "ya hay otro seguidor", v});
+        }
+    }
+    for (const Trial& trial : trials) {
+        const Companion& c = trial.c;
         if (!only.empty() && only != c.label) continue;
         const uint32_t who = F(c.ref);
-        std::printf("== %s (%s)\n", c.label, c.ref);
+        std::printf("== %s (%s)%s\n", c.label, c.ref, trial.why.empty() ? "" : (" con " + trial.why).c_str());
         if (!who) { check("está en el ESM", false); continue; }
         ++tested;
         View view;
@@ -257,7 +293,8 @@ int companerosCommand(int argc, char** argv) {
                     world.pressButton(int(world.menu().buttons.size()) - 1);
             }
         }
-        for (const char* step : c.setup) {
+        for (const std::string& stepText : trial.steps) {
+            const char* step = stepText.c_str();
             std::vector<std::string> f;
             for (std::string x = step; ; ) {
                 const size_t k = x.find(':');
@@ -318,6 +355,10 @@ int companerosCommand(int argc, char** argv) {
                         if (mine && !teammate()) world.runInfoScript(in, who);
                     }
             run(1);
+        }
+        if (!trial.why.empty()) {
+            check("no se le puede contratar", !teammate(), "paquete " + N(world.currentPackage(who)));
+            continue;
         }
         check("se le contrata hablando", teammate(), "paquete " + N(world.currentPackage(who)));
         if (!teammate()) continue;
