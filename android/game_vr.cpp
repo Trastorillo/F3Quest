@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <future>
 #include <thread>
 
@@ -24,7 +25,7 @@ namespace {
 // Lienzos: subtítulos (abajo), menú (al frente) y avisos (arriba)
 constexpr int kSubW = 768, kSubH = 144;
 constexpr int kMenuW = 640, kMenuH = 400;
-constexpr int kNoteW = 640, kNoteH = 96;
+constexpr int kNoteW = 640, kNoteH = 176;  // hasta 8 líneas por página
 constexpr int kAimW = 640, kAimH = 34;  // nombre de lo que se mira
 const uint8_t kPaper[4] = {0, 0, 0, 170};
 const uint8_t kMenuPaper[4] = {6, 28, 12, 235};
@@ -79,10 +80,27 @@ struct GameVr::Impl : public f3::GameView {
     float deathLeft = 0;
     bool exitAsked = false;      // se acabó la historia: al cerrar el último mensaje, al menú del principio
 
+    // Avisos en cola: uno detrás de otro, y los largos por páginas de 8 líneas
+    std::deque<std::pair<std::string, float>> notes;
     void notice(const std::string& t) {
-        note = t;
-        noteLeft = 4;
+        std::vector<std::string> lines = vrtext::wrap(vrtext::plain(t), kNoteW / 12 - 2);
+        for (size_t i = 0; i < lines.size(); i += 8) {
+            std::string page;
+            for (size_t k = i; k < std::min(lines.size(), i + 8); ++k) page += (page.empty() ? "" : "\n") + lines[k];
+            notes.push_back({page, std::clamp(1.5f + float(page.size()) * 0.05f, 3.0f, 10.0f)});
+        }
+        if (notes.size() > 6) notes.erase(notes.begin(), notes.end() - 6);  // no quedarse atrás
+        if (noteLeft <= 0) nextNote();
+    }
+    void nextNote() {
         noteDirty = true;
+        if (notes.empty()) {
+            noteLeft = 0;
+            return;
+        }
+        note = notes.front().first;
+        noteLeft = notes.front().second;
+        notes.pop_front();
     }
     void waitWrite() {
         if (writing.valid()) writing.get();
@@ -120,6 +138,70 @@ struct GameVr::Impl : public f3::GameView {
     std::string note;
     float noteLeft = 0;
     int selected = 0;
+    // Teclado del nombre (ShowNameMenu): letras en filas de 10 y una fila de teclas anchas
+    bool naming = false;
+    std::string nameText;
+    std::function<void(const std::string&)> nameDone;
+    int keyRow = 0, keyCol = 0;
+    bool stickXLatched = false;
+    static constexpr const char* kKeys[3] = {"ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ-' ."};
+    static constexpr const char* kWide[3] = {"BORRAR", "ESPACIO", "ACEPTAR"};
+    bool askName(const std::string& now, std::function<void(const std::string&)> done) override {
+        naming = true;
+        nameText = now;
+        nameDone = std::move(done);
+        keyRow = keyCol = 0;
+        selectLatched = true;
+        anchorSet = false;
+        menuDirty = true;
+        return true;
+    }
+    void pressKey() {
+        if (keyRow == 3) {
+            if (keyCol == 0 && !nameText.empty()) nameText.pop_back();
+            else if (keyCol == 1 && !nameText.empty() && nameText.back() != ' ' && nameText.size() < 20) nameText += ' ';
+            else if (keyCol == 2) {
+                while (!nameText.empty() && nameText.back() == ' ') nameText.pop_back();
+                if (nameText.empty()) return;  // sin nombre no se sale
+                naming = false;
+                auto d = std::move(nameDone);
+                nameDone = nullptr;
+                if (d) d(nameText);
+            }
+        } else if (nameText.size() < 20) {
+            char c = kKeys[keyRow][keyCol];
+            // Mayúscula al principio de cada palabra
+            if (c >= 'A' && c <= 'Z' && !nameText.empty() && nameText.back() != ' ' && nameText.back() != '-') c = char(c - 'A' + 'a');
+            nameText += c;
+        }
+        menuDirty = true;
+    }
+    void drawName() {
+        menuCanvas.fill(0, 0, kMenuW, kMenuH, kMenuPaper);
+        menuCanvas.fill(0, 0, kMenuW, 3, kInk);
+        menuCanvas.fill(0, kMenuH - 3, kMenuW, kMenuH, kInk);
+        menuCanvas.text(14, 14, "TU NOMBRE", kName);
+        menuCanvas.fill(14, 44, kMenuW - 14, 74, kPaper);
+        menuCanvas.text(22, 52, nameText + "_", kWhite);
+        const int cw = (kMenuW - 28) / 10, top = 96, rh = 56;
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 10; ++c) {
+                const bool sel = keyRow == r && keyCol == c;
+                const int x = 14 + c * cw, y = top + r * rh;
+                if (sel) menuCanvas.fill(x + 2, y, x + cw - 2, y + rh - 8, kInk);
+                const char k = kKeys[r][c];
+                menuCanvas.text(x + cw / 2 - 6, y + 14, k == ' ' ? std::string("_") : std::string(1, k), sel ? kMenuPaper : kInk);
+            }
+        const int ww = (kMenuW - 28) / 3, y = top + 3 * rh;
+        for (int c = 0; c < 3; ++c) {
+            const bool sel = keyRow == 3 && keyCol == c;
+            const int x = 14 + c * ww;
+            if (sel) menuCanvas.fill(x + 2, y, x + ww - 2, y + rh - 8, kInk);
+            const std::string t = kWide[c];
+            menuCanvas.text(x + ww / 2 - int(t.size()) * 6, y + 14, t, sel ? kMenuPaper : kInk);
+        }
+        menuCanvas.text(14, kMenuH - 22, "STICK: MOVER   A O GATILLO: PULSAR", kInk);
+    }
     bool subDirty = false, menuDirty = false, noteDirty = false;
     bool selectLatched = true, stickLatched = false;
     float anchorYaw = 0;
@@ -152,6 +234,9 @@ struct GameVr::Impl : public f3::GameView {
     }
     void seat(uint32_t ref, uint32_t furniture, int place, float pos[3], float rot[3]) override {
         if (owner->onSeat) owner->onSeat(ref, furniture, place, pos, rot);
+    }
+    bool playVideo(const std::string& file, std::function<void()> done) override {
+        return owner->onPlayVideo && owner->onPlayVideo(file, std::move(done));
     }
     void imageEffect(uint32_t imad, const std::string&, bool on) override {
         if (owner->onImageEffect) owner->onImageEffect(imad, on);
@@ -213,9 +298,7 @@ struct GameVr::Impl : public f3::GameView {
     bool radioBusy() override { return f3a::radioBusy(); }
     void showMessage(const f3::MessageBox& m) override {
         if (m.kind == f3::MessageBox::kNotification) {
-            note = m.title.empty() ? m.text : m.text.empty() ? m.title : m.title + ": " + m.text;
-            noteLeft = 6;
-            noteDirty = true;
+            notice(m.title.empty() ? m.text : m.text.empty() ? m.title : m.title + ": " + m.text);
             return;
         }
         selected = 0;
@@ -238,6 +321,10 @@ struct GameVr::Impl : public f3::GameView {
     }
     void drawMenu() {
         menuCanvas.resize(kMenuW, kMenuH);
+        if (naming) {
+            drawName();
+            return;
+        }
         if (!world || !world->menuOpen()) return;
         const f3::MessageBox& m = world->menu();
         menuCanvas.fill(0, 0, kMenuW, kMenuH, kMenuPaper);
@@ -265,8 +352,12 @@ struct GameVr::Impl : public f3::GameView {
     void drawNote() {
         noteCanvas.resize(kNoteW, kNoteH);
         if (noteLeft <= 0 || note.empty()) return;
-        std::vector<std::string> lines = vrtext::wrap(vrtext::plain(note), kNoteW / 12 - 2);
-        int n = std::min<int>(int(lines.size()), 4);
+        std::vector<std::string> lines;
+        for (size_t a = 0, b; a <= note.size(); a = b + 1) {  // ya viene partido en líneas
+            b = std::min(note.find('\n', a), note.size());
+            lines.push_back(note.substr(a, b - a));
+        }
+        int n = std::min<int>(int(lines.size()), 8);
         noteCanvas.fill(0, 0, kNoteW, 12 + n * 20, kPaper);
         for (int i = 0; i < n; ++i) noteCanvas.text(12, 8 + i * 20, lines[size_t(i)], kInk);
     }
@@ -455,6 +546,7 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
             s.failed = true;
         } else {
             GLOGI("partida: nueva partida en %s", s.cell.c_str());
+            s.world->playVideo("Fallout INTRO Vsk.bik");  // la introducción, como al elegir Partida nueva
         }
     }
     if (!s.world) return;
@@ -480,8 +572,25 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
         s.saveAsked = false;
         s.saveTo(s.wantSave, false);
     }
-    // Menú: el stick mueve la selección, A o el gatillo aceptan
-    if (w.menuOpen()) {
+    // Teclado del nombre: el stick mueve por las teclas
+    if (s.naming) {
+        const bool up = in.stickY > 0.6f, down = in.stickY < -0.6f, left = in.stickX < -0.6f, right = in.stickX > 0.6f;
+        if ((up || down) && !s.stickLatched) {
+            const int cols = s.keyRow == 3 ? 3 : 10;
+            const float at = (float(s.keyCol) + 0.5f) / float(cols);
+            s.keyRow = (s.keyRow + (down ? 1 : 3)) % 4;
+            s.keyCol = std::min(int(at * float(s.keyRow == 3 ? 3 : 10)), s.keyRow == 3 ? 2 : 9);
+            s.menuDirty = true;
+        }
+        if ((left || right) && !s.stickXLatched) {
+            const int cols = s.keyRow == 3 ? 3 : 10;
+            s.keyCol = (s.keyCol + (right ? 1 : cols - 1)) % cols;
+            s.menuDirty = true;
+        }
+        s.stickLatched = up || down;
+        s.stickXLatched = left || right;
+        if (in.select && !s.selectLatched) s.pressKey();
+    } else if (w.menuOpen()) {  // Menú: el stick mueve la selección, A o el gatillo aceptan
         int n = int(w.menu().buttons.size());
         bool up = in.stickY > 0.6f, down = in.stickY < -0.6f;
         if ((up || down) && !s.stickLatched && n > 0) {
@@ -509,7 +618,7 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
     }
     if (s.noteLeft > 0) {
         s.noteLeft -= dt;
-        if (s.noteLeft <= 0) s.noteDirty = true;
+        if (s.noteLeft <= 0) s.nextNote();
     }
     // Los paneles siguen a la cabeza con calma: solo giran si se mira a más de 35° de ellos
     float hy = headYaw(head.orientation);
@@ -544,13 +653,13 @@ void GameVr::draw(const float eyeVp[16]) {
         mul(eyeVp, model, mvp);
         s.aimPanel.draw(mvp);
     }
-    if (s.world->menuOpen()) {
+    if (s.naming || (s.world->menuOpen() && !s.world->menu().buttons.empty())) {
         s.panelModel(0.9f, 0.9f * kMenuH / kMenuW, 1.2f, -0.05f, model);
         mul(eyeVp, model, mvp);
         s.menuPanel.draw(mvp);
     }
     if (s.noteLeft > 0) {
-        s.panelModel(0.9f, 0.9f * kNoteH / kNoteW, 1.5f, 0.35f, model);
+        s.panelModel(0.9f, 0.9f * kNoteH / kNoteW, 1.5f, 0.42f, model);
         mul(eyeVp, model, mvp);
         s.notePanel.draw(mvp);
     }

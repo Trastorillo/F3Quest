@@ -19,6 +19,7 @@ CMAKE = SDK / "cmake" / "3.31.6" / "bin"
 OUT = ROOT / "build-android"
 APK = ROOT / "dist" / "F3Quest.apk"
 OPENXR_SO = ROOT / "third_party" / "openxr_loader_1.1.63" / "jni" / "arm64-v8a" / "libopenxr_loader.so"
+FFMPEG_SO = [ROOT / "third_party" / "ffmpeg_7.1.1_bink" / "lib" / "arm64-v8a" / f"lib{n}.so" for n in ("avutil", "avcodec", "avformat")]
 EXE = ".exe" if os.name == "nt" else ""
 BAT = ".bat" if os.name == "nt" else ""
 
@@ -66,7 +67,7 @@ def main():
         for item in zin.infolist():
             zout.writestr(item, zin.read(item.filename))
         zout.write(dex / "classes.dex", "classes.dex", compress_type=zipfile.ZIP_DEFLATED)
-        for lib in (so, OPENXR_SO):
+        for lib in (so, OPENXR_SO, *FFMPEG_SO):
             zout.write(lib, f"lib/arm64-v8a/{lib.name}", compress_type=zipfile.ZIP_DEFLATED)
     aligned = OUT / "aligned.apk"
     run(BT / f"zipalign{EXE}", "-f", "-p", "4", unaligned, aligned)

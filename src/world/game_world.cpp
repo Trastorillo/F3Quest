@@ -517,7 +517,11 @@ void GameWorld::syncView(const std::vector<uint32_t>& refs) {
             view_.moveRef(id, s.pos, s.rot);
         }
         if (s.open) view_.setOpenState(id, true);
-        if (s.actor && s.sittingOn) view_.sit(id, s.sittingOn);
+        if (s.actor && s.sittingOn) {
+            redrawing_ = true;  // ya estaba sentado: la vista no tiene que verle sentarse
+            view_.sit(id, s.sittingOn);
+            redrawing_ = false;
+        }
         if (s.actor && hooks_.combat->isDead(id)) view_.actorDied(id);
     }
 }
@@ -847,7 +851,57 @@ void GameWorld::finishTalk(const Talk& t) {
 
 // ---------------------------------------------------------------- menús
 
-void GameWorld::openMenu(const MessageBox& m) {
+bool GameWorld::playVideo(const std::string& path) {
+    if (hookMenu_ || path.empty()) return false;
+    std::string file = path;
+    if (size_t sl = file.find_last_of("\\/"); sl != std::string::npos) file = file.substr(sl + 1);
+    if (file.size() < 4 || lower(file.substr(file.size() - 4)) != ".bik") file += ".bik";
+    hookMenu_ = true;
+    if (view_.playVideo(file, [this, file] {
+            hookMenu_ = false;
+            log("  fin del vídeo " + file);
+        })) {
+        if (hookMenu_) log("  [vídeo] " + file);
+        return true;
+    }
+    hookMenu_ = false;
+    return false;
+}
+
+// Aviso de objeto que entra o sale del inventario del jugador ("Recibes: Pistola BB", "... (50)")
+void GameWorld::itemNotice(const char* verb, uint32_t item, int n) {
+    std::string what;
+    if (const Record* r = esm_.byFormId(item)) {
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (esm_.subRecords(*r, subs, scratch))
+            for (const SubRecord& s : subs)
+                if (s.type == fourcc("FULL")) what.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+    }
+    if (what.empty()) return;  // objetos sin nombre (de guion): no se avisa
+    MessageBox m;
+    m.kind = MessageBox::kNotification;
+    m.text = std::string(verb) + ": " + what + (n > 1 ? " (" + std::to_string(n) + ")" : "");
+    openMenu(m);
+}
+
+std::string GameWorld::expandText(const std::string& s) const {
+    if (s.find('&') == std::string::npos) return s;
+    std::string out = s;
+    const std::pair<const char*, std::string> keys[] = {
+        {"&PCName;", playerName_.empty() ? std::string("Habitante del Refugio") : playerName_},
+        {"&PCSex;", female_ ? "Mujer" : "Hombre"},
+    };
+    for (const auto& [k, v] : keys)
+        for (size_t at = 0; (at = out.find(k, at)) != std::string::npos; at += v.size()) out.replace(at, std::strlen(k), v);
+    return out;
+}
+
+void GameWorld::openMenu(const MessageBox& in) {
+    MessageBox m = in;
+    m.title = expandText(m.title);
+    m.text = expandText(m.text);
+    for (std::string& b : m.buttons) b = expandText(b);
     if (m.kind != MessageBox::kNotification) menu_ = m;
     std::string line = "  [menú] " + m.title + (m.title.empty() ? "" : ": ") + m.text;
     for (size_t i = 0; i < m.buttons.size(); ++i) line += "  <" + std::to_string(i) + ": " + m.buttons[i] + ">";
@@ -1341,6 +1395,18 @@ bool GameWorld::openPipBoy() {
 
 // Menú de un enchufe (editor de cara, libro...). Si el enchufe no lo tiene, un cartel con "Continuar".
 void GameWorld::openHookMenu(GameMenu menu, int arg, const std::string& title, const std::string& text) {
+    if (menu == GameMenu::kName && !hookMenu_) {
+        hookMenu_ = true;
+        if (view_.askName(playerName_, [this](const std::string& n) {
+                if (!n.empty()) playerName_ = n;
+                hookMenu_ = false;
+                log("  nombre del jugador: " + playerName_);
+            })) {
+            if (hookMenu_) log("  [menú] " + title);
+            return;
+        }
+        hookMenu_ = false;
+    }
     MenuHooks* h = menu == GameMenu::kRace ? hooks_.race : hooks_.character;
     if (h && !hookMenu_) {
         hookMenu_ = true;
@@ -2494,6 +2560,11 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "GetCurrentTime") return hour();
     if (f == "GetObjectiveDisplayed") return (double)objectivesShown_.count({argForm(c, 0), uint32_t(argNum(c, 1))});
     if (double v; callMore(f, c, t, T, v)) return v;
+    // GetPlayerName no es una consulta: abre el menú del nombre (CG00 y la salida del Refugio)
+    if (f == "GetPlayerName" || f == "ShowNameMenu") {
+        openHookMenu(GameMenu::kName, 0, "NOMBRE", "Aun no se puede escribir el nombre.");
+        return 0;
+    }
     if (f.rfind("Get", 0) == 0 || f.rfind("Is", 0) == 0 || f.rfind("Has", 0) == 0) {
         ++unsupported_[f];  // consulta sin hacer: 0 (sin traza, que salen en cada fotograma)
         return 0;
@@ -2560,12 +2631,9 @@ double GameWorld::call(const ScriptCall& c) {
         openHookMenu(GameMenu::kTagSkills, 0, "HABILIDADES", "Aun no esta hecho.");
         return 0;
     }
-    if (f == "GetPlayerName" || f == "ShowNameMenu") {
-        openHookMenu(GameMenu::kName, 0, "NOMBRE", "Aun no se puede escribir el nombre.");
-        return 0;
-    }
     if (f == "PlayBink") {
-        // Menús que aún no existen: un cartel con un botón para seguir (mientras, corre el MenuMode)
+        if (playVideo(c.args.empty() ? "" : c.args[0].str)) return 0;
+        // Sin vídeo: un cartel con un botón para seguir (mientras, corre el MenuMode)
         MessageBox m;
         m.kind = MessageBox::kPlaceholder;
         {
@@ -2673,11 +2741,14 @@ double GameWorld::call(const ScriptCall& c) {
         A.addItem(t, item, n, f == "AddItem" ? argNum(c, 2) != 0 : argNum(c, 3) != 0);
         if (f != "AddItem") A.setItemCondition(t, item, float(argNum(c, 2)) / 100);
         log("  " + name(t) + " recibe " + std::to_string(n) + " " + name(item));
+        const bool silent = f == "AddItem" ? argNum(c, 2) != 0 : argNum(c, 3) != 0;
+        if (t == QuestRuntime::kPlayerRef && !silent) itemNotice("Recibes", item, n);
         if (T && T->script) rt_.runObjectScript(t, T->script, kBlockOnAdd, item);
         return 0;
     }
     if (f == "RemoveItem") {
         A.removeItem(t, argForm(c, 0), std::max(1, int(argNum(c, 1))), argNum(c, 2) != 0);
+        if (t == QuestRuntime::kPlayerRef && argNum(c, 2) == 0) itemNotice("Pierdes", argForm(c, 0), std::max(1, int(argNum(c, 1))));
         return 0;
     }
     if (f == "RemoveAllItems") { A.removeAllItems(t, argForm(c, 0)); return 0; }

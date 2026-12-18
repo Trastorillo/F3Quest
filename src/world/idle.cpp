@@ -56,9 +56,51 @@ void blend(std::vector<NifXform>& a, const std::vector<NifXform>& b, float k) {
 
 }  // namespace
 
-void poseIdle(const NifModel& skel, const KfAnim& anim, float t, std::vector<NifXform>& world) {
+namespace {
+NifXform keyXform(const KfKey& k) {
+    NifXform x;
+    if (k.hasT) std::memcpy(x.t, k.t, sizeof(x.t));
+    if (k.hasR) rowsFromQuat(k.q, x.r);
+    return x;
+}
+}  // namespace
+
+void poseIdle(const NifModel& skel, const KfAnim& anim, float t, std::vector<NifXform>& world, int anchor,
+              const KfAnim* match) {
     std::map<std::string, KfKey> pose;
     anim.sample(t, pose);
+    // Movimiento de la raíz respecto al principio o al final
+    NifXform rootDelta;
+    bool rooted = false;
+    if (anchor >= 0) {
+        auto r = pose.find("bip01");
+        if (r != pose.end()) {
+            std::map<std::string, KfKey> at;
+            anim.sample(anchor ? anim.duration : 0, at);
+            auto a = at.find("bip01");
+            if (a != at.end()) {
+                rootDelta = keyXform(a->second).inverse() * keyXform(r->second);
+                rooted = true;
+                // Que en ese momento la cadera esté donde la pone la postura de referencia (solo giro y suelo)
+                std::map<std::string, KfKey> ref;
+                if (match) match->sample(0, ref);
+                auto mh = ref.find("bip01 nonaccum"), ah = at.find("bip01 nonaccum");
+                if (match && mh != ref.end() && ah != at.end()) {
+                    const NifXform want = keyXform(mh->second), have = keyXform(ah->second);
+                    // Rumbo de cada una: hacia dónde va su eje Y en el plano
+                    const float yw = std::atan2(want.r[3], want.r[4]), yh = std::atan2(have.r[3], have.r[4]);
+                    NifXform fix;
+                    const float d = yw - yh, c = std::cos(d), s = std::sin(d);
+                    fix.r[0] = c, fix.r[1] = -s, fix.r[3] = s, fix.r[4] = c;
+                    float p[3];
+                    fix.applyDir(have.t, p);
+                    fix.t[0] = want.t[0] - p[0];
+                    fix.t[1] = want.t[1] - p[1];
+                    rootDelta = fix * rootDelta;
+                }
+            }
+        }
+    }
     world.resize(skel.nodes.size());
     // La animación da "Bip01 NonAccum" respecto al actor: la altura y el giro que la raíz "Bip01" trae en el reposo
     // se sumarían otra vez
@@ -74,7 +116,7 @@ void poseIdle(const NifModel& skel, const KfAnim& anim, float t, std::vector<Nif
             if (k.hasR) rowsFromQuat(k.q, local.r);
             if (k.hasS) local.s = k.s;
         }
-        if (hipMoves && n.parent <= 0 && low(n.name) == "bip01") local = NifXform();
+        if (hipMoves && n.parent <= 0 && low(n.name) == "bip01") local = rooted ? rootDelta : NifXform();
         world[i] = n.parent >= 0 ? world[size_t(n.parent)] * local : local;
     }
 }
@@ -129,7 +171,7 @@ IdlePlayer::Clip IdlePlayer::load(const std::string& idle) {
     return c;
 }
 
-float IdlePlayer::play(uint32_t ref, const std::string& idle, double now) {
+float IdlePlayer::play(uint32_t ref, const std::string& idle, double now, int anchor, const std::string& match) {
     auto it = playing_.find(ref);
     auto running = [&](const Play& p) { return p.clip.anim && (p.clip.loops < 0 || now - p.start < p.clip.length()); };
     if (idle.empty()) {
@@ -145,6 +187,8 @@ float IdlePlayer::play(uint32_t ref, const std::string& idle, double now) {
     }
     Clip c = load(idle);
     if (!c.anim) return -1;
+    c.anchor = anchor;
+    if (!match.empty()) c.match = load(match).anim;
     Play n;
     if (it != playing_.end() && running(it->second)) {
         Play& p = it->second;
@@ -168,7 +212,7 @@ void IdlePlayer::setBase(uint32_t ref, const std::string& kf, double now) {
 
 bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vector<NifXform>& world) {
     bool any = false;
-    if (auto b = base_.find(ref); b != base_.end()) {
+    if (auto b = base_.find(ref); b != base_.end() && now >= b->second.start) {
         poseIdle(skel, *b->second.clip.anim, b->second.clip.time(float(now - b->second.start)), world);
         any = true;
     }
@@ -180,15 +224,15 @@ bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vecto
     const bool rest = world.size() == skel.nodes.size();
     if (!p.clip.anim) {  // saliendo
         if (t >= kFade || !rest) { playing_.erase(it); return any; }
-        poseIdle(skel, *p.from.anim, p.from.time(float(now - p.fromStart)), w);
+        poseIdle(skel, *p.from.anim, p.from.time(float(now - p.fromStart)), w, p.from.anchor, p.from.match.get());
         blend(world, w, 1 - t / kFade);
         return true;
     }
     const float len = p.clip.length();
     if (len >= 0 && t >= len) { playing_.erase(it); return any; }
-    poseIdle(skel, *p.clip.anim, p.clip.time(t), w);
+    poseIdle(skel, *p.clip.anim, p.clip.time(t), w, p.clip.anchor, p.clip.match.get());
     if (t < kFade) {
-        if (p.from.anim) poseIdle(skel, *p.from.anim, p.from.time(float(now - p.fromStart)), f);
+        if (p.from.anim) poseIdle(skel, *p.from.anim, p.from.time(float(now - p.fromStart)), f, p.from.anchor, p.from.match.get());
         else if (rest) f = world;
         if (f.size() == w.size()) {
             blend(f, w, t / kFade);
@@ -201,7 +245,7 @@ bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vecto
 }
 
 bool furnitureSeat(const EsmFile& esm, const GameData& data, uint32_t furniture, uint32_t npc, float pos[3], float rot[3],
-                   std::string& kf, int seat) {
+                   std::string& kf, int seat, std::string* enter, std::string* exit) {
     const Record* r = esm.byFormId(furniture);
     if (!r || r->type != fourcc("FURN")) return false;
     std::vector<SubRecord> subs;
@@ -250,6 +294,15 @@ bool furnitureSeat(const EsmFile& esm, const GameData& data, uint32_t furniture,
         }
         const std::string dir = "meshes\\characters\\_male\\idleanims\\";
         kf = dir + (stool ? "dynamicidle_sitstool.kf" : child ? "dynamicidle_chairchildsit.kf" : "dynamicidle_sit.kf");
+        // Sentarse y levantarse por el lado de la marca
+        static const char* const side[4] = {"left", "right", "back", "forward"};
+        std::string in, out;
+        if (stool) in = "stoolenter", out = "stoolexit";
+        else if (child) in = std::string("chairchild_") + (m.id == 13 ? "forward" : side[m.id - 11]) + "enter",
+                        out = std::string("chairchild_") + (m.id == 13 ? "forward" : side[m.id - 11]) + "exit";
+        else in = std::string("chair_") + side[m.id - 11] + "enter", out = std::string("chair_") + side[m.id - 11] + "exit";
+        if (enter) *enter = dir + in + ".kf";
+        if (exit) *exit = dir + out + ".kf";
         const float c = std::cos(rot[2]), s = std::sin(rot[2]);  // horario desde +Y
         pos[0] += c * x + s * y;
         pos[1] += -s * x + c * y;
