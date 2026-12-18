@@ -1601,6 +1601,21 @@ void playerSounds(App& app, float dt) {
     else if (app.ready && app.loaded) app.loaded->collision.groundSurface(p[0], p[1], p[2] + 8, p[2] - 16, surf);
     f3a::footsteps(p, dt, std::hypot(app.moveVel[0], app.moveVel[1]), app.onGround, app.crouched, f3::surfaceFolder(surf));
     f3a::underwater(app.swim.underwater);
+    // Los de los personajes que andan cerca (hasta ~20 m; más lejos no se oirían)
+    f3::GameWorld* w = app.game.active() ? app.game.world() : nullptr;
+    if (!w) return;
+    static std::vector<f3::GameWorld::Mover> movers;
+    w->movers(movers);
+    for (const auto& m : movers) {
+        if (m.id == 0x14) continue;
+        const float dx = m.pos[0] - p[0], dy = m.pos[1] - p[1];
+        if (dx * dx + dy * dy > 1400.0f * 1400.0f) continue;
+        f3::Surface s = f3::Surface::ConcSolid;
+        if (app.exterior.active()) s = app.exterior.groundSurface(m.pos[0], m.pos[1], m.pos[2]);
+        else if (app.ready && app.loaded)
+            app.loaded->collision.groundSurface(m.pos[0], m.pos[1], m.pos[2] + 8, m.pos[2] - 16, s);
+        f3a::npcFootsteps(m.id, m.pos, dt, m.speed, f3::surfaceFolder(s));
+    }
 }
 
 // Salto: botón Y (como en la consola), solo desde el suelo y una vez por pulsación

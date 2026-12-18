@@ -295,6 +295,13 @@ public:
     // FadeSFX de un guion, para la vista: true (una vez) si se ha pedido; out: apagar los efectos (si no, volver)
     // La radio que se oye sale de un objeto del mundo (no del Pip-Boy): dónde está
     bool radioSpeaker(float pos[3]);
+    // Personas (NPC_, no criaturas) que andan ahora por donde está el jugador: los pies y la velocidad (pasos)
+    struct Mover {
+        uint32_t id;
+        float pos[3];
+        float speed;
+    };
+    void movers(std::vector<Mover>& out);
     bool takeSfxFade(bool& out, float& seconds) {
         if (!sfxFade_) return false;
         out = sfxFadeOut_, seconds = sfxFadeSeconds_, sfxFade_ = false;

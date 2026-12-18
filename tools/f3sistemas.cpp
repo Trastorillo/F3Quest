@@ -309,6 +309,19 @@ int sistemasCommand(int argc, char** argv) {
     check("y volver a cogerlo como estaba", dropped && world.activate(dropped) && cs.playerInventory().count(armor) == 1 &&
                                                 std::fabs(cs.itemCondition(P, armor) - worn) < 0.001f);
 
+    {
+        // Pasos de los NPC: los que andan por donde está el jugador (se mira unos segundos)
+        std::vector<GameWorld::Mover> mv;
+        size_t most = 0;
+        float fastest = 0;
+        for (int i = 0; i < 40; ++i) {
+            run(0.25f);
+            world.movers(mv);
+            most = std::max(most, mv.size());
+            for (const auto& m : mv) fastest = std::max(fastest, m.speed);
+        }
+        std::printf("    andan a la vez: hasta %zu (el más rápido a %.0f u/s)\n", most, fastest);
+    }
     std::printf("== esperar, dormir, mapa y radio\n");
     const double h0 = world.hour();
     cs.equipItem(P, F("PipBoy"), true, true);

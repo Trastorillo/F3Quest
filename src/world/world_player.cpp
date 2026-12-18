@@ -489,6 +489,19 @@ uint32_t GameWorld::worldRadio(uint32_t& from) {
     return r;
 }
 
+void GameWorld::movers(std::vector<Mover>& out) {
+    out.clear();
+    for (const auto& [id, w] : walkers_) {
+        if (w.speed <= 0) continue;
+        const RefState* s = ref(id);
+        if (!s || !s->enabled || !here(*s)) continue;
+        const Record* b = esm_.byFormId(s->base);
+        if (!b || b->type != fourcc("NPC_") || isDead(id)) continue;
+        Mover m{id, {s->pos[0], s->pos[1], s->pos[2]}, w.speed};
+        out.push_back(m);
+    }
+}
+
 bool GameWorld::radioSpeaker(float pos[3]) {
     const RefState* s = radioFrom_ ? ref(radioFrom_) : nullptr;
     if (!s) return false;

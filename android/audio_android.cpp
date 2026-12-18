@@ -221,9 +221,15 @@ void update(float dt) {
 // ---------------------------------------------------------------- pasos
 
 namespace {
-struct Steps {
+struct Walk {
     float dist = 0, air = 0;
     bool left = false;
+    uint32_t frame = 0;  // la última vez que se le vio andar
+};
+struct Steps {
+    Walk player;
+    std::map<uint32_t, Walk> npcs;                                             // por referencia
+    uint32_t frame = 0;
     std::map<std::string, std::vector<std::string>> folders;                   // carpeta -> ficheros
     std::map<std::string, std::shared_ptr<const f3::audio::Pcm>> pcms;         // fichero -> sonido
 } steps;
@@ -262,30 +268,46 @@ void playStep(const float feet[3], const std::shared_ptr<const f3::audio::Pcm>& 
 }
 }  // namespace
 
-void footsteps(const float feet[3], float dt, float speed, bool onGround, bool sneaking, const char* material) {
-    if (!g || !g->files.archiveCount() || !material) return;
+void walkSteps(Walk& st, const float feet[3], float dt, float speed, bool onGround, bool sneaking,
+               const char* material, float gain) {
     if (!onGround) {
-        steps.air += dt;
+        st.air += dt;
         return;
     }
-    if (steps.air > 0.35f) {  // vuelve al suelo después de un salto o una caída
-        playStep(feet, stepSound(material, "land"), 0.8f);
-        steps.dist = 0;
+    if (st.air > 0.35f) {  // vuelve al suelo después de un salto o una caída
+        playStep(feet, stepSound(material, "land"), 0.8f * gain);
+        st.dist = 0;
     }
-    steps.air = 0;
+    st.air = 0;
     if (speed < 20) {
-        steps.dist = std::min(steps.dist, 40.0f);  // al echar a andar, el primer paso enseguida
+        st.dist = std::min(st.dist, 40.0f);  // al echar a andar, el primer paso enseguida
         return;
     }
     // Una zancada cada ~70 unidades (1 m) andando; más larga corriendo
     const bool run = speed > 200;
     const float stride = run ? 100.0f : sneaking ? 55.0f : 70.0f;
-    steps.dist += speed * dt;
-    if (steps.dist < stride) return;
-    steps.dist -= stride;
-    steps.left = !steps.left;
-    const std::string part = std::string(sneaking ? "sneak" : run ? "run" : "walk") + (steps.left ? "\\left" : "\\right");
-    playStep(feet, stepSound(material, part), sneaking ? 0.35f : 0.6f);
+    st.dist += speed * dt;
+    if (st.dist < stride) return;
+    st.dist -= stride;
+    st.left = !st.left;
+    const std::string part = std::string(sneaking ? "sneak" : run ? "run" : "walk") + (st.left ? "\\left" : "\\right");
+    playStep(feet, stepSound(material, part), (sneaking ? 0.35f : 0.6f) * gain);
+}
+
+void footsteps(const float feet[3], float dt, float speed, bool onGround, bool sneaking, const char* material) {
+    if (!g || !g->files.archiveCount() || !material) return;
+    ++steps.frame;
+    walkSteps(steps.player, feet, dt, speed, onGround, sneaking, material, 1.0f);
+    // Los que llevan un rato sin andar se olvidan (el primer paso al volver a andar sale enseguida)
+    for (auto it = steps.npcs.begin(); it != steps.npcs.end();)
+        it = steps.frame - it->second.frame > 30 ? steps.npcs.erase(it) : std::next(it);
+}
+
+void npcFootsteps(uint32_t ref, const float feet[3], float dt, float speed, const char* material) {
+    if (!g || !g->files.archiveCount() || !material) return;
+    Walk& st = steps.npcs[ref];
+    st.frame = steps.frame;
+    walkSteps(st, feet, dt, speed, true, false, material, 0.8f);
 }
 
 void underwater(bool on) {
