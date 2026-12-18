@@ -58,6 +58,8 @@ float radioVoice(const std::string& folder, const std::string& suffix);
 bool radioSong(const f3::EsmFile& esm, uint32_t sounFormId);
 bool radioBusy();
 void radioStop();
+// La radio que suena sale de un objeto del mundo en pos (nullptr: la del Pip-Boy, en los oídos)
+void radioSpeaker(const float* pos);
 // Pasos del jugador (cada fotograma): material de lo que pisa (carpeta de sound\fx\fst\: "conc_solid",
 // "dirt"...), los pies, la velocidad en horizontal (unidades/s), si pisa suelo y si va agachado. Al caer al
 // suelo después de un salto o una caída, el golpe (land).

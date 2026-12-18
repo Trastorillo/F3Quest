@@ -139,8 +139,9 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsSwimming", FN(k.t == kPlayer && k.w.env_.swimming)},
         {"IsInDangerousWater", FN(k.t == kPlayer && k.w.env_.inWater && k.w.env_.dangerousWater)},
         {"IsRaining", FN(k.w.env_.raining)},
-        // FadeSFX apagar segundos: apaga los efectos (1) o los devuelve (0), en esos segundos
-        {"FadeSFX", DO(k.w.sfxFade_ = true; k.w.sfxFadeOut_ = k.on(0); k.w.sfxFadeSeconds_ = float(k.num(1)))},
+        // FadeSFX segundos: los efectos se apagan en esos segundos (lo usa el final, MQ11). Vuelven al cambiar de
+        // celda.
+        {"FadeSFX", DO(k.w.sfxFade_ = true; k.w.sfxFadeOut_ = true; k.w.sfxFadeSeconds_ = float(k.num(0)))},
         // IsMoving: 1 adelante (aquí no se distingue hacia dónde); IsRunning: más deprisa que andando. Los
         // personajes, por lo que andan con sus paquetes; el jugador, por la vista.
         {"IsMoving", [](const Call& k) -> double {
@@ -277,6 +278,8 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"StartRadioConversation", DO(k.w.radioTopic(k.t, k.form(0)))},
         {"ForceRadioStationUpdate", DO(k.w.radioTopic(k.w.x_.station, 0))},
         {"PipBoyRadioOff", DO(k.w.tune(0))},
+        // SetNPCRadio encendida emisora: el personaje suena como una radio de esa emisora (GNRBroadcastEffect)
+        {"SetNPCRadio", DO(if (k.on(0) && k.form(1)) k.w.npcRadio_[k.t] = k.form(1); else k.w.npcRadio_.erase(k.t))},
         {"GetLockLevel", FN(k.T && k.T->locked ? k.T->lockDiff : 0)},
         {"SetDestroyed", DO(toggle(k.w.x_.destroyed, k.t, k.on(0)))},
         {"DamageObject", DO(k.w.damageObject(k.t, float(k.num(0))))},

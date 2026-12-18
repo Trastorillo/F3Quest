@@ -193,6 +193,7 @@ void pause(bool paused) {
 
 void enterCell(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEditorId) {
     if (g && g->files.archiveCount() && esm) g->world->enterCell(std::move(esm), cellEditorId);
+    if (g) g->mixer->fadeEffects(1.0f, 0.5f);  // lo que haya apagado un FadeSFX vuelve en otra celda
 }
 
 void enterExteriorCell(std::shared_ptr<const f3::EsmFile> esm, uint32_t cellFormId) {
@@ -441,7 +442,30 @@ struct Song {
 std::shared_ptr<Song> radioNext;
 int radioId = 0;
 constexpr float kRadioGain = 0.55f;
+// Radio del mundo (no la del Pip-Boy): suena desde ese punto
+bool radioPlaced = false;
+float radioAt[3] = {0, 0, 0};
+
+f3::audio::VoiceParams radioParams() {
+    f3::audio::VoiceParams p;
+    p.gain = kRadioGain;
+    if (radioPlaced) {
+        p.positional = true;
+        std::memcpy(p.pos, radioAt, sizeof(p.pos));
+        p.minDist = 100;
+        p.maxDist = 1500;
+        p.gain = 0.8f;
+    }
+    return p;
+}
 }  // namespace
+
+void radioSpeaker(const float* pos) {
+    radioPlaced = pos != nullptr;
+    if (!pos) return;
+    std::memcpy(radioAt, pos, sizeof(radioAt));
+    if (g && radioId) g->mixer->setPosition(radioId, radioAt);
+}
 
 float radioVoice(const std::string& folder, const std::string& suffix) {
     radioStop();
@@ -463,9 +487,7 @@ float radioVoice(const std::string& folder, const std::string& suffix) {
     }
     auto pcm = readVoice(folder, suffix);
     if (!pcm) return -1;
-    f3::audio::VoiceParams p;
-    p.gain = kRadioGain;
-    radioId = g->mixer->play(pcm, p);
+    radioId = g->mixer->play(pcm, radioParams());
     return float(pcm->seconds());
 }
 
@@ -502,11 +524,8 @@ bool radioSong(const f3::EsmFile& esm, uint32_t soun) {
 // La canción o voz de la radio que se estaba decodificando, a sonar en cuanto está
 static void startRadioIfReady() {
     if (!g || !radioNext || radioNext->state == 0) return;
-    if (radioNext->state == 1) {
-        f3::audio::VoiceParams p;
-        p.gain = kRadioGain;
-        radioId = g->mixer->play(std::shared_ptr<const f3::audio::Pcm>(radioNext, &radioNext->pcm), p);
-    }
+    if (radioNext->state == 1)
+        radioId = g->mixer->play(std::shared_ptr<const f3::audio::Pcm>(radioNext, &radioNext->pcm), radioParams());
     radioNext = nullptr;
 }
 

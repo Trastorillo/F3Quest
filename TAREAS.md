@@ -66,7 +66,7 @@ recarga del jugador; fogonazos e impactos con los modelos del juego; sangre visi
 
 1. Exterior, bloque 4: hecho en el PC (subidas por tiempo, poses espaciadas, voces en otro hilo); falta medir en
    las gafas con la línea `exterior, ms de CPU` del registro.
-2. V.A.T.S., explosiones, radiación del agua, radios del mundo.
+2. V.A.T.S., explosiones. (Agua, pasos, reverberación y radios del mundo: hechos en el PC, ver EXTERIORES.md.)
 3. `SetScale` en NPC, números dentro de los mensajes, listas REPL; el nivel de los NPC cuenta como si el jugador
    empezara en el 1.
 4. Paisaje lejano en los mundos con otra rejilla (DCWorld09, DCWorld18, WashMonTop, ParadiseFalls): hecho en el
@@ -74,7 +74,7 @@ recarga del jugador; fogonazos e impactos con los modelos del juego; sangre visi
 5. Las 8 estaciones de metro sin suelo en la llegada: se aparece en el suelo más cercano hacia adelante (hecho
    en el PC; comprobar en las gafas que se entra andando).
 6. Controles desactivados por un guion: fuera del Refugio no se bloquean (por si alguno no los devuelve).
-7. Sonido: pasos y reverberación.
+7. Sonido: pasos y reverberación hechos en el PC (falta oírlos en las gafas).
 
 ### Juego completo (repaso del 18 dic. 2026)
 
@@ -92,9 +92,11 @@ nada (lista `NOOP` en `src/world/world_funcs.cpp`); de ahí salen varios de esto
    (PushActorAway), montones de ceniza y de baba de las armas de energía.
 6. **Compañeros**: Dogmeat y los seguidores contratables (seguir, esperar, órdenes, su inventario, karma).
 7. **Delitos y sigilo**: robar, carterista, allanamiento, testigos, recompensas; ventajas Mister Sandman y Caníbal.
-8. **Agua y nadar**: nadar, bucear, radiación del agua, ahogarse.
+8. **Agua y nadar**: hecho en el PC (nadar, bucear, ahogarse, radiación del agua; `f3info nadar`). Falta beber
+   del agua activándola y verlo en las gafas.
 9. **Muerte del jugador**: pantalla de muerte y cargar la última partida; un menú de cargar partida.
-10. **Sonido**: pasos según el suelo, reverberación de interiores, radios colocadas en el mundo, sonidos de recarga.
+10. **Sonido**: hecho en el PC: pasos según el suelo, reverberación de interiores, bajo el agua, radios del mundo,
+   FadeSFX (`f3info pasos`). Falta: sonidos de recarga, pasos de los NPC.
 11. Lo que ya está en «Comienzo», «Combate» y «Fuera del Refugio» de arriba.
 
 Lo que sí está (ver `tools/f3sistemas.cpp`, prueba en el PC): inventario, efectos, medicinas, adicción, radiación,

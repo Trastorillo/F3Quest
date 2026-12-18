@@ -1494,6 +1494,8 @@ void waterEffects(App& app, float dt) {
     bool fadeOut;
     float fadeSeconds;
     if (w->takeSfxFade(fadeOut, fadeSeconds)) f3a::fadeEffects(fadeOut, fadeSeconds);
+    float radioPos[3];
+    f3a::radioSpeaker(w->radioSpeaker(radioPos) ? radioPos : nullptr);
 }
 
 // Pasos (por el material de lo que se pisa) y el sonido apagado con la cabeza bajo el agua
