@@ -103,7 +103,12 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             R* f = k.T && k.T->sittingOn ? k.w.ref(k.T->sittingOn) : nullptr;
             return f && f->base == k.form(0);
         }},
-        {"GetSleeping", FN(k.t == kPlayer && k.w.sleeping_ ? 3 : 0)},
+        // El jugador cuando duerme; los demás, tumbados en una cama (Mister Sandman lo mira)
+        {"GetSleeping", [](const Call& k) -> double {
+            if (k.t == kPlayer) return k.w.sleeping_ ? 3 : 0;
+            R* f = k.T && k.T->sittingOn ? k.w.ref(k.T->sittingOn) : nullptr;
+            return f && k.w.isBed(f->base) ? 3 : 0;
+        }},
         // ---- personajes
         {"SetUnconscious", DO(toggle(k.w.x_.unconscious, k.t, k.on(0)); if (k.on(0)) k.combat().stopCombat(k.t))},
         {"GetUnconscious", FN(k.w.x_.unconscious.count(k.t))},

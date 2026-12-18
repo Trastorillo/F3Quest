@@ -284,27 +284,33 @@ void CharacterMenus::buildTags(MenuScreen& s, std::vector<Row>* rows) const {
 }
 
 void CharacterMenus::buildContainer(MenuScreen& s, std::vector<Row>* rows) const {
+    // Del bolsillo de alguien vivo (agachado) o de algo con dueño: es robar (character_crime.cpp)
+    const bool pocket = cs_.pickpocketing(container_);
+    const bool owned = !pocket && cs_.crimeOwnerOf(container_) != 0;
     s.title = cs_.formName(cs_.baseOf(container_));
-    s.tabs = {"CONTENEDOR", "TU INVENTARIO"};
+    s.tabs = {pocket ? "SUS BOLSILLOS" : owned ? "CONTENEDOR (AJENO)" : "CONTENEDOR", "TU INVENTARIO"};
     s.tab = side_;
     Inventory& inv = side_ == 0 ? cs_.inventory(container_) : cs_.playerInventory();
-    if (side_ == 0 && !inv.items().empty()) {
+    if (side_ == 0 && !inv.items().empty() && !pocket) {
         MenuLine l;
-        l.text = "COGERLO TODO";
+        l.text = owned ? "ROBARLO TODO" : "COGERLO TODO";
         ADD_ROW(l, (Row{kRowTakeAll, 0, 0}));
     }
-    int k = side_ == 0 && !inv.items().empty() ? 1 : 0;
+    int k = side_ == 0 && !inv.items().empty() && !pocket ? 1 : 0;
     for (const InvEntry& e : inv.items()) {
         const ItemInfo* in = cs_.items().item(e.form);
         if (!in || (!in->playable && side_ == 1)) continue;
         MenuLine l;
         l.text = in->name + (e.count > 1 ? " (" + std::to_string(e.count) + ")" : "");
         l.mark = e.equipped;
+        if (pocket && !(side_ == 0 && e.equipped)) l.value = std::to_string(cs_.pickpocketChance(container_, e.form, 1)) + "%";
         if (k++ == sel_) itemInfo(*in, &e, s.info);
         ADD_ROW(l, (Row{kRowItem, e.form, 0}));
     }
     if (s.lines.empty()) s.lines.push_back({"(VACIO)", "", false});
-    s.footer = "A: PASAR   STICK: LADO   B: CERRAR";
+    s.footer = pocket ? "A: ROBAR (SI TE PILLA, ATACA)   B: CERRAR"
+               : owned ? "A: ROBAR   STICK: LADO   B: CERRAR"
+                       : "A: PASAR   STICK: LADO   B: CERRAR";
 }
 
 void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {

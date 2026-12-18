@@ -238,6 +238,32 @@ int delitosTest(const EsmFile& esm) {
             check("dos veces no", cs.menus().kind() != CharacterMenus::kChoice);
         }
     } else check("hay a quién comerse", false);
+    // Mister Sandman: StartMisterSandman sobre alguien vivo lo mata el jugador (el guion de la ventaja da la experiencia)
+    if (!start(12)) return 1;
+    uint32_t sleeper = 0;
+    for (uint32_t a : world.actorsHere())
+        if (!world.isDead(a) && world.isActor(a) && !world.isEssential(a) && !world.isCreature(a)) sleeper = a;
+    if (sleeper) {
+        const double karma = cs.getAV(P, av::Karma);
+        world.crimeFunction("StartMisterSandman", sleeper, P, 0, 0, 0);
+        run(0.5f);
+        check("Mister Sandman: lo mata el jugador", world.isDead(sleeper) && world.crimeFunction("GetSandman", P, 0, 0, 0, 0) == 1,
+              world.editorIdOf(sleeper) + ", karma " + std::to_string(karma) + " -> " + std::to_string(cs.getAV(P, av::Karma)));
+        run(3);
+        check("GetSandman vuelve a 0", world.crimeFunction("GetSandman", P, 0, 0, 0, 0) == 0);
+    }
+    const Record* sandman = esm.byEditorId("MisterSandman");
+    if (sandman) {
+        cs.addPerk(sandman->formId);
+        uint32_t awake = 0;
+        for (uint32_t a : world.actorsHere())
+            if (!world.isDead(a) && world.isActor(a) && !world.isCreature(a)) awake = a;
+        world.setPlayerSneaking(true);
+        if (awake) world.activate(awake);
+        check("despierto no da la opción de Sandman", cs.menus().kind() != CharacterMenus::kChoice);
+        if (cs.menus().open()) cs.closeMenu();
+        if (world.menuOpen()) world.pressButton(0);
+    }
     cs.commitCrime(CharacterSystem::Crime::Murder, 0, 0, 0, world.actorsHere().front());  // con testigo seguro
     const std::vector<uint8_t> bytes = world.saveGame();
     const int minor = cs.minorCrimes(), major = cs.majorCrimes();
