@@ -1750,6 +1750,7 @@ void posePalettes(App& app, const f3::CellScene& scene, const std::vector<std::v
             f3::rigWorld(scene.rigs[size_t(ri)], app.animTime + p.animPhase, world);
             app.idles.pose(p.refId, *scene.rigs[size_t(ri)].skeleton, app.animTime, world);
         }
+        if (combat) app.combat.notePose(&scene, int(pi), world);  // su arma va con esta pose
         const f3::NifModel& m = scene.models[size_t(p.model)];
         out.resize(m.shapes.size());
         for (const GpuShape& g : models[size_t(p.model)]) {
@@ -1925,6 +1926,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
     }
     // En la partida, solo con un arma equipada (de niño no hay); sin partida, la de 10 mm como siempre
     in.weaponDrawn = b.hasWeapon() && (!app.game.active() || app.equippedWeapon != 0);
+    if (app.systemsUp) in.weaponKick = app.combat.recoil(), in.weaponReload = app.combat.reloadProgress();
     in.vel[0] = app.moveVel[0];
     in.vel[1] = app.moveVel[1];
     in.dt = dt;
@@ -2103,12 +2105,13 @@ void initSystems(App& app) {
         else app.combat.removeArea(&sc);
     };
     app.exterior.actorPose = [&app](const f3::CellScene& sc, int pi, std::vector<f3::NifXform>& w) {
-        if (app.combat.actorPose(&sc, pi, w)) return true;
-        const f3::Placement& p = sc.placements[size_t(pi)];
-        if (!app.idles.active(p.refId)) return false;
-        const f3::ActorRig& rig = sc.rigs[size_t(sc.modelRig[size_t(p.model)])];
-        f3::rigWorld(rig, app.animTime + p.animPhase, w);
-        app.idles.pose(p.refId, *rig.skeleton, app.animTime, w);
+        if (!app.combat.actorPose(&sc, pi, w)) {
+            const f3::Placement& p = sc.placements[size_t(pi)];
+            const f3::ActorRig& rig = sc.rigs[size_t(sc.modelRig[size_t(p.model)])];
+            f3::rigWorld(rig, app.animTime + p.animPhase, w);
+            if (app.idles.active(p.refId)) app.idles.pose(p.refId, *rig.skeleton, app.animTime, w);
+        }
+        app.combat.notePose(&sc, pi, w);  // su arma va con esta pose
         return true;
     };
     app.exterior.reannounce();

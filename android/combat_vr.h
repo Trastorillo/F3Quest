@@ -1,7 +1,8 @@
 // Combate en las gafas: une el combate del mundo (src/world/combat) con el mando derecho, el sonido y la imagen.
 //   - Cada fotograma toma la pose del arma de la mano derecha (PlayerBody + nodo Weapon), el gatillo y X (recargar)
 //     y se los da al combate; hace sonar sus sonidos (f3a::sound) y vibrar el mando (función haptic).
-//   - Pinta los fogonazos, los impactos, la sangre y las trazadoras, y tiñe la vista de rojo al recibir daño.
+//   - Pinta las armas de los personajes (en la mano o en la funda), los fogonazos y los impactos con los modelos del
+//     juego (NAM1 del proyectil, MODL del IPCT), la sangre, las trazadoras, y tiñe la vista de rojo al recibir daño.
 //   - Da la pose de los personajes que el combate anima (correr, atacar, caer muertos).
 // main.cpp la llama; ver la lista de llamadas en combat_vr.cpp (arriba del todo).
 #pragma once
@@ -54,6 +55,11 @@ public:
     void tickWithoutGame(float dt);
     // updatePalettes: si devuelve true, world ya trae la pose (si no, rigWorld como siempre)
     bool actorPose(const f3::CellScene* scene, int placement, std::vector<f3::NifXform>& world);
+    // Después de posar a cada personaje (con actorPose o con su reposo): su arma va con esa pose
+    void notePose(const f3::CellScene* scene, int placement, const std::vector<f3::NifXform>& world);
+    // Gesto del arma del jugador para BodyPoseInput: weaponKick = recoil(), weaponReload = reloadProgress()
+    float recoil() const;
+    float reloadProgress() const;
     // ¿El arma dispara con el gatillo? (true: el gatillo no debe abrir puertas mientras se apunta a un enemigo)
     bool weaponReady() const;
 
@@ -68,6 +74,7 @@ public:
     std::function<void()> onPlayerDeath;
 
 private:
+    void drawModel(const void* gpuModel, const float worldToClip[16], const float model[16], int mode, const float tint[4]);
     struct Impl;
     std::unique_ptr<Impl> d;
 };

@@ -93,6 +93,9 @@ struct BodyPoseInput {
     // botones o el stick). Sin datos, un puño suave sobre el mando.
     float index[2] = {0.6f, 0.6f}, grip[2] = {0.8f, 0.8f}, thumb[2] = {1.0f, 1.0f};
     bool weaponDrawn = false;  // el arma está en la mano derecha (la mano la empuña y el cañón sigue al mando)
+    // Gesto del arma en la mano (CombatWorld::playerRecoil y playerReloadProgress): retroceso 0-1 (el cañón sube y
+    // la mano va un poco atrás) y recarga 0-1 (el arma baja y gira hacia dentro, y vuelve); -1 sin recarga
+    float weaponKick = 0, weaponReload = -1;
     float vel[2] = {0, 0};     // velocidad en horizontal (unidades/s) con la que el jugador se mueve con el stick
     float dt = 0;              // tiempo desde el fotograma anterior (s)
 };

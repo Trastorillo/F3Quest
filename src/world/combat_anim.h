@@ -1,7 +1,9 @@
-// Animaciones de combate de un personaje o una criatura: reposo, andar, correr, atacar, recibir un golpe y morir,
+// Animaciones de combate de un personaje o una criatura: reposo, andar, correr, atacar o disparar, recargar, sacar y
+// guardar el arma, girar, paso lateral y atrás, bloquear, recibir un golpe (según la parte del cuerpo) y morir,
 // sacadas de los .kf de la carpeta de su esqueleto (criaturas) o de characters\_male (personas, según el tipo de
 // arma: 1hp pistola, 1hm porra, 2hr rifle, h2h puños...). Mezcla suave entre una y otra.
 #pragma once
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <string>
@@ -23,15 +25,36 @@ enum CombatClip {
     kClipDeath,
     kClipReload,
     kClipRest,     // reposo normal (sin combate)
+    kClipEquip,    // saca el arma de la funda
+    kClipUnequip,  // la guarda
+    kClipTurnLeft, kClipTurnRight,
+    kClipLeft, kClipRight, kClipBack,  // paso lateral y hacia atrás (corriendo)
+    kClipBlock,    // se cubre con el arma (bucle)
+    kClipBlockHit, // le dan mientras se cubre
+    kClipWalkRest, kClipRunRest,       // andar y correr con el arma guardada (fuera de combate)
+    kClipGetUp,    // se levanta del suelo (inconsciente que vuelve en sí)
     kClipCount
 };
 
 // Juego de animaciones de un esqueleto y un tipo de arma (compartido entre los que lo usan)
 struct CombatAnimSet {
-    std::shared_ptr<const KfAnim> idle, aim, walk, run, hit, reload;
+    std::shared_ptr<const KfAnim> idle, aim, walk, run, hit;
+    std::shared_ptr<const KfAnim> equip, unequip, turnLeft, turnRight, left, right, back, block, blockHit;
+    std::shared_ptr<const KfAnim> walkRest, runRest;
+    // Golpe recibido por parte del cuerpo (mismo orden que BodyPart de combat.h: tronco, cabeza, brazo izq., brazo
+    // der., pierna izq., pierna der.); la que falte usa hit
+    std::shared_ptr<const KfAnim> hitPart[6];
+    // Recargas A, B, C... (WeaponStats::reloadAnim); las que falten, la primera que haya
+    std::vector<std::shared_ptr<const KfAnim>> reloads;
     float walkSpeed = 0, runSpeed = 0;  // a la que avanzan walk y run (unidades/s); 0 si no se sabe
+    float walkRestSpeed = 0, runRestSpeed = 0;
     std::vector<std::shared_ptr<const KfAnim>> attacks;
     std::vector<std::shared_ptr<const KfAnim>> deaths;
+    // Por cada una de deaths: se reproduce al revés. Las personas no tienen animación de morir: las de caer al suelo
+    // (mt_knockdownface*) empiezan tumbadas y acaban de pie, así que al revés son una caída. Hacia delante, levantarse.
+    std::vector<bool> deathReverse;
+    // Criatura sin animación de muerte: la de levantarse, al revés (empieza tendida). La cucaracha.
+    std::shared_ptr<const KfAnim> getUp;
     std::vector<std::string> loaded, missing;  // diagnóstico: rutas
     bool creature = false;
 };
@@ -48,6 +71,8 @@ public:
     std::shared_ptr<const CombatAnimSet> creatureSet(const std::string& folder, std::shared_ptr<const KfAnim> idle);
     // Persona: tipo de animación del arma (WeaponAnim; -1 sin arma)
     std::shared_ptr<const CombatAnimSet> humanSet(int weaponAnim, std::shared_ptr<const KfAnim> idle);
+    // Ruta de una animación cargada (diagnóstico); "" si no es de aquí (el reposo de la escena)
+    std::string nameOf(const KfAnim* a) const;
 
 private:
     const GameData& data_;
@@ -64,14 +89,19 @@ struct CombatAnimState {
     float rate = 1;        // velocidad de reproducción de cur
     bool loop = true;
     bool hold = false;     // al acabar se queda en el último fotograma (muerte)
+    bool reverse = false;  // cur se reproduce al revés (la muerte de la cucaracha: levantarse hacia atrás)
     // Caída de una criatura sin animación de muerte: se da la vuelta (0-1) y se queda patas arriba
     float flip = -1;
     float flipHeight = 10;
     PoseFix deathFix;      // apoyo en el suelo del cuerpo muerto (se calcula una vez)
     bool deathFixed = false;
     float blendSpeed_ = 5;
+    bool prevReverse_ = false;
 
-    void play(std::shared_ptr<const KfAnim> a, int clipId, bool loopIt, float rateIt = 1, float fade = 0.2f);
+    // restart: vuelve a empezar aunque sea la misma y no haya acabado (cada disparo)
+    void play(std::shared_ptr<const KfAnim> a, int clipId, bool loopIt, float rateIt = 1, float fade = 0.2f,
+              bool restart = false);
+    float sampleTime() const { return reverse && cur ? std::max(0.0f, cur->duration - t) : t; }
     void advance(float dt);
     bool finished() const;  // sin bucle: ha llegado al final
     float progress() const; // 0-1 en cur
