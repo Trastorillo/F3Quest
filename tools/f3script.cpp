@@ -577,7 +577,7 @@ static bool pilotMenu(f3::CharacterSystem& cs, f3::GameWorld& world, const f3::E
 
 int scriptCommand(const std::string& cmd, int argc, char** argv) {
     static const std::set<std::string> mine = {"quests", "quest", "script", "dialog", "opderive", "opcount",
-                                               "scriptcheck", "usos", "etapa", "partida", "vmcheck", "refs", "pack", "info"};
+                                               "scriptcheck", "opall", "usos", "etapa", "partida", "vmcheck", "refs", "pack", "info"};
     if (!mine.count(cmd)) return -1;
     if (argc < 3) return 2;
     EsmFile esm;
@@ -1258,6 +1258,20 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         return 0;
     }
 
+    if (cmd == "opall") {
+        // Todas las funciones que llaman los guiones del ESM (no las condiciones), con cuántos guiones las usan
+        std::map<std::string, std::pair<int, std::string>> use;
+        forEachScript(esm, db, [&](const ScriptCode& sc, const std::string& where) {
+            std::set<std::string> here;
+            forEachCall(sc.code, [&](const CallSite& c) { here.insert(funcLabel(c.op)); });
+            for (const std::string& n : here) {
+                auto& u = use[n];
+                if (u.first++ == 0) u.second = where;
+            }
+        });
+        for (auto& [n, u] : use) std::printf("%s\t%d\t%s\n", n.c_str(), u.first, u.second.c_str());
+        return 0;
+    }
     if (cmd == "scriptcheck") {
         int total = 0, bad = 0, unknownFunc = 0;
         std::map<uint16_t, int> unknown;
