@@ -101,7 +101,7 @@ int companerosCommand(int argc, char** argv) {
     };
 
     // Temas que llevan a una INFO cuyo guion cumple 'goal': distancia en el grafo de opciones (TCLT)
-    auto distances = [&](const std::function<bool(const std::string&)>& goal) {
+    auto distances = [&](const std::function<bool(const std::string&)>& goal, std::set<std::string> edids = {}) {
         std::map<uint32_t, int> dist;
         std::map<uint32_t, std::vector<uint32_t>> from;  // tema -> temas que lo ofrecen
         std::deque<uint32_t> q;
@@ -111,7 +111,7 @@ int companerosCommand(int argc, char** argv) {
                 if (it == db.infos.end()) continue;
                 for (uint32_t c : it->second.choices) from[c].push_back(id);
                 for (uint32_t c : it->second.linkFrom) from[id].push_back(c);
-                if (!dist.count(id) && goal(scriptText(it->second))) dist[id] = 0, q.push_back(id);
+                if (!dist.count(id) && (edids.count(t.edid) || goal(scriptText(it->second)))) dist[id] = 0, q.push_back(id);
             }
         while (!q.empty()) {
             uint32_t t = q.front();
@@ -168,10 +168,13 @@ int companerosCommand(int argc, char** argv) {
         // Una conversación: en cada menú, el botón más cerca del objetivo (o adiós si no hay ninguno)
         auto talk = [&](const std::map<uint32_t, int>& toward, int maxMenus = 12) {
             std::string path;
-            if (!world.startConversation(who, 0)) {
-                run(0.5f);
-                return std::string("(no habla)");
+            bool started = false;
+            for (int i = 0; i < 40 && !(started = world.startConversation(who, 0)); ++i) {
+                run(0.25f);  // está hablando o hay un menú: luego
+                if (world.menuOpen() && world.menu().kind == MessageBox::kDialogue && world.conversationWith() != who)
+                    world.pressButton(int(world.menu().buttons.size()) - 1);
             }
+            if (!started) return std::string("(no habla)");
             for (int m = 0; m < 80 * maxMenus; ++m) {
                 run(0.1f);
                 if (!world.menuOpen() && !world.conversationWith()) break;
@@ -252,9 +255,7 @@ int companerosCommand(int argc, char** argv) {
             std::printf("    (no hay puerta abierta para probar)\n");
         }
         // Esperar y volver a seguir
-        const auto toWait = distances([&](const std::string& s) {
-            return s.find("Followers.var25 to GameDaysPassed") != std::string::npos || s.find("DogmeatREF.var8 to 1") != std::string::npos;
-        });
+        const auto toWait = distances([](const std::string&) { return false; }, {"FollowersWait", "DogmeatWait"});
         path = talk(toWait);
         run(3);
         std::printf("    diálogo:%s\n", path.c_str());
@@ -268,15 +269,48 @@ int companerosCommand(int argc, char** argv) {
         world.refPos(who, p1);
         check("espera donde se le dice", !world.followsPlayer(who) && std::hypot(p1[0] - p0[0], p1[1] - p0[1]) < 60,
               N(world.currentPackage(who)));
-        const auto toGo = distances([](const std::string& s) { return s.find("FollowersLetsGo") != std::string::npos ||
-                                                                       s.find("var8 to 0") != std::string::npos ||
-                                                                       s.find("var11 to 0") != std::string::npos ||
-                                                                       s.find("var15 to 0") != std::string::npos; });
+        const auto toGo = distances([](const std::string&) { return false; }, {"FollowersLetsGo"});
         moveTo(P, who);
         path = talk(toGo);
         run(3);
         std::printf("    diálogo:%s\n", path.c_str());
         check("vuelve a seguirle", world.followsPlayer(who), N(world.currentPackage(who)));
+        if (c.ref == std::string("DogmeatREF")) {
+            // Buscar algo: va a por ello, vuelve y se lo da al jugador
+            const auto toFind = distances([](const std::string&) { return false; }, {"DogmeatSearchAmmo"});
+            // Munición en el suelo, a unos metros
+            const uint32_t ammo = F("Ammo10mm");
+            {
+                ScriptCall k;
+                k.op = opOf("PlaceAtMe");
+                k.target = P;
+                k.explicitTarget = true;
+                ScriptArg f, n;
+                f.kind = ScriptArg::kForm;
+                f.form = ammo;
+                n.num = 1;
+                k.args = {f, n};
+                world.call(k);
+            }
+            const double had = cs.itemCount(P, ammo);
+            const size_t from = view.lines.size();
+            path = talk(toFind);
+            std::printf("    diálogo:%s\n", path.c_str());
+            bool took = false, gave = false;
+            for (int i = 0; i < 120 && !gave; ++i) {
+                run(0.5f);
+                if (world.menuOpen() && world.menu().kind == MessageBox::kDialogue) world.pressButton(int(world.menu().buttons.size()) - 1);
+                for (size_t k = from; k < view.lines.size(); ++k) {
+                    took |= view.lines[k].find("DogmeatREF coge") != std::string::npos;
+                    gave = cs.itemCount(P, ammo) > had;
+                }
+            }
+            std::string got;
+            for (size_t k = from; k < view.lines.size(); ++k)
+                if (view.lines[k].find(" coge ") != std::string::npos) got = view.lines[k];
+            check("busca algo y se lo trae", took && gave, got);
+            run(3);
+        }
         // Intercambiar
         const auto toTrade = distances([](const std::string& s) { return s.find("OpenTeammateContainer") != std::string::npos; });
         bool opened = false;

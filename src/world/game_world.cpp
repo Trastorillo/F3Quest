@@ -2121,6 +2121,11 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
         default:
             // Buscar/usar un mueble por su base (PTDT 1) o por tipo (PTDT 2, 11 = muebles) cerca del sitio: el
             // libre más cercano (CG03: los alumnos se sientan en los pupitres de la clase)
+            if (p.type == kPackFind)  // un objeto que se coge (Dogmeat: armas, munición, químicos, comida)
+                if (uint32_t item = findItem(a, p)) {
+                    fetching_[a.ref] = item;
+                    return at(item);
+                }
             if (p.type == kPackFind && (p.targetType == 1 || (p.targetType == 2 && p.target == 11))) {
                 float c[3];
                 std::memcpy(c, a.pos, sizeof(c));
@@ -2269,6 +2274,9 @@ void GameWorld::runPackages(float dt) {
                 packageArrived(id, *p);
                 break;
             case kPackFind:
+                fetchArrived(id);
+                packageArrived(id, *p);
+                break;
             case kPackTravel:
             case kPackEscort:
                 packageArrived(id, *p);
