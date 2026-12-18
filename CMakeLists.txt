@@ -9,6 +9,7 @@ add_library(f3data STATIC
     src/data/inflate.cpp
     src/data/bsa.cpp
     src/data/esm.cpp
+    src/data/game_files.cpp
     src/data/nif.cpp
     src/data/dds.cpp
     src/world/cell.cpp
@@ -38,6 +39,8 @@ add_library(f3data STATIC
     src/world/inventory.cpp
     src/world/character.cpp
     src/world/character_effects.cpp
+    src/world/character_crime.cpp
+    src/world/world_crime.cpp
     src/world/effects.cpp
     src/world/player_menus.cpp
     src/world/world_player.cpp

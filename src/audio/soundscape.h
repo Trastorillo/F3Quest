@@ -91,6 +91,7 @@ struct CellSounds {
     bool found = false;
     bool exterior = false;  // celda de un espacio de mundo: sin música propia suena la de explorar
     SoundDef ambientDef;  // espacio acústico (XCAS -> ASPC): bucle 2D
+    int environment = 0;  // tipo de acústica del ASPC (ANAM): 0 ninguna, 4 habitación, 14 pasillo, 10 cueva...
     std::shared_ptr<const Pcm> ambient;
     std::string musicPath;  // MUSC (XCMO), relativo a Data: carpeta o fichero
     std::string musicEditorId;
@@ -105,6 +106,14 @@ struct CellSounds {
 };
 
 // Caché de sonidos decodificados (compartida entre celdas, protegida para el hilo de carga)
+// Reverberación de un tipo de acústica (el ANAM de los ASPC, la lista de entornos de siempre: 0 ninguno,
+// 1 por defecto, 2 genérico, 3 celda acolchada, 4 habitación, 5 baño, 6 salón, 7 sala de piedra, 8 auditorio,
+// 9 sala de conciertos, 10 cueva, 11 estadio, 12 hangar, 13 pasillo enmoquetado, 14 pasillo, 15 corredor de
+// piedra, 16 callejón, 17 bosque, 18 ciudad, 19 montañas, 20 cantera, 21 llanura, 22 aparcamiento, 23 cloaca,
+// 24 bajo el agua, 25-27 habitación pequeña, mediana y grande, 28-29 sala mediana y grande, 30 placa).
+// Los tiempos de caída son los publicados de esos entornos; el nivel, a oído.
+void reverbPreset(int environment, float& wet, float& decaySeconds);
+
 class PcmCache {
 public:
     std::shared_ptr<const Pcm> get(const SoundFiles& files, const std::string& path, std::string* error = nullptr);

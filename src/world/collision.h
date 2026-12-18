@@ -3,6 +3,7 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
 #include <vector>
 
@@ -14,6 +15,32 @@ namespace f3 {
 // Llamar después de build().
 class CollisionWorld;
 void placeActorsOnGround(CellScene& scene, CollisionWorld& cw);
+
+// Material del suelo para los pasos (las carpetas de sound\fx\fst\). El juego lo saca del material de Havok de
+// la colisión, que aquí no se lee: se adivina por el nombre de la textura de lo que se pisa.
+enum class Surface : uint8_t {
+    ConcSolid, ConcBroken, Dirt, Grass, Gravel, MetalSolid, MetalSheet, MetalHollow, Wood, Water, Count
+};
+Surface surfaceFromTexture(const std::string& texture);
+const char* surfaceFolder(Surface s);  // "conc_solid", "dirt"...
+
+// Nadar. Con el agua por encima de kSwimDepth sobre los pies, el jugador flota con los ojos fuera; andando hacia
+// donde mira con la cabeza inclinada, bucea o sube. Sin moverse bajo el agua, sube despacio.
+struct SwimState {
+    static constexpr float kSwimDepth = 92.0f;  // pies bajo la superficie al flotar (los ojos, ~20 por encima)
+    static constexpr float kEyes = 112.0f;      // ojos sobre los pies
+    bool swimming = false;   // flota o bucea (no anda)
+    bool wading = false;     // pies en el agua
+    bool underwater = false; // los ojos bajo el agua
+    float breath = 0;        // segundos que lleva sin respirar
+};
+// Un paso. walk: el movimiento de siempre (choques en horizontal y gravedad; devuelve si pisa suelo); ground: el
+// suelo en (x, y) entre zTop y zBottom. vel: hacia dónde quiere ir (unidades/s; en z, lo que sube o baja).
+// waterZ: la superficie (sin agua, -1e30). Devuelve true si nada (pos y velZ ya quedan hechos); false si anda.
+using WalkFn = std::function<bool(float* pos, float dx, float dy, float& velZ, float dt)>;
+using GroundFn = std::function<bool(float x, float y, float zTop, float zBottom, float& z)>;
+bool swimStep(SwimState& s, float pos[3], const float vel[3], float waterZ, float& velZ, float dt, const WalkFn& walk,
+              const GroundFn& ground);
 
 class CollisionWorld {
 public:
@@ -43,6 +70,15 @@ public:
 
     // Altura del suelo bajo (x, y) entre zBottom y zTop. Devuelve false si no hay nada.
     bool groundHeight(float x, float y, float zTop, float zBottom, float& z) const;
+
+    // Material de lo que se pisa en (x, y) (lo más alto entre zBottom y zTop). false si no hay nada.
+    bool groundSurface(float x, float y, float zTop, float zBottom, Surface& s) const;
+
+    // Agua: el plano de la celda (CellScene::hasWater, dentro de waterArea) y las superficies de los modelos con
+    // WaterShaderProperty (estanques, charcos, el agua de los interiores), que no chocan. La superficie más alta
+    // en (x, y) por debajo de zTop. type: el WATR de la celda.
+    bool waterAt(float x, float y, float zTop, float& z) const;
+    uint32_t waterType() const { return waterType_; }
 
     // Techo: lo más bajo (no pared) sobre (x, y) entre zBottom y zTop. Devuelve false si no hay nada.
     bool ceilingHeight(float x, float y, float zBottom, float zTop, float& z) const;
@@ -81,7 +117,12 @@ private:
         float n[3];
         bool wall;  // casi vertical: frena el paso
         int placement;
+        Surface surface = Surface::ConcSolid;
     };
+    std::vector<Tri> water_;  // superficies de agua de los modelos
+    bool hasWaterPlane_ = false;
+    float waterPlane_ = 0, waterArea_[4] = {0, 0, 0, 0};
+    uint32_t waterType_ = 0;
     struct Actor {
         float x, y, z, radius, height;
         int placement;

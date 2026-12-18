@@ -279,6 +279,9 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
     std::strcpy(ac.actionName, "menu_mas");
     std::strcpy(ac.localizedActionName, "Más opciones en el menú");
     xrCreateAction(set, &ac, &pb.moreAction);
+    std::strcpy(ac.actionName, "pausa");
+    std::strcpy(ac.localizedActionName, "Pausa");
+    xrCreateAction(set, &ac, &pb.pauseAction);
     std::strcpy(ac.actionName, "menu_aceptar");
     std::strcpy(ac.localizedActionName, "Aceptar en el menú");
     xrCreateAction(set, &ac, &pb.acceptAction);
@@ -291,6 +294,9 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
     XrPath grip, b, x, y;
     xrStringToPath(instance, "/user/hand/left/input/y/click", &y);
     bindings.push_back({pb.moreAction, y});
+    XrPath menu;
+    xrStringToPath(instance, "/user/hand/left/input/menu/click", &menu);
+    bindings.push_back({pb.pauseAction, menu});
     xrStringToPath(instance, "/user/hand/left/input/grip/pose", &grip);
     xrStringToPath(instance, "/user/hand/right/input/b/click", &b);
     xrStringToPath(instance, "/user/hand/left/input/x/click", &x);
@@ -390,6 +396,16 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
     down = b.isActive && b.currentState;
     if (down && !pb.moreLatched && cs && cs->menus().open()) cs->menus().input(f3::MenuInput::Alt);
     pb.moreLatched = down;
+    // Botón de menú: la pausa (o cerrarla)
+    gi.action = pb.pauseAction;
+    b = {XR_TYPE_ACTION_STATE_BOOLEAN};
+    xrGetActionStateBoolean(session, &gi, &b);
+    down = b.isActive && b.currentState;
+    if (down && !pb.pauseLatched && cs) {
+        if (cs->menus().kind() == f3::CharacterMenus::kPause) cs->menus().input(f3::MenuInput::Back);
+        else cs->openPauseMenu();
+    }
+    pb.pauseLatched = down;
     // Menús del personaje: stick (con repetición al mantenerlo) y aceptar
     if (cs && cs->menus().open()) {
         XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};
@@ -498,8 +514,10 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
     bool started = false;
     bool edge = grip && !pb.grabLatched;
     pb.grabLatched = grip;
-    if (forearmValid && pb.hasOffset) mul(forearm, pb.offset, pb.anchor);
-    pb.anchorValid = forearmValid && pb.hasOffset;
+    // La muerte y la pausa van delante de la cabeza aunque haya antebrazo
+    const bool floatMenu = pb.character && pb.character->menus().floats();
+    if (forearmValid && pb.hasOffset && !floatMenu) mul(forearm, pb.offset, pb.anchor);
+    pb.anchorValid = forearmValid && pb.hasOffset && !floatMenu;
     if (!pb.anchorValid && pb.open && pb.headValid) {
         // Sin antebrazo (bebé, o el cuerpo aún no está): el menú queda quieto delante de la cabeza, a 0,6 m, en
         // horizontal, con 0,5 m de ancho

@@ -215,6 +215,8 @@ public:
     // Destello rojo de la pantalla al recibir daño (0-1, baja solo)
     float damageFlash() const { return flash_; }
     bool playerDead() const { return playerDead_; }
+    // Vuelve a la vida (SEGUIR AQUÍ en el menú de la muerte): puede volver a morir
+    void revivePlayer();
 
     // --- Para pintar
     // Pose del esqueleto (espacio del actor) de una colocación que lleva el combate. false: la de siempre.

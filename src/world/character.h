@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <random>
 #include <set>
 #include <string>
@@ -17,6 +18,7 @@
 
 #include "data/esm.h"
 #include "world/char_menus.h"
+#include "world/character_crime.h"
 #include "world/effects.h"
 #include "world/hooks.h"
 #include "world/inventory.h"
@@ -26,7 +28,7 @@
 
 namespace f3 {
 
-class CharacterSystem : public ActorHooks, public MenuHooks {
+class CharacterSystem : public ActorHooks, public MenuHooks, public CrimeListener {
 public:
     static constexpr uint32_t kPlayerRef = 0x14, kPlayerBase = 0x7;
 
@@ -120,6 +122,46 @@ public:
         std::function<void(const std::string& name)> save;                       // "": una nueva
         std::function<void(const std::string& name)> load;
     } saves;
+
+    // ---- Muerte y pausa (src/world/character.cpp)
+    // La vista abre aquí un menú propio parando el mundo (GameWorld::holdMenu): open recibe a quién avisar al
+    // cerrarlo y devuelve si se ha abierto. Sin ella, o si el mundo no puede, el menú se abre sin parar nada.
+    std::function<bool(const std::function<bool(std::function<void()>)>& open)> holdWorld;
+    void playerDied();             // el combate dice que ha muerto: fundido y, al rato, el menú para cargar
+    bool playerDead() const { return dead_; }
+    float deathFade() const;       // 0-1: cuánto tapa el fundido de la muerte (la vista lo pinta)
+    bool openPauseMenu();          // seguir, guardar o cargar
+    void loadingAfterDeath() { deathLeft_ = 3; }  // si al rato no ha cargado, vuelve el menú
+    void revive();                 // sin partidas: sigue con toda la salud
+
+    // ---- Delitos y sigilo (src/world/character_crime.cpp)
+    enum class Crime { Steal, Pickpocket, Trespass, Murder, Cannibal, Assault };
+    void takingItem(uint32_t ref) override;
+    void actorKilled(uint32_t ref, uint32_t killer) override;
+    void actorAssaulted(uint32_t ref) override;
+    bool factionAngry(uint32_t faction) override { return crime_.angry.count(faction) != 0; }
+    bool pickpocket(uint32_t actor) override;
+    bool activateChoice(uint32_t ref) override;
+    bool ignoresCrime(uint32_t actor) override { return crime_.ignore.count(actor) != 0; }
+    double crimeCall(const std::string& fn, uint32_t self, uint32_t form0, uint32_t form1, double num0,
+                     double num1) override;
+    int minorCrimes() const { return crime_.minor; }
+    int majorCrimes() const { return crime_.major; }
+    int bounty(uint32_t faction) const { auto i = crime_.gold.find(faction); return i == crime_.gold.end() ? 0 : i->second; }
+    bool trespassing() const { return trespassing_; }
+    int trespassWarning() const { return warning_; }
+    bool pickpocketing(uint32_t ref) const { return pickpocketing_.count(ref) != 0; }
+    int pickpocketChance(uint32_t actor, uint32_t form, int n);
+    bool detectedBy(uint32_t actor);          // ese personaje ve al jugador ahora (con su Sigilo si va agachado)
+    std::vector<uint32_t> witnesses();        // los que le ven ahora
+    // Un delito: cuenta, karma, recompensa y quien lo ve (si va con el dueño) ataca. victim: a quién (0 nadie);
+    // seenBy: testigo seguro (al que se le roba del bolsillo)
+    void commitCrime(Crime c, uint32_t owner, uint32_t victim, int value, uint32_t seenBy = 0);
+    void lockOpened(uint32_t ref);            // con la ganzúa: lo que hay detrás es allanamiento
+    // Elegir entre lo que dan las ventajas al activar (Mister Sandman, Caníbal) y lo de siempre
+    std::vector<std::string> activationChoices() const;
+    void chooseActivation(int index);         // la última es lo de siempre
+    uint32_t crimeOwnerOf(uint32_t ref);      // dueño de una referencia (o de su celda); 0 si es de nadie o suyo
 
     // ---- Menús
     CharacterMenus& menus() { return menus_; }
@@ -255,6 +297,41 @@ private:
     bool bodyDirty_ = true;
     void itemEvent(uint32_t ref, uint32_t item, WorldEvents::ItemEvent what);
     bool female_ = false, toddler_ = false, young_ = false;
+    bool dead_ = false;
+    float deathLeft_ = 0, deathTime_ = 0;
+    bool openOwnMenu(void (CharacterMenus::*openFn)());
+    // Delitos (se guardan)
+    struct CrimeState {
+        int minor = 0, major = 0;
+        std::map<uint32_t, int> gold;                  // facción -> recompensa (lo robado o el daño)
+        std::set<uint32_t> angry, ignore, noPickpocket, eaten, murdered;
+        std::map<uint32_t, uint32_t> cellOwner;        // SetCellOwnership
+        std::map<uint32_t, bool> cellPublic;           // SetCellPublicFlag
+        template <class A>
+        void persist(A& a);
+    } crime_;
+    // Lo que no se guarda
+    CrimeWorld* crimeWorld_ = nullptr;
+    const void* crimeQuery_ = nullptr;
+    float crimeTimer_ = 0, noise_ = 0, sandman_ = 0, cannibal_ = 0, sinceLock_ = 1e9f;
+    int warning_ = 0, seenSecs_ = 0;
+    bool trespassing_ = false;
+    uint32_t lastCell_ = 0, lockedCell_ = 0;
+    std::set<uint32_t> pickpocketing_;
+    std::set<uint32_t> attackedMe_;  // le han atacado (o se les ha mandado): matarlos no es asesinato
+    std::set<uint32_t> assaulted_;   // ya se contó la agresión (una por personaje)
+    struct PerkChoice {
+        std::string label;
+        std::shared_ptr<ScriptCode> script;
+    };
+    std::vector<PerkChoice> choices_;
+    uint32_t choiceTarget_ = 0;
+    CrimeWorld* crimeWorld();
+    void tickCrime(float dt);
+    bool onOwnerSide(uint32_t witness, uint32_t owner);
+    bool isMine(uint32_t owner);
+    std::vector<uint32_t> factionsOf(uint32_t npcBase);
+    bool tracksCrime(uint32_t faction);
     const QuestDb* questDb_ = nullptr;
     const std::set<std::pair<uint32_t, uint32_t>>* shown_ = nullptr;
     const std::set<std::pair<uint32_t, uint32_t>>* done_ = nullptr;

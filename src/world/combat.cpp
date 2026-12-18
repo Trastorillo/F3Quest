@@ -1128,6 +1128,15 @@ void CombatWorld::playerDies() {
     onPlayerDeath();
 }
 
+void CombatWorld::revivePlayer() {
+    if (!playerDead_) return;
+    playerDead_ = false;
+    flash_ = 0;
+    triggerWas_ = true;
+    vatsCancel();
+    say("  el jugador vuelve a la vida");
+}
+
 bool CombatWorld::equipPlayerWeapon(uint32_t weap) {
     WeaponStats w;
     if (!readWeapon(esm_, weap, w)) return false;

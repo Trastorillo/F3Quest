@@ -282,6 +282,7 @@ void CharacterSystem::save(SaveWriter& w) {
     }
     io(w, perks_, spells_, noteList_, temps_, misc_, tagOrder_, specialPoints_, tagCount_, female_, toddler_, young_);
     io(w, active_, addicted_, pendingLevels_, nextInstance_);
+    crime_.persist(w);
 }
 
 bool CharacterSystem::load(SaveReader& r) {
@@ -319,6 +320,15 @@ bool CharacterSystem::load(SaveReader& r) {
     menus_.close();
     menuDone_ = nullptr;
     bodyDirty_ = true;
+    crime_ = CrimeState{};
+    if (r.version >= 7) crime_.persist(r);
+    pickpocketing_.clear();
+    attackedMe_.clear();
+    warning_ = seenSecs_ = 0;
+    trespassing_ = false;
+    lastCell_ = lockedCell_ = 0;
+    dead_ = false;  // se ha cargado otra: ya no está muerto
+    deathLeft_ = deathTime_ = 0;
     return r.ok();
 }
 
@@ -366,6 +376,7 @@ void GameWorld::Extras::persist(A& a) {
        powerArmor, forceSneak, sleepHours);
     if (a.version >= 3) io(a, objectHealth, inTrigger);
     if (a.version >= 4) io(a, jammed, hacked, failedSpeech, broadcast, dropped, station, outsideWorld, outsidePos);
+    if (a.version >= 6) io(a, cellImageSpace, navOff, lodApocalypse);
 }
 
 template <class A>
@@ -543,6 +554,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         }
     }
     if (!ok) return false;
+    // Un DLC que no estaba cuando se guardó: sus misiones de inicio empiezan ahora
+    if (int n = rt_.startMissingQuests()) log("cargar: " + std::to_string(n) + " misiones nuevas al empezar (DLC)");
     // Activadas según sus padres (que también han podido cambiar). De padres a hijas: hasta que nada cambie.
     std::vector<uint32_t> ids;
     for (const auto& [id, s] : refs_) ids.push_back(id);
@@ -569,6 +582,10 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     view_.playerYoung(FaceState::get().playerYoung());
     view_.playerControls(controls_);
     view_.facesChanged();
+    for (const auto& [cell, imgs] : x_.cellImageSpace) view_.cellImageSpace(cell, imgs);
+    if (x_.lodApocalypse) view_.lodApocalypse();
+    nav().disabled = x_.navOff;
+    imageOn_.clear();
     view_.loadCell(p.cell, cellName(p.cell), p.pos, p.rot[2]);
     return true;
 }

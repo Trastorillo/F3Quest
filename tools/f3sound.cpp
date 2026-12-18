@@ -177,6 +177,52 @@ int soundcheck(const std::string& bsaPath) {
     return bad ? 1 : 0;
 }
 
+// f3info pasos <Data> <material> <acústica> <salida.wav>: 8 pasos andando por ese material (carpeta de
+// sound\fx\fst\) delante del oyente, con la reverberación de ese tipo de acústica (ANAM del ASPC; 0 sin ella),
+// y el golpe de caer al final. Da el pico y si sale algún NaN.
+int footstepDemo(const std::string& dir, const std::string& material, int environment, const std::string& outPath) {
+    SoundFiles files;
+    if (!openSoundData(dir, files)) { std::fprintf(stderr, "error: no hay BSA de sonido en %s\n", dir.c_str()); return 1; }
+    PcmCache cache;
+    Mixer mx(48000);
+    float head[3] = {0, 0, 112}, fwd[3] = {0, 1, 0}, up[3] = {0, 0, 1};
+    mx.setListener(head, fwd, up);
+    float wet, decay;
+    reverbPreset(environment, wet, decay);
+    mx.setReverb(wet, decay);
+    std::vector<float> out(size_t(6.0f * 48000) * 2);
+    size_t played = 0;
+    std::string err;
+    for (int i = 0; i < 9; ++i) {
+        const std::string part = i == 8 ? "land" : std::string("walk\\") + (i % 2 ? "right" : "left");
+        std::vector<std::string> list = files.listArchived("sound\\fx\\fst\\" + material + "\\" + part);
+        if (list.empty()) { std::printf("  sin ficheros en %s\\%s\n", material.c_str(), part.c_str()); continue; }
+        auto pcm = cache.get(files, list[size_t(i) % list.size()], &err);
+        if (!pcm) { std::printf("  %s: %s\n", list[0].c_str(), err.c_str()); continue; }
+        VoiceParams p;
+        p.positional = true;
+        p.pos[0] = 20, p.pos[1] = 40, p.pos[2] = 0;
+        p.minDist = 60, p.maxDist = 1500, p.gain = 0.6f;
+        // Medio segundo entre pasos (andar a 2 m/s con zancadas de 1 m)
+        const size_t at = size_t(i) * 24000;
+        for (size_t f = played; f < at && f < out.size() / 2; f += 256)
+            mx.render(&out[f * 2], std::min<size_t>(256, std::min(at, out.size() / 2) - f));
+        played = std::min(at, out.size() / 2);
+        mx.play(pcm, p);
+    }
+    for (size_t f = played; f < out.size() / 2; f += 256) mx.render(&out[f * 2], std::min<size_t>(256, out.size() / 2 - f));
+    float peak = 0;
+    size_t nans = 0;
+    for (float v : out) {
+        if (std::isnan(v)) ++nans;
+        else peak = std::max(peak, std::fabs(v));
+    }
+    if (!writeWav(outPath, out, 48000)) { std::fprintf(stderr, "error: no se puede escribir %s\n", outPath.c_str()); return 1; }
+    std::printf("%s, acústica %d (nivel %.2f, %.2f s): pico %.2f, %zu NaN -> %s\n", material.c_str(), environment, wet,
+                decay, peak, nans, outPath.c_str());
+    return nans ? 1 : 0;
+}
+
 int soundpan(const std::string& dir, const std::string& path, const std::string& outPath) {
     SoundFiles files;
     if (!openSoundData(dir, files)) { std::fprintf(stderr, "error: no hay BSA de sonido en %s\n", dir.c_str()); return 1; }
@@ -280,6 +326,7 @@ int sound(int argc, char** argv) {
 int soundCommand(int argc, char** argv) {
     std::string cmd = argv[1];
     if (cmd == "soundcheck") return soundcheck(argv[2]);
+    if (cmd == "pasos" && argc >= 6) return footstepDemo(argv[2], argv[3], std::atoi(argv[4]), argv[5]);
     if (cmd == "voztiempo") return voiceTiming(argv[2], argc > 3 ? size_t(std::atoi(argv[3])) : 300);
     if (cmd == "sound" && argc >= 4) return sound(argc, argv);
     if (cmd == "soundpan" && argc >= 5) return soundpan(argv[2], argv[3], argv[4]);

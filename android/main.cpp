@@ -28,6 +28,7 @@
 #include "data/bsa.h"
 #include "data/dds.h"
 #include "data/esm.h"
+#include "data/game_files.h"
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/character.h"
@@ -330,6 +331,10 @@ struct App {
     bool crouched = false, crouchLatched = false;
     float crouchView = 0;   // unidades del juego que se baja la vista ahora (suavizado)
     float moveVel[2] = {0, 0};  // velocidad del stick en el último fotograma (unidades/s), para las piernas
+    // Agua (src/world/collision.h): nadar, bucear con la cabeza inclinada, el tipo de agua donde se está
+    f3::SwimState swim;
+    float headPitch = 0;      // radianes, + mirando arriba
+    uint32_t waterType = 0;   // WATR bajo el jugador (0: sin agua)
     PipBoy pip;  // menú de muñeca
     // Partida nueva (android/game_vr): misiones, diálogo, subtítulos y mensajes. newGame: elegida en el selector.
     GameVr game;
@@ -500,8 +505,13 @@ std::string slashPath(std::string p) {
 }
 
 void startAudio(App& app) {
+    // Sonido y voces del juego base y de cada DLC que esté en la carpeta (sus voces van en "<DLC> - Main.bsa")
     std::vector<int> fds;
-    for (const char* n : {"Fallout - Sound.bsa", "Fallout - Voices.bsa", "Fallout - MenuVoices.bsa"}) fds.push_back(javaOpen(app, n));
+    for (const std::string& pl : f3::gamePlugins())
+        for (const std::string& n : f3::pluginSoundArchives(pl)) {
+            int fd = javaOpen(app, n.c_str());
+            if (fd >= 0 || pl == f3::gamePlugins()[0]) fds.push_back(fd);
+        }
     f3a::LooseFiles loose;
     loose.open = [&app](const std::string& path) -> FILE* {
         int fd = javaOpen(app, slashPath(path).c_str());
@@ -513,7 +523,14 @@ void startAudio(App& app) {
 
 // ---------------------------------------------------------------- carga (hilo aparte)
 // Hilo de carga: abre los datos (la primera vez) y monta la celda.
-void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFds, const float* spawnPos, float spawnYaw) {
+// Ficheros del juego abiertos por Java: cada plugin (Fallout3.esm y los DLC que estén) con sus BSA de mallas y texturas
+struct PluginFds {
+    std::string name;
+    int esm = -1;
+    std::vector<int> bsa;
+};
+
+void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, const float* spawnPos, float spawnYaw) {
     app.loadDone = false;
     auto out = std::make_unique<Loaded>();
     if (spawnPos) {
@@ -523,7 +540,7 @@ void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFd
     }
     std::shared_ptr<f3::EsmFile> esm = app.esm;
     std::shared_ptr<f3::GameData> gd = app.gameData;
-    std::thread([&app, out = std::move(out), cell, esmFd, bsaFds, esm, gd]() mutable {
+    std::thread([&app, out = std::move(out), cell, plugins, esm, gd]() mutable {
         std::string err;
         if (!esm) {
             // Se lee directamente del descriptor que da el selector de Android: reabrirlo por ruta
@@ -531,19 +548,42 @@ void loadCellAsync(App& app, std::string cell, int esmFd, std::vector<int> bsaFd
             auto adopt = [](int fd) -> FILE* { return fd >= 0 ? fdopen(fd, "rb") : nullptr; };
             esm = std::make_shared<f3::EsmFile>();
             gd = std::make_shared<f3::GameData>();
-            FILE* esmFile = adopt(esmFd);
-            bool esmOk = esmFile && esm->load(esmFile, "Fallout3.esm", &err);  // load() lo cierra
-            if (!esmOk) {
-                out->error = "no se pudo leer Fallout3.esm " + err;
-                for (int fd : bsaFds)
-                    if (fd >= 0) close(fd);
-            } else {
-                for (int fd : bsaFds) {
+            auto closeAll = [&](size_t from) {
+                for (size_t i = from; i < plugins.size(); ++i) {
+                    if (plugins[i].esm >= 0) close(plugins[i].esm);
+                    for (int fd : plugins[i].bsa)
+                        if (fd >= 0) close(fd);
+                }
+            };
+            for (size_t i = 0; i < plugins.size() && out->error.empty(); ++i) {
+                const PluginFds& pl = plugins[i];
+                FILE* f = adopt(pl.esm);
+                bool ok = f && (i == 0 ? esm->load(f, pl.name, &err) : esm->addPlugin(f, pl.name, &err));  // lo cierran
+                if (!ok) {
+                    for (int fd : pl.bsa)
+                        if (fd >= 0) close(fd);
+                    if (i == 0) {
+                        out->error = "no se pudo leer " + pl.name + " " + err;
+                        closeAll(i + 1);
+                        break;
+                    }
+                    LOGE("%s no se carga (se juega sin él): %s", pl.name.c_str(), err.c_str());
+                    continue;
+                }
+                const auto& st = esm->pluginStats(size_t(esm->pluginIndex(pl.name)));
+                LOGI("plugin %s: %zu registros nuevos, %zu sustituidos, %zu formID renumerados", pl.name.c_str(), st.added,
+                     st.overridden, st.remapped);
+                for (int fd : pl.bsa) {
                     auto a = std::make_unique<f3::BsaArchive>();
-                    FILE* f = adopt(fd);
-                    if (!f || !a->open(f, &err)) { out->error = "no se pudo abrir un BSA: " + err; break; }
+                    FILE* bf = adopt(fd);
+                    if (!bf || !a->open(bf, &err)) {
+                        if (i == 0) { out->error = "no se pudo abrir un BSA: " + err; break; }
+                        LOGE("%s: un BSA no se abre: %s", pl.name.c_str(), err.c_str());
+                        continue;
+                    }
                     gd->addArchive(std::move(a));  // el BSA se queda el fichero abierto
                 }
+                if (!out->error.empty()) closeAll(i + 1);
             }
             if (out->error.empty()) {
                 app.esm = esm;
@@ -615,10 +655,19 @@ std::string saveDir(const App& app) {
 
 void startLoading(App& app) {
     // Los descriptores se piden en el hilo principal (JNI); el resto va en otro hilo.
-    int esmFd = javaOpen(app, "Fallout3.esm");
-    std::vector<int> bsa;
-    for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"})
-        bsa.push_back(javaOpen(app, n));
+    // Fallout3.esm (obligatorio) y los DLC que haya en la carpeta, en el orden de carga del juego
+    std::vector<PluginFds> plugins;
+    for (const std::string& name : f3::gamePlugins()) {
+        PluginFds p;
+        p.name = name;
+        p.esm = javaOpen(app, name.c_str());
+        if (p.esm < 0 && !plugins.empty()) {
+            LOGI("%s no está: se juega sin él", name.c_str());
+            continue;
+        }
+        for (const std::string& b : f3::pluginArchives(name)) p.bsa.push_back(javaOpen(app, b.c_str()));
+        plugins.push_back(std::move(p));
+    }
     startAudio(app);
     std::string cell = javaString(app, "getStartCell");
     app.newGame = javaBool(app, "getNewGame");
@@ -648,7 +697,7 @@ void startLoading(App& app) {
     }
     app.snapTurn = javaBool(app, "getSnapTurn");
     app.seated = javaBool(app, "getSeated");
-    loadCellAsync(app, cell, esmFd, bsa, resume ? last.pos : nullptr, last.yaw);
+    loadCellAsync(app, cell, std::move(plugins), resume ? last.pos : nullptr, last.yaw);
 }
 
 // Libera de la GPU la celda interior actual
@@ -681,7 +730,7 @@ void changeCell(App& app, const std::string& cell, const float spawnPos[3], floa
     app.move.wanted = false;
     releaseCell(app);
     LOGI("cambiando a la celda %s", cell.c_str());
-    loadCellAsync(app, cell, -1, {}, spawnPos, spawnYaw);
+    loadCellAsync(app, cell, {}, spawnPos, spawnYaw);
 }
 
 // Pasa al exterior: suelta la celda interior y empieza a cargar las celdas de alrededor de pos.
@@ -1443,6 +1492,79 @@ void updatePointer(App& app, XrTime now) {
     app.markLatched = down;
 }
 
+// Nadar (f3::swimStep): con agua bastante honda bajo el jugador, en vez de andar. Devuelve true si nada.
+bool swimMove(App& app, float body[3], float dx, float dy, float dt) {
+    const bool outside = app.exterior.active();
+    float wz = -1e30f;
+    uint32_t type = 0;
+    bool water = outside ? app.exterior.waterAt(body[0], body[1], body[2] + 400, wz, &type)
+                         : app.loaded->collision.waterAt(body[0], body[1], body[2] + 400, wz);
+    if (water && !outside) type = app.loaded->collision.waterType();
+    app.waterType = water ? type : 0;
+    if (!water) {
+        app.swim.swimming = app.swim.wading = app.swim.underwater = false;
+        return false;
+    }
+    float vel[3] = {dx / dt, dy / dt, 0};
+    if (app.swim.swimming) {
+        // Bajo el agua se va hacia donde se mira, también hacia arriba o abajo; algo más despacio que andando
+        const float sp = std::hypot(vel[0], vel[1]), c = std::cos(app.headPitch);
+        if (std::fabs(app.headPitch) > 0.25f) vel[0] *= c, vel[1] *= c, vel[2] = sp * std::sin(app.headPitch);
+        for (float& v : vel) v *= 0.75f;
+    }
+    f3::WalkFn walk = [&app, outside](float* p, float x, float y, float& vz, float t) {
+        return outside ? app.exterior.move(p, x, y, vz, t) : app.loaded->collision.move(p, x, y, vz, t);
+    };
+    f3::GroundFn ground = [&app, outside](float x, float y, float top, float bottom, float& z) {
+        return outside ? app.exterior.groundHeight(x, y, top, bottom, z)
+                       : app.loaded->collision.groundHeight(x, y, top, bottom, z);
+    };
+    return f3::swimStep(app.swim, body, vel, wz, app.velZ, dt, walk, ground);
+}
+
+// Lo que el agua le hace al jugador (sin aire se ahoga; el agua irradiada da rads) y lo que el juego sabe de
+// él (IsSwimming, IsInDangerousWater, IsRaining, IsMoving). Aire: 20 s y 10 de salud por segundo sin él; ni uno
+// ni otro está en Fallout3.esm (van en el programa), son a ojo. Rads: los de beber esa agua por
+// fSwimRadiationDamageMult (0,1) por segundo: en el Potomac, 1 rad/s.
+void waterEffects(App& app, float dt) {
+    constexpr float kMaxBreath = 20, kDrownDamage = 10;
+    constexpr uint32_t kPlayer = 0x14;
+    if (app.swim.underwater) app.swim.breath += dt;
+    else app.swim.breath = std::max(0.0f, app.swim.breath - 4 * dt);
+    const f3::WaterKind* wk = app.waterType && app.esm ? &f3::waterKind(*app.esm, app.waterType) : nullptr;
+    f3::GameWorld* w = app.game.active() ? app.game.world() : nullptr;
+    if (!w) return;
+    f3::GameWorld::PlayerEnv env;
+    env.swimming = app.swim.swimming;
+    env.underwater = app.swim.underwater;
+    env.inWater = app.swim.wading;
+    env.dangerousWater = wk && wk->dangerous();
+    env.raining = app.exterior.active() && (app.exterior.sky().state().classification & 0x04) != 0;
+    env.speed = std::hypot(app.moveVel[0], app.moveVel[1]);
+    w->setPlayerEnv(env);
+    f3::ActorHooks& A = w->actorHooks();
+    if (wk && app.swim.wading && wk->drinkRads > 0)
+        A.radiate(kPlayer, wk->drinkRads * A.gameSetting("fSwimRadiationDamageMult", 0.1) * dt);
+    if (app.swim.breath > kMaxBreath && A.getAV(kPlayer, f3::av::WaterBreathing) <= 0)
+        A.damageAV(kPlayer, f3::av::Health, kDrownDamage * dt);
+    bool fadeOut;
+    float fadeSeconds;
+    if (w->takeSfxFade(fadeOut, fadeSeconds)) f3a::fadeEffects(fadeOut, fadeSeconds);
+    float radioPos[3];
+    f3a::radioSpeaker(w->radioSpeaker(radioPos) ? radioPos : nullptr);
+}
+
+// Pasos (por el material de lo que se pisa) y el sonido apagado con la cabeza bajo el agua
+void playerSounds(App& app, float dt) {
+    f3::Surface surf = f3::Surface::ConcSolid;
+    const float* p = app.player;
+    if (app.swim.wading) surf = f3::Surface::Water;
+    else if (app.exterior.active()) surf = app.exterior.groundSurface(p[0], p[1], p[2]);
+    else if (app.ready && app.loaded) app.loaded->collision.groundSurface(p[0], p[1], p[2] + 8, p[2] - 16, surf);
+    f3a::footsteps(p, dt, std::hypot(app.moveVel[0], app.moveVel[1]), app.onGround, app.crouched, f3::surfaceFolder(surf));
+    f3a::underwater(app.swim.underwater);
+}
+
 // Salto: botón Y (como en la consola), solo desde el suelo y una vez por pulsación
 void jump(App& app) {
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
@@ -1618,7 +1740,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
                 app.exteriorSnap = false;
             }
             jump(app);
-            app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
+            if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
+            else app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
             app.extras.collide(body, app.velZ, app.onGround);
             app.player[0] = body[0] - offX;
             app.player[1] = body[1] - offY;
@@ -1627,7 +1750,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     } else if (app.ready && app.loaded && dt > 0) {
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
         jump(app);
-        app.onGround = app.loaded->collision.move(body, dx, dy, app.velZ, dt);
+        if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
+        else app.onGround = app.loaded->collision.move(body, dx, dy, app.velZ, dt);
         app.extras.collide(body, app.velZ, app.onGround);
         app.player[0] = body[0] - offX;
         app.player[1] = body[1] - offY;
@@ -1640,6 +1764,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         app.player[0] += dx;
         app.player[1] += dy;
     }
+    if (dt > 0) waterEffects(app, dt), playerSounds(app, dt);
 
     // Puertas: la que se mira de cerca; gatillo o A para cruzarla
     if (app.exterior.active() && app.exterior.ready(app.player)) {
@@ -1728,6 +1853,11 @@ void drawFade(App& app) {
         for (int c = 0; c < 3; ++c) out[c] = out[c] * (1 - k[3]) + k[c] * k[3];
         out[3] = out[3] + (1 - out[3]) * k[3];
         ++i;
+    }
+    if (const float f = app.character ? app.character->deathFade() : 0.0f; f > 0) {  // muerto: a rojo oscuro
+        const float k[3] = {0.22f, 0.0f, 0.0f};
+        for (int c = 0; c < 3; ++c) out[c] = out[c] * (1 - f) + k[c] * f;
+        out[3] = out[3] + (1 - out[3]) * f;
     }
     if (out[3] < 0.004f) return;
     if (!app.fadeProgram) {
@@ -2111,7 +2241,11 @@ void initSystems(App& app) {
     app.combat.haptic = [&app](float a, float s) { haptic(app, a, int(s * 1000)); };
     app.combat.onPlayerDeath = [&app] {
         LOGI("combate: el jugador ha muerto");
-        if (app.game.active()) app.game.playerDied();  // vuelve a la última partida guardada
+        app.character->playerDied();  // fundido y menú para cargar una partida (character.h)
+    };
+    app.character->holdWorld = [&app](const std::function<bool(std::function<void()>)>& open) {
+        f3::GameWorld* w = app.game.world();
+        return w && w->holdMenu(open);
     };
     app.character->saves.list = [&app] { return app.game.saveList(); };
     app.character->saves.save = [&app](const std::string& n) { app.game.askSave(n); };
@@ -2282,6 +2416,8 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
             rebuildBody(app);
         }
         // Arma del jugador (EquipItem de los guiones o el Pip-Boy): al combate y, si cambia, el modelo de la mano
+        // SEGUIR AQUÍ (menú de la muerte): el personaje ya no está muerto, el combate tampoco
+        if (app.combat.combat()->playerDead() && !app.character->playerDead()) app.combat.combat()->revivePlayer();
         uint32_t w = app.character->playerWeapon();
         if (w != app.equippedWeapon) {
             app.equippedWeapon = w;
@@ -2486,7 +2622,8 @@ void connectGame(App& app) {
     };
     app.game.onPlaced = [&app](uint32_t ref) { app.extras.want(ref); };
     app.game.onMusic = [&app](uint32_t musc) { f3a::scriptMusic(app.esm, musc); };
-    app.game.onExit = [&app] { ANativeActivity_finish(app.android->activity); };
+    // Fin de la historia: a la pantalla de inicio (desde ahí, Partida nueva o Continuar)
+    app.game.onExit = [&app] { javaBool(app, "backToMenu"); };
     app.game.onSetOpenState = [&app](uint32_t ref, bool open) {
         if (app.extras.openRef(ref, open)) return;
         if (app.exterior.active()) {
@@ -2695,6 +2832,11 @@ void renderFrame(App& app) {
     xrLocateViews(app.session, &vli, &vs, 2, &nViews, views);
 
     float headYaw = yawOf(views[0].pose.orientation);
+    {
+        // Inclinación de la cabeza: la componente vertical de su adelante (-Z), para bucear
+        const XrQuaternionf& q = views[0].pose.orientation;
+        app.headPitch = std::asin(std::clamp(2.0f * (q.w * q.x - q.y * q.z), -1.0f, 1.0f));
+    }
     XrVector3f headPos;  // entre los dos ojos
     headPos.x = (views[0].pose.position.x + views[1].pose.position.x) * 0.5f;
     headPos.y = (views[0].pose.position.y + views[1].pose.position.y) * 0.5f;

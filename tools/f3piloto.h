@@ -20,6 +20,7 @@ public:
     std::vector<uint32_t> quests;  // misiones que sigue, en orden; las demás solo si no hay nada de estas
     float stuckAfter = 300;        // segundos sin avanzar para darla por atascada
     bool push = false;             // al atascarse, fuerza la etapa siguiente y sigue
+    std::vector<std::string> prefer;  // --boton: si un botón contiene uno de estos textos, se elige ese
 
     void tick(float t, float dt);
     int chooseButton(const MessageBox& m);

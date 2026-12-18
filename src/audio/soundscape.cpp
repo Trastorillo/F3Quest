@@ -212,6 +212,21 @@ std::shared_ptr<const Pcm> loadSound(const SoundFiles& files, PcmCache& cache, c
     return cache.get(files, path, error);
 }
 
+void reverbPreset(int env, float& wet, float& decay) {
+    struct P { float decay, wet; };
+    static const P kPresets[] = {
+        {0, 0},        {1.49f, 0.12f}, {1.49f, 0.12f}, {0.17f, 0.05f}, {0.40f, 0.10f}, {1.49f, 0.25f},
+        {0.50f, 0.06f}, {2.31f, 0.20f}, {4.32f, 0.20f}, {3.92f, 0.20f}, {2.91f, 0.30f}, {7.24f, 0.20f},
+        {10.05f, 0.20f}, {0.30f, 0.03f}, {1.49f, 0.15f}, {2.70f, 0.20f}, {1.49f, 0.12f}, {1.49f, 0.06f},
+        {1.49f, 0.06f}, {1.49f, 0.08f}, {1.49f, 0.12f}, {1.49f, 0.04f}, {1.65f, 0.10f}, {2.81f, 0.30f},
+        {1.49f, 0.30f}, {1.10f, 0.12f}, {1.30f, 0.15f}, {1.49f, 0.18f}, {1.80f, 0.18f}, {1.80f, 0.22f},
+        {1.30f, 0.15f},
+    };
+    if (env < 0 || size_t(env) >= sizeof(kPresets) / sizeof(kPresets[0])) env = 0;
+    wet = kPresets[env].wet;
+    decay = kPresets[env].decay;
+}
+
 // ---------------------------------------------------------------- celda
 // Común a interiores y exteriores: espacio acústico, música, regiones (exterior) y referencias de la celda
 static void gatherFromCell(const EsmFile& esm, const SoundFiles& files, PcmCache& cache, const Record* cell,
@@ -235,9 +250,14 @@ static void gatherFromCell(const EsmFile& esm, const SoundFiles& files, PcmCache
         if (out.problems.size() < 50) out.problems.push_back(what);
     };
 
-    // Espacio acústico: el primer SNAM es el bucle de ambiente
+    // Espacio acústico: el primer SNAM es el bucle de ambiente; ANAM, el tipo de acústica (reverberación)
     if (aspc) {
         if (const Record* a = esm.byFormId(aspc)) {
+            std::vector<SubRecord> as;
+            std::vector<uint8_t> asc;
+            if (esm.subRecords(*a, as, asc))
+                for (const SubRecord& s : as)
+                    if (s.type == fourcc("ANAM") && s.size >= 4) out.environment = int(rd32(s.data));
             uint32_t snd = firstFormId(esm, *a, fourcc("SNAM"));
             if (snd && readSoundDef(esm, snd, out.ambientDef)) {
                 std::string err;
@@ -518,6 +538,11 @@ void SoundWorld::startCell() {
         keepAmbient = false;
     }
     ambientPcm_ = cur_->ambient;
+    {
+        float wet, decay;
+        reverbPreset(cur_->environment, wet, decay);
+        mixer_.setReverb(wet, decay);
+    }
     if (cur_->ambient && !keepAmbient) {
         VoiceParams p = voiceParams(cur_->ambientDef, rng_);
         p.positional = false;  // el ambiente del espacio acústico envuelve
