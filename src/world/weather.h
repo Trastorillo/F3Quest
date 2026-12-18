@@ -181,4 +181,14 @@ private:
     SkyState state_;
 };
 
+// Imagen de una celda (IMGS): la parte «cinemática» del DNAM, que es lo que da a cada sitio su tono (el
+// Refugio azulado, Tranquility Lane en blanco y negro...). Lo demás (HDR, bloom) no se hace.
+// El DNAM mide 132, 148 o 152 bytes según la versión del editor; el bloque va al final: saturación, luminancia
+// media del contraste, contraste, brillo, tinte (r, g, b) y cuánto tinte.
+struct ImageSpace {
+    float saturation = 1, contrastLum = 0.5f, contrast = 1, brightness = 1;
+    float tint[4] = {1, 1, 1, 0};
+};
+bool loadImageSpace(const EsmFile& esm, uint32_t imgs, ImageSpace& out);
+
 }  // namespace f3

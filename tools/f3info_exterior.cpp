@@ -9,11 +9,14 @@
 //   f3info doorinfo <Data> <celda>                       puertas de la celda, su modelo y sus animaciones
 //   f3info doorrender <Data> <celda> <ref> <0-1> <salida.png> [lado] [cerrar]   la puerta a medio abrir
 //   f3info nifinfo  <Data> <ruta.nif>...                 formas de un modelo: textura, propiedades, sentido de los triángulos
-//   f3info lodcheck <Data> <mundo> <x> <y>               bloques de LOD que se eligen desde esa celda y qué traen
+//   f3info imagen <Data> <celda|IMGS>...                  imagen (IMGS) de celdas interiores, como la aplica el visor
+//   f3info lodcheck <Data> <mundo> <x> <y> [apocalipsis] bloques de LOD que se eligen desde esa celda y qué traen
+//                                                        (apocalipsis: Megatón vuela y vuelven los que cambian)
 //   f3info lodrender <Data> <mundo> <x> <y> <salida.png> [giro] [altura extra] [inclinación]   solo el LOD
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1003,6 +1006,28 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         return 0;
     }
 
+    if (cmd == "imagen") {
+        // Imagen (IMGS) de celdas interiores: la de su XCIM, como la aplica el visor
+        if (argc < 4) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        for (int a = 3; a < argc; ++a) {
+            CellScene sc;
+            std::string e;
+            uint32_t imgs = 0;
+            const Record* r = esm.byEditorId(argv[a]);
+            if (r && r->type == fourcc("IMGS")) imgs = r->formId;
+            else if (buildCell(esm, gd, argv[a], sc, &e)) imgs = sc.imageSpace;
+            else { std::printf("%s: %s\n", argv[a], e.c_str()); continue; }
+            ImageSpace is;
+            if (!loadImageSpace(esm, imgs, is)) { std::printf("%s: sin imagen (%08X)\n", argv[a], imgs); continue; }
+            std::printf("%s: %08X saturación %.2f contraste %.2f (centro %.2f) brillo %.2f tinte %.2f %.2f %.2f x%.2f\n",
+                        argv[a], imgs, is.saturation, is.contrast, is.contrastLum, is.brightness, is.tint[0], is.tint[1],
+                        is.tint[2], is.tint[3]);
+        }
+        return 0;
+    }
     if (cmd == "lodcheck" || cmd == "lodrender") {
         if (argc < 6 || (cmd == "lodrender" && argc < 7)) return 2;
         EsmFile esm;
@@ -1050,6 +1075,27 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         std::printf(" edificios: %zu; %zu árboles lejanos; %zu fallidos; %zu triángulos; altura media del terreno %.0f; "
                     "%.1f s\n", objBlocks, trees, failed, tris, zN ? zSum / float(zN) : 0.0f, secs());
         for (auto& [t, n] : missing) std::printf("  textura que falta: %s\n", t.c_str());
+        if (cmd == "lodcheck" && argc > 6 && std::string(argv[6]) == "apocalipsis") {
+            // Como en las gafas: el cargador con todo entregado, Megatón vuela y vuelven los bloques que cambian
+            auto esmP = std::make_shared<EsmFile>();
+            auto gdP = std::make_shared<GameData>();
+            if (!openData(argv[2], *esmP, *gdP)) return 1;
+            auto wsP = std::make_shared<Worldspace>();
+            if (!wsP->open(*esmP, argv[3], &err)) return 1;
+            ExteriorStreamer st(esmP, gdP, wsP, 0, 0, nullptr, 40, 12);
+            st.center(cx, cy);
+            size_t first = 0;
+            while (st.pending()) first += st.takeReady().size(), std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            first += st.takeReady().size();
+            setLodPostApocalypse(true);
+            const size_t n = st.reloadLodObjects();
+            size_t again = 0;
+            while (st.pending()) again += st.takeReady().size(), std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            again += st.takeReady().size();
+            std::printf("apocalipsis: %zu entregados; %zu bloques con versión destruida, %zu vuelven a llegar\n", first, n,
+                        again);
+            return n > 0 && again == n ? 0 : 1;
+        }
         if (cmd == "lodcheck") return 0;
         exteriorDaylight(all);
         std::vector<Image> imgs(all.textures.size());

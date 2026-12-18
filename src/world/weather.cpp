@@ -460,4 +460,30 @@ void SkySystem::apply(CellScene& scene) const {
     scene.hasCellLighting = true;
 }
 
+bool loadImageSpace(const EsmFile& esm, uint32_t imgs, ImageSpace& out) {
+    out = ImageSpace{};
+    const Record* r = imgs ? esm.byFormId(imgs) : nullptr;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!r || r->type != fourcc("IMGS") || !esm.subRecords(*r, subs, scratch)) return false;
+    for (const SubRecord& s : subs) {
+        if (s.type != fourcc("DNAM")) continue;
+        const size_t at = s.size >= 152 ? 25 : s.size >= 132 ? 24 : 0;  // primer float del bloque
+        if (!at || s.size < (at + 8) * 4) return false;
+        float v[8];
+        for (int k = 0; k < 8; ++k) {
+            v[k] = rdf(s.data + (at + k) * 4);
+            if (!std::isfinite(v[k])) v[k] = 0;
+        }
+        out.saturation = std::max(0.0f, v[0]);
+        out.contrastLum = v[1];
+        out.contrast = v[2];
+        out.brightness = v[3];
+        for (int k = 0; k < 3; ++k) out.tint[k] = std::min(1.0f, std::max(0.0f, v[4 + k]));
+        out.tint[3] = std::min(1.0f, std::max(0.0f, v[7]));
+        return true;
+    }
+    return false;
+}
+
 }  // namespace f3

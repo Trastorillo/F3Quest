@@ -195,6 +195,9 @@ public:
     std::vector<std::unique_ptr<ExteriorCell>> takeReady();
     size_t pending() const;
     size_t pendingLod() const;  // bloques de LOD en cola o cargándose
+    // Megatón ha volado (setLodPostApocalypse): los bloques de edificios ya entregados que tienen la versión
+    // destruida se vuelven a cargar (llegan otra vez por takeReady y sustituyen a los de antes). Cuántos.
+    size_t reloadLodObjects();
     // Clave única de una entrega (tipo, nivel, x, y)
     static uint64_t jobKey(ExteriorKind kind, int level, int x, int y) {
         return (uint64_t(kind) << 60) ^ (uint64_t(uint32_t(level) & 0x3F) << 54) ^

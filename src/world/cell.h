@@ -109,6 +109,7 @@ struct CellScene {
     float waterHeight = 0;
     uint32_t waterType = 0;
     float waterArea[4] = {-1e30f, -1e30f, 1e30f, 1e30f};
+    uint32_t imageSpace = 0;  // IMGS de la celda interior (XCIM; 0: ninguna)
     std::vector<std::string> lightDebug;  // diagnóstico: DATA en hex de las primeras luces
     float spawn[3] = {0, 0, 0};                        // posición inicial (unidades del juego)
     float spawnYaw = 0;                                // radianes, giro sobre Z

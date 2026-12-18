@@ -255,6 +255,7 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
                 if (s.type == fourcc("DATA") && s.size >= 1) flags = s.data[0];
                 else if (s.type == fourcc("XCLW") && s.size >= 4) h = rdf(s.data);
                 else if (s.type == fourcc("XCWT") && s.size >= 4) type = rd32(s.data);
+                else if (s.type == fourcc("XCIM") && s.size >= 4) out.imageSpace = rd32(s.data);
             }
         out.hasWater = (flags & 0x02) && h < 1e30f && h > -1e30f;
         out.waterHeight = h;

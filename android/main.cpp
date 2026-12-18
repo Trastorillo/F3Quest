@@ -16,7 +16,9 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <cctype>
 #include <cstring>
+#include <map>
 #include <strings.h>
 #include <memory>
 #include <mutex>
@@ -194,7 +196,18 @@ uniform sampler2D uTex;
 uniform vec3 uFogColor;
 uniform vec2 uFog;         // cerca, lejos (lejos <= cerca: sin niebla)
 uniform int uAdditive;     // mezcla aditiva: la niebla la apaga en vez de teñirla
+// Imagen de la celda (IMGS): saturación, centro del contraste, contraste, brillo; y el tinte (rgb y cuánto)
+uniform vec4 uCine;
+uniform vec4 uGrade;
+vec3 graded(vec3 c) {
+    c *= uCine.w;
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(vec3(l), c, uCine.x);
+    if (uAdditive == 0) c = max(mix(vec3(uCine.y), c, uCine.z), 0.0);
+    return mix(c, l * uGrade.rgb, uGrade.a);
+}
 vec3 fogged(vec3 c) {
+    c = graded(c);
     if (uFog.y <= uFog.x) return c;
     float f = clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);  // igual que fogFactor() en lighting.h
     return uAdditive == 1 ? c * (1.0 - f) : mix(c, uFogColor, f);
@@ -297,7 +310,12 @@ struct App {
     GLuint program = 0;
     GLint uMvp = -1, uModel = -1, uTex = -1, uHasTex = -1, uUnlit = -1, uAlphaRef = -1, uMatAlpha = -1, uEmissive = -1;
     GLint uSkinned = -1, uBones = -1;
-    GLint uEye = -1, uFogColor = -1, uFog = -1, uAdditive = -1;
+    GLint uEye = -1, uFogColor = -1, uFog = -1, uAdditive = -1, uCine = -1, uGrade = -1;
+    // Imagen de la celda interior (IMGS: la XCIM de la celda o la de SetCellImageSpace)
+    std::map<std::string, uint32_t> cellImageSpace;  // EditorID de la celda en minúsculas -> IMGS
+    std::string gradeCell;
+    uint32_t gradeImgs = ~0u;
+    float imgCine[4] = {1, 0.5f, 1, 1}, imgGrade[4] = {1, 1, 1, 0};
     GLint uAmbient = -1, uDirColor = -1, uDirVec = -1, uLightCount = -1, uLightPos = -1, uLightColor = -1, uLightRadius = -1;
     std::vector<std::vector<GpuShape>> models;
     std::vector<GLuint> textures;
@@ -1203,6 +1221,12 @@ bool initXr(App& app) {
     app.uEye = glGetUniformLocation(app.program, "uEye");
     app.uFogColor = glGetUniformLocation(app.program, "uFogColor");
     app.uFog = glGetUniformLocation(app.program, "uFog");
+    app.uCine = glGetUniformLocation(app.program, "uCine");
+    app.uGrade = glGetUniformLocation(app.program, "uGrade");
+    glUseProgram(app.program);  // sin imagen hasta que se diga (a 0 se vería todo negro)
+    glUniform4f(app.uCine, 1, 0.5f, 1, 1);
+    glUniform4f(app.uGrade, 1, 1, 1, 0);
+    glUseProgram(0);
     app.uAdditive = glGetUniformLocation(app.program, "uAdditive");
     app.uSkinned = glGetUniformLocation(app.program, "uSkinned");
     app.uBones = glGetUniformLocation(app.program, "uBones");
@@ -1821,6 +1845,41 @@ void updateCine(App& app, float headYaw, const XrVector3f& headPos) {
     app.velZ = 0;
 }
 
+// Imagen de la celda interior (IMGS) para el programa de los interiores. Fuera, nada: el tono del Yermo ya lo da
+// el tiempo atmosférico (ExteriorView). El juego aplica brillo y contraste a una imagen HDR con su propio ajuste
+// de exposición, que aquí no hay: van a la mitad (a ojo, por comprobar en las gafas); la saturación, entera.
+void setImageSpace(App& app) {
+    std::string cell;
+    uint32_t imgs = 0;
+    if (!app.exterior.active() && app.ready && app.loaded && app.esm) {
+        cell = app.loaded->scene.cellEditorId;
+        for (char& c : cell) c = char(std::tolower(uint8_t(c)));
+        auto it = app.cellImageSpace.find(cell);
+        imgs = it != app.cellImageSpace.end() && it->second ? it->second : app.loaded->scene.imageSpace;
+    }
+    if (cell != app.gradeCell || imgs != app.gradeImgs) {
+        app.gradeCell = cell, app.gradeImgs = imgs;
+        f3::ImageSpace is;
+        if (imgs && f3::loadImageSpace(*app.esm, imgs, is))
+            LOGI("imagen de %s: %08x saturación %.2f contraste %.2f (%.2f) brillo %.2f tinte %.2f %.2f %.2f x%.2f",
+                 cell.c_str(), imgs, is.saturation, is.contrast, is.contrastLum, is.brightness, is.tint[0], is.tint[1],
+                 is.tint[2], is.tint[3]);
+        else is = f3::ImageSpace{};
+        constexpr float kHalf = 0.5f;
+        app.imgCine[0] = std::min(1.5f, is.saturation);
+        app.imgCine[1] = std::min(0.6f, std::max(0.1f, is.contrastLum));
+        app.imgCine[2] = std::min(1.5f, std::max(0.5f, 1 + (is.contrast - 1) * kHalf));
+        app.imgCine[3] = std::min(1.4f, std::max(0.6f, 1 + (is.brightness - 1) * kHalf));
+        // El tinte multiplica la luminancia; sin el ajuste de exposición del juego oscurecería (en el Refugio, un
+        // tercio): se normaliza para que solo cambie el tono
+        const float tl = 0.2126f * is.tint[0] + 0.7152f * is.tint[1] + 0.0722f * is.tint[2];
+        for (int k = 0; k < 3; ++k) app.imgGrade[k] = tl > 0.05f ? std::min(2.0f, is.tint[k] / tl) : 1.0f;
+        app.imgGrade[3] = tl > 0.05f ? is.tint[3] : 0.0f;
+    }
+    glUniform4fv(app.uCine, 1, app.imgCine);
+    glUniform4fv(app.uGrade, 1, app.imgGrade);
+}
+
 // Color que tapa la vista (fundidos de los guiones), por encima del mundo y por debajo de los carteles
 void drawFade(App& app) {
     float out[4] = {0, 0, 0, 0};
@@ -2108,6 +2167,7 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
     glUniform3fv(app.uEye, 1, eye);
     glUniform3fv(app.uFogColor, 1, light->fogColor);
     glUniform2f(app.uFog, light->fogNear, light->fogFar);
+    setImageSpace(app);
     // Dentro: las luces de la celda más fuertes que llegan al pecho
     float lpos[8 * 3], lcol[8 * 3], lrad[8];
     int nl = 0;
@@ -2597,6 +2657,17 @@ void connectGame(App& app) {
         if (on && app.esm && f3::loadImageEffect(*app.esm, imad, e.fx)) app.effects.push_back(std::move(e));
     };
     app.game.onPlaced = [&app](uint32_t ref) { app.extras.want(ref); };
+    // SetCellImageSpace (y al cargar la partida): la imagen con la que se ve esa celda desde ahora
+    app.game.onCellImageSpace = [&app](uint32_t cell, uint32_t imgs) {
+        const f3::Record* r = app.esm ? app.esm->byFormId(cell) : nullptr;
+        if (!r) return;
+        std::string id = app.esm->editorId(*r);
+        for (char& c : id) c = char(std::tolower(uint8_t(c)));
+        app.cellImageSpace[id] = imgs;
+        app.gradeImgs = ~0u;  // se vuelve a mirar
+    };
+    // TriggerLODApocalypse: los bloques lejanos de Megatón, destruidos (se vuelven a montar)
+    app.game.onLodApocalypse = [&app] { app.exterior.lodApocalypse(); };
     app.game.onMusic = [&app](uint32_t musc) { f3a::scriptMusic(app.esm, musc); };
     // Fin de la historia: a la pantalla de inicio (desde ahí, Partida nueva o Continuar)
     app.game.onExit = [&app] { javaBool(app, "backToMenu"); };
@@ -2704,6 +2775,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     glUniform3fv(app.uEye, 1, eye);
     glUniform3fv(app.uFogColor, 1, light.fogColor);
     glUniform2f(app.uFog, light.fogNear, light.fogFar);
+    setImageSpace(app);
     // Pasada 0: opacos. Pasada 1: transparentes (brillos, cristales, conos de luz) con la
     // mezcla de cada modelo y sin escribir profundidad.
     for (int pass = 0; pass < 2; ++pass) {
