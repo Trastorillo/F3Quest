@@ -54,7 +54,9 @@ public:
     std::function<float(uint32_t ref, const std::string& idle)> onPlayAnim;
     std::function<void(uint32_t ref, uint32_t furniture)> onSit;  // 0: se levanta
     std::function<void(uint32_t ref, uint32_t furniture, int place, float pos[3], float rot[3])> onSeat;
-    std::function<void(uint32_t imad, bool on)> onImageEffect;    // fundidos (ApplyImageSpaceModifier)
+    std::function<void(uint32_t imad, bool on)> onImageEffect;
+    // Vídeo de Data\\Video: true si empieza (done al acabar)
+    std::function<bool(const std::string& file, std::function<void()> done)> onPlayVideo;    // fundidos (ApplyImageSpaceModifier)
     std::function<void(uint32_t ref)> onPlaced;  // referencia que no está en la celda (PlaceAtMe, llega de otra)
     std::function<void(uint32_t musc)> onMusic;
     std::function<void()> onExit;                // ExitGame: se acabó la historia

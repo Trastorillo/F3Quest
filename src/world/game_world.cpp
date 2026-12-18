@@ -851,6 +851,23 @@ void GameWorld::finishTalk(const Talk& t) {
 
 // ---------------------------------------------------------------- menús
 
+bool GameWorld::playVideo(const std::string& path) {
+    if (hookMenu_ || path.empty()) return false;
+    std::string file = path;
+    if (size_t sl = file.find_last_of("\\/"); sl != std::string::npos) file = file.substr(sl + 1);
+    if (file.size() < 4 || lower(file.substr(file.size() - 4)) != ".bik") file += ".bik";
+    hookMenu_ = true;
+    if (view_.playVideo(file, [this, file] {
+            hookMenu_ = false;
+            log("  fin del vídeo " + file);
+        })) {
+        if (hookMenu_) log("  [vídeo] " + file);
+        return true;
+    }
+    hookMenu_ = false;
+    return false;
+}
+
 // Aviso de objeto que entra o sale del inventario del jugador ("Recibes: Pistola BB", "... (50)")
 void GameWorld::itemNotice(const char* verb, uint32_t item, int n) {
     std::string what;
@@ -2615,7 +2632,8 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "PlayBink") {
-        // Menús que aún no existen: un cartel con un botón para seguir (mientras, corre el MenuMode)
+        if (playVideo(c.args.empty() ? "" : c.args[0].str)) return 0;
+        // Sin vídeo: un cartel con un botón para seguir (mientras, corre el MenuMode)
         MessageBox m;
         m.kind = MessageBox::kPlaceholder;
         {

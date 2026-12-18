@@ -80,6 +80,12 @@ public:
     // Un personaje se sienta (furniture != 0) o se levanta (0)
     virtual void sit(uint32_t ref, uint32_t furniture) { (void)ref; (void)furniture; }
     // Dónde queda quien se sienta en ese mueble: pos y rot traen los del mueble y la vista los cambia por los del asiento
+    // Vídeo (PlayBink): file es el nombre dentro de Data\\Video. done al acabar o saltarlo. false: no se puede (sale
+    // un cartel); mientras, el mundo está en MenuMode.
+    virtual bool playVideo(const std::string& file, std::function<void()> done) {
+        (void)file; (void)done;
+        return false;
+    }
     // Escribir el nombre del jugador (ShowNameMenu). false: la vista no sabe (sale un cartel). done con el nombre, vacío
     // si se cancela; mientras, el mundo está en MenuMode.
     virtual bool askName(const std::string& now, std::function<void(const std::string&)> done) {
@@ -178,6 +184,8 @@ public:
     bool menuOpen() const { return hookMenu_ || menu_.kind != MessageBox::kNotification && !menu_.buttons.empty(); }
     const MessageBox& menu() const { return menu_; }
     const std::string& playerName() const { return playerName_; }
+    // Un vídeo, con el mundo parado mientras dura (PlayBink, la introducción). false si la vista no puede.
+    bool playVideo(const std::string& file);
     bool redrawing() const { return redrawing_; }
     bool controlsEnabled() const { return controls_; }
     bool fightingEnabled() const { return fightControls_; }

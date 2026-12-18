@@ -37,6 +37,7 @@
 #include "world/door_anim.h"
 #include "world/facegen.h"
 #include "world/idle.h"
+#include "video_vr.h"
 #include "world/player_body.h"
 #include "extra_refs.h"
 #include "frustum.h"
@@ -351,6 +352,8 @@ struct App {
     } perf;
     bool foveation = false;
     // Animaciones sueltas de los personajes, y la del jugador al nacer: su cámara manda sobre la posición
+    VideoVr video;  // PlayBink e introducción: el mundo no se pinta mientras dura
+    bool videoSkip = false;
     f3::IdlePlayer idles;
     std::map<uint32_t, std::pair<std::string, std::string>> sitters;  // quien está sentado: su postura y cómo levantarse
     std::shared_ptr<f3::NifModel> cameraSkeleton;  // esqueleto de primera persona (nodo Camera1st)
@@ -1472,6 +1475,13 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         app.reloadHeld = app.pip.tabAction != XR_NULL_HANDLE && !app.pip.open &&
                          XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &x)) && x.isActive && x.currentState;
     }
+    if (app.video.active()) {
+        // Vídeo: A o el gatillo lo saltan; no se anda ni se usa nada
+        app.videoSkip = usePressed;
+        usePressed = false;
+        app.gameInput.select = false;
+        mv.isActive = XR_FALSE;
+    }
     bool sysMenu = app.raceMenu.isOpen() || pipboyCapturesInput(app.pip);
     if (app.game.menuOpen() || sysMenu) usePressed = false;
     if (app.game.menuOpen() || app.game.movementLocked() || sysMenu) mv.isActive = XR_FALSE;
@@ -2424,6 +2434,15 @@ void connectGame(App& app) {
         app.idles.setBase(ref, kf, app.animTime + std::max(0.0f, d - 0.3f));
         app.sitters[ref] = {kf, exit};
     };
+    app.game.onPlayVideo = [&app](const std::string& file, std::function<void()> done) {
+        const int fd = javaOpen(app, ("Video/" + file).c_str());
+        if (fd < 0) {
+            LOGE("vídeo: no está Video/%s", file.c_str());
+            return false;
+        }
+        LOGI("vídeo: Video/%s", file.c_str());
+        return app.video.start(fd, std::move(done));
+    };
     app.game.onImageEffect = [&app](uint32_t imad, bool on) {
         app.effects.erase(std::remove_if(app.effects.begin(), app.effects.end(), [&](const App::Effect& e) { return e.imad == imad; }),
                           app.effects.end());
@@ -2702,6 +2721,11 @@ void renderFrame(App& app) {
     }
     if (app.game.active() && (app.exterior.active() || (app.ready && app.loaded)))
         app.extras.update(app.esm, app.gameData, app.exterior.active() ? nullptr : &app.loaded->scene, app.animTime - animBefore);
+    if (app.video.active()) {
+        XrPosef head = views[0].pose;
+        head.position = headPos;
+        app.video.update(head, app.videoSkip);
+    }
     updateCine(app, headYaw, headPos);
     {
         // El menú de un bebé (libro S.P.E.C.I.A.L.) va delante de la cabeza: no tiene antebrazo donde ponerlo
@@ -2749,7 +2773,13 @@ void renderFrame(App& app) {
             else if (app.ready) glClearColor(0.02f, 0.02f, 0.02f, 1);
             else if (app.loadDone && app.loaded && !app.loaded->error.empty()) glClearColor(0.35f, 0.05f, 0.05f, 1);  // error: rojo
             else glClearColor(0.05f, 0.12f, 0.06f, 1);  // cargando: verde Pip-Boy oscuro
+            if (app.video.active()) glClearColor(0, 0, 0, 1);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            if (app.video.active()) {
+                // Solo el vídeo, en una sala a oscuras
+                Mat4 eyeVp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose);
+                app.video.draw(eyeVp.m);
+            } else {
 
             if (app.exterior.active()) {
                 Mat4 vp = projection(views[e].fov, 0.1f, f3x::ExteriorView::kFarMeters) * viewFromPose(views[e].pose) * w2s;
@@ -2793,6 +2823,7 @@ void renderFrame(App& app) {
                 app.game.draw(eyeVp.m);
                 if (app.raceMenu.isOpen()) app.raceMenu.draw(eyeVp.m);
             }
+            }  // sin vídeo
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
             XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};

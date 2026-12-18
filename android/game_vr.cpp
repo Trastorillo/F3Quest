@@ -235,6 +235,9 @@ struct GameVr::Impl : public f3::GameView {
     void seat(uint32_t ref, uint32_t furniture, int place, float pos[3], float rot[3]) override {
         if (owner->onSeat) owner->onSeat(ref, furniture, place, pos, rot);
     }
+    bool playVideo(const std::string& file, std::function<void()> done) override {
+        return owner->onPlayVideo && owner->onPlayVideo(file, std::move(done));
+    }
     void imageEffect(uint32_t imad, const std::string&, bool on) override {
         if (owner->onImageEffect) owner->onImageEffect(imad, on);
     }
@@ -543,6 +546,7 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
             s.failed = true;
         } else {
             GLOGI("partida: nueva partida en %s", s.cell.c_str());
+            s.world->playVideo("Fallout INTRO Vsk.bik");  // la introducción, como al elegir Partida nueva
         }
     }
     if (!s.world) return;
@@ -649,7 +653,7 @@ void GameVr::draw(const float eyeVp[16]) {
         mul(eyeVp, model, mvp);
         s.aimPanel.draw(mvp);
     }
-    if (s.world->menuOpen()) {
+    if (s.naming || (s.world->menuOpen() && !s.world->menu().buttons.empty())) {
         s.panelModel(0.9f, 0.9f * kMenuH / kMenuW, 1.2f, -0.05f, model);
         mul(eyeVp, model, mvp);
         s.menuPanel.draw(mvp);

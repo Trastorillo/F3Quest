@@ -16,7 +16,7 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 
 | Tarea | Quién | Rama | Estado | Ficheros |
 |---|---|---|---|---|
-| Comienzo completo y juego completo: rama de integración | Coordinador | `claude/inicio-completo` | Lleva dentro todo lo de abajo. 18 dic.: nombre del jugador con teclado, avisos de objetos, notas largas por páginas, sentarse y levantarse. 17 dic.: animaciones de los paquetes, guiones y frases, cámara del nacimiento, sentarse, fundidos, libro S.P.E.C.I.A.L. visible de bebé. `f3info partida --hasta MS16` acaba con hombre y con mujer. **Falta probarlo en las gafas**; si va bien, a `main` | `android/*`, `src/world/*`, `tools/*` |
+| Comienzo completo y juego completo: rama de integración | Coordinador | `claude/inicio-completo` | Lleva dentro todo lo de abajo. 18 dic.: vídeos (introducción y saltos de tiempo) con FFmpeg; nombre del jugador con teclado, avisos de objetos, notas largas por páginas, sentarse y levantarse. 17 dic.: animaciones de los paquetes, guiones y frases, cámara del nacimiento, sentarse, fundidos, libro S.P.E.C.I.A.L. visible de bebé. `f3info partida --hasta MS16` acaba con hombre y con mujer. **Falta probarlo en las gafas**; si va bien, a `main` | `android/*`, `src/world/*`, `tools/*` |
 
 Ya fusionadas en esa rama (no seguir en ellas): `claude/cg01-48f73e`, `claude/exterior-016dce`, `claude/personaje-808f29`,
 `claude/combate-f4b3ec`, `claude/caras-13c4cb`, `claude/juego-completo-2055d0`.
@@ -38,8 +38,6 @@ Repaso del 17 dic. 2026 con todos los hilos.
 
 ### Comienzo (hasta salir del Refugio)
 
-1. **Vídeos** (introducción y saltos de tiempo; ahora, un cartel con texto): hace falta un decodificador de Bink.
-   Escribirlo, o aceptar el de FFmpeg (LGPL).
 2. **Caras**: sin movimiento de labios (`.lip`, `.tri`), parpadeo ni gestos; sin boca, dientes ni lengua.
 3. **Pelo y piel**: no se usan `hat.egm` / `nohat.egm`, puede salir pelo doble, el tono del cuerpo no casa con el de la
    cara, Amata parece llevar bigote. Editor: sin barba, colores de pelo inventados, etiquetas en inglés.
