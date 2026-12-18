@@ -6,6 +6,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <functional>
+#include <memory>
+#include <tuple>
+#include <set>
+#include <mutex>
 
 #include "data/bsa.h"
 
@@ -465,21 +470,50 @@ std::string lodPath(const std::string& w, const LodBlockId& id, const char* suff
 
 int floorDiv(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 
-// Árboles lejanos. meshes\landscape\lod\<mundo>\trees\<mundo>.level8.x<X>.y<Y>.dtl (X e Y múltiplos de 8): un
-// int32 con el número de grupos y, por grupo, int32 tipo, int32 n y n árboles de 32 bytes (x, y, z, giro en Z,
-// escala, referencia, tipo, banderas). Detrás puede venir basura: se lee solo lo que dicen los grupos.
+// Índice de los ficheros de LOD de un mundo, hecho una vez por mundo con los nombres que hay en los BSA. Cada mundo
+// tiene su propia rejilla: el Yermo empieza en (0, 0), pero en otros los bloques empiezan en otra celda (DCWorld09:
+// x4 y-14; DCWorld18: x3 y-19) y los de edificios pueden ir en otra rejilla y otro nivel que los de terreno
+// (ParadiseFalls: terreno de 4 en x-14, edificios de 8 en x-11). Así que no se calcula el nombre: se mira qué hay.
+//
+// Árboles lejanos: meshes\landscape\lod\<mundo>\trees\<mundo>.level<L>.x<X>.y<Y>.dtl. Un int32 con el número de
+// grupos y, por grupo, int32 tipo, int32 n y n árboles de 32 bytes (x, y, z, giro en Z, escala, referencia, tipo,
+// banderas). Detrás puede venir basura: se lee solo lo que dicen los grupos. Los nombres no siguen ninguna rejilla
+// (DCWorld09 tiene .dtl de nivel 4 en x7, x12, x16 y x21) y alguno se solapa con otro: se leen todos al hacer el
+// índice, se reparten por celda según su posición y se quitan los repetidos (misma referencia).
 // trees\treetypes.lst: un int32 y registros de 32 bytes (tipo, ancho, alto, u0, v0, u1, v1, relleno) con el
 // rectángulo de cada tipo en el atlas de árboles (textures\landscape\trees\treedeadlod.dds).
-std::string treePath(const std::string& w, int x8, int y8) {
-    char b[160];
-    std::snprintf(b, sizeof(b), "meshes\\landscape\\lod\\%s\\trees\\%s.level8.x%d.y%d.dtl", w.c_str(), w.c_str(), x8, y8);
-    return b;
-}
-
 struct TreeType {
     float w = 0, h = 0, uv[4] = {0, 0, 0, 0};
     bool ok = false;
 };
+
+struct LodTree {
+    float x, y, z, rot, scale;
+    int type;
+};
+
+struct LodIndex {
+    int top = 32, ox = 0, oy = 0;            // terreno: el nivel más grande que hay y el origen de su rejilla
+    int objLevel = 4, objOx = 0, objOy = 0;  // bloques de edificios (sin .high ni .postapocalypse)
+    std::set<std::tuple<int, int, int>> terrain;  // (nivel, x, y)
+    std::set<std::pair<int, int>> objects;        // (x, y)
+    std::map<std::pair<int, int>, std::vector<LodTree>> trees;  // por celda
+    std::vector<TreeType> treeTypes;
+    std::string treeTexture;
+};
+
+int modPos(int a, int m) { return ((a % m) + m) % m; }
+
+// "<mundo>.level8[.high].x-4.y12[.postapocalypse].nif" -> 8, -4, 12
+bool parseLodName(const std::string& name, int& level, int& x, int& y) {
+    size_t l = name.find(".level"), px = name.find(".x", l == std::string::npos ? 0 : l),
+           py = name.find(".y", px == std::string::npos ? 0 : px);
+    if (l == std::string::npos || px == std::string::npos || py == std::string::npos) return false;
+    level = std::atoi(name.c_str() + l + 6);
+    x = std::atoi(name.c_str() + px + 2);
+    y = std::atoi(name.c_str() + py + 2);
+    return level > 0;
+}
 
 std::vector<TreeType> readTreeTypes(const GameData& data, const std::string& w) {
     std::vector<TreeType> out;
@@ -512,6 +546,94 @@ std::vector<TreeType> readTreeTypes(const GameData& data, const std::string& w) 
             }
     }
     return out;
+}
+
+void readTrees(const GameData& data, const std::string& path, LodIndex& ix, std::set<uint32_t>& seen) {
+    std::vector<uint8_t> b;
+    if (!data.read(path, b) || b.size() < 4) return;
+    int32_t groups;
+    std::memcpy(&groups, b.data(), 4);
+    size_t o = 4;
+    for (int g = 0; g < groups && o + 8 <= b.size(); ++g) {
+        int32_t type, n;
+        std::memcpy(&type, &b[o], 4);
+        std::memcpy(&n, &b[o + 4], 4);
+        o += 8;
+        if (n < 0 || o + size_t(n) * 32 > b.size()) break;
+        for (int i = 0; i < n; ++i, o += 32) {
+            float f[5];
+            uint32_t ref;
+            std::memcpy(f, &b[o], sizeof(f));
+            std::memcpy(&ref, &b[o + 20], 4);
+            if (ref && !seen.insert(ref).second) continue;
+            int cx = int(std::floor(f[0] / kExteriorCellSize)), cy = int(std::floor(f[1] / kExteriorCellSize));
+            ix.trees[{cx, cy}].push_back({f[0], f[1], f[2], f[3], f[4], type});
+        }
+    }
+}
+
+const LodIndex& lodIndex(const GameData& data, const std::string& w) {
+    static std::mutex mu;
+    static std::map<std::pair<const GameData*, std::string>, std::unique_ptr<LodIndex>> cache;
+    std::lock_guard<std::mutex> lk(mu);
+    auto& slot = cache[{&data, w}];
+    if (slot) return *slot;
+    slot = std::make_unique<LodIndex>();
+    LodIndex& ix = *slot;
+    const std::string dir = "meshes\\landscape\\lod\\" + w + "\\";
+    std::map<int, int> objLevels;  // nivel -> nº de bloques
+    std::vector<std::pair<int, std::pair<int, int>>> objs;
+    std::set<uint32_t> seen;
+    int topSeen = 0;
+    for (const std::string& path : data.list(dir, "")) {
+        std::string rel = path.substr(dir.size()), name = rel.substr(rel.find_last_of('\\') + 1);
+        int level, x, y;
+        if (!parseLodName(name, level, x, y)) continue;
+        bool blocks = rel.rfind("blocks\\", 0) == 0, trees = rel.rfind("trees\\", 0) == 0;
+        if (trees) {
+            if (name.size() > 4 && name.compare(name.size() - 4, 4, ".dtl") == 0) readTrees(data, path, ix, seen);
+        } else if (blocks) {
+            if (name.find(".high.") != std::string::npos || name.find(".postapocalypse") != std::string::npos) continue;
+            objLevels[level]++;
+            objs.push_back({level, {x, y}});
+        } else if (rel.find('\\') == std::string::npos) {
+            ix.terrain.insert({level, x, y});
+            if (level > topSeen) {
+                topSeen = level;
+                ix.ox = modPos(x, level);
+                ix.oy = modPos(y, level);
+            }
+        }
+    }
+    if (topSeen) ix.top = topSeen;
+    if (!objLevels.empty()) {
+        ix.objLevel = std::max_element(objLevels.begin(), objLevels.end(),
+                                       [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+        bool first = true;
+        for (const auto& [l, xy] : objs) {
+            if (l != ix.objLevel) continue;
+            if (first) { ix.objOx = modPos(xy.first, l); ix.objOy = modPos(xy.second, l); first = false; }
+            ix.objects.insert(xy);
+        }
+    } else if (topSeen) {
+        ix.objOx = modPos(ix.ox, ix.objLevel);  // solo árboles: en la rejilla del terreno
+        ix.objOy = modPos(ix.oy, ix.objLevel);
+    }
+    if (!ix.trees.empty()) {
+        ix.treeTypes = readTreeTypes(data, w);
+        // Como el juego: los mundos DLC4* (Point Lookout) usan el atlas del pantano
+        ix.treeTexture = w.rfind("dlc4", 0) == 0 && data.exists("textures\\landscape\\trees\\treeswamplod.dds")
+                             ? "textures\\landscape\\trees\\treeswamplod.dds"
+                             : "textures\\landscape\\trees\\treedeadlod.dds";
+    }
+    return ix;
+}
+
+bool blockHasTrees(const LodIndex& ix, int x, int y, int n) {
+    for (int dy = 0; dy < n; ++dy)
+        for (int dx = 0; dx < n; ++dx)
+            if (ix.trees.count({x + dx, y + dy})) return true;
+    return false;
 }
 
 // Faldón del LOD de terreno: por cada arista que solo usa un triángulo (el borde del bloque), una tira que cuelga
@@ -548,16 +670,12 @@ void addSkirt(NifShape& s, float depth) {
     s.indices.insert(s.indices.end(), add.begin(), add.end());
 }
 
-// Añade a sc los árboles lejanos del bloque de 4x4 celdas que empieza en (x, y): dos planos cruzados por árbol,
+// Añade a sc los árboles lejanos del bloque de n x n celdas que empieza en (x, y): dos planos cruzados por árbol,
 // con recorte por alfa. Devuelve cuántos.
-size_t addLodTrees(const GameData& data, const std::string& w, int x, int y, CellScene& sc) {
-    std::vector<uint8_t> b;
-    if (!data.read(treePath(w, floorDiv(x, 8) * 8, floorDiv(y, 8) * 8), b) || b.size() < 4) return 0;
-    std::vector<TreeType> types = readTreeTypes(data, w);
-    if (types.empty()) return 0;
-    std::string tex = w.rfind("dlc4", 0) == 0 && data.exists("textures\\landscape\\trees\\treeswamplod.dds")
-                          ? "textures\\landscape\\trees\\treeswamplod.dds"
-                          : "textures\\landscape\\trees\\treedeadlod.dds";
+size_t addLodTrees(const LodIndex& ix, int x, int y, int n, CellScene& sc) {
+    if (ix.trees.empty() || ix.treeTypes.empty()) return 0;
+    const std::vector<TreeType>& types = ix.treeTypes;
+    const std::string& tex = ix.treeTexture;
     NifModel nif;
     auto newShape = [&] {
         NifShape s;
@@ -570,47 +688,39 @@ size_t addLodTrees(const GameData& data, const std::string& w, int x, int y, Cel
     newShape();
     float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
     size_t count = 0;
-    int32_t groups;
-    std::memcpy(&groups, b.data(), 4);
-    size_t o = 4;
-    for (int g = 0; g < groups && o + 8 <= b.size(); ++g) {
-        int32_t type, n;
-        std::memcpy(&type, &b[o], 4);
-        std::memcpy(&n, &b[o + 4], 4);
-        o += 8;
-        if (n < 0 || o + size_t(n) * 32 > b.size()) break;
-        for (int i = 0; i < n; ++i, o += 32) {
-            if (type < 0 || size_t(type) >= types.size() || !types[size_t(type)].ok) continue;
-            float f[5];
-            std::memcpy(f, &b[o], sizeof(f));
-            int cx = int(std::floor(f[0] / kExteriorCellSize)), cy = int(std::floor(f[1] / kExteriorCellSize));
-            if (cx < x || cx >= x + 4 || cy < y || cy >= y + 4) continue;
-            const TreeType& t = types[size_t(type)];
-            float sc2 = f[4] > 0.05f && f[4] < 20 ? f[4] : 1;
-            float hw = t.w * sc2 / 2, h = t.h * sc2;
-            if (nif.shapes.back().positions.size() / 3 + 8 > 60000) newShape();
-            NifShape& s = nif.shapes.back();
-            for (int q = 0; q < 2; ++q) {
-                float a = f[3] + q * 1.5707964f, dx = std::cos(a) * hw, dy = std::sin(a) * hw;
-                auto base = uint16_t(s.positions.size() / 3);
-                const float px[4] = {f[0] - dx, f[0] + dx, f[0] + dx, f[0] - dx};
-                const float py[4] = {f[1] - dy, f[1] + dy, f[1] + dy, f[1] - dy};
-                const float pz[4] = {f[2], f[2], f[2] + h, f[2] + h};
-                const float pu[4] = {t.uv[0], t.uv[2], t.uv[2], t.uv[0]};
-                const float pv[4] = {t.uv[3], t.uv[3], t.uv[1], t.uv[1]};
-                for (int k = 0; k < 4; ++k) {
-                    s.positions.insert(s.positions.end(), {px[k], py[k], pz[k]});
-                    s.normals.insert(s.normals.end(), {0, 0, 1});  // luz como la del suelo
-                    s.uvs.insert(s.uvs.end(), {pu[k], pv[k]});
-                    const float v[3] = {px[k], py[k], pz[k]};
-                    for (int c = 0; c < 3; ++c) { lo[c] = std::min(lo[c], v[c]); hi[c] = std::max(hi[c], v[c]); }
+    for (int cy = y; cy < y + n; ++cy)
+        for (int cx = x; cx < x + n; ++cx) {
+            auto cell = ix.trees.find({cx, cy});
+            if (cell == ix.trees.end()) continue;
+            for (const LodTree& tr : cell->second) {
+                if (tr.type < 0 || size_t(tr.type) >= types.size() || !types[size_t(tr.type)].ok) continue;
+                const float f[5] = {tr.x, tr.y, tr.z, tr.rot, tr.scale};
+                const TreeType& t = types[size_t(tr.type)];
+                float sc2 = f[4] > 0.05f && f[4] < 20 ? f[4] : 1;
+                float hw = t.w * sc2 / 2, h = t.h * sc2;
+                if (nif.shapes.back().positions.size() / 3 + 8 > 60000) newShape();
+                NifShape& s = nif.shapes.back();
+                for (int q = 0; q < 2; ++q) {
+                    float a = f[3] + q * 1.5707964f, dx = std::cos(a) * hw, dy = std::sin(a) * hw;
+                    auto base = uint16_t(s.positions.size() / 3);
+                    const float px[4] = {f[0] - dx, f[0] + dx, f[0] + dx, f[0] - dx};
+                    const float py[4] = {f[1] - dy, f[1] + dy, f[1] + dy, f[1] - dy};
+                    const float pz[4] = {f[2], f[2], f[2] + h, f[2] + h};
+                    const float pu[4] = {t.uv[0], t.uv[2], t.uv[2], t.uv[0]};
+                    const float pv[4] = {t.uv[3], t.uv[3], t.uv[1], t.uv[1]};
+                    for (int k = 0; k < 4; ++k) {
+                        s.positions.insert(s.positions.end(), {px[k], py[k], pz[k]});
+                        s.normals.insert(s.normals.end(), {0, 0, 1});  // luz como la del suelo
+                        s.uvs.insert(s.uvs.end(), {pu[k], pv[k]});
+                        const float v[3] = {px[k], py[k], pz[k]};
+                        for (int c = 0; c < 3; ++c) { lo[c] = std::min(lo[c], v[c]); hi[c] = std::max(hi[c], v[c]); }
+                    }
+                    s.indices.insert(s.indices.end(), {base, uint16_t(base + 1), uint16_t(base + 2), base,
+                                                       uint16_t(base + 2), uint16_t(base + 3)});
                 }
-                s.indices.insert(s.indices.end(), {base, uint16_t(base + 1), uint16_t(base + 2), base,
-                                                   uint16_t(base + 2), uint16_t(base + 3)});
+                ++count;
             }
-            ++count;
         }
-    }
     if (!count) return 0;
     auto it = std::find(sc.textures.begin(), sc.textures.end(), tex);
     int ti = int(it - sc.textures.begin());
@@ -651,7 +761,8 @@ std::vector<LodBlockId> selectLod(const GameData& data, const std::string& world
                                   int maxObjectCells, int skipTerrain, int skipObjects) {
     std::vector<LodBlockId> out;
     std::string w = BsaArchive::normalize(world);
-    constexpr int kTop = 32;
+    const LodIndex& ix = lodIndex(data, w);
+    const int top = ix.top;
     constexpr float kSplit = 1.5f;  // se afina un bloque si el jugador está a menos de 1,5 veces su lado
     std::function<void(int, int, int)> visit = [&](int level, int x, int y) {
         int d = blockDistance(cx, cy, x, y, level);
@@ -662,19 +773,19 @@ std::vector<LodBlockId> selectLod(const GameData& data, const std::string& world
             for (int k = 0; k < 4; ++k) visit(h, x + (k & 1) * h, y + (k >> 1) * h);
             return;
         }
-        LodBlockId id{ExteriorKind::LodTerrain, level, x, y};
-        if (data.exists(lodPath(w, id, ""))) out.push_back(id);
+        if (ix.terrain.count({level, x, y})) out.push_back({ExteriorKind::LodTerrain, level, x, y});
     };
-    for (int by = floorDiv(cy - maxCells, kTop); by <= floorDiv(cy + maxCells, kTop); ++by)
-        for (int bx = floorDiv(cx - maxCells, kTop); bx <= floorDiv(cx + maxCells, kTop); ++bx) visit(kTop, bx * kTop, by * kTop);
-    for (int by = floorDiv(cy - maxObjectCells, 4); by <= floorDiv(cy + maxObjectCells, 4); ++by)
-        for (int bx = floorDiv(cx - maxObjectCells, 4); bx <= floorDiv(cx + maxObjectCells, 4); ++bx) {
-            LodBlockId id{ExteriorKind::LodObjects, 4, bx * 4, by * 4};
-            if (blockDistance(cx, cy, id.x, id.y, 4) > maxObjectCells) continue;
-            if (insideRadius(cx, cy, id.x, id.y, 4, skipObjects)) continue;
+    for (int by = floorDiv(cy - maxCells - ix.oy, top); by <= floorDiv(cy + maxCells - ix.oy, top); ++by)
+        for (int bx = floorDiv(cx - maxCells - ix.ox, top); bx <= floorDiv(cx + maxCells - ix.ox, top); ++bx)
+            visit(top, ix.ox + bx * top, ix.oy + by * top);
+    const int L = ix.objLevel;
+    for (int by = floorDiv(cy - maxObjectCells - ix.objOy, L); by <= floorDiv(cy + maxObjectCells - ix.objOy, L); ++by)
+        for (int bx = floorDiv(cx - maxObjectCells - ix.objOx, L); bx <= floorDiv(cx + maxObjectCells - ix.objOx, L); ++bx) {
+            LodBlockId id{ExteriorKind::LodObjects, L, ix.objOx + bx * L, ix.objOy + by * L};
+            if (blockDistance(cx, cy, id.x, id.y, L) > maxObjectCells) continue;
+            if (insideRadius(cx, cy, id.x, id.y, L, skipObjects)) continue;
             // Un bloque puede tener solo árboles (sin edificios lejanos)
-            if (data.exists(lodPath(w, id, "")) || data.exists(treePath(w, floorDiv(id.x, 8) * 8, floorDiv(id.y, 8) * 8)))
-                out.push_back(id);
+            if (ix.objects.count({id.x, id.y}) || blockHasTrees(ix, id.x, id.y, L)) out.push_back(id);
         }
     return out;
 }
@@ -745,7 +856,7 @@ bool buildLodBlock(const GameData& data, const std::string& world, const LodBloc
         sc.modelRig.push_back(-1);
         sc.placements.push_back(p);
     }
-    if (id.kind == ExteriorKind::LodObjects) addLodTrees(data, w, id.x, id.y, sc);
+    if (id.kind == ExteriorKind::LodObjects) addLodTrees(lodIndex(data, w), id.x, id.y, id.level, sc);
     if (sc.models.empty()) {
         if (error && error->empty()) *error = "bloque de LOD vacío: " + paths[0];
         return false;
