@@ -2373,6 +2373,7 @@ bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {
     RefState* s = ref(speaker);
     // Un personaje o un activador que habla (TACT: interfonos, ordenadores)
     if (!s || !s->enabled || (!s->actor && s->baseType != fourcc("TACT")) || hooks_.combat->isDead(speaker)) return false;
+    if (!here(*s) && !speaksThrough(speaker)) return false;  // no está donde el jugador
     for (const Talk& t : talks_)
         // Está hablando con otro, o le están hablando a él: no se le interrumpe
         if (t.speaker == speaker || (t.target == speaker && t.speaker != QuestRuntime::kPlayerRef)) return false;

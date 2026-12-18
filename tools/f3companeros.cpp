@@ -62,7 +62,7 @@ const Companion kAll[] = {
     {"Charon", "CharonRef", nullptr, {"dar:FollowersCharonContract:1"}},
     {"Fawkes", "MQ08FawkesRef", nullptr, {"var:MQ08FawkesRef:9:1", "etapa:MQ09:1", "parar:MQ09", "karma:1000"}},
     {"Jericho", "JerichoRef", nullptr, {"dar:Caps001:1000", "karma:-1000"}},
-    {"Clover", "CloverREF", nullptr, {"dar:Caps001:2000", "karma:-1000", "hablar:EulogyJonesRef:CloverREF"}},
+    {"Clover", "CloverREF", nullptr, {"dar:Caps001:2000", "karma:-1000", "var:EulogyJonesRef:4:1", "hablar:EulogyJonesRef:CloverREF"}},
     {"Butch", "ButchRef", nullptr, {"etapa:MS16:200", "karma:-1000"}},
     {"Cross", "StarPaladinCrossREF", nullptr, {"karma:1000"}},
     {"RL-3", "RL3REF", nullptr, {"dar:Caps001:2000", "hablar:FFER54NPC1REF:RL3"}},
@@ -273,10 +273,16 @@ int companerosCommand(int argc, char** argv) {
             else if (f[0] == "hablar") {
                 const uint32_t seller = F(f[1]);
                 const std::string text = f[2];
-                moveTo(P, seller);
-                run(2);
-                std::string p2 = talkTo(seller, distances([&](const std::string& s) { return s.find(text) != std::string::npos; }), 12, true);
-                std::printf("    con %s:%s\n", f[1].c_str(), p2.c_str());
+                talkingTo = seller;  // las demás conversaciones (alguna que viniera en la partida) se cierran
+                run(5);
+                std::string p2;
+                for (int i = 0; i < 3 && p2.find(text) == std::string::npos; ++i) {
+                    moveTo(P, seller);  // se habrá movido (su paquete)
+                    run(0.5f);
+                    p2 += talkTo(seller, distances([&](const std::string& s) { return s.find(text) != std::string::npos; }), 12, true);
+                }
+                std::printf("    con %s (en %s; el jugador en %s%s):%s\n", f[1].c_str(), where(seller).c_str(), where(P).c_str(),
+                            world.sameSpaceAsPlayer(seller) ? "" : ", otro sitio", p2.c_str());
                 talkingTo = who;
             }
             run(1);
