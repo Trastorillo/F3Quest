@@ -17,6 +17,14 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 | Tarea | Quién | Rama | Estado | Ficheros |
 |---|---|---|---|---|
 | Comienzo completo y juego completo: rama de integración | Coordinador | `claude/inicio-completo` | Lleva dentro todo lo de abajo. 18 dic.: vídeos (introducción y saltos de tiempo) con FFmpeg; nombre del jugador con teclado, avisos de objetos, notas largas por páginas, sentarse y levantarse. 17 dic.: animaciones de los paquetes, guiones y frases, cámara del nacimiento, sentarse, fundidos, libro S.P.E.C.I.A.L. visible de bebé. `f3info partida --hasta MS16` acaba con hombre y con mujer. **Falta probarlo en las gafas**; si va bien, a `main` | `android/*`, `src/world/*`, `tools/*` |
+| DLC: cargar los 5 ESM, sus BSA y sus funciones | partida-nueva | `claude/partida-nueva-f76925` | En marcha (18 dic.) | `src/data/*`, carga en `android/main.cpp`, `tools/f3info.cpp` |
+| Final del juego y misión principal entera (MQ01–MQ12) | juego-completo | `claude/juego-completo-2055d0` | En marcha (18 dic.) | `src/world/quest*`, guiones en `game_world.*`, `world_funcs.cpp`, `world_sim.cpp` |
+| V.A.T.S., explosivos, miembros tullidos y desmembrar | combate | `claude/combate-f4b3ec` | En marcha (18 dic.) | `src/world/combat*`, `weapon*`, `player_body*`, `android/combat_vr.*` |
+| Agua y nadar, pasos, reverberación, radios del mundo | exterior | `claude/exterior-016dce` | En marcha (18 dic.) | `src/world/exterior*`, `cell*`, `collision*`, `weather*`, `src/audio/*`, `android/audio_android.*` |
+| Muerte y cargar partida, delitos y sigilo, Sandman y Caníbal | personaje | `claude/personaje-808f29` | En marcha (18 dic.) | `src/world/character*`, `inventory*`, `player_*`, `char_menus*`, `savegame*`, `android/pipboy.*` |
+| Compañeros (Dogmeat, seguidores) y paquetes de IA | infancia | `claude/infancia-4d752e` | En marcha (18 dic.) | `src/world/actor*`, `navmesh*`, `world_sim.cpp`, fichero nuevo |
+
+En `game_world.*`, `world_funcs.cpp` y `android/main.cpp` todos ponen solo enganches mínimos.
 
 Ya fusionadas en esa rama (no seguir en ellas): `claude/cg01-48f73e`, `claude/exterior-016dce`, `claude/personaje-808f29`,
 `claude/combate-f4b3ec`, `claude/caras-13c4cb`, `claude/juego-completo-2055d0`.
