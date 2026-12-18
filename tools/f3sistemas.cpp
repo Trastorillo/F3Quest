@@ -222,11 +222,11 @@ int sistemasCommand(int argc, char** argv) {
     notices();
 
     std::printf("== cerraduras y terminales\n");
-    uint32_t chest = 0, term = 0, shop = 0, bed = 0;
+    uint32_t chest = 0, term = 0, shop = 0, bed = 0, hydrant = 0;
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
     for (const Record& r : esm.records()) {
-        if (r.type == fourcc("REFR") && (!chest || !term || !bed) && esm.subRecords(r, subs, scratch)) {
+        if (r.type == fourcc("REFR") && (!chest || !term || !bed || !hydrant) && esm.subRecords(r, subs, scratch)) {
             uint32_t base = 0, lock = 0;
             for (const SubRecord& s : subs) {
                 if (s.type == fourcc("NAME") && s.size >= 4) std::memcpy(&base, s.data, 4);
@@ -237,8 +237,20 @@ int sistemasCommand(int argc, char** argv) {
             if (!chest && b->type == fourcc("CONT") && lock == 26) chest = r.formId;
             if (!bed && b->type == fourcc("FURN") && esm.editorId(*b).find("Bed") != std::string::npos) bed = r.formId;
             if (!term && b->type == fourcc("TERM") && world.terminalOf(r.formId) == 25) term = r.formId;
+            if (!hydrant && b->type == fourcc("ACTI") && esm.editorId(*b) == "DrinkFireHydrant") hydrant = r.formId;
         }
         if (!shop && r.type == fourcc("ACHR") && world.merchantBox(r.formId)) shop = r.formId;
+    }
+    {
+        // Agua que se bebe (WNAM del activador): cura y da radiación (agua del Yermo)
+        cs.damageAV(P, av::Health, 40);
+        const double hp = cs.getAV(P, av::Health), rads = cs.getAV(P, av::RadiationRads);
+        check("hay una boca de riego", hydrant != 0);
+        const bool drank = hydrant && world.activate(hydrant);
+        run(3);
+        check("beber de la boca de riego", drank && cs.getAV(P, av::RadiationRads) > rads && cs.getAV(P, av::Health) > hp,
+              num(hp) + " -> " + num(cs.getAV(P, av::Health)) + " de salud, " + num(rads) + " -> " +
+                  num(cs.getAV(P, av::RadiationRads)) + " rad");
     }
     cs.setAV(P, av::Lockpick, 20);
     check("sin habilidad no se puede", !cs.open(GameMenu::kLockpick, int(chest), [] {}));

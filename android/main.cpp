@@ -1567,6 +1567,31 @@ void waterEffects(App& app, float dt) {
     f3a::radioSpeaker(w->radioSpeaker(radioPos) ? radioPos : nullptr);
 }
 
+// Beber del agua: activar mirando hacia abajo con el agua al alcance (a los pies o justo delante) y nada más a
+// lo que apuntar. Se lanza el hechizo de beber de ese agua (XNAM del WATR: en el Yermo, cura y da radiación).
+bool tryDrink(App& app, float yaw) {
+    if (app.headPitch > -0.35f || !app.esm || app.swim.underwater) return false;
+    f3::GameWorld* w = app.game.active() ? app.game.world() : nullptr;
+    if (!w) return false;
+    const float* p = app.player;
+    for (float ahead : {0.0f, 60.0f, 110.0f}) {
+        const float x = p[0] - std::sin(yaw) * ahead, y = p[1] + std::cos(yaw) * ahead;
+        float z = 0;
+        uint32_t type = 0;
+        bool found = false;
+        if (app.exterior.active()) found = app.exterior.waterAt(x, y, p[2] + 60, z, &type);
+        else if (app.ready && app.loaded && app.loaded->collision.waterAt(x, y, p[2] + 60, z))
+            found = true, type = app.loaded->collision.waterType();
+        if (!found || z < p[2] - 90) continue;  // demasiado abajo para llegar
+        const f3::WaterKind& wk = f3::waterKind(*app.esm, type);
+        if (!wk.drinkSpell) return false;
+        w->actorHooks().castOnSelf(0x14, wk.drinkSpell);
+        LOGI("bebe agua (%08x): hechizo %08x, %.0f rad, %.0f de salud", type, wk.drinkSpell, wk.drinkRads, wk.drinkHealth);
+        return true;
+    }
+    return false;
+}
+
 // Pasos (por el material de lo que se pisa) y el sonido apagado con la cabeza bajo el agua
 void playerSounds(App& app, float dt) {
     f3::Surface surf = f3::Surface::ConcSolid;
@@ -1788,6 +1813,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         bool pressed = usePressed;
         if (pressed && !app.useLatched && aimed.valid()) useExteriorDoor(app, aimed);
         else if (pressed && !app.useLatched && usable && app.game.activate(usable)) haptic(app, 0.5f, 60);
+        else if (pressed && !app.useLatched && !usable && tryDrink(app, app.playerYaw + headYaw)) haptic(app, 0.4f, 80);
         app.useLatched = pressed;
     } else if (app.ready && app.loaded) {
         float eye[3];
@@ -1804,6 +1830,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         bool pressed = usePressed;
         if (pressed && !app.useLatched && aimed >= 0) useDoor(app, app.loaded->scene.doors[size_t(aimed)]);
         else if (pressed && !app.useLatched && usable && app.game.activate(usable)) haptic(app, 0.5f, 60);
+        else if (pressed && !app.useLatched && aimed < 0 && !usable && tryDrink(app, app.playerYaw + headYaw))
+            haptic(app, 0.4f, 80);
         app.useLatched = pressed;
     }
 }

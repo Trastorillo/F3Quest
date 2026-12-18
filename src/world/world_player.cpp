@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "world/cell.h"
 #include "world/esm_text.h"
 #include "world/game_world.h"
 
@@ -421,6 +422,36 @@ uint32_t GameWorld::radioStationOf(uint32_t base) {
         for (const SubRecord& s : subs)
             if (s.type == fourcc("RNAM") && s.size >= 4) st = rd32(s.data);
     return radioBase_[base] = st;
+}
+
+uint32_t GameWorld::drinkWaterOf(uint32_t base, uint32_t* sound) {
+    auto it = drinkBase_.find(base);
+    if (it == drinkBase_.end()) {
+        std::pair<uint32_t, uint32_t> v{0, 0};
+        const Record* r = esm_.byFormId(base);
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (r && r->type == fourcc("ACTI") && esm_.subRecords(*r, subs, scratch))
+            for (const SubRecord& s : subs) {
+                if (s.type == fourcc("WNAM") && s.size >= 4) v.first = rd32(s.data);
+                else if (s.type == fourcc("VNAM") && s.size >= 4) v.second = rd32(s.data);
+            }
+        it = drinkBase_.emplace(base, v).first;
+    }
+    if (sound) *sound = it->second.second;
+    return it->second.first;
+}
+
+bool GameWorld::drinkFrom(uint32_t id) {
+    RefState* s = ref(id);
+    uint32_t sound = 0;
+    const uint32_t water = s ? drinkWaterOf(s->base, &sound) : 0;
+    if (!water) return false;
+    const WaterKind& wk = waterKind(esm_, water);
+    if (wk.drinkSpell) hooks_.actors->castOnSelf(kPlayer, wk.drinkSpell);
+    if (sound) view_.playSound(sound, s->pos);
+    log("  bebe de " + name(id) + " (" + name(water) + ")");
+    return true;
 }
 
 uint32_t GameWorld::stationRef(uint32_t station) {
