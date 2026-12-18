@@ -169,8 +169,8 @@ int companerosCommand(int argc, char** argv) {
                 }
             }
         // Dogmeat va aparte del otro seguidor; el diálogo de Fawkes en Raven Rock (FollowersHireFawkes) no lo mira,
-        // así que en el juego también se le contrata con otro
-        if (std::string(c.label) != "Dogmeat" && std::string(c.label) != "Fawkes") {
+        // así que en el juego también se le contrata con otro; Sydney va por su misión, no como seguidora
+        if (std::string(c.label) != "Dogmeat" && std::string(c.label) != "Fawkes" && !c.temporary) {
             std::vector<std::string> v = base;
             v.insert(v.begin(), "var:Followers:24:1");
             trials.push_back({c, "ya hay otro seguidor", v});
@@ -231,7 +231,9 @@ int companerosCommand(int argc, char** argv) {
         auto talkTo = [&](uint32_t who, const std::map<uint32_t, int>& toward, int maxMenus, bool explore) {
             talkingTo = who;
             std::string path;
-            // Si ya le habla él (su paquete de diálogo), se sigue esa conversación
+            // Si ya le habla él (su paquete de diálogo), se sigue esa conversación; antes, que acabe la frase que
+            // esté diciendo (la despedida de la conversación anterior la cierra)
+            for (int i = 0; i < 100 && world.conversationWith() == who && !world.menuOpen(); ++i) run(0.1f);
             bool started = world.conversationWith() == who;
             for (int i = 0; i < 40 && !started && !(started = world.startConversation(who, 0)); ++i) {
                 run(0.25f);  // está hablando o hay un menú: luego
