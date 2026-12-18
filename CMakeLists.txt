@@ -9,6 +9,7 @@ add_library(f3data STATIC
     src/data/inflate.cpp
     src/data/bsa.cpp
     src/data/esm.cpp
+    src/data/game_files.cpp
     src/data/nif.cpp
     src/data/dds.cpp
     src/world/cell.cpp
