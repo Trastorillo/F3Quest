@@ -112,6 +112,15 @@ struct CellScene {
     std::map<std::string, size_t> diagnostics;         // motivo -> veces (para la herramienta de PC)
 };
 
+class CollisionWorld;
+
+// Llegada por una puerta a un punto sin suelo debajo. Pasa en 8 estaciones de metro (FriendshipMetro02,
+// MetroCenter08...): el pasillo de después de la verja está unas 250 unidades más allá y 128 más abajo, sin nada
+// en medio, en el ESM, en las mallas y en la colisión de Havok. Busca el suelo más cercano (antes hacia
+// adelante, `forward` en XY) a menos de 768 unidades y entre 256 por debajo y 64 por encima, y mueve pos allí.
+// Devuelve false (y no toca pos) si ya hay suelo debajo o no encuentra ninguno.
+bool findLanding(const CollisionWorld& cw, float pos[3], const float forward[2]);
+
 bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cellEditorId, CellScene& out,
                std::string* error = nullptr);
 

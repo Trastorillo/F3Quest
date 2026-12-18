@@ -2,6 +2,7 @@
 
 #include "world/leveled.h"
 #include "world/actor.h"
+#include "world/collision.h"
 
 #include <algorithm>
 #include <array>
@@ -559,6 +560,33 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         p.radius = b[3] * sc;
         relight(out, p);
     }
+}
+
+bool findLanding(const CollisionWorld& cw, float pos[3], const float forward[2]) {
+    float z;
+    if (cw.groundHeight(pos[0], pos[1], pos[2] + 64, pos[2] - 512, z)) return false;
+    constexpr float kStep = 32, kMax = 768;
+    float best = 1e30f, at[3] = {0, 0, 0};
+    // Primero solo hacia adelante (detrás suele estar la verja por la que se ha entrado); si no, a cualquier lado
+    for (int pass = 0; pass < 2 && best >= 1e30f; ++pass)
+        for (float r = kStep; r <= kMax && best >= 1e30f; r += kStep) {
+            int n = int(6.2831853f * r / kStep);
+            for (int k = 0; k < n; ++k) {
+                float a = 6.2831853f * float(k) / float(n), dx = std::cos(a) * r, dy = std::sin(a) * r;
+                float c = (dx * forward[0] + dy * forward[1]) / r;
+                if (pass == 0 && c < 0.5f) continue;
+                if (!cw.groundHeight(pos[0] + dx, pos[1] + dy, pos[2] + 64, pos[2] - 256, z)) continue;
+                float score = -c;  // en el mismo anillo, lo más de frente
+                if (score < best) best = score, at[0] = pos[0] + dx, at[1] = pos[1] + dy, at[2] = z;
+            }
+        }
+    if (best >= 1e30f) return false;
+    // Un poco más adentro del borde, para no quedarse con medio cuerpo en el hueco
+    float dx = at[0] - pos[0], dy = at[1] - pos[1], d = std::sqrt(dx * dx + dy * dy);
+    if (d > 0 && cw.groundHeight(at[0] + dx / d * 24, at[1] + dy / d * 24, at[2] + 64, at[2] - 64, z))
+        at[0] += dx / d * 24, at[1] += dy / d * 24, at[2] = z;
+    std::memcpy(pos, at, sizeof(at));
+    return true;
 }
 
 }  // namespace f3

@@ -822,6 +822,10 @@ void uploadSome(App& app) {
         float ground;
         if (L.collision.groundHeight(app.player[0], app.player[1], app.player[2] + 64, app.player[2] - 512, ground))
             app.player[2] = ground;
+        else if (L.hasSpawnOverride) {  // llegada sin suelo (estaciones de metro): al suelo más cercano
+            const float fwd[2] = {std::sin(L.spawnYaw), std::cos(L.spawnYaw)};
+            if (f3::findLanding(L.collision, app.player, fwd)) LOGI("llegada sin suelo: movido al más cercano");
+        }
         app.velZ = 0;
         app.headToPlayer = true;
         app.ready = true;
@@ -1330,6 +1334,10 @@ void useDoor(App& app, const f3::Door& d) {
         float ground;
         if (app.loaded->collision.groundHeight(app.player[0], app.player[1], app.player[2] + 64, app.player[2] - 512, ground))
             app.player[2] = ground;
+        else {
+            const float fwd[2] = {std::sin(d.destRot[2]), std::cos(d.destRot[2])};
+            f3::findLanding(app.loaded->collision, app.player, fwd);
+        }
         app.velZ = 0;
         app.headToPlayer = true;
         app.aimedDoor = -1;

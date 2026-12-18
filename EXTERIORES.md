@@ -22,8 +22,12 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
     cuádruple que afina cerca del jugador, hasta 40 celdas (~2,3 km); y bloques de edificios de `...\blocks\`
     (nivel 4, más los `.high` encima) hasta 12 celdas (~700 m). Los vértices ya vienen en coordenadas del mundo. En las
     gafas, el LOD no se pinta dentro del rectángulo de celdas que ya está con detalle (se recorta en el shader).
+    Cada mundo tiene su rejilla: en el Yermo los bloques empiezan en (0, 0), en otros no (DCWorld09: x4 y-14;
+    DCWorld18: x3 y-19; ParadiseFalls: terreno de 4 en x-14 y edificios de 8 en x-11). Por eso no se calculan los
+    nombres: `lodIndex` lee una vez por mundo los que hay en los BSA y saca el origen y el nivel de cada rejilla.
   - Árboles lejanos: van en los bloques de edificios (un bloque puede tener solo árboles). Se leen de
-    `...\trees\<mundo>.level8.x<X>.y<Y>.dtl` (grupos por tipo; por árbol x, y, z, giro, escala, referencia) y
+    `...\trees\<mundo>.level<L>.x<X>.y<Y>.dtl` (grupos por tipo; por árbol x, y, z, giro, escala, referencia; los
+    nombres no siguen rejilla y alguno se solapa: se leen todos, se reparten por celda y se quitan los repetidos) y
     `...\trees\treetypes.lst` (ancho, alto y rectángulo de cada tipo en el atlas
     `textures\landscape\trees\treedeadlod.dds`; en los mundos `DLC4*`, `treeswamplod.dds`). Cada árbol son dos
     planos cruzados con recorte por alfa, a dos caras. Un tipo del Yermo trae el rectángulo estropeado y toma el
@@ -34,7 +38,7 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
     bloques de distinto nivel y entre el detalle y el LOD.
   - `.postapocalypse`: dos bloques de edificios junto a Megaton tienen otra versión para cuando Megaton ha
     volado. `setLodPostApocalypse(true)` la activa (empieza apagada; falta llamarlo cuando la bomba explote).
-- `android/exterior_gl.*`: sube las celdas a la GPU poco a poco (2 texturas y 8 modelos por fotograma), comparte
+- `android/exterior_gl.*`: sube las celdas a la GPU poco a poco (2 ms por fotograma como mucho), comparte
   modelos y texturas entre celdas, pinta el terreno con su propio shader (base + 6 capas mezcladas por vértice),
   los objetos con luz de sol y niebla, y el agua como un plano. También las colisiones (los objetos de la celda donde
   está el jugador; el terreno solo como suelo, nunca como pared; si se intenta andar y no se avanza 1,5 s, se sube
@@ -113,6 +117,8 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
     f3info extground <Data> Wasteland x y z          # suelo de colisión en un punto (celda y vecinas)
     f3info rotcheck  <Data> Wasteland -4 -4 2        # convenciones de giro frente al terreno
     f3info nifinfo   <Data> meshes\...nif           # formas, propiedades, flags y alfa de un modelo
+    f3info extperf   <Data> Wasteland -3 -1 2       # coste por celda en el hilo de pintar (empaquetar, poses, cielo)
+    f3info voztiempo "<Data>\Fallout - Voices.bsa" 2000   # decodificar una voz frente a sacar su duración
 
 Qué mirar: que `worlds` encuentre Wasteland con miles de celdas y terreno; que `exterior` no diga "terreno NO"
 en celdas normales ni dé texturas que faltan; que la vista previa enseñe el suelo con relieve y los edificios
@@ -152,13 +158,26 @@ forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra f
   suman a la celda en la que caen (`gatherExteriorSounds`). En el Yermo hay pocos (dos SOUN; `f3info clima` los
   lista). Solo suenan los de la celda del jugador, no los de las vecinas.
 - Interiores desde el Yermo (`f3info extinteriors <Data> Wasteland`): 235 puertas a 185 interiores; 177 se montan
-  con suelo donde se aparece. Fallan 8 estaciones de metro (FriendshipMetro02, FriendshipMetroUtility,
+  con suelo donde se aparece; las otras 8 son estaciones de metro (FriendshipMetro02, FriendshipMetroUtility,
   MarigoldStation01, MetroCenter08, NorthwestSenecaMetro01, WarringtonStation02, zFairfaxMetro,
-  zcArlingtonToWasteland): no hay ninguna colisión en el punto de llegada (ni más arriba ni más abajo). Está en
-  `collision.*`/`cell.*`, fuera de este hilo.
+  zcArlingtonToWasteland) donde el punto de llegada, junto a la verja, no tiene suelo: en las estaciones que
+  van bien, el pasillo `MetHallExitHigh01` está pegado a la verja; en estas, 520-610 unidades más allá y 128 más
+  abajo, sin nada en medio. Así viene en el ESM, en las mallas y en la colisión de Havok (comprobado). Arreglo:
+  `findLanding` (cell.*) pone al jugador en el suelo más cercano hacia adelante (56-280 unidades);
+  `extinteriors` dice "arreglado" y ya da 0 fallos. Con `extinteriors <Data> Wasteland <celda>` saca, para una
+  que falle, las piezas cercanas, sus formas y un mapa del suelo alrededor. Por comprobar en las gafas que
+  desde ahí se entra andando en la estación.
 - LOD (por comprobar en las gafas): los árboles lejanos (planos cruzados, no giran hacia la cámara), los
   faldones contra las rendijas. Nadie llama aún a `setLodPostApocalypse` (haría falta al volar Megaton).
 - Personajes del exterior: solo la animación de reposo (no andan, no tienen IA). Las luces de una celda no
   alumbran a los objetos de la celda de al lado.
 - Rendimiento en las Quest 3: medir con el registro (`ExteriorView::stats()`); si va justo, bajar
   `kTerrainRadius` o `kObjectRadius` en `exterior_gl.h`.
+- Rendimiento (bloque 4, medido en el PC con `extperf`): montar una celda cuesta 12-290 ms, pero en el hilo
+  de carga; en el hilo de pintar, empaquetar los vértices de una celda ≤0,7 ms, las poses de 32 personajes
+  0,85 ms y el cielo casi nada. Hecho: subidas a la GPU por tiempo (2 ms por fotograma), poses cada fotograma
+  hasta 43 m, cada 2 hasta 100 m y cada 8 más lejos, y voces decodificadas en otro hilo (antes, hasta 11 ms en el
+  PC en el hilo del juego; en las gafas, los tirones de 15-30 ms al hablar). Cada ~11 s el registro dice
+  `exterior, ms de CPU (media/máx.)` con update, subidas, animate y draw por ojo, y las llamadas de pintado:
+  falta mirarlo en las gafas para ver si llega a 72 Hz y qué sobra. No es de este hilo: los tirones de 125 ms al
+  montar el cuerpo del jugador y de 244 ms al volver a montar las caras.
