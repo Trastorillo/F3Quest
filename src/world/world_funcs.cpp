@@ -135,6 +135,22 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             return 0;
         }},
         {"IsSneaking", FN(k.t == kPlayer && k.w.sneaking_)},
+        // Agua y tiempo: los da la vista cada fotograma (GameWorld::setPlayerEnv). Solo el jugador nada.
+        {"IsSwimming", FN(k.t == kPlayer && k.w.env_.swimming)},
+        {"IsInDangerousWater", FN(k.t == kPlayer && k.w.env_.inWater && k.w.env_.dangerousWater)},
+        {"IsRaining", FN(k.w.env_.raining)},
+        // IsMoving: 1 adelante (aquí no se distingue hacia dónde); IsRunning: más deprisa que andando. Los
+        // personajes, por lo que andan con sus paquetes; el jugador, por la vista.
+        {"IsMoving", [](const Call& k) -> double {
+            if (k.t == kPlayer) return k.w.env_.speed > 10 ? 1 : 0;
+            auto it = k.w.walkers_.find(k.t);
+            return it != k.w.walkers_.end() && it->second.speed > 0 ? 1 : 0;
+        }},
+        {"IsRunning", [](const Call& k) -> double {
+            if (k.t == kPlayer) return k.w.env_.speed > 200 ? 1 : 0;
+            auto it = k.w.walkers_.find(k.t);
+            return it != k.w.walkers_.end() && it->second.speed > 150 ? 1 : 0;
+        }},
         {"GetForceSneak", FN(k.w.x_.forceSneak)},
         {"SetForceSneak", DO(if (k.t == kPlayer) k.w.x_.forceSneak = k.on(0))},
         {"IsWeaponOut", FN(k.combat().isInCombat(k.t) || (k.t == kPlayer && k.w.playerWeapon()))},
@@ -314,10 +330,10 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"SetCellPublicFlag", NOOP}, {"SetCellOwnership", NOOP}, {"IsWin32", NOOP}, {"IsGoreDisabled", NOOP},
         {"GetFriendHit", NOOP}, {"GetTrespassWarningLevel", NOOP}, {"IsTrespassing", NOOP},
         {"GetMinorCrimeCount", NOOP}, {"GetMajorCrimeCount", NOOP}, {"GetIgnoreCrime", NOOP}, {"GetAttacked", NOOP},
-        {"IsRaining", NOOP}, {"IsMoving", NOOP}, {"IsRunning", NOOP}, {"IsLeftUp", NOOP}, {"IsFacingUp", NOOP},
+        {"IsLeftUp", NOOP}, {"IsFacingUp", NOOP},
         {"GetKnockedState", NOOP}, {"IsLimbGone", NOOP}, {"GetHitLocation", NOOP}, {"GetKillingBlowLimb", NOOP},
-        {"IsPlayerActionActive", NOOP}, {"IsPlayerMovingIntoNewSpace", NOOP}, {"IsInDangerousWater", NOOP},
-        {"IsActorTalkingThroughActivator", NOOP}, {"IsSwimming", NOOP}, {"GetGroupMemberCount", NOOP},
+        {"IsPlayerActionActive", NOOP}, {"IsPlayerMovingIntoNewSpace", NOOP},
+        {"IsActorTalkingThroughActivator", NOOP}, {"GetGroupMemberCount", NOOP},
         {"GetGroupTargetCount", NOOP}, {"GetVATSMode", NOOP}, {"GetDialogueEmotion", NOOP},
         {"StartMisterSandman", NOOP}, {"StartCannibal", NOOP}, {"GetSandman", NOOP}, {"GetCannibal", NOOP},
         {"IsGreetingPlayer", NOOP}, {"HasBeenEaten", NOOP},

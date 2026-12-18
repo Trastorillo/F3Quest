@@ -266,6 +266,14 @@ public:
     void itemEvent(uint32_t owner, uint32_t item, ItemEvent what) override;
     void notePlayed(uint32_t note) override;
     void setPlayerSneaking(bool on) { sneaking_ = on; }
+    // Lo que la vista sabe del jugador y de su alrededor cada fotograma (IsSwimming, IsInDangerousWater,
+    // IsRaining, IsMoving e IsRunning del jugador)
+    struct PlayerEnv {
+        bool swimming = false, underwater = false, inWater = false, dangerousWater = false, raining = false;
+        float speed = 0;  // unidades/s en horizontal
+    };
+    void setPlayerEnv(const PlayerEnv& e) { env_ = e; }
+    const PlayerEnv& playerEnv() const { return env_; }
     bool playerSneaking() const override { return sneaking_; }
     uint32_t merchantBox(uint32_t merchant);  // contenedor con lo que vende (0: lo que lleva encima)
     int lockLevel(uint32_t ref) override;     // 0 sin cerradura; 1-100; 255 solo con llave
@@ -546,6 +554,7 @@ private:
     bool actorsIndexed_ = false;
     std::unordered_map<uint32_t, double> animUntil_;
     bool sneaking_ = false;
+    PlayerEnv env_;
     float quiet_ = 0;  // segundos con una conversación abierta en la que nadie dice nada
     bool sleeping_ = false;
     bool scheduleOk(const Package& p);
