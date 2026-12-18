@@ -642,6 +642,10 @@ const std::vector<std::pair<uint32_t, int>>& factionRelations(const EsmFile& esm
 }  // namespace
 
 int CombatWorld::reaction(const Combatant& a, uint32_t other) const {
+    // Compañeros del jugador (SetPlayerTeammate): de su lado, también para los que no saben de ellos
+    if (query && ((other == kHookPlayerRef && query->isTeammate(a.ref)) || (a.ref != other && query->isTeammate(other) &&
+                                                                          query->isTeammate(a.ref))))
+        return 2;
     if (query)
         if (int r = query->reaction(a.ref, other); r >= 0) return r;
     auto inFaction = [&](uint32_t ref, uint32_t fac) -> bool {
@@ -804,6 +808,8 @@ void CombatWorld::assistFriends(const Combatant& victim, uint32_t attacker) {
         if (h.state == Combatant::kDead || h.state == Combatant::kDown || fighting_.count(h.ref)) continue;
         float dx = h.pos[0] - victim.pos[0], dy = h.pos[1] - victim.pos[1];
         if (dx * dx + dy * dy > 1500.0f * 1500.0f) continue;
+        // Nadie defiende a otro de su propio bando: un compañero no ayuda contra el jugador ni contra los suyos
+        if (reaction(h, attacker) == 2) continue;
         int r = reaction(h, victim.ref);
         bool sameFaction = false;
         for (uint32_t f : h.factions)
@@ -889,6 +895,8 @@ void CombatWorld::applyDamage(Combatant& v, float dmg, int part, uint32_t attack
             for (uint32_t f : v.factions)
                 friendly |= std::find(at->factions.begin(), at->factions.end(), f) != at->factions.end();
         }
+    // Un compañero del jugador aguanta los tiros que se le escapan al jugador
+    if (attacker == kHookPlayerRef && query && query->isTeammate(v.ref)) friendly = true;
     if (attacker && attacker != v.ref && !friendly) {
         v.grudges.insert(attacker);
         if (!fighting_.count(v.ref)) beginCombat(v, attacker);

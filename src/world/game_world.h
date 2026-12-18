@@ -313,6 +313,7 @@ public:
     std::vector<uint32_t> actorsInPlayerCell() override;
     int factionRank(uint32_t ref, uint32_t faction) override;
     int reaction(uint32_t a, uint32_t b) override;
+    bool isTeammate(uint32_t ref) override { return x_.teammates.count(ref) != 0; }
     bool isEssential(uint32_t ref) override;
     bool isGhost(uint32_t ref) override { return x_.ghosts.count(ref) != 0; }
     bool isUnconscious(uint32_t ref) override { return x_.unconscious.count(ref) != 0; }

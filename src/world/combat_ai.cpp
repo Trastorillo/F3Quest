@@ -91,6 +91,21 @@ uint32_t lookForEnemy(CombatWorld& w, Combatant& a, float range) {
     return best;
 }
 
+// Compañero del jugador: el más cercano que luche contra el jugador (o al que el jugador ha atacado). 0 si ninguno.
+uint32_t playerEnemy(CombatWorld& w, Combatant& a, float range) {
+    uint32_t best = 0;
+    float bestD = range * range;
+    for (const Combatant& o : w.all()) {
+        if (o.ref == a.ref || o.off || o.state == Combatant::kDead) continue;
+        if (w.combatTarget(o.ref) != kHookPlayerRef && !o.grudges.count(kHookPlayerRef)) continue;
+        if (w.query && w.query->isTeammate(o.ref)) continue;
+        const float dx = o.pos[0] - a.pos[0], dy = o.pos[1] - a.pos[1], dz = o.pos[2] - a.pos[2];
+        const float d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < bestD) bestD = d2, best = o.ref;
+    }
+    return best;
+}
+
 // Un sitio cerca (150-320 unidades) donde el objetivo no lo vea
 bool findCover(CombatWorld& w, Combatant& a, const CombatWorld::Target& t, float out[3]) {
     for (int i = 0; i < 12; ++i) {
@@ -166,6 +181,14 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         if (a.driven && a.anim.blend >= 1 && a.anim.clip == kClipRest) a.driven = false;
         // Vuelve a manos del reposo de la escena cuando acaba de mezclar
         if (a.driven && a.anim.blend >= 1 && a.anim.clip == kClipIdle && a.anim.flip < 0) a.driven = false;
+        // Compañero: a por quien luche contra el jugador, aunque no sea agresivo
+        if (!a.restrained && a.think <= 0 && w.query && w.query->isTeammate(a.ref))
+            if (uint32_t e = playerEnemy(w, a, 3000)) {
+                a.think = 0.4f + w.rnd() * 0.3f;
+                w.say("  " + a.edid + " ayuda al jugador");
+                w.beginCombat(a, e);
+                return;
+            }
         if (a.aggression > 0 && !a.restrained && a.think <= 0) {
             a.think = 0.4f + w.rnd() * 0.3f;
             float range = std::max(a.aggroRadius, a.alert ? 2500.0f : 1000.0f);
