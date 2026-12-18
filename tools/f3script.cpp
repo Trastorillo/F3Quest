@@ -96,7 +96,9 @@ std::string condText(const EsmFile& esm, const QuestDb& db, const Condition& c) 
     // Los parámetros pueden ser formID o números: se muestran como formID si existen
     for (uint32_t p : {c.param1, c.param2}) {
         if (!p) continue;
-        if (esm.byFormId(p)) s += " " + formName(esm, p);
+        // Etapas, índices de variable, sexo...: números pequeños, aunque coincidan con un formID del juego
+        // (por debajo de 0x800 solo el jugador, 0x14 y 0x7, son referencias que salen en condiciones)
+        if (esm.byFormId(p) && (p >= 0x800 || p == 0x14 || p == 0x7)) s += " " + formName(esm, p);
         else s += " " + std::to_string(p);
     }
     s += std::string(" ") + conditionOpText(c.op) + " ";

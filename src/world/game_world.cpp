@@ -685,7 +685,10 @@ bool GameWorld::say(uint32_t speaker, uint32_t target, uint32_t topic) {
     // Hablar con un activador que habla (el interfono): se habla con quien está detrás (SetTalkingActivatorActor)
     if (RefState* tr = ref(target); tr && !tr->actor && tr->talkingActor) target = tr->talkingActor;
     for (const Talk& t : talks_)
-        if (t.speaker == speaker) return false;  // ya está hablando
+        if (t.speaker == speaker) {  // ya está hablando
+            log("  " + name(speaker) + " aún está diciendo " + name(t.info));
+            return false;
+        }
     RefState* s = ref(speaker);
     if (!s || !s->enabled) return false;
     if (!here(*s) && !speaksThrough(speaker)) return false;  // fuera de la celda del jugador: nada
@@ -2365,6 +2368,9 @@ bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {
 // Temas que el jugador puede sacar con este personaje: los de tipo "Topic" de las misiones activas que no son
 // solo respuestas (TCLT) de otra INFO, con alguna INFO que este personaje pueda decir. Y "adiós".
 bool GameWorld::openTopicMenu(uint32_t speaker) {
+    // Aún dice una frase (la de abrir el inventario, al volver de él): el menú, cuando acabe (lo abre tick)
+    for (const Talk& t : talks_)
+        if (t.speaker == speaker && conversation_ == speaker) return true;
     if (choiceTopics_.empty())
         for (const auto& [id, in] : db_.infos)
             for (uint32_t c : in.choices) choiceTopics_.insert(c);

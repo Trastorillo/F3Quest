@@ -5,6 +5,7 @@
 // Si una condición del juego no deja contratarlo (karma, chapas, una misión), se dice cuál y se fuerza con --forzar.
 // Aquí solo hay EditorID; los textos y los datos son los del usuario.
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -18,6 +19,7 @@
 #include "script/opcodes.h"
 #include "world/character.h"
 #include "world/game_world.h"
+#include "world/player_stats.h"
 
 using namespace f3;
 
@@ -51,11 +53,19 @@ struct Companion {
     const char* label;
     const char* ref;
     const char* arrive = nullptr;  // dónde tiene que ir el jugador antes (un disparador que lo hace aparecer)
+    // Lo que el juego pide antes, como lo tendría el jugador: "dar:Objeto:n", "karma:n", "etapa:Mision:n" y
+    // "hablar:Ref:texto" (hablar con alguien hasta una frase cuyo guion lleve ese texto: comprar a Clover)
+    std::vector<const char*> setup = {};
 };
 const Companion kAll[] = {
-    {"Dogmeat", "DogmeatREF", "FFEU255DogmeatTriggerREF"},         {"Charon", "CharonRef"},     {"Fawkes", "MQ08FawkesRef"},
-    {"Jericho", "JerichoRef"},         {"Clover", "CloverREF"},     {"Butch", "ButchRef"},
-    {"Cross", "StarPaladinCrossREF"},  {"RL-3", "RL3REF"},
+    {"Dogmeat", "DogmeatREF", "FFEU255DogmeatTriggerREF"},
+    {"Charon", "CharonRef", nullptr, {"dar:FollowersCharonContract:1"}},
+    {"Fawkes", "MQ08FawkesRef", nullptr, {"etapa:MQ09:1", "karma:1000"}},
+    {"Jericho", "JerichoRef", nullptr, {"dar:Caps001:1000", "karma:-1000"}},
+    {"Clover", "CloverREF", nullptr, {"dar:Caps001:2000", "karma:-1000", "hablar:EulogyJonesRef:CloverREF"}},
+    {"Butch", "ButchRef", nullptr, {"karma:-1000"}},
+    {"Cross", "StarPaladinCrossREF", nullptr, {"karma:1000"}},
+    {"RL-3", "RL3REF", nullptr, {"dar:Caps001:2000", "hablar:FFER54NPC1REF:RL3"}},
 };
 
 }  // namespace
@@ -143,6 +153,7 @@ int companerosCommand(int argc, char** argv) {
         world.setHooks(h);
         if (!world.loadGame(save, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         world.cellReady(true);
+        bool closing = true;  // la conversación que hubiera al cargar se cierra
         auto run = [&](float secs) {
             for (float t = 0; t < secs; t += 0.1f) {
                 world.tick(0.1f);
@@ -150,8 +161,12 @@ int companerosCommand(int argc, char** argv) {
                 if (world.hookMenuOpen() && cs.menus().open()) cs.closeMenu();
                 if (world.menuOpen() && !world.hookMenuOpen() && world.menu().kind != MessageBox::kDialogue)
                     world.pressButton(0);
+                if (closing && world.menuOpen() && world.menu().kind == MessageBox::kDialogue)
+                    world.pressButton(int(world.menu().buttons.size()) - 1);
             }
         };
+        run(1);
+        closing = false;
         auto moveTo = [&](uint32_t mover, uint32_t target) {
             ScriptCall call;
             call.op = opMoveTo;
@@ -166,7 +181,7 @@ int companerosCommand(int argc, char** argv) {
         };
         auto teammate = [&] { return world.call([&] { ScriptCall k; k.op = opOf("GetPlayerTeammate"); k.target = who; k.explicitTarget = true; return k; }()) != 0; };
         // Una conversación: en cada menú, el botón más cerca del objetivo (o adiós si no hay ninguno)
-        auto talk = [&](const std::map<uint32_t, int>& toward, int maxMenus = 12) {
+        auto talkTo = [&](uint32_t who, const std::map<uint32_t, int>& toward, int maxMenus) {
             std::string path;
             bool started = false;
             for (int i = 0; i < 40 && !(started = world.startConversation(who, 0)); ++i) {
@@ -197,6 +212,17 @@ int companerosCommand(int argc, char** argv) {
             run(1);
             return path;
         };
+        auto talk = [&](const std::map<uint32_t, int>& toward, int maxMenus = 12) { return talkTo(who, toward, maxMenus); };
+        auto call = [&](const char* fn, uint32_t target, std::vector<ScriptArg> args) {
+            ScriptCall k;
+            k.op = opOf(fn);
+            k.target = target;
+            k.explicitTarget = true;
+            k.args = std::move(args);
+            return world.call(k);
+        };
+        auto form = [](uint32_t f) { ScriptArg a; a.kind = ScriptArg::kForm; a.form = f; return a; };
+        auto number = [](double v) { ScriptArg a; a.num = v; return a; };
         auto where = [&](uint32_t id) {
             float p[3] = {0, 0, 0};
             world.refPos(id, p);
@@ -213,6 +239,27 @@ int companerosCommand(int argc, char** argv) {
                 if (world.menuOpen() && world.menu().kind == MessageBox::kDialogue && world.conversationWith() != who)
                     world.pressButton(int(world.menu().buttons.size()) - 1);
             }
+        }
+        for (const char* step : c.setup) {
+            std::vector<std::string> f;
+            for (std::string x = step; ; ) {
+                const size_t k = x.find(':');
+                f.push_back(x.substr(0, k));
+                if (k == std::string::npos) break;
+                x = x.substr(k + 1);
+            }
+            if (f[0] == "dar") call("AddItem", P, {form(F(f[1])), number(std::atof(f[2].c_str()))});
+            else if (f[0] == "karma") cs.setAV(P, av::Karma, std::atof(f[1].c_str()));
+            else if (f[0] == "etapa") call("SetStage", 0, {form(F(f[1])), number(std::atof(f[2].c_str()))});
+            else if (f[0] == "hablar") {
+                const uint32_t seller = F(f[1]);
+                const std::string text = f[2];
+                moveTo(P, seller);
+                run(2);
+                std::string p2 = talkTo(seller, distances([&](const std::string& s) { return s.find(text) != std::string::npos; }), 12);
+                std::printf("    con %s:%s\n", f[1].c_str(), p2.c_str());
+            }
+            run(1);
         }
         std::printf("    en %s%s\n", where(who).c_str(), world.enabled(who) ? "" : " (desactivado)");
         moveTo(P, who);
