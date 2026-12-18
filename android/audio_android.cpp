@@ -248,8 +248,12 @@ static std::shared_ptr<f3::audio::Pcm> readVoice(const std::string& folder, cons
     return pcm;
 }
 
+static std::shared_ptr<const f3::audio::Pcm> lastVoicePcm;
+std::shared_ptr<const f3::audio::Pcm> lastVoice() { return lastVoicePcm; }
+
 float voice(const std::string& folder, const std::string& suffix, const float pos[3]) {
     auto pcm = readVoice(folder, suffix);
+    lastVoicePcm = pcm;
     if (!pcm) return -1;
     f3::audio::VoiceParams p;
     p.positional = true;

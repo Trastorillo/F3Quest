@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "audio_android.h"
+#include "world/face_anim.h"
 #include "data/esm.h"
 #include "vr_text.h"
 #include "world/game_world.h"
@@ -189,6 +190,7 @@ struct GameVr::Impl : public f3::GameView {
     }
     float speak(const f3::SpeechLine& l) override {
         float d = f3a::voice(l.voiceFolder, l.voiceSuffix, l.pos);
+        if (auto pcm = f3a::lastVoice(); d > 0 && pcm) f3::FaceAnimator::get().speak(l.speaker, *pcm);  // labios
         subWho = l.speakerName;
         subText = l.text;
         float shown = d > 0 ? d : std::max(2.0f, float(l.text.size()) * 0.07f);

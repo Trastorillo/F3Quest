@@ -171,17 +171,28 @@ struct RaceMenuVr::Impl {
         if (sel >= scroll + kVisibleRows - 1) scroll = std::min(int(rows.size()) - kVisibleRows, sel - kVisibleRows + 2);
         scroll = std::max(0, scroll);
         int y = 58;
+        std::string fullLabel;
         for (int i = scroll; i < int(rows.size()) && i < scroll + kVisibleRows; ++i, y += 30) {
             const auto& r = rows[size_t(i)];
             bool header = r.kind == f3::FaceEditor::Kind::kHeader;
             if (i == sel) canvas.fill(10, y - 5, kW - 10, y + 21, kBar);
-            std::string label = vrtext::plain(r.label);
-            if (label.size() > 34) label.resize(34);
-            canvas.text(20, y, label, header ? kHead : i == sel ? kWhite : kInk, 2);
             std::string v = vrtext::plain(editor->valueText(size_t(i)));
             if (v.size() > 16) v.resize(16);
             if (i == sel && !v.empty()) v = "< " + v + " >";
+            // La etiqueta, hasta donde empieza el valor; si no cabe entera, la de la fila elegida sale abajo
+            std::string label = vrtext::plain(r.label);
+            size_t room = size_t(std::max(4, (kW - 20 - int(v.size()) * 12 - 16 - 20) / 12));
+            if (label.size() > room) {
+                if (i == sel) fullLabel = label;
+                label.resize(room - 1);
+                label += ".";
+            }
+            canvas.text(20, y, label, header ? kHead : i == sel ? kWhite : kInk, 2);
             if (!v.empty()) canvas.text(kW - 20 - int(v.size()) * 12, y, v, i == sel ? kWhite : kDim, 2);
+        }
+        if (!fullLabel.empty()) {
+            if (fullLabel.size() > size_t((kW - 40) / 12)) fullLabel.resize(size_t((kW - 40) / 12));
+            canvas.text(20, kH - 74, fullLabel, kWhite, 2);
         }
         canvas.fill(16, kH - 46, kW - 16, kH - 44, kInk);
         canvas.text(20, kH - 34, "STICK: ELEGIR Y CAMBIAR   A: HECHO/AZAR   B: SALIR", kDim, 2);

@@ -74,6 +74,13 @@ struct RaceInfo {
 bool readRace(const EsmFile& esm, uint32_t race, RaceInfo& out);
 // Razas jugables (las que salen en el editor), en el orden del ESM
 std::vector<uint32_t> playableRaces(const EsmFile& esm);
+// Barbas: partes de la cabeza (HDPT) cuyo EDID empieza por "Beard" (las cejas de viejo con barba, "EyebrowOld...",
+// son cejas). playableBeards: las que tienen DATA bit 0 (jugable), en el orden del ESM.
+bool isBeard(const EsmFile& esm, uint32_t hdpt);
+std::vector<uint32_t> playableBeards(const EsmFile& esm);
+// Al cambiar de sexo: las partes con versión de hombre y de mujer (EDID acabado en M / F, como EyebrowM y
+// EyebrowF) pasan a la del otro sexo
+void swapSexParts(const EsmFile& esm, std::vector<uint32_t>& parts, bool female);
 
 // ------------------------------------------------------------------ formatos
 

@@ -98,7 +98,8 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
         FaceEditor ed(esm, gd);
         ed.begin(pl);
         std::printf("%zu filas\n", ed.rows().size());
-        for (size_t i = 0; i < ed.rows().size() && i < 12; ++i)
+        const bool allRows = argc > 3 && std::string(argv[3]) == "--filas";  // todas las filas, no solo las primeras
+        for (size_t i = 0; i < ed.rows().size() && (allRows || i < 12); ++i)
             std::printf("  %s %-32s %s\n", int(i) == ed.selected() ? ">" : " ", ed.rows()[i].label.c_str(), ed.valueText(i).c_str());
         // Raza siguiente, mujer, cara al azar 3, otro pelo, color 2, nariz +1
         ed.change(+1);                    // raza
@@ -106,9 +107,26 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
         ed.move(+1); for (int k = 0; k < 3; ++k) ed.change(+1);  // cara
         ed.move(+1); ed.change(+1);       // pelo
         ed.move(+1); ed.change(+1); ed.change(+1);  // color
-        for (int k = 0; k < 60 && ed.rows()[size_t(ed.selected())].label.find("Nose - short") == std::string::npos; ++k) ed.move(+1);
+        for (int k = 0; k < 60 && ed.rows()[size_t(ed.selected())].label.find("Nariz - corta") == std::string::npos; ++k) ed.move(+1);
         for (int k = 0; k < 4; ++k) ed.change(+1);
         std::printf("fila %s = %s\n", ed.rows()[size_t(ed.selected())].label.c_str(), ed.valueText(size_t(ed.selected())).c_str());
+        // Colores de pelo (los de los NPC del juego) y barba
+        std::printf("colores de pelo:");
+        for (const HairTone& t : hairTones(esm))
+            std::printf(" %s (%d,%d,%d; %d NPC)", t.name.c_str(), int(t.rgb[0] * 255 + 0.5f), int(t.rgb[1] * 255 + 0.5f),
+                        int(t.rgb[2] * 255 + 0.5f), t.npcs);
+        std::printf("\n");
+        {
+            FaceEditor eb(esm, gd);
+            ActorLook man;
+            fs.playerLook(man);
+            ActorLook esmPlayer;
+            if (const Record* pr = esm.byFormId(kFacePlayerNpc)) readNpcLook(esm, *pr, esmPlayer);
+            eb.begin(esmPlayer);
+            for (int k = 0; k < 20 && eb.rows()[size_t(eb.selected())].kind != FaceEditor::Kind::kBeard; ++k) eb.move(+1);
+            for (int k = 0; k < 3; ++k) eb.change(+1);
+            std::printf("barba +3: %s -> %s\n", eb.valueText(size_t(eb.selected())).c_str(), describeLook(esm, eb.look()).c_str());
+        }
         fs.setPlayerLook(ed.look());
         fs.playerLook(pl);
         std::printf("tras el editor: %s\n", describeLook(esm, pl).c_str());

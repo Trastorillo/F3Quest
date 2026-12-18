@@ -197,6 +197,37 @@ std::vector<uint32_t> playableRaces(const EsmFile& esm) {
     return out;
 }
 
+bool isBeard(const EsmFile& esm, uint32_t hdpt) {
+    const Record* r = hdpt ? esm.byFormId(hdpt) : nullptr;
+    if (!r || r->type != fourcc("HDPT")) return false;
+    std::string e = lower(esm.editorId(*r));
+    return e.rfind("beard", 0) == 0;
+}
+
+std::vector<uint32_t> playableBeards(const EsmFile& esm) {
+    std::vector<uint32_t> out;
+    for (const Record& r : esm.records()) {
+        if (r.type != fourcc("HDPT") || !isBeard(esm, r.formId)) continue;
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (!esm.subRecords(r, subs, scratch)) continue;
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("DATA") && s.size >= 1 && (s.data[0] & 1)) { out.push_back(r.formId); break; }
+    }
+    return out;
+}
+
+void swapSexParts(const EsmFile& esm, std::vector<uint32_t>& parts, bool female) {
+    for (uint32_t& h : parts) {
+        const Record* r = esm.byFormId(h);
+        if (!r) continue;
+        std::string e = esm.editorId(*r);
+        if (e.empty() || e.back() != (female ? 'M' : 'F')) continue;
+        e.back() = female ? 'F' : 'M';
+        if (const Record* o = esm.byEditorId(e); o && o->type == fourcc("HDPT")) h = o->formId;
+    }
+}
+
 // ------------------------------------------------------------------ formatos
 
 bool Egm::load(const uint8_t* data, size_t size) {
@@ -728,6 +759,11 @@ bool FaceState::setPlayerFemale(const EsmFile& esm, bool female) {
     std::lock_guard<std::mutex> lk(mu_);
     if (!hasPlayer_ || player_.female == female) return false;
     player_.female = female;
+    if (female)  // sin barba
+        player_.headParts.erase(std::remove_if(player_.headParts.begin(), player_.headParts.end(),
+                                               [&](uint32_t h) { return isBeard(esm, h); }),
+                                player_.headParts.end());
+    swapSexParts(esm, player_.headParts, female);
     RaceInfo ri;
     if (readRace(esm, player_.race, ri)) {
         int i = female ? 1 : 0;
@@ -843,6 +879,12 @@ bool FaceState::lookFor(const EsmFile& esm, uint32_t npcBase, ActorLook& out) co
                 if (h) out.hair = h;
             }
         }
+        // De niño o de mujer, sin barba
+        RaceInfo cur;
+        if (young || out.female || (readRace(esm, out.race, cur) && cur.child))
+            out.headParts.erase(std::remove_if(out.headParts.begin(), out.headParts.end(),
+                                               [&](uint32_t h) { return isBeard(esm, h); }),
+                                out.headParts.end());
         return true;
     }
     Npc n;
@@ -903,6 +945,11 @@ std::string FaceState::save() const {
         putCoords(o, p.face.ga, kFaceGA);
         putCoords(o, p.face.ts, kFaceTS);
         o << '\n';
+        if (!p.headParts.empty()) {  // barba y demás partes de la cabeza (HDPT)
+            o << "partes" << std::hex;
+            for (uint32_t h : p.headParts) o << ' ' << h;
+            o << std::dec << '\n';
+        }
     }
     for (const Npc& n : npcs_) {
         o << std::hex << "npc " << n.base << ' ' << (n.hasRace ? n.race : 0) << ' ' << (n.hasFace ? 1 : 0) << std::dec;
@@ -937,6 +984,10 @@ bool FaceState::load(const std::string& text) {
                 !getCoords(in, p.face.ga, kFaceGA) || !getCoords(in, p.face.ts, kFaceTS))
                 return false;
             hasPlayer = true;
+        } else if (kind == "partes") {
+            uint32_t h;
+            p.headParts.clear();
+            while (in >> std::hex >> h) p.headParts.push_back(h);
         } else if (kind == "npc") {
             Npc n;
             int hf = 0;
@@ -974,7 +1025,15 @@ std::string describeLook(const EsmFile& esm, const ActorLook& l) {
     char buf[256];
     std::snprintf(buf, sizeof(buf), "raza %s, %s, pelo %s, ojos %s%s", ed(l.race).c_str(), l.female ? "mujer" : "hombre",
                   ed(l.hair).c_str(), ed(l.eyes).c_str(), l.hasFace ? "" : ", sin FaceGen");
-    return buf;
+    std::string out = buf;
+    for (uint32_t h : l.headParts) out += ", " + ed(h);
+    if (l.hasHairColor) {
+        char c[48];
+        std::snprintf(c, sizeof(c), ", color de pelo %d,%d,%d", int(l.hairColor[0] * 255 + 0.5f),
+                      int(l.hairColor[1] * 255 + 0.5f), int(l.hairColor[2] * 255 + 0.5f));
+        out += c;
+    }
+    return out;
 }
 
 }  // namespace f3

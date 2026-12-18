@@ -45,6 +45,7 @@
 #include "game_vr.h"
 #include "pipboy.h"
 #include "race_menu.h"
+#include "face_anim_vr.h"
 #include "exterior_gl.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
@@ -1484,6 +1485,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         app.doorAnim.update(app.loaded->scene, dt, &fin);
         for (const auto& f : fin)
             if (f.open) app.loaded->collision.setEnabled(f.placement, false);
+        faceAnimFrame(app.loaded->scene, app.models, app.player, dt);  // parpadeo, mirada y labios
     }
 
     // Agacharse (clic del stick izquierdo, cambia cada vez): la vista baja poco a poco

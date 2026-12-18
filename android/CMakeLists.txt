@@ -22,3 +22,5 @@ target_sources(f3quest PRIVATE exterior_gl.cpp)
 target_sources(f3quest PRIVATE combat_vr.cpp)
 # Editor de cara (ShowRaceMenu) con la vista previa de la cabeza
 target_sources(f3quest PRIVATE race_menu.cpp)
+# Gestos de la cara (parpadeo, mirada, labios con la voz)
+target_sources(f3quest PRIVATE face_anim_vr.cpp)
