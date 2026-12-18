@@ -5,6 +5,8 @@ dist/
 
 # Nada del juego: los datos los pone cada usuario desde su propia copia
 Data/
+# el código del lector de datos no es la carpeta Data del juego (en Windows, Data/ tapa también src/data)
+!src/data/
 *.esm
 *.esp
 *.bsa
