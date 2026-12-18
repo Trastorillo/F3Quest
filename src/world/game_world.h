@@ -73,6 +73,10 @@ public:
     virtual void facesChanged() {}
     // Efecto de imagen (ApplyImageSpaceModifier / imod): fundidos, destello de la cámara... on=false lo quita
     virtual void imageEffect(uint32_t imad, const std::string& edid, bool on) { (void)imad; (void)edid; (void)on; }
+    // SetCellImageSpace: la imagen (IMGS) con la que se ve una celda interior (0: la suya del ESM)
+    virtual void cellImageSpace(uint32_t cell, uint32_t imgs) { (void)cell; (void)imgs; }
+    // TriggerLODApocalypse: Megatón ha volado; lo lejano tiene que verse destruido (también al cargar la partida)
+    virtual void lodApocalypse() {}
     // Un personaje (o el jugador, 0x14: su esqueleto lleva la cámara de CG00) hace una animación suelta: EditorID del
     // IDLE, de un paquete, un guion (PlayIdle) o una frase. Vacía: la quita.
     // Devuelve cuánto dura, o < 0 si no se sabe.
@@ -186,6 +190,10 @@ public:
     const std::string& playerName() const { return playerName_; }
     // Un vídeo, con el mundo parado mientras dura (PlayBink, la introducción). false si la vista no puede.
     bool playVideo(const std::string& file);
+    // ExitGame: al acabar los vídeos que quedan (el final pide el último y sale en el mismo fotograma)
+    void exitGame();
+    // Raza del jugador: la del editor de cara, o la del registro del jugador en el ESM
+    uint32_t playerRace();
     bool redrawing() const { return redrawing_; }
     bool controlsEnabled() const { return controls_; }
     bool fightingEnabled() const { return fightControls_; }
@@ -494,6 +502,9 @@ private:
         std::map<uint32_t, bool> zoneRespawns;
         bool canTravel = true, powerArmor = false, forceSneak = false;
         double sleepHours = 0;
+        std::map<uint32_t, uint32_t> cellImageSpace;  // celda -> IMGS (SetCellImageSpace)
+        std::set<uint32_t> navOff;                    // mallas de navegación apagadas (DisableNavMesh)
+        bool lodApocalypse = false;
         std::set<uint32_t> jammed, hacked, failedSpeech;  // cerraduras y terminales inservibles; pirateados; retos fallados
         std::map<uint32_t, int> broadcast;           // emisora -> emite o no (SetBroadcastState)
         std::map<uint32_t, std::pair<int, float>> dropped;  // lo que ha soltado el jugador: cuántos y en qué estado
@@ -546,6 +557,11 @@ private:
     bool actorsIndexed_ = false;
     std::unordered_map<uint32_t, double> animUntil_;
     bool sneaking_ = false;
+    // Vídeos pedidos mientras suena otro (el final los encadena todos de golpe), y salir al acabarlos
+    std::vector<std::string> videoQueue_;
+    std::map<uint32_t, double> imageOn_;  // efectos de imagen en marcha -> hasta cuándo (time_; infinito: sin fin)
+    bool videoPlaying_ = false, exitAfterVideos_ = false;
+    void nextVideo();
     float quiet_ = 0;  // segundos con una conversación abierta en la que nadie dice nada
     bool sleeping_ = false;
     bool scheduleOk(const Package& p);

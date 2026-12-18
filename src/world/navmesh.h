@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -71,6 +72,7 @@ public:
     bool path(const Spot& a, const Spot& b, std::vector<NavPoint>& out, bool& complete, int maxNodes = 12000,
               const std::function<float(const NavPoint&)>& penalty = nullptr);
     int lastNodes() const { return lastNodes_; }
+    std::set<uint32_t> disabled;  // DisableNavMesh: mallas por las que no se pasa
 
 private:
     const EsmFile& esm_;

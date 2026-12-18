@@ -496,6 +496,11 @@ public:
         return f != nullptr;
     }
     std::string videoDir;
+    bool exited = false;
+    void exitGame() override {
+        exited = true;
+        std::printf("[%6.2f]   FIN: el juego vuelve al menú\n", t);
+    }
     bool askName(const std::string&, std::function<void(const std::string&)> done) override {
         done("Prueba");
         return true;

@@ -236,7 +236,7 @@ bool NavWorld::path(const Spot& a, const Spot& b, std::vector<NavPoint>& out, bo
                 nm = mesh(l.mesh);
                 nt = l.tri;
             }
-            if (!nm || size_t(nt) >= nm->tris.size()) continue;
+            if (!nm || size_t(nt) >= nm->tris.size() || (nm != n.mesh && disabled.count(nm->id))) continue;
             const uint32_t nk = nm->first + uint32_t(nt);
             const float *va = n.mesh->vert(tr.v[i]), *vb = n.mesh->vert(tr.v[(i + 1) % 3]);
             // Se entra por el punto del lado más cercano al actual (mejor que el medio en triángulos largos)
