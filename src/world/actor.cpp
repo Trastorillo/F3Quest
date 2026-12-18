@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 #include "data/bsa.h"
 #include "world/face_anim.h"
@@ -313,7 +314,14 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
     constexpr uint32_t kSlotPipBoy = 0x40;
     // shape: solo esa forma del modelo (el pelo trae "NoHat" y "Hat"); egmModel: de dónde sale su .egm, si no es
     // del propio modelo
-    struct Piece { std::string model, texture; bool hair; Attach attach; std::string shape, egmModel; };
+    struct Piece {
+        std::string model, texture;
+        bool hair;
+        Attach attach;
+        std::string shape, egmModel;
+        Piece(std::string m, std::string t, bool h, Attach a, std::string s = {}, std::string e = {})
+            : model(std::move(m)), texture(std::move(t)), hair(h), attach(a), shape(std::move(s)), egmModel(std::move(e)) {}
+    };
     std::vector<Piece> pieces;
     for (const auto& [m, slots] : armor)
         pieces.push_back({m, "", false, (slots & kSlotPipBoy) ? kForearm : (slots & kHeadSlots) ? kHeadSkin : kRoot});
