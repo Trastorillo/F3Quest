@@ -48,6 +48,13 @@ public class VrActivity extends NativeActivity {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("seated", true);
     }
 
+    /** Llamado desde C++ (menú de pausa): cambia entre jugar sentado y de pie, y lo guarda. Devuelve el nuevo. */
+    public boolean toggleSeated() {
+        boolean v = !getSeated();
+        getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("seated", v).apply();
+        return v;
+    }
+
     public boolean getSnapTurn() {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("snap", false);
     }

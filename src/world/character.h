@@ -121,6 +121,9 @@ public:
         std::function<std::vector<std::pair<std::string, std::string>>()> list;  // (nombre, texto), la última primero
         std::function<void(const std::string& name)> save;                       // "": una nueva
         std::function<void(const std::string& name)> load;
+        // Jugar sentado o de pie (menú de pausa): cómo está y cambiarlo
+        std::function<bool()> seated;
+        std::function<void()> toggleSeated;
     } saves;
 
     // ---- Muerte y pausa (src/world/character.cpp)

@@ -2353,6 +2353,13 @@ void initSystems(App& app) {
     app.character->saves.list = [&app] { return app.game.saveList(); };
     app.character->saves.save = [&app](const std::string& n) { app.game.askSave(n); };
     app.character->saves.load = [&app](const std::string& n) { app.game.askLoad(n); };
+    // Sentado o de pie, desde el menú de pausa: se recalcula la altura de los ojos con la postura de ahora
+    app.character->saves.seated = [&app] { return app.seated; };
+    app.character->saves.toggleSeated = [&app] {
+        app.seated = javaBool(app, "toggleSeated");
+        app.calibrateHeight = true;
+        LOGI("postura: %s", app.seated ? "sentado" : "de pie");
+    };
     app.raceMenu.setData(app.esm, app.gameData.get());
     app.raceMenu.onSexChanged = [&app](bool female) {
         if (app.character) app.character->setPlayerFemale(female);

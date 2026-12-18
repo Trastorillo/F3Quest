@@ -87,10 +87,11 @@ void poseIdle(const NifModel& skel, const KfAnim& anim, float t, std::vector<Nif
                 auto mh = ref.find("bip01 nonaccum"), ah = at.find("bip01 nonaccum");
                 if (match && mh != ref.end() && ah != at.end()) {
                     const NifXform want = keyXform(mh->second), have = keyXform(ah->second);
-                    // Rumbo de cada una: hacia dónde va su eje Y en el plano
-                    const float yw = std::atan2(want.r[3], want.r[4]), yh = std::atan2(have.r[3], have.r[4]);
+                    // El giro vertical que mejor lleva una postura a la otra (mirar solo un eje falla con la cadera
+                    // inclinada: quedaban ~50° torcidos al acabar de sentarse)
+                    NifXform m = want * have.inverse();
                     NifXform fix;
-                    const float d = yw - yh, c = std::cos(d), s = std::sin(d);
+                    const float d = std::atan2(m.r[3] - m.r[1], m.r[0] + m.r[4]), c = std::cos(d), s = std::sin(d);
                     fix.r[0] = c, fix.r[1] = -s, fix.r[3] = s, fix.r[4] = c;
                     float p[3];
                     fix.applyDir(have.t, p);
@@ -116,7 +117,14 @@ void poseIdle(const NifModel& skel, const KfAnim& anim, float t, std::vector<Nif
             if (k.hasR) rowsFromQuat(k.q, local.r);
             if (k.hasS) local.s = k.s;
         }
-        if (hipMoves && n.parent <= 0 && low(n.name) == "bip01") local = rooted ? rootDelta : NifXform();
+        if (hipMoves && n.parent <= 0 && low(n.name) == "bip01") {
+            // La altura de la raíz no (la cadera ya la trae), pero su giro de reposo sí: el esqueleto lo lleva girado
+            // 90° y las animaciones cuentan con ello (sin él, la madre del parto queda sentada en vez de tumbada y los
+            // que se sientan quedan de lado)
+            NifXform keep;
+            std::memcpy(keep.r, n.local.r, sizeof(keep.r));
+            local = rooted ? keep * rootDelta : keep;
+        }
         world[i] = n.parent >= 0 ? world[size_t(n.parent)] * local : local;
     }
 }
@@ -188,6 +196,9 @@ float IdlePlayer::play(uint32_t ref, const std::string& idle, double now, int an
     Clip c = load(idle);
     if (!c.anim) return -1;
     c.anchor = anchor;
+    // Las de sentarse y levantarse (ancladas) se ponen una vez: un .kf suelto se carga como bucle, y entonces el que
+    // se sentaba se subía de pie, caía y volvía a empezar sin llegar a la postura de sentado
+    if (anchor >= 0) c.loops = 1;
     if (!match.empty()) c.match = load(match).anim;
     Play n;
     if (it != playing_.end() && running(it->second)) {

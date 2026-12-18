@@ -439,12 +439,13 @@ public:
         std::printf("[%6.2f]   jugador -> %s (%.0f, %.0f, %.0f) giro %.0f\n", t, cell.c_str(), pos[0], pos[1], pos[2],
                     yaw * 57.2958f);
     }
-    void moveRef(uint32_t ref, const float pos[3], const float*) override {
+    void moveRef(uint32_t ref, const float pos[3], const float* rot) override {
         // Los que andan (paquetes) se mueven en cada paso: como mucho una línea cada 2 s por personaje
         auto it = lastMove_.find(ref);
         if (it != lastMove_.end() && t - it->second < 2.0f) return;
         lastMove_[ref] = t;
-        std::printf("[%6.2f]   %s -> (%.0f, %.0f, %.0f)\n", t, formName(esm_, ref).c_str(), pos[0], pos[1], pos[2]);
+        std::printf("[%6.2f]   %s -> (%.0f, %.0f, %.0f) %.0f°\n", t, formName(esm_, ref).c_str(), pos[0], pos[1], pos[2],
+                    rot ? std::fmod(double(rot[2]) * 57.2958 + 360.0, 360.0) : 0.0);
     }
     void enableRef(uint32_t ref, bool on) override {
         std::printf("[%6.2f]   %s %s\n", t, formName(esm_, ref).c_str(), on ? "aparece" : "desaparece");

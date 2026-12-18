@@ -265,6 +265,10 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
     if (in != MenuInput::Accept || !row) return;
     switch (row->kind) {
         case kRowResume: cs_.closeMenu(); break;
+        case kRowPosture:
+            cs_.closeMenu();
+            cs_.saves.toggleSeated();
+            break;
         case kRowSave:
             cs_.closeMenu();
             if (cs_.saves.save) cs_.saves.save("");
@@ -467,6 +471,8 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     s.title = dead ? "HAS MUERTO" : "PAUSA";
     if (!dead) ADD_ROW((MenuLine{"CONTINUAR", ""}), (Row{kRowResume, 0, 0}));
     if (!dead && cs_.saves.save) ADD_ROW((MenuLine{"GUARDAR LA PARTIDA", ""}), (Row{kRowSave, 0, 0}));
+    if (!dead && cs_.saves.toggleSeated)
+        ADD_ROW((MenuLine{"JUGAR", cs_.saves.seated && cs_.saves.seated() ? "SENTADO" : "DE PIE"}), (Row{kRowPosture, 0, 0}));
     std::vector<std::pair<std::string, std::string>> all;
     if (cs_.saves.list && cs_.saves.load) all = cs_.saves.list();
     if (!all.empty()) s.lines.push_back({dead ? "CARGAR:" : "CARGAR UNA PARTIDA:", "", false});

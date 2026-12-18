@@ -90,7 +90,7 @@ public:
 
 private:
     enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave,
-                   kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive };
+                   kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive, kRowPosture };
     // Páginas del Pip-Boy: ESTADO y DATOS
     enum { kSubStatus, kSubEffects, kSubSpecial, kSubSkills, kSubPerks };
     enum { kSubQuests, kSubMap, kSubNotes, kSubRadio, kSubSaves };
