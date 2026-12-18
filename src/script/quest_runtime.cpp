@@ -65,6 +65,16 @@ void QuestRuntime::newGame() {
         if (q.flags & 0x01) startQuest(id);
 }
 
+int QuestRuntime::startMissingQuests() {
+    int n = 0;
+    for (const auto& [id, q] : db_.quests)
+        if ((q.flags & 0x01) && !quests_.count(id)) {
+            startQuest(id);
+            ++n;
+        }
+    return n;
+}
+
 void QuestRuntime::startQuest(uint32_t quest) {
     if (!db_.quests.count(quest)) return;
     QuestState& s = state(quest);

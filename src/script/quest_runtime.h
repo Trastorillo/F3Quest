@@ -33,6 +33,9 @@ public:
 
     // Partida nueva: las misiones marcadas "empieza activa" y las globales con su valor inicial
     void newGame();
+    // Tras cargar una partida: arranca las misiones "al empezar" que la partida no conoce (las de un DLC que no
+    // estaba cuando se guardó, como hace el juego al instalar uno). Devuelve cuántas.
+    int startMissingQuests();
     void startQuest(uint32_t quest);
     void stopQuest(uint32_t quest);
     void setStage(uint32_t quest, uint16_t stage);
