@@ -34,8 +34,9 @@ const char* bodyPartName(int part);
 
 // Efecto visible de corta vida (lo pinta la vista: android/combat_vr)
 struct CombatEffect {
-    // kExplosion: bola de fuego (size: radio); kMarker: luz pequeña (minas: roja; V.A.T.S.: verde)
-    enum Kind { kMuzzleFlash, kImpact, kBlood, kTracer, kExplosion, kMarker } kind = kImpact;
+    // kExplosion: bola de fuego (size: radio); kMarker: luz pequeña (minas: roja; V.A.T.S.: verde);
+    // kDecal: marca en una pared (texture; dir: normal; end: medio ancho, medio alto y giro)
+    enum Kind { kMuzzleFlash, kImpact, kBlood, kTracer, kExplosion, kMarker, kDecal } kind = kImpact;
     float pos[3] = {0, 0, 0};
     float dir[3] = {0, 0, 1};  // fogonazo: hacia donde dispara; impacto: normal
     float end[3] = {0, 0, 0};  // trazadora: punto final
@@ -46,6 +47,7 @@ struct CombatEffect {
     std::string model;
     bool bug = false;          // sangre de bicho (otra textura de respaldo)
     float color[3] = {1, 0.2f, 0.1f};  // kMarker
+    std::string texture;               // kDecal
 };
 
 // Arma que lleva un personaje, para pintarla: modelo del WEAP y dónde está (en la mano o en la funda). También lo
@@ -115,6 +117,7 @@ struct Combatant {
     float moveDir[2] = {0, 0};
     float strafeTime = 0, strafeSide = 1;
     float blockTime = 0;             // se cubre con el arma
+    float aimPitch = 0;              // inclina la columna hacia el blanco (rad, + arriba)
     // Estado
     enum State { kIdle, kChase, kMelee, kShoot, kCover, kFlee, kDown, kDead, kBlock } state = kIdle;
     float stateTime = 0, think = 0, attackCd = 0, hitStun = 0;
@@ -472,6 +475,12 @@ private:
         bool rest = false;
     };
     std::vector<Casing> casings_;
+    // Sonidos de las marcas de texto de las animaciones ("Sound: WPNPistol10mmReloadOut")
+    std::map<std::string, uint32_t> soundIds_;
+    std::shared_ptr<const KfAnim> playerReloadKf_;  // la recarga del arma del jugador (sus sonidos)
+    uint32_t soundNamed(const std::string& edid);
+    // Suenan las marcas "Sound:" de k que caen en (t0, t1] (con la vuelta si t1 < t0)
+    void keySounds(const KfAnim& k, float t0, float t1, const float* pos);
 };
 
 }  // namespace f3

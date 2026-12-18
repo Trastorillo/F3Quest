@@ -127,6 +127,8 @@ uint32_t impactSound(const EsmFile& esm, uint32_t impactData, ImpactMaterial m);
 struct ImpactInfo {
     uint32_t sound = 0;
     std::string model;
+    std::string decal;              // textura de la marca que deja (TX00 del TXST de DNAM), vacía si no deja
+    float decalW[2] = {8, 16}, decalH[2] = {8, 16};  // ancho y alto mínimos y máximos (DODT)
 };
 ImpactInfo impactInfo(const EsmFile& esm, uint32_t impactData, ImpactMaterial m);
 // Material de lo que toca un disparo, por los nombres del modelo y de sus texturas (sin la física de Havok no se sabe

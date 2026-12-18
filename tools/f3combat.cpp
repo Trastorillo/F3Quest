@@ -136,6 +136,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
                             a.c_str(), f * 100, kf.duration, at(wn, 0) - at(pelvis, 0), at(wn, 1) - at(pelvis, 1),
                             at(wn, 2) - at(pelvis, 2), std::sqrt(dh), at(root, 2), at(pelvis, 2), world[size_t(pelvis)].r[2], world[size_t(pelvis)].r[5], up);
             }
+            for (const auto& [kt, kn] : kf.textKeys) std::printf("    marca %.2f s: %s\n", kt, kn.c_str());
         }
         return 0;
     }
@@ -205,7 +206,12 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
     w.log = [&](const std::string& s) { std::printf("%6.2f %s\n", t, s.c_str()); };
     w.onPlayerDeath = [&] { std::printf("%6.2f EL JUGADOR HA MUERTO\n", t); };
     int sounds = 0, haptics = 0;
-    w.onSound = [&](uint32_t, const float*) { ++sounds; };
+    w.onSound = [&](uint32_t id, const float*) {
+        ++sounds;
+        if (animLog)
+            if (const Record* r = esm.byFormId(id); r && esm.editorId(*r).find("Reload") != std::string::npos)
+                std::printf("%6.2f     sonido %s\n", t, esm.editorId(*r).c_str());
+    };
     w.onHaptic = [&](float, float) { ++haptics; };
     CharacterSystem cs(esm);
     if (character) {
@@ -419,8 +425,9 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
             if (animLog && c.weaponShown && std::fmod(t, 3.0f) < dt) {
                 // Dónde va el arma respecto a los pies, y si es la mano
                 const float* m = c.weaponM;
-                std::printf("%6.2f     arma de %s %s: (%.0f, %.0f, %.0f) respecto a los pies\n", t, c.edid.c_str(),
-                            c.weaponOut ? "en la mano" : "guardada", m[12] - c.pos[0], m[13] - c.pos[1], m[14] - c.pos[2]);
+                std::printf("%6.2f     arma de %s %s: (%.0f, %.0f, %.0f) respecto a los pies, inclinación %.0f°\n", t,
+                            c.edid.c_str(), c.weaponOut ? "en la mano" : "guardada", m[12] - c.pos[0], m[13] - c.pos[1],
+                            m[14] - c.pos[2], c.aimPitch * 57.3f);
             }
         }
         if (verbose && std::fmod(t, 2.0f) < dt) {

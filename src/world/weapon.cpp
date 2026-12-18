@@ -231,6 +231,18 @@ ImpactInfo impactInfo(const EsmFile& esm, uint32_t impactData, ImpactMaterial m)
     for (const SubRecord& s : subs) {
         if (s.type == fourcc("SNAM") && s.size >= 4 && !out.sound) out.sound = u32(s.data);
         else if (s.type == fourcc("MODL") && out.model.empty()) out.model = zstr(s);
+        else if (s.type == fourcc("DODT") && s.size >= 16) {
+            // ancho mínimo y máximo, alto mínimo y máximo, profundidad, brillo...
+            out.decalW[0] = f32(s.data), out.decalW[1] = f32(s.data + 4);
+            out.decalH[0] = f32(s.data + 8), out.decalH[1] = f32(s.data + 12);
+        } else if (s.type == fourcc("DNAM") && s.size >= 4) {
+            std::vector<SubRecord> ts;
+            std::vector<uint8_t> tscratch;
+            const Record* tx = esm.byFormId(u32(s.data));
+            if (tx && tx->type == fourcc("TXST") && esm.subRecords(*tx, ts, tscratch))
+                for (const SubRecord& t : ts)
+                    if (t.type == fourcc("TX00")) out.decal = zstr(t);
+        }
     }
     return out;
 }

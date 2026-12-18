@@ -171,6 +171,8 @@ struct CombatVr::Impl {
     vrtext::Canvas canvas;
     vrtext::Panel panel;
     std::string panelText;
+    // Cuadrado de -1 a 1 mirando a +Z (las marcas de las paredes)
+    GLuint quadVao = 0, quadVbo = 0, quadIbo = 0;
 
     GLuint texture(const std::string& path);
     const GpuModel* model(const std::string& path);
@@ -379,6 +381,31 @@ void CombatVr::initGl() {
     glUseProgram(0);
     d->canvas.resize(320, 208);
     d->panel.init(320, 208);
+    {
+        ModelVtx q[4] = {};
+        const float k[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+        for (int i = 0; i < 4; ++i) {
+            q[i].p[0] = k[i][0], q[i].p[1] = k[i][1], q[i].p[2] = 0;
+            q[i].uv[0] = (k[i][0] + 1) * 0.5f, q[i].uv[1] = (1 - k[i][1]) * 0.5f;
+            for (int c = 0; c < 4; ++c) q[i].c[c] = 255;
+        }
+        const uint16_t idx[6] = {0, 1, 2, 0, 2, 3};
+        glGenVertexArrays(1, &d->quadVao);
+        glGenBuffers(1, &d->quadVbo);
+        glGenBuffers(1, &d->quadIbo);
+        glBindVertexArray(d->quadVao);
+        glBindBuffer(GL_ARRAY_BUFFER, d->quadVbo);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(q), q, GL_STATIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, d->quadIbo);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(idx), idx, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(ModelVtx), reinterpret_cast<void*>(offsetof(ModelVtx, p)));
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(ModelVtx), reinterpret_cast<void*>(offsetof(ModelVtx, uv)));
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(ModelVtx), reinterpret_cast<void*>(offsetof(ModelVtx, c)));
+        glBindVertexArray(0);
+    }
 }
 
 namespace {
@@ -461,6 +488,54 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
             drawModel(g, worldToClip, h.m, 0, tint);
         }
         if (any) glEnable(GL_CULL_FACE);
+        // Marcas de los disparos en las paredes: su textura, pegada a la pared (un poco por delante en profundidad)
+        bool decals = false;
+        for (const f3::CombatEffect& e : d->world->effects()) {
+            if (e.kind != f3::CombatEffect::kDecal || !d->quadVao) continue;
+            const GLuint tex = d->texture(e.texture);
+            if (!tex) continue;
+            if (!decals) {
+                glUseProgram(d->mprog);
+                glActiveTexture(GL_TEXTURE0);
+                glEnable(GL_BLEND);
+                glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                glDepthMask(GL_FALSE);
+                glDisable(GL_CULL_FACE);
+                glEnable(GL_POLYGON_OFFSET_FILL);
+                glPolygonOffset(-1.0f, -4.0f);
+                glUniform1i(d->muMode, 1);
+                glUniform1i(d->muHasTex, 1);
+                glUniform1f(d->muAlphaRef, 0.0f);
+                glBindVertexArray(d->quadVao);
+                decals = true;
+            }
+            const float* n = e.dir;
+            float up[3] = {0, 0, 1};
+            if (std::fabs(n[2]) > 0.9f) up[0] = 1, up[2] = 0;
+            float tx[3] = {up[1] * n[2] - up[2] * n[1], up[2] * n[0] - up[0] * n[2], up[0] * n[1] - up[1] * n[0]};
+            float tl = std::max(1e-4f, std::sqrt(tx[0] * tx[0] + tx[1] * tx[1] + tx[2] * tx[2]));
+            for (float& x : tx) x /= tl;
+            float ty[3] = {n[1] * tx[2] - n[2] * tx[1], n[2] * tx[0] - n[0] * tx[2], n[0] * tx[1] - n[1] * tx[0]};
+            const float c = std::cos(e.end[2]), sn = std::sin(e.end[2]);
+            float ax[3], ay[3];
+            for (int k = 0; k < 3; ++k) ax[k] = (tx[k] * c + ty[k] * sn) * e.end[0], ay[k] = (ty[k] * c - tx[k] * sn) * e.end[1];
+            const float m[16] = {ax[0], ax[1], ax[2], 0, ay[0], ay[1], ay[2], 0, n[0], n[1], n[2], 0, e.pos[0], e.pos[1], e.pos[2], 1};
+            float mvp[16];
+            mul4(worldToClip, m, mvp);
+            const float fade = std::clamp((e.life - e.age) / 3.0f, 0.0f, 1.0f);  // se borra en los últimos 3 s
+            const float tint[4] = {0.75f, 0.75f, 0.75f, fade};
+            glUniformMatrix4fv(d->muMvp, 1, GL_FALSE, mvp);
+            glUniform4fv(d->muTint, 1, tint);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, nullptr);
+        }
+        if (decals) {
+            glBindVertexArray(0);
+            glDisable(GL_POLYGON_OFFSET_FILL);
+            glDepthMask(GL_TRUE);
+            glDisable(GL_BLEND);
+            glEnable(GL_CULL_FACE);
+        }
     }
     auto& v = d->verts;
     v.clear();
@@ -544,6 +619,8 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
             }
             case f3::CombatEffect::kBlood:
                 break;  // se pinta aparte, con mezcla normal (sumada no se vería)
+            case f3::CombatEffect::kDecal:
+                break;  // pintadas antes, con su textura
             case f3::CombatEffect::kExplosion: {
                 // Bola de fuego que crece y se apaga, con un núcleo más claro
                 const float age = 1 - life;
