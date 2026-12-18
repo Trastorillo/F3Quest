@@ -1,0 +1,311 @@
+// f3info companeros <esm> <partida.f3q> [Nombre]: prueba en el PC a los compañeros (Dogmeat y los contratables) sobre
+// una partida de verdad (ya fuera del Refugio). Para cada uno: el jugador va a donde está, le habla y elige las
+// opciones que llevan a contratarlo (las que acaban en SetPlayerTeammate 1); después le sigue al cruzar una puerta,
+// espera, cambia de táctica, intercambia y se le despide. Cada comprobación dice OK o MAL.
+// Si una condición del juego no deja contratarlo (karma, chapas, una misión), se dice cuál y se fuerza con --forzar.
+// Aquí solo hay EditorID; los textos y los datos son los del usuario.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <deque>
+#include <functional>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "script/bytecode.h"
+#include "script/opcodes.h"
+#include "world/character.h"
+#include "world/game_world.h"
+
+using namespace f3;
+
+namespace {
+
+constexpr uint32_t P = CharacterSystem::kPlayerRef;
+
+struct View : GameView {
+    bool quiet = true;
+    std::vector<std::string> lines;
+    void log(const std::string& s) override {
+        lines.push_back(s);
+        if (!quiet) std::printf("      | %s\n", s.c_str());
+    }
+};
+
+int bad = 0;
+void check(const std::string& what, bool ok, const std::string& extra = "") {
+    std::printf("%-4s %s%s%s\n", ok ? "OK" : "MAL", what.c_str(), extra.empty() ? "" : ": ", extra.c_str());
+    bad += !ok;
+}
+
+uint16_t opOf(const char* name) {
+    for (uint32_t op = 0; op < 0x1400; ++op)
+        if (const char* s = opcodeName(uint16_t(op)); s && std::string(s) == name) return uint16_t(op);
+    return 0;
+}
+
+// Un compañero: su referencia, lo que hay que hacer para que se le pueda contratar (si el juego pide algo)
+struct Companion {
+    const char* label;
+    const char* ref;
+    const char* arrive = nullptr;  // dónde tiene que ir el jugador antes (un disparador que lo hace aparecer)
+};
+const Companion kAll[] = {
+    {"Dogmeat", "DogmeatREF", "FFEU255DogmeatTriggerREF"},         {"Charon", "CharonRef"},     {"Fawkes", "MQ08FawkesRef"},
+    {"Jericho", "JerichoRef"},         {"Clover", "CloverREF"},     {"Butch", "ButchRef"},
+    {"Cross", "StarPaladinCrossREF"},  {"RL-3", "RL3REF"},
+};
+
+}  // namespace
+
+int companerosCommand(int argc, char** argv) {
+    if (argc < 4) return 2;
+    std::string only;
+    bool force = false, verbose = false;
+    for (int i = 4; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--forzar") force = true;
+        else if (a == "--detalle") verbose = true;
+        else only = a;
+    }
+    EsmFile esm;
+    QuestDb db;
+    std::string err;
+    if (!esm.load(argv[2], &err) || !db.load(esm, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    std::vector<uint8_t> save;
+    {
+        FILE* f = std::fopen(argv[3], "rb");
+        if (!f) { std::fprintf(stderr, "no se puede leer %s\n", argv[3]); return 1; }
+        uint8_t buf[65536];
+        while (size_t n = std::fread(buf, 1, sizeof buf, f)) save.insert(save.end(), buf, buf + n);
+        std::fclose(f);
+    }
+    auto F = [&](const std::string& e) -> uint32_t {
+        const Record* r = esm.byEditorId(e);
+        return r ? r->formId : 0;
+    };
+    auto N = [&](uint32_t id) -> std::string {
+        const Record* r = id ? esm.byFormId(id) : nullptr;
+        std::string e = r ? esm.editorId(*r) : "";
+        char b[16];
+        std::snprintf(b, sizeof b, "%08X", id);
+        return e.empty() ? b : e;
+    };
+    ScriptNames names;
+    names.function = [](uint16_t op) -> std::string { const char* s = opcodeName(op); return s ? s : ""; };
+    names.form = [&](uint32_t id) { return N(id); };
+    auto scriptText = [&](const DialogInfo& in) {
+        return disassemble(in.beginScript, names) + "\n" + disassemble(in.endScript, names);
+    };
+
+    // Temas que llevan a una INFO cuyo guion cumple 'goal': distancia en el grafo de opciones (TCLT)
+    auto distances = [&](const std::function<bool(const std::string&)>& goal) {
+        std::map<uint32_t, int> dist;
+        std::map<uint32_t, std::vector<uint32_t>> from;  // tema -> temas que lo ofrecen
+        std::deque<uint32_t> q;
+        for (const auto& [id, t] : db.topics)
+            for (uint32_t i : t.infos) {
+                const auto it = db.infos.find(i);
+                if (it == db.infos.end()) continue;
+                for (uint32_t c : it->second.choices) from[c].push_back(id);
+                for (uint32_t c : it->second.linkFrom) from[id].push_back(c);
+                if (!dist.count(id) && goal(scriptText(it->second))) dist[id] = 0, q.push_back(id);
+            }
+        while (!q.empty()) {
+            uint32_t t = q.front();
+            q.pop_front();
+            for (uint32_t p : from[t])
+                if (!dist.count(p)) dist[p] = dist[t] + 1, q.push_back(p);
+        }
+        return dist;
+    };
+    const auto toHire = distances([](const std::string& s) { return s.find("SetPlayerTeammate 1") != std::string::npos; });
+
+    const uint16_t opMoveTo = opOf("MoveTo");
+    int tested = 0;
+    for (const Companion& c : kAll) {
+        if (!only.empty() && only != c.label) continue;
+        const uint32_t who = F(c.ref);
+        std::printf("== %s (%s)\n", c.label, c.ref);
+        if (!who) { check("está en el ESM", false); continue; }
+        ++tested;
+        View view;
+        view.quiet = !verbose;
+        GameWorld world(esm, db, view);
+        CharacterSystem cs(esm);
+        if (!cs.load(&err)) return 1;
+        cs.attachQuests(&db, &world.objectivesShown(), &world.objectivesDone());
+        GameHooks h;
+        h.actors = &cs;
+        h.character = &cs;
+        world.setHooks(h);
+        if (!world.loadGame(save, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        world.cellReady(true);
+        auto run = [&](float secs) {
+            for (float t = 0; t < secs; t += 0.1f) {
+                world.tick(0.1f);
+                cs.tick(0.1f);
+                if (world.hookMenuOpen() && cs.menus().open()) cs.closeMenu();
+                if (world.menuOpen() && !world.hookMenuOpen() && world.menu().kind != MessageBox::kDialogue)
+                    world.pressButton(0);
+            }
+        };
+        auto moveTo = [&](uint32_t mover, uint32_t target) {
+            ScriptCall call;
+            call.op = opMoveTo;
+            call.target = mover;
+            call.explicitTarget = true;
+            ScriptArg a;
+            a.kind = ScriptArg::kForm;
+            a.form = target;
+            call.args.push_back(a);
+            world.call(call);
+            world.cellReady(true);
+        };
+        auto teammate = [&] { return world.call([&] { ScriptCall k; k.op = opOf("GetPlayerTeammate"); k.target = who; k.explicitTarget = true; return k; }()) != 0; };
+        // Una conversación: en cada menú, el botón más cerca del objetivo (o adiós si no hay ninguno)
+        auto talk = [&](const std::map<uint32_t, int>& toward, int maxMenus = 12) {
+            std::string path;
+            if (!world.startConversation(who, 0)) {
+                run(0.5f);
+                return std::string("(no habla)");
+            }
+            for (int m = 0; m < 80 * maxMenus; ++m) {
+                run(0.1f);
+                if (!world.menuOpen() && !world.conversationWith()) break;
+                if (!world.menuOpen() || world.menu().kind != MessageBox::kDialogue) continue;
+                const std::vector<uint32_t>& topics = world.menuTopics();
+                int best = -1, bestD = 1 << 30;
+                for (size_t i = 0; i < topics.size(); ++i)
+                    if (auto it = toward.find(topics[i]); it != toward.end() && it->second < bestD) best = int(i), bestD = it->second;
+                std::string offered;
+                for (uint32_t t : topics) offered += " " + N(t);
+                if (best < 0) {
+                    path += " [sin camino:" + offered + "]";
+                    best = int(topics.size()) - 1;  // adiós
+                } else {
+                    path += " " + N(topics[size_t(best)]);
+                }
+                if (--maxMenus < 0) break;
+                world.pressButton(best);
+            }
+            run(1);
+            return path;
+        };
+        auto where = [&](uint32_t id) {
+            float p[3] = {0, 0, 0};
+            world.refPos(id, p);
+            return N(world.refCell(id));
+        };
+
+        if (c.arrive) {
+            moveTo(P, F(c.arrive));
+            // El encuentro: aquí no se pelea de verdad; los que pelean contra él caen
+            for (int i = 0; i < 40; ++i) {
+                run(0.5f);
+                for (int k = 0; k < 8; ++k)
+                    if (uint32_t e = world.combatHooks().combatTarget(who)) world.combatHooks().kill(e, who);
+                if (world.menuOpen() && world.menu().kind == MessageBox::kDialogue && world.conversationWith() != who)
+                    world.pressButton(int(world.menu().buttons.size()) - 1);
+            }
+        }
+        std::printf("    en %s%s\n", where(who).c_str(), world.enabled(who) ? "" : " (desactivado)");
+        moveTo(P, who);
+        run(2);
+        check("el jugador llega a su lado", world.refCell(P) == world.refCell(who), where(P));
+        std::string path = talk(toHire);
+        std::printf("    diálogo:%s\n", path.c_str());
+        if (!teammate() && force) {
+            // El juego pide algo que aquí no se tiene: se ejecuta el guion de la INFO que lo contrata
+            std::printf("    (se fuerza la contratación)\n");
+            for (const auto& [id, d] : toHire)
+                if (d == 0)
+                    for (uint32_t i : db.topics.at(id).infos) {
+                        const DialogInfo& in = db.infos.at(i);
+                        bool mine = false;
+                        for (const Condition& k : in.conditions)
+                            if (opcodeName(uint16_t(0x1000 + k.function)) && std::string(opcodeName(uint16_t(0x1000 + k.function))) == "GetIsID" && k.param1 == world.baseOf(who)) mine = true;
+                        if (mine && !teammate()) world.runInfoScript(in, who);
+                    }
+            run(1);
+        }
+        check("se le contrata hablando", teammate(), "paquete " + N(world.currentPackage(who)));
+        if (!teammate()) continue;
+        run(3);
+        const uint32_t pack = world.currentPackage(who);
+        check("sigue al jugador", world.followsPlayer(who), N(pack));
+        // Cruzar una puerta: tiene que llegar a la otra celda
+        auto doors = world.doorsHere();
+        uint32_t door = 0;
+        for (auto& [d, cell] : doors)
+            if (cell && cell != world.refCell(P) && !world.doorLocked(d)) { door = d; break; }
+        if (door) {
+            const uint32_t before = world.refCell(P);
+            world.crossDoor(door);
+            world.cellReady(true);
+            run(4);
+            check("cruza la puerta con el jugador", world.refCell(P) != before && world.refCell(who) == world.refCell(P),
+                  N(door) + ": jugador en " + where(P) + ", " + c.label + " en " + where(who));
+        } else {
+            std::printf("    (no hay puerta abierta para probar)\n");
+        }
+        // Esperar y volver a seguir
+        const auto toWait = distances([&](const std::string& s) {
+            return s.find("Followers.var25 to GameDaysPassed") != std::string::npos || s.find("DogmeatREF.var8 to 1") != std::string::npos;
+        });
+        path = talk(toWait);
+        run(3);
+        std::printf("    diálogo:%s\n", path.c_str());
+        float p0[3], p1[3];
+        world.refPos(who, p0);
+        float pp[3];
+        world.refPos(P, pp);
+        const float away[3] = {pp[0] + 600, pp[1], pp[2]};
+        world.setPlayerPos(away, 0);
+        run(5);
+        world.refPos(who, p1);
+        check("espera donde se le dice", !world.followsPlayer(who) && std::hypot(p1[0] - p0[0], p1[1] - p0[1]) < 60,
+              N(world.currentPackage(who)));
+        const auto toGo = distances([](const std::string& s) { return s.find("FollowersLetsGo") != std::string::npos ||
+                                                                       s.find("var8 to 0") != std::string::npos ||
+                                                                       s.find("var11 to 0") != std::string::npos ||
+                                                                       s.find("var15 to 0") != std::string::npos; });
+        moveTo(P, who);
+        path = talk(toGo);
+        run(3);
+        std::printf("    diálogo:%s\n", path.c_str());
+        check("vuelve a seguirle", world.followsPlayer(who), N(world.currentPackage(who)));
+        // Intercambiar
+        const auto toTrade = distances([](const std::string& s) { return s.find("OpenTeammateContainer") != std::string::npos; });
+        bool opened = false;
+        if (world.startConversation(who, 0)) {
+            for (int m = 0; m < 400 && !opened; ++m) {
+                world.tick(0.1f);
+                cs.tick(0.1f);
+                if (cs.menus().open()) opened = true;
+                if (world.menuOpen() && !world.hookMenuOpen() && world.menu().kind == MessageBox::kDialogue) {
+                    const auto& topics = world.menuTopics();
+                    int best = int(topics.size()) - 1, bestD = 1 << 30;
+                    for (size_t i = 0; i < topics.size(); ++i)
+                        if (auto it = toTrade.find(topics[i]); it != toTrade.end() && it->second < bestD) best = int(i), bestD = it->second;
+                    world.pressButton(best);
+                } else if (world.menuOpen() && !world.hookMenuOpen()) {
+                    world.pressButton(0);
+                }
+            }
+            if (opened) cs.closeMenu();
+            run(2);
+        }
+        check("intercambia objetos", opened || c.ref == std::string("DogmeatREF"), opened ? "" : "no se abre su inventario");
+        // Despedirlo
+        const auto toFire = distances([](const std::string& s) { return s.find("SetPlayerTeammate 0") != std::string::npos; });
+        path = talk(toFire);
+        run(3);
+        std::printf("    diálogo:%s\n", path.c_str());
+        check("se le despide", !teammate() && !world.followsPlayer(who), N(world.currentPackage(who)) + ", en " + where(who));
+    }
+    std::printf("%d compañeros, %d comprobaciones mal\n", tested, bad);
+    return bad ? 1 : 0;
+}

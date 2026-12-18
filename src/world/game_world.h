@@ -183,6 +183,10 @@ public:
 
     bool menuOpen() const { return hookMenu_ || menu_.kind != MessageBox::kNotification && !menu_.buttons.empty(); }
     const MessageBox& menu() const { return menu_; }
+    const std::vector<uint32_t>& menuTopics() const { return menuTopics_; }  // kDialogue: tema de cada botón
+    // Compañeros (companions.cpp): si su paquete es seguir al jugador; ejecutar el guion de una INFO (f3info)
+    bool followsPlayer(uint32_t actor);
+    void runInfoScript(const DialogInfo& in, uint32_t speaker);
     const std::string& playerName() const { return playerName_; }
     // Un vídeo, con el mundo parado mientras dura (PlayBink, la introducción). false si la vista no puede.
     bool playVideo(const std::string& file);

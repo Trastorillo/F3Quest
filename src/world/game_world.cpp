@@ -791,7 +791,7 @@ void GameWorld::finishTalk(const Talk& t) {
     const bool amongActors = t.target && t.target != QuestRuntime::kPlayerRef;
     if (!amongActors) endPackage(t.speaker);
     bool inConversation = conversation_ == t.speaker && t.target == QuestRuntime::kPlayerRef;
-    if (inConversation && (in.flags & 0x01)) {  // adiós
+    if (inConversation && ((in.flags & 0x01) || t.topic == goodbyeTopic())) {  // adiós (o la frase del tema GOODBYE)
         conversation_ = 0;
         return;
     }
