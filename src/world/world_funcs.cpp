@@ -65,6 +65,7 @@ struct WorldFuncs {
 #define FN(expr) [](const Call& k) -> double { return double(expr); }
 #define DO(...) [](const Call& k) -> double { __VA_ARGS__; return 0; }
 #define NOOP [](const Call&) -> double { return 0; }
+#define CRIME(n) {n, [](const Call& k) -> double { return k.w.crimeFunction(n, k.t, k.form(0), k.form(1), k.num(0), k.num(1)); }}
 
 const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
     static const std::unordered_map<std::string, Fn> all = {
@@ -102,7 +103,12 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             R* f = k.T && k.T->sittingOn ? k.w.ref(k.T->sittingOn) : nullptr;
             return f && f->base == k.form(0);
         }},
-        {"GetSleeping", FN(k.t == kPlayer && k.w.sleeping_ ? 3 : 0)},
+        // El jugador cuando duerme; los demás, tumbados en una cama (Mister Sandman lo mira)
+        {"GetSleeping", [](const Call& k) -> double {
+            if (k.t == kPlayer) return k.w.sleeping_ ? 3 : 0;
+            R* f = k.T && k.T->sittingOn ? k.w.ref(k.T->sittingOn) : nullptr;
+            return f && k.w.isBed(f->base) ? 3 : 0;
+        }},
         // ---- personajes
         {"SetUnconscious", DO(toggle(k.w.x_.unconscious, k.t, k.on(0)); if (k.on(0)) k.combat().stopCombat(k.t))},
         {"GetUnconscious", FN(k.w.x_.unconscious.count(k.t))},
@@ -323,23 +329,39 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"ExitGame", DO(k.w.exitGame())},
         {"IsPC1stPerson", [](const Call&) -> double { return 1; }},
         {"Tan", FN(std::tan(k.num(0) / kDeg))},
-        // ---- sin efecto aquí (cámara, mando, logros, delitos, efectos que no se pintan): se conocen y dan 0
-        {"AddAchievement", NOOP}, {"SetRumble", NOOP}, {"StopLook", NOOP}, {"IgnoreCrime", NOOP},
+        // ---- delitos, sigilo y las ventajas Mister Sandman y Caníbal (el personaje: character_crime.cpp)
+        CRIME("IgnoreCrime"),
+        CRIME("CreateDetectionEvent"),
+        CRIME("SetCellPublicFlag"),
+        CRIME("SetCellOwnership"),
+        CRIME("GetTrespassWarningLevel"),
+        CRIME("IsTrespassing"),
+        CRIME("GetMinorCrimeCount"),
+        CRIME("GetMajorCrimeCount"),
+        CRIME("GetIgnoreCrime"),
+        CRIME("StartMisterSandman"),
+        CRIME("StartCannibal"),
+        CRIME("GetSandman"),
+        CRIME("GetCannibal"),
+        CRIME("HasBeenEaten"),
+        CRIME("ClearActorsFactionsPlayerEnemyFlag"),
+        CRIME("ClearFactionPlayerEnemyFlag"),
+        // ---- sin efecto aquí (cámara, mando, logros, efectos que no se pintan): se conocen y dan 0
+        {"AddAchievement", NOOP}, {"SetRumble", NOOP}, {"StopLook", NOOP},
         {"KillQuestUpdates", NOOP}, {"SetLocationSpecificLoadScreensOnly", NOOP}, {"SetNoActivationSound", NOOP},
-        {"ClearNoActivationSound", NOOP}, {"AutoDisplayObjectives", NOOP}, {"CreateDetectionEvent", NOOP},
+        {"ClearNoActivationSound", NOOP}, {"AutoDisplayObjectives", NOOP},
         {"TriggerScreenBlood", NOOP}, {"ForceTerminalBack", NOOP}, {"SetVATSTarget", NOOP},
         {"PlayMagicShaderVisuals", NOOP}, {"StopMagicShaderVisuals", NOOP}, {"FadeSFX", NOOP},
-        {"SetCellPublicFlag", NOOP}, {"SetCellOwnership", NOOP}, {"IsWin32", NOOP}, {"IsGoreDisabled", NOOP},
-        {"GetFriendHit", NOOP}, {"GetTrespassWarningLevel", NOOP}, {"IsTrespassing", NOOP},
-        {"GetMinorCrimeCount", NOOP}, {"GetMajorCrimeCount", NOOP}, {"GetIgnoreCrime", NOOP}, {"GetAttacked", NOOP},
+        {"IsWin32", NOOP}, {"IsGoreDisabled", NOOP},
+        {"GetFriendHit", NOOP},
+        {"GetAttacked", NOOP},
         {"IsRaining", NOOP}, {"IsMoving", NOOP}, {"IsRunning", NOOP}, {"IsLeftUp", NOOP}, {"IsFacingUp", NOOP},
         {"GetKnockedState", NOOP}, {"IsLimbGone", NOOP}, {"GetHitLocation", NOOP}, {"GetKillingBlowLimb", NOOP},
         {"IsPlayerActionActive", NOOP}, {"IsPlayerMovingIntoNewSpace", NOOP}, {"IsInDangerousWater", NOOP},
         {"IsActorTalkingThroughActivator", NOOP}, {"IsSwimming", NOOP}, {"GetGroupMemberCount", NOOP},
         {"GetGroupTargetCount", NOOP}, {"GetVATSMode", NOOP}, {"GetDialogueEmotion", NOOP},
-        {"StartMisterSandman", NOOP}, {"StartCannibal", NOOP}, {"GetSandman", NOOP}, {"GetCannibal", NOOP},
-        {"IsGreetingPlayer", NOOP}, {"HasBeenEaten", NOOP},
-        {"ClearActorsFactionsPlayerEnemyFlag", NOOP}, {"ClearFactionPlayerEnemyFlag", NOOP}, {"SetMinimalUse", NOOP},
+        {"IsGreetingPlayer", NOOP},
+        {"SetMinimalUse", NOOP},
         {"SetLastExtDoorActivated", NOOP}, {"PushActorAway", NOOP}, {"AttachAshPile", NOOP}, {"Wait", NOOP},
         {"StopWaiting", NOOP}, {"ShowTutorialMenu", NOOP}, {"EnterTrigger", NOOP},
         {"DisableAllMines", NOOP}, {"GetLastPlayerAction", NOOP},
@@ -350,6 +372,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
 #undef FN
 #undef DO
 #undef NOOP
+#undef CRIME
 
 void GameWorld::setFullName(uint32_t id, uint32_t mesg) {
     const Record* r = esm_.byFormId(mesg);

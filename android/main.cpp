@@ -1754,6 +1754,11 @@ void drawFade(App& app) {
         out[3] = out[3] + (1 - out[3]) * k[3];
         ++i;
     }
+    if (const float f = app.character ? app.character->deathFade() : 0.0f; f > 0) {  // muerto: a rojo oscuro
+        const float k[3] = {0.22f, 0.0f, 0.0f};
+        for (int c = 0; c < 3; ++c) out[c] = out[c] * (1 - f) + k[c] * f;
+        out[3] = out[3] + (1 - out[3]) * f;
+    }
     if (out[3] < 0.004f) return;
     if (!app.fadeProgram) {
         GLuint vs = compile(GL_VERTEX_SHADER, "#version 300 es\nvoid main() { vec2 p = vec2(float((gl_VertexID & 1) * 4 - 1), "
@@ -2136,7 +2141,11 @@ void initSystems(App& app) {
     app.combat.haptic = [&app](float a, float s) { haptic(app, a, int(s * 1000)); };
     app.combat.onPlayerDeath = [&app] {
         LOGI("combate: el jugador ha muerto");
-        if (app.game.active()) app.game.playerDied();  // vuelve a la última partida guardada
+        app.character->playerDied();  // fundido y menú para cargar una partida (character.h)
+    };
+    app.character->holdWorld = [&app](const std::function<bool(std::function<void()>)>& open) {
+        f3::GameWorld* w = app.game.world();
+        return w && w->holdMenu(open);
     };
     app.character->saves.list = [&app] { return app.game.saveList(); };
     app.character->saves.save = [&app](const std::string& n) { app.game.askSave(n); };

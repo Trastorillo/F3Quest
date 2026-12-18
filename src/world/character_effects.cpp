@@ -505,6 +505,7 @@ void CharacterSystem::timePassed(double hours, bool sleeping) {
 
 void CharacterSystem::hit(HitInfo& h) {
     const bool mine = h.attacker == kPlayerRef;
+    if (h.target == kPlayerRef && h.attacker) attackedMe_.insert(h.attacker);  // defenderse no es asesinato
     const WeaponStats* w = weaponStats(h.weapon);
     auto g = [&](const char* n, float f) { return double(statsDb_.gmst(n, f)); };
     double dmg = h.damage;

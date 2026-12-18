@@ -15,6 +15,7 @@
 
 #include "data/esm.h"
 #include "script/quest_runtime.h"
+#include "world/character_crime.h"
 #include "world/hooks.h"
 #include "world/navmesh.h"
 #include "world/quest.h"
@@ -133,7 +134,7 @@ public:
     virtual void log(const std::string& s) { (void)s; }
 };
 
-class GameWorld : public WorldHost, public WorldQuery, public WorldEvents, public WorldServices {
+class GameWorld : public WorldHost, public WorldQuery, public WorldEvents, public WorldServices, public CrimeWorld {
 public:
     GameWorld(const EsmFile& esm, const QuestDb& db, GameView& view);
 
@@ -215,6 +216,15 @@ public:
     // El jugador abre el Pip-Boy (B): pasa por el enchufe del personaje y el mundo va en MenuMode.
     // false si no se puede (no lo lleva, es un bebé o ya hay un menú abierto).
     bool openPipBoy();
+    // Un menú propio de la vista o del personaje (muerte, pausa) que para el mundo hasta que avise con done.
+    // false si ya hay uno de los enchufes abierto.
+    template <class Open>
+    bool holdMenu(const Open& open) {
+        if (hookMenu_) return false;
+        hookMenu_ = true;
+        if (!open([this]() { hookMenu_ = false; })) hookMenu_ = false;
+        return hookMenu_;
+    }
     const QuestDb& questDb() const { return db_; }
     // Mueble libre (FURN, nadie sentado) más cercano a pos dentro de r unidades, en la celda del jugador; 0 si no hay
     uint32_t freeFurnitureNear(const float pos[3], float r);
@@ -309,6 +319,20 @@ public:
     uint32_t refCell(uint32_t ref) override;
     bool refEnabled(uint32_t ref) override { return enabled(ref); }
     bool isActor(uint32_t ref) override;
+    // ---- Delitos (CrimeWorld, src/world/world_crime.cpp)
+    uint32_t refOwner(uint32_t ref) override;
+    uint32_t cellOwnerData(uint32_t cell) override;
+    bool cellPublicData(uint32_t cell) override;
+    std::vector<uint32_t> onlookers() override;
+    double hourNow() override { return hour(); }
+    void attackPlayer(uint32_t actor) override;
+    bool fightingPlayer(uint32_t actor) override;
+    void killActor(uint32_t actor, uint32_t killer) override;
+    void runPerkScript(const ScriptCode& sc, uint32_t target) override;
+    void activateDefault(uint32_t ref) override;
+    double crimeFunction(const char* fn, uint32_t self, uint32_t form0, uint32_t form1, double num0, double num1) {
+        return crimeListener ? crimeListener->crimeCall(fn, self, form0, form1, num0, num1) : 0;
+    }
     uint32_t playerCell() override { return player().cell; }
     std::vector<uint32_t> actorsInPlayerCell() override;
     int factionRank(uint32_t ref, uint32_t faction) override;
@@ -676,6 +700,7 @@ private:
     std::unordered_map<uint32_t, Package> packs_;
     std::vector<uint32_t> actors_;     // personajes de la celda del jugador (para los paquetes)
     std::set<uint32_t> activating_;    // OnActivate en curso (su Activate sin más es lo de siempre)
+    bool plainActivate_ = false;       // activar sin las opciones de las ventajas ni robar del bolsillo
     float scale_ = 1;
     bool toddler_ = false;
     bool child_ = false;      // AgeRace -1
