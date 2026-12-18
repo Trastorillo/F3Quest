@@ -70,6 +70,11 @@ public:
     // Colisiones (las de la celda donde está el punto: terreno + objetos)
     bool groundHeight(float x, float y, float zTop, float zBottom, float& z) const;
     bool move(float pos[3], float dx, float dy, float& velZ, float dt) const;
+    // Agua en (x, y): la superficie más alta por debajo de zTop (la de la celda y la de los modelos de agua de
+    // la celda y sus vecinas) y su tipo (WATR)
+    bool waterAt(float x, float y, float zTop, float& z, uint32_t* type = nullptr) const;
+    // Material de lo que se pisa en (x, y) con los pies a la altura z (para los pasos)
+    f3::Surface groundSurface(float x, float y, float z) const;
 
     // Puertas de las celdas cercanas
     struct DoorRef {

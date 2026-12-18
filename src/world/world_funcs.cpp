@@ -141,6 +141,25 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             return 0;
         }},
         {"IsSneaking", FN(k.t == kPlayer && k.w.sneaking_)},
+        // Agua y tiempo: los da la vista cada fotograma (GameWorld::setPlayerEnv). Solo el jugador nada.
+        {"IsSwimming", FN(k.t == kPlayer && k.w.env_.swimming)},
+        {"IsInDangerousWater", FN(k.t == kPlayer && k.w.env_.inWater && k.w.env_.dangerousWater)},
+        {"IsRaining", FN(k.w.env_.raining)},
+        // FadeSFX segundos: los efectos se apagan en esos segundos (lo usa el final, MQ11). Vuelven al cambiar de
+        // celda.
+        {"FadeSFX", DO(k.w.sfxFade_ = true; k.w.sfxFadeOut_ = true; k.w.sfxFadeSeconds_ = float(k.num(0)))},
+        // IsMoving: 1 adelante (aquí no se distingue hacia dónde); IsRunning: más deprisa que andando. Los
+        // personajes, por lo que andan con sus paquetes; el jugador, por la vista.
+        {"IsMoving", [](const Call& k) -> double {
+            if (k.t == kPlayer) return k.w.env_.speed > 10 ? 1 : 0;
+            auto it = k.w.walkers_.find(k.t);
+            return it != k.w.walkers_.end() && it->second.speed > 0 ? 1 : 0;
+        }},
+        {"IsRunning", [](const Call& k) -> double {
+            if (k.t == kPlayer) return k.w.env_.speed > 200 ? 1 : 0;
+            auto it = k.w.walkers_.find(k.t);
+            return it != k.w.walkers_.end() && it->second.speed > 150 ? 1 : 0;
+        }},
         {"GetForceSneak", FN(k.w.x_.forceSneak)},
         {"SetForceSneak", DO(if (k.t == kPlayer) k.w.x_.forceSneak = k.on(0))},
         {"IsWeaponOut", FN(k.combat().isInCombat(k.t) || (k.t == kPlayer && k.w.playerWeapon()))},
@@ -283,6 +302,8 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"StartRadioConversation", DO(k.w.radioTopic(k.t, k.form(0)))},
         {"ForceRadioStationUpdate", DO(k.w.radioTopic(k.w.x_.station, 0))},
         {"PipBoyRadioOff", DO(k.w.tune(0))},
+        // SetNPCRadio encendida emisora: el personaje suena como una radio de esa emisora (GNRBroadcastEffect)
+        {"SetNPCRadio", DO(if (k.on(0) && k.form(1)) k.w.npcRadio_[k.t] = k.form(1); else k.w.npcRadio_.erase(k.t))},
         {"GetLockLevel", FN(k.T && k.T->locked ? k.T->lockDiff : 0)},
         {"SetDestroyed", DO(toggle(k.w.x_.destroyed, k.t, k.on(0)))},
         {"DamageObject", DO(k.w.damageObject(k.t, float(k.num(0))))},
@@ -351,14 +372,13 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"KillQuestUpdates", NOOP}, {"SetLocationSpecificLoadScreensOnly", NOOP}, {"SetNoActivationSound", NOOP},
         {"ClearNoActivationSound", NOOP}, {"AutoDisplayObjectives", NOOP},
         {"TriggerScreenBlood", NOOP}, {"ForceTerminalBack", NOOP}, {"SetVATSTarget", NOOP},
-        {"PlayMagicShaderVisuals", NOOP}, {"StopMagicShaderVisuals", NOOP}, {"FadeSFX", NOOP},
+        {"PlayMagicShaderVisuals", NOOP}, {"StopMagicShaderVisuals", NOOP},
         {"IsWin32", NOOP}, {"IsGoreDisabled", NOOP},
-        {"GetFriendHit", NOOP},
-        {"GetAttacked", NOOP},
-        {"IsRaining", NOOP}, {"IsMoving", NOOP}, {"IsRunning", NOOP}, {"IsLeftUp", NOOP}, {"IsFacingUp", NOOP},
+        {"GetFriendHit", NOOP}, {"GetAttacked", NOOP},
+        {"IsLeftUp", NOOP}, {"IsFacingUp", NOOP},
         {"GetKnockedState", NOOP}, {"IsLimbGone", NOOP}, {"GetHitLocation", NOOP}, {"GetKillingBlowLimb", NOOP},
-        {"IsPlayerActionActive", NOOP}, {"IsPlayerMovingIntoNewSpace", NOOP}, {"IsInDangerousWater", NOOP},
-        {"IsActorTalkingThroughActivator", NOOP}, {"IsSwimming", NOOP}, {"GetGroupMemberCount", NOOP},
+        {"IsPlayerActionActive", NOOP}, {"IsPlayerMovingIntoNewSpace", NOOP},
+        {"IsActorTalkingThroughActivator", NOOP}, {"GetGroupMemberCount", NOOP},
         {"GetGroupTargetCount", NOOP}, {"GetVATSMode", NOOP}, {"GetDialogueEmotion", NOOP},
         {"IsGreetingPlayer", NOOP},
         {"SetMinimalUse", NOOP},

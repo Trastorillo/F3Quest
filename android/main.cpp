@@ -328,6 +328,10 @@ struct App {
     bool crouched = false, crouchLatched = false;
     float crouchView = 0;   // unidades del juego que se baja la vista ahora (suavizado)
     float moveVel[2] = {0, 0};  // velocidad del stick en el último fotograma (unidades/s), para las piernas
+    // Agua (src/world/collision.h): nadar, bucear con la cabeza inclinada, el tipo de agua donde se está
+    f3::SwimState swim;
+    float headPitch = 0;      // radianes, + mirando arriba
+    uint32_t waterType = 0;   // WATR bajo el jugador (0: sin agua)
     PipBoy pip;  // menú de muñeca
     // Partida nueva (android/game_vr): misiones, diálogo, subtítulos y mensajes. newGame: elegida en el selector.
     GameVr game;
@@ -1477,6 +1481,79 @@ void updatePointer(App& app, XrTime now) {
     app.markLatched = down;
 }
 
+// Nadar (f3::swimStep): con agua bastante honda bajo el jugador, en vez de andar. Devuelve true si nada.
+bool swimMove(App& app, float body[3], float dx, float dy, float dt) {
+    const bool outside = app.exterior.active();
+    float wz = -1e30f;
+    uint32_t type = 0;
+    bool water = outside ? app.exterior.waterAt(body[0], body[1], body[2] + 400, wz, &type)
+                         : app.loaded->collision.waterAt(body[0], body[1], body[2] + 400, wz);
+    if (water && !outside) type = app.loaded->collision.waterType();
+    app.waterType = water ? type : 0;
+    if (!water) {
+        app.swim.swimming = app.swim.wading = app.swim.underwater = false;
+        return false;
+    }
+    float vel[3] = {dx / dt, dy / dt, 0};
+    if (app.swim.swimming) {
+        // Bajo el agua se va hacia donde se mira, también hacia arriba o abajo; algo más despacio que andando
+        const float sp = std::hypot(vel[0], vel[1]), c = std::cos(app.headPitch);
+        if (std::fabs(app.headPitch) > 0.25f) vel[0] *= c, vel[1] *= c, vel[2] = sp * std::sin(app.headPitch);
+        for (float& v : vel) v *= 0.75f;
+    }
+    f3::WalkFn walk = [&app, outside](float* p, float x, float y, float& vz, float t) {
+        return outside ? app.exterior.move(p, x, y, vz, t) : app.loaded->collision.move(p, x, y, vz, t);
+    };
+    f3::GroundFn ground = [&app, outside](float x, float y, float top, float bottom, float& z) {
+        return outside ? app.exterior.groundHeight(x, y, top, bottom, z)
+                       : app.loaded->collision.groundHeight(x, y, top, bottom, z);
+    };
+    return f3::swimStep(app.swim, body, vel, wz, app.velZ, dt, walk, ground);
+}
+
+// Lo que el agua le hace al jugador (sin aire se ahoga; el agua irradiada da rads) y lo que el juego sabe de
+// él (IsSwimming, IsInDangerousWater, IsRaining, IsMoving). Aire: 20 s y 10 de salud por segundo sin él; ni uno
+// ni otro está en Fallout3.esm (van en el programa), son a ojo. Rads: los de beber esa agua por
+// fSwimRadiationDamageMult (0,1) por segundo: en el Potomac, 1 rad/s.
+void waterEffects(App& app, float dt) {
+    constexpr float kMaxBreath = 20, kDrownDamage = 10;
+    constexpr uint32_t kPlayer = 0x14;
+    if (app.swim.underwater) app.swim.breath += dt;
+    else app.swim.breath = std::max(0.0f, app.swim.breath - 4 * dt);
+    const f3::WaterKind* wk = app.waterType && app.esm ? &f3::waterKind(*app.esm, app.waterType) : nullptr;
+    f3::GameWorld* w = app.game.active() ? app.game.world() : nullptr;
+    if (!w) return;
+    f3::GameWorld::PlayerEnv env;
+    env.swimming = app.swim.swimming;
+    env.underwater = app.swim.underwater;
+    env.inWater = app.swim.wading;
+    env.dangerousWater = wk && wk->dangerous();
+    env.raining = app.exterior.active() && (app.exterior.sky().state().classification & 0x04) != 0;
+    env.speed = std::hypot(app.moveVel[0], app.moveVel[1]);
+    w->setPlayerEnv(env);
+    f3::ActorHooks& A = w->actorHooks();
+    if (wk && app.swim.wading && wk->drinkRads > 0)
+        A.radiate(kPlayer, wk->drinkRads * A.gameSetting("fSwimRadiationDamageMult", 0.1) * dt);
+    if (app.swim.breath > kMaxBreath && A.getAV(kPlayer, f3::av::WaterBreathing) <= 0)
+        A.damageAV(kPlayer, f3::av::Health, kDrownDamage * dt);
+    bool fadeOut;
+    float fadeSeconds;
+    if (w->takeSfxFade(fadeOut, fadeSeconds)) f3a::fadeEffects(fadeOut, fadeSeconds);
+    float radioPos[3];
+    f3a::radioSpeaker(w->radioSpeaker(radioPos) ? radioPos : nullptr);
+}
+
+// Pasos (por el material de lo que se pisa) y el sonido apagado con la cabeza bajo el agua
+void playerSounds(App& app, float dt) {
+    f3::Surface surf = f3::Surface::ConcSolid;
+    const float* p = app.player;
+    if (app.swim.wading) surf = f3::Surface::Water;
+    else if (app.exterior.active()) surf = app.exterior.groundSurface(p[0], p[1], p[2]);
+    else if (app.ready && app.loaded) app.loaded->collision.groundSurface(p[0], p[1], p[2] + 8, p[2] - 16, surf);
+    f3a::footsteps(p, dt, std::hypot(app.moveVel[0], app.moveVel[1]), app.onGround, app.crouched, f3::surfaceFolder(surf));
+    f3a::underwater(app.swim.underwater);
+}
+
 // Salto: botón Y (como en la consola), solo desde el suelo y una vez por pulsación
 void jump(App& app) {
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
@@ -1643,7 +1720,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
                 app.exteriorSnap = false;
             }
             jump(app);
-            app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
+            if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
+            else app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
             app.extras.collide(body, app.velZ, app.onGround);
             app.player[0] = body[0] - offX;
             app.player[1] = body[1] - offY;
@@ -1652,7 +1730,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     } else if (app.ready && app.loaded && dt > 0) {
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
         jump(app);
-        app.onGround = app.loaded->collision.move(body, dx, dy, app.velZ, dt);
+        if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
+        else app.onGround = app.loaded->collision.move(body, dx, dy, app.velZ, dt);
         app.extras.collide(body, app.velZ, app.onGround);
         app.player[0] = body[0] - offX;
         app.player[1] = body[1] - offY;
@@ -1665,6 +1744,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         app.player[0] += dx;
         app.player[1] += dy;
     }
+    if (dt > 0) waterEffects(app, dt), playerSounds(app, dt);
 
     // Puertas: la que se mira de cerca; gatillo o A para cruzarla
     if (app.exterior.active() && app.exterior.ready(app.player)) {
@@ -2728,6 +2808,11 @@ void renderFrame(App& app) {
     xrLocateViews(app.session, &vli, &vs, 2, &nViews, views);
 
     float headYaw = yawOf(views[0].pose.orientation);
+    {
+        // Inclinación de la cabeza: la componente vertical de su adelante (-Z), para bucear
+        const XrQuaternionf& q = views[0].pose.orientation;
+        app.headPitch = std::asin(std::clamp(2.0f * (q.w * q.x - q.y * q.z), -1.0f, 1.0f));
+    }
     XrVector3f headPos;  // entre los dos ojos
     headPos.x = (views[0].pose.position.x + views[1].pose.position.x) * 0.5f;
     headPos.y = (views[0].pose.position.y + views[1].pose.position.y) * 0.5f;

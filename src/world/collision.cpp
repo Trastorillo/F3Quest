@@ -1,6 +1,7 @@
 #include "collision.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 
@@ -55,6 +56,11 @@ void closestOnTri(const float* p, const float* a, const float* b, const float* c
 void CollisionWorld::build(const CellScene& scene) {
     tris_.clear();
     grid_.clear();
+    water_.clear();
+    hasWaterPlane_ = scene.hasWater;
+    waterPlane_ = scene.waterHeight;
+    std::memcpy(waterArea_, scene.waterArea, sizeof(waterArea_));
+    waterType_ = scene.waterType;
     nonSolid_.clear();
     off_.assign(scene.placements.size(), 0);
     for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
@@ -63,6 +69,26 @@ void CollisionWorld::build(const CellScene& scene) {
         if (p.actor) continue;  // los personajes no hacen de suelo ni de pared (de momento)
         const NifModel& model = scene.models[size_t(p.model)];
         for (const NifShape& s : model.shapes) {
+            const bool water = s.propertyTypes.find("WaterShaderProperty") != std::string::npos;
+            const Surface surface = surfaceFromTexture(s.diffuse);
+            if (water) {
+                // Agua de un modelo: no choca; se guarda su superficie para nadar
+                size_t nv = s.positions.size() / 3;
+                std::vector<float> w(nv * 3);
+                for (size_t i = 0; i < nv; ++i)
+                    for (int r = 0; r < 3; ++r)
+                        w[i * 3 + r] = p.m[r] * s.positions[i * 3] + p.m[4 + r] * s.positions[i * 3 + 1] +
+                                       p.m[8 + r] * s.positions[i * 3 + 2] + p.m[12 + r];
+                for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
+                    Tri tr{};
+                    tr.placement = int(pi);
+                    std::memcpy(tr.a, &w[s.indices[t] * 3], 12);
+                    std::memcpy(tr.b, &w[s.indices[t + 1] * 3], 12);
+                    std::memcpy(tr.c, &w[s.indices[t + 2] * 3], 12);
+                    water_.push_back(tr);
+                }
+                continue;
+            }
             // Brillos, conos de luz, cristales: no chocan. Lo que lleva mezcla y recorte a la vez (carreteras,
             // aceras, bordes rotos) es sólido: el recorte solo quita los bordes.
             if (s.unlit || (s.alphaBlend && !s.alphaTest)) continue;
@@ -86,6 +112,7 @@ void CollisionWorld::build(const CellScene& scene) {
                 if (len < 1e-4f) continue;
                 for (float& v : tr.n) v /= len;
                 tr.wall = std::fabs(tr.n[2]) < 0.7f;  // más de ~45°: pared
+                tr.surface = surface;
                 uint32_t idx = uint32_t(tris_.size());
                 tris_.push_back(tr);
                 float lo[2], hi[2];
@@ -175,6 +202,117 @@ bool CollisionWorld::groundHeight(float x, float y, float zTop, float zBottom, f
     });
     if (found) z = best;
     return found;
+}
+
+namespace {
+// Altura del triángulo t en (x, y) si (x, y) cae dentro en planta
+bool heightIn(const float* a, const float* b, const float* c, float x, float y, float& h) {
+    float v0x = b[0] - a[0], v0y = b[1] - a[1];
+    float v1x = c[0] - a[0], v1y = c[1] - a[1];
+    float v2x = x - a[0], v2y = y - a[1];
+    float den = v0x * v1y - v1x * v0y;
+    if (std::fabs(den) < 1e-6f) return false;
+    float u = (v2x * v1y - v1x * v2y) / den;
+    float v = (v0x * v2y - v2x * v0y) / den;
+    if (u < 0 || v < 0 || u + v > 1) return false;
+    h = a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2]);
+    return true;
+}
+}  // namespace
+
+bool CollisionWorld::groundSurface(float x, float y, float zTop, float zBottom, Surface& out) const {
+    bool found = false;
+    float best = zBottom;
+    forNear(x, y, x, y, [&](const Tri& t) {
+        float h;
+        if (t.wall || !heightIn(t.a, t.b, t.c, x, y, h)) return;
+        if (h <= zTop && h >= best) best = h, out = t.surface, found = true;
+    });
+    return found;
+}
+
+bool CollisionWorld::waterAt(float x, float y, float zTop, float& z) const {
+    bool found = false;
+    float best = -1e30f;
+    if (hasWaterPlane_ && x >= waterArea_[0] && x < waterArea_[2] && y >= waterArea_[1] && y < waterArea_[3] &&
+        waterPlane_ <= zTop)
+        best = waterPlane_, found = true;
+    for (const Tri& t : water_) {
+        float h;
+        if (heightIn(t.a, t.b, t.c, x, y, h) && h <= zTop && h > best) best = h, found = true;
+    }
+    if (found) z = best;
+    return found;
+}
+
+Surface surfaceFromTexture(const std::string& texture) {
+    std::string t = texture;
+    for (char& c : t) c = char(std::tolower(static_cast<unsigned char>(c)));
+    auto has = [&](const char* w) { return t.find(w) != std::string::npos; };
+    if (has("water")) return Surface::Water;
+    if (has("grass")) return Surface::Grass;
+    if (has("gravel")) return Surface::Gravel;
+    if (has("wood") || has("plank") || has("board") || has("crate") || has("pallet")) return Surface::Wood;
+    if (has("duct") || has("pipe") || has("vent")) return Surface::MetalHollow;
+    if (has("sheet") || has("corrugat") || has("tin") || has("shack") || has("scrap")) return Surface::MetalSheet;
+    if (has("metal") || has("steel") || has("iron") || has("grate") || has("catwalk") || has("vault") ||
+        has("rust"))
+        return Surface::MetalSolid;
+    if (has("rubble") || has("debris") || has("broken") || has("crack") || has("rock")) return Surface::ConcBroken;
+    if (has("landscape\\") || has("dirt") || has("mud") || has("sand") || has("ground") || has("wasteland"))
+        return Surface::Dirt;
+    return Surface::ConcSolid;  // hormigón, baldosa, ladrillo, asfalto... y lo que no se sabe
+}
+
+const char* surfaceFolder(Surface s) {
+    static const char* names[] = {"conc_solid", "conc_broken", "dirt",         "grass", "gravel",
+                                  "metal_solid", "metal_sheet", "metal_hollow", "wood",  "water"};
+    return size_t(s) < sizeof(names) / sizeof(names[0]) ? names[size_t(s)] : "conc_solid";
+}
+
+bool swimStep(SwimState& s, float pos[3], const float vel[3], float waterZ, float& velZ, float dt, const WalkFn& walk,
+              const GroundFn& ground) {
+    const float floatZ = waterZ - SwimState::kSwimDepth;
+    s.wading = pos[2] < waterZ;
+    float g;
+    bool hasG = ground(pos[0], pos[1], pos[2] + CollisionWorld::kStepHeight, pos[2] - 4096.0f, g);
+    if (!s.swimming) {
+        // Se empieza a nadar al llegar los pies a la altura de flotar donde el fondo queda más abajo
+        if (!(pos[2] <= floatZ + 1 && (!hasG || g < floatZ - 2))) {
+            s.underwater = pos[2] + SwimState::kEyes < waterZ;
+            return false;
+        }
+        s.swimming = true;
+    }
+    // En horizontal, los choques de siempre; la altura se lleva aquí
+    const float z0 = pos[2];
+    float vz = 0;
+    walk(pos, vel[0] * dt, vel[1] * dt, vz, dt);
+    pos[2] = z0;
+    // Vertical: hacia la velocidad pedida con algo de inercia (también frena la caída al entrar en el agua)
+    float target = vel[2];
+    if (std::fabs(target) < 1 && pos[2] < floatZ - 1) target = 40;  // sin moverse, sube despacio
+    velZ += (target - velZ) * std::min(1.0f, 4.0f * dt);
+    float nz = pos[2] + velZ * dt;
+    if (nz > floatZ) {
+        nz = floatZ;
+        if (velZ > 0) velZ = 0;
+    }
+    float gg;
+    if (ground(pos[0], pos[1], nz + CollisionWorld::kStepHeight, nz - 4096.0f, gg) && nz < gg) {
+        nz = gg;
+        if (velZ < 0) velZ = 0;
+    }
+    pos[2] = nz;
+    // Fondo a la altura de flotar (la orilla): se vuelve a andar
+    if (ground(pos[0], pos[1], pos[2] + CollisionWorld::kStepHeight, pos[2] - 4096.0f, gg) && gg >= floatZ - 4) {
+        s.swimming = false;
+        pos[2] = std::max(pos[2], gg);
+        velZ = 0;
+    }
+    s.wading = pos[2] < waterZ;
+    s.underwater = pos[2] + SwimState::kEyes < waterZ;
+    return true;
 }
 
 // Empuja el cuerpo fuera de las paredes cercanas (solo en horizontal)

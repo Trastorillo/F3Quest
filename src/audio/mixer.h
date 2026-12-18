@@ -36,6 +36,14 @@ public:
     void listenerPosition(float out[3]) const;
     void setMasterGain(float g);
 
+    // Reverberación de los sonidos con posición (no la música ni el ambiente 2D): cuánto se oye (0: nada) y
+    // cuánto tarda en apagarse (s, a -60 dB). Cambia poco a poco.
+    void setReverb(float wet, float decaySeconds);
+    // Bajo el agua: los efectos suenan apagados (paso bajo)
+    void setUnderwater(bool on);
+    // FadeSFX: los efectos (todo menos la música) a 0 o de vuelta a 1 en esos segundos
+    void fadeEffects(float to, float seconds);
+
     // Devuelve un identificador (> 0) o 0 si no hay hueco.
     int play(std::shared_ptr<const Pcm> pcm, const VoiceParams& p);
     void stop(int id, float fadeSeconds = 0.05f);
@@ -79,6 +87,22 @@ private:
         double pos = 0, step = 1;
         float gain = 1, fade = 0, fadeTarget = 1, fadeRate = 1;
     };
+
+    // Reverberación de Schroeder: por oído, 4 peines en paralelo (con un paso bajo en la realimentación) y 2
+    // pasatodo en serie. Los retardos del oído derecho son algo más largos, para que no suene en el centro.
+    struct Reverb {
+        std::vector<float> comb[2][4], allpass[2][2];
+        size_t combPos[2][4] = {}, apPos[2][2] = {};
+        float combStore[2][4] = {};
+        float feedback[4] = {}, damp = 0.3f;
+        float wet = 0, wetTarget = 0, decay = 0;
+        void setup(int rate);
+        void setDecay(float seconds, int rate);
+        void process(const float* in, float* out, size_t frames);  // estéreo entrelazado; suma en out
+    } reverb_;
+    std::vector<float> flat_, placed_;  // mezcla de las voces 2D y de las que tienen posición
+    float uwK_ = 1, uwTarget_ = 1, uwL_ = 0, uwR_ = 0;  // paso bajo de bajo el agua (1: sin filtrar)
+    float fxGain_ = 1, fxTarget_ = 1, fxStep_ = 0;
 
     void spatialize(const Voice& v, float& gl, float& gr, float& kl, float& kr, float& itd) const;
     void mixVoice(Voice& v, float* out, size_t frames);

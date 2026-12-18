@@ -284,6 +284,22 @@ public:
     void itemEvent(uint32_t owner, uint32_t item, ItemEvent what) override;
     void notePlayed(uint32_t note) override;
     void setPlayerSneaking(bool on) { sneaking_ = on; }
+    // Lo que la vista sabe del jugador y de su alrededor cada fotograma (IsSwimming, IsInDangerousWater,
+    // IsRaining, IsMoving e IsRunning del jugador)
+    struct PlayerEnv {
+        bool swimming = false, underwater = false, inWater = false, dangerousWater = false, raining = false;
+        float speed = 0;  // unidades/s en horizontal
+    };
+    void setPlayerEnv(const PlayerEnv& e) { env_ = e; }
+    const PlayerEnv& playerEnv() const { return env_; }
+    // FadeSFX de un guion, para la vista: true (una vez) si se ha pedido; out: apagar los efectos (si no, volver)
+    // La radio que se oye sale de un objeto del mundo (no del Pip-Boy): dónde está
+    bool radioSpeaker(float pos[3]);
+    bool takeSfxFade(bool& out, float& seconds) {
+        if (!sfxFade_) return false;
+        out = sfxFadeOut_, seconds = sfxFadeSeconds_, sfxFade_ = false;
+        return true;
+    }
     bool playerSneaking() const override { return sneaking_; }
     uint32_t merchantBox(uint32_t merchant);  // contenedor con lo que vende (0: lo que lleva encima)
     int lockLevel(uint32_t ref) override;     // 0 sin cerradura; 1-100; 255 solo con llave
@@ -562,6 +578,15 @@ private:
     void runRadio(float dt);
     std::vector<Emitter> emitters_;
     bool stationsRead_ = false;
+    // Radios del mundo: activadores con emisora (RNAM; encendidos = open, que se guarda; activarlos los
+    // enciende o apaga) y las que un guion le pone a un personaje (SetNPCRadio). Se oye la del Pip-Boy o, si
+    // está apagado, la radio encendida más cercana, desde donde está.
+    uint32_t radioStationOf(uint32_t base);              // RNAM del ACTI (0: no es una radio)
+    uint32_t stationRef(uint32_t station);               // el emisor que mejor llega de esa emisora (TACT o ref)
+    uint32_t worldRadio(uint32_t& from);                 // emisora de la radio encendida más cercana; from: ella
+    std::unordered_map<uint32_t, uint32_t> radioBase_;   // ACTI -> RNAM
+    std::unordered_map<uint32_t, uint32_t> npcRadio_;    // personaje -> emisora (SetNPCRadio)
+    uint32_t listen_ = 0, radioFrom_ = 0;                // emisora que suena ahora y la radio del mundo (0: Pip-Boy)
     std::unordered_map<uint32_t, std::pair<float, float>> radiation_;  // marca -> rads/s, radio
     // AddFormToFormList (los DLC añaden sus objetos a las listas del juego base): lista -> lo añadido.
     // Aún no va en la partida guardada: los guiones de los DLC lo vuelven a hacer al cargar si su variable lo pide.
@@ -589,6 +614,9 @@ private:
     std::map<uint32_t, double> imageOn_;  // efectos de imagen en marcha -> hasta cuándo (time_; infinito: sin fin)
     bool videoPlaying_ = false, exitAfterVideos_ = false;
     void nextVideo();
+    PlayerEnv env_;
+    bool sfxFade_ = false, sfxFadeOut_ = false;
+    float sfxFadeSeconds_ = 0;
     float quiet_ = 0;  // segundos con una conversación abierta en la que nadie dice nada
     bool sleeping_ = false;
     bool scheduleOk(const Package& p);

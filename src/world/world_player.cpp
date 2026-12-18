@@ -354,7 +354,7 @@ void GameWorld::tune(uint32_t id) {
 
 // Empieza la conversación de una emisora por otro tema (StartRadioConversation)
 void GameWorld::radioTopic(uint32_t id, uint32_t topic) {
-    if (id != x_.station) return;
+    if (id != listen_) return;
     if (radio_.info) view_.radioStop();
     radio_ = {};
     radio_.next = {topic ? topic : kRadioHello};
@@ -365,7 +365,7 @@ bool GameWorld::radioPick(uint32_t topic) {
     std::vector<uint32_t> group;
     for (uint32_t id : orderedInfos(topic)) {
         auto ii = db_.infos.find(id);
-        if (ii == db_.infos.end() || !infoUsable(ii->second, x_.station, kPlayer)) continue;
+        if (ii == db_.infos.end() || !infoUsable(ii->second, listen_, kPlayer)) continue;
         const uint16_t f = ii->second.flags;
         if (!group.empty() && !(f & kInfoRandom)) break;
         group.push_back(id);
@@ -374,14 +374,14 @@ bool GameWorld::radioPick(uint32_t topic) {
     if (group.empty()) return false;
     radio_.info = group[std::uniform_int_distribution<size_t>(0, group.size() - 1)(dice_)];
     radio_.response = 0;
-    rt_.runResultScript(db_.infos.at(radio_.info).beginScript, x_.station, "radio");
+    rt_.runResultScript(db_.infos.at(radio_.info).beginScript, listen_, "radio");
     return radio_.info != 0;
 }
 
 void GameWorld::radioLine() {
     const DialogInfo& in = db_.infos.at(radio_.info);
     SpeechLine l;
-    l.speaker = x_.station, l.info = radio_.info, l.response = int(radio_.response);
+    l.speaker = listen_, l.info = radio_.info, l.response = int(radio_.response);
     uint32_t sound = 0;
     int number = int(radio_.response) + 1;
     if (radio_.response < in.responses.size()) {
@@ -394,7 +394,7 @@ void GameWorld::radioLine() {
     uint32_t voice = 0;
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
-    RefState* s = ref(x_.station);
+    RefState* s = ref(listen_);
     for (uint32_t who : {in.speaker, s ? s->base : 0u})
         if (const Record* r = !voice && who ? esm_.byFormId(who) : nullptr; r && esm_.subRecords(*r, subs, scratch))
             for (const SubRecord& x : subs)
@@ -405,25 +405,90 @@ void GameWorld::radioLine() {
     char b[32];
     std::snprintf(b, sizeof b, "_%08x_%d.ogg", radio_.info, number);
     l.voiceSuffix = b;
-    l.speakerName = refName(x_.station);
+    l.speakerName = refName(listen_);
     const float d = view_.radio(l, sound);
     radio_.left = (d >= 0 ? d : sound ? 60.0f : std::max(2.0f, float(l.text.size()) * 0.07f)) + 0.3f;
 }
 
+uint32_t GameWorld::radioStationOf(uint32_t base) {
+    auto it = radioBase_.find(base);
+    if (it != radioBase_.end()) return it->second;
+    uint32_t st = 0;
+    const Record* r = esm_.byFormId(base);
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (r && r->type == fourcc("ACTI") && esm_.subRecords(*r, subs, scratch))
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("RNAM") && s.size >= 4) st = rd32(s.data);
+    return radioBase_[base] = st;
+}
+
+uint32_t GameWorld::stationRef(uint32_t station) {
+    readStations();
+    uint32_t best = 0;
+    float signal = 0;
+    for (const Emitter& e : emitters_) {
+        const RefState* s = ref(e.ref);
+        if (e.ref != station && (!s || s->base != station)) continue;
+        const float g = signalOf(e);
+        if (g > signal) signal = g, best = e.ref;
+    }
+    return best;
+}
+
+uint32_t GameWorld::worldRadio(uint32_t& from) {
+    constexpr float kHear = 1200;  // ~17 m
+    from = 0;
+    const RefState& p = player();
+    float bestD = kHear * kHear;
+    uint32_t station = 0;
+    auto consider = [&](uint32_t id, uint32_t st) {
+        const RefState* s = ref(id);
+        if (!s || !s->enabled || !st || !sameSpace(*s, p)) return;
+        const float dx = s->pos[0] - p.pos[0], dy = s->pos[1] - p.pos[1], dz = s->pos[2] - p.pos[2];
+        const float d = dx * dx + dy * dy + dz * dz;
+        if (d < bestD) bestD = d, station = st, from = id;
+    };
+    for (uint32_t id : hereRefs_)
+        if (const RefState* s = ref(id); s && s->open && s->baseType == fourcc("ACTI")) consider(id, radioStationOf(s->base));
+    for (const auto& [id, st] : npcRadio_) consider(id, st);
+    if (!station) return 0;
+    const uint32_t r = stationRef(station);
+    if (!r) from = 0;
+    return r;
+}
+
+bool GameWorld::radioSpeaker(float pos[3]) {
+    const RefState* s = radioFrom_ ? ref(radioFrom_) : nullptr;
+    if (!s) return false;
+    std::memcpy(pos, s->pos, sizeof(s->pos));
+    pos[2] += s->actor ? 60.0f : 10.0f;
+    return true;
+}
+
 void GameWorld::runRadio(float dt) {
-    if (!x_.station) return;
+    // La del Pip-Boy; si está apagado, la de la radio del mundo encendida más cercana
+    uint32_t from = 0;
+    const uint32_t want = x_.station ? x_.station : worldRadio(from);
+    if (want != listen_) {
+        if (listen_) view_.radioStop();
+        listen_ = want;
+        radio_ = {};
+    }
+    radioFrom_ = from;
+    if (!listen_) return;
     if ((radio_.check += dt) > 2) {  // sin señal: se calla, y vuelve cuando llega
         radio_.check = 0;
         readStations();
         float signal = 0;
         for (const Emitter& e : emitters_)
-            if (e.ref == x_.station) signal = signalOf(e);
+            if (e.ref == listen_) signal = signalOf(e);
         if (signal <= 0 && !radio_.lost) view_.radioStop(), radio_.info = 0;
         radio_.lost = signal <= 0;
     }
     if (radio_.lost) return;
     if ((radio_.left -= dt) > 0 || view_.radioBusy()) return;
-    const uint32_t station = x_.station;
+    const uint32_t station = listen_;
     if (radio_.info) {
         const DialogInfo& in = db_.infos.at(radio_.info);
         if (++radio_.response < in.responses.size()) {
@@ -434,7 +499,7 @@ void GameWorld::runRadio(float dt) {
         said_.insert(in.formId);
         radio_.next = (in.flags & 0x01) ? std::vector<uint32_t>{} : in.choices;
         rt_.runResultScript(in.endScript, station, "radio (al acabar)");
-        if (station != x_.station) return;
+        if (station != listen_) return;
     }
     if (radio_.next.empty()) radio_.next = {kRadioHello};
     const std::vector<uint32_t> next = radio_.next;

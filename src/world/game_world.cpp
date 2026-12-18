@@ -1129,7 +1129,8 @@ std::vector<uint32_t> GameWorld::usablesInPlayerCell() {
     for (uint32_t id : hereRefs_) {
         RefState* s = ref(id);
         if (s && here(*s) && s->enabled && !s->actor &&
-            (s->baseType == fourcc("TERM") || (s->baseType == fourcc("ACTI") && hasActivate(id))))
+            (s->baseType == fourcc("TERM") ||
+             (s->baseType == fourcc("ACTI") && (hasActivate(id) || radioStationOf(s->base)))))  // las radios se encienden
             out.push_back(id);
     }
     return out;

@@ -69,6 +69,8 @@ bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error) 
             if (s.type == fourcc("DNAM") && s.size >= 8) {
                 defaultLand_ = rdf(s.data);
                 defaultWater_ = rdf(s.data + 4);
+            } else if (s.type == fourcc("NAM2") && s.size >= 4) {
+                defaultWaterType_ = rd32(s.data);
             }
 
     // Por cada GRUP: si cuelga de este mundo y de qué celda (el GRUP de hijos lleva el formID de la celda).
@@ -97,6 +99,7 @@ bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error) 
             uint8_t flags = 0;
             float water = defaultWater_;
             bool waterSet = false;
+            uint32_t waterType = defaultWaterType_;
             for (const SubRecord& s : subs) {
                 if (s.type == fourcc("XCLC") && s.size >= 8) {
                     x = int32_t(rd32(s.data));
@@ -107,6 +110,8 @@ bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error) 
                 } else if (s.type == fourcc("XCLW") && s.size >= 4) {
                     water = rdf(s.data);
                     waterSet = true;
+                } else if (s.type == fourcc("XCWT") && s.size >= 4) {
+                    waterType = rd32(s.data);
                 }
             }
             // La celda persistente cuelga directamente del GRUP del mundo, sin bloques
@@ -122,6 +127,7 @@ bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error) 
             if (!waterSet || !(water < 1e30f)) water = defaultWater_;
             ci.hasWater = (flags & 0x02) != 0 && water < 1e30f;
             ci.waterHeight = water;
+            ci.waterType = waterType;
             cellKey[r.formId] = k;
             if (first) { minX_ = maxX_ = x; minY_ = maxY_ = y; first = false; }
             minX_ = std::min(minX_, x); maxX_ = std::max(maxX_, x);
@@ -399,6 +405,14 @@ bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspac
     out.hasLand = ci->land && buildTerrain(esm, ws, x, y, tex, out.terrain, &terr);
     out.hasWater = ci->hasWater;
     out.waterHeight = ci->waterHeight;
+    // La misma agua en la escena, para las colisiones (nadar): solo dentro de la celda
+    out.scene.hasWater = ci->hasWater;
+    out.scene.waterHeight = ci->waterHeight;
+    out.scene.waterType = ci->waterType;
+    out.scene.waterArea[0] = float(x) * kExteriorCellSize;
+    out.scene.waterArea[1] = float(y) * kExteriorCellSize;
+    out.scene.waterArea[2] = float(x + 1) * kExteriorCellSize;
+    out.scene.waterArea[3] = float(y + 1) * kExteriorCellSize;
     if (!objects) {
         if (!out.hasLand) { setErr(error, terr.empty() ? "sin terreno" : terr); return false; }
         return true;
