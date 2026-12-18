@@ -107,13 +107,6 @@ void poseIdle(const NifModel& skel, const KfAnim& anim, float t, std::vector<Nif
     // se sumarían otra vez
     auto hip = pose.find("bip01 nonaccum");
     const bool hipMoves = hip != pose.end() && hip->second.hasT;
-    // Tumbado: al empezar, el eje X de la cadera apunta hacia arriba (sentado se queda en ~0,77)
-    bool lying = false;
-    if (hipMoves) {
-        std::map<std::string, KfKey> first;
-        anim.sample(0, first);
-        if (auto h = first.find("bip01 nonaccum"); h != first.end() && h->second.hasR) lying = keyXform(h->second).r[6] > 0.95f;
-    }
     for (size_t i = 0; i < skel.nodes.size(); ++i) {
         const NifNode& n = skel.nodes[i];
         NifXform local = n.local;
@@ -127,11 +120,9 @@ void poseIdle(const NifModel& skel, const KfAnim& anim, float t, std::vector<Nif
         if (hipMoves && n.parent <= 0 && low(n.name) == "bip01") {
             // Ni la altura ni el giro de reposo de la raíz: la cadera ya los trae respecto al actor (dynamicidle_sit.kf
             // pone a Bip01 sin giro; con el giro de reposo, los sentados quedaban de lado y el padre del parto lejos
-            // del bebé). Salvo quien va tumbado: la madre del parto, con su giro de reposo al revés, queda a lo largo
-            // de la camilla con los pies donde nace el bebé (medido con f3info idle desde los ojos del jugador)
-            NifXform keep;
-            if (lying) keep = NifXform(n.local).inverse(), std::memset(keep.t, 0, sizeof(keep.t));
-            local = rooted ? keep * rootDelta : keep;
+            // del bebé). La madre del parto queda a lo largo de la camilla ahora que la camilla tampoco se gira por su
+            // raíz (nif.cpp)
+            local = rooted ? rootDelta : NifXform();
         }
         world[i] = n.parent >= 0 ? world[size_t(n.parent)] * local : local;
     }
