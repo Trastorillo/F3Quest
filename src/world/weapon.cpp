@@ -1,6 +1,8 @@
 #include "weapon.h"
 
 #include <algorithm>
+#include <cctype>
+#include <map>
 #include <cstring>
 #include <vector>
 
@@ -117,6 +119,7 @@ bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& w, std::string
             w.reach = f32(d + 8);
             w.flags1 = d[12];
             w.ammoUse = std::max<uint8_t>(1, d[14]);
+            w.reloadAnim = d[15] <= 10 ? d[15] : 0;
             w.minSpread = f32(d + 16);
             w.spread = f32(d + 20);
             w.projectileId = u32(d + 36);
@@ -160,21 +163,65 @@ bool readWeapon(const EsmFile& esm, const std::string& edid, WeaponStats& out, s
     return readWeapon(esm, r->formId, out, why);
 }
 
-uint32_t impactSound(const EsmFile& esm, uint32_t impactData, ImpactMaterial m) {
+ImpactInfo impactInfo(const EsmFile& esm, uint32_t impactData, ImpactMaterial m) {
+    ImpactInfo out;
     const Record* r = esm.byFormId(impactData);
-    if (!r || r->type != fourcc("IPDS")) return 0;
+    if (!r || r->type != fourcc("IPDS")) return out;
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
     uint32_t ipct = 0;
-    if (!esm.subRecords(*r, subs, scratch)) return 0;
+    if (!esm.subRecords(*r, subs, scratch)) return out;
     for (const SubRecord& s : subs)
         if (s.type == fourcc("DATA") && s.size >= uint32_t(4 * (m + 1))) ipct = u32(s.data + 4 * m);
     const Record* c = ipct ? esm.byFormId(ipct) : nullptr;
-    if (!c || c->type != fourcc("IPCT")) return 0;
-    if (!esm.subRecords(*c, subs, scratch)) return 0;
-    for (const SubRecord& s : subs)
-        if (s.type == fourcc("SNAM") && s.size >= 4) return u32(s.data);
-    return 0;
+    if (!c || c->type != fourcc("IPCT")) return out;
+    if (!esm.subRecords(*c, subs, scratch)) return out;
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("SNAM") && s.size >= 4 && !out.sound) out.sound = u32(s.data);
+        else if (s.type == fourcc("MODL") && out.model.empty()) out.model = zstr(s);
+    }
+    return out;
+}
+
+uint32_t impactSound(const EsmFile& esm, uint32_t impactData, ImpactMaterial m) { return impactInfo(esm, impactData, m).sound; }
+
+ImpactMaterial guessMaterial(const std::string& model, const std::vector<std::string>& textures) {
+    // Palabras de las rutas (en minúsculas) y el material que suelen ser. Primero el modelo, luego las texturas.
+    static const std::pair<const char*, ImpactMaterial> kWords[] = {
+        {"glass", kMatGlass},      {"window", kMatGlass},     {"bottle", kMatGlass},    {"water", kMatWater},
+        {"wood", kMatWood},        {"crate", kMatWood},       {"plank", kMatWood},      {"board", kMatWood},
+        {"tree", kMatWood},        {"desk", kMatWood},        {"chair", kMatWood},      {"table", kMatWood},
+        {"cloth", kMatCloth},      {"mattress", kMatCloth},   {"couch", kMatCloth},     {"rug", kMatCloth},
+        {"curtain", kMatCloth},    {"pillow", kMatCloth},     {"bed", kMatCloth},       {"sofa", kMatCloth},
+        {"landscape", kMatDirt},   {"dirt", kMatDirt},        {"rubble", kMatDirt},     {"sand", kMatDirt},
+        {"grass", kMatGrass},      {"rock", kMatStone},       {"concrete", kMatStone},  {"brick", kMatStone},
+        {"stone", kMatStone},      {"cave", kMatStone},       {"tile", kMatStone},      {"plaster", kMatStone},
+        {"barrel", kMatHollowMetal}, {"locker", kMatHollowMetal}, {"cabinet", kMatHollowMetal},
+        {"pipe", kMatHollowMetal}, {"duct", kMatHollowMetal}, {"car", kMatHollowMetal}, {"vault", kMatMetal},
+        {"metal", kMatMetal},      {"steel", kMatMetal},      {"rust", kMatMetal},      {"iron", kMatMetal},
+    };
+    auto find = [&](const std::string& path, ImpactMaterial& out) {
+        std::string p = path;
+        for (char& ch : p) ch = char(std::tolower(uint8_t(ch)));
+        // Solo el nombre y la carpeta de dentro (no "meshes\\architecture\\...", que no dice nada del material)
+        size_t sl = p.rfind('\\');
+        size_t from = sl == std::string::npos ? 0 : p.rfind('\\', sl - 1);
+        std::string tail = p.substr(from == std::string::npos ? 0 : from);
+        for (const auto& [w, m] : kWords)
+            if (tail.find(w) != std::string::npos) { out = m; return true; }
+        return false;
+    };
+    ImpactMaterial m = kMatStone;
+    if (find(model, m)) return m;
+    std::map<int, int> votes;
+    for (const std::string& t : textures) {
+        ImpactMaterial tm;
+        if (find(t, tm)) ++votes[tm];
+    }
+    int best = 0;
+    for (const auto& [k, n] : votes)
+        if (n > best) best = n, m = ImpactMaterial(k);
+    return m;
 }
 
 }  // namespace f3

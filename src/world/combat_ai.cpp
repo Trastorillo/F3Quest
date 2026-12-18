@@ -26,15 +26,49 @@ float runSpeed(const Combatant& a) {
 
 bool usesMelee(const Combatant& a) { return a.creature || !a.hasWeapon || a.weapon.melee(); }
 
-// Anima según lo que hace: correr si se ha movido, si no el reposo de combate
-void locomotion(CombatWorld& w, Combatant& a) {
-    if ((a.anim.clip == kClipAttack || a.anim.clip == kClipReload || a.anim.clip == kClipHit) && !a.anim.finished()) return;
+// Las que no se cortan para correr o quedarse quieto (se acaban antes)
+bool busyClip(const Combatant& a) {
+    switch (a.anim.clip) {
+        case kClipAttack:
+            // Disparando se puede echar a correr sin acabar el retroceso
+            if (a.moveSpeed > 1 && !usesMelee(a)) return false;
+            [[fallthrough]];
+        case kClipReload: case kClipHit: case kClipEquip: case kClipUnequip: case kClipBlockHit: case kClipGetUp:
+            return !a.anim.finished();
+        default:
+            return false;
+    }
+}
+
+// Anima según lo que hace: correr (hacia delante, de lado o hacia atrás según hacia dónde va respecto a donde mira),
+// girar si se da la vuelta sin moverse, o el reposo de combate
+void locomotion(CombatWorld& w, Combatant& a, float dt) {
+    if (busyClip(a)) return;
+    if (a.state == Combatant::kBlock) {
+        w.playClip(a, a.anims && a.anims->block ? kClipBlock : kClipIdle, true, 1, 0.12f);
+        return;
+    }
     if (a.moveSpeed > 1) {
         float nominal = a.creature ? 260.0f : 230.0f;
-        w.playClip(a, kClipRun, true, std::clamp(a.moveSpeed / (nominal * a.scale), 0.5f, 2.0f), 0.15f);
-    } else {
-        w.playClip(a, kClipIdle, true, 1, 0.25f);
+        float rate = std::clamp(a.moveSpeed / (nominal * a.scale), 0.5f, 2.0f);
+        // Hacia dónde va respecto a donde mira: adelante, atrás, derecha o izquierda
+        float f = a.moveDir[0] * std::sin(a.yaw) + a.moveDir[1] * std::cos(a.yaw);
+        float r = a.moveDir[0] * std::cos(a.yaw) - a.moveDir[1] * std::sin(a.yaw);
+        int clip = kClipRun;
+        if (f < -0.7f && a.anims && a.anims->back) clip = kClipBack;
+        else if (std::fabs(r) > 0.7f && a.anims && (r > 0 ? a.anims->right : a.anims->left)) clip = r > 0 ? kClipRight : kClipLeft;
+        w.playClip(a, clip, true, rate, 0.15f);
+        return;
     }
+    // Girando en el sitio (yaw crece hacia la derecha)
+    float turn = dt > 0 ? std::remainder(a.yaw - a.yawBefore, 6.2831853f) / dt : 0;
+    if (std::fabs(turn) > 1.2f && a.anims && (turn > 0 ? a.anims->turnRight : a.anims->turnLeft)) {
+        w.playClip(a, turn > 0 ? kClipTurnRight : kClipTurnLeft, true, 1, 0.15f);
+        return;
+    }
+    // Recién girado: sigue con el giro un momento si ya iba (evita parpadeos entre giro y reposo)
+    if ((a.anim.clip == kClipTurnLeft || a.anim.clip == kClipTurnRight) && std::fabs(turn) > 0.3f) return;
+    w.playClip(a, kClipIdle, true, 1, 0.25f);
 }
 
 // Busca un enemigo que vea (el jugador o otro personaje). 0 si ninguno.
@@ -83,6 +117,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
     a.stateTime += dt;
     a.think -= dt;
     a.attackCd = std::max(0.0f, a.attackCd - dt);
+    if (a.state != Combatant::kBlock && a.blockTime < 0) a.blockTime = std::min(0.0f, a.blockTime + dt);
 
     // Inconsciente (esencial): se levanta al rato con algo de salud
     if (a.state == Combatant::kDown) {
@@ -91,7 +126,9 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
             w.setHealth(a.ref, a.maxHealth * 0.5f);
             a.state = Combatant::kIdle;
             a.anim.deathFixed = false;
-            w.playClip(a, kClipIdle, true, 1, 0.6f);
+            // Se levanta con la animación de la caída hacia delante (si cayó con una); si no, mezcla al reposo
+            if (a.anim.clip == kClipDeath && a.anim.reverse) w.playClip(a, kClipGetUp, false, 1, 0.1f);
+            else w.playClip(a, kClipIdle, true, 1, 0.6f);
             w.say("  " + a.edid + " vuelve en sí");
         }
         return;
@@ -106,16 +143,24 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
     if (!fighting) {
         if (a.state != Combatant::kIdle) {
             a.state = Combatant::kIdle;
+            a.blockTime = 0;
             w.playClip(a, kClipIdle, true, 1, 0.3f);
         }
-        // Anda por un paquete de IA: animación de andar o correr a su velocidad
+        // Levantándose del suelo: que acabe
+        if (a.anim.clip == kClipGetUp && !a.anim.finished()) return;
+        if (a.driven && a.anim.clip == kClipGetUp) w.playClip(a, kClipRest, true, 1, 0.3f);
+        // Guarda el arma (y espera a que acabe)
+        if (w.holsterWeapon(a)) return;
+        if (a.driven && a.anim.clip == kClipUnequip) w.playClip(a, kClipRest, true, 1, 0.3f);
+        // Anda por un paquete de IA: animación de andar o correr a su velocidad, con el arma guardada
         if (a.walk > 1 && a.anims) {
             bool run = a.walk > 150;
-            float nominal = run ? a.anims->runSpeed : a.anims->walkSpeed;
+            float nominal = run ? a.anims->runRestSpeed : a.anims->walkRestSpeed;
             if (nominal < 10) nominal = run ? 230.0f : 85.0f;
-            w.playClip(a, run ? kClipRun : kClipWalk, true, std::clamp(a.walk / (nominal * a.scale), 0.4f, 2.0f), 0.25f);
+            w.playClip(a, run ? kClipRunRest : kClipWalkRest, true, std::clamp(a.walk / (nominal * a.scale), 0.4f, 2.0f), 0.25f);
             a.moveSpeed = a.walk;
-        } else if (a.driven && (a.anim.clip == kClipWalk || a.anim.clip == kClipRun)) {
+        } else if (a.driven && (a.anim.clip == kClipWalkRest || a.anim.clip == kClipRunRest || a.anim.clip == kClipWalk ||
+                                a.anim.clip == kClipRun)) {
             w.playClip(a, kClipRest, true, 1, 0.3f);
         }
         if (a.driven && a.anim.blend >= 1 && a.anim.clip == kClipRest) a.driven = false;
@@ -143,7 +188,17 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         }
     }
     if (a.restrained) {
-        locomotion(w, a);
+        locomotion(w, a, dt);
+        return;
+    }
+    // Saca el arma antes de nada (mirando al objetivo)
+    if (w.drawWeapon(a)) {
+        w.faceTowards(a, t.pos, dt);
+        return;
+    }
+    // Recargando: quieto, mirando
+    if (a.anim.clip == kClipReload && !a.anim.finished()) {
+        w.faceTowards(a, t.pos, dt);
         return;
     }
     float dx = t.pos[0] - a.pos[0], dy = t.pos[1] - a.pos[1];
@@ -165,6 +220,17 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         case Combatant::kFlee: {
             if (w.moveActor(a, -dx, -dy, runSpeed(a), dt)) a.yaw = std::atan2(-dx, -dy);
             if (a.stateTime > 8 && dist > 1200) w.stopCombat(a.ref);
+            break;
+        }
+        case Combatant::kBlock: {
+            // Se cubre mientras el jugador da golpes cerca; luego vuelve a atacar
+            w.faceTowards(a, t.pos, dt);
+            a.blockTime -= dt;
+            if (a.blockTime <= 0) {
+                a.state = Combatant::kChase;
+                a.attackCd = std::min(a.attackCd, 0.15f);  // contraataca enseguida
+                a.blockTime = -1.0f;                        // y tarda un poco en volver a cubrirse
+            }
             break;
         }
         case Combatant::kMelee: {
@@ -208,6 +274,14 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
                     } else w.faceTowards(a, t.pos, dt);
                 } else {
                     w.faceTowards(a, t.pos, dt);
+                    // El jugador lanza un golpe: los que pelean con arma de cuerpo a cuerpo a veces se cubren
+                    if (tref == kHookPlayerRef && w.playerSwinging() && a.anims && a.anims->block && a.blockTime >= 0 &&
+                        w.rnd() < 0.55f) {
+                        a.state = Combatant::kBlock;
+                        a.stateTime = 0;
+                        a.blockTime = 0.6f + w.rnd() * 0.5f;
+                        break;
+                    }
                     if (a.attackCd <= 0) {
                         a.state = Combatant::kMelee;
                         a.stateTime = 0;
@@ -237,14 +311,32 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
                     a.state = Combatant::kShoot;
                     w.faceTowards(a, t.pos, dt);
                     float facing = std::remainder(std::atan2(dx, dy) - a.yaw, 6.2831853f);
+                    if (a.weapon.usesAmmo() && a.rounds <= 0) {
+                        w.reloadActor(a);
+                        a.burst = 0;
+                        break;
+                    }
                     if (a.attackCd <= 0 && std::fabs(facing) < 0.3f) {
+                        // Animación de disparo (el retroceso) y el tiro al empezarla
+                        w.playClip(a, kClipAttack, false, a.weapon.attackMult, 0.05f, true);
                         w.rangedShot(a, tref);
+                        a.rounds -= std::max<int>(1, a.weapon.ammoUse);
                         if (++a.burst >= 3) {
                             a.burst = 0;
                             a.attackCd = 1.2f + w.rnd();
+                            // Entre ráfagas, a veces un paso de lado
+                            if (w.rnd() < 0.5f) {
+                                a.strafeTime = 0.5f + w.rnd() * 0.6f;
+                                a.strafeSide = w.rnd() < 0.5f ? -1.0f : 1.0f;
+                            }
                         } else {
                             a.attackCd = std::max(0.35f, a.weapon.shotInterval() * 2.5f);
                         }
+                    } else if (a.strafeTime > 0) {
+                        a.strafeTime -= dt;
+                        // A la derecha de donde mira: (cos yaw, -sin yaw)
+                        float sx = std::cos(a.yaw) * a.strafeSide, sy = -std::sin(a.yaw) * a.strafeSide;
+                        if (!w.moveActor(a, sx, sy, runSpeed(a) * 0.45f, dt)) a.strafeTime = 0;
                     }
                     // Con poca salud, a cubierto un rato
                     if (hp < 0.5f && a.stateTime > 2.5f && w.rnd() < dt * 0.8f && findCover(w, a, t, a.goal)) {
@@ -257,7 +349,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
             break;
         }
     }
-    locomotion(w, a);
+    locomotion(w, a, dt);
 }
 
 }  // namespace f3

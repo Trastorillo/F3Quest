@@ -21,6 +21,12 @@ std::shared_ptr<const KfAnim> CombatAnimLibrary::load(const std::string& path) {
     return a;
 }
 
+std::string CombatAnimLibrary::nameOf(const KfAnim* a) const {
+    for (const auto& [path, k] : kf_)
+        if (k.get() == a) return path;
+    return "(reposo de la escena)";
+}
+
 namespace {
 // Primera que exista de la lista
 std::shared_ptr<const KfAnim> first(CombatAnimLibrary& lib, CombatAnimSet& set, const std::string& dir,
@@ -66,10 +72,21 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureSet(const std::s
         s->attacks);
     s->hit = first(*this, *s, folder, {"idleanims\\mt_hittorso.kf", "mt_hit.kf"});
     all(*this, *s, folder, {"death.kf", "idleanims\\death.kf", "idleanims\\specialidle_death.kf"}, s->deaths);
+    s->deathReverse.assign(s->deaths.size(), false);
+    s->equip = first(*this, *s, folder, {"h2hequip.kf"});
+    s->unequip = first(*this, *s, folder, {"h2hunequip.kf"});
+    s->turnLeft = first(*this, *s, folder, {"mtturnleft.kf"});
+    s->turnRight = first(*this, *s, folder, {"mtturnright.kf"});
+    s->left = first(*this, *s, folder, {"mtfastleft.kf", "mtleft.kf"});
+    s->right = first(*this, *s, folder, {"mtfastright.kf", "mtright.kf"});
+    s->back = first(*this, *s, folder, {"mtfastbackward.kf", "mtbackward.kf"});
+    if (s->deaths.empty()) s->getUp = first(*this, *s, folder, {"idleanims\\specialidle_getup.kf", "specialidle_getup.kf"});
     if (!s->walk) s->walk = s->run;
     if (!s->run) s->run = s->walk;
     if (s->walk) s->walkSpeed = rootSpeed(*s->walk);
     if (s->run) s->runSpeed = rootSpeed(*s->run);
+    s->walkRest = s->walk, s->runRest = s->run;
+    s->walkRestSpeed = s->walkSpeed, s->runRestSpeed = s->runSpeed;
     sets_[key] = s;
     return s;
 }
@@ -97,28 +114,65 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::humanSet(int weaponAnim,
              cat("attackrightdown_a.kf"), cat("attackleftdown_a.kf")},
             s->attacks);
     if (s->attacks.empty()) all(*this, *s, dir, {"h2hattackright_a.kf", "h2hattackleft_a.kf"}, s->attacks);
-    s->reload = first(*this, *s, dir, {cat("reloada.kf"), cat("reloadb.kf")});
+    // Recargas: A, B, C... en su sitio (el arma dice cuál); el diagnóstico solo cuenta las que hay
+    for (char c = 'a'; c <= 'k'; ++c) {
+        std::string path = dir + p + "reload" + c + ".kf";
+        auto a = load(path);
+        if (a) s->loaded.push_back(path);
+        s->reloads.push_back(a);
+    }
+    while (!s->reloads.empty() && !s->reloads.back()) s->reloads.pop_back();
+    if (s->reloads.empty() && p != "h2h" && p != "1hm" && p != "2hm") s->missing.push_back(dir + p + "reloada.kf");
     s->hit = first(*this, *s, dir, {"idleanims\\mt_hittorso.kf", "idleanims\\mt_hittorsob.kf"});
-    all(*this, *s, dir,
-        {"idleanims\\mt_knockdownfaceup.kf", "idleanims\\mt_knockdownfacedown.kf", "idleanims\\deathpose1.kf",
-         "idleanims\\deathpose2.kf"},
-        s->deaths);
+    {
+        const char* parts[6] = {"torso", "head", "armleft", "armright", "legleft", "legright"};
+        for (int i = 0; i < 6; ++i) s->hitPart[i] = first(*this, *s, dir, {std::string("idleanims\\mt_hit") + parts[i] + ".kf"});
+    }
+    if (p != "h2h") {
+        s->equip = first(*this, *s, dir, {cat("equip.kf")});
+        s->unequip = first(*this, *s, dir, {cat("unequip.kf")});
+    }
+    s->turnLeft = first(*this, *s, dir, {cat("turnleft.kf"), "h2hturnleft.kf"});
+    s->turnRight = first(*this, *s, dir, {cat("turnright.kf"), "h2hturnright.kf"});
+    s->left = first(*this, *s, loc, {cat("fastleft.kf"), cat("left.kf"), "male\\mtfastleft.kf"});
+    s->right = first(*this, *s, loc, {cat("fastright.kf"), cat("right.kf"), "male\\mtfastright.kf"});
+    s->back = first(*this, *s, loc, {cat("fastbackward.kf"), cat("backward.kf"), "male\\mtfastbackward.kf"});
+    if (p == "1hm" || p == "2hm") {
+        s->block = first(*this, *s, dir, {cat("blockidle.kf"), "1hmblockidle.kf"});
+        s->blockHit = first(*this, *s, dir, {cat("blockhit.kf"), "1hmblockhit.kf"});
+    }
+    s->walkRest = first(*this, *s, loc, {"male\\mtforward.kf"});
+    s->runRest = first(*this, *s, loc, {"male\\mtfastforward.kf"});
+    // Morir: caer de espaldas o de bruces (las de levantarse, al revés). deathpose2 es de pie y no vale.
+    all(*this, *s, dir, {"idleanims\\mt_knockdownfaceup.kf", "idleanims\\mt_knockdownfacedown.kf"}, s->deaths);
+    s->deathReverse.assign(s->deaths.size(), true);
+    if (s->deaths.empty()) {
+        all(*this, *s, dir, {"idleanims\\deathpose1.kf"}, s->deaths);  // tumbado, sin caída
+        s->deathReverse.assign(s->deaths.size(), false);
+    }
     if (!s->walk) s->walk = s->run;
     if (!s->run) s->run = s->walk;
     if (s->walk) s->walkSpeed = rootSpeed(*s->walk);
     if (s->run) s->runSpeed = rootSpeed(*s->run);
+    if (!s->walkRest) s->walkRest = s->walk;
+    if (!s->runRest) s->runRest = s->run;
+    if (s->walkRest) s->walkRestSpeed = rootSpeed(*s->walkRest);
+    if (s->runRest) s->runRestSpeed = rootSpeed(*s->runRest);
     sets_[key] = s;
     return s;
 }
 
-void CombatAnimState::play(std::shared_ptr<const KfAnim> a, int clipId, bool loopIt, float rateIt, float fade) {
+void CombatAnimState::play(std::shared_ptr<const KfAnim> a, int clipId, bool loopIt, float rateIt, float fade,
+                           bool restart) {
     // La misma otra vez: si ya había acabado (dos golpes iguales seguidos) vuelve a empezar; la de morir no
-    if (a == cur && clipId == clip && loopIt == loop && (loop || clip == kClipDeath || !finished())) {
+    if (!restart && a == cur && clipId == clip && loopIt == loop && (loop || clip == kClipDeath || !finished())) {
         rate = rateIt;
         return;
     }
     prev = cur;
-    prevT = t;
+    prevT = sampleTime();
+    prevReverse_ = reverse;
+    reverse = false;
     cur = a;
     clip = clipId;
     t = 0;
@@ -136,8 +190,8 @@ void CombatAnimState::advance(float dt) {
         else t = std::min(t, cur->duration);
     }
     if (prev && prev->duration > 0) {
-        prevT += dt;
-        prevT = std::fmod(prevT, prev->duration);
+        prevT += prevReverse_ ? -dt : dt;
+        prevT = std::clamp(std::fmod(prevT + prev->duration, prev->duration), 0.0f, prev->duration);
     }
     blend = std::min(1.0f, blend + dt * blendSpeed_);
     if (blend >= 1) prev.reset();
@@ -196,7 +250,7 @@ void combatPose(const ActorRig& rig, CombatAnimState& st, std::vector<NifXform>&
         if (an && an->duration > 0) an->sample(std::clamp(t, 0.0f, an->duration), out);
     };
     std::shared_ptr<const KfAnim> cur = st.cur ? st.cur : rig.anim;
-    sample(cur, st.cur ? st.t : 0.0f, b);
+    sample(cur, st.cur ? st.sampleTime() : 0.0f, b);
     const std::map<std::string, KfKey>* pose = &b;
     if (st.prev && st.blend < 1) {
         sample(st.prev, st.prevT, a);
@@ -211,7 +265,7 @@ void combatPose(const ActorRig& rig, CombatAnimState& st, std::vector<NifXform>&
     if (st.clip == kClipDeath && st.cur) {
         if (!st.deathFixed) {
             std::map<std::string, KfKey> last;
-            st.cur->sample(st.cur->duration, last);
+            st.cur->sample(st.reverse ? 0.0f : st.cur->duration, last);
             std::vector<NifXform> w;
             PoseFix f2 = rig.fix;
             poseSkeleton(*rig.skeleton, last, w, &f2);
