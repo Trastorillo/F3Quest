@@ -2464,7 +2464,8 @@ void connectGame(App& app) {
     };
     app.game.onPlaced = [&app](uint32_t ref) { app.extras.want(ref); };
     app.game.onMusic = [&app](uint32_t musc) { f3a::scriptMusic(app.esm, musc); };
-    app.game.onExit = [&app] { ANativeActivity_finish(app.android->activity); };
+    // Fin de la historia: a la pantalla de inicio (desde ahí, Partida nueva o Continuar)
+    app.game.onExit = [&app] { javaBool(app, "backToMenu"); };
     app.game.onSetOpenState = [&app](uint32_t ref, bool open) {
         if (app.extras.openRef(ref, open)) return;
         if (app.exterior.active()) {
