@@ -319,6 +319,8 @@ bool CharacterSystem::load(SaveReader& r) {
     menus_.close();
     menuDone_ = nullptr;
     bodyDirty_ = true;
+    dead_ = false;  // se ha cargado otra: ya no está muerto
+    deathLeft_ = deathTime_ = 0;
     return r.ok();
 }
 

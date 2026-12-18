@@ -433,6 +433,50 @@ void CharacterSystem::tick(float dt) {
         modAV(t.ref, t.av, -t.amount);
         temps_.erase(temps_.begin() + long(i));
     }
+    if (dead_) {
+        // Muerto: el fundido sigue y, cuando acaba (o si no se pudo cargar la elegida), el menú para cargar
+        deathTime_ += dt;
+        if (deathLeft_ > 0) deathLeft_ -= dt;
+        else if (menus_.kind() != CharacterMenus::kDeath) openOwnMenu(&CharacterMenus::openDeath);
+    }
+}
+
+// ------------------------------------------------------------------ muerte y pausa
+
+void CharacterSystem::playerDied() {
+    if (dead_) return;
+    dead_ = true;
+    deathLeft_ = 2.5f;
+    deathTime_ = 0;
+    notice("Has muerto");
+    trace("el jugador ha muerto");
+}
+
+float CharacterSystem::deathFade() const {
+    if (!dead_) return 0;
+    return std::min(1.0f, deathTime_ / 2.5f) * 0.85f;
+}
+
+void CharacterSystem::revive() {
+    dead_ = false;
+    deathLeft_ = deathTime_ = 0;
+    restoreAV(kPlayerRef, av::Health, 1e9);
+}
+
+bool CharacterSystem::openPauseMenu() {
+    if (dead_ || menus_.modal()) return false;
+    return openOwnMenu(&CharacterMenus::openPause);
+}
+
+bool CharacterSystem::openOwnMenu(void (CharacterMenus::*openFn)()) {
+    if (menus_.open() || menuDone_) closeMenu();
+    auto open = [this, openFn](std::function<void()> done) {
+        (menus_.*openFn)();
+        menuDone_ = std::move(done);
+        return true;
+    };
+    if (holdWorld && holdWorld(open)) return true;
+    return open(nullptr);
 }
 
 // ------------------------------------------------------------------ menús

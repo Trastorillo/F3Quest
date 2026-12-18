@@ -121,6 +121,17 @@ public:
         std::function<void(const std::string& name)> load;
     } saves;
 
+    // ---- Muerte y pausa (src/world/character.cpp)
+    // La vista abre aquí un menú propio parando el mundo (GameWorld::holdMenu): open recibe a quién avisar al
+    // cerrarlo y devuelve si se ha abierto. Sin ella, o si el mundo no puede, el menú se abre sin parar nada.
+    std::function<bool(const std::function<bool(std::function<void()>)>& open)> holdWorld;
+    void playerDied();             // el combate dice que ha muerto: fundido y, al rato, el menú para cargar
+    bool playerDead() const { return dead_; }
+    float deathFade() const;       // 0-1: cuánto tapa el fundido de la muerte (la vista lo pinta)
+    bool openPauseMenu();          // seguir, guardar o cargar
+    void loadingAfterDeath() { deathLeft_ = 3; }  // si al rato no ha cargado, vuelve el menú
+    void revive();                 // sin partidas: sigue con toda la salud
+
     // ---- Menús
     CharacterMenus& menus() { return menus_; }
     const CharacterMenus& menus() const { return menus_; }
@@ -255,6 +266,9 @@ private:
     bool bodyDirty_ = true;
     void itemEvent(uint32_t ref, uint32_t item, WorldEvents::ItemEvent what);
     bool female_ = false, toddler_ = false, young_ = false;
+    bool dead_ = false;
+    float deathLeft_ = 0, deathTime_ = 0;
+    bool openOwnMenu(void (CharacterMenus::*openFn)());
     const QuestDb* questDb_ = nullptr;
     const std::set<std::pair<uint32_t, uint32_t>>* shown_ = nullptr;
     const std::set<std::pair<uint32_t, uint32_t>>* done_ = nullptr;

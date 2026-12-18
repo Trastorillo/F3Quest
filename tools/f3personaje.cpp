@@ -165,6 +165,25 @@ int personajeCommand(const std::string& cmd, int argc, char** argv) {
                 if (!cs.open(GameMenu::kPipboy, 0, onDone)) { std::printf("no hay Pip-Boy\n"); return 1; }
             } else if (which == "contenedor" && argc > 4) {
                 cs.activate(parseForm(esm, argv[4]));
+            } else if (which == "muerte" || which == "muerte0" || which == "pausa") {
+                // Partidas de mentira: muerte0 es sin ninguna
+                cs.saves.list = [which] {
+                    std::vector<std::pair<std::string, std::string>> l;
+                    if (which != "muerte0") l = {{"auto1", "(AUTO) Refugio 101 N2"}, {"p1", "Megaton N4"}};
+                    return l;
+                };
+                cs.saves.load = [](const std::string& n) { std::printf("  cargar %s\n", n.c_str()); };
+                cs.saves.save = [](const std::string& n) { std::printf("  guardar '%s'\n", n.c_str()); };
+                cs.holdWorld = [&](const std::function<bool(std::function<void()>)>& open) { return open(onDone); };
+                if (which == "pausa") cs.openPauseMenu();
+                else {
+                    cs.damageAV(CharacterSystem::kPlayerRef, av::Health, 1e6);
+                    cs.playerDied();
+                    for (int i = 0; i < 10; ++i) cs.tick(0.1f);
+                    std::printf("fundido al segundo %.2f, menú %s\n", cs.deathFade(), cs.menus().open() ? "abierto" : "aún no");
+                    for (int i = 0; i < 20; ++i) cs.tick(0.1f);
+                    std::printf("fundido a los 3 s %.2f\n", cs.deathFade());
+                }
             } else return 2;
             printScreen(cs.menus().screen());
             for (int a = which == "contenedor" ? 5 : 4; a < argc; ++a) {
@@ -172,6 +191,9 @@ int personajeCommand(const std::string& cmd, int argc, char** argv) {
                 keys(argv[a]);
                 if (!cs.menus().open()) break;
                 printScreen(cs.menus().screen());
+            }
+            if (which.rfind("muerte", 0) == 0) {
+                std::printf("muerto %d; 4 s después: menú %s\n", cs.playerDead(), (cs.tick(4), cs.menus().open()) ? "abierto" : "cerrado");
             }
             printStats(cs, CharacterSystem::kPlayerRef);
             printInventory(cs, CharacterSystem::kPlayerRef);

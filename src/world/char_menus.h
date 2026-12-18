@@ -51,7 +51,9 @@ class CharacterMenus {
 public:
     enum Kind { kNone, kPipBoy, kSpecial, kTags, kContainer,
                 // src/world/player_menus.cpp
-                kLevelUp, kLockpick, kHack, kBarter, kRepair, kWait };
+                kLevelUp, kLockpick, kHack, kBarter, kRepair, kWait,
+                // Al morir (cargar una partida) y de pausa (seguir, guardar, cargar)
+                kDeath, kPause };
     explicit CharacterMenus(CharacterSystem& cs) : cs_(cs) {}
 
     Kind kind() const { return kind_; }
@@ -73,6 +75,10 @@ public:
     void openRepair(uint32_t who);
     void openWait(bool sleeping);
     void openMap();
+    void openDeath();
+    void openPause();
+    // Va delante de la cabeza y no en el antebrazo (muerte y pausa)
+    bool floats() const { return kind_ == kDeath || kind_ == kPause; }
 
     void input(MenuInput in);
     MenuScreen screen() const;
@@ -82,7 +88,7 @@ public:
 
 private:
     enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave,
-                   kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait };
+                   kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive };
     // Páginas del Pip-Boy: ESTADO y DATOS
     enum { kSubStatus, kSubEffects, kSubSpecial, kSubSkills, kSubPerks };
     enum { kSubQuests, kSubMap, kSubNotes, kSubRadio, kSubSaves };
@@ -100,6 +106,8 @@ private:
     void inputLock(MenuInput in, const Row* row);
     bool buildPlayer(MenuScreen& s, std::vector<Row>* rows) const;
     void buildLevel(MenuScreen& s, std::vector<Row>* rows) const;
+    void buildSaves(MenuScreen& s, std::vector<Row>* rows) const;  // muerte y pausa
+    void inputSaves(MenuInput in, const Row* row);
     bool buildPages(MenuScreen& s, std::vector<Row>* rows) const;
     int pointsLeft() const;
     void finishLevel(uint32_t perk);

@@ -122,6 +122,9 @@ void CharacterMenus::openMap() {
     touch();
 }
 
+void CharacterMenus::openDeath() { start(kDeath, 0); }
+void CharacterMenus::openPause() { start(kPause, 0); }
+
 // ------------------------------------------------------------------ pulsaciones
 
 // true: lo ha atendido un menú de aquí
@@ -242,7 +245,39 @@ bool CharacterMenus::inputPlayer(MenuInput in, const Row* row) {
             }
             return true;
         }
+        case kDeath:
+        case kPause: inputSaves(in, row); return true;
         default: return false;
+    }
+}
+
+// Muerte y pausa: seguir, guardar, cargar una partida de la lista o, si no hay ninguna, seguir con vida
+void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
+    if (in == MenuInput::Back) {
+        if (kind_ == kPause) cs_.closeMenu();  // al morir no hay vuelta atrás
+        return;
+    }
+    if (in != MenuInput::Accept || !row) return;
+    switch (row->kind) {
+        case kRowResume: cs_.closeMenu(); break;
+        case kRowSave:
+            cs_.closeMenu();
+            if (cs_.saves.save) cs_.saves.save("");
+            break;
+        case kRowLoad: {
+            if (!cs_.saves.list || !cs_.saves.load) return;
+            auto all = cs_.saves.list();
+            if (size_t(row->index) >= all.size()) return;
+            cs_.closeMenu();
+            cs_.loadingAfterDeath();
+            cs_.saves.load(all[size_t(row->index)].first);
+            break;
+        }
+        case kRowRevive:
+            cs_.closeMenu();
+            cs_.revive();
+            break;
+        default: break;
     }
 }
 
@@ -404,11 +439,33 @@ bool CharacterMenus::buildPlayer(MenuScreen& s, std::vector<Row>* rows) const {
             s.footer = "STICK: HORAS   A: EMPEZAR   B: CERRAR";
             return true;
         }
+        case kDeath:
+        case kPause: buildSaves(s, rows); return true;
         default: break;
     }
     if (kind_ != kPipBoy) return false;
     (void)db;
     return false;
+}
+
+void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
+    const bool dead = kind_ == kDeath;
+    s.title = dead ? "HAS MUERTO" : "PAUSA";
+    if (!dead) ADD_ROW((MenuLine{"CONTINUAR", ""}), (Row{kRowResume, 0, 0}));
+    if (!dead && cs_.saves.save) ADD_ROW((MenuLine{"GUARDAR LA PARTIDA", ""}), (Row{kRowSave, 0, 0}));
+    std::vector<std::pair<std::string, std::string>> all;
+    if (cs_.saves.list && cs_.saves.load) all = cs_.saves.list();
+    if (!all.empty()) s.lines.push_back({dead ? "CARGAR:" : "CARGAR UNA PARTIDA:", "", false});
+    for (size_t i = 0; i < all.size(); ++i) {
+        MenuLine l{all[i].second, i == 0 ? "ÚLTIMA" : ""};
+        l.indent = 1;
+        ADD_ROW(l, (Row{kRowLoad, 0, int(i)}));
+    }
+    if (dead && all.empty()) {
+        s.lines.push_back({"NO HAY PARTIDAS GUARDADAS", "", false});
+        ADD_ROW((MenuLine{"SEGUIR AQUÍ", ""}), (Row{kRowRevive, 0, 0}));
+    }
+    s.footer = dead ? "STICK: ELEGIR   A: ACEPTAR" : "STICK: ELEGIR   A: ACEPTAR   B: SEGUIR";
 }
 
 void CharacterMenus::buildLevel(MenuScreen& s, std::vector<Row>* rows) const {

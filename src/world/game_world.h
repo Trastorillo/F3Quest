@@ -207,6 +207,15 @@ public:
     // El jugador abre el Pip-Boy (B): pasa por el enchufe del personaje y el mundo va en MenuMode.
     // false si no se puede (no lo lleva, es un bebé o ya hay un menú abierto).
     bool openPipBoy();
+    // Un menú propio de la vista o del personaje (muerte, pausa) que para el mundo hasta que avise con done.
+    // false si ya hay uno de los enchufes abierto.
+    template <class Open>
+    bool holdMenu(const Open& open) {
+        if (hookMenu_) return false;
+        hookMenu_ = true;
+        if (!open([this]() { hookMenu_ = false; })) hookMenu_ = false;
+        return hookMenu_;
+    }
     const QuestDb& questDb() const { return db_; }
     // Mueble libre (FURN, nadie sentado) más cercano a pos dentro de r unidades, en la celda del jugador; 0 si no hay
     uint32_t freeFurnitureNear(const float pos[3], float r);
