@@ -24,3 +24,5 @@ F3Quest no existiría sin el trabajo de estos proyectos. Este texto va también 
 - [OpenXR SDK](https://github.com/KhronosGroup/OpenXR-SDK) de Khronos Group: el cargador de OpenXR (Apache 2.0).
 - [stb_vorbis](https://github.com/nothings/stb) de Sean Barrett: decodificación de OGG (dominio público / MIT).
 - [dr_mp3](https://github.com/mackron/dr_libs) de David Reid: decodificación de MP3 (dominio público / MIT-0).
+- [FFmpeg](https://ffmpeg.org) 7.1.1: solo el lector de vídeos Bink, sin modificar, como bibliotecas compartidas
+  (LGPL 2.1 o posterior). Código fuente y cómo compilarlas: `third_party/ffmpeg_7.1.1_bink/LEEME.md`.

@@ -10,7 +10,10 @@
 
 namespace f3 {
 class EsmFile;
-namespace audio { struct Pcm; }
+namespace audio {
+class Stream;
+struct Pcm;
+}
 }
 
 namespace f3a {
@@ -52,5 +55,7 @@ float radioVoice(const std::string& folder, const std::string& suffix);
 bool radioSong(const f3::EsmFile& esm, uint32_t sounFormId);
 bool radioBusy();
 void radioStop();
+// Sonido de un vídeo, por el canal de la música (nullptr: lo quita)
+void videoSound(std::unique_ptr<f3::audio::Stream> s);
 
 }  // namespace f3a

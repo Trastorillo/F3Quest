@@ -208,6 +208,12 @@ void update(float dt) {
     if (g) g->world->update(dt);
 }
 
+void videoSound(std::unique_ptr<f3::audio::Stream> s) {
+    if (!g) return;
+    if (s) g->mixer->playMusic(std::move(s), 1.0f, 0.1f);
+    else g->mixer->stopMusic(0.3f);
+}
+
 void sky(float hour, uint32_t weatherClass, uint32_t weatherLoopSound) {
     if (!g || !g->files.archiveCount()) return;
     g->world->setSky(hour, weatherClass);
