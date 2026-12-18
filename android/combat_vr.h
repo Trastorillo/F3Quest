@@ -4,6 +4,8 @@
 //   - Pinta las armas de los personajes (en la mano o en la funda), los fogonazos y los impactos con los modelos del
 //     juego (NAM1 del proyectil, MODL del IPCT), la sangre, las trazadoras, y tiñe la vista de rojo al recibir daño.
 //   - Da la pose de los personajes que el combate anima (correr, atacar, caer muertos).
+//   - V.A.T.S.: marca las partes del cuerpo de los blancos y pone un cartel con su probabilidad y los puntos de acción.
+//   - Granadas y misiles en vuelo, minas, casquillos, muñones, montones de ceniza; bolas de fuego de las explosiones.
 // main.cpp la llama; ver la lista de llamadas en combat_vr.cpp (arriba del todo).
 #pragma once
 #include <cstdint>
@@ -33,6 +35,8 @@ struct CombatVrInput {
     float trigger = 0;            // gatillo derecho (0-1)
     bool triggerBlocked = false;  // el gatillo apunta a una puerta o a un objeto que se usa
     bool reload = false;          // X (con el Pip-Boy cerrado)
+    bool vats = false;            // gatillo izquierdo: entra en V.A.T.S. y, con disparos en la cola, los dispara
+    float stick[2] = {0, 0};      // stick derecho (en V.A.T.S. cambia de blanco y de parte)
 };
 
 class CombatVr {
@@ -62,6 +66,10 @@ public:
     float reloadProgress() const;
     // ¿El arma dispara con el gatillo? (true: el gatillo no debe abrir puertas mientras se apunta a un enemigo)
     bool weaponReady() const;
+    // V.A.T.S.: el mundo va a esta velocidad (main.cpp multiplica el dt del reloj de las animaciones) y, mientras está
+    // activo, los sticks no mueven ni giran al jugador
+    float timeScale() const;
+    bool vatsActive() const;
 
     void initGl();
     // Por ojo, después de pintar la escena: efectos en el mundo (worldToClip = proyección · vista · mundo->STAGE)
@@ -75,6 +83,7 @@ public:
 
 private:
     void drawModel(const void* gpuModel, const float worldToClip[16], const float model[16], int mode, const float tint[4]);
+    void drawVatsPanel(const float worldToClip[16], const float eyeWorld[3]);
     struct Impl;
     std::unique_ptr<Impl> d;
 };

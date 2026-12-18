@@ -1438,6 +1438,11 @@ void GameWorld::openHookMenu(GameMenu menu, int arg, const std::string& title, c
 uint32_t GameWorld::placeAtMe(uint32_t at, uint32_t base, int count) {
     RefState* a = ref(at);
     if (!a) return 0;
+    // Una explosión no es una referencia: la hace el combate
+    if (const Record* b = esm_.byFormId(base); b && b->type == fourcc("EXPL")) {
+        for (int i = 0; i < count; ++i) hooks_.combat->explode(base, a->pos, at);
+        return 0;
+    }
     uint32_t last = 0;
     for (int i = 0; i < count; ++i) {
         RefState s;

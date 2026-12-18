@@ -21,6 +21,7 @@
 #include "world/cell.h"
 #include "world/collision.h"
 #include "world/combat_anim.h"
+#include "world/combat_body.h"
 #include "world/hooks.h"
 #include "world/weapon.h"
 
@@ -33,7 +34,8 @@ const char* bodyPartName(int part);
 
 // Efecto visible de corta vida (lo pinta la vista: android/combat_vr)
 struct CombatEffect {
-    enum Kind { kMuzzleFlash, kImpact, kBlood, kTracer } kind = kImpact;
+    // kExplosion: bola de fuego (size: radio); kMarker: luz pequeña (minas: roja; V.A.T.S.: verde)
+    enum Kind { kMuzzleFlash, kImpact, kBlood, kTracer, kExplosion, kMarker } kind = kImpact;
     float pos[3] = {0, 0, 0};
     float dir[3] = {0, 0, 1};  // fogonazo: hacia donde dispara; impacto: normal
     float end[3] = {0, 0, 0};  // trazadora: punto final
@@ -43,9 +45,12 @@ struct CombatEffect {
     // la vista pinta una mancha
     std::string model;
     bool bug = false;          // sangre de bicho (otra textura de respaldo)
+    float color[3] = {1, 0.2f, 0.1f};  // kMarker
 };
 
-// Arma que lleva un personaje, para pintarla: modelo del WEAP y dónde está (en la mano o en la funda)
+// Arma que lleva un personaje, para pintarla: modelo del WEAP y dónde está (en la mano o en la funda). También lo
+// demás que el combate pinta con un modelo del juego: granadas y misiles en vuelo, minas que pone el jugador,
+// muñones de los miembros cortados y montones de ceniza.
 struct HeldWeapon {
     const CellScene* scene = nullptr;
     std::string model;         // MODL del arma ("Weapons\1HandPistol\10mmPistol.NIF")
@@ -64,6 +69,8 @@ struct PlayerCombatInput {
     float trigger = 0;              // gatillo derecho 0-1
     bool triggerBlocked = false;    // el gatillo está activando algo (puerta, objeto): no dispara
     bool reload = false;            // X
+    bool vats = false;              // botón de V.A.T.S. (gatillo izquierdo)
+    float stick[2] = {0, 0};        // stick derecho (en V.A.T.S. elige blanco y parte)
 };
 
 // Un personaje o criatura de la celda del jugador, con lo que el combate sabe de él
@@ -123,6 +130,21 @@ struct Combatant {
     bool off = false;                // desactivado (Disable) o escondido: ni pelea ni se le da
     float modelHeight = 120;         // alto del modelo sin escalar (para la vuelta de las criaturas)
     float scale = 1;
+    // Partes del cuerpo (BPTD): tullidas (limb[] a 0), cortadas o reventadas
+    std::shared_ptr<const BodyPartData> bodyParts;
+    uint32_t limbsGone = 0;          // un bit por GameLimb
+    int lastHitLimb = -1, killLimb = -1;
+    float lastDamage = 0;
+    uint32_t lastWeapon = 0;
+    bool lastCrit = false, lastExplosive = false;
+    uint8_t crippledSaid = 0;        // partes tullidas ya contadas en el registro
+    bool vatsTarget = true;          // SetVATSTarget
+    float push[2] = {0, 0};          // empujón (PushActorAway, explosiones): unidades/s, se frena solo
+    float pushTime = 0;
+    bool ashed = false;              // hecho ceniza o baba (no se pinta su cuerpo)
+    std::string ashModel;
+    std::vector<HeldWeapon> gore;    // muñones (se colocan al posarlo)
+    bool crippled(int part) const { return limb[part] <= 0; }
 };
 
 class CombatWorld : public CombatHooks {
@@ -156,6 +178,15 @@ public:
     bool isRestrained(uint32_t actor) override;
     void fireWeapon(uint32_t actor, uint32_t weapon, uint32_t target) override;
     void playerDies() override;
+    int vatsMode() override { return vatsMode_; }
+    void setVatsTarget(uint32_t ref, bool on) override;
+    bool isLimbGone(uint32_t ref, int limb) override;
+    int hitLocation(uint32_t ref) override;
+    int killingBlowLimb(uint32_t ref) override;
+    void pushActorAway(uint32_t ref, uint32_t from, float force) override;
+    void attachAshPile(uint32_t ref, uint32_t base) override;
+    void disableAllMines(uint32_t ref) override;
+    void explode(uint32_t expl, const float pos[3], uint32_t owner) override;
     void save(SaveWriter& w) override;  // src/world/savegame.cpp
     bool load(SaveReader& r) override;
 
@@ -195,6 +226,56 @@ public:
     float playerReloadProgress() const;
     // El jugador está dando un golpe con un arma de cuerpo a cuerpo (los que pelean con porra se cubren)
     bool playerSwinging() const { return swingLeft_ > 0; }
+
+    // --- V.A.T.S. (combat_vats.cpp). Con el botón se entra (el mundo se para: timeScale 0), se elige blanco y parte
+    // apuntando o con el stick, el gatillo pone disparos en la cola (cuestan puntos de acción) y el botón otra vez
+    // los dispara a cámara lenta. Sin cola, el botón sale.
+    struct VatsPart {
+        int limb = 0;           // GameLimb
+        std::string name;
+        float chance = 0;       // 0-1
+        float pos[3] = {0, 0, 0};
+    };
+    struct VatsTarget {
+        uint32_t ref = 0;
+        std::string name;
+        float dist = 0;
+        std::vector<VatsPart> parts;
+    };
+    struct VatsShot {
+        uint32_t ref = 0;
+        int limb = 0;
+        float chance = 0, cost = 0;
+    };
+    bool vatsEnter();                   // false (y lo dice el registro): sin arma, sin blancos o sin puntos
+    void vatsCancel();
+    void vatsSelect(int dTarget, int dPart);
+    bool vatsAddShot();                 // al blanco y parte elegidos; false si no llegan los puntos
+    void vatsExecute();
+    const std::vector<VatsTarget>& vatsTargets() const { return vatsTargets_; }
+    int vatsTargetIndex() const { return vatsT_; }
+    int vatsPartIndex() const { return vatsP_; }
+    const std::vector<VatsShot>& vatsShots() const { return vatsShots_; }
+    float actionPoints() const;
+    float maxActionPoints() const;
+    float vatsPointsLeft() const;       // puntos menos los de la cola
+    // Velocidad del mundo: 1 normal, 0 eligiendo en V.A.T.S., 0.3 disparando (main.cpp multiplica dt)
+    float timeScale() const { return vatsMode_ == 1 ? 0.0f : vatsMode_ == 2 ? 0.3f : 1.0f; }
+
+    // --- Explosivos (combat_explosive.cpp)
+    struct Mine {
+        CellScene* scene = nullptr;
+        int placement = -1;              // la del mundo; -1: la ha puesto el jugador (la pinta el combate)
+        uint32_t ref = 0, owner = 0;
+        WeaponStats weapon;
+        float pos[3] = {0, 0, 0};
+        float armTime = 0;               // segundos hasta que se arma (las que pone el jugador)
+        float alarm = -1;                // >= 0: pita y explota cuando llega a 0
+        float blink = 0;
+        bool off = false;                // desactivada (DisableAllMines o recogida)
+    };
+    const std::vector<Mine>& mines() const { return mines_; }
+    int explosions() const { return explosionCount_; }
 
     // --- Salida (sonidos, vibración, que el mundo sepa que alguien se movió)
     std::function<void(uint32_t soun, const float* pos)> onSound;    // pos nullptr: 2D
@@ -253,6 +334,10 @@ private:
         float gravity;
         uint32_t owner, weapon, impactData;
         float damage, critDamage, critChance, limbMult;
+        uint32_t explosion = 0;      // EXPL al tocar algo (misiles) o al acabarse el tiempo (granadas)
+        bool bounce = false;         // granada: rebota y explota por tiempo
+        std::string model;           // se pinta (granadas, misiles)
+        float spin = 0;
     };
     struct StatsCache;
     void loadStats(Combatant& c, const Record& base);
@@ -290,6 +375,36 @@ private:
     void rebuildIndex();
     void setupHolster(Combatant& c, const ActorRig& rig);
     void restWorld(const Combatant& c, std::vector<NifXform>& world);
+    // Pose actual de un personaje (mundo del actor) y su esqueleto; false si no tiene
+    bool poseOf(const Combatant& c, std::vector<NifXform>& world, const ActorRig** rig) const;
+    // Posición en el mundo de un hueso del personaje (por nombre)
+    bool bonePos(const Combatant& c, const std::string& node, float out[3]) const;
+    // Quita del dibujo los miembros cortados (escala 0 desde su hueso) o todo el cuerpo (ceniza)
+    void hideGone(const Combatant& c, const ActorRig& rig, std::vector<NifXform>& world) const;
+    // Partes que se cortan o revientan al morir (según el último golpe)
+    void dismember(Combatant& v);
+    void loseLimb(Combatant& v, const BodyPartDef& part, bool exploded);
+    // Empujón desde src (explosión, PushActorAway): sale despedido y, si está vivo, cae y se levanta
+    void pushFrom(Combatant& c, const float src[3], float force);
+    // V.A.T.S.
+    void vatsInput(const PlayerCombatInput& in);
+    void vatsBuild();
+    void vatsTick(float dt);
+    void vatsFire(const VatsShot& s);
+    float vatsChance(const Combatant& c, const BodyPartDef& part, float dist) const;
+    void spendActionPoints(float n);
+    // Explosivos
+    void registerMines(CellScene* scene);
+    void updateExplosives(float dt);
+    // harm false: solo se ve y se oye (los restos de un miembro que revienta)
+    void explodeAt(uint32_t expl, const float pos[3], uint32_t owner, uint32_t weapon, bool harm = true);
+    // Casquillo que sale del arma del jugador
+    void ejectCasing(const float from[3], const float aim[3]);
+    void playerThrow(float dt);
+    void dropMine();
+    // Avanza un proyectil; true si hay que quitarlo
+    bool flyProjectile(Projectile& p, float dt);
+    const ExplosionStats* explosionStats(uint32_t id);
     int playerAmmoCount() const;
     void useAmmo(int n);
 
@@ -328,6 +443,35 @@ private:
     bool swingHit_ = false;
     float swingSpeed_ = 0;
     float recoil_ = 0;
+    // V.A.T.S.
+    int vatsMode_ = 0;
+    std::vector<VatsTarget> vatsTargets_;
+    int vatsT_ = 0, vatsP_ = 0;
+    std::vector<VatsShot> vatsShots_;
+    float vatsTimer_ = 0;
+    bool vatsWas_ = false, vatsTrigWas_ = false;
+    float stickWas_[2] = {0, 0};
+    int pointedT_ = -1, pointedP_ = -1;    // lo último que se señaló con el arma
+    float ownAp_ = -1;                     // sin ActorHooks (f3info)
+    std::set<uint32_t> noVats_;
+    // Explosivos y cuerpos
+    std::vector<Mine> mines_;
+    std::map<uint32_t, ExplosionStats> explosionCache_;
+    std::map<uint32_t, std::shared_ptr<const BodyPartData>> bodyCache_;
+    int explosionCount_ = 0;
+    bool explosiveHit_ = false;            // el daño que se aplica ahora viene de una explosión
+    bool holdThrow_ = false;
+    float gripHist_[4][3] = {};
+    float gripDt_[4] = {};
+    int gripN_ = 0;
+    int ownThrown_ = -1;  // granadas o minas propias sin ActorHooks (f3info): -1 sin límite
+    struct Casing {
+        float pos[3], vel[3];
+        float life, spin;
+        std::string model;
+        bool rest = false;
+    };
+    std::vector<Casing> casings_;
 };
 
 }  // namespace f3

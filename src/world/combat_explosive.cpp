@@ -1,0 +1,438 @@
+// Explosivos: explosiones con daño en área (EXPL), granadas que se lanzan con el mando, minas (las del mundo y las
+// que pone el jugador), misiles que explotan al tocar algo, y los casquillos que suelta el arma del jugador.
+// Ver combat.h (CombatWorld, "Explosivos").
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+
+#include "world/combat.h"
+
+namespace f3 {
+namespace {
+
+float len3(const float* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+
+// Matriz de columnas: eje Y del modelo hacia fwd, girado spin radianes alrededor de él
+void orientY(const float pos[3], const float fwdIn[3], float spin, float m[16]) {
+    float f[3] = {fwdIn[0], fwdIn[1], fwdIn[2]};
+    float l = len3(f);
+    if (l < 1e-4f) f[0] = 0, f[1] = 1, f[2] = 0, l = 1;
+    for (float& v : f) v /= l;
+    float up[3] = {0, 0, 1};
+    if (std::fabs(f[2]) > 0.95f) up[0] = 1, up[2] = 0;
+    float x[3] = {f[1] * up[2] - f[2] * up[1], f[2] * up[0] - f[0] * up[2], f[0] * up[1] - f[1] * up[0]};
+    float xl = len3(x);
+    for (float& v : x) v /= xl;
+    float z[3] = {x[1] * f[2] - x[2] * f[1], x[2] * f[0] - x[0] * f[2], x[0] * f[1] - x[1] * f[0]};
+    const float c = std::cos(spin), s = std::sin(spin);
+    float xr[3], zr[3];
+    for (int k = 0; k < 3; ++k) xr[k] = x[k] * c + z[k] * s, zr[k] = z[k] * c - x[k] * s;
+    float out[16] = {xr[0], xr[1], xr[2], 0, f[0], f[1], f[2], 0, zr[0], zr[1], zr[2], 0, pos[0], pos[1], pos[2], 1};
+    std::memcpy(m, out, sizeof(out));
+}
+
+std::string lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+}  // namespace
+
+const ExplosionStats* CombatWorld::explosionStats(uint32_t id) {
+    if (!id) return nullptr;
+    auto it = explosionCache_.find(id);
+    if (it == explosionCache_.end()) {
+        ExplosionStats x;
+        if (!readExplosion(esm_, id, x)) x.formId = 0;
+        it = explosionCache_.emplace(id, std::move(x)).first;
+    }
+    return it->second.formId ? &it->second : nullptr;
+}
+
+void CombatWorld::explode(uint32_t expl, const float pos[3], uint32_t owner) { explodeAt(expl, pos, owner, 0); }
+
+void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, uint32_t weapon, bool harm) {
+    const ExplosionStats* x = explosionStats(expl);
+    if (!x) return;
+    float up[3] = {0, 0, 1};
+    const float radius = std::max(x->radius, 1.0f);
+    effect(CombatEffect::kExplosion, pos, up, harm ? 1.1f : 0.6f, std::max(20.0f, radius * (harm ? 0.45f : 0.2f))).model = x->model;
+    sound(x->sound, pos);
+    if (x->sound2) sound(x->sound2, pos);
+    if (!harm) return;
+    ++explosionCount_;
+    {
+        // Quién está cerca (para el registro)
+        std::string near;
+        for (const Combatant& c : actors_) {
+            if (c.off || c.ashed) continue;
+            float d[3] = {c.pos[0] - pos[0], c.pos[1] - pos[1], c.pos[2] + c.height * 0.5f - pos[2]};
+            if (len3(d) < radius * 2) near += " " + c.edid + " a " + std::to_string(int(len3(d)));
+        }
+        say("  explosión " + x->edid + " (daño " + std::to_string(int(x->damage)) + ", radio " + std::to_string(int(radius)) +
+            ") en (" + std::to_string(int(pos[0])) + ", " + std::to_string(int(pos[1])) + ", " + std::to_string(int(pos[2])) +
+            ")" + (near.empty() ? std::string() : ":" + near));
+    }
+    float from[3] = {pos[0], pos[1], pos[2] + 8};
+    explosiveHit_ = true;
+    for (size_t i = 0; i < actors_.size(); ++i) {
+        Combatant& c = actors_[i];
+        if (c.off || c.ashed) continue;
+        float center[3] = {c.pos[0], c.pos[1], c.pos[2] + c.height * 0.5f};
+        float d[3] = {center[0] - pos[0], center[1] - pos[1], center[2] - pos[2]};
+        float dist = std::max(0.0f, len3(d) - c.radius);
+        if (dist > radius) continue;
+        float f = 1.0f - dist / radius * 0.7f;  // en el borde, el 30 %
+        if (!clearLine(from, center)) f *= 0.3f;
+        if (x->force > 0) pushFrom(c, pos, x->force * f);
+        if (c.state == Combatant::kDead) continue;
+        float limb = 1;
+        float dmg = x->damage * f;
+        if (actors) dmg = strike(owner, c.ref, weapon, false, dmg, 0, 0, limb);
+        // Las piernas y los brazos también sufren
+        for (int k = kPartLeftArm; k < kPartCount; ++k)
+            c.limb[k] = std::max(0.0f, c.limb[k] - dmg * 50.0f / std::max(c.maxHealth, 1.0f));
+        applyDamage(c, dmg, kPartTorso, owner, weapon, 1);
+    }
+    explosiveHit_ = false;
+    // El jugador
+    if (haveInput_ && !playerDead_) {
+        float center[3] = {input_.feet[0], input_.feet[1], input_.feet[2] + 60};
+        float d[3] = {center[0] - pos[0], center[1] - pos[1], center[2] - pos[2]};
+        float dist = std::max(0.0f, len3(d) - CollisionWorld::kRadius);
+        if (dist < radius) {
+            float f = 1.0f - dist / radius * 0.7f;
+            if (!clearLine(from, center)) f *= 0.3f;
+            float dmg = x->damage * f;
+            if (actors) {
+                float limb = 1;
+                dmg = strike(owner, kHookPlayerRef, weapon, false, dmg, 0, 0, limb);
+            }
+            damagePlayer(dmg, owner, weapon);
+            if (onHaptic) onHaptic(1.0f, 0.4f);
+        } else if (dist < radius * 4 && onHaptic) {
+            onHaptic(0.4f, 0.2f);  // se nota de lejos
+        }
+    }
+    // Las minas de alrededor saltan también
+    for (Mine& m : mines_) {
+        if (m.off || m.alarm >= 0) continue;
+        float d[3] = {m.pos[0] - pos[0], m.pos[1] - pos[1], m.pos[2] - pos[2]};
+        if (len3(d) < radius * 0.8f) m.alarm = 0.15f + rnd() * 0.2f;
+    }
+}
+
+// ------------------------------------------------------------------ minas
+
+void CombatWorld::registerMines(CellScene* scene) {
+    for (size_t pi = 0; pi < scene->placements.size(); ++pi) {
+        const Placement& p = scene->placements[pi];
+        if (p.actor || !p.baseId) continue;
+        const Record* r = esm_.byFormId(p.baseId);
+        if (!r || r->type != fourcc("WEAP")) continue;
+        Mine m;
+        if (!readWeapon(esm_, p.baseId, m.weapon) || !m.weapon.mine()) continue;
+        m.scene = scene;
+        m.placement = int(pi);
+        m.ref = p.refId;
+        m.pos[0] = p.m[12], m.pos[1] = p.m[13], m.pos[2] = p.m[14];
+        mines_.push_back(std::move(m));
+    }
+}
+
+void CombatWorld::disableAllMines(uint32_t ref) {
+    (void)ref;
+    int n = 0;
+    for (Mine& m : mines_)
+        if (!m.off) m.off = true, ++n;
+    say("  DisableAllMines: " + std::to_string(n) + " minas");
+}
+
+void CombatWorld::dropMine() {
+    const WeaponStats& w = playerWeapon_;
+    const bool pressed = input_.trigger > 0.55f && !input_.triggerBlocked;
+    const bool edge = pressed && !triggerWas_;
+    triggerWas_ = pressed;
+    if (!edge || shotCd_ > 0) return;
+    const int have = actors ? actors->itemCount(kHookPlayerRef, w.formId) : ownThrown_;
+    if (have == 0) return;
+    shotCd_ = 0.8f;
+    Mine m;
+    m.weapon = w;
+    m.owner = kHookPlayerRef;
+    float fx = input_.aim[0], fy = input_.aim[1];
+    float l = std::max(0.01f, std::sqrt(fx * fx + fy * fy));
+    m.pos[0] = input_.feet[0] + fx / l * 50, m.pos[1] = input_.feet[1] + fy / l * 50, m.pos[2] = input_.feet[2];
+    float z;
+    if (groundAt(m.pos[0], m.pos[1], m.pos[2] + 60, m.pos[2] - 200, z)) m.pos[2] = z;
+    m.armTime = 2.0f;
+    mines_.push_back(m);
+    if (actors) actors->removeItem(kHookPlayerRef, w.formId, 1, true);
+    else if (ownThrown_ > 0) --ownThrown_;
+    sound(w.soundEquip, m.pos);
+    say("  el jugador pone una mina (" + w.edid + ")");
+}
+
+// ------------------------------------------------------------------ granadas
+
+void CombatWorld::playerThrow(float dt) {
+    // Historial de la empuñadura para la velocidad de la mano
+    for (int i = 3; i > 0; --i) {
+        std::memcpy(gripHist_[i], gripHist_[i - 1], sizeof(gripHist_[i]));
+        gripDt_[i] = gripDt_[i - 1];
+    }
+    std::memcpy(gripHist_[0], input_.grip, sizeof(gripHist_[0]));
+    gripDt_[0] = dt;
+    gripN_ = std::min(gripN_ + 1, 4);
+    const WeaponStats& w = playerWeapon_;
+    const bool pressed = input_.trigger > 0.55f && !input_.triggerBlocked && input_.weaponPose;
+    const int have = actors ? actors->itemCount(kHookPlayerRef, w.formId) : ownThrown_;
+    if (pressed && !holdThrow_ && have != 0 && shotCd_ <= 0) holdThrow_ = true;
+    if (pressed || !holdThrow_) return;
+    // Al soltar el gatillo sale con la velocidad de la mano
+    holdThrow_ = false;
+    shotCd_ = 0.6f;
+    float v[3] = {0, 0, 0};
+    float span = 0;
+    for (int i = 0; i + 1 < gripN_; ++i) span += gripDt_[i];
+    if (gripN_ >= 2 && span > 1e-3f)
+        for (int k = 0; k < 3; ++k) v[k] = (gripHist_[0][k] - gripHist_[gripN_ - 1][k]) / span * 1.6f;
+    float sp = len3(v);
+    if (sp < 250) {  // sin gesto (f3info o la mano quieta): hacia donde apunta, un poco hacia arriba
+        for (int k = 0; k < 3; ++k) v[k] = input_.aim[k] * 650;
+        v[2] += 180;
+        sp = len3(v);
+    }
+    const float most = std::max(600.0f, w.projectile.speed * 1.5f);
+    if (sp > most)
+        for (float& c : v) c *= most / sp;
+    Projectile p;
+    std::memcpy(p.pos, input_.weaponPose ? input_.grip : input_.eye, sizeof(p.pos));
+    std::memcpy(p.vel, v, sizeof(p.vel));
+    p.gravity = w.projectile.gravity > 0 ? w.projectile.gravity : 1.0f;
+    p.life = w.projectile.timer > 0.2f ? w.projectile.timer : 3.0f;
+    p.owner = kHookPlayerRef, p.weapon = w.formId, p.impactData = w.impactData;
+    p.damage = float(w.damage), p.critDamage = 0, p.critChance = 0, p.limbMult = 1;
+    p.explosion = w.projectile.explosionId;
+    p.bounce = true;
+    p.model = !w.projectile.model.empty() ? w.projectile.model : w.model;
+    projectiles_.push_back(p);
+    if (actors) actors->removeItem(kHookPlayerRef, w.formId, 1, true);
+    else if (ownThrown_ > 0) --ownThrown_;
+    sound(w.soundSwingOrEmpty ? w.soundSwingOrEmpty : w.soundShoot3D, input_.grip);
+    if (onHaptic) onHaptic(0.5f, 0.05f);
+    say("  el jugador lanza " + w.edid + " a " + std::to_string(int(len3(v))) + " u/s");
+}
+
+// ------------------------------------------------------------------ proyectiles
+
+bool CombatWorld::flyProjectile(Projectile& p, float dt) {
+    float from[3] = {p.pos[0], p.pos[1], p.pos[2]};
+    p.vel[2] -= p.gravity * CollisionWorld::kGravity * dt;
+    for (int k = 0; k < 3; ++k) p.pos[k] += p.vel[k] * dt;
+    p.life -= dt;
+    p.spin += dt * 9.0f;
+    float d[3] = {p.pos[0] - from[0], p.pos[1] - from[1], p.pos[2] - from[2]};
+    float l = len3(d);
+    if (l > 1e-3f)
+        for (float& v : d) v /= l;
+    if (p.bounce) {
+        // Granada: rebota en lo que toca y explota por tiempo
+        CollisionWorld::RayHit h;
+        if (l > 1e-3f && rayWorld(from, d, l + 2, h)) {
+            for (int k = 0; k < 3; ++k) p.pos[k] = from[k] + d[k] * std::max(0.0f, h.t - 1.5f);
+            float vn = p.vel[0] * h.n[0] + p.vel[1] * h.n[1] + p.vel[2] * h.n[2];
+            for (int k = 0; k < 3; ++k) p.vel[k] = (p.vel[k] - 2 * vn * h.n[k]) * 0.4f;
+            if (len3(p.vel) < 60 && h.n[2] > 0.6f) p.vel[0] = p.vel[1] = p.vel[2] = 0, p.gravity = 0;
+        }
+        for (const Combatant& c : actors_) {
+            if (c.off || c.ref == p.owner) continue;
+            float dx = p.pos[0] - c.pos[0], dy = p.pos[1] - c.pos[1];
+            if (dx * dx + dy * dy < c.radius * c.radius && p.pos[2] > c.pos[2] && p.pos[2] < c.pos[2] + c.height)
+                for (float& v : p.vel) v *= 0.2f;
+        }
+        if (p.life <= 0) {
+            explodeAt(p.explosion, p.pos, p.owner, p.weapon);
+            return true;
+        }
+        return false;
+    }
+    if (p.explosion) {
+        // Misil: explota en lo primero que toca (pared, personaje o el jugador)
+        float best = l;
+        bool hit = false;
+        CollisionWorld::RayHit h;
+        if (l > 1e-3f && rayWorld(from, d, l, h)) best = h.t, hit = true;
+        for (Combatant& c : actors_) {
+            if (c.off || c.ref == p.owner || c.state == Combatant::kDead) continue;
+            float t;
+            int part;
+            if (l > 1e-3f && hitBones(c, from, d, best, 1.3f, t, part) && t < best) best = t, hit = true;
+        }
+        if (p.owner != kHookPlayerRef && haveInput_) {
+            float c[3] = {input_.feet[0], input_.feet[1], input_.feet[2] + 60};
+            float w[3] = {c[0] - from[0], c[1] - from[1], c[2] - from[2]};
+            float t = std::clamp(w[0] * d[0] + w[1] * d[1] + w[2] * d[2], 0.0f, best);
+            float q[3] = {from[0] + d[0] * t - c[0], from[1] + d[1] * t - c[1], from[2] + d[2] * t - c[2]};
+            if (len3(q) < 45) best = t, hit = true;
+        }
+        if (hit || p.life <= 0) {
+            float at[3] = {from[0] + d[0] * best, from[1] + d[1] * best, from[2] + d[2] * best};
+            if (!hit) std::memcpy(at, p.pos, sizeof(at));
+            explodeAt(p.explosion, at, p.owner, p.weapon);
+            return true;
+        }
+        return false;
+    }
+    bool hit = false;
+    if (l > 1e-3f) hit = traceShot(from, d, l, p.owner, p.weapon, p.damage, p.critDamage, p.critChance, p.limbMult, p.impactData);
+    return hit || p.life <= 0;
+}
+
+// ------------------------------------------------------------------ casquillos
+
+void CombatWorld::ejectCasing(const float from[3], const float aim[3]) {
+    const WeaponStats& w = playerWeapon_;
+    if (!w.usesAmmo() || w.anim == kAnimPistolEnergy || w.anim == kAnimRifleEnergy || w.anim == kAnimLauncher) return;
+    const std::string e = lower(w.edid);
+    std::string model;
+    if (e.find("shotgun") != std::string::npos) model = "Projectiles\\ShotgunShellCasing.NIF";
+    else if (e.find("minigun") != std::string::npos) model = "Weapons\\2HandHandle\\MinigunShellCasing.NIF";
+    else if (e.find("lincoln") != std::string::npos) model = "Weapons\\2HandRifle\\LincolnRifleCasing.NIF";
+    else if (w.anim == kAnimRifleAutomatic) model = "Weapons\\2HandAutomatic\\AssaultRifleShellCasing.NIF";
+    else if (w.anim == kAnimRifleBallistic) model = "Projectiles\\762mmCasing.NIF";
+    else if (w.anim == kAnimPistolBallistic) model = "Projectiles\\45calCasing.NIF";
+    if (model.empty()) return;
+    // Sale a la derecha del arma y un poco hacia arriba
+    float right[3] = {aim[1], -aim[0], 0};
+    float rl = std::max(0.01f, std::sqrt(right[0] * right[0] + right[1] * right[1]));
+    Casing c;
+    for (int k = 0; k < 3; ++k) c.pos[k] = from[k] - aim[k] * 8;
+    for (int k = 0; k < 3; ++k) c.vel[k] = right[k] / rl * (110 + rnd() * 60) - aim[k] * 20;
+    c.vel[2] += 120 + rnd() * 60;
+    c.life = 10;
+    c.spin = rnd() * 6;
+    c.model = model;
+    if (casings_.size() >= 40) casings_.erase(casings_.begin());
+    casings_.push_back(c);
+}
+
+// ------------------------------------------------------------------ cada fotograma
+
+void CombatWorld::updateExplosives(float dt) {
+    for (Mine& m : mines_) {
+        if (m.off) continue;
+        if (m.placement >= 0 && m.scene && m.scene->placements[size_t(m.placement)].hidden) {
+            m.off = true;  // recogida (activarla la desactiva y se la queda el jugador) o quitada por un guion
+            say("  mina desactivada");
+            continue;
+        }
+        if (m.armTime > 0) {
+            m.armTime -= dt;
+            continue;
+        }
+        const float prox = m.weapon.projectile.proximity > 1 ? m.weapon.projectile.proximity : 90.0f;
+        float pd[2] = {input_.feet[0] - m.pos[0], input_.feet[1] - m.pos[1]};
+        const float playerDist = haveInput_ ? std::sqrt(pd[0] * pd[0] + pd[1] * pd[1]) : 1e9f;
+        if (m.alarm < 0) {
+            bool near = m.owner != kHookPlayerRef && playerDist < prox && std::fabs(input_.feet[2] - m.pos[2]) < 90;
+            for (const Combatant& c : actors_) {
+                if (near) break;
+                if (c.off || c.state == Combatant::kDead || c.ref == m.owner || m.owner != kHookPlayerRef) continue;
+                float dx = c.pos[0] - m.pos[0], dy = c.pos[1] - m.pos[1];
+                near = dx * dx + dy * dy < prox * prox && std::fabs(c.pos[2] - m.pos[2]) < 90;
+            }
+            if (near) {
+                m.alarm = m.weapon.projectile.timer > 0.05f ? std::min(m.weapon.projectile.timer, 1.2f) : 0.6f;
+                sound(m.weapon.projectile.countdownSound, m.pos);
+                say("  una mina pita");
+            }
+        }
+        // La luz que parpadea (deprisa si pita)
+        m.blink -= dt;
+        if (m.blink <= 0 && playerDist < 1500) {
+            float up[3] = {0, 0, 1};
+            float at[3] = {m.pos[0], m.pos[1], m.pos[2] + 5};
+            effect(CombatEffect::kMarker, at, up, 0.12f, 2.5f);
+            m.blink = m.alarm >= 0 ? 0.15f : 1.0f;
+        }
+        if (m.alarm >= 0) {
+            m.alarm -= dt;
+            if (m.alarm < 0) {
+                m.off = true;
+                if (m.placement >= 0 && m.scene) m.scene->placements[size_t(m.placement)].hidden = true;
+                explodeAt(m.weapon.projectile.explosionId, m.pos, m.owner, m.weapon.formId);
+            }
+        }
+    }
+    mines_.erase(std::remove_if(mines_.begin(), mines_.end(), [](const Mine& m) { return m.off && m.placement < 0; }),
+                 mines_.end());
+    for (Casing& c : casings_) {
+        c.life -= dt;
+        if (c.rest) continue;
+        c.vel[2] -= CollisionWorld::kGravity * dt;
+        for (int k = 0; k < 3; ++k) c.pos[k] += c.vel[k] * dt;
+        c.spin += dt * 25;
+        float z;
+        if (c.vel[2] < 0 && groundAt(c.pos[0], c.pos[1], c.pos[2] + 10, c.pos[2] - 5, z) && c.pos[2] <= z + 0.5f) {
+            c.pos[2] = z + 0.5f;
+            if (std::fabs(c.vel[2]) < 50) c.rest = true;
+            c.vel[2] = -c.vel[2] * 0.3f, c.vel[0] *= 0.5f, c.vel[1] *= 0.5f;
+        }
+    }
+    casings_.erase(std::remove_if(casings_.begin(), casings_.end(), [](const Casing& c) { return c.life <= 0; }), casings_.end());
+}
+
+// Lo que el combate pinta con un modelo además de las armas en la mano: lo que vuela, las minas del jugador, los
+// casquillos, los muñones y los montones de ceniza
+void CombatWorld::heldWeapons(std::vector<HeldWeapon>& out) const {
+    out.clear();
+    const CellScene* light = areas_.empty() ? nullptr : areas_.front().scene;
+    for (const Combatant& c : actors_) {
+        if (c.off || !c.scene || c.placement < 0 || c.scene->placements[size_t(c.placement)].hidden) continue;
+        if (c.weaponShown && !c.ashed) {
+            HeldWeapon h;
+            h.scene = c.scene;
+            h.model = c.weapon.model;
+            std::memcpy(h.m, c.weaponM, sizeof(h.m));
+            out.push_back(std::move(h));
+        }
+        for (const HeldWeapon& g : c.gore) out.push_back(g);
+        if (c.ashed && !c.ashModel.empty()) {
+            HeldWeapon h;
+            h.scene = c.scene;
+            h.model = c.ashModel;
+            float f[3] = {std::sin(c.yaw), std::cos(c.yaw), 0};
+            orientY(c.pos, f, 0, h.m);
+            out.push_back(std::move(h));
+        }
+    }
+    for (const Projectile& p : projectiles_) {
+        if (p.model.empty()) continue;
+        HeldWeapon h;
+        h.scene = light;
+        h.model = p.model;
+        orientY(p.pos, p.vel, p.bounce ? p.spin : 0, h.m);
+        out.push_back(std::move(h));
+    }
+    for (const Mine& m : mines_) {
+        if (m.placement >= 0 || m.off || m.weapon.model.empty()) continue;
+        HeldWeapon h;
+        h.scene = light;
+        h.model = m.weapon.model;
+        float f[3] = {0, 1, 0};
+        orientY(m.pos, f, 0, h.m);
+        out.push_back(std::move(h));
+    }
+    for (const Casing& c : casings_) {
+        HeldWeapon h;
+        h.scene = light;
+        h.model = c.model;
+        float f[3] = {std::cos(c.spin), std::sin(c.spin), 0};
+        orientY(c.pos, f, c.rest ? 1.57f : c.spin * 0.7f, h.m);
+        out.push_back(std::move(h));
+    }
+}
+
+}  // namespace f3

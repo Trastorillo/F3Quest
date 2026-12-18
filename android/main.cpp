@@ -283,6 +283,9 @@ struct App {
     // Y saltar, B Pip-Boy, gatillo derecho disparar (sin armas todavía: también activa)
     XrAction jumpAction = XR_NULL_HANDLE, fireAction = XR_NULL_HANDLE;
     XrAction crouchAction = XR_NULL_HANDLE;  // agacharse: clic del stick izquierdo (como en la consola)
+    XrAction vatsAction = XR_NULL_HANDLE;    // V.A.T.S.: gatillo izquierdo
+    bool vatsHeld = false;
+    float rightStick[2] = {0, 0};
     XrAction moveAction = XR_NULL_HANDLE, turnAction = XR_NULL_HANDLE, useAction = XR_NULL_HANDLE,
              hapticAction = XR_NULL_HANDLE;
     XrPath rightHand = XR_NULL_PATH;
@@ -1014,6 +1017,9 @@ bool initXr(App& app) {
     std::strcpy(ac.actionName, "agacharse");
     std::strcpy(ac.localizedActionName, "Agacharse");
     xrCreateAction(app.actionSet, &ac, &app.crouchAction);
+    std::strcpy(ac.actionName, "vats");
+    std::strcpy(ac.localizedActionName, "V.A.T.S.");
+    xrCreateAction(app.actionSet, &ac, &app.vatsAction);
     ac.actionType = XR_ACTION_TYPE_VIBRATION_OUTPUT;
     ac.countSubactionPaths = 1;
     ac.subactionPaths = &app.rightHand;
@@ -1049,6 +1055,11 @@ bool initXr(App& app) {
                                                {app.jumpAction, yClick}, {app.crouchAction, leftStickClick},
                                                {app.hapticAction, rightHaptic}, {app.aimAction, rightAim},
                                                {app.markAction, rightTrigger}, {app.pointerToggleAction, rightStickClick}};
+    {
+        XrPath leftTrigger;
+        xrStringToPath(app.instance, "/user/hand/left/input/trigger/value", &leftTrigger);
+        b.push_back({app.vatsAction, leftTrigger});
+    }
     // Cuerpo: pose de agarre de las dos manos (los brazos van a los mandos)
     xrStringToPath(app.instance, "/user/hand/left", &app.handPath[0]);
     xrStringToPath(app.instance, "/user/hand/right", &app.handPath[1]);
@@ -1484,6 +1495,15 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         app.reloadHeld = app.pip.tabAction != XR_NULL_HANDLE && !app.pip.open &&
                          XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &x)) && x.isActive && x.currentState;
     }
+    {
+        // V.A.T.S.: gatillo izquierdo; mientras está activo, el stick derecho elige y los sticks no mueven
+        XrActionStateBoolean vb{XR_TYPE_ACTION_STATE_BOOLEAN};
+        gi.action = app.vatsAction;
+        app.vatsHeld = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &vb)) && vb.isActive && vb.currentState;
+        app.rightStick[0] = tv.isActive ? tv.currentState.x : 0.0f;
+        app.rightStick[1] = tv.isActive ? tv.currentState.y : 0.0f;
+        if (app.systemsUp && app.combat.vatsActive()) mv.isActive = tv.isActive = XR_FALSE;
+    }
     if (app.video.active()) {
         // Vídeo: A o el gatillo lo saltan; no se anda ni se usa nada
         app.videoSkip = usePressed;
@@ -1499,7 +1519,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     float dt = app.lastTime ? float(double(now - app.lastTime) * 1e-9) : 0.0f;
     app.lastTime = now;
     if (dt > 0.1f) dt = 0.1f;
-    app.animTime += dt;
+    app.animTime += app.systemsUp ? dt * app.combat.timeScale() : dt;  // V.A.T.S. para o frena el mundo
     if (app.exterior.active()) app.exterior.animate(dt);
     if (app.ready && app.loaded && !app.exterior.active()) {
         // Puertas que se mueven: al acabar de abrirse dejan pasar
@@ -2308,6 +2328,8 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     ci.trigger = app.fireHeld && !menus ? 1.0f : 0.0f;
     ci.triggerBlocked = app.aimedDoor >= 0 || app.aimedUsable != 0;
     ci.reload = app.reloadHeld && !menus;
+    ci.vats = app.vatsHeld && !menus;
+    ci.stick[0] = app.rightStick[0], ci.stick[1] = app.rightStick[1];
     app.combat.update(ci);
     if (!app.game.active()) app.combat.tickWithoutGame(dt);
 }
