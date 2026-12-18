@@ -20,5 +20,17 @@ target_sources(f3quest PRIVATE exterior_gl.cpp)
 
 # Combate en las gafas (fogonazos, impactos, destello rojo, sonidos y vibración del combate)
 target_sources(f3quest PRIVATE combat_vr.cpp)
+# Vídeos (Data/Video/*.bik) con FFmpeg, solo Bink (LGPL, bibliotecas compartidas: third_party/ffmpeg_7.1.1_bink)
+set(FFMPEG_DIR ${CMAKE_SOURCE_DIR}/third_party/ffmpeg_7.1.1_bink)
+foreach(lib avutil avcodec avformat)
+    add_library(ff_${lib} SHARED IMPORTED)
+    set_target_properties(ff_${lib} PROPERTIES IMPORTED_LOCATION ${FFMPEG_DIR}/lib/arm64-v8a/lib${lib}.so
+        INTERFACE_INCLUDE_DIRECTORIES ${FFMPEG_DIR}/include)
+endforeach()
+target_sources(f3quest PRIVATE bink_video.cpp video_vr.cpp)
+target_link_libraries(f3quest PRIVATE ff_avformat ff_avcodec ff_avutil)
 # Editor de cara (ShowRaceMenu) con la vista previa de la cabeza
 target_sources(f3quest PRIVATE race_menu.cpp)
+# Prueba de los vídeos desde adb (no va en el APK): cmake --build build-android/native --target f3videotest
+add_executable(f3videotest EXCLUDE_FROM_ALL video_test.cpp bink_video.cpp)
+target_link_libraries(f3videotest PRIVATE ff_avformat ff_avcodec ff_avutil)

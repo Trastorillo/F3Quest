@@ -77,6 +77,10 @@ int idleCommand(int argc, char** argv) {
         size_t eq = a.find('='), at = a.find('@');
         if (eq == std::string::npos) return 2;
         std::string who = a.substr(0, eq), idle = a.substr(eq + 1, at == std::string::npos ? at : at - eq - 1);
+        int anchor = -1;  // "kf^" ancla al final (sentarse), "kf^0" al principio
+        std::string match;  // "kf^1~sentado.kf": postura con la que casar
+        if (size_t c = idle.find('~'); c != std::string::npos) match = idle.substr(c + 1), idle.resize(c);
+        if (size_t c = idle.find('^'); c != std::string::npos) anchor = idle.substr(c + 1) == "0" ? 0 : 1, idle.resize(c);
         float pos[3], rot[3];
         bool placed = at != std::string::npos && refPlace(esm, a.substr(at + 1), pos, rot);
         if (who == "jugador") {
@@ -115,7 +119,7 @@ int idleCommand(int argc, char** argv) {
             int ri = sc.modelRig[size_t(p.model)];
             if (ri < 0) { std::printf("  %s: sin esqueleto\n", who.c_str()); break; }
             const NifModel& skel = *sc.rigs[size_t(ri)].skeleton;
-            std::printf("  %s: %.2f s\n", who.c_str(), idles.play(id, idle, 0));
+            std::printf("  %s: %.2f s\n", who.c_str(), idles.play(id, idle, 0, anchor, match));
             std::vector<NifXform> w, pal;
             if (!idles.pose(id, skel, t, w)) break;
             NifModel m = sc.models[size_t(p.model)];

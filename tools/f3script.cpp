@@ -487,6 +487,19 @@ public:
                     formName(esm_, ref).c_str(), ok ? kf.substr(kf.find_last_of('\\') + 1).c_str() : "NO", pos[0], pos[1], pos[2],
                     rot[2] * 57.2958f);
     }
+    bool playVideo(const std::string& file, std::function<void()> done) override {
+        // Solo se comprueba que el vídeo está en Data\\Video
+        FILE* f = std::fopen((videoDir + "/" + file).c_str(), "rb");
+        std::printf("[%6.2f]   vídeo %s%s\n", t, file.c_str(), f ? "" : " NO ESTÁ");
+        if (f) std::fclose(f);
+        done();
+        return f != nullptr;
+    }
+    std::string videoDir;
+    bool askName(const std::string&, std::function<void(const std::string&)> done) override {
+        done("Prueba");
+        return true;
+    }
     void sit(uint32_t ref, uint32_t f) override {
         if (!f) std::printf("[%6.2f]   %s se levanta\n", t, formName(esm_, ref).c_str());
     }
@@ -623,6 +636,11 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         PartidaView view(esm, argv[2]);
         GameWorld world(esm, db, view);
         view.world = &world;
+        {
+            std::string dir = argv[2];
+            size_t sl = dir.find_last_of("/\\");
+            view.videoDir = (sl == std::string::npos ? std::string(".") : dir.substr(0, sl)) + "/Video";
+        }
         // Enchufes de los otros hilos (src/world/hooks.h): el personaje (valores de actor, inventario, libro
         // S.P.E.C.I.A.L., habilidades) y el editor de cara sin pantalla. Los menús del personaje se cierran solos
         // al cabo de 1 s, como los de mensajes. El combate sigue con el de por defecto: sin escena no hay a quién.
