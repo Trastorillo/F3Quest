@@ -58,6 +58,15 @@ float radioVoice(const std::string& folder, const std::string& suffix);
 bool radioSong(const f3::EsmFile& esm, uint32_t sounFormId);
 bool radioBusy();
 void radioStop();
+// Pasos del jugador (cada fotograma): material de lo que pisa (carpeta de sound\fx\fst\: "conc_solid",
+// "dirt"...), los pies, la velocidad en horizontal (unidades/s), si pisa suelo y si va agachado. Al caer al
+// suelo después de un salto o una caída, el golpe (land).
+void footsteps(const float feet[3], float dt, float speed, bool onGround, bool sneaking, const char* material);
+// Cabeza bajo el agua: todo suena apagado
+void underwater(bool on);
+// FadeSFX: los efectos a 0 (out) o de vuelta, en esos segundos
+void fadeEffects(bool out, float seconds);
+
 // Sonido de un vídeo, por el canal de la música (nullptr: lo quita)
 void videoSound(std::unique_ptr<f3::audio::Stream> s);
 

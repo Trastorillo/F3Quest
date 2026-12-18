@@ -1491,6 +1491,20 @@ void waterEffects(App& app, float dt) {
         A.radiate(kPlayer, wk->drinkRads * A.gameSetting("fSwimRadiationDamageMult", 0.1) * dt);
     if (app.swim.breath > kMaxBreath && A.getAV(kPlayer, f3::av::WaterBreathing) <= 0)
         A.damageAV(kPlayer, f3::av::Health, kDrownDamage * dt);
+    bool fadeOut;
+    float fadeSeconds;
+    if (w->takeSfxFade(fadeOut, fadeSeconds)) f3a::fadeEffects(fadeOut, fadeSeconds);
+}
+
+// Pasos (por el material de lo que se pisa) y el sonido apagado con la cabeza bajo el agua
+void playerSounds(App& app, float dt) {
+    f3::Surface surf = f3::Surface::ConcSolid;
+    const float* p = app.player;
+    if (app.swim.wading) surf = f3::Surface::Water;
+    else if (app.exterior.active()) surf = app.exterior.groundSurface(p[0], p[1], p[2]);
+    else if (app.ready && app.loaded) app.loaded->collision.groundSurface(p[0], p[1], p[2] + 8, p[2] - 16, surf);
+    f3a::footsteps(p, dt, std::hypot(app.moveVel[0], app.moveVel[1]), app.onGround, app.crouched, f3::surfaceFolder(surf));
+    f3a::underwater(app.swim.underwater);
 }
 
 // Salto: botón Y (como en la consola), solo desde el suelo y una vez por pulsación
@@ -1683,7 +1697,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         app.player[0] += dx;
         app.player[1] += dy;
     }
-    if (dt > 0) waterEffects(app, dt);
+    if (dt > 0) waterEffects(app, dt), playerSounds(app, dt);
 
     // Puertas: la que se mira de cerca; gatillo o A para cruzarla
     if (app.exterior.active() && app.exterior.ready(app.player)) {

@@ -5,6 +5,8 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstdlib>
+#include <map>
 #include <functional>
 #include <cstring>
 #include <mutex>
@@ -213,6 +215,84 @@ void update(float dt) {
     g->world->update(dt);
     startReadyVoices();
     startRadioIfReady();
+}
+
+// ---------------------------------------------------------------- pasos
+
+namespace {
+struct Steps {
+    float dist = 0, air = 0;
+    bool left = false;
+    std::map<std::string, std::vector<std::string>> folders;                   // carpeta -> ficheros
+    std::map<std::string, std::shared_ptr<const f3::audio::Pcm>> pcms;         // fichero -> sonido
+} steps;
+
+// Un fichero al azar de sound\fx\fst\<material>\<parte>\ (o de conc_solid si ese material no la tiene)
+std::shared_ptr<const f3::audio::Pcm> stepSound(const std::string& material, const std::string& part) {
+    for (const std::string& m : {material, std::string("conc_solid")}) {
+        const std::string dir = "sound\\fx\\fst\\" + m + "\\" + part;  // el índice va sin la barra final
+        auto it = steps.folders.find(dir);
+        if (it == steps.folders.end()) it = steps.folders.emplace(dir, g->files.listArchived(dir)).first;
+        if (it->second.empty()) continue;
+        const std::string& f = it->second[size_t(std::rand()) % it->second.size()];
+        auto pit = steps.pcms.find(f);
+        if (pit != steps.pcms.end()) return pit->second;
+        std::vector<uint8_t> bytes;
+        auto pcm = std::make_shared<f3::audio::Pcm>();
+        std::string err;
+        // Los pasos son WAV cortos (unos pocos KB): decodificarlos aquí cuesta poco, y se guardan
+        if (!g->files.readArchived(f, bytes) || !f3::audio::decode(bytes.data(), bytes.size(), *pcm, &err)) pcm = nullptr;
+        steps.pcms[f] = pcm;
+        return pcm;
+    }
+    return nullptr;
+}
+
+void playStep(const float feet[3], const std::shared_ptr<const f3::audio::Pcm>& pcm, float gain) {
+    if (!pcm) return;
+    f3::audio::VoiceParams p;
+    p.positional = true;
+    std::memcpy(p.pos, feet, sizeof(p.pos));
+    p.minDist = 60;
+    p.maxDist = 1500;
+    p.gain = gain;
+    p.pitch = 0.94f + float(std::rand() % 120) / 1000.0f;  // que no suenen todos iguales
+    g->mixer->play(pcm, p);
+}
+}  // namespace
+
+void footsteps(const float feet[3], float dt, float speed, bool onGround, bool sneaking, const char* material) {
+    if (!g || !g->files.archiveCount() || !material) return;
+    if (!onGround) {
+        steps.air += dt;
+        return;
+    }
+    if (steps.air > 0.35f) {  // vuelve al suelo después de un salto o una caída
+        playStep(feet, stepSound(material, "land"), 0.8f);
+        steps.dist = 0;
+    }
+    steps.air = 0;
+    if (speed < 20) {
+        steps.dist = std::min(steps.dist, 40.0f);  // al echar a andar, el primer paso enseguida
+        return;
+    }
+    // Una zancada cada ~70 unidades (1 m) andando; más larga corriendo
+    const bool run = speed > 200;
+    const float stride = run ? 100.0f : sneaking ? 55.0f : 70.0f;
+    steps.dist += speed * dt;
+    if (steps.dist < stride) return;
+    steps.dist -= stride;
+    steps.left = !steps.left;
+    const std::string part = std::string(sneaking ? "sneak" : run ? "run" : "walk") + (steps.left ? "\\left" : "\\right");
+    playStep(feet, stepSound(material, part), sneaking ? 0.35f : 0.6f);
+}
+
+void underwater(bool on) {
+    if (g) g->mixer->setUnderwater(on);
+}
+
+void fadeEffects(bool out, float seconds) {
+    if (g) g->mixer->fadeEffects(out ? 0.0f : 1.0f, seconds);
 }
 
 void videoSound(std::unique_ptr<f3::audio::Stream> s) {

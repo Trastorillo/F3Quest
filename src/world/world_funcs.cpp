@@ -139,6 +139,8 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsSwimming", FN(k.t == kPlayer && k.w.env_.swimming)},
         {"IsInDangerousWater", FN(k.t == kPlayer && k.w.env_.inWater && k.w.env_.dangerousWater)},
         {"IsRaining", FN(k.w.env_.raining)},
+        // FadeSFX apagar segundos: apaga los efectos (1) o los devuelve (0), en esos segundos
+        {"FadeSFX", DO(k.w.sfxFade_ = true; k.w.sfxFadeOut_ = k.on(0); k.w.sfxFadeSeconds_ = float(k.num(1)))},
         // IsMoving: 1 adelante (aquí no se distingue hacia dónde); IsRunning: más deprisa que andando. Los
         // personajes, por lo que andan con sus paquetes; el jugador, por la vista.
         {"IsMoving", [](const Call& k) -> double {
@@ -326,7 +328,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"KillQuestUpdates", NOOP}, {"SetLocationSpecificLoadScreensOnly", NOOP}, {"SetNoActivationSound", NOOP},
         {"ClearNoActivationSound", NOOP}, {"AutoDisplayObjectives", NOOP}, {"CreateDetectionEvent", NOOP},
         {"TriggerScreenBlood", NOOP}, {"ForceTerminalBack", NOOP}, {"SetVATSTarget", NOOP},
-        {"PlayMagicShaderVisuals", NOOP}, {"StopMagicShaderVisuals", NOOP}, {"FadeSFX", NOOP},
+        {"PlayMagicShaderVisuals", NOOP}, {"StopMagicShaderVisuals", NOOP},
         {"SetCellPublicFlag", NOOP}, {"SetCellOwnership", NOOP}, {"IsWin32", NOOP}, {"IsGoreDisabled", NOOP},
         {"GetFriendHit", NOOP}, {"GetTrespassWarningLevel", NOOP}, {"IsTrespassing", NOOP},
         {"GetMinorCrimeCount", NOOP}, {"GetMajorCrimeCount", NOOP}, {"GetIgnoreCrime", NOOP}, {"GetAttacked", NOOP},

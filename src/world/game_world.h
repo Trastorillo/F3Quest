@@ -274,6 +274,12 @@ public:
     };
     void setPlayerEnv(const PlayerEnv& e) { env_ = e; }
     const PlayerEnv& playerEnv() const { return env_; }
+    // FadeSFX de un guion, para la vista: true (una vez) si se ha pedido; out: apagar los efectos (si no, volver)
+    bool takeSfxFade(bool& out, float& seconds) {
+        if (!sfxFade_) return false;
+        out = sfxFadeOut_, seconds = sfxFadeSeconds_, sfxFade_ = false;
+        return true;
+    }
     bool playerSneaking() const override { return sneaking_; }
     uint32_t merchantBox(uint32_t merchant);  // contenedor con lo que vende (0: lo que lleva encima)
     int lockLevel(uint32_t ref) override;     // 0 sin cerradura; 1-100; 255 solo con llave
@@ -555,6 +561,8 @@ private:
     std::unordered_map<uint32_t, double> animUntil_;
     bool sneaking_ = false;
     PlayerEnv env_;
+    bool sfxFade_ = false, sfxFadeOut_ = false;
+    float sfxFadeSeconds_ = 0;
     float quiet_ = 0;  // segundos con una conversación abierta en la que nadie dice nada
     bool sleeping_ = false;
     bool scheduleOk(const Package& p);
