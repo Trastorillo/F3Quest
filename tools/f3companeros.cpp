@@ -54,13 +54,13 @@ struct Companion {
     const char* ref;
     const char* arrive = nullptr;  // dónde tiene que ir el jugador antes (un disparador que lo hace aparecer)
     // Lo que el juego pide antes, como lo tendría el jugador: "dar:Objeto:n", "karma:n", "etapa:Mision:n" y
-    // "hablar:Ref:texto" (hablar con alguien hasta una frase cuyo guion lleve ese texto: comprar a Clover)
+    // "parar:Mision", "var:Ref:indice:valor" y "hablar:Ref:texto" (hablar con alguien hasta una frase cuyo guion lleve ese texto: comprar a Clover)
     std::vector<const char*> setup = {};
 };
 const Companion kAll[] = {
     {"Dogmeat", "DogmeatREF", "FFEU255DogmeatTriggerREF"},
     {"Charon", "CharonRef", nullptr, {"dar:FollowersCharonContract:1"}},
-    {"Fawkes", "MQ08FawkesRef", nullptr, {"var:MQ08FawkesRef:9:1", "etapa:MQ09:1", "karma:1000"}},
+    {"Fawkes", "MQ08FawkesRef", nullptr, {"var:MQ08FawkesRef:9:1", "etapa:MQ09:1", "parar:MQ09", "karma:1000"}},
     {"Jericho", "JerichoRef", nullptr, {"dar:Caps001:1000", "karma:-1000"}},
     {"Clover", "CloverREF", nullptr, {"dar:Caps001:2000", "karma:-1000", "hablar:EulogyJonesRef:CloverREF"}},
     {"Butch", "ButchRef", nullptr, {"etapa:MS16:200", "karma:-1000"}},
@@ -268,7 +268,8 @@ int companerosCommand(int argc, char** argv) {
             if (f[0] == "dar") call("AddItem", P, {form(F(f[1])), number(std::atof(f[2].c_str()))});
             else if (f[0] == "karma") cs.setAV(P, av::Karma, std::atof(f[1].c_str()));
             else if (f[0] == "var") world.setScriptVar(F(f[1]), uint32_t(std::atoi(f[2].c_str())), std::atof(f[3].c_str()));
-            else if (f[0] == "etapa") call("SetStage", 0, {form(F(f[1])), number(std::atof(f[2].c_str()))});
+            else if (f[0] == "parar") world.stopQuest(F(f[1]));
+            else if (f[0] == "etapa") world.setQuestStage(F(f[1]), std::atoi(f[2].c_str()));
             else if (f[0] == "hablar") {
                 const uint32_t seller = F(f[1]);
                 const std::string text = f[2];

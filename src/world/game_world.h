@@ -188,6 +188,8 @@ public:
     bool followsPlayer(uint32_t actor);
     void runInfoScript(const DialogInfo& in, uint32_t speaker);
     void setScriptVar(uint32_t owner, uint32_t index, double v) { rt_.setRemoteVar(owner, index, v); }
+    void setQuestStage(uint32_t quest, int stage) { rt_.setStage(quest, uint16_t(stage)); }
+    void stopQuest(uint32_t quest) { rt_.stopQuest(quest); }
     const std::string& playerName() const { return playerName_; }
     // Un vídeo, con el mundo parado mientras dura (PlayBink, la introducción). false si la vista no puede.
     bool playVideo(const std::string& file);

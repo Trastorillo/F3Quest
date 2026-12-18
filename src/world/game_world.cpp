@@ -609,7 +609,9 @@ void GameWorld::tick(float dt) {
         if (quiet_ > 0.3f) {
             quiet_ = 0;
             const uint32_t who = conversation_;
-            if (hooks_.combat->isDead(who) || !enabled(who) || !openTopicMenu(who)) conversation_ = 0;
+            RefState* w = ref(who);
+            if (hooks_.combat->isDead(who) || !enabled(who) || !w || (!here(*w) && !speaksThrough(who)) || !openTopicMenu(who))
+                conversation_ = 0;
         }
     } else quiet_ = 0;
     runTriggers();
@@ -796,6 +798,7 @@ void GameWorld::finishTalk(const Talk& t) {
     bool inConversation = conversation_ == t.speaker && t.target == QuestRuntime::kPlayerRef;
     if (inConversation && ((in.flags & 0x01) || t.topic == goodbyeTopic())) {  // adiós (o la frase del tema GOODBYE)
         conversation_ = 0;
+        log("  fin de la conversación con " + name(t.speaker));
         return;
     }
     if (inConversation && in.choices.empty()) {
@@ -924,6 +927,15 @@ void GameWorld::pressButton(int index) {
             conversation_ = 0;
             return;
         }
+        // El que hablaba ya no está aquí (un guion se ha llevado al jugador): se acaba la conversación
+        if (RefState* sp = ref(menuSpeaker_); !sp || (!here(*sp) && !speaksThrough(menuSpeaker_))) {
+            log("  " + name(menuSpeaker_) + " ya no está: se acaba la conversación");
+            conversation_ = 0;
+            return;
+        }
+        // Lo que estuviera diciendo por su cuenta (un saludo al pasar) se corta: ahora contesta al jugador
+        talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& k) { return k.speaker == menuSpeaker_; }),
+                     talks_.end());
         if (speechFails(menuSpeaker_, topic)) return;
         if (!say(menuSpeaker_, QuestRuntime::kPlayerRef, topic) && conversation_ == menuSpeaker_) openTopicMenu(menuSpeaker_);
         return;
@@ -2305,6 +2317,13 @@ void GameWorld::runPackages(float dt) {
                 view_.moveRef(id, a->pos, a->rot);
                 uint32_t topic = p->topic ? p->topic : greetingTopic();
                 bool ok;
+                // Al jugador solo si tiene algo que decirle: sin frase (la de saludo ya dicha, "di una vez") el
+                // paquete se da por hecho, en vez de abrirle el menú de temas una y otra vez
+                if (to == QuestRuntime::kPlayerRef && !infoFor(topic, id, to)) {
+                    log("  " + name(id) + " no tiene nada que decir al jugador (" + name(a->current) + ")");
+                    packageArrived(id, *p);
+                    break;
+                }
                 if (to == QuestRuntime::kPlayerRef) ok = startConversation(id, topic);
                 else ok = say(id, to, topic);
                 if (ok) a->talkPackage = a->current;
