@@ -874,7 +874,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 world.activate(target);
             }
         };
-        for (; view.t < total; view.t += step) {
+        for (; view.t < total && !view.exited; view.t += step) {  // tras el final (ExitGame) no hay más partida
             if (race) race->tick(step);
             world.tick(step);
             if (plugs) {

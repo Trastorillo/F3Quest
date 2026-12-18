@@ -2920,7 +2920,9 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "PlayIdle") {
-        if (T && here(*T)) view_.playAnim(t, name(argForm(c, 0)));
+        // El guion compilado lleva el nombre de la animación (texto), no su formulario
+        const std::string idle = !c.args.empty() && c.args[0].kind == ScriptArg::kString ? c.args[0].str : name(argForm(c, 0));
+        if (T && here(*T)) view_.playAnim(t, idle);
         return 0;
     }
     if (f == "SetTalkingActivatorActor") {

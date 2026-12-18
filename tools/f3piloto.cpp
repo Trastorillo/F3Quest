@@ -174,7 +174,9 @@ void QuestPilot::act(const Goal& g) {
                 walk(to, 400);
                 return;
             }
-    if (!ref || (used_.count(ref) && t_ - used_[ref] < 15)) {
+    // Lo que ya se ha usado varias veces sin que pase nada espera más (hablarle sin parar a alguien lo deja quieto)
+    const float wait = uses_[ref] > 3 ? std::min(30.0f * float(uses_[ref] - 2), 240.0f) : 15.0f;
+    if (!ref || (used_.count(ref) && t_ - used_[ref] < wait)) {
         // Sin destino (o ya usado sin que pase nada): lo que haya alrededor
         float at[3];
         std::memcpy(at, me, sizeof(at));
