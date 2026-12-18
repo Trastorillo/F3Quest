@@ -64,6 +64,7 @@ private:
     struct NpcInfo {
         bool female = false;
         uint32_t race = 0, hair = 0, eyes = 0;
+        std::vector<uint32_t> headParts;  // PNAM (barba, cejas...)
         bool hasHairColor = false;
         float hairColor[3] = {1, 1, 1};
         std::vector<uint32_t> items;

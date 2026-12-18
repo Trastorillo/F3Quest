@@ -1,6 +1,7 @@
 // Órdenes de f3info para FaceGen (caras).
 //   f3info facegen <Data> <NPC_ EditorID>...   monta cada NPC con y sin FaceGen y dice de dónde sale la textura
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -16,6 +17,7 @@
 #include "world/cell.h"
 #include "world/face_editor.h"
 #include "world/facegen.h"
+#include "world/face_anim.h"
 
 using namespace f3;
 
@@ -182,9 +184,15 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
             if (!gd.read(k, b) || !loadNif(b.data(), b.size(), m)) { std::printf("%s: no\n", k.c_str()); continue; }
             auto egm = FaceGenLibrary::get().egm(gd, k);
             std::printf("%s: egm %u vértices\n", k.c_str(), egm ? egm->nv : 0);
-            for (const NifShape& sh : m.shapes)
-                std::printf("  %s: %zu vértices (%zu crudos), %s\n", sh.name.c_str(), sh.positions.size() / 3,
-                            sh.rawPositions.size() / 3, sh.skinned ? "con piel" : "rígida");
+            for (const NifShape& sh : m.shapes) {
+                const std::vector<float>& p = sh.rawPositions.empty() ? sh.positions : sh.rawPositions;
+                float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+                for (size_t v = 0; v + 2 < p.size(); v += 3)
+                    for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], p[v + k]); hi[k] = std::max(hi[k], p[v + k]); }
+                std::printf("  %s: %zu vértices (%zu crudos), %s, caja (%.1f %.1f %.1f)-(%.1f %.1f %.1f)\n", sh.name.c_str(),
+                            sh.positions.size() / 3, sh.rawPositions.size() / 3, sh.skinned ? "con piel" : "rígida",
+                            lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
+            }
         }
         return 0;
     }
@@ -192,8 +200,37 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
     if (argc < 4) return 2;
     std::string dir = argv[2], err, outDir;
     // --png <carpeta>: además, una imagen de la cara con y sin FaceGen
-    for (int i = 3; i + 1 < argc; ++i)
-        if (std::string(argv[i]) == "--png") { outDir = argv[i + 1]; argc = i; break; }
+    // --gesto Nombre=peso,...: la cara con esos gestos del .tri (Aah=1,BlinkLeft=1...)
+    // --cuerpo: la imagen es de la cabeza y el pecho, sin ropa (para ver si el cuerpo tiene el tono de la cara)
+    float gesture[kFaceMorphs] = {};
+    bool anyGesture = false, wholeBody = false;
+    for (int i = 3; i < argc; ++i) {
+        std::string a = argv[i];
+        int used = 0;
+        if (a == "--png" && i + 1 < argc) { outDir = argv[i + 1]; used = 2; }
+        else if (a == "--cuerpo") { wholeBody = true; used = 1; }
+        else if (a == "--gesto" && i + 1 < argc) {
+            std::string g = argv[i + 1];
+            for (size_t p = 0; p < g.size();) {
+                size_t c = g.find(',', p);
+                std::string item = g.substr(p, c == std::string::npos ? std::string::npos : c - p);
+                size_t eq = item.find('=');
+                std::string n = item.substr(0, eq);
+                for (char& ch : n) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+                float w = eq == std::string::npos ? 1.0f : std::strtof(item.c_str() + eq + 1, nullptr);
+                for (int m = 0; m < kFaceMorphs; ++m)
+                    if (n == faceMorphName(m)) { gesture[m] = w; anyGesture = true; }
+                if (c == std::string::npos) break;
+                p = c + 1;
+            }
+            used = 2;
+        }
+        if (used) {
+            for (int j = i; j + used < argc; ++j) argv[j] = argv[j + used];
+            argc -= used;
+            --i;
+        }
+    }
     EsmFile esm;
     if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     GameData gd;
@@ -225,8 +262,38 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
                 // Vista previa de la cara: solo la cabeza, la cámara delante (el actor mira a +Y)
                 ActorBuilder hb(esm, gd);
                 hb.setFaceGen(fg != 0);
+                hb.onlyExtraItems = wholeBody;  // sin ropa: se ve la piel del cuerpo
                 NifModel hm;
-                if (!hb.build(*r, hm, key, scale, rig, &why, nullptr, nullptr, true)) continue;
+                if (!hb.build(*r, hm, key, scale, rig, &why, nullptr, nullptr, !wholeBody)) continue;
+                if (anyGesture) {
+                    // Gestos: los deltas están en el espacio de los datos; se posan con la piel de cada vértice
+                    auto fr = FaceRigs::get().find(key);
+                    std::vector<NifXform> world, pal;
+                    rigWorld(rig, 0, world);
+                    int moved = 0;
+                    for (const FaceShapeRig& r2 : fr ? fr->shapes : std::vector<FaceShapeRig>()) {
+                        NifShape& sh = hm.shapes[size_t(r2.shape)];
+                        skinPalette(sh.skin, world, pal);
+                        for (int k = 0; k < kFaceMorphs; ++k) {
+                            if (gesture[k] == 0) continue;
+                            for (size_t i2 = 0; i2 < r2.idx[k].size(); ++i2) {
+                                uint32_t v = r2.idx[k][i2];
+                                float out[3] = {0, 0, 0};
+                                for (int q = 0; q < 4; ++q) {
+                                    float wt = sh.skin.vWeight[v * 4 + q];
+                                    if (wt <= 0) continue;
+                                    const NifXform& x = pal[sh.skin.vBone[v * 4 + q]];
+                                    float o[3];
+                                    x.applyDir(&r2.d[k][i2 * 3], o);
+                                    for (int a2 = 0; a2 < 3; ++a2) out[a2] += wt * o[a2] * x.s;
+                                }
+                                for (int a2 = 0; a2 < 3; ++a2) sh.positions[v * 3 + a2] += gesture[k] * out[a2];
+                            }
+                            ++moved;
+                        }
+                    }
+                    std::printf("    gestos: %zu formas con .tri, %d morphs aplicados\n", fr ? fr->shapes.size() : 0, moved);
+                }
                 CellScene sc;
                 float zmin = 1e9f, zmax = -1e9f;
                 for (const NifShape& sh : hm.shapes)
@@ -261,7 +328,9 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
                 sc.hasCellLighting = true;
                 float zc = zmax - 0.45f * (zmax - zmin < 40 ? zmax - zmin : 30.0f);
                 PreviewCamera cam{{0, 38, zc}, 3.14159265f, 0, 40};
-                std::string png = outDir + "/" + argv[i] + (fg ? "_facegen.png" : "_defecto.png");
+                if (wholeBody) cam = PreviewCamera{{0, 75, zmax - 30}, 3.14159265f, 0, 60};  // cara, cuello y pecho
+                std::string png = outDir + "/" + argv[i] + (fg ? "_facegen" : "_defecto") + (anyGesture ? "_gesto" : "") +
+                                  (wholeBody ? "_cuerpo" : "") + ".png";
                 if (renderPreview(sc, imgs, cam, 320, 320, png)) std::printf("    -> %s\n", png.c_str());
             }
         }

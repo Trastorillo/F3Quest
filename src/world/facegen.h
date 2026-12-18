@@ -49,6 +49,7 @@ struct ActorLook {
     uint32_t race = 0;
     bool female = false;
     uint32_t hair = 0, eyes = 0;
+    std::vector<uint32_t> headParts;  // PNAM: HDPT extra (barba, cejas...)
     bool hasHairColor = false;
     float hairColor[3] = {1, 1, 1};
     bool hasFace = false;  // trae FGGS/FGGA/FGTS (si no, se usan los de la raza)
@@ -133,6 +134,10 @@ private:
 // Deforma con el EGM las formas de un modelo recién cargado (antes de posarlo): las que tienen tantos vértices
 // como el EGM o menos (los del .tri sin los de modificador). Las normales giran con la superficie. Devuelve cuántas formas ha cambiado.
 int applyFaceGeometry(const Egm& egm, const FaceGenCoords& c, NifModel& m);
+
+// Ruta del .egm del pelo: los NIF de pelo traen dos formas ("NoHat" y "Hat") y cada una su .egm al lado
+// (<pelo>nohat.egm, <pelo>hat.egm). Devuelve el .nif ficticio cuyo .egm toca (para FaceGenLibrary::egm).
+std::string hairEgmModel(const std::string& hairModel, bool hat);
 
 // Mapa de detalle de la cara (RGB, fila 0 arriba, 128 = sin cambio), del tamaño del EGT.
 // Primero el ya hecho del juego (facemods) si npcFormId != 0 y existe; si no, con el EGT de la cabeza.

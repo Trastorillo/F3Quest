@@ -139,6 +139,7 @@ bool readNpcLook(const EsmFile& esm, const Record& npc, ActorLook& out) {
             if (s.type == fourcc("RNAM") && s.size >= 4) out.race = rd32(s.data);
             else if (s.type == fourcc("HNAM") && s.size >= 4) out.hair = rd32(s.data);
             else if (s.type == fourcc("ENAM") && s.size >= 4) out.eyes = rd32(s.data);
+            else if (s.type == fourcc("PNAM") && s.size >= 4) out.headParts.push_back(rd32(s.data));
             else if (s.type == fourcc("HCLR") && s.size >= 3) {
                 out.hasHairColor = true;
                 for (int k = 0; k < 3; ++k) out.hairColor[k] = s.data[k] / 255.0f;
@@ -355,14 +356,14 @@ std::shared_ptr<const Egt> FaceGenLibrary::egt(const GameData& gd, const std::st
     }
     std::lock_guard<std::mutex> lk(mu_);
     egt_.push_back({key, e});
-    // Pesan ~10 MB cada uno: solo los dos últimos con datos
-    // (se quitan de la lista los más viejos; los que no existen se quedan como nullptr)
-    size_t loaded = 0;
-    for (const auto& p : egt_) loaded += p.second ? 1 : 0;
-    for (auto it = egt_.begin(); it != egt_.end() && loaded > 2;) {
+    // Los de la cabeza pesan ~10 MB cada uno (los del cuerpo y las manos, mucho menos): hasta 24 MB, los últimos
+    // usados (se quitan de la lista los más viejos; los que no existen se quedan como nullptr)
+    size_t bytesUsed = 0;
+    for (const auto& p : egt_) bytesUsed += p.second ? p.second->delta.size() : 0;
+    for (auto it = egt_.begin(); it != egt_.end() && bytesUsed > (24u << 20) && it->second != e;) {
         if (it->second) {
+            bytesUsed -= it->second->delta.size();
             it = egt_.erase(it);
-            --loaded;
         } else {
             ++it;
         }
@@ -423,6 +424,13 @@ int applyFaceGeometry(const Egm& egm, const FaceGenCoords& c, NifModel& m) {
         ++changed;
     }
     return changed;
+}
+
+std::string hairEgmModel(const std::string& hairModel, bool hat) {
+    std::string m = hairModel;
+    size_t dot = m.find_last_of('.');
+    if (dot != std::string::npos) m.resize(dot);
+    return m + (hat ? "hat.nif" : "nohat.nif");
 }
 
 // ------------------------------------------------------------------ textura
