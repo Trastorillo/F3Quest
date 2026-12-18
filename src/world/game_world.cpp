@@ -557,6 +557,11 @@ void GameWorld::setPlayerPos(const float pos[3], float yaw) {
 void GameWorld::tick(float dt) {
     time_ += dt;
     runRadio(dt);
+    if (!heldMenus_.empty() && !menuOpen() && !hookMenu_ && !conversation_) {
+        MessageBox m = heldMenus_.front();
+        heldMenus_.erase(heldMenus_.begin());
+        openMenu(m);
+    }
     if (menuOpen() || hookMenu_) {
         rt_.runMenuMode();
         return;
@@ -950,6 +955,13 @@ std::string GameWorld::expandText(const std::string& s) const {
 }
 
 void GameWorld::openMenu(const MessageBox& in) {
+    // Un aviso con botones en mitad de una conversación (un DLC que anuncia su señal de radio) espera a que acabe:
+    // si no, tapa el menú de respuestas y al cerrarlo vuelve el de temas sin las respuestas
+    if (in.kind == MessageBox::kMessage && (conversation_ || (menuOpen() && menu_.kind == MessageBox::kDialogue))) {
+        heldMenus_.push_back(in);
+        log("  (aviso para después de la conversación: " + in.title + ")");
+        return;
+    }
     MessageBox m = in;
     m.title = expandText(m.title);
     m.text = expandText(m.text);

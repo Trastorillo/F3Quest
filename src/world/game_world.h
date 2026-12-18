@@ -737,6 +737,7 @@ private:
     std::set<uint32_t> said_;         // INFO "di una vez" ya dichas
     std::unordered_map<uint32_t, std::vector<uint32_t>> ordered_;
     MessageBox menu_;
+    std::vector<MessageBox> heldMenus_;  // avisos llegados en mitad de una conversación: al acabarla
     std::vector<uint32_t> menuTopics_;  // opciones de diálogo (kDialogue): tema de cada botón
     uint32_t menuSpeaker_ = 0;
     int button_ = -1;                   // GetButtonPressed: último botón pulsado, una sola vez

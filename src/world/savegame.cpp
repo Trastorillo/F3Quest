@@ -444,7 +444,7 @@ void GameWorld::persist(A& a) {
 }
 
 bool GameWorld::canSave() const {
-    return !menuOpen() && !hookMenu_ && activating_.empty() && player().cell != 0;
+    return !menuOpen() && heldMenus_.empty() && !hookMenu_ && activating_.empty() && player().cell != 0;
 }
 
 SaveHeader GameWorld::saveHeader() const {
@@ -526,6 +526,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     enableChildren_.clear();
     waiting_.clear();
     fetching_.clear();
+    heldMenus_.clear();
     refs_[QuestRuntime::kPlayerRef] = me;
     // Las listas por nivel se reparten como en la partida guardada: antes de leer ninguna referencia
     {

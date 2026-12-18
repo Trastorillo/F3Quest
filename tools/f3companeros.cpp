@@ -1,4 +1,4 @@
-// f3info companeros <esm> <partida.f3q> [Nombre]: prueba en el PC a los compañeros (Dogmeat y los contratables) sobre
+// f3info companeros <esm> <partida.f3q> [Nombre]: (con los DLC, como el juego; F3_SIN_DLC=1 sin ellos) prueba en el PC a los compañeros (Dogmeat y los contratables) sobre
 // una partida de verdad (ya fuera del Refugio). Para cada uno: el jugador va a donde está, le habla y elige las
 // opciones que llevan a contratarlo (las que acaban en SetPlayerTeammate 1); después le sigue al cruzar una puerta,
 // espera, cambia de táctica, intercambia y se le despide. Cada comprobación dice OK o MAL.
@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "data/game_files.h"
 #include "script/bytecode.h"
 #include "script/opcodes.h"
 #include "world/character.h"
@@ -91,7 +92,7 @@ int companerosCommand(int argc, char** argv) {
     EsmFile esm;
     QuestDb db;
     std::string err;
-    if (!esm.load(argv[2], &err) || !db.load(esm, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    if (!loadGame(esm, argv[2], &err) || !db.load(esm, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     std::vector<uint8_t> save;
     {
         FILE* f = std::fopen(argv[3], "rb");
