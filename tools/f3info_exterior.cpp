@@ -327,7 +327,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         bool quick = argc > 4 && std::string(argv[4]) == "rapido";
         const Record* wr = esm.byEditorId(argv[3]);
         if (!wr || wr->type != fourcc("WRLD")) { std::fprintf(stderr, "error: no hay un mundo %s\n", argv[3]); return 1; }
-        struct Dest { std::vector<uint32_t> doors; float pos[3]; };
+        struct Dest { std::vector<uint32_t> doors; float pos[3], yaw; };
         std::map<std::string, Dest> dests;
         size_t doors = 0, noEdid = 0;
         std::vector<SubRecord> subs;
@@ -346,7 +346,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                 std::string name = dc ? esm.editorId(*dc) : "";
                 if (name.empty()) { ++noEdid; std::printf("  %08X -> interior SIN EditorID\n", r.formId); break; }
                 Dest& d = dests[name];
-                if (d.doors.empty()) std::memcpy(d.pos, s.data + 4, 12);
+                if (d.doors.empty()) std::memcpy(d.pos, s.data + 4, 12), std::memcpy(&d.yaw, s.data + 24, 4);
                 d.doors.push_back(r.formId);
                 break;
             }
@@ -371,6 +371,17 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             size_t back = 0;
             for (const Door& dd : sc.doors) back += dd.teleport && !dd.destInterior && dd.destWorld;
             if (!ground) {
+                // Lo que hace la app: el suelo más cercano, mejor hacia adelante
+                float land[3] = {d.pos[0], d.pos[1], d.pos[2]};
+                const float fwd[2] = {std::sin(d.yaw), std::cos(d.yaw)};
+                if (findLanding(cw, land, fwd)) {
+                    std::printf("  arreglado %s: sin suelo en la llegada; se aparece a %.0f unidades, (%+.0f, %+.0f, %+.0f)\n",
+                                name.c_str(), std::hypot(land[0] - d.pos[0], land[1] - d.pos[1]), land[0] - d.pos[0],
+                                land[1] - d.pos[1], land[2] - d.pos[2]);
+                    ground = true;
+                }
+            }
+            if (!ground) {
                 ++fails;
                 // ¿Dónde está el suelo más cercano? (más arriba o mucho más abajo)
                 float up, down;
@@ -379,6 +390,114 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                 std::printf("    llegada (%.0f, %.0f, %.0f); suelo%s%+.0f%s%+.0f\n", d.pos[0], d.pos[1], d.pos[2],
                             hu ? " arriba " : " arriba no", hu ? up - d.pos[2] : 0.f, hd ? ", abajo " : ", abajo no",
                             hd ? down - d.pos[2] : 0.f);
+                if (argc > 4) {
+                    // Un interior solo: qué hay cerca de la llegada y qué no se ha montado
+                    std::vector<std::pair<float, size_t>> near;
+                    for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
+                        const Placement& p = sc.placements[pi];
+                        float dx = p.center[0] - d.pos[0], dy = p.center[1] - d.pos[1];
+                        float dist = std::sqrt(dx * dx + dy * dy) - p.radius;
+                        if (dist < 600) near.push_back({dist, pi});
+                    }
+                    std::sort(near.begin(), near.end());
+                    for (size_t k = 0; k < near.size() && k < 15; ++k) {
+                        const Placement& p = sc.placements[near[k].second];
+                        std::printf("      cerca %5.0f  centro (%.0f, %.0f, %.0f) radio %.0f  %s\n", near[k].first,
+                                    p.center[0], p.center[1], p.center[2], p.radius,
+                                    size_t(p.model) < sc.modelKeys.size() ? sc.modelKeys[size_t(p.model)].c_str() : "?");
+                        std::printf("            ejes x(%.2f %.2f %.2f) y(%.2f %.2f %.2f) z(%.2f %.2f %.2f) pos (%.0f %.0f %.0f)\n",
+                                    p.m[0], p.m[1], p.m[2], p.m[4], p.m[5], p.m[6], p.m[8], p.m[9], p.m[10], p.m[12],
+                                    p.m[13], p.m[14]);
+                        if (near[k].first > 0) continue;
+                        const NifModel& m = sc.models[size_t(p.model)];
+                        for (size_t si = 0; si < m.shapes.size(); ++si) {
+                            const NifShape& s = m.shapes[si];
+                            float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+                            for (size_t i = 0; i + 2 < s.positions.size(); i += 3)
+                                for (int r = 0; r < 3; ++r) {
+                                    float w = p.m[r] * s.positions[i] + p.m[4 + r] * s.positions[i + 1] +
+                                              p.m[8 + r] * s.positions[i + 2] + p.m[12 + r];
+                                    lo[r] = std::min(lo[r], w);
+                                    hi[r] = std::max(hi[r], w);
+                                }
+                            std::printf("            forma %zu: x %.0f..%.0f y %.0f..%.0f z %.0f..%.0f  %zu tri  %s\n", si,
+                                        lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], s.indices.size() / 3, s.diffuse.c_str());
+                        }
+                    }
+                    // Referencias del ESM cerca de la llegada, también las desactivadas (que no se montan)
+                    {
+                        const Record* cellRec = esm.byFormId(0);
+                        for (const Record& r : esm.records())
+                            if (r.type == fourcc("CELL") && BsaArchive::normalize(esm.editorId(r)) == BsaArchive::normalize(name)) {
+                                cellRec = &r;
+                                break;
+                            }
+                        for (const Record& r : esm.records()) {
+                            if (r.type != fourcc("REFR") || !cellRec || esm.cellOf(r) != cellRec) continue;
+                            if (!esm.subRecords(r, subs, scratch)) continue;
+                            uint32_t base = 0, parent = 0, pflags = 0;
+                            float pos[3] = {0, 0, 0};
+                            for (const SubRecord& s : subs) {
+                                if (s.type == fourcc("NAME") && s.size >= 4) std::memcpy(&base, s.data, 4);
+                                if (s.type == fourcc("DATA") && s.size >= 12) std::memcpy(pos, s.data, 12);
+                                if (s.type == fourcc("XESP") && s.size >= 8) {
+                                    std::memcpy(&parent, s.data, 4);
+                                    std::memcpy(&pflags, s.data + 4, 4);
+                                }
+                            }
+                            float dx = pos[0] - d.pos[0], dy = pos[1] - d.pos[1];
+                            if (dx * dx + dy * dy > 700.f * 700.f) continue;
+                            const Record* b = esm.byFormId(base);
+                            std::printf("      ref %08X %s%s pos (%.0f %.0f %.0f) base %s padre %08X%s\n", r.formId,
+                                        (r.flags & 0x800) ? "DESACTIVADA " : "", b ? esm.editorId(*b).c_str() : "?",
+                                        pos[0], pos[1], pos[2], b ? "" : "", parent, (pflags & 1) ? " (al revés)" : "");
+                        }
+                    }
+                    // Formas con algún triángulo bajo la llegada (en XY), también las que la colisión se salta
+                    for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
+                        const Placement& p = sc.placements[pi];
+                        const NifModel& m = sc.models[size_t(p.model)];
+                        for (size_t si = 0; si < m.shapes.size(); ++si) {
+                            const NifShape& s = m.shapes[si];
+                            auto W = [&](uint16_t i, float o[3]) {
+                                for (int r = 0; r < 3; ++r)
+                                    o[r] = p.m[r] * s.positions[i * 3] + p.m[4 + r] * s.positions[i * 3 + 1] +
+                                           p.m[8 + r] * s.positions[i * 3 + 2] + p.m[12 + r];
+                            };
+                            for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
+                                float a[3], b[3], c[3];
+                                W(s.indices[t], a), W(s.indices[t + 1], b), W(s.indices[t + 2], c);
+                                float den = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+                                if (std::fabs(den) < 1e-6f) continue;
+                                float u = ((d.pos[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (d.pos[1] - a[1])) / den;
+                                float v = ((b[0] - a[0]) * (d.pos[1] - a[1]) - (d.pos[0] - a[0]) * (b[1] - a[1])) / den;
+                                if (u < 0 || v < 0 || u + v > 1) continue;
+                                float h = a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2]);
+                                std::printf("      bajo la llegada: z %.0f  %s forma %zu%s%s%s%s\n", h,
+                                            sc.modelKeys[size_t(p.model)].c_str(), si, s.unlit ? " sin luz" : "",
+                                            s.alphaBlend ? " mezcla" : "", s.alphaTest ? " recorte" : "",
+                                            p.hidden ? " OCULTA" : "");
+                                break;
+                            }
+                        }
+                    }
+                    // Mapa del suelo alrededor (cada 32 unidades, ±256): '.' nada, '#' suelo a ±64 de la llegada,
+                    // '^' más arriba, 'v' más abajo; 'X' la llegada
+                    for (int gy = 8; gy >= -8; --gy) {
+                        std::string row = "      ";
+                        for (int gx = -8; gx <= 8; ++gx) {
+                            float x = d.pos[0] + gx * 32.f, y = d.pos[1] + gy * 32.f, gz;
+                            char ch = '.';
+                            if (cw.groundHeight(x, y, d.pos[2] + 2048, d.pos[2] - 4096, gz))
+                                ch = gz > d.pos[2] + 64 ? '^' : gz < d.pos[2] - 64 ? 'v' : '#';
+                            row += gx == 0 && gy == 0 ? 'X' : ch;
+                        }
+                        std::puts(row.c_str());
+                    }
+                    for (auto& [k, v] : sc.diagnostics)
+                        if (k.find("fallido") != std::string::npos || k.find("sin MODL") != std::string::npos)
+                            std::printf("      %zu  %s\n", v, k.c_str());
+                }
             }
             if (!ground || back == 0)
                 std::printf("  %s %s (puerta %08X): %zu colocadas, %s, %zu puertas de vuelta al mundo\n",
@@ -949,6 +1068,87 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         if (argc > 9) cam.pitch = float(std::atof(argv[9])) * 3.14159265f / 180;
         if (!renderPreview(all, imgs, cam, 1280, 720, argv[6])) { std::fprintf(stderr, "no se pudo escribir\n"); return 1; }
         std::printf("%s (%.1f s)\n", argv[6], secs());
+        return 0;
+    }
+
+    if (cmd == "extperf") {
+        // f3info extperf <Data> <mundo> <x> <y> [radio]: lo que en las gafas se hace en el hilo de pintar, medido en
+        // el PC (las gafas son unas 3-5 veces más lentas): preparar los vértices de cada modelo, la pose de los
+        // personajes en un fotograma y el cielo. Y lo que hace el hilo de carga (montar la celda), aparte.
+        if (argc < 6) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        Worldspace ws;
+        if (!ws.open(esm, argv[3], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        int cx = std::atoi(argv[4]), cy = std::atoi(argv[5]), radius = argc > 6 ? std::atoi(argv[6]) : 2;
+        LandTextures tex(esm, gd);
+        using clk = std::chrono::steady_clock;
+        auto ms = [](clk::time_point a) { return std::chrono::duration<double, std::milli>(clk::now() - a).count(); };
+        double rigTotal = 0, worstModel = 0, packTotal = 0;
+        size_t actorsTotal = 0;
+        std::string worstKey;
+        std::vector<NifXform> world, pal;
+        for (int dy = -radius; dy <= radius; ++dy)
+            for (int dx = -radius; dx <= radius; ++dx) {
+                ExteriorCell c;
+                auto t = clk::now();
+                if (!buildExteriorCell(esm, gd, ws, tex, cx + dx, cy + dy, true, c, &err)) continue;
+                double build = ms(t);
+                t = clk::now();
+                c.collision.build(c.scene);
+                double coll = ms(t);
+                // Vértices intercalados como en ExteriorView::uploadCell (36 bytes; 44 con piel)
+                double pack = 0;
+                size_t verts = 0;
+                for (size_t mi = 0; mi < c.scene.models.size(); ++mi) {
+                    auto tm = clk::now();
+                    size_t sum = 0;
+                    for (const NifShape& s : c.scene.models[mi].shapes) {
+                        size_t nv = s.positions.size() / 3, stride = s.skinned ? 44 : 36;
+                        std::vector<uint8_t> v(nv * stride, 0);
+                        for (size_t i = 0; i < nv; ++i) {
+                            std::memcpy(&v[i * stride], &s.positions[i * 3], 12);
+                            if (s.normals.size() >= (i + 1) * 3) std::memcpy(&v[i * stride + 12], &s.normals[i * 3], 12);
+                            if (s.uvs.size() >= (i + 1) * 2) std::memcpy(&v[i * stride + 24], &s.uvs[i * 2], 8);
+                        }
+                        sum += (v.empty() ? 0 : v[v.size() / 2]) + nv;
+                        verts += nv;
+                    }
+                    double one = ms(tm);
+                    pack += one;
+                    if (one > worstModel) { worstModel = one; worstKey = c.scene.modelKeys[mi]; }
+                    if (sum == 0xFFFFFFFF) std::puts("");  // que el compilador no se salte el bucle
+                }
+                packTotal += pack;
+                // Pose de todos los personajes animados en un fotograma
+                t = clk::now();
+                size_t actors = 0;
+                for (const Placement& p : c.scene.placements) {
+                    int ri = p.actor && size_t(p.model) < c.scene.modelRig.size() ? c.scene.modelRig[size_t(p.model)] : -1;
+                    if (ri < 0) continue;
+                    ++actors;
+                    rigWorld(c.scene.rigs[size_t(ri)], 1.5f + p.animPhase, world);
+                    for (const NifShape& s : c.scene.models[size_t(p.model)].shapes)
+                        if (s.skinned) skinPalette(s.skin, world, pal);
+                }
+                double rig = ms(t);
+                rigTotal += rig;
+                actorsTotal += actors;
+                std::printf("  %3d,%3d  montar %6.1f ms  colisión %6.1f ms | hilo de pintar: vértices %5.2f ms (%zu modelos, "
+                            "%zu vértices, %zu texturas), poses %5.2f ms (%zu personajes)\n", cx + dx, cy + dy, build, coll,
+                            pack, c.scene.models.size(), verts, c.scene.textures.size(), rig, actors);
+            }
+        SkySystem sky;
+        double skyMs = 0;
+        if (sky.open(esm, ws.formId())) {
+            auto t = clk::now();
+            for (int i = 0; i < 100; ++i) sky.update(1.0f / 72);
+            skyMs = ms(t) / 100;
+        }
+        std::printf("total: vértices %.1f ms (el modelo más lento %.2f ms: %s); poses de %zu personajes %.2f ms por "
+                    "fotograma; cielo %.3f ms por fotograma\n", packTotal, worstModel, worstKey.c_str(), actorsTotal,
+                    rigTotal, skyMs);
         return 0;
     }
 

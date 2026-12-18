@@ -281,6 +281,48 @@ bool decode(const uint8_t* d, size_t n, Pcm& out, std::string* error) {
     }
 }
 
+double soundSeconds(const uint8_t* d, size_t n) {
+    switch (detect(d, n)) {
+    case Format::Wav: {
+        Pcm p;
+        return decodeWav(d, n, p) ? p.seconds() : -1;
+    }
+    case Format::Ogg: {
+        // Directo de las páginas: la frecuencia en la cabecera de identificación de Vorbis (primera página) y el
+        // número de muestras en la posición (granule) de la última página. Si algo no cuadra, stb_vorbis.
+        if (n > 27 + 30 && d[26] > 0 && size_t(27) + d[26] + 16 <= n) {
+            const uint8_t* id = d + 27 + d[26];
+            if (id[0] == 1 && std::memcmp(id + 1, "vorbis", 6) == 0) {
+                uint32_t rate = uint32_t(id[12]) | uint32_t(id[13]) << 8 | uint32_t(id[14]) << 16 | uint32_t(id[15]) << 24;
+                for (size_t i = n - 27; rate > 0 && i > 0; --i)
+                    if (d[i] == 'O' && d[i + 1] == 'g' && d[i + 2] == 'g' && d[i + 3] == 'S') {
+                        uint64_t gp = 0;
+                        for (int k = 7; k >= 0; --k) gp = gp << 8 | d[i + 6 + size_t(k)];
+                        if (gp && gp != ~uint64_t(0)) return double(gp) / rate;
+                        break;
+                    }
+            }
+        }
+        int err = 0;
+        stb_vorbis* v = stb_vorbis_open_memory(d, int(n), &err, nullptr);
+        if (!v) return -1;
+        double s = stb_vorbis_stream_length_in_seconds(v);
+        stb_vorbis_close(v);
+        return s > 0 ? s : -1;
+    }
+    case Format::Mp3: {
+        drmp3 m;
+        if (!drmp3_init_memory(&m, d, n, nullptr)) return -1;
+        drmp3_uint64 frames = drmp3_get_pcm_frame_count(&m);
+        double s = m.sampleRate ? double(frames) / m.sampleRate : -1;
+        drmp3_uninit(&m);
+        return s > 0 ? s : -1;
+    }
+    default:
+        return -1;
+    }
+}
+
 std::unique_ptr<Stream> openStream(std::vector<uint8_t> bytes, std::string* error) {
     switch (detect(bytes.data(), bytes.size())) {
     case Format::Ogg: {

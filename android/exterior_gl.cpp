@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -27,8 +28,10 @@ namespace {
 constexpr int kTerrainTexSize = 1024;
 constexpr int kObjectTexSize = 512;
 // Lo que se sube a la GPU por fotograma, para no dar tirones
-constexpr int kTexturesPerFrame = 2;
-constexpr int kModelsPerFrame = 8;
+// Reloj monotónico en ms (para medir y para el presupuesto de subidas)
+double nowMs() {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 // Agua turbia del Potomac (multiplica al gris de "sin textura", 0,6)
 const float kWaterTint[4] = {0.27f, 0.33f, 0.28f, 0.8f};
 // Objetos pequeños (radio menor que esto) que se dejan de pintar a partir de kSmallObjectDistance
@@ -558,6 +561,12 @@ void ExteriorView::prepare(f3::ExteriorCell& c) {
 
 void ExteriorView::update(const float player[3]) {
     if (!active_) return;
+    const double t0 = nowMs();
+    struct Measure {  // al salir, se apunta lo que ha tardado
+        Perf& p;
+        double t;
+        ~Measure() { p.add(nowMs() - t); }
+    } measure{perfUpdate_, t0};
     if (!world_) {
         if (!opening_.valid()) return;
         if (opening_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
@@ -628,12 +637,23 @@ void ExteriorView::update(const float player[3]) {
         deferredUnload_[i] = deferredUnload_.back();
         deferredUnload_.pop_back();
     }
+    const double tu = nowMs();
     uploadSome();
+    perfUpload_.add(nowMs() - tu);
     updateHoles();
     // Cada ~10 s (a 72-90 fps), cifras de carga y posición, para el registro
     if (++frames_ % 800 == 0)
         XLOGI("%s; jugador en (%.0f, %.0f, %.0f), celda %d,%d", stats().c_str(), double(player[0]), double(player[1]),
               double(player[2]), cx, cy);
+    if (frames_ % 800 == 0) {
+        // Tiempos de CPU del exterior en el hilo de pintar (draw: por ojo) y llamadas de pintado por ojo
+        XLOGI("exterior, ms de CPU (media/máx.): update %.2f/%.1f (subidas %.2f/%.1f), animate %.2f/%.1f, draw por ojo "
+              "%.2f/%.1f; %zu llamadas de pintado por ojo",
+              perfUpdate_.avg(), perfUpdate_.max, perfUpload_.avg(), perfUpload_.max, perfAnimate_.avg(), perfAnimate_.max,
+              perfDraw_.avg(), perfDraw_.max, drawPasses_ ? drawCalls_ / drawPasses_ : size_t(0));
+        perfUpdate_ = perfUpload_ = perfAnimate_ = perfDraw_ = Perf();
+        drawCalls_ = drawPasses_ = 0;
+    }
 }
 
 // Rectángulo de celdas alrededor del centro que ya está entero en la GPU (para recortar el LOD encima).
@@ -739,34 +759,38 @@ void ExteriorView::releaseTex(const std::string& path) {
     claimed_.erase(path);
 }
 
+bool ExteriorView::uploadTimeLeft() const { return !uploadedAny_ || nowMs() < uploadDeadline_; }
+
 void ExteriorView::uploadSome() {
-    int texBudget = kTexturesPerFrame, modelBudget = kModelsPerFrame;
-    while (!uploadOrder_.empty() && (texBudget > 0 || modelBudget > 0)) {
+    uploadDeadline_ = nowMs() + kUploadMs;
+    uploadedAny_ = false;
+    while (!uploadOrder_.empty() && uploadTimeLeft()) {
         auto it = cells_.find(uploadOrder_.front());
         if (it == cells_.end() || it->second.uploaded) {
             uploadOrder_.erase(uploadOrder_.begin());
             continue;
         }
-        if (!uploadCell(it->second, texBudget, modelBudget)) break;  // sin presupuesto: el siguiente fotograma
+        if (!uploadCell(it->second)) break;  // sin tiempo: el siguiente fotograma
         uploadOrder_.erase(uploadOrder_.begin());
     }
 }
 
-bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
+bool ExteriorView::uploadCell(Cell& c) {
     f3::ExteriorCell& d = *c.data;
     if (c.texPaths.empty() && c.texUp == 0) c.texPaths = texturePaths(d);
     while (c.texUp < c.texPaths.size()) {
         const f3::Image* img = c.texUp < d.images.size() ? &d.images[c.texUp] : nullptr;
         bool heavy = img && img->width > 0;
-        if (heavy && texBudget <= 0) return false;
+        if (heavy && !uploadTimeLeft()) return false;
         acquireTex(c.texPaths[c.texUp], img);
-        if (heavy) --texBudget;
+        if (heavy) uploadedAny_ = true;
         ++c.texUp;
     }
     d.images.clear();
     d.images.shrink_to_fit();
     if (!c.terrainUp) {
-        if (d.hasLand) uploadTerrain(c);
+        if (d.hasLand && !uploadTimeLeft()) return false;
+        if (d.hasLand) uploadTerrain(c), uploadedAny_ = true;
         c.terrainUp = true;
         // Luces que tocan al terreno: las más fuertes de la celda (color · radio)
         std::vector<std::pair<float, int>> cand;
@@ -794,8 +818,8 @@ bool ExteriorView::uploadCell(Cell& c, int& texBudget, int& modelBudget) {
                 ++c.modelUp;
                 continue;
             }
-            if (modelBudget <= 0) return false;
-            --modelBudget;
+            if (!uploadTimeLeft()) return false;
+            uploadedAny_ = true;
             Model m;
             m.refs = 1;
             const f3::NifModel& nm = sc.models[mi];
@@ -1037,6 +1061,12 @@ void ExteriorView::freeCell(Cell& c) {
 
 void ExteriorView::draw(const float vp[16], const float eye[3]) {
     if (!active_) return;
+    struct Measure {
+        Perf& p;
+        double t;
+        ~Measure() { p.add(nowMs() - t); }
+    } measure{perfDraw_, nowMs()};
+    ++drawPasses_;
     std::memcpy(lastEye_, eye, sizeof(lastEye_));
     lastEyeValid_ = true;
     Frustum fr(vp);
@@ -1080,6 +1110,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             }
             glUniform1i(tu_.layers, c.quadLayers[q]);
             glDrawElements(GL_TRIANGLES, c.quadCount[q], GL_UNSIGNED_SHORT, (void*)(size_t(c.quadFirst[q]) * 2));
+            ++drawCalls_;
         }
     }
     glActiveTexture(GL_TEXTURE0);
@@ -1148,6 +1179,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             glBindTexture(GL_TEXTURE_2D, g.tex);
             glBindVertexArray(g.vao);
             glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+            ++drawCalls_;
         }
     };
     // Transparentes que se ven: se pintan después, de lejos a cerca, para que lo de detrás no tape lo de delante
@@ -1683,6 +1715,7 @@ void ExteriorView::toggleDoor(const DoorRef& d) {
 }
 
 void ExteriorView::animate(float dt) {
+    const double t0 = nowMs();
     updateSky(dt);
     animTime_ += dt;
     updateActors();
@@ -1694,6 +1727,7 @@ void ExteriorView::animate(float dt) {
         for (const auto& f : fin)
             if (f.open) c.data->collision.setEnabled(f.placement, false);  // abierta del todo: deja pasar
     }
+    perfAnimate_.add(nowMs() - t0);
 }
 
 uint32_t ExteriorView::cellFormId(int x, int y) const {
@@ -1964,8 +1998,9 @@ void ExteriorView::updateActors() {
             auto& out = c.palettes[pi];
             if (haveEye && !out.empty()) {
                 float dx = p.center[0] - eye[0], dy = p.center[1] - eye[1];
-                bool near = dx * dx + dy * dy < kActorNear * kActorNear;
-                if (!near && (animFrame_ + unsigned(pi)) % 8 != 0) continue;
+                float d2 = dx * dx + dy * dy;
+                unsigned every = d2 < kActorNear * kActorNear ? 1 : d2 < kActorMid * kActorMid ? 2 : 8;
+                if ((animFrame_ + unsigned(pi)) % every != 0) continue;
             }
             if (!actorPose || !actorPose(sc, int(pi), world))
                 f3::rigWorld(sc.rigs[size_t(ri)], animTime_ + p.animPhase, world);

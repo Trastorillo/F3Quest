@@ -25,6 +25,9 @@ Format detect(const uint8_t* data, size_t size);
 bool decodeWav(const uint8_t* data, size_t size, Pcm& out, std::string* error = nullptr);
 // Cualquiera de los tres formatos, entero.
 bool decode(const uint8_t* data, size_t size, Pcm& out, std::string* error = nullptr);
+// Duración en segundos sin decodificar el sonido (OGG: de la cabecera y la última página; MP3: recorre las
+// tramas). -1 si no se sabe. Para dar la duración de una voz mientras se decodifica en otro hilo.
+double soundSeconds(const uint8_t* data, size_t size);
 
 // Decodificación por trozos, para la música (un MP3 de 4 minutos ocupa ~45 MB descomprimido).
 class Stream {

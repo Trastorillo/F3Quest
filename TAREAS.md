@@ -57,11 +57,14 @@ de combate; rendimiento y paisaje en el de exterior. Cada uno en su rama, sobre 
 
 ### Fuera del Refugio (nada de esto probado en las gafas)
 
-1. Exterior, bloque 4: rendimiento. Tirones sueltos de 15 a 28 ms también dentro.
+1. Exterior, bloque 4: hecho en el PC (subidas por tiempo, poses espaciadas, voces en otro hilo); falta medir en
+   las gafas con la línea `exterior, ms de CPU` del registro.
 2. V.A.T.S., explosiones, radiación del agua, radios del mundo.
 3. `SetScale` en NPC, números dentro de los mensajes, listas REPL; el nivel de los NPC cuenta como si el jugador
    empezara en el 1.
-4. Dos barrios de Washington sin paisaje lejano: su mapa empieza en otras coordenadas.
-5. Estaciones de metro a las que no se puede entrar: sin colisión en la llegada (8 de 185; lista en `EXTERIORES.md`).
+4. Paisaje lejano en los mundos con otra rejilla (DCWorld09, DCWorld18, WashMonTop, ParadiseFalls): hecho en el
+   PC, sin ver en las gafas.
+5. Las 8 estaciones de metro sin suelo en la llegada: se aparece en el suelo más cercano hacia adelante (hecho
+   en el PC; comprobar en las gafas que se entra andando).
 6. Controles desactivados por un guion: fuera del Refugio no se bloquean (por si alguno no los devuelve).
 7. Sonido: pasos y reverberación.

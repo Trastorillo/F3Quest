@@ -109,6 +109,45 @@ bool openSoundData(const std::string& dir, SoundFiles& files) {
     return files.archiveCount() > 0;
 }
 
+// f3info voztiempo <Voices.bsa> [n]: cuánto cuesta decodificar una voz entera frente a sacar solo su duración
+// (lo que hace ahora f3a::voice en el hilo del juego), en las n primeras voces .ogg del archivo
+int voiceTiming(const std::string& bsaPath, size_t n) {
+    BsaArchive a;
+    std::string err;
+    if (!a.open(bsaPath, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    using clk = std::chrono::steady_clock;
+    auto ms = [](clk::time_point t) { return std::chrono::duration<double, std::milli>(clk::now() - t).count(); };
+    std::vector<uint8_t> buf;
+    double tRead = 0, tFull = 0, tLen = 0, maxFull = 0, maxLen = 0, secs = 0, worstDiff = 0;
+    size_t done = 0;
+    for (const auto& e : a.entries()) {
+        if (done >= n) break;
+        if (e.path.size() < 4 || e.path.compare(e.path.size() - 4, 4, ".ogg") != 0) continue;
+        auto t = clk::now();
+        if (!a.read(e, buf, &err)) continue;
+        tRead += ms(t);
+        t = clk::now();
+        double len = soundSeconds(buf.data(), buf.size());
+        double l = ms(t);
+        t = clk::now();
+        Pcm pcm;
+        if (!decode(buf.data(), buf.size(), pcm, &err)) continue;
+        double f = ms(t);
+        tLen += l;
+        tFull += f;
+        maxLen = std::max(maxLen, l);
+        maxFull = std::max(maxFull, f);
+        secs += pcm.seconds();
+        worstDiff = std::max(worstDiff, std::fabs(len - pcm.seconds()));
+        ++done;
+    }
+    if (!done) { std::puts("ninguna voz .ogg"); return 1; }
+    std::printf("%zu voces (%.1f s de media): leer del BSA %.2f ms, decodificar entera %.2f ms (máx. %.1f), solo la "
+                "duración %.3f ms (máx. %.2f); la duración difiere como mucho %.3f s\n", done, secs / double(done),
+                tRead / double(done), tFull / double(done), maxFull, tLen / double(done), maxLen, worstDiff);
+    return 0;
+}
+
 int soundcheck(const std::string& bsaPath) {
     BsaArchive a;
     std::string err;
@@ -241,6 +280,7 @@ int sound(int argc, char** argv) {
 int soundCommand(int argc, char** argv) {
     std::string cmd = argv[1];
     if (cmd == "soundcheck") return soundcheck(argv[2]);
+    if (cmd == "voztiempo") return voiceTiming(argv[2], argc > 3 ? size_t(std::atoi(argv[3])) : 300);
     if (cmd == "sound" && argc >= 4) return sound(argc, argv);
     if (cmd == "soundpan" && argc >= 5) return soundpan(argv[2], argv[3], argv[4]);
     if (cmd == "sound" || cmd == "soundpan") {
