@@ -1130,7 +1130,8 @@ std::vector<uint32_t> GameWorld::usablesInPlayerCell() {
         RefState* s = ref(id);
         if (s && here(*s) && s->enabled && !s->actor &&
             (s->baseType == fourcc("TERM") ||
-             (s->baseType == fourcc("ACTI") && (hasActivate(id) || radioStationOf(s->base)))))  // las radios se encienden
+             (s->baseType == fourcc("ACTI") &&
+              (hasActivate(id) || radioStationOf(s->base) || drinkWaterOf(s->base)))))  // radios y agua que se bebe
             out.push_back(id);
     }
     return out;
@@ -1206,6 +1207,7 @@ bool GameWorld::defaultActivate(uint32_t id) {
     if (s && s->baseType == fourcc("TERM")) return tryTerminal(id) ? openTerminal(id, s->base) : true;
     // Activador que se abre y se cierra con su animación (la puerta engranaje del Refugio: su guion llama a Activate)
     if (s && s->baseType == fourcc("ACTI")) {
+        if (drinkFrom(id)) return true;  // lavabo, fuente...
         setOpen(id, !s->open);
         return true;
     }
@@ -1688,6 +1690,7 @@ std::string GameWorld::useText(uint32_t id) {
     } else if (isContainer(id)) verb = "Abrir";
     else if (isItem(id)) verb = "Coger";
     else if (s->baseType == fourcc("FURN")) verb = "Sentarse:";
+    else if (s->baseType == fourcc("ACTI") && drinkWaterOf(s->base)) verb = "Beber:";
     else if (s->baseType == fourcc("ACTI") && what.empty()) verb = "Activar";
     std::string out = std::string(verb) + (what.empty() ? "" : " " + what);
     if (isItem(id) && s->count > 1) out += " (" + std::to_string(s->count) + ")";

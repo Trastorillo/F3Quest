@@ -100,11 +100,11 @@ nada (lista `NOOP` en `src/world/world_funcs.cpp`); de ahí salen varios de esto
    (PushActorAway), montones de ceniza y de baba de las armas de energía.
 6. **Compañeros**: Dogmeat y los seguidores contratables (seguir, esperar, órdenes, su inventario, karma).
 7. **Delitos y sigilo**: robar, carterista, allanamiento, testigos, recompensas; ventajas Mister Sandman y Caníbal.
-8. **Agua y nadar**: hecho en el PC (nadar, bucear, ahogarse, radiación del agua; `f3info nadar`). Falta beber
-   del agua activándola y verlo en las gafas.
+8. **Agua y nadar**: hecho en el PC (nadar, bucear, ahogarse, radiación del agua, beber del agua y de lavabos y
+   fuentes; `f3info nadar`, `f3info sistemas`). Falta verlo en las gafas.
 9. **Muerte del jugador**: pantalla de muerte y cargar la última partida; un menú de cargar partida.
 10. **Sonido**: hecho en el PC: pasos según el suelo, reverberación de interiores, bajo el agua, radios del mundo,
-   FadeSFX (`f3info pasos`). Falta: sonidos de recarga, pasos de los NPC.
+   FadeSFX, pasos de los NPC (`f3info pasos`). Falta: sonidos de recarga, pasos de las criaturas.
 11. Lo que ya está en «Comienzo», «Combate» y «Fuera del Refugio» de arriba.
 
 Lo que sí está (ver `tools/f3sistemas.cpp`, prueba en el PC): inventario, efectos, medicinas, adicción, radiación,

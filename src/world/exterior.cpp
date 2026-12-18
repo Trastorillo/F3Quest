@@ -966,6 +966,30 @@ std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
     return out;
 }
 
+size_t ExteriorStreamer::reloadLodObjects() {
+    std::vector<Job> lod;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        for (const Job& j : delivered_)
+            if (j.kind == ExteriorKind::LodObjects) lod.push_back(j);
+    }
+    // Fuera del cerrojo: mirar en los BSA cuáles tienen otra versión
+    std::set<uint64_t> again;
+    for (const Job& j : lod) {
+        const std::string p = lodPath(lodWorld_, {j.kind, j.level, j.x, j.y}, "");
+        if (data_->exists(p.substr(0, p.size() - 4) + ".postapocalypse.nif")) again.insert(j.key());
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    for (size_t i = 0; i < delivered_.size();) {
+        if (!again.count(delivered_[i].key())) { ++i; continue; }
+        queue_.push_front(delivered_[i]);  // sigue en wanted_: se espera
+        delivered_[i] = delivered_.back();
+        delivered_.pop_back();
+    }
+    cv_.notify_all();
+    return again.size();
+}
+
 std::vector<std::unique_ptr<ExteriorCell>> ExteriorStreamer::takeReady() {
     std::lock_guard<std::mutex> lk(mu_);
     std::vector<std::unique_ptr<ExteriorCell>> out;

@@ -1726,6 +1726,13 @@ float ExteriorView::playGroup(uint32_t ref, int group) {
     return c ? c->doors.playGroup(c->data->scene, pi, group) : -1.0f;
 }
 
+void ExteriorView::lodApocalypse() {
+    f3::setLodPostApocalypse(true);
+    if (!streamer_) return;  // los que se carguen desde ahora ya salen destruidos
+    const size_t n = streamer_->reloadLodObjects();
+    XLOGI("exterior: Megatón destruida, %zu bloques de LOD otra vez", n);
+}
+
 bool ExteriorView::openRef(uint32_t ref, bool open) {
     for (auto& [k, c] : cells_) {
         if (!c.data || c.data->kind != f3::ExteriorKind::Objects) continue;

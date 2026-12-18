@@ -163,6 +163,13 @@ forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra f
   al activarlos (las `...STARTON` se encienden solas al cargar). Con el Pip-Boy apagado se oye la radio encendida
   más cercana (hasta ~17 m) desde donde está; también los personajes con SetNPCRadio.
 - FadeSFX (el final, MQ11) apaga los efectos en esos segundos; vuelven al cambiar de celda.
+- Beber: activar mirando hacia abajo con el agua al alcance, o un activador con agua (WNAM: lavabos, retretes,
+  fuentes, bocas de riego; su sonido en VNAM). Se lanza el hechizo de beber del WATR (XNAM).
+- Pasos de los NPC (personas, no criaturas) que andan a menos de ~20 m, con el material de lo que pisan.
+- Imagen de los interiores (IMGS de la celda, XCIM, o de SetCellImageSpace): saturación, contraste, brillo y
+  tinte en el shader de los interiores; brillo y contraste a la mitad y el tinte sin oscurecer, porque aquí no
+  hay el HDR del juego (`f3info imagen <Data> <celda>`). Megatón destruida en el LOD (TriggerLODApocalypse):
+  `f3info lodcheck <Data> Wasteland 8 -6 apocalipsis`.
 
 ## Pendiente / por comprobar
 
@@ -188,7 +195,8 @@ forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra f
   que falle, las piezas cercanas, sus formas y un mapa del suelo alrededor. Por comprobar en las gafas que
   desde ahí se entra andando en la estación.
 - LOD (por comprobar en las gafas): los árboles lejanos (planos cruzados, no giran hacia la cámara), los
-  faldones contra las rendijas. Nadie llama aún a `setLodPostApocalypse` (haría falta al volar Megaton).
+  faldones contra las rendijas. Al cargar una partida anterior a la explosión después de otra posterior, el LOD sigue destruido
+  (GameView no tiene un aviso para deshacerlo).
 - Personajes del exterior: solo la animación de reposo (no andan, no tienen IA). Las luces de una celda no
   alumbran a los objetos de la celda de al lado.
 - Rendimiento en las Quest 3: medir con el registro (`ExteriorView::stats()`); si va justo, bajar
