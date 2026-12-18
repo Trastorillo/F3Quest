@@ -124,6 +124,7 @@ void CharacterMenus::openMap() {
 
 void CharacterMenus::openDeath() { start(kDeath, 0); }
 void CharacterMenus::openPause() { start(kPause, 0); }
+void CharacterMenus::openChoice() { start(kChoice, 0); }
 
 // ------------------------------------------------------------------ pulsaciones
 
@@ -247,6 +248,10 @@ bool CharacterMenus::inputPlayer(MenuInput in, const Row* row) {
         }
         case kDeath:
         case kPause: inputSaves(in, row); return true;
+        case kChoice:
+            if (in == MenuInput::Back) cs_.closeMenu();
+            else if (ok && row) cs_.chooseActivation(row->index);
+            return true;
         default: return false;
     }
 }
@@ -315,6 +320,7 @@ void CharacterMenus::inputLock(MenuInput in, const Row* row) {
     if (row->index == 1) {  // forzarla por las bravas: o se abre, o se rompe
         if (cs_.random() * 100 < std::clamp(30 + (skill - level_) * 0.7, 10.0, 95.0)) {
             if (w) w->lockPicked(container_);
+            cs_.lockOpened(container_);
         } else {
             if (w) w->lockBroken(container_);
             cs_.tell("La has roto");
@@ -326,6 +332,7 @@ void CharacterMenus::inputLock(MenuInput in, const Row* row) {
     const double sweet = 4 + std::max(0.0, skill - level_) * 0.12, d = std::abs(pin_ - target_);
     if (d <= sweet) {
         if (w) w->lockPicked(container_);
+        cs_.lockOpened(container_);
         cs_.tell("Cerradura abierta");
         cs_.closeMenu();
         return;
@@ -441,6 +448,13 @@ bool CharacterMenus::buildPlayer(MenuScreen& s, std::vector<Row>* rows) const {
         }
         case kDeath:
         case kPause: buildSaves(s, rows); return true;
+        case kChoice: {
+            s.title = "¿QUÉ HACES?";
+            const std::vector<std::string> all = cs_.activationChoices();
+            for (size_t i = 0; i < all.size(); ++i) ADD_ROW((MenuLine{all[i], ""}), (Row{kRowDone, 0, int(i)}));
+            s.footer = "A: ELEGIR   B: NADA";
+            return true;
+        }
         default: break;
     }
     if (kind_ != kPipBoy) return false;

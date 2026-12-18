@@ -382,6 +382,29 @@ int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toP
     int have = from.count(form);
     if (n < 0 || n > have) n = have;
     if (n <= 0) return 0;
+    // Del bolsillo de alguien vivo: puede salir mal. De un sitio con dueño: es robar.
+    uint32_t stealOwner = 0;
+    if (pickpocketing_.count(container)) {
+        if (toPlayer && from.equipped(form)) {
+            tell("No se puede quitar lo que lleva puesto");
+            return 0;
+        }
+        if (roll() * 100 >= pickpocketChance(container, form, n)) {
+            const ItemInfo* in = items_.item(form);
+            tell("Te ha pillado");
+            crime_.noPickpocket.insert(container);
+            closeMenu();
+            commitCrime(Crime::Pickpocket, baseOf(container), container, in ? int(in->value) * n : n, container);
+            return 0;
+        }
+        if (toPlayer) rewardKarma(int(statsDb_.gmst("fKarmaModStealing", -5)));
+    } else if (toPlayer) {
+        stealOwner = crimeOwnerOf(container);
+    }
+    if (stealOwner) {
+        const ItemInfo* in = items_.item(form);
+        commitCrime(Crime::Steal, stealOwner, 0, in ? int(in->value) * n : n);
+    }
     bool wasEq = !toPlayer && from.equipped(form) && n == have;
     const float condition = from.condition(form);
     from.remove(form, n);
@@ -433,6 +456,7 @@ void CharacterSystem::tick(float dt) {
         modAV(t.ref, t.av, -t.amount);
         temps_.erase(temps_.begin() + long(i));
     }
+    tickCrime(dt);
     if (dead_) {
         // Muerto: el fundido sigue y, cuando acaba (o si no se pudo cargar la elegida), el menú para cargar
         deathTime_ += dt;
@@ -523,6 +547,7 @@ bool CharacterSystem::open(GameMenu menu, int arg, std::function<void()> done) {
 
 void CharacterSystem::closeMenu() {
     menus_.close();
+    pickpocketing_.clear();
     if (menuDone_) {
         auto d = std::move(menuDone_);
         menuDone_ = nullptr;

@@ -30,7 +30,7 @@ namespace f3 {
 
 // 2: ventajas, hechizos y lo de world_sim; 3: quién pisa cada disparador; 4: efectos en marcha, adicciones, niveles por
 // repartir y radio
-constexpr uint32_t kSaveVersion = 5;
+constexpr uint32_t kSaveVersion = 6;  // 6: delitos del personaje
 
 class SaveWriter {
 public:

@@ -282,6 +282,7 @@ void CharacterSystem::save(SaveWriter& w) {
     }
     io(w, perks_, spells_, noteList_, temps_, misc_, tagOrder_, specialPoints_, tagCount_, female_, toddler_, young_);
     io(w, active_, addicted_, pendingLevels_, nextInstance_);
+    crime_.persist(w);
 }
 
 bool CharacterSystem::load(SaveReader& r) {
@@ -319,6 +320,13 @@ bool CharacterSystem::load(SaveReader& r) {
     menus_.close();
     menuDone_ = nullptr;
     bodyDirty_ = true;
+    crime_ = CrimeState{};
+    if (r.version >= 6) crime_.persist(r);
+    pickpocketing_.clear();
+    attackedMe_.clear();
+    warning_ = seenSecs_ = 0;
+    trespassing_ = false;
+    lastCell_ = lockedCell_ = 0;
     dead_ = false;  // se ha cargado otra: ya no está muerto
     deathLeft_ = deathTime_ = 0;
     return r.ok();

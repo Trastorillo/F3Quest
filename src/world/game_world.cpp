@@ -1041,7 +1041,16 @@ bool GameWorld::activate(uint32_t id) {
         activating_.erase(id);
         return true;
     }
-    if (s->actor && id != QuestRuntime::kPlayerRef) return isDead(id) ? loot(id) : startConversation(id, 0);
+    if (s->actor && id != QuestRuntime::kPlayerRef) {
+        // Delitos (world_crime.cpp): las ventajas que dan otra opción, y agachado, robarle del bolsillo
+        if (!plainActivate_ && crimeListener && crimeListener->activateChoice(id)) return true;
+        if (!plainActivate_ && crimeListener && sneaking_ && !isDead(id) && !isCreature(id) && !hooks_.combat->isInCombat(id) &&
+            crimeListener->pickpocket(id)) {
+            openHookMenu(GameMenu::kContainer, int(id), refName(id), "");
+            return true;
+        }
+        return isDead(id) ? loot(id) : startConversation(id, 0);
+    }
     // Activador que habla (SetTalkingActivatorActor: el interfono)
     if (s->talkingActor) return startConversation(s->talkingActor, 0);
     return defaultActivate(id);
@@ -1146,7 +1155,10 @@ bool GameWorld::defaultActivate(uint32_t id) {
     RefState* s = ref(id);
     if (s && s->actor && isDead(id)) return loot(id);
     if (s && s->baseType == fourcc("TACT")) return startConversation(id, 0);
-    if (isItem(id)) return take(id);
+    if (isItem(id)) {
+        if (crimeListener) crimeListener->takingItem(id);  // si tiene dueño, es robar
+        return take(id);
+    }
     if (isContainer(id)) return loot(id);
     if (s && s->baseType == fourcc("TERM")) return tryTerminal(id) ? openTerminal(id, s->base) : true;
     // Activador que se abre y se cierra con su animación (la puerta engranaje del Refugio: su guion llama a Activate)
@@ -1233,6 +1245,9 @@ int GameWorld::reaction(uint32_t a, uint32_t b) {
     if (!x || !y || a == b) return 0;
     auto ours = [&](uint32_t id) { return id == QuestRuntime::kPlayerRef || x_.teammates.count(id) != 0; };
     if (ours(a) && ours(b)) return 2;
+    if (b == QuestRuntime::kPlayerRef && crimeListener)  // facciones enfadadas por los delitos del jugador
+        for (const auto& [fa, ra] : x->factions)
+            if (crimeListener->factionAngry(fa)) return 1;
     // Entre facciones: la peor gana; lo que han cambiado los guiones va por delante de los datos (FACT XNAM)
     int best = 0;
     for (const auto& [fa, ra] : x->factions) {
@@ -1347,6 +1362,7 @@ void GameWorld::actorDied(uint32_t id, uint32_t killer) {
     log("  muere " + name(id) + (killer ? " (lo mata " + name(killer) + ")" : ""));
     killedBy_[id] = killer;
     rewardKill(id, killer);
+    if (crimeListener) crimeListener->actorKilled(id, killer);  // karma y asesinato
     s->current = 0;
     s->package = 0;
     talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& k) { return k.speaker == id; }),

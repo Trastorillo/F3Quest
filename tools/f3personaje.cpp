@@ -1,14 +1,17 @@
 // Órdenes de f3info del personaje del jugador: valores de actor, inventario y menús (S.P.E.C.I.A.L., habilidades
 // destacadas, Pip-Boy). Todo se lee de los datos del usuario; aquí solo se imprimen recuentos y nombres.
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "data/esm.h"
 #include "world/character.h"
+#include "world/game_world.h"
 #include "world/quest.h"
 
 using namespace f3;
@@ -98,14 +101,163 @@ uint32_t parseForm(const EsmFile& esm, const char* s) {
 
 }  // namespace
 
+// delitos <esm>: robar, robar del bolsillo, allanar y la ventaja Caníbal en Craterside Supply (Megaton), con el mundo
+int delitosTest(const EsmFile& esm) {
+    std::string err;
+    QuestDb db;
+    if (!db.load(esm, &err)) return 1;
+    struct View : GameView {
+        void showMessage(const MessageBox& m) override {
+            if (m.kind == MessageBox::kNotification) std::printf("    aviso del mundo: %s %s\n", m.title.c_str(), m.text.c_str());
+        }
+    } view;
+    // Cada escena con un mundo y un personaje nuevos
+    std::unique_ptr<GameWorld> wp;
+    std::unique_ptr<CharacterSystem> cp;
+#define world (*wp)
+#define cs (*cp)
+    int bad = 0;
+    auto check = [&](const std::string& what, bool ok, const std::string& extra = "") {
+        std::printf("%-4s %s%s%s\n", ok ? "OK" : "MAL", what.c_str(), extra.empty() ? "" : ": ", extra.c_str());
+        bad += !ok;
+    };
+    auto run = [&](float secs) {
+        for (float t = 0; t < secs; t += 0.1f) {
+            world.tick(0.1f);
+            cs.tick(0.1f);
+        }
+    };
+    auto notices = [&] { for (const std::string& n : cs.takeNotices()) std::printf("    aviso: %s\n", n.c_str()); };
+    const uint32_t P = CharacterSystem::kPlayerRef;
+    auto start = [&](double hour) {
+        wp.reset();
+        cp = std::make_unique<CharacterSystem>(esm);
+        if (!cp->load(&err)) return false;
+        wp = std::make_unique<GameWorld>(esm, db, view);
+        cp->attachQuests(&db, &wp->objectivesShown(), &wp->objectivesDone());
+        cp->log = [](const std::string& l) { std::printf("    personaje: %s\n", l.c_str()); };
+        GameHooks h;
+        h.actors = cp.get();
+        h.character = cp.get();
+        wp->setHooks(h);
+        if (!world.newGame("MegatonCratersideSupply", "DialogueMegaton")) return false;
+        world.cellReady(true);
+        world.advanceHours(std::fmod(hour - world.hour() + 48, 24));
+        run(1);
+        cs.takeNotices();
+        return true;
+    };
+    if (!start(12)) { std::printf("no se empieza en Craterside Supply\n"); return 1; }
+    std::printf("== Craterside Supply a las %.1f\n", world.hour());
+    for (uint32_t a : world.actorsHere()) std::printf("    hay %s%s\n", world.editorIdOf(a).c_str(), world.isDead(a) ? " (muerto)" : "");
+    std::vector<uint32_t> look = world.onlookers();
+    check("hay quien mira", !look.empty(), std::to_string(look.size()));
+    // Robar: el primer objeto suelto con dueño
+    uint32_t item = 0;
+    for (uint32_t u : world.usables())
+        if (world.isItem(u) && !world.hasActivate(u) && cs.crimeOwnerOf(u)) { item = u; break; }
+    check("hay algo con dueño", item != 0, item ? world.editorIdOf(item) : "");
+    if (item) {
+        const double karma = cs.getAV(P, av::Karma);
+        world.activate(item);
+        notices();
+        check("robarlo baja el karma", cs.getAV(P, av::Karma) < karma, std::to_string(cs.getAV(P, av::Karma)));
+        check("y es un delito menor", cs.minorCrimes() == 1, std::to_string(cs.minorCrimes()));
+        int fighting = 0;
+        for (uint32_t a : world.actorsHere()) fighting += world.combatHooks().isInCombat(a);
+        check("los suyos atacan", fighting > 0, std::to_string(fighting));
+        check("GetMinorCrimeCount", world.crimeFunction("GetMinorCrimeCount", P, 0, 0, 0, 0) == 1);
+    }
+    // Robar del bolsillo, agachado
+    if (!start(12)) return 1;
+    world.setPlayerSneaking(true);
+    uint32_t mark = 0;
+    for (uint32_t a : world.actorsHere())
+        if (!world.isDead(a) && world.isActor(a) && !world.isCreature(a)) { mark = a; break; }
+    if (mark) {
+        world.activate(mark);
+        check("agachado, activar a alguien abre su bolsillo", cs.menus().kind() == CharacterMenus::kContainer && cs.pickpocketing(mark),
+              world.editorIdOf(mark));
+        int got = 0, tries = 0;
+        while (cs.menus().open() && tries++ < 40) {
+            std::vector<InvEntry> all = cs.inventory(mark).items();
+            uint32_t pick = 0;
+            for (const InvEntry& e : all)
+                if (!cs.inventory(mark).equipped(e.form)) { pick = e.form; break; }
+            if (!pick) break;
+            std::printf("    probabilidad con %s: %d%%\n", cs.formName(pick).c_str(), cs.pickpocketChance(mark, pick, 1));
+            got += cs.transfer(mark, pick, 1, true);
+        }
+        notices();
+        std::printf("    se lleva %d; delitos menores %d\n", got, cs.minorCrimes());
+        check("o se lo lleva o le pillan", got > 0 || cs.minorCrimes() == 1);
+        if (!cs.menus().open()) {
+            world.activate(mark);
+            check("pillado: no se puede otra vez", !cs.pickpocketing(mark));
+            if (world.menuOpen()) world.pressButton(0);
+        }
+    }
+    // Allanamiento: la tienda de noche
+    if (!start(23.5)) return 1;
+    world.setPlayerSneaking(false);
+    int maxLevel = 0;
+    for (int s = 0; s < 20; ++s) {
+        run(1);
+        maxLevel = std::max(maxLevel, int(world.crimeFunction("GetTrespassWarningLevel", P, 0, 0, 0, 0)));
+    }
+    notices();
+    check("de noche es allanamiento", world.crimeFunction("IsTrespassing", P, 0, 0, 0, 0) == 1, "aviso " + std::to_string(maxLevel));
+    check("tres avisos y delito", maxLevel == 3 && cs.minorCrimes() == 1, std::to_string(cs.minorCrimes()));
+    if (!start(23.5)) return 1;
+    world.crimeFunction("SetCellPublicFlag", 0, world.playerCellId(), 0, 0, 1);
+    run(6);
+    check("SetCellPublicFlag: ya no", world.crimeFunction("IsTrespassing", P, 0, 0, 0, 0) == 0);
+    // Caníbal
+    if (!start(12)) return 1;
+    const Record* cannibal = esm.byEditorId("Cannibal");
+    uint32_t victim = 0;
+    for (uint32_t a : world.actorsHere())
+        if (world.isActor(a) && !world.isEssential(a) && !world.isCreature(a)) victim = a;
+    if (cannibal && victim) {
+        cs.addPerk(cannibal->formId);
+        if (!world.isDead(victim)) world.killActor(victim, 0);
+        run(1);
+        world.setPlayerSneaking(true);
+        cs.damageAV(P, av::Health, 50);
+        const double hp = cs.getAV(P, av::Health);
+        world.activate(victim);
+        check("Caníbal: activar el cadáver da a elegir", cs.menus().kind() == CharacterMenus::kChoice,
+              cs.menus().open() ? cs.menus().screen().lines.front().text : "");
+        if (cs.menus().kind() == CharacterMenus::kChoice) {
+            cs.menus().input(MenuInput::Accept);
+            run(1);
+            notices();
+            check("se lo come", world.crimeFunction("HasBeenEaten", victim, 0, 0, 0, 0) == 1 && cs.getAV(P, av::Health) > hp,
+                  std::to_string(hp) + " -> " + std::to_string(cs.getAV(P, av::Health)));
+            world.activate(victim);
+            check("dos veces no", cs.menus().kind() != CharacterMenus::kChoice);
+        }
+    } else check("hay a quién comerse", false);
+    cs.commitCrime(CharacterSystem::Crime::Murder, 0, 0, 0, world.actorsHere().front());  // con testigo seguro
+    const std::vector<uint8_t> bytes = world.saveGame();
+    const int minor = cs.minorCrimes(), major = cs.majorCrimes();
+    check("guardar y cargar con delitos", major > 0 && world.loadGame(bytes, &err) && cs.minorCrimes() == minor && cs.majorCrimes() == major,
+          std::to_string(minor) + " menores, " + std::to_string(major) + " mayores");
+    std::printf("%s: %d mal\n", bad ? "HAY FALLOS" : "todo bien", bad);
+#undef world
+#undef cs
+    return bad ? 1 : 0;
+}
+
 int personajeCommand(const std::string& cmd, int argc, char** argv) {
-    static const std::set<std::string> mine = {"registro", "registros", "stats", "inventario", "menu", "personaje"};
+    static const std::set<std::string> mine = {"registro", "registros", "stats", "inventario", "menu", "personaje", "delitos"};
     if (!mine.count(cmd)) return -1;
-    if (argc < (cmd == "personaje" ? 3 : 4)) return 2;
+    if (argc < (cmd == "personaje" || cmd == "delitos" ? 3 : 4)) return 2;
     EsmFile esm;
     std::string err;
     if (!esm.load(argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
 
+    if (cmd == "delitos") return delitosTest(esm);
     if (cmd == "registro") {
         for (int a = 3; a < argc; ++a) {
             const Record* r = findRecord(esm, argv[a]);

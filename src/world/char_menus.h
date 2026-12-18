@@ -53,7 +53,8 @@ public:
                 // src/world/player_menus.cpp
                 kLevelUp, kLockpick, kHack, kBarter, kRepair, kWait,
                 // Al morir (cargar una partida) y de pausa (seguir, guardar, cargar)
-                kDeath, kPause };
+                kDeath, kPause,
+                kChoice };  // qué hacer al activar, si una ventaja da otra opción
     explicit CharacterMenus(CharacterSystem& cs) : cs_(cs) {}
 
     Kind kind() const { return kind_; }
@@ -77,8 +78,9 @@ public:
     void openMap();
     void openDeath();
     void openPause();
+    void openChoice();
     // Va delante de la cabeza y no en el antebrazo (muerte y pausa)
-    bool floats() const { return kind_ == kDeath || kind_ == kPause; }
+    bool floats() const { return kind_ == kDeath || kind_ == kPause || kind_ == kChoice; }
 
     void input(MenuInput in);
     MenuScreen screen() const;
