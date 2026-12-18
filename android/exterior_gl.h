@@ -171,7 +171,9 @@ private:
         int terrainLightCount = 0;
     };
     float animTime_ = 0;  // reloj de las animaciones de los personajes (s)
-    static constexpr float kActorNear = 3000.0f;  // ~43 m: más cerca, la pose se calcula cada fotograma
+    // Pose de los personajes: a menos de ~43 m cada fotograma; hasta ~100 m, uno de cada 2; más lejos, uno de cada 8
+    static constexpr float kActorNear = 3000.0f;
+    static constexpr float kActorMid = 7000.0f;
     float lastEye_[3] = {0, 0, 0};  // ojo del último draw()
     bool lastEyeValid_ = false;
     unsigned animFrame_ = 0;
@@ -182,7 +184,13 @@ private:
 
     void prepare(f3::ExteriorCell& c);  // hilo de carga: decodifica las texturas que aún no están
     void uploadSome();
-    bool uploadCell(Cell& c, int& texBudget, int& modelBudget);
+    bool uploadCell(Cell& c);
+    // Subidas a la GPU por tiempo, no por número: cada fotograma hasta kUploadMs (siempre al menos una cosa, para
+    // que no se atasque con una textura grande). Antes eran 2 texturas y 8 modelos, fuesen como fuesen.
+    static constexpr double kUploadMs = 2.0;
+    double uploadDeadline_ = 0;  // en ms del reloj monotónico
+    bool uploadedAny_ = false;
+    bool uploadTimeLeft() const;
     void uploadTerrain(Cell& c);
     GLuint acquireTex(const std::string& path, const f3::Image* img);
     void releaseTex(const std::string& path);
@@ -269,6 +277,16 @@ private:
         GLint vp, eye, scroll, color, alpha, grade;
     } cu_{};
     unsigned frames_ = 0;
+    // Rendimiento (para el registro, cada ~11 s): ms de CPU de update, animate y draw (por ojo), medias y máximos,
+    // y llamadas de pintado por ojo
+    struct Perf {
+        double sum = 0, max = 0;
+        unsigned n = 0;
+        void add(double ms) { sum += ms; max = ms > max ? ms : max; ++n; }
+        double avg() const { return n ? sum / n : 0; }
+    };
+    Perf perfUpdate_, perfAnimate_, perfDraw_, perfUpload_;
+    size_t drawCalls_ = 0, drawPasses_ = 0;
     struct {
         GLint vp, eye, ambient, sun, sunDir, fogColor, fog, origin, layers, base, layer[f3::kMaxLandLayers], grade,
             lightCount, lightPos, lightColor, lightRadius;

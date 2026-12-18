@@ -952,6 +952,87 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         return 0;
     }
 
+    if (cmd == "extperf") {
+        // f3info extperf <Data> <mundo> <x> <y> [radio]: lo que en las gafas se hace en el hilo de pintar, medido en
+        // el PC (las gafas son unas 3-5 veces más lentas): preparar los vértices de cada modelo, la pose de los
+        // personajes en un fotograma y el cielo. Y lo que hace el hilo de carga (montar la celda), aparte.
+        if (argc < 6) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        Worldspace ws;
+        if (!ws.open(esm, argv[3], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        int cx = std::atoi(argv[4]), cy = std::atoi(argv[5]), radius = argc > 6 ? std::atoi(argv[6]) : 2;
+        LandTextures tex(esm, gd);
+        using clk = std::chrono::steady_clock;
+        auto ms = [](clk::time_point a) { return std::chrono::duration<double, std::milli>(clk::now() - a).count(); };
+        double rigTotal = 0, worstModel = 0, packTotal = 0;
+        size_t actorsTotal = 0;
+        std::string worstKey;
+        std::vector<NifXform> world, pal;
+        for (int dy = -radius; dy <= radius; ++dy)
+            for (int dx = -radius; dx <= radius; ++dx) {
+                ExteriorCell c;
+                auto t = clk::now();
+                if (!buildExteriorCell(esm, gd, ws, tex, cx + dx, cy + dy, true, c, &err)) continue;
+                double build = ms(t);
+                t = clk::now();
+                c.collision.build(c.scene);
+                double coll = ms(t);
+                // Vértices intercalados como en ExteriorView::uploadCell (36 bytes; 44 con piel)
+                double pack = 0;
+                size_t verts = 0;
+                for (size_t mi = 0; mi < c.scene.models.size(); ++mi) {
+                    auto tm = clk::now();
+                    size_t sum = 0;
+                    for (const NifShape& s : c.scene.models[mi].shapes) {
+                        size_t nv = s.positions.size() / 3, stride = s.skinned ? 44 : 36;
+                        std::vector<uint8_t> v(nv * stride, 0);
+                        for (size_t i = 0; i < nv; ++i) {
+                            std::memcpy(&v[i * stride], &s.positions[i * 3], 12);
+                            if (s.normals.size() >= (i + 1) * 3) std::memcpy(&v[i * stride + 12], &s.normals[i * 3], 12);
+                            if (s.uvs.size() >= (i + 1) * 2) std::memcpy(&v[i * stride + 24], &s.uvs[i * 2], 8);
+                        }
+                        sum += (v.empty() ? 0 : v[v.size() / 2]) + nv;
+                        verts += nv;
+                    }
+                    double one = ms(tm);
+                    pack += one;
+                    if (one > worstModel) { worstModel = one; worstKey = c.scene.modelKeys[mi]; }
+                    if (sum == 0xFFFFFFFF) std::puts("");  // que el compilador no se salte el bucle
+                }
+                packTotal += pack;
+                // Pose de todos los personajes animados en un fotograma
+                t = clk::now();
+                size_t actors = 0;
+                for (const Placement& p : c.scene.placements) {
+                    int ri = p.actor && size_t(p.model) < c.scene.modelRig.size() ? c.scene.modelRig[size_t(p.model)] : -1;
+                    if (ri < 0) continue;
+                    ++actors;
+                    rigWorld(c.scene.rigs[size_t(ri)], 1.5f + p.animPhase, world);
+                    for (const NifShape& s : c.scene.models[size_t(p.model)].shapes)
+                        if (s.skinned) skinPalette(s.skin, world, pal);
+                }
+                double rig = ms(t);
+                rigTotal += rig;
+                actorsTotal += actors;
+                std::printf("  %3d,%3d  montar %6.1f ms  colisión %6.1f ms | hilo de pintar: vértices %5.2f ms (%zu modelos, "
+                            "%zu vértices, %zu texturas), poses %5.2f ms (%zu personajes)\n", cx + dx, cy + dy, build, coll,
+                            pack, c.scene.models.size(), verts, c.scene.textures.size(), rig, actors);
+            }
+        SkySystem sky;
+        double skyMs = 0;
+        if (sky.open(esm, ws.formId())) {
+            auto t = clk::now();
+            for (int i = 0; i < 100; ++i) sky.update(1.0f / 72);
+            skyMs = ms(t) / 100;
+        }
+        std::printf("total: vértices %.1f ms (el modelo más lento %.2f ms: %s); poses de %zu personajes %.2f ms por "
+                    "fotograma; cielo %.3f ms por fotograma\n", packTotal, worstModel, worstKey.c_str(), actorsTotal,
+                    rigTotal, skyMs);
+        return 0;
+    }
+
     if (cmd == "exterior" || cmd == "extrender") {
         if (argc < 6 || (cmd == "extrender" && argc < 7)) return 2;
         EsmFile esm;

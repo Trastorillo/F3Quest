@@ -204,8 +204,14 @@ void listener(const float pos[3], const float forward[3], const float up[3]) {
     if (g) g->mixer->setListener(pos, forward, up);
 }
 
+static void startReadyVoices();
+static void startRadioIfReady();
+
 void update(float dt) {
-    if (g) g->world->update(dt);
+    if (!g) return;
+    g->world->update(dt);
+    startReadyVoices();
+    startRadioIfReady();
 }
 
 void sky(float hour, uint32_t weatherClass, uint32_t weatherLoopSound) {
@@ -224,6 +230,54 @@ void sound(uint32_t sounFormId, const float* pos) {
 
 void scriptMusic(std::shared_ptr<const f3::EsmFile> esm, uint32_t muscFormId) {
     if (g && esm) g->world->setScriptMusic(*esm, muscFormId);
+}
+
+// Bytes del fichero de una voz (el primero de la carpeta que acaba en suffix). Vacío si no está.
+static std::shared_ptr<std::vector<uint8_t>> voiceBytes(const std::string& folder, const std::string& suffix,
+                                                        std::string& file) {
+    if (!g || !g->files.archiveCount() || folder.empty()) return nullptr;
+    for (const std::string& f : g->files.listArchived(folder))
+        if (f.size() >= suffix.size() && f.compare(f.size() - suffix.size(), std::string::npos, suffix) == 0) {
+            file = f;
+            break;
+        }
+    auto bytes = std::make_shared<std::vector<uint8_t>>();
+    if (file.empty() || !g->files.readArchived(file, *bytes)) {
+        ALOGI("voz: no está %s (...%s)", folder.c_str(), suffix.c_str());
+        return nullptr;
+    }
+    return bytes;
+}
+
+// Voces que se decodifican en otro hilo. Decodificar una frase entera en el hilo del juego costaba 15-30 ms en
+// las gafas (los tirones al hablar). Ahora la duración sale de la cabecera, la voz se decodifica aparte y
+// update() la pone a sonar en cuanto está (un fotograma o dos después). El hilo no toca el mezclador: este se
+// puede volver a crear al reanudar la app.
+namespace {
+struct PendingVoice {
+    f3::audio::Pcm pcm;
+    f3::audio::VoiceParams params;
+    std::atomic<int> state{0};  // 0 decodificando, 1 lista, 2 no se puede
+};
+std::vector<std::shared_ptr<PendingVoice>> pendingVoices;  // solo desde el hilo del juego
+}  // namespace
+
+static void startReadyVoices() {
+    for (size_t i = 0; i < pendingVoices.size();) {
+        auto& v = pendingVoices[i];
+        if (v->state == 0) { ++i; continue; }
+        if (v->state == 1) g->mixer->play(std::shared_ptr<const f3::audio::Pcm>(v, &v->pcm), v->params);
+        pendingVoices.erase(pendingVoices.begin() + std::ptrdiff_t(i));
+    }
+}
+
+static void decodeApart(std::shared_ptr<std::vector<uint8_t>> bytes, std::shared_ptr<PendingVoice> v, std::string file) {
+    std::thread([bytes, v, file]() {
+        std::string err;
+        bool ok = f3::audio::decode(bytes->data(), bytes->size(), v->pcm, &err);
+        if (!ok) ALOGE("voz: %s no se decodifica: %s", file.c_str(), err.c_str());
+        v->state = ok ? 1 : 2;
+    }).detach();
 }
 
 static std::shared_ptr<f3::audio::Pcm> readVoice(const std::string& folder, const std::string& suffix) {
@@ -249,17 +303,31 @@ static std::shared_ptr<f3::audio::Pcm> readVoice(const std::string& folder, cons
 }
 
 float voice(const std::string& folder, const std::string& suffix, const float pos[3]) {
-    auto pcm = readVoice(folder, suffix);
-    if (!pcm) return -1;
-    f3::audio::VoiceParams p;
+    std::string file;
+    auto bytes = voiceBytes(folder, suffix, file);
+    if (!bytes) return -1;
+    double secs = f3::audio::soundSeconds(bytes->data(), bytes->size());
+    auto v = std::make_shared<PendingVoice>();
+    f3::audio::VoiceParams& p = v->params;
     p.positional = true;
     std::memcpy(p.pos, pos, sizeof(p.pos));
     p.pos[2] += 110;  // la boca, no los pies
     p.minDist = 250;   // se oye bien en toda la sala
     p.maxDist = 4000;
     p.gain = 1.4f;
-    g->mixer->play(pcm, p);
-    return float(pcm->seconds());
+    if (secs <= 0) {
+        // Sin duración en la cabecera: como antes, entera aquí
+        std::string err;
+        if (!f3::audio::decode(bytes->data(), bytes->size(), v->pcm, &err)) {
+            ALOGE("voz: %s no se decodifica: %s", file.c_str(), err.c_str());
+            return -1;
+        }
+        g->mixer->play(std::shared_ptr<const f3::audio::Pcm>(v, &v->pcm), p);
+        return float(v->pcm.seconds());
+    }
+    pendingVoices.push_back(v);
+    decodeApart(bytes, v, file);
+    return float(secs);
 }
 
 // ------------------------------------------------------------------ radio
@@ -276,6 +344,22 @@ constexpr float kRadioGain = 0.55f;
 
 float radioVoice(const std::string& folder, const std::string& suffix) {
     radioStop();
+    {
+        // Como las voces: duración de la cabecera y decodificación aparte (la pone a sonar update o radioBusy)
+        std::string file;
+        auto bytes = voiceBytes(folder, suffix, file);
+        if (!bytes) return -1;
+        double secs = f3::audio::soundSeconds(bytes->data(), bytes->size());
+        if (secs > 0) {
+            auto song = std::make_shared<Song>();
+            radioNext = song;
+            std::thread([song, bytes]() {
+                std::string err;
+                song->state = f3::audio::decode(bytes->data(), bytes->size(), song->pcm, &err) ? 1 : 2;
+            }).detach();
+            return float(secs);
+        }
+    }
     auto pcm = readVoice(folder, suffix);
     if (!pcm) return -1;
     f3::audio::VoiceParams p;
@@ -314,15 +398,21 @@ bool radioSong(const f3::EsmFile& esm, uint32_t soun) {
     return true;
 }
 
-bool radioBusy() {
-    if (!g) return false;
-    if (radioNext && radioNext->state == 0) return true;
-    if (radioNext && radioNext->state == 1) {
+// La canción o voz de la radio que se estaba decodificando, a sonar en cuanto está
+static void startRadioIfReady() {
+    if (!g || !radioNext || radioNext->state == 0) return;
+    if (radioNext->state == 1) {
         f3::audio::VoiceParams p;
         p.gain = kRadioGain;
         radioId = g->mixer->play(std::shared_ptr<const f3::audio::Pcm>(radioNext, &radioNext->pcm), p);
     }
     radioNext = nullptr;
+}
+
+bool radioBusy() {
+    if (!g) return false;
+    if (radioNext && radioNext->state == 0) return true;
+    startRadioIfReady();
     return radioId && g->mixer->playing(radioId);
 }
 
