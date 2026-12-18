@@ -499,7 +499,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
             NifModel nif;
             std::string nerr;
             bool found = data.read(key, bytes);
-            if (!found || !loadNif(bytes.data(), bytes.size(), nif, &nerr) || nif.shapes.empty()) {
+            if (!found || !loadNif(bytes.data(), bytes.size(), nif, &nerr, true) || nif.shapes.empty()) {
                 modelIndex[key] = -1;
                 ++out.modelsFailed;
                 std::string why = !found ? "no está en los BSA" : !nerr.empty() ? nerr

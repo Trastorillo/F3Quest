@@ -249,7 +249,7 @@ bool dumpNifBlocks(const uint8_t* data, size_t size, const std::string& type, st
     return true;
 }
 
-bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error) {
+bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error, bool ignoreRoot) {
     out = {};
     Header h;
     if (!parseHeader(data, size, h, error)) return false;
@@ -496,9 +496,10 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             for (char& ch : low) ch = char(std::tolower(uint8_t(ch)));
             if (low == "editormarker") { out.skippedEditorMarkers++; return; }
         }
-        // El juego pone la raíz donde dice la referencia y descarta su transformación propia: VDnWallEndCorInR01 (la
-        // pared de detrás de la barra del cumpleaños) la trae girada 180° y, aplicándola, se veía por detrás (hueco)
-        if (parentNode < 0 && isNode) av.xf = Xform();
+        // Objetos de la celda: el juego pone la raíz donde dice la referencia y descarta su transformación propia.
+        // VDnWallEndCorInR01 (la pared de detrás de la barra del cumpleaños) la trae girada 180° y, aplicándola, se veía
+        // por detrás (hueco); la camilla del parto (OperatingTable01), girada 90°
+        if (ignoreRoot && parentNode < 0 && isNode) av.xf = Xform();
         Xform xf = parent * av.xf;
         if (isNode) {
             NifNode node;

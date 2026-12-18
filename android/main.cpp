@@ -2665,7 +2665,14 @@ void connectGame(App& app) {
         f3::CellScene& sc = app.loaded->scene;
         f3::Placement& p = sc.placements[size_t(pi)];
         float to[3] = {pos[0], pos[1], pos[2]}, ground;
-        if (p.actor && app.loaded->collision.groundHeight(pos[0], pos[1], pos[2] + 40, pos[2] - 300, ground)) to[2] = ground;
+        if (p.actor && app.loaded->collision.groundHeight(pos[0], pos[1], pos[2] + 40, pos[2] - 300, ground)) {
+            // Subir al suelo de encima solo al andar (escalones). Al ponerlo en un marcador (MoveTo, o recolocarlo
+            // donde ya está) se respeta la altura del marcador: la madre del parto se subía al pie de la camilla y
+            // flotaba sobre ella con la animación de tumbada
+            const float dx = pos[0] - p.m[12], dy = pos[1] - p.m[13], moved = std::sqrt(dx * dx + dy * dy);
+            const bool walking = moved > 0.5f && moved < 64.0f;
+            if (ground <= pos[2] || walking) to[2] = ground;
+        }
         f3::movePlacement(p, to, rot);
         app.loaded->collision.setActors(sc);
     };

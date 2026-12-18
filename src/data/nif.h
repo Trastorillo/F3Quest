@@ -137,7 +137,9 @@ void poseSkeleton(const NifModel& skel, const std::map<std::string, KfKey>& pose
 using BonePoseFn = bool (*)(const void* ctx, const std::string& bone, NifXform& world);
 void poseSkinnedShapes(NifModel& model, BonePoseFn pose, const void* ctx);
 
-bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error = nullptr);
+// ignoreRoot: sin la transformación del nodo raíz, como hace el juego con los objetos que coloca en una celda (su
+// referencia manda). Las piezas de la cabeza (ojos, boca, pelo) sí la necesitan: se cuelgan del hueso de la cabeza.
+bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error = nullptr, bool ignoreRoot = false);
 
 // Piezas rígidas animadas (puertas, engranajes...): con una pose de los nodos (por nombre en minúsculas), lo que se
 // mueve cada forma respecto a como viene guardada (delta * posición guardada = posición animada). Una por forma.
