@@ -1273,6 +1273,15 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         return 0;
     }
 
+    if (cmd == "opall" && argc >= 4) {
+        // f3info opall <esm> Funcion: todos los guiones que la llaman
+        forEachScript(esm, db, [&](const ScriptCode& sc, const std::string& where) {
+            bool found = false;
+            forEachCall(sc.code, [&](const CallSite& c) { found |= funcLabel(c.op) == argv[3]; });
+            if (found) std::printf("%s\n", where.c_str());
+        });
+        return 0;
+    }
     if (cmd == "opall") {
         // Todas las funciones que llaman los guiones del ESM (no las condiciones), con cuántos guiones las usan
         std::map<std::string, std::pair<int, std::string>> use;

@@ -61,9 +61,14 @@ struct Companion {
     bool temporary = false;  // solo en su misión (Sydney): sin intercambiar ni despedirse
     std::set<std::string> waitTopics = {"FollowersWait", "DogmeatWait"};  // la orden de esperar
     std::set<std::string> goTopics = {"FollowersLetsGo"};                // y la de volver a seguir
+    bool puppy = false;  // Broken Steel: muerto Dogmeat, con la ventaja de los cachorros vuelve uno
 };
 const Companion kAll[] = {
     {"Dogmeat", "DogmeatREF", "FFEU255DogmeatTriggerREF"},
+    // Broken Steel (DLC03CreatorQuestScript, en modo menú): Dogmeat muerto, el jugador con «Puppies!» y a más de
+    // 8000 unidades: un cachorro (el mismo DogmeatREF, resucitado) vuelve a ir con él
+    {"Cachorro", "DogmeatREF", "FFEU255DogmeatTriggerREF", {}, false, {"FollowersWait", "DogmeatWait"},
+     {"FollowersLetsGo"}, true},
     {"Charon", "CharonRef", nullptr, {"dar:FollowersCharonContract:1"}},
     {"Fawkes", "MQ08FawkesRef", nullptr, {"var:MQ08FawkesRef:9:1", "etapa:MQ09:1", "parar:MQ09", "karma:1000"}},
     {"Jericho", "JerichoRef", nullptr, {"dar:Caps001:1000", "karma:-1000"}},
@@ -171,7 +176,7 @@ int companerosCommand(int argc, char** argv) {
             }
         // Dogmeat va aparte del otro seguidor; el diálogo de Fawkes en Raven Rock (FollowersHireFawkes) no lo mira,
         // así que en el juego también se le contrata con otro; Sydney va por su misión, no como seguidora
-        if (std::string(c.label) != "Dogmeat" && std::string(c.label) != "Fawkes" && !c.temporary) {
+        if (std::string(c.label) != "Dogmeat" && std::string(c.label) != "Fawkes" && !c.temporary && !c.puppy) {
             std::vector<std::string> v = base;
             v.insert(v.begin(), "var:Followers:24:1");
             trials.push_back({c, "ya hay otro seguidor", v});
@@ -379,6 +384,53 @@ int companerosCommand(int argc, char** argv) {
         }
         check("se le contrata hablando", hired(), "paquete " + N(world.currentPackage(who)));
         if (!hired()) continue;
+        if (c.puppy) {
+            const uint32_t perk = F("DLC03Puppies"), msg = F("DLC03StartMessage"), far = F("CharonRef");
+            if (!perk || !msg) {
+                std::printf("    (sin Broken Steel: no hay cachorros)\n");
+                continue;
+            }
+            world.killActor(who, P);
+            run(1);
+            cs.addPerk(perk);
+            moveTo(P, far);  // lejos: el Inframundo
+            run(2);
+            float dp[3], pp[3];
+            world.refPos(who, dp);
+            world.refPos(P, pp);
+            std::printf("    Dogmeat muerto; el jugador en %s, a %.0f\n", where(P).c_str(),
+                        world.sameSpaceAsPlayer(who) ? std::hypot(dp[0] - pp[0], dp[1] - pp[1]) : -1.0f);
+            for (int i = 0; i < 5 && world.combatHooks().isDead(who); ++i) {  // modo menú (un aviso abierto)
+                ScriptCall k;
+                k.op = opOf("ShowMessage");
+                ScriptArg a;
+                a.kind = ScriptArg::kForm;
+                a.form = msg;
+                k.args.push_back(a);
+                world.call(k);
+                run(0.5f);
+            }
+            check("vuelve un cachorro", !world.combatHooks().isDead(who) && world.enabled(who) && teammate(),
+                  world.refName(who) + " en " + where(who));
+            // se va a esperar fuera del Refugio 101 (FollowersDogmeatFiredWaitV101)
+            for (int i = 0; i < 40 && teammate(); ++i) run(0.5f);
+            run(1);
+            check("espera fuera del Refugio 101", !teammate() && !world.followsPlayer(who),
+                  N(world.currentPackage(who)) + ", en " + where(who));
+            // El jugador va a por él y lo contrata hablando, como a Dogmeat
+            moveTo(P, who);
+            run(2);
+            for (int round = 0; round < 3 && !hired(); ++round) {
+                stopWhen = hired;
+                std::string path = talk(toHire, 12, true);
+                stopWhen = nullptr;
+                std::printf("    diálogo:%s\n", path.c_str());
+                run(2);
+            }
+            run(3);
+            check("se contrata al cachorro hablando", hired() && world.followsPlayer(who), N(world.currentPackage(who)));
+            continue;
+        }
         run(3);
         const uint32_t pack = world.currentPackage(who);
         check("sigue al jugador", world.followsPlayer(who), N(pack));
