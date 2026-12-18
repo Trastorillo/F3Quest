@@ -26,9 +26,6 @@ void GameWorld::runInfoScript(const DialogInfo& in, uint32_t speaker) {
     rt_.runResultScript(in.endScript, speaker, "INFO " + name(in.formId) + " (a mano, al acabar)");
 }
 
-}  // namespace f3
-
-namespace f3 {
 // Paquete de buscar un objeto: el más cercano que encaje, dentro del radio del paquete. PTDT 0: esa referencia;
 // 1: esa base; 2: un tipo (2 armadura, 3 libros, 9 varios, 12 armas, 13 munición, 16 llaves, 17 ayuda o químicos,
 // 18 comida, 19/20 ropa, 21 armas a distancia, 22 cuerpo a cuerpo). 0 si no es de objetos o no hay ninguno.
@@ -96,6 +93,15 @@ void GameWorld::fetchArrived(uint32_t actor) {
     hooks_.actors->addItem(actor, s->base, n, false);
     setEnabled(item, false);
     log("  " + name(actor) + " coge " + name(s->base) + (n > 1 ? " x" + std::to_string(n) : ""));
+}
+
+// Pasa a ser compañero del jugador: el paquete que le hubiera puesto un guion (Butch en el bar de Rivet City) deja
+// paso a los suyos de seguir al jugador, que el diálogo de contratarle elige con sus variables
+void GameWorld::teammateChanged(uint32_t actor, bool on) {
+    RefState* a = ref(actor);
+    if (!on || !a || !a->package) return;
+    log("  " + name(actor) + " deja su paquete de guion " + name(a->package) + " (ahora va con el jugador)");
+    a->package = 0;
 }
 
 }  // namespace f3

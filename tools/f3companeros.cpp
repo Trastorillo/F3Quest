@@ -63,7 +63,7 @@ const Companion kAll[] = {
     {"Fawkes", "MQ08FawkesRef", nullptr, {"var:MQ08FawkesRef:9:1", "etapa:MQ09:1", "parar:MQ09", "karma:1000"}},
     {"Jericho", "JerichoRef", nullptr, {"dar:Caps001:1000", "karma:-1000"}},
     {"Clover", "CloverREF", nullptr, {"dar:Caps001:2000", "karma:-1000", "var:EulogyJonesRef:4:1", "hablar:EulogyJonesRef:CloverREF"}},
-    {"Butch", "ButchRef", nullptr, {"etapa:MS16:200", "karma:-1000"}},
+    {"Butch", "ButchRef", nullptr, {"etapa:MS16:200", "karma:0"}},
     {"Cross", "StarPaladinCrossREF", nullptr, {"karma:1000"}},
     {"RL-3", "RL3REF", nullptr, {"dar:Caps001:2000", "hablar:FFER54NPC1REF:RL3"}},
 };
@@ -290,6 +290,7 @@ int companerosCommand(int argc, char** argv) {
         std::printf("    en %s%s\n", where(who).c_str(), world.enabled(who) ? "" : " (desactivado)");
         moveTo(P, who);
         run(2);
+        if (!world.sameSpaceAsPlayer(who)) moveTo(P, who), run(0.5f);  // se ha ido mientras (su horario)
         check("el jugador llega a su lado", world.sameSpaceAsPlayer(who), where(P));
         // Hasta cuatro conversaciones, con tiempo entre ellas para lo que haga (ir a por alguien y volver)
         for (int round = 0; round < 4 && !teammate(); ++round) {

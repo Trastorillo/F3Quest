@@ -110,7 +110,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsEssential", FN(k.w.isEssential(k.t))},
         {"SetGhost", DO(toggle(k.w.x_.ghosts, k.t, k.on(0)))},
         {"GetIsGhost", FN(k.w.x_.ghosts.count(k.t))},
-        {"SetPlayerTeammate", DO(toggle(k.w.x_.teammates, k.t, k.on(0)))},
+        {"SetPlayerTeammate", DO(toggle(k.w.x_.teammates, k.t, k.on(0)); k.w.teammateChanged(k.t, k.on(0)))},
         {"GetPlayerTeammate", FN(k.w.x_.teammates.count(k.t))},
         {"SetFactionRank", DO(
             if (k.T) {

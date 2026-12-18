@@ -830,6 +830,10 @@ void GameWorld::finishTalk(const Talk& t) {
     }
     // Opciones para el jugador (TCLT): los temas que el que habla puede contestar
     if (t.target != QuestRuntime::kPlayerRef || in.choices.empty() || (in.flags & 0x01)) return;
+    if (RefState* sp = ref(t.speaker); !sp || (!here(*sp) && !speaksThrough(t.speaker))) {  // ya no está aquí
+        if (conversation_ == t.speaker) conversation_ = 0;
+        return;
+    }
     MessageBox m;
     m.kind = MessageBox::kDialogue;
     m.title = ref(t.speaker) ? ref(t.speaker)->name : name(t.speaker);
@@ -2388,6 +2392,11 @@ bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {
 // Temas que el jugador puede sacar con este personaje: los de tipo "Topic" de las misiones activas que no son
 // solo respuestas (TCLT) de otra INFO, con alguna INFO que este personaje pueda decir. Y "adiós".
 bool GameWorld::openTopicMenu(uint32_t speaker) {
+    // Ya no está donde el jugador (un guion se lo ha llevado, o la partida se guardó a mitad de charla): se acaba
+    if (RefState* sp = ref(speaker); !sp || (!here(*sp) && !speaksThrough(speaker))) {
+        if (conversation_ == speaker) conversation_ = 0;
+        return false;
+    }
     // Aún dice una frase (la de abrir el inventario, al volver de él): el menú, cuando acabe (lo abre tick)
     for (const Talk& t : talks_)
         if (t.speaker == speaker && conversation_ == speaker) return true;

@@ -186,6 +186,7 @@ public:
     const std::vector<uint32_t>& menuTopics() const { return menuTopics_; }  // kDialogue: tema de cada botón
     // Compañeros (companions.cpp): si su paquete es seguir al jugador; ejecutar el guion de una INFO (f3info)
     bool followsPlayer(uint32_t actor);
+    void teammateChanged(uint32_t actor, bool on);
     void runInfoScript(const DialogInfo& in, uint32_t speaker);
     void setScriptVar(uint32_t owner, uint32_t index, double v) { rt_.setRemoteVar(owner, index, v); }
     void setQuestStage(uint32_t quest, int stage) { rt_.setStage(quest, uint16_t(stage)); }
