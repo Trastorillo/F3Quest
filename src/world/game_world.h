@@ -460,7 +460,8 @@ private:
     std::vector<uint32_t> hereRefs_;  // todas las de la celda o zona del jugador
     // Compañeros (companions.cpp): objeto que va a buscar un personaje (paquete de buscar por tipo, Dogmeat)
     std::map<uint32_t, uint32_t> fetching_;
-    std::map<uint32_t, uint32_t> waiting_;  // Wait: personaje -> paquete en el que espera (no se guarda)
+    std::map<uint32_t, uint32_t> waiting_;  // Wait: personaje -> paquete en el que espera
+    template <class A> void persistCompanions(A& a);  // sección CMPN de la partida
     uint32_t findItem(const RefState& a, const Package& p);
     void fetchArrived(uint32_t actor);
     uint32_t areaWorld_ = 0;

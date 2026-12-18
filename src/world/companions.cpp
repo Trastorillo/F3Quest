@@ -9,6 +9,7 @@
 #include "world/inventory.h"
 
 #include "world/game_world.h"
+#include "world/savegame.h"
 
 namespace f3 {
 namespace {
@@ -167,5 +168,13 @@ int GameWorld::groupTargetCount(uint32_t actor) {
         if (uint32_t t = hooks_.combat->combatTarget(id)) targets.insert(t);
     return int(targets.size());
 }
+
+// Lo de los compañeros que va en la partida (sección CMPN): quién espera con Wait y qué va a buscar cada uno
+template <class A>
+void GameWorld::persistCompanions(A& a) {
+    io(a, waiting_, fetching_);
+}
+template void GameWorld::persistCompanions(SaveWriter&);
+template void GameWorld::persistCompanions(SaveReader&);
 
 }  // namespace f3

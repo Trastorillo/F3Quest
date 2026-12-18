@@ -478,6 +478,7 @@ std::vector<uint8_t> GameWorld::saveGame() {
     add(kWrld, [&](SaveWriter& w) { persist(w); });
     add(kChar, [&](SaveWriter& w) { hooks_.actors->save(w); });
     add(kCmbt, [&](SaveWriter& w) { hooks_.combat->save(w); });
+    add(fourcc("CMPN"), [&](SaveWriter& w) { persistCompanions(w); });  // companions.cpp
     add(kFace, [&](SaveWriter& w) {
         std::string s = FaceState::get().save();
         io(w, s);
@@ -512,6 +513,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     awayFor_.clear();
     animUntil_.clear();
     enableChildren_.clear();
+    waiting_.clear();
+    fetching_.clear();
     refs_[QuestRuntime::kPlayerRef] = me;
     // Las listas por nivel se reparten como en la partida guardada: antes de leer ninguna referencia
     {
@@ -530,6 +533,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         r.version = s.version;
         if (s.tag == kQust) rt_.persist(r);
         else if (s.tag == kWrld) persist(r);
+        else if (s.tag == fourcc("CMPN")) persistCompanions(r);
         else if (s.tag == kChar) hooks_.actors->load(r);
         else if (s.tag == kCmbt) hooks_.combat->load(r);
         else if (s.tag == kFace) {

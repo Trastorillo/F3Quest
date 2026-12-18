@@ -416,6 +416,12 @@ int companerosCommand(int argc, char** argv) {
                 world.call(k);
             };
             waitCall("Wait");
+            {  // se guarda y se vuelve a cargar: la espera va en la partida
+                std::string e2;
+                const std::vector<uint8_t> bytes = world.saveGame();
+                if (!world.loadGame(bytes, &e2)) std::printf("    (no se pudo volver a cargar: %s)\n", e2.c_str());
+                world.cellReady(true);
+            }
             float w0[3], w1[3], q[3];
             world.refPos(who, w0);
             world.refPos(P, q);
