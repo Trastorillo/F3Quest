@@ -268,6 +268,7 @@ struct PendingVoice {
     std::atomic<int> state{0};  // 0 decodificando, 1 lista, 2 no se puede
 };
 std::vector<std::shared_ptr<PendingVoice>> pendingVoices;  // solo desde el hilo del juego
+std::shared_ptr<const f3::audio::Pcm> lastVoicePcm;  // la última que empezó a sonar
 }  // namespace
 
 static void startReadyVoices() {
