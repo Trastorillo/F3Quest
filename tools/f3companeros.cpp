@@ -57,6 +57,9 @@ struct Companion {
     // Lo que el juego pide antes, como lo tendría el jugador: "dar:Objeto:n", "karma:n", "etapa:Mision:n" y
     // "parar:Mision", "var:Ref:indice:valor" y "hablar:Ref:texto" (hablar con alguien hasta una frase cuyo guion lleve ese texto: comprar a Clover)
     std::vector<const char*> setup = {};
+    bool temporary = false;  // solo en su misión (Sydney): sin intercambiar ni despedirse
+    std::set<std::string> waitTopics = {"FollowersWait", "DogmeatWait"};  // la orden de esperar
+    std::set<std::string> goTopics = {"FollowersLetsGo"};                // y la de volver a seguir
 };
 const Companion kAll[] = {
     {"Dogmeat", "DogmeatREF", "FFEU255DogmeatTriggerREF"},
@@ -67,6 +70,9 @@ const Companion kAll[] = {
     {"Butch", "ButchRef", nullptr, {"etapa:MS16:200", "karma:0"}},
     {"Cross", "StarPaladinCrossREF", nullptr, {"karma:1000"}},
     {"RL-3", "RL3REF", nullptr, {"dar:Caps001:2000", "hablar:FFER54NPC1REF:RL3"}},
+    // Espera con "Espera aquí" (MS15TLSydneyWaitHere) y vuelve a seguirle al despedirse de ella (GOODBYE)
+    {"Sydney", "MS15SydneyRef", "MS15MutantWaveActivatorRef", {"etapa:MS15:10"}, true, {"MS15TLSydneyWaitHere"},
+     {"GOODBYE"}},
 };
 
 }  // namespace
@@ -220,6 +226,7 @@ int companerosCommand(int argc, char** argv) {
             world.cellReady(true);
         };
         auto teammate = [&] { return world.call([&] { ScriptCall k; k.op = opOf("GetPlayerTeammate"); k.target = who; k.explicitTarget = true; return k; }()) != 0; };
+        if (teammate()) std::printf("    (ya es compañero en la partida cargada)\n");
         // Una conversación: en cada menú, el botón más cerca del objetivo (o adiós si no hay ninguno)
         auto talkTo = [&](uint32_t who, const std::map<uint32_t, int>& toward, int maxMenus, bool explore) {
             talkingTo = who;
@@ -282,17 +289,6 @@ int companerosCommand(int argc, char** argv) {
             return N(world.refCell(id));
         };
 
-        if (c.arrive) {
-            moveTo(P, F(c.arrive));
-            // El encuentro: aquí no se pelea de verdad; los que pelean contra él caen
-            for (int i = 0; i < 40; ++i) {
-                run(0.5f);
-                for (int k = 0; k < 8; ++k)
-                    if (uint32_t e = world.combatHooks().combatTarget(who)) world.combatHooks().kill(e, who);
-                if (world.menuOpen() && world.menu().kind == MessageBox::kDialogue && world.conversationWith() != who)
-                    world.pressButton(int(world.menu().buttons.size()) - 1);
-            }
-        }
         for (const std::string& stepText : trial.steps) {
             const char* step = stepText.c_str();
             std::vector<std::string> f;
@@ -324,19 +320,37 @@ int companerosCommand(int argc, char** argv) {
             }
             run(1);
         }
+        if (c.arrive) {
+            moveTo(P, F(c.arrive));
+            // El encuentro: aquí no se pelea de verdad; los que pelean contra él caen
+            for (int i = 0; i < 40; ++i) {
+                run(0.5f);
+                for (int k = 0; k < 8; ++k)
+                    if (uint32_t e = world.combatHooks().combatTarget(who)) world.combatHooks().kill(e, who);
+                // y los que van a por el jugador (las oleadas de supermutantes de la rotonda, con Sydney)
+                for (uint32_t e : world.actorsInPlayerCell())
+                    if (e != who && !world.combatHooks().isDead(e) &&
+                        (world.combatHooks().combatTarget(e) == P || world.hostile(e, P)))
+                        world.combatHooks().kill(e, P);
+                if (world.menuOpen() && world.menu().kind == MessageBox::kDialogue && world.conversationWith() != who)
+                    world.pressButton(int(world.menu().buttons.size()) - 1);
+            }
+        }
         std::printf("    en %s%s\n", where(who).c_str(), world.enabled(who) ? "" : " (desactivado)");
         moveTo(P, who);
         run(2);
         if (!world.sameSpaceAsPlayer(who)) moveTo(P, who), run(0.5f);  // se ha ido mientras (su horario)
         check("el jugador llega a su lado", world.sameSpaceAsPlayer(who), where(P));
         // Hasta cuatro conversaciones, con tiempo entre ellas para lo que haga (ir a por alguien y volver)
-        for (int round = 0; round < 4 && !teammate(); ++round) {
+        // Sydney ya es aliada en la pelea de la rotonda; contratada es cuando además le sigue
+        auto hired = [&] { return teammate() && (!c.temporary || world.followsPlayer(who)); };
+        for (int round = 0; round < 4 && !hired(); ++round) {
             if (round) {
                 run(40);
                 moveTo(P, who);
                 for (int i = 0; i < 20 && world.conversationWith() != who; ++i) run(0.5f);
             }
-            stopWhen = teammate;
+            stopWhen = hired;
             std::string path = talk(toHire, 12, true);
             stopWhen = nullptr;
             std::printf("    diálogo:%s\n", path.c_str());
@@ -360,8 +374,8 @@ int companerosCommand(int argc, char** argv) {
             check("no se le puede contratar", !teammate(), "paquete " + N(world.currentPackage(who)));
             continue;
         }
-        check("se le contrata hablando", teammate(), "paquete " + N(world.currentPackage(who)));
-        if (!teammate()) continue;
+        check("se le contrata hablando", hired(), "paquete " + N(world.currentPackage(who)));
+        if (!hired()) continue;
         run(3);
         const uint32_t pack = world.currentPackage(who);
         check("sigue al jugador", world.followsPlayer(who), N(pack));
@@ -381,7 +395,7 @@ int companerosCommand(int argc, char** argv) {
             std::printf("    (no hay puerta abierta para probar)\n");
         }
         // Esperar y volver a seguir
-        const auto toWait = distances([](const std::string&) { return false; }, {"FollowersWait", "DogmeatWait"});
+        const auto toWait = distances([](const std::string&) { return false; }, c.waitTopics);
         path = talk(toWait);
         run(3);
         std::printf("    diálogo:%s\n", path.c_str());
@@ -395,7 +409,7 @@ int companerosCommand(int argc, char** argv) {
         world.refPos(who, p1);
         check("espera donde se le dice", !world.followsPlayer(who) && std::hypot(p1[0] - p0[0], p1[1] - p0[1]) < 60,
               N(world.currentPackage(who)));
-        const auto toGo = distances([](const std::string&) { return false; }, {"FollowersLetsGo"});
+        const auto toGo = distances([](const std::string&) { return false; }, c.goTopics);
         moveTo(P, who);
         path = talk(toGo);
         run(3);
@@ -482,6 +496,7 @@ int companerosCommand(int argc, char** argv) {
             check("busca algo y se lo trae", took && gave, got);
             run(3);
         }
+        if (c.temporary) continue;  // Sydney: ni intercambio ni despedida (se va sola al acabar su misión)
         // Intercambiar
         const auto toTrade = distances([](const std::string& s) { return s.find("OpenTeammateContainer") != std::string::npos; });
         bool opened = false;

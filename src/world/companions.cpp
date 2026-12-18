@@ -100,6 +100,7 @@ void GameWorld::fetchArrived(uint32_t actor) {
 // Pasa a ser compañero del jugador: el paquete que le hubiera puesto un guion (Butch en el bar de Rivet City) deja
 // paso a los suyos de seguir al jugador, que el diálogo de contratarle elige con sus variables
 void GameWorld::teammateChanged(uint32_t actor, bool on) {
+    log("  " + name(actor) + (on ? " va con el jugador" : " deja de ir con el jugador") + " (SetPlayerTeammate)");
     RefState* a = ref(actor);
     if (!on || !a || !a->package) return;
     log("  " + name(actor) + " deja su paquete de guion " + name(a->package) + " (ahora va con el jugador)");
