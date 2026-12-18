@@ -2007,9 +2007,19 @@ void GameWorld::evaluatePackage(uint32_t actor) {
     a->current = pick;
     a->packageDone = false;
     a->packageTalked = false;
-    if (a->sittingOn) {  // se levanta
-        a->sittingOn = 0;
-        if (here(*a)) view_.sit(actor, 0);
+    if (a->sittingOn) {
+        // Se levanta, salvo que el paquete nuevo sea en la misma silla (Butch en el cumpleaños pasa de "sentado" a
+        // "habla con Wally" en su silla cada pocos segundos: se levantaba y se volvía a sentar en bucle). Si el
+        // paquete nuevo lo lleva a otro sitio, se levanta al echar a andar.
+        float goal[3];
+        uint32_t goalRef = 0;
+        const Package* np = package(pick);
+        const bool sameSeat = np && packageGoal(*a, *np, goal, goalRef) && goalRef == a->sittingOn;
+        a = ref(actor);
+        if (!sameSeat) {
+            a->sittingOn = 0;
+            if (here(*a)) view_.sit(actor, 0);
+        }
     }
     log("  " + name(actor) + ": paquete " + (pick ? name(pick) : std::string("ninguno")));
     if (const Package* op = package(old)) rt_.runResultScript(op->change, actor, name(old) + " (al cambiar)");
