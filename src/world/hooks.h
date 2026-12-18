@@ -305,8 +305,9 @@ public:
     virtual void setRestrained(uint32_t actor, bool on) { (void)actor; (void)on; }
     virtual bool isRestrained(uint32_t actor) { (void)actor; return false; }
     virtual bool lineOfSight(uint32_t a, uint32_t b) { (void)a; (void)b; return true; }
-    // Un personaje dispara su arma (FireWeapon, UseWeapon) hacia target (0: hacia delante)
-    virtual void fireWeapon(uint32_t actor, uint32_t weapon, uint32_t target) { (void)actor; (void)weapon; (void)target; }
+    // Un personaje dispara su arma (FireWeapon, UseWeapon) hacia target (0: hacia delante). Por defecto, sin
+    // combate de verdad: un personaje al que se dispara así cae (Charon y Ahzrukhal)
+    virtual void fireWeapon(uint32_t actor, uint32_t weapon, uint32_t target);
     // El jugador se ha quedado sin salud sin que nadie le pegue
     virtual void playerDies() { if (actors) actors->resetHealth(kHookPlayerRef), actors->restoreAV(kHookPlayerRef, 54, 1000); }
 

@@ -60,10 +60,10 @@ struct Companion {
 const Companion kAll[] = {
     {"Dogmeat", "DogmeatREF", "FFEU255DogmeatTriggerREF"},
     {"Charon", "CharonRef", nullptr, {"dar:FollowersCharonContract:1"}},
-    {"Fawkes", "MQ08FawkesRef", nullptr, {"etapa:MQ09:1", "karma:1000"}},
+    {"Fawkes", "MQ08FawkesRef", nullptr, {"var:MQ08FawkesRef:9:1", "etapa:MQ09:1", "karma:1000"}},
     {"Jericho", "JerichoRef", nullptr, {"dar:Caps001:1000", "karma:-1000"}},
     {"Clover", "CloverREF", nullptr, {"dar:Caps001:2000", "karma:-1000", "hablar:EulogyJonesRef:CloverREF"}},
-    {"Butch", "ButchRef", nullptr, {"karma:-1000"}},
+    {"Butch", "ButchRef", nullptr, {"etapa:MS16:200", "karma:-1000"}},
     {"Cross", "StarPaladinCrossREF", nullptr, {"karma:1000"}},
     {"RL-3", "RL3REF", nullptr, {"dar:Caps001:2000", "hablar:FFER54NPC1REF:RL3"}},
 };
@@ -153,6 +153,9 @@ int companerosCommand(int argc, char** argv) {
         world.setHooks(h);
         if (!world.loadGame(save, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         world.cellReady(true);
+        std::set<uint32_t> tried;  // temas ya elegidos con este compañero
+        uint32_t talkingTo = who;  // con quién habla la prueba: las demás conversaciones se cierran
+        std::function<bool()> stopWhen;  // la conversación se deja en cuanto esto se cumple
         bool closing = true;  // la conversación que hubiera al cargar se cierra
         auto run = [&](float secs) {
             for (float t = 0; t < secs; t += 0.1f) {
@@ -161,7 +164,8 @@ int companerosCommand(int argc, char** argv) {
                 if (world.hookMenuOpen() && cs.menus().open()) cs.closeMenu();
                 if (world.menuOpen() && !world.hookMenuOpen() && world.menu().kind != MessageBox::kDialogue)
                     world.pressButton(0);
-                if (closing && world.menuOpen() && world.menu().kind == MessageBox::kDialogue)
+                if ((closing || (talkingTo && world.conversationWith() && world.conversationWith() != talkingTo)) &&
+                    world.menuOpen() && world.menu().kind == MessageBox::kDialogue)
                     world.pressButton(int(world.menu().buttons.size()) - 1);
             }
         };
@@ -181,10 +185,12 @@ int companerosCommand(int argc, char** argv) {
         };
         auto teammate = [&] { return world.call([&] { ScriptCall k; k.op = opOf("GetPlayerTeammate"); k.target = who; k.explicitTarget = true; return k; }()) != 0; };
         // Una conversación: en cada menú, el botón más cerca del objetivo (o adiós si no hay ninguno)
-        auto talkTo = [&](uint32_t who, const std::map<uint32_t, int>& toward, int maxMenus) {
+        auto talkTo = [&](uint32_t who, const std::map<uint32_t, int>& toward, int maxMenus, bool explore) {
+            talkingTo = who;
             std::string path;
-            bool started = false;
-            for (int i = 0; i < 40 && !(started = world.startConversation(who, 0)); ++i) {
+            // Si ya le habla él (su paquete de diálogo), se sigue esa conversación
+            bool started = world.conversationWith() == who;
+            for (int i = 0; i < 40 && !started && !(started = world.startConversation(who, 0)); ++i) {
                 run(0.25f);  // está hablando o hay un menú: luego
                 if (world.menuOpen() && world.menu().kind == MessageBox::kDialogue && world.conversationWith() != who)
                     world.pressButton(int(world.menu().buttons.size()) - 1);
@@ -201,18 +207,29 @@ int companerosCommand(int argc, char** argv) {
                 std::string offered;
                 for (uint32_t t : topics) offered += " " + N(t);
                 if (best < 0) {
+                    // Sin camino: se prueba un tema que aún no se haya elegido (las contrataciones en dos partes,
+                    // como Charon, que antes tiene que ir a por Ahzrukhal); si no queda ninguno, adiós
+                    best = int(topics.size()) - 1;
+                    for (size_t i = 0; explore && i + 1 < topics.size(); ++i)
+                        if (topics[i] && !tried.count(topics[i])) { best = int(i); break; }
                     path += " [sin camino:" + offered + "]";
-                    best = int(topics.size()) - 1;  // adiós
+                    if (best + 1 < int(topics.size())) path += " " + N(topics[size_t(best)]);
                 } else {
                     path += " " + N(topics[size_t(best)]);
                 }
-                if (--maxMenus < 0) break;
+                if (--maxMenus < 0 || (stopWhen && stopWhen())) {
+                    world.pressButton(int(topics.size()) - 1);
+                    break;
+                }
+                if (best >= 0 && size_t(best) < topics.size()) tried.insert(topics[size_t(best)]);
                 world.pressButton(best);
             }
             run(1);
             return path;
         };
-        auto talk = [&](const std::map<uint32_t, int>& toward, int maxMenus = 12) { return talkTo(who, toward, maxMenus); };
+        auto talk = [&](const std::map<uint32_t, int>& toward, int maxMenus = 12, bool explore = false) {
+            return talkTo(who, toward, maxMenus, explore);
+        };
         auto call = [&](const char* fn, uint32_t target, std::vector<ScriptArg> args) {
             ScriptCall k;
             k.op = opOf(fn);
@@ -250,23 +267,36 @@ int companerosCommand(int argc, char** argv) {
             }
             if (f[0] == "dar") call("AddItem", P, {form(F(f[1])), number(std::atof(f[2].c_str()))});
             else if (f[0] == "karma") cs.setAV(P, av::Karma, std::atof(f[1].c_str()));
+            else if (f[0] == "var") world.setScriptVar(F(f[1]), uint32_t(std::atoi(f[2].c_str())), std::atof(f[3].c_str()));
             else if (f[0] == "etapa") call("SetStage", 0, {form(F(f[1])), number(std::atof(f[2].c_str()))});
             else if (f[0] == "hablar") {
                 const uint32_t seller = F(f[1]);
                 const std::string text = f[2];
                 moveTo(P, seller);
                 run(2);
-                std::string p2 = talkTo(seller, distances([&](const std::string& s) { return s.find(text) != std::string::npos; }), 12);
+                std::string p2 = talkTo(seller, distances([&](const std::string& s) { return s.find(text) != std::string::npos; }), 12, true);
                 std::printf("    con %s:%s\n", f[1].c_str(), p2.c_str());
+                talkingTo = who;
             }
             run(1);
         }
         std::printf("    en %s%s\n", where(who).c_str(), world.enabled(who) ? "" : " (desactivado)");
         moveTo(P, who);
         run(2);
-        check("el jugador llega a su lado", world.refCell(P) == world.refCell(who), where(P));
-        std::string path = talk(toHire);
-        std::printf("    diálogo:%s\n", path.c_str());
+        check("el jugador llega a su lado", world.sameSpaceAsPlayer(who), where(P));
+        // Hasta cuatro conversaciones, con tiempo entre ellas para lo que haga (ir a por alguien y volver)
+        for (int round = 0; round < 4 && !teammate(); ++round) {
+            if (round) {
+                run(40);
+                moveTo(P, who);
+                for (int i = 0; i < 20 && world.conversationWith() != who; ++i) run(0.5f);
+            }
+            stopWhen = teammate;
+            std::string path = talk(toHire, 12, true);
+            stopWhen = nullptr;
+            std::printf("    diálogo:%s\n", path.c_str());
+        }
+        std::string path;
         if (!teammate() && force) {
             // El juego pide algo que aquí no se tiene: se ejecuta el guion de la INFO que lo contrata
             std::printf("    (se fuerza la contratación)\n");

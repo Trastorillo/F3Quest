@@ -187,6 +187,7 @@ public:
     // Compañeros (companions.cpp): si su paquete es seguir al jugador; ejecutar el guion de una INFO (f3info)
     bool followsPlayer(uint32_t actor);
     void runInfoScript(const DialogInfo& in, uint32_t speaker);
+    void setScriptVar(uint32_t owner, uint32_t index, double v) { rt_.setRemoteVar(owner, index, v); }
     const std::string& playerName() const { return playerName_; }
     // Un vídeo, con el mundo parado mientras dura (PlayBink, la introducción). false si la vista no puede.
     bool playVideo(const std::string& file);
