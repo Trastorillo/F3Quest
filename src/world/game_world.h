@@ -528,6 +528,9 @@ private:
     std::vector<Emitter> emitters_;
     bool stationsRead_ = false;
     std::unordered_map<uint32_t, std::pair<float, float>> radiation_;  // marca -> rads/s, radio
+    // AddFormToFormList (los DLC añaden sus objetos a las listas del juego base): lista -> lo añadido.
+    // Aún no va en la partida guardada: los guiones de los DLC lo vuelven a hacer al cargar si su variable lo pide.
+    std::map<uint32_t, std::vector<uint32_t>> listAdds_;
     float playerTimer_ = 0, effectSeconds_ = 0;
     double radsNow_ = 0;
     std::mt19937 dice_{4177};

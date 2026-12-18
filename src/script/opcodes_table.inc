@@ -1,8 +1,11 @@
 // Generada con "f3info opderive" (bytecode frente a texto de los guiones del ESM del usuario) y
 // revisada a mano con los nombres públicos del GECK. Solo nombres de funciones: nada del juego.
+// Las marcadas "DLC:" solo salen en los guiones de los DLC: su nombre sale de "f3info opderive" sobre cada DLC o
+// del texto de sus propios guiones (SCTX).
     {0x1001, "GetDistance"},
     {0x1002, "AddItem"},
     {0x1003, "SetEssential"},
+    {0x1004, "Rotate"},                      // DLC: testportableCoverActivatorSCRIPT: "rotate z 6000"
     {0x1005, "GetLocked"},
     {0x1006, "GetPos"},  // lista pública de funciones de condición
     {0x1007, "SetPos"},
@@ -148,6 +151,7 @@
     {0x10D3, "SetForceSneak"},
     {0x10D6, "HasMagicEffect"},
     {0x10DA, "ShowRaceMenu"},
+    {0x10DB, "GetAnimAction"},               // DLC: opderive (Point Lookout)
     {0x10DD, "SetOpenState"},
     {0x10DF, "IsSpellTarget"},
     {0x10E0, "GetVATSMode"},
@@ -191,6 +195,7 @@
     {0x1125, "StopMagicShaderVisuals"},  // también SMS
     {0x1127, "ResetInterior"},
     {0x1128, "IsAnimPlaying"},
+    {0x1129, "SetActorAlpha"},               // DLC: opderive da "saa", su nombre corto (Zeta)
     {0x112C, "IsInInterior"},
     {0x1135, "IsXBox"},  // lista pública de funciones de condición
     {0x1136, "GetInWorldSpace"},
@@ -198,6 +203,7 @@
     {0x1138, "GetPCMiscStat"},
     {0x113C, "SetScale"},
     {0x1142, "Dispel"},
+    {0x1144, "TriggerHitShader"},            // DLC: opderive (Anchorage)
     {0x114A, "AddAchievement"},
     {0x1150, "ResetHealth"},
     {0x1155, "SetItemValue"},
@@ -209,6 +215,7 @@
     {0x116B, "GetLinkedRef"},
     {0x116C, "DamageObject"},  // también DO
     {0x116D, "IsChild"},  // lista pública de funciones de condición
+    {0x116F, "GetLastPlayerAction"},         // DLC: texto de DC01AmbushControlSCRIPT (The Pitt)
     {0x1170, "IsPlayerActionActive"},
     {0x1171, "SetTalkingActivatorActor"},
     {0x1173, "ShowBarterMenu"},
@@ -226,6 +233,7 @@
     {0x1187, "GetHitLocation"},
     {0x1188, "IsPC1stPerson"},
     {0x118A, "PushActorAway"},
+    {0x118B, "SetActorsAI"},                 // DLC: opderive
     {0x118C, "ClearOwnership"},
     {0x118E, "IsLimbGone"},
     {0x118F, "IsWeaponInList"},
@@ -273,12 +281,14 @@
     {0x11C8, "OpenTeammateContainer"},
     {0x11C9, "ClearFactionPlayerEnemyFlag"},
     {0x11CA, "ClearActorsFactionsPlayerEnemyFlag"},
+    {0x11CC, "GetActorFactionPlayerEnemy"},  // DLC: texto de DLC04BrainPowerBoxSCRIPT (Point Lookout)
     {0x11CD, "SetPlayerTagSkill"},
     {0x11D0, "IsPlayerTagSkill"},  // lista pública de funciones de condición
     {0x11D1, "PlaceLeveledActorAtMe"},
     {0x11D5, "SetBroadcastState"},
     {0x11D6, "StartRadioConversation"},
     {0x11D7, "GetDestructionStage"},
+    {0x11D8, "ClearDestruction"},            // DLC: texto de DLC05ConveyorMachineSCRIPT (Zeta)
     {0x11D9, "CastImmediateOnSelf"},  // también CIOS
     {0x11DA, "GetIsAlignment"},
     {0x11DB, "ResetQuest"},
@@ -302,6 +312,7 @@
     {0x11F2, "ShowPlasticSurgeonMenu"},
     {0x11F3, "TriggerLODApocalypse"},
     {0x11F4, "GetWeaponHealthPerc"},  // lista pública de funciones de condición
+    {0x11F5, "SetWeaponHealthPerc"},         // DLC: opderive (Zeta)
     {0x11F7, "GetRadiationLevel"},
     {0x11F8, "ShowAllMapMarkers"},
     {0x11FA, "ResetAI"},
@@ -326,7 +337,9 @@
     {0x1219, "AddSpecialPoints"},
     {0x121A, "SetTagSkills"},
     {0x121B, "AddTagSkills"},
+    {0x121C, "Sin"},                         // DLC: texto de DLC03TeslaChainEffectVTwo03Script: "Sin x 1" es arcoseno
     {0x121E, "Tan"},
+    {0x1221, "Abs"},                         // DLC: texto de DLC03EnclaveCarTunnelDeadWorkBenchScript
     {0x1222, "GetQuestCompleted"},
     {0x1223, "ForceTerminalBack"},
     {0x1224, "PipBoyRadioOff"},
@@ -341,3 +354,6 @@
     {0x1230, "SetLastExtDoorActivated"},
     {0x1231, "KillQuestUpdates"},
     {0x1232, "IsImageSpaceActive"},
+    {0x1233, "AddFormToFormList"},           // DLC: opderive
+    {0x1236, "AddItemToLeveledList"},        // DLC: texto de DLC04MQ01SCRIPT (Point Lookout)
+    {0x1237, "RemapWaterType"},              // DLC: opderive (Broken Steel)

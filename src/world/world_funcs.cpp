@@ -234,6 +234,24 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
                     if (s.type == fourcc("LNAM") && s.size >= 4 && rd32(s.data) == it) return 1;
             return 0;
         }},
+        // ---- funciones de los DLC (src/script/opcodes_table.inc, marcadas "DLC:")
+        {"Abs", FN(std::fabs(k.num(0)))},
+        // Sin en grados; con un 1 detrás es el arcoseno (así lo usa Broken Steel)
+        {"Sin", FN(k.on(1) ? std::asin(std::clamp(k.num(0), -1.0, 1.0)) * kDeg : std::sin(k.num(0) / kDeg))},
+        {"AddFormToFormList", DO({
+            auto& v = k.w.listAdds_[k.form(0)];
+            if (k.form(1) && std::find(v.begin(), v.end(), k.form(1)) == v.end()) v.push_back(k.form(1));
+        })},
+        {"GetActorFactionPlayerEnemy", FN(k.w.reaction(k.t, kPlayer) == 1)},
+        {"ClearDestruction", DO(k.w.x_.destroyed.erase(k.t); k.w.x_.objectHealth.erase(k.t))},
+        {"GetAnimAction", NOOP},          // sin animaciones de acción del jugador todavía: 0
+        {"Rotate", NOOP},                 // giro continuo de un objeto (solo un guion de prueba de Zeta)
+        {"SetActorAlpha", NOOP},          // transparencia de un personaje (teletransporte de Zeta): solo se ve
+        {"TriggerHitShader", NOOP},       // sacudida de pantalla (cañones de Anchorage): solo se ve
+        {"SetActorsAI", NOOP},            // parar la IA de todos (cinemáticas de los DLC)
+        {"SetWeaponHealthPerc", NOOP},    // GetWeaponHealthPerc da siempre 100
+        {"AddItemToLeveledList", NOOP},   // listas de nivel de los vendedores (Point Lookout): aún no
+        {"RemapWaterType", NOOP},         // agua de Broken Steel (purificada): aún no
         {"OpenTeammateContainer", DO(k.w.openHookMenu(GameMenu::kContainer, int(k.t), k.w.refName(k.t), ""))},
         {"ShowBarterMenu", DO(k.w.openHookMenu(GameMenu::kBarter, int(k.t), "COMERCIAR", "Todavía no se puede."))},
         {"ShowRepairMenu", DO(k.w.openHookMenu(GameMenu::kRepair, int(k.t), "REPARAR", "Todavía no se puede."))},

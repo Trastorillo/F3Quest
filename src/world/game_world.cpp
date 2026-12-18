@@ -2546,6 +2546,9 @@ double GameWorld::call(const ScriptCall& c) {
                 for (const SubRecord& sr : subs)
                     if (sr.type == fourcc("LNAM") && sr.size >= 4 && (rd32(sr.data) == want || rd32(sr.data) == t)) return 1;
         }
+        if (auto it = listAdds_.find(argForm(c, 0)); it != listAdds_.end())
+            for (uint32_t f : it->second)
+                if (f == want || f == t) return 1;
         return 0;
     }
     if (f == "GetHeadingAngle") {
