@@ -52,9 +52,16 @@ Repaso del 17 dic. 2026 con todos los hilos.
 
 ### Combate
 
-1. Los NPC disparan, recargan, giran, se cubren y sacan el arma sin animación, y **no llevan el arma en la mano**.
-2. El jugador no tiene retroceso ni gesto de recarga.
-3. Impactos al azar, sangre y fogonazos sencillos, todas las paredes suenan a metal, la muerte de la cucaracha es inventada.
+Hecho en la rama `claude/combate-f4b3ec` y probado en el PC (`f3info combate ... --animaciones`); el APK compila;
+**falta verlo en las gafas**: arma de los NPC en la mano y en la funda, animaciones de sacar, guardar, disparar,
+recargar, girar, paso lateral y atrás, cubrirse; caídas al morir (los muertos ya no se levantan); retroceso y gesto de
+recarga del jugador; fogonazos e impactos con los modelos del juego; sangre visible; sonido del impacto según el material.
+
+1. Material del impacto adivinado por los nombres del modelo y sus texturas (no hay física de Havok).
+2. Sin sonidos de recarga (van en las marcas de texto de los .kf), sin casquillos ni marcas en las paredes, sin
+   apuntar arriba y abajo (aimup/aimdown), sin ataques fuertes ni de salto.
+3. Las criaturas no tienen otras animaciones de muerte que las de su carpeta; la cucaracha cae con la de levantarse
+   al revés. Sin ragdoll.
 
 ### Fuera del Refugio (nada de esto probado en las gafas)
 

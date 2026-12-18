@@ -234,8 +234,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
             if (!c0.creature && !enable.empty())
                 for (const std::string& f : enable)
                     if (lowerStr(c0.edid).find(f) != std::string::npos) {
-                        Combatant* c = w.combatant(c0.ref);
-                        c->hasWeapon = readWeapon(esm, npcWeapon, c->weapon);
+                        if (const Record* nw = esm.byEditorId(npcWeapon)) w.setActorWeapon(c0.ref, nw->formId);
                     }
     // Quiénes hay
     int active = 0;

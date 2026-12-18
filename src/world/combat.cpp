@@ -274,6 +274,21 @@ void CombatWorld::removeArea(const CellScene* scene) {
     rebuildIndex();
 }
 
+bool CombatWorld::setActorWeapon(uint32_t ref, uint32_t weapon) {
+    Combatant* c = combatant(ref);
+    if (!c || c->creature || !c->scene || c->placement < 0) return false;
+    WeaponStats w;
+    if (!readWeapon(esm_, weapon, w)) return false;
+    c->weapon = w;
+    c->hasWeapon = true;
+    const Placement& p = c->scene->placements[size_t(c->placement)];
+    int ri = p.model >= 0 && size_t(p.model) < c->scene->modelRig.size() ? c->scene->modelRig[size_t(p.model)] : -1;
+    std::shared_ptr<const KfAnim> idle = ri >= 0 ? c->scene->rigs[size_t(ri)].anim : nullptr;
+    c->anims = anims_.humanSet(int(w.anim), idle);
+    if (ri >= 0) setupHolster(*c, c->scene->rigs[size_t(ri)]);
+    return true;
+}
+
 void CombatWorld::rebuildIndex() {
     index_.clear();
     for (size_t i = 0; i < actors_.size(); ++i) index_[{actors_[i].scene, actors_[i].placement}] = i;

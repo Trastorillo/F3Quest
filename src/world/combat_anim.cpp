@@ -107,7 +107,7 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::humanSet(int weaponAnim,
     s->walk = first(*this, *s, loc, {cat("forward.kf"), "male\\mtforward.kf"});
     s->run = first(*this, *s, loc, {cat("fastforward.kf"), "male\\mtfastforward.kf"});
     if (p == "1hp" || p == "2hr" || p == "2ha" || p == "2hl" || p == "2hh")
-        all(*this, *s, dir, {cat("attackright.kf"), cat("attackleft.kf"), cat("attack3.kf"), cat("attackloop.kf")}, s->attacks);
+        all(*this, *s, dir, {cat("attackright.kf"), cat("attackleft.kf"), cat("attack3.kf")}, s->attacks);
     else
         all(*this, *s, dir,
             {cat("attackright_a.kf"), cat("attackleft_a.kf"), cat("attackright.kf"), cat("attackleft.kf"),

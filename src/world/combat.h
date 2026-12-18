@@ -164,6 +164,8 @@ public:
     float health(uint32_t ref) const;
     void setHealth(uint32_t ref, float h);
     void addToFaction(uint32_t ref, uint32_t faction, int rank);  // sin WorldQuery (f3info)
+    // Cambia el arma de un personaje (sus animaciones, la funda y el cargador van con ella). false si no puede.
+    bool setActorWeapon(uint32_t ref, uint32_t weapon);
 
     // --- Jugador
     bool equipPlayerWeapon(uint32_t weap);  // false si no es un arma
