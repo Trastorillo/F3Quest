@@ -315,6 +315,9 @@ void QuestPilot::tick(float t, float dt) {
 
 int QuestPilot::chooseButton(const MessageBox& m) {
     if (m.buttons.empty()) return 0;
+    for (const std::string& p : prefer)
+        for (size_t i = 0; i < m.buttons.size(); ++i)
+            if (low(m.buttons[i]).find(low(p)) != std::string::npos) return int(i);
     // La opción menos elegida; a igualdad, la primera (la última suele ser despedirse)
     int b = 0, least = 1 << 30;
     for (size_t i = 0; i < m.buttons.size(); ++i) {

@@ -84,8 +84,8 @@ nada (lista `NOOP` en `src/world/world_funcs.cpp`); de ahí salen varios de esto
 
 1. **DLC**: solo se carga `Fallout3.esm`. Faltan Anchorage, The Pitt, Broken Steel, Point Lookout y Mothership Zeta
    (cargar varios ESM con sus índices de formID, BSA de cada uno, y sus 17 funciones propias).
-2. **Final del juego**: Purificador (MQ11), diapositivas del final con su narración y su vídeo; con Broken Steel,
-   seguir jugando después.
+2. **Final del juego**: hecho en el PC (ver `JUEGO_COMPLETO.md`, «Final»). Falta: en las gafas, volver al menú en vez
+   de cerrar la app; pintar `cellImageSpace` y `lodApocalypse`; con Broken Steel, seguir jugando después.
 3. **V.A.T.S.**: no existe (en VR, una pausa con lista de partes del cuerpo y probabilidad).
 4. **Explosivos**: granadas y minas (lanzar, detectar, desactivar), explosiones con daño en área, misiles, Fat Man.
 5. **Cuerpos**: desmembramiento, miembros tullidos (el daño por parte del cuerpo ya existe), ragdoll, empujones

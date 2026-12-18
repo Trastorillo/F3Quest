@@ -46,8 +46,26 @@ Comprobación de siempre: `f3info partida <Fallout3.esm> 2600 --hasta MS16` tien
   La partida de salida se hace con `partida <esm> 1580 --hasta MS16 --guardar 1575 <f3q>`. `--saltar` fuerza etapas.
   El piloto no pelea de verdad (los enemigos caen solos), atraviesa paredes y se quita cerraduras si no puede pasar.
 - El piloto recorre la misión principal (MQ01, MQ03 a MQ06, MQ08, MQ09 y MQ11) desde la salida del Refugio hasta el
-  final. MQ02 no la recorre. Última pasada (17-12-2026): `EndingBinks` en el segundo
-  10624, con 2 puertas forzadas (`TRAMPA`: ChevyChasetoGNR01Ref y MQ05CisternDoorRef).
+  final. MQ02 no la recorre. Última pasada (18-12-2026): el final llega en el segundo 9733, con 2 puertas forzadas
+  (`TRAMPA`: ChevyChasetoGNR01Ref y MQ05CisternDoorRef). Los «ATASCO» que quedan son del piloto, no del juego: agota
+  las charlas opcionales (Lucas Simms, Doctor Li, Elder Lyons) y la marcha de Liberty Prime (MQ11 30) dura unos 940 s.
+- `--boton <texto>`: el piloto elige el botón que lo contenga (para probar decisiones, como quién entra al Purificador).
+
+## Final (MQ11 y EndingBinks)
+
+- El panel del Purificador (`MQ11PPurityControlPanelScript`): el código 2-1-6 lo mete el jugador (EndDeath 1), Sarah
+  si se le dice «You do it» (EndDeath 2), o nadie y se acaba el tiempo (EndDeath 3). El FEV de Eden en el panel
+  auxiliar (MQA) pone EndEden 3.
+- `EndingBinksScript` pide todos los vídeos en el mismo fotograma: `GameWorld::playVideo` los pone en cola y
+  `ExitGame` espera a que acaben (`nextVideo`). Orden: B01 introducción, karma (B08 neutro; B17 y B02/B03/B04 alto;
+  B18 y B05/B06/B07 bajo), muerte (B09/B10/B11), Eden (B12/B13/B14), cierre (B15 hombre, B16 mujer) y epílogo por sexo
+  y raza (B19 a B26). `GetPCIsRace` mira la raza del editor de cara.
+- En el PC: «FIN: el juego vuelve al menú» y la simulación para. En las gafas, `exitGame` cierra la app
+  (`android/main.cpp`): volver al menú de inicio necesita allí un cambio pequeño.
+- Seguir jugando después del final es de Broken Steel (DLC): pendiente del hilo de los DLC.
+- Funciones nuevas: `SetCellImageSpace` (la vista la recibe en `GameView::cellImageSpace`), `IsImageSpaceActive`
+  (efectos en marcha y su duración), `DisableNavMesh`/`EnableNavmesh` (los caminos no entran en esa malla) y
+  `TriggerLODApocalypse` (`GameView::lodApocalypse`). Todo va en la partida (versión 6). `CompleteQuest` ya estaba.
 
 ## Zona exterior
 
