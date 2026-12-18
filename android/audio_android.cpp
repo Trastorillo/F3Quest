@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <functional>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -263,6 +264,7 @@ namespace {
 struct PendingVoice {
     f3::audio::Pcm pcm;
     f3::audio::VoiceParams params;
+    std::function<void(std::shared_ptr<const f3::audio::Pcm>)> ready;  // al empezar a sonar (labios)
     std::atomic<int> state{0};  // 0 decodificando, 1 lista, 2 no se puede
 };
 std::vector<std::shared_ptr<PendingVoice>> pendingVoices;  // solo desde el hilo del juego
@@ -272,7 +274,12 @@ static void startReadyVoices() {
     for (size_t i = 0; i < pendingVoices.size();) {
         auto& v = pendingVoices[i];
         if (v->state == 0) { ++i; continue; }
-        if (v->state == 1) g->mixer->play(std::shared_ptr<const f3::audio::Pcm>(v, &v->pcm), v->params);
+        if (v->state == 1) {
+            std::shared_ptr<const f3::audio::Pcm> pcm(v, &v->pcm);
+            g->mixer->play(pcm, v->params);
+            lastVoicePcm = pcm;
+            if (v->ready) v->ready(pcm);
+        }
         pendingVoices.erase(pendingVoices.begin() + std::ptrdiff_t(i));
     }
 }
@@ -308,13 +315,17 @@ static std::shared_ptr<f3::audio::Pcm> readVoice(const std::string& folder, cons
     return pcm;
 }
 
-float voice(const std::string& folder, const std::string& suffix, const float pos[3]) {
+std::shared_ptr<const f3::audio::Pcm> lastVoice() { return lastVoicePcm; }
+
+float voice(const std::string& folder, const std::string& suffix, const float pos[3],
+            std::function<void(std::shared_ptr<const f3::audio::Pcm>)> ready) {
     std::string file;
     auto bytes = voiceBytes(folder, suffix, file);
     if (!bytes) return -1;
     double secs = f3::audio::soundSeconds(bytes->data(), bytes->size());
     auto v = std::make_shared<PendingVoice>();
     f3::audio::VoiceParams& p = v->params;
+    v->ready = std::move(ready);
     p.positional = true;
     std::memcpy(p.pos, pos, sizeof(p.pos));
     p.pos[2] += 110;  // la boca, no los pies
@@ -328,7 +339,10 @@ float voice(const std::string& folder, const std::string& suffix, const float po
             ALOGE("voz: %s no se decodifica: %s", file.c_str(), err.c_str());
             return -1;
         }
-        g->mixer->play(std::shared_ptr<const f3::audio::Pcm>(v, &v->pcm), p);
+        std::shared_ptr<const f3::audio::Pcm> pcm(v, &v->pcm);
+        g->mixer->play(pcm, p);
+        lastVoicePcm = pcm;
+        if (v->ready) v->ready(pcm);
         return float(v->pcm.seconds());
     }
     pendingVoices.push_back(v);
