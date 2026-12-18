@@ -305,6 +305,13 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"ExitGame", DO(k.w.view_.exitGame())},
         {"IsPC1stPerson", [](const Call&) -> double { return 1; }},
         {"Tan", FN(std::tan(k.num(0) / kDeg))},
+        // ---- compañeros y grupos (companions.cpp)
+        {"GetGroupMemberCount", FN(k.w.groupMemberCount(k.t))},
+        {"GetGroupTargetCount", FN(k.w.groupTargetCount(k.t))},
+        {"IsGreetingPlayer", FN(k.w.isGreetingPlayer(k.t))},
+        {"Wait", DO(k.w.waitIn(k.t, k.form(0), true))},
+        {"StopWaiting", DO(k.w.waitIn(k.t, k.form(0), false))},
+        {"EnterTrigger", DO(k.w.enterTrigger(k.t, k.form(0)))},
         // ---- sin efecto aquí (cámara, mando, logros, delitos, efectos que no se pintan): se conocen y dan 0
         {"AddAchievement", NOOP}, {"SetRumble", NOOP}, {"StopLook", NOOP}, {"IgnoreCrime", NOOP},
         {"KillQuestUpdates", NOOP}, {"SetLocationSpecificLoadScreensOnly", NOOP}, {"SetNoActivationSound", NOOP},
@@ -317,13 +324,13 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsRaining", NOOP}, {"IsMoving", NOOP}, {"IsRunning", NOOP}, {"IsLeftUp", NOOP}, {"IsFacingUp", NOOP},
         {"GetKnockedState", NOOP}, {"IsLimbGone", NOOP}, {"GetHitLocation", NOOP}, {"GetKillingBlowLimb", NOOP},
         {"IsPlayerActionActive", NOOP}, {"IsPlayerMovingIntoNewSpace", NOOP}, {"IsInDangerousWater", NOOP},
-        {"IsActorTalkingThroughActivator", NOOP}, {"IsSwimming", NOOP}, {"GetGroupMemberCount", NOOP},
-        {"GetGroupTargetCount", NOOP}, {"GetVATSMode", NOOP}, {"GetDialogueEmotion", NOOP},
+        {"IsActorTalkingThroughActivator", NOOP}, {"IsSwimming", NOOP},
+        {"GetVATSMode", NOOP}, {"GetDialogueEmotion", NOOP},
         {"StartMisterSandman", NOOP}, {"StartCannibal", NOOP}, {"GetSandman", NOOP}, {"GetCannibal", NOOP},
-        {"IsGreetingPlayer", NOOP}, {"HasBeenEaten", NOOP},
+        {"HasBeenEaten", NOOP},
         {"ClearActorsFactionsPlayerEnemyFlag", NOOP}, {"ClearFactionPlayerEnemyFlag", NOOP}, {"SetMinimalUse", NOOP},
-        {"SetLastExtDoorActivated", NOOP}, {"PushActorAway", NOOP}, {"AttachAshPile", NOOP}, {"Wait", NOOP},
-        {"StopWaiting", NOOP}, {"ShowTutorialMenu", NOOP}, {"EnterTrigger", NOOP}, {"EnableNavmesh", NOOP},
+        {"SetLastExtDoorActivated", NOOP}, {"PushActorAway", NOOP}, {"AttachAshPile", NOOP},
+        {"ShowTutorialMenu", NOOP}, {"EnableNavmesh", NOOP},
         {"DisableAllMines", NOOP}, {"GetLastPlayerAction", NOOP},
     };
     return all;

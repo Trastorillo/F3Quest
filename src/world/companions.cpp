@@ -2,6 +2,7 @@
 // Todo lo de contratarlos, esperar, las tácticas y despedirlos lo llevan los guiones del juego (misión Followers y
 // sus diálogos); aquí está lo que el motor pone de su parte: quién sigue al jugador y cómo.
 #include <cmath>
+#include <functional>
 #include <cstring>
 #include <set>
 
@@ -102,6 +103,69 @@ void GameWorld::teammateChanged(uint32_t actor, bool on) {
     if (!on || !a || !a->package) return;
     log("  " + name(actor) + " deja su paquete de guion " + name(a->package) + " (ahora va con el jugador)");
     a->package = 0;
+}
+
+// Wait <paquete>: se queda parado mientras siga en ese paquete (Cherry, el doctor Li en el túnel), hasta StopWaiting
+void GameWorld::waitIn(uint32_t actor, uint32_t pkg, bool on) {
+    if (on) waiting_[actor] = pkg;
+    else if (auto it = waiting_.find(actor); it != waiting_.end() && (!pkg || it->second == pkg)) waiting_.erase(it);
+    evaluatePackage(actor);
+}
+
+bool GameWorld::waitingIn(uint32_t actor, uint32_t pkg) const {
+    auto it = waiting_.find(actor);
+    return it != waiting_.end() && it->second == pkg;
+}
+
+// EnterTrigger: la caja (la referencia enlazada de otro disparador, MS06) corre su OnTriggerEnter como si who entrara
+void GameWorld::enterTrigger(uint32_t trigger, uint32_t who) {
+    constexpr int kOnTriggerEnter = 26;
+    RefState* s = ref(trigger);
+    if (!s || !s->script || !rt_.scriptHasBlock(s->script, kOnTriggerEnter)) return;
+    log("  " + name(trigger) + ": entra " + name(who) + " (EnterTrigger)");
+    rt_.runObjectScript(trigger, s->script, kOnTriggerEnter, who ? who : QuestRuntime::kPlayerRef);
+}
+
+bool GameWorld::isGreetingPlayer(uint32_t actor) {
+    const uint32_t greeting = greetingTopic();
+    for (const Talk& t : talks_)
+        if (t.speaker == actor && t.target == QuestRuntime::kPlayerRef && t.topic == greeting) return true;
+    return false;
+}
+
+// Grupo de combate: él (si lucha) y los que luchan con él, del mismo bando (aliados o compañeros del jugador) y
+// cerca (4000); sus objetivos, los distintos a los que atacan
+namespace {
+std::vector<uint32_t> combatGroup(GameWorld& w, CombatHooks& c, const std::vector<uint32_t>& here, uint32_t actor,
+                                  const float at[3], std::function<bool(uint32_t)> pos) {
+    std::vector<uint32_t> out;
+    if (!c.isInCombat(actor)) return out;
+    out.push_back(actor);
+    for (uint32_t id : here) {
+        if (id == actor || !c.isInCombat(id) || c.isDead(id)) continue;
+        float p[3];
+        if (!pos(id) || !w.refPos(id, p)) continue;
+        const float dx = p[0] - at[0], dy = p[1] - at[1];
+        if (dx * dx + dy * dy > 4000.0f * 4000.0f) continue;
+        if (w.reaction(actor, id) >= 2 || w.reaction(id, actor) >= 2) out.push_back(id);
+    }
+    return out;
+}
+}  // namespace
+
+int GameWorld::groupMemberCount(uint32_t actor) {
+    float at[3];
+    if (!refPos(actor, at)) return 0;
+    return int(combatGroup(*this, *hooks_.combat, hereRefs_, actor, at, [&](uint32_t id) { return isActor(id); }).size());
+}
+
+int GameWorld::groupTargetCount(uint32_t actor) {
+    float at[3];
+    if (!refPos(actor, at)) return 0;
+    std::set<uint32_t> targets;
+    for (uint32_t id : combatGroup(*this, *hooks_.combat, hereRefs_, actor, at, [&](uint32_t i) { return isActor(i); }))
+        if (uint32_t t = hooks_.combat->combatTarget(id)) targets.insert(t);
+    return int(targets.size());
 }
 
 }  // namespace f3

@@ -360,6 +360,45 @@ int companerosCommand(int argc, char** argv) {
         run(3);
         std::printf("    diálogo:%s\n", path.c_str());
         check("vuelve a seguirle", world.followsPlayer(who), N(world.currentPackage(who)));
+        // Wait <paquete> (las órdenes de los guiones, Cherry o el doctor Li): parado en su paquete hasta StopWaiting
+        {
+            const uint32_t pk = world.currentPackage(who);
+            auto waitCall = [&](const char* fn) {
+                ScriptCall k;
+                k.op = opOf(fn);
+                k.target = who;
+                k.explicitTarget = true;
+                ScriptArg a;
+                a.kind = ScriptArg::kForm;
+                a.form = pk;
+                k.args.push_back(a);
+                world.call(k);
+            };
+            waitCall("Wait");
+            float w0[3], w1[3], q[3];
+            world.refPos(who, w0);
+            world.refPos(P, q);
+            const float far[3] = {q[0] + 600, q[1], q[2]};
+            world.setPlayerPos(far, 0);
+            run(5);
+            world.refPos(who, w1);
+            const float still = std::hypot(w1[0] - w0[0], w1[1] - w0[1]);
+            world.refPos(P, q);  // donde ha quedado el jugador (puede haber caído)
+            const float before = std::hypot(w1[0] - q[0], w1[1] - q[1]);
+            waitCall("StopWaiting");
+            float after = before;
+            for (int i = 0; i < 20 && after >= 450; ++i) {  // por la malla puede dar un rodeo
+                run(1);
+                world.refPos(who, w1);
+                world.refPos(P, q);
+                after = std::hypot(w1[0] - q[0], w1[1] - q[1]);
+            }
+            check("Wait y StopWaiting", still < 60 && after < 450,
+                  "se movió " + std::to_string(int(still)) + " esperando; luego de " + std::to_string(int(before)) +
+                      " a " + std::to_string(int(after)) + " del jugador");
+            moveTo(P, who);
+            run(1);
+        }
         if (c.ref == std::string("DogmeatREF")) {
             // Buscar algo: va a por ello, vuelve y se lo da al jugador
             const auto toFind = distances([](const std::string&) { return false; }, {"DogmeatSearchAmmo"});

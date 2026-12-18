@@ -2217,7 +2217,7 @@ void GameWorld::runPackages(float dt) {
         bool talking = inScene(id);
         for (const Talk& k : talks_)
             if (k.speaker == id) talking = true;
-        if (talking) {
+        if (talking || waitingIn(id, a->current)) {  // Wait: parado en este paquete hasta StopWaiting
             stopWalking(id);
             continue;
         }
@@ -2312,7 +2312,12 @@ void GameWorld::runPackages(float dt) {
                 float tx = tr->pos[0] - a->pos[0], ty = tr->pos[1] - a->pos[1];
                 float reach = std::max(150.0f, std::min(p->targetDist, 400.0f));
                 if (tx * tx + ty * ty > reach * reach) break;
-                if (to == QuestRuntime::kPlayerRef && (menuOpen() || conversation_ || !talks_.empty())) break;
+                // Al jugador: cuando nadie le esté hablando (lo que digan otros entre ellos, Cromwell predicando, no cuenta)
+                if (to == QuestRuntime::kPlayerRef &&
+                    (menuOpen() || conversation_ || std::any_of(talks_.begin(), talks_.end(), [](const Talk& k) {
+                         return k.target == QuestRuntime::kPlayerRef || k.speaker == QuestRuntime::kPlayerRef;
+                     })))
+                    break;
                 for (const Talk& k : talks_)
                     if (k.speaker == to) to = 0;  // el otro está hablando: luego
                 if (!to) break;

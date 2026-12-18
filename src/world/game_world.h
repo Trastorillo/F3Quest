@@ -187,6 +187,13 @@ public:
     // Compañeros (companions.cpp): si su paquete es seguir al jugador; ejecutar el guion de una INFO (f3info)
     bool followsPlayer(uint32_t actor);
     void teammateChanged(uint32_t actor, bool on);
+    // Funciones de guion de companions.cpp
+    void waitIn(uint32_t actor, uint32_t pkg, bool on);           // Wait / StopWaiting <paquete>
+    bool waitingIn(uint32_t actor, uint32_t pkg) const;
+    void enterTrigger(uint32_t trigger, uint32_t who);           // EnterTrigger: como si who entrara en la caja
+    bool isGreetingPlayer(uint32_t actor);                       // dice ahora un saludo al jugador
+    int groupMemberCount(uint32_t actor);                        // su grupo de combate (él y los suyos que luchan)
+    int groupTargetCount(uint32_t actor);                        // contra cuántos lucha ese grupo
     void runInfoScript(const DialogInfo& in, uint32_t speaker);
     void setScriptVar(uint32_t owner, uint32_t index, double v) { rt_.setRemoteVar(owner, index, v); }
     void setQuestStage(uint32_t quest, int stage) { rt_.setStage(quest, uint16_t(stage)); }
@@ -453,6 +460,7 @@ private:
     std::vector<uint32_t> hereRefs_;  // todas las de la celda o zona del jugador
     // Compañeros (companions.cpp): objeto que va a buscar un personaje (paquete de buscar por tipo, Dogmeat)
     std::map<uint32_t, uint32_t> fetching_;
+    std::map<uint32_t, uint32_t> waiting_;  // Wait: personaje -> paquete en el que espera (no se guarda)
     uint32_t findItem(const RefState& a, const Package& p);
     void fetchArrived(uint32_t actor);
     uint32_t areaWorld_ = 0;
