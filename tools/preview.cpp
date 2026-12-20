@@ -68,7 +68,8 @@ struct V {  // vértice en espacio de cámara
     float u, v;
     float c[4];
     float n[3];  // normal en el mundo
-    float lit[3];  // luz del vértice (lineal)
+    float lit[3];  // luz del vértice (lineal; solo en el exterior)
+    float w[3];    // posición en el mundo (los interiores se iluminan por píxel)
 };
 
 const SkyState* gSky = nullptr;
@@ -184,8 +185,8 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                     }
                     len = std::sqrt(len) + 1e-9f;
                     for (float& c : o.n) c /= len;
+                    std::memcpy(o.w, w, sizeof(w));
                     if (gSky) skyVertexLight(*gSky, o.n, o.lit);
-                    else vertexLight(scene, pl, w, o.n, o.lit);
                 }
 
                 for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
@@ -206,6 +207,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                             for (int q = 0; q < 4; ++q) c.c[q] = A.c[q] + (B.c[q] - A.c[q]) * k;
                             for (int q = 0; q < 3; ++q) c.n[q] = A.n[q] + (B.n[q] - A.n[q]) * k;
                             for (int q = 0; q < 3; ++q) c.lit[q] = A.lit[q] + (B.lit[q] - A.lit[q]) * k;
+                            for (int q = 0; q < 3; ++q) c.w[q] = A.w[q] + (B.w[q] - A.w[q]) * k;
                             if (np < 4) poly[np++] = c;
                         }
                     }
@@ -255,9 +257,22 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                 if (c[3] < alphaRef) continue;
                                 if (!s.unlit) {
                                     if (!T) for (int k = 0; k < 3; ++k) c[k] *= 0.6f;
-                                    for (int k = 0; k < 3; ++k) {
-                                        float l = b[0] * P[0]->lit[k] + b[1] * P[1]->lit[k] + b[2] * P[2]->lit[k];
-                                        c[k] = c[k] * l + c[k] * s.emissive[k];
+                                    if (gSky) {
+                                        for (int k = 0; k < 3; ++k) {
+                                            float l = b[0] * P[0]->lit[k] + b[1] * P[1]->lit[k] + b[2] * P[2]->lit[k];
+                                            c[k] = c[k] * l + c[k] * s.emissive[k];
+                                        }
+                                    } else {
+                                        float wp[3], nn[3], l[3], len = 0;
+                                        for (int k = 0; k < 3; ++k) {
+                                            wp[k] = b[0] * P[0]->w[k] + b[1] * P[1]->w[k] + b[2] * P[2]->w[k];
+                                            nn[k] = b[0] * P[0]->n[k] + b[1] * P[1]->n[k] + b[2] * P[2]->n[k];
+                                            len += nn[k] * nn[k];
+                                        }
+                                        len = std::sqrt(len) + 1e-9f;
+                                        for (float& q : nn) q /= len;
+                                        pixelLight(scene, pl, wp, nn, s.emissive, l);
+                                        for (int k = 0; k < 3; ++k) c[k] *= l[k];
                                     }
                                 }
                                 {

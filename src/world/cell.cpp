@@ -163,20 +163,27 @@ void readCellLighting(const EsmFile& esm, const Record& cell, CellScene& out) {
             for (const SubRecord& s : ts) {
                 if (s.type != fourcc("DATA") || s.size < 28) continue;
                 struct Field { uint32_t bit; size_t off, len; };
-                const Field fields[] = {{0x1, 0, 4}, {0x2, 4, 4}, {0x4, 8, 4}, {0x8, 12, 4}, {0x10, 16, 4}, {0x20, 20, 8}};
+                // ... atenuación de la direccional (0x40), distancia de recorte (0x80) y potencia de la niebla (0x100)
+                const Field fields[] = {{0x1, 0, 4},   {0x2, 4, 4},   {0x4, 8, 4},   {0x8, 12, 4},  {0x10, 16, 4},
+                                        {0x20, 20, 8}, {0x40, 28, 4}, {0x80, 32, 4}, {0x100, 36, 4}};
                 for (const Field& f : fields)
                     if ((inherit & f.bit) && f.off + f.len <= s.size) std::memcpy(d + f.off, s.data + f.off, f.len);
                 have = true;
             }
     }
     if (!have) return;
+    // XCLL de 40 bytes: ... atenuación de la direccional (28), recorte de la niebla (32) y su potencia (36)
+    const float dirFade = rdf(d + 28) > 0 ? rdf(d + 28) : 1.0f;
     for (int k = 0; k < 3; ++k) {
+        out.ambientG[k] = d[k] / 255.0f;
+        out.directionalG[k] = d[4 + k] / 255.0f * dirFade;
         out.ambient[k] = srgbToLinear(d[k]);
-        out.directional[k] = srgbToLinear(d[4 + k]);
+        out.directional[k] = std::pow(out.directionalG[k], 2.2f);
         out.fogColor[k] = srgbToLinear(d[8 + k]);
     }
     out.fogNear = rdf(d + 12);
     out.fogFar = rdf(d + 16);
+    out.fogPower = rdf(d + 36) > 0 ? rdf(d + 36) : 1.0f;
     float rx = float(int32_t(rd32(d + 20))) * 3.14159265f / 180.0f;
     float rz = float(int32_t(rd32(d + 24))) * 3.14159265f / 180.0f;
     // Dirección de la luz: se parte de "hacia arriba" y se gira (X, luego Z)
@@ -198,7 +205,10 @@ bool readLight(const EsmFile& esm, const Record& base, PointLight& L, std::strin
     for (const SubRecord& s : subs) {
         if (s.type == fourcc("DATA") && s.size >= 16) {
             L.radius = float(rd32(s.data + 4));
-            for (int k = 0; k < 3; ++k) L.color[k] = srgbToLinear(s.data[8 + k]);
+            for (int k = 0; k < 3; ++k) {
+                L.color[k] = srgbToLinear(s.data[8 + k]);
+                L.colorG[k] = s.data[8 + k] / 255.0f;
+            }
             L.flags = rd32(s.data + 12);
             have = true;
             if (debug) {
@@ -212,6 +222,7 @@ bool readLight(const EsmFile& esm, const Record& base, PointLight& L, std::strin
     if (debug) *debug += " FNAM=" + std::to_string(fade);
     if (!have) return false;
     for (float& c : L.color) c *= fade;
+    for (float& c : L.colorG) c *= fade;
     return true;
 }
 
@@ -303,6 +314,13 @@ void movePlacement(Placement& p, const float pos[3], const float rot[3]) {
     const float r[3] = {p.actor ? 0 : rot[0], p.actor ? 0 : rot[1], rot[2]};
     refMatrix(pos, r, s, p.m);
     for (int i = 0; i < 3; ++i) p.center[i] = p.m[i] * c[0] + p.m[4 + i] * c[1] + p.m[8 + i] * c[2] + p.m[12 + i];
+}
+
+void syncLightingGamma(CellScene& scene) {
+    for (int k = 0; k < 3; ++k) {
+        scene.ambientG[k] = std::pow(std::max(scene.ambient[k], 0.0f), 1.0f / 2.2f);
+        scene.directionalG[k] = std::pow(std::max(scene.directional[k], 0.0f), 1.0f / 2.2f);
+    }
 }
 
 void relight(const CellScene& scene, Placement& p) {

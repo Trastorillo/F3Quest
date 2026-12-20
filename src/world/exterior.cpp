@@ -390,6 +390,7 @@ void exteriorDaylight(CellScene& scene) {
     scene.fogNear = 12000;
     scene.fogFar = 160000;
     scene.hasCellLighting = true;
+    syncLightingGamma(scene);
 }
 
 bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspace& ws, LandTextures& tex, int x, int y,

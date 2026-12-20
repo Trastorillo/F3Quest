@@ -277,9 +277,17 @@ int main(int argc, char** argv) {
         cam.pos[1] = sc.spawn[1];
         cam.pos[2] = sc.spawn[2] + 112;  // ojos a 1,6 m
         cam.heading = sc.spawnYaw + (argc > 5 ? float(std::atof(argv[5])) * 3.14159265f / 180 : 0.0f);
-        if (argc > 8)
+        if (argc > 5 && argv[5][0] == '@') {
+            // @x,y,z,rumbo[,inclinación]: ojos en ese punto del mundo (grados)
+            float v[5] = {0, 0, 0, 0, 0};
+            std::sscanf(argv[5] + 1, "%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4]);
+            for (int i = 0; i < 3; ++i) cam.pos[i] = v[i];
+            cam.heading = v[3] * 3.14159265f / 180;
+            cam.pitch = v[4] * 3.14159265f / 180;
+        } else if (argc > 8)
             for (int i = 0; i < 3; ++i) cam.pos[i] += float(std::atof(argv[6 + i]));
         if (argc > 9) cam.pitch = float(std::atof(argv[9])) * 3.14159265f / 180;
+        std::printf("cámara (%.0f, %.0f, %.0f) rumbo %.1f (inicio %.1f)\n", cam.pos[0], cam.pos[1], cam.pos[2], cam.heading * 180 / 3.14159265f, sc.spawnYaw * 180 / 3.14159265f);
         if (!renderPreview(sc, imgs, cam, 1280, 720, argv[4])) { std::fprintf(stderr, "no se pudo escribir\n"); return 1; }
         std::printf("%s (%.1f s)\n", argv[4], secs());
         return 0;
@@ -900,6 +908,56 @@ int main(int argc, char** argv) {
         }
         std::printf("criaturas: %zu de %zu montadas, %zu con animación de reposo, %.1f s\n", ok, total, animated, secs());
         for (auto& [k, n] : fails) std::printf("  %5zu  %s\n", n, k.c_str());
+        return 0;
+    }
+
+    if (cmd == "luces") {
+        // f3info luces <archivo.esm> <celda>: cada luz (LIGH) de la celda, si empieza encendida y quién la enciende
+        if (argc < 4) return usage();
+        EsmFile esm;
+        if (!loadGame(esm, argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        const Record* cell = esm.byEditorId(argv[3]);
+        if (!cell) { std::fprintf(stderr, "no está la celda\n"); return 1; }
+        std::vector<SubRecord> subs, bs;
+        std::vector<uint8_t> scratch, bscratch;
+        size_t on = 0, off = 0;
+        std::map<std::string, std::pair<int, int>> byParent;
+        for (const Record* r : esm.cellChildren(*cell)) {
+            if (r->type != fourcc("REFR")) continue;
+            esm.subRecords(*r, subs, scratch);
+            uint32_t base = 0, parent = 0;
+            float pos[3] = {0, 0, 0}, xrds = 0;
+            bool opp = false;
+            for (const auto& sr : subs) {
+                if (sr.type == fourcc("NAME") && sr.size >= 4) std::memcpy(&base, sr.data, 4);
+                else if (sr.type == fourcc("DATA") && sr.size >= 12) std::memcpy(pos, sr.data, 12);
+                else if (sr.type == fourcc("XESP") && sr.size >= 5) { std::memcpy(&parent, sr.data, 4); opp = sr.data[4] & 1; }
+                else if (sr.type == fourcc("XRDS") && sr.size >= 4) std::memcpy(&xrds, sr.data, 4);
+            }
+            const Record* b = esm.byFormId(base);
+            if (!b || b->type != fourcc("LIGH")) continue;
+            uint32_t radius = 0, flags = 0;
+            uint8_t col[3] = {0, 0, 0};
+            float fade = 1;
+            esm.subRecords(*b, bs, bscratch);
+            for (const auto& sr : bs) {
+                if (sr.type == fourcc("DATA") && sr.size >= 16) { std::memcpy(&radius, sr.data + 4, 4); std::memcpy(col, sr.data + 8, 3); std::memcpy(&flags, sr.data + 12, 4); }
+                else if (sr.type == fourcc("FNAM") && sr.size >= 4) std::memcpy(&fade, sr.data, 4);
+            }
+            bool en = initiallyEnabled(esm, *r);
+            (en ? on : off)++;
+            const Record* pr = parent ? esm.byFormId(parent) : nullptr;
+            std::string pn = pr ? esm.editorId(*pr) + (pr->flags & 0x800 ? "(apagado)" : "") : parent ? "?" : "-";
+            if (opp) pn = "!" + pn;
+            auto& c = byParent[pn];
+            (en ? c.first : c.second)++;
+            if (argc > 4)
+                std::printf("  %08X %-24s %s r=%4u%s col=%02x%02x%02x x%.2f flags=%04x (%.0f,%.0f,%.0f) padre %s\n", r->formId,
+                            esm.editorId(*b).c_str(), en ? "ON " : "off", radius, xrds > 0 ? ("->" + std::to_string(int(xrds))).c_str() : "",
+                            col[0], col[1], col[2], fade, flags, pos[0], pos[1], pos[2], pn.c_str());
+        }
+        std::printf("luces: %zu encendidas al cargar, %zu apagadas\n", on, off);
+        for (auto& [p, c] : byParent) std::printf("  padre %-40s %3d encendidas %3d apagadas\n", p.c_str(), c.first, c.second);
         return 0;
     }
 

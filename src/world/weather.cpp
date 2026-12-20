@@ -457,7 +457,9 @@ void SkySystem::apply(CellScene& scene) const {
     }
     scene.fogNear = s.fogNear;
     scene.fogFar = s.fogFar;
+    scene.fogPower = s.fogPower;
     scene.hasCellLighting = true;
+    syncLightingGamma(scene);
 }
 
 bool loadImageSpace(const EsmFile& esm, uint32_t imgs, ImageSpace& out) {

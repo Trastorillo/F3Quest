@@ -68,6 +68,7 @@ struct Placement {
 struct PointLight {
     float pos[3];
     float color[3];  // lineal, ya multiplicado por la intensidad (FNAM)
+    float colorG[3];  // el mismo en gamma (byte/255 · FNAM), como lo suma el juego
     float radius;
     uint32_t flags;
     uint32_t baseId;
@@ -109,6 +110,10 @@ struct CellScene {
     float directionalDir[3] = {0, 0, 1};  // hacia la luz
     float fogColor[3] = {0, 0, 0};
     float fogNear = 0, fogFar = 0;
+    float fogPower = 1;  // niebla = 1 - ((lejos - d) / (lejos - cerca)) ^ potencia, como el exterior
+    // Ambiente y direccional en gamma (byte/255): el juego suma las luces así y no en lineal (ver lighting.h)
+    float ambientG[3] = {0.53f, 0.53f, 0.53f};
+    float directionalG[3] = {0, 0, 0};
     bool hasCellLighting = false;
     // Agua de toda la celda (DATA 0x02 y XCLW; en el exterior, la de la celda o la del mundo), dentro de
     // waterArea (x0, y0, x1, y1; el interior entero si no se dice). waterType: el WATR (XCWT o el del mundo).
@@ -166,5 +171,7 @@ void addPlaced(const EsmFile& esm, const GameData& data, const std::vector<RefPl
 void movePlacement(Placement& p, const float pos[3], const float rot[3]);
 // Vuelve a elegir las luces de una colocación (un personaje que ha andado)
 void relight(const CellScene& scene, Placement& p);
+// Pone ambientG y directionalG a partir de ambient y directional (escenas con la luz en lineal: el exterior)
+void syncLightingGamma(CellScene& scene);
 
 }  // namespace f3

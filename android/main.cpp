@@ -137,19 +137,12 @@ uniform int uSkinned;      // 1: personaje animado, la posición está en espaci
 uniform vec4 uBones[192];  // 3 filas (rotación·escala | traslación) por hueso, hasta 64 huesos
 uniform mat4 uMvp;         // modelo -> recorte
 uniform mat4 uModel;       // modelo -> mundo del juego
-uniform vec3 uAmbient;
-uniform vec3 uDirColor;
-uniform vec3 uDirVec;      // hacia la luz
-uniform int uLightCount;
-uniform vec3 uLightPos[8];
-uniform vec3 uLightColor[8];
-uniform float uLightRadius[8];
 uniform vec3 uEye;         // ojo en el mundo del juego (para la niebla)
 out vec2 vUv;
 out float vDist;
 out vec4 vCol;
-out vec3 vLit;
-// Misma fórmula que src/world/lighting.h (vista previa del PC)
+out highp vec3 vWorld;     // la luz se calcula por píxel (kFs)
+out vec3 vNrm;
 void main() {
     vUv = aUv;
     vCol = aCol;
@@ -171,19 +164,8 @@ void main() {
         nrm = vec3(dot(r0.xyz, aNrm), dot(r1.xyz, aNrm), dot(r2.xyz, aNrm));
     }
     vec3 w = (uModel * vec4(pos, 1.0)).xyz;
-    vec3 n = normalize(mat3(uModel) * nrm);
-    vec3 lit = uAmbient + uDirColor * max(dot(n, uDirVec), 0.0);
-    for (int i = 0; i < 8; ++i) {
-        if (i >= uLightCount) break;
-        vec3 d = uLightPos[i] - w;
-        float d2 = dot(d, d);
-        float att = 1.0 - d2 / (uLightRadius[i] * uLightRadius[i]);
-        if (att <= 0.0) continue;
-        float nl = dot(n, d) / (sqrt(d2) + 1e-4);
-        if (nl <= 0.0) continue;
-        lit += uLightColor[i] * att * nl;
-    }
-    vLit = lit;
+    vWorld = w;
+    vNrm = mat3(uModel) * nrm;
     vDist = length(w - uEye);
     gl_Position = uMvp * vec4(pos, 1.0);
 })";
@@ -192,11 +174,38 @@ const char* kFs = R"(#version 300 es
 precision mediump float;
 in vec2 vUv;
 in vec4 vCol;
-in vec3 vLit;
+in highp vec3 vWorld;
+in vec3 vNrm;
 in float vDist;
 uniform sampler2D uTex;
 uniform vec3 uFogColor;
-uniform vec2 uFog;         // cerca, lejos (lejos <= cerca: sin niebla)
+uniform vec3 uFog;         // cerca, lejos (lejos <= cerca: sin niebla), potencia
+// Luz de la celda, en gamma (byte/255) como la suma el juego. Misma fórmula que pixelLight en src/world/lighting.h
+uniform vec3 uAmbient;
+uniform vec3 uDirColor;
+uniform vec3 uDirVec;      // hacia la luz
+uniform int uLightCount;
+uniform highp vec3 uLightPos[8];
+uniform vec3 uLightColor[8];
+uniform highp float uLightRadius[8];
+vec3 cellLight(vec3 emissive) {
+    vec3 n = normalize(vNrm);
+    vec3 lit = uAmbient + uDirColor * max(dot(n, uDirVec), 0.0) + emissive;
+    for (int i = 0; i < 8; ++i) {
+        if (i >= uLightCount) break;
+        highp vec3 d = uLightPos[i] - vWorld;
+        highp float d2 = dot(d, d);
+        float att = 1.0 - float(d2 / (uLightRadius[i] * uLightRadius[i]));
+        if (att <= 0.0) continue;
+        float nl = dot(n, vec3(d / (sqrt(d2) + 1e-4)));
+        if (nl <= 0.0) continue;
+        lit += uLightColor[i] * att * nl;
+    }
+    // Tope suave por encima de 1 (kLightMax = 1,6) y a lineal
+    vec3 over = max(lit - 1.0, 0.0);
+    lit = min(max(lit, 0.0), vec3(1.0)) + 0.6 * (1.0 - exp(-over / 0.6));
+    return pow(lit, vec3(2.2));
+}
 uniform int uAdditive;     // mezcla aditiva: la niebla la apaga en vez de teñirla
 // Imagen de la celda (IMGS): saturación, centro del contraste, contraste, brillo; y el tinte (rgb y cuánto)
 uniform vec4 uCine;
@@ -211,7 +220,7 @@ vec3 graded(vec3 c) {
 vec3 fogged(vec3 c) {
     c = graded(c);
     if (uFog.y <= uFog.x) return c;
-    float f = clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);  // igual que fogFactor() en lighting.h
+    float f = 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z);  // fogFactor() en lighting.h
     return uAdditive == 1 ? c * (1.0 - f) : mix(c, uFogColor, f);
 }
 uniform int uHasTex;
@@ -230,7 +239,7 @@ void main() {
         return;
     }
     if (uHasTex == 0) c.rgb *= 0.6;
-    oColor = vec4(fogged(c.rgb * vLit + c.rgb * uEmissive), c.a);
+    oColor = vec4(fogged(c.rgb * cellLight(uEmissive)), c.a);
 })";
 
 // Factores de mezcla de NiAlphaProperty -> GL
@@ -2296,12 +2305,12 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
     Mat4 id = Mat4::identity();  // la paleta ya lleva al mundo del juego
     glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, vp.m);
     glUniformMatrix4fv(app.uModel, 1, GL_FALSE, id.m);
-    glUniform3fv(app.uAmbient, 1, light->ambient);
-    glUniform3fv(app.uDirColor, 1, light->directional);
+    glUniform3fv(app.uAmbient, 1, light->ambientG);
+    glUniform3fv(app.uDirColor, 1, light->directionalG);
     glUniform3fv(app.uDirVec, 1, light->directionalDir);
     glUniform3fv(app.uEye, 1, eye);
     glUniform3fv(app.uFogColor, 1, light->fogColor);
-    glUniform2f(app.uFog, light->fogNear, light->fogFar);
+    glUniform3f(app.uFog, light->fogNear, light->fogFar, light->fogPower);
     setImageSpace(app);
     // Dentro: las luces de la celda más fuertes que llegan al pecho
     float lpos[8 * 3], lcol[8 * 3], lrad[8];
@@ -2323,7 +2332,7 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
             if (nl >= 8) break;
             const f3::PointLight& L = lights[i];
             std::memcpy(&lpos[nl * 3], L.pos, 12);
-            std::memcpy(&lcol[nl * 3], L.color, 12);
+            std::memcpy(&lcol[nl * 3], L.colorG, 12);
             lrad[nl] = L.radius;
             ++nl;
         }
@@ -2930,12 +2939,12 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     glActiveTexture(GL_TEXTURE0);
     const Frustum fr(vp.m);
     const auto& placements = scene.placements;
-    glUniform3fv(app.uAmbient, 1, light.ambient);
-    glUniform3fv(app.uDirColor, 1, light.directional);
+    glUniform3fv(app.uAmbient, 1, light.ambientG);
+    glUniform3fv(app.uDirColor, 1, light.directionalG);
     glUniform3fv(app.uDirVec, 1, light.directionalDir);
     glUniform3fv(app.uEye, 1, eye);
     glUniform3fv(app.uFogColor, 1, light.fogColor);
-    glUniform2f(app.uFog, light.fogNear, light.fogFar);
+    glUniform3f(app.uFog, light.fogNear, light.fogFar, light.fogPower);
     setImageSpace(app);
     // Pasada 0: opacos. Pasada 1: transparentes (brillos, cristales, conos de luz) con la
     // mezcla de cada modelo y sin escribir profundidad.
@@ -2964,7 +2973,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
             for (int i = 0; i < p.lightCount; ++i) {
                 const f3::PointLight& L = scene.lights[size_t(p.lights[i])];
                 std::memcpy(&lpos[i * 3], L.pos, 12);
-                std::memcpy(&lcol[i * 3], L.color, 12);
+                std::memcpy(&lcol[i * 3], L.colorG, 12);
                 lrad[i] = L.radius;
             }
             glUniform1i(app.uLightCount, p.lightCount);
