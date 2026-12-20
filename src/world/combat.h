@@ -192,6 +192,18 @@ public:
     void disableAllMines(uint32_t ref) override;
     void explode(uint32_t expl, const float pos[3], uint32_t owner) override;
     int detectionLevel(uint32_t actor, uint32_t target) override;  // detection.cpp
+    int knockedState(uint32_t ref) override;
+    int friendHits(uint32_t ref) override { auto it = friendHits_.find(ref); return it == friendHits_.end() ? 0 : it->second; }
+    bool attacked(uint32_t ref) override { return attacked_.count(ref) != 0; }
+    int playerAction(bool* active) override {
+        if (active) *active = lastAction_ && clock_ - actionTime_ < 0.6f;
+        return lastAction_;
+    }
+    void notePlayerAction(int action) override { lastAction_ = action, actionTime_ = clock_; }
+    bool facingUp(uint32_t ref) override;
+    bool leftUp(uint32_t ref) override;
+    void screenBlood(int amount) override { flash_ = std::max(flash_, std::min(1.0f, 0.25f + amount / 40.0f)); }
+    void rumble(float amplitude, float seconds) override { if (onHaptic) onHaptic(amplitude, seconds); }
     void save(SaveWriter& w) override;  // src/world/savegame.cpp
     bool load(SaveReader& r) override;
 
@@ -489,6 +501,12 @@ private:
     float prevFeet_[3] = {0, 0, 0};
     bool havePrevFeet_ = false, exterior_ = false;
     int playerDetect_ = 0;
+    // Para los guiones (GetFriendHit, GetAttacked, GetLastPlayerAction, IsFacingUp/IsLeftUp)
+    std::map<uint32_t, int> friendHits_;
+    std::set<uint32_t> attacked_;
+    int lastAction_ = 0;
+    float actionTime_ = -10;
+    std::map<uint32_t, uint8_t> lying_;    // muertos: bit 0 boca arriba, bit 1 costado izquierdo arriba
     // V.A.T.S.
     int vatsMode_ = 0;
     std::vector<VatsTarget> vatsTargets_;

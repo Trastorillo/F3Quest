@@ -781,6 +781,12 @@ private:
     std::set<uint32_t> choiceTopics_;
     std::set<uint32_t> knownTopics_;
     double time_ = 0;  // segundos de juego desde la partida nueva
+    // Frase que dice cada uno ahora: emoción (GetDialogueEmotion) y hasta cuándo; si habla por un interfono
+    struct Speaking { int emotion = 0, value = 0; double until = 0; bool throughActivator = false; };
+    std::map<uint32_t, Speaking> speaking_;
+    double killUpdatesAt_ = -1;     // KillQuestUpdates: sin avisos de objetivos en este momento
+    uint32_t lastExtDoor_ = 0;      // SetLastExtDoorActivated
+    std::set<uint32_t> noActivationSound_;
     std::unordered_map<uint32_t, std::pair<int, double>> random_;  // GetRandomPercent: valor y hasta cuándo   // temas que alguna frase ya ha añadido (NAME)  // temas que solo salen como respuesta (TCLT) de otra INFO    // useTeleportDoor: el OnActivate de la puerta la ha cruzado
     std::multimap<uint32_t, uint32_t> enableChildren_;  // padre de activación -> hijas
     uint32_t nextPlaced_ = 0xFF000800;  // formID de las referencias de PlaceAtMe

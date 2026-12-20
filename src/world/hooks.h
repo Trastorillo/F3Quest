@@ -311,6 +311,21 @@ public:
     virtual void setRestrained(uint32_t actor, bool on) { (void)actor; (void)on; }
     virtual bool isRestrained(uint32_t actor) { (void)actor; return false; }
     virtual bool lineOfSight(uint32_t a, uint32_t b) { (void)a; (void)b; return true; }
+    // GetKnockedState: 0 de pie, 1 en el suelo (inconsciente o despedido), 2 levantándose
+    virtual int knockedState(uint32_t ref) { (void)ref; return 0; }
+    // GetFriendHit: veces que le ha dado un amigo en este combate; GetAttacked: le han atacado en este combate
+    virtual int friendHits(uint32_t ref) { (void)ref; return 0; }
+    virtual bool attacked(uint32_t ref) { (void)ref; return false; }
+    // Acción del jugador (GetLastPlayerAction / IsPlayerActionActive): 0 nada, 1 golpe cuerpo a cuerpo, 2 lanzar granada,
+    // 3 disparar, 4 poner mina, 6 saltar. active: la está haciendo ahora
+    virtual int playerAction(bool* active) { if (active) *active = false; return 0; }
+    virtual void notePlayerAction(int action) { (void)action; }
+    // Muerto tendido: boca arriba (IsFacingUp) y sobre el costado derecho (IsLeftUp)
+    virtual bool facingUp(uint32_t ref) { (void)ref; return true; }
+    virtual bool leftUp(uint32_t ref) { (void)ref; return false; }
+    // TriggerScreenBlood y SetRumble: el destello rojo y la vibración del mando
+    virtual void screenBlood(int amount) { (void)amount; }
+    virtual void rumble(float amplitude, float seconds) { (void)amplitude; (void)seconds; }
     // GetDetectionLevel: qué sabe actor de target (0 no lo ve, 1 lo nota, 2 lo ha perdido, 3 lo ve)
     virtual int detectionLevel(uint32_t actor, uint32_t target) { return lineOfSight(actor, target) ? 3 : 0; }
     // Un personaje dispara su arma (FireWeapon, UseWeapon) hacia target (0: hacia delante). Por defecto, sin

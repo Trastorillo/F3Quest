@@ -158,6 +158,7 @@ void CombatWorld::dropMine() {
     const int have = actors ? actors->itemCount(kHookPlayerRef, w.formId) : ownThrown_;
     if (have == 0) return;
     shotCd_ = 0.8f;
+    notePlayerAction(4);
     Mine m;
     m.weapon = w;
     m.owner = kHookPlayerRef;
@@ -218,6 +219,7 @@ void CombatWorld::playerThrow(float dt) {
     p.bounce = true;
     p.model = !w.projectile.model.empty() ? w.projectile.model : w.model;
     projectiles_.push_back(p);
+    notePlayerAction(2);
     if (actors) actors->removeItem(kHookPlayerRef, w.formId, 1, true);
     else if (ownThrown_ > 0) --ownThrown_;
     sound(w.soundSwingOrEmpty ? w.soundSwingOrEmpty : w.soundShoot3D, input_.grip);

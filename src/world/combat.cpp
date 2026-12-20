@@ -838,6 +838,8 @@ void CombatWorld::startCombat(uint32_t actor, uint32_t target) {
 
 void CombatWorld::stopCombat(uint32_t actor) {
     CombatHooks::stopCombat(actor);
+    friendHits_.erase(actor);
+    attacked_.erase(actor);
     if (Combatant* c = combatant(actor)) {
         if (c->state != Combatant::kDead && c->state != Combatant::kDown) {
             c->state = Combatant::kIdle;
@@ -977,6 +979,14 @@ void CombatWorld::applyDamage(Combatant& v, float dmg, int part, uint32_t attack
     v.limb[part] = std::max(0.0f, v.limb[part] - d * limbMult * 100.0f / std::max(v.maxHealth, 1.0f));
     v.lastDamage = d;
     v.lastAttacker = attacker;
+    // Para los guiones: le han atacado, y si fue un amigo (fuego amigo: las frases de "cuidado con dónde disparas")
+    if (attacker && attacker != v.ref) {
+        attacked_.insert(v.ref);
+        const Combatant* a = combatant(attacker);
+        const bool friendly = attacker == kHookPlayerRef ? (query && query->isTeammate(v.ref)) || reaction(v, attacker) >= 2
+                                                         : a && reaction(v, attacker) >= 2;
+        if (friendly && combatTarget(v.ref) != attacker) ++friendHits_[v.ref];
+    }
     for (int k = 0; k < kPartCount; ++k)
         if (v.limb[k] <= 0 && !(v.crippledSaid & (1 << k)) && k != kPartTorso) {
             v.crippledSaid |= uint8_t(1 << k);
@@ -1030,6 +1040,20 @@ void CombatWorld::applyDamage(Combatant& v, float dmg, int part, uint32_t attack
 }
 
 void CombatWorld::die(Combatant& v, uint32_t killer) {
+    // Cómo queda tendido: el golpe de frente lo tira de espaldas (boca arriba); de lado, sobre el otro costado
+    {
+        uint8_t lie = 1;
+        float from[3];
+        bool have = false;
+        if (killer == kHookPlayerRef) std::memcpy(from, input_.feet, sizeof(from)), have = haveInput_;
+        else if (const Combatant* k = combatant(killer)) std::memcpy(from, k->pos, sizeof(from)), have = true;
+        if (have) {
+            const float ang = std::remainder(std::atan2(from[0] - v.pos[0], from[1] - v.pos[1]) - v.yaw, 6.2831853f);
+            if (std::fabs(ang) > 2.0f) lie &= ~1u;           // por la espalda: cae de bruces
+            if (ang < 0) lie |= 2;  // desde su izquierda lo empuja a la derecha: cae sobre ese costado, el izquierdo arriba
+        }
+        lying_[v.ref] = lie;
+    }
     v.health = 0;
     v.state = Combatant::kDead;
     v.stateTime = 0;
@@ -1265,6 +1289,7 @@ void CombatWorld::playerFired(uint32_t weapon, const float from[3], const float 
 
 void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
     const WeaponStats& w = playerWeapon_;
+    notePlayerAction(3);
     sound(w.soundShoot2D ? w.soundShoot2D : w.soundShoot3D, nullptr);
     effect(CombatEffect::kMuzzleFlash, from, dir, w.projectile.muzzleFlashTime + 0.02f, 7).model = w.projectile.muzzleFlashModel;
     recoil_ = 1;
@@ -1465,6 +1490,7 @@ void CombatWorld::updateMelee(float dt) {
     if (fist && speed > kSwingSpeed && swingLeft_ <= 0 && swingCd_ <= 0) {
         swingLeft_ = 0.3f;
         swingHit_ = false;
+        notePlayerAction(1);
         swingSpeed_ = speed;
         sound(w.soundSwingOrEmpty, nullptr);
     }
@@ -1897,6 +1923,24 @@ void CombatWorld::tick(float dt) {
         if (fighting_.count(a.ref)) fightTime_[a.ref] += dt;
         if (a.pos[0] != before[0] || a.pos[1] != before[1] || a.pos[2] != before[2] || a.yaw != before[3]) writePlacement(a);
     }
+}
+
+int CombatWorld::knockedState(uint32_t ref) {
+    const Combatant* c = combatant(ref);
+    if (!c || c->state == Combatant::kDead) return 0;
+    if (c->state == Combatant::kDown || c->pushTime > 0) return 1;
+    if (c->anim.clip == kClipGetUp && !c->anim.finished()) return 2;
+    return 0;
+}
+
+bool CombatWorld::facingUp(uint32_t ref) {
+    auto it = lying_.find(ref);
+    return it == lying_.end() || (it->second & 1);
+}
+
+bool CombatWorld::leftUp(uint32_t ref) {
+    auto it = lying_.find(ref);
+    return it != lying_.end() && (it->second & 2);
 }
 
 }  // namespace f3

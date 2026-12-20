@@ -759,6 +759,13 @@ void GameWorld::startLine(Talk& t) {
     std::snprintf(b, sizeof b, "_%08x_%d.ogg", t.info, number);
     l.voiceSuffix = b;
     float d = view_.speak(l);
+    {
+        Speaking& sp = speaking_[t.speaker];
+        sp.emotion = t.response < in.responses.size() ? int(in.responses[t.response].emotionType) : 0;
+        sp.value = t.response < in.responses.size() ? in.responses[t.response].emotionValue : 0;
+        sp.until = time_ + (d > 0 ? d : std::max(2.0f, float(l.text.size()) * 0.07f));
+        sp.throughActivator = s && speaksThrough(t.speaker) && !here(*s);
+    }
     if (t.response < in.responses.size()) {  // gestos de la frase
         const Response& rs = in.responses[t.response];
         if (rs.speakerIdle && s && here(*s)) {
@@ -3051,7 +3058,7 @@ double GameWorld::call(const ScriptCall& c) {
                     m.kind = MessageBox::kNotification;
                     m.title = "Objetivo";
                     m.text = utf8(reinterpret_cast<const uint8_t*>(o.text.data()), o.text.size());
-                    openMenu(m);
+                    if (killUpdatesAt_ != time_) openMenu(m);  // KillQuestUpdates en este mismo momento: sin aviso
                 }
         return 0;
     }

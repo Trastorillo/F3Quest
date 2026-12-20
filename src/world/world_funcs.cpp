@@ -384,23 +384,48 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"StopWaiting", DO(k.w.waitIn(k.t, k.form(0), false))},
         {"EnterTrigger", DO(k.w.enterTrigger(k.t, k.form(0)))},
         // ---- sin efecto aquí (cámara, mando, logros, efectos que no se pintan): se conocen y dan 0
-        {"AddAchievement", NOOP}, {"SetRumble", NOOP}, {"StopLook", NOOP},
-        {"KillQuestUpdates", NOOP}, {"SetLocationSpecificLoadScreensOnly", NOOP}, {"SetNoActivationSound", NOOP},
-        {"ClearNoActivationSound", NOOP}, {"AutoDisplayObjectives", NOOP},
-        {"TriggerScreenBlood", NOOP}, {"ForceTerminalBack", NOOP}, 
+        // ---- combate y cuerpo (CombatHooks): las frases de combate las usan en sus condiciones
+        {"GetFriendHit", FN(k.combat().friendHits(k.t))},
+        {"GetAttacked", FN(k.combat().attacked(k.t))},
+        {"GetKnockedState", FN(k.combat().knockedState(k.t))},
+        {"IsFacingUp", FN(k.combat().facingUp(k.t))},
+        {"IsLeftUp", FN(k.combat().leftUp(k.t))},
+        {"GetLastPlayerAction", FN(k.combat().playerAction(nullptr))},
+        {"IsPlayerActionActive", [](const Call& k) -> double {
+            bool active = false;
+            const int a = k.combat().playerAction(&active);
+            return active && a == int(k.num(0));
+        }},
+        {"TriggerScreenBlood", DO(k.combat().screenBlood(int(k.num(0))))},
+        {"SetRumble", DO(k.combat().rumble(float(std::clamp(k.num(0), 0.0, 1.0)), float(std::max(0.05, k.num(1)))))},
+        // ---- diálogo
+        {"GetDialogueEmotion", [](const Call& k) -> double {
+            auto it = k.w.speaking_.find(k.t);
+            return it != k.w.speaking_.end() && k.w.time_ < it->second.until ? it->second.emotion : 0;
+        }},
+        {"GetDialogueEmotionValue", [](const Call& k) -> double {
+            auto it = k.w.speaking_.find(k.t);
+            return it != k.w.speaking_.end() && k.w.time_ < it->second.until ? it->second.value : 0;
+        }},
+        {"IsActorTalkingThroughActivator", [](const Call& k) -> double {
+            auto it = k.w.speaking_.find(k.t);
+            return it != k.w.speaking_.end() && k.w.time_ < it->second.until && it->second.throughActivator;
+        }},
+        // ---- mundo
+        {"IsPlayerMovingIntoNewSpace", FN(!k.w.cellReady_)},  // cargando la celda nueva
+        {"IsWin32", FN(1)},                                    // los datos son los de PC
+        {"IsGoreDisabled", FN(0)},
+        {"StopLook", DO(if (k.T && k.T->actor) k.w.log("  " + k.w.name(k.t) + " deja de mirar"))},
+        {"KillQuestUpdates", DO(k.w.killUpdatesAt_ = k.w.time_)},
+        {"SetLastExtDoorActivated", DO(k.w.lastExtDoor_ = k.form(0) ? k.form(0) : k.t)},
+        {"SetNoActivationSound", DO(k.w.noActivationSound_.insert(k.t))},
+        {"ClearNoActivationSound", DO(k.w.noActivationSound_.erase(k.t))},
+        // ---- sin efecto aquí (logros, pantallas de carga, efectos que no se pintan, uso mínimo de la IA): se conocen y dan 0
+        {"AddAchievement", NOOP}, {"SetLocationSpecificLoadScreensOnly", NOOP},
+        {"AutoDisplayObjectives", NOOP}, {"ForceTerminalBack", NOOP},
         {"PlayMagicShaderVisuals", NOOP}, {"StopMagicShaderVisuals", NOOP},
-        {"IsWin32", NOOP}, {"IsGoreDisabled", NOOP},
-        {"GetFriendHit", NOOP}, {"GetAttacked", NOOP},
-        {"IsLeftUp", NOOP}, {"IsFacingUp", NOOP},
-        {"GetKnockedState", NOOP}, 
-        {"IsPlayerActionActive", NOOP}, {"IsPlayerMovingIntoNewSpace", NOOP},
-        {"IsActorTalkingThroughActivator", NOOP},
-        {"GetDialogueEmotion", NOOP},
-       
         {"SetMinimalUse", NOOP},
-        {"SetLastExtDoorActivated", NOOP},
         {"ShowTutorialMenu", NOOP},
-        {"GetLastPlayerAction", NOOP},
     };
     return all;
 }
