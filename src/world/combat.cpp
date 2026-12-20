@@ -1396,9 +1396,11 @@ void CombatWorld::updateMelee(float dt) {
         float d[3] = {input_.tip[0] - prevTip_[0], input_.tip[1] - prevTip_[1], input_.tip[2] - prevTip_[2]};
         speed = len3(d) / dt;
     }
-    // Golpe: la punta del arma va deprisa (~3 m/s)
+    // Golpe: la punta del arma va deprisa (~3 m/s) con el gatillo apretado. Sin el gatillo, cualquier gesto rápido
+    // de la mano (señalar, apoyarse, coger algo) era un puñetazo: en el cumpleaños se pegaba al padre sin querer
     const float kSwingSpeed = 210.0f;
-    if (speed > kSwingSpeed && swingLeft_ <= 0 && swingCd_ <= 0) {
+    const bool fist = input_.trigger > 0.55f && !input_.triggerBlocked;
+    if (fist && speed > kSwingSpeed && swingLeft_ <= 0 && swingCd_ <= 0) {
         swingLeft_ = 0.3f;
         swingHit_ = false;
         swingSpeed_ = speed;
@@ -1461,6 +1463,12 @@ void CombatWorld::updatePlayerWeapon(float dt) {
         return;
     }
     const WeaponStats& w = playerWeapon_;
+    if (!input_.fight) {  // ni dispara ni golpea; al volver, el gatillo que siga apretado no cuenta
+        triggerWas_ = true;
+        havePrevTip_ = false;
+        swingLeft_ = 0;
+        return;
+    }
     if (vatsMode_ != 0) {  // en V.A.T.S. el gatillo pone disparos en la cola
         triggerWas_ = true;
         return;

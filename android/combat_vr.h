@@ -37,6 +37,7 @@ struct CombatVrInput {
     bool reload = false;          // X (con el Pip-Boy cerrado)
     bool vats = false;            // gatillo izquierdo: entra en V.A.T.S. y, con disparos en la cola, los dispara
     float stick[2] = {0, 0};      // stick derecho (en V.A.T.S. cambia de blanco y de parte)
+    bool fight = true;            // puede pelear (ver PlayerCombatInput::fight)
 };
 
 class CombatVr {

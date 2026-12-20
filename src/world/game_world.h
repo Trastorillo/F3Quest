@@ -244,6 +244,11 @@ public:
     // Mueble libre (FURN, nadie sentado) más cercano a pos dentro de r unidades, en la celda del jugador; 0 si no hay
     uint32_t freeFurnitureNear(const float pos[3], float r);
     bool playerSitting() const { return player().sittingOn != 0; }
+    // Sentado en un mueble (o yendo a sentarse en el que ya tiene): la vista no lo pega al suelo de debajo
+    bool sitting(uint32_t id) {
+        const RefState* s = ref(id);
+        return s && s->sittingOn;
+    }
     // Se usa sin guion: terminal o mueble
     bool isTerminal(uint32_t ref);
     // Lo que se puede usar en la celda del jugador (guion con OnActivate o terminal), activado y sin ser personaje

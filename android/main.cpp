@@ -2576,6 +2576,10 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     ci.reload = app.reloadHeld && !menus;
     ci.vats = app.vatsHeld && !menus;
     ci.stick[0] = app.rightStick[0], ci.stick[1] = app.rightStick[1];
+    // Los guiones quitan pelear (DisablePlayerControls); de niño (parto, cumpleaños) solo se puede usar un arma de
+    // fuego (la escopeta de aire comprimido del cumpleaños): a puñetazos no se pega a nadie
+    if (f3::GameWorld* w = app.game.world())
+        ci.fight = w->fightingEnabled() && (!w->playerChild() || app.combat.weaponReady());
     app.combat.update(ci);
     if (!app.game.active()) app.combat.tickWithoutGame(dt);
 }
@@ -2665,7 +2669,11 @@ void connectGame(App& app) {
         f3::CellScene& sc = app.loaded->scene;
         f3::Placement& p = sc.placements[size_t(pi)];
         float to[3] = {pos[0], pos[1], pos[2]}, ground;
-        if (p.actor && app.loaded->collision.groundHeight(pos[0], pos[1], pos[2] + 40, pos[2] - 300, ground)) {
+        // Sentado: a la altura del mueble, no encima de su colisión (el asiento de las sillas del cumpleaños está 30
+        // unidades sobre el suelo y, pegándolo ahí, la animación de sentarse lo dejaba flotando sobre la silla)
+        f3::GameWorld* w = app.game.world();
+        const bool seated = w && w->sitting(ref);
+        if (p.actor && !seated && app.loaded->collision.groundHeight(pos[0], pos[1], pos[2] + 40, pos[2] - 300, ground)) {
             // Subir al suelo de encima solo al andar (escalones). Al ponerlo en un marcador (MoveTo, o recolocarlo
             // donde ya está) se respeta la altura del marcador: la madre del parto se subía al pie de la camilla y
             // flotaba sobre ella con la animación de tumbada

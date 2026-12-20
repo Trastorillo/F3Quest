@@ -73,6 +73,7 @@ struct PlayerCombatInput {
     bool reload = false;            // X
     bool vats = false;              // botón de V.A.T.S. (gatillo izquierdo)
     float stick[2] = {0, 0};        // stick derecho (en V.A.T.S. elige blanco y parte)
+    bool fight = true;              // puede pelear (DisablePlayerControls lo quita; de niño, sin arma de fuego, tampoco)
 };
 
 // Un personaje o criatura de la celda del jugador, con lo que el combate sabe de él
