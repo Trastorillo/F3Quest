@@ -106,6 +106,8 @@ public:
     virtual bool isUnconscious(uint32_t ref) { (void)ref; return false; }  // ni anda ni pelea
     // Valor de actor (pasa por ActorHooks); comodidad para el combate
     virtual double actorValue(uint32_t ref, int av) = 0;
+    // Ajuste del juego (GMST) del ESM; fallback si no está o no hay mundo (f3info)
+    virtual double gameSetting(const std::string& name, double fallback) { (void)name; return fallback; }
     virtual std::string editorId(uint32_t form) = 0;
     // Condiciones de los datos (ventajas, efectos) sobre un personaje y, si la hay, su víctima
     virtual bool conditions(const std::vector<Condition>& c, uint32_t subject, uint32_t target) {

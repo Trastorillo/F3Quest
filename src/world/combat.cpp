@@ -1345,8 +1345,38 @@ bool CombatWorld::hitBones(const Combatant& c, const float o[3], const float d[3
     return found;
 }
 
-bool CombatWorld::traceShot(const float from[3], const float dir[3], float maxDist, uint32_t owner, uint32_t weapon,
+// Ayuda al apuntar del jugador: si el disparo pasa cerca de alguien vivo y a la vista, se desvía hacia el centro de
+// su cuerpo, como mucho fAutoAimMaxDegrees grados y hasta fAutoAimMaxDistance unidades (ajustes del juego en el ESM).
+// Sin mira y con el arma en la mano, una cucaracha (huesos de 3 unidades de grosor) era casi imposible de tocar.
+void CombatWorld::autoAim(const float from[3], float dir[3]) {
+    const float maxDeg = float(query ? query->gameSetting("fAutoAimMaxDegrees", 3.0) : 3.0);
+    const float maxDist = float(query ? query->gameSetting("fAutoAimMaxDistance", 1800.0) : 1800.0);
+    if (maxDeg <= 0 || maxDist <= 0) return;
+    const float cosMax = std::cos(maxDeg * 3.14159265f / 180.0f);
+    float best = cosMax, to[3] = {0, 0, 0};
+    bool found = false;
+    for (const Combatant& c : actors_) {
+        if (c.off || c.state == Combatant::kDead) continue;
+        const float center[3] = {c.pos[0], c.pos[1], c.pos[2] + c.height * 0.5f};
+        float d[3] = {center[0] - from[0], center[1] - from[1], center[2] - from[2]};
+        const float l = len3(d);
+        if (l < 1 || l > maxDist) continue;
+        for (float& v : d) v /= l;
+        const float cosA = d[0] * dir[0] + d[1] * dir[1] + d[2] * dir[2];
+        if (cosA <= best) continue;
+        CollisionWorld::RayHit h;
+        if (rayWorld(from, d, l - c.radius, h)) continue;  // detrás de una pared
+        best = cosA;
+        std::memcpy(to, d, sizeof(to));
+        found = true;
+    }
+    if (found) std::memcpy(dir, to, sizeof(to));
+}
+
+bool CombatWorld::traceShot(const float from[3], const float dirIn[3], float maxDist, uint32_t owner, uint32_t weapon,
                             float damage, float critDamage, float critChance, float limbMult, uint32_t impactData) {
+    float dir[3] = {dirIn[0], dirIn[1], dirIn[2]};
+    if (owner == kHookPlayerRef) autoAim(from, dir);
     float wallT = maxDist;
     CollisionWorld::RayHit wh;
     const CellScene* scene_ = nullptr;
@@ -1359,10 +1389,7 @@ bool CombatWorld::traceShot(const float from[3], const float dir[3], float maxDi
         if (c.off || c.ref == owner) continue;
         float t;
         int pt = kPartTorso;
-        // Ayuda al apuntar del jugador contra criaturas: sin mira y con el arma en la mano, una cucaracha (huesos de
-        // 3 unidades de grosor) era casi imposible de tocar (la de la escopeta de aire comprimido del cumpleaños)
-        const float help = owner == kHookPlayerRef && c.creature ? 2.5f : 1.0f;
-        if (hitBones(c, from, dir, hitT, help, t, pt) && t < hitT) {
+        if (hitBones(c, from, dir, hitT, 1.0f, t, pt) && t < hitT) {
             hitT = t;
             hitC = &c;
             part = pt;

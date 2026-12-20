@@ -385,6 +385,7 @@ public:
     bool isGhost(uint32_t ref) override { return x_.ghosts.count(ref) != 0; }
     bool isUnconscious(uint32_t ref) override { return x_.unconscious.count(ref) != 0; }
     double actorValue(uint32_t ref, int av) override { return hooks_.actors->getAV(ref, av); }
+    double gameSetting(const std::string& n, double fallback) override { return hooks_.actors->gameSetting(n, fallback); }
     std::string editorId(uint32_t form) override { return name(form); }
     bool navStep(uint32_t actor, const float from[3], const float to[3], float next[3]) override;
     bool conditions(const std::vector<Condition>& c, uint32_t subject, uint32_t target) override;

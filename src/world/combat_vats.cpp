@@ -60,17 +60,29 @@ float CombatWorld::vatsChance(const Combatant& c, const BodyPartDef& part, float
         if (w.skill) skill = float(actors->getAV(kHookPlayerRef, int(w.skill)));
         per = float(actors->getAV(kHookPlayerRef, av::Perception));
     }
-    float base = (skill * 0.5f + float(w.vatsChance) + per * 2.0f + 15.0f) / 100.0f;
-    float fall = 1;
+    (void)per;
+    auto gs = [&](const char* n, double f) { return float(query ? query->gameSetting(n, f) : f); };
+    float ch;
     if (!w.formId || w.melee()) {
-        // Cuerpo a cuerpo: solo al alcance del brazo
+        // Cuerpo a cuerpo: al alcance del brazo, seguro; fuera, nada
         if (dist > c.radius + 100.0f * w.reach + 60.0f) return 0;
-        base = 0.55f + skill / 200.0f;
+        ch = 1.0f;
     } else {
-        const float eff = w.maxRange > 100 ? w.maxRange : 2000.0f;
-        if (dist > eff) fall = std::clamp(1.0f - (dist - eff) / (eff * 1.5f), 0.05f, 1.0f);
+        // Armas de fuego: el cono de dispersión del arma a esa distancia frente al tamaño de la parte. La dispersión
+        // baja con la habilidad (fGunSpreadSkillBase) y el margen de V.A.T.S. la recorta (fVATSRangeSpreadUncertainty)
+        const float skillBase = gs("fGunSpreadSkillBase", 0.5);
+        const float skillMul = std::clamp(skillBase + (1.0f - skillBase) * (1.0f - skill / 100.0f), 0.1f, 1.5f);
+        const float maxDeg = gs("fVATSRangeSpreadMax", 3.0);
+        const float deg = std::min(maxDeg, (w.minSpread + w.spread * skillMul) * gs("fVATSRangeSpreadUncertainty", 0.7));
+        const float cone = std::max(1.0f, dist * std::tan(deg * 3.14159265f / 180.0f));
+        const float h = c.height > 1 ? c.height : 100.0f;
+        const bool torso = part.limb < 0 || part.name == "Torso";
+        const float target = std::max(2.0f, h * (torso ? 0.22f : 0.09f));
+        ch = target >= cone ? 1.0f : (target * target) / (cone * cone);
+        ch = std::pow(ch, 0.5f);  // el área cuenta, pero no tan a lo bruto: lejos sigue habiendo opciones
     }
-    float ch = base * float(std::max(part.toHit, 5)) / 60.0f * fall;
+    // La parte del cuerpo (BPTD) y el arma (su bonificación de V.A.T.S.)
+    ch *= float(std::max(part.toHit, 5)) / 100.0f * (1.0f + float(w.vatsChance) / 100.0f);
     return std::clamp(ch, 0.0f, 0.95f);
 }
 

@@ -358,6 +358,7 @@ private:
     void updatePlayerWeapon(float dt);
     void fireOnce(const float from[3], const float dir[3]);
     // Rayo del jugador (o de un proyectil): pared o personaje más cercano. true si tocó algo.
+    void autoAim(const float from[3], float dir[3]);
     bool traceShot(const float from[3], const float dir[3], float maxDist, uint32_t owner, uint32_t weapon,
                    float damage, float critDamage, float critChance, float limbMult, uint32_t impactData);
     // Rayo contra los huesos de un personaje: distancia y parte
