@@ -35,12 +35,36 @@ public class VrActivity extends NativeActivity {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("continue", false);
     }
 
-    /** Llamado desde C++ al acabar la historia: vuelve a la pantalla de inicio (Partida nueva / Continuar). */
+    /** Empieza en la pantalla de título (como el juego): Continuar, Nueva, Cargar, Ajustes, Créditos y Salir. */
+    public boolean getTitleScreen() {
+        return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("title", false);
+    }
+
+    /** Llamado desde C++ al acabar la historia: vuelve a la pantalla de título, como el juego. */
     public boolean backToMenu() {
         runOnUiThread(() -> {
-            startActivity(new android.content.Intent(this, SetupActivity.class));
+            getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("title", true)
+                .putBoolean("newgame", false).putBoolean("continue", false).apply();
+            startActivity(new android.content.Intent(this, VrActivity.class));
             finish();
         });
+        return true;
+    }
+
+    /** Llamado desde C++ (Ajustes en la pantalla de título): la pantalla 2D de la carpeta Data, giro y postura. */
+    public boolean openSettings() {
+        runOnUiThread(() -> {
+            android.content.Intent i = new android.content.Intent(this, SetupActivity.class);
+            i.putExtra(SetupActivity.EXTRA_SETTINGS, true);
+            startActivity(i);
+            finish();
+        });
+        return true;
+    }
+
+    /** Llamado desde C++ (Salir en la pantalla de título). */
+    public boolean quitApp() {
+        runOnUiThread(this::finishAndRemoveTask);
         return true;
     }
 
