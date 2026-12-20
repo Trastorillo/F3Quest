@@ -53,7 +53,8 @@ add_library(f3data STATIC
     src/world/combat_ai.cpp
     src/world/combat_body.cpp
     src/world/combat_vats.cpp
-    src/world/combat_explosive.cpp)
+    src/world/combat_explosive.cpp
+    src/world/detection.cpp)
 target_include_directories(f3data PUBLIC src)
 # Hilo de carga de los exteriores
 find_package(Threads REQUIRED)

@@ -191,6 +191,7 @@ public:
     void attachAshPile(uint32_t ref, uint32_t base) override;
     void disableAllMines(uint32_t ref) override;
     void explode(uint32_t expl, const float pos[3], uint32_t owner) override;
+    int detectionLevel(uint32_t actor, uint32_t target) override;  // detection.cpp
     void save(SaveWriter& w) override;  // src/world/savegame.cpp
     bool load(SaveReader& r) override;
 
@@ -218,6 +219,23 @@ public:
     bool playerDead() const { return playerDead_; }
     // Vuelve a la vida (SEGUIR AQUÍ en el menú de la muerte): puede volver a morir
     void revivePlayer();
+
+    // --- Detección y sigilo (detection.cpp). Niveles como GetDetectionLevel: 0 no lo ve, 1 lo nota, 2 lo ha
+    // perdido, 3 lo ve.
+    enum { kUnseen = 0, kNoticed = 1, kLost = 2, kSeen = 3 };
+    // El indicador del jugador agachado: el más alto de los que le son hostiles (0 OCULTO, 1 ATENCIÓN, 3 PELIGRO)
+    int playerDetection() const { return playerDetect_; }
+    float playerLight() const { return playerLight_; }       // 0-1.5, la luz donde está el jugador
+    void overrideLight(float l) { lightOverride_ = l; }
+    // Pruebas: pone a un personaje en un sitio y mirando hacia yaw (también su colocación en la escena)
+    void placeActor(uint32_t ref, const float pos[3], float yaw) {
+        if (Combatant* c = combatant(ref)) c->pos[0] = pos[0], c->pos[1] = pos[1], c->pos[2] = pos[2], c->yaw = yaw, writePlacement(*c);
+    }      // pruebas (f3info sigilo); < 0: la de la escena
+    // Un ruido del jugador (disparo, explosión): loudness como el medidor (100 lo oye seguro), range unidades
+    void makeNoise(const float pos[3], float loudness, float range);
+    // Dónde lo vio u oyó por última vez (lo busca allí)
+    bool lastKnown(uint32_t actor, float out[3]) const;
+    static const char* detectionName(int level);
 
     // --- Para pintar
     // Pose del esqueleto (espacio del actor) de una colocación que lleva el combate. false: la de siempre.
@@ -395,6 +413,10 @@ private:
     void loseLimb(Combatant& v, const BodyPartDef& part, bool exploded);
     // Empujón desde src (explosión, PushActorAway): sale despedido y, si está vivo, cae y se levanta
     void pushFrom(Combatant& c, const float src[3], float force);
+    // Detección
+    float lightAt(const float p[3]) const;
+    float detectScore(const Combatant& a, bool& sight, bool& heard) const;
+    void updateDetection(float dt);
     // V.A.T.S.
     void vatsInput(const PlayerCombatInput& in);
     void vatsBuild();
@@ -452,6 +474,21 @@ private:
     bool swingHit_ = false;
     float swingSpeed_ = 0;
     float recoil_ = 0;
+    // Detección
+    struct Awareness {
+        float meter = 0;       // sospecha 0-140 (25 lo nota, 100 lo ve)
+        int level = 0;
+        float since = 0;       // segundos desde que lo perdió
+        float last[3] = {0, 0, 0};
+        bool hasLast = false;
+    };
+    std::map<uint32_t, Awareness> aware_;
+    struct Noise { float pos[3]; float loud = 0, range = 0, age = 0; };
+    std::vector<Noise> noises_;
+    float playerLight_ = 0.5f, playerSpeed_ = 0, detectTimer_ = 0, lightOverride_ = -1;
+    float prevFeet_[3] = {0, 0, 0};
+    bool havePrevFeet_ = false, exterior_ = false;
+    int playerDetect_ = 0;
     // V.A.T.S.
     int vatsMode_ = 0;
     std::vector<VatsTarget> vatsTargets_;

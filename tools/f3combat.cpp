@@ -54,6 +54,8 @@ struct TeammateQuery : WorldQuery {
     }
     double actorValue(uint32_t ref, int av) override {
         const Combatant* c = av == 0 ? w->combatant(ref) : nullptr;
+        if (av == av::Perception) return 5;                          // sin personajes: los de un personaje normal
+        if (av == av::Sneak) return ref == kHookPlayerRef ? sneakSkill : 15;
         return c ? c->aggression : 0;
     }
     std::string editorId(uint32_t ref) override {
@@ -61,7 +63,15 @@ struct TeammateQuery : WorldQuery {
         return c ? c->edid : ref == kHookPlayerRef ? "jugador" : std::string();
     }
     bool isTeammate(uint32_t ref) override { return std::find(mates.begin(), mates.end(), ref) != mates.end(); }
+    bool sneaking = false;
+    double sneakSkill = 15;
+    bool playerSneaking() const override { return sneaking; }
 };
+
+// f3info sigilo <Data> <celda> [--activar EDID]: para el primer personaje hostil, el jugador en varios sitios (delante,
+// detrás, lejos, de pie o agachado, quieto o andando) y cuánto tarda en notarlo y en verlo (detection.cpp)
+int stealthCommand(const std::string& dir, const std::string& cellName, const std::vector<std::string>& enable,
+                   const std::string& who);
 
 std::string lowerStr(std::string s) {
     for (char& c : s) c = char(std::tolower(uint8_t(c)));
@@ -105,7 +115,18 @@ bool openData(const std::string& dir, EsmFile& esm, GameData& gd) {
 }  // namespace
 
 int combatCommand(const std::string& cmd, int argc, char** argv) {
-    if (cmd != "armas" && cmd != "combate" && cmd != "capas") return -1;
+    if (cmd != "armas" && cmd != "combate" && cmd != "capas" && cmd != "sigilo") return -1;
+    if (cmd == "sigilo") {
+        if (argc < 4) return 2;
+        std::vector<std::string> en;
+        std::string who;
+        for (int i = 4; i < argc; ++i) {
+            std::string a = argv[i];
+            if (a == "--activar" && i + 1 < argc) en.push_back(argv[++i]);
+            else if (a == "--quien" && i + 1 < argc) who = argv[++i];
+        }
+        return stealthCommand(argv[2], argv[3], en, who);
+    }
     if (argc < 3) return 2;
     std::string dir = argv[2];
 
@@ -636,3 +657,124 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
                 dead, alive, w.playerHealth(), w.playerMaxHealth(), shots, w.clip(), w.reserve(), sounds, haptics);
     return 0;
 }
+
+namespace {
+
+int stealthCommand(const std::string& dir, const std::string& cellName, const std::vector<std::string>& enable0,
+                   const std::string& who) {
+    EsmFile esm;
+    GameData gd;
+    if (!openData(dir, esm, gd)) return 1;
+    std::vector<std::string> enable;
+    for (const std::string& e : enable0) enable.push_back(lowerStr(e));
+    CellScene sc;
+    std::string err;
+    if (!buildCell(esm, gd, cellName, sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    for (Placement& p : sc.placements) {
+        if (!p.actor || !p.hidden) continue;
+        const Record* b = esm.byFormId(p.baseId);
+        std::string ed = b ? lowerStr(esm.editorId(*b)) : "";
+        for (const std::string& f : enable)
+            if (ed.find(f) != std::string::npos) p.hidden = p.disabled = false;
+    }
+    CollisionWorld cw;
+    cw.build(sc);
+    placeActorsOnGround(sc, cw);
+    struct Case { const char* name; float ang, dist; bool sneak; float speed; float light; };
+    // ang: 0 delante de él, 180 detrás. light < 0: la de la escena
+    const Case cases[] = {
+        {"de pie, delante, 600", 0, 600, false, 0, -1},
+        {"de pie, delante, 1800", 0, 1800, false, 0, -1},
+        {"de pie, detrás, 300, quieto", 180, 300, false, 0, -1},
+        {"de pie, detrás, 300, andando", 180, 300, false, 120, -1},
+        {"de pie, detrás, 300, corriendo", 180, 300, false, 350, -1},
+        {"agachado, delante, 600, quieto", 0, 600, true, 0, -1},
+        {"agachado, delante, 600, quieto, oscuro", 0, 600, true, 0, 0.05f},
+        {"agachado, delante, 600, quieto, mucha luz", 0, 600, true, 0, 1.0f},
+        {"agachado, delante, 200, andando", 0, 200, true, 80, -1},
+        {"agachado, detrás, 150, andando", 180, 150, true, 80, -1},
+        {"agachado, delante, 200, andando, luz media", 0, 200, true, 80, 0.5f},
+        {"agachado, delante, 600, quieto, Sigilo 80", 0, 600, true, 0, -1},
+        {"agachado, detrás, 300, dispara", 180, 300, true, 0, -1},
+    };
+    float t = 0;
+    for (const Case& k : cases) {
+        CombatWorld w(esm, gd);
+        TeammateQuery q;
+        q.w = &w;
+        q.sneaking = k.sneak;
+        q.sneakSkill = std::strstr(k.name, "Sigilo 80") ? 80 : 15;
+        w.attach(&q, nullptr, nullptr);
+        if (const Record* pf = esm.byEditorId("PlayerFaction")) w.addToFaction(kHookPlayerRef, pf->formId, 0), q.playerFactions.push_back(pf->formId);
+        w.setScene(&sc, &cw);
+        std::vector<std::string> log;
+        w.log = [&](const std::string& s) { char b[16]; std::snprintf(b, sizeof b, "%5.1f", t); log.push_back(b + s); };
+        // El observador: el pedido, o el primero activo que odie al jugador
+        Combatant* a = nullptr;
+        for (Combatant& c : w.all()) {
+            if (c.off || c.state == Combatant::kDead) continue;
+            if (!who.empty() ? lowerStr(c.edid).find(lowerStr(who)) != std::string::npos : w.hostileTo(c, kHookPlayerRef)) { a = &c; break; }
+        }
+        if (!a) { std::printf("no hay ningún personaje hostil activo en %s\n", cellName.c_str()); return 1; }
+        const uint32_t ref = a->ref;
+        // Que no se mueva por su cuenta: sitio y mirada fijos (solo se mide lo que nota)
+        const float apos[3] = {a->pos[0], a->pos[1], a->pos[2]};
+        // Un sitio a esa distancia que se vea desde sus ojos (sin paredes); él mira según el caso (delante o de espaldas)
+        float dirAng = a->yaw, feet[3] = {apos[0], apos[1], apos[2]};
+        bool found = false;
+        for (int s = 0; s < 32 && !found; ++s) {
+            float d = a->yaw + s * 0.19635f;
+            float p[3] = {apos[0] + std::sin(d) * k.dist, apos[1] + std::cos(d) * k.dist, apos[2]}, g;
+            if (!cw.groundHeight(p[0], p[1], p[2] + 80, p[2] - 200, g)) continue;
+            p[2] = g;
+            float e1[3] = {apos[0], apos[1], apos[2] + 100}, e2[3] = {p[0], p[1], g + 60};
+            if (!cw.lineOfSight(e1, e2)) continue;
+            dirAng = d, std::memcpy(feet, p, sizeof(feet)), found = true;
+        }
+        if (!found) std::printf("(sin sitio a la vista a %.0f) ", k.dist);
+        const float yaw = dirAng - k.ang * 3.14159265f / 180;
+        const float dt = 1.0f / 30;
+        float firstNotice = -1, firstSee = -1, walked = 0;
+        int lastLv = 0;
+        for (t = 0; t < 6; t += dt) {
+            PlayerCombatInput in;
+            float f[3] = {feet[0], feet[1], feet[2]};
+            if (k.speed > 0) {
+                walked += k.speed * dt;
+                float side = std::fmod(walked, 200.0f) - 100;  // va y viene de lado a lado
+                f[0] += std::cos(dirAng) * side, f[1] -= std::sin(dirAng) * side;
+            }
+            std::memcpy(in.feet, f, sizeof(in.feet));
+            in.eye[0] = f[0], in.eye[1] = f[1], in.eye[2] = f[2] + (k.sneak ? 70 : 115);
+            w.playerInput(in);
+            if (std::strstr(k.name, "dispara") && t > 2 && t - dt <= 2) {
+                float d[3] = {0, 0, 1};
+                w.makeNoise(in.eye, 110, 2600);
+                (void)d;
+            }
+            if (k.light >= 0) w.overrideLight(k.light);
+            w.tick(dt);
+            // Sin moverse del sitio; mientras no note nada, mirando hacia donde dice el caso (si lo nota, se gira solo)
+            if (Combatant* c = w.combatant(ref)) w.placeActor(ref, apos, w.detectionLevel(ref, kHookPlayerRef) == 0 ? yaw : c->yaw);
+            int lv = w.detectionLevel(ref, kHookPlayerRef);
+            if (lv >= 1 && firstNotice < 0) firstNotice = t;
+            if (lv == 3 && firstSee < 0) firstSee = t;
+            lastLv = lv;
+            if (firstSee >= 0) break;
+        }
+        {
+            float e1[3] = {apos[0], apos[1], apos[2] + 100}, e2[3] = {feet[0], feet[1], feet[2] + 100};
+            std::printf("[%s yaw %.2f, línea de vista %d, amb %.2f %.2f %.2f, %zu luces] ", a ? w.combatant(ref)->edid.c_str() : "", yaw,
+                        int(cw.lineOfSight(e1, e2)), sc.ambient[0], sc.ambient[1], sc.ambient[2], sc.lights.size());
+        }
+        std::printf("%-42s luz %.2f: ", k.name, w.playerLight());
+        if (firstSee >= 0) std::printf("lo VE a los %.1f s", firstSee);
+        else if (firstNotice >= 0) std::printf("lo NOTA a los %.1f s, no lo ve", firstNotice);
+        else std::printf("OCULTO los 6 s");
+        std::printf(" (%s)\n", CombatWorld::detectionName(lastLv));
+        (void)log;
+    }
+    return 0;
+}
+
+}  // namespace

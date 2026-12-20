@@ -2666,7 +2666,9 @@ double GameWorld::call(const ScriptCall& c) {
     }
     if (f == "GetSitting") return T && T->sittingOn ? 3 : 0;  // 3: sentado
     if (f == "GetTalkedToPC") return T && T->talkedToPC;
-    if (f == "GetDetected") return 1;
+    // subject.GetDetected target: subject ha detectado a target (lo ve). GetDetectionLevel: 0-3 (detection.cpp)
+    if (f == "GetDetected") return detectionLevel(t, argForm(c, 0)) == 3;
+    if (f == "GetDetectionLevel") return detectionLevel(t, argForm(c, 0));
     if (f == "IsPlayerTagSkill") return A.isTagSkill(int(argNum(c, 0)));
     if (f == "IsInInterior") return T && !T->world;
     if (f == "GetIsClass") return T && T->npcClass == argForm(c, 0);
@@ -3083,4 +3085,13 @@ double GameWorld::call(const ScriptCall& c) {
     return 0;
 }
 
+}  // namespace f3
+
+namespace f3 {
+int GameWorld::detectionLevel(uint32_t observer, uint32_t target) {
+    if (!target) target = QuestRuntime::kPlayerRef;
+    if (!hooks_.combat || observer == target) return 3;
+    if (!isActor(observer) || isDead(observer)) return 0;
+    return hooks_.combat->detectionLevel(observer, target);
+}
 }  // namespace f3

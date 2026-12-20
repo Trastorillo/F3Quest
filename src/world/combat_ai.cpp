@@ -85,7 +85,9 @@ uint32_t lookForEnemy(CombatWorld& w, Combatant& a, float range) {
         if (!t.valid) return;
         float dx = t.pos[0] - a.pos[0], dy = t.pos[1] - a.pos[1], dz = t.pos[2] - a.pos[2];
         float d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 >= bestD || !w.canSee(a, t.eye)) return;
+        // Al jugador solo si lo ha detectado (detection.cpp: vista, oído, luz, sigilo); a los demás, si los ve
+        if (d2 >= bestD) return;
+        if (ref == kHookPlayerRef ? w.detectionLevel(a.ref, kHookPlayerRef) != CombatWorld::kSeen : !w.canSee(a, t.eye)) return;
         bestD = d2;
         best = ref;
     };
@@ -206,7 +208,18 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         if (a.aggression > 0 && !a.restrained && a.think <= 0) {
             a.think = 0.4f + w.rnd() * 0.3f;
             float range = std::max(a.aggroRadius, a.alert ? 2500.0f : 1000.0f);
-            if (uint32_t e = lookForEnemy(w, a, range)) w.beginCombat(a, e);
+            // Al jugador lo busca en todo lo que alcanza la detección (lo que lo deja verlo ya lo dice ella)
+            if (w.detectionLevel(a.ref, kHookPlayerRef) == CombatWorld::kSeen) range = std::max(range, 6000.0f);
+            if (uint32_t e = lookForEnemy(w, a, range)) {
+                w.beginCombat(a, e);
+                return;
+            }
+        }
+        // Lo ha notado (un ruido, una sombra) y le es hostil: se vuelve hacia allí, quieto, a mirar
+        if (a.aggression > 0 && !a.restrained && a.walk <= 1 && w.hostileTo(a, kHookPlayerRef)) {
+            const int lv = w.detectionLevel(a.ref, kHookPlayerRef);
+            float last[3];
+            if ((lv == CombatWorld::kNoticed || lv == CombatWorld::kLost) && w.lastKnown(a.ref, last)) w.faceTowards(a, last, dt);
         }
         return;
     }
@@ -237,6 +250,32 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
     if (a.anim.clip == kClipReload && !a.anim.finished()) {
         w.faceTowards(a, t.pos, dt);
         return;
+    }
+    // El jugador se le ha perdido (detection.cpp): va a donde lo vio u oyó por última vez y, si allí no está, se rinde
+    if (tref == kHookPlayerRef && a.state != Combatant::kFlee) {
+        const int lv = w.detectionLevel(a.ref, kHookPlayerRef);
+        float last[3];
+        if (lv != CombatWorld::kSeen && lv != CombatWorld::kLost) {
+            w.say("  " + a.edid + " deja de buscar al jugador");
+            w.stopCombat(a.ref);
+            return;
+        }
+        if (lv == CombatWorld::kLost && w.lastKnown(a.ref, last)) {
+            float lx = last[0] - a.pos[0], ly = last[1] - a.pos[1];
+            if (lx * lx + ly * ly > 60 * 60) {
+                a.state = Combatant::kChase;
+                float gx, gy;
+                w.steer(a, last, gx, gy);
+                if (w.moveActor(a, gx, gy, runSpeed(a) * 0.7f, dt)) {
+                    float ahead[3] = {a.pos[0] + gx, a.pos[1] + gy, a.pos[2]};
+                    w.faceTowards(a, ahead, dt * 3);
+                }
+            } else {
+                a.yaw += dt * 1.2f;  // allí: mira alrededor
+            }
+            locomotion(w, a, dt);
+            return;
+        }
     }
     float dx = t.pos[0] - a.pos[0], dy = t.pos[1] - a.pos[1];
     float dist = std::sqrt(dx * dx + dy * dy);

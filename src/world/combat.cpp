@@ -265,11 +265,16 @@ void CombatWorld::setScene(CellScene* scene, CollisionWorld* cw) {
     animReport_.clear();
     index_.clear();
     materials_.clear();
+    aware_.clear();
+    noises_.clear();
+    havePrevFeet_ = false;
     if (scene) addArea(scene, cw);
+    exterior_ = false;  // una celda interior (el exterior entra por addArea)
 }
 
 void CombatWorld::addArea(CellScene* scene, CollisionWorld* cw) {
     if (!scene) return;
+    exterior_ = true;
     areas_.push_back({scene, cw});
     registerScene(scene, cw);
 }
@@ -804,6 +809,14 @@ void CombatWorld::beginCombat(Combatant& a, uint32_t target) {
     if (a.state == Combatant::kDead || a.state == Combatant::kDown || dead_.count(a.ref) || target == a.ref) return;
     bool was = fighting_.count(a.ref) != 0;
     fighting_[a.ref] = target;
+    // Contra el jugador (lo ha visto, le han pegado o lo manda un guion): sabe dónde está; si no lo ve, lo busca
+    if (target == kHookPlayerRef && haveInput_) {
+        Awareness& w = aware_[a.ref];
+        w.meter = std::max(w.meter, 100.0f);
+        if (w.level != kSeen) w.level = kLost, w.since = 0;
+        std::memcpy(w.last, input_.feet, sizeof(w.last));
+        w.hasLast = true;
+    }
     if (a.state == Combatant::kIdle) {
         a.state = Combatant::kChase;
         a.stateTime = 0;
@@ -941,7 +954,8 @@ float CombatWorld::strike(uint32_t attacker, uint32_t target, uint32_t weapon, b
     h.attacker = attacker, h.target = target, h.weapon = weapon;
     h.melee = melee;
     h.damage = damage, h.critDamage = critDamage, h.critChance = critChance, h.limb = limb;
-    h.sneak = attacker == kHookPlayerRef && query && query->playerSneaking() && !fighting_.count(target);
+    // Por sorpresa: agachado y el objetivo no lo ve (como el juego: no basta con que no esté peleando)
+    h.sneak = attacker == kHookPlayerRef && query && query->playerSneaking() && detectionLevel(target, kHookPlayerRef) != kSeen;
     actors->hit(h);
     limb = float(h.limb);
     if (Combatant* v = combatant(target)) v->lastCrit = h.critical;
@@ -1256,13 +1270,9 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
     recoil_ = 1;
     if (onHaptic) onHaptic(0.7f, 0.06f);
     ejectCasing(from, dir);
-    // El ruido del disparo: los que odian al jugador y están cerca se enteran aunque no lo vean
-    for (Combatant& c : actors_) {
-        if (c.off || c.state == Combatant::kDead || c.state == Combatant::kDown || fighting_.count(c.ref)) continue;
-        float dx = c.pos[0] - from[0], dy = c.pos[1] - from[1];
-        if (dx * dx + dy * dy < 1800.0f * 1800.0f && c.aggression > 0 && hostileTo(c, kHookPlayerRef))
-            beginCombat(c, kHookPlayerRef);
-    }
+    // El ruido del disparo (detection.cpp): los que están cerca lo oyen aunque no lo vean y se ponen a buscar; si
+    // lo ven, atacan. Las armas silenciadas casi no suenan.
+    makeNoise(from, w.melee() ? 25.0f : 110.0f, w.melee() ? 400.0f : 2600.0f);
     float spread = w.minSpread + w.spread * 0.25f;
     if (actors) {
         spread = float(actors->weaponSpread(kHookPlayerRef, w.formId, w.minSpread, w.spread, spread));
@@ -1834,6 +1844,7 @@ void CombatWorld::tick(float dt) {
     }
     vatsTick(dt);
     updateExplosives(dt);
+    updateDetection(dt);
     updatePlayerWeapon(dt);
     // Lo que cambian los guiones y los efectos en la salud de los demás
     if ((healthTimer_ += dt) > 0.5f) {

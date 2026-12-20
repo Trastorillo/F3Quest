@@ -1,4 +1,5 @@
 #include "game_vr.h"
+#include "world/combat.h"
 
 #include <android/log.h>
 
@@ -28,6 +29,7 @@ constexpr int kSubW = 768, kSubH = 144;
 constexpr int kMenuW = 640, kMenuH = 400;
 constexpr int kNoteW = 640, kNoteH = 176;  // hasta 8 líneas por página
 constexpr int kAimW = 640, kAimH = 34;  // nombre de lo que se mira
+constexpr int kSneakW = 256, kSneakH = 34;  // agachado: [ OCULTO ] [ ATENCIÓN ] [ PELIGRO ]
 const uint8_t kPaper[4] = {0, 0, 0, 170};
 const uint8_t kMenuPaper[4] = {6, 28, 12, 235};
 const uint8_t kInk[4] = {60, 255, 120, 255};
@@ -210,8 +212,21 @@ struct GameVr::Impl : public f3::GameView {
     bool turning = false;
     uint32_t aim = 0;
     std::string aimText;
-    vrtext::Canvas subCanvas, menuCanvas, noteCanvas, aimCanvas;
-    vrtext::Panel subPanel, menuPanel, notePanel, aimPanel;
+    vrtext::Canvas subCanvas, menuCanvas, noteCanvas, aimCanvas, sneakCanvas;
+    vrtext::Panel subPanel, menuPanel, notePanel, aimPanel, sneakPanel;
+    int sneakShown = -2;   // nivel pintado en sneakPanel (-1: no va agachado)
+
+    // Indicador de sigilo (como el del juego, encima de la mira): lo que sabe de él el más atento de los hostiles
+    void drawSneak(int level) {
+        sneakCanvas.resize(kSneakW, kSneakH);
+        if (level < 0) return;
+        static const uint8_t kWarn[4] = {255, 200, 60, 255}, kDanger[4] = {255, 70, 50, 255};
+        const char* t = level >= 3 ? "[ PELIGRO ]" : level >= 1 ? "[ ATENCION ]" : "[ OCULTO ]";
+        const uint8_t* ink = level >= 3 ? kDanger : level >= 1 ? kWarn : kInk;
+        const int w = int(std::strlen(t)) * 12 + 20, x = (kSneakW - w) / 2;
+        sneakCanvas.fill(x, 0, x + w, kSneakH, kPaper);
+        sneakCanvas.text(x + 10, 8, t, ink);
+    }
     bool gl = false;
     XrPosef head{};
 
@@ -519,6 +534,9 @@ void GameVr::initGl() {
     d->aimPanel.init(kAimW, kAimH);
     d->aimCanvas.resize(kAimW, kAimH);
     d->aimPanel.upload(d->aimCanvas);
+    d->sneakPanel.init(kSneakW, kSneakH);
+    d->sneakCanvas.resize(kSneakW, kSneakH);
+    d->sneakPanel.upload(d->sneakCanvas);
     d->subCanvas.resize(kSubW, kSubH);
     d->menuCanvas.resize(kMenuW, kMenuH);
     d->noteCanvas.resize(kNoteW, kNoteH);
@@ -563,6 +581,15 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
     f3::GameWorld& w = *s.world;
     w.setPlayerPos(player, yaw);
     w.setPlayerSneaking(in.sneaking);
+    if (s.gl) {
+        auto* cw = dynamic_cast<f3::CombatWorld*>(&w.combatHooks());
+        const int lv = in.sneaking ? (cw ? cw->playerDetection() : 0) : -1;
+        if (lv != s.sneakShown) {
+            s.sneakShown = lv;
+            s.drawSneak(lv);
+            s.sneakPanel.upload(s.sneakCanvas);
+        }
+    }
     w.cellReady(cellReady);
     bool wasOpen = w.menuOpen();
     if (dt > 0 && s.deathLeft <= 0) w.tick(std::min(dt, 0.1f));
@@ -657,6 +684,11 @@ void GameVr::draw(const float eyeVp[16]) {
         s.panelModel(1.1f, 1.1f * kSubH / kSubW, 1.5f, -0.38f, model);
         mul(eyeVp, model, mvp);
         s.subPanel.draw(mvp);
+    }
+    if (s.sneakShown >= 0 && !s.world->menuOpen()) {
+        s.panelModel(0.32f, 0.32f * kSneakH / kSneakW, 1.4f, -0.13f, model);
+        mul(eyeVp, model, mvp);
+        s.sneakPanel.draw(mvp);
     }
     if (!s.aimText.empty() && !s.world->menuOpen()) {
         s.panelModel(0.8f, 0.8f * kAimH / kAimW, 1.4f, -0.2f, model);

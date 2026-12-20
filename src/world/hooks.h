@@ -116,6 +116,8 @@ public:
     }
     virtual WorldServices* services() { return nullptr; }
     virtual bool playerSneaking() const { return false; }
+    // Qué sabe observer de target (0 no lo ve, 1 lo nota, 2 lo ha perdido, 3 lo ve); -1 si el mundo no lo lleva
+    virtual int detectionLevel(uint32_t observer, uint32_t target) { (void)observer; (void)target; return -1; }
     // Navegación (src/world/navmesh): hacia dónde tiene que andar ahora un personaje que está en from para llegar a
     // to sin atravesar paredes. false: no hay malla o no hay camino (que vaya recto).
     virtual bool navStep(uint32_t actor, const float from[3], const float to[3], float next[3]) {
@@ -309,6 +311,8 @@ public:
     virtual void setRestrained(uint32_t actor, bool on) { (void)actor; (void)on; }
     virtual bool isRestrained(uint32_t actor) { (void)actor; return false; }
     virtual bool lineOfSight(uint32_t a, uint32_t b) { (void)a; (void)b; return true; }
+    // GetDetectionLevel: qué sabe actor de target (0 no lo ve, 1 lo nota, 2 lo ha perdido, 3 lo ve)
+    virtual int detectionLevel(uint32_t actor, uint32_t target) { return lineOfSight(actor, target) ? 3 : 0; }
     // Un personaje dispara su arma (FireWeapon, UseWeapon) hacia target (0: hacia delante). Por defecto, sin
     // combate de verdad: un personaje al que se dispara así cae (Charon y Ahzrukhal)
     virtual void fireWeapon(uint32_t actor, uint32_t weapon, uint32_t target);

@@ -328,6 +328,7 @@ public:
         return true;
     }
     bool playerSneaking() const override { return sneaking_; }
+    int detectionLevel(uint32_t observer, uint32_t target) override;
     uint32_t merchantBox(uint32_t merchant);  // contenedor con lo que vende (0: lo que lleva encima)
     int lockLevel(uint32_t ref) override;     // 0 sin cerradura; 1-100; 255 solo con llave
     void unlock(uint32_t ref);

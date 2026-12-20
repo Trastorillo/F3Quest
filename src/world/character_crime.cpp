@@ -163,6 +163,8 @@ bool CharacterSystem::detectedBy(uint32_t a) {
                                double(pa[2] - pp[2]) * (pa[2] - pp[2]));
     const double maxD = statsDb_.gmst("fSneakMaxDistance", 2500);
     if (d > maxD) return false;
+    // El combate lleva la detección de verdad (vista, oído, luz, sigilo: detection.cpp): un testigo es quien ve
+    if (int lv = query->detectionLevel(a, kPlayerRef); lv >= 0) return lv == 3;
     if (!query->playerSneaking()) return true;
     const double per = getAV(a, av::Perception), sneak = getAV(kPlayerRef, av::Sneak);
     double chance = (1 - d / maxD) * (60 + 4 * per) - sneak * statsDb_.gmst("fSneakSkillMult", 0.5f) + (noise_ > 0 ? 30 : 0);
