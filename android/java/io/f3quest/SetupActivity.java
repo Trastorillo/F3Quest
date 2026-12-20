@@ -18,6 +18,8 @@ import java.util.List;
 
 /** Pantalla 2D de inicio: pide la carpeta Data del juego del usuario y lanza la parte VR. */
 public class SetupActivity extends Activity {
+    /** Viene de Ajustes de la pantalla de título: se queda aquí en vez de saltar a las gafas. */
+    public static final String EXTRA_SETTINGS = "ajustes";
     private static final int PICK = 1;
     private DataFolder data;
     private TextView status;
@@ -61,8 +63,13 @@ public class SetupActivity extends Activity {
         status.setPadding(0, 16, 0, 24);
         root.addView(status);
 
-        resume = button(root, "Continuar", v -> launch(true, true));
-        play = button(root, "Partida nueva", v -> {
+        Button start = button(root, "Jugar", v -> launchTitle());
+        // Atajos sin pasar por la pantalla de título, plegados en Pruebas (más abajo)
+        LinearLayout tests = new LinearLayout(this);
+        tests.setOrientation(LinearLayout.VERTICAL);
+        tests.setVisibility(View.GONE);
+        resume = button(tests, "Continuar (sin pantalla de título)", v -> launch(true, true));
+        play = button(tests, "Partida nueva (sin pantalla de título)", v -> {
             // Con partidas guardadas pide otra pulsación: las automáticas se van pisando
             if (hasSaves() && !sure) {
                 sure = true;
@@ -94,9 +101,6 @@ public class SetupActivity extends Activity {
         });
 
         // Para pruebas, plegado: entrar a una celda suelta, sin partida
-        LinearLayout tests = new LinearLayout(this);
-        tests.setOrientation(LinearLayout.VERTICAL);
-        tests.setVisibility(View.GONE);
         TextView more = new TextView(this);
         more.setText("Pruebas");
         more.setTextColor(Color.GRAY);
@@ -120,7 +124,23 @@ public class SetupActivity extends Activity {
         scroll.setBackgroundColor(Color.rgb(18, 22, 18));
         scroll.addView(root);
         setContentView(scroll);
+        play2 = start;
         refresh();
+        // Como el juego: con los datos listos, al abrir la app se va directo a la pantalla de título en las gafas
+        if (ready() && !getIntent().getBooleanExtra(EXTRA_SETTINGS, false)) launchTitle();
+    }
+
+    private Button play2;
+
+    private boolean ready() {
+        return data.describe() != null && data.missing().isEmpty();
+    }
+
+    private void launchTitle() {
+        getSharedPreferences("f3quest", MODE_PRIVATE).edit()
+            .putBoolean("title", true).putBoolean("newgame", false).putBoolean("continue", false).apply();
+        startActivity(new Intent(this, VrActivity.class));
+        finish();
     }
 
     private Button button(LinearLayout where, String text, View.OnClickListener l) {
@@ -136,7 +156,7 @@ public class SetupActivity extends Activity {
         getSharedPreferences("f3quest", MODE_PRIVATE).edit()
             .putString("cell", cell.getText().toString().trim())
             .putBoolean("newgame", game)
-            .putBoolean("continue", resumeSave).apply();
+            .putBoolean("continue", resumeSave).putBoolean("title", false).apply();
         startActivity(new Intent(this, VrActivity.class));
         finish();
     }
@@ -171,9 +191,10 @@ public class SetupActivity extends Activity {
         info.setVisibility(ready ? View.GONE : View.VISIBLE);  // con los datos puestos ya no hace falta explicarlo
         pick.setText(ready ? "Cambiar la carpeta Data" : "Elegir la carpeta Data");
         play.setEnabled(ready);
+        play2.setEnabled(ready);
         explore.setEnabled(ready);
         resume.setEnabled(ready && hasSaves());
-        resume.setText(hasSaves() ? "Continuar" : "Continuar (aún no hay partidas guardadas)");
+        resume.setText(hasSaves() ? "Continuar (sin pantalla de título)" : "Continuar (aún no hay partidas guardadas)");
     }
 
     @Override

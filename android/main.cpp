@@ -38,9 +38,11 @@
 #include "world/game_world.h"
 #include "world/collision.h"
 #include "world/door_anim.h"
+#include "world/esm_text.h"
 #include "world/facegen.h"
 #include "world/idle.h"
 #include "video_vr.h"
+#include "title_menu_vr.h"
 #include "world/player_body.h"
 #include "extra_refs.h"
 #include "frustum.h"
@@ -380,6 +382,8 @@ struct App {
     bool foveation = false;
     // Animaciones sueltas de los personajes, y la del jugador al nacer: su cámara manda sobre la posición
     VideoVr video;  // PlayBink e introducción: el mundo no se pinta mientras dura
+    TitleMenuVr title;  // pantalla de título al abrir la app (title_menu_vr.h): el mundo no se pinta mientras está
+    bool titleBack = false;
     bool videoSkip = false;
     f3::IdlePlayer idles;
     std::map<uint32_t, std::pair<std::string, std::string>> sitters;  // quien está sentado: su postura y cómo levantarse
@@ -671,6 +675,58 @@ std::string saveDir(const App& app) {
     return std::string(p ? p : "") + "/partidas";
 }
 
+std::vector<std::pair<std::string, std::string>> saveListAtStart(App& app) {
+    app.game.setSaveDir(saveDir(app));
+    return app.game.saveList();
+}
+
+// Pantalla de título (como la del juego). Lo elegido:
+// Nueva -> la partida nueva de siempre (vídeo de introducción y CG00 en el Refugio que ya se está leyendo);
+// Continuar / Cargar -> esa partida (la partida se coloca sola en su celda: GameVr::onMovePlayer);
+// Ajustes -> la pantalla 2D (carpeta Data, giro, postura); Salir -> se cierra la app.
+void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
+    if (!app.title.hasData() && app.esm && app.gameData) {
+        app.title.setData(*app.esm, *app.gameData);
+        int fd = javaOpen(app, "Credits.txt");
+        if (FILE* f = fd >= 0 ? fdopen(fd, "rb") : nullptr) {
+            std::string text;
+            char buf[4096];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n);
+            fclose(f);
+            app.title.setCredits(f3::cp1252ToUtf8(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+        }
+        f3a::titleMusic(true);
+    }
+    XrPosef head = view;
+    head.position = headPos;
+    app.title.update(head, app.gameInput.stickY, app.gameInput.select, app.titleBack);
+    std::string save;
+    switch (app.title.take(&save)) {
+    case TitleMenuVr::Choice::kNone: return;
+    case TitleMenuVr::Choice::kNew:
+        LOGI("título: nueva partida");
+        app.newGame = true;
+        break;
+    case TitleMenuVr::Choice::kContinue:
+    case TitleMenuVr::Choice::kLoad: {
+        f3::SaveStore store(saveDir(app));
+        std::string err;
+        if (!store.read(save, app.startSave, &err)) {
+            LOGE("título: no se lee la partida %s: %s", save.c_str(), err.c_str());
+            return;
+        }
+        LOGI("título: se carga %s", save.c_str());
+        app.newGame = true;  // con startSave, GameVr carga la partida en vez de empezar CG00
+        break;
+    }
+    case TitleMenuVr::Choice::kSettings: javaBool(app, "openSettings"); return;
+    case TitleMenuVr::Choice::kQuit: javaBool(app, "quitApp"); return;
+    }
+    app.title.close();
+    f3a::titleMusic(false);
+}
+
 void startLoading(App& app) {
     // Los descriptores se piden en el hilo principal (JNI); el resto va en otro hilo.
     // Fallout3.esm (obligatorio) y los DLC que haya en la carpeta, en el orden de carga del juego
@@ -690,6 +746,12 @@ void startLoading(App& app) {
     std::string cell = javaString(app, "getStartCell");
     app.newGame = javaBool(app, "getNewGame");
     if (app.newGame) cell = "Vault101d";  // la partida nueva empieza en el Refugio 101 (CG00)
+    if (javaBool(app, "getTitleScreen")) {
+        // Pantalla de título: mientras se elige, se lee el ESM y el Refugio 101 por detrás (lo de Partida nueva)
+        cell = "Vault101d";
+        app.newGame = false;
+        app.title.open(saveListAtStart(app));
+    }
     f3::SaveHeader last;
     bool resume = false;
     if (javaBool(app, "getContinue")) {
@@ -1243,6 +1305,7 @@ bool initXr(App& app) {
     app.uBones = glGetUniformLocation(app.program, "uBones");
     pipboyInitGl(app.pip);
     app.game.initGl();
+    app.title.initGl();
     app.combat.initGl();
     app.raceMenu.initGl();
     return true;
@@ -1689,6 +1752,15 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         app.rightStick[0] = tv.isActive ? tv.currentState.x : 0.0f;
         app.rightStick[1] = tv.isActive ? tv.currentState.y : 0.0f;
         if (app.systemsUp && app.combat.vatsActive()) mv.isActive = tv.isActive = XR_FALSE;
+    }
+    if (app.title.active()) {
+        // Pantalla de título: los sticks eligen, A o el gatillo aceptan, B vuelve; no se anda ni se usa nada
+        XrActionStateBoolean bb{XR_TYPE_ACTION_STATE_BOOLEAN};
+        gi.action = app.pip.toggleAction;
+        app.titleBack = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &bb)) && bb.isActive && bb.currentState;
+        app.gameInput.select = usePressed;
+        usePressed = false;
+        mv.isActive = tv.isActive = XR_FALSE;
     }
     if (app.video.active()) {
         // Vídeo: A o el gatillo lo saltan; no se anda ni se usa nada
@@ -3008,6 +3080,7 @@ void renderFrame(App& app) {
         applyMove(app);
         bool outside = app.exterior.active();
         bool cellReady = outside ? app.exterior.ready(app.player) : app.ready && app.loaded;
+        if (app.title.active()) updateTitle(app, views[0].pose, headPos);
         if (app.newGame && app.esm && cellReady && !app.game.requested())
             app.game.request(app.esm, app.loaded ? app.loaded->scene.cellEditorId : "Vault101d", std::move(app.startSave));
         XrPosef head = views[0].pose;
@@ -3087,9 +3160,12 @@ void renderFrame(App& app) {
             else if (app.ready) glClearColor(0.02f, 0.02f, 0.02f, 1);
             else if (app.loadDone && app.loaded && !app.loaded->error.empty()) glClearColor(0.35f, 0.05f, 0.05f, 1);  // error: rojo
             else glClearColor(0.05f, 0.12f, 0.06f, 1);  // cargando: verde Pip-Boy oscuro
-            if (app.video.active()) glClearColor(0, 0, 0, 1);
+            if (app.video.active() || app.title.active()) glClearColor(0, 0, 0, 1);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            if (app.video.active()) {
+            if (app.title.active() && !app.video.active()) {
+                Mat4 eyeVp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose);
+                app.title.draw(eyeVp.m);
+            } else if (app.video.active()) {
                 // Solo el vídeo, en una sala a oscuras
                 Mat4 eyeVp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose);
                 app.video.draw(eyeVp.m);

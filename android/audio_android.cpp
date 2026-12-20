@@ -324,6 +324,49 @@ void videoSound(std::unique_ptr<f3::audio::Stream> s) {
     else g->mixer->stopMusic(0.3f);
 }
 
+namespace {
+// La pista del título se lee entera (unos MB) y se repite al acabar
+class LoopStream : public f3::audio::Stream {
+public:
+    explicit LoopStream(std::shared_ptr<const std::vector<uint8_t>> b) : bytes_(std::move(b)) { s_ = f3::audio::openStream(*bytes_); }
+    bool ok() const { return s_ != nullptr; }
+    int rate() const override { return s_->rate(); }
+    int channels() const override { return s_->channels(); }
+    size_t read(int16_t* out, size_t frames) override {
+        size_t got = s_->read(out, frames);
+        if (got < frames) {
+            s_ = f3::audio::openStream(*bytes_);
+            if (s_) got += s_->read(out + got * size_t(channels()), frames - got);
+        }
+        return got;
+    }
+
+private:
+    std::shared_ptr<const std::vector<uint8_t>> bytes_;
+    std::unique_ptr<f3::audio::Stream> s_;
+};
+}  // namespace
+
+void titleMusic(bool on) {
+    if (!g) return;
+    if (!on) {
+        g->mixer->stopMusic(1.0f);
+        return;
+    }
+    FILE* f = g->files.openLoose ? g->files.openLoose("Music\\Special\\MainTitle.mp3") : nullptr;
+    if (!f) {
+        ALOGI("audio: no está Music\\Special\\MainTitle.mp3 (el título va sin música)");
+        return;
+    }
+    auto bytes = std::make_shared<std::vector<uint8_t>>();
+    uint8_t buf[1 << 16];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) bytes->insert(bytes->end(), buf, buf + n);
+    fclose(f);
+    auto s = std::make_unique<LoopStream>(bytes);
+    if (s->ok()) g->mixer->playMusic(std::move(s), 0.8f, 1.0f);
+}
+
 void sky(float hour, uint32_t weatherClass, uint32_t weatherLoopSound) {
     if (!g || !g->files.archiveCount()) return;
     g->world->setSky(hour, weatherClass);

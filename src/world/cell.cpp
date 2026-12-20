@@ -62,10 +62,39 @@ void GameData::putGenerated(const std::string& path, std::vector<uint8_t> bytes)
     }
 }
 
+std::string GameData::localized(const std::string& path) const {
+    static const char* const kLanguages[] = {"english", "german", "french", "spanish", "italian"};
+    static const char* const kPlatforms[] = {"xbox", "xenon", "ps3", "ps3o"};
+    std::string norm = BsaArchive::normalize(path);
+    // Carpetas de la ruta que son un idioma o una plataforma: se cambian por las elegidas
+    std::string want;
+    size_t start = 0;
+    bool changed = false;
+    while (start <= norm.size()) {
+        size_t end = norm.find('\\', start);
+        if (end == std::string::npos) end = norm.size();
+        std::string part = norm.substr(start, end - start);
+        if (end < norm.size()) {
+            for (const char* l : kLanguages)
+                if (part == l && part != language_) part = language_, changed = true;
+            for (const char* p : kPlatforms)
+                if (part == p) part = "pc", changed = true;
+        }
+        want += part;
+        if (end < norm.size()) want += '\\';
+        start = end + 1;
+    }
+    if (!changed) return path;
+    for (const auto& a : archives_)
+        if (a->find(want)) return want;
+    return path;
+}
+
 bool GameData::exists(const std::string& path) const {
     if (generated_->find(path)) return true;
+    const std::string p = localized(path);
     for (const auto& a : archives_)
-        if (a->find(path)) return true;
+        if (a->find(p)) return true;
     return false;
 }
 
@@ -74,8 +103,9 @@ bool GameData::read(const std::string& path, std::vector<uint8_t>& out) const {
         out = *g;
         return true;
     }
+    const std::string p = localized(path);
     for (auto it = archives_.rbegin(); it != archives_.rend(); ++it)
-        if (const auto* e = (*it)->find(path)) return (*it)->read(*e, out);
+        if (const auto* e = (*it)->find(p)) return (*it)->read(*e, out);
     return false;
 }
 

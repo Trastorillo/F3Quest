@@ -73,5 +73,7 @@ void fadeEffects(bool out, float seconds);
 
 // Sonido de un vídeo, por el canal de la música (nullptr: lo quita)
 void videoSound(std::unique_ptr<f3::audio::Stream> s);
+// Música de la pantalla de título: Music\\Special\\MainTitle.mp3 de la copia del jugador, en bucle (off: se funde)
+void titleMusic(bool on);
 
 }  // namespace f3a
