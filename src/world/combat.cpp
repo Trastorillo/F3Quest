@@ -1359,7 +1359,10 @@ bool CombatWorld::traceShot(const float from[3], const float dir[3], float maxDi
         if (c.off || c.ref == owner) continue;
         float t;
         int pt = kPartTorso;
-        if (hitBones(c, from, dir, hitT, 1.0f, t, pt) && t < hitT) {
+        // Ayuda al apuntar del jugador contra criaturas: sin mira y con el arma en la mano, una cucaracha (huesos de
+        // 3 unidades de grosor) era casi imposible de tocar (la de la escopeta de aire comprimido del cumpleaños)
+        const float help = owner == kHookPlayerRef && c.creature ? 2.5f : 1.0f;
+        if (hitBones(c, from, dir, hitT, help, t, pt) && t < hitT) {
             hitT = t;
             hitC = &c;
             part = pt;
