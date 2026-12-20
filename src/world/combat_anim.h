@@ -97,6 +97,15 @@ struct CombatAnimState {
     bool deathFixed = false;
     float blendSpeed_ = 5;
     bool prevReverse_ = false;
+    // Capa de abajo: la de moverse (andar, correr, de lado...) mientras cur es una acción (recargar, disparar, sacar
+    // el arma, un golpe). Cada hueso se queda con la pista de más prioridad de las dos, como en el juego: los .kf de
+    // acción llevan el tronco y los brazos con prioridad alta y las piernas baja, así que las piernas siguen andando.
+    std::shared_ptr<const KfAnim> base;
+    float baseT = 0, baseRate = 1;
+    float baseW = 0, baseTarget = 0;  // peso de la capa de abajo (entra y sale poco a poco)
+
+    // nullptr: la capa de abajo se va apagando
+    void setBase(std::shared_ptr<const KfAnim> a, float rateIt = 1);
 
     // restart: vuelve a empezar aunque sea la misma y no haya acabado (cada disparo)
     void play(std::shared_ptr<const KfAnim> a, int clipId, bool loopIt, float rateIt = 1, float fade = 0.2f,
@@ -109,6 +118,15 @@ struct CombatAnimState {
 
 // Pose del esqueleto (un NifXform por nodo, espacio del actor) con la mezcla de cur y prev
 void combatPose(const ActorRig& rig, CombatAnimState& st, std::vector<NifXform>& world);
+
+// Animación por capas: cada hueso toma las pistas de más prioridad de las capas que lo mueven; si sus pesos no llegan
+// a 1, el resto lo ponen las de prioridad más baja. Las de la misma prioridad se mezclan según su peso.
+struct AnimLayer {
+    const KfAnim* anim = nullptr;
+    float t = 0;   // segundos desde el principio
+    float w = 1;   // peso (0-1)
+};
+void layeredKeys(const std::vector<AnimLayer>& layers, std::map<std::string, KfKey>& out);
 
 // Mezcla dos poses de los .kf (w: peso de b)
 void blendKeys(const std::map<std::string, KfKey>& a, const std::map<std::string, KfKey>& b, float w,

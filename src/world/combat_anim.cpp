@@ -169,6 +169,11 @@ void CombatAnimState::play(std::shared_ptr<const KfAnim> a, int clipId, bool loo
         rate = rateIt;
         return;
     }
+    // Muerte o levantarse: el cuerpo entero, sin capa de abajo
+    if (clipId == kClipDeath || clipId == kClipGetUp) {
+        base.reset();
+        baseW = baseTarget = 0;
+    }
     prev = cur;
     prevT = sampleTime();
     prevReverse_ = reverse;
@@ -181,6 +186,26 @@ void CombatAnimState::play(std::shared_ptr<const KfAnim> a, int clipId, bool loo
     rate = rateIt;
     blend = prev && fade > 0 ? 0.0f : 1.0f;
     blendSpeed_ = fade > 0 ? 1.0f / fade : 1e6f;
+    // Pasa a primer plano la que iba debajo (acaba la recarga y sigue corriendo): sin perder el paso
+    if (base && a == base && a->duration > 0) t = std::fmod(baseT, a->duration);
+    // Una en bucle (moverse, reposo, cubrirse) ya mueve el cuerpo entero: la de abajo sobra
+    if (loopIt) baseTarget = 0;
+}
+
+void CombatAnimState::setBase(std::shared_ptr<const KfAnim> a, float rateIt) {
+    if (!a || a->duration <= 0) {
+        baseTarget = 0;
+        return;
+    }
+    if (a != base) {
+        // Otra (cambia de dirección): sigue en el mismo punto del paso
+        float ph = base && base->duration > 0 ? baseT / base->duration : 0.0f;
+        if (!base) baseW = 0;
+        base = a;
+        baseT = ph * a->duration;
+    }
+    baseRate = rateIt;
+    baseTarget = 1;
 }
 
 void CombatAnimState::advance(float dt) {
@@ -195,6 +220,12 @@ void CombatAnimState::advance(float dt) {
     }
     blend = std::min(1.0f, blend + dt * blendSpeed_);
     if (blend >= 1) prev.reset();
+    if (base) {
+        if (base->duration > 0) baseT = std::fmod(baseT + dt * baseRate, base->duration);
+        const float step = dt * 6.0f;  // ~0.17 s en entrar o salir
+        baseW = baseW < baseTarget ? std::min(baseTarget, baseW + step) : std::max(baseTarget, baseW - step);
+        if (baseW <= 0 && baseTarget <= 0) base.reset();
+    }
     if (flip >= 0 && flip < 1) flip = std::min(1.0f, flip + dt * 2.5f);
 }
 
@@ -243,22 +274,80 @@ void blendKeys(const std::map<std::string, KfKey>& a, const std::map<std::string
     }
 }
 
-void combatPose(const ActorRig& rig, CombatAnimState& st, std::vector<NifXform>& world) {
-    std::map<std::string, KfKey> a, b, mix;
-    auto sample = [](const std::shared_ptr<const KfAnim>& an, float t, std::map<std::string, KfKey>& out) {
-        out.clear();
-        if (an && an->duration > 0) an->sample(std::clamp(t, 0.0f, an->duration), out);
-    };
-    std::shared_ptr<const KfAnim> cur = st.cur ? st.cur : rig.anim;
-    sample(cur, st.cur ? st.sampleTime() : 0.0f, b);
-    const std::map<std::string, KfKey>* pose = &b;
-    if (st.prev && st.blend < 1) {
-        sample(st.prev, st.prevT, a);
-        blendKeys(a, b, st.blend, mix);
-        pose = &mix;
+void layeredKeys(const std::vector<AnimLayer>& layers, std::map<std::string, KfKey>& out) {
+    out.clear();
+    struct Contrib { int prio; float w; KfKey k; };
+    std::map<std::string, std::vector<Contrib>> bones;
+    std::map<std::string, KfKey> s;
+    for (const AnimLayer& l : layers) {
+        if (!l.anim || l.w <= 1e-4f) continue;
+        s.clear();
+        l.anim->sample(l.anim->duration > 0 ? std::clamp(l.t, 0.0f, l.anim->duration) : 0.0f, s);
+        for (auto& [name, k] : s) bones[name].push_back({k.prio, l.w, k});
     }
+    for (auto& [name, cs] : bones) {
+        std::stable_sort(cs.begin(), cs.end(), [](const Contrib& a, const Contrib& b) { return a.prio > b.prio; });
+        KfKey o;
+        o.prio = cs.front().prio;
+        // Canal por canal (posición, giro, escala): de la prioridad más alta a la más baja hasta completar el peso
+        for (int ch = 0; ch < 3; ++ch) {
+            auto has = [ch](const KfKey& k) { return ch == 0 ? k.hasT : ch == 1 ? k.hasR : k.hasS; };
+            float acc[4] = {0, 0, 0, 0}, taken = 0, remaining = 1;
+            const float* ref = nullptr;  // giro de referencia para alinear los cuaterniones
+            for (size_t i = 0; i < cs.size() && remaining > 1e-4f;) {
+                size_t j = i;
+                float gsum = 0;
+                for (; j < cs.size() && cs[j].prio == cs[i].prio; ++j)
+                    if (has(cs[j].k)) gsum += cs[j].w;
+                if (gsum > 1e-5f) {
+                    float share = std::min(remaining, gsum);
+                    for (size_t m = i; m < j; ++m) {
+                        if (!has(cs[m].k)) continue;
+                        float w = cs[m].w / gsum * share;
+                        const KfKey& k = cs[m].k;
+                        if (ch == 0) for (int c = 0; c < 3; ++c) acc[c] += w * k.t[c];
+                        else if (ch == 2) acc[0] += w * k.s;
+                        else {
+                            if (!ref) ref = k.q;
+                            float d = ref[0] * k.q[0] + ref[1] * k.q[1] + ref[2] * k.q[2] + ref[3] * k.q[3];
+                            float sg = d < 0 ? -1.0f : 1.0f;
+                            for (int c = 0; c < 4; ++c) acc[c] += w * sg * k.q[c];
+                        }
+                    }
+                    taken += share;
+                    remaining -= share;
+                }
+                i = j;
+            }
+            if (taken <= 1e-5f) continue;
+            if (ch == 0) {
+                o.hasT = true;
+                for (int c = 0; c < 3; ++c) o.t[c] = acc[c] / taken;
+            } else if (ch == 2) {
+                o.hasS = true;
+                o.s = acc[0] / taken;
+            } else {
+                float l = std::sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2] + acc[3] * acc[3]);
+                if (l <= 1e-6f) continue;
+                o.hasR = true;
+                for (int c = 0; c < 4; ++c) o.q[c] = acc[c] / l;
+            }
+        }
+        if (o.hasT || o.hasR || o.hasS) out[name] = o;
+    }
+}
+
+void combatPose(const ActorRig& rig, CombatAnimState& st, std::vector<NifXform>& world) {
+    std::map<std::string, KfKey> pose;
+    std::vector<AnimLayer> layers;
+    const bool mixing = st.prev && st.blend < 1;
+    if (st.cur) layers.push_back({st.cur.get(), st.sampleTime(), mixing ? st.blend : 1.0f});
+    else if (rig.anim) layers.push_back({rig.anim.get(), 0.0f, 1.0f});
+    if (mixing) layers.push_back({st.prev.get(), st.prevT, 1 - st.blend});
+    if (st.base && st.baseW > 0) layers.push_back({st.base.get(), st.baseT, st.baseW});
+    layeredKeys(layers, pose);
     PoseFix fix = rig.fix;
-    poseSkeleton(*rig.skeleton, *pose, world, &fix);
+    poseSkeleton(*rig.skeleton, pose, world, &fix);
 
     // Muerto: que el cuerpo quede apoyado en el suelo (la pose de caída lleva la cadera a su altura). Se mide una vez
     // con el último fotograma y se aplica según avanza la caída.

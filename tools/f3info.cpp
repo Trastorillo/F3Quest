@@ -846,6 +846,16 @@ int main(int argc, char** argv) {
                         ok ? "se lee" : ("falla: " + why).c_str());
             if (ok) std::printf(", %.2f s, %zu pistas", anim.duration, anim.tracks.size());
             std::printf("\n");
+            if (ok && std::getenv("F3_PRIO")) {
+                // Prioridad de cada hueso (animación por capas)
+                std::map<int, std::vector<std::string>> byPrio;
+                for (const KfTrack& t : anim.tracks) byPrio[t.priority].push_back(t.node);
+                for (const auto& [p, v] : byPrio) {
+                    std::printf("  prioridad %3d (%zu):", p, v.size());
+                    for (const std::string& n : v) std::printf(" %s,", n.c_str());
+                    std::printf("\n");
+                }
+            }
         }
         return 0;
     }

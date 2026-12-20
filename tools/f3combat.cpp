@@ -27,6 +27,8 @@
 #include "world/cell.h"
 #include "world/collision.h"
 #include "world/combat.h"
+#include "world/combat_anim.h"
+#include "preview.h"
 #include "world/weapon.h"
 
 using namespace f3;
@@ -103,9 +105,133 @@ bool openData(const std::string& dir, EsmFile& esm, GameData& gd) {
 }  // namespace
 
 int combatCommand(const std::string& cmd, int argc, char** argv) {
-    if (cmd != "armas" && cmd != "combate") return -1;
+    if (cmd != "armas" && cmd != "combate" && cmd != "capas") return -1;
     if (argc < 3) return 2;
     std::string dir = argv[2];
+
+    if (cmd == "capas") {
+        // f3info capas <carpeta Data> [salida.png] [prefijo 1hp|2hr...]: animación por capas. Muñecos de palo (de lado)
+        // de correr, recargar y las dos a la vez, y cuánto se aparta cada hueso de la que debería mandar en él.
+        EsmFile esm;
+        GameData gd;
+        if (!openData(dir, esm, gd)) return 1;
+        std::string out = argc > 3 ? argv[3] : "capas.png";
+        int wa = 3;  // 1hp
+        if (argc > 4) {
+            static const char* kP[] = {"h2h", "1hm", "2hm", "1hp", "1hp", "2hr", "2ha", "2hl", "2hh", "2hl", "1gt", "1lm", "1md"};
+            for (int i = 0; i < 13; ++i)
+                if (std::string(argv[4]) == kP[i]) { wa = i; break; }
+        }
+        std::vector<uint8_t> bytes;
+        auto skel = std::make_shared<NifModel>();
+        if (!gd.read("meshes\\characters\\_male\\skeleton.nif", bytes) || !loadNif(bytes.data(), bytes.size(), *skel)) {
+            std::printf("sin esqueleto\n");
+            return 1;
+        }
+        CombatAnimLibrary lib(gd);
+        auto set = lib.humanSet(wa, lib.load("meshes\\characters\\_male\\locomotion\\mtidle.kf"));
+        if (!set || !set->run || set->reloads.empty() || !set->reloads[0]) { std::printf("faltan animaciones\n"); return 1; }
+        ActorRig rig;
+        rig.skeleton = skel;
+        rig.anim = set->aim ? set->aim : set->idle;
+        {
+            std::map<std::string, KfKey> k;
+            if (rig.anim) rig.anim->sample(0, k);
+            std::vector<NifXform> w;
+            poseSkeleton(*skel, k, w, &rig.fix);
+        }
+        auto reload = set->reloads[0];
+        std::printf("correr: %s (%.2f s), recargar: %s (%.2f s)\n", lib.nameOf(set->run.get()).c_str(), set->run->duration,
+                    lib.nameOf(reload.get()).c_str(), reload->duration);
+        const int kFrames = 4;
+        const int W = 300 * 3, H = 340 * kFrames;
+        std::vector<uint8_t> rgb(size_t(W) * H * 3, 255);
+        auto line = [&](float x0, float y0, float x1, float y1, uint8_t r, uint8_t g, uint8_t b) {
+            int n = int(std::max(std::fabs(x1 - x0), std::fabs(y1 - y0))) + 1;
+            for (int i = 0; i <= n; ++i) {
+                float f = float(i) / float(n);
+                int x = int(x0 + (x1 - x0) * f), y = int(y0 + (y1 - y0) * f);
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        int px = x + dx, py = y + dy;
+                        if (px < 0 || py < 0 || px >= W || py >= H) continue;
+                        uint8_t* p = &rgb[(size_t(py) * W + px) * 3];
+                        p[0] = r; p[1] = g; p[2] = b;
+                    }
+            }
+        };
+        auto isLeg = [](const std::string& n) {
+            std::string l = n;
+            for (char& c : l) c = char(std::tolower(uint8_t(c)));
+            return l.find("thigh") != std::string::npos || l.find("calf") != std::string::npos ||
+                   l.find("foot") != std::string::npos || l.find("toe") != std::string::npos;
+        };
+        auto draw = [&](const std::vector<NifXform>& w, int col, int row) {
+            float ox = col * 300.0f + 150.0f, oy = row * 340.0f + 320.0f, sc = 2.2f;
+            line(col * 300.0f + 20, oy, col * 300.0f + 280, oy, 200, 200, 200);  // suelo
+            for (size_t i = 0; i < skel->nodes.size(); ++i) {
+                const NifNode& n = skel->nodes[i];
+                if (n.parent < 0 || n.name.rfind("Bip01", 0) != 0) continue;
+                if (skel->nodes[size_t(n.parent)].name == "Bip01" || n.name.find("NonAccum") != std::string::npos) continue;
+                const float* a = w[i].t;
+                const float* b = w[size_t(n.parent)].t;
+                bool leg = isLeg(n.name);
+                // De lado: adelante (+Y) a la derecha, arriba (+Z) arriba
+                line(ox + b[1] * sc, oy - b[2] * sc, ox + a[1] * sc, oy - a[2] * sc, leg ? 30 : 200, leg ? 90 : 60, leg ? 200 : 40);
+            }
+            int wn = skel->findNode("Weapon");
+            if (wn >= 0) {
+                const float* a = w[size_t(wn)].t;
+                line(ox + a[1] * sc - 4, oy - a[2] * sc, ox + a[1] * sc + 4, oy - a[2] * sc, 0, 0, 0);
+            }
+        };
+        double legErr = 0, upErr = 0;
+        for (int f = 0; f < kFrames; ++f) {
+            float fr = (f + 0.5f) / kFrames;
+            // Correr solo
+            CombatAnimState run;
+            run.play(set->run, kClipRun, true, 1, 0);
+            run.t = fr * set->run->duration;
+            std::vector<NifXform> wRun, wRel, wMix;
+            combatPose(rig, run, wRun);
+            // Recargar solo
+            CombatAnimState rel;
+            rel.play(reload, kClipReload, false, 1, 0);
+            rel.t = fr * reload->duration;
+            combatPose(rig, rel, wRel);
+            // Las dos: recarga arriba, correr debajo (como en la partida)
+            CombatAnimState mix;
+            mix.play(reload, kClipReload, false, 1, 0);
+            mix.setBase(set->run, 1);
+            mix.advance(1.0f);  // la capa de abajo entra del todo
+            mix.t = fr * reload->duration;
+            mix.baseT = fr * set->run->duration;
+            combatPose(rig, mix, wMix);
+            draw(wRun, 0, f);
+            draw(wRel, 1, f);
+            draw(wMix, 2, f);
+            for (size_t i = 0; i < skel->nodes.size(); ++i) {
+                const std::string& n = skel->nodes[i].name;
+                if (n.rfind("Bip01", 0) != 0 || n == "Bip01") continue;
+                // Las piernas, relativas a la pelvis, como al correr; el resto, relativo a la pelvis, como al recargar
+                int pv = skel->findNode("Bip01 Pelvis");
+                auto rel3 = [&](const std::vector<NifXform>& w, int k) { return w[i].t[k] - w[size_t(pv)].t[k]; };
+                double d = 0;
+                const auto& ref = isLeg(n) ? wRun : wRel;
+                for (int k = 0; k < 3; ++k) d += std::pow(rel3(wMix, k) - rel3(ref, k), 2);
+                d = std::sqrt(d);
+                if (isLeg(n)) legErr = std::max(legErr, d);
+                else if (n.find("Spine") != std::string::npos || n.find("Arm") != std::string::npos ||
+                         n.find("Hand") != std::string::npos || n.find("Head") != std::string::npos)
+                    upErr = std::max(upErr, d);
+            }
+        }
+        std::printf("por capas: piernas a %.2f de las de correr, tronco/brazos/cabeza a %.2f de los de recargar (máximo)\n",
+                    legErr, upErr);
+        if (!writePng(out, W, H, rgb)) return 1;
+        std::printf("%s: columnas correr | recargar | las dos por capas; filas: 4 momentos\n", out.c_str());
+        return 0;
+    }
 
     if (cmd == "armas" && argc > 3 && std::string(argv[3]) == "--modelo") {
         // Lo que se lee de un modelo de efecto (fogonazo, impacto): formas, texturas y mezcla

@@ -622,6 +622,28 @@ void CombatWorld::reloadActor(Combatant& a) {
     say("  " + a.edid + " recarga");
 }
 
+void CombatWorld::playBase(Combatant& a, int clip, float rate) {
+    if (!a.anims || clip < 0) {
+        a.anim.setBase(nullptr);
+        return;
+    }
+    const CombatAnimSet& s = *a.anims;
+    std::shared_ptr<const KfAnim> k;
+    switch (clip) {
+        case kClipWalk: k = s.walk; break;
+        case kClipRun: k = s.run; break;
+        case kClipLeft: k = s.left ? s.left : s.run; break;
+        case kClipRight: k = s.right ? s.right : s.run; break;
+        case kClipBack: k = s.back ? s.back : s.run; break;
+        case kClipTurnLeft: k = s.turnLeft; break;
+        case kClipTurnRight: k = s.turnRight; break;
+        case kClipWalkRest: k = s.walkRest; break;
+        case kClipRunRest: k = s.runRest; break;
+        default: break;
+    }
+    a.anim.setBase(k, rate);
+}
+
 void CombatWorld::playClip(Combatant& a, int clip, bool loop, float rate, float fade, bool restart) {
     if (!a.anims) return;
     std::shared_ptr<const KfAnim> k;

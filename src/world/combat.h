@@ -314,6 +314,8 @@ public:
     void rangedShot(Combatant& a, uint32_t target);
     void shoot(Combatant& a, const WeaponStats& w, uint32_t target, const float aimAt[3]);
     void playClip(Combatant& a, int clip, bool loop, float rate = 1, float fade = 0.2f, bool restart = false);
+    // Capa de abajo (moverse) mientras arriba sigue una acción (recargar, disparar...); clip < 0 la apaga
+    void playBase(Combatant& a, int clip, float rate = 1);
     // Personas con arma: la saca (animación) si no la tiene en la mano. true mientras dura la animación.
     bool drawWeapon(Combatant& a);
     // La guarda (animación); true mientras dura

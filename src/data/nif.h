@@ -83,10 +83,12 @@ struct KfKey {
     float t[3] = {0, 0, 0};
     float q[4] = {1, 0, 0, 0};  // w, x, y, z
     float s = 1;
+    int prio = 0;  // prioridad de la pista de la que sale (KfAnim::sample)
 };
 // Animación .kf completa (primera secuencia): pistas por nodo, con B-splines comprimidas o claves.
 struct KfTrack {
     std::string node;  // en minúsculas
+    int priority = 0;  // prioridad del bloque controlado (0-255): por hueso gana la más alta (animación por capas)
     KfKey base;        // valores fijos del interpolador
     int nCp = 0;
     float start = 0, stop = 0;

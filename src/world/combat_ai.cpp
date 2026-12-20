@@ -30,9 +30,6 @@ bool usesMelee(const Combatant& a) { return a.creature || !a.hasWeapon || a.weap
 bool busyClip(const Combatant& a) {
     switch (a.anim.clip) {
         case kClipAttack:
-            // Disparando se puede echar a correr sin acabar el retroceso
-            if (a.moveSpeed > 1 && !usesMelee(a)) return false;
-            [[fallthrough]];
         case kClipReload: case kClipHit: case kClipEquip: case kClipUnequip: case kClipBlockHit: case kClipGetUp:
             return !a.anim.finished();
         default:
@@ -43,8 +40,9 @@ bool busyClip(const Combatant& a) {
 // Anima según lo que hace: correr (hacia delante, de lado o hacia atrás según hacia dónde va respecto a donde mira),
 // girar si se da la vuelta sin moverse, o el reposo de combate
 void locomotion(CombatWorld& w, Combatant& a, float dt) {
-    if (busyClip(a)) return;
-    if (a.state == Combatant::kBlock) {
+    const bool busy = busyClip(a);
+    if (busy && a.state == Combatant::kDead) return;
+    if (!busy && a.state == Combatant::kBlock) {
         w.playClip(a, a.anims && a.anims->block ? kClipBlock : kClipIdle, true, 1, 0.12f);
         return;
     }
@@ -57,7 +55,13 @@ void locomotion(CombatWorld& w, Combatant& a, float dt) {
         int clip = kClipRun;
         if (f < -0.7f && a.anims && a.anims->back) clip = kClipBack;
         else if (std::fabs(r) > 0.7f && a.anims && (r > 0 ? a.anims->right : a.anims->left)) clip = r > 0 ? kClipRight : kClipLeft;
-        w.playClip(a, clip, true, rate, 0.15f);
+        // Con una acción encima (recarga, disparo, sacar el arma, golpe): las piernas siguen corriendo por debajo
+        if (busy) w.playBase(a, clip, rate);
+        else w.playClip(a, clip, true, rate, 0.15f);
+        return;
+    }
+    if (busy) {
+        w.playBase(a, -1);
         return;
     }
     // Girando en el sitio (yaw crece hacia la derecha)
@@ -164,8 +168,18 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         // Levantándose del suelo: que acabe
         if (a.anim.clip == kClipGetUp && !a.anim.finished()) return;
         if (a.driven && a.anim.clip == kClipGetUp) w.playClip(a, kClipRest, true, 1, 0.3f);
-        // Guarda el arma (y espera a que acabe)
-        if (w.holsterWeapon(a)) return;
+        // Guarda el arma (y espera a que acabe); si va andando, las piernas siguen andando por debajo
+        if (w.holsterWeapon(a)) {
+            if (a.walk > 1 && a.anims) {
+                bool run = a.walk > 150;
+                float nominal = run ? a.anims->runRestSpeed : a.anims->walkRestSpeed;
+                if (nominal < 10) nominal = run ? 230.0f : 85.0f;
+                w.playBase(a, run ? kClipRunRest : kClipWalkRest, std::clamp(a.walk / (nominal * a.scale), 0.4f, 2.0f));
+            } else {
+                w.playBase(a, -1);
+            }
+            return;
+        }
         if (a.driven && a.anim.clip == kClipUnequip) w.playClip(a, kClipRest, true, 1, 0.3f);
         // Anda por un paquete de IA: animación de andar o correr a su velocidad, con el arma guardada
         if (a.walk > 1 && a.anims) {

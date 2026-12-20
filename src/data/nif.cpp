@@ -653,13 +653,14 @@ void parseSequence(const uint8_t* data, const Header& h, uint32_t b, KfAnim& ani
         for (uint32_t i = 0; i < n && !r.bad; ++i) {
             int32_t interp = r.i32();
             r.i32();                  // controlador
-            r.u8();                   // prioridad
+            int prio = r.u8();        // prioridad
             std::string node = str(r.i32());
             r.i32(); r.i32(); r.i32(); r.i32();  // propiedad, tipo de controlador, ids
             if (node.empty()) continue;
             std::string it = typeOf(interp);
             KfTrack tr;
             tr.node = lower(node);
+            tr.priority = prio;
             KfKey& k = tr.base;
             if (it == "NiTransformInterpolator") {
                 Reader t = blockReader(interp);
@@ -874,6 +875,7 @@ void KfAnim::sample(float t, std::map<std::string, KfKey>& out) const {
     out.clear();
     for (const KfTrack& tr : tracks) {
         KfKey k = tr.base;
+        k.prio = tr.priority;
         float span = tr.stop - tr.start;
         float x = span > 0 ? (t - tr.start) / span : 0.0f;
         if (!tr.cT.empty()) { bsplineEval(tr.cT, tr.nCp, 3, x, k.t); k.hasT = true; }
