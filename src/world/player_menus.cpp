@@ -563,6 +563,8 @@ bool CharacterMenus::buildPages(MenuScreen& s, std::vector<Row>* rows) const {
             ADD_ROW(l, (Row{kRowPlace, all[i].ref, all[i].state == 2 ? 1 : 0}));
             s.map.push_back({all[i].pos[0], all[i].pos[1], int(i) == sel_ ? 2 : all[i].state == 2 ? 1 : 0});
         }
+        // Objetivos de la misión activa (fuera, los que están en el exterior; dentro, los de este interior)
+        for (const auto& [text, pos] : questMarkers()) s.map.push_back({pos[0], pos[1], 4});
         if (w) s.map.push_back({me[0], me[1], 3, yaw});
         if (s.lines.empty()) s.lines.push_back({"(NADA DESCUBIERTO)", "", false});
         s.footer = "A: VIAJAR   B: CERRAR";

@@ -281,6 +281,7 @@ private:
     ItemDb items_;
     std::unordered_map<uint32_t, Actor> actors_;
     CharacterMenus menus_;
+    float questClock_ = 0;
     std::function<void()> menuDone_;
     std::vector<std::string> notices_;
     std::vector<uint32_t> noteList_;

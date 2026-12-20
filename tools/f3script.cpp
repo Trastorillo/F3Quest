@@ -40,6 +40,7 @@
 #include "data/bsa.h"
 #include "world/actor.h"
 #include "world/character.h"
+#include "world/char_menus.h"
 #include "world/face_editor.h"
 #include "world/facegen.h"
 #include "world/game_world.h"
@@ -625,6 +626,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         int roundTrips = 0, badTrips = 0;
         std::vector<std::string> follow;
         bool pushOn = false;
+        bool pipboy = false;  // --pipboy: al final, las páginas nuevas del Pip-Boy (GENERAL, MISIONES, MAPA)
         std::vector<std::string> preferButtons;
         float stuckAfter = 300;
         std::vector<std::pair<std::string, int>> setFirst;
@@ -636,6 +638,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             else if (std::string(argv[i]) == "--guardar" && i + 2 < argc) saveAt = float(std::atof(argv[++i])), saveTo = argv[++i];
             else if (std::string(argv[i]) == "--guardar-cada" && i + 1 < argc) nextCheck = saveEvery = float(std::atof(argv[++i]));
             else if (std::string(argv[i]) == "--saltar") pushOn = true;
+            else if (std::string(argv[i]) == "--pipboy") pipboy = true;
             else if (std::string(argv[i]) == "--boton" && i + 1 < argc) preferButtons.push_back(argv[++i]);
             else if (std::string(argv[i]) == "--atasco" && i + 1 < argc) stuckAfter = float(std::atof(argv[++i]));
             else if (std::string(argv[i]) == "--inicio" && i + 2 < argc) setFirst.push_back({argv[i + 1], std::atoi(argv[i + 2])}), i += 2;
@@ -996,6 +999,39 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                             ActorLook l;
                             return FaceState::get().playerLook(l) ? describeLook(esm, l) : std::string("la del ESM");
                         }().c_str());
+        }
+        if (plugs && pipboy) {
+            // Las páginas del Pip-Boy como las verían las gafas: cuántas líneas, cuáles marcadas, qué pone el mapa
+            CharacterMenus& m = character.menus();
+            if (m.open()) character.closeMenu();
+            auto show = [&](const char* what) {
+                MenuScreen s = m.screen();
+                int marked = 0, dim = 0, dots[5] = {0, 0, 0, 0, 0};
+                for (const MenuLine& l : s.lines) marked += l.mark, dim += l.dim;
+                for (const MapDot& d : s.map) if (d.kind >= 0 && d.kind < 5) ++dots[d.kind];
+                std::printf("pipboy %-16s pestaña %d/%d: %zu líneas (%d marcadas, %d apagadas), %zu de información, mapa %d+%d sitios, %d objetivos\n",
+                            what, s.tab, s.subtab, s.lines.size(), marked, dim, s.info.size(), dots[0] + dots[2], dots[1], dots[4]);
+                for (size_t i = 0; i < s.lines.size() && i < 8; ++i)
+                    std::printf("    %c%c %.40s %s\n", int(i) == s.selected ? '>' : ' ', s.lines[i].mark ? '*' : ' ',
+                                s.lines[i].text.c_str(), s.lines[i].value.c_str());
+            };
+            m.openPipBoy();
+            m.input(MenuInput::Left);
+            show("ESTADO/GENERAL");
+            m.input(MenuInput::NextTab);
+            m.input(MenuInput::NextTab);
+            show("DATOS/MISIONES");
+            m.input(MenuInput::Down);
+            m.input(MenuInput::Accept);
+            show("(sigue otra)");
+            std::printf("    activa %s, %zu destinos con sitio\n",
+                        m.activeQuest() ? esm.editorId(*esm.byFormId(m.activeQuest())).c_str() : "-", m.questMarkers().size());
+            m.input(MenuInput::Right);
+            show("DATOS/MAPA");
+            m.input(MenuInput::Right);
+            m.input(MenuInput::Right);
+            show("DATOS/RADIO");
+            character.closeMenu();
         }
         if (!follow.empty()) pilot.summary();
         if (roundTrips) std::printf("guardar y cargar: %d veces, %d mal\n", roundTrips, badTrips);

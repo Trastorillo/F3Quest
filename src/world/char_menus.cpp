@@ -11,10 +11,10 @@ namespace {
 
 // Etiquetas propias del menú (no son textos del juego)
 const char* const kTabs[] = {"ESTADO", "OBJETOS", "DATOS"};
-const char* const kStatSub[] = {"ESTADO", "EFECTOS", "S.P.E.C.I.A.L.", "HABILIDADES", "VENTAJAS"};
+const char* const kStatSub[] = {"ESTADO", "EFECTOS", "S.P.E.C.I.A.L.", "HABILIDADES", "VENTAJAS", "GENERAL"};
 const char* const kItemSub[] = {"ARMAS", "ROPA", "AYUDA", "VARIOS", "MUNICION"};
 const char* const kDataSub[] = {"MISIONES", "MAPA", "NOTAS", "RADIO", "PARTIDA"};
-const int kSubCount[3] = {5, 5, 5};
+const int kSubCount[3] = {6, 5, 5};
 
 std::string fmt(const char* f, double v) {
     char b[48];
@@ -134,6 +134,8 @@ void CharacterMenus::input(MenuInput in) {
             sel_ = 0;
         } else if (in == MenuInput::Accept && row && row->kind == kRowItem) {
             cs_.useItem(row->id);
+        } else if (in == MenuInput::Accept && row && row->kind == kRowQuest) {
+            activeQuest_ = row->id;  // la que se sigue en el mapa
         } else if (in == MenuInput::Accept && row && row->kind == kRowNote && cs_.notePlayable(row->id)) {
             const uint32_t note = row->id;  // la holocinta se oye con el Pip-Boy cerrado
             cs_.closeMenu();
@@ -325,6 +327,10 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
     s.footer = tab_ == 1 ? "A: USAR  Y: MAS  X: PESTAÑA" : "X: PESTAÑA  STICK: MOVER  A: USAR";
     if (buildPages(s, rows)) return;
 
+    if (tab_ == 0 && sub == kSubGeneral) {
+        buildGeneral(s);
+        return;
+    }
     if (tab_ == 0 && sub == kSubStatus) {
         auto info = [&](const std::string& t, const std::string& v) { s.lines.push_back({t, v, false}); };
         if (WorldServices* w = world()) {
@@ -384,37 +390,34 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
         return;
     }
     if (tab_ == 2 && sub == kSubQuests) {
-        // Misiones con algún objetivo a la vista, y los objetivos de la seleccionada
+        // Misiones con algún objetivo a la vista: primero la activa, luego las que tienen algo por hacer y al final,
+        // apagadas, las acabadas. De la elegida, sus objetivos y a qué distancia están los pendientes.
         const QuestDb* qdb = cs_.questDb();
         const auto* shown = cs_.objectivesShown();
-        const auto* done = cs_.objectivesDone();
         if (!qdb || !shown) {
             s.lines.push_back({"(SIN MISIONES)", "", false});
             return;
         }
-        std::vector<uint32_t> quests;
-        for (const auto& [q, idx] : *shown)
-            if (std::find(quests.begin(), quests.end(), q) == quests.end()) quests.push_back(q);
+        const uint32_t active = activeQuest();
+        std::vector<uint32_t> open, finished;
+        for (uint32_t q : questOrder())
+            (questFinished(q) ? finished : open).push_back(q);
+        std::stable_partition(open.begin(), open.end(), [&](uint32_t q) { return q == active; });
         int k = 0;
-        for (uint32_t q : quests) {
-            auto qi = qdb->quests.find(q);
-            if (qi == qdb->quests.end()) continue;
-            const Quest& quest = qi->second;
-            bool all = true;
-            for (const auto& [q2, idx] : *shown)
-                if (q2 == q && !(done && done->count({q2, idx}))) all = false;
+        auto add = [&](uint32_t q, bool dim) {
+            const Quest& quest = qdb->quests.at(q);
             MenuLine l;
             l.text = quest.name.empty() ? quest.edid : str(quest.name);
-            l.dim = all;
-            if (k++ == sel_)
-                for (const QuestObjective& o : quest.objectives)
-                    if (shown->count({q, uint32_t(o.index)})) {
-                        bool ok = done && done->count({q, uint32_t(o.index)});
-                        s.info.push_back(std::string(ok ? "[X] " : "[ ] ") + str(o.text));
-                    }
+            l.dim = dim;
+            l.mark = q == active;
+            if (k++ == sel_) questInfo(q, s.info);
             ADD_ROW(l, (Row{kRowQuest, q, 0}));
-        }
+        };
+        for (uint32_t q : open) add(q, false);
+        if (!finished.empty()) s.lines.push_back({"-- ACABADAS --", "", false, false, true});
+        for (uint32_t q : finished) add(q, true);
         if (s.lines.empty()) s.lines.push_back({"(SIN MISIONES)", "", false});
+        s.footer = "A: SEGUIR ESTA MISION   X: PESTAÑA";
         return;
     }
     if (tab_ == 2 && sub == kSubNotes) {
@@ -449,6 +452,121 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
         }
         if (s.lines.empty()) s.lines.push_back({"(NO DISPONIBLE)", "", false});
     }
+}
+
+// ---------------------------------------------------------------- misiones
+
+std::vector<uint32_t> CharacterMenus::questOrder() const {
+    std::vector<uint32_t> out;
+    const QuestDb* qdb = cs_.questDb();
+    const auto* shown = cs_.objectivesShown();
+    if (!qdb || !shown) return out;
+    for (const auto& [q, idx] : *shown)
+        if (qdb->quests.count(q) && std::find(out.begin(), out.end(), q) == out.end()) out.push_back(q);
+    // Orden de llegada: las que ya se conocían, y detrás las nuevas. Como en el juego, una misión nueva pasa a ser la
+    // activa (salvo la primera vez que se miran, al cargar una partida)
+    const bool first = questSeen_.empty();
+    questSeen_.erase(std::remove_if(questSeen_.begin(), questSeen_.end(),
+                                    [&](uint32_t q) { return std::find(out.begin(), out.end(), q) == out.end(); }),
+                     questSeen_.end());
+    for (uint32_t q : out)
+        if (std::find(questSeen_.begin(), questSeen_.end(), q) == questSeen_.end()) {
+            questSeen_.push_back(q);
+            if (!first) activeQuest_ = q;
+        }
+    return questSeen_;
+}
+
+bool CharacterMenus::questFinished(uint32_t q) const {
+    const auto* shown = cs_.objectivesShown();
+    const auto* done = cs_.objectivesDone();
+    if (!shown) return false;
+    for (const auto& k : *shown)
+        if (k.first == q && !(done && done->count(k))) return false;
+    return true;
+}
+
+uint32_t CharacterMenus::activeQuest() const {
+    std::vector<uint32_t> all = questOrder();
+    if (activeQuest_ && std::find(all.begin(), all.end(), activeQuest_) != all.end() && !questFinished(activeQuest_))
+        return activeQuest_;
+    // Sin elegir (o acabada): la última que tiene algo por hacer
+    for (auto it = all.rbegin(); it != all.rend(); ++it)
+        if (!questFinished(*it)) return *it;
+    return 0;
+}
+
+std::vector<std::pair<std::string, std::array<float, 3>>> CharacterMenus::questMarkers() const {
+    std::vector<std::pair<std::string, std::array<float, 3>>> out;
+    const uint32_t q = activeQuest();
+    const QuestDb* qdb = cs_.questDb();
+    const auto* shown = cs_.objectivesShown();
+    const auto* done = cs_.objectivesDone();
+    if (!q || !qdb || !shown || !cs_.query) return out;
+    auto qi = qdb->quests.find(q);
+    if (qi == qdb->quests.end()) return out;
+    for (const QuestObjective& o : qi->second.objectives) {
+        const std::pair<uint32_t, uint32_t> key{q, uint32_t(o.index)};
+        if (!shown->count(key) || (done && done->count(key))) continue;
+        for (const QuestTarget& t : o.targets) {
+            // Como el juego: de los destinos del objetivo, los que cumplen sus condiciones
+            if (!t.conditions.empty() && !cs_.query->conditions(t.conditions, t.ref, 0)) continue;
+            std::array<float, 3> p{};
+            if (!cs_.query->refPos(t.ref, p.data())) continue;
+            out.push_back({str(o.text), p});
+        }
+    }
+    return out;
+}
+
+void CharacterMenus::questInfo(uint32_t q, std::vector<std::string>& out) const {
+    const QuestDb* qdb = cs_.questDb();
+    const auto* shown = cs_.objectivesShown();
+    const auto* done = cs_.objectivesDone();
+    auto qi = qdb->quests.find(q);
+    if (qi == qdb->quests.end()) return;
+    float me[3] = {0, 0, 0};
+    const bool haveMe = cs_.query && cs_.query->refPos(CharacterSystem::kPlayerRef, me);
+    for (const QuestObjective& o : qi->second.objectives) {
+        const std::pair<uint32_t, uint32_t> key{q, uint32_t(o.index)};
+        if (!shown->count(key)) continue;
+        const bool ok = done && done->count(key);
+        std::string line = std::string(ok ? "[X] " : "[ ] ") + str(o.text);
+        // Distancia al destino más cercano (si está en el mismo sitio que el jugador)
+        if (!ok && haveMe)
+            for (const QuestTarget& t : o.targets) {
+                float p[3];
+                if (!cs_.query->refPos(t.ref, p) || cs_.query->refCell(t.ref) != cs_.query->playerCell()) continue;
+                const float d = std::hypot(p[0] - me[0], p[1] - me[1]) / 70;  // 70 unidades ~ 1 m
+                line += " (" + std::to_string(int(d + 0.5f)) + " m)";
+                break;
+            }
+        out.push_back(line);
+    }
+}
+
+// ESTADO > GENERAL: los contadores de la partida
+void CharacterMenus::buildGeneral(MenuScreen& s) const {
+    auto info = [&](const std::string& t, const std::string& v) { s.lines.push_back({t, v, false}); };
+    int open = 0, finished = 0;
+    for (uint32_t q : questOrder()) (questFinished(q) ? finished : open)++;
+    info("MISIONES EN CURSO", std::to_string(open));
+    info("MISIONES ACABADAS", std::to_string(finished));
+    if (WorldServices* w = world()) {
+        int known = 0, found = 0;
+        for (const WorldServices::Place& p : w->places()) {
+            ++known;
+            if (p.state == 2) ++found;
+        }
+        info("SITIOS DESCUBIERTOS", std::to_string(found) + "/" + std::to_string(known));
+        info("HORA", w->clock());
+    }
+    info("NOTAS", std::to_string(cs_.noteList().size()));
+    const double karma = cs_.player().get(av::Karma);
+    // Nombre del karma: los tramos del juego (muy malo, malo, neutral, bueno, muy bueno)
+    const char* kname = karma <= -750 ? "MUY MALO" : karma <= -250 ? "MALO" : karma < 250 ? "NEUTRAL" : karma < 750 ? "BUENO" : "MUY BUENO";
+    info(cs_.statsDb().name(av::Karma), fmt("%.0f", karma) + " (" + kname + ")");
+    info("NIVEL", std::to_string(cs_.player().level()));
 }
 
 }  // namespace f3

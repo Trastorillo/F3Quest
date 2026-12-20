@@ -124,6 +124,10 @@ void drawMap(std::vector<uint8_t>& px, const std::vector<f3::MapDot>& dots, int 
         const float fx = (d.x - me.x) * k, fy = (d.y - me.y) * k;
         if (std::fabs(fx) > float(cx) || std::fabs(fy) > float(half + 6)) continue;
         const int x = cx + int(fx), y = cy - int(fy), r = d.kind == 2 ? 5 : 3;
+        if (d.kind == 4) {  // objetivo de la misión activa: un aspa
+            for (int i = -4; i <= 4; ++i) box(x + i, y + i, 1, kInk), box(x + i, y - i, 1, kInk);
+            continue;
+        }
         box(x, y, r, kInk);
         if (d.kind != 1) box(x, y, r - 2, kPaper);  // hueco: sin visitar, o el elegido
         if (d.kind == 2) box(x, y, 1, kInk);

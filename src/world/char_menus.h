@@ -2,6 +2,7 @@
 // OBJETOS, DATOS) y los contenedores. Cada menú da una pantalla de texto (MenuScreen) que pintan las gafas
 // (android/pipboy.cpp) o la consola (f3info), y recibe pulsaciones (MenuInput).
 #pragma once
+#include <array>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -30,7 +31,7 @@ struct MenuLine {
 // Punto del mapa, en unidades del juego
 struct MapDot {
     float x = 0, y = 0;
-    int kind = 0;       // 0 señalado, 1 descubierto, 2 el elegido, 3 el jugador
+    int kind = 0;       // 0 señalado, 1 descubierto, 2 el elegido, 3 el jugador, 4 objetivo de la misión activa
     float yaw = 0;
 };
 
@@ -91,8 +92,23 @@ public:
 private:
     enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave,
                    kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive, kRowPosture };
+public:
+    // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.
+    uint32_t activeQuest() const;
+    void setActiveQuest(uint32_t q) { activeQuest_ = q; touch(); }
+    // Cada rato (CharacterSystem::tick): apunta las misiones nuevas para saber cuál llegó la última
+    void noteQuests() const { questOrder(); }
+    // Dónde están los objetivos pendientes de la misión activa (unidades del juego; los que se sabe dónde están)
+    std::vector<std::pair<std::string, std::array<float, 3>>> questMarkers() const;
+private:
+    mutable uint32_t activeQuest_ = 0;
+    mutable std::vector<uint32_t> questSeen_;    // en el orden en que se han visto (la nueva pasa a ser la activa)
+    std::vector<uint32_t> questOrder() const;    // misiones con objetivos a la vista, en el orden en que salieron
+    bool questFinished(uint32_t q) const;        // todos sus objetivos a la vista cumplidos
+    void questInfo(uint32_t q, std::vector<std::string>& out) const;
+    void buildGeneral(MenuScreen& s) const;
     // Páginas del Pip-Boy: ESTADO y DATOS
-    enum { kSubStatus, kSubEffects, kSubSpecial, kSubSkills, kSubPerks };
+    enum { kSubStatus, kSubEffects, kSubSpecial, kSubSkills, kSubPerks, kSubGeneral };
     enum { kSubQuests, kSubMap, kSubNotes, kSubRadio, kSubSaves };
     struct Row { int kind = 0; uint32_t id = 0; int index = 0; };  // qué hay en cada línea seleccionable
     void build(MenuScreen& s, std::vector<Row>* rows) const;
