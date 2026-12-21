@@ -115,7 +115,89 @@ bool openData(const std::string& dir, EsmFile& esm, GameData& gd) {
 }  // namespace
 
 int combatCommand(const std::string& cmd, int argc, char** argv) {
-    if (cmd != "armas" && cmd != "combate" && cmd != "capas" && cmd != "sigilo") return -1;
+    if (cmd != "armas" && cmd != "combate" && cmd != "capas" && cmd != "sigilo" && cmd != "cabeza" && cmd != "andar") return -1;
+    if (cmd == "cabeza") {
+        // f3info cabeza <Data>: piezas rígidas de la cabeza (boca, dientes, lengua, ojos), en números: giro de sus
+        // nodos y caja en el espacio de su modelo. Las variantes de una misma pieza tienen que salir parecidas
+        if (argc < 3) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        for (const char* part : {"mouth", "teethlower", "teethupper", "tongue", "eyeleft"})
+            for (const char* kind : {"human", "humanfemale", "humanchild", "humanchildfemale"}) {
+                const std::string path = std::string("meshes\\characters\\head\\") + part + kind + ".nif";
+                std::vector<uint8_t> buf;
+                NifModel m;
+                std::string err;
+                if (!gd.read(path, buf)) { std::printf("%s%s: no está\n", part, kind); continue; }
+                if (!loadNif(buf.data(), buf.size(), m, &err)) { std::printf("%s%s: %s\n", part, kind, err.c_str()); continue; }
+                alignHeadPart(m);
+                auto rot = [](const NifXform& x) {
+                    std::printf("[%.2f %.2f %.2f | %.2f %.2f %.2f | %.2f %.2f %.2f] t(%.2f %.2f %.2f)", x.r[0], x.r[1], x.r[2],
+                                x.r[3], x.r[4], x.r[5], x.r[6], x.r[7], x.r[8], x.t[0], x.t[1], x.t[2]);
+                };
+                std::printf("%s%s\n", part, kind);
+                for (const NifNode& n : m.nodes) std::printf("  nodo %-22s ", n.name.c_str()), rot(n.local), std::puts("");
+                for (const NifShape& sh : m.shapes) {
+                    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+                    for (size_t i = 0; i < sh.positions.size(); ++i) lo[i % 3] = std::min(lo[i % 3], sh.positions[i]), hi[i % 3] = std::max(hi[i % 3], sh.positions[i]);
+                    std::printf("  forma %-21s ", sh.name.c_str()), rot(sh.local);
+                    std::printf("%s\n    caja x %.2f..%.2f  y %.2f..%.2f  z %.2f..%.2f\n", sh.skinned ? " con piel" : "", lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
+                }
+            }
+        return 0;
+    }
+    if (cmd == "andar") {
+        // f3info andar <Data> <celda>: a cada persona se le dice que anda (como hace un paquete de IA) y se mide cuánto
+        // se separan los pies en dos segundos; parado, casi nada
+        if (argc < 4) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        CellScene sc;
+        std::string err;
+        if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        for (Placement& p : sc.placements)
+            if (p.actor) p.hidden = p.disabled = false;
+        CollisionWorld cw;
+        cw.build(sc);
+        CombatWorld w(esm, gd);
+        w.setScene(&sc, &cw);
+        std::vector<uint32_t> who;
+        for (const Combatant& c : w.combatants())
+            if (!c.creature) who.push_back(c.ref);
+        // Con y sin volver a montar la escena mientras andan (cambio de ropa o de cara)
+        for (int round = 0; round < 3; ++round) {
+            if (round == 1) for (uint32_t r : who) w.walking(r, 85);
+            if (round == 2) w.setScene(nullptr, nullptr), w.setScene(&sc, &cw);
+            std::map<uint32_t, float> swing;
+            for (int f = 0; f < 60; ++f) {
+                if (round == 2) for (uint32_t r : who) w.walking(r, 85);  // GameWorld::walkStep avisa en cada paso
+                w.tick(1 / 30.0f);
+                for (const Combatant& c : w.combatants()) {
+                    if (c.creature) continue;
+                    std::vector<NifXform> pose;
+                    const ActorRig& rig = sc.rigs[size_t(sc.modelRig[size_t(sc.placements[size_t(c.placement)].model)])];
+                    if (!w.actorPose(&sc, c.placement, pose)) rigWorld(rig, f / 30.0f, pose);
+                    const int l = rig.skeleton->findNode("Bip01 L Foot"), r = rig.skeleton->findNode("Bip01 R Foot");
+                    if (l < 0 || r < 0) continue;
+                    float dx = pose[size_t(l)].t[0] - pose[size_t(r)].t[0], dy = pose[size_t(l)].t[1] - pose[size_t(r)].t[1];
+                    swing[c.ref] = std::max(swing[c.ref], std::sqrt(dx * dx + dy * dy));
+                }
+            }
+            int moving = 0;
+            std::string some;
+            for (const Combatant& c : w.combatants()) {
+                if (c.creature) continue;
+                moving += swing[c.ref] > 25;
+                if (some.size() < 300 && round == 1 && swing[c.ref] <= 25) some += " " + c.edid + "(clip " + std::to_string(c.anim.clip) + ")";
+            }
+            std::printf("%s: %d de %zu dan pasos%s%s\n", round == 0 ? "parados" : round == 1 ? "andando" : "andando, escena montada otra vez",
+                        moving, who.size(), some.empty() ? "" : "; quietos:", some.c_str());
+        }
+        for (const std::string& s : w.animReport()) std::printf("  %s\n", s.c_str());
+        return 0;
+    }
     if (cmd == "sigilo") {
         if (argc < 4) return 2;
         std::vector<std::string> en;

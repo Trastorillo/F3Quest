@@ -141,6 +141,26 @@ bool ActorBuilder::resolveNpc(const Record& npc, NpcInfo& info, int depth) {
     return info.race != 0;
 }
 
+// Boca, dientes, lengua y ojos cuelgan del hueso de la cabeza, con los ejes de ese hueso. Su raíz trae el giro que
+// los pone así, menos en la boca, los dientes y la lengua de las niñas (*HumanChildFemale), que vienen sin él y salían
+// giradas 90°: se les pone el mismo.
+void alignHeadPart(NifModel& m) {
+    if (m.nodes.empty()) return;
+    const NifXform old = m.nodes[0].local;
+    if (old.r[0] < 0.99f || old.r[4] < 0.99f || old.r[8] < 0.99f) return;  // ya trae giro
+    NifXform turn;
+    const float r[9] = {0, 0, 1, 0, 1, 0, -1, 0, 0};
+    std::memcpy(turn.r, r, sizeof(r));
+    for (NifNode& n : m.nodes) n.world = turn * n.world;
+    m.nodes[0].local = turn * old;
+    for (NifShape& sh : m.shapes) {
+        if (sh.skinned) continue;
+        if (sh.parentNode < 0) sh.local = turn * sh.local;
+        for (size_t i = 0; i + 2 < sh.positions.size(); i += 3) turn.apply(&sh.positions[i], &sh.positions[i]);
+        for (size_t i = 0; i + 2 < sh.normals.size(); i += 3) turn.applyDir(&sh.normals[i], &sh.normals[i]);
+    }
+}
+
 bool ActorBuilder::loadModel(const std::string& path, NifModel& out) {
     std::vector<uint8_t> bytes;
     std::string key = BsaArchive::normalize(path);
@@ -441,6 +461,7 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
     for (const Piece& p : pieces) {
         NifModel m;
         if (!loadModel(p.model, m)) continue;
+        if (p.attach == kHeadBone) alignHeadPart(m);
         if (!p.shape.empty()) {
             // Una sola forma (si el modelo la trae; si no, todas)
             bool has = false;

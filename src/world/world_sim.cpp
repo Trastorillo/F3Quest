@@ -173,7 +173,7 @@ bool GameWorld::settle(uint32_t id) {
     std::memcpy(a->pos, pos, sizeof(a->pos));
     a->sittingOn = a->furnitureGoal = 0;
     a->arrivedAt = 0;
-    walkers_.erase(id);
+    stopWalking(id);
     return true;
 }
 
@@ -361,7 +361,7 @@ void GameWorld::bringFollowers(const std::vector<uint32_t>& who) {
         std::memcpy(a->pos, at, sizeof(a->pos));
         a->rot[2] = pl.rot[2];
         a->arrivedAt = 0;
-        walkers_.erase(id);
+        stopWalking(id);
         log("  " + name(id) + " va con el jugador");
     }
 }

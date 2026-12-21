@@ -2170,7 +2170,9 @@ float GameWorld::walkStep(RefState& a, const float goal[3], float arrive, float 
     } else {
         rest = flat(a.pos, goal);
     }
-    if (w.speed != speed && rest > arrive) {
+    // En cada paso, no solo al cambiar de velocidad: si la escena se monta (o se vuelve a montar) con el personaje ya
+    // andando, el aviso anterior se perdió y se deslizaba con la postura de reposo
+    if (rest > arrive) {
         w.speed = speed;
         hooks_.combat->walking(id, speed);
     }
@@ -2192,7 +2194,7 @@ void GameWorld::passDoor(uint32_t id, uint32_t door) {
     a->rot[2] = d->teleportPos[5];
     setCell(*a, o->cell);
     a->arrivedAt = 0;
-    walkers_.erase(id);
+    stopWalking(id);
     log("  " + name(id) + " cruza " + name(door) + " hacia " + cellName(a->cell));
     if (here(*a)) view_.moveRef(id, a->pos, a->rot);
     else view_.enableRef(id, false);

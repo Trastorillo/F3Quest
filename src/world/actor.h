@@ -21,6 +21,8 @@ class GameData;
 // ¿Está activada la referencia al empezar? Tiene en cuenta la bandera "desactivada" (0x800) y la cadena de
 // padres de activación (XESP, con su opción de "al revés").
 bool initiallyEnabled(const EsmFile& esm, const Record& ref);
+// Pone una pieza rígida de la cabeza en los ejes del hueso de la cabeza, si su modelo no los trae
+void alignHeadPart(NifModel& m);
 
 // Mundo de cada nodo del esqueleto en el instante t (s), con la animación en bucle
 void rigWorld(const ActorRig& rig, float t, std::vector<NifXform>& world);
