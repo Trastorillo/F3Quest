@@ -55,6 +55,7 @@ struct NifShape {
     float emissive[3] = {0, 0, 0};
     float materialAlpha = 1;
     int parentNode = -1;           // nodo que la contiene (índice en NifModel::nodes), para colgar piezas rígidas
+    bool startsHidden = false;     // la esconde un NiVisController al empezar (el cartón de balines, que solo sale al recargar)
     std::string name;              // nombre del bloque (las animaciones pueden mover la forma directamente)
     NifXform local;                // su transformación respecto al nodo padre
     // Flags de BSShaderPPLightingProperty (-1 si no tiene). Bit 3 (0x8): usa el alfa de los colores de vértice.

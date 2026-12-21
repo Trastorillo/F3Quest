@@ -468,6 +468,7 @@ private:
     std::vector<std::string> animReport_;
     PlayerCombatInput input_;
     bool haveInput_ = false;
+    bool remount_ = false;  // se ha cargado una partida con las escenas puestas: hay que volver a registrar a los personajes
     float animTime_ = 0, clock_ = 0;
     uint32_t rng_ = 0x2545F491u;
     // Jugador

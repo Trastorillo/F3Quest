@@ -440,10 +440,10 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
         b.weapon = {};
         return false;
     }
-    // Fuera lo que no se ve en la mano: formas con esqueleto (no hay) y sin geometría
+    // Fuera lo que no se ve en la mano: formas con esqueleto (no hay), sin geometría y piezas que solo salen al recargar
     std::vector<NifShape> keep;
     for (NifShape& sh : b.weapon.shapes)
-        if (!sh.positions.empty() && !sh.indices.empty()) keep.push_back(std::move(sh));
+        if (!sh.positions.empty() && !sh.indices.empty() && !sh.startsHidden) keep.push_back(std::move(sh));
     b.weapon.shapes = std::move(keep);
     if (b.weapon.shapes.empty()) { if (why) *why = key + " sin formas"; return false; }
     for (const NifShape& sh : b.weapon.shapes) {

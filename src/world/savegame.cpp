@@ -349,8 +349,11 @@ void CombatWorld::save(SaveWriter& w) {
 
 bool CombatWorld::load(SaveReader& r) {
     bool ok = CombatHooks::load(r);
-    // La escena se vuelve a montar (la vista recarga la celda): los de ahora no cuentan
+    // Los de ahora no cuentan. La vista suele recargar la celda, pero al continuar desde el título la que ya está
+    // montada se queda si es la de la partida: sin volver a registrarlos, nadie movía las piernas ni recibía tiros
     actors_.clear();
+    index_.clear();
+    remount_ = true;
     projectiles_.clear();
     effects_.clear();
     io(r, healthKeep_, relOverride_, extraFactions_, restrained_, ammo_, clip_, ownHealth_);

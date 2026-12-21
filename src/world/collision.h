@@ -142,4 +142,7 @@ private:
 
 };
 
+// Radio y alto de un personaje colocado, ya con su escala (aunque esté desactivado)
+void actorSize(const CellScene& scene, const Placement& p, float& radius, float& height);
+
 }  // namespace f3

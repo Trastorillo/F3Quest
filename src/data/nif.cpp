@@ -477,6 +477,31 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         return !d.bad;
     };
 
+    // Lo que un NiVisController tiene escondido en el instante 0. El fichero no lo marca como oculto.
+    std::vector<bool> hiddenAtStart(numBlocks, false);
+    for (uint32_t b = 0; b < numBlocks; ++b) {
+        if (typeOf(int32_t(b)) != "NiVisController") continue;
+        Reader c = blockReader(int32_t(b));
+        c.i32(); c.u16(); c.skip(16);  // siguiente, flags, frecuencia, fase, principio y fin
+        const int32_t target = c.i32(), interp = c.i32();
+        if (c.bad || target < 0 || uint32_t(target) >= numBlocks || typeOf(interp) != "NiBoolInterpolator") continue;
+        Reader r = blockReader(interp);
+        uint8_t on = r.u8();
+        const int32_t keys = r.i32();
+        if (!r.bad && typeOf(keys) == "NiBoolData") {
+            Reader d = blockReader(keys);
+            const uint32_t n = d.u32();
+            if (n) d.u32();  // tipo de interpolación
+            for (uint32_t k = 0; k < n && !d.bad; ++k) {
+                const float t = d.f32();
+                const uint8_t v = d.u8();
+                if (!d.bad && (k == 0 || t <= 0)) on = v;
+            }
+        }
+        hiddenAtStart[size_t(target)] = on == 0;
+    }
+    int hiddenDepth = 0;
+
     std::function<void(int32_t, const Xform&, int)> walk = [&](int32_t b, const Xform& parent, int parentNode) {
         if (b < 0 || uint32_t(b) >= numBlocks || visited[b]) return;
         visited[b] = true;
@@ -489,6 +514,12 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         AvObject av;
         readAvObject(rd, av);
         if (rd.bad || (av.flags & 1)) return;  // oculto
+        struct Depth {
+            int& n;
+            const bool on;
+            Depth(int& c, bool o) : n(c), on(o) { n += on; }
+            ~Depth() { n -= on; }
+        } depth(hiddenDepth, hiddenAtStart[size_t(b)]);
         std::string name = (av.name >= 0 && size_t(av.name) < h.strings.size()) ? h.strings[size_t(av.name)] : "";
         // Los nodos "EditorMarker" solo se ven en el editor del juego: el motor los descarta por el nombre.
         if (name.size() >= 12) {
@@ -529,6 +560,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             NifShape sh;
             sh.parentNode = parentNode;
             sh.name = name;
+            sh.startsHidden = hiddenDepth > 0;
             sh.local = av.xf;
             shadeInfo(av.properties, sh);
             if (!readGeometry(dataRef, xf, sh)) return;

@@ -129,31 +129,38 @@ void CollisionWorld::build(const CellScene& scene) {
     stamp_.assign(tris_.size(), 0);
 }
 
+void actorSize(const CellScene& scene, const Placement& p, float& radius, float& height) {
+    float s = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
+    if (!(s > 0.01f)) s = 1.0f;
+    // Tamaño según la caja de su modelo (en reposo, espacio del actor: pies en el origen). Una cucaracha y un
+    // behemoth no ocupan lo mismo. El radio sale de la media del ancho y el fondo (los brazos abiertos de una
+    // persona no cuentan entero); sin geometría, el cilindro por defecto.
+    float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+    if (p.model >= 0 && size_t(p.model) < scene.models.size())
+        for (const NifShape& sh : scene.models[size_t(p.model)].shapes)
+            for (size_t i = 0; i + 2 < sh.positions.size(); i += 3)
+                for (int k = 0; k < 3; ++k) {
+                    lo[k] = std::min(lo[k], sh.positions[i + size_t(k)]);
+                    hi[k] = std::max(hi[k], sh.positions[i + size_t(k)]);
+                }
+    radius = CollisionWorld::kActorRadius, height = CollisionWorld::kActorHeight;
+    if (hi[0] > lo[0] && hi[1] > lo[1] && hi[2] > 0) {
+        radius = std::clamp(0.25f * ((hi[0] - lo[0]) + (hi[1] - lo[1])), 6.0f, 250.0f);
+        height = std::clamp(hi[2], 12.0f, 800.0f);
+    }
+    radius *= s;
+    height *= s;
+}
+
 void CollisionWorld::setActors(const CellScene& scene) {
     actors_.clear();
     for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
         const Placement& p = scene.placements[pi];
         if (!p.actor || p.hidden) continue;  // escondido (Disable): no choca
-        float s = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
-        if (!(s > 0.01f)) s = 1.0f;
-        // Tamaño según la caja de su modelo (en reposo, espacio del actor: pies en el origen). Una cucaracha y un
-        // behemoth no ocupan lo mismo. El radio sale de la media del ancho y el fondo (los brazos abiertos de una
-        // persona no cuentan entero); sin geometría, el cilindro por defecto.
-        float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
-        if (p.model >= 0 && size_t(p.model) < scene.models.size())
-            for (const NifShape& sh : scene.models[size_t(p.model)].shapes)
-                for (size_t i = 0; i + 2 < sh.positions.size(); i += 3)
-                    for (int k = 0; k < 3; ++k) {
-                        lo[k] = std::min(lo[k], sh.positions[i + size_t(k)]);
-                        hi[k] = std::max(hi[k], sh.positions[i + size_t(k)]);
-                    }
-        float radius = kActorRadius, height = kActorHeight;
-        if (hi[0] > lo[0] && hi[1] > lo[1] && hi[2] > 0) {
-            radius = std::clamp(0.25f * ((hi[0] - lo[0]) + (hi[1] - lo[1])), 6.0f, 250.0f);
-            height = std::clamp(hi[2], 12.0f, 800.0f);
-        }
+        float radius, height;
+        actorSize(scene, p, radius, height);
         bool solid = std::find(nonSolid_.begin(), nonSolid_.end(), int(pi)) == nonSolid_.end();
-        actors_.push_back({p.m[12], p.m[13], p.m[14], radius * s, height * s, int(pi), solid});
+        actors_.push_back({p.m[12], p.m[13], p.m[14], radius, height, int(pi), solid});
     }
 }
 

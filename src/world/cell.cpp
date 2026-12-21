@@ -555,6 +555,10 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
                 out.diagnostics["modelo fallido (" + why + "): " + key]++;
                 continue;
             }
+            // Un arma por el suelo o en un estante: sin las piezas que solo salen al recargar
+            if (key.rfind("meshes\\weapons\\", 0) == 0)
+                nif.shapes.erase(std::remove_if(nif.shapes.begin(), nif.shapes.end(), [](const NifShape& sh) { return sh.startsHidden; }),
+                                 nif.shapes.end());
             // Brillos de las lámparas: planos sin iluminación y con mezcla. En el juego se desvanecen según el ángulo de
             // vista; aquí se verían como discos blancos, y la luz real ya la ponen las LIGH. Se quitan.
             nif.shapes.erase(std::remove_if(nif.shapes.begin(), nif.shapes.end(), [&](const NifShape& sh) {

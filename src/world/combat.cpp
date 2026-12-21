@@ -256,6 +256,7 @@ void CombatWorld::setScene(CellScene* scene, CollisionWorld* cw) {
     // Lo que queda en la celda que se deja: salud de los vivos
     for (const Combatant& c : actors_) healthKeep_[c.ref] = c.health;
     actors_.clear();
+    remount_ = false;
     projectiles_.clear();
     effects_.clear();
     mines_.clear();
@@ -417,7 +418,10 @@ void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
         c.scale = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
         if (!(c.scale > 0.01f)) c.scale = 1;
         float cp[3];
-        if (cw_ && cw_->actorCylinderOf(int(pi), cp, c.radius, c.height)) c.modelHeight = c.height / c.scale;
+        // Desactivado al montar la celda no tiene cilindro en la colisión: su tamaño sale igual del modelo. Con los 120
+        // por defecto, la ayuda al apuntar llevaba los tiros por encima de la cucaracha del cumpleaños
+        if (!cw_ || !cw_->actorCylinderOf(int(pi), cp, c.radius, c.height)) actorSize(*scene_, p, c.radius, c.height);
+        c.modelHeight = c.height / c.scale;
         syncFromScene(c);
         // Animaciones
         int ri = p.model >= 0 && size_t(p.model) < scene_->modelRig.size() ? scene_->modelRig[size_t(p.model)] : -1;
@@ -1852,6 +1856,13 @@ float CombatWorld::playerReloadProgress() const {
 
 void CombatWorld::tick(float dt) {
     clock_ += dt;
+    // Tras cargar una partida: los personajes, otra vez desde las escenas montadas (load los suelta)
+    if (remount_) {
+        remount_ = false;
+        actors_.clear();
+        mines_.clear();
+        for (const Area& r : std::vector<Area>(areas_)) registerScene(r.scene, r.cw);
+    }
     if (areas_.empty()) {
         CombatHooks::tick(dt);  // sin escena no hay combate de verdad
         return;

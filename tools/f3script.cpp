@@ -14,6 +14,7 @@
 //       etapa siguiente donde se atasca; --atasco <s>: cuánto espera. --inicio <misión> <etapa>: la pone al empezar.
 //       --guardar-cada <s>: cada s segundos guarda, carga en la misma partida y comprueba que sale lo mismo
 //       --boton <texto>: el piloto elige el botón que lo contenga (para probar una decisión; se puede repetir)
+//       --escena: con la celda montada y el combate del motor, como en las gafas; al final, quién se desliza al andar
 //   f3info refs <esm> <celda> [filtro]        referencias de una celda: base, posición, caja de disparo (XPRM)
 //   f3info pack <esm> <filtro>               paquetes de IA cuyo EditorID contiene el filtro: tipo, sitio, objetivo
 //   f3info info <esm> <formID hex>            una INFO: misión, tema, condiciones
@@ -38,6 +39,10 @@
 #include "audio/decode.h"
 #include "audio/soundscape.h"
 #include "data/bsa.h"
+#include "world/combat.h"
+#include "world/collision.h"
+#include "world/cell.h"
+#include "world/actor.h"
 #include "world/actor.h"
 #include "world/character.h"
 #include "world/char_menus.h"
@@ -415,8 +420,153 @@ private:
 
 // Vista de consola de "f3info partida": escribe lo que pasa con la hora de la simulación y busca cada voz en
 // Fallout - Voices.bsa (si está junto al ESM) para dar a la frase su duración de verdad.
+// --escena: la celda del jugador montada de verdad y el combate del motor enchufado, como en las gafas. Mide a cada
+// personaje que se desplaza: si sus pies no se mueven respecto al cuerpo, se desliza.
+class PartidaStage {
+public:
+    PartidaStage(const EsmFile& esm, const GameData& data) : combat(esm, data), esm_(esm), data_(data) {}
+    CombatWorld combat;
+
+    int placementOf(uint32_t ref) const {
+        for (size_t i = 0; scene_ && i < scene_->placements.size(); ++i)
+            if (scene_->placements[i].refId == ref) return int(i);
+        return -1;
+    }
+    // Como app.game.onMoveRef (android/main.cpp)
+    void moveRef(uint32_t ref, const float pos[3], const float* rot) {
+        const int pi = placementOf(ref);
+        if (pi < 0) { outside_.insert(ref); return; }
+        Placement& p = scene_->placements[size_t(pi)];
+        float to[3] = {pos[0], pos[1], pos[2]}, ground;
+        const bool seated = world && world->sitting(ref);
+        if (p.actor && !seated && cw_->groundHeight(pos[0], pos[1], pos[2] + 40, pos[2] - 300, ground)) {
+            const float moved = std::hypot(pos[0] - p.m[12], pos[1] - p.m[13]);
+            if (ground <= pos[2] || (moved > 0.5f && moved < 64.0f)) to[2] = ground;
+        }
+        const float none[3] = {0, 0, 0};
+        movePlacement(p, to, rot ? rot : none);
+        cw_->setActors(*scene_);
+    }
+    void enableRef(uint32_t ref, bool on) {
+        const int pi = placementOf(ref);
+        if (pi < 0) return;
+        scene_->placements[size_t(pi)].hidden = scene_->placements[size_t(pi)].disabled = !on;
+        cw_->setActors(*scene_);
+    }
+    // La celda en la que está el jugador; true si está lista
+    bool enter(uint32_t cell) {
+        if (cell == cell_) return scene_ != nullptr;
+        combat.setScene(nullptr, nullptr);
+        scene_.reset();
+        cw_.reset();
+        cell_ = cell;
+        last_.clear();
+        const Record* r = esm_.byFormId(cell);
+        auto sc = std::make_unique<CellScene>();
+        std::string err;
+        if (!r || !buildCell(esm_, data_, esm_.editorId(*r), *sc, &err)) return false;
+        scene_ = std::move(sc);
+        for (Placement& p : scene_->placements)
+            if (p.refId && world && world->isActor(p.refId)) p.hidden = p.disabled = !world->enabled(p.refId);
+        cw_ = std::make_unique<CollisionWorld>();
+        cw_->build(*scene_);
+        combat.setScene(scene_.get(), cw_.get());
+        return true;
+    }
+    void measure(float t, float dt, IdlePlayer& idles) {
+        if (!scene_) return;
+        combat.setAnimTime(t);
+        for (const Combatant& c : combat.combatants()) {
+            const Placement& p = scene_->placements[size_t(c.placement)];
+            if (p.hidden || c.creature) continue;
+            const ActorRig& rig = scene_->rigs[size_t(scene_->modelRig[size_t(p.model)])];
+            std::vector<NifXform> pose;
+            const bool own = combat.actorPose(scene_.get(), c.placement, pose);
+            if (!own) {
+                rigWorld(rig, t + p.animPhase, pose);
+                idles.pose(c.ref, *rig.skeleton, t, pose);
+            }
+            const int l = rig.skeleton->findNode("Bip01 L Foot"), r = rig.skeleton->findNode("Bip01 R Foot");
+            if (l < 0 || r < 0) continue;
+            Last now;
+            now.x = p.m[12], now.y = p.m[13];
+            // Los pies de lo que se pinta: vértices de la ropa y el cuerpo pegados a cada pie, con su paleta de huesos
+            float sum[2][3] = {{0, 0, 0}, {0, 0, 0}};
+            int cnt[2] = {0, 0};
+            const NifModel& m = scene_->models[size_t(p.model)];
+            for (const NifShape& sh : m.shapes) {
+                if (!sh.skinned) continue;
+                // Lo mismo que pide makeGpuShape (android/main.cpp) para mover la forma con los huesos
+                if (sh.skin.bones.empty() || sh.skin.bones.size() > 64 || sh.rawPositions.size() != sh.positions.size() ||
+                    sh.skin.vBone.size() != sh.positions.size() / 3 * 4)
+                    rigid_[c.edid + " " + sh.name + " (" + std::to_string(sh.skin.bones.size()) + " huesos, " +
+                           std::to_string(sh.rawPositions.size()) + "/" + std::to_string(sh.positions.size()) + ")"]++;
+                std::vector<NifXform> pal;
+                skinPalette(sh.skin, pose, pal);
+                for (size_t v = 0; v * 3 + 2 < sh.positions.size() && v * 4 + 3 < sh.skin.vBone.size(); v += 5) {
+                    const size_t b = sh.skin.vBone[v * 4];
+                    if (b >= sh.skin.node.size() || sh.skin.vWeight[v * 4] < 0.6f) continue;
+                    const int side = sh.skin.node[b] == l ? 0 : sh.skin.node[b] == r ? 1 : -1;
+                    if (side < 0) continue;
+                    float q[3];
+                    pal[b].apply(&sh.positions[v * 3], q);
+                    for (int k = 0; k < 3; ++k) sum[side][k] += q[k];
+                    ++cnt[side];
+                }
+            }
+            for (int k = 0; k < 3; ++k)
+                now.feet[k] = cnt[0] && cnt[1] ? sum[0][k] / float(cnt[0]) - sum[1][k] / float(cnt[1])
+                                               : pose[size_t(l)].t[k] - pose[size_t(r)].t[k];
+            now.skin = cnt[0] && cnt[1];
+            auto it = last_.find(c.ref);
+            if (it != last_.end()) {
+                const float d = std::hypot(now.x - it->second.x, now.y - it->second.y);
+                if (d > 10 * dt && d < 64) {
+                    float f = 0;
+                    for (int k = 0; k < 3; ++k) f += std::fabs(now.feet[k] - it->second.feet[k]);
+                    Tally& y = tally_[c.edid];
+                    ++y.steps;
+                    y.path += d, y.feet += f, y.skin += now.skin;
+                    if (f < 5 * dt) {
+                        if (!y.still++) y.first = t;
+                        ++y.why[(own ? "clip " + std::to_string(c.anim.clip) : std::string("reposo")) + (c.walk > 1 ? " avisado" : " sin avisar")];
+                    }
+                }
+            }
+            last_[c.ref] = now;
+        }
+    }
+    void report() const {
+        std::printf("andar en la escena:\n");
+        for (const auto& [n, y] : tally_) {
+            std::printf("  %-28s %5d pasos, %5d con los pies quietos", n.c_str(), y.steps, y.still);
+            std::printf(", %.2f de pie por unidad andada%s", y.feet / std::max(1.0f, y.path), y.skin ? "" : " (huesos)");
+            if (y.still) std::printf(" (desde %.1f s):", y.first);
+            for (const auto& [w, c] : y.why) std::printf(" %s %d", w.c_str(), c);
+            std::printf("\n");
+        }
+        for (const auto& [n, k] : rigid_) std::printf("  sin mover en la GPU: %s\n", n.c_str());
+        for (uint32_t r : outside_) std::printf("  fuera de la escena: %s\n", formName(esm_, r).c_str());
+    }
+    GameWorld* world = nullptr;
+
+private:
+    struct Last { float x, y, feet[3]; bool skin = false; };
+    struct Tally { int steps = 0, still = 0, skin = 0; float first = 0, path = 0, feet = 0; std::map<std::string, int> why; };
+    const EsmFile& esm_;
+    const GameData& data_;
+    std::unique_ptr<CellScene> scene_;
+    std::unique_ptr<CollisionWorld> cw_;
+    uint32_t cell_ = 0;
+    std::map<uint32_t, Last> last_;
+    std::map<std::string, Tally> tally_;
+    std::set<uint32_t> outside_;
+    std::map<std::string, int> rigid_;  // formas con piel que las gafas pintarían quietas
+};
+
 class PartidaView : public GameView {
 public:
+    PartidaStage* stage = nullptr;
     PartidaView(const EsmFile& esm, const std::string& esmPath) : esm_(esm) {
         std::string dir = esmPath;
         dir = gameDataDir(dir);
@@ -441,6 +591,7 @@ public:
                     yaw * 57.2958f);
     }
     void moveRef(uint32_t ref, const float pos[3], const float* rot) override {
+        if (stage) stage->moveRef(ref, pos, rot);
         // Los que andan (paquetes) se mueven en cada paso: como mucho una línea cada 2 s por personaje
         auto it = lastMove_.find(ref);
         if (it != lastMove_.end() && t - it->second < 2.0f) return;
@@ -449,6 +600,7 @@ public:
                     rot ? std::fmod(double(rot[2]) * 57.2958 + 360.0, 360.0) : 0.0);
     }
     void enableRef(uint32_t ref, bool on) override {
+        if (stage) stage->enableRef(ref, on);
         std::printf("[%6.2f]   %s %s\n", t, formName(esm_, ref).c_str(), on ? "aparece" : "desaparece");
     }
     float speak(const SpeechLine& l) override {
@@ -620,7 +772,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         // contestados solos al cabo de 1 s (botón 0; con --mujer, el 1 en la elección de sexo).
         float total = argc > 3 ? float(std::atof(argv[3])) : 60.0f;
         float step = argc > 4 && argv[4][0] != '-' ? float(std::atof(argv[4])) : 0.05f;
-        bool female = false, plugs = true;
+        bool female = false, plugs = true, staged = false;
         std::string loadFrom, saveTo;
         float saveAt = -1, saveEvery = 0, nextCheck = 0;
         int roundTrips = 0, badTrips = 0;
@@ -634,6 +786,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         for (int i = 3; i < argc; ++i) {
             if (std::string(argv[i]) == "--mujer") female = true;
             if (std::string(argv[i]) == "--sin-enchufes") plugs = false;
+            if (std::string(argv[i]) == "--escena") staged = true;
             if (std::string(argv[i]) == "--cargar" && i + 1 < argc) loadFrom = argv[++i];
             else if (std::string(argv[i]) == "--guardar" && i + 2 < argc) saveAt = float(std::atof(argv[++i])), saveTo = argv[++i];
             else if (std::string(argv[i]) == "--guardar-cada" && i + 1 < argc) nextCheck = saveEvery = float(std::atof(argv[++i]));
@@ -665,6 +818,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         CharacterSystem character(esm);
         GameData faceData;
         std::unique_ptr<RaceMenuAuto> race;
+        std::unique_ptr<PartidaStage> stage;
         if (plugs) {
             std::string err2;
             if (!character.load(&err2)) { std::fprintf(stderr, "error: %s\n", err2.c_str()); return 1; }
@@ -684,6 +838,12 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             h.actors = &character;
             h.character = &character;
             h.race = race.get();
+            if (staged) {
+                stage = std::make_unique<PartidaStage>(esm, faceData);
+                stage->world = &world;
+                h.combat = &stage->combat;
+                view.stage = stage.get();
+            }
             world.setHooks(h);
             world.alwaysPersuade = true;
         }
@@ -697,6 +857,11 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 std::fclose(f);
             }
             SaveHeader head;
+            // Como al continuar desde el título en las gafas: el Refugio ya está montado cuando se carga la partida
+            if (stage) {
+                if (const Record* v = esm.byEditorId("Vault101d")) stage->enter(v->formId);
+                stage->combat.tick(step);
+            }
             if (!readSaveHeader(bytes, head, &err) || !world.loadGame(bytes, &err)) {
                 std::fprintf(stderr, "no se pudo cargar %s: %s\n", loadFrom.c_str(), err.c_str());
                 return 1;
@@ -721,6 +886,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::map<std::string, int> msgSeen;
         uint32_t lastTarget = 0;
         float lastShot = -10, spin = 0;
+        uint32_t shotAt = 0, stageWeapon = 0;  // --escena
         const Quest* cg01 = db.questByEdid("CG01");
         QuestPilot pilot(esm, db, world, character);
         pilot.push = pushOn;
@@ -850,7 +1016,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     float eye[3] = {me[0], me[1], me[2] + 50.0f};
                     float dir[3] = {to[0] - eye[0], to[1] - eye[1], to[2] + 10.0f - eye[2]};
                     std::printf("[%6.2f]   (piloto) el jugador dispara a %s\n", view.t, formName(esm, target).c_str());
-                    world.playerFired(0, eye, dir);
+                    shotAt = target;
+                    if (!stage) world.playerFired(0, eye, dir);
                 }
                 return;
             }
@@ -890,7 +1057,34 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         };
         for (; view.t < total && !view.exited; view.t += step) {  // tras el final (ExitGame) no hay más partida
             if (race) race->tick(step);
+            if (stage) {
+                world.cellReady(stage->enter(world.refCell(QuestRuntime::kPlayerRef)));
+                PlayerCombatInput pi;
+                world.refPos(QuestRuntime::kPlayerRef, pi.feet);
+                std::memcpy(pi.eye, pi.feet, sizeof(pi.eye));
+                pi.eye[2] += 90;
+                pi.fight = true;
+                if (character.playerWeapon() != stageWeapon) {
+                    stageWeapon = character.playerWeapon();
+                    if (stageWeapon) stage->combat.equipPlayerWeapon(stageWeapon);
+                    else stage->combat.unequipPlayerWeapon();
+                }
+                if (shotAt && view.t - lastShot < 0.1f) {
+                    // Como con el mando: la boca del arma delante del jugador y el gatillo
+                    float at[3];
+                    world.refPos(shotAt, at);
+                    for (int k = 0; k < 3; ++k) pi.muzzle[k] = pi.eye[k] - (k == 2 ? 20.0f : 0.0f);
+                    at[2] += 6;
+                    float l = 0;
+                    for (int k = 0; k < 3; ++k) pi.aim[k] = at[k] - pi.muzzle[k], l += pi.aim[k] * pi.aim[k];
+                    for (float& v : pi.aim) v /= std::sqrt(l);
+                    pi.weaponPose = true;
+                    pi.trigger = 1;
+                }
+                stage->combat.playerInput(pi);
+            }
             world.tick(step);
+            if (stage) stage->measure(view.t, step, view.idles);
             if (plugs) {
                 character.tick(step);
                 if (character.menus().open()) {
@@ -984,6 +1178,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 if (world.playerInside(tr)) std::printf(", dentro de %s", formName(esm, tr).c_str());
             std::printf("\n");
         }
+        if (stage) stage->report();
         std::printf("al cabo de %.1f s:", view.t);
         for (const char* n : {"CG00", "CG01", "CG02", "CG03", "CG04", "CGTutorial"})
             if (const Quest* q = db.questByEdid(n))

@@ -296,6 +296,7 @@ const GpuModel* CombatVr::Impl::model(const std::string& path) {
     size_t n = 0;
     for (const f3::NifShape& sh : m.shapes) {
         if (sh.positions.empty() || sh.indices.empty() || sh.skinned) continue;
+        if (sh.startsHidden && key.find("\\weapons\\") != std::string::npos) continue;  // piezas de la recarga
         const size_t nv = sh.positions.size() / 3;
         std::vector<ModelVtx> v(nv);
         for (size_t i = 0; i < nv; ++i) {

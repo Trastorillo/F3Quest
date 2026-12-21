@@ -402,6 +402,54 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
         EsmFile esm;
         std::string err;
         if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        if (argc > 5 && std::string(argv[3]) == "--foto") {
+            // f3info armas <Data> --foto <EDID> <salida.png>: el modelo del arma, de lado
+            GameData gd;
+            EsmFile e;
+            if (!openData(dir, e, gd)) return 1;
+            const Record* r = e.byEditorId(argv[4]);
+            if (!r) { std::printf("no está %s\n", argv[4]); return 1; }
+            CellScene sc;
+            RefPlace p;
+            p.ref = 0xFF000801, p.base = r->formId;
+            addPlaced(e, gd, {p}, sc);
+            for (int k = 0; k < 3; ++k) sc.ambient[k] = 0.35f, sc.directional[k] = 0.5f;
+            sc.directionalDir[0] = 0.3f, sc.directionalDir[1] = -0.7f, sc.directionalDir[2] = 0.6f;
+            sc.fogFar = sc.fogNear = 0;
+            syncLightingGamma(sc);
+            std::vector<Image> imgs(sc.textures.size());
+            std::vector<uint8_t> buf;
+            for (size_t i = 0; i < imgs.size(); ++i)
+                if (gd.read(sc.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 512);
+            PreviewCamera cam;
+            cam.pos[0] = 12, cam.pos[1] = -42, cam.pos[2] = 4;
+            cam.heading = 0;
+            std::printf("%zu formas\n", sc.models.empty() ? size_t(0) : sc.models[0].shapes.size());
+            return renderPreview(sc, imgs, cam, 1280, 720, argv[5]) ? 0 : 1;
+        }
+        if (argc > 3 && std::string(argv[3]) == "--piezas") {
+            // f3info armas <Data> --piezas: qué formas de cada modelo de arma están escondidas al empezar (no van en la mano)
+            GameData gd;
+            EsmFile again;
+            if (!openData(dir, again, gd)) return 1;
+            int hidden = 0, bare = 0, all = 0;
+            for (const std::string& path : gd.list("meshes\\weapons\\", ".nif")) {
+                std::vector<uint8_t> buf;
+                NifModel m;
+                if (!gd.read(path, buf) || !loadNif(buf.data(), buf.size(), m)) continue;
+                size_t off = 0;
+                std::string which;
+                for (const NifShape& sh : m.shapes)
+                    if (sh.startsHidden) ++off, which += " " + sh.name;
+                ++all;
+                if (!off) continue;
+                ++hidden;
+                bare += off == m.shapes.size();
+                std::printf("%s: %zu de %zu formas escondidas:%s\n", path.c_str(), off, m.shapes.size(), which.c_str());
+            }
+            std::printf("%d modelos, %d con piezas escondidas, %d se quedarían sin nada\n", all, hidden, bare);
+            return 0;
+        }
         std::vector<std::string> names;
         for (int i = 3; i < argc; ++i) names.push_back(argv[i]);
         if (names.empty()) names = {"CG02WeapBBGun", "WeapBBGun", "Weap10mmPistol", "WeapPoliceBaton", "WeapBaseballBat"};
