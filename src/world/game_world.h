@@ -485,7 +485,9 @@ private:
     struct IdleRun { uint32_t pack = 0; size_t next = 0; float left = 0; bool done = false; };
     std::map<uint32_t, IdleRun> idleRuns_;
     std::set<uint32_t> speechIdles_;  // los que están con el gesto de una frase
-    int seatedIn(uint32_t furniture, uint32_t but);  // cuántos personajes hay sentados en ese mueble
+    int seatedIn(uint32_t furniture, uint32_t but);
+    bool playerInConversation(uint32_t but) const;  // alguien que no es but le habla al jugador, o tiene sus temas abiertos
+    float playerSeat_[3] = {0, 0, 0};  // dónde se ha sentado el jugador (se levanta al alejarse de ahí)  // cuántos personajes hay sentados en ese mueble
     void runIdles(uint32_t id, const Package& p, float dt);
     void startPackageIdle(uint32_t actor, const Package* old, const Package* now);
     struct Talk {

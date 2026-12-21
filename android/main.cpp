@@ -358,6 +358,9 @@ struct App {
     // Agacharse: el botón baja la vista lo que baja la cabeza agachada en el juego; el cuerpo se agacha al ver los
     // ojos más bajos (igual que si el jugador se agacha de verdad)
     bool crouched = false, crouchLatched = false;
+    // Sentado en un mueble de la partida: quieto en el asiento (sin gravedad, que lo subiría al asiento o a la mesa)
+    // y con la vista a la altura de alguien sentado. Se levanta al mover el stick.
+    bool sittingDown = false;
     float crouchView = 0;   // unidades del juego que se baja la vista ahora (suavizado)
     float moveVel[2] = {0, 0};  // velocidad del stick en el último fotograma (unidades/s), para las piernas
     // Agua (src/world/collision.h): nadar, bucear con la cabeza inclinada, el tipo de agua donde se está
@@ -1812,6 +1815,11 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         } else if (app.crouched) {
             drop = 50;
         }
+        if (app.sittingDown) {
+            // Los ojos de alguien sentado, unos 40 por debajo de los de pie
+            float s = app.bodyState.standEye > 0 ? std::clamp(app.bodyState.standEye / 128.0f, 0.7f, 1.3f) : 1.0f;
+            drop = std::max(drop, 40.0f * s);
+        }
         // Escala del guion (bebé) por la altura de la raza (niño)
         float viewScale = app.playerScale * (app.game.active() ? app.bodyHeight : 1.0f);
         if (viewScale < 0.99f) {
@@ -1861,6 +1869,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             dy = (fy * y + ry * x) * speed * dt;
         }
     }
+    if (app.sittingDown && (dx != 0 || dy != 0)) app.sittingDown = false;  // se levanta y anda
     app.moveVel[0] = dt > 0 ? dx / dt : 0.0f;
     app.moveVel[1] = dt > 0 ? dy / dt : 0.0f;
     // Las colisiones van donde está la cabeza (el cuerpo debajo), no en el centro de la zona de juego
@@ -1892,6 +1901,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             app.player[1] = body[1] - offY;
             app.player[2] = body[2];
         }
+    } else if (app.ready && app.loaded && dt > 0 && app.sittingDown) {
+        // Sentado: no se mueve ni cae
     } else if (app.ready && app.loaded && dt > 0) {
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
         jump(app);
@@ -1936,12 +1947,24 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         stageToWorld(app, headPos, eye);
         eye[2] = app.player[2];  // la altura se compara desde los pies
         int aimed = aimedDoor(*app.loaded, eye, app.playerYaw + headYaw);
-        if (aimed >= 0 && aimed != app.aimedDoor) haptic(app, 0.25f, 30);  // aviso suave: se puede usar
-        app.aimedDoor = aimed;
-        // Objetos de la partida que se activan (el libro de CG01): si no se mira una puerta
-        uint32_t usable = aimed < 0 ? app.game.aimedUsable(eye, app.playerYaw + headYaw) : 0;
+        // Objetos de la partida que se activan (el libro de CG01) y personas
+        uint32_t usable = app.game.aimedUsable(eye, app.playerYaw + headYaw);
+        // Puerta y persona a la vez: la más cercana. Antes ganaba siempre la puerta (llega más lejos), y no se podía
+        // hablar con quien estaba junto a una, como Butch en el pasillo del examen
+        if (aimed >= 0 && usable) {
+            const f3::Door& d = app.loaded->scene.doors[size_t(aimed)];
+            const float* c = d.placement >= 0 ? app.loaded->scene.placements[size_t(d.placement)].center : d.pos;
+            float u[3];
+            if (app.game.world() && app.game.world()->refPos(usable, u) &&
+                std::hypot(u[0] - eye[0], u[1] - eye[1]) < std::hypot(c[0] - eye[0], c[1] - eye[1]))
+                aimed = -1;
+            else
+                usable = 0;
+        }
         if (usable && usable != app.aimedUsable) haptic(app, 0.25f, 30);
         app.aimedUsable = usable;
+        if (aimed >= 0 && aimed != app.aimedDoor) haptic(app, 0.25f, 30);  // aviso suave: se puede usar
+        app.aimedDoor = aimed;
         app.game.setAim(aimed >= 0 ? app.loaded->scene.doors[size_t(aimed)].refId : usable);
         bool pressed = usePressed;
         if (pressed && !app.useLatched && aimed >= 0) useDoor(app, app.loaded->scene.doors[size_t(aimed)]);
@@ -2789,7 +2812,14 @@ void connectGame(App& app) {
         if (f && a && app.gameData) f3::furnitureSeat(*app.esm, *app.gameData, f, a, pos, rot, kf, place);
     };
     app.game.onSit = [&app](uint32_t ref, uint32_t furniture) {
-        if (ref == 0x14) return;
+        if (ref == 0x14) {
+            app.sittingDown = furniture != 0;
+            if (app.sittingDown) {
+                app.player[2] = app.cine.pos[2];  // el suelo bajo el asiento (onMovePlayer lo ha subido a lo que pisa)
+                app.velZ = 0;
+            }
+            return;
+        }
         f3::GameWorld* w = app.game.world();
         if (!furniture) {
             // Se levanta: la de salir, desde la postura de sentado

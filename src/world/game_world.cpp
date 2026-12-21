@@ -543,8 +543,9 @@ void GameWorld::setPlayerPos(const float pos[3], float yaw) {
     // Sentado: se levanta en cuanto se aleja del mueble (anda con el stick)
     if (p.sittingOn)
         if (RefState* f = ref(p.sittingOn)) {
-            float dx = pos[0] - f->pos[0], dy = pos[1] - f->pos[1];
-            if (dx * dx + dy * dy > 60.0f * 60.0f) {
+            (void)f;
+            float dx = pos[0] - playerSeat_[0], dy = pos[1] - playerSeat_[1];
+            if (dx * dx + dy * dy > 40.0f * 40.0f) {
                 p.sittingOn = 0;
                 log("  el jugador se levanta");
             }
@@ -1261,8 +1262,14 @@ bool GameWorld::defaultActivate(uint32_t id) {
             if (RefState* o = ref(oid); o && o->sittingOn == id) return false;  // ocupado
         RefState& p = player();
         p.sittingOn = id;
+        // En el asiento, no en el centro del mueble: el del pupitre del examen está a un lado, y desde el centro el
+        // jugador acababa de pie encima de la mesa
         std::memcpy(p.pos, s->pos, sizeof(p.pos));
         p.rot[2] = s->rot[2];
+        float seatRot[3] = {0, 0, s->rot[2]};
+        view_.seat(QuestRuntime::kPlayerRef, id, seatedIn(id, QuestRuntime::kPlayerRef), p.pos, seatRot);
+        p.rot[2] = seatRot[2];
+        std::memcpy(playerSeat_, p.pos, sizeof(playerSeat_));
         log("  el jugador se sienta en " + name(id));
         view_.movePlayer(p.cell, cellName(p.cell), p.pos, p.rot[2]);
         view_.sit(QuestRuntime::kPlayerRef, id);
@@ -1948,6 +1955,12 @@ bool GameWorld::inScene(uint32_t actor) {
     return false;
 }
 
+bool GameWorld::playerInConversation(uint32_t but) const {
+    for (const Talk& t : talks_)
+        if (t.speaker != but && (t.target == QuestRuntime::kPlayerRef || t.speaker == QuestRuntime::kPlayerRef)) return true;
+    return conversation_ && conversation_ != but && menuOpen();
+}
+
 int GameWorld::seatedIn(uint32_t furniture, uint32_t but) {
     int n = 0;
     for (uint32_t id : actors_)
@@ -2419,6 +2432,12 @@ void GameWorld::runPackages(float dt) {
                     break;
                 for (const Talk& k : talks_)
                     if (k.speaker == to) to = 0;  // el otro está hablando: luego
+                // Mientras el jugador habla con otro, nadie empieza a hablar (ni con él ni con un tercero): se oían varios
+                // a la vez, como si el jugador hablara con todos. Esperan a que acabe.
+                if (to && playerInConversation(id)) {
+                    a->waitLeft = std::max(a->waitLeft, 1.0f);
+                    break;
+                }
                 if (!to) break;
                 a->packageTalked = true;
                 if (!a->sittingOn) a->rot[2] = std::atan2(tx, ty);

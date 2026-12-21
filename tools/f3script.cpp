@@ -782,6 +782,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::vector<std::string> preferButtons;
         float stuckAfter = 300;
         std::vector<std::pair<std::string, int>> setFirst;
+        std::vector<std::pair<float, std::string>> activations;  // --activar EDID segundo: el jugador lo activa en ese momento
         std::string until = "CG02";  // se para cuando se hace SetStage <until> 0
         for (int i = 3; i < argc; ++i) {
             if (std::string(argv[i]) == "--mujer") female = true;
@@ -803,6 +804,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 }
             }
             else if (std::string(argv[i]) == "--hasta" && i + 1 < argc) until = argv[++i];
+            else if (std::string(argv[i]) == "--activar" && i + 2 < argc) activations.push_back({float(std::atof(argv[i + 2])), argv[i + 1]}), i += 2;
         }
         PartidaView view(esm, argv[2]);
         GameWorld world(esm, db, view);
@@ -1056,6 +1058,17 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             }
         };
         for (; view.t < total && !view.exited; view.t += step) {  // tras el final (ExitGame) no hay más partida
+            for (auto& [when, edid] : activations)
+                if (when >= 0 && view.t >= when) {
+                    when = -1;
+                    const Record* r = esm.byEditorId(edid);
+                    float me[3] = {0, 0, 0}, it[3] = {0, 0, 0};
+                    world.refPos(QuestRuntime::kPlayerRef, me);
+                    if (r) world.refPos(r->formId, it);
+                    const bool ok = r && world.activate(r->formId);
+                    std::printf("[%6.2f]   (prueba) el jugador activa %s a %.0f unidades: %s\n", view.t, edid.c_str(),
+                                std::hypot(it[0] - me[0], it[1] - me[1]), ok ? "sí" : "NO");
+                }
             if (race) race->tick(step);
             if (stage) {
                 world.cellReady(stage->enter(world.refCell(QuestRuntime::kPlayerRef)));

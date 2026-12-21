@@ -278,6 +278,25 @@ bool furnitureSeat(const EsmFile& esm, const GameData& data, uint32_t furniture,
         // La marca es donde se pone de pie antes de sentarse, mirando al asiento: de lado (11 y 12), por detrás (13) o
         // por delante (14). El asiento está a un paso fijo. Los taburetes (15 en adelante) van con otra medida.
         float x = m.offset[0], y = m.offset[1], face = m.heading;
+        // No todo es sentarse: 17 en el suelo, 18 atado a una silla, 19 apoyado en la pared y 22 de pie haciendo algo
+        // (la barra, una pizarra, un fogón). Antes todos iban sentados en un taburete invisible.
+        const std::string dir0 = "meshes\\characters\\_male\\idleanims\\";
+        auto other = [&](const char* pose, const char* in, const char* out) {
+            const float c = std::cos(rot[2]), s = std::sin(rot[2]);
+            pos[0] += c * x + s * y;
+            pos[1] += -s * x + c * y;
+            pos[2] += m.offset[2];
+            rot[0] = rot[1] = 0;
+            rot[2] = std::remainder(rot[2] + face, 6.2831853f);
+            kf = pose && *pose ? dir0 + pose : std::string();
+            if (enter) *enter = in && *in ? dir0 + in : std::string();
+            if (exit) *exit = out && *out ? dir0 + out : std::string();
+            return true;
+        };
+        if (m.id == 17) return other("sitfloordynamicidle.kf", "sitfloorenter.kf", "sitfloorexit.kf");
+        if (m.id == 18) return other("dynamicidle_restrainedsit.kf", "restrainedsitenter.kf", "restrainedsitexit.kf");
+        if (m.id == 19) return other("dynamicidle_walllean.kf", "wallfrontentry.kf", "wallfrontexit.kf");
+        if (m.id >= 20) return other("", "", "");
         const bool stool = m.id >= 15;
         if (!stool) {
             const float step = m.id == 11 || m.id == 12 ? 51.5f : 54.5f;
