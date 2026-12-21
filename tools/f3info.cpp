@@ -21,6 +21,7 @@
 #include "data/game_files.h"
 #include "data/nif.h"
 #include "preview.h"
+#include "world/menu_tiles.h"
 #include "world/cell.h"
 #include "world/actor.h"
 #include "world/collision.h"
@@ -58,6 +59,39 @@ int main(int argc, char** argv) {
     auto t0 = std::chrono::steady_clock::now();
     auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     if (int r = soundCommand(argc, argv); r >= 0) return r;
+    if (cmd == "titulo") {
+        // titulo <Data> <salida>: el arranque y el menú de inicio, a <salida>_*.png
+        if (argc < 4) return usage();
+        std::string dir = argv[2], out = argv[3];
+        EsmFile esm;
+        GameData data;
+        if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+        for (const char* n : {"Misc", "Textures"}) {
+            auto a = std::make_unique<BsaArchive>();
+            if (!a->open(dir + "/Fallout - " + n + ".bsa", &err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+            data.addArchive(std::move(a));
+        }
+        StartMenuView view(data, menuSlides(esm, data));
+        if (!view.load(&err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+        auto shot = [&](const char* name, const StartMenuView::State& s) {
+            std::vector<uint8_t> px, rgb;
+            auto t = std::chrono::steady_clock::now();
+            view.render(s, px);
+            std::printf("%s: %.0f ms\n", name, 1000 * std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count());
+            for (size_t i = 0; i < px.size(); ++i) if (i % 4 != 3) rgb.push_back(px[i]);
+            writePng(out + "_" + name + ".png", MenuDoc::kW, MenuDoc::kH, rgb);
+        };
+        StartMenuView::State s;
+        s.page = StartMenuView::Page::kLogo;
+        shot("logo0", s); s.logo = 1; shot("logo1", s); s.logo = 2; shot("logo2", s);
+        s.page = StartMenuView::Page::kMain;
+        s.items = {"Continuar", "Nueva", "Cargar", "Ajustes", "Cr\xC3\xA9" "ditos", "Salir"};
+        shot("menu", s);
+        s.page = StartMenuView::Page::kLoad; s.slide = 3; s.selected = 1;
+        s.items = {"Refugio 101 N1 20/12 15:00", "Megat\xC3\xB3n, se\xC3\xB1" "al N4 19/12 22:10"};
+        shot("cargar", s);
+        return 0;
+    }
 
     if (cmd == "bsa" || cmd == "extract" || cmd == "checkbsa") {
         BsaArchive bsa;

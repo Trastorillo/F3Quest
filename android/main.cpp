@@ -695,7 +695,7 @@ std::vector<std::pair<std::string, std::string>> saveListAtStart(App& app) {
 // Ajustes -> la pantalla 2D (carpeta Data, giro, postura); Salir -> se cierra la app.
 void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
     if (!app.title.hasData() && app.esm && app.gameData) {
-        app.title.setData(*app.esm, *app.gameData);
+        app.title.setData(*app.esm, app.gameData);
         int fd = javaOpen(app, "Credits.txt");
         if (FILE* f = fd >= 0 ? fdopen(fd, "rb") : nullptr) {
             std::string text;

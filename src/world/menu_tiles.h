@@ -1,0 +1,100 @@
+// Menús del juego: lee los XML de menus\ de la copia del jugador (tiles con rasgos que se calculan unos a partir de
+// otros), sus fuentes .fnt/.tex y sus texturas, y pinta el resultado en un lienzo RGBA. Aquí no hay ningún diseño:
+// posiciones, tamaños, letra y dibujos salen de esos ficheros. Sin GL: sirve igual en las gafas y en el PC.
+#pragma once
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "data/dds.h"
+
+namespace f3 {
+class GameData;
+
+struct MenuOp {
+    std::string op, src, trait, text;
+    std::vector<MenuOp> sub;
+};
+
+struct MenuTile {
+    std::string type, name;
+    MenuTile* parent = nullptr;
+    std::vector<std::unique_ptr<MenuTile>> kids;
+    std::map<std::string, MenuOp> traits;
+    std::map<std::string, int> busy;  // rasgos que se están calculando (corta los ciclos)
+    MenuTile* find(const std::string& wanted);  // por nombre, él o sus descendientes
+};
+
+// UTF-8 -> Windows-1252, que es como están numeradas las letras de las fuentes (á, ñ, ¿... incluidas)
+std::string utf8ToCp1252(const std::string& s);
+
+class MenuDoc {
+public:
+    static constexpr int kW = 1280, kH = 960;  // pantalla 4:3 en las unidades de los menús
+    explicit MenuDoc(const GameData& data) : data_(data) {}
+    // path: dentro de menus\, p. ej. "options\\start_menu.xml"
+    bool load(const std::string& path, std::string* error = nullptr);
+    MenuTile* find(const std::string& name) { return root_ ? root_->find(name) : nullptr; }
+    // Copia de una <template> del menú como hijo de parent. nullptr si no está
+    MenuTile* instance(const std::string& templ, MenuTile* parent);
+    void removeKids(MenuTile* parent, const std::string& name);
+    static void set(MenuTile* t, const std::string& trait, float v);
+    static void set(MenuTile* t, const std::string& trait, const std::string& v);
+    float number(MenuTile* t, const std::string& trait);
+    std::string string(MenuTile* t, const std::string& trait);
+
+    // El menú entero encima de out (kW x kH, RGBA)
+    void draw(std::vector<uint8_t>& out);
+    // Una textura del juego estirada a toda la pantalla / una línea de texto suelta con una de sus fuentes
+    bool drawTexture(std::vector<uint8_t>& out, const std::string& path);
+    void drawText(std::vector<uint8_t>& out, int font, float x, float y, const std::string& cp1252);
+    float textWidth(int font, const std::string& cp1252);
+    float lineHeight(int font);
+
+private:
+    struct Value { float n = 0; std::string s; bool str = false; };
+    struct Glyph { float u0, v0, u1, v1, w, h, left, right, ascent; };
+    struct Font { Glyph g[256]; int w = 0, h = 0; float ascent = 0, height = 0; std::vector<uint8_t> px; };
+    bool parse(const std::string& xml, MenuTile* into, int depth);
+    Value trait(MenuTile* t, const std::string& name);
+    Value operand(MenuTile* t, const MenuOp& op);
+    Value literal(const std::string& s) const;
+    MenuTile* source(MenuTile* t, const std::string& src);
+    const Image* texture(const std::string& file);
+    const Font* font(int id);
+    void text(std::vector<uint8_t>& out, const Font& f, float x, float y, const std::string& s, const float rgb[3], float a);
+
+    const GameData& data_;
+    std::unique_ptr<MenuTile> root_, globals_;
+    std::map<std::string, std::unique_ptr<MenuTile>> templates_;
+    std::map<std::string, Image> images_;
+    std::string lastFull_;
+    std::map<int, std::unique_ptr<Font>> fonts_;
+};
+
+// Menú de inicio (options\start_menu.xml) sobre las ilustraciones de carga de la copia del jugador
+class StartMenuView {
+public:
+    enum class Page { kLogo, kMain, kLoad, kCredits };
+    struct State {
+        Page page = Page::kMain;
+        int logo = 0, slide = 0, selected = 0, first = 0;
+        std::vector<std::string> items;  // UTF-8
+    };
+    static constexpr int kLogos = 3, kRows = 9, kCreditRows = 20;
+    // slides: texturas de fondo (los ICON de los LSCR del ESM)
+    StartMenuView(const GameData& data, std::vector<std::string> slides) : doc_(data), slides_(std::move(slides)) {}
+    bool load(std::string* error = nullptr) { return doc_.load("options\\start_menu.xml", error); }
+    void render(const State& s, std::vector<uint8_t>& out);
+
+private:
+    MenuDoc doc_;
+    std::vector<std::string> slides_;
+};
+
+class EsmFile;
+std::vector<std::string> menuSlides(const EsmFile& esm, const GameData& data);
+
+}  // namespace f3

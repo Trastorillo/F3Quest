@@ -1,18 +1,19 @@
-// Pantalla de título al abrir la app, como el menú principal del juego: Continuar, Nueva, Cargar, Ajustes,
-// Créditos y Salir. Todo lo que se ve sale de la copia del jugador al vuelo: los rótulos son los GMST de su
-// Fallout3.esm (sContinue, sNew...), la imagen del título es su textures\interface\shared\title.dds y la música
-// su Music\Special\MainTitle.mp3. Ni el APK ni el repositorio llevan nada del juego.
+// Arranque y menú de inicio en las gafas: los rótulos de las compañías y options\\start_menu.xml, con las fuentes, las
+// texturas y la música de la copia del jugador (src/world/menu_tiles.h los lee y los pinta). Del motor solo son las
+// palabras de las opciones, en español: en el juego vienen del ejecutable, no de los datos.
 #pragma once
 #include <GLES3/gl3.h>
 #include <openxr/openxr.h>
 
 #include <functional>
+#include <future>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "vr_text.h"
+#include "world/menu_tiles.h"
 
 namespace f3 {
 class EsmFile;
@@ -28,7 +29,7 @@ public:
     bool active() const { return open_; }
     void close();
     // En cuanto estén el ESM y los BSA: rótulos e imagen del título de los datos del jugador
-    void setData(const f3::EsmFile& esm, f3::GameData& data);
+    void setData(const f3::EsmFile& esm, std::shared_ptr<f3::GameData> data);
     bool hasData() const { return haveData_; }
     // Texto de los créditos (Data\Credits.txt de la copia del jugador), si se puede leer
     void setCredits(std::string text);
@@ -41,12 +42,8 @@ public:
     void initGl();
     void draw(const float eyeVp[16]);
 
-    // Rótulos (públicos para la prueba en el PC: f3info titulo)
-    static std::string gmstString(const f3::EsmFile& esm, const char* edid);
-    const vrtext::Canvas& canvas() { redraw(); return canvas_; }
-
 private:
-    enum class Page { kMain, kLoad, kCredits };
+    using Page = f3::StartMenuView::Page;
     void redraw();
     std::vector<int> mainItems() const;  // índices de kMainKeys que se ven (sin partidas no hay Continuar ni Cargar)
 
@@ -57,11 +54,13 @@ private:
     bool anchored_ = false;
     float anchor_[3] = {0, 0, 0}, yaw_ = 0;
     std::vector<std::pair<std::string, std::string>> saves_;
-    std::string labels_[6];
-    std::string loadTitle_;
+    std::shared_ptr<f3::GameData> data_;
     std::vector<std::string> credits_;
-    int titleW_ = 0, titleH_ = 0;
-    std::vector<uint8_t> title_;  // RGBA de title.dds
+    std::shared_ptr<f3::StartMenuView> view_;
+    std::future<std::vector<uint8_t>> drawing_;  // se pinta en otro hilo: no se pierden fotogramas en las gafas
+    int logo_ = 0, slide_ = 0;
+    double pageTime_ = 0;  // reloj (s) del último rótulo o ilustración
+    bool shown_ = false;
     Choice choice_ = Choice::kNone;
     std::string choiceSave_;
     vrtext::Canvas canvas_;
