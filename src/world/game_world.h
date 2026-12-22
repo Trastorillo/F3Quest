@@ -448,6 +448,7 @@ private:
         float evalTimer = 0;
         // Puertas
         bool open = false, locked = false;
+        bool lockable = false;      // trae cerradura en el ESM (XLOC)
         bool inaccessible = false;  // de adorno (indicador 0x100 de su REFR): no la abre nadie, detrás no hay nada
         bool parentOnly = false;    // XAPD 1: solo la activa su padre (XAPR), no el jugador
         uint32_t lockKey = 0;
@@ -592,6 +593,7 @@ private:
         std::set<uint32_t> jammed, hacked, failedSpeech;  // cerraduras y terminales inservibles; pirateados; retos fallados
         std::map<uint32_t, int> broadcast;           // emisora -> emite o no (SetBroadcastState)
         std::map<uint32_t, std::pair<int, float>> dropped;  // lo que ha soltado el jugador: cuántos y en qué estado
+        uint32_t guestCell = 0;                      // celda donde una partida de antes dejó encerrado al jugador
         uint32_t station = 0, outsideWorld = 0;      // radio; último sitio del exterior donde ha estado
         float outsidePos[3] = {0, 0, 0};
         template <class A>
@@ -670,7 +672,22 @@ private:
     float sfxFadeSeconds_ = 0;
     float quiet_ = 0;  // segundos con una conversación abierta en la que nadie dice nada
     bool sleeping_ = false;
-    bool scheduleOk(const Package& p);
+    bool scheduleOk(const Package& p) { return scheduleOk(p, hour()); }
+    bool scheduleOk(const Package& p, double atHour);
+    // Cerraduras y quién las maneja (world_doors.cpp)
+    uint32_t lockRef(uint32_t id);  // la referencia que lleva la cerradura: ella o la otra hoja de la puerta
+    std::vector<uint32_t> loadDoorsOf(uint32_t cell);
+    std::vector<uint32_t> doorsKeptBy(uint32_t actor, uint32_t cell);
+    void keepDoors(uint32_t actor, uint32_t cell, bool lock, bool force);
+    void packageDoors(uint32_t actor, const Package* old, const Package* now);
+    uint32_t packageCell(uint32_t actor, const Package& p);
+    void keeperDay(uint32_t actor);
+    void updateKeepers(bool arriving);
+    bool staysForPlayer(uint32_t actor, uint32_t pick);
+    void freeTrappedPlayer();
+    std::vector<uint32_t> keepers_;  // persistentes con algún paquete que abre o cierra puertas
+    int keeperHour_ = -1;
+    bool arriving_ = false, oldLocks_ = false;  // el jugador está entrando; partida de antes de compartir cerraduras
     void indexActors();
     void settleArrivals(uint32_t space);
     bool packagePlace(RefState& a, const Package& p, uint32_t& cell, float pos[3], float& radius);

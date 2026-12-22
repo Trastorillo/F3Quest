@@ -45,6 +45,7 @@ add_library(f3data STATIC
     src/world/character_effects.cpp
     src/world/character_crime.cpp
     src/world/world_crime.cpp
+    src/world/world_doors.cpp
     src/world/effects.cpp
     src/world/player_menus.cpp
     src/world/world_player.cpp
@@ -99,5 +100,5 @@ endif()
 
 # Órdenes de f3info para los exteriores
 if(NOT ANDROID)
-    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3piloto.cpp tools/f3nav.cpp tools/f3idle.cpp tools/f3personaje.cpp tools/f3sistemas.cpp tools/f3combat.cpp tools/f3armas.cpp tools/f3info_facegen.cpp tools/f3companeros.cpp tools/f3caida.cpp tools/f3criaturas.cpp tools/f3correr.cpp tools/f3cruzar.cpp tools/f3pipboy.cpp)
+    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3piloto.cpp tools/f3nav.cpp tools/f3idle.cpp tools/f3personaje.cpp tools/f3sistemas.cpp tools/f3combat.cpp tools/f3armas.cpp tools/f3info_facegen.cpp tools/f3companeros.cpp tools/f3caida.cpp tools/f3criaturas.cpp tools/f3correr.cpp tools/f3cruzar.cpp tools/f3pipboy.cpp tools/f3tienda.cpp)
 endif()

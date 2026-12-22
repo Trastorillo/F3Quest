@@ -74,7 +74,7 @@ uint32_t GameWorld::merchantStock(uint32_t merchant) {
     return box ? box : merchant;
 }
 
-bool GameWorld::jammed(uint32_t id) { return x_.jammed.count(id) != 0; }
+bool GameWorld::jammed(uint32_t id) { return x_.jammed.count(lockRef(id)) != 0; }
 
 void GameWorld::lockPicked(uint32_t id) {
     const int level = lockLevel(id);
@@ -86,6 +86,7 @@ void GameWorld::lockPicked(uint32_t id) {
 }
 
 void GameWorld::lockBroken(uint32_t id) {
+    id = lockRef(id);
     x_.jammed.insert(id);
     log("  " + name(id) + ": la cerradura queda inservible");
 }

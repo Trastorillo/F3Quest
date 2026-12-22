@@ -32,7 +32,8 @@ namespace f3 {
 // repartir y radio
 // 6: imagen de las celdas, mallas apagadas y el Megatón del horizonte
 // 7: delitos del personaje; 8: postura de los muertos que cayeron con física
-constexpr uint32_t kSaveVersion = 8;
+// 9: la cerradura de una puerta con destino vale para sus dos hojas
+constexpr uint32_t kSaveVersion = 9;
 
 class SaveWriter {
 public:

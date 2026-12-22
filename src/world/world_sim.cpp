@@ -33,9 +33,9 @@ float flat(const float* a, const float* b) { return std::hypot(a[0] - b[0], a[1]
 
 // ---------------------------------------------------------------- horarios
 
-bool GameWorld::scheduleOk(const Package& p) {
+bool GameWorld::scheduleOk(const Package& p, double atHour) {
     if (p.startHour >= 0) {
-        double d = hour() - p.startHour;
+        double d = atHour - p.startHour;
         if (d < 0) d += 24;
         if (d >= (p.duration > 0 ? p.duration : 24)) return false;
     }
@@ -133,6 +133,8 @@ void GameWorld::indexActors() {
         const std::vector<uint32_t>& list = packs(base);
         if (list.empty()) continue;
         ++n;
+        if (std::any_of(list.begin(), list.end(), [&](uint32_t pid) { const Package* p = package(pid); return p && (p->flags & 0x1F8); }))
+            keepers_.push_back(r.formId);
         std::set<uint32_t> places{spaceOfRecord(&r)};
         for (uint32_t pid : list) {
             const Package* p = package(pid);
@@ -202,6 +204,7 @@ void GameWorld::runAway(float dt) {
     if (awayTimer_ < 5 || inCharGen_) return;
     const float passed = awayTimer_;
     awayTimer_ = 0;
+    if (int(hour()) != keeperHour_) updateKeepers(false);
     const std::vector<uint32_t> list(away_.begin(), away_.end());
     for (uint32_t id : list) {
         RefState* a = ref(id);
@@ -547,11 +550,12 @@ void GameWorld::notePlayed(uint32_t note) {
 }
 
 int GameWorld::lockLevel(uint32_t id) {
-    RefState* s = ref(id);
+    RefState* s = ref(lockRef(id));
     return s && s->locked ? std::max<int>(1, s->lockDiff) : 0;
 }
 
 void GameWorld::unlock(uint32_t id) {
+    id = lockRef(id);
     RefState* s = ref(id);
     if (!s || !s->locked) return;
     s->locked = false;
@@ -561,6 +565,7 @@ void GameWorld::unlock(uint32_t id) {
 
 // Algo cerrado que el jugador intenta abrir: con su llave; si no, a forzarla. true si ya está abierto.
 bool GameWorld::tryLock(uint32_t id) {
+    id = lockRef(id);
     RefState* s = ref(id);
     if (!s || !s->locked) return true;
     if (s->lockKey && hooks_.actors->itemCount(QuestRuntime::kPlayerRef, s->lockKey) > 0) {
@@ -731,6 +736,7 @@ void GameWorld::passTime(double hours, bool sleeping) {
         for (uint32_t id : came) addHere(id);
         syncView(came);
     }
+    updateKeepers(false);
     log("  pasan " + std::to_string(int(hours + 0.5)) + " horas: son las " + std::to_string(int(hour())));
 }
 

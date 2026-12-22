@@ -304,7 +304,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"PipBoyRadioOff", DO(k.w.tune(0))},
         // SetNPCRadio encendida emisora: el personaje suena como una radio de esa emisora (GNRBroadcastEffect)
         {"SetNPCRadio", DO(if (k.on(0) && k.form(1)) k.w.npcRadio_[k.t] = k.form(1); else k.w.npcRadio_.erase(k.t))},
-        {"GetLockLevel", FN(k.T && k.T->locked ? k.T->lockDiff : 0)},
+        {"GetLockLevel", FN(k.w.lockLevel(k.t))},
         {"SetDestroyed", DO(toggle(k.w.x_.destroyed, k.t, k.on(0)))},
         {"DamageObject", DO(k.w.damageObject(k.t, float(k.num(0))))},
         {"GetDestroyed", FN(k.w.x_.destroyed.count(k.t))},

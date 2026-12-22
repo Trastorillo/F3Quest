@@ -185,7 +185,7 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
             s.teleport = rd32(sr.data);
             for (int i = 0; i < 6; ++i) s.teleportPos[i] = rdf(sr.data + 4 + i * 4);
         } else if (sr.type == fourcc("XLOC") && sr.size >= 8) {  // cerradura: nivel, llave
-            s.locked = true;
+            s.locked = s.lockable = true;
             s.lockDiff = sr.data[0];
             s.lockKey = rd32(sr.data + 4);
         } else if (sr.type == fourcc("XAPD") && sr.size >= 1) s.parentOnly = (sr.data[0] & 1) != 0;
@@ -428,6 +428,8 @@ void GameWorld::enterCell(uint32_t cell) {
     for (uint32_t id : hereRefs_)  // cuándo se ha dejado cada celda, para restablecerlas
         if (RefState* s = ref(id); s && !s->placed && !here(*s)) x_.cellLeft[s->homeCell] = daysPassed();
     if (moving) before.insert(hereRefs_.begin(), hereRefs_.end());
+    if (x_.guestCell != cell) x_.guestCell = 0;  // ha salido: ya no es un encerrado
+    arriving_ = !restoring_;
     settleArrivals(world ? world : cell);
     hereRefs_.clear();
     scripted_.clear();
@@ -465,6 +467,10 @@ void GameWorld::enterCell(uint32_t cell) {
         for (std::vector<uint32_t>* v : {&hereRefs_, &scripted_, &actors_})
             v->erase(std::remove_if(v->begin(), v->end(), gone), v->end());
     }
+    arriving_ = false;
+    if (oldLocks_ || (!restoring_ && !moving)) updateKeepers(true);
+    if (oldLocks_) freeTrappedPlayer();
+    oldLocks_ = false;
     // Las que han llegado con MoveTo desde otra celda (o las de PlaceAtMe)
     std::vector<uint32_t> arrived;
     for (auto& [id, s] : refs_)
@@ -1708,11 +1714,6 @@ const std::map<uint32_t, std::vector<GameWorld::DoorLink>>& GameWorld::doorGraph
     return doorGraph_;
 }
 
-bool GameWorld::doorLocked(uint32_t door) {
-    RefState* s = ref(door);
-    return s && s->locked;
-}
-
 uint32_t GameWorld::doorToward(uint32_t cell) {
     uint32_t w = worldOfCell(cell);
     return doorBetween(spaceOf(player()), w ? w : cell, player().pos);
@@ -1827,8 +1828,8 @@ std::string GameWorld::useText(uint32_t id) {
     std::string out = std::string(verb) + (what.empty() ? "" : " " + what);
     if (isItem(id) && s->count > 1) out += " (" + std::to_string(s->count) + ")";
     if (s->inaccessible) return (what.empty() ? "Puerta" : what) + " [inaccesible]";
-    if (s->locked) {
-        const int d = s->lockDiff;
+    if (const RefState* k = ref(lockRef(id)); k->locked) {
+        const int d = k->lockDiff;
         out += d == 255 ? " [cerrado: falta la llave]"
                         : std::string(" [cerrado: ") + (d >= 100 ? "muy difícil" : d >= 75 ? "difícil" : d >= 50 ? "normal" : d >= 25 ? "fácil" : "muy fácil") + "]";
     }
@@ -2111,7 +2112,11 @@ void GameWorld::evaluatePackage(uint32_t actor) {
                 break;
             }
         }
-    if (pick == a->current) return;
+    if (pick != a->current && staysForPlayer(actor, pick)) pick = a->current;
+    if (pick == a->current) {
+        if (const Package* p = package(pick)) packageDoors(actor, p, p);
+        return;
+    }
     uint32_t old = a->current;
     a->current = pick;
     a->packageDone = false;
@@ -2130,6 +2135,7 @@ void GameWorld::evaluatePackage(uint32_t actor) {
             if (here(*a)) view_.sit(actor, 0);
         }
     }
+    packageDoors(actor, package(old), package(pick));
     log("  " + name(actor) + ": paquete " + (pick ? name(pick) : std::string("ninguno")));
     if (const Package* op = package(old)) rt_.runResultScript(op->change, actor, name(old) + " (al cambiar)");
     if (RefState* b = ref(actor); old && b && b->script) rt_.runObjectScript(actor, b->script, kBlockOnPackageChange, 0, old);
@@ -2748,7 +2754,7 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "GetIsCurrentPackage") return T && T->current == argForm(c, 0);
     // 1 abierta, 3 cerrada; también muebles y activadores con animación de abrir (el escritorio del supervisor)
     if (f == "GetOpenState") return T ? (T->open ? 1 : 3) : 0;
-    if (f == "GetLocked") return T && T->locked;
+    if (f == "GetLocked") return T && doorLocked(t);
     if (f == "GetScale") return t == QuestRuntime::kPlayerRef ? scale_ : 1;
     if (f == "GetObjectiveCompleted") return (double)objectivesDone_.count({argForm(c, 0), uint32_t(argNum(c, 1))});
     if (f == "GetButtonPressed") {
@@ -2943,8 +2949,11 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "Lock" || f == "Unlock") {
-        if (T) T->locked = f == "Lock";
-        if (T && f == "Lock" && !c.args.empty()) T->lockDiff = uint8_t(argNum(c, 0));
+        if (RefState* k = T ? ref(lockRef(t)) : nullptr) {
+            k->locked = f == "Lock";
+            x_.pickedLocks.erase(k->ref);
+            if (k->locked && !c.args.empty()) k->lockDiff = uint8_t(argNum(c, 0));
+        }
         return 0;
     }
     if (f == "SetScale") {

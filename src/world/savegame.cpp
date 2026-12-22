@@ -400,6 +400,7 @@ void GameWorld::Extras::persist(A& a) {
     if (a.version >= 3) io(a, objectHealth, inTrigger);
     if (a.version >= 4) io(a, jammed, hacked, failedSpeech, broadcast, dropped, station, outsideWorld, outsidePos);
     if (a.version >= 6) io(a, cellImageSpace, navOff, lodApocalypse);
+    if (a.version >= 9) io(a, guestCell);
 }
 
 template <class A>
@@ -570,7 +571,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         SaveReader r(s.data, s.size);
         r.version = s.version;
         if (s.tag == kQust) rt_.persist(r);
-        else if (s.tag == kWrld) persist(r);
+        else if (s.tag == kWrld) persist(r), oldLocks_ = r.version < 9;
         else if (s.tag == fourcc("CMPN")) persistCompanions(r);
         else if (s.tag == kChar) hooks_.actors->load(r);
         else if (s.tag == kCmbt) hooks_.combat->load(r);
