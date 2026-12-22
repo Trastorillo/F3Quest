@@ -40,7 +40,11 @@ def main():
         f"-DCMAKE_TOOLCHAIN_FILE={NDK / 'build' / 'cmake' / 'android.toolchain.cmake'}",
         "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-29", "-DCMAKE_BUILD_TYPE=Release")
     run(CMAKE / f"cmake{EXE}", "--build", native)
-    so = native / "android" / "libf3quest.so"
+    # Sin símbolos de depuración: ocupan mucho y llevan las rutas del PC que compila. La de build-android los conserva
+    host = "windows-x86_64" if os.name == "nt" else "darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64"
+    so = OUT / "libf3quest.so"
+    run(NDK / "toolchains" / "llvm" / "prebuilt" / host / "bin" / f"llvm-strip{EXE}", "--strip-unneeded",
+        "-o", so, native / "android" / "libf3quest.so")
 
     # 2. Java -> DEX
     classes = OUT / "classes"
