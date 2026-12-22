@@ -512,6 +512,16 @@ void GameWorld::syncView(const std::vector<uint32_t>& refs) {
             if (r && on != initiallyEnabled(esm_, *r)) view_.enableRef(id, on);
         }
         if (!in) continue;
+        // Ya sentado (partida cargada, o se vuelve a la celda): el sitio y el giro salen otra vez del mueble, no de lo
+        // guardado. Si no, una partida guardada con un arreglo de muebles anterior (Butch mirando a la pared) lo
+        // seguía teniendo mal.
+        if (s.actor && s.sittingOn && id != QuestRuntime::kPlayerRef)
+            if (const RefState* f = ref(s.sittingOn); f && f->baseType == fourcc("FURN")) {
+                std::memcpy(s.pos, f->pos, sizeof(s.pos));
+                s.rot[2] = f->rot[2];
+                view_.seat(id, s.sittingOn, seatedIn(s.sittingOn, id), s.pos, s.rot);
+                log("  " + name(id) + " sigue en " + name(s.sittingOn));
+            }
         if (!native) {
             if (s.enabled) view_.placed(id, s.base, s.pos, s.rot);
         } else if (std::memcmp(s.pos, s.homePos, sizeof(s.pos)) || std::memcmp(s.rot, s.homeRot, sizeof(s.rot))) {

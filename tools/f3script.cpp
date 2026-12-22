@@ -26,6 +26,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <array>
 #include <set>
 #include <string>
 #include <vector>
@@ -450,7 +451,10 @@ public:
     // Quien se sienta o se apoya en un mueble: a cuánto tiene la pared por delante y por detrás (a la altura del
     // pecho). El que se apoya en la pared ha de tenerla detrás.
     void wall(uint32_t ref, const float pos[3], float yaw) {
-        if (!cw_) return;
+        if (!cw_) {  // aún sin celda montada (al cargar una partida): cuando la haya
+            pendingWalls_.push_back({ref, {pos[0], pos[1], pos[2], yaw}});
+            return;
+        }
         const float o[3] = {pos[0], pos[1], pos[2] + 90};
         float d[2] = {-1, -1};
         for (int k = 0; k < 2; ++k) {
@@ -487,6 +491,9 @@ public:
         cw_ = std::make_unique<CollisionWorld>();
         cw_->build(*scene_);
         combat.setScene(scene_.get(), cw_.get());
+        auto later = std::move(pendingWalls_);
+        pendingWalls_.clear();
+        for (const auto& [r, w] : later) wall(r, w.data(), w[3]);
         return true;
     }
     void measure(float t, float dt, IdlePlayer& idles) {
@@ -570,6 +577,7 @@ public:
 private:
     struct Last { float x, y, feet[3]; bool skin = false; };
     std::set<std::string> seats_;
+    std::vector<std::pair<uint32_t, std::array<float, 4>>> pendingWalls_;
     struct Tally { int steps = 0, still = 0, skin = 0; float first = 0, path = 0, feet = 0; std::map<std::string, int> why; };
     const EsmFile& esm_;
     const GameData& data_;
