@@ -31,6 +31,19 @@ Ya fusionadas en esa rama (no seguir en ellas): `claude/cg01-48f73e`, `claude/ex
 
 ## Hecho y en `main`
 
+- 22 dic. 2026 — Todo lo de `claude/caida-fisica` pasa a `main`, a petición de Trasto y **sin probar aún en las gafas**:
+  comienzo completo, combate, personaje, caras, sigilo, Pip-Boy, iluminación, menú de inicio y caída con física de los
+  muertos. Las ramas ya fusionadas se han borrado; las que se nombran arriba son solo historia.
+- 10 dic. 2026 — Reparto del comienzo completo en cuatro hilos (nota que estaba solo en `main`; ya terminado):
+
+  | Tarea | Quién | Rama | Estado entonces | Ficheros |
+  |---|---|---|---|---|
+  | Comienzo completo hasta salir del Refugio: rama de integración (CG01 + exterior + lo de abajo) | Coordinador | `claude/inicio-completo` | Juntando ramas; prueba en las gafas al final | — |
+  | CG02–CG04: cumpleaños, G.O.A.T., huida hasta salir del Refugio | Claude (hilo infancia) | `claude/infancia-*` | En curso | `src/world/game_world.*`, `src/script/*`, `src/world/quest.*`, `android/main.cpp`, `android/game_vr.*`, cabecera de enganches |
+  | Personaje: SPECIAL, habilidades, inventario, libro S.P.E.C.I.A.L., habilidades destacadas, Pip-Boy | Claude (hilo personaje) | `claude/personaje-*` | En curso | `src/world/player_stats.*`, `src/world/inventory.*`, `android/pipboy.*` |
+  | Combate: armas, daño, muerte, IA de combate | Claude (hilo combate) | `claude/combate-*` | En curso | `src/world/combat*.*`, parte del arma en `player_body.*`, rayos en `collision.*` |
+  | Caras FaceGen y editor de cara (`ShowRaceMenu`) | Claude (hilo caras) | `claude/caras-*` | En curso | `src/world/facegen.*`, `android/race_menu.*`, `src/world/actor.*` |
+
 - 9 dic. 2026 — Partida nueva jugable (CG00): mundo del juego, diálogo con voz y subtítulos, mensajes, NPC ocultos
   hasta que el guion los activa, recorte por frustum y foveación. Probada en las gafas. Entraron con ella el cuerpo
   del jugador y el salto (`claude/cuerpo-salto`), las texturas DXT de exteriores (`claude/project-thread-54t8p0`) y
