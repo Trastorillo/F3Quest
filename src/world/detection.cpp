@@ -141,14 +141,18 @@ void CombatWorld::updateDetection(float dt) {
     havePrevFeet_ = haveInput_;
     if (!haveInput_) return;
     detectTimer_ += dt;
-    if (detectTimer_ < kThinkEvery) return;
-    const float step = detectTimer_;
-    detectTimer_ = 0;
-    float head[3] = {input_.feet[0], input_.feet[1], input_.feet[2] + 50};
-    playerLight_ = lightOverride_ >= 0 ? lightOverride_ : lightAt(head);
-
-    int top = 0;
+    const bool round = detectTimer_ >= kThinkEvery;
+    if (round) {
+        detectTimer_ = 0;
+        float head[3] = {input_.feet[0], input_.feet[1], input_.feet[2] + 50};
+        playerLight_ = lightOverride_ >= 0 ? lightOverride_ : lightAt(head);
+    }
+    // Cada uno mira cada 0,2 s, pero repartidos: todos a la vez eran 5 ms de golpe en el PC con 36 en el Yermo
     for (Combatant& a : actors_) {
+        a.senseTime += dt;
+        if (a.senseTime < kThinkEvery) continue;
+        const float step = a.senseTime;
+        a.senseTime = 0;
         if (a.off || a.state == Combatant::kDead || a.state == Combatant::kDown || a.restrained ||
             (query && query->isUnconscious(a.ref)) || (query && query->isTeammate(a.ref))) {
             aware_.erase(a.ref);
@@ -180,13 +184,23 @@ void CombatWorld::updateDetection(float dt) {
         }
         if (w.level != before && log && (w.level == kSeen || before == kSeen || w.level == kLost))
             say("  detección: " + a.edid + " " + detectionName(before) + " -> " + detectionName(w.level));
+    }
+    for (Noise& n : noises_) n.age += dt;
+    // Dos vueltas: cada uno oye el ruido dos veces, como cuando miraban todos a la vez
+    noises_.erase(std::remove_if(noises_.begin(), noises_.end(), [](const Noise& n) { return n.age >= 2 * kThinkEvery; }), noises_.end());
+    if (!round) return;
+    int top = 0;
+    for (const Combatant& a : actors_) {
+        const auto it = aware_.find(a.ref);
+        if (it == aware_.end()) continue;
+        const Awareness& w = it->second;
+        const auto f = fighting_.find(a.ref);
+        const bool fightingPlayer = f != fighting_.end() && f->second == kHookPlayerRef;
         if (hostileTo(a, kHookPlayerRef)) top = std::max(top, w.level == kLost ? 1 : w.level);
         else if (fightingPlayer) top = std::max(top, w.level == kLost ? 1 : w.level);
     }
     // El indicador: el peor de los que le son hostiles (perdido cuenta como atención)
     playerDetect_ = top;
-    for (Noise& n : noises_) n.age += step;
-    noises_.erase(std::remove_if(noises_.begin(), noises_.end(), [](const Noise& n) { return n.age > 0.3f; }), noises_.end());
 }
 
 const char* CombatWorld::detectionName(int level) {

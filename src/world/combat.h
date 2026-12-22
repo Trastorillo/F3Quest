@@ -142,6 +142,7 @@ struct Combatant {
     std::set<uint32_t> grudges;      // le han pegado: los ataca aunque no sean enemigos
     float downTime = 0;              // inconsciente (esencial)
     float moveSpeed = 0;             // de este fotograma (para la animación)
+    float senseTime = 0;             // desde la última vez que miró si nota al jugador (detection.cpp)
     float walk = 0;                  // anda por su cuenta (paquetes de IA) a esta velocidad
     bool off = false;                // desactivado (Disable) o escondido: ni pelea ni se le da
     float modelHeight = 120;         // alto del modelo sin escalar (para la vuelta de las criaturas)

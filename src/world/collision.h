@@ -150,6 +150,9 @@ private:
 
     static uint64_t key(int gx, int gy) { return (uint64_t(uint32_t(gx)) << 32) | uint32_t(gy); }
     void toGrid(uint32_t tri, bool add);
+    // Lo que ocupan los triángulos en planta (en casillas): los rayos que no pasan por aquí no miran nada. En el
+    // exterior cada línea de vista se prueba contra 25 celdas y solo cruza unas pocas
+    int lo_[2] = {1 << 30, 1 << 30}, hi_[2] = {-(1 << 30), -(1 << 30)};
     template <typename F> void forNear(float x0, float y0, float x1, float y1, F&& f) const;
 
 };

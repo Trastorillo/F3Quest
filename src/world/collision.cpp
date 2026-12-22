@@ -136,6 +136,8 @@ void CollisionWorld::toGrid(uint32_t tri, bool add) {
         lo[k] = int(std::floor(std::min({t.a[k], t.b[k], t.c[k]}) / kCell));
         hi[k] = int(std::floor(std::max({t.a[k], t.b[k], t.c[k]}) / kCell));
     }
+    if (add)
+        for (int k = 0; k < 2; ++k) lo_[k] = std::min(lo_[k], lo[k]), hi_[k] = std::max(hi_[k], hi[k]);
     for (int gx = lo[0]; gx <= hi[0]; ++gx)
         for (int gy = lo[1]; gy <= hi[1]; ++gy) {
             std::vector<uint32_t>& v = grid_[key(gx, gy)];
@@ -560,13 +562,26 @@ bool rayTri(const float* o, const float* d, const float* a, const float* b, cons
 
 bool CollisionWorld::raycast(const float o[3], const float dir[3], float maxDist, RayHit& hit) const {
     if (tris_.empty() || !(maxDist > 0)) return false;
+    // El tramo del rayo que pasa por encima de esta celda
+    float from = 0, to = maxDist;
+    for (int k = 0; k < 2; ++k) {
+        const float lo = float(lo_[k]) * kCell - o[k], hi = float(hi_[k] + 1) * kCell - o[k];
+        if (std::fabs(dir[k]) < 1e-6f) {
+            if (lo > 0 || hi < 0) return false;
+            continue;
+        }
+        const float a = lo / dir[k], b = hi / dir[k];
+        from = std::max(from, std::min(a, b));
+        to = std::min(to, std::max(a, b));
+    }
+    if (from > to) return false;
     // Se recorre el rayo por tramos: cada tramo mira las casillas de su caja y se para en cuanto lo más cercano
     // tocado queda dentro de lo ya recorrido
     const float kStep = kCell * 2;
     float best = maxDist;
     const Tri* bestTri = nullptr;
-    for (float a = 0; a < maxDist && a < best; a += kStep) {
-        float b = std::min(a + kStep, maxDist);
+    for (float a = from; a <= to && a < best; a += kStep) {
+        float b = std::min(a + kStep, to);
         float x0 = o[0] + dir[0] * a, y0 = o[1] + dir[1] * a, x1 = o[0] + dir[0] * b, y1 = o[1] + dir[1] * b;
         forNear(std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1), [&](const Tri& t) {
             float d;

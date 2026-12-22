@@ -271,6 +271,7 @@ int iaCommand(int argc, char** argv) {
         }
         for (const Combatant& c : combat.combatants())  // solo ese
             if (c.ref != who) c.scene->placements[size_t(c.placement)].hidden = true;
+        step();
         combat.startCombat(who, kHookPlayerRef);
         step();
         Combatant& e = *combat.combatant(who);

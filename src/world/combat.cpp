@@ -453,6 +453,7 @@ void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
             }
         }
         if (ri >= 0) setupHolster(c, scene_->rigs[size_t(ri)]);
+        c.senseTime = float(actors_.size() % 14) / 14 * 0.2f;  // que no miren todos en el mismo fotograma
         actors_.push_back(std::move(c));
         Combatant& a = actors_.back();
         // Los que ya murieron en otra visita: tendidos
