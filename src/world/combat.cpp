@@ -397,6 +397,16 @@ void CombatWorld::setupHolster(Combatant& c, const ActorRig& rig) {
 
 bool CombatWorld::rayWorld(const float o[3], const float dir[3], float maxDist, CollisionWorld::RayHit& hit,
                            const CellScene** scene) const {
+    const bool wall = rayObjects(o, dir, maxDist, hit, scene);
+    CollisionWorld::RayHit land;
+    if (!rayTerrain(o, dir, wall ? hit.t : maxDist, land)) return wall;
+    hit = land;
+    if (scene) *scene = nullptr;
+    return true;
+}
+
+bool CombatWorld::rayObjects(const float o[3], const float dir[3], float maxDist, CollisionWorld::RayHit& hit,
+                             const CellScene** scene) const {
     bool any = false;
     for (const Area& a : areas_) {
         CollisionWorld::RayHit h;
@@ -423,7 +433,7 @@ bool CombatWorld::groundAt(float x, float y, float zTop, float zBottom, float& z
 bool CombatWorld::clearLine(const float a[3], const float b[3]) const {
     for (const Area& r : areas_)
         if (r.cw && !r.cw->lineOfSight(a, b)) return false;
-    return true;
+    return !terrainBetween(a, b);
 }
 
 void CombatWorld::walking(uint32_t actor, float speed) {
@@ -1746,7 +1756,7 @@ bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float
             float o[3] = {a.pos[0], a.pos[1], a.pos[2] + std::clamp(a.height * 0.5f, 6.0f, 40.0f)};
             float d[3] = {mx, my, 0};
             CollisionWorld::RayHit h;
-            if (rayWorld(o, d, a.radius + step + 4, h)) continue;
+            if (rayObjects(o, d, a.radius + step + 4, h)) continue;
         }
         float nx = a.pos[0] + mx * step, ny = a.pos[1] + my * step, nz = a.pos[2];
         if (!areas_.empty()) {
