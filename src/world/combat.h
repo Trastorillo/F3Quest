@@ -390,6 +390,9 @@ public:
     bool hostileTo(const Combatant& a, uint32_t other) const;  // lo atacaría por sí mismo (o por rencor)
     int reaction(const Combatant& a, uint32_t other) const;    // 0 neutral, 1 enemigo, 2 aliado, 3 amigo
     bool canSee(const Combatant& a, const float eye[3]) const;
+    // El terreno del exterior (combat_terrain.cpp): dónde da un rayo en él, y si tapa la recta entre dos puntos
+    bool rayTerrain(const float o[3], const float dir[3], float maxDist, CollisionWorld::RayHit& hit) const;
+    bool terrainBetween(const float a[3], const float b[3]) const;
     void eyeOf(const Combatant& a, float out[3]) const;
     // Mueve hacia (dx, dy) normalizado a speed: esquiva paredes, sigue el suelo, no se mete en otros
     bool moveActor(Combatant& a, float dx, float dy, float speed, float dt);
@@ -446,7 +449,11 @@ private:
     const ActorRig* rigOf(const Combatant& c) const;
     void registerScene(CellScene* scene, CollisionWorld* cw);
     // Contra todas las escenas
+    // Lo que para un disparo: los objetos y, en el exterior, el terreno (scene se queda en nullptr si da en la tierra)
     bool rayWorld(const float o[3], const float dir[3], float maxDist, CollisionWorld::RayHit& hit,
+                  const CellScene** scene = nullptr) const;
+    // Solo los objetos: para andar, que una cuesta no es una pared
+    bool rayObjects(const float o[3], const float dir[3], float maxDist, CollisionWorld::RayHit& hit,
                   const CellScene** scene = nullptr) const;
     bool groundAt(float x, float y, float zTop, float zBottom, float& z) const;
     bool clearLine(const float a[3], const float b[3]) const;
