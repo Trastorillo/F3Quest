@@ -4,6 +4,9 @@
 // paquetes), las animaciones de los activadores y las colisiones de las celdas de alrededor, como en las gafas.
 //   --segundos N    tiempo máximo hasta llegar a la puerta (60)
 //   --vuelta        después espera, y vuelve a cruzar por la puerta del otro lado
+//   --lejos x,y     con --vuelta: después se va andando a ese punto (se descargan las celdas de la puerta, como en las
+//                   gafas), vuelve por donde se fue y cruza otra vez
+//   --descarga N   a más de N celdas se descargan (3)
 //   --tarda N       las celdas tardan N segundos en llegar al cambiar de mundo (el hilo de carga de las gafas; 3)
 //   --antes         sin que la colisión siga a las animaciones de PlayGroup (como estaba)
 //   --png base      capturas: <base>_llegada.png, <base>_puerta.png y <base>_dentro.png
@@ -55,6 +58,7 @@ public:
     Outside(const EsmFile& esm, const GameData& gd) : esm_(esm), gd_(gd), tex_(esm, gd) {}
     GameWorld* world = nullptr;
     float t = 0, late = 3, readyAt = 0;
+    int unloadAt = 3;    // a más celdas que estas se descargan
     bool follow = true;  // la colisión sigue a PlayGroup
     uint32_t space = 0;
     std::shared_ptr<Worldspace> ws;
@@ -116,6 +120,9 @@ public:
     void stream() {
         if (!ws || t < readyAt) return;
         const int cx = cellCoord(pos[0]), cy = cellCoord(pos[1]);
+        // Fuera las que quedan lejos (en las gafas, a más de kObjectRadius + 1)
+        for (auto it = cells.begin(); it != cells.end();)
+            it = std::max(std::abs(it->first.first - cx), std::abs(it->first.second - cy)) > unloadAt ? cells.erase(it) : std::next(it);
         for (int dy = -1; dy <= 1; ++dy)
             for (int dx = -1; dx <= 1; ++dx) {
                 Cell& c = cells[{cx + dx, cy + dy}];
@@ -128,6 +135,7 @@ public:
                 placeActorsOnGround(d->scene, d->collision);
                 if (d->terrainPlacement >= 0) d->collision.setEnabled(d->terrainPlacement, false);
                 c.data = std::move(d);
+                std::printf("[%6.2f]   celda %d,%d montada\n", t, cx + dx, cy + dy);
                 world->exteriorCellShown(cx + dx, cy + dy);
             }
     }
@@ -281,12 +289,16 @@ int cruzarCommand(int argc, char** argv) {
     std::string err, dir = argv[2], png;
     std::vector<std::array<float, 3>> path;
     float limit = 60, late = 3;
-    bool back = false, before = false;
+    bool back = false, before = false, leave = false;
+    float far[2] = {0, 0};
+    int unloadAt = 3;
     for (int i = 4; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--segundos" && i + 1 < argc) limit = float(std::atof(argv[++i]));
         else if (a == "--tarda" && i + 1 < argc) late = float(std::atof(argv[++i]));
         else if (a == "--png" && i + 1 < argc) png = argv[++i];
+        else if (a == "--lejos" && i + 1 < argc) leave = std::sscanf(argv[++i], "%f,%f", far, far + 1) == 2;
+        else if (a == "--descarga" && i + 1 < argc) unloadAt = std::atoi(argv[++i]);
         else if (a == "--vuelta") back = true;
         else if (a == "--antes") before = true;
         else {
@@ -313,6 +325,7 @@ int cruzarCommand(int argc, char** argv) {
     Outside view(esm, gd);
     view.follow = !before;
     view.late = late;
+    view.unloadAt = std::max(1, unloadAt);
     CharacterSystem character(esm);
     if (!character.load(&err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     GameWorld world(esm, db, view);
@@ -441,6 +454,48 @@ int cruzarCommand(int argc, char** argv) {
         const float gone = std::hypot(view.pos[0] - x, view.pos[1] - y);
         std::printf("de vuelta, anda %.0f unidades hacia fuera en 4 s%s\n", gone, gone > 300 ? "" : "  ATASCADO");
         fails += gone <= 300;
+        if (leave) {
+            // Anda en línea recta hasta el punto lejano y vuelve por su rastro al sitio del que salió
+            std::vector<std::array<float, 2>> trail{{view.pos[0], view.pos[1]}};
+            const float home[2] = {view.pos[0], view.pos[1]};
+            auto walkTo = [&](const float to2[2], float seconds) {
+                float still = 0, turn = 0, turnUntil = 0;  // si se para contra algo, lo rodea: a un lado y luego al otro
+                for (const float end = view.t + seconds; view.t < end; view.t += dt) {
+                    view.stream();
+                    world.cellReady(view.ready());
+                    world.setPlayerPos(view.pos, view.yaw);
+                    world.tick(dt);
+                    character.tick(dt);
+                    view.animate(dt);
+                    if (!view.ready()) continue;
+                    const float dx = to2[0] - view.pos[0], dy = to2[1] - view.pos[1], d = std::hypot(dx, dy);
+                    if (d < 100) return true;
+                    view.yaw = std::atan2(dx, dy) + (view.t < turnUntil ? turn : 0);
+                    const float was[2] = {view.pos[0], view.pos[1]}, step = speed * 3 * dt;
+                    view.walk(std::sin(view.yaw) * step, std::cos(view.yaw) * step, dt);
+                    if (std::hypot(view.pos[0] - trail.back()[0], view.pos[1] - trail.back()[1]) > 150)
+                        trail.push_back({view.pos[0], view.pos[1]});
+                    still = std::hypot(view.pos[0] - was[0], view.pos[1] - was[1]) < step * 0.3f ? still + dt : 0;
+                    if (still > 0.5f) still = 0, turn = turn > 0 ? -1.6f : 1.6f, turnUntil = view.t + 3;
+                }
+                return false;
+            };
+            float gate[3];
+            world.refPos(door, gate);
+            const bool away = walkTo(far, 200);
+            const bool gone2 = view.cells.count({cellCoord(gate[0]), cellCoord(gate[1])}) == 0;
+            std::printf("lejos: %s en (%.0f, %.0f, %.0f); la celda de la puerta %s\n", away ? "llega" : "NO LLEGA", view.pos[0],
+                        view.pos[1], view.pos[2], gone2 ? "se ha descargado" : "SIGUE MONTADA");
+            const std::vector<std::array<float, 2>> way(trail.rbegin(), trail.rend());
+            bool home2;
+            for (const auto& p : way) walkTo(p.data(), 8);  // si uno no sale (un salto que solo se baja), al siguiente
+            home2 = walkTo(home, 60);
+            std::printf("vuelve: %s en (%.0f, %.0f, %.0f)\n", home2 ? "llega" : "NO LLEGA", view.pos[0], view.pos[1], view.pos[2]);
+            fails += !away + !gone2 + !home2;
+            if (!go(door, {}, limit, png.empty() ? "" : png + "_otravez.png"))
+                return std::printf("RESULTADO: al volver de lejos no se entra\n"), 1;
+            fails += !arrive("otra vez dentro");
+        }
     }
     std::printf("RESULTADO: %s\n", fails ? "con fallos" : back ? "se entra y se sale" : "se entra");
     return fails ? 1 : 0;

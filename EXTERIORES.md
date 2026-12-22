@@ -17,6 +17,10 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
     que los interiores) y el terreno como modelo, para las colisiones y la vista previa.
   - `ExteriorStreamer`: hilo que carga las celdas alrededor del jugador. Hasta 2 celdas (~146 m) se carga todo;
     hasta 4 (~290 m), solo el terreno. Se descarga con una celda de margen. Más allá, el LOD lejano.
+  - Mundos con terreno prestado: si el WRLD lleva el bit 0x01 en PNAM (Megatón, Paradise Falls, Oasis y la azotea de
+    GNR), el suelo es el del mundo padre (WNAM), también en las celdas que el mundo no define, y la altura de agua por
+    defecto es la del padre si no hay DNAM. Sus LAND propios son restos que no casan. `f3info extsuelo <Data> [mundo]`
+    lo comprueba (celdas con objetos y sin suelo, escalones entre celdas) y dice qué referencias no se pintan.
   - LOD lejano (`selectLod`, `buildLodBlock`): bloques de `meshes\landscape\lod\<mundo>\` (terreno, niveles 4,
     8, 16 y 32 celdas, con su textura en `textures\landscape\lod\<mundo>\diffuse\`) elegidos como un árbol
     cuádruple que afina cerca del jugador, hasta 40 celdas (~2,3 km); y bloques de edificios de `...\blocks\`

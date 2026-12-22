@@ -3,6 +3,9 @@
 //   f3info worlds   <Data>                               espacios de mundo, nº de celdas y límites
 //   f3info exterior <Data> <mundo> <x> <y> [radio]       monta las celdas de alrededor y da cifras
 //   f3info extrender <Data> <mundo> <x> <y> <salida.png> [giro] [altura extra] [inclinación]
+//            con --pos x,y,z (ojos, unidades del juego), --radio N y --cielo (el del clima a mediodía) detrás de lo demás
+//   f3info extsuelo <Data> [mundo]                       celdas con objetos y sin suelo, escalones entre celdas; con
+//                                                        mundo, además, qué referencias no se pintan y por qué
 //   f3info lod      <Data> <mundo>                       ficheros de LOD del mundo en los BSA
 //   f3info extdoors <Data> <celda interior>              puertas de una celda que llevan al exterior
 //   f3info exttrip  <Data> <celda interior>              ida y vuelta por esas puertas: suelo al llegar y puerta de vuelta
@@ -106,6 +109,129 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         }
         std::printf("%.1f s\n", secs());
         return 0;
+    }
+
+    if (cmd == "extsuelo") {
+        if (argc < 3) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        LandTextures tex(esm, gd);
+        const std::string only = argc > 3 ? argv[3] : "";
+        int bad = 0;
+        for (const Record& r : esm.records()) {
+            if (r.type != fourcc("WRLD") || (!only.empty() && esm.editorId(r) != only)) continue;
+            Worldspace ws;
+            // Sin mundo: solo los que comparten terreno (los demás no cambian)
+            const double t0open = secs();
+            if (!ws.open(esm, r.formId, &err) || (only.empty() && !ws.landParent())) continue;
+            const double tOpen = secs() - t0open;
+            int x0, y0, x1, y1;
+            ws.bounds(x0, y0, x1, y1);
+            size_t land = 0, noLand = 0, cells = 0;
+            float step = 0, minZ = 1e9f, maxZ = -1e9f;
+            std::map<std::pair<int, int>, std::unique_ptr<TerrainChunk>> t;
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    const auto* c = ws.cell(x, y);
+                    if (!c || (!c->cell && c->refs.empty())) continue;
+                    ++cells;
+                    auto tc = std::make_unique<TerrainChunk>();
+                    if (!buildTerrain(esm, ws, x, y, tex, *tc, nullptr)) {
+                        if (!c->refs.empty()) { ++noLand; std::printf("    %d,%d: %zu refs y sin suelo\n", x, y, c->refs.size()); }
+                        continue;
+                    }
+                    ++land;
+                    minZ = std::min(minZ, tc->minZ);
+                    maxZ = std::max(maxZ, tc->maxZ);
+                    if (c->hasWater && c->waterHeight > tc->minZ)
+                        std::printf("    %d,%d: agua a %.0f sobre un suelo de %.0f..%.0f\n", x, y, c->waterHeight, tc->minZ, tc->maxZ);
+                    t[{x, y}] = std::move(tc);
+                }
+            for (auto& [k, a] : t)
+                for (int side = 0; side < 2; ++side) {
+                    auto b = t.find({k.first + (side == 0), k.second + (side == 1)});
+                    if (b == t.end()) continue;
+                    for (int i = 0; i < kLandSide; ++i) {
+                        float d = side == 0 ? a->heights[i * kLandSide + kLandSide - 1] - b->second->heights[i * kLandSide]
+                                            : a->heights[(kLandSide - 1) * kLandSide + i] - b->second->heights[i];
+                        step = std::max(step, std::fabs(d));
+                    }
+                }
+            const Record* lp = ws.landParent() ? esm.byFormId(ws.landParent()) : nullptr;
+            std::printf("%-22s terreno de %-10s %3zu celdas, %3zu con suelo, %2zu con objetos y sin suelo; z %.0f..%.0f, "
+                        "escalón máximo %.0f\n", ws.editorId().c_str(), lp ? esm.editorId(*lp).c_str() : "él mismo", cells,
+                        land, noLand, minZ, maxZ, step);
+            // Lo que cuesta en las gafas estar en la celda con más objetos: 9x9 celdas de terreno (kTerrainRadius 4),
+            // con 4 llamadas y 2048 triángulos más los del faldón por celda, y sus texturas (DXT, hasta 1024)
+            if (!only.empty()) {
+                int bx = 0, by = 0;
+                size_t most = 0;
+                for (int y = y0; y <= y1; ++y)
+                    for (int x = x0; x <= x1; ++x)
+                        if (const auto* c = ws.cell(x, y); c && c->refs.size() > most) most = c->refs.size(), bx = x, by = y;
+                size_t n = 0, bytes = 0;
+                std::set<std::string> ts;
+                for (int y = by - 4; y <= by + 4; ++y)
+                    for (int x = bx - 4; x <= bx + 4; ++x) {
+                        TerrainChunk tc;
+                        if (!buildTerrain(esm, ws, x, y, tex, tc, nullptr)) continue;
+                        ++n;
+                        for (const std::string& p : tc.textures) ts.insert(p);
+                    }
+                std::vector<uint8_t> buf;
+                for (const std::string& p : ts) {
+                    Image im;
+                    if (!gd.read(p, buf)) continue;
+                    if (ddsBlocks(buf.data(), buf.size(), im, 1024)) bytes += im.blocks.size();
+                    else std::printf("    %s no está en DXT\n", p.c_str());
+                }
+                std::printf("  desde %d,%d: %zu celdas de terreno, %zu triángulos y %zu llamadas de pintado como mucho por ojo, "
+                            "%.1f MB de vértices, %zu texturas de suelo (%.1f MB), %.1f MB en la CPU; índice del mundo %.2f s\n", bx, by, n,
+                            n * (2048 + 256), n * 4, double(n) * (4 * 289 + 256) * 28 / 1048576.0, ts.size(), double(bytes) / 1048576.0,
+                            double(n) * double(sizeof(TerrainChunk)) / 1048576.0, tOpen);
+            }
+            bad += noLand > 0 || step > 32;  // el propio Yermo trae escalones de 16
+            if (only.empty()) continue;
+            size_t total = 0, off = 0, placed = 0;
+            std::map<std::string, size_t> why;
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    const auto* c = ws.cell(x, y);
+                    if (!c) continue;
+                    total += c->refs.size();
+                    ExteriorCell ec;
+                    if (!buildExteriorCell(esm, gd, ws, tex, x, y, true, ec, nullptr)) continue;
+                    std::set<uint32_t> drawn;
+                    for (const Placement& p : ec.scene.placements) drawn.insert(p.refId);
+                    for (const auto& [k, n] : ec.scene.diagnostics)
+                        if (k.rfind("brillo", 0) != 0 && k.rfind("marcador", 0) != 0 && k.rfind("sin MODL", 0) != 0) why[k] += n;
+                    for (const Record* ref : c->refs) {
+                        if (drawn.count(ref->formId)) { ++placed; continue; }
+                        const bool on = initiallyEnabled(esm, *ref);
+                        off += !on;
+                        std::vector<SubRecord> ss;
+                        std::vector<uint8_t> sc;
+                        std::string base = "?", par;
+                        if (esm.subRecords(*ref, ss, sc))
+                            for (const SubRecord& s : ss) {
+                                if (s.size < 4 || (s.type != fourcc("NAME") && s.type != fourcc("XESP"))) continue;
+                                uint32_t id;
+                                std::memcpy(&id, s.data, 4);
+                                const Record* o = esm.byFormId(id);
+                                char hex[16];
+                                std::snprintf(hex, sizeof(hex), "%08X", id);
+                                std::string n = o ? esm.editorId(*o) : "";
+                                (s.type == fourcc("NAME") ? base : par) = n.empty() ? hex : n;
+                            }
+                        why[(on ? "no se pinta: " : "desactivada: ") + base + (par.empty() ? "" : " (depende de " + par + ")")]++;
+                    }
+                }
+            std::printf("  %zu refs: %zu colocadas, %zu desactivadas al empezar\n", total, placed, off);
+            for (const auto& [k, n] : why) std::printf("  %4zu  %s\n", n, k.c_str());
+        }
+        std::printf("%s (%.1f s)\n", bad ? "MAL: hay mundos con huecos o escalones" : "bien", secs());
+        return bad ? 1 : 0;
     }
 
     if (cmd == "ddspng") {
@@ -1319,6 +1445,21 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
 
     if (cmd == "exterior" || cmd == "extrender") {
         if (argc < 6 || (cmd == "extrender" && argc < 7)) return 2;
+        // Opciones con nombre: se quitan de argv para no mover los argumentos por posición
+        bool freeCam = false, withSky = false;
+        float eye[3] = {0, 0, 0};
+        int optRadius = -1;
+        {
+            int n = 0;
+            for (int i = 0; i < argc; ++i) {
+                std::string a = argv[i];
+                if (a == "--pos" && i + 1 < argc) freeCam = std::sscanf(argv[++i], "%f,%f,%f", eye, eye + 1, eye + 2) == 3;
+                else if (a == "--radio" && i + 1 < argc) optRadius = std::atoi(argv[++i]);
+                else if (a == "--cielo") withSky = true;
+                else argv[n++] = argv[i];
+            }
+            argc = n;
+        }
         EsmFile esm;
         GameData gd;
         if (!openData(argv[2], esm, gd)) return 1;
@@ -1326,7 +1467,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         if (!ws.open(esm, argv[3], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         double tIndex = secs();
         int cx = std::atoi(argv[4]), cy = std::atoi(argv[5]);
-        int radius = cmd == "exterior" && argc > 6 ? std::atoi(argv[6]) : 1;
+        int radius = optRadius >= 0 ? optRadius : cmd == "exterior" && argc > 6 ? std::atoi(argv[6]) : 1;
         LandTextures tex(esm, gd);
         std::printf("%s: %zu celdas, índice en %.2f s; textura por defecto del suelo: %s\n", ws.editorId().c_str(),
                     ws.cellCount(), tIndex, tex.defaultPath().empty() ? "(ninguna)" : tex.defaultPath().c_str());
@@ -1430,7 +1571,8 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         cam.pos[2] += 112 + (argc > 8 ? float(std::atof(argv[8])) : 0.0f);
         cam.heading = argc > 7 ? float(std::atof(argv[7])) * 3.14159265f / 180 : 0.0f;
         if (argc > 9) cam.pitch = float(std::atof(argv[9])) * 3.14159265f / 180;
-        if (argc <= 10) {
+        if (freeCam) std::memcpy(cam.pos, eye, sizeof(eye));
+        if (argc <= 10 && !withSky) {
             if (!renderPreview(all, imgs, cam, 1280, 720, argv[6])) { std::fprintf(stderr, "no se pudo escribir\n"); return 1; }
             std::printf("%s (%.1f s)\n", argv[6], secs());
             return 0;
@@ -1460,7 +1602,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         setPreviewSky(&sky.state());
         std::string base = argv[6];
         if (base.size() > 4 && base.compare(base.size() - 4, 4, ".png") == 0) base.resize(base.size() - 4);
-        for (const char* p = argv[10]; *p;) {
+        for (const char* p = argc > 10 ? argv[10] : "12"; *p;) {
             float h = float(std::atof(p));
             sky.setHour(h);
             const WeatherDef* w = sky.weather(sky.state().weather);

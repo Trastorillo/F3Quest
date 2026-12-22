@@ -45,6 +45,7 @@ public:
         float waterHeight = 0;
         bool hasWater = false;
         uint32_t waterType = 0;  // WATR: el de la celda (XCWT) o el del mundo (NAM2)
+        bool parentLand = false;  // land es del mundo padre (PNAM, ver open())
     };
 
     // name: EditorID del WRLD ("Wasteland") o su formID en hexadecimal
@@ -60,15 +61,20 @@ public:
     float defaultLandHeight() const { return defaultLand_; }
     float defaultWaterHeight() const { return defaultWater_; }
     uint32_t defaultWaterType() const { return defaultWaterType_; }
+    // Mundo del que sale el terreno (PNAM con el bit 0x01); 0 si usa el suyo
+    uint32_t landParent() const { return landParent_; }
 
     static uint64_t key(int x, int y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
 
 private:
-    uint32_t formId_ = 0;
+    bool open(const EsmFile& esm, uint32_t worldId, std::string* error, int depth);
+
+    uint32_t formId_ = 0, landParent_ = 0;
     std::string editorId_;
     float defaultLand_ = 0, defaultWater_ = 0;
     uint32_t defaultWaterType_ = 0x18;  // DefaultWater
     std::unordered_map<uint64_t, CellInfo> cells_;
+    std::unordered_map<uint64_t, CellInfo> parentLand_;  // terreno del padre donde este mundo no define celda
     size_t persistent_ = 0;
     int minX_ = 0, minY_ = 0, maxX_ = 0, maxY_ = 0;
 };

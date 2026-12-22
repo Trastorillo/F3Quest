@@ -56,7 +56,9 @@ bool Worldspace::open(const EsmFile& esm, const std::string& name, std::string* 
     return open(esm, w->formId, error);
 }
 
-bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error) {
+bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error) { return open(esm, worldId, error, 0); }
+
+bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error, int depth) {
     *this = Worldspace();
     const Record* w = esm.byFormId(worldId);
     if (!w || w->type != fourcc("WRLD")) { setErr(error, "el formID no es un WRLD"); return false; }
@@ -64,14 +66,33 @@ bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error) 
     editorId_ = esm.editorId(*w);
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
+    uint32_t parent = 0;
+    uint16_t parentUse = 0;  // PNAM: qué se toma del mundo padre (0x01 = el terreno)
+    bool ownDefaults = false;
     if (esm.subRecords(*w, subs, scratch))
         for (const SubRecord& s : subs)
-            if (s.type == fourcc("DNAM") && s.size >= 8) {
+            if (s.type == fourcc("WNAM") && s.size >= 4) {
+                parent = rd32(s.data);
+            } else if (s.type == fourcc("PNAM") && s.size >= 1) {
+                parentUse = s.size >= 2 ? rd16(s.data) : s.data[0];
+            } else if (s.type == fourcc("DNAM") && s.size >= 8) {
+                ownDefaults = true;
                 defaultLand_ = rdf(s.data);
                 defaultWater_ = rdf(s.data + 4);
             } else if (s.type == fourcc("NAM2") && s.size >= 4) {
                 defaultWaterType_ = rd32(s.data);
             }
+
+    // Terreno del mundo padre (Megatón, Oasis, Paradise Falls...): el pueblo está puesto sobre el terreno del Yermo. Los
+    // LAND propios que queden en estos mundos son restos que no casan entre sí, y a muchas celdas les falta.
+    Worldspace landWorld;
+    if (parent && (parentUse & 0x01) && depth < 4 && landWorld.open(esm, parent, nullptr, depth + 1)) {
+        landParent_ = parent;
+        if (!ownDefaults) {
+            defaultLand_ = landWorld.defaultLand_;
+            defaultWater_ = landWorld.defaultWater_;
+        }
+    }
 
     // Por cada GRUP: si cuelga de este mundo y de qué celda (el GRUP de hijos lleva el formID de la celda).
     // Los padres van antes que los hijos en groups(), así que basta una pasada.
@@ -153,12 +174,28 @@ bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error) 
         else if (isRef(r.type)) cells_[it->second].refs.push_back(&r);
     }
     if (cells_.empty()) { setErr(error, "el espacio de mundo " + editorId_ + " no tiene celdas"); return false; }
+    if (landParent_) {
+        for (auto& [k, ci] : cells_) ci.land = nullptr;
+        auto take = [&](const std::unordered_map<uint64_t, CellInfo>& from) {
+            for (const auto& [k, pc] : from) {
+                if (!pc.land) continue;
+                auto it = cells_.find(k);
+                CellInfo& ci = it != cells_.end() ? it->second : parentLand_[k];
+                ci.land = pc.land;
+                ci.parentLand = true;
+            }
+        };
+        take(landWorld.cells_);
+        take(landWorld.parentLand_);
+    }
     return true;
 }
 
 const Worldspace::CellInfo* Worldspace::cell(int x, int y) const {
     auto it = cells_.find(key(x, y));
-    return it == cells_.end() ? nullptr : &it->second;
+    if (it != cells_.end()) return &it->second;
+    it = parentLand_.find(key(x, y));
+    return it == parentLand_.end() ? nullptr : &it->second;
 }
 
 // ---------------------------------------------------------------- texturas del suelo
