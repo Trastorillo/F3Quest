@@ -21,6 +21,7 @@
 #include "world/door_anim.h"
 #include "world/exterior.h"
 #include "world/weather.h"
+#include "frustum.h"
 
 namespace f3x {
 
@@ -141,7 +142,6 @@ private:
         GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;
         float alphaRef = -1;
         bool unlit = false, doubleSided = false;
-        bool water = false;  // WaterShaderProperty: se pinta como agua
         float emissive[3] = {0, 0, 0};
         float matAlpha = 1;
         int shape = -1;  // índice en NifModel::shapes (para las piezas animadas)
@@ -159,7 +159,19 @@ private:
     };
     size_t texBytes_ = 0;
     bool s3tc_ = false;  // la GPU acepta DXT (sRGB): se suben comprimidas
+    // Olas de un tipo de agua, en la GPU
+    struct Waves {
+        GLuint tex = 0;
+        float range = 1;
+    };
+    struct Water {
+        GLuint vao = 0, vbo = 0, ibo = 0;
+        GLsizei count = 0;
+        Waves waves;
+        const f3::WaterSurface* surface = nullptr;  // en Cell::data
+    };
     struct Cell {
+        std::vector<Water> water;
         std::unique_ptr<f3::ExteriorCell> data;
         std::vector<std::string> texPaths;  // las que ha contado (para soltarlas)
         size_t texUp = 0, modelUp = 0;
@@ -177,6 +189,7 @@ private:
         int terrainLights[f3::kMaxLightsPerObject];
         int terrainLightCount = 0;
     };
+    double waterTime_ = 0;  // reloj de las olas (s)
     float animTime_ = 0;  // reloj de las animaciones de los personajes (s)
     // Pose de los personajes: a menos de ~43 m cada fotograma; hasta ~100 m, uno de cada 2; más lejos, uno de cada 8
     static constexpr float kActorNear = 3000.0f;
@@ -199,6 +212,10 @@ private:
     bool uploadedAny_ = false;
     bool uploadTimeLeft() const;
     void uploadTerrain(Cell& c);
+    void uploadWater(Cell& c);
+    Waves waves(const f3::WaterLook& look);
+    std::unordered_map<const f3::WaterLook*, Waves> waves_;
+    void drawWater(const float vp[16], const float eye[3], const Frustum& fr);
     GLuint acquireTex(const std::string& path, const f3::Image* img);
     void releaseTex(const std::string& path);
     void freeCell(Cell& c);
@@ -257,7 +274,11 @@ private:
     f3::CellScene light_;  // luz y niebla del exterior
     GLuint terrainProg_ = 0, objectProg_ = 0;
     GLuint fallbackTex_ = 0;
-    GLuint waterVao_ = 0, waterVbo_ = 0;
+    GLuint waterProg_ = 0;
+    struct {
+        GLint vp, eye, scroll, uvScale, range, shallow, deep, reflection, optics, murk, sky, ambient, sun, sunDir, sunPos,
+            sunColor, fogColor, fog, grade;
+    } wu_{};
     GLuint skyProg_ = 0, skyVao_ = 0, skyVbo_ = 0, skyIbo_ = 0;
     // Cielo: clima, hora, nubes, sol y estrellas
     f3::SkySystem sky_;

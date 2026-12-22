@@ -73,10 +73,12 @@ struct V {  // vértice en espacio de cámara
 };
 
 const SkyState* gSky = nullptr;
+const PreviewWater* gWater = nullptr;
 
 }  // namespace
 
 void setPreviewSky(const SkyState* sky) { gSky = sky; }
+void setPreviewWater(const PreviewWater* water) { gWater = water; }
 
 bool writePng(const std::string& path, int w, int h, const std::vector<uint8_t>& rgb) {
     initCrc();
@@ -149,7 +151,81 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
             }
     std::vector<float> depth(size_t(W) * H, 1e30f);
 
+    // Agua: entre lo opaco y lo transparente, como en las gafas. Cada píxel corta su rayo con el triángulo.
+    auto drawWater = [&] {
+        float sky[kWaterSky][3];
+        waterSky(*gSky, sky);
+        for (size_t si = 0; si < gWater->surfaces.size(); ++si) {
+            const WaterSurface& s = gWater->surfaces[si];
+            const WaterWaves& ww = gWater->waves[si];
+            float scroll[2][2];
+            for (int i = 0; i < 2; ++i) waterScroll(*s.look, i, gWater->time, scroll[i]);
+            // Pendiente de una capa, bilineal
+            auto wave = [&](int layer, float u, float v, float out[2]) {
+                out[0] = out[1] = 0;
+                if (ww.rgba.empty()) return;
+                const float x = u * ww.size[0] - 0.5f, y = v * ww.size[1] - 0.5f, fx = std::floor(x), fy = std::floor(y);
+                for (int j = 0; j < 2; ++j)
+                    for (int i = 0; i < 2; ++i) {
+                        int tx = (int(fx) + i) % ww.size[0], ty = (int(fy) + j) % ww.size[1];
+                        if (tx < 0) tx += ww.size[0];
+                        if (ty < 0) ty += ww.size[1];
+                        const float k = (i ? x - fx : 1 - x + fx) * (j ? y - fy : 1 - y + fy);
+                        const uint8_t* p = &ww.rgba[(size_t(ty) * ww.size[0] + tx) * 4 + layer * 2];
+                        for (int q = 0; q < 2; ++q) out[q] += (p[q] - 128) / 127.0f * ww.range * k;
+                    }
+            };
+            for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
+                const float* P[3];
+                float lx = 1e30f, hx = -1e30f, ly = 1e30f, hy = -1e30f;
+                int behind = 0;
+                for (int i = 0; i < 3; ++i) {
+                    P[i] = &s.vertices[size_t(s.indices[t + i]) * 4];
+                    float d[3], c[3] = {0, 0, 0};
+                    for (int k = 0; k < 3; ++k) d[k] = P[i][k] - cam.pos[k];
+                    for (int k = 0; k < 3; ++k) c[0] += d[k] * right[k], c[1] += d[k] * up[k], c[2] += d[k] * fwd[k];
+                    if (c[2] < nearZ) { ++behind; continue; }
+                    const float X = W * 0.5f + c[0] / c[2] * focal, Y = H * 0.5f - c[1] / c[2] * focal;
+                    lx = std::min(lx, X); hx = std::max(hx, X); ly = std::min(ly, Y); hy = std::max(hy, Y);
+                }
+                if (behind == 3) continue;
+                if (behind) lx = ly = 0, hx = float(W), hy = float(H);  // corta el plano cercano: toda la pantalla
+                const float e1[3] = {P[1][0] - P[0][0], P[1][1] - P[0][1], P[1][2] - P[0][2]};
+                const float e2[3] = {P[2][0] - P[0][0], P[2][1] - P[0][1], P[2][2] - P[0][2]};
+                const float o[3] = {cam.pos[0] - P[0][0], cam.pos[1] - P[0][1], cam.pos[2] - P[0][2]};
+                const float q[3] = {o[1] * e1[2] - o[2] * e1[1], o[2] * e1[0] - o[0] * e1[2], o[0] * e1[1] - o[1] * e1[0]};
+                for (int y = std::max(0, int(ly)); y <= std::min(H - 1, int(hy) + 1); ++y)
+                    for (int x = std::max(0, int(lx)); x <= std::min(W - 1, int(hx) + 1); ++x) {
+                        const float rx = (x + 0.5f - W * 0.5f) / focal, ry = (H * 0.5f - y - 0.5f) / focal;
+                        float d[3];
+                        for (int k = 0; k < 3; ++k) d[k] = fwd[k] + right[k] * rx + up[k] * ry;
+                        const float h[3] = {d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
+                        const float det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
+                        if (std::fabs(det) < 1e-9f) continue;
+                        const float b1 = (o[0] * h[0] + o[1] * h[1] + o[2] * h[2]) / det;
+                        const float b2 = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det;
+                        const float z = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
+                        if (b1 < 0 || b2 < 0 || b1 + b2 > 1 || z < nearZ || z >= depth[size_t(y) * W + x]) continue;
+                        const float dw = P[0][3] + (P[1][3] - P[0][3]) * b1 + (P[2][3] - P[0][3]) * b2;
+                        if (dw <= 0) continue;
+                        float slope[2] = {0, 0}, toEye[3], c[3], through;
+                        for (int i = 0; i < 2; ++i) {
+                            float g[2];
+                            wave(i, (cam.pos[0] + d[0] * z) / s.look->uvScale + scroll[i][0],
+                                 (cam.pos[1] + d[1] * z) / s.look->uvScale + scroll[i][1], g);
+                            slope[0] += g[0];
+                            slope[1] += g[1];
+                        }
+                        for (int k = 0; k < 3; ++k) toEye[k] = -d[k] * z;
+                        shadeWater(*s.look, *gSky, sky, slope, dw, toEye, c, through);
+                        float* dst = &color[(size_t(y) * W + x) * 4];
+                        for (int k = 0; k < 3; ++k) dst[k] = c[k] + dst[k] * through;
+                    }
+            }
+        }
+    };
     for (int pass = 0; pass < 2; ++pass) {
+        if (pass == 1 && gSky && gWater) drawWater();
         for (const Placement& pl : scene.placements) {
             if (pl.hidden) continue;  // puerta abierta o personaje desactivado
             const NifModel& model = scene.models[size_t(pl.model)];
@@ -157,6 +233,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
             for (size_t si = 0; si < model.shapes.size(); ++si) {
                 const NifShape& s = model.shapes[si];
                 if (s.alphaBlend != (pass == 1)) continue;
+                if (gSky && gWater && isWaterShape(s)) continue;
                 int ti = scene.shapeTexture[size_t(pl.model)][si];
                 const LinearImage* T = (ti >= 0 && tex[size_t(ti)].w > 0) ? &tex[size_t(ti)] : nullptr;
                 bool doubleSided = s.doubleSided || s.alphaBlend;

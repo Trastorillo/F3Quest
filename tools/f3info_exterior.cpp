@@ -1332,6 +1332,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                     ws.cellCount(), tIndex, tex.defaultPath().empty() ? "(ninguna)" : tex.defaultPath().c_str());
         CellScene all;
         bool firstScene = true;
+        PreviewWater water;
         size_t placements = 0, models = 0, refs = 0, doors = 0, collTris = 0;
         // Personajes (con y sin animación), formas con piel que caben en la GPU (64 huesos) y luces
         size_t actors = 0, animated = 0, gpuShapes = 0, bigShapes = 0, lights = 0, lit = 0;
@@ -1406,6 +1407,8 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                     if (!gd.exists(p)) missing[p]++;
                 for (auto& [k, n] : c.scene.diagnostics) diag[k.substr(0, k.find(':'))] += n;
                 if (cmd == "extrender") {
+                    for (WaterSurface& s : c.water)
+                        if (s.placement < 0 || !c.scene.placements[size_t(s.placement)].hidden) water.surfaces.push_back(std::move(s));
                     if (firstScene) { all = std::move(c.scene); firstScene = false; }
                     else mergeScene(all, std::move(c.scene));
                 }
@@ -1476,6 +1479,19 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             sky.forceWeather(0, true);
         }
         setPreviewSky(&sky.state());
+        water.time = 20;
+        for (const WaterSurface& s : water.surfaces) {
+            Image img;
+            water.waves.emplace_back();
+            if (!gd.read(s.look->noise, buf) || !decodeDds(buf.data(), buf.size(), img, 256) ||
+                !waterWaves(img, *s.look, water.waves.back()))
+                std::printf("agua sin olas: %s\n", s.look->noise.c_str());
+            float deepest = 0;
+            for (size_t i = 3; i < s.vertices.size(); i += 4) deepest = std::max(deepest, s.vertices[i]);
+            std::printf("agua en (%.0f, %.0f, %.0f): %zu triángulos, profundidad máxima %.1f\n", s.center[0], s.center[1],
+                        s.center[2], s.indices.size() / 3, deepest);
+        }
+        setPreviewWater(&water);
         std::string base = argv[6];
         if (base.size() > 4 && base.compare(base.size() - 4, 4, ".png") == 0) base.resize(base.size() - 4);
         for (const char* p = argv[10]; *p;) {
@@ -1488,6 +1504,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             while (*p && *p != ',') ++p;
             if (*p == ',') ++p;
         }
+        setPreviewWater(nullptr);
         setPreviewSky(nullptr);
         return 0;
     }

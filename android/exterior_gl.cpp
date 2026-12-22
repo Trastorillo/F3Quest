@@ -32,8 +32,6 @@ constexpr int kObjectTexSize = 512;
 double nowMs() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-// Agua turbia del Potomac (multiplica al gris de "sin textura", 0,6)
-const float kWaterTint[4] = {0.27f, 0.33f, 0.28f, 0.8f};
 // Objetos pequeños (radio menor que esto) que se dejan de pintar a partir de kSmallObjectDistance
 constexpr float kSmallObjectRadius = 64.0f;
 constexpr float kSmallObjectDistance = 6000.0f;
@@ -215,6 +213,74 @@ void main() {
     rgb = uAdditive == 1 ? rgb * (1.0 - f) : mix(rgb, uFogColor, f);
     rgb = mix(rgb, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a);
     oColor = vec4(rgb, c.a);
+})";
+
+// Agua: la fórmula de shadeWater (src/world/water.h). Todo en highp: las coordenadas del mundo, la niebla y la
+// potencia del brillo del sol (hasta 1000) no caben en mediump, y en el PC no se nota.
+const char* kWaterVs = R"(#version 300 es
+layout(location=0) in vec4 aPos;     // mundo del juego y profundidad del agua
+uniform mat4 uVp;
+uniform highp vec3 uEye;
+uniform highp vec4 uScroll;          // desplazamiento de las dos capas de olas
+uniform highp float uUvScale;
+out highp vec4 vUv;
+out highp vec4 vEye;                 // del agua al ojo, y profundidad
+void main() {
+    vec2 uv = aPos.xy / uUvScale;
+    vUv = vec4(uv, uv) + uScroll;
+    vEye = vec4(uEye - aPos.xyz, aPos.w);
+    gl_Position = uVp * vec4(aPos.xyz, 1.0);
+})";
+
+const char* kWaterFs = R"(#version 300 es
+precision highp float;
+in highp vec4 vUv;
+in highp vec4 vEye;
+uniform highp sampler2D uWaves;      // pendiente de las dos capas (RG y BA)
+uniform float uRange;
+uniform vec3 uShallow, uDeep, uReflection;
+uniform vec4 uOptics;                // brillo del sol, reflectividad, fresnel, orilla (principio)
+uniform vec3 uMurk;                  // niebla del agua cerca y lejos, orilla (final)
+uniform vec3 uSky[SKY_N];            // cielo a las alturas de kWaterSkyZ
+uniform vec3 uAmbient, uSun, uSunDir, uSunPos, uSunColor;
+uniform vec3 uFogColor;
+uniform vec3 uFog;
+uniform vec4 uGrade;
+out vec4 oColor;                     // color por su opacidad, y 1 - lo que se ve de detrás
+float sat(float v) { return clamp(v, 0.0, 1.0); }
+vec3 skyAt(float z) {
+    vec3 c = mix(uSky[0], uSky[1], sat(z / 0.1));
+    c = mix(c, uSky[2], sat((z - 0.1) / 0.15));
+    c = mix(c, uSky[3], sat((z - 0.25) / 0.25));
+    return mix(c, uSky[4], sat((z - 0.5) / 0.5));
+}
+void main() {
+    if (vEye.w <= 0.0) discard;
+    vec4 w = (texture(uWaves, vUv.xy) * vec4(1.0, 1.0, 0.0, 0.0) + texture(uWaves, vUv.zw) * vec4(0.0, 0.0, 1.0, 1.0)) * 255.0;
+    vec2 slope = (w.xy + w.zw - 256.0) / 127.0 * uRange;
+    float dist = length(vEye.xyz) + 1e-4;
+    vec3 v = vEye.xyz / dist;
+    v.z = abs(v.z);
+    float path = vEye.w / max(v.z, 0.25);
+    float murk = sat((path - uMurk.x) / max(uMurk.y - uMurk.x, 1e-3));
+    float edge = sat((path / max(uMurk.y, 1e-3) - uOptics.w) / max(uMurk.z - uOptics.w, 1e-3));
+    // La normal de la ola se suma a la vertical: inclina 45 grados como mucho, y en la orilla queda plana
+    float sl = edge / sqrt(dot(slope, slope) + 1.0);
+    vec3 n = normalize(vec3(-slope * sl * (1.0 - sat(dist / FLAT)), sl + 1.0));
+    float nv = dot(n, v);
+    float g = 1.0 - sat(nv), g2 = g * g;
+    float f = (uOptics.z + (1.0 - uOptics.z) * g2 * g2 * g) * edge;
+    vec3 r = 2.0 * nv * n - v;
+    vec3 light = pow(min(uAmbient + uSun * max(dot(n, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
+    vec3 body = pow(mix(uShallow, uDeep, murk), vec3(2.2)) * light;
+    vec3 mirror = mix(uReflection * light, skyAt(sat(r.z)), uOptics.y);
+    float sun = pow(max(sat(dot(r, uSunPos)), 1e-4), uOptics.x) * edge;
+    vec3 c = body * murk * (1.0 - f) + mirror * f + uSunColor * sun;
+    float through = (1.0 - murk) * (1.0 - f);
+    float fog = uFog.y > uFog.x ? 1.0 - pow(sat((uFog.y - dist) / (uFog.y - uFog.x)), uFog.z) : 0.0;
+    c = c * (1.0 - fog) + uFogColor * fog * (1.0 - through);
+    c = mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a);
+    oColor = vec4(c, 1.0 - through);
 })";
 
 // Cielo: un cubo alrededor del ojo. Degradado del WTHR (niebla en el horizonte, cielo arriba y abajo; la misma
@@ -442,31 +508,20 @@ bool ExteriorView::init() {
     glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 
-    // Agua: un cuadrado de 0 a 1 en x e y; se escala a la celda con uModel
-    const float quad[] = {0, 0, 0, 0, 0, 1, 0, 0, 255, 255, 255, 255,  //
-                          1, 0, 0, 0, 0, 1, 0, 0, 255, 255, 255, 255,  //
-                          1, 1, 0, 0, 0, 1, 0, 0, 255, 255, 255, 255,  //
-                          0, 1, 0, 0, 0, 1, 0, 0, 255, 255, 255, 255};
-    // Se reempaqueta al formato de vértice de los objetos (36 bytes)
-    uint8_t v[4 * 36];
-    for (int i = 0; i < 4; ++i) {
-        std::memcpy(v + i * 36, quad + i * 12, 32);
-        for (int k = 0; k < 4; ++k) v[i * 36 + 32 + k] = 255;
-    }
-    glGenVertexArrays(1, &waterVao_);
-    glBindVertexArray(waterVao_);
-    glGenBuffers(1, &waterVbo_);
-    glBindBuffer(GL_ARRAY_BUFFER, waterVbo_);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(v), v, GL_STATIC_DRAW);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 36, (void*)0);
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 36, (void*)12);
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 36, (void*)24);
-    glEnableVertexAttribArray(3);
-    glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, 36, (void*)32);
-    glBindVertexArray(0);
+    // Agua
+    std::string wfs = kWaterFs;
+    wfs.replace(wfs.find("SKY_N"), 5, std::to_string(f3::kWaterSky));
+    wfs.replace(wfs.find("FLAT"), 4, std::to_string(f3::kWaterFlatDistance));
+    waterProg_ = link(kWaterVs, wfs.c_str());
+    auto A = [&](const char* n) { return glGetUniformLocation(waterProg_, n); };
+    wu_.vp = A("uVp"); wu_.eye = A("uEye"); wu_.scroll = A("uScroll"); wu_.uvScale = A("uUvScale");
+    wu_.range = A("uRange"); wu_.shallow = A("uShallow"); wu_.deep = A("uDeep"); wu_.reflection = A("uReflection");
+    wu_.optics = A("uOptics"); wu_.murk = A("uMurk"); wu_.sky = A("uSky"); wu_.ambient = A("uAmbient");
+    wu_.sun = A("uSun"); wu_.sunDir = A("uSunDir"); wu_.sunPos = A("uSunPos"); wu_.sunColor = A("uSunColor");
+    wu_.fogColor = A("uFogColor"); wu_.fog = A("uFog"); wu_.grade = A("uGrade");
+    glUseProgram(waterProg_);
+    glUniform1i(A("uWaves"), 0);
+    glUseProgram(0);
 
     // ¿La GPU acepta DXT en sRGB? (Quest 3: sí, GL_EXT_texture_compression_s3tc_srgb)
     GLint nExt = 0;
@@ -851,6 +906,7 @@ bool ExteriorView::uploadCell(Cell& c) {
                 const f3::NifShape& s = nm.shapes[si];
                 size_t nv = s.positions.size() / 3;
                 if (!nv || s.indices.empty()) continue;
+                if (f3::isWaterShape(s)) continue;  // charcos y estanques: van con el agua de la celda (uploadWater)
                 // Personaje con esqueleto animado: la piel se hace en la GPU si cabe en la paleta (64 huesos)
                 bool gpuSkin = animated && s.skinned && !s.skin.bones.empty() && s.skin.bones.size() <= 64 &&
                                s.rawPositions.size() == s.positions.size() && s.skin.vBone.size() == nv * 4 &&
@@ -920,16 +976,6 @@ bool ExteriorView::uploadCell(Cell& c) {
                 g.doubleSided = s.doubleSided || s.alphaBlend;
                 std::memcpy(g.emissive, s.emissive, sizeof(g.emissive));
                 g.matAlpha = s.materialAlpha;
-                // Agua de los modelos (charcos, estanques): sin textura difusa; se pinta como el agua de las celdas
-                if (s.propertyTypes.find("WaterShaderProperty") != std::string::npos) {
-                    g.water = true;
-                    g.blend = true;
-                    g.src = GL_SRC_ALPHA;
-                    g.dst = GL_ONE_MINUS_SRC_ALPHA;
-                    g.alphaRef = -1;
-                    g.doubleSided = true;
-                    g.unlit = false;
-                }
                 (g.blend ? m.hasBlend : m.hasOpaque) = true;
                 g.shape = int(si);
                 m.shapes.push_back(g);
@@ -945,6 +991,7 @@ bool ExteriorView::uploadCell(Cell& c) {
             ++c.modelUp;
         }
     }
+    uploadWater(c);
     c.uploaded = true;
     if (d.kind == f3::ExteriorKind::Objects) {
         shown_.push_back({d.x, d.y});
@@ -1058,12 +1105,116 @@ void ExteriorView::uploadTerrain(Cell& c) {
     glBindVertexArray(0);
 }
 
+void ExteriorView::uploadWater(Cell& c) {
+    for (f3::WaterSurface& s : c.data->water) {
+        Water w;
+        w.surface = &s;
+        w.waves = waves(*s.look);
+        w.count = GLsizei(s.indices.size());
+        glGenVertexArrays(1, &w.vao);
+        glBindVertexArray(w.vao);
+        glGenBuffers(1, &w.vbo);
+        glBindBuffer(GL_ARRAY_BUFFER, w.vbo);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(s.vertices.size() * 4), s.vertices.data(), GL_STATIC_DRAW);
+        glGenBuffers(1, &w.ibo);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, w.ibo);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(s.indices.size() * 4), s.indices.data(), GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 16, (void*)0);
+        glBindVertexArray(0);
+        s.vertices = {};
+        s.indices = {};
+        c.water.push_back(w);
+    }
+}
+
+// Olas de un tipo de agua (se quedan para siempre: son pocos tipos)
+ExteriorView::Waves ExteriorView::waves(const f3::WaterLook& look) {
+    auto [it, fresh] = waves_.try_emplace(&look);
+    Waves& w = it->second;
+    if (!fresh) return w;
+    std::vector<uint8_t> buf;
+    f3::Image img;
+    f3::WaterWaves ww;
+    if (look.noise.empty() || !data_->read(look.noise, buf) || !f3::decodeDds(buf.data(), buf.size(), img, 256) ||
+        !f3::waterWaves(img, look, ww)) {
+        XLOGE("agua: sin olas (%s)", look.noise.c_str());
+        ww.size[0] = ww.size[1] = 1;
+        ww.rgba.assign(4, 128);
+    }
+    w.range = ww.range;
+    glGenTextures(1, &w.tex);
+    glBindTexture(GL_TEXTURE_2D, w.tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, ww.size[0], ww.size[1], 0, GL_RGBA, GL_UNSIGNED_BYTE, ww.rgba.data());
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    return w;
+}
+
+void ExteriorView::drawWater(const float vp[16], const float eye[3], const Frustum& fr) {
+    const f3::SkyState& sky = sky_.state();
+    bool ready = false;
+    for (const auto& [k, c] : cells_) {
+        if (!c.uploaded) continue;
+        for (const Water& w : c.water) {
+            const f3::WaterSurface& s = *w.surface;
+            if (s.placement >= 0 && c.data->scene.placements[size_t(s.placement)].hidden) continue;
+            if (!fr.sphere(s.center, s.radius)) continue;
+            if (!ready) {
+                ready = true;
+                glUseProgram(waterProg_);
+                glUniformMatrix4fv(wu_.vp, 1, GL_FALSE, vp);
+                glUniform3fv(wu_.eye, 1, eye);
+                float colors[f3::kWaterSky][3];
+                f3::waterSky(sky, colors);
+                glUniform3fv(wu_.sky, f3::kWaterSky, colors[0]);
+                glUniform3fv(wu_.ambient, 1, sky.ambientG);
+                glUniform3fv(wu_.sun, 1, sky.sunlightG);
+                glUniform3fv(wu_.sunDir, 1, sky.sunDir);
+                glUniform3fv(wu_.sunPos, 1, sky.sunPos);
+                glUniform3f(wu_.sunColor, sky.sunColor[0] * sky.sunVisible, sky.sunColor[1] * sky.sunVisible,
+                            sky.sunColor[2] * sky.sunVisible);
+                glUniform3fv(wu_.fogColor, 1, sky.fogColor);
+                glUniform3f(wu_.fog, sky.fogNear, sky.fogFar, sky.fogPower);
+                glUniform4fv(wu_.grade, 1, sky.tint);
+                glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                glDisable(GL_CULL_FACE);
+            }
+            const f3::WaterLook& l = *s.look;
+            float scroll[4], refl[3];
+            f3::waterScroll(l, 0, waterTime_, scroll);
+            f3::waterScroll(l, 1, waterTime_, scroll + 2);
+            for (int i = 0; i < 3; ++i) refl[i] = std::pow(l.reflection[i], 2.2f);
+            glUniform4fv(wu_.scroll, 1, scroll);
+            glUniform1f(wu_.uvScale, l.uvScale);
+            glUniform1f(wu_.range, w.waves.range);
+            glUniform3fv(wu_.shallow, 1, l.shallow);
+            glUniform3fv(wu_.deep, 1, l.deep);
+            glUniform3fv(wu_.reflection, 1, refl);
+            glUniform4f(wu_.optics, l.sunPower, l.reflectivity, l.fresnel, l.edgeStart);
+            glUniform3f(wu_.murk, l.fogNear, l.fogFar, l.edgeEnd);
+            glBindTexture(GL_TEXTURE_2D, w.waves.tex);
+            glBindVertexArray(w.vao);
+            glDrawElements(GL_TRIANGLES, w.count, GL_UNSIGNED_INT, nullptr);
+            ++drawCalls_;
+        }
+    }
+    if (ready) glUseProgram(objectProg_);
+}
+
 void ExteriorView::freeCell(Cell& c) {
     if (onArea && c.uploaded && c.data && c.data->kind == f3::ExteriorKind::Objects) onArea(c.data->scene, c.data->collision, false);
     if (c.tVao) glDeleteVertexArrays(1, &c.tVao);
     if (c.tVbo) glDeleteBuffers(1, &c.tVbo);
     if (c.tIbo) glDeleteBuffers(1, &c.tIbo);
     c.tVao = c.tVbo = c.tIbo = 0;
+    for (Water& w : c.water) {
+        glDeleteVertexArrays(1, &w.vao);
+        glDeleteBuffers(1, &w.vbo);
+        glDeleteBuffers(1, &w.ibo);
+    }
+    c.water.clear();
     for (Model*& m : c.models) {
         if (!m) continue;
         if (--m->refs <= 0) {
@@ -1188,8 +1339,6 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
                     }
                 glUniformMatrix4fv(ou_.model, 1, GL_FALSE, pm);
             }
-            if (g.water) glUniform4fv(ou_.tint, 1, kWaterTint);
-            else glUniform4f(ou_.tint, 1, 1, 1, 1);
             glUniform1i(ou_.hasTex, g.tex ? 1 : 0);
             glUniform1i(ou_.unlit, g.unlit ? 1 : 0);
             glUniform1f(ou_.alphaRef, g.alphaRef);
@@ -1230,6 +1379,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     std::sort(blended_.begin(), blended_.end(), [](const Blended& a, const Blended& b) { return a.dist2 > b.dist2; });
     glEnable(GL_BLEND);
     glDepthMask(GL_FALSE);
+    drawWater(vp, eye, fr);  // antes que los demás transparentes, que casi siempre están por encima del agua
     for (const Blended& b : blended_) {
         const f3::ExteriorKind kind = b.cell->data->kind;
         setHole(kind);
@@ -1240,33 +1390,6 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         drawShapes(*b.model, true, pm, b.cell->doors.shapeDeltas(int(b.placement)),
                    b.placement < b.cell->palettes.size() ? &b.cell->palettes[b.placement] : nullptr);
     }
-    // Agua: un plano a la altura del agua de cada celda que la tenga
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDisable(GL_CULL_FACE);
-    glUniform1i(ou_.hasTex, 0);
-    glUniform1i(ou_.unlit, 0);
-    glUniform1f(ou_.alphaRef, -1);
-    glUniform1f(ou_.matAlpha, 1);
-    const float noEmissive[3] = {0, 0, 0};
-    glUniform3fv(ou_.emissive, 1, noEmissive);
-    glUniform1i(ou_.additive, 0);
-    glUniform4fv(ou_.hole, 1, noHole);
-    glUniform1i(ou_.holeBits, 0);
-    glUniform4fv(ou_.tint, 1, kWaterTint);
-    glUniform1i(ou_.skinned, 0);
-    glUniform1i(ou_.lightCount, 0);
-    glBindVertexArray(waterVao_);
-    for (const auto& [k, c] : cells_) {
-        const f3::ExteriorCell& d = *c.data;
-        if (!c.uploaded || !d.hasWater || !d.hasLand || d.terrain.minZ > d.waterHeight) continue;
-        float s = f3::kExteriorCellSize;
-        float center[3] = {d.terrain.originX() + s / 2, d.terrain.originY() + s / 2, d.waterHeight};
-        if (!fr.sphere(center, s * 0.71f)) continue;
-        const float m[16] = {s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, d.terrain.originX(), d.terrain.originY(), d.waterHeight, 1};
-        glUniformMatrix4fv(ou_.model, 1, GL_FALSE, m);
-        glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
-    }
-    glUniform4f(ou_.tint, 1, 1, 1, 1);
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
     glEnable(GL_CULL_FACE);
@@ -1799,6 +1922,7 @@ void ExteriorView::animate(float dt) {
     const double t0 = nowMs();
     updateSky(dt);
     animTime_ += dt;
+    waterTime_ += double(dt);
     updateActors();
     std::vector<f3::DoorAnimator::Finished> fin;
     for (auto& [k, c] : cells_) {

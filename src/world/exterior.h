@@ -22,6 +22,7 @@
 #include "data/esm.h"
 #include "world/cell.h"
 #include "world/collision.h"
+#include "world/water.h"
 
 namespace f3 {
 
@@ -143,6 +144,7 @@ struct ExteriorCell {
     int terrainPlacement = -1;     // colocación del terreno en scene (no se pinta como objeto)
     float waterHeight = 0;
     bool hasWater = false;
+    std::vector<WaterSurface> water;  // lo que se pinta: el plano de la celda y los charcos
     CollisionWorld collision;      // solo si objects
     std::vector<Image> images;     // por scene.textures (objects) o terrain.textures (solo terreno); vacías si
                                    // ya estaban en la GPU

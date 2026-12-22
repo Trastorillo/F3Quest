@@ -1,0 +1,255 @@
+#include "world/water.h"
+
+#include <cstring>
+#include <map>
+#include <mutex>
+
+#include "data/bsa.h"
+#include "data/esm.h"
+#include "world/exterior.h"
+
+namespace f3 {
+namespace {
+
+struct P4 { float x, y, z, d; };
+
+// Recorta un polígono por el semiplano a·x + b·y + c >= 0
+void clipPoly(std::vector<P4>& poly, float a, float b, float c) {
+    std::vector<P4> out;
+    for (size_t i = 0; i < poly.size(); ++i) {
+        const P4 &p = poly[i], &q = poly[(i + 1) % poly.size()];
+        const float dp = a * p.x + b * p.y + c, dq = a * q.x + b * q.y + c;
+        if (dp >= 0) out.push_back(p);
+        if ((dp >= 0) != (dq >= 0)) {
+            const float t = dp / (dp - dq);
+            out.push_back({p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, p.z + (q.z - p.z) * t, 0});
+        }
+    }
+    poly.swap(out);
+}
+
+// Trozo de agua sobre un solo triángulo del terreno: ahí la profundidad es lineal y basta con darla en las esquinas
+void addPiece(WaterSurface& s, std::vector<P4>& poly) {
+    if (poly.size() < 3) return;
+    bool wet = false;
+    for (const P4& p : poly) wet = wet || p.d > 0;
+    if (!wet) return;
+    const uint32_t base = uint32_t(s.vertices.size() / 4);
+    for (const P4& p : poly) s.vertices.insert(s.vertices.end(), {p.x, p.y, p.z, p.d});
+    for (uint32_t i = 1; i + 1 < poly.size(); ++i) s.indices.insert(s.indices.end(), {base, base + i, base + i + 1});
+}
+
+void addTriangle(WaterSurface& s, const ExteriorCell& c, const P4 tri[3]) {
+    constexpr int kLast = kLandSide - 2;
+    if (!c.hasLand) {  // sin terreno no se sabe la profundidad: como si fuera honda
+        std::vector<P4> poly(tri, tri + 3);
+        for (P4& p : poly) p.d = 1000;
+        addPiece(s, poly);
+        return;
+    }
+    const TerrainChunk& t = c.terrain;
+    const float ox = t.originX(), oy = t.originY();
+    auto range = [&](float a, float b, float d, float o, int& i0, int& i1) {
+        i0 = std::clamp(int(std::floor((std::min({a, b, d}) - o) / kLandSpacing)), 0, kLast);
+        i1 = std::clamp(int(std::floor((std::max({a, b, d}) - o) / kLandSpacing)), 0, kLast);
+    };
+    int x0, x1, y0, y1;
+    range(tri[0].x, tri[1].x, tri[2].x, ox, x0, x1);
+    range(tri[0].y, tri[1].y, tri[2].y, oy, y0, y1);
+    for (int gy = y0; gy <= y1; ++gy)
+        for (int gx = x0; gx <= x1; ++gx) {
+            const float wx = ox + float(gx) * kLandSpacing, wy = oy + float(gy) * kLandSpacing;
+            const float* h = &t.heights[gy * kLandSide + gx];
+            const float h00 = h[0], h10 = h[1], h01 = h[kLandSide], h11 = h[kLandSide + 1];
+            for (int half = 0; half < 2; ++half) {
+                std::vector<P4> poly(tri, tri + 3);
+                // Lo que se sale de la celda se queda con el cuadro del borde (su terreno, prolongado)
+                if (gx > 0) clipPoly(poly, 1, 0, -wx);
+                if (gx < kLast) clipPoly(poly, -1, 0, wx + kLandSpacing);
+                if (gy > 0) clipPoly(poly, 0, 1, -wy);
+                if (gy < kLast) clipPoly(poly, 0, -1, wy + kLandSpacing);
+                // La diagonal va de (0,0) a (1,1), como al pintar el terreno
+                const float sg = half ? -1.0f : 1.0f;
+                clipPoly(poly, sg, -sg, sg * (wy - wx));
+                for (P4& p : poly) {
+                    const float u = (p.x - wx) / kLandSpacing, v = (p.y - wy) / kLandSpacing;
+                    const float g = half ? h00 + (h11 - h01) * u + (h01 - h00) * v : h00 + (h10 - h00) * u + (h11 - h10) * v;
+                    p.d = p.z - g;
+                }
+                addPiece(s, poly);
+            }
+        }
+}
+
+void finish(ExteriorCell& c, WaterSurface&& s) {
+    if (s.indices.empty()) return;
+    float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+    for (size_t i = 0; i < s.vertices.size(); i += 4)
+        for (int k = 0; k < 3; ++k) {
+            lo[k] = std::min(lo[k], s.vertices[i + size_t(k)]);
+            hi[k] = std::max(hi[k], s.vertices[i + size_t(k)]);
+        }
+    float r2 = 0;
+    for (int k = 0; k < 3; ++k) {
+        s.center[k] = (lo[k] + hi[k]) / 2;
+        r2 += (hi[k] - lo[k]) * (hi[k] - lo[k]) / 4;
+    }
+    s.radius = std::sqrt(r2);
+    c.water.push_back(std::move(s));
+}
+
+}  // namespace
+
+bool isWaterShape(const NifShape& s) { return s.propertyTypes.find("WaterShaderProperty") != std::string::npos; }
+
+const WaterLook& waterLook(const EsmFile& esm, uint32_t watr) {
+    static std::mutex mu;
+    static std::map<std::pair<const EsmFile*, uint32_t>, WaterLook> cache;
+    std::lock_guard<std::mutex> lk(mu);
+    auto [it, fresh] = cache.try_emplace({&esm, watr});
+    WaterLook& w = it->second;
+    if (!fresh) return w;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    const Record* r = esm.byFormId(watr);
+    if (!r || r->type != fourcc("WATR")) r = esm.byFormId(0x18);  // DefaultWater
+    if (!r || r->type != fourcc("WATR") || !esm.subRecords(*r, subs, scratch)) return w;
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("NNAM") && s.size > 1) {
+            std::string p(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+            p = BsaArchive::normalize(p);
+            if (p.compare(0, 5, "data\\") == 0) p.erase(0, 5);
+            w.noise = p;
+        }
+        if ((s.type != fourcc("DNAM") && s.type != fourcc("DATA")) || s.size < 140) continue;
+        // Los registros viejos son más cortos y traen basura (números enormes) en lo que no usaban
+        auto num = [&](size_t at, float& out) {
+            float v;
+            if (at + 4 > s.size) return;
+            std::memcpy(&v, s.data + at, 4);
+            if (std::isfinite(v) && std::fabs(v) < 1e6f) out = v;
+        };
+        auto rgb = [&](size_t at, float* out) {
+            for (size_t k = 0; k < 3; ++k) out[k] = s.data[at + k] / 255.0f;
+        };
+        num(16, w.sunPower); num(20, w.reflectivity); num(24, w.fresnel);
+        num(32, w.fogNear); num(36, w.fogFar);
+        rgb(40, w.shallow); rgb(44, w.deep); rgb(48, w.reflection);
+        num(96, w.noiseScale);
+        for (size_t k = 0; k < 3; ++k) {
+            num(100 + k * 4, w.windDir[k]);
+            num(112 + k * 4, w.windSpeed[k]);
+            num(184 + k * 4, w.amplitude[k]);
+        }
+        num(124, w.edgeStart); num(128, w.edgeEnd);
+        num(136, w.uvScale);
+        if (w.uvScale < 1) w.uvScale = 500;
+    }
+    int skip = 0;  // la capa más floja
+    for (int k = 1; k < 3; ++k)
+        if (w.amplitude[k] <= w.amplitude[skip]) skip = k;
+    w.layer[0] = skip == 0 ? 1 : 0;
+    w.layer[1] = skip == 2 ? 1 : 2;
+    return w;
+}
+
+void waterScroll(const WaterLook& w, int i, double t, float out[2]) {
+    const int l = w.layer[i];
+    const double a = double(w.windDir[l]) * 3.14159265358979 / 180, d = t * double(w.windSpeed[l] * kWaterWind);
+    const double u = std::sin(a) * d, v = std::cos(a) * d;
+    out[0] = float(u - std::floor(u));  // se queda entre 0 y 1: no pierde precisión tras horas de juego
+    out[1] = float(v - std::floor(v));
+}
+
+bool waterWaves(const Image& img, const WaterLook& w, WaterWaves& out) {
+    const int W = img.width, H = img.height;
+    if (W < 2 || H < 2 || img.rgba.size() < size_t(W) * size_t(H) * 4) return false;
+    std::vector<float> g(size_t(W) * size_t(H) * 4);
+    float top = 1e-4f;
+    for (int i = 0; i < 2; ++i) {
+        const int l = w.layer[i], ch = 2 - l;  // la primera capa va en el azul, la segunda en el verde, la tercera en el rojo
+        const float k = w.amplitude[l] * w.noiseScale / 255.0f;
+        auto at = [&](int x, int y) {
+            return float(img.rgba[(size_t((y + H) % H) * size_t(W) + size_t((x + W) % W)) * 4 + size_t(ch)]);
+        };
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                const float gx = at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1) - at(x - 1, y - 1) -
+                                 2 * at(x - 1, y) - at(x - 1, y + 1);
+                const float gy = at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1) - at(x - 1, y - 1) -
+                                 2 * at(x, y - 1) - at(x + 1, y - 1);
+                float* o = &g[(size_t(y) * size_t(W) + size_t(x)) * 4 + size_t(i) * 2];
+                o[0] = gx * k;
+                o[1] = gy * k;
+                top = std::max({top, std::fabs(o[0]), std::fabs(o[1])});
+            }
+    }
+    out.size[0] = W;
+    out.size[1] = H;
+    out.range = top;
+    out.rgba.resize(g.size());
+    for (size_t i = 0; i < g.size(); ++i) out.rgba[i] = uint8_t(std::lround(g[i] / top * 127.0f) + 128);
+    return true;
+}
+
+void buildWater(const EsmFile& esm, ExteriorCell& c) {
+    c.water.clear();
+    if (c.hasWater && c.hasLand && c.terrain.minZ < c.waterHeight) {
+        WaterSurface s;
+        s.look = &waterLook(esm, c.scene.waterType);
+        std::vector<int> at(size_t(kLandSide * kLandSide), -1);  // vértices compartidos: solo los que se usan
+        auto vertex = [&](int i) {
+            if (at[size_t(i)] < 0) {
+                at[size_t(i)] = int(s.vertices.size() / 4);
+                s.vertices.insert(s.vertices.end(), {c.terrain.originX() + float(i % kLandSide) * kLandSpacing,
+                                                     c.terrain.originY() + float(i / kLandSide) * kLandSpacing,
+                                                     c.waterHeight, c.waterHeight - c.terrain.heights[i]});
+            }
+            return uint32_t(at[size_t(i)]);
+        };
+        for (int y = 0; y + 1 < kLandSide; ++y)
+            for (int x = 0; x + 1 < kLandSide; ++x) {
+                const int v00 = y * kLandSide + x, v11 = v00 + kLandSide + 1;
+                for (int mid : {v00 + 1, v00 + kLandSide}) {
+                    if (std::min({c.terrain.heights[v00], c.terrain.heights[mid], c.terrain.heights[v11]}) >= c.waterHeight)
+                        continue;
+                    const uint32_t a = vertex(v00), b = vertex(mid), d = vertex(v11);
+                    s.indices.insert(s.indices.end(), {a, b, d});
+                }
+            }
+        finish(c, std::move(s));
+    }
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    const CellScene& sc = c.scene;
+    for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
+        const Placement& p = sc.placements[pi];
+        if (int(pi) == c.terrainPlacement) continue;
+        WaterSurface s;
+        for (const NifShape& sh : sc.models[size_t(p.model)].shapes) {
+            if (!isWaterShape(sh)) continue;
+            for (size_t i = 0; i + 2 < sh.indices.size(); i += 3) {
+                P4 tri[3];
+                for (size_t k = 0; k < 3; ++k) {
+                    const float* v = &sh.positions[size_t(sh.indices[i + k]) * 3];
+                    float w[3];
+                    for (int r = 0; r < 3; ++r) w[r] = p.m[r] * v[0] + p.m[4 + r] * v[1] + p.m[8 + r] * v[2] + p.m[12 + r];
+                    tri[k] = {w[0], w[1], w[2], 0};
+                }
+                addTriangle(s, c, tri);
+            }
+        }
+        if (s.indices.empty()) continue;
+        // El agua colocable (PWAT) dice su WATR en el DNAM, detrás de los indicadores; lo demás, el de la celda
+        uint32_t type = c.scene.waterType;
+        const Record* b = esm.byFormId(p.baseId);
+        if (b && b->type == fourcc("PWAT") && esm.subRecords(*b, subs, scratch))
+            for (const SubRecord& r : subs)
+                if (r.type == fourcc("DNAM") && r.size >= 8) std::memcpy(&type, r.data + 4, 4);
+        s.look = &waterLook(esm, type);
+        s.placement = int(pi);
+        finish(c, std::move(s));
+    }
+}
+
+}  // namespace f3

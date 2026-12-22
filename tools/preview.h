@@ -6,6 +6,7 @@
 
 #include "data/dds.h"
 #include "world/cell.h"
+#include "world/water.h"
 
 namespace f3 {
 
@@ -26,6 +27,14 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
 // gafas) en vez de la luz de la escena. nullptr: lo de siempre.
 struct SkyState;
 void setPreviewSky(const SkyState* sky);
+
+// Agua del exterior (con cielo): se pinta con su fórmula en vez de como una forma más. waves: una por superficie.
+struct PreviewWater {
+    std::vector<WaterSurface> surfaces;
+    std::vector<WaterWaves> waves;
+    double time = 0;
+};
+void setPreviewWater(const PreviewWater* water);
 
 bool writePng(const std::string& path, int w, int h, const std::vector<uint8_t>& rgb);
 
