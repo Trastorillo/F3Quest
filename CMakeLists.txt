@@ -97,5 +97,5 @@ endif()
 
 # Órdenes de f3info para los exteriores
 if(NOT ANDROID)
-    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3piloto.cpp tools/f3nav.cpp tools/f3idle.cpp tools/f3personaje.cpp tools/f3sistemas.cpp tools/f3combat.cpp tools/f3info_facegen.cpp tools/f3companeros.cpp tools/f3caida.cpp)
+    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3piloto.cpp tools/f3nav.cpp tools/f3idle.cpp tools/f3personaje.cpp tools/f3sistemas.cpp tools/f3combat.cpp tools/f3armas.cpp tools/f3info_facegen.cpp tools/f3companeros.cpp tools/f3caida.cpp)
 endif()

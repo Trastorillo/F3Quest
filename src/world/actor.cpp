@@ -271,7 +271,9 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
     }
     if (onlyExtraItems) info.items.clear();
     if (extraItems) info.items.insert(info.items.begin(), extraItems->begin(), extraItems->end());
-    if (info.skeleton.empty()) info.skeleton = "characters\\_male\\skeleton.nif";
+    // Muchos NPC_ con plantilla traen "marker_creature.nif" en vez del esqueleto y no la heredan (Stockholm, los clientes
+    // de Moriarty, los caballeros de la Ciudadela): sin huesos no se veía su cuerpo ni su arma. Las personas solo tienen uno.
+    if (lower(info.skeleton).find("skeleton") == std::string::npos) info.skeleton = "characters\\_male\\skeleton.nif";
     const Record* race = esm_.byFormId(info.race);
     if (!race || race->type != fourcc("RACE")) { if (why) *why = "raza desconocida"; return false; }
 

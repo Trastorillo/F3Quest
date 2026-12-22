@@ -287,10 +287,9 @@ const GpuModel* CombatVr::Impl::model(const std::string& path) {
     if (loadsThisFrame >= 2) return nullptr;
     ++loadsThisFrame;
     GpuModel& g = models[key];
-    std::vector<uint8_t> bytes;
     f3::NifModel m;
     std::string why;
-    if (!data->read(key, bytes) || !f3::loadNif(bytes.data(), bytes.size(), m, &why)) {
+    if (!f3::loadHeldModel(*data, key, m, &why)) {
         CLOGI("combate: no se pudo leer %s %s", key.c_str(), why.c_str());
         return nullptr;
     }

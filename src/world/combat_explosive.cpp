@@ -386,6 +386,41 @@ void CombatWorld::updateExplosives(float dt) {
     casings_.erase(std::remove_if(casings_.begin(), casings_.end(), [](const Casing& c) { return c.life <= 0; }), casings_.end());
 }
 
+bool loadHeldModel(const GameData& data, const std::string& key, NifModel& out, std::string* why) {
+    std::vector<uint8_t> bytes;
+    // El juego pone a cero la transformación de la raíz del arma al colgarla del nodo Weapon (el bate la trae girada)
+    const size_t cut = key.find('#');
+    const std::string path = key.substr(0, cut);
+    const bool weapon = path.find("\\weapons\\") != std::string::npos;
+    if (!data.read(path, bytes) || !loadNif(bytes.data(), bytes.size(), out, why, weapon)) return false;
+    if (!weapon) return true;
+    // La mochila de las armas pesadas va aparte ("ruta#mochila"). Y las formas sin sombreador (la caja "Minigun:0") el
+    // juego no las pinta: aquí salían como un trozo blanco.
+    const auto inPack = [&](int n) {
+        for (; n > 0; n = out.nodes[size_t(n)].parent)
+            if (out.nodes[size_t(n)].name == "Backpack") return true;
+        return false;
+    };
+    const bool pack = cut != std::string::npos;
+    out.shapes.erase(std::remove_if(out.shapes.begin(), out.shapes.end(), [&](const NifShape& s) {
+        return inPack(s.parentNode) != pack || s.propertyTypes.find("Shader") == std::string::npos;
+    }), out.shapes.end());
+    return true;
+}
+
+// Hueso del que cuelga la mochila del arma (vacío si no tiene)
+const std::string& CombatWorld::backpackBone(const std::string& model) {
+    auto [it, fresh] = backpacks_.try_emplace(model);
+    if (!fresh) return it->second;
+    std::string key = BsaArchive::normalize(model);
+    if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
+    NifModel m;
+    if (loadHeldModel(data_, key, m))
+        for (const NifNode& n : m.nodes)
+            if (n.name == "Backpack") it->second = n.prn;
+    return it->second;
+}
+
 // Lo que el combate pinta con un modelo además de las armas en la mano: lo que vuela, las minas del jugador, los
 // casquillos, los muñones y los montones de ceniza
 void CombatWorld::heldWeapons(std::vector<HeldWeapon>& out) const {
@@ -398,7 +433,12 @@ void CombatWorld::heldWeapons(std::vector<HeldWeapon>& out) const {
             h.scene = c.scene;
             h.model = c.weapon.model;
             std::memcpy(h.m, c.weaponM, sizeof(h.m));
-            out.push_back(std::move(h));
+            out.push_back(h);
+            if (c.backpackNode >= 0) {
+                h.model += "#mochila";
+                std::memcpy(h.m, c.backpackM, sizeof(h.m));
+                out.push_back(std::move(h));
+            }
         }
         for (const HeldWeapon& g : c.gore) out.push_back(g);
         if (c.ashed && !c.ashModel.empty()) {
