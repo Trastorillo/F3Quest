@@ -275,13 +275,13 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
     ac.countSubactionPaths = 0;
     ac.subactionPaths = nullptr;
     std::strcpy(ac.actionName, "menu");
-    std::strcpy(ac.localizedActionName, "Abrir el menú de muñeca");
-    xrCreateAction(set, &ac, &pb.toggleAction);
+    std::strcpy(ac.localizedActionName, "Volver o cerrar el menú");
+    xrCreateAction(set, &ac, &pb.backAction);
     std::strcpy(ac.actionName, "menu_pestana");
     std::strcpy(ac.localizedActionName, "Cambiar de pestaña");
     xrCreateAction(set, &ac, &pb.tabAction);
     std::strcpy(ac.actionName, "menu_mas");
-    std::strcpy(ac.localizedActionName, "Más opciones en el menú");
+    std::strcpy(ac.localizedActionName, "Abrir el Pip-Boy y más opciones");
     xrCreateAction(set, &ac, &pb.moreAction);
     std::strcpy(ac.actionName, "pausa");
     std::strcpy(ac.localizedActionName, "Pausa");
@@ -294,7 +294,7 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
     std::strcpy(ac.localizedActionName, "Moverse por el menú");
     xrCreateAction(set, &ac, &pb.navAction);
 
-    // Como en la consola: B abre y cierra el Pip-Boy. X cambia de pestaña (solo con el Pip-Boy abierto).
+    // Y abre el Pip-Boy y B lo cierra (o vuelve atrás); sin menú, B es saltar (main.cpp). X cambia de pestaña (solo con el Pip-Boy abierto).
     XrPath grip, b, x, y;
     xrStringToPath(instance, "/user/hand/left/input/y/click", &y);
     bindings.push_back({pb.moreAction, y});
@@ -305,7 +305,7 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
     xrStringToPath(instance, "/user/hand/right/input/b/click", &b);
     xrStringToPath(instance, "/user/hand/left/input/x/click", &x);
     bindings.push_back({pb.poseAction, grip});
-    bindings.push_back({pb.toggleAction, b});
+    bindings.push_back({pb.backAction, b});
     bindings.push_back({pb.tabAction, x});
     // Menús: stick derecho para moverse, A o el gatillo derecho para aceptar (main.cpp no los usa mientras
     // pipboyCapturesInput)
@@ -367,23 +367,15 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
     XrActionStateBoolean b{XR_TYPE_ACTION_STATE_BOOLEAN};
     bool changed = false;
-    gi.action = pb.toggleAction;
+    gi.action = pb.backAction;
     xrGetActionStateBoolean(session, &gi, &b);
     bool down = b.isActive && b.currentState;
-    bool toggleEdge = down && !pb.toggleLatched;
-    pb.toggleLatched = down;
+    bool backEdge = down && !pb.backLatched;
+    pb.backLatched = down;
     f3::CharacterSystem* cs = pb.character;
-    if (toggleEdge && !cs) {
-        pb.open = !pb.open;
-        changed = true;
-    } else if (toggleEdge && cs) {
-        // B: atrás en un contenedor, cierra el Pip-Boy, o lo abre (por el mundo, para que pare el juego)
-        f3::CharacterMenus& mm = cs->menus();
-        if (mm.open()) mm.input(f3::MenuInput::Back);
-        else if (cs->pipBoyAvailable()) {
-            if (!(pb.requestOpen && pb.requestOpen())) cs->open(f3::GameMenu::kPipboy, 0, nullptr);
-        }
-    }
+    // B: atrás en un contenedor o cierra el Pip-Boy; no abre nada (sin menú, salta)
+    if (backEdge && !cs) pb.open = false;
+    else if (backEdge && cs->menus().open()) cs->menus().input(f3::MenuInput::Back);
     gi.action = pb.tabAction;
     b = {XR_TYPE_ACTION_STATE_BOOLEAN};
     xrGetActionStateBoolean(session, &gi, &b);
@@ -398,7 +390,17 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
     b = {XR_TYPE_ACTION_STATE_BOOLEAN};
     xrGetActionStateBoolean(session, &gi, &b);
     down = b.isActive && b.currentState;
-    if (down && !pb.moreLatched && cs && cs->menus().open()) cs->menus().input(f3::MenuInput::Alt);
+    // Y: con un menú abierto, más opciones; si no, abre el Pip-Boy (por el mundo, para que pare el juego). Cada
+    // pulsación hace una de las dos cosas
+    if (down && !pb.moreLatched) {
+        if (!cs) {
+            pb.open = changed = true;
+        } else if (cs->menus().open()) {
+            cs->menus().input(f3::MenuInput::Alt);
+        } else if (cs->pipBoyAvailable()) {
+            if (!(pb.requestOpen && pb.requestOpen())) cs->open(f3::GameMenu::kPipboy, 0, nullptr);
+        }
+    }
     pb.moreLatched = down;
     // Botón de menú: la pausa (o cerrarla)
     gi.action = pb.pauseAction;

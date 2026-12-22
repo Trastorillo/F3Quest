@@ -69,6 +69,7 @@ struct PlayerCombatInput {
     float aim[3] = {0, 1, 0};       // hacia donde apunta el cañón (unitario)
     float grip[3] = {0, 0, 0};      // empuñadura y punta del arma (cuerpo a cuerpo)
     float tip[3] = {0, 0, 0};
+    bool running = false;           // corre (stick a tope): se le nota más, también agachado
     float trigger = 0;              // gatillo derecho 0-1
     bool triggerBlocked = false;    // el gatillo está activando algo (puerta, objeto): no dispara
     bool reload = false;            // X

@@ -46,6 +46,7 @@
 #include "video_vr.h"
 #include "title_menu_vr.h"
 #include "world/player_body.h"
+#include "world/player_move.h"
 #include "extra_refs.h"
 #include "frustum.h"
 #include "gpu_shape.h"
@@ -308,8 +309,8 @@ struct App {
     Swapchain swapchains[2];
     std::vector<XrViewConfigurationView> viewConfigs;
     XrActionSet actionSet = XR_NULL_HANDLE;
-    // Controles como en Fallout 3 de consola (ver README): stick izq. andar, stick der. girar, A activar,
-    // Y saltar, B Pip-Boy, gatillo derecho disparar (sin armas todavía: también activa)
+    // Controles casi como en Fallout 3 de consola (ver README): stick izq. andar (a tope, correr), stick der. girar,
+    // A activar, B saltar, Y Pip-Boy (al revés que en la consola: a la derecha se salta mejor), gatillo derecho disparar
     XrAction jumpAction = XR_NULL_HANDLE, fireAction = XR_NULL_HANDLE;
     XrAction crouchAction = XR_NULL_HANDLE;  // agacharse: clic del stick izquierdo (como en la consola)
     XrAction vatsAction = XR_NULL_HANDLE;    // V.A.T.S.: gatillo izquierdo
@@ -318,7 +319,7 @@ struct App {
     XrAction moveAction = XR_NULL_HANDLE, turnAction = XR_NULL_HANDLE, useAction = XR_NULL_HANDLE,
              hapticAction = XR_NULL_HANDLE;
     XrPath rightHand = XR_NULL_PATH;
-    // Puntero láser de depuración (exterior): pose del mando derecho y botón B para marcar
+    // Puntero láser de depuración (exterior): pose del mando derecho y gatillo derecho para marcar
     XrAction aimAction = XR_NULL_HANDLE, markAction = XR_NULL_HANDLE, pointerToggleAction = XR_NULL_HANDLE;
     XrSpace aimSpace = XR_NULL_HANDLE;
     bool markLatched = false, toggleLatched = false;
@@ -367,7 +368,11 @@ struct App {
     bool snapLatched = false;
     float velZ = 0;
     bool onGround = false;   // pisa suelo (se puede saltar)
-    bool jumpLatched = false;
+    bool jumpHeld = false, jumpPressed = false;  // B: apretado, y recién apretado en este fotograma con el juego delante
+    f3::PlayerMove gait;     // andar y correr según el stick (src/world/player_move.h)
+    bool gaitSettings = false;                   // ya con los GMST del ESM
+    bool tooHeavy = false, heavySaid = false;    // lleva demasiado peso para correr; ya se ha avisado
+    float weightCheck = 0;
     // Agacharse: el botón baja la vista lo que baja la cabeza agachada en el juego; el cuerpo se agacha al ver los
     // ojos más bajos (igual que si el jugador se agacha de verdad)
     bool crouched = false, crouchLatched = false;
@@ -1169,7 +1174,7 @@ bool initXr(App& app) {
     std::strcpy(ac.actionName, "girar");
     std::strcpy(ac.localizedActionName, "Girar");
     xrCreateAction(app.actionSet, &ac, &app.turnAction);
-    // Activar (puertas): A, como en la consola. Saltar: Y. Disparar: gatillo derecho.
+    // Activar (puertas): A, como en la consola. Saltar: B. Disparar: gatillo derecho.
     xrStringToPath(app.instance, "/user/hand/right", &app.rightHand);
     ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
     std::strcpy(ac.actionName, "usar");
@@ -1204,12 +1209,12 @@ bool initXr(App& app) {
     std::strcpy(ac.actionName, "puntero");
     std::strcpy(ac.localizedActionName, "Puntero");
     xrCreateAction(app.actionSet, &ac, &app.pointerToggleAction);
-    XrPath rightAim, yClick, rightStickClick;
+    XrPath rightAim, bClick, rightStickClick;
     xrStringToPath(app.instance, "/user/hand/right/input/thumbstick/click", &rightStickClick);
     XrPath leftStickClick;
     xrStringToPath(app.instance, "/user/hand/left/input/thumbstick/click", &leftStickClick);
     xrStringToPath(app.instance, "/user/hand/right/input/aim/pose", &rightAim);
-    xrStringToPath(app.instance, "/user/hand/left/input/y/click", &yClick);
+    xrStringToPath(app.instance, "/user/hand/right/input/b/click", &bClick);
     XrPath profile, leftStick, rightStick, rightTrigger, aClick, rightHaptic;
     xrStringToPath(app.instance, "/interaction_profiles/oculus/touch_controller", &profile);
     xrStringToPath(app.instance, "/user/hand/left/input/thumbstick", &leftStick);
@@ -1219,7 +1224,7 @@ bool initXr(App& app) {
     xrStringToPath(app.instance, "/user/hand/right/output/haptic", &rightHaptic);
     std::vector<XrActionSuggestedBinding> b = {{app.moveAction, leftStick}, {app.turnAction, rightStick},
                                                {app.useAction, aClick}, {app.fireAction, rightTrigger},
-                                               {app.jumpAction, yClick}, {app.crouchAction, leftStickClick},
+                                               {app.jumpAction, bClick}, {app.crouchAction, leftStickClick},
                                                {app.hapticAction, rightHaptic}, {app.aimAction, rightAim},
                                                {app.markAction, rightTrigger}, {app.pointerToggleAction, rightStickClick}};
     {
@@ -1680,6 +1685,7 @@ void waterEffects(App& app, float dt) {
     env.dangerousWater = wk && wk->dangerous();
     env.raining = app.exterior.active() && (app.exterior.sky().state().classification & 0x04) != 0;
     env.speed = std::hypot(app.moveVel[0], app.moveVel[1]);
+    env.running = app.gait.running();
     w->setPlayerEnv(env);
     f3::ActorHooks& A = w->actorHooks();
     if (wk && app.swim.wading && wk->drinkRads > 0)
@@ -1725,7 +1731,7 @@ void playerSounds(App& app, float dt) {
     if (app.swim.wading) surf = f3::Surface::Water;
     else if (app.exterior.active()) surf = app.exterior.groundSurface(p[0], p[1], p[2]);
     else if (app.ready && app.loaded) app.loaded->collision.groundSurface(p[0], p[1], p[2] + 8, p[2] - 16, surf);
-    f3a::footsteps(p, dt, std::hypot(app.moveVel[0], app.moveVel[1]), app.onGround, app.crouched, f3::surfaceFolder(surf));
+    f3a::footsteps(p, dt, std::hypot(app.moveVel[0], app.moveVel[1]), app.onGround, app.crouched, app.gait.running(), f3::surfaceFolder(surf));
     f3a::underwater(app.swim.underwater);
     // Los de los personajes que andan cerca (hasta ~20 m; más lejos no se oirían)
     f3::GameWorld* w = app.game.active() ? app.game.world() : nullptr;
@@ -1744,18 +1750,58 @@ void playerSounds(App& app, float dt) {
     }
 }
 
-// Salto: botón Y (como en la consola), solo desde el suelo y una vez por pulsación
-void jump(App& app) {
+// Botón de saltar (B). Se lee en todos los fotogramas, también con un menú delante: B además vuelve y cierra, y la
+// pulsación que ha cerrado un menú no debe saltar cuando se quede el juego delante. Llamar justo tras xrSyncActions.
+void readJump(App& app) {
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
     gi.action = app.jumpAction;
     XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
     xrGetActionStateBoolean(app.session, &gi, &st);
-    bool down = st.isActive && st.currentState;
-    if (down && !app.jumpLatched && app.onGround && !pipboyCapturesInput(app.pip)) {
-        app.velZ = f3::CollisionWorld::jumpVelocity();
-        app.onGround = false;
+    const bool down = st.isActive && st.currentState;
+    const bool busy = app.title.active() || app.video.active() || app.raceMenu.isOpen() || pipboyCapturesInput(app.pip) ||
+                      app.game.menuOpen() || app.game.movementLocked() || app.sittingDown ||
+                      (app.systemsUp && app.combat.vatsActive());
+    app.jumpPressed = down && !app.jumpHeld && !busy;
+    app.jumpHeld = down;
+}
+
+// Salto: solo desde el suelo y una vez por pulsación
+void jump(App& app) {
+    if (!app.jumpPressed || !app.onGround) return;
+    app.velZ = f3::CollisionWorld::jumpVelocity();
+    app.onGround = false;
+}
+
+// Velocidad (unidades/s) con el stick empujado eso (0-1): andar, correr, agachado, cojo o cargado
+float moveSpeed(App& app, float stick, float dt) {
+    f3::PlayerMoveInput in;
+    in.stick = stick;
+    in.dt = dt;
+    in.toddler = app.toddler;
+    in.swimming = app.swim.swimming;
+    in.sneaking = app.crouched || app.bodyState.crouch > 0.5f;
+    if (f3::GameWorld* w = app.game.active() && app.systemsUp ? app.game.world() : nullptr) {
+        constexpr uint32_t kPlayer = 0x14;
+        f3::ActorHooks& A = w->actorHooks();
+        if (!app.gaitSettings) {
+            app.gait.settings.read([&A](const std::string& n, double f) { return A.gameSetting(n, f); });
+            app.gaitSettings = true;
+            const f3::PlayerMoveSettings& s = app.gait.settings;
+            LOGI("andar: %.0f u/s, corriendo x%.2f, agachado x%.2f, una pierna x%.2f, las dos x%.2f", s.base, s.runMult,
+                 s.sneakMult, s.oneLeg, s.twoLegs);
+        }
+        in.speedMult = float(A.getAV(kPlayer, f3::av::SpeedMult));
+        in.crippledLegs = (A.getAV(kPlayer, f3::av::LeftMobilityCondition) <= 0) + (A.getAV(kPlayer, f3::av::RightMobilityCondition) <= 0);
+        if ((app.weightCheck -= dt) <= 0) {  // pesar el inventario entero, dos veces por segundo
+            app.weightCheck = 0.5f;
+            app.tooHeavy = A.getAV(kPlayer, f3::av::InventoryWeight) > A.getAV(kPlayer, f3::av::CarryWeight);
+        }
+        in.overEncumbered = app.tooHeavy;
     }
-    app.jumpLatched = down;
+    const float v = app.gait.update(in);
+    if (app.gait.blockedByWeight() && !app.heavySaid) app.game.notify("Llevas demasiado peso y no puedes correr");
+    app.heavySaid = app.gait.blockedByWeight() || (app.heavySaid && app.tooHeavy);
+    return v;
 }
 
 void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
@@ -1764,6 +1810,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     si.countActiveActionSets = 1;
     si.activeActionSets = &aas;
     xrSyncActions(app.session, &si);
+    readJump(app);
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
     XrActionStateVector2f mv{XR_TYPE_ACTION_STATE_VECTOR2F}, tv{XR_TYPE_ACTION_STATE_VECTOR2F};
     gi.action = app.moveAction;
@@ -1808,7 +1855,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     if (app.title.active()) {
         // Pantalla de título: los sticks eligen, A o el gatillo aceptan, B vuelve; no se anda ni se usa nada
         XrActionStateBoolean bb{XR_TYPE_ACTION_STATE_BOOLEAN};
-        gi.action = app.pip.toggleAction;
+        gi.action = app.pip.backAction;
         app.titleBack = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &bb)) && bb.isActive && bb.currentState;
         app.gameInput.select = usePressed;
         usePressed = false;
@@ -1906,11 +1953,10 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         if (app.standHold < 0.5f) mv.isActive = XR_FALSE;  // aún sentado: el stick no anda
     }
     if (mv.isActive) {
-        float x = mv.currentState.x, y = mv.currentState.y;
-        if (std::fabs(x) > 0.15f || std::fabs(y) > 0.15f) {
-            float speed = 2.0f * kUnitsPerMeter;  // 2 m/s
-            if (app.toddler) speed *= 0.45f;  // un bebé no corre (CG01)
-            else if (app.bodyState.crouch > 0.5f) speed *= 0.6f;  // agachado se va más despacio (como en el juego)
+        // Como en la consola: a medias anda y a tope corre (moveSpeed). La dirección, la del stick
+        const float speed = moveSpeed(app, stickMag, dt);
+        if (speed > 0) {
+            const float x = mv.currentState.x / stickMag, y = mv.currentState.y / stickMag;
             // En el espacio STAGE, adelante es -Z rotado por headYaw. En el juego, adelante (yaw 0) es +Y.
             float yaw = app.playerYaw + headYaw;
             float fx = -std::sin(yaw), fy = std::cos(yaw);   // adelante en el juego
@@ -1918,6 +1964,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             dx = (fx * y + rx * x) * speed * dt;
             dy = (fy * y + ry * x) * speed * dt;
         }
+    } else {
+        app.gait.stop();
     }
     if (app.sittingDown && (dx != 0 || dy != 0)) {  // se levanta y anda
         app.sittingDown = false;
@@ -2373,6 +2421,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
     if (app.systemsUp) in.weaponKick = app.combat.recoil(), in.weaponReload = app.combat.reloadProgress();
     in.vel[0] = app.moveVel[0];
     in.vel[1] = app.moveVel[1];
+    in.run = app.gait.runBlend();
     in.dt = dt;
     std::vector<f3::NifXform> world, pal;
     if (app.bodySettle > 0) {
@@ -2745,8 +2794,8 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         in.stickY = st.y;
         in.select = app.gameInput.select;
         XrActionStateBoolean b{XR_TYPE_ACTION_STATE_BOOLEAN};
-        gi.action = app.pip.toggleAction;
-        in.back = app.pip.toggleAction != XR_NULL_HANDLE && XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &b)) &&
+        gi.action = app.pip.backAction;
+        in.back = app.pip.backAction != XR_NULL_HANDLE && XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &b)) &&
                   b.isActive && b.currentState;
         app.raceMenu.update(dt, head, in);
     }
@@ -2758,6 +2807,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     std::memcpy(ci.eye, app.player, sizeof(ci.eye));
     ci.eye[2] += 120.0f * app.playerScale * app.bodyHeight;
     ci.weaponShown = app.weaponShown;
+    ci.running = app.gait.running();
     ci.body = app.body.get();
     ci.weaponWorld = app.weaponWorld;
     bool menus = app.game.menuOpen() || app.raceMenu.isOpen() || pipboyCapturesInput(app.pip);

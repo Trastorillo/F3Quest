@@ -156,7 +156,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             return it != k.w.walkers_.end() && it->second.speed > 0 ? 1 : 0;
         }},
         {"IsRunning", [](const Call& k) -> double {
-            if (k.t == kPlayer) return k.w.env_.speed > 200 ? 1 : 0;
+            if (k.t == kPlayer) return k.w.env_.running ? 1 : 0;
             auto it = k.w.walkers_.find(k.t);
             return it != k.w.walkers_.end() && it->second.speed > 150 ? 1 : 0;
         }},

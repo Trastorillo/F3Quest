@@ -63,7 +63,7 @@ void radioSpeaker(const float* pos);
 // Pasos del jugador (cada fotograma): material de lo que pisa (carpeta de sound\fx\fst\: "conc_solid",
 // "dirt"...), los pies, la velocidad en horizontal (unidades/s), si pisa suelo y si va agachado. Al caer al
 // suelo después de un salto o una caída, el golpe (land).
-void footsteps(const float feet[3], float dt, float speed, bool onGround, bool sneaking, const char* material);
+void footsteps(const float feet[3], float dt, float speed, bool onGround, bool sneaking, bool running, const char* material);
 // Pasos de un personaje que anda (cada fotograma mientras anda, después de footsteps)
 void npcFootsteps(uint32_t ref, const float feet[3], float dt, float speed, const char* material);
 // Cabeza bajo el agua: todo suena apagado

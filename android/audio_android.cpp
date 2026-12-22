@@ -268,7 +268,7 @@ void playStep(const float feet[3], const std::shared_ptr<const f3::audio::Pcm>& 
 }
 }  // namespace
 
-void walkSteps(Walk& st, const float feet[3], float dt, float speed, bool onGround, bool sneaking,
+void walkSteps(Walk& st, const float feet[3], float dt, float speed, bool onGround, bool sneaking, bool run,
                const char* material, float gain) {
     if (!onGround) {
         st.air += dt;
@@ -283,9 +283,8 @@ void walkSteps(Walk& st, const float feet[3], float dt, float speed, bool onGrou
         st.dist = std::min(st.dist, 40.0f);  // al echar a andar, el primer paso enseguida
         return;
     }
-    // Una zancada cada ~70 unidades (1 m) andando; más larga corriendo
-    const bool run = speed > 200;
-    const float stride = run ? 100.0f : sneaking ? 55.0f : 70.0f;
+    // Una zancada: lo que avanza media vuelta de la animación del juego (f3info body), para que suene con el pie
+    const float stride = sneaking ? (run ? 66.0f : 46.0f) : run ? 141.0f : 51.0f;
     st.dist += speed * dt;
     if (st.dist < stride) return;
     st.dist -= stride;
@@ -294,10 +293,10 @@ void walkSteps(Walk& st, const float feet[3], float dt, float speed, bool onGrou
     playStep(feet, stepSound(material, part), (sneaking ? 0.35f : 0.6f) * gain);
 }
 
-void footsteps(const float feet[3], float dt, float speed, bool onGround, bool sneaking, const char* material) {
+void footsteps(const float feet[3], float dt, float speed, bool onGround, bool sneaking, bool running, const char* material) {
     if (!g || !g->files.archiveCount() || !material) return;
     ++steps.frame;
-    walkSteps(steps.player, feet, dt, speed, onGround, sneaking, material, 1.0f);
+    walkSteps(steps.player, feet, dt, speed, onGround, sneaking, running, material, 1.0f);
     // Los que llevan un rato sin andar se olvidan (el primer paso al volver a andar sale enseguida)
     for (auto it = steps.npcs.begin(); it != steps.npcs.end();)
         it = steps.frame - it->second.frame > 30 ? steps.npcs.erase(it) : std::next(it);
@@ -307,7 +306,7 @@ void npcFootsteps(uint32_t ref, const float feet[3], float dt, float speed, cons
     if (!g || !g->files.archiveCount() || !material) return;
     Walk& st = steps.npcs[ref];
     st.frame = steps.frame;
-    walkSteps(st, feet, dt, speed, true, false, material, 0.8f);
+    walkSteps(st, feet, dt, speed, true, false, speed > 200, material, 0.8f);
 }
 
 void underwater(bool on) {

@@ -77,7 +77,7 @@ float CombatWorld::detectScore(const Combatant& a, bool& sight, bool& heard) con
     const float per = query ? float(query->actorValue(a.ref, av::Perception)) : 5;
     const float sneakSkill = query ? float(query->actorValue(kHookPlayerRef, av::Sneak)) : 15;
     // Movimiento del jugador: quieto, andando o corriendo
-    const float moveF = playerSpeed_ < 15 ? 0.7f : playerSpeed_ > 260 ? g("fSneakRunningMult", 1.5) : 1.0f;
+    const float moveF = playerSpeed_ < 15 ? 0.7f : input_.running || playerSpeed_ > 260 ? g("fSneakRunningMult", 1.5) : 1.0f;
     float score = 0;
     if (d < maxD) {
         const float distF = 1 - d / maxD;

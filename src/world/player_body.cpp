@@ -365,23 +365,36 @@ bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why)
         {"locomotion\\mtidle", "locomotion\\male\\mtforward", "locomotion\\male\\mtbackward",
          "locomotion\\male\\mtleft", "locomotion\\male\\mtright"},
         {"sneakmtidle", "sneakmtforward", "sneakmtbackward", "sneakmtleft", "sneakmtright"}};
+    static const char* const kFast[2][PlayerBody::kLocoCount] = {
+        {nullptr, "locomotion\\male\\mtfastforward", "locomotion\\male\\mtfastbackward",
+         "locomotion\\male\\mtfastleft", "locomotion\\male\\mtfastright"},
+        {nullptr, "sneakmtfastforward", "sneakmtfastbackward", "sneakmtfastleft", "sneakmtfastright"}};
     std::vector<uint8_t> bytes;
-    int loaded = 0;
+    int loaded = 0, wanted = 0;
+    auto read = [&](const char* name, std::shared_ptr<const KfAnim>& out) {
+        out.reset();
+        if (!name) return;
+        ++wanted;
+        std::string path = std::string("meshes\\characters\\_male\\") + name + ".kf";
+        auto a = std::make_shared<KfAnim>();
+        if (data.read(path, bytes) && loadKf(bytes.data(), bytes.size(), *a, nullptr) && !a->tracks.empty()) {
+            out = a;
+            ++loaded;
+        } else if (why) {
+            *why += (why->empty() ? "" : ", ") + path;
+        }
+    };
     for (int p = 0; p < 2; ++p)
         for (int k = 0; k < PlayerBody::kLocoCount; ++k) {
-            b.loco[p][k].reset();
-            std::string path = std::string("meshes\\characters\\_male\\") + kNames[p][k] + ".kf";
-            auto a = std::make_shared<KfAnim>();
-            if (data.read(path, bytes) && loadKf(bytes.data(), bytes.size(), *a, nullptr) && !a->tracks.empty()) {
-                b.loco[p][k] = a;
-                ++loaded;
-            } else if (why) {
-                *why += (why->empty() ? "" : ", ") + path;
-            }
+            read(kNames[p][k], b.loco[p][k]);
+            read(kFast[p][k], b.locoFast[p][k]);
         }
     for (int p = 0; p < 2; ++p)
         if (b.loco[p][PlayerBody::kLocoForward])
             if (float v = rootSpeed(*b.loco[p][PlayerBody::kLocoForward]); v > 10) b.locoSpeed[p] = v;
+    for (int p = 0; p < 2; ++p)
+        if (b.locoFast[p][PlayerBody::kLocoForward])
+            if (float v = rootSpeed(*b.locoFast[p][PlayerBody::kLocoForward]); v > 10) b.locoFastSpeed[p] = v;
     // Cuánto bajan los ojos agachado: el hueso de la cabeza en el reposo de pie y en el agachado
     if (b.valid() && b.head >= 0 && b.loco[0][0] && b.loco[1][0]) {
         float z[2];
@@ -409,7 +422,40 @@ bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why)
             b.footRest = std::min(w[size_t(b.feet[0])].t[2], w[size_t(b.feet[1])].t[2]);
         }
     }
-    return loaded == 2 * PlayerBody::kLocoCount;
+    // Fase de las de correr respecto a las de andar: la que mejor hace coincidir la separación de los pies
+    if (b.valid() && b.feet[0] >= 0 && b.feet[1] >= 0) {
+        constexpr int N = 24;
+        auto feet = [&](const KfAnim& a, float (&d)[N][2]) {
+            std::map<std::string, KfKey> pose;
+            std::vector<NifXform> w;
+            for (int i = 0; i < N; ++i) {
+                sampleLoop(a, a.duration * float(i) / N, pose);
+                PoseFix fix = b.rig.fix;
+                poseSkeleton(*b.rig.skeleton, pose, w, &fix);
+                for (int c = 0; c < 2; ++c) d[i][c] = w[size_t(b.feet[0])].t[c] - w[size_t(b.feet[1])].t[c];
+            }
+            for (int c = 0; c < 2; ++c) {  // sin la media: de lado, los pies nunca se cruzan del todo
+                float m = 0;
+                for (int i = 0; i < N; ++i) m += d[i][c] / N;
+                for (int i = 0; i < N; ++i) d[i][c] -= m;
+            }
+        };
+        for (int p = 0; p < 2; ++p)
+            for (int k = PlayerBody::kLocoForward; k < PlayerBody::kLocoCount; ++k) {
+                b.fastPhase[p][k] = 0;
+                if (!b.loco[p][k] || !b.locoFast[p][k]) continue;
+                float walk[N][2], fast[N][2], best = -1e30f;
+                feet(*b.loco[p][k], walk);
+                feet(*b.locoFast[p][k], fast);
+                for (int s = 0; s < N; ++s) {
+                    float sum = 0;
+                    for (int i = 0; i < N; ++i)
+                        for (int c = 0; c < 2; ++c) sum += walk[i][c] * fast[(i + s) % N][c];
+                    if (sum > best) best = sum, b.fastPhase[p][k] = float(s) / N;
+                }
+            }
+    }
+    return loaded == wanted;
 }
 
 bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::string& edid, PlayerBody& b,
@@ -559,8 +605,19 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         float speed = std::sqrt(vf * vf + vr * vr);
         st.move += ((speed > 5 ? 1.0f : 0.0f) - st.move) * kSmooth;
         // Fase del paso: la animación avanza lo que avanza el jugador
-        float animSpeed = b.locoSpeed[0] * (1 - st.crouch) + b.locoSpeed[1] * st.crouch;
-        st.phase = std::fmod(st.phase + in.dt * std::clamp(speed / std::max(animSpeed, 1.0f), 0.0f, 3.0f), 1.0f);
+        // (vueltas por segundo = velocidad / lo que avanza una vuelta, que es su velocidad por lo que dura)
+        const float run = std::clamp(in.run, 0.0f, 1.0f);
+        auto cycle = [&](const std::shared_ptr<const KfAnim>* a, float sp) {
+            const KfAnim* f = a[PlayerBody::kLocoForward].get();
+            return std::max(1.0f, sp * (f && f->duration > 0 ? f->duration : 1.0f));
+        };
+        float rate = 0;
+        for (int p = 0; p < 2; ++p) {
+            const float walk = cycle(b.loco[p], b.locoSpeed[p]);
+            const float fast = b.locoFast[p][PlayerBody::kLocoForward] ? cycle(b.locoFast[p], b.locoFastSpeed[p]) : walk;
+            rate += (p == 0 ? 1 - st.crouch : st.crouch) * speed / (walk + (fast - walk) * run);
+        }
+        st.phase = std::fmod(st.phase + in.dt * std::min(rate, 3.0f), 1.0f);
         float dirW[PlayerBody::kLocoCount] = {0, 0, 0, 0, 0};
         float sum = std::fabs(vf) + std::fabs(vr);
         if (sum > 1e-3f) {
@@ -585,7 +642,13 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
                 if (wUp <= 1e-3f && wLeg <= 1e-3f) continue;
                 if (k == PlayerBody::kLocoIdle) sampleLoop(*a, t, pose);
                 else sampleLoop(*a, st.phase * a->duration, pose);
-                accumulate(acc, pose, wUp, wLeg);
+                const KfAnim* fast = b.locoFast[p][k].get();
+                const float wFast = fast ? run : 0;
+                accumulate(acc, pose, wUp, wLeg * (1 - wFast));
+                if (wFast > 1e-3f) {
+                    sampleLoop(*fast, (st.phase + b.fastPhase[p][k]) * fast->duration, pose);
+                    accumulate(acc, pose, 0, wLeg * wFast);
+                }
             }
         }
         resolve(acc, pose);

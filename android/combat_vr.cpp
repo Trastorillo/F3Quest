@@ -214,6 +214,7 @@ void CombatVr::update(const CombatVrInput& in) {
     f3::PlayerCombatInput pi;
     std::memcpy(pi.feet, in.feet, sizeof(pi.feet));
     std::memcpy(pi.eye, in.eye, sizeof(pi.eye));
+    pi.running = in.running;
     pi.trigger = in.trigger;
     pi.triggerBlocked = in.triggerBlocked;
     pi.reload = in.reload;

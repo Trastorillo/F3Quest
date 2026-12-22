@@ -311,6 +311,7 @@ public:
     struct PlayerEnv {
         bool swimming = false, underwater = false, inWater = false, dangerousWater = false, raining = false;
         float speed = 0;  // unidades/s en horizontal
+        bool running = false;  // corre (con el stick a tope), aunque agachado o herido no llegue a tanta velocidad
     };
     void setPlayerEnv(const PlayerEnv& e) { env_ = e; }
     const PlayerEnv& playerEnv() const { return env_; }

@@ -1,0 +1,179 @@
+// f3info correr <carpeta Data> <celda>: andar y correr con el stick (world/player_move) y la colisión a esa
+// velocidad: desde el inicio, las puertas y los personajes de la celda, en 16 direcciones y a 72, 36 y 10 fotogramas
+// por segundo, cuenta las paredes atravesadas, las caídas del mundo y lo que se va por el aire.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "data/bsa.h"
+#include "data/esm.h"
+#include "world/cell.h"
+#include "world/collision.h"
+#include "world/player_move.h"
+#include "world/player_stats.h"
+
+using namespace f3;
+
+int correrCommand(int argc, char** argv) {
+    if (argc < 4) return 2;
+    std::string dir = argv[2], err;
+    EsmFile esm;
+    GameData gd;
+    if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
+        auto a = std::make_unique<BsaArchive>();
+        if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        gd.addArchive(std::move(a));
+    }
+
+    // Lo que trae el ESM: con dos valores de reserva distintos se ve si el ajuste está o no
+    StatsDb db;
+    db.load(esm);
+    for (const char* n : {"fMoveBaseSpeed", "fMoveRunMult", "fMoveSneakMult", "fMoveRunAthleticsMult", "fMoveOneCrippledLegSpeedMult",
+                          "fMoveTwoCrippledLegsSpeedMult", "fMoveLegConditionMult", "fSneakRunningMult", "fMoveWeightMin",
+                          "fMoveWeightMax", "fMoveEncumEffect", "fMoveSwimMult"}) {
+        const float a = db.gmst(n, -1), b = db.gmst(n, -2);
+        if (a == b) std::printf("  %-30s %g\n", n, a);
+        else std::printf("  %-30s no está en el ESM\n", n);
+    }
+    PlayerMove pm;
+    pm.settings.read([&](const std::string& n, double f) { return double(db.gmst(n, float(f))); });
+    auto settle = [&](PlayerMoveInput in) {
+        PlayerMove m;
+        m.settings = pm.settings;
+        in.dt = 1.0f / 72;
+        float v = 0;
+        for (int i = 0; i < 72; ++i) v = m.update(in);
+        std::printf(" %6.1f u/s = %.2f m/s%s\n", v, v / 70, m.running() ? " (corre)" : m.blockedByWeight() ? " (sin correr: peso)" : "");
+        return v;
+    };
+    PlayerMoveInput in;
+    std::printf("stick 0,10:        "); in.stick = 0.10f; settle(in);
+    std::printf("stick 0,30:        "); in.stick = 0.30f; settle(in);
+    std::printf("stick 0,60 (andar):"); in.stick = 0.60f; const float walk = settle(in);
+    std::printf("stick 1,00:        "); in.stick = 1.00f; const float run = settle(in);
+    std::printf("agachado 0,60:     "); in.sneaking = true; in.stick = 0.6f; settle(in);
+    std::printf("agachado 1,00:     "); in.stick = 1; settle(in);
+    std::printf("una pierna 1,00:   "); in.sneaking = false; in.crippledLegs = 1; settle(in);
+    std::printf("dos piernas 1,00:  "); in.crippledLegs = 2; settle(in);
+    std::printf("con mucho peso:    "); in.crippledLegs = 0; in.overEncumbered = true; settle(in);
+    std::printf("bebé 1,00:         "); in.overEncumbered = false; in.toddler = true; settle(in);
+    {
+        // Dedo temblando alrededor del umbral: no debe cambiar de paso; y lo que tarda en llegar a correr
+        PlayerMove m;
+        m.settings = pm.settings;
+        PlayerMoveInput t;
+        t.dt = 1.0f / 72;
+        int changes = 0, frames = 0;
+        bool was = false;
+        for (int i = 0; i < 300; ++i) {
+            t.stick = 0.80f + 0.07f * std::sin(float(i) * 1.7f);
+            m.update(t);
+            changes += m.running() != was;
+            was = m.running();
+        }
+        m.stop();
+        t.stick = 1;
+        while (m.update(t) < run - 0.1f && frames < 500) ++frames;
+        std::printf("stick temblando entre 0,73 y 0,87: %d cambios de paso; de parado a correr, %.2f s\n", changes, frames / 72.0f);
+    }
+
+    CellScene sc;
+    if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    CollisionWorld cw;
+    cw.build(sc);
+    placeActorsOnGround(sc, cw);
+    struct P { float p[3]; };
+    std::vector<P> starts;
+    auto add = [&](float x, float y, float z) {
+        P s{{x, y, z}};
+        float g;
+        if (!cw.groundHeight(x, y, z + 40, z - 200, g)) return;
+        s.p[2] = g;
+        cw.pushOut(s.p);
+        starts.push_back(s);
+    };
+    add(sc.spawn[0], sc.spawn[1], sc.spawn[2]);
+    for (const Placement& p : sc.placements)
+        if (p.actor) add(p.m[12] + 45, p.m[13], p.m[14]);
+    for (const Door& d : sc.doors)
+        for (int s : {-1, 1}) add(d.pos[0] + 70.0f * float(s), d.pos[1] + 70.0f * float(s), d.pos[2]);
+    if (starts.size() > 40) {
+        std::vector<P> some;
+        for (size_t i = 0; i < 40; ++i) some.push_back(starts[i * starts.size() / 40]);
+        starts = some;
+    }
+    std::printf("%s: %zu triángulos, %zu salidas x 16 direcciones, 3 s cada una\n", argv[3], cw.triangleCount(), starts.size());
+    // Cada ritmo, en su hilo y con su copia de la colisión (sus consultas no se pueden hacer desde varios hilos)
+    struct Fall { float from[3], angle; };
+    const float rates[3] = {72, 36, 10};
+    std::string text[2][3];
+    std::vector<Fall> falls[2];
+    auto runs = [&](int fi) {
+        const CollisionWorld cw2 = cw;
+        for (int si = 0; si < 2; ++si) {
+            const float speed = si ? run : walk, fps = rates[fi];
+            const float dt = 1 / fps;
+            long crossed = 0, fell = 0, air = 0, frames = 0;
+            double dist = 0;
+            for (const P& s : starts)
+                for (int d = 0; d < 16; ++d) {
+                    float p[3] = {s.p[0], s.p[1], s.p[2]}, vz = 0;
+                    const float a = float(d) * 0.3926991f, fx = std::sin(a), fy = std::cos(a);
+                    bool cross = false;
+                    float last[3] = {p[0], p[1], p[2]};
+                    for (int i = 0; i < int(3 * fps); ++i) {
+                        const float q[3] = {p[0], p[1], p[2]};
+                        const bool on = cw2.move(p, fx * speed * dt, fy * speed * dt, vz, dt);
+                        air += !on, ++frames;
+                        if (on) std::memcpy(last, p, sizeof(last));
+                        const float dx = p[0] - q[0], dy = p[1] - q[1], l = std::hypot(dx, dy);
+                        dist += l;
+                        if (l < 0.01f) continue;
+                        const float dirv[3] = {dx / l, dy / l, 0};
+                        for (float h : {CollisionWorld::kStepHeight + 18, 74.0f, CollisionWorld::kHeight - 18}) {
+                            const float o[3] = {q[0], q[1], std::max(q[2], p[2]) + h};
+                            CollisionWorld::RayHit hit;
+                            if (cw2.raycast(o, dirv, l, hit) && std::fabs(hit.n[2]) < 0.3f) {
+                                if (!cross) std::printf("  atraviesa a %.0f u/s y %.0f fps: (%.1f %.1f %.1f) -> (%.1f %.1f %.1f), altura %.0f, pared a %.1f de %.1f, "
+                                                        "normal (%.2f %.2f %.2f)\n", speed, fps, q[0], q[1], q[2], p[0], p[1], p[2], h, hit.t, l,
+                                                        hit.n[0], hit.n[1], hit.n[2]);
+                                cross = true;
+                            }
+                        }
+                    }
+                    crossed += cross;
+                    if (p[2] < s.p[2] - 1500) {
+                        ++fell;
+                        if (fi == 0) falls[si].push_back({{last[0], last[1], last[2]}, a * 57.29578f});
+                    }
+                }
+            char buf[200];
+            std::snprintf(buf, sizeof(buf), "  %5.0f u/s a %2.0f fps: %ld paredes atravesadas, %ld caídas al vacío, %.1f %% en el aire, %.0f u de media\n",
+                        speed, fps, crossed, fell, 100.0 * double(air) / double(frames), dist / double(starts.size() * 16));
+            text[si][fi] = buf;
+        }
+    };
+    std::thread a(runs, 1), b(runs, 2);
+    runs(0);
+    a.join(), b.join();
+    for (const auto& s : text)
+        for (const std::string& l : s) std::printf("%s", l.c_str());
+    // Desde dónde se cae al correr y no al andar: bordes que andando no se alcanzan en 3 s, o un fallo de la colisión
+    for (const Fall& f : falls[1]) {
+        bool also = false;
+        for (const Fall& g : falls[0]) also = also || std::hypot(f.from[0] - g.from[0], f.from[1] - g.from[1]) < 60;
+        if (also) continue;
+        float near = 1e9f;
+        const Door* door = nullptr;
+        for (const Door& d : sc.doors)
+            if (float l = std::hypot(f.from[0] - d.pos[0], f.from[1] - d.pos[1]); l < near) near = l, door = &d;
+        std::printf("  cae solo corriendo desde (%.0f %.0f %.0f) hacia %.0f°; puerta más cercana %08X a %.0f%s\n", f.from[0], f.from[1],
+                    f.from[2], f.angle, door ? door->refId : 0, near, door && door->inaccessible ? " (inaccesible)" : "");
+    }
+    return 0;
+}

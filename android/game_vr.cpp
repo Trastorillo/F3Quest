@@ -472,6 +472,8 @@ void GameVr::request(std::shared_ptr<const f3::EsmFile> esm, const std::string& 
 
 bool GameVr::requested() const { return d->db != nullptr; }
 
+void GameVr::notify(const std::string& text) { d->notice(text); }
+
 bool GameVr::menuOpen() const { return d->world && d->world->menuOpen(); }
 
 void GameVr::standUp() {

@@ -1,7 +1,7 @@
 // Menú de muñeca (prototipo): un panel plano sobre la pantalla del Pip-Boy del cuerpo, con pestañas de texto.
 // Va pegado al antebrazo izquierdo del cuerpo; con el Pip-Boy abierto se agarra con el grip derecho, se recoloca
 // (el stick derecho arriba y abajo cambia su tamaño) y al soltarlo se guarda dónde queda respecto al antebrazo.
-// Se abre y se cierra con B (como en la consola); X cambia de pestaña. Va aparte de main.cpp para no mezclarse con el resto.
+// Se abre con Y y se cierra con B (sin menú, B salta: main.cpp); X cambia de pestaña. Va aparte de main.cpp para no mezclarse con el resto.
 #pragma once
 #include <GLES3/gl3.h>
 #include <openxr/openxr.h>
@@ -24,7 +24,7 @@ struct PipBoy {
     bool open = false;
     int tab = 0;
     // Personaje (src/world/character.h). Con él, el panel enseña sus menús (Pip-Boy, libro S.P.E.C.I.A.L.,
-    // habilidades destacadas, contenedores) en vez del prototipo, y B lo abre y lo cierra.
+    // habilidades destacadas, contenedores) en vez del prototipo.
     f3::CharacterSystem* character = nullptr;
     // Abrir el Pip-Boy a través del mundo, para que vaya en MenuMode (GameWorld: openHookMenu(GameMenu::kPipboy)).
     // Sin ella se abre directamente en el personaje (sin parar el juego).
@@ -42,13 +42,15 @@ struct PipBoy {
     float floating[16];
     bool floatingSet = false;
     // OpenXR
-    XrAction poseAction = XR_NULL_HANDLE, toggleAction = XR_NULL_HANDLE, tabAction = XR_NULL_HANDLE,
-             moreAction = XR_NULL_HANDLE,  // Y: qué más se puede hacer con lo elegido
+    XrAction poseAction = XR_NULL_HANDLE, backAction = XR_NULL_HANDLE, tabAction = XR_NULL_HANDLE,
+             // backAction es B (vuelve o cierra); moreAction, Y: abre el Pip-Boy o, con un menú delante, qué más se
+             // puede hacer con lo elegido
+             moreAction = XR_NULL_HANDLE,
              pauseAction = XR_NULL_HANDLE; // botón de menú izquierdo: pausa (seguir, guardar, cargar)
     XrSpace handSpace = XR_NULL_HANDLE;
     bool handValid = false;
     float hand[16];  // mano izquierda (agarre) -> espacio de la escena (STAGE), en columnas
-    bool toggleLatched = false, tabLatched = false, moreLatched = false, pauseLatched = false;
+    bool backLatched = false, tabLatched = false, moreLatched = false, pauseLatched = false;
     // Colocación: panel (cuadro de 1,5 × 1 centrado en el origen, mirando a +Z) -> espacio del hueso del antebrazo
     // (unidades del juego). Se guarda en savePath.
     float offset[16];

@@ -97,6 +97,7 @@ public:
     // Objeto activable (no puerta) más centrado en la mirada, a menos de ~1,6 m; 0 si ninguno.
     // eye: ojos del jugador con la altura de los pies; yaw: hacia dónde mira (como aimedDoor de main.cpp).
     uint32_t aimedUsable(const float eye[3], float yaw);
+    void notify(const std::string& text);  // un aviso del motor, como los de la partida
     void setAim(uint32_t ref);  // lo que se mira de cerca: se enseña su nombre (0: nada)
 
 private:

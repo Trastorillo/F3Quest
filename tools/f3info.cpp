@@ -28,6 +28,7 @@
 #include "world/exposure.h"
 #include "world/weather.h"
 #include "world/facegen.h"
+#include "world/combat_anim.h"
 #include "world/player_body.h"
 
 using namespace f3;
@@ -497,6 +498,31 @@ int main(int argc, char** argv) {
         std::printf("andar: %s, ritmo de pie %.0f u/s, agachado %.0f u/s, los ojos bajan %.1f agachado\n",
                     loco ? "todas las animaciones" : ("faltan " + err).c_str(), body.locoSpeed[0], body.locoSpeed[1],
                     body.crouchDrop);
+        // Lo que avanza cada media vuelta (un paso) y si los pies de andar y correr van a la vez
+        for (int p = 0; p < 2; ++p) {
+            static const char* const kWay[] = {"reposo", "adelante", "atrás", "izquierda", "derecha"};
+            for (int k = 1; k < PlayerBody::kLocoCount; ++k) {
+                const KfAnim *a = body.loco[p][k].get(), *f = body.locoFast[p][k].get();
+                if (!a || !f) continue;
+                std::printf("  %s %-9s andar %.0f u/s, paso de %.0f u; correr %.0f u/s, paso de %.0f u, fase %+.2f\n", p ? "agachado" : "de pie  ",
+                            kWay[k], rootSpeed(*a), rootSpeed(*a) * a->duration / 2, rootSpeed(*f), rootSpeed(*f) * f->duration / 2,
+                            body.fastPhase[p][k]);
+            }
+        }
+        // Un segundo a cada velocidad: vueltas de la animación por segundo
+        for (auto [v, r] : {std::pair<float, float>{77, 0}, {308, 1}}) {
+            BodyPoseInput bi;
+            bi.eye[0] = bi.eye[1] = 0, bi.eye[2] = 120, bi.headYaw = 0, bi.feetZ = 0;
+            bi.vel[1] = v, bi.run = r, bi.dt = 0.01f;
+            BodyPoseState bs;
+            std::vector<NifXform> bw;
+            float turns = 0, was = 0;
+            for (int i = 0; i < 100; ++i) {
+                posePlayerBody(body, bs, bi, 0, bw);
+                turns += std::fmod(bs.phase - was + 1, 1.0f), was = bs.phase;
+            }
+            std::printf("  a %.0f u/s: %.2f vueltas por segundo\n", v, turns);
+        }
 
         // Mandos de prueba: puños delante del pecho (ejes del agarre: X derecha, Y arriba, -Z adelante)
         BodyPoseInput in;
@@ -518,16 +544,22 @@ int main(int argc, char** argv) {
         // Andar y agacharse: velocidad del stick (adelante = +Y), fase del paso y cuánto bajan los ojos
         struct Pose {
             const char* name; float l[3], r[3]; const float* lr; const float* rr; bool armed;
-            float vy = 0, phase = 0, drop = 0;
+            float vy = 0, phase = 0, drop = 0, run = 0, vx = 0;
         };
         const float crouch = body.crouchDrop > 1 ? body.crouchDrop : 40;
         const Pose poses[] = {{"punos", {-14, 32, 75}, {14, 32, 75}, fist, fist, false},
                               {"reloj", {-6, 26, 88}, {22, 28, 60}, watch, fist, false},
                               {"arma", {-14, 30, 75}, {10, 38, 98}, fist, aim, true},
-                              {"andar", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 140, 0.25f, 0},
-                              {"andar2", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 140, 0.75f, 0},
+                              {"andar", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 77, 0.25f, 0},
+                              {"andar2", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 77, 0.75f, 0},
+                              {"correr", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 308, 0.0f, 0, 1},
+                              {"correr2", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 308, 0.25f, 0, 1},
+                              {"correr3", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 308, 0.5f, 0, 1},
+                              {"correr4", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 308, 0.75f, 0, 1},
+                              {"correr_lado", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 1, 0.25f, 0, 1, 308},
                               {"agachado", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 0, 0, crouch},
-                              {"agachado_andar", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 84, 0.25f, crouch}};
+                              {"agachado_andar", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 44, 0.25f, crouch},
+                              {"agachado_correr", {-14, 30, 75}, {10, 38, 98}, fist, aim, true, 176, 0.25f, crouch, 1}};
         for (const Pose& ps : poses) {
             in.eye[2] = 120 - ps.drop;
             for (int h = 0; h < 2; ++h) {
@@ -537,8 +569,9 @@ int main(int argc, char** argv) {
                 std::memcpy(in.handRot[h], h == 0 ? ps.lr : ps.rr, sizeof(fist));
             }
             in.weaponDrawn = ps.armed && body.hasWeapon();
-            in.vel[0] = 0;
+            in.vel[0] = ps.vx;
             in.vel[1] = ps.vy;
+            in.run = ps.run;
             in.dt = 0;
             BodyPoseState st;
             st.standEye = 120;
@@ -1153,6 +1186,9 @@ int main(int argc, char** argv) {
     int companerosCommand(int argc, char** argv);  // companeros <esm> <partida.f3q> [Nombre] [--forzar]
     if (cmd == "companeros") return companerosCommand(argc, argv);
     int caidaCommand(int argc, char** argv);  // caida <Data> --esqueletos | <celda> ... (f3caida.cpp)
+int correrCommand(int argc, char** argv);  // tools/f3correr.cpp
+    if (cmd == "correr") return correrCommand(argc, argv) == 2 ? usage() : 0;
+
     if (cmd == "caida") return caidaCommand(argc, argv) == 2 ? usage() : 0;
     int personajeCommand(const std::string& cmd, int argc, char** argv);
     if (int r = personajeCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
