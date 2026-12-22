@@ -978,6 +978,30 @@ std::string GameWorld::expandText(const std::string& s) const {
     };
     for (const auto& [k, v] : keys)
         for (size_t at = 0; (at = out.find(k, at)) != std::string::npos; at += v.size()) out.replace(at, std::strlen(k), v);
+    // Los controles que nombran los avisos del juego: "&sUActnJump;" es la frase ("pulsa B") y "&-sUActnJump;" solo el
+    // botón. Los de los mandos Touch (README, Controles)
+    struct Control { const char* name; const char* phrase; const char* button; };
+    static const Control kControls[] = {
+        {"sUActnJump", "pulsa B", "B"},
+        {"sUActnMenumode", "pulsa Y", "Y"},
+        {"sUActnRun", "pulsa el stick derecho", "stick derecho pulsado"},
+        {"sUActnForward", "empuja el stick izquierdo", "stick izquierdo"},
+        {"sUActnBack", "empuja el stick izquierdo", "stick izquierdo"},
+        {"sUActnSldleft", "empuja el stick izquierdo", "stick izquierdo"},
+        {"sUActnSldright", "empuja el stick izquierdo", "stick izquierdo"},
+        {"sUActnActivate", "pulsa A", "A"},
+        {"sUActnRdyitem", "pulsa X", "X"},
+        {"sUActnUse", "aprieta el gatillo derecho", "gatillo derecho"},
+        {"sUActnBlock", "apunta con el mando derecho", "mando derecho"},
+        {"sUActnVats", "aprieta el gatillo izquierdo", "gatillo izquierdo"},
+        {"sUActnCrouch", "pulsa el stick izquierdo", "stick izquierdo pulsado"},
+        {"sUActnGrab", "aprieta el agarre derecho", "agarre derecho"},
+    };
+    for (const Control& c : kControls)
+        for (bool phrase : {true, false}) {
+            const std::string k = std::string(phrase ? "&" : "&-") + c.name + ";", v = phrase ? c.phrase : c.button;
+            for (size_t at = 0; (at = out.find(k, at)) != std::string::npos; at += v.size()) out.replace(at, k.size(), v);
+        }
     return out;
 }
 

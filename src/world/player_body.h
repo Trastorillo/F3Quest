@@ -54,6 +54,11 @@ struct PlayerBody {
     enum { kLocoIdle, kLocoForward, kLocoBackward, kLocoLeft, kLocoRight, kLocoCount };
     std::shared_ptr<const KfAnim> loco[2][kLocoCount];
     float locoSpeed[2] = {100, 60};    // unidades/s a las que la animación de andar adelante va a su ritmo
+    // Lo mismo corriendo (mtfast*); sin ellas se aceleran las de andar. fastPhase: lo que hay que adelantar la fase
+    // de cada una para que lleve delante el mismo pie que la de andar (se mezclan al echar a correr)
+    std::shared_ptr<const KfAnim> locoFast[2][kLocoCount];
+    float locoFastSpeed[2] = {300, 170};
+    float fastPhase[2][kLocoCount] = {};
     float crouchDrop = 0;              // cuánto bajan los ojos al agacharse (unidades del modelo, sin escalar)
     int feet[2] = {-1, -1};            // huesos de los pies: el más bajo se apoya en el suelo
     float footRest = 0;                // altura de los huesos de los pies en el reposo de pie
@@ -97,6 +102,7 @@ struct BodyPoseInput {
     // la mano va un poco atrás) y recarga 0-1 (el arma baja y gira hacia dentro, y vuelve); -1 sin recarga
     float weaponKick = 0, weaponReload = -1;
     float vel[2] = {0, 0};     // velocidad en horizontal (unidades/s) con la que el jugador se mueve con el stick
+    float run = 0;             // 0 andando, 1 corriendo (PlayerMove::runBlend)
     float dt = 0;              // tiempo desde el fotograma anterior (s)
 };
 

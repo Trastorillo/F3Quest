@@ -64,6 +64,7 @@ public:
     std::function<void()> onExit;                // ExitGame: se acabó la historia
     // Recién creado el mundo, con los enchufes puestos y antes de la partida nueva
     std::function<void(f3::GameWorld&)> onWorldCreated;
+    std::function<void()> onLoaded;  // se ha cargado una guardada sobre la partida en marcha
 
     // Enchufes de los otros hilos (personaje, combate, editor de cara): se ponen antes de que empiece la partida
     f3::GameHooks hooks;
@@ -97,6 +98,7 @@ public:
     // Objeto activable (no puerta) más centrado en la mirada, a menos de ~1,6 m; 0 si ninguno.
     // eye: ojos del jugador con la altura de los pies; yaw: hacia dónde mira (como aimedDoor de main.cpp).
     uint32_t aimedUsable(const float eye[3], float yaw);
+    void notify(const std::string& text);  // un aviso del motor, como los de la partida
     void setAim(uint32_t ref);  // lo que se mira de cerca: se enseña su nombre (0: nada)
 
 private:

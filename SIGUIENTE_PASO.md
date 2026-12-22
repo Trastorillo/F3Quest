@@ -99,7 +99,7 @@ Esa orden debe imprimir una línea `piel en GPU: error en t=0 0.000 ...`, con un
 2. Caras con FaceGen. Ahora todos tienen la cara por defecto de la raza.
 3. ~~Colisión con los personajes~~ (hecho: un cilindro por NPC, `f3info walk` lo comprueba).
 4. ~~Exteriores (mundo, terreno, LOD)~~ (hecho, con puertas de ida y vuelta y sonido: ver EXTERIORES.md).
-5. Menú del Pip-Boy. Hay un prototipo en `android/pipboy.cpp` (Y abre y cierra, X cambia de pestaña). El panel va pegado a la pose de agarre de la mano izquierda y **todavía no está bien colocado**: se colocará sobre el modelo del Pip-Boy cuando el jugador tenga cuerpo.
+5. Menú del Pip-Boy. Hay un prototipo en `android/pipboy.cpp` (Y abre, B cierra, X cambia de pestaña). El panel va pegado a la pose de agarre de la mano izquierda y **todavía no está bien colocado**: se colocará sobre el modelo del Pip-Boy cuando el jugador tenga cuerpo.
 6. Sonido: hecho lo básico (ver abajo).
 
 ## Cuerpo del jugador, salto y colisión con personajes (rama claude/cuerpo-salto)
@@ -109,9 +109,15 @@ Hecho el 5 de diciembre de 2026 y probado en el PC; **falta probarlo en las gafa
 - **Colisión con personajes:** cada cilindro sale de la caja de su modelo (radio ≈ 0,25·(ancho+fondo), alto =
   Z máx.), así que una cucaracha ya no ocupa lo mismo que un behemoth. En el exterior también chocan los de las
   8 celdas vecinas (`CollisionWorld::pushOutActors`). `f3info walk <Data> Vault101d`: 7 de 7 sin atravesar.
-- **Salto:** botón Y (como en la consola; los controles están en la tabla del README), solo desde el suelo. fJumpHeightMin no viene en Fallout3.esm: se usan
+- **Salto:** botón B (los controles están en la tabla del README), solo desde el suelo. fJumpHeightMin no viene en Fallout3.esm: se usan
   64 unidades (~0,9 m) con la gravedad del motor (1400 u/s²). Mientras sube no se pega al suelo y el techo lo
   para (`CollisionWorld::ceilingHeight`). `f3info walk` lo mide: sube 61, 0,58 s en el aire.
+- **Andar y correr** (`src/world/player_move.*`): el stick derecho pulsado enciende y apaga correr (`src/world/stick_clicks.h`) y
+  el izquierdo dice cuánto: andando, el paso entero desde medio stick; corriendo, en proporción. Las piernas, los pasos e
+  IsRunning van con la velocidad real (corre desde 2 veces el paso de andar). Con los GMST del ESM: fMoveBaseSpeed 77 u/s, por fMoveRunMult 4 (308 u/s, 4,4 m/s) y por fMoveSneakMult 0,57
+  agachado; las piernas tullidas y SpeedMult también cuentan, y con demasiado peso no se corre. No están en el ESM
+  fMoveRunAthleticsMult ni los fMoveWeight* (el peso que se lleva no frena poco a poco). `f3info correr <Data>
+  <celda>` lo mide y prueba la colisión a esa velocidad; `f3info body`, las piernas corriendo.
 - **Cuerpo** (`src/world/player_body.*`, pintado en `android/main.cpp`): el NPC_ Player con `VaultSuit101`, su
   Pip-Boy y el guante, sin las formas de la cabeza. Va bajo los ojos (la cabeza 10 unidades por detrás), gira con
   la cabeza pasados ~35° y se hunde si el jugador se agacha. Brazos con IK de dos huesos a la pose de agarre de

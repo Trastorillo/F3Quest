@@ -46,26 +46,27 @@ Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu pro
 
 ## Controles
 
-Como Fallout 3 en consola (Xbox 360 / PS3; no salió en PS4): cada acción va al botón que ocupa el mismo sitio en
-los mandos Touch. Lo que aún no existe en el port queda reservado.
+Casi como Fallout 3 en consola (Xbox 360 / PS3; no salió en PS4): cada acción va al botón que ocupa el mismo sitio en
+los mandos Touch, salvo B e Y, que están cambiados (saltar con la mano derecha es más cómodo). Lo que aún no existe en el port queda reservado.
 
 | Mando Touch | Fallout 3 en consola | En F3Quest |
 |---|---|---|
-| Stick izquierdo | Moverse | Andar hacia donde miras. Con un mensaje de la partida delante, arriba y abajo eligen (también el derecho) |
+| Stick izquierdo | Moverse: a medias anda, a tope corre | Andar hacia donde miras, o correr si está encendido (stick derecho pulsado), más o menos deprisa según lo que se empuje. Con un mensaje de la partida delante, arriba y abajo eligen (también el derecho) |
 | Stick izquierdo pulsado | Agacharse (sigilo) | Agacharse y levantarse: la vista baja y se anda más despacio. Agacharse de verdad también agacha el cuerpo |
 | Stick derecho | Cámara | Girar (suave o por saltos de 45°, según el ajuste del lanzador) |
-| Stick derecho pulsado | Cambiar de cámara | Puntero láser de depuración (solo en el exterior) |
+| Stick derecho pulsado | Cambiar de cámara | Encender y apagar correr, con una vibración corta; se queda como está hasta volver a pulsarlo (al empezar o cargar partida, andando). También agachado; con demasiado peso no se corre |
+| Los dos sticks pulsados 3 s | — | Encender y apagar el puntero láser de depuración (solo en el exterior); ni agacha ni cambia correr |
 | A | Activar | Abrir y cruzar puertas. Con un mensaje o un menú de la partida delante: aceptar la opción marcada |
-| B | Pip-Boy | Abrir y cerrar el Pip-Boy |
+| B | Pip-Boy | Saltar. Con un menú delante: volver o cerrarlo |
 | X | Recargar | Con el Pip-Boy abierto, cambiar de pestaña |
-| Y | Saltar | Saltar |
-| Gatillo derecho | Disparar | La pistola de 10 mm va en la mano derecha, pero aún no dispara: también activa. Con el puntero de depuración, marca el objeto en el registro |
+| Y | Saltar | Abrir el Pip-Boy. Con un menú delante: más opciones |
+| Gatillo derecho | Disparar | La pistola de 10 mm va en la mano derecha, pero aún no dispara: también activa. Con el puntero de depuración encendido solo marca: escribe el objeto señalado en el registro (`MARCA n:`), sin disparar ni activar |
 | Gatillo izquierdo | Apuntar | Reservado |
 | Agarres | Granada / V.A.T.S. | Reservados |
 
 Los brazos del cuerpo siguen a los mandos; el Pip-Boy va en la muñeca izquierda. Con el Pip-Boy abierto, el grip
 derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño). En el lanzador, "Postura: sentado"
-sube la vista a la altura de pie (se mide al entrar y al recentrar la vista). Al moverse, las piernas andan con las animaciones del juego (de pie o agachado, hacia donde se va).
+sube la vista a la altura de pie (se mide al entrar y al recentrar la vista). Al moverse, las piernas andan y corren con las animaciones del juego (de pie o agachado, hacia donde se va).
 
 ## Qué falta
 

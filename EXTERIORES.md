@@ -140,10 +140,10 @@ src/world/door_anim.h; `ExteriorView::animate` en el exterior). Pendiente: las q
 sin animarse, y los bloques de visibilidad de las animaciones (NiAlphaController, NiBlendBoolInterpolator) no se
 leen.
 
-Puntero de depuración: en el exterior, pulsando el stick derecho se enciende (o apaga) un rayo rojo que sale del
+Puntero de depuración: en el exterior, manteniendo pulsados los dos sticks 3 s se enciende (o apaga) un rayo rojo que sale del
 mando derecho; el objeto al que apunta se resalta. Empieza apagado. Con el rayo apuntando al cielo (a nada), el
-botón B adelanta el reloj 3 horas (el registro dice `cielo: ahora son las ...`), para ver la luz a otras horas.
-Con el botón B se escribe en el registro una línea `MARCA n:` con la referencia, el objeto base, el modelo, la
+gatillo derecho adelanta el reloj 3 horas (el registro dice `cielo: ahora son las ...`), para ver la luz a otras horas.
+Con el gatillo derecho se escribe en el registro una línea `MARCA n:` (esa pulsación no dispara ni activa nada) con la referencia, el objeto base, el modelo, la
 forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra fuerte si ha señalado un objeto.
 
 ## Agua y sonido del jugador

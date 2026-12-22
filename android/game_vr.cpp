@@ -120,6 +120,7 @@ struct GameVr::Impl : public f3::GameView {
         });
         notice(automatic ? "Guardado automatico" : "Partida guardada");
     }
+    bool justLoaded = false;  // para avisar con onLoaded
     bool loadFrom(const std::string& name) {
         waitWrite();
         std::vector<uint8_t> bytes;
@@ -131,6 +132,7 @@ struct GameVr::Impl : public f3::GameView {
         }
         subLeft = 0;
         subDirty = menuDirty = true;
+        justLoaded = true;
         notice("Partida cargada");
         return true;
     }
@@ -472,6 +474,8 @@ void GameVr::request(std::shared_ptr<const f3::EsmFile> esm, const std::string& 
 
 bool GameVr::requested() const { return d->db != nullptr; }
 
+void GameVr::notify(const std::string& text) { d->notice(text); }
+
 bool GameVr::menuOpen() const { return d->world && d->world->menuOpen(); }
 
 void GameVr::standUp() {
@@ -612,6 +616,10 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
     } else if (s.saveAsked && w.canSave()) {
         s.saveAsked = false;
         s.saveTo(s.wantSave, false);
+    }
+    if (s.justLoaded) {
+        s.justLoaded = false;
+        if (onLoaded) onLoaded();
     }
     // Teclado del nombre: el stick mueve por las teclas
     if (s.naming) {

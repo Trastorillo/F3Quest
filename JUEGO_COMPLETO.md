@@ -83,6 +83,7 @@ entre sistemas. Las puertas con destino pasan por `GameWorld::useTeleportDoor`.
   rápido, radio, ventajas, efectos, y qué hacer con un objeto.
 - Combate (`CombatWorld`): la salud de todos es su valor de actor. `strike()` pasa cada golpe por `ActorHooks::hit`.
   Un guion dispara con `fireWeapon`; morir por radiación o veneno pasa por `playerDies`.
+- Y abre el Pip-Boy y B lo cierra; sin menú, B salta.
 - Mandos en los menús: stick derecho mueve, A o gatillo derecho acepta, B vuelve, X cambia de pestaña, Y (sobre un objeto
   del Pip-Boy) abre usar, reparar o soltar. Agacharse cuenta como sigilo.
 - Comprobar: `f3info sistemas <esm> <partida.sav>` (la partida, ya fuera del Refugio y con el personaje creado:
