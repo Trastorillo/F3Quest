@@ -1892,6 +1892,12 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     app.moveVel[1] = dt > 0 ? dy / dt : 0.0f;
     // Las colisiones van donde está la cabeza (el cuerpo debajo), no en el centro de la zona de juego
     float head[3];
+    if (app.headToPlayer) {
+        // Al llegar (puerta, asiento, guion) se mira hacia donde dice el juego. playerYaw solo gira la zona de juego:
+        // la vista es playerYaw + headYaw, así que si la cabeza no miraba al frente de la zona de juego (en el sofá,
+        // casi nunca) se llegaba girado eso mismo, p. ej. 90 grados en el pupitre del examen. Se descuenta.
+        app.playerYaw -= headYaw;
+    }
     stageToWorld(app, headPos, head);
     if (app.headToPlayer) {
         // Si el jugador no está en el centro de su zona de juego, la cabeza (y el cuerpo, que va debajo) podría
