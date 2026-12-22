@@ -77,6 +77,7 @@ struct PointLight {
 // Puerta. Con destino (XTEL) lleva a otra celda; sin destino se abre y se cierra en el sitio.
 struct Door {
     bool teleport = false;
+    bool inaccessible = false;   // de adorno (indicador 0x100 de su REFR): no se abre, detrás no hay nada
     bool open = false;
     int placement = -1;          // índice en CellScene::placements (-1 si no se pinta)
     float pos[3] = {0, 0, 0};

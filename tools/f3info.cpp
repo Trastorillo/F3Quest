@@ -738,6 +738,32 @@ int main(int argc, char** argv) {
             }
             std::printf("\n");
         }
+        // Las que se abren en el sitio: si hay suelo a cada lado (a 60, 120 y 200 unidades). Sin suelo, dan al vacío
+        CollisionWorld here;
+        here.build(sc);
+        for (const Door& d : sc.doors) {
+            if (d.teleport || d.placement < 0) continue;
+            const Placement& p = sc.placements[size_t(d.placement)];
+            // La puerta mira por su eje Y
+            float n[2] = {p.m[1], p.m[5]};
+            const float len = std::hypot(n[0], n[1]);
+            if (len < 1e-3f) continue;
+            std::string sides[2];
+            bool empty = false;
+            for (int k = 0; k < 2; ++k) {
+                int floors = 0;
+                for (float far : {60.0f, 120.0f, 200.0f}) {
+                    const float q = (k ? -far : far) / len;
+                    float g;
+                    const bool ok = here.groundHeight(p.center[0] + n[0] * q, p.center[1] + n[1] * q, d.pos[2] + 64, d.pos[2] - 300, g);
+                    floors += ok;
+                    sides[k] += ok ? "s" : "-";
+                }
+                empty = empty || floors < 2;
+            }
+            std::printf("  %08X '%s' en (%.0f, %.0f, %.0f) suelo %s / %s%s\n", d.refId, d.name.c_str(), d.pos[0], d.pos[1], d.pos[2],
+                        sides[0].c_str(), sides[1].c_str(), d.inaccessible ? "  (inaccesible: no se abre)" : empty ? "  <- DA AL VACÍO" : "");
+        }
         std::printf("(%.1f s)\n", secs());
         return 0;
     }

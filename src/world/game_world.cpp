@@ -167,6 +167,7 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
     if (!esm_.subRecords(*r, subs, scratch)) return nullptr;
+    std::vector<std::pair<uint32_t, ActivateLink>> activatedBy;
     for (const SubRecord& sr : subs) {
         if (sr.type == fourcc("NAME") && sr.size >= 4) s.base = rd32(sr.data);
         else if (sr.type == fourcc("DATA") && sr.size >= 24)
@@ -187,7 +188,9 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
             s.locked = true;
             s.lockDiff = sr.data[0];
             s.lockKey = rd32(sr.data + 4);
-        } else if (sr.type == fourcc("XCNT") && sr.size >= 4) s.count = std::max(1, int(int32_t(rd32(sr.data))));
+        } else if (sr.type == fourcc("XAPD") && sr.size >= 1) s.parentOnly = (sr.data[0] & 1) != 0;
+        else if (sr.type == fourcc("XAPR") && sr.size >= 8) activatedBy.push_back({rd32(sr.data), {id, rdf(sr.data + 4)}});
+        else if (sr.type == fourcc("XCNT") && sr.size >= 4) s.count = std::max(1, int(int32_t(rd32(sr.data))));
         else if (sr.type == fourcc("XOWN") && sr.size >= 4) s.ownerForm = rd32(sr.data);
     }
     s.selfEnabled = (r->flags & 0x800) == 0;
@@ -204,8 +207,10 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
     computeEnabled(s);
     reading_.pop_back();
     fillBase(s);
+    s.inaccessible = (r->flags & 0x100) != 0 && s.baseType == fourcc("DOOR");
     s.pristine = refHash(s);
     if (s.enableParent) enableChildren_.emplace(s.enableParent, id);
+    for (const auto& [parent, link] : activatedBy) activateChildren_.emplace(parent, link);
     return &refs_.emplace(id, std::move(s)).first->second;
 }
 
@@ -580,6 +585,7 @@ void GameWorld::tick(float dt) {
         rt_.runMenuMode();
         return;
     }
+    runActivations(dt);
     if (player().cell != enteredCell_ && cellReady_) {
         // De una celda a otra por una puerta o un guion; en el exterior, andar de una a otra no cuenta
         bool arrived = enteredCell_ != 0 && !restoring_ && !(player().world && player().world == areaWorld_);
@@ -1129,6 +1135,7 @@ bool GameWorld::hasActivate(uint32_t id) {
 bool GameWorld::activate(uint32_t id) {
     RefState* s = ref(id);
     if (!s || !s->enabled) return false;
+    if (s->inaccessible || s->parentOnly) return true;  // no es cosa del jugador: no pasa nada
     if (hasActivate(id) && !activating_.count(id)) {
         activating_.insert(id);
         rt_.runObjectScript(id, s->script, kBlockOnActivate, QuestRuntime::kPlayerRef);
@@ -1183,7 +1190,7 @@ std::vector<uint32_t> GameWorld::usablesInPlayerCell() {
         if (s && here(*s) && s->enabled && !s->actor &&
             (s->baseType == fourcc("TERM") ||
              (s->baseType == fourcc("ACTI") &&
-              (hasActivate(id) || radioStationOf(s->base) || drinkWaterOf(s->base)))))  // radios y agua que se bebe
+              (hasActivate(id) || activateChildren_.count(id) || radioStationOf(s->base) || drinkWaterOf(s->base)))))  // radios y agua que se bebe
             out.push_back(id);
     }
     return out;
@@ -1247,7 +1254,46 @@ bool GameWorld::isBed(uint32_t base) {
     return false;
 }
 
+// Lo enlazado con ella (XAPR) se activa después. Va en la activación por defecto, no en la de su guion: los guiones que
+// quieren pasarla llaman a Activate (interruptores del reactor, cables de trampa), y los que no, la cortan (la puerta
+// engranaje, cuando la toca el jugador, no enciende las sirenas).
+void GameWorld::activateChildren(uint32_t parent) {
+    auto range = activateChildren_.equal_range(parent);
+    if (range.first == range.second) return;
+    std::vector<uint32_t> chain = activationChain_;
+    chain.push_back(parent);
+    for (auto it = range.first; it != range.second; ++it)
+        if (std::find(chain.begin(), chain.end(), it->second.child) == chain.end())
+            pendingActivations_.push_back({it->second.delay, it->second.child, chain});
+}
+
+void GameWorld::runActivations(float dt) {
+    std::vector<PendingActivation> now;
+    for (size_t i = 0; i < pendingActivations_.size();) {
+        PendingActivation& p = pendingActivations_[i];
+        if ((p.left -= dt) > 0) { ++i; continue; }
+        now.push_back(std::move(p));
+        pendingActivations_.erase(pendingActivations_.begin() + long(i));
+    }
+    for (PendingActivation& p : now) {
+        RefState* s = ref(p.child);
+        if (!s || !s->enabled || activating_.count(p.child)) continue;
+        const uint32_t parent = p.chain.back();
+        log("  " + name(parent) + " activa " + name(p.child));
+        activationChain_ = std::move(p.chain);
+        if (hasActivate(p.child)) {
+            activating_.insert(p.child);
+            rt_.runObjectScript(p.child, s->script, kBlockOnActivate, parent);  // quien la activa es el padre
+            activating_.erase(p.child);
+        } else if (s->baseType == fourcc("ACTI") || s->baseType == fourcc("DOOR")) {
+            defaultActivate(p.child);
+        }
+        activationChain_.clear();
+    }
+}
+
 bool GameWorld::defaultActivate(uint32_t id) {
+    activateChildren(id);
     RefState* s = ref(id);
     if (s && s->actor && isDead(id)) return loot(id);
     if (s && s->baseType == fourcc("TACT")) return startConversation(id, 0);
@@ -1289,7 +1335,8 @@ bool GameWorld::defaultActivate(uint32_t id) {
         return true;
     }
     if (!s || s->baseType != fourcc("DOOR")) return false;
-    if (!tryLock(id)) return true;
+    // Abierta desde un interruptor, la cerradura no cuenta (y no se le pide la llave al jugador)
+    if (activationChain_.empty() && !tryLock(id)) return true;
     if (s->teleport) return false;  // cruzarla es cosa de la vista (o useTeleportDoor)
     setOpen(id, !s->open);
     return true;
@@ -1682,7 +1729,7 @@ uint32_t GameWorld::doorBetween(uint32_t start, uint32_t goal, const float from[
 
 bool GameWorld::useTeleportDoor(uint32_t door) {
     RefState* s = ref(door);
-    if (!s || !s->teleport || !s->enabled) return false;
+    if (!s || !s->teleport || !s->enabled || s->inaccessible) return false;
     if (hasActivate(door) && !activating_.count(door)) {
         // Su OnActivate decide (Vault101ExitScript...): si llama a Activate, se cruza
         activating_.insert(door);
@@ -1752,6 +1799,7 @@ std::string GameWorld::useText(uint32_t id) {
     else if (s->baseType == fourcc("ACTI") && what.empty()) verb = "Activar";
     std::string out = std::string(verb) + (what.empty() ? "" : " " + what);
     if (isItem(id) && s->count > 1) out += " (" + std::to_string(s->count) + ")";
+    if (s->inaccessible) return (what.empty() ? "Puerta" : what) + " [inaccesible]";
     if (s->locked) {
         const int d = s->lockDiff;
         out += d == 255 ? " [cerrado: falta la llave]"
@@ -1771,7 +1819,7 @@ std::vector<uint32_t> GameWorld::usables() {
     for (uint32_t id : scripted_) {
         RefState* s = ref(id);
         if (s && s->enabled && here(*s) && !s->actor && !s->trigger && s->baseType != fourcc("DOOR") &&
-            hasActivate(id))
+            !s->parentOnly && hasActivate(id))
             out.push_back(id);
     }
     // Terminales, muebles (sentarse), objetos, contenedores y muertos se usan sin guion
@@ -1779,7 +1827,8 @@ std::vector<uint32_t> GameWorld::usables() {
         RefState* s = ref(id);
         if (!s || !s->enabled || !here(*s) || s->trigger) continue;
         if (s->actor ? isDead(id) && !hasActivate(id)
-                     : !hasActivate(id) && (s->baseType == fourcc("TERM") || s->baseType == fourcc("FURN") || s->baseType == fourcc("TACT") || isItem(id) || isContainer(id)))
+                     : !hasActivate(id) && ((s->baseType == fourcc("ACTI") && !s->parentOnly && activateChildren_.count(id)) ||  // interruptor
+                                            s->baseType == fourcc("TERM") || s->baseType == fourcc("FURN") || s->baseType == fourcc("TACT") || isItem(id) || isContainer(id)))
             out.push_back(id);
     }
     return out;
@@ -2121,9 +2170,18 @@ bool GameWorld::plan(uint32_t id, Walker& w, const float from[3], const float go
 void GameWorld::openDoorsNear(const RefState& a) {
     for (uint32_t d : doors_) {
         RefState* r = ref(d);
-        if (!r || r->open || !r->enabled) continue;
+        if (!r || r->open || !r->enabled || r->inaccessible) continue;
         float x = r->pos[0] - a.pos[0], y = r->pos[1] - a.pos[1], z = r->pos[2] - a.pos[2];
-        if (x * x + y * y < 90 * 90 && std::fabs(z) < 110) setOpen(d, true);
+        if (x * x + y * y >= 90 * 90 || std::fabs(z) >= 110) continue;
+        if (!hasActivate(d)) {
+            setOpen(d, true);
+        } else if (!activating_.count(d)) {
+            // Con guion decide él según quién la abre (la del comedor del cumpleaños solo deja al Supervisor: si la
+            // abría cualquiera, el jugador podía salir a un pasillo que acaba en el vacío)
+            activating_.insert(d);
+            rt_.runObjectScript(d, r->script, kBlockOnActivate, a.ref);
+            activating_.erase(d);
+        }
     }
 }
 
@@ -3115,6 +3173,10 @@ double GameWorld::call(const ScriptCall& c) {
                 activating_.insert(t);
                 rt_.runObjectScript(t, a->script, kBlockOnActivate, who);
                 activating_.erase(t);
+            } else if (a && a->teleport) {
+                // "Activate player" en la puerta de la cueva, al elegir salir del Refugio: es el jugador quien cruza
+                const uint32_t who = argForm(c, 0);
+                if ((!who || who == QuestRuntime::kPlayerRef) && a->enabled && tryLock(t)) crossDoor(t);
             } else {
                 defaultActivate(t);
             }

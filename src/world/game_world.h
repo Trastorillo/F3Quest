@@ -446,6 +446,8 @@ private:
         float evalTimer = 0;
         // Puertas
         bool open = false, locked = false;
+        bool inaccessible = false;  // de adorno (indicador 0x100 de su REFR): no la abre nadie, detrás no hay nada
+        bool parentOnly = false;    // XAPD 1: solo la activa su padre (XAPR), no el jugador
         uint32_t lockKey = 0;
         uint8_t lockDiff = 0;       // XLOC: 0-100, 255 solo con llave
         int count = 1;              // XCNT
@@ -793,6 +795,15 @@ private:
     std::set<uint32_t> noActivationSound_;
     std::unordered_map<uint32_t, std::pair<int, double>> random_;  // GetRandomPercent: valor y hasta cuándo   // temas que alguna frase ya ha añadido (NAME)  // temas que solo salen como respuesta (TCLT) de otra INFO    // useTeleportDoor: el OnActivate de la puerta la ha cruzado
     std::multimap<uint32_t, uint32_t> enableChildren_;  // padre de activación -> hijas
+    // Activación encadenada (XAPR): al activar una referencia (interruptor, cable de trampa...), se activan estas otras
+    // al cabo de 'delay' segundos. 'chain': por dónde ha pasado, para no dar vueltas si se enlazan en círculo.
+    struct ActivateLink { uint32_t child = 0; float delay = 0; };
+    struct PendingActivation { float left = 0; uint32_t child = 0; std::vector<uint32_t> chain; };
+    std::multimap<uint32_t, ActivateLink> activateChildren_;
+    std::vector<PendingActivation> pendingActivations_;
+    std::vector<uint32_t> activationChain_;  // la que está en curso (vacía: activa el jugador o un guion)
+    void activateChildren(uint32_t parent);
+    void runActivations(float dt);
     uint32_t nextPlaced_ = 0xFF000800;  // formID de las referencias de PlaceAtMe
     ActorHooks defaultActors_;
     CombatHooks defaultCombat_;

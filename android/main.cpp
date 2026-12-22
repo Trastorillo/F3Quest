@@ -1495,7 +1495,11 @@ bool gameCrossDoor(App& app, const f3::Door& d, const float center[3]) {
 }
 
 void useDoor(App& app, const f3::Door& d) {
-    LOGI("puerta %08X '%s' -> %s", d.refId, d.name.c_str(), d.destCell.c_str());
+    LOGI("puerta %08X '%s' -> %s%s", d.refId, d.name.c_str(), d.destCell.c_str(), d.inaccessible ? " (inaccesible)" : "");
+    if (d.inaccessible) {
+        haptic(app, 0.8f, 250);  // zumbido largo: no se puede
+        return;
+    }
     if (!d.teleport) {
         // En una partida decide el mundo (su guion, si está cerrada con llave) y la abre con onSetOpenState
         if (!app.game.active() || !app.game.activate(d.refId))
@@ -1545,7 +1549,11 @@ void useDoor(App& app, const f3::Door& d) {
 void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
     const f3::Door* d = app.exterior.door(ref);
     if (!d) return;
-    LOGI("puerta %08X '%s' -> %s", d->refId, d->name.c_str(), d->destCell.c_str());
+    LOGI("puerta %08X '%s' -> %s%s", d->refId, d->name.c_str(), d->destCell.c_str(), d->inaccessible ? " (inaccesible)" : "");
+    if (d->inaccessible) {
+        haptic(app, 0.8f, 250);
+        return;
+    }
     if (!d->teleport) {
         if (app.game.active() && app.game.activate(d->refId)) {  // su guion, la llave; abre con onSetOpenState
             haptic(app, 0.5f, 60);
