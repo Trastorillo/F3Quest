@@ -984,7 +984,7 @@ std::string GameWorld::expandText(const std::string& s) const {
     static const Control kControls[] = {
         {"sUActnJump", "pulsa B", "B"},
         {"sUActnMenumode", "pulsa Y", "Y"},
-        {"sUActnRun", "empuja a tope el stick izquierdo", "stick izquierdo a tope"},
+        {"sUActnRun", "pulsa el stick derecho", "stick derecho pulsado"},
         {"sUActnForward", "empuja el stick izquierdo", "stick izquierdo"},
         {"sUActnBack", "empuja el stick izquierdo", "stick izquierdo"},
         {"sUActnSldleft", "empuja el stick izquierdo", "stick izquierdo"},

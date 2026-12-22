@@ -1,4 +1,4 @@
-// f3info correr <carpeta Data> <celda>: andar y correr con el stick (world/player_move) y la colisión a esa
+// f3info correr <carpeta Data> <celda>: andar y correr (world/player_move), los clics de los sticks y la colisión a esa
 // velocidad: desde el inicio, las puertas y los personajes de la celda, en 16 direcciones y a 72, 36 y 10 fotogramas
 // por segundo, cuenta las paredes atravesadas, las caídas del mundo y lo que se va por el aire.
 #include <algorithm>
@@ -15,6 +15,7 @@
 #include "world/collision.h"
 #include "world/player_move.h"
 #include "world/player_stats.h"
+#include "world/stick_clicks.h"
 
 using namespace f3;
 
@@ -52,34 +53,98 @@ int correrCommand(int argc, char** argv) {
         return v;
     };
     PlayerMoveInput in;
-    std::printf("stick 0,10:        "); in.stick = 0.10f; settle(in);
-    std::printf("stick 0,30:        "); in.stick = 0.30f; settle(in);
-    std::printf("stick 0,60 (andar):"); in.stick = 0.60f; const float walk = settle(in);
-    std::printf("stick 1,00:        "); in.stick = 1.00f; const float run = settle(in);
-    std::printf("agachado 0,60:     "); in.sneaking = true; in.stick = 0.6f; settle(in);
-    std::printf("agachado 1,00:     "); in.stick = 1; settle(in);
-    std::printf("una pierna 1,00:   "); in.sneaking = false; in.crippledLegs = 1; settle(in);
-    std::printf("dos piernas 1,00:  "); in.crippledLegs = 2; settle(in);
+    std::printf("andando 0,10:      "); in.stick = 0.10f; settle(in);
+    std::printf("andando 0,30:      "); in.stick = 0.30f; settle(in);
+    std::printf("andando 1,00:      "); in.stick = 1.00f; const float walk = settle(in);
+    in.run = true;
+    std::printf("corriendo 0,20:    "); in.stick = 0.20f; settle(in);
+    std::printf("corriendo 0,50:    "); in.stick = 0.50f; settle(in);
+    std::printf("corriendo 0,75:    "); in.stick = 0.75f; settle(in);
+    std::printf("corriendo 1,00:    "); in.stick = 1.00f; const float run = settle(in);
+    std::printf("agachado, andando: "); in.sneaking = true; in.run = false; settle(in);
+    std::printf("agachado, corre:   "); in.run = true; settle(in);
+    std::printf("una pierna, corre: "); in.sneaking = false; in.crippledLegs = 1; settle(in);
+    std::printf("dos piernas, corre:"); in.crippledLegs = 2; settle(in);
     std::printf("con mucho peso:    "); in.crippledLegs = 0; in.overEncumbered = true; settle(in);
-    std::printf("bebé 1,00:         "); in.overEncumbered = false; in.toddler = true; settle(in);
+    std::printf("bebé, corre:       "); in.overEncumbered = false; in.toddler = true; settle(in);
+    int bad = 0;
+    auto check = [&bad](const char* what, bool ok) {
+        bad += !ok;
+        std::printf("  %s %s\n", ok ? "bien:" : "MAL: ", what);
+    };
     {
-        // Dedo temblando alrededor del umbral: no debe cambiar de paso; y lo que tarda en llegar a correr
-        PlayerMove m;
-        m.settings = pm.settings;
+        // El stick recorrido despacio: corriendo nunca se va más lento que andando ni hay saltos de velocidad
+        const float dt = 1.0f / 72;
+        PlayerMove r, w;
+        r.settings = w.settings = pm.settings;
         PlayerMoveInput t;
-        t.dt = 1.0f / 72;
-        int changes = 0, frames = 0;
-        bool was = false;
-        for (int i = 0; i < 300; ++i) {
-            t.stick = 0.80f + 0.07f * std::sin(float(i) * 1.7f);
-            m.update(t);
-            changes += m.running() != was;
-            was = m.running();
+        t.dt = dt, t.stick = 1;
+        int frames = 0;
+        t.run = true;
+        while (r.update(t) < run - 0.1f && frames < 500) ++frames;
+        std::printf("de parado a correr, %.2f s\n", float(frames) * dt);
+        bool slower = false;
+        float jump = 0, was = run;
+        for (int i = 0; i < 800; ++i) {
+            t.stick = 1 - float(i) * 0.001f;
+            t.run = true;
+            const float a = r.update(t);
+            t.run = false;
+            slower = slower || a < w.update(t) - 0.01f;
+            jump = std::max(jump, std::fabs(a - was)), was = a;
         }
-        m.stop();
-        t.stick = 1;
-        while (m.update(t) < run - 0.1f && frames < 500) ++frames;
-        std::printf("stick temblando entre 0,73 y 0,87: %d cambios de paso; de parado a correr, %.2f s\n", changes, frames / 72.0f);
+        check("corriendo nunca se va más despacio que andando", !slower);
+        check("la velocidad sigue al stick sin saltos", jump < 1);
+        // Apagado con el stick a tope: vuelve a andar; la animación y IsRunning, también
+        t.stick = 1, t.run = true;
+        for (int i = 0; i < 72; ++i) r.update(t);
+        const bool ran = r.running() && r.runBlend() > 0.99f;
+        t.run = false;
+        float v = 0;
+        for (int i = 0; i < 72; ++i) v = r.update(t);
+        check("a tope sin correr encendido solo se anda", ran && !r.running() && r.runBlend() < 0.01f && std::fabs(v - walk) < 0.1f);
+        int changes = 0;
+        bool on = false;
+        for (int i = 0; i < 300; ++i) {
+            t.stick = 0.50f + 0.02f * std::sin(float(i) * 1.7f), t.run = true;
+            r.update(t);
+            if (i > 72) changes += r.running() != on;
+            on = r.running();
+        }
+        check("el dedo temblando a medio stick no cambia de paso", changes == 0);
+    }
+    {
+        // Los clics de los sticks (world/stick_clicks.h): L izquierdo, R derecho, D los dos, '.' ninguno; un signo por décima
+        struct Out { bool crouched, run; int lasers, runs; };
+        const auto play = [](const std::string& s, bool canRun = true, bool canLaser = true) {
+            StickClicks c;
+            Out o{false, false, 0, 0};
+            for (char k : s)
+                for (int i = 0; i < 7; ++i) {
+                    const auto e = c.update(k == 'L' || k == 'D', k == 'R' || k == 'D', canRun, canLaser, 0.1f / 7);
+                    o.lasers += e.laser, o.runs += e.run;
+                }
+            return Out{c.crouched, c.run, o.lasers, o.runs};
+        };
+        const std::string both(35, 'D'), brief(20, 'D');
+        const auto is = [](Out o, bool c, bool r, int l) { return o.crouched == c && o.run == r && o.lasers == l; };
+        check("R3 enciende correr y sigue al soltar", is(play("RR....."), false, true, 0));
+        check("R3 otra vez vuelve a andar", is(play("RR..RR.."), false, false, 0));
+        check("R3 mantenido 10 s solo cambia una vez y sin láser", is(play(std::string(100, 'R') + "."), false, true, 0));
+        check("L3 agacha, otra vez levanta", is(play("L.."), true, false, 0) && is(play("L..L.."), false, false, 0));
+        check("agachado y corriendo a la vez", is(play("L..R.."), true, true, 0));
+        check("los dos 3 s: láser una vez, sin agachar ni correr", is(play("L" + both + both + "R.."), false, false, 1));
+        check("lo mismo si llega antes el derecho", is(play("RR" + both + "LL.."), false, false, 1));
+        check("lo mismo si llegan a la vez", is(play(both + ".."), false, false, 1));
+        check("ya agachado y corriendo, se queda igual", is(play("L..R..L" + both + "R.."), true, true, 1));
+        check("los dos 2 s no hacen nada", is(play("L" + brief + "R.."), false, false, 0));
+        check("tras la combinación, los clics vuelven a valer", is(play(both + "..R..L.."), true, true, 1));
+        check("con un menú, R3 y la combinación no hacen nada",
+              is(play("RR..", false, false), false, false, 0) && is(play("R" + both + "..", false, false), false, false, 0));
+        StickClicks c;  // R3 pulsado con un menú y aún apretado al cerrarlo
+        c.update(false, true, false, false, 0.01f);
+        c.update(false, true, true, true, 0.01f);
+        check("R3 apretado al cerrar un menú no cuenta", !c.run);
     }
 
     CellScene sc;
@@ -175,5 +240,6 @@ int correrCommand(int argc, char** argv) {
         std::printf("  cae solo corriendo desde (%.0f %.0f %.0f) hacia %.0f°; puerta más cercana %08X a %.0f%s\n", f.from[0], f.from[1],
                     f.from[2], f.angle, door ? door->refId : 0, near, door && door->inaccessible ? " (inaccesible)" : "");
     }
-    return 0;
+    if (bad) std::printf("%d comprobaciones MAL\n", bad);
+    return bad ? 1 : 0;
 }

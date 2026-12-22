@@ -47,6 +47,7 @@
 #include "title_menu_vr.h"
 #include "world/player_body.h"
 #include "world/player_move.h"
+#include "world/stick_clicks.h"
 #include "extra_refs.h"
 #include "frustum.h"
 #include "gpu_shape.h"
@@ -309,22 +310,26 @@ struct App {
     Swapchain swapchains[2];
     std::vector<XrViewConfigurationView> viewConfigs;
     XrActionSet actionSet = XR_NULL_HANDLE;
-    // Controles casi como en Fallout 3 de consola (ver README): stick izq. andar (a tope, correr), stick der. girar,
-    // A activar, B saltar, Y Pip-Boy (al revés que en la consola: a la derecha se salta mejor), gatillo derecho disparar
+    // Controles casi como en Fallout 3 de consola (ver README): stick izq. andar (su clic, agacharse), stick der. girar
+    // (su clic, correr o andar), A activar, B saltar, Y Pip-Boy (al revés que en la consola: a la derecha se salta
+    // mejor), gatillo derecho disparar
     XrAction jumpAction = XR_NULL_HANDLE, fireAction = XR_NULL_HANDLE;
-    XrAction crouchAction = XR_NULL_HANDLE;  // agacharse: clic del stick izquierdo (como en la consola)
+    // Clics de los sticks: el izquierdo agacha (como en la consola), el derecho corre o anda (src/world/stick_clicks.h)
+    XrAction crouchAction = XR_NULL_HANDLE, runAction = XR_NULL_HANDLE;
+    f3::StickClicks clicks;
     XrAction vatsAction = XR_NULL_HANDLE;    // V.A.T.S.: gatillo izquierdo
     bool vatsHeld = false;
     float rightStick[2] = {0, 0};
     XrAction moveAction = XR_NULL_HANDLE, turnAction = XR_NULL_HANDLE, useAction = XR_NULL_HANDLE,
              hapticAction = XR_NULL_HANDLE;
     XrPath rightHand = XR_NULL_PATH;
-    // Puntero láser de depuración (exterior): pose del mando derecho y gatillo derecho para marcar
-    XrAction aimAction = XR_NULL_HANDLE, markAction = XR_NULL_HANDLE, pointerToggleAction = XR_NULL_HANDLE;
+    // Puntero láser de depuración (exterior): pose del mando derecho.
+    // El gatillo derecho marca (updatePlayer)
+    XrAction aimAction = XR_NULL_HANDLE;
     XrSpace aimSpace = XR_NULL_HANDLE;
-    bool markLatched = false, toggleLatched = false;
-    XrTime toggleSince = 0;  // desde cuándo está pulsado el stick derecho (0: suelto)
-    bool pointerOn = false;  // apagado al empezar; se enciende y apaga manteniendo el stick derecho pulsado 3 s
+    bool pointerOn = false;  // apagado al empezar; se enciende y apaga manteniendo los dos sticks pulsados 3 s
+    bool triggerDown = false, triggerMarks = false;  // gatillo derecho apretado, y esa pulsación es para marcar
+    bool markPressed = false;                        // recién apretado para marcar
 
     // Mundo
     GLuint program = 0;
@@ -369,13 +374,12 @@ struct App {
     float velZ = 0;
     bool onGround = false;   // pisa suelo (se puede saltar)
     bool jumpHeld = false, jumpPressed = false;  // B: apretado, y recién apretado en este fotograma con el juego delante
-    f3::PlayerMove gait;     // andar y correr según el stick (src/world/player_move.h)
+    f3::PlayerMove gait;     // andar y correr según el stick y clicks.run (src/world/player_move.h)
     bool gaitSettings = false;                   // ya con los GMST del ESM
     bool tooHeavy = false, heavySaid = false;    // lleva demasiado peso para correr; ya se ha avisado
     float weightCheck = 0;
     // Agacharse: el botón baja la vista lo que baja la cabeza agachada en el juego; el cuerpo se agacha al ver los
     // ojos más bajos (igual que si el jugador se agacha de verdad)
-    bool crouched = false, crouchLatched = false;
     // Sentado en un mueble de la partida: quieto en el asiento (sin gravedad, que lo subiría al asiento o a la mesa)
     // y con la vista a la altura de alguien sentado. Se levanta al mover el stick.
     bool sittingDown = false;
@@ -1203,12 +1207,9 @@ bool initXr(App& app) {
     std::strcpy(ac.localizedActionName, "Apuntar");
     xrCreateAction(app.actionSet, &ac, &app.aimAction);
     ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
-    std::strcpy(ac.actionName, "marcar");
-    std::strcpy(ac.localizedActionName, "Marcar");
-    xrCreateAction(app.actionSet, &ac, &app.markAction);
-    std::strcpy(ac.actionName, "puntero");
-    std::strcpy(ac.localizedActionName, "Puntero");
-    xrCreateAction(app.actionSet, &ac, &app.pointerToggleAction);
+    std::strcpy(ac.actionName, "correr");
+    std::strcpy(ac.localizedActionName, "Correr o andar");
+    xrCreateAction(app.actionSet, &ac, &app.runAction);
     XrPath rightAim, bClick, rightStickClick;
     xrStringToPath(app.instance, "/user/hand/right/input/thumbstick/click", &rightStickClick);
     XrPath leftStickClick;
@@ -1226,7 +1227,7 @@ bool initXr(App& app) {
                                                {app.useAction, aClick}, {app.fireAction, rightTrigger},
                                                {app.jumpAction, bClick}, {app.crouchAction, leftStickClick},
                                                {app.hapticAction, rightHaptic}, {app.aimAction, rightAim},
-                                               {app.markAction, rightTrigger}, {app.pointerToggleAction, rightStickClick}};
+                                               {app.runAction, rightStickClick}};
     {
         XrPath leftTrigger;
         xrStringToPath(app.instance, "/user/hand/left/input/trigger/value", &leftTrigger);
@@ -1585,26 +1586,19 @@ void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
     }
 }
 
-// Puntero láser de depuración en el exterior: se enciende y apaga manteniendo el stick derecho pulsado 3 s. El rayo del mando
-// derecho señala objetos y el gatillo derecho escribe en el registro qué es cada uno (para localizar los fallos de las pruebas).
-// Va después de mover al jugador.
+// Hay algo delante del juego que se queda con los botones
+bool menuInFront(App& app) {
+    return app.title.active() || app.video.active() || app.raceMenu.isOpen() || pipboyCapturesInput(app.pip) ||
+           app.game.menuOpen() || (app.systemsUp && app.combat.vatsActive());
+}
+
+// Puntero láser de depuración, solo en el exterior: se enciende y apaga manteniendo los dos sticks pulsados 3 s (readClicks).
+// El rayo del mando derecho señala objetos y el gatillo derecho escribe en el registro qué es cada uno (para localizar los
+// fallos de las pruebas); esa pulsación no hace nada más (updatePlayer). Va después de mover al jugador.
 void updatePointer(App& app, XrTime now) {
+    const bool mark = app.markPressed;
+    app.markPressed = false;
     if (!app.exterior.active() || app.aimSpace == XR_NULL_HANDLE) return;
-    XrActionStateGetInfo ti{XR_TYPE_ACTION_STATE_GET_INFO};
-    ti.action = app.pointerToggleAction;
-    XrActionStateBoolean tog{XR_TYPE_ACTION_STATE_BOOLEAN};
-    xrGetActionStateBoolean(app.session, &ti, &tog);
-    bool tdown = tog.isActive && tog.currentState;
-    // Hay que mantener el stick derecho pulsado 3 s seguidos (una pulsación suelta, al girar, no hace nada)
-    constexpr XrTime kHold = 3000000000LL;
-    if (!tdown) app.toggleSince = 0, app.toggleLatched = false;
-    else if (!app.toggleSince) app.toggleSince = now;
-    else if (!app.toggleLatched && now - app.toggleSince >= kHold) {
-        app.pointerOn = !app.pointerOn;
-        app.toggleLatched = true;  // no vuelve a cambiar hasta soltar
-        haptic(app, 0.5f, 150);
-        LOGI("puntero de depuración %s", app.pointerOn ? "encendido" : "apagado");
-    }
     if (!app.pointerOn) {
         app.exterior.setPointer(false, nullptr, nullptr);
         return;
@@ -1627,13 +1621,7 @@ void updatePointer(App& app, XrTime now) {
         if (l > 0) for (float& v : dir) v /= l;
     }
     app.exterior.setPointer(ok, origin, dir);
-    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
-    gi.action = app.markAction;
-    XrActionStateBoolean mark{XR_TYPE_ACTION_STATE_BOOLEAN};
-    xrGetActionStateBoolean(app.session, &gi, &mark);
-    bool down = mark.isActive && mark.currentState;
-    if (down && !app.markLatched) haptic(app, app.exterior.markPointed() ? 0.6f : 0.2f, 60);
-    app.markLatched = down;
+    if (mark) haptic(app, app.exterior.markPointed() ? 0.6f : 0.2f, 60);
 }
 
 // Nadar (f3::swimStep): con agua bastante honda bajo el jugador, en vez de andar. Devuelve true si nada.
@@ -1731,7 +1719,8 @@ void playerSounds(App& app, float dt) {
     if (app.swim.wading) surf = f3::Surface::Water;
     else if (app.exterior.active()) surf = app.exterior.groundSurface(p[0], p[1], p[2]);
     else if (app.ready && app.loaded) app.loaded->collision.groundSurface(p[0], p[1], p[2] + 8, p[2] - 16, surf);
-    f3a::footsteps(p, dt, std::hypot(app.moveVel[0], app.moveVel[1]), app.onGround, app.crouched, app.gait.running(), f3::surfaceFolder(surf));
+    f3a::footsteps(p, dt, std::hypot(app.moveVel[0], app.moveVel[1]), app.onGround, app.clicks.crouched, app.gait.running(),
+                   app.gait.runBlend(), f3::surfaceFolder(surf));
     f3a::underwater(app.swim.underwater);
     // Los de los personajes que andan cerca (hasta ~20 m; más lejos no se oirían)
     f3::GameWorld* w = app.game.active() ? app.game.world() : nullptr;
@@ -1758,9 +1747,7 @@ void readJump(App& app) {
     XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
     xrGetActionStateBoolean(app.session, &gi, &st);
     const bool down = st.isActive && st.currentState;
-    const bool busy = app.title.active() || app.video.active() || app.raceMenu.isOpen() || pipboyCapturesInput(app.pip) ||
-                      app.game.menuOpen() || app.game.movementLocked() || app.sittingDown ||
-                      (app.systemsUp && app.combat.vatsActive());
+    const bool busy = menuInFront(app) || app.game.movementLocked() || app.sittingDown;
     app.jumpPressed = down && !app.jumpHeld && !busy;
     app.jumpHeld = down;
 }
@@ -1772,6 +1759,41 @@ void jump(App& app) {
     app.onGround = false;
 }
 
+// ¿Lleva más peso del que puede? Entonces no corre
+bool overEncumbered(App& app) {
+    f3::GameWorld* w = app.game.active() && app.systemsUp ? app.game.world() : nullptr;
+    if (!w) return false;
+    f3::ActorHooks& A = w->actorHooks();
+    return A.getAV(0x14, f3::av::InventoryWeight) > A.getAV(0x14, f3::av::CarryWeight);
+}
+
+// Clics de los sticks: agacharse (izquierdo), correr o andar (derecho) y los dos 3 s, el puntero de depuración
+void readClicks(App& app, float dt) {
+    const auto down = [&app](XrAction action) {
+        XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+        gi.action = action;
+        XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
+        return XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &st)) && st.isActive && st.currentState;
+    };
+    const bool menu = menuInFront(app);
+    const f3::StickClicks::Events e = app.clicks.update(down(app.crouchAction), down(app.runAction),
+                                                        !menu && !app.game.movementLocked() && !app.toddler,
+                                                        !menu && app.exterior.active(), dt);
+    if (e.run) {
+        haptic(app, 0.4f, 50);
+        LOGI("correr: %s", app.clicks.run ? "sí" : "no");
+        if (app.clicks.run && (app.tooHeavy = overEncumbered(app))) {
+            app.game.notify("Llevas demasiado peso y no puedes correr");
+            app.heavySaid = true;
+        }
+    }
+    if (e.laser) {
+        app.pointerOn = !app.pointerOn;
+        haptic(app, 0.5f, 150);
+        LOGI("puntero de depuración %s", app.pointerOn ? "encendido" : "apagado");
+    }
+}
+
 // Velocidad (unidades/s) con el stick empujado eso (0-1): andar, correr, agachado, cojo o cargado
 float moveSpeed(App& app, float stick, float dt) {
     f3::PlayerMoveInput in;
@@ -1779,7 +1801,8 @@ float moveSpeed(App& app, float stick, float dt) {
     in.dt = dt;
     in.toddler = app.toddler;
     in.swimming = app.swim.swimming;
-    in.sneaking = app.crouched || app.bodyState.crouch > 0.5f;
+    in.run = app.clicks.run;
+    in.sneaking = app.clicks.crouched || app.bodyState.crouch > 0.5f;
     if (f3::GameWorld* w = app.game.active() && app.systemsUp ? app.game.world() : nullptr) {
         constexpr uint32_t kPlayer = 0x14;
         f3::ActorHooks& A = w->actorHooks();
@@ -1794,7 +1817,7 @@ float moveSpeed(App& app, float stick, float dt) {
         in.crippledLegs = (A.getAV(kPlayer, f3::av::LeftMobilityCondition) <= 0) + (A.getAV(kPlayer, f3::av::RightMobilityCondition) <= 0);
         if ((app.weightCheck -= dt) <= 0) {  // pesar el inventario entero, dos veces por segundo
             app.weightCheck = 0.5f;
-            app.tooHeavy = A.getAV(kPlayer, f3::av::InventoryWeight) > A.getAV(kPlayer, f3::av::CarryWeight);
+            app.tooHeavy = overEncumbered(app);
         }
         in.overEncumbered = app.tooHeavy;
     }
@@ -1823,9 +1846,14 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     xrGetActionStateBoolean(app.session, &gi, &use);
     gi.action = app.fireAction;
     xrGetActionStateBoolean(app.session, &gi, &fire);
-    // Sin armas todavía, el gatillo también activa (salvo con el puntero de depuración, que lo usa para marcar)
-    bool usePressed = (use.isActive && use.currentState) ||
-                      (fire.isActive && fire.currentState && !(app.pointerOn && app.exterior.active()));
+    // El gatillo también activa. Con el puntero de depuración encendido marca, y esa pulsación, hasta soltarla, no
+    // activa, no elige y no dispara
+    const bool trigger = fire.isActive && fire.currentState;
+    if (trigger && !app.triggerDown)
+        app.triggerMarks = app.markPressed = app.pointerOn && app.exterior.active() && !menuInFront(app);
+    if (!trigger) app.triggerMarks = false;
+    app.triggerDown = trigger;
+    bool usePressed = (use.isActive && use.currentState) || (trigger && !app.triggerMarks);
     // Partida: con un menú abierto, A y el gatillo eligen (no abren puertas) y los sticks mueven la selección.
     // Con los controles desactivados (CG00: el jugador es un recién nacido) el stick no anda.
     app.gameInput.select = usePressed;
@@ -1835,7 +1863,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     if (tv.isActive && std::fabs(tv.currentState.x) > std::fabs(app.gameInput.stickX)) app.gameInput.stickX = tv.currentState.x;
     if (mv.isActive && std::fabs(mv.currentState.y) > std::fabs(app.gameInput.stickY)) app.gameInput.stickY = mv.currentState.y;
     if (tv.isActive && std::fabs(tv.currentState.y) > std::fabs(app.gameInput.stickY)) app.gameInput.stickY = tv.currentState.y;
-    app.fireHeld = fire.isActive && fire.currentState;
+    app.fireHeld = trigger && !app.triggerMarks;
     // X recarga (con el Pip-Boy cerrado; abierto, X cambia de pestaña)
     {
         XrActionStateBoolean x{XR_TYPE_ACTION_STATE_BOOLEAN};
@@ -1888,19 +1916,14 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         faceAnimFrame(app.loaded->scene, app.models, app.player, dt);  // parpadeo, mirada y labios
     }
 
+    readClicks(app, dt);
     // Agacharse (clic del stick izquierdo, cambia cada vez): la vista baja poco a poco
     {
-        XrActionStateBoolean cs{XR_TYPE_ACTION_STATE_BOOLEAN};
-        gi.action = app.crouchAction;
-        xrGetActionStateBoolean(app.session, &gi, &cs);
-        bool down = cs.isActive && cs.currentState;
-        if (down && !app.crouchLatched) app.crouched = !app.crouched;
-        app.crouchLatched = down;
         float drop = 0;
-        if (app.crouched && app.body && app.body->crouchDrop > 1) {
+        if (app.clicks.crouched && app.body && app.body->crouchDrop > 1) {
             float s = app.bodyState.standEye > 0 ? std::clamp(app.bodyState.standEye / 128.0f, 0.7f, 1.3f) : 1.0f;
             drop = app.body->crouchDrop * s;
-        } else if (app.crouched) {
+        } else if (app.clicks.crouched) {
             drop = 50;
         }
         if (app.sittingDown) {
@@ -1953,7 +1976,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         if (app.standHold < 0.5f) mv.isActive = XR_FALSE;  // aún sentado: el stick no anda
     }
     if (mv.isActive) {
-        // Como en la consola: a medias anda y a tope corre (moveSpeed). La dirección, la del stick
+        // Anda, o corre si se ha encendido con el stick derecho (moveSpeed). La dirección, la del stick
         const float speed = moveSpeed(app, stickMag, dt);
         if (speed > 0) {
             const float x = mv.currentState.x / stickMag, y = mv.currentState.y / stickMag;
@@ -3044,7 +3067,10 @@ void connectGame(App& app) {
         app.toddler = toddler;
         LOGI("partida: jugador a escala %.2f%s", scale, toddler ? ", de bebé" : "");
     };
+    // Una partida, nueva o cargada, empieza andando
+    app.game.onLoaded = [&app] { app.clicks.walk(), app.heavySaid = false; };
     app.game.onWorldCreated = [&app](f3::GameWorld& w) {
+        app.clicks.walk(), app.heavySaid = false;
         if (app.character) app.character->attachQuests(&w.questDb(), &w.objectivesShown(), &w.objectivesDone());
     };
     app.game.onPlayerAge = [&app](bool child) {
@@ -3280,7 +3306,7 @@ void renderFrame(App& app) {
         float body[3];
         stageToWorld(app, headPos, body);
         body[2] = app.player[2];
-        app.gameInput.sneaking = app.crouched;
+        app.gameInput.sneaking = app.clicks.crouched;
         app.game.update(app.animTime - animBefore, cellReady, body, -app.playerYaw, head, app.gameInput);
         if (f3::GameWorld* w = app.game.world(); w && app.exterior.active()) {
             for (auto [x, y] : app.exterior.takeShown()) {

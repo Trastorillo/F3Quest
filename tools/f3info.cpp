@@ -1187,7 +1187,7 @@ int main(int argc, char** argv) {
     if (cmd == "companeros") return companerosCommand(argc, argv);
     int caidaCommand(int argc, char** argv);  // caida <Data> --esqueletos | <celda> ... (f3caida.cpp)
 int correrCommand(int argc, char** argv);  // tools/f3correr.cpp
-    if (cmd == "correr") return correrCommand(argc, argv) == 2 ? usage() : 0;
+    if (cmd == "correr") { const int r = correrCommand(argc, argv); return r == 2 ? usage() : r; }
 
     if (cmd == "caida") return caidaCommand(argc, argv) == 2 ? usage() : 0;
     int personajeCommand(const std::string& cmd, int argc, char** argv);

@@ -14,8 +14,8 @@ void PlayerMoveSettings::read(const std::function<double(const std::string&, dou
 }
 
 void PlayerMove::stop() {
-    wants_ = running_ = blocked_ = false;
-    run_ = 0;
+    running_ = blocked_ = false;
+    run_ = legs_ = 0;
 }
 
 float PlayerMove::update(const PlayerMoveInput& in) {
@@ -28,21 +28,23 @@ float PlayerMove::update(const PlayerMoveInput& in) {
         sneak_ = in.sneaking ? 1.0f : 0.0f;
         return 0;
     }
-    // Con histéresis: el dedo temblando cerca del umbral no cambia de paso a cada fotograma
-    if (stick >= kRunOn) wants_ = true;
-    else if (stick < kRunOff) wants_ = false;
-    blocked_ = wants_ && in.overEncumbered && !in.toddler && !in.swimming;
-    running_ = wants_ && !in.overEncumbered && !in.toddler && !in.swimming;
-    approach(run_, running_ ? 1.0f : 0.0f);
+    const bool can = in.run && !in.toddler && !in.swimming;
+    blocked_ = can && in.overEncumbered;
+    approach(run_, can && !in.overEncumbered ? 1.0f : 0.0f);
     approach(sneak_, in.sneaking ? 1.0f : 0.0f);
+    // Veces el paso de andar: andando, hasta 1; corriendo, en proporción al stick y nunca menos que andando
+    const float walk = std::min(1.0f, stick / kFullWalk);
+    const float pace = walk + (std::max(walk, settings.runMult * stick) - walk) * run_;
+    running_ = !in.toddler && !in.swimming && pace >= (running_ ? kRunOff : kRunOn);
+    legs_ = in.toddler || in.swimming || settings.runMult <= 1 ? 0.0f
+                                                               : std::clamp((pace - 1) / (settings.runMult - 1), 0.0f, 1.0f);
     if (in.toddler) return kToddlerSpeed * stick;
     if (in.swimming) return kSwimSpeed * stick;
     float speed = settings.base * std::max(0.0f, in.speedMult) / 100.0f;
     if (in.crippledLegs == 1) speed *= settings.oneLeg;
     else if (in.crippledLegs >= 2) speed *= settings.twoLegs;
     speed *= 1 + (settings.sneakMult - 1) * sneak_;
-    speed *= 1 + (settings.runMult - 1) * run_;
-    return speed * std::min(1.0f, stick / kFullWalk);
+    return speed * pace;
 }
 
 }  // namespace f3

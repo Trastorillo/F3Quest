@@ -64,6 +64,7 @@ public:
     std::function<void()> onExit;                // ExitGame: se acabó la historia
     // Recién creado el mundo, con los enchufes puestos y antes de la partida nueva
     std::function<void(f3::GameWorld&)> onWorldCreated;
+    std::function<void()> onLoaded;  // se ha cargado una guardada sobre la partida en marcha
 
     // Enchufes de los otros hilos (personaje, combate, editor de cara): se ponen antes de que empiece la partida
     f3::GameHooks hooks;

@@ -51,15 +51,16 @@ los mandos Touch, salvo B e Y, que están cambiados (saltar con la mano derecha 
 
 | Mando Touch | Fallout 3 en consola | En F3Quest |
 |---|---|---|
-| Stick izquierdo | Moverse: a medias anda, a tope corre | Andar hacia donde miras; empujado a tope, correr (también agachado). Con demasiado peso no se corre. Con un mensaje de la partida delante, arriba y abajo eligen (también el derecho) |
+| Stick izquierdo | Moverse: a medias anda, a tope corre | Andar hacia donde miras, o correr si está encendido (stick derecho pulsado), más o menos deprisa según lo que se empuje. Con un mensaje de la partida delante, arriba y abajo eligen (también el derecho) |
 | Stick izquierdo pulsado | Agacharse (sigilo) | Agacharse y levantarse: la vista baja y se anda más despacio. Agacharse de verdad también agacha el cuerpo |
 | Stick derecho | Cámara | Girar (suave o por saltos de 45°, según el ajuste del lanzador) |
-| Stick derecho pulsado | Cambiar de cámara | Manteniéndolo 3 s, puntero láser de depuración (solo en el exterior) |
+| Stick derecho pulsado | Cambiar de cámara | Encender y apagar correr, con una vibración corta; se queda como está hasta volver a pulsarlo (al empezar o cargar partida, andando). También agachado; con demasiado peso no se corre |
+| Los dos sticks pulsados 3 s | — | Encender y apagar el puntero láser de depuración (solo en el exterior); ni agacha ni cambia correr |
 | A | Activar | Abrir y cruzar puertas. Con un mensaje o un menú de la partida delante: aceptar la opción marcada |
 | B | Pip-Boy | Saltar. Con un menú delante: volver o cerrarlo |
 | X | Recargar | Con el Pip-Boy abierto, cambiar de pestaña |
 | Y | Saltar | Abrir el Pip-Boy. Con un menú delante: más opciones |
-| Gatillo derecho | Disparar | La pistola de 10 mm va en la mano derecha, pero aún no dispara: también activa. Con el puntero de depuración, marca el objeto en el registro |
+| Gatillo derecho | Disparar | La pistola de 10 mm va en la mano derecha, pero aún no dispara: también activa. Con el puntero de depuración encendido solo marca: escribe el objeto señalado en el registro (`MARCA n:`), sin disparar ni activar |
 | Gatillo izquierdo | Apuntar | Reservado |
 | Agarres | Granada / V.A.T.S. | Reservados |
 

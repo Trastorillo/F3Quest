@@ -112,8 +112,9 @@ Hecho el 5 de diciembre de 2026 y probado en el PC; **falta probarlo en las gafa
 - **Salto:** botón B (los controles están en la tabla del README), solo desde el suelo. fJumpHeightMin no viene en Fallout3.esm: se usan
   64 unidades (~0,9 m) con la gravedad del motor (1400 u/s²). Mientras sube no se pega al suelo y el techo lo
   para (`CollisionWorld::ceilingHeight`). `f3info walk` lo mide: sube 61, 0,58 s en el aire.
-- **Andar y correr** (`src/world/player_move.*`): el stick a medias anda y a tope corre (entra a 0,85 y sale a 0,70),
-  con los GMST del ESM: fMoveBaseSpeed 77 u/s, por fMoveRunMult 4 (308 u/s, 4,4 m/s) y por fMoveSneakMult 0,57
+- **Andar y correr** (`src/world/player_move.*`): el stick derecho pulsado enciende y apaga correr (`src/world/stick_clicks.h`) y
+  el izquierdo dice cuánto: andando, el paso entero desde medio stick; corriendo, en proporción. Las piernas, los pasos e
+  IsRunning van con la velocidad real (corre desde 2 veces el paso de andar). Con los GMST del ESM: fMoveBaseSpeed 77 u/s, por fMoveRunMult 4 (308 u/s, 4,4 m/s) y por fMoveSneakMult 0,57
   agachado; las piernas tullidas y SpeedMult también cuentan, y con demasiado peso no se corre. No están en el ESM
   fMoveRunAthleticsMult ni los fMoveWeight* (el peso que se lleva no frena poco a poco). `f3info correr <Data>
   <celda>` lo mide y prueba la colisión a esa velocidad; `f3info body`, las piernas corriendo.
