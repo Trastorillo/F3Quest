@@ -278,7 +278,7 @@ private:
     void loadClouds();
     GLuint cloudProg_ = 0;
     struct {
-        GLint vp, eye, upper, lower, horizon, fogColor, sunPos, sunColor, sunVis, stars, grade, hasSun, hasGlare, hasStars;
+        GLint vp, eye, upper, lower, horizon, fogColor, sunPos, sunColor, sunVis, stars, grade, hasSun, hasGlare, hasStars, domeN, domeS, domeW;
     } su_{};
     struct {
         GLint vp, eye, scroll, color, alpha, grade;

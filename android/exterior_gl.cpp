@@ -238,12 +238,29 @@ uniform float uSunVis, uStars;
 uniform vec4 uGrade;
 uniform sampler2D uSunTex, uGlareTex, uStarsTex;
 uniform int uHasSun, uHasGlare, uHasStars;
+// Reparto de los colores con la altura, como los colores de los vértices del cielo del juego (atmosphere.nif):
+// filas (seno de la elevación) con pesos de niebla, horizonte, arriba y cuánto tapa al color de abajo
+uniform int uDomeN;
+uniform float uDomeS[16];
+uniform vec4 uDomeW[16];
 out vec4 oColor;
 void main() {
     vec3 d = normalize(vDir);
-    float band = smoothstep(0.0, 0.05, abs(d.z));
-    vec3 h = mix(uFogColor, uHorizon, band);
-    vec3 c = d.z >= 0.0 ? mix(h, uUpper, smoothstep(0.0, 0.5, d.z)) : mix(h, uLower, smoothstep(0.0, -0.3, d.z));
+    vec3 c;
+    if (uDomeN > 1) {
+        int i = 0;
+        for (int k = 0; k < 15; ++k)
+            if (k + 1 < uDomeN && uDomeS[k + 1] < d.z) i = k + 1;
+        int j = min(i + 1, uDomeN - 1);
+        float t = j == i ? 0.0 : clamp((d.z - uDomeS[i]) / max(uDomeS[j] - uDomeS[i], 1e-4), 0.0, 1.0);
+        vec4 w = mix(uDomeW[i], uDomeW[j], t);
+        vec3 top = (uFogColor * w.x + uHorizon * w.y + uUpper * w.z) / max(w.x + w.y + w.z, 1e-3);
+        c = mix(uLower, top, w.w);
+    } else {
+        float band = smoothstep(0.0, 0.05, abs(d.z));
+        vec3 h = mix(uFogColor, uHorizon, band);
+        c = d.z >= 0.0 ? mix(h, uUpper, smoothstep(0.0, 0.5, d.z)) : mix(h, uLower, smoothstep(0.0, -0.3, d.z));
+    }
     if (uHasStars == 1 && uStars > 0.0 && d.z > 0.0) {
         vec2 st = d.xy / (1.0 + d.z) * 2.0;
         c += texture(uStarsTex, st).rgb * uStars * smoothstep(0.0, 0.25, d.z);
@@ -364,6 +381,7 @@ bool ExteriorView::init() {
         su_.horizon = S("uHorizon"); su_.fogColor = S("uFogColor"); su_.sunPos = S("uSunPos"); su_.sunColor = S("uSunColor");
         su_.sunVis = S("uSunVis"); su_.stars = S("uStars"); su_.grade = S("uGrade"); su_.hasSun = S("uHasSun");
         su_.hasGlare = S("uHasGlare"); su_.hasStars = S("uHasStars");
+        su_.domeN = S("uDomeN"); su_.domeS = S("uDomeS"); su_.domeW = S("uDomeW");
         glUseProgram(skyProg_);
         glUniform1i(S("uSunTex"), 0);
         glUniform1i(S("uGlareTex"), 1);
@@ -1912,6 +1930,18 @@ void ExteriorView::loadClouds() {
     std::vector<uint8_t> buf;
     f3::NifModel m;
     std::string err;
+    {
+        // Cómo reparte el cielo sus colores con la altura (colores de los vértices del modelo del juego)
+        f3::NifModel dm;
+        f3::SkyDome dome;
+        if (data_->read("meshes\\sky\\atmosphere.nif", buf) && f3::loadNif(buf.data(), buf.size(), dm, &err) &&
+            !dm.shapes.empty() && f3::buildSkyDome(dm.shapes[0], dome)) {
+            sky_.setDome(dome);
+            XLOGI("cielo: reparto de colores de atmosphere.nif, %d filas", dome.n);
+        } else {
+            XLOGI("cielo: sin meshes\\sky\\atmosphere.nif: degradado propio");
+        }
+    }
     if (!data_->read("meshes\\sky\\clouds.nif", buf) || !f3::loadNif(buf.data(), buf.size(), m, &err)) {
         XLOGE("cielo: sin meshes\\sky\\clouds.nif (%s): sin nubes", err.c_str());
         return;
@@ -1974,6 +2004,11 @@ void ExteriorView::drawSky(const float vp[16], const float eye[3]) {
     glUniform1f(su_.sunVis, st.sunVisible);
     glUniform1f(su_.stars, st.stars);
     glUniform4fv(su_.grade, 1, st.tint);
+    glUniform1i(su_.domeN, st.dome ? st.dome->n : 0);
+    if (st.dome && st.dome->n > 1) {
+        glUniform1fv(su_.domeS, st.dome->n, st.dome->s);
+        glUniform4fv(su_.domeW, st.dome->n, &st.dome->w[0][0]);
+    }
     GLuint sun = st.sunVisible > 0 ? skyTexture(cl.sunTex) : 0;
     GLuint glare = st.sunVisible > 0 ? skyTexture(cl.glareTex) : 0;
     GLuint stars = st.stars > 0 ? skyTexture("textures\\sky\\skystars.dds") : 0;

@@ -1,5 +1,10 @@
 #include "world/weather.h"
 
+#include <array>
+#include <map>
+
+#include "data/nif.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -498,6 +503,35 @@ bool loadImageSpace(const EsmFile& esm, uint32_t imgs, ImageSpace& out) {
         return true;
     }
     return false;
+}
+
+}  // namespace f3
+
+namespace f3 {
+
+bool buildSkyDome(const NifShape& dome, SkyDome& out) {
+    out = SkyDome{};
+    const size_t nv = dome.positions.size() / 3;
+    if (!nv || dome.colors.size() / 4 != nv) return false;
+    // Filas de vértices a la misma altura: elevación (seno) y color medio
+    std::map<int, std::array<double, 6>> rows;
+    for (size_t v = 0; v < nv; ++v) {
+        const float* p = &dome.positions[v * 3];
+        auto& r = rows[int(std::lround(p[2]))];
+        for (int k = 0; k < 4; ++k) r[k] += dome.colors[v * 4 + k];
+        r[4] += std::hypot(p[0], p[1]);
+        r[5] += 1;
+    }
+    for (const auto& [z, r] : rows) {
+        if (out.n >= SkyDome::kMax) break;
+        const double rad = r[4] / r[5];
+        out.s[out.n] = float(z / std::max(1e-3, std::hypot(double(z), rad)));
+        // los colores pueden venir de 0 a 1 o de 0 a 255
+        const double scale = (r[0] + r[1] + r[2] + r[3]) / r[5] > 4.5 ? 1.0 / 255 : 1.0;
+        for (int k = 0; k < 4; ++k) out.w[out.n][k] = float(r[k] / r[5] * scale);
+        ++out.n;
+    }
+    return out.n > 1;
 }
 
 }  // namespace f3

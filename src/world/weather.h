@@ -82,7 +82,9 @@ std::vector<ClimateDef::Entry> cellWeathers(const EsmFile& esm, const Record& ce
 bool globalValue(const EsmFile& esm, const std::string& editorId, float& out);
 
 // Cómo está el cielo en un momento: lo que usan los shaders
+struct SkyDome;
 struct SkyState {
+    const SkyDome* dome = nullptr;  // reparto de colores del modelo del cielo (si se ha cargado)
     float hour = 12;
     uint32_t weather = 0;  // el tiempo al que se va (o el actual si no hay transición)
     float transition = 1;  // 0..1 desde el anterior
@@ -126,9 +128,40 @@ inline void skyGrade(const SkyState& s, float c[3]) {
     float lum = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
     for (int k = 0; k < 3; ++k) c[k] += (lum * s.tint[k] - c[k]) * s.tint[3];
 }
+// Cómo reparte el cielo del juego sus colores con la altura: los colores de los vértices de meshes\sky\atmosphere.nif
+// (rojo: niebla, verde: horizonte, azul: arriba; alfa: cuánto tapa al color de abajo), por filas de altura (seno de
+// la elevación), de abajo arriba. Se lee de los datos del juego al abrir el cielo; n = 0: sin él
+struct SkyDome {
+    static constexpr int kMax = 16;
+    int n = 0;
+    float s[kMax] = {};
+    float w[kMax][4] = {};
+    // w para una elevación (seno), interpolando entre filas
+    void at(float sz, float out[4]) const {
+        int i = 0;
+        while (i + 1 < n && s[i + 1] < sz) ++i;
+        const int j = std::min(i + 1, n - 1);
+        const float t = j == i || s[j] <= s[i] ? 0 : std::min(1.0f, std::max(0.0f, (sz - s[i]) / (s[j] - s[i])));
+        for (int k = 0; k < 4; ++k) out[k] = w[i][k] + (w[j][k] - w[i][k]) * t;
+    }
+};
+struct NifShape;
+// Filas del cielo a partir de la forma del modelo (false si no tiene colores por vértice)
+bool buildSkyDome(const NifShape& dome, SkyDome& out);
+// Con el reparto del modelo: mezcla de niebla, horizonte y arriba según sus pesos, sobre el color de abajo
+inline void skyColorDome(const SkyState& s, const SkyDome& dome, const float d[3], float out[3]) {
+    float w[4];
+    dome.at(d[2], w);
+    const float sum = std::max(1e-3f, w[0] + w[1] + w[2]);
+    for (int k = 0; k < 3; ++k) {
+        const float c = (s.fogColor[k] * w[0] + s.horizon[k] * w[1] + s.skyUpper[k] * w[2]) / sum;
+        out[k] = s.skyLower[k] + (c - s.skyLower[k]) * w[3];
+    }
+}
 // Color del cielo en una dirección (normalizada; z arriba): del color de la niebla en el horizonte al de arriba,
 // y por debajo, al de abajo
 inline void skyColorAt(const SkyState& s, const float d[3], float out[3]) {
+    if (s.dome && s.dome->n > 1) return skyColorDome(s, *s.dome, d, out);
     auto sm = [](float e0, float e1, float x) {
         float t = std::min(1.0f, std::max(0.0f, (x - e0) / (e1 - e0)));
         return t * t * (3 - 2 * t);
@@ -157,6 +190,11 @@ public:
     void forceWeather(uint32_t id, bool instant = false);
     void update(float realSeconds);
     const SkyState& state() const { return state_; }
+    // Reparto de colores del modelo del cielo (buildSkyDome)
+    void setDome(const SkyDome& d) {
+        dome_ = d;
+        state_.dome = &dome_;
+    }
     const WeatherDef* weather(uint32_t id);
     // Copia la luz y la niebla a una escena (para pintar con ellas)
     void apply(CellScene& scene) const;
@@ -179,6 +217,7 @@ private:
     float scroll_[4] = {};
     std::mt19937 rng_{20261209};
     SkyState state_;
+    SkyDome dome_;
 };
 
 // Imagen de una celda (IMGS): la parte «cinemática» del DNAM, que es lo que da a cada sitio su tono (el

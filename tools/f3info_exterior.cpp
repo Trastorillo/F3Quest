@@ -1,3 +1,4 @@
+#include <array>
 // Órdenes de f3info para los exteriores:
 //   f3info worlds   <Data>                               espacios de mundo, nº de celdas y límites
 //   f3info exterior <Data> <mundo> <x> <y> [radio]       monta las celdas de alrededor y da cifras
@@ -286,6 +287,18 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                     std::printf("  %zu '%s': x %.0f..%.0f y %.0f..%.0f z %.0f..%.0f, uv %.2f..%.2f %.2f..%.2f, colores %zu\n", i,
                                 s.name.c_str(), lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], ulo[0], uhi[0], ulo[1], uhi[1],
                                 s.colors.size() / 4);
+                    if (std::getenv("F3_SKYROWS") && s.colors.size() / 4 == s.positions.size() / 3) {
+                        std::map<int, std::array<float, 6>> rows;  // z -> color medio, radio, cuántos
+                        for (size_t v = 0; v * 3 < s.positions.size(); ++v) {
+                            auto& r = rows[int(s.positions[v * 3 + 2])];
+                            for (int k = 0; k < 4; ++k) r[k] += s.colors[v * 4 + k];
+                            r[4] += std::hypot(s.positions[v * 3], s.positions[v * 3 + 1]);
+                            r[5] += 1;
+                        }
+                        for (auto& [z, r] : rows)
+                            std::printf("    z %5d  sen %.3f  rgba %.2f %.2f %.2f %.2f\n", z, z / std::hypot(double(z), r[4] / r[5]),
+                                        r[0] / r[5], r[1] / r[5], r[2] / r[5], r[3] / r[5]);
+                    }
                 }
             }
         }
@@ -1427,7 +1440,18 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         SkySystem sky;
         if (!sky.open(esm, ws.formId(), &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         if (const Worldspace::CellInfo* ci = ws.cell(cx, cy); ci && ci->cell) sky.setRegionWeathers(cellWeathers(esm, *ci->cell));
-        if (argc > 11) {
+        // Reparto de los colores del cielo como en el modelo del juego (--cielo-viejo: el degradado de antes)
+        bool oldSky = false;
+        for (int i = 10; i < argc; ++i) oldSky = oldSky || std::string(argv[i]) == "--cielo-viejo";
+        if (std::vector<uint8_t> nb; !oldSky && gd.read("meshes\\sky\\atmosphere.nif", nb)) {
+            NifModel dm;
+            SkyDome dome;
+            if (loadNif(nb.data(), nb.size(), dm, &err) && !dm.shapes.empty() && buildSkyDome(dm.shapes[0], dome)) {
+                sky.setDome(dome);
+                std::printf("cielo con el reparto de atmosphere.nif (%d filas)\n", dome.n);
+            }
+        }
+        if (argc > 11 && argv[11][0] != '-') {
             const Record* w = esm.byEditorId(argv[11]);
             if (w) sky.forceWeather(w->formId, true);
         } else {
