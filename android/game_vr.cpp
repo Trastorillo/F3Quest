@@ -243,7 +243,9 @@ struct GameVr::Impl : public f3::GameView {
     void placed(uint32_t ref, uint32_t, const float*, const float*) override {
         if (owner->onPlaced) owner->onPlaced(ref);
     }
-    float animGroup(uint32_t ref, int group) override { return owner->onPlayGroup ? owner->onPlayGroup(ref, group) : -1; }
+    float animGroup(uint32_t ref, int group, float since) override {
+        return owner->onPlayGroup ? owner->onPlayGroup(ref, group, since) : -1;
+    }
     float playAnim(uint32_t ref, const std::string& a) override { return owner->onPlayAnim ? owner->onPlayAnim(ref, a) : -1; }
     void sit(uint32_t ref, uint32_t furniture) override {
         if (owner->onSit) owner->onSit(ref, furniture);

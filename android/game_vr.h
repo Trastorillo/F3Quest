@@ -51,7 +51,7 @@ public:
     // Índice de un mundo exterior si la vista lo tiene abierto
     std::function<std::shared_ptr<const f3::Worldspace>(uint32_t world)> worldspace;
     // PlayGroup sobre un objeto: lo que dura, < 0 si su modelo no trae esa animación
-    std::function<float(uint32_t ref, int group)> onPlayGroup;
+    std::function<float(uint32_t ref, int group, float since)> onPlayGroup;
     // Animación suelta de un personaje, o del jugador (0x14: la cámara de CG00); vacía, la quita. Lo que dura, o < 0
     std::function<float(uint32_t ref, const std::string& idle)> onPlayAnim;
     std::function<void(uint32_t ref, uint32_t furniture)> onSit;  // 0: se levanta

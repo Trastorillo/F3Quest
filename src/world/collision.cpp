@@ -63,12 +63,16 @@ void CollisionWorld::build(const CellScene& scene) {
     waterType_ = scene.waterType;
     nonSolid_.clear();
     off_.assign(scene.placements.size(), 0);
+    first_.assign(scene.placements.size() + 1, 0);
+    posed_.clear();
     for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
         const Placement& p = scene.placements[pi];
+        first_[pi] = uint32_t(tris_.size());
         if (p.hidden) off_[pi] = 1;
         if (p.actor) continue;  // los personajes no hacen de suelo ni de pared (de momento)
         const NifModel& model = scene.models[size_t(p.model)];
-        for (const NifShape& s : model.shapes) {
+        for (size_t si = 0; si < model.shapes.size(); ++si) {
+            const NifShape& s = model.shapes[si];
             const bool water = s.propertyTypes.find("WaterShaderProperty") != std::string::npos;
             const Surface surface = surfaceFromTexture(s.diffuse);
             if (water) {
@@ -101,6 +105,7 @@ void CollisionWorld::build(const CellScene& scene) {
             for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
                 Tri tr;
                 tr.placement = int(pi);
+                tr.shape = uint16_t(si);
                 std::memcpy(tr.a, &w[s.indices[t] * 3], 12);
                 std::memcpy(tr.b, &w[s.indices[t + 1] * 3], 12);
                 std::memcpy(tr.c, &w[s.indices[t + 2] * 3], 12);
@@ -115,18 +120,72 @@ void CollisionWorld::build(const CellScene& scene) {
                 tr.surface = surface;
                 uint32_t idx = uint32_t(tris_.size());
                 tris_.push_back(tr);
-                float lo[2], hi[2];
-                for (int k = 0; k < 2; ++k) {
-                    lo[k] = std::min({tr.a[k], tr.b[k], tr.c[k]});
-                    hi[k] = std::max({tr.a[k], tr.b[k], tr.c[k]});
-                }
-                for (int gx = int(std::floor(lo[0] / kCell)); gx <= int(std::floor(hi[0] / kCell)); ++gx)
-                    for (int gy = int(std::floor(lo[1] / kCell)); gy <= int(std::floor(hi[1] / kCell)); ++gy)
-                        grid_[key(gx, gy)].push_back(idx);
+                toGrid(idx, true);
             }
         }
     }
+    first_[scene.placements.size()] = uint32_t(tris_.size());
     stamp_.assign(tris_.size(), 0);
+}
+
+// Apunta un triángulo en las casillas que toca, o lo quita
+void CollisionWorld::toGrid(uint32_t tri, bool add) {
+    const Tri& t = tris_[tri];
+    int lo[2], hi[2];
+    for (int k = 0; k < 2; ++k) {
+        lo[k] = int(std::floor(std::min({t.a[k], t.b[k], t.c[k]}) / kCell));
+        hi[k] = int(std::floor(std::max({t.a[k], t.b[k], t.c[k]}) / kCell));
+    }
+    for (int gx = lo[0]; gx <= hi[0]; ++gx)
+        for (int gy = lo[1]; gy <= hi[1]; ++gy) {
+            std::vector<uint32_t>& v = grid_[key(gx, gy)];
+            if (add) v.push_back(tri);
+            else if (auto it = std::find(v.begin(), v.end(), tri); it != v.end()) *it = v.back(), v.pop_back();
+        }
+}
+
+void CollisionWorld::poseShapes(const CellScene& scene, int placement, const std::vector<NifXform>& deltas) {
+    if (placement < 0 || size_t(placement) + 1 >= first_.size()) return;
+    const Placement& p = scene.placements[size_t(placement)];
+    // La matriz de la colocación (giro, escala y sitio) y su inversa
+    NifXform m;
+    m.s = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
+    if (!(m.s > 1e-6f)) return;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) m.r[r * 3 + c] = p.m[c * 4 + r] / m.s;
+        m.t[r] = p.m[12 + r];
+    }
+    const NifXform inv = m.inverse();
+    // De dónde están ahora los triángulos de cada forma a dónde tienen que estar; las quietas no se tocan
+    std::vector<NifXform> move(deltas.size());
+    std::vector<uint8_t> moves(deltas.size(), 0);
+    bool any = false;
+    for (size_t i = 0; i < deltas.size(); ++i) {
+        NifXform& was = posed_.try_emplace((uint64_t(uint32_t(placement)) << 32) | i).first->second;
+        float change = std::fabs(deltas[i].s - was.s) * 1000;
+        for (int k = 0; k < 9; ++k) change = std::max(change, std::fabs(deltas[i].r[k] - was.r[k]) * 1000);  // a 1000 unidades
+        for (int k = 0; k < 3; ++k) change = std::max(change, std::fabs(deltas[i].t[k] - was.t[k]));
+        if (change < 0.5f) continue;
+        move[i] = m * deltas[i] * was.inverse() * inv;
+        was = deltas[i];
+        moves[i] = 1;
+        any = true;
+    }
+    if (!any) return;
+    for (uint32_t i = first_[size_t(placement)]; i < first_[size_t(placement) + 1]; ++i) {
+        Tri& t = tris_[i];
+        if (t.shape >= moves.size() || !moves[t.shape]) continue;
+        toGrid(i, false);
+        const NifXform& x = move[t.shape];
+        float q[3];
+        for (float* v : {t.a, t.b, t.c}) x.apply(v, q), std::memcpy(v, q, sizeof q);
+        x.applyDir(t.n, q);
+        const float len = std::sqrt(dot(q, q));
+        if (len > 1e-6f)
+            for (int k = 0; k < 3; ++k) t.n[k] = q[k] / len;
+        t.wall = std::fabs(t.n[2]) < 0.7f;
+        toGrid(i, true);
+    }
 }
 
 void actorSize(const CellScene& scene, const Placement& p, float& radius, float& height) {
