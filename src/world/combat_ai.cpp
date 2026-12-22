@@ -240,11 +240,8 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         w.faceTowards(a, t.pos, dt);
         return;
     }
-    // Recargando: quieto, mirando
-    if (a.anim.clip == kClipReload && !a.anim.finished()) {
-        w.faceTowards(a, t.pos, dt);
-        return;
-    }
+    // Recargar no lo para: se sigue moviendo (los brazos recargan, las piernas andan por debajo); solo no dispara
+    const bool reloading = a.anim.clip == kClipReload && !a.anim.finished();
     // El jugador se le ha perdido (detection.cpp): va a donde lo vio u oyó por última vez y, si allí no está, se rinde
     if (tref == kHookPlayerRef && a.state != Combatant::kFlee) {
         const int lv = w.detectionLevel(a.ref, kHookPlayerRef);
@@ -381,12 +378,17 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
                     a.state = Combatant::kShoot;
                     w.faceTowards(a, t.pos, dt);
                     float facing = std::remainder(std::atan2(dx, dy) - a.yaw, 6.2831853f);
-                    if (a.weapon.usesAmmo() && a.rounds <= 0) {
+                    // Entre ráfagas, a veces un paso de lado
+                    const auto sidestep = [&] {
+                        if (w.rnd() >= 0.5f) return;
+                        a.strafeTime = 0.5f + w.rnd() * 0.6f;
+                        a.strafeSide = w.rnd() < 0.5f ? -1.0f : 1.0f;
+                    };
+                    if (a.weapon.usesAmmo() && a.rounds <= 0 && !reloading) {
                         w.reloadActor(a);
                         a.burst = 0;
-                        break;
-                    }
-                    if (a.attackCd <= 0 && std::fabs(facing) < 0.3f) {
+                        sidestep();  // mientras recarga no dispara: como entre ráfagas
+                    } else if (!reloading && a.attackCd <= 0 && std::fabs(facing) < 0.3f) {
                         // Animación de disparo (el retroceso) y el tiro al empezarla
                         w.playClip(a, kClipAttack, false, a.weapon.attackMult, 0.05f, true);
                         w.rangedShot(a, tref);
@@ -394,11 +396,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
                         if (++a.burst >= 3) {
                             a.burst = 0;
                             a.attackCd = 1.2f + w.rnd();
-                            // Entre ráfagas, a veces un paso de lado
-                            if (w.rnd() < 0.5f) {
-                                a.strafeTime = 0.5f + w.rnd() * 0.6f;
-                                a.strafeSide = w.rnd() < 0.5f ? -1.0f : 1.0f;
-                            }
+                            sidestep();
                         } else {
                             a.attackCd = std::max(0.35f, a.weapon.shotInterval() * 2.5f);
                         }
