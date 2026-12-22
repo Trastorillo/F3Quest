@@ -235,6 +235,11 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         locomotion(w, a, dt);
         return;
     }
+    // Elige con qué pelear, según lo lejos que está
+    if (w.chooseArm(a, std::hypot(t.pos[0] - a.pos[0], t.pos[1] - a.pos[1]), dt)) {
+        w.faceTowards(a, t.pos, dt);
+        return;
+    }
     // Saca el arma antes de nada (mirando al objetivo)
     if (w.drawWeapon(a)) {
         w.faceTowards(a, t.pos, dt);

@@ -7,6 +7,9 @@
 //                   velocidad corre y cuánto anda mientras recarga
 //   --lejos N       a cuántas unidades se pone (1400)
 //   --arma EDID     el enemigo lleva esa arma
+//   --armas         qué arma elige cada persona de la zona, y cuál es la primera de su inventario
+//   --da EDID       a los 5 s se le da esa arma (con munición) al enemigo
+//   --huye          el jugador se aleja del enemigo a 250 unidades/s desde que recarga por primera vez
 //   --sin-terreno   el combate no sabe la altura del terreno (como estaba)
 // Sin --enemigo dice, por anillo de celdas (0: la del jugador), cuántos personajes hay y cuántos han actuado, y lo que
 // cuestan los paquetes y el combate por fotograma.
@@ -31,6 +34,8 @@
 #include "world/exterior.h"
 #include "world/game_world.h"
 #include "world/hooks.h"
+#include "world/inventory.h"
+#include "world/leveled.h"
 
 using namespace f3;
 
@@ -124,7 +129,8 @@ int iaCommand(int argc, char** argv) {
     const int cx = std::atoi(argv[4]), cy = std::atoi(argv[5]);
     float seconds = 60, hour = 10, far = 1400;
     std::string enemy, weapon;
-    bool verbose = false, noTerrain = false;
+    bool verbose = false, noTerrain = false, runAway = false, arms = false;
+    std::string gift;
     for (int i = 6; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--segundos" && i + 1 < argc) seconds = float(std::atof(argv[++i]));
@@ -133,6 +139,9 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--lejos" && i + 1 < argc) far = float(std::atof(argv[++i]));
         else if (a == "--arma" && i + 1 < argc) weapon = argv[++i];
         else if (a == "--detalle") verbose = true;
+        else if (a == "--armas") arms = true;
+        else if (a == "--da" && i + 1 < argc) gift = argv[++i];
+        else if (a == "--huye") runAway = true;
         else if (a == "--sin-terreno") noTerrain = true;
         else return 2;
     }
@@ -203,6 +212,26 @@ int iaCommand(int argc, char** argv) {
             for (const Placement& p : c->scene.placements) n += p.actor;
             std::printf("celda %d,%d: %zu colocaciones, %d personajes\n", k.first, k.second, c->scene.placements.size(), n);
         }
+    if (arms) {
+        int people = 0, differ = 0, bare = 0;
+        ItemDb items(esm);
+        for (const Combatant& c : combat.combatants()) {
+            if (c.creature) continue;
+            LeveledScope scope(c.ref);
+            std::string first = "(puños)";
+            for (const auto& [form, n] : items.contents(c.base, currentSpawn().level))
+                if (const Record* r = esm.byFormId(form); r && r->type == fourcc("WEAP")) { first = esm.editorId(*r); break; }
+            const std::string now = c.hasWeapon ? c.weapon.edid : "(puños)";
+            ++people;
+            differ += first != now;
+            bare += !c.hasWeapon && first != "(puños)";
+            std::printf("  %-32s primera %-26s elige %-26s estilo %d, lleva:", c.edid.c_str(), first.c_str(), now.c_str(), c.weaponRule);
+            for (const Combatant::Arm& m : c.arms) std::printf(" %s (%.1f%s)", m.w.edid.c_str(), combat.armScore(c, m), m.hasAmmo ? "" : ", sin balas");
+            std::printf("\n");
+        }
+        std::printf("%d personas, %d con otra arma que la primera, %d a puñetazos teniendo alguna\n", people, differ, bare);
+        return 0;
+    }
     std::map<uint32_t, Track> tracks;
     // Los que lleva el mundo en la zona (también los que han salido de un interior y no están en las celdas montadas)
     auto sample = [&](bool first) {
@@ -283,9 +312,25 @@ int iaCommand(int argc, char** argv) {
         bool was = false;
         for (float until = view.t + seconds; view.t < until;) {
             character.restoreAV(kHookPlayerRef, 16, 1e9);
+            if (!gift.empty() && view.t > 5) {
+                if (const Record* r = esm.byEditorId(gift)) {
+                    WeaponStats ws;
+                    readWeapon(esm, r->formId, ws);
+                    character.addItem(who, r->formId, 1, true);
+                    if (ws.ammo) character.addItem(who, ws.ammo, 50, true);
+                    std::printf("%7.2f se le da %s\n", view.t, gift.c_str());
+                }
+                gift.clear();
+            }
             const Combatant* c = combat.combatant(who);
             if (!c || c->state == Combatant::kDead) break;
             const float x = c->pos[0], y = c->pos[1];
+            // --huye: el jugador se aleja despacio, para que tenga que seguirlo también con el cargador vacío
+            if (runAway && reloads) {
+                const float l = std::max(1.0f, std::hypot(feet[0] - x, feet[1] - y));
+                feet[0] += (feet[0] - x) / l * 250 * dt, feet[1] += (feet[1] - y) / l * 250 * dt;
+                view.ground(feet[0], feet[1], feet[2] + 100, feet[2] - 400, feet[2]);
+            }
             const bool loading = c->anim.clip == kClipReload && !c->anim.finished();
             step();
             c = combat.combatant(who);
