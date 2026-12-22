@@ -1135,6 +1135,8 @@ int main(int argc, char** argv) {
     int exteriorCommand(const std::string& cmd, int argc, char** argv);
     if (int r = exteriorCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     // Misiones, diálogos y guiones (tools/f3script.cpp)
+    int creatureCommand(const std::string& cmd, int argc, char** argv);  // f3criaturas.cpp
+    if (int r = creatureCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     int combatCommand(const std::string& cmd, int argc, char** argv);  // f3combat.cpp
     if (int r = combatCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     int faceCommand(const std::string& cmd, int argc, char** argv);

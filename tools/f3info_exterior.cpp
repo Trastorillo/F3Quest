@@ -2,7 +2,7 @@
 // Órdenes de f3info para los exteriores:
 //   f3info worlds   <Data>                               espacios de mundo, nº de celdas y límites
 //   f3info exterior <Data> <mundo> <x> <y> [radio]       monta las celdas de alrededor y da cifras
-//   f3info extrender <Data> <mundo> <x> <y> <salida.png> [giro] [altura extra] [inclinación]
+//   f3info extrender <Data> <mundo> <x> <y> <salida.png> [giro|@x,y,z,rumbo,incl] [altura extra] [inclinación]
 //   f3info lod      <Data> <mundo>                       ficheros de LOD del mundo en los BSA
 //   f3info extdoors <Data> <celda interior>              puertas de una celda que llevan al exterior
 //   f3info exttrip  <Data> <celda interior>              ida y vuelta por esas puertas: suelo al llegar y puerta de vuelta
@@ -1430,6 +1430,24 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         cam.pos[2] += 112 + (argc > 8 ? float(std::atof(argv[8])) : 0.0f);
         cam.heading = argc > 7 ? float(std::atof(argv[7])) * 3.14159265f / 180 : 0.0f;
         if (argc > 9) cam.pitch = float(std::atof(argv[9])) * 3.14159265f / 180;
+        // Giro "@x,y,z,rumbo,inclinación": cámara en un punto del mundo
+        if (argc > 7 && argv[7][0] == '@') {
+            float v[5] = {0, 0, 0, 0, 0};
+            std::sscanf(argv[7] + 1, "%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4]);
+            std::memcpy(cam.pos, v, sizeof(cam.pos));
+            cam.heading = v[3] * 3.14159265f / 180;
+            cam.pitch = v[4] * 3.14159265f / 180;
+        }
+        // Personajes y agua que hay, con su sitio (para buscar el encuadre)
+        for (const Placement& p : all.placements) {
+            bool water = false;
+            for (const NifShape& sh : all.models[size_t(p.model)].shapes)
+                water = water || sh.propertyTypes.find("WaterShaderProperty") != std::string::npos;
+            if (!p.actor && !water) continue;
+            const Record* b = esm.byFormId(p.baseId);
+            std::printf("  %s %08X %s en (%.0f, %.0f, %.0f)%s\n", water ? "agua" : "personaje", p.refId,
+                        b ? esm.editorId(*b).c_str() : "?", p.m[12], p.m[13], p.m[14], p.hidden ? " (oculto)" : "");
+        }
         if (argc <= 10) {
             if (!renderPreview(all, imgs, cam, 1280, 720, argv[6])) { std::fprintf(stderr, "no se pudo escribir\n"); return 1; }
             std::printf("%s (%.1f s)\n", argv[6], secs());

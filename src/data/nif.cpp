@@ -1083,7 +1083,9 @@ void KfAnim::sample(float t, std::map<std::string, KfKey>& out) const {
         if (!tr.cS.empty()) { bsplineEval(tr.cS, tr.nCp, 1, x, &k.s); k.hasS = true; }
         if (!tr.rTime.empty()) { keyEval(tr.rTime, tr.rVal, 4, t, k.q, true); k.hasR = true; }
         if (!tr.eTime[0].empty() || !tr.eTime[1].empty() || !tr.eTime[2].empty()) {
-            // Ángulos por eje -> cuaternión de Rx * Ry * Rz
+            // Ángulos por eje -> cuaternión de Rz * Ry * Rx (primero gira X y al final Z). Al revés, los huesos con
+            // giro en varios ejes salían mal: las hormigas y los escorpiones, erguidos. Es el orden que reproduce el
+            // reposo de los esqueletos (f3info criaturas <Data> --ejes)
             float a[3] = {0, 0, 0};
             for (int ax = 0; ax < 3; ++ax)
                 if (!tr.eTime[ax].empty()) keyEval(tr.eTime[ax], tr.eVal[ax], 1, t, &a[ax], false);
@@ -1091,10 +1093,10 @@ void KfAnim::sample(float t, std::map<std::string, KfKey>& out) const {
             for (int ax = 0; ax < 3; ++ax) {
                 float h = a[ax] * 0.5f, c = std::cos(h), sn = std::sin(h);
                 float b[4] = {c, ax == 0 ? sn : 0, ax == 1 ? sn : 0, ax == 2 ? sn : 0};
-                float r[4] = {q[0] * b[0] - q[1] * b[1] - q[2] * b[2] - q[3] * b[3],
-                              q[0] * b[1] + q[1] * b[0] + q[2] * b[3] - q[3] * b[2],
-                              q[0] * b[2] - q[1] * b[3] + q[2] * b[0] + q[3] * b[1],
-                              q[0] * b[3] + q[1] * b[2] - q[2] * b[1] + q[3] * b[0]};
+                float r[4] = {b[0] * q[0] - b[1] * q[1] - b[2] * q[2] - b[3] * q[3],
+                              b[0] * q[1] + b[1] * q[0] + b[2] * q[3] - b[3] * q[2],
+                              b[0] * q[2] - b[1] * q[3] + b[2] * q[0] + b[3] * q[1],
+                              b[0] * q[3] + b[1] * q[2] - b[2] * q[1] + b[3] * q[0]};
                 std::memcpy(q, r, sizeof(q));
             }
             std::memcpy(k.q, q, sizeof(q));
@@ -1116,10 +1118,18 @@ bool loadKfFirstFrame(const uint8_t* data, size_t size, std::map<std::string, Kf
 void poseSkeleton(const NifModel& skel, const std::map<std::string, KfKey>& pose, std::vector<NifXform>& world,
                   PoseFix* fix) {
     world.resize(skel.nodes.size());
+    // "Bip01 NonAccum" viene en la animación respecto al actor, así que el reposo de la raíz "Bip01" se sumaría otra
+    // vez. En las personas y las criaturas con pies lo compensa lo de abajo (PoseFix). En las que no (hormigas,
+    // escorpiones, cucarachas, moscardas...) la altura salía doble y flotaban, y en las que traen la raíz tumbada 90°
+    // (centauro, centinela, torreta de techo) el giro salía doble y quedaban de lado: ahí la raíz va sin su reposo.
+    auto hip = pose.find("bip01 nonaccum");
+    const bool hipMoves = hip != pose.end() && hip->second.hasT && hip->second.hasR;
+    const bool noFeet = hipMoves && skel.findNode("Bip01 L Foot") < 0 && skel.findNode("Bip01 R Foot") < 0;
     for (size_t i = 0; i < skel.nodes.size(); ++i) {
         const NifNode& n = skel.nodes[i];
         NifXform local = n.local;
         std::string nm = lower(n.name);
+        if (hipMoves && nm == "bip01" && (noFeet || n.local.r[8] < 0.9f)) local = NifXform();
         // "Bip01" es la raíz de acumulación: su movimiento lo aplica el juego al actor (giro y avance), no al esqueleto
         auto it = nm == "bip01" ? pose.end() : pose.find(nm);
         if (it != pose.end()) {
