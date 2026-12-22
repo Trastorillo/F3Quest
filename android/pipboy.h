@@ -1,4 +1,4 @@
-// Menú de muñeca (prototipo): un panel plano sobre la pantalla del Pip-Boy del cuerpo, con pestañas de texto.
+// Menú de muñeca: se pinta en la pantalla (curva) del modelo del Pip-Boy del cuerpo, con pestañas de texto.
 // Va pegado al antebrazo izquierdo del cuerpo; con el Pip-Boy abierto se agarra con el grip derecho, se recoloca
 // (el stick derecho arriba y abajo cambia su tamaño) y al soltarlo se guarda dónde queda respecto al antebrazo.
 // Se abre con Y y se cierra con B (sin menú, B salta: main.cpp); X cambia de pestaña. Va aparte de main.cpp para no mezclarse con el resto.
@@ -55,6 +55,7 @@ struct PipBoy {
     // (unidades del juego). Se guarda en savePath.
     float offset[16];
     bool hasOffset = false;
+    bool offsetSaved = false;  // la eligió el jugador (agarrándolo o de savePath): no se cambia por la del modelo
     std::string savePath;
     float anchor[16];        // panel -> espacio STAGE en este fotograma
     bool anchorValid = false;
@@ -63,6 +64,9 @@ struct PipBoy {
     bool grabLatched = false;
     // GL
     GLuint program = 0, vao = 0, vbo = 0, tex = 0;
+    GLuint meshVao = 0, meshVbo = 0;  // pantalla curva del modelo (pipboySetScreen); sin ella, el cuadro plano
+    GLsizei meshCount = 0;
+    const void* screenOf = nullptr;   // cuerpo del que salió
     GLint uMvp = -1, uTex = -1;
     std::vector<uint8_t> pixels;
     double nextRedraw = 0;
@@ -85,6 +89,9 @@ void pipboyDraw(const PipBoy& pb, const float viewProj[16]);
 void pipboyLoad(PipBoy& pb, const std::string& path);
 // Colocación por defecto (sobre la pantalla del modelo), si no hay una guardada
 void pipboySetDefault(PipBoy& pb, const float offset[16]);
+// Pantalla del modelo del Pip-Boy en el espacio del panel, por triángulos (PlayerBody::screenMesh). owner: cuerpo del que
+// sale; solo se sube a la GPU cuando cambia. En el hilo de GL.
+void pipboySetScreen(PipBoy& pb, const void* owner, const std::vector<float>& mesh);
 // Cada fotograma, con el antebrazo del cuerpo (hueso -> STAGE) y la mano derecha (agarre -> STAGE).
 // grip: grip derecho apretado; stickY: stick derecho (tamaño). Devuelve true al empezar a agarrar.
 bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool handValid, const float rightHand[16],

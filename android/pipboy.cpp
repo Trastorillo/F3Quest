@@ -37,6 +37,14 @@ void fill(std::vector<uint8_t>& px, int x0, int y0, int x1, int y1, const uint8_
         for (int x = std::max(0, x0); x < std::min(kTexW, x1); ++x) std::memcpy(&px[size_t(y * kTexW + x) * 4], col, 4);
 }
 
+// Borde de un píxel con el fondo: es lo que se repite en la pantalla del modelo fuera del menú
+void edge(std::vector<uint8_t>& px) {
+    fill(px, 0, 0, kTexW, 1, kPaper);
+    fill(px, 0, kTexH - 1, kTexW, kTexH, kPaper);
+    fill(px, 0, 0, 1, kTexH, kPaper);
+    fill(px, kTexW - 1, 0, kTexW, kTexH, kPaper);
+}
+
 // Escribe en la fila de caracteres row a partir de la columna col; invert: tinta sobre fondo y al revés
 void text(std::vector<uint8_t>& px, int col, int row, const std::string& s8, bool invert = false) {
     std::string s = plain(s8);
@@ -100,6 +108,7 @@ void redraw(PipBoy& pb, const PipInfo& info, float fps) {
             p[1] = uint8_t(p[1] * 3 / 4);
             p[2] = uint8_t(p[2] * 3 / 4);
         }
+    edge(px);
     glBindTexture(GL_TEXTURE_2D, pb.tex);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kTexW, kTexH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
 }
@@ -214,6 +223,7 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
             p[1] = uint8_t(p[1] * 3 / 4);
             p[2] = uint8_t(p[2] * 3 / 4);
         }
+    edge(px);
     glBindTexture(GL_TEXTURE_2D, pb.tex);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kTexW, kTexH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
 }
@@ -486,9 +496,28 @@ void inverseAffine(const float* m, float* o) {
 }
 
 void pipboySetDefault(PipBoy& pb, const float offset[16]) {
-    if (pb.hasOffset) return;
+    if (pb.offsetSaved || pb.grabbing) return;
     std::memcpy(pb.offset, offset, sizeof(pb.offset));
     pb.hasOffset = true;
+}
+
+void pipboySetScreen(PipBoy& pb, const void* owner, const std::vector<float>& mesh) {
+    if (pb.screenOf == owner) return;
+    pb.screenOf = owner;
+    pb.meshCount = GLsizei(mesh.size() / 5);
+    if (!pb.meshCount) return;
+    if (!pb.meshVao) {
+        glGenVertexArrays(1, &pb.meshVao);
+        glGenBuffers(1, &pb.meshVbo);
+    }
+    glBindVertexArray(pb.meshVao);
+    glBindBuffer(GL_ARRAY_BUFFER, pb.meshVbo);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(mesh.size() * sizeof(float)), mesh.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 20, (void*)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 20, (void*)12);
+    glBindVertexArray(0);
 }
 
 void pipboyLoad(PipBoy& pb, const std::string& path) {
@@ -501,7 +530,7 @@ void pipboyLoad(PipBoy& pb, const std::string& path) {
     std::fclose(f);
     if (n == 16) {
         std::memcpy(pb.offset, m, sizeof(m));
-        pb.hasOffset = true;
+        pb.hasOffset = pb.offsetSaved = true;
         __android_log_print(ANDROID_LOG_INFO, "F3Quest", "Pip-Boy: colocación guardada leída de %s", path.c_str());
     }
 }
@@ -574,6 +603,7 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
                 float inv[16];
                 inverseAffine(forearm, inv);
                 mul(inv, pb.anchor, pb.offset);
+                pb.offsetSaved = true;
                 saveOffset(pb);
             }
         }
@@ -597,8 +627,9 @@ void pipboyDraw(const PipBoy& pb, const float viewProj[16]) {
     glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glBindVertexArray(pb.vao);
-    glDrawArrays(GL_TRIANGLES, 0, 6);
+    const bool curved = pb.meshCount > 0 && !pb.floatingSet;
+    glBindVertexArray(curved ? pb.meshVao : pb.vao);
+    glDrawArrays(GL_TRIANGLES, 0, curved ? pb.meshCount : 6);
     glBindVertexArray(0);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);

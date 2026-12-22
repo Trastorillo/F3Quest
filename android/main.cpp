@@ -2354,18 +2354,9 @@ Mat4 xformMatrix(const f3::NifXform& x) {
 void updatePipPanel(App& app, bool forearmValid, const Mat4& forearmStage, bool rightValid, const float rightHand[16],
                     float dt) {
     if (forearmValid && app.body && app.body->screenValid) {
-        // Por defecto, sobre la pantalla del modelo (un poco por encima para que no se meta en ella)
-        const f3::PlayerBody& b = *app.body;
-        float k = std::min(b.screenH, b.screenW / 1.5f) * 0.95f;
-        float off[16] = {0};
-        for (int r = 0; r < 3; ++r) {
-            off[0 + r] = b.screenRight[r] * k;
-            off[4 + r] = b.screenUp[r] * k;
-            off[8 + r] = b.screenNormal[r] * k;
-            off[12 + r] = b.screenCenter[r] + b.screenNormal[r] * 0.15f;
-        }
-        off[15] = 1;
-        pipboySetDefault(app.pip, off);
+        // Por defecto, en la pantalla del modelo
+        pipboySetDefault(app.pip, app.body->screenPanel);
+        pipboySetScreen(app.pip, app.body.get(), app.body->screenMesh);
     }
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
     gi.action = app.grabAction;
@@ -3483,7 +3474,7 @@ void android_main(android_app* a) {
         ANativeActivity_finish(a->activity);
     } else {
         pipboyLoad(app.pip, std::string(a->activity->internalDataPath ? a->activity->internalDataPath : "") +
-                                "/pipboy_panel.txt");
+                                "/pipboy_panel2.txt");  // pipboy_panel.txt era del panel plano: con la malla no casa
         connectGame(app);
         startLoading(app);
     }
