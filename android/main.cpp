@@ -141,7 +141,7 @@ uniform mat4 uMvp;         // modelo -> recorte
 uniform mat4 uModel;       // modelo -> mundo del juego
 uniform vec3 uEye;         // ojo en el mundo del juego (para la niebla)
 out vec2 vUv;
-out float vDist;
+out highp float vDist;
 out vec4 vCol;
 out highp vec3 vWorld;     // la luz se calcula por píxel (kFs)
 out vec3 vNrm;
@@ -178,10 +178,10 @@ in vec2 vUv;
 in vec4 vCol;
 in highp vec3 vWorld;
 in vec3 vNrm;
-in float vDist;
+in highp float vDist;
 uniform sampler2D uTex;
 uniform vec3 uFogColor;
-uniform vec3 uFog;         // cerca, lejos (lejos <= cerca: sin niebla), potencia
+uniform highp vec3 uFog;         // cerca, lejos (lejos <= cerca: sin niebla), potencia
 // Luz de la celda, en gamma (byte/255) como la suma el juego. Misma fórmula que pixelLight en src/world/lighting.h
 uniform vec3 uAmbient;
 uniform vec3 uDirColor;

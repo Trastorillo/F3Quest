@@ -59,7 +59,7 @@ out highp vec2 vUv;
 out vec3 vLit;
 out vec4 vW0;
 out vec2 vW1;
-out float vDist;
+out highp float vDist;
 void main() {
     vUv = (aPos.xy - uOrigin) / TILE;
     vec3 n = normalize(aNrm);
@@ -86,15 +86,15 @@ in highp vec2 vUv;
 in vec3 vLit;
 in vec4 vW0;
 in vec2 vW1;
-in float vDist;
+in highp float vDist;
 uniform sampler2D uBase;
 uniform sampler2D uL0, uL1, uL2, uL3, uL4, uL5;
 uniform int uLayers;
 uniform vec3 uFogColor;
-uniform vec3 uFog;    // cerca, lejos, potencia
+uniform highp vec3 uFog;    // cerca, lejos, potencia
 uniform vec4 uGrade;  // tinte de la imagen: rgb y cuánto
 out vec4 oColor;
-float fogAmount(float d) {
+float fogAmount(highp float d) {  // en highp: la niebla de fuera llega a 250000, más de lo que cabe en mediump (65504)
     return uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - d) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
 }
 vec3 grade(vec3 c) { return mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a); }
@@ -135,7 +135,7 @@ uniform vec3 uSunDir;
 out vec2 vUv;
 out vec4 vCol;
 out vec3 vLit;
-out float vDist;
+out highp float vDist;
 out highp vec2 vWorld;
 void main() {
     vec3 pos = aPos;
@@ -180,7 +180,7 @@ precision mediump float;
 in vec2 vUv;
 in vec4 vCol;
 in vec3 vLit;
-in float vDist;
+in highp float vDist;
 uniform sampler2D uTex;
 uniform int uHasTex;
 uniform int uUnlit;
@@ -190,7 +190,7 @@ uniform float uMatAlpha;
 uniform vec3 uEmissive;
 uniform vec4 uTint;
 uniform vec3 uFogColor;
-uniform vec3 uFog;    // cerca, lejos, potencia
+uniform highp vec3 uFog;    // cerca, lejos, potencia
 uniform vec4 uGrade;  // tinte de la imagen
 uniform highp vec4 uHole;  // LOD: no se pinta dentro de este rectángulo (xmin, ymin, xmax, ymax), que ya está con detalle
 // LOD de edificios: no se pinta en las celdas que ya tienen sus objetos (bit y * HOLE_SIDE + x de las celdas
