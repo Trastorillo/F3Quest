@@ -546,6 +546,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     away_.clear();
     awayFor_.clear();
     animUntil_.clear();
+    lateGroups_.clear();
     enableChildren_.clear();
     activateChildren_.clear();
     pendingActivations_.clear();

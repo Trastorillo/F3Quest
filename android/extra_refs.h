@@ -54,7 +54,7 @@ public:
     bool moveRef(uint32_t ref, const float pos[3], const float rot[3]);
     bool enableRef(uint32_t ref, bool on);
     bool openRef(uint32_t ref, bool open);
-    float playGroup(uint32_t ref, int group);  // duración, < 0 si no la lleva o no tiene esa animación
+    float playGroup(uint32_t ref, int group, float since);  // duración, < 0 si no la lleva o no tiene esa animación
     void remove(uint32_t ref);                 // la escena de verdad se hace cargo
 
     // El jugador contra lo que hay aquí: empuja fuera de las paredes y lo sube a lo que pise

@@ -10,6 +10,8 @@
 
 namespace f3 {
 
+class CollisionWorld;
+
 class DoorAnimator {
 public:
     // La animación de abrir o cerrar del modelo de esta colocación, o nullptr si no tiene
@@ -19,15 +21,16 @@ public:
     // se abre a la antigua (se oculta). Si ya se estaba moviendo, sigue desde donde iba.
     bool start(const CellScene& sc, int placement, bool open);
     // PlayGroup de un guion sobre un activador: número del grupo (3 Forward, 4 Backward, 5 Left...). Devuelve lo que
-    // dura, o < 0 si el modelo no la trae. Al acabar se queda como esté.
-    float playGroup(const CellScene& sc, int placement, int group);
+    // dura, o < 0 si el modelo no la trae. Al acabar se queda como esté. since: segundos que hace que empezó.
+    float playGroup(const CellScene& sc, int placement, int group, float since = 0);
     static const char* groupName(int group);  // nullptr si no es de objeto
     // Avanza el reloj. finished: colocaciones que acaban de terminar de moverse (con su estado final)
     struct Finished {
         int placement;
         bool open;
     };
-    void update(const CellScene& sc, float dt, std::vector<Finished>* finished = nullptr);
+    // collision: la de la celda; lo que mueve un PlayGroup choca donde se pinta (las puertas las quita quien llama).
+    void update(const CellScene& sc, float dt, std::vector<Finished>* finished = nullptr, CollisionWorld* collision = nullptr);
     // Desplazamiento de cada forma de la colocación (nullptr: está en su pose guardada)
     const std::vector<NifXform>* shapeDeltas(int placement) const;
     bool moving(int placement) const;
@@ -41,6 +44,7 @@ private:
         float t = 0;           // segundos desde el principio de la animación
         bool running = false;
         bool group = false;    // PlayGroup: no es una puerta, no avisa al acabar
+        float wait = 0;        // PlayGroup: segundos hasta volver a mover su colisión
         std::vector<NifXform> delta;
     };
     void pose(const CellScene& sc, int placement, State& s);

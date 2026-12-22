@@ -1866,10 +1866,10 @@ bool ExteriorView::enableRef(uint32_t ref, bool on) {
     return true;
 }
 
-float ExteriorView::playGroup(uint32_t ref, int group) {
+float ExteriorView::playGroup(uint32_t ref, int group, float since) {
     int pi;
     Cell* c = cellOfRef(ref, pi);
-    return c ? c->doors.playGroup(c->data->scene, pi, group) : -1.0f;
+    return c ? c->doors.playGroup(c->data->scene, pi, group, since) : -1.0f;
 }
 
 void ExteriorView::lodApocalypse() {
@@ -1928,7 +1928,7 @@ void ExteriorView::animate(float dt) {
     for (auto& [k, c] : cells_) {
         if (!c.data) continue;
         fin.clear();
-        c.doors.update(c.data->scene, dt, &fin);
+        c.doors.update(c.data->scene, dt, &fin, &c.data->collision);
         for (const auto& f : fin)
             if (f.open) c.data->collision.setEnabled(f.placement, false);  // abierta del todo: deja pasar
     }

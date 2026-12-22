@@ -1,7 +1,10 @@
 #include "world/door_anim.h"
 
+#include <algorithm>
 #include <map>
 #include <string>
+
+#include "world/collision.h"
 
 namespace f3 {
 
@@ -60,7 +63,7 @@ const char* DoorAnimator::groupName(int group) {
     }
 }
 
-float DoorAnimator::playGroup(const CellScene& sc, int placement, int group) {
+float DoorAnimator::playGroup(const CellScene& sc, int placement, int group, float since) {
     const char* n = groupName(group);
     if (!n || placement < 0 || size_t(placement) >= sc.placements.size()) return -1;
     const size_t mi = size_t(sc.placements[size_t(placement)].model);
@@ -71,11 +74,13 @@ float DoorAnimator::playGroup(const CellScene& sc, int placement, int group) {
     s = {};
     s.anim = &q->anim;
     s.open = s.running = s.group = true;
+    s.t = std::clamp(since, 0.0f, q->anim.duration);
     pose(sc, placement, s);
     return q->anim.duration;
 }
 
-void DoorAnimator::update(const CellScene& sc, float dt, std::vector<Finished>* finished) {
+void DoorAnimator::update(const CellScene& sc, float dt, std::vector<Finished>* finished, CollisionWorld* collision) {
+    constexpr float kCollisionStep = 0.25f;  // cada cuánto se mueve la colisión mientras dura la animación
     for (auto it = states_.begin(); it != states_.end();) {
         State& s = it->second;
         if (!s.running) { ++it; continue; }
@@ -86,6 +91,10 @@ void DoorAnimator::update(const CellScene& sc, float dt, std::vector<Finished>* 
             if (finished && !s.group) finished->push_back({it->first, s.open});
         }
         pose(sc, it->first, s);
+        if (s.group && collision && ((s.wait -= dt) <= 0 || !s.running)) {
+            s.wait = kCollisionStep;
+            collision->poseShapes(sc, it->first, s.delta);
+        }
         // Cerrada y quieta: vuelve a su pose guardada
         if (!s.running && !s.open) { it = states_.erase(it); continue; }
         ++it;

@@ -61,6 +61,9 @@ public:
     size_t triangleCount() const { return tris_.size(); }
     // Quita o pone los triángulos de una colocación (puertas que se abren)
     void setEnabled(int placement, bool on);
+    // Las formas de una colocación se han movido (un PlayGroup abre el portón de Megatón): sus triángulos van donde se
+    // pintan. deltas: desplazamiento de cada forma respecto a su pose guardada (DoorAnimator::shapeDeltas).
+    void poseShapes(const CellScene& scene, int placement, const std::vector<NifXform>& deltas);
     // Cilindros de los personajes, con su posición actual (pies) y su escala
     void setActors(const CellScene& scene);
     size_t actorCount() const { return actors_.size(); }
@@ -121,6 +124,7 @@ private:
         float a[3], b[3], c[3];
         float n[3];
         bool wall;  // casi vertical: frena el paso
+        uint16_t shape = 0;  // forma del modelo (poseShapes)
         int placement;
         Surface surface = Surface::ConcSolid;
     };
@@ -136,6 +140,8 @@ private:
     std::vector<int> nonSolid_;  // colocaciones que no estorban (personajes muertos)
     std::vector<Actor> actors_;
     std::vector<uint8_t> off_;  // por colocación: 1 si está desactivada
+    std::vector<uint32_t> first_;  // por colocación: su primer triángulo en tris_ (van seguidos)
+    std::unordered_map<uint64_t, NifXform> posed_;  // (colocación, forma) -> desplazamiento que ya llevan sus triángulos
     static constexpr float kCell = 128.0f;
     std::vector<Tri> tris_;
     std::unordered_map<uint64_t, std::vector<uint32_t>> grid_;
@@ -143,6 +149,7 @@ private:
     mutable uint32_t stampValue_ = 0;
 
     static uint64_t key(int gx, int gy) { return (uint64_t(uint32_t(gx)) << 32) | uint32_t(gy); }
+    void toGrid(uint32_t tri, bool add);
     template <typename F> void forNear(float x0, float y0, float x1, float y1, F&& f) const;
 
 };

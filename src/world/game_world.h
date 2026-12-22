@@ -114,9 +114,10 @@ public:
     virtual void loadCell(uint32_t cell, const std::string& cellEdid, const float pos[3], float yaw) {
         movePlayer(cell, cellEdid, pos, yaw);
     }
-    // Animación del propio objeto (PlayGroup): cuánto dura, o < 0 si no se sabe
-    virtual float animGroup(uint32_t ref, int group) {
-        (void)ref; (void)group;
+    // Animación del propio objeto (PlayGroup): cuánto dura, o < 0 si no se sabe (o aún no lo tiene montado: se le
+    // vuelve a pedir al montarlo). since: segundos que hace que empezó.
+    virtual float animGroup(uint32_t ref, int group, float since) {
+        (void)ref; (void)group; (void)since;
         return -1;
     }
     virtual void playMusic(uint32_t musc) { (void)musc; }
@@ -655,6 +656,9 @@ private:
     std::map<uint32_t, std::vector<uint32_t>> actorsOf_;  // sitio -> persistentes con algún paquete en él
     bool actorsIndexed_ = false;
     std::unordered_map<uint32_t, double> animUntil_;
+    // PlayGroup pedidos cuando la vista aún no tenía montado el objeto: grupo y cuándo empezó. Se le piden otra vez al
+    // montarlo (syncView). El portón de Megatón, abierto, lo pide su OnLoad nada más volver al Yermo.
+    std::unordered_map<uint32_t, std::pair<int, double>> lateGroups_;
     bool sneaking_ = false;
     // Vídeos pedidos mientras suena otro (el final los encadena todos de golpe), y salir al acabarlos
     std::vector<std::string> videoQueue_;

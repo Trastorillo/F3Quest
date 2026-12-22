@@ -533,6 +533,9 @@ void GameWorld::syncView(const std::vector<uint32_t>& refs) {
             view_.moveRef(id, s.pos, s.rot);
         }
         if (s.open) view_.setOpenState(id, true);
+        if (auto g = lateGroups_.find(id); g != lateGroups_.end() &&
+            view_.animGroup(id, g->second.first, float(time_ - g->second.second)) >= 0)
+            lateGroups_.erase(id);
         if (s.actor && s.sittingOn) {
             redrawing_ = true;  // ya estaba sentado: la vista no tiene que verle sentarse
             view_.sit(id, s.sittingOn);
@@ -3138,7 +3141,10 @@ double GameWorld::call(const ScriptCall& c) {
     }
     if (f == "PlayGroup") {
         if (T) {
-            float d = here(*T) ? view_.animGroup(t, int(argNum(c, 0))) : 0;
+            const int group = int(argNum(c, 0));
+            float d = here(*T) ? view_.animGroup(t, group, 0) : 0;
+            if (d < 0) lateGroups_[t] = {group, time_};
+            else lateGroups_.erase(t);
             animUntil_[t] = time_ + (d < 0 ? 3.0f : d);
         }
         return 0;

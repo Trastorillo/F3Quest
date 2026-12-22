@@ -1910,7 +1910,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     if (app.ready && app.loaded && !app.exterior.active()) {
         // Puertas que se mueven: al acabar de abrirse dejan pasar
         std::vector<f3::DoorAnimator::Finished> fin;
-        app.doorAnim.update(app.loaded->scene, dt, &fin);
+        app.doorAnim.update(app.loaded->scene, dt, &fin, &app.loaded->collision);
         for (const auto& f : fin)
             if (f.open) app.loaded->collision.setEnabled(f.placement, false);
         faceAnimFrame(app.loaded->scene, app.models, app.player, dt);  // parpadeo, mirada y labios
@@ -2957,12 +2957,12 @@ void connectGame(App& app) {
         f3::movePlacement(p, to, rot);
         app.loaded->collision.setActors(sc);
     };
-    app.game.onPlayGroup = [&app](uint32_t ref, int group) {
-        float d = app.extras.playGroup(ref, group);
+    app.game.onPlayGroup = [&app](uint32_t ref, int group, float since) {
+        float d = app.extras.playGroup(ref, group, since);
         if (d >= 0) return d;
-        if (app.exterior.active()) return app.exterior.playGroup(ref, group);
+        if (app.exterior.active()) return app.exterior.playGroup(ref, group, since);
         int pi = placementOfRef(app, ref);
-        return pi < 0 ? -1.0f : app.doorAnim.playGroup(app.loaded->scene, pi, group);
+        return pi < 0 ? -1.0f : app.doorAnim.playGroup(app.loaded->scene, pi, group, since);
     };
     app.game.onPlayAnim = [&app](uint32_t ref, const std::string& idle) {
         if (ref != 0x14) return app.idles.play(ref, idle, app.animTime);
