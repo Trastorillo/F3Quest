@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -69,7 +70,33 @@ struct NifShape {
     NifSkin skin;
 };
 
+// Cuerpos rígidos y articulaciones que trae un esqueleto para la física de la caída (bloques bhk*). Ya en unidades
+// del juego y en los ejes de su hueso.
+struct NifCapsule {
+    float a[3] = {0, 0, 0}, b[3] = {0, 0, 0};  // extremos (iguales: una esfera)
+    float r = 1;
+};
+struct NifRigidBody {
+    int node = -1;       // índice en NifModel::nodes
+    float mass = 1;
+    std::vector<NifCapsule> shapes;
+};
+struct NifJoint {
+    int child = -1, parent = -1;  // índices en NifRagdoll::bodies
+    bool hinge = false;           // bisagra (codo, rodilla); si no, rótula con giro limitado
+    // Ejes en cada cuerpo (0: hijo, 1: padre). Bisagra: main = eje de giro, side = de donde se mide el ángulo.
+    // Rótula: main = eje del hueso (torsión), side = normal del plano.
+    float main[2][3] = {}, side[2][3] = {}, pivot[2][3] = {};
+    float minAngle = 0, maxAngle = 0;   // bisagra: ángulo; rótula: torsión (radianes)
+    float cone = 0, planeMin = 0, planeMax = 0;  // solo rótula
+};
+struct NifRagdoll {
+    std::vector<NifRigidBody> bodies;
+    std::vector<NifJoint> joints;
+};
+
 struct NifModel {
+    std::shared_ptr<const NifRagdoll> ragdoll;  // solo en los esqueletos cargados con ActorBuilder (loadNifRagdoll)
     std::vector<NifShape> shapes;
     size_t skippedEditorMarkers = 0;  // nodos EditorMarker descartados
     size_t skippedSkinned = 0;  // formas con esqueleto (se pintan quietas, en pose de reposo)
@@ -147,6 +174,11 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
 // Piezas rígidas animadas (puertas, engranajes...): con una pose de los nodos (por nombre en minúsculas), lo que se
 // mueve cada forma respecto a como viene guardada (delta * posición guardada = posición animada). Una por forma.
 void poseRigidShapes(const NifModel& model, const std::map<std::string, KfKey>& pose, std::vector<NifXform>& delta);
+
+// Física de la caída de un esqueleto. skel: el mismo fichero ya leído con loadNif (los huesos se buscan por nombre).
+// false si no trae cuerpos con articulaciones. skipped: tipos de forma o de articulación que no se saben leer.
+bool loadNifRagdoll(const uint8_t* data, size_t size, const NifModel& skel, NifRagdoll& out,
+                    std::map<std::string, int>* skipped = nullptr);
 
 // Diagnóstico: volcado hexadecimal de los bloques de un tipo (o de todos si type está vacío)
 bool dumpNifBlocks(const uint8_t* data, size_t size, const std::string& type, std::string& out);

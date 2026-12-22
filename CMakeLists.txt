@@ -52,6 +52,8 @@ add_library(f3data STATIC
     src/world/combat.cpp
     src/world/combat_ai.cpp
     src/world/combat_body.cpp
+    src/world/ragdoll.cpp
+    src/world/combat_ragdoll.cpp
     src/world/combat_vats.cpp
     src/world/combat_explosive.cpp
     src/world/detection.cpp
@@ -94,5 +96,5 @@ endif()
 
 # Órdenes de f3info para los exteriores
 if(NOT ANDROID)
-    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3piloto.cpp tools/f3nav.cpp tools/f3idle.cpp tools/f3personaje.cpp tools/f3sistemas.cpp tools/f3combat.cpp tools/f3info_facegen.cpp tools/f3companeros.cpp)
+    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3piloto.cpp tools/f3nav.cpp tools/f3idle.cpp tools/f3personaje.cpp tools/f3sistemas.cpp tools/f3combat.cpp tools/f3info_facegen.cpp tools/f3companeros.cpp tools/f3caida.cpp)
 endif()

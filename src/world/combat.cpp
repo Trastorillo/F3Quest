@@ -255,6 +255,8 @@ void CombatWorld::addToFaction(uint32_t ref, uint32_t faction, int rank) { extra
 void CombatWorld::setScene(CellScene* scene, CollisionWorld* cw) {
     // Lo que queda en la celda que se deja: salud de los vivos
     for (const Combatant& c : actors_) healthKeep_[c.ref] = c.health;
+    for (const Combatant& c : actors_) keepRagdoll(c);
+    grabbed_ = 0;
     actors_.clear();
     remount_ = false;
     projectiles_.clear();
@@ -284,6 +286,7 @@ void CombatWorld::removeArea(const CellScene* scene) {
     for (size_t i = 0; i < actors_.size();) {
         if (actors_[i].scene != scene) { ++i; continue; }
         healthKeep_[actors_[i].ref] = actors_[i].health;
+        keepRagdoll(actors_[i]);
         actors_.erase(actors_.begin() + long(i));
     }
     for (size_t i = 0; i < areas_.size();)
@@ -469,6 +472,7 @@ void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
                 a.anim.flip = 1;
                 a.anim.flipHeight = a.modelHeight;
             }
+            restoreRagdoll(a);
             if (cw_) cw_->setActorSolid(a.placement, false);
         }
     }
@@ -523,7 +527,7 @@ bool CombatWorld::actorPose(const CellScene* scene, int placement, std::vector<N
     int ri = p.model >= 0 && size_t(p.model) < scene_->modelRig.size() ? scene_->modelRig[size_t(p.model)] : -1;
     if (ri < 0) return false;
     const ActorRig& rig = scene_->rigs[size_t(ri)];
-    combatPose(rig, c.anim, world);
+    drivenPose(c, rig, c.anim, world);
     // Muñones de los miembros cortados (en su hueso, antes de quitar el miembro del dibujo)
     c.gore.clear();
     if (c.limbsGone && c.bodyParts && !c.ashed && world.size() == rig.skeleton->nodes.size())
@@ -1065,7 +1069,26 @@ void CombatWorld::die(Combatant& v, uint32_t killer) {
     fighting_.erase(v.ref);
     fightTime_.erase(v.ref);
     if (v.soundDeath) sound(v.soundDeath, v.pos);
-    if (v.anims && !v.anims->deaths.empty()) {
+    // Con física si está cerca; si no, la animación
+    float going[3] = {v.moveDir[0] * v.moveSpeed, v.moveDir[1] * v.moveSpeed, 0};
+    if (v.pushTime > 0) {  // lo acaba de empujar una explosión
+        const float sp = std::sqrt(v.push[0] * v.push[0] + v.push[1] * v.push[1]);
+        going[0] = v.push[0] * 0.6f, going[1] = v.push[1] * 0.6f, going[2] = sp * 0.3f;
+    }
+    if (startRagdoll(v, going)) {
+        v.pushTime = 0;
+        if (haveHit_) {
+            bodyHit(v, hitAt_, hitDir_, v.lastDamage);
+        } else if (const Combatant* k = combatant(killer); (k || (killer == kHookPlayerRef && haveInput_)) && !v.lastExplosive) {
+            // Golpe cuerpo a cuerpo: desde quien lo da, a la altura del pecho
+            const float* f = k ? k->pos : input_.feet;
+            float d[3] = {v.pos[0] - f[0], v.pos[1] - f[1], 0};
+            const float l = std::max(1.0f, std::sqrt(d[0] * d[0] + d[1] * d[1]));
+            d[0] /= l, d[1] /= l;
+            const float at[3] = {v.pos[0], v.pos[1], v.pos[2] + v.height * 0.7f};
+            bodyHit(v, at, d, v.lastDamage);
+        }
+    } else if (v.anims && !v.anims->deaths.empty()) {
         playClip(v, kClipDeath, false, 1, 0.1f);
     } else if (v.anims && v.anims->getUp) {
         // Sin animación de muerte pero con la de levantarse (la cucaracha): esa, al revés, y se queda tendida
@@ -1129,6 +1152,8 @@ void CombatWorld::resurrect(uint32_t ref) {
         c->state = Combatant::kIdle;
         c->anim = CombatAnimState{};
         c->driven = false;
+        c->ragdoll.reset();
+        fallen_.erase(ref);
         if (c->cw) c->cw->setActorSolid(c->placement, true);
     }
 }
@@ -1352,6 +1377,7 @@ bool CombatWorld::hitBones(const Combatant& c, const float o[3], const float d[3
     {
         float ox = o[0] - c.pos[0], oy = o[1] - c.pos[1];
         float r = c.radius * 1.6f + 10;
+        if (c.state == Combatant::kDead) r = std::max(r, c.height * 0.8f);  // tendido ocupa más
         float A = d[0] * d[0] + d[1] * d[1], B = 2 * (ox * d[0] + oy * d[1]), C = ox * ox + oy * oy - r * r;
         if (A > 1e-9f) {
             float disc = B * B - 4 * A * C;
@@ -1369,7 +1395,7 @@ bool CombatWorld::hitBones(const Combatant& c, const float o[3], const float d[3
     const ActorRig& rig = scene_->rigs[size_t(ri)];
     if (c.driven) {
         CombatAnimState st = c.anim;
-        combatPose(rig, st, world);
+        drivenPose(c, rig, st, world);
     } else {
         restWorld(c, world);
     }
@@ -1460,8 +1486,16 @@ bool CombatWorld::traceShot(const float from[3], const float dirIn[3], float max
     if (hitC) {
         float back[3] = {-dir[0], -dir[1], -dir[2]};
         bodyImpact(p, back, impactData, *hitC);
+        if (hitC->state == Combatant::kDead) {  // ya muerto: el cuerpo encaja el tiro
+            bodyHit(*hitC, p, dir, damage);
+            return true;
+        }
         float dmg = strike(owner, hitC->ref, weapon, false, damage, critDamage, critChance, limbMult);
+        std::memcpy(hitAt_, p, sizeof(hitAt_));
+        std::memcpy(hitDir_, dir, sizeof(hitDir_));
+        haveHit_ = true;
         applyDamage(*hitC, dmg, part, owner, weapon, limbMult);
+        haveHit_ = false;
         return true;
     }
     if (wall) {
@@ -1918,22 +1952,24 @@ void CombatWorld::tick(float dt) {
             a.aimPitch += (want - a.aimPitch) * std::min(1.0f, dt * 6.0f);
         }
         // Empujón (explosión, PushActorAway): resbala por el suelo y se frena
-        if (a.pushTime > 0 && !a.off) {
+        if (a.pushTime > 0 && !a.off && !a.ragdoll) {
             float sp = std::sqrt(a.push[0] * a.push[0] + a.push[1] * a.push[1]);
             if (sp > 1) moveActor(a, a.push[0], a.push[1], sp, dt);
             a.moveSpeed = 0;
             a.push[0] *= std::max(0.0f, 1 - 4 * dt), a.push[1] *= std::max(0.0f, 1 - 4 * dt);
             a.pushTime -= dt;
         }
-        if (a.driven) {
+        if (a.driven && !a.ragdoll) {
             const KfAnim* k = a.anim.cur.get();
             const float t0 = a.anim.t;
             a.anim.advance(dt);
             if (k && k == a.anim.cur.get() && !a.anim.reverse && !k->textKeys.empty() && !a.off) keySounds(*k, t0, a.anim.t, a.pos);
         }
         if (fighting_.count(a.ref)) fightTime_[a.ref] += dt;
+        if (a.ragdoll) continue;  // su sitio lo lleva la caída (updateRagdolls)
         if (a.pos[0] != before[0] || a.pos[1] != before[1] || a.pos[2] != before[2] || a.yaw != before[3]) writePlacement(a);
     }
+    updateRagdolls(dt);
 }
 
 int CombatWorld::knockedState(uint32_t ref) {

@@ -447,6 +447,8 @@ struct App {
              fingerGripAction = XR_NULL_HANDLE, fingerThumbAction = XR_NULL_HANDLE;
     XrPath handPath[2] = {XR_NULL_PATH, XR_NULL_PATH};
     XrSpace gripSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+    bool rightHandValid = false;
+    float rightHandPos[3] = {0, 0, 0};  // mundo del juego
 
     // Exteriores (android/exterior_gl.*): mientras está activo, no hay celda interior cargada
     f3x::ExteriorView exterior;
@@ -2242,6 +2244,8 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         rightValid = app.gripSpace[1] != XR_NULL_HANDLE &&
                      XR_SUCCEEDED(xrLocateSpace(app.gripSpace[1], app.space, now, &loc)) && (loc.locationFlags & need) == need;
         if (rightValid) poseMatrix(loc.pose, rightHand);
+        app.rightHandValid = rightValid;
+        if (rightValid) stageToWorld(app, loc.pose.position, app.rightHandPos);  // para agarrar a los muertos
     }
     if (!app.bodyUp || !(app.ready || app.exterior.active()) || app.playerScale < 0.9f || beingBorn(app)) {
         // Sin cuerpo (tampoco de bebé: el de adulto no cabe bajo unos ojos tan bajos)
@@ -2679,6 +2683,16 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     ci.triggerBlocked = app.aimedDoor >= 0 || app.aimedUsable != 0;
     ci.reload = app.reloadHeld && !menus;
     ci.vats = app.vatsHeld && !menus;
+    // Grip derecho sin panel de por medio: agarra a un muerto y lo arrastra
+    {
+        XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+        gi.action = app.grabAction;
+        XrActionStateBoolean g{XR_TYPE_ACTION_STATE_BOOLEAN};
+        xrGetActionStateBoolean(app.session, &gi, &g);
+        ci.grab = g.isActive && g.currentState && !menus && !app.pip.grabbing && app.playerScale >= 0.9f;
+        ci.handPose = app.rightHandValid;
+        std::memcpy(ci.hand, app.rightHandPos, sizeof(ci.hand));
+    }
     ci.stick[0] = app.rightStick[0], ci.stick[1] = app.rightStick[1];
     // Los guiones quitan pelear (DisablePlayerControls); de niño (parto, cumpleaños) solo se puede usar un arma de
     // fuego (la escopeta de aire comprimido del cumpleaños): a puñetazos no se pega a nadie

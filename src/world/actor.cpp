@@ -161,6 +161,16 @@ void alignHeadPart(NifModel& m) {
     }
 }
 
+// Los cuerpos y articulaciones de un esqueleto, para la caída con física (nullptr si no trae)
+static std::shared_ptr<const NifRagdoll> readRagdoll(const GameData& data, const std::string& path, const NifModel& skel) {
+    std::vector<uint8_t> bytes;
+    std::string key = BsaArchive::normalize(path);
+    if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
+    auto r = std::make_shared<NifRagdoll>();
+    if (!data.read(key, bytes) || !loadNifRagdoll(bytes.data(), bytes.size(), skel, *r)) return nullptr;
+    return r;
+}
+
 bool ActorBuilder::loadModel(const std::string& path, NifModel& out) {
     std::vector<uint8_t> bytes;
     std::string key = BsaArchive::normalize(path);
@@ -176,6 +186,7 @@ const ActorBuilder::Skeleton* ActorBuilder::skeleton(const std::string& path, co
     auto& slot = skeletons_[key];
     auto skel = std::make_shared<NifModel>();
     if (!loadModel(path, *skel) || skel->nodes.empty()) return nullptr;
+    skel->ragdoll = readRagdoll(data_, path, *skel);
     auto anim = std::make_shared<KfAnim>();
     bool haveAnim = false;
     std::vector<uint8_t> bytes;

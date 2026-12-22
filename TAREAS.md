@@ -68,7 +68,7 @@ recarga del jugador; fogonazos e impactos con los modelos del juego; sangre visi
 2. Sin sonidos de recarga (van en las marcas de texto de los .kf), sin casquillos ni marcas en las paredes, sin
    apuntar arriba y abajo (aimup/aimdown), sin ataques fuertes ni de salto.
 3. Las criaturas no tienen otras animaciones de muerte que las de su carpeta; la cucaracha cae con la de levantarse
-   al revés. Sin ragdoll.
+   al revés. Cerca del jugador caen con física (`src/world/ragdoll.*`, `f3info caida`); lejos, con la animación.
 
 ### Fuera del Refugio (nada de esto probado en las gafas)
 
@@ -96,7 +96,7 @@ nada (lista `NOOP` en `src/world/world_funcs.cpp`); de ahí salen varios de esto
    de cerrar la app; pintar `cellImageSpace` y `lodApocalypse`; con Broken Steel, seguir jugando después.
 3. **V.A.T.S.**: no existe (en VR, una pausa con lista de partes del cuerpo y probabilidad).
 4. **Explosivos**: granadas y minas (lanzar, detectar, desactivar), explosiones con daño en área, misiles, Fat Man.
-5. **Cuerpos**: desmembramiento, miembros tullidos (el daño por parte del cuerpo ya existe), ragdoll, empujones
+5. **Cuerpos**: desmembramiento, miembros tullidos (el daño por parte del cuerpo ya existe), empujones
    (PushActorAway), montones de ceniza y de baba de las armas de energía.
 6. **Compañeros**: Dogmeat y los seguidores contratables (seguir, esperar, órdenes, su inventario, karma).
 7. **Delitos y sigilo**: robar, carterista, allanamiento, testigos, recompensas; ventajas Mister Sandman y Caníbal.

@@ -219,6 +219,8 @@ void CombatVr::update(const CombatVrInput& in) {
     pi.reload = in.reload;
     pi.vats = in.vats;
     pi.fight = in.fight;
+    pi.grab = in.grab, pi.handPose = in.handPose;
+    std::memcpy(pi.hand, in.hand, sizeof(pi.hand));
     pi.stick[0] = in.stick[0], pi.stick[1] = in.stick[1];
     if (in.weaponShown && in.body && in.body->hasWeapon()) {
         pi.weaponPose = true;

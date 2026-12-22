@@ -23,6 +23,7 @@
 #include "world/combat_anim.h"
 #include "world/combat_body.h"
 #include "world/hooks.h"
+#include "world/ragdoll.h"
 #include "world/weapon.h"
 
 namespace f3 {
@@ -73,6 +74,9 @@ struct PlayerCombatInput {
     bool reload = false;            // X
     bool vats = false;              // botón de V.A.T.S. (gatillo izquierdo)
     float stick[2] = {0, 0};        // stick derecho (en V.A.T.S. elige blanco y parte)
+    bool grab = false;              // agarra con la mano derecha (mueve a los muertos)
+    bool handPose = false;          // se sabe dónde está la mano derecha
+    float hand[3] = {0, 0, 0};
     bool fight = true;              // puede pelear (DisablePlayerControls lo quita; de niño, sin arma de fuego, tampoco)
 };
 
@@ -148,6 +152,7 @@ struct Combatant {
     bool ashed = false;              // hecho ceniza o baba (no se pinta su cuerpo)
     std::string ashModel;
     std::vector<HeldWeapon> gore;    // muñones (se colocan al posarlo)
+    std::shared_ptr<Ragdoll> ragdoll;  // muerto que cae con física (o que ya cayó: congelada, guarda su postura)
     bool crippled(int part) const { return limb[part] <= 0; }
 };
 
@@ -319,6 +324,23 @@ public:
     std::function<void(uint32_t ref, const float pos[3], float yaw)> onActorMoved;
     std::function<void()> onPlayerDeath;
 
+    // --- Caída con física de los muertos (combat_ragdoll.cpp). Límites para que gaste poco: solo cerca del jugador,
+    // pocos a la vez, y cada uno se congela en cuanto se para. Los demás caen con la animación de siempre.
+    struct RagdollLimits {
+        bool on = true;
+        int maxActive = 3;            // cayendo a la vez
+        float maxDistance = 1500;     // del jugador, unidades (~21 m)
+    };
+    RagdollLimits ragdollLimits;
+    struct RagdollStats {
+        int active = 0;               // moviéndose ahora
+        double lastUs = 0, worstUs = 0, totalUs = 0;  // coste por fotograma con alguno moviéndose (microsegundos)
+        int frames = 0;
+        int started = 0, animated = 0;  // muertos con física y con la animación
+    };
+    const RagdollStats& ragdollStats() const { return ragdollStats_; }
+    bool grabbingBody() const { return grabbed_ != 0; }
+
     // --- Diagnóstico (f3info combate)
     const std::vector<Combatant>& combatants() const { return actors_; }
     Combatant* combatant(uint32_t ref);
@@ -420,6 +442,19 @@ private:
     bool bonePos(const Combatant& c, const std::string& node, float out[3]) const;
     // Quita del dibujo los miembros cortados (escala 0 desde su hueso) o todo el cuerpo (ceniza)
     void hideGone(const Combatant& c, const ActorRig& rig, std::vector<NifXform>& world) const;
+    // Pose de quien lleva el combate: la de su caída con física o la de sus animaciones
+    void drivenPose(const Combatant& c, const ActorRig& rig, CombatAnimState& st, std::vector<NifXform>& world) const;
+    // Muerto que empieza a caer. false: que use la animación (lejos, demasiados a la vez o sin datos)
+    bool startRagdoll(Combatant& c, const float* velocity);
+    // Vuelve a moverse uno ya congelado. false si no puede (demasiados a la vez)
+    bool wakeRagdoll(Combatant& c);
+    void restoreRagdoll(Combatant& c);   // muerto de otra visita o de la partida guardada
+    void keepRagdoll(const Combatant& c);
+    // Momento del golpe que lo mata o que recibe ya muerto
+    void bodyHit(Combatant& c, const float at[3], const float dir[3], float damage);
+    void updateRagdolls(float dt);
+    void updateGrab();
+    void followBody(Combatant& c);       // su colocación va con el cuerpo
     // Partes que se cortan o revientan al morir (según el último golpe)
     void dismember(Combatant& v);
     void loseLimb(Combatant& v, const BodyPartDef& part, bool exploded);
@@ -507,6 +542,17 @@ private:
     std::set<uint32_t> attacked_;
     int lastAction_ = 0;
     float actionTime_ = -10;
+    // Caída con física
+    struct Fallen {                       // postura en la que quedó (se guarda en la partida)
+        float pos[3] = {0, 0, 0}, yaw = 0;
+        std::vector<float> bodies;
+    };
+    std::map<uint32_t, Fallen> fallen_;
+    RagdollStats ragdollStats_;
+    float hitAt_[3] = {0, 0, 0}, hitDir_[3] = {0, 0, 0};  // el golpe que se está aplicando (applyDamage -> die)
+    bool haveHit_ = false;
+    uint32_t grabbed_ = 0;                // muerto que lleva agarrado el jugador
+    bool grabWas_ = false;
     std::map<uint32_t, uint8_t> lying_;    // muertos: bit 0 boca arriba, bit 1 costado izquierdo arriba
     // V.A.T.S.
     int vatsMode_ = 0;

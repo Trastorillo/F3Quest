@@ -42,6 +42,9 @@ using GroundFn = std::function<bool(float x, float y, float zTop, float zBottom,
 bool swimStep(SwimState& s, float pos[3], const float vel[3], float waterZ, float& velZ, float dt, const WalkFn& walk,
               const GroundFn& ground);
 
+// Triángulo del escenario que choca (mundo)
+struct CollisionTri { float a[3], b[3], c[3]; };
+
 class CollisionWorld {
 public:
     static constexpr float kRadius = 18.0f;      // ~26 cm
@@ -102,6 +105,8 @@ public:
     bool raycast(const float o[3], const float dir[3], float maxDist, RayHit& hit) const;
     // Rayo contra los cilindros de los personajes (sin contar ignorePlacement): el más cercano
     bool raycastActors(const float o[3], const float dir[3], float maxDist, RayHit& hit, int ignorePlacement = -1) const;
+    // Añade los triángulos que tocan una caja (la caída con física, world/ragdoll.*)
+    void trianglesIn(const float lo[3], const float hi[3], std::vector<CollisionTri>& out) const;
     // ¿Se ve b desde a? (sin geometría en medio)
     bool lineOfSight(const float a[3], const float b[3]) const;
     // Un personaje se mueve (sin volver a medir su modelo) o deja de estorbar (muerto). Lo recuerda aunque se

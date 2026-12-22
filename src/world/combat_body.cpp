@@ -156,7 +156,7 @@ bool CombatWorld::poseOf(const Combatant& c, std::vector<NifXform>& world, const
     const ActorRig& rig = sc->rigs[size_t(ri)];
     if (c.driven) {
         CombatAnimState st = c.anim;
-        combatPose(rig, st, world);
+        drivenPose(c, rig, st, world);
     } else {
         const_cast<CombatWorld*>(this)->restWorld(c, world);
     }
@@ -269,6 +269,13 @@ void CombatWorld::pushFrom(Combatant& c, const float src[3], float force) {
     const float speed = std::clamp(std::fabs(force) * 6.0f, 120.0f, 1400.0f);
     c.push[0] = dx / l * speed, c.push[1] = dy / l * speed;
     c.pushTime = 0.5f;
+    // Muerto con física: sale despedido de verdad, y un poco hacia arriba
+    if (c.state == Combatant::kDead && c.ragdoll) {
+        c.pushTime = 0;
+        const float v[3] = {dx / l * speed * 0.6f, dy / l * speed * 0.6f, speed * 0.3f};
+        if (wakeRagdoll(c)) c.ragdoll->addVelocity(v);
+        return;
+    }
     // Vivo: cae y se levanta al rato
     if (c.state != Combatant::kDead && c.state != Combatant::kDown) {
         c.state = Combatant::kDown;

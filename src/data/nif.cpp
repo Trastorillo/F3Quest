@@ -249,6 +249,174 @@ bool dumpNifBlocks(const uint8_t* data, size_t size, const std::string& type, st
     return true;
 }
 
+bool loadNifRagdoll(const uint8_t* data, size_t size, const NifModel& skel, NifRagdoll& out,
+                    std::map<std::string, int>* skipped) {
+    out = {};
+    Header h;
+    if (!parseHeader(data, size, h, nullptr)) return false;
+    constexpr float kUnits = 6.9991f;  // unidades del juego por metro de la física
+    const int32_t n = int32_t(h.blockType.size());
+    auto type = [&](int32_t b) -> const std::string& {
+        static const std::string none;
+        return b >= 0 && b < n ? h.typeNames[h.blockType[size_t(b)]] : none;
+    };
+    auto reader = [&](int32_t b) { return Reader{data + h.blockStart[size_t(b)], h.blockSize[size_t(b)]}; };
+    auto skip = [&](const std::string& t) { if (skipped) ++(*skipped)[t]; };
+    auto vec = [](Reader& r, float* v, float k) {
+        for (int i = 0; i < 3; ++i) v[i] = r.f32() * k;
+        r.f32();
+    };
+
+    // Formas: cápsulas y esferas tal cual; cajas y mallas convexas, como la cápsula que mejor las llena
+    auto fromBox = [](const float lo[3], const float hi[3], NifCapsule& c) {
+        int ax = 0;
+        float half[3];
+        for (int i = 0; i < 3; ++i) {
+            half[i] = (hi[i] - lo[i]) * 0.5f;
+            c.a[i] = c.b[i] = (hi[i] + lo[i]) * 0.5f;
+            if (half[i] > half[ax]) ax = i;
+        }
+        c.r = std::max(0.5f, (half[(ax + 1) % 3] + half[(ax + 2) % 3]) * 0.5f);
+        const float l = std::max(0.0f, half[ax] - c.r);
+        c.a[ax] -= l;
+        c.b[ax] += l;
+    };
+    std::function<void(int32_t, const Xform&, std::vector<NifCapsule>&, int)> shape =
+        [&](int32_t b, const Xform& xf, std::vector<NifCapsule>& caps, int depth) {
+            if (b < 0 || b >= n || depth > 6) return;
+            const std::string& t = type(b);
+            Reader r = reader(b);
+            NifCapsule c;
+            if (t == "bhkCapsuleShape") {
+                r.u32();                  // material
+                c.r = r.f32() * kUnits;
+                r.skip(8);
+                vec(r, c.a, kUnits);      // extremo y su radio (el mismo)
+                vec(r, c.b, kUnits);
+            } else if (t == "bhkSphereShape") {
+                r.u32();
+                c.r = r.f32() * kUnits;
+            } else if (t == "bhkBoxShape") {
+                r.u32(), r.f32(), r.skip(8);
+                float half[3], lo[3];
+                vec(r, half, kUnits);
+                for (int i = 0; i < 3; ++i) lo[i] = -half[i];
+                fromBox(lo, half, c);
+            } else if (t == "bhkConvexVerticesShape") {
+                r.u32(), r.f32(), r.skip(24);
+                const uint32_t nv = r.u32();
+                float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+                for (uint32_t i = 0; i < nv && !r.bad; ++i) {
+                    float v[3];
+                    vec(r, v, kUnits);
+                    for (int k = 0; k < 3 && !r.bad; ++k) lo[k] = std::min(lo[k], v[k]), hi[k] = std::max(hi[k], v[k]);
+                }
+                if (nv == 0 || r.bad) return;
+                fromBox(lo, hi, c);
+            } else if (t == "bhkConvexTransformShape" || t == "bhkTransformShape") {
+                const int32_t inner = r.i32();
+                r.u32(), r.f32(), r.skip(8);
+                Xform m;  // la matriz viene por columnas
+                for (int col = 0; col < 4; ++col)
+                    for (int row = 0; row < 4; ++row) {
+                        const float v = r.f32();
+                        if (row > 2) continue;
+                        if (col < 3) m.r[row * 3 + col] = v;
+                        else m.t[row] = v * kUnits;
+                    }
+                if (!r.bad) shape(inner, xf * m, caps, depth + 1);
+                return;
+            } else if (t == "bhkListShape") {
+                const uint32_t k = r.u32();
+                for (uint32_t i = 0; i < k && !r.bad; ++i) shape(r.i32(), xf, caps, depth + 1);
+                return;
+            } else {
+                skip(t);
+                return;
+            }
+            if (r.bad || !(c.r > 0)) return;
+            NifCapsule o = c;
+            xf.apply(c.a, o.a);
+            xf.apply(c.b, o.b);
+            caps.push_back(o);
+        };
+
+    // Cada objeto de colisión dice a qué hueso va su cuerpo
+    std::map<int32_t, int> bodyOf;  // bloque del cuerpo -> índice en out.bodies
+    for (int32_t b = 0; b < n; ++b) {
+        if (type(b) != "bhkBlendCollisionObject" && type(b) != "bhkCollisionObject") continue;
+        Reader r = reader(b);
+        const int32_t target = r.i32();
+        r.u16();
+        const int32_t body = r.i32();
+        if (r.bad || target < 0 || target >= n || (type(body) != "bhkRigidBody" && type(body) != "bhkRigidBodyT")) continue;
+        Reader nr = reader(target);
+        const int32_t name = nr.i32();
+        if (name < 0 || size_t(name) >= h.strings.size()) continue;
+        NifRigidBody o;
+        o.node = skel.findNode(h.strings[size_t(name)]);
+        if (o.node < 0) continue;
+        Reader br = reader(body);
+        const int32_t sh = br.i32();
+        br.skip(48);
+        Xform xf;
+        float t[3], q[4];
+        vec(br, t, kUnits);
+        for (float& v : q) v = br.f32();  // x, y, z, w
+        if (type(body) == "bhkRigidBodyT") {  // solo este tipo aplica su transformación
+            const float x = q[0], y = q[1], z = q[2], w = q[3];
+            const float m[9] = {1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+                                2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+                                2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)};
+            std::memcpy(xf.r, m, sizeof(m));
+            std::memcpy(xf.t, t, sizeof(t));
+        }
+        br.pos = 0xB4;
+        o.mass = br.f32();
+        if (br.bad) continue;
+        shape(sh, xf, o.shapes, 0);
+        if (o.shapes.empty()) continue;
+        if (!(o.mass > 0.01f)) o.mass = 1;
+        bodyOf[body] = int(out.bodies.size());
+        out.bodies.push_back(std::move(o));
+    }
+
+    for (int32_t b = 0; b < n; ++b) {
+        const std::string& t = type(b);
+        if (t.size() < 13 || t.compare(0, 3, "bhk") != 0 || !endsWith(t, "Constraint")) continue;
+        Reader r = reader(b);
+        r.u32();
+        const int32_t ea = r.i32(), eb = r.i32();
+        r.u32();
+        int kind = t == "bhkRagdollConstraint" ? 7 : t == "bhkLimitedHingeConstraint" ? 2 : -1;
+        if (t == "bhkMalleableConstraint") {  // lleva otra dentro
+            kind = int(r.u32());
+            r.skip(16);
+        }
+        auto ia = bodyOf.find(ea), ib = bodyOf.find(eb);
+        if ((kind != 7 && kind != 2) || ia == bodyOf.end() || ib == bodyOf.end()) { skip(t + " " + std::to_string(kind)); continue; }
+        NifJoint j;
+        j.child = ia->second;
+        j.parent = ib->second;
+        j.hinge = kind == 2;
+        float unused[3];
+        for (int e = 0; e < 2; ++e) {
+            vec(r, j.main[e], 1);
+            vec(r, j.side[e], 1);
+            vec(r, unused, 1);
+            vec(r, j.pivot[e], kUnits);
+        }
+        if (j.hinge) {
+            j.minAngle = r.f32(), j.maxAngle = r.f32();
+        } else {
+            j.cone = r.f32(), j.planeMin = r.f32(), j.planeMax = r.f32();
+            j.minAngle = r.f32(), j.maxAngle = r.f32();
+        }
+        if (!r.bad && j.child != j.parent) out.joints.push_back(j);
+    }
+    return !out.bodies.empty() && !out.joints.empty();
+}
+
 bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error, bool ignoreRoot) {
     out = {};
     Header h;

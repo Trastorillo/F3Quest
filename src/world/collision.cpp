@@ -504,6 +504,19 @@ bool CollisionWorld::raycast(const float o[3], const float dir[3], float maxDist
     return true;
 }
 
+void CollisionWorld::trianglesIn(const float lo[3], const float hi[3], std::vector<CollisionTri>& out) const {
+    if (tris_.empty()) return;
+    forNear(lo[0], lo[1], hi[0], hi[1], [&](const Tri& t) {
+        for (int i = 0; i < 3; ++i)
+            if (std::max({t.a[i], t.b[i], t.c[i]}) < lo[i] || std::min({t.a[i], t.b[i], t.c[i]}) > hi[i]) return;
+        CollisionTri o;
+        std::memcpy(o.a, t.a, sizeof(o.a));
+        std::memcpy(o.b, t.b, sizeof(o.b));
+        std::memcpy(o.c, t.c, sizeof(o.c));
+        out.push_back(o);
+    });
+}
+
 bool CollisionWorld::raycastActors(const float o[3], const float dir[3], float maxDist, RayHit& hit,
                                    int ignorePlacement) const {
     bool found = false;

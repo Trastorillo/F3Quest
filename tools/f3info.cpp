@@ -1110,6 +1110,8 @@ int main(int argc, char** argv) {
     if (cmd == "sistemas") return sistemasCommand(argc, argv);
     int companerosCommand(int argc, char** argv);  // companeros <esm> <partida.f3q> [Nombre] [--forzar]
     if (cmd == "companeros") return companerosCommand(argc, argv);
+    int caidaCommand(int argc, char** argv);  // caida <Data> --esqueletos | <celda> ... (f3caida.cpp)
+    if (cmd == "caida") return caidaCommand(argc, argv) == 2 ? usage() : 0;
     int personajeCommand(const std::string& cmd, int argc, char** argv);
     if (int r = personajeCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     return usage();

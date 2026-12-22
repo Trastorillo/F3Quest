@@ -345,6 +345,14 @@ void CombatWorld::save(SaveWriter& w) {
     std::map<uint32_t, float> health = healthKeep_;
     for (const Combatant& c : actors_) health[c.ref] = c.health;
     io(w, health, relOverride_, extraFactions_, restrained_, ammo_, clip_, ownHealth_);
+    // Cómo quedaron los muertos (versión 8)
+    for (const Combatant& c : actors_) keepRagdoll(c);
+    uint32_t n = uint32_t(fallen_.size());
+    io(w, n);
+    for (auto& [ref, f] : fallen_) {
+        uint32_t id = ref;
+        io(w, id, f.pos[0], f.pos[1], f.pos[2], f.yaw, f.bodies);
+    }
 }
 
 bool CombatWorld::load(SaveReader& r) {
@@ -357,6 +365,18 @@ bool CombatWorld::load(SaveReader& r) {
     projectiles_.clear();
     effects_.clear();
     io(r, healthKeep_, relOverride_, extraFactions_, restrained_, ammo_, clip_, ownHealth_);
+    fallen_.clear();
+    grabbed_ = 0;
+    if (r.version >= 8) {
+        uint32_t n = 0;
+        io(r, n);
+        for (uint32_t i = 0; i < n && r.ok(); ++i) {
+            uint32_t id = 0;
+            Fallen f;
+            io(r, id, f.pos[0], f.pos[1], f.pos[2], f.yaw, f.bodies);
+            if (r.ok()) fallen_[id] = std::move(f);
+        }
+    }
     playerDead_ = false;
     flash_ = reloadLeft_ = shotCd_ = 0;
     return ok && r.ok();

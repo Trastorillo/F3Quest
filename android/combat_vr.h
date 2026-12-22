@@ -37,6 +37,9 @@ struct CombatVrInput {
     bool reload = false;          // X (con el Pip-Boy cerrado)
     bool vats = false;            // gatillo izquierdo: entra en V.A.T.S. y, con disparos en la cola, los dispara
     float stick[2] = {0, 0};      // stick derecho (en V.A.T.S. cambia de blanco y de parte)
+    bool grab = false;            // grip derecho: agarra a un muerto
+    bool handPose = false;        // hay mano derecha
+    float hand[3] = {0, 0, 0};    // su sitio (mundo del juego)
     bool fight = true;            // puede pelear (ver PlayerCombatInput::fight)
 };
 
