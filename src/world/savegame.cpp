@@ -547,6 +547,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     awayFor_.clear();
     animUntil_.clear();
     enableChildren_.clear();
+    activateChildren_.clear();
+    pendingActivations_.clear();
     waiting_.clear();
     fetching_.clear();
     heldMenus_.clear();
@@ -584,6 +586,9 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     if (!ok) return false;
     // Un DLC que no estaba cuando se guardó: sus misiones de inicio empiezan ahora
     if (int n = rt_.startMissingQuests()) log("cargar: " + std::to_string(n) + " misiones nuevas al empezar (DLC)");
+    // Las puertas de adorno se podían abrir en versiones anteriores: en una partida de entonces, otra vez cerradas
+    for (auto& [id, s] : refs_)
+        if (s.inaccessible) s.open = false;
     // Activadas según sus padres (que también han podido cambiar). De padres a hijas: hasta que nada cambie.
     std::vector<uint32_t> ids;
     for (const auto& [id, s] : refs_) ids.push_back(id);

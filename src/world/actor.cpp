@@ -376,7 +376,9 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
         if (!(taken & kSlotLeftHand) && !body[1].model.empty()) pieces.push_back({body[1].model, skin(body[1].texture, handEgt("lefthand")), false, kRoot});
         if (!(taken & kSlotRightHand) && !body[2].model.empty()) pieces.push_back({body[2].model, skin(body[2].texture, handEgt("righthand")), false, kRoot});
     }
-    if (!(taken & (kSlotHead | kSlotMask)) && !head[0].model.empty()) {
+    // Solo la ranura de la cabeza la sustituye. La de máscara no: la llevan todas las gafas (Jonas) y los cascos con la
+    // cara al aire (guardias del Refugio), y quitarla los dejaba sin cara; los cascos cerrados traen las dos.
+    if (!(taken & kSlotHead) && !head[0].model.empty()) {
         // Textura de la cara: la de la raza con el mapa de detalle de FaceGen, horneada
         std::string headTex = head[0].texture;
         if (faceGen_ && info.hasFace && !headTex.empty()) {

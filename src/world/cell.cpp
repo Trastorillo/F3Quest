@@ -507,6 +507,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         if (hasXtel || base->type == fourcc("DOOR") || actDoor) {
             Door d;
             d.teleport = hasXtel;
+            d.inaccessible = (ref->flags & 0x100) != 0 && base->type == fourcc("DOOR");
             std::memcpy(d.pos, pos, sizeof(pos));
             d.refId = ref->formId;
             d.baseId = baseId;
