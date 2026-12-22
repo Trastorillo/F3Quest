@@ -297,6 +297,10 @@ bool furnitureSeat(const EsmFile& esm, const GameData& data, uint32_t furniture,
         if (m.id == 18) return other("dynamicidle_restrainedsit.kf", "restrainedsitenter.kf", "restrainedsitexit.kf");
         if (m.id == 19) {  // la marca mira a la pared (como las de las sillas miran al asiento): la espalda contra ella
             face += 3.14159265f;
+            // El origen del mueble queda a un paso de la pared (42 en la de Butch) y la postura no lleva la raíz
+            // hacia atrás: se le acerca para que la espalda toque la pared (la espalda va ~15 por detrás de la raíz)
+            x -= std::sin(face) * 26.0f;
+            y -= std::cos(face) * 26.0f;
             return other("dynamicidle_walllean.kf", "wallfrontentry.kf", "wallfrontexit.kf");
         }
         if (m.id >= 20) return other("", "", "");
