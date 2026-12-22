@@ -1,6 +1,7 @@
 #include "combat_anim.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 
@@ -52,7 +53,53 @@ void all(CombatAnimLibrary& lib, CombatAnimSet& set, const std::string& dir, con
     }
     if (out.empty() && names.size()) set.missing.push_back(dir + names.front());
 }
+
+// Instante de la primera marca que empieza por eso (en minúsculas); -1 si no está
+float markTime(const KfAnim& a, const char* prefix, std::string* rest = nullptr) {
+    const size_t n = std::strlen(prefix);
+    for (const auto& [t, k] : a.textKeys) {
+        std::string l = k;
+        for (char& c : l) c = char(std::tolower(uint8_t(c)));
+        if (l.rfind(prefix, 0) != 0) continue;
+        if (rest) *rest = k.substr(n);
+        return t;
+    }
+    return -1;
+}
+// Hueso de la última marca "prn:" (las hay con "Bip01 R Hand  -at none" detrás) y el arma en el último fotograma
+void readHold(const KfAnim* a, WeaponHold& h) {
+    if (!a) return;
+    std::string bone;
+    for (const auto& [t, k] : a->textKeys) {
+        if (k.size() < 4 || std::tolower(uint8_t(k[0])) != 'p' || std::tolower(uint8_t(k[1])) != 'r' ||
+            std::tolower(uint8_t(k[2])) != 'n' || k[3] != ':')
+            continue;
+        bone = k.substr(4);
+        bone = bone.substr(0, bone.find_first_of("\r\n"));
+        bone = bone.substr(0, bone.find("  "));
+        while (!bone.empty() && bone.front() == ' ') bone.erase(0, 1);
+        while (!bone.empty() && bone.back() == ' ') bone.pop_back();
+    }
+    if (!bone.empty() && weaponTrack(*a, a->duration, h.local)) h.bone = bone;
+}
 }  // namespace
+
+bool weaponTrack(const KfAnim& a, float t, NifXform& local) {
+    if (std::none_of(a.tracks.begin(), a.tracks.end(), [](const KfTrack& k) { return k.node == "weapon"; })) return false;
+    std::map<std::string, KfKey> keys;
+    a.sample(std::clamp(t, 0.0f, a.duration), keys);
+    auto it = keys.find("weapon");
+    if (it == keys.end() || !it->second.hasT || !it->second.hasR) return false;
+    // Un esqueleto de un solo nodo: así el giro sale de la misma cuenta que los demás huesos
+    NifModel one;
+    one.nodes.resize(1);
+    one.nodes[0].name = "Weapon";
+    std::vector<NifXform> w;
+    poseSkeleton(one, {{"weapon", it->second}}, w);
+    if (w.empty()) return false;
+    local = w[0];
+    return true;
+}
 
 std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureSet(const std::string& folder,
                                                                     std::shared_ptr<const KfAnim> idle) {
@@ -91,11 +138,13 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureSet(const std::s
     return s;
 }
 
-std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::humanSet(int weaponAnim, std::shared_ptr<const KfAnim> idle) {
+std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::humanSet(int weaponAnim, std::shared_ptr<const KfAnim> idle, bool servo) {
     // Prefijo de las animaciones según el arma (como en el juego: 1hp pistola, 1hm cuerpo a cuerpo con una mano...)
-    static const char* kPrefix[] = {"h2h", "1hm", "2hm", "1hp", "1hp", "2hr", "2ha", "2hl", "2hh", "2hl", "1gt", "1lm", "1md"};
+    // Los rifles de energía (7) son 2hr: las piezas del rifle láser (##LR_*, ##MicrofusionCell) solo salen en esos .kf; con
+    // 2hl, las del lanzamisiles, se lo ponían al hombro.
+    static const char* kPrefix[] = {"h2h", "1hm", "2hm", "1hp", "1hp", "2hr", "2ha", "2hr", "2hh", "2hl", "1gt", "1lm", "1md"};
     std::string p = weaponAnim >= 0 && weaponAnim < 13 ? kPrefix[weaponAnim] : "h2h";
-    std::string key = "h:" + p;
+    std::string key = (servo ? "h:pa" : "h:") + p;
     auto it = sets_.find(key);
     if (it != sets_.end()) return it->second;
     auto s = std::make_shared<CombatAnimSet>();
@@ -129,8 +178,27 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::humanSet(int weaponAnim,
         for (int i = 0; i < 6; ++i) s->hitPart[i] = first(*this, *s, dir, {std::string("idleanims\\mt_hit") + parts[i] + ".kf"});
     }
     if (p != "h2h") {
-        s->equip = first(*this, *s, dir, {cat("equip.kf")});
-        s->unequip = first(*this, *s, dir, {cat("unequip.kf")});
+        std::vector<std::string> in{cat("equip.kf")}, out{cat("unequip.kf")};
+        if (servo && load(dir + "pa" + p + "holster.kf"))
+            in.insert(in.begin(), "pa" + in[0]), out.insert(out.begin(), "pa" + out[0]);
+        s->equip = first(*this, *s, dir, in);
+        s->unequip = first(*this, *s, dir, out);
+    }
+    {
+        // Los puños americanos y el servopuño también (h2h: van siempre puestos, en Bip01 R ForeTwist), aunque a puñetazos
+        // no se reproduzca lo de sacarlos
+        std::shared_ptr<const KfAnim> eq = s->equip ? s->equip : load(dir + cat("equip.kf")), stow;
+        if (servo) stow = load(dir + "pa" + p + "holster.kf");
+        if (!stow) stow = load(dir + cat("holster.kf"));
+        readHold(eq.get(), s->grip);
+        readHold(stow.get(), s->holster);
+        // Las pesadas no se cuelgan: se quedan en la mano. 2hhholster.kf las deja a 20 unidades de ella; *unequip.kf, bien
+        if (s->unequip && !s->holster.bone.empty() && s->holster.bone == s->grip.bone) readHold(s->unequip.get(), s->holster);
+        if (s->equip) s->attachTime = std::max(0.0f, markTime(*s->equip, "attach"));
+        if (s->unequip) {
+            s->detachTime = markTime(*s->unequip, "detach");
+            if (s->detachTime < 0) s->detachTime = s->unequip->duration;
+        }
     }
     s->turnLeft = first(*this, *s, dir, {cat("turnleft.kf"), "h2hturnleft.kf"});
     s->turnRight = first(*this, *s, dir, {cat("turnright.kf"), "h2hturnright.kf"});

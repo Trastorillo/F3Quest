@@ -60,6 +60,10 @@ struct HeldWeapon {
     float m[16];               // modelo -> mundo (columnas, como Placement::m)
 };
 
+// Lee el modelo de un HeldWeapon (ruta normalizada, "meshes\\...") como lo pintan las gafas y f3info. Con "#mochila"
+// detrás, solo la mochila del arma; sin eso, el arma sin ella.
+bool loadHeldModel(const GameData& data, const std::string& key, NifModel& out, std::string* why = nullptr);
+
 // Lo que hace el jugador en este fotograma (las gafas o la simulación de f3info)
 struct PlayerCombatInput {
     float feet[3] = {0, 0, 0};
@@ -113,10 +117,13 @@ struct Combatant {
     // Arma en la mano o en la funda
     bool weaponOut = false;          // sacada (o saliendo)
     int weaponNode = -1;             // nodo Weapon del esqueleto
-    int holsterNode = -1;            // hueso del que cuelga la funda (pelvis, o espalda con armas largas)
-    NifXform holster;                // arma respecto a ese hueso cuando está guardada (último fotograma de guardarla)
+    int gripNode = -1;               // hueso del que cuelga sacada (CombatAnimSet::grip; -1: el nodo Weapon tal cual)
+    int holsterNode = -1;            // y guardada (CombatAnimSet::holster: pelvis, espalda con las largas...)
+    bool servoArmor = false;         // lleva servoarmadura: guarda las armas largas más atrás
     bool weaponShown = false;        // weaponM vale (se ha posado este personaje)
     float weaponM[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    int backpackNode = -1;           // hueso de la mochila de las armas pesadas (-1: el arma no tiene)
+    float backpackM[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     int rounds = 0;                  // balas en el cargador (personajes con arma de fuego)
     // Lo que hizo este fotograma (para elegir la animación)
     float yawBefore = 0;
@@ -260,6 +267,10 @@ public:
     bool actorPose(const CellScene* scene, int placement, std::vector<NifXform>& world);
     // La pose con la que se ha pintado (la de actorPose o la de reposo de la escena): con ella se coloca el arma
     void notePose(const CellScene* scene, int placement, const std::vector<NifXform>& world);
+    // El nodo Weapon de un personaje con esa pose (espacio del actor): en la mano, en la funda o cambiando de una a otra
+    const std::string& backpackBone(const std::string& model);
+    std::map<std::string, std::string> backpacks_;
+    NifXform weaponPlace(const Combatant& c, const std::vector<NifXform>& world) const;
     // Armas de los personajes que se ven (las que se han posado con notePose), en la mano o en la funda
     void heldWeapons(std::vector<HeldWeapon>& out) const;
     const std::vector<CombatEffect>& effects() const { return effects_; }

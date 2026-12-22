@@ -114,6 +114,8 @@ bool openData(const std::string& dir, EsmFile& esm, GameData& gd) {
 
 }  // namespace
 
+int armasPosesCommand(int argc, char** argv, const EsmFile& esm, const GameData& gd);  // f3armas.cpp
+
 int combatCommand(const std::string& cmd, int argc, char** argv) {
     if (cmd != "armas" && cmd != "combate" && cmd != "capas" && cmd != "sigilo" && cmd != "cabeza" && cmd != "andar") return -1;
     if (cmd == "cabeza") {
@@ -355,6 +357,53 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
         }
         return 0;
     }
+    if (cmd == "armas" && argc > 3 && (std::string(argv[3]) == "--poses" || std::string(argv[3]) == "--quien")) {
+        EsmFile esm;
+        GameData gd;
+        return openData(dir, esm, gd) ? armasPosesCommand(argc, argv, esm, gd) : 1;
+    }
+    if (cmd == "armas" && argc > 3 && std::string(argv[3]) == "--pista") {
+        // f3info armas <Data> --pista: marcas prn/Attach/Detach de cada .kf de personas y, en las de sacar y guardar (o
+        // en las que se nombren), la pista del nodo Weapon tal como viene: respecto a su padre de cada momento
+        EsmFile esm;
+        GameData gd;
+        if (!openData(dir, esm, gd)) return 1;
+        std::vector<uint8_t> bytes;
+        for (const std::string& path : gd.list("meshes\\characters\\_male\\", ".kf")) {
+            KfAnim kf;
+            if (!gd.read(path, bytes) || !loadKf(bytes.data(), bytes.size(), kf)) continue;
+            std::string marks;
+            for (const auto& [kt, kn] : kf.textKeys) {
+                std::string l = lowerStr(kn);
+                char b[80];
+                if (l.rfind("prn", 0) == 0 || l.rfind("attach", 0) == 0 || l.rfind("detach", 0) == 0)
+                    std::snprintf(b, sizeof(b), " [%.2f %s]", kt, kn.substr(0, 40).c_str()), marks += b;
+            }
+            const KfTrack* tr = nullptr;
+            for (const KfTrack& t : kf.tracks)
+                if (t.node == "weapon") tr = &t;
+            bool named = path.find("equip.kf") != std::string::npos || path.find("holster.kf") != std::string::npos;
+            for (int i = 4; i < argc; ++i) named |= path.find(lowerStr(argv[i])) != std::string::npos;
+            if (marks.empty() && !named) continue;
+            if (path.find("holster.kf") != std::string::npos) {
+                std::printf("%s: %zu pistas:", path.c_str() + 24, kf.tracks.size());
+                for (const KfTrack& t : kf.tracks) std::printf(" %s(%d)", t.node.c_str(), t.priority);
+                std::printf("\n");
+            }
+            std::printf("%s (%.2f s) Weapon %s%d%s\n", path.c_str() + 24, kf.duration, tr ? "prioridad " : "sin pista ", tr ? tr->priority : 0, marks.c_str());
+            if (!named || !tr) continue;
+            float last[3] = {1e9f, 0, 0};
+            for (float t = 0; t <= kf.duration + 0.001f; t += 1.0f / 30) {
+                std::map<std::string, KfKey> pose;
+                kf.sample(std::min(t, kf.duration), pose);
+                const KfKey& k = pose["weapon"];
+                float d = std::fabs(k.t[0] - last[0]) + std::fabs(k.t[1] - last[1]) + std::fabs(k.t[2] - last[2]);
+                if (d > 1) std::printf("    %.2f s: %.1f %.1f %.1f  giro %.2f %.2f %.2f %.2f\n", t, k.t[0], k.t[1], k.t[2], k.q[0], k.q[1], k.q[2], k.q[3]);
+                std::copy(k.t, k.t + 3, last);
+            }
+        }
+        return 0;
+    }
     if (cmd == "armas" && argc > 3 && std::string(argv[3]) == "--nodo") {
         // Dónde deja cada animación el nodo Weapon (respecto a la pelvis y a la mano derecha), al principio y al final:
         // así se ve si la animación lleva el arma a la funda o a la mano
@@ -437,6 +486,12 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
                 std::vector<uint8_t> buf;
                 NifModel m;
                 if (!gd.read(path, buf) || !loadNif(buf.data(), buf.size(), m)) continue;
+                if (!m.nodes.empty()) {  // la raíz girada o movida: el juego la pone a cero al colgarla (loadNif, ignoreRoot)
+                    const NifXform& x = m.nodes[0].local;
+                    const float far = std::fabs(x.t[0]) + std::fabs(x.t[1]) + std::fabs(x.t[2]), turn = x.r[0] + x.r[4] + x.r[8];
+                    if (far > 0.05f || turn < 2.99f)
+                        std::printf("%s: raíz movida %.1f %.1f %.1f, traza del giro %.2f, escala %.2f\n", path.c_str(), x.t[0], x.t[1], x.t[2], turn, x.s);
+                }
                 size_t off = 0;
                 std::string which;
                 for (const NifShape& sh : m.shapes)

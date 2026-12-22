@@ -36,11 +36,21 @@ enum CombatClip {
     kClipCount
 };
 
+// De qué hueso cuelga el nodo Weapon y dónde. El esqueleto lo trae colgado de la mano derecha, pero el juego lo cambia de
+// padre: cada .kf de sacar, guardar o llevar guardada el arma dice el hueso en su marca "prn:" (Bip01 Spine2 las
+// largas, Bip01 Pelvis las cortas...) y desde entonces su pista de Weapon va respecto a ese hueso, no a la mano.
+struct WeaponHold {
+    std::string bone;  // "" si no se sabe
+    NifXform local;    // el nodo Weapon respecto a ese hueso
+};
+
 // Juego de animaciones de un esqueleto y un tipo de arma (compartido entre los que lo usan)
 struct CombatAnimSet {
     std::shared_ptr<const KfAnim> idle, aim, walk, run, hit;
     std::shared_ptr<const KfAnim> equip, unequip, turnLeft, turnRight, left, right, back, block, blockHit;
     std::shared_ptr<const KfAnim> walkRest, runRest;
+    WeaponHold grip, holster;            // el arma en la mano (al acabar *equip.kf) y guardada (*holster.kf)
+    float attachTime = 0, detachTime = 0;  // marcas Attach de equip y Detach de unequip: ahí cambia de hueso
     // Golpe recibido por parte del cuerpo (mismo orden que BodyPart de combat.h: tronco, cabeza, brazo izq., brazo
     // der., pierna izq., pierna der.); la que falte usa hit
     std::shared_ptr<const KfAnim> hitPart[6];
@@ -69,8 +79,9 @@ public:
     std::shared_ptr<const KfAnim> load(const std::string& path);  // ruta normalizada "meshes\..."; nullptr si falta
     // Criatura: carpeta de su esqueleto ("meshes\creatures\radroach\")
     std::shared_ptr<const CombatAnimSet> creatureSet(const std::string& folder, std::shared_ptr<const KfAnim> idle);
-    // Persona: tipo de animación del arma (WeaponAnim; -1 sin arma)
-    std::shared_ptr<const CombatAnimSet> humanSet(int weaponAnim, std::shared_ptr<const KfAnim> idle);
+    // Persona: tipo de animación del arma (WeaponAnim; -1 sin arma). servo: con servoarmadura, que abulta más y tiene
+    // sus propias animaciones de sacar, guardar y llevar guardadas las armas largas (pa2hrequip.kf...)
+    std::shared_ptr<const CombatAnimSet> humanSet(int weaponAnim, std::shared_ptr<const KfAnim> idle, bool servo = false);
     // Ruta de una animación cargada (diagnóstico); "" si no es de aquí (el reposo de la escena)
     std::string nameOf(const KfAnim* a) const;
 
@@ -115,6 +126,9 @@ struct CombatAnimState {
     bool finished() const;  // sin bucle: ha llegado al final
     float progress() const; // 0-1 en cur
 };
+
+// Pista del nodo Weapon de una animación en el instante t, respecto al hueso del que cuelga entonces; false si no la trae
+bool weaponTrack(const KfAnim& a, float t, NifXform& local);
 
 // Pose del esqueleto (un NifXform por nodo, espacio del actor) con la mezcla de cur y prev
 void combatPose(const ActorRig& rig, CombatAnimState& st, std::vector<NifXform>& world);

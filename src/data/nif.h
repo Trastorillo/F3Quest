@@ -38,6 +38,7 @@ struct NifNode {
     int parent = -1;     // índice en NifModel::nodes
     NifXform local;
     NifXform world;      // respecto a la raíz del fichero
+    std::string prn;     // hueso del que el juego cuelga este nodo (dato de texto "Prn" o "UPB"; la mochila de las armas pesadas)
 };
 
 struct NifShape {

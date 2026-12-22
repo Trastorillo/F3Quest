@@ -204,6 +204,14 @@ void CombatWorld::loadStats(Combatant& c, const Record& base) {
             c.hasWeapon = true;
             break;
         }
+    // ¿Servoarmadura? (ARMO, BMDT: ranura del cuerpo 0x4 e indicador general 0x20)
+    if (!c.creature)
+        for (const auto& [form, n] : items.contents(base.formId, currentSpawn().level)) {
+            const Record* r = esm_.byFormId(form);
+            Subs a;
+            if (!r || r->type != fourcc("ARMO") || !esm_.subRecords(*r, a.s, a.scratch)) continue;
+            if (const SubRecord* b = a.get(fourcc("BMDT")); b && b->size >= 5 && (u32(b->data) & 0x4) && (b->data[4] & 0x20)) c.servoArmor = true;
+        }
     // Sonidos de la criatura (CSDT tipo + CSDI sonido): 5 alerta, 6 ataque, 7 golpe, 8 muerte
     if (c.creature) {
         const Record* rm = &base;
@@ -309,7 +317,7 @@ bool CombatWorld::setActorWeapon(uint32_t ref, uint32_t weapon) {
     const Placement& p = c->scene->placements[size_t(c->placement)];
     int ri = p.model >= 0 && size_t(p.model) < c->scene->modelRig.size() ? c->scene->modelRig[size_t(p.model)] : -1;
     std::shared_ptr<const KfAnim> idle = ri >= 0 ? c->scene->rigs[size_t(ri)].anim : nullptr;
-    c->anims = anims_.humanSet(int(w.anim), idle);
+    c->anims = anims_.humanSet(int(w.anim), idle, c->servoArmor);
     if (ri >= 0) setupHolster(*c, c->scene->rigs[size_t(ri)]);
     return true;
 }
@@ -333,27 +341,17 @@ Combatant* CombatWorld::byPlacement(const CellScene* scene, int placement) {
     return nullptr;
 }
 
-// Dónde queda el arma guardada: el último fotograma de guardarla, respecto a la pelvis (pistolas, porras) o a la
-// espalda (rifles, armas a dos manos). Las animaciones de andar no mueven el nodo Weapon, que cuelga de la mano: el
-// arma guardada se pinta pegada a ese hueso.
+// De qué huesos cuelga el arma sacada y guardada, según las marcas "prn:" de sus animaciones (ver WeaponHold)
 void CombatWorld::setupHolster(Combatant& c, const ActorRig& rig) {
     if (!rig.skeleton) return;
     c.weaponNode = rig.skeleton->findNode("Weapon");
     c.rounds = c.hasWeapon ? std::max(1, c.weapon.clipSize) : 0;
-    if (c.creature || !c.hasWeapon || c.weaponNode < 0 || !c.anims || !c.anims->unequip) return;
-    std::map<std::string, KfKey> keys;
-    c.anims->unequip->sample(c.anims->unequip->duration, keys);
-    std::vector<NifXform> w;
-    PoseFix fix = rig.fix;
-    poseSkeleton(*rig.skeleton, keys, w, &fix);
-    const bool back = c.weapon.anim == kAnimMelee2H || (c.weapon.anim >= kAnimRifleBallistic && c.weapon.anim <= kAnimLauncher);
-    c.holsterNode = rig.skeleton->findNode(back ? "Bip01 Spine2" : "Bip01 Pelvis");
-    if (c.holsterNode < 0) c.holsterNode = rig.skeleton->findNode("Bip01 Pelvis");
-    if (c.holsterNode < 0 || size_t(c.holsterNode) >= w.size() || size_t(c.weaponNode) >= w.size()) {
-        c.holsterNode = -1;
-        return;
-    }
-    c.holster = w[size_t(c.holsterNode)].inverse() * w[size_t(c.weaponNode)];
+    c.gripNode = c.holsterNode = c.backpackNode = -1;
+    if (c.creature || !c.hasWeapon || c.weaponNode < 0 || !c.anims) return;
+    if (!c.anims->grip.bone.empty()) c.gripNode = rig.skeleton->findNode(c.anims->grip.bone);
+    if (!c.anims->holster.bone.empty()) c.holsterNode = rig.skeleton->findNode(c.anims->holster.bone);
+    if (c.weapon.anim == 8)  // pesadas (2hh): ametralladora, lanzallamas y láser gatling llevan mochila
+        if (const std::string& bone = backpackBone(c.weapon.model); !bone.empty()) c.backpackNode = rig.skeleton->findNode(bone);
 }
 
 bool CombatWorld::rayWorld(const float o[3], const float dir[3], float maxDist, CollisionWorld::RayHit& hit,
@@ -445,7 +443,7 @@ void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
                 for (const std::string& m : c.anims->missing) animReport_.push_back("  falta " + m);
             }
         } else {
-            c.anims = anims_.humanSet(c.hasWeapon ? int(c.weapon.anim) : -1, idle);
+            c.anims = anims_.humanSet(c.hasWeapon ? int(c.weapon.anim) : -1, idle, c.servoArmor);
             std::string k = "persona " + std::to_string(c.hasWeapon ? int(c.weapon.anim) : -1);
             if (reported.insert(k).second) {
                 animReport_.push_back(k + ": " + std::to_string(c.anims->loaded.size()) + " animaciones");
@@ -581,6 +579,35 @@ bool CombatWorld::actorPose(const CellScene* scene, int placement, std::vector<N
     return true;
 }
 
+NifXform CombatWorld::weaponPlace(const Combatant& c, const std::vector<NifXform>& world) const {
+    const NifXform& node = world[size_t(c.weaponNode)];
+    if (!c.anims) return node;
+    const CombatAnimSet& s = *c.anims;
+    const auto valid = [&](int n) { return n >= 0 && size_t(n) < world.size(); };
+    // Sacándola o guardándola: la pista del arma va respecto a la funda o a la mano según se haya pasado la marca
+    const bool drawing = c.weaponOut && c.anim.clip == kClipEquip && !c.anim.finished();
+    const bool stowing = !c.weaponOut && c.anim.clip == kClipUnequip && !c.anim.finished();
+    NifXform local;
+    if ((drawing || stowing) && c.anim.cur && weaponTrack(*c.anim.cur, c.anim.t, local)) {
+        const bool stowed = drawing ? c.anim.t < s.attachTime : c.anim.t >= s.detachTime;
+        const int bone = stowed ? c.holsterNode : c.gripNode;
+        if (valid(bone)) return world[size_t(bone)] * local;
+    }
+    if (!c.weaponOut && valid(c.holsterNode)) return world[size_t(c.holsterNode)] * s.holster.local;
+    if (!valid(c.gripNode)) return node;
+    // Sacada: el nodo del esqueleto (que cuelga de la mano) vale si la animación lo mueve; si no, donde lo dejó sacarla
+    const ActorRig* rig = nullptr;
+    if (c.scene && c.placement >= 0) {
+        const int m = c.scene->placements[size_t(c.placement)].model;
+        const int ri = m >= 0 && size_t(m) < c.scene->modelRig.size() ? c.scene->modelRig[size_t(m)] : -1;
+        if (ri >= 0) rig = &c.scene->rigs[size_t(ri)];
+    }
+    const bool moved = c.driven && !c.ragdoll && c.anim.cur &&
+                       std::any_of(c.anim.cur->tracks.begin(), c.anim.cur->tracks.end(), [](const KfTrack& k) { return k.node == "weapon"; });
+    if (moved && rig && rig->skeleton && rig->skeleton->nodes[size_t(c.weaponNode)].parent == c.gripNode) return node;
+    return world[size_t(c.gripNode)] * s.grip.local;
+}
+
 void CombatWorld::notePose(const CellScene* scene, int placement, const std::vector<NifXform>& world) {
     Combatant* cp = byPlacement(scene, placement);
     if (!cp) return;
@@ -588,19 +615,19 @@ void CombatWorld::notePose(const CellScene* scene, int placement, const std::vec
     c.weaponShown = false;
     if (c.creature || !c.hasWeapon || c.weapon.model.empty() || c.weaponNode < 0 || size_t(c.weaponNode) >= world.size())
         return;
-    // En la mano (sacada, o mientras la guarda) o en la funda
-    const bool inHand = c.weaponOut || (c.anim.clip == kClipUnequip && !c.anim.finished()) || c.holsterNode < 0 ||
-                        size_t(c.holsterNode) >= world.size();
-    NifXform x = inHand ? world[size_t(c.weaponNode)] : world[size_t(c.holsterNode)] * c.holster;
-    float m[16] = {x.r[0] * x.s, x.r[3] * x.s, x.r[6] * x.s, 0, x.r[1] * x.s, x.r[4] * x.s, x.r[7] * x.s, 0,
-                   x.r[2] * x.s, x.r[5] * x.s, x.r[8] * x.s, 0, x.t[0], x.t[1], x.t[2], 1};
     const float* pm = scene->placements[size_t(placement)].m;
-    for (int col = 0; col < 4; ++col)
-        for (int row = 0; row < 4; ++row) {
-            float v = 0;
-            for (int k = 0; k < 4; ++k) v += pm[k * 4 + row] * m[col * 4 + k];
-            c.weaponM[col * 4 + row] = v;
-        }
+    const auto toWorld = [pm](const NifXform& x, float* out) {
+        const float m[16] = {x.r[0] * x.s, x.r[3] * x.s, x.r[6] * x.s, 0, x.r[1] * x.s, x.r[4] * x.s, x.r[7] * x.s, 0,
+                             x.r[2] * x.s, x.r[5] * x.s, x.r[8] * x.s, 0, x.t[0], x.t[1], x.t[2], 1};
+        for (int col = 0; col < 4; ++col)
+            for (int row = 0; row < 4; ++row) {
+                float v = 0;
+                for (int k = 0; k < 4; ++k) v += pm[k * 4 + row] * m[col * 4 + k];
+                out[col * 4 + row] = v;
+            }
+    };
+    toWorld(weaponPlace(c, world), c.weaponM);
+    if (c.backpackNode >= 0 && size_t(c.backpackNode) < world.size()) toWorld(world[size_t(c.backpackNode)], c.backpackM);
     c.weaponShown = true;
 }
 

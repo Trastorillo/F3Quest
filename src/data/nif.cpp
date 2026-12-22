@@ -144,6 +144,7 @@ struct AvObject {
     uint32_t flags = 0;
     Xform xf;
     std::vector<int32_t> properties;
+    std::vector<int32_t> extras;   // extra data
 };
 
 void setErr(std::string* e, const std::string& m) {
@@ -159,7 +160,8 @@ bool endsWith(const std::string& s, const char* suf) {
 void readAvObject(Reader& r, AvObject& o) {
     o.name = r.i32();              // nombre (índice en la tabla de cadenas)
     uint32_t nExtra = r.u32();
-    r.skip(size_t(nExtra) * 4);    // extra data
+    if (nExtra > 256) { r.bad = true; return; }
+    for (uint32_t i = 0; i < nExtra; ++i) o.extras.push_back(r.i32());
     r.i32();                       // controlador
     o.flags = r.u32();
     o.xf.t[0] = r.f32(); o.xf.t[1] = r.f32(); o.xf.t[2] = r.f32();
@@ -706,6 +708,16 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             node.parent = parentNode;
             node.local = av.xf;
             node.world = xf;
+            for (int32_t e : av.extras) {
+                if (e < 0 || uint32_t(e) >= numBlocks || typeOf(e) != "NiStringExtraData") continue;
+                Reader x = blockReader(e);
+                const int32_t key = x.i32(), value = x.i32();
+                if (x.bad || key < 0 || value < 0 || size_t(key) >= h.strings.size() || size_t(value) >= h.strings.size()) continue;
+                // "UPB" suele llevar datos de exportación (ColGroupInfo...); solo cuenta si nombra un hueso
+                const std::string& k = h.strings[size_t(key)];
+                const std::string& v = h.strings[size_t(value)];
+                if (k == "Prn" || (k == "UPB" && v.rfind("Bip01", 0) == 0)) node.prn = v;
+            }
             int me = int(out.nodes.size());
             out.nodes.push_back(std::move(node));
             uint32_t n = rd.u32();
