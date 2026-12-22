@@ -70,6 +70,7 @@ public:
 
     // Colisiones (las de la celda donde está el punto: terreno + objetos)
     bool groundHeight(float x, float y, float zTop, float zBottom, float& z) const;
+    bool terrainHeight(float x, float y, float& h) const;  // solo el terreno; false donde no hay
     bool move(float pos[3], float dx, float dy, float& velZ, float dt) const;
     // Agua en (x, y): la superficie más alta por debajo de zTop (la de la celda y la de los modelos de agua de
     // la celda y sus vecinas) y su tipo (WATR)
@@ -220,7 +221,6 @@ private:
     void releaseTex(const std::string& path);
     void freeCell(Cell& c);
     const Cell* objectsCellAt(float x, float y) const;
-    bool terrainHeight(float x, float y, float& h) const;
     bool objectGround(float x, float y, float zTop, float zBottom, float& z) const;  // objetos de esta celda y vecinas
     static constexpr float kGravity = 1400.0f;     // unidades/s², la misma que CollisionWorld
     static constexpr float kExteriorStep = 56.0f;  // ~80 cm: lo que se sube andando en el exterior (objetos)
