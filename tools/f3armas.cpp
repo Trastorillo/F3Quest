@@ -2,6 +2,8 @@
 //     Tira de un personaje (EditorID de su NPC_) con su arma, tal como la coloca CombatWorld (la misma cuenta que en las
 //     gafas): guardada (frente, derecha, espalda, izquierda), andando con ella guardada, sacándola antes y después de la
 //     marca Attach, sacada (frente, derecha, espalda) y muerto. =ARMA le cambia el arma.
+//     Con --apuntando detrás: sacada y apuntando quieto (derecha), andando con ella (derecha, frente) y atacando (derecha, frente,
+//     espalda). Dice dónde quedan el arma y la mano, en unidades del actor.
 // f3info armas <Data> --quien <filtro>...   personajes cuyo EditorID lleva el filtro y arma que les toca
 #include <algorithm>
 #include <cmath>
@@ -85,11 +87,13 @@ int armasPosesCommand(int argc, char** argv, const EsmFile& esm, const GameData&
     if (size_t eq = who.find('='); eq != std::string::npos) weap = who.substr(eq + 1), who.resize(eq);
     const Record* npc = esm.byEditorId(who);
     if (!npc || npc->type != fourcc("NPC_")) { std::fprintf(stderr, "no está %s\n", who.c_str()); return 1; }
-    enum { kRest, kWalk, kDraw0, kDraw1, kOut, kDead };
+    enum { kRest, kWalk, kDraw0, kDraw1, kOut, kDead, kWalkOut, kAiming };
     struct Col { int what; float yaw; };
-    const Col cols[] = {{kRest, 180}, {kRest, 90}, {kRest, 0}, {kRest, 270}, {kWalk, 90}, {kDraw0, 90}, {kDraw1, 90},
+    const bool aiming = argc > 6 && std::string(argv[6]) == "--apuntando";
+    std::vector<Col> cols = {{kRest, 180}, {kRest, 90}, {kRest, 0}, {kRest, 270}, {kWalk, 90}, {kDraw0, 90}, {kDraw1, 90},
                         {kOut, 180}, {kOut, 90}, {kOut, 0}, {kDead, 90}};
-    const int n = int(sizeof(cols) / sizeof(cols[0]));
+    if (aiming) cols = {{kOut, 90}, {kWalkOut, 90}, {kWalkOut, 180}, {kAiming, 90}, {kAiming, 180}, {kAiming, 0}};
+    const int n = int(cols.size());
     const float kStep = 95;
     CellScene sc;
     std::vector<RefPlace> refs;
@@ -134,6 +138,8 @@ int armasPosesCommand(int argc, char** argv, const EsmFile& esm, const GameData&
             else if (what == kDraw1) run(mark + 0.06f);
             else run(4);
             if (what >= kOut) w.playClip(*c, kClipIdle, true, 1, 0.2f), run(0.5f);
+            if (what == kWalkOut) w.playClip(*c, kClipWalk, true, 1, 0.1f), run(0.6f);
+            if (what == kAiming) w.playClip(*c, kClipAttack, false, 1, 0.05f), run(0.25f);
             if (what == kDead) {
                 c->state = Combatant::kDead;
                 w.playClip(*c, kClipDeath, false, 1, 0.1f);
@@ -145,6 +151,12 @@ int armasPosesCommand(int argc, char** argv, const EsmFile& esm, const GameData&
         std::vector<NifXform> world;
         if (!w.actorPose(&sc, c->placement, world)) rigWorld(rig, 0, world);
         w.notePose(&sc, c->placement, world);
+        if (const int hand = rig.skeleton ? rig.skeleton->findNode("Bip01 R Hand") : -1; aiming && hand >= 0 && c->weaponNode >= 0) {
+            const NifXform x = w.weaponPlace(*c, world);
+            const float* h = world[size_t(hand)].t;
+            std::printf("  %d: mano %.1f %.1f %.1f, arma %.1f %.1f %.1f, cañón %.2f %.2f %.2f\n", i, h[0], h[1], h[2], x.t[0], x.t[1],
+                        x.t[2], x.r[1], x.r[4], x.r[7]);
+        }
         Placement q = p;
         q.model = int(out.models.size());
         out.models.push_back(baked(sc.models[size_t(p.model)], world));
