@@ -540,19 +540,22 @@ void GameWorld::exteriorCellShown(int x, int y) {
 
 void GameWorld::setPlayerPos(const float pos[3], float yaw) {
     RefState& p = player();
-    // Sentado: se levanta en cuanto se aleja del mueble (anda con el stick)
-    if (p.sittingOn)
-        if (RefState* f = ref(p.sittingOn)) {
-            (void)f;
-            float dx = pos[0] - playerSeat_[0], dy = pos[1] - playerSeat_[1];
-            if (dx * dx + dy * dy > 40.0f * 40.0f) {
-                p.sittingOn = 0;
-                log("  el jugador se levanta");
-            }
-        }
+    // Sentado: en las gafas se levanta con standUp (el stick). Aquí solo si se ha ido lejos de verdad (un guion lo
+    // mueve, o el piloto anda): con 40 bastaba con echarse hacia delante en el sofá para levantarse sin querer
+    if (p.sittingOn) {
+        float dx = pos[0] - playerSeat_[0], dy = pos[1] - playerSeat_[1];
+        if (dx * dx + dy * dy > 150.0f * 150.0f) standUp();
+    }
     std::memcpy(p.pos, pos, sizeof(p.pos));
     p.rot[2] = yaw;
     fixPlayerCell();
+}
+
+void GameWorld::standUp() {
+    RefState& p = player();
+    if (!p.sittingOn) return;
+    p.sittingOn = 0;
+    log("  el jugador se levanta");
 }
 
 void GameWorld::tick(float dt) {

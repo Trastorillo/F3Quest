@@ -1307,6 +1307,12 @@ void CombatWorld::keySounds(const KfAnim& k, float t0, float t1, const float* po
 void CombatWorld::playerInput(const PlayerCombatInput& in) {
     input_ = in;
     haveInput_ = true;
+    // Sin pelear (DisablePlayerControls) tampoco hay V.A.T.S.: si se quita a medias, se sale
+    if (!in.fight) {
+        if (vatsMode_ != 0) vatsCancel();
+        vatsWas_ = in.vats;
+        return;
+    }
     vatsInput(in);
 }
 

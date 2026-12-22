@@ -361,6 +361,10 @@ struct App {
     // Sentado en un mueble de la partida: quieto en el asiento (sin gravedad, que lo subiría al asiento o a la mesa)
     // y con la vista a la altura de alguien sentado. Se levanta al mover el stick.
     bool sittingDown = false;
+    // Sentado, el stick solo levanta si se suelta primero (el que traía de elegir en un menú no cuenta) y luego se
+    // empuja a fondo un rato: rozarlo levantaba sin querer en mitad del examen
+    bool standArmed = false;
+    float standHold = 0;
     float crouchView = 0;   // unidades del juego que se baja la vista ahora (suavizado)
     float moveVel[2] = {0, 0};  // velocidad del stick en el último fotograma (unidades/s), para las piernas
     // Agua (src/world/collision.h): nadar, bucear con la cabeza inclinada, el tipo de agua donde se está
@@ -1857,6 +1861,15 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
 
     // Andar en la dirección de la cabeza (en horizontal)
     float dx = 0, dy = 0;
+    float stickMag = 0;
+    if (mv.isActive) stickMag = std::hypot(mv.currentState.x, mv.currentState.y);
+    if (app.sittingDown) {
+        if (!mv.isActive) app.standArmed = false, app.standHold = 0;  // menú o controles quitados: no cuenta
+        else if (stickMag < 0.25f) app.standArmed = true, app.standHold = 0;
+        else if (app.standArmed && stickMag > 0.7f) app.standHold += dt;
+        else app.standHold = 0;
+        if (app.standHold < 0.5f) mv.isActive = XR_FALSE;  // aún sentado: el stick no anda
+    }
     if (mv.isActive) {
         float x = mv.currentState.x, y = mv.currentState.y;
         if (std::fabs(x) > 0.15f || std::fabs(y) > 0.15f) {
@@ -1871,7 +1884,10 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             dy = (fy * y + ry * x) * speed * dt;
         }
     }
-    if (app.sittingDown && (dx != 0 || dy != 0)) app.sittingDown = false;  // se levanta y anda
+    if (app.sittingDown && (dx != 0 || dy != 0)) {  // se levanta y anda
+        app.sittingDown = false;
+        app.game.standUp();
+    }
     app.moveVel[0] = dt > 0 ? dx / dt : 0.0f;
     app.moveVel[1] = dt > 0 ? dy / dt : 0.0f;
     // Las colisiones van donde está la cabeza (el cuerpo debajo), no en el centro de la zona de juego
@@ -2694,10 +2710,10 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         std::memcpy(ci.hand, app.rightHandPos, sizeof(ci.hand));
     }
     ci.stick[0] = app.rightStick[0], ci.stick[1] = app.rightStick[1];
-    // Los guiones quitan pelear (DisablePlayerControls); de niño (parto, cumpleaños) solo se puede usar un arma de
-    // fuego (la escopeta de aire comprimido del cumpleaños): a puñetazos no se pega a nadie
+    // Pelear (golpes, disparos y V.A.T.S.) lo deciden los guiones con DisablePlayerControls, como en el original,
+    // también de niño: en la fiesta y en el examen está quitado; con la cucaracha y en el pasillo del examen, no
     if (f3::GameWorld* w = app.game.world())
-        ci.fight = w->fightingEnabled() && (!w->playerChild() || app.combat.weaponReady());
+        ci.fight = w->fightingEnabled();
     app.combat.update(ci);
     if (!app.game.active()) app.combat.tickWithoutGame(dt);
 }
@@ -2828,6 +2844,8 @@ void connectGame(App& app) {
     app.game.onSit = [&app](uint32_t ref, uint32_t furniture) {
         if (ref == 0x14) {
             app.sittingDown = furniture != 0;
+            app.standArmed = false;
+            app.standHold = 0;
             if (app.sittingDown) {
                 app.player[2] = app.cine.pos[2];  // el suelo bajo el asiento (onMovePlayer lo ha subido a lo que pisa)
                 app.velZ = 0;

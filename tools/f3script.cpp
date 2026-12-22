@@ -447,6 +447,22 @@ public:
         movePlacement(p, to, rot ? rot : none);
         cw_->setActors(*scene_);
     }
+    // Quien se sienta o se apoya en un mueble: a cuánto tiene la pared por delante y por detrás (a la altura del
+    // pecho). El que se apoya en la pared ha de tenerla detrás.
+    void wall(uint32_t ref, const float pos[3], float yaw) {
+        if (!cw_) return;
+        const float o[3] = {pos[0], pos[1], pos[2] + 90};
+        float d[2] = {-1, -1};
+        for (int k = 0; k < 2; ++k) {
+            const float sg = k ? -1.0f : 1.0f, dir[3] = {sg * std::sin(yaw), sg * std::cos(yaw), 0};
+            CollisionWorld::RayHit h;
+            if (cw_->raycast(o, dir, 300, h)) d[k] = h.t;
+        }
+        char line[200];
+        std::snprintf(line, sizeof line, "  sentado %-24s en (%.0f %.0f %.0f) pared delante %4.0f, detrás %4.0f", formName(esm_, ref).c_str(),
+                      pos[0], pos[1], pos[2], d[0], d[1]);
+        seats_.insert(line);
+    }
     void enableRef(uint32_t ref, bool on) {
         const int pi = placementOf(ref);
         if (pi < 0) return;
@@ -547,11 +563,13 @@ public:
         }
         for (const auto& [n, k] : rigid_) std::printf("  sin mover en la GPU: %s\n", n.c_str());
         for (uint32_t r : outside_) std::printf("  fuera de la escena: %s\n", formName(esm_, r).c_str());
+        for (const std::string& l : seats_) std::printf("%s\n", l.c_str());
     }
     GameWorld* world = nullptr;
 
 private:
     struct Last { float x, y, feet[3]; bool skin = false; };
+    std::set<std::string> seats_;
     struct Tally { int steps = 0, still = 0, skin = 0; float first = 0, path = 0, feet = 0; std::map<std::string, int> why; };
     const EsmFile& esm_;
     const GameData& data_;
@@ -647,7 +665,9 @@ public:
         std::printf("[%6.2f]   asiento de %s para %s: %s (%.0f, %.0f, %.0f) giro %.0f\n", t, formName(esm_, f).c_str(),
                     formName(esm_, ref).c_str(), ok ? kf.substr(kf.find_last_of('\\') + 1).c_str() : "NO", pos[0], pos[1], pos[2],
                     rot[2] * 57.2958f);
+        if (ok && onSeat) onSeat(ref, pos, rot[2]);
     }
+    std::function<void(uint32_t, const float*, float)> onSeat;  // --escena: dónde queda la pared
     bool playVideo(const std::string& file, std::function<void()> done) override {
         // Solo se comprueba que el vídeo está en Data\\Video
         FILE* f = std::fopen((videoDir + "/" + file).c_str(), "rb");
@@ -782,6 +802,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::vector<std::string> preferButtons;
         float stuckAfter = 300;
         std::vector<std::pair<std::string, int>> setFirst;
+        std::vector<float> standUps;  // --levantarse segundo: el jugador se levanta y se aparta del asiento
         std::vector<std::pair<float, std::string>> activations;  // --activar EDID segundo: el jugador lo activa en ese momento
         std::string until = "CG02";  // se para cuando se hace SetStage <until> 0
         for (int i = 3; i < argc; ++i) {
@@ -804,6 +825,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 }
             }
             else if (std::string(argv[i]) == "--hasta" && i + 1 < argc) until = argv[++i];
+            else if (std::string(argv[i]) == "--levantarse" && i + 1 < argc) standUps.push_back(float(std::atof(argv[++i])));
             else if (std::string(argv[i]) == "--activar" && i + 2 < argc) activations.push_back({float(std::atof(argv[i + 2])), argv[i + 1]}), i += 2;
         }
         PartidaView view(esm, argv[2]);
@@ -845,6 +867,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 stage->world = &world;
                 h.combat = &stage->combat;
                 view.stage = stage.get();
+                view.onSeat = [s = stage.get()](uint32_t r, const float* p, float y) { s->wall(r, p, y); };
             }
             world.setHooks(h);
             world.alwaysPersuade = true;
@@ -1032,6 +1055,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 me[0] += dx / d * s;
                 me[1] += dy / d * s;
                 me[2] += (to[2] - me[2]) * std::min(1.0f, s / std::max(d, 1.0f));
+                world.standUp();  // anda: como el stick en las gafas
                 world.setPlayerPos(me, std::atan2(dx, dy));
                 spin = std::atan2(dx, dy);
             } else {
@@ -1068,6 +1092,16 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     const bool ok = r && world.activate(r->formId);
                     std::printf("[%6.2f]   (prueba) el jugador activa %s a %.0f unidades: %s\n", view.t, edid.c_str(),
                                 std::hypot(it[0] - me[0], it[1] - me[1]), ok ? "sí" : "NO");
+                }
+            for (float& when : standUps)
+                if (when >= 0 && view.t >= when) {
+                    when = -1;
+                    float me[3] = {0, 0, 0};
+                    world.refPos(QuestRuntime::kPlayerRef, me);
+                    world.standUp();
+                    me[0] += 80;
+                    world.setPlayerPos(me, 0);
+                    std::printf("[%6.2f]   (prueba) el jugador se levanta: sentado %d\n", view.t, world.sitting(QuestRuntime::kPlayerRef) ? 1 : 0);
                 }
             if (race) race->tick(step);
             if (stage) {

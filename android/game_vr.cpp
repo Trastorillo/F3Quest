@@ -474,6 +474,10 @@ bool GameVr::requested() const { return d->db != nullptr; }
 
 bool GameVr::menuOpen() const { return d->world && d->world->menuOpen(); }
 
+void GameVr::standUp() {
+    if (d->world) d->world->standUp();
+}
+
 bool GameVr::movementLocked() const {
     // Hasta salir del Refugio: ahí los guiones siempre los devuelven (f3info partida). Fuera aún no está comprobado,
     // y quedarse clavado es peor que poder andar durante una escena.

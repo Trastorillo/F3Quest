@@ -80,6 +80,7 @@ public:
     void draw(const float eyeVp[16]);
 
     bool menuOpen() const;       // hay que elegir: el gatillo y A no abren puertas
+    void standUp();              // el jugador se levanta del mueble (el stick, empujado un rato)
     bool movementLocked() const; // DisablePlayerControls mientras duran CG00 y CG01: el stick no anda
     bool active() const;         // hay partida (el mundo decide qué hacen las puertas)
     // El jugador activa una referencia (puerta, libro...). false: el mundo no hace nada con ella.

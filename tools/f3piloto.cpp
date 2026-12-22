@@ -100,6 +100,7 @@ bool QuestPilot::walk(const float to[3], float stop) {
     me[0] += (to[0] - me[0]) / d * s;
     me[1] += (to[1] - me[1]) / d * s;
     me[2] += (to[2] - me[2]) * std::min(1.0f, s / d);
+    w_.standUp();
     w_.setPlayerPos(me, std::atan2(to[0] - me[0], to[1] - me[1]));
     return false;
 }

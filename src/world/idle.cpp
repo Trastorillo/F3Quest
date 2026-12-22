@@ -295,7 +295,10 @@ bool furnitureSeat(const EsmFile& esm, const GameData& data, uint32_t furniture,
         };
         if (m.id == 17) return other("sitfloordynamicidle.kf", "sitfloorenter.kf", "sitfloorexit.kf");
         if (m.id == 18) return other("dynamicidle_restrainedsit.kf", "restrainedsitenter.kf", "restrainedsitexit.kf");
-        if (m.id == 19) return other("dynamicidle_walllean.kf", "wallfrontentry.kf", "wallfrontexit.kf");
+        if (m.id == 19) {  // la marca mira a la pared (como las de las sillas miran al asiento): la espalda contra ella
+            face += 3.14159265f;
+            return other("dynamicidle_walllean.kf", "wallfrontentry.kf", "wallfrontexit.kf");
+        }
         if (m.id >= 20) return other("", "", "");
         const bool stool = m.id >= 15;
         if (!stool) {

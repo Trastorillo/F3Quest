@@ -161,6 +161,8 @@ public:
     void pressButton(int index);
     // El juego dice dónde está de verdad el jugador (se mueve con el mando)
     void setPlayerPos(const float pos[3], float yaw);
+    // El jugador se levanta del mueble (en las gafas, al empujar el stick un rato)
+    void standUp();
     // La vista ya tiene cargada la celda del jugador (hasta entonces no corren los guiones de objeto)
     void cellReady(bool ready) { cellReady_ = ready; }
     // Exterior: la vista acaba de montar la celda (x, y); el mundo le cuenta lo que ha cambiado en ella
