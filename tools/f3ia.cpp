@@ -8,6 +8,8 @@
 //   --lejos N       a cuántas unidades se pone (1400)
 //   --arma EDID     el enemigo lleva esa arma
 //   --armas         qué arma elige cada persona de la zona, y cuál es la primera de su inventario
+//   --velocidades   a cuánto corre cada criatura de la zona y de dónde sale: lo que avanza su animación, la escala con la
+//                   que se pinta (BNAM de la criatura por XSCL de la referencia) y la que traiga su esqueleto
 //   --da EDID       a los 5 s se le da esa arma (con munición) al enemigo
 //   --huye          el jugador se aleja del enemigo a 250 unidades/s desde que recarga por primera vez
 //   --sin-terreno   el combate no sabe la altura del terreno (como estaba)
@@ -129,7 +131,7 @@ int iaCommand(int argc, char** argv) {
     const int cx = std::atoi(argv[4]), cy = std::atoi(argv[5]);
     float seconds = 60, hour = 10, far = 1400;
     std::string enemy, weapon;
-    bool verbose = false, noTerrain = false, runAway = false, arms = false;
+    bool verbose = false, noTerrain = false, runAway = false, arms = false, speeds = false;
     std::string gift;
     for (int i = 6; i < argc; ++i) {
         const std::string a = argv[i];
@@ -140,6 +142,7 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--arma" && i + 1 < argc) weapon = argv[++i];
         else if (a == "--detalle") verbose = true;
         else if (a == "--armas") arms = true;
+        else if (a == "--velocidades") speeds = true;
         else if (a == "--da" && i + 1 < argc) gift = argv[++i];
         else if (a == "--huye") runAway = true;
         else if (a == "--sin-terreno") noTerrain = true;
@@ -212,6 +215,22 @@ int iaCommand(int argc, char** argv) {
             for (const Placement& p : c->scene.placements) n += p.actor;
             std::printf("celda %d,%d: %zu colocaciones, %d personajes\n", k.first, k.second, c->scene.placements.size(), n);
         }
+    if (speeds) {
+        for (const Combatant& c : combat.combatants()) {
+            if (!c.creature || !c.anims) continue;
+            const Placement& p = c.scene->placements[size_t(c.placement)];
+            const int ri = c.scene->modelRig[size_t(p.model)];
+            float bone = 1;  // escala de los nodos por encima de Bip01, que también estiraría el avance
+            if (ri >= 0) {
+                const NifModel& sk = *c.scene->rigs[size_t(ri)].skeleton;
+                for (int n = sk.findNode("Bip01"); n >= 0; n = sk.nodes[size_t(n)].parent) bone *= sk.nodes[size_t(n)].local.s;
+            }
+            const float v = combat.runSpeed(c);
+            std::printf("  %-30s animación %5.0f u/s, escala %.2f, esqueleto %.2f, SpeedMult %3.0f -> %4.0f u/s = %.1f m/s; alto %.1f m\n",
+                        c.edid.c_str(), c.anims->runSpeed, c.scale, bone, c.speedMult * 100, v, v / 70, c.height / 70);
+        }
+        return 0;
+    }
     if (arms) {
         int people = 0, differ = 0, bare = 0;
         ItemDb items(esm);
