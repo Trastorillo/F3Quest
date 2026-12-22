@@ -43,6 +43,8 @@ const Glyph kFont[] = {
     {';', {0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08}}, {'=', {0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00}},
     {'*', {0x00, 0x04, 0x15, 0x0E, 0x15, 0x04, 0x00}}, {'&', {0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D}},
     {'#', {0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A}},
+    // ¿ y ¡, con su número de Latin-1
+    {'\xBF', {0x04, 0x00, 0x04, 0x08, 0x10, 0x11, 0x0E}}, {'\xA1', {0x04, 0x00, 0x04, 0x04, 0x04, 0x04, 0x04}},
 };
 
 }  // namespace
@@ -66,6 +68,15 @@ std::string plain(const std::string& s) {
             o += base;
         } else if (c < 0x80) {
             o += char(c);
+        } else if (c == 0xC2 && i + 1 < s.size()) {  // ¿ y ¡ tienen dibujo
+            unsigned char d = (unsigned char)s[++i];
+            o += d == 0xBF || d == 0xA1 ? char(d) : d == 0xA0 ? ' ' : '?';
+        } else if (c == 0xBF || c == 0xA1) {  // texto que ya pasó por aquí
+            o += char(c);
+        } else if (c == 0xE2 && i + 2 < s.size() && (unsigned char)s[i + 1] == 0x80) {  // comillas, rayas y puntos
+            unsigned char d = (unsigned char)s[i += 2];
+            if (d == 0xA6) o += "...";
+            else o += d == 0x93 || d == 0x94 ? '-' : d == 0x98 || d == 0x99 ? '\'' : d == 0x9C || d == 0x9D ? '"' : '?';
         } else {
             o += '?';
         }

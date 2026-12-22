@@ -15,6 +15,7 @@
 #include "audio_android.h"
 #include "world/face_anim.h"
 #include "data/esm.h"
+#include "menu_box.h"
 #include "vr_text.h"
 #include "world/game_world.h"
 #include "world/quest.h"
@@ -26,7 +27,7 @@ namespace {
 
 // Lienzos: subtítulos (abajo), menú (al frente) y avisos (arriba)
 constexpr int kSubW = 768, kSubH = 144;
-constexpr int kMenuW = 640, kMenuH = 400;
+constexpr int kMenuW = menubox::kW, kMenuH = menubox::kMinH;  // kMenuH: alto del teclado del nombre
 constexpr int kNoteW = 640, kNoteH = 176;  // hasta 8 líneas por página
 constexpr int kAimW = 640, kAimH = 34;  // nombre de lo que se mira
 constexpr int kSneakW = 256, kSneakH = 34;  // agachado: [ OCULTO ] [ ATENCIÓN ] [ PELIGRO ]
@@ -142,7 +143,7 @@ struct GameVr::Impl : public f3::GameView {
     float subLeft = 0;
     std::string note;
     float noteLeft = 0;
-    int selected = 0;
+    menubox::State box;    // opción elegida, desplazamiento y página del texto
     // Teclado del nombre (ShowNameMenu): letras en filas de 10 y una fila de teclas anchas
     bool naming = false;
     std::string nameText;
@@ -330,7 +331,7 @@ struct GameVr::Impl : public f3::GameView {
             notice(m.title.empty() ? m.text : m.text.empty() ? m.title : m.title + ": " + m.text);
             return;
         }
-        selected = 0;
+        box = {};
         selectLatched = true;  // hay que soltar el botón antes de elegir (no vale el que abrió el menú)
         menuDirty = true;
         anchorSet = false;     // el menú aparece delante de donde se mire
@@ -349,34 +350,14 @@ struct GameVr::Impl : public f3::GameView {
         for (int i = 0; i < n; ++i) subCanvas.text(12, top + 24 + i * 20, lines[size_t(i)], kWhite);
     }
     void drawMenu() {
-        menuCanvas.resize(kMenuW, kMenuH);
+        menuCanvas.resize(kMenuW, menubox::kH);
         if (naming) {
             drawName();
             return;
         }
         if (!world || !world->menuOpen()) return;
         const f3::MessageBox& m = world->menu();
-        menuCanvas.fill(0, 0, kMenuW, kMenuH, kMenuPaper);
-        menuCanvas.fill(0, 0, kMenuW, 3, kInk);
-        menuCanvas.fill(0, kMenuH - 3, kMenuW, kMenuH, kInk);
-        int y = 14;
-        if (!m.title.empty()) {
-            menuCanvas.text(14, y, m.title, kName);
-            y += 26;
-        }
-        for (const std::string& l : vrtext::wrap(vrtext::plain(m.text), kMenuW / 12 - 2)) {
-            if (y > kMenuH - 40 - int(m.buttons.size()) * 30) break;
-            menuCanvas.text(14, y, l, kWhite);
-            y += 20;
-        }
-        y = std::max(y + 10, kMenuH - 36 - int(m.buttons.size()) * 30);
-        for (size_t i = 0; i < m.buttons.size(); ++i) {
-            bool sel = int(i) == selected;
-            if (sel) menuCanvas.fill(8, y - 4, kMenuW - 8, y + 20, kInk);
-            menuCanvas.text(20, y, vrtext::plain(m.buttons[i]).substr(0, size_t(kMenuW / 12 - 4)), sel ? kMenuPaper : kInk);
-            y += 30;
-        }
-        menuCanvas.text(14, kMenuH - 22, "STICK: ELEGIR   A O GATILLO: ACEPTAR", kInk);
+        menubox::draw(menuCanvas, m.title, m.text, m.buttons, box);
     }
     void drawNote() {
         noteCanvas.resize(kNoteW, kNoteH);
@@ -539,7 +520,7 @@ f3::GameWorld* GameVr::world() { return d->world.get(); }
 void GameVr::initGl() {
     if (d->gl) return;
     d->subPanel.init(kSubW, kSubH);
-    d->menuPanel.init(kMenuW, kMenuH);
+    d->menuPanel.init(kMenuW, menubox::kH);
     d->notePanel.init(kNoteW, kNoteH);
     d->aimPanel.init(kAimW, kAimH);
     d->aimCanvas.resize(kAimW, kAimH);
@@ -548,7 +529,7 @@ void GameVr::initGl() {
     d->sneakCanvas.resize(kSneakW, kSneakH);
     d->sneakPanel.upload(d->sneakCanvas);
     d->subCanvas.resize(kSubW, kSubH);
-    d->menuCanvas.resize(kMenuW, kMenuH);
+    d->menuCanvas.resize(kMenuW, menubox::kH);
     d->noteCanvas.resize(kNoteW, kNoteH);
     d->subPanel.upload(d->subCanvas);
     d->menuPanel.upload(d->menuCanvas);
@@ -645,12 +626,19 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
         int n = int(w.menu().buttons.size());
         bool up = in.stickY > 0.6f, down = in.stickY < -0.6f;
         if ((up || down) && !s.stickLatched && n > 0) {
-            s.selected = (s.selected + (down ? 1 : n - 1)) % n;
+            s.box.selected = (s.box.selected + (down ? 1 : n - 1)) % n;
             s.menuDirty = true;
         }
         s.stickLatched = up || down;
+        // Texto por páginas (si no cabe entero): stick a los lados
+        const bool left = in.stickX < -0.6f && !up && !down, right = in.stickX > 0.6f && !up && !down;
+        if ((left || right) && !s.stickXLatched && s.box.pages > 1) {
+            s.box.page = std::clamp(s.box.page + (right ? 1 : -1), 0, s.box.pages - 1);
+            s.menuDirty = true;
+        }
+        s.stickXLatched = left || right;
         if (in.select && !s.selectLatched) {
-            w.pressButton(s.selected);
+            w.pressButton(s.box.selected);
             s.menuDirty = true;
         }
     }
@@ -710,7 +698,9 @@ void GameVr::draw(const float eyeVp[16]) {
         s.aimPanel.draw(mvp);
     }
     if (s.naming || (s.world->menuOpen() && !s.world->menu().buttons.empty())) {
-        s.panelModel(0.9f, 0.9f * kMenuH / kMenuW, 1.2f, -0.05f, model);
+        // El teclado del nombre solo usa la parte alta del lienzo: se baja para que quede centrado
+        const float dy = s.naming ? -0.05f - 0.45f * float(menubox::kH - kMenuH) / kMenuW : -0.05f;
+        s.panelModel(0.9f, 0.9f * menubox::kH / kMenuW, 1.2f, dy, model);
         mul(eyeVp, model, mvp);
         s.menuPanel.draw(mvp);
     }

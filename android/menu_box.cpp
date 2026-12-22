@@ -1,0 +1,98 @@
+#include "menu_box.h"
+
+#include <algorithm>
+
+namespace menubox {
+namespace {
+
+const uint8_t kPaper[4] = {6, 28, 12, 235};
+const uint8_t kInk[4] = {60, 255, 120, 255};
+const uint8_t kTitle[4] = {255, 220, 120, 255};
+const uint8_t kWhite[4] = {235, 235, 235, 255};
+
+constexpr int kLine = 20, kGap = 10;       // alto de línea y separación entre opciones
+constexpr int kTop = 14, kFoot = 34;       // márgenes: arriba, y abajo con la ayuda
+constexpr int kTextCols = kW / 12 - 3;
+constexpr int kButtonCols = (kW - 20 - 30) / 12;  // a la derecha queda sitio para las flechas
+
+// Flecha de "hay más", con la punta arriba o abajo
+void arrow(vrtext::Canvas& c, int x, int y, bool up) {
+    for (int i = 0; i < 7; ++i) {
+        const int half = up ? i : 6 - i;
+        c.fill(x - half, y + i, x + half + 1, y + i + 1, kInk);
+    }
+}
+
+}  // namespace
+
+void draw(vrtext::Canvas& c, const std::string& title, const std::string& text,
+          const std::vector<std::string>& buttons, State& s) {
+    c.resize(kW, kH);
+    const std::vector<std::string> head = vrtext::wrap(vrtext::plain(title), kTextCols);
+    const std::vector<std::string> body = vrtext::wrap(vrtext::plain(text), kTextCols);
+    std::vector<std::vector<std::string>> opts;
+    std::vector<int> at;  // y de cada opción dentro de la lista
+    int listH = 0;
+    for (const std::string& b : buttons) {
+        opts.push_back(vrtext::wrap(vrtext::plain(b), kButtonCols));
+        if (opts.back().empty()) opts.back().push_back("");
+        at.push_back(listH);
+        listH += int(opts.back().size()) * kLine + kGap;
+    }
+
+    // Reparto del alto. Si no cabe todo, el texto cede hasta quedarse con un tercio y las opciones se desplazan
+    const int headH = head.empty() ? 0 : int(head.size()) * kLine + 6;
+    const int room = kH - kTop - kFoot - headH - kGap;
+    int bodyH = int(body.size()) * kLine;
+    if (bodyH + listH > room) bodyH = std::min(bodyH, std::max(room - listH, room / 3));
+    const int bodyLines = bodyH / kLine;
+    bodyH = bodyLines * kLine;
+    const int viewH = std::min(listH, room - bodyH);
+    const int h = std::clamp(kTop + headH + bodyH + kGap + viewH + kFoot, kMinH, kH);
+    const int y0 = (kH - h) / 2, y1 = y0 + h;
+
+    c.fill(0, y0, kW, y1, kPaper);
+    c.fill(0, y0, kW, y0 + 3, kInk);
+    c.fill(0, y1 - 3, kW, y1, kInk);
+    int y = y0 + kTop;
+    for (const std::string& l : head) {
+        c.text(14, y, l, kTitle);
+        y += kLine;
+    }
+    if (!head.empty()) y += 6;
+
+    s.pages = bodyLines > 0 ? std::max(1, (int(body.size()) + bodyLines - 1) / bodyLines) : 1;
+    s.page = std::clamp(s.page, 0, s.pages - 1);
+    for (int i = 0; i < bodyLines && s.page * bodyLines + i < int(body.size()); ++i)
+        c.text(14, y + i * kLine, body[size_t(s.page * bodyLines + i)], kWhite);
+
+    // Opciones: se ven enteras las que caben desde first; la elegida, siempre
+    const int n = int(opts.size()), top = y1 - kFoot - viewH, bottom = top + viewH;
+    if (n > 0) {
+        s.selected = std::clamp(s.selected, 0, n - 1);
+        s.first = std::clamp(s.first, 0, s.selected);
+        auto endOf = [&](int i) { return at[size_t(i)] + int(opts[size_t(i)].size()) * kLine + kGap; };
+        while (s.first < s.selected && endOf(s.selected) - at[size_t(s.first)] > viewH) ++s.first;
+        while (s.first > 0 && listH - at[size_t(s.first - 1)] <= viewH) --s.first;  // sin hueco al final
+        int last = s.first;
+        for (int i = s.first; i < n; ++i) {
+            if (i > s.first && endOf(i) - at[size_t(s.first)] > viewH) break;
+            last = i;
+            const bool sel = i == s.selected;
+            int oy = top + at[size_t(i)] - at[size_t(s.first)] + kGap / 2;
+            if (sel) c.fill(8, oy - 5, kW - 8, std::min(bottom, oy + int(opts[size_t(i)].size()) * kLine + 1), kInk);
+            for (const std::string& l : opts[size_t(i)]) {
+                if (oy + 14 > bottom) break;
+                c.text(20, oy, l, sel ? kPaper : kInk);
+                oy += kLine;
+            }
+        }
+        if (s.first > 0) arrow(c, kW / 2, top - 8, true);
+        if (last + 1 < n) arrow(c, kW / 2, bottom + 1, false);
+    }
+    std::string help = "STICK: ELEGIR   A O GATILLO: ACEPTAR";
+    if (s.pages > 1) help += "   < " + std::to_string(s.page + 1) + "/" + std::to_string(s.pages) + " >";
+    c.text(14, y1 - 22, help, kInk);
+}
+
+}  // namespace menubox
