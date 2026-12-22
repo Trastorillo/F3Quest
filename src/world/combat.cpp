@@ -374,6 +374,8 @@ bool CombatWorld::groundAt(float x, float y, float zTop, float zBottom, float& z
         float g;
         if (a.cw && a.cw->groundHeight(x, y, zTop, zBottom, g) && (!any || g > z)) z = g, any = true;
     }
+    float h;
+    if (terrain && exterior_ && terrain(x, y, h) && h <= zTop && h >= zBottom && (!any || h > z)) z = h, any = true;
     return any;
 }
 

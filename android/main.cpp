@@ -2623,6 +2623,9 @@ void initSystems(App& app) {
         if (up) app.combat.addArea(&sc, &cw);
         else app.combat.removeArea(&sc);
     };
+    app.combat.combat()->terrain = [&app](float x, float y, float& z) {
+        return app.exterior.active() && app.exterior.terrainHeight(x, y, z);
+    };
     app.exterior.actorPose = [&app](const f3::CellScene& sc, int pi, std::vector<f3::NifXform>& w) {
         if (!app.combat.actorPose(&sc, pi, w)) {
             const f3::Placement& p = sc.placements[size_t(pi)];

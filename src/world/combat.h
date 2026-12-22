@@ -175,6 +175,9 @@ public:
     // Exterior: varias celdas a la vez. Se quita cada una antes de soltarla.
     void addArea(CellScene* scene, CollisionWorld* cw);
     void removeArea(const CellScene* scene);
+    // Altura del terreno en (x, y). En el exterior el terreno no está en la colisión de las celdas (es un campo de
+    // alturas): sin esto, en campo abierto nadie tiene suelo y no puede dar un paso.
+    std::function<bool(float x, float y, float& z)> terrain;
     // Reloj de las animaciones de la escena (el de main.cpp) para las poses de reposo
     void setAnimTime(float t) { animTime_ = t; }
     // Antes de tick, cada fotograma

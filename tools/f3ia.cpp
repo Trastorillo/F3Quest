@@ -7,6 +7,7 @@
 //                   velocidad corre y cuánto anda mientras recarga
 //   --lejos N       a cuántas unidades se pone (1400)
 //   --arma EDID     el enemigo lleva esa arma
+//   --sin-terreno   el combate no sabe la altura del terreno (como estaba)
 // Sin --enemigo dice, por anillo de celdas (0: la del jugador), cuántos personajes hay y cuántos han actuado, y lo que
 // cuestan los paquetes y el combate por fotograma.
 #include <algorithm>
@@ -123,7 +124,7 @@ int iaCommand(int argc, char** argv) {
     const int cx = std::atoi(argv[4]), cy = std::atoi(argv[5]);
     float seconds = 60, hour = 10, far = 1400;
     std::string enemy, weapon;
-    bool verbose = false;
+    bool verbose = false, noTerrain = false;
     for (int i = 6; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--segundos" && i + 1 < argc) seconds = float(std::atof(argv[++i]));
@@ -132,6 +133,7 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--lejos" && i + 1 < argc) far = float(std::atof(argv[++i]));
         else if (a == "--arma" && i + 1 < argc) weapon = argv[++i];
         else if (a == "--detalle") verbose = true;
+        else if (a == "--sin-terreno") noTerrain = true;
         else return 2;
     }
     std::string err;
@@ -156,6 +158,7 @@ int iaCommand(int argc, char** argv) {
     if (!character.load(&err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     TimedCombat combat(esm, gd);
     if (verbose) combat.log = [&](const std::string& s) { view.log(s); };
+    if (!noTerrain) combat.terrain = [&](float x, float y, float& z) { return view.terrain(x, y, z); };
     GameWorld world(esm, db, view);
     character.attachQuests(&db, &world.objectivesShown(), &world.objectivesDone());
     GameHooks h;
