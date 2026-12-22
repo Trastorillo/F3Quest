@@ -371,6 +371,7 @@ public:
     uint32_t refOwner(uint32_t ref) override;
     uint32_t cellOwnerData(uint32_t cell) override;
     bool cellPublicData(uint32_t cell) override;
+    bool cellShut(uint32_t cell) override;
     std::vector<uint32_t> onlookers() override;
     double hourNow() override { return hour(); }
     void attackPlayer(uint32_t actor) override;

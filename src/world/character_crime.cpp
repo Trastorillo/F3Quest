@@ -4,9 +4,8 @@
 // (character_crime.h; GameWorld lo da en world_crime.cpp).
 //
 // Los valores salen de los GMST del ESM cuando los hay (fKarmaModStealing, fPickPocket*, fSneakMaxDistance,
-// fSneakSkillMult, fKarmaModKillingEvilActor). Lo demás es nuestro: cuándo un sitio con dueño es allanamiento (de
-// noche, de 22 a 6, o si se ha entrado forzando una cerradura), los tres avisos, la recompensa que enfada a la
-// facción (500) y el karma por matar a alguien bueno o neutral.
+// fSneakSkillMult, fKarmaModKillingEvilActor). Lo demás es nuestro: los tres avisos, la recompensa que enfada a la
+// facción (500) y el karma por matar a alguien bueno o neutral. Cuándo una celda es allanamiento: world_doors.cpp.
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -244,8 +243,6 @@ bool CharacterSystem::pickpocket(uint32_t actor) {
     return true;
 }
 
-void CharacterSystem::lockOpened(uint32_t) { sinceLock_ = 0; }
-
 // ---------------------------------------------------------------- matar
 
 void CharacterSystem::actorKilled(uint32_t ref, uint32_t killer) {
@@ -384,7 +381,6 @@ double CharacterSystem::crimeCall(const std::string& fn, uint32_t self, uint32_t
 // ---------------------------------------------------------------- allanamiento
 
 void CharacterSystem::tickCrime(float dt) {
-    sinceLock_ += dt;
     noise_ = std::max(0.0f, noise_ - dt);
     sandman_ = std::max(0.0f, sandman_ - dt);
     cannibal_ = std::max(0.0f, cannibal_ - dt);
@@ -397,14 +393,14 @@ void CharacterSystem::tickCrime(float dt) {
         lastCell_ = cell;
         warning_ = seenSecs_ = 0;
         trespassing_ = false;
-        lockedCell_ = sinceLock_ < 30 ? cell : 0;  // acaba de forzar la puerta por la que ha entrado
     }
     auto ow = crime_.cellOwner.find(cell);
     const uint32_t owner = ow != crime_.cellOwner.end() ? ow->second : cw->cellOwnerData(cell);
     auto pu = crime_.cellPublic.find(cell);
     const bool pub = pu != crime_.cellPublic.end() ? pu->second : cw->cellPublicData(cell);
-    const double h = cw->hourNow();
-    const bool restricted = owner && !isMine(owner) && (lockedCell_ == cell || (!pub && (h >= 22 || h < 6)));
+    // Con dueño y sin ser pública, solo se puede estar si sus puertas con llave las ha abierto quien puede (los
+    // tenderos, con sus paquetes a su hora): no hay un horario fijo
+    const bool restricted = owner && !isMine(owner) && !pub && cw->cellShut(cell);
     if (!restricted) {
         trespassing_ = false;
         warning_ = seenSecs_ = 0;

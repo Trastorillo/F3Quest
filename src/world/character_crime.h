@@ -19,6 +19,7 @@ public:
     virtual uint32_t refOwner(uint32_t ref) = 0;       // XOWN o SetOwnership (NPC_ o FACT); 0 de nadie
     virtual uint32_t cellOwnerData(uint32_t cell) = 0; // XOWN de la celda en el ESM
     virtual bool cellPublicData(uint32_t cell) = 0;    // DATA 0x20: sitio público
+    virtual bool cellShut(uint32_t cell) = 0;          // alguna puerta con destino cerrada con llave, o forzada
     // Personajes vivos y despiertos de la celda del jugador que no son de los suyos y tienen línea de vista hasta él
     virtual std::vector<uint32_t> onlookers() = 0;
     virtual double hourNow() = 0;

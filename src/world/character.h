@@ -160,7 +160,6 @@ public:
     // Un delito: cuenta, karma, recompensa y quien lo ve (si va con el dueño) ataca. victim: a quién (0 nadie);
     // seenBy: testigo seguro (al que se le roba del bolsillo)
     void commitCrime(Crime c, uint32_t owner, uint32_t victim, int value, uint32_t seenBy = 0);
-    void lockOpened(uint32_t ref);            // con la ganzúa: lo que hay detrás es allanamiento
     // Elegir entre lo que dan las ventajas al activar (Mister Sandman, Caníbal) y lo de siempre
     std::vector<std::string> activationChoices() const;
     void chooseActivation(int index);         // la última es lo de siempre
@@ -317,10 +316,10 @@ private:
     // Lo que no se guarda
     CrimeWorld* crimeWorld_ = nullptr;
     const void* crimeQuery_ = nullptr;
-    float crimeTimer_ = 0, noise_ = 0, sandman_ = 0, cannibal_ = 0, sinceLock_ = 1e9f;
+    float crimeTimer_ = 0, noise_ = 0, sandman_ = 0, cannibal_ = 0;
     int warning_ = 0, seenSecs_ = 0;
     bool trespassing_ = false;
-    uint32_t lastCell_ = 0, lockedCell_ = 0;
+    uint32_t lastCell_ = 0;
     std::set<uint32_t> pickpocketing_;
     std::set<uint32_t> attackedMe_;  // le han atacado (o se les ha mandado): matarlos no es asesinato
     std::set<uint32_t> assaulted_;   // ya se contó la agresión (una por personaje)

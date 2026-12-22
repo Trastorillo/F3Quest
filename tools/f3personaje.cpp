@@ -147,6 +147,15 @@ int delitosTest(const EsmFile& esm) {
         cs.takeNotices();
         return true;
     };
+    // Sale (el tendero no cierra con el jugador dentro) y vuelve a entrar con la ganzúa
+    auto breakIn = [&] {
+        world.crossDoor(0x00003A43);
+        run(1);
+        world.lockPicked(0x00003A1D);
+        const bool in = world.useTeleportDoor(0x00003A1D);
+        run(1);
+        return in;
+    };
     if (!start(12)) { std::printf("no se empieza en Craterside Supply\n"); return 1; }
     std::printf("== Craterside Supply a las %.1f\n", world.hour());
     for (uint32_t a : world.actorsHere()) std::printf("    hay %s%s\n", world.editorIdOf(a).c_str(), world.isDead(a) ? " (muerto)" : "");
@@ -198,7 +207,7 @@ int delitosTest(const EsmFile& esm) {
         }
     }
     // Allanamiento: la tienda de noche
-    if (!start(23.5)) return 1;
+    if (!start(23.5) || !breakIn()) return 1;
     world.setPlayerSneaking(false);
     int maxLevel = 0;
     for (int s = 0; s < 20; ++s) {
@@ -208,7 +217,7 @@ int delitosTest(const EsmFile& esm) {
     notices();
     check("de noche es allanamiento", world.crimeFunction("IsTrespassing", P, 0, 0, 0, 0) == 1, "aviso " + std::to_string(maxLevel));
     check("tres avisos y delito", maxLevel == 3 && cs.minorCrimes() == 1, std::to_string(cs.minorCrimes()));
-    if (!start(23.5)) return 1;
+    if (!start(23.5) || !breakIn()) return 1;
     world.crimeFunction("SetCellPublicFlag", 0, world.playerCellId(), 0, 0, 1);
     run(6);
     check("SetCellPublicFlag: ya no", world.crimeFunction("IsTrespassing", P, 0, 0, 0, 0) == 0);

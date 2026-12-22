@@ -324,7 +324,6 @@ void CharacterMenus::inputLock(MenuInput in, const Row* row) {
     if (row->index == 1) {  // forzarla por las bravas: o se abre, o se rompe
         if (cs_.random() * 100 < std::clamp(30 + (skill - level_) * 0.7, 10.0, 95.0)) {
             if (w) w->lockPicked(container_);
-            cs_.lockOpened(container_);
         } else {
             if (w) w->lockBroken(container_);
             cs_.tell("La has roto");
@@ -336,7 +335,6 @@ void CharacterMenus::inputLock(MenuInput in, const Row* row) {
     const double sweet = 4 + std::max(0.0, skill - level_) * 0.12, d = std::abs(pin_ - target_);
     if (d <= sweet) {
         if (w) w->lockPicked(container_);
-        cs_.lockOpened(container_);
         cs_.tell("Cerradura abierta");
         cs_.closeMenu();
         return;

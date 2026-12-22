@@ -3,6 +3,8 @@
 //     Megatón, la de dentro) y vale para los dos lados.
 //   - Los dueños abren y cierran con sus paquetes (PKDT): al empezar, mientras están en el sitio o al acabar. Moira
 //     abre la tienda de 8 a 20 y el resto del día la tiene cerrada.
+//   - Una celda con dueño que no es pública es allanamiento mientras alguna de sus puertas con cerradura siga cerrada,
+//     o si la abrió el jugador con la ganzúa.
 #include <algorithm>
 #include <cmath>
 
@@ -37,6 +39,15 @@ std::vector<uint32_t> GameWorld::loadDoorsOf(uint32_t cell) {
     for (const DoorLink& l : g->second)
         if (const RefState* s = ref(l.door); s && s->enabled && !s->inaccessible && cellOf(*s) == cell) out.push_back(l.door);
     return out;
+}
+
+bool GameWorld::cellShut(uint32_t cell) {
+    if (!cell || cell == x_.guestCell) return false;
+    for (uint32_t d : loadDoorsOf(cell)) {
+        const uint32_t l = lockRef(d);
+        if (ref(l)->locked || x_.pickedLocks.count(l)) return true;
+    }
+    return false;
 }
 
 // Las cerraduras que ese personaje maneja desde una celda: las suyas (o de su facción). Las que no son de nadie, solo

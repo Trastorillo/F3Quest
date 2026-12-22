@@ -326,7 +326,7 @@ bool CharacterSystem::load(SaveReader& r) {
     attackedMe_.clear();
     warning_ = seenSecs_ = 0;
     trespassing_ = false;
-    lastCell_ = lockedCell_ = 0;
+    lastCell_ = 0;
     dead_ = false;  // se ha cargado otra: ya no está muerto
     deathLeft_ = deathTime_ = 0;
     return r.ok();
