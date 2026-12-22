@@ -257,7 +257,12 @@ void main() {
             if (uHasGlare == 1) {
                 vec2 g = p / 0.5 * 0.5 + 0.5;
                 if (all(greaterThan(g, vec2(0.0))) && all(lessThan(g, vec2(1.0))))
-                    c += texture(uGlareTex, g).rgb * uSunColor * 0.5 * uSunVis;
+                {
+                    // El brillo va por su alfa: fuera del halo el color de la textura no es negro (rosa en
+                    // sunglare.dds) y se veía un cuadrado alrededor del sol
+                    vec4 gt = texture(uGlareTex, g);
+                    c += gt.rgb * gt.a * uSunColor * 0.5 * uSunVis;
+                }
             }
             vec2 q = p / 0.12 * 0.5 + 0.5;
             if (all(greaterThan(q, vec2(0.0))) && all(lessThan(q, vec2(1.0)))) {
