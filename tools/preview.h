@@ -14,6 +14,8 @@ struct PreviewCamera {
     float heading;   // radianes, sentido horario desde +Y (como el juego)
     float pitch = 0; // radianes, positivo hacia arriba
     float fovDeg = 90;
+    float exposure = 1;      // exposición automática (world/exposure.h): multiplica la imagen
+    float emissiveMult = 1;  // lo que emite luz, por el multiplicador de la imagen de la celda
 };
 
 // images: una por scene.textures (puede faltar alguna: ancho 0)

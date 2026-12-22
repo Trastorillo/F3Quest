@@ -24,8 +24,10 @@ inline float lightShoulder(float l) {
 }
 
 // emissive: el color propio del material (NiMaterialProperty), que el juego suma a la luz
+// gain: la exposición automática (world/exposure.h), en lineal. Se aplica a la suma antes del tope suave, para que
+// lo que ya estaba muy iluminado no se queme
 inline void pixelLight(const CellScene& sc, const Placement& p, const float world[3], const float n[3],
-                       const float emissive[3], float out[3]) {
+                       const float emissive[3], float out[3], float gain = 1) {
     float nd = n[0] * sc.directionalDir[0] + n[1] * sc.directionalDir[1] + n[2] * sc.directionalDir[2];
     nd = nd > 0 ? nd : 0;
     for (int k = 0; k < 3; ++k) out[k] = sc.ambientG[k] + sc.directionalG[k] * nd + emissive[k];
@@ -40,7 +42,8 @@ inline void pixelLight(const CellScene& sc, const Placement& p, const float worl
         if (nl <= 0) continue;
         for (int k = 0; k < 3; ++k) out[k] += L.colorG[k] * att * nl;
     }
-    for (int k = 0; k < 3; ++k) out[k] = std::pow(lightShoulder(out[k]), 2.2f);
+    const float g = gain == 1 ? 1.0f : std::pow(gain, 1.0f / 2.2f);
+    for (int k = 0; k < 3; ++k) out[k] = std::pow(lightShoulder(out[k] * g), 2.2f);
 }
 
 // Niebla de la celda: 1 - ((lejos - d) / (lejos - cerca)) ^ potencia, entre 0 y 1 (igual que el exterior;

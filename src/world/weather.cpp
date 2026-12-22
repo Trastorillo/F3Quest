@@ -477,6 +477,18 @@ bool loadImageSpace(const EsmFile& esm, uint32_t imgs, ImageSpace& out) {
             v[k] = rdf(s.data + (at + k) * 4);
             if (!std::isfinite(v[k])) v[k] = 0;
         }
+        if (s.size >= 28) {
+            float h[7];
+            for (int k = 0; k < 7; ++k) {
+                h[k] = rdf(s.data + k * 4);
+                if (!std::isfinite(h[k])) h[k] = 0;
+            }
+            out.eyeAdapt = h[0];
+            out.emissiveMult = std::clamp(h[3], 0.0f, 10.0f);
+            out.targetLum = std::max(0.0f, h[4]);
+            out.upperLumClamp = std::max(0.0f, h[5]);
+            out.brightScale = std::max(0.0f, h[6]);
+        }
         out.saturation = std::max(0.0f, v[0]);
         out.contrastLum = v[1];
         out.contrast = v[2];

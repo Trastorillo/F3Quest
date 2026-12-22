@@ -188,6 +188,9 @@ private:
 struct ImageSpace {
     float saturation = 1, contrastLum = 0.5f, contrast = 1, brightness = 1;
     float tint[4] = {1, 1, 1, 0};
+    // HDR (el principio del DNAM): adaptación del ojo, multiplicador de lo que emite luz, luminosidad objetivo y su
+    // techo, brillo. 0 en target: sin datos de HDR
+    float eyeAdapt = 0.3f, emissiveMult = 1, targetLum = 0, upperLumClamp = 1, brightScale = 1;
 };
 bool loadImageSpace(const EsmFile& esm, uint32_t imgs, ImageSpace& out);
 

@@ -260,7 +260,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                     if (gSky) {
                                         for (int k = 0; k < 3; ++k) {
                                             float l = b[0] * P[0]->lit[k] + b[1] * P[1]->lit[k] + b[2] * P[2]->lit[k];
-                                            c[k] = c[k] * l + c[k] * s.emissive[k];
+                                            c[k] = c[k] * l + c[k] * s.emissive[k] * cam.emissiveMult;
                                         }
                                     } else {
                                         float wp[3], nn[3], l[3], len = 0;
@@ -271,7 +271,9 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         }
                                         len = std::sqrt(len) + 1e-9f;
                                         for (float& q : nn) q /= len;
-                                        pixelLight(scene, pl, wp, nn, s.emissive, l);
+                                        const float em[3] = {s.emissive[0] * cam.emissiveMult, s.emissive[1] * cam.emissiveMult,
+                                                             s.emissive[2] * cam.emissiveMult};
+                                        pixelLight(scene, pl, wp, nn, em, l, cam.exposure);
                                         for (int k = 0; k < 3; ++k) c[k] *= l[k];
                                     }
                                 }

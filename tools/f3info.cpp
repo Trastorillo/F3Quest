@@ -25,6 +25,8 @@
 #include "world/cell.h"
 #include "world/actor.h"
 #include "world/collision.h"
+#include "world/exposure.h"
+#include "world/weather.h"
 #include "world/facegen.h"
 #include "world/player_body.h"
 
@@ -321,6 +323,20 @@ int main(int argc, char** argv) {
         } else if (argc > 8)
             for (int i = 0; i < 3; ++i) cam.pos[i] += float(std::atof(argv[6 + i]));
         if (argc > 9) cam.pitch = float(std::atof(argv[9])) * 3.14159265f / 180;
+        // Exposición automática y brillo de lo que emite luz, como en las gafas (--sin-hdr: sin ellos)
+        bool hdr = true;
+        for (int i = 5; i < argc; ++i) hdr = hdr && std::string(argv[i]) != "--sin-hdr";
+        ImageSpace is;
+        if (hdr && sc.imageSpace && loadImageSpace(esm, sc.imageSpace, is) && is.targetLum > 0) {
+            CollisionWorld cw;
+            cw.build(sc);
+            AutoExposure ae;
+            const float lum = sceneLuminance(sc, cw, cam.pos, cam.heading);
+            cam.exposure = ae.update(lum, 0, is.targetLum, is.eyeAdapt, kMaxExposure);
+            cam.emissiveMult = is.emissiveMult;
+            std::printf("exposición: luminosidad %.3f, objetivo %.2f -> x%.2f; lo que emite luz x%.1f\n", lum, is.targetLum,
+                        cam.exposure, cam.emissiveMult);
+        }
         std::printf("cámara (%.0f, %.0f, %.0f) rumbo %.1f (inicio %.1f)\n", cam.pos[0], cam.pos[1], cam.pos[2], cam.heading * 180 / 3.14159265f, sc.spawnYaw * 180 / 3.14159265f);
         if (!renderPreview(sc, imgs, cam, 1280, 720, argv[4])) { std::fprintf(stderr, "no se pudo escribir\n"); return 1; }
         std::printf("%s (%.1f s)\n", argv[4], secs());

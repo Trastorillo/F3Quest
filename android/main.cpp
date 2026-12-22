@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <chrono>
 #include <cctype>
@@ -33,6 +34,7 @@
 #include "data/game_files.h"
 #include "world/actor.h"
 #include "world/cell.h"
+#include "world/exposure.h"
 #include "world/character.h"
 #include "world/combat.h"
 #include "world/game_world.h"
@@ -188,6 +190,7 @@ uniform int uLightCount;
 uniform highp vec3 uLightPos[8];
 uniform vec3 uLightColor[8];
 uniform highp float uLightRadius[8];
+uniform float uExposureG;  // exposición automática (world/exposure.h), ya pasada a gamma: multiplica a la suma
 vec3 cellLight(vec3 emissive) {
     vec3 n = normalize(vNrm);
     vec3 lit = uAmbient + uDirColor * max(dot(n, uDirVec), 0.0) + emissive;
@@ -201,6 +204,7 @@ vec3 cellLight(vec3 emissive) {
         if (nl <= 0.0) continue;
         lit += uLightColor[i] * att * nl;
     }
+    lit *= uExposureG;
     // Tope suave por encima de 1 (kLightMax = 1,6) y a lineal
     vec3 over = max(lit - 1.0, 0.0);
     lit = min(max(lit, 0.0), vec3(1.0)) + 0.6 * (1.0 - exp(-over / 0.6));
@@ -324,7 +328,15 @@ struct App {
     GLuint program = 0;
     GLint uMvp = -1, uModel = -1, uTex = -1, uHasTex = -1, uUnlit = -1, uAlphaRef = -1, uMatAlpha = -1, uEmissive = -1;
     GLint uSkinned = -1, uBones = -1;
-    GLint uEye = -1, uFogColor = -1, uFog = -1, uAdditive = -1, uCine = -1, uGrade = -1;
+    GLint uEye = -1, uFogColor = -1, uFog = -1, uAdditive = -1, uCine = -1, uGrade = -1, uExposureG = -1;
+    // Exposición automática de los interiores y brillo de lo que emite luz (de la IMGS de la celda). Se mide cada
+    // kExposureEvery fotogramas con unos rayos (world/exposure.h), el mismo valor para los dos ojos. Se quita con un
+    // fichero "sin_exposicion" en Android/data/io.f3quest/files
+    f3::AutoExposure exposure;
+    bool exposureOff = false;
+    int exposureFrame = 0;
+    float frameDt = 0;
+    float exposureDt = 0, emissiveMult = 1, imgTarget = 0, imgAdapt = 0.3f;
     // Imagen de la celda interior (IMGS: la XCIM de la celda o la de SetCellImageSpace)
     std::map<std::string, uint32_t> cellImageSpace;  // EditorID de la celda en minúsculas -> IMGS
     std::string gradeCell;
@@ -694,6 +706,13 @@ std::string saveDir(const App& app) {
 }
 
 std::vector<std::pair<std::string, std::string>> saveListAtStart(App& app) {
+    // Exposición automática: se quita con un fichero "sin_exposicion" en Android/data/io.f3quest/files
+    if (const char* ext = app.android->activity->externalDataPath) {
+        FILE* f = std::fopen((std::string(ext) + "/sin_exposicion").c_str(), "rb");
+        app.exposureOff = f != nullptr;
+        if (f) std::fclose(f);
+        LOGI("exposición automática: %s", app.exposureOff ? "quitada" : "puesta");
+    }
     app.game.setSaveDir(saveDir(app));
     return app.game.saveList();
 }
@@ -1313,6 +1332,7 @@ bool initXr(App& app) {
     app.uFogColor = glGetUniformLocation(app.program, "uFogColor");
     app.uFog = glGetUniformLocation(app.program, "uFog");
     app.uCine = glGetUniformLocation(app.program, "uCine");
+    app.uExposureG = glGetUniformLocation(app.program, "uExposureG");
     app.uGrade = glGetUniformLocation(app.program, "uGrade");
     glUseProgram(app.program);  // sin imagen hasta que se diga (a 0 se vería todo negro)
     glUniform4f(app.uCine, 1, 0.5f, 1, 1);
@@ -1794,6 +1814,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
 
     float dt = app.lastTime ? float(double(now - app.lastTime) * 1e-9) : 0.0f;
     app.lastTime = now;
+    app.frameDt = dt;
     if (dt > 0.1f) dt = 0.1f;
     app.animTime += app.systemsUp ? dt * app.combat.timeScale() : dt;  // V.A.T.S. para o frena el mundo
     if (app.exterior.active()) app.exterior.animate(dt);
@@ -2056,6 +2077,10 @@ void setImageSpace(App& app) {
                  cell.c_str(), imgs, is.saturation, is.contrast, is.contrastLum, is.brightness, is.tint[0], is.tint[1],
                  is.tint[2], is.tint[3]);
         else is = f3::ImageSpace{};
+        app.emissiveMult = app.exposureOff ? 1.0f : std::max(1.0f, is.emissiveMult);
+        app.imgTarget = app.exposureOff ? 0.0f : is.targetLum;
+        app.imgAdapt = is.eyeAdapt;
+        app.exposure.reset();  // otra sala: se mide de golpe
         constexpr float kHalf = 0.5f;
         app.imgCine[0] = std::min(1.5f, is.saturation);
         app.imgCine[1] = std::min(0.6f, std::max(0.1f, is.contrastLum));
@@ -2069,6 +2094,27 @@ void setImageSpace(App& app) {
     }
     glUniform4fv(app.uCine, 1, app.imgCine);
     glUniform4fv(app.uGrade, 1, app.imgGrade);
+    glUniform1f(app.uExposureG, std::pow(cell.empty() ? 1.0f : app.exposure.gain, 1.0f / 2.2f));
+}
+
+// Lo que emite luz, por el multiplicador de la imagen de la celda (3 en el Refugio)
+std::array<float, 3> emissiveScaled(const App& app, const float e[3]) {
+    return {e[0] * app.emissiveMult, e[1] * app.emissiveMult, e[2] * app.emissiveMult};
+}
+
+// Exposición automática: cada pocos fotogramas, con lo que se ve desde los ojos (fuera, nada)
+constexpr int kExposureEvery = 8;
+void updateExposure(App& app, float dt, const float eye[3], float yaw) {
+    app.exposureDt += dt;
+    if (app.exterior.active() || !app.ready || !app.loaded || app.imgTarget <= 0) {
+        app.exposure.reset();
+        return;
+    }
+    if (app.exposure.adapted >= 0 && ++app.exposureFrame < kExposureEvery) return;
+    app.exposureFrame = 0;
+    const float lum = f3::sceneLuminance(app.loaded->scene, app.loaded->collision, eye, yaw);
+    app.exposure.update(lum, app.exposureDt, app.imgTarget, app.imgAdapt, f3::kMaxExposure);
+    app.exposureDt = 0;
 }
 
 // Color que tapa la vista (fundidos de los guiones), por encima del mundo y por debajo de los carteles
@@ -2410,7 +2456,7 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
             glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
             glUniform1f(app.uAlphaRef, g.alphaRef);
             glUniform1f(app.uMatAlpha, g.matAlpha);
-            glUniform3fv(app.uEmissive, 1, g.emissive);
+            glUniform3fv(app.uEmissive, 1, emissiveScaled(app, g.emissive).data());
             if (g.doubleSided) glDisable(GL_CULL_FACE);
             else glEnable(GL_CULL_FACE);
             if (pass == 1) glBlendFunc(g.src, g.dst);
@@ -2433,7 +2479,7 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
                 glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
                 glUniform1f(app.uAlphaRef, g.alphaRef);
                 glUniform1f(app.uMatAlpha, g.matAlpha);
-                glUniform3fv(app.uEmissive, 1, g.emissive);
+                glUniform3fv(app.uEmissive, 1, emissiveScaled(app, g.emissive).data());
                 if (g.doubleSided) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
                 if (pass == 1) glBlendFunc(g.src, g.dst);
@@ -3075,7 +3121,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
                 glUniform1f(app.uAlphaRef, g.alphaRef);
                 glUniform1f(app.uMatAlpha, g.matAlpha);
-                glUniform3fv(app.uEmissive, 1, g.emissive);
+                glUniform3fv(app.uEmissive, 1, emissiveScaled(app, g.emissive).data());
                 if (g.doubleSided) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
                 if (pass == 1) glBlendFunc(g.src, g.dst);
@@ -3137,6 +3183,11 @@ void renderFrame(App& app) {
              app.heightOffset / kUnitsPerMeter);
     }
     updatePlayer(app, fs.predictedDisplayTime, headYaw, headPos);
+    {
+        float eye[3];
+        stageToWorld(app, headPos, eye);
+        updateExposure(app, app.frameDt, eye, -(app.playerYaw + headYaw));
+    }
     {
         PipInfo info;
         if (app.ready && app.loaded) {
