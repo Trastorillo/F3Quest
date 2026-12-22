@@ -322,7 +322,8 @@ struct App {
     XrAction aimAction = XR_NULL_HANDLE, markAction = XR_NULL_HANDLE, pointerToggleAction = XR_NULL_HANDLE;
     XrSpace aimSpace = XR_NULL_HANDLE;
     bool markLatched = false, toggleLatched = false;
-    bool pointerOn = false;  // apagado al empezar; se enciende y apaga pulsando el stick derecho
+    XrTime toggleSince = 0;  // desde cuándo está pulsado el stick derecho (0: suelto)
+    bool pointerOn = false;  // apagado al empezar; se enciende y apaga manteniendo el stick derecho pulsado 3 s
 
     // Mundo
     GLuint program = 0;
@@ -1579,7 +1580,7 @@ void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
     }
 }
 
-// Puntero láser de depuración en el exterior: se enciende y apaga pulsando el stick derecho. El rayo del mando
+// Puntero láser de depuración en el exterior: se enciende y apaga manteniendo el stick derecho pulsado 3 s. El rayo del mando
 // derecho señala objetos y el gatillo derecho escribe en el registro qué es cada uno (para localizar los fallos de las pruebas).
 // Va después de mover al jugador.
 void updatePointer(App& app, XrTime now) {
@@ -1589,11 +1590,16 @@ void updatePointer(App& app, XrTime now) {
     XrActionStateBoolean tog{XR_TYPE_ACTION_STATE_BOOLEAN};
     xrGetActionStateBoolean(app.session, &ti, &tog);
     bool tdown = tog.isActive && tog.currentState;
-    if (tdown && !app.toggleLatched) {
+    // Hay que mantener el stick derecho pulsado 3 s seguidos (una pulsación suelta, al girar, no hace nada)
+    constexpr XrTime kHold = 3000000000LL;
+    if (!tdown) app.toggleSince = 0, app.toggleLatched = false;
+    else if (!app.toggleSince) app.toggleSince = now;
+    else if (!app.toggleLatched && now - app.toggleSince >= kHold) {
         app.pointerOn = !app.pointerOn;
-        haptic(app, 0.3f, 40);
+        app.toggleLatched = true;  // no vuelve a cambiar hasta soltar
+        haptic(app, 0.5f, 150);
+        LOGI("puntero de depuración %s", app.pointerOn ? "encendido" : "apagado");
     }
-    app.toggleLatched = tdown;
     if (!app.pointerOn) {
         app.exterior.setPointer(false, nullptr, nullptr);
         return;
