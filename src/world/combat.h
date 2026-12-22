@@ -99,13 +99,29 @@ struct Combatant {
     // IA del ESM (AIDT): agresión 0-3, confianza 0-4, asistencia 0-2
     int aggression = 0, confidence = 2, assistance = 0;
     float aggroRadius = 0;
-    float speedMult = 1;
+    float speedMult = 1;             // SpeedMult de su ficha (ACBS), 1 = 100
+    float armorWeight = 0;           // lo que pesa la ropa que lleva puesta
     int combatSkill = 50;
     std::vector<uint32_t> factions;  // de la base (y su plantilla)
     // Ataque: arma (personas) o daño de la criatura
     bool hasWeapon = false;
     WeaponStats weapon;
     int unarmedDamage = 2;
+    // Las armas que lleva encima y con cuál pelea (combat_arms.cpp)
+    struct Arm {
+        WeaponStats w;
+        float blastDamage = 0, blastRadius = 0;  // de la explosión de su proyectil
+        float condition = 1;
+        bool hasAmmo = true;
+        int rounds = -1;                         // lo que quedó en el cargador al guardarla (-1: lleno)
+    };
+    std::vector<Arm> arms;
+    int weaponRule = 0;              // CSTY: 0 cualquiera, 1 solo cuerpo a cuerpo, 2 solo a distancia
+    float rangeMult = 1;             // CSTY: multiplica el alcance de las armas
+    bool fixedWeapon = false;        // puesta a mano (setActorWeapon): no la cambia
+    bool swapping = false;           // guardando una para sacar otra
+    uint32_t nextArm = 0;
+    float armTime = 0;               // segundos hasta volver a pensárselo
     uint32_t soundAttack = 0, soundHit = 0, soundDeath = 0, soundAware = 0;
     // Cuerpo
     float radius = 20, height = 120;
@@ -142,6 +158,7 @@ struct Combatant {
     std::set<uint32_t> grudges;      // le han pegado: los ataca aunque no sean enemigos
     float downTime = 0;              // inconsciente (esencial)
     float moveSpeed = 0;             // de este fotograma (para la animación)
+    float senseTime = 0;             // desde la última vez que miró si nota al jugador (detection.cpp)
     float walk = 0;                  // anda por su cuenta (paquetes de IA) a esta velocidad
     bool off = false;                // desactivado (Disable) o escondido: ni pelea ni se le da
     float modelHeight = 120;         // alto del modelo sin escalar (para la vuelta de las criaturas)
@@ -175,6 +192,9 @@ public:
     // Exterior: varias celdas a la vez. Se quita cada una antes de soltarla.
     void addArea(CellScene* scene, CollisionWorld* cw);
     void removeArea(const CellScene* scene);
+    // Altura del terreno en (x, y). En el exterior el terreno no está en la colisión de las celdas (es un campo de
+    // alturas): sin esto, en campo abierto nadie tiene suelo y no puede dar un paso.
+    std::function<bool(float x, float y, float& z)> terrain;
     // Reloj de las animaciones de la escena (el de main.cpp) para las poses de reposo
     void setAnimTime(float t) { animTime_ = t; }
     // Antes de tick, cada fotograma
@@ -373,6 +393,11 @@ public:
     void eyeOf(const Combatant& a, float out[3]) const;
     // Mueve hacia (dx, dy) normalizado a speed: esquiva paredes, sigue el suelo, no se mete en otros
     bool moveActor(Combatant& a, float dx, float dy, float speed, float dt);
+    // Elige arma para esa distancia de vez en cuando. true mientras guarda la que lleva para cambiar
+    bool chooseArm(Combatant& a, float dist, float dt);
+    float armScore(const Combatant& a, const Combatant::Arm& m) const;  // daño por segundo estimado
+    uint32_t bestArm(const Combatant& a, float dist) const;             // 0: los puños. dist < 0: sin objetivo
+    float runSpeed(const Combatant& a) const;          // unidades/s corriendo (combat_speed.cpp)
     void faceTowards(Combatant& a, const float p[3], float dt);
     void meleeStrike(Combatant& a, uint32_t target);   // en el fotograma del golpe
     void rangedShot(Combatant& a, uint32_t target);
@@ -413,6 +438,12 @@ private:
     };
     struct StatsCache;
     void loadStats(Combatant& c, const Record& base);
+    // Armas de los personajes (combat_arms.cpp)
+    bool npcCanUse(const WeaponStats& w) const;
+    void addArm(std::vector<Combatant::Arm>& to, uint32_t form) const;
+    void refreshArms(Combatant& a);
+    void wield(Combatant& a, uint32_t form);  // 0: a puñetazos
+    const ActorRig* rigOf(const Combatant& c) const;
     void registerScene(CellScene* scene, CollisionWorld* cw);
     // Contra todas las escenas
     bool rayWorld(const float o[3], const float dir[3], float maxDist, CollisionWorld::RayHit& hit,

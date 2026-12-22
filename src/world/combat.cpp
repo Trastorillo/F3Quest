@@ -197,13 +197,47 @@ void CombatWorld::loadStats(Combatant& c, const Record& base) {
     if (Subs s; esm_.subRecords(*rf, s.s, s.scratch))
         for (const SubRecord& x : s.s)
             if (x.type == fourcc("SNAM") && x.size >= 5) c.factions.push_back(u32(x.data));
-    // Arma: la primera del inventario
     ItemDb items(esm_);
-    for (const auto& [form, n] : items.contents(base.formId, currentSpawn().level))
-        if (const Record* w = esm_.byFormId(form); w && w->type == fourcc("WEAP") && readWeapon(esm_, form, c.weapon)) {
-            c.hasWeapon = true;
-            break;
-        }
+    const std::vector<std::pair<uint32_t, int>> carried = items.contents(base.formId, currentSpawn().level);
+    if (c.creature) {
+        for (const auto& [form, n] : carried)
+            if (const Record* w = esm_.byFormId(form); w && w->type == fourcc("WEAP") && readWeapon(esm_, form, c.weapon)) {
+                c.hasWeapon = true;
+                break;
+            }
+    } else {
+        // Estilo de combate (ZNAM -> CSTY, CSSD): qué clase de arma quiere y hasta dónde le parece que llega
+        const Record* rz = fromTemplate(esm_, &base, 0x01);
+        if (Subs s; esm_.subRecords(*rz, s.s, s.scratch))
+            if (const SubRecord* z = s.get(fourcc("ZNAM")); z && z->size >= 4)
+                if (const Record* cs = esm_.byFormId(u32(z->data)); cs && cs->type == fourcc("CSTY"))
+                    if (Subs t; esm_.subRecords(*cs, t.s, t.scratch))
+                        if (const SubRecord* d = t.get(fourcc("CSSD")); d && d->size >= 48) {
+                            c.weaponRule = int(std::min<uint32_t>(u32(d->data + 40), 2));
+                            float m;
+                            std::memcpy(&m, d->data + 44, 4);
+                            if (m > 0) c.rangeMult = m;
+                        }
+        // La mejor de las que puede usar (combat_arms.cpp)
+        for (const auto& [form, n] : carried) addArm(c.arms, form);
+        for (Combatant::Arm& m : c.arms)
+            m.hasAmmo = !m.w.usesAmmo() || std::any_of(carried.begin(), carried.end(), [&](const auto& i) {
+                if (i.first == m.w.ammo) return true;
+                const std::vector<uint32_t> list = items.formList(m.w.ammo);
+                return std::find(list.begin(), list.end(), i.first) != list.end();
+            });
+        if (const uint32_t best = bestArm(c, -1))
+            for (const Combatant::Arm& m : c.arms)
+                if (m.w.formId == best) c.weapon = m.w, c.hasWeapon = true;
+    }
+    // Lo que pesa la ropa que se pone (la frena al correr)
+    if (!c.creature) {
+        Inventory worn;
+        for (const auto& [form, n] : items.contents(base.formId, currentSpawn().level)) worn.add(form, n);
+        worn.autoEquip(items);
+        for (uint32_t form : worn.equippedArmor(items))
+            if (const ItemInfo* in = items.item(form)) c.armorWeight += in->weight;
+    }
     // ¿Servoarmadura? (ARMO, BMDT: ranura del cuerpo 0x4 e indicador general 0x20)
     if (!c.creature)
         for (const auto& [form, n] : items.contents(base.formId, currentSpawn().level)) {
@@ -313,13 +347,20 @@ bool CombatWorld::setActorWeapon(uint32_t ref, uint32_t weapon) {
     WeaponStats w;
     if (!readWeapon(esm_, weapon, w)) return false;
     c->weapon = w;
-    c->hasWeapon = true;
+    c->hasWeapon = c->fixedWeapon = true;
     const Placement& p = c->scene->placements[size_t(c->placement)];
     int ri = p.model >= 0 && size_t(p.model) < c->scene->modelRig.size() ? c->scene->modelRig[size_t(p.model)] : -1;
     std::shared_ptr<const KfAnim> idle = ri >= 0 ? c->scene->rigs[size_t(ri)].anim : nullptr;
     c->anims = anims_.humanSet(int(w.anim), idle, c->servoArmor);
     if (ri >= 0) setupHolster(*c, c->scene->rigs[size_t(ri)]);
     return true;
+}
+
+const ActorRig* CombatWorld::rigOf(const Combatant& c) const {
+    if (!c.scene || c.placement < 0) return nullptr;
+    const int model = c.scene->placements[size_t(c.placement)].model;
+    const int ri = model >= 0 && size_t(model) < c.scene->modelRig.size() ? c.scene->modelRig[size_t(model)] : -1;
+    return ri < 0 ? nullptr : &c.scene->rigs[size_t(ri)];
 }
 
 void CombatWorld::rebuildIndex() {
@@ -374,6 +415,8 @@ bool CombatWorld::groundAt(float x, float y, float zTop, float zBottom, float& z
         float g;
         if (a.cw && a.cw->groundHeight(x, y, zTop, zBottom, g) && (!any || g > z)) z = g, any = true;
     }
+    float h;
+    if (terrain && exterior_ && terrain(x, y, h) && h <= zTop && h >= zBottom && (!any || h > z)) z = h, any = true;
     return any;
 }
 
@@ -451,6 +494,7 @@ void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
             }
         }
         if (ri >= 0) setupHolster(c, scene_->rigs[size_t(ri)]);
+        c.senseTime = float(actors_.size() % 14) / 14 * 0.2f;  // que no miren todos en el mismo fotograma
         actors_.push_back(std::move(c));
         Combatant& a = actors_.back();
         // Los que ya murieron en otra visita: tendidos
@@ -1690,7 +1734,6 @@ void CombatWorld::faceTowards(Combatant& a, const float p[3], float dt) {
 bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float dt) {
     float l = std::sqrt(dx * dx + dy * dy);
     if (l < 1e-4f || speed <= 0 || dt <= 0) return false;
-    if (a.pushTime <= 0 && (a.crippled(kPartLeftLeg) || a.crippled(kPartRightLeg))) speed *= 0.55f;  // cojea
     dx /= l;
     dy /= l;
     float step = speed * dt;

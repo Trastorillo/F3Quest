@@ -963,6 +963,25 @@ int main(int argc, char** argv) {
                         ok ? "se lee" : ("falla: " + why).c_str());
             if (ok) std::printf(", %.2f s, %zu pistas", anim.duration, anim.tracks.size());
             std::printf("\n");
+            if (ok && std::getenv("F3_AVANCE")) {
+                std::printf("  bucle de %.2f a %.2f s\n", anim.loopStart, anim.loopStop);
+                for (float t = 0; t <= anim.duration; t += anim.duration / 8) {
+                    std::map<std::string, KfKey> at;
+                    anim.sample(t, at);
+                    if (const auto b = at.find("bip01"); b != at.end() && b->second.hasT)
+                        std::printf("  %.2f s: raíz en (%.0f, %.0f)\n", t, b->second.t[0], b->second.t[1]);
+                }
+                // Cuánto se desplaza en planta cada hueso de principio a fin (el que lleva el avance al andar)
+                std::map<std::string, KfKey> p0, p1;
+                anim.sample(0, p0);
+                anim.sample(anim.duration * 0.999f, p1);
+                for (const auto& [n, k] : p0) {
+                    const auto o = p1.find(n);
+                    if (o == p1.end() || !k.hasT || !o->second.hasT) continue;
+                    const float d = std::hypot(o->second.t[0] - k.t[0], o->second.t[1] - k.t[1]);
+                    if (d > 5) std::printf("  avanza %s: %.0f unidades, %.0f u/s\n", n.c_str(), d, d / anim.duration);
+                }
+            }
             if (ok && std::getenv("F3_PRIO")) {
                 // Prioridad de cada hueso (animación por capas)
                 std::map<int, std::vector<std::string>> byPrio;
@@ -1194,7 +1213,9 @@ int main(int argc, char** argv) {
 int correrCommand(int argc, char** argv);  // tools/f3correr.cpp
 int pipboyCommand(int argc, char** argv);  // tools/f3pipboy.cpp
 int tiendaCommand(int argc, char** argv);  // tools/f3tienda.cpp
+int iaCommand(int argc, char** argv);  // tools/f3ia.cpp
     if (cmd == "tienda") { const int r = tiendaCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "ia") { const int r = iaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "correr") { const int r = correrCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "pipboy") { const int r = pipboyCommand(argc, argv); return r == 2 ? usage() : r; }
 
