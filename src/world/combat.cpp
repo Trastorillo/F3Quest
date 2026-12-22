@@ -204,6 +204,14 @@ void CombatWorld::loadStats(Combatant& c, const Record& base) {
             c.hasWeapon = true;
             break;
         }
+    // Lo que pesa la ropa que se pone (la frena al correr)
+    if (!c.creature) {
+        Inventory worn;
+        for (const auto& [form, n] : items.contents(base.formId, currentSpawn().level)) worn.add(form, n);
+        worn.autoEquip(items);
+        for (uint32_t form : worn.equippedArmor(items))
+            if (const ItemInfo* in = items.item(form)) c.armorWeight += in->weight;
+    }
     // ¿Servoarmadura? (ARMO, BMDT: ranura del cuerpo 0x4 e indicador general 0x20)
     if (!c.creature)
         for (const auto& [form, n] : items.contents(base.formId, currentSpawn().level)) {
@@ -1693,7 +1701,6 @@ void CombatWorld::faceTowards(Combatant& a, const float p[3], float dt) {
 bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float dt) {
     float l = std::sqrt(dx * dx + dy * dy);
     if (l < 1e-4f || speed <= 0 || dt <= 0) return false;
-    if (a.pushTime <= 0 && (a.crippled(kPartLeftLeg) || a.crippled(kPartRightLeg))) speed *= 0.55f;  // cojea
     dx /= l;
     dy /= l;
     float step = speed * dt;

@@ -99,7 +99,8 @@ struct Combatant {
     // IA del ESM (AIDT): agresión 0-3, confianza 0-4, asistencia 0-2
     int aggression = 0, confidence = 2, assistance = 0;
     float aggroRadius = 0;
-    float speedMult = 1;
+    float speedMult = 1;             // SpeedMult de su ficha (ACBS), 1 = 100
+    float armorWeight = 0;           // lo que pesa la ropa que lleva puesta
     int combatSkill = 50;
     std::vector<uint32_t> factions;  // de la base (y su plantilla)
     // Ataque: arma (personas) o daño de la criatura
@@ -377,6 +378,7 @@ public:
     void eyeOf(const Combatant& a, float out[3]) const;
     // Mueve hacia (dx, dy) normalizado a speed: esquiva paredes, sigue el suelo, no se mete en otros
     bool moveActor(Combatant& a, float dx, float dy, float speed, float dt);
+    float runSpeed(const Combatant& a) const;          // unidades/s corriendo (combat_speed.cpp)
     void faceTowards(Combatant& a, const float p[3], float dt);
     void meleeStrike(Combatant& a, uint32_t target);   // en el fotograma del golpe
     void rangedShot(Combatant& a, uint32_t target);

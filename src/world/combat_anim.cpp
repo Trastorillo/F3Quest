@@ -110,8 +110,14 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureSet(const std::s
     s->creature = true;
     s->idle = idle;
     s->aim = first(*this, *s, folder, {"h2haim.kf", "mtidle.kf"});
-    s->walk = first(*this, *s, folder, {"mtforward.kf", "mtfastforward.kf"});
-    s->run = first(*this, *s, folder, {"mtfastforward.kf", "mtforward.kf"});
+    // Las de moverse suelen estar en la subcarpeta locomotion; solo unas pocas criaturas las tienen sueltas
+    const auto moving = [&](std::vector<std::string> names) {
+        std::vector<std::string> v;
+        for (const std::string& n : names) v.push_back("locomotion\\" + n), v.push_back(n);
+        return first(*this, *s, folder, v);
+    };
+    s->walk = moving({"mtforward.kf", "mtfastforward.kf"});
+    s->run = moving({"mtfastforward.kf", "mtforward.kf"});
     // Ataques de las criaturas: los de cuerpo a cuerpo (cada carpeta tiene los suyos)
     all(*this, *s, folder,
         {"h2hattackleft.kf", "h2hattackright.kf", "h2hattackleft_a.kf", "h2hattackright_a.kf", "h2hattackforward.kf",
@@ -122,11 +128,11 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureSet(const std::s
     s->deathReverse.assign(s->deaths.size(), false);
     s->equip = first(*this, *s, folder, {"h2hequip.kf"});
     s->unequip = first(*this, *s, folder, {"h2hunequip.kf"});
-    s->turnLeft = first(*this, *s, folder, {"mtturnleft.kf"});
-    s->turnRight = first(*this, *s, folder, {"mtturnright.kf"});
-    s->left = first(*this, *s, folder, {"mtfastleft.kf", "mtleft.kf"});
-    s->right = first(*this, *s, folder, {"mtfastright.kf", "mtright.kf"});
-    s->back = first(*this, *s, folder, {"mtfastbackward.kf", "mtbackward.kf"});
+    s->turnLeft = moving({"mtturnleft.kf"});
+    s->turnRight = moving({"mtturnright.kf"});
+    s->left = moving({"mtfastleft.kf", "mtleft.kf"});
+    s->right = moving({"mtfastright.kf", "mtright.kf"});
+    s->back = moving({"mtfastbackward.kf", "mtbackward.kf"});
     if (s->deaths.empty()) s->getUp = first(*this, *s, folder, {"idleanims\\specialidle_getup.kf", "specialidle_getup.kf"});
     if (!s->walk) s->walk = s->run;
     if (!s->run) s->run = s->walk;
