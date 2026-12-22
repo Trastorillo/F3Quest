@@ -31,11 +31,19 @@ struct PlayerBody {
     // en el espacio del hueso (va al origen del agarre)
     float gripToHand[2][9];
     float palm[2][3];
+    // Antebrazo izquierdo respecto a su mano con la muñeca como al mirar el Pip-Boy en el original (_1stperson
+    // pipboy.kf): dice hacia dónde sigue el brazo desde la mano y, con ello, dónde cae el codo
+    float handToFore[9];
     // Pantalla del modelo del Pip-Boy, en el espacio del hueso del antebrazo izquierdo: centro, ejes (derecha del
     // texto, arriba, hacia fuera) y medidas. Sirve de colocación por defecto del panel del menú.
     bool screenValid = false;
     float screenCenter[3], screenRight[3], screenUp[3], screenNormal[3];
     float screenW = 0, screenH = 0;
+    // Panel del menú sobre esa pantalla. screenPanel: del espacio del panel (cuadro de 1,5 × 1 centrado, mirando a +Z) al
+    // del hueso, en columnas. screenMesh: la malla de la pantalla del modelo (forma pipboyscreen, curva) en el espacio del
+    // panel, por triángulos (x, y, z, u, v; v = 0 arriba); vacía si el modelo no la trae.
+    float screenPanel[16];
+    std::vector<float> screenMesh;
     // Arma en la mano derecha (de momento la pistola de 10 mm): formas rígidas en el espacio del nodo "Weapon"
     // del esqueleto, como en el juego. La mano se gira para que el cañón apunte hacia donde apunta el mando.
     NifModel weapon;

@@ -106,8 +106,112 @@ void propagate(const NifModel& skel, const std::vector<NifXform>& local, std::ve
     }
 }
 
+// De 0 (x <= a) a 1 (x >= b), sin esquinas
+float ramp(float x, float a, float b) {
+    x = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
+    return x * x * (3 - 2 * x);
+}
+
+// Codo izquierdo: hacia dónde cae, alrededor de la línea del hombro a la muñeca (dir). rest: hacia abajo y un poco
+// fuera, lo de siempre. fore: hacia dónde va el antebrazo si la muñeca no se dobla (sale de cómo está girado el mando);
+// el codo se lleva al lado contrario, que es donde lo tiene el jugador. Así, con el antebrazo cruzado para mirar el
+// Pip-Boy, el codo sale hacia fuera y la pantalla no queda torcida. Todo es continuo: con el brazo estirado (el mando no
+// dice nada del codo) o si saldría una postura imposible, vuelve poco a poco a rest.
+V3 leftElbowPole(V3 dir, V3 rest, V3 fore) {
+    const float kOut = 1.75f, kIn = 0.35f;  // radianes: lo más que sube hacia fuera y lo más que se mete hacia el cuerpo
+    const V3 want = (fore - dir * dot(fore, dir)) * -1.0f;
+    const float m = len(want);
+    if (m < 1e-4f) return rest;
+    // + hacia fuera (el lado izquierdo, visto desde el hombro hacia la mano)
+    const V3 out = cross(dir, rest);
+    const float ang = std::atan2(dot(want, out), dot(want, rest));
+    const float lim = ang > 0 ? kOut : kIn;
+    const float soft = lim * std::tanh(ang / lim);  // se frena al acercarse al límite, sin esquina
+    // Con ang = ±180º las dos vueltas valen igual: ahí no cuenta, para que no salte de un lado al otro
+    const float a = soft * ramp(m, 0.05f, 0.45f) * (1 - ramp(std::fabs(ang), 2.0f, 3.0f));
+    return rest * std::cos(a) + out * std::sin(a);
+}
+
 // Pone la rotación de un nodo (mundo) sin mover su origen
 void setRot(NifXform& x, const float* r) { std::memcpy(x.r, r, sizeof(x.r)); }
+
+// Malla de la pantalla del Pip-Boy en el espacio del panel (ejes right, up, n con escala k y centro at), con las
+// coordenadas de textura del menú: x, y, z, u, v por vértice. El marco y los botones del modelo tapan los bordes de esa
+// malla; el menú se reparte en el rectángulo que queda libre visto de frente, y lo de fuera repite su borde (el fondo).
+std::vector<float> menuOnScreen(const NifModel& m, const NifShape& screen, int bone, V3 right, V3 up, V3 n, V3 at, float k) {
+    auto panel = [&](const NifShape& sh, uint16_t i) {
+        float p[3];
+        sh.skin.boneSkin[0].apply(&sh.rawPositions[i * 3u], p);
+        const V3 q = (v3(p) - at) * (1.0f / k);
+        return V3{dot(q, right), dot(q, up), dot(q, n)};
+    };
+    V3 lo{1e30f, 1e30f, 0}, hi{-1e30f, -1e30f, 0};
+    for (uint16_t i : screen.indices) {
+        const V3 p = panel(screen, i);
+        lo.x = std::min(lo.x, p.x), hi.x = std::max(hi.x, p.x);
+        lo.y = std::min(lo.y, p.y), hi.y = std::max(hi.y, p.y);
+    }
+    if (!(hi.x > lo.x && hi.y > lo.y)) return {};
+    // Altura de la pantalla y de lo demás en una rejilla vista de frente
+    constexpr int N = 96;
+    const float none = -1e30f;
+    std::vector<float> scr(N * N, none), top(N * N, none);
+    auto raster = [&](const NifShape& sh, std::vector<float>& z) {
+        for (size_t t = 0; t + 2 < sh.indices.size(); t += 3) {
+            V3 p[3];
+            for (size_t j = 0; j < 3; ++j) {
+                p[j] = panel(sh, sh.indices[t + j]);
+                p[j].x = (p[j].x - lo.x) / (hi.x - lo.x) * N - 0.5f;
+                p[j].y = (p[j].y - lo.y) / (hi.y - lo.y) * N - 0.5f;
+            }
+            const float area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (p[1].y - p[0].y);
+            if (std::fabs(area) < 1e-6f) continue;
+            const int x0 = std::max(0, int(std::ceil(std::min({p[0].x, p[1].x, p[2].x})))), x1 = std::min(N - 1, int(std::floor(std::max({p[0].x, p[1].x, p[2].x}))));
+            const int y0 = std::max(0, int(std::ceil(std::min({p[0].y, p[1].y, p[2].y})))), y1 = std::min(N - 1, int(std::floor(std::max({p[0].y, p[1].y, p[2].y}))));
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    const float b = ((float(x) - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (float(y) - p[0].y)) / area;
+                    const float c = ((p[1].x - p[0].x) * (float(y) - p[0].y) - (float(x) - p[0].x) * (p[1].y - p[0].y)) / area;
+                    if (b < -1e-4f || c < -1e-4f || b + c > 1.0002f) continue;
+                    float& o = z[size_t(y * N + x)];
+                    o = std::max(o, p[0].z + (p[1].z - p[0].z) * b + (p[2].z - p[0].z) * c);
+                }
+        }
+    };
+    raster(screen, scr);
+    for (const NifShape& sh : m.shapes) {
+        const std::string nm = lower(sh.name);
+        if (&sh == &screen || sh.alphaBlend || sh.skin.node.size() != 1 || sh.skin.node[0] != bone || nm.rfind("screenlit", 0) == 0) continue;
+        raster(sh, top);
+    }
+    // Rectángulo del menú: se quita el lado más tapado hasta que ninguno lo está en más de kCorner (las esquinas
+    // redondeadas sí se tapan: ahí el menú no lleva letras o les falta un pico)
+    const float kCorner = 0.10f;
+    int x0 = 0, x1 = N - 1, y0 = 0, y1 = N - 1;
+    auto covered = [&](int ax, int bx, int ay, int by) {
+        int c = 0;
+        for (int y = ay; y <= by; ++y)
+            for (int x = ax; x <= bx; ++x) {
+                const size_t i = size_t(y * N + x);
+                c += !(scr[i] > none && top[i] < scr[i] + 0.002f);
+            }
+        return float(c) / float((bx - ax + 1) * (by - ay + 1));
+    };
+    while (x1 - x0 > N / 2 && y1 - y0 > N / 2) {
+        const float side[4] = {covered(x0, x0, y0, y1), covered(x1, x1, y0, y1), covered(x0, x1, y0, y0), covered(x0, x1, y1, y1)};
+        const int worst = int(std::max_element(side, side + 4) - side);
+        if (side[worst] <= kCorner) break;
+        (worst == 0 ? x0 : worst == 1 ? x1 : worst == 2 ? y0 : y1) += worst % 2 ? -1 : 1;
+    }
+    const float cx = (hi.x - lo.x) / N, cy = (hi.y - lo.y) / N;
+    const float u0 = lo.x + cx * float(x0), u1 = lo.x + cx * float(x1 + 1), v0 = lo.y + cy * float(y0), v1 = lo.y + cy * float(y1 + 1);
+    std::vector<float> mesh;
+    for (uint16_t i : screen.indices) {
+        const V3 p = panel(screen, i);
+        for (float f : {p.x, p.y, p.z + 0.08f / k, (p.x - u0) / (u1 - u0), (v1 - p.y) / (v1 - v0)}) mesh.push_back(f);
+    }
+    return mesh;
+}
 
 }  // namespace
 
@@ -218,6 +322,28 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
         inv.apply(m, out.palm[h]);
     }
 
+    // Muñeca al mirar el Pip-Boy: la del original en primera persona. Sin ella, la del reposo
+    {
+        float foreT[9];
+        const NifXform *f = &rest[size_t(out.fore[0])], *hd = &rest[size_t(out.hand[0])];
+        std::vector<uint8_t> bytes;
+        NifModel first;
+        std::map<std::string, KfKey> pose;
+        std::vector<NifXform> w;
+        if (data.read("meshes\\characters\\_1stperson\\skeleton.nif", bytes) && loadNif(bytes.data(), bytes.size(), first, nullptr) &&
+            data.read("meshes\\characters\\_1stperson\\locomotion\\male\\pipboy.kf", bytes) &&
+            loadKfFirstFrame(bytes.data(), bytes.size(), pose, nullptr)) {
+            const int fi = first.findNode("Bip01 L Forearm"), hi = first.findNode("Bip01 L Hand");
+            if (fi >= 0 && hi >= 0) {
+                poseSkeleton(first, pose, w);
+                f = &w[size_t(fi)];
+                hd = &w[size_t(hi)];
+            }
+        }
+        transpose(hd->r, foreT);
+        mul(foreT, f->r, out.handToFore);
+    }
+
     // Pantalla del Pip-Boy: las formas con textura ...\screen.dds que cuelgan del antebrazo izquierdo
     {
         std::vector<V3> pts;
@@ -273,6 +399,19 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
             out.screenW = rmax - rmin;
             out.screenH = umax - umin;
             out.screenValid = out.screenW > 0.1f && out.screenH > 0.1f;
+            // Panel del menú: un poco por encima de la pantalla para que no se meta en ella
+            const float k = std::max(0.01f, std::min(out.screenH, out.screenW / 1.5f) * 0.95f);
+            const V3 at = c + n * 0.15f;
+            const V3 ax[4] = {right * k, up * k, n * k, at};
+            for (int j = 0; j < 4; ++j) {
+                const float col[4] = {ax[j].x, ax[j].y, ax[j].z, j == 3 ? 1.0f : 0.0f};
+                std::memcpy(out.screenPanel + j * 4, col, sizeof(col));
+            }
+            for (const NifShape& sh : out.model.shapes) {
+                if (lower(sh.name).rfind("pipboyscreen", 0) != 0 || sh.skin.node.size() != 1 || sh.skin.node[0] != out.fore[0]) continue;
+                out.screenMesh = menuOnScreen(out.model, sh, out.fore[0], right, up, n, at, k);
+                break;
+            }
         }
     }
     return true;
@@ -723,12 +862,41 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         V3 palmA = apply(handR, v3(b.palm[h])) * act[size_t(H)].s;
         V3 W = v3(gp) - palmA;
 
+        V3 foreDir{0, 0, 0};  // izquierdo: hacia dónde va el antebrazo que sigue a la mano sin doblar la muñeca
+        if (h == 0) {
+            float foreR[9];
+            mul(handR, b.handToFore, foreR);
+            foreDir = V3{foreR[0], foreR[3], foreR[6]};
+            // El hombro acompaña: al llevar la mano al otro lado se adelanta con la clavícula. Sin esto el hombro del
+            // modelo queda detrás del del jugador, el brazo llega casi estirado y el codo no puede salir hacia fuera.
+            const int C = skel.nodes[size_t(U)].parent;
+            if (C >= 0 && skel.nodes[size_t(C)].name.find("Clavicle") != std::string::npos) {
+                const V3 cl = v3(act[size_t(C)].t), sh = v3(act[size_t(U)].t), el = v3(act[size_t(F)].t);
+                const float up = len(el - sh), lo = len(v3(act[size_t(H)].t) - el);
+                const V3 a = sh - cl, to = W - foreDir * lo - cl;  // hacia donde quedaría el codo
+                const V3 k = cross(a, to);
+                const float kMax = 0.55f;  // ~30°
+                const float ang = kMax * std::tanh(std::atan2(len(k), dot(a, to)) / kMax) * ramp(len(W - foreDir * lo - sh) / up, 1.0f, 1.4f);  // solo si no llega
+                if (len(k) > 1e-3f && ang > 1e-4f) {
+                    float turn[9], cr[9];
+                    rotAxis(k, ang, turn);
+                    mul(turn, act[size_t(C)].r, cr);
+                    setRot(act[size_t(C)], cr);
+                    propagate(skel, local, act, C);
+                }
+            }
+        }
+
         V3 S = v3(act[size_t(U)].t), E0 = v3(act[size_t(F)].t), W0 = v3(act[size_t(H)].t);
         float l1 = len(E0 - S), l2 = len(W0 - E0);
         V3 toW = W - S;
         // Si el mando está más lejos de lo que llega el brazo, se estira hasta un 20 % (los brazos del jugador
         // suelen ser más largos que los del modelo); más allá, la mano se queda donde llega.
-        float stretch = std::clamp(len(toW) / (l1 + l2), 1.0f, 1.2f);
+        // El izquierdo se alarga lo justo para que, además de llegar, el antebrazo siga a la mano: con el brazo estirado
+        // es lo mismo, y con la muñeca delante del pecho le queda codo.
+        float need = len(toW) / (l1 + l2);
+        if (h == 0) need /= std::max(0.8f, dot(foreDir, norm(toW)));
+        const float stretch = std::clamp(need, 1.0f, 1.2f);
         l1 *= stretch;
         l2 *= stretch;
         float dist = std::clamp(len(toW), std::fabs(l1 - l2) + 0.5f, (l1 + l2) * 0.999f);
@@ -736,9 +904,12 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         W = S + dir * dist;
         // Codo: hacia abajo, hacia fuera y un poco atrás
         V3 pole{h == 0 ? -0.6f : 0.6f, -0.4f, -1.0f};
+        // Izquierdo cruzado por delante del cuerpo (muñeca más a la derecha que el hombro): más hacia fuera
+        if (h == 0) pole.x -= 0.6f * ramp(W.x - S.x, 4.0f, 18.0f);
         pole = pole - dir * dot(pole, dir);
         if (len(pole) < 1e-3f) pole = V3{0, -1, 0} - dir * dot(V3{0, -1, 0}, dir);
         pole = norm(pole);
+        if (h == 0) pole = leftElbowPole(dir, pole, foreDir);
         float a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist);
         float hh = std::sqrt(std::max(0.0f, l1 * l1 - a * a));
         V3 E = S + dir * a + pole * hh;
