@@ -1194,7 +1194,9 @@ int main(int argc, char** argv) {
 int correrCommand(int argc, char** argv);  // tools/f3correr.cpp
 int pipboyCommand(int argc, char** argv);  // tools/f3pipboy.cpp
 int tiendaCommand(int argc, char** argv);  // tools/f3tienda.cpp
+int iaCommand(int argc, char** argv);  // tools/f3ia.cpp
     if (cmd == "tienda") { const int r = tiendaCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "ia") { const int r = iaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "correr") { const int r = correrCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "pipboy") { const int r = pipboyCommand(argc, argv); return r == 2 ? usage() : r; }
 
