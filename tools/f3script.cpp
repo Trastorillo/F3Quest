@@ -18,6 +18,9 @@
 //       --ir-a <EDID>: comienza junto a una referencia del mismo exterior.
 //       --boton <texto>: el piloto elige el botón que lo contenga (para probar una decisión; se puede repetir)
 //       --foto <s> <png>: con --escena, lo que ve el jugador en ese segundo y a cuántos grados de él mira cada uno
+//       --recorrido <s> x,y [x,y...]: desde ese segundo el jugador va por esos puntos (sin choques), pase lo que pase; con --quieto
+//       --respuesta <n>: en los menús de diálogo elige siempre la opción n (o la última)
+//       --max-repes <n>: falla si alguien dice la misma frase más de n veces (con --quieto, los diálogos que se atascan)
 //       --escena: con la celda montada y el combate del motor, como en las gafas; al final, quién se desliza al andar
 //   f3info refs <esm> <celda> [filtro]        referencias de una celda: base, posición, caja de disparo (XPRM)
 //   f3info pack <esm> <filtro>               paquetes de IA cuyo EditorID contiene el filtro: tipo, sitio, objetivo
@@ -737,8 +740,10 @@ public:
         if (stage) stage->enableRef(ref, on);
         std::printf("[%6.2f]   %s %s\n", t, formName(esm_, ref).c_str(), on ? "aparece" : "desaparece");
     }
+    std::map<uint32_t, std::map<uint32_t, int>> said;  // quién ha dicho cada INFO y cuántas veces
     float speak(const SpeechLine& l) override {
         ++lines;
+        if (l.response == 0) ++said[l.speaker][l.info];
         float d = -1;
         std::string file;
         if (files_.archiveCount() && !l.voiceFolder.empty()) {
@@ -927,6 +932,11 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::vector<std::pair<float, uint32_t>> drops;
         std::vector<std::pair<float, std::string>> defeats;
         std::vector<std::pair<float, std::string>> activations;  // --activar EDID segundo: el jugador lo activa en ese momento
+        float walkFrom = -1;  // --recorrido
+        std::vector<std::array<float, 2>> route;
+        size_t routeAt = 0;
+        int answer = -1;  // --respuesta
+        int maxRepeats = 0;  // --max-repes
         std::string until = "CG02";  // se para cuando se hace SetStage <until> 0
         for (int i = 3; i < argc; ++i) {
             if (std::string(argv[i]) == "--mujer") female = true;
@@ -939,6 +949,12 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             else if (std::string(argv[i]) == "--saltar") pushOn = true;
             else if (std::string(argv[i]) == "--pasar-frases") skipLines = true;
             else if (std::string(argv[i]) == "--quieto") stay = true;
+            else if (std::string(argv[i]) == "--respuesta" && i + 1 < argc) answer = std::atoi(argv[++i]);
+            else if (std::string(argv[i]) == "--max-repes" && i + 1 < argc) maxRepeats = std::atoi(argv[++i]);
+            else if (std::string(argv[i]) == "--recorrido" && i + 2 < argc) {
+                walkFrom = float(std::atof(argv[++i]));
+                for (float x, y; i + 1 < argc && std::sscanf(argv[i + 1], "%f,%f", &x, &y) == 2; ++i) route.push_back({x, y});
+            }
             else if (std::string(argv[i]) == "--pipboy") pipboy = true;
             else if (std::string(argv[i]) == "--boton" && i + 1 < argc) preferButtons.push_back(argv[++i]);
             else if (std::string(argv[i]) == "--atasco" && i + 1 < argc) stuckAfter = float(std::atof(argv[++i]));
@@ -1265,6 +1281,16 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     world.setPlayerPos(me, 0);
                     std::printf("[%6.2f]   (prueba) el jugador se levanta: sentado %d\n", view.t, world.sitting(QuestRuntime::kPlayerRef) ? 1 : 0);
                 }
+            // Como en las gafas: se puede andar mientras alguien habla, pero no con un menú abierto
+            if (walkFrom >= 0 && view.t >= walkFrom && routeAt < route.size() && !world.menuOpen() && world.controlsEnabled()) {
+                float me[3];
+                world.refPos(QuestRuntime::kPlayerRef, me);
+                const float dx = route[routeAt][0] - me[0], dy = route[routeAt][1] - me[1], d = std::hypot(dx, dy);
+                const float k = d > 1 ? std::min(1.0f, 250.0f * step / d) : 1.0f;
+                me[0] += dx * k, me[1] += dy * k;
+                world.setPlayerPos(me, std::atan2(dx, dy));
+                if (d < 10) std::printf("[%6.2f]   (prueba) el jugador llega a (%.0f, %.0f)\n", view.t, me[0], me[1]), ++routeAt;
+            }
             if (race) race->tick(step);
             if (stage) {
                 world.cellReady(stage->enter(world.refCell(QuestRuntime::kPlayerRef)));
@@ -1348,6 +1374,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                             }
                         chosen.insert(m.title + "|" + m.buttons[size_t(b)]);
                     }
+                    if (answer >= 0 && m.kind == MessageBox::kDialogue) b = std::min(answer, int(m.buttons.size()) - 1);
                     if (outside()) b = pilot.chooseButton(m);
                     world.pressButton(b);
                     menuTime = 0;
@@ -1456,6 +1483,17 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::printf("guardados automáticos: %d; reloj: día %.2f, %05.2f h\n", view.autosaves, world.daysPassed(), world.hour());
         std::printf("aún sin hacer: ");
         printCounts(world.unsupported());
+        if (maxRepeats > 0) {
+            int bad = 0;
+            for (const auto& [who, infos] : view.said)
+                for (const auto& [info, n] : infos)
+                    if (n > maxRepeats) {
+                        std::printf("REPITE: %s dice %d veces la INFO %08X\n", world.editorId(who).c_str(), n, info);
+                        ++bad;
+                    }
+            std::printf("frases repetidas más de %d veces: %d\n", maxRepeats, bad);
+            return bad ? 1 : 0;
+        }
         return 0;
     }
 

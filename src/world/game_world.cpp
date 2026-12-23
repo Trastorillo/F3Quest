@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <random>
 
 #include "script/opcodes.h"
 #include "world/actor.h"
@@ -58,6 +59,7 @@ constexpr float kWalkSpeed = 85;        // unidades/s de un personaje que anda
 constexpr float kRunSpeed = 230;         // corriendo
 constexpr uint32_t kPackAlwaysRun = 0x2000;
 constexpr float kEscortWait = 350;      // escoltar: espera si el jugador está más lejos
+constexpr float kChatRest = 20.0f;     // lo que tarda un personaje en empezar otra charla con alguien (s)
 constexpr float kReevaluate = 1.0f;     // cada cuánto se mira otra vez qué paquete toca (s)
 constexpr uint8_t kPackFind = 0, kPackFollow = 1, kPackEscort = 2, kPackEat = 3, kPackWander = 5, kPackTravel = 6,
                   kPackAccompany = 7, kPackSandbox = 12, kPackPatrol = 13, kPackGuard = 14, kPackDialogue = 15,
@@ -759,7 +761,26 @@ bool GameWorld::infoUsable(const DialogInfo& in, uint32_t speaker, uint32_t targ
     return evalConditions(in.conditions, speaker, target, rt_);
 }
 
-bool GameWorld::say(uint32_t speaker, uint32_t target, uint32_t topic) {
+// La INFO que este personaje dice ahora en el tema. La primera que puede, salvo que sea aleatoria (0x02): entonces
+// entra en el sorteo con las aleatorias que la siguen, hasta la que cierra el grupo (0x20) o la primera normal.
+// Sin sorteo, una frase aleatoria era siempre la misma.
+uint32_t GameWorld::infoFor(uint32_t topic, uint32_t speaker, uint32_t target) {
+    std::vector<uint32_t> group;
+    for (uint32_t id : orderedInfos(topic)) {
+        auto ii = db_.infos.find(id);
+        if (ii == db_.infos.end() || !infoUsable(ii->second, speaker, target)) continue;
+        if (!(ii->second.flags & kInfoRandom)) {
+            if (group.empty()) return id;
+            break;
+        }
+        group.push_back(id);
+        if (ii->second.flags & kInfoRandomEnd) break;
+    }
+    if (group.empty()) return 0;
+    return group.size() == 1 ? group[0] : group[std::uniform_int_distribution<size_t>(0, group.size() - 1)(dice_)];
+}
+
+bool GameWorld::say(uint32_t speaker, uint32_t target, uint32_t topic, uint32_t info) {
     // Hablar con un activador que habla (el interfono): se habla con quien está detrás (SetTalkingActivatorActor)
     if (RefState* tr = ref(target); tr && !tr->actor && tr->talkingActor) target = tr->talkingActor;
     for (const Talk& t : talks_)
@@ -770,16 +791,14 @@ bool GameWorld::say(uint32_t speaker, uint32_t target, uint32_t topic) {
     RefState* s = ref(speaker);
     if (!s || !s->enabled) return false;
     if (!here(*s) && !speaksThrough(speaker)) return false;  // fuera de la celda del jugador: nada
-    for (uint32_t id : orderedInfos(topic)) {
-        auto ii = db_.infos.find(id);
-        if (ii == db_.infos.end() || !infoUsable(ii->second, speaker, target)) continue;
+    if (const uint32_t id = info ? info : infoFor(topic, speaker, target)) {
         Talk t;
         t.speaker = speaker;
         t.target = target;
         t.topic = topic;
         t.info = id;
         talks_.push_back(t);
-        rt_.runResultScript(ii->second.beginScript, speaker, "INFO " + name(id) + " (al empezar)");
+        rt_.runResultScript(db_.infos.at(id).beginScript, speaker, "INFO " + name(id) + " (al empezar)");
         // El guion del principio puede cambiarlo todo; se busca otra vez la charla
         for (Talk& tt : talks_)
             if (tt.speaker == speaker && tt.info == id) {
@@ -952,22 +971,29 @@ void GameWorld::finishTalk(const Talk& t) {
         if (!menuOpen()) openTopicMenu(t.speaker);
         return;
     }
-    // Entre personajes: el que escucha contesta con la primera opción (TCLT) que puede decir; si no le toca a él,
-    // sigue el mismo
+    // Entre personajes: se sigue por una opción (TCLT) al azar. La dice quien manda la INFO (0 el que escucha, 1 el
+    // mismo, 2 cualquiera); si no puede, el otro.
     if (amongActors) {
         bool more = false;
+        std::vector<uint32_t> links = in.choices;
+        std::shuffle(links.begin(), links.end(), dice_);
         auto next = [&](uint32_t who, uint32_t to) {
-            for (uint32_t topic : in.choices) {
-                for (uint32_t id : orderedInfos(topic)) {
-                    auto ii = db_.infos.find(id);
-                    if (ii == db_.infos.end() || !infoUsable(ii->second, who, to)) continue;
-                    if (say(who, to, topic)) return true;
-                    break;
-                }
-            }
+            for (uint32_t topic : links)
+                if (const uint32_t id = infoFor(topic, who, to); id && say(who, to, topic, id)) return true;
             return false;
         };
-        if (!(in.flags & 0x01)) more = next(t.target, t.speaker) || next(t.speaker, t.target);
+        const bool same = in.nextSpeaker == 1 || (in.nextSpeaker == 2 && dice_() % 2);
+        const uint32_t first = same ? t.speaker : t.target, second = same ? t.target : t.speaker;
+        if (!(in.flags & 0x01)) {
+            more = next(first, second) || next(second, first);
+            // La charla de un paquete que se queda sin respuesta se cierra con una despedida
+            auto inPackage = [&](uint32_t who) {
+                const RefState* s = ref(who);
+                return s && s->talkPackage && s->talkPackage == s->current && !s->packageDone;
+            };
+            if (!more && !links.empty() && t.topic != goodbyeTopic() && (inPackage(t.speaker) || inPackage(t.target)))
+                if (const uint32_t bye = infoFor(goodbyeTopic(), first, second)) more = say(first, second, goodbyeTopic(), bye);
+        }
         if (!more) {
             endPackage(t.speaker);
             endPackage(t.target);
@@ -1160,8 +1186,9 @@ void GameWorld::pressButton(int index) {
         // Lo que estuviera diciendo por su cuenta (un saludo al pasar) se corta: ahora contesta al jugador
         talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& k) { return k.speaker == menuSpeaker_; }),
                      talks_.end());
-        if (speechFails(menuSpeaker_, topic)) return;
-        if (!say(menuSpeaker_, QuestRuntime::kPlayerRef, topic) && conversation_ == menuSpeaker_) openTopicMenu(menuSpeaker_);
+        const uint32_t info = infoFor(topic, menuSpeaker_, QuestRuntime::kPlayerRef);
+        if (speechFails(menuSpeaker_, info)) return;
+        if (!say(menuSpeaker_, QuestRuntime::kPlayerRef, topic, info) && conversation_ == menuSpeaker_) openTopicMenu(menuSpeaker_);
         return;
     }
     if (m.kind == MessageBox::kTerminal) {
@@ -2126,7 +2153,7 @@ void GameWorld::runTriggers() {
 //   - seguir (1) / acompañar (7): ir detrás del objetivo, sin acabar nunca.
 //   - escoltar (2): ir al sitio esperando al jugador si se queda atrás.
 //   - diálogo (15): acercarse al objetivo (o quedarse en su sitio si lo tiene) y, cerca, decirle el tema (PKDD;
-//     sin tema, GREETING). Si el objetivo es el jugador, empieza una conversación con menú. Al acabar, POEA.
+//     sin tema, GREETING al jugador y HELLO a los demás). Si el objetivo es el jugador, empieza una conversación con menú. Al acabar, POEA.
 //   - vagar (5), sandbox (12), patrulla (13), vigilar (14): ir al sitio si está lejos y quedarse.
 
 const GameWorld::Package* GameWorld::package(uint32_t id) {
@@ -2271,7 +2298,14 @@ bool GameWorld::lookPoint(uint32_t actor, const float playerEye[3], float out[3]
     return true;
 }
 
-void GameWorld::evaluatePackage(uint32_t actor) {
+// ¿Paquete de charla con otro personaje?
+bool GameWorld::chatPackage(uint32_t pack) {
+    const Package* p = package(pack);
+    return p && p->type == kPackDialogue && p->target && p->target != QuestRuntime::kPlayerRef;
+}
+
+// periodic: la revisión de cada poco, no la que pide un guion
+void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
     RefState* a = ref(actor);
     if (actor == QuestRuntime::kPlayerRef && a) {
         // El jugador no sigue paquetes, pero los de CG00 llevan su animación: la cámara del recién nacido
@@ -2284,6 +2318,10 @@ void GameWorld::evaluatePackage(uint32_t actor) {
     if (!a || !a->actor) return;
     // En mitad de la charla de su paquete: no cambia hasta que se acabe, aunque sus condiciones ya no se cumplan
     if (inScene(actor)) return;
+    // El original revisa los paquetes cada 20 s, y aquí cada segundo: quien acaba una charla y vuelve a lo suyo no
+    // empieza otra hasta entonces. Si no, los que se turnan entre charlar y estar sentados no callaban nunca.
+    const auto rest = chatRest_.find(actor);
+    const bool resting = periodic && rest != chatRest_.end() && time_ < rest->second;
     uint32_t pick = a->package;
     if (!pick)
         for (uint32_t pid : a->packages) {
@@ -2293,6 +2331,7 @@ void GameWorld::evaluatePackage(uint32_t actor) {
             // "Una vez al día" (0x400) ya hecho: se salta mientras sus condiciones se sigan cumpliendo
             if (ok && (p->flags & 0x400) && a->donePackages.count(pid)) continue;
             if (!ok) a->donePackages.erase(pid);
+            if (ok && resting && pid != a->current && chatPackage(pid)) continue;
             if (ok) {
                 pick = pid;
                 break;
@@ -2304,6 +2343,7 @@ void GameWorld::evaluatePackage(uint32_t actor) {
         return;
     }
     uint32_t old = a->current;
+    if (chatPackage(old) && !chatPackage(pick)) chatRest_[actor] = time_ + kChatRest;
     a->current = pick;
     a->packageDone = false;
     a->packageTalked = false;
@@ -2648,7 +2688,7 @@ void GameWorld::runPackages(float dt) {
         a->evalTimer -= dt;
         if (a->evalTimer <= 0) {
             a->evalTimer = kReevaluate;
-            evaluatePackage(id);
+            evaluatePackage(id, true);
             a = ref(id);
         }
         if (!a->current || a->packageDone) {
@@ -2774,8 +2814,19 @@ void GameWorld::runPackages(float dt) {
                 a->packageTalked = true;
                 if (!a->sittingOn) a->rot[2] = std::atan2(tx, ty);
                 view_.moveRef(id, a->pos, a->rot);
-                uint32_t topic = p->topic ? p->topic : greetingTopic();
+                const bool toPlayer = to == QuestRuntime::kPlayerRef;
+                // GREETING es lo que se le dice al jugador; entre ellos se saludan con HELLO. Con GREETING, Butch le
+                // soltaba a Wally los insultos del jugador, cuyos guiones hacen contestar a Paul una y otra vez.
+                uint32_t topic = p->topic ? p->topic : toPlayer ? greetingTopic() : helloTopic();
                 bool ok;
+                if (!toPlayer && !p->topic && !infoFor(topic, id, to)) {
+                    topic = goodbyeTopic();
+                    if (!infoFor(topic, id, to)) {  // nada que decirse: hecho
+                        log("  " + name(id) + " no tiene nada que decir a " + name(to) + " (" + name(a->current) + ")");
+                        packageArrived(id, *p);
+                        break;
+                    }
+                }
                 // Al jugador solo si tiene algo que decirle: sin frase (la de saludo ya dicha, "di una vez") el
                 // paquete se da por hecho, en vez de abrirle el menú de temas una y otra vez
                 if (to == QuestRuntime::kPlayerRef && !infoFor(topic, id, to)) {
@@ -2818,6 +2869,12 @@ uint32_t GameWorld::goodbyeTopic() {
     if (!goodbye_)
         if (const Record* r = esm_.byEditorId("GOODBYE")) goodbye_ = r->formId;
     return goodbye_;
+}
+
+uint32_t GameWorld::helloTopic() {
+    if (!hello_)
+        if (const Record* r = esm_.byEditorId("HELLO")) hello_ = r->formId;
+    return hello_;
 }
 
 uint32_t GameWorld::greetingTopic() {
