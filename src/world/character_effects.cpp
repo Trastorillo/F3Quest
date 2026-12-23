@@ -503,23 +503,28 @@ void CharacterSystem::timePassed(double hours, bool sleeping) {
 
 // ------------------------------------------------------------------ combate
 
+double CharacterSystem::weaponPower(uint32_t who, uint32_t weapon, double dmg, bool melee) {
+    const WeaponStats* w = weaponStats(weapon);
+    auto g = [&](const char* n, float f) { return double(statsDb_.gmst(n, f)); };
+    const int skill = w ? int(w->skill) : int(av::Unarmed);
+    if (av::isSkill(skill))
+        dmg *= g("fDamageSkillBase", 0.5f) + g("fDamageSkillMult", 0.5f) * std::clamp(getAV(who, skill), 0.0, 100.0) / 100;
+    if (w && w->health > 0) {
+        const double c = inventory(who).condition(weapon);
+        dmg *= melee ? g("fDamageMeleeWeapCondBase", 0.5f) + g("fDamageMeleeWeapCondMult", 0.5f) * c
+                     : g("fDamageGunWeapCondBase", 0.66f) + g("fDamageGunWeapCondMult", 0.34f) * c;
+    }
+    if (melee) dmg += getAV(who, skill == av::Unarmed ? av::UnarmedDamage : av::MeleeDamage);
+    return dmg;
+}
+
 void CharacterSystem::hit(HitInfo& h) {
     const bool mine = h.attacker == kPlayerRef;
     if (h.target == kPlayerRef && h.attacker) attackedMe_.insert(h.attacker);  // defenderse no es asesinato
     const WeaponStats* w = weaponStats(h.weapon);
     auto g = [&](const char* n, float f) { return double(statsDb_.gmst(n, f)); };
     double dmg = h.damage;
-    if (h.attacker && (w || mine)) {
-        const int skill = w ? int(w->skill) : int(av::Unarmed);
-        if (av::isSkill(skill))
-            dmg *= g("fDamageSkillBase", 0.5f) + g("fDamageSkillMult", 0.5f) * std::clamp(getAV(h.attacker, skill), 0.0, 100.0) / 100;
-        if (w && w->health > 0) {
-            const double c = inventory(h.attacker).condition(h.weapon);
-            dmg *= h.melee ? g("fDamageMeleeWeapCondBase", 0.5f) + g("fDamageMeleeWeapCondMult", 0.5f) * c
-                           : g("fDamageGunWeapCondBase", 0.66f) + g("fDamageGunWeapCondMult", 0.34f) * c;
-        }
-        if (h.melee) dmg += getAV(h.attacker, skill == av::Unarmed ? av::UnarmedDamage : av::MeleeDamage);
-    }
+    if (h.attacker && (w || mine)) dmg = weaponPower(h.attacker, h.weapon, dmg, h.melee);
     if (mine) {
         dmg = perkValue(entry::WeaponDamage, dmg, h.target, h.weapon);
         const double chance = perkValue(entry::CritChance, getAV(h.attacker, av::CritChance) / 100 * h.critChance, h.target, h.weapon);
@@ -679,12 +684,12 @@ bool CharacterSystem::repairOwn(uint32_t form) {
     return true;
 }
 
-bool CharacterSystem::dropItem(uint32_t form) {
+bool CharacterSystem::dropItem(uint32_t form, int count) {
     const ItemInfo* in = items_.item(form);
     WorldServices* ws = query ? query->services() : nullptr;
     const int have = playerInventory().count(form);
     if (!in || !ws || in->quest || !in->playable || !have || actor(kPlayerRef).locked.count(form)) return false;
-    const int n = in->kind == ItemKind::Ammo || form == kCaps ? have : 1;
+    const int n = count > 0 ? std::min(count, have) : in->kind == ItemKind::Ammo || form == kCaps ? have : 1;
     const bool off = playerInventory().equipped(form) && have <= n;
     if (off) itemEvent(kPlayerRef, form, WorldEvents::kUnequipped);
     const float condition = playerInventory().condition(form);

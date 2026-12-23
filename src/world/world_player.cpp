@@ -47,9 +47,66 @@ std::vector<WorldServices::Place> GameWorld::places() {
 
 bool GameWorld::playerOnMap(float pos[3], float& yaw) {
     const bool out = player().world != 0;
+    yaw = player().rot[2];
+    // Sin haber pisado aún la calle, por donde se saldría a ella
+    if (!out && !x_.outsideWorld && targetAt(QuestRuntime::kPlayerRef, true, pos)) return false;
     std::memcpy(pos, out ? player().pos : x_.outsidePos, sizeof(x_.outsidePos));
+    onMap(out ? player().world : x_.outsideWorld, pos);
     yaw = player().rot[2];
     return out;
+}
+
+uint32_t GameWorld::mapWorld() {
+    // Un mundo sin dibujo propio ni padre que se lo preste (la Ciudadela) enseña el del Yermo, como los interiores
+    if (const uint32_t root = mapSpace(player().world).root; root)
+        if (const Record* r = esm_.byFormId(root)) {
+            std::vector<SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            if (esm_.subRecords(*r, subs, scratch))
+                for (const SubRecord& s : subs)
+                    if (s.type == fourcc("ICON") && s.size > 1) return root;
+        }
+    const Record* y = esm_.byEditorId("Wasteland");
+    return y ? y->formId : 0;
+}
+
+std::vector<WorldServices::Place> GameWorld::doors() {
+    std::vector<Place> out;
+    auto g = doorGraph().find(spaceOf(player()));
+    if (g == doorGraph().end()) return out;
+    for (const DoorLink& l : g->second) {
+        const RefState* s = ref(l.door);
+        if (!s || !s->enabled) continue;
+        Place p;
+        p.ref = l.door;
+        const RefState* o = ref(l.other);
+        p.name = placeName(o ? o->cell : l.toSpace);
+        p.state = 2;
+        std::memcpy(p.pos, s->pos, sizeof(p.pos));
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
+bool GameWorld::targetAt(uint32_t id, bool worldMap, float pos[3]) {
+    const RefState* s = ref(id);
+    if (!s) return false;
+    const uint32_t here = spaceOf(player());
+    if (!worldMap) {
+        if (spaceOf(*s) != here) s = ref(doorBetween(here, spaceOf(*s), player().pos));
+        if (!s) return false;
+    } else {
+        // Desde un interior, puerta a puerta hasta salir a la calle
+        const uint32_t goal = mapWorld();
+        for (int i = 0; s && !s->world && i < 16; ++i) {
+            const RefState* d = ref(doorBetween(s->cell, goal, s->pos));
+            s = d && d->teleport ? ref(d->teleport) : nullptr;
+        }
+        if (!s || !s->world) return false;
+    }
+    std::memcpy(pos, s->pos, sizeof(s->pos));
+    if (worldMap) onMap(s->world, pos);
+    return true;
 }
 
 std::string GameWorld::clock() {
@@ -322,9 +379,12 @@ float GameWorld::signalOf(const Emitter& e) {
     }
     const uint32_t world = p.world ? p.world : x_.outsideWorld;
     if (!at->world) return sameSpace(*at, p) ? 1.0f : 0.0f;
-    if (at->world != world || e.range <= 0) return 0;
-    const float* from = p.world ? p.pos : x_.outsidePos;
-    const float dx = at->pos[0] - from[0], dy = at->pos[1] - from[1], d = std::sqrt(dx * dx + dy * dy) / e.range;
+    // Las ciudades y las calles de Washington son mundos aparte: se mide en el mapa que comparten
+    if (!world || mapSpace(at->world).root != mapSpace(world).root || e.range <= 0) return 0;
+    float from[3], to[3];
+    std::memcpy(from, p.world ? p.pos : x_.outsidePos, sizeof from), std::memcpy(to, at->pos, sizeof to);
+    onMap(world, from), onMap(at->world, to);
+    const float dx = to[0] - from[0], dy = to[1] - from[1], d = std::sqrt(dx * dx + dy * dy) / e.range;
     return d >= 1 ? 0.0f : std::min(1.0f, 2 * (1 - d));
 }
 

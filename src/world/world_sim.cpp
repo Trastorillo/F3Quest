@@ -18,6 +18,11 @@ namespace f3 {
 namespace {
 
 uint32_t rd32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24); }
+float rdf(const uint8_t* p) {
+    float f;
+    std::memcpy(&f, p, 4);
+    return f;
+}
 
 constexpr uint8_t kFind = 0, kFollow = 1, kEscort = 2, kEat = 3, kWander = 5, kTravel = 6, kAccompany = 7,
                   kSandbox = 12, kPatrol = 13, kDialogue = 15;
@@ -643,17 +648,46 @@ std::vector<GameWorld::MapMarker> GameWorld::mapMarkers(bool hidden) {
                 }
         }
     }
-    // Dentro de un interior (o de una ciudad con su mundo aparte), el mapa es el del Yermo
-    uint32_t w = player().world;
-    if (!markersOf_.count(w))
-        if (const Record* y = esm_.byEditorId("Wasteland")) w = y->formId;
-    for (uint32_t id : markersOf_[w]) {
-        MapMarker m;
-        if (RefState* s = ref(id); !s || (!s->enabled && !hidden)) continue;
-        readMarker(id, m);
-        if (m.state || hidden) out.push_back(m);
+    // El mapa del mundo donde está (el del Yermo, si es un interior) y los sitios de todos los mundos que salen en él
+    const uint32_t root = mapWorld();
+    for (const auto& [w, ids] : markersOf_) {
+        if (mapSpace(w).root != root) continue;
+        for (uint32_t id : ids) {
+            MapMarker m;
+            if (RefState* s = ref(id); !s || (!s->enabled && !hidden)) continue;
+            readMarker(id, m);
+            onMap(w, m.pos);
+            if (m.state || hidden) out.push_back(m);
+        }
     }
     return out;
+}
+
+// Las ciudades y las calles de Washington son mundos aparte que usan el mapa del Yermo: WNAM dice de quién cuelgan, PNAM
+// si toman su mapa y ONAM a qué escala y dónde caen en él
+const GameWorld::MapSpace& GameWorld::mapSpace(uint32_t world) {
+    if (auto it = mapSpaces_.find(world); it != mapSpaces_.end()) return it->second;
+    MapSpace m;
+    m.root = world;
+    uint32_t parent = 0;
+    int use = 0;
+    const Record* r = world ? esm_.byFormId(world) : nullptr;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (r && esm_.subRecords(*r, subs, scratch))
+        for (const SubRecord& s : subs) {
+            if (s.type == fourcc("WNAM") && s.size >= 4) parent = rd32(s.data);
+            else if (s.type == fourcc("PNAM") && s.size >= 1) use = s.data[0];
+            else if (s.type == fourcc("ONAM") && s.size >= 12 && rdf(s.data) > 0) m.scale = rdf(s.data), m.x = rdf(s.data + 4), m.y = rdf(s.data + 8);
+        }
+    if (parent && parent != world && (use & 4)) m.root = parent;
+    else m.scale = 1, m.x = m.y = 0;
+    return mapSpaces_[world] = m;
+}
+
+void GameWorld::onMap(uint32_t world, float pos[3]) {
+    const MapSpace& m = mapSpace(world);
+    pos[0] = pos[0] * m.scale + m.x, pos[1] = pos[1] * m.scale + m.y;
 }
 
 // Al pasar cerca de un marcador, se descubre
@@ -749,7 +783,10 @@ bool GameWorld::fastTravel(uint32_t marker) {
     // El jugador aparece en el punto enlazado al marcador, si lo tiene
     const RefState* to = s->linkedRef ? ref(s->linkedRef) : s;
     if (!to) to = s;
-    const double hours = flat(to->pos, player().pos) / 170.0 * 30.0 / 3600.0;  // a paso ligero, con el reloj del juego
+    float from[3], at[3];
+    std::memcpy(from, player().pos, sizeof from), std::memcpy(at, to->pos, sizeof at);
+    onMap(player().world, from), onMap(to->world, at);
+    const double hours = flat(at, from) / 170.0 * 30.0 / 3600.0;  // a paso ligero, con el reloj del juego
     log("  viaje rápido a " + m.name + " (" + std::to_string(int(hours * 60)) + " min)");
     advanceHours(hours);
     const float none[3] = {0, 0, 0};

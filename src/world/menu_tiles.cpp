@@ -219,9 +219,9 @@ MenuDoc::Value MenuDoc::literal(const std::string& s) const {
         {"&xbuttonrb;", 28.0f}};
     Value v;
     if (console_ && lower(s) == "&xbox;") { v.n = kTrue; return v; }
-    if (s.size() > 3 && s.compare(0, 2, "&-") == 0 && s.back() == ';') {  // rótulo del programa
+    if (s.size() > 3 && s.compare(0, 2, "&-") == 0) {  // rótulo del programa (a alguno le falta el ; final)
         v.str = true;
-        if (label) v.s = utf8ToCp1252(label(s.substr(2, s.size() - 3)));
+        if (label) v.s = utf8ToCp1252(label(s.substr(2, s.size() - (s.back() == ';' ? 3 : 2))));
         return v;
     }
     auto it = kNames.find(lower(s));
@@ -327,6 +327,7 @@ MenuDoc::Value MenuDoc::trait(MenuTile* t, const std::string& name) {
     const bool given = it != t->traits.end();
     if (!given && (name == "filewidth" || name == "fileheight")) {
         if (const Image* i = texture(string(t, "filename"))) v.n = float(name == "filewidth" ? i->width : i->height);
+        if (const float z = t->traits.count("zoom") ? number(t, "zoom") : 0; z > 0) v.n *= z / 100;  // ya ampliada
         return v;
     }
     if (!given) {
@@ -462,8 +463,10 @@ const MenuDoc::Font* MenuDoc::font(int id) {
         float v[14];
         std::memcpy(v, fnt.data() + 296 + c * 56, sizeof v);
         f->g[c] = {v[1], v[2], v[7], v[8], v[9], v[10], v[11], v[12], v[13]};
-        f->ascent = std::max(f->ascent, v[13]);
     }
+    // Los menús dan la altura contando con que la línea base queda bajo "y" lo que mide una minúscula: así salen centrados
+    // los textos en sus recuadros (text_box.xml, listas)
+    f->ascent = f->g['x'].ascent;
     slot = std::move(f);
     return slot.get();
 }
@@ -479,9 +482,11 @@ float MenuDoc::lineHeight(int id) { const Font* f = font(id); return f ? f->heig
 
 void MenuDoc::text(std::vector<uint8_t>& out, const Font& f, float x, float y, const std::string& s, const float rgb[3], float a,
                    const Clip& clip) {
+    x = std::round(x), y = std::round(y);  // letras nítidas
     for (char ch : s) {
         const Glyph& g = f.g[uint8_t(ch)];
         x += g.left;
+        if (g.w <= 0 || g.h <= 0) { x += g.w + g.right; continue; }
         const float top = y + f.ascent - g.ascent;
         for (int py = int(std::max(clip.y0, std::floor(top))); py < std::min(clip.y1, top + g.h); ++py)
             for (int px = int(std::max(clip.x0, std::floor(x))); px < std::min(clip.x1, x + g.w); ++px) {
@@ -527,9 +532,9 @@ void MenuDoc::draw(std::vector<uint8_t>& out) {
             if (!truth(d.number(t, "visible"))) return;
             const float x = ox + d.number(t, "x"), y = oy + d.number(t, "y");
             depth += d.number(t, "depth");
-            // Rectángulos: con dibujo propio, o lisos si dicen cuánto tapan (el fondo de lo elegido)
+            // Rectángulos: con dibujo propio, o lisos si traen brillo (el fondo de lo elegido)
             const bool box = t->type == "rect" || t->type == "hotrect";
-            if (t->type == "image" || t->type == "text" || (box && (t->traits.count("filename") || t->traits.count("alpha"))))
+            if (t->type == "image" || t->type == "text" || (box && (t->traits.count("filename") || t->traits.count("brightness"))))
                 list.push_back({t, x, y, depth, clip});
             if (truth(d.number(t, "clipwindow"))) {
                 clip.x0 = std::max(clip.x0, x), clip.x1 = std::min(clip.x1, x + d.number(t, "width"));
@@ -557,7 +562,10 @@ void MenuDoc::draw(std::vector<uint8_t>& out) {
             for (float& c : rgb) c *= light;
             for (const std::string& s : lines(id, string(it.t, "string"), number(it.t, "wrapwidth"))) {
                 const float w = j == 2 || j == 4 ? textWidth(id, s) : 0;
-                if (y < it.clip.y1 && y + f->height > it.clip.y0) text(out, *f, it.x - (j == 2 ? w / 2 : w), y, s, rgb, alpha, it.clip);
+                // Las mayúsculas asoman un poco por encima de "y": no se recortan si la línea empieza dentro
+                Clip c = it.clip;
+                if (y >= c.y0) c.y0 = std::max(0.0f, c.y0 - f->height / 3);
+                if (y < it.clip.y1 && y + f->height > it.clip.y0) text(out, *f, it.x - (j == 2 ? w / 2 : w), y, s, rgb, alpha, c);
                 y += f->height;
             }
             continue;

@@ -28,6 +28,8 @@
 
 namespace f3 {
 
+struct CollisionTri;
+
 class CharacterSystem : public ActorHooks, public MenuHooks, public CrimeListener {
 public:
     static constexpr uint32_t kPlayerRef = 0x14, kPlayerBase = 0x7;
@@ -115,8 +117,8 @@ public:
     void setPlayerToddler(bool t) { toddler_ = t; }
     void setPlayerYoung(bool y) { if (young_ != y) { young_ = y; bodyDirty_ = true; } }
 
-    // ---- Partidas guardadas en el Pip-Boy (DATOS, PARTIDA): lo pone la vista. Al elegir una línea se cierra el
-    // Pip-Boy y se llama a la función; la vista lo hace en cuanto el mundo deja (GameWorld::canSave).
+    // ---- Partidas guardadas (menú de pausa y de muerte): lo pone la vista. Al elegir una línea se cierra el
+    // menú y se llama a la función; la vista lo hace en cuanto el mundo deja (GameWorld::canSave).
     struct SaveMenu {
         std::function<std::vector<std::pair<std::string, std::string>>()> list;  // (nombre, texto), la última primero
         std::function<void(const std::string& name)> save;                       // "": una nueva
@@ -125,6 +127,9 @@ public:
         std::function<bool()> seated;
         std::function<void()> toggleSeated;
     } saves;
+
+    // Geometría que toca una caja, de donde está el jugador (para el mapa local): la pone la vista
+    std::function<void(const float lo[3], const float hi[3], std::vector<CollisionTri>& out)> sceneTriangles;
 
     // ---- Muerte y pausa (src/world/character.cpp)
     // La vista abre aquí un menú propio parando el mundo (GameWorld::holdMenu): open recibe a quién avisar al
@@ -208,7 +213,9 @@ public:
     bool repairBy(uint32_t form, uint32_t who);   // pagando
     bool canRepair(uint32_t form);         // con otro igual
     bool repairOwn(uint32_t form);
-    bool dropItem(uint32_t form);
+    bool dropItem(uint32_t form, int n = 0);  // n 0: uno, o todos si es munición o chapas
+    const WeaponStats* weaponStats(uint32_t form);  // nullptr: no es un arma
+    double weaponPower(uint32_t who, uint32_t weapon, double damage, bool melee);  // con su habilidad y el estado del arma
 
     // ---- API
     ActorStats& stats(uint32_t ref, uint32_t base = 0);
@@ -272,7 +279,6 @@ private:
     void stopEffects(uint32_t ref, uint32_t source);
     void tickEffects(float dt);
     void wear(uint32_t ref, uint32_t form, double amount);
-    const WeaponStats* weaponStats(uint32_t form);
     double roll() { return std::uniform_real_distribution<double>(0, 1)(dice_); }
 
     const EsmFile& esm_;

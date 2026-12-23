@@ -11,10 +11,10 @@ namespace {
 
 // Etiquetas propias del menú (no son textos del juego)
 const char* const kTabs[] = {"ESTADO", "OBJETOS", "DATOS"};
-const char* const kStatSub[] = {"ESTADO", "EFECTOS", "S.P.E.C.I.A.L.", "HABILIDADES", "VENTAJAS", "GENERAL"};
+const char* const kStatSub[] = {"ESTADO", "S.P.E.C.I.A.L.", "HABILIDADES", "VENTAJAS", "GENERAL"};
 const char* const kItemSub[] = {"ARMAS", "ROPA", "AYUDA", "VARIOS", "MUNICION"};
-const char* const kDataSub[] = {"MISIONES", "MAPA", "NOTAS", "RADIO", "PARTIDA"};
-const int kSubCount[3] = {6, 5, 5};
+const char* const kDataSub[] = {"MAPA LOCAL", "MAPA MUNDIAL", "MISIONES", "NOTAS", "RADIO"};
+const int kSubCount[3] = {5, 5, 5};
 
 std::string fmt(const char* f, double v) {
     char b[48];
@@ -64,6 +64,10 @@ void CharacterMenus::openPipBoy() {
     kind_ = kPipBoy;
     item_ = 0;
     sel_ = 0;
+    reading_ = false;
+    travel_ = 0;
+    scroll_ = 0;
+    local_.reset();
     touch();
 }
 
@@ -120,6 +124,7 @@ void CharacterMenus::input(MenuInput in) {
     build(s, &rows);
     const Row* row = sel_ >= 0 && sel_ < int(rows.size()) ? &rows[size_t(sel_)] : nullptr;
     touch();
+    if (kind_ == kPipBoy && !item_ && inputPipBoy(in, row)) return;
     if (in == MenuInput::Up) { if (sel_ > 0) --sel_; return; }
     if (in == MenuInput::Down) { if (sel_ + 1 < int(rows.size())) ++sel_; return; }
     if (inputPlayer(in, row)) return;
@@ -135,21 +140,11 @@ void CharacterMenus::input(MenuInput in) {
         } else if (in == MenuInput::Accept && row && row->kind == kRowItem) {
             cs_.useItem(row->id);
         } else if (in == MenuInput::Accept && row && row->kind == kRowQuest) {
-            activeQuest_ = row->id;  // la que se sigue en el mapa
+            if (!questFinished(row->id)) activeQuest_ = row->id;  // la que se sigue en el mapa
         } else if (in == MenuInput::Accept && row && row->kind == kRowNote && cs_.notePlayable(row->id)) {
             const uint32_t note = row->id;  // la holocinta se oye con el Pip-Boy cerrado
             cs_.closeMenu();
             cs_.playNote(note);
-            return;
-        } else if (in == MenuInput::Accept && row && row->kind == kRowSave && cs_.saves.save) {
-            cs_.closeMenu();
-            cs_.saves.save("");
-            return;
-        } else if (in == MenuInput::Accept && row && row->kind == kRowLoad && cs_.saves.load && cs_.saves.list) {
-            auto all = cs_.saves.list();
-            if (size_t(row->index) >= all.size()) return;
-            cs_.closeMenu();
-            cs_.saves.load(all[size_t(row->index)].first);
             return;
         } else if (in == MenuInput::Back) {
             cs_.closeMenu();
@@ -328,26 +323,28 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
     if (buildPages(s, rows)) return;
 
     if (tab_ == 0 && sub == kSubGeneral) {
-        buildGeneral(s);
+        buildGeneral(s, rows);
         return;
     }
     if (tab_ == 0 && sub == kSubStatus) {
+        // Como en el juego: salud y partes del cuerpo, radiación, y lo que afecta al jugador
         auto info = [&](const std::string& t, const std::string& v) { s.lines.push_back({t, v, false}); };
-        if (WorldServices* w = world()) {
-            info("HORA", w->clock());
-            ADD_ROW((MenuLine{"ESPERAR...", ""}), (Row{kRowWait, 0, 0}));
-        }
+        const char* const kWhat[3] = {"SALUD", "RADIACION", "EFECTOS"};
+        for (int i = 0; i < 3; ++i) ADD_ROW((MenuLine{kWhat[i], ""}), (Row{kRowCondition, 0, i}));
         info("NIVEL", std::to_string(p.level()));
-        info(db.name(av::Health), fmt("%.0f", p.get(av::Health)) + "/" + fmt("%.0f", p.permanent(av::Health)));
-        info(db.name(av::ActionPoints), fmt("%.0f", p.get(av::ActionPoints)) + "/" + fmt("%.0f", p.permanent(av::ActionPoints)));
-        info(db.name(av::XP), fmt("%.0f", p.base(av::XP)) + "/" + fmt("%.0f", p.xpForLevel(p.level() + 1)));
-        info(db.name(av::RadiationRads), fmt("%.0f", p.get(av::RadiationRads)));
-        info(db.name(av::Karma), fmt("%.0f", p.get(av::Karma)));
-        info(db.name(av::CarryWeight), fmt("%.0f", cs_.playerInventory().weight(cs_.items())) + "/" +
-                                           fmt("%.0f", cs_.getAV(CharacterSystem::kPlayerRef, av::CarryWeight)));
-        info(db.name(av::DamageResist), fmt("%.0f", cs_.getAV(CharacterSystem::kPlayerRef, av::DamageResist)));
-        for (int a = av::PerceptionCondition; a <= av::RightMobilityCondition; ++a)
-            info(db.name(a), fmt("%.0f", p.get(a)));
+        if (sel_ == 1) {
+            info(db.name(av::RadiationRads), fmt("%.0f", p.get(av::RadiationRads)));
+            info(db.name(av::RadResist), fmt("%.0f", cs_.getAV(CharacterSystem::kPlayerRef, av::RadResist)));
+        } else if (sel_ == 2) {
+            for (const auto& [name, what] : cs_.effectList()) info(name, what);
+        } else {
+            info(db.name(av::Health), fmt("%.0f", p.get(av::Health)) + "/" + fmt("%.0f", p.permanent(av::Health)));
+            info(db.name(av::ActionPoints), fmt("%.0f", p.get(av::ActionPoints)) + "/" + fmt("%.0f", p.permanent(av::ActionPoints)));
+            info(db.name(av::XP), fmt("%.0f", p.base(av::XP)) + "/" + fmt("%.0f", p.xpForLevel(p.level() + 1)));
+            for (int a = av::PerceptionCondition; a <= av::RightMobilityCondition; ++a)
+                info(db.name(a), fmt("%.0f", p.get(a)));
+        }
+        s.footer = "A: ESTIMULANTE O RADAWAY   Y: RAD-X";
         return;
     }
     if (tab_ == 0 && sub == kSubSpecial) {
@@ -417,7 +414,7 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
         if (!finished.empty()) s.lines.push_back({"-- ACABADAS --", "", false, false, true});
         for (uint32_t q : finished) add(q, true);
         if (s.lines.empty()) s.lines.push_back({"(SIN MISIONES)", "", false});
-        s.footer = "A: SEGUIR ESTA MISION   X: PESTAÑA";
+        s.footer = "A: SEGUIR ESTA MISION   Y: VER EN EL MAPA";
         return;
     }
     if (tab_ == 2 && sub == kSubNotes) {
@@ -435,22 +432,6 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
         }
         if (s.lines.empty()) s.lines.push_back({"(SIN NOTAS)", "", false});
         return;
-    }
-    if (tab_ == 2 && sub == kSubSaves) {
-        if (cs_.saves.save) {
-            MenuLine l;
-            l.text = "GUARDAR LA PARTIDA";
-            ADD_ROW(l, (Row{kRowSave, 0, 0}));
-        }
-        if (cs_.saves.list && cs_.saves.load) {
-            auto all = cs_.saves.list();
-            for (size_t i = 0; i < all.size(); ++i) {
-                MenuLine l;
-                l.text = "CARGAR " + all[i].second;
-                ADD_ROW(l, (Row{kRowLoad, 0, int(i)}));
-            }
-        }
-        if (s.lines.empty()) s.lines.push_back({"(NO DISPONIBLE)", "", false});
     }
 }
 
@@ -545,28 +526,20 @@ void CharacterMenus::questInfo(uint32_t q, std::vector<std::string>& out) const 
     }
 }
 
-// ESTADO > GENERAL: los contadores de la partida
-void CharacterMenus::buildGeneral(MenuScreen& s) const {
-    auto info = [&](const std::string& t, const std::string& v) { s.lines.push_back({t, v, false}); };
-    int open = 0, finished = 0;
-    for (uint32_t q : questOrder()) (questFinished(q) ? finished : open)++;
-    info("MISIONES EN CURSO", std::to_string(open));
-    info("MISIONES ACABADAS", std::to_string(finished));
-    if (WorldServices* w = world()) {
-        int known = 0, found = 0;
-        for (const WorldServices::Place& p : w->places()) {
-            ++known;
-            if (p.state == 2) ++found;
-        }
-        info("SITIOS DESCUBIERTOS", std::to_string(found) + "/" + std::to_string(known));
-        info("HORA", w->clock());
-    }
-    info("NOTAS", std::to_string(cs_.noteList().size()));
-    const double karma = cs_.player().get(av::Karma);
-    // Nombre del karma: los tramos del juego (muy malo, malo, neutral, bueno, muy bueno)
-    const char* kname = karma <= -750 ? "MUY MALO" : karma <= -250 ? "MALO" : karma < 250 ? "NEUTRAL" : karma < 750 ? "BUENO" : "MUY BUENO";
-    info(cs_.statsDb().name(av::Karma), fmt("%.0f", karma) + " (" + kname + ")");
-    info("NIVEL", std::to_string(cs_.player().level()));
+// STATS > GENERAL: los contadores de la partida (ModPCMiscStat y los del motor), por su número
+void CharacterMenus::buildGeneral(MenuScreen& s, std::vector<Row>* rows) const {
+    auto add = [&](const std::string& t, double v) { ADD_ROW((MenuLine{t, fmt("%.0f", v)}), (Row{kRowInfo, 0, 0})); };
+    int finished = 0;
+    for (uint32_t q : questOrder()) finished += questFinished(q);
+    add("Misiones acabadas", std::max(double(finished), cs_.miscStat(0)));
+    static const char* const kCounters[] = {
+        "Lugares descubiertos", "Personas muertas", "Criaturas muertas", "Cerraduras forzadas", "Terminales pirateados",
+        "Estimulantes usados", "Rad-X tomados", "RadAway tomados", "Drogas tomadas", "Veces adicto", "Minas desactivadas",
+        "Retos de conversación", "Bolsillos robados", "Pantalones explotados", "Libros leídos", "Cabezones hallados",
+        "Armas fabricadas", "Personas hipnotizadas", "Cautivos liberados", "Muertes dormidos", "Golpes paralizantes",
+        "Robots desactivados", "Contratos cumplidos", "Cadáveres comidos", "Visitas del extraño"};
+    int i = 1;
+    for (const char* t : kCounters) add(t, cs_.miscStat(i++));
 }
 
 }  // namespace f3

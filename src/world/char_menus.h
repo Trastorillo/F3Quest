@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -15,6 +16,8 @@ class CharacterSystem;
 class WorldServices;
 struct ItemInfo;
 struct InvEntry;
+struct PipState;
+struct PipLocal;
 
 // Alt: qué más se puede hacer con lo que está elegido (reparar o soltar un objeto)
 enum class MenuInput { Up, Down, Left, Right, Accept, Back, NextTab, PrevTab, Alt };
@@ -31,8 +34,12 @@ struct MenuLine {
 // Punto del mapa, en unidades del juego
 struct MapDot {
     float x = 0, y = 0;
-    int kind = 0;       // 0 señalado, 1 descubierto, 2 el elegido, 3 el jugador, 4 objetivo de la misión activa
+    int kind = 0;       // 0 señalado, 1 descubierto, 2 el elegido, 3 el jugador, 4 objetivo de la misión activa, 5 puerta
     float yaw = 0;
+    int type = 0;       // dibujo del marcador (TNAM)
+    int row = -1;       // línea de la lista que lo representa
+    std::string name;
+    bool known = true;  // ya se ha estado allí
 };
 
 struct MenuScreen {
@@ -85,13 +92,18 @@ public:
 
     void input(MenuInput in);
     MenuScreen screen() const;
+    // El Pip-Boy como lo pintan los menús del juego (pipboy_view.h); src/world/pipboy_state.cpp
+    PipState pipState() const;
+    // Lo que se puede bajar el texto a la vista: lo sabe quien lo pinta
+    void setTextEnd(int steps) { textEnd_ = steps; }
     // Cambia cada vez que lo que se ve puede haber cambiado (para no repintar el panel sin hacer falta)
     uint32_t revision() const { return revision_; }
     void touch() { ++revision_; }
 
 private:
     enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave,
-                   kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive, kRowPosture };
+                   kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive, kRowPosture,
+                   kRowCondition, kRowTarget };
 public:
     // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.
     uint32_t activeQuest() const;
@@ -101,16 +113,21 @@ public:
     // Dónde están los objetivos pendientes de la misión activa (unidades del juego; los que se sabe dónde están)
     std::vector<std::pair<std::string, std::array<float, 3>>> questMarkers() const;
 private:
+    struct Row { int kind = 0; uint32_t id = 0; int index = 0; };  // qué hay en cada línea seleccionable
     mutable uint32_t activeQuest_ = 0;
     mutable std::vector<uint32_t> questSeen_;    // en el orden en que se han visto (la nueva pasa a ser la activa)
     std::vector<uint32_t> questOrder() const;    // misiones con objetivos a la vista, en el orden en que salieron
     bool questFinished(uint32_t q) const;        // todos sus objetivos a la vista cumplidos
     void questInfo(uint32_t q, std::vector<std::string>& out) const;
-    void buildGeneral(MenuScreen& s) const;
+    void buildGeneral(MenuScreen& s, std::vector<Row>* rows) const;
+    void buildMap(MenuScreen& s, std::vector<Row>* rows) const;
+    void buildLocal(MenuScreen& s, std::vector<Row>* rows) const;
+    std::vector<MapDot> questDots(bool world) const;  // objetivos pendientes de la misión activa en ese mapa
+    bool inputPipBoy(MenuInput in, const Row* row);
+    uint32_t aid(const char* edid) const;             // una medicina que lleva encima (0: no le queda)
     // Páginas del Pip-Boy: ESTADO y DATOS
-    enum { kSubStatus, kSubEffects, kSubSpecial, kSubSkills, kSubPerks, kSubGeneral };
-    enum { kSubQuests, kSubMap, kSubNotes, kSubRadio, kSubSaves };
-    struct Row { int kind = 0; uint32_t id = 0; int index = 0; };  // qué hay en cada línea seleccionable
+    enum { kSubStatus, kSubSpecial, kSubSkills, kSubPerks, kSubGeneral };
+    enum { kSubLocal, kSubMap, kSubQuests, kSubNotes, kSubRadio };
     void build(MenuScreen& s, std::vector<Row>* rows) const;
     void buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const;
     void buildSpecial(MenuScreen& s, std::vector<Row>* rows) const;
@@ -160,6 +177,13 @@ private:
     // Objeto del Pip-Boy con sus acciones abiertas
     uint32_t item_ = 0;
     int itemSel_ = 0;
+    int dropCount_ = 1;
+    // Leyendo un texto largo (arriba y abajo lo mueven), viaje por confirmar y ampliación de los mapas
+    bool reading_ = false;
+    int scroll_ = 0, textEnd_ = 1000;
+    uint32_t travel_ = 0;
+    int zoom_ = 1;
+    mutable std::shared_ptr<const PipLocal> local_;   // geometría del mapa local (se pide al entrar en su página)
 };
 
 }  // namespace f3

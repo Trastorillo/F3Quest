@@ -54,6 +54,8 @@ public:
     // Copia de una <template> del menú como hijo de parent. nullptr si no está
     MenuTile* instance(const std::string& templ, MenuTile* parent);
     void removeKids(MenuTile* parent, const std::string& name);
+    // Renglones en que se parte un texto (cp1252) a ese ancho
+    int lineCount(int font, const std::string& cp1252, float width) { return int(lines(font, cp1252, width).size()); }
     static void set(MenuTile* t, const std::string& trait, float v);
     static void set(MenuTile* t, const std::string& trait, const std::string& v);
     float number(MenuTile* t, const std::string& trait);
