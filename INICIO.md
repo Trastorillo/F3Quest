@@ -114,6 +114,10 @@ Orden: `f3info opcount <esm> CG00 CG01 CG02 CG03 CG04 CGTutorial --celdas Vault1
   contesta solo los menús al cabo de 1 s. Resultado: **CG00 entera en ~110 s**: etapas 0, 5, 6, 8, 9, 10, 18, 20
   (elección de sexo), 22, 38, 40 (nombre), 42, 60 (editor de cara), 61, 62, 65, 80, 85, 90 y 100, que hace
   `SetStage CG01 0`. 17 frases, las 17 con su fichero de voz; con `--mujer` salen las frases de niña.
+- **Qué frase toca:** la primera INFO que se puede decir; si es aleatoria (0x02), una al azar entre ella y las
+  aleatorias que la siguen, hasta la marcada con 0x20 (fin del grupo) o la primera normal. Un paquete de diálogo sin
+  tema usa GREETING con el jugador y HELLO entre personajes, y quien acaba una charla con otro tarda 20 s en empezar
+  otra (el original revisa los paquetes cada 20 s). `--quieto --max-repes 3` falla si alguien se queda repitiendo.
 - **Paquetes de IA:** medido con `f3info partida`, CG00 llega al final sin ellos (`EvaluatePackage` y
   `AddScriptPackage` solo se apuntan). Los paquetes de CG00 son la coreografía visual (el parto, la cámara del
   bebé); quedan para después, junto con `PlayGroup`.
