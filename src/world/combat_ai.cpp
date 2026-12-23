@@ -148,7 +148,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         }
         return;
     }
-    if (a.state == Combatant::kDead || (w.query && (w.query->isUnconscious(a.ref) || w.query->gettingUp(a.ref)))) return;
+    if (a.state == Combatant::kDead || (w.query && w.query->isUnconscious(a.ref))) return;
     if (w.query && a.think <= 0) a.aggression = int(w.query->actorValue(a.ref, 0));  // SetAV Aggression
 
     uint32_t tref = w.combatTarget(a.ref);
@@ -210,11 +210,17 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
             }
         }
         // Lo ha notado (un ruido, una sombra) y le es hostil: se vuelve hacia allí, quieto, a mirar
-        if (a.aggression > 0 && !a.restrained && a.walk <= 1 && w.hostileTo(a, kHookPlayerRef)) {
+        if (a.aggression > 0 && !a.restrained && a.walk <= 1 && !(w.query && w.query->gettingUp(a.ref)) && w.hostileTo(a, kHookPlayerRef)) {
             const int lv = w.detectionLevel(a.ref, kHookPlayerRef);
             float last[3];
             if ((lv == CombatWorld::kNoticed || lv == CombatWorld::kLost) && w.lastKnown(a.ref, last)) w.faceTowards(a, last, dt);
         }
+        return;
+    }
+
+    // En un asiento, primero se levanta: su postura es la del asiento, no la del combate
+    if (w.query && w.query->gettingUp(a.ref)) {
+        a.driven = false;
         return;
     }
 

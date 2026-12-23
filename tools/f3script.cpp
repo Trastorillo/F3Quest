@@ -18,6 +18,8 @@
 //       --ir-a <EDID>: comienza junto a una referencia del mismo exterior.
 //       --boton <texto>: el piloto elige el botón que lo contenga (para probar una decisión; se puede repetir)
 //       --foto <s> <png>: con --escena, lo que ve el jugador en ese segundo y a cuántos grados de él mira cada uno
+//       --celda <EDID>: la partida nueva empieza en esa celda, sin la historia (con --hora <h> y --quieto)
+//       --fotos-asiento <base>: con --escena, por cada tipo de mueble, el primero que lo usa entrando, sentado y saliendo
 //       --recorrido <s> x,y [x,y,z...]: desde ese segundo el jugador va por esos puntos (sin choques), pase lo que pase; con --quieto.
 //       Sigue el suelo; con z, a esa altura de golpe (otro piso)
 //       --respuesta <n>: en los menús de diálogo elige siempre la opción n (o la última)
@@ -516,6 +518,13 @@ public:
             const ActorRig& rig = scene_->rigs[size_t(scene_->modelRig[size_t(p.model)])];
             std::vector<NifXform> pose;
             const bool own = combat.actorPose(scene_.get(), c.placement, pose);
+            // Sentado, su postura es la del asiento: si la sigue poniendo el combate, se le ve de pie encima de la silla
+            float& standing = standing_[c.ref];
+            standing = own && world && world->seatStep(c.ref) ? standing + dt : 0;
+            if (standing > 0.6f && standing - dt <= 0.6f) {
+                ++standingSeats_;
+                std::printf("[%6.2f]   MAL %s: de pie en el asiento\n", t, c.edid.c_str());
+            }
             if (!own) {
                 rigWorld(rig, t + p.animPhase, pose);
                 idles.pose(c.ref, *rig.skeleton, t, pose);
@@ -649,6 +658,43 @@ public:
         std::printf("[%6.2f]   foto %s%s\n", t, png.c_str(), ok ? "" : " NO SE PUDO");
         return ok;
     }
+    // --fotos-asiento: del primero que usa cada tipo de mueble, cuatro momentos: entrando (dos), sentado y saliendo.
+    // Desde un lado, a unos dos pasos, donde no tape una pared
+    struct Sit { uint32_t ref; SitPhase phase; float t, seconds; };
+    std::vector<Sit> sitLog;
+    void seatPhotos(float t, IdlePlayer& idles, const std::string& base) {
+        for (const Sit& s : sitLog) {
+            const Record* f = esm_.byFormId(world->baseOf(world->seatOf(s.ref)));
+            if (!f || !scene_ || placementOf(s.ref) < 0) continue;
+            const std::string kind = esm_.editorId(*f);
+            auto shoot = [&](const char* what, float when) { shots_.push_back({s.ref, when, base + "_" + kind + "_" + what + ".png"}); };
+            if (s.phase == SitPhase::kEnter && s.seconds > 0 && !sitter_.count(kind)) {
+                sitter_[kind] = s.ref;
+                shoot("1entra", s.t + s.seconds * 0.35f), shoot("2entra", s.t + s.seconds * 0.7f), shoot("3sentado", s.t + s.seconds + 1);
+            } else if (s.phase == SitPhase::kExit && s.seconds > 0 && sitter_[kind] == s.ref && left_.insert(kind).second) {
+                shoot("4sale", s.t + s.seconds * 0.3f), shoot("5sale", s.t + s.seconds * 0.65f), shoot("6de_pie", s.t + s.seconds + 0.1f);
+            }
+        }
+        sitLog.clear();
+        for (auto& [ref, when, file] : shots_) {
+            const int pi = placementOf(ref);
+            if (when < 0 || t < when || pi < 0) continue;
+            when = -1;
+            const float* m = scene_->placements[size_t(pi)].m;
+            if (!views_.count(ref)) {
+                float best = -1;
+                for (int k = 0; k < 12; ++k) {
+                    const float a = world->yawOf(ref) + 0.9f + float(k) * 0.5236f, o[3] = {m[12], m[13], m[14] + 80};
+                    const float d[3] = {std::sin(a), std::cos(a), 0};
+                    CollisionWorld::RayHit h;
+                    const float room = cw_->raycast(o, d, 190, h) ? h.t - 15 : 175;
+                    if (room > best + 20) best = room, views_[ref] = {o[0] + d[0] * room, o[1] + d[1] * room, o[2], a + 3.14159f};
+                }
+            }
+            const std::array<float, 4>& v = views_[ref];
+            photo(t, idles, v.data(), v[3], file);
+        }
+    }
     void report() const {
         std::printf("andar en la escena:\n");
         for (const auto& [n, y] : tally_) {
@@ -661,6 +707,7 @@ public:
         for (const auto& [n, k] : rigid_) std::printf("  sin mover en la GPU: %s\n", n.c_str());
         for (uint32_t r : outside_) std::printf("  fuera de la escena: %s\n", formName(esm_, r).c_str());
         for (const std::string& l : seats_) std::printf("%s\n", l.c_str());
+        std::printf("de pie en el asiento: %d veces\n", standingSeats_);
     }
     GameWorld* world = nullptr;
 
@@ -679,6 +726,13 @@ private:
         heads_.apply(p.refId, p.m, *rig.skeleton, world->lookPoint(p.refId, eye, at) ? at : nullptr, t, w);
         return true;
     }
+    struct Shot { uint32_t ref; float when; std::string file; };
+    std::vector<Shot> shots_;
+    std::map<std::string, uint32_t> sitter_;
+    std::set<std::string> left_;
+    std::map<uint32_t, std::array<float, 4>> views_;
+    std::map<uint32_t, float> standing_;
+    int standingSeats_ = 0;
     HeadLook heads_;
     std::vector<Image> images_;
     struct Last { float x, y, feet[3]; bool skin = false; };
@@ -792,6 +846,7 @@ public:
         static const char* const what[] = {"deja el asiento", "se sienta", "está sentado", "se levanta"};
         const std::string& kf = phase == SitPhase::kExit ? c.exit : phase == SitPhase::kEnter ? c.enter : c.pose;
         const float d = ref == 0x14 ? 0 : idles.sit(ref, phase, c, t);
+        if (ref != 0x14 && stage) stage->sitLog.push_back({ref, phase, t, d});
         std::printf("[%6.2f]   %s %s %s (%.1f s)%s\n", t, formName(esm_, ref).c_str(), what[int(phase)],
                     kf.substr(kf.find_last_of('\\') + 1).c_str(), d,
                     (phase == SitPhase::kEnter || phase == SitPhase::kExit) && !kf.empty() && d <= 0 ? " SIN FICHERO" : "");
@@ -923,7 +978,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         float total = argc > 3 ? float(std::atof(argv[3])) : 60.0f;
         float step = argc > 4 && argv[4][0] != '-' ? float(std::atof(argv[4])) : 0.05f;
         bool female = false, plugs = true, staged = false;
-        std::string loadFrom, saveTo, goTo;
+        std::string loadFrom, saveTo, goTo, startCell, seatShots;
+        int startHour = -1;
         float saveAt = -1, saveEvery = 0, nextCheck = 0;
         int roundTrips = 0, badTrips = 0;
         std::vector<std::string> follow;
@@ -948,6 +1004,9 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             if (std::string(argv[i]) == "--mujer") female = true;
             if (std::string(argv[i]) == "--sin-enchufes") plugs = false;
             if (std::string(argv[i]) == "--escena") staged = true;
+            if (std::string(argv[i]) == "--celda" && i + 1 < argc) startCell = argv[++i];
+            if (std::string(argv[i]) == "--hora" && i + 1 < argc) startHour = std::atoi(argv[++i]);
+            if (std::string(argv[i]) == "--fotos-asiento" && i + 1 < argc) seatShots = argv[++i];
             if (std::string(argv[i]) == "--ir-a" && i + 1 < argc) goTo = argv[++i];
             else if (std::string(argv[i]) == "--cargar" && i + 1 < argc) loadFrom = argv[++i];
             else if (std::string(argv[i]) == "--guardar" && i + 2 < argc) saveAt = float(std::atof(argv[++i])), saveTo = argv[++i];
@@ -1055,7 +1114,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 return 1;
             }
             view.t = float(head.played);
-        } else if (!world.newGame()) return 1;
+        } else if (!(startCell.empty() ? world.newGame() : world.newGame(startCell, "DialogueMegaton"))) return 1;
+        if (startHour >= 0) world.passTime(std::fmod(startHour - world.hour() + 24, 24.0f));
         // Pruebas en el mismo exterior (p. ej. --ir-a AlienRadioBeaconREF con una partida del Yermo).
         if (!goTo.empty()) {
             const Record* dest = esm.byEditorId(goTo);
@@ -1349,6 +1409,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 stage->turnHeads(view.t, view.idles, eye);
                 for (auto& [when, file] : photos)
                     if (when >= 0 && view.t >= when) when = -1, stage->photo(view.t, view.idles, eye, world.playerYaw(), file);
+                if (!seatShots.empty()) stage->seatPhotos(view.t, view.idles, seatShots);
             }
             if (plugs) {
                 character.tick(step);
