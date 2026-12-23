@@ -756,7 +756,12 @@ void StartMenuView::options(const State& s) {
         MenuDoc::set(t, "mouseover", int(i) == s.selected ? kTrue : kFalse);  // las flechas, solo en la elegida
         MenuDoc::set(t, "user2", o.less && o.more ? 1.0f : o.less ? 0.0f : 2.0f);
         if (o.meter) MenuDoc::set(t, "user3", 20.0f), MenuDoc::set(t, "user0", std::round(o.amount * 20));
-        else MenuDoc::set(t, "user0", utf8ToCp1252(o.value));
+        else {
+            const std::string value = utf8ToCp1252(o.value);
+            MenuDoc::set(t, "user0", value);
+            // Hueco hasta las flechas: el de la plantilla, o más si el valor es largo (las pisaría)
+            MenuDoc::set(t, "user4", std::max(45.0f, std::ceil(doc_.textWidth(7, value) / 2) + 8));
+        }
     }
 }
 
