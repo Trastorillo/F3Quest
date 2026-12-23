@@ -17,7 +17,7 @@ struct GameOptions {
     float volume[kVolumes] = {1, 0.4f, 0.5f, 0.75f, 1, 0.5f};
     float turnSpeed = 0.5f;                   // giro suave; 0,5 es el de siempre
     // V.A.T.S.: 0 apuntando con el arma a las partes, 1 como en el original, con el blanco flotando delante
-    int vatsMode = 0;
+    int vatsMode = 1;
     int vatsSize = 1, vatsDistance = 1;       // del blanco que flota: de pequeño a grande y de cerca a lejos
     float vatsScale() const { return vatsSize == 0 ? 0.8f : vatsSize == 1 ? 1.0f : 1.2f; }
     float vatsMetres() const { return vatsDistance == 0 ? 0.9f : vatsDistance == 1 ? 1.2f : 1.6f; }

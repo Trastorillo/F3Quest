@@ -10,7 +10,7 @@ Cada release de GitHub se escribe con esta forma. La sección de agradecimientos
 - ...
 
 ### Cómo instalar
-1. Instala `F3Quest.apk` en las gafas (SideQuest o `adb install`).
+1. Instala `F3quest.apk` en las gafas (SideQuest o `adb install`).
 2. Copia la carpeta Data de tu Fallout 3 a las gafas y elígela al abrir F3Quest.
 
 ### Agradecimientos

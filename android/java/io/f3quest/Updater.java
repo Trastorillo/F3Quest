@@ -37,7 +37,7 @@ final class Updater {
     // La lista entera y no "latest", que se salta las marcadas como prerelease
     private static final String RELEASES = "https://api.github.com/repos/Trastorillo/F3Quest/releases?per_page=30";
     private static final String DOWNLOADS = "https://github.com/Trastorillo/F3Quest/releases/download/";
-    private static final String ASSET = "F3Quest.apk";
+    private static final String ASSET = "F3quest.apk";  // las de antes, F3Quest.apk: se compara sin mayúsculas
     private static final long MAX_APK = 500L << 20;
 
     static final class Release {
@@ -116,7 +116,7 @@ final class Updater {
                     JSONObject a = assets.getJSONObject(k);
                     String url = a.optString("browser_download_url");
                     long size = a.optLong("size");
-                    if (!ASSET.equals(a.optString("name")) || !"uploaded".equals(a.optString("state", "uploaded"))
+                    if (!ASSET.equalsIgnoreCase(a.optString("name")) || !"uploaded".equals(a.optString("state", "uploaded"))
                         || !url.startsWith(DOWNLOADS) || size <= 0 || size > MAX_APK) continue;
                     best = new Release();
                     best.version = Version.clean(tag);

@@ -18,7 +18,7 @@ BT = SDK / "build-tools" / "36.0.0"
 PLATFORM = SDK / "platforms" / "android-35" / "android.jar"
 CMAKE = SDK / "cmake" / "3.31.6" / "bin"
 OUT = ROOT / "build-android"
-APK = ROOT / "dist" / "F3Quest.apk"
+APK = ROOT / "dist" / "F3quest.apk"
 OPENXR_SO = ROOT / "third_party" / "openxr_loader_1.1.63" / "jni" / "arm64-v8a" / "libopenxr_loader.so"
 FFMPEG_SO = [ROOT / "third_party" / "ffmpeg_7.1.1_bink" / "lib" / "arm64-v8a" / f"lib{n}.so" for n in ("avutil", "avcodec", "avformat")]
 EXE = ".exe" if os.name == "nt" else ""

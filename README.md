@@ -13,7 +13,7 @@ Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu pro
 
 > **¿Vas a continuar el proyecto?** Empieza por [SIGUIENTE_PASO.md](SIGUIENTE_PASO.md).
 
-## Estado (0.2.0-beta.3)
+## Estado (0.5)
 
 - Lectores propios de BSA (v104), ESM (TES4), NIF (20.2.0.7 / BS 34) y DDS (DXT1/3/5), con descompresión zlib propia.
   Probados con los datos de la versión GOG 1.7.0.3:
@@ -103,10 +103,10 @@ sin preguntar.
 Hace falta el SDK de Android con el NDK 29.0.14206865, CMake 3.31.6, build-tools 36.0.0, la plataforma android-35,
 un JDK y Python 3.
 
-    python tools/build_apk.py            # deja el APK en dist/F3Quest.apk
+    python tools/build_apk.py            # deja el APK en dist/F3quest.apk
     python tools/build_apk.py --install  # y lo instala por adb
 
-También se puede instalar a mano con `adb install -r dist/F3Quest.apk`.
+También se puede instalar a mano con `adb install -r dist/F3quest.apk`.
 
 Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/build_pc.cmd`):
 

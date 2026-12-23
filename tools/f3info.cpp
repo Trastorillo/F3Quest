@@ -96,7 +96,17 @@ int main(int argc, char** argv) {
             resetOptions(o, OptionsPage(p));
         }
         check(same, "vuelven los mismos valores");
-        check(o.difficulty == 2 && o.volume[GameOptions::kMusic] == 0.4f && o.seated && !o.snapTurn, "restablecer");
+        check(o.difficulty == 2 && o.volume[GameOptions::kMusic] == 0.4f && o.seated && !o.snapTurn && o.vatsMode == 1, "restablecer");
+        // V.A.T.S. clásico de fábrica; lo ya elegido se queda
+        auto vatsOf = [&](const char* text) {
+            const std::string f = file + ".vats";
+            if (FILE* h = std::fopen(f.c_str(), "w")) std::fputs(text, h), std::fclose(h);
+            GameOptions x;
+            return x.load(f) ? x.vatsMode : -1;
+        };
+        check(GameOptions().vatsMode == 1, "V.A.T.S. de fábrica: Classic");
+        check(vatsOf("iDifficulty=3.000\n") == 1, "ajustes guardados sin el modo de V.A.T.S.: Classic");
+        check(vatsOf("vatsModo=0.000\n") == 0 && vatsOf("vatsModo=1.000\n") == 1, "ajustes guardados con el modo de V.A.T.S.: el suyo");
         for (int i = 0; i < 30; ++i) changeOption(o, OptionsPage::kAudio, 1, -1);
         check(o.volume[GameOptions::kMusic] == 0 && !changeOption(o, OptionsPage::kAudio, 1, -1), "la barra se para en 0");
         // Un tono por cada clase de sonido: solo se calla la suya
