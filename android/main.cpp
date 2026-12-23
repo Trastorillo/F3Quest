@@ -3197,6 +3197,10 @@ void connectExtras(App& app) {
         if (app.exterior.active()) return app.exterior.groundHeight(x, y, top, bottom, z);
         return app.ready && app.loaded && app.loaded->collision.groundHeight(x, y, top, bottom, z);
     };
+    app.extras.inFurniture = app.exterior.inFurniture = [&app](uint32_t ref) {
+        f3::GameWorld* w = app.game.world();
+        return w && w->sitting(ref);
+    };
     app.extras.makeTexture = [](const f3::Image& im) { return makeTexture(im); };
     app.extras.makeShape = [](const f3::CellScene& sc, size_t mi, size_t si) {
         return makeGpuShape(sc.models[mi].shapes[si], int(si), sc.modelRig[mi] >= 0, sc.shapeTexture[mi][si], sc.textures);
@@ -3308,12 +3312,12 @@ void connectGame(App& app) {
         }
         f3::CellScene& sc = app.loaded->scene;
         f3::Placement& p = sc.placements[size_t(pi)];
-        float to[3] = {pos[0], pos[1], pos[2]}, ground;
-        // Sentado: a la altura del mueble, no encima de su colisión (el asiento de las sillas del cumpleaños está 30
-        // unidades sobre el suelo y, pegándolo ahí, la animación de sentarse lo dejaba flotando sobre la silla)
-        f3::GameWorld* w = app.game.world();
-        const bool seated = w && w->sitting(ref);
-        if (p.actor && !seated && app.loaded->collision.groundHeight(pos[0], pos[1], pos[2] + 40, pos[2] - 300, ground)) {
+        float to[3] = {pos[0], pos[1], pos[2]};
+        if (p.actor) {
+            f3::GameWorld* w = app.game.world();
+            const float ground = f3::actorFloor(pos, w && w->sitting(ref), 40, 300, [&app](float x, float y, float top, float bottom, float& z) {
+                return app.loaded->collision.groundHeight(x, y, top, bottom, z);
+            });
             // Subir al suelo de encima solo al andar (escalones). Al ponerlo en un marcador (MoveTo, o recolocarlo
             // donde ya está) se respeta la altura del marcador: la madre del parto se subía al pie de la camilla y
             // flotaba sobre ella con la animación de tumbada

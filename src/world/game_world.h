@@ -170,6 +170,7 @@ public:
     float playerYaw() const { return player().rot[2]; }
     // El jugador se levanta del mueble (en las gafas, al empujar el stick un rato)
     void standUp();
+    SeatClips seatClips(uint32_t who, uint32_t furnitureBase, int type);  // las animaciones que le tocan ahí
     bool standSpot(uint32_t furniture, int place, float out[3]);  // dónde queda al levantarse de ese sitio
     // La vista ya tiene cargada la celda del jugador (hasta entonces no corren los guiones de objeto)
     void cellReady(bool ready) { cellReady_ = ready; }
@@ -568,11 +569,12 @@ private:
         std::vector<std::vector<Condition>> groups;  // cada grupo, sus condiciones unidas por OR
         std::vector<size_t> kids;
     };
-    struct SeatAsk { uint32_t who = 0, base = 0; int type = 0, state = 0; bool fast = false; };
+    struct SeatAsk { uint32_t who = 0, base = 0; int type = 0, state = 0; };
     std::vector<SeatIdle> seatIdles_;
     SeatAsk seatAsk_;  // por quién se pregunta al árbol, como si ya estuviera en ese estado
     std::map<uint32_t, std::vector<SeatSpot>> spots_;  // por base
     std::map<uint32_t, std::string> lateIdle_;  // gesto de paquete para cuando acabe de sentarse o levantarse
+    std::map<uint32_t, double> gestureAt_;  // sentado: cuándo empezó su último gesto
     std::map<uint32_t, double> settled_;  // ya estaban en la celda al entrar el jugador (y cuándo): aparecen en su asiento
     std::map<std::pair<uint32_t, uint32_t>, double> noWay_;  // (quién, mueble) al que no hay camino, hasta cuándo
     bool seatPlayer_ = false;     // partida cargada con el jugador sentado: falta decírselo a la vista
@@ -581,14 +583,13 @@ private:
     int freePlace(uint32_t furniture, uint32_t who, const float* near = nullptr);
     bool reachable(const RefState& a, uint32_t furniture, const SeatSpot& s);
     void loadSeatIdles();
-    const SeatIdle* seatIdle(uint32_t who, uint32_t furnitureBase, int type, int state, bool fast);
-    SeatClips seatClips(const RefState& a, int type, bool fast);
+    const SeatIdle* seatIdle(uint32_t who, uint32_t furnitureBase, int type, int state);
     int sitState(uint32_t id, bool bed);
     int furnitureMarker(uint32_t id);
     float gesture(uint32_t id, const std::string& idle, bool keep = false);
     bool seatBusy(const RefState& a) const { return a.sittingOn && (a.sitStep == kSitting || a.sitStep == kStanding); }
     bool beginSit(RefState& a, uint32_t furniture, int place, bool now);
-    void requestStand(RefState& a, bool fast = false);
+    void requestStand(RefState& a);
     void finishStand(RefState& a);
     void releaseSeat(RefState& a);
     SitGo goSit(RefState& a, uint32_t furniture, float speed, float dt, bool anyOther);
