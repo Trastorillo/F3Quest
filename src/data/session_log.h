@@ -35,8 +35,8 @@ public:
     // Para las pruebas: hace de fwrite (disco lleno)
     size_t (*writer)(const void*, size_t, std::FILE*) = nullptr;
 
-    // De lo que cuenta la partida, lo técnico: fases, celdas, errores de guion y cargas. Fuera quedan los diálogos, los
-    // menús, el nombre del jugador y su cara.
+    // De lo que cuenta la partida, lo técnico: fases, celdas, errores de guion, cargas y qué INFO dice quién. Fuera quedan
+    // los textos de los diálogos, los menús, el nombre del jugador y su cara.
     static bool technical(const char* text);
 
 private:
