@@ -100,6 +100,8 @@ public class SetupActivity extends Activity {
             startActivityForResult(i, PICK);
         });
 
+        button(root, "Update", v -> startActivity(new Intent(this, UpdateActivity.class)));
+
         // Para pruebas, plegado: entrar a una celda suelta, sin partida
         TextView more = new TextView(this);
         more.setText("Tests");

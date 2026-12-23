@@ -62,6 +62,16 @@ public class VrActivity extends NativeActivity {
         return true;
     }
 
+    /** Llamado desde C++ (Update en Ajustes de la pantalla de título): la pantalla 2D que busca versiones nuevas. */
+    public boolean openUpdate() {
+        runOnUiThread(() -> {
+            startActivity(new android.content.Intent(this, UpdateActivity.class)
+                .putExtra(UpdateActivity.EXTRA_FROM_TITLE, true));
+            finish();
+        });
+        return true;
+    }
+
     /** Llamado desde C++ (Salir en la pantalla de título). */
     public boolean quitApp() {
         runOnUiThread(this::finishAndRemoveTask);

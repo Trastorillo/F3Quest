@@ -13,6 +13,10 @@
     <!-- Cargador OpenXR de Khronos (Apache 2.0) -->
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
+    <!-- Botón Update: mirar las releases de GitHub y ponerse al día. La app no se conecta para nada más -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <queries>
         <provider android:authorities="org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker" />
         <intent>
@@ -40,6 +44,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Pantalla 2D del botón Update -->
+        <activity
+            android:name=".UpdateActivity"
+            android:exported="false"
+            android:configChanges="screenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|uiMode|density" />
+        <receiver android:name=".UpdateActivity$Result" android:exported="false" />
 
         <!-- Parte VR: código nativo con OpenXR -->
         <activity

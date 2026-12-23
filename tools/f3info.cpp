@@ -157,6 +157,7 @@ int main(int argc, char** argv) {
         s.settingsItem = 3;
         for (int p = 0; p < int(OptionsPage::kCount); ++p) s.categories.push_back(optionsPageName(OptionsPage(p)));
         s.categories.push_back("Data");
+        s.categories.push_back("Update");
         s.page = StartMenuView::Page::kSettings;
         shot("ajustes", s);
         s.page = StartMenuView::Page::kOptions;
@@ -166,7 +167,7 @@ int main(int argc, char** argv) {
             shot(("ajustes" + std::to_string(p + 1)).c_str(), s);
         }
         s.items.clear();
-        s.categories.pop_back();
+        s.categories.resize(size_t(OptionsPage::kCount));
         s.plain = true;
         shot("ajustes_partida", s);
         return 0;

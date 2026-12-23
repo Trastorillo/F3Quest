@@ -23,7 +23,7 @@ class GameData;
 
 class TitleMenuVr {
 public:
-    enum class Choice { kNone, kContinue, kNew, kLoad, kSettings, kQuit, kClosed };
+    enum class Choice { kNone, kContinue, kNew, kLoad, kSettings, kUpdate, kQuit, kClosed };
 
     // saves: (nombre, texto) de las partidas guardadas, la última primero
     // Los del menú Ajustes: se cambian aquí mismo

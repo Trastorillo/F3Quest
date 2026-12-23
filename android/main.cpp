@@ -861,6 +861,7 @@ void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
         break;
     }
     case TitleMenuVr::Choice::kSettings: javaBool(app, "openSettings"); return;
+    case TitleMenuVr::Choice::kUpdate: javaBool(app, "openUpdate"); return;
     case TitleMenuVr::Choice::kClosed:  // de Ajustes a la pausa, que sigue abierta
         app.title.close();
         pipboyIgnoreHeld(app.pip);
