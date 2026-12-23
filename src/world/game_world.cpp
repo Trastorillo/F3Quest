@@ -2125,6 +2125,31 @@ void GameWorld::runIdles(uint32_t id, const Package& p, float dt) {
     if (++r.next >= p.idles.size() && (p.idleFlags & 4)) r.done = true;
 }
 
+// A quién sigue con la cabeza (Look), o 0 si a nadie o si ahora no puede
+uint32_t GameWorld::lookingAt(uint32_t actor) {
+    auto it = looking_.find(actor);
+    if (it == looking_.end()) return 0;
+    const uint32_t who = it->second;
+    const RefState *a = ref(actor), *o = ref(who);
+    if (!a || !o || a->creature || !a->enabled || !o->enabled || !sameSpace(*a, *o)) return 0;
+    if (hooks_.combat->isDead(actor) || hooks_.combat->isInCombat(actor) || x_.unconscious.count(actor)) return 0;
+    return who;
+}
+
+// El punto al que mira con la cabeza: los ojos del jugador (donde los tenga de verdad) o la cara del otro
+bool GameWorld::lookPoint(uint32_t actor, const float playerEye[3], float out[3]) {
+    const uint32_t who = lookingAt(actor);
+    if (!who) return false;
+    if (who == QuestRuntime::kPlayerRef) {
+        std::memcpy(out, playerEye, sizeof(float) * 3);
+        return true;
+    }
+    const RefState* o = ref(who);
+    std::memcpy(out, o->pos, sizeof(float) * 3);
+    out[2] += (o->child ? 85.0f : 112.0f) - (o->sittingOn ? 35.0f : 0.0f);
+    return true;
+}
+
 void GameWorld::evaluatePackage(uint32_t actor) {
     RefState* a = ref(actor);
     if (actor == QuestRuntime::kPlayerRef && a) {
@@ -3011,9 +3036,14 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "Look" || f == "LookAt") {
-        // Mirar a alguien: de momento se gira el cuerpo, si no va andando a algún sitio
+        // Look objetivo [girarCuerpo]: le sigue con la cabeza hasta StopLook (lookingAt). El cuerpo solo se gira si se
+        // pide: el cumpleaños ordena mirar al jugador justo antes de traerlo (CG02 etapa 5) y, girándolo siempre,
+        // los invitados se quedaban de espaldas a él, mirando a donde estaba antes
         RefState* o = ref(argForm(c, 0));
-        if (!T || !o || !T->actor || t == QuestRuntime::kPlayerRef || !sameSpace(*T, *o)) return 0;
+        if (!T || !o || !T->actor || t == QuestRuntime::kPlayerRef) return 0;
+        looking_[t] = o->ref;
+        log("  " + name(t) + " mira a " + name(o->ref));
+        if (argNum(c, 1) == 0 || !sameSpace(*T, *o)) return 0;
         if ((T->current && !T->packageDone) || T->sittingOn) return 0;
         T->rot[2] = std::atan2(o->pos[0] - T->pos[0], o->pos[1] - T->pos[1]);
         if (here(*T)) view_.moveRef(t, T->pos, T->rot);

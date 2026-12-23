@@ -43,6 +43,7 @@
 #include "world/esm_text.h"
 #include "world/facegen.h"
 #include "world/idle.h"
+#include "world/head_look.h"
 #include "video_vr.h"
 #include "title_menu_vr.h"
 #include "world/player_body.h"
@@ -434,6 +435,8 @@ struct App {
     bool titleBack = false;
     bool videoSkip = false;
     f3::IdlePlayer idles;
+    f3::HeadLook headLook;          // cabezas que siguen a alguien (Look)
+    float eyeWorld[3] = {0, 0, 0};  // los ojos del jugador en el mundo, en este fotograma
     std::map<uint32_t, std::pair<std::string, std::string>> sitters;  // quien está sentado: su postura y cómo levantarse
     std::shared_ptr<f3::NifModel> cameraSkeleton;  // esqueleto de primera persona (nodo Camera1st)
     struct Cine {
@@ -2320,6 +2323,13 @@ void drawFade(App& app) {
     glEnable(GL_DEPTH_TEST);
 }
 
+// Encima de la pose de un personaje: la cabeza hacia quien mire
+void turnHead(App& app, const f3::Placement& p, const f3::NifModel& skeleton, std::vector<f3::NifXform>& world) {
+    float at[3];
+    f3::GameWorld* w = app.game.world();
+    app.headLook.apply(p.refId, p.m, skeleton, w && w->lookPoint(p.refId, app.eyeWorld, at) ? at : nullptr, app.animTime, world);
+}
+
 // Pose de cada personaje en este instante: una paleta de huesos por forma (se usa en los dos ojos)
 // Las de una escena: la celda interior o una tanda de referencias sueltas
 void posePalettes(App& app, const f3::CellScene& scene, const std::vector<std::vector<GpuShape>>& models, bool combat,
@@ -2335,6 +2345,7 @@ void posePalettes(App& app, const f3::CellScene& scene, const std::vector<std::v
             f3::rigWorld(scene.rigs[size_t(ri)], app.animTime + p.animPhase, world);
             app.idles.pose(p.refId, *scene.rigs[size_t(ri)].skeleton, app.animTime, world);
         }
+        turnHead(app, p, *scene.rigs[size_t(ri)].skeleton, world);
         if (combat) app.combat.notePose(&scene, int(pi), world);  // su arma va con esta pose
         const f3::NifModel& m = scene.models[size_t(p.model)];
         out.resize(m.shapes.size());
@@ -2715,12 +2726,13 @@ void initSystems(App& app) {
         return app.exterior.active() && app.exterior.terrainHeight(x, y, z);
     };
     app.exterior.actorPose = [&app](const f3::CellScene& sc, int pi, std::vector<f3::NifXform>& w) {
+        const f3::Placement& p = sc.placements[size_t(pi)];
+        const f3::ActorRig& rig = sc.rigs[size_t(sc.modelRig[size_t(p.model)])];
         if (!app.combat.actorPose(&sc, pi, w)) {
-            const f3::Placement& p = sc.placements[size_t(pi)];
-            const f3::ActorRig& rig = sc.rigs[size_t(sc.modelRig[size_t(p.model)])];
             f3::rigWorld(rig, app.animTime + p.animPhase, w);
             if (app.idles.active(p.refId)) app.idles.pose(p.refId, *rig.skeleton, app.animTime, w);
         }
+        turnHead(app, p, *rig.skeleton, w);
         app.combat.notePose(&sc, pi, w);  // su arma va con esta pose
         return true;
     };
@@ -3452,6 +3464,7 @@ void renderFrame(App& app) {
         head.position = headPos;
         float body[3];
         stageToWorld(app, headPos, body);
+        std::memcpy(app.eyeWorld, body, sizeof(app.eyeWorld));
         body[2] = app.player[2];
         app.gameInput.sneaking = app.clicks.crouched;
         app.game.update(app.animTime - animBefore, cellReady, body, -app.playerYaw, head, app.gameInput);
