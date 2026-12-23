@@ -152,6 +152,12 @@ PipState CharacterMenus::pipState() const {
         o.weight = pair(inv.weight(cs_.items()), cs_.getAV(P, av::CarryWeight));
         o.dr = num(cs_.getAV(P, av::DamageResist));
         o.caps = std::to_string(inv.count(CharacterSystem::kCaps));
+        o.keyring = keyring_ && !item_;
+        if (!item_ && row && row->kind == kRowKeyring) {
+            o.icon = "Interface\\Icons\\PipboyImages\\Items\\item_keyring.dds";
+            o.buttonA = "Abrir";
+            return o;
+        }
         const uint32_t form = item_ ? item_ : row ? row->id : 0;
         const ItemInfo* in = form ? cs_.items().item(form) : nullptr;
         if (!in) return o;
@@ -295,14 +301,18 @@ PipState CharacterMenus::pipState() const {
             o.objectives.push_back(std::move(r));
         }
         if (!questFinished(row->id)) o.buttonA = row->id == activeQuest() ? "Activa" : "Seguir", o.buttonY = "Ver en el mapa";
-    } else if (sub == kSubNotes && row && row->kind == kRowNote) {
+    } else if (sub == kSubNotes && (!row || row->kind != kRowNote)) {
+        if (notesActive_) o.buttonY = "Ver todas", o.text = "Ninguna es de la misión activa.";
+    } else if (sub == kSubNotes) {
+        o.buttonY = notesActive_ ? "Ver todas" : "Solo la misión activa";
         const ItemInfo* in = cs_.items().item(row->id);
         if (in && in->noteType == 2) o.image = textField(esm, row->id, fourcc("XNAM"));
         else if (in) o.text = w ? w->fillText(in->text) : in->text;
-        if (cs_.notePlayable(row->id)) o.buttonA = "Escuchar", o.text = "Holocinta";
+        if (cs_.notePlayable(row->id)) o.buttonA = w && w->notePlaying() == row->id ? "Parar" : "Escuchar", o.text = "Holocinta";
         else if (!o.text.empty()) o.buttonA = reading_ ? "Dejar de leer" : "Leer";
     } else if (sub == kSubRadio && row && row->kind == kRowStation && w) {
         o.tuned = w->station() != 0;
+        o.wave = float(waveStep_ % 10) / 10, o.waveImage = waveImage_;
         o.buttonA = row->id == w->station() ? "Apagar" : "Sintonizar";
     }
     return o;

@@ -312,6 +312,11 @@ struct GameVr::Impl : public f3::GameView {
         GLOGI("partida: %s: \"%s\" (%.1f s%s)", l.speakerName.c_str(), l.text.c_str(), shown, d > 0 ? "" : ", sin voz");
         return d;
     }
+    void hush(const f3::SpeechLine& l) override {
+        f3a::stopVoice(l.voiceSuffix);
+        subLeft = 0;
+        subDirty = true;
+    }
     // Radio del Pip-Boy
     float radio(const f3::SpeechLine& l, uint32_t soun) override {
         if (soun) return esm && f3a::radioSong(*esm, soun) ? 0 : 1;  // lo que dure lo dice radioBusy

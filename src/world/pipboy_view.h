@@ -76,6 +76,9 @@ struct PipState {
     // Misiones: objetivos de la elegida
     std::vector<PipRow> objectives;
     bool tuned = false;
+    float wave = 0;                  // cuánto se ha corrido la onda (en anchos de su dibujo) y cuál de los tres es
+    int waveImage = 0;
+    bool keyring = false;            // con el llavero abierto
 };
 
 class PipboyView {

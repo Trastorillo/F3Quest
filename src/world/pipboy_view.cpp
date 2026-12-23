@@ -250,7 +250,7 @@ void PipboyView::items(const PipState& s) {
     button(d, "IM_DropButton", s.buttonY, 24);
     put(d, "IM_RepairButton", "visible", 0.0f);
     put(d, "IM_HotkeyButton", "visible", 0.0f);
-    put(d, "IM_CancelButton", "visible", 0.0f);
+    button(d, "IM_CancelButton", s.keyring ? "Cerrar llavero" : "", 22);
     const std::string icon = iconPath(d, s.icon);
     put(d, "IM_ItemIcon", "filename", icon);
     put(d, "IM_ItemIcon", "visible", icon.empty() ? 0.0f : 1.0f);
@@ -321,7 +321,7 @@ void PipboyView::map(const PipState& s, bool world) {
     MenuDoc::set(me, "_x", s.meU);
     MenuDoc::set(me, "_y", s.meV);
     MenuDoc::set(me, "rotateangle", s.yaw * 57.29578f + 22);  // la punta del dibujo mira 22 grados a la izquierda
-    put(d, "MM_MapHighlightBox", "_title", cp(s.highlight));
+    put(d, "MM_MapHighlightBox", "_title", s.highlight.empty() ? std::string(" ") : cp(s.highlight));  // vacío saldría un 0
     put(d, "MM_HighlightLocationName", "wrapwidth", 420.0f);  // los objetivos largos, en varias líneas
 }
 
@@ -360,7 +360,9 @@ void PipboyView::data(const PipState& s) {
         put(d, "MM_DataText", "string", cp(s.text));
         scrollText(d, d.find("MM_TextScrollbar"), d.find("MM_DataText"), d.number(d.find("MM_DataTextRect"), "height"), s.scroll);
     }
-    put(d, "MM_Waveform", "filename", std::string("Interface\\Radio Wave\\forward.dds"));
+    static const char* const kWave[3] = {"forward", "backward", "left"};
+    put(d, "MM_Waveform", "filename", std::string("Interface\\Radio Wave\\") + kWave[std::clamp(s.waveImage, 0, 2)] + ".dds");
+    put(d, "MM_Waveform", "_corrida", s.wave);
     put(d, "MM_Waveform", "visible", s.tuned ? 1.0f : 0.0f);
 }
 

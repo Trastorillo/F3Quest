@@ -538,9 +538,7 @@ void GameWorld::notePlayed(uint32_t note) {
         else if (s.type == fourcc("SNAM") && s.size >= 4) who = rd32(s.data);
     }
     if (!topic || !who) return;
-    if (voiceRef_)  // la de antes se calla
-        talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& t) { return t.speaker == voiceRef_; }),
-                     talks_.end());
+    stopNote();  // la de antes se calla
     RefState s;
     s.ref = voiceRef_ = nextPlaced_++;
     s.base = who;
@@ -551,7 +549,19 @@ void GameWorld::notePlayed(uint32_t note) {
     std::memcpy(s.pos, player().pos, sizeof(s.pos));
     refs_.emplace(s.ref, std::move(s));
     log("  suena " + name(note));
-    say(voiceRef_, QuestRuntime::kPlayerRef, topic);
+    noteNow_ = note;
+    if (!say(voiceRef_, QuestRuntime::kPlayerRef, topic)) voiceRef_ = 0;
+}
+
+void GameWorld::stopNote() {
+    if (!voiceRef_) return;
+    talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& t) { return t.speaker == voiceRef_; }),
+                 talks_.end());
+    SpeechLine l;
+    l.voiceSuffix = noteSuffix_;
+    view_.hush(l);
+    if (RefState* s = ref(voiceRef_)) s->enabled = false;
+    voiceRef_ = 0;
 }
 
 int GameWorld::lockLevel(uint32_t id) {

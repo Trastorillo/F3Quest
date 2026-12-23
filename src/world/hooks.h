@@ -91,6 +91,8 @@ public:
     virtual bool marker(bool worldMap, float pos[3]) { (void)worldMap; (void)pos; return false; }
     virtual void setMarker(bool worldMap, float x, float y) { (void)worldMap; (void)x; (void)y; }
     virtual void clearMarker() {}
+    virtual uint32_t notePlaying() { return 0; }  // holocinta que está sonando
+    virtual void stopNote() {}
 };
 
 // Lo que los sistemas pueden preguntar al mundo (lo implementa GameWorld)

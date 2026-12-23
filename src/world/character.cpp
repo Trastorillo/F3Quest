@@ -458,6 +458,7 @@ void CharacterSystem::tick(float dt) {
     }
     tickCrime(dt);
     if ((questClock_ += dt) > 1) questClock_ = 0, menus_.noteQuests();
+    menus_.tick(dt);
     if (dead_) {
         // Muerto: el fundido sigue y, cuando acaba (o si no se pudo cargar la elegida), el menú para cargar
         deathTime_ += dt;

@@ -231,6 +231,8 @@ public:
     bool useItem(uint32_t form, int limb = -1);  // del jugador: ponerse/quitarse, tomar (limb: véase cast), leer
     int transfer(uint32_t container, uint32_t form, int n, bool toPlayer);  // n < 0: todos
     const std::vector<uint32_t>& noteList() const { return noteList_; }
+    bool noteRead(uint32_t note) const { return readNotes_.count(note) != 0; }
+    void markRead(uint32_t note) { readNotes_.insert(note); }
     int specialPoints() const { return specialPoints_; }
     int tagCount() const { return tagCount_; }
 
@@ -294,6 +296,7 @@ private:
     std::function<void()> menuDone_;
     std::vector<std::string> notices_;
     std::vector<uint32_t> noteList_;
+    std::set<uint32_t> readNotes_;
     std::vector<TempEffect> temps_;
     EffectDb effects_;
     std::vector<ActiveEffect> active_;

@@ -261,6 +261,16 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
         }
     }
     if (tab_ == 1) {
+        if (keyring_ && in == MenuInput::Back) {
+            keyring_ = false;
+            selectRow(kRowKeyring);
+            return true;
+        }
+        if (ok && row && row->kind == kRowKeyring) {
+            keyring_ = true;
+            sel_ = 0;
+            return true;
+        }
         if (!alt || !row || row->kind != kRowItem) return false;
         itemSel_ = sel_;
         item_ = row->id;
@@ -336,8 +346,14 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
             }
             return false;
         case kSubNotes:
+            if (alt) {
+                notesActive_ = !notesActive_;
+                sel_ = 0;
+                return true;
+            }
             if (ok && row && row->kind == kRowNote && !cs_.notePlayable(row->id)) {
                 reading_ = true, scroll_ = 0;
+                cs_.markRead(row->id);
                 return true;
             }
             return false;

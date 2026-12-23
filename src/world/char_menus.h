@@ -93,6 +93,7 @@ public:
     bool floats() const { return kind_ == kDeath || kind_ == kPause || kind_ == kChoice; }
 
     void input(MenuInput in);
+    void tick(float dt);  // lo que se mueve solo: la onda de la radio, y la holocinta que acaba
     MenuScreen screen() const;
     // El Pip-Boy como lo pintan los menús del juego (pipboy_view.h); src/world/pipboy_state.cpp
     PipState pipState() const;
@@ -105,7 +106,8 @@ public:
 private:
     enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave,
                    kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive, kRowPosture,
-                   kRowCondition, kRowTarget, kRowMarker };
+                   kRowCondition, kRowTarget, kRowMarker,
+                   kRowKeyring };
 public:
     // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.
     uint32_t activeQuest() const;
@@ -192,6 +194,11 @@ private:
     bool cursor_ = false;
     // Curando una parte del cuerpo (0 cabeza, 1 torso, 2 y 3 brazos, 4 y 5 piernas); -1: no
     int limb_ = -1;
+    bool keyring_ = false;      // mirando las llaves
+    bool notesActive_ = false;  // solo las notas de la misión activa
+    uint32_t playing_ = 0;      // holocinta que sonaba la última vez que se miró
+    float waveTimer_ = 0, waveSwap_ = 0;
+    int waveStep_ = 0, waveImage_ = 0;
     float curX_ = 0, curY_ = 0;
     mutable float mapLo_[2] = {-1e9f, -1e9f}, mapHi_[2] = {1e9f, 1e9f};
     mutable std::shared_ptr<const PipLocal> local_;   // geometría del mapa local (se pide al entrar en su página)

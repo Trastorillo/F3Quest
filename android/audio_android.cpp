@@ -414,7 +414,10 @@ struct PendingVoice {
     f3::audio::VoiceParams params;
     std::function<void(std::shared_ptr<const f3::audio::Pcm>)> ready;  // al empezar a sonar (labios)
     std::atomic<int> state{0};  // 0 decodificando, 1 lista, 2 no se puede
+    std::string suffix;
 };
+std::string lastSuffix;  // la última frase que sonó y su número en el mezclador
+int lastVoiceId = 0;
 std::vector<std::shared_ptr<PendingVoice>> pendingVoices;  // solo desde el hilo del juego
 std::shared_ptr<const f3::audio::Pcm> lastVoicePcm;  // la última que empezó a sonar
 }  // namespace
@@ -425,7 +428,8 @@ static void startReadyVoices() {
         if (v->state == 0) { ++i; continue; }
         if (v->state == 1) {
             std::shared_ptr<const f3::audio::Pcm> pcm(v, &v->pcm);
-            g->mixer->play(pcm, v->params);
+            lastVoiceId = g->mixer->play(pcm, v->params);
+            lastSuffix = v->suffix;
             lastVoicePcm = pcm;
             if (v->ready) v->ready(pcm);
         }
@@ -475,6 +479,7 @@ float voice(const std::string& folder, const std::string& suffix, const float po
     auto v = std::make_shared<PendingVoice>();
     f3::audio::VoiceParams& p = v->params;
     v->ready = std::move(ready);
+    v->suffix = suffix;
     p.positional = true;
     std::memcpy(p.pos, pos, sizeof(p.pos));
     p.pos[2] += 110;  // la boca, no los pies
@@ -489,7 +494,8 @@ float voice(const std::string& folder, const std::string& suffix, const float po
             return -1;
         }
         std::shared_ptr<const f3::audio::Pcm> pcm(v, &v->pcm);
-        g->mixer->play(pcm, p);
+        lastVoiceId = g->mixer->play(pcm, p);
+        lastSuffix = suffix;
         lastVoicePcm = pcm;
         if (v->ready) v->ready(pcm);
         return float(v->pcm.seconds());
@@ -497,6 +503,13 @@ float voice(const std::string& folder, const std::string& suffix, const float po
     pendingVoices.push_back(v);
     decodeApart(bytes, v, file);
     return float(secs);
+}
+
+void stopVoice(const std::string& suffix) {
+    for (size_t i = 0; i < pendingVoices.size();)
+        if (pendingVoices[i]->suffix == suffix) pendingVoices.erase(pendingVoices.begin() + std::ptrdiff_t(i));
+        else ++i;
+    if (g && lastVoiceId && lastSuffix == suffix) g->mixer->stop(lastVoiceId, 0.1f);
 }
 
 // ------------------------------------------------------------------ radio

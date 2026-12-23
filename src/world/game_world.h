@@ -56,6 +56,7 @@ public:
     // Empieza una frase. Devuelve cuánto dura (s), o < 0 si no lo sabe (se calcula por la longitud del texto).
     virtual float speak(const SpeechLine& l) { (void)l; return -1; }
     virtual void speechDone(uint32_t speaker) { (void)speaker; }
+    virtual void hush(const SpeechLine& l) { (void)l; }  // calla esa frase (basta voiceSuffix)
     // Con botones: el juego espera a que el jugador elija (GameWorld::pressButton). Sin ellos, aviso breve.
     virtual void showMessage(const MessageBox& m) { (void)m; }
     virtual void playSound(uint32_t soun, const float* pos) { (void)soun; (void)pos; }
@@ -356,6 +357,8 @@ public:
     bool marker(bool worldMap, float pos[3]) override;
     void setMarker(bool worldMap, float x, float y) override;
     void clearMarker() override { x_.markerSpace = 0; }
+    uint32_t notePlaying() override { return voiceRef_ ? noteNow_ : 0; }
+    void stopNote() override;
     void passHours(double hours, bool sleeping) override;
     std::string clock() override;
     std::vector<Station> stations() override;
@@ -570,6 +573,10 @@ private:
         ScriptCode script;
         std::vector<Condition> conditions;
     };
+    void runTalks(float dt, uint32_t only);  // only: solo las frases de ese personaje (0: todas)
+    uint32_t noteNow_ = 0;                   // holocinta que suena
+    std::string noteSuffix_;                 // su frase de ahora
+    bool pipBoyOpen_ = false;
     bool openTerminal(uint32_t ref, uint32_t term, const std::string& shown = std::string());
     uint32_t termRef_ = 0, termBase_ = 0;
     std::vector<TermItem> termItems_;   // las visibles, en el orden de los botones

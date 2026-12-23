@@ -50,6 +50,8 @@ void scriptMusic(std::shared_ptr<const f3::EsmFile> esm, uint32_t muscFormId);
 // fotogramas después, porque se decodifica en otro hilo.
 float voice(const std::string& folder, const std::string& suffix, const float pos[3],
             std::function<void(std::shared_ptr<const f3::audio::Pcm>)> ready = {});
+// Calla una frase por su suffix, si es la última que se pidió (parar una holocinta)
+void stopVoice(const std::string& suffix);
 // La última voz que ha empezado a sonar con voice()
 std::shared_ptr<const f3::audio::Pcm> lastVoice();
 // Radio del Pip-Boy, en los oídos: una frase (como voice) o una canción (SOUN), que se decodifica en otro hilo.
