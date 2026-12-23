@@ -995,6 +995,8 @@ void GameWorld::finishTalk(const Talk& t) {
     auto endPackage = [&](uint32_t who) {
         RefState* s = ref(who);
         if (!s || !s->talkPackage || s->talkPackage != s->current || s->packageDone) return;
+        for (const Talk& k : paused_)  // la charla de su paquete es otra, que ha dejado a medias
+            if (k.speaker == who || k.target == who) return;
         if (const Package* p = package(s->current)) {
             s->talkPackage = 0;
             s->evalTimer = 0;
