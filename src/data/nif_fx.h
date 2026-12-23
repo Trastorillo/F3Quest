@@ -45,6 +45,10 @@ struct FxNode {
 struct FxShape {
     int shape = -1;
     FxCurve uv[5];               // desplazar U y V, girar, escalar U y V
+    // Lo que trae NiTexturingProperty para su textura base: el valor de lo que no cambia y cómo se combina todo (fxUvMatrix)
+    float uvStill[5] = {0, 0, 0, 1, 1}, uvCenter[2] = {0.5f, 0.5f};
+    int uvMethod = 2;            // sin transformación en el fichero, el juego crea una del método 2
+    bool hasUv = false;          // la trae el fichero o la mueve algún controlador
     FxCurve alpha, emissive, emissiveMult, visible;
     float emissiveBase[3] = {0, 0, 0}, multBase = 1;
 };
@@ -133,6 +137,10 @@ struct NifFx {
 // model: el mismo fichero ya leído con loadNif. false si no trae ningún efecto.
 // once: el efecto aparece de golpe y se va (fogonazo, impacto, explosión). Valen también los controladores que el juego
 // arranca al ponerlo (los de una sola pasada) y la secuencia de las explosiones, «SpecialIdle_AreaEffect».
+// Matriz de la textura: u' = U[0] u + U[1] v + U[2], v' = V[0] u + V[1] v + V[2]. t: desplazar U y V, girar, escalar U y V.
+// Método 0: Maya antiguo. 1: 3ds Max, que RESTA el desplazamiento de U y suma el de V. 2: Maya, con la V del revés.
+void fxUvMatrix(int method, const float t[5], const float center[2], float U[3], float V[3]);
+
 bool loadNifFx(const uint8_t* data, size_t size, const NifModel& model, NifFx& out, bool once = false);
 
 // Añadidos (BSValueNode): un nodo que solo lleva un número pide que ahí salgan las partículas del registro ADDN que lo tiene

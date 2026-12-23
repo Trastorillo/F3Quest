@@ -1,11 +1,13 @@
 // Órdenes de f3info para los efectos (partículas, haces, texturas que se mueven, golpes y truenos):
 //   f3info efectos <Data> datos          valores que traen los sistemas de partículas y las superficies sin luz (histogramas)
 //   f3info efectos <Data> nif <ruta>...   lo que se ha leído de un modelo
+//   f3info efectos <Data> orientacion    el polvo corre a lo largo de su lámina y las llamas quedan de pie, desde varios sitios
 //   f3info efectos <Data> brillos        luz propia de las formas: con mapa de brillo y sin él
 //   f3info efectos <Data> memoria <celda>...  lo que ocupan en la GPU las texturas de una celda interior y sus mapas de brillo
 //   f3info efectos <Data> inventario     tipos de bloque de efectos: en cuántos nif salen, en todo el juego y en Megatón
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -23,6 +25,7 @@
 #include "data/nif_fx.h"
 #include "world/cell.h"
 #include "world/exterior.h"
+#include "world/fx.h"
 
 using namespace f3;
 
@@ -164,6 +167,8 @@ void print(const NifModel& m, const NifFx& fx) {
                     double(s.materialAlpha), s.colors.size() / 4, s.indices.size() / 3, s.hasFalloff ? " ángulo" : "", double(s.falloff[0]), double(s.falloff[1]), double(s.falloff[2]), double(s.falloff[3]));
     for (const FxShape& s : fx.shapes) {
         std::printf("  cambia la forma %s (emis %.2f %.2f %.2f x%.2f)\n", m.shapes[size_t(s.shape)].name.c_str(), double(s.emissiveBase[0]), double(s.emissiveBase[1]), double(s.emissiveBase[2]), double(s.multBase));
+        if (s.hasUv) std::printf("      textura: método %d, centro %.2f %.2f, fijo %.2f %.2f giro %.2f escala %.2f %.2f\n", s.uvMethod, double(s.uvCenter[0]), double(s.uvCenter[1]),
+                                 double(s.uvStill[0]), double(s.uvStill[1]), double(s.uvStill[2]), double(s.uvStill[3]), double(s.uvStill[4]));
         const char* n[5] = {"U", "V", "giro", "escala U", "escala V"};
         for (int i = 0; i < 5; ++i) cv(n[i], s.uv[i]);
         cv("alfa", s.alpha); cv("color", s.emissive); cv("intensidad", s.emissiveMult); cv("visible", s.visible);
@@ -414,6 +419,95 @@ int glowMaps(const std::string& dir) {
     return 0;
 }
 
+// Por SceneFx, como en las gafas. Láminas de polvo (FXDustMeshSky01, el viento de Megatón): con ellas de cara al ojo, la
+// textura tiene que correr a lo largo. Carteles del modo 5 (llamas): su Z hacia arriba y su Y hacia el ojo.
+int orientation(const std::string& dir) {
+    EsmFile esm;
+    GameData gd;
+    if (!openAll(dir, esm, gd)) return 1;
+    int bad = 0;
+    auto check = [&](bool ok, const char* what, const std::string& nif, float v) {
+        std::printf("%s %s: %.2f  %s\n", ok ? "OK  " : "MAL ", what, double(v), nif.c_str());
+        bad += !ok;
+    };
+    const float eyes[4][3] = {{900, 0, 20}, {-300, -800, 100}, {0, 700, -200}, {500, 500, 400}};
+    for (const char* path : {"meshes\\effects\\ambient\\fxdustmeshsky01.nif", "meshes\\effects\\ambient\\fxdustmeshtube01.nif",
+                             "meshes\\effects\\actorfirefx\\fireball01.nif", "meshes\\effects\\fxfiremeshsmall.nif"}) {
+        CellScene sc;
+        sc.models.resize(1);
+        std::vector<uint8_t> buf;
+        NifModel& m = sc.models[0];
+        auto fx = std::make_shared<NifFx>();
+        if (!gd.read(path, buf) || !loadNif(buf.data(), buf.size(), m) || !loadNifFx(buf.data(), buf.size(), m, *fx)) { check(false, "no se lee", path, 0); continue; }
+        m.fx = fx;
+        Placement p;
+        p.model = 0;
+        const float a = 0.7f;  // girada en planta, como cualquier referencia
+        const float mat[16] = {std::cos(a), std::sin(a), 0, 0, -std::sin(a), std::cos(a), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        std::memcpy(p.m, mat, sizeof(mat));
+        p.radius = 5000;
+        sc.placements.push_back(p);
+        for (const float* eye : eyes) {
+            SceneFx scene;
+            FxFrame frame;
+            FxView view;
+            std::memcpy(view.eye, eye, 12);
+            const float l = std::sqrt(eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2]);
+            for (int k = 0; k < 3; ++k) view.fwd[k] = -eye[k] / l;
+            std::vector<FxShapeState> st[2];
+            for (int k = 0; k < 2; ++k) {
+                view.time = 1 + k * 0.1, view.dt = 0.1f;
+                frame.begin(view);
+                scene.update(sc, view, frame, [](int) { return 0u; }, {});
+                if (const auto* s = scene.shapes(0)) st[k] = *s;
+            }
+            if (st[1].size() != m.shapes.size()) { check(false, "sin estado", path, 0); continue; }
+            for (const FxNode& n : fx->nodes)
+                if (n.billboard == 5)
+                    for (size_t i = 0; i < m.shapes.size(); ++i) {
+                        if (m.shapes[i].parentNode != n.node) continue;
+                        const NifXform w = st[1][i].delta * m.nodes[size_t(n.node)].world;  // en el espacio de la colocación
+                        const float up = w.r[8];
+                        const float x = w.r[1] * mat[0] + w.r[4] * mat[4], y = w.r[1] * mat[1] + w.r[4] * mat[5];
+                        const float at[2] = {w.t[0] * mat[0] + w.t[1] * mat[4], w.t[0] * mat[1] + w.t[1] * mat[5]};
+                        const float d[2] = {eye[0] - at[0], eye[1] - at[1]};
+                        check(up > 0.999f, "la llama, de pie", path, up);
+                        const float face = (x * d[0] + y * d[1]) / std::max(1e-6f, std::hypot(d[0], d[1]));
+                        check(face > 0.999f, "la llama, de cara", path, face);
+                    }
+            for (const FxShape& f : fx->shapes) {
+                if (!f.uv[0].present && !f.uv[1].present) continue;
+                const NifShape& s = m.shapes[size_t(f.shape)];
+                const FxShapeState &s0 = st[0][size_t(f.shape)], &s1 = st[1][size_t(f.shape)];
+                auto step = [](float a, float b) { float d = b - a; return d - std::round(d); };
+                const float du = step(s0.uvU[2], s1.uvU[2]), dv = step(s0.uvV[2], s1.uvV[2]);
+                float flow[3] = {0, 0, 0};
+                for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
+                    const float *A = &s.positions[s.indices[t] * 3u], *B = &s.positions[s.indices[t + 1] * 3u], *C = &s.positions[s.indices[t + 2] * 3u];
+                    const float *a2 = &s.uvs[s.indices[t] * 2u], *b2 = &s.uvs[s.indices[t + 1] * 2u], *c2 = &s.uvs[s.indices[t + 2] * 2u];
+                    const float u1 = b2[0] - a2[0], v1 = b2[1] - a2[1], u2 = c2[0] - a2[0], v2 = c2[1] - a2[1], det = u1 * v2 - u2 * v1;
+                    if (std::fabs(det) < 1e-9f) continue;
+                    const float P = (-du * v2 + dv * u2) / det, Q = (-dv * u1 + du * v1) / det;
+                    float e1[3], e2[3];
+                    for (int k = 0; k < 3; ++k) e1[k] = B[k] - A[k], e2[k] = C[k] - A[k];
+                    const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+                    const float area = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                    for (int k = 0; k < 3; ++k) flow[k] += area * (P * e1[k] + Q * e2[k]);
+                }
+                const float len = std::sqrt(flow[0] * flow[0] + flow[1] * flow[1] + flow[2] * flow[2]);
+                if (std::strstr(path, "ambient")) {
+                    const float along = len > 0 ? std::fabs(flow[0]) / len : 0;  // las dos son largas en X y ese eje no lo mueve el cartel
+                    check(along > 0.95f, "el polvo, a lo largo", path, along);
+                } else {
+                    check(len > 0 && flow[2] / len > 0.95f, "la llama, sube", path, len > 0 ? flow[2] / len : 0);
+                }
+            }
+        }
+    }
+    std::printf(bad ? "%d fallos\n" : "todo bien\n", bad);
+    return bad ? 1 : 0;
+}
+
 }  // namespace
 
 int efectosCommand(int argc, char** argv) {
@@ -421,6 +515,7 @@ int efectosCommand(int argc, char** argv) {
     const std::string what = argv[3];
     if (what == "inventario") return inventory(argv[2]);
     if (what == "brillos") return glowMaps(argv[2]);
+    if (what == "orientacion") return orientation(argv[2]);
     if (what == "memoria" && argc > 4) {
         EsmFile esm;
         GameData gd;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <set>
 #include <unordered_map>
@@ -323,6 +324,27 @@ struct Parser {
                     pr.skip(8);
                     s.multBase = pr.f32();
                 }
+                if (type(p) == "NiTexturingProperty") {
+                    pr.skip(2);                       // flags
+                    pr.u32();                         // número de texturas
+                    if (pr.u8()) {                    // la base
+                        pr.i32(), pr.skip(2);         // fuente y flags
+                        if (pr.u8()) {
+                            float x[7];               // desplazar U y V, escalar U y V, girar
+                            pr.f(x, 5);
+                            const uint32_t method = pr.u32();
+                            pr.f(x + 5, 2);
+                            if (!pr.bad && method <= 2) {
+                                s.uvStill[0] = x[0], s.uvStill[1] = x[1], s.uvStill[2] = x[4], s.uvStill[3] = x[2], s.uvStill[4] = x[3];
+                                s.uvCenter[0] = x[5], s.uvCenter[1] = x[6];
+                                s.uvMethod = int(method);
+                                // Quieta, solo la usan las superficies sin luz (BSShaderNoLighting)
+                                if (model.shapes[i].unlit && (x[0] != 0 || x[1] != 0 || x[2] != 1 || x[3] != 1 || x[4] != 0 || method == 2))
+                                    s.hasUv = any = true;
+                            }
+                        }
+                    }
+                }
                 for (const Ctl& c : chain(pc)) {
                     Rd k = c.rest;
                     const int32_t ip = k.i32();
@@ -332,6 +354,7 @@ struct Parser {
                         const uint32_t slot = k.u32(), op = k.u32();
                         if (map || slot || op > 4 || k.bad || !curve(c, ip, 1, v)) continue;  // solo la textura base
                         s.uv[op] = std::move(v);
+                        s.hasUv = true;
                     } else if (c.type == "NiAlphaController") {
                         if (!curve(c, ip, 1, v)) continue;
                         s.alpha = std::move(v);
@@ -745,6 +768,24 @@ void FxCurve::sample(double wt, float* v) const {
             const float x2 = x * x, x3 = x2 * x;
             v[k] = a * (2 * x3 - 3 * x2 + 1) + b * (3 * x2 - 2 * x3) + out[i * d + k] * (x3 - 2 * x2 + x) + in[j * d + k] * (x3 - x2);
         } else v[k] = a + (b - a) * x;
+    }
+}
+
+void fxUvMatrix(int method, const float t[5], const float center[2], float U[3], float V[3]) {
+    const float tu = t[0], tv = t[1], su = t[3], sv = t[4], cu = center[0], cv = center[1];
+    const float c = std::cos(t[2]), n = std::sin(t[2]);
+    if (method == 1) {
+        const float x = -cu - tu, y = tv - cv;
+        U[0] = c * su, U[1] = n * su, U[2] = (n * y + c * x) * su + cu;
+        V[0] = -n * sv, V[1] = c * sv, V[2] = (c * y - n * x) * sv + cv;
+    } else if (method == 2) {
+        const float x = tu - cu, y = 1 - (tv + cv);
+        U[0] = c * su, U[1] = -n * sv, U[2] = n * y + c * x + cu;
+        V[0] = -n * su, V[1] = -c * sv, V[2] = -n * x + c * y + cv;
+    } else {
+        const float x = tu - cu, y = tv - cv;
+        U[0] = c * su, U[1] = -n * sv, U[2] = c * x - n * y + cu;
+        V[0] = n * su, V[1] = c * sv, V[2] = n * x + c * y + cv;
     }
 }
 

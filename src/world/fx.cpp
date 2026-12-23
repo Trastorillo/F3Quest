@@ -67,7 +67,15 @@ NifXform animated(const FxNode& n, NifXform local, double time) {
 // Giro que pone el nodo (eje Z de frente, Y arriba) hacia el ojo. eye y up, en su propio espacio.
 NifXform towards(int mode, const float eye[3], const float up[3]) {
     NifXform x;
-    if (mode == 1 || mode == 5 || mode == 9) {  // solo gira sobre su eje de arriba
+    if (mode == 5) {  // siempre de pie: el Z del mundo arriba y su eje Y hacia el ojo, sin contar el giro del nodo
+        const float h = dot3(eye, up);
+        float y[3] = {eye[0] - h * up[0], eye[1] - h * up[1], eye[2] - h * up[2]}, r[3];
+        if (!unit(y)) return x;
+        cross3(up, y, r);  // en espejo, como el juego: las llamas de una sola cara miran a -Y y así se ven
+        for (int k = 0; k < 3; ++k) x.r[k * 3] = r[k], x.r[k * 3 + 1] = y[k], x.r[k * 3 + 2] = up[k];
+        return x;
+    }
+    if (mode == 1 || mode == 9) {  // solo gira sobre su eje de arriba
         const float a = std::atan2(eye[0], eye[2]), c = std::cos(a), s = std::sin(a);
         const float r[9] = {c, 0, s, 0, 1, 0, -s, 0, c};
         std::memcpy(x.r, r, sizeof(r));
@@ -274,14 +282,12 @@ void SceneFx::pose(const Placement& p, Item& it, const FxView& view, const Regio
             if (f.visible.present) s.hidden = f.visible.value(it.now) < 0.5f ||
                                               (sh.parentNode >= 0 && !it.hidden.empty() && it.hidden[size_t(sh.parentNode)]);
             s.alpha = clamp01(f.alpha.valueOr(it.now, sh.materialAlpha));
-            // Giro y escala alrededor del centro de la textura; luego, el desplazamiento
-            const float a = f.uv[2].valueOr(it.now, 0), su = f.uv[3].valueOr(it.now, 1), sv = f.uv[4].valueOr(it.now, 1);
-            const float c = std::cos(a), n = std::sin(a);
-            s.uvU[0] = c * su, s.uvU[1] = -n * sv;
-            s.uvV[0] = n * su, s.uvV[1] = c * sv;
-            const float u = 0.5f - 0.5f * (s.uvU[0] + s.uvU[1]) + f.uv[0].valueOr(it.now, 0);
-            const float v = 0.5f - 0.5f * (s.uvV[0] + s.uvV[1]) + f.uv[1].valueOr(it.now, 0);
-            s.uvU[2] = u - std::floor(u), s.uvV[2] = v - std::floor(v);
+            if (f.hasUv) {
+                float t[5];
+                for (int k = 0; k < 5; ++k) t[k] = f.uv[k].valueOr(it.now, f.uvStill[k]);
+                fxUvMatrix(f.uvMethod, t, f.uvCenter, s.uvU, s.uvV);
+                s.uvU[2] -= std::floor(s.uvU[2]), s.uvV[2] -= std::floor(s.uvV[2]);
+            }
             if (f.emissive.present || f.emissiveMult.present) {
                 s.colored = true;
                 if (f.emissive.present) f.emissive.sample(it.now, s.color);
