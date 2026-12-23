@@ -448,6 +448,7 @@ struct App {
     GLint fadeColor = -1;
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
     bool useLatched = false;
+    bool useTaken = false;  // esta pulsación ya ha saltado un vídeo o elegido en un menú: no activa hasta soltarla
     int aimedDoor = -1;
     uint32_t aimedUsable = 0;  // objeto activable de la partida (el libro de CG01...) que se mira de cerca
     // Partida: tamaño del jugador (SetScale, 0,4 de bebé en CG01) y si anda como un bebé (SetPCToddler).
@@ -1899,6 +1900,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     if (!trigger) app.triggerMarks = false;
     app.triggerDown = trigger;
     bool usePressed = (use.isActive && use.currentState) || (trigger && !app.triggerMarks);
+    const bool useHeld = usePressed;
     // Partida: con un menú abierto, A y el gatillo eligen (no abren puertas) y los sticks mueven la selección.
     // Con los controles desactivados (CG00: el jugador es un recién nacido) el stick no anda.
     app.gameInput.select = usePressed;
@@ -1942,7 +1944,11 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         mv.isActive = XR_FALSE;
     }
     bool sysMenu = app.raceMenu.isOpen() || pipboyCapturesInput(app.pip);
-    if (app.game.menuOpen() || sysMenu) usePressed = false;
+    // La pulsación que salta un vídeo o elige en un menú no activa además lo de delante al cerrarse: saltar "9 years
+    // later" hablaba con el padre antes de tiempo
+    if (!useHeld) app.useTaken = false;
+    else if (app.title.active() || app.video.active() || app.game.menuOpen() || sysMenu) app.useTaken = true;
+    if (app.useTaken) usePressed = false;
     if (app.game.menuOpen() || app.game.movementLocked() || sysMenu) mv.isActive = XR_FALSE;
     if (sysMenu) tv.isActive = XR_FALSE;
 

@@ -637,6 +637,7 @@ void GameWorld::tick(float dt) {
         view_.autosave();
     }
     runTalks(dt, 0);
+    runWaitingLines(dt);
     if (button_ >= 0 && (buttonAge_ += dt) > 2) button_ = -1;
     rt_.tick(dt);
     if (!cellReady_) return;
@@ -755,6 +756,38 @@ bool GameWorld::say(uint32_t speaker, uint32_t target, uint32_t topic) {
     }
     log("  " + name(speaker) + " no tiene nada que decir en " + name(topic));
     return false;
+}
+
+void GameWorld::scriptSay(uint32_t speaker, uint32_t target, uint32_t topic) {
+    if (conversation_ != speaker) {
+        say(speaker, target, topic);
+        return;
+    }
+    for (const WaitingLine& w : waitingLines_)
+        if (w.speaker == speaker && w.topic == topic) return;  // un guion que lo pide en cada fotograma
+    log("  " + name(speaker) + " dirá " + name(topic) + " al acabar de hablar con el jugador");
+    WaitingLine w;
+    w.speaker = speaker;
+    w.target = target;
+    w.topic = topic;
+    waitingLines_.push_back(w);
+}
+
+void GameWorld::runWaitingLines(float dt) {
+    for (size_t i = 0; i < waitingLines_.size();) {
+        WaitingLine& w = waitingLines_[i];
+        const RefState* s = ref(w.speaker);
+        if ((w.left -= dt) <= 0 || !s || !s->enabled || hooks_.combat->isDead(w.speaker)) {
+            waitingLines_.erase(waitingLines_.begin() + long(i));
+            continue;
+        }
+        const bool busy = menuOpen() || conversation_ == w.speaker ||
+                          std::any_of(talks_.begin(), talks_.end(), [&](const Talk& t) { return t.speaker == w.speaker; });
+        if (busy) { ++i; continue; }
+        const WaitingLine now = w;
+        waitingLines_.erase(waitingLines_.begin() + long(i));
+        say(now.speaker, now.target, now.topic);
+    }
 }
 
 // Activador de la celda del jugador por el que habla este personaje (el interfono), o 0
@@ -2863,11 +2896,11 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "SayTo") {
-        say(t, argForm(c, 0), argForm(c, 1));
+        scriptSay(t, argForm(c, 0), argForm(c, 1));
         return 0;
     }
     if (f == "Say") {
-        say(t, 0, argForm(c, 0));
+        scriptSay(t, 0, argForm(c, 0));
         return 0;
     }
     if (f == "ShowMessage" || f == "ShowWarning") {
@@ -2886,13 +2919,14 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "DisablePlayerControls" || f == "EnablePlayerControls") {
-        // Argumentos: andar, Pip-Boy, pelear, vista, mirar... (1 = este sí). Sin ellos: andar, Pip-Boy, pelear y
-        // vista. "DisablePlayerControls 0 0 1" solo quita pelear: el jugador sigue andando.
+        // Argumentos: andar, Pip-Boy, pelear, vista, mirar, activar... (1 = este sí). Sin ellos: andar, Pip-Boy, pelear
+        // y vista (y EnablePlayerControls devuelve también activar). "DisablePlayerControls 0 0 1" solo quita pelear: el jugador sigue andando.
         bool on = f == "EnablePlayerControls";
         auto flag = [&](size_t i) { return c.args.empty() ? i < 4 : i < c.args.size() && argNum(c, i) != 0; };
         if (flag(0)) controls_ = on;
         if (flag(1)) pipBoyControls_ = on;
         if (flag(2)) fightControls_ = on;
+        if (flag(5) || (on && c.args.empty())) activateControls_ = on;
         view_.playerControls(controls_);
         return 0;
     }
