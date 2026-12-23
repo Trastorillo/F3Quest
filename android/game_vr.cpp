@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <ctime>
@@ -76,7 +77,8 @@ struct GameVr::Impl : public f3::GameView {
     f3::SaveStore store;
     std::vector<f3::SaveStore::Entry> saves;
     bool savesRead = false;
-    std::future<void> writing;   // el fichero se escribe en otro hilo
+    std::future<bool> writing;   // el fichero se escribe en otro hilo
+    bool writingAuto = false;
     std::vector<uint8_t> startSave;
     bool starting = false;       // cargando la de inicio: la celda ya está montada
     std::string wantSave, wantLoad;
@@ -107,7 +109,12 @@ struct GameVr::Impl : public f3::GameView {
         notes.pop_front();
     }
     void waitWrite() {
-        if (writing.valid()) writing.get();
+        if (!writing.valid()) return;
+        const bool ok = writing.get();
+        notice(!ok ? "No se pudo guardar la partida" : writingAuto ? "Guardado automatico" : "Partida guardada");
+    }
+    void pollWrite() {
+        if (writing.valid() && writing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) waitWrite();
     }
     void saveTo(const std::string& name, bool automatic) {
         waitWrite();
@@ -115,11 +122,13 @@ struct GameVr::Impl : public f3::GameView {
         std::string n = name.empty() && !automatic ? store.newName() : name;
         GLOGI("partida: se guarda %s (%zu bytes)", automatic ? "sola" : n.c_str(), bytes.size());
         savesRead = false;
+        writingAuto = automatic;
         writing = std::async(std::launch::async, [st = store, b = std::move(bytes), n, automatic]() {
             std::string err;
-            if (!(automatic ? st.writeAuto(b, &err) : st.write(n, b, &err))) GLOGE("partida: %s", err.c_str());
+            const bool ok = automatic ? st.writeAuto(b, &err) : st.write(n, b, &err);
+            if (!ok) GLOGE("partida: no se guarda: %s", err.c_str());
+            return ok;
         });
-        notice(automatic ? "Guardado automatico" : "Partida guardada");
     }
     bool justLoaded = false;  // para avisar con onLoaded
     bool loadFrom(const std::string& name) {
@@ -598,6 +607,7 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
                 w.actorHooks().restoreAV(f3::kHookPlayerRef, 16, 1e6);
         }
     }
+    s.pollWrite();
     if (s.loadAsked) {
         s.loadAsked = s.saveAsked = false;
         s.loadFrom(s.wantLoad);

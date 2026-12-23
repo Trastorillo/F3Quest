@@ -4,6 +4,9 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include "world/character.h"
 #include "world/combat.h"
@@ -30,6 +33,36 @@ uint32_t crc32(const uint8_t* p, size_t n) {
     uint32_t c = 0xFFFFFFFFu;
     for (size_t i = 0; i < n; ++i) c = table[(c ^ p[i]) & 0xFF] ^ (c >> 8);
     return ~c;
+}
+
+// Escribe en un fichero aparte y le cambia el nombre al acabar: lo que hubiera en dst sigue entero hasta entonces
+bool writeFile(const std::string& dst, const std::vector<uint8_t>& bytes) {
+    std::error_code ec;
+    const std::string tmp = dst + ".tmp";
+    FILE* f = std::fopen(tmp.c_str(), "wb");
+    if (!f) return false;
+    bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size() && std::fflush(f) == 0;
+#ifndef _WIN32
+    ok = ok && fsync(fileno(f)) == 0;  // que esté en el disco antes de sustituir a la otra
+#endif
+    ok = std::fclose(f) == 0 && ok;
+    if (ok) {
+        std::filesystem::rename(tmp, dst, ec);
+        ok = !ec;
+    }
+    if (!ok) std::filesystem::remove(tmp, ec);
+    return ok;
+}
+
+bool readFile(const std::string& src, std::vector<uint8_t>& bytes) {
+    bytes.clear();
+    FILE* f = std::fopen(src.c_str(), "rb");
+    if (!f) return false;
+    uint8_t buf[65536];
+    while (size_t n = std::fread(buf, 1, sizeof buf, f)) bytes.insert(bytes.end(), buf, buf + n);
+    const bool ok = !std::ferror(f);
+    std::fclose(f);
+    return ok;
 }
 
 }  // namespace
@@ -95,32 +128,47 @@ bool readSaveHeader(const std::vector<uint8_t>& bytes, SaveHeader& out, std::str
 bool SaveStore::write(const std::string& name, const std::vector<uint8_t>& bytes, std::string* error) const {
     std::error_code ec;
     std::filesystem::create_directories(dir_, ec);
-    const std::string dst = path(name), tmp = dst + ".tmp";
-    FILE* f = std::fopen(tmp.c_str(), "wb");
-    bool ok = f && std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
-    if (f) ok = std::fclose(f) == 0 && ok;
-    if (ok) {
-        std::filesystem::rename(tmp, dst, ec);
-        ok = !ec;
-    }
-    if (!ok) {
-        std::filesystem::remove(tmp, ec);
-        if (error) *error = "no se pudo escribir " + dst;
-    }
-    return ok;
+    if (!keepOld(name, error)) return false;
+    if (writeFile(path(name), bytes)) return true;
+    if (error) *error = "no se pudo escribir " + path(name);
+    return false;
+}
+
+bool SaveStore::keepOld(const std::string& name, std::string* error) const {
+    auto fail = [&](const std::string& e) {
+        if (error) *error = "la partida " + name + " es de otro formato y " + e + ": no se toca";
+        return false;
+    };
+    std::error_code ec;
+    if (!std::filesystem::exists(path(name), ec)) return !ec || fail("no se puede mirar");
+    std::vector<uint8_t> old, copy;
+    if (!readFile(path(name), old)) return fail("no se puede leer");
+    SaveReader r(old.data(), old.size());
+    uint32_t magic = 0, version = 0;
+    io(r, magic, version);
+    if (!r.ok() || magic != kMagic || version == kSaveVersion) return true;  // de este formato, o no es una partida
+    char tail[48];
+    std::snprintf(tail, sizeof tail, ".v%u-%08x.copia", version, crc32(old.data(), old.size()));
+    const std::string dst = dir_ + "/" + name + tail;
+    if (readFile(dst, copy) && copy == old) return true;  // ya estaba
+    if (!writeFile(dst, old)) return fail("no se pudo copiar a " + dst);
+    if (!readFile(dst, copy) || copy != old) return fail("la copia no ha salido igual");
+    return true;
+}
+
+std::vector<std::string> SaveStore::oldCopies() const {
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir_, ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().extension() == ".copia") out.push_back(it->path().filename().string());
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 bool SaveStore::read(const std::string& name, std::vector<uint8_t>& bytes, std::string* error) const {
-    bytes.clear();
-    FILE* f = std::fopen(path(name).c_str(), "rb");
-    if (!f) {
-        if (error) *error = "no está la partida " + name;
-        return false;
-    }
-    uint8_t buf[65536];
-    while (size_t n = std::fread(buf, 1, sizeof buf, f)) bytes.insert(bytes.end(), buf, buf + n);
-    std::fclose(f);
-    return true;
+    if (readFile(path(name), bytes)) return true;
+    if (error) *error = "no está la partida " + name;
+    return false;
 }
 
 bool SaveStore::remove(const std::string& name) const {
@@ -132,12 +180,17 @@ bool SaveStore::writeAuto(const std::vector<uint8_t>& bytes, std::string* error)
     // Primero se escribe la nueva y luego se corren los nombres: si algo falla, no se pierde ninguna
     if (!write("autonueva", bytes, error)) return false;
     std::error_code ec;
-    std::filesystem::rename(path("auto2"), path("auto3"), ec);
-    std::filesystem::rename(path("auto1"), path("auto2"), ec);
-    ec.clear();
-    std::filesystem::rename(path("autonueva"), path("auto1"), ec);
-    if (ec && error) *error = ec.message();
-    return !ec;
+    // auto3 es la que se pierde al correrlas
+    bool ok = keepOld("auto3", error);
+    for (const auto& [from, to] : {std::pair("auto2", "auto3"), {"auto1", "auto2"}, {"autonueva", "auto1"}}) {
+        if (!ok) break;
+        if (!std::filesystem::exists(path(from), ec) && !ec) continue;
+        if (!ec) std::filesystem::rename(path(from), path(to), ec);
+        if (ec) ok = false;  // sin seguir: la siguiente pisaría la que no se ha podido correr
+        if (ec && error) *error = "no se pudo pasar " + std::string(from) + " a " + to + ": " + ec.message();
+    }
+    if (!ok) std::filesystem::remove(path("autonueva"), ec);
+    return ok;
 }
 
 std::vector<SaveStore::Entry> SaveStore::list() const {
@@ -613,6 +666,9 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     restoring_ = true;
     replayTalks_ = !talks_.empty();
     enteredCell_ = 0;
+    // Frases a medias de un DLC que ya no está en la carpeta
+    talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& t) { return !db_.infos.count(t.info); }), talks_.end());
+    if (std::none_of(talks_.begin(), talks_.end(), [&](const Talk& t) { return t.speaker == voiceRef_; })) voiceRef_ = 0;
     const RefState& p = player();
     log("partida cargada: " + head.place + ", nivel " + std::to_string(head.level) + ", " +
         std::to_string(int(time_ / 60)) + " min");

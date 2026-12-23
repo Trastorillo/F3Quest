@@ -243,11 +243,18 @@ public:
     bool writeAuto(const std::vector<uint8_t>& bytes, std::string* error = nullptr) const;
     // Nombre libre para una partida nueva guardada a mano ("partida7")
     std::string newName() const;
+    // Copias de las partidas de otro formato (véase keepOld), con su nombre de fichero
+    std::vector<std::string> oldCopies() const;
     // Todas las que se pueden leer, la más nueva primero
     std::vector<Entry> list() const;
     const std::string& dir() const { return dir_; }
 
 private:
+    // Antes de pisar una partida de otro formato (que la aplicación que la escribió ya no podría leer): deja al lado una
+    // copia idéntica, <nombre>.v<formato>-<CRC>.copia. Una sola por partida: las de este formato no se copian y, si la
+    // copia ya está, no se repite. Para recuperarla basta con volver a llamarla <nombre>.f3q. false: no se ha podido
+    // copiar y no hay que tocar la partida.
+    bool keepOld(const std::string& name, std::string* error) const;
     std::string path(const std::string& name) const { return dir_ + "/" + name + ".f3q"; }
     std::string dir_;
 };

@@ -182,7 +182,10 @@ void QuestRuntime::tick(float dt) {
     for (uint32_t id : active) {
         QuestState& s = state(id);
         if (!s.running) continue;
-        const Quest& q = db_.quests.at(id);
+        // De un DLC que estaba al guardar y ya no está en la carpeta: se queda como estaba, por si vuelve
+        const auto qi = db_.quests.find(id);
+        if (qi == db_.quests.end()) continue;
+        const Quest& q = qi->second;
         float delay = s.delay > 0 ? s.delay : q.delay > 0 ? q.delay : kDefaultDelay;
         s.timer += dt;
         if (s.timer < delay) continue;
