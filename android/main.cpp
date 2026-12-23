@@ -451,7 +451,7 @@ struct App {
     GLuint fadeProgram = 0, fadeVao = 0;
     GLint fadeColor = -1;
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
-    bool useLatched = false;
+    bool useLatched = false, aDown = false;
     bool useTaken = false;  // esta pulsación ya ha saltado un vídeo o elegido en un menú: no activa hasta soltarla
     int aimedDoor = -1;
     uint32_t aimedUsable = 0;  // objeto activable de la partida (el libro de CG01...) que se mira de cerca
@@ -1919,7 +1919,10 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         app.triggerMarks = app.markPressed = app.pointerOn && app.exterior.active() && !menuInFront(app);
     if (!trigger) app.triggerMarks = false;
     app.triggerDown = trigger;
-    bool usePressed = (use.isActive && use.currentState) || (trigger && !app.triggerMarks);
+    const bool aHeld = use.isActive && use.currentState;
+    const bool aPressed = aHeld && !app.aDown;
+    app.aDown = aHeld;
+    bool usePressed = aHeld || (trigger && !app.triggerMarks);
     const bool useHeld = usePressed;
     // Partida: con un menú abierto, A y el gatillo eligen (no abren puertas) y los sticks mueven la selección.
     // Con los controles desactivados (CG00: el jugador es un recién nacido) el stick no anda.
@@ -1968,6 +1971,9 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     // later" hablaba con el padre antes de tiempo
     if (!useHeld) app.useTaken = false;
     else if (app.title.active() || app.video.active() || app.game.menuOpen() || sysMenu) app.useTaken = true;
+    else if (aPressed && !app.useTaken && app.game.active() && app.game.world() &&
+             !(app.systemsUp && app.combat.vatsActive()) && app.game.world()->skipDialogueLine())
+        app.useTaken = true;
     if (app.useTaken) usePressed = false;
     if (app.game.menuOpen() || app.game.movementLocked() || sysMenu) mv.isActive = XR_FALSE;
     if (sysMenu) tv.isActive = XR_FALSE;

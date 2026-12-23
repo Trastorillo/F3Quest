@@ -461,6 +461,11 @@ bool gatherExteriorSounds(const EsmFile& esm, const SoundFiles& files, PcmCache&
 SoundWorld::SoundWorld(Mixer& mixer, SoundFiles& files)
     : mixer_(mixer), files_(files), cache_(std::make_shared<PcmCache>()), inbox_(std::make_shared<Inbox>()) {}
 
+SoundWorld::SoundWorld(Mixer& mixer, std::shared_ptr<SoundFiles> files)
+    : SoundWorld(mixer, *files) {
+    inbox_->keepFiles = std::move(files);
+}
+
 SoundWorld::~SoundWorld() {
     std::lock_guard<std::mutex> lk(inbox_->mu);
     ++inbox_->generation;  // que los hilos que sigan vivos no entreguen nada

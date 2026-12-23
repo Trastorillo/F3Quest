@@ -683,6 +683,7 @@ void ExteriorView::update(const float player[3]) {
         skyCellY_ = cy;
         const f3::Worldspace::CellInfo* ci = world_->cell(cx, cy);
         if (ci && ci->cell) sky_.setRegionWeathers(f3::cellWeathers(*esm_, *ci->cell));
+        else sky_.setRegionWeathers({});
     }
     std::vector<f3::ExteriorStreamer::Unload> unloads;
     // Se vuelve a centrar al cambiar de celda y cuando llegan celdas nuevas (para soltar el terreno lejano que

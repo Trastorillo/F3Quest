@@ -66,6 +66,7 @@ struct PlayerBody {
     float gripToHandWeapon[9];         // como gripToHand[1], pero con el arma empuñada (igual en las que no tienen cañón)
     float muzzle[3] = {0, 0, 0};       // boca del cañón (ProjectileNode) en el espacio del arma
     float barrel[3] = {0, 1, 0};       // dirección del cañón en el espacio del arma; sin cañón, hacia donde apunta el mando
+    float weaponGrip[3] = {};         // centro del agarre en el modelo, para la trayectoria del golpe
     float tip[3] = {0, 20, 0};         // punta del arma (lo más lejano de la empuñadura): golpes cuerpo a cuerpo
     bool hasWeapon() const { return weaponBone >= 0 && !weapon.shapes.empty(); }
     // Andar y agacharse con las animaciones del juego: [0] de pie, [1] agachado (sneak); en cada una reposo,

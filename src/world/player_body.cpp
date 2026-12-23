@@ -726,6 +726,7 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
     b.weapon = {};
     b.weaponTexture.clear();
     b.weaponBone = b.weaponHold = -1;
+    b.weaponGrip[1] = 0;
     if (!b.valid()) { if (why) *why = "sin cuerpo"; return false; }
     const NifModel& skel = *b.rig.skeleton;
     int bone = skel.findNode("Weapon");
@@ -819,6 +820,18 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
                 rel = rest[size_t(b.hand[1])].inverse() * rest[size_t(n)] * hold.local;
             }
         }
+        // La animación a dos manos pone la derecha en la caña. Con un solo mando se sujeta
+        // por el mango (pomo en Y=-18). Deslizar por su eje conserva el giro de la muñeca.
+        if (b.weaponHold == b.hand[1] &&
+            (key == "meshes\\weapons\\2handmelee\\baseballbat.nif" ||
+             key == "meshes\\weapons\\2handmelee\\baseballbatdirty.nif")) {
+            float palm[3];
+            rel.inverse().apply(b.palm[1], palm);
+            b.weaponGrip[1] = -9.0f;
+            for (int i = 0; i < 3; ++i)
+                rel.t[i] += rel.r[3 * i + 1] * rel.s * (palm[1] - b.weaponGrip[1]);
+            keepHold(rel);
+        }
         // Las de malla con esqueleto van en el hueso de su piel (el dedo), no donde dice la animación
         if (const int n = skinBone.empty() ? -1 : skel.findNode(skinBone); n >= 0) {
             b.weaponHold = n;
@@ -875,8 +888,7 @@ void weaponPoints(const PlayerBody& b, const NifXform& w, float muzzle[3], float
     float l = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
     if (l > 1e-6f)
         for (int i = 0; i < 3; ++i) dir[i] /= l;
-    const float zero[3] = {0, 0, 0};
-    w.apply(zero, grip);
+    w.apply(b.weaponGrip, grip);
     w.apply(b.tip, tip);
 }
 

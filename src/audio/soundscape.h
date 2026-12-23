@@ -140,6 +140,7 @@ bool gatherExteriorSounds(const EsmFile& esm, const SoundFiles& files, PcmCache&
 class SoundWorld {
 public:
     SoundWorld(Mixer& mixer, SoundFiles& files);
+    SoundWorld(Mixer& mixer, std::shared_ptr<SoundFiles> files);
     ~SoundWorld();
 
     // Carpeta de música para los interiores sin música propia (vacío: silencio)
@@ -185,6 +186,8 @@ private:
 
     // Buzón de los hilos de carga (compartido: puede sobrevivir a SoundWorld si un hilo sigue vivo)
     struct Inbox {
+        // En Android los hilos de carga pueden terminar después de cerrar la actividad.
+        std::shared_ptr<SoundFiles> keepFiles;
         std::mutex mu;
         std::unique_ptr<CellSounds> cell;
         uint32_t generation = 0;

@@ -582,6 +582,24 @@ void GameWorld::standUp() {
     log("  el jugador se levanta");
 }
 
+bool GameWorld::skipDialogueLine() {
+    // Un saludo ambiental o un SayTo de una escena no debe robar la A de activar.
+    if (!conversation_ || !cellReady_ || replayTalks_ || menuOpen()) return false;
+    for (Talk& t : talks_) {
+        if (t.speaker != conversation_ || t.target != QuestRuntime::kPlayerRef ||
+            t.speaker == voiceRef_ || t.voiceSuffix.empty()) continue;
+        SpeechLine l;
+        l.speaker = t.speaker;
+        l.voiceSuffix = t.voiceSuffix;
+        view_.hush(l);
+        speaking_.erase(t.speaker);
+        t.left = 0;  // runTalks pasa a la siguiente respuesta o ejecuta el guion final una sola vez
+        t.voiceSuffix.clear();
+        return true;
+    }
+    return false;
+}
+
 void GameWorld::runTalks(float dt, uint32_t only) {
     // Frases: cuando acaba una, la siguiente respuesta de la misma INFO o se termina la INFO
     std::vector<Talk> finished;
@@ -641,6 +659,22 @@ void GameWorld::tick(float dt) {
     if (button_ >= 0 && (buttonAge_ += dt) > 2) button_ = -1;
     rt_.tick(dt);
     if (!cellReady_) return;
+    // En las celdas de Zeta, la muerte del hablante cancela su frase y su guion de fin.
+    // Reanudar solo esa espera. El guion de la misión sigue controlando las puertas y bajas.
+    if ((player().cell & 0x00FFFFFFu) == 0x96F) {
+        const uint32_t zeta = player().cell & 0xFF000000u;
+        const uint32_t quest = zeta | 0x802;
+        const auto q = db_.quests.find(quest);
+        if (q != db_.quests.end() && q->second.edid == "DLC05MZ1" && rt_.running(quest) && rt_.getStage(quest) < 30) {
+            constexpr uint16_t kFight = 10;
+            const int fight = int(rt_.getRemoteVar(quest, kFight));
+            if (fight == 2 && isDead(zeta | 0x40A3)) rt_.setRemoteVar(quest, kFight, 3);
+            if (fight == 5 && isDead(zeta | 0x988)) rt_.setRemoteVar(quest, kFight, 6);
+            // Si Somah murió durante la última frase, repetir la comprobación de los dos guardias.
+            if (fight == -1 && isDead(zeta | 0x988) && isDead(zeta | 0x40A3) && isDead(zeta | 0x40A4))
+                rt_.setRemoteVar(quest, kFight, 6);
+        }
+    }
     runAway(dt);
     runCarried();
     // Conversación parada (se ha cerrado la tienda que abrió una frase...): otra vez el menú de temas
@@ -759,13 +793,21 @@ bool GameWorld::say(uint32_t speaker, uint32_t target, uint32_t topic) {
 }
 
 void GameWorld::scriptSay(uint32_t speaker, uint32_t target, uint32_t topic) {
-    if (conversation_ != speaker) {
+    // Un SayTo puede encadenar la escena en su guion de fin. Si se solapa con
+    // otra frase del actor, esperar en vez de perder la llamada (p. ej. Somah y Sally).
+    bool busy = conversation_ == speaker;
+    for (const Talk& t : talks_) {
+        if (t.speaker != speaker) continue;
+        if (t.topic == topic && t.target == target) return;
+        if (target) busy = true;
+    }
+    if (!busy) {
         say(speaker, target, topic);
         return;
     }
     for (const WaitingLine& w : waitingLines_)
-        if (w.speaker == speaker && w.topic == topic) return;  // un guion que lo pide en cada fotograma
-    log("  " + name(speaker) + " dirá " + name(topic) + " al acabar de hablar con el jugador");
+        if (w.speaker == speaker && w.target == target && w.topic == topic) return;  // un guion que lo pide en cada fotograma
+    log("  " + name(speaker) + " dirá " + name(topic) + " al acabar de hablar");
     WaitingLine w;
     w.speaker = speaker;
     w.target = target;
@@ -801,6 +843,27 @@ uint32_t GameWorld::speaksThrough(uint32_t speaker) {
     return 0;
 }
 
+// El archivo de voz pertenece al plugin de la INFO. El nombre lleva el ID local
+// sin el índice del orden de carga, incluso si se han instalado los cinco DLC.
+void GameWorld::voicePath(SpeechLine& line, uint32_t voice, int number) const {
+    const Record* info = esm_.byFormId(line.info);
+    if (voice) {
+        const auto plugins = esm_.plugins();
+        const std::string type = lower(name(voice));
+        const std::string base = "sound\\voice\\fallout3.esm\\" + type;
+        line.voiceFolder = base;
+        if (info && info->file && info->file < plugins.size()) {
+            line.voiceFolder = "sound\\voice\\" + lower(plugins[info->file]) + "\\" + type;
+            // Broken Steel modifica INFO de Fallout3 sin sustituir todas las voces.
+            // Solo se permite volver al original si el FormID pertenece al juego base.
+            if (!(line.info & 0xFF000000u)) line.baseVoiceFolder = base;
+        }
+    }
+    char b[32];
+    std::snprintf(b, sizeof b, "_%08x_%d.ogg", line.info & 0x00ffffffu, number);
+    line.voiceSuffix = b;
+}
+
 void GameWorld::startLine(Talk& t) {
     const DialogInfo& in = db_.infos.at(t.info);
     SpeechLine l;
@@ -815,7 +878,6 @@ void GameWorld::startLine(Talk& t) {
         std::memcpy(l.pos, s->pos, sizeof(l.pos));
         if (uint32_t via = speaksThrough(t.speaker); via && !here(*s))
             if (RefState* v = ref(via)) std::memcpy(l.pos, v->pos, sizeof(l.pos));  // la voz sale del interfono
-        if (s->voiceType) l.voiceFolder = "sound\\voice\\fallout3.esm\\" + lower(name(s->voiceType));
     }
     int number = 1;
     if (t.response < in.responses.size()) {
@@ -823,9 +885,8 @@ void GameWorld::startLine(Talk& t) {
         l.text = utf8(reinterpret_cast<const uint8_t*>(r.text.data()), r.text.size());
         number = r.number ? r.number : int(t.response) + 1;
     }
-    char b[32];
-    std::snprintf(b, sizeof b, "_%08x_%d.ogg", t.info, number);
-    l.voiceSuffix = b;
+    voicePath(l, s ? s->voiceType : 0, number);
+    t.voiceSuffix = l.voiceSuffix;
     if (t.speaker == voiceRef_) noteSuffix_ = l.voiceSuffix;
     float d = view_.speak(l);
     {
@@ -852,7 +913,9 @@ void GameWorld::finishTalk(const Talk& t) {
     const DialogInfo& in = db_.infos.at(t.info);
     said_.insert(t.info);
     for (uint32_t a : in.addTopics) knownTopics_.insert(a);
-    if (t.target == QuestRuntime::kPlayerRef)
+    // Un SayTo de ambientación no cuenta como conversación con el jugador.
+    // Somah llama al jugador antes de su primer GREETING, que le devuelve el control.
+    if (t.target == QuestRuntime::kPlayerRef && conversation_ == t.speaker)
         if (RefState* sp = ref(t.speaker)) sp->talkedToPC = true;
     rt_.runResultScript(in.endScript, t.speaker, "INFO " + name(t.info) + " (al acabar)");
     view_.speechDone(t.speaker);
@@ -1933,11 +1996,18 @@ void GameWorld::leftAt(uint32_t id, const float pos[3], const float rot[3]) {
     std::memcpy(s->rot, rot, sizeof(s->rot));
 }
 
+// El cumpleaños y el examen comparten pasillo. Cruzarlo antes de que papá devuelva
+// los controles iniciaba la etapa 15 antes de la 6 y dejaba al jugador inmóvil.
+static bool earlyExamTrigger(uint32_t id, const QuestRuntime& rt) {
+    return (id == 0x00057AEB || id == 0x0007E496 || id == 0x0002B797 || id == 0x0002B799) &&
+           !rt.stageDone(0x00014E85, 10);  // CG03
+}
+
 std::vector<uint32_t> GameWorld::triggers() const {
     std::vector<uint32_t> out;
     for (uint32_t id : scripted_) {
         auto it = refs_.find(id);
-        if (it != refs_.end() && it->second.trigger && here(it->second)) out.push_back(id);
+        if (it != refs_.end() && it->second.trigger && here(it->second) && !earlyExamTrigger(id, rt_)) out.push_back(id);
     }
     return out;
 }
@@ -1990,7 +2060,7 @@ void GameWorld::runTriggers() {
     std::vector<uint32_t> list = scripted_;
     for (uint32_t id : list) {
         RefState* s = ref(id);
-        if (!s || !s->trigger || !here(*s)) continue;
+        if (!s || !s->trigger || !here(*s) || earlyExamTrigger(id, rt_)) continue;
         bool inside = false;
         if (s->enabled) {
             float dx = p.pos[0] - s->pos[0], dy = p.pos[1] - s->pos[1];
@@ -2013,7 +2083,7 @@ void GameWorld::runTriggers() {
     // Los demás personajes también los pisan (Liberty Prime abre así las barreras)
     for (uint32_t id : list) {
         RefState* s = ref(id);
-        if (!s || !s->trigger || !here(*s) || !s->script) continue;
+        if (!s || !s->trigger || !here(*s) || !s->script || earlyExamTrigger(id, rt_)) continue;
         if (!rt_.scriptHasBlock(s->script, kBlockOnTriggerEnter) && !rt_.scriptHasBlock(s->script, kBlockOnTriggerLeave) &&
             !rt_.scriptHasBlock(s->script, kBlockOnTrigger))
             continue;
@@ -2499,6 +2569,8 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
         goalRef = id;
         return true;
     };
+    // PLDT 6 usa la referencia enlazada del actor (XLKR), p. ej. los guardias de Zeta.
+    if (p.locType == 6 && p.type == kPackTravel && a.linkedRef) return at(a.linkedRef);
     bool hasLoc = p.locType == 0 && p.locRef;
     bool hasTarget = p.targetType == 0 && p.target;
     switch (p.type) {

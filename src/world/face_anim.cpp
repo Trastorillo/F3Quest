@@ -254,6 +254,11 @@ void FaceAnimator::speak(uint32_t ref, const audio::Pcm& pcm) {
     else speech_[ref] = std::move(s);
 }
 
+void FaceAnimator::stopSpeaking(uint32_t ref) {
+    std::lock_guard<std::mutex> lk(mu_);
+    speech_.erase(ref);
+}
+
 void FaceAnimator::update(float dt) {
     std::lock_guard<std::mutex> lk(mu_);
     time_ += dt;

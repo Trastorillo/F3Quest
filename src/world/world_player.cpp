@@ -531,12 +531,7 @@ void GameWorld::radioLine() {
         if (const Record* r = !voice && who ? esm_.byFormId(who) : nullptr; r && esm_.subRecords(*r, subs, scratch))
             for (const SubRecord& x : subs)
                 if ((x.type == fourcc("VTCK") || x.type == fourcc("VNAM")) && x.size == 4) voice = rd32(x.data);
-    std::string folder = voice ? name(voice) : std::string();
-    for (char& c : folder) c = char(std::tolower(uint8_t(c)));
-    if (!folder.empty()) l.voiceFolder = "sound\\voice\\fallout3.esm\\" + folder;
-    char b[32];
-    std::snprintf(b, sizeof b, "_%08x_%d.ogg", radio_.info, number);
-    l.voiceSuffix = b;
+    voicePath(l, voice, number);
     l.speakerName = refName(listen_);
     const float d = view_.radio(l, sound);
     radio_.left = (d >= 0 ? d : sound ? 60.0f : std::max(2.0f, float(l.text.size()) * 0.07f)) + 0.3f;

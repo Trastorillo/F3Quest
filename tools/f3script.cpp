@@ -9,10 +9,13 @@
 //   f3info usos <esm> <EditorID>              guiones y registros que lo nombran; celda si es una referencia
 //   f3info etapa <esm> <misión> <n>           ejecuta en seco una etapa: lo que haría en el mundo
 //   f3info partida <esm> [segundos] [paso] [--mujer] [--hasta CG02]  partida nueva desde CG00 con el mundo (game_world)
+//       --pasar-frases: pulsa A en cada frase de una conversación con el jugador
 //       --guardar <s> <fichero>: guarda la partida en ese segundo; --cargar <fichero>: empieza desde ella
 //       --mision MQ01,MQ02: al salir del Refugio, el piloto sigue esas misiones (tools/f3piloto); --saltar: fuerza la
 //       etapa siguiente donde se atasca; --atasco <s>: cuánto espera. --inicio <misión> <etapa>: la pone al empezar.
 //       --guardar-cada <s>: cada s segundos guarda, carga en la misma partida y comprueba que sale lo mismo
+//       --quieto: no desplazarse ni resolver combates automáticamente. --derrotar <EDID> <segundo>: simula una baja.
+//       --ir-a <EDID>: comienza junto a una referencia del mismo exterior.
 //       --boton <texto>: el piloto elige el botón que lo contenga (para probar una decisión; se puede repetir)
 //       --foto <s> <png>: con --escena, lo que ve el jugador en ese segundo y a cuántos grados de él mira cada uno
 //       --escena: con la celda montada y el combate del motor, como en las gafas; al final, quién se desliza al andar
@@ -709,6 +712,12 @@ public:
         auto m = std::make_unique<BsaArchive>();
         std::string err;
         if (m->open(dir + "/Fallout - Meshes.bsa", &err)) meshes_.addArchive(std::move(m));
+        const auto plugins = esm.plugins();
+        for (size_t i = 1; i < plugins.size(); ++i)
+            for (const std::string& n : pluginArchives(plugins[i])) {
+                auto a = std::make_unique<BsaArchive>();
+                if (a->open(dir + "/" + n, &err)) meshes_.addArchive(std::move(a));
+            }
     }
     void log(const std::string& s) override { std::printf("[%6.2f] %s\n", t, s.c_str()); }
     void movePlayer(uint32_t, const std::string& cell, const float pos[3], float yaw) override {
@@ -733,12 +742,15 @@ public:
         float d = -1;
         std::string file;
         if (files_.archiveCount() && !l.voiceFolder.empty()) {
-            for (const std::string& f : files_.listArchived(l.voiceFolder))
-                if (f.size() >= l.voiceSuffix.size() &&
-                    f.compare(f.size() - l.voiceSuffix.size(), std::string::npos, l.voiceSuffix) == 0) {
-                    file = f;
-                    break;
-                }
+            for (const auto* folder : {&l.voiceFolder, &l.baseVoiceFolder}) {
+                if (!file.empty() || folder->empty()) break;
+                for (const std::string& f : files_.listArchived(*folder))
+                    if (f.size() >= l.voiceSuffix.size() &&
+                        f.compare(f.size() - l.voiceSuffix.size(), std::string::npos, l.voiceSuffix) == 0) {
+                        file = f;
+                        break;
+                    }
+            }
             std::vector<uint8_t> bytes;
             f3::audio::Pcm pcm;
             if (!file.empty() && files_.readArchived(file, bytes) && f3::audio::decode(bytes.data(), bytes.size(), pcm))
@@ -900,11 +912,11 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         float total = argc > 3 ? float(std::atof(argv[3])) : 60.0f;
         float step = argc > 4 && argv[4][0] != '-' ? float(std::atof(argv[4])) : 0.05f;
         bool female = false, plugs = true, staged = false;
-        std::string loadFrom, saveTo;
+        std::string loadFrom, saveTo, goTo;
         float saveAt = -1, saveEvery = 0, nextCheck = 0;
         int roundTrips = 0, badTrips = 0;
         std::vector<std::string> follow;
-        bool pushOn = false;
+        bool pushOn = false, skipLines = false, stay = false;
         bool pipboy = false;  // --pipboy: al final, las páginas nuevas del Pip-Boy (GENERAL, MISIONES, MAPA)
         std::vector<std::string> preferButtons;
         float stuckAfter = 300;
@@ -913,16 +925,20 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::vector<float> standUps;  // --levantarse segundo: el jugador se levanta y se aparta del asiento
         std::vector<std::pair<float, std::string>> grabs;  // --agarrar EDID segundo: lo coge en ese momento y lo suelta 3 s después
         std::vector<std::pair<float, uint32_t>> drops;
+        std::vector<std::pair<float, std::string>> defeats;
         std::vector<std::pair<float, std::string>> activations;  // --activar EDID segundo: el jugador lo activa en ese momento
         std::string until = "CG02";  // se para cuando se hace SetStage <until> 0
         for (int i = 3; i < argc; ++i) {
             if (std::string(argv[i]) == "--mujer") female = true;
             if (std::string(argv[i]) == "--sin-enchufes") plugs = false;
             if (std::string(argv[i]) == "--escena") staged = true;
-            if (std::string(argv[i]) == "--cargar" && i + 1 < argc) loadFrom = argv[++i];
+            if (std::string(argv[i]) == "--ir-a" && i + 1 < argc) goTo = argv[++i];
+            else if (std::string(argv[i]) == "--cargar" && i + 1 < argc) loadFrom = argv[++i];
             else if (std::string(argv[i]) == "--guardar" && i + 2 < argc) saveAt = float(std::atof(argv[++i])), saveTo = argv[++i];
             else if (std::string(argv[i]) == "--guardar-cada" && i + 1 < argc) nextCheck = saveEvery = float(std::atof(argv[++i]));
             else if (std::string(argv[i]) == "--saltar") pushOn = true;
+            else if (std::string(argv[i]) == "--pasar-frases") skipLines = true;
+            else if (std::string(argv[i]) == "--quieto") stay = true;
             else if (std::string(argv[i]) == "--pipboy") pipboy = true;
             else if (std::string(argv[i]) == "--boton" && i + 1 < argc) preferButtons.push_back(argv[++i]);
             else if (std::string(argv[i]) == "--atasco" && i + 1 < argc) stuckAfter = float(std::atof(argv[++i]));
@@ -938,6 +954,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             else if (std::string(argv[i]) == "--hasta" && i + 1 < argc) until = argv[++i];
             else if (std::string(argv[i]) == "--levantarse" && i + 1 < argc) standUps.push_back(float(std::atof(argv[++i])));
             else if (std::string(argv[i]) == "--agarrar" && i + 2 < argc) grabs.push_back({float(std::atof(argv[i + 2])), argv[i + 1]}), i += 2;
+            else if (std::string(argv[i]) == "--derrotar" && i + 2 < argc) defeats.push_back({float(std::atof(argv[i + 2])), argv[i + 1]}), i += 2;
             else if (std::string(argv[i]) == "--activar" && i + 2 < argc) activations.push_back({float(std::atof(argv[i + 2])), argv[i + 1]}), i += 2;
         }
         PartidaView view(esm, argv[2]);
@@ -1005,6 +1022,13 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             }
             view.t = float(head.played);
         } else if (!world.newGame()) return 1;
+        // Pruebas en el mismo exterior (p. ej. --ir-a AlienRadioBeaconREF con una partida del Yermo).
+        if (!goTo.empty()) {
+            const Record* dest = esm.byEditorId(goTo);
+            float pos[3];
+            if (!dest || !world.refPos(dest->formId, pos)) return 1;
+            world.setPlayerPos(pos, world.playerYaw());
+        }
         const Quest* goal = db.questByEdid(until);
         std::set<uint32_t> announced;
         float menuTime = 0;
@@ -1026,6 +1050,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         uint32_t shotAt = 0, stageWeapon = 0;  // --escena
         const Quest* cg01 = db.questByEdid("CG01");
         QuestPilot pilot(esm, db, world, character);
+        // Pruebas de escenas: solo responder, sin desplazarse ni ganar combates automáticamente.
+        if (stay) world.combatHooks().autoKillSeconds = total + 1;
         pilot.push = pushOn;
         pilot.prefer = preferButtons;
         pilot.stuckAfter = stuckAfter;
@@ -1072,6 +1098,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             float me[3], to[3];
             world.refPos(QuestRuntime::kPlayerRef, me);
             bool approach = false;  // solo acercarse (le habla él)
+            // Tras cruzar una puerta ya no se persigue un disparador de la celda anterior.
+            if (committed && world.refCell(committed) != world.playerCell()) committed = 0;
             if (!target && committed && !visited.count(committed) && view.t - committedAt < 40.0f) target = committed;
             // Destino que no se deja usar: probar lo que se puede usar cerca (paneles, terminales, interruptores)
             if (!target && blocked) {
@@ -1209,6 +1237,13 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 }
             for (auto& [when, id] : drops)
                 if (when >= 0 && view.t >= when) when = -1, world.grabbed(id, false);
+            for (auto& [when, edid] : defeats)
+                if (when >= 0 && view.t >= when) {
+                    when = -1;
+                    const Record* r = esm.byEditorId(edid);
+                    if (!r) return 1;
+                    world.combatHooks().kill(r->formId, QuestRuntime::kPlayerRef);
+                }
             for (auto& [when, edid] : activations)
                 if (when >= 0 && view.t >= when) {
                     when = -1;
@@ -1257,6 +1292,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 }
                 stage->combat.playerInput(pi);
             }
+            // Simula una pulsación de A por frase, sin elegir las respuestas del menú.
+            if (skipLines && world.skipDialogueLine()) std::printf("[%6.2f]   A: frase pasada\n", view.t);
             world.tick(step);
             if (stage) stage->measure(view.t, step, view.idles);
             if (stage) {
@@ -1288,11 +1325,12 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     }
                 }
             }
-            if (outside()) {
-                world.combatHooks().autoFights = true;
-                pilot.tick(view.t, step);
+            if (!stay) {
+                if (outside()) {
+                    world.combatHooks().autoFights = true;
+                    pilot.tick(view.t, step);
+                } else autopilot();
             }
-            else autopilot();
             if (world.menuOpen()) {
                 menuTime += step;
                 if (menuTime > 1.0f) {

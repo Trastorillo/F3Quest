@@ -93,6 +93,7 @@ public:
     static FaceAnimator& get();
     // Una frase: la envolvente de la voz mueve los labios de ref mientras suena
     void speak(uint32_t ref, const audio::Pcm& pcm);
+    void stopSpeaking(uint32_t ref);
     void update(float dt);
     // Pesos (0..1) de ref ahora mismo (parpadeo y reposo aunque no hable). true si habla.
     bool weights(uint32_t ref, float out[kFaceMorphs]);

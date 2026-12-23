@@ -148,7 +148,7 @@ struct GameVr::Impl : public f3::GameView {
     }
 
     // Lo que se ve
-    std::string subWho, subText;
+    std::string subWho, subText, subVoice;
     float subLeft = 0;
     std::string note;
     float noteLeft = 0;
@@ -310,9 +310,13 @@ struct GameVr::Impl : public f3::GameView {
     }
     float speak(const f3::SpeechLine& l) override {
         const uint32_t who = l.speaker;
-        float d = f3a::voice(l.voiceFolder, l.voiceSuffix, l.pos, [who](std::shared_ptr<const f3::audio::Pcm> pcm) {
+        auto lips = [who](std::shared_ptr<const f3::audio::Pcm> pcm) {
             f3::FaceAnimator::get().speak(who, *pcm);  // labios, cuando empieza a sonar
-        });
+        };
+        float d = f3a::voice(l.voiceFolder, l.voiceSuffix, l.pos, lips);
+        if (d < 0 && !l.baseVoiceFolder.empty())
+            d = f3a::voice(l.baseVoiceFolder, l.voiceSuffix, l.pos, lips);
+        subVoice = l.voiceSuffix;
         subWho = l.speakerName;
         subText = l.text;
         float shown = d > 0 ? d : std::max(2.0f, float(l.text.size()) * 0.07f);
@@ -323,14 +327,18 @@ struct GameVr::Impl : public f3::GameView {
     }
     void hush(const f3::SpeechLine& l) override {
         f3a::stopVoice(l.voiceSuffix);
+        if (l.speaker) f3::FaceAnimator::get().stopSpeaking(l.speaker);
+        if (l.voiceSuffix != subVoice) return;
         subLeft = 0;
         subDirty = true;
     }
     // Radio del Pip-Boy
     float radio(const f3::SpeechLine& l, uint32_t soun) override {
         if (soun) return esm && f3a::radioSong(*esm, soun) ? 0 : 1;  // lo que dure lo dice radioBusy
-        const float d = f3a::radioVoice(l.voiceFolder, l.voiceSuffix);
+        float d = f3a::radioVoice(l.voiceFolder, l.voiceSuffix);
+        if (d < 0 && !l.baseVoiceFolder.empty()) d = f3a::radioVoice(l.baseVoiceFolder, l.voiceSuffix);
         if (subLeft <= 0 && !l.text.empty()) {  // sin tapar a los que hablan de verdad
+            subVoice.clear();
             subWho = l.speakerName;
             subText = l.text;
             subLeft = (d > 0 ? d : std::max(2.0f, float(l.text.size()) * 0.07f)) + 0.3f;

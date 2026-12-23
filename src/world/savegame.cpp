@@ -1,7 +1,9 @@
 #include "world/leveled.h"
 #include "world/savegame.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #ifndef _WIN32
@@ -596,6 +598,34 @@ void GameWorld::rescueBirthday() {
     rt_.setRemoteVar(q->formId, kRunTimer, 1);
 }
 
+// Partidas anteriores a la distinción entre SayTo y GREETING y al soporte de PLDT 6.
+void GameWorld::rescueZeta() {
+    const Quest* q = db_.questByEdid("DLC05MZ1");
+    if (!q || !rt_.running(q->formId) || rt_.getStage(q->formId) >= 30) return;
+    const uint32_t zeta = q->formId & 0xFF000000u;
+    constexpr uint16_t kAbducted = 5, kFight = 10;  // DLC05MZ1QuestScript
+    if (player().cell != (zeta | 0x96F) || rt_.getRemoteVar(q->formId, kAbducted) != -1) return;
+    if (!controls_ && !said_.count(zeta | 0x33B2)) {
+        const auto wrong = [zeta](const Talk& t) { return t.info == (zeta | 0x1606); };
+        if (said_.count(zeta | 0x1606) || std::any_of(talks_.begin(), talks_.end(), wrong)) {
+            // El saludo repetido omitió EnablePlayerControls. Conservar elecciones y combate.
+            controls_ = activateControls_ = pipBoyControls_ = fightControls_ = true;
+            log("  Zeta: controles recuperados tras el saludo de Somah");
+        } else if (said_.count(zeta | 0x9947)) {
+            // Guardado entre la llamada de Somah y el primer saludo.
+            if (RefState* somah = ref(zeta | 0x988)) somah->talkedToPC = false;
+        }
+    }
+    if (rt_.getRemoteVar(q->formId, kFight) != 1) return;
+    for (uint32_t local : {0x40A3u, 0x40A4u}) {
+        RefState* guard = ref(zeta | local);
+        if (!guard || guard->current != (zeta | 0x40A9) || !guard->packageDone) continue;
+        const RefState* goal = ref(guard->linkedRef);
+        if (goal && std::hypot(guard->pos[0] - goal->pos[0], guard->pos[1] - goal->pos[1]) >= 50)
+            guard->packageDone = false;
+    }
+}
+
 bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) {
     std::vector<SaveSection> secs;
     SaveHeader head;
@@ -692,6 +722,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& t) { return !db_.infos.count(t.info); }), talks_.end());
     if (std::none_of(talks_.begin(), talks_.end(), [&](const Talk& t) { return t.speaker == voiceRef_; })) voiceRef_ = 0;
     rescueBirthday();
+    rescueZeta();
     const RefState& p = player();
     log("partida cargada: " + head.place + ", nivel " + std::to_string(head.level) + ", " +
         std::to_string(int(time_ / 60)) + " min");

@@ -207,9 +207,13 @@ bool SkySystem::open(const EsmFile& esm, uint32_t worldId, std::string* error) {
     esm_ = &esm;
     weathers_.clear();
     region_.clear();
+    cur_ = prev_ = 0;
+    trans_ = 1;
+    nextChange_ = 0;
     uint32_t cl = worldClimate(esm, worldId);
     if (!cl || !readClimate(esm, cl, climate_, error)) {
         climate_ = ClimateDef();
+        compute();  // no heredar el tiempo del mundo anterior
         if (!cl) setErr(error, "el mundo no tiene clima");
         return false;
     }
@@ -238,13 +242,15 @@ void SkySystem::setHour(float h) {
 
 void SkySystem::setRegionWeathers(const std::vector<ClimateDef::Entry>& list) {
     bool same = list.size() == region_.size();
-    for (size_t i = 0; same && i < list.size(); ++i) same = list[i].weather == region_[i].weather;
+    for (size_t i = 0; same && i < list.size(); ++i)
+        same = list[i].weather == region_[i].weather && list[i].chance == region_[i].chance &&
+               list[i].global == region_[i].global;
     if (same) return;
     region_ = list;
     // Si el tiempo actual no está en la lista nueva, se cambia (con transición)
     const auto& l = region_.empty() ? climate_.weathers : region_;
     bool found = false;
-    for (const auto& e : l) found |= e.weather == cur_;
+    for (const auto& e : l) found |= e.weather == cur_ && e.chance > 0;
     if (!found) pickWeather(false);
 }
 
@@ -327,6 +333,7 @@ void SkySystem::compute() {
     const WeatherDef* wc = weather(cur_);
     const WeatherDef* wp = trans_ < 1 ? weather(prev_) : nullptr;
     if (!wc) {
+        s.classification = 0;
         // Sin clima (mundo sin CLMT): mediodía neblinoso fijo, como antes
         const float amb[3] = {0.30f, 0.30f, 0.32f}, sun[3] = {0.95f, 0.88f, 0.75f}, fogc[3] = {0.42f, 0.45f, 0.46f};
         const float dir[3] = {0.35f / 1.0024f, 0.45f / 1.0024f, 0.82f / 1.0024f};

@@ -23,9 +23,10 @@
 namespace f3a {
 namespace {
 
-struct State {
+struct State : std::enable_shared_from_this<State> {
     std::unique_ptr<f3::audio::Mixer> mixer;
-    f3::audio::SoundFiles files;
+    std::map<std::string, int> voices;  // una frase puede seguir sonando aunque haya empezado otra
+    std::shared_ptr<f3::audio::SoundFiles> files = std::make_shared<f3::audio::SoundFiles>();
     std::unique_ptr<f3::audio::SoundWorld> world;
     std::mutex streamMu;
     AAudioStream* stream = nullptr;
@@ -33,7 +34,7 @@ struct State {
     bool paused = false;
     std::atomic<bool> restarting{false};
 };
-State* g = nullptr;
+std::shared_ptr<State> g;
 
 aaudio_data_callback_result_t onData(AAudioStream*, void* user, void* audioData, int32_t frames) {
     auto* s = static_cast<State*>(user);
@@ -48,7 +49,7 @@ void onError(AAudioStream*, void* user, aaudio_result_t error) {
     auto* s = static_cast<State*>(user);
     ALOGE("audio: error %s, se reabre la salida", AAudio_convertResultToText(error));
     if (s->restarting.exchange(true)) return;
-    std::thread([s]() {
+    std::thread([s = s->shared_from_this()]() {
         {
             std::lock_guard<std::mutex> lk(s->streamMu);
             if (s->stream) {
@@ -101,34 +102,10 @@ bool openStream(State& s) {
 }  // namespace
 
 bool start(const std::vector<int>& bsaFds, LooseFiles loose) {
-    if (g) {
-        // La biblioteca nativa sigue cargada si se vuelve al selector y se entra otra vez (quizá con otra
-        // carpeta Data): se renuevan los ficheros sueltos (su función apunta a la App nueva) y, si la
-        // primera vez no había BSA de sonido, se abren ahora.
-        g->world->leaveCell();
-        g->files.openLoose = std::move(loose.open);
-        g->files.listLoose = std::move(loose.list);
-        bool add = g->files.archiveCount() == 0;
-        for (int fd : bsaFds) {
-            if (fd < 0) continue;
-            if (!add) {
-                close(fd);
-                continue;
-            }
-            FILE* f = fdopen(fd, "rb");
-            auto a = std::make_unique<f3::BsaArchive>();
-            std::string err;
-            if (!f || !a->open(f, &err)) {
-                ALOGE("audio: BSA de sonido no válido: %s", err.c_str());
-                continue;
-            }
-            g->files.addArchive(std::move(a));
-        }
-        ALOGI("audio: de nuevo, %zu BSA de sonido", g->files.archiveCount());
-        pause(false);
-        return true;
-    }
-    g = new State();
+    // Android puede volver a abrir la actividad sin reiniciar el proceso.
+    // Cada entrada usa los archivos recién abiertos y su propio mezclador.
+    if (g) shutdown();
+    g = std::make_shared<State>();
     for (int fd : bsaFds) {
         if (fd < 0) continue;
         FILE* f = fdopen(fd, "rb");
@@ -138,11 +115,11 @@ bool start(const std::vector<int>& bsaFds, LooseFiles loose) {
             ALOGE("audio: BSA de sonido no válido: %s", err.c_str());
             continue;
         }
-        g->files.addArchive(std::move(a));
+        g->files->addArchive(std::move(a));
     }
-    g->files.openLoose = std::move(loose.open);
-    g->files.listLoose = std::move(loose.list);
-    ALOGI("audio: %zu BSA de sonido", g->files.archiveCount());
+    g->files->openLoose = std::move(loose.open);
+    g->files->listLoose = std::move(loose.list);
+    ALOGI("audio: %zu BSA de sonido", g->files->archiveCount());
 
     // La frecuencia real de la salida decide la del mezclador
     std::lock_guard<std::mutex> lk(g->streamMu);
@@ -163,6 +140,8 @@ bool start(const std::vector<int>& bsaFds, LooseFiles loose) {
     return g->stream != nullptr;
 }
 
+static void clearSessionAudio();
+
 void shutdown() {
     if (!g) return;
     {
@@ -174,8 +153,12 @@ void shutdown() {
             g->stream = nullptr;
         }
     }
-    // Los hilos de carga que sigan vivos usan g->files: se deja la memoria sin liberar a propósito
-    // (el proceso termina enseguida).
+    clearSessionAudio();
+    g->files->openLoose = {};
+    g->files->listLoose = {};
+    g->world.reset();
+    g.reset();
+    ALOGI("audio: sesión cerrada");
 }
 
 void pause(bool paused) {
@@ -192,12 +175,12 @@ void pause(bool paused) {
 }
 
 void enterCell(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEditorId) {
-    if (g && g->files.archiveCount() && esm) g->world->enterCell(std::move(esm), cellEditorId);
+    if (g && g->files->archiveCount() && esm) g->world->enterCell(std::move(esm), cellEditorId);
     if (g) g->mixer->fadeEffects(1.0f, 0.5f);  // lo que haya apagado un FadeSFX vuelve en otra celda
 }
 
 void enterExteriorCell(std::shared_ptr<const f3::EsmFile> esm, uint32_t cellFormId) {
-    if (g && g->files.archiveCount() && esm && cellFormId) g->world->enterExteriorCell(std::move(esm), cellFormId);
+    if (g && g->files->archiveCount() && esm && cellFormId) g->world->enterExteriorCell(std::move(esm), cellFormId);
 }
 
 void leaveCell() {
@@ -239,7 +222,7 @@ std::shared_ptr<const f3::audio::Pcm> stepSound(const std::string& material, con
     for (const std::string& m : {material, std::string("conc_solid")}) {
         const std::string dir = "sound\\fx\\fst\\" + m + "\\" + part;  // el índice va sin la barra final
         auto it = steps.folders.find(dir);
-        if (it == steps.folders.end()) it = steps.folders.emplace(dir, g->files.listArchived(dir)).first;
+        if (it == steps.folders.end()) it = steps.folders.emplace(dir, g->files->listArchived(dir)).first;
         if (it->second.empty()) continue;
         const std::string& f = it->second[size_t(std::rand()) % it->second.size()];
         auto pit = steps.pcms.find(f);
@@ -248,7 +231,7 @@ std::shared_ptr<const f3::audio::Pcm> stepSound(const std::string& material, con
         auto pcm = std::make_shared<f3::audio::Pcm>();
         std::string err;
         // Los pasos son WAV cortos (unos pocos KB): decodificarlos aquí cuesta poco, y se guardan
-        if (!g->files.readArchived(f, bytes) || !f3::audio::decode(bytes.data(), bytes.size(), *pcm, &err)) pcm = nullptr;
+        if (!g->files->readArchived(f, bytes) || !f3::audio::decode(bytes.data(), bytes.size(), *pcm, &err)) pcm = nullptr;
         steps.pcms[f] = pcm;
         return pcm;
     }
@@ -297,7 +280,7 @@ void walkSteps(Walk& st, const float feet[3], float dt, float speed, bool onGrou
 
 void footsteps(const float feet[3], float dt, float speed, bool onGround, bool sneaking, bool running, float runBlend,
                const char* material) {
-    if (!g || !g->files.archiveCount() || !material) return;
+    if (!g || !g->files->archiveCount() || !material) return;
     ++steps.frame;
     walkSteps(steps.player, feet, dt, speed, onGround, sneaking, running, runBlend, material, 1.0f);
     // Los que llevan un rato sin andar se olvidan (el primer paso al volver a andar sale enseguida)
@@ -306,7 +289,7 @@ void footsteps(const float feet[3], float dt, float speed, bool onGround, bool s
 }
 
 void npcFootsteps(uint32_t ref, const float feet[3], float dt, float speed, const char* material) {
-    if (!g || !g->files.archiveCount() || !material) return;
+    if (!g || !g->files->archiveCount() || !material) return;
     Walk& st = steps.npcs[ref];
     st.frame = steps.frame;
     walkSteps(st, feet, dt, speed, true, false, speed > 200, speed > 200 ? 1.0f : 0.0f, material, 0.8f);
@@ -355,7 +338,7 @@ void titleMusic(bool on) {
         g->mixer->stopMusic(1.0f);
         return;
     }
-    FILE* f = g->files.openLoose ? g->files.openLoose("Music\\Special\\MainTitle.mp3") : nullptr;
+    FILE* f = g->files->openLoose ? g->files->openLoose("Music\\Special\\MainTitle.mp3") : nullptr;
     if (!f) {
         ALOGI("audio: no está Music\\Special\\MainTitle.mp3 (el título va sin música)");
         return;
@@ -370,7 +353,7 @@ void titleMusic(bool on) {
 }
 
 void sky(float hour, uint32_t weatherClass, uint32_t weatherLoopSound) {
-    if (!g || !g->files.archiveCount()) return;
+    if (!g || !g->files->archiveCount()) return;
     g->world->setSky(hour, weatherClass);
     g->world->setWeatherLoop(weatherLoopSound);
 }
@@ -380,7 +363,7 @@ void door(uint32_t doorBaseId, const float pos[3], bool opening) {
 }
 
 void sound(uint32_t sounFormId, const float* pos) {
-    if (g && g->files.archiveCount()) g->world->playSound(sounFormId, pos);
+    if (g && g->files->archiveCount()) g->world->playSound(sounFormId, pos);
 }
 
 void scriptMusic(std::shared_ptr<const f3::EsmFile> esm, uint32_t muscFormId) {
@@ -390,14 +373,14 @@ void scriptMusic(std::shared_ptr<const f3::EsmFile> esm, uint32_t muscFormId) {
 // Bytes del fichero de una voz (el primero de la carpeta que acaba en suffix). Vacío si no está.
 static std::shared_ptr<std::vector<uint8_t>> voiceBytes(const std::string& folder, const std::string& suffix,
                                                         std::string& file) {
-    if (!g || !g->files.archiveCount() || folder.empty()) return nullptr;
-    for (const std::string& f : g->files.listArchived(folder))
+    if (!g || !g->files->archiveCount() || folder.empty()) return nullptr;
+    for (const std::string& f : g->files->listArchived(folder))
         if (f.size() >= suffix.size() && f.compare(f.size() - suffix.size(), std::string::npos, suffix) == 0) {
             file = f;
             break;
         }
     auto bytes = std::make_shared<std::vector<uint8_t>>();
-    if (file.empty() || !g->files.readArchived(file, *bytes)) {
+    if (file.empty() || !g->files->readArchived(file, *bytes)) {
         ALOGI("voz: no está %s (...%s)", folder.c_str(), suffix.c_str());
         return nullptr;
     }
@@ -416,8 +399,15 @@ struct PendingVoice {
     std::atomic<int> state{0};  // 0 decodificando, 1 lista, 2 no se puede
     std::string suffix;
 };
-std::string lastSuffix;  // la última frase que sonó y su número en el mezclador
-int lastVoiceId = 0;
+void playVoice(const std::string& suffix, const std::shared_ptr<const f3::audio::Pcm>& pcm,
+               const f3::audio::VoiceParams& params) {
+    for (auto it = g->voices.begin(); it != g->voices.end();)
+        if (!g->mixer->playing(it->second)) it = g->voices.erase(it);
+        else ++it;
+    int id = g->mixer->play(pcm, params);
+    if (id) g->voices[suffix] = id;
+    else ALOGE("voz: el mezclador rechazó %s (%zu canales activos)", suffix.c_str(), g->mixer->activeVoices());
+}
 std::vector<std::shared_ptr<PendingVoice>> pendingVoices;  // solo desde el hilo del juego
 std::shared_ptr<const f3::audio::Pcm> lastVoicePcm;  // la última que empezó a sonar
 }  // namespace
@@ -428,8 +418,7 @@ static void startReadyVoices() {
         if (v->state == 0) { ++i; continue; }
         if (v->state == 1) {
             std::shared_ptr<const f3::audio::Pcm> pcm(v, &v->pcm);
-            lastVoiceId = g->mixer->play(pcm, v->params);
-            lastSuffix = v->suffix;
+            playVoice(v->suffix, pcm, v->params);
             lastVoicePcm = pcm;
             if (v->ready) v->ready(pcm);
         }
@@ -447,15 +436,15 @@ static void decodeApart(std::shared_ptr<std::vector<uint8_t>> bytes, std::shared
 }
 
 static std::shared_ptr<f3::audio::Pcm> readVoice(const std::string& folder, const std::string& suffix) {
-    if (!g || !g->files.archiveCount() || folder.empty()) return nullptr;
+    if (!g || !g->files->archiveCount() || folder.empty()) return nullptr;
     std::string file;
-    for (const std::string& f : g->files.listArchived(folder))
+    for (const std::string& f : g->files->listArchived(folder))
         if (f.size() >= suffix.size() && f.compare(f.size() - suffix.size(), std::string::npos, suffix) == 0) {
             file = f;
             break;
         }
     std::vector<uint8_t> bytes;
-    if (file.empty() || !g->files.readArchived(file, bytes)) {
+    if (file.empty() || !g->files->readArchived(file, bytes)) {
         ALOGI("voz: no está %s (...%s)", folder.c_str(), suffix.c_str());
         return nullptr;
     }
@@ -480,6 +469,7 @@ float voice(const std::string& folder, const std::string& suffix, const float po
     f3::audio::VoiceParams& p = v->params;
     v->ready = std::move(ready);
     v->suffix = suffix;
+    p.dialogue = true;
     p.positional = true;
     std::memcpy(p.pos, pos, sizeof(p.pos));
     p.pos[2] += 110;  // la boca, no los pies
@@ -494,8 +484,7 @@ float voice(const std::string& folder, const std::string& suffix, const float po
             return -1;
         }
         std::shared_ptr<const f3::audio::Pcm> pcm(v, &v->pcm);
-        lastVoiceId = g->mixer->play(pcm, p);
-        lastSuffix = suffix;
+        playVoice(suffix, pcm, p);
         lastVoicePcm = pcm;
         if (v->ready) v->ready(pcm);
         return float(v->pcm.seconds());
@@ -509,7 +498,11 @@ void stopVoice(const std::string& suffix) {
     for (size_t i = 0; i < pendingVoices.size();)
         if (pendingVoices[i]->suffix == suffix) pendingVoices.erase(pendingVoices.begin() + std::ptrdiff_t(i));
         else ++i;
-    if (g && lastVoiceId && lastSuffix == suffix) g->mixer->stop(lastVoiceId, 0.1f);
+    if (!g) return;
+    if (auto it = g->voices.find(suffix); it != g->voices.end()) {
+        g->mixer->stop(it->second, 0.03f);
+        g->voices.erase(it);
+    }
 }
 
 // ------------------------------------------------------------------ radio
@@ -539,6 +532,17 @@ f3::audio::VoiceParams radioParams() {
     return p;
 }
 }  // namespace
+
+// Los decodificadores solo conservan sus propios búferes. Al soltar estas
+// referencias no pueden arrancar una voz o canción después de volver al título.
+static void clearSessionAudio() {
+    pendingVoices.clear();
+    lastVoicePcm.reset();
+    radioNext.reset();
+    radioId = 0;
+    radioPlaced = false;
+    steps = Steps{};
+}
 
 void radioSpeaker(const float* pos) {
     radioPlaced = pos != nullptr;
@@ -577,13 +581,13 @@ bool radioSong(const f3::EsmFile& esm, uint32_t soun) {
     if (!g || !f3::audio::readSoundDef(esm, soun, d)) return false;
     std::string file = d.file;
     if (d.isDir) {
-        const std::vector<std::string> all = g->files.listArchived(file);
+        const std::vector<std::string> all = g->files->listArchived(file);
         if (all.empty()) return false;
         file = all[size_t(rand()) % all.size()];
     }
     auto bytes = std::make_shared<std::vector<uint8_t>>();
-    if (!g->files.readArchived(file, *bytes)) {
-        FILE* f = g->files.openLoose ? g->files.openLoose(file) : nullptr;
+    if (!g->files->readArchived(file, *bytes)) {
+        FILE* f = g->files->openLoose ? g->files->openLoose(file) : nullptr;
         if (!f) {
             ALOGI("radio: no está %s", file.c_str());
             return false;

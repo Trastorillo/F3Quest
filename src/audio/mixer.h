@@ -17,6 +17,7 @@ struct VoiceParams {
     float gain = 1;           // lineal
     float pitch = 1;          // 1 = velocidad original
     bool loop = false;
+    bool dialogue = false;    // las frases de los personajes tienen canales reservados
     bool positional = false;  // false: sonido 2D (ambiente, interfaz)
     float pos[3] = {0, 0, 0}; // en el mundo del juego (unidades, Z arriba)
     float minDist = 100;      // hasta aquí suena a tope

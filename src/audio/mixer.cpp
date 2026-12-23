@@ -8,6 +8,7 @@ namespace f3::audio {
 namespace {
 
 constexpr size_t kMaxVoices = 64;
+constexpr size_t kDialogueReserve = 4;
 constexpr float kPi = 3.14159265f;
 constexpr float kHeadRadiusSeconds = 0.00066f;  // retardo interaural máximo (~0,66 ms)
 constexpr float kNearField = 30.0f;             // por debajo de ~40 cm el sonido "está en la cabeza": sin dirección
@@ -65,7 +66,7 @@ void stereoAt(const Pcm& p, double t, bool loop, float& l, float& r) {
 }  // namespace
 
 Mixer::Mixer(int outRate) : rate_(outRate) {
-    voices_.reserve(kMaxVoices);
+    voices_.reserve(kMaxVoices + kDialogueReserve);
     reverb_.setup(rate_);
 }
 
@@ -169,12 +170,13 @@ int Mixer::play(std::shared_ptr<const Pcm> pcm, const VoiceParams& p) {
     if (v.p.maxDist <= v.p.minDist) v.p.maxDist = v.p.minDist + 1;
     v.step = double(v.pcm->rate) / rate_ * std::max(0.05f, p.pitch);
     std::lock_guard<std::mutex> lk(mu_);
-    if (voices_.size() >= kMaxVoices) {
-        // Sin hueco: se quita la voz que no hace bucle y más avanzada va; si todas hacen bucle, no suena.
+    // Con todos los canales ocupados por bucles aún pueden entrar cuatro frases.
+    // Los pasos, disparos, etc. no deben cortar una conversación en curso.
+    if (voices_.size() >= kMaxVoices + (p.dialogue ? kDialogueReserve : 0)) {
         auto victim = voices_.end();
         double best = -1;
         for (auto it = voices_.begin(); it != voices_.end(); ++it)
-            if (!it->p.loop && it->pos / double(it->pcm->frames()) > best) {
+            if (!it->p.loop && !it->p.dialogue && it->pos / double(it->pcm->frames()) > best) {
                 best = it->pos / double(it->pcm->frames());
                 victim = it;
             }

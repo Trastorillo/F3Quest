@@ -32,6 +32,7 @@ struct SpeechLine {
     std::string text;              // subtítulo (UTF-8)
     std::string speakerName;       // FULL del personaje
     std::string voiceFolder;       // "sound\voice\fallout3.esm\maleuniquedad" (vacío si no tiene tipo de voz)
+    std::string baseVoiceFolder;   // INFO del juego base modificada por un DLC que puede reutilizar la grabación
     std::string voiceSuffix;       // "_0001f381_1.ogg": el fichero de esa carpeta que acaba así
     float pos[3] = {0, 0, 0};      // dónde está quien habla (unidades del juego)
 };
@@ -192,6 +193,7 @@ public:
     bool hasActivate(uint32_t ref);
     // Conversación con el jugador (activar a un personaje): saludo y menú de temas. 0: tema GREETING.
     bool startConversation(uint32_t speaker, uint32_t topic);
+    bool skipDialogueLine();  // A: terminar una sola frase dirigida al jugador
     uint32_t conversationWith() const { return conversation_; }
     // Objetivos (misión, índice) mostrados y cumplidos
     const std::set<std::pair<uint32_t, uint32_t>>& objectivesShown() const { return objectivesShown_; }
@@ -536,6 +538,7 @@ private:
         uint32_t speaker = 0, target = 0, topic = 0, info = 0;
         size_t response = 0;
         float left = 0;
+        std::string voiceSuffix;  // solo durante la reproducción, se reconstruye al cargar
         template <class A>
         void persist(A& a);
     };
@@ -577,6 +580,7 @@ private:
     RefState& player() { return refs_[QuestRuntime::kPlayerRef]; }
     void enterCell(uint32_t cell);
     bool say(uint32_t speaker, uint32_t target, uint32_t topic);
+    void voicePath(SpeechLine& line, uint32_t voice, int number) const;
     void startLine(Talk& t);
     void finishTalk(const Talk& t);
     const std::vector<uint32_t>& orderedInfos(uint32_t topic);
@@ -833,6 +837,7 @@ private:
     void scriptSay(uint32_t speaker, uint32_t target, uint32_t topic);
     void runWaitingLines(float dt);
     void rescueBirthday();
+    void rescueZeta();
     std::set<uint32_t> said_;         // INFO "di una vez" ya dichas
     std::unordered_map<uint32_t, std::vector<uint32_t>> ordered_;
     MessageBox menu_;
