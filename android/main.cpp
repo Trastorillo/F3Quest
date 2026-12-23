@@ -55,6 +55,7 @@
 #include "world/loose.h"
 #include "world/head_look.h"
 #include "world/text_depth.h"
+#include "world/title_saves.h"
 #include "video_vr.h"
 #include "title_menu_vr.h"
 #include "world/player_body.h"
@@ -895,7 +896,10 @@ void startLoading(App& app) {
         // Pantalla de título: mientras se elige, se lee el ESM y el Refugio 101 por detrás (lo de Partida nueva)
         cell = "Vault101d";
         app.newGame = false;
-        app.title.open(saveListAtStart(app));
+        auto saves = saveListAtStart(app);
+        std::vector<f3::StartMenuView::State::Save> details;
+        for (const auto& e : app.game.saveEntries()) details.push_back(f3::titleSave(e.name, e.header));
+        app.title.open(std::move(saves), std::move(details));
     }
     f3::SaveHeader last;
     bool resume = false;
@@ -926,6 +930,7 @@ void startLoading(App& app) {
     app.options.snapTurn = app.snapTurn;
     app.options.seated = app.seated;
     app.title.setOptions(&app.options);
+    app.title.setSound([&app](const std::string& edid) { if (app.esm) f3a::menuSound(*app.esm, edid); });
     f3a::volumes(app.options);
     loadCellAsync(app, cell, std::move(plugins), resume ? last.pos : nullptr, last.yaw);
 }

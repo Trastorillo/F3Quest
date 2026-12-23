@@ -448,6 +448,11 @@ std::vector<std::pair<std::string, std::string>> GameVr::saveList() {
     return out;
 }
 
+const std::vector<f3::SaveStore::Entry>& GameVr::saveEntries() {
+    saveList();
+    return d->saves;
+}
+
 void GameVr::askSave(const std::string& name) {
     d->wantSave = name;
     d->saveAsked = true;

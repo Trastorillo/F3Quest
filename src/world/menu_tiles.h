@@ -65,6 +65,8 @@ public:
 
     // Olvida lo calculado: hay que llamarlo si se leen medidas después de cambiar rasgos
     void changed() { ++round_; }
+    // Lienzo que se pone encima de otra cosa: el alfa va contando lo tapado (color ya multiplicado por él)
+    void setOverlay(bool on) { overlay_ = on; }
     // El menú entero encima de out (RGBA, del tamaño del lienzo)
     void draw(std::vector<uint8_t>& out);
     // Una textura del juego estirada a toda la pantalla / una línea de texto suelta con una de sus fuentes
@@ -93,7 +95,7 @@ private:
     const GameData& data_;
     int w_ = kW, h_ = kH;
     float color_[3] = {199, 255, 165};  // color de interfaz (el del menú principal; ajuste del juego, no está en los XML)
-    bool console_ = false;
+    bool console_ = false, overlay_ = false;
     uint32_t round_ = 1;
     bool memo_ = false;
     std::unordered_map<std::string, MenuTile*> byName_;  // solo mientras se dibuja
@@ -121,16 +123,24 @@ public:
         std::vector<OptionRow> options;
         // En Ajustes, la fila Ajustes del menú principal
         int settingsItem = 0;
-        int mainSelected() const { return page == Page::kMain ? selected : settingsItem; }
+        int mainSelected() const { return page == Page::kMain ? selected : page == Page::kLoad ? loadItem : settingsItem; }
         bool plain = false;              // sobre negro, sin ilustración ni título (en plena partida)
+        bool overlay = false;            // solo el menú, transparente: el fondo lo pone world/menu_slides.h
+        // Cargar partida: una fila por partida y, arriba, los datos de la elegida
+        struct Save { std::string prefix, place, when, level, played; };
+        std::vector<Save> saves;
+        int loadItem = 0;                // en Cargar, la fila Load del menú principal
     };
     static constexpr int kLogos = 3, kRows = 9, kCreditRows = 20;
+    static constexpr int kLoadRows = 5;  // saveload_container en el menú principal
     // slides: texturas de fondo (los ICON de los LSCR del ESM)
     StartMenuView(const GameData& data, std::vector<std::string> slides) : doc_(data), slides_(std::move(slides)) {}
     bool load(std::string* error = nullptr) { return doc_.load("options\\start_menu.xml", error); }
     void render(const State& s, std::vector<uint8_t>& out);
+    float fadeSeconds() { return doc_.number(doc_.find("StartMenu"), "explorefade"); }  // el fundido de sus listas
 
 private:
+    void saves(const State& s);
     void list(const char* box, const std::vector<std::string>& items, int selected, int first, int rows, bool enabled);
     void options(const State& s);
     MenuDoc doc_;

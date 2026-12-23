@@ -380,6 +380,11 @@ void sound(uint32_t sounFormId, const float* pos) {
     if (g && g->files->archiveCount()) g->world->playSound(sounFormId, pos);
 }
 
+void menuSound(const f3::EsmFile& esm, const std::string& edid) {
+    if (!g || !g->files->archiveCount()) return;
+    if (const f3::Record* r = esm.byEditorId(edid)) g->world->playSound(esm, r->formId, nullptr);
+}
+
 void scriptMusic(std::shared_ptr<const f3::EsmFile> esm, uint32_t muscFormId) {
     if (g && esm) g->world->setScriptMusic(*esm, muscFormId);
 }

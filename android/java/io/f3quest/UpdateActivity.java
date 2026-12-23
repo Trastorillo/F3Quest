@@ -5,18 +5,12 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
-import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.util.Log;
-import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.ProgressBar;
-import android.widget.TextView;
 
 import java.io.File;
 import java.io.IOException;
@@ -33,9 +27,8 @@ public class UpdateActivity extends Activity {
     private static UpdateActivity current;
 
     private Updater updater;
-    private TextView status;
-    private ProgressBar bar;
-    private Button action;
+    private TermView view;
+    private TermView.Key action;
     private Job job;
     private Updater.Release waiting;  // versión que espera a que se dé el permiso de instalar
 
@@ -58,50 +51,32 @@ public class UpdateActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         updater = new Updater(this);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(48, 48, 48, 48);
-        root.setGravity(Gravity.TOP);
-        root.setBackgroundColor(Color.rgb(18, 22, 18));
-
-        TextView title = new TextView(this);
-        title.setText("Update");
-        title.setTextSize(28);
-        title.setTextColor(Color.rgb(120, 255, 140));
-        root.addView(title);
-
-        status = new TextView(this);
-        status.setTextColor(Color.WHITE);
-        status.setTextSize(18);
-        status.setPadding(0, 24, 0, 24);
-        root.addView(status);
-
-        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        root.addView(bar);
-
-        action = button(root, "");
-        button(root, "Back").setOnClickListener(v -> leave());
-        setContentView(root);
+        view = new TermView(this);
+        view.screen.title = "F3QUEST";
+        view.screen.panel = "UPDATE";
+        action = view.button("", null);
+        action.item.primary = true;
+        view.button("Back", v -> leave());
+        view.show(this);
         current = this;
         check();  // a esta pantalla solo se llega pulsando Update
     }
 
-    private Button button(LinearLayout where, String text) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        where.addView(b);
-        return b;
-    }
-
     /** progress: -1 sin barra, -2 en marcha sin saber cuánto, 0 a 100. label null: sin botón. */
     private void show(String text, int progress, String label, Runnable run) {
-        status.setText(text);
-        bar.setVisibility(progress == -1 ? View.GONE : View.VISIBLE);
-        bar.setIndeterminate(progress == -2);
-        if (progress >= 0) bar.setProgress(progress);
+        // La primera frase, en grande; lo demás, debajo
+        int cut = text.indexOf(". ");
+        int par = text.indexOf("\n\n");
+        if (cut < 0 || (par >= 0 && par < cut)) cut = par;
+        TermScreen t = view.screen;
+        t.headline = cut < 0 ? text : text.substring(0, cut + (text.startsWith("\n", cut) ? 0 : 1));
+        t.lines.clear();
+        if (cut >= 0)
+            for (String s : text.substring(cut + 1).trim().split("\n")) t.lines.add(new TermScreen.Line(null, s, TermScreen.DIM));
+        t.progress = progress;
         action.setVisibility(label == null ? View.GONE : View.VISIBLE);
         action.setText(label);
+        view.changed();
         action.setOnClickListener(v -> run.run());
         // Que las gafas no se duerman a medias
         if (progress == -1) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -199,7 +174,10 @@ public class UpdateActivity extends Activity {
                 int pc = (int) (done * 100 / total);
                 if (pc != last[0]) {
                     last[0] = pc;
-                    post(j, () -> bar.setProgress(pc));
+                    post(j, () -> {
+                        view.screen.progress = pc;
+                        view.invalidate();
+                    });
                 }
                 return !j.cancelled;
             });

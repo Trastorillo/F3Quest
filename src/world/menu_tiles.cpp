@@ -100,10 +100,10 @@ std::unique_ptr<MenuTile> clone(const MenuTile& t, MenuTile* parent) {
     return c;
 }
 
-void blend(uint8_t* d, const float rgb[3], float a) {
+void blend(uint8_t* d, const float rgb[3], float a, bool overlay) {
     a = std::clamp(a, 0.0f, 1.0f);
     for (int k = 0; k < 3; ++k) d[k] = uint8_t(std::clamp(rgb[k] * a + d[k] * (1 - a), 0.0f, 255.0f));
-    d[3] = 255;
+    d[3] = overlay ? uint8_t(std::lround(255 * a + d[3] * (1 - a))) : 255;
 }
 
 void sample(const uint8_t* px, int w, int h, float x, float y, float out[4]) {
@@ -495,7 +495,7 @@ void MenuDoc::text(std::vector<uint8_t>& out, const Font& f, float x, float y, c
                 float c[4];
                 sample(f.px.data(), f.w, f.h, (g.u0 + (g.u1 - g.u0) * tx) * f.w, (g.v0 + (g.v1 - g.v0) * ty) * f.h, c);
                 const float col[3] = {c[0] * rgb[0] / 255, c[1] * rgb[1] / 255, c[2] * rgb[2] / 255};
-                blend(&out[(size_t(py) * size_t(w_) + size_t(px)) * 4], col, c[3] / 255 * a);
+                blend(&out[(size_t(py) * size_t(w_) + size_t(px)) * 4], col, c[3] / 255 * a, overlay_);
             }
         x += g.w + g.right;
     }
@@ -512,7 +512,7 @@ bool MenuDoc::drawTexture(std::vector<uint8_t>& out, const std::string& path) {
         for (int x = 0; x < w_; ++x) {
             float c[4];
             sample(i->rgba.data(), i->width, i->height, (x + 0.5f) * i->width / w_, (y + 0.5f) * i->height / h_, c);
-            blend(&out[(size_t(y) * size_t(w_) + size_t(x)) * 4], c, c[3] / 255);
+            blend(&out[(size_t(y) * size_t(w_) + size_t(x)) * 4], c, c[3] / 255, overlay_);
         }
     // Son grandes (4 MB) y hay decenas: solo se guarda la última
     if (lastFull_ != path) images_.erase(lastFull_), lastFull_ = path;
@@ -606,7 +606,7 @@ void MenuDoc::draw(std::vector<uint8_t>& out) {
                     sample(img->rgba.data(), img->width, img->height, u, v, c);
                 }
                 const float col[3] = {c[0] * rgb[0] / 255 * light, c[1] * rgb[1] / 255 * light, c[2] * rgb[2] / 255 * light};
-                blend(&out[(size_t(y) * size_t(w_) + size_t(x)) * 4], col, c[3] / 255 * alpha);
+                blend(&out[(size_t(y) * size_t(w_) + size_t(x)) * 4], col, c[3] / 255 * alpha, overlay_);
             }
     }
     memo_ = false;
@@ -614,15 +614,20 @@ void MenuDoc::draw(std::vector<uint8_t>& out) {
 
 void StartMenuView::render(const State& s, std::vector<uint8_t>& out) {
     out.assign(size_t(MenuDoc::kW) * MenuDoc::kH * 4, 0);
-    for (size_t i = 3; i < out.size(); i += 4) out[i] = 255;
+    const bool overlay = s.overlay && !s.plain && s.page != Page::kLogo;
+    doc_.setOverlay(overlay);
+    if (!overlay)
+        for (size_t i = 3; i < out.size(); i += 4) out[i] = 255;
     if (s.page == Page::kLogo) {
         static const char* const kFiles[kLogos] = {"interface\\loading\\loading_screen_bethsoft.dds",
             "interface\\loading\\loading_screen_bgs.dds", "interface\\loading\\loading_screen_legal.dds"};
         doc_.drawTexture(out, kFiles[std::clamp(s.logo, 0, kLogos - 1)]);
         return;
     }
-    if (!slides_.empty() && !s.plain) doc_.drawTexture(out, slides_[size_t(s.slide) % slides_.size()]);
+    if (!slides_.empty() && !s.plain && !overlay) doc_.drawTexture(out, slides_[size_t(s.slide) % slides_.size()]);
     if (s.page == Page::kCredits) {
+        // El fondo liso de credits_menu.xml, que tapa la ilustración
+        for (size_t i = 0; i < out.size(); i += 4) out[i] = 8, out[i + 1] = 8, out[i + 2] = 20, out[i + 3] = 255;
         for (int i = 0; i < kCreditRows && s.first + i < int(s.items.size()); ++i) {
             const std::string line = utf8ToCp1252(s.items[size_t(s.first + i)]);
             doc_.drawText(out, 7, (MenuDoc::kW - doc_.textWidth(7, line)) / 2, 60 + i * 42.0f, line);
@@ -632,12 +637,51 @@ void StartMenuView::render(const State& s, std::vector<uint8_t>& out) {
     // Lo que en el juego pone el código y no el XML: opacidades, filas de las listas y cuál está elegida
     const bool load = s.page == Page::kLoad, open = s.page == Page::kOptions, settings = open || s.page == Page::kSettings;
     MenuDoc::set(doc_.find("main_title"), "alpha", load || settings || s.plain ? 0.0f : 255.0f);
-    list("saveload_container", load ? s.items : std::vector<std::string>{}, s.selected, s.first, kRows, load);
-    // Con Ajustes abierto, el menú principal sigue a la vista a su derecha (en plena partida no hay)
-    list("main_container", load ? std::vector<std::string>{} : s.items, s.mainSelected(), 0, kRows, s.page == Page::kMain);
+    saves(s);
+    // Con Ajustes o Cargar abiertos, el menú principal sigue a la vista a su derecha (en plena partida no hay)
+    list("main_container", s.items, s.mainSelected(), 0, kRows, s.page == Page::kMain);
     list("settings_container", settings ? s.categories : std::vector<std::string>{}, s.category, 0, int(s.categories.size()), s.page == Page::kSettings);
     options(s);
     doc_.draw(out);
+}
+
+// Cargar partida: lb_saveload_template (AUTO o nada, y el sitio) y los tres textos de encima con los datos de la elegida
+void StartMenuView::saves(const State& s) {
+    MenuTile* box = doc_.find("saveload_container");
+    if (!box) return;
+    const bool on = s.page == Page::kLoad;
+    doc_.removeKids(box, "lb_saveload_template_item");
+    MenuDoc::set(box, "_alpha", on ? 255.0f : 0.0f);
+    MenuDoc::set(box, "_enabled", on ? kTrue : kFalse);
+    const State::Save* at = on && s.selected < int(s.saves.size()) ? &s.saves[size_t(s.selected)] : nullptr;
+    const std::pair<const char*, const std::string*> texts[] = {{"saveload_playername", at ? &at->when : nullptr},
+        {"saveload_playerlevel", at ? &at->level : nullptr}, {"saveload_playtime", at ? &at->played : nullptr}};
+    for (const auto& t : texts) {
+        MenuDoc::set(doc_.find(t.first), "visible", t.second ? kTrue : kFalse);
+        MenuDoc::set(doc_.find(t.first), "string", t.second ? utf8ToCp1252(*t.second) : std::string());
+    }
+    if (!on) return;
+    const float row = doc_.number(doc_.find("StartMenu"), "_item_height");
+    const int shown = std::min(kLoadRows, int(s.saves.size()) - s.first);
+    MenuDoc::set(box, "height", float(kLoadRows) * row);
+    MenuDoc::set(box, "_highlight_y", float(s.selected - s.first) * row);
+    MenuDoc::set(box, "_selected_height", row);
+    MenuDoc::set(box, "_scroll_delta", row);
+    MenuTile* bar = box->find("lb_scrollbar");
+    MenuDoc::set(bar, "_number_of_items", float(s.saves.size()));
+    MenuDoc::set(bar, "_number_of_visible_items", float(kLoadRows));
+    MenuDoc::set(bar, "_current_value", float(s.first));
+    for (int i = 0; i < shown; ++i) {
+        MenuTile* t = doc_.instance("lb_saveload_template", box);
+        if (!t) break;
+        MenuDoc::set(t, "user0", utf8ToCp1252(s.saves[size_t(s.first + i)].prefix));
+        MenuDoc::set(t, "user1", utf8ToCp1252(s.saves[size_t(s.first + i)].place));
+        MenuDoc::set(t, "visible", kTrue);
+        MenuDoc::set(t, "_y", float(s.first + i) * row);  // la barra ya resta lo desplazado
+        MenuDoc::set(t, "height", row);
+        MenuDoc::set(t, "listindex", float(i));
+        MenuDoc::set(t, "_selected", s.first + i == s.selected ? kTrue : kFalse);
+    }
 }
 
 // Llena una de las listas del menú con renglones de texto; vacía, la esconde
@@ -675,7 +719,8 @@ void StartMenuView::options(const State& s) {
     for (const char* n : {"lb_meter_template_item", "lb_toggle_template_item"}) doc_.removeKids(box, n);
     MenuDoc::set(box, "_alpha", on ? 255.0f : 0.0f);
     MenuDoc::set(box, "_enabled", on ? kTrue : kFalse);
-    const bool any = on || s.page == Page::kSettings;
+    const bool any = on || s.page == Page::kSettings || s.page == Page::kLoad;
+    MenuDoc::set(doc_.find("main_defaults_button"), "user0", s.page == Page::kLoad ? kFalse : kTrue);  // en Cargar sería «borrar»
     MenuDoc::set(menu, "user5", any ? kTrue : kFalse);  // con mando: los botones, con su dibujo
     MenuDoc::set(doc_.find("main_back_button"), "_alpha", any ? 255.0f : 0.0f);
     MenuDoc::set(doc_.find("main_defaults_button"), "string", utf8ToCp1252("Defaults"));

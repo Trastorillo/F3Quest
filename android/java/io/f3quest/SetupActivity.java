@@ -3,16 +3,12 @@ package io.f3quest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Color;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
 import android.widget.EditText;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
 
 import java.util.List;
 
@@ -22,16 +18,15 @@ public class SetupActivity extends Activity {
     public static final String EXTRA_SETTINGS = "ajustes";
     private static final int PICK = 1;
     private DataFolder data;
-    private TextView status;
+    private TermView view;
     private EditText cell;
-    private Button play;
-    private Button resume;
-    private Button turn;
-    private Button posture;
-    private Button pick;
-    private Button explore;
-    private TextView info;
-    private boolean sure;
+    private TermView.Key play;
+    private TermView.Key resume;
+    private TermView.Key turn;
+    private TermView.Key posture;
+    private TermView.Key pick;
+    private TermView.Key explore;
+    private boolean sure, testsOpen;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -39,47 +34,19 @@ public class SetupActivity extends Activity {
         data = new DataFolder(this);
         SharedPreferences p = getSharedPreferences("f3quest", MODE_PRIVATE);
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(48, 48, 48, 48);
-        root.setBackgroundColor(Color.rgb(18, 22, 18));
+        view = new TermView(this);
+        view.screen.title = "F3QUEST";
+        view.screen.subtitle = "Free engine to play your own copy of Fallout 3 in VR";
+        view.screen.panel = "GAME DATA";
 
-        TextView title = new TextView(this);
-        title.setText("F3Quest");
-        title.setTextSize(28);
-        title.setTextColor(Color.rgb(120, 255, 140));
-        root.addView(title);
-
-        info = new TextView(this);
-        info.setText("Free engine to play your own copy of Fallout 3 (PC, 1.7.0.3) in VR.\n"
-            + "This app does not include any game files: choose the Data folder of your copy.\n"
-            + "Required: Fallout3.esm, Fallout - Meshes.bsa, Fallout - Textures.bsa and Fallout - Misc.bsa.");
-        info.setTextColor(Color.LTGRAY);
-        info.setPadding(0, 16, 0, 8);
-        root.addView(info);
-
-        status = new TextView(this);
-        status.setTextColor(Color.WHITE);
-        status.setPadding(0, 16, 0, 24);
-        root.addView(status);
-
-        Button start = button(root, "Play", v -> launchTitle());
-        // Atajos sin pasar por la pantalla de título, plegados en Pruebas (más abajo)
-        LinearLayout tests = new LinearLayout(this);
-        tests.setOrientation(LinearLayout.VERTICAL);
-        tests.setVisibility(View.GONE);
-        resume = button(tests, "Continue (skip title screen)", v -> launch(true, true));
-        play = button(tests, "New game (skip title screen)", v -> {
-            // Con partidas guardadas pide otra pulsación: las automáticas se van pisando
-            if (hasSaves() && !sure) {
-                sure = true;
-                play.setText("Start over? Press again (autosaves will be overwritten)");
-                return;
-            }
-            launch(false, true);
+        TermView.Key start = view.button("Play", v -> launchTitle());
+        pick = view.button("Choose the Data folder", v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(i, PICK);
         });
 
-        turn = button(root, "", v -> {
+        turn = view.button("", v -> {
             boolean snap = !getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("snap", false);
             getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("snap", snap).apply();
             updateTurn(snap);
@@ -88,51 +55,52 @@ public class SetupActivity extends Activity {
         // Cada vez que se abre la app empieza sentado (Trasto juega en el sofá); este botón y el menú de pausa lo
         // cambian solo para esta vez
         getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("seated", true).apply();
-        posture = button(root, "", v -> {
+        posture = view.button("", v -> {
             boolean seated = !getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("seated", true);
             getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("seated", seated).apply();
             updatePosture(seated);
         });
         updatePosture(p.getBoolean("seated", true));
-        pick = button(root, "Choose the Data folder", v -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            startActivityForResult(i, PICK);
+
+        view.button("Update", v -> startActivity(new Intent(this, UpdateActivity.class)));
+
+        // Para pruebas, plegado: atajos sin pasar por la pantalla de título y entrar a una celda suelta, sin partida
+        TermView.Key more = view.button("Tests", v -> {
+            testsOpen = !testsOpen;
+            showTests();
         });
-
-        button(root, "Update", v -> startActivity(new Intent(this, UpdateActivity.class)));
-
-        // Para pruebas, plegado: entrar a una celda suelta, sin partida
-        TextView more = new TextView(this);
-        more.setText("Tests");
-        more.setTextColor(Color.GRAY);
-        more.setPadding(0, 32, 0, 16);
-        more.setOnClickListener(v -> tests.setVisibility(tests.getVisibility() == View.GONE ? View.VISIBLE : View.GONE));
-        root.addView(more);
-        root.addView(tests);
-        TextView cellLabel = new TextView(this);
-        cellLabel.setText("Cell (EditorID):");
-        cellLabel.setTextColor(Color.LTGRAY);
-        tests.addView(cellLabel);
+        more.item.quiet = true;
+        resume = view.button("Continue (skip title screen)", v -> launch(true, true));
+        play = view.button("New game (skip title screen)", v -> {
+            // Con partidas guardadas pide otra pulsación: las automáticas se van pisando
+            if (hasSaves() && !sure) {
+                sure = true;
+                play.setText("Start over? Press again (autosaves will be overwritten)");
+                return;
+            }
+            launch(false, true);
+        });
         cell = new EditText(this);
         cell.setSingleLine(true);
         cell.setText(p.getString("cell", "Vault101d"));
-        cell.setTextColor(Color.WHITE);
-        tests.addView(cell);
-        explore = button(tests, "Explore the cell, no game", v -> launch(false, false));
-
-        root.setGravity(Gravity.TOP);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.rgb(18, 22, 18));
-        scroll.addView(root);
-        setContentView(scroll);
+        cell.setHint("Cell (EditorID)");
+        cell.setContentDescription("Cell (EditorID)");
+        cell.setTypeface(Typeface.MONOSPACE);
+        cell.setTextColor(TermScreen.INK);
+        cell.setHintTextColor(TermScreen.DIM);
+        cell.setTextSize(TermScreen.BUTTON);
+        cell.setBackgroundTintList(ColorStateList.valueOf(TermScreen.LINE));
+        view.field(cell, 60);
+        explore = view.button("Explore the cell, no game", v -> launch(false, false));
+        showTests();
+        view.show(this);
         play2 = start;
         refresh();
         // Como el juego: con los datos listos, al abrir la app se va directo a la pantalla de título en las gafas
         if (ready() && !getIntent().getBooleanExtra(EXTRA_SETTINGS, false)) launchTitle();
     }
 
-    private Button play2;
+    private TermView.Key play2;
 
     private boolean ready() {
         return data.describe() != null && data.missing().isEmpty();
@@ -145,13 +113,8 @@ public class SetupActivity extends Activity {
         finish();
     }
 
-    private Button button(LinearLayout where, String text, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setOnClickListener(l);
-        where.addView(b);
-        return b;
+    private void showTests() {
+        for (View v : new View[] {resume, play, cell, explore}) v.setVisibility(testsOpen ? View.VISIBLE : View.GONE);
     }
 
     private void launch(boolean resumeSave, boolean game) {
@@ -172,31 +135,46 @@ public class SetupActivity extends Activity {
     }
 
     private void updatePosture(boolean seated) {
-        posture.setText(seated ? "Posture: seated (view raised to standing height)" : "Posture: standing");
+        posture.setText(seated ? "Posture: Seated" : "Posture: Standing");
     }
 
     private void updateTurn(boolean snap) {
-        turn.setText(snap ? "Turning: snap (45°)" : "Turning: smooth");
+        turn.setText(snap ? "Turning: Snap 45°" : "Turning: Smooth");
     }
 
     private void refresh() {
         String where = data.describe();
         List<String> missing = data.missing();
-        if (where == null) {
-            status.setText("You have not chosen the Data folder yet.");
-        } else if (!missing.isEmpty()) {
-            status.setText("Missing in " + where + ": " + String.join(", ", missing));
-        } else {
-            status.setText("Data ready: " + where);
-        }
         boolean ready = where != null && missing.isEmpty();
-        info.setVisibility(ready ? View.GONE : View.VISIBLE);  // con los datos puestos ya no hace falta explicarlo
+        TermScreen t = view.screen;
+        t.warn = where != null && !ready;
+        t.headline = where == null ? "Choose your Data folder" : ready ? "Data ready"
+            : missing.size() == 1 ? "1 file missing" : missing.size() + " files missing";
+        t.lines.clear();
+        if (where == null)
+            t.lines.add(new TermScreen.Line(null, "This app does not include any game files. Copy the Data folder of your "
+                + "Fallout 3 (PC, 1.7.0.3) to the headset and choose it here.", TermScreen.DIM));
+        else t.lines.add(new TermScreen.Line(null, where, TermScreen.DIM));
+        t.lines.add(new TermScreen.Line(null, "", 0));
+        for (String n : DataFolder.REQUIRED) {
+            boolean gone = missing.contains(n);
+            t.lines.add(new TermScreen.Line(where == null ? "·" : gone ? "--" : "OK", n,
+                where == null ? TermScreen.INK : gone ? TermScreen.WARN : TermScreen.INK));
+        }
+        if (t.warn) {
+            t.lines.add(new TermScreen.Line(null, "", 0));
+            t.lines.add(new TermScreen.Line(null, "Copy what is missing to that folder, or choose another one.", TermScreen.DIM));
+        }
+        // Lo que toca hacer ahora es lo que va relleno
+        play2.item.primary = ready;
+        pick.item.primary = !ready;
         pick.setText(ready ? "Change the Data folder" : "Choose the Data folder");
         play.setEnabled(ready);
         play2.setEnabled(ready);
         explore.setEnabled(ready);
         resume.setEnabled(ready && hasSaves());
         resume.setText(hasSaves() ? "Continue (skip title screen)" : "Continue (no saved games yet)");
+        view.changed();
     }
 
     @Override

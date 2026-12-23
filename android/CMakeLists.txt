@@ -32,6 +32,7 @@ foreach(lib avutil avcodec avformat)
         INTERFACE_INCLUDE_DIRECTORIES ${FFMPEG_DIR}/include)
 endforeach()
 target_sources(f3quest PRIVATE bink_video.cpp video_vr.cpp title_menu_vr.cpp)
+target_sources(f3quest PRIVATE title_screen.cpp title_gl.cpp)
 target_link_libraries(f3quest PRIVATE ff_avformat ff_avcodec ff_avutil)
 # Editor de cara (ShowRaceMenu) con la vista previa de la cabeza
 target_sources(f3quest PRIVATE race_menu.cpp)

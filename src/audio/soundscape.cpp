@@ -782,9 +782,12 @@ void SoundWorld::setScriptMusic(const EsmFile& esm, uint32_t muscFormId) {
 }
 
 void SoundWorld::playSound(uint32_t sounFormId, const float* pos) {
-    if (!esm_) return;
+    if (esm_) playSound(*esm_, sounFormId, pos);
+}
+
+void SoundWorld::playSound(const EsmFile& esm, uint32_t sounFormId, const float* pos) {
     SoundDef d;
-    if (!readSoundDef(*esm_, sounFormId, d)) return;
+    if (!readSoundDef(esm, sounFormId, d)) return;
     std::shared_ptr<const Pcm> pcm = loadSound(files_, *cache_, d, rng_);
     if (!pcm) return;
     VoiceParams p = voiceParams(d, rng_);

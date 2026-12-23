@@ -44,6 +44,8 @@ void sky(float hour, uint32_t weatherClass, uint32_t weatherLoopSound);
 void door(uint32_t doorBaseId, const float pos[3], bool opening);
 // Sonido pedido por un guion (PlaySound): SOUN del ESM, en pos o en 2D si pos es nullptr
 void sound(uint32_t sounFormId, const float* pos);
+// Sonido de los menús (SOUN por su EditorID): vale antes de entrar en ninguna celda
+void menuSound(const f3::EsmFile& esm, const std::string& edid);
 // PlayMusic de un guion: MUSC del ESM, hasta que se cambie de celda
 void scriptMusic(std::shared_ptr<const f3::EsmFile> esm, uint32_t muscFormId);
 // Voz de una frase: el fichero de la carpeta (en Fallout - Voices.bsa) que acaba en suffix, sonando en pos.

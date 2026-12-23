@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <random>
 
 #include "data/esm.h"
+#include "world/text_canvas.h"
 #include "world/cell.h"
 
 namespace {
@@ -19,8 +21,13 @@ double nowSeconds() {
 
 }  // namespace
 
-void TitleMenuVr::open(std::vector<std::pair<std::string, std::string>> saves) {
+double TitleMenuVr::now() const { return clock_ ? clock_() : nowSeconds(); }
+
+void TitleMenuVr::open(std::vector<std::pair<std::string, std::string>> saves, std::vector<f3::StartMenuView::State::Save> details) {
     saves_ = std::move(saves);
+    details_ = std::move(details);
+    details_.resize(saves_.size());
+    shownLogo_ = -1;
     open_ = true;
     inGame_ = false;
     page_ = Page::kLogo;
@@ -39,38 +46,69 @@ void TitleMenuVr::openSettings() {
     page_ = Page::kSettings;
     category_ = option_ = 0;
     heldX_ = heldY_ = 1;  // el stick con el que se llegó aquí no cuenta hasta soltarlo
-    againX_ = againY_ = nowSeconds() + 0.45;
+    againX_ = againY_ = now() + 0.45;
 }
 
 void TitleMenuVr::close() {
     open_ = false;
     if (drawing_.valid()) drawing_.wait();
+    drawing_ = {};
+    screen_.close();
     view_.reset();  // sus texturas y fuentes ya no hacen falta
     haveData_ = false;
 }
 
 void TitleMenuVr::setData(const f3::EsmFile& esm, std::shared_ptr<f3::GameData> data) {
     data_ = std::move(data);
-    view_ = std::make_shared<f3::StartMenuView>(*data_, inGame_ ? std::vector<std::string>{} : f3::menuSlides(esm, *data_));
+    std::vector<std::string> slides;
+    if (!inGame_) {
+        slides = f3::menuSlides(esm, *data_);
+        std::shuffle(slides.begin(), slides.end(), std::minstd_rand(uint32_t(now() * 1000)));  // cada vez, otro orden
+    }
+    view_ = std::make_shared<f3::StartMenuView>(*data_, slides);
     view_->load();
+    screen_.open(data_, slides);
     haveData_ = true;
     dirty_ = true;
 }
 
+// Credits.txt trae comentarios (líneas con '*') y órdenes entre '<>' (color, letra, posición, imágenes): solo queda el
+// texto, con un hueco como mucho entre bloques
 void TitleMenuVr::setCredits(std::string text) {
     credits_.clear();
+    text += '\n';
     std::string line;
+    bool comment = false, tag = false, start = true;
     for (char c : text) {
         if (c == '\r') continue;
         if (c == '\n') {
-            for (auto& w : vrtext::wrap(line, 70)) credits_.push_back(w);
-            if (line.empty()) credits_.push_back("");
+            if (!comment) {
+                if (line.find_first_not_of(" \t") != std::string::npos)
+                    for (auto& w : vrtext::wrap(line, 70)) credits_.push_back(w);
+                else if (!credits_.empty() && !credits_.back().empty())
+                    credits_.push_back("");
+            }
             line.clear();
-        } else {
-            line += c;
+            comment = tag = false;
+            start = true;
+            continue;
         }
+        if (start) comment = c == '*';
+        start = false;
+        if (c == '<') tag = true;
+        else if (c == '>' && tag) tag = false;
+        else if (!tag) line += c;
     }
-    if (!line.empty()) credits_.push_back(line);
+    while (!credits_.empty() && credits_.back().empty()) credits_.pop_back();
+}
+
+// Al volver se queda elegida la fila por la que se entró
+void TitleMenuVr::backToMain() {
+    const int from = page_ == Page::kLoad ? 2 : 4;
+    const auto items = mainItems();
+    page_ = Page::kMain;
+    sel_ = std::max(0, int(std::find(items.begin(), items.end(), from) - items.begin()));
+    first_ = 0;
 }
 
 std::vector<int> TitleMenuVr::mainItems() const {
@@ -102,6 +140,9 @@ int TitleMenuVr::step(int& held, double& again, float v, double now) {
 
 void TitleMenuVr::updateSettings(int moveX, int moveY, bool pick, bool goBack, bool reset) {
     if (moveX || moveY || pick || goBack || reset) dirty_ = true;
+    if (goBack) play("UIMenuCancel");
+    else if (pick || reset) play("UIMenuOK");
+    else if (moveY) play("UIMenuFocus");
     if (page_ == Page::kSettings) {
         const int n = int(categories().size());
         if (moveY) category_ = (category_ + (moveY < 0 ? 1 : n - 1)) % n;
@@ -128,7 +169,10 @@ void TitleMenuVr::updateSettings(int moveX, int moveY, bool pick, bool goBack, b
     }
     // A pasa al valor siguiente, como al pulsar encima; las barras solo se mueven con el stick
     const int dir = moveX ? moveX : pick && !rows[size_t(option_)].meter ? 1 : 0;
-    if (dir && f3::changeOption(*options_, p, option_, dir)) optionsChanged_ = true;
+    if (dir && f3::changeOption(*options_, p, option_, dir)) {
+        optionsChanged_ = true;
+        if (moveX) play("UIMenuPrevNext");
+    }
 }
 
 void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool select, bool back, bool more) {
@@ -144,7 +188,8 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
         anchored_ = true;
     }
     if (!haveData_) return;  // hasta tener los rótulos de la copia del jugador no se elige nada
-    const double now = nowSeconds();
+    const double now = this->now();
+    if (gl_) redraw(), screen_.frame(now, sound_);
     if (!shown_) pageTime_ = now;  // el tiempo cuenta desde que se ve el primer rótulo
     if (page_ == Page::kLogo) {
         const bool skip = select && !selLatched_;
@@ -153,10 +198,12 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
             if (skip || ++logo_ >= f3::StartMenuView::kLogos) page_ = Page::kMain;
             pageTime_ = now;
             dirty_ = true;
+            if (page_ == Page::kMain) screen_.startSlides();
         }
         return;
     }
-    if (now - pageTime_ > kSlideSeconds && !inGame_) {
+    // Sin el lector de microfichas en los datos, la ilustración va dentro del propio menú y cambia sola
+    if (now - pageTime_ > kSlideSeconds && !inGame_ && screen_.loaded() && !screen_.hasSlides()) {
         ++slide_;
         pageTime_ = now;
         dirty_ = true;
@@ -178,8 +225,10 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
             first_ = std::clamp(first_ + (down ? 4 : -4), 0, std::max(0, int(credits_.size()) - f3::StartMenuView::kCreditRows));
         } else if (count > 0) {
             sel_ = (sel_ + (down ? 1 : count - 1)) % count;
+            const int rows = page_ == Page::kLoad ? f3::StartMenuView::kLoadRows : f3::StartMenuView::kRows;
             if (sel_ < first_) first_ = sel_;
-            if (sel_ >= first_ + f3::StartMenuView::kRows) first_ = sel_ - f3::StartMenuView::kRows + 1;
+            if (sel_ >= first_ + rows) first_ = sel_ - rows + 1;
+            play("UIMenuFocus");
         }
         dirty_ = true;
     }
@@ -188,15 +237,15 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
     selLatched_ = select;
     backLatched_ = back;
     if (goBack && page_ != Page::kMain) {
-        page_ = Page::kMain;
-        sel_ = first_ = 0;
+        play("UIMenuCancel");
+        backToMain();
         dirty_ = true;
         return;
     }
     if (!pick) return;
+    play("UIMenuOK");
     if (page_ == Page::kCredits) {
-        page_ = Page::kMain;
-        sel_ = first_ = 0;
+        backToMain();
         dirty_ = true;
         return;
     }
@@ -245,18 +294,24 @@ TitleMenuVr::Choice TitleMenuVr::take(std::string* save) {
 void TitleMenuVr::redraw() {
     if (drawing_.valid()) {
         if (drawing_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-        canvas_.w = kW, canvas_.h = kH;
-        canvas_.px = drawing_.get();
-        panel_.upload(canvas_);
+        // Entre rótulos y al entrar en el menú, el fundido de la pantalla de carga; de una página a otra, el del menú;
+        // al moverse por una lista, nada
+        const bool logo = drawnPage_ == Page::kLogo || shownPage_ == Page::kLogo;
+        const float fade = inGame_ && !shown_ ? 0.0f : logo && (drawnPage_ != shownPage_ || drawnLogo_ != shownLogo_) ? screen_.menuFade()
+            : drawnPage_ != shownPage_ ? view_->fadeSeconds() : 0.0f;
+        screen_.show(drawing_.get(), fade, now());
+        shownPage_ = drawnPage_, shownLogo_ = drawnLogo_;
         shown_ = true;
     }
-    if (!dirty_ || !haveData_) return;
+    if (!dirty_ || !haveData_ || (page_ != Page::kLogo && !screen_.loaded())) return;
     dirty_ = false;
+    drawnPage_ = page_, drawnLogo_ = logo_;
     f3::StartMenuView::State s;
     s.page = page_;
     s.logo = logo_, s.slide = slide_, s.selected = sel_, s.first = first_;
     const bool settings = page_ == Page::kSettings || page_ == Page::kOptions;
     s.plain = inGame_;
+    s.overlay = screen_.hasSlides();
     if (settings) {
         s.categories = categories();
         s.category = category_;
@@ -269,8 +324,13 @@ void TitleMenuVr::redraw() {
         }
     if (page_ == Page::kMain)
         for (int i : mainItems()) s.items.push_back(kLabels[i]);
-    else if (page_ == Page::kLoad)
-        for (const auto& e : saves_) s.items.push_back(e.second);
+    else if (page_ == Page::kLoad) {
+        s.saves = details_;
+        for (int i : mainItems()) {
+            if (i == 2) s.loadItem = int(s.items.size());
+            s.items.push_back(kLabels[i]);
+        }
+    }
     else if (page_ == Page::kCredits)
         s.items = credits_;
     drawing_ = std::async(std::launch::async, [v = view_, d = data_, s]() {
@@ -282,7 +342,6 @@ void TitleMenuVr::redraw() {
 
 void TitleMenuVr::initGl() {
     if (gl_) return;
-    panel_.init(kW, kH);
     gl_ = true;
     dirty_ = true;
 }
@@ -292,9 +351,7 @@ f3::TextPanel TitleMenuVr::panel() const {
 }
 
 void TitleMenuVr::draw(const float eyeVp[16]) {
-    if (!open_ || !gl_ || !anchored_) return;
-    redraw();
-    if (!shown_) return;
+    if (!open_ || !gl_ || !anchored_ || !shown_) return;
     // Pantalla de 2,4 m de ancho a 2,5 m, a la altura de los ojos; más cerca, más pequeña
     const float dist = inGame_ ? dist_ : kDist, width = kWidth * dist / kDist, height = width * float(kH) / float(kW);
     const float fx = -std::sin(yaw_), fz = -std::cos(yaw_), rx = -fz, rz = fx;
@@ -307,5 +364,5 @@ void TitleMenuVr::draw(const float eyeVp[16]) {
             for (int k = 0; k < 4; ++k) s += eyeVp[k * 4 + r] * model[col * 4 + k];
             mvp[col * 4 + r] = s;
         }
-    panel_.draw(mvp);
+    screen_.draw(mvp);
 }

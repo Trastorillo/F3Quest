@@ -2,7 +2,6 @@
 // texturas y la música de la copia del jugador (src/world/menu_tiles.h los lee y los pinta). Del motor solo son las
 // palabras de las opciones, en inglés: en el juego vienen del ejecutable, no de los datos.
 #pragma once
-#include <GLES3/gl3.h>
 #include <openxr/openxr.h>
 
 #include <functional>
@@ -12,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include "vr_text.h"
+#include "title_screen.h"
 #include "world/menu_tiles.h"
 #include "world/text_depth.h"
 
@@ -35,7 +34,13 @@ public:
     // En la pausa el mundo se ve detrás: lo que ocupa y hasta dónde puede estar (sin cambiar lo grande que se ve)
     f3::TextPanel panel() const;
     void setDistance(float metres) { dist_ = metres < kDist ? metres : kDist; }
-    void open(std::vector<std::pair<std::string, std::string>> saves);
+    // details: lo que enseña Load de cada una, en el mismo orden
+    void open(std::vector<std::pair<std::string, std::string>> saves, std::vector<f3::StartMenuView::State::Save> details = {});
+    // Sonidos del menú y del lector de microfichas, por su EditorID (UIMenuOK, UILoadScreenMicroFiche01...)
+    void setSound(std::function<void(const std::string&)> play) { sound_ = std::move(play); }
+    // Reloj propio, para las pruebas del PC (en segundos)
+    void setClock(std::function<double()> clock) { clock_ = std::move(clock); }
+    const TitleScreen& screen() const { return screen_; }
     bool active() const { return open_; }
     void close();
     // En cuanto estén el ESM y los BSA: rótulos e imagen del título de los datos del jugador
@@ -43,6 +48,7 @@ public:
     bool hasData() const { return haveData_; }
     // Texto de los créditos (Data\Credits.txt de la copia del jugador), si se puede leer
     void setCredits(std::string text);
+    const std::vector<std::string>& credits() const { return credits_; }
 
     // Cada fotograma. stickX: derecha +1; stickY: arriba +1; select: A o gatillo; back: B; more: Y.
     void update(const XrPosef& head, float stickX, float stickY, bool select, bool back, bool more);
@@ -55,6 +61,9 @@ public:
 private:
     using Page = f3::StartMenuView::Page;
     void redraw();
+    void backToMain();
+    double now() const;
+    void play(const char* edid) const { if (sound_) sound_(edid); }
     void updateSettings(int moveX, int moveY, bool pick, bool goBack, bool reset);
     std::vector<std::string> categories() const;
     int step(int& held, double& again, float v, double now);  // -1, 0 o 1, con repetición al mantener el stick
@@ -74,6 +83,7 @@ private:
     float dist_ = kDist;
     float anchor_[3] = {0, 0, 0}, yaw_ = 0;
     std::vector<std::pair<std::string, std::string>> saves_;
+    std::vector<f3::StartMenuView::State::Save> details_;
     std::shared_ptr<f3::GameData> data_;
     std::vector<std::string> credits_;
     std::shared_ptr<f3::StartMenuView> view_;
@@ -83,6 +93,9 @@ private:
     bool shown_ = false;
     Choice choice_ = Choice::kNone;
     std::string choiceSave_;
-    vrtext::Canvas canvas_;
-    vrtext::Panel panel_;
+    std::function<void(const std::string&)> sound_;
+    std::function<double()> clock_;
+    TitleScreen screen_;
+    Page drawnPage_ = Page::kLogo, shownPage_ = Page::kLogo;  // la del lienzo que se está pintando y la del que se ve
+    int drawnLogo_ = 0, shownLogo_ = -1;
 };

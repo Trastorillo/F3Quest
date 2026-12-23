@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "world/hooks.h"
+#include "world/savegame.h"
 
 namespace f3 {
 class EsmFile;
@@ -100,6 +101,7 @@ public:
     // ---- Partidas guardadas (src/world/savegame.h), en la carpeta privada de la aplicación
     void setSaveDir(const std::string& dir);
     std::vector<std::pair<std::string, std::string>> saveList();  // (nombre, texto para el menú), la última primero
+    const std::vector<f3::SaveStore::Entry>& saveEntries();       // las mismas, con su cabecera
     void askSave(const std::string& name);  // "": una nueva. Se hace en cuanto el mundo deja
     void askLoad(const std::string& name);
     void playerDied();                      // a los pocos segundos, la última partida guardada

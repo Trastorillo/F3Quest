@@ -36,6 +36,7 @@
 using namespace f3;
 
 int soundCommand(int argc, char** argv);  // f3sound.cpp
+int menusCommand(int argc, char** argv);  // tools/f3menus.cpp
 
 // BSA de mallas y texturas de los plugins cargados (los de Fallout3.esm son obligatorios; el de un DLC, si falta,
 // se avisa y se sigue)
@@ -68,6 +69,7 @@ int main(int argc, char** argv) {
     auto t0 = std::chrono::steady_clock::now();
     auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     if (int r = soundCommand(argc, argv); r >= 0) return r;
+    if (cmd == "menus") { const int r = menusCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ajustes") {
         // ajustes <carpeta vacía>: los valores del menú Ajustes, su fichero y los volúmenes del mezclador
         int bad = 0;
@@ -149,7 +151,8 @@ int main(int argc, char** argv) {
         s.items = {"Continue", "New", "Load", "Settings", "Credits", "Quit"};
         shot("menu", s);
         s.page = StartMenuView::Page::kLoad; s.slide = 3; s.selected = 1;
-        s.items = {"Vault 101 LVL 1 20/12 15:00", "Megaton LVL 4 19/12 22:10"};
+        s.loadItem = 2;
+        s.saves = {{"AUTO", "Vault 101", "20 Dec 2026, 15:00", "Level 1", "00:41:07"}, {"3", "Megaton", "19 Dec 2026, 22:10", "Level 4", "06:12:55"}};
         shot("cargar", s);
         // Ajustes, con los valores de fábrica y cada apartado
         s = {};
