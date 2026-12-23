@@ -237,6 +237,8 @@ uniform int uUnlit;
 uniform float uAlphaRef;   // < 0: sin recorte por alfa
 uniform float uMatAlpha;
 uniform vec3 uEmissive;
+uniform sampler2D uGlow;   // mapa de brillo: qué parte de la forma emite su luz propia
+uniform int uHasGlow;
 out vec4 oColor;
 void main() {
     vec4 c = uHasTex == 1 ? texture(uTex, vUv) : vec4(1.0);
@@ -250,7 +252,9 @@ void main() {
         return;
     }
     if (uHasTex == 0) c.rgb *= 0.6;
-    oColor = vec4(fogged(c.rgb * cellLight(uEmissive)), c.a);
+    vec3 emissive = uEmissive;
+    if (uHasGlow == 1) emissive *= pow(texture(uGlow, vUv).rgb, vec3(1.0 / 2.2));  // las luces se suman en gamma
+    oColor = vec4(fogged(c.rgb * cellLight(emissive)), c.a);
 })";
 
 // Factores de mezcla de NiAlphaProperty -> GL
@@ -338,7 +342,7 @@ struct App {
 
     // Mundo
     GLuint program = 0;
-    GLint uMvp = -1, uModel = -1, uTex = -1, uHasTex = -1, uUnlit = -1, uAlphaRef = -1, uMatAlpha = -1, uEmissive = -1;
+    GLint uMvp = -1, uModel = -1, uTex = -1, uHasTex = -1, uUnlit = -1, uAlphaRef = -1, uMatAlpha = -1, uEmissive = -1, uGlow = -1, uHasGlow = -1;
     GLint uSkinned = -1, uBones = -1;
     GLint uEye = -1, uFogColor = -1, uFog = -1, uAdditive = -1, uCine = -1, uGrade = -1, uExposureG = -1;
     // Exposición automática de los interiores y brillo de lo que emite luz (de la IMGS de la celda). Se mide cada
@@ -934,7 +938,7 @@ GLuint makeTexture(const f3::Image& im) {
 }
 
 // Sube una forma. animated: su modelo tiene esqueleto animado (la piel se hace en la GPU si cabe en la paleta).
-GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture) {
+GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture, const std::vector<std::string>& textures) {
     size_t nv = s.positions.size() / 3;
     bool gpuSkin = s.skinned && animated && !s.skin.bones.empty() && s.skin.bones.size() <= 64 &&
                    s.rawPositions.size() == s.positions.size() && s.skin.vBone.size() == nv * 4 &&
@@ -985,6 +989,7 @@ GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture)
     g.shape = si;
     g.count = GLsizei(s.indices.size());
     g.texture = texture;
+    g.glow = f3::glowTexture(textures, s);
     g.hasColors = !s.colors.empty();
     g.blend = s.alphaBlend;
     g.src = blendFactor(s.blendSrc);
@@ -1014,7 +1019,7 @@ void uploadSome(App& app) {
         const f3::NifModel& m = L.scene.models[mi];
         std::vector<GpuShape> shapes;
         for (size_t si = 0; si < m.shapes.size(); ++si)
-            shapes.push_back(makeGpuShape(m.shapes[si], int(si), L.scene.modelRig[mi] >= 0, L.scene.shapeTexture[mi][si]));
+            shapes.push_back(makeGpuShape(m.shapes[si], int(si), L.scene.modelRig[mi] >= 0, L.scene.shapeTexture[mi][si], L.scene.textures));
         app.models.push_back(std::move(shapes));
     }
     if (app.uploadedTextures == L.images.size() && app.uploadedModels == L.scene.models.size()) {
@@ -1370,6 +1375,8 @@ bool initXr(App& app) {
     app.uAlphaRef = glGetUniformLocation(app.program, "uAlphaRef");
     app.uMatAlpha = glGetUniformLocation(app.program, "uMatAlpha");
     app.uEmissive = glGetUniformLocation(app.program, "uEmissive");
+    app.uGlow = glGetUniformLocation(app.program, "uGlow");
+    app.uHasGlow = glGetUniformLocation(app.program, "uHasGlow");
     app.uHasTex = glGetUniformLocation(app.program, "uHasTex");
     app.uEye = glGetUniformLocation(app.program, "uEye");
     app.uFogColor = glGetUniformLocation(app.program, "uFogColor");
@@ -2221,6 +2228,14 @@ void setImageSpace(App& app) {
 }
 
 // Lo que emite luz, por el multiplicador de la imagen de la celda (3 en el Refugio)
+// Mapa de brillo de una forma, en la unidad 1 (0: no tiene, o no se pudo leer)
+void useGlow(const App& app, GLuint glow) {
+    glUniform1i(app.uHasGlow, glow ? 1 : 0);
+    if (!glow) return;
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, glow);
+    glActiveTexture(GL_TEXTURE0);
+}
 std::array<float, 3> emissiveScaled(const App& app, const float e[3]) {
     return {e[0] * app.emissiveMult, e[1] * app.emissiveMult, e[2] * app.emissiveMult};
 }
@@ -2375,9 +2390,9 @@ void uploadBody(App& app) {
     app.bodyImages.clear();
     app.bodyImages.shrink_to_fit();
     for (size_t si = 0; si < b.model.shapes.size(); ++si)
-        app.bodyShapes.push_back(makeGpuShape(b.model.shapes[si], int(si), true, b.shapeTexture[si]));
+        app.bodyShapes.push_back(makeGpuShape(b.model.shapes[si], int(si), true, b.shapeTexture[si], b.textures));
     for (size_t si = 0; si < b.weapon.shapes.size(); ++si)
-        app.weaponShapes.push_back(makeGpuShape(b.weapon.shapes[si], int(si), false, b.weaponTexture[si]));
+        app.weaponShapes.push_back(makeGpuShape(b.weapon.shapes[si], int(si), false, b.weaponTexture[si], b.textures));
     app.bodyUp = true;
 }
 
@@ -2524,6 +2539,7 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
     glCullFace(GL_BACK);
     glUseProgram(app.program);
     glUniform1i(app.uTex, 0);
+    glUniform1i(app.uGlow, 1);
     glActiveTexture(GL_TEXTURE0);
     Mat4 id = Mat4::identity();  // la paleta ya lleva al mundo del juego
     glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, vp.m);
@@ -2589,6 +2605,7 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
             glUniform1f(app.uAlphaRef, g.alphaRef);
             glUniform1f(app.uMatAlpha, g.matAlpha);
             glUniform3fv(app.uEmissive, 1, emissiveScaled(app, g.emissive).data());
+            useGlow(app, g.glow >= 0 ? app.bodyTextures[size_t(g.glow)] : 0);
             if (g.doubleSided) glDisable(GL_CULL_FACE);
             else glEnable(GL_CULL_FACE);
             if (pass == 1) glBlendFunc(g.src, g.dst);
@@ -2612,6 +2629,7 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
                 glUniform1f(app.uAlphaRef, g.alphaRef);
                 glUniform1f(app.uMatAlpha, g.matAlpha);
                 glUniform3fv(app.uEmissive, 1, emissiveScaled(app, g.emissive).data());
+                useGlow(app, g.glow >= 0 ? app.bodyTextures[size_t(g.glow)] : 0);
                 if (g.doubleSided) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
                 if (pass == 1) glBlendFunc(g.src, g.dst);
@@ -2746,7 +2764,7 @@ void swapWeaponModel(App& app, uint32_t weap) {
     }
     app.weaponShapes.clear();
     for (size_t si = 0; si < b.weapon.shapes.size(); ++si)
-        app.weaponShapes.push_back(makeGpuShape(b.weapon.shapes[si], int(si), false, b.weaponTexture[si]));
+        app.weaponShapes.push_back(makeGpuShape(b.weapon.shapes[si], int(si), false, b.weaponTexture[si], b.textures));
     LOGI("arma en la mano: %s, %zu formas", edid.c_str(), b.weapon.shapes.size());
 }
 
@@ -2805,7 +2823,7 @@ void refreshFaces(App& app, const std::vector<uint32_t>& bases) {
         const f3::NifModel& m = scene.models[size_t(mi)];
         std::vector<GpuShape> shapes;
         for (size_t si = 0; si < m.shapes.size(); ++si)
-            shapes.push_back(makeGpuShape(m.shapes[si], int(si), scene.modelRig[size_t(mi)] >= 0, scene.shapeTexture[size_t(mi)][si]));
+            shapes.push_back(makeGpuShape(m.shapes[si], int(si), scene.modelRig[size_t(mi)] >= 0, scene.shapeTexture[size_t(mi)][si], scene.textures));
         app.models.push_back(std::move(shapes));
     }
     app.uploadedModels = scene.models.size();
@@ -2940,7 +2958,7 @@ void connectExtras(App& app) {
     };
     app.extras.makeTexture = [](const f3::Image& im) { return makeTexture(im); };
     app.extras.makeShape = [](const f3::CellScene& sc, size_t mi, size_t si) {
-        return makeGpuShape(sc.models[mi].shapes[si], int(si), sc.modelRig[mi] >= 0, sc.shapeTexture[mi][si]);
+        return makeGpuShape(sc.models[mi].shapes[si], int(si), sc.modelRig[mi] >= 0, sc.shapeTexture[mi][si], sc.textures);
     };
     app.extras.onBatch = [&app](ExtraRefs::Batch& b, bool up) {
         if (!app.systemsUp) return;
@@ -3203,6 +3221,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     glCullFace(GL_BACK);
     glUseProgram(app.program);
     glUniform1i(app.uTex, 0);
+    glUniform1i(app.uGlow, 1);
     glActiveTexture(GL_TEXTURE0);
     const Frustum fr(vp.m);
     const auto& placements = scene.placements;
@@ -3283,6 +3302,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 glUniform1f(app.uAlphaRef, g.alphaRef);
                 glUniform1f(app.uMatAlpha, st ? st->alpha : g.matAlpha);
                 glUniform3fv(app.uEmissive, 1, emissiveScaled(app, st && st->colored ? st->color : g.emissive).data());
+                useGlow(app, g.glow >= 0 ? textures[size_t(g.glow)] : 0);
                 if (g.doubleSided) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
                 if (pass == 1) glBlendFunc(g.src, g.dst);

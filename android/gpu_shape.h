@@ -8,6 +8,7 @@ struct GpuShape {
     GLuint vao = 0, vbo = 0, ibo = 0;
     GLsizei count = 0;
     int texture = -1;
+    int glow = -1;           // mapa de brillo: qué parte emite su luz propia (-1: toda la forma)
     bool hasColors = false;
     bool blend = false;
     GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;

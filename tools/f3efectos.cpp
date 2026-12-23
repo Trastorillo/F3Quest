@@ -1,6 +1,7 @@
 // Órdenes de f3info para los efectos (partículas, haces, texturas que se mueven, golpes y truenos):
 //   f3info efectos <Data> datos          valores que traen los sistemas de partículas y las superficies sin luz (histogramas)
 //   f3info efectos <Data> nif <ruta>...   lo que se ha leído de un modelo
+//   f3info efectos <Data> brillos        luz propia de las formas: con mapa de brillo y sin él
 //   f3info efectos <Data> inventario     tipos de bloque de efectos: en cuántos nif salen, en todo el juego y en Megatón
 #include <algorithm>
 #include <atomic>
@@ -157,8 +158,8 @@ void print(const NifModel& m, const NifFx& fx) {
         cv("visible", n.visible);
     }
     for (const NifShape& s : m.shapes)
-        std::printf("  forma %s nodo %s tex %s%s%s mezcla %d/%d fl %llx emis %.2f %.2f %.2f alfa %.2f colores %zu tri %zu%s %.2f %.2f %.2f %.2f\n", s.name.c_str(), nn(s.parentNode),
-                    s.diffuse.c_str(), s.unlit ? " sin luz" : "", s.alphaBlend ? " mezcla" : "", s.blendSrc, s.blendDst, (long long)s.shaderFlags, double(s.emissive[0]), double(s.emissive[1]), double(s.emissive[2]),
+        std::printf("  forma %s nodo %s tex %s%s%s%s%s mezcla %d/%d fl %llx emis %.2f %.2f %.2f alfa %.2f colores %zu tri %zu%s %.2f %.2f %.2f %.2f\n", s.name.c_str(), nn(s.parentNode),
+                    s.diffuse.c_str(), s.glow.empty() ? "" : " brillo ", s.glow.c_str(), s.unlit ? " sin luz" : "", s.alphaBlend ? " mezcla" : "", s.blendSrc, s.blendDst, (long long)s.shaderFlags, double(s.emissive[0]), double(s.emissive[1]), double(s.emissive[2]),
                     double(s.materialAlpha), s.colors.size() / 4, s.indices.size() / 3, s.hasFalloff ? " ángulo" : "", double(s.falloff[0]), double(s.falloff[1]), double(s.falloff[2]), double(s.falloff[3]));
     for (const FxShape& s : fx.shapes) {
         std::printf("  cambia la forma %s (emis %.2f %.2f %.2f x%.2f)\n", m.shapes[size_t(s.shape)].name.c_str(), double(s.emissiveBase[0]), double(s.emissiveBase[1]), double(s.emissiveBase[2]), double(s.multBase));
@@ -365,12 +366,60 @@ int places(const std::string& dir, const std::string& where, const std::string& 
     return 0;
 }
 
+// Luz propia de las formas iluminadas: cuántas llevan mapa de brillo, de qué tipo y si el fichero está
+int glowMaps(const std::string& dir) {
+    EsmFile esm;
+    GameData gd;
+    if (!openAll(dir, esm, gd)) return 1;
+    const std::vector<std::string> nifs = gd.list("meshes\\", ".nif");
+    struct Row { size_t shapes = 0; std::set<std::string> files; };
+    std::map<std::string, Row> rows;
+    std::mutex mu;
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+        std::map<std::string, Row> l;
+        std::vector<uint8_t> buf;
+        for (size_t i; (i = next++) < nifs.size();) {
+            NifModel m;
+            if (!gd.read(nifs[i], buf) || !loadNif(buf.data(), buf.size(), m, nullptr, true)) continue;
+            NifFx fx;
+            loadNifFx(buf.data(), buf.size(), m, fx);
+            for (size_t k = 0; k < m.shapes.size(); ++k) {
+                const NifShape& s = m.shapes[k];
+                if (s.unlit) continue;
+                bool lit = s.emissive[0] + s.emissive[1] + s.emissive[2] > 0, moves = false;
+                for (const FxShape& f : fx.shapes) moves |= f.shape == int(k) && (f.emissive.present || f.emissiveMult.present);
+                if (!lit && !moves) continue;
+                const std::string& g = s.glow;
+                const size_t at = g.rfind('_');
+                const std::string suffix = g.empty() ? "sin mapa" : at == std::string::npos ? "otro" : g.substr(at);
+                Row& r = l["tipo " + std::to_string(s.shaderType) + (moves ? " cambia " : " fija   ") + suffix + (g.empty() || gd.exists(g) ? "" : " (NO ESTÁ)")];
+                ++r.shapes;
+                r.files.insert(nifs[i]);
+            }
+        }
+        std::lock_guard<std::mutex> lk(mu);
+        for (auto& [k, v] : l) rows[k].shapes += v.shapes, rows[k].files.insert(v.files.begin(), v.files.end());
+    };
+    std::vector<std::thread> pool;
+    for (unsigned i = 0, n = std::max(1u, std::min(6u, std::thread::hardware_concurrency() / 2)); i < n; ++i) pool.emplace_back(work);
+    for (auto& t : pool) t.join();
+    for (auto& [k, v] : rows) {
+        std::printf("%6zu formas %5zu nif  %s:", v.shapes, v.files.size(), k.c_str());
+        size_t n = 0;
+        for (const std::string& f : v.files) if (n++ % std::max<size_t>(1, v.files.size() / 6) == 0) std::printf(" %s", f.c_str() + 7);
+        std::printf("\n");
+    }
+    return 0;
+}
+
 }  // namespace
 
 int efectosCommand(int argc, char** argv) {
     if (argc < 4) return 2;
     const std::string what = argv[3];
     if (what == "inventario") return inventory(argv[2]);
+    if (what == "brillos") return glowMaps(argv[2]);
     if (what == "datos") return statistics(argv[2]);
     if (what == "sitios" && argc > 4) return places(argv[2], argv[4], argc > 5 ? argv[5] : "");
     if (what == "nif" && argc > 4) return showNifs(argv[2], argc - 4, argv + 4);

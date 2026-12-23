@@ -77,11 +77,13 @@ struct V {  // vértice en espacio de cámara
 const SkyState* gSky = nullptr;
 const PreviewWater* gWater = nullptr;
 const PreviewFx* gFx = nullptr;
+bool gGlow = true;
 
 }  // namespace
 
 void setPreviewSky(const SkyState* sky) { gSky = sky; }
 void setPreviewWater(const PreviewWater* water) { gWater = water; }
+void setPreviewGlow(bool on) { gGlow = on; }
 void setPreviewFx(const PreviewFx* fx) { gFx = fx; }
 
 double simulateFx(const CellScene& scene, const PreviewCamera& cam, double seconds, const EsmFile* esm, float hour, SceneFx& fx,
@@ -158,6 +160,11 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
         for (size_t k = 0; k < im.rgba.size(); ++k)
             tex[i].px[k] = (k % 4 == 3) ? im.rgba[k] / 255.0f : toLinear(im.rgba[k]);
     }
+
+    std::unordered_map<std::string, const LinearImage*> byPath;  // para los mapas de brillo
+    if (gGlow)
+        for (size_t i = 0; i < tex.size() && i < scene.textures.size(); ++i)
+            if (tex[i].w > 0) byPath.emplace(scene.textures[i], &tex[i]);
 
     // Base de la cámara (mundo del juego, Z arriba)
     float sh = std::sin(cam.heading), ch = std::cos(cam.heading);
@@ -261,6 +268,9 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 const bool fxSurface = s.unlit && s.alphaBlend;  // haz, brillo o partícula
                 const float shapeAlpha = st ? st->alpha : s.materialAlpha;
                 const LinearImage* T = (ti >= 0 && tex[size_t(ti)].w > 0) ? &tex[size_t(ti)] : nullptr;
+                const LinearImage* G = nullptr;  // mapa de brillo
+                if (!s.glow.empty())
+                    if (auto g = byPath.find(s.glow); g != byPath.end()) G = g->second;
                 bool doubleSided = s.doubleSided || s.alphaBlend;
                 float alphaRef = s.alphaTest ? s.alphaRef / 255.0f : s.alphaBlend ? 0.004f : -1.0f;
 
@@ -370,7 +380,15 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                     if (st && st->colored) for (int k = 0; k < 3; ++k) c[k] *= std::pow(std::max(0.0f, st->color[k]), 2.2f);
                                     if (fxSurface) c[3] = fxAlpha(c[3], c, s.blendDst == 0);
                                 } else {
-                                    const float* emis = st && st->colored ? st->color : s.emissive;
+                                    float emis[3];
+                                    std::memcpy(emis, st && st->colored ? st->color : s.emissive, sizeof(emis));
+                                    if (G) {  // como en los shaders: en gamma dentro (suma de luces) y en lineal fuera
+                                        const float u = lerp(&V::u), v = lerp(&V::v);
+                                        int gx = int(std::floor(u * G->w)) % G->w; if (gx < 0) gx += G->w;
+                                        int gy = int(std::floor(v * G->h)) % G->h; if (gy < 0) gy += G->h;
+                                        const float* g = &G->px[(size_t(gy) * G->w + gx) * 4];
+                                        for (int k = 0; k < 3; ++k) emis[k] *= gSky ? g[k] : std::pow(g[k], 1 / 2.2f);
+                                    }
                                     if (!T) for (int k = 0; k < 3; ++k) c[k] *= 0.6f;
                                     if (gSky) {
                                         for (int k = 0; k < 3; ++k) {

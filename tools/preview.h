@@ -50,6 +50,7 @@ struct PreviewFx {
     const FxFrame* marks = nullptr;
 };
 void setPreviewFx(const PreviewFx* fx);
+void setPreviewGlow(bool on);  // mapas de brillo (de serie, sí)
 // step: duración de cada fotograma. Devuelve los ms de CPU por fotograma (media) ya en marcha
 double simulateFx(const CellScene& scene, const PreviewCamera& cam, double seconds, const EsmFile* esm, float hour, SceneFx& fx,
                   FxFrame& frame, double* maxMs = nullptr);

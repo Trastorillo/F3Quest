@@ -146,6 +146,7 @@ private:
         GLuint vao = 0, vbo = 0, ibo = 0;
         GLsizei count = 0;
         GLuint tex = 0;
+        GLuint glow = 0;  // mapa de brillo (0: su luz propia sale de toda la forma)
         bool blend = false;
         GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;
         float alphaRef = -1;
@@ -333,7 +334,7 @@ private:
             lightCount, lightPos, lightColor, lightRadius;
     } tu_{};
     struct {
-        GLint vp, model, eye, ambient, sun, sunDir, fogColor, fog, tex, hasTex, unlit, alphaRef, matAlpha, emissive,
+        GLint vp, model, eye, ambient, sun, sunDir, fogColor, fog, tex, hasTex, unlit, alphaRef, matAlpha, emissive, glow, hasGlow,
             additive, tint, hole, holeBits, holeCell0, grade, skinned, bones, lightCount, lightPos, lightColor,
             lightRadius;
     } ou_{};

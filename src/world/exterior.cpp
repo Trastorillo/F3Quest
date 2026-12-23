@@ -883,6 +883,7 @@ bool buildLodBlock(const GameData& data, const std::string& world, const LodBloc
             if (t.rfind("data\\", 0) == 0) t.erase(0, 5);
             if (t.rfind("textures\\", 0) != 0) t = "textures\\" + t;
             s.diffuse = t;
+            addGlowTexture(sc.textures, s);
             auto it = std::find(sc.textures.begin(), sc.textures.end(), t);
             st.push_back(int(it - sc.textures.begin()));
             if (it == sc.textures.end()) sc.textures.push_back(t);
