@@ -117,7 +117,8 @@ Orden: `f3info opcount <esm> CG00 CG01 CG02 CG03 CG04 CGTutorial --celdas Vault1
 - **Qué frase toca:** la primera INFO que se puede decir; si es aleatoria (0x02), una al azar entre ella y las
   aleatorias que la siguen, hasta la marcada con 0x20 (fin del grupo) o la primera normal. Un paquete de diálogo sin
   tema usa GREETING con el jugador y HELLO entre personajes, y quien acaba una charla con otro tarda 20 s en empezar
-  otra (el original revisa los paquetes cada 20 s). `--quieto --max-repes 3` falla si alguien se queda repitiendo.
+  otra (el original revisa los paquetes cada 20 s). `--quieto --max-repes 3` falla si alguien se queda repitiendo. Para empezar a
+  hablar, la distancia cuenta la altura, como en el original: nadie saluda desde otro piso.
 - **Paquetes de IA:** medido con `f3info partida`, CG00 llega al final sin ellos (`EvaluatePackage` y
   `AddScriptPackage` solo se apuntan). Los paquetes de CG00 son la coreografía visual (el parto, la cámara del
   bebé); quedan para después, junto con `PlayGroup`.
