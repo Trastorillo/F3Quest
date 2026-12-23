@@ -73,10 +73,12 @@ def main():
     run(BT / f"d8{BAT}", "--release", "--min-api", "29", "--lib", PLATFORM, "--output", dex, *class_files,
         shell=False)
 
-    # 3. Manifiesto -> APK base
+    # 3. Manifiesto, icono y portada -> APK base
     base = OUT / "base.apk"
+    res = OUT / "res.zip"
+    run(BT / f"aapt2{EXE}", "compile", "--dir", ROOT / "android" / "res", "-o", res)
     run(BT / f"aapt2{EXE}", "link", "-o", base, "--manifest", ROOT / "android" / "AndroidManifest.xml",
-        "-I", PLATFORM)
+        "-I", PLATFORM, "-A", ROOT / "android" / "assets", res)
 
     # 4. Añadir DEX y librerías (sin comprimir y alineadas, como espera Android)
     unaligned = OUT / "unaligned.apk"
