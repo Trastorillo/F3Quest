@@ -20,7 +20,7 @@
 //   --huye          el jugador se aleja del enemigo a 250 unidades/s desde que recarga por primera vez
 //   --sin-terreno   el combate no sabe la altura del terreno (como estaba)
 // Sin --enemigo dice, por anillo de celdas (0: la del jugador), cuántos personajes hay y cuántos han actuado, y lo que
-// cuestan los paquetes y el combate por fotograma.
+// cuestan los paquetes, el combate y los efectos (partículas, girando la vista) por fotograma.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -40,6 +40,7 @@
 #include "world/collision.h"
 #include "world/combat.h"
 #include "world/exterior.h"
+#include "world/fx.h"
 #include "world/game_world.h"
 #include "world/hooks.h"
 #include "world/inventory.h"
@@ -288,7 +289,28 @@ int iaCommand(int argc, char** argv) {
     const float dt = 1.0f / 72;
     int shakes = 0;  // veces que un golpe hace vibrar los mandos
     combat.onShake = [&](float, float) { ++shakes; };
-    std::vector<double> total, fight;
+    std::vector<double> total, fight, effects;
+    std::map<const CellScene*, SceneFx> fx;
+    FxFrame fxFrame;
+    int mostParticles = 0;
+    // Como ExteriorView::updateFx: la celda más cercana primero. La vista da una vuelta cada 20 s
+    auto stepFx = [&] {
+        FxView v;
+        std::memcpy(v.eye, feet, sizeof feet);
+        v.eye[2] += 112;
+        v.fwd[0] = std::sin(view.t * 0.314f), v.fwd[1] = std::cos(view.t * 0.314f), v.fwd[2] = 0;
+        v.dt = dt, v.time = view.t;
+        std::vector<std::pair<int, const CellScene*>> order;
+        for (const auto& [k, c] : view.cells) order.push_back({std::abs(k.first - cx) + std::abs(k.second - cy), &c->scene});
+        std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        const auto a = Clock::now();
+        fxFrame.begin(v);
+        for (const auto& [d, s] : order)
+            fx[s].update(*s, v, fxFrame, [](int t) { return uint32_t(t + 1); }, [](uint32_t, float out[3]) { out[0] = out[1] = out[2] = 1; });
+        fxFrame.finish();
+        effects.push_back(msSince(a));
+        mostParticles = std::max(mostParticles, fxFrame.particles);
+    };
     float aim[3] = {0, 1, 0};
     bool pressVats = false, armed = false;
     float trigger = 0;
@@ -604,7 +626,7 @@ int iaCommand(int argc, char** argv) {
     for (float until = 2; view.t < until;) step();  // que el pueblo se ponga en su sitio
     total.clear(), fight.clear();
     sample(true);
-    for (float until = view.t + seconds; view.t < until;) step(), sample(false);
+    for (float until = view.t + seconds; view.t < until;) step(), stepFx(), sample(false);
     struct Ring { int n = 0, acted = 0; float path = 0; } rings[4];
     for (const auto& [ref, k] : tracks) {
         Ring& r = rings[std::min(k.ring, 3)];
@@ -629,5 +651,7 @@ int iaCommand(int argc, char** argv) {
     line("mundo sin combate", rest);
     line("combate y detección", fight);
     line("total", total);
+    line("efectos", effects);
+    std::printf("  hasta %d partículas a la vez\n", mostParticles);
     return 0;
 }
