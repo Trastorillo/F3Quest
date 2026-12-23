@@ -25,6 +25,7 @@ struct BurstSpec {
     float speed = 0, travel = 0;  // avanza por su eje Y a esa velocidad hasta esa distancia
     bool stretch = false;       // con speed: trazadora, no asoma por detrás de donde salió ni pasa de donde da
     float length = 0;           // rayo: se estira hasta esa longitud
+    float soften = 0;           // más cerca que esto se aclara: una explosión encima no puede tapar toda la vista (VR)
     uint32_t owner = 0;         // de quién es (para llevarlo pegado a la boca de su arma)
 };
 

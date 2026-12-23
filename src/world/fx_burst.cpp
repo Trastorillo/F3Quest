@@ -405,6 +405,13 @@ void BurstFx::update(const FxView& view, FxFrame& frame, const SceneFx::TextureO
     v.time = clock_;
     v.dt = owed_;
     owed_ = 0;
+    for (size_t i = 0; i < slots_.size(); ++i) {
+        const Slot& s = slots_[i];
+        if (!s.on || s.spec.soften <= 0) continue;
+        const float d[3] = {s.m[12] - view.eye[0], s.m[13] - view.eye[1], s.m[14] - view.eye[2]};
+        const float k = std::min(1.0f, std::sqrt(dot3(d, d)) / s.spec.soften);
+        fx_.setAlpha(int(i), std::max(0.06f, k * k * k));  // al cubo: son muchas capas una encima de otra
+    }
     fx_.update(scene, v, frame, texture, nullptr);
 }
 

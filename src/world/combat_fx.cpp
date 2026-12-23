@@ -24,6 +24,8 @@ float chance() {
     return float(seed >> 8) / 16777216.0f;
 }
 
+// Comodidad en VR, no es un valor del juego: a menos de unos 4,5 m (lo que abulta su fuego) se aclara
+constexpr float kBlastSoften = 320;
 // Los datos no dicen cuánto dura la luz de una explosión: un golpe corto que se apaga, sin parpadeos
 constexpr float kBlastHold = 0.12f, kBlastFade = 0.6f;
 
@@ -251,7 +253,9 @@ void CombatWorld::showBlast(const ExplosionStats& x, const float pos[3], bool ha
     const float up[3] = {0, 0, 1};
     float m[16];
     aimMatrix(pos, up, true, chance() * 6.2832f, m);
-    bursts_.launch(bursts_.want(x.model), m, {});
+    BurstSpec s;
+    s.soften = kBlastSoften;
+    bursts_.launch(bursts_.want(x.model), m, s);
     if (const PointLight* l = lightInfo(x.light)) {
         PointLight now = *l;
         std::memcpy(now.pos, pos, sizeof(now.pos));
@@ -264,16 +268,19 @@ void CombatWorld::showBlast(const ExplosionStats& x, const float pos[3], bool ha
     CollisionWorld::RayHit best;
     const CellScene* scene = nullptr;
     const float* dir = nullptr;
-    float reach = 120;
+    // Siempre desde fuera de lo que ha tocado: una granada está a 1,5 del suelo, y mirando desde más atrás se daría con su
+    // cara de abajo. Solo hacia el suelo se empieza más arriba, por si lo que explota está algo hundido (minas)
+    float reach = 114, at[3] = {0, 0, 0};
     for (const auto& d : kDirs) {
-        const float from[3] = {pos[0] - d[0] * 6, pos[1] - d[1] * 6, pos[2] - d[2] * 6};
+        const float back = d[2] < 0 ? 6.0f : 0.0f;
+        const float from[3] = {pos[0] + blastOut_[0], pos[1] + blastOut_[1], pos[2] + blastOut_[2] + back};
         CollisionWorld::RayHit h;
         const CellScene* s = nullptr;
-        if (rayWorld(from, d, reach, h, &s)) best = h, scene = s, dir = d, reach = h.t;
+        if (!rayWorld(from, d, reach + back, h, &s)) continue;
+        best = h, scene = s, dir = d, reach = std::max(h.t - back, 0.0f);
+        for (int k = 0; k < 3; ++k) at[k] = from[k] + d[k] * h.t;
     }
     if (!dir) return;
-    float at[3];
-    for (int k = 0; k < 3; ++k) at[k] = pos[k] - dir[k] * 6 + dir[k] * best.t;
     wallImpact(at, best.n, dir, x.impactData, scene, best.placement);
 }
 

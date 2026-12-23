@@ -486,6 +486,7 @@ private:
     const ImpactInfo& impact(uint32_t impactData, ImpactMaterial m);
     ImpactMaterial bodyMaterial(const Combatant& c);
     void leaveMark(const ImpactInfo& info, const float p[3], const float n[3]);
+    float blastOut_[3] = {0, 0, 0};  // un misil explota justo en la superficie: hacia dónde queda el lado de fuera
     // Fogonazo en la boca del arma, con su luz. owner: lo lleva pegado mientras dura
     void muzzleFlash(const WeaponStats& w, const float from[3], const float dir[3], uint32_t owner);
     // Lo que se ve entre la boca y el punto donde ha dado: trazadora, rayo, llamarada o bola de plasma
