@@ -287,7 +287,6 @@ int pantallasCommand(int argc, char** argv) {
         auto expect = [&](double a, double b, double sk) {
             return std::min(std::max(a, b) + 0.5 + 1.5 * sk / 100 + std::min(a, b) * 0.05, 4 + 6 * sk / 100) / 10;
         };
-        const auto old = m.pipState();
         for (const double want : {0.0, 40.0, 100.0}) {
             const double sk = skill(want);
             cs.addItem(P, gun, 3 - cs.playerInventory().count(gun), true);
@@ -340,7 +339,6 @@ int pantallasCommand(int argc, char** argv) {
         const int n2 = cs.playerInventory().count(gun);
         go(I::Accept);
         check("se repara desde el Pip-Boy", cs.playerInventory().count(gun) == n2 - 1 && cs.itemCondition(P, gun) > 0.4f);
-        (void)old;
     }
     go(I::Right);
     shot("ropa");
