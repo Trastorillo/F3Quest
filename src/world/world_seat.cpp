@@ -126,7 +126,10 @@ void GameWorld::loadSeatIdles() {
         }
         return at;
     };
-    if (all.count(top->formId)) seatIdles_[0].kids.push_back(add(top->formId));
+    if (all.count(top->formId)) {
+        const size_t first = add(top->formId);
+        seatIdles_[0].kids.push_back(first);
+    }
 }
 
 // La animación que le toca (state: 1 la postura, 2 sentarse, 4 levantarse). fast: con prisa, porque le atacan.

@@ -60,6 +60,7 @@ constexpr float kRunSpeed = 230;         // corriendo
 constexpr uint32_t kPackAlwaysRun = 0x2000;
 constexpr float kEscortWait = 350;      // escoltar: espera si el jugador está más lejos
 constexpr float kOtherFloor = 200;      // un mueble más arriba o más abajo que esto está en otro piso
+constexpr float kResume = 1.0f;        // lo que tardan en retomar una charla que el jugador interrumpió (s)
 constexpr float kChatRest = 20.0f;     // lo que tarda un personaje en empezar otra charla con alguien (s)
 constexpr float kReevaluate = 1.0f;     // cada cuánto se mira otra vez qué paquete toca (s)
 constexpr uint8_t kPackFind = 0, kPackFollow = 1, kPackEscort = 2, kPackEat = 3, kPackWander = 5, kPackTravel = 6,
@@ -695,6 +696,7 @@ void GameWorld::tick(float dt) {
     }
     runTalks(dt, 0);
     runWaitingLines(dt);
+    runPaused(dt);
     if (button_ >= 0 && (buttonAge_ += dt) > 2) button_ = -1;
     rt_.tick(dt);
     if (!cellReady_) return;
@@ -2247,10 +2249,11 @@ bool GameWorld::inScene(uint32_t actor) {
         RefState* s = ref(who);
         return s && s->talkPackage && s->talkPackage == s->current && !s->packageDone;
     };
-    for (const Talk& t : talks_)
-        if (t.target && t.target != QuestRuntime::kPlayerRef && (t.speaker == actor || t.target == actor) &&
-            (owner(t.speaker) || owner(t.target)))
-            return true;
+    for (const std::vector<Talk>* list : {&talks_, &paused_})
+        for (const Talk& t : *list)
+            if (t.target && t.target != QuestRuntime::kPlayerRef && (t.speaker == actor || t.target == actor) &&
+                (owner(t.speaker) || owner(t.target)))
+                return true;
     return false;
 }
 
@@ -2842,10 +2845,6 @@ void GameWorld::runPackages(float dt) {
                 uint32_t topic = p->topic ? p->topic : toPlayer ? greetingTopic() : helloTopic();
                 bool ok;
                 const Because why(*this, (toPlayer ? "paquete " : "charla, paquete ") + name(a->current));
-                if (!toPlayer && resumeScene(id, a->current)) {
-                    a->talkPackage = a->current;
-                    break;
-                }
                 if (!toPlayer && !p->topic && !infoFor(topic, id, to)) {
                     topic = goodbyeTopic();
                     if (!infoFor(topic, id, to)) {  // nada que decirse: hecho
@@ -2920,23 +2919,12 @@ bool GameWorld::talkTo(uint32_t speaker) {
     return startConversation(speaker, 0);
 }
 
-// Corta la charla entre personajes en la que está este. Su guion de resultado no corre; el paquete que la empezó queda
-// pendiente y guarda la frase cortada: al retomarla se dice esa misma, y el guion corre entonces, una sola vez.
+// Corta la charla entre personajes en la que está este, con el paquete que la empezó tal como estaba: los dos esperan y
+// luego se dice la misma frase (runPaused). Su guion de resultado corre entonces, al acabarla: ni se pierde ni se repite.
 void GameWorld::pauseScene(uint32_t actor) {
     for (size_t i = 0; i < talks_.size(); ++i) {
         const Talk t = talks_[i];
         if (!t.target || t.target == QuestRuntime::kPlayerRef || (t.speaker != actor && t.target != actor)) continue;
-        uint32_t owner = 0;
-        for (uint32_t who : {t.speaker, t.target}) {
-            RefState* o = ref(who);
-            if (!o || !o->talkPackage || o->talkPackage != o->current || o->packageDone) continue;
-            o->packageTalked = false;
-            o->talkPackage = 0;
-            o->waitLeft = 1;
-            if (!owner) owner = who;
-        }
-        if (!owner) continue;
-        paused_[owner] = {t, ref(owner)->current};
         log("diálogo: corte, el jugador interrumpe a " + name(actor) + "; " + name(t.speaker) + " no acaba " + hex8(t.info) +
             ", se retomará");
         SpeechLine l;
@@ -2947,27 +2935,38 @@ void GameWorld::pauseScene(uint32_t actor) {
         for (uint32_t who : {t.speaker, t.target})
             if (speechIdles_.erase(who)) gesture(who, "");
         talks_.erase(talks_.begin() + long(i));
+        paused_.push_back(t);
+        paused_.back().left = kResume;
         return;
     }
 }
 
-// La frase que se quedó a medias en este paquete. false: no había, o ya no puede seguir.
-bool GameWorld::resumeScene(uint32_t owner, uint32_t pack) {
-    auto it = paused_.find(owner);
-    if (it == paused_.end()) return false;
-    Paused p = it->second;
-    paused_.erase(it);
-    if (p.pack != pack || !db_.infos.count(p.talk.info)) return false;
-    for (uint32_t who : {p.talk.speaker, p.talk.target}) {
-        const RefState* s = ref(who);
-        if (!s || !s->enabled || !here(*s) || hooks_.combat->isDead(who)) return false;
-        for (const Talk& t : talks_)
-            if (t.speaker == who) return false;
+void GameWorld::runPaused(float dt) {
+    for (size_t i = 0; i < paused_.size();) {
+        Talk& t = paused_[i];
+        bool busy = menuOpen(), gone = !db_.infos.count(t.info);
+        for (uint32_t who : {t.speaker, t.target}) {
+            const RefState* s = ref(who);
+            gone = gone || !s || !s->enabled || !here(*s) || hooks_.combat->isDead(who) || hooks_.combat->isInCombat(who);
+            busy = busy || conversation_ == who ||
+                   std::any_of(talks_.begin(), talks_.end(), [&](const Talk& k) { return k.speaker == who; });
+        }
+        if (gone) {  // ya no puede ser: el paquete la empezará otra vez si aún toca
+            log("diálogo: corte, la charla de " + name(t.speaker) + " con " + name(t.target) + " ya no sigue");
+            for (uint32_t who : {t.speaker, t.target})
+                if (RefState* s = ref(who); s && s->talkPackage) s->packageTalked = false, s->talkPackage = 0;
+            paused_.erase(paused_.begin() + long(i));
+            continue;
+        }
+        if (busy) t.left = kResume;
+        if ((t.left -= dt) > 0) { ++i; continue; }
+        const Talk now = t;
+        paused_.erase(paused_.begin() + long(i));
+        log("diálogo: se retoma la charla de " + name(now.speaker) + " con " + name(now.target) + " en " + hex8(now.info));
+        const Because why(*this, "charla retomada");
+        talks_.push_back(now);  // el guion del principio ya corrió
+        startLine(talks_.back());
     }
-    log("diálogo: se retoma la charla de " + name(p.talk.speaker) + " con " + name(p.talk.target) + " en " + hex8(p.talk.info));
-    talks_.push_back(p.talk);  // el guion del principio ya corrió
-    startLine(talks_.back());
-    return true;
 }
 
 bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {

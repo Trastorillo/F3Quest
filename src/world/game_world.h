@@ -602,12 +602,10 @@ private:
         template <class A>
         void persist(A& a);
     };
-    // Charla entre personajes que el jugador ha interrumpido, por quien la empezó con su paquete (sección PAUS)
-    struct Paused { Talk talk; uint32_t pack = 0; };
-    std::map<uint32_t, Paused> paused_;
+    std::vector<Talk> paused_;  // charlas entre personajes que el jugador ha interrumpido (sección PAUS)
     bool talkTo(uint32_t speaker);
     void pauseScene(uint32_t actor);
-    bool resumeScene(uint32_t owner, uint32_t pack);
+    void runPaused(float dt);
     template <class A> void persistPaused(A& a);
     void logLine(const Talk& t, size_t of);
     template <class A>

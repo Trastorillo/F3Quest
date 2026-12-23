@@ -505,19 +505,14 @@ template <class A>
 void GameWorld::persistPaused(A& a) {
     uint32_t n = uint32_t(paused_.size());
     io(a, n);
-    if constexpr (A::loading) {
-        for (uint32_t i = 0; i < n && a.ok(); ++i) {
-            uint32_t owner = 0;
-            Paused p;
-            io(a, owner, p.pack);
-            p.talk.persist(a);
-            if (a.ok()) paused_[owner] = p;
-        }
-    } else {
-        for (auto& [id, p] : paused_) {
-            uint32_t owner = id;
-            io(a, owner, p.pack);
-            p.talk.persist(a);
+    if constexpr (A::loading) paused_.clear();
+    for (uint32_t i = 0; i < n; ++i) {
+        Talk t;
+        if constexpr (!A::loading) t = paused_[i];
+        t.persist(a);
+        if constexpr (A::loading) {
+            if (!a.ok()) return;
+            paused_.push_back(t);
         }
     }
 }
