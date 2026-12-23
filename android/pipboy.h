@@ -66,6 +66,8 @@ struct PipBoy {
     float offset[16];
     bool hasOffset = false;
     bool offsetSaved = false;  // la eligió el jugador (agarrándolo o de savePath): no se cambia por la del modelo
+    float size = 1;            // tamaño del Pip-Boy de la muñeca ahora (pipboyFit)
+    float offsetSize = 1;      // tamaño del Pip-Boy (f3::PipboySize) con el que se eligió la guardada
     std::string savePath;
     float anchor[16];        // panel -> espacio STAGE en este fotograma
     bool anchorValid = false;
@@ -99,6 +101,8 @@ void pipboyDraw(const PipBoy& pb, const float viewProj[16]);
 void pipboyLoad(PipBoy& pb, const std::string& path);
 // Colocación por defecto (sobre la pantalla del modelo), si no hay una guardada
 void pipboySetDefault(PipBoy& pb, const float offset[16]);
+// La colocación guardada, al tamaño del Pip-Boy de ahora: se agranda desde el mismo punto del antebrazo que el modelo
+void pipboyFit(PipBoy& pb, const float pivot[3], float size);
 // Pantalla del modelo del Pip-Boy en el espacio del panel, por triángulos (PlayerBody::screenMesh). owner: cuerpo del que
 // sale; solo se sube a la GPU cuando cambia. En el hilo de GL.
 void pipboySetScreen(PipBoy& pb, const void* owner, const std::vector<float>& mesh);

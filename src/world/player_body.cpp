@@ -213,7 +213,46 @@ std::vector<float> menuOnScreen(const NifModel& m, const NifShape& screen, int b
     return mesh;
 }
 
+// Agranda el Pip-Boy respecto al antebrazo: sus formas son rígidas y van con ese hueso, así que basta con su paso de malla a
+// hueso; todo lo que se mide después (pantalla, panel y malla del menú) sale ya con el tamaño nuevo.
+void scalePipboy(PlayerBody& b, float k) {
+    // El punto que no se mueve: a lo largo, el borde de la mano (crece hacia el codo y no se mete en la muñeca); a lo
+    // ancho, el centro del brazo; a lo alto, la piel de encima del antebrazo (sigue apoyado en él)
+    V3 at{-1e30f, -0.4f, 2.4f};
+    for (const NifShape& sh : b.model.shapes)
+        if (pipboyShape(b, sh) && lower(sh.name).rfind("pipboyarm", 0) == 0)
+            for (size_t v = 0; v + 2 < sh.rawPositions.size(); v += 3) {
+                float p[3];
+                sh.skin.boneSkin[0].apply(&sh.rawPositions[v], p);
+                at.x = std::max(at.x, p[0]);
+            }
+    if (at.x < -1e29f) return;
+    std::memcpy(b.pipboyPivot, &at, sizeof(b.pipboyPivot));
+    if (std::fabs(k - 1) < 1e-4f) return;
+    for (NifShape& sh : b.model.shapes) {
+        if (!pipboyShape(b, sh)) continue;
+        NifXform& x = sh.skin.boneSkin[0];
+        for (int i = 0; i < 3; ++i) x.t[i] = (&at.x)[i] + (x.t[i] - (&at.x)[i]) * k;
+        x.s *= k;
+    }
+}
+
 }  // namespace
+
+float PipboySize::value = PipboySize::kDefault;
+
+float PipboySize::parse(const char* text) {
+    std::string s = text ? text : "";
+    std::replace(s.begin(), s.end(), ',', '.');
+    char* end = nullptr;
+    const float v = std::strtof(s.c_str(), &end);
+    if (end == s.c_str() || !std::isfinite(v) || v <= 0) return kDefault;
+    return std::clamp(v, kMin, kMax);
+}
+
+bool pipboyShape(const PlayerBody& b, const NifShape& sh) {
+    return sh.skin.node.size() == 1 && sh.skin.node[0] == b.fore[0] && !sh.skin.boneSkin.empty();
+}
 
 bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, std::string* why) {
     std::vector<uint32_t> extra;
@@ -274,7 +313,13 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
         }
     }
 
+    scalePipboy(out, PipboySize::value);
+
     // Formas de la cabeza: las que van sobre todo con el hueso de la cabeza (cabeza, ojos, pelo, sombreros)
+    // La ropa trae dos mangas izquierdas, una para llevar el Pip-Boy (PipBoyOn) y otra sin él (PipBoyOff): solo va la que
+    // toca. Con las dos, la de sin Pip-Boy tapaba la pantalla (servoarmaduras, algunas ropas de mercenario).
+    bool wearsPipboy = false;
+    for (const NifShape& sh : out.model.shapes) wearsPipboy = wearsPipboy || pipboyShape(out, sh);
     for (const NifShape& sh : out.model.shapes) {
         double headW = 0, total = 0;
         std::vector<bool> isHead(sh.skin.bones.size());
@@ -289,7 +334,8 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
                 total += w;
                 if (bi < isHead.size() && isHead[bi]) headW += w;
             }
-        out.visible.push_back(!(total > 0 && headW > 0.5 * total));
+        const bool otherSleeve = lower(sh.name).rfind(wearsPipboy ? "pipboyoff" : "pipboyon", 0) == 0;
+        out.visible.push_back(!(total > 0 && headW > 0.5 * total) && !otherSleeve);
         std::string d = lower(sh.diffuse);
         out.glow.push_back(d.find("screenglare") != std::string::npos || d.find("fxwhite") != std::string::npos);
     }

@@ -552,6 +552,16 @@ void pipboySetDefault(PipBoy& pb, const float offset[16]) {
     pb.hasOffset = true;
 }
 
+void pipboyFit(PipBoy& pb, const float pivot[3], float size) {
+    pb.size = size;
+    if (!pb.offsetSaved || pb.grabbing || pb.offsetSize == size) return;
+    const float k = size / pb.offsetSize;
+    for (int c = 0; c < 3; ++c)
+        for (int r = 0; r < 3; ++r) pb.offset[c * 4 + r] *= k;
+    for (int r = 0; r < 3; ++r) pb.offset[12 + r] = pivot[r] + (pb.offset[12 + r] - pivot[r]) * k;
+    pb.offsetSize = size;  // el fichero se queda como estaba, con su tamaño
+}
+
 void pipboySetScreen(PipBoy& pb, const void* owner, const std::vector<float>& mesh) {
     if (pb.screenOf == owner) return;
     pb.screenOf = owner;
@@ -578,8 +588,12 @@ void pipboyLoad(PipBoy& pb, const std::string& path) {
     float m[16];
     int n = 0;
     while (n < 16 && std::fscanf(f, "%f", &m[n]) == 1) ++n;
+    // Al final, el tamaño del Pip-Boy con el que se guardó; las de antes de poder cambiarlo no lo llevan
+    float size = 1;
+    if (n < 16 || std::fscanf(f, "%f", &size) != 1 || !(size > 0.1f && size < 10)) size = 1;
     std::fclose(f);
     if (n == 16) {
+        pb.offsetSize = size;
         std::memcpy(pb.offset, m, sizeof(m));
         pb.hasOffset = pb.offsetSaved = true;
         __android_log_print(ANDROID_LOG_INFO, "F3Quest", "Pip-Boy: colocación guardada leída de %s", path.c_str());
@@ -591,6 +605,7 @@ static void saveOffset(const PipBoy& pb) {
     FILE* f = std::fopen(pb.savePath.c_str(), "w");
     if (!f) return;
     for (int i = 0; i < 16; ++i) std::fprintf(f, "%.6f%c", pb.offset[i], i % 4 == 3 ? '\n' : ' ');
+    std::fprintf(f, "%.6f\n", pb.offsetSize);
     std::fclose(f);
     __android_log_print(ANDROID_LOG_INFO, "F3Quest", "Pip-Boy: colocación guardada en %s", pb.savePath.c_str());
 }
@@ -629,7 +644,8 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
     }
     if (!pb.grabbing && edge && pb.open && pb.anchorValid && handValid) {
         float dx = rightHand[12] - pb.anchor[12], dy = rightHand[13] - pb.anchor[13], dz = rightHand[14] - pb.anchor[14];
-        if (dx * dx + dy * dy + dz * dz < kGrabReach * kGrabReach) {
+        const float reach = kGrabReach * std::max(1.0f, pb.size);
+        if (dx * dx + dy * dy + dz * dz < reach * reach) {
             float inv[16];
             inverseAffine(rightHand, inv);
             mul(inv, pb.anchor, pb.grabRel);
@@ -655,6 +671,7 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
                 inverseAffine(forearm, inv);
                 mul(inv, pb.anchor, pb.offset);
                 pb.offsetSaved = true;
+                pb.offsetSize = pb.size;
                 saveOffset(pb);
             }
         }
