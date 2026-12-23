@@ -3,9 +3,11 @@
 // posiciones, tamaños, letra y dibujos salen de esos ficheros. Sin GL: sirve igual en las gafas y en el PC.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "data/dds.h"
@@ -24,6 +26,10 @@ struct MenuTile {
     std::vector<std::unique_ptr<MenuTile>> kids;
     std::map<std::string, MenuOp> traits;
     std::map<std::string, int> busy;  // rasgos que se están calculando (corta los ciclos)
+    // Rasgos ya calculados en este dibujo (MenuDoc::draw): se tiran al cambiar de tanda
+    struct Known { float n; std::string s; bool str; };
+    std::unordered_map<std::string, Known> known;
+    uint32_t knownRound = 0;
     MenuTile* find(const std::string& wanted);  // por nombre, él o sus descendientes
 };
 
@@ -34,18 +40,30 @@ class MenuDoc {
 public:
     static constexpr int kW = 1280, kH = 960;  // pantalla 4:3 en las unidades de los menús
     explicit MenuDoc(const GameData& data) : data_(data) {}
+    // Lienzo de otro tamaño (el Pip-Boy). consoleHints: los menús enseñan los botones del mando, como en la consola
+    MenuDoc(const GameData& data, int w, int h, const float rgb[3], bool consoleHints)
+        : data_(data), w_(w), h_(h), color_{rgb[0], rgb[1], rgb[2]}, console_(consoleHints) {}
+    // Rótulos del programa (&-sNombre;), en UTF-8. No están en los XML ni en el ESM: los pone quien usa el menú
+    std::function<std::string(const std::string& name)> label;
+    // Textura hecha en memoria (el mapa local): se usa por su nombre como las demás
+    void putTexture(const std::string& name, int w, int h, std::vector<uint8_t> rgba);
+    bool hasTexture(const std::string& file) { return texture(file) != nullptr; }
     // path: dentro de menus\, p. ej. "options\\start_menu.xml"
     bool load(const std::string& path, std::string* error = nullptr);
     MenuTile* find(const std::string& name) { return root_ ? root_->find(name) : nullptr; }
     // Copia de una <template> del menú como hijo de parent. nullptr si no está
     MenuTile* instance(const std::string& templ, MenuTile* parent);
     void removeKids(MenuTile* parent, const std::string& name);
+    // Renglones en que se parte un texto (cp1252) a ese ancho
+    int lineCount(int font, const std::string& cp1252, float width) { return int(lines(font, cp1252, width).size()); }
     static void set(MenuTile* t, const std::string& trait, float v);
     static void set(MenuTile* t, const std::string& trait, const std::string& v);
     float number(MenuTile* t, const std::string& trait);
     std::string string(MenuTile* t, const std::string& trait);
 
-    // El menú entero encima de out (kW x kH, RGBA)
+    // Olvida lo calculado: hay que llamarlo si se leen medidas después de cambiar rasgos
+    void changed() { ++round_; }
+    // El menú entero encima de out (RGBA, del tamaño del lienzo)
     void draw(std::vector<uint8_t>& out);
     // Una textura del juego estirada a toda la pantalla / una línea de texto suelta con una de sus fuentes
     bool drawTexture(std::vector<uint8_t>& out, const std::string& path);
@@ -56,6 +74,7 @@ public:
 private:
     struct Value { float n = 0; std::string s; bool str = false; };
     struct Glyph { float u0, v0, u1, v1, w, h, left, right, ascent; };
+    struct Clip { float x0, y0, x1, y1; };
     struct Font { Glyph g[256]; int w = 0, h = 0; float ascent = 0, height = 0; std::vector<uint8_t> px; };
     bool parse(const std::string& xml, MenuTile* into, int depth);
     Value trait(MenuTile* t, const std::string& name);
@@ -63,10 +82,22 @@ private:
     Value literal(const std::string& s) const;
     MenuTile* source(MenuTile* t, const std::string& src);
     const Image* texture(const std::string& file);
+    void readAtlas();
+    std::vector<std::string> lines(int font, const std::string& s, float width);  // partido por palabras
     const Font* font(int id);
-    void text(std::vector<uint8_t>& out, const Font& f, float x, float y, const std::string& s, const float rgb[3], float a);
+    void text(std::vector<uint8_t>& out, const Font& f, float x, float y, const std::string& s, const float rgb[3], float a,
+              const Clip& clip);
 
     const GameData& data_;
+    int w_ = kW, h_ = kH;
+    float color_[3] = {199, 255, 165};  // color de interfaz (el del menú principal; ajuste del juego, no está en los XML)
+    bool console_ = false;
+    uint32_t round_ = 1;
+    bool memo_ = false;
+    std::unordered_map<std::string, MenuTile*> byName_;  // solo mientras se dibuja
+    struct Piece { std::string file; float u, v, w, h; };
+    std::unordered_map<std::string, Piece> atlas_;  // por nombre de fichero, sin carpeta (InterfaceShared.tai)
+    bool atlasRead_ = false;
     std::unique_ptr<MenuTile> root_, globals_;
     std::map<std::string, std::unique_ptr<MenuTile>> templates_;
     std::map<std::string, Image> images_;

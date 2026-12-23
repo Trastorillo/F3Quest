@@ -72,6 +72,8 @@ public:
     // Colisiones (las de la celda donde está el punto: terreno + objetos)
     bool groundHeight(float x, float y, float zTop, float zBottom, float& z) const;
     bool terrainHeight(float x, float y, float& h) const;  // solo el terreno; false donde no hay
+    // Terreno y objetos de una caja, para el mapa local del Pip-Boy
+    void trianglesIn(const float lo[3], const float hi[3], std::vector<f3::CollisionTri>& out) const;
     bool move(float pos[3], float dx, float dy, float& velZ, float dt) const;
     // Agua en (x, y): la superficie más alta por debajo de zTop (la de la celda y la de los modelos de agua de
     // la celda y sus vecinas) y su tipo (WATR)

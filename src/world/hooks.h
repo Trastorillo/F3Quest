@@ -73,6 +73,14 @@ public:
     virtual int terminalOf(uint32_t ref) = 0;                 // -1 abierto, 0-100 de Ciencia, 255 contraseña
     virtual void terminalDone(uint32_t ref, bool hacked) = 0; // true: abierto; false: bloqueado
     virtual void dropItem(uint32_t form, int count, float condition) = 0;  // aparece a los pies del jugador
+    // Mapas del Pip-Boy: el mundo que enseña el grande, las puertas de donde está el jugador, y dónde se señala una
+    // referencia (worldMap: en el mapa grande; si no, en el local). Si está en otro sitio, la puerta que lleva a él
+    virtual uint32_t mapWorld() { return 0; }
+    virtual std::string placeOf(uint32_t cell) { (void)cell; return {}; }  // su nombre, como lo dicen las puertas
+    virtual std::string playerTitle() { return {}; }                      // cómo se llama el jugador
+    virtual std::string fillText(const std::string& s) { return s; }      // &PCName; y otras marcas de los textos
+    virtual std::vector<Place> doors() { return {}; }
+    virtual bool targetAt(uint32_t ref, bool worldMap, float pos[3]) { (void)ref; (void)worldMap; (void)pos; return false; }
 };
 
 // Lo que los sistemas pueden preguntar al mundo (lo implementa GameWorld)

@@ -327,6 +327,9 @@ int sistemasCommand(int argc, char** argv) {
     cs.equipItem(P, F("PipBoy"), true, true);
     check("se abre el Pip-Boy", world.openPipBoy());
     screen("estado");
+    cs.closeMenu();
+    cs.openPauseMenu();
+    for (int i = 0; i < 8 && menu.screen().lines[size_t(menu.screen().selected)].text.compare(0, 7, "ESPERAR"); ++i) menu.input(MenuInput::Down);
     menu.input(MenuInput::Accept);
     check("esperar está ahí", menu.kind() == CharacterMenus::kWait);
     for (int i = 0; i < 4; ++i) menu.input(MenuInput::Right);

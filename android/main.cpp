@@ -2693,6 +2693,11 @@ void initSystems(App& app) {
     app.game.hooks.combat = app.combat.combat();
     app.game.hooks.race = &app.raceMenu;
     app.pip.character = app.character.get();
+    app.pip.data = app.gameData;
+    app.character->sceneTriangles = [&app](const float lo[3], const float hi[3], std::vector<f3::CollisionTri>& out) {
+        if (app.exterior.active()) app.exterior.trianglesIn(lo, hi, out);
+        else if (app.ready && app.loaded) app.loaded->collision.trianglesIn(lo, hi, out);
+    };
     app.pip.requestOpen = [&app]() {
         // true: ya está resuelto (abierto por el mundo, o no toca abrirlo porque hay otro menú delante)
         if (app.raceMenu.isOpen()) return true;

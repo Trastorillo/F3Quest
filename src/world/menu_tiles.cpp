@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -12,8 +13,8 @@
 namespace f3 {
 namespace {
 
-constexpr float kTrue = 2, kFalse = 1;  // como en los XML del juego
-bool truth(float v) { return v > 1.5f; }
+constexpr float kTrue = 1, kFalse = 0;  // como en los XML del juego (_scrollbar_vis: -1 si no se dice, 1 siempre)
+bool truth(float v) { return v != 0; }
 
 std::string lower(std::string s) {
     for (char& c : s)
@@ -115,9 +116,6 @@ void sample(const uint8_t* px, int w, int h, float x, float y, float out[4]) {
     }
 }
 
-// Color de interfaz del menú principal (ajuste del juego, no está en los XML)
-constexpr float kMainMenuColor[3] = {199, 255, 165};
-
 }  // namespace
 
 MenuTile* MenuTile::find(const std::string& wanted) {
@@ -193,10 +191,12 @@ MenuTile* MenuDoc::instance(const std::string& templ, MenuTile* parent) {
     auto it = templates_.find(templ);
     if (it == templates_.end() || it->second->kids.empty() || !parent) return nullptr;
     parent->kids.push_back(clone(*it->second->kids[0], parent));
+    changed();
     return parent->kids.back().get();
 }
 
 void MenuDoc::removeKids(MenuTile* p, const std::string& name) {
+    changed();
     p->kids.erase(std::remove_if(p->kids.begin(), p->kids.end(), [&](const auto& k) { return k->name == name; }), p->kids.end());
 }
 
@@ -206,14 +206,24 @@ void MenuDoc::set(MenuTile* t, const std::string& trait, const std::string& v) {
     MenuOp o;
     o.text = v;
     t->traits[trait] = o;
+    t->knownRound = 0;
 }
 
 MenuDoc::Value MenuDoc::literal(const std::string& s) const {
     static const std::map<std::string, float> kNames = {
         {"&true;", kTrue}, {"&false;", kFalse}, {"&xbox;", kFalse}, {"&xenon;", kFalse}, {"&console;", kFalse},
         {"&left;", 1.0f}, {"&center;", 2.0f}, {"&right;", 4.0f}, {"&scale;", -1.0f},
-        {"&nosystemcolor;", 0.0f}, {"&hudmain;", 1.0f}, {"&mainmenu;", 3.0f}};
+        {"&nosystemcolor;", 0.0f}, {"&hudmain;", 1.0f}, {"&pipboy;", 2.0f}, {"&mainmenu;", 3.0f},
+        {"&default_accept;", 21.0f}, {"&xbuttona;", 21.0f}, {"&xbuttonb;", 22.0f}, {"&xbuttonx;", 23.0f},
+        {"&xbuttony;", 24.0f}, {"&xbuttonlt;", 25.0f}, {"&xbuttonrt;", 26.0f}, {"&xbuttonlb;", 27.0f},
+        {"&xbuttonrb;", 28.0f}};
     Value v;
+    if (console_ && lower(s) == "&xbox;") { v.n = kTrue; return v; }
+    if (s.size() > 3 && s.compare(0, 2, "&-") == 0) {  // rótulo del programa (a alguno le falta el ; final)
+        v.str = true;
+        if (label) v.s = utf8ToCp1252(label(s.substr(2, s.size() - (s.back() == ';' ? 3 : 2))));
+        return v;
+    }
     auto it = kNames.find(lower(s));
     if (it != kNames.end()) { v.n = it->second; return v; }
     char* end = nullptr;
@@ -235,19 +245,31 @@ MenuTile* MenuDoc::source(MenuTile* t, const std::string& src) {
         if (fn == "io") return root_ && !root_->kids.empty() ? root_->kids[0].get() : nullptr;
         if (fn == "globals" || fn == "strings") return globals_ && !globals_->kids.empty() ? globals_->kids[0].get() : nullptr;
         MenuTile* in = fn == "sibling" ? up : fn == "child" ? t : nullptr;
+        if (in && arg.empty()) {  // sin nombre: el primer hijo, o el hermano de antes
+            if (fn == "child") return t->kids.empty() ? nullptr : t->kids[0].get();
+            MenuTile* before = nullptr;
+            for (auto& k : up->kids) {
+                if (k.get() == t) return before;
+                before = k.get();
+            }
+            return nullptr;
+        }
         if (in)
             for (auto& k : in->kids)
                 if (k->name == arg) return k.get();
         return nullptr;
     }
-    return root_ ? root_->find(src) : nullptr;
+    if (!memo_) return root_ ? root_->find(src) : nullptr;
+    auto it = byName_.find(src);
+    if (it == byName_.end()) it = byName_.emplace(src, root_ ? root_->find(src) : nullptr).first;
+    return it->second;
 }
 
 MenuDoc::Value MenuDoc::operand(MenuTile* t, const MenuOp& o) {
     if (!o.src.empty()) {
         if (lower(o.src) == "screen()") {
             Value v;
-            v.n = o.trait == "width" ? float(kW) : o.trait == "height" ? float(kH)
+            v.n = o.trait == "width" ? float(w_) : o.trait == "height" ? float(h_)
                 : o.trait == "cropx" || o.trait == "cropy" ? 15.0f : o.trait == "resolutionconverter" ? 1.0f : 0.0f;
             return v;
         }
@@ -257,14 +279,24 @@ MenuDoc::Value MenuDoc::operand(MenuTile* t, const MenuOp& o) {
     if (o.sub.empty()) return literal(o.text);
     Value v;
     for (const MenuOp& k : o.sub) {
+        // copy de un rasgo que acaba en "_": se le pone detrás el número que hay (_filename_ -> _filename_1)
+        if (k.op == "copy" && !k.src.empty() && !k.trait.empty() && k.trait.back() == '_') {
+            MenuTile* from = source(t, k.src);
+            v = from ? trait(from, k.trait + std::to_string(int(v.n))) : Value{};
+            continue;
+        }
         const Value x = operand(t, k);
         const std::string& p = k.op;
         auto yes = [](bool b) { return b ? kTrue : kFalse; };
-        if (p == "copy") { v = x; continue; }
+        if (p == "copy" || p == "ref") { v = x; continue; }
         if (p == "add") v.n += x.n;
         else if (p == "sub") v.n -= x.n;
         else if (p == "mul" || p == "mult") v.n *= x.n;
         else if (p == "div") v.n = x.n != 0 ? v.n / x.n : 0;
+        else if (p == "mod") v.n = x.n != 0 ? std::fmod(v.n, x.n) : 0;
+        else if (p == "floor") v.n = std::floor(v.n);
+        else if (p == "ceil") v.n = std::ceil(v.n);
+        else if (p == "abs") v.n = std::fabs(v.n);
         else if (p == "min") v.n = std::min(v.n, x.n);
         else if (p == "max") v.n = std::max(v.n, x.n);
         else if (p == "gt") v.n = yes(v.n > x.n);
@@ -284,16 +316,29 @@ MenuDoc::Value MenuDoc::operand(MenuTile* t, const MenuOp& o) {
 
 MenuDoc::Value MenuDoc::trait(MenuTile* t, const std::string& name) {
     Value v;
-    if (name == "filewidth" || name == "fileheight") {
-        if (const Image* i = texture(string(t, "filename"))) v.n = float(name == "filewidth" ? i->width : i->height);
-        return v;
+    if (memo_) {
+        if (t->knownRound != round_) t->known.clear(), t->knownRound = round_;
+        else if (auto k = t->known.find(name); k != t->known.end()) {
+            v.n = k->second.n, v.s = k->second.s, v.str = k->second.str;
+            return v;
+        }
     }
     auto it = t->traits.find(name);
-    if (it == t->traits.end()) {
+    const bool given = it != t->traits.end();
+    if (!given && (name == "filewidth" || name == "fileheight")) {
+        if (const Image* i = texture(string(t, "filename"))) v.n = float(name == "filewidth" ? i->width : i->height);
+        if (const float z = t->traits.count("zoom") ? number(t, "zoom") : 0; z > 0) v.n *= z / 100;  // ya ampliada
+        return v;
+    }
+    if (!given) {
         if (t->type == "text" && (name == "width" || name == "height")) {
-            const int f = int(number(t, "font"));
-            v.n = name == "width" ? textWidth(f, string(t, "string")) : lineHeight(f);
-        } else if (name == "visible") v.n = kTrue;
+            const int f = int(number(t, "font")) ? int(number(t, "font")) : 2;
+            const std::vector<std::string> all = lines(f, string(t, "string"), number(t, "wrapwidth"));
+            if (name == "height") v.n = lineHeight(f) * float(std::max<size_t>(1, all.size()));
+            else
+                for (const std::string& l : all) v.n = std::max(v.n, textWidth(f, l));
+        } else if (name == "childcount") v.n = float(t->kids.size());
+        else if (name == "visible") v.n = kTrue;
         else if (name == "alpha" || name == "brightness") v.n = 255;
         else if (name == "zoom") v.n = 100;
         else if (name == "systemcolor" && t->parent) return trait(t->parent, name);  // sin color propio, el del padre
@@ -304,11 +349,67 @@ MenuDoc::Value MenuDoc::trait(MenuTile* t, const std::string& name) {
     busy = 1;
     v = operand(t, it->second);
     busy = 0;
+    if (memo_) t->known[name] = {v.n, v.s, v.str};
     return v;
 }
 
 float MenuDoc::number(MenuTile* t, const std::string& n) { return t ? trait(t, n).n : 0; }
-std::string MenuDoc::string(MenuTile* t, const std::string& n) { return t ? trait(t, n).s : std::string(); }
+std::string MenuDoc::string(MenuTile* t, const std::string& n) {
+    if (!t) return {};
+    const Value v = trait(t, n);
+    if (v.str || !v.s.empty() || t->type != "text" || !t->traits.count(n)) return v.s;
+    if (v.n == 0 && t->traits[n].sub.empty() && t->traits[n].src.empty() && t->traits[n].text.empty()) return {};
+    char b[32];  // un número enseñado como texto
+    std::snprintf(b, sizeof b, "%.0f", v.n);
+    return b;
+}
+
+void MenuDoc::putTexture(const std::string& name, int w, int h, std::vector<uint8_t> rgba) {
+    Image& i = images_[name];
+    i.width = w, i.height = h, i.rgba = std::move(rgba);
+    changed();
+}
+
+// Atlas de los menús: muchos dibujos pequeños están juntos en una textura; el .tai dice dónde
+void MenuDoc::readAtlas() {
+    atlasRead_ = true;
+    std::vector<uint8_t> b;
+    if (!data_.read("textures\\interface\\interfaceshared.tai", b)) return;
+    const std::string all(b.begin(), b.end());
+    for (size_t a = 0; a < all.size();) {
+        size_t e = all.find('\n', a);
+        if (e == std::string::npos) e = all.size();
+        char name[128], file[128];
+        int n;
+        float u = 0, v = 0, w0 = 0, w = 0, h = 0;
+        if (all[a] != '#' && std::sscanf(all.substr(a, e - a).c_str(), "%127s %127[^,], %d, 2D, %f, %f, %f, %f, %f", name, file, &n, &u, &v, &w0, &w, &h) == 8)
+            atlas_[lower(name)] = {lower(file), u, v, w, h};
+        a = e + 1;
+    }
+}
+
+std::vector<std::string> MenuDoc::lines(int id, const std::string& s, float width) {
+    std::vector<std::string> out;
+    for (size_t a = 0; a <= s.size();) {
+        size_t e = s.find('\n', a);
+        if (e == std::string::npos) e = s.size();
+        std::string part = s.substr(a, e - a);
+        if (!part.empty() && part.back() == '\r') part.pop_back();
+        a = e + 1;
+        if (width <= 0) { out.push_back(part); continue; }
+        std::string line;
+        for (size_t i = 0; i < part.size();) {
+            size_t sp = part.find(' ', i);
+            if (sp == std::string::npos) sp = part.size();
+            const std::string word = part.substr(i, sp - i);
+            if (!line.empty() && textWidth(id, line + " " + word) > width) out.push_back(line), line = word;
+            else line += (line.empty() ? "" : " ") + word;
+            i = sp + 1;
+        }
+        out.push_back(line);
+    }
+    return out;
+}
 
 const Image* MenuDoc::texture(const std::string& file) {
     if (file.empty()) return nullptr;
@@ -317,7 +418,21 @@ const Image* MenuDoc::texture(const std::string& file) {
         std::vector<uint8_t> b;
         Image img;
         const std::string path = lower(file).rfind("textures\\", 0) == 0 ? file : "textures\\" + file;
-        if (!data_.read(path, b) || !decodeDds(b.data(), b.size(), img, 1024)) img = Image{};
+        if (!atlasRead_) readAtlas();
+        const std::string base = lower(file.substr(file.find_last_of('\\') + 1));
+        if (auto p = data_.exists(path) ? atlas_.end() : atlas_.find(base); p != atlas_.end()) {
+            const Piece at = p->second;
+            const Image* whole = texture("interface\\" + at.file);
+            if (whole) {
+                const int x0 = int(at.u * float(whole->width)), y0 = int(at.v * float(whole->height));
+                img.width = std::max(1, int(std::lround(at.w * float(whole->width)))), img.height = std::max(1, int(std::lround(at.h * float(whole->height))));
+                img.rgba.resize(size_t(img.width) * size_t(img.height) * 4);
+                for (int y = 0; y < img.height; ++y)
+                    for (int x = 0; x < img.width; ++x)
+                        std::memcpy(&img.rgba[(size_t(y) * size_t(img.width) + size_t(x)) * 4],
+                                    &whole->rgba[(size_t(std::min(y0 + y, whole->height - 1)) * size_t(whole->width) + size_t(std::min(x0 + x, whole->width - 1))) * 4], 4);
+            }
+        } else if (!data_.read(path, b) || !decodeDds(b.data(), b.size(), img, 1024)) img = Image{};
         it = images_.emplace(file, std::move(img)).first;
     }
     return it->second.rgba.empty() ? nullptr : &it->second;
@@ -348,8 +463,10 @@ const MenuDoc::Font* MenuDoc::font(int id) {
         float v[14];
         std::memcpy(v, fnt.data() + 296 + c * 56, sizeof v);
         f->g[c] = {v[1], v[2], v[7], v[8], v[9], v[10], v[11], v[12], v[13]};
-        f->ascent = std::max(f->ascent, v[13]);
     }
+    // Los menús dan la altura contando con que la línea base queda bajo "y" lo que mide una minúscula: así salen centrados
+    // los textos en sus recuadros (text_box.xml, listas)
+    f->ascent = f->g['x'].ascent;
     slot = std::move(f);
     return slot.get();
 }
@@ -363,36 +480,39 @@ float MenuDoc::textWidth(int id, const std::string& s) {
 }
 float MenuDoc::lineHeight(int id) { const Font* f = font(id); return f ? f->height : 0; }
 
-void MenuDoc::text(std::vector<uint8_t>& out, const Font& f, float x, float y, const std::string& s, const float rgb[3], float a) {
+void MenuDoc::text(std::vector<uint8_t>& out, const Font& f, float x, float y, const std::string& s, const float rgb[3], float a,
+                   const Clip& clip) {
+    x = std::round(x), y = std::round(y);  // letras nítidas
     for (char ch : s) {
         const Glyph& g = f.g[uint8_t(ch)];
         x += g.left;
+        if (g.w <= 0 || g.h <= 0) { x += g.w + g.right; continue; }
         const float top = y + f.ascent - g.ascent;
-        for (int py = std::max(0, int(top)); py < std::min(float(kH), top + g.h); ++py)
-            for (int px = std::max(0, int(x)); px < std::min(float(kW), x + g.w); ++px) {
+        for (int py = int(std::max(clip.y0, std::floor(top))); py < std::min(clip.y1, top + g.h); ++py)
+            for (int px = int(std::max(clip.x0, std::floor(x))); px < std::min(clip.x1, x + g.w); ++px) {
                 const float tx = (px + 0.5f - x) / g.w, ty = (py + 0.5f - top) / g.h;
                 if (tx < 0 || ty < 0 || tx > 1 || ty > 1) continue;
                 float c[4];
                 sample(f.px.data(), f.w, f.h, (g.u0 + (g.u1 - g.u0) * tx) * f.w, (g.v0 + (g.v1 - g.v0) * ty) * f.h, c);
                 const float col[3] = {c[0] * rgb[0] / 255, c[1] * rgb[1] / 255, c[2] * rgb[2] / 255};
-                blend(&out[(size_t(py) * kW + px) * 4], col, c[3] / 255 * a);
+                blend(&out[(size_t(py) * size_t(w_) + size_t(px)) * 4], col, c[3] / 255 * a);
             }
         x += g.w + g.right;
     }
 }
 
 void MenuDoc::drawText(std::vector<uint8_t>& out, int id, float x, float y, const std::string& s) {
-    if (const Font* f = font(id)) text(out, *f, x, y, s, kMainMenuColor, 1);
+    if (const Font* f = font(id)) text(out, *f, x, y, s, color_, 1, {0, 0, float(w_), float(h_)});
 }
 
 bool MenuDoc::drawTexture(std::vector<uint8_t>& out, const std::string& path) {
     const Image* i = texture(path);
     if (!i) return false;
-    for (int y = 0; y < kH; ++y)
-        for (int x = 0; x < kW; ++x) {
+    for (int y = 0; y < h_; ++y)
+        for (int x = 0; x < w_; ++x) {
             float c[4];
-            sample(i->rgba.data(), i->width, i->height, (x + 0.5f) * i->width / kW, (y + 0.5f) * i->height / kH, c);
-            blend(&out[(size_t(y) * kW + x) * 4], c, c[3] / 255);
+            sample(i->rgba.data(), i->width, i->height, (x + 0.5f) * i->width / w_, (y + 0.5f) * i->height / h_, c);
+            blend(&out[(size_t(y) * size_t(w_) + size_t(x)) * 4], c, c[3] / 255);
         }
     // Son grandes (4 MB) y hay decenas: solo se guarda la última
     if (lastFull_ != path) images_.erase(lastFull_), lastFull_ = path;
@@ -400,56 +520,93 @@ bool MenuDoc::drawTexture(std::vector<uint8_t>& out, const std::string& path) {
 }
 
 void MenuDoc::draw(std::vector<uint8_t>& out) {
-    struct Item { MenuTile* t; float x, y, depth; };
+    struct Item { MenuTile* t; float x, y, depth; Clip clip; };
     std::vector<Item> list;
+    changed();
+    memo_ = true;
+    byName_.clear();
     struct Walk {
         MenuDoc& d;
         std::vector<Item>& list;
-        void run(MenuTile* t, float ox, float oy, float depth) {
+        void run(MenuTile* t, float ox, float oy, float depth, Clip clip) {
             if (!truth(d.number(t, "visible"))) return;
             const float x = ox + d.number(t, "x"), y = oy + d.number(t, "y");
             depth += d.number(t, "depth");
-            if (t->type == "image" || t->type == "text") list.push_back({t, x, y, depth});
+            // Rectángulos: con dibujo propio, o lisos si traen brillo (el fondo de lo elegido)
+            const bool box = t->type == "rect" || t->type == "hotrect";
+            if (t->type == "image" || t->type == "text" || (box && (t->traits.count("filename") || t->traits.count("brightness"))))
+                list.push_back({t, x, y, depth, clip});
+            if (truth(d.number(t, "clipwindow"))) {
+                clip.x0 = std::max(clip.x0, x), clip.x1 = std::min(clip.x1, x + d.number(t, "width"));
+                clip.y0 = std::max(clip.y0, y), clip.y1 = std::min(clip.y1, y + d.number(t, "height"));
+            }
             const bool locus = truth(d.number(t, "locus"));  // sin locus, los hijos cuelgan del origen de arriba
-            for (auto& k : t->kids) run(k.get(), locus ? x : ox, locus ? y : oy, depth);
+            for (auto& k : t->kids) run(k.get(), locus ? x : ox, locus ? y : oy, depth, clip);
         }
     };
     if (root_)
-        for (auto& k : root_->kids) Walk{*this, list}.run(k.get(), 0, 0, 0);
+        for (auto& k : root_->kids) Walk{*this, list}.run(k.get(), 0, 0, 0, {0, 0, float(w_), float(h_)});
     std::stable_sort(list.begin(), list.end(), [](const Item& a, const Item& b) { return a.depth < b.depth; });
     for (const Item& it : list) {
         const float alpha = number(it.t, "alpha") / 255;
         if (alpha <= 0) continue;
         const float light = number(it.t, "brightness") / 255;
         float rgb[3] = {255, 255, 255};
-        if (number(it.t, "systemcolor") != 0) std::memcpy(rgb, kMainMenuColor, sizeof rgb);
+        if (number(it.t, "systemcolor") != 0) std::memcpy(rgb, color_, sizeof rgb);
         if (it.t->type == "text") {
-            const Font* f = font(int(number(it.t, "font")));
+            const int id = int(number(it.t, "font")) ? int(number(it.t, "font")) : 2;
+            const Font* f = font(id);
             if (!f) continue;
-            const std::string s = string(it.t, "string");
-            const float j = number(it.t, "justify"), w = textWidth(int(number(it.t, "font")), s);
-            text(out, *f, it.x - (j == 2 ? w / 2 : j == 4 ? w : 0), it.y, s, rgb, alpha);
+            const float j = number(it.t, "justify");
+            float y = it.y;
+            for (float& c : rgb) c *= light;
+            for (const std::string& s : lines(id, string(it.t, "string"), number(it.t, "wrapwidth"))) {
+                const float w = j == 2 || j == 4 ? textWidth(id, s) : 0;
+                // Las mayúsculas asoman un poco por encima de "y": no se recortan si la línea empieza dentro
+                Clip c = it.clip;
+                if (y >= c.y0) c.y0 = std::max(0.0f, c.y0 - f->height / 3);
+                if (y < it.clip.y1 && y + f->height > it.clip.y0) text(out, *f, it.x - (j == 2 ? w / 2 : w), y, s, rgb, alpha, c);
+                y += f->height;
+            }
             continue;
         }
         const std::string file = string(it.t, "filename");
-        const Image* img = texture(file);
-        const bool solid = !img && lower(file).find("solid.dds") != std::string::npos;  // en un atlas: blanco liso
+        const bool plain = it.t->type != "image" && !it.t->traits.count("filename");
+        const bool solid = plain || lower(file).find("solid.dds") != std::string::npos;  // blanco liso
+        const Image* img = solid ? nullptr : texture(file);
         if (!img && !solid) continue;
         const float w = number(it.t, "width"), h = number(it.t, "height"), zoom = number(it.t, "zoom") / 100;
-        for (int y = std::max(0, int(std::lround(it.y))); y < std::min(kH, int(std::lround(it.y + h))); ++y)
-            for (int x = std::max(0, int(std::lround(it.x))); x < std::min(kW, int(std::lround(it.x + w))); ++x) {
+        if (w <= 0 || h <= 0) continue;
+        const bool tile = number(it.t, "tile") != 0;
+        const float cx = number(it.t, "cropx"), cy = number(it.t, "cropy");
+        // Giro (la flecha del jugador), en grados y en el sentido del reloj, alrededor de su eje
+        const float turn = number(it.t, "rotateangle") * 0.01745329f, co = std::cos(turn), si = std::sin(turn);
+        const float ax = number(it.t, "rotateaxisx"), ay = number(it.t, "rotateaxisy");
+        const float grow = turn != 0 ? std::max(w, h) : 0;
+        const int x0 = int(std::lround(std::max(it.clip.x0, it.x - grow))), x1 = int(std::lround(std::min(it.clip.x1, it.x + w + grow)));
+        const int y0 = int(std::lround(std::max(it.clip.y0, it.y - grow))), y1 = int(std::lround(std::min(it.clip.y1, it.y + h + grow)));
+        for (int y = std::max(0, y0); y < std::min(h_, y1); ++y)
+            for (int x = std::max(0, x0); x < std::min(w_, x1); ++x) {
                 float c[4] = {255, 255, 255, 255};
+                float u = float(x) + 0.5f - it.x, v = float(y) + 0.5f - it.y;
+                if (turn != 0) {
+                    const float dx = u - ax, dy = v - ay;
+                    u = ax + dx * co + dy * si, v = ay - dx * si + dy * co;
+                    if (u < 0 || v < 0 || u > w || v > h) continue;
+                }
                 if (img) {
-                    float u = (x + 0.5f - it.x), v = (y + 0.5f - it.y);
-                    if (zoom > 0) u /= zoom, v /= zoom;
-                    else u *= img->width / w, v *= img->height / h;
-                    if (u > img->width || v > img->height) continue;
+                    u += cx, v += cy;
+                    if (tile) u = std::fmod(u, float(img->width)), v = std::fmod(v, float(img->height));
+                    else if (zoom > 0) u /= zoom, v /= zoom;
+                    else u *= float(img->width) / w, v *= float(img->height) / h;
+                    if (u > float(img->width) || v > float(img->height)) continue;
                     sample(img->rgba.data(), img->width, img->height, u, v, c);
                 }
                 const float col[3] = {c[0] * rgb[0] / 255 * light, c[1] * rgb[1] / 255 * light, c[2] * rgb[2] / 255 * light};
-                blend(&out[(size_t(y) * kW + x) * 4], col, c[3] / 255 * alpha);
+                blend(&out[(size_t(y) * size_t(w_) + size_t(x)) * 4], col, c[3] / 255 * alpha);
             }
     }
+    memo_ = false;
 }
 
 void StartMenuView::render(const State& s, std::vector<uint8_t>& out) {

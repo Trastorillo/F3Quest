@@ -344,6 +344,12 @@ public:
     // WorldServices
     std::vector<Place> places() override;
     bool playerOnMap(float pos[3], float& yaw) override;
+    uint32_t mapWorld() override;
+    std::string placeOf(uint32_t cell) override { return placeName(cell); }
+    std::string playerTitle() override { return playerName_; }
+    std::string fillText(const std::string& s) override { return expandText(s); }
+    std::vector<Place> doors() override;
+    bool targetAt(uint32_t ref, bool worldMap, float pos[3]) override;
     void passHours(double hours, bool sleeping) override;
     std::string clock() override;
     std::vector<Station> stations() override;
@@ -703,6 +709,10 @@ private:
     void readMarker(uint32_t ref, MapMarker& out);
     std::unordered_map<uint32_t, std::map<uint32_t, int>> factionRelations_;  // FACT XNAM
     std::map<uint32_t, std::vector<uint32_t>> markersOf_;  // mundo -> marcadores
+    struct MapSpace { uint32_t root = 0; float scale = 1, x = 0, y = 0; };
+    std::unordered_map<uint32_t, MapSpace> mapSpaces_;
+    const MapSpace& mapSpace(uint32_t world);           // en qué mapa sale un mundo y cómo cae sobre él
+    void onMap(uint32_t world, float pos[3]);           // de coordenadas del mundo a las de su mapa
     uint32_t zoneOf(const RefState& s);
     bool take(uint32_t id);
     bool tryLock(uint32_t id);

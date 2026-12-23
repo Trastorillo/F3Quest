@@ -8,6 +8,9 @@
 
 #include "world/char_menus.h"
 #include "world/character.h"
+#include "world/collision.h"
+#include "world/esm_text.h"
+#include "world/pipboy_view.h"
 
 namespace f3 {
 namespace {
@@ -122,6 +125,11 @@ void CharacterMenus::openMap() {
     touch();
 }
 
+uint32_t CharacterMenus::aid(const char* edid) const {
+    const Record* r = cs_.esm().byEditorId(edid);
+    return r && cs_.playerInventory().count(r->formId) ? r->formId : 0;
+}
+
 void CharacterMenus::openDeath() { start(kDeath, 0); }
 void CharacterMenus::openPause() { start(kPause, 0); }
 void CharacterMenus::openChoice() { start(kChoice, 0); }
@@ -139,44 +147,16 @@ bool CharacterMenus::inputPlayer(MenuInput in, const Row* row) {
             sel_ = itemSel_;
             if (row->index == 0) cs_.useItem(form);
             else if (row->index == 1) cs_.repairOwn(form);
-            else cs_.dropItem(form);
+            else cs_.dropItem(form, dropCount_);
             clampSelection();
+        } else if ((left || right) && row && row->index == 2) {  // cuántos se sueltan; con muchos, de diez en diez
+            const int have = cs_.playerInventory().count(item_), step = have > 50 ? 10 : 1;
+            dropCount_ = std::clamp(dropCount_ + (right ? step : -step), 1, std::max(1, have));
         }
         return true;
     }
     switch (kind_) {
-        case kPipBoy: {
-            if (in == MenuInput::Alt && row && row->kind == kRowItem) {
-                itemSel_ = sel_;
-                item_ = row->id;
-                sel_ = 0;
-                return true;
-            }
-            if (!ok || !row) return false;
-            WorldServices* w = world();
-            if (row->kind == kRowWait) {
-                std::string why;
-                if (w && w->canWait(&why)) openWait(false);
-                else cs_.tell(why.empty() ? "Ahora no puedes esperar" : why);
-                return true;
-            }
-            if (row->kind == kRowPlace && w) {
-                std::string why;
-                if (!row->index) cs_.tell("Aún no has estado allí");
-                else if (!w->canFastTravel(&why)) cs_.tell(why);
-                else {
-                    const uint32_t place = row->id;
-                    cs_.closeMenu();
-                    w->fastTravel(place);
-                }
-                return true;
-            }
-            if (row->kind == kRowStation && w) {
-                w->tune(row->id == w->station() ? 0 : row->id);
-                return true;
-            }
-            return false;
-        }
+        case kPipBoy: return false;
         case kLevelUp: {
             if (step_ == 0) {
                 int used = 0;
@@ -256,6 +236,98 @@ bool CharacterMenus::inputPlayer(MenuInput in, const Row* row) {
     }
 }
 
+// Lo propio del Pip-Boy. true: atendido (lo demás, elegir y cambiar de página, es lo de siempre)
+bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
+    const bool ok = in == MenuInput::Accept, alt = in == MenuInput::Alt;
+    const int sub = subtab_[tab_];
+    WorldServices* w = world();
+    if (reading_) {
+        if (in == MenuInput::Up) scroll_ = std::max(0, std::min(scroll_, textEnd_) - 3);
+        else if (in == MenuInput::Down) scroll_ = std::min(scroll_ + 3, std::max(0, textEnd_));
+        else if (ok || in == MenuInput::Back) reading_ = false, scroll_ = 0;
+        else reading_ = false, scroll_ = 0;
+        if (in == MenuInput::Up || in == MenuInput::Down || ok || in == MenuInput::Back) return true;
+    }
+    if (travel_) {  // ¿seguro?
+        const uint32_t place = travel_;
+        travel_ = 0;
+        if (in == MenuInput::Back) return true;
+        if (ok && row && row->id == place && w) {
+            cs_.closeMenu();
+            w->fastTravel(place);
+            return true;
+        }
+    }
+    if (tab_ == 1) {
+        if (!alt || !row || row->kind != kRowItem) return false;
+        itemSel_ = sel_;
+        item_ = row->id;
+        dropCount_ = 1;
+        if (const ItemInfo* i = cs_.items().item(item_); i && (i->kind == ItemKind::Ammo || item_ == CharacterSystem::kCaps))
+            dropCount_ = cs_.playerInventory().count(item_);
+        sel_ = 0;
+        return true;
+    }
+    if (tab_ == 0) {
+        if (!row || (!ok && !alt)) return false;
+        if (row->kind == kRowCondition) {
+            const char* what = ok && row->index == 0 ? "Stimpak" : ok && row->index == 1 ? "RadAway" : alt && row->index == 1 ? "RadX" : nullptr;
+            if (!what) return true;
+            if (const uint32_t form = aid(what)) cs_.useItem(form);
+            else cs_.tell("No te queda ninguno");
+            return true;
+        }
+        if (ok && sub != kSubGeneral) reading_ = true, scroll_ = 0;  // descripción larga
+        return true;
+    }
+    switch (sub) {
+        case kSubLocal:
+        case kSubMap:
+            if (alt) {
+                zoom_ = (zoom_ + 1) % 3;
+                return true;
+            }
+            if (!ok || !row || sub == kSubLocal || row->kind != kRowPlace || !w) return ok;
+            {
+                std::string why;
+                if (!row->index) cs_.tell("Aún no has estado allí");
+                else if (!w->canFastTravel(&why)) cs_.tell(why);
+                else travel_ = row->id;  // la segunda pulsación lo confirma
+            }
+            return true;
+        case kSubQuests:
+            if (alt && row && row->kind == kRowQuest) {  // dónde es: en el mapa, con su primer objetivo elegido
+                if (questFinished(row->id)) return true;
+                activeQuest_ = row->id;
+                subtab_[2] = kSubMap;
+                sel_ = 0;
+                MenuScreen s;
+                std::vector<Row> rows;
+                build(s, &rows);
+                for (size_t i = 0; i < rows.size(); ++i)
+                    if (rows[i].kind == kRowTarget) {
+                        sel_ = int(i);
+                        break;
+                    }
+                return true;
+            }
+            return false;
+        case kSubNotes:
+            if (ok && row && row->kind == kRowNote && !cs_.notePlayable(row->id)) {
+                reading_ = true, scroll_ = 0;
+                return true;
+            }
+            return false;
+        case kSubRadio:
+            if (ok && row && row->kind == kRowStation && w) {
+                w->tune(row->id == w->station() ? 0 : row->id);
+                return true;
+            }
+            return false;
+        default: return false;
+    }
+}
+
 // Muerte y pausa: seguir, guardar, cargar una partida de la lista o, si no hay ninguna, seguir con vida
 void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
     if (in == MenuInput::Back) {
@@ -265,6 +337,13 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
     if (in != MenuInput::Accept || !row) return;
     switch (row->kind) {
         case kRowResume: cs_.closeMenu(); break;
+        case kRowWait: {
+            WorldServices* w = world();
+            std::string why;
+            if (w && w->canWait(&why)) openWait(false);
+            else cs_.tell(why.empty() ? "Ahora no puedes esperar" : why);
+            break;
+        }
         case kRowPosture:
             cs_.closeMenu();
             cs_.saves.toggleSeated();
@@ -366,7 +445,8 @@ bool CharacterMenus::buildPlayer(MenuScreen& s, std::vector<Row>* rows) const {
             ADD_ROW(fix, (Row{kRowItem, item_, 1}));
         }
         if (!in->quest) {
-            MenuLine drop{"SOLTAR", ""};
+            const int have = cs_.playerInventory().count(item_);
+            MenuLine drop{"SOLTAR", have > 1 ? "< " + pad(std::min(dropCount_, have)) + " DE " + pad(have) + " >" : ""};
             ADD_ROW(drop, (Row{kRowItem, item_, 2}));
         }
         s.footer = "A: ELEGIR   B: VOLVER";
@@ -469,6 +549,7 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     s.title = dead ? "HAS MUERTO" : "PAUSA";
     if (!dead) ADD_ROW((MenuLine{"CONTINUAR", ""}), (Row{kRowResume, 0, 0}));
     if (!dead && cs_.saves.save) ADD_ROW((MenuLine{"GUARDAR LA PARTIDA", ""}), (Row{kRowSave, 0, 0}));
+    if (!dead && world()) ADD_ROW((MenuLine{"ESPERAR...", world()->clock()}), (Row{kRowWait, 0, 0}));
     if (!dead && cs_.saves.toggleSeated)
         ADD_ROW((MenuLine{"JUGAR", cs_.saves.seated && cs_.saves.seated() ? "SENTADO" : "DE PIE"}), (Row{kRowPosture, 0, 0}));
     std::vector<std::pair<std::string, std::string>> all;
@@ -521,11 +602,6 @@ void CharacterMenus::buildLevel(MenuScreen& s, std::vector<Row>* rows) const {
 // Las páginas nuevas del Pip-Boy. true: es una de ellas
 bool CharacterMenus::buildPages(MenuScreen& s, std::vector<Row>* rows) const {
     const int sub = subtab_[tab_];
-    if (tab_ == 0 && sub == kSubEffects) {
-        for (const auto& [name, what] : cs_.effectList()) ADD_ROW((MenuLine{name, what}), (Row{kRowInfo, 0, 0}));
-        if (s.lines.empty()) s.lines.push_back({"(NADA TE AFECTA)", "", false});
-        return true;
-    }
     if (tab_ == 0 && sub == kSubPerks) {
         int k = 0;
         for (const auto& [id, rank] : cs_.perkRanks()) {
@@ -550,25 +626,105 @@ bool CharacterMenus::buildPages(MenuScreen& s, std::vector<Row>* rows) const {
         return true;
     }
     if (tab_ == 2 && sub == kSubMap) {
-        std::vector<WorldServices::Place> all = w ? w->places() : std::vector<WorldServices::Place>{};
-        float me[3] = {0, 0, 0}, yaw = 0;
-        if (w) w->playerOnMap(me, yaw);
-        auto far = [&](const WorldServices::Place& p) { return std::hypot(p.pos[0] - me[0], p.pos[1] - me[1]); };
-        std::sort(all.begin(), all.end(), [&](const auto& a, const auto& b) { return far(a) < far(b); });
-        for (size_t i = 0; i < all.size(); ++i) {
-            MenuLine l{all[i].name, pad(int(far(all[i]) / 70 + 0.5f)) + " m"};  // 70 unidades ~ 1 m
-            l.dim = all[i].state < 2;
-            ADD_ROW(l, (Row{kRowPlace, all[i].ref, all[i].state == 2 ? 1 : 0}));
-            s.map.push_back({all[i].pos[0], all[i].pos[1], int(i) == sel_ ? 2 : all[i].state == 2 ? 1 : 0});
-        }
-        // Objetivos de la misión activa (fuera, los que están en el exterior; dentro, los de este interior)
-        for (const auto& [text, pos] : questMarkers()) s.map.push_back({pos[0], pos[1], 4});
-        if (w) s.map.push_back({me[0], me[1], 3, yaw});
-        if (s.lines.empty()) s.lines.push_back({"(NADA DESCUBIERTO)", "", false});
-        s.footer = "A: VIAJAR   B: CERRAR";
+        buildMap(s, rows);
+        return true;
+    }
+    if (tab_ == 2 && sub == kSubLocal) {
+        buildLocal(s, rows);
         return true;
     }
     return false;
+}
+
+// Objetivos pendientes de la misión activa, donde se señalan en el mapa grande o en el local
+std::vector<MapDot> CharacterMenus::questDots(bool worldMap) const {
+    std::vector<MapDot> out;
+    const uint32_t q = activeQuest();
+    const QuestDb* qdb = cs_.questDb();
+    const auto* shown = cs_.objectivesShown();
+    const auto* done = cs_.objectivesDone();
+    WorldServices* w = world();
+    if (!q || !qdb || !shown || !w) return out;
+    auto qi = qdb->quests.find(q);
+    if (qi == qdb->quests.end()) return out;
+    for (const QuestObjective& o : qi->second.objectives) {
+        const std::pair<uint32_t, uint32_t> key{q, uint32_t(o.index)};
+        if (!shown->count(key) || (done && done->count(key))) continue;
+        for (const QuestTarget& t : o.targets) {
+            if (!t.conditions.empty() && !cs_.query->conditions(t.conditions, t.ref, 0)) continue;
+            float p[3];
+            if (!w->targetAt(t.ref, worldMap, p)) continue;
+            MapDot d;
+            d.x = p[0], d.y = p[1], d.kind = 4;
+            d.name = cp1252ToUtf8(reinterpret_cast<const uint8_t*>(o.text.data()), o.text.size());
+            out.push_back(std::move(d));
+        }
+    }
+    return out;
+}
+
+// Listas de los mapas: el jugador, los objetivos y los sitios (o las puertas), del más cercano al más lejano
+void CharacterMenus::buildMap(MenuScreen& s, std::vector<Row>* rows) const {
+    WorldServices* w = world();
+    float me[3] = {0, 0, 0}, yaw = 0;
+    if (w) w->playerOnMap(me, yaw);
+    auto far = [&](float x, float y) { return std::hypot(x - me[0], y - me[1]); };
+    auto add = [&](MapDot d, const Row& row) {
+        MenuLine l{d.name, d.kind == 3 ? "" : pad(int(far(d.x, d.y) / 70 + 0.5f)) + " m"};  // 70 unidades ~ 1 m
+        l.dim = !d.known;
+        l.mark = d.kind == 4;
+        d.row = int(s.lines.size());
+        if (d.row == sel_ && d.kind < 2) d.kind = 2;
+        ADD_ROW(l, row);
+        s.map.push_back(std::move(d));
+    };
+    if (w) {
+        MapDot d;
+        d.x = me[0], d.y = me[1], d.kind = 3, d.yaw = yaw, d.name = "Estás aquí";
+        add(d, Row{kRowInfo, 0, 0});
+        for (const MapDot& t : questDots(true)) add(t, Row{kRowTarget, 0, 0});
+        std::vector<WorldServices::Place> all = w->places();
+        std::sort(all.begin(), all.end(), [&](const auto& a, const auto& b) { return far(a.pos[0], a.pos[1]) < far(b.pos[0], b.pos[1]); });
+        for (const WorldServices::Place& p : all) {
+            MapDot m;
+            m.x = p.pos[0], m.y = p.pos[1], m.kind = p.state == 2 ? 1 : 0, m.known = p.state == 2, m.type = p.type, m.name = p.name;
+            add(m, Row{kRowPlace, p.ref, p.state == 2 ? 1 : 0});
+        }
+    }
+    if (s.lines.empty()) s.lines.push_back({"(SIN MAPA)", "", false});
+    s.footer = travel_ ? "A: CONFIRMAR EL VIAJE   B: NO" : "A: VIAJAR   Y: AMPLIAR   B: CERRAR";
+}
+
+void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
+    WorldServices* w = world();
+    float me[3] = {0, 0, 0}, yaw = 0, on[3];
+    if (!w || !cs_.query->refPos(CharacterSystem::kPlayerRef, me)) {
+        s.lines.push_back({"(SIN MAPA)", "", false});
+        return;
+    }
+    w->playerOnMap(on, yaw);
+    auto add = [&](MapDot d, int kind) {
+        const float far = std::hypot(d.x - me[0], d.y - me[1]);
+        MenuLine l{d.name, d.kind == 3 ? "" : pad(int(far / 70 + 0.5f)) + " m"};
+        l.mark = d.kind == 4;
+        d.row = int(s.lines.size());
+        ADD_ROW(l, (Row{kind, 0, 0}));
+        s.map.push_back(std::move(d));
+    };
+    MapDot d;
+    d.x = me[0], d.y = me[1], d.kind = 3, d.yaw = yaw, d.name = "Estás aquí";
+    add(d, kRowInfo);
+    for (const MapDot& t : questDots(false)) add(t, kRowTarget);
+    std::vector<WorldServices::Place> all = w->doors();
+    auto far = [&](const WorldServices::Place& p) { return std::hypot(p.pos[0] - me[0], p.pos[1] - me[1]); };
+    std::sort(all.begin(), all.end(), [&](const auto& a, const auto& b) { return far(a) < far(b); });
+    for (const WorldServices::Place& p : all) {
+        if (far(p) > 6000) break;  // fuera del trozo que se enseña
+        MapDot m;
+        m.x = p.pos[0], m.y = p.pos[1], m.kind = 5, m.name = p.name;
+        add(m, kRowInfo);
+    }
+    s.footer = "Y: AMPLIAR   B: CERRAR";
 }
 
 }  // namespace f3

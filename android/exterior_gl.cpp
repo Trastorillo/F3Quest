@@ -1660,6 +1660,33 @@ bool ExteriorView::objectGround(float x, float y, float zTop, float zBottom, flo
     return found;
 }
 
+void ExteriorView::trianglesIn(const float lo[3], const float hi[3], std::vector<f3::CollisionTri>& out) const {
+    for (int cy = f3::cellCoord(lo[1]); cy <= f3::cellCoord(hi[1]); ++cy)
+        for (int cx = f3::cellCoord(lo[0]); cx <= f3::cellCoord(hi[0]); ++cx)
+            for (f3::ExteriorKind k : {f3::ExteriorKind::Objects, f3::ExteriorKind::Terrain}) {
+                auto it = cells_.find(f3::ExteriorStreamer::jobKey(k, 0, cx, cy));
+                if (it == cells_.end()) continue;
+                if (k == f3::ExteriorKind::Objects && it->second.uploaded) it->second.data->collision.trianglesIn(lo, hi, out);
+                if (!it->second.data->hasLand) continue;
+                const f3::TerrainChunk& t = it->second.data->terrain;
+                const float step = f3::kExteriorCellSize / float(f3::kLandSide - 1);
+                auto put = [&](float* v, int x, int y) {
+                    v[0] = t.originX() + float(x) * step, v[1] = t.originY() + float(y) * step, v[2] = t.heights[y * f3::kLandSide + x];
+                };
+                for (int y = 0; y + 1 < f3::kLandSide; ++y)
+                    for (int x = 0; x + 1 < f3::kLandSide; ++x) {
+                        f3::CollisionTri a, b;
+                        put(a.a, x, y), put(a.b, x + 1, y), put(a.c, x + 1, y + 1);
+                        put(b.a, x, y), put(b.b, x + 1, y + 1), put(b.c, x, y + 1);
+                        for (const f3::CollisionTri& c : {a, b})
+                            if (std::max({c.a[0], c.b[0], c.c[0]}) >= lo[0] && std::min({c.a[0], c.b[0], c.c[0]}) <= hi[0] &&
+                                std::max({c.a[1], c.b[1], c.c[1]}) >= lo[1] && std::min({c.a[1], c.b[1], c.c[1]}) <= hi[1])
+                                out.push_back(c);
+                    }
+                break;  // el terreno es el mismo en las dos
+            }
+}
+
 bool ExteriorView::groundHeight(float x, float y, float zTop, float zBottom, float& z) const {
     // El más alto entre los objetos (colisión de la celda) y el terreno (campo de alturas)
     bool found = false;

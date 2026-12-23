@@ -1256,9 +1256,9 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             if (m.open()) character.closeMenu();
             auto show = [&](const char* what) {
                 MenuScreen s = m.screen();
-                int marked = 0, dim = 0, dots[5] = {0, 0, 0, 0, 0};
+                int marked = 0, dim = 0, dots[6] = {0, 0, 0, 0, 0, 0};
                 for (const MenuLine& l : s.lines) marked += l.mark, dim += l.dim;
-                for (const MapDot& d : s.map) if (d.kind >= 0 && d.kind < 5) ++dots[d.kind];
+                for (const MapDot& d : s.map) if (d.kind >= 0 && d.kind < 6) ++dots[d.kind];
                 std::printf("pipboy %-16s pestaña %d/%d: %zu líneas (%d marcadas, %d apagadas), %zu de información, mapa %d+%d sitios, %d objetivos\n",
                             what, s.tab, s.subtab, s.lines.size(), marked, dim, s.info.size(), dots[0] + dots[2], dots[1], dots[4]);
                 for (size_t i = 0; i < s.lines.size() && i < 8; ++i)
@@ -1266,21 +1266,24 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                                 s.lines[i].text.c_str(), s.lines[i].value.c_str());
             };
             m.openPipBoy();
-            m.input(MenuInput::Left);
-            show("ESTADO/GENERAL");
+            for (int i = 0; i < 4; ++i) m.input(MenuInput::Right);
+            show("STATS/GENERAL");
             m.input(MenuInput::NextTab);
             m.input(MenuInput::NextTab);
-            show("DATOS/MISIONES");
+            show("DATA/LOCAL");
+            m.input(MenuInput::Right);
+            show("DATA/MUNDIAL");
+            m.input(MenuInput::Right);
+            show("DATA/MISIONES");
             m.input(MenuInput::Down);
             m.input(MenuInput::Accept);
             show("(sigue otra)");
             std::printf("    activa %s, %zu destinos con sitio\n",
                         m.activeQuest() ? esm.editorId(*esm.byFormId(m.activeQuest())).c_str() : "-", m.questMarkers().size());
             m.input(MenuInput::Right);
-            show("DATOS/MAPA");
+            show("DATA/NOTAS");
             m.input(MenuInput::Right);
-            m.input(MenuInput::Right);
-            show("DATOS/RADIO");
+            show("DATA/RADIO");
             character.closeMenu();
         }
         if (!follow.empty()) pilot.summary();
