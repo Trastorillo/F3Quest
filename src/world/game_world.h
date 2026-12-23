@@ -530,6 +530,20 @@ private:
     struct IdleRun { uint32_t pack = 0; size_t next = 0; float left = 0; bool done = false; };
     std::map<uint32_t, IdleRun> idleRuns_;
     std::map<uint32_t, uint32_t> looking_;  // Look: personaje -> a quién mira (sección LOOK de la partida)
+    // Registro de los diálogos: por qué se dice lo que se dice mientras vive un Because (sin ninguno, un guion)
+    std::string lineCause_;
+    uint32_t loggedTalk_ = 0;  // conversación cuyo principio ya está apuntado
+    struct Because {
+        GameWorld& w;
+        std::string before;
+        Because(GameWorld& world, std::string why) : w(world), before(std::move(world.lineCause_)) { w.lineCause_ = std::move(why); }
+        ~Because() { w.lineCause_ = std::move(before); }
+        Because(const Because&) = delete;
+        Because& operator=(const Because&) = delete;
+    };
+    void noteConversation();
+    void endConversation(const char* why);
+    void cutTalks(uint32_t speaker, const char* why);  // calla lo que esté diciendo
     std::map<uint32_t, double> chatRest_;  // hasta cuándo no empieza otra charla con alguien (no se guarda)
     std::set<uint32_t> speechIdles_;  // los que están con el gesto de una frase
     int seatedIn(uint32_t furniture, uint32_t but);
@@ -545,6 +559,7 @@ private:
         template <class A>
         void persist(A& a);
     };
+    void logLine(const Talk& t, size_t of);
     template <class A>
     void persist(A& a);
     static uint64_t refHash(RefState& s);

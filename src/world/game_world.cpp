@@ -584,6 +584,46 @@ void GameWorld::standUp() {
     log("  el jugador se levanta");
 }
 
+// ---- los diálogos en el registro de la sesión: sin textos, solo quién, qué INFO y por qué
+
+static std::string hex8(uint32_t id) {
+    char b[12];
+    std::snprintf(b, sizeof b, "%08X", id);
+    return b;
+}
+
+void GameWorld::logLine(const Talk& t, size_t of) {
+    noteConversation();
+    const RefState* s = ref(t.speaker);
+    char b[48];
+    std::snprintf(b, sizeof b, " dice %08X %d/%d ", t.info, int(t.response) + 1, int(of));
+    std::string far = "lejos";
+    if (s && here(*s)) {
+        const RefState& p = player();
+        far = "a " + std::to_string(int(std::hypot(std::hypot(s->pos[0] - p.pos[0], s->pos[1] - p.pos[1]), s->pos[2] - p.pos[2])));
+    }
+    log("diálogo: " + name(t.speaker) + b + "[" + name(t.topic) + "] a " + (t.target ? name(t.target) : "nadie") + "; por " +
+        (lineCause_.empty() ? "guion" : lineCause_) + "; " + far);
+}
+
+// La conversación con el jugador empieza cuando se dice o se ofrece algo: las que no llegan a tanto no se apuntan
+void GameWorld::noteConversation() {
+    if (!conversation_ || conversation_ == loggedTalk_) return;
+    loggedTalk_ = conversation_;
+    log("diálogo: empieza la conversación con " + name(conversation_) + "; por " + (lineCause_.empty() ? "guion" : lineCause_));
+}
+
+void GameWorld::endConversation(const char* why) {
+    if (conversation_ && conversation_ == loggedTalk_) log("diálogo: " + std::string(why) + "; con " + name(conversation_));
+    conversation_ = loggedTalk_ = 0;
+}
+
+void GameWorld::cutTalks(uint32_t speaker, const char* why) {
+    for (const Talk& t : talks_)
+        if (t.speaker == speaker) log("diálogo: corte, " + std::string(why) + "; " + name(speaker) + " no acaba " + hex8(t.info));
+    talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& k) { return k.speaker == speaker; }), talks_.end());
+}
+
 bool GameWorld::skipDialogueLine() {
     // Un saludo ambiental o un SayTo de una escena no debe robar la A de activar.
     if (!conversation_ || !cellReady_ || replayTalks_ || menuOpen()) return false;
@@ -595,6 +635,7 @@ bool GameWorld::skipDialogueLine() {
         l.voiceSuffix = t.voiceSuffix;
         view_.hush(l);
         speaking_.erase(t.speaker);
+        log("diálogo: A pasa la línea " + std::to_string(t.response + 1) + " de " + hex8(t.info));
         t.left = 0;  // runTalks pasa a la siguiente respuesta o ejecuta el guion final una sola vez
         t.voiceSuffix.clear();
         return true;
@@ -613,6 +654,7 @@ void GameWorld::runTalks(float dt, uint32_t only) {
         const DialogInfo* in = db_.infos.count(t.info) ? &db_.infos.at(t.info) : nullptr;
         if (in && t.response + 1 < in->responses.size()) {
             ++t.response;
+            const Because why(*this, "continuación");
             startLine(t);
             ++i;
             continue;
@@ -645,6 +687,7 @@ void GameWorld::tick(float dt) {
     }
     if (replayTalks_ && cellReady_) {
         replayTalks_ = false;
+        const Because why(*this, "carga de partida");
         for (Talk& t : talks_)
             if (db_.infos.count(t.info)) startLine(t);
     }
@@ -689,7 +732,7 @@ void GameWorld::tick(float dt) {
             const uint32_t who = conversation_;
             RefState* w = ref(who);
             if (hooks_.combat->isDead(who) || !enabled(who) || !w || (!here(*w) && !speaksThrough(who)) || !openTopicMenu(who))
-                conversation_ = 0;
+                endConversation("corte, no puede seguir");
         }
     } else quiet_ = 0;
     runTriggers();
@@ -812,6 +855,7 @@ bool GameWorld::say(uint32_t speaker, uint32_t target, uint32_t topic, uint32_t 
 }
 
 void GameWorld::scriptSay(uint32_t speaker, uint32_t target, uint32_t topic) {
+    const Because why(*this, "guion");
     // Un SayTo puede encadenar la escena en su guion de fin. Si se solapa con
     // otra frase del actor, esperar en vez de perder la llamada (p. ej. Somah y Sally).
     bool busy = conversation_ == speaker;
@@ -847,6 +891,7 @@ void GameWorld::runWaitingLines(float dt) {
         if (busy) { ++i; continue; }
         const WaitingLine now = w;
         waitingLines_.erase(waitingLines_.begin() + long(i));
+        const Because why(*this, "guion, tras esperar");
         say(now.speaker, now.target, now.topic);
     }
 }
@@ -885,6 +930,7 @@ void GameWorld::voicePath(SpeechLine& line, uint32_t voice, int number) const {
 
 void GameWorld::startLine(Talk& t) {
     const DialogInfo& in = db_.infos.at(t.info);
+    logLine(t, in.responses.size());
     SpeechLine l;
     l.speaker = t.speaker;
     l.target = t.target;
@@ -962,7 +1008,7 @@ void GameWorld::finishTalk(const Talk& t) {
     if (!amongActors) endPackage(t.speaker);
     bool inConversation = conversation_ == t.speaker && t.target == QuestRuntime::kPlayerRef;
     if (inConversation && ((in.flags & 0x01) || t.topic == goodbyeTopic())) {  // adiós (o la frase del tema GOODBYE)
-        conversation_ = 0;
+        endConversation("fin, se despide");
         log("  fin de la conversación con " + name(t.speaker));
         return;
     }
@@ -975,6 +1021,7 @@ void GameWorld::finishTalk(const Talk& t) {
     // mismo, 2 cualquiera); si no puede, el otro.
     if (amongActors) {
         bool more = false;
+        const Because why(*this, "charla, respuesta");
         std::vector<uint32_t> links = in.choices;
         std::shuffle(links.begin(), links.end(), dice_);
         auto next = [&](uint32_t who, uint32_t to) {
@@ -995,6 +1042,7 @@ void GameWorld::finishTalk(const Talk& t) {
                 if (const uint32_t bye = infoFor(goodbyeTopic(), first, second)) more = say(first, second, goodbyeTopic(), bye);
         }
         if (!more) {
+            log("diálogo: fin de la charla de " + name(t.speaker) + " con " + name(t.target));
             endPackage(t.speaker);
             endPackage(t.target);
         }
@@ -1003,7 +1051,7 @@ void GameWorld::finishTalk(const Talk& t) {
     // Opciones para el jugador (TCLT): los temas que el que habla puede contestar
     if (t.target != QuestRuntime::kPlayerRef || in.choices.empty() || (in.flags & 0x01)) return;
     if (RefState* sp = ref(t.speaker); !sp || (!here(*sp) && !speaksThrough(t.speaker))) {  // ya no está aquí
-        if (conversation_ == t.speaker) conversation_ = 0;
+        if (conversation_ == t.speaker) endConversation("corte, ya no está aquí");
         return;
     }
     MessageBox m;
@@ -1159,6 +1207,10 @@ void GameWorld::openMenu(const MessageBox& in) {
     m.text = expandText(m.text);
     for (std::string& b : m.buttons) b = expandText(b);
     if (m.kind != MessageBox::kNotification) menu_ = m;
+    if (m.kind == MessageBox::kDialogue) {
+        noteConversation();
+        log("diálogo: menú de " + name(menuSpeaker_) + " con " + std::to_string(m.buttons.size()) + " opciones");
+    }
     std::string line = "  [menú] " + m.title + (m.title.empty() ? "" : ": ") + m.text;
     for (size_t i = 0; i < m.buttons.size(); ++i) line += "  <" + std::to_string(i) + ": " + m.buttons[i] + ">";
     log(line);
@@ -1174,18 +1226,18 @@ void GameWorld::pressButton(int index) {
     if (m.kind == MessageBox::kDialogue) {
         uint32_t topic = index >= 0 && size_t(index) < menuTopics_.size() ? menuTopics_[size_t(index)] : 0;
         if (!topic) {  // adiós
-            conversation_ = 0;
+            endConversation("fin, el jugador cierra el menú");
             return;
         }
         // El que hablaba ya no está aquí (un guion se ha llevado al jugador): se acaba la conversación
         if (RefState* sp = ref(menuSpeaker_); !sp || (!here(*sp) && !speaksThrough(menuSpeaker_))) {
             log("  " + name(menuSpeaker_) + " ya no está: se acaba la conversación");
-            conversation_ = 0;
+            endConversation("corte, ya no está aquí");
             return;
         }
         // Lo que estuviera diciendo por su cuenta (un saludo al pasar) se corta: ahora contesta al jugador
-        talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& k) { return k.speaker == menuSpeaker_; }),
-                     talks_.end());
+        cutTalks(menuSpeaker_, "contesta al jugador");
+        const Because why(*this, "botón A, opción " + std::to_string(index));
         const uint32_t info = infoFor(topic, menuSpeaker_, QuestRuntime::kPlayerRef);
         if (speechFails(menuSpeaker_, info)) return;
         if (!say(menuSpeaker_, QuestRuntime::kPlayerRef, topic, info) && conversation_ == menuSpeaker_) openTopicMenu(menuSpeaker_);
@@ -1302,6 +1354,7 @@ bool GameWorld::activate(uint32_t id) {
     RefState* s = ref(id);
     if (!s || !s->enabled) return false;
     if (s->inaccessible || s->parentOnly) return true;  // no es cosa del jugador: no pasa nada
+    const Because why(*this, "botón A");
     if (hasActivate(id) && !activating_.count(id)) {
         activating_.insert(id);
         rt_.runObjectScript(id, s->script, kBlockOnActivate, QuestRuntime::kPlayerRef);
@@ -1681,8 +1734,7 @@ void GameWorld::actorDied(uint32_t id, uint32_t killer) {
     if (crimeListener) crimeListener->actorKilled(id, killer);  // karma y asesinato
     s->current = 0;
     s->package = 0;
-    talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& k) { return k.speaker == id; }),
-                 talks_.end());
+    cutTalks(id, "muere");
     view_.actorDied(id);
     if (s->script) rt_.runObjectScript(id, s->script, kBlockOnDeath, killer);
 }
@@ -2819,6 +2871,7 @@ void GameWorld::runPackages(float dt) {
                 // soltaba a Wally los insultos del jugador, cuyos guiones hacen contestar a Paul una y otra vez.
                 uint32_t topic = p->topic ? p->topic : toPlayer ? greetingTopic() : helloTopic();
                 bool ok;
+                const Because why(*this, (toPlayer ? "paquete " : "charla, paquete ") + name(a->current));
                 if (!toPlayer && !p->topic && !infoFor(topic, id, to)) {
                     topic = goodbyeTopic();
                     if (!infoFor(topic, id, to)) {  // nada que decirse: hecho
@@ -2897,7 +2950,7 @@ bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {
     if (say(speaker, QuestRuntime::kPlayerRef, topic ? topic : greetingTopic())) return true;
     // Sin saludo: el menú de temas directamente
     if (openTopicMenu(speaker)) return true;
-    conversation_ = 0;
+    endConversation("fin, nada que decir");
     return false;
 }
 
@@ -2906,7 +2959,7 @@ bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {
 bool GameWorld::openTopicMenu(uint32_t speaker) {
     // Ya no está donde el jugador (un guion se lo ha llevado, o la partida se guardó a mitad de charla): se acaba
     if (RefState* sp = ref(speaker); !sp || (!here(*sp) && !speaksThrough(speaker))) {
-        if (conversation_ == speaker) conversation_ = 0;
+        if (conversation_ == speaker) endConversation("corte, ya no está aquí");
         return false;
     }
     // Aún dice una frase (la de abrir el inventario, al volver de él): el menú, cuando acabe (lo abre tick)
@@ -2948,7 +3001,7 @@ bool GameWorld::openTopicMenu(uint32_t speaker) {
         }
     }
     if (topics.empty() && !hasBye) {
-        conversation_ = 0;
+        endConversation("fin, sin más temas");
         return false;
     }
     std::string byeText = "Goodbye";

@@ -193,7 +193,8 @@ int registroCommand(int argc, char** argv) {
     check("con varios hilos no se mezclan las líneas", whole);
     check("al final siguen siendo 5 sesiones", sessions(dir).size() == 5);
 
-    check("lo técnico de la partida entra", SessionLog::technical("SetStage CG02 12") && SessionLog::technical("  error en X: y") && SessionLog::technical("celda Vault101d: 3"));
+    check("lo técnico de la partida entra", SessionLog::technical("SetStage CG02 12") && SessionLog::technical("  error en X: y") && SessionLog::technical("celda Vault101d: 3") &&
+                                                SessionLog::technical("diálogo: X dice 000784BE 1/3"));
     check("lo demás no", !SessionLog::technical("  nombre del jugador: Ana") && !SessionLog::technical("  [menú] Hola: texto  <0: Sí>") &&
                              !SessionLog::technical("  botón 0 (Sí)") && !SessionLog::technical("  (caras) editor de cara: x"));
     std::printf(bad ? "HAY FALLOS: %d mal\n" : "todo bien\n", bad);
