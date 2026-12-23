@@ -24,7 +24,6 @@ constexpr int kHealth = 16, kSpeech = 43, kCharisma = 8, kRads = 54;
 constexpr uint32_t kRadiationMarker = 0x33;   // base de las marcas de radiación
 constexpr uint32_t kRadioHello = 0x126;       // tema por el que empieza a emitir cada emisora
 constexpr uint8_t kTermUnlocked = 0x2;        // TERM DNAM: no hay que piratearlo
-constexpr uint16_t kInfoRandom = 0x2, kInfoRandomEnd = 0x20, kInfoChallenge = 0x80;
 enum MiscStat { kLocations = 1, kPeopleKilled = 2, kCreaturesKilled = 3, kLocksPicked = 4, kComputersHacked = 5, kSpeechWins = 12 };
 const char* const kGrades[5] = {"VeryEasy", "Easy", "Average", "Hard", "VeryHard"};
 
@@ -379,12 +378,6 @@ int GameWorld::speechChance(const DialogInfo& in) {
     return std::max(5, int(chance));
 }
 
-uint32_t GameWorld::infoFor(uint32_t topic, uint32_t speaker, uint32_t target) {
-    for (uint32_t id : orderedInfos(topic))
-        if (auto ii = db_.infos.find(id); ii != db_.infos.end() && infoUsable(ii->second, speaker, target)) return id;
-    return 0;
-}
-
 // El texto de una opción lleva delante la probabilidad
 std::string GameWorld::challengeTag(const DialogInfo& in) {
     const int c = speechChance(in);
@@ -392,8 +385,7 @@ std::string GameWorld::challengeTag(const DialogInfo& in) {
 }
 
 // El jugador ha elegido un tema: si es un reto y sale mal, contesta con la frase de fracaso. true: ya está dicha
-bool GameWorld::speechFails(uint32_t speaker, uint32_t topic) {
-    const uint32_t id = infoFor(topic, speaker, kPlayer);
+bool GameWorld::speechFails(uint32_t speaker, uint32_t id) {
     if (!id) return false;
     const int chance = speechChance(db_.infos.at(id));
     if (chance < 0 || alwaysPersuade) return false;
@@ -495,17 +487,9 @@ void GameWorld::radioTopic(uint32_t id, uint32_t topic) {
 
 // Elige qué dice ahora: la primera frase que se puede, o una al azar de las que van juntas
 bool GameWorld::radioPick(uint32_t topic) {
-    std::vector<uint32_t> group;
-    for (uint32_t id : orderedInfos(topic)) {
-        auto ii = db_.infos.find(id);
-        if (ii == db_.infos.end() || !infoUsable(ii->second, listen_, kPlayer)) continue;
-        const uint16_t f = ii->second.flags;
-        if (!group.empty() && !(f & kInfoRandom)) break;
-        group.push_back(id);
-        if (!(f & kInfoRandom) || (f & kInfoRandomEnd)) break;
-    }
-    if (group.empty()) return false;
-    radio_.info = group[std::uniform_int_distribution<size_t>(0, group.size() - 1)(dice_)];
+    const uint32_t info = infoFor(topic, listen_, kPlayer);
+    if (!info) return false;
+    radio_.info = info;
     radio_.response = 0;
     rt_.runResultScript(db_.infos.at(radio_.info).beginScript, listen_, "radio");
     return radio_.info != 0;

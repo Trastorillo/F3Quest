@@ -662,6 +662,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     waiting_.clear();
     fetching_.clear();
     looking_.clear();
+    chatRest_.clear();
     heldMenus_.clear();
     refs_[QuestRuntime::kPlayerRef] = me;
     // Las listas por nivel se reparten como en la partida guardada: antes de leer ninguna referencia

@@ -517,7 +517,7 @@ private:
         int startHour = -1, weekDay = -1, month = -1, date = 0;  // -1 (0 en date): cualquiera
         float targetDist = 0;        // PTDT: distancia (seguir, diálogo)
         uint32_t target2 = 0;        // PTD2: a qué se dispara (usar un arma)
-        uint32_t topic = 0;          // PKDD: tema del paquete de diálogo (0: GREETING)
+        uint32_t topic = 0;          // PKDD: tema del paquete de diálogo (0: GREETING al jugador, HELLO a otro)
         uint32_t flags = 0;          // PKDT
         std::vector<Condition> conditions;
         ScriptCode begin, end, change;  // POBA / POEA / POCA
@@ -530,6 +530,7 @@ private:
     struct IdleRun { uint32_t pack = 0; size_t next = 0; float left = 0; bool done = false; };
     std::map<uint32_t, IdleRun> idleRuns_;
     std::map<uint32_t, uint32_t> looking_;  // Look: personaje -> a quién mira (sección LOOK de la partida)
+    std::map<uint32_t, double> chatRest_;  // hasta cuándo no empieza otra charla con alguien (no se guarda)
     std::set<uint32_t> speechIdles_;  // los que están con el gesto de una frase
     int seatedIn(uint32_t furniture, uint32_t but);
     bool playerInConversation(uint32_t but) const;  // alguien que no es but le habla al jugador, o tiene sus temas abiertos
@@ -581,7 +582,7 @@ private:
     const RefState& player() const { return refs_.at(QuestRuntime::kPlayerRef); }
     RefState& player() { return refs_[QuestRuntime::kPlayerRef]; }
     void enterCell(uint32_t cell);
-    bool say(uint32_t speaker, uint32_t target, uint32_t topic);
+    bool say(uint32_t speaker, uint32_t target, uint32_t topic, uint32_t info = 0);  // info: la ya elegida con infoFor
     void voicePath(SpeechLine& line, uint32_t voice, int number) const;
     void startLine(Talk& t);
     void finishTalk(const Talk& t);
@@ -607,7 +608,8 @@ private:
     std::vector<TermItem> termItems_;   // las visibles, en el orden de los botones
     void moveTo(uint32_t who, uint32_t marker, const float offset[3]);
     const Package* package(uint32_t id);
-    void evaluatePackage(uint32_t actor);
+    void evaluatePackage(uint32_t actor, bool periodic = false);
+    bool chatPackage(uint32_t pack);
     float bodyRadius(uint32_t base);  // medio ancho de una criatura (OBND)
     std::map<uint32_t, float> bodyRadius_;
     // Hueco de una puerta en planta, en sus ejes (OBND): mínimos y máximos en X e Y. false si no trae medidas.
@@ -659,7 +661,7 @@ private:
     int speechChance(const DialogInfo& in);
     uint32_t infoFor(uint32_t topic, uint32_t speaker, uint32_t target);
     std::string challengeTag(const DialogInfo& in);
-    bool speechFails(uint32_t speaker, uint32_t topic);
+    bool speechFails(uint32_t speaker, uint32_t info);
     struct Emitter { uint32_t ref = 0, at = 0; float range = 0; int type = 0; };  // XRDO
     struct Radio {
         uint32_t info = 0;
@@ -814,6 +816,7 @@ private:
     void openHookMenu(GameMenu menu, int arg, const std::string& title, const std::string& text);
     uint32_t placeAtMe(uint32_t at, uint32_t base, int count);
     uint32_t greetingTopic();
+    uint32_t helloTopic();  // el saludo entre personajes
     uint32_t goodbyeTopic();
     bool openTopicMenu(uint32_t speaker);
     bool speakerSpecific(const DialogInfo& in);
@@ -877,7 +880,7 @@ private:
     bool hookMenu_ = false;
     bool crossed_ = false;
     uint32_t conversation_ = 0;  // con quién habla el jugador (menú de temas al acabar cada frase)
-    uint32_t greeting_ = 0, goodbye_ = 0;
+    uint32_t greeting_ = 0, hello_ = 0, goodbye_ = 0;
     std::set<uint32_t> choiceTopics_;
     std::set<uint32_t> knownTopics_;
     double time_ = 0;  // segundos de juego desde la partida nueva
