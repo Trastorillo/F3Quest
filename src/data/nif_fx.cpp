@@ -226,6 +226,7 @@ struct Parser {
                 if (c.type == "NiTransformController") {
                     const int32_t ip = k.i32();
                     if (type(ip) != "NiTransformInterpolator") continue;
+                    if ((c.clock.flags & 6) == 4 || !(c.clock.flags & 8)) continue;  // va una sola vez: lo lanza algo (la moto que explota)
                     KfTrack tr;
                     if (!loadNifTransformTrack(data, h, uint32_t(ip), tr)) continue;
                     if (tr.rTime.empty() && tr.tTime.empty() && tr.sTime.empty() && tr.eTime[0].empty() && tr.eTime[1].empty() &&

@@ -163,11 +163,15 @@ inline float fxFalloff(const float f[4], float cosine) {
     return f[2] + (f[3] - f[2]) * t;
 }
 // El juego mezcla los colores en gamma y aquí en lineal: un velo claro al 10 % saldría el triple de fuerte y uno
-// oscuro, más flojo. Alfa corregido según lo claro que es el color (lineal); exacto a tonos medios. Igual en los shaders.
+// oscuro, más flojo. Alfa corregido según lo claro que es el color (lineal): exacto con negro (las sombras pintadas) y
+// aproximado con lo claro sobre tonos oscuros. Igual en los shaders.
 inline float fxAlpha(float alpha, const float c[3], bool additive) {
     if (alpha <= 0) return 0;
     const float lum = std::sqrt(std::min(1.0f, 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]));
-    return std::pow(std::min(alpha, 1.0f), additive ? 1.4f : 0.6f + 0.85f * lum);
+    const float a = std::min(alpha, 1.0f), light = std::pow(a, 1.45f);
+    if (additive) return light;
+    const float dark = 1 - std::pow(1 - a, 2.2f);
+    return dark + (light - dark) * lum;
 }
 
 }  // namespace f3

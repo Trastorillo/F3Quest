@@ -397,7 +397,9 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                     float fog = gSky ? skyFog(*gSky, dist) : fogFactor(scene, dist);
                                     const float* fc = gSky ? gSky->fogColor : scene.fogColor;
                                     bool additive = s.alphaBlend && s.blendDst == 0;
-                                    for (int k = 0; k < 3; ++k)
+                                    if (s.blendDst == 2 && s.alphaBlend) {  // multiplica lo de detrás: la niebla lo apaga
+                                        for (int k = 0; k < 3; ++k) c[k] += (1 - c[k]) * fog;
+                                    } else for (int k = 0; k < 3; ++k)
                                         c[k] = additive ? c[k] * (1 - fog) : c[k] + (fc[k] - c[k]) * fog;
                                 }
                                 float* dst = &color[di * 4];

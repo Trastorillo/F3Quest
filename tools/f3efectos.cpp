@@ -152,6 +152,7 @@ void print(const NifModel& m, const NifFx& fx) {
         std::printf("\n");
     };
     for (const FxNode& n : fx.nodes) {
+        if (n.moves) std::printf("  nodo %s: reloj %.2f-%.2f x%.2f fl %x\n", nn(n.node), double(n.clock.start), double(n.clock.stop), double(n.clock.freq), n.clock.flags);
         std::printf("  nodo %s%s%s\n", nn(n.node), n.moves ? " se mueve" : "", n.billboard >= 0 ? (" mira a la cámara, modo " + std::to_string(n.billboard)).c_str() : "");
         cv("visible", n.visible);
     }
