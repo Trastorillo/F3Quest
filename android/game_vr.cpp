@@ -1,7 +1,7 @@
+#include "log.h"
 #include "game_vr.h"
 #include "world/combat.h"
 
-#include <android/log.h>
 
 #include <algorithm>
 #include <atomic>
@@ -21,8 +21,8 @@
 #include "world/game_world.h"
 #include "world/quest.h"
 
-#define GLOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
-#define GLOGE(...) __android_log_print(ANDROID_LOG_ERROR, "F3Quest", __VA_ARGS__)
+#define GLOGI(...) F3LOG(ANDROID_LOG_INFO, __VA_ARGS__)
+#define GLOGE(...) F3LOG(ANDROID_LOG_ERROR, __VA_ARGS__)
 
 namespace {
 
@@ -125,8 +125,10 @@ struct GameVr::Impl : public f3::GameView {
         writingAuto = automatic;
         writing = std::async(std::launch::async, [st = store, b = std::move(bytes), n, automatic]() {
             std::string err;
+            const size_t copies = st.oldCopies().size();
             const bool ok = automatic ? st.writeAuto(b, &err) : st.write(n, b, &err);
             if (!ok) GLOGE("partida: no se guarda: %s", err.c_str());
+            else GLOGI("partida: guardada%s", st.oldCopies().size() > copies ? ", con copia de la de formato anterior" : "");
             return ok;
         });
     }
@@ -140,6 +142,7 @@ struct GameVr::Impl : public f3::GameView {
             notice("No se pudo cargar la partida");
             return false;
         }
+        GLOGI("partida: se carga %s", name.c_str());
         subLeft = 0;
         subDirty = menuDirty = true;
         justLoaded = true;
@@ -322,7 +325,7 @@ struct GameVr::Impl : public f3::GameView {
         float shown = d > 0 ? d : std::max(2.0f, float(l.text.size()) * 0.07f);
         subLeft = shown + 0.6f;
         subDirty = true;
-        GLOGI("partida: %s: \"%s\" (%.1f s%s)", l.speakerName.c_str(), l.text.c_str(), shown, d > 0 ? "" : ", sin voz");
+        F3LOG_ONLY("partida: %s: \"%s\" (%.1f s%s)", l.speakerName.c_str(), l.text.c_str(), shown, d > 0 ? "" : ", sin voz");
         return d;
     }
     void hush(const f3::SpeechLine& l) override {
@@ -359,7 +362,10 @@ struct GameVr::Impl : public f3::GameView {
         anchorSet = false;     // el menú aparece delante de donde se mire
     }
     void playSound(uint32_t soun, const float* pos) override { f3a::sound(soun, pos); }
-    void log(const std::string& s) override { GLOGI("partida: %s", s.c_str()); }
+    void log(const std::string& s) override {
+        if (f3::SessionLog::technical(s.c_str())) GLOGI("partida: %s", s.c_str());
+        else F3LOG_ONLY("partida: %s", s.c_str());
+    }
 
     void drawSub() {
         subCanvas.resize(kSubW, kSubH);

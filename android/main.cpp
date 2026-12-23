@@ -2,7 +2,6 @@
 // Carga una celda de los ficheros del usuario y la pinta a escala real.
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
-#include <android/log.h>
 #include <android_native_app_glue.h>
 #include <jni.h>
 #include <unistd.h>
@@ -26,6 +25,16 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "log.h"
+
+// Los pone tools/build_apk.py
+#ifndef F3_COMMIT
+#define F3_COMMIT "desconocido"
+#endif
+#ifndef F3_VERSION
+#define F3_VERSION "?"
+#endif
 
 #include "audio_android.h"
 #include "data/bsa.h"
@@ -62,8 +71,8 @@
 #include "face_anim_vr.h"
 #include "exterior_gl.h"
 
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "F3Quest", __VA_ARGS__)
+#define LOGI(...) F3LOG(ANDROID_LOG_INFO, __VA_ARGS__)
+#define LOGE(...) F3LOG(ANDROID_LOG_ERROR, __VA_ARGS__)
 
 namespace {
 
@@ -429,6 +438,20 @@ struct App {
         XrTime lastDisplay = 0;
         double windowStart = 0;
     } perf;
+    // Lo mismo cada 10 s para el fichero de la sesión, con el peor fotograma, la GPU y lo que hay en marcha
+    struct SessionPerf {
+        double cpuMs = 0, maxCpuMs = 0, intervalMs = 0, worstMs = 0, start = 0;
+        int frames = 0, late = 0;
+    } sessionPerf;
+    // Contadores del sistema (XR_META_performance_metrics), si los tiene: se leen una vez por segundo
+    struct Metrics {
+        struct Counter { XrPath path = XR_NULL_PATH; const char* label = ""; double sum = 0, max = 0; int n = 0; };
+        PFN_xrQueryPerformanceMetricsCounterMETA query = nullptr;
+        std::array<Counter, 8> counters;
+        size_t count = 0;
+        double next = 0;
+        bool on = false;
+    } metrics;
     bool foveation = false;
     // Animaciones sueltas de los personajes, y la del jugador al nacer: su cámara manda sobre la posición
     VideoVr video;  // PlayBink e introducción: el mundo no se pinta mientras dura
@@ -1071,6 +1094,43 @@ bool initEgl(App& app) {
     return app.context != EGL_NO_CONTEXT && eglMakeCurrent(app.display, app.surface, app.surface, app.context);
 }
 
+// Tiempos de GPU y fotogramas perdidos, de los contadores que ofrezca el sistema
+void initMetrics(App& app) {
+    App::Metrics& M = app.metrics;
+    if (!M.on) return;
+    M.on = false;
+    PFN_xrEnumeratePerformanceMetricsCounterPathsMETA list = nullptr;
+    PFN_xrSetPerformanceMetricsStateMETA set = nullptr;
+    xrGetInstanceProcAddr(app.instance, "xrEnumeratePerformanceMetricsCounterPathsMETA", (PFN_xrVoidFunction*)&list);
+    xrGetInstanceProcAddr(app.instance, "xrSetPerformanceMetricsStateMETA", (PFN_xrVoidFunction*)&set);
+    xrGetInstanceProcAddr(app.instance, "xrQueryPerformanceMetricsCounterMETA", (PFN_xrVoidFunction*)&M.query);
+    if (!list || !set || !M.query) return;
+    uint32_t n = 0;
+    if (XR_FAILED(list(app.instance, 0, &n, nullptr))) return;
+    std::vector<XrPath> paths(n);
+    if (XR_FAILED(list(app.instance, n, &n, paths.data()))) return;
+    const std::pair<const char*, const char*> want[] = {{"app/cpu_frametime", "CPU app"}, {"app/gpu_frametime", "GPU app"},
+        {"compositor/gpu_frametime", "GPU sistema"}, {"compositor/dropped_frame_count", "perdidos"},
+        {"device/cpu_utilization_average", "uso CPU"}, {"device/gpu_utilization", "uso GPU"}};
+    for (uint32_t i = 0; i < n; ++i) {
+        char text[XR_MAX_PATH_LENGTH];
+        uint32_t len = 0;
+        if (XR_FAILED(xrPathToString(app.instance, paths[i], sizeof text, &len, text))) continue;
+        const std::string s = text;
+        for (const auto& [end, label] : want) {
+            const size_t k = std::strlen(end);
+            if (M.count < M.counters.size() && s.size() > k && s.compare(s.size() - k, k, end) == 0) {
+                M.counters[M.count].path = paths[i];
+                M.counters[M.count++].label = label;
+            }
+        }
+    }
+    XrPerformanceMetricsStateMETA st{XR_TYPE_PERFORMANCE_METRICS_STATE_META};
+    st.enabled = XR_TRUE;
+    M.on = M.count && XR_SUCCEEDED(set(app.session, &st));
+    LOGI("contadores del sistema: %u, se leen %zu%s", n, M.count, M.on ? "" : " (apagados)");
+}
+
 bool initXr(App& app) {
     PFN_xrInitializeLoaderKHR initLoader = nullptr;
     xrGetInstanceProcAddr(XR_NULL_HANDLE, "xrInitializeLoaderKHR", (PFN_xrVoidFunction*)&initLoader);
@@ -1099,6 +1159,8 @@ bool initXr(App& app) {
             exts.push_back(XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME);
             app.foveation = true;
         }
+        app.metrics.on = has(XR_META_PERFORMANCE_METRICS_EXTENSION_NAME);
+        if (app.metrics.on) exts.push_back(XR_META_PERFORMANCE_METRICS_EXTENSION_NAME);
     }
     XrInstanceCreateInfoAndroidKHR android{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     android.applicationVM = app.android->activity->vm;
@@ -1132,6 +1194,8 @@ bool initXr(App& app) {
     sci.next = &gb;
     sci.systemId = app.system;
     if (!xrOk(xrCreateSession(app.instance, &sci, &app.session), "xrCreateSession")) return false;
+
+    initMetrics(app);
 
     // Espacio STAGE: el origen está en el suelo, en el centro del área de juego
     XrReferenceSpaceCreateInfo rs{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
@@ -1425,6 +1489,8 @@ void pollEvents(App& app) {
                 XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
                 bi.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 if (xrOk(xrBeginSession(app.session, &bi), "xrBeginSession")) app.running = true;
+                app.perf = App::Perf{};  // el rato en pausa no es un fotograma lento
+                app.sessionPerf = App::SessionPerf{};
             } else if (app.state == XR_SESSION_STATE_STOPPING) {
                 xrEndSession(app.session);
                 app.running = false;
@@ -2706,7 +2772,7 @@ void initSystems(App& app) {
     app.character = std::make_unique<f3::CharacterSystem>(*app.esm);
     std::string err;
     if (!app.character->load(&err)) LOGE("personaje: %s", err.c_str());
-    app.character->log = [](const std::string& l) { LOGI("personaje: %s", l.c_str()); };
+    app.character->log = [](const std::string& l) { F3LOG_ONLY("personaje: %s", l.c_str()); };
     app.combat.init(app.esm, *app.gameData);
     app.bursts.connect(app.combat.combat()->bursts(), *app.gameData, makeTexture, makeGpuShape);
     app.combat.haptic = [&app](float a, float s) { haptic(app, a, int(s * 1000)); };
@@ -2739,7 +2805,7 @@ void initSystems(App& app) {
     app.raceMenu.setData(app.esm, app.gameData.get());
     app.raceMenu.onSexChanged = [&app](bool female) {
         if (app.character) app.character->setPlayerFemale(female);
-        LOGI("editor de cara: jugador %s", female ? "mujer" : "hombre");
+        F3LOG_ONLY("editor de cara: jugador %s", female ? "mujer" : "hombre");
     };
     // Exterior: el combate y los que andan necesitan las celdas que van entrando
     app.exterior.onArea = [&app](f3::CellScene& sc, f3::CollisionWorld& cw, bool up) {
@@ -2923,7 +2989,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         // Modelo del arma en la mano
         if (w && w != app.weaponModel && app.bodyUp && app.body && app.loadDone)
             swapWeaponModel(app, w);
-        for (const std::string& n : app.character->takeNotices()) LOGI("personaje: %s", n.c_str());
+        for (const std::string& n : app.character->takeNotices()) F3LOG_ONLY("personaje: %s", n.c_str());
     }
     // Editor de cara: los sticks eligen y cambian, A o el gatillo aceptan, B cierra
     if (app.raceMenu.isOpen()) {
@@ -3303,6 +3369,64 @@ void applyMove(App& app) {
     else changeCell(app, std::string(app.move.cell), pos, app.move.yaw);
 }
 
+// Cada 10 s, al fichero de la sesión (y a logcat). Sin reservar memoria: va en el hilo de pintar
+void noteSession(App& app, XrTime display, XrDuration period, double cpuMs) {
+    App::SessionPerf& P = app.sessionPerf;
+    App::Metrics& M = app.metrics;
+    const double now = double(display) * 1e-9;
+    if (P.start == 0) P.start = now;
+    if (app.perf.lastDisplay) {
+        const double ms = double(display - app.perf.lastDisplay) * 1e-6;
+        P.intervalMs += ms;
+        P.worstMs = std::max(P.worstMs, ms);
+        P.late += ms > double(period) * 1.5e-6;
+        ++P.frames;
+    }
+    P.cpuMs += cpuMs;
+    P.maxCpuMs = std::max(P.maxCpuMs, cpuMs);
+    if (now >= M.next) {
+        M.next = now + 1;
+        for (size_t i = 0; M.on && i < M.count; ++i) {
+            App::Metrics::Counter& c = M.counters[i];
+            XrPerformanceMetricsCounterMETA v{XR_TYPE_PERFORMANCE_METRICS_COUNTER_META};
+            if (XR_FAILED(M.query(app.session, c.path, &v))) continue;
+            double x = 0;
+            if (v.counterFlags & XR_PERFORMANCE_METRICS_COUNTER_FLOAT_VALUE_VALID_BIT_META) x = v.floatValue;
+            else if (v.counterFlags & XR_PERFORMANCE_METRICS_COUNTER_UINT_VALUE_VALID_BIT_META) x = v.uintValue;
+            else continue;
+            c.sum += x, c.max = std::max(c.max, x), ++c.n;
+        }
+        // Los errores de OpenGL se quedan apuntados hasta que alguien los lee
+        for (int i = 0; i < 4; ++i) {
+            const GLenum e = glGetError();
+            if (e == GL_NO_ERROR) break;
+            LOGE("OpenGL: error 0x%04x", e);
+        }
+    }
+    if (now - P.start < 10 || P.frames < 2) return;
+    int actors = 0, alive = 0, fighting = 0;
+    if (app.systemsUp && app.combat.combat())
+        for (const f3::Combatant& c : app.combat.combat()->combatants()) {
+            ++actors;
+            if (c.off || c.state == f3::Combatant::kDead) continue;
+            ++alive;
+            fighting += c.state != f3::Combatant::kIdle && c.state != f3::Combatant::kDown;
+        }
+    char more[256] = "";
+    int at = 0;
+    for (size_t i = 0; i < M.count; ++i) {
+        App::Metrics::Counter& c = M.counters[i];
+        if (c.n && at < int(sizeof more) - 1)
+            at += std::snprintf(more + at, sizeof more - size_t(at), ", %s %.1f/%.1f", c.label, c.sum / c.n, c.max);
+        c.sum = c.max = 0, c.n = 0;
+    }
+    LOGI("sesión: %.1f fps, peor fotograma %.0f ms, %d tardíos de %d, CPU %.1f/%.1f ms%s, %d partículas, %d personajes (%d vivos, %d peleando)",
+         1000.0 * P.frames / P.intervalMs, P.worstMs, P.late, P.frames, P.cpuMs / P.frames, P.maxCpuMs, more, app.fxFrame.particles,
+         actors, alive, fighting);
+    P = App::SessionPerf{};
+    P.start = now;
+}
+
 void notePerf(App& app, XrTime display, double cpuMs) {
     App::Perf& P = app.perf;
     if (P.lastDisplay) P.intervalMs += double(display - P.lastDisplay) * 1e-6;
@@ -3313,7 +3437,7 @@ void notePerf(App& app, XrTime display, double cpuMs) {
     double now = double(display) * 1e-9;
     if (P.windowStart == 0) P.windowStart = now;
     if (now - P.windowStart < 5.0 || P.frames < 2) return;
-    LOGI("rendimiento: %.1f fps, CPU %.1f ms (máx. %.1f), por ojo %ld pintadas y %ld descartadas, foveación %s",
+    F3LOG_ONLY("rendimiento: %.1f fps, CPU %.1f ms (máx. %.1f), por ojo %ld pintadas y %ld descartadas, foveación %s",
          1000.0 / (P.intervalMs / (P.frames - 1)), P.cpuMs / P.frames, P.maxCpuMs, P.drawn / (2 * P.frames),
          P.culled / (2 * P.frames), app.foveation ? "sí" : "no");
     P = App::Perf{};
@@ -3730,8 +3854,9 @@ void renderFrame(App& app) {
     ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     ei.layerCount = render ? 1 : 0;
     ei.layers = layers;
-    notePerf(app, fs.predictedDisplayTime,
-             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cpuStart).count());
+    const double cpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cpuStart).count();
+    noteSession(app, fs.predictedDisplayTime, fs.predictedDisplayPeriod, cpuMs);
+    notePerf(app, fs.predictedDisplayTime, cpuMs);
     xrEndFrame(app.session, &ei);
 }
 
@@ -3739,16 +3864,21 @@ void onCmd(android_app* a, int32_t cmd) {
     auto* app = static_cast<App*>(a->userData);
     if (cmd == APP_CMD_RESUME) {
         app->resumed = true;
+        LOGI("aplicación: en marcha");
         f3a::pause(false);
     } else if (cmd == APP_CMD_PAUSE) {
         app->resumed = false;
         f3a::pause(true);
+        LOGI("aplicación: en pausa");
+        f3::SessionLog::get().flush();
     }
 }
 
 }  // namespace
 
 void android_main(android_app* a) {
+    if (const char* ext = a->activity->externalDataPath)
+        f3::SessionLog::get().start(ext, "F3Quest " F3_VERSION ", commit " F3_COMMIT);
     App app;
     app.android = a;
     a->userData = &app;
@@ -3793,4 +3923,6 @@ void android_main(android_app* a) {
     if (app.session) xrDestroySession(app.session);
     if (app.instance) xrDestroyInstance(app.instance);
     a->activity->vm->DetachCurrentThread();
+    LOGI("aplicación: cerrada");
+    f3::SessionLog::get().stop();
 }

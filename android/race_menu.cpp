@@ -1,7 +1,7 @@
+#include "log.h"
 #include "race_menu.h"
 
 #include <GLES3/gl3.h>
-#include <android/log.h>
 
 #include <algorithm>
 #include <atomic>
@@ -21,7 +21,7 @@
 #include "world/face_editor.h"
 #include "world/facegen.h"
 
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
+#define LOGI(...) F3LOG(ANDROID_LOG_INFO, __VA_ARGS__)
 
 namespace {
 
@@ -342,7 +342,7 @@ struct RaceMenuVr::Impl {
             f3::ActorLook l = keep ? editor->look() : original;
             f3::FaceState::get().setPlayerLook(l);
             if (keep && l.female != original.female && onSex) onSex(l.female);
-            LOGI("editor de cara: %s", f3::describeLook(*esm, l).c_str());
+            F3LOG_ONLY("editor de cara: %s", f3::describeLook(*esm, l).c_str());
         }
         auto cb = std::move(done);
         done = nullptr;

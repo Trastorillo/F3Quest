@@ -1,3 +1,4 @@
+#include "log.h"
 #include "pipboy.h"
 #include "vr_text.h"
 
@@ -5,7 +6,6 @@
 #include "world/character.h"
 #include "world/pipboy_view.h"
 
-#include <android/log.h>
 
 #include <algorithm>
 #include <chrono>
@@ -240,7 +240,7 @@ bool updateView(PipBoy& pb, double now, bool opened) {
         if (px.empty()) {
             pb.viewFailed = true;
             pb.drawnRevision = menus.revision() - 1;  // que se pinte el panel de texto
-            __android_log_print(ANDROID_LOG_WARN, "F3Quest", "Pip-Boy: no están los menús del juego; sigue el panel de texto");
+            F3LOG(ANDROID_LOG_WARN, "Pip-Boy: no están los menús del juego; sigue el panel de texto");
             return false;
         }
         glBindTexture(GL_TEXTURE_2D, pb.viewTex);
@@ -276,7 +276,7 @@ GLuint compileShader(GLenum type, const char* src) {
     if (!ok) {
         char log[1024];
         glGetShaderInfoLog(s, sizeof(log), nullptr, log);
-        __android_log_print(ANDROID_LOG_ERROR, "F3Quest", "shader del menú: %s", log);
+        F3LOG(ANDROID_LOG_ERROR, "shader del menú: %s", log);
     }
     return s;
 }
@@ -596,7 +596,7 @@ void pipboyLoad(PipBoy& pb, const std::string& path) {
         pb.offsetSize = size;
         std::memcpy(pb.offset, m, sizeof(m));
         pb.hasOffset = pb.offsetSaved = true;
-        __android_log_print(ANDROID_LOG_INFO, "F3Quest", "Pip-Boy: colocación guardada leída de %s", path.c_str());
+        F3LOG(ANDROID_LOG_INFO, "Pip-Boy: colocación guardada leída de %s", path.c_str());
     }
 }
 
@@ -607,7 +607,7 @@ static void saveOffset(const PipBoy& pb) {
     for (int i = 0; i < 16; ++i) std::fprintf(f, "%.6f%c", pb.offset[i], i % 4 == 3 ? '\n' : ' ');
     std::fprintf(f, "%.6f\n", pb.offsetSize);
     std::fclose(f);
-    __android_log_print(ANDROID_LOG_INFO, "F3Quest", "Pip-Boy: colocación guardada en %s", pb.savePath.c_str());
+    F3LOG(ANDROID_LOG_INFO, "Pip-Boy: colocación guardada en %s", pb.savePath.c_str());
 }
 
 bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool handValid, const float rightHand[16],

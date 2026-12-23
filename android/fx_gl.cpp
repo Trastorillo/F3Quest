@@ -1,6 +1,6 @@
+#include "log.h"
 #include "fx_gl.h"
 
-#include <android/log.h>
 
 #include <cstddef>
 #include <vector>
@@ -69,7 +69,7 @@ GLuint compile(GLenum type, const std::string& src) {
     if (!ok) {
         char log[1024];
         glGetShaderInfoLog(s, sizeof(log), nullptr, log);
-        __android_log_print(ANDROID_LOG_ERROR, "F3Quest", "efectos: shader: %s", log);
+        F3LOG(ANDROID_LOG_ERROR, "efectos: shader: %s", log);
     }
     return s;
 }
@@ -90,7 +90,7 @@ bool Particles::init() {
     GLint ok = 0;
     glGetProgramiv(program_, GL_LINK_STATUS, &ok);
     if (!ok) {
-        __android_log_print(ANDROID_LOG_ERROR, "F3Quest", "efectos: no enlaza el programa de las partículas");
+        F3LOG(ANDROID_LOG_ERROR, "efectos: no enlaza el programa de las partículas");
         glDeleteProgram(program_);
         program_ = 0;
         return false;

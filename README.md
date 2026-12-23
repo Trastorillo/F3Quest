@@ -91,6 +91,10 @@ Y todo lo que es juego en sí: scripts, diálogo, combate, IA...
    contiene.
 3. Pulsa **Entrar en VR**.
 
+Cada sesión deja su registro técnico en `Android/data/io.f3quest/files/registro_*.txt` (las 5 últimas, 2 MB como mucho cada
+una): versión, celdas, fases de misión, partidas, errores, fotogramas por segundo y tiempos. No lleva diálogos ni el nombre del
+personaje, y no se envía a ningún sitio.
+
 Alternativa para pruebas: copiar esos ficheros a `Android/data/io.f3quest/files/Data`. Si están ahí, la app los usa
 sin preguntar.
 

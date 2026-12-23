@@ -12,6 +12,10 @@ set_target_properties(native_app_glue PROPERTIES LINKER_LANGUAGE C)
 
 add_library(f3quest SHARED main.cpp extra_refs.cpp pipboy.cpp audio_android.cpp vr_text.cpp menu_box.cpp game_vr.cpp)
 target_link_libraries(f3quest PRIVATE f3data f3audio native_app_glue openxr_loader EGL GLESv3 aaudio android log)
+# Versión y commit para el registro de la sesión (los pasa tools/build_apk.py)
+if(F3_COMMIT)
+    set_source_files_properties(main.cpp PROPERTIES COMPILE_DEFINITIONS "F3_COMMIT=\"${F3_COMMIT}\";F3_VERSION=\"${F3_VERSION}\"")
+endif()
 # ANativeActivity_onCreate tiene que quedar exportada aunque nadie la llame desde C
 target_link_options(f3quest PRIVATE -u ANativeActivity_onCreate)
 

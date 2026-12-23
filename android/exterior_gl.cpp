@@ -1,3 +1,4 @@
+#include "log.h"
 #include "exterior_gl.h"
 #include "burst_gl.h"
 #include "frustum.h"
@@ -14,9 +15,8 @@
 #include "world/actor.h"
 
 #ifdef __ANDROID__
-#include <android/log.h>
-#define XLOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
-#define XLOGE(...) __android_log_print(ANDROID_LOG_ERROR, "F3Quest", __VA_ARGS__)
+#define XLOGI(...) F3LOG(ANDROID_LOG_INFO, __VA_ARGS__)
+#define XLOGE(...) F3LOG(ANDROID_LOG_ERROR, __VA_ARGS__)
 #else
 #define XLOGI(...) (std::fprintf(stderr, __VA_ARGS__), std::fputc('\n', stderr))
 #define XLOGE(...) (std::fprintf(stderr, __VA_ARGS__), std::fputc('\n', stderr))
