@@ -73,8 +73,12 @@ struct ImageEffect {
     bool animated = false;
     float duration = 0;
     std::vector<float> fade;  // claves: tiempo (0 a 1), rojo, verde, azul, cuánto tapa
+    std::vector<float> tint;  // claves iguales: hacia qué color se tiñe la imagen y cuánto
     // false: ha terminado. out: color y cuánto tapa
-    bool at(float t, float out[4]) const;
+    bool at(float t, float out[4]) const { return sample(fade, t, out); }
+    bool tintAt(float t, float out[4]) const { return sample(tint, t, out); }
+private:
+    bool sample(const std::vector<float>& keys, float t, float out[4]) const;
 };
 bool loadImageEffect(const EsmFile& esm, uint32_t imad, ImageEffect& out);
 

@@ -1,0 +1,378 @@
+// Órdenes de f3info para los efectos (partículas, haces, texturas que se mueven, golpes y truenos):
+//   f3info efectos <Data> datos          valores que traen los sistemas de partículas y las superficies sin luz (histogramas)
+//   f3info efectos <Data> nif <ruta>...   lo que se ha leído de un modelo
+//   f3info efectos <Data> inventario     tipos de bloque de efectos: en cuántos nif salen, en todo el juego y en Megatón
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "data/bsa.h"
+#include "data/esm.h"
+#include "data/game_files.h"
+#include "data/nif.h"
+#include "data/nif_fx.h"
+#include "world/cell.h"
+#include "world/exterior.h"
+
+using namespace f3;
+
+namespace {
+
+bool openAll(const std::string& dir, EsmFile& esm, GameData& gd, std::vector<std::string>* archives = nullptr) {
+    std::string err;
+    if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return false; }
+    for (const char* dlc : {"Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm"})
+        if (!esm.addPlugin(dir + "/" + dlc, &err)) std::fprintf(stderr, "aviso: %s\n", err.c_str());
+    for (const std::string& pl : esm.plugins())
+        for (const std::string& n : pluginArchives(pl)) {
+            auto a = std::make_unique<BsaArchive>();
+            if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "aviso: %s\n", err.c_str()); continue; }
+            if (archives) archives->push_back(dir + "/" + n);
+            gd.addArchive(std::move(a));
+        }
+    return true;
+}
+
+// Tipos que interesan (los de geometría, colisión y piel son de siempre)
+bool effectType(const std::string& t) {
+    for (const char* p : {"NiPSys", "NiParticle", "BSPSys", "BSStrip", "BSMaster", "BSParent", "NiBillboard", "BSShaderNoLighting",
+                          "NiAlphaController", "NiVis", "NiUV", "NiMaterialColor", "NiTextureTransform", "NiFlip", "BSMaterial",
+                          "BSRefraction", "BSFrustum", "NiFloatExtraDataController", "NiControllerManager", "TileShader",
+                          "SkyShader", "WaterShader", "Lighting30", "BSWind", "BSMultiBound", "BSProcLightning", "BSDecal",
+                          "NiLight", "NiPoint", "BSBlast", "BSDamage", "BSDebris", "NiMesh", "NiPlanar", "NiSpherical"})
+        if (t.compare(0, std::strlen(p), p) == 0) return true;
+    return false;
+}
+
+int inventory(const std::string& dir) {
+    EsmFile esm;
+    GameData gd;
+    if (!openAll(dir, esm, gd)) return 1;
+
+    // Modelos de Megatón: sus celdas del mundo y sus interiores
+    std::set<std::string> town;
+    auto addRefs = [&](const std::vector<const Record*>& refs) {
+        std::vector<SubRecord> ss, bs;
+        std::vector<uint8_t> a, b;
+        for (const Record* r : refs) {
+            if (r->type != fourcc("REFR") || !esm.subRecords(*r, ss, a)) continue;
+            for (const SubRecord& s : ss) {
+                if (s.type != fourcc("NAME") || s.size < 4) continue;
+                uint32_t id;
+                std::memcpy(&id, s.data, 4);
+                const Record* base = esm.byFormId(id);
+                if (!base || !esm.subRecords(*base, bs, b)) continue;
+                for (const SubRecord& m : bs)
+                    if (m.type == fourcc("MODL") && m.size > 1)
+                        town.insert(BsaArchive::normalize("meshes\\" + std::string(reinterpret_cast<const char*>(m.data), strnlen(reinterpret_cast<const char*>(m.data), m.size))));
+            }
+        }
+    };
+    Worldspace ws;
+    std::string err;
+    if (ws.open(esm, "MegatonWorld", &err)) {
+        int x0, y0, x1, y1;
+        ws.bounds(x0, y0, x1, y1);
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x)
+                if (const auto* c = ws.cell(x, y)) addRefs(c->refs);
+    } else std::fprintf(stderr, "%s\n", err.c_str());
+    for (const Record& r : esm.records())
+        if (r.type == fourcc("CELL") && !esm.inWorldspace(r) && BsaArchive::normalize(esm.editorId(r)).find("megaton") != std::string::npos)
+            addRefs(esm.cellChildren(r));
+
+    const std::vector<std::string> nifs = gd.list("meshes\\", ".nif");
+    std::map<std::string, size_t> files, blocks, inTown;
+    std::map<std::string, std::string> example;
+    std::map<std::string, std::set<std::string>> townFiles;
+    std::mutex mu;
+    std::atomic<size_t> next{0}, bad{0};
+    auto work = [&] {
+        std::map<std::string, size_t> f, bl, tw;
+        std::map<std::string, std::string> ex;
+        std::map<std::string, std::set<std::string>> tf;
+        std::vector<uint8_t> buf;
+        for (size_t i; (i = next++) < nifs.size();) {
+            NifBlocks h;
+            if (!gd.read(nifs[i], buf) || !readNifBlocks(buf.data(), buf.size(), h)) { ++bad; continue; }
+            const bool here = town.count(nifs[i]) != 0;
+            std::set<std::string> seen;
+            for (uint16_t t : h.blockType) {
+                const std::string& n = h.typeNames[t];
+                if (!effectType(n)) continue;
+                ++bl[n];
+                seen.insert(n);
+            }
+            for (const std::string& n : seen) {
+                ++f[n];
+                ex.emplace(n, nifs[i]);
+                if (here) ++tw[n], tf[nifs[i]].insert(n);
+            }
+        }
+        std::lock_guard<std::mutex> lk(mu);
+        for (auto& [k, v] : f) files[k] += v;
+        for (auto& [k, v] : bl) blocks[k] += v;
+        for (auto& [k, v] : tw) inTown[k] += v;
+        for (auto& [k, v] : ex) example.emplace(k, v);
+        for (auto& [k, v] : tf) townFiles[k].insert(v.begin(), v.end());
+    };
+    std::vector<std::thread> pool;
+    for (unsigned i = 0, n = std::max(1u, std::min(6u, std::thread::hardware_concurrency() / 2)); i < n; ++i) pool.emplace_back(work);
+    for (auto& t : pool) t.join();
+
+    std::vector<std::pair<size_t, std::string>> order;
+    for (auto& [k, n] : files) order.push_back({n, k});
+    std::sort(order.rbegin(), order.rend());
+    std::printf("%zu nif (%zu no se leen), %zu modelos en Megatón\n%6s %7s %5s  tipo\n", nifs.size(), bad.load(), town.size(), "nif", "bloques", "Megat");
+    for (auto& [n, k] : order) std::printf("%6zu %7zu %5zu  %-42s %s\n", n, blocks[k], inTown[k], k.c_str(), example[k].c_str());
+    std::printf("\nModelos de Megatón con efectos:\n");
+    for (auto& [k, v] : townFiles) {
+        std::printf("  %s:", k.c_str());
+        for (const std::string& t : v) std::printf(" %s", t.c_str());
+        std::printf("\n");
+    }
+    return 0;
+}
+
+
+void print(const NifModel& m, const NifFx& fx) {
+    auto nn = [&](int n) { return n >= 0 ? m.nodes[size_t(n)].name.c_str() : "-"; };
+    auto cv = [](const char* n, const FxCurve& c) {
+        if (!c.present) return;
+        std::printf("      %s: %zu claves tipo %d, reloj %.2f-%.2f x%.2f fl %x, vale", n, c.times.size(), c.interp, double(c.clock.start), double(c.clock.stop), double(c.clock.freq), c.clock.flags);
+        for (int i = 0; i < 6; ++i) { float v[3]; c.sample(i * 0.5, v); std::printf(" %.2f", double(v[0])); }
+        std::printf("\n");
+    };
+    for (const FxNode& n : fx.nodes) {
+        if (n.moves) std::printf("  nodo %s: reloj %.2f-%.2f x%.2f fl %x\n", nn(n.node), double(n.clock.start), double(n.clock.stop), double(n.clock.freq), n.clock.flags);
+        std::printf("  nodo %s%s%s\n", nn(n.node), n.moves ? " se mueve" : "", n.billboard >= 0 ? (" mira a la cámara, modo " + std::to_string(n.billboard)).c_str() : "");
+        cv("visible", n.visible);
+    }
+    for (const NifShape& s : m.shapes)
+        std::printf("  forma %s nodo %s tex %s%s%s mezcla %d/%d fl %llx emis %.2f %.2f %.2f alfa %.2f colores %zu tri %zu%s %.2f %.2f %.2f %.2f\n", s.name.c_str(), nn(s.parentNode),
+                    s.diffuse.c_str(), s.unlit ? " sin luz" : "", s.alphaBlend ? " mezcla" : "", s.blendSrc, s.blendDst, (long long)s.shaderFlags, double(s.emissive[0]), double(s.emissive[1]), double(s.emissive[2]),
+                    double(s.materialAlpha), s.colors.size() / 4, s.indices.size() / 3, s.hasFalloff ? " ángulo" : "", double(s.falloff[0]), double(s.falloff[1]), double(s.falloff[2]), double(s.falloff[3]));
+    for (const FxShape& s : fx.shapes) {
+        std::printf("  cambia la forma %s (emis %.2f %.2f %.2f x%.2f)\n", m.shapes[size_t(s.shape)].name.c_str(), double(s.emissiveBase[0]), double(s.emissiveBase[1]), double(s.emissiveBase[2]), double(s.multBase));
+        const char* n[5] = {"U", "V", "giro", "escala U", "escala V"};
+        for (int i = 0; i < 5; ++i) cv(n[i], s.uv[i]);
+        cv("alfa", s.alpha); cv("color", s.emissive); cv("intensidad", s.emissiveMult); cv("visible", s.visible);
+    }
+    for (const FxSystem& s : fx.systems) {
+        std::printf("  partículas %s nodo %s%s máx. %d%s tex %s mezcla %d %d/%d trozos %zu emis %.2f %.2f %.2f x%.2f alfa %.2f\n", s.name.c_str(), nn(s.node), s.worldSpace ? " mundo" : " local", s.maxParticles,
+                    s.strip ? (" tira de " + std::to_string(s.stripPoints) + " cada " + std::to_string(s.stripStep)).c_str() : "", s.texture.c_str(), s.blend, s.src, s.dst, s.frames.size() / 4,
+                    double(s.emissive[0]), double(s.emissive[1]), double(s.emissive[2]), double(s.emissiveMult), double(s.materialAlpha));
+        for (const FxEmitter& e : s.emitters) {
+            const float* z = e.node >= 0 ? m.nodes[size_t(e.node)].world.r : nullptr;
+            std::printf("    emisor %s tipo %d nodo %s (z %.2f %.2f %.2f) medidas %.1f %.1f %.1f veloc. %.2f±%.2f decl %.2f±%.2f plano %.2f±%.2f color %.2f %.2f %.2f %.2f radio %.2f±%.2f vida %.2f±%.2f puntos %zu vt %d ef %d\n", e.name.c_str(), int(e.volume), nn(e.node),
+                        z ? double(z[2]) : 0, z ? double(z[5]) : 0, z ? double(z[8]) : 1, double(e.size[0]), double(e.size[1]), double(e.size[2]), double(e.speed), double(e.speedVar), double(e.decl), double(e.declVar), double(e.planar), double(e.planarVar),
+                        double(e.color[0]), double(e.color[1]), double(e.color[2]), double(e.color[3]), double(e.radius), double(e.radiusVar), double(e.life), double(e.lifeVar), e.points.size() / 3, e.velocityType, e.emitFrom);
+            cv("ritmo", e.rate); cv("encendido", e.on); cv("velocidad", e.speedC); cv("vida", e.lifeC); cv("radio", e.radiusC);
+        }
+        for (const FxForce& f : s.forces) {
+            const float* r = f.node >= 0 ? m.nodes[size_t(f.node)].world.r : nullptr;
+            float a[3] = {f.axis[0], f.axis[1], f.axis[2]};
+            if (r) for (int i = 0; i < 3; ++i) a[i] = r[i * 3] * f.axis[0] + r[i * 3 + 1] * f.axis[1] + r[i * 3 + 2] * f.axis[2];
+            std::printf("    fuerza %s clase %d nodo %s eje %.2f %.2f %.2f (modelo %.2f %.2f %.2f) %.3f decae %.2f tipo %d turb %.2f/%.2f alcance %.1f %.1f mundo %d\n", f.name.c_str(), int(f.kind), nn(f.node), double(f.axis[0]), double(f.axis[1]), double(f.axis[2]),
+                        double(a[0]), double(a[1]), double(a[2]), double(f.strength), double(f.decay), f.type, double(f.turbulence), double(f.turbulenceScale), double(f.range), double(f.rangeFalloff), f.worldAligned);
+            cv("intensidad", f.strengthC); cv("activa", f.on);
+        }
+        if (s.hasGrow) std::printf("    crece %.2f (%d) mengua %.2f (%d) base %.2f\n", double(s.grow), s.growGeneration, double(s.fade), s.fadeGeneration, double(s.growBase));
+        if (s.hasColor) {
+            std::printf("    color: entra %.2f sale %.2f | c1 fin %.2f ini %.2f c2 fin %.2f ini %.2f |", double(s.fadeIn), double(s.fadeOut), double(s.c1End), double(s.c1Start), double(s.c2End), double(s.c2Start));
+            for (const auto& c : s.colors) std::printf(" (%.2f %.2f %.2f %.2f)", double(c[0]), double(c[1]), double(c[2]), double(c[3]));
+            std::printf("\n");
+        }
+        if (s.hasSpin) std::printf("    giro %.2f±%.2f ángulo %.2f±%.2f signo al azar %d\n", double(s.spin), double(s.spinVar), double(s.angle), double(s.angleVar), s.spinRandomSign);
+        if (s.spawnOnDeath) std::printf("    al morir: %d-%d, %d generaciones, prob. %.2f, vida %.2f±%.2f\n", s.spawnMin, s.spawnMax, s.spawnGenerations, double(s.spawnChance), double(s.spawnLife), double(s.spawnLifeVar));
+        for (const FxPlane& p : s.planes) std::printf("    choque %s nodo %s rebote %.2f muere %d nace %d %.0f x %.0f\n", p.sphere ? "esfera" : "plano", nn(p.node), double(p.bounce), p.dieOn, p.spawnOn, double(p.width), double(p.height));
+        cv("alfa", s.alphaC); cv("color", s.emissiveC); cv("visible", s.visible);
+    }
+    for (const std::string& k : fx.skipped) std::printf("  sin leer: %s\n", k.c_str());
+}
+
+int showNifs(const std::string& dir, int n, char** paths) {
+    EsmFile esm;
+    GameData gd;
+    if (!openAll(dir, esm, gd)) return 1;
+    for (int i = 0; i < n; ++i) {
+        std::vector<uint8_t> b;
+        NifModel m;
+        NifFx fx;
+        std::string err;
+        const std::string key = BsaArchive::normalize(paths[i]);
+        std::printf("%s\n", key.c_str());
+        if (!gd.read(key, b) || !loadNif(b.data(), b.size(), m, &err, true)) { std::printf("  no se lee %s\n", err.c_str()); continue; }
+        loadNifFx(b.data(), b.size(), m, fx);
+        print(m, fx);
+    }
+    return 0;
+}
+
+int statistics(const std::string& dir) {
+    EsmFile esm;
+    GameData gd;
+    if (!openAll(dir, esm, gd)) return 1;
+    const std::vector<std::string> nifs = gd.list("meshes\\", ".nif");
+    std::map<std::string, std::map<std::string, size_t>> h;
+    // Brillo que viene de fuera (XEMI de la referencia): de una luz o de la región
+    for (const Record& r : esm.records()) {
+        if (r.type != fourcc("REFR")) continue;
+        std::vector<SubRecord> ss;
+        std::vector<uint8_t> sc;
+        if (!esm.subRecords(r, ss, sc)) continue;
+        for (const SubRecord& x : ss)
+            if (x.type == fourcc("XEMI") && x.size >= 4) {
+                uint32_t id;
+                std::memcpy(&id, x.data, 4);
+                const Record* e = esm.byFormId(id);
+                const Record* c = esm.cellOf(r);
+                const bool meg = c && BsaArchive::normalize(esm.editorId(*c)).find("megaton") != std::string::npos;
+                ++h["XEMI"][(e ? fourccStr(e->type) + " " + esm.editorId(*e) : std::string("?")) + (esm.inWorldspace(r) ? " fuera" : " dentro") + (meg ? " Megaton" : "")];
+            }
+    }
+    std::mutex mu;
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+        std::map<std::string, std::map<std::string, size_t>> l;
+        std::vector<uint8_t> buf;
+        char t[128];
+        auto add = [&](const char* k, const char* f, auto... v) { std::snprintf(t, sizeof(t), f, v...); ++l[k][t]; };
+        for (size_t i; (i = next++) < nifs.size();) {
+            if (nifs[i].find("\\lod\\") != std::string::npos) continue;
+            NifModel m;
+            if (!gd.read(nifs[i], buf) || !loadNif(buf.data(), buf.size(), m, nullptr, true)) continue;
+            NifFx fx;
+            loadNifFx(buf.data(), buf.size(), m, fx);
+            for (const std::string& k : fx.skipped) add("sin leer", "%s", k.c_str());
+            NifBlocks nb;
+            readNifBlocks(buf.data(), buf.size(), nb);
+            for (size_t b = 0; b < nb.blockType.size(); ++b)
+                if (nb.typeNames[nb.blockType[b]] == "BSShaderNoLightingProperty") {
+                    const uint8_t* p = &buf[nb.blockStart[b]];
+                    uint32_t extra, fl, n;
+                    std::memcpy(&extra, p + 4, 4);
+                    if (extra) continue;
+                    std::memcpy(&fl, p + 18, 4);
+                    std::memcpy(&n, p + 34, 4);
+                    float f[4];
+                    if (38 + n + 16 > nb.blockSize[b]) continue;
+                    std::memcpy(f, p + 38 + n, 16);
+                    const bool set = f[2] != f[3];
+                    add("desvanecido: bit 0x40, valores", "%d %d", (fl & 0x40) != 0, set);
+                }
+            {
+                size_t n = 0;
+                for (uint16_t b : nb.blockType) n += nb.typeNames[b] == "NiParticleSystem" || nb.typeNames[b] == "BSStripParticleSystem";
+                l["sistemas"]["en los ficheros"] += n;
+                if (n && fx.systems.empty()) {
+                    std::string why;
+                    for (const std::string& k : fx.skipped) if (k.rfind("sistema", 0) == 0) why += k + "; ";
+                    add("nif sin ningún sistema leído", "%s", why.empty() ? nifs[i].c_str() : why.c_str());
+                    if (why.find("ritmo") != std::string::npos) add("sin ritmo: carpeta", "%s", nifs[i].substr(7, nifs[i].find(92, 7) - 7).c_str());
+                }
+            }
+            for (const NifShape& s : m.shapes)
+                if (s.unlit && s.alphaBlend) add("sin luz con mezcla: luz propia", "%.1f %.1f %.1f %d/%d", double(s.emissive[0]), double(s.emissive[1]), double(s.emissive[2]), s.blendSrc, s.blendDst);
+            for (const FxNode& n : fx.nodes) if (n.billboard >= 0) add("modo de cámara", "%d", n.billboard);
+            for (const FxSystem& s : fx.systems) {
+                ++l["sistemas"]["leídos"];
+                add("espacio", "%s", s.worldSpace ? "mundo" : "local");
+                add("mezcla", "%d %d/%d", s.blend, s.src, s.dst);
+                add("máx. partículas", "%d", s.maxParticles / 50 * 50);
+                add("trozos", "%zu", s.frames.size() / 4);
+                if (s.hasColor) {
+                    add("color c1fin c1ini c2fin c2ini", "%.1f %.1f %.1f %.1f", double(s.c1End), double(s.c1Start), double(s.c2End), double(s.c2Start));
+                    add("alfa de los colores", "%d %d %d", s.colors[0][3] > 0.01f, s.colors[1][3] > 0.01f, s.colors[2][3] > 0.01f);
+                }
+                for (const FxEmitter& e : s.emitters) {
+                    add("plano ±", "%.1f", double(e.planarVar));
+                    add("declinación ±", "%.1f ± %.1f", double(e.decl), double(e.declVar));
+                    if (e.volume == FxVolume::Mesh) add("malla veloc/desde", "%d %d", e.velocityType, e.emitFrom);
+                    add("vida ± frente a vida", "%s", e.lifeVar == 0 ? "0" : e.lifeVar <= e.life ? "menor" : e.lifeVar <= 2 * e.life ? "hasta el doble" : "más");
+                    add("velocidad ± frente a velocidad", "%s", e.speedVar == 0 ? "0" : e.speedVar <= e.speed ? "menor" : e.speedVar <= 2 * e.speed ? "hasta el doble" : "más");
+                }
+                // Caída hasta un plano que mata o hace rebotar: la gravedad que haría falta para llegar dentro de la vida
+                for (const FxForce& f : s.forces)
+                    for (const FxPlane& pl : s.planes) {
+                        if (f.kind != FxForce::Gravity || f.type || pl.sphere || pl.node < 0 || s.emitters.empty()) continue;
+                        const FxEmitter& e = s.emitters[0];
+                        if (e.node < 0) continue;
+                        const NifXform &E = m.nodes[size_t(e.node)].world, &P = m.nodes[size_t(pl.node)].world;
+                        const float drop = E.t[2] - P.t[2], up = E.r[8] * std::cos(e.decl) * e.speed, T = e.life;
+                        if (drop > 1) add("gravedad: fichero / necesaria", "%.0f / %.0f caida %.0f sube %.0f vida %.2f %s", double(f.strength), double(2 * (drop + up * T) / (T * T)), double(drop), double(up), double(T), nifs[i].substr(nifs[i].rfind(92) + 1).c_str());
+                    }
+                for (const FxForce& f : s.forces)
+                    add("fuerza clase/tipo/turb/decae/fuerza", "%d %d %d %d %.0f", int(f.kind), f.type, f.turbulence != 0, f.decay != 0, double(f.kind ? 0 : f.strength / 100) * 100);
+            }
+        }
+        std::lock_guard<std::mutex> lk(mu);
+        for (auto& [k, v] : l) for (auto& [a, n] : v) h[k][a] += n;
+    };
+    std::vector<std::thread> pool;
+    for (unsigned i = 0, n = std::max(1u, std::min(6u, std::thread::hardware_concurrency() / 2)); i < n; ++i) pool.emplace_back(work);
+    for (auto& t : pool) t.join();
+    for (auto& [k, v] : h) {
+        std::vector<std::pair<size_t, std::string>> o;
+        for (auto& [a, n] : v) o.push_back({n, a});
+        std::sort(o.rbegin(), o.rend());
+        std::printf("%s:", k.c_str());
+        for (size_t i = 0; i < o.size() && i < 40; ++i) std::printf(" [%s]x%zu", o[i].second.c_str(), o[i].first);
+        std::printf("\n");
+    }
+    return 0;
+}
+
+// Dónde hay efectos en una celda interior o en un mundo (para buscar el encuadre)
+int places(const std::string& dir, const std::string& where, const std::string& filter) {
+    EsmFile esm;
+    GameData gd;
+    if (!openAll(dir, esm, gd)) return 1;
+    auto show = [&](const CellScene& sc, const std::string& at) {
+        for (const Placement& p : sc.placements) {
+            const NifModel& m = sc.models[size_t(p.model)];
+            size_t beams = 0;
+            for (const NifShape& s : m.shapes) beams += s.unlit && s.alphaBlend;
+            if ((!m.fx && !beams) || p.hidden) continue;
+            const std::string& key = sc.modelKeys[size_t(p.model)];
+            if (!filter.empty() && key.find(filter) == std::string::npos) continue;
+            std::printf("%s %08X (%.0f, %.0f, %.0f) r %.0f: %zu partículas, %zu haces, %zu nodos%s %s\n", at.c_str(), p.refId, double(p.center[0]), double(p.center[1]), double(p.center[2]),
+                        double(p.radius), m.fx ? m.fx->systems.size() : 0, beams, m.fx ? m.fx->nodes.size() : 0, p.emits ? p.emitRegion ? " luz de región" : " luz de lámpara" : "", key.c_str());
+        }
+    };
+    std::string err;
+    CellScene sc;
+    if (buildCell(esm, gd, where, sc, &err)) { show(sc, where); return 0; }
+    Worldspace ws;
+    if (!ws.open(esm, where, &err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+    int x0, y0, x1, y1;
+    ws.bounds(x0, y0, x1, y1);
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x)
+            if (const auto* c = ws.cell(x, y)) {
+                CellScene s;
+                addReferences(esm, gd, c->refs, s);
+                show(s, std::to_string(x) + "," + std::to_string(y));
+            }
+    return 0;
+}
+
+}  // namespace
+
+int efectosCommand(int argc, char** argv) {
+    if (argc < 4) return 2;
+    const std::string what = argv[3];
+    if (what == "inventario") return inventory(argv[2]);
+    if (what == "datos") return statistics(argv[2]);
+    if (what == "sitios" && argc > 4) return places(argv[2], argv[4], argc > 5 ? argv[5] : "");
+    if (what == "nif" && argc > 4) return showNifs(argv[2], argc - 4, argv + 4);
+    return 2;
+}

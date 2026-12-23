@@ -173,13 +173,7 @@ void readAvObject(Reader& r, AvObject& o) {
     r.i32();                       // objeto de colisión
 }
 
-struct Header {
-    std::vector<std::string> typeNames;
-    std::vector<uint16_t> blockType;
-    std::vector<uint32_t> blockSize;
-    std::vector<size_t> blockStart;
-    std::vector<std::string> strings;  // tabla de cadenas (nombres de nodos, etc.)
-};
+using Header = NifBlocks;
 
 // minBs: BS version más antigua que se acepta. Los modelos piden la 34; algunas animaciones de criaturas
 // (cucarachas, torretas, eyebots...) vienen con la 32 o la 33, y sus bloques de animación son iguales.
@@ -226,6 +220,11 @@ bool parseHeader(const uint8_t* data, size_t size, Header& h, std::string* error
 }
 
 }  // namespace
+
+bool readNifBlocks(const uint8_t* data, size_t size, NifBlocks& out, std::string* error) {
+    out = {};
+    return parseHeader(data, size, out, error);
+}
 
 bool dumpNifBlocks(const uint8_t* data, size_t size, const std::string& type, std::string& out) {
     Header h;
@@ -491,10 +490,19 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                 Reader s = blockReader(pr);
                 s.i32(); s.skip(size_t(s.u32()) * 4); s.i32();
                 s.u16();
-                s.u32(); s.u32(); s.u32(); s.f32();
+                s.u32();
+                const uint32_t flags = s.u32();
+                s.u32(); s.f32();
                 s.u32();
                 sh.diffuse = s.sized();  // a menudo vacío: entonces se pinta con colores de vértice y material
                 sh.unlit = true;
+                sh.externalEmit = (flags & 0x20000000) != 0;
+                float fo[4];
+                for (float& v : fo) v = s.f32();
+                if (!s.bad && (flags & 0x40)) {
+                    sh.hasFalloff = true;
+                    std::memcpy(sh.falloff, fo, sizeof(fo));
+                }
             } else if (t == "NiTexturingProperty" && sh.diffuse.empty()) {
                 // poco habitual en Fallout 3; se deja sin textura
             }
@@ -706,6 +714,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             NifNode node;
             node.name = name;
             node.parent = parentNode;
+            node.block = b;
             node.local = av.xf;
             node.world = xf;
             for (int32_t e : av.extras) {
@@ -739,6 +748,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             if (skin >= 0) out.skippedSkinned++;
             NifShape sh;
             sh.parentNode = parentNode;
+            sh.block = b;
             sh.name = name;
             sh.startsHidden = hiddenDepth > 0;
             sh.local = av.xf;
@@ -846,6 +856,79 @@ void keyEval(const std::vector<float>& times, const std::vector<float>& vals, in
 
 namespace {
 
+// Movimiento de un nodo (NiTransformInterpolator y sus claves)
+void readTransform(const uint8_t* data, const Header& h, int32_t interp, KfTrack& tr) {
+    uint32_t numBlocks = uint32_t(h.blockType.size());
+    auto typeOf = [&](int32_t b) -> std::string {
+        return (b >= 0 && uint32_t(b) < numBlocks) ? h.typeNames[h.blockType[size_t(b)]] : std::string();
+    };
+    auto blockReader = [&](int32_t b) { return Reader{data + h.blockStart[size_t(b)], h.blockSize[size_t(b)]}; };
+    KfKey& k = tr.base;
+    Reader t = blockReader(interp);
+    float tv[3] = {t.f32(), t.f32(), t.f32()};
+    float q[4] = {t.f32(), t.f32(), t.f32(), t.f32()};
+    float sc = t.f32();
+    int32_t dataRef = t.i32();
+    if (validF(tv[0])) { k.hasT = true; std::memcpy(k.t, tv, 12); }
+    if (validF(q[0])) { k.hasR = true; std::memcpy(k.q, q, 16); }
+    if (validF(sc)) { k.hasS = true; k.s = sc; }
+    if (typeOf(dataRef) == "NiTransformData") {
+        Reader d = blockReader(dataRef);
+        uint32_t nr = d.u32();
+        if (nr > 0) {
+            uint32_t type = d.u32();
+            if (type == 4) {
+                // Rotación por ejes (XYZ): tres grupos de claves de un ángulo cada uno
+                for (int ax = 0; ax < 3 && !d.bad; ++ax) {
+                    uint32_t nk = d.u32();
+                    uint32_t kt = nk > 0 ? d.u32() : 0;
+                    if (nk > 4096) { d.bad = true; break; }
+                    for (uint32_t j = 0; j < nk && !d.bad; ++j) {
+                        tr.eTime[ax].push_back(d.f32());
+                        tr.eVal[ax].push_back(d.f32());
+                        if (kt == 2) d.skip(8);        // tangentes
+                        else if (kt == 3) d.skip(12);  // tensión, continuidad, sesgo
+                    }
+                }
+            } else {
+                for (uint32_t j = 0; j < nr && !d.bad; ++j) {
+                    tr.rTime.push_back(d.f32());
+                    for (int c = 0; c < 4; ++c) tr.rVal.push_back(d.f32());
+                    if (type == 3) d.skip(12);
+                }
+            }
+        }
+        if (!d.bad) {
+            uint32_t nt = d.u32();
+            uint32_t type = nt > 0 ? d.u32() : 0;
+            for (uint32_t j = 0; j < nt && !d.bad; ++j) {
+                tr.tTime.push_back(d.f32());
+                for (int c = 0; c < 3; ++c) tr.tVal.push_back(d.f32());
+                if (type == 2) d.skip(24);
+                else if (type == 3) d.skip(12);
+            }
+        }
+        if (!d.bad) {
+            uint32_t ns = d.u32();
+            uint32_t type = ns > 0 ? d.u32() : 0;
+            for (uint32_t j = 0; j < ns && !d.bad; ++j) {
+                tr.sTime.push_back(d.f32());
+                tr.sVal.push_back(d.f32());
+                if (type == 2) d.skip(8);
+                else if (type == 3) d.skip(12);
+            }
+        }
+        if (d.bad) {
+            // Si algo no se entiende, mejor quieto que roto
+            if (tr.rVal.size() != tr.rTime.size() * 4) { tr.rTime.clear(); tr.rVal.clear(); }
+            if (tr.tVal.size() != tr.tTime.size() * 3) { tr.tTime.clear(); tr.tVal.clear(); }
+            if (tr.sVal.size() != tr.sTime.size()) { tr.sTime.clear(); tr.sVal.clear(); }
+            for (int ax = 0; ax < 3; ++ax)
+                if (tr.eVal[ax].size() != tr.eTime[ax].size()) { tr.eTime[ax].clear(); tr.eVal[ax].clear(); }
+        }
+    }
+}
+
 // Lee un bloque NiControllerSequence (en un .kf o dentro de un NIF): pistas, inicio y fin
 void parseSequence(const uint8_t* data, const Header& h, uint32_t b, KfAnim& anim, std::string* name) {
     uint32_t numBlocks = uint32_t(h.blockType.size());
@@ -875,69 +958,7 @@ void parseSequence(const uint8_t* data, const Header& h, uint32_t b, KfAnim& ani
             tr.priority = prio;
             KfKey& k = tr.base;
             if (it == "NiTransformInterpolator") {
-                Reader t = blockReader(interp);
-                float tv[3] = {t.f32(), t.f32(), t.f32()};
-                float q[4] = {t.f32(), t.f32(), t.f32(), t.f32()};
-                float sc = t.f32();
-                int32_t dataRef = t.i32();
-                if (validF(tv[0])) { k.hasT = true; std::memcpy(k.t, tv, 12); }
-                if (validF(q[0])) { k.hasR = true; std::memcpy(k.q, q, 16); }
-                if (validF(sc)) { k.hasS = true; k.s = sc; }
-                if (typeOf(dataRef) == "NiTransformData") {
-                    Reader d = blockReader(dataRef);
-                    uint32_t nr = d.u32();
-                    if (nr > 0) {
-                        uint32_t type = d.u32();
-                        if (type == 4) {
-                            // Rotación por ejes (XYZ): tres grupos de claves de un ángulo cada uno
-                            for (int ax = 0; ax < 3 && !d.bad; ++ax) {
-                                uint32_t nk = d.u32();
-                                uint32_t kt = nk > 0 ? d.u32() : 0;
-                                if (nk > 4096) { d.bad = true; break; }
-                                for (uint32_t j = 0; j < nk && !d.bad; ++j) {
-                                    tr.eTime[ax].push_back(d.f32());
-                                    tr.eVal[ax].push_back(d.f32());
-                                    if (kt == 2) d.skip(8);        // tangentes
-                                    else if (kt == 3) d.skip(12);  // tensión, continuidad, sesgo
-                                }
-                            }
-                        } else {
-                            for (uint32_t j = 0; j < nr && !d.bad; ++j) {
-                                tr.rTime.push_back(d.f32());
-                                for (int c = 0; c < 4; ++c) tr.rVal.push_back(d.f32());
-                                if (type == 3) d.skip(12);
-                            }
-                        }
-                    }
-                    if (!d.bad) {
-                        uint32_t nt = d.u32();
-                        uint32_t type = nt > 0 ? d.u32() : 0;
-                        for (uint32_t j = 0; j < nt && !d.bad; ++j) {
-                            tr.tTime.push_back(d.f32());
-                            for (int c = 0; c < 3; ++c) tr.tVal.push_back(d.f32());
-                            if (type == 2) d.skip(24);
-                            else if (type == 3) d.skip(12);
-                        }
-                    }
-                    if (!d.bad) {
-                        uint32_t ns = d.u32();
-                        uint32_t type = ns > 0 ? d.u32() : 0;
-                        for (uint32_t j = 0; j < ns && !d.bad; ++j) {
-                            tr.sTime.push_back(d.f32());
-                            tr.sVal.push_back(d.f32());
-                            if (type == 2) d.skip(8);
-                            else if (type == 3) d.skip(12);
-                        }
-                    }
-                    if (d.bad) {
-                        // Si algo no se entiende, mejor quieto que roto
-                        if (tr.rVal.size() != tr.rTime.size() * 4) { tr.rTime.clear(); tr.rVal.clear(); }
-                        if (tr.tVal.size() != tr.tTime.size() * 3) { tr.tTime.clear(); tr.tVal.clear(); }
-                        if (tr.sVal.size() != tr.sTime.size()) { tr.sTime.clear(); tr.sVal.clear(); }
-                        for (int ax = 0; ax < 3; ++ax)
-                            if (tr.eVal[ax].size() != tr.eTime[ax].size()) { tr.eTime[ax].clear(); tr.eVal[ax].clear(); }
-                    }
-                }
+                readTransform(data, h, interp, tr);
             } else if (it == "NiBSplineCompTransformInterpolator") {
                 Reader t = blockReader(interp);
                 tr.start = t.f32();
@@ -1008,6 +1029,13 @@ void parseSequence(const uint8_t* data, const Header& h, uint32_t b, KfAnim& ani
 }
 
 }  // namespace
+
+bool loadNifTransformTrack(const uint8_t* data, const NifBlocks& h, uint32_t block, KfTrack& out) {
+    out = {};
+    if (block >= h.blockType.size() || h.typeNames[h.blockType[block]] != "NiTransformInterpolator") return false;
+    readTransform(data, h, int32_t(block), out);
+    return true;
+}
 
 bool loadKf(const uint8_t* data, size_t size, KfAnim& anim, std::string* error) {
     anim = {};
@@ -1083,41 +1111,42 @@ const NifSequence* NifSequences::find(const std::string& name) const {
     return nullptr;
 }
 
+void sampleKfTrack(const KfTrack& tr, float t, KfKey& k) {
+    k = tr.base;
+    k.prio = tr.priority;
+    float span = tr.stop - tr.start;
+    float x = span > 0 ? (t - tr.start) / span : 0.0f;
+    if (!tr.cT.empty()) { bsplineEval(tr.cT, tr.nCp, 3, x, k.t); k.hasT = true; }
+    if (!tr.cR.empty()) { bsplineEval(tr.cR, tr.nCp, 4, x, k.q); k.hasR = true; }
+    if (!tr.cS.empty()) { bsplineEval(tr.cS, tr.nCp, 1, x, &k.s); k.hasS = true; }
+    if (!tr.rTime.empty()) { keyEval(tr.rTime, tr.rVal, 4, t, k.q, true); k.hasR = true; }
+    if (!tr.eTime[0].empty() || !tr.eTime[1].empty() || !tr.eTime[2].empty()) {
+        // Ángulos por eje -> cuaternión de Rz * Ry * Rx (primero gira X y al final Z). Al revés, los huesos con
+        // giro en varios ejes salían mal: las hormigas y los escorpiones, erguidos. Es el orden que reproduce el
+        // reposo de los esqueletos (f3info criaturas <Data> --ejes)
+        float a[3] = {0, 0, 0};
+        for (int ax = 0; ax < 3; ++ax)
+            if (!tr.eTime[ax].empty()) keyEval(tr.eTime[ax], tr.eVal[ax], 1, t, &a[ax], false);
+        float q[4] = {1, 0, 0, 0};
+        for (int ax = 0; ax < 3; ++ax) {
+            float h = a[ax] * 0.5f, c = std::cos(h), sn = std::sin(h);
+            float b[4] = {c, ax == 0 ? sn : 0, ax == 1 ? sn : 0, ax == 2 ? sn : 0};
+            float r[4] = {b[0] * q[0] - b[1] * q[1] - b[2] * q[2] - b[3] * q[3],
+                          b[0] * q[1] + b[1] * q[0] + b[2] * q[3] - b[3] * q[2],
+                          b[0] * q[2] - b[1] * q[3] + b[2] * q[0] + b[3] * q[1],
+                          b[0] * q[3] + b[1] * q[2] - b[2] * q[1] + b[3] * q[0]};
+            std::memcpy(q, r, sizeof(q));
+        }
+        std::memcpy(k.q, q, sizeof(q));
+        k.hasR = true;
+    }
+    if (!tr.tTime.empty()) { keyEval(tr.tTime, tr.tVal, 3, t, k.t, false); k.hasT = true; }
+    if (!tr.sTime.empty()) { keyEval(tr.sTime, tr.sVal, 1, t, &k.s, false); k.hasS = true; }
+}
+
 void KfAnim::sample(float t, std::map<std::string, KfKey>& out) const {
     out.clear();
-    for (const KfTrack& tr : tracks) {
-        KfKey k = tr.base;
-        k.prio = tr.priority;
-        float span = tr.stop - tr.start;
-        float x = span > 0 ? (t - tr.start) / span : 0.0f;
-        if (!tr.cT.empty()) { bsplineEval(tr.cT, tr.nCp, 3, x, k.t); k.hasT = true; }
-        if (!tr.cR.empty()) { bsplineEval(tr.cR, tr.nCp, 4, x, k.q); k.hasR = true; }
-        if (!tr.cS.empty()) { bsplineEval(tr.cS, tr.nCp, 1, x, &k.s); k.hasS = true; }
-        if (!tr.rTime.empty()) { keyEval(tr.rTime, tr.rVal, 4, t, k.q, true); k.hasR = true; }
-        if (!tr.eTime[0].empty() || !tr.eTime[1].empty() || !tr.eTime[2].empty()) {
-            // Ángulos por eje -> cuaternión de Rz * Ry * Rx (primero gira X y al final Z). Al revés, los huesos con
-            // giro en varios ejes salían mal: las hormigas y los escorpiones, erguidos. Es el orden que reproduce el
-            // reposo de los esqueletos (f3info criaturas <Data> --ejes)
-            float a[3] = {0, 0, 0};
-            for (int ax = 0; ax < 3; ++ax)
-                if (!tr.eTime[ax].empty()) keyEval(tr.eTime[ax], tr.eVal[ax], 1, t, &a[ax], false);
-            float q[4] = {1, 0, 0, 0};
-            for (int ax = 0; ax < 3; ++ax) {
-                float h = a[ax] * 0.5f, c = std::cos(h), sn = std::sin(h);
-                float b[4] = {c, ax == 0 ? sn : 0, ax == 1 ? sn : 0, ax == 2 ? sn : 0};
-                float r[4] = {b[0] * q[0] - b[1] * q[1] - b[2] * q[2] - b[3] * q[3],
-                              b[0] * q[1] + b[1] * q[0] + b[2] * q[3] - b[3] * q[2],
-                              b[0] * q[2] - b[1] * q[3] + b[2] * q[0] + b[3] * q[1],
-                              b[0] * q[3] + b[1] * q[2] - b[2] * q[1] + b[3] * q[0]};
-                std::memcpy(q, r, sizeof(q));
-            }
-            std::memcpy(k.q, q, sizeof(q));
-            k.hasR = true;
-        }
-        if (!tr.tTime.empty()) { keyEval(tr.tTime, tr.tVal, 3, t, k.t, false); k.hasT = true; }
-        if (!tr.sTime.empty()) { keyEval(tr.sTime, tr.sVal, 1, t, &k.s, false); k.hasS = true; }
-        out[tr.node] = k;
-    }
+    for (const KfTrack& tr : tracks) sampleKfTrack(tr, t, out[tr.node]);
 }
 
 bool loadKfFirstFrame(const uint8_t* data, size_t size, std::map<std::string, KfKey>& out, std::string* error) {

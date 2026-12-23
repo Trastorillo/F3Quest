@@ -1,9 +1,11 @@
 #include "preview.h"
 
+#include "world/fx.h"
 #include "world/lighting.h"
 #include "world/weather.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -74,11 +76,38 @@ struct V {  // vértice en espacio de cámara
 
 const SkyState* gSky = nullptr;
 const PreviewWater* gWater = nullptr;
+const PreviewFx* gFx = nullptr;
 
 }  // namespace
 
 void setPreviewSky(const SkyState* sky) { gSky = sky; }
 void setPreviewWater(const PreviewWater* water) { gWater = water; }
+void setPreviewFx(const PreviewFx* fx) { gFx = fx; }
+
+double simulateFx(const CellScene& scene, const PreviewCamera& cam, double seconds, const EsmFile* esm, float hour, SceneFx& fx,
+                  FxFrame& frame, double* maxMs) {
+    FxView v;
+    std::memcpy(v.eye, cam.pos, sizeof(v.eye));
+    v.fwd[0] = std::sin(cam.heading) * std::cos(cam.pitch), v.fwd[1] = std::cos(cam.heading) * std::cos(cam.pitch), v.fwd[2] = std::sin(cam.pitch);
+    v.dt = 1.0f / 72;
+    RegionLight region;
+    double sum = 0, top = 0;
+    int n = 0;
+    const int total = std::max(1, int(seconds * 72)), from = total / 2;
+    for (int i = 0; i < total; ++i) {
+        const auto t0 = std::chrono::steady_clock::now();
+        v.time = i / 72.0;
+        frame.begin(v);
+        fx.update(scene, v, frame, [](int t) { return uint32_t(t + 1); },
+                  [&](uint32_t r, float out[3]) { if (esm) region.color(*esm, r, hour, out); });
+        frame.finish();
+        if (i < from) continue;  // sin contar la puesta en marcha
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        sum += ms, top = std::max(top, ms), ++n;
+    }
+    if (maxMs) *maxMs = top;
+    return n ? sum / n : 0;
+}
 
 bool writePng(const std::string& path, int w, int h, const std::vector<uint8_t>& rgb) {
     initCrc();
@@ -226,15 +255,10 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
     };
     for (int pass = 0; pass < 2; ++pass) {
         if (pass == 1 && gSky && gWater) drawWater();
-        for (const Placement& pl : scene.placements) {
-            if (pl.hidden) continue;  // puerta abierta o personaje desactivado
-            const NifModel& model = scene.models[size_t(pl.model)];
-            const float* m = pl.m;
-            for (size_t si = 0; si < model.shapes.size(); ++si) {
-                const NifShape& s = model.shapes[si];
-                if (s.alphaBlend != (pass == 1)) continue;
-                if (gSky && gWater && isWaterShape(s)) continue;
-                int ti = scene.shapeTexture[size_t(pl.model)][si];
+        auto drawShape = [&](const Placement& pl, const NifShape& s, const float* m, int ti, const FxShapeState* st) {
+            {
+                const bool fxSurface = s.unlit && s.alphaBlend;  // haz, brillo o partícula
+                const float shapeAlpha = st ? st->alpha : s.materialAlpha;
                 const LinearImage* T = (ti >= 0 && tex[size_t(ti)].w > 0) ? &tex[size_t(ti)] : nullptr;
                 bool doubleSided = s.doubleSided || s.alphaBlend;
                 float alphaRef = s.alphaTest ? s.alphaRef / 255.0f : s.alphaBlend ? 0.004f : -1.0f;
@@ -252,6 +276,11 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                     o.z = d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2];
                     o.u = s.uvs.empty() ? 0 : s.uvs[i * 2];
                     o.v = s.uvs.empty() ? 0 : s.uvs[i * 2 + 1];
+                    if (st) {
+                        const float u = o.u, v = o.v;
+                        o.u = st->uvU[0] * u + st->uvU[1] * v + st->uvU[2];
+                        o.v = st->uvV[0] * u + st->uvV[1] * v + st->uvV[2];
+                    }
                     for (int k = 0; k < 4; ++k) o.c[k] = s.colors.empty() ? 1.0f : s.colors[i * 4 + k] / 255.0f;
                     float n[3] = {0, 0, 1};
                     if (!s.normals.empty()) std::memcpy(n, &s.normals[i * 3], 12);
@@ -263,6 +292,10 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                     len = std::sqrt(len) + 1e-9f;
                     for (float& c : o.n) c /= len;
                     std::memcpy(o.w, w, sizeof(w));
+                    if (s.hasFalloff) {
+                        const float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) + 1e-6f;
+                        o.c[3] *= fxFalloff(s.falloff, (o.n[0] * d[0] + o.n[1] * d[1] + o.n[2] * d[2]) / l);
+                    }
                     if (gSky) skyVertexLight(*gSky, o.n, o.lit);
                 }
 
@@ -330,14 +363,18 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                     float vc = b[0] * P[0]->c[k] + b[1] * P[1]->c[k] + b[2] * P[2]->c[k];
                                     c[k] *= (k < 3) ? std::pow(vc, 2.2f) : vc;
                                 }
-                                c[3] *= s.materialAlpha;
+                                c[3] *= shapeAlpha;
                                 if (c[3] < alphaRef) continue;
-                                if (!s.unlit) {
+                                if (s.unlit) {
+                                    if (st && st->colored) for (int k = 0; k < 3; ++k) c[k] *= std::pow(std::max(0.0f, st->color[k]), 2.2f);
+                                    if (fxSurface) c[3] = fxAlpha(c[3], c, s.blendDst == 0);
+                                } else {
+                                    const float* emis = st && st->colored ? st->color : s.emissive;
                                     if (!T) for (int k = 0; k < 3; ++k) c[k] *= 0.6f;
                                     if (gSky) {
                                         for (int k = 0; k < 3; ++k) {
                                             float l = b[0] * P[0]->lit[k] + b[1] * P[1]->lit[k] + b[2] * P[2]->lit[k];
-                                            c[k] = c[k] * l + c[k] * s.emissive[k] * cam.emissiveMult;
+                                            c[k] = c[k] * l + c[k] * emis[k] * cam.emissiveMult;
                                         }
                                     } else {
                                         float wp[3], nn[3], l[3], len = 0;
@@ -348,8 +385,8 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         }
                                         len = std::sqrt(len) + 1e-9f;
                                         for (float& q : nn) q /= len;
-                                        const float em[3] = {s.emissive[0] * cam.emissiveMult, s.emissive[1] * cam.emissiveMult,
-                                                             s.emissive[2] * cam.emissiveMult};
+                                        const float em[3] = {emis[0] * cam.emissiveMult, emis[1] * cam.emissiveMult,
+                                                             emis[2] * cam.emissiveMult};
                                         pixelLight(scene, pl, wp, nn, em, l, cam.exposure);
                                         for (int k = 0; k < 3; ++k) c[k] *= l[k];
                                     }
@@ -360,7 +397,9 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                     float fog = gSky ? skyFog(*gSky, dist) : fogFactor(scene, dist);
                                     const float* fc = gSky ? gSky->fogColor : scene.fogColor;
                                     bool additive = s.alphaBlend && s.blendDst == 0;
-                                    for (int k = 0; k < 3; ++k)
+                                    if (s.blendDst == 2 && s.alphaBlend) {  // multiplica lo de detrás: la niebla lo apaga
+                                        for (int k = 0; k < 3; ++k) c[k] += (1 - c[k]) * fog;
+                                    } else for (int k = 0; k < 3; ++k)
                                         c[k] = additive ? c[k] * (1 - fog) : c[k] + (fc[k] - c[k]) * fog;
                                 }
                                 float* dst = &color[di * 4];
@@ -379,6 +418,57 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                     }
                 }
             }
+        };
+        std::vector<std::pair<float, size_t>> order;
+        for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
+            const Placement& pl = scene.placements[pi];
+            if (pl.hidden) continue;  // puerta abierta o personaje desactivado
+            float d2 = 0;
+            for (int k = 0; k < 3; ++k) d2 += (pl.center[k] - cam.pos[k]) * (pl.center[k] - cam.pos[k]);
+            order.push_back({pass ? -d2 : 0.0f, pi});  // los transparentes, de lejos a cerca
+        }
+        std::stable_sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first < b.first; });
+        for (auto& [far, pi] : order) {
+            const Placement& pl = scene.placements[pi];
+            const NifModel& model = scene.models[size_t(pl.model)];
+            const auto* states = gFx && gFx->scene ? gFx->scene->shapes(int(pi)) : nullptr;
+            for (size_t si = 0; si < model.shapes.size(); ++si) {
+                const NifShape& s = model.shapes[si];
+                if (s.alphaBlend != (pass == 1)) continue;
+                if (gSky && gWater && isWaterShape(s)) continue;
+                if (s.unlit && s.alphaBlend && !gFx) continue;
+                const FxShapeState* st = states ? &(*states)[si] : nullptr;
+                if (st && st->hidden) continue;
+                float pm[16];
+                std::memcpy(pm, pl.m, sizeof(pm));
+                if (st && st->moved)
+                    for (int c = 0; c < 4; ++c)
+                        for (int r = 0; r < 3; ++r) {
+                            float v = c == 3 ? pl.m[12 + r] : 0;
+                            for (int k = 0; k < 3; ++k) v += pl.m[k * 4 + r] * (c == 3 ? st->delta.t[k] : st->delta.s * st->delta.r[k * 3 + c]);
+                            pm[c * 4 + r] = v;
+                        }
+                drawShape(pl, s, pm, scene.shapeTexture[size_t(pl.model)][si], st);
+            }
+        }
+        if (pass == 1 && gFx && gFx->frame) {
+            const FxFrame& F = *gFx->frame;
+            Placement none{};
+            float id[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, F.origin[0], F.origin[1], F.origin[2], 1};
+            for (const FxBatch& b : F.batches)
+                for (uint32_t q = b.firstQuad; q < b.firstQuad + b.quads; ++q) {
+                    NifShape s;
+                    s.unlit = s.alphaBlend = true;
+                    s.blendSrc = b.src, s.blendDst = b.dst;
+                    for (int k = 0; k < 4; ++k) {
+                        const FxVertex& v = F.vertices[q * 4 + size_t(k)];
+                        s.positions.insert(s.positions.end(), v.pos, v.pos + 3);
+                        s.uvs.insert(s.uvs.end(), v.uv, v.uv + 2);
+                        s.colors.insert(s.colors.end(), v.color, v.color + 4);
+                    }
+                    s.indices = {0, 1, 2, 0, 2, 3};
+                    drawShape(none, s, id, int(b.texture) - 1, nullptr);
+                }
         }
     }
 

@@ -260,7 +260,7 @@ public:
     float playerMaxHealth() const;
     void damagePlayer(float amount, uint32_t attacker, uint32_t weapon);
     // Destello rojo de la pantalla al recibir daño (0-1, baja solo)
-    float damageFlash() const { return flash_; }
+    float damageFlash() const { return flash_; }  // borde de la vista al recibir un golpe (0 a 1)
     bool playerDead() const { return playerDead_; }
     // Vuelve a la vida (SEGUIR AQUÍ en el menú de la muerte): puede volver a morir
     void revivePlayer();
@@ -353,6 +353,8 @@ public:
     // --- Salida (sonidos, vibración, que el mundo sepa que alguien se movió)
     std::function<void(uint32_t soun, const float* pos)> onSound;    // pos nullptr: 2D
     std::function<void(float amplitude, float seconds)> onHaptic;    // mando derecho
+    std::function<void(float amplitude, float seconds)> onShake;     // golpe o explosión: los dos mandos (la cámara, nunca)
+    std::function<void(uint32_t imad, float strength)> onImageEffect;  // explosión cerca: su efecto de imagen, 0 a 1
     std::function<void(uint32_t ref, const float pos[3], float yaw)> onActorMoved;
     std::function<void()> onPlayerDeath;
 
@@ -564,6 +566,8 @@ private:
     bool triggerWas_ = false;
     float ownHealth_ = -1, ownMaxHealth_ = 200;
     float flash_ = 0, healthTimer_ = 0;
+    float flashTime_ = 0.4f;  // s que dura: la del IMAD GetHit
+    void shotHaptic(const WeaponStats& w);
     std::map<uint32_t, WeaponStats> shotWeapons_;  // armas que dispara un guion
     bool playerDead_ = false;
     float prevTip_[3] = {0, 0, 0};

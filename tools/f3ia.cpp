@@ -286,6 +286,8 @@ int iaCommand(int argc, char** argv) {
         }
     };
     const float dt = 1.0f / 72;
+    int shakes = 0;  // veces que un golpe hace vibrar los mandos
+    combat.onShake = [&](float, float) { ++shakes; };
     std::vector<double> total, fight;
     float aim[3] = {0, 1, 0};
     bool pressVats = false, armed = false;
@@ -474,7 +476,8 @@ int iaCommand(int argc, char** argv) {
             step();
             combat.startCombat(who, kHookPlayerRef);
             double seen = 0, frames = 0, hurt = 0, dealt = 0, wasHp = character.getAV(kHookPlayerRef, av::Health);
-            int hits = 0, shots = 0, fired = 0, landed = 0;
+            int hits = 0, shots = 0, fired = 0, landed = 0, tinted = 0;
+            shakes = 0;
             float cool = 0;
             for (float until = view.t + seconds; view.t < until;) {
                 Combatant& e = *combat.combatant(who);
@@ -486,7 +489,7 @@ int iaCommand(int argc, char** argv) {
                 const Combatant& n = *combat.combatant(who);
                 if (n.rounds < rounds) shots += rounds - n.rounds;
                 const double hp = character.getAV(kHookPlayerRef, av::Health);
-                if (hp < wasHp - 1e-3) hurt += wasHp - hp, ++hits;
+                if (hp < wasHp - 1e-3) hurt += wasHp - hp, ++hits, tinted += combat.damageFlash() > 0.9f;
                 character.restoreAV(kHookPlayerRef, av::Health, 1e9);
                 wasHp = character.getAV(kHookPlayerRef, av::Health);
                 seen += combat.detectionLevel(who, kHookPlayerRef) == CombatWorld::kSeen;
@@ -514,10 +517,10 @@ int iaCommand(int argc, char** argv) {
                     listed = true;
                     for (const auto& p : v.parts) chance = std::max(chance, p.chance);
                 }
-            std::printf("%-14s a %.0f (la tierra %s %.0f): lo ve el %3.0f %% del tiempo; dispara %d, acierta %d (%.0f de daño); "
+            std::printf("%-14s a %.0f (la tierra %s %.0f): lo ve el %3.0f %% del tiempo; dispara %d, acierta %d (%.0f de daño, %d vibraciones, %d con el borde teñido); "
                         "el jugador acierta %d de %d (%.0f); V.A.T.S.: %s, mejor parte %.0f %%\n",
                         m ? "a la vista" : "tras la colina", far, m ? "queda por debajo" : "sobresale", m ? best[m] / 8 : best[m],
-                        100 * seen / std::max(1.0, frames), shots, hits, hurt, landed, fired, dealt, listed ? "sale" : "no sale", chance * 100);
+                        100 * seen / std::max(1.0, frames), shots, hits, hurt, shakes, tinted, landed, fired, dealt, listed ? "sale" : "no sale", chance * 100);
             for (int k = 0; k < 3; ++k) step();
             combat.stopCombat(who);
         }

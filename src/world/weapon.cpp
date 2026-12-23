@@ -107,6 +107,7 @@ bool readExplosion(const EsmFile& esm, uint32_t formId, ExplosionStats& x) {
     x.edid = esm.editorId(*r);
     for (const SubRecord& s : subs) {
         if (s.type == fourcc("MODL")) x.model = zstr(s);
+        else if (s.type == fourcc("MNAM") && s.size >= 4) x.imageEffect = u32(s.data);
         else if (s.type == fourcc("DATA") && s.size >= 36) {
             // fuerza, daño, radio, luz, sonido, indicadores, radio del efecto de imagen, impactos, sonido 2,
             // radiación (nivel, tiempo, radio)
@@ -116,6 +117,7 @@ bool readExplosion(const EsmFile& esm, uint32_t formId, ExplosionStats& x) {
             x.light = u32(s.data + 12);
             x.sound = u32(s.data + 16);
             x.flags = u32(s.data + 20);
+            x.imageRadius = f32(s.data + 24);
             x.impactData = u32(s.data + 28);
             x.sound2 = u32(s.data + 32);
             if (s.size >= 48) x.radiation = f32(s.data + 36), x.radiationTime = f32(s.data + 40), x.radiationRadius = f32(s.data + 44);
@@ -175,6 +177,9 @@ bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& w, std::string
             w.vatsChance = d[40];
             w.numProjectiles = std::max<int>(1, d[42]);
             w.apCost = f32(d + 68);
+            w.rumble[0] = f32(d + 72);
+            w.rumble[1] = f32(d + 76);
+            w.rumbleTime = f32(d + 80);
             w.minRange = f32(d + 44);
             w.maxRange = f32(d + 48);
             w.flags2 = u32(d + 56);

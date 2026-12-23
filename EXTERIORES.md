@@ -182,9 +182,16 @@ forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra f
 - Textura del suelo sin pintar: la del juego es `Landscape\DirtWasteland01.dds` (`sDefaultLandDiffuseTexture`,
   confirmado en la decompilación), la que ya se usa.
 - Clima (por comprobar en las gafas): brillo de día y de noche, el tamaño del sol, las nubes (de PC solo se ha
-  visto la luz y el cielo sin nubes, con `extrender ... "6,13,18,22"`). No se hace: lluvia, relámpagos y truenos,
+  visto la luz y el cielo sin nubes, con `extrender ... "6,13,18,22"`). No se hace: lluvia ni
   la luna con sus fases, los otros efectos de los IMAD (brillo, contraste, saturación) ni la imagen base (IMGS).
   El tinte de los IMAD se toma de su primera clave.
+- Truenos y relámpagos: Fallout 3 no los tiene. Ninguno de los 45 WTHR (juego y cinco DLC) trae un sonido de tipo 3
+  (trueno), y no hay ningún SOUN ni archivo de sonido con ese nombre. Los nublados urbanos llevan el color del
+  relámpago en blanco (DATA 12-14), pero sin sonido ni modelo. Los retumbos lejanos son sonidos de región
+  (`AMBRGenericRumble2D6` y otros) y ya suenan.
+- Efectos (`world/fx.*`, `android/fx_gl.*`, `f3info efectos`): partículas, haces, brillos y piezas que se mueven solas.
+  No se pintan los que lanza algo (106 modelos con el ritmo en una secuencia, y `meshes\mps`: impactos, humo de los
+  disparos, sangre) ni la refracción. La mezcla en gamma se aproxima (`fxAlpha`).
 - Sonido: los emisores de las referencias persistentes del mundo (de la celda persistente, sin coordenadas) se
   suman a la celda en la que caen (`gatherExteriorSounds`). En el Yermo hay pocos (dos SOUN; `f3info clima` los
   lista). Solo suenan los de la celda del jugador, no los de las vecinas.

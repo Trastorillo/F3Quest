@@ -38,6 +38,7 @@ struct NifNode {
     int parent = -1;     // índice en NifModel::nodes
     NifXform local;
     NifXform world;      // respecto a la raíz del fichero
+    int block = -1;      // bloque del fichero (para los efectos, nif_fx.h)
     std::string prn;     // hueso del que el juego cuelga este nodo (dato de texto "Prn" o "UPB"; la mochila de las armas pesadas)
 };
 
@@ -57,6 +58,12 @@ struct NifShape {
     float emissive[3] = {0, 0, 0};
     float materialAlpha = 1;
     int parentNode = -1;           // nodo que la contiene (índice en NifModel::nodes), para colgar piezas rígidas
+    int block = -1;                // bloque del fichero (para los efectos, nif_fx.h)
+    // Superficies sin luz: se desvanecen según el ángulo con que se miran. Coseno donde empieza y donde acaba, y
+    // opacidad en cada extremo (BSShaderNoLightingProperty). Solo si hasFalloff.
+    bool hasFalloff = false;
+    float falloff[4] = {1, 0, 1, 1};
+    bool externalEmit = false;     // su color lo pone la referencia (XEMI): una lámpara o la luz de fuera
     bool startsHidden = false;     // la esconde un NiVisController al empezar (el cartón de balines, que solo sale al recargar)
     std::string name;              // nombre del bloque (las animaciones pueden mover la forma directamente)
     NifXform local;                // su transformación respecto al nodo padre
@@ -96,7 +103,10 @@ struct NifRagdoll {
     std::vector<NifJoint> joints;
 };
 
+struct NifFx;  // efectos del modelo (src/data/nif_fx.h)
+
 struct NifModel {
+    std::shared_ptr<const NifFx> fx;            // solo en los objetos de las celdas que los traen (cell.cpp)
     std::shared_ptr<const NifRagdoll> ragdoll;  // solo en los esqueletos cargados con ActorBuilder (loadNifRagdoll)
     std::vector<NifShape> shapes;
     size_t skippedEditorMarkers = 0;  // nodos EditorMarker descartados
@@ -125,6 +135,8 @@ struct KfTrack {
     std::vector<float> rTime, rVal, tTime, tVal, sTime, sVal;  // claves con tiempo
     std::vector<float> eTime[3], eVal[3];  // rotación por ejes X, Y, Z (radianes), si viene así
 };
+// Valor de una pista en el instante t de sus claves
+void sampleKfTrack(const KfTrack& track, float t, KfKey& out);
 struct KfAnim {
     float duration = 0;
     float start = 0;   // tiempo de inicio de la secuencia (las claves van en ese tiempo)
@@ -180,6 +192,18 @@ void poseRigidShapes(const NifModel& model, const std::map<std::string, KfKey>& 
 // false si no trae cuerpos con articulaciones. skipped: tipos de forma o de articulación que no se saben leer.
 bool loadNifRagdoll(const uint8_t* data, size_t size, const NifModel& skel, NifRagdoll& out,
                     std::map<std::string, int>* skipped = nullptr);
+
+// Tabla de bloques de un NIF, para los lectores que van aparte (efectos: src/data/nif_fx.h)
+struct NifBlocks {
+    std::vector<std::string> typeNames, strings;
+    std::vector<uint16_t> blockType;
+    std::vector<uint32_t> blockSize;
+    std::vector<size_t> blockStart;
+};
+bool readNifBlocks(const uint8_t* data, size_t size, NifBlocks& out, std::string* error = nullptr);
+
+// Movimiento propio de un nodo (bloque NiTransformInterpolator), y su valor en un instante de sus claves
+bool loadNifTransformTrack(const uint8_t* data, const NifBlocks& h, uint32_t block, KfTrack& out);
 
 // Diagnóstico: volcado hexadecimal de los bloques de un tipo (o de todos si type está vacío)
 bool dumpNifBlocks(const uint8_t* data, size_t size, const std::string& type, std::string& out);
