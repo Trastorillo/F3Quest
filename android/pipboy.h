@@ -7,10 +7,12 @@
 #include <openxr/openxr.h>
 
 #include <functional>
+#include <future>
+#include <memory>
 #include <string>
 #include <vector>
 
-namespace f3 { class CharacterSystem; }
+namespace f3 { class CharacterSystem; class GameData; class PipboyView; }
 
 struct PipInfo {
     std::string cell;      // celda actual
@@ -36,6 +38,14 @@ struct PipBoy {
     double navRepeat = 0;
     bool acceptLatched = false;
     uint32_t drawnRevision = 0;
+    // Páginas del Pip-Boy pintadas con los menús del juego (src/world/pipboy_view.h), en otro hilo. Si la copia del
+    // jugador no los trae, se queda el panel de texto.
+    std::shared_ptr<f3::GameData> data;
+    std::shared_ptr<f3::PipboyView> view;
+    std::future<std::vector<uint8_t>> drawing;
+    bool viewFailed = false, viewShown = false, showView = false;
+    uint32_t viewRevision = 0;
+    double viewAgain = 0;             // se repite poco después de tocar algo: lo que se toma tarda un tic en hacer efecto
     // Cabeza (vista -> STAGE): si no hay antebrazo (el jugador es un bebé), un menú abierto va delante de ella
     float head[16];
     bool headValid = false;
@@ -63,7 +73,7 @@ struct PipBoy {
     float grabRel[16];       // panel respecto a la mano derecha mientras se agarra
     bool grabLatched = false;
     // GL
-    GLuint program = 0, vao = 0, vbo = 0, tex = 0;
+    GLuint program = 0, vao = 0, vbo = 0, tex = 0, viewTex = 0;
     GLuint meshVao = 0, meshVbo = 0;  // pantalla curva del modelo (pipboySetScreen); sin ella, el cuadro plano
     GLsizei meshCount = 0;
     const void* screenOf = nullptr;   // cuerpo del que salió

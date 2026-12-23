@@ -335,7 +335,7 @@ Seen look(const PlayerBody& b, const NifModel& posed, const NifXform& fore, V ey
     return s;
 }
 
-// menuRgb: imagen de 384 × 256 (RGB sin cabecera) que se pone en la pantalla como el menú de las gafas
+// menuRgb: imagen de 384 × 256 o de 1008 × 720 (RGB sin cabecera; panel de texto o página del Pip-Boy) que se pone en la pantalla como el menú de las gafas
 int postures(const EsmFile& esm, const GameData& gd, const std::string& out, const std::string& menuRgb) {
     PlayerBody b;
     std::string err;
@@ -360,14 +360,18 @@ int postures(const EsmFile& esm, const GameData& gd, const std::string& out, con
     }
     Image menu;
     if (FILE* f = menuRgb.empty() ? nullptr : std::fopen(menuRgb.c_str(), "rb")) {
-        std::vector<uint8_t> px(384 * 256 * 3);
+        std::fseek(f, 0, SEEK_END);
+        const bool page = std::ftell(f) == 1008 * 720 * 3;
+        std::rewind(f);
+        const int mw = page ? 1008 : 384, mh = page ? 720 : 256;
+        std::vector<uint8_t> px(size_t(mw) * size_t(mh) * 3);
         if (std::fread(px.data(), 1, px.size(), f) == px.size()) {
             // Con su borde repetido alrededor, como GL_CLAMP_TO_EDGE
-            menu.width = 768, menu.height = 512;
-            menu.rgba.assign(768 * 512 * 4, 255);
-            for (int y = 0; y < 512; ++y)
-                for (int x = 0; x < 768; ++x)
-                    std::memcpy(&menu.rgba[size_t(y * 768 + x) * 4], &px[size_t(std::clamp(y - 128, 0, 255) * 384 + std::clamp(x - 192, 0, 383)) * 3], 3);
+            menu.width = mw * 2, menu.height = mh * 2;
+            menu.rgba.assign(size_t(menu.width) * size_t(menu.height) * 4, 255);
+            for (int y = 0; y < mh * 2; ++y)
+                for (int x = 0; x < mw * 2; ++x)
+                    std::memcpy(&menu.rgba[size_t(y * mw * 2 + x) * 4], &px[size_t(std::clamp(y - mh / 2, 0, mh - 1) * mw + std::clamp(x - mw / 2, 0, mw - 1)) * 3], 3);
         }
         std::fclose(f);
     }

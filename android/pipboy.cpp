@@ -3,10 +3,12 @@
 
 #include "world/char_menus.h"
 #include "world/character.h"
+#include "world/pipboy_view.h"
 
 #include <android/log.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -228,6 +230,43 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kTexW, kTexH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
 }
 
+// La página del Pip-Boy: sus datos se recogen aquí (hilo del juego) y se pinta en otro. false: no hay menús del juego
+bool updateView(PipBoy& pb, double now, bool opened) {
+    using View = f3::PipboyView;
+    if (pb.viewFailed || !pb.data) return false;
+    f3::CharacterMenus& menus = pb.character->menus();
+    if (pb.drawing.valid() && pb.drawing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const std::vector<uint8_t> px = pb.drawing.get();
+        if (px.empty()) {
+            pb.viewFailed = true;
+            pb.drawnRevision = menus.revision() - 1;  // que se pinte el panel de texto
+            __android_log_print(ANDROID_LOG_WARN, "F3Quest", "Pip-Boy: no están los menús del juego; sigue el panel de texto");
+            return false;
+        }
+        glBindTexture(GL_TEXTURE_2D, pb.viewTex);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, View::kW, View::kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        pb.viewShown = true;
+        menus.setTextEnd(pb.view->textEnd());
+    }
+    const bool touched = opened || menus.revision() != pb.viewRevision;
+    if (touched) pb.viewAgain = now + 0.4;
+    if (pb.drawing.valid() || (!touched && (pb.viewAgain == 0 || now < pb.viewAgain))) return true;
+    if (!touched) pb.viewAgain = 0;
+    pb.viewRevision = menus.revision();
+    pb.drawing = std::async(std::launch::async, [&pb, data = pb.data, s = menus.pipState()]() {
+        std::vector<uint8_t> px;
+        if (!pb.view) {
+            auto v = std::make_shared<View>(*data);
+            if (!v->load()) return px;
+            pb.view = v;
+        }
+        pb.view->render(s, px);
+        return px;
+    });
+    return true;
+}
+
 GLuint compileShader(GLenum type, const char* src) {
     GLuint s = glCreateShader(type);
     glShaderSource(s, 1, &src, nullptr);
@@ -254,10 +293,10 @@ void main() {
 
 const char* kFs = R"(#version 300 es
 precision mediump float;
-in vec2 vUv;
+in highp vec2 vUv;
 uniform sampler2D uTex;
 out vec4 oColor;
-void main() { oColor = texture(uTex, vUv); })";
+void main() { oColor = texture(uTex, vUv, -0.5); })";  // algo más nítida que lo que tocaría: es letra pequeña
 
 void mul(const float* a, const float* b, float* r) {  // r = a · b, en columnas
     for (int c = 0; c < 4; ++c)
@@ -367,6 +406,14 @@ void pipboyInitGl(PipBoy& pb) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glGenTextures(1, &pb.viewTex);
+    glBindTexture(GL_TEXTURE_2D, pb.viewTex);
+    glTexStorage2D(GL_TEXTURE_2D, 10, GL_SRGB8_ALPHA8, f3::PipboyView::kW, f3::PipboyView::kH);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
 void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTime, double now, const PipInfo& info) {
@@ -467,7 +514,11 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
     if (cs) {
         bool was = pb.open;
         pb.open = cs->menus().open();
-        if (pb.open && (!was || cs->menus().revision() != pb.drawnRevision)) {
+        // El panel de texto queda para los otros menús (contenedores, habilidades, pausa...) y mientras llega la primera
+        // página pintada
+        const bool pip = pb.open && cs->menus().kind() == f3::CharacterMenus::kPipBoy && updateView(pb, now, !was || !pb.showView);
+        pb.showView = pip;
+        if (pb.open && !(pip && pb.viewShown) && (!was || cs->menus().revision() != pb.drawnRevision)) {
             redrawMenu(pb, cs->menus().screen());
             pb.drawnRevision = cs->menus().revision();
         }
@@ -612,14 +663,15 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
 }
 
 void pipboyDraw(const PipBoy& pb, const float viewProj[16]) {
-    if (!(pb.open || pb.grabbing) || !pb.anchorValid || pb.pixels.empty()) return;
+    const bool view = pb.showView && pb.viewShown;
+    if (!(pb.open || pb.grabbing) || !pb.anchorValid || (pb.pixels.empty() && !view)) return;
     float mvp[16];
     mul(viewProj, pb.anchor, mvp);
     glUseProgram(pb.program);
     glUniformMatrix4fv(pb.uMvp, 1, GL_FALSE, mvp);
     glUniform1i(pb.uTex, 0);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, pb.tex);
+    glBindTexture(GL_TEXTURE_2D, view ? pb.viewTex : pb.tex);
     // Con profundidad: queda encajado en el modelo del Pip-Boy (va un poco por encima de su pantalla)
     // Delante de la cabeza no: una pared o un mueble cercano lo taparía y parecería que no se abre.
     if (pb.floatingSet) glDisable(GL_DEPTH_TEST);

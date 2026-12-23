@@ -1,7 +1,8 @@
-// f3info pantallas <carpeta Data> <salida>: cada página del Pip-Boy tal como se pinta en la muñeca, con los menús y los
+// f3info pantallas <carpeta Data> <salida> [partida.sav]: cada página del Pip-Boy tal como se pinta en la muñeca, con los menús y los
 // datos de la copia del jugador, a <salida>\*.png. Monta una partida de prueba en Megatón (objetos, efectos, notas,
 // misiones y sitios descubiertos), se mueve por las páginas con las mismas pulsaciones que en las gafas y comprueba que
-// lo que se hace en ellas cambia la partida. Aquí solo hay EditorID.
+// lo que se hace en ellas cambia la partida. Con el último argumento
+// guarda esa partida en Megatón (sirve para f3info sistemas). Aquí solo hay EditorID.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -318,6 +319,13 @@ int pantallasCommand(int argc, char** argv) {
         world.call(c);
     }
     run(2);
+    for (int i = 0; i < 8 && world.menuOpen(); ++i) world.pressButton(0), run(0.5f);
+    if (argc > 4)
+        if (FILE* f = std::fopen(argv[4], "wb")) {
+            const std::vector<uint8_t> b = world.saveGame();
+            std::fwrite(b.data(), 1, b.size(), f);
+            std::fclose(f);
+        }
     for (int i = 0; i < 8 && world.menuOpen(); ++i) world.pressButton(0), run(0.5f);
     check("se abre en la calle", world.openPipBoy());
     check("vuelve por donde se quedó", m.pipState().tab == PipState::kData && m.pipState().sub == PipState::kRadio);
