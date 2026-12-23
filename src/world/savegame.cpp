@@ -283,6 +283,7 @@ void CharacterSystem::save(SaveWriter& w) {
     io(w, perks_, spells_, noteList_, temps_, misc_, tagOrder_, specialPoints_, tagCount_, female_, toddler_, young_);
     io(w, active_, addicted_, pendingLevels_, nextInstance_);
     crime_.persist(w);
+    io(w, readNotes_);
 }
 
 bool CharacterSystem::load(SaveReader& r) {
@@ -322,6 +323,8 @@ bool CharacterSystem::load(SaveReader& r) {
     bodyDirty_ = true;
     crime_ = CrimeState{};
     if (r.version >= 7) crime_.persist(r);
+    readNotes_.clear();
+    if (r.version >= 10) io(r, readNotes_);
     pickpocketing_.clear();
     attackedMe_.clear();
     warning_ = seenSecs_ = 0;
@@ -401,6 +404,7 @@ void GameWorld::Extras::persist(A& a) {
     if (a.version >= 4) io(a, jammed, hacked, failedSpeech, broadcast, dropped, station, outsideWorld, outsidePos);
     if (a.version >= 6) io(a, cellImageSpace, navOff, lodApocalypse);
     if (a.version >= 9) io(a, guestCell);
+    if (a.version >= 10) io(a, seen, markerSpace, markerPos);
 }
 
 template <class A>
@@ -530,7 +534,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     // Como recién creado
     menu_ = MessageBox{};
     menu_.kind = MessageBox::kNotification;
-    hookMenu_ = false;
+    hookMenu_ = pipBoyOpen_ = false;
+    noteNow_ = 0;
     menuTopics_.clear();
     termItems_.clear();
     activating_.clear();

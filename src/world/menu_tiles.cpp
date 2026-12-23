@@ -582,6 +582,8 @@ void MenuDoc::draw(std::vector<uint8_t>& out) {
         // Giro (la flecha del jugador), en grados y en el sentido del reloj, alrededor de su eje
         const float turn = number(it.t, "rotateangle") * 0.01745329f, co = std::cos(turn), si = std::sin(turn);
         const float ax = number(it.t, "rotateaxisx"), ay = number(it.t, "rotateaxisy");
+        // Dibujo corrido a lo ancho, que vuelve a entrar por el otro lado (la onda de la radio): rasgo nuestro, en anchos
+        const float slide = it.t->traits.count("_corrida") ? number(it.t, "_corrida") : 0;
         const float grow = turn != 0 ? std::max(w, h) : 0;
         const int x0 = int(std::lround(std::max(it.clip.x0, it.x - grow))), x1 = int(std::lround(std::min(it.clip.x1, it.x + w + grow)));
         const int y0 = int(std::lround(std::max(it.clip.y0, it.y - grow))), y1 = int(std::lround(std::min(it.clip.y1, it.y + h + grow)));
@@ -599,6 +601,7 @@ void MenuDoc::draw(std::vector<uint8_t>& out) {
                     if (tile) u = std::fmod(u, float(img->width)), v = std::fmod(v, float(img->height));
                     else if (zoom > 0) u /= zoom, v /= zoom;
                     else u *= float(img->width) / w, v *= float(img->height) / h;
+                    if (slide > 0 && u <= float(img->width)) u = std::fmod(u + slide * float(img->width), float(img->width));
                     if (u > float(img->width) || v > float(img->height)) continue;
                     sample(img->rgba.data(), img->width, img->height, u, v, c);
                 }

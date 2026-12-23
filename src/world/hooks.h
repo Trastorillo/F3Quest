@@ -81,6 +81,18 @@ public:
     virtual std::string fillText(const std::string& s) { return s; }      // &PCName; y otras marcas de los textos
     virtual std::vector<Place> doors() { return {}; }
     virtual bool targetAt(uint32_t ref, bool worldMap, float pos[3]) { (void)ref; (void)worldMap; (void)pos; return false; }
+    // Niebla del mapa local, en cuadros de kFogStep de donde está el jugador. lookAround apunta los que tiene cerca;
+    // seenAt dice cuánto se ha visto alrededor de una esquina de la cuadrícula: 0 nada, 1 sus cuatro cuadros
+    static constexpr float kFogStep = 256;
+    virtual void lookAround() {}
+    virtual float seenAt(int cornerX, int cornerY) { (void)cornerX; (void)cornerY; return 1; }
+    // Marcador del jugador: uno solo. En el mapa grande va en las coordenadas de ese mapa; en el local, en las del
+    // sitio donde está (y si se puso en otro, sale la puerta que lleva hasta él)
+    virtual bool marker(bool worldMap, float pos[3]) { (void)worldMap; (void)pos; return false; }
+    virtual void setMarker(bool worldMap, float x, float y) { (void)worldMap; (void)x; (void)y; }
+    virtual void clearMarker() {}
+    virtual uint32_t notePlaying() { return 0; }  // holocinta que está sonando
+    virtual void stopNote() {}
 };
 
 // Lo que los sistemas pueden preguntar al mundo (lo implementa GameWorld)

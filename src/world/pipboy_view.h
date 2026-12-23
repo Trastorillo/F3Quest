@@ -20,11 +20,12 @@ struct PipRow {
 
 // Punto de un mapa: u, v de 0 a 1 sobre su dibujo
 struct PipDot {
-    enum Kind { kPlace, kHidden, kDoor, kQuest };
+    enum Kind { kPlace, kHidden, kDoor, kQuest, kMarker };
     float u = 0, v = 0;
     int kind = kPlace, type = 0;     // type: dibujo del marcador (TNAM)
     std::string name;
     bool selected = false;
+    float light = 1;
 };
 
 // Geometría de alrededor del jugador para el mapa local
@@ -32,6 +33,10 @@ struct PipLocal {
     float x0 = 0, y0 = 0, size = 1;  // esquina de abajo a la izquierda y lado, en unidades del juego
     float feet = 0;                  // altura del jugador
     std::vector<CollisionTri> tris;
+    // Niebla: lo visto (0-1) en las esquinas de una cuadrícula alineada con el mundo; fogW por fila. Vacío: sin niebla
+    float fogX = 0, fogY = 0, fogStep = 256;
+    int fogW = 0;
+    std::vector<float> fog;
 };
 
 struct PipState {
@@ -48,6 +53,7 @@ struct PipState {
     // Estado: 0 CND, 1 RAD, 2 EFF
     int status = 0, face = 0;
     float limbs[6] = {1, 1, 1, 1, 1, 1};  // cabeza, torso, brazos (izq., der.), piernas (izq., der.)
+    int limb = -1;                   // la que se está eligiendo para curarla (-1: ninguna)
     std::string player, stimpaks, radaways, radx, radResist;
     float rads = 0;
     std::vector<std::pair<std::string, std::string>> radEffects;  // (cuánto, qué)
@@ -70,6 +76,9 @@ struct PipState {
     // Misiones: objetivos de la elegida
     std::vector<PipRow> objectives;
     bool tuned = false;
+    float wave = 0;                  // cuánto se ha corrido la onda (en anchos de su dibujo) y cuál de los tres es
+    int waveImage = 0;
+    bool keyring = false;            // con el llavero abierto
 };
 
 class PipboyView {

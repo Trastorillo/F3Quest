@@ -96,6 +96,7 @@ PipState CharacterMenus::pipState() const {
         auto shift = [&](int a) { return p.get(a) > p.base(a) + 0.5 ? "(+)" : p.get(a) < p.base(a) - 0.5 ? "(-)" : ""; };
         if (sub == kSubStatus) {
             o.status = std::clamp(sel_, 0, 2);
+            o.limb = limb_;
             const double health = p.permanent(av::Health) > 0 ? p.get(av::Health) / p.permanent(av::Health) : 0;
             o.face = health > 0.8 ? 0 : health > 0.6 ? 1 : health > 0.4 ? 2 : health > 0.2 ? 3 : 4;
             for (int i = 0; i < 6; ++i) {
@@ -151,6 +152,12 @@ PipState CharacterMenus::pipState() const {
         o.weight = pair(inv.weight(cs_.items()), cs_.getAV(P, av::CarryWeight));
         o.dr = num(cs_.getAV(P, av::DamageResist));
         o.caps = std::to_string(inv.count(CharacterSystem::kCaps));
+        o.keyring = keyring_ && !item_;
+        if (!item_ && row && row->kind == kRowKeyring) {
+            o.icon = "Interface\\Icons\\PipboyImages\\Items\\item_keyring.dds";
+            o.buttonA = "Abrir";
+            return o;
+        }
         const uint32_t form = item_ ? item_ : row ? row->id : 0;
         const ItemInfo* in = form ? cs_.items().item(form) : nullptr;
         if (!in) return o;
@@ -209,6 +216,7 @@ PipState CharacterMenus::pipState() const {
         } else {
             float me[3];
             if (!cs_.query || !cs_.query->refPos(P, me)) return o;
+            if (w) w->lookAround();
             if (!local_ || std::fabs(local_->x0 + local_->size / 2 - me[0]) > 1 || std::fabs(local_->y0 + local_->size / 2 - me[1]) > 1) {
                 auto l = std::make_shared<PipLocal>();
                 l->size = kLocalReach * 2, l->x0 = me[0] - kLocalReach, l->y0 = me[1] - kLocalReach, l->feet = me[2];
@@ -223,18 +231,35 @@ PipState CharacterMenus::pipState() const {
                     far = std::min(far, kLocalReach);
                     l->size = far * 2, l->x0 = me[0] - far, l->y0 = me[1] - far;
                 }
+                if (w) {
+                    const float step = WorldServices::kFogStep;
+                    const int gx = int(std::floor(l->x0 / step)), gy = int(std::floor(l->y0 / step));
+                    l->fogW = int(std::ceil(l->size / step)) + 2;
+                    l->fogX = float(gx) * step, l->fogY = float(gy) * step, l->fogStep = step;
+                    for (int y = 0; y < l->fogW; ++y)
+                        for (int x = 0; x < l->fogW; ++x) l->fog.push_back(w->seenAt(gx + x, gy + y));
+                }
                 local_ = l;
             }
             o.local = local_;
         }
-        auto uv = [&](const MapDot& d, float& u, float& v) {
-            if (big) u = frame.u(d.x), v = frame.v(d.y);
-            else u = (d.x - local_->x0) / local_->size, v = 1 - (d.y - local_->y0) / local_->size;
+        auto uvAt = [&](float x, float y, float& u, float& v) {
+            if (big) u = frame.u(x), v = frame.v(y);
+            else u = (x - local_->x0) / local_->size, v = 1 - (y - local_->y0) / local_->size;
         };
+        auto uv = [&](const MapDot& d, float& u, float& v) { uvAt(d.x, d.y, u, v); };
+        if (big) {
+            mapLo_[0] = (std::min(frame.x0, frame.x1) - frame.offX) / frame.scale, mapHi_[0] = (std::max(frame.x0, frame.x1) - frame.offX) / frame.scale;
+            mapLo_[1] = (std::min(frame.y0, frame.y1) - frame.offY) / frame.scale, mapHi_[1] = (std::max(frame.y0, frame.y1) - frame.offY) / frame.scale;
+        } else {
+            mapLo_[0] = local_->x0, mapHi_[0] = local_->x0 + local_->size;
+            mapLo_[1] = local_->y0, mapHi_[1] = local_->y0 + local_->size;
+        }
         for (const MapDot& d : scr.map) {
             PipDot q;
             uv(d, q.u, q.v);
-            q.selected = d.row == sel_;
+            q.selected = d.row == sel_ && !cursor_;
+            q.light = d.light;
             if (q.selected) {
                 o.atU = std::clamp(q.u, 0.0f, 1.0f), o.atV = std::clamp(q.v, 0.0f, 1.0f);
                 o.highlight = d.name;
@@ -243,12 +268,26 @@ PipState CharacterMenus::pipState() const {
                 o.meU = q.u, o.meV = q.v, o.yaw = d.yaw;
                 continue;
             }
-            q.kind = d.kind == 4 ? PipDot::kQuest : d.kind == 5 ? PipDot::kDoor : d.known ? PipDot::kPlace : PipDot::kHidden;
+            q.kind = d.kind == 4 ? PipDot::kQuest : d.kind == 5 ? PipDot::kDoor : d.kind == 6 ? PipDot::kMarker : d.known ? PipDot::kPlace : PipDot::kHidden;
             q.type = d.type, q.name = d.name;
             o.dots.push_back(std::move(q));
         }
-        if (big && row && row->kind == kRowPlace && row->index) o.buttonA = travel_ ? "¿Seguro? Viajar" : "Viajar";
+        float at[3];
+        const bool marked = w && w->marker(big, at);
         o.buttonY = "Ampliar";
+        if (cursor_) {
+            // Lo que cae cerca del centro dice su nombre
+            uvAt(curX_, curY_, o.atU, o.atV);
+            float best = (big ? 0.012f : 0.03f) / o.zoom;
+            for (const PipDot& q : o.dots)
+                if (const float d = std::hypot(q.u - o.atU, q.v - o.atV); d < best) best = d, o.highlight = q.name;
+            o.buttonA = marked ? "Mover aquí" : "Marcar aquí";
+            if (marked) o.buttonY = "Quitar marcador";
+        } else if (big && row && row->kind == kRowPlace) {
+            if (row->index) o.buttonA = travel_ ? "¿Seguro? Viajar" : "Viajar";
+        } else if (row) {
+            o.buttonA = !marked ? "Poner marcador" : row->kind == kRowMarker ? "Mover o quitar" : "Mover marcador";
+        }
         return o;
     }
     if (sub == kSubQuests && row && row->kind == kRowQuest) {
@@ -262,14 +301,18 @@ PipState CharacterMenus::pipState() const {
             o.objectives.push_back(std::move(r));
         }
         if (!questFinished(row->id)) o.buttonA = row->id == activeQuest() ? "Activa" : "Seguir", o.buttonY = "Ver en el mapa";
-    } else if (sub == kSubNotes && row && row->kind == kRowNote) {
+    } else if (sub == kSubNotes && (!row || row->kind != kRowNote)) {
+        if (notesActive_) o.buttonY = "Ver todas", o.text = "Ninguna es de la misión activa.";
+    } else if (sub == kSubNotes) {
+        o.buttonY = notesActive_ ? "Ver todas" : "Solo la misión activa";
         const ItemInfo* in = cs_.items().item(row->id);
         if (in && in->noteType == 2) o.image = textField(esm, row->id, fourcc("XNAM"));
         else if (in) o.text = w ? w->fillText(in->text) : in->text;
-        if (cs_.notePlayable(row->id)) o.buttonA = "Escuchar", o.text = "Holocinta";
+        if (cs_.notePlayable(row->id)) o.buttonA = w && w->notePlaying() == row->id ? "Parar" : "Escuchar", o.text = "Holocinta";
         else if (!o.text.empty()) o.buttonA = reading_ ? "Dejar de leer" : "Leer";
     } else if (sub == kSubRadio && row && row->kind == kRowStation && w) {
         o.tuned = w->station() != 0;
+        o.wave = float(waveStep_ % 10) / 10, o.waveImage = waveImage_;
         o.buttonA = row->id == w->station() ? "Apagar" : "Sintonizar";
     }
     return o;

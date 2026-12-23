@@ -56,6 +56,7 @@ public:
     // Empieza una frase. Devuelve cuánto dura (s), o < 0 si no lo sabe (se calcula por la longitud del texto).
     virtual float speak(const SpeechLine& l) { (void)l; return -1; }
     virtual void speechDone(uint32_t speaker) { (void)speaker; }
+    virtual void hush(const SpeechLine& l) { (void)l; }  // calla esa frase (basta voiceSuffix)
     // Con botones: el juego espera a que el jugador elija (GameWorld::pressButton). Sin ellos, aviso breve.
     virtual void showMessage(const MessageBox& m) { (void)m; }
     virtual void playSound(uint32_t soun, const float* pos) { (void)soun; (void)pos; }
@@ -350,6 +351,14 @@ public:
     std::string fillText(const std::string& s) override { return expandText(s); }
     std::vector<Place> doors() override;
     bool targetAt(uint32_t ref, bool worldMap, float pos[3]) override;
+    bool pointAt(uint32_t space, const float at[3], bool worldMap, float pos[3]);
+    void lookAround() override;
+    float seenAt(int cornerX, int cornerY) override;
+    bool marker(bool worldMap, float pos[3]) override;
+    void setMarker(bool worldMap, float x, float y) override;
+    void clearMarker() override { x_.markerSpace = 0; }
+    uint32_t notePlaying() override { return voiceRef_ ? noteNow_ : 0; }
+    void stopNote() override;
     void passHours(double hours, bool sleeping) override;
     std::string clock() override;
     std::vector<Station> stations() override;
@@ -564,6 +573,10 @@ private:
         ScriptCode script;
         std::vector<Condition> conditions;
     };
+    void runTalks(float dt, uint32_t only);  // only: solo las frases de ese personaje (0: todas)
+    uint32_t noteNow_ = 0;                   // holocinta que suena
+    std::string noteSuffix_;                 // su frase de ahora
+    bool pipBoyOpen_ = false;
     bool openTerminal(uint32_t ref, uint32_t term, const std::string& shown = std::string());
     uint32_t termRef_ = 0, termBase_ = 0;
     std::vector<TermItem> termItems_;   // las visibles, en el orden de los botones
@@ -600,6 +613,10 @@ private:
         std::set<uint32_t> jammed, hacked, failedSpeech;  // cerraduras y terminales inservibles; pirateados; retos fallados
         std::map<uint32_t, int> broadcast;           // emisora -> emite o no (SetBroadcastState)
         std::map<uint32_t, std::pair<int, float>> dropped;  // lo que ha soltado el jugador: cuántos y en qué estado
+        // Mapa local: lo visto de cada sitio (mundo o interior), por celdas de 16 x 16 cuadros (una máscara por fila)
+        std::map<uint32_t, std::map<uint32_t, std::vector<uint16_t>>> seen;
+        uint32_t markerSpace = 0;                    // marcador del jugador: mundo o interior (0: no hay)
+        float markerPos[3] = {0, 0, 0};
         uint32_t guestCell = 0;                      // celda donde una partida de antes dejó encerrado al jugador
         uint32_t station = 0, outsideWorld = 0;      // radio; último sitio del exterior donde ha estado
         float outsidePos[3] = {0, 0, 0};

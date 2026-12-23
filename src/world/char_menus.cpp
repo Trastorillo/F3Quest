@@ -66,6 +66,8 @@ void CharacterMenus::openPipBoy() {
     sel_ = 0;
     reading_ = false;
     travel_ = 0;
+    cursor_ = keyring_ = false;
+    limb_ = -1;
     scroll_ = 0;
     local_.reset();
     touch();
@@ -104,6 +106,22 @@ void CharacterMenus::close() {
     touch();
 }
 
+void CharacterMenus::tick(float dt) {
+    if (kind_ != kPipBoy || tab_ != 2) return;
+    WorldServices* w = cs_.query ? cs_.query->services() : nullptr;
+    if (!w) return;
+    if (const uint32_t now = w->notePlaying(); now != playing_) playing_ = now, touch();
+    if (subtab_[2] != kSubRadio || !w->station()) return;
+    // El juego corre la onda un décimo de su ancho en cada paso y cada 750 ms elige una de sus tres imágenes. Aquí los
+    // pasos van más espaciados: cada uno repinta la página entera
+    waveTimer_ += dt, waveSwap_ += dt;
+    if (waveTimer_ < 0.12f) return;
+    waveTimer_ = 0;
+    ++waveStep_;
+    if (waveSwap_ >= 0.75f) waveSwap_ = 0, waveImage_ = int(cs_.random() * 3) % 3;
+    touch();
+}
+
 int CharacterMenus::selectableCount() const {
     MenuScreen s;
     std::vector<Row> rows;
@@ -132,9 +150,11 @@ void CharacterMenus::input(MenuInput in) {
     if (kind_ == kPipBoy) {
         int nsub = kSubCount[tab_];
         if (in == MenuInput::NextTab || in == MenuInput::PrevTab) {
+            keyring_ = false;
             tab_ = (tab_ + (in == MenuInput::NextTab ? 1 : 2)) % 3;
             sel_ = 0;
         } else if (in == MenuInput::Right || in == MenuInput::Left) {
+            keyring_ = false;
             subtab_[tab_] = (subtab_[tab_] + (in == MenuInput::Right ? 1 : nsub - 1)) % nsub;
             sel_ = 0;
         } else if (in == MenuInput::Accept && row && row->kind == kRowItem) {
@@ -142,10 +162,11 @@ void CharacterMenus::input(MenuInput in) {
         } else if (in == MenuInput::Accept && row && row->kind == kRowQuest) {
             if (!questFinished(row->id)) activeQuest_ = row->id;  // la que se sigue en el mapa
         } else if (in == MenuInput::Accept && row && row->kind == kRowNote && cs_.notePlayable(row->id)) {
-            const uint32_t note = row->id;  // la holocinta se oye con el Pip-Boy cerrado
-            cs_.closeMenu();
-            cs_.playNote(note);
-            return;
+            // Suena sin salir de la página, y otra vez A la para. Si se cierra el Pip-Boy, sigue sonando
+            WorldServices* w = cs_.query ? cs_.query->services() : nullptr;
+            cs_.markRead(row->id);
+            if (w && w->notePlaying() == row->id) w->stopNote();
+            else cs_.playNote(row->id);
         } else if (in == MenuInput::Back) {
             cs_.closeMenu();
             return;
@@ -342,9 +363,10 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
             info(db.name(av::ActionPoints), fmt("%.0f", p.get(av::ActionPoints)) + "/" + fmt("%.0f", p.permanent(av::ActionPoints)));
             info(db.name(av::XP), fmt("%.0f", p.base(av::XP)) + "/" + fmt("%.0f", p.xpForLevel(p.level() + 1)));
             for (int a = av::PerceptionCondition; a <= av::RightMobilityCondition; ++a)
-                info(db.name(a), fmt("%.0f", p.get(a)));
+                info((a - av::PerceptionCondition == limb_ ? "> " : "") + db.name(a), fmt("%.0f", p.get(a)));
         }
-        s.footer = "A: ESTIMULANTE O RADAWAY   Y: RAD-X";
+        s.footer = limb_ >= 0 ? "STICK: PARTE   A: CURARLA   B: DEJARLO"
+                   : sel_ == 1 ? "A: RADAWAY   Y: RAD-X" : sel_ == 0 ? "A: ESTIMULANTE   Y: CURAR UNA PARTE" : "X: PESTAÑA";
         return;
     }
     if (tab_ == 0 && sub == kSubSpecial) {
@@ -373,16 +395,21 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
         return;
     }
     if (tab_ == 1) {
-        int k = 0;
+        int k = 0, keys = 0;
         for (const InvEntry& e : cs_.playerInventory().items()) {
             const ItemInfo* in = cs_.items().item(e.form);
             if (!in || !in->playable || !kindInSub(in->kind, sub)) continue;
+            // Las llaves van juntas en el llavero
+            if (in->kind == ItemKind::Key) ++keys;
+            if ((in->kind == ItemKind::Key) != keyring_) continue;
             MenuLine l;
             l.text = in->name + (e.count > 1 ? " (" + std::to_string(e.count) + ")" : "");
             l.mark = e.equipped;
             if (k++ == sel_) itemInfo(*in, &e, s.info);
             ADD_ROW(l, (Row{kRowItem, e.form, 0}));
         }
+        if (keys && !keyring_) ADD_ROW((MenuLine{"Llavero (" + std::to_string(keys) + ")", ""}), (Row{kRowKeyring, 0, 0}));
+        if (keyring_) s.footer = "B: CERRAR EL LLAVERO";
         if (s.lines.empty()) s.lines.push_back({"(NADA)", "", false});
         return;
     }
@@ -419,8 +446,16 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
     }
     if (tab_ == 2 && sub == kSubNotes) {
         int k = 0;
+        WorldServices* w = cs_.query ? cs_.query->services() : nullptr;
+        const uint32_t quest = notesActive_ ? activeQuest() : 0, playing = w ? w->notePlaying() : 0;
         for (uint32_t n : cs_.noteList()) {
+            if (notesActive_) {
+                const ItemInfo* in = cs_.items().item(n);
+                if (!in || std::find(in->noteQuests.begin(), in->noteQuests.end(), quest) == in->noteQuests.end()) continue;
+            }
             MenuLine l;
+            l.mark = n == playing;
+            l.dim = cs_.noteRead(n);
             l.text = cs_.formName(n);
             if (cs_.notePlayable(n)) {
                 l.value = "VOZ";
@@ -430,7 +465,8 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
                 if (const ItemInfo* in = cs_.items().item(n); in && !in->text.empty()) s.info.push_back(in->text);
             ADD_ROW(l, (Row{kRowNote, n, 0}));
         }
-        if (s.lines.empty()) s.lines.push_back({"(SIN NOTAS)", "", false});
+        if (s.lines.empty()) s.lines.push_back({notesActive_ ? "(NINGUNA DE LA MISION ACTIVA)" : "(SIN NOTAS)", "", false});
+        s.footer = notesActive_ ? "A: LEER   Y: VER TODAS" : "A: LEER   Y: SOLO LA MISION ACTIVA";
         return;
     }
 }

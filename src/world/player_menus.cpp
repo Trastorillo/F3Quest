@@ -146,7 +146,7 @@ bool CharacterMenus::inputPlayer(MenuInput in, const Row* row) {
             item_ = 0;
             sel_ = itemSel_;
             if (row->index == 0) cs_.useItem(form);
-            else if (row->index == 1) cs_.repairOwn(form);
+            else if (row->index == 1) cs_.repairOwn(form, row->id);
             else cs_.dropItem(form, dropCount_);
             clampSelection();
         } else if ((left || right) && row && row->index == 2) {  // cuántos se sueltan; con muchos, de diez en diez
@@ -248,6 +248,8 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
         else reading_ = false, scroll_ = 0;
         if (in == MenuInput::Up || in == MenuInput::Down || ok || in == MenuInput::Back) return true;
     }
+    if (cursor_ && inputCursor(in)) return true;
+    if (limb_ >= 0 && inputLimb(in)) return true;
     if (travel_) {  // ¿seguro?
         const uint32_t place = travel_;
         travel_ = 0;
@@ -259,6 +261,16 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
         }
     }
     if (tab_ == 1) {
+        if (keyring_ && in == MenuInput::Back) {
+            keyring_ = false;
+            selectRow(kRowKeyring);
+            return true;
+        }
+        if (ok && row && row->kind == kRowKeyring) {
+            keyring_ = true;
+            sel_ = 0;
+            return true;
+        }
         if (!alt || !row || row->kind != kRowItem) return false;
         itemSel_ = sel_;
         item_ = row->id;
@@ -270,6 +282,20 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
     }
     if (tab_ == 0) {
         if (!row || (!ok && !alt)) return false;
+        if (row->kind == kRowCondition && alt && row->index == 0) {  // elegir qué se cura: se empieza por lo peor
+            if (!aid("Stimpak")) {
+                cs_.tell("No te queda ninguno");
+                return true;
+            }
+            ActorStats& p = cs_.player();
+            double worst = 2;
+            for (int i = 0; i < 6; ++i) {
+                const int a = av::PerceptionCondition + i;
+                const double c = p.permanent(a) > 0 ? p.get(a) / p.permanent(a) : 1;
+                if (c < worst - 0.001) worst = c, limb_ = i;
+            }
+            return true;
+        }
         if (row->kind == kRowCondition) {
             const char* what = ok && row->index == 0 ? "Stimpak" : ok && row->index == 1 ? "RadAway" : alt && row->index == 1 ? "RadX" : nullptr;
             if (!what) return true;
@@ -287,7 +313,14 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
                 zoom_ = (zoom_ + 1) % 3;
                 return true;
             }
-            if (!ok || !row || sub == kSubLocal || row->kind != kRowPlace || !w) return ok;
+            if (!ok || !row || !w) return ok;
+            if (sub == kSubLocal || row->kind != kRowPlace) {  // desde ahí se busca dónde poner el marcador
+                MenuScreen s;
+                build(s, nullptr);
+                for (const MapDot& d : s.map)
+                    if (d.row == sel_) cursor_ = true, curX_ = d.x, curY_ = d.y;
+                return true;
+            }
             {
                 std::string why;
                 if (!row->index) cs_.tell("Aún no has estado allí");
@@ -313,8 +346,14 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
             }
             return false;
         case kSubNotes:
+            if (alt) {
+                notesActive_ = !notesActive_;
+                sel_ = 0;
+                return true;
+            }
             if (ok && row && row->kind == kRowNote && !cs_.notePlayable(row->id)) {
                 reading_ = true, scroll_ = 0;
+                cs_.markRead(row->id);
                 return true;
             }
             return false;
@@ -326,6 +365,75 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
             return false;
         default: return false;
     }
+}
+
+// El stick va de una parte del cuerpo a otra, como están en el dibujo; A le pone un estimulante; Y y B salen
+bool CharacterMenus::inputLimb(MenuInput in) {
+    // arriba, abajo, izquierda, derecha. El brazo y la pierna izquierdos (2 y 4) se dibujan a la derecha
+    static const int kNext[6][4] = {{0, 1, 3, 2}, {0, 5, 3, 2}, {0, 4, 1, 2}, {0, 5, 3, 1}, {2, 4, 5, 4}, {3, 5, 5, 4}};
+    switch (in) {
+        case MenuInput::Up: limb_ = kNext[limb_][0]; return true;
+        case MenuInput::Down: limb_ = kNext[limb_][1]; return true;
+        case MenuInput::Left: limb_ = kNext[limb_][2]; return true;
+        case MenuInput::Right: limb_ = kNext[limb_][3]; return true;
+        case MenuInput::Accept: {
+            const int a = av::PerceptionCondition + limb_;
+            if (cs_.player().get(a) >= cs_.player().permanent(a)) {
+                cs_.tell("Ahí no te hace falta");
+                return true;
+            }
+            if (const uint32_t form = aid("Stimpak")) cs_.useItem(form, a);
+            if (!aid("Stimpak")) limb_ = -1;
+            return true;
+        }
+        case MenuInput::Back:
+        case MenuInput::Alt: limb_ = -1; return true;
+        default: limb_ = -1; return false;
+    }
+}
+
+void CharacterMenus::selectRow(int kind) {
+    MenuScreen s;
+    std::vector<Row> rows;
+    build(s, &rows);
+    sel_ = 0;
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (rows[i].kind == kind) {
+            sel_ = int(i);
+            return;
+        }
+}
+
+// El stick mueve el mapa bajo el recuadro del centro; A pone ahí el marcador (o lo trae), Y lo quita y B lo deja como
+// estaba. false: la pulsación sigue su curso normal
+bool CharacterMenus::inputCursor(MenuInput in) {
+    WorldServices* w = world();
+    const bool big = subtab_[2] == kSubMap;
+    float old[3];
+    const bool has = w && w->marker(big, old);
+    static const float kStep[3] = {2, 1, 0.5f};
+    const float step = (big ? 2400.0f : 240.0f) * kStep[zoom_];
+    switch (in) {
+        case MenuInput::Up: curY_ += step; break;
+        case MenuInput::Down: curY_ -= step; break;
+        case MenuInput::Left: curX_ -= step; break;
+        case MenuInput::Right: curX_ += step; break;
+        case MenuInput::Accept:
+            cursor_ = false;
+            if (w) w->setMarker(big, curX_, curY_);
+            selectRow(kRowMarker);
+            return true;
+        case MenuInput::Alt:
+            if (!has) return false;  // sin marcador, lo de siempre: ampliar
+            cursor_ = false;
+            w->clearMarker();
+            sel_ = 0;
+            return true;
+        case MenuInput::Back: cursor_ = false; return true;
+        default: cursor_ = false; return false;
+    }
+    curX_ = std::clamp(curX_, mapLo_[0], mapHi_[0]), curY_ = std::clamp(curY_, mapLo_[1], mapHi_[1]);
+    return true;
 }
 
 // Muerte y pausa: seguir, guardar, cargar una partida de la lista o, si no hay ninguna, seguir con vida
@@ -440,10 +548,14 @@ bool CharacterMenus::buildPlayer(MenuScreen& s, std::vector<Row>* rows) const {
         const bool wear = in->kind == ItemKind::Weapon || in->kind == ItemKind::Apparel;
         MenuLine use{wear ? (worn ? "QUITARSELO" : "PONERSELO") : "USAR", ""};
         ADD_ROW(use, (Row{kRowItem, item_, 0}));
-        if (cs_.canRepair(item_)) {
-            MenuLine fix{"REPARAR CON OTRO IGUAL", pad(int(cs_.repairLimit(CharacterSystem::kPlayerRef) * 100)) + "% MAX"};
-            ADD_ROW(fix, (Row{kRowItem, item_, 1}));
-        }
+        if (cs_.canRepair(item_))
+            for (uint32_t part : cs_.repairParts(item_)) {
+                const long now = std::lround(cs_.playerInventory().condition(item_) * 100), then = std::lround(cs_.repairResult(item_, part) * 100);
+                if (then <= now) continue;
+                MenuLine fix{part == item_ ? "REPARAR CON OTRO IGUAL" : "REPARAR CON " + cs_.formName(part),
+                             pad(int(now)) + "% > " + pad(int(then)) + "%"};
+                ADD_ROW(fix, (Row{kRowItem, part, 1}));
+            }
         if (!in->quest) {
             const int have = cs_.playerInventory().count(item_);
             MenuLine drop{"SOLTAR", have > 1 ? "< " + pad(std::min(dropCount_, have)) + " DE " + pad(have) + " >" : ""};
@@ -683,6 +795,11 @@ void CharacterMenus::buildMap(MenuScreen& s, std::vector<Row>* rows) const {
         d.x = me[0], d.y = me[1], d.kind = 3, d.yaw = yaw, d.name = "Estás aquí";
         add(d, Row{kRowInfo, 0, 0});
         for (const MapDot& t : questDots(true)) add(t, Row{kRowTarget, 0, 0});
+        if (float at[3]; w->marker(true, at)) {
+            MapDot m;
+            m.x = at[0], m.y = at[1], m.kind = 6, m.name = "Tu marcador";
+            add(m, Row{kRowMarker, 0, 0});
+        }
         std::vector<WorldServices::Place> all = w->places();
         std::sort(all.begin(), all.end(), [&](const auto& a, const auto& b) { return far(a.pos[0], a.pos[1]) < far(b.pos[0], b.pos[1]); });
         for (const WorldServices::Place& p : all) {
@@ -692,7 +809,8 @@ void CharacterMenus::buildMap(MenuScreen& s, std::vector<Row>* rows) const {
         }
     }
     if (s.lines.empty()) s.lines.push_back({"(SIN MAPA)", "", false});
-    s.footer = travel_ ? "A: CONFIRMAR EL VIAJE   B: NO" : "A: VIAJAR   Y: AMPLIAR   B: CERRAR";
+    s.footer = cursor_ ? "STICK: MOVER   A: PONER EL MARCADOR   B: DEJARLO"
+               : travel_ ? "A: CONFIRMAR EL VIAJE   B: NO" : "A: VIAJAR O MARCAR   Y: AMPLIAR   B: CERRAR";
 }
 
 void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
@@ -715,6 +833,11 @@ void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
     d.x = me[0], d.y = me[1], d.kind = 3, d.yaw = yaw, d.name = "Estás aquí";
     add(d, kRowInfo);
     for (const MapDot& t : questDots(false)) add(t, kRowTarget);
+    if (float at[3]; w->marker(false, at)) {
+        MapDot m;
+        m.x = at[0], m.y = at[1], m.kind = 6, m.name = "Tu marcador";
+        add(m, kRowMarker);
+    }
     std::vector<WorldServices::Place> all = w->doors();
     auto far = [&](const WorldServices::Place& p) { return std::hypot(p.pos[0] - me[0], p.pos[1] - me[1]); };
     std::sort(all.begin(), all.end(), [&](const auto& a, const auto& b) { return far(a) < far(b); });
@@ -722,9 +845,13 @@ void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
         if (far(p) > 6000) break;  // fuera del trozo que se enseña
         MapDot m;
         m.x = p.pos[0], m.y = p.pos[1], m.kind = 5, m.name = p.name;
+        // Como en el juego: una puerta donde no se ha visto nada no sale, y en el borde de lo visto se ve apagada
+        const float cell = WorldServices::kFogStep;
+        m.light = w->seenAt(int(std::floor(m.x / cell + 0.5f)), int(std::floor(m.y / cell + 0.5f)));
+        if (m.light <= 0) continue;
         add(m, kRowInfo);
     }
-    s.footer = "Y: AMPLIAR   B: CERRAR";
+    s.footer = cursor_ ? "STICK: MOVER   A: PONER EL MARCADOR   B: DEJARLO" : "A: MARCAR   Y: AMPLIAR   B: CERRAR";
 }
 
 }  // namespace f3

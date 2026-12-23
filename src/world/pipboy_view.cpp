@@ -161,11 +161,14 @@ void PipboyView::stats(const PipState& s) {
             const std::string part = std::string("stats_player_") + kPart[i];
             put(d, part.c_str(), "filename", std::string("Interface\\Stats\\") + kFile[i] + (s.limbs[i] > 0 ? ".dds" : "_broken.dds"));
             put(d, (part + "_pct_meter").c_str(), "_value", s.limbs[i]);
+            put(d, part.c_str(), "brightness", s.limb < 0 || s.limb == i ? 255.0f : 90.0f);  // la elegida, encendida
         }
         put(d, "stats_player_face", "filename", "Interface\\Stats\\face_0" + std::to_string(s.face) + ".dds");
+        put(d, "stats_player_face", "brightness", s.limb <= 0 ? 255.0f : 90.0f);
         put(d, "stats_player_name", "string", cp(s.player));
         button(d, "stats_stimpak_button", s.stimpaks, 21);
-        MenuDoc::set(d.find("stats_healing_mode"), "visible", 0.0f);
+        button(d, "stats_healing_mode", s.limb < 0 ? "Curar una parte" : "Dejar de curar", 24);
+        put(d, "stats_healing_mode", "visible", s.status == 0 && !s.stimpaks.empty() ? 1.0f : 0.0f);
         button(d, "stats_radaway_button", s.radaways, 21);
         button(d, "stats_radx_button", s.radx, 24);
         put(d, "stats_stimpak_button", "visible", s.status == 0 && !s.stimpaks.empty() ? 1.0f : 0.0f);
@@ -247,7 +250,7 @@ void PipboyView::items(const PipState& s) {
     button(d, "IM_DropButton", s.buttonY, 24);
     put(d, "IM_RepairButton", "visible", 0.0f);
     put(d, "IM_HotkeyButton", "visible", 0.0f);
-    put(d, "IM_CancelButton", "visible", 0.0f);
+    button(d, "IM_CancelButton", s.keyring ? "Cerrar llavero" : "", 22);
     const std::string icon = iconPath(d, s.icon);
     put(d, "IM_ItemIcon", "filename", icon);
     put(d, "IM_ItemIcon", "visible", icon.empty() ? 0.0f : 1.0f);
@@ -301,14 +304,16 @@ void PipboyView::map(const PipState& s, bool world) {
     for (const char* n : {"MapMarker", "WorldMapQuestMarker", "LocalMapQuestMarker"}) d.removeKids(parent, n);
     for (const PipDot& p : s.dots) {
         if (p.u < 0 || p.v < 0 || p.u > 1 || p.v > 1) continue;
-        const bool quest = p.kind == PipDot::kQuest;
+        const bool quest = p.kind == PipDot::kQuest || p.kind == PipDot::kMarker;  // la misma plantilla para los dos
         MenuTile* t = d.instance(quest ? (world ? "WorldMapQuestMarkerTemplate" : "LocalMapQuestMarkerTemplate") : "MapMarkerTemplate", parent);
         if (!t) break;
         MenuDoc::set(t, "_x", p.u);
         MenuDoc::set(t, "_y", p.v);
         MenuDoc::set(t, "_selected", p.selected ? 1.0f : 0.0f);
         if (quest) MenuDoc::set(t, "zoom", -1.0f);
-        MenuDoc::set(t, "filename", quest ? std::string("Interface\\HUD\\glow_hud_compass_objective_marker.dds")
+        if (p.light < 1) MenuDoc::set(t, "alpha", 255 * p.light);
+        MenuDoc::set(t, "filename", p.kind == PipDot::kMarker ? std::string("Interface\\HUD\\glow_hud_compass_pc_marker.dds")
+                                    : quest ? std::string("Interface\\HUD\\glow_hud_compass_objective_marker.dds")
                                     : p.kind == PipDot::kDoor ? std::string("Interface\\Icons\\Local Map\\icon_local_door.dds")
                                                               : std::string("Interface\\Icons\\World Map\\icon_map_") + markerIcon(p.kind == PipDot::kPlace ? p.type : 0) + ".dds");
     }
@@ -316,7 +321,7 @@ void PipboyView::map(const PipState& s, bool world) {
     MenuDoc::set(me, "_x", s.meU);
     MenuDoc::set(me, "_y", s.meV);
     MenuDoc::set(me, "rotateangle", s.yaw * 57.29578f + 22);  // la punta del dibujo mira 22 grados a la izquierda
-    put(d, "MM_MapHighlightBox", "_title", cp(s.highlight));
+    put(d, "MM_MapHighlightBox", "_title", s.highlight.empty() ? std::string(" ") : cp(s.highlight));  // vacío saldría un 0
     put(d, "MM_HighlightLocationName", "wrapwidth", 420.0f);  // los objetivos largos, en varias líneas
 }
 
@@ -355,7 +360,9 @@ void PipboyView::data(const PipState& s) {
         put(d, "MM_DataText", "string", cp(s.text));
         scrollText(d, d.find("MM_TextScrollbar"), d.find("MM_DataText"), d.number(d.find("MM_DataTextRect"), "height"), s.scroll);
     }
-    put(d, "MM_Waveform", "filename", std::string("Interface\\Radio Wave\\forward.dds"));
+    static const char* const kWave[3] = {"forward", "backward", "left"};
+    put(d, "MM_Waveform", "filename", std::string("Interface\\Radio Wave\\") + kWave[std::clamp(s.waveImage, 0, 2)] + ".dds");
+    put(d, "MM_Waveform", "_corrida", s.wave);
     put(d, "MM_Waveform", "visible", s.tuned ? 1.0f : 0.0f);
 }
 
@@ -452,6 +459,14 @@ std::vector<uint8_t> drawLocalMap(const PipLocal& l, int n) {
             uint8_t* o = &out[at * 4];
             o[0] = o[1] = o[2] = uint8_t(std::clamp(c, 0.0f, 255.0f));
             o[3] = z[at] > none || wall[at] ? 255 : 0;  // donde no hay nada se ve el fondo de la pantalla
+            if (l.fogW < 2 || !o[3]) continue;
+            // Lo que no se ha visitado, a oscuras: suave entre las esquinas de la cuadrícula
+            const float gx = std::clamp((l.x0 + (float(x) + 0.5f) / k - l.fogX) / l.fogStep, 0.0f, float(l.fogW) - 1.001f);
+            const float gy = std::clamp((l.y0 + (float(n - y) - 0.5f) / k - l.fogY) / l.fogStep, 0.0f, float(l.fogW) - 1.001f);
+            const size_t c0 = size_t(int(gy)) * size_t(l.fogW) + size_t(int(gx)), c1 = c0 + size_t(l.fogW);
+            const float fx = gx - std::floor(gx), fy = gy - std::floor(gy);
+            const float light = (l.fog[c0] * (1 - fx) + l.fog[c0 + 1] * fx) * (1 - fy) + (l.fog[c1] * (1 - fx) + l.fog[c1 + 1] * fx) * fy;
+            o[3] = uint8_t(255 * std::clamp(light, 0.0f, 1.0f));
         }
     return out;
 }

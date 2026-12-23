@@ -34,12 +34,14 @@ struct MenuLine {
 // Punto del mapa, en unidades del juego
 struct MapDot {
     float x = 0, y = 0;
-    int kind = 0;       // 0 señalado, 1 descubierto, 2 el elegido, 3 el jugador, 4 objetivo de la misión activa, 5 puerta
+    int kind = 0;       // 0 señalado, 1 descubierto, 2 el elegido, 3 el jugador, 4 objetivo de la misión activa, 5 puerta,
+                        // 6 el marcador del jugador
     float yaw = 0;
     int type = 0;       // dibujo del marcador (TNAM)
     int row = -1;       // línea de la lista que lo representa
     std::string name;
     bool known = true;  // ya se ha estado allí
+    float light = 1;    // cuánto se ha visto a su alrededor (mapa local)
 };
 
 struct MenuScreen {
@@ -91,6 +93,7 @@ public:
     bool floats() const { return kind_ == kDeath || kind_ == kPause || kind_ == kChoice; }
 
     void input(MenuInput in);
+    void tick(float dt);  // lo que se mueve solo: la onda de la radio, y la holocinta que acaba
     MenuScreen screen() const;
     // El Pip-Boy como lo pintan los menús del juego (pipboy_view.h); src/world/pipboy_state.cpp
     PipState pipState() const;
@@ -103,7 +106,8 @@ public:
 private:
     enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave,
                    kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive, kRowPosture,
-                   kRowCondition, kRowTarget };
+                   kRowCondition, kRowTarget, kRowMarker,
+                   kRowKeyring };
 public:
     // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.
     uint32_t activeQuest() const;
@@ -124,6 +128,9 @@ private:
     void buildLocal(MenuScreen& s, std::vector<Row>* rows) const;
     std::vector<MapDot> questDots(bool world) const;  // objetivos pendientes de la misión activa en ese mapa
     bool inputPipBoy(MenuInput in, const Row* row);
+    bool inputCursor(MenuInput in);                   // moviendo el mapa para poner el marcador
+    bool inputLimb(MenuInput in);
+    void selectRow(int kind);                         // elige la primera línea de ese tipo (si no hay, la primera)
     uint32_t aid(const char* edid) const;             // una medicina que lleva encima (0: no le queda)
     // Páginas del Pip-Boy: ESTADO y DATOS
     enum { kSubStatus, kSubSpecial, kSubSkills, kSubPerks, kSubGeneral };
@@ -183,6 +190,17 @@ private:
     int scroll_ = 0, textEnd_ = 1000;
     uint32_t travel_ = 0;
     int zoom_ = 1;
+    // Poniendo el marcador: el punto del mapa que está en el centro, y hasta dónde llega el mapa que se enseña
+    bool cursor_ = false;
+    // Curando una parte del cuerpo (0 cabeza, 1 torso, 2 y 3 brazos, 4 y 5 piernas); -1: no
+    int limb_ = -1;
+    bool keyring_ = false;      // mirando las llaves
+    bool notesActive_ = false;  // solo las notas de la misión activa
+    uint32_t playing_ = 0;      // holocinta que sonaba la última vez que se miró
+    float waveTimer_ = 0, waveSwap_ = 0;
+    int waveStep_ = 0, waveImage_ = 0;
+    float curX_ = 0, curY_ = 0;
+    mutable float mapLo_[2] = {-1e9f, -1e9f}, mapHi_[2] = {1e9f, 1e9f};
     mutable std::shared_ptr<const PipLocal> local_;   // geometría del mapa local (se pide al entrar en su página)
 };
 

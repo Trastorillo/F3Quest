@@ -1,8 +1,9 @@
-// f3info pantallas <carpeta Data> <salida> [partida.sav]: cada página del Pip-Boy tal como se pinta en la muñeca, con los menús y los
+// f3info pantallas <carpeta Data> <salida> [partida.sav [partida vieja.sav]]: cada página del Pip-Boy tal como se pinta en la muñeca, con los menús y los
 // datos de la copia del jugador, a <salida>\*.png. Monta una partida de prueba en Megatón (objetos, efectos, notas,
 // misiones y sitios descubiertos), se mueve por las páginas con las mismas pulsaciones que en las gafas y comprueba que
 // lo que se hace en ellas cambia la partida. Con el último argumento
-// guarda esa partida en Megatón (sirve para f3info sistemas). Aquí solo hay EditorID.
+// guarda esa partida en Megatón (sirve para f3info sistemas), y con una partida de una versión anterior comprueba que
+// carga y que su mapa local empieza a oscuras ("-" en vez de partida.sav: sin guardar). Aquí solo hay EditorID.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -125,6 +126,12 @@ int pantallasCommand(int argc, char** argv) {
         const ItemInfo* in = cs.items().item(r.formId);
         if (in && in->playable && !in->name.empty() && !in->icon.empty() && ++extra) cs.addItem(P, r.formId, 1 + extra % 3, true);
     }
+    int keys = 0;
+    for (const Record& r : esm.records()) {
+        if (r.type != fourcc("KEYM") || keys >= 5) continue;
+        const ItemInfo* in = cs.items().item(r.formId);
+        if (in && in->playable && !in->name.empty() && ++keys) cs.addItem(P, r.formId, 1, true);
+    }
     cs.setItemCondition(P, F("Weap10mmPistol"), 0.62f);
     cs.setItemCondition(P, F("WeapHuntingRifle"), 0.35f);
     cs.setItemCondition(P, F("ArmorCombat"), 0.8f);
@@ -210,6 +217,34 @@ int pantallasCommand(int argc, char** argv) {
     go(I::Accept);
     run(1);
     check("A gasta un estimulante y cura", cs.playerInventory().count(stim) == stims - 1 && cs.getAV(P, av::Health) > before);
+    // Una parte concreta
+    {
+        auto limb = [&](int a) { return cs.getAV(P, a); };
+        cs.restoreAV(P, av::Health, 1000);
+        for (int a = av::PerceptionCondition; a <= av::BrainCondition; ++a) cs.restoreAV(P, a, 1000);
+        cs.damageAV(P, av::Health, 60), cs.damageAV(P, av::LeftAttackCondition, 95), cs.damageAV(P, av::RightMobilityCondition, 50);
+        go(I::Alt);
+        PipState s = shot("estado_curar_parte");
+        check("Y entra a elegir qué se cura, por lo peor", s.limb == 2);
+        const double h0 = cs.getAV(P, av::Health), arm0 = limb(av::LeftAttackCondition), leg0 = limb(av::RightMobilityCondition);
+        const int n0 = cs.playerInventory().count(stim);
+        go(I::Accept);
+        const double arm = limb(av::LeftAttackCondition) - arm0, body = cs.getAV(P, av::Health) - h0;
+        std::printf("     brazo +%.1f, salud +%.1f\n", arm, body);
+        const double want = 30 * (1 + cs.gameSetting("fMagicMedicineSkillMult", 2) * cs.getAV(P, av::Medicine) / 100);
+        check("el estimulante va al brazo, con Medicina, y a la salud solo un resto", std::fabs(arm - want) < 0.1 && body > 0 && body < arm / 2);
+        check("las otras partes no se curan y se gasta uno", limb(av::RightMobilityCondition) == leg0 && cs.playerInventory().count(stim) == n0 - 1);
+        go(I::Up);
+        s = m.pipState();
+        go(I::Accept);
+        check("en una parte sana no se gasta", s.limb == 0 && cs.playerInventory().count(stim) == n0 - 1);
+        go(I::Down, 2);
+        s = m.pipState();
+        go(I::Accept);
+        check("el stick llega a la otra pierna", s.limb == 5 && limb(av::RightMobilityCondition) > leg0);
+        go(I::Back);
+        check("B deja de curar sin cerrar", m.open() && m.pipState().limb < 0);
+    }
     cs.radiate(P, 430);
     run(1);
     go(I::Down);
@@ -245,6 +280,66 @@ int pantallasCommand(int argc, char** argv) {
     shot("armas_acciones");
     go(I::Back);
     check("B vuelve a la lista sin cerrar", m.open());
+    {
+        // Reparar: con los ajustes del juego, a mano. Estado de 0 a 10
+        const uint32_t gun = F("WeapHuntingRifle");
+        auto skill = [&](double v) { cs.setAV(P, av::Repair, v); return cs.getAV(P, av::Repair); };
+        auto expect = [&](double a, double b, double sk) {
+            return std::min(std::max(a, b) + 0.5 + 1.5 * sk / 100 + std::min(a, b) * 0.05, 4 + 6 * sk / 100) / 10;
+        };
+        for (const double want : {0.0, 40.0, 100.0}) {
+            const double sk = skill(want);
+            cs.addItem(P, gun, 3 - cs.playerInventory().count(gun), true);
+            cs.setItemCondition(P, gun, 0.2f);
+            const double good = expect(2, 2, sk);
+            const int n0 = cs.playerInventory().count(gun);
+            const bool did = cs.repairOwn(gun);
+            const float c = cs.itemCondition(P, gun);
+            std::printf("     Reparar %.0f: 20%% -> %.1f%% (debe dar %.1f%%), tope %.0f%%\n", sk, c * 100, good * 100, cs.repairLimit(P) * 100);
+            check("reparar gasta el otro y deja el estado que toca", did && cs.playerInventory().count(gun) == n0 - 1 && std::fabs(c - good) < 0.001);
+        }
+        const double sk = skill(30);
+        cs.setItemCondition(P, gun, float(cs.repairLimit(P)) - 0.03f);
+        check("no pasa del tope de la habilidad", cs.repairOwn(gun) && std::fabs(cs.itemCondition(P, gun) - (0.4 + 0.006 * sk)) < 0.001);
+        cs.addItem(P, gun, 1, true);
+        cs.setItemCondition(P, gun, cs.repairLimit(P));
+        const int n1 = cs.playerInventory().count(gun);
+        check("en el tope ni se ofrece ni gasta nada", !cs.canRepair(gun) && !cs.repairOwn(gun) && cs.playerInventory().count(gun) == n1);
+        // Con otra cosa de su lista de recambios
+        uint32_t a = 0, b = 0;
+        for (const Record& r : esm.records()) {
+            if (r.type != fourcc("ARMO") || a) continue;
+            const ItemInfo* in = cs.items().item(r.formId);
+            if (!in || !in->playable || !in->repairList || in->health <= 0 || in->quest || cs.playerInventory().count(r.formId)) continue;
+            for (uint32_t f : cs.items().formList(in->repairList)) {
+                const ItemInfo* o = cs.items().item(f);
+                if (o && f != r.formId && o->type == in->type && o->playable && o->health > 0 && !o->quest && !cs.playerInventory().count(f)) a = r.formId, b = f;
+            }
+        }
+        if (a) {
+            const double s2 = skill(50);
+            cs.addItem(P, a, 1, true), cs.addItem(P, b, 1, true);
+            cs.setItemCondition(P, a, 0.3f), cs.setItemCondition(P, b, 0.5f);
+            std::printf("     %s con %s\n", cs.formName(a).c_str(), cs.formName(b).c_str());
+            const bool did = cs.repairOwn(a, b);
+            check("se repara con uno de su lista de recambios", did && !cs.playerInventory().count(b) && std::fabs(cs.itemCondition(P, a) - expect(3, 5, s2)) < 0.001);
+            cs.equipItem(P, b, false, true);  // lo que se lleva puesto no se gasta
+            check("lo puesto no sirve de recambio", !cs.repairOwn(a, b) && cs.playerInventory().count(b) == 1);
+            cs.removeItem(P, a, 1, true), cs.removeItem(P, b, 1, true);
+            cs.equipItem(P, F("ArmorCombat"), false, true);
+        } else check("hay recambios en los datos", false);
+        // Desde el menú
+        skill(60);
+        cs.addItem(P, gun, 2, true);
+        cs.setItemCondition(P, gun, 0.3f);
+        for (int i = 0; i < 12 && m.pipState().rows[size_t(m.pipState().selected)].text.find(cs.formName(gun)) != 0; ++i) go(i < 6 ? I::Up : I::Down);
+        go(I::Alt);
+        go(I::Down);
+        shot("armas_reparar");
+        const int n2 = cs.playerInventory().count(gun);
+        go(I::Accept);
+        check("se repara desde el Pip-Boy", cs.playerInventory().count(gun) == n2 - 1 && cs.itemCondition(P, gun) > 0.4f);
+    }
     go(I::Right);
     shot("ropa");
     go(I::Right);
@@ -252,6 +347,15 @@ int pantallasCommand(int argc, char** argv) {
     go(I::Right);
     go(I::Down, 12);
     shot("varios");
+    go(I::Down, 60);
+    shot("varios_llavero");
+    go(I::Accept);
+    {
+        const PipState s = shot("llavero");
+        check("las llaves van juntas en el llavero", keys && s.keyring && int(s.rows.size()) == keys);
+        go(I::Back);
+        check("B cierra el llavero, no el Pip-Boy", m.open() && !m.pipState().keyring && m.pipState().buttonA == "Abrir");
+    }
     go(I::Right);
     shot("municion");
     go(I::Alt);
@@ -267,6 +371,15 @@ int pantallasCommand(int argc, char** argv) {
 
     go(I::NextTab);
     shot("mapa_local_dentro");
+    {
+        // Marcador puesto dentro de la tienda: en el mapa grande sale donde está su puerta a la calle
+        float me[3], big[3], on[3], yaw0;
+        world.refPos(P, me);
+        world.setMarker(false, me[0], me[1]);
+        world.playerOnMap(on, yaw0);
+        check("marcado en un interior, sale en el mundial por su puerta", world.marker(true, big) && std::hypot(big[0] - on[0], big[1] - on[1]) < 8000);
+        world.clearMarker();
+    }
     go(I::Right);
     shot("mapa_mundial");
     go(I::Alt);
@@ -297,6 +410,53 @@ int pantallasCommand(int argc, char** argv) {
     check("B deja de leer sin cerrar", m.open() && !m.pipState().reading);
     for (size_t i = 0; i < cs.noteList().size() * 2 && m.pipState().image.empty(); ++i) go(i < cs.noteList().size() ? I::Up : I::Down);
     shot("nota_imagen");
+    // Holocinta: suena sin cerrar y se para
+    for (size_t i = 0; i < cs.noteList().size() * 2 && m.pipState().buttonA != "Escuchar"; ++i) go(i < cs.noteList().size() ? I::Up : I::Down);
+    go(I::Accept);
+    check("la holocinta suena con el Pip-Boy abierto", m.open() && world.notePlaying());
+    run(0.3f);
+    {
+        const PipState s = shot("nota_sonando");
+        check("y se puede parar", s.buttonA == "Parar");
+        go(I::Accept);
+        check("parada", m.open() && !world.notePlaying());
+        go(I::Accept);
+        run(120);
+        check("acaba sola con el Pip-Boy abierto", m.open() && !world.notePlaying());
+        go(I::Accept);
+        go(I::Back);
+        check("al cerrar sigue sonando", !m.open() && world.notePlaying());
+        world.stopNote();
+        world.openPipBoy();
+        go(I::Alt);
+        check("sin notas de la misión activa, el filtro lo dice", m.pipState().rows.empty() && !m.pipState().text.empty());
+        // Una misión con notas suyas pasa a ser la activa
+        uint32_t quest = 0;
+        size_t mine = 0;
+        for (const Record& r : esm.records()) {
+            if (r.type != fourcc("NOTE") || mine >= 3) continue;
+            const ItemInfo* in = cs.items().item(r.formId);
+            for (uint32_t q : in ? in->noteQuests : std::vector<uint32_t>{})
+                if (auto qi = db.quests.find(q); qi != db.quests.end() && !qi->second.objectives.empty() && !in->name.empty() && (!quest || quest == q)) {
+                    quest = q;
+                    cs.addNote(r.formId), ++mine;
+                }
+        }
+        if (quest) shown.insert({quest, uint32_t(db.quests.at(quest).objectives[0].index)});
+        m.setActiveQuest(quest);
+        size_t want = 0;
+        for (uint32_t id : cs.noteList()) {
+            const auto& q = cs.items().item(id)->noteQuests;
+            want += std::find(q.begin(), q.end(), quest) != q.end();
+        }
+        const PipState f = shot("notas_mision_activa");
+        check("el filtro deja solo las de la misión activa", want && f.buttonY == "Ver todas" && f.rows.size() == want);
+        go(I::Alt);
+        check("y vuelve a enseñarlas todas", m.pipState().rows.size() == cs.noteList().size());
+        size_t dim = 0;
+        for (const PipRow& r : m.pipState().rows) dim += r.dim;
+        check("las leídas se ven apagadas", dim >= 2 && dim < cs.noteList().size());
+    }
     go(I::Right);
     go(I::Accept);
     const PipState radio = shot("radio");
@@ -320,7 +480,7 @@ int pantallasCommand(int argc, char** argv) {
     }
     run(2);
     for (int i = 0; i < 8 && world.menuOpen(); ++i) world.pressButton(0), run(0.5f);
-    if (argc > 4)
+    if (argc > 4 && std::string(argv[4]) != "-")
         if (FILE* f = std::fopen(argv[4], "wb")) {
             const std::vector<uint8_t> b = world.saveGame();
             std::fwrite(b.data(), 1, b.size(), f);
@@ -336,11 +496,88 @@ int pantallasCommand(int argc, char** argv) {
         run(1);
         shot("radio_encendida");
         check("la radio suena desde su página", s.rows.size() >= 2 && world.station() != 0);
+        const float w0 = m.pipState().wave;
+        run(0.2f);
+        check("la onda se mueve", m.pipState().wave != w0);
+        shot("radio_onda");
         world.tune(0);
     }
     go(I::Right);
     shot("mapa_local_fuera");
     go(I::Alt, 2);
+    shot("mapa_local_niebla");
+    {
+        const PipState s = m.pipState();
+        float lo = 1, hi = 0;
+        for (float f : s.local->fog) lo = std::min(lo, f), hi = std::max(hi, f);
+        check("lo lejano está a oscuras y lo cercano no", lo == 0 && hi == 1);
+        // Andar descubre: se vuelve a donde se estaba y sigue visto
+        float me[3];
+        world.refPos(P, me);
+        const float far[3] = {me[0] + 2500, me[1], me[2]};
+        const int gx = int(std::floor((me[0] + 2500) / 256)), gy = int(std::floor(me[1] / 256));
+        const float before2 = world.seenAt(gx, gy);
+        go(I::Back);
+        world.setPlayerPos(far, 0);
+        run(2);
+        world.setPlayerPos(me, 0);
+        run(1.2f);
+        check("andar descubre el mapa", before2 == 0 && world.seenAt(gx, gy) == 1);
+        world.openPipBoy();
+        shot("mapa_local_tras_andar");
+    }
+    // Marcador: se pone en el local, se ve en los dos, se mueve en el grande y se quita
+    go(I::Accept);
+    go(I::Up, 6), go(I::Right, 5);
+    shot("marcador_poniendo");
+    float mk[3], mk2[3];
+    check("aún no hay marcador", !world.marker(false, mk));
+    go(I::Accept);
+    check("A lo pone", m.open() && world.marker(false, mk));
+    shot("marcador_local");
+    go(I::Right);
+    {
+        const PipState s = m.pipState();
+        const bool both = std::any_of(s.dots.begin(), s.dots.end(), [](const PipDot& d) { return d.kind == PipDot::kMarker; });
+        check("también sale en el mundial", both);
+    }
+    for (int i = 0; i < 40 && m.pipState().buttonA != "Mover o quitar"; ++i) go(I::Down);
+    shot("marcador_mundial");
+    world.marker(true, mk);
+    go(I::Accept);
+    go(I::Left, 6), go(I::Down, 3);
+    shot("marcador_moviendo");
+    go(I::Accept);
+    check("se mueve", world.marker(true, mk2) && std::hypot(mk[0] - mk2[0], mk[1] - mk2[1]) > 5000);
+    go(I::Accept);
+    go(I::Right);
+    go(I::Back);
+    check("B lo deja como estaba", m.open() && world.marker(true, mk) && mk[0] == mk2[0]);
+    {
+        // Guardar y cargar
+        go(I::Back);
+        float me[3];
+        world.refPos(P, me);
+        const int gx = int(std::floor((me[0] + 2500) / 256)), gy = int(std::floor(me[1] / 256));
+        const std::vector<uint8_t> save = world.saveGame();
+        world.clearMarker();
+        const bool ok = world.loadGame(save, &err);
+        world.cellReady(true);
+        cs.attachQuests(&db, &shown, &done);
+        check("la partida guarda el marcador y lo descubierto", ok && world.marker(true, mk) && mk[0] == mk2[0] && world.seenAt(gx, gy) == 1);
+        size_t read = 0;
+        for (uint32_t id : cs.noteList()) read += cs.noteRead(id);
+        check("y las notas leídas", read >= 2);
+        check("guardar otra vez da lo mismo", world.saveGame().size() == save.size());
+        run(1);
+        for (int i = 0; i < 8 && world.menuOpen(); ++i) world.pressButton(0), run(0.5f);
+        world.openPipBoy();
+    }
+    for (int i = 0; i < 40 && m.pipState().buttonA != "Mover o quitar"; ++i) go(I::Down);
+    go(I::Accept);
+    go(I::Alt);
+    check("Y lo quita", m.open() && !world.marker(true, mk));
+    go(I::Left);
     go(I::Down);
     shot("mapa_local_fuera_lejos");
     go(I::Right);
@@ -359,6 +596,28 @@ int pantallasCommand(int argc, char** argv) {
     go(I::Accept);
     world.playerOnMap(b, yaw);
     check("la segunda sí", !m.open() && std::hypot(a[0] - b[0], a[1] - b[1]) > 1000);
+    if (argc > 5) {
+        std::vector<uint8_t> bytes;
+        if (FILE* f = std::fopen(argv[5], "rb")) {
+            uint8_t buf[65536];
+            for (size_t got; (got = std::fread(buf, 1, sizeof buf, f)) > 0;) bytes.insert(bytes.end(), buf, buf + got);
+            std::fclose(f);
+        }
+        const uint32_t version = bytes.size() > 8 ? bytes[4] | bytes[5] << 8 : 0;
+        const bool ok = world.loadGame(bytes, &err);
+        std::printf("     partida vieja: versión %u, %s\n", version, ok ? "cargada" : err.c_str());
+        check("una partida anterior carga, sin marcador", ok && version < 10 && !world.marker(true, a));
+        world.cellReady(true);
+        run(1.5f);
+        load();
+        for (int i = 0; i < 8 && world.menuOpen(); ++i) world.pressButton(0), run(0.5f);
+        check("y se abre el Pip-Boy", world.openPipBoy());
+        for (int i = 0; i < 9 && m.pipState().tab != PipState::kData; ++i) go(I::NextTab);
+        for (int i = 0; i < 9 && m.pipState().sub != PipState::kLocalMap; ++i) go(I::Right);
+        shot("partida_vieja_mapa");
+        const std::vector<uint8_t> now = world.saveGame();
+        check("y se guarda con la versión nueva", now.size() > 8 && now[4] == 10 && world.loadGame(now, &err));
+    }
     std::printf("datos de una página: %.1f ms como mucho. %s\n", slowest, bad ? "HAY FALLOS" : "todo bien");
     return bad ? 1 : 0;
 }

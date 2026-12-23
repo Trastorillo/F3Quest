@@ -582,6 +582,27 @@ void GameWorld::standUp() {
     log("  el jugador se levanta");
 }
 
+void GameWorld::runTalks(float dt, uint32_t only) {
+    // Frases: cuando acaba una, la siguiente respuesta de la misma INFO o se termina la INFO
+    std::vector<Talk> finished;
+    for (size_t i = 0; i < talks_.size();) {
+        Talk& t = talks_[i];
+        if (only && t.speaker != only) { ++i; continue; }
+        t.left -= dt;
+        if (t.left > 0) { ++i; continue; }
+        const DialogInfo* in = db_.infos.count(t.info) ? &db_.infos.at(t.info) : nullptr;
+        if (in && t.response + 1 < in->responses.size()) {
+            ++t.response;
+            startLine(t);
+            ++i;
+            continue;
+        }
+        finished.push_back(t);
+        talks_.erase(talks_.begin() + long(i));
+    }
+    for (const Talk& t : finished) finishTalk(t);
+}
+
 void GameWorld::tick(float dt) {
     time_ += dt;
     runRadio(dt);
@@ -592,6 +613,7 @@ void GameWorld::tick(float dt) {
     }
     if (menuOpen() || hookMenu_) {
         rt_.runMenuMode();
+        if (pipBoyOpen_ && voiceRef_) runTalks(dt, voiceRef_);  // la holocinta sigue con el Pip-Boy abierto
         return;
     }
     runActivations(dt);
@@ -614,23 +636,7 @@ void GameWorld::tick(float dt) {
         autosavePending_ = false;
         view_.autosave();
     }
-    // Frases: cuando acaba una, la siguiente respuesta de la misma INFO o se termina la INFO
-    std::vector<Talk> finished;
-    for (size_t i = 0; i < talks_.size();) {
-        Talk& t = talks_[i];
-        t.left -= dt;
-        if (t.left > 0) { ++i; continue; }
-        const DialogInfo* in = db_.infos.count(t.info) ? &db_.infos.at(t.info) : nullptr;
-        if (in && t.response + 1 < in->responses.size()) {
-            ++t.response;
-            startLine(t);
-            ++i;
-            continue;
-        }
-        finished.push_back(t);
-        talks_.erase(talks_.begin() + long(i));
-    }
-    for (const Talk& t : finished) finishTalk(t);
+    runTalks(dt, 0);
     if (button_ >= 0 && (buttonAge_ += dt) > 2) button_ = -1;
     rt_.tick(dt);
     if (!cellReady_) return;
@@ -787,6 +793,7 @@ void GameWorld::startLine(Talk& t) {
     char b[32];
     std::snprintf(b, sizeof b, "_%08x_%d.ogg", t.info, number);
     l.voiceSuffix = b;
+    if (t.speaker == voiceRef_) noteSuffix_ = l.voiceSuffix;
     float d = view_.speak(l);
     {
         Speaking& sp = speaking_[t.speaker];
@@ -1587,9 +1594,9 @@ void GameWorld::grabbed(uint32_t id, bool grab) {
 
 bool GameWorld::openPipBoy() {
     if (hookMenu_ || menuOpen() || !pipBoyControls_) return false;
-    hookMenu_ = true;
-    bool opened = hooks_.character->open(GameMenu::kPipboy, 0, [this]() { hookMenu_ = false; });
-    if (!opened) hookMenu_ = false;
+    hookMenu_ = pipBoyOpen_ = true;
+    bool opened = hooks_.character->open(GameMenu::kPipboy, 0, [this]() { hookMenu_ = pipBoyOpen_ = false; });
+    if (!opened) hookMenu_ = pipBoyOpen_ = false;
     return opened;
 }
 

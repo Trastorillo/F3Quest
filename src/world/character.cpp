@@ -332,7 +332,7 @@ bool CharacterSystem::hasNote(uint32_t note) {
     return std::find(noteList_.begin(), noteList_.end(), note) != noteList_.end();
 }
 
-bool CharacterSystem::useItem(uint32_t form) {
+bool CharacterSystem::useItem(uint32_t form, int limb) {
     Actor& p = actor(kPlayerRef);
     const ItemInfo* in = items_.item(form);
     if (!in || !p.inv.count(form)) return false;
@@ -352,7 +352,7 @@ bool CharacterSystem::useItem(uint32_t form) {
             return true;
         case ItemKind::Aid:
             p.inv.remove(form, 1);
-            cast(kPlayerRef, form);
+            cast(kPlayerRef, form, 0, limb);
             notice(in->name + " (usado)");
             menus_.touch();
             return true;
@@ -458,6 +458,7 @@ void CharacterSystem::tick(float dt) {
     }
     tickCrime(dt);
     if ((questClock_ += dt) > 1) questClock_ = 0, menus_.noteQuests();
+    menus_.tick(dt);
     if (dead_) {
         // Muerto: el fundido sigue y, cuando acaba (o si no se pudo cargar la elegida), el menú para cargar
         deathTime_ += dt;
