@@ -220,6 +220,37 @@ void IdlePlayer::setBase(uint32_t ref, const std::string& kf, double now) {
     if (b.clip.anim) base_[ref] = b;
 }
 
+float IdlePlayer::sit(uint32_t ref, SitPhase phase, const SeatClips& c, double now) {
+    if (phase == SitPhase::kEnter) {
+        const float d = c.enter.empty() ? 0 : std::max(0.0f, play(ref, c.enter, now, 1, c.pose));
+        setBase(ref, c.pose, now + std::max(0.0f, d - 0.3f));
+        return d;
+    }
+    if (phase == SitPhase::kSeated) {
+        playing_.erase(ref);
+        setBase(ref, c.pose, now);
+        return 0;
+    }
+    if (phase == SitPhase::kExit) {
+        const float d = c.exit.empty() ? 0 : std::max(0.0f, play(ref, c.exit, now, 0, c.pose));
+        if (d > 0) playing_[ref].clip.hold = true;
+        base_.erase(ref);
+        return d;
+    }
+    base_.erase(ref);
+    auto it = playing_.find(ref);
+    if (it == playing_.end() || !it->second.clip.hold) return 0;
+    // El actor ya está en la marca: lo que queda de la animación, contado desde su final, se funde con el reposo
+    Play& p = it->second;
+    p.from = p.clip;
+    p.from.anchor = 1;
+    p.from.match = nullptr;
+    p.fromStart = p.start;
+    p.clip = Clip();
+    p.start = now;
+    return 0;
+}
+
 bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vector<NifXform>& world) {
     bool any = false;
     if (auto b = base_.find(ref); b != base_.end() && now >= b->second.start) {
@@ -230,7 +261,7 @@ bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vecto
     if (it == playing_.end()) return any;
     Play& p = it->second;
     const float t = float(now - p.start);
-    std::vector<NifXform> w, f;
+    std::vector<NifXform> w, f, first;
     const bool rest = world.size() == skel.nodes.size();
     if (!p.clip.anim) {  // saliendo
         if (t >= kFade || !rest) { playing_.erase(it); return any; }
@@ -239,115 +270,26 @@ bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vecto
         return true;
     }
     const float len = p.clip.length();
-    if (len >= 0 && t >= len) { playing_.erase(it); return any; }
+    if (len >= 0 && t >= len && !p.clip.hold) { playing_.erase(it); return any; }
     poseIdle(skel, *p.clip.anim, p.clip.time(t), w, p.clip.anchor, p.clip.match.get());
     if (t < kFade) {
         if (p.from.anim) poseIdle(skel, *p.from.anim, p.from.time(float(now - p.fromStart)), f, p.from.anchor, p.from.match.get());
         else if (rest) f = world;
+        // Sentarse: el actor ya está en el asiento, pero hasta ahora estaba de pie en la marca
+        if (p.clip.anchor == 1 && f.size() == w.size()) {
+            poseIdle(skel, *p.clip.anim, 0, first, 1, p.clip.match.get());
+            const int root = skel.findNode("Bip01");
+            if (root >= 0 && size_t(root) < first.size())
+                for (NifXform& x : f) x = first[size_t(root)] * x;
+        }
         if (f.size() == w.size()) {
             blend(f, w, t / kFade);
             w.swap(f);
         }
     }
-    if (len >= 0 && rest && t > len - kFade) blend(w, world, 1 - (len - t) / kFade);
+    if (len >= 0 && rest && !p.clip.hold && t > len - kFade) blend(w, world, 1 - (len - t) / kFade);
     world.swap(w);
     return true;
-}
-
-bool furnitureSeat(const EsmFile& esm, const GameData& data, uint32_t furniture, uint32_t npc, float pos[3], float rot[3],
-                   std::string& kf, int seat, std::string* enter, std::string* exit) {
-    const Record* r = esm.byFormId(furniture);
-    if (!r || r->type != fourcc("FURN")) return false;
-    std::vector<SubRecord> subs;
-    std::vector<uint8_t> scratch, buf;
-    std::string path;
-    uint32_t mask = 0;
-    if (!esm.subRecords(*r, subs, scratch)) return false;
-    for (const SubRecord& s : subs) {
-        if (s.type == fourcc("MODL")) path.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
-        else if (s.type == fourcc("MNAM") && s.size >= 4) std::memcpy(&mask, s.data, 4);
-    }
-    std::vector<FurnitureMarker> marks;
-    if (path.empty() || !data.read(BsaArchive::normalize("meshes\\" + path), buf) || !loadFurnitureMarkers(buf.data(), buf.size(), marks))
-        return false;
-    std::vector<FurnitureMarker> seats;
-    for (size_t i = 0; i < marks.size(); ++i)  // 1 a 4: camas. Sillas: todas las marcas llevan al mismo sitio
-        if (!(mask && i < 30 && !(mask & (1u << i))) && marks[i].id >= 11) seats.push_back(marks[i]);
-    if (!seats.empty()) {
-        const FurnitureMarker& m = seats[size_t(std::max(0, seat)) % seats.size()];
-        // La marca es donde se pone de pie antes de sentarse, mirando al asiento: de lado (11 y 12), por detrás (13) o
-        // por delante (14). El asiento está a un paso fijo. Los taburetes (15 en adelante) van con otra medida.
-        float x = m.offset[0], y = m.offset[1], face = m.heading;
-        // No todo es sentarse: 17 en el suelo, 18 atado a una silla, 19 apoyado en la pared y 22 de pie haciendo algo
-        // (la barra, una pizarra, un fogón). Antes todos iban sentados en un taburete invisible.
-        const std::string dir0 = "meshes\\characters\\_male\\idleanims\\";
-        auto other = [&](const char* pose, const char* in, const char* out) {
-            const float c = std::cos(rot[2]), s = std::sin(rot[2]);
-            pos[0] += c * x + s * y;
-            pos[1] += -s * x + c * y;
-            pos[2] += m.offset[2];
-            rot[0] = rot[1] = 0;
-            rot[2] = std::remainder(rot[2] + face, 6.2831853f);
-            kf = pose && *pose ? dir0 + pose : std::string();
-            if (enter) *enter = in && *in ? dir0 + in : std::string();
-            if (exit) *exit = out && *out ? dir0 + out : std::string();
-            return true;
-        };
-        if (m.id == 17) return other("sitfloordynamicidle.kf", "sitfloorenter.kf", "sitfloorexit.kf");
-        if (m.id == 18) return other("dynamicidle_restrainedsit.kf", "restrainedsitenter.kf", "restrainedsitexit.kf");
-        if (m.id == 19) {  // la marca mira a la pared (como las de las sillas miran al asiento): la espalda contra ella
-            face += 3.14159265f;
-            // El origen del mueble queda a un paso de la pared (42 en la de Butch) y la postura no lleva la raíz
-            // hacia atrás: se le acerca para que la espalda toque la pared (la espalda va ~15 por detrás de la raíz)
-            x -= std::sin(face) * 26.0f;
-            y -= std::cos(face) * 26.0f;
-            return other("dynamicidle_walllean.kf", "wallfrontentry.kf", "wallfrontexit.kf");
-        }
-        if (m.id >= 20) return other("", "", "");
-        const bool stool = m.id >= 15;
-        if (!stool) {
-            const float step = m.id == 11 || m.id == 12 ? 51.5f : 54.5f;
-            x += std::sin(m.heading) * step;
-            y += std::cos(m.heading) * step;
-            const float turn[4] = {-1.5708f, 1.5708f, 0, 3.14159f};
-            face += turn[m.id - 11];
-        } else {
-            x = y = 0;
-        }
-        // Niño: otra postura, con los pies más altos
-        bool child = false;
-        if (const Record* n = esm.byFormId(npc); n && n->type == fourcc("NPC_") && esm.subRecords(*n, subs, scratch)) {
-            uint32_t race = 0;
-            for (const SubRecord& s : subs)
-                if (s.type == fourcc("RNAM") && s.size >= 4) std::memcpy(&race, s.data, 4);
-            if (const Record* ra = esm.byFormId(race); ra && esm.subRecords(*ra, subs, scratch))
-                for (const SubRecord& s : subs)
-                    if (s.type == fourcc("DATA") && s.size >= 36) {
-                        uint32_t flags;
-                        std::memcpy(&flags, s.data + 32, 4);
-                        child = (flags & 4) != 0;
-                    }
-        }
-        const std::string dir = "meshes\\characters\\_male\\idleanims\\";
-        kf = dir + (stool ? "dynamicidle_sitstool.kf" : child ? "dynamicidle_chairchildsit.kf" : "dynamicidle_sit.kf");
-        // Sentarse y levantarse por el lado de la marca
-        static const char* const side[4] = {"left", "right", "back", "forward"};
-        std::string in, out;
-        if (stool) in = "stoolenter", out = "stoolexit";
-        else if (child) in = std::string("chairchild_") + (m.id == 13 ? "forward" : side[m.id - 11]) + "enter",
-                        out = std::string("chairchild_") + (m.id == 13 ? "forward" : side[m.id - 11]) + "exit";
-        else in = std::string("chair_") + side[m.id - 11] + "enter", out = std::string("chair_") + side[m.id - 11] + "exit";
-        if (enter) *enter = dir + in + ".kf";
-        if (exit) *exit = dir + out + ".kf";
-        const float c = std::cos(rot[2]), s = std::sin(rot[2]);  // horario desde +Y
-        pos[0] += c * x + s * y;
-        pos[1] += -s * x + c * y;
-        pos[2] += m.offset[2];
-        rot[0] = rot[1] = 0;
-        rot[2] = std::remainder(rot[2] + face, 6.2831853f);
-        return true;
-    }
-    return false;
 }
 
 bool ImageEffect::sample(const std::vector<float>& keys, float t, float out[4]) const {

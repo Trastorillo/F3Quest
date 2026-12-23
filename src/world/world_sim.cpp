@@ -179,7 +179,9 @@ bool GameWorld::settle(uint32_t id) {
     }
     setCell(*a, cell);
     std::memcpy(a->pos, pos, sizeof(a->pos));
-    a->sittingOn = a->furnitureGoal = 0;
+    releaseSeat(*a);
+    settled_.insert(id);
+    settledAt_ = time_;
     a->arrivedAt = 0;
     stopWalking(id);
     return true;
@@ -287,18 +289,17 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
             r.at = 0;
             // Sentarse un rato en un mueble libre de alrededor, o andar hasta un punto cualquiera
             if (p.type != kWander && dice % 3 == 0) {
-                const std::set<uint32_t> taken = takenFurniture(id);
                 std::vector<uint32_t> free;
                 for (uint32_t f : hereRefs_) {
                     const RefState* o = ref(f);
-                    if (o && o->enabled && o->baseType == fourcc("FURN") && !taken.count(f) && player().sittingOn != f &&
-                        flat(o->pos, c) < radius && std::fabs(o->pos[2] - a.pos[2]) < 200)
-                        free.push_back(f);
+                    if (!o || !o->enabled || o->baseType != fourcc("FURN") || flat(o->pos, c) >= radius ||
+                        std::fabs(o->pos[2] - a.pos[2]) >= 200 || a.creature)
+                        continue;
+                    SeatSpot s;  // las camas no: para dormir hay otro paquete
+                    if (seatSpot(f, freePlace(f, id), s) && !s.bed() && reachable(a, s)) free.push_back(f);
                 }
                 if (!free.empty()) {
                     r.at = free[dice / 3 % free.size()];
-                    std::memcpy(r.goal, ref(r.at)->pos, sizeof(r.goal));
-                    a.furnitureGoal = r.at;
                 }
             }
             if (!r.at) {
@@ -310,11 +311,17 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
                 for (size_t i = 0; i < 3; ++i) r.goal[i] = q[i];
             }
         }
-        if (a.sittingOn) {
-            a.sittingOn = 0;
-            view_.sit(id, 0);
-        }
+        if (a.sittingOn && a.sittingOn != r.at) requestStand(a);
         r.going = true;
+        if (seatBusy(a)) return true;
+    }
+    if (const RefState* f = ref(r.at); f && f->baseType == fourcc("FURN")) {
+        const SitGo go = goSit(a, r.at, 85, dt);
+        if (go == SitGo::kGoing) return true;
+        r.going = false;
+        r.wait = go == SitGo::kDone ? 36.0f + float(std::rand() % 200) / 10 : 1.0f;
+        if (go == SitGo::kNoSeat) r.at = 0;
+        return true;
     }
     const float goal[3] = {r.goal[0], r.goal[1], r.goal[2]};
     const float left = walkStep(a, goal, 30, 85, dt);
@@ -326,16 +333,6 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
     r.going = false;
     r.wait = p.type == kPatrol ? 2.0f : 6.0f + float(std::rand() % 200) / 10;
     stopWalking(id);
-    if (const RefState* f = r.at && left <= 30 ? ref(r.at) : nullptr; f && f->baseType == fourcc("FURN")) {
-        a.sittingOn = r.at;
-        std::memcpy(a.pos, f->pos, sizeof(a.pos));
-        a.rot[2] = f->rot[2];
-        view_.seat(id, r.at, seatedIn(r.at, id), a.pos, a.rot);
-        view_.moveRef(id, a.pos, a.rot);
-        view_.sit(id, r.at);
-        r.wait += 30;
-    }
-    a.furnitureGoal = 0;
     return true;
 }
 
@@ -360,6 +357,7 @@ void GameWorld::bringFollowers(const std::vector<uint32_t>& who) {
     for (uint32_t id : who) {
         RefState* a = ref(id);
         if (!a) continue;
+        releaseSeat(*a);
         setCell(*a, pl.cell);
         // Detrás del jugador, sobre la malla si la hay
         const float yaw = pl.rot[2] + 3.14159f + (n % 2 ? 0.6f : -0.6f) * float((n + 1) / 2);
@@ -437,11 +435,12 @@ void GameWorld::respawn(uint32_t id) {
     if (!s) return;
     hooks_.combat->resurrect(id);
     hooks_.actors->forget(id);
+    releaseSeat(*s);
     forgetSpawn(id);
     setCell(*s, s->homeCell);
     std::memcpy(s->pos, s->homePos, sizeof(s->pos));
     std::memcpy(s->rot, s->homeRot, sizeof(s->rot));
-    s->current = s->package = s->sittingOn = s->arrivedAt = 0;
+    s->current = s->package = s->arrivedAt = 0;
     s->packageDone = false;
     fillBase(*s);
 }

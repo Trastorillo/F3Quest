@@ -462,11 +462,64 @@ void GameWorld::Extras::persist(A& a) {
     if (a.version >= 10) io(a, seen, markerSpace, markerPos);
 }
 
+// Quién está en qué sitio de su mueble y si se estaba sentando o levantando. En una partida sin esta sección, los
+// sentados ocupan los sitios de su mueble por orden (loadGame).
+template <class A>
+void GameWorld::persistSeats(A& a) {
+    uint32_t n = 0;
+    std::vector<uint32_t> ids;
+    if constexpr (!A::loading) {
+        for (const auto& [id, s] : refs_)
+            if (s.sittingOn || s.furnitureGoal) ids.push_back(id);
+        std::sort(ids.begin(), ids.end());
+        n = uint32_t(ids.size());
+    }
+    io(a, n);
+    for (uint32_t i = 0; i < n; ++i) {
+        uint32_t id = 0;
+        int32_t place = 0, goal = 0;
+        RefState none, *s = &none;
+        if constexpr (!A::loading) {
+            id = ids[i];
+            s = &refs_.at(id);
+            place = s->sitPlace, goal = s->goalPlace;
+        }
+        io(a, id);
+        if constexpr (A::loading) {
+            if (!a.ok()) return;
+            if (RefState* r = ref(id)) s = r;
+        }
+        io(a, place, goal, s->sitStep, s->sitLeft, s->sitLeave);
+        s->sitPlace = place, s->goalPlace = goal;
+    }
+}
+
 template <class A>
 void GameWorld::Talk::persist(A& a) {
     uint64_t resp = response;
     io(a, speaker, target, topic, info, resp, left);
     if constexpr (A::loading) response = size_t(resp);
+}
+
+template <class A>
+void GameWorld::persistPaused(A& a) {
+    uint32_t n = uint32_t(paused_.size());
+    io(a, n);
+    if constexpr (A::loading) {
+        for (uint32_t i = 0; i < n && a.ok(); ++i) {
+            uint32_t owner = 0;
+            Paused p;
+            io(a, owner, p.pack);
+            p.talk.persist(a);
+            if (a.ok()) paused_[owner] = p;
+        }
+    } else {
+        for (auto& [id, p] : paused_) {
+            uint32_t owner = id;
+            io(a, owner, p.pack);
+            p.talk.persist(a);
+        }
+    }
 }
 
 uint64_t GameWorld::refHash(RefState& s) {
@@ -574,6 +627,8 @@ std::vector<uint8_t> GameWorld::saveGame() {
     add(kCmbt, [&](SaveWriter& w) { hooks_.combat->save(w); });
     add(fourcc("CMPN"), [&](SaveWriter& w) { persistCompanions(w); });  // companions.cpp
     add(fourcc("LOOK"), [&](SaveWriter& w) { io(w, looking_); });  // una app anterior se salta la sección
+    add(fourcc("SEAT"), [&](SaveWriter& w) { persistSeats(w); });
+    add(fourcc("PAUS"), [&](SaveWriter& w) { persistPaused(w); });
     add(kFace, [&](SaveWriter& w) {
         std::string s = FaceState::get().save();
         io(w, s);
@@ -662,6 +717,10 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     waiting_.clear();
     fetching_.clear();
     looking_.clear();
+    paused_.clear();
+    lateIdle_.clear();
+    settled_.clear();
+    seatPlayer_ = false;
     chatRest_.clear();
     loggedTalk_ = 0;
     heldMenus_.clear();
@@ -685,6 +744,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         else if (s.tag == kWrld) persist(r), oldLocks_ = r.version < 9;
         else if (s.tag == fourcc("CMPN")) persistCompanions(r);
         else if (s.tag == fourcc("LOOK")) io(r, looking_);
+        else if (s.tag == fourcc("SEAT")) persistSeats(r);
+        else if (s.tag == fourcc("PAUS")) persistPaused(r);
         else if (s.tag == kChar) hooks_.actors->load(r);
         else if (s.tag == kCmbt) hooks_.combat->load(r);
         else if (s.tag == kFace) {
@@ -717,6 +778,20 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     }
     for (const auto& [id, s] : refs_)
         if (s.actor && s.current && id != QuestRuntime::kPlayerRef) away_.insert(id);
+    // Partidas anteriores a la sección SEAT
+    for (uint32_t id : ids) {
+        RefState* s = ref(id);
+        if (!s->sittingOn || s->sitStep) continue;
+        s->sitStep = kSeated;
+        s->sitPlace = -1;
+        int place = 0;
+        for (uint32_t o : ids)
+            if (const RefState* b = ref(o); o != id && b->sittingOn == s->sittingOn && b->sitStep && b->sitPlace == place) ++place;
+        const RefState* f = ref(s->sittingOn);
+        s->sitPlace = f && size_t(place) < spotsOf(f->base).size() ? place : 0;
+    }
+    seatPlayer_ = player().sittingOn != 0;
+    if (seatPlayer_) showSeated(player());
     restoring_ = true;
     replayTalks_ = !talks_.empty();
     enteredCell_ = 0;

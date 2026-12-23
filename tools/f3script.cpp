@@ -783,13 +783,21 @@ public:
         std::printf("[%6.2f]   anima %s: %s (%.1f s)%s\n", t, formName(esm_, ref).c_str(), a.c_str(), d, d < 0 ? " SIN FICHERO" : "");
         return d;
     }
-    void seat(uint32_t ref, uint32_t f, int place, float pos[3], float rot[3]) override {
-        std::string kf;
-        bool ok = world && furnitureSeat(esm_, meshes_, world->baseOf(f), world->baseOf(ref), pos, rot, kf, place);
-        std::printf("[%6.2f]   asiento de %s para %s: %s (%.0f, %.0f, %.0f) giro %.0f\n", t, formName(esm_, f).c_str(),
-                    formName(esm_, ref).c_str(), ok ? kf.substr(kf.find_last_of('\\') + 1).c_str() : "NO", pos[0], pos[1], pos[2],
-                    rot[2] * 57.2958f);
-        if (ok && onSeat) onSeat(ref, pos, rot[2]);
+    bool furnitureMarks(uint32_t base, std::vector<FurnitureMarker>& out) override {
+        return f3::furnitureMarks(esm_, meshes_, base, out);
+    }
+    float sit(uint32_t ref, SitPhase phase, const SeatClips& c) override {
+        if (!idlesUp_) idles.init(&esm_, &meshes_), idlesUp_ = true;
+        static const char* const what[] = {"deja el asiento", "se sienta", "está sentado", "se levanta"};
+        const std::string& kf = phase == SitPhase::kExit ? c.exit : phase == SitPhase::kEnter ? c.enter : c.pose;
+        const float d = ref == 0x14 ? 0 : idles.sit(ref, phase, c, t);
+        std::printf("[%6.2f]   %s %s %s (%.1f s)%s\n", t, formName(esm_, ref).c_str(), what[int(phase)],
+                    kf.substr(kf.find_last_of('\\') + 1).c_str(), d,
+                    (phase == SitPhase::kEnter || phase == SitPhase::kExit) && !kf.empty() && d <= 0 ? " SIN FICHERO" : "");
+        float pos[3];
+        if (phase != SitPhase::kExit && phase != SitPhase::kNone && world && onSeat && world->refPos(ref, pos))
+            onSeat(ref, pos, world->yawOf(ref));
+        return d;
     }
     std::function<void(uint32_t, const float*, float)> onSeat;  // --escena: dónde queda la pared
     bool playVideo(const std::string& file, std::function<void()> done) override {
@@ -809,9 +817,6 @@ public:
     bool askName(const std::string&, std::function<void(const std::string&)> done) override {
         done("Prueba");
         return true;
-    }
-    void sit(uint32_t ref, uint32_t f) override {
-        if (!f) std::printf("[%6.2f]   %s se levanta\n", t, formName(esm_, ref).c_str());
     }
     void imageEffect(uint32_t imad, const std::string&, bool on) override {
         ImageEffect e;

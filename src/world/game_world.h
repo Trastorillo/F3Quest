@@ -21,6 +21,7 @@
 #include "world/navmesh.h"
 #include "world/quest.h"
 #include "world/exterior.h"
+#include "world/furniture.h"
 #include "world/savegame.h"
 
 namespace f3 {
@@ -86,9 +87,11 @@ public:
     // IDLE, de un paquete, un guion (PlayIdle) o una frase. Vacía: la quita.
     // Devuelve cuánto dura, o < 0 si no se sabe.
     virtual float playAnim(uint32_t ref, const std::string& anim) { (void)ref; (void)anim; return -1; }
-    // Un personaje se sienta (furniture != 0) o se levanta (0)
-    virtual void sit(uint32_t ref, uint32_t furniture) { (void)ref; (void)furniture; }
-    // Dónde queda quien se sienta en ese mueble: pos y rot traen los del mueble y la vista los cambia por los del asiento
+    // Un personaje se sienta, ya está sentado, se levanta o deja el asiento (y el jugador, 0x14, sin animaciones). Su
+    // sitio llega aparte (moveRef). Devuelve cuánto dura la animación; 0 si no hay.
+    virtual float sit(uint32_t ref, SitPhase phase, const SeatClips& clips) { (void)ref; (void)phase; (void)clips; return 0; }
+    // Marcas del modelo de un mueble (FURN), en su orden (world/furniture.h: furnitureMarks)
+    virtual bool furnitureMarks(uint32_t base, std::vector<FurnitureMarker>& out) { (void)base; (void)out; return false; }
     // Vídeo (PlayBink): file es el nombre dentro de Data\\Video. done al acabar o saltarlo. false: no se puede (sale
     // un cartel); mientras, el mundo está en MenuMode.
     virtual bool playVideo(const std::string& file, std::function<void()> done) {
@@ -100,10 +103,6 @@ public:
     virtual bool askName(const std::string& now, std::function<void(const std::string&)> done) {
         (void)now; (void)done;
         return false;
-    }
-    // place: cuántos hay ya sentados en él
-    virtual void seat(uint32_t ref, uint32_t furniture, int place, float pos[3], float rot[3]) {
-        (void)ref; (void)furniture; (void)place; (void)pos; (void)rot;
     }
     // Aparece una referencia nueva (PlaceAtMe): base y sitio
     virtual void placed(uint32_t ref, uint32_t base, const float pos[3], const float rot[3]) {
@@ -226,7 +225,6 @@ public:
     void exitGame();
     // Raza del jugador: la del editor de cara, o la del registro del jugador en el ESM
     uint32_t playerRace();
-    bool redrawing() const { return redrawing_; }
     bool controlsEnabled() const { return controls_; }
     bool fightingEnabled() const { return fightControls_; }
     // El jugador puede activar (hablar, coger, abrir). Lo quita el sexto argumento de DisablePlayerControls: el
@@ -263,13 +261,16 @@ public:
     // Mueble libre (FURN, nadie sentado) más cercano a pos dentro de r unidades, en la celda del jugador; 0 si no hay
     uint32_t freeFurnitureNear(const float pos[3], float r);
     bool playerSitting() const { return player().sittingOn != 0; }
-    // Sentado en un mueble (o yendo a sentarse en el que ya tiene): la vista no lo pega al suelo de debajo
     uint32_t lookingAt(uint32_t actor);
     bool lookPoint(uint32_t actor, const float playerEye[3], float out[3]);
+    // Con un mueble: sentándose, sentado o levantándose. La vista no lo pega al suelo de debajo.
     bool sitting(uint32_t id) {
         const RefState* s = ref(id);
         return s && s->sittingOn;
     }
+    uint32_t seatOf(uint32_t id) { const RefState* s = ref(id); return s ? s->sittingOn : 0; }
+    float yawOf(uint32_t id) { const RefState* s = ref(id); return s ? s->rot[2] : 0; }
+    int seatStep(uint32_t id) { const RefState* s = ref(id); return s && s->sittingOn ? s->sitStep : 0; }
     // Se usa sin guion: terminal o mueble
     bool isTerminal(uint32_t ref);
     // Lo que se puede usar en la celda del jugador (guion con OnActivate o terminal), activado y sin ser personaje
@@ -427,6 +428,7 @@ public:
     bool isEssential(uint32_t ref) override;
     bool isGhost(uint32_t ref) override { return x_.ghosts.count(ref) != 0; }
     bool isUnconscious(uint32_t ref) override { return x_.unconscious.count(ref) != 0; }
+    bool gettingUp(uint32_t id) override { const RefState* s = ref(id); return s && s->sittingOn && s->sitStep; }
     double actorValue(uint32_t ref, int av) override { return hooks_.actors->getAV(ref, av); }
     double gameSetting(const std::string& n, double fallback) override { return hooks_.actors->gameSetting(n, fallback); }
     std::string editorId(uint32_t form) override { return name(form); }
@@ -465,8 +467,13 @@ private:
         uint32_t teleport = 0;    // XTEL: puerta de destino
         float teleportPos[6] = {0, 0, 0, 0, 0, 0};
         uint32_t talkingActor = 0;  // SetTalkingActivatorActor
-        uint32_t sittingOn = 0;   // mueble en el que está sentado
-        uint32_t furnitureGoal = 0;  // mueble libre al que va (paquete de buscar un mueble)
+        uint32_t sittingOn = 0;   // mueble que usa: desde que empieza a sentarse hasta que acaba de levantarse
+        uint32_t furnitureGoal = 0;  // mueble al que va, ya pedido
+        // Lo que sigue va en la sección SEAT de la partida (world_seat.cpp)
+        int sitPlace = 0, goalPlace = 0;  // cuál de sus sitios
+        uint8_t sitStep = 0;      // 2 sentándose, 3 sentado, 4 levantándose
+        float sitLeft = 0;        // s que le quedan de esa animación
+        bool sitLeave = false;    // en cuanto acabe de sentarse, se levanta
         bool talkedToPC = false;
         float waitLeft = 0;       // paquete de esperar: segundos que quedan
         uint32_t arrivedAt = 0;   // paquete con el que ya ha llegado
@@ -546,9 +553,45 @@ private:
     void cutTalks(uint32_t speaker, const char* why);  // calla lo que esté diciendo
     std::map<uint32_t, double> chatRest_;  // hasta cuándo no empieza otra charla con alguien (no se guarda)
     std::set<uint32_t> speechIdles_;  // los que están con el gesto de una frase
-    int seatedIn(uint32_t furniture, uint32_t but);
     bool playerInConversation(uint32_t but) const;  // alguien que no es but le habla al jugador, o tiene sus temas abiertos
-    float playerSeat_[3] = {0, 0, 0};  // dónde se ha sentado el jugador (se levanta al alejarse de ahí)  // cuántos personajes hay sentados en ese mueble
+    float playerSeat_[3] = {0, 0, 0};  // dónde se ha sentado el jugador (se levanta al alejarse de ahí)
+    // ---- Sentarse y levantarse (world_seat.cpp)
+    static constexpr uint8_t kSitting = 2, kSeated = 3, kStanding = 4;  // sitStep, como GetSitting
+    enum class SitGo { kGoing, kDone, kNoSeat };
+    struct SeatIdle {  // nodo del árbol IDLE de los muebles
+        uint32_t id = 0;
+        std::string kf;  // vacío: solo agrupa
+        std::vector<std::vector<Condition>> groups;  // cada grupo, sus condiciones unidas por OR
+        std::vector<size_t> kids;
+    };
+    struct SeatAsk { uint32_t who = 0, base = 0; int type = 0, state = 0; bool fast = false; };
+    std::vector<SeatIdle> seatIdles_;
+    SeatAsk seatAsk_;  // por quién se pregunta al árbol, como si ya estuviera en ese estado
+    std::map<uint32_t, std::vector<SeatSpot>> spots_;  // por base
+    std::map<uint32_t, std::string> lateIdle_;  // gesto de paquete para cuando acabe de sentarse o levantarse
+    std::set<uint32_t> settled_;  // ya estaban en la celda al entrar el jugador: aparecen en su asiento
+    double settledAt_ = -10;
+    bool seatPlayer_ = false;     // partida cargada con el jugador sentado: falta decírselo a la vista
+    const std::vector<SeatSpot>& spotsOf(uint32_t base);
+    bool seatSpot(uint32_t furniture, int place, SeatSpot& out);
+    int freePlace(uint32_t furniture, uint32_t who, const float* near = nullptr);
+    bool reachable(const RefState& a, const SeatSpot& s);
+    void loadSeatIdles();
+    const SeatIdle* seatIdle(uint32_t who, uint32_t furnitureBase, int type, int state, bool fast);
+    SeatClips seatClips(const RefState& a, int type, bool fast);
+    int sitState(uint32_t id, bool bed);
+    int furnitureMarker(uint32_t id);
+    float gesture(uint32_t id, const std::string& idle, bool keep = false);
+    bool seatBusy(const RefState& a) const { return a.sittingOn && (a.sitStep == kSitting || a.sitStep == kStanding); }
+    bool beginSit(RefState& a, uint32_t furniture, int place, bool now);
+    void requestStand(RefState& a, bool fast = false);
+    void finishStand(RefState& a);
+    void releaseSeat(RefState& a);
+    SitGo goSit(RefState& a, uint32_t furniture, float speed, float dt);
+    void runSeats(float dt);
+    void showSeated(RefState& s);
+    bool sitPlayer(uint32_t furniture);
+    template <class A> void persistSeats(A& a);  // sección SEAT
     void runIdles(uint32_t id, const Package& p, float dt);
     void startPackageIdle(uint32_t actor, const Package* old, const Package* now);
     struct Talk {
@@ -559,6 +602,13 @@ private:
         template <class A>
         void persist(A& a);
     };
+    // Charla entre personajes que el jugador ha interrumpido, por quien la empezó con su paquete (sección PAUS)
+    struct Paused { Talk talk; uint32_t pack = 0; };
+    std::map<uint32_t, Paused> paused_;
+    bool talkTo(uint32_t speaker);
+    void pauseScene(uint32_t actor);
+    bool resumeScene(uint32_t owner, uint32_t pack);
+    template <class A> void persistPaused(A& a);
     void logLine(const Talk& t, size_t of);
     template <class A>
     void persist(A& a);
@@ -575,7 +625,6 @@ private:
     bool sameSpace(const RefState& a, const RefState& b) const;  // misma celda interior o mismo mundo
     uint32_t spaceOf(const RefState& s) const { return s.world ? s.world : s.cell; }
     void fixPlayerCell();
-    std::set<uint32_t> takenFurniture(uint32_t except);
     struct DoorLink { uint32_t door = 0, other = 0, space = 0, toSpace = 0; };
     const std::map<uint32_t, std::vector<DoorLink>>& doorGraph();
     uint32_t doorBetween(uint32_t start, uint32_t goal, const float from[3]);
@@ -869,7 +918,6 @@ private:
     const ScriptCode* asked_ = nullptr; // guion (y su referencia) que enseñó el mensaje: el botón es suyo
     uint32_t askedBy_ = 0;
     bool controls_ = true;
-    bool redrawing_ = false;  // la vista recibe el estado de lo que ya había (al entrar en la celda o cargar)
     std::string playerName_;  // el que se escribe en CG00 (vacío: aún no tiene)
     std::string expandText(const std::string& s) const;  // &PCName; y compañía
     void itemNotice(const char* verb, uint32_t item, int n);

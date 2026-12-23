@@ -124,6 +124,7 @@ public:
     virtual bool isEssential(uint32_t ref) { (void)ref; return false; }    // cae, pero no muere
     virtual bool isGhost(uint32_t ref) { (void)ref; return false; }        // SetGhost: no recibe daño
     virtual bool isUnconscious(uint32_t ref) { (void)ref; return false; }  // ni anda ni pelea
+    virtual bool gettingUp(uint32_t ref) { (void)ref; return false; }      // aún en un asiento: primero se levanta
     // Valor de actor (pasa por ActorHooks); comodidad para el combate
     virtual double actorValue(uint32_t ref, int av) = 0;
     // Ajuste del juego (GMST) del ESM; fallback si no está o no hay mundo (f3info)

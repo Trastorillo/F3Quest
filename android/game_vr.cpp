@@ -265,11 +265,11 @@ struct GameVr::Impl : public f3::GameView {
         return owner->onPlayGroup ? owner->onPlayGroup(ref, group, since) : -1;
     }
     float playAnim(uint32_t ref, const std::string& a) override { return owner->onPlayAnim ? owner->onPlayAnim(ref, a) : -1; }
-    void sit(uint32_t ref, uint32_t furniture) override {
-        if (owner->onSit) owner->onSit(ref, furniture);
+    float sit(uint32_t ref, f3::SitPhase phase, const f3::SeatClips& clips) override {
+        return owner->onSit ? owner->onSit(ref, phase, clips) : 0;
     }
-    void seat(uint32_t ref, uint32_t furniture, int place, float pos[3], float rot[3]) override {
-        if (owner->onSeat) owner->onSeat(ref, furniture, place, pos, rot);
+    bool furnitureMarks(uint32_t base, std::vector<f3::FurnitureMarker>& out) override {
+        return owner->onFurnitureMarks && owner->onFurnitureMarks(base, out);
     }
     bool playVideo(const std::string& file, std::function<void()> done) override {
         return owner->onPlayVideo && owner->onPlayVideo(file, std::move(done));

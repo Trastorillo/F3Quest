@@ -465,7 +465,6 @@ struct App {
     f3::TextDepth textDepth;        // los carteles, delante de lo que tengan detrás
     f3::HeadLook headLook;          // cabezas que siguen a alguien (Look)
     float eyeWorld[3] = {0, 0, 0};  // los ojos del jugador en el mundo, en este fotograma
-    std::map<uint32_t, std::pair<std::string, std::string>> sitters;  // quien está sentado: su postura y cómo levantarse
     std::shared_ptr<f3::NifModel> cameraSkeleton;  // esqueleto de primera persona (nodo Camera1st)
     struct Cine {
         bool on = false;
@@ -3342,43 +3341,19 @@ void connectGame(App& app) {
         LOGI("partida: cámara %s (%.1f s)", idle.c_str(), d);
         return d;
     };
-    app.game.onSeat = [&app](uint32_t ref, uint32_t furniture, int place, float pos[3], float rot[3]) {
-        f3::GameWorld* w = app.game.world();
-        const uint32_t f = w ? w->baseOf(furniture) : 0, a = w ? w->baseOf(ref) : 0;
-        std::string kf;
-        if (f && a && app.gameData) f3::furnitureSeat(*app.esm, *app.gameData, f, a, pos, rot, kf, place);
+    app.game.onFurnitureMarks = [&app](uint32_t base, std::vector<f3::FurnitureMarker>& out) {
+        return app.gameData && f3::furnitureMarks(*app.esm, *app.gameData, base, out);
     };
-    app.game.onSit = [&app](uint32_t ref, uint32_t furniture) {
-        if (ref == 0x14) {
-            app.sittingDown = furniture != 0;
-            app.standArmed = false;
-            app.standHold = 0;
-            if (app.sittingDown) {
-                app.player[2] = app.cine.pos[2];  // el suelo bajo el asiento (onMovePlayer lo ha subido a lo que pisa)
-                app.velZ = 0;
-            }
-            return;
+    app.game.onSit = [&app](uint32_t ref, f3::SitPhase phase, const f3::SeatClips& clips) {
+        if (ref != 0x14) return app.idles.sit(ref, phase, clips, app.animTime);
+        app.sittingDown = phase != f3::SitPhase::kNone;
+        app.standArmed = false;
+        app.standHold = 0;
+        if (app.sittingDown) {
+            app.player[2] = app.cine.pos[2];  // el suelo bajo el asiento (onMovePlayer lo ha subido a lo que pisa)
+            app.velZ = 0;
         }
-        f3::GameWorld* w = app.game.world();
-        if (!furniture) {
-            // Se levanta: la de salir, desde la postura de sentado
-            auto it = app.sitters.find(ref);
-            if (it != app.sitters.end()) {
-                app.idles.play(ref, it->second.second, app.animTime, 0, it->second.first);
-                app.sitters.erase(it);
-            }
-            app.idles.setBase(ref, "", app.animTime);
-            return;
-        }
-        const uint32_t f = w ? w->baseOf(furniture) : 0, a = w ? w->baseOf(ref) : 0;
-        std::string kf, enter, exit;
-        float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0};
-        if (!f || !a || !app.gameData || !f3::furnitureSeat(*app.esm, *app.gameData, f, a, pos, rot, kf, 0, &enter, &exit)) return;
-        // Al cargar una partida o entrar en la celda ya está sentado: sin la de sentarse
-        const bool fresh = w && !w->redrawing() && !app.sitters.count(ref);
-        const float d = fresh ? app.idles.play(ref, enter, app.animTime, 1, kf) : -1;
-        app.idles.setBase(ref, kf, app.animTime + std::max(0.0f, d - 0.3f));
-        app.sitters[ref] = {kf, exit};
+        return 0.0f;
     };
     app.game.onPlayVideo = [&app](const std::string& file, std::function<void()> done) {
         const int fd = javaOpen(app, ("Video/" + file).c_str());

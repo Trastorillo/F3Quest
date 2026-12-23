@@ -57,8 +57,8 @@ public:
     std::function<float(uint32_t ref, int group, float since)> onPlayGroup;
     // Animación suelta de un personaje, o del jugador (0x14: la cámara de CG00); vacía, la quita. Lo que dura, o < 0
     std::function<float(uint32_t ref, const std::string& idle)> onPlayAnim;
-    std::function<void(uint32_t ref, uint32_t furniture)> onSit;  // 0: se levanta
-    std::function<void(uint32_t ref, uint32_t furniture, int place, float pos[3], float rot[3])> onSeat;
+    std::function<float(uint32_t ref, f3::SitPhase phase, const f3::SeatClips& clips)> onSit;  // cuánto dura
+    std::function<bool(uint32_t base, std::vector<f3::FurnitureMarker>& out)> onFurnitureMarks;
     std::function<void(uint32_t imad, bool on)> onImageEffect;
     // Vídeo de Data\\Video: true si empieza (done al acabar)
     std::function<bool(const std::string& file, std::function<void()> done)> onPlayVideo;    // fundidos (ApplyImageSpaceModifier)

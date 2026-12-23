@@ -9,6 +9,7 @@
 
 #include "data/nif.h"
 #include "world/cell.h"
+#include "world/furniture.h"
 
 namespace f3 {
 
@@ -35,6 +36,9 @@ public:
     bool active(uint32_t ref) const { return playing_.count(ref) != 0 || base_.count(ref) != 0; }
     // Postura de fondo (sentado): lo que hace cuando no hay otra cosa. Vacía: la de siempre.
     void setBase(uint32_t ref, const std::string& kf, double now);  // now: desde cuándo (tras la de sentarse)
+    // Sentarse (acaba en la postura), estar ya sentado, levantarse (sale de ella) o soltar el asiento. El que se sienta
+    // se pone antes en su asiento; el que se levanta, en su marca al acabar (kNone). Devuelve lo que dura; 0 si no hay.
+    float sit(uint32_t ref, SitPhase phase, const SeatClips& clips, double now);
     void forget(uint32_t ref) { playing_.erase(ref); base_.erase(ref); }
     // Esqueleto del personaje en este instante, mezclado con el reposo (o lo que hubiera en world) al entrar y salir.
     // false: no tiene ninguna, world se queda como estaba.
@@ -46,6 +50,7 @@ private:
         int loops = 1;  // < 0: siempre
         int anchor = -1;  // ver poseIdle
         std::shared_ptr<const KfAnim> match;
+        bool hold = false;  // al acabar se queda en el último instante (levantarse, hasta que se suelta el asiento)
         float length() const;          // < 0: no acaba
         float time(float t) const;     // segundo de la animación a los t de empezar
     };
@@ -61,12 +66,6 @@ private:
     struct Base { Clip clip; double start = 0; };
     std::map<uint32_t, Base> base_;
 };
-
-// Sitio de un mueble (FURN) para quien se sienta en él. pos/rot: entran los del mueble y salen los del personaje.
-// kf: la postura. false: no es un asiento (camas) o su modelo no trae marcas.
-// seat: cuál de los sitios del mueble (los bancos y las mesas de cafetería tienen varios).
-bool furnitureSeat(const EsmFile& esm, const GameData& data, uint32_t furniture, uint32_t npc, float pos[3], float rot[3],
-                   std::string& kf, int seat = 0, std::string* enter = nullptr, std::string* exit = nullptr);
 
 // Efecto de imagen (IMAD): de momento el color que tapa la vista (fundidos a negro o a blanco, pantalla en negro)
 struct ImageEffect {

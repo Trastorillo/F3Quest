@@ -186,7 +186,7 @@ std::string GameWorld::clock() {
 
 void GameWorld::passHours(double hours, bool sleeping) {
     passTime(hours, sleeping);
-    if (RefState& p = player(); sleeping) p.sittingOn = 0;
+    if (RefState& p = player(); sleeping) releaseSeat(p);
     if (sleeping ? saveOnRest : saveOnWait) autosavePending_ = true;
 }
 

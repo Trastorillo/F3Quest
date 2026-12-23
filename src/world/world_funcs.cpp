@@ -99,15 +99,16 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsActor", FN(k.T && k.T->actor)},
         {"IsAnimPlaying", FN(k.w.animUntil_.count(k.t) && k.w.animUntil_[k.t] > k.w.time_)},
         {"IsIdlePlaying", FN(k.w.animUntil_.count(k.t) && k.w.animUntil_[k.t] > k.w.time_)},
+        {"IsCurrentFurnitureRef", FN(k.T && k.T->sittingOn && k.T->sittingOn == k.form(0))},
         {"IsCurrentFurnitureObj", [](const Call& k) -> double {
+            if (k.w.seatAsk_.who == k.t && k.t) return k.w.seatAsk_.base == k.form(0);
             R* f = k.T && k.T->sittingOn ? k.w.ref(k.T->sittingOn) : nullptr;
             return f && f->base == k.form(0);
         }},
         // El jugador cuando duerme; los demás, tumbados en una cama (Mister Sandman lo mira)
         {"GetSleeping", [](const Call& k) -> double {
             if (k.t == kPlayer) return k.w.sleeping_ ? 3 : 0;
-            R* f = k.T && k.T->sittingOn ? k.w.ref(k.T->sittingOn) : nullptr;
-            return f && k.w.isBed(f->base) ? 3 : 0;
+            return k.w.sitState(k.t, true);
         }},
         // ---- personajes
         {"SetUnconscious", DO(toggle(k.w.x_.unconscious, k.t, k.on(0)); if (k.on(0)) k.combat().stopCombat(k.t))},

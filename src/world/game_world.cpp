@@ -59,6 +59,7 @@ constexpr float kWalkSpeed = 85;        // unidades/s de un personaje que anda
 constexpr float kRunSpeed = 230;         // corriendo
 constexpr uint32_t kPackAlwaysRun = 0x2000;
 constexpr float kEscortWait = 350;      // escoltar: espera si el jugador está más lejos
+constexpr float kOtherFloor = 200;      // un mueble más arriba o más abajo que esto está en otro piso
 constexpr float kChatRest = 20.0f;     // lo que tarda un personaje en empezar otra charla con alguien (s)
 constexpr float kReevaluate = 1.0f;     // cada cuánto se mira otra vez qué paquete toca (s)
 constexpr uint8_t kPackFind = 0, kPackFollow = 1, kPackEscort = 2, kPackEat = 3, kPackWander = 5, kPackTravel = 6,
@@ -321,6 +322,7 @@ void GameWorld::refreshEnabled(uint32_t id) {
         if (computeEnabled(*s) == was && r != id) continue;
         if (s->enabled != was) {
             log("  " + std::string(s->enabled ? "Enable " : "Disable ") + name(r));
+            if (!s->enabled && s->actor) releaseSeat(*s);
             if (here(*s)) view_.enableRef(r, s->enabled);
         }
         auto range = enableChildren_.equal_range(r);
@@ -501,6 +503,13 @@ void GameWorld::enterCell(uint32_t cell) {
             for (const Record* r : esm_.cellChildren(*c))
                 if (auto it = refs_.find(r->formId); it != refs_.end() && !here(it->second)) fresh.push_back(r->formId);
     syncView(fresh);
+    if (seatPlayer_) {  // la partida se guardó con el jugador sentado
+        seatPlayer_ = false;
+        const RefState& p = player();
+        std::memcpy(playerSeat_, p.pos, sizeof(playerSeat_));
+        view_.movePlayer(p.cell, cellName(p.cell), p.pos, p.rot[2]);
+        view_.sit(QuestRuntime::kPlayerRef, SitPhase::kSeated, {});
+    }
     bool restored = restoring_;
     restoring_ = false;
     (void)restored;
@@ -525,16 +534,7 @@ void GameWorld::syncView(const std::vector<uint32_t>& refs) {
             if (r && on != initiallyEnabled(esm_, *r)) view_.enableRef(id, on);
         }
         if (!in) continue;
-        // Ya sentado (partida cargada, o se vuelve a la celda): el sitio y el giro salen otra vez del mueble, no de lo
-        // guardado. Si no, una partida guardada con un arreglo de muebles anterior (Butch mirando a la pared) lo
-        // seguía teniendo mal.
-        if (s.actor && s.sittingOn && id != QuestRuntime::kPlayerRef)
-            if (const RefState* f = ref(s.sittingOn); f && f->baseType == fourcc("FURN")) {
-                std::memcpy(s.pos, f->pos, sizeof(s.pos));
-                s.rot[2] = f->rot[2];
-                view_.seat(id, s.sittingOn, seatedIn(s.sittingOn, id), s.pos, s.rot);
-                log("  " + name(id) + " sigue en " + name(s.sittingOn));
-            }
+        if (s.actor && s.sittingOn) showSeated(s);
         if (!native) {
             if (s.enabled) view_.placed(id, s.base, s.pos, s.rot);
         } else if (std::memcmp(s.pos, s.homePos, sizeof(s.pos)) || std::memcmp(s.rot, s.homeRot, sizeof(s.rot))) {
@@ -544,11 +544,9 @@ void GameWorld::syncView(const std::vector<uint32_t>& refs) {
         if (auto g = lateGroups_.find(id); g != lateGroups_.end() &&
             view_.animGroup(id, g->second.first, float(time_ - g->second.second)) >= 0)
             lateGroups_.erase(id);
-        if (s.actor && s.sittingOn) {
-            redrawing_ = true;  // ya estaba sentado: la vista no tiene que verle sentarse
-            view_.sit(id, s.sittingOn);
-            redrawing_ = false;
-        }
+        if (s.actor && s.sittingOn)  // ya estaba sentado: no se le ve sentarse
+            if (const int type = furnitureMarker(id); type && type <= 20)
+                view_.sit(id, s.sitStep == kStanding ? SitPhase::kExit : SitPhase::kSeated, seatClips(s, type, false));
         if (s.actor && hooks_.combat->isDead(id)) view_.actorDied(id);
     }
 }
@@ -570,18 +568,14 @@ void GameWorld::setPlayerPos(const float pos[3], float yaw) {
     // mueve, o el piloto anda): con 40 bastaba con echarse hacia delante en el sofá para levantarse sin querer
     if (p.sittingOn) {
         float dx = pos[0] - playerSeat_[0], dy = pos[1] - playerSeat_[1];
-        if (dx * dx + dy * dy > 150.0f * 150.0f) standUp();
+        if (dx * dx + dy * dy > 150.0f * 150.0f) {
+            releaseSeat(p);
+            log("  el jugador se levanta");
+        }
     }
     std::memcpy(p.pos, pos, sizeof(p.pos));
     p.rot[2] = yaw;
     fixPlayerCell();
-}
-
-void GameWorld::standUp() {
-    RefState& p = player();
-    if (!p.sittingOn) return;
-    p.sittingOn = 0;
-    log("  el jugador se levanta");
 }
 
 // ---- los diálogos en el registro de la sesión: sin textos, solo quién, qué INFO y por qué
@@ -739,6 +733,7 @@ void GameWorld::tick(float dt) {
     if (menuOpen()) return;
     runPlayer(dt);
     if (hookMenu_) return;
+    runSeats(dt);
     runPackages(dt);
     hooks_.combat->tick(dt);
     // GameMode de los objetos de la celda del jugador, cada fotograma
@@ -965,11 +960,11 @@ void GameWorld::startLine(Talk& t) {
     if (t.response < in.responses.size()) {  // gestos de la frase
         const Response& rs = in.responses[t.response];
         if (rs.speakerIdle && s && here(*s)) {
-            view_.playAnim(t.speaker, name(rs.speakerIdle));
+            gesture(t.speaker, name(rs.speakerIdle));
             speechIdles_.insert(t.speaker);
         }
         if (RefState* o = ref(t.target); rs.listenerIdle && o && here(*o) && t.target != QuestRuntime::kPlayerRef)
-            view_.playAnim(t.target, name(rs.listenerIdle)), speechIdles_.insert(t.target);
+            gesture(t.target, name(rs.listenerIdle)), speechIdles_.insert(t.target);
     }
     if (d < 0) d = std::max(2.0f, float(l.text.size()) * 0.07f);
     t.left = d + 0.4f;  // un respiro entre frases
@@ -986,7 +981,7 @@ void GameWorld::finishTalk(const Talk& t) {
     rt_.runResultScript(in.endScript, t.speaker, "INFO " + name(t.info) + " (al acabar)");
     view_.speechDone(t.speaker);
     for (uint32_t who : {t.speaker, t.target})
-        if (speechIdles_.erase(who)) view_.playAnim(who, "");  // deja el gesto con el que hablaba
+        if (speechIdles_.erase(who)) gesture(who, "");  // deja el gesto con el que hablaba
     if (t.speaker == voiceRef_) {  // se acabó la holocinta
         if (RefState* s = ref(voiceRef_)) s->enabled = false;
         voiceRef_ = 0;
@@ -1321,6 +1316,7 @@ void GameWorld::moveTo(uint32_t who, uint32_t marker, const float offset[3]) {
     bool wasHere = here(*w);
     std::vector<uint32_t> with;
     if (who == QuestRuntime::kPlayerRef) with = followers();
+    if (w->actor || who == QuestRuntime::kPlayerRef) releaseSeat(*w);
     for (int i = 0; i < 3; ++i) w->pos[i] = m->pos[i] + offset[i];
     w->rot[2] = m->rot[2];
     setCell(*w, m->cell);
@@ -1369,10 +1365,10 @@ bool GameWorld::activate(uint32_t id) {
             openHookMenu(GameMenu::kContainer, int(id), refName(id), "");
             return true;
         }
-        return isDead(id) ? loot(id) : startConversation(id, 0);
+        return isDead(id) ? loot(id) : talkTo(id);
     }
     // Activador que habla (SetTalkingActivatorActor: el interfono)
-    if (s->talkingActor) return startConversation(s->talkingActor, 0);
+    if (s->talkingActor) return talkTo(s->talkingActor);
     return defaultActivate(id);
 }
 
@@ -1380,26 +1376,14 @@ bool GameWorld::activate(uint32_t id) {
 uint32_t GameWorld::freeFurnitureNear(const float pos[3], float r) {
     uint32_t pick = 0;
     float best = r * r;
-    std::set<uint32_t> taken = takenFurniture(QuestRuntime::kPlayerRef);
     for (uint32_t id : hereRefs_) {
         RefState* f = ref(id);
-        if (!f || f->baseType != fourcc("FURN") || !f->enabled || !here(*f) || taken.count(id)) continue;
+        if (!f || f->baseType != fourcc("FURN") || !f->enabled || !here(*f) || freePlace(id, QuestRuntime::kPlayerRef) < 0) continue;
+        if (std::fabs(f->pos[2] - pos[2]) > kOtherFloor) continue;
         float dx = f->pos[0] - pos[0], dy = f->pos[1] - pos[1], d = dx * dx + dy * dy;
         if (d < best) best = d, pick = id;
     }
     return pick;
-}
-
-// Muebles ocupados (o a los que ya va alguien), sin contar a 'except'
-std::set<uint32_t> GameWorld::takenFurniture(uint32_t except) {
-    std::set<uint32_t> out;
-    for (uint32_t id : actors_) {
-        RefState* o = ref(id);
-        if (!o || id == except) continue;
-        if (o->sittingOn) out.insert(o->sittingOn);
-        if (o->furnitureGoal) out.insert(o->furnitureGoal);
-    }
-    return out;
 }
 
 std::vector<uint32_t> GameWorld::usablesInPlayerCell() {
@@ -1535,23 +1519,7 @@ bool GameWorld::defaultActivate(uint32_t id) {
             if (hooks_.character->open(GameMenu::kWait, 1, [this] { hookMenu_ = false; })) return true;
             hookMenu_ = false;
         }
-        // Sentarse (GetSitting 3): el jugador va al mueble y se queda hasta que se aleja
-        for (uint32_t oid : actors_)
-            if (RefState* o = ref(oid); o && o->sittingOn == id) return false;  // ocupado
-        RefState& p = player();
-        p.sittingOn = id;
-        // En el asiento, no en el centro del mueble: el del pupitre del examen está a un lado, y desde el centro el
-        // jugador acababa de pie encima de la mesa
-        std::memcpy(p.pos, s->pos, sizeof(p.pos));
-        p.rot[2] = s->rot[2];
-        float seatRot[3] = {0, 0, s->rot[2]};
-        view_.seat(QuestRuntime::kPlayerRef, id, seatedIn(id, QuestRuntime::kPlayerRef), p.pos, seatRot);
-        p.rot[2] = seatRot[2];
-        std::memcpy(playerSeat_, p.pos, sizeof(playerSeat_));
-        log("  el jugador se sienta en " + name(id));
-        view_.movePlayer(p.cell, cellName(p.cell), p.pos, p.rot[2]);
-        view_.sit(QuestRuntime::kPlayerRef, id);
-        return true;
+        return sitPlayer(id);
     }
     if (!s || s->baseType != fourcc("DOOR")) return false;
     // Abierta desde un interruptor, la cerradura no cuenta (y no se le pide la llave al jugador)
@@ -1735,6 +1703,7 @@ void GameWorld::actorDied(uint32_t id, uint32_t killer) {
     s->current = 0;
     s->package = 0;
     cutTalks(id, "muere");
+    releaseSeat(*s);
     view_.actorDied(id);
     if (s->script) rt_.runObjectScript(id, s->script, kBlockOnDeath, killer);
 }
@@ -2291,20 +2260,13 @@ bool GameWorld::playerInConversation(uint32_t but) const {
     return conversation_ && conversation_ != but && menuOpen();
 }
 
-int GameWorld::seatedIn(uint32_t furniture, uint32_t but) {
-    int n = 0;
-    for (uint32_t id : actors_)
-        if (const RefState* o = id == but ? nullptr : ref(id); o && o->sittingOn == furniture && o->enabled && here(*o)) ++n;
-    return n;
-}
-
 // La animación de un paquete que empieza; si no trae, la que el anterior deja al cambiar
 void GameWorld::startPackageIdle(uint32_t actor, const Package* old, const Package* now) {
     idleRuns_.erase(actor);
     std::string idle = now && !now->idleBegin.empty() ? now->idleBegin : old ? old->idleChange : std::string();
     // Con una de las suyas en marcha, la quita (las que se repiten no acaban solas)
-    if (!idle.empty()) view_.playAnim(actor, idle);
-    else if (old && (!old->idleBegin.empty() || !old->idles.empty())) view_.playAnim(actor, "");
+    if (!idle.empty()) gesture(actor, idle, true);
+    else if (old && (!old->idleBegin.empty() || !old->idles.empty())) gesture(actor, "");
 }
 
 // Animaciones que un personaje hace mientras dura su paquete, ya en su sitio
@@ -2320,7 +2282,7 @@ void GameWorld::runIdles(uint32_t id, const Package& p, float dt) {
     for (const Talk& t : talks_)
         if (t.speaker == id || t.target == id) return;  // no se pone a otra cosa en mitad de una frase
     size_t i = p.idleFlags & 1 ? r.next % p.idles.size() : size_t(std::rand()) % p.idles.size();
-    float d = view_.playAnim(id, p.idles[i]);
+    float d = gesture(id, p.idles[i]);
     r.left = (d > 0 ? d : 5.0f) + p.idleEvery;
     if (++r.next >= p.idles.size() && (p.idleFlags & 4)) r.done = true;
 }
@@ -2408,10 +2370,8 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
         const Package* np = package(pick);
         const bool sameSeat = np && packageGoal(*a, *np, goal, goalRef) && goalRef == a->sittingOn;
         a = ref(actor);
-        if (!sameSeat) {
-            a->sittingOn = 0;
-            if (here(*a)) view_.sit(actor, 0);
-        }
+        if (!sameSeat) requestStand(*a);
+        else a->sitLeave = false;
     }
     packageDoors(actor, package(old), package(pick));
     log("  " + name(actor) + ": paquete " + (pick ? name(pick) : std::string("ninguno")));
@@ -2688,20 +2648,22 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
                     if (RefState* m = ref(p.locRef)) std::memcpy(c, m->pos, sizeof(c));
                 float r = std::max(p.radius, 200.0f), best = 1e18f;
                 uint32_t pick = 0;
-                std::set<uint32_t> taken = takenFurniture(a.ref);
                 for (uint32_t id : hereRefs_) {
                     RefState* fp = ref(id);
                     if (!fp || fp->baseType != fourcc("FURN") || !fp->enabled || !sameSpace(*fp, a)) continue;
                     const RefState& f = *fp;
                     if (p.targetType == 1 && f.base != p.target) continue;
                     float dx = f.pos[0] - c[0], dy = f.pos[1] - c[1];
-                    if (dx * dx + dy * dy > r * r) continue;
-                    if (taken.count(id) || player().sittingOn == id) continue;
+                    if (dx * dx + dy * dy > r * r || std::fabs(f.pos[2] - c[2]) > kOtherFloor) continue;
+                    const int place = a.sittingOn == id ? a.sitPlace : freePlace(id, a.ref);
+                    if (place < 0) continue;
                     float ex = f.pos[0] - a.pos[0], ey = f.pos[1] - a.pos[1], d = ex * ex + ey * ey;
                     if (a.sittingOn == id || a.furnitureGoal == id) d = -1;  // el que ya tiene
-                    if (d < best) best = d, pick = id;
+                    if (d >= best) continue;
+                    SeatSpot spot;  // uno que no se alcance no vale
+                    if (a.sittingOn != id && a.furnitureGoal != id && (!seatSpot(id, place, spot) || !reachable(a, spot))) continue;
+                    best = d, pick = id;
                 }
-                a.furnitureGoal = pick;
                 if (pick) return at(pick);
             }
             if (hasLoc) return at(p.locRef);
@@ -2720,7 +2682,7 @@ void GameWorld::packageArrived(uint32_t id, const Package& p) {
         a->donePackages.insert(pid);
         a->evalTimer = 0;
     }
-    if (!p.idleEnd.empty()) view_.playAnim(id, p.idleEnd);
+    if (!p.idleEnd.empty()) gesture(id, p.idleEnd, true);
     rt_.runResultScript(p.end, id, name(pid) + " (al acabar)");
     if (RefState* b = ref(id); b && b->script) rt_.runObjectScript(id, b->script, kBlockOnPackageDone, 0, pid);
 }
@@ -2733,6 +2695,7 @@ void GameWorld::runPackages(float dt) {
         const RefState& pl = player();
         if (!a || !a->enabled || !here(*a) || (a->packages.empty() && !a->package)) continue;
         if (hooks_.combat->isInCombat(id)) continue;  // el combate usa su camino (navStep)
+        if (seatBusy(*a) && !hooks_.combat->isDead(id)) continue;  // hasta que acabe de sentarse o levantarse, nada más
         if (hooks_.combat->isDead(id) || hooks_.combat->isRestrained(id) || x_.unconscious.count(id)) {
             stopWalking(id);
             continue;
@@ -2750,9 +2713,11 @@ void GameWorld::runPackages(float dt) {
         }
         const Package* p = package(a->current);
         if (!p) continue;
+        // En una charla no anda. Lo que dice al aire (Say, sin destinatario) no le para: Brotch despide la clase
+        // mientras va a su mesa.
         bool talking = inScene(id);
         for (const Talk& k : talks_)
-            if (k.speaker == id) talking = true;
+            if (k.speaker == id && k.target) talking = true;
         if (talking || waitingIn(id, a->current)) {  // Wait: parado en este paquete hasta StopWaiting
             stopWalking(id);
             continue;
@@ -2769,12 +2734,21 @@ void GameWorld::runPackages(float dt) {
         const bool viaDoor = moving && g && g->teleport && goalRef != p->locRef && goalRef != p->target;
         if ((p->type == kPackSandbox || p->type == kPackWander || p->type == kPackGuard || p->type == kPackPatrol))
             arrive = std::max(arrive * 0.5f, 60.0f);
-        if (g && g->baseType == fourcc("FURN")) arrive = a->sittingOn == goalRef ? 120.0f : 30.0f;  // el asiento no es el origen
         // Una criatura enorme entra de lleno en el sitio, no se queda en el borde (Liberty Prime ante las barreras)
         if (a->creature && p->type == kPackTravel && bodyRadius(a->base) > 80) arrive = std::max(24.0f, p->radius * 0.4f);
         if (viaDoor) arrive = 60.0f;
         float dist = 0;
-        if (moving) {
+        const float gait = p->flags & kPackAlwaysRun ? kRunSpeed : kWalkSpeed;
+        if (g && g->baseType == fourcc("FURN") && !spotsOf(g->base).empty()) {
+            // A sentarse, apoyarse o lo que se haga en ese mueble
+            const SitGo go = goSit(*a, goalRef, gait, dt);
+            a = ref(id);
+            if (go == SitGo::kGoing) continue;
+            if (go == SitGo::kNoSeat) {  // se lo han quitado, o no se llega: se busca otro o se espera a que quede libre
+                stopWalking(id);
+                continue;
+            }
+        } else if (moving) {
             float dx = goal[0] - a->pos[0], dy = goal[1] - a->pos[1];
             dist = std::sqrt(dx * dx + dy * dy);
             const bool floorOff = std::fabs(goal[2] - a->pos[2]) > 110;  // otro piso
@@ -2786,11 +2760,11 @@ void GameWorld::runPackages(float dt) {
                 }
                 if (!wait) {
                     if (a->sittingOn) {
-                        a->sittingOn = 0;
-                        view_.sit(id, 0);
+                        requestStand(*a);
+                        continue;
                     }
                     const bool follows = p->type == kPackFollow || p->type == kPackAccompany;
-                    float speed = (p->flags & kPackAlwaysRun) || (follows && dist > 400) ? kRunSpeed : kWalkSpeed;
+                    float speed = follows && dist > 400 ? kRunSpeed : gait;
                     dist = walkStep(*a, goal, arrive, speed, dt);
                     a = ref(id);
                     g = ref(goalRef);
@@ -2810,13 +2784,6 @@ void GameWorld::runPackages(float dt) {
         if (!a->arrivedAt || a->arrivedAt != a->current) {
             a->arrivedAt = a->current;
             if (g && g->baseType == fourcc("STAT")) a->rot[2] = g->rot[2];  // los marcadores dicen hacia dónde mirar
-            if (g && g->baseType == fourcc("FURN") && !a->sittingOn) {
-                a->sittingOn = goalRef;
-                std::memcpy(a->pos, g->pos, sizeof(a->pos));
-                a->rot[2] = g->rot[2];
-                view_.seat(id, goalRef, seatedIn(goalRef, id), a->pos, a->rot);
-                view_.sit(id, goalRef);
-            }
             if (moving) {
                 view_.moveRef(id, a->pos, a->rot);
                 log("  " + name(id) + " llega a " + name(goalRef) + " (" + name(a->current) + ")");
@@ -2856,6 +2823,8 @@ void GameWorld::runPackages(float dt) {
                     break;
                 for (const Talk& k : talks_)
                     if (k.speaker == to) to = 0;  // el otro está hablando: luego
+                // Ni a quien está en otra charla (aunque ahora escuche), ni a quien se está sentando o levantando
+                if (to && to != QuestRuntime::kPlayerRef && (inScene(to) || seatBusy(*tr))) to = 0;
                 // Mientras el jugador habla con otro, nadie empieza a hablar (ni con él ni con un tercero): se oían varios
                 // a la vez, como si el jugador hablara con todos. Esperan a que acabe.
                 if (to && playerInConversation(id)) {
@@ -2872,6 +2841,10 @@ void GameWorld::runPackages(float dt) {
                 uint32_t topic = p->topic ? p->topic : toPlayer ? greetingTopic() : helloTopic();
                 bool ok;
                 const Because why(*this, (toPlayer ? "paquete " : "charla, paquete ") + name(a->current));
+                if (!toPlayer && resumeScene(id, a->current)) {
+                    a->talkPackage = a->current;
+                    break;
+                }
                 if (!toPlayer && !p->topic && !infoFor(topic, id, to)) {
                     topic = goodbyeTopic();
                     if (!infoFor(topic, id, to)) {  // nada que decirse: hecho
@@ -2938,6 +2911,64 @@ uint32_t GameWorld::greetingTopic() {
 
 // Empieza una conversación (el jugador activa a alguien o le saluda un paquete de diálogo): el tema (GREETING si
 // no se dice otro) y, al acabar cada frase, el menú con las respuestas o los temas.
+// El jugador le habla. Si está en una charla con otro personaje, la deja para atenderle, como en el original, y la
+// retoma luego. A quien dice una frase de guion no se le interrumpe.
+bool GameWorld::talkTo(uint32_t speaker) {
+    const RefState* s = ref(speaker);
+    if (s && s->enabled && !seatBusy(*s) && !menuOpen() && inScene(speaker)) pauseScene(speaker);
+    return startConversation(speaker, 0);
+}
+
+// Corta la charla entre personajes en la que está este. Su guion de resultado no corre; el paquete que la empezó queda
+// pendiente y guarda la frase cortada: al retomarla se dice esa misma, y el guion corre entonces, una sola vez.
+void GameWorld::pauseScene(uint32_t actor) {
+    for (size_t i = 0; i < talks_.size(); ++i) {
+        const Talk t = talks_[i];
+        if (!t.target || t.target == QuestRuntime::kPlayerRef || (t.speaker != actor && t.target != actor)) continue;
+        uint32_t owner = 0;
+        for (uint32_t who : {t.speaker, t.target}) {
+            RefState* o = ref(who);
+            if (!o || !o->talkPackage || o->talkPackage != o->current || o->packageDone) continue;
+            o->packageTalked = false;
+            o->talkPackage = 0;
+            o->waitLeft = 1;
+            if (!owner) owner = who;
+        }
+        if (!owner) continue;
+        paused_[owner] = {t, ref(owner)->current};
+        log("diálogo: corte, el jugador interrumpe a " + name(actor) + "; " + name(t.speaker) + " no acaba " + hex8(t.info) +
+            ", se retomará");
+        SpeechLine l;
+        l.speaker = t.speaker;
+        l.voiceSuffix = t.voiceSuffix;
+        view_.hush(l);
+        speaking_.erase(t.speaker);
+        for (uint32_t who : {t.speaker, t.target})
+            if (speechIdles_.erase(who)) gesture(who, "");
+        talks_.erase(talks_.begin() + long(i));
+        return;
+    }
+}
+
+// La frase que se quedó a medias en este paquete. false: no había, o ya no puede seguir.
+bool GameWorld::resumeScene(uint32_t owner, uint32_t pack) {
+    auto it = paused_.find(owner);
+    if (it == paused_.end()) return false;
+    Paused p = it->second;
+    paused_.erase(it);
+    if (p.pack != pack || !db_.infos.count(p.talk.info)) return false;
+    for (uint32_t who : {p.talk.speaker, p.talk.target}) {
+        const RefState* s = ref(who);
+        if (!s || !s->enabled || !here(*s) || hooks_.combat->isDead(who)) return false;
+        for (const Talk& t : talks_)
+            if (t.speaker == who) return false;
+    }
+    log("diálogo: se retoma la charla de " + name(p.talk.speaker) + " con " + name(p.talk.target) + " en " + hex8(p.talk.info));
+    talks_.push_back(p.talk);  // el guion del principio ya corrió
+    startLine(talks_.back());
+    return true;
+}
+
 bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {
     RefState* s = ref(speaker);
     // Un personaje o un activador que habla (TACT: interfonos, ordenadores)
@@ -2946,6 +2977,7 @@ bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {
     for (const Talk& t : talks_)
         // Está hablando con otro, o le están hablando a él: no se le interrumpe
         if (t.speaker == speaker || (t.target == speaker && t.speaker != QuestRuntime::kPlayerRef)) return false;
+    if (seatBusy(*s)) return false;  // cuando acabe de sentarse o levantarse
     conversation_ = speaker;
     if (say(speaker, QuestRuntime::kPlayerRef, topic ? topic : greetingTopic())) return true;
     // Sin saludo: el menú de temas directamente
@@ -3134,7 +3166,8 @@ double GameWorld::call(const ScriptCall& c) {
         if (time_ >= r.second) r = {std::rand() % 100, time_ + 15.0};
         return r.first;
     }
-    if (f == "GetSitting") return T && T->sittingOn ? 3 : 0;  // 3: sentado
+    if (f == "GetSitting") return sitState(t, false);  // 0 no, 2 sentándose, 3 sentado, 4 levantándose
+    if (f == "GetFurnitureMarkerID") return furnitureMarker(t);
     if (f == "GetTalkedToPC") return T && T->talkedToPC;
     // subject.GetDetected target: subject ha detectado a target (lo ve). GetDetectionLevel: 0-3 (detection.cpp)
     if (f == "GetDetected") return detectionLevel(t, argForm(c, 0)) == 3;
@@ -3505,7 +3538,7 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "PlayIdle") {
         // El guion compilado lleva el nombre de la animación (texto), no su formulario
         const std::string idle = !c.args.empty() && c.args[0].kind == ScriptArg::kString ? c.args[0].str : name(argForm(c, 0));
-        if (T && here(*T)) view_.playAnim(t, idle);
+        if (T && here(*T)) gesture(t, idle, true);
         return 0;
     }
     if (f == "SetTalkingActivatorActor") {
