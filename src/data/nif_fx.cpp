@@ -55,6 +55,9 @@ struct Parser {
     // Interpoladores que pone la secuencia de reposo: bloque del controlador -> interpolador, con el reloj de la secuencia
     struct Managed { int32_t interp; FxClock clock; };
     std::unordered_map<int, Managed> managed;
+    std::unordered_map<int, Managed> managedOn;           // el encendido de los emisores («EmitterActive»), el segundo de su controlador
+    std::unordered_map<std::string, Managed> movedNodes;  // nodos que mueve la secuencia, por nombre (solo once)
+    bool once = false;
     std::set<std::string> skipped;
 
     int32_t count() const { return int32_t(h.blockType.size()); }
@@ -145,11 +148,12 @@ struct Parser {
 
     // Curva de un controlador. false si no tiene interpolador que se entienda (lo lleva una secuencia que no es la
     // de reposo: se queda el valor del fichero).
-    bool curve(const Ctl& c, int32_t interp, int dim, FxCurve& o) const {
+    bool curve(const Ctl& c, int32_t interp, int dim, FxCurve& o, bool second = false) const {
         FxCurve n;
         n.dim = dim;
         n.clock = c.clock;
-        if (auto it = managed.find(c.block); it != managed.end() && !starts(type(interp), "NiFloatI")) {
+        const auto& from = second && once ? managedOn : managed;
+        if (auto it = from.find(c.block); it != from.end() && !starts(type(interp), "NiFloatI")) {
             interp = it->second.interp;
             n.clock = it->second.clock;
         }
@@ -186,15 +190,20 @@ struct Parser {
             if (type(b) != "NiControllerSequence") continue;
             Rd r = rd(b);
             const std::string name = low(str(r.i32()));
-            if (name != "idle" && name != "specialidle") continue;
+            if (once ? !starts(name, "specialidle") && !starts(name, "idle") : name != "idle" && name != "specialidle") continue;
             const uint32_t n = r.u32();
             r.u32();
             if (n > 1024) continue;
-            std::vector<std::pair<int32_t, int32_t>> list;
+            struct Entry { int32_t ctl, interp; std::string node, kind, id; };
+            std::vector<Entry> list;
             for (uint32_t i = 0; i < n && !r.bad; ++i) {
                 const int32_t interp = r.i32(), ctl = r.i32();
-                r.skip(1 + 5 * 4);
-                list.push_back({ctl, interp});
+                r.skip(1);
+                const std::string node = str(r.i32());
+                r.i32();
+                const std::string kind = str(r.i32());
+                r.i32();
+                list.push_back({ctl, interp, node, kind, str(r.i32())});
             }
             r.f32();  // peso
             r.i32();  // claves de texto
@@ -205,7 +214,12 @@ struct Parser {
             c.stop = r.f32();
             c.flags = uint16_t(8 | ((cycle & 3) << 1));
             if (r.bad) continue;
-            for (auto& [ctl, interp] : list) managed.emplace(ctl, Managed{interp, c});
+            for (const Entry& e : list) {
+                if (once && e.id == "EmitterActive") managedOn.emplace(e.ctl, Managed{e.interp, c});
+                else if (once && e.kind == "NiTransformController") movedNodes.emplace(e.node, Managed{e.interp, c});
+                else managed.emplace(e.ctl, Managed{e.interp, c});
+            }
+            if (once) out.length = std::max(out.length, (c.stop - c.start) / std::max(0.01f, c.freq));
         }
     }
 
@@ -226,7 +240,7 @@ struct Parser {
                 if (c.type == "NiTransformController") {
                     const int32_t ip = k.i32();
                     if (type(ip) != "NiTransformInterpolator") continue;
-                    if ((c.clock.flags & 6) == 4 || !(c.clock.flags & 8)) continue;  // va una sola vez: lo lanza algo (la moto que explota)
+                    if (!once && ((c.clock.flags & 6) == 4 || !(c.clock.flags & 8))) continue;  // va una sola vez: lo lanza algo (la moto que explota)
                     KfTrack tr;
                     if (!loadNifTransformTrack(data, h, uint32_t(ip), tr)) continue;
                     if (tr.rTime.empty() && tr.tTime.empty() && tr.sTime.empty() && tr.eTime[0].empty() && tr.eTime[1].empty() &&
@@ -238,6 +252,16 @@ struct Parser {
                 } else if (c.type == "NiVisController") {
                     FxCurve v;
                     if (curve(c, k.i32(), 1, v) && !v.times.empty()) fxNode(int(i)).visible = std::move(v);
+                }
+            }
+            if (auto it = movedNodes.find(model.nodes[i].name); it != movedNodes.end()) {
+                KfTrack tr;
+                if (type(it->second.interp) == "NiTransformInterpolator" && loadNifTransformTrack(data, h, uint32_t(it->second.interp), tr) &&
+                    !(tr.rTime.empty() && tr.tTime.empty() && tr.sTime.empty() && tr.eTime[0].empty() && tr.eTime[1].empty() && tr.eTime[2].empty())) {
+                    FxNode& f = fxNode(int(i));
+                    f.moves = true;
+                    f.clock = it->second.clock;
+                    f.track = std::move(tr);
                 }
             }
             if (type(b) == "NiBillboardNode") {
@@ -669,7 +693,7 @@ struct Parser {
                 if (!e) continue;
                 if (curve(c, ip, 1, v)) e->rate = std::move(v);
                 FxCurve w;
-                if (curve(c, vis, 1, w)) e->on = std::move(w);
+                if (curve(c, vis, 1, w, true)) e->on = std::move(w);
             } else if (starts(c.type, "NiPSysEmitter") && e) {
                 if (!curve(c, ip, 1, v)) continue;
                 if (c.type == "NiPSysEmitterSpeedCtlr") e->speedC = std::move(v);
@@ -724,9 +748,9 @@ void FxCurve::sample(double wt, float* v) const {
     }
 }
 
-bool loadNifFx(const uint8_t* data, size_t size, const NifModel& model, NifFx& out) {
+bool loadNifFx(const uint8_t* data, size_t size, const NifModel& model, NifFx& out, bool once) {
     out = {};
-    Parser p{data, {}, model, out, {}, {}, {}, {}};
+    Parser p{data, {}, model, out, {}, {}, {}, {}, {}, once, {}};
     if (!readNifBlocks(data, size, p.h)) return false;
     bool any = false;
     for (const std::string& t : p.h.typeNames)
@@ -739,7 +763,56 @@ bool loadNifFx(const uint8_t* data, size_t size, const NifModel& model, NifFx& o
     p.shapes();
     p.systems();
     out.skipped.assign(p.skipped.begin(), p.skipped.end());
+    if (once) {
+        // Sin secuencia: hasta que acaba el último controlador que no se repite
+        auto upTo = [&](const FxClock& c) {
+            if ((c.flags & 6) == 4) out.length = std::max(out.length, c.stop / std::max(0.01f, c.freq));
+        };
+        auto curveEnd = [&](const FxCurve& c) { if (c.present && !c.times.empty()) upTo(c.clock); };
+        for (const FxNode& n : out.nodes) { if (n.moves) upTo(n.clock); curveEnd(n.visible); }
+        for (const FxShape& s : out.shapes) curveEnd(s.alpha), curveEnd(s.visible), curveEnd(s.emissive);
+        for (const FxSystem& s : out.systems) for (const FxEmitter& e : s.emitters) curveEnd(e.rate), curveEnd(e.on);
+    }
     return !out.empty();
+}
+
+std::vector<NifAddOn> nifAddOns(const uint8_t* data, size_t size, const NifModel& model) {
+    std::vector<NifAddOn> out;
+    NifFx none;
+    Parser p{data, {}, model, none, {}, {}, {}, {}, {}, true, {}};
+    if (!readNifBlocks(data, size, p.h)) return out;
+    for (size_t i = 0; i < model.nodes.size(); ++i) {
+        if (p.type(model.nodes[i].block) != "BSValueNode") continue;
+        Rd r = p.rd(model.nodes[i].block);
+        p.avObject(r, nullptr, nullptr);
+        for (int list = 0; list < 2; ++list) {  // hijos y efectos
+            const uint32_t n = r.u32();
+            r.skip(size_t(n) * 4);
+        }
+        const int32_t index = r.i32();
+        if (!r.bad) out.push_back({int(i), index});
+    }
+    return out;
+}
+
+void addFxAt(NifModel& model, NifFx& fx, int node, const NifModel& src, const NifFx& srcFx) {
+    const int base = int(model.nodes.size());
+    auto at = [&](int n) { return n < 0 ? node : base + n; };
+    for (const NifNode& n : src.nodes) {
+        NifNode q = n;
+        q.parent = at(n.parent);
+        q.world = model.nodes[size_t(q.parent)].world * q.local;
+        q.block = -1;
+        model.nodes.push_back(std::move(q));
+    }
+    for (FxNode n : srcFx.nodes) n.node = at(n.node), fx.nodes.push_back(std::move(n));
+    for (FxSystem s : srcFx.systems) {
+        s.node = at(s.node);
+        for (FxEmitter& e : s.emitters) if (e.node >= 0) e.node = at(e.node);
+        for (FxForce& f : s.forces) if (f.node >= 0) f.node = at(f.node);
+        for (FxPlane& p : s.planes) if (p.node >= 0) p.node = at(p.node);
+        fx.systems.push_back(std::move(s));
+    }
 }
 
 }  // namespace f3

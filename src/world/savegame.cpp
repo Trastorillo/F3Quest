@@ -525,7 +525,7 @@ void GameWorld::persist(A& a) {
 }
 
 bool GameWorld::canSave() const {
-    return !menuOpen() && heldMenus_.empty() && !hookMenu_ && activating_.empty() && player().cell != 0;
+    return !menuOpen() && waitingLines_.empty() && heldMenus_.empty() && !hookMenu_ && activating_.empty() && player().cell != 0;
 }
 
 SaveHeader GameWorld::saveHeader() const {
@@ -571,11 +571,29 @@ std::vector<uint8_t> GameWorld::saveGame() {
     add(kChar, [&](SaveWriter& w) { hooks_.actors->save(w); });
     add(kCmbt, [&](SaveWriter& w) { hooks_.combat->save(w); });
     add(fourcc("CMPN"), [&](SaveWriter& w) { persistCompanions(w); });  // companions.cpp
+    add(fourcc("LOOK"), [&](SaveWriter& w) { io(w, looking_); });  // una app anterior se salta la sección
     add(kFace, [&](SaveWriter& w) {
         std::string s = FaceState::get().save();
         io(w, s);
     });
     return packSave(secs);
+}
+
+// Partidas guardadas con la bienvenida del cumpleaños parada (versiones anteriores: si el jugador hablaba con su padre
+// antes del "¡Sorpresa!", esa frase se perdía). CG02SCRIPT va por pasos (intro 1 a 5) y el siguiente lo pone el guion
+// de resultado de una frase: si nadie la está diciendo y el reloj de la misión está parado, se repite el paso.
+void GameWorld::rescueBirthday() {
+    constexpr uint16_t kTimer = 5, kRunTimer = 6, kIntro = 11;  // variables de CG02SCRIPT
+    const Quest* q = db_.questByEdid("CG02");
+    if (!q || !rt_.running(q->formId) || rt_.getStage(q->formId) != 5) return;
+    const int intro = int(rt_.getRemoteVar(q->formId, kIntro));
+    if (intro < 1 || intro > 4 || rt_.getRemoteVar(q->formId, kRunTimer) != 0) return;
+    static const std::set<uint32_t> steps = {0x00059439, 0x00031632, 0x00059438, 0x0003162A, 0x0003162B};
+    for (const Talk& t : talks_)
+        if (steps.count(t.info)) return;  // la escena sigue sola
+    log("  cumpleaños parado en el paso " + std::to_string(intro) + ": se repite");
+    rt_.setRemoteVar(q->formId, kTimer, 1);
+    rt_.setRemoteVar(q->formId, kRunTimer, 1);
 }
 
 bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) {
@@ -592,6 +610,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     menuTopics_.clear();
     termItems_.clear();
     activating_.clear();
+    waitingLines_.clear();
+    activateControls_ = true;
     random_.clear();
     scripted_.clear();
     actors_.clear();
@@ -611,6 +631,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     pendingActivations_.clear();
     waiting_.clear();
     fetching_.clear();
+    looking_.clear();
     heldMenus_.clear();
     refs_[QuestRuntime::kPlayerRef] = me;
     // Las listas por nivel se reparten como en la partida guardada: antes de leer ninguna referencia
@@ -631,6 +652,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         if (s.tag == kQust) rt_.persist(r);
         else if (s.tag == kWrld) persist(r), oldLocks_ = r.version < 9;
         else if (s.tag == fourcc("CMPN")) persistCompanions(r);
+        else if (s.tag == fourcc("LOOK")) io(r, looking_);
         else if (s.tag == kChar) hooks_.actors->load(r);
         else if (s.tag == kCmbt) hooks_.combat->load(r);
         else if (s.tag == kFace) {
@@ -669,6 +691,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     // Frases a medias de un DLC que ya no está en la carpeta
     talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& t) { return !db_.infos.count(t.info); }), talks_.end());
     if (std::none_of(talks_.begin(), talks_.end(), [&](const Talk& t) { return t.speaker == voiceRef_; })) voiceRef_ = 0;
+    rescueBirthday();
     const RefState& p = player();
     log("partida cargada: " + head.place + ", nivel " + std::to_string(head.level) + ", " +
         std::to_string(int(time_ / 60)) + " min");

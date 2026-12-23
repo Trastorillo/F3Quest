@@ -31,6 +31,8 @@ target_sources(f3quest PRIVATE bink_video.cpp video_vr.cpp title_menu_vr.cpp)
 target_link_libraries(f3quest PRIVATE ff_avformat ff_avcodec ff_avutil)
 # Editor de cara (ShowRaceMenu) con la vista previa de la cabeza
 target_sources(f3quest PRIVATE race_menu.cpp)
+# Brújula del visor
+target_sources(f3quest PRIVATE compass_vr.cpp)
 # Gestos de la cara (parpadeo, mirada, labios con la voz)
 target_sources(f3quest PRIVATE face_anim_vr.cpp)
 # Prueba de los vídeos desde adb (no va en el APK): cmake --build build-android/native --target f3videotest

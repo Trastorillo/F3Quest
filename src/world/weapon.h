@@ -40,6 +40,9 @@ struct ProjectileStats {
     float muzzleFlashTime = 0.05f;  // s
     uint32_t sound = 0;         // SOUN del vuelo
     uint32_t muzzleLight = 0;   // LIGH del fogonazo
+    uint32_t light = 0;         // LIGH que lleva mientras vuela
+    float tracerChance = 0;     // 0 a 1: balas que dejan trazadora
+    float fadeTime = 0;         // s que tarda en apagarse el rayo
     std::string muzzleFlashModel;  // NAM1: modelo del fogonazo ("Effects\MuzzleFlashes\...")
     std::string model;          // MODL: lo que vuela (granada, misil)
     bool altTrigger = false;    // 0x4: explota por tiempo o por proximidad (granadas, minas)
@@ -133,6 +136,13 @@ struct ImpactInfo {
     std::string model;
     std::string decal;              // textura de la marca que deja (TX00 del TXST de DNAM), vacía si no deja
     float decalW[2] = {8, 16}, decalH[2] = {8, 16};  // ancho y alto mínimos y máximos (DODT)
+    float color[3] = {1, 1, 1};     // de la marca, en gamma
+    bool fourTiles = true;          // la textura trae cuatro marcas distintas, una por cuarto
+    bool noDecal = false;           // no deja marca (DATA)
+    float duration = 0;             // s que dura el efecto
+    uint32_t orientation = 0;       // hacia dónde sale: 0 la normal, 1 de vuelta por donde vino, 2 rebotado
+    float angle = 0;                // grados: por debajo de esto, siempre la normal
+    float spacing = 0;              // dos seguidos no salen más cerca que esto
 };
 ImpactInfo impactInfo(const EsmFile& esm, uint32_t impactData, ImpactMaterial m);
 // Material de lo que toca un disparo, por los nombres del modelo y de sus texturas (sin la física de Havok no se sabe

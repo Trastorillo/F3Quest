@@ -30,6 +30,7 @@ constexpr uint32_t kPersistent = 0x400;
 constexpr uint32_t kMapMarkerBase = 0x10;
 constexpr float kAwaySeconds = 20;    // lo que tarda en llegar un personaje al que no se ve
 constexpr float kFollowReach = 4000;  // los compañeros más lejos se quedan
+constexpr uint32_t kNorthMarkerBase = 3;  // STAT NorthMarker
 constexpr float kDiscover = 2000;     // a qué distancia se descubre un marcador del mapa
 
 float flat(const float* a, const float* b) { return std::hypot(a[0] - b[0], a[1] - b[1]); }
@@ -671,6 +672,48 @@ std::vector<GameWorld::MapMarker> GameWorld::mapMarkers(bool hidden) {
         }
     }
     return out;
+}
+
+std::vector<GameWorld::MapMarker> GameWorld::landmarks(float reach) {
+    std::vector<MapMarker> out;
+    if (!player().world) return out;
+    if (markersOf_.empty()) mapMarkers();
+    auto it = markersOf_.find(player().world);
+    if (it == markersOf_.end()) return out;
+    for (uint32_t id : it->second) {
+        const RefState* s = ref(id);
+        if (!s || !s->enabled) continue;
+        const float d[3] = {s->pos[0] - player().pos[0], s->pos[1] - player().pos[1], s->pos[2] - player().pos[2]};
+        if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > reach * reach) continue;
+        out.emplace_back();
+        readMarker(id, out.back());
+    }
+    return out;
+}
+
+float GameWorld::cellNorth() {
+    if (player().world) return 0;
+    const uint32_t cell = cellOf(player());
+    if (cell == northCell_) return north_;
+    northCell_ = cell, north_ = 0;
+    const Record* c = esm_.byFormId(cell);
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (c)
+        for (const Record* r : esm_.cellChildren(*c)) {
+            if (r->type != fourcc("REFR") || !esm_.subRecords(*r, subs, scratch)) continue;
+            uint32_t base = 0;
+            float turn = 0;
+            for (const SubRecord& s : subs) {
+                if (s.type == fourcc("NAME") && s.size >= 4) base = rd32(s.data);
+                else if (s.type == fourcc("DATA") && s.size >= 24) turn = rdf(s.data + 20);
+            }
+            if (base == kNorthMarkerBase) {
+                north_ = turn;
+                break;
+            }
+        }
+    return north_;
 }
 
 // Las ciudades y las calles de Washington son mundos aparte que usan el mapa del Yermo: WNAM dice de quién cuelgan, PNAM

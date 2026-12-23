@@ -33,6 +33,7 @@ struct BodyPartDef {
     int explodeChance = 0;   // porcentaje
     uint32_t explodeDebris = 0, explodeExplosion = 0, severDebris = 0, severExplosion = 0;
     uint32_t severImpact = 0, explodeImpact = 0;
+    float gorePos[3] = {0, 0, 0};  // de dónde sale el chorro, respecto al hueso
     bool severable() const { return (flags & 0x01) != 0; }
     bool explodable() const { return (flags & 0x08) != 0; }
 };

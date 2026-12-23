@@ -163,6 +163,7 @@ public:
     void pressButton(int index);
     // El juego dice dónde está de verdad el jugador (se mueve con el mando)
     void setPlayerPos(const float pos[3], float yaw);
+    float playerYaw() const { return player().rot[2]; }
     // El jugador se levanta del mueble (en las gafas, al empujar el stick un rato)
     void standUp();
     // La vista ya tiene cargada la celda del jugador (hasta entonces no corren los guiones de objeto)
@@ -224,6 +225,9 @@ public:
     bool redrawing() const { return redrawing_; }
     bool controlsEnabled() const { return controls_; }
     bool fightingEnabled() const { return fightControls_; }
+    // El jugador puede activar (hablar, coger, abrir). Lo quita el sexto argumento de DisablePlayerControls: el
+    // cumpleaños (CG02 5) no deja hablar con nadie hasta que acaba la bienvenida (CG02 12).
+    bool activationEnabled() const { return activateControls_; }
     uint32_t playerCellId() const { return player().cell; }
     std::string cellName(uint32_t cell) const;
     uint32_t baseOf(uint32_t id) { RefState* s = ref(id); return s ? s->base : 0; }
@@ -256,6 +260,8 @@ public:
     uint32_t freeFurnitureNear(const float pos[3], float r);
     bool playerSitting() const { return player().sittingOn != 0; }
     // Sentado en un mueble (o yendo a sentarse en el que ya tiene): la vista no lo pega al suelo de debajo
+    uint32_t lookingAt(uint32_t actor);
+    bool lookPoint(uint32_t actor, const float playerEye[3], float out[3]);
     bool sitting(uint32_t id) {
         const RefState* s = ref(id);
         return s && s->sittingOn;
@@ -307,6 +313,10 @@ public:
         float pos[3] = {0, 0, 0};
     };
     std::vector<MapMarker> mapMarkers(bool hidden = false);
+    // Para la brújula (compass.h): marcadores del mundo donde está a menos de reach, también los que aún no salen en el
+    // mapa (dentro de un interior, ninguno), y el norte de la celda: el giro de su NorthMarker (fuera, 0)
+    std::vector<MapMarker> landmarks(float reach);
+    float cellNorth();
     bool canFastTravel(std::string* why = nullptr) override;
     bool fastTravel(uint32_t marker) override;       // pasa el tiempo del viaje y aparece allí
     void passTime(double hours, bool sleeping = false);  // esperar o dormir
@@ -514,6 +524,7 @@ private:
     // Animaciones de un paquete en marcha (IDLA). No se guarda: al cargar vuelven a empezar.
     struct IdleRun { uint32_t pack = 0; size_t next = 0; float left = 0; bool done = false; };
     std::map<uint32_t, IdleRun> idleRuns_;
+    std::map<uint32_t, uint32_t> looking_;  // Look: personaje -> a quién mira (sección LOOK de la partida)
     std::set<uint32_t> speechIdles_;  // los que están con el gesto de una frase
     int seatedIn(uint32_t furniture, uint32_t but);
     bool playerInConversation(uint32_t but) const;  // alguien que no es but le habla al jugador, o tiene sus temas abiertos
@@ -733,6 +744,8 @@ private:
     void readMarker(uint32_t ref, MapMarker& out);
     std::unordered_map<uint32_t, std::map<uint32_t, int>> factionRelations_;  // FACT XNAM
     std::map<uint32_t, std::vector<uint32_t>> markersOf_;  // mundo -> marcadores
+    uint32_t northCell_ = 0;
+    float north_ = 0;
     struct MapSpace { uint32_t root = 0; float scale = 1, x = 0, y = 0; };
     std::unordered_map<uint32_t, MapSpace> mapSpaces_;
     const MapSpace& mapSpace(uint32_t world);           // en qué mapa sale un mundo y cómo cae sobre él
@@ -804,6 +817,17 @@ private:
     std::unordered_map<uint32_t, RefState> refs_;
     std::vector<uint32_t> scripted_;  // referencias con guion de la celda del jugador
     std::vector<Talk> talks_;
+    // SayTo / Say de un guion a quien está hablando con el jugador: la dice en cuanto acaba la conversación. Si se
+    // perdiera, no correría su guion de resultado, y hay escenas que esperan a eso para seguir (CG02IntroSurprise).
+    // No va en la partida: mientras haya alguna, no se guarda (canSave).
+    struct WaitingLine {
+        uint32_t speaker = 0, target = 0, topic = 0;
+        float left = 60;  // segundos hasta darla por perdida
+    };
+    std::vector<WaitingLine> waitingLines_;
+    void scriptSay(uint32_t speaker, uint32_t target, uint32_t topic);
+    void runWaitingLines(float dt);
+    void rescueBirthday();
     std::set<uint32_t> said_;         // INFO "di una vez" ya dichas
     std::unordered_map<uint32_t, std::vector<uint32_t>> ordered_;
     MessageBox menu_;
@@ -820,6 +844,7 @@ private:
     std::string expandText(const std::string& s) const;  // &PCName; y compañía
     void itemNotice(const char* verb, uint32_t item, int n);
     bool pipBoyControls_ = true, fightControls_ = true;  // DisablePlayerControls con argumentos
+    bool activateControls_ = true;  // no se guarda: al cargar se puede activar
     bool female_ = false;
     bool cellReady_ = true;
     bool restoring_ = false;    // la próxima entrada en la celda es de una partida cargada

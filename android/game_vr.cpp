@@ -488,7 +488,7 @@ bool GameVr::movementLocked() const {
 bool GameVr::active() const { return d->world != nullptr; }
 
 bool GameVr::activate(uint32_t ref) {
-    if (!d->world || d->world->menuOpen()) return false;
+    if (!d->world || d->world->menuOpen() || !d->world->activationEnabled()) return false;
     bool handled = d->world->activate(ref);
     GLOGI("partida: activa %08X%s", ref, handled ? "" : " (nada)");
     return handled;
@@ -516,7 +516,7 @@ static uint32_t mostCentered(f3::GameWorld& w, const std::vector<uint32_t>& all,
 }
 
 uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
-    if (!d->world) return 0;
+    if (!d->world || !d->world->activationEnabled()) return 0;
     std::vector<uint32_t> all = d->world->usables();
     // Los personajes: se les habla
     for (uint32_t id : d->world->actorsInPlayerCell())
@@ -525,7 +525,7 @@ uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
 }
 
 uint32_t GameVr::aimedGrab(const float eye[3], float yaw, const std::function<bool(uint32_t)>& can) {
-    return d->world ? mostCentered(*d->world, d->world->grabCandidates(), eye, yaw, &can) : 0;
+    return d->world && d->world->activationEnabled() ? mostCentered(*d->world, d->world->grabCandidates(), eye, yaw, &can) : 0;
 }
 
 void GameVr::setAim(uint32_t ref, bool grab) {

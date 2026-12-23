@@ -1,0 +1,31 @@
+// La brújula del visor en las gafas: pinta los cuadros de world/compass.h fija delante de la vista, de una sola vez.
+#pragma once
+#include <GLES3/gl3.h>
+
+#include <memory>
+#include <vector>
+
+#include "world/compass.h"
+
+struct CompassVr {
+    bool off = false;  // fichero "sin_brujula" en Android/data/io.f3quest/files
+
+    // Cada fotograma, en el hilo de GL. clear: no hay ningún menú delante. head: vista -> STAGE, en columnas.
+    // me, yaw: dónde está y hacia dónde mira en el mundo del juego.
+    void update(float dt, f3::GameWorld* world, f3::CharacterSystem* cs, const f3::CombatWorld* combat, const f3::GameData* data,
+                bool clear, const float head[16], const float me[3], float yaw);
+    // viewProj: proyección · vista del ojo, en el espacio STAGE
+    void draw(const float viewProj[16]) const;
+
+private:
+    bool init(const f3::GameData& data);
+    f3::Compass compass_;
+    std::unique_ptr<f3::CompassView> view_;
+    std::vector<f3::CompassQuad> quads_;
+    std::vector<float> verts_;
+    float model_[16] = {};
+    bool tried_ = false;
+    GLuint program_ = 0, vao_ = 0, vbo_ = 0, tex_ = 0;
+    GLint uMvp_ = -1, uTex_ = -1;
+    GLsizei count_ = 0;
+};

@@ -14,6 +14,7 @@
 //       etapa siguiente donde se atasca; --atasco <s>: cuánto espera. --inicio <misión> <etapa>: la pone al empezar.
 //       --guardar-cada <s>: cada s segundos guarda, carga en la misma partida y comprueba que sale lo mismo
 //       --boton <texto>: el piloto elige el botón que lo contenga (para probar una decisión; se puede repetir)
+//       --foto <s> <png>: con --escena, lo que ve el jugador en ese segundo y a cuántos grados de él mira cada uno
 //       --escena: con la celda montada y el combate del motor, como en las gafas; al final, quién se desliza al andar
 //   f3info refs <esm> <celda> [filtro]        referencias de una celda: base, posición, caja de disparo (XPRM)
 //   f3info pack <esm> <filtro>               paquetes de IA cuyo EditorID contiene el filtro: tipo, sitio, objetivo
@@ -53,6 +54,8 @@
 #include <memory>
 #include "world/quest.h"
 #include "world/idle.h"
+#include "world/head_look.h"
+#include "preview.h"
 #include "f3piloto.h"
 
 using namespace f3;
@@ -480,6 +483,7 @@ public:
         scene_.reset();
         cw_.reset();
         cell_ = cell;
+        images_.clear();
         last_.clear();
         const Record* r = esm_.byFormId(cell);
         auto sc = std::make_unique<CellScene>();
@@ -559,6 +563,85 @@ public:
             last_[c.ref] = now;
         }
     }
+    // Las cabezas que siguen a alguien (Look), como en las gafas
+    void turnHeads(float t, IdlePlayer& idles, const float eye[3]) {
+        for (size_t i = 0; scene_ && i < scene_->placements.size(); ++i) {
+            const Placement& p = scene_->placements[i];
+            std::vector<NifXform> w;
+            if (p.actor && !p.hidden && world->isActor(p.refId)) posed(i, t, idles, eye, w);
+        }
+    }
+    // --foto: lo que ve el jugador, con cada personaje en su postura, y a cuántos grados de sus ojos mira cada uno
+    bool photo(float t, IdlePlayer& idles, const float eye[3], float heading, const std::string& png) {
+        if (!scene_) return false;
+        CellScene sc = *scene_;
+        const size_t n = sc.placements.size();
+        for (size_t i = 0; i < n; ++i) {
+            Placement& p = sc.placements[i];
+            std::vector<NifXform> w, pal;
+            if (!p.actor || p.hidden || !posed(i, t, idles, eye, w)) continue;
+            const int ri = sc.modelRig[size_t(p.model)];
+            const NifModel& skel = *sc.rigs[size_t(ri)].skeleton;
+            const int head = skel.findNode("Bip01 Head"), chest = skel.findNode("Bip01 Spine2");
+            if (head >= 0 && chest >= 0 && std::hypot(p.m[12] - eye[0], p.m[13] - eye[1]) < 800) {
+                float off[2];
+                const int bones[2] = {head, chest};
+                for (int k = 0; k < 2; ++k) {
+                    const NifXform& b = w[size_t(bones[k])];
+                    float f[3], y[3] = {0, 1, 0}, dot = 0, lf = 0, ld = 0;
+                    b.applyDir(y, f);
+                    for (int c = 0; c < 3; ++c) {
+                        const float at = p.m[c] * b.t[0] + p.m[4 + c] * b.t[1] + p.m[8 + c] * b.t[2] + p.m[12 + c];
+                        const float fw = p.m[c] * f[0] + p.m[4 + c] * f[1] + p.m[8 + c] * f[2], d = eye[c] - at;
+                        dot += fw * d, lf += fw * fw, ld += d * d;
+                    }
+                    off[k] = std::acos(std::clamp(dot / std::sqrt(lf * ld), -1.0f, 1.0f)) * 57.2958f;
+                }
+                std::printf("[%6.2f]   mirada de %-26s cabeza a %3.0f°, pecho a %3.0f° del jugador%s\n", t,
+                            formName(esm_, p.refId).c_str(), off[0], off[1], world->lookingAt(p.refId) ? " (Look)" : "");
+            }
+            NifModel m = sc.models[size_t(p.model)];
+            for (NifShape& sh : m.shapes) {
+                if (!sh.skinned) continue;
+                skinPalette(sh.skin, w, pal);
+                for (size_t v = 0; v * 3 + 2 < sh.rawPositions.size() && v * 4 + 3 < sh.skin.vBone.size(); ++v) {
+                    float o[3] = {0, 0, 0}, on[3] = {0, 0, 0}, q[3];
+                    for (size_t k = 0; k < 4; ++k) {
+                        const float g = sh.skin.vWeight[v * 4 + k];
+                        const size_t b = sh.skin.vBone[v * 4 + k];
+                        if (g <= 0 || b >= pal.size()) continue;
+                        pal[b].apply(&sh.rawPositions[v * 3], q);
+                        for (int c = 0; c < 3; ++c) o[c] += g * q[c];
+                        if (sh.rawNormals.size() != sh.rawPositions.size()) continue;
+                        pal[b].applyDir(&sh.rawNormals[v * 3], q);
+                        for (int c = 0; c < 3; ++c) on[c] += g * q[c];
+                    }
+                    for (size_t c = 0; c < 3; ++c) {
+                        sh.positions[v * 3 + c] = o[c];
+                        if (sh.normals.size() == sh.positions.size()) sh.normals[v * 3 + c] = on[c];
+                    }
+                }
+            }
+            sc.modelRig.push_back(ri);
+            sc.shapeTexture.push_back(std::vector<int>(sc.shapeTexture[size_t(p.model)]));
+            p.model = int(sc.models.size());
+            sc.models.push_back(std::move(m));
+        }
+        if (images_.size() != sc.textures.size()) {
+            images_.assign(sc.textures.size(), Image());
+            std::vector<uint8_t> buf;
+            for (size_t i = 0; i < sc.textures.size(); ++i)
+                if (data_.read(sc.textures[i], buf)) decodeDds(buf.data(), buf.size(), images_[i], 256);
+        }
+        PreviewCamera cam;
+        std::memcpy(cam.pos, eye, sizeof(cam.pos));
+        cam.heading = heading;
+        cam.fovDeg = 100;
+        cam.exposure = 1.6f;
+        const bool ok = renderPreview(sc, images_, cam, 1280, 720, png);
+        std::printf("[%6.2f]   foto %s%s\n", t, png.c_str(), ok ? "" : " NO SE PUDO");
+        return ok;
+    }
     void report() const {
         std::printf("andar en la escena:\n");
         for (const auto& [n, y] : tally_) {
@@ -575,6 +658,22 @@ public:
     GameWorld* world = nullptr;
 
 private:
+    // Postura de un personaje como la pinta posePalettes (android/main.cpp), con la cabeza hacia quien mire
+    bool posed(size_t pi, float t, IdlePlayer& idles, const float eye[3], std::vector<NifXform>& w) {
+        const Placement& p = scene_->placements[pi];
+        const int ri = scene_->modelRig[size_t(p.model)];
+        if (ri < 0) return false;
+        const ActorRig& rig = scene_->rigs[size_t(ri)];
+        if (!combat.actorPose(scene_.get(), int(pi), w)) {
+            rigWorld(rig, t + p.animPhase, w);
+            idles.pose(p.refId, *rig.skeleton, t, w);
+        }
+        float at[3];
+        heads_.apply(p.refId, p.m, *rig.skeleton, world->lookPoint(p.refId, eye, at) ? at : nullptr, t, w);
+        return true;
+    }
+    HeadLook heads_;
+    std::vector<Image> images_;
     struct Last { float x, y, feet[3]; bool skin = false; };
     std::set<std::string> seats_;
     std::vector<std::pair<uint32_t, std::array<float, 4>>> pendingWalls_;
@@ -810,6 +909,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::vector<std::string> preferButtons;
         float stuckAfter = 300;
         std::vector<std::pair<std::string, int>> setFirst;
+        std::vector<std::pair<float, std::string>> photos;  // --foto segundo fichero.png (con --escena)
         std::vector<float> standUps;  // --levantarse segundo: el jugador se levanta y se aparta del asiento
         std::vector<std::pair<float, std::string>> grabs;  // --agarrar EDID segundo: lo coge en ese momento y lo suelta 3 s después
         std::vector<std::pair<float, uint32_t>> drops;
@@ -834,6 +934,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     if (b > a) follow.push_back(all.substr(a, b - a));
                 }
             }
+            else if (std::string(argv[i]) == "--foto" && i + 2 < argc) photos.push_back({float(std::atof(argv[i + 1])), argv[i + 2]}), i += 2;
             else if (std::string(argv[i]) == "--hasta" && i + 1 < argc) until = argv[++i];
             else if (std::string(argv[i]) == "--levantarse" && i + 1 < argc) standUps.push_back(float(std::atof(argv[++i])));
             else if (std::string(argv[i]) == "--agarrar" && i + 2 < argc) grabs.push_back({float(std::atof(argv[i + 2])), argv[i + 1]}), i += 2;
@@ -1086,7 +1187,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 return;
             }
             auto a = activatedAt.find(target);
-            if (usable && d < 90.0f && (a == activatedAt.end() || view.t - a->second >= 20.0f)) {
+            if (usable && world.activationEnabled() && d < 90.0f && (a == activatedAt.end() || view.t - a->second >= 20.0f)) {
                 std::printf("[%6.2f]   (piloto) el jugador activa %s\n", view.t, formName(esm, target).c_str());
                 activatedAt[target] = view.t;
                 world.activate(target);
@@ -1115,7 +1216,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     float me[3] = {0, 0, 0}, it[3] = {0, 0, 0};
                     world.refPos(QuestRuntime::kPlayerRef, me);
                     if (r) world.refPos(r->formId, it);
-                    const bool ok = r && world.activate(r->formId);
+                    const bool ok = r && world.activationEnabled() && world.activate(r->formId);  // como GameVr::activate
                     std::printf("[%6.2f]   (prueba) el jugador activa %s a %.0f unidades: %s\n", view.t, edid.c_str(),
                                 std::hypot(it[0] - me[0], it[1] - me[1]), ok ? "sí" : "NO");
                 }
@@ -1158,6 +1259,14 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             }
             world.tick(step);
             if (stage) stage->measure(view.t, step, view.idles);
+            if (stage) {
+                float eye[3];
+                world.refPos(QuestRuntime::kPlayerRef, eye);
+                eye[2] += 90;  // de niño, como en el combate de aquí
+                stage->turnHeads(view.t, view.idles, eye);
+                for (auto& [when, file] : photos)
+                    if (when >= 0 && view.t >= when) when = -1, stage->photo(view.t, view.idles, eye, world.playerYaw(), file);
+            }
             if (plugs) {
                 character.tick(step);
                 if (character.menus().open()) {

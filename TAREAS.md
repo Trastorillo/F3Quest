@@ -78,10 +78,24 @@ recargar, girar, paso lateral y atrás, cubrirse; caídas al morir (los muertos 
 recarga del jugador; fogonazos e impactos con los modelos del juego; sangre visible; sonido del impacto según el material.
 
 1. Material del impacto adivinado por los nombres del modelo y sus texturas (no hay física de Havok).
-2. Sin sonidos de recarga (van en las marcas de texto de los .kf), sin casquillos ni marcas en las paredes, sin
+2. Sin sonidos de recarga (van en las marcas de texto de los .kf), sin
    apuntar arriba y abajo (aimup/aimdown), sin ataques fuertes ni de salto.
 3. Las criaturas no tienen otras animaciones de muerte que las de su carpeta; la cucaracha cae con la de levantarse
    al revés. Cerca del jugador caen con física (`src/world/ragdoll.*`, `f3info caida`); lejos, con la animación.
+
+### Efectos que aparecen al momento (23 dic. 2026, rama `claude/efectos-instantaneos`)
+
+Hecho en el PC, **sin ver en las gafas**: fogonazo, humo, casquillo y trazadora en la boca del cañón (jugador y NPC), rayos
+de láser y plasma, impactos según el material con su sonido y su marca, explosiones con luz, humo, tierra levantada y
+quemadura, y sangre al herir y al cortar. `src/world/fx_burst.*` (puestos, luces breves y marcas), `src/world/combat_fx.cpp`
+(qué sale en cada caso), `android/burst_gl.h` (subida y pintado). Prueba: `f3info disparos <Data> inventario|hoja|foto|coste`.
+
+- Los nodos `AddOnNodeNN` de los nif llaman a un registro ADDN (número → modelo `MPS\*.NIF`): de ahí salen humo, polvo,
+  trozos y gotas. Solo se usan en estos efectos; faltan en los objetos fijos de las celdas (fuegos, vapor) y sus sonidos.
+- Valores nuestros, porque los datos no los traen: cuánto dura la luz de una explosión (`kBlastHold`, `kBlastFade`), lo que
+  viven las marcas (40 s, 60 como mucho) y que una explosión a menos de 4,5 m se aclare (`kBlastSoften`, comodidad en VR).
+- Las marcas usan el ancho de los datos para los dos lados (el alto es casi siempre el de fábrica del editor).
+- Sin hacer: distorsión del aire (pide copiar la imagen a medio pintar), EFSH, viento de partículas (BSWindModifier).
 
 ### Fuera del Refugio (nada de esto probado en las gafas)
 

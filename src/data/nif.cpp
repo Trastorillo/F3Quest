@@ -7,6 +7,8 @@
 #include <cstring>
 #include <functional>
 
+#include "data/bsa.h"
+
 namespace f3 {
 
 NifXform NifXform::operator*(const NifXform& c) const {
@@ -454,6 +456,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
 
     // Textura difusa y modo alfa a partir de la lista de propiedades
     auto shadeInfo = [&](const std::vector<int32_t>& props, NifShape& sh) {
+        bool emits = false;  // tiene luz propia, o un controlador que se la puede dar
         for (int32_t pr : props) {
             const std::string& t = typeOf(pr);
             if (!sh.propertyTypes.empty()) sh.propertyTypes += ',';
@@ -479,7 +482,8 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             } else if (t == "NiMaterialProperty") {
                 // Fallout 3: sin colores ambiente/difuso; especular, emisivo, brillo, alfa, multiplicador
                 Reader m = blockReader(pr);
-                m.i32(); m.skip(size_t(m.u32()) * 4); m.i32();
+                m.i32(); m.skip(size_t(m.u32()) * 4);
+                const bool changes = m.i32() >= 0;
                 m.skip(12);  // especular
                 float e[3] = {m.f32(), m.f32(), m.f32()};
                 m.f32();     // brillo
@@ -487,22 +491,28 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                 float mult = m.f32();
                 if (!m.bad) {
                     for (int k = 0; k < 3; ++k) sh.emissive[k] = e[k] * mult;
+                    emits = changes || e[0] * mult > 0 || e[1] * mult > 0 || e[2] * mult > 0;
                     sh.materialAlpha = alpha;
                 }
             } else if (t == "BSShaderPPLightingProperty") {
                 Reader s = blockReader(pr);
                 s.i32(); s.skip(size_t(s.u32()) * 4); s.i32();  // NiObjectNET
                 s.u16();                                        // flags de NiShadeProperty
-                s.u32();                                        // tipo
+                const uint32_t kind = s.u32();                  // tipo
                 uint32_t flags = s.u32();
                 s.u32(); s.f32();                               // flags2, escala del mapa de entorno
                 s.u32();                                        // modo de repetición de textura
-                if (!s.bad) sh.shaderFlags = flags;
+                if (!s.bad) sh.shaderFlags = flags, sh.shaderType = int(kind);
                 int32_t set = s.i32();
                 if (typeOf(set) == "BSShaderTextureSet") {
                     Reader ts = blockReader(set);
                     int32_t n = ts.i32();
                     if (n > 0 && n < 16) sh.diffuse = ts.sized();
+                    if (n > 2 && n < 16) {
+                        ts.sized();                             // relieve
+                        sh.glow = ts.sized();
+                        if (ts.bad) sh.glow.clear();
+                    }
                 }
             } else if (t == "BSShaderNoLightingProperty") {
                 Reader s = blockReader(pr);
@@ -524,6 +534,13 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             } else if (t == "NiTexturingProperty" && sh.diffuse.empty()) {
                 // poco habitual en Fallout 3; se deja sin textura
             }
+        }
+        // El mapa de brillo solo sirve con luz propia: sin ella no se carga
+        if (!emits || sh.unlit) sh.glow.clear();
+        if (!sh.glow.empty()) {
+            sh.glow = BsaArchive::normalize(sh.glow);
+            if (sh.glow.rfind("data\\", 0) == 0) sh.glow.erase(0, 5);
+            if (sh.glow.rfind("textures\\", 0) != 0) sh.glow = "textures\\" + sh.glow;
         }
     };
 
@@ -702,7 +719,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         if (b < 0 || uint32_t(b) >= numBlocks || visited[b]) return;
         visited[b] = true;
         const std::string& t = typeOf(b);
-        bool isNode = endsWith(t, "Node");
+        bool isNode = endsWith(t, "Node") || t == "BSMasterParticleSystem";
         // BSSegmentedTriShape (bloques de LOD lejano) es un NiTriShape con una lista de segmentos al final
         bool isGeom = t == "NiTriShape" || t == "NiTriStrips" || t == "BSSegmentedTriShape";
         if (!isNode && !isGeom) return;

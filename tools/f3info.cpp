@@ -343,6 +343,8 @@ int main(int argc, char** argv) {
             std::printf("exposición: luminosidad %.3f, objetivo %.2f -> x%.2f; lo que emite luz x%.1f\n", lum, is.targetLum,
                         cam.exposure, cam.emissiveMult);
         }
+        for (int i = 5; i < argc; ++i)
+            if (std::string(argv[i]) == "--sin-brillo") setPreviewGlow(false);  // sin mapas de brillo, para comparar
         std::printf("cámara (%.0f, %.0f, %.0f) rumbo %.1f (inicio %.1f)\n", cam.pos[0], cam.pos[1], cam.pos[2], cam.heading * 180 / 3.14159265f, sc.spawnYaw * 180 / 3.14159265f);
         SceneFx fx;
         FxFrame fxFrame;
@@ -1208,6 +1210,8 @@ int main(int argc, char** argv) {
     if (int r = faceCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;
     int efectosCommand(int argc, char** argv);  // f3efectos.cpp
     if (cmd == "efectos") { const int r = efectosCommand(argc, argv); return r == 2 ? usage() : r; }
+    int disparosCommand(int argc, char** argv);  // f3disparos.cpp
+    if (cmd == "disparos") { const int r = disparosCommand(argc, argv); return r == 2 ? usage() : r; }
     int idleCommand(int argc, char** argv);  // f3idle.cpp
     if (cmd == "idle") return idleCommand(argc, argv) == 2 ? usage() : 0;
     int navCommand(int argc, char** argv);
@@ -1229,6 +1233,7 @@ int correrCommand(int argc, char** argv);  // tools/f3correr.cpp
 int pipboyCommand(int argc, char** argv);  // tools/f3pipboy.cpp
 int pantallasCommand(int argc, char** argv);  // tools/f3pantallas.cpp
 int guardadoCommand(int argc, char** argv);  // tools/f3guardado.cpp
+int brujulaCommand(int argc, char** argv);  // tools/f3brujula.cpp
 int tiendaCommand(int argc, char** argv);  // tools/f3tienda.cpp
 int iaCommand(int argc, char** argv);  // tools/f3ia.cpp
 int juguetesCommand(int argc, char** argv);  // tools/f3juguetes.cpp
@@ -1237,6 +1242,7 @@ int juguetesCommand(int argc, char** argv);  // tools/f3juguetes.cpp
     if (cmd == "juguetes") { const int r = juguetesCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ia") { const int r = iaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "correr") { const int r = correrCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "brujula") { const int r = brujulaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "pantallas") { const int r = pantallasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "pipboy") { const int r = pipboyCommand(argc, argv); return r == 2 ? usage() : r; }
 

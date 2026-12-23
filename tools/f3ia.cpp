@@ -17,6 +17,10 @@
 //                   pie, agachadas o con los pies hundidos, también entre celdas, y lo que tarda cada una
 //   --tierra        granadas lanzadas y misiles disparados al suelo desde 40 sitios: dónde explotan respecto al terreno y al
 //                   cabo de cuánto. Con --sin-terreno, como cuando no chocaban con él.
+//   --canon         un enemigo pegado a lo que lo separa del jugador (paredes, objetos y cuestas), disparándole: cuántas
+//                   balas lo atraviesan
+//   --semilla N     otro azar para el combate
+//   --semillas N    (con --colina) a la vista, N veces con distinto azar: tiros y aciertos de cada una
 //   --huye          el jugador se aleja del enemigo a 250 unidades/s desde que recarga por primera vez
 //   --sin-terreno   el combate no sabe la altura del terreno (como estaba)
 // Sin --enemigo dice, por anillo de celdas (0: la del jugador), cuántos personajes hay y cuántos han actuado, y lo que
@@ -35,6 +39,7 @@
 #include "data/bsa.h"
 #include "data/esm.h"
 #include "data/game_files.h"
+#include "world/actor.h"
 #include "world/cell.h"
 #include "world/character.h"
 #include "world/collision.h"
@@ -139,6 +144,9 @@ int iaCommand(int argc, char** argv) {
     float seconds = 60, hour = 10, far = 1400;
     std::string enemy, weapon;
     bool verbose = false, noTerrain = false, runAway = false, arms = false, speeds = false, hill = false, rays = false, ground = false;
+    bool barrel = false;
+    int seeds = 0;
+    uint32_t seed = 0;
     std::string gift;
     for (int i = 6; i < argc; ++i) {
         const std::string a = argv[i];
@@ -152,6 +160,9 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--velocidades") speeds = true;
         else if (a == "--da" && i + 1 < argc) gift = argv[++i];
         else if (a == "--colina") hill = true;
+        else if (a == "--canon") barrel = true;
+        else if (a == "--semilla" && i + 1 < argc) seed = uint32_t(std::atoi(argv[++i])) * 2654435769u;
+        else if (a == "--semillas" && i + 1 < argc) seeds = std::atoi(argv[++i]);
         else if (a == "--rayos") rays = true;
         else if (a == "--tierra") ground = true;
         else if (a == "--huye") runAway = true;
@@ -179,6 +190,7 @@ int iaCommand(int argc, char** argv) {
     CharacterSystem character(esm);
     if (!character.load(&err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     TimedCombat combat(esm, gd);
+    if (seed) combat.seed(seed);
     if (verbose) combat.log = [&](const std::string& s) { view.log(s); };
     if (!noTerrain) combat.terrain = [&](float x, float y, float& z) { return view.terrain(x, y, z); };
     GameWorld world(esm, db, view);
@@ -314,6 +326,18 @@ int iaCommand(int argc, char** argv) {
     float aim[3] = {0, 1, 0};
     bool pressVats = false, armed = false;
     float trigger = 0;
+    // Las gafas dicen cada fotograma cómo está cada esqueleto: de ahí sale dónde lleva el arma
+    auto notePoses = [&] {
+        for (const Combatant& c : combat.combatants()) {
+            if (c.off || c.placement < 0) continue;
+            const Placement& p = c.scene->placements[size_t(c.placement)];
+            const int ri = p.model >= 0 ? c.scene->modelRig[size_t(p.model)] : -1;
+            if (p.hidden || ri < 0) continue;
+            std::vector<NifXform> pose;
+            if (!combat.actorPose(c.scene, c.placement, pose)) rigWorld(c.scene->rigs[size_t(ri)], view.t, pose);
+            combat.notePose(c.scene, c.placement, pose);
+        }
+    };
     auto step = [&]() {
         PlayerCombatInput in;
         std::memcpy(in.feet, feet, sizeof feet);
@@ -337,6 +361,7 @@ int iaCommand(int argc, char** argv) {
         if (world.menuOpen()) world.pressButton(0);
         character.closeMenu();
         view.t += dt;
+        notePoses();
     };
 
     if (ground) {
@@ -445,6 +470,101 @@ int iaCommand(int argc, char** argv) {
         }
         return 0;
     }
+    if (barrel) {
+        uint32_t who = 0;
+        for (const Combatant& c : combat.combatants())
+            if (!c.off && !who && !c.creature && lower(c.edid).find(enemy) != std::string::npos) who = c.ref;
+        const Record* gun = esm.byEditorId(weapon.empty() ? "WeapHuntingRifle" : weapon);
+        if (!who || !gun) { std::printf("no hay enemigo o arma\n"); return 1; }
+        for (const Combatant& c : combat.combatants())
+            if (c.ref != who) c.scene->placements[size_t(c.placement)].hidden = true;
+        const float tall = combat.combatant(who)->height;
+        // Por dónde pasa una recta, tanteada aparte del cálculo del combate: distancia hasta lo primero que la corta
+        bool soil = false;
+        auto blocked = [&](const float a[3], const float b[3]) {
+            float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, h;
+            const float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            for (float& v : d) v /= l;
+            float first = 1e9f;
+            CollisionWorld::RayHit hit;
+            for (const auto& [key, c] : view.cells) if (c->collision.raycast(a, d, l, hit)) first = std::min(first, hit.t);
+            soil = false;
+            for (float s = 0; s < std::min(l, first); s += 2)
+                if (view.terrain(a[0] + d[0] * s, a[1] + d[1] * s, h) && h > a[2] + d[2] * s + 1) { first = s, soil = true; break; }
+            return first;
+        };
+        unsigned dice = 7;
+        auto rnd = [&] { dice = dice * 1664525u + 1013904223u; return float(dice >> 8) / 16777216.0f; };
+        struct Kind { int places = 0, shots = 0, through = 0, around = 0; } kinds[2];
+        for (int tries = 0; tries < 400000 && (kinds[0].places < 60 || kinds[1].places < 60); ++tries) {
+            float e[3] = {(float(cx) - 1 + 3 * rnd()) * 4096, (float(cy) - 1 + 3 * rnd()) * 4096, 0}, p[3];
+            const float turn = rnd() * 6.2832f, gap = 250 + 500 * rnd();
+            p[0] = e[0] + std::sin(turn) * gap, p[1] = e[1] + std::cos(turn) * gap;
+            if (!view.ground(e[0], e[1], 1e6f, -1e6f, e[2]) || !view.ground(p[0], p[1], 1e6f, -1e6f, p[2])) continue;
+            const float chest[3] = {e[0], e[1], e[2] + tall * 0.72f};
+            float nearest = 1e9f;
+            bool all = true, land = false;
+            for (float up : {8.0f, 60.0f, 124.0f}) {  // ni los pies ni la cabeza se ven
+                for (float side : {-20.0f, 20.0f}) {
+                    const float at[3] = {p[0] + std::cos(turn) * side, p[1] - std::sin(turn) * side, p[2] + up};
+                    const float t = blocked(chest, at);
+                    all = all && t < gap;
+                    if (t < nearest) nearest = t, land = soil;
+                }
+                if (!all) break;
+            }
+            Kind& k = kinds[land];
+            if (!all || nearest < 12 || nearest > 75 || k.places >= 60) continue;
+            ++k.places;
+            std::memcpy(feet, p, sizeof feet);
+            const float yaw = std::atan2(p[0] - e[0], p[1] - e[1]);
+            combat.setActorWeapon(who, gun->formId);
+            combat.startCombat(who, kHookPlayerRef);
+            for (int i = 0; i < 90; ++i) {
+                combat.placeActor(who, e, yaw);
+                Combatant& c = *combat.combatant(who);
+                c.health = c.maxHealth = 1e6f;
+                character.forceAV(who, av::Health, 1e6);
+                step();
+                if (i < 50 || i % 4) continue;
+                character.restoreAV(kHookPlayerRef, av::Health, 1e9);
+                const double hp = character.getAV(kHookPlayerRef, av::Health);
+                combat.fireWeapon(who, 0, kHookPlayerRef);
+                ++k.shots;
+                if (character.getAV(kHookPlayerRef, av::Health) >= hp - 1e-3) continue;
+                // ¿Llega el arma por un lado o por encima? Del pecho a la mano, de la mano a algún punto del cañón y de
+                // ahí a algún punto del jugador, todo despejado
+                const Combatant& foe = *combat.combatant(who);
+                auto open = [&](const float a[3], const float b[3]) {
+                    return blocked(a, b) >= std::sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]) + (b[2] - a[2]) * (b[2] - a[2]));
+                };
+                const float* hand = &foe.weaponM[12];
+                float dir[3] = {feet[0] - hand[0], feet[1] - hand[1], feet[2] + 80 - hand[2]};
+                const float dl = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+                bool clear = false;
+                if (!foe.weaponShown || open(chest, hand))
+                    for (float out = 0; out <= 75 && !clear; out += 15) {
+                        // El cañón se mueve algo con la animación: también un poco a los lados y arriba o abajo
+                        for (int q = 0; q < 81 && !clear; ++q) {
+                            const float side = float(q % 9 - 4) * 0.5f * out * 0.35f, up = float(q / 9 - 4) * 0.5f * out * 0.35f;
+                            const float tip[3] = {hand[0] + dir[0] / dl * out + std::cos(yaw) * side, hand[1] + dir[1] / dl * out - std::sin(yaw) * side,
+                                                  hand[2] + dir[2] / dl * out + up};
+                            if (out > 0 && !open(hand, tip)) continue;
+                            for (int z = 0; z < 15 && !clear; ++z)
+                                for (int w = -3; w <= 3 && !clear; ++w) {
+                                    const float at[3] = {feet[0] + std::cos(yaw) * float(w) * 7, feet[1] - std::sin(yaw) * float(w) * 7, feet[2] + 4 + float(z) * 8.4f};
+                                    clear = open(tip, at);
+                                }
+                        }
+                    }
+                ++(clear ? k.around : k.through);
+            }
+        }
+        for (int m = 0; m < 2; ++m)
+            std::printf("pegado a %-22s %d sitios, %d disparos, %d dan al jugador por un lado o por encima, %d ATRAVESANDO\n", m ? "la tierra:" : "una pared u objeto:", kinds[m].places,
+                        kinds[m].shots, kinds[m].around, kinds[m].through);
+        return 0;
+    }
     if (hill) {
         // Cuánto sobresale (o le falta) al terreno respecto a la recta entre dos puntos, tanteado cada 16 unidades: aparte
         // del cálculo del combate, para que la prueba no se dé la razón a sí misma
@@ -492,6 +612,42 @@ int iaCommand(int argc, char** argv) {
         for (const Combatant& c : combat.combatants())
             if (c.ref != who) c.scene->placements[size_t(c.placement)].hidden = true;
 
+        if (seeds > 0 && best[1] > 40) {
+            std::vector<double> all[3];
+            std::memcpy(feet, spot[1][0], sizeof feet);
+            step();
+            for (int n = 0; n < seeds; ++n) {
+                combat.seed(uint32_t(n + 1) * 2654435769u);
+                combat.startCombat(who, kHookPlayerRef);
+                double hurt = 0;
+                int hits = 0, shots = 0;
+                for (float until = view.t + seconds; view.t < until;) {
+                    combat.placeActor(who, spot[1][1], std::atan2(feet[0] - spot[1][1][0], feet[1] - spot[1][1][1]));
+                    character.forceAV(who, av::Health, 1e6);
+                    Combatant& e = *combat.combatant(who);
+                    e.health = e.maxHealth = 1e6f;
+                    character.restoreAV(kHookPlayerRef, av::Health, 1e9);
+                    const double hp = character.getAV(kHookPlayerRef, av::Health);
+                    const int rounds = e.rounds;
+                    step();
+                    if (const int now = combat.combatant(who)->rounds; now < rounds) shots += rounds - now;
+                    if (const double now = character.getAV(kHookPlayerRef, av::Health); now < hp - 1e-3) hurt += hp - now, ++hits;
+                }
+                std::printf("  semilla %2d: %3d tiros, %3d aciertos, %4.0f de daño\n", n + 1, shots, hits, hurt);
+                all[0].push_back(shots), all[1].push_back(hits), all[2].push_back(hurt);
+                combat.stopCombat(who);
+                for (int k = 0; k < 30; ++k) step();
+            }
+            static const char* what[] = {"tiros", "aciertos", "daño"};
+            for (int k = 0; k < 3; ++k) {
+                double mean = 0, var = 0;
+                for (double x : all[k]) mean += x / seeds;
+                for (double x : all[k]) var += (x - mean) * (x - mean) / std::max(1, seeds - 1);
+                std::printf("%s a %.0f, %d semillas de %.0f s: %-8s media %.2f, desviación %.2f, error de la media %.2f\n", gun ? esm.editorId(*gun).c_str() : "", far,
+                            seeds, seconds, what[k], mean, std::sqrt(var), std::sqrt(var / seeds));
+            }
+            return 0;
+        }
         for (int m = 0; m < 2; ++m) {
             if (best[m] <= 40) { std::printf("%s: no hay sitio así (lo que más sobresale: %.0f)\n", m ? "a la vista" : "tras la colina", highest); continue; }
             std::memcpy(feet, spot[m][0], sizeof feet);

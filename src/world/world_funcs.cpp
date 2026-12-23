@@ -415,7 +415,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsPlayerMovingIntoNewSpace", FN(!k.w.cellReady_)},  // cargando la celda nueva
         {"IsWin32", FN(1)},                                    // los datos son los de PC
         {"IsGoreDisabled", FN(0)},
-        {"StopLook", DO(if (k.T && k.T->actor) k.w.log("  " + k.w.name(k.t) + " deja de mirar"))},
+        {"StopLook", DO(if (k.w.looking_.erase(k.t)) k.w.log("  " + k.w.name(k.t) + " deja de mirar"))},
         {"KillQuestUpdates", DO(k.w.killUpdatesAt_ = k.w.time_)},
         {"SetLastExtDoorActivated", DO(k.w.lastExtDoor_ = k.form(0) ? k.form(0) : k.t)},
         {"SetNoActivationSound", DO(k.w.noActivationSound_.insert(k.t))},

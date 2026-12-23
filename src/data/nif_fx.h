@@ -126,10 +126,23 @@ struct NifFx {
     std::vector<FxSystem> systems;
     std::vector<std::string> skipped;  // diagnóstico: bloques de efectos que no se entienden
     bool empty() const { return nodes.empty() && shapes.empty() && systems.empty(); }
+    float length = 0;                  // lo que dura (s), si se ha leído para lanzarlo una vez; 0: no tiene fin
     bool needsEye() const { for (const FxNode& n : nodes) if (n.billboard >= 0) return true; return false; }
 };
 
 // model: el mismo fichero ya leído con loadNif. false si no trae ningún efecto.
-bool loadNifFx(const uint8_t* data, size_t size, const NifModel& model, NifFx& out);
+// once: el efecto aparece de golpe y se va (fogonazo, impacto, explosión). Valen también los controladores que el juego
+// arranca al ponerlo (los de una sola pasada) y la secuencia de las explosiones, «SpecialIdle_AreaEffect».
+bool loadNifFx(const uint8_t* data, size_t size, const NifModel& model, NifFx& out, bool once = false);
+
+// Añadidos (BSValueNode): un nodo que solo lleva un número pide que ahí salgan las partículas del registro ADDN que lo tiene
+// de índice. Es lo que ponen los trozos de hormigón, el polvo, las gotas de sangre o el humo del cañón.
+struct NifAddOn {
+    int node = -1;   // índice en NifModel::nodes
+    int index = 0;   // el de ADDN
+};
+std::vector<NifAddOn> nifAddOns(const uint8_t* data, size_t size, const NifModel& model);
+// Pega en el nodo node de model los sistemas de partículas de otro fichero (src y sus efectos), con sus nodos
+void addFxAt(NifModel& model, NifFx& fx, int node, const NifModel& src, const NifFx& srcFx);
 
 }  // namespace f3

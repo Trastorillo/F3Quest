@@ -97,6 +97,7 @@ void CombatWorld::wield(Combatant& a, uint32_t form) {
     } else {
         for (const Combatant::Arm& m : a.arms)
             if (m.w.formId == form) a.weapon = m.w, a.hasWeapon = true, rounds = m.rounds;
+        wantWeaponFx(a.weapon);
     }
     const ActorRig* rig = rigOf(a);
     a.anims = anims_.humanSet(a.hasWeapon ? int(a.weapon.anim) : -1, rig ? rig->anim : nullptr, a.servoArmor);

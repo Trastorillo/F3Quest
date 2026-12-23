@@ -1,11 +1,11 @@
 // Combate en las gafas: une el combate del mundo (src/world/combat) con el mando derecho, el sonido y la imagen.
 //   - Cada fotograma toma la pose del arma de la mano derecha (PlayerBody + nodo Weapon), el gatillo y X (recargar)
 //     y se los da al combate; hace sonar sus sonidos (f3a::sound) y vibrar el mando (función haptic).
-//   - Pinta las armas de los personajes (en la mano o en la funda), los fogonazos y los impactos con los modelos del
-//     juego (NAM1 del proyectil, MODL del IPCT), la sangre, las trazadoras, y tiñe la vista de rojo al recibir daño.
+//   - Pinta las armas de los personajes (en la mano o en la funda), y tiñe la vista de rojo al recibir daño. Lo que
+//     aparece de golpe (fogonazos, impactos, sangre, explosiones) lo pinta main.cpp con burst_gl.h.
 //   - Da la pose de los personajes que el combate anima (correr, atacar, caer muertos).
 //   - V.A.T.S.: marca las partes del cuerpo de los blancos y pone un cartel con su probabilidad y los puntos de acción.
-//   - Granadas y misiles en vuelo, minas, casquillos, muñones, montones de ceniza; bolas de fuego de las explosiones.
+//   - Granadas y misiles en vuelo, minas, casquillos, muñones, montones de ceniza.
 // main.cpp la llama; ver la lista de llamadas en combat_vr.cpp (arriba del todo).
 #pragma once
 #include <cstdint>
@@ -90,7 +90,7 @@ public:
     std::function<void()> onPlayerDeath;
 
 private:
-    void drawModel(const void* gpuModel, const float worldToClip[16], const float model[16], int mode, const float tint[4]);
+    void drawModel(const void* gpuModel, const float worldToClip[16], const float model[16], const float tint[4]);
     void drawVatsPanel(const float worldToClip[16], const float eyeWorld[3]);
     struct Impl;
     std::unique_ptr<Impl> d;

@@ -51,7 +51,10 @@ bool readProjectile(const EsmFile& esm, uint32_t id, ProjectileStats& p) {
             p.gravity = f32(s.data + 4);
             p.speed = f32(s.data + 8);
             p.range = f32(s.data + 12);
+            p.light = u32(s.data + 16);
             p.muzzleLight = u32(s.data + 20);
+            p.tracerChance = f32(s.data + 24);
+            if (s.size >= 52) p.fadeTime = std::clamp(f32(s.data + 48), 0.0f, 2.0f);
             p.sound = u32(s.data + 40);
             p.muzzleFlashTime = f32(s.data + 44);
             p.altTrigger = (fl & 0x4) != 0;
@@ -240,6 +243,16 @@ ImpactInfo impactInfo(const EsmFile& esm, uint32_t impactData, ImpactMaterial m)
             // ancho mínimo y máximo, alto mínimo y máximo, profundidad, brillo...
             out.decalW[0] = f32(s.data), out.decalW[1] = f32(s.data + 4);
             out.decalH[0] = f32(s.data + 8), out.decalH[1] = f32(s.data + 12);
+            if (s.size >= 36) {
+                out.fourTiles = !(s.data[29] & 0x08);
+                for (int k = 0; k < 3; ++k) out.color[k] = float(s.data[32 + k]) / 255.0f;
+            }
+        } else if (s.type == fourcc("DATA") && s.size >= 24) {
+            out.duration = f32(s.data);
+            out.orientation = u32(s.data + 4);
+            out.angle = f32(s.data + 8);
+            out.spacing = f32(s.data + 12);
+            out.noDecal = (u32(s.data + 20) & 1) != 0;
         } else if (s.type == fourcc("DNAM") && s.size >= 4) {
             std::vector<SubRecord> ts;
             std::vector<uint8_t> tscratch;

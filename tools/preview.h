@@ -42,8 +42,15 @@ class FxFrame;
 struct PreviewFx {
     const SceneFx* scene = nullptr;
     const FxFrame* frame = nullptr;
+    // Los que aparecen de golpe (world/fx_burst.h): su escena, y las marcas que dejan. Sus texturas se cuentan detrás de
+    // las de la escena principal, también en los lotes de frame y marks
+    const CellScene* burst = nullptr;
+    const SceneFx* burstFx = nullptr;
+    const std::vector<Image>* burstImages = nullptr;
+    const FxFrame* marks = nullptr;
 };
 void setPreviewFx(const PreviewFx* fx);
+void setPreviewGlow(bool on);  // mapas de brillo (de serie, sí)
 // step: duración de cada fotograma. Devuelve los ms de CPU por fotograma (media) ya en marcha
 double simulateFx(const CellScene& scene, const PreviewCamera& cam, double seconds, const EsmFile* esm, float hour, SceneFx& fx,
                   FxFrame& frame, double* maxMs = nullptr);

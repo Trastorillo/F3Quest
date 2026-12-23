@@ -44,6 +44,7 @@
 #include "world/facegen.h"
 #include "world/idle.h"
 #include "world/loose.h"
+#include "world/head_look.h"
 #include "video_vr.h"
 #include "title_menu_vr.h"
 #include "world/player_body.h"
@@ -52,7 +53,9 @@
 #include "extra_refs.h"
 #include "frustum.h"
 #include "gpu_shape.h"
+#include "burst_gl.h"
 #include "combat_vr.h"
+#include "compass_vr.h"
 #include "game_vr.h"
 #include "pipboy.h"
 #include "race_menu.h"
@@ -236,6 +239,8 @@ uniform int uUnlit;
 uniform float uAlphaRef;   // < 0: sin recorte por alfa
 uniform float uMatAlpha;
 uniform vec3 uEmissive;
+uniform sampler2D uGlow;   // mapa de brillo: qué parte de la forma emite su luz propia
+uniform int uHasGlow;
 out vec4 oColor;
 void main() {
     vec4 c = uHasTex == 1 ? texture(uTex, vUv) : vec4(1.0);
@@ -249,7 +254,9 @@ void main() {
         return;
     }
     if (uHasTex == 0) c.rgb *= 0.6;
-    oColor = vec4(fogged(c.rgb * cellLight(uEmissive)), c.a);
+    vec3 emissive = uEmissive;
+    if (uHasGlow == 1) emissive *= pow(texture(uGlow, vUv).rgb, vec3(1.0 / 2.2));  // las luces se suman en gamma
+    oColor = vec4(fogged(c.rgb * cellLight(emissive)), c.a);
 })";
 
 // Factores de mezcla de NiAlphaProperty -> GL
@@ -337,7 +344,7 @@ struct App {
 
     // Mundo
     GLuint program = 0;
-    GLint uMvp = -1, uModel = -1, uTex = -1, uHasTex = -1, uUnlit = -1, uAlphaRef = -1, uMatAlpha = -1, uEmissive = -1;
+    GLint uMvp = -1, uModel = -1, uTex = -1, uHasTex = -1, uUnlit = -1, uAlphaRef = -1, uMatAlpha = -1, uEmissive = -1, uGlow = -1, uHasGlow = -1;
     GLint uSkinned = -1, uBones = -1;
     GLint uEye = -1, uFogColor = -1, uFog = -1, uAdditive = -1, uCine = -1, uGrade = -1, uExposureG = -1;
     // Exposición automática de los interiores y brillo de lo que emite luz (de la IMGS de la celda). Se mide cada
@@ -345,6 +352,7 @@ struct App {
     // fichero "sin_exposicion" en Android/data/io.f3quest/files
     f3::AutoExposure exposure;
     bool exposureOff = false;
+    CompassVr compass;                               // brújula del visor (world/compass.h: sitio y tamaño)
     int exposureFrame = 0;
     float frameDt = 0;
     float exposureDt = 0, emissiveMult = 1, imgTarget = 0, imgAdapt = 0.3f;
@@ -428,6 +436,8 @@ struct App {
     bool titleBack = false;
     bool videoSkip = false;
     f3::IdlePlayer idles;
+    f3::HeadLook headLook;          // cabezas que siguen a alguien (Look)
+    float eyeWorld[3] = {0, 0, 0};  // los ojos del jugador en el mundo, en este fotograma
     std::map<uint32_t, std::pair<std::string, std::string>> sitters;  // quien está sentado: su postura y cómo levantarse
     std::shared_ptr<f3::NifModel> cameraSkeleton;  // esqueleto de primera persona (nodo Camera1st)
     struct Cine {
@@ -442,6 +452,7 @@ struct App {
     GLint fadeColor = -1;
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
     bool useLatched = false;
+    bool useTaken = false;  // esta pulsación ya ha saltado un vídeo o elegido en un menú: no activa hasta soltarla
     int aimedDoor = -1;
     uint32_t aimedUsable = 0;  // objeto activable de la partida (el libro de CG01...) que se mira de cerca
     // Partida: tamaño del jugador (SetScale, 0,4 de bebé en CG01) y si anda como un bebé (SetPCToddler).
@@ -459,6 +470,7 @@ struct App {
     f3::SceneFx fx;
     f3::FxFrame fxFrame;
     fxgl::Particles particles;
+    BurstGl bursts;  // fogonazos, impactos, sangre y explosiones (burst_gl.h)
     fxgl::Uniforms fxUniforms;
     f3::RegionLight regionLight;
     double fxTime = 0;
@@ -738,6 +750,10 @@ std::vector<std::pair<std::string, std::string>> saveListAtStart(App& app) {
         app.exposureOff = f != nullptr;
         if (f) std::fclose(f);
         LOGI("exposición automática: %s", app.exposureOff ? "quitada" : "puesta");
+        // La brújula, igual, con "sin_brujula"
+        f = std::fopen((std::string(ext) + "/sin_brujula").c_str(), "rb");
+        app.compass.off = f != nullptr;
+        if (f) std::fclose(f);
     }
     app.game.setSaveDir(saveDir(app));
     return app.game.saveList();
@@ -933,7 +949,7 @@ GLuint makeTexture(const f3::Image& im) {
 }
 
 // Sube una forma. animated: su modelo tiene esqueleto animado (la piel se hace en la GPU si cabe en la paleta).
-GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture) {
+GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture, const std::vector<std::string>& textures) {
     size_t nv = s.positions.size() / 3;
     bool gpuSkin = s.skinned && animated && !s.skin.bones.empty() && s.skin.bones.size() <= 64 &&
                    s.rawPositions.size() == s.positions.size() && s.skin.vBone.size() == nv * 4 &&
@@ -984,6 +1000,7 @@ GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture)
     g.shape = si;
     g.count = GLsizei(s.indices.size());
     g.texture = texture;
+    g.glow = f3::glowTexture(textures, s);
     g.hasColors = !s.colors.empty();
     g.blend = s.alphaBlend;
     g.src = blendFactor(s.blendSrc);
@@ -1013,7 +1030,7 @@ void uploadSome(App& app) {
         const f3::NifModel& m = L.scene.models[mi];
         std::vector<GpuShape> shapes;
         for (size_t si = 0; si < m.shapes.size(); ++si)
-            shapes.push_back(makeGpuShape(m.shapes[si], int(si), L.scene.modelRig[mi] >= 0, L.scene.shapeTexture[mi][si]));
+            shapes.push_back(makeGpuShape(m.shapes[si], int(si), L.scene.modelRig[mi] >= 0, L.scene.shapeTexture[mi][si], L.scene.textures));
         app.models.push_back(std::move(shapes));
     }
     if (app.uploadedTextures == L.images.size() && app.uploadedModels == L.scene.models.size()) {
@@ -1369,6 +1386,8 @@ bool initXr(App& app) {
     app.uAlphaRef = glGetUniformLocation(app.program, "uAlphaRef");
     app.uMatAlpha = glGetUniformLocation(app.program, "uMatAlpha");
     app.uEmissive = glGetUniformLocation(app.program, "uEmissive");
+    app.uGlow = glGetUniformLocation(app.program, "uGlow");
+    app.uHasGlow = glGetUniformLocation(app.program, "uHasGlow");
     app.uHasTex = glGetUniformLocation(app.program, "uHasTex");
     app.uEye = glGetUniformLocation(app.program, "uEye");
     app.uFogColor = glGetUniformLocation(app.program, "uFogColor");
@@ -1900,6 +1919,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     if (!trigger) app.triggerMarks = false;
     app.triggerDown = trigger;
     bool usePressed = (use.isActive && use.currentState) || (trigger && !app.triggerMarks);
+    const bool useHeld = usePressed;
     // Partida: con un menú abierto, A y el gatillo eligen (no abren puertas) y los sticks mueven la selección.
     // Con los controles desactivados (CG00: el jugador es un recién nacido) el stick no anda.
     app.gameInput.select = usePressed;
@@ -1943,7 +1963,11 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         mv.isActive = XR_FALSE;
     }
     bool sysMenu = app.raceMenu.isOpen() || pipboyCapturesInput(app.pip);
-    if (app.game.menuOpen() || sysMenu) usePressed = false;
+    // La pulsación que salta un vídeo o elige en un menú no activa además lo de delante al cerrarse: saltar "9 years
+    // later" hablaba con el padre antes de tiempo
+    if (!useHeld) app.useTaken = false;
+    else if (app.title.active() || app.video.active() || app.game.menuOpen() || sysMenu) app.useTaken = true;
+    if (app.useTaken) usePressed = false;
     if (app.game.menuOpen() || app.game.movementLocked() || sysMenu) mv.isActive = XR_FALSE;
     if (sysMenu) tv.isActive = XR_FALSE;
 
@@ -2229,6 +2253,14 @@ void setImageSpace(App& app) {
 }
 
 // Lo que emite luz, por el multiplicador de la imagen de la celda (3 en el Refugio)
+// Mapa de brillo de una forma, en la unidad 1 (0: no tiene, o no se pudo leer)
+void useGlow(const App& app, GLuint glow) {
+    glUniform1i(app.uHasGlow, glow ? 1 : 0);
+    if (!glow) return;
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, glow);
+    glActiveTexture(GL_TEXTURE0);
+}
 std::array<float, 3> emissiveScaled(const App& app, const float e[3]) {
     return {e[0] * app.emissiveMult, e[1] * app.emissiveMult, e[2] * app.emissiveMult};
 }
@@ -2307,6 +2339,13 @@ void drawFade(App& app) {
     glEnable(GL_DEPTH_TEST);
 }
 
+// Encima de la pose de un personaje: la cabeza hacia quien mire
+void turnHead(App& app, const f3::Placement& p, const f3::NifModel& skeleton, std::vector<f3::NifXform>& world) {
+    float at[3];
+    f3::GameWorld* w = app.game.world();
+    app.headLook.apply(p.refId, p.m, skeleton, w && w->lookPoint(p.refId, app.eyeWorld, at) ? at : nullptr, app.animTime, world);
+}
+
 // Pose de cada personaje en este instante: una paleta de huesos por forma (se usa en los dos ojos)
 // Las de una escena: la celda interior o una tanda de referencias sueltas
 void posePalettes(App& app, const f3::CellScene& scene, const std::vector<std::vector<GpuShape>>& models, bool combat,
@@ -2322,6 +2361,7 @@ void posePalettes(App& app, const f3::CellScene& scene, const std::vector<std::v
             f3::rigWorld(scene.rigs[size_t(ri)], app.animTime + p.animPhase, world);
             app.idles.pose(p.refId, *scene.rigs[size_t(ri)].skeleton, app.animTime, world);
         }
+        turnHead(app, p, *scene.rigs[size_t(ri)].skeleton, world);
         if (combat) app.combat.notePose(&scene, int(pi), world);  // su arma va con esta pose
         const f3::NifModel& m = scene.models[size_t(p.model)];
         out.resize(m.shapes.size());
@@ -2383,9 +2423,9 @@ void uploadBody(App& app) {
     app.bodyImages.clear();
     app.bodyImages.shrink_to_fit();
     for (size_t si = 0; si < b.model.shapes.size(); ++si)
-        app.bodyShapes.push_back(makeGpuShape(b.model.shapes[si], int(si), true, b.shapeTexture[si]));
+        app.bodyShapes.push_back(makeGpuShape(b.model.shapes[si], int(si), true, b.shapeTexture[si], b.textures));
     for (size_t si = 0; si < b.weapon.shapes.size(); ++si)
-        app.weaponShapes.push_back(makeGpuShape(b.weapon.shapes[si], int(si), false, b.weaponTexture[si]));
+        app.weaponShapes.push_back(makeGpuShape(b.weapon.shapes[si], int(si), false, b.weaponTexture[si], b.textures));
     app.bodyUp = true;
 }
 
@@ -2532,6 +2572,7 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
     glCullFace(GL_BACK);
     glUseProgram(app.program);
     glUniform1i(app.uTex, 0);
+    glUniform1i(app.uGlow, 1);
     glActiveTexture(GL_TEXTURE0);
     Mat4 id = Mat4::identity();  // la paleta ya lleva al mundo del juego
     glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, vp.m);
@@ -2568,6 +2609,10 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
             ++nl;
         }
     }
+    if (const f3::BurstFx* b = app.bursts.bursts()) {  // y su propio fogonazo
+        const float chest[3] = {eye[0], eye[1], eye[2] - 40.0f};
+        nl = addFlashes(b->lights(), chest, 60, nl, lpos, lcol, lrad);
+    }
     glUniform1i(app.uLightCount, nl);
     if (nl > 0) {
         glUniform3fv(app.uLightPos, nl, lpos);
@@ -2593,6 +2638,7 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
             glUniform1f(app.uAlphaRef, g.alphaRef);
             glUniform1f(app.uMatAlpha, g.matAlpha);
             glUniform3fv(app.uEmissive, 1, emissiveScaled(app, g.emissive).data());
+            useGlow(app, g.glow >= 0 ? app.bodyTextures[size_t(g.glow)] : 0);
             if (g.doubleSided) glDisable(GL_CULL_FACE);
             else glEnable(GL_CULL_FACE);
             if (pass == 1) glBlendFunc(g.src, g.dst);
@@ -2616,6 +2662,7 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
                 glUniform1f(app.uAlphaRef, g.alphaRef);
                 glUniform1f(app.uMatAlpha, g.matAlpha);
                 glUniform3fv(app.uEmissive, 1, emissiveScaled(app, g.emissive).data());
+                useGlow(app, g.glow >= 0 ? app.bodyTextures[size_t(g.glow)] : 0);
                 if (g.doubleSided) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
                 if (pass == 1) glBlendFunc(g.src, g.dst);
@@ -2653,6 +2700,7 @@ void initSystems(App& app) {
     if (!app.character->load(&err)) LOGE("personaje: %s", err.c_str());
     app.character->log = [](const std::string& l) { LOGI("personaje: %s", l.c_str()); };
     app.combat.init(app.esm, *app.gameData);
+    app.bursts.connect(app.combat.combat()->bursts(), *app.gameData, makeTexture, makeGpuShape);
     app.combat.haptic = [&app](float a, float s) { haptic(app, a, int(s * 1000)); };
     app.combat.shake = [&app](float a, float s) { for (int h = 0; h < 2; ++h) haptic(app, a, int(s * 1000), h); };
     app.combat.imageEffect = [&app](uint32_t imad, float strength) {
@@ -2694,12 +2742,13 @@ void initSystems(App& app) {
         return app.exterior.active() && app.exterior.terrainHeight(x, y, z);
     };
     app.exterior.actorPose = [&app](const f3::CellScene& sc, int pi, std::vector<f3::NifXform>& w) {
+        const f3::Placement& p = sc.placements[size_t(pi)];
+        const f3::ActorRig& rig = sc.rigs[size_t(sc.modelRig[size_t(p.model)])];
         if (!app.combat.actorPose(&sc, pi, w)) {
-            const f3::Placement& p = sc.placements[size_t(pi)];
-            const f3::ActorRig& rig = sc.rigs[size_t(sc.modelRig[size_t(p.model)])];
             f3::rigWorld(rig, app.animTime + p.animPhase, w);
             if (app.idles.active(p.refId)) app.idles.pose(p.refId, *rig.skeleton, app.animTime, w);
         }
+        turnHead(app, p, *rig.skeleton, w);
         app.combat.notePose(&sc, pi, w);  // su arma va con esta pose
         return true;
     };
@@ -2749,7 +2798,7 @@ void swapWeaponModel(App& app, uint32_t weap) {
     }
     app.weaponShapes.clear();
     for (size_t si = 0; si < b.weapon.shapes.size(); ++si)
-        app.weaponShapes.push_back(makeGpuShape(b.weapon.shapes[si], int(si), false, b.weaponTexture[si]));
+        app.weaponShapes.push_back(makeGpuShape(b.weapon.shapes[si], int(si), false, b.weaponTexture[si], b.textures));
     LOGI("arma en la mano: %s, %zu formas", edid.c_str(), b.weapon.shapes.size());
 }
 
@@ -2808,7 +2857,7 @@ void refreshFaces(App& app, const std::vector<uint32_t>& bases) {
         const f3::NifModel& m = scene.models[size_t(mi)];
         std::vector<GpuShape> shapes;
         for (size_t si = 0; si < m.shapes.size(); ++si)
-            shapes.push_back(makeGpuShape(m.shapes[si], int(si), scene.modelRig[size_t(mi)] >= 0, scene.shapeTexture[size_t(mi)][si]));
+            shapes.push_back(makeGpuShape(m.shapes[si], int(si), scene.modelRig[size_t(mi)] >= 0, scene.shapeTexture[size_t(mi)][si], scene.textures));
         app.models.push_back(std::move(shapes));
     }
     app.uploadedModels = scene.models.size();
@@ -2916,7 +2965,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         xrGetActionStateBoolean(app.session, &gi, &g);
         const bool grip = g.isActive && g.currentState;
         gripDown = grip && !menus && !app.pip.grabbing;
-        gripEdge = gripDown && !app.gripWas && gw && !app.game.movementLocked() && !app.video.active();
+        gripEdge = gripDown && !app.gripWas && gw && gw->activationEnabled() && !app.game.movementLocked() && !app.video.active();
         app.gripWas = grip;
         hand.valid = app.rightHandValid;
         std::memcpy(hand.pos, app.rightHandPos, sizeof(hand.pos));
@@ -2964,7 +3013,7 @@ void connectExtras(App& app) {
     };
     app.extras.makeTexture = [](const f3::Image& im) { return makeTexture(im); };
     app.extras.makeShape = [](const f3::CellScene& sc, size_t mi, size_t si) {
-        return makeGpuShape(sc.models[mi].shapes[si], int(si), sc.modelRig[mi] >= 0, sc.shapeTexture[mi][si]);
+        return makeGpuShape(sc.models[mi].shapes[si], int(si), sc.modelRig[mi] >= 0, sc.shapeTexture[mi][si], sc.textures);
     };
     app.loose.place = [&app](uint32_t ref, const f3::NifModel*& model, const float*& m) {
         f3::GameWorld* w = app.game.world();
@@ -3272,6 +3321,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     glCullFace(GL_BACK);
     glUseProgram(app.program);
     glUniform1i(app.uTex, 0);
+    glUniform1i(app.uGlow, 1);
     glActiveTexture(GL_TEXTURE0);
     const Frustum fr(vp.m);
     const auto& placements = scene.placements;
@@ -3312,11 +3362,13 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 std::memcpy(&lcol[i * 3], L.colorG, 12);
                 lrad[i] = L.radius;
             }
-            glUniform1i(app.uLightCount, p.lightCount);
-            if (p.lightCount > 0) {
-                glUniform3fv(app.uLightPos, p.lightCount, lpos);
-                glUniform3fv(app.uLightColor, p.lightCount, lcol);
-                glUniform1fv(app.uLightRadius, p.lightCount, lrad);
+            const f3::BurstFx* bursts = app.bursts.bursts();
+            const int nl = bursts ? addFlashes(bursts->lights(), p.center, p.radius, p.lightCount, lpos, lcol, lrad) : p.lightCount;
+            glUniform1i(app.uLightCount, nl);
+            if (nl > 0) {
+                glUniform3fv(app.uLightPos, nl, lpos);
+                glUniform3fv(app.uLightColor, nl, lcol);
+                glUniform1fv(app.uLightRadius, nl, lrad);
             }
             const auto* pals = &p - placements.data() < ptrdiff_t(palettes.size())
                                    ? &palettes[size_t(&p - placements.data())] : nullptr;
@@ -3350,6 +3402,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 glUniform1f(app.uAlphaRef, g.alphaRef);
                 glUniform1f(app.uMatAlpha, st ? st->alpha : g.matAlpha);
                 glUniform3fv(app.uEmissive, 1, emissiveScaled(app, st && st->colored ? st->color : g.emissive).data());
+                useGlow(app, g.glow >= 0 ? textures[size_t(g.glow)] : 0);
                 if (g.doubleSided) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
                 if (pass == 1) glBlendFunc(g.src, g.dst);
@@ -3380,6 +3433,12 @@ void updateFx(App& app, const XrPosef& head, float dt) {
     const float hour = w ? float(w->hour()) : app.exterior.active() ? app.exterior.hour() : 12.0f;
     auto region = [&](uint32_t id, float out[3]) { if (app.esm) app.regionLight.color(*app.esm, id, hour, out); };
     auto from = [](const std::vector<GLuint>& t) { return [&t](int i) { return size_t(i) < t.size() ? t[size_t(i)] : 0u; }; };
+    if (app.systemsUp) {  // primero lo de los disparos: si se llega al tope de partículas, que no falte
+        f3::CombatWorld& c = *app.combat.combat();
+        c.bursts().update(v, app.fxFrame, from(app.bursts.textures));
+        app.bursts.updateMarks(c.marks(), v, app.exterior.active() ? &app.exterior.lighting() : app.loaded ? &app.loaded->scene : nullptr);
+        app.exterior.setFlashes(&c.bursts().lights());
+    }
     if (app.exterior.active()) app.exterior.updateFx(v, app.fxFrame, region);
     else if (app.ready && app.loaded) app.fx.update(app.loaded->scene, v, app.fxFrame, from(app.textures), region);
     for (auto& b : app.extras.batches()) b->fx.update(b->scene, v, app.fxFrame, from(b->textures), region);
@@ -3399,6 +3458,12 @@ void drawParticles(App& app, const Mat4& vp, const float eye[3]) {
     } else {
         std::memcpy(look.cine, app.imgCine, sizeof(look.cine));
         std::memcpy(look.grade, app.imgGrade, sizeof(look.grade));
+    }
+    if (app.systemsUp) {
+        app.bursts.drawMarks(vp.m, eye, look);
+        const f3::BurstFx& b = *app.bursts.bursts();
+        static const f3::DoorAnimator none;
+        drawScene(app, b.scene, light, app.bursts.models, app.bursts.textures, {}, none, b.fx(), vp, eye);
     }
     app.particles.draw(vp.m, eye, look);
 }
@@ -3481,6 +3546,7 @@ void renderFrame(App& app) {
         head.position = headPos;
         float body[3];
         stageToWorld(app, headPos, body);
+        std::memcpy(app.eyeWorld, body, sizeof(app.eyeWorld));
         body[2] = app.player[2];
         app.gameInput.sneaking = app.clicks.crouched;
         app.game.update(app.animTime - animBefore, cellReady, body, -app.playerYaw, head, app.gameInput);
@@ -3506,6 +3572,23 @@ void renderFrame(App& app) {
         XrPosef head = views[0].pose;
         head.position = headPos;
         app.video.update(head, app.videoSkip);
+    }
+    {
+        // Brújula: mirando con la cabeza, y sin nada delante (menús, V.A.T.S., título, vídeos, editor de cara)
+        XrPosef head = views[0].pose;
+        head.position = headPos;
+        float m[16], me[3], front[3];
+        poseMatrix(head, m);
+        stageToWorld(app, headPos, me);
+        stageToWorld(app, {headPos.x - m[8], headPos.y - m[9], headPos.z - m[10]}, front);
+        // Mirando casi a plomo el rumbo sale de lo alto de la cabeza
+        if (std::hypot(m[8], m[10]) < 0.2f) {
+            const float s = m[9] > 0 ? 1.0f : -1.0f;  // mirando abajo, lo alto de la cabeza cae hacia delante
+            stageToWorld(app, {headPos.x + s * m[4], headPos.y, headPos.z + s * m[6]}, front);
+        }
+        const bool clear = app.systemsUp && !menuInFront(app) && !app.pip.open && !app.cine.on;
+        app.compass.update(app.animTime - animBefore, app.game.world(), app.character.get(), app.systemsUp ? app.combat.combat() : nullptr,
+                           app.gameData.get(), clear, m, me, std::atan2(front[0] - me[0], front[1] - me[1]));
     }
     updateCine(app, headYaw, headPos);
     {
@@ -3608,6 +3691,7 @@ void renderFrame(App& app) {
                 bool ext = app.exterior.active();
                 Mat4 eyeVp = projection(views[e].fov, ext ? 0.1f : 0.05f, ext ? f3x::ExteriorView::kFarMeters : 400.0f) *
                              viewFromPose(views[e].pose);
+                app.compass.draw(eyeVp.m);  // antes del fundido: también la tapa
                 drawFade(app);
                 pipboyDraw(app.pip, eyeVp.m);
                 app.game.draw(eyeVp.m);

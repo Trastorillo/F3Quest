@@ -731,6 +731,7 @@ std::vector<int> refreshActors(const EsmFile& esm, const GameData& data, CellSce
             if (!ab.build(*npc, m, key, height, rig, &why)) continue;
             std::vector<int> st;
             for (const NifShape& sh : m.shapes) {
+                addGlowTexture(scene.textures, sh);
                 if (sh.diffuse.empty()) { st.push_back(-1); continue; }
                 std::string tk = BsaArchive::normalize(sh.diffuse);
                 if (tk.rfind("textures\\", 0) != 0) tk = "textures\\" + tk;

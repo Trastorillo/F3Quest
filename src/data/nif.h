@@ -49,6 +49,9 @@ struct NifShape {
     std::vector<uint8_t> colors;   // rgba por vértice (puede estar vacío)
     std::vector<uint16_t> indices; // triángulos
     std::string diffuse;           // ruta de textura tal como la guarda el NIF ("textures\..."), puede estar vacía
+    // Mapa de brillo (ranura 3 del conjunto de texturas, "_g.dds"), normalizada y con "textures\\" delante. Dice qué parte
+    // de la forma emite luz: la luz propia (emissive) se multiplica por él. Vacía: emite toda la forma.
+    std::string glow;
     bool alphaTest = false;
     bool alphaBlend = false;
     uint8_t alphaRef = 128;        // umbral del recorte por alfa (0-255)
@@ -69,6 +72,7 @@ struct NifShape {
     NifXform local;                // su transformación respecto al nodo padre
     // Flags de BSShaderPPLightingProperty (-1 si no tiene). Bit 3 (0x8): usa el alfa de los colores de vértice.
     int64_t shaderFlags = -1;
+    int shaderType = -1;           // tipo de BSShaderPPLightingProperty (1 normal, 14 piel...)
     bool mirrored = false;         // la transformación de sus nodos es un espejo: se dio la vuelta a los triángulos
     std::string propertyTypes;     // diagnóstico: tipos de las propiedades, separados por comas
     // Solo en mallas con esqueleto: posiciones y normales sin transformar (espacio de la malla) y la piel.
@@ -102,6 +106,18 @@ struct NifRagdoll {
     std::vector<NifRigidBody> bodies;
     std::vector<NifJoint> joints;
 };
+
+// Índice del mapa de brillo de una forma en una lista de texturas (-1: no tiene o no está)
+inline int glowTexture(const std::vector<std::string>& textures, const NifShape& s) {
+    if (s.glow.empty()) return -1;
+    for (size_t i = 0; i < textures.size(); ++i)
+        if (textures[i] == s.glow) return int(i);
+    return -1;
+}
+// Lo añade a la lista si hace falta. Lo llama quien monta la lista de texturas de unos modelos.
+inline void addGlowTexture(std::vector<std::string>& textures, const NifShape& s) {
+    if (!s.glow.empty() && glowTexture(textures, s) < 0) textures.push_back(s.glow);
+}
 
 struct NifFx;  // efectos del modelo (src/data/nif_fx.h)
 

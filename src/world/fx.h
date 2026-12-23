@@ -91,6 +91,15 @@ public:
     void clear() { items_.clear(), itemOf_.clear(), seen_ = 0; }
     int alive() const;
 
+    // ---- Efectos que aparecen de golpe (world/fx_burst.h). Con once, cada colocación lleva su propio reloj, que empieza
+    // en launch(): no se adelanta nada, se mueve aunque no se esté mirando, y lo que ya ha soltado se queda en el mundo
+    // si la colocación se mueve (el humo que deja un misil).
+    void setOnce(bool on) { once_ = on; }
+    void launch(const CellScene& scene, int placement, double time);
+    void setAlpha(int placement, float alpha);  // 0..1, encima de lo que diga el modelo
+    void stop(int placement);                   // no echa nada más y esconde sus formas; las partículas acaban
+    int alive(int placement) const;             // partículas vivas de esa colocación
+
 private:
     friend class FxFrame;
     struct Particle {
@@ -119,10 +128,15 @@ private:
         std::vector<System> systems;
         float dist2 = 0;
         bool visible = false;
+        double start = 0, now = 0;          // once: cuándo se lanzó y su hora; si no, now es la hora del mundo
+        float alpha = 1;
+        float was[16] = {};                 // once: dónde estaba en el fotograma anterior
+        bool hasWas = false, stopped = false;
     };
     void build(const CellScene& scene);
     void pose(const Placement& p, Item& it, const FxView& view, const RegionColor& region);
     void step(const Placement& p, Item& it, size_t s, float dt);
+    void keepInWorld(const Placement& p, Item& it);
     void emit(const Item& it, const FxSystem& d, System& s, const FxEmitter& e, float back);
     bool add(const FxSystem& d, System& s, const Particle& p);
     void quads(uint32_t item, uint32_t system, const FxView& view, FxFrame& frame) const;
@@ -137,6 +151,7 @@ private:
     std::vector<int> order_;
     std::vector<float> placeM_;             // matrices de este fotograma, por item (16)
     size_t seen_ = 0;
+    bool once_ = false;
     uint32_t seed_ = 0x9E3779B9u;
 };
 

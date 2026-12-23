@@ -77,11 +77,13 @@ struct V {  // vértice en espacio de cámara
 const SkyState* gSky = nullptr;
 const PreviewWater* gWater = nullptr;
 const PreviewFx* gFx = nullptr;
+bool gGlow = true;
 
 }  // namespace
 
 void setPreviewSky(const SkyState* sky) { gSky = sky; }
 void setPreviewWater(const PreviewWater* water) { gWater = water; }
+void setPreviewGlow(bool on) { gGlow = on; }
 void setPreviewFx(const PreviewFx* fx) { gFx = fx; }
 
 double simulateFx(const CellScene& scene, const PreviewCamera& cam, double seconds, const EsmFile* esm, float hour, SceneFx& fx,
@@ -148,15 +150,21 @@ bool writePng(const std::string& path, int w, int h, const std::vector<uint8_t>&
 bool renderPreview(const CellScene& scene, const std::vector<Image>& images, const PreviewCamera& cam, int W, int H,
                    const std::string& pngPath) {
     // Texturas a lineal
-    std::vector<LinearImage> tex(images.size());
-    for (size_t i = 0; i < images.size(); ++i) {
-        const Image& im = images[i];
+    const size_t own = images.size(), more = gFx && gFx->burstImages ? gFx->burstImages->size() : 0;
+    std::vector<LinearImage> tex(own + more);
+    for (size_t i = 0; i < tex.size(); ++i) {
+        const Image& im = i < own ? images[i] : (*gFx->burstImages)[i - own];
         tex[i].w = im.width;
         tex[i].h = im.height;
         tex[i].px.resize(im.rgba.size());
         for (size_t k = 0; k < im.rgba.size(); ++k)
             tex[i].px[k] = (k % 4 == 3) ? im.rgba[k] / 255.0f : toLinear(im.rgba[k]);
     }
+
+    std::unordered_map<std::string, const LinearImage*> byPath;  // para los mapas de brillo
+    if (gGlow)
+        for (size_t i = 0; i < tex.size() && i < scene.textures.size(); ++i)
+            if (tex[i].w > 0) byPath.emplace(scene.textures[i], &tex[i]);
 
     // Base de la cámara (mundo del juego, Z arriba)
     float sh = std::sin(cam.heading), ch = std::cos(cam.heading);
@@ -260,6 +268,9 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 const bool fxSurface = s.unlit && s.alphaBlend;  // haz, brillo o partícula
                 const float shapeAlpha = st ? st->alpha : s.materialAlpha;
                 const LinearImage* T = (ti >= 0 && tex[size_t(ti)].w > 0) ? &tex[size_t(ti)] : nullptr;
+                const LinearImage* G = nullptr;  // mapa de brillo
+                if (!s.glow.empty())
+                    if (auto g = byPath.find(s.glow); g != byPath.end()) G = g->second;
                 bool doubleSided = s.doubleSided || s.alphaBlend;
                 float alphaRef = s.alphaTest ? s.alphaRef / 255.0f : s.alphaBlend ? 0.004f : -1.0f;
 
@@ -369,7 +380,15 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                     if (st && st->colored) for (int k = 0; k < 3; ++k) c[k] *= std::pow(std::max(0.0f, st->color[k]), 2.2f);
                                     if (fxSurface) c[3] = fxAlpha(c[3], c, s.blendDst == 0);
                                 } else {
-                                    const float* emis = st && st->colored ? st->color : s.emissive;
+                                    float emis[3];
+                                    std::memcpy(emis, st && st->colored ? st->color : s.emissive, sizeof(emis));
+                                    if (G) {  // como en los shaders: en gamma dentro (suma de luces) y en lineal fuera
+                                        const float u = lerp(&V::u), v = lerp(&V::v);
+                                        int gx = int(std::floor(u * G->w)) % G->w; if (gx < 0) gx += G->w;
+                                        int gy = int(std::floor(v * G->h)) % G->h; if (gy < 0) gy += G->h;
+                                        const float* g = &G->px[(size_t(gy) * G->w + gx) * 4];
+                                        for (int k = 0; k < 3; ++k) emis[k] *= gSky ? g[k] : std::pow(g[k], 1 / 2.2f);
+                                    }
                                     if (!T) for (int k = 0; k < 3; ++k) c[k] *= 0.6f;
                                     if (gSky) {
                                         for (int k = 0; k < 3; ++k) {
@@ -419,40 +438,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 }
             }
         };
-        std::vector<std::pair<float, size_t>> order;
-        for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
-            const Placement& pl = scene.placements[pi];
-            if (pl.hidden) continue;  // puerta abierta o personaje desactivado
-            float d2 = 0;
-            for (int k = 0; k < 3; ++k) d2 += (pl.center[k] - cam.pos[k]) * (pl.center[k] - cam.pos[k]);
-            order.push_back({pass ? -d2 : 0.0f, pi});  // los transparentes, de lejos a cerca
-        }
-        std::stable_sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first < b.first; });
-        for (auto& [far, pi] : order) {
-            const Placement& pl = scene.placements[pi];
-            const NifModel& model = scene.models[size_t(pl.model)];
-            const auto* states = gFx && gFx->scene ? gFx->scene->shapes(int(pi)) : nullptr;
-            for (size_t si = 0; si < model.shapes.size(); ++si) {
-                const NifShape& s = model.shapes[si];
-                if (s.alphaBlend != (pass == 1)) continue;
-                if (gSky && gWater && isWaterShape(s)) continue;
-                if (s.unlit && s.alphaBlend && !gFx) continue;
-                const FxShapeState* st = states ? &(*states)[si] : nullptr;
-                if (st && st->hidden) continue;
-                float pm[16];
-                std::memcpy(pm, pl.m, sizeof(pm));
-                if (st && st->moved)
-                    for (int c = 0; c < 4; ++c)
-                        for (int r = 0; r < 3; ++r) {
-                            float v = c == 3 ? pl.m[12 + r] : 0;
-                            for (int k = 0; k < 3; ++k) v += pl.m[k * 4 + r] * (c == 3 ? st->delta.t[k] : st->delta.s * st->delta.r[k * 3 + c]);
-                            pm[c * 4 + r] = v;
-                        }
-                drawShape(pl, s, pm, scene.shapeTexture[size_t(pl.model)][si], st);
-            }
-        }
-        if (pass == 1 && gFx && gFx->frame) {
-            const FxFrame& F = *gFx->frame;
+        auto drawFrame = [&](const FxFrame& F) {
             Placement none{};
             float id[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, F.origin[0], F.origin[1], F.origin[2], 1};
             for (const FxBatch& b : F.batches)
@@ -469,7 +455,46 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                     s.indices = {0, 1, 2, 0, 2, 3};
                     drawShape(none, s, id, int(b.texture) - 1, nullptr);
                 }
+        };
+        auto drawScene = [&](const CellScene& sc, const SceneFx* fx, int base) {
+        std::vector<std::pair<float, size_t>> order;
+        for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
+            const Placement& pl = sc.placements[pi];
+            if (pl.hidden) continue;  // puerta abierta o personaje desactivado
+            float d2 = 0;
+            for (int k = 0; k < 3; ++k) d2 += (pl.center[k] - cam.pos[k]) * (pl.center[k] - cam.pos[k]);
+            order.push_back({pass ? -d2 : 0.0f, pi});  // los transparentes, de lejos a cerca
         }
+        std::stable_sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first < b.first; });
+        for (auto& [far, pi] : order) {
+            const Placement& pl = sc.placements[pi];
+            const NifModel& model = sc.models[size_t(pl.model)];
+            const auto* states = fx ? fx->shapes(int(pi)) : nullptr;
+            for (size_t si = 0; si < model.shapes.size(); ++si) {
+                const NifShape& s = model.shapes[si];
+                if (s.alphaBlend != (pass == 1)) continue;
+                if (gSky && gWater && isWaterShape(s)) continue;
+                if (s.unlit && s.alphaBlend && !gFx) continue;
+                const FxShapeState* st = states ? &(*states)[si] : nullptr;
+                if (st && st->hidden) continue;
+                float pm[16];
+                std::memcpy(pm, pl.m, sizeof(pm));
+                if (st && st->moved)
+                    for (int c = 0; c < 4; ++c)
+                        for (int r = 0; r < 3; ++r) {
+                            float v = c == 3 ? pl.m[12 + r] : 0;
+                            for (int k = 0; k < 3; ++k) v += pl.m[k * 4 + r] * (c == 3 ? st->delta.t[k] : st->delta.s * st->delta.r[k * 3 + c]);
+                            pm[c * 4 + r] = v;
+                        }
+                const int ti = sc.shapeTexture[size_t(pl.model)][si];
+                drawShape(pl, s, pm, ti < 0 ? -1 : base + ti, st);
+            }
+        }
+        };
+        drawScene(scene, gFx ? gFx->scene : nullptr, 0);
+        if (pass == 1 && gFx && gFx->marks) drawFrame(*gFx->marks);
+        if (gFx && gFx->burst) drawScene(*gFx->burst, gFx->burstFx, int(own));
+        if (pass == 1 && gFx && gFx->frame) drawFrame(*gFx->frame);
     }
 
     if (gSky)

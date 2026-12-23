@@ -55,9 +55,8 @@ void CombatWorld::explode(uint32_t expl, const float pos[3], uint32_t owner) { e
 void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, uint32_t weapon, bool harm) {
     const ExplosionStats* x = explosionStats(expl);
     if (!x) return;
-    float up[3] = {0, 0, 1};
     const float radius = std::max(x->radius, 1.0f);
-    effect(CombatEffect::kExplosion, pos, up, harm ? 1.1f : 0.6f, std::max(20.0f, radius * (harm ? 0.45f : 0.2f))).model = x->model;
+    showBlast(*x, pos, harm);
     sound(x->sound, pos);
     if (x->sound2) sound(x->sound2, pos);
     if (!harm) return;
@@ -138,6 +137,7 @@ void CombatWorld::registerMines(CellScene* scene) {
         if (!r || r->type != fourcc("WEAP")) continue;
         Mine m;
         if (!readWeapon(esm_, p.baseId, m.weapon) || !m.weapon.mine()) continue;
+        wantWeaponFx(m.weapon);
         m.scene = scene;
         m.placement = int(pi);
         m.ref = p.refId;
@@ -287,7 +287,9 @@ bool CombatWorld::flyProjectile(Projectile& p, float dt) {
         if (hit || p.life <= 0) {
             float at[3] = {from[0] + d[0] * best, from[1] + d[1] * best, from[2] + d[2] * best};
             if (!hit) std::memcpy(at, p.pos, sizeof(at));
+            for (int k = 0; k < 3; ++k) blastOut_[k] = -1.5f * d[k];
             explodeAt(p.explosion, at, p.owner, p.weapon);
+            blastOut_[0] = blastOut_[1] = blastOut_[2] = 0;
             return true;
         }
         return false;
@@ -359,9 +361,10 @@ void CombatWorld::updateExplosives(float dt) {
         // La luz que parpadea (deprisa si pita)
         m.blink -= dt;
         if (m.blink <= 0 && playerDist < 1500) {
-            float up[3] = {0, 0, 1};
-            float at[3] = {m.pos[0], m.pos[1], m.pos[2] + 5};
-            effect(CombatEffect::kMarker, at, up, 0.12f, 2.5f);
+            CombatEffect e;
+            e.pos[0] = m.pos[0], e.pos[1] = m.pos[1], e.pos[2] = m.pos[2] + 5;
+            e.life = 0.12f, e.size = 2.5f;
+            if (effects_.size() < 32) effects_.push_back(e);
             m.blink = m.alarm >= 0 ? 0.15f : 1.0f;
         }
         if (m.alarm >= 0) {
@@ -456,7 +459,7 @@ void CombatWorld::heldWeapons(std::vector<HeldWeapon>& out) const {
         }
     }
     for (const Projectile& p : projectiles_) {
-        if (p.model.empty()) continue;
+        if (p.model.empty() || p.burst) continue;
         HeldWeapon h;
         h.scene = light;
         h.model = p.model;

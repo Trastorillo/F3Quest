@@ -387,6 +387,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         if (nif.fx)
             for (const FxSystem& s : nif.fx->systems) ft.push_back(s.texture.empty() ? -1 : addTexture(s.texture));
         for (const NifShape& sh : nif.shapes) {
+            if (!sh.glow.empty()) addTexture(sh.glow);
             if (sh.diffuse.empty()) {
                 st.push_back(-1);
                 out.diagnostics["forma sin textura [" + sh.propertyTypes + "]: " + key]++;
@@ -652,6 +653,13 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         p.radius = b[3] * sc;
         relight(out, p);
     }
+}
+
+bool lightOf(const EsmFile& esm, uint32_t ligh, PointLight& out) {
+    out = {};
+    const Record* r = ligh ? esm.byFormId(ligh) : nullptr;
+    out.baseId = ligh;
+    return r && r->type == fourcc("LIGH") && readLight(esm, *r, out, nullptr);
 }
 
 const WaterKind& waterKind(const EsmFile& esm, uint32_t watr) {
