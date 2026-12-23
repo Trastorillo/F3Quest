@@ -111,6 +111,7 @@ private:
 public:
     // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.
     uint32_t activeQuest() const;
+    std::vector<MapDot> questDots(bool world) const;  // objetivos pendientes de la misión activa en ese mapa
     void setActiveQuest(uint32_t q) { activeQuest_ = q; touch(); }
     // Cada rato (CharacterSystem::tick): apunta las misiones nuevas para saber cuál llegó la última
     void noteQuests() const { questOrder(); }
@@ -126,7 +127,6 @@ private:
     void buildGeneral(MenuScreen& s, std::vector<Row>* rows) const;
     void buildMap(MenuScreen& s, std::vector<Row>* rows) const;
     void buildLocal(MenuScreen& s, std::vector<Row>* rows) const;
-    std::vector<MapDot> questDots(bool world) const;  // objetivos pendientes de la misión activa en ese mapa
     bool inputPipBoy(MenuInput in, const Row* row);
     bool inputCursor(MenuInput in);                   // moviendo el mapa para poner el marcador
     bool inputLimb(MenuInput in);

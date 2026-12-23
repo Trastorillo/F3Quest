@@ -300,6 +300,10 @@ public:
         float pos[3] = {0, 0, 0};
     };
     std::vector<MapMarker> mapMarkers(bool hidden = false);
+    // Para la brújula (compass.h): marcadores del mundo donde está a menos de reach, también los que aún no salen en el
+    // mapa (dentro de un interior, ninguno), y el norte de la celda: el giro de su NorthMarker (fuera, 0)
+    std::vector<MapMarker> landmarks(float reach);
+    float cellNorth();
     bool canFastTravel(std::string* why = nullptr) override;
     bool fastTravel(uint32_t marker) override;       // pasa el tiempo del viaje y aparece allí
     void passTime(double hours, bool sleeping = false);  // esperar o dormir
@@ -726,6 +730,8 @@ private:
     void readMarker(uint32_t ref, MapMarker& out);
     std::unordered_map<uint32_t, std::map<uint32_t, int>> factionRelations_;  // FACT XNAM
     std::map<uint32_t, std::vector<uint32_t>> markersOf_;  // mundo -> marcadores
+    uint32_t northCell_ = 0;
+    float north_ = 0;
     struct MapSpace { uint32_t root = 0; float scale = 1, x = 0, y = 0; };
     std::unordered_map<uint32_t, MapSpace> mapSpaces_;
     const MapSpace& mapSpace(uint32_t world);           // en qué mapa sale un mundo y cómo cae sobre él
