@@ -266,7 +266,6 @@ int photos(const EsmFile& esm, const GameData& gd, PlayerBody& body, const std::
         }
         in.weaponDrawn = !weapon.empty();
         BodyPoseState st;
-        st.standEye = 120;
         std::vector<NifXform> world;
         posePlayerBody(body, st, in, 0, world);
         const std::string tag = (weapon.empty() ? "vacia" : weapon) + "_" + f.name + "_" + v.name;
@@ -356,7 +355,6 @@ int dedosCommand(int argc, char** argv) {
                 in.thumb[h] = what == 2 ? float(i) / 200 : 0;
             }
             BodyPoseState st;
-            st.standEye = 120;
             posePlayerBody(body, st, in, 0, w);
             const auto step = [&](int n) {
                 if (n < 0 || was.empty()) return;
@@ -387,7 +385,6 @@ int dedosCommand(int argc, char** argv) {
                 in.index[h] = f.index, in.grip[h] = f.grip, in.thumb[h] = f.thumb;
             }
             BodyPoseState st;
-            st.standEye = 120;
             posePlayerBody(body, st, in, 0, w);
             printAngles(*body.rig.skeleton, w, (std::string("VR ") + f.name + (crouch > 0 ? ", agachado" : ", de pie")).c_str());
             if (relaxed.empty()) relaxed = w;

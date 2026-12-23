@@ -510,7 +510,9 @@ void GameWorld::enterCell(uint32_t cell) {
         showSeated(p);
         std::memcpy(playerSeat_, p.pos, sizeof(playerSeat_));
         view_.movePlayer(p.cell, cellName(p.cell), p.pos, p.rot[2]);
-        view_.sit(QuestRuntime::kPlayerRef, SitPhase::kSeated, {});
+        SeatSpot seat;
+        const int type = seatSpot(p.sittingOn, p.sitPlace, seat) ? seat.type : 0;
+        view_.sit(QuestRuntime::kPlayerRef, SitPhase::kSeated, seatClips(QuestRuntime::kPlayerRef, baseOf(p.sittingOn), type));
     }
     bool restored = restoring_;
     restoring_ = false;

@@ -10,10 +10,14 @@
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/combat_anim.h"
+#include "world/idle.h"
 #include "world/weapon.h"
 
 namespace f3 {
 namespace {
+
+// Los ojos respecto al hueso de la cabeza (unidades del modelo). El cuerpo va un poco por detrás: el cuello no tapa la vista
+constexpr float kBehind = 10.0f, kEyeAboveHead = 8.0f;
 
 constexpr uint32_t kPlayerNpc = 0x00000007;
 
@@ -654,6 +658,11 @@ bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why)
     if (b.valid() && b.loco[0][0]) {
         b.feet[0] = b.rig.skeleton->findNode("Bip01 L Foot");
         b.feet[1] = b.rig.skeleton->findNode("Bip01 R Foot");
+        for (int k = 0; k < 2; ++k) {
+            const std::string side = k == 0 ? "Bip01 L " : "Bip01 R ";
+            b.thigh[k] = b.rig.skeleton->findNode(side + "Thigh");
+            b.calf[k] = b.rig.skeleton->findNode(side + "Calf");
+        }
         if (b.feet[0] >= 0 && b.feet[1] >= 0) {
             std::map<std::string, KfKey> pose;
             sampleLoop(*b.loco[0][0], 0, pose);
@@ -661,6 +670,7 @@ bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why)
             PoseFix fix = b.rig.fix;
             poseSkeleton(*b.rig.skeleton, pose, w, &fix);
             b.footRest = std::min(w[size_t(b.feet[0])].t[2], w[size_t(b.feet[1])].t[2]);
+            if (b.head >= 0) b.eyeHeight = w[size_t(b.head)].t[2] + kEyeAboveHead;
         }
     }
     // Fase de las de correr respecto a las de andar: la que mejor hace coincidir la separación de los pies
@@ -978,6 +988,102 @@ void weaponPoints(const PlayerBody& b, const NifXform& w, float muzzle[3], float
     w.apply(b.tip, tip);
 }
 
+bool loadPlayerSeat(const GameData& data, const std::string& kf, PlayerBody& b) {
+    b.seat.reset();
+    if (kf.empty() || !b.valid() || b.head < 0) return false;
+    std::vector<uint8_t> bytes;
+    auto a = std::make_shared<KfAnim>();
+    if (!data.read(BsaArchive::normalize(kf), bytes) || !loadKf(bytes.data(), bytes.size(), *a) || a->tracks.empty()) return false;
+    std::vector<NifXform> w;
+    poseIdle(*b.rig.skeleton, *a, 0, w);
+    const float* h = w[size_t(b.head)].t;
+    b.seatEye[0] = h[0], b.seatEye[1] = h[1] + kBehind, b.seatEye[2] = h[2] + kEyeAboveHead;
+    b.seat = a;
+    return true;
+}
+
+namespace {
+
+// Cada pie, a su suelo: la animación deja los pies como si el suelo fuera llano y los ojos estuvieran justo a la altura del
+// personaje. Con los ojos algo más bajos (encogido en el sofá, el vaivén de andar) o en cuesta, se quedaban enterrados. Se
+// dobla la rodilla (IK de dos huesos) hasta que el pie está a la misma altura sobre su suelo que en la animación, y la
+// planta se inclina con él, como hace el juego (bhkRagdollController::DoFootIK).
+void plantFeet(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput& in, const std::vector<NifXform>& local,
+               std::vector<NifXform>& act, NifXform& root) {
+    if (!b.hasLocomotion()) return;
+    for (int k = 0; k < 2; ++k)
+        if (b.thigh[k] < 0 || b.calf[k] < 0 || b.feet[k] < 0) return;
+    const float s = root.s;
+    const float kReach = 24.0f * s;  // lo más que se busca el suelo de un pie por encima o por debajo del del jugador
+    float height[2];                 // del pie sobre el suelo, en la animación
+    for (int k = 0; k < 2; ++k) {
+        const float* f = act[size_t(b.feet[k])].t;
+        height[k] = f[2] * s;
+        float at[3], lift = 0, tilt[2] = {0, 0};
+        root.apply(f, at);
+        const auto ground = [&](float dx, float dy, float& z) {
+            if (!in.ground || !in.ground(at[0] + dx, at[1] + dy, in.feetZ + kReach, in.feetZ - kReach, z)) return false;
+            z -= in.feetZ;
+            return true;
+        };
+        if (ground(0, 0, lift)) {
+            // Inclinación, entre el talón y la punta y de lado a lado; en el canto de un escalón no la hay
+            const float d = 7.0f * s;
+            float a, c;
+            if (ground(d, 0, a) && ground(-d, 0, c) && std::fabs(a + c - 2 * lift) < 3 * s) tilt[0] = (c - a) / (2 * d);
+            if (ground(0, d, a) && ground(0, -d, c) && std::fabs(a + c - 2 * lift) < 3 * s) tilt[1] = (c - a) / (2 * d);
+        }
+        const float smooth = st.grounded && in.dt > 0 ? std::min(1.0f, in.dt * 15.0f) : 1.0f;
+        st.footLift[k] += (lift - st.footLift[k]) * smooth;
+        for (int i = 0; i < 2; ++i) st.footTilt[k][i] += (std::clamp(tilt[i], -0.6f, 0.6f) - st.footTilt[k][i]) * smooth;
+    }
+    st.grounded = true;
+    // Cuesta abajo la pierna casi estirada no llega: el cuerpo baja un poco (la cabeza no se ve)
+    root.t[2] -= std::clamp(-std::min(st.footLift[0], st.footLift[1]), 0.0f, 5.0f * s);
+    for (int k = 0; k < 2; ++k) {
+        const int T = b.thigh[k], C = b.calf[k], F = b.feet[k];
+        const V3 H = v3(act[size_t(T)].t), K0 = v3(act[size_t(C)].t), A0 = v3(act[size_t(F)].t);
+        V3 A = A0;
+        A.z = (in.feetZ + st.footLift[k] + height[k] - root.t[2]) / s;
+        float foot[9];
+        std::memcpy(foot, act[size_t(F)].r, sizeof(foot));
+        if (std::fabs(A.z - A0.z) > 0.01f) {
+            const float l1 = len(K0 - H), l2 = len(A0 - K0);
+            const V3 to = A - H;
+            const float dist = std::clamp(len(to), std::fabs(l1 - l2) + 1.0f, (l1 + l2) * 0.999f);
+            const V3 dir = norm(to);
+            A = H + dir * dist;
+            // La rodilla sigue hacia donde la lleva la animación; con la pierna recta, hacia delante
+            V3 pole = K0 - H;
+            pole = pole - norm(A0 - H) * dot(pole, norm(A0 - H)) + V3{0, 2, 0};
+            pole = norm(pole - dir * dot(pole, dir));
+            const float a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist);
+            const V3 K = H + dir * a + pole * std::sqrt(std::max(0.0f, l1 * l1 - a * a));
+            float q[9], r[9];
+            fromTo(K0 - H, K - H, q);
+            mul(q, act[size_t(T)].r, r);
+            setRot(act[size_t(T)], r);
+            propagate(*b.rig.skeleton, local, act, T);
+            const V3 k1 = v3(act[size_t(C)].t);
+            fromTo(v3(act[size_t(F)].t) - k1, A - k1, q);
+            mul(q, act[size_t(C)].r, r);
+            setRot(act[size_t(C)], r);
+            propagate(*b.rig.skeleton, local, act, C);
+        }
+        // La planta: como en la animación, girada con el suelo cuando el pie está cerca de él
+        const float w = 1 - ramp(height[k] / s - b.footRest, 1.0f, 8.0f);
+        const V3 up{st.footTilt[k][0] * w, st.footTilt[k][1] * w, 1};  // en el mundo
+        float back[9], q[9], r[9];
+        transpose(root.r, back);
+        fromTo(V3{0, 0, 1}, apply(back, up), q);
+        mul(q, foot, r);
+        setRot(act[size_t(F)], r);
+        propagate(*b.rig.skeleton, local, act, F);
+    }
+}
+
+}  // namespace
+
 void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput& in, float t, std::vector<NifXform>& world) {
     const NifModel& skel = *b.rig.skeleton;
     std::vector<NifXform> act;
@@ -992,22 +1098,20 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
     if (d > kDeadZone) st.yaw += d - kDeadZone;
     else if (d < -kDeadZone) st.yaw += d + kDeadZone;
 
-    // Raíz: el hueso de la cabeza queda un poco por detrás de los ojos (así el cuello no tapa la vista) y los pies
-    // en el suelo, o más abajo si el jugador se agacha. El cuerpo se escala a la altura del jugador: la de sus ojos
-    // de pie (lo más alto de los últimos segundos; al agacharse no encoge, se hunde).
-    const float kBehind = 10.0f, kEyeAboveHead = 8.0f;
-    float eyeH = in.eye[2] - in.feetZ;
-    if (st.standEye <= 0) st.standEye = eyeH;
-    // Agachado (con el botón o de verdad): los ojos bajan. La altura de pie solo se olvida poco a poco si se está
-    // de pie (si no, al rato agachado el cuerpo encogería).
-    if (eyeH > st.standEye * 0.85f) st.standEye = std::max(eyeH, st.standEye * 0.9995f + eyeH * 0.0005f);
-    else st.standEye = std::max(st.standEye, eyeH);
+    // El cuerpo mide siempre lo del personaje, estén donde estén los ojos del jugador (de llevarlos a su altura se encarga
+    // EyeHeight). Cuelga de la cabeza; si los ojos bajan, se agacha y dobla las rodillas, con los pies en el suelo.
+    const float eyeH = in.eye[2] - in.feetZ;
+    const float scale = in.scale > 0 ? in.scale : b.scale;
+    const bool seated = in.seated && b.seat;
+    if (seated) st.yaw = in.seatYaw, st.crouch = st.move = 0;
 
     // Pose del esqueleto (espacio del actor: pies en el origen, mirando a +Y)
-    if (b.hasLocomotion()) {
+    if (seated) {
+        poseIdle(skel, *b.seat, b.seat->duration > 0 ? std::fmod(t, b.seat->duration) : 0.0f, act);
+    } else if (b.hasLocomotion()) {
         // Agachado: de 0 a 1 según lo que han bajado los ojos respecto a la bajada del agachado del juego
-        float drop = b.crouchDrop > 1 ? b.crouchDrop * std::clamp(st.standEye / 128.0f, 0.7f, 1.3f) : 40.0f;
-        float target = std::clamp((st.standEye - eyeH - drop * 0.2f) / (drop * 0.6f), 0.0f, 1.0f);
+        float drop = (b.crouchDrop > 1 ? b.crouchDrop : 40.0f) * scale;
+        float target = std::clamp((b.eyeHeight * scale - eyeH - drop * 0.2f) / (drop * 0.6f), 0.0f, 1.0f);
         float kSmooth = in.dt > 0 ? std::min(1.0f, in.dt * 8.0f) : 1.0f;
         st.crouch += (target - st.crouch) * kSmooth;
         // Movimiento respecto al cuerpo: adelante (-sin, cos) y derecha (cos, sin)
@@ -1079,13 +1183,16 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
     std::memcpy(root.r, rz, sizeof(rz));
     V3 hb = b.head >= 0 ? v3(act[size_t(b.head)].t) : V3{0, 0, 115};
     float modelEye = hb.z + kEyeAboveHead;
-    // La escala sale de la altura de pie del modelo (agachado, la cabeza del modelo está más baja)
-    root.s = std::clamp(st.standEye / (modelEye + st.crouch * b.crouchDrop), 0.7f, 1.3f);
+    root.s = scale;
     V3 hbW = apply(rz, V3{hb.x, hb.y, 0}) * root.s;
     V3 fwd{-s, c, 0};
-    root.t[0] = in.eye[0] - hbW.x - fwd.x * kBehind;
-    root.t[1] = in.eye[1] - hbW.y - fwd.y * kBehind;
-    root.t[2] = std::min(in.feetZ, in.eye[2] - modelEye * root.s);
+    if (seated) {
+        std::memcpy(root.t, in.seatPos, sizeof(root.t));
+    } else {
+        root.t[0] = in.eye[0] - hbW.x - fwd.x * kBehind * scale;
+        root.t[1] = in.eye[1] - hbW.y - fwd.y * kBehind * scale;
+        root.t[2] = std::min(in.feetZ, in.eye[2] - modelEye * root.s);
+    }
 
     // Locales de la pose animada, para recolocar a los hijos de lo que mueva la IK
     std::vector<NifXform> local(act.size());
@@ -1093,6 +1200,8 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         int p = skel.nodes[i].parent;
         local[i] = p >= 0 ? act[size_t(p)].inverse() * act[i] : act[i];
     }
+
+    if (!seated) plantFeet(b, st, in, local, act, root);
 
     NifXform rootInv = root.inverse();
     NifXform stillHand;       // la mano derecha sin el gesto del arma, en el espacio del actor

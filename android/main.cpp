@@ -48,6 +48,7 @@
 #include "world/combat.h"
 #include "world/game_world.h"
 #include "world/collision.h"
+#include "world/eye_height.h"
 #include "world/door_anim.h"
 #include "world/esm_text.h"
 #include "world/facegen.h"
@@ -387,12 +388,12 @@ struct App {
     float player[3] = {0, 0, 0};
     float playerYaw = 0;  // radianes alrededor de Z
     bool snapTurn = false;
-    // Modo sentado: la cabeza se sube hasta la altura de los ojos de pie (el cuerpo no se hunde en el suelo).
-    // heightOffset (unidades del juego) se suma a todo lo que viene de las gafas; se calcula al empezar y al
-    // recentrar la vista.
+    // Altura de los ojos (src/world/eye_height.h): heightOffset (unidades del juego) se suma a todo lo que viene de las gafas
+    // para que, erguido (en el sofá o de pie), los ojos queden a la altura de los del personaje
     bool seated = false;
+    f3::EyeHeight eyes;
+    XrTime recenterAt = 0;  // cuándo cambia el espacio al centrar la vista: antes, la altura medida es la vieja
     float heightOffset = 0;
-    bool calibrateHeight = true;
     bool snapLatched = false;
     float velZ = 0;
     bool onGround = false;   // pisa suelo (se puede saltar)
@@ -410,7 +411,12 @@ struct App {
     // empuja a fondo un rato: rozarlo levantaba sin querer en mitad del examen
     bool standArmed = false;
     float standHold = 0;
-    float crouchView = 0;   // unidades del juego que se baja la vista ahora (suavizado)
+    float crouchView = 0;   // unidades del juego que se baja la vista ahora
+    float poseDrop = 0;     // de ellas, por estar agachado o sentado en un mueble (suavizado); el resto es la talla
+    float viewScale = 1;    // talla del personaje (niño, bebé), suavizada
+    // Postura del asiento (SeatClips::pose): la pedida, la que tiene el cuerpo, y si falta poner los ojos en su sitio
+    std::string seatKf, seatLoaded;
+    bool seatPlace = false;
     float moveVel[2] = {0, 0};  // velocidad del stick en el último fotograma (unidades/s), para las piernas
     // Agua (src/world/collision.h): nadar, bucear con la cabeza inclinada, el tipo de agua donde se está
     f3::SwimState swim;
@@ -520,7 +526,6 @@ struct App {
     // El cuerpo se vuelve a montar al cambiar la ropa, el sexo, la raza o la edad del jugador (rebuildBody)
     bool bodyStale = false;
     uint32_t facesSeen = 0;      // FaceState::revision() ya aplicada a la celda y al cuerpo
-    float bodySettle = 0;        // s que faltan para volver a medir la altura de pie (la vista baja poco a poco)
     float bodyHeight = 1;        // altura de la raza: de niño, los ojos quedan más bajos
     XrAction handPoseAction = XR_NULL_HANDLE, grabAction = XR_NULL_HANDLE;  // agarrar: grip derecho
     // Dedos (por mano): gatillo (valor y toque), grip (valor) y pulgar tocando botones o stick
@@ -794,7 +799,7 @@ std::string optionsPath(const App& app) {
 
 void toggleSeated(App& app) {
     app.seated = app.options.seated = javaBool(app, "toggleSeated");
-    app.calibrateHeight = true;
+    app.eyes.recenter();
     LOGI("postura: %s", app.seated ? "sentado" : "de pie");
 }
 
@@ -1534,7 +1539,8 @@ void pollEvents(App& app) {
     XrEventDataBuffer ev{XR_TYPE_EVENT_DATA_BUFFER};
     while (xrPollEvent(app.instance, &ev) == XR_SUCCESS) {
         if (ev.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
-            app.calibrateHeight = true;  // el jugador ha recentrado la vista: se vuelve a medir la altura sentado
+            // El jugador ha centrado la vista: así como está ahora, los ojos a la altura del personaje
+            app.recenterAt = std::max<XrTime>(1, reinterpret_cast<XrEventDataReferenceSpaceChangePending*>(&ev)->changeTime);
         } else if (ev.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             auto* sc = reinterpret_cast<XrEventDataSessionStateChanged*>(&ev);
             app.state = sc->state;
@@ -1542,6 +1548,7 @@ void pollEvents(App& app) {
                 XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
                 bi.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 if (xrOk(xrBeginSession(app.session, &bi), "xrBeginSession")) app.running = true;
+                app.eyes.recenter();  // se ha vuelto a poner las gafas, quizá en otra postura
                 app.perf = App::Perf{};  // el rato en pausa no es un fotograma lento
                 app.sessionPerf = App::SessionPerf{};
             } else if (app.state == XR_SESSION_STATE_STOPPING) {
@@ -1584,6 +1591,9 @@ void stageToWorld(const App& app, const XrVector3f& s, float out[3]) {
     out[1] = app.player[1] + sn * ax + c * ay;
     out[2] = app.player[2] + app.heightOffset - app.crouchView + az;
 }
+
+// Talla del personaje: la del guion (SetScale) por la de su raza (de niño, más bajo)
+float playerSize(const App& app) { return app.playerScale * (app.game.active() ? app.bodyHeight : 1.0f); }
 
 // Oyente: la cabeza (punto medio de los ojos) y su orientación, pasadas al mundo del juego
 void updateAudio(App& app, const XrPosef& head, float dt) {
@@ -2123,26 +2133,20 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     readClicks(app, dt);
     // Agacharse (clic del stick izquierdo, cambia cada vez): la vista baja poco a poco
     {
+        if (app.bodyUp && app.body && app.seatLoaded != app.seatKf) {
+            app.seatLoaded = app.seatKf;
+            if (!f3::loadPlayerSeat(*app.gameData, app.seatKf, *app.body) && !app.seatKf.empty()) LOGE("asiento: falta %s", app.seatKf.c_str());
+        }
+        const float smooth = std::min(1.0f, dt * 6.0f);
+        app.viewScale += (playerSize(app) - app.viewScale) * smooth;
+        const f3::PlayerBody* b = app.bodyUp ? app.body.get() : nullptr;
         float drop = 0;
-        if (app.clicks.crouched && app.body && app.body->crouchDrop > 1) {
-            float s = app.bodyState.standEye > 0 ? std::clamp(app.bodyState.standEye / 128.0f, 0.7f, 1.3f) : 1.0f;
-            drop = app.body->crouchDrop * s;
-        } else if (app.clicks.crouched) {
-            drop = 50;
-        }
-        if (app.sittingDown) {
-            // Los ojos de alguien sentado, unos 40 por debajo de los de pie
-            float s = app.bodyState.standEye > 0 ? std::clamp(app.bodyState.standEye / 128.0f, 0.7f, 1.3f) : 1.0f;
-            drop = std::max(drop, 40.0f * s);
-        }
-        // Escala del guion (bebé) por la altura de la raza (niño)
-        float viewScale = app.playerScale * (app.game.active() ? app.bodyHeight : 1.0f);
-        if (viewScale < 0.99f) {
-            // Bebé (CG01): los ojos a esa proporción de su altura de ahora (sentado, ya subida a la de pie)
-            float eyeUnits = headPos.y * kUnitsPerMeter + app.heightOffset;
-            drop = std::max(drop, eyeUnits * (1.0f - viewScale));
-        }
-        app.crouchView += (drop - app.crouchView) * std::min(1.0f, dt * 6.0f);
+        if (app.sittingDown) drop = b && b->seat ? b->eyeHeight - b->seatEye[2] : 40.0f;
+        else if (app.clicks.crouched) drop = b && b->crouchDrop > 1 ? b->crouchDrop : 50.0f;
+        app.poseDrop += (drop - app.poseDrop) * smooth;
+        // Niño o bebé: los ojos a esa proporción de la altura que tendrían de adulto, siguiendo a la cabeza sin retraso
+        const float eyeUnits = headPos.y * kUnitsPerMeter + app.heightOffset;
+        app.crouchView = app.poseDrop * app.viewScale + eyeUnits * (1.0f - app.viewScale);
     }
 
     // Girar alrededor de la cabeza (no del centro de la zona de juego): se recoloca al jugador para que la
@@ -2216,12 +2220,22 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         app.player[1] -= head[1] - app.player[1];
         stageToWorld(app, headPos, head);
         app.headToPlayer = false;
+        if (app.sittingDown) app.seatPlace = true;
+    }
+    // Sentado en un mueble: los ojos, donde los deja la postura de ese asiento (el sitio del mueble es el del cuerpo)
+    if (app.sittingDown && app.seatPlace && app.bodyUp && app.body && app.body->seat) {
+        const float yaw = -app.cine.yaw, c = std::cos(yaw), sn = std::sin(yaw);
+        const float ex = app.body->seatEye[0] * app.viewScale, ey = app.body->seatEye[1] * app.viewScale;
+        app.player[0] += app.cine.pos[0] + c * ex - sn * ey - head[0];
+        app.player[1] += app.cine.pos[1] + sn * ex + c * ey - head[1];
+        stageToWorld(app, headPos, head);
+        app.seatPlace = false;
     }
     float offX = head[0] - app.player[0], offY = head[1] - app.player[1];
     if (app.exterior.active()) {
         // Exterior: hasta que llega la celda del jugador, se espera quieto (sin caer)
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
-        if (app.exterior.ready(body) && dt > 0) {
+        if (app.exterior.ready(body) && dt > 0 && !app.sittingDown) {
             float ground;
             if (app.exteriorSnap && app.exterior.groundHeight(body[0], body[1], 1e6f, -1e6f, ground)) {
                 app.player[2] = body[2] = ground;
@@ -2658,6 +2672,18 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
     stageToWorld(app, headPos, in.eye);
     in.headYaw = app.playerYaw + headYaw;
     in.feetZ = app.player[2];
+    in.scale = playerSize(app);
+    if (app.sittingDown && b.seat) {
+        in.seated = true;
+        std::memcpy(in.seatPos, app.cine.pos, sizeof(in.seatPos));
+        in.seatYaw = -app.cine.yaw;
+    }
+    // En el aire o nadando los pies cuelgan; si no, cada uno en su suelo
+    if (app.onGround && !app.swim.swimming)
+        in.ground = [&app](float x, float y, float top, float bottom, float& z) {
+            if (app.exterior.active()) return app.exterior.groundHeight(x, y, top, bottom, z);
+            return app.ready && app.loaded && app.loaded->collision.groundHeight(x, y, top, bottom, z);
+        };
     const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     for (int h = 0; h < 2; ++h) {
         XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
@@ -2705,10 +2731,6 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
     in.run = app.gait.runBlend();
     in.dt = dt;
     std::vector<f3::NifXform> world, pal;
-    if (app.bodySettle > 0) {
-        app.bodySettle -= dt;
-        app.bodyState.standEye = 0;  // si no, un niño recién crecido o encogido parecería agachado
-    }
     f3::posePlayerBody(b, app.bodyState, in, app.animTime, world);
     app.weaponShown = in.weaponDrawn && in.hand[1];
     if (app.weaponShown) app.weaponWorld = world[size_t(b.weaponBone)];
@@ -3007,7 +3029,7 @@ void rebuildBody(App& app) {
     app.body = body;
     app.bodyHeight = std::clamp(body->scale, 0.5f, 1.2f);
     app.bodyState = {};
-    app.bodySettle = 1.5f;
+    app.seatLoaded.clear();  // la postura del asiento va en el cuerpo: se vuelve a cargar
     app.bodyPalette.clear();
     app.weaponShown = false;
     app.bodyUp = false;
@@ -3116,7 +3138,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     ci.animTime = app.animTime;
     std::memcpy(ci.feet, app.player, sizeof(ci.feet));
     std::memcpy(ci.eye, app.player, sizeof(ci.eye));
-    ci.eye[2] += 120.0f * app.playerScale * app.bodyHeight;
+    ci.eye[2] += (app.bodyUp && app.body ? app.body->eyeHeight : 120.0f) * app.playerScale * app.bodyHeight;
     ci.weaponShown = app.weaponShown;
     ci.running = app.gait.running();
     ci.body = app.body.get();
@@ -3356,6 +3378,8 @@ void connectGame(App& app) {
         app.sittingDown = phase != f3::SitPhase::kNone;
         app.standArmed = false;
         app.standHold = 0;
+        app.seatKf = app.sittingDown ? clips.pose : "";
+        app.seatPlace = app.sittingDown;
         if (app.sittingDown) {
             app.player[2] = app.cine.pos[2];  // el suelo bajo el asiento (onMovePlayer lo ha subido a lo que pisa)
             app.velZ = 0;
@@ -3733,13 +3757,14 @@ void renderFrame(App& app) {
     headPos.y = (views[0].pose.position.y + views[1].pose.position.y) * 0.5f;
     headPos.z = (views[0].pose.position.z + views[1].pose.position.z) * 0.5f;
     float animBefore = app.animTime;
-    // Sentado: los ojos se suben a la altura de pie (~1,75 m) con la altura que tengan ahora
-    if (app.calibrateHeight && (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT)) {
-        const float kStandingEye = 1.75f;
-        app.heightOffset = app.seated ? std::max(0.0f, kStandingEye - headPos.y) * kUnitsPerMeter : 0.0f;
-        app.calibrateHeight = false;
-        LOGI("altura: ojos a %.2f m, %s, se suben %.2f m", headPos.y, app.seated ? "sentado" : "de pie",
-             app.heightOffset / kUnitsPerMeter);
+    if (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) {
+        const bool centered = app.recenterAt && fs.predictedDisplayTime >= app.recenterAt;
+        if (centered) app.recenterAt = 0, app.eyes.recenter(), app.seatPlace = app.sittingDown;
+        const float target = app.bodyUp && app.body ? app.body->eyeHeight : 120.0f, was = app.eyes.base();
+        app.heightOffset = app.eyes.update(headPos.y, std::min(app.frameDt, 0.1f), app.seated, target);
+        if (app.eyes.base() != was)
+            LOGI("altura: ojos erguido a %.2f m, %s%s, se suben %.2f m hasta %.0f unidades", app.eyes.base(),
+                 app.seated ? "sentado" : "de pie", centered ? ", vista centrada" : "", target / kUnitsPerMeter - app.eyes.base(), target);
     }
     updatePlayer(app, fs.predictedDisplayTime, headYaw, headPos);
     {

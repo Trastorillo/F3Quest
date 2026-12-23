@@ -109,7 +109,6 @@ Aimed pose(const PlayerBody& b, const float aim[3], const Posture& p, float kick
     if (pointing) in.grip[1] = in.thumb[1] = 1, in.index[1] = 0;
     else if (!in.weaponDrawn) in.grip[0] = in.grip[1] = 0.15f, in.index[1] = 0.35f, in.thumb[1] = 1;
     BodyPoseState st;
-    st.standEye = 120;
     posePlayerBody(b, st, in, 0, a.world);
     turn(g, aim, a.mando);
     if (!b.hasWeapon()) {  // mano vacía: del nudillo del índice a su última falange

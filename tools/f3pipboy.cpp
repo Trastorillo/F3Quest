@@ -488,7 +488,6 @@ int postures(const EsmFile& esm, const GameData& gd, const Wear& wear, const std
     for (const RealArm& a : kArms) {
         const ArmTruth t = realArm(a, b, rel);
         BodyPoseState st;
-        st.standEye = a.eyeHeight * kCm;
         std::vector<NifXform> world;
         BodyPoseInput in = t.in;
         in.weaponDrawn = b.hasWeapon();
@@ -633,7 +632,6 @@ int continuity(const EsmFile& esm, const GameData& gd) {
     if (!gazeWrist(gd, rel)) return 1;
     auto elbow = [&](const BodyPoseInput& in, V& wrist, V& right, V& normal) {
         BodyPoseState st;
-        st.standEye = 175 * kCm;
         std::vector<NifXform> w;
         posePlayerBody(b, st, in, 0, w);
         wrist = vec(w[size_t(b.hand[0])].t);
