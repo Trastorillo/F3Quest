@@ -583,6 +583,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
                 continue;
             }
             if (nif.skippedSkinned) out.diagnostics["formas con esqueleto omitidas en " + key] += nif.skippedSkinned;
+            nif.looseMass = nifLooseMass(bytes.data(), bytes.size());
             mi = addModel(std::move(nif), key);
             modelIndex[key] = mi;
             if (doorIdx >= 0 || base->type == fourcc("ACTI") || base->type == fourcc("TACT") || base->type == fourcc("FURN")) {

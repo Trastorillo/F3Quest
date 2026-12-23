@@ -43,6 +43,7 @@
 #include "world/esm_text.h"
 #include "world/facegen.h"
 #include "world/idle.h"
+#include "world/loose.h"
 #include "world/head_look.h"
 #include "video_vr.h"
 #include "title_menu_vr.h"
@@ -458,6 +459,11 @@ struct App {
     // De bebé la vista baja a esa proporción de la altura de los ojos, se anda más despacio y no se pinta el cuerpo.
     float playerScale = 1;
     bool toddler = false;
+    // Lo que se coge con la mano derecha (juguetes, botes...): lo que se mira de cerca o lo que toca la mano
+    f3::LooseObjects loose;
+    uint32_t aimedGrab = 0;
+    bool gripWas = false;
+    float rightHandRot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     XrTime lastTime = 0;
     float animTime = 0;   // reloj de las animaciones (s)
     // Efectos: los de la celda interior, los que se ven en este fotograma (también los de fuera) y su programa
@@ -871,6 +877,7 @@ void releaseCell(App& app) {
     app.palettes.clear();
     app.doorAnim.clear();
     app.fx.clear();
+    app.loose.clear();
     app.extras.clear();
     if (app.combatScene) app.combat.setScene(nullptr, nullptr);  // antes de soltar la escena
     app.combatScene = false;
@@ -1876,6 +1883,15 @@ float moveSpeed(App& app, float stick, float dt) {
     return v;
 }
 
+// Enseña lo que se mira de cerca: lo que se activa y, si no hay, lo que se puede coger con la mano
+void setAimed(App& app, uint32_t use, const float eye[3], float yaw) {
+    const uint32_t was = app.aimedGrab;
+    app.aimedGrab = app.game.active() && !app.loose.held()
+                        ? app.game.aimedGrab(eye, yaw, [&app](uint32_t id) { return app.loose.grabbable(id); }) : 0;
+    if (!use && app.aimedGrab && app.aimedGrab != was) haptic(app, 0.25f, 30);
+    app.game.setAim(use ? use : app.aimedGrab, !use);
+}
+
 void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
     XrActiveActionSet aas{app.actionSet, XR_NULL_PATH};
     XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO};
@@ -2119,7 +2135,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         app.aimedUsable = usable;
         {
             const f3::Door* door = app.exterior.door(aimed);
-            app.game.setAim(door ? door->refId : usable);
+            setAimed(app, door ? door->refId : usable, eye, app.playerYaw + headYaw);
         }
         bool pressed = usePressed;
         if (pressed && !app.useLatched && aimed.valid()) useExteriorDoor(app, aimed);
@@ -2149,7 +2165,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         app.aimedUsable = usable;
         if (aimed >= 0 && aimed != app.aimedDoor) haptic(app, 0.25f, 30);  // aviso suave: se puede usar
         app.aimedDoor = aimed;
-        app.game.setAim(aimed >= 0 ? app.loaded->scene.doors[size_t(aimed)].refId : usable);
+        setAimed(app, aimed >= 0 ? app.loaded->scene.doors[size_t(aimed)].refId : usable, eye, app.playerYaw + headYaw);
         bool pressed = usePressed;
         if (pressed && !app.useLatched && aimed >= 0) useDoor(app, app.loaded->scene.doors[size_t(aimed)]);
         else if (pressed && !app.useLatched && usable && app.game.activate(usable)) haptic(app, 0.5f, 60);
@@ -2473,7 +2489,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
                      XR_SUCCEEDED(xrLocateSpace(app.gripSpace[1], app.space, now, &loc)) && (loc.locationFlags & need) == need;
         if (rightValid) poseMatrix(loc.pose, rightHand);
         app.rightHandValid = rightValid;
-        if (rightValid) stageToWorld(app, loc.pose.position, app.rightHandPos);  // para agarrar a los muertos
+        if (rightValid) stageToWorld(app, loc.pose.position, app.rightHandPos), stageRotToWorld(app, loc.pose.orientation, app.rightHandRot);  // para agarrar
     }
     if (!app.bodyUp || !(app.ready || app.exterior.active()) || app.playerScale < 0.9f || beingBorn(app)) {
         // Sin cuerpo (tampoco de bebé: el de adulto no cabe bajo unos ojos tan bajos)
@@ -2938,13 +2954,29 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     ci.triggerBlocked = app.aimedDoor >= 0 || app.aimedUsable != 0;
     ci.reload = app.reloadHeld && !menus;
     ci.vats = app.vatsHeld && !menus;
-    // Grip derecho sin panel de por medio: agarra a un muerto y lo arrastra
+    // Grip derecho sin panel de por medio: coge lo que toca la mano; si no, agarra a un muerto y lo arrastra; y si
+    // tampoco, coge lo que se mira de cerca (los juguetes de CG01)
+    bool gripDown = false, gripEdge = false;
+    f3::LooseObjects::Hand hand;
+    f3::GameWorld* gw = app.game.world();
     {
         XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
         gi.action = app.grabAction;
         XrActionStateBoolean g{XR_TYPE_ACTION_STATE_BOOLEAN};
         xrGetActionStateBoolean(app.session, &gi, &g);
-        ci.grab = g.isActive && g.currentState && !menus && !app.pip.grabbing && app.playerScale >= 0.9f;
+        const bool grip = g.isActive && g.currentState;
+        gripDown = grip && !menus && !app.pip.grabbing;
+        gripEdge = gripDown && !app.gripWas && gw && gw->activationEnabled() && !app.game.movementLocked() && !app.video.active();
+        app.gripWas = grip;
+        hand.valid = app.rightHandValid;
+        std::memcpy(hand.pos, app.rightHandPos, sizeof(hand.pos));
+        std::memcpy(hand.rot, app.rightHandRot, sizeof(hand.rot));
+        if (!grip) app.loose.release();
+        if (gripEdge) {
+            const std::vector<uint32_t> can = gw->grabCandidates();
+            if (const uint32_t id = app.loose.nearest(can, hand); id && app.loose.grab(id, hand, can)) haptic(app, 0.4f, 50);
+        }
+        ci.grab = gripDown && !app.loose.held() && app.playerScale >= 0.9f;
         ci.handPose = app.rightHandValid;
         std::memcpy(ci.hand, app.rightHandPos, sizeof(ci.hand));
     }
@@ -2953,7 +2985,12 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     // también de niño: en la fiesta y en el examen está quitado; con la cucaracha y en el pasillo del examen, no
     if (f3::GameWorld* w = app.game.world())
         ci.fight = w->fightingEnabled();
+    if (app.loose.held()) ci.trigger = 0;  // con algo en la mano no se dispara
     app.combat.update(ci);
+    if (gripEdge && !app.loose.held() && !app.combat.combat()->grabbingBody() && app.aimedGrab &&
+        app.loose.grab(app.aimedGrab, hand, gw->grabCandidates()))
+        haptic(app, 0.4f, 50);
+    if (gw && !menus) app.loose.update(dt, hand, app.player[2]);
     if (!app.game.active()) app.combat.tickWithoutGame(dt);
 }
 
@@ -2978,6 +3015,49 @@ void connectExtras(App& app) {
     app.extras.makeTexture = [](const f3::Image& im) { return makeTexture(im); };
     app.extras.makeShape = [](const f3::CellScene& sc, size_t mi, size_t si) {
         return makeGpuShape(sc.models[mi].shapes[si], int(si), sc.modelRig[mi] >= 0, sc.shapeTexture[mi][si], sc.textures);
+    };
+    app.loose.place = [&app](uint32_t ref, const f3::NifModel*& model, const float*& m) {
+        f3::GameWorld* w = app.game.world();
+        if (!w || !w->enabled(ref)) return false;
+        if (app.extras.place(ref, model, m)) return true;
+        if (app.exterior.active()) return app.exterior.place(ref, model, m);
+        const int pi = app.ready ? placementOfRef(app, ref) : -1;
+        if (pi < 0) return false;
+        const f3::Placement& p = app.loaded->scene.placements[size_t(pi)];
+        if (p.hidden || p.actor) return false;
+        model = &app.loaded->scene.models[size_t(p.model)];
+        m = p.m;
+        return true;
+    };
+    app.loose.move = [&app](uint32_t ref, const float pos[3], const float rot[3]) {
+        if (app.extras.moveRef(ref, pos, rot)) return;
+        if (app.exterior.active()) {
+            app.exterior.moveRef(ref, pos, rot);
+            return;
+        }
+        const int pi = placementOfRef(app, ref);
+        if (pi < 0) return;
+        f3::Placement& p = app.loaded->scene.placements[size_t(pi)];
+        f3::movePlacement(p, pos, rot);
+        f3::relight(app.loaded->scene, p);
+    };
+    app.loose.unsolid = [&app](uint32_t ref) {
+        if (app.extras.setSolid(ref, false)) return;
+        if (app.exterior.active()) app.exterior.setSolid(ref, false);
+        else if (const int pi = placementOfRef(app, ref); pi >= 0) app.loaded->collision.setEnabled(pi, false);
+    };
+    app.loose.onGrab = [&app](uint32_t ref, bool on) {
+        LOGI("agarrar: %08X %s", ref, on ? "en la mano" : "suelto");
+        if (f3::GameWorld* w = app.game.world()) w->grabbed(ref, on);
+    };
+    app.loose.onRest = [&app](uint32_t ref, const float pos[3], const float rot[3]) {
+        LOGI("agarrar: %08X se queda en (%.0f, %.0f, %.0f)", ref, pos[0], pos[1], pos[2]);
+        if (f3::GameWorld* w = app.game.world()) w->leftAt(ref, pos, rot);
+    };
+    app.loose.gather = [&app](const float lo[3], const float hi[3], std::vector<f3::CollisionTri>& out) {
+        if (app.exterior.active()) app.exterior.trianglesIn(lo, hi, out);
+        else if (app.ready && app.loaded) app.loaded->collision.trianglesIn(lo, hi, out);
+        for (const auto& b : app.extras.batches()) b->collision.trianglesIn(lo, hi, out);
     };
     app.extras.onBatch = [&app](ExtraRefs::Batch& b, bool up) {
         if (!app.systemsUp) return;
@@ -3029,6 +3109,8 @@ void connectGame(App& app) {
         }
     };
     app.game.onMoveRef = [&app](uint32_t ref, const float pos[3], const float rot[3]) {
+        // Algo suelto que ya no está donde lo puso el juego (se cogió antes): su malla de choque sigue allí, no vale
+        if (app.loose.grabbable(ref)) app.loose.unsolid(ref);
         if (app.extras.moveRef(ref, pos, rot)) return;
         if (app.exterior.active()) {
             if (!app.exterior.moveRef(ref, pos, rot)) app.extras.want(ref);

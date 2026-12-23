@@ -1917,7 +1917,26 @@ bool ExteriorView::moveRef(uint32_t ref, const float pos[3], const float rot[3])
     float to[3] = {pos[0], pos[1], pos[2]}, ground;
     if (p.actor && groundHeight(pos[0], pos[1], pos[2] + 60, pos[2] - 400, ground)) to[2] = ground;
     f3::movePlacement(p, to, rot);
-    c->data->collision.setActors(c->data->scene);
+    if (p.actor) c->data->collision.setActors(c->data->scene);
+    return true;
+}
+
+bool ExteriorView::setSolid(uint32_t ref, bool on) {
+    int pi;
+    Cell* c = cellOfRef(ref, pi);
+    if (!c) return false;
+    c->data->collision.setEnabled(pi, on);
+    return true;
+}
+
+bool ExteriorView::place(uint32_t ref, const f3::NifModel*& model, const float*& m) {
+    int pi;
+    Cell* c = cellOfRef(ref, pi);
+    if (!c) return false;
+    const f3::Placement& p = c->data->scene.placements[size_t(pi)];
+    if (p.hidden || p.actor) return false;
+    model = &c->data->scene.models[size_t(p.model)];
+    m = p.m;
     return true;
 }
 

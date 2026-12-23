@@ -99,7 +99,10 @@ public:
     // eye: ojos del jugador con la altura de los pies; yaw: hacia dónde mira (como aimedDoor de main.cpp).
     uint32_t aimedUsable(const float eye[3], float yaw);
     void notify(const std::string& text);  // un aviso del motor, como los de la partida
-    void setAim(uint32_t ref);  // lo que se mira de cerca: se enseña su nombre (0: nada)
+    // Lo que se puede coger con la mano, igual. can: si su modelo tiene masa (LooseObjects::grabbable)
+    uint32_t aimedGrab(const float eye[3], float yaw, const std::function<bool(uint32_t)>& can);
+    // Lo que se mira de cerca: se enseña su nombre (0: nada). grab: se coge con el agarre, no se activa
+    void setAim(uint32_t ref, bool grab = false);
 
 private:
     struct Impl;

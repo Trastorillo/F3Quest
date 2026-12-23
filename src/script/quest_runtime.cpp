@@ -1,5 +1,7 @@
 #include "script/quest_runtime.h"
 
+#include "script/bytecode.h"
+
 #include <cstdio>
 
 #include "script/opcodes.h"
@@ -248,6 +250,19 @@ void QuestRuntime::runEffectScript(uint32_t instance, uint32_t scriptId, uint16_
 bool QuestRuntime::scriptHasBlock(uint32_t scriptId, uint16_t blockType) {
     const ScriptCode* sc = script(scriptId);
     return sc && hasBlock(*sc, blockType);
+}
+
+bool QuestRuntime::scriptBlockEmpty(uint32_t scriptId, uint16_t blockType) {
+    const ScriptCode* sc = script(scriptId);
+    std::vector<Statement> all;
+    if (!sc || !parseStatements(sc->code, all, nullptr)) return false;
+    bool found = false;
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (all[i].op != kOpBegin || all[i].len < 2 || (uint16_t(all[i].data[0]) | uint16_t(all[i].data[1] << 8)) != blockType) continue;
+        if (i + 1 >= all.size() || all[i + 1].op != kOpEnd) return false;
+        found = true;
+    }
+    return found;
 }
 
 void QuestRuntime::runResultScript(const ScriptCode& sc, uint32_t self, const std::string& what) {

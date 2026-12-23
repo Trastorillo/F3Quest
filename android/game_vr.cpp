@@ -389,7 +389,7 @@ struct GameVr::Impl : public f3::GameView {
     void drawAim() {
         aimCanvas.resize(kAimW, kAimH);
         if (aimText.empty()) return;
-        std::string t = vrtext::plain("A: " + aimText).substr(0, size_t(kAimW / 12 - 2));
+        std::string t = vrtext::plain(aimText).substr(0, size_t(kAimW / 12 - 2));
         const int w = int(t.size()) * 12 + 20, x = (kAimW - w) / 2;
         aimCanvas.fill(x, 0, x + w, kAimH, kPaper);
         aimCanvas.text(x + 10, 8, t, kInk);
@@ -494,23 +494,20 @@ bool GameVr::activate(uint32_t ref) {
     return handled;
 }
 
-uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
-    if (!d->world || !d->world->activationEnabled()) return 0;
-    float fx = -std::sin(yaw), fy = std::cos(yaw);
+// La referencia más centrada en la mirada (±29°), a menos de ~1,6 m
+static uint32_t mostCentered(f3::GameWorld& w, const std::vector<uint32_t>& all, const float eye[3], float yaw,
+                             const std::function<bool(uint32_t)>* can) {
+    const float fx = -std::sin(yaw), fy = std::cos(yaw);
     uint32_t best = 0;
-    float bestCos = std::cos(0.5f);  // ±29°
-    std::vector<uint32_t> all = d->world->usables();
-    // Los personajes: se les habla
-    for (uint32_t id : d->world->actorsInPlayerCell())
-        if (d->world->enabled(id) && !d->world->isCreature(id) && !d->world->hostile(id, f3::kHookPlayerRef) && !d->world->combatHooks().isDead(id)) all.push_back(id);
+    float bestCos = std::cos(0.5f);
     for (uint32_t id : all) {
         float p[3];
-        if (!d->world->refPos(id, p)) continue;
+        if (!w.refPos(id, p)) continue;
         float vx = p[0] - eye[0], vy = p[1] - eye[1], vz = p[2] - eye[2];
         float dist = std::sqrt(vx * vx + vy * vy);
         if (dist > 110.0f || vz < -80.0f || vz > 150.0f) continue;
         float cosA = dist < 1.0f ? 1.0f : (vx * fx + vy * fy) / dist;
-        if (cosA > bestCos) {
+        if (cosA > bestCos && (!can || (*can)(id))) {
             bestCos = cosA;
             best = id;
         }
@@ -518,9 +515,22 @@ uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
     return best;
 }
 
-void GameVr::setAim(uint32_t ref) {
+uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
+    if (!d->world || !d->world->activationEnabled()) return 0;
+    std::vector<uint32_t> all = d->world->usables();
+    // Los personajes: se les habla
+    for (uint32_t id : d->world->actorsInPlayerCell())
+        if (d->world->enabled(id) && !d->world->isCreature(id) && !d->world->hostile(id, f3::kHookPlayerRef) && !d->world->combatHooks().isDead(id)) all.push_back(id);
+    return mostCentered(*d->world, all, eye, yaw, nullptr);
+}
+
+uint32_t GameVr::aimedGrab(const float eye[3], float yaw, const std::function<bool(uint32_t)>& can) {
+    return d->world && d->world->activationEnabled() ? mostCentered(*d->world, d->world->grabCandidates(), eye, yaw, &can) : 0;
+}
+
+void GameVr::setAim(uint32_t ref, bool grab) {
     Impl& s = *d;
-    std::string t = ref && s.world && !s.world->menuOpen() ? s.world->useText(ref) : std::string();
+    std::string t = ref && s.world && !s.world->menuOpen() ? grab ? "Agarre derecho: " + s.world->grabText(ref) : "A: " + s.world->useText(ref) : std::string();
     if (ref == s.aim && t == s.aimText) return;
     s.aim = ref;
     s.aimText = t;

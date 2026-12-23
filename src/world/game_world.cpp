@@ -1021,6 +1021,8 @@ void GameWorld::itemNotice(const char* verb, uint32_t item, int n) {
 std::string GameWorld::expandText(const std::string& s) const {
     if (s.find('&') == std::string::npos) return s;
     std::string out = s;
+    // El original agarra con una tecla y suelta con la misma; aquí se suelta al abrir la mano
+    if (const size_t at = out.find("&sUActnGrab; again"); at != std::string::npos) out.replace(at, 18, "suelta el agarre derecho");
     const std::pair<const char*, std::string> keys[] = {
         {"&PCName;", playerName_.empty() ? std::string("Habitante del Refugio") : playerName_},
         {"&PCSex;", female_ ? "Mujer" : "Hombre"},
@@ -1622,6 +1624,7 @@ void GameWorld::combatEnded(uint32_t id) {
 
 void GameWorld::grabbed(uint32_t id, bool grab) {
     RefState* s = ref(id);
+    if (s) log("  el jugador " + std::string(grab ? "agarra " : "suelta ") + name(id));
     if (s && s->script) rt_.runObjectScript(id, s->script, grab ? kBlockOnGrab : kBlockOnRelease, QuestRuntime::kPlayerRef);
 }
 
@@ -1860,7 +1863,8 @@ std::string GameWorld::useText(uint32_t id) {
                 for (const SubRecord& r : subs)
                     if (r.type == fourcc("FULL")) what = utf8(r.data, r.size), verb = "Ir a";
         }
-    } else if (isContainer(id)) verb = "Abrir";
+    } else if (grabOnly(id)) return grabText(id);
+    else if (isContainer(id)) verb = "Abrir";
     else if (isItem(id)) verb = "Coger";
     else if (s->baseType == fourcc("FURN")) verb = "Sentarse:";
     else if (s->baseType == fourcc("ACTI") && drinkWaterOf(s->base)) verb = "Beber:";
@@ -1887,7 +1891,7 @@ std::vector<uint32_t> GameWorld::usables() {
     for (uint32_t id : scripted_) {
         RefState* s = ref(id);
         if (s && s->enabled && here(*s) && !s->actor && !s->trigger && s->baseType != fourcc("DOOR") &&
-            !s->parentOnly && hasActivate(id))
+            !s->parentOnly && hasActivate(id) && !grabOnly(id))
             out.push_back(id);
     }
     // Terminales, muebles (sentarse), objetos, contenedores y muertos se usan sin guion
@@ -1900,6 +1904,33 @@ std::vector<uint32_t> GameWorld::usables() {
             out.push_back(id);
     }
     return out;
+}
+
+std::string GameWorld::grabText(uint32_t id) {
+    const std::string what = refName(id);
+    return what.empty() ? "Agarrar" : "Agarrar " + what;
+}
+
+bool GameWorld::grabOnly(uint32_t id) {
+    const RefState* s = ref(id);
+    return s && s->baseType == fourcc("ACTI") && s->script && rt_.scriptBlockEmpty(s->script, kBlockOnActivate) &&
+           (rt_.scriptHasBlock(s->script, kBlockOnGrab) || rt_.scriptHasBlock(s->script, kBlockOnRelease));
+}
+
+std::vector<uint32_t> GameWorld::grabCandidates() {
+    std::vector<uint32_t> out;
+    for (uint32_t id : hereRefs_) {
+        const RefState* s = ref(id);
+        if (s && s->enabled && here(*s) && !s->actor && !s->trigger && (s->baseType == fourcc("ACTI") || isItem(id))) out.push_back(id);
+    }
+    return out;
+}
+
+void GameWorld::leftAt(uint32_t id, const float pos[3], const float rot[3]) {
+    RefState* s = ref(id);
+    if (!s) return;
+    std::memcpy(s->pos, pos, sizeof(s->pos));
+    std::memcpy(s->rot, rot, sizeof(s->rot));
 }
 
 std::vector<uint32_t> GameWorld::triggers() const {
