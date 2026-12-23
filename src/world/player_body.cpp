@@ -646,6 +646,81 @@ bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why)
     return loaded == wanted;
 }
 
+namespace {
+// Radianes por falange: abierto (un poco curvado, como una mano relajada) y cerrado (~95° el dedo entero). kCurlArmed: lo
+// que cierran con un arma los tres dedos que la agarran
+constexpr float kCurlOpen = 0.08f, kCurlClosed = 0.55f, kCurlArmed = 0.9f;
+
+// Armas que son una malla con esqueleto (los puños de pinchos): traen su propia mano, que sobra porque ya está la del
+// jugador, y una pieza para cada mano. Se queda la de la derecha, rígida en el espacio de su hueso. Devuelve ese hueso
+// ("" si no hay formas con piel).
+std::string rigidFromSkin(NifModel& m) {
+    std::string hold;
+    std::vector<NifShape> keep;
+    for (NifShape& sh : m.shapes) {
+        if (!sh.skinned) { keep.push_back(std::move(sh)); continue; }
+        if (lower(sh.diffuse).find("textures\\characters\\") != std::string::npos) continue;  // la mano
+        const NifSkin& sk = sh.skin;
+        const size_t nv = sh.rawPositions.size() / 3;
+        std::vector<int> main(nv, -1);  // hueso que más pesa en cada vértice
+        std::vector<size_t> count(sk.bones.size());
+        for (size_t v = 0; v < nv && v * 4 + 3 < sk.vBone.size(); ++v) {
+            float best = 0;
+            for (size_t k = 0; k < 4; ++k)
+                if (sk.vWeight[v * 4 + k] > best) best = sk.vWeight[v * 4 + k], main[v] = int(sk.vBone[v * 4 + k]);
+            if (main[v] >= 0 && size_t(main[v]) < count.size()) ++count[size_t(main[v])];
+        }
+        int bone = -1;
+        for (size_t i = 0; i < count.size(); ++i)
+            if (count[i] && lower(sk.bones[i]).rfind("bip01 r ", 0) == 0 && (bone < 0 || count[i] > count[size_t(bone)])) bone = int(i);
+        if (bone < 0 || (!hold.empty() && lower(hold) != lower(sk.bones[size_t(bone)]))) continue;
+        hold = sk.bones[size_t(bone)];
+        const auto right = [&](size_t v) { return v < nv && main[v] >= 0 && lower(sk.bones[size_t(main[v])]).rfind("bip01 r ", 0) == 0; };
+        // Solo los vértices de la derecha: los de la otra mano, además, contarían para la punta del arma
+        std::vector<int> to(nv, -1);
+        size_t n = 0;
+        for (size_t v = 0; v < nv; ++v)
+            if (right(v)) to[v] = int(n++);
+        const auto pick = [&](auto& a, size_t c) {
+            if (a.size() != nv * c) return;
+            for (size_t v = 0; v < nv; ++v)
+                if (to[v] >= 0)
+                    for (size_t k = 0; k < c; ++k) a[size_t(to[v]) * c + k] = a[v * c + k];
+            a.resize(n * c);
+        };
+        const NifXform toBone = sk.boneSkin[size_t(bone)];
+        sh.positions = sh.rawPositions;
+        if (sh.rawNormals.size() == nv * 3) sh.normals = sh.rawNormals;
+        for (size_t v = 0; v < nv; ++v) {
+            float o[3];
+            toBone.apply(&sh.positions[v * 3], o);
+            std::memcpy(&sh.positions[v * 3], o, sizeof(o));
+            if (sh.normals.size() != nv * 3) continue;
+            toBone.applyDir(&sh.normals[v * 3], o);
+            std::memcpy(&sh.normals[v * 3], o, sizeof(o));
+        }
+        pick(sh.positions, 3);
+        pick(sh.normals, 3);
+        pick(sh.uvs, 2);
+        pick(sh.colors, 4);
+        size_t w = 0;
+        for (size_t i = 0; i + 2 < sh.indices.size(); i += 3) {
+            const size_t t[3] = {sh.indices[i], sh.indices[i + 1], sh.indices[i + 2]};
+            if (!right(t[0]) || !right(t[1]) || !right(t[2])) continue;
+            for (size_t k = 0; k < 3; ++k) sh.indices[w++] = uint16_t(to[t[k]]);
+        }
+        sh.indices.resize(w);
+        sh.skinned = false;
+        sh.skin = {};
+        sh.rawPositions.clear();
+        sh.rawNormals.clear();
+        if (w) keep.push_back(std::move(sh));
+    }
+    m.shapes = std::move(keep);
+    return hold;
+}
+}  // namespace
+
 bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::string& edid, PlayerBody& b,
                       std::string* why) {
     b.weapon = {};
@@ -674,7 +749,8 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
         b.weapon = {};
         return false;
     }
-    // Fuera lo que no se ve en la mano: formas con esqueleto (no hay), sin geometría y piezas que solo salen al recargar
+    const std::string skinBone = rigidFromSkin(b.weapon);
+    // Fuera lo que no se ve en la mano: formas sin geometría y piezas que solo salen al recargar
     std::vector<NifShape> keep;
     for (NifShape& sh : b.weapon.shapes)
         if (!sh.positions.empty() && !sh.indices.empty() && !sh.startsHidden) keep.push_back(std::move(sh));
@@ -743,12 +819,29 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
                 rel = rest[size_t(b.hand[1])].inverse() * rest[size_t(n)] * hold.local;
             }
         }
+        // Las de malla con esqueleto van en el hueso de su piel (el dedo), no donde dice la animación
+        if (const int n = skinBone.empty() ? -1 : skel.findNode(skinBone); n >= 0) {
+            b.weaponHold = n;
+            keepHold(NifXform());
+            rel = rest[size_t(b.hand[1])].inverse() * rest[size_t(n)];
+        }
+        // De puño: se pega con los nudillos. Lo más lejano del servopuño es la boca por la que entra el brazo, en el codo
+        if (const int k = b.fingers[1][1][1]; ws.anim == kAnimHandToHand && k >= 0) {
+            (rest[size_t(b.hand[1])] * rel).inverse().apply(rest[size_t(k)].t, b.tip);
+            std::memcpy(b.muzzle, b.tip, sizeof(b.muzzle));
+        }
         std::memcpy(b.gripToHandWeapon, b.gripToHand[1], sizeof(b.gripToHandWeapon));
         // Apuntar (lanzar, V.A.T.S.) sigue siendo hacia donde apunta el mando: esa dirección, en el espacio del arma
         float weapR[9], weapT[9];
         mul(b.gripToHandWeapon, rel.r, weapR);
         transpose(weapR, weapT);
-        const V3 dir = norm(apply(weapT, V3{0, -std::sin(0.6f), -std::cos(0.6f)}));  // F, como abajo
+        V3 aim{0, -std::sin(0.6f), -std::cos(0.6f)};  // F, como abajo
+        if (!skinBone.empty()) {  // el dedo del que cuelga se cierra después: se descuenta ese giro
+            float curl[9];
+            rotAxis(V3{0, 1, 0}, -(kCurlOpen + (kCurlClosed - kCurlOpen) * kCurlArmed), curl);
+            aim = apply(curl, aim);
+        }
+        const V3 dir = norm(apply(weapT, aim));
         std::memcpy(b.barrel, &dir, sizeof(b.barrel));
         return true;
     }
@@ -881,8 +974,6 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
     } else {
         rigWorld(b.rig, t, act);
     }
-    // Radianes por falange: abierto (un poco curvado, como una mano relajada) y cerrado (~95° el dedo entero)
-    const float kCurlOpen = 0.08f, kCurlClosed = 0.55f;
     const float kThumbOpen = 0.0f, kThumbClosed = 0.45f;
     NifXform root;
     float c = std::cos(st.yaw), s = std::sin(st.yaw);
@@ -1038,7 +1129,7 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         for (int f = 0; f < 4; ++f) {
             // Con el arma, los otros tres dedos la agarran siempre y el índice va al gatillo
             float amount = std::clamp(f == 0 ? (armed ? 0.3f + 0.5f * in.index[h] : in.index[h])
-                                             : (armed ? 0.9f : in.grip[h]), 0.0f, 1.0f);
+                                             : (armed ? kCurlArmed : in.grip[h]), 0.0f, 1.0f);
             rotAxis(axis, kCurlOpen + (kCurlClosed - kCurlOpen) * amount, curl);
             for (int seg = 0; seg < 3; ++seg) {
                 int n = b.fingers[h][f][seg];
@@ -1070,7 +1161,16 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         NifXform rel;
         std::memcpy(rel.r, b.holdToWeapon, sizeof(rel.r));
         std::memcpy(rel.t, b.holdToWeapon + 9, sizeof(rel.t));
-        act[size_t(b.weaponBone)] = act[size_t(b.weaponHold)] * rel;
+        NifXform& w = act[size_t(b.weaponBone)];
+        w = act[size_t(b.weaponHold)] * rel;
+        // Con el brazo estirado (ver arriba) la muñeca se separa del antebrazo: lo que cuelga de él (el servopuño) va con
+        // ella, o se quedaría atrás y asomaría la mano entera
+        const int F = b.fore[1], H = b.hand[1];
+        if (skel.nodes[size_t(b.weaponHold)].parent == F && b.weaponHold != H && skel.nodes[size_t(H)].parent == F) {
+            float wrist[3];
+            act[size_t(F)].apply(local[size_t(H)].t, wrist);
+            for (int k = 0; k < 3; ++k) w.t[k] += act[size_t(H)].t[k] - wrist[k];
+        }
     }
 
     world.resize(act.size());
