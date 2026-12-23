@@ -281,6 +281,9 @@ public:
     // Dónde lo vio u oyó por última vez (lo busca allí)
     bool lastKnown(uint32_t actor, float out[3]) const;
     static const char* detectionName(int level);
+    // A quién nota el jugador (la brújula), del más cercano al más lejano. Se repasa a uno por fotograma
+    struct Sensed { uint32_t ref = 0; float pos[3] = {0, 0, 0}; float dist = 0; bool hostile = false; };
+    std::vector<Sensed> sensed() const;
 
     // --- Para pintar
     // Pose del esqueleto (espacio del actor) de una colocación que lleva el combate. false: la de siempre.
@@ -591,6 +594,9 @@ private:
     float prevFeet_[3] = {0, 0, 0};
     bool havePrevFeet_ = false, exterior_ = false;
     int playerDetect_ = 0;
+    std::set<uint32_t> sensed_;
+    size_t senseNext_ = 0;
+    bool playerSenses(const Combatant& a) const;
     // Para los guiones (GetFriendHit, GetAttacked, GetLastPlayerAction, IsFacingUp/IsLeftUp)
     std::map<uint32_t, int> friendHits_;
     std::set<uint32_t> attacked_;

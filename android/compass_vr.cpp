@@ -1,0 +1,161 @@
+#include "compass_vr.h"
+
+#include <android/log.h>
+
+#include <cmath>
+#include <string>
+
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "f3quest", __VA_ARGS__)
+
+namespace {
+
+constexpr int kStride = 8;  // x, y, u, v, color y opacidad
+
+const char* kVs = R"(#version 300 es
+precision highp float;
+layout(location=0) in vec4 aPosUv;
+layout(location=1) in vec4 aColor;
+uniform mat4 uMvp;
+out highp vec2 vUv;
+out mediump vec4 vColor;
+void main() {
+    vUv = aPosUv.zw;
+    vColor = aColor;
+    gl_Position = uMvp * vec4(aPosUv.xy, 0.0, 1.0);
+})";
+const char* kFs = R"(#version 300 es
+precision mediump float;
+in highp vec2 vUv;
+in mediump vec4 vColor;
+uniform sampler2D uTex;
+out vec4 o;
+void main() { o = texture(uTex, vUv) * vColor; })";
+
+GLuint compile(GLenum type, const char* src) {
+    GLuint s = glCreateShader(type);
+    glShaderSource(s, 1, &src, nullptr);
+    glCompileShader(s);
+    GLint ok = 0;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[512];
+        glGetShaderInfoLog(s, sizeof log, nullptr, log);
+        LOGE("brújula: %s", log);
+    }
+    return s;
+}
+
+void mul(const float a[16], const float b[16], float out[16]) {
+    for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r) {
+            float v = 0;
+            for (int k = 0; k < 4; ++k) v += a[k * 4 + r] * b[c * 4 + k];
+            out[c * 4 + r] = v;
+        }
+}
+
+// El lienzo de los ojos es lineal (sRGB por hardware)
+float linear(float c) {
+    c /= 255;
+    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+}  // namespace
+
+bool CompassVr::init(const f3::GameData& data) {
+    tried_ = true;
+    auto v = std::make_unique<f3::CompassView>(data);
+    std::string why;
+    if (!v->load(&why)) {
+        LOGE("brújula: %s", why.c_str());
+        return false;
+    }
+    program_ = glCreateProgram();
+    const GLuint vs = compile(GL_VERTEX_SHADER, kVs), fs = compile(GL_FRAGMENT_SHADER, kFs);
+    glAttachShader(program_, vs);
+    glAttachShader(program_, fs);
+    glLinkProgram(program_);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    GLint ok = 0;
+    glGetProgramiv(program_, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        LOGE("brújula: no enlaza");
+        return false;
+    }
+    uMvp_ = glGetUniformLocation(program_, "uMvp");
+    uTex_ = glGetUniformLocation(program_, "uTex");
+    glGenVertexArrays(1, &vao_);
+    glBindVertexArray(vao_);
+    glGenBuffers(1, &vbo_);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, kStride * 4, (void*)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, kStride * 4, (void*)16);
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    const f3::Image& a = v->atlas();
+    glGenTextures(1, &tex_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tex_);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, a.width, a.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, a.rgba.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    view_ = std::move(v);
+    return true;
+}
+
+void CompassVr::update(float dt, f3::GameWorld* world, f3::CharacterSystem* cs, const f3::CombatWorld* combat, const f3::GameData* data,
+                       bool clear, const float head[16], const float me[3], float yaw) {
+    count_ = 0;
+    if (off || !f3::kCompass.enabled || !clear || !world || !data) {
+        compass_.refresh();  // al volver, lo de ese momento
+        return;
+    }
+    const f3::CompassInfo& info = compass_.update(dt, *world, cs, combat);
+    if (!info.shown || (!view_ && (tried_ || !init(*data)))) return;
+    view_->build(info, me, yaw, quads_);
+    float main[3], alt[3];
+    for (int i = 0; i < 3; ++i) main[i] = linear(f3::CompassView::kMain[i]), alt[i] = linear(f3::CompassView::kAlt[i]);
+    verts_.clear();
+    for (const f3::CompassQuad& q : quads_) {
+        const float* c = q.alt ? alt : main;
+        const float a = q.alpha * f3::kCompass.alpha;
+        for (int i : {0, 1, 2, 0, 2, 3}) {
+            const bool r = i == 1 || i == 2, b = i >= 2;
+            const float v[kStride] = {q.x + (r ? q.w : 0), q.y + (b ? q.h : 0), r ? q.u1 : q.u0, b ? q.v1 : q.v0, c[0], c[1], c[2], a};
+            verts_.insert(verts_.end(), v, v + kStride);
+        }
+    }
+    count_ = GLsizei(verts_.size() / kStride);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(verts_.size() * sizeof(float)), verts_.data(), GL_STREAM_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    float place[16];
+    f3::compassToHead(place);
+    mul(head, place, model_);
+}
+
+void CompassVr::draw(const float viewProj[16]) const {
+    if (!count_) return;
+    float mvp[16];
+    mul(viewProj, model_, mvp);
+    glUseProgram(program_);
+    glUniformMatrix4fv(uMvp_, 1, GL_FALSE, mvp);
+    glUniform1i(uTex_, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tex_);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBindVertexArray(vao_);
+    glDrawArrays(GL_TRIANGLES, 0, count_);
+    glBindVertexArray(0);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+}

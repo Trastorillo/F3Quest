@@ -140,6 +140,11 @@ void CombatWorld::updateDetection(float dt) {
     std::memcpy(prevFeet_, input_.feet, sizeof(prevFeet_));
     havePrevFeet_ = haveInput_;
     if (!haveInput_) return;
+    if (!actors_.empty()) {
+        const Combatant& a = actors_[senseNext_++ % actors_.size()];
+        if (playerSenses(a)) sensed_.insert(a.ref);
+        else sensed_.erase(a.ref);
+    }
     detectTimer_ += dt;
     const bool round = detectTimer_ >= kThinkEvery;
     if (round) {
@@ -201,6 +206,40 @@ void CombatWorld::updateDetection(float dt) {
     }
     // El indicador: el peor de los que le son hostiles (perdido cuenta como atención)
     playerDetect_ = top;
+}
+
+// Lo que nota el jugador. El juego usa aquí la misma fórmula que para los demás, con el jugador de observador, pero sus
+// números no se conocen enteros: esta es la nuestra de detectScore (la parte de la Percepción y la distancia). A quien no
+// tiene a la vista lo nota a un tercio de esa distancia. Mira a todos lados: la brújula ya solo enseña lo de delante.
+bool CombatWorld::playerSenses(const Combatant& a) const {
+    if (a.off || a.state == Combatant::kDead || a.ashed) return false;
+    auto g = [&](const char* name, double def) { return float(query ? query->gameSetting(name, def) : def); };
+    const float per = query ? float(query->actorValue(kHookPlayerRef, av::Perception)) : 5;
+    const float maxD = g("fSneakMaxDistance", 2500) * (exterior_ ? g("fSneakExteriorDistanceMult", 2) : 1.0f);
+    const float reach = maxD * std::clamp(1 - 45 / (60 + 6 * per), 0.0f, 1.0f);  // Percepción 1: 32 %; 5: 50 %; 10: 62 %
+    const float dx = input_.feet[0] - a.pos[0], dy = input_.feet[1] - a.pos[1], dz = input_.feet[2] - a.pos[2];
+    const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (d > reach) return false;
+    if (d < reach / 3) return true;
+    float e[3];
+    eyeOf(a, e);
+    return clearLine(input_.eye, e);
+}
+
+std::vector<CombatWorld::Sensed> CombatWorld::sensed() const {
+    std::vector<Sensed> out;
+    for (const Combatant& a : actors_) {
+        if (!sensed_.count(a.ref) || a.off || a.state == Combatant::kDead) continue;
+        Sensed s;
+        s.ref = a.ref;
+        std::memcpy(s.pos, a.pos, sizeof(s.pos));
+        s.dist = std::hypot(a.pos[0] - input_.feet[0], a.pos[1] - input_.feet[1]);
+        const auto f = fighting_.find(a.ref);
+        s.hostile = hostileTo(a, kHookPlayerRef) || (f != fighting_.end() && f->second == kHookPlayerRef);
+        out.push_back(s);
+    }
+    std::sort(out.begin(), out.end(), [](const Sensed& x, const Sensed& y) { return x.dist < y.dist; });
+    return out;
 }
 
 const char* CombatWorld::detectionName(int level) {

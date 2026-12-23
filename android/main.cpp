@@ -52,6 +52,7 @@
 #include "frustum.h"
 #include "gpu_shape.h"
 #include "combat_vr.h"
+#include "compass_vr.h"
 #include "game_vr.h"
 #include "pipboy.h"
 #include "race_menu.h"
@@ -344,6 +345,7 @@ struct App {
     // fichero "sin_exposicion" en Android/data/io.f3quest/files
     f3::AutoExposure exposure;
     bool exposureOff = false;
+    CompassVr compass;                               // brújula del visor (world/compass.h: sitio y tamaño)
     int exposureFrame = 0;
     float frameDt = 0;
     float exposureDt = 0, emissiveMult = 1, imgTarget = 0, imgAdapt = 0.3f;
@@ -732,6 +734,10 @@ std::vector<std::pair<std::string, std::string>> saveListAtStart(App& app) {
         app.exposureOff = f != nullptr;
         if (f) std::fclose(f);
         LOGI("exposición automática: %s", app.exposureOff ? "quitada" : "puesta");
+        // La brújula, igual, con "sin_brujula"
+        f = std::fopen((std::string(ext) + "/sin_brujula").c_str(), "rb");
+        app.compass.off = f != nullptr;
+        if (f) std::fclose(f);
     }
     app.game.setSaveDir(saveDir(app));
     return app.game.saveList();
@@ -3425,6 +3431,23 @@ void renderFrame(App& app) {
         head.position = headPos;
         app.video.update(head, app.videoSkip);
     }
+    {
+        // Brújula: mirando con la cabeza, y sin nada delante (menús, V.A.T.S., título, vídeos, editor de cara)
+        XrPosef head = views[0].pose;
+        head.position = headPos;
+        float m[16], me[3], front[3];
+        poseMatrix(head, m);
+        stageToWorld(app, headPos, me);
+        stageToWorld(app, {headPos.x - m[8], headPos.y - m[9], headPos.z - m[10]}, front);
+        // Mirando casi a plomo el rumbo sale de lo alto de la cabeza
+        if (std::hypot(m[8], m[10]) < 0.2f) {
+            const float s = m[9] > 0 ? 1.0f : -1.0f;  // mirando abajo, lo alto de la cabeza cae hacia delante
+            stageToWorld(app, {headPos.x + s * m[4], headPos.y, headPos.z + s * m[6]}, front);
+        }
+        const bool clear = app.systemsUp && !menuInFront(app) && !app.pip.open && !app.cine.on;
+        app.compass.update(app.animTime - animBefore, app.game.world(), app.character.get(), app.systemsUp ? app.combat.combat() : nullptr,
+                           app.gameData.get(), clear, m, me, std::atan2(front[0] - me[0], front[1] - me[1]));
+    }
     updateCine(app, headYaw, headPos);
     {
         // El menú de un bebé (libro S.P.E.C.I.A.L.) va delante de la cabeza: no tiene antebrazo donde ponerlo
@@ -3526,6 +3549,7 @@ void renderFrame(App& app) {
                 bool ext = app.exterior.active();
                 Mat4 eyeVp = projection(views[e].fov, ext ? 0.1f : 0.05f, ext ? f3x::ExteriorView::kFarMeters : 400.0f) *
                              viewFromPose(views[e].pose);
+                app.compass.draw(eyeVp.m);  // antes del fundido: también la tapa
                 drawFade(app);
                 pipboyDraw(app.pip, eyeVp.m);
                 app.game.draw(eyeVp.m);
