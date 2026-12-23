@@ -90,7 +90,7 @@ void draw(vrtext::Canvas& c, const std::string& title, const std::string& text,
         if (s.first > 0) arrow(c, kW / 2, top - 8, true);
         if (last + 1 < n) arrow(c, kW / 2, bottom + 1, false);
     }
-    std::string help = "STICK: ELEGIR   A O GATILLO: ACEPTAR";
+    std::string help = "STICK: SELECT   A OR TRIGGER: ACCEPT";
     if (s.pages > 1) help += "   < " + std::to_string(s.page + 1) + "/" + std::to_string(s.pages) + " >";
     c.text(14, y1 - 22, help, kInk);
 }

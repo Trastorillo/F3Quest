@@ -678,8 +678,8 @@ void StartMenuView::options(const State& s) {
     const bool any = on || s.page == Page::kSettings;
     MenuDoc::set(menu, "user5", any ? kTrue : kFalse);  // con mando: los botones, con su dibujo
     MenuDoc::set(doc_.find("main_back_button"), "_alpha", any ? 255.0f : 0.0f);
-    MenuDoc::set(doc_.find("main_defaults_button"), "string", utf8ToCp1252("Restablecer"));
-    MenuDoc::set(doc_.find("main_back_button"), "string", utf8ToCp1252("Atrás"));
+    MenuDoc::set(doc_.find("main_defaults_button"), "string", utf8ToCp1252("Defaults"));
+    MenuDoc::set(doc_.find("main_back_button"), "string", utf8ToCp1252("Back"));
     for (const char* n : {"main_defaults_button", "main_back_button"})
         if (MenuTile* b = doc_.find(n)) MenuDoc::set(b->find("xbox_button"), "_360controller", kTrue);
     if (!on) return;

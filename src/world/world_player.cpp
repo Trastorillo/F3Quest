@@ -181,7 +181,7 @@ void GameWorld::setMarker(bool worldMap, float x, float y) {
 std::string GameWorld::clock() {
     const double h = hour();
     char b[48];
-    std::snprintf(b, sizeof b, "%02d:%02d, día %d", int(h), int((h - std::floor(h)) * 60), int(daysPassed()) + 1);
+    std::snprintf(b, sizeof b, "%02d:%02d, day %d", int(h), int((h - std::floor(h)) * 60), int(daysPassed()) + 1);
     return b;
 }
 
@@ -253,7 +253,7 @@ bool GameWorld::tryTerminal(uint32_t id) {
     if (level < 0) return true;
     MessageBox m;
     m.kind = MessageBox::kNotification;
-    m.title = level > 100 ? "Hace falta la contraseña" : "Terminal bloqueado";
+    m.title = level > 100 ? "Password required" : "Terminal locked";
     if (level <= 100 && !hookMenu_) {
         hookMenu_ = true;
         const bool opened = hooks_.character->open(GameMenu::kHack, int(id), [this, id] {
@@ -388,7 +388,7 @@ uint32_t GameWorld::infoFor(uint32_t topic, uint32_t speaker, uint32_t target) {
 // El texto de una opción lleva delante la probabilidad
 std::string GameWorld::challengeTag(const DialogInfo& in) {
     const int c = speechChance(in);
-    return c < 0 ? std::string() : "[Conversación " + std::to_string(c) + " %] ";
+    return c < 0 ? std::string() : "[Speech " + std::to_string(c) + "%] ";
 }
 
 // El jugador ha elegido un tema: si es un reto y sale mal, contesta con la frase de fracaso. true: ya está dicha

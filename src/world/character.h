@@ -129,6 +129,10 @@ public:
         std::function<void()> settings;  // Ajustes, delante de la pausa (que sigue abierta)
     } saves;
 
+    // Palabras de los terminales: el texto de menus\falloutdict.txt (lo pone la vista) y las de un largo dado
+    void setDictionary(const std::vector<uint8_t>& text);
+    std::vector<std::string> words(size_t letters) const;
+
     // Geometría que toca una caja, de donde está el jugador (para el mapa local): la pone la vista
     std::function<void(const float lo[3], const float hi[3], std::vector<CollisionTri>& out)> sceneTriangles;
 
@@ -275,6 +279,7 @@ private:
     };
     Actor& actor(uint32_t ref, uint32_t base = 0);
     void notice(const std::string& s) { notices_.push_back(s); }
+    std::set<std::string> dictionary_;
     void trace(const std::string& s) { if (log) log(s); }
     void outfitChanged(uint32_t ref) { if (ref == kPlayerRef) bodyDirty_ = true; dirtyMagic_.insert(ref); }
     bool allowed(const std::vector<Condition>& c, uint32_t ref, uint32_t target = 0);

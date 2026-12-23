@@ -10,7 +10,7 @@
 namespace {
 
 constexpr int kW = f3::MenuDoc::kW, kH = f3::MenuDoc::kH;
-constexpr const char* kLabels[6] = {"Continuar", "Nueva", "Cargar", "Ajustes", "Créditos", "Salir"};
+constexpr const char* kLabels[6] = {"Continue", "New", "Load", "Settings", "Credits", "Quit"};
 constexpr double kLogoSeconds = 3, kSlideSeconds = 10;
 
 double nowSeconds() {
@@ -86,7 +86,7 @@ std::vector<int> TitleMenuVr::mainItems() const {
 std::vector<std::string> TitleMenuVr::categories() const {
     std::vector<std::string> out;
     for (int i = 0; i < int(f3::OptionsPage::kCount); ++i) out.push_back(f3::optionsPageName(f3::OptionsPage(i)));
-    if (!inGame_) out.push_back("Datos");  // la pantalla 2D donde se elige la carpeta Data: hay que salir de las gafas
+    if (!inGame_) out.push_back("Data");  // la pantalla 2D donde se elige la carpeta Data: hay que salir de las gafas
     return out;
 }
 

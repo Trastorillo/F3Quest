@@ -2,7 +2,7 @@
 // jugador. Lo pinta android/race_menu (en las gafas) y lo prueba "f3info caraeditor" en el PC.
 //
 // Filas: raza, sexo, cara (media de la raza o al azar), pelo, color del pelo, barba, ojos y, por grupos, los
-// controles con nombre de facegen\si.ctl (forma de la cara, asimetría y tono de la piel), con su nombre en español.
+// controles con nombre de facegen\si.ctl (forma de la cara, asimetría y tono de la piel), con el nombre que traen.
 // Los colores de pelo son los que llevan los NPC del juego (HCLR), agrupados. Con el stick: arriba y abajo eligen
 // fila, izquierda y derecha cambian el valor. "Hecho" termina.
 #pragma once
@@ -76,8 +76,6 @@ struct HairTone {
     int npcs = 0;  // cuántos NPC lo llevan
 };
 const std::vector<HairTone>& hairTones(const EsmFile& esm);
-// Nombre en español de un control de facegen\si.ctl ("Nose - short / long" -> "Nariz - corta / larga")
-std::string spanishControlName(const std::string& name);
 
 // ShowRaceMenu sin pantalla (f3info partida en el PC): se cierra en el acto (o a los hold s). Si preset > 0, el jugador sale con
 // una cara al azar (la de esa fila "Cara"); si no, con la que ya tenía.

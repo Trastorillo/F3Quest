@@ -1,6 +1,6 @@
 // Arranque y menú de inicio en las gafas: los rótulos de las compañías y options\\start_menu.xml, con las fuentes, las
 // texturas y la música de la copia del jugador (src/world/menu_tiles.h los lee y los pinta). Del motor solo son las
-// palabras de las opciones, en español: en el juego vienen del ejecutable, no de los datos.
+// palabras de las opciones, en inglés: en el juego vienen del ejecutable, no de los datos.
 #pragma once
 #include <GLES3/gl3.h>
 #include <openxr/openxr.h>

@@ -146,17 +146,17 @@ int main(int argc, char** argv) {
         s.page = StartMenuView::Page::kLogo;
         shot("logo0", s); s.logo = 1; shot("logo1", s); s.logo = 2; shot("logo2", s);
         s.page = StartMenuView::Page::kMain;
-        s.items = {"Continuar", "Nueva", "Cargar", "Ajustes", "Cr\xC3\xA9" "ditos", "Salir"};
+        s.items = {"Continue", "New", "Load", "Settings", "Credits", "Quit"};
         shot("menu", s);
         s.page = StartMenuView::Page::kLoad; s.slide = 3; s.selected = 1;
-        s.items = {"Refugio 101 N1 20/12 15:00", "Megat\xC3\xB3n, se\xC3\xB1" "al N4 19/12 22:10"};
+        s.items = {"Vault 101 LVL 1 20/12 15:00", "Megaton LVL 4 19/12 22:10"};
         shot("cargar", s);
         // Ajustes, con los valores de fábrica y cada apartado
         s = {};
-        s.items = {"Continuar", "Nueva", "Cargar", "Ajustes", "Cr\xC3\xA9" "ditos", "Salir"};
+        s.items = {"Continue", "New", "Load", "Settings", "Credits", "Quit"};
         s.settingsItem = 3;
         for (int p = 0; p < int(OptionsPage::kCount); ++p) s.categories.push_back(optionsPageName(OptionsPage(p)));
-        s.categories.push_back("Datos");
+        s.categories.push_back("Data");
         s.page = StartMenuView::Page::kSettings;
         shot("ajustes", s);
         s.page = StartMenuView::Page::kOptions;

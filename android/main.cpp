@@ -1315,15 +1315,15 @@ bool initXr(App& app) {
     // Controles: stick izquierdo para andar, derecho para girar
     XrActionSetCreateInfo as{XR_TYPE_ACTION_SET_CREATE_INFO};
     std::strcpy(as.actionSetName, "juego");
-    std::strcpy(as.localizedActionSetName, "Juego");
+    std::strcpy(as.localizedActionSetName, "Game");
     xrCreateActionSet(app.instance, &as, &app.actionSet);
     XrActionCreateInfo ac{XR_TYPE_ACTION_CREATE_INFO};
     ac.actionType = XR_ACTION_TYPE_VECTOR2F_INPUT;
     std::strcpy(ac.actionName, "andar");
-    std::strcpy(ac.localizedActionName, "Andar");
+    std::strcpy(ac.localizedActionName, "Move");
     xrCreateAction(app.actionSet, &ac, &app.moveAction);
     std::strcpy(ac.actionName, "girar");
-    std::strcpy(ac.localizedActionName, "Girar");
+    std::strcpy(ac.localizedActionName, "Turn");
     xrCreateAction(app.actionSet, &ac, &app.turnAction);
     // Activar (puertas): A, como en la consola. Saltar: B. Disparar: gatillo derecho.
     xrStringToPath(app.instance, "/user/hand/right", &app.rightHand);
@@ -1331,16 +1331,16 @@ bool initXr(App& app) {
     xrStringToPath(app.instance, "/user/hand/right", &app.handPath[1]);
     ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
     std::strcpy(ac.actionName, "usar");
-    std::strcpy(ac.localizedActionName, "Activar");
+    std::strcpy(ac.localizedActionName, "Activate");
     xrCreateAction(app.actionSet, &ac, &app.useAction);
     std::strcpy(ac.actionName, "saltar");
-    std::strcpy(ac.localizedActionName, "Saltar");
+    std::strcpy(ac.localizedActionName, "Jump");
     xrCreateAction(app.actionSet, &ac, &app.jumpAction);
     std::strcpy(ac.actionName, "disparar");
-    std::strcpy(ac.localizedActionName, "Disparar");
+    std::strcpy(ac.localizedActionName, "Fire");
     xrCreateAction(app.actionSet, &ac, &app.fireAction);
     std::strcpy(ac.actionName, "agacharse");
-    std::strcpy(ac.localizedActionName, "Agacharse");
+    std::strcpy(ac.localizedActionName, "Sneak");
     xrCreateAction(app.actionSet, &ac, &app.crouchAction);
     std::strcpy(ac.actionName, "vats");
     std::strcpy(ac.localizedActionName, "V.A.T.S.");
@@ -1349,17 +1349,17 @@ bool initXr(App& app) {
     ac.countSubactionPaths = 2;
     ac.subactionPaths = app.handPath;
     std::strcpy(ac.actionName, "vibrar");
-    std::strcpy(ac.localizedActionName, "Vibrar");
+    std::strcpy(ac.localizedActionName, "Vibrate");
     xrCreateAction(app.actionSet, &ac, &app.hapticAction);
     ac.countSubactionPaths = 1;
     ac.subactionPaths = &app.rightHand;
     ac.actionType = XR_ACTION_TYPE_POSE_INPUT;
     std::strcpy(ac.actionName, "apuntar");
-    std::strcpy(ac.localizedActionName, "Apuntar");
+    std::strcpy(ac.localizedActionName, "Aim");
     xrCreateAction(app.actionSet, &ac, &app.aimAction);
     ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
     std::strcpy(ac.actionName, "correr");
-    std::strcpy(ac.localizedActionName, "Correr o andar");
+    std::strcpy(ac.localizedActionName, "Run or walk");
     xrCreateAction(app.actionSet, &ac, &app.runAction);
     XrPath rightAim, bClick, rightStickClick;
     xrStringToPath(app.instance, "/user/hand/right/input/thumbstick/click", &rightStickClick);
@@ -1390,13 +1390,13 @@ bool initXr(App& app) {
     ac.countSubactionPaths = 2;
     ac.subactionPaths = app.handPath;
     std::strcpy(ac.actionName, "manos");
-    std::strcpy(ac.localizedActionName, "Manos");
+    std::strcpy(ac.localizedActionName, "Hands");
     xrCreateAction(app.actionSet, &ac, &app.handPoseAction);
     ac.countSubactionPaths = 0;
     ac.subactionPaths = nullptr;
     ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
     std::strcpy(ac.actionName, "agarrar");
-    std::strcpy(ac.localizedActionName, "Agarrar");
+    std::strcpy(ac.localizedActionName, "Grab");
     xrCreateAction(app.actionSet, &ac, &app.grabAction);
     {
         // Dedos: acciones con las dos manos como subacción
@@ -1404,17 +1404,17 @@ bool initXr(App& app) {
         ac.subactionPaths = app.handPath;
         ac.actionType = XR_ACTION_TYPE_FLOAT_INPUT;
         std::strcpy(ac.actionName, "dedo_indice");
-        std::strcpy(ac.localizedActionName, "Dedo índice");
+        std::strcpy(ac.localizedActionName, "Index finger");
         xrCreateAction(app.actionSet, &ac, &app.fingerIndexAction);
         std::strcpy(ac.actionName, "dedos_grip");
-        std::strcpy(ac.localizedActionName, "Dedos del grip");
+        std::strcpy(ac.localizedActionName, "Grip fingers");
         xrCreateAction(app.actionSet, &ac, &app.fingerGripAction);
         ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
         std::strcpy(ac.actionName, "dedo_indice_toque");
-        std::strcpy(ac.localizedActionName, "Índice en el gatillo");
+        std::strcpy(ac.localizedActionName, "Index on trigger");
         xrCreateAction(app.actionSet, &ac, &app.fingerIndexTouchAction);
         std::strcpy(ac.actionName, "pulgar_toque");
-        std::strcpy(ac.localizedActionName, "Pulgar en los botones");
+        std::strcpy(ac.localizedActionName, "Thumb on buttons");
         xrCreateAction(app.actionSet, &ac, &app.fingerThumbAction);
         ac.countSubactionPaths = 0;
         ac.subactionPaths = nullptr;
@@ -1954,7 +1954,7 @@ void readClicks(App& app, float dt) {
         haptic(app, 0.4f, 50);
         LOGI("correr: %s", app.clicks.run ? "sí" : "no");
         if (app.clicks.run && (app.tooHeavy = overEncumbered(app))) {
-            app.game.notify("Llevas demasiado peso y no puedes correr");
+            app.game.notify("You are overencumbered and cannot run!");
             app.heavySaid = true;
         }
     }
@@ -1993,7 +1993,7 @@ float moveSpeed(App& app, float stick, float dt) {
         in.overEncumbered = app.tooHeavy;
     }
     const float v = app.gait.update(in);
-    if (app.gait.blockedByWeight() && !app.heavySaid) app.game.notify("Llevas demasiado peso y no puedes correr");
+    if (app.gait.blockedByWeight() && !app.heavySaid) app.game.notify("You are overencumbered and cannot run!");
     app.heavySaid = app.gait.blockedByWeight() || (app.heavySaid && app.tooHeavy);
     return v;
 }
@@ -2846,6 +2846,7 @@ void initSystems(App& app) {
     std::string err;
     if (!app.character->load(&err)) LOGE("personaje: %s", err.c_str());
     app.character->log = [](const std::string& l) { F3LOG_ONLY("personaje: %s", l.c_str()); };
+    if (std::vector<uint8_t> words; app.gameData->read("menus\\falloutdict.txt", words)) app.character->setDictionary(words);
     app.combat.init(app.esm, *app.gameData);
     app.bursts.connect(app.combat.combat()->bursts(), *app.gameData, makeTexture, makeGpuShape);
     app.combat.haptic = [&app](float a, float s) { haptic(app, a, int(s * 1000)); };

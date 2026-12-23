@@ -1078,7 +1078,7 @@ void GameWorld::itemNotice(const char* verb, uint32_t item, int n) {
     if (what.empty()) return;  // objetos sin nombre (de guion): no se avisa
     MessageBox m;
     m.kind = MessageBox::kNotification;
-    m.text = std::string(verb) + ": " + what + (n > 1 ? " (" + std::to_string(n) + ")" : "");
+    m.text = what + (n > 1 ? " (" + std::to_string(n) + ")" : "") + " " + verb;
     openMenu(m);
 }
 
@@ -1086,31 +1086,31 @@ std::string GameWorld::expandText(const std::string& s) const {
     if (s.find('&') == std::string::npos) return s;
     std::string out = s;
     // El original agarra con una tecla y suelta con la misma; aquí se suelta al abrir la mano
-    if (const size_t at = out.find("&sUActnGrab; again"); at != std::string::npos) out.replace(at, 18, "suelta el agarre derecho");
+    if (const size_t at = out.find("&sUActnGrab; again"); at != std::string::npos) out.replace(at, 18, "release the right grip");
     const std::pair<const char*, std::string> keys[] = {
-        {"&PCName;", playerName_.empty() ? std::string("Habitante del Refugio") : playerName_},
-        {"&PCSex;", female_ ? "Mujer" : "Hombre"},
+        {"&PCName;", playerName_.empty() ? std::string("Vault Dweller") : playerName_},
+        {"&PCSex;", female_ ? "Female" : "Male"},
     };
     for (const auto& [k, v] : keys)
         for (size_t at = 0; (at = out.find(k, at)) != std::string::npos; at += v.size()) out.replace(at, std::strlen(k), v);
-    // Los controles que nombran los avisos del juego: "&sUActnJump;" es la frase ("pulsa B") y "&-sUActnJump;" solo el
+    // Los controles que nombran los avisos del juego: "&sUActnJump;" es la frase ("push B") y "&-sUActnJump;" solo el
     // botón. Los de los mandos Touch (README, Controles)
     struct Control { const char* name; const char* phrase; const char* button; };
     static const Control kControls[] = {
-        {"sUActnJump", "pulsa B", "B"},
-        {"sUActnMenumode", "pulsa Y", "Y"},
-        {"sUActnRun", "pulsa el stick derecho", "stick derecho pulsado"},
-        {"sUActnForward", "empuja el stick izquierdo", "stick izquierdo"},
-        {"sUActnBack", "empuja el stick izquierdo", "stick izquierdo"},
-        {"sUActnSldleft", "empuja el stick izquierdo", "stick izquierdo"},
-        {"sUActnSldright", "empuja el stick izquierdo", "stick izquierdo"},
-        {"sUActnActivate", "pulsa A", "A"},
-        {"sUActnRdyitem", "pulsa X", "X"},
-        {"sUActnUse", "aprieta el gatillo derecho", "gatillo derecho"},
-        {"sUActnBlock", "apunta con el mando derecho", "mando derecho"},
-        {"sUActnVats", "aprieta el gatillo izquierdo", "gatillo izquierdo"},
-        {"sUActnCrouch", "pulsa el stick izquierdo", "stick izquierdo pulsado"},
-        {"sUActnGrab", "aprieta el agarre derecho", "agarre derecho"},
+        {"sUActnJump", "push B", "B"},
+        {"sUActnMenumode", "push Y", "Y"},
+        {"sUActnRun", "push in the right stick", "right stick click"},
+        {"sUActnForward", "push the left stick", "the left stick"},
+        {"sUActnBack", "push the left stick", "the left stick"},
+        {"sUActnSldleft", "push the left stick", "the left stick"},
+        {"sUActnSldright", "push the left stick", "the left stick"},
+        {"sUActnActivate", "push A", "A"},
+        {"sUActnRdyitem", "push X", "X"},
+        {"sUActnUse", "pull the right trigger", "the right trigger"},
+        {"sUActnBlock", "point the right controller", "the right controller"},
+        {"sUActnVats", "pull the left trigger", "the left trigger"},
+        {"sUActnCrouch", "push in the left stick", "left stick click"},
+        {"sUActnGrab", "squeeze the right grip", "the right grip"},
     };
     for (const Control& c : kControls)
         for (bool phrase : {true, false}) {
@@ -1378,7 +1378,7 @@ bool GameWorld::openTerminal(uint32_t ref, uint32_t term, const std::string& sho
             termItems_.push_back(std::move(it));
         }
     if (!shown.empty()) m.text = shown;
-    m.buttons.push_back("Salir");
+    m.buttons.push_back("Exit");
     log("  terminal " + name(term) + ": " + std::to_string(termItems_.size()) + " opciones");
     openMenu(m);
     return true;
@@ -1700,7 +1700,7 @@ bool GameWorld::openPipBoy() {
     return opened;
 }
 
-// Menú de un enchufe (editor de cara, libro...). Si el enchufe no lo tiene, un cartel con "Continuar".
+// Menú de un enchufe (editor de cara, libro...). Si el enchufe no lo tiene, un cartel con "Continue".
 void GameWorld::openHookMenu(GameMenu menu, int arg, const std::string& title, const std::string& text) {
     if (menu == GameMenu::kName && !hookMenu_) {
         hookMenu_ = true;
@@ -1737,7 +1737,7 @@ void GameWorld::openHookMenu(GameMenu menu, int arg, const std::string& title, c
     m.kind = MessageBox::kPlaceholder;
     m.title = title;
     m.text = text;
-    m.buttons.push_back("Continuar");
+    m.buttons.push_back("Continue");
     openMenu(m);
 }
 
@@ -1915,31 +1915,31 @@ std::string GameWorld::useText(uint32_t id) {
     RefState* s = ref(id);
     if (!s) return {};
     std::string what = refName(id);
-    const char* verb = "Usar";
-    if (s->actor) verb = isDead(id) ? "Registrar" : "Hablar con";
+    const char* verb = "Use";
+    if (s->actor) verb = isDead(id) ? "Search" : "Talk to";
     else if (s->baseType == fourcc("DOOR")) {
-        verb = s->open ? "Cerrar" : "Abrir";
+        verb = s->open ? "Close" : "Open";
         if (const RefState* to = s->teleport ? ref(s->teleport) : nullptr) {
             const Record* c = esm_.byFormId(to->cell);
             std::vector<SubRecord> subs;
             std::vector<uint8_t> scratch;
             if (c && esm_.subRecords(*c, subs, scratch))
                 for (const SubRecord& r : subs)
-                    if (r.type == fourcc("FULL")) what = utf8(r.data, r.size), verb = "Ir a";
+                    if (r.type == fourcc("FULL")) what = utf8(r.data, r.size), verb = "Go to";
         }
     } else if (grabOnly(id)) return grabText(id);
-    else if (isContainer(id)) verb = "Abrir";
-    else if (isItem(id)) verb = "Coger";
-    else if (s->baseType == fourcc("FURN")) verb = "Sentarse:";
-    else if (s->baseType == fourcc("ACTI") && drinkWaterOf(s->base)) verb = "Beber:";
-    else if (s->baseType == fourcc("ACTI") && what.empty()) verb = "Activar";
+    else if (isContainer(id)) verb = "Open";
+    else if (isItem(id)) verb = "Take";
+    else if (s->baseType == fourcc("FURN")) verb = "Sit:";
+    else if (s->baseType == fourcc("ACTI") && drinkWaterOf(s->base)) verb = "Drink:";
+    else if (s->baseType == fourcc("ACTI") && what.empty()) verb = "Activate";
     std::string out = std::string(verb) + (what.empty() ? "" : " " + what);
     if (isItem(id) && s->count > 1) out += " (" + std::to_string(s->count) + ")";
-    if (s->inaccessible) return (what.empty() ? "Puerta" : what) + " [inaccesible]";
+    if (s->inaccessible) return (what.empty() ? "Door" : what) + " [Inaccessible]";
     if (const RefState* k = ref(lockRef(id)); k->locked) {
         const int d = k->lockDiff;
-        out += d == 255 ? " [cerrado: falta la llave]"
-                        : std::string(" [cerrado: ") + (d >= 100 ? "muy difícil" : d >= 75 ? "difícil" : d >= 50 ? "normal" : d >= 25 ? "fácil" : "muy fácil") + "]";
+        out += d == 255 ? " [Locked: Requires Key]"
+                        : std::string(" [Locked: ") + (d >= 100 ? "Very Hard" : d >= 75 ? "Hard" : d >= 50 ? "Average" : d >= 25 ? "Easy" : "Very Easy") + "]";
     }
     return out;
 }
@@ -1972,7 +1972,7 @@ std::vector<uint32_t> GameWorld::usables() {
 
 std::string GameWorld::grabText(uint32_t id) {
     const std::string what = refName(id);
-    return what.empty() ? "Agarrar" : "Agarrar " + what;
+    return what.empty() ? "Grab" : "Grab " + what;
 }
 
 bool GameWorld::grabOnly(uint32_t id) {
@@ -2894,7 +2894,7 @@ bool GameWorld::openTopicMenu(uint32_t speaker) {
         conversation_ = 0;
         return false;
     }
-    std::string byeText = "Adios";
+    std::string byeText = "Goodbye";
     if (hasBye && db_.topics.count(bye) && !db_.topics.at(bye).name.empty()) {
         const std::string& n = db_.topics.at(bye).name;
         byeText = utf8(reinterpret_cast<const uint8_t*>(n.data()), n.size());
@@ -3065,7 +3065,7 @@ double GameWorld::call(const ScriptCall& c) {
     if (double v; callMore(f, c, t, T, v)) return v;
     // GetPlayerName no es una consulta: abre el menú del nombre (CG00 y la salida del Refugio)
     if (f == "GetPlayerName" || f == "ShowNameMenu") {
-        openHookMenu(GameMenu::kName, 0, "NOMBRE", "Aun no se puede escribir el nombre.");
+        openHookMenu(GameMenu::kName, 0, "NAME", "Names cannot be entered yet.");
         return 0;
     }
     if (f.rfind("Get", 0) == 0 || f.rfind("Is", 0) == 0 || f.rfind("Has", 0) == 0) {
@@ -3123,16 +3123,16 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "ShowRaceMenu") {
-        openHookMenu(GameMenu::kRace, int(argNum(c, 0)), "EDITOR DE CARA", "Aun no esta hecho: se queda la cara por defecto.");
+        openHookMenu(GameMenu::kRace, int(argNum(c, 0)), "FACE EDITOR", "Not available yet: keeping the default face.");
         return 0;
     }
     if (f == "ShowSPECIALBookMenu" || f == "Ssbmp") {
         // Ssbmp es el nombre corto: lo usa el libro de CG01, con los puntos que se reparten
-        openHookMenu(GameMenu::kSpecialBook, int(argNum(c, 0)), "S.P.E.C.I.A.L.", "Aun no esta hecho: todo a 5.");
+        openHookMenu(GameMenu::kSpecialBook, int(argNum(c, 0)), "S.P.E.C.I.A.L.", "Not available yet: everything at 5.");
         return 0;
     }
     if (f == "ShowTagSkillsMenu") {
-        openHookMenu(GameMenu::kTagSkills, 0, "HABILIDADES", "Aun no esta hecho.");
+        openHookMenu(GameMenu::kTagSkills, 0, "SKILLS", "Not available yet.");
         return 0;
     }
     if (f == "PlayBink") {
@@ -3148,9 +3148,9 @@ double GameWorld::call(const ScriptCall& c) {
             // Salto de tiempo ("1 year later"): el nombre del vídeo de título, en mayúsculas
             for (char& ch : v) ch = char(std::toupper(uint8_t(ch)));
             m.title = v;
-            m.text = "(Salto de tiempo. El video aun no se reproduce.)";
+            m.text = "(Time passes. The video cannot be played.)";
         }
-        m.buttons.push_back("Continuar");
+        m.buttons.push_back("Continue");
         openMenu(m);
         return 0;
     }
@@ -3240,7 +3240,7 @@ double GameWorld::call(const ScriptCall& c) {
     }
     if (f == "SetTagSkills") { 
         A.setTagSkills(int(argNum(c, 0)));
-        openHookMenu(GameMenu::kTagSkills, int(argNum(c, 0)), "HABILIDADES", "");
+        openHookMenu(GameMenu::kTagSkills, int(argNum(c, 0)), "SKILLS", "");
         return 0;
     }
     if (f == "SetPlayerTagSkill") { A.setPlayerTagSkill(int(argNum(c, 0))); return 0; }
@@ -3254,13 +3254,13 @@ double GameWorld::call(const ScriptCall& c) {
         if (f != "AddItem") A.setItemCondition(t, item, float(argNum(c, 2)) / 100);
         log("  " + name(t) + " recibe " + std::to_string(n) + " " + name(item));
         const bool silent = f == "AddItem" ? argNum(c, 2) != 0 : argNum(c, 3) != 0;
-        if (t == QuestRuntime::kPlayerRef && !silent) itemNotice("Recibes", item, n);
+        if (t == QuestRuntime::kPlayerRef && !silent) itemNotice("added", item, n);
         if (T && T->script) rt_.runObjectScript(t, T->script, kBlockOnAdd, item);
         return 0;
     }
     if (f == "RemoveItem") {
         A.removeItem(t, argForm(c, 0), std::max(1, int(argNum(c, 1))), argNum(c, 2) != 0);
-        if (t == QuestRuntime::kPlayerRef && argNum(c, 2) == 0) itemNotice("Pierdes", argForm(c, 0), std::max(1, int(argNum(c, 1))));
+        if (t == QuestRuntime::kPlayerRef && argNum(c, 2) == 0) itemNotice("removed", argForm(c, 0), std::max(1, int(argNum(c, 1))));
         return 0;
     }
     if (f == "RemoveAllItems") { A.removeAllItems(t, argForm(c, 0)); return 0; }
@@ -3421,7 +3421,7 @@ double GameWorld::call(const ScriptCall& c) {
                 if (uint32_t(o.index) == k.second && !o.text.empty()) {
                     MessageBox m;
                     m.kind = MessageBox::kNotification;
-                    m.title = "Objetivo";
+                    m.title = "Objective";
                     m.text = utf8(reinterpret_cast<const uint8_t*>(o.text.data()), o.text.size());
                     if (killUpdatesAt_ != time_) openMenu(m);  // KillQuestUpdates en este mismo momento: sin aviso
                 }

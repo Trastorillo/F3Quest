@@ -112,7 +112,7 @@ struct GameVr::Impl : public f3::GameView {
     void waitWrite() {
         if (!writing.valid()) return;
         const bool ok = writing.get();
-        notice(!ok ? "No se pudo guardar la partida" : writingAuto ? "Guardado automatico" : "Partida guardada");
+        notice(!ok ? "The game could not be saved" : writingAuto ? "Autosaved" : "Game saved");
     }
     void pollWrite() {
         if (writing.valid() && writing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) waitWrite();
@@ -140,14 +140,14 @@ struct GameVr::Impl : public f3::GameView {
         std::string err;
         if (!store.read(name, bytes, &err) || !world->loadGame(bytes, &err)) {
             GLOGE("partida: no se carga %s: %s", name.c_str(), err.c_str());
-            notice("No se pudo cargar la partida");
+            notice("The save could not be loaded");
             return false;
         }
         GLOGI("partida: se carga %s", name.c_str());
         subLeft = 0;
         subDirty = menuDirty = true;
         justLoaded = true;
-        notice("Partida cargada");
+        notice("Game loaded");
         return true;
     }
 
@@ -164,7 +164,7 @@ struct GameVr::Impl : public f3::GameView {
     int keyRow = 0, keyCol = 0;
     bool stickXLatched = false;
     static constexpr const char* kKeys[3] = {"ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ-' ."};
-    static constexpr const char* kWide[3] = {"BORRAR", "ESPACIO", "ACEPTAR"};
+    static constexpr const char* kWide[3] = {"DELETE", "SPACE", "ACCEPT"};
     bool askName(const std::string& now, std::function<void(const std::string&)> done) override {
         naming = true;
         nameText = now;
@@ -199,7 +199,7 @@ struct GameVr::Impl : public f3::GameView {
         menuCanvas.fill(0, 0, kMenuW, kMenuH, kMenuPaper);
         menuCanvas.fill(0, 0, kMenuW, 3, kInk);
         menuCanvas.fill(0, kMenuH - 3, kMenuW, kMenuH, kInk);
-        menuCanvas.text(14, 14, "TU NOMBRE", kName);
+        menuCanvas.text(14, 14, "YOUR NAME", kName);
         menuCanvas.fill(14, 44, kMenuW - 14, 74, kPaper);
         menuCanvas.text(22, 52, nameText + "_", kWhite);
         const int cw = (kMenuW - 28) / 10, top = 96, rh = 56;
@@ -219,7 +219,7 @@ struct GameVr::Impl : public f3::GameView {
             const std::string t = kWide[c];
             menuCanvas.text(x + ww / 2 - int(t.size()) * 6, y + 14, t, sel ? kMenuPaper : kInk);
         }
-        menuCanvas.text(14, kMenuH - 22, "STICK: MOVER   A O GATILLO: PULSAR", kInk);
+        menuCanvas.text(14, kMenuH - 22, "STICK: MOVE   A OR TRIGGER: PRESS", kInk);
     }
     bool subDirty = false, menuDirty = false, noteDirty = false;
     bool selectLatched = true, stickLatched = false;
@@ -237,7 +237,7 @@ struct GameVr::Impl : public f3::GameView {
         sneakCanvas.resize(kSneakW, kSneakH);
         if (level < 0) return;
         static const uint8_t kWarn[4] = {255, 200, 60, 255}, kDanger[4] = {255, 70, 50, 255};
-        const char* t = level >= 3 ? "[ PELIGRO ]" : level >= 1 ? "[ ATENCION ]" : "[ OCULTO ]";
+        const char* t = level >= 3 ? "[ DANGER ]" : level >= 1 ? "[ CAUTION ]" : "[ HIDDEN ]";
         const uint8_t* ink = level >= 3 ? kDanger : level >= 1 ? kWarn : hudInk;
         const int w = int(std::strlen(t)) * 12 + 20, x = (kSneakW - w) / 2;
         sneakCanvas.fill(x, 0, x + w, kSneakH, kPaper);
@@ -442,7 +442,7 @@ std::vector<std::pair<std::string, std::string>> GameVr::saveList() {
         std::tm tm{};
         localtime_r(&t, &tm);
         char b[48];
-        std::snprintf(b, sizeof b, " N%d %02d/%02d %02d:%02d", e.header.level, tm.tm_mday, tm.tm_mon + 1, tm.tm_hour, tm.tm_min);
+        std::snprintf(b, sizeof b, " LVL %d %02d/%02d %02d:%02d", e.header.level, tm.tm_mday, tm.tm_mon + 1, tm.tm_hour, tm.tm_min);
         out.push_back({e.name, (e.name.rfind("auto", 0) == 0 ? "(AUTO) " : "") + e.header.place + b});
     }
     return out;
@@ -461,7 +461,7 @@ void GameVr::askLoad(const std::string& name) {
 void GameVr::playerDied() {
     if (d->deathLeft > 0) return;
     d->deathLeft = 4;
-    d->notice("Has muerto");
+    d->notice("You have died");
 }
 
 bool GameVr::crossDoor(uint32_t ref) {
@@ -547,7 +547,7 @@ uint32_t GameVr::aimedGrab(const float eye[3], float yaw, const std::function<bo
 
 void GameVr::setAim(uint32_t ref, bool grab) {
     Impl& s = *d;
-    std::string t = ref && s.world && !s.world->menuOpen() ? grab ? "Agarre derecho: " + s.world->grabText(ref) : "A: " + s.world->useText(ref) : std::string();
+    std::string t = ref && s.world && !s.world->menuOpen() ? grab ? "Right grip: " + s.world->grabText(ref) : "A: " + s.world->useText(ref) : std::string();
     if (ref == s.aim && t == s.aimText) return;
     s.aim = ref;
     s.aimText = t;

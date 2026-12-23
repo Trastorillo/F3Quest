@@ -1,6 +1,6 @@
 // Menús del jugador que llegan con el Yermo: subir de nivel, forzar cerraduras, piratear terminales, comerciar,
 // reparar, esperar y dormir, qué hacer con un objeto, y las páginas del Pip-Boy de mapa, radio, ventajas y efectos.
-// Son parte de CharacterMenus (char_menus.h). Los textos son nuestros; los nombres y descripciones, del ESM.
+// Son parte de CharacterMenus (char_menus.h). Los textos, en inglés como el juego; los nombres y descripciones, del ESM.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -17,13 +17,15 @@ namespace {
 
 std::string pad(int v) { return std::to_string(v); }
 
-// Palabras para las contraseñas, por dificultad (5 a 9 letras). Son nuestras.
+// Contraseñas de los terminales: de cuántas letras son según la dificultad. Las palabras salen de menus\falloutdict.txt,
+// la lista del propio juego (CharacterSystem::setDictionary); si la copia no la trae, estas, que son nuestras.
+constexpr size_t kWordLength[5] = {5, 6, 7, 8, 9};
 const std::vector<std::vector<const char*>> kWords = {
-    {"ARENA", "BARCO", "CABLE", "DATOS", "FUSIL", "GRANO", "HIELO", "LINEA", "METAL", "NORTE", "PLOMO", "RADIO", "TUNEL", "VIGIA"},
-    {"ACCESO", "BOTIJO", "CODIGO", "DISCOS", "ESCALA", "FRENOS", "GALERA", "HELICE", "MOTORES", "PUENTE", "RELOJES", "SENDAS", "TIMBRE", "VALVULA"},
-    {"ALMACEN", "BATERIA", "CAMINOS", "DEPOSITO", "ESTACION", "FABRICA", "GRANERO", "LAMPARA", "MARTILLO", "PALANCA", "REFUGIO", "SOLDADO", "TORNILLO", "VENTANA"},
-    {"ARCHIVOS", "BARRERAS", "CALDERAS", "DESCARGA", "ELEVADOR", "FRONTERA", "GENERADO", "LADRILLO", "MEDICINA", "PATRULLA", "REACTIVO", "SUBSUELO", "TERMINAL", "VOLCADOS"},
-    {"AUTOMATAS", "CENTINELA", "CONTADORES", "DIRECTIVA", "ENGRANAJE", "FRECUENCIA", "HIDRAULICO", "LABERINTO", "MECANISMO", "PROTOCOLO", "RESERVADO", "SECUENCIA", "TRANSISTOR", "VIGILANCIA"},
+    {"CABLE", "METAL", "NORTH", "RADIO", "RIVER", "STEEL", "STONE", "TOWER", "TRAIN", "WATER"},
+    {"ACCESS", "BRIDGE", "BUNKER", "CARBON", "ENGINE", "MARKET", "REPAIR", "SIGNAL", "TUNNEL", "WINDOW"},
+    {"BATTERY", "BARRIER", "CENTRAL", "FACTORY", "MACHINE", "OUTPOST", "REACTOR", "SOLDIER", "STATION", "VILLAGE"},
+    {"ELEVATOR", "FRONTIER", "HOSPITAL", "MEDICINE", "MOUNTAIN", "MILITARY", "PROTOCOL", "RAILROAD", "SECURITY", "TERMINAL"},
+    {"AUTOMATIC", "CHEMISTRY", "COMMANDER", "DIRECTIVE", "EQUIPMENT", "FREQUENCY", "GENERATOR", "HYDRAULIC", "MECHANISM", "RADIATION"},
 };
 
 int alike(const std::string& a, const std::string& b) {
@@ -61,15 +63,15 @@ bool CharacterMenus::openLock(uint32_t ref) {
     if (!w) return false;
     const int level = w->lockLevel(ref) <= 1 ? 0 : w->lockLevel(ref);
     if (w->jammed(ref) && cs_.perkValue(entry::RetryLock, 0) <= 0) {
-        cs_.tell("La cerradura está rota");
+        cs_.tell("The lock is broken");
         return false;
     }
     if (cs_.getAV(CharacterSystem::kPlayerRef, av::Lockpick) < level) {
-        cs_.tell("Cerradura: hace falta " + pad(level) + " de " + cs_.statsDb().name(av::Lockpick));
+        cs_.tell("Lock: requires " + cs_.statsDb().name(av::Lockpick) + " " + pad(level));
         return false;
     }
     if (!cs_.playerInventory().count(CharacterSystem::kLockpick)) {
-        cs_.tell("No tienes con qué forzarla");
+        cs_.tell("You have no bobby pins");
         return false;
     }
     start(kLockpick, ref);
@@ -87,18 +89,16 @@ bool CharacterMenus::openHack(uint32_t ref) {
     if (level < 0 || level > 100) return false;
     if (w->jammed(ref) && cs_.perkValue(entry::RetryTerminal, 0) <= 0) return false;
     if (cs_.getAV(CharacterSystem::kPlayerRef, av::Science) < level) {
-        cs_.tell("Terminal: hace falta " + pad(level) + " de " + cs_.statsDb().name(av::Science));
+        cs_.tell("Terminal: requires " + cs_.statsDb().name(av::Science) + " " + pad(level));
         return false;
     }
     start(kHack, ref);
     level_ = level;
     tries_ = 4;
     // Todas las palabras, del mismo largo
-    std::vector<std::string> all;
-    const std::vector<const char*>& group = kWords[size_t(std::clamp(level / 25, 0, 4))];
-    const size_t len = std::string(group.front()).size();
-    for (const char* p : group)
-        if (std::string(p).size() == len) all.push_back(p);
+    const size_t grade = size_t(std::clamp(level / 25, 0, 4));
+    std::vector<std::string> all = cs_.words(kWordLength[grade]);
+    if (all.size() < 12) all.assign(kWords[grade].begin(), kWords[grade].end());
     for (size_t i = all.size(); i > 1; --i) std::swap(all[i - 1], all[size_t(cs_.random() * double(i)) % i]);
     // Cuanta más Ciencia sobre, menos palabras
     const double over = cs_.getAV(CharacterSystem::kPlayerRef, av::Science) - level;
@@ -192,7 +192,7 @@ bool CharacterMenus::inputPlayer(MenuInput in, const Row* row) {
             tried_.insert(row->index);
             if (--tries_ <= 0) {
                 if (w && cs_.perkValue(entry::RetryTerminal, 0) <= 0) w->terminalDone(ref, false);
-                cs_.tell("Terminal bloqueado");
+                cs_.tell("Terminal locked");
                 cs_.closeMenu();
             }
             return true;
@@ -284,7 +284,7 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
         if (!row || (!ok && !alt)) return false;
         if (row->kind == kRowCondition && alt && row->index == 0) {  // elegir qué se cura: se empieza por lo peor
             if (!aid("Stimpak")) {
-                cs_.tell("No te queda ninguno");
+                cs_.tell("You have none left");
                 return true;
             }
             ActorStats& p = cs_.player();
@@ -300,7 +300,7 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
             const char* what = ok && row->index == 0 ? "Stimpak" : ok && row->index == 1 ? "RadAway" : alt && row->index == 1 ? "RadX" : nullptr;
             if (!what) return true;
             if (const uint32_t form = aid(what)) cs_.useItem(form);
-            else cs_.tell("No te queda ninguno");
+            else cs_.tell("You have none left");
             return true;
         }
         if (ok && sub != kSubGeneral) reading_ = true, scroll_ = 0;  // descripción larga
@@ -323,7 +323,7 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
             }
             {
                 std::string why;
-                if (!row->index) cs_.tell("Aún no has estado allí");
+                if (!row->index) cs_.tell("You haven't discovered this location");
                 else if (!w->canFastTravel(&why)) cs_.tell(why);
                 else travel_ = row->id;  // la segunda pulsación lo confirma
             }
@@ -379,7 +379,7 @@ bool CharacterMenus::inputLimb(MenuInput in) {
         case MenuInput::Accept: {
             const int a = av::PerceptionCondition + limb_;
             if (cs_.player().get(a) >= cs_.player().permanent(a)) {
-                cs_.tell("Ahí no te hace falta");
+                cs_.tell("That limb doesn't need healing");
                 return true;
             }
             if (const uint32_t form = aid("Stimpak")) cs_.useItem(form, a);
@@ -449,7 +449,7 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
             WorldServices* w = world();
             std::string why;
             if (w && w->canWait(&why)) openWait(false);
-            else cs_.tell(why.empty() ? "Ahora no puedes esperar" : why);
+            else cs_.tell(why.empty() ? "You cannot wait right now" : why);
             break;
         }
         case kRowPosture:
@@ -514,7 +514,7 @@ void CharacterMenus::inputLock(MenuInput in, const Row* row) {
             if (w) w->lockPicked(container_);
         } else {
             if (w) w->lockBroken(container_);
-            cs_.tell("La has roto");
+            cs_.tell("You broke the lock");
         }
         cs_.closeMenu();
         return;
@@ -523,7 +523,7 @@ void CharacterMenus::inputLock(MenuInput in, const Row* row) {
     const double sweet = 4 + std::max(0.0, skill - level_) * 0.12, d = std::abs(pin_ - target_);
     if (d <= sweet) {
         if (w) w->lockPicked(container_);
-        cs_.tell("Cerradura abierta");
+        cs_.tell("Lock picked");
         cs_.closeMenu();
         return;
     }
@@ -532,7 +532,7 @@ void CharacterMenus::inputLock(MenuInput in, const Row* row) {
     if (pinLife_ > 0) return;
     cs_.removeItem(CharacterSystem::kPlayerRef, CharacterSystem::kLockpick, 1, true);
     pinLife_ = 1;
-    cs_.tell("Se ha partido");
+    cs_.tell("Your bobby pin broke");
     if (!cs_.playerInventory().count(CharacterSystem::kLockpick)) cs_.closeMenu();
 }
 
@@ -547,43 +547,43 @@ bool CharacterMenus::buildPlayer(MenuScreen& s, std::vector<Row>* rows) const {
         s.title = in->name;
         const bool worn = cs_.playerInventory().equipped(item_);
         const bool wear = in->kind == ItemKind::Weapon || in->kind == ItemKind::Apparel;
-        MenuLine use{wear ? (worn ? "QUITARSELO" : "PONERSELO") : "USAR", ""};
+        MenuLine use{wear ? (worn ? "UNEQUIP" : "EQUIP") : "USE", ""};
         ADD_ROW(use, (Row{kRowItem, item_, 0}));
         if (cs_.canRepair(item_))
             for (uint32_t part : cs_.repairParts(item_)) {
                 const long now = std::lround(cs_.playerInventory().condition(item_) * 100), then = std::lround(cs_.repairResult(item_, part) * 100);
                 if (then <= now) continue;
-                MenuLine fix{part == item_ ? "REPARAR CON OTRO IGUAL" : "REPARAR CON " + cs_.formName(part),
+                MenuLine fix{part == item_ ? "REPAIR WITH ANOTHER" : "REPAIR WITH " + cs_.formName(part),
                              pad(int(now)) + "% > " + pad(int(then)) + "%"};
                 ADD_ROW(fix, (Row{kRowItem, part, 1}));
             }
         if (!in->quest) {
             const int have = cs_.playerInventory().count(item_);
-            MenuLine drop{"SOLTAR", have > 1 ? "< " + pad(std::min(dropCount_, have)) + " DE " + pad(have) + " >" : ""};
+            MenuLine drop{"DROP", have > 1 ? "< " + pad(std::min(dropCount_, have)) + " OF " + pad(have) + " >" : ""};
             ADD_ROW(drop, (Row{kRowItem, item_, 2}));
         }
-        s.footer = "A: ELEGIR   B: VOLVER";
+        s.footer = "A: SELECT   B: BACK";
         return true;
     }
     switch (kind_) {
         case kLevelUp: buildLevel(s, rows); return true;
         case kLockpick: {
-            s.title = "FORZAR LA CERRADURA";
+            s.title = "LOCKPICK";
             // Una regla con la ganzúa; debajo, cuánto ha girado la última vez
             std::string bar(31, '-');
             bar[size_t(pin_ * 30 / 180)] = '|';
             s.lines.push_back({bar, "", false});
-            s.lines.push_back({"GIRO", turned_ < 0 ? "" : pad(turned_) + "%", false});
-            s.lines.push_back({"GANZUA", pad(std::max(0, int(pinLife_ * 100))) + "%", false});
-            s.lines.push_back({"TE QUEDAN", pad(cs_.playerInventory().count(CharacterSystem::kLockpick)), false});
-            ADD_ROW((MenuLine{"GIRAR", ""}), (Row{kRowDone, 0, 0}));
-            ADD_ROW((MenuLine{"FORZARLA (SE PUEDE ROMPER)", ""}), (Row{kRowDone, 0, 1}));
-            s.info.push_back("Mueve la ganzúa y prueba a girar: cuanto más gira, más cerca estás.");
-            s.footer = "STICK: MOVER   A: GIRAR   B: DEJARLO";
+            s.lines.push_back({"TURN", turned_ < 0 ? "" : pad(turned_) + "%", false});
+            s.lines.push_back({"BOBBY PIN", pad(std::max(0, int(pinLife_ * 100))) + "%", false});
+            s.lines.push_back({"PINS LEFT", pad(cs_.playerInventory().count(CharacterSystem::kLockpick)), false});
+            ADD_ROW((MenuLine{"TURN LOCK", ""}), (Row{kRowDone, 0, 0}));
+            ADD_ROW((MenuLine{"FORCE LOCK (MAY BREAK IT)", ""}), (Row{kRowDone, 0, 1}));
+            s.info.push_back("Move the bobby pin and try the lock: the further it turns, the closer you are.");
+            s.footer = "STICK: MOVE  A: TURN  B: EXIT";
             return true;
         }
         case kHack: {
-            s.title = "CONTRASEÑA";
+            s.title = "PASSWORD";
             for (size_t i = 0; i < words_.size(); ++i) {
                 MenuLine l{words_[i], ""};
                 if (tried_.count(int(i))) {
@@ -592,13 +592,13 @@ bool CharacterMenus::buildPlayer(MenuScreen& s, std::vector<Row>* rows) const {
                 }
                 ADD_ROW(l, (Row{kRowDone, 0, int(i)}));
             }
-            s.info.push_back("Cada fallo dice cuántas letras están en su sitio.");
-            s.footer = "INTENTOS: " + pad(tries_) + "   A: PROBAR   B: DEJARLO";
+            s.info.push_back("Each miss tells you how many letters are in the right place.");
+            s.footer = "TRIES: " + pad(tries_) + "   A: TRY   B: EXIT";
             return true;
         }
         case kBarter: {
             s.title = cs_.formName(cs_.baseOf(container_));
-            s.tabs = {"COMPRAR", "VENDER"};
+            s.tabs = {"BUY", "SELL"};
             s.tab = side_;
             const Inventory& inv = side_ == 0 ? cs_.inventory(cs_.stockOf(container_)) : cs_.playerInventory();
             int k = 0;
@@ -612,13 +612,13 @@ bool CharacterMenus::buildPlayer(MenuScreen& s, std::vector<Row>* rows) const {
                 if (k++ == sel_) itemInfo(*in, &e, s.info);
                 ADD_ROW(l, (Row{kRowItem, e.form, 0}));
             }
-            if (s.lines.empty()) s.lines.push_back({"(NADA)", "", false});
-            s.footer = "CHAPAS: TU " + pad(cs_.playerInventory().count(CharacterSystem::kCaps)) + "  EL " +
+            if (s.lines.empty()) s.lines.push_back({"(NOTHING)", "", false});
+            s.footer = "CAPS: YOU " + pad(cs_.playerInventory().count(CharacterSystem::kCaps)) + "  THEM " +
                        pad(cs_.merchantCaps(container_));
             return true;
         }
         case kRepair: {
-            s.title = "REPARAR";
+            s.title = "REPAIR";
             for (const InvEntry& e : cs_.playerInventory().items()) {
                 const ItemInfo* in = cs_.items().item(e.form);
                 const int cost = in && in->playable ? cs_.repairCost(e.form, container_) : 0;
@@ -628,26 +628,26 @@ bool CharacterMenus::buildPlayer(MenuScreen& s, std::vector<Row>* rows) const {
                 l.value = pad(cost);
                 ADD_ROW(l, (Row{kRowItem, e.form, 0}));
             }
-            if (s.lines.empty()) s.lines.push_back({"(NADA QUE PUEDA ARREGLAR)", "", false});
-            s.info.push_back("Lo deja al " + pad(int(cs_.repairLimit(container_) * 100)) + "%");
-            s.footer = "CHAPAS: " + pad(cs_.playerInventory().count(CharacterSystem::kCaps)) + "  A: REPARAR  B: CERRAR";
+            if (s.lines.empty()) s.lines.push_back({"(NO ITEMS TO REPAIR)", "", false});
+            s.info.push_back("Repairs up to " + pad(int(cs_.repairLimit(container_) * 100)) + "%");
+            s.footer = "CAPS: " + pad(cs_.playerInventory().count(CharacterSystem::kCaps)) + " A: REPAIR B: EXIT";
             return true;
         }
         case kWait: {
-            s.title = sleeping_ ? "DORMIR" : "ESPERAR";
-            if (WorldServices* w = world()) s.lines.push_back({"SON LAS", w->clock(), false});
-            ADD_ROW((MenuLine{sleeping_ ? "DORMIR HASTA DENTRO DE" : "ESPERAR", "< " + pad(hours_) + " H >"}), (Row{kRowDone, 0, 0}));
-            if (sleeping_) s.info.push_back("Dormir cura la salud y las heridas.");
-            s.footer = "STICK: HORAS   A: EMPEZAR   B: CERRAR";
+            s.title = sleeping_ ? "SLEEP" : "WAIT";
+            if (WorldServices* w = world()) s.lines.push_back({"TIME", w->clock(), false});
+            ADD_ROW((MenuLine{sleeping_ ? "SLEEP FOR" : "WAIT FOR", "< " + pad(hours_) + " HR >"}), (Row{kRowDone, 0, 0}));
+            if (sleeping_) s.info.push_back("Sleeping restores your health and limbs.");
+            s.footer = "STICK: HOURS A: START B: BACK";
             return true;
         }
         case kDeath:
         case kPause: buildSaves(s, rows); return true;
         case kChoice: {
-            s.title = "¿QUÉ HACES?";
+            s.title = "WHAT DO YOU DO?";
             const std::vector<std::string> all = cs_.activationChoices();
             for (size_t i = 0; i < all.size(); ++i) ADD_ROW((MenuLine{all[i], ""}), (Row{kRowDone, 0, int(i)}));
-            s.footer = "A: ELEGIR   B: NADA";
+            s.footer = "A: SELECT   B: NOTHING";
             return true;
         }
         default: break;
@@ -659,32 +659,32 @@ bool CharacterMenus::buildPlayer(MenuScreen& s, std::vector<Row>* rows) const {
 
 void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     const bool dead = kind_ == kDeath;
-    s.title = dead ? "HAS MUERTO" : "PAUSA";
-    if (!dead) ADD_ROW((MenuLine{"CONTINUAR", ""}), (Row{kRowResume, 0, 0}));
-    if (!dead && cs_.saves.save) ADD_ROW((MenuLine{"GUARDAR LA PARTIDA", ""}), (Row{kRowSave, 0, 0}));
-    if (!dead && world()) ADD_ROW((MenuLine{"ESPERAR...", world()->clock()}), (Row{kRowWait, 0, 0}));
+    s.title = dead ? "YOU ARE DEAD" : "PAUSED";
+    if (!dead) ADD_ROW((MenuLine{"CONTINUE", ""}), (Row{kRowResume, 0, 0}));
+    if (!dead && cs_.saves.save) ADD_ROW((MenuLine{"SAVE GAME", ""}), (Row{kRowSave, 0, 0}));
+    if (!dead && world()) ADD_ROW((MenuLine{"WAIT...", world()->clock()}), (Row{kRowWait, 0, 0}));
     if (!dead && cs_.saves.toggleSeated)
-        ADD_ROW((MenuLine{"JUGAR", cs_.saves.seated && cs_.saves.seated() ? "SENTADO" : "DE PIE"}), (Row{kRowPosture, 0, 0}));
-    if (!dead && cs_.saves.settings) ADD_ROW((MenuLine{"AJUSTES", ""}), (Row{kRowSettings, 0, 0}));
+        ADD_ROW((MenuLine{"PLAY", cs_.saves.seated && cs_.saves.seated() ? "SEATED" : "STANDING"}), (Row{kRowPosture, 0, 0}));
+    if (!dead && cs_.saves.settings) ADD_ROW((MenuLine{"SETTINGS", ""}), (Row{kRowSettings, 0, 0}));
     std::vector<std::pair<std::string, std::string>> all;
     if (cs_.saves.list && cs_.saves.load) all = cs_.saves.list();
-    if (!all.empty()) s.lines.push_back({dead ? "CARGAR:" : "CARGAR UNA PARTIDA:", "", false});
+    if (!all.empty()) s.lines.push_back({dead ? "LOAD:" : "LOAD GAME:", "", false});
     for (size_t i = 0; i < all.size(); ++i) {
-        MenuLine l{all[i].second, i == 0 ? "ÚLTIMA" : ""};
+        MenuLine l{all[i].second, i == 0 ? "LATEST" : ""};
         l.indent = 1;
         ADD_ROW(l, (Row{kRowLoad, 0, int(i)}));
     }
     if (dead && all.empty()) {
-        s.lines.push_back({"NO HAY PARTIDAS GUARDADAS", "", false});
-        ADD_ROW((MenuLine{"SEGUIR AQUÍ", ""}), (Row{kRowRevive, 0, 0}));
+        s.lines.push_back({"NO SAVED GAMES", "", false});
+        ADD_ROW((MenuLine{"CONTINUE HERE", ""}), (Row{kRowRevive, 0, 0}));
     }
-    s.footer = dead ? "STICK: ELEGIR   A: ACEPTAR" : "STICK: ELEGIR   A: ACEPTAR   B: SEGUIR";
+    s.footer = dead ? "STICK: SELECT   A: ACCEPT" : "A: ACCEPT   B: RESUME";
 }
 
 void CharacterMenus::buildLevel(MenuScreen& s, std::vector<Row>* rows) const {
     StatsDb& db = cs_.statsDb();
     ActorStats& p = cs_.player();
-    s.title = "NIVEL " + pad(p.level() - cs_.pendingLevels() + 1);
+    s.title = "LEVEL " + pad(p.level() - cs_.pendingLevels() + 1);
     if (step_ == 0) {
         int k = 0;
         for (int a = av::Barter; a <= av::Unarmed; ++a) {
@@ -697,10 +697,10 @@ void CharacterMenus::buildLevel(MenuScreen& s, std::vector<Row>* rows) const {
                 if (std::string d = db.description(a); !d.empty()) s.info.push_back(d);
             ADD_ROW(l, (Row{kRowSkill, 0, a}));
         }
-        MenuLine done{"SEGUIR", ""};
+        MenuLine done{"CONTINUE", ""};
         done.dim = pointsLeft() != 0;
         ADD_ROW(done, (Row{kRowDone, 0, 0}));
-        s.footer = "PUNTOS: " + pad(pointsLeft()) + "   STICK: REPARTIR";
+        s.footer = "POINTS: " + pad(pointsLeft()) + "   STICK: ASSIGN";
         return;
     }
     int k = 0;
@@ -710,7 +710,7 @@ void CharacterMenus::buildLevel(MenuScreen& s, std::vector<Row>* rows) const {
         if (k++ == sel_) s.info.push_back(perk->text);
         ADD_ROW(l, (Row{kRowPerk, id, 0}));
     }
-    s.footer = "ELIGE UNA VENTAJA   A: ELEGIR   B: ATRAS";
+    s.footer = "A: CHOOSE PERK   B: BACK";
 }
 
 // Las páginas nuevas del Pip-Boy. true: es una de ellas
@@ -724,7 +724,7 @@ bool CharacterMenus::buildPages(MenuScreen& s, std::vector<Row>* rows) const {
             if (k++ == sel_) s.info.push_back(p->text);
             ADD_ROW((MenuLine{p->name, p->ranks > 1 ? pad(rank) + "/" + pad(p->ranks) : ""}), (Row{kRowInfo, id, 0}));
         }
-        if (s.lines.empty()) s.lines.push_back({"(SIN VENTAJAS)", "", false});
+        if (s.lines.empty()) s.lines.push_back({"(NO PERKS)", "", false});
         return true;
     }
     WorldServices* w = world();
@@ -735,8 +735,8 @@ bool CharacterMenus::buildPages(MenuScreen& s, std::vector<Row>* rows) const {
                 l.mark = st.ref == w->station();
                 ADD_ROW(l, (Row{kRowStation, st.ref, 0}));
             }
-        if (s.lines.empty()) s.lines.push_back({"(SIN SEÑAL)", "", false});
-        s.footer = "A: ESCUCHAR O APAGAR   B: CERRAR";
+        if (s.lines.empty()) s.lines.push_back({"(NO SIGNAL)", "", false});
+        s.footer = "A: TUNE/TURN OFF   B: EXIT";
         return true;
     }
     if (tab_ == 2 && sub == kSubMap) {
@@ -794,12 +794,12 @@ void CharacterMenus::buildMap(MenuScreen& s, std::vector<Row>* rows) const {
     };
     if (w) {
         MapDot d;
-        d.x = me[0], d.y = me[1], d.kind = 3, d.yaw = yaw, d.name = "Estás aquí";
+        d.x = me[0], d.y = me[1], d.kind = 3, d.yaw = yaw, d.name = "You are here";
         add(d, Row{kRowInfo, 0, 0});
         for (const MapDot& t : questDots(true)) add(t, Row{kRowTarget, 0, 0});
         if (float at[3]; w->marker(true, at)) {
             MapDot m;
-            m.x = at[0], m.y = at[1], m.kind = 6, m.name = "Tu marcador";
+            m.x = at[0], m.y = at[1], m.kind = 6, m.name = "Your marker";
             add(m, Row{kRowMarker, 0, 0});
         }
         std::vector<WorldServices::Place> all = w->places();
@@ -810,16 +810,16 @@ void CharacterMenus::buildMap(MenuScreen& s, std::vector<Row>* rows) const {
             add(m, Row{kRowPlace, p.ref, p.state == 2 ? 1 : 0});
         }
     }
-    if (s.lines.empty()) s.lines.push_back({"(SIN MAPA)", "", false});
-    s.footer = cursor_ ? "STICK: MOVER   A: PONER EL MARCADOR   B: DEJARLO"
-               : travel_ ? "A: CONFIRMAR EL VIAJE   B: NO" : "A: VIAJAR O MARCAR   Y: AMPLIAR   B: CERRAR";
+    if (s.lines.empty()) s.lines.push_back({"(NO MAP)", "", false});
+    s.footer = cursor_ ? "STICK: MOVE  A: PLACE  B: BACK"
+               : travel_ ? "A: CONFIRM TRAVEL   B: NO" : "A: TRAVEL  Y: ZOOM  B: EXIT";
 }
 
 void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
     WorldServices* w = world();
     float me[3] = {0, 0, 0}, yaw = 0, on[3];
     if (!w || !cs_.query->refPos(CharacterSystem::kPlayerRef, me)) {
-        s.lines.push_back({"(SIN MAPA)", "", false});
+        s.lines.push_back({"(NO MAP)", "", false});
         return;
     }
     w->playerOnMap(on, yaw);
@@ -832,12 +832,12 @@ void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
         s.map.push_back(std::move(d));
     };
     MapDot d;
-    d.x = me[0], d.y = me[1], d.kind = 3, d.yaw = yaw, d.name = "Estás aquí";
+    d.x = me[0], d.y = me[1], d.kind = 3, d.yaw = yaw, d.name = "You are here";
     add(d, kRowInfo);
     for (const MapDot& t : questDots(false)) add(t, kRowTarget);
     if (float at[3]; w->marker(false, at)) {
         MapDot m;
-        m.x = at[0], m.y = at[1], m.kind = 6, m.name = "Tu marcador";
+        m.x = at[0], m.y = at[1], m.kind = 6, m.name = "Your marker";
         add(m, kRowMarker);
     }
     std::vector<WorldServices::Place> all = w->doors();
@@ -853,7 +853,7 @@ void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
         if (m.light <= 0) continue;
         add(m, kRowInfo);
     }
-    s.footer = cursor_ ? "STICK: MOVER   A: PONER EL MARCADOR   B: DEJARLO" : "A: MARCAR   Y: AMPLIAR   B: CERRAR";
+    s.footer = cursor_ ? "STICK: MOVE  A: PLACE  B: BACK" : "A: MARK   Y: ZOOM   B: EXIT";
 }
 
 }  // namespace f3

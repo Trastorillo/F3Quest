@@ -10,10 +10,10 @@ namespace f3 {
 namespace {
 
 // Etiquetas propias del menú (no son textos del juego)
-const char* const kTabs[] = {"ESTADO", "OBJETOS", "DATOS"};
-const char* const kStatSub[] = {"ESTADO", "S.P.E.C.I.A.L.", "HABILIDADES", "VENTAJAS", "GENERAL"};
-const char* const kItemSub[] = {"ARMAS", "ROPA", "AYUDA", "VARIOS", "MUNICION"};
-const char* const kDataSub[] = {"MAPA LOCAL", "MAPA MUNDIAL", "MISIONES", "NOTAS", "RADIO"};
+const char* const kTabs[] = {"STATS", "ITEMS", "DATA"};
+const char* const kStatSub[] = {"STATUS", "S.P.E.C.I.A.L.", "SKILLS", "PERKS", "GENERAL"};
+const char* const kItemSub[] = {"WEAPONS", "APPAREL", "AID", "MISC", "AMMO"};
+const char* const kDataSub[] = {"LOCAL MAP", "WORLD MAP", "QUESTS", "NOTES", "RADIO"};
 const int kSubCount[3] = {5, 5, 5};
 
 std::string fmt(const char* f, double v) {
@@ -41,11 +41,11 @@ bool kindInSub(ItemKind k, int sub) {
 
 void CharacterMenus::itemInfo(const ItemInfo& in, const InvEntry* e, std::vector<std::string>& out) const {
     const bool wear = in.kind == ItemKind::Weapon || in.kind == ItemKind::Apparel;
-    if (in.kind == ItemKind::Weapon) out.push_back("DAÑO " + std::to_string(in.damage));
-    if (in.kind == ItemKind::Apparel) out.push_back("RD " + fmt("%.0f", in.dr));
-    out.push_back("PESO " + fmt("%.1f", in.weight) + "  VALOR " +
+    if (in.kind == ItemKind::Weapon) out.push_back("DAM " + std::to_string(in.damage));
+    if (in.kind == ItemKind::Apparel) out.push_back("DR " + fmt("%.0f", in.dr));
+    out.push_back("WG " + fmt("%.1f", in.weight) + "  VAL " +
                   fmt("%.0f", cs_.itemWorth(in.form, e ? e->condition : 1)) +
-                  (e && in.health > 0 && wear ? "  ESTADO " + fmt("%.0f", e->condition * 100) + "%" : ""));
+                  (e && in.health > 0 && wear ? "  CND " + fmt("%.0f", e->condition * 100) + "%" : ""));
     // Lo que hace al usarlo o al llevarlo puesto
     const uint32_t from = in.kind == ItemKind::Aid ? in.form : wear ? cs_.effects().enchantment(in.form) : 0;
     if (const EffectSource* src = from ? cs_.effects().source(from) : nullptr) {
@@ -57,7 +57,7 @@ void CharacterMenus::itemInfo(const ItemInfo& in, const InvEntry* e, std::vector
                         fmt("%.0f", ef.magnitude) + (ef.duration > 0 ? " (" + std::to_string(ef.duration) + " s)" : "");
         if (!line.empty()) out.push_back(line);
     }
-    if (in.bookSkill >= 0) out.push_back("ENSEÑA " + cs_.statsDb().name(in.bookSkill) + " +1");
+    if (in.bookSkill >= 0) out.push_back("TEACHES " + cs_.statsDb().name(in.bookSkill) + " +1");
 }
 
 void CharacterMenus::openPipBoy() {
@@ -262,20 +262,20 @@ void CharacterMenus::buildSpecial(MenuScreen& s, std::vector<Row>* rows) const {
         ADD_ROW(l, (Row{kRowSpecial, 0, i}));
     }
     MenuLine done;
-    done.text = "LISTO";
+    done.text = "DONE";
     done.dim = sum != specialTotal_;
     ADD_ROW(done, (Row{kRowDone, 0, 0}));
     if (sel_ >= 0 && sel_ < 7) {
         std::string d = db.description(av::Strength + sel_);
         if (!d.empty()) s.info.push_back(d);
     }
-    s.footer = "PUNTOS: " + std::to_string(specialTotal_ - sum) + "   STICK: CAMBIAR   A: LISTO";
+    s.footer = "POINTS: " + std::to_string(specialTotal_ - sum) + "  STICK: CHANGE  A: DONE";
 }
 
 void CharacterMenus::buildTags(MenuScreen& s, std::vector<Row>* rows) const {
     StatsDb& db = cs_.statsDb();
     ActorStats& p = cs_.player();
-    s.title = "HABILIDADES DESTACADAS";
+    s.title = "TAG SKILLS";
     double bonus = db.gmst("fAVDTagSkillBonus", 15);
     int selSkill = -1, k = 0;
     for (int a = av::Barter; a <= av::Unarmed; ++a) {
@@ -291,14 +291,14 @@ void CharacterMenus::buildTags(MenuScreen& s, std::vector<Row>* rows) const {
         ADD_ROW(l, (Row{kRowSkill, 0, a}));
     }
     MenuLine done;
-    done.text = "LISTO";
+    done.text = "DONE";
     done.dim = int(tagPick_.size()) != tagCount_;
     ADD_ROW(done, (Row{kRowDone, 0, 0}));
     if (selSkill >= 0) {
         std::string d = db.description(selSkill);
         if (!d.empty()) s.info.push_back(d);
     }
-    s.footer = "ELEGIDAS " + std::to_string(tagPick_.size()) + "/" + std::to_string(tagCount_) + "   A: MARCAR";
+    s.footer = "TAGGED " + std::to_string(tagPick_.size()) + "/" + std::to_string(tagCount_) + "   A: TAG";
 }
 
 void CharacterMenus::buildContainer(MenuScreen& s, std::vector<Row>* rows) const {
@@ -306,12 +306,12 @@ void CharacterMenus::buildContainer(MenuScreen& s, std::vector<Row>* rows) const
     const bool pocket = cs_.pickpocketing(container_);
     const bool owned = !pocket && cs_.crimeOwnerOf(container_) != 0;
     s.title = cs_.formName(cs_.baseOf(container_));
-    s.tabs = {pocket ? "SUS BOLSILLOS" : owned ? "CONTENEDOR (AJENO)" : "CONTENEDOR", "TU INVENTARIO"};
+    s.tabs = {pocket ? "THEIR POCKETS" : owned ? "CONTAINER (OWNED)" : "CONTAINER", "YOUR ITEMS"};
     s.tab = side_;
     Inventory& inv = side_ == 0 ? cs_.inventory(container_) : cs_.playerInventory();
     if (side_ == 0 && !inv.items().empty() && !pocket) {
         MenuLine l;
-        l.text = owned ? "ROBARLO TODO" : "COGERLO TODO";
+        l.text = owned ? "STEAL ALL" : "TAKE ALL";
         ADD_ROW(l, (Row{kRowTakeAll, 0, 0}));
     }
     int k = side_ == 0 && !inv.items().empty() && !pocket ? 1 : 0;
@@ -325,10 +325,10 @@ void CharacterMenus::buildContainer(MenuScreen& s, std::vector<Row>* rows) const
         if (k++ == sel_) itemInfo(*in, &e, s.info);
         ADD_ROW(l, (Row{kRowItem, e.form, 0}));
     }
-    if (s.lines.empty()) s.lines.push_back({"(VACIO)", "", false});
-    s.footer = pocket ? "A: ROBAR (SI TE PILLA, ATACA)   B: CERRAR"
-               : owned ? "A: ROBAR   STICK: LADO   B: CERRAR"
-                       : "A: PASAR   STICK: LADO   B: CERRAR";
+    if (s.lines.empty()) s.lines.push_back({"(EMPTY)", "", false});
+    s.footer = pocket ? "A: STEAL (RISKY)   B: EXIT"
+               : owned ? "A: STEAL  STICK: SIDE  B: EXIT"
+                       : "A: MOVE  STICK: SIDE  B: EXIT";
 }
 
 void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
@@ -340,7 +340,7 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
     const char* const* names = tab_ == 0 ? kStatSub : tab_ == 1 ? kItemSub : kDataSub;
     for (int i = 0; i < kSubCount[tab_]; ++i) s.subtabs.push_back(names[i]);
     s.subtab = sub;
-    s.footer = tab_ == 1 ? "A: USAR  Y: MAS  X: PESTAÑA" : "X: PESTAÑA  STICK: MOVER  A: USAR";
+    s.footer = tab_ == 1 ? "A: USE  Y: MORE  X: TAB" : "X: TAB  STICK: MOVE  A: USE";
     if (buildPages(s, rows)) return;
 
     if (tab_ == 0 && sub == kSubGeneral) {
@@ -350,9 +350,9 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
     if (tab_ == 0 && sub == kSubStatus) {
         // Como en el juego: salud y partes del cuerpo, radiación, y lo que afecta al jugador
         auto info = [&](const std::string& t, const std::string& v) { s.lines.push_back({t, v, false}); };
-        const char* const kWhat[3] = {"SALUD", "RADIACION", "EFECTOS"};
+        const char* const kWhat[3] = {"CND", "RAD", "EFF"};
         for (int i = 0; i < 3; ++i) ADD_ROW((MenuLine{kWhat[i], ""}), (Row{kRowCondition, 0, i}));
-        info("NIVEL", std::to_string(p.level()));
+        info("LEVEL", std::to_string(p.level()));
         if (sel_ == 1) {
             info(db.name(av::RadiationRads), fmt("%.0f", p.get(av::RadiationRads)));
             info(db.name(av::RadResist), fmt("%.0f", cs_.getAV(CharacterSystem::kPlayerRef, av::RadResist)));
@@ -365,8 +365,8 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
             for (int a = av::PerceptionCondition; a <= av::RightMobilityCondition; ++a)
                 info((a - av::PerceptionCondition == limb_ ? "> " : "") + db.name(a), fmt("%.0f", p.get(a)));
         }
-        s.footer = limb_ >= 0 ? "STICK: PARTE   A: CURARLA   B: DEJARLO"
-                   : sel_ == 1 ? "A: RADAWAY   Y: RAD-X" : sel_ == 0 ? "A: ESTIMULANTE   Y: CURAR UNA PARTE" : "X: PESTAÑA";
+        s.footer = limb_ >= 0 ? "STICK: LIMB  A: HEAL  B: BACK"
+                   : sel_ == 1 ? "A: RADAWAY   Y: RAD-X" : sel_ == 0 ? "A: STIMPAK   Y: HEAL A LIMB" : "X: TAB";
         return;
     }
     if (tab_ == 0 && sub == kSubSpecial) {
@@ -408,9 +408,9 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
             if (k++ == sel_) itemInfo(*in, &e, s.info);
             ADD_ROW(l, (Row{kRowItem, e.form, 0}));
         }
-        if (keys && !keyring_) ADD_ROW((MenuLine{"Llavero (" + std::to_string(keys) + ")", ""}), (Row{kRowKeyring, 0, 0}));
-        if (keyring_) s.footer = "B: CERRAR EL LLAVERO";
-        if (s.lines.empty()) s.lines.push_back({"(NADA)", "", false});
+        if (keys && !keyring_) ADD_ROW((MenuLine{"Keyring (" + std::to_string(keys) + ")", ""}), (Row{kRowKeyring, 0, 0}));
+        if (keyring_) s.footer = "B: CLOSE KEYRING";
+        if (s.lines.empty()) s.lines.push_back({"(NOTHING)", "", false});
         return;
     }
     if (tab_ == 2 && sub == kSubQuests) {
@@ -419,7 +419,7 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
         const QuestDb* qdb = cs_.questDb();
         const auto* shown = cs_.objectivesShown();
         if (!qdb || !shown) {
-            s.lines.push_back({"(SIN MISIONES)", "", false});
+            s.lines.push_back({"(NO QUESTS)", "", false});
             return;
         }
         const uint32_t active = activeQuest();
@@ -438,10 +438,10 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
             ADD_ROW(l, (Row{kRowQuest, q, 0}));
         };
         for (uint32_t q : open) add(q, false);
-        if (!finished.empty()) s.lines.push_back({"-- ACABADAS --", "", false, false, true});
+        if (!finished.empty()) s.lines.push_back({"-- COMPLETED --", "", false, false, true});
         for (uint32_t q : finished) add(q, true);
-        if (s.lines.empty()) s.lines.push_back({"(SIN MISIONES)", "", false});
-        s.footer = "A: SEGUIR ESTA MISION   Y: VER EN EL MAPA";
+        if (s.lines.empty()) s.lines.push_back({"(NO QUESTS)", "", false});
+        s.footer = "A: MAKE ACTIVE   Y: ON MAP";
         return;
     }
     if (tab_ == 2 && sub == kSubNotes) {
@@ -458,15 +458,15 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
             l.dim = cs_.noteRead(n);
             l.text = cs_.formName(n);
             if (cs_.notePlayable(n)) {
-                l.value = "VOZ";
-                if (k == sel_) s.info.push_back("Holocinta. A: escuchar.");
+                l.value = "AUDIO";
+                if (k == sel_) s.info.push_back("Holotape. A: Play Audio.");
             }
             if (k++ == sel_)
                 if (const ItemInfo* in = cs_.items().item(n); in && !in->text.empty()) s.info.push_back(in->text);
             ADD_ROW(l, (Row{kRowNote, n, 0}));
         }
-        if (s.lines.empty()) s.lines.push_back({notesActive_ ? "(NINGUNA DE LA MISION ACTIVA)" : "(SIN NOTAS)", "", false});
-        s.footer = notesActive_ ? "A: LEER   Y: VER TODAS" : "A: LEER   Y: SOLO LA MISION ACTIVA";
+        if (s.lines.empty()) s.lines.push_back({notesActive_ ? "(NONE FOR THE ACTIVE QUEST)" : "(NO NOTES)", "", false});
+        s.footer = notesActive_ ? "A: READ   Y: ALL NOTES" : "A: READ   Y: ACTIVE NOTES";
         return;
     }
 }
@@ -567,13 +567,13 @@ void CharacterMenus::buildGeneral(MenuScreen& s, std::vector<Row>* rows) const {
     auto add = [&](const std::string& t, double v) { ADD_ROW((MenuLine{t, fmt("%.0f", v)}), (Row{kRowInfo, 0, 0})); };
     int finished = 0;
     for (uint32_t q : questOrder()) finished += questFinished(q);
-    add("Misiones acabadas", std::max(double(finished), cs_.miscStat(0)));
+    add("Quests Completed", std::max(double(finished), cs_.miscStat(0)));
     static const char* const kCounters[] = {
-        "Lugares descubiertos", "Personas muertas", "Criaturas muertas", "Cerraduras forzadas", "Terminales pirateados",
-        "Estimulantes usados", "Rad-X tomados", "RadAway tomados", "Drogas tomadas", "Veces adicto", "Minas desactivadas",
-        "Retos de conversación", "Bolsillos robados", "Pantalones explotados", "Libros leídos", "Cabezones hallados",
-        "Armas fabricadas", "Personas hipnotizadas", "Cautivos liberados", "Muertes dormidos", "Golpes paralizantes",
-        "Robots desactivados", "Contratos cumplidos", "Cadáveres comidos", "Visitas del extraño"};
+        "Locations Discovered", "People Killed", "Creatures Killed", "Locks Picked", "Computers Hacked",
+        "Stimpaks Taken", "Rad-X Taken", "RadAway Taken", "Chems Taken", "Times Addicted", "Mines Disarmed",
+        "Speech Successes", "Pockets Picked", "Pants Exploded", "Books Read", "Bobbleheads Found",
+        "Weapons Created", "People Mezzed", "Captives Rescued", "Sandman Kills", "Paralyzing Punches",
+        "Robots Disabled", "Contracts Completed", "Corpses Eaten", "Mysterious Stranger Visits"};
     int i = 1;
     for (const char* t : kCounters) add(t, cs_.miscStat(i++));
 }

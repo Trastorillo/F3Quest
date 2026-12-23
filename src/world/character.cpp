@@ -40,6 +40,27 @@ uint32_t CharacterSystem::baseOf(uint32_t ref) {
     return 0;
 }
 
+void CharacterSystem::setDictionary(const std::vector<uint8_t>& text) {
+    dictionary_.clear();
+    std::string word;
+    for (size_t i = 0; i <= text.size(); ++i) {
+        const char c = i < text.size() ? char(text[i]) : ' ';
+        if (c >= 'A' && c <= 'Z') word += c;
+        else if (c > ' ') word += '?';  // con otra cosa dentro no vale
+        else {
+            if (word.find('?') == std::string::npos && word.size() > 3) dictionary_.insert(word);
+            word.clear();
+        }
+    }
+}
+
+std::vector<std::string> CharacterSystem::words(size_t letters) const {
+    std::vector<std::string> out;
+    for (const std::string& w : dictionary_)
+        if (w.size() == letters) out.push_back(w);
+    return out;
+}
+
 std::string CharacterSystem::formName(uint32_t form) const {
     const Record* r = esm_.byFormId(form);
     if (!r) return "?";
@@ -177,7 +198,7 @@ void CharacterSystem::rewardXP(int xp) {
     int up = player().addXP(xp);
     pendingLevels_ += up;
     trace("  (personaje) +" + std::to_string(xp) + " PE");
-    if (up) notice("Nivel " + std::to_string(player().level()));
+    if (up) notice("Level " + std::to_string(player().level()));
     menus_.touch();
 }
 
@@ -209,7 +230,7 @@ void CharacterSystem::addItem(uint32_t ref, uint32_t item, int count, bool silen
                 addNote(f);
                 continue;
             }
-            if (!silent && in) notice(in->name + (n > 1 ? " (" + std::to_string(n) + ")" : "") + " añadido");
+            if (!silent && in) notice(in->name + (n > 1 ? " (" + std::to_string(n) + ")" : "") + " added");
         }
     }
     if (ref == kPlayerRef) menus_.touch();
@@ -221,7 +242,7 @@ void CharacterSystem::removeItem(uint32_t ref, uint32_t item, int count, bool si
     int n = inv.remove(item, count);
     if (n && wasEquipped && !inv.count(item)) outfitChanged(ref);
     if (ref == kPlayerRef && n) {
-        if (!silent) notice(formName(item) + (n > 1 ? " (" + std::to_string(n) + ")" : "") + " quitado");
+        if (!silent) notice(formName(item) + (n > 1 ? " (" + std::to_string(n) + ")" : "") + " removed");
         menus_.touch();
     }
 }
@@ -254,7 +275,7 @@ void CharacterSystem::equipItem(uint32_t ref, uint32_t item, bool noUnequip, boo
     outfitChanged(ref);
     itemEvent(ref, item, WorldEvents::kEquipped);
     if (ref == kPlayerRef) {
-        if (!silent) notice(formName(item) + " puesto");
+        if (!silent) notice(formName(item) + " equipped");
         menus_.touch();
     }
 }
@@ -266,7 +287,7 @@ void CharacterSystem::unequipItem(uint32_t ref, uint32_t item, bool silent) {
     outfitChanged(ref);
     itemEvent(ref, item, WorldEvents::kUnequipped);
     if (ref == kPlayerRef) {
-        if (!silent) notice(formName(item) + " quitado");
+        if (!silent) notice(formName(item) + " removed");
         menus_.touch();
     }
 }
@@ -283,7 +304,7 @@ void CharacterSystem::addNote(uint32_t note) {
     if (std::find(noteList_.begin(), noteList_.end(), note) != noteList_.end()) return;
     noteList_.push_back(note);
     notes_.insert(note);
-    notice("Nota: " + formName(note));
+    notice("Note: " + formName(note));
     menus_.touch();
 }
 
@@ -342,7 +363,7 @@ bool CharacterSystem::useItem(uint32_t form, int limb) {
             if (!in->playable) return false;
             if (p.inv.equipped(form)) {
                 if (p.locked.count(form)) {
-                    notice("No te lo puedes quitar");
+                    notice("You cannot unequip this item");
                     return false;
                 }
                 unequipItem(kPlayerRef, form, true);
@@ -353,7 +374,7 @@ bool CharacterSystem::useItem(uint32_t form, int limb) {
         case ItemKind::Aid:
             p.inv.remove(form, 1);
             cast(kPlayerRef, form, 0, limb);
-            notice(in->name + " (usado)");
+            notice(in->name + " used");
             menus_.touch();
             return true;
         case ItemKind::Book:
@@ -386,12 +407,12 @@ int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toP
     uint32_t stealOwner = 0;
     if (pickpocketing_.count(container)) {
         if (toPlayer && from.equipped(form)) {
-            tell("No se puede quitar lo que lleva puesto");
+            tell("You cannot take an equipped item");
             return 0;
         }
         if (roll() * 100 >= pickpocketChance(container, form, n)) {
             const ItemInfo* in = items_.item(form);
-            tell("Te ha pillado");
+            tell("You've been caught");
             crime_.noPickpocket.insert(container);
             closeMenu();
             commitCrime(Crime::Pickpocket, baseOf(container), container, in ? int(in->value) * n : n, container);
@@ -474,7 +495,7 @@ void CharacterSystem::playerDied() {
     dead_ = true;
     deathLeft_ = 2.5f;
     deathTime_ = 0;
-    notice("Has muerto");
+    notice("You have died");
     trace("el jugador ha muerto");
 }
 

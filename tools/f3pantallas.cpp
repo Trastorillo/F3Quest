@@ -354,7 +354,7 @@ int pantallasCommand(int argc, char** argv) {
         const PipState s = shot("llavero");
         check("las llaves van juntas en el llavero", keys && s.keyring && int(s.rows.size()) == keys);
         go(I::Back);
-        check("B cierra el llavero, no el Pip-Boy", m.open() && !m.pipState().keyring && m.pipState().buttonA == "Abrir");
+        check("B cierra el llavero, no el Pip-Boy", m.open() && !m.pipState().keyring && m.pipState().buttonA == "Open");
     }
     go(I::Right);
     shot("municion");
@@ -411,13 +411,13 @@ int pantallasCommand(int argc, char** argv) {
     for (size_t i = 0; i < cs.noteList().size() * 2 && m.pipState().image.empty(); ++i) go(i < cs.noteList().size() ? I::Up : I::Down);
     shot("nota_imagen");
     // Holocinta: suena sin cerrar y se para
-    for (size_t i = 0; i < cs.noteList().size() * 2 && m.pipState().buttonA != "Escuchar"; ++i) go(i < cs.noteList().size() ? I::Up : I::Down);
+    for (size_t i = 0; i < cs.noteList().size() * 2 && m.pipState().buttonA != "Play Audio"; ++i) go(i < cs.noteList().size() ? I::Up : I::Down);
     go(I::Accept);
     check("la holocinta suena con el Pip-Boy abierto", m.open() && world.notePlaying());
     run(0.3f);
     {
         const PipState s = shot("nota_sonando");
-        check("y se puede parar", s.buttonA == "Parar");
+        check("y se puede parar", s.buttonA == "Stop Audio");
         go(I::Accept);
         check("parada", m.open() && !world.notePlaying());
         go(I::Accept);
@@ -450,7 +450,7 @@ int pantallasCommand(int argc, char** argv) {
             want += std::find(q.begin(), q.end(), quest) != q.end();
         }
         const PipState f = shot("notas_mision_activa");
-        check("el filtro deja solo las de la misión activa", want && f.buttonY == "Ver todas" && f.rows.size() == want);
+        check("el filtro deja solo las de la misión activa", want && f.buttonY == "Show All Notes" && f.rows.size() == want);
         go(I::Alt);
         check("y vuelve a enseñarlas todas", m.pipState().rows.size() == cs.noteList().size());
         size_t dim = 0;
@@ -541,7 +541,7 @@ int pantallasCommand(int argc, char** argv) {
         const bool both = std::any_of(s.dots.begin(), s.dots.end(), [](const PipDot& d) { return d.kind == PipDot::kMarker; });
         check("también sale en el mundial", both);
     }
-    for (int i = 0; i < 40 && m.pipState().buttonA != "Mover o quitar"; ++i) go(I::Down);
+    for (int i = 0; i < 40 && m.pipState().buttonA != "Move or Remove"; ++i) go(I::Down);
     shot("marcador_mundial");
     world.marker(true, mk);
     go(I::Accept);
@@ -573,7 +573,7 @@ int pantallasCommand(int argc, char** argv) {
         for (int i = 0; i < 8 && world.menuOpen(); ++i) world.pressButton(0), run(0.5f);
         world.openPipBoy();
     }
-    for (int i = 0; i < 40 && m.pipState().buttonA != "Mover o quitar"; ++i) go(I::Down);
+    for (int i = 0; i < 40 && m.pipState().buttonA != "Move or Remove"; ++i) go(I::Down);
     go(I::Accept);
     go(I::Alt);
     check("Y lo quita", m.open() && !world.marker(true, mk));
@@ -583,13 +583,13 @@ int pantallasCommand(int argc, char** argv) {
     go(I::Right);
     for (int i = 0; i < 200; ++i) {
         const PipState s = m.pipState();
-        if (s.buttonA == "Viajar") break;
+        if (s.buttonA == "Travel") break;
         go(I::Down);
     }
     float a[3], b[3], yaw;
     world.playerOnMap(a, yaw);
     go(I::Down, 12);
-    while (m.open() && m.pipState().buttonA != "Viajar" && ++k < 400) go(I::Down);
+    while (m.open() && m.pipState().buttonA != "Travel" && ++k < 400) go(I::Down);
     go(I::Accept);
     shot("viaje_confirmar");
     check("la primera pulsación no viaja", m.open());

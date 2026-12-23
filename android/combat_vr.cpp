@@ -532,7 +532,7 @@ void CombatVr::drawVatsPanel(const float worldToClip[16], const float eyeWorld[3
     if (ti >= int(ts.size()) || !d->panel.program) return;
     const auto& t = ts[size_t(ti)];
     char buf[96];
-    std::snprintf(buf, sizeof buf, "PA %d/%d", int(d->world->vatsPointsLeft()), int(d->world->maxActionPoints()));
+    std::snprintf(buf, sizeof buf, "AP %d/%d", int(d->world->vatsPointsLeft()), int(d->world->maxActionPoints()));
     std::string text = vrtext::plain(t.name) + "\n" + buf + "\n";
     for (size_t k = 0; k < t.parts.size(); ++k) {
         int queued = 0;
@@ -542,7 +542,7 @@ void CombatVr::drawVatsPanel(const float worldToClip[16], const float eyeWorld[3
         text += buf;
         text += "\n";
     }
-    text += d->world->vatsShots().empty() ? "GATILLO: APUNTAR" : "GATILLO IZQ.: DISPARAR";
+    text += d->world->vatsShots().empty() ? "TRIGGER: TARGET" : "LEFT TRIGGER: FIRE";
     if (text != d->panelText) {
         d->panelText = text;
         const uint8_t bg[4] = {0, 18, 6, 200}, ink[4] = {90, 255, 120, 255};

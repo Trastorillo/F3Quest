@@ -140,7 +140,7 @@ PipState CharacterMenus::pipState() const {
         } else {
             const double k = p.get(av::Karma);
             o.karma = k <= -750 ? 0 : k <= -250 ? 1 : k < 250 ? 2 : k < 750 ? 3 : 4;
-            static const char* const kNames[5] = {"Muy malo", "Malo", "Neutral", "Bueno", "Muy bueno"};
+            static const char* const kNames[5] = {"Very Evil", "Evil", "Neutral", "Good", "Very Good"};
             o.karmaTitle = db.name(av::Karma) + ": " + kNames[o.karma];
             o.karmaValue = num(k);
         }
@@ -155,7 +155,7 @@ PipState CharacterMenus::pipState() const {
         o.keyring = keyring_ && !item_;
         if (!item_ && row && row->kind == kRowKeyring) {
             o.icon = "Interface\\Icons\\PipboyImages\\Items\\item_keyring.dds";
-            o.buttonA = "Abrir";
+            o.buttonA = "Open";
             return o;
         }
         const uint32_t form = item_ ? item_ : row ? row->id : 0;
@@ -188,11 +188,11 @@ PipState CharacterMenus::pipState() const {
         itemInfo(*in, &e, info);
         const uint32_t from = in->kind == ItemKind::Aid ? form : weapon || armor ? cs_.effects().enchantment(form) : 0;
         if (from && info.size() > size_t(weapon || armor ? 2 : 1)) o.item.effects = info.back();
-        if (item_) o.buttonA = "Elegir", o.buttonY = "Volver";
+        if (item_) o.buttonA = "Select", o.buttonY = "Back";
         else {
-            if (weapon || armor) o.buttonA = worn ? "Quitar" : "Poner";
-            else if (in->kind == ItemKind::Aid || in->bookSkill >= 0) o.buttonA = "Usar";
-            o.buttonY = cs_.canRepair(form) ? "Acciones" : in->quest ? "" : "Soltar";
+            if (weapon || armor) o.buttonA = worn ? "Unequip" : "Equip";
+            else if (in->kind == ItemKind::Aid || in->bookSkill >= 0) o.buttonA = "Use";
+            o.buttonY = cs_.canRepair(form) ? "Actions" : in->quest ? "" : "Drop";
         }
         return o;
     }
@@ -274,19 +274,19 @@ PipState CharacterMenus::pipState() const {
         }
         float at[3];
         const bool marked = w && w->marker(big, at);
-        o.buttonY = "Ampliar";
+        o.buttonY = "Zoom";
         if (cursor_) {
             // Lo que cae cerca del centro dice su nombre
             uvAt(curX_, curY_, o.atU, o.atV);
             float best = (big ? 0.012f : 0.03f) / o.zoom;
             for (const PipDot& q : o.dots)
                 if (const float d = std::hypot(q.u - o.atU, q.v - o.atV); d < best) best = d, o.highlight = q.name;
-            o.buttonA = marked ? "Mover aquí" : "Marcar aquí";
-            if (marked) o.buttonY = "Quitar marcador";
+            o.buttonA = marked ? "Move Here" : "Place Here";
+            if (marked) o.buttonY = "Remove Marker";
         } else if (big && row && row->kind == kRowPlace) {
-            if (row->index) o.buttonA = travel_ ? "¿Seguro? Viajar" : "Viajar";
+            if (row->index) o.buttonA = travel_ ? "Sure? Travel" : "Travel";
         } else if (row) {
-            o.buttonA = !marked ? "Poner marcador" : row->kind == kRowMarker ? "Mover o quitar" : "Mover marcador";
+            o.buttonA = !marked ? "Place Marker" : row->kind == kRowMarker ? "Move or Remove" : "Move Marker";
         }
         return o;
     }
@@ -300,20 +300,20 @@ PipState CharacterMenus::pipState() const {
             r.dim = r.mark;
             o.objectives.push_back(std::move(r));
         }
-        if (!questFinished(row->id)) o.buttonA = row->id == activeQuest() ? "Activa" : "Seguir", o.buttonY = "Ver en el mapa";
+        if (!questFinished(row->id)) o.buttonA = row->id == activeQuest() ? "Active" : "Make Active Quest", o.buttonY = "Show Location";
     } else if (sub == kSubNotes && (!row || row->kind != kRowNote)) {
-        if (notesActive_) o.buttonY = "Ver todas", o.text = "Ninguna es de la misión activa.";
+        if (notesActive_) o.buttonY = "Show All Notes", o.text = "None for the active quest.";
     } else if (sub == kSubNotes) {
-        o.buttonY = notesActive_ ? "Ver todas" : "Solo la misión activa";
+        o.buttonY = notesActive_ ? "Show All Notes" : "Show Active Notes";
         const ItemInfo* in = cs_.items().item(row->id);
         if (in && in->noteType == 2) o.image = textField(esm, row->id, fourcc("XNAM"));
         else if (in) o.text = w ? w->fillText(in->text) : in->text;
-        if (cs_.notePlayable(row->id)) o.buttonA = w && w->notePlaying() == row->id ? "Parar" : "Escuchar", o.text = "Holocinta";
-        else if (!o.text.empty()) o.buttonA = reading_ ? "Dejar de leer" : "Leer";
+        if (cs_.notePlayable(row->id)) o.buttonA = w && w->notePlaying() == row->id ? "Stop Audio" : "Play Audio", o.text = "Holotape";
+        else if (!o.text.empty()) o.buttonA = reading_ ? "Stop Reading" : "Read";
     } else if (sub == kSubRadio && row && row->kind == kRowStation && w) {
         o.tuned = w->station() != 0;
         o.wave = float(waveStep_ % 10) / 10, o.waveImage = waveImage_;
-        o.buttonA = row->id == w->station() ? "Apagar" : "Sintonizar";
+        o.buttonA = row->id == w->station() ? "Turn Off" : "Tune";
     }
     return o;
 }

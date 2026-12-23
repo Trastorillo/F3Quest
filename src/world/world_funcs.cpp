@@ -234,7 +234,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"Dispel", DO(k.actors().dispel(k.t, k.form(0)))},
         {"HasMagicEffect", FN(k.actors().hasMagicEffect(k.t, k.form(0)))},
         {"AddSpecialPoints", DO(k.w.openHookMenu(GameMenu::kSpecialBook, -int(k.num(0)), "S.P.E.C.I.A.L.", ""))},
-        {"AddTagSkills", DO(k.w.openHookMenu(GameMenu::kTagSkills, -int(k.num(0)), "HABILIDADES", ""))},
+        {"AddTagSkills", DO(k.w.openHookMenu(GameMenu::kTagSkills, -int(k.num(0)), "SKILLS", ""))},
         // ---- objetos
         {"SetQuestObject", DO(toggle(k.w.x_.questItems, k.form(0), k.on(1)))},
         {"RemoveNote", DO(k.actors().removeNote(k.form(0)))},
@@ -278,10 +278,10 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"AddItemToLeveledList", NOOP},   // listas de nivel de los vendedores (Point Lookout): aún no
         {"RemapWaterType", NOOP},         // agua de Broken Steel (purificada): aún no
         {"OpenTeammateContainer", DO(k.w.openHookMenu(GameMenu::kContainer, int(k.t), k.w.refName(k.t), ""))},
-        {"ShowBarterMenu", DO(k.w.openHookMenu(GameMenu::kBarter, int(k.t), "COMERCIAR", "Todavía no se puede."))},
-        {"ShowRepairMenu", DO(k.w.openHookMenu(GameMenu::kRepair, int(k.t), "REPARAR", "Todavía no se puede."))},
-        {"ShowBarberMenu", DO(k.w.openHookMenu(GameMenu::kRace, 2, "PELUQUERÍA", ""))},
-        {"ShowPlasticSurgeonMenu", DO(k.w.openHookMenu(GameMenu::kRace, 1, "CIRUGÍA", ""))},
+        {"ShowBarterMenu", DO(k.w.openHookMenu(GameMenu::kBarter, int(k.t), "BARTER", "Not available yet."))},
+        {"ShowRepairMenu", DO(k.w.openHookMenu(GameMenu::kRepair, int(k.t), "REPAIR", "Not available yet."))},
+        {"ShowBarberMenu", DO(k.w.openHookMenu(GameMenu::kRace, 2, "BARBER", ""))},
+        {"ShowPlasticSurgeonMenu", DO(k.w.openHookMenu(GameMenu::kRace, 1, "SURGERY", ""))},
         {"SetMerchantContainer", DO(k.w.x_.merchantBox[k.t] = k.form(0))},
         {"GetOffersServicesNow", FN(k.w.merchantBox(k.t))},
         {"SetOwnership", DO(k.w.x_.owner[k.t] = k.form(0) ? k.form(0) : 0x7)},

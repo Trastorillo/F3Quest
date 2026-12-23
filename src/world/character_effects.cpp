@@ -90,7 +90,7 @@ void CharacterSystem::addPerk(uint32_t perk) {
     const int now = ++rank;
     if (!p) return;
     trace("  (personaje) ventaja " + p->edid + " (rango " + std::to_string(now) + ")");
-    if (!p->hidden) notice("Ventaja: " + p->name);
+    if (!p->hidden) notice("Perk: " + p->name);
     if (events)
         for (const PerkEffect& e : p->effects)
             if (e.kind == 0 && e.rank == now - 1) events->perkStage(e.form, e.stage);
@@ -360,7 +360,7 @@ void CharacterSystem::cast(uint32_t ref, uint32_t source, uint32_t caster, int l
         addicted_.insert(s->withdrawal);
         modMiscStat(kTimesAddicted, 1);
         const EffectSource* w = effects_.source(s->withdrawal);
-        notice(w && !w->name.empty() ? w->name : "Te has enganchado");
+        notice(w && !w->name.empty() ? w->name : "You are addicted");
     }
     refreshMagic(ref);
 }
@@ -589,7 +589,7 @@ void CharacterSystem::wear(uint32_t ref, uint32_t form, double amount) {
     inv.setCondition(form, now);
     if (before > 0 && now <= 0) {
         unequipItem(ref, form, true);
-        if (ref == kPlayerRef) notice(in->name + ": se ha roto");
+        if (ref == kPlayerRef) notice(in->name + " has broken");
     }
 }
 
@@ -631,7 +631,7 @@ bool CharacterSystem::trade(uint32_t merchant, uint32_t form, bool buying) {
         const int cost = price(form, inventory(box).condition(form), true);
         if (!inventory(box).count(form)) return false;
         if (playerInventory().count(kCaps) < cost) {
-            notice("No te llegan las chapas");
+            notice("You don't have enough caps");
             return false;
         }
         if (transfer(box, form, 1, true) != 1) return false;
@@ -641,7 +641,7 @@ bool CharacterSystem::trade(uint32_t merchant, uint32_t form, bool buying) {
     }
     const int pay = price(form, playerInventory().condition(form), false);
     if (merchantCaps(merchant) < pay) {
-        notice("No tiene chapas para pagarlo");
+        notice("They don't have enough caps");
         return false;
     }
     if (transfer(box, form, 1, false) != 1) return false;
@@ -671,7 +671,7 @@ bool CharacterSystem::repairBy(uint32_t form, uint32_t who) {
     const int cost = playerInventory().count(form) ? repairCost(form, who) : 0;
     if (!cost) return false;
     if (playerInventory().count(kCaps) < cost) {
-        notice("No te llegan las chapas");
+        notice("You don't have enough caps");
         return false;
     }
     removeItem(kPlayerRef, kCaps, cost, true);

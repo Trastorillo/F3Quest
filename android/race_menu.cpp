@@ -162,7 +162,7 @@ struct RaceMenuVr::Impl {
 
     void drawCanvas() {
         canvas.fill(0, 0, kW, kH, kPaper);
-        canvas.text(16, 14, "EDITOR DE CARA", kHead, 3);
+        canvas.text(16, 14, "FACE EDITOR", kHead, 3);
         canvas.fill(16, 44, kW - 16, 46, kInk);
         if (!editor) return;
         const auto& rows = editor->rows();
@@ -195,7 +195,7 @@ struct RaceMenuVr::Impl {
             canvas.text(20, kH - 74, fullLabel, kWhite, 2);
         }
         canvas.fill(16, kH - 46, kW - 16, kH - 44, kInk);
-        canvas.text(20, kH - 34, "STICK: ELEGIR Y CAMBIAR   A: HECHO/AZAR   B: SALIR", kDim, 2);
+        canvas.text(20, kH - 34, "STICK: SELECT AND CHANGE   A: DONE/RANDOM   B: EXIT", kDim, 2);
     }
 
     void startBuild() {

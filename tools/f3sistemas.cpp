@@ -1,4 +1,4 @@
-// f3info sistemas <esm> <partida.sav>: prueba en el PC los sistemas del jugador sobre una partida de verdad, con sus
+// f3info sistemas <esm> <partida.sav> [falloutdict.txt]: prueba en el PC los sistemas del jugador sobre una partida de verdad, con sus
 // menús: efectos (medicinas, adicción, radiación), ventajas y niveles, daño con habilidades y armadura, cerraduras,
 // terminales, comercio, reparar, soltar, esperar, dormir, mapa, radio, y guardar con todo ello en marcha.
 // Cada comprobación dice OK o MAL. Aquí solo hay EditorID; los datos son los del usuario.
@@ -66,6 +66,13 @@ int sistemasCommand(int argc, char** argv) {
     while (size_t n = std::fread(buf, 1, sizeof buf, f)) bytes.insert(bytes.end(), buf, buf + n);
     std::fclose(f);
     if (!world.loadGame(bytes, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    if (argc > 4)  // falloutdict.txt sacado de la copia: las palabras de los terminales
+        if (FILE* d = std::fopen(argv[4], "rb")) {
+            std::vector<uint8_t> text;
+            while (size_t n = std::fread(buf, 1, sizeof buf, d)) text.insert(text.end(), buf, buf + n);
+            std::fclose(d);
+            cs.setDictionary(text);
+        }
     world.cellReady(true);
     auto F = [&](const char* e) {
         const Record* r = esm.byEditorId(e);
@@ -329,7 +336,7 @@ int sistemasCommand(int argc, char** argv) {
     screen("estado");
     cs.closeMenu();
     cs.openPauseMenu();
-    for (int i = 0; i < 8 && menu.screen().lines[size_t(menu.screen().selected)].text.compare(0, 7, "ESPERAR"); ++i) menu.input(MenuInput::Down);
+    for (int i = 0; i < 8 && menu.screen().lines[size_t(menu.screen().selected)].text.compare(0, 4, "WAIT"); ++i) menu.input(MenuInput::Down);
     menu.input(MenuInput::Accept);
     check("esperar está ahí", menu.kind() == CharacterMenus::kWait);
     for (int i = 0; i < 4; ++i) menu.input(MenuInput::Right);

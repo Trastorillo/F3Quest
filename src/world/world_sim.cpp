@@ -598,7 +598,7 @@ bool GameWorld::tryLock(uint32_t id) {
     }
     MessageBox m;
     m.kind = MessageBox::kNotification;
-    m.title = s->lockDiff >= 255 ? "Hace falta una llave" : "Cerrado con llave";
+    m.title = s->lockDiff >= 255 ? "Requires a key" : "Locked";
     openMenu(m);
     return false;
 }
@@ -759,7 +759,7 @@ void GameWorld::discoverMarkers() {
         x_.mapMarkers[id] = 2;
         MessageBox b;
         b.kind = MessageBox::kNotification;
-        b.title = "Has descubierto";
+        b.title = "You've discovered";
         b.text = m.name;
         openMenu(b);
         hooks_.actors->rewardXP(int(hooks_.actors->gameSetting("iXPRewardDiscoverMapMarker", 10)));
@@ -771,22 +771,25 @@ bool GameWorld::canWait(std::string* why) {
         if (why) *why = s;
         return false;
     };
-    if ((menuOpen() && !hookMenu_) || conversation_) return no("Ahora no puedes");
-    if (inCharGen_) return no("Todavía no puedes");
+    if ((menuOpen() && !hookMenu_) || conversation_) return no("You cannot do that right now");
+    if (inCharGen_) return no("You cannot do that yet");
     for (uint32_t id : actors_)
         if (hooks_.combat->isInCombat(id) && hooks_.combat->combatTarget(id) == QuestRuntime::kPlayerRef)
-            return no("No puedes con enemigos cerca");
+            return no("You cannot wait when enemies are nearby.");  // sNoWaitHostilActorsNear
     return true;
 }
 
 bool GameWorld::canFastTravel(std::string* why) {
-    if (!canWait(why)) return false;
+    if (!canWait(why)) {
+        if (why && why->find("enemies") != std::string::npos) *why = "You cannot fast travel when enemies are nearby.";
+        return false;
+    }
     auto no = [&](const char* s) {
         if (why) *why = s;
         return false;
     };
-    if (!x_.canTravel || !controls_) return no("Ahora no puedes viajar");
-    if (!player().world) return no("No puedes viajar desde un interior");
+    if (!x_.canTravel || !controls_) return no("You cannot fast travel right now");
+    if (!player().world) return no("You cannot fast travel from inside");
     return true;
 }
 

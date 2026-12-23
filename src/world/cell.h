@@ -29,14 +29,14 @@ public:
     // encuentran antes que los de los BSA. Seguro entre hilos. Si pasan de ~48 MB se olvidan los más viejos.
     void putGenerated(const std::string& path, std::vector<uint8_t> bytes) const;
     // Idioma del juego (como sLanguage del original): las texturas con carpeta de idioma (...\\english\\...) se
-    // buscan primero en la de este, y las de otra plataforma (xbox, ps3) en la del PC. Por defecto, español.
+    // buscan primero en la de este, y las de otra plataforma (xbox, ps3) en la del PC. Por defecto, inglés.
     void setLanguage(const std::string& folder) { language_ = folder; }
     const std::string& language() const { return language_; }
 
 private:
     // La ruta que se lee de verdad: la del idioma y la plataforma elegidos si está en algún BSA; si no, la misma
     std::string localized(const std::string& path) const;
-    std::string language_ = "spanish";
+    std::string language_ = "english";
     std::vector<std::unique_ptr<BsaArchive>> archives_;
     struct Generated;
     std::shared_ptr<Generated> generated_;

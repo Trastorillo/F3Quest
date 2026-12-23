@@ -209,7 +209,8 @@ void CharacterSystem::commitCrime(Crime c, uint32_t owner, uint32_t victim, int 
         g += std::max(value, major ? 1000 : 10);
         if (major || g >= 500) crime_.angry.insert(f);
     }
-    notice(c == Crime::Trespass ? "Te han echado: allanamiento" : "Te han visto: " + std::string(kName[int(c)]));
+    static const char* const kShown[] = {"stealing", "pickpocketing", "trespassing", "murder", "cannibalism", "assault"};
+    notice("You were caught: " + std::string(kShown[int(c)]));
     trace(std::string(kName[int(c)]) + ": " + std::to_string(ws.size()) + " testigos, " + std::to_string(attackers) +
           " atacan");
 }
@@ -236,7 +237,7 @@ int CharacterSystem::pickpocketChance(uint32_t actor, uint32_t form, int n) {
 
 bool CharacterSystem::pickpocket(uint32_t actor) {
     if (crime_.noPickpocket.count(actor)) {
-        tell("Ya no puedes robarle");
+        tell(formName(baseOf(actor)) + " has already caught you.");  // sNoPickPocketAgain
         return false;  // hablará con él
     }
     pickpocketing_.insert(actor);
@@ -303,7 +304,7 @@ bool CharacterSystem::activateChoice(uint32_t ref) {
     }
     if (choices_.empty()) return false;
     const bool actor = query->isActor(ref);
-    choices_.push_back({actor ? (getAV(ref, av::Health) <= 0 ? "REGISTRAR" : "HABLAR") : "ACTIVAR", nullptr});
+    choices_.push_back({actor ? (getAV(ref, av::Health) <= 0 ? "SEARCH" : "TALK") : "ACTIVATE", nullptr});
     choiceTarget_ = ref;
     return openOwnMenu(&CharacterMenus::openChoice);
 }
@@ -414,8 +415,8 @@ void CharacterSystem::tickCrime(float dt) {
     const int level = std::min(3, 1 + ++seenSecs_ / 5);
     if (level <= warning_) return;
     warning_ = level;
-    if (level == 1) notice("Aquí no puedes estar");
-    else if (level == 2) notice("Vete ahora mismo");
+    if (level == 1) notice("You are trespassing");
+    else if (level == 2) notice("Leave now");
     else commitCrime(Crime::Trespass, owner, 0, 0, seer);
 }
 

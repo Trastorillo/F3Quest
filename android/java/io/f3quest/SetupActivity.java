@@ -51,9 +51,9 @@ public class SetupActivity extends Activity {
         root.addView(title);
 
         info = new TextView(this);
-        info.setText("Motor libre para jugar en VR con tu copia de Fallout 3 (PC, 1.7.0.3).\n"
-            + "Esta app no incluye ningún archivo del juego: elige la carpeta Data de tu copia.\n"
-            + "Hacen falta: Fallout3.esm, Fallout - Meshes.bsa, Fallout - Textures.bsa y Fallout - Misc.bsa.");
+        info.setText("Free engine to play your own copy of Fallout 3 (PC, 1.7.0.3) in VR.\n"
+            + "This app does not include any game files: choose the Data folder of your copy.\n"
+            + "Required: Fallout3.esm, Fallout - Meshes.bsa, Fallout - Textures.bsa and Fallout - Misc.bsa.");
         info.setTextColor(Color.LTGRAY);
         info.setPadding(0, 16, 0, 8);
         root.addView(info);
@@ -63,17 +63,17 @@ public class SetupActivity extends Activity {
         status.setPadding(0, 16, 0, 24);
         root.addView(status);
 
-        Button start = button(root, "Jugar", v -> launchTitle());
+        Button start = button(root, "Play", v -> launchTitle());
         // Atajos sin pasar por la pantalla de título, plegados en Pruebas (más abajo)
         LinearLayout tests = new LinearLayout(this);
         tests.setOrientation(LinearLayout.VERTICAL);
         tests.setVisibility(View.GONE);
-        resume = button(tests, "Continuar (sin pantalla de título)", v -> launch(true, true));
-        play = button(tests, "Partida nueva (sin pantalla de título)", v -> {
+        resume = button(tests, "Continue (skip title screen)", v -> launch(true, true));
+        play = button(tests, "New game (skip title screen)", v -> {
             // Con partidas guardadas pide otra pulsación: las automáticas se van pisando
             if (hasSaves() && !sure) {
                 sure = true;
-                play.setText("¿Empezar de cero? Pulsa otra vez (se pisarán los guardados automáticos)");
+                play.setText("Start over? Press again (autosaves will be overwritten)");
                 return;
             }
             launch(false, true);
@@ -94,7 +94,7 @@ public class SetupActivity extends Activity {
             updatePosture(seated);
         });
         updatePosture(p.getBoolean("seated", true));
-        pick = button(root, "Elegir la carpeta Data", v -> {
+        pick = button(root, "Choose the Data folder", v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             startActivityForResult(i, PICK);
@@ -102,14 +102,14 @@ public class SetupActivity extends Activity {
 
         // Para pruebas, plegado: entrar a una celda suelta, sin partida
         TextView more = new TextView(this);
-        more.setText("Pruebas");
+        more.setText("Tests");
         more.setTextColor(Color.GRAY);
         more.setPadding(0, 32, 0, 16);
         more.setOnClickListener(v -> tests.setVisibility(tests.getVisibility() == View.GONE ? View.VISIBLE : View.GONE));
         root.addView(more);
         root.addView(tests);
         TextView cellLabel = new TextView(this);
-        cellLabel.setText("Celda (EditorID):");
+        cellLabel.setText("Cell (EditorID):");
         cellLabel.setTextColor(Color.LTGRAY);
         tests.addView(cellLabel);
         cell = new EditText(this);
@@ -117,7 +117,7 @@ public class SetupActivity extends Activity {
         cell.setText(p.getString("cell", "Vault101d"));
         cell.setTextColor(Color.WHITE);
         tests.addView(cell);
-        explore = button(tests, "Explorar la celda, sin partida", v -> launch(false, false));
+        explore = button(tests, "Explore the cell, no game", v -> launch(false, false));
 
         root.setGravity(Gravity.TOP);
         ScrollView scroll = new ScrollView(this);
@@ -170,31 +170,31 @@ public class SetupActivity extends Activity {
     }
 
     private void updatePosture(boolean seated) {
-        posture.setText(seated ? "Postura: sentado (la vista sube a la altura de pie)" : "Postura: de pie");
+        posture.setText(seated ? "Posture: seated (view raised to standing height)" : "Posture: standing");
     }
 
     private void updateTurn(boolean snap) {
-        turn.setText(snap ? "Giro: por saltos (45°)" : "Giro: suave");
+        turn.setText(snap ? "Turning: snap (45°)" : "Turning: smooth");
     }
 
     private void refresh() {
         String where = data.describe();
         List<String> missing = data.missing();
         if (where == null) {
-            status.setText("Todavía no has elegido la carpeta Data.");
+            status.setText("You have not chosen the Data folder yet.");
         } else if (!missing.isEmpty()) {
-            status.setText("En " + where + " faltan: " + String.join(", ", missing));
+            status.setText("Missing in " + where + ": " + String.join(", ", missing));
         } else {
-            status.setText("Datos listos: " + where);
+            status.setText("Data ready: " + where);
         }
         boolean ready = where != null && missing.isEmpty();
         info.setVisibility(ready ? View.GONE : View.VISIBLE);  // con los datos puestos ya no hace falta explicarlo
-        pick.setText(ready ? "Cambiar la carpeta Data" : "Elegir la carpeta Data");
+        pick.setText(ready ? "Change the Data folder" : "Choose the Data folder");
         play.setEnabled(ready);
         play2.setEnabled(ready);
         explore.setEnabled(ready);
         resume.setEnabled(ready && hasSaves());
-        resume.setText(hasSaves() ? "Continuar (sin pantalla de título)" : "Continuar (aún no hay partidas guardadas)");
+        resume.setText(hasSaves() ? "Continue (skip title screen)" : "Continue (no saved games yet)");
     }
 
     @Override

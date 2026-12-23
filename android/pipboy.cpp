@@ -24,7 +24,7 @@ constexpr int kCols = kTexW / kCellW;
 constexpr float kAspect = float(kTexW) / float(kTexH);
 constexpr float kGrabReach = 0.15f;  // metros: la mano derecha tiene que estar así de cerca del centro para agarrarlo
 
-const char* kTabs[] = {"ESTADO", "DATOS", "RADIO"};
+const char* kTabs[] = {"STATS", "DATA", "RADIO"};
 constexpr int kTabCount = 3;
 
 // Tipografía compartida (android/vr_text.h)
@@ -77,31 +77,31 @@ void redraw(PipBoy& pb, const PipInfo& info, float fps) {
     fill(px, 0, kCellH + 2, kTexW, kCellH + 4, kInk);
     char buf[64];
     if (pb.tab == 0) {
-        text(px, 1, 2, "UBICACION");
+        text(px, 1, 2, "LOCATION");
         text(px, 2, 3, info.cell);
-        text(px, 1, 5, "POSICION (M)");
+        text(px, 1, 5, "POSITION (M)");
         std::snprintf(buf, sizeof(buf), "%.1f  %.1f  %.1f", info.pos[0] / 70.0f, info.pos[1] / 70.0f, info.pos[2] / 70.0f);
         text(px, 2, 6, buf);
         std::time_t now = std::time(nullptr);
         std::tm lt{};
         localtime_r(&now, &lt);
-        std::snprintf(buf, sizeof(buf), "HORA       %02d:%02d", lt.tm_hour, lt.tm_min);
+        std::snprintf(buf, sizeof(buf), "TIME       %02d:%02d", lt.tm_hour, lt.tm_min);
         text(px, 1, 8, buf);
-        std::snprintf(buf, sizeof(buf), "FOTOGRAMAS %.0f/S", fps);
+        std::snprintf(buf, sizeof(buf), "FRAMES     %.0f/S", fps);
         text(px, 1, 9, buf);
     } else if (pb.tab == 1) {
-        std::snprintf(buf, sizeof(buf), "PERSONAJES  %d", info.npcs);
+        std::snprintf(buf, sizeof(buf), "CHARACTERS  %d", info.npcs);
         text(px, 1, 2, buf);
-        std::snprintf(buf, sizeof(buf), "PUERTAS     %d", info.doors);
+        std::snprintf(buf, sizeof(buf), "DOORS       %d", info.doors);
         text(px, 1, 3, buf);
-        text(px, 1, 5, "INVENTARIO, MAPA Y MISIONES:");
-        text(px, 1, 6, "PROXIMAMENTE");
+        text(px, 1, 5, "INVENTORY, MAP AND QUESTS:");
+        text(px, 1, 6, "COMING SOON");
     } else {
-        text(px, 1, 2, "SIN SENAL");
-        text(px, 1, 4, "LA RADIO LLEGARA CON EL SONIDO");
+        text(px, 1, 2, "NO SIGNAL");
+        text(px, 1, 4, "NO RADIO WITHOUT SOUND");
     }
     fill(px, 0, kTexH - kCellH - 4, kTexW, kTexH - kCellH - 2, kInk);
-    text(px, 1, kTexH / kCellH - 1, "B: CERRAR   X: PESTANA");
+    text(px, 1, kTexH / kCellH - 1, "B: EXIT   X: TAB");
     // Líneas de barrido: una de cada tres filas algo más oscura
     for (int y = 0; y < kTexH; y += 3)
         for (int x = 0; x < kTexW; ++x) {
@@ -319,29 +319,29 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
     ac.countSubactionPaths = 1;
     ac.subactionPaths = &left;
     std::strcpy(ac.actionName, "mano_izquierda");
-    std::strcpy(ac.localizedActionName, "Mano izquierda");
+    std::strcpy(ac.localizedActionName, "Left hand");
     xrCreateAction(set, &ac, &pb.poseAction);
     ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
     ac.countSubactionPaths = 0;
     ac.subactionPaths = nullptr;
     std::strcpy(ac.actionName, "menu");
-    std::strcpy(ac.localizedActionName, "Volver o cerrar el menú");
+    std::strcpy(ac.localizedActionName, "Back or close menu");
     xrCreateAction(set, &ac, &pb.backAction);
     std::strcpy(ac.actionName, "menu_pestana");
-    std::strcpy(ac.localizedActionName, "Cambiar de pestaña");
+    std::strcpy(ac.localizedActionName, "Switch tab");
     xrCreateAction(set, &ac, &pb.tabAction);
     std::strcpy(ac.actionName, "menu_mas");
-    std::strcpy(ac.localizedActionName, "Abrir el Pip-Boy y más opciones");
+    std::strcpy(ac.localizedActionName, "Open Pip-Boy and more options");
     xrCreateAction(set, &ac, &pb.moreAction);
     std::strcpy(ac.actionName, "pausa");
-    std::strcpy(ac.localizedActionName, "Pausa");
+    std::strcpy(ac.localizedActionName, "Pause");
     xrCreateAction(set, &ac, &pb.pauseAction);
     std::strcpy(ac.actionName, "menu_aceptar");
-    std::strcpy(ac.localizedActionName, "Aceptar en el menú");
+    std::strcpy(ac.localizedActionName, "Accept in menu");
     xrCreateAction(set, &ac, &pb.acceptAction);
     ac.actionType = XR_ACTION_TYPE_VECTOR2F_INPUT;
     std::strcpy(ac.actionName, "menu_mover");
-    std::strcpy(ac.localizedActionName, "Moverse por el menú");
+    std::strcpy(ac.localizedActionName, "Move in menu");
     xrCreateAction(set, &ac, &pb.navAction);
 
     // Y abre el Pip-Boy y B lo cierra (o vuelve atrás); sin menú, B es saltar (main.cpp). X cambia de pestaña (solo con el Pip-Boy abierto).

@@ -17,18 +17,18 @@ constexpr float kPipColor[3] = {26, 255, 128};     // el verde de fábrica del P
 constexpr int kLocalPixels = 1024;
 constexpr float kStep = 26;                        // _scroll_delta de list_box.xml
 
-// Rótulos que en el juego pone el programa (no vienen en los datos); en español, nuestros
+// Rótulos que en el juego pone el programa (no vienen en los datos): en inglés, como el original
 std::string labelOf(const std::string& n) {
     static const std::map<std::string, std::string> kLabels = {
         {"sStats", "STATS"}, {"sInventoryItems", "ITEMS"}, {"sData", "DATA"},
-        {"sStatsLVLAbbrev", "NV"}, {"sStatsHP", "PS"}, {"sHitPointsShort", "PS"}, {"sStatsAP", "PA"}, {"sStatsXP", "PX"},
-        {"sStatsCNDAbbrev", "SAL"}, {"sStatsRADAbbrev", "RAD"}, {"sStatsEFFAbbrev", "EFE"},
-        {"sStatsCrippled", "ROTO"}, {"sStatsNoEffects", "Nada te afecta"}, {"sStatsRadResist", "Res. rad."},
-        {"sStatsStatus", "Estado"}, {"sStatsSpecial", "S.P.E.C.I.A.L."}, {"sStatsSkills", "Habilidades"},
-        {"sStatsPerks", "Ventajas"}, {"sStatsGeneral", "General"},
-        {"sInventoryWeight", "Peso"}, {"sInventoryWeightUpper", "PESO"}, {"sInventoryDamageResistance", "RD"},
-        {"sInventoryCaps", "Chapas"}, {"sInventoryDamage", "DAÑO"}, {"sInventoryValue", "VAL"},
-        {"sInventoryCondition", "EST"}, {"sInventoryEffects", "EFECTO"}};
+        {"sStatsLVLAbbrev", "LVL"}, {"sStatsHP", "HP"}, {"sHitPointsShort", "HP"}, {"sStatsAP", "AP"}, {"sStatsXP", "XP"},
+        {"sStatsCNDAbbrev", "CND"}, {"sStatsRADAbbrev", "RAD"}, {"sStatsEFFAbbrev", "EFF"},
+        {"sStatsCrippled", "CRIPPLED"}, {"sStatsNoEffects", "No active effects"}, {"sStatsRadResist", "Rad Resist."},
+        {"sStatsStatus", "Status"}, {"sStatsSpecial", "S.P.E.C.I.A.L."}, {"sStatsSkills", "Skills"},
+        {"sStatsPerks", "Perks"}, {"sStatsGeneral", "General"},
+        {"sInventoryWeight", "Wg"}, {"sInventoryWeightUpper", "WG"}, {"sInventoryDamageResistance", "DR"},
+        {"sInventoryCaps", "Caps"}, {"sInventoryDamage", "DAM"}, {"sInventoryValue", "VAL"},
+        {"sInventoryCondition", "CND"}, {"sInventoryEffects", "EFFECTS"}};
     auto it = kLabels.find(n);
     return it == kLabels.end() ? std::string() : it->second;
 }
@@ -167,7 +167,7 @@ void PipboyView::stats(const PipState& s) {
         put(d, "stats_player_face", "brightness", s.limb <= 0 ? 255.0f : 90.0f);
         put(d, "stats_player_name", "string", cp(s.player));
         button(d, "stats_stimpak_button", s.stimpaks, 21);
-        button(d, "stats_healing_mode", s.limb < 0 ? "Curar una parte" : "Dejar de curar", 24);
+        button(d, "stats_healing_mode", s.limb < 0 ? "Heal Limb" : "Stop Healing", 24);
         put(d, "stats_healing_mode", "visible", s.status == 0 && !s.stimpaks.empty() ? 1.0f : 0.0f);
         button(d, "stats_radaway_button", s.radaways, 21);
         button(d, "stats_radx_button", s.radx, 24);
@@ -250,7 +250,7 @@ void PipboyView::items(const PipState& s) {
     button(d, "IM_DropButton", s.buttonY, 24);
     put(d, "IM_RepairButton", "visible", 0.0f);
     put(d, "IM_HotkeyButton", "visible", 0.0f);
-    button(d, "IM_CancelButton", s.keyring ? "Cerrar llavero" : "", 22);
+    button(d, "IM_CancelButton", s.keyring ? "Close Keyring" : "", 22);
     const std::string icon = iconPath(d, s.icon);
     put(d, "IM_ItemIcon", "filename", icon);
     put(d, "IM_ItemIcon", "visible", icon.empty() ? 0.0f : 1.0f);
@@ -275,7 +275,7 @@ void PipboyView::items(const PipState& s) {
     MenuTile* fx = card("EffectsInfo", it.effects);
     const bool busy = it.condition >= 0 || !it.ammoCount.empty();
     if (info) MenuDoc::set(fx, "y", d.number(info, "height") / 2 * (busy ? 2.0f : 1.0f));
-    tabs(d, "IM_Tabline", {"Armas", "Ropa", "Ayuda", "Varios", "Munición"}, s.sub);
+    tabs(d, "IM_Tabline", {"Weapons", "Apparel", "Aid", "Misc", "Ammo"}, s.sub);
 }
 
 void PipboyView::map(const PipState& s, bool world) {
@@ -329,7 +329,7 @@ void PipboyView::data(const PipState& s) {
     MenuDoc& d = doc_[2];
     put(d, "MM_Headline_LocationInfo", "string", cp(s.place));
     put(d, "MM_Headline_TimeDateInfo", "string", cp(s.date));
-    tabs(d, "MM_Tabline", {"Mapa local", "Mapa mundial", "Misiones", "Notas", "Radio"}, s.sub);
+    tabs(d, "MM_Tabline", {"Local Map", "World Map", "Quests", "Notes", "Radio"}, s.sub);
     button(d, "MM_ButtonA", s.buttonA, 21);
     button(d, "MM_ButtonX", s.buttonY, 24);
     if (s.sub == PipState::kLocalMap || s.sub == PipState::kWorldMap) map(s, s.sub == PipState::kWorldMap);

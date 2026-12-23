@@ -20,7 +20,7 @@ struct Option {
     std::vector<const char*> names;  // de la lista, o de no y sí
 };
 
-Option flag(const char* l, bool GameOptions::* m, const char* off = "No", const char* on = "Sí") {
+Option flag(const char* l, bool GameOptions::* m, const char* off = "No", const char* on = "Yes") {
     return {l, [m](GameOptions& o) { return &(o.*m); }, {}, {}, {off, on}};
 }
 Option bar(const char* l, float GameOptions::* m) { return {l, {}, [m](GameOptions& o) { return &(o.*m); }, {}, {}}; }
@@ -33,18 +33,18 @@ Option list(const char* l, int GameOptions::* m, std::vector<const char*> names)
 // eje Y ni la asignación de teclas. Las dos últimas de Controles son de las gafas.
 const std::vector<Option>& options(OptionsPage p) {
     using G = GameOptions;
-    static const std::vector<const char*> kColorNames = {"Verde", "Azul", "Ámbar", "Blanco"};
+    static const std::vector<const char*> kColorNames = {"Green", "Blue", "Amber", "White"};
     static const std::vector<Option> kAll[int(OptionsPage::kCount)] = {
-        {list("Dificultad", &G::difficulty, {"Muy fácil", "Fácil", "Normal", "Difícil", "Muy difícil"}),
-         flag("Guardar al dormir", &G::saveOnRest), flag("Guardar al esperar", &G::saveOnWait),
-         flag("Guardar al viajar", &G::saveOnTravel)},
-        {bar("Brillo", &G::brightness), bar("Opacidad visor", &G::hudOpacity), list("Color del visor", &G::hudColor, kColorNames),
-         list("Color Pip-Boy", &G::pipColor, kColorNames), flag("Subt. de diálogos", &G::dialogueSubs),
-         flag("Subt. generales", &G::generalSubs)},
-        {volume("General", G::kMaster), volume("Música", G::kMusic), volume("Pasos", G::kFoot), volume("Voces", G::kVoice),
-         volume("Efectos", G::kEffects), volume("Radio", G::kRadio)},
-        {bar("Sensibilidad", &G::turnSpeed), flag("Giro", &G::snapTurn, "Suave", "A saltos"),
-         flag("Postura", &G::seated, "De pie", "Sentado")},
+        {list("Difficulty", &G::difficulty, {"Very Easy", "Easy", "Normal", "Hard", "Very Hard"}),
+         flag("Save on Rest", &G::saveOnRest), flag("Save on Wait", &G::saveOnWait),
+         flag("Save on Travel", &G::saveOnTravel)},
+        {bar("Brightness", &G::brightness), bar("HUD Opacity", &G::hudOpacity), list("HUD Color", &G::hudColor, kColorNames),
+         list("Pip-Boy Color", &G::pipColor, kColorNames), flag("Dialogue Subtitles", &G::dialogueSubs),
+         flag("General Subtitles", &G::generalSubs)},
+        {volume("Master", G::kMaster), volume("Music", G::kMusic), volume("Foot", G::kFoot), volume("Voice", G::kVoice),
+         volume("Effects", G::kEffects), volume("Radio", G::kRadio)},
+        {bar("Sensitivity", &G::turnSpeed), flag("Turning", &G::snapTurn, "Smooth", "Snap"),
+         flag("Posture", &G::seated, "Standing", "Seated")},
     };
     return kAll[std::clamp(int(p), 0, int(OptionsPage::kCount) - 1)];
 }
@@ -119,7 +119,7 @@ bool GameOptions::save(const std::string& path) const {
 }
 
 const char* optionsPageName(OptionsPage p) {
-    static const char* const k[] = {"Partida", "Pantalla", "Audio", "Controles"};
+    static const char* const k[] = {"Gameplay", "Display", "Audio", "Controls"};
     return k[std::clamp(int(p), 0, 3)];
 }
 
