@@ -149,6 +149,7 @@ struct Sheet {
                 lo[i % 3] = std::min(lo[i % 3], sh.positions[i]);
                 hi[i % 3] = std::max(hi[i % 3], sh.positions[i]);
             }
+            if (!sh.glow.empty() && tex.try_emplace(sh.glow, int(scene.textures.size())).second) scene.textures.push_back(sh.glow);
             int ti = -1;
             if (!sh.diffuse.empty()) {
                 std::string k = BsaArchive::normalize(sh.diffuse);

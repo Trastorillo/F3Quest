@@ -339,6 +339,8 @@ int main(int argc, char** argv) {
             std::printf("exposición: luminosidad %.3f, objetivo %.2f -> x%.2f; lo que emite luz x%.1f\n", lum, is.targetLum,
                         cam.exposure, cam.emissiveMult);
         }
+        for (int i = 5; i < argc; ++i)
+            if (std::string(argv[i]) == "--sin-brillo") setPreviewGlow(false);  // sin mapas de brillo, para comparar
         std::printf("cámara (%.0f, %.0f, %.0f) rumbo %.1f (inicio %.1f)\n", cam.pos[0], cam.pos[1], cam.pos[2], cam.heading * 180 / 3.14159265f, sc.spawnYaw * 180 / 3.14159265f);
         SceneFx fx;
         FxFrame fxFrame;

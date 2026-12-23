@@ -236,6 +236,7 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
 
     // Texturas
     for (const NifShape& sh : out.model.shapes) {
+        addGlowTexture(out.textures, sh);
         if (sh.diffuse.empty()) { out.shapeTexture.push_back(-1); continue; }
         std::string tk = BsaArchive::normalize(sh.diffuse);
         if (tk.rfind("textures\\", 0) != 0) tk = "textures\\" + tk;
@@ -632,6 +633,7 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
     b.weapon.shapes = std::move(keep);
     if (b.weapon.shapes.empty()) { if (why) *why = key + " sin formas"; return false; }
     for (const NifShape& sh : b.weapon.shapes) {
+        addGlowTexture(b.textures, sh);
         if (sh.diffuse.empty()) { b.weaponTexture.push_back(-1); continue; }
         std::string tk = BsaArchive::normalize(sh.diffuse);
         if (tk.rfind("textures\\", 0) != 0) tk = "textures\\" + tk;

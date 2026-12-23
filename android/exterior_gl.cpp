@@ -187,6 +187,8 @@ uniform int uAdditive;
 uniform float uAlphaRef;
 uniform float uMatAlpha;
 uniform vec3 uEmissive;
+uniform sampler2D uGlow;   // mapa de brillo: qué parte de la forma emite su luz propia
+uniform int uHasGlow;
 uniform vec4 uTint;
 uniform vec3 uFogColor;
 uniform highp vec3 uFog;    // cerca, lejos, potencia
@@ -212,7 +214,8 @@ void main() {
     if (c.a < uAlphaRef) discard;
     if (uUnlit == 1) c.rgb *= uFxColor;
     if (uSurface == 1) c.a = fxAlpha(c.a, c.rgb, uAdditive == 1);
-    vec3 rgb = uUnlit == 1 ? c.rgb : c.rgb * vLit + c.rgb * uEmissive;
+    vec3 emissive = uHasGlow == 1 ? uEmissive * texture(uGlow, vUv).rgb : uEmissive;
+    vec3 rgb = uUnlit == 1 ? c.rgb : c.rgb * vLit + c.rgb * emissive;
     highp float f = uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
     rgb = uAdditive == 1 ? rgb * (1.0 - f) : mix(rgb, uAdditive == 2 ? vec3(1.0) : uFogColor, f);
     if (uAdditive != 2) rgb = mix(rgb, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a);
@@ -503,7 +506,7 @@ bool ExteriorView::init() {
     ou_.vp = O("uVp"); ou_.model = O("uModel"); ou_.eye = O("uEye"); ou_.ambient = O("uAmbient"); ou_.sun = O("uSun");
     ou_.sunDir = O("uSunDir"); ou_.fogColor = O("uFogColor"); ou_.fog = O("uFog"); ou_.tex = O("uTex");
     ou_.hasTex = O("uHasTex"); ou_.unlit = O("uUnlit"); ou_.alphaRef = O("uAlphaRef"); ou_.matAlpha = O("uMatAlpha");
-    ou_.emissive = O("uEmissive"); ou_.additive = O("uAdditive"); ou_.tint = O("uTint");
+    ou_.emissive = O("uEmissive"); ou_.glow = O("uGlow"); ou_.hasGlow = O("uHasGlow"); ou_.additive = O("uAdditive"); ou_.tint = O("uTint");
     ou_.hole = O("uHole");
     ou_.grade = O("uGrade");
     ou_.skinned = O("uSkinned"); ou_.bones = O("uBones");
@@ -977,6 +980,10 @@ bool ExteriorView::uploadCell(Cell& c) {
                     auto t = textures_.find(sc.textures[size_t(ti)]);
                     if (t != textures_.end()) g.tex = t->second.id;
                 }
+                if (!s.glow.empty()) {
+                    auto t = textures_.find(s.glow);
+                    if (t != textures_.end()) g.glow = t->second.id;
+                }
                 // Con mezcla y recorte a la vez (muy común en Fallout 3: rejillas, bordes rotos, hojas), se pinta como
                 // opaca recortada: escribe profundidad y no depende del orden. Si no, lo de detrás podía taparla.
                 g.blend = s.alphaBlend && (!s.alphaTest || s.unlit);
@@ -1313,6 +1320,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glUniform3f(ou_.fog, sky.fogNear, sky.fogFar, sky.fogPower);
     glUniform4fv(ou_.grade, 1, sky.tint);
     glUniform1i(ou_.tex, 0);
+    glUniform1i(ou_.glow, 1);
     glUniform4f(ou_.tint, 1, 1, 1, 1);
     const float noHole[4] = {1, 1, 0, 0};
     auto setHole = [&](f3::ExteriorKind kind) {
@@ -1363,6 +1371,12 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             glUniform1f(ou_.alphaRef, g.alphaRef);
             glUniform1f(ou_.matAlpha, st ? st->alpha : g.matAlpha);
             glUniform3fv(ou_.emissive, 1, st && st->colored ? st->color : g.emissive);
+            glUniform1i(ou_.hasGlow, g.glow ? 1 : 0);
+            if (g.glow) {
+                glActiveTexture(GL_TEXTURE1);
+                glBindTexture(GL_TEXTURE_2D, g.glow);
+                glActiveTexture(GL_TEXTURE0);
+            }
             glUniform1i(ou_.additive, fxgl::blendKind(g.blend, g.dst));
             if (g.doubleSided) glDisable(GL_CULL_FACE);
             else glEnable(GL_CULL_FACE);
