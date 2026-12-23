@@ -37,6 +37,10 @@ struct PlayerBody {
     int head = -1;
     int fingers[2][4][3];  // falanges de los dedos (índice a meñique; Finger1, Finger11, Finger12...), -1 si falta
     int thumbs[2][3];      // falanges del pulgar (Thumb1, Thumb11, Thumb12), -1 si falta
+    // Mano vacía y relajada: giro de cada falange respecto a la anterior (0-3 índice a meñique, 4 pulgar). Es la de la
+    // izquierda en el reposo de pie del juego (mtidle.kf), en espejo para la derecha. La pone loadPlayerLocomotion.
+    bool hasRelaxed = false;
+    float relaxed[2][5][3][9];
     // Calibración de cada mano: espacio del mando (agarre) -> espacio del hueso de la mano, y el centro de la palma
     // en el espacio del hueso (va al origen del agarre)
     float gripToHand[2][9];
