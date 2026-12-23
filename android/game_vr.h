@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "world/furniture.h"
 #include "world/hooks.h"
 #include "world/savegame.h"
 
@@ -58,6 +59,7 @@ public:
     // Animación suelta de un personaje, o del jugador (0x14: la cámara de CG00); vacía, la quita. Lo que dura, o < 0
     std::function<float(uint32_t ref, const std::string& idle)> onPlayAnim;
     std::function<float(uint32_t ref, f3::SitPhase phase, const f3::SeatClips& clips)> onSit;  // cuánto dura
+    std::function<bool(const float pos[3])> onRoomToWalk;
     std::function<bool(uint32_t base, std::vector<f3::FurnitureMarker>& out)> onFurnitureMarks;
     std::function<void(uint32_t imad, bool on)> onImageEffect;
     // Vídeo de Data\\Video: true si empieza (done al acabar)

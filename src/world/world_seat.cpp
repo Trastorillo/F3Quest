@@ -389,16 +389,24 @@ bool GameWorld::sitPlayer(uint32_t furniture) {
     return true;
 }
 
+// Dónde queda de pie el jugador: en la marca. Hay muebles pegados a una pared con una marca donde no cabe: de esos, del
+// asiento.
+bool GameWorld::standSpot(uint32_t furniture, int place, float out[3]) {
+    SeatSpot s;
+    if (!seatSpot(furniture, place, s)) return false;
+    std::memcpy(out, view_.roomToWalk(s.mark) ? s.mark : s.pos, sizeof(s.pos));
+    return true;
+}
+
 void GameWorld::standUp() {
     RefState& p = player();
     if (!p.sittingOn) return;
-    SeatSpot s;
-    const bool spot = seatSpot(p.sittingOn, p.sitPlace, s);
+    float at[3];
+    const bool spot = standSpot(p.sittingOn, p.sitPlace, at);
     releaseSeat(p);
     log("  el jugador se levanta");
     if (!spot) return;
-    // De pie en la marca, donde se puede pisar: desde el asiento, entre la silla y la mesa, no siempre se podía salir
-    std::memcpy(p.pos, s.mark, sizeof(p.pos));
+    std::memcpy(p.pos, at, sizeof(p.pos));
     view_.movePlayer(p.cell, cellName(p.cell), p.pos, p.rot[2]);
 }
 

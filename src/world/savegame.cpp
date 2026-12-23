@@ -788,6 +788,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     }
     seatPlayer_ = player().sittingOn != 0;
     if (seatPlayer_) showSeated(player());
+    else view_.sit(QuestRuntime::kPlayerRef, SitPhase::kNone, {});  // que no siga sentado de la partida de antes
     restoring_ = true;
     replayTalks_ = !talks_.empty();
     enteredCell_ = 0;

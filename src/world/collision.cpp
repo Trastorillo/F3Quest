@@ -469,6 +469,18 @@ bool CollisionWorld::ceilingHeight(float x, float y, float zBottom, float zTop, 
     return found;
 }
 
+bool CollisionWorld::roomToWalk(const float at[3]) const {
+    float from[3] = {at[0], at[1], at[2]};
+    groundHeight(at[0], at[1], at[2] + 64, at[2] - 512, from[2]);
+    for (int k = 0; k < 16; ++k) {
+        float p[3] = {from[0], from[1], from[2]}, v = 0;
+        const float a = float(k) * 0.3926991f;
+        for (int i = 0; i < 25; ++i) move(p, std::sin(a) * 4, std::cos(a) * 4, v, 0.02f);
+        if (std::hypot(p[0] - from[0], p[1] - from[1]) > 70) return true;
+    }
+    return false;
+}
+
 bool CollisionWorld::move(float pos[3], float dx, float dy, float& velZ, float dt) const {
     // Pasos cortos para no atravesar paredes finas, cada uno con su suelo: corriendo con un fotograma largo (31
     // unidades a 10 por segundo) se avanza más que un escalón, y la altura tiene que ir subiendo a la vez

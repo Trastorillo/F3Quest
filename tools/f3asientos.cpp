@@ -7,6 +7,7 @@
 //   - dos comparten sitio
 //   - va a un mueble y se queda sin llegar
 //   - al cargar la partida alguien cambia de asiento
+//   - el jugador se queda encajado al levantarse (interiores; con la colisión de la celda)
 //   - tras moverlo un guion, desactivarlo o morir sigue sentado; o en combate no se levanta
 // Las cifras, por tipo de asiento.
 #include <algorithm>
@@ -23,6 +24,8 @@
 #include "data/bsa.h"
 #include "data/esm.h"
 #include "world/character.h"
+#include "world/cell.h"
+#include "world/collision.h"
 #include "world/furniture.h"
 #include "world/game_world.h"
 #include "world/hooks.h"
@@ -51,6 +54,7 @@ struct Game : GameView {
     const GameData& data;
     std::unique_ptr<GameWorld> w;
     std::unique_ptr<CharacterSystem> cs;
+    const CollisionWorld* solid = nullptr;
     bool verbose = false;
     float t = 0;
     std::map<uint32_t, float> rose;  // cuándo ha empezado a levantarse
@@ -60,6 +64,7 @@ struct Game : GameView {
     void log(const std::string& s) override {
         if (verbose) std::printf("   [%6.1f] %s\n", t, s.c_str());
     }
+    bool roomToWalk(const float pos[3]) override { return !solid || solid->roomToWalk(pos); }
     bool furnitureMarks(uint32_t base, std::vector<FurnitureMarker>& out) override { return f3::furnitureMarks(esm, data, base, out); }
     float sit(uint32_t ref, SitPhase phase, const SeatClips& c) override {
         if (phase == SitPhase::kExit) rose[ref] = t;
@@ -142,6 +147,38 @@ Near nearest(Game& g, const std::vector<uint32_t>& furn, const float p[3], uint3
     return n;
 }
 
+// El jugador se sienta en cada asiento de la celda y se levanta: ¿puede dar un paso largo hacia algún lado?
+// from: desde el asiento mismo, para comparar.
+void standUpCheck(const EsmFile& esm, const GameData& data, Game& g, const std::string& cell, bool verbose, int& seats, int& stuck, int& fromSeat) {
+    CellScene scene;
+    std::string err;
+    if (!buildCell(esm, data, cell, scene, &err)) return;
+    for (Placement& p : scene.placements)
+        if (p.actor) p.hidden = p.disabled = true;
+    CollisionWorld cw;
+    cw.build(scene);
+    g.solid = &cw;
+    for (const Record& r : esm.records()) {
+        if (r.type != fourcc("REFR") || !g.w->baseOf(r.formId) || !g.w->sameSpaceAsPlayer(r.formId) || !g.w->enabled(r.formId)) continue;
+        float at[3], rot[3];
+        const Record* b = esm.byFormId(g.w->baseOf(r.formId));
+        if (!b || b->type != fourcc("FURN") || !g.w->refPos(r.formId, at) || !g.w->refRot(r.formId, rot)) continue;
+        const std::vector<SeatSpot>& all = g.of(b->formId);
+        for (size_t i = 0; i < all.size(); ++i) {
+            if (!all[i].seat()) continue;
+            const SeatSpot s = placeSeat(all[i], at, rot[2]);
+            float up[3];
+            if (!g.w->standSpot(r.formId, int(i), up)) continue;
+            ++seats;
+            fromSeat += !cw.roomToWalk(s.pos);
+            if (cw.roomToWalk(up)) continue;
+            ++stuck;
+            if (verbose) std::printf("   encajado al levantarse: %08X %s, tipo %d\n", r.formId, esm.editorId(*b).c_str(), s.type);
+        }
+    }
+    g.solid = nullptr;
+}
+
 }  // namespace
 
 int asientosCommand(int argc, char** argv) {
@@ -177,7 +214,7 @@ int asientosCommand(int argc, char** argv) {
     Game g(esm, db, data);
     g.verbose = verbose;
     Counts total[kKindCount];
-    int interrupted = 0, badInterrupt = 0;
+    int interrupted = 0, badInterrupt = 0, seats = 0, stuckSeats = 0, stuckFromSeat = 0;
 
     for (size_t ci = 0; ci < cells.size(); ++ci) {
         if (int(ci) % parts != part) continue;
@@ -198,6 +235,7 @@ int asientosCommand(int argc, char** argv) {
             g.w->passTime(std::fmod(hour - g.w->hour() + 48, 24), false);
             g.step();
             g.rose.clear();
+            if (!street && hour < 12) standUpCheck(esm, data, g, cell, verbose, seats, stuckSeats, stuckFromSeat);
             // Todos los muebles del juego: los de aquí se reconocen porque comparten espacio con el jugador
             std::vector<uint32_t> furn;
             for (const Record& r : esm.records())
@@ -336,6 +374,7 @@ int asientosCommand(int argc, char** argv) {
         std::printf("%s;%d;%d;%d;%d;%d;%d;%d;%d\n", kKinds[k], c.sits, c.far, c.turned, c.jump, c.slide, c.shared, c.stuck, c.moved);
     }
     std::printf("interrupciones;%d;%d mal\n", interrupted, badInterrupt);
+    std::printf("el jugador al levantarse;%d asientos;%d encajado;%d si saliera del asiento\n", seats, stuckSeats, stuckFromSeat);
     std::printf("%s\n", sum.bad() + badInterrupt ? "MAL" : "OK");
     return sum.bad() + badInterrupt ? 1 : 0;
 }

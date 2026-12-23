@@ -90,6 +90,8 @@ public:
     // Un personaje se sienta, ya está sentado, se levanta o deja el asiento (y el jugador, 0x14, sin animaciones). Su
     // sitio llega aparte (moveRef). Devuelve cuánto dura la animación; 0 si no hay.
     virtual float sit(uint32_t ref, SitPhase phase, const SeatClips& clips) { (void)ref; (void)phase; (void)clips; return 0; }
+    // ¿El jugador puede echar a andar desde ahí? (la colisión es de la vista)
+    virtual bool roomToWalk(const float pos[3]) { (void)pos; return true; }
     // Marcas del modelo de un mueble (FURN), en su orden (world/furniture.h: furnitureMarks)
     virtual bool furnitureMarks(uint32_t base, std::vector<FurnitureMarker>& out) { (void)base; (void)out; return false; }
     // Vídeo (PlayBink): file es el nombre dentro de Data\\Video. done al acabar o saltarlo. false: no se puede (sale
@@ -168,6 +170,7 @@ public:
     float playerYaw() const { return player().rot[2]; }
     // El jugador se levanta del mueble (en las gafas, al empujar el stick un rato)
     void standUp();
+    bool standSpot(uint32_t furniture, int place, float out[3]);  // dónde queda al levantarse de ese sitio
     // La vista ya tiene cargada la celda del jugador (hasta entonces no corren los guiones de objeto)
     void cellReady(bool ready) { cellReady_ = ready; }
     // Exterior: la vista acaba de montar la celda (x, y); el mundo le cuenta lo que ha cambiado en ella

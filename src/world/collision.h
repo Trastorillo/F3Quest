@@ -92,6 +92,8 @@ public:
     // Mueve al jugador (pies en pos) con el desplazamiento horizontal (dx, dy) y la gravedad.
     // velZ: velocidad vertical (se actualiza; > 0 al saltar). dt en segundos. Devuelve true si está pisando suelo.
     bool move(float pos[3], float dx, float dy, float& velZ, float dt) const;
+    // ¿Desde ahí se puede dar un paso largo hacia algún lado, o se está encajado?
+    bool roomToWalk(const float pos[3]) const;
     // Solo empuja fuera de los personajes (para los de las celdas vecinas en el exterior)
     bool pushOutActors(float pos[3]) const;
     // Empuja al jugador (pies en pos) fuera de las paredes cercanas, solo en horizontal. Los exteriores lo usan con

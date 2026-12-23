@@ -3341,6 +3341,9 @@ void connectGame(App& app) {
         LOGI("partida: cámara %s (%.1f s)", idle.c_str(), d);
         return d;
     };
+    app.game.onRoomToWalk = [&app](const float pos[3]) {
+        return app.exterior.active() || !app.ready || !app.loaded || app.loaded->collision.roomToWalk(pos);
+    };
     app.game.onFurnitureMarks = [&app](uint32_t base, std::vector<f3::FurnitureMarker>& out) {
         return app.gameData && f3::furnitureMarks(*app.esm, *app.gameData, base, out);
     };

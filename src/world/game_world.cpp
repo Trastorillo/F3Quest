@@ -506,7 +506,8 @@ void GameWorld::enterCell(uint32_t cell) {
     syncView(fresh);
     if (seatPlayer_) {  // la partida se guardó con el jugador sentado
         seatPlayer_ = false;
-        const RefState& p = player();
+        RefState& p = player();
+        showSeated(p);
         std::memcpy(playerSeat_, p.pos, sizeof(playerSeat_));
         view_.movePlayer(p.cell, cellName(p.cell), p.pos, p.rot[2]);
         view_.sit(QuestRuntime::kPlayerRef, SitPhase::kSeated, {});
@@ -567,7 +568,7 @@ void GameWorld::setPlayerPos(const float pos[3], float yaw) {
     RefState& p = player();
     // Sentado: en las gafas se levanta con standUp (el stick). Aquí solo si se ha ido lejos de verdad (un guion lo
     // mueve, o el piloto anda): con 40 bastaba con echarse hacia delante en el sofá para levantarse sin querer
-    if (p.sittingOn) {
+    if (p.sittingOn && !seatPlayer_) {
         float dx = pos[0] - playerSeat_[0], dy = pos[1] - playerSeat_[1];
         if (dx * dx + dy * dy > 150.0f * 150.0f) {
             releaseSeat(p);

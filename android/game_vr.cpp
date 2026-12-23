@@ -268,6 +268,7 @@ struct GameVr::Impl : public f3::GameView {
     float sit(uint32_t ref, f3::SitPhase phase, const f3::SeatClips& clips) override {
         return owner->onSit ? owner->onSit(ref, phase, clips) : 0;
     }
+    bool roomToWalk(const float pos[3]) override { return !owner->onRoomToWalk || owner->onRoomToWalk(pos); }
     bool furnitureMarks(uint32_t base, std::vector<f3::FurnitureMarker>& out) override {
         return owner->onFurnitureMarks && owner->onFurnitureMarks(base, out);
     }
