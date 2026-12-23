@@ -1,6 +1,6 @@
+#include "log.h"
 #include "video_vr.h"
 
-#include <android/log.h>
 
 #include <algorithm>
 #include <chrono>
@@ -11,8 +11,8 @@
 #include "audio_android.h"
 #include "bink_video.h"
 
-#define VLOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
-#define VLOGE(...) __android_log_print(ANDROID_LOG_ERROR, "F3Quest", __VA_ARGS__)
+#define VLOGI(...) F3LOG(ANDROID_LOG_INFO, __VA_ARGS__)
+#define VLOGE(...) F3LOG(ANDROID_LOG_ERROR, __VA_ARGS__)
 
 namespace {
 

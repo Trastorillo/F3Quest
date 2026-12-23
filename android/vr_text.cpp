@@ -1,6 +1,6 @@
+#include "log.h"
 #include "vr_text.h"
 
-#include <android/log.h>
 
 #include <algorithm>
 #include <cstring>
@@ -152,7 +152,7 @@ GLuint compileShader(GLenum type, const char* src) {
     if (!ok) {
         char log[1024];
         glGetShaderInfoLog(s, sizeof(log), nullptr, log);
-        __android_log_print(ANDROID_LOG_ERROR, "F3Quest", "shader del panel de texto: %s", log);
+        F3LOG(ANDROID_LOG_ERROR, "shader del panel de texto: %s", log);
     }
     return s;
 }

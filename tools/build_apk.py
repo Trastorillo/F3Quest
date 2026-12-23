@@ -4,6 +4,7 @@ Java, aapt2 para el manifiesto, zipalign y apksigner con la clave de depuración
     python tools/build_apk.py [--install]
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -29,13 +30,25 @@ def run(*args, **kw):
     subprocess.run([str(a) for a in args], check=True, **kw)
 
 
+def stamp():
+    """Versión del manifiesto y commit, con + si hay cambios sin guardar en git."""
+    version = re.search(r'versionName="([^"]+)"', (ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")).group(1)
+    try:
+        git = lambda *a: subprocess.run(["git", "-C", str(ROOT), *a], check=True, capture_output=True, text=True).stdout.strip()
+        commit = git("rev-parse", "--short=7", "HEAD") + ("+" if git("status", "--porcelain", "--untracked-files=no") else "")
+    except (OSError, subprocess.CalledProcessError):
+        commit = "desconocido"
+    return version, commit
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     APK.parent.mkdir(exist_ok=True)
 
     # 1. Parte nativa
     native = OUT / "native"
-    run(CMAKE / f"cmake{EXE}", "-S", ROOT, "-B", native, "-G", "Ninja",
+    version, commit = stamp()
+    run(CMAKE / f"cmake{EXE}", "-S", ROOT, "-B", native, "-G", "Ninja", f"-DF3_VERSION={version}", f"-DF3_COMMIT={commit}",
         f"-DCMAKE_MAKE_PROGRAM={CMAKE / ('ninja' + EXE)}",
         f"-DCMAKE_TOOLCHAIN_FILE={NDK / 'build' / 'cmake' / 'android.toolchain.cmake'}",
         "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-29", "-DCMAKE_BUILD_TYPE=Release")

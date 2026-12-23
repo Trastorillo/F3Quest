@@ -1,13 +1,13 @@
+#include "log.h"
 #include "extra_refs.h"
 
-#include <android/log.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 
-#define ELOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
+#define ELOGI(...) F3LOG(ANDROID_LOG_INFO, __VA_ARGS__)
 
 f3::Placement* ExtraRefs::find(uint32_t ref, Batch** batch, int* index) {
     for (auto& b : batches_)

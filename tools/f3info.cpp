@@ -1236,9 +1236,11 @@ int guardadoCommand(int argc, char** argv);  // tools/f3guardado.cpp
 int brujulaCommand(int argc, char** argv);  // tools/f3brujula.cpp
 int tiendaCommand(int argc, char** argv);  // tools/f3tienda.cpp
 int iaCommand(int argc, char** argv);  // tools/f3ia.cpp
+int registroCommand(int argc, char** argv);  // tools/f3registro.cpp
 int juguetesCommand(int argc, char** argv);  // tools/f3juguetes.cpp
     if (cmd == "guardado") { const int r = guardadoCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "tienda") { const int r = tiendaCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "registro") { const int r = registroCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "juguetes") { const int r = juguetesCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ia") { const int r = iaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "correr") { const int r = correrCommand(argc, argv); return r == 2 ? usage() : r; }

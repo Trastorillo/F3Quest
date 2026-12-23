@@ -15,10 +15,10 @@
 //      vatsActive() los sticks no mueven al jugador.
 //   7. Equipar un arma (EquipItem de un WEAP en el jugador): combat()->equipPlayerWeapon(formId) y
 //      f3::loadPlayerWeapon(...) con su editor ID para cambiar el modelo de la mano.
+#include "log.h"
 #include "combat_vr.h"
 
 #include <GLES3/gl3.h>
-#include <android/log.h>
 
 #include <algorithm>
 #include <cmath>
@@ -38,7 +38,7 @@
 #include "world/player_body.h"
 #include "vr_text.h"
 
-#define CLOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
+#define CLOGI(...) F3LOG(ANDROID_LOG_INFO, __VA_ARGS__)
 
 namespace {
 
@@ -185,7 +185,7 @@ void CombatVr::init(std::shared_ptr<const f3::EsmFile> esm, const f3::GameData& 
         CLOGI("combate: el jugador ha muerto");
         if (onPlayerDeath) onPlayerDeath();
     };
-    d->world->log = [](const std::string& s) { CLOGI("%s", s.c_str()); };
+    d->world->log = [](const std::string& s) { F3LOG_ONLY("%s", s.c_str()); };
 }
 
 f3::CombatWorld* CombatVr::combat() { return d->world.get(); }

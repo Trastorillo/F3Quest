@@ -1,7 +1,7 @@
+#include "log.h"
 #include "audio_android.h"
 
 #include <aaudio/AAudio.h>
-#include <android/log.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -17,8 +17,8 @@
 #include "data/bsa.h"
 #include "data/esm.h"
 
-#define ALOGI(...) __android_log_print(ANDROID_LOG_INFO, "F3Quest", __VA_ARGS__)
-#define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, "F3Quest", __VA_ARGS__)
+#define ALOGI(...) F3LOG(ANDROID_LOG_INFO, __VA_ARGS__)
+#define ALOGE(...) F3LOG(ANDROID_LOG_ERROR, __VA_ARGS__)
 
 namespace f3a {
 namespace {

@@ -1,11 +1,11 @@
+#include "log.h"
 #include "compass_vr.h"
 
-#include <android/log.h>
 
 #include <cmath>
 #include <string>
 
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "f3quest", __VA_ARGS__)
+#define LOGE(...) F3LOG(ANDROID_LOG_ERROR, __VA_ARGS__)
 
 namespace {
 
