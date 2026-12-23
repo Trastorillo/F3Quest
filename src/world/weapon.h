@@ -55,6 +55,8 @@ struct ExplosionStats {
     std::string edid, model;
     float force = 0, damage = 0, radius = 0;
     uint32_t light = 0, sound = 0, sound2 = 0, impactData = 0, flags = 0;
+    uint32_t imageEffect = 0;    // MNAM: IMAD de quien está cerca (0: ninguno)
+    float imageRadius = 0;       // hasta dónde llega ese efecto
     float radiation = 0, radiationTime = 0, radiationRadius = 0;
 };
 bool readExplosion(const EsmFile& esm, uint32_t formId, ExplosionStats& out);
@@ -86,6 +88,8 @@ struct WeaponStats {
     float semiAutoDelayMin = 0, semiAutoDelayMax = 0;  // s entre disparos de las semiautomáticas
     int vatsChance = 0;          // suma a la probabilidad de acertar en V.A.T.S. (puntos de porcentaje)
     float apCost = 0;            // puntos de acción por disparo en V.A.T.S. (0: el del tipo de arma)
+    float rumble[2] = {0, 0};    // vibración al disparar: fuerza de los dos motores del mando (0 a 1)
+    float rumbleTime = 0;        // s
     uint32_t skill = 0;          // valor de actor de la habilidad que la gobierna
     // CRDT
     int critDamage = 0;

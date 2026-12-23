@@ -331,7 +331,7 @@ void CombatWorld::vatsFire(const VatsShot& s) {
     sound(w.soundShoot2D ? w.soundShoot2D : w.soundShoot3D, nullptr);
     effect(CombatEffect::kMuzzleFlash, from, d, w.projectile.muzzleFlashTime + 0.02f, 7).model = w.projectile.muzzleFlashModel;
     recoil_ = 1;
-    if (onHaptic) onHaptic(0.7f, 0.06f);
+    shotHaptic(w);
     if (actors) actors->weaponFired(kHookPlayerRef, w.formId);
     if (w.usesAmmo()) {
         clip_ -= w.ammoUse;

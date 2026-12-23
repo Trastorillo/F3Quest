@@ -110,9 +110,14 @@ void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, u
                 dmg = strike(owner, kHookPlayerRef, weapon, false, dmg, 0, 0, limb);
             }
             damagePlayer(dmg, owner, weapon);
-            if (onHaptic) onHaptic(1.0f, 0.4f);
-        } else if (dist < radius * 4 && onHaptic) {
-            onHaptic(0.4f, 0.2f);  // se nota de lejos
+            if (onShake) onShake(1.0f, 0.4f);
+        }
+        // Lo que se nota sin que haga daño: hasta donde llega el efecto de imagen de la explosión, y menos cuanto más lejos
+        const float reach = x->imageEffect ? x->imageRadius : 0;
+        if (dist < reach) {
+            const float k = 1.0f - dist / reach;
+            if (dist >= radius && onShake) onShake(0.15f + 0.6f * k, 0.3f);
+            if (onImageEffect) onImageEffect(x->imageEffect, k);
         }
     }
     // Las minas de alrededor saltan también

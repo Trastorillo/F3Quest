@@ -83,6 +83,9 @@ public:
 
     // Vibración del mando derecho (main.cpp: haptic(app, amplitud, ms))
     std::function<void(float amplitude, float seconds)> haptic;
+    // Golpes y explosiones: los dos mandos, y el efecto de imagen de la explosión (IMAD y fuerza)
+    std::function<void(float amplitude, float seconds)> shake;
+    std::function<void(uint32_t imad, float strength)> imageEffect;
     // El jugador ha muerto (main.cpp o GameWorld deciden: cargar, volver al lanzador...)
     std::function<void()> onPlayerDeath;
 

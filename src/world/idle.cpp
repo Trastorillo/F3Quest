@@ -350,14 +350,14 @@ bool furnitureSeat(const EsmFile& esm, const GameData& data, uint32_t furniture,
     return false;
 }
 
-bool ImageEffect::at(float t, float out[4]) const {
+bool ImageEffect::sample(const std::vector<float>& keys, float t, float out[4]) const {
     if (animated && t >= duration) return false;
     const float x = animated && duration > 0 ? t / duration : 0;
     out[0] = out[1] = out[2] = 1;
     out[3] = 0;
-    const size_t n = fade.size() / 5;
+    const size_t n = keys.size() / 5;
     for (size_t i = 0; i < n; ++i) {
-        const float* k = &fade[i * 5];
+        const float* k = &keys[i * 5];
         if (x < k[0] && i) {
             const float* p = k - 5;
             const float f = k[0] > p[0] ? (x - p[0]) / (k[0] - p[0]) : 1;
@@ -384,6 +384,9 @@ bool loadImageEffect(const EsmFile& esm, uint32_t imad, ImageEffect& out) {
         } else if (s.type == fourcc("NAM3")) {
             out.fade.resize(s.size / 20 * 5);
             std::memcpy(out.fade.data(), s.data, out.fade.size() * 4);
+        } else if (s.type == fourcc("TNAM")) {
+            out.tint.resize(s.size / 20 * 5);
+            std::memcpy(out.tint.data(), s.data, out.tint.size() * 4);
         }
     }
     return true;

@@ -189,6 +189,12 @@ void CombatVr::init(std::shared_ptr<const f3::EsmFile> esm, const f3::GameData& 
     d->world->onHaptic = [this](float a, float s) {
         if (haptic) haptic(a, s);
     };
+    d->world->onShake = [this](float a, float s) {
+        if (shake) shake(a, s);
+    };
+    d->world->onImageEffect = [this](uint32_t imad, float k) {
+        if (imageEffect) imageEffect(imad, k);
+    };
     d->world->onPlayerDeath = [this] {
         CLOGI("combate: el jugador ha muerto");
         if (onPlayerDeath) onPlayerDeath();
@@ -742,7 +748,7 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
         glDrawArrays(GL_TRIANGLES, 0, GLsizei(v.size()));
     }
     if (flash > 0.01f) {
-        // Tinte rojo a toda la vista, más fuerte en los bordes: un cuadrado grande en recorte, uv desde el centro
+        // Bordes en rojo oscuro; el centro queda casi limpio. Un cuadrado en recorte, fijo a la vista
         glDisable(GL_DEPTH_TEST);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         const float id[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};

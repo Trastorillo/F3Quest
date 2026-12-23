@@ -435,7 +435,7 @@ struct App {
         XrVector3f head{0, 0, 0};           // cabeza al empezar: lo que se mueva desde ahí se suma
     } cine;
     // Efectos de imagen en marcha (fundidos) y el cuadro que los pinta
-    struct Effect { uint32_t imad; double start; f3::ImageEffect fx; };
+    struct Effect { uint32_t imad; double start; f3::ImageEffect fx; float tint = 0; };  // tint: cuánto se tiñe (explosiones)
     std::vector<Effect> effects;
     GLuint fadeProgram = 0, fadeVao = 0;
     GLint fadeColor = -1;
@@ -1192,6 +1192,8 @@ bool initXr(App& app) {
     xrCreateAction(app.actionSet, &ac, &app.turnAction);
     // Activar (puertas): A, como en la consola. Saltar: B. Disparar: gatillo derecho.
     xrStringToPath(app.instance, "/user/hand/right", &app.rightHand);
+    xrStringToPath(app.instance, "/user/hand/left", &app.handPath[0]);
+    xrStringToPath(app.instance, "/user/hand/right", &app.handPath[1]);
     ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
     std::strcpy(ac.actionName, "usar");
     std::strcpy(ac.localizedActionName, "Activar");
@@ -1209,11 +1211,13 @@ bool initXr(App& app) {
     std::strcpy(ac.localizedActionName, "V.A.T.S.");
     xrCreateAction(app.actionSet, &ac, &app.vatsAction);
     ac.actionType = XR_ACTION_TYPE_VIBRATION_OUTPUT;
-    ac.countSubactionPaths = 1;
-    ac.subactionPaths = &app.rightHand;
+    ac.countSubactionPaths = 2;
+    ac.subactionPaths = app.handPath;
     std::strcpy(ac.actionName, "vibrar");
     std::strcpy(ac.localizedActionName, "Vibrar");
     xrCreateAction(app.actionSet, &ac, &app.hapticAction);
+    ac.countSubactionPaths = 1;
+    ac.subactionPaths = &app.rightHand;
     ac.actionType = XR_ACTION_TYPE_POSE_INPUT;
     std::strcpy(ac.actionName, "apuntar");
     std::strcpy(ac.localizedActionName, "Apuntar");
@@ -1228,17 +1232,18 @@ bool initXr(App& app) {
     xrStringToPath(app.instance, "/user/hand/left/input/thumbstick/click", &leftStickClick);
     xrStringToPath(app.instance, "/user/hand/right/input/aim/pose", &rightAim);
     xrStringToPath(app.instance, "/user/hand/right/input/b/click", &bClick);
-    XrPath profile, leftStick, rightStick, rightTrigger, aClick, rightHaptic;
+    XrPath profile, leftStick, rightStick, rightTrigger, aClick, rightHaptic, leftHaptic;
     xrStringToPath(app.instance, "/interaction_profiles/oculus/touch_controller", &profile);
     xrStringToPath(app.instance, "/user/hand/left/input/thumbstick", &leftStick);
     xrStringToPath(app.instance, "/user/hand/right/input/thumbstick", &rightStick);
     xrStringToPath(app.instance, "/user/hand/right/input/trigger/value", &rightTrigger);
     xrStringToPath(app.instance, "/user/hand/right/input/a/click", &aClick);
     xrStringToPath(app.instance, "/user/hand/right/output/haptic", &rightHaptic);
+    xrStringToPath(app.instance, "/user/hand/left/output/haptic", &leftHaptic);
     std::vector<XrActionSuggestedBinding> b = {{app.moveAction, leftStick}, {app.turnAction, rightStick},
                                                {app.useAction, aClick}, {app.fireAction, rightTrigger},
                                                {app.jumpAction, bClick}, {app.crouchAction, leftStickClick},
-                                               {app.hapticAction, rightHaptic}, {app.aimAction, rightAim},
+                                               {app.hapticAction, rightHaptic}, {app.hapticAction, leftHaptic}, {app.aimAction, rightAim},
                                                {app.runAction, rightStickClick}};
     {
         XrPath leftTrigger;
@@ -1246,8 +1251,6 @@ bool initXr(App& app) {
         b.push_back({app.vatsAction, leftTrigger});
     }
     // Cuerpo: pose de agarre de las dos manos (los brazos van a los mandos)
-    xrStringToPath(app.instance, "/user/hand/left", &app.handPath[0]);
-    xrStringToPath(app.instance, "/user/hand/right", &app.handPath[1]);
     ac.actionType = XR_ACTION_TYPE_POSE_INPUT;
     ac.countSubactionPaths = 2;
     ac.subactionPaths = app.handPath;
@@ -1453,14 +1456,14 @@ void updateAudio(App& app, const XrPosef& head, float dt) {
     f3a::update(dt);
 }
 
-void haptic(App& app, float amplitude, int ms) {
+void haptic(App& app, float amplitude, int ms, int hand = 1) {  // 0: izquierda, 1: derecha
     XrHapticVibration v{XR_TYPE_HAPTIC_VIBRATION};
     v.amplitude = amplitude;
     v.duration = XrDuration(ms) * 1000000;
     v.frequency = XR_FREQUENCY_UNSPECIFIED;
     XrHapticActionInfo hi{XR_TYPE_HAPTIC_ACTION_INFO};
     hi.action = app.hapticAction;
-    hi.subactionPath = app.rightHand;
+    hi.subactionPath = app.handPath[hand];
     xrApplyHapticFeedback(app.session, &hi, reinterpret_cast<const XrHapticBaseHeader*>(&v));
 }
 
@@ -2219,14 +2222,19 @@ void updateExposure(App& app, float dt, const float eye[3], float yaw) {
 // Color que tapa la vista (fundidos de los guiones), por encima del mundo y por debajo de los carteles
 void drawFade(App& app) {
     float out[4] = {0, 0, 0, 0};
+    float tint[3] = {1, 1, 1};  // multiplica la imagen: tiñe sin deslumbrar
     for (size_t i = 0; i < app.effects.size();) {
         float k[4];
         if (!app.effects[i].fx.at(float(app.animTime - app.effects[i].start), k)) {
             app.effects.erase(app.effects.begin() + long(i));
             continue;
         }
+        if (app.effects[i].tint > 0) k[3] *= app.effects[i].tint;
         for (int c = 0; c < 3; ++c) out[c] = out[c] * (1 - k[3]) + k[c] * k[3];
         out[3] = out[3] + (1 - out[3]) * k[3];
+        if (float t[4]; app.effects[i].tint > 0 && app.effects[i].fx.tintAt(float(app.animTime - app.effects[i].start), t))
+            for (int c = 0; c < 3; ++c)
+                tint[c] *= 1 + (std::pow(std::clamp(t[c], 0.0f, 1.0f), 2.2f) - 1) * std::clamp(t[3] * app.effects[i].tint, 0.0f, 1.0f);
         ++i;
     }
     if (const float f = app.character ? app.character->deathFade() : 0.0f; f > 0) {  // muerto: a rojo oscuro
@@ -2234,7 +2242,8 @@ void drawFade(App& app) {
         for (int c = 0; c < 3; ++c) out[c] = out[c] * (1 - f) + k[c] * f;
         out[3] = out[3] + (1 - out[3]) * f;
     }
-    if (out[3] < 0.004f) return;
+    const bool tinted = std::min({tint[0], tint[1], tint[2]}) < 0.996f;
+    if (out[3] < 0.004f && !tinted) return;
     if (!app.fadeProgram) {
         GLuint vs = compile(GL_VERTEX_SHADER, "#version 300 es\nvoid main() { vec2 p = vec2(float((gl_VertexID & 1) * 4 - 1), "
                                               "float((gl_VertexID & 2) * 2 - 1)); gl_Position = vec4(p, 0.0, 1.0); }");
@@ -2248,14 +2257,21 @@ void drawFade(App& app) {
         glGenVertexArrays(1, &app.fadeVao);
     }
     glUseProgram(app.fadeProgram);
-    glUniform4f(app.fadeColor, out[0], out[1], out[2], out[3]);  // color ya multiplicado por lo que tapa
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
     glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glBindVertexArray(app.fadeVao);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (tinted) {
+        glUniform4f(app.fadeColor, tint[0], tint[1], tint[2], 1);
+        glBlendFunc(GL_DST_COLOR, GL_ZERO);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    if (out[3] >= 0.004f) {
+        glUniform4f(app.fadeColor, out[0], out[1], out[2], out[3]);  // color ya multiplicado por lo que tapa
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
     glBindVertexArray(0);
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
@@ -2609,6 +2625,14 @@ void initSystems(App& app) {
     app.character->log = [](const std::string& l) { LOGI("personaje: %s", l.c_str()); };
     app.combat.init(app.esm, *app.gameData);
     app.combat.haptic = [&app](float a, float s) { haptic(app, a, int(s * 1000)); };
+    app.combat.shake = [&app](float a, float s) { for (int h = 0; h < 2; ++h) haptic(app, a, int(s * 1000), h); };
+    app.combat.imageEffect = [&app](uint32_t imad, float strength) {
+        // Una explosión tras otra no se acumulan: vale la última
+        app.effects.erase(std::remove_if(app.effects.begin(), app.effects.end(), [](const App::Effect& e) { return e.tint > 0; }),
+                          app.effects.end());
+        App::Effect e{imad, app.animTime, {}, std::max(0.01f, strength)};
+        if (f3::loadImageEffect(*app.esm, imad, e.fx) && e.fx.animated) app.effects.push_back(std::move(e));
+    };
     app.combat.onPlayerDeath = [&app] {
         LOGI("combate: el jugador ha muerto");
         app.character->playerDied();  // fundido y menú para cargar una partida (character.h)

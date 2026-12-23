@@ -9,6 +9,7 @@
 #include "data/bsa.h"
 #include "world/actor.h"
 #include "world/collision.h"
+#include "world/idle.h"
 
 namespace f3 {
 
@@ -83,10 +84,22 @@ const char* bodyPartName(int part) {
     return part >= 0 && part < kPartCount ? n[part] : "?";
 }
 
+static constexpr uint32_t kGetHitImad = 0x162;  // GetHit: fijo en el motor
 CombatWorld::CombatWorld(const EsmFile& esm, const GameData& data) : esm_(esm), data_(data), anims_(data) {
     autoKillSeconds = 0;  // aquí hay combate de verdad
+    ImageEffect hit;
+    if (loadImageEffect(esm, kGetHitImad, hit) && hit.duration > 0) flashTime_ = hit.duration;
 }
 CombatWorld::~CombatWorld() = default;
+
+// Vibración del arma al disparar, la de sus datos. Los dos motores de un mando de consola son aquí uno: el más fuerte.
+// Muchas no la traen: una corta, para notar que ha salido el tiro
+void CombatWorld::shotHaptic(const WeaponStats& w) {
+    if (!onHaptic) return;
+    const float a = std::max(w.rumble[0], w.rumble[1]);
+    if (a > 0 && w.rumbleTime > 0) onHaptic(std::min(1.0f, a), std::min(0.5f, w.rumbleTime));
+    else onHaptic(0.4f, 0.05f);
+}
 
 float CombatWorld::rnd() {
     rng_ ^= rng_ << 13;
@@ -1233,8 +1246,10 @@ void CombatWorld::damagePlayer(float amount, uint32_t attacker, uint32_t weapon)
     if (playerDead_ || amount <= 0) return;
     if (actors && actors->getBaseAV(kHookPlayerRef, 16) > 0) actors->damageAV(kHookPlayerRef, 16, amount);
     else ownHealth_ = playerHealth() - amount;
-    flash_ = std::min(1.0f, flash_ + 0.35f + amount / 30.0f);
-    if (onHaptic) onHaptic(std::min(1.0f, 0.45f + amount / 20.0f), 0.15f);
+    // El original desenfoca los bordes (IMAD GetHit), igual con cualquier daño, y se apaga a ritmo constante. Aquí, el
+    // borde teñido: ni desenfoque ni mover la vista, que en VR marea
+    flash_ = 1;
+    if (onShake) onShake(std::min(1.0f, 0.45f + amount / 20.0f), 0.15f);
     say("  el jugador recibe " + std::to_string(int(std::lround(amount))) + (attacker && query ? " de " + query->editorId(attacker) : std::string()) +
         " (salud " + std::to_string(int(std::max(0.0f, playerHealth()))) + ")");
     if (playerHealth() <= 0) playerDies();
@@ -1355,7 +1370,7 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
     sound(w.soundShoot2D ? w.soundShoot2D : w.soundShoot3D, nullptr);
     effect(CombatEffect::kMuzzleFlash, from, dir, w.projectile.muzzleFlashTime + 0.02f, 7).model = w.projectile.muzzleFlashModel;
     recoil_ = 1;
-    if (onHaptic) onHaptic(0.7f, 0.06f);
+    shotHaptic(w);
     ejectCasing(from, dir);
     // El ruido del disparo (detection.cpp): los que están cerca lo oyen aunque no lo vean y se ponen a buscar; si
     // lo ven, atacan. Las armas silenciadas casi no suenan.
@@ -1934,7 +1949,7 @@ void CombatWorld::tick(float dt) {
         CombatHooks::tick(dt);  // sin escena no hay combate de verdad
         return;
     }
-    flash_ = std::max(0.0f, flash_ - dt * 1.5f);
+    flash_ = std::max(0.0f, flash_ - dt / flashTime_);
     recoil_ = std::max(0.0f, recoil_ - dt * 7.0f);
     for (CombatEffect& e : effects_) e.age += dt;
     effects_.erase(std::remove_if(effects_.begin(), effects_.end(), [](const CombatEffect& e) { return e.age >= e.life; }),

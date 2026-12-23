@@ -575,6 +575,11 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
                 std::printf("%6.2f     sonido %s\n", t, esm.editorId(*r).c_str());
     };
     w.onHaptic = [&](float, float) { ++haptics; };
+    w.onShake = [&](float a, float s) { std::printf("  sacudida de los mandos: %.2f durante %.2f s\n", a, s); };
+    w.onImageEffect = [&](uint32_t imad, float k) {
+        const Record* r = esm.byFormId(imad);
+        std::printf("  efecto de imagen %s al %.0f %%\n", r ? esm.editorId(*r).c_str() : "?", k * 100);
+    };
     CharacterSystem cs(esm);
     if (character) {
         if (!cs.load(&err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
