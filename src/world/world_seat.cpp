@@ -16,6 +16,7 @@ namespace {
 constexpr float kSitTurn = 6;       // rad/s al encararse
 constexpr float kSameSeat = 20;     // dos entradas que acaban a menos de esto son el mismo asiento (silla por los dos lados)
 constexpr double kNoWay = 120;      // a un mueble sin camino no se vuelve a intentar ir en este tiempo (s)
+constexpr double kGestureIn = 0.25; // lo que tarda un gesto en entrar (el fundido de IdlePlayer)
 constexpr float kOffMesh = 60;      // una marca más lejos de la malla que esto no se alcanza
 }  // namespace
 
@@ -134,10 +135,10 @@ void GameWorld::loadSeatIdles() {
     }
 }
 
-// La animación que le toca (state: 1 la postura, 2 sentarse, 4 levantarse). fast: con prisa, porque le atacan.
-const GameWorld::SeatIdle* GameWorld::seatIdle(uint32_t who, uint32_t furnitureBase, int type, int state, bool fast) {
+// La animación que le toca (state: 1 la postura, 2 sentarse, 4 levantarse). Si le atacan, el árbol da la salida rápida.
+const GameWorld::SeatIdle* GameWorld::seatIdle(uint32_t who, uint32_t furnitureBase, int type, int state) {
     loadSeatIdles();
-    seatAsk_ = {who, furnitureBase, type, state, fast};
+    seatAsk_ = {who, furnitureBase, type, state};
     std::function<const SeatIdle*(size_t)> look = [&](size_t i) -> const SeatIdle* {
         for (size_t k : seatIdles_[i].kids) {
             const SeatIdle& n = seatIdles_[k];
@@ -154,12 +155,11 @@ const GameWorld::SeatIdle* GameWorld::seatIdle(uint32_t who, uint32_t furnitureB
     return out;
 }
 
-SeatClips GameWorld::seatClips(const RefState& a, int type, bool fast) {
+SeatClips GameWorld::seatClips(uint32_t who, uint32_t furnitureBase, int type) {
     SeatClips c;
-    const uint32_t base = baseOf(a.sittingOn);
-    if (const SeatIdle* n = seatIdle(a.ref, base, type, 1, false)) c.pose = n->kf;
-    if (const SeatIdle* n = seatIdle(a.ref, base, type, 2, false)) c.enter = n->kf;
-    if (const SeatIdle* n = seatIdle(a.ref, base, type, 4, fast)) c.exit = n->kf;
+    if (const SeatIdle* n = seatIdle(who, furnitureBase, type, 1)) c.pose = n->kf;
+    if (const SeatIdle* n = seatIdle(who, furnitureBase, type, 2)) c.enter = n->kf;
+    if (const SeatIdle* n = seatIdle(who, furnitureBase, type, 4)) c.exit = n->kf;
     return c;
 }
 
@@ -183,7 +183,10 @@ int GameWorld::furnitureMarker(uint32_t id) {
 // Un gesto (de paquete, frase o guion). Sentándose o levantándose no se corta esa animación: keep lo deja para después.
 float GameWorld::gesture(uint32_t id, const std::string& idle, bool keep) {
     const RefState* s = ref(id);
-    if (!s || id == QuestRuntime::kPlayerRef || !seatBusy(*s)) return view_.playAnim(id, idle);
+    if (!s || id == QuestRuntime::kPlayerRef || !seatBusy(*s)) {
+        if (s && s->sittingOn && !idle.empty()) gestureAt_[id] = time_;
+        return view_.playAnim(id, idle);
+    }
     if (idle.empty()) lateIdle_.erase(id);
     else if (keep) lateIdle_[id] = idle;
     return -1;
@@ -209,25 +212,28 @@ bool GameWorld::beginSit(RefState& a, uint32_t furniture, int place, bool now) {
         std::to_string(s.type) + ")");
     if (!here(a)) return true;
     float d = 0;
-    if (s.bed() || s.seat()) d = view_.sit(a.ref, now ? SitPhase::kSeated : SitPhase::kEnter, seatClips(a, s.type, false));
+    if (s.bed() || s.seat()) d = view_.sit(a.ref, now ? SitPhase::kSeated : SitPhase::kEnter, seatClips(a.ref, baseOf(furniture), s.type));
     view_.moveRef(a.ref, a.pos, a.rot);
     if (!now && d > 0) a.sitStep = kSitting, a.sitLeft = d;
     return true;
 }
 
-// Se tiene que ir: se levanta con su animación (si aún se está sentando, al acabar). fast: con prisa.
-void GameWorld::requestStand(RefState& a, bool fast) {
+// Se tiene que ir: se levanta con su animación (si aún se está sentando, al acabar; si acaba de empezar un gesto, como
+// el original, cuando termine de entrar en él)
+void GameWorld::requestStand(RefState& a) {
     a.furnitureGoal = 0;
     if (!a.sittingOn || a.sitStep == kStanding) return;
-    if (a.sitStep == kSitting) {
+    const auto g = gestureAt_.find(a.ref);
+    if (a.sitStep == kSitting || (g != gestureAt_.end() && time_ - g->second < kGestureIn)) {
         a.sitLeave = true;
         return;
     }
     SeatSpot s;
     float d = 0;
-    if (here(a) && seatSpot(a.sittingOn, a.sitPlace, s) && (s.bed() || s.seat())) d = view_.sit(a.ref, SitPhase::kExit, seatClips(a, s.type, fast));
+    if (here(a) && seatSpot(a.sittingOn, a.sitPlace, s) && (s.bed() || s.seat())) d = view_.sit(a.ref, SitPhase::kExit, seatClips(a.ref, baseOf(a.sittingOn), s.type));
     log("  " + name(a.ref) + " se levanta de " + name(a.sittingOn));
     a.sitStep = kStanding;
+    a.sitLeave = false;
     a.sitLeft = d;
     if (d <= 0) finishStand(a);
 }
@@ -329,15 +335,15 @@ void GameWorld::runSeats(float dt) {
             releaseSeat(*a);
             continue;
         }
-        if (a->sitStep == kSeated && hooks_.combat->isInCombat(id)) {
-            requestStand(*a, true);
+        if (a->sitStep == kSeated && (a->sitLeave || hooks_.combat->isInCombat(id))) {
+            requestStand(*a);
             continue;
         }
         if (a->sitStep == kSeated) {
             // De pie en un fogón, una pizarra, la barra: un gesto detrás de otro mientras siga ahí
             SeatSpot s;
             if ((a->sitLeft -= dt) <= 0 && seatSpot(a->sittingOn, a->sitPlace, s) && s.type > 20) {
-                const SeatIdle* n = inScene(id) ? nullptr : seatIdle(id, f->base, s.type, 2, false);
+                const SeatIdle* n = inScene(id) ? nullptr : seatIdle(id, f->base, s.type, 2);
                 const float d = n ? view_.playAnim(id, name(n->id)) : 0;
                 a->sitLeft = d > 0 ? d + 1 : 5;
             }
@@ -351,7 +357,7 @@ void GameWorld::runSeats(float dt) {
             a->sitStep = kSeated;
             if (a->sitLeave) {
                 a->sitLeave = false;
-                requestStand(*a, hooks_.combat->isInCombat(id));
+                requestStand(*a);
             }
         }
         if (auto late = lateIdle_.find(id); late != lateIdle_.end() && !seatBusy(*a)) {

@@ -35,6 +35,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <array>
 #include <set>
@@ -448,17 +449,95 @@ public:
     // Como app.game.onMoveRef (android/main.cpp)
     void moveRef(uint32_t ref, const float pos[3], const float* rot) {
         const int pi = placementOf(ref);
-        if (pi < 0) { outside_.insert(ref); return; }
+        if (pi < 0) { moveExtra(ref, pos, rot); return; }
         Placement& p = scene_->placements[size_t(pi)];
-        float to[3] = {pos[0], pos[1], pos[2]}, ground;
-        const bool seated = world && world->sitting(ref);
-        if (p.actor && !seated && cw_->groundHeight(pos[0], pos[1], pos[2] + 40, pos[2] - 300, ground)) {
+        float to[3] = {pos[0], pos[1], pos[2]};
+        if (p.actor) {
+            const float ground = actorFloor(pos, inFurniture(ref), 40, 300, floor());
             const float moved = std::hypot(pos[0] - p.m[12], pos[1] - p.m[13]);
             if (ground <= pos[2] || (moved > 0.5f && moved < 64.0f)) to[2] = ground;
         }
         const float none[3] = {0, 0, 0};
         movePlacement(p, to, rot ? rot : none);
         cw_->setActors(*scene_);
+    }
+    // Los que no son de la celda (llegan de otra o los pone la partida), como ExtraRefs (android/extra_refs.cpp): cada uno
+    // en su escena, y el combate los lleva
+    struct Extra { CellScene scene; CollisionWorld cw; };
+    std::vector<std::unique_ptr<Extra>> extras_;
+    bool inFurniture(uint32_t ref) const { return world && world->sitting(ref); }
+    std::function<bool(float, float, float, float, float&)> floor() const {
+        return [this](float x, float y, float top, float bottom, float& z) { return cw_ && cw_->groundHeight(x, y, top, bottom, z); };
+    }
+    Placement* extra(uint32_t ref) {
+        for (auto& e : extras_)
+            for (Placement& p : e->scene.placements)
+                if (p.refId == ref) return &p;
+        return nullptr;
+    }
+    void moveExtra(uint32_t ref, const float pos[3], const float* rot) {
+        if (!world || !world->isActor(ref)) { outside_.insert(ref); return; }
+        if (!extra(ref)) { wanted_.insert(ref); return; }
+        const float none[3] = {0, 0, 0}, to[3] = {pos[0], pos[1], actorFloor(pos, inFurniture(ref), 60, 400, floor())};
+        movePlacement(*extra(ref), to, rot ? rot : none);
+    }
+    // Cada paso: los pedidos que están aquí, a escena; los que se han ido, fuera
+    void updateExtras() {
+        if (!scene_ || !world) return;
+        for (uint32_t ref : wanted_) {
+            RefPlace at;
+            at.ref = ref, at.base = world->refBase(ref);
+            if (!at.base || extra(ref) || placementOf(ref) >= 0 || !world->enabled(ref) || !world->sameSpaceAsPlayer(ref) || !world->refPos(ref, at.pos)) continue;
+            world->refRot(ref, at.rot);
+            auto e = std::make_unique<Extra>();
+            e->scene.lights = scene_->lights;
+            addPlaced(esm_, data_, {at}, e->scene);
+            if (e->scene.placements.empty()) continue;
+            e->cw.build(e->scene);
+            extras_.push_back(std::move(e));
+            moveExtra(ref, at.pos, at.rot);
+            combat.addArea(&extras_.back()->scene, &extras_.back()->cw);
+        }
+        wanted_.clear();
+        for (auto& e : extras_)
+            for (Placement& p : e->scene.placements) p.hidden = p.disabled = !world->enabled(p.refId) || !world->sameSpaceAsPlayer(p.refId);
+    }
+    void dropExtras() {
+        for (auto& e : extras_) combat.removeArea(&e->scene);
+        extras_.clear();
+        wanted_.clear();
+    }
+    std::set<uint32_t> wanted_;
+    // La postura de quien lleva un segundo sentado: la cadera respecto al asiento y los pies respecto al suelo del
+    // mueble, de lo que se pinta. Por postura (silla, banqueta, sofá...)
+    std::map<uint32_t, std::string> poseOf;
+    struct Posture { int n = 0, bad = 0; float hip[2] = {1e9f, -1e9f}, feet[2] = {1e9f, -1e9f}; };
+    std::map<std::string, Posture> postures_;
+    std::map<uint32_t, float> seatedFor_;
+    void posture(float t, float dt, uint32_t ref, const Placement& p, const NifModel& skel, const std::vector<NifXform>& w) {
+        float& since = seatedFor_[ref];
+        const std::string& kf = poseOf[ref];
+        if (!world->seatOf(ref) || world->seatStep(ref) != 3 || kf.empty()) { since = 0; return; }
+        if ((since += dt) < 1 || since - dt >= 1) return;
+        const int hip = skel.findNode("Bip01 Pelvis"), foot[2] = {skel.findNode("Bip01 L Foot"), skel.findNode("Bip01 R Foot")};
+        float at[3], base[3], top;
+        if (hip < 0 || foot[0] < 0 || foot[1] < 0 || !world->refPos(ref, at)) return;
+        std::memcpy(base, at, sizeof(base));
+        cw_->groundHeight(at[0], at[1], at[2] + 12, at[2] - 60, base[2]);
+        auto on = [&](int bone, int c) { return p.m[c] * w[size_t(bone)].t[0] + p.m[4 + c] * w[size_t(bone)].t[1] + p.m[8 + c] * w[size_t(bone)].t[2] + p.m[12 + c]; };
+        const float h = on(hip, 2), f = std::min(on(foot[0], 2), on(foot[1], 2)) - base[2];
+        const bool surface = cw_->groundHeight(on(hip, 0), on(hip, 1), base[2] + 70, base[2] + 8, top);
+        Posture& q = postures_[kf];
+        ++q.n;
+        const float over = surface ? h - top : 0;
+        q.hip[0] = std::min(q.hip[0], over), q.hip[1] = std::max(q.hip[1], over);
+        q.feet[0] = std::min(q.feet[0], f), q.feet[1] = std::max(q.feet[1], f);
+        // Lo que se pinta, a la altura que dice la partida; la cadera, junto al asiento
+        const bool bad = std::fabs(p.m[14] - at[2]) > 3 || (surface && (over > 25 || over < -20));
+        q.bad += bad;
+        std::printf("[%6.2f]   %s%s en %s con %s: cadera a %.0f del asiento%s, pies a %.0f del suelo%s\n", t, bad ? "MAL " : "",
+                    formName(esm_, ref).c_str(), formName(esm_, world->baseOf(world->seatOf(ref))).c_str(), kf.c_str(), over,
+                    surface ? "" : " (sin colisión)", f, extra(ref) ? " (de otra celda)" : "");
     }
     // Quien se sienta o se apoya en un mueble: a cuánto tiene la pared por delante y por detrás (a la altura del
     // pecho). El que se apoya en la pared ha de tenerla detrás.
@@ -488,6 +567,7 @@ public:
     // La celda en la que está el jugador; true si está lista
     bool enter(uint32_t cell) {
         if (cell == cell_) return scene_ != nullptr;
+        dropExtras();
         combat.setScene(nullptr, nullptr);
         scene_.reset();
         cw_.reset();
@@ -513,11 +593,11 @@ public:
         if (!scene_) return;
         combat.setAnimTime(t);
         for (const Combatant& c : combat.combatants()) {
-            const Placement& p = scene_->placements[size_t(c.placement)];
+            const Placement& p = c.scene->placements[size_t(c.placement)];
             if (p.hidden || c.creature) continue;
-            const ActorRig& rig = scene_->rigs[size_t(scene_->modelRig[size_t(p.model)])];
+            const ActorRig& rig = c.scene->rigs[size_t(c.scene->modelRig[size_t(p.model)])];
             std::vector<NifXform> pose;
-            const bool own = combat.actorPose(scene_.get(), c.placement, pose);
+            const bool own = combat.actorPose(c.scene, c.placement, pose);
             // Sentado, su postura es la del asiento: si la sigue poniendo el combate, se le ve de pie encima de la silla
             float& standing = standing_[c.ref];
             standing = own && world && world->seatStep(c.ref) ? standing + dt : 0;
@@ -529,6 +609,7 @@ public:
                 rigWorld(rig, t + p.animPhase, pose);
                 idles.pose(c.ref, *rig.skeleton, t, pose);
             }
+            if (world) posture(t, dt, c.ref, p, *rig.skeleton, pose);
             const int l = rig.skeleton->findNode("Bip01 L Foot"), r = rig.skeleton->findNode("Bip01 R Foot");
             if (l < 0 || r < 0) continue;
             Last now;
@@ -584,18 +665,24 @@ public:
         for (size_t i = 0; scene_ && i < scene_->placements.size(); ++i) {
             const Placement& p = scene_->placements[i];
             std::vector<NifXform> w;
-            if (p.actor && !p.hidden && world->isActor(p.refId)) posed(i, t, idles, eye, w);
+            if (p.actor && !p.hidden && world->isActor(p.refId)) posed(*scene_, i, t, idles, eye, w);
         }
     }
     // --foto: lo que ve el jugador, con cada personaje en su postura, y a cuántos grados de sus ojos mira cada uno
     bool photo(float t, IdlePlayer& idles, const float eye[3], float heading, const std::string& png) {
         if (!scene_) return false;
         CellScene sc = *scene_;
+        std::vector<RefPlace> more;
+        for (auto& e : extras_)
+            for (const Placement& p : e->scene.placements)
+                if (!p.hidden) more.emplace_back(), more.back().ref = p.refId, more.back().base = world->refBase(p.refId);
+        if (!more.empty()) addPlaced(esm_, data_, more, sc);
         const size_t n = sc.placements.size();
         for (size_t i = 0; i < n; ++i) {
             Placement& p = sc.placements[i];
             std::vector<NifXform> w, pal;
-            if (!p.actor || p.hidden || !posed(i, t, idles, eye, w)) continue;
+            if (const Placement* e = i >= scene_->placements.size() ? extra(p.refId) : nullptr) std::memcpy(p.m, e->m, sizeof(p.m));
+            if (!p.actor || p.hidden || !posed(sc, i, t, idles, eye, w)) continue;
             const int ri = sc.modelRig[size_t(p.model)];
             const NifModel& skel = *sc.rigs[size_t(ri)].skeleton;
             const int head = skel.findNode("Bip01 Head"), chest = skel.findNode("Bip01 Spine2");
@@ -658,6 +745,10 @@ public:
         std::printf("[%6.2f]   foto %s%s\n", t, png.c_str(), ok ? "" : " NO SE PUDO");
         return ok;
     }
+    const Placement* placed(uint32_t ref) {
+        const int pi = placementOf(ref);
+        return pi >= 0 ? &scene_->placements[size_t(pi)] : extra(ref);
+    }
     // --fotos-asiento: del primero que usa cada tipo de mueble, cuatro momentos: entrando (dos), sentado y saliendo.
     // Desde un lado, a unos dos pasos, donde no tape una pared
     struct Sit { uint32_t ref; SitPhase phase; float t, seconds; };
@@ -665,7 +756,7 @@ public:
     void seatPhotos(float t, IdlePlayer& idles, const std::string& base) {
         for (const Sit& s : sitLog) {
             const Record* f = esm_.byFormId(world->baseOf(world->seatOf(s.ref)));
-            if (!f || !scene_ || placementOf(s.ref) < 0) continue;
+            if (!f || !scene_ || !placed(s.ref)) continue;
             const std::string kind = esm_.editorId(*f);
             auto shoot = [&](const char* what, float when) { shots_.push_back({s.ref, when, base + "_" + kind + "_" + what + ".png"}); };
             if (s.phase == SitPhase::kEnter && s.seconds > 0 && !sitter_.count(kind)) {
@@ -677,21 +768,24 @@ public:
         }
         sitLog.clear();
         for (auto& [ref, when, file] : shots_) {
-            const int pi = placementOf(ref);
-            if (when < 0 || t < when || pi < 0) continue;
+            const Placement* pl = placed(ref);
+            if (when < 0 || t < when || !pl) continue;
             when = -1;
-            const float* m = scene_->placements[size_t(pi)].m;
-            if (!views_.count(ref)) {
+            const float* m = pl->m;
+            const std::string key = file.substr(0, file.find_last_of("123456") - 1);
+            if (!views_.count(key)) {
                 float best = -1;
                 for (int k = 0; k < 12; ++k) {
                     const float a = world->yawOf(ref) + 0.9f + float(k) * 0.5236f, o[3] = {m[12], m[13], m[14] + 80};
                     const float d[3] = {std::sin(a), std::cos(a), 0};
                     CollisionWorld::RayHit h;
-                    const float room = cw_->raycast(o, d, 190, h) ? h.t - 15 : 175;
-                    if (room > best + 20) best = room, views_[ref] = {o[0] + d[0] * room, o[1] + d[1] * room, o[2], a + 3.14159f};
+                    float room = cw_->raycast(o, d, 190, h) ? h.t - 15 : 175;
+                    const float low[3] = {o[0], o[1], o[2] - 18};  // que no se cuele por encima de una barra
+                    if (cw_->raycast(low, d, 190, h)) room = std::min(room, h.t - 15);
+                    if (room > best + 20) best = room, views_[key] = {o[0] + d[0] * room, o[1] + d[1] * room, o[2], a + 3.14159f};
                 }
             }
-            const std::array<float, 4>& v = views_[ref];
+            const std::array<float, 4>& v = views_[key];
             photo(t, idles, v.data(), v[3], file);
         }
     }
@@ -708,29 +802,39 @@ public:
         for (uint32_t r : outside_) std::printf("  fuera de la escena: %s\n", formName(esm_, r).c_str());
         for (const std::string& l : seats_) std::printf("%s\n", l.c_str());
         std::printf("de pie en el asiento: %d veces\n", standingSeats_);
+        for (const auto& [kf, q] : postures_)
+            std::printf("postura;%s;%d;%d mal;cadera de %.0f a %.0f sobre el asiento;pies de %.0f a %.0f sobre el suelo\n", kf.c_str(), q.n, q.bad,
+                        q.hip[0], q.hip[1], q.feet[0], q.feet[1]);
     }
     GameWorld* world = nullptr;
 
 private:
     // Postura de un personaje como la pinta posePalettes (android/main.cpp), con la cabeza hacia quien mire
-    bool posed(size_t pi, float t, IdlePlayer& idles, const float eye[3], std::vector<NifXform>& w) {
-        const Placement& p = scene_->placements[pi];
-        const int ri = scene_->modelRig[size_t(p.model)];
+    bool posed(const CellScene& sc, size_t pi, float t, IdlePlayer& idles, const float eye[3], std::vector<NifXform>& w) {
+        const Placement& p = sc.placements[pi];
+        const int ri = sc.modelRig[size_t(p.model)];
         if (ri < 0) return false;
-        const ActorRig& rig = scene_->rigs[size_t(ri)];
-        if (!combat.actorPose(scene_.get(), int(pi), w)) {
+        const ActorRig& rig = sc.rigs[size_t(ri)];
+        // El combate la tiene en su escena: la de la celda o la del que ha llegado de otra
+        const CellScene* own = scene_.get();
+        int at = int(pi);
+        if (pi >= scene_->placements.size())
+            for (auto& e : extras_)
+                for (size_t k = 0; k < e->scene.placements.size(); ++k)
+                    if (e->scene.placements[k].refId == p.refId) own = &e->scene, at = int(k);
+        if (!combat.actorPose(own, at, w)) {
             rigWorld(rig, t + p.animPhase, w);
             idles.pose(p.refId, *rig.skeleton, t, w);
         }
-        float at[3];
-        heads_.apply(p.refId, p.m, *rig.skeleton, world->lookPoint(p.refId, eye, at) ? at : nullptr, t, w);
+        float look[3];
+        heads_.apply(p.refId, p.m, *rig.skeleton, world->lookPoint(p.refId, eye, look) ? look : nullptr, t, w);
         return true;
     }
     struct Shot { uint32_t ref; float when; std::string file; };
     std::vector<Shot> shots_;
     std::map<std::string, uint32_t> sitter_;
     std::set<std::string> left_;
-    std::map<uint32_t, std::array<float, 4>> views_;
+    std::map<std::string, std::array<float, 4>> views_;  // una por mueble
     std::map<uint32_t, float> standing_;
     int standingSeats_ = 0;
     HeadLook heads_;
@@ -846,7 +950,10 @@ public:
         static const char* const what[] = {"deja el asiento", "se sienta", "está sentado", "se levanta"};
         const std::string& kf = phase == SitPhase::kExit ? c.exit : phase == SitPhase::kEnter ? c.enter : c.pose;
         const float d = ref == 0x14 ? 0 : idles.sit(ref, phase, c, t);
-        if (ref != 0x14 && stage) stage->sitLog.push_back({ref, phase, t, d});
+        if (ref != 0x14 && stage) {
+            stage->sitLog.push_back({ref, phase, t, d});
+            stage->poseOf[ref] = c.pose.substr(c.pose.find_last_of('\\') + 1);
+        }
         std::printf("[%6.2f]   %s %s %s (%.1f s)%s\n", t, formName(esm_, ref).c_str(), what[int(phase)],
                     kf.substr(kf.find_last_of('\\') + 1).c_str(), d,
                     (phase == SitPhase::kEnter || phase == SitPhase::kExit) && !kf.empty() && d <= 0 ? " SIN FICHERO" : "");
@@ -1401,7 +1508,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             // Simula una pulsación de A por frase, sin elegir las respuestas del menú.
             if (skipLines && world.skipDialogueLine()) std::printf("[%6.2f]   A: frase pasada\n", view.t);
             world.tick(step);
-            if (stage) stage->measure(view.t, step, view.idles);
+            if (stage) stage->updateExtras(), stage->measure(view.t, step, view.idles);
             if (stage) {
                 float eye[3];
                 world.refPos(QuestRuntime::kPlayerRef, eye);

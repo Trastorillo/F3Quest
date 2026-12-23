@@ -1928,8 +1928,10 @@ bool ExteriorView::moveRef(uint32_t ref, const float pos[3], const float rot[3])
     Cell* c = cellOfRef(ref, pi);
     if (!c) return false;
     f3::Placement& p = c->data->scene.placements[size_t(pi)];
-    float to[3] = {pos[0], pos[1], pos[2]}, ground;
-    if (p.actor && groundHeight(pos[0], pos[1], pos[2] + 60, pos[2] - 400, ground)) to[2] = ground;
+    float to[3] = {pos[0], pos[1], pos[2]};
+    if (p.actor)
+        to[2] = f3::actorFloor(pos, inFurniture && inFurniture(ref), 60, 400,
+                               [this](float x, float y, float top, float bottom, float& z) { return groundHeight(x, y, top, bottom, z); });
     f3::movePlacement(p, to, rot);
     if (p.actor) c->data->collision.setActors(c->data->scene);
     return true;

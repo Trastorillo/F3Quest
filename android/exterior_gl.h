@@ -111,6 +111,8 @@ public:
     float playGroup(uint32_t ref, int group, float since);  // PlayGroup: lo que dura, < 0 si no la trae
     // Celda con objetos que entra (ya subida) o que se va a soltar: el combate lleva a sus personajes
     std::function<void(f3::CellScene& scene, f3::CollisionWorld& cw, bool up)> onArea;
+    // ¿Está en un mueble? A ese no se le pega al suelo (f3::actorFloor)
+    std::function<bool(uint32_t ref)> inFurniture;
     // Pose de un personaje que lleva otro (combate, andar). false: la de reposo.
     std::function<bool(const f3::CellScene& scene, int placement, std::vector<f3::NifXform>& world)> actorPose;
     // Celdas con objetos que han terminado de subir desde la última llamada: el mundo les pone lo que ha cambiado

@@ -548,7 +548,7 @@ void GameWorld::syncView(const std::vector<uint32_t>& refs) {
             lateGroups_.erase(id);
         if (s.actor && s.sittingOn)  // ya estaba sentado: no se le ve sentarse
             if (const int type = furnitureMarker(id); type && type <= 20)
-                view_.sit(id, s.sitStep == kStanding ? SitPhase::kExit : SitPhase::kSeated, seatClips(s, type, false));
+                view_.sit(id, s.sitStep == kStanding ? SitPhase::kExit : SitPhase::kSeated, seatClips(id, baseOf(s.sittingOn), type));
         if (s.actor && hooks_.combat->isDead(id)) view_.actorDied(id);
     }
 }

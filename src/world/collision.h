@@ -45,6 +45,16 @@ bool swimStep(SwimState& s, float pos[3], const float vel[3], float waterZ, floa
 // Triángulo del escenario que choca (mundo)
 struct CollisionTri { float a[3], b[3], c[3]; };
 
+// Altura a la que se pinta un personaje que la partida tiene en pos: la del suelo de verdad, entre `up` por encima y
+// `down` por debajo (la malla de navegación no lo sigue del todo). En un mueble, la del mueble: lo que hay debajo es la
+// colisión del propio asiento, y pegado a ella se le veía sentado en el aire o encima de la silla. Para todas las vistas
+// (la celda, los que llegan de otra y el exterior). ground(x, y, zTop, zBottom, z): como CollisionWorld::groundHeight.
+template <class Ground>
+float actorFloor(const float pos[3], bool inFurniture, float up, float down, const Ground& ground) {
+    float z;
+    return !inFurniture && ground(pos[0], pos[1], pos[2] + up, pos[2] - down, z) ? z : pos[2];
+}
+
 class CollisionWorld {
 public:
     static constexpr float kRadius = 18.0f;      // ~26 cm

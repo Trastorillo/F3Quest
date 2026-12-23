@@ -305,12 +305,15 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
             if (!r.at) {
                 NavPoint q;
                 if (!nav().randomNear(navCells(a.world, a.cell, c), c, radius, dice, q)) {
+                    if (!a.sittingOn) a.furnitureGoal = 0;
                     r.wait = 30;
                     return true;
                 }
                 for (size_t i = 0; i < 3; ++i) r.goal[i] = q[i];
             }
         }
+        // El mueble al que iba al entrar en su zona ya no es para él: si no lo suelta, sigue pedido y nadie más se sienta
+        if (!a.sittingOn && a.furnitureGoal != r.at) a.furnitureGoal = 0;
         if (a.sittingOn && a.sittingOn != r.at) requestStand(a);
         r.going = true;
         if (seatBusy(a)) return true;

@@ -39,6 +39,7 @@ public:
     // La escena de verdad ya la tiene: no hace falta aquí
     std::function<bool(uint32_t ref)> inScene;
     std::function<bool(float x, float y, float zTop, float zBottom, float& z)> ground;
+    std::function<bool(uint32_t ref)> inFurniture;  // a ese no se le pega al suelo (f3::actorFloor)
     std::function<GLuint(const f3::Image&)> makeTexture;
     std::function<GpuShape(const f3::CellScene& scene, size_t model, size_t shape)> makeShape;
     // Tanda que entra o se va: el combate lleva a sus personajes

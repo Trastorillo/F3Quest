@@ -128,8 +128,8 @@ bool ExtraRefs::moveRef(uint32_t ref, const float pos[3], const float rot[3]) {
     Batch* b = nullptr;
     f3::Placement* p = find(ref, &b);
     if (!p) return false;
-    float to[3] = {pos[0], pos[1], pos[2]}, z;
-    if (p->actor && ground && ground(to[0], to[1], to[2] + 60, to[2] - 400, z)) to[2] = z;
+    float to[3] = {pos[0], pos[1], pos[2]};
+    if (p->actor && ground) to[2] = f3::actorFloor(pos, inFurniture && inFurniture(ref), 60, 400, ground);
     f3::movePlacement(*p, to, rot);
     f3::relight(b->scene, *p);
     if (p->actor) b->collision.setActors(b->scene);
