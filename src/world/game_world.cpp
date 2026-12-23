@@ -2364,6 +2364,7 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
     uint32_t old = a->current;
     if (chatPackage(old) && !chatPackage(pick)) chatRest_[actor] = time_ + kChatRest;
     a->current = pick;
+    a->furnitureGoal = 0;
     a->packageDone = false;
     a->packageTalked = false;
     if (a->sittingOn) {
@@ -2666,7 +2667,7 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
                     if (a.sittingOn == id || a.furnitureGoal == id) d = -1;  // el que ya tiene
                     if (d >= best) continue;
                     SeatSpot spot;  // uno que no se alcance no vale
-                    if (a.sittingOn != id && a.furnitureGoal != id && (!seatSpot(id, place, spot) || !reachable(a, spot))) continue;
+                    if (a.sittingOn != id && a.furnitureGoal != id && (!seatSpot(id, place, spot) || !reachable(a, id, spot))) continue;
                     best = d, pick = id;
                 }
                 if (pick) return at(pick);
@@ -2710,6 +2711,7 @@ void GameWorld::runPackages(float dt) {
             a->evalTimer = kReevaluate;
             evaluatePackage(id, true);
             a = ref(id);
+            if (seatBusy(*a)) continue;  // para el paquete nuevo, primero se levanta
         }
         if (!a->current || a->packageDone) {
             if (const Package* done = a->current ? package(a->current) : nullptr) runIdles(id, *done, dt);
@@ -2746,7 +2748,7 @@ void GameWorld::runPackages(float dt) {
         const float gait = p->flags & kPackAlwaysRun ? kRunSpeed : kWalkSpeed;
         if (g && g->baseType == fourcc("FURN") && !spotsOf(g->base).empty()) {
             // A sentarse, apoyarse o lo que se haga en ese mueble
-            const SitGo go = goSit(*a, goalRef, gait, dt);
+            const SitGo go = goSit(*a, goalRef, gait, dt, p->type == kPackFind && p->targetType != 0);
             a = ref(id);
             if (go == SitGo::kGoing) continue;
             if (go == SitGo::kNoSeat) {  // se lo han quitado, o no se llega: se busca otro o se espera a que quede libre

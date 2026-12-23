@@ -269,6 +269,7 @@ public:
         return s && s->sittingOn;
     }
     uint32_t seatOf(uint32_t id) { const RefState* s = ref(id); return s ? s->sittingOn : 0; }
+    uint32_t seatGoal(uint32_t id) { const RefState* s = ref(id); return s ? s->furnitureGoal : 0; }  // al que va
     float yawOf(uint32_t id) { const RefState* s = ref(id); return s ? s->rot[2] : 0; }
     int seatStep(uint32_t id) { const RefState* s = ref(id); return s && s->sittingOn ? s->sitStep : 0; }
     // Se usa sin guion: terminal o mueble
@@ -569,13 +570,13 @@ private:
     SeatAsk seatAsk_;  // por quién se pregunta al árbol, como si ya estuviera en ese estado
     std::map<uint32_t, std::vector<SeatSpot>> spots_;  // por base
     std::map<uint32_t, std::string> lateIdle_;  // gesto de paquete para cuando acabe de sentarse o levantarse
-    std::set<uint32_t> settled_;  // ya estaban en la celda al entrar el jugador: aparecen en su asiento
-    double settledAt_ = -10;
+    std::map<uint32_t, double> settled_;  // ya estaban en la celda al entrar el jugador (y cuándo): aparecen en su asiento
+    std::map<std::pair<uint32_t, uint32_t>, double> noWay_;  // (quién, mueble) al que no hay camino, hasta cuándo
     bool seatPlayer_ = false;     // partida cargada con el jugador sentado: falta decírselo a la vista
     const std::vector<SeatSpot>& spotsOf(uint32_t base);
     bool seatSpot(uint32_t furniture, int place, SeatSpot& out);
     int freePlace(uint32_t furniture, uint32_t who, const float* near = nullptr);
-    bool reachable(const RefState& a, const SeatSpot& s);
+    bool reachable(const RefState& a, uint32_t furniture, const SeatSpot& s);
     void loadSeatIdles();
     const SeatIdle* seatIdle(uint32_t who, uint32_t furnitureBase, int type, int state, bool fast);
     SeatClips seatClips(const RefState& a, int type, bool fast);
@@ -587,7 +588,7 @@ private:
     void requestStand(RefState& a, bool fast = false);
     void finishStand(RefState& a);
     void releaseSeat(RefState& a);
-    SitGo goSit(RefState& a, uint32_t furniture, float speed, float dt);
+    SitGo goSit(RefState& a, uint32_t furniture, float speed, float dt, bool anyOther);
     void runSeats(float dt);
     void showSeated(RefState& s);
     bool sitPlayer(uint32_t furniture);

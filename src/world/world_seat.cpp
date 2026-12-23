@@ -15,6 +15,7 @@ namespace f3 {
 namespace {
 constexpr float kSitTurn = 6;       // rad/s al encararse
 constexpr float kSameSeat = 20;     // dos entradas que acaban a menos de esto son el mismo asiento (silla por los dos lados)
+constexpr double kNoWay = 120;      // a un mueble sin camino no se vuelve a intentar ir en este tiempo (s)
 constexpr float kOffMesh = 60;      // una marca más lejos de la malla que esto no se alcanza
 }  // namespace
 
@@ -68,7 +69,8 @@ int GameWorld::freePlace(uint32_t furniture, uint32_t who, const float* near) {
     return pick;
 }
 
-bool GameWorld::reachable(const RefState& a, const SeatSpot& s) {
+bool GameWorld::reachable(const RefState& a, uint32_t furniture, const SeatSpot& s) {
+    if (const auto no = noWay_.find({a.ref, furniture}); no != noWay_.end() && time_ < no->second) return false;
     const std::vector<uint32_t> cells = navCells(a.world, a.cell, s.mark);
     if (NavWorld::Spot n = nav().locate(cells, s.mark, 250)) return std::hypot(n.p[0] - s.mark[0], n.p[1] - s.mark[1]) < kOffMesh;
     return !nav().locate(cells, a.pos, 500);  // sin malla no se sabe: se intenta
@@ -253,7 +255,8 @@ void GameWorld::releaseSeat(RefState& a) {
 }
 
 // Va a un mueble y se sienta. Se llama en cada paso hasta kDone (sentado) o kNoSeat (ocupado o no se llega).
-GameWorld::SitGo GameWorld::goSit(RefState& a, uint32_t furniture, float speed, float dt) {
+// anyOther: le vale otro mueble, así que si no hay camino a este se deja; si no, walkStep acaba poniéndolo en su sitio.
+GameWorld::SitGo GameWorld::goSit(RefState& a, uint32_t furniture, float speed, float dt, bool anyOther) {
     const uint32_t id = a.ref;
     if (a.sittingOn) {
         if (a.sittingOn != furniture) {
@@ -271,14 +274,20 @@ GameWorld::SitGo GameWorld::goSit(RefState& a, uint32_t furniture, float speed, 
     SeatSpot s;
     if (!a.furnitureGoal || !seatSpot(furniture, a.goalPlace, s)) return SitGo::kNoSeat;
     // Acaba de montarse la celda: quien ya estaba con ese paquete aparece en su asiento, no yendo a él
-    if (time_ - settledAt_ < 0.5 && settled_.count(id)) {
-        settled_.erase(id);
+    if (const auto was = settled_.find(id); was != settled_.end() && time_ - was->second < 0.5) {
+        settled_.erase(was);
         beginSit(a, furniture, a.goalPlace, true);
         return SitGo::kDone;
     }
     float d = std::hypot(s.mark[0] - a.pos[0], s.mark[1] - a.pos[1]);
     if (d > 3 || std::fabs(s.mark[2] - a.pos[2]) > 110) {
         const float left = walkStep(a, s.mark, 1, speed, dt);
+        if (anyOther && left > 1 && walkers_[id].waited > 3) {
+            noWay_[{id, furniture}] = time_ + kNoWay;
+            a.furnitureGoal = 0;
+            stopWalking(id);
+            return SitGo::kNoSeat;
+        }
         if (left > 1) return SitGo::kGoing;
         // La malla acaba un poco antes de la marca (los muebles la recortan): los últimos pasos, derecho
         d = std::hypot(s.mark[0] - a.pos[0], s.mark[1] - a.pos[1]);

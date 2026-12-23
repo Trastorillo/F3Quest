@@ -180,8 +180,7 @@ bool GameWorld::settle(uint32_t id) {
     setCell(*a, cell);
     std::memcpy(a->pos, pos, sizeof(a->pos));
     releaseSeat(*a);
-    settled_.insert(id);
-    settledAt_ = time_;
+    settled_[id] = time_;
     a->arrivedAt = 0;
     stopWalking(id);
     return true;
@@ -268,8 +267,9 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
         return false;  // está en otra parte: primero va (packageGoal)
     }
     radius = std::clamp(radius, 250.0f, 1500.0f);
-    if (p.type != kPatrol && flat(a.pos, c) > radius * 1.5f && p.locType == 0) return false;
     Roam& r = roam_[id];
+    // Lejos de su sitio, primero vuelve; pero si ya iba a algún punto de dentro, el camino puede dar un rodeo por fuera
+    if (!r.going && p.type != kPatrol && flat(a.pos, c) > radius * 1.5f && p.locType == 0) return false;
     if (!r.going) {
         stopWalking(id);
         r.wait -= dt;
@@ -296,7 +296,7 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
                         std::fabs(o->pos[2] - a.pos[2]) >= 200 || a.creature)
                         continue;
                     SeatSpot s;  // las camas no: para dormir hay otro paquete
-                    if (seatSpot(f, freePlace(f, id), s) && !s.bed() && reachable(a, s)) free.push_back(f);
+                    if (seatSpot(f, freePlace(f, id), s) && !s.bed() && reachable(a, f, s)) free.push_back(f);
                 }
                 if (!free.empty()) {
                     r.at = free[dice / 3 % free.size()];
@@ -316,7 +316,7 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
         if (seatBusy(a)) return true;
     }
     if (const RefState* f = ref(r.at); f && f->baseType == fourcc("FURN")) {
-        const SitGo go = goSit(a, r.at, 85, dt);
+        const SitGo go = goSit(a, r.at, 85, dt, true);
         if (go == SitGo::kGoing) return true;
         r.going = false;
         r.wait = go == SitGo::kDone ? 36.0f + float(std::rand() % 200) / 10 : 1.0f;

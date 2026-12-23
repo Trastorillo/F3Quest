@@ -715,6 +715,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     paused_.clear();
     lateIdle_.clear();
     settled_.clear();
+    noWay_.clear();
     seatPlayer_ = false;
     chatRest_.clear();
     loggedTalk_ = 0;
