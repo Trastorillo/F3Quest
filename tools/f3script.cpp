@@ -18,7 +18,8 @@
 //       --ir-a <EDID>: comienza junto a una referencia del mismo exterior.
 //       --boton <texto>: el piloto elige el botón que lo contenga (para probar una decisión; se puede repetir)
 //       --foto <s> <png>: con --escena, lo que ve el jugador en ese segundo y a cuántos grados de él mira cada uno
-//       --recorrido <s> x,y [x,y...]: desde ese segundo el jugador va por esos puntos (sin choques), pase lo que pase; con --quieto
+//       --recorrido <s> x,y [x,y,z...]: desde ese segundo el jugador va por esos puntos (sin choques), pase lo que pase; con --quieto.
+//       Sigue el suelo; con z, a esa altura de golpe (otro piso)
 //       --respuesta <n>: en los menús de diálogo elige siempre la opción n (o la última)
 //       --max-repes <n>: falla si alguien dice la misma frase más de n veces (con --quieto, los diálogos que se atascan)
 //       --escena: con la celda montada y el combate del motor, como en las gafas; al final, quién se desliza al andar
@@ -938,7 +939,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::vector<std::pair<float, std::string>> defeats;
         std::vector<std::pair<float, std::string>> activations;  // --activar EDID segundo: el jugador lo activa en ese momento
         float walkFrom = -1;  // --recorrido
-        std::vector<std::array<float, 2>> route;
+        std::vector<std::array<float, 3>> route;
         size_t routeAt = 0;
         int answer = -1;  // --respuesta
         int maxRepeats = 0;  // --max-repes
@@ -958,7 +959,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             else if (std::string(argv[i]) == "--max-repes" && i + 1 < argc) maxRepeats = std::atoi(argv[++i]);
             else if (std::string(argv[i]) == "--recorrido" && i + 2 < argc) {
                 walkFrom = float(std::atof(argv[++i]));
-                for (float x, y; i + 1 < argc && std::sscanf(argv[i + 1], "%f,%f", &x, &y) == 2; ++i) route.push_back({x, y});
+                for (float x, y, z = NAN; i + 1 < argc && std::sscanf(argv[i + 1], "%f,%f,%f", &x, &y, &z) >= 2; ++i, z = NAN)
+                    route.push_back({x, y, z});
             }
             else if (std::string(argv[i]) == "--pipboy") pipboy = true;
             else if (std::string(argv[i]) == "--boton" && i + 1 < argc) preferButtons.push_back(argv[++i]);
@@ -980,6 +982,17 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         }
         PartidaView view(esm, argv[2]);
         GameWorld world(esm, db, view);
+        // El jugador de prueba pisa el suelo (la malla de navegación, en interiores): sin esto iba en línea recta hacia la
+        // altura de lo que buscaba, o no cambiaba de altura al bajar una escalera. false: aquí no hay malla
+        NavWorld floors(esm);
+        auto onFloor = [&](float at[3]) {
+            const uint32_t cell = world.refCell(QuestRuntime::kPlayerRef);
+            if (!cell) return false;
+            const NavWorld::Spot spot = floors.locate({cell}, at, 150);
+            if (!spot || std::hypot(spot.p[0] - at[0], spot.p[1] - at[1]) > 40) return false;
+            at[2] = spot.p[2];
+            return true;
+        };
         view.world = &world;
         {
             std::string dir = argv[2];
@@ -1215,7 +1228,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 float s = std::min(d - stop + 1.0f, speed * step);
                 me[0] += dx / d * s;
                 me[1] += dy / d * s;
-                me[2] += (to[2] - me[2]) * std::min(1.0f, s / std::max(d, 1.0f));
+                if (!onFloor(me)) me[2] += (to[2] - me[2]) * std::min(1.0f, s / std::max(d, 1.0f));
                 world.standUp();  // anda: como el stick en las gafas
                 world.setPlayerPos(me, std::atan2(dx, dy));
                 spin = std::atan2(dx, dy);
@@ -1293,8 +1306,10 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 const float dx = route[routeAt][0] - me[0], dy = route[routeAt][1] - me[1], d = std::hypot(dx, dy);
                 const float k = d > 1 ? std::min(1.0f, 250.0f * step / d) : 1.0f;
                 me[0] += dx * k, me[1] += dy * k;
+                if (!std::isnan(route[routeAt][2])) me[2] = route[routeAt][2];
+                onFloor(me);
                 world.setPlayerPos(me, std::atan2(dx, dy));
-                if (d < 10) std::printf("[%6.2f]   (prueba) el jugador llega a (%.0f, %.0f)\n", view.t, me[0], me[1]), ++routeAt;
+                if (d < 10) std::printf("[%6.2f]   (prueba) el jugador llega a (%.0f, %.0f, %.0f)\n", view.t, me[0], me[1], me[2]), ++routeAt;
             }
             if (race) race->tick(step);
             if (stage) {
