@@ -118,7 +118,7 @@ endif()
 
 # Órdenes de f3info para los exteriores
 if(NOT ANDROID)
-    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3piloto.cpp tools/f3nav.cpp tools/f3idle.cpp tools/f3personaje.cpp tools/f3sistemas.cpp tools/f3combat.cpp tools/f3armas.cpp tools/f3info_facegen.cpp tools/f3companeros.cpp tools/f3caida.cpp tools/f3criaturas.cpp tools/f3correr.cpp tools/f3cruzar.cpp tools/f3pipboy.cpp tools/f3pantallas.cpp tools/f3tienda.cpp tools/f3ia.cpp tools/f3efectos.cpp tools/f3guardado.cpp tools/f3brujula.cpp tools/f3disparos.cpp tools/f3juguetes.cpp tools/f3registro.cpp tools/f3letreros.cpp tools/f3vats.cpp)
+    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3piloto.cpp tools/f3nav.cpp tools/f3idle.cpp tools/f3personaje.cpp tools/f3sistemas.cpp tools/f3combat.cpp tools/f3armas.cpp tools/f3info_facegen.cpp tools/f3companeros.cpp tools/f3caida.cpp tools/f3criaturas.cpp tools/f3correr.cpp tools/f3cruzar.cpp tools/f3pipboy.cpp tools/f3pantallas.cpp tools/f3tienda.cpp tools/f3ia.cpp tools/f3efectos.cpp tools/f3guardado.cpp tools/f3brujula.cpp tools/f3disparos.cpp tools/f3juguetes.cpp tools/f3registro.cpp tools/f3letreros.cpp tools/f3vats.cpp tools/f3dedos.cpp)
     # Menú de inicio: el mismo de las gafas, con la parte de GPU hecha por software
     target_sources(f3info PRIVATE tools/f3menus.cpp tools/title_gl_pc.cpp android/title_menu_vr.cpp android/title_screen.cpp)
     target_include_directories(f3info PRIVATE android third_party/openxr_loader_1.1.63/prefab/modules/headers/include)

@@ -1,0 +1,350 @@
+// f3info dedos <carpeta Data> angulos [animación.kf...]: cuánto dobla cada nudillo de las dos manos (grados) en la pose de
+// montaje del esqueleto, en el reposo del juego, en los .kf que se pidan (primera o tercera persona, según su carpeta) y en
+// las posturas del jugador en VR (abierta, tocando los botones, puño...).
+// f3info dedos <carpeta Data> fotos <salida> [arma...]: las manos de cerca, vistas desde los ojos del jugador (palma, dorso
+// y de lado): vacías o, si se piden, con cada arma. Deja además <salida>_huesos.txt con los huesos de las manos y del arma, para
+// comparar dos versiones número a número.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "data/bsa.h"
+#include "data/dds.h"
+#include "data/esm.h"
+#include "data/nif.h"
+#include "preview.h"
+#include "world/actor.h"
+#include "world/cell.h"
+#include "world/player_body.h"
+
+using namespace f3;
+
+namespace {
+
+constexpr float kDeg = 57.2957795f;
+
+bool openData(const std::string& dir, EsmFile& esm, GameData& gd) {
+    std::string err;
+    if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return false; }
+    for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
+        auto a = std::make_unique<BsaArchive>();
+        if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return false; }
+        gd.addArchive(std::move(a));
+    }
+    return true;
+}
+
+float dot3(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+void cross3(const float* a, const float* b, float* o) {
+    const float t[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    std::memcpy(o, t, sizeof(t));
+}
+void norm3(float* a) {
+    const float l = std::sqrt(dot3(a, a));
+    for (int i = 0; i < 3 && l > 1e-6f; ++i) a[i] /= l;
+}
+
+// Los huesos del esqueleto van a lo largo de su eje X. Doblar: giro hacia la palma alrededor del eje de los nudillos
+void printAngles(const NifModel& skel, const std::vector<NifXform>& w, const char* title) {
+    std::printf("%s\n", title);
+    for (int h = 0; h < 2; ++h) {
+        const std::string b = std::string("Bip01 ") + (h ? "R " : "L ");
+        const int hand = skel.findNode(b + "Hand"), i1 = skel.findNode(b + "Finger1"), i4 = skel.findNode(b + "Finger4");
+        if (hand < 0 || i1 < 0 || i4 < 0) { std::printf("  sin huesos de la mano\n"); return; }
+        const auto xAxis = [&](int n, float* o) { for (int k = 0; k < 3; ++k) o[k] = w[size_t(n)].r[k * 3]; norm3(o); };
+        float hx[3], ax[3];
+        xAxis(hand, hx);
+        for (int k = 0; k < 3; ++k) ax[k] = (w[size_t(i1)].t[k] - w[size_t(i4)].t[k]) * (h ? 1.0f : -1.0f);
+        const float d = dot3(ax, hx);
+        for (int k = 0; k < 3; ++k) ax[k] -= hx[k] * d;
+        norm3(ax);
+        std::printf("  %s:", h ? "der" : "izq");
+        for (int f = 0; f <= 4; ++f) {
+            float prev[3];
+            std::memcpy(prev, hx, sizeof(prev));
+            float total = 0;
+            std::printf(" %s", f == 0 ? "pulgar" : f == 1 ? "índice" : f == 2 ? "corazón" : f == 3 ? "anular" : "meñique");
+            for (int s = 0; s < 3; ++s) {
+                const int n = skel.findNode(b + (f ? "Finger" + std::to_string(f) : std::string("Thumb1")) + (s ? std::to_string(s) : ""));
+                if (n < 0) { std::printf(" ?"); continue; }
+                float x[3], c[3];
+                xAxis(n, x);
+                cross3(prev, x, c);
+                float a;
+                if (f) a = std::atan2(dot3(c, ax), dot3(prev, x) - dot3(prev, ax) * dot3(x, ax));
+                else a = std::acos(std::clamp(dot3(prev, x), -1.0f, 1.0f));  // el pulgar dobla en otro plano: el ángulo sin más
+                std::printf("%s%.0f", s ? "/" : " ", a * kDeg);
+                total += a;
+                if (s == 2 && f) std::printf(" =%.0f (se abre %.0f)", total * kDeg, std::asin(std::clamp(dot3(x, ax), -1.0f, 1.0f)) * kDeg);
+                std::memcpy(prev, x, sizeof(prev));
+            }
+            std::printf(f < 4 ? " |" : "\n");
+        }
+    }
+}
+
+// Lo que mandan los mandos en cada caso, como en android/main.cpp
+struct Fingers { const char* name; float index, grip, thumb; };
+const Fingers kFingers[] = {{"abierta", 0, 0.15f, 0}, {"toca", 0.35f, 0.15f, 1}, {"medio", 0.5f, 0.575f, 0.5f},
+                            {"agarra", 0, 1, 1}, {"puno", 1, 1, 1}};
+
+// Ejes del agarre en el mundo (columnas X, Y, Z) con los dedos hacia fwd y el pulgar hacia up
+void gripAxes(const float* fwd, const float* up, float* r) {
+    float z[3] = {-fwd[0], -fwd[1], -fwd[2]}, x[3], y[3];
+    cross3(up, z, x);
+    norm3(x);
+    cross3(z, x, y);
+    for (int k = 0; k < 3; ++k) r[k * 3] = x[k], r[k * 3 + 1] = y[k], r[k * 3 + 2] = z[k];
+}
+
+struct Scene {
+    CellScene sc;
+    std::vector<Image> imgs;
+};
+
+void buildScene(const PlayerBody& body, const std::vector<NifXform>& world, bool armed, const GameData& gd,
+                std::map<std::string, Image>& cache, Scene& out) {
+    NifModel posed;
+    std::vector<NifXform> pal;
+    std::vector<int> tex;
+    for (size_t i = 0; i < body.model.shapes.size(); ++i) {
+        if (!body.visible[i]) continue;
+        NifShape sh = body.model.shapes[i];
+        skinPalette(sh.skin, world, pal);
+        const size_t nv = sh.rawPositions.size() / 3;
+        sh.positions.assign(nv * 3, 0.0f);
+        const bool normals = sh.rawNormals.size() == nv * 3;
+        if (normals) sh.normals.assign(nv * 3, 0.0f);
+        for (size_t v = 0; v < nv; ++v) {
+            float tw = 0;
+            for (size_t k = 0; k < 4; ++k) tw += std::max(0.0f, sh.skin.vWeight[v * 4 + k]);
+            for (size_t k = 0; k < 4; ++k) {
+                const float w = std::max(0.0f, sh.skin.vWeight[v * 4 + k]) / (tw > 0 ? tw : 1);
+                if (w <= 0) continue;
+                const NifXform& m = pal[sh.skin.vBone[v * 4 + k]];
+                float o[3];
+                m.apply(&sh.rawPositions[v * 3], o);
+                for (size_t q = 0; q < 3; ++q) sh.positions[v * 3 + q] += w * o[q];
+                if (!normals) continue;
+                m.applyDir(&sh.rawNormals[v * 3], o);
+                for (size_t q = 0; q < 3; ++q) sh.normals[v * 3 + q] += w * o[q];
+            }
+            if (normals) norm3(&sh.normals[v * 3]);
+        }
+        posed.shapes.push_back(std::move(sh));
+        tex.push_back(body.shapeTexture[i]);
+    }
+    if (armed) {
+        const NifXform& wx = world[size_t(body.weaponBone)];
+        for (size_t i = 0; i < body.weapon.shapes.size(); ++i) {
+            NifShape sh = body.weapon.shapes[i];
+            float o[3];
+            for (size_t v = 0; v + 2 < sh.positions.size(); v += 3) wx.apply(&sh.positions[v], o), std::memcpy(&sh.positions[v], o, sizeof(o));
+            for (size_t v = 0; v + 2 < sh.normals.size(); v += 3) wx.applyDir(&sh.normals[v], o), std::memcpy(&sh.normals[v], o, sizeof(o));
+            sh.skinned = false;
+            posed.shapes.push_back(std::move(sh));
+            tex.push_back(body.weaponTexture[i]);
+        }
+    }
+    out.sc.models.push_back(std::move(posed));
+    out.sc.shapeTexture.push_back(tex);
+    out.sc.modelRig.push_back(-1);
+    out.sc.textures = body.textures;
+    Placement p;
+    p.model = 0;
+    std::memset(p.m, 0, sizeof(p.m));
+    p.m[0] = p.m[5] = p.m[10] = p.m[15] = 1;
+    p.center[2] = 80;
+    p.radius = 150;
+    out.sc.placements.push_back(p);
+    for (float& a : out.sc.ambient) a = 0.5f;
+    for (float& a : out.sc.directional) a = 0.6f;
+    out.sc.directionalDir[0] = -0.4f, out.sc.directionalDir[1] = -0.5f, out.sc.directionalDir[2] = 0.75f;
+    std::vector<uint8_t> buf;
+    for (const std::string& t : out.sc.textures) {
+        auto it = cache.find(t);
+        if (it == cache.end()) {
+            it = cache.emplace(t, Image()).first;
+            if (gd.read(t, buf)) decodeDds(buf.data(), buf.size(), it->second, 512);
+        }
+        out.imgs.push_back(it->second);
+    }
+}
+
+void look(PreviewCamera& c, const float* from, const float* to, float fov) {
+    std::memcpy(c.pos, from, sizeof(c.pos));
+    const float d[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+    c.heading = std::atan2(d[0], d[1]);
+    c.pitch = std::atan2(d[2], std::hypot(d[0], d[1]));
+    c.fovDeg = fov;
+    c.exposure = 2.6f;  // de cerca y sin escenario, que se vean los nudillos
+}
+
+int photos(const EsmFile& esm, const GameData& gd, PlayerBody& body, const std::string& out, const std::vector<std::string>& weapons) {
+    std::map<std::string, Image> cache;
+    FILE* bones = std::fopen((out + "_huesos.txt").c_str(), "w");
+    if (!bones) { std::fprintf(stderr, "no se puede escribir %s\n", out.c_str()); return 1; }
+    // Vistas: hacia dónde van los dedos y el pulgar de la mano derecha (la izquierda, en espejo)
+    struct View { const char* name; float fwd[3], up[3]; };
+    const View views[] = {{"palma", {-0.95f, 0.3f, 0.1f}, {0, 0, 1}},  // cruzada delante, con la palma hacia los ojos
+                          {"dorso", {-0.1f, 0.5f, 0.85f}, {-1, 0, 0}},  // palma hacia abajo
+                          {"lado", {0, 1, 0.3f}, {0, -0.3f, 1}}};       // pulgar arriba; la cámara va por el lado del pulgar
+    const auto shoot = [&](const std::string& weapon, const Fingers& f, const View& v, int from) {
+        BodyPoseInput in;
+        in.eye[0] = in.eye[1] = 0, in.eye[2] = 120, in.headYaw = 0, in.feetZ = 0;
+        for (int h = 0; h < 2; ++h) {
+            const float m = h ? 1.0f : -1.0f;
+            const float fw[3] = {v.fwd[0] * m, v.fwd[1], v.fwd[2]}, up[3] = {v.up[0] * m, v.up[1], v.up[2]};
+            in.hand[h] = true;
+            in.handPos[h][0] = 13 * m, in.handPos[h][1] = 32, in.handPos[h][2] = 100;
+            gripAxes(fw, up, in.handRot[h]);
+            in.index[h] = f.index, in.grip[h] = f.grip, in.thumb[h] = f.thumb;
+            // Con arma se mira la derecha: la izquierda, siempre en puño
+            if (h == 0 && !weapon.empty()) in.index[h] = in.grip[h] = in.thumb[h] = 1;
+        }
+        in.weaponDrawn = !weapon.empty();
+        BodyPoseState st;
+        st.standEye = 120;
+        std::vector<NifXform> world;
+        posePlayerBody(body, st, in, 0, world);
+        const std::string tag = (weapon.empty() ? "vacia" : weapon) + "_" + f.name + "_" + v.name;
+        const auto dump = [&](int n) {
+            if (n < 0) return;
+            const NifXform& x = world[size_t(n)];
+            std::fprintf(bones, "%s %s", tag.c_str(), body.rig.skeleton->nodes[size_t(n)].name.c_str());
+            for (float k : x.r) std::fprintf(bones, " %.5f", k);
+            for (float k : x.t) std::fprintf(bones, " %.4f", k);
+            std::fprintf(bones, "\n");
+        };
+        for (int h = from; h < 2; ++h) {
+            dump(body.hand[h]);
+            for (const auto& fi : body.fingers[h]) for (int n : fi) dump(n);
+            for (int n : body.thumbs[h]) dump(n);
+        }
+        if (in.weaponDrawn) dump(body.weaponBone);
+        Scene s;
+        buildScene(body, world, in.weaponDrawn, gd, cache, s);
+        for (int h = from; h < 2; ++h) {
+            PreviewCamera c;
+            const float* hp = in.handPos[h];
+            float at[3] = {hp[0] + (h ? 2.0f : -2.0f) * v.fwd[0], hp[1] + 2 * v.fwd[1], hp[2]};
+            float eye[3] = {in.eye[0], in.eye[1], in.eye[2]};
+            if (!std::strcmp(v.name, "lado")) eye[0] = hp[0] - (h ? 35.0f : -35.0f), eye[1] = hp[1], eye[2] = hp[2] + 8;
+            look(c, eye, at, weapon.empty() ? 34.0f : 55.0f);
+            renderPreview(s.sc, s.imgs, c, 560, 560, out + "_" + tag + (h ? "_der.png" : "_izq.png"));
+        }
+    };
+    if (weapons.empty())
+        for (const Fingers& f : kFingers)
+            for (const View& v : views) shoot("", f, v, 0);
+    int bad = 0;
+    for (const std::string& w : weapons) {
+        std::string err;
+        if (!loadPlayerWeapon(esm, gd, w, body, &err)) { std::printf("arma %s: %s\n", w.c_str(), err.c_str()); ++bad; continue; }
+        for (const View& v : views) shoot(w, kFingers[0], v, 1);
+        shoot(w, kFingers[4], views[2], 1);
+    }
+    std::fclose(bones);
+    return bad;
+}
+
+}  // namespace
+
+int dedosCommand(int argc, char** argv) {
+    if (argc < 4) return 2;
+    const std::string mode = argv[3];
+    if (mode != "angulos" && (mode != "fotos" || argc < 5)) return 2;
+    EsmFile esm;
+    GameData gd;
+    std::string err;
+    if (!openData(argv[2], esm, gd)) return 1;
+    PlayerBody body;
+    if (!buildPlayerBody(esm, gd, body, &err)) { std::fprintf(stderr, "cuerpo: %s\n", err.c_str()); return 1; }
+    if (!loadPlayerLocomotion(gd, body, &err)) std::printf("faltan animaciones: %s\n", err.c_str());
+    if (mode == "fotos") {
+        std::vector<std::string> weapons;
+        for (int i = 5; i < argc; ++i) weapons.push_back(argv[i]);
+        return photos(esm, gd, body, argv[4], weapons);
+    }
+    std::vector<NifXform> w;
+    poseSkeleton(*body.rig.skeleton, {}, w);
+    printAngles(*body.rig.skeleton, w, "esqueleto sin animación (tercera persona)");
+    // Cerrar poco a poco cada mando de 0 a 1: lo que más gira de golpe una falange (no puede dar saltos)
+    for (int what = 0; what < 3; ++what) {
+        BodyPoseInput in;
+        in.eye[0] = in.eye[1] = 0, in.eye[2] = 120, in.headYaw = 0, in.feetZ = 0;
+        const float fwd[3] = {0, 1, 0}, up[3] = {0, 0, 1};
+        for (int h = 0; h < 2; ++h) {
+            in.hand[h] = true;
+            in.handPos[h][0] = h ? 13.0f : -13.0f, in.handPos[h][1] = 32, in.handPos[h][2] = 100;
+            gripAxes(fwd, up, in.handRot[h]);
+        }
+        std::vector<NifXform> was;
+        float worst = 0;
+        for (int i = 0; i <= 200; ++i) {
+            for (int h = 0; h < 2; ++h) {
+                in.index[h] = what == 0 ? float(i) / 200 : 0;
+                in.grip[h] = what == 1 ? float(i) / 200 : 0.15f;
+                in.thumb[h] = what == 2 ? float(i) / 200 : 0;
+            }
+            BodyPoseState st;
+            st.standEye = 120;
+            posePlayerBody(body, st, in, 0, w);
+            const auto step = [&](int n) {
+                if (n < 0 || was.empty()) return;
+                float tr = 0;
+                for (int k = 0; k < 9; ++k) tr += was[size_t(n)].r[k] * w[size_t(n)].r[k];
+                worst = std::max(worst, std::acos(std::clamp((tr - 1) / 2, -1.0f, 1.0f)) * kDeg);
+            };
+            for (int h = 0; h < 2; ++h) {
+                for (const auto& f : body.fingers[h]) for (int n : f) step(n);
+                for (int n : body.thumbs[h]) step(n);
+            }
+            was = w;
+        }
+        std::printf("continuo, %s: como mucho %.2f grados por cada 0,005 del mando\n", what == 0 ? "gatillo" : what == 1 ? "agarre" : "pulgar", worst);
+    }
+    for (float crouch : {0.0f, 40.0f})
+        for (const Fingers& f : kFingers) {
+            BodyPoseInput in;
+            in.eye[0] = in.eye[1] = 0, in.eye[2] = 120 - crouch, in.headYaw = 0, in.feetZ = 0;
+            const float fwd[3] = {0, 1, 0}, up[3] = {0, 0, 1};
+            for (int h = 0; h < 2; ++h) {
+                in.hand[h] = true;
+                in.handPos[h][0] = h ? 13.0f : -13.0f, in.handPos[h][1] = 32, in.handPos[h][2] = 100 - crouch;
+                gripAxes(fwd, up, in.handRot[h]);
+                in.index[h] = f.index, in.grip[h] = f.grip, in.thumb[h] = f.thumb;
+            }
+            BodyPoseState st;
+            st.standEye = 120;
+            posePlayerBody(body, st, in, 0, w);
+            printAngles(*body.rig.skeleton, w, (std::string("VR ") + f.name + (crouch > 0 ? ", agachado" : ", de pie")).c_str());
+        }
+    std::vector<uint8_t> bytes;
+    NifModel first;
+    if (gd.read("meshes\\characters\\_1stperson\\skeleton.nif", bytes) && loadNif(bytes.data(), bytes.size(), first, nullptr)) {
+        poseSkeleton(first, {}, w);
+        printAngles(first, w, "esqueleto sin animación (primera persona)");
+    }
+    for (int i = 4; i < argc; ++i) {
+        KfAnim a;
+        const std::string key = BsaArchive::normalize(argv[i]);
+        if (!gd.read(key, bytes) || !loadKf(bytes.data(), bytes.size(), a, &err)) { std::printf("%s: no se pudo leer\n", argv[i]); continue; }
+        const NifModel& skel = key.find("_1stperson") != std::string::npos ? first : *body.rig.skeleton;
+        int n = 0;
+        for (const KfTrack& t : a.tracks) n += t.node.find("finger") != std::string::npos || t.node.find("thumb") != std::string::npos;
+        for (float t : {0.0f, 0.5f}) {
+            if (t > 0 && a.duration < 0.1f) break;
+            std::map<std::string, KfKey> pose;
+            a.sample(a.duration * t, pose);
+            poseSkeleton(skel, pose, w);
+            printAngles(skel, w, (key + " (" + std::to_string(n) + " pistas de dedos), al " + std::to_string(int(t * 100)) + " %").c_str());
+        }
+    }
+    return 0;
+}

@@ -90,6 +90,18 @@ void rotAxis(V3 k, float ang, float* o) {
     std::memcpy(o, t, sizeof(t));
 }
 
+// De la rotación a (w = 0) a la b (w = 1) por el camino corto
+void blendRot(const float* a, const float* b, float w, float* o) {
+    float at[9], d[9], turn[9];
+    transpose(a, at);
+    mul(b, at, d);
+    const V3 k{d[7] - d[5], d[2] - d[6], d[3] - d[1]};
+    const float ang = std::atan2(len(k), d[0] + d[4] + d[8] - 1);
+    if (len(k) < 1e-6f) { std::memcpy(o, b, sizeof(d)); return; }
+    rotAxis(k, ang * w, turn);
+    mul(turn, a, o);
+}
+
 std::string lower(std::string s) {
     for (char& c : s) c = char(std::tolower(uint8_t(c)));
     return s;
@@ -583,6 +595,25 @@ bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why)
     for (int p = 0; p < 2; ++p)
         if (b.locoFast[p][PlayerBody::kLocoForward])
             if (float v = rootSpeed(*b.locoFast[p][PlayerBody::kLocoForward]); v > 10) b.locoFastSpeed[p] = v;
+    // Mano relajada: la izquierda del reposo de pie, que es también la que el juego deja libre al empuñar una pistola
+    // (1hpaim.kf). La derecha de ese reposo va más cerrada. En espejo, los huesos de la derecha llevan la Z al revés.
+    b.hasRelaxed = b.valid() && b.loco[0][0];
+    if (b.hasRelaxed) {
+        std::map<std::string, KfKey> pose;
+        sampleLoop(*b.loco[0][0], 0, pose);
+        std::vector<NifXform> w;
+        poseSkeleton(*b.rig.skeleton, pose, w);
+        for (int f = 0; f < 5; ++f)
+            for (int seg = 0; seg < 3; ++seg) {
+                const int n = f < 4 ? b.fingers[0][f][seg] : b.thumbs[0][seg];
+                const int p = n >= 0 ? b.rig.skeleton->nodes[size_t(n)].parent : -1;
+                if (p < 0) { b.hasRelaxed = false; continue; }
+                const NifXform rel = w[size_t(p)].inverse() * w[size_t(n)];
+                std::memcpy(b.relaxed[0][f][seg], rel.r, sizeof(rel.r));
+                for (int i = 0; i < 9; ++i)
+                    b.relaxed[1][f][seg][i] = (i / 3 == 2) != (i % 3 == 2) ? -rel.r[i] : rel.r[i];
+            }
+    }
     // Cuánto bajan los ojos agachado: el hueso de la cabeza en el reposo de pie y en el agachado
     if (b.valid() && b.head >= 0 && b.loco[0][0] && b.loco[1][0]) {
         float z[2];
@@ -1138,11 +1169,33 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         V3 side{gripA[1], gripA[4], gripA[7]};  // columna Y del agarre
         V3 axis = h == 0 ? side * -1.0f : side;
         float curl[9];
+        // Mano vacía: de la relajada del juego (open = 0) a la cerrada. Doblar desde la animación de reposo sumaba dos
+        // flexiones (y agachado, tres) y, como el eje del mando no es el de los nudillos, torcía los dedos hacia abajo.
+        const bool empty = !armed && b.hasRelaxed;
+        const auto relax = [&](const int* bones, int f, float closed) {
+            if (!empty || closed >= 1) return;
+            float shut[3][9];  // la cerrada, cada falange respecto a la anterior
+            for (int seg = 0; seg < 3; ++seg) {
+                const int n = bones[seg], p = n >= 0 ? skel.nodes[size_t(n)].parent : -1;
+                if (p < 0) return;
+                std::memcpy(shut[seg], (act[size_t(p)].inverse() * act[size_t(n)]).r, sizeof(shut[seg]));
+            }
+            for (int seg = 0; seg < 3; ++seg) {
+                NifXform& x = act[size_t(bones[seg])];
+                blendRot(b.relaxed[h][f][seg], shut[seg], closed, r);
+                mul(act[size_t(skel.nodes[size_t(bones[seg])].parent)].r, r, r);
+                setRot(x, r);
+                propagate(skel, local, act, bones[seg]);
+            }
+        };
         for (int f = 0; f < 4; ++f) {
             // Con el arma, los otros tres dedos la agarran siempre y el índice va al gatillo
             float amount = std::clamp(f == 0 ? (armed ? 0.3f + 0.5f * in.index[h] : in.index[h])
                                              : (armed ? kCurlArmed : in.grip[h]), 0.0f, 1.0f);
-            rotAxis(axis, kCurlOpen + (kCurlClosed - kCurlOpen) * amount, curl);
+            // Sin apretar, el grip llega como kGripRest (android/main.cpp): eso es la mano relajada
+            const float kGripRest = 0.15f;
+            const float closed = f == 0 ? amount : std::max(0.0f, (amount - kGripRest) / (1 - kGripRest));
+            rotAxis(axis, kCurlOpen + (kCurlClosed - kCurlOpen) * (empty ? 1.0f : amount), curl);
             for (int seg = 0; seg < 3; ++seg) {
                 int n = b.fingers[h][f][seg];
                 if (n < 0) continue;
@@ -1150,8 +1203,9 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
                 setRot(act[size_t(n)], r);
                 propagate(skel, local, act, n);
             }
+            relax(b.fingers[h][f], f, closed);
         }
-        // Pulgar: hacia la palma si toca los botones o el stick; si no, estirado (pulgar arriba)
+        // Pulgar: hacia la palma si toca los botones o el stick; si no, estirado (o relajado, con la mano vacía)
         V3 palmN = cross(axis, V3{gripA[2] * -1.0f, gripA[5] * -1.0f, gripA[8] * -1.0f});  // hacia la palma
         float th = armed ? 1.0f : std::clamp(in.thumb[h], 0.0f, 1.0f);
         for (int seg = 0; seg < 3; ++seg) {
@@ -1161,11 +1215,12 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
             V3 tdir = v3(act[size_t(child)].t) - v3(act[size_t(n)].t);
             V3 k = cross(tdir, palmN);
             if (len(k) < 1e-4f) continue;
-            rotAxis(k, kThumbOpen + (kThumbClosed - kThumbOpen) * th * (seg == 0 ? 0.6f : 1.0f), curl);
+            rotAxis(k, kThumbOpen + (kThumbClosed - kThumbOpen) * (empty ? 1.0f : th) * (seg == 0 ? 0.6f : 1.0f), curl);
             mul(curl, act[size_t(n)].r, r);
             setRot(act[size_t(n)], r);
             propagate(skel, local, act, n);
         }
+        relax(b.thumbs[h], 4, th);
     }
 
     // Arma: pegada a la mano (o al antebrazo) con su pose (el nodo Weapon puede no colgar de ella)
