@@ -19,7 +19,7 @@ class BurstGl {
 public:
     static constexpr int kTexturesPerFrame = 2;
     using MakeTexture = GLuint (*)(const f3::Image&);
-    using MakeShape = GpuShape (*)(const f3::NifShape&, int index, bool animated, int texture);
+    using MakeShape = GpuShape (*)(const f3::NifShape&, int index, bool animated, int texture, const std::vector<std::string>& textures);
 
     std::vector<std::vector<GpuShape>> models;  // como los de cualquier escena (drawScene)
     std::vector<GLuint> textures;
@@ -61,7 +61,8 @@ private:
         const auto& shapes = bursts_->scene.models[size_t(model)].shapes;
         for (size_t i = 0; i < shapes.size(); ++i)
             if (!shapes[i].indices.empty())
-                models[size_t(model)].push_back(makeShape_(shapes[i], int(i), false, bursts_->scene.shapeTexture[size_t(model)][i]));
+                models[size_t(model)].push_back(makeShape_(shapes[i], int(i), false, bursts_->scene.shapeTexture[size_t(model)][i],
+                                                           bursts_->scene.textures));
         return true;
     }
     GLuint markTexture(const std::string& path) {

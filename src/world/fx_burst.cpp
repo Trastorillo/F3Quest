@@ -133,6 +133,7 @@ BurstFx::Read BurstFx::read(const GameData& data, const AddOns& addOns, int mode
         // no traen textura son bultos de trabajo (OrderedAlphaBound)
         if (s.diffuse.empty() || (s.shaderFlags >= 0 && (s.shaderFlags & 0x18000))) s.indices.clear();
         r.shapeTexture.push_back(s.indices.empty() ? -1 : texture(s.diffuse));
+        if (!s.indices.empty()) texture(s.glow);  // su mapa de brillo (glowTexture lo busca por la ruta)
     }
     if (r.nif.fx) for (const FxSystem& s : r.nif.fx->systems) r.fxTexture.push_back(texture(s.texture));
     r.ok = r.nif.fx && !r.nif.fx->systems.empty();
