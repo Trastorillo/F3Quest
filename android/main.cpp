@@ -142,13 +142,13 @@ uniform vec4 uBones[192];  // 3 filas (rotación·escala | traslación) por hues
 uniform mat4 uMvp;         // modelo -> recorte
 uniform mat4 uModel;       // modelo -> mundo del juego
 uniform vec3 uEye;         // ojo en el mundo del juego (para la niebla)
-out vec2 vUv;
+//FXVS
 out highp float vDist;
 out vec4 vCol;
 out highp vec3 vWorld;     // la luz se calcula por píxel (kFs)
 out vec3 vNrm;
 void main() {
-    vUv = aUv;
+    vUv = fxUv(aUv);
     vCol = aCol;
     vec3 pos = aPos;
     vec3 nrm = aNrm;
@@ -171,12 +171,13 @@ void main() {
     vWorld = w;
     vNrm = mat3(uModel) * nrm;
     vDist = length(w - uEye);
+    vFall = fxFall(mat3(uModel) * nrm, uEye - w);
     gl_Position = uMvp * vec4(pos, 1.0);
 })";
 
 const char* kFs = R"(#version 300 es
 precision mediump float;
-in vec2 vUv;
+//FXFS
 in vec4 vCol;
 in highp vec3 vWorld;
 in vec3 vNrm;
@@ -212,7 +213,7 @@ vec3 cellLight(vec3 emissive) {
     lit = min(max(lit, 0.0), vec3(1.0)) + 0.6 * (1.0 - exp(-over / 0.6));
     return pow(lit, vec3(2.2));
 }
-uniform int uAdditive;     // mezcla aditiva: la niebla la apaga en vez de teñirla
+uniform int uAdditive;     // 1, suma luz: la niebla la apaga en vez de teñirla. 2, multiplica lo de detrás (sombras)
 // Imagen de la celda (IMGS): saturación, centro del contraste, contraste, brillo; y el tinte (rgb y cuánto)
 uniform vec4 uCine;
 uniform vec4 uGrade;
@@ -224,10 +225,10 @@ vec3 graded(vec3 c) {
     return mix(c, l * uGrade.rgb, uGrade.a);
 }
 vec3 fogged(vec3 c) {
-    c = graded(c);
+    if (uAdditive != 2) c = graded(c);
     if (uFog.y <= uFog.x) return c;
-    float f = 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z);  // fogFactor() en lighting.h
-    return uAdditive == 1 ? c * (1.0 - f) : mix(c, uFogColor, f);
+    highp float f = 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z);  // fogFactor() en lighting.h
+    return uAdditive == 1 ? c * (1.0 - f) : mix(c, uAdditive == 2 ? vec3(1.0) : uFogColor, f);
 }
 uniform int uHasTex;
 uniform int uUnlit;
@@ -237,10 +238,12 @@ uniform vec3 uEmissive;
 out vec4 oColor;
 void main() {
     vec4 c = uHasTex == 1 ? texture(uTex, vUv) : vec4(1.0);
-    c *= vCol;                 // color de vértice (blanco si el modelo no tiene)
-    c.a *= uMatAlpha;
+    c *= uSurface == 1 ? vec4(pow(vCol.rgb, vec3(2.2)), vCol.a) : vCol;  // color de vértice (blanco si no tiene)
+    c.a *= uMatAlpha * vFall;
     if (c.a < uAlphaRef) discard;
     if (uUnlit == 1) {         // brillos, conos de luz, pantallas: sin iluminación
+        c.rgb *= uFxColor;
+        if (uSurface == 1) c.a = fxAlpha(c.a, c.rgb, uAdditive == 1);
         oColor = vec4(fogged(c.rgb), c.a);
         return;
     }
@@ -446,6 +449,13 @@ struct App {
     bool toddler = false;
     XrTime lastTime = 0;
     float animTime = 0;   // reloj de las animaciones (s)
+    // Efectos: los de la celda interior, los que se ven en este fotograma (también los de fuera) y su programa
+    f3::SceneFx fx;
+    f3::FxFrame fxFrame;
+    fxgl::Particles particles;
+    fxgl::Uniforms fxUniforms;
+    f3::RegionLight regionLight;
+    double fxTime = 0;
     f3::DoorAnimator doorAnim;  // puertas de la celda interior que se están abriendo o cerrando (o abiertas)
     // Paleta de huesos de cada personaje en este fotograma: [colocación][forma] -> 12 floats por hueso
     std::vector<std::vector<std::vector<float>>> palettes;
@@ -844,6 +854,7 @@ void releaseCell(App& app) {
     app.aimedDoor = -1;
     app.palettes.clear();
     app.doorAnim.clear();
+    app.fx.clear();
     app.extras.clear();
     if (app.combatScene) app.combat.setScene(nullptr, nullptr);  // antes de soltar la escena
     app.combatScene = false;
@@ -974,6 +985,7 @@ GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture)
     else if (s.alphaBlend) g.alphaRef = 0.004f;  // descarta lo totalmente transparente
     g.unlit = s.unlit;
     g.doubleSided = s.doubleSided || s.alphaBlend;
+    g.fx = fxgl::ShapeFx(s);
     std::memcpy(g.emissive, s.emissive, sizeof(g.emissive));
     g.matAlpha = s.materialAlpha;
     return g;
@@ -1317,8 +1329,8 @@ bool initXr(App& app) {
 
     // Shaders
     app.program = glCreateProgram();
-    glAttachShader(app.program, compile(GL_VERTEX_SHADER, kVs));
-    glAttachShader(app.program, compile(GL_FRAGMENT_SHADER, kFs));
+    glAttachShader(app.program, compile(GL_VERTEX_SHADER, fxgl::expand(kVs).c_str()));
+    glAttachShader(app.program, compile(GL_FRAGMENT_SHADER, fxgl::expand(kFs).c_str()));
     glLinkProgram(app.program);
     app.uMvp = glGetUniformLocation(app.program, "uMvp");
     app.uModel = glGetUniformLocation(app.program, "uModel");
@@ -1351,6 +1363,8 @@ bool initXr(App& app) {
     pipboyInitGl(app.pip);
     app.game.initGl();
     app.title.initGl();
+    app.fxUniforms.find(app.program);
+    app.particles.init();
     app.combat.initGl();
     app.raceMenu.initGl();
     return true;
@@ -3124,8 +3138,8 @@ void notePerf(App& app, XrTime display, double cpuMs) {
 // ambiente, la del sol y la niebla.
 void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                const std::vector<std::vector<GpuShape>>& models, const std::vector<GLuint>& textures,
-               const std::vector<std::vector<std::vector<float>>>& palettes, const f3::DoorAnimator& doors, const Mat4& vp,
-               const float eye[3]) {
+               const std::vector<std::vector<std::vector<float>>>& palettes, const f3::DoorAnimator& doors, const f3::SceneFx& fx,
+               const Mat4& vp, const float eye[3]) {
     glEnable(GL_DEPTH_TEST);
     glFrontFace(GL_CCW);  // el 99,7 % de los triángulos de Fallout 3 van en sentido antihorario
     glCullFace(GL_BACK);
@@ -3181,10 +3195,16 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                                    ? &palettes[size_t(&p - placements.data())] : nullptr;
             // Puerta abriéndose o abierta: cada pieza con su propia matriz
             const std::vector<f3::NifXform>* deltas = doors.shapeDeltas(int(&p - placements.data()));
+            const std::vector<f3::FxShapeState>* states = fx.shapes(int(&p - placements.data()));
             for (const GpuShape& g : shapes) {
                 if (g.blend != (pass == 1)) continue;
-                if (deltas && size_t(g.shape) < deltas->size()) {
-                    Mat4 pm = model * xformMatrix((*deltas)[size_t(g.shape)]);
+                const f3::FxShapeState* st = states ? &(*states)[size_t(g.shape)] : nullptr;
+                if (st && st->hidden) continue;
+                app.fxUniforms.set(g.fx, st);
+                const f3::NifXform* delta = deltas && size_t(g.shape) < deltas->size() ? &(*deltas)[size_t(g.shape)]
+                                            : st && st->moved ? &st->delta : nullptr;
+                if (delta) {
+                    Mat4 pm = model * xformMatrix(*delta);
                     Mat4 pmvp = vp * pm;
                     glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, pmvp.m);
                     glUniformMatrix4fv(app.uModel, 1, GL_FALSE, pm.m);
@@ -3201,21 +3221,59 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 glUniform1i(app.uHasTex, tex ? 1 : 0);
                 glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
                 glUniform1f(app.uAlphaRef, g.alphaRef);
-                glUniform1f(app.uMatAlpha, g.matAlpha);
-                glUniform3fv(app.uEmissive, 1, emissiveScaled(app, g.emissive).data());
+                glUniform1f(app.uMatAlpha, st ? st->alpha : g.matAlpha);
+                glUniform3fv(app.uEmissive, 1, emissiveScaled(app, st && st->colored ? st->color : g.emissive).data());
                 if (g.doubleSided) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
                 if (pass == 1) glBlendFunc(g.src, g.dst);
-                glUniform1i(app.uAdditive, g.blend && g.dst == GL_ONE ? 1 : 0);
+                glUniform1i(app.uAdditive, fxgl::blendKind(g.blend, g.dst));
                 glBindTexture(GL_TEXTURE_2D, tex);
                 glBindVertexArray(g.vao);
                 glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
             }
         }
     }
+    app.fxUniforms.reset();  // el cuerpo y las armas usan el mismo programa
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
     glBindVertexArray(0);
+}
+
+// Partículas, haces y piezas que se mueven solas: una vez por fotograma, vistas desde entre los dos ojos
+void updateFx(App& app, const XrPosef& head, float dt) {
+    f3::FxView v;
+    stageToWorld(app, head.position, v.eye);
+    float r[9];
+    stageRotToWorld(app, head.orientation, r);
+    for (int k = 0; k < 3; ++k) v.fwd[k] = -r[k * 3 + 2];
+    v.dt = std::clamp(dt, 0.0f, 0.1f);
+    v.time = app.fxTime += double(v.dt);
+    app.fxFrame.begin(v);
+    const f3::GameWorld* w = app.game.world();
+    const float hour = w ? float(w->hour()) : app.exterior.active() ? app.exterior.hour() : 12.0f;
+    auto region = [&](uint32_t id, float out[3]) { if (app.esm) app.regionLight.color(*app.esm, id, hour, out); };
+    auto from = [](const std::vector<GLuint>& t) { return [&t](int i) { return size_t(i) < t.size() ? t[size_t(i)] : 0u; }; };
+    if (app.exterior.active()) app.exterior.updateFx(v, app.fxFrame, region);
+    else if (app.ready && app.loaded) app.fx.update(app.loaded->scene, v, app.fxFrame, from(app.textures), region);
+    for (auto& b : app.extras.batches()) b->fx.update(b->scene, v, app.fxFrame, from(b->textures), region);
+    app.fxFrame.finish();
+    app.particles.upload(app.fxFrame);
+    if (app.frame % 800 == 100)
+        LOGI("efectos: %d partículas en %d sistemas y %zu lotes por ojo", app.fxFrame.particles, app.fxFrame.systems, app.fxFrame.batches.size());
+}
+
+void drawParticles(App& app, const Mat4& vp, const float eye[3]) {
+    const bool ext = app.exterior.active();
+    if (!ext && !(app.ready && app.loaded)) return;
+    const f3::CellScene& light = ext ? app.exterior.lighting() : app.loaded->scene;
+    fxgl::Particles::Look look{light.fogColor, light.fogNear, light.fogFar, light.fogPower};
+    if (ext) {
+        std::memcpy(look.grade, app.exterior.sky().state().tint, sizeof(look.grade));
+    } else {
+        std::memcpy(look.cine, app.imgCine, sizeof(look.cine));
+        std::memcpy(look.grade, app.imgGrade, sizeof(look.grade));
+    }
+    app.particles.draw(vp.m, eye, look);
 }
 
 void renderFrame(App& app) {
@@ -3350,6 +3408,11 @@ void renderFrame(App& app) {
                   (vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) != 0;
     if (render) updatePalettes(app);
     if (render) {
+        XrPosef head = views[0].pose;
+        head.position = headPos;
+        updateFx(app, head, app.animTime - animBefore);
+    }
+    if (render) {
         Mat4 w2s = worldToStage(app);
         for (uint32_t e = 0; e < 2; ++e) {
             Swapchain& sc = app.swapchains[e];
@@ -3390,7 +3453,7 @@ void renderFrame(App& app) {
                 Mat4 vp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose) * w2s;
                 float eye[3];
                 stageToWorld(app, views[e].pose.position, eye);
-                drawScene(app, app.loaded->scene, app.loaded->scene, app.models, app.textures, app.palettes, app.doorAnim, vp, eye);
+                drawScene(app, app.loaded->scene, app.loaded->scene, app.models, app.textures, app.palettes, app.doorAnim, app.fx, vp, eye);
             }
             // Lo que ha puesto la partida (PlaceAtMe, los que llegan de otra celda)
             if (!app.extras.batches().empty() && (app.ready || app.exterior.active())) {
@@ -3401,7 +3464,7 @@ void renderFrame(App& app) {
                 stageToWorld(app, views[e].pose.position, eye);
                 const f3::CellScene& light = ext ? app.exterior.lighting() : app.loaded->scene;
                 for (auto& b : app.extras.batches())
-                    drawScene(app, b->scene, light, b->models, b->textures, b->palettes, b->anim, vp, eye);
+                    drawScene(app, b->scene, light, b->models, b->textures, b->palettes, b->anim, b->fx, vp, eye);
             }
             {
                 // Mismos planos que el mundo pintado (comparten el búfer de profundidad)
@@ -3411,6 +3474,7 @@ void renderFrame(App& app) {
                 float eye[3];
                 stageToWorld(app, views[e].pose.position, eye);
                 drawBody(app, bodyVp, eye);
+                drawParticles(app, bodyVp, eye);
                 if (app.systemsUp) app.combat.draw(bodyVp.m, eye);
             }
             {

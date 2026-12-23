@@ -130,7 +130,7 @@ uniform vec3 uEye;
 uniform vec3 uAmbient;
 uniform vec3 uSun;
 uniform vec3 uSunDir;
-out vec2 vUv;
+//FXVS
 out vec4 vCol;
 out vec3 vLit;
 out highp float vDist;
@@ -167,15 +167,16 @@ void main() {
         if (nl > 0.0) lit += uLightColor[i] * att * nl;
     }
     vLit = lit;
-    vUv = aUv;
+    vUv = fxUv(aUv);
     vCol = aCol;
+    vFall = fxFall(mat3(uModel) * nrm, uEye - w.xyz);
     vDist = length(w.xyz - uEye);
     gl_Position = uVp * w;
 })";
 
 const char* kObjectFs = R"(#version 300 es
 precision mediump float;
-in vec2 vUv;
+//FXFS
 in vec4 vCol;
 in vec3 vLit;
 in highp float vDist;
@@ -205,13 +206,16 @@ void main() {
             discard;
     }
     vec4 c = uHasTex == 1 ? texture(uTex, vUv) : vec4(0.6, 0.6, 0.6, 1.0);  // sin textura: gris, como en los interiores
-    c *= vCol * uTint;
-    c.a *= uMatAlpha;
+    if (uSurface == 1 && uHasTex == 0) c = vec4(1.0);  // las sombras pintadas solo llevan colores de vértice
+    c *= (uSurface == 1 ? vec4(pow(vCol.rgb, vec3(2.2)), vCol.a) : vCol) * uTint;
+    c.a *= uMatAlpha * vFall;
     if (c.a < uAlphaRef) discard;
+    if (uUnlit == 1) c.rgb *= uFxColor;
+    if (uSurface == 1) c.a = fxAlpha(c.a, c.rgb, uAdditive == 1);
     vec3 rgb = uUnlit == 1 ? c.rgb : c.rgb * vLit + c.rgb * uEmissive;
-    float f = uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
-    rgb = uAdditive == 1 ? rgb * (1.0 - f) : mix(rgb, uFogColor, f);
-    rgb = mix(rgb, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a);
+    highp float f = uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
+    rgb = uAdditive == 1 ? rgb * (1.0 - f) : mix(rgb, uAdditive == 2 ? vec3(1.0) : uFogColor, f);
+    if (uAdditive != 2) rgb = mix(rgb, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a);
     oColor = vec4(rgb, c.a);
 })";
 
@@ -439,7 +443,7 @@ bool ExteriorView::init() {
     terrainProg_ = link(tvs, kTerrainFs);
     std::string ofs = kObjectFs;
     for (size_t at; (at = ofs.find("HOLE_SIDE")) != std::string::npos;) ofs.replace(at, 9, std::to_string(kHoleSide));
-    objectProg_ = link(kObjectVs, ofs.c_str());
+    objectProg_ = link(fxgl::expand(kObjectVs), fxgl::expand(ofs.c_str()).c_str());
     skyProg_ = link(kSkyVs, kSkyFs);
     {
         auto S = [&](const char* n) { return glGetUniformLocation(skyProg_, n); };
@@ -498,6 +502,7 @@ bool ExteriorView::init() {
     ou_.skinned = O("uSkinned"); ou_.bones = O("uBones");
     ou_.lightCount = O("uLightCount"); ou_.lightPos = O("uLightPos"); ou_.lightColor = O("uLightColor");
     ou_.lightRadius = O("uLightRadius");
+    fxu_.find(objectProg_);
     ou_.holeBits = O("uHoleBits");
     ou_.holeCell0 = O("uHoleCell0");
 
@@ -967,7 +972,8 @@ bool ExteriorView::uploadCell(Cell& c) {
                 }
                 // Con mezcla y recorte a la vez (muy común en Fallout 3: rejillas, bordes rotos, hojas), se pinta como
                 // opaca recortada: escribe profundidad y no depende del orden. Si no, lo de detrás podía taparla.
-                g.blend = s.alphaBlend && !s.alphaTest;
+                g.blend = s.alphaBlend && (!s.alphaTest || s.unlit);
+                g.fx = fxgl::ShapeFx(s);
                 g.src = blendFactor(s.blendSrc);
                 g.dst = blendFactor(s.blendDst);
                 if (s.alphaTest) g.alphaRef = s.alphaRef / 255.0f;
@@ -1312,9 +1318,13 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     // pals: paletas de huesos de la colocación (personajes), por forma
     auto drawShapes = [&](const Model& m, bool blendPass, const float* placeM = nullptr,
                           const std::vector<f3::NifXform>* deltas = nullptr,
-                          const std::vector<std::vector<float>>* pals = nullptr) {
+                          const std::vector<std::vector<float>>* pals = nullptr,
+                          const std::vector<f3::FxShapeState>* states = nullptr) {
         for (const Shape& g : m.shapes) {
             if (g.blend != blendPass) continue;
+            const f3::FxShapeState* st = states && g.shape >= 0 ? &(*states)[size_t(g.shape)] : nullptr;
+            if (st && st->hidden) continue;
+            fxu_.set(g.fx, st);
             if (g.skinned) {
                 const std::vector<float>* rows =
                     pals && g.shape >= 0 && size_t(g.shape) < pals->size() ? &(*pals)[size_t(g.shape)] : nullptr;
@@ -1324,8 +1334,10 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             } else {
                 glUniform1i(ou_.skinned, 0);
             }
-            if (deltas && placeM && g.shape >= 0 && size_t(g.shape) < deltas->size()) {
-                const f3::NifXform& x = (*deltas)[size_t(g.shape)];
+            const f3::NifXform* delta = deltas && placeM && g.shape >= 0 && size_t(g.shape) < deltas->size() ? &(*deltas)[size_t(g.shape)]
+                                        : st && st->moved && placeM ? &st->delta : nullptr;
+            if (delta) {
+                const f3::NifXform& x = *delta;
                 float dm[16] = {0}, pm[16];
                 for (int r = 0; r < 3; ++r)
                     for (int c = 0; c < 3; ++c) dm[c * 4 + r] = x.s * x.r[r * 3 + c];
@@ -1342,9 +1354,9 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             glUniform1i(ou_.hasTex, g.tex ? 1 : 0);
             glUniform1i(ou_.unlit, g.unlit ? 1 : 0);
             glUniform1f(ou_.alphaRef, g.alphaRef);
-            glUniform1f(ou_.matAlpha, g.matAlpha);
-            glUniform3fv(ou_.emissive, 1, g.emissive);
-            glUniform1i(ou_.additive, g.blend && g.dst == GL_ONE ? 1 : 0);
+            glUniform1f(ou_.matAlpha, st ? st->alpha : g.matAlpha);
+            glUniform3fv(ou_.emissive, 1, st && st->colored ? st->color : g.emissive);
+            glUniform1i(ou_.additive, fxgl::blendKind(g.blend, g.dst));
             if (g.doubleSided) glDisable(GL_CULL_FACE);
             else glEnable(GL_CULL_FACE);
             if (blendPass) glBlendFunc(g.src, g.dst);
@@ -1373,7 +1385,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             if (!m->hasOpaque) continue;
             glUniformMatrix4fv(ou_.model, 1, GL_FALSE, p.m);
             setLights(ou_.lightCount, ou_.lightPos, ou_.lightColor, ou_.lightRadius, sc, p.lights, p.lightCount);
-            drawShapes(*m, false, p.m, c.doors.shapeDeltas(int(pi)), pi < c.palettes.size() ? &c.palettes[pi] : nullptr);
+            drawShapes(*m, false, p.m, c.doors.shapeDeltas(int(pi)), pi < c.palettes.size() ? &c.palettes[pi] : nullptr,
+                       c.fx.shapes(int(pi)));
         }
     }
     std::sort(blended_.begin(), blended_.end(), [](const Blended& a, const Blended& b) { return a.dist2 > b.dist2; });
@@ -1388,8 +1401,10 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         glUniformMatrix4fv(ou_.model, 1, GL_FALSE, pm);
         setLights(ou_.lightCount, ou_.lightPos, ou_.lightColor, ou_.lightRadius, b.cell->data->scene, bp.lights, bp.lightCount);
         drawShapes(*b.model, true, pm, b.cell->doors.shapeDeltas(int(b.placement)),
-                   b.placement < b.cell->palettes.size() ? &b.cell->palettes[b.placement] : nullptr);
+                   b.placement < b.cell->palettes.size() ? &b.cell->palettes[b.placement] : nullptr,
+                   b.cell->fx.shapes(int(b.placement)));
     }
+    fxu_.reset();
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
     glEnable(GL_CULL_FACE);
@@ -1933,6 +1948,25 @@ void ExteriorView::animate(float dt) {
             if (f.open) c.data->collision.setEnabled(f.placement, false);  // abierta del todo: deja pasar
     }
     perfAnimate_.add(nowMs() - t0);
+}
+
+void ExteriorView::updateFx(const f3::FxView& view, f3::FxFrame& frame, const f3::SceneFx::RegionColor& region) {
+    // La celda del jugador primero: si se llega al tope de partículas, se quedan sin turno las de lejos
+    fxOrder_.clear();
+    for (auto& [k, c] : cells_) {
+        if (!c.uploaded || !c.data || c.data->kind != f3::ExteriorKind::Objects) continue;
+        const float dx = (float(c.data->x) + 0.5f) * f3::kExteriorCellSize - view.eye[0];
+        const float dy = (float(c.data->y) + 0.5f) * f3::kExteriorCellSize - view.eye[1];
+        fxOrder_.push_back({dx * dx + dy * dy, &c});
+    }
+    std::sort(fxOrder_.begin(), fxOrder_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (auto& [d, c] : fxOrder_) {
+        const f3::CellScene& sc = c->data->scene;
+        c->fx.update(sc, view, frame, [&](int t) {
+            auto it = size_t(t) < sc.textures.size() ? textures_.find(sc.textures[size_t(t)]) : textures_.end();
+            return it != textures_.end() ? it->second.id : 0u;
+        }, region);
+    }
 }
 
 uint32_t ExteriorView::cellFormId(int x, int y) const {

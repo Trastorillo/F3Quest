@@ -16,7 +16,7 @@ target_link_libraries(f3quest PRIVATE f3data f3audio native_app_glue openxr_load
 target_link_options(f3quest PRIVATE -u ANativeActivity_onCreate)
 
 # Exteriores (terreno, celdas alrededor del jugador)
-target_sources(f3quest PRIVATE exterior_gl.cpp)
+target_sources(f3quest PRIVATE exterior_gl.cpp fx_gl.cpp)
 
 # Combate en las gafas (fogonazos, impactos, destello rojo, sonidos y vibración del combate)
 target_sources(f3quest PRIVATE combat_vr.cpp)

@@ -26,6 +26,7 @@ public:
         std::vector<GLuint> textures;
         std::vector<std::vector<std::vector<float>>> palettes;
         f3::DoorAnimator anim;
+        f3::SceneFx fx;
     };
 
     ~ExtraRefs() { clear(); }

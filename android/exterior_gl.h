@@ -22,6 +22,7 @@
 #include "world/exterior.h"
 #include "world/weather.h"
 #include "frustum.h"
+#include "fx_gl.h"
 
 namespace f3x {
 
@@ -120,6 +121,8 @@ public:
     }
     // Cada fotograma: avanza las puertas que se están moviendo
     void animate(float dt);
+    // Partículas y demás efectos de las celdas cargadas, vistos desde view. Después de animate() y antes de draw()
+    void updateFx(const f3::FxView& view, f3::FxFrame& frame, const f3::SceneFx::RegionColor& region);
 
     // Puntero láser de depuración (mando derecho): rayo en el mundo del juego (dir normalizada). Busca el objeto
     // al que apunta y lo resalta. markPointed() escribe en el registro qué es (referencia, base, modelo, forma);
@@ -144,6 +147,7 @@ private:
         bool unlit = false, doubleSided = false;
         float emissive[3] = {0, 0, 0};
         float matAlpha = 1;
+        fxgl::ShapeFx fx;  // haz, brillo o sombra pintada
         int shape = -1;  // índice en NifModel::shapes (para las piezas animadas)
         bool skinned = false;  // personaje: piel en la GPU (posiciones en espacio de la malla, huesos y pesos)
     };
@@ -182,6 +186,7 @@ private:
         int quadFirst[4] = {0, 0, 0, 0}, quadCount[4] = {0, 0, 0, 0};  // índices de cada cuadrante (con faldón)
         bool terrainUp = false;
         bool uploaded = false;
+        f3::SceneFx fx;                     // partículas, haces y piezas que se mueven solas
         f3::DoorAnimator doors;             // puertas de la celda que se mueven o están abiertas
         // Personajes: paleta de huesos de cada forma con piel, por colocación (filas de 4 floats, 3 por hueso)
         std::vector<std::vector<std::vector<float>>> palettes;
@@ -189,6 +194,8 @@ private:
         int terrainLights[f3::kMaxLightsPerObject];
         int terrainLightCount = 0;
     };
+    std::vector<std::pair<float, Cell*>> fxOrder_;
+    fxgl::Uniforms fxu_;
     double waterTime_ = 0;  // reloj de las olas (s)
     float animTime_ = 0;  // reloj de las animaciones de los personajes (s)
     // Pose de los personajes: a menos de ~43 m cada fotograma; hasta ~100 m, uno de cada 2; más lejos, uno de cada 8

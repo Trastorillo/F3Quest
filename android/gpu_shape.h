@@ -2,6 +2,8 @@
 #pragma once
 #include <GLES3/gl3.h>
 
+#include "fx_gl.h"
+
 struct GpuShape {
     GLuint vao = 0, vbo = 0, ibo = 0;
     GLsizei count = 0;
@@ -15,5 +17,6 @@ struct GpuShape {
     float emissive[3] = {0, 0, 0};
     float matAlpha = 1;
     bool skinned = false;    // se deforma en el shader con la paleta de huesos de su forma
+    fxgl::ShapeFx fx;        // haz, brillo o sombra pintada
     int shape = -1;          // índice de la forma dentro de su modelo
 };
