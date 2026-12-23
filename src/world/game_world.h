@@ -163,6 +163,7 @@ public:
     void pressButton(int index);
     // El juego dice dónde está de verdad el jugador (se mueve con el mando)
     void setPlayerPos(const float pos[3], float yaw);
+    float playerYaw() const { return player().rot[2]; }
     // El jugador se levanta del mueble (en las gafas, al empujar el stick un rato)
     void standUp();
     // La vista ya tiene cargada la celda del jugador (hasta entonces no corren los guiones de objeto)
@@ -249,6 +250,8 @@ public:
     uint32_t freeFurnitureNear(const float pos[3], float r);
     bool playerSitting() const { return player().sittingOn != 0; }
     // Sentado en un mueble (o yendo a sentarse en el que ya tiene): la vista no lo pega al suelo de debajo
+    uint32_t lookingAt(uint32_t actor);
+    bool lookPoint(uint32_t actor, const float playerEye[3], float out[3]);
     bool sitting(uint32_t id) {
         const RefState* s = ref(id);
         return s && s->sittingOn;
@@ -507,6 +510,7 @@ private:
     // Animaciones de un paquete en marcha (IDLA). No se guarda: al cargar vuelven a empezar.
     struct IdleRun { uint32_t pack = 0; size_t next = 0; float left = 0; bool done = false; };
     std::map<uint32_t, IdleRun> idleRuns_;
+    std::map<uint32_t, uint32_t> looking_;  // Look: personaje -> a quién mira (sección LOOK de la partida)
     std::set<uint32_t> speechIdles_;  // los que están con el gesto de una frase
     int seatedIn(uint32_t furniture, uint32_t but);
     bool playerInConversation(uint32_t but) const;  // alguien que no es but le habla al jugador, o tiene sus temas abiertos

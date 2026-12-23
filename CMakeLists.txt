@@ -18,6 +18,7 @@ add_library(f3data STATIC
     src/world/door_anim.cpp
     src/world/actor.cpp
     src/world/idle.cpp
+    src/world/head_look.cpp
     src/world/facegen.cpp
     src/world/face_editor.cpp
     src/world/face_anim.cpp
