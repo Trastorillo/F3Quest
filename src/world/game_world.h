@@ -217,6 +217,9 @@ public:
     bool redrawing() const { return redrawing_; }
     bool controlsEnabled() const { return controls_; }
     bool fightingEnabled() const { return fightControls_; }
+    // El jugador puede activar (hablar, coger, abrir). Lo quita el sexto argumento de DisablePlayerControls: el
+    // cumpleaños (CG02 5) no deja hablar con nadie hasta que acaba la bienvenida (CG02 12).
+    bool activationEnabled() const { return activateControls_; }
     uint32_t playerCellId() const { return player().cell; }
     std::string cellName(uint32_t cell) const;
     uint32_t baseOf(uint32_t id) { RefState* s = ref(id); return s ? s->base : 0; }
@@ -797,6 +800,17 @@ private:
     std::unordered_map<uint32_t, RefState> refs_;
     std::vector<uint32_t> scripted_;  // referencias con guion de la celda del jugador
     std::vector<Talk> talks_;
+    // SayTo / Say de un guion a quien está hablando con el jugador: la dice en cuanto acaba la conversación. Si se
+    // perdiera, no correría su guion de resultado, y hay escenas que esperan a eso para seguir (CG02IntroSurprise).
+    // No va en la partida: mientras haya alguna, no se guarda (canSave).
+    struct WaitingLine {
+        uint32_t speaker = 0, target = 0, topic = 0;
+        float left = 60;  // segundos hasta darla por perdida
+    };
+    std::vector<WaitingLine> waitingLines_;
+    void scriptSay(uint32_t speaker, uint32_t target, uint32_t topic);
+    void runWaitingLines(float dt);
+    void rescueBirthday();
     std::set<uint32_t> said_;         // INFO "di una vez" ya dichas
     std::unordered_map<uint32_t, std::vector<uint32_t>> ordered_;
     MessageBox menu_;
@@ -813,6 +827,7 @@ private:
     std::string expandText(const std::string& s) const;  // &PCName; y compañía
     void itemNotice(const char* verb, uint32_t item, int n);
     bool pipBoyControls_ = true, fightControls_ = true;  // DisablePlayerControls con argumentos
+    bool activateControls_ = true;  // no se guarda: al cargar se puede activar
     bool female_ = false;
     bool cellReady_ = true;
     bool restoring_ = false;    // la próxima entrada en la celda es de una partida cargada

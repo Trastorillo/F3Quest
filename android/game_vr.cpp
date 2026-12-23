@@ -488,14 +488,14 @@ bool GameVr::movementLocked() const {
 bool GameVr::active() const { return d->world != nullptr; }
 
 bool GameVr::activate(uint32_t ref) {
-    if (!d->world || d->world->menuOpen()) return false;
+    if (!d->world || d->world->menuOpen() || !d->world->activationEnabled()) return false;
     bool handled = d->world->activate(ref);
     GLOGI("partida: activa %08X%s", ref, handled ? "" : " (nada)");
     return handled;
 }
 
 uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
-    if (!d->world) return 0;
+    if (!d->world || !d->world->activationEnabled()) return 0;
     float fx = -std::sin(yaw), fy = std::cos(yaw);
     uint32_t best = 0;
     float bestCos = std::cos(0.5f);  // ±29°

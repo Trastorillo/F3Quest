@@ -1083,7 +1083,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 return;
             }
             auto a = activatedAt.find(target);
-            if (usable && d < 90.0f && (a == activatedAt.end() || view.t - a->second >= 20.0f)) {
+            if (usable && world.activationEnabled() && d < 90.0f && (a == activatedAt.end() || view.t - a->second >= 20.0f)) {
                 std::printf("[%6.2f]   (piloto) el jugador activa %s\n", view.t, formName(esm, target).c_str());
                 activatedAt[target] = view.t;
                 world.activate(target);
@@ -1097,7 +1097,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     float me[3] = {0, 0, 0}, it[3] = {0, 0, 0};
                     world.refPos(QuestRuntime::kPlayerRef, me);
                     if (r) world.refPos(r->formId, it);
-                    const bool ok = r && world.activate(r->formId);
+                    const bool ok = r && world.activationEnabled() && world.activate(r->formId);  // como GameVr::activate
                     std::printf("[%6.2f]   (prueba) el jugador activa %s a %.0f unidades: %s\n", view.t, edid.c_str(),
                                 std::hypot(it[0] - me[0], it[1] - me[1]), ok ? "sí" : "NO");
                 }
