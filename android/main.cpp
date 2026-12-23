@@ -51,6 +51,7 @@
 #include "extra_refs.h"
 #include "frustum.h"
 #include "gpu_shape.h"
+#include "burst_gl.h"
 #include "combat_vr.h"
 #include "game_vr.h"
 #include "pipboy.h"
@@ -453,6 +454,7 @@ struct App {
     f3::SceneFx fx;
     f3::FxFrame fxFrame;
     fxgl::Particles particles;
+    BurstGl bursts;  // fogonazos, impactos, sangre y explosiones (burst_gl.h)
     fxgl::Uniforms fxUniforms;
     f3::RegionLight regionLight;
     double fxTime = 0;
@@ -2552,6 +2554,10 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
             ++nl;
         }
     }
+    if (const f3::BurstFx* b = app.bursts.bursts()) {  // y su propio fogonazo
+        const float chest[3] = {eye[0], eye[1], eye[2] - 40.0f};
+        nl = addFlashes(b->lights(), chest, 60, nl, lpos, lcol, lrad);
+    }
     glUniform1i(app.uLightCount, nl);
     if (nl > 0) {
         glUniform3fv(app.uLightPos, nl, lpos);
@@ -2637,6 +2643,7 @@ void initSystems(App& app) {
     if (!app.character->load(&err)) LOGE("personaje: %s", err.c_str());
     app.character->log = [](const std::string& l) { LOGI("personaje: %s", l.c_str()); };
     app.combat.init(app.esm, *app.gameData);
+    app.bursts.connect(app.combat.combat()->bursts(), *app.gameData, makeTexture, makeGpuShape);
     app.combat.haptic = [&app](float a, float s) { haptic(app, a, int(s * 1000)); };
     app.combat.shake = [&app](float a, float s) { for (int h = 0; h < 2; ++h) haptic(app, a, int(s * 1000), h); };
     app.combat.imageEffect = [&app](uint32_t imad, float strength) {
@@ -3230,11 +3237,13 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 std::memcpy(&lcol[i * 3], L.colorG, 12);
                 lrad[i] = L.radius;
             }
-            glUniform1i(app.uLightCount, p.lightCount);
-            if (p.lightCount > 0) {
-                glUniform3fv(app.uLightPos, p.lightCount, lpos);
-                glUniform3fv(app.uLightColor, p.lightCount, lcol);
-                glUniform1fv(app.uLightRadius, p.lightCount, lrad);
+            const f3::BurstFx* bursts = app.bursts.bursts();
+            const int nl = bursts ? addFlashes(bursts->lights(), p.center, p.radius, p.lightCount, lpos, lcol, lrad) : p.lightCount;
+            glUniform1i(app.uLightCount, nl);
+            if (nl > 0) {
+                glUniform3fv(app.uLightPos, nl, lpos);
+                glUniform3fv(app.uLightColor, nl, lcol);
+                glUniform1fv(app.uLightRadius, nl, lrad);
             }
             const auto* pals = &p - placements.data() < ptrdiff_t(palettes.size())
                                    ? &palettes[size_t(&p - placements.data())] : nullptr;
@@ -3298,6 +3307,12 @@ void updateFx(App& app, const XrPosef& head, float dt) {
     const float hour = w ? float(w->hour()) : app.exterior.active() ? app.exterior.hour() : 12.0f;
     auto region = [&](uint32_t id, float out[3]) { if (app.esm) app.regionLight.color(*app.esm, id, hour, out); };
     auto from = [](const std::vector<GLuint>& t) { return [&t](int i) { return size_t(i) < t.size() ? t[size_t(i)] : 0u; }; };
+    if (app.systemsUp) {  // primero lo de los disparos: si se llega al tope de partículas, que no falte
+        f3::CombatWorld& c = *app.combat.combat();
+        c.bursts().update(v, app.fxFrame, from(app.bursts.textures));
+        app.bursts.updateMarks(c.marks(), v, app.exterior.active() ? &app.exterior.lighting() : app.loaded ? &app.loaded->scene : nullptr);
+        app.exterior.setFlashes(&c.bursts().lights());
+    }
     if (app.exterior.active()) app.exterior.updateFx(v, app.fxFrame, region);
     else if (app.ready && app.loaded) app.fx.update(app.loaded->scene, v, app.fxFrame, from(app.textures), region);
     for (auto& b : app.extras.batches()) b->fx.update(b->scene, v, app.fxFrame, from(b->textures), region);
@@ -3317,6 +3332,12 @@ void drawParticles(App& app, const Mat4& vp, const float eye[3]) {
     } else {
         std::memcpy(look.cine, app.imgCine, sizeof(look.cine));
         std::memcpy(look.grade, app.imgGrade, sizeof(look.grade));
+    }
+    if (app.systemsUp) {
+        app.bursts.drawMarks(vp.m, eye, look);
+        const f3::BurstFx& b = *app.bursts.bursts();
+        static const f3::DoorAnimator none;
+        drawScene(app, b.scene, light, app.bursts.models, app.bursts.textures, {}, none, b.fx(), vp, eye);
     }
     app.particles.draw(vp.m, eye, look);
 }

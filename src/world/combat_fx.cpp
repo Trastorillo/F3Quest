@@ -17,6 +17,13 @@ void xform(const float* m, const float* p, float* o) {
     for (int i = 0; i < 3; ++i) o[i] = m[i] * p[0] + m[4 + i] * p[1] + m[8 + i] * p[2] + m[12 + i];
 }
 
+// Azar de lo que solo se ve: aparte del del combate, para que pintar no cambie quién acierta
+float chance() {
+    static uint32_t seed = 0x2545F491u;
+    seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5;
+    return float(seed >> 8) / 16777216.0f;
+}
+
 // Los datos no dicen cuánto dura la luz de una explosión: un golpe corto que se apaga, sin parpadeos
 constexpr float kBlastHold = 0.12f, kBlastFade = 0.6f;
 
@@ -142,7 +149,7 @@ void CombatWorld::shotTrail(const WeaponStats& w, const float from[3], const flo
     const float dist = len3(d);
     if (dist < 5) return;
     const bool beam = p.type == 4, flame = p.type == 8;
-    if (!beam && !flame && p.hitscan && rnd() >= p.tracerChance) return;  // una bala sin trazadora no se ve
+    if (!beam && !flame && p.hitscan && chance() >= p.tracerChance) return;  // una bala sin trazadora no se ve
     const int model = bursts_.want(p.model);
     float m[16];
     aimMatrix(from, d, false, 0, m);
@@ -195,8 +202,8 @@ void CombatWorld::leaveMark(const ImpactInfo& info, const float p[3], const floa
     if (info.noDecal || info.decal.empty()) return;
     // El alto de los datos es casi siempre el de fábrica del editor (8 a 32), también en quemaduras de seis metros: las
     // marcas del juego no salen aplastadas, así que manda el ancho
-    const float w = info.decalW[0] + rnd() * (info.decalW[1] - info.decalW[0]);
-    marks_.add(&info.decal, p, n, w, w, rnd() * 6.2832f, info.color, info.fourTiles ? int(rnd() * 3.999f) : -1,
+    const float w = info.decalW[0] + chance() * (info.decalW[1] - info.decalW[0]);
+    marks_.add(&info.decal, p, n, w, w, chance() * 6.2832f, info.color, info.fourTiles ? int(chance() * 3.999f) : -1,
                [this](float x, float y, float near, float& z) { return groundAt(x, y, near + 60, near - 60, z); });
 }
 
@@ -216,7 +223,7 @@ void CombatWorld::wallImpact(const float p[3], const float n[3], const float dir
             if (l > 1e-4f && dot3(r, n) / l < std::cos(info.angle * 0.0174533f)) std::memcpy(out, r, sizeof(out));
         }
         float m[16];
-        aimMatrix(p, out, true, rnd() * 6.2832f, m);
+        aimMatrix(p, out, true, chance() * 6.2832f, m);
         BurstSpec s;
         s.hold = info.duration;
         s.whole = true;
@@ -231,7 +238,7 @@ void CombatWorld::bodyImpact(const float p[3], const float back[3], uint32_t imp
     if (model >= 0 && bursts_.recent(model, p, info.spacing, 0.05f)) return;
     sound(info.sound, p);
     float m[16];
-    aimMatrix(p, back, true, rnd() * 6.2832f, m);
+    aimMatrix(p, back, true, chance() * 6.2832f, m);
     BurstSpec s;
     s.hold = info.duration;
     s.whole = true;
@@ -243,7 +250,7 @@ void CombatWorld::bodyImpact(const float p[3], const float back[3], uint32_t imp
 void CombatWorld::showBlast(const ExplosionStats& x, const float pos[3], bool harm) {
     const float up[3] = {0, 0, 1};
     float m[16];
-    aimMatrix(pos, up, true, rnd() * 6.2832f, m);
+    aimMatrix(pos, up, true, chance() * 6.2832f, m);
     bursts_.launch(bursts_.want(x.model), m, {});
     if (const PointLight* l = lightInfo(x.light)) {
         PointLight now = *l;

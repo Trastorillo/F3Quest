@@ -28,6 +28,8 @@ namespace f3x {
 
 class ExteriorView {
 public:
+    // Las luces breves de los disparos y las explosiones (burst_gl.h), para los próximos draw()
+    void setFlashes(const std::vector<f3::PointLight>* lights) { flashes_ = lights; }
     // Radios en celdas (4096 unidades): objetos y colisión cerca, solo terreno más lejos
     static constexpr int kObjectRadius = 2;
     static constexpr int kTerrainRadius = 4;
@@ -209,7 +211,9 @@ private:
     unsigned animFrame_ = 0;
     void updateActors();
     // Las luces de una colocación (o del terreno) a los uniformes del programa
-    void setLights(GLint count, GLint pos, GLint color, GLint radius, const f3::CellScene& sc, const int* lights, int n);
+    void setLights(GLint count, GLint pos, GLint color, GLint radius, const f3::CellScene& sc, const int* lights, int n,
+                   const float center[3], float reach);
+    const std::vector<f3::PointLight>* flashes_ = nullptr;
     static std::vector<std::string> texturePaths(const f3::ExteriorCell& c);
 
     void prepare(f3::ExteriorCell& c);  // hilo de carga: decodifica las texturas que aún no están

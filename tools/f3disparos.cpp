@@ -10,6 +10,7 @@
 //       --suyo                            dispara él, no el jugador
 //       --explota EXPL                    hace explotar esto donde apunta
 //       --corta                           le arranca un miembro
+//   f3info disparos <Data> coste <celda>  un tiroteo cargado: partículas, dibujados y ms
 //       --aparte g,u                      mira desde u unidades, girado g grados alrededor de donde apunta
 #include <algorithm>
 #include <cmath>
@@ -550,6 +551,89 @@ int photo(int argc, char** argv) {
     return 0;
 }
 
+// Un tiroteo cargado, sin parar 10 s: el jugador y hasta doce personajes a tiros y una explosión cada medio segundo
+int cost(int argc, char** argv) {
+    EsmFile esm;
+    GameData gd;
+    CellScene sc;
+    std::string err;
+    if (!openAll(argv[2], esm, gd) || !buildCell(esm, gd, argv[4], sc, &err)) { std::fprintf(stderr, "error %s\n", err.c_str()); return 1; }
+    CollisionWorld cw;
+    cw.build(sc);
+    placeActorsOnGround(sc, cw);
+    CombatWorld w(esm, gd);
+    w.setScene(&sc, &cw);
+    const char* guns[] = {"WeapAssaultRifle", "WeapLaserRifle", "WeapShotgunCombat", "WeapPlasmaRifle", "Weap10mmSubmachineGun"};
+    std::vector<uint32_t> who;
+    for (const Combatant& c : w.combatants()) if (!c.off && !c.creature && who.size() < 12) who.push_back(c.ref);
+    for (size_t i = 0; i < who.size(); ++i) if (const Record* r = esm.byEditorId(guns[i % 5])) w.setActorWeapon(who[i], r->formId);
+    const Record* mine = esm.byEditorId("WeapAssaultRifle");
+    if (mine) w.equipPlayerWeapon(mine->formId);
+    PlayerCombatInput in;
+    std::memcpy(in.feet, sc.spawn, sizeof(in.feet)), std::memcpy(in.eye, sc.spawn, sizeof(in.eye));
+    in.eye[2] += 112;
+    in.weaponPose = true;
+    PreviewCamera cam;
+    std::memcpy(cam.pos, in.eye, sizeof(cam.pos));
+    cam.heading = sc.spawnYaw;
+    FxView v = viewOf(cam);
+    for (int k = 0; k < 3; ++k) in.aim[k] = v.fwd[k], in.muzzle[k] = in.eye[k] + v.fwd[k] * 60 - (k == 2 ? 20.0f : 0.0f);
+    CollisionWorld::RayHit wall;
+    const float far = std::min(500.0f, cw.raycast(in.eye, v.fwd, 500, wall) ? wall.t - 10 : 500.0f);
+    const Record* boom = esm.byEditorId("GrenadeFragExplosion");
+    SceneFx cellFx;
+    FxFrame frame, marks;
+    double sum[3] = {}, top[3] = {}, t = 0;
+    int n = 0, parts = 0, batches = 0, shapes = 0, live = 0, lights = 0, quads = 0;
+    long total = 0;
+    auto ms = [](auto a) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); };
+    for (int f = 0; f < 72 * 10; ++f, t += kDt) {
+        w.setAnimTime(float(t));
+        w.playerInput(in);
+        if (f % 8 == 0 && mine) w.playerFired(mine->formId, in.muzzle, in.aim);
+        if (!who.empty() && f % 3 == 0) w.fireWeapon(who[size_t(f / 3) % who.size()], 0, kHookPlayerRef);
+        if (f % 36 == 0 && boom) {
+            const float p[3] = {in.eye[0] + v.fwd[0] * far * 0.8f, in.eye[1] + v.fwd[1] * far * 0.8f, in.feet[2] + 10};
+            w.explode(boom->formId, p, 0);
+        }
+        w.tick(kDt);
+        v.dt = kDt, v.time = t;
+        double now[3];
+        auto a = std::chrono::steady_clock::now();
+        frame.begin(v);
+        w.bursts().update(v, frame, [](int i) { return uint32_t(i + 1); });
+        now[0] = ms(a);
+        cellFx.update(sc, v, frame, [](int i) { return uint32_t(i + 1000); }, [](uint32_t, float[3]) {});
+        frame.finish();
+        now[1] = ms(a);
+        a = std::chrono::steady_clock::now();
+        w.marks().build(v.eye, v.fwd, &sc, marks, [](const std::string& s) { return uint32_t(1 + s.size()); });
+        now[2] = ms(a);
+        if (f < 72) continue;
+        for (int k = 0; k < 3; ++k) sum[k] += now[k], top[k] = std::max(top[k], now[k]);
+        ++n;
+        total += frame.particles;
+        int drawn = 0;
+        const CellScene& bs = w.bursts().scene;
+        for (size_t i = 0; i < bs.placements.size(); ++i) {
+            if (bs.placements[i].hidden) continue;
+            const auto* st = w.bursts().fx().shapes(int(i));
+            const auto& ss = bs.models[size_t(bs.placements[i].model)].shapes;
+            for (size_t s = 0; s < ss.size(); ++s) drawn += !ss[s].indices.empty() && !(st && (*st)[s].hidden);
+        }
+        parts = std::max(parts, frame.particles), batches = std::max(batches, int(frame.batches.size() + marks.batches.size()));
+        shapes = std::max(shapes, drawn), live = std::max(live, w.bursts().active()), lights = std::max(lights, int(w.bursts().lights().size()));
+        quads = std::max(quads, int(marks.vertices.size() / 4));
+    }
+    std::printf("%s: %zu personajes a tiros, el jugador y una explosión cada 0,5 s; %d fotogramas\n", argv[4], who.size(), n);
+    std::printf("partículas a la vista: media %.0f, máximo %d (tope %d); efectos vivos %d (tope %d); luces %d (tope %d); marcas %d (%d cuadrados)\n",
+                double(total) / std::max(1, n), parts, kFxMaxQuads, live, BurstFx::kMaxActive, lights, BurstFx::kMaxLights, w.marks().count(), quads);
+    std::printf("dibujados por ojo, lo peor: %d formas de efectos y %d lotes de partículas y marcas\n", shapes, batches);
+    const char* what[] = {"efectos de golpe", "todos los efectos, con el orden", "marcas"};
+    for (int k = 0; k < 3; ++k) std::printf("CPU del PC, %s: media %.3f ms, peor %.3f ms\n", what[k], sum[k] / std::max(1, n), top[k]);
+    return 0;
+}
+
 }  // namespace
 
 int disparosCommand(int argc, char** argv) {
@@ -558,5 +642,6 @@ int disparosCommand(int argc, char** argv) {
     if (what == "inventario") return inventory(argv[2]);
     if (what == "hoja" && argc > 5) return sheet(argc, argv);
     if (what == "foto") return photo(argc, argv);
+    if (what == "coste" && argc > 4) return cost(argc, argv);
     return 2;
 }
