@@ -108,6 +108,7 @@ struct NifFx;  // efectos del modelo (src/data/nif_fx.h)
 struct NifModel {
     std::shared_ptr<const NifFx> fx;            // solo en los objetos de las celdas que los traen (cell.cpp)
     std::shared_ptr<const NifRagdoll> ragdoll;  // solo en los esqueletos cargados con ActorBuilder (loadNifRagdoll)
+    float looseMass = 0;  // masa de su cuerpo si se mueve con la física (se puede agarrar); solo en las celdas (cell.cpp)
     std::vector<NifShape> shapes;
     size_t skippedEditorMarkers = 0;  // nodos EditorMarker descartados
     size_t skippedSkinned = 0;  // formas con esqueleto (se pintan quietas, en pose de reposo)
@@ -192,6 +193,9 @@ void poseRigidShapes(const NifModel& model, const std::map<std::string, KfKey>& 
 // false si no trae cuerpos con articulaciones. skipped: tipos de forma o de articulación que no se saben leer.
 bool loadNifRagdoll(const uint8_t* data, size_t size, const NifModel& skel, NifRagdoll& out,
                     std::map<std::string, int>* skipped = nullptr);
+
+// Masa de los cuerpos de un objeto que se mueve con la física. 0: está fijo, lo mueve una animación o no trae cuerpo
+float nifLooseMass(const uint8_t* data, size_t size);
 
 // Tabla de bloques de un NIF, para los lectores que van aparte (efectos: src/data/nif_fx.h)
 struct NifBlocks {

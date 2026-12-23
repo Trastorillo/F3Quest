@@ -52,6 +52,10 @@ static bool openGameArchives(const EsmFile& esm, const std::string& dir, GameDat
     return true;
 }
 
+bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err) {  // para otras órdenes
+    return openGameArchives(esm, dir, gd, err);
+}
+
 static int usage() {
     std::puts("uso: f3info bsa|extract|checkbsa|esm|cells|cell|creatures|kfcheck ...");
     return 2;
@@ -1227,8 +1231,10 @@ int pantallasCommand(int argc, char** argv);  // tools/f3pantallas.cpp
 int guardadoCommand(int argc, char** argv);  // tools/f3guardado.cpp
 int tiendaCommand(int argc, char** argv);  // tools/f3tienda.cpp
 int iaCommand(int argc, char** argv);  // tools/f3ia.cpp
+int juguetesCommand(int argc, char** argv);  // tools/f3juguetes.cpp
     if (cmd == "guardado") { const int r = guardadoCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "tienda") { const int r = tiendaCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "juguetes") { const int r = juguetesCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ia") { const int r = iaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "correr") { const int r = correrCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "pantallas") { const int r = pantallasCommand(argc, argv); return r == 2 ? usage() : r; }

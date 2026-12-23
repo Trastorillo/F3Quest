@@ -136,6 +136,23 @@ bool ExtraRefs::moveRef(uint32_t ref, const float pos[3], const float rot[3]) {
     return true;
 }
 
+bool ExtraRefs::setSolid(uint32_t ref, bool on) {
+    Batch* b = nullptr;
+    int i = 0;
+    if (!find(ref, &b, &i)) return false;
+    b->collision.setEnabled(i, on);
+    return true;
+}
+
+bool ExtraRefs::place(uint32_t ref, const f3::NifModel*& model, const float*& m) {
+    Batch* b = nullptr;
+    const f3::Placement* p = find(ref, &b);
+    if (!p || p->hidden || p->actor) return false;
+    model = &b->scene.models[size_t(p->model)];
+    m = p->m;
+    return true;
+}
+
 bool ExtraRefs::enableRef(uint32_t ref, bool on) {
     Batch* b = nullptr;
     int i = 0;

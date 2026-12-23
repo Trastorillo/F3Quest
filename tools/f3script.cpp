@@ -811,6 +811,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         float stuckAfter = 300;
         std::vector<std::pair<std::string, int>> setFirst;
         std::vector<float> standUps;  // --levantarse segundo: el jugador se levanta y se aparta del asiento
+        std::vector<std::pair<float, std::string>> grabs;  // --agarrar EDID segundo: lo coge en ese momento y lo suelta 3 s después
+        std::vector<std::pair<float, uint32_t>> drops;
         std::vector<std::pair<float, std::string>> activations;  // --activar EDID segundo: el jugador lo activa en ese momento
         std::string until = "CG02";  // se para cuando se hace SetStage <until> 0
         for (int i = 3; i < argc; ++i) {
@@ -834,6 +836,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             }
             else if (std::string(argv[i]) == "--hasta" && i + 1 < argc) until = argv[++i];
             else if (std::string(argv[i]) == "--levantarse" && i + 1 < argc) standUps.push_back(float(std::atof(argv[++i])));
+            else if (std::string(argv[i]) == "--agarrar" && i + 2 < argc) grabs.push_back({float(std::atof(argv[i + 2])), argv[i + 1]}), i += 2;
             else if (std::string(argv[i]) == "--activar" && i + 2 < argc) activations.push_back({float(std::atof(argv[i + 2])), argv[i + 1]}), i += 2;
         }
         PartidaView view(esm, argv[2]);
@@ -1090,6 +1093,21 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             }
         };
         for (; view.t < total && !view.exited; view.t += step) {  // tras el final (ExitGame) no hay más partida
+            for (auto& [when, edid] : grabs)
+                if (when >= 0 && view.t >= when) {
+                    when = -1;
+                    const Record* r = esm.byEditorId(edid);
+                    if (!r) continue;
+                    const std::vector<uint32_t> can = world.grabCandidates(), use = world.usables();
+                    const bool ok = std::find(can.begin(), can.end(), r->formId) != can.end();
+                    std::printf("[%6.2f]   (prueba) %s: %s, se puede agarrar: %s, se activa: %s\n", view.t, edid.c_str(),
+                                world.useText(r->formId).c_str(), ok ? "sí" : "NO",
+                                std::find(use.begin(), use.end(), r->formId) != use.end() ? "SÍ" : "no");
+                    world.grabbed(r->formId, true);
+                    drops.push_back({view.t + 3, r->formId});
+                }
+            for (auto& [when, id] : drops)
+                if (when >= 0 && view.t >= when) when = -1, world.grabbed(id, false);
             for (auto& [when, edid] : activations)
                 if (when >= 0 && view.t >= when) {
                     when = -1;

@@ -177,6 +177,13 @@ public:
     bool activate(uint32_t ref);
     // Lo que se puede activar en la celda del jugador sin ser puerta ni personaje (el libro de CG01...)
     std::vector<uint32_t> usables();
+    // Lo que se podría coger con la mano aquí (falta que su modelo tenga masa: LooseObjects::grabbable)
+    std::vector<uint32_t> grabCandidates();
+    // Se ha parado ahí después de soltarlo: ese es su sitio (se guarda en la partida)
+    void leftAt(uint32_t id, const float pos[3], const float rot[3]);
+    // Solo se coge con la mano, no se activa (los juguetes de CG01: su OnActivate está vacío)
+    bool grabOnly(uint32_t id);
+    std::string grabText(uint32_t id);  // lo que se enseña al mirarlo
     // Disparadores (cajas XPRM con guion) de la celda del jugador, y si el jugador está dentro
     std::vector<uint32_t> triggers() const;
     bool playerInside(uint32_t trigger) const;
@@ -417,7 +424,7 @@ public:
     void actorHit(uint32_t ref, uint32_t attacker, uint32_t weapon) override;
     void combatStarted(uint32_t ref, uint32_t target) override;
     void combatEnded(uint32_t ref) override;
-    void grabbed(uint32_t ref, bool grab) override;
+    void grabbed(uint32_t ref, bool grab) override;  // OnGrab y OnRelease de su guion
     void actorMoved(uint32_t ref, const float pos[3], float yaw) override;
     void healthGone(uint32_t ref, uint32_t cause) override;
     void perkStage(uint32_t quest, int stage) override;

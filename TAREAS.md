@@ -96,6 +96,8 @@ recarga del jugador; fogonazos e impactos con los modelos del juego; sangre visi
    en el PC; comprobar en las gafas que se entra andando).
 6. Controles desactivados por un guion: fuera del Refugio no se bloquean (por si alguno no los devuelve).
 7. Sonido: pasos y reverberación hechos en el PC (falta oírlos en las gafas).
+8. Agarrar objetos sueltos: hecho en el PC (`src/world/loose.*`, `f3info juguetes`): los que traen masa en su NIF, con
+   OnGrab y OnRelease. Falta: verlo en las gafas, que choquen entre sí y con los personajes, y el ruido al caer.
 
 ### Juego completo (repaso del 18 dic. 2026)
 

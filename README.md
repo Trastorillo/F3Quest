@@ -62,7 +62,8 @@ los mandos Touch, salvo B e Y, que están cambiados (saltar con la mano derecha 
 | Y | Saltar | Abrir el Pip-Boy. Con un menú delante: más opciones |
 | Gatillo derecho | Disparar | La pistola de 10 mm va en la mano derecha, pero aún no dispara: también activa. Con el puntero de depuración encendido solo marca: escribe el objeto señalado en el registro (`MARCA n:`), sin disparar ni activar |
 | Gatillo izquierdo | Apuntar | Reservado |
-| Agarres | Granada / V.A.T.S. | Reservados |
+| Agarre derecho | Agarrar (Z en el PC) | Coge lo que toca la mano o lo que se mira de cerca (juguetes, botes...); al abrir la mano se suelta o se lanza. También arrastra a los muertos |
+| Agarre izquierdo | Granada | Reservado |
 
 Los brazos del cuerpo siguen a los mandos; el Pip-Boy va en la muñeca izquierda. Con el Pip-Boy abierto, el grip
 derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño). En el lanzador, "Postura: sentado"

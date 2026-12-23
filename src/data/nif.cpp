@@ -250,6 +250,24 @@ bool dumpNifBlocks(const uint8_t* data, size_t size, const std::string& type, st
     return true;
 }
 
+float nifLooseMass(const uint8_t* data, size_t size) {
+    Header h;
+    if (!parseHeader(data, size, h, nullptr)) return 0;
+    float mass = 0;
+    for (size_t b = 0; b < h.blockType.size(); ++b) {
+        const std::string& t = h.typeNames[h.blockType[b]];
+        if (t != "bhkRigidBody" && t != "bhkRigidBodyT") continue;
+        Reader r{data + h.blockStart[b], h.blockSize[b]};
+        r.pos = 0xB4;
+        const float m = r.f32();
+        r.pos = 0xD4;
+        const uint8_t motion = uint8_t(r.u16() & 0xFF);
+        if (r.bad || !(m > 0) || motion == 6 || motion == 7) return 0;  // 6: lo mueve una animación; 7: fijo
+        mass += m;
+    }
+    return mass;
+}
+
 bool loadNifRagdoll(const uint8_t* data, size_t size, const NifModel& skel, NifRagdoll& out,
                     std::map<std::string, int>* skipped) {
     out = {};

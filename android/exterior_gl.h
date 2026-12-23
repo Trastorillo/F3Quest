@@ -101,6 +101,9 @@ public:
     // TriggerLODApocalypse: desde ahora el LOD de Megatón, destruido (y los bloques ya puestos, otra vez)
     void lodApocalypse();
     bool hasRef(uint32_t ref) { int pi; return cellOfRef(ref, pi) != nullptr; }
+    bool setSolid(uint32_t ref, bool on);  // que choque o no, sin dejar de pintarse
+    // Su modelo y dónde está (LooseObjects). false: no está cargada o no se ve
+    bool place(uint32_t ref, const f3::NifModel*& model, const float*& m);
     float playGroup(uint32_t ref, int group, float since);  // PlayGroup: lo que dura, < 0 si no la trae
     // Celda con objetos que entra (ya subida) o que se va a soltar: el combate lleva a sus personajes
     std::function<void(f3::CellScene& scene, f3::CollisionWorld& cw, bool up)> onArea;

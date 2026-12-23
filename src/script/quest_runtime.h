@@ -60,6 +60,8 @@ public:
     // Guion de un efecto de magia sobre self: sus variables son de la instancia, no de quien lo recibe
     void runEffectScript(uint32_t instance, uint32_t scriptId, uint16_t blockType, uint32_t self, float seconds);
     bool scriptHasBlock(uint32_t script, uint16_t blockType);
+    // ¿Lo tiene, pero vacío? ("begin OnActivate ... end" sin nada: el juego lo usa para que no se pueda activar)
+    bool scriptBlockEmpty(uint32_t script, uint16_t blockType);
 
     // Trazas (etapas, llamadas que no son de misión); vacío: nada
     std::function<void(const std::string&)> log;
