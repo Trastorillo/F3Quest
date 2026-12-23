@@ -24,6 +24,7 @@
 #include "world/combat_body.h"
 #include "world/hooks.h"
 #include "world/ragdoll.h"
+#include "world/fx_burst.h"
 #include "world/weapon.h"
 
 namespace f3 {
@@ -33,22 +34,13 @@ class CollisionWorld;
 enum BodyPart { kPartTorso, kPartHead, kPartLeftArm, kPartRightArm, kPartLeftLeg, kPartRightLeg, kPartCount };
 const char* bodyPartName(int part);
 
-// Efecto visible de corta vida (lo pinta la vista: android/combat_vr)
+// Luz pequeña que parpadea en las minas (la pinta la vista: android/combat_vr). Los fogonazos, impactos, explosiones y
+// marcas van con los modelos del juego en CombatWorld::bursts() y marks().
 struct CombatEffect {
-    // kExplosion: bola de fuego (size: radio); kMarker: luz pequeña (minas: roja; V.A.T.S.: verde);
-    // kDecal: marca en una pared (texture; dir: normal; end: medio ancho, medio alto y giro)
-    enum Kind { kMuzzleFlash, kImpact, kBlood, kTracer, kExplosion, kMarker, kDecal } kind = kImpact;
     float pos[3] = {0, 0, 0};
-    float dir[3] = {0, 0, 1};  // fogonazo: hacia donde dispara; impacto: normal
-    float end[3] = {0, 0, 0};  // trazadora: punto final
     float age = 0, life = 0.06f;
     float size = 6;            // unidades
-    // Modelo del juego para el efecto (NAM1 del proyectil para el fogonazo, MODL del IPCT para el impacto); vacío:
-    // la vista pinta una mancha
-    std::string model;
-    bool bug = false;          // sangre de bicho (otra textura de respaldo)
-    float color[3] = {1, 0.2f, 0.1f};  // kMarker
-    std::string texture;               // kDecal
+    float color[3] = {1, 0.2f, 0.1f};
 };
 
 // Arma que lleva un personaje, para pintarla: modelo del WEAP y dónde está (en la mano o en la funda). También lo
@@ -122,6 +114,7 @@ struct Combatant {
     bool swapping = false;           // guardando una para sacar otra
     uint32_t nextArm = 0;
     float armTime = 0;               // segundos hasta volver a pensárselo
+    uint32_t impactData = 0;         // IPDS de sus zarpazos o mordiscos (CREA)
     uint32_t soundAttack = 0, soundHit = 0, soundDeath = 0, soundAware = 0;
     // Cuerpo
     float radius = 20, height = 120;
@@ -297,6 +290,11 @@ public:
     // Armas de los personajes que se ven (las que se han posado con notePose), en la mano o en la funda
     void heldWeapons(std::vector<HeldWeapon>& out) const;
     const std::vector<CombatEffect>& effects() const { return effects_; }
+    // Disparos, impactos, explosiones y sangre, con los modelos del juego (combat_fx.cpp)
+    BurstFx& bursts() { return bursts_; }
+    BurstMarks& marks() { return marks_; }
+    void cutLimb(uint32_t ref, int limb);  // para f3info
+    const CellScene* lightScene() const { return areas_.empty() ? nullptr : areas_.front().scene; }
     // Gesto del arma del jugador (para la mano en VR): retroceso 0-1 (baja solo) y recarga 0-1 (-1: no recarga)
     float playerRecoil() const { return recoil_; }
     float playerReloadProgress() const;
@@ -443,6 +441,7 @@ private:
         bool bounce = false;         // granada: rebota y explota por tiempo
         std::string model;           // se pinta (granadas, misiles)
         float spin = 0;
+        BurstFx::Handle burst = 0;   // lo que vuela, con su estela y su brillo
     };
     struct StatsCache;
     void loadStats(Combatant& c, const Record& base);
@@ -482,10 +481,32 @@ private:
     float strike(uint32_t attacker, uint32_t target, uint32_t weapon, bool melee, float damage, float critDamage,
                  float critChance, float& limb);
     void assistFriends(const Combatant& victim, uint32_t attacker);
-    CombatEffect& effect(CombatEffect::Kind k, const float p[3], const float d[3], float life, float size);
-    // Sonido y efecto del impacto en una pared o un objeto (según su material) o en un personaje
-    void wallImpact(const float p[3], const float n[3], uint32_t impactData, const CellScene* scene, int placement);
+    // ---- Lo que se ve de un disparo (combat_fx.cpp)
+    // Sonido, efecto y marca del impacto en una pared o un objeto (según su material) o en un personaje (según su
+    // sangre). dir: hacia donde iba el disparo
+    void wallImpact(const float p[3], const float n[3], const float dir[3], uint32_t impactData, const CellScene* scene, int placement);
     void bodyImpact(const float p[3], const float back[3], uint32_t impactData, const Combatant& c);
+    const ImpactInfo& impact(uint32_t impactData, ImpactMaterial m);
+    ImpactMaterial bodyMaterial(const Combatant& c);
+    void leaveMark(const ImpactInfo& info, const float p[3], const float n[3]);
+    float blastOut_[3] = {0, 0, 0};  // un misil explota justo en la superficie: hacia dónde queda el lado de fuera
+    // Fogonazo en la boca del arma, con su luz. owner: lo lleva pegado mientras dura
+    void muzzleFlash(const WeaponStats& w, const float from[3], const float dir[3], uint32_t owner);
+    // Lo que se ve entre la boca y el punto donde ha dado: trazadora, rayo, llamarada o bola de plasma
+    void shotTrail(const WeaponStats& w, const float from[3], const float to[3], uint32_t owner);
+    void showProjectile(Projectile& p);  // lo que vuela por su cuenta: misiles, plasma
+    void showBlast(const ExplosionStats& x, const float pos[3], bool harm);
+    // Chorro de sangre del miembro cortado, pegado al hueso
+    void spout(const Combatant& c, const BodyPartDef& part, uint32_t impactData);
+    // Pide los modelos de lo que puede salir con esta arma o de este cuerpo, para tenerlos antes del primer disparo
+    void wantWeaponFx(const WeaponStats& w);
+    void wantImpactFx(uint32_t impactData);
+    void wantBlastFx(uint32_t expl);
+    void wantBodyFx(const Combatant& c);
+    void updateBursts(float dt);
+    // Boca del cañón de un personaje (nodo ProjectileNode de su arma)
+    bool gunMuzzle(const Combatant& a, float pos[3], float dir[3]);
+    const PointLight* lightInfo(uint32_t ligh);
     ImpactMaterial materialAt(const CellScene* scene, int placement);
     Combatant* byPlacement(const CellScene* scene, int placement);
     void rebuildIndex();
@@ -555,6 +576,19 @@ private:
     std::map<uint32_t, float> healthKeep_;  // salud de los que se quedan en otras celdas
     std::vector<Projectile> projectiles_;
     std::vector<CombatEffect> effects_;
+    BurstFx bursts_;
+    BurstMarks marks_;
+    std::map<std::pair<uint32_t, int>, ImpactInfo> impacts_;
+    std::map<uint32_t, PointLight> lightCache_;
+    std::set<uint32_t> wantedFx_;        // armas, impactos, explosiones y cuerpos cuyos modelos ya se han pedido
+    struct GunPoints { bool known = false, has = false; float muzzle[3] = {0, 0, 0}, axis[3] = {0, 1, 0}; };
+    std::map<std::string, GunPoints> gunPoints_;
+    struct Spout { BurstFx::Handle burst = 0; uint32_t ref = 0; std::string node; const ImpactInfo* info = nullptr; const float* offset; float drip = 0; };
+    std::vector<Spout> spouts_;
+    std::vector<NifXform> spoutPose_;
+    std::map<uint32_t, ImpactMaterial> bodyMaterials_;  // por BPTD
+    uint32_t fistImpact_ = 0;            // IPDS de los puños
+    float shotEnd_[3] = {0, 0, 0};       // donde acabó el último traceShot
     std::vector<std::string> animReport_;
     PlayerCombatInput input_;
     bool haveInput_ = false;

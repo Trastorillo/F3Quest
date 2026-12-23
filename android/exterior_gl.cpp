@@ -1,4 +1,5 @@
 #include "exterior_gl.h"
+#include "burst_gl.h"
 #include "frustum.h"
 
 #include <algorithm>
@@ -1288,7 +1289,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         if (!fr.sphere(center, std::sqrt(2 * half * half + hz * hz))) continue;
         glUniform2f(tu_.origin, t.originX(), t.originY());
         setLights(tu_.lightCount, tu_.lightPos, tu_.lightColor, tu_.lightRadius, c.data->scene, c.terrainLights,
-                  c.terrainLightCount);
+                  c.terrainLightCount, center, std::sqrt(2 * half * half + hz * hz));
         glBindVertexArray(c.tVao);
         for (int q = 0; q < 4; ++q) {
             for (int u = 0; u <= c.quadLayers[q]; ++u) {
@@ -1391,7 +1392,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             if (m->hasBlend) blended_.push_back({d2, &c, pi, m});
             if (!m->hasOpaque) continue;
             glUniformMatrix4fv(ou_.model, 1, GL_FALSE, p.m);
-            setLights(ou_.lightCount, ou_.lightPos, ou_.lightColor, ou_.lightRadius, sc, p.lights, p.lightCount);
+            setLights(ou_.lightCount, ou_.lightPos, ou_.lightColor, ou_.lightRadius, sc, p.lights, p.lightCount,
+                      p.center, p.radius);
             drawShapes(*m, false, p.m, c.doors.shapeDeltas(int(pi)), pi < c.palettes.size() ? &c.palettes[pi] : nullptr,
                        c.fx.shapes(int(pi)));
         }
@@ -1406,7 +1408,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         const f3::Placement& bp = b.cell->data->scene.placements[b.placement];
         const float* pm = bp.m;
         glUniformMatrix4fv(ou_.model, 1, GL_FALSE, pm);
-        setLights(ou_.lightCount, ou_.lightPos, ou_.lightColor, ou_.lightRadius, b.cell->data->scene, bp.lights, bp.lightCount);
+        setLights(ou_.lightCount, ou_.lightPos, ou_.lightColor, ou_.lightRadius, b.cell->data->scene, bp.lights, bp.lightCount,
+                  bp.center, bp.radius);
         drawShapes(*b.model, true, pm, b.cell->doors.shapeDeltas(int(b.placement)),
                    b.placement < b.cell->palettes.size() ? &b.cell->palettes[b.placement] : nullptr,
                    b.cell->fx.shapes(int(b.placement)));
@@ -2248,7 +2251,7 @@ void ExteriorView::drawSky(const float vp[16], const float eye[3]) {
 // ---------------------------------------------------------------- personajes y luces
 
 void ExteriorView::setLights(GLint count, GLint pos, GLint color, GLint radius, const f3::CellScene& sc,
-                             const int* lights, int n) {
+                             const int* lights, int n, const float center[3], float reach) {
     float lp[8 * 3], lc[8 * 3], lr[8];
     int k = 0;
     for (int i = 0; i < n && k < 8; ++i) {
@@ -2259,6 +2262,7 @@ void ExteriorView::setLights(GLint count, GLint pos, GLint color, GLint radius, 
         lr[k] = L.radius;
         ++k;
     }
+    if (flashes_ && !flashes_->empty()) k = addFlashes(*flashes_, center, reach, k, lp, lc, lr, true);
     glUniform1i(count, k);
     if (k > 0) {
         glUniform3fv(pos, k, lp);

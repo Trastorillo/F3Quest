@@ -106,6 +106,21 @@ float lifeSize(const FxSystem& d, float age, float life, int generation) {
     return d.growBase + (1 - d.growBase) * clamp01(k);
 }
 
+// Parte del tiempo entre a y b en que está encendido (0..1)
+float onPart(const FxCurve& c, double a, double b) {
+    if (!c.present) return 1;
+    if (c.times.empty() || c.interp != 5 || (c.clock.flags & 6) != 4 || b <= a) return c.value(b) >= 0.5f ? 1.0f : 0.0f;
+    a = a * double(c.clock.freq) + double(c.clock.phase), b = b * double(c.clock.freq) + double(c.clock.phase);
+    double on = 0;
+    const size_t n = c.times.size();
+    for (size_t i = 0; i < n; ++i) {
+        if (c.values[i] < 0.5f) continue;
+        const double from = i ? std::max(a, double(c.times[i])) : a, to = i + 1 < n ? std::min(b, double(c.times[i + 1])) : b;
+        if (to > from) on += to - from;
+    }
+    return float(on / (b - a));
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------- escena
@@ -126,12 +141,12 @@ void SceneFx::build(const CellScene& scene) {
         const NifModel& m = scene.models[size_t(p.model)];
         bool lit = false;
         if (p.emits) for (const NifShape& s : m.shapes) lit |= s.externalEmit && s.unlit;
-        if (!m.fx && !lit) continue;
+        if (!m.fx && !lit && !once_) continue;
         Item it;
         it.placement = int(pi);
         it.model = &m;
         it.fx = m.fx;
-        if (lit || (m.fx && (!m.fx->nodes.empty() || !m.fx->shapes.empty()))) it.shapes.resize(m.shapes.size());
+        if (lit || once_ || (m.fx && (!m.fx->nodes.empty() || !m.fx->shapes.empty()))) it.shapes.resize(m.shapes.size());
         for (size_t i = 0; i < it.shapes.size(); ++i) it.shapes[i].alpha = m.shapes[i].materialAlpha;
         if (m.fx) {
             if (!m.fx->nodes.empty()) it.world.resize(m.nodes.size()), it.hidden.resize(m.nodes.size());
@@ -151,22 +166,86 @@ void SceneFx::build(const CellScene& scene) {
     seen_ = scene.placements.size();
 }
 
+void SceneFx::launch(const CellScene& scene, int placement, double time) {
+    if (seen_ != scene.placements.size() || itemOf_.size() != scene.placements.size()) build(scene);
+    if (placement < 0 || size_t(placement) >= itemOf_.size() || itemOf_[size_t(placement)] < 0) return;
+    Item& it = items_[size_t(itemOf_[size_t(placement)])];
+    it.start = time;
+    it.alpha = 1;
+    it.hasWas = it.stopped = false;
+    for (System& s : it.systems) {
+        for (const Particle& q : s.live) if (!s.trails.empty()) s.freeSlots.push_back(q.slot);
+        s.live.clear();
+        s.carry = 0;
+        s.clock = 0;
+        s.warm = true;
+    }
+}
+void SceneFx::setAlpha(int placement, float alpha) {
+    if (placement >= 0 && size_t(placement) < itemOf_.size() && itemOf_[size_t(placement)] >= 0) items_[size_t(itemOf_[size_t(placement)])].alpha = alpha;
+}
+void SceneFx::stop(int placement) {
+    if (placement >= 0 && size_t(placement) < itemOf_.size() && itemOf_[size_t(placement)] >= 0) items_[size_t(itemOf_[size_t(placement)])].stopped = true;
+}
+int SceneFx::alive(int placement) const {
+    if (placement < 0 || size_t(placement) >= itemOf_.size() || itemOf_[size_t(placement)] < 0) return 0;
+    size_t n = 0;
+    for (const System& s : items_[size_t(itemOf_[size_t(placement)])].systems) n += s.live.size();
+    return int(n);
+}
+
+// La colocación se ha movido: lo que ya está suelto sigue donde estaba en el mundo
+void SceneFx::keepInWorld(const Placement& p, Item& it) {
+    if (it.hasWas && std::memcmp(it.was, p.m, sizeof(it.was)) != 0) {
+        const NifXform a = placeXform(it.was), b = placeXform(p.m);
+        NifXform rel, inv = b;
+        const float d[3] = {a.t[0] - b.t[0], a.t[1] - b.t[1], a.t[2] - b.t[2]};  // la resta primero: el mundo es grande
+        inv.t[0] = inv.t[1] = inv.t[2] = 0;
+        inv = inv.inverse();
+        NifXform from = a;
+        from.t[0] = from.t[1] = from.t[2] = 0;
+        rel = inv * from;
+        inv.apply(d, rel.t);
+        for (size_t s = 0; s < it.systems.size(); ++s) {
+            const FxSystem& def = it.fx->systems[s];
+            if (!def.worldSpace) continue;
+            System& S = it.systems[s];
+            for (Particle& q : S.live) {
+                rel.apply(q.p, q.p);
+                turn(rel, q.v, q.v);
+                for (int k = 0; k < q.trail && !S.trails.empty(); ++k) {
+                    float* t = &S.trails[(size_t(q.slot) * size_t(def.stripPoints) + size_t(k)) * 3];
+                    rel.apply(t, t);
+                }
+            }
+        }
+    }
+    std::memcpy(it.was, p.m, sizeof(it.was));
+    it.hasWas = true;
+}
+
 void SceneFx::pose(const Placement& p, Item& it, const FxView& view, const RegionColor& region) {
     const NifModel& m = *it.model;
     if (it.fx && !it.fx->nodes.empty()) {
         const NifXform place = placeXform(p.m);
         float eye[3], up[3];
         place.inverse().apply(view.eye, eye);
+        if (once_)  // un rayo láser va estirado a lo largo: cada eje con su escala
+            for (int c = 0; c < 3; ++c) {
+                const float* col = &p.m[c * 4];
+                const float d[3] = {view.eye[0] - p.m[12], view.eye[1] - p.m[13], view.eye[2] - p.m[14]};
+                eye[c] = dot3(col, d) / std::max(1e-9f, dot3(col, col));
+            }
         const float z[3] = {0, 0, 1};
         turnBack(place, z, up);
         size_t next = 0;  // FxNode va en el orden de los nodos
         for (size_t i = 0; i < m.nodes.size(); ++i) {
             const NifNode& n = m.nodes[i];
             const FxNode* f = next < it.fx->nodes.size() && it.fx->nodes[next].node == int(i) ? &it.fx->nodes[next++] : nullptr;
-            const NifXform local = f && f->moves ? animated(*f, n.local, view.time) : n.local;
+            const NifXform local = f && f->moves ? animated(*f, n.local, it.now) : n.local;
             it.world[i] = n.parent >= 0 ? it.world[size_t(n.parent)] * local : local;
             it.hidden[i] = char((n.parent >= 0 && it.hidden[size_t(n.parent)]) ||
-                                (f && f->visible.present && f->visible.value(view.time) < 0.5f));
+                                (f && f->visible.present && f->visible.value(it.now) < 0.5f));
             if (f && f->billboard >= 0) {
                 float e[3], u[3];
                 it.world[i].inverse().apply(eye, e);
@@ -182,28 +261,39 @@ void SceneFx::pose(const Placement& p, Item& it, const FxView& view, const Regio
             it.shapes[i].hidden = it.hidden[size_t(n)] != 0;
         }
     }
+    if (once_)  // como viene; lo que cambia lo ponen las curvas de abajo
+        for (size_t i = 0; i < it.shapes.size(); ++i) {
+            const int n = m.shapes[i].parentNode;
+            it.shapes[i].alpha = m.shapes[i].materialAlpha;
+            it.shapes[i].hidden = n >= 0 && !it.hidden.empty() && it.hidden[size_t(n)];
+        }
     if (it.fx)
         for (const FxShape& f : it.fx->shapes) {
             FxShapeState& s = it.shapes[size_t(f.shape)];
             const NifShape& sh = m.shapes[size_t(f.shape)];
-            if (f.visible.present) s.hidden = f.visible.value(view.time) < 0.5f ||
+            if (f.visible.present) s.hidden = f.visible.value(it.now) < 0.5f ||
                                               (sh.parentNode >= 0 && !it.hidden.empty() && it.hidden[size_t(sh.parentNode)]);
-            s.alpha = clamp01(f.alpha.valueOr(view.time, sh.materialAlpha));
+            s.alpha = clamp01(f.alpha.valueOr(it.now, sh.materialAlpha));
             // Giro y escala alrededor del centro de la textura; luego, el desplazamiento
-            const float a = f.uv[2].valueOr(view.time, 0), su = f.uv[3].valueOr(view.time, 1), sv = f.uv[4].valueOr(view.time, 1);
+            const float a = f.uv[2].valueOr(it.now, 0), su = f.uv[3].valueOr(it.now, 1), sv = f.uv[4].valueOr(it.now, 1);
             const float c = std::cos(a), n = std::sin(a);
             s.uvU[0] = c * su, s.uvU[1] = -n * sv;
             s.uvV[0] = n * su, s.uvV[1] = c * sv;
-            const float u = 0.5f - 0.5f * (s.uvU[0] + s.uvU[1]) + f.uv[0].valueOr(view.time, 0);
-            const float v = 0.5f - 0.5f * (s.uvV[0] + s.uvV[1]) + f.uv[1].valueOr(view.time, 0);
+            const float u = 0.5f - 0.5f * (s.uvU[0] + s.uvU[1]) + f.uv[0].valueOr(it.now, 0);
+            const float v = 0.5f - 0.5f * (s.uvV[0] + s.uvV[1]) + f.uv[1].valueOr(it.now, 0);
             s.uvU[2] = u - std::floor(u), s.uvV[2] = v - std::floor(v);
             if (f.emissive.present || f.emissiveMult.present) {
                 s.colored = true;
-                if (f.emissive.present) f.emissive.sample(view.time, s.color);
+                if (f.emissive.present) f.emissive.sample(it.now, s.color);
                 else std::memcpy(s.color, f.emissiveBase, sizeof(s.color));
-                const float k = f.emissiveMult.valueOr(view.time, f.multBase);
+                const float k = f.emissiveMult.valueOr(it.now, f.multBase);
                 for (float& x : s.color) x *= k;
             }
+        }
+    if (once_)
+        for (FxShapeState& s : it.shapes) {
+            s.alpha *= it.alpha;
+            if (it.stopped || s.alpha < 0.004f) s.hidden = true;
         }
     if (p.emits) {
         float c[3] = {p.emitColor[0], p.emitColor[1], p.emitColor[2]};
@@ -224,11 +314,13 @@ void SceneFx::update(const CellScene& scene, const FxView& view, FxFrame& frame,
         const Placement& p = scene.placements[size_t(it.placement)];
         it.visible = false;
         if (p.hidden) continue;
+        it.now = once_ ? std::max(0.0, view.time - it.start) : view.time;
         const float d[3] = {p.center[0] - view.eye[0], p.center[1] - view.eye[1], p.center[2] - view.eye[2]};
         it.dist2 = dot3(d, d);
         // Fuera de la vista (más de 75 grados a un lado): se queda parado. Los dos ojos caben dentro de sobra.
-        if (it.dist2 > p.radius * p.radius && dot3(d, view.fwd) < std::sqrt(it.dist2) * 0.26f - p.radius - 60) continue;
-        it.visible = true;
+        if (it.dist2 > p.radius * p.radius && dot3(d, view.fwd) < std::sqrt(it.dist2) * 0.26f - p.radius - 60) {
+            if (!once_) continue;
+        } else it.visible = true;
         std::memcpy(&placeM_[i * 16], p.m, sizeof(p.m));
         pose(p, it, view, region);
         if (!it.systems.empty() && it.dist2 < (kFxRange + p.radius) * (kFxRange + p.radius)) order_.push_back(int(i));
@@ -241,7 +333,10 @@ void SceneFx::update(const CellScene& scene, const FxView& view, FxFrame& frame,
             const FxSystem& d = it.fx->systems[s];
             System& S = it.systems[s];
             if (frame.budget <= 0) return;
-            if (!S.warm) {
+            if (once_) {
+                if (s == 0) keepInWorld(p, it);
+                step(p, it, s, std::min(view.dt, kMaxStep));
+            } else if (!S.warm) {
                 // La primera vez que se ve ya tiene que estar en marcha: se adelanta una vida entera
                 if (frame.warmups <= 0) continue;
                 --frame.warmups;
@@ -255,7 +350,7 @@ void SceneFx::update(const CellScene& scene, const FxView& view, FxFrame& frame,
                 step(p, it, s, std::min(view.dt, kMaxStep));
             }
             frame.budget -= int(S.live.size());
-            if (S.live.empty() || (d.visible.present && d.visible.value(view.time) < 0.5f)) continue;
+            if (!it.visible || S.live.empty() || (d.visible.present && d.visible.value(it.now) < 0.5f)) continue;
             if (d.node >= 0 && !it.hidden.empty() && it.hidden[size_t(d.node)]) continue;
             const auto& tex = scene.fxTexture[size_t(p.model)];
             const uint32_t id = s < tex.size() && tex[s] >= 0 ? texture(tex[s]) : 0;
@@ -479,11 +574,14 @@ void SceneFx::step(const Placement& place, Item& it, size_t index, float dt) {
             }
         }
     }
+    if (it.stopped) return;
+    // Un golpe de partículas está encendido una milésima, menos que un fotograma: cuenta la parte del paso
+    auto rateOf = [&](const FxEmitter& e) {
+        const float on = once_ ? onPart(e.on, now - double(dt), now) : e.on.valueOr(now, 1) < 0.5f ? 0.0f : 1.0f;
+        return on > 0 ? on * std::max(0.0f, e.rate.valueOr(now, 0)) : 0.0f;
+    };
     float rate = 0;
-    for (const FxEmitter& e : d.emitters) {
-        const float r = e.on.valueOr(now, 1) < 0.5f ? 0 : std::max(0.0f, e.rate.valueOr(now, 0));
-        rate += r;
-    }
+    for (const FxEmitter& e : d.emitters) rate += rateOf(e);
     if (rate <= 0) { s.carry = 0; return; }
     s.carry = std::min(s.carry + rate * dt, float(d.maxParticles));
     const int births = int(s.carry);
@@ -492,7 +590,7 @@ void SceneFx::step(const Placement& place, Item& it, size_t index, float dt) {
         float pick = rnd() * rate;
         const FxEmitter* from = &d.emitters.back();
         for (const FxEmitter& e : d.emitters) {
-            const float r = e.on.valueOr(now, 1) < 0.5f ? 0 : std::max(0.0f, e.rate.valueOr(now, 0));
+            const float r = rateOf(e);
             if ((pick -= r) <= 0 && r > 0) { from = &e; break; }
         }
         emit(it, d, s, *from, dt * (float(b) + s.carry) / std::max(1.0f, rate * dt));
@@ -544,7 +642,7 @@ void SceneFx::quads(uint32_t item, uint32_t system, const FxView& view, FxFrame&
     for (int k = 0; k < 3; ++k) w.t[k] -= view.eye[k];
     if (!d.worldSpace && d.node >= 0 && !it.world.empty())
         w = w * (it.world[size_t(d.node)] * it.model->nodes[size_t(d.node)].world.inverse());
-    const float alpha = d.alphaC.valueOr(view.time, d.materialAlpha);
+    const float alpha = d.alphaC.valueOr(it.now, d.materialAlpha) * it.alpha;
     const float up[3] = {0, 0, 1};
     auto put = [&](const float* c, const float* x, const float* y, float u, float v, const uint8_t* col) {
         FxVertex q;

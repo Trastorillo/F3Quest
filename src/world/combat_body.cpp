@@ -67,6 +67,7 @@ std::shared_ptr<const BodyPartData> readBodyParts(const EsmFile& esm, uint32_t i
             cur->explodeExplosion = rd32(d + 16);
             cur->severDebris = rd32(d + 32);
             cur->severExplosion = rd32(d + 36);
+            std::memcpy(cur->gorePos, d + 44, 12);
             cur->severImpact = rd32(d + 68);
             cur->explodeImpact = rd32(d + 72);
         }
@@ -205,12 +206,9 @@ void CombatWorld::loseLimb(Combatant& v, const BodyPartDef& part, bool exploded)
     float at[3] = {v.pos[0], v.pos[1], v.pos[2] + v.height * 0.5f};
     bonePos(v, part.node, at);
     // Sangre, los restos (su explosión: solo se ve y se oye) y el muñón
-    float up[3] = {0, 0, 1};
-    CombatEffect& b = effect(CombatEffect::kBlood, at, up, 0.8f, exploded ? 26.0f : 14.0f);
-    b.bug = v.creature;
     if (const uint32_t ex = exploded ? part.explodeExplosion : part.severExplosion) explodeAt(ex, at, v.ref, 0, false);
     const uint32_t imp = exploded ? part.explodeImpact : part.severImpact;
-    if (imp) sound(impactSound(esm_, imp, kMatOrganic), at);
+    if (imp) spout(v, part, imp);
     say("  " + v.edid + ": " + (exploded ? "revienta " : "pierde ") + std::string(limbName(part.limb)) + " (" + part.name + ")");
 }
 

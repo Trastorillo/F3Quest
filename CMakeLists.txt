@@ -26,6 +26,8 @@ add_library(f3data STATIC
     src/world/exterior.cpp
     src/world/weather.cpp
     src/world/fx.cpp
+    src/world/fx_burst.cpp
+    src/world/combat_fx.cpp
     src/world/water.cpp
     src/world/exposure.cpp
     src/world/quest.cpp
@@ -108,5 +110,5 @@ endif()
 
 # Órdenes de f3info para los exteriores
 if(NOT ANDROID)
-    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3piloto.cpp tools/f3nav.cpp tools/f3idle.cpp tools/f3personaje.cpp tools/f3sistemas.cpp tools/f3combat.cpp tools/f3armas.cpp tools/f3info_facegen.cpp tools/f3companeros.cpp tools/f3caida.cpp tools/f3criaturas.cpp tools/f3correr.cpp tools/f3cruzar.cpp tools/f3pipboy.cpp tools/f3pantallas.cpp tools/f3tienda.cpp tools/f3ia.cpp tools/f3efectos.cpp tools/f3guardado.cpp tools/f3brujula.cpp)
+    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3piloto.cpp tools/f3nav.cpp tools/f3idle.cpp tools/f3personaje.cpp tools/f3sistemas.cpp tools/f3combat.cpp tools/f3armas.cpp tools/f3info_facegen.cpp tools/f3companeros.cpp tools/f3caida.cpp tools/f3criaturas.cpp tools/f3correr.cpp tools/f3cruzar.cpp tools/f3pipboy.cpp tools/f3pantallas.cpp tools/f3tienda.cpp tools/f3ia.cpp tools/f3efectos.cpp tools/f3guardado.cpp tools/f3brujula.cpp tools/f3disparos.cpp)
 endif()

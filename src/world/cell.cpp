@@ -653,6 +653,13 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
     }
 }
 
+bool lightOf(const EsmFile& esm, uint32_t ligh, PointLight& out) {
+    out = {};
+    const Record* r = ligh ? esm.byFormId(ligh) : nullptr;
+    out.baseId = ligh;
+    return r && r->type == fourcc("LIGH") && readLight(esm, *r, out, nullptr);
+}
+
 const WaterKind& waterKind(const EsmFile& esm, uint32_t watr) {
     static std::mutex mu;
     static std::map<std::pair<const EsmFile*, uint32_t>, WaterKind> cache;

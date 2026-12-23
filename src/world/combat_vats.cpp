@@ -329,7 +329,7 @@ void CombatWorld::vatsFire(const VatsShot& s) {
     }
     // Arma de fuego: como un disparo del gatillo, pero hacia la parte elegida
     sound(w.soundShoot2D ? w.soundShoot2D : w.soundShoot3D, nullptr);
-    effect(CombatEffect::kMuzzleFlash, from, d, w.projectile.muzzleFlashTime + 0.02f, 7).model = w.projectile.muzzleFlashModel;
+    muzzleFlash(w, from, d, 0);
     recoil_ = 1;
     shotHaptic(w);
     if (actors) actors->weaponFired(kHookPlayerRef, w.formId);
@@ -350,18 +350,16 @@ void CombatWorld::vatsFire(const VatsShot& s) {
         p.explosion = w.projectile.explosionId;
         p.model = w.projectile.model;
         projectiles_.push_back(p);
+        showProjectile(projectiles_.back());
         return;
     }
     if (!hit) {
         traceShot(from, d, std::max(w.projectile.range, 4000.0f), kHookPlayerRef, w.formId, float(w.damage),
                   float(w.critDamage), w.critChanceMult, w.limbDamageMult, w.impactData);
-        float end[3] = {from[0] + d[0] * dist, from[1] + d[1] * dist, from[2] + d[2] * dist};
-        effect(CombatEffect::kTracer, from, d, 0.05f, 1);
-        std::memcpy(effects_.back().end, end, sizeof(end));
+        shotTrail(w, from, shotEnd_, kHookPlayerRef);
         return;
     }
-    effect(CombatEffect::kTracer, from, d, 0.05f, 1);
-    std::memcpy(effects_.back().end, aimAt, sizeof(aimAt));
+    shotTrail(w, from, aimAt, kHookPlayerRef);
     float back[3] = {-d[0], -d[1], -d[2]};
     bodyImpact(aimAt, back, w.impactData, *c);
     float total = 0;
