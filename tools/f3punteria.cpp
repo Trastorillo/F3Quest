@@ -93,7 +93,7 @@ const Posture kPostures[] = {{"recto", {8, 38, 98}, 0, 0, 0},      {"arriba 40",
 
 struct Aimed { float mando[3], visto[3], tiro[3], boca[3], bocaVista[3]; NifXform weapon; std::vector<NifXform> world; };
 // aim: hacia dónde apunta el mando de verdad. before: como iba antes de medirlo
-Aimed pose(const PlayerBody& b, const float aim[3], const Posture& p, float kick, bool before) {
+Aimed pose(const PlayerBody& b, const float aim[3], const Posture& p, float kick, bool before, bool pointing = false) {
     Aimed a;
     BodyPoseInput in;
     in.eye[0] = in.eye[1] = 0, in.eye[2] = 120, in.headYaw = 0, in.feetZ = 0;
@@ -106,10 +106,18 @@ Aimed pose(const PlayerBody& b, const float aim[3], const Posture& p, float kick
     std::memcpy(in.aim, before ? kOld : aim, sizeof(in.aim));
     in.weaponDrawn = b.hasWeapon();
     in.weaponKick = kick;
+    if (pointing) in.grip[1] = in.thumb[1] = 1, in.index[1] = 0;
+    else if (!in.weaponDrawn) in.grip[0] = in.grip[1] = 0.15f, in.index[1] = 0.35f, in.thumb[1] = 1;
     BodyPoseState st;
     st.standEye = 120;
     posePlayerBody(b, st, in, 0, a.world);
     turn(g, aim, a.mando);
+    if (!b.hasWeapon()) {  // mano vacía: del nudillo del índice a su última falange
+        const float *k0 = a.world[size_t(b.fingers[1][0][0])].t, *k1 = a.world[size_t(b.fingers[1][0][2])].t;
+        for (int k = 0; k < 3; ++k) a.tiro[k] = a.visto[k] = k1[k] - k0[k], a.boca[k] = a.bocaVista[k] = k1[k];
+        unit(a.tiro), unit(a.visto);
+        return a;
+    }
     float x[3], y[3];
     a.weapon = a.world[size_t(b.weaponBone)];
     weaponPoints(b, a.weapon, a.bocaVista, a.visto, x, y);
@@ -702,14 +710,18 @@ int photos(int argc, char** argv) {
     if (names.empty()) names = {"Weap10mmPistol", "WeapHuntingRifle"};
     const HandAim real;
     for (const std::string& n : names) {
-        if (!loadPlayerWeapon(esm, gd, n, b, &err)) { std::fprintf(stderr, "%s\n", err.c_str()); continue; }
+        const bool bare = n == "mano";
+        if (bare) { b = PlayerBody(); if (!buildPlayerBody(esm, gd, b, &err) || !loadPlayerLocomotion(gd, b, &err)) return 1; }
+        else if (!loadPlayerWeapon(esm, gd, n, b, &err)) { std::fprintf(stderr, "%s\n", err.c_str()); continue; }
         std::vector<Image> imgs(b.textures.size());
         std::vector<uint8_t> buf;
         for (size_t i = 0; i < imgs.size(); ++i) if (gd.read(b.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 512);
-        for (int now = 0; now < 2; ++now)
+        for (int now = bare; now < 2; ++now)
             for (int kick = 0; kick < 2; ++kick) {
                 const Posture p{"", {7, 36, 104}, 0, 0, 0};
-                const Aimed a = pose(b, real.dir, p, float(kick), !now);
+                const Aimed a = pose(b, real.dir, p, bare ? 0.0f : float(kick), !now, bare && kick);
+                if (bare) std::printf("mano %s, %s: el índice a %.1f grados del mando; %.1f arriba, %.1f a la derecha\n", kick ? "señalando" : "relajada", now ? "ahora" : "antes", angle(a.tiro, a.mando),
+                                      (std::asin(a.tiro[2]) - std::asin(a.mando[2])) * kDeg, (std::atan2(a.tiro[0], a.tiro[1]) - std::atan2(a.mando[0], a.mando[1])) * kDeg);
                 CellScene sc;
                 sc.textures = b.textures;
                 NifModel m;
@@ -734,7 +746,7 @@ int photos(int argc, char** argv) {
                 for (int k = 0; k < 3; ++k) sc.ambient[k] = 0.5f, sc.directional[k] = 0.6f, sc.fogColor[k] = 0.1f;
                 sc.directionalDir[0] = 0.4f, sc.directionalDir[1] = -0.5f, sc.directionalDir[2] = 0.75f;
                 syncLightingGamma(sc);
-                const std::string base = std::string(argv[4]) + "_" + n + (now ? "_ahora" : "_antes") + (kick ? "_retroceso" : "");
+                const std::string base = std::string(argv[4]) + "_" + n + (now ? "_ahora" : "_antes") + (kick ? (bare ? "_senala" : "_retroceso") : "");
                 PreviewCamera eye;
                 eye.pos[0] = 3, eye.pos[1] = 0, eye.pos[2] = 120, eye.heading = 0, eye.pitch = -0.2f, eye.fovDeg = 75;
                 renderPreview(sc, imgs, eye, 800, 800, base + "_ojos.png");
