@@ -19,6 +19,7 @@
 //                   cabo de cuánto. Con --sin-terreno, como cuando no chocaban con él.
 //   --canon         un enemigo pegado a lo que lo separa del jugador (paredes, objetos y cuestas), disparándole: cuántas
 //                   balas lo atraviesan
+//   --lanzar        cuerpos sueltos (world/loose.h) tirados al terreno a toda velocidad: cuántos lo atraviesan
 //   --semilla N     otro azar para el combate
 //   --semillas N    (con --colina) a la vista, N veces con distinto azar: tiros y aciertos de cada una
 //   --huye          el jugador se aleja del enemigo a 250 unidades/s desde que recarga por primera vez
@@ -50,6 +51,7 @@
 #include "world/hooks.h"
 #include "world/inventory.h"
 #include "world/leveled.h"
+#include "world/loose.h"
 
 using namespace f3;
 
@@ -144,7 +146,7 @@ int iaCommand(int argc, char** argv) {
     float seconds = 60, hour = 10, far = 1400;
     std::string enemy, weapon;
     bool verbose = false, noTerrain = false, runAway = false, arms = false, speeds = false, hill = false, rays = false, ground = false;
-    bool barrel = false;
+    bool barrel = false, toss = false;
     int seeds = 0;
     uint32_t seed = 0;
     std::string gift;
@@ -161,6 +163,7 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--da" && i + 1 < argc) gift = argv[++i];
         else if (a == "--colina") hill = true;
         else if (a == "--canon") barrel = true;
+        else if (a == "--lanzar") toss = true;
         else if (a == "--semilla" && i + 1 < argc) seed = uint32_t(std::atoi(argv[++i])) * 2654435769u;
         else if (a == "--semillas" && i + 1 < argc) seeds = std::atoi(argv[++i]);
         else if (a == "--rayos") rays = true;
@@ -468,6 +471,53 @@ int iaCommand(int argc, char** argv) {
             std::printf("  %-17s %d rectas (%d cruzan de celda), %d tapadas; cortes falsos %d, sin ver %d, distintas al revés %d; %.2f us cada una\n",
                         kinds[k], n, border, blocked, falseCut, missed, uneven, ms * 1000 / n);
         }
+        return 0;
+    }
+    if (toss) {
+        NifModel box;  // una caja de 12 x 8 x 4
+        box.shapes.emplace_back();
+        for (int i = 0; i < 8; ++i) for (float v : {i & 1 ? 6.0f : -6.0f, i & 2 ? 4.0f : -4.0f, i & 4 ? 2.0f : -2.0f}) box.shapes[0].positions.push_back(v);
+        auto gather = [&](const float lo[3], const float hi[3], std::vector<CollisionTri>& out) {  // como ExteriorView::trianglesIn
+            const float g = kLandSpacing;
+            for (const auto& [key, c] : view.cells) c->collision.trianglesIn(lo, hi, out);
+            for (float y = std::floor(lo[1] / g) * g; y <= hi[1]; y += g)
+                for (float x = std::floor(lo[0] / g) * g; x <= hi[0]; x += g) {
+                    CollisionTri a{}, b{};
+                    float z[4];
+                    if (!view.terrain(x + 0.01f, y + 0.01f, z[0]) || !view.terrain(x + g - 0.01f, y + 0.01f, z[1]) ||
+                        !view.terrain(x + g - 0.01f, y + g - 0.01f, z[2]) || !view.terrain(x + 0.01f, y + g - 0.01f, z[3])) continue;
+                    const float p[4][3] = {{x, y, z[0]}, {x + g, y, z[1]}, {x + g, y + g, z[2]}, {x, y + g, z[3]}};
+                    std::memcpy(a.a, p[0], 12), std::memcpy(a.b, p[1], 12), std::memcpy(a.c, p[2], 12);
+                    std::memcpy(b.a, p[0], 12), std::memcpy(b.b, p[2], 12), std::memcpy(b.c, p[3], 12);
+                    out.push_back(a), out.push_back(b);
+                }
+        };
+        unsigned dice = 5;
+        auto rnd = [&] { dice = dice * 1664525u + 1013904223u; return float(dice >> 8) / 16777216.0f; };
+        int n = 0, under = 0, awake = 0;
+        float deepest = 1e9f;
+        while (n < 300) {
+            const float x = (float(cx) - 0.9f + 2.8f * rnd()) * 4096, y = (float(cy) - 0.9f + 2.8f * rnd()) * 4096;
+            float g;
+            if (!view.ground(x, y, 1e6f, -1e6f, g)) continue;
+            const float m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, g + 100, 1}, turn = rnd() * 6.2832f, down = rnd();
+            LooseBody b;
+            if (!b.create(box, m)) return 1;
+            LooseBody::Target t{};
+            t.rot[0] = t.rot[4] = t.rot[8] = 1;
+            for (int i = 0; i < 6; ++i) {  // la mano lo lleva muy deprisa y lo suelta
+                const float d = float(i + 1) * 12;
+                t.pos[0] = x + std::sin(turn) * d * (1 - down), t.pos[1] = y + std::cos(turn) * d * (1 - down), t.pos[2] = g + 100 - d * down;
+                b.step(dt, gather, &t);
+            }
+            for (float s = 0; s < 16 && !b.asleep(); s += dt) b.step(dt, gather);
+            ++n, awake += !b.asleep();
+            float land;
+            if (!view.terrain(b.center()[0], b.center()[1], land)) continue;
+            deepest = std::min(deepest, b.center()[2] - land);
+            under += b.center()[2] < land - 1;
+        }
+        std::printf("%d lanzados: %d bajo la tierra, %d sin pararse; el centro más bajo queda a %.1f de la tierra\n", n, under, awake, deepest);
         return 0;
     }
     if (barrel) {

@@ -463,6 +463,7 @@ struct App {
     f3::LooseObjects loose;
     uint32_t aimedGrab = 0;
     bool gripWas = false;
+    float handBusy = 0;  // lo que queda sin pelear después de soltar algo: el gesto de lanzarlo no es un puñetazo
     float rightHandRot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     XrTime lastTime = 0;
     float animTime = 0;   // reloj de las animaciones (s)
@@ -2966,7 +2967,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         xrGetActionStateBoolean(app.session, &gi, &g);
         const bool grip = g.isActive && g.currentState;
         gripDown = grip && !menus && !app.pip.grabbing;
-        gripEdge = gripDown && !app.gripWas && gw && gw->activationEnabled() && !app.game.movementLocked() && !app.video.active();
+        gripEdge = gripDown && !app.gripWas && gw && app.combat.combat()->vatsMode() == 0 && gw->activationEnabled() && !app.game.movementLocked() && !app.video.active();
         app.gripWas = grip;
         hand.valid = app.rightHandValid;
         std::memcpy(hand.pos, app.rightHandPos, sizeof(hand.pos));
@@ -2985,7 +2986,10 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     // también de niño: en la fiesta y en el examen está quitado; con la cucaracha y en el pasillo del examen, no
     if (f3::GameWorld* w = app.game.world())
         ci.fight = w->fightingEnabled();
-    if (app.loose.held()) ci.trigger = 0;  // con algo en la mano no se dispara
+    // Con algo en la mano no se dispara, no se golpea y no se entra en V.A.T.S. (el gatillo no podría elegir)
+    app.handBusy = app.loose.held() ? 0.4f : std::max(0.0f, app.handBusy - dt);
+    if (app.loose.held()) ci.trigger = 0, ci.vats = false;
+    if (app.handBusy > 0) ci.fight = false;
     app.combat.update(ci);
     if (gripEdge && !app.loose.held() && !app.combat.combat()->grabbingBody() && app.aimedGrab &&
         app.loose.grab(app.aimedGrab, hand, gw->grabCandidates()))
