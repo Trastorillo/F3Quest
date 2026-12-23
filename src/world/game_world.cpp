@@ -1902,6 +1902,25 @@ float GameWorld::bodyRadius(uint32_t base) {
     return bodyRadius_[base] = r;
 }
 
+bool GameWorld::doorBounds(uint32_t base, std::array<float, 4>& out) {
+    auto it = doorBounds_.find(base);
+    if (it == doorBounds_.end()) {
+        std::array<float, 4> v{0, 0, 0, 0};
+        const Record* b = esm_.byFormId(base);
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (b && esm_.subRecords(*b, subs, scratch))
+            for (const SubRecord& s : subs)
+                if (s.type == fourcc("OBND") && s.size >= 12) {
+                    auto i16 = [&](int i) { return float(int16_t(s.data[i * 2] | (s.data[i * 2 + 1] << 8))); };
+                    v = {i16(0), i16(1), i16(3), i16(4)};
+                }
+        it = doorBounds_.emplace(base, v).first;
+    }
+    out = it->second;
+    return out[2] > out[0] && out[3] > out[1];
+}
+
 void GameWorld::runTriggers() {
     const RefState& p = player();
     std::vector<uint32_t> list = scripted_;
@@ -2206,13 +2225,53 @@ bool GameWorld::plan(uint32_t id, Walker& w, const float from[3], const float go
     return w.found;
 }
 
+// Si lo que le queda de camino, en los próximos pasos, pasa por el hueco de la puerta. Tenerla al lado no basta: Beatrice
+// aparece en el cumpleaños pegada a la de la Clínica, cerrada con llave y sin nada detrás, y al echar a andar la abría.
+bool GameWorld::pathCrosses(const Walker& w, const RefState& a, const RefState& door) {
+    std::array<float, 4> b;
+    if (!doorBounds(door.base, b)) return true;  // sin medidas: como si la cruzara
+    constexpr float kAhead = 90, kMargin = 10;
+    const float c = std::cos(door.rot[2]), sn = std::sin(door.rot[2]);
+    const float lo[2] = {b[0] - kMargin, b[1] - kMargin}, hi[2] = {b[2] + kMargin, b[3] + kMargin};
+    float from[2] = {a.pos[0], a.pos[1]}, left = kAhead;
+    // Tramo desde from hasta (x, y), recortado a lo que queda por mirar, contra el hueco
+    auto crosses = [&](float x, float y) {
+        float dx = x - from[0], dy = y - from[1];
+        const float len = std::hypot(dx, dy);
+        if (len > left) dx *= left / len, dy *= left / len;
+        const float ox = from[0] - door.pos[0], oy = from[1] - door.pos[1];
+        const float o[2] = {c * ox - sn * oy, sn * ox + c * oy}, d[2] = {c * dx - sn * dy, sn * dx + c * dy};
+        float t0 = 0, t1 = 1;
+        for (int i = 0; i < 2; ++i) {
+            if (std::fabs(d[i]) < 1e-4f) {
+                if (o[i] < lo[i] || o[i] > hi[i]) t1 = -1;
+                continue;
+            }
+            const float p = (lo[i] - o[i]) / d[i], q = (hi[i] - o[i]) / d[i];
+            t0 = std::max(t0, std::min(p, q));
+            t1 = std::min(t1, std::max(p, q));
+        }
+        left -= len;
+        from[0] = x, from[1] = y;
+        return t0 <= t1;
+    };
+    if (w.found)
+        for (size_t i = w.next; i < w.pts.size() && left > 0; ++i)
+            if (crosses(w.pts[i][0], w.pts[i][1])) return true;
+    // Sin malla, o con un camino que se corta antes de llegar (a veces, en la propia puerta): derecho al destino
+    return left > 0 && !(w.found && w.complete) && crosses(w.goal[0], w.goal[1]);
+}
+
 // Las puertas que se encuentra al andar las abre
-void GameWorld::openDoorsNear(const RefState& a) {
+void GameWorld::openDoorsAhead(const RefState& a) {
+    auto it = walkers_.find(a.ref);
+    if (it == walkers_.end()) return;
     for (uint32_t d : doors_) {
         RefState* r = ref(d);
         if (!r || r->open || !r->enabled || r->inaccessible) continue;
         float x = r->pos[0] - a.pos[0], y = r->pos[1] - a.pos[1], z = r->pos[2] - a.pos[2];
-        if (x * x + y * y >= 90 * 90 || std::fabs(z) >= 110) continue;
+        // Desde el gozne o el centro hasta el final del camino que se mira
+        if (x * x + y * y >= 220 * 220 || std::fabs(z) >= 110 || !pathCrosses(it->second, a, *r)) continue;
         if (!hasActivate(d)) {
             setOpen(d, true);
         } else if (!activating_.count(d)) {
@@ -2303,7 +2362,7 @@ float GameWorld::walkStep(RefState& a, const float goal[3], float arrive, float 
     float at[3], rot[3];
     std::memcpy(at, a.pos, sizeof(at));
     std::memcpy(rot, a.rot, sizeof(rot));
-    openDoorsNear(a);
+    openDoorsAhead(a);
     view_.moveRef(id, at, rot);
     return rest;
 }
@@ -2331,7 +2390,7 @@ bool GameWorld::navStep(uint32_t id, const float from[3], const float to[3], flo
     while (w.next + 1 < w.pts.size() && std::hypot(w.pts[w.next][0] - from[0], w.pts[w.next][1] - from[1]) < 20) ++w.next;
     if (w.next >= w.pts.size()) return false;
     for (size_t i = 0; i < 3; ++i) next[i] = w.pts[w.next][i];
-    if (const RefState* a = ref(id)) openDoorsNear(*a);
+    if (const RefState* a = ref(id)) openDoorsAhead(*a);
     return true;
 }
 
