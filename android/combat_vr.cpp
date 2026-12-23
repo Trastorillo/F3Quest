@@ -21,10 +21,13 @@
 #include <GLES3/gl3.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
+#include <future>
 #include <map>
 #include <string>
 
@@ -36,6 +39,7 @@
 #include "world/collision.h"
 #include "world/combat.h"
 #include "world/player_body.h"
+#include "world/vats_view.h"
 #include "vr_text.h"
 
 #define CLOGI(...) F3LOG(ANDROID_LOG_INFO, __VA_ARGS__)
@@ -100,6 +104,30 @@ void main() {
 }
 )";
 
+// El blanco de V.A.T.S. en el modo Classic: sin textura, del color del visor (la luz, como f3::vatsLight)
+const char* kVatsVs = R"(#version 300 es
+uniform mat4 uMvp;
+uniform float uLimb;
+uniform float uPulse;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in float aLimb;
+out float vLight;
+void main() {
+    float face = abs(aNormal.z), rim = (1.0 - face) * (1.0 - face);
+    vLight = 0.09 + 0.22 * max(0.0, aNormal.y * 0.5 + 0.5) * face + 0.5 * rim;
+    if (abs(aLimb - uLimb) < 0.5) vLight += 0.25 + 0.3 * uPulse;
+    gl_Position = uMvp * vec4(aPos, 1.0);
+}
+)";
+const char* kVatsFs = R"(#version 300 es
+precision mediump float;
+uniform vec3 uColor;
+in float vLight;
+out vec4 oColor;
+void main() { oColor = vec4(min(uColor * vLight, vec3(1.0)), 1.0); }
+)";
+
 GLuint compile(GLenum type, const char* src) {
     GLuint s = glCreateShader(type);
     glShaderSource(s, 1, &src, nullptr);
@@ -141,6 +169,16 @@ struct GpuModel {
 
 }  // namespace
 
+// out = a · b (4×4 en columnas)
+static void mul4(const float* a, const float* b, float* out) {
+    for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r) {
+            float v = 0;
+            for (int k = 0; k < 4; ++k) v += a[k * 4 + r] * b[c * 4 + k];
+            out[c * 4 + r] = v;
+        }
+}
+
 struct CombatVr::Impl {
     std::shared_ptr<const f3::EsmFile> esm;
     const f3::GameData* data = nullptr;
@@ -160,6 +198,23 @@ struct CombatVr::Impl {
     vrtext::Canvas canvas;
     vrtext::Panel panel;
     std::string panelText;
+    // V.A.T.S. como el original (world/vats_view.h). Todo se queda donde estaba la cabeza al entrar
+    GLuint vprog = 0, vvao = 0, vvbo = 0, vibo = 0;
+    GLint vuMvp = -1, vuLimb = -1, vuPulse = -1, vuColor = -1;
+    float rgb[3] = {255, 255, 255}, vatsSize = 1, vatsMetres = 1.2f, vatsCap = 1.2f;
+    float vatsHead[3] = {0, 0, 0}, vatsYaw = 0, vatsStageYaw = 0;
+    bool vatsIn = false, vatsHidden = false;
+    f3::VatsModel mesh;
+    uint32_t meshRef = 0, labelsRef = 0, drawingRef = 0;  // de quién es la malla, y de quién los rótulos
+    GLsizei meshCount = 0;
+    std::vector<float> veil;
+    vrtext::Canvas labels;
+    vrtext::Panel labelsPanel;
+    f3::VatsScreen screen;
+    bool drawn = false;                          // screen ya está pintado o pintándose
+    std::shared_ptr<f3::VatsView> view;
+    std::future<std::vector<uint8_t>> drawing;   // en otro hilo: no se pierden fotogramas
+    float vatsFar() const { return std::min(vatsMetres, vatsCap / (1 + mesh.depth)); }
     GLuint texture(const std::string& path);
     const GpuModel* model(const std::string& path);
 };
@@ -215,11 +270,134 @@ void CombatVr::update(const CombatVrInput& in) {
     pi.grab = in.grab, pi.handPose = in.handPose;
     std::memcpy(pi.hand, in.hand, sizeof(pi.hand));
     pi.stick[0] = in.stick[0], pi.stick[1] = in.stick[1];
+    pi.leftStick[0] = in.leftStick[0], pi.leftStick[1] = in.leftStick[1];
+    pi.accept = in.accept, pi.back = in.back;
+    pi.look[0] = -std::sin(in.headYaw), pi.look[1] = std::cos(in.headYaw);
     if (in.weaponShown && in.body && in.body->hasWeapon()) {
         pi.weaponPose = true;
         f3::weaponPoints(*in.body, in.weaponWorld, pi.muzzle, pi.aim, pi.grip, pi.tip);
     }
     d->world->playerInput(pi);
+    updateVatsScreen(in);
+}
+
+void CombatVr::setVatsLook(const float rgb[3], float size, float metres) {
+    if (std::memcmp(d->rgb, rgb, sizeof d->rgb) != 0) d->drawn = false;
+    std::memcpy(d->rgb, rgb, sizeof d->rgb);
+    d->vatsSize = size, d->vatsMetres = metres;
+}
+void CombatVr::setVatsDistance(float metres) { d->vatsCap = metres; }
+bool CombatVr::vatsScreenShown() const {
+    return d->world && d->world->vatsClassic && d->world->vatsMode() == 1 && d->vatsIn && !d->vatsHidden;
+}
+f3::TextPanel CombatVr::vatsPanel() const {
+    // Hasta el fondo de la malla: nada de ella debe meterse en una pared
+    const float dist = d->vatsMetres * (1 + d->mesh.depth), side = f3::VatsView::kSpan * d->vatsSize * dist;
+    return f3::TextPanel::upright(d->vatsStageYaw, side, side, dist, -0.05f * dist);
+}
+
+// Lo que cambia al elegir: la malla, al cambiar de blanco; los rótulos, con cada cosa (se pintan en otro hilo)
+void CombatVr::updateVatsScreen(const CombatVrInput& in) {
+    f3::CombatWorld& w = *d->world;
+    if (!w.vatsClassic || !d->vprog) {
+        d->vatsIn = false;
+        return;
+    }
+    d->vatsHidden = in.menus;
+    if (d->drawing.valid() && d->drawing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        d->labels.px = d->drawing.get();
+        if (d->labels.px.size() == size_t(d->labels.w) * size_t(d->labels.h) * 4) d->labelsPanel.upload(d->labels), d->labelsRef = d->drawingRef;
+    }
+    const std::array<float, 3> rgb{d->rgb[0], d->rgb[1], d->rgb[2]};
+    auto paint = [this, rgb](uint32_t ref) {
+        d->drawingRef = ref, d->drawn = true;
+        d->drawing = std::async(std::launch::async, [v = d->view, s = d->screen, rgb] {
+            std::vector<uint8_t> px;
+            v->render(s, rgb.data(), px);
+            return px;
+        });
+    };
+    if (!d->view) {
+        // Al elegir el modo: se leen ya el menú, las letras y los dibujos, y al entrar no hay que esperar
+        d->view = std::make_shared<f3::VatsView>(*d->data);
+        d->drawingRef = 0;
+        d->drawing = std::async(std::launch::async, [v = d->view, rgb] {
+            std::vector<uint8_t> px;
+            std::string err;
+            if (!v->load(&err)) CLOGI("V.A.T.S.: %s", err.c_str());
+            v->render({}, rgb.data(), px);
+            return px;
+        });
+    }
+    const auto& ts = w.vatsTargets();
+    if (w.vatsMode() != 1 || size_t(w.vatsTargetIndex()) >= ts.size()) {
+        d->vatsIn = false;
+        return;
+    }
+    const f3::CombatWorld::VatsTarget& t = ts[size_t(w.vatsTargetIndex())];
+    if (!d->vatsIn) {
+        d->vatsIn = true, d->drawn = false;
+        d->meshRef = d->labelsRef = 0;
+        std::memcpy(d->vatsHead, in.head, sizeof d->vatsHead);
+        const float turn = wallRay ? f3::vatsSide(wallRay, in.head, in.headYaw, d->vatsMetres, d->vatsSize) : -f3::VatsView::kSide * 3.14159265f / 180;
+        d->vatsYaw = in.headYaw + turn, d->vatsStageYaw = in.stageYaw + turn;
+    }
+    if (d->meshRef != t.ref) {
+        d->meshRef = t.ref;
+        const bool ok = d->mesh.build(w, t, d->vatsHead);
+        d->meshCount = ok ? GLsizei(d->mesh.indices.size()) : 0;
+        d->veil = f3::vatsVeil(d->mesh.depth);
+        if (ok) {
+            glBindVertexArray(d->vvao);
+            glBindBuffer(GL_ARRAY_BUFFER, d->vvbo);
+            glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(d->mesh.verts.size() * sizeof(f3::VatsVertex)), d->mesh.verts.data(), GL_STATIC_DRAW);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, d->vibo);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(d->mesh.indices.size() * 4), d->mesh.indices.data(), GL_STATIC_DRAW);
+            glBindVertexArray(0);
+        }
+    }
+    if (f3::VatsScreen s = f3::VatsScreen::of(w, d->mesh); !(s == d->screen)) d->screen = std::move(s), d->drawn = false;
+    if (!d->drawn && !d->drawing.valid()) paint(t.ref);
+}
+
+void CombatVr::drawVatsScreen(const float worldToClip[16]) {
+    float place[16], mvp[16];
+    f3::vatsPlace(d->vatsHead, d->vatsYaw, d->vatsFar(), d->vatsSize, place);
+    mul4(worldToClip, place, mvp);
+    auto& v = d->verts;
+    v.clear();
+    for (size_t i = 0; i + 3 < d->veil.size(); i += 4)
+        v.push_back({{d->veil[i], d->veil[i + 1], d->veil[i + 2]}, {0, 0, 0, d->veil[i + 3]}, {0, 0}});
+    glEnable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glUseProgram(d->prog);
+    glUniformMatrix4fv(d->uMvp, 1, GL_FALSE, mvp);
+    glBindVertexArray(d->vao);
+    glBindBuffer(GL_ARRAY_BUFFER, d->vbo);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(Vtx)), v.data(), GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, GLsizei(v.size()));
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    if (d->meshCount) {
+        const auto& t = d->world->vatsTargets()[size_t(d->world->vatsTargetIndex())];
+        const size_t part = size_t(d->world->vatsPartIndex());
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        glUseProgram(d->vprog);
+        glUniformMatrix4fv(d->vuMvp, 1, GL_FALSE, mvp);
+        glUniform1f(d->vuLimb, part < t.parts.size() ? float(t.parts[part].limb) : -1.0f);
+        glUniform1f(d->vuPulse, 0.5f + 0.5f * float(std::sin(std::fmod(now, 1.0) * 6.2831853)));
+        glUniform3f(d->vuColor, std::pow(d->rgb[0] / 255, 2.2f), std::pow(d->rgb[1] / 255, 2.2f), std::pow(d->rgb[2] / 255, 2.2f));
+        glBindVertexArray(d->vvao);
+        glDrawElements(GL_TRIANGLES, d->meshCount, GL_UNSIGNED_INT, nullptr);
+    }
+    glBindVertexArray(0);
+    if (d->labelsRef != d->meshRef) return;  // aún se están pintando los de este blanco
+    for (int i = 0; i < 8; ++i) place[i] *= f3::VatsView::kSpan;
+    mul4(worldToClip, place, mvp);
+    d->labelsPanel.draw(mvp);
 }
 
 void CombatVr::tickWithoutGame(float dt) {
@@ -363,19 +541,34 @@ void CombatVr::initGl() {
     glUseProgram(0);
     d->canvas.resize(320, 208);
     d->panel.init(320, 208);
-}
 
-namespace {
-// out = a · b (4×4 en columnas)
-void mul4(const float* a, const float* b, float* out) {
-    for (int c = 0; c < 4; ++c)
-        for (int r = 0; r < 4; ++r) {
-            float v = 0;
-            for (int k = 0; k < 4; ++k) v += a[k * 4 + r] * b[c * 4 + k];
-            out[c * 4 + r] = v;
-        }
+    GLuint vvs = compile(GL_VERTEX_SHADER, kVatsVs), vfs = compile(GL_FRAGMENT_SHADER, kVatsFs);
+    d->vprog = glCreateProgram();
+    glAttachShader(d->vprog, vvs);
+    glAttachShader(d->vprog, vfs);
+    glLinkProgram(d->vprog);
+    glDeleteShader(vvs);
+    glDeleteShader(vfs);
+    d->vuMvp = glGetUniformLocation(d->vprog, "uMvp");
+    d->vuLimb = glGetUniformLocation(d->vprog, "uLimb");
+    d->vuPulse = glGetUniformLocation(d->vprog, "uPulse");
+    d->vuColor = glGetUniformLocation(d->vprog, "uColor");
+    glGenVertexArrays(1, &d->vvao);
+    glGenBuffers(1, &d->vvbo);
+    glGenBuffers(1, &d->vibo);
+    glBindVertexArray(d->vvao);
+    glBindBuffer(GL_ARRAY_BUFFER, d->vvbo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, d->vibo);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(f3::VatsVertex), reinterpret_cast<void*>(offsetof(f3::VatsVertex, p)));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(f3::VatsVertex), reinterpret_cast<void*>(offsetof(f3::VatsVertex, n)));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, sizeof(f3::VatsVertex), reinterpret_cast<void*>(offsetof(f3::VatsVertex, limb)));
+    glBindVertexArray(0);
+    d->labels.w = f3::VatsView::kW, d->labels.h = f3::VatsView::kH;
+    d->labelsPanel.init(f3::VatsView::kW, f3::VatsView::kH);
 }
-}  // namespace
 
 void CombatVr::drawModel(const void* gm, const float worldToClip[16], const float model[16], const float tint[4]) {
     const GpuModel& g = *static_cast<const GpuModel*>(gm);
@@ -455,7 +648,8 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
         quad(e.pos, sx, sy, c);
     }
     // V.A.T.S.: una luz verde en cada parte (grande en la elegida)
-    const int vatsMode = d->world->vatsMode();
+    const bool vatsScreen = vatsScreenShown();
+    const int vatsMode = d->world->vatsClassic ? 0 : d->world->vatsMode();
     if (vatsMode == 1) {
         const auto& ts = d->world->vatsTargets();
         for (size_t i = 0; i < ts.size(); ++i)
@@ -479,6 +673,7 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
     float flash = d->world->damageFlash();
     if (v.empty() && flash <= 0.01f) {
         if (vatsMode == 1) drawVatsPanel(worldToClip, eyeWorld);
+        if (vatsScreen) drawVatsScreen(worldToClip);
         return;
     }
 
@@ -522,6 +717,7 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
     glDisable(GL_BLEND);
     glBindVertexArray(0);
     if (vatsMode == 1) drawVatsPanel(worldToClip, eyeWorld);
+    if (vatsScreen) drawVatsScreen(worldToClip);
 }
 
 // Cartel de V.A.T.S. junto a la parte elegida, mirando al ojo: blanco, partes con su probabilidad (y cuántos

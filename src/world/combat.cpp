@@ -158,6 +158,9 @@ void CombatWorld::loadStats(Combatant& c, const Record& base) {
         if (const SubRecord* f = sb.get(fourcc("FULL"))) c.name.assign(reinterpret_cast<const char*>(f->data), strnlen(reinterpret_cast<const char*>(f->data), f->size));
     // Datos de base (ACBS): esencial, velocidad, nivel
     const Record* rb = fromTemplate(esm_, &base, 0x80);
+    if (c.name.empty())  // los de lista por niveles se llaman como el que les ha tocado
+        if (Subs s; esm_.subRecords(*rb, s.s, s.scratch))
+            if (const SubRecord* f = s.get(fourcc("FULL"))) c.name.assign(reinterpret_cast<const char*>(f->data), strnlen(reinterpret_cast<const char*>(f->data), f->size));
     int level = 1;
     if (Subs s; esm_.subRecords(*rb, s.s, s.scratch))
         if (const SubRecord* a = s.get(fourcc("ACBS")); a && a->size >= 24) {

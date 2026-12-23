@@ -1,4 +1,4 @@
-// Ajustes del juego (Partida, Pantalla, Audio y Controles del menú Ajustes): valores, filas del menú y fichero donde se
+// Ajustes del juego (Partida, Pantalla, Audio, Controles y V.A.T.S. del menú Ajustes): valores, filas del menú y fichero donde se
 // guardan. Sin GL ni Android: en las gafas los aplica main.cpp y en el PC los comprueba f3info ajustes.
 #pragma once
 #include <string>
@@ -16,6 +16,11 @@ struct GameOptions {
     bool dialogueSubs = true, generalSubs = true;
     float volume[kVolumes] = {1, 0.4f, 0.5f, 0.75f, 1, 0.5f};
     float turnSpeed = 0.5f;                   // giro suave; 0,5 es el de siempre
+    // V.A.T.S.: 0 apuntando con el arma a las partes, 1 como en el original, con el blanco flotando delante
+    int vatsMode = 0;
+    int vatsSize = 1, vatsDistance = 1;       // del blanco que flota: de pequeño a grande y de cerca a lejos
+    float vatsScale() const { return vatsSize == 0 ? 0.8f : vatsSize == 1 ? 1.0f : 1.2f; }
+    float vatsMetres() const { return vatsDistance == 0 ? 0.9f : vatsDistance == 1 ? 1.2f : 1.6f; }
     bool snapTurn = false, seated = true;     // de las gafas: los guarda Android con lo demás de la app
 
     static constexpr int kColors = 4;
@@ -40,7 +45,7 @@ struct OptionRow {
     bool less = true, more = true;            // qué flechas se ven
 };
 
-enum class OptionsPage { kGameplay, kDisplay, kAudio, kControls, kCount };
+enum class OptionsPage { kGameplay, kDisplay, kAudio, kControls, kVats, kCount };
 const char* optionsPageName(OptionsPage p);
 std::vector<OptionRow> optionRows(const GameOptions& o, OptionsPage p);
 // Mueve la fila un paso (dir -1 o 1). true: ha cambiado

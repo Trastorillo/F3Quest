@@ -45,6 +45,9 @@ const std::vector<Option>& options(OptionsPage p) {
          volume("Effects", G::kEffects), volume("Radio", G::kRadio)},
         {bar("Sensitivity", &G::turnSpeed), flag("Turning", &G::snapTurn, "Smooth", "Snap"),
          flag("Posture", &G::seated, "Standing", "Seated")},
+        // Todo este apartado es nuestro: en el original no hay nada que elegir
+        {list("V.A.T.S. Mode", &G::vatsMode, {"Aim", "Classic"}), list("Target Size", &G::vatsSize, {"Small", "Medium", "Large"}),
+         list("Target Distance", &G::vatsDistance, {"Near", "Medium", "Far"})},
     };
     return kAll[std::clamp(int(p), 0, int(OptionsPage::kCount) - 1)];
 }
@@ -65,7 +68,8 @@ const std::vector<Named>& saved() {
         b("bDialogueSubtitles", &G::dialogueSubs), b("bGeneralSubtitles", &G::generalSubs),
         s("fDefaultMasterVolume", G::kMaster), s("fDefaultMusicVolume", G::kMusic), s("fDefaultFootVolume", G::kFoot),
         s("fDefaultVoiceVolume", G::kVoice), s("fDefaultEffectsVolume", G::kEffects), s("fDefaultRadioVolume", G::kRadio),
-        f("giro", &G::turnSpeed)};
+        f("giro", &G::turnSpeed), n("vatsModo", &G::vatsMode, 1), n("vatsTamano", &G::vatsSize, 2),
+        n("vatsDistancia", &G::vatsDistance, 2)};
     return kSaved;
 }
 
@@ -119,8 +123,8 @@ bool GameOptions::save(const std::string& path) const {
 }
 
 const char* optionsPageName(OptionsPage p) {
-    static const char* const k[] = {"Gameplay", "Display", "Audio", "Controls"};
-    return k[std::clamp(int(p), 0, 3)];
+    static const char* const k[] = {"Gameplay", "Display", "Audio", "Controls", "V.A.T.S."};
+    return k[std::clamp(int(p), 0, int(OptionsPage::kCount) - 1)];
 }
 
 std::vector<OptionRow> optionRows(const GameOptions& now, OptionsPage p) {

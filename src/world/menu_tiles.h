@@ -44,6 +44,8 @@ public:
     // Lienzo de otro tamaño (el Pip-Boy). consoleHints: los menús enseñan los botones del mando, como en la consola
     MenuDoc(const GameData& data, int w, int h, const float rgb[3], bool consoleHints)
         : data_(data), w_(w), h_(h), color_{rgb[0], rgb[1], rgb[2]}, console_(consoleHints) {}
+    // El lienzo empieza transparente y así se queda donde no se pinta (para ponerlo encima del mundo)
+    void setTransparent(bool on) { transparent_ = on; }
     void setColor(const float rgb[3]) { color_[0] = rgb[0], color_[1] = rgb[1], color_[2] = rgb[2]; }
     // Rótulos del programa (&-sNombre;), en UTF-8. No están en los XML ni en el ESM: los pone quien usa el menú
     std::function<std::string(const std::string& name)> label;
@@ -95,7 +97,7 @@ private:
     const GameData& data_;
     int w_ = kW, h_ = kH;
     float color_[3] = {199, 255, 165};  // color de interfaz (el del menú principal; ajuste del juego, no está en los XML)
-    bool console_ = false, overlay_ = false;
+    bool console_ = false, overlay_ = false, transparent_ = false;
     uint32_t round_ = 1;
     bool memo_ = false;
     std::unordered_map<std::string, MenuTile*> byName_;  // solo mientras se dibuja

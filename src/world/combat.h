@@ -71,6 +71,10 @@ struct PlayerCombatInput {
     bool reload = false;            // X
     bool vats = false;              // botón de V.A.T.S. (gatillo izquierdo)
     float stick[2] = {0, 0};        // stick derecho (en V.A.T.S. elige blanco y parte)
+    // V.A.T.S. como el original (vatsClassic): stick izquierdo, A, B y hacia dónde mira la cabeza (en planta; 0: nada)
+    float leftStick[2] = {0, 0};
+    bool accept = false, back = false;
+    float look[2] = {0, 0};
     bool grab = false;              // agarra con la mano derecha (mueve a los muertos)
     bool handPose = false;          // se sabe dónde está la mano derecha
     float hand[3] = {0, 0, 0};
@@ -323,6 +327,23 @@ public:
         int limb = 0;
         float chance = 0, cost = 0;
     };
+    // Como en el original: se elige en el blanco que flota delante (world/vats_view.h). Stick derecho, blanco; izquierdo,
+    // parte; gatillo, disparo a la cola; A, disparar; B, quitar el último o salir.
+    bool vatsClassic = false;
+    void vatsTurn(int dir);             // al blanco de al lado, a la derecha (1) o a la izquierda (-1)
+    void vatsStep(float x, float y);    // a la parte que queda hacia ahí, vista desde el jugador
+    bool vatsCanAdd() const;            // llegan los puntos y la parte elegida se puede acertar
+    void vatsUndo();                    // quita el último de la cola; sin cola, sale
+    // El cuerpo de un blanco tal como se ve
+    struct VatsBody {
+        const NifModel* model = nullptr;
+        const ActorRig* rig = nullptr;
+        const BodyPartData* parts = nullptr;
+        const float* place = nullptr;   // actor -> mundo, en columnas
+        float center[3] = {0, 0, 0};
+        std::vector<NifXform> world;    // huesos, en el espacio del actor
+    };
+    bool vatsBody(uint32_t ref, VatsBody& out) const;
     bool vatsEnter();                   // false (y lo dice el registro): sin arma, sin blancos o sin puntos
     void vatsCancel();
     void vatsSelect(int dTarget, int dPart);
@@ -381,6 +402,7 @@ public:
     // --- Diagnóstico (f3info combate)
     const std::vector<Combatant>& combatants() const { return actors_; }
     Combatant* combatant(uint32_t ref);
+    const Combatant* combatant(uint32_t ref) const { return const_cast<CombatWorld*>(this)->combatant(ref); }
     const std::vector<std::string>& animReport() const { return animReport_; }
 
     // ------- Lo que usa la IA (combat_ai.cpp) -------
@@ -547,6 +569,8 @@ private:
     void updateDetection(float dt);
     // V.A.T.S.
     void vatsInput(const PlayerCombatInput& in);
+    void vatsClassicInput(const PlayerCombatInput& in, bool pull);
+    void vatsSound(const char* edid);
     void vatsBuild();
     void vatsTick(float dt);
     void vatsFire(const VatsShot& s);
@@ -661,6 +685,7 @@ private:
     float vatsTimer_ = 0;
     bool vatsWas_ = false, vatsTrigWas_ = false;
     float stickWas_[2] = {0, 0};
+    bool leftWas_ = false, acceptWas_ = false, backWas_ = false;
     int pointedT_ = -1, pointedP_ = -1;    // lo último que se señaló con el arma
     float ownAp_ = -1;                     // sin ActorHooks (f3info)
     std::set<uint32_t> noVats_;

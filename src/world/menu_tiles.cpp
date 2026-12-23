@@ -100,8 +100,16 @@ std::unique_ptr<MenuTile> clone(const MenuTile& t, MenuTile* parent) {
     return c;
 }
 
-void blend(uint8_t* d, const float rgb[3], float a, bool overlay) {
+// transparent: color sin multiplicar (V.A.T.S.); overlay: multiplicado por su alfa (el menú de inicio sobre sus láminas)
+void blend(uint8_t* d, const float rgb[3], float a, bool transparent, bool overlay) {
     a = std::clamp(a, 0.0f, 1.0f);
+    if (transparent && d[3] < 255) {
+        const float under = d[3] / 255.0f * (1 - a), all = a + under;
+        if (all <= 0) return;
+        for (int k = 0; k < 3; ++k) d[k] = uint8_t(std::clamp((rgb[k] * a + d[k] * under) / all, 0.0f, 255.0f));
+        d[3] = uint8_t(std::lround(all * 255));
+        return;
+    }
     for (int k = 0; k < 3; ++k) d[k] = uint8_t(std::clamp(rgb[k] * a + d[k] * (1 - a), 0.0f, 255.0f));
     d[3] = overlay ? uint8_t(std::lround(255 * a + d[3] * (1 - a))) : 255;
 }
@@ -212,11 +220,11 @@ void MenuDoc::set(MenuTile* t, const std::string& trait, const std::string& v) {
 MenuDoc::Value MenuDoc::literal(const std::string& s) const {
     static const std::map<std::string, float> kNames = {
         {"&true;", kTrue}, {"&false;", kFalse}, {"&xbox;", kFalse}, {"&xenon;", kFalse}, {"&console;", kFalse},
-        {"&left;", 1.0f}, {"&center;", 2.0f}, {"&right;", 4.0f}, {"&scale;", -1.0f},
+        {"&left;", 1.0f}, {"&center;", 2.0f}, {"&right;", 4.0f}, {"&up;", 8.0f}, {"&down;", 16.0f}, {"&scale;", -1.0f},
         {"&nosystemcolor;", 0.0f}, {"&hudmain;", 1.0f}, {"&pipboy;", 2.0f}, {"&mainmenu;", 3.0f},
         {"&default_accept;", 21.0f}, {"&xbuttona;", 21.0f}, {"&xbuttonb;", 22.0f}, {"&xbuttonx;", 23.0f},
         {"&xbuttony;", 24.0f}, {"&xbuttonlt;", 25.0f}, {"&xbuttonrt;", 26.0f}, {"&xbuttonlb;", 27.0f},
-        {"&xbuttonrb;", 28.0f}};
+        {"&xbuttonrb;", 28.0f}, {"&xbuttonls;", 29.0f}, {"&xbuttonrs;", 30.0f}};
     Value v;
     if (console_ && lower(s) == "&xbox;") { v.n = kTrue; return v; }
     if (s.size() > 3 && s.compare(0, 2, "&-") == 0) {  // rótulo del programa (a alguno le falta el ; final)
@@ -495,7 +503,7 @@ void MenuDoc::text(std::vector<uint8_t>& out, const Font& f, float x, float y, c
                 float c[4];
                 sample(f.px.data(), f.w, f.h, (g.u0 + (g.u1 - g.u0) * tx) * f.w, (g.v0 + (g.v1 - g.v0) * ty) * f.h, c);
                 const float col[3] = {c[0] * rgb[0] / 255, c[1] * rgb[1] / 255, c[2] * rgb[2] / 255};
-                blend(&out[(size_t(py) * size_t(w_) + size_t(px)) * 4], col, c[3] / 255 * a, overlay_);
+                blend(&out[(size_t(py) * size_t(w_) + size_t(px)) * 4], col, c[3] / 255 * a, transparent_, overlay_);
             }
         x += g.w + g.right;
     }
@@ -512,7 +520,7 @@ bool MenuDoc::drawTexture(std::vector<uint8_t>& out, const std::string& path) {
         for (int x = 0; x < w_; ++x) {
             float c[4];
             sample(i->rgba.data(), i->width, i->height, (x + 0.5f) * i->width / w_, (y + 0.5f) * i->height / h_, c);
-            blend(&out[(size_t(y) * size_t(w_) + size_t(x)) * 4], c, c[3] / 255, overlay_);
+            blend(&out[(size_t(y) * size_t(w_) + size_t(x)) * 4], c, c[3] / 255, transparent_, overlay_);
         }
     // Son grandes (4 MB) y hay decenas: solo se guarda la última
     if (lastFull_ != path) images_.erase(lastFull_), lastFull_ = path;
@@ -606,7 +614,7 @@ void MenuDoc::draw(std::vector<uint8_t>& out) {
                     sample(img->rgba.data(), img->width, img->height, u, v, c);
                 }
                 const float col[3] = {c[0] * rgb[0] / 255 * light, c[1] * rgb[1] / 255 * light, c[2] * rgb[2] / 255 * light};
-                blend(&out[(size_t(y) * size_t(w_) + size_t(x)) * 4], col, c[3] / 255 * alpha, overlay_);
+                blend(&out[(size_t(y) * size_t(w_) + size_t(x)) * 4], col, c[3] / 255 * alpha, transparent_, overlay_);
             }
     }
     memo_ = false;

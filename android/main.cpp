@@ -341,7 +341,7 @@ struct App {
     f3::StickClicks clicks;
     XrAction vatsAction = XR_NULL_HANDLE;    // V.A.T.S.: gatillo izquierdo
     bool vatsHeld = false;
-    float rightStick[2] = {0, 0};
+    float rightStick[2] = {0, 0}, leftStick[2] = {0, 0};
     XrAction moveAction = XR_NULL_HANDLE, turnAction = XR_NULL_HANDLE, useAction = XR_NULL_HANDLE,
              hapticAction = XR_NULL_HANDLE;
     XrPath rightHand = XR_NULL_PATH;
@@ -809,7 +809,8 @@ void applyOptions(App& app, bool changed) {
     if (f3::GameWorld* w = app.game.world())
         w->saveOnRest = o.saveOnRest, w->saveOnWait = o.saveOnWait, w->saveOnTravel = o.saveOnTravel;
     if (f3::CombatWorld* c = app.systemsUp ? app.combat.combat() : nullptr)
-        c->byPlayer = o.damageByPlayer(), c->toPlayer = o.damageToPlayer();
+        c->byPlayer = o.damageByPlayer(), c->toPlayer = o.damageToPlayer(), c->vatsClassic = o.vatsMode == 1;
+    app.combat.setVatsLook(f3::GameOptions::color(o.hudColor), o.vatsScale(), o.vatsMetres());
     if (!changed) return;
     f3a::volumes(o);
     // Giro y postura los guarda Android, con lo de la pantalla 2D
@@ -2068,6 +2069,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         app.vatsHeld = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &vb)) && vb.isActive && vb.currentState;
         app.rightStick[0] = tv.isActive ? tv.currentState.x : 0.0f;
         app.rightStick[1] = tv.isActive ? tv.currentState.y : 0.0f;
+        app.leftStick[0] = mv.isActive ? mv.currentState.x : 0.0f;
+        app.leftStick[1] = mv.isActive ? mv.currentState.y : 0.0f;
         if (app.systemsUp && app.combat.vatsActive()) mv.isActive = tv.isActive = XR_FALSE;
     }
     if (app.title.active()) {
@@ -2093,9 +2096,10 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     // La pulsación que salta un vídeo o elige en un menú no activa además lo de delante al cerrarse: saltar "9 years
     // later" hablaba con el padre antes de tiempo
     if (!useHeld) app.useTaken = false;
-    else if (app.title.active() || app.video.active() || app.game.menuOpen() || sysMenu) app.useTaken = true;
+    else if (app.title.active() || app.video.active() || app.game.menuOpen() || sysMenu ||
+             (app.systemsUp && app.combat.vatsActive())) app.useTaken = true;
     else if (aPressed && !app.useTaken && app.game.active() && app.game.world() &&
-             !(app.systemsUp && app.combat.vatsActive()) && app.game.world()->skipDialogueLine())
+             app.game.world()->skipDialogueLine())
         app.useTaken = true;
     if (app.useTaken) usePressed = false;
     if (app.game.menuOpen() || app.game.movementLocked() || sysMenu) mv.isActive = XR_FALSE;
@@ -2890,6 +2894,7 @@ void initSystems(App& app) {
         f3::CollisionWorld::RayHit hit;
         return app.ready && app.loaded && app.loaded->collision.raycast(from, dir, maxDist, hit) ? hit.t : -1.0f;
     };
+    app.combat.wallRay = app.textDepth.ray;
     app.exterior.onArea = [&app](f3::CellScene& sc, f3::CollisionWorld& cw, bool up) {
         if (up) app.combat.addArea(&sc, &cw);
         else app.combat.removeArea(&sc);
@@ -3110,6 +3115,13 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     ci.triggerBlocked = app.aimedDoor >= 0 || app.aimedUsable != 0;
     ci.reload = app.reloadHeld && !menus;
     ci.vats = app.vatsHeld && !menus;
+    ci.menus = menus || app.title.active() || app.video.active();
+    if (!ci.menus) {
+        std::memcpy(ci.leftStick, app.leftStick, sizeof ci.leftStick);
+        ci.accept = app.aDown, ci.back = app.jumpHeld;
+    }
+    std::memcpy(ci.head, app.eyeWorld, sizeof ci.head);
+    ci.stageYaw = yawOf(head.orientation), ci.headYaw = app.playerYaw + ci.stageYaw;
     // Grip derecho sin panel de por medio: coge lo que toca la mano; si no, agarra a un muerto y lo arrastra; y si
     // tampoco, coge lo que se mira de cerca (los juguetes de CG01)
     bool gripDown = false, gripEdge = false;
@@ -3846,10 +3858,12 @@ void renderFrame(App& app) {
         app.textDepth.view(at, worldToStage(app).m);
         std::vector<f3::TextPanel> more;
         if (app.compass.shown()) more.push_back(app.compass.panel());
+        if (app.systemsUp && app.combat.vatsScreenShown()) more.push_back(app.combat.vatsPanel());
         if (app.title.inGame()) more = {app.title.panel()};
         app.game.placeText(app.textDepth, app.frameDt, app.headPitch, std::move(more));
         app.compass.setDistance(app.textDepth.distance());
         app.title.setDistance(app.textDepth.distance());
+        app.combat.setVatsDistance(app.textDepth.distance());
     }
     if (render) {
         Mat4 w2s = worldToStage(app);
