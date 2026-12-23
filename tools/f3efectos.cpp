@@ -2,6 +2,7 @@
 //   f3info efectos <Data> datos          valores que traen los sistemas de partículas y las superficies sin luz (histogramas)
 //   f3info efectos <Data> nif <ruta>...   lo que se ha leído de un modelo
 //   f3info efectos <Data> brillos        luz propia de las formas: con mapa de brillo y sin él
+//   f3info efectos <Data> memoria <celda>...  lo que ocupan en la GPU las texturas de una celda interior y sus mapas de brillo
 //   f3info efectos <Data> inventario     tipos de bloque de efectos: en cuántos nif salen, en todo el juego y en Megatón
 #include <algorithm>
 #include <atomic>
@@ -420,6 +421,31 @@ int efectosCommand(int argc, char** argv) {
     const std::string what = argv[3];
     if (what == "inventario") return inventory(argv[2]);
     if (what == "brillos") return glowMaps(argv[2]);
+    if (what == "memoria" && argc > 4) {
+        EsmFile esm;
+        GameData gd;
+        if (!openAll(argv[2], esm, gd)) return 1;
+        for (int i = 4; i < argc; ++i) {
+            CellScene sc;
+            std::string err;
+            if (!buildCell(esm, gd, argv[i], sc, &err)) { std::printf("%s: %s\n", argv[i], err.c_str()); continue; }
+            std::set<std::string> glow;
+            size_t shapes = 0, lit = 0;
+            for (const NifModel& m : sc.models) for (const NifShape& s : m.shapes) ++shapes, lit += !s.glow.empty(), glow.insert(s.glow);
+            std::vector<uint8_t> buf;
+            double all = 0, extra = 0;
+            int n = 0;
+            for (const std::string& t : sc.textures) {
+                Image im;
+                if (!gd.read(t, buf) || !decodeDds(buf.data(), buf.size(), im, 1024)) continue;
+                const double mb = im.width * double(im.height) * 4 * 4 / 3 / 1048576;  // RGBA8 con mipmaps, como makeTexture
+                all += mb;
+                if (glow.count(t)) extra += mb, ++n;
+            }
+            std::printf("%s: %zu texturas, %.0f MB; %d mapas de brillo, %.0f MB; los usan %zu de %zu formas\n", argv[i], sc.textures.size(), all, n, extra, lit, shapes);
+        }
+        return 0;
+    }
     if (what == "datos") return statistics(argv[2]);
     if (what == "sitios" && argc > 4) return places(argv[2], argv[4], argc > 5 ? argv[5] : "");
     if (what == "nif" && argc > 4) return showNifs(argv[2], argc - 4, argv + 4);
