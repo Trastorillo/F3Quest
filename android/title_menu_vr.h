@@ -14,6 +14,7 @@
 
 #include "vr_text.h"
 #include "world/menu_tiles.h"
+#include "world/text_depth.h"
 
 namespace f3 {
 class EsmFile;
@@ -31,6 +32,9 @@ public:
     // Solo Ajustes, delante de la partida parada. Al volver atrás del todo, take() da kClosed
     void openSettings();
     bool inGame() const { return open_ && inGame_; }
+    // En la pausa el mundo se ve detrás: lo que ocupa y hasta dónde puede estar (sin cambiar lo grande que se ve)
+    f3::TextPanel panel() const;
+    void setDistance(float metres) { dist_ = metres < kDist ? metres : kDist; }
     void open(std::vector<std::pair<std::string, std::string>> saves);
     bool active() const { return open_; }
     void close();
@@ -66,6 +70,8 @@ private:
     int heldX_ = 0, heldY_ = 0;
     double againX_ = 0, againY_ = 0;
     bool anchored_ = false;
+    static constexpr float kDist = 2.5f, kWidth = 2.4f;  // metros
+    float dist_ = kDist;
     float anchor_[3] = {0, 0, 0}, yaw_ = 0;
     std::vector<std::pair<std::string, std::string>> saves_;
     std::shared_ptr<f3::GameData> data_;

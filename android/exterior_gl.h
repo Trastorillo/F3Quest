@@ -75,6 +75,8 @@ public:
     bool groundHeight(float x, float y, float zTop, float zBottom, float& z) const;
     bool terrainHeight(float x, float y, float& h) const;  // solo el terreno; false donde no hay
     // Terreno y objetos de una caja, para el mapa local del Pip-Boy
+    // Rayo (dir unitario) contra los objetos de las celdas de alrededor: distancia, o < 0. Sin el terreno
+    float raycast(const float from[3], const float dir[3], float maxDist) const;
     void trianglesIn(const float lo[3], const float hi[3], std::vector<f3::CollisionTri>& out) const;
     bool move(float pos[3], float dx, float dy, float& velZ, float dt) const;
     // Agua en (x, y): la superficie más alta por debajo de zTop (la de la celda y la de los modelos de agua de

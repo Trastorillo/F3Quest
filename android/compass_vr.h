@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "world/compass.h"
+#include "world/text_depth.h"
 
 struct CompassVr {
     float opacity = 1;                               // y color del visor: menú Ajustes
@@ -16,6 +17,10 @@ struct CompassVr {
     // me, yaw: dónde está y hacia dónde mira en el mundo del juego.
     void update(float dt, f3::GameWorld* world, f3::CharacterSystem* cs, const f3::CombatWorld* combat, const f3::GameData* data,
                 bool clear, const float head[16], const float me[3], float yaw);
+    // Lo que ocupa, para buscarle distancia, y la distancia que toca (nunca más lejos que la suya)
+    bool shown() const { return count_ > 0; }
+    f3::TextPanel panel() const;
+    void setDistance(float metres);
     // viewProj: proyección · vista del ojo, en el espacio STAGE
     void draw(const float viewProj[16]) const;
 
@@ -25,7 +30,7 @@ private:
     std::unique_ptr<f3::CompassView> view_;
     std::vector<f3::CompassQuad> quads_;
     std::vector<float> verts_;
-    float model_[16] = {};
+    float model_[16] = {}, head_[16] = {};
     bool tried_ = false;
     GLuint program_ = 0, vao_ = 0, vbo_ = 0, tex_ = 0;
     GLint uMvp_ = -1, uTex_ = -1;

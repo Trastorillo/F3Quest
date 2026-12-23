@@ -2,7 +2,9 @@
 #include "compass_vr.h"
 
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <string>
 
 #define LOGE(...) F3LOG(ANDROID_LOG_ERROR, __VA_ARGS__)
@@ -135,9 +137,27 @@ void CompassVr::update(float dt, f3::GameWorld* world, f3::CharacterSystem* cs, 
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);
     glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(verts_.size() * sizeof(float)), verts_.data(), GL_STREAM_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    std::memcpy(head_, head, sizeof head_);
+    setDistance(f3::kCompass.distance);
+}
+
+f3::TextPanel CompassVr::panel() const {
+    const f3::CompassStyle& s = f3::kCompass;
+    constexpr float rad = 3.14159265f / 180;
+    f3::TextPanel p;
+    for (int i = 0; i < 3; ++i) p.right[i] = head_[i], p.up[i] = head_[4 + i], p.fwd[i] = -head_[8 + i];
+    p.x = std::tan(s.right * rad), p.y = std::tan(s.up * rad);
+    p.halfW = std::tan(s.width / 2 * rad), p.halfH = p.halfW * f3::CompassView::kH / f3::CompassView::kW;
+    p.dist = s.distance;
+    return p;
+}
+
+void CompassVr::setDistance(float metres) {
+    f3::CompassStyle s = f3::kCompass;
+    s.distance = std::min(s.distance, metres);  // todo lo demás va en grados: se ve igual
     float place[16];
-    f3::compassToHead(place);
-    mul(head, place, model_);
+    f3::compassToHead(place, s);
+    mul(head_, place, model_);
 }
 
 void CompassVr::draw(const float viewProj[16]) const {

@@ -1678,6 +1678,19 @@ bool ExteriorView::objectGround(float x, float y, float zTop, float zBottom, flo
     return found;
 }
 
+float ExteriorView::raycast(const float from[3], const float dir[3], float maxDist) const {
+    float best = -1;
+    const int cx = f3::cellCoord(from[0]), cy = f3::cellCoord(from[1]);
+    for (int oy = -1; oy <= 1; ++oy)
+        for (int ox = -1; ox <= 1; ++ox) {
+            auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, cx + ox, cy + oy));
+            f3::CollisionWorld::RayHit hit;
+            if (it == cells_.end() || !it->second.uploaded || !it->second.data->collision.raycast(from, dir, best < 0 ? maxDist : best, hit)) continue;
+            best = hit.t;
+        }
+    return best;
+}
+
 void ExteriorView::trianglesIn(const float lo[3], const float hi[3], std::vector<f3::CollisionTri>& out) const {
     for (int cy = f3::cellCoord(lo[1]); cy <= f3::cellCoord(hi[1]); ++cy)
         for (int cx = f3::cellCoord(lo[0]); cx <= f3::cellCoord(hi[0]); ++cx)

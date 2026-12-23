@@ -18,6 +18,8 @@ namespace f3 {
 class EsmFile;
 class GameWorld;
 class Worldspace;
+class TextDepth;
+struct TextPanel;
 }
 
 struct GameVrInput {
@@ -77,6 +79,9 @@ public:
     // Cada fotograma. head: pose de la cabeza en el espacio STAGE. player/yaw: el jugador en el juego.
     void update(float dt, bool cellReady, const float player[3], float yaw, const XrPosef& head, const GameVrInput& in);
     void initGl();
+    // Antes de pintar, con los personajes ya posados: a qué distancia va cada cartel (delante de lo que tenga detrás)
+    // y el nombre encima de quien se mira. pitch: inclinación de la cabeza. more: carteles de otros que van con ellos
+    void placeText(f3::TextDepth& depth, float dt, float pitch, std::vector<f3::TextPanel> more = {});
     // eyeVp: proyección · vista del ojo en el espacio STAGE
     void draw(const float eyeVp[16]);
 

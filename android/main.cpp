@@ -54,6 +54,7 @@
 #include "world/idle.h"
 #include "world/loose.h"
 #include "world/head_look.h"
+#include "world/text_depth.h"
 #include "video_vr.h"
 #include "title_menu_vr.h"
 #include "world/player_body.h"
@@ -460,6 +461,7 @@ struct App {
     f3::GameOptions options;                    // menú Ajustes
     bool videoSkip = false;
     f3::IdlePlayer idles;
+    f3::TextDepth textDepth;        // los carteles, delante de lo que tengan detrás
     f3::HeadLook headLook;          // cabezas que siguen a alguien (Look)
     float eyeWorld[3] = {0, 0, 0};  // los ojos del jugador en el mundo, en este fotograma
     std::map<uint32_t, std::pair<std::string, std::string>> sitters;  // quien está sentado: su postura y cómo levantarse
@@ -2506,6 +2508,7 @@ void posePalettes(App& app, const f3::CellScene& scene, const std::vector<std::v
         }
         turnHead(app, p, *scene.rigs[size_t(ri)].skeleton, world);
         if (combat) app.combat.notePose(&scene, int(pi), world);  // su arma va con esta pose
+        app.textDepth.addActor(scene, p, world);
         const f3::NifModel& m = scene.models[size_t(p.model)];
         out.resize(m.shapes.size());
         for (const GpuShape& g : models[size_t(p.model)]) {
@@ -2875,6 +2878,11 @@ void initSystems(App& app) {
         F3LOG_ONLY("editor de cara: jugador %s", female ? "mujer" : "hombre");
     };
     // Exterior: el combate y los que andan necesitan las celdas que van entrando
+    app.textDepth.ray = [&app](const float from[3], const float dir[3], float maxDist) {
+        if (app.exterior.active()) return app.exterior.raycast(from, dir, maxDist);
+        f3::CollisionWorld::RayHit hit;
+        return app.ready && app.loaded && app.loaded->collision.raycast(from, dir, maxDist, hit) ? hit.t : -1.0f;
+    };
     app.exterior.onArea = [&app](f3::CellScene& sc, f3::CollisionWorld& cw, bool up) {
         if (up) app.combat.addArea(&sc, &cw);
         else app.combat.removeArea(&sc);
@@ -2891,6 +2899,7 @@ void initSystems(App& app) {
         }
         turnHead(app, p, *rig.skeleton, w);
         app.combat.notePose(&sc, pi, w);  // su arma va con esta pose
+        app.textDepth.addActor(sc, p, w);
         return true;
     };
     app.exterior.reannounce();
@@ -3678,6 +3687,7 @@ void renderFrame(App& app) {
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
     xrBeginFrame(app.session, &bi);
 
+    app.textDepth.begin(app.eyeWorld);
     checkExteriorStart(app);
     if (app.exterior.active()) {
         app.exterior.update(app.player);  // pide celdas alrededor del jugador y sube un poco a la GPU
@@ -3824,6 +3834,15 @@ void renderFrame(App& app) {
         XrPosef head = views[0].pose;
         head.position = headPos;
         updateFx(app, head, app.animTime - animBefore);
+        // Con todos posados: los carteles, delante de los personajes y paredes que tengan detrás
+        const float at[3] = {headPos.x, headPos.y, headPos.z};
+        app.textDepth.view(at, worldToStage(app).m);
+        std::vector<f3::TextPanel> more;
+        if (app.compass.shown()) more.push_back(app.compass.panel());
+        if (app.title.inGame()) more = {app.title.panel()};
+        app.game.placeText(app.textDepth, app.frameDt, app.headPitch, std::move(more));
+        app.compass.setDistance(app.textDepth.distance());
+        app.title.setDistance(app.textDepth.distance());
     }
     if (render) {
         Mat4 w2s = worldToStage(app);

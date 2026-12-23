@@ -286,12 +286,16 @@ void TitleMenuVr::initGl() {
     dirty_ = true;
 }
 
+f3::TextPanel TitleMenuVr::panel() const {
+    return f3::TextPanel::upright(yaw_, kWidth, kWidth * float(kH) / float(kW), kDist, 0);
+}
+
 void TitleMenuVr::draw(const float eyeVp[16]) {
     if (!open_ || !gl_ || !anchored_) return;
     redraw();
     if (!shown_) return;
-    // Pantalla de 2,4 m de ancho a 2,5 m, a la altura de los ojos
-    const float dist = 2.5f, width = 2.4f, height = width * float(kH) / float(kW);
+    // Pantalla de 2,4 m de ancho a 2,5 m, a la altura de los ojos; más cerca, más pequeña
+    const float dist = inGame_ ? dist_ : kDist, width = kWidth * dist / kDist, height = width * float(kH) / float(kW);
     const float fx = -std::sin(yaw_), fz = -std::cos(yaw_), rx = -fz, rz = fx;
     const float c[3] = {anchor_[0] + fx * dist, anchor_[1], anchor_[2] + fz * dist};
     const float model[16] = {rx * width, 0, rz * width, 0, 0, height, 0, 0, -fx, 0, -fz, 0, c[0], c[1], c[2], 1};

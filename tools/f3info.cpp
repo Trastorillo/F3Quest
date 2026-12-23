@@ -1304,6 +1304,7 @@ int correrCommand(int argc, char** argv);  // tools/f3correr.cpp
 int pipboyCommand(int argc, char** argv);  // tools/f3pipboy.cpp
 int pantallasCommand(int argc, char** argv);  // tools/f3pantallas.cpp
 int guardadoCommand(int argc, char** argv);  // tools/f3guardado.cpp
+int letrerosCommand(int argc, char** argv);  // tools/f3letreros.cpp
 int brujulaCommand(int argc, char** argv);  // tools/f3brujula.cpp
 int tiendaCommand(int argc, char** argv);  // tools/f3tienda.cpp
 int iaCommand(int argc, char** argv);  // tools/f3ia.cpp
@@ -1315,6 +1316,7 @@ int juguetesCommand(int argc, char** argv);  // tools/f3juguetes.cpp
     if (cmd == "juguetes") { const int r = juguetesCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ia") { const int r = iaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "correr") { const int r = correrCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "letreros") { const int r = letrerosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "brujula") { const int r = brujulaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "pantallas") { const int r = pantallasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "pipboy") { const int r = pipboyCommand(argc, argv); return r == 2 ? usage() : r; }

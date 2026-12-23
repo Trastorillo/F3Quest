@@ -147,6 +147,9 @@ bool writePng(const std::string& path, int w, int h, const std::vector<uint8_t>&
     return true;
 }
 
+static const std::vector<PreviewQuad>* gQuads = nullptr;
+void setPreviewQuads(const std::vector<PreviewQuad>* quads) { gQuads = quads; }
+
 bool renderPreview(const CellScene& scene, const std::vector<Image>& images, const PreviewCamera& cam, int W, int H,
                    const std::string& pngPath) {
     // Texturas a lineal
@@ -499,6 +502,27 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
 
     if (gSky)
         for (size_t i = 0; i < size_t(W) * H; ++i) skyGrade(*gSky, &color[i * 4]);
+    if (gQuads)
+        for (const PreviewQuad& q : *gQuads) {
+            const float n[3] = {q.right[1] * q.up[2] - q.right[2] * q.up[1], q.right[2] * q.up[0] - q.right[0] * q.up[2],
+                                q.right[0] * q.up[1] - q.right[1] * q.up[0]};
+            auto dot3 = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+            const float c[3] = {q.center[0] - cam.pos[0], q.center[1] - cam.pos[1], q.center[2] - cam.pos[2]};
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x) {
+                    const float rx = (x + 0.5f - W * 0.5f) / focal, ry = (H * 0.5f - y - 0.5f) / focal;
+                    float d[3], p[3];
+                    for (int k = 0; k < 3; ++k) d[k] = fwd[k] + right[k] * rx + up[k] * ry;
+                    const float t = dot3(c, n) / dot3(d, n);
+                    if (!(t > 0)) continue;
+                    for (int k = 0; k < 3; ++k) p[k] = d[k] * t - c[k];
+                    const float u = dot3(p, q.right) / dot3(q.right, q.right), v = dot3(p, q.up) / dot3(q.up, q.up);
+                    if (std::fabs(u) >= 1 || std::fabs(v) >= 1) continue;
+                    const uint8_t* s = &(*q.rgba)[(size_t((1 - v) * 0.5f * q.h) * size_t(q.w) + size_t((u + 1) * 0.5f * q.w)) * 4];
+                    float* o = &color[(size_t(y) * W + x) * 4];
+                    for (int k = 0; k < 3; ++k) o[k] += (toLinear(s[k]) - o[k]) * (s[3] / 255.0f);
+                }
+        }
     std::vector<uint8_t> rgb(size_t(W) * H * 3);
     for (size_t i = 0; i < size_t(W) * H; ++i)
         for (int k = 0; k < 3; ++k) rgb[i * 3 + k] = toSrgb(color[i * 4 + k]);

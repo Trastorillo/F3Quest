@@ -50,6 +50,13 @@ struct PreviewFx {
     const FxFrame* marks = nullptr;
 };
 void setPreviewFx(const PreviewFx* fx);
+// Carteles pintados encima de todo, sin profundidad, como en las gafas: centro y medios lados en el mundo
+struct PreviewQuad {
+    float center[3], right[3], up[3];
+    int w = 0, h = 0;
+    const std::vector<uint8_t>* rgba = nullptr;  // fila 0 arriba
+};
+void setPreviewQuads(const std::vector<PreviewQuad>* quads);
 void setPreviewGlow(bool on);  // mapas de brillo (de serie, sí)
 // step: duración de cada fotograma. Devuelve los ms de CPU por fotograma (media) ya en marcha
 double simulateFx(const CellScene& scene, const PreviewCamera& cam, double seconds, const EsmFile* esm, float hour, SceneFx& fx,

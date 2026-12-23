@@ -20,6 +20,7 @@
 #include "vr_text.h"
 #include "world/game_world.h"
 #include "world/quest.h"
+#include "world/text_depth.h"
 
 #define GLOGI(...) F3LOG(ANDROID_LOG_INFO, __VA_ARGS__)
 #define GLOGE(...) F3LOG(ANDROID_LOG_ERROR, __VA_ARGS__)
@@ -411,16 +412,16 @@ struct GameVr::Impl : public f3::GameView {
         aimCanvas.text(x + 10, 8, t, hudInk);
     }
 
-    // Modelo de un panel de width × height metros, a dist metros delante del ancla y dy por encima de los ojos
-    void panelModel(float width, float height, float dist, float dy, float out[16]) const {
-        float fx = -std::sin(anchorYaw), fz = -std::cos(anchorYaw);
-        float rx = -fz, rz = fx;  // derecha
-        float c[3] = {head.position.x + fx * dist, head.position.y + dy, head.position.z + fz * dist};
-        float m[16] = {rx * width, 0, rz * width, 0,
-                       0, height, 0, 0,
-                       -fx, 0, -fz, 0,
-                       c[0], c[1], c[2], 1};
-        std::memcpy(out, m, sizeof(m));
+    // Los carteles de este fotograma, ya colocados (placeText)
+    struct Shown {
+        const vrtext::Panel* panel;
+        f3::TextPanel at;
+        float model[16];
+    };
+    std::vector<Shown> shown;
+    // De width × height metros, a dist metros delante del ancla y dy por encima de los ojos
+    void show(const vrtext::Panel& panel, float width, float height, float dist, float dy) {
+        shown.push_back({&panel, f3::TextPanel::upright(anchorYaw, width, height, dist, dy), {}});
     }
 };
 
@@ -735,35 +736,36 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
     }
 }
 
-void GameVr::draw(const float eyeVp[16]) {
+void GameVr::placeText(f3::TextDepth& depth, float dt, float pitch, std::vector<f3::TextPanel> all) {
     Impl& s = *d;
-    if (!s.gl || !s.world) return;
-    float model[16], mvp[16];
-    if (s.subLeft > 0) {
-        s.panelModel(1.1f, 1.1f * kSubH / kSubW, 1.5f, -0.38f, model);
-        mul(eyeVp, model, mvp);
-        s.subPanel.draw(mvp);
+    s.shown.clear();
+    if (s.gl && s.world) {
+        const bool menu = s.world->menuOpen();
+        if (s.subLeft > 0) s.show(s.subPanel, 1.1f, 1.1f * kSubH / kSubW, 1.5f, -0.38f);
+        if (s.sneakShown >= 0 && !menu) s.show(s.sneakPanel, 0.32f, 0.32f * kSneakH / kSneakW, 1.4f, -0.13f);
+        if (!s.aimText.empty() && !menu) {
+            s.show(s.aimPanel, 0.8f, 0.8f * kAimH / kAimW, 1.4f, -0.2f);
+            // El nombre de un personaje, encima de él (y por debajo de los avisos, si hay)
+            const bool over = depth.above(s.aim, dt, pitch, s.noteLeft > 0 ? 0.17f : 10.0f, s.shown.back().at);
+            float at[3];
+            if (!over && s.world->refPos(s.aim, at)) depth.addPoint(at);  // un objeto pequeño no para los rayos
+        }
+        if (s.naming || (menu && !s.world->menu().buttons.empty())) {
+            // El teclado del nombre solo usa la parte alta del lienzo: se baja para que quede centrado
+            const float dy = s.naming ? -0.05f - 0.45f * float(menubox::kH - kMenuH) / kMenuW : -0.05f;
+            s.show(s.menuPanel, 0.9f, 0.9f * menubox::kH / kMenuW, 1.2f, dy);
+        }
+        if (s.noteLeft > 0) s.show(s.notePanel, 0.9f, 0.9f * kNoteH / kNoteW, 1.5f, 0.42f);
     }
-    if (s.sneakShown >= 0 && !s.world->menuOpen()) {
-        s.panelModel(0.32f, 0.32f * kSneakH / kSneakW, 1.4f, -0.13f, model);
-        mul(eyeVp, model, mvp);
-        s.sneakPanel.draw(mvp);
-    }
-    if (!s.aimText.empty() && !s.world->menuOpen()) {
-        s.panelModel(0.8f, 0.8f * kAimH / kAimW, 1.4f, -0.2f, model);
-        mul(eyeVp, model, mvp);
-        s.aimPanel.draw(mvp);
-    }
-    if (s.naming || (s.world->menuOpen() && !s.world->menu().buttons.empty())) {
-        // El teclado del nombre solo usa la parte alta del lienzo: se baja para que quede centrado
-        const float dy = s.naming ? -0.05f - 0.45f * float(menubox::kH - kMenuH) / kMenuW : -0.05f;
-        s.panelModel(0.9f, 0.9f * menubox::kH / kMenuW, 1.2f, dy, model);
-        mul(eyeVp, model, mvp);
-        s.menuPanel.draw(mvp);
-    }
-    if (s.noteLeft > 0) {
-        s.panelModel(0.9f, 0.9f * kNoteH / kNoteW, 1.5f, 0.42f, model);
-        mul(eyeVp, model, mvp);
-        s.notePanel.draw(mvp);
+    for (const auto& p : s.shown) all.push_back(p.at);
+    depth.update(dt, all);
+    for (auto& p : s.shown) depth.model(p.at, p.model);
+}
+
+void GameVr::draw(const float eyeVp[16]) {
+    float mvp[16];
+    for (const auto& p : d->shown) {
+        mul(eyeVp, p.model, mvp);
+        p.panel->draw(mvp);
     }
 }
