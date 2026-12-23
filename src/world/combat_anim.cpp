@@ -84,6 +84,20 @@ void readHold(const KfAnim* a, WeaponHold& h) {
 }
 }  // namespace
 
+bool readWeaponHold(const KfAnim& equip, WeaponHold& out) {
+    out.bone.clear();
+    readHold(&equip, out);
+    return !out.bone.empty();
+}
+
+const char* weaponAnimPrefix(int weaponAnim) {
+    // Como en el juego: 1hp pistola, 1hm cuerpo a cuerpo con una mano...
+    // Los rifles de energía (7) son 2hr: las piezas del rifle láser (##LR_*, ##MicrofusionCell) solo salen en esos .kf; con
+    // 2hl, las del lanzamisiles, se lo ponían al hombro.
+    static const char* kPrefix[] = {"h2h", "1hm", "2hm", "1hp", "1hp", "2hr", "2ha", "2hr", "2hh", "2hl", "1gt", "1lm", "1md"};
+    return weaponAnim >= 0 && weaponAnim < 13 ? kPrefix[weaponAnim] : "h2h";
+}
+
 bool weaponTrack(const KfAnim& a, float t, NifXform& local) {
     if (std::none_of(a.tracks.begin(), a.tracks.end(), [](const KfTrack& k) { return k.node == "weapon"; })) return false;
     std::map<std::string, KfKey> keys;
@@ -145,11 +159,7 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureSet(const std::s
 }
 
 std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::humanSet(int weaponAnim, std::shared_ptr<const KfAnim> idle, bool servo) {
-    // Prefijo de las animaciones según el arma (como en el juego: 1hp pistola, 1hm cuerpo a cuerpo con una mano...)
-    // Los rifles de energía (7) son 2hr: las piezas del rifle láser (##LR_*, ##MicrofusionCell) solo salen en esos .kf; con
-    // 2hl, las del lanzamisiles, se lo ponían al hombro.
-    static const char* kPrefix[] = {"h2h", "1hm", "2hm", "1hp", "1hp", "2hr", "2ha", "2hr", "2hh", "2hl", "1gt", "1lm", "1md"};
-    std::string p = weaponAnim >= 0 && weaponAnim < 13 ? kPrefix[weaponAnim] : "h2h";
+    std::string p = weaponAnimPrefix(weaponAnim);
     std::string key = (servo ? "h:pa" : "h:") + p;
     auto it = sets_.find(key);
     if (it != sets_.end()) return it->second;

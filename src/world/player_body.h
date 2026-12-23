@@ -61,10 +61,11 @@ struct PlayerBody {
     std::vector<int> weaponTexture;    // por forma: índice en textures o -1
     std::string weaponName;            // editor ID
     int weaponBone = -1;               // nodo "Weapon" del esqueleto
-    float handToWeapon[12];            // pose de reposo: arma respecto a la mano (r en filas 3×3, luego t)
-    float gripToHandWeapon[9];         // como gripToHand[1], pero con el arma empuñada
+    int weaponHold = -1;               // hueso del que cuelga: la mano derecha, o el antebrazo en las de puño
+    float holdToWeapon[12];            // el arma respecto a ese hueso (r en filas 3×3, luego t)
+    float gripToHandWeapon[9];         // como gripToHand[1], pero con el arma empuñada (igual en las que no tienen cañón)
     float muzzle[3] = {0, 0, 0};       // boca del cañón (ProjectileNode) en el espacio del arma
-    float barrel[3] = {0, 1, 0};       // dirección del cañón en el espacio del arma
+    float barrel[3] = {0, 1, 0};       // dirección del cañón en el espacio del arma; sin cañón, hacia donde apunta el mando
     float tip[3] = {0, 20, 0};         // punta del arma (lo más lejano de la empuñadura): golpes cuerpo a cuerpo
     bool hasWeapon() const { return weaponBone >= 0 && !weapon.shapes.empty(); }
     // Andar y agacharse con las animaciones del juego: [0] de pie, [1] agachado (sneak); en cada una reposo,

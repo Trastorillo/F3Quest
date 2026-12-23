@@ -44,6 +44,11 @@ struct WeaponHold {
     NifXform local;    // el nodo Weapon respecto a ese hueso
 };
 
+// El arma en la mano según su animación de sacarla (*equip.kf). false si el fichero no lo dice.
+bool readWeaponHold(const KfAnim& equip, WeaponHold& out);
+// Prefijo de las animaciones de ese tipo de arma (WeaponAnim): "1hp", "2hm"... "h2h" si no es ninguno
+const char* weaponAnimPrefix(int weaponAnim);
+
 // Juego de animaciones de un esqueleto y un tipo de arma (compartido entre los que lo usan)
 struct CombatAnimSet {
     std::shared_ptr<const KfAnim> idle, aim, walk, run, hit;

@@ -9,6 +9,8 @@
 #include "data/bsa.h"
 #include "world/actor.h"
 #include "world/cell.h"
+#include "world/combat_anim.h"
+#include "world/weapon.h"
 
 namespace f3 {
 namespace {
@@ -648,7 +650,7 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
                       std::string* why) {
     b.weapon = {};
     b.weaponTexture.clear();
-    b.weaponBone = -1;
+    b.weaponBone = b.weaponHold = -1;
     if (!b.valid()) { if (why) *why = "sin cuerpo"; return false; }
     const NifModel& skel = *b.rig.skeleton;
     int bone = skel.findNode("Weapon");
@@ -714,11 +716,42 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
     std::memcpy(b.barrel, &ax, sizeof(b.barrel));
 
     // El arma respecto a la mano en reposo
+    b.weaponHold = b.hand[1];
     std::vector<NifXform> rest;
     rigWorld(b.rig, 0, rest);
     NifXform rel = rest[size_t(b.hand[1])].inverse() * rest[size_t(bone)];
-    std::memcpy(b.handToWeapon, rel.r, sizeof(rel.r));
-    std::memcpy(b.handToWeapon + 9, rel.t, sizeof(rel.t));
+    const auto keepHold = [&](const NifXform& x) {
+        std::memcpy(b.holdToWeapon, x.r, sizeof(x.r));
+        std::memcpy(b.holdToWeapon + 9, x.t, sizeof(x.t));
+    };
+    keepHold(rel);
+
+    // Sin cañón (bate, cuchillo, puños, granadas, minas): la mano va como sin arma y es el arma la que se coloca en ella,
+    // donde la deja la animación de sacarla del juego. Llevar el bate a donde apuntan los dedos, como un cañón, doblaba la
+    // muñeca 90°: en un puño cerrado el mango va atravesado.
+    WeaponStats ws;
+    readWeapon(esm, w->formId, ws);
+    if (ws.anim == kAnimHandToHand || ws.anim == kAnimMelee1H || ws.anim == kAnimMelee2H || ws.anim >= kAnimGrenadeThrow) {
+        KfAnim equip;
+        WeaponHold hold;
+        const std::string kf = std::string("meshes\\characters\\_male\\") + weaponAnimPrefix(int(ws.anim)) + "equip.kf";
+        if (data.read(kf, bytes) && loadKf(bytes.data(), bytes.size(), equip) && readWeaponHold(equip, hold)) {
+            const int n = skel.findNode(hold.bone);
+            if (n >= 0) {
+                b.weaponHold = n;
+                keepHold(hold.local);
+                rel = rest[size_t(b.hand[1])].inverse() * rest[size_t(n)] * hold.local;
+            }
+        }
+        std::memcpy(b.gripToHandWeapon, b.gripToHand[1], sizeof(b.gripToHandWeapon));
+        // Apuntar (lanzar, V.A.T.S.) sigue siendo hacia donde apunta el mando: esa dirección, en el espacio del arma
+        float weapR[9], weapT[9];
+        mul(b.gripToHandWeapon, rel.r, weapR);
+        transpose(weapR, weapT);
+        const V3 dir = norm(apply(weapT, V3{0, -std::sin(0.6f), -std::cos(0.6f)}));  // F, como abajo
+        std::memcpy(b.barrel, &dir, sizeof(b.barrel));
+        return true;
+    }
 
     // Empuñada: el cañón va a la dirección de los dedos con el mando (F, como en buildPlayerBody) y el arriba del
     // arma a T. Arriba del arma: el eje +Z (o +Y si el cañón va por Z).
@@ -1032,12 +1065,12 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         }
     }
 
-    // Arma: pegada a la mano con su pose de reposo (el nodo Weapon puede no colgar de la mano)
+    // Arma: pegada a la mano (o al antebrazo) con su pose (el nodo Weapon puede no colgar de ella)
     if (b.hasWeapon()) {
         NifXform rel;
-        std::memcpy(rel.r, b.handToWeapon, sizeof(rel.r));
-        std::memcpy(rel.t, b.handToWeapon + 9, sizeof(rel.t));
-        act[size_t(b.weaponBone)] = act[size_t(b.hand[1])] * rel;
+        std::memcpy(rel.r, b.holdToWeapon, sizeof(rel.r));
+        std::memcpy(rel.t, b.holdToWeapon + 9, sizeof(rel.t));
+        act[size_t(b.weaponBone)] = act[size_t(b.weaponHold)] * rel;
     }
 
     world.resize(act.size());
