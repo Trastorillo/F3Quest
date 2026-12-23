@@ -41,6 +41,12 @@ struct PlayerBody {
     // izquierda en el reposo de pie del juego (mtidle.kf), en espejo para la derecha. La pone loadPlayerLocomotion.
     bool hasRelaxed = false;
     float relaxed[2][5][3][9];
+    // El pulgar en el puño del juego (h2haim.kf), por encima de los otros dedos; igual que relaxed
+    bool hasFistThumb = false;
+    float fistThumb[2][3][9];
+    // Ejes de la mano en el espacio de su hueso: knuckles, el de los nudillos (los dedos se cierran girando a su alrededor;
+    // el signo es el de cada mano) y palmN, hacia dónde mira la palma (el pulgar se cierra hacia ella)
+    float knuckles[2][3], palmN[2][3];
     // Calibración de cada mano: espacio del mando (agarre) -> espacio del hueso de la mano, y el centro de la palma
     // en el espacio del hueso (va al origen del agarre)
     float gripToHand[2][9];
@@ -71,6 +77,10 @@ struct PlayerBody {
     float muzzle[3] = {0, 0, 0};       // boca del cañón (ProjectileNode) en el espacio del arma
     float barrel[3] = {0, 1, 0};       // dirección del cañón en el espacio del arma; sin cañón, hacia donde apunta el mando
     bool gun = false;                  // tiene cañón: va hacia donde apunta el mando (BodyPoseInput::aim)
+    // Dedos de la derecha empuñando: giro de cada falange respecto a la anterior (como relaxed) en la animación de tener en
+    // la mano esa clase de arma (1hpaim.kf, 2hraim.kf...). La pone loadPlayerWeapon.
+    bool hasWeaponFingers = false;
+    float weaponFingers[5][3][9];
     float weaponGrip[3] = {};         // centro del agarre en el modelo, para la trayectoria del golpe
     float tip[3] = {0, 20, 0};         // punta del arma (lo más lejano de la empuñadura): golpes cuerpo a cuerpo
     bool hasWeapon() const { return weaponBone >= 0 && !weapon.shapes.empty(); }
