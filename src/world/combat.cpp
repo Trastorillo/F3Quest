@@ -85,12 +85,12 @@ const char* bodyPartName(int part) {
 }
 
 static constexpr uint32_t kGetHitImad = 0x162;  // GetHit: fijo en el motor
-CombatWorld::CombatWorld(const EsmFile& esm, const GameData& data) : esm_(esm), data_(data), anims_(data), bursts_(data) {
+CombatWorld::CombatWorld(const EsmFile& esm, const GameData& data) : esm_(esm), data_(data), anims_(data), bursts_(data, BurstFx::addOnsOf(esm)) {
     autoKillSeconds = 0;  // aquí hay combate de verdad
     ImageEffect hit;
     if (loadImageEffect(esm, kGetHitImad, hit) && hit.duration > 0) flashTime_ = hit.duration;
     WeaponStats fists;
-    if (readWeapon(esm, 0x1F4, fists)) fistImpact_ = fists.impactData, wantWeaponFx(fists);
+    if (readWeapon(esm, 0x1F4, fists)) fistImpact_ = fists.impactData;
 }
 CombatWorld::~CombatWorld() = default;
 
@@ -322,6 +322,7 @@ void CombatWorld::setScene(CellScene* scene, CollisionWorld* cw) {
     projectiles_.clear();
     effects_.clear();
     bursts_.clear();
+    wantImpactFx(fistImpact_);
     marks_.clear();
     spouts_.clear();
     mines_.clear();
@@ -1413,7 +1414,8 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
         for (int k = 0; k < 3; ++k) d[k] = dir[k] + s1[k] * r * std::cos(a) + s2[k] * r * std::sin(a);
         float dl = len3(d);
         for (float& v : d) v /= dl;
-        if (w.projectile.hitscan || !w.projectileId) {
+        // Los rayos (láser) también llegan al momento, salvo los que explotan
+        if (w.projectile.hitscan || !w.projectileId || (w.projectile.type == 4 && !w.projectile.explosionId)) {
             traceShot(from, d, w.projectile.range, kHookPlayerRef, w.formId, float(w.damage), float(w.critDamage),
                       w.critChanceMult, w.limbDamageMult, w.impactData);
             shotTrail(w, from, shotEnd_, kHookPlayerRef);

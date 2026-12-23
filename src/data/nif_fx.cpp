@@ -776,4 +776,43 @@ bool loadNifFx(const uint8_t* data, size_t size, const NifModel& model, NifFx& o
     return !out.empty();
 }
 
+std::vector<NifAddOn> nifAddOns(const uint8_t* data, size_t size, const NifModel& model) {
+    std::vector<NifAddOn> out;
+    NifFx none;
+    Parser p{data, {}, model, none, {}, {}, {}, {}, {}, true, {}};
+    if (!readNifBlocks(data, size, p.h)) return out;
+    for (size_t i = 0; i < model.nodes.size(); ++i) {
+        if (p.type(model.nodes[i].block) != "BSValueNode") continue;
+        Rd r = p.rd(model.nodes[i].block);
+        p.avObject(r, nullptr, nullptr);
+        for (int list = 0; list < 2; ++list) {  // hijos y efectos
+            const uint32_t n = r.u32();
+            r.skip(size_t(n) * 4);
+        }
+        const int32_t index = r.i32();
+        if (!r.bad) out.push_back({int(i), index});
+    }
+    return out;
+}
+
+void addFxAt(NifModel& model, NifFx& fx, int node, const NifModel& src, const NifFx& srcFx) {
+    const int base = int(model.nodes.size());
+    auto at = [&](int n) { return n < 0 ? node : base + n; };
+    for (const NifNode& n : src.nodes) {
+        NifNode q = n;
+        q.parent = at(n.parent);
+        q.world = model.nodes[size_t(q.parent)].world * q.local;
+        q.block = -1;
+        model.nodes.push_back(std::move(q));
+    }
+    for (FxNode n : srcFx.nodes) n.node = at(n.node), fx.nodes.push_back(std::move(n));
+    for (FxSystem s : srcFx.systems) {
+        s.node = at(s.node);
+        for (FxEmitter& e : s.emitters) if (e.node >= 0) e.node = at(e.node);
+        for (FxForce& f : s.forces) if (f.node >= 0) f.node = at(f.node);
+        for (FxPlane& p : s.planes) if (p.node >= 0) p.node = at(p.node);
+        fx.systems.push_back(std::move(s));
+    }
+}
+
 }  // namespace f3

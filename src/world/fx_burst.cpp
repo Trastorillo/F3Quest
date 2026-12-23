@@ -50,7 +50,26 @@ void aimMatrix(const float pos[3], const float dir[3], bool alongZ, float turn, 
 
 // ---------------------------------------------------------------- modelos
 
-BurstFx::BurstFx(const GameData& data) : data_(data) {
+BurstFx::AddOns BurstFx::addOnsOf(const EsmFile& esm) {
+    AddOns out;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    for (const Record& r : esm.records()) {
+        if (r.type != fourcc("ADDN")) continue;
+        subs.clear();
+        if (!esm.subRecords(r, subs, scratch)) continue;
+        int32_t index = -1;
+        std::string model;
+        for (const SubRecord& s : subs) {
+            if (s.type == fourcc("DATA") && s.size >= 4) std::memcpy(&index, s.data, 4);
+            else if (s.type == fourcc("MODL")) model.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+        }
+        if (index >= 0 && !model.empty()) out[index] = model;
+    }
+    return out;
+}
+
+BurstFx::BurstFx(const GameData& data, AddOns addOns) : data_(data), addOns_(std::move(addOns)) {
     scene.models.reserve(kMaxModels);  // SceneFx guarda punteros a los modelos
     models_.reserve(kMaxModels);
     slots_.reserve(kMaxSlots);
@@ -73,19 +92,35 @@ int BurstFx::want(const std::string& path) {
         it->second = int(models_.size());
         models_.emplace_back();
         models_.back().key = key;
-        if (!background) adopt(read(data_, it->second, key, wantImages, maxTexture, scene.textures));
+        if (!background) adopt(read(data_, addOns_, it->second, key, wantImages, maxTexture, scene.textures));
     }
     byPath_[path] = it->second;
     return it->second;
 }
 
-BurstFx::Read BurstFx::read(const GameData& data, int model, std::string key, bool images, int maxTexture, std::vector<std::string> have) {
+BurstFx::Read BurstFx::read(const GameData& data, const AddOns& addOns, int model, std::string key, bool images, int maxTexture, std::vector<std::string> have) {
     Read r;
     r.model = model;
     std::vector<uint8_t> bytes;
     if (!data.read(key, bytes) || !loadNif(bytes.data(), bytes.size(), r.nif, nullptr, true)) return r;
     auto fx = std::make_shared<NifFx>();
-    if (loadNifFx(bytes.data(), bytes.size(), r.nif, *fx, true)) r.nif.fx = fx;
+    loadNifFx(bytes.data(), bytes.size(), r.nif, *fx, true);
+    for (const NifAddOn& a : nifAddOns(bytes.data(), bytes.size(), r.nif)) {
+        const auto it = addOns.find(a.index);
+        std::vector<uint8_t> more;
+        NifModel part;
+        NifFx partFx;
+        if (it == addOns.end() || !data.read(withFolder(it->second, "meshes\\"), more) ||
+            !loadNif(more.data(), more.size(), part, nullptr, true) || !loadNifFx(more.data(), more.size(), part, partFx)) continue;
+        // En el juego un mismo sistema sirve a veinte emisores: aquí cada uno guarda sitio solo para los suyos
+        for (FxSystem& s : partFx.systems) {
+            float most = 0;
+            for (const FxEmitter& e : s.emitters) most += e.rate.valueOr(0, 0) * (e.life + e.lifeVar);
+            s.maxParticles = std::min(s.maxParticles, std::clamp(int(most) + 4, 8, 96));
+        }
+        addFxAt(r.nif, *fx, a.node, part, partFx);
+    }
+    if (!fx->empty()) r.nif.fx = fx;
     auto texture = [&](const std::string& path) {
         if (path.empty()) return -1;
         const std::string k = withFolder(path, "textures\\");
@@ -94,8 +129,9 @@ BurstFx::Read BurstFx::read(const GameData& data, int model, std::string key, bo
         return int(r.textures.size()) - 1;
     };
     for (NifShape& s : r.nif.shapes) {
-        // Las que deforman lo que hay detrás (refracción) no se pintan: habría que copiar la imagen a medio pintar
-        if (s.shaderFlags >= 0 && (s.shaderFlags & 0x18000)) s.indices.clear();
+        // Las que deforman lo que hay detrás (refracción) no se pintan: habría que copiar la imagen a medio pintar. Las que
+        // no traen textura son bultos de trabajo (OrderedAlphaBound)
+        if (s.diffuse.empty() || (s.shaderFlags >= 0 && (s.shaderFlags & 0x18000))) s.indices.clear();
         r.shapeTexture.push_back(s.indices.empty() ? -1 : texture(s.diffuse));
     }
     if (r.nif.fx) for (const FxSystem& s : r.nif.fx->systems) r.fxTexture.push_back(texture(s.texture));
@@ -161,7 +197,7 @@ void BurstFx::pump() {
         for (size_t i = 0; i < models_.size() && next < 0; ++i) if (models_[i].state == Model::kQueued) next = int(i);
         if (next >= 0) {
             models_[size_t(next)].state = Model::kReading;
-            job_ = std::async(std::launch::async, read, std::cref(data_), next, models_[size_t(next)].key, wantImages, maxTexture, scene.textures);
+            job_ = std::async(std::launch::async, read, std::cref(data_), std::cref(addOns_), next, models_[size_t(next)].key, wantImages, maxTexture, scene.textures);
         }
     }
     for (Model& m : models_)

@@ -1,7 +1,7 @@
 // Órdenes de f3info para los efectos que aparecen al momento (disparos, impactos, explosiones y sangre):
 //   f3info disparos <Data> inventario     qué modelos, luces, sonidos y marcas piden PROJ, EXPL, IPDS/IPCT, BPTD y EFSH, cuántos
 //                                         registros los usan y qué trae dentro cada modelo
-//   f3info disparos <Data> hoja <base> <modelo>[:segundos]...
+//   f3info disparos <Data> hoja <base> <modelo>[:segundos[,distancia]]...
 //                                         cada modelo solo, de lado, en varios momentos: <base>_<modelo>_<n>.png
 //   f3info disparos <Data> foto <celda> <base> [opciones]
 //                                         el combate de verdad en una celda interior, visto por el jugador: <base>_<n>.png
@@ -211,9 +211,13 @@ int sheet(int argc, char** argv) {
     for (int k = 0; k < 3; ++k) empty.ambientG[k] = 0.7f;
     for (int a = 5; a < argc; ++a) {
         std::string path = argv[a];
-        float seconds = 0;
-        if (const size_t c = path.rfind(':'); c != std::string::npos && c > 2) seconds = float(std::atof(path.c_str() + c + 1)), path.resize(c);
-        BurstFx b(gd);
+        float seconds = 0, away = 0;
+        if (const size_t c = path.rfind(':'); c != std::string::npos && c > 2) {
+            const std::vector<float> n = numbers(path.substr(c + 1));
+            seconds = n.empty() ? 0 : n[0], away = n.size() > 1 ? n[1] : 0;
+            path.resize(c);
+        }
+        BurstFx b(gd, BurstFx::addOnsOf(esm));
         b.wantImages = true;
         b.maxTexture = 512;
         const int model = b.want(path);
@@ -224,8 +228,8 @@ int sheet(int argc, char** argv) {
         b.launch(model, m, spec);
         const Placement& p = b.scene.placements[0];
         PreviewCamera cam;
-        const float d = std::clamp(p.radius * 1.2f, 25.0f, 700.0f);
-        cam.pos[0] = d, cam.pos[1] = std::clamp(p.center[1], -d, d) * 0.5f, cam.pos[2] = std::clamp(p.center[2], -d, d) * 0.5f;
+        const float d = away > 0 ? away : std::clamp(p.radius * 1.2f, 25.0f, 700.0f);
+        cam.pos[0] = d, cam.pos[1] = std::clamp(p.center[1], -d, d) * (away > 0 ? 0.0f : 0.5f), cam.pos[2] = std::clamp(p.center[2], -d, d) * (away > 0 ? 0.0f : 0.5f);
         cam.heading = -90 * kDeg;
         const float length = seconds > 0 ? seconds : b.modelLength(model);
         const std::string name = path.substr(path.find_last_of("\\/") + 1);
@@ -297,7 +301,7 @@ struct Stage {
 int photo(int argc, char** argv) {
     if (argc < 6) return 2;
     const std::string cell = argv[4], base = argv[5];
-    std::string gun = "WeapPistol10mm", who, boom;
+    std::string gun = "Weap10mmPistol", who, boom;
     std::vector<float> at, moments{0.02f, 0.1f, 0.3f, 1.0f}, apart;
     float yaw = 1e9f, pitch = 0, dist = 220;
     int shots = 1;
@@ -391,6 +395,16 @@ int photo(int argc, char** argv) {
     NifModel gm;
     loadHeldModel(gd, meshKey(ws.model), gm);
     const int pn = gm.findNode("ProjectileNode");
+    if (pn >= 0) {
+        // Muchas armas traen el cañón por X: se gira para que apunte a donde se mira
+        const float* n = gm.nodes[size_t(pn)].world.t;
+        if (std::fabs(n[0]) > std::fabs(n[1])) {
+            const float s = n[0] < 0 ? -1.0f : 1.0f;
+            float x[3], y[3];
+            std::memcpy(x, &gunM[0], sizeof(x)), std::memcpy(y, &gunM[4], sizeof(y));
+            for (int k = 0; k < 3; ++k) gunM[k] = y[k] * s, gunM[4 + k] = -x[k] * s;
+        }
+    }
     for (int k = 0; k < 3; ++k) {
         in.muzzle[k] = in.grip[k] + in.aim[k] * 25;
         if (pn >= 0) {

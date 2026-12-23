@@ -579,7 +579,7 @@ private:
     std::set<uint32_t> wantedFx_;        // armas, impactos, explosiones y cuerpos cuyos modelos ya se han pedido
     struct GunPoints { bool known = false, has = false; float muzzle[3] = {0, 0, 0}, axis[3] = {0, 1, 0}; };
     std::map<std::string, GunPoints> gunPoints_;
-    struct Spout { BurstFx::Handle burst = 0; uint32_t ref = 0; std::string node; const ImpactInfo* info = nullptr; float drip = 0; };
+    struct Spout { BurstFx::Handle burst = 0; uint32_t ref = 0; std::string node; const ImpactInfo* info = nullptr; const float* offset; float drip = 0; };
     std::vector<Spout> spouts_;
     std::vector<NifXform> spoutPose_;
     std::map<uint32_t, ImpactMaterial> bodyMaterials_;  // por BPTD

@@ -67,6 +67,7 @@ std::shared_ptr<const BodyPartData> readBodyParts(const EsmFile& esm, uint32_t i
             cur->explodeExplosion = rd32(d + 16);
             cur->severDebris = rd32(d + 32);
             cur->severExplosion = rd32(d + 36);
+            std::memcpy(cur->gorePos, d + 44, 12);
             cur->severImpact = rd32(d + 68);
             cur->explodeImpact = rd32(d + 72);
         }

@@ -170,12 +170,23 @@ void CombatWorld::showProjectile(Projectile& p) {
     float m[16];
     aimMatrix(p.pos, p.vel, false, 0, m);
     if (p.burst) { bursts_.move(p.burst, m); return; }
+    WeaponStats w;
+    readWeapon(esm_, p.weapon, w);
+    if (w.projectile.type == 4) {
+        // Un rayo que explota: se ve entero desde el principio, hasta donde va a dar
+        const float speed = std::max(len3(p.vel), 1.0f), d[3] = {p.vel[0] / speed, p.vel[1] / speed, p.vel[2] / speed};
+        CollisionWorld::RayHit h;
+        const float far = rayWorld(p.pos, d, 8000, h) ? h.t : 8000;
+        const float to[3] = {p.pos[0] + d[0] * far, p.pos[1] + d[1] * far, p.pos[2] + d[2] * far};
+        shotTrail(w, p.pos, to, p.owner);
+        p.model.clear();
+        return;
+    }
     BurstSpec s;
     s.loop = true;
     p.burst = bursts_.launch(bursts_.want(p.model), m, s);  // 0 si aún no se ha leído: lo pinta heldWeapons
     if (!p.burst) return;
-    if (WeaponStats w; readWeapon(esm_, p.weapon, w))
-        if (const PointLight* l = lightInfo(w.projectile.light)) bursts_.light(*l, 60, 0, p.burst);
+    if (const PointLight* l = lightInfo(w.projectile.light)) bursts_.light(*l, 60, 0, p.burst);
 }
 
 // ------------------------------------------------------------------ impactos y marcas
@@ -273,7 +284,7 @@ void CombatWorld::spout(const Combatant& c, const BodyPartDef& part, uint32_t im
     s.hold = std::max(info.duration, 0.1f);
     const auto h = bursts_.launch(bursts_.want(info.model), m, s);
     if (spouts_.size() >= 8) spouts_.erase(spouts_.begin());
-    spouts_.push_back({h, c.ref, part.node, &info, 0.25f});
+    spouts_.push_back({h, c.ref, part.node, &info, part.gorePos, 0.25f});
 }
 
 void CombatWorld::cutLimb(uint32_t ref, int limb) {
@@ -295,7 +306,7 @@ void CombatWorld::updateBursts(float dt) {
         aimMatrix(pos, dir, false, 0, m);
         return true;
     });
-    // Los chorros, con el hueso cortado: hacia fuera del cuerpo
+    // Los chorros, con el hueso cortado
     for (size_t i = 0; i < spouts_.size();) {
         Spout& s = spouts_[i];
         const Combatant* c = combatant(s.ref);
@@ -309,11 +320,17 @@ void CombatWorld::updateBursts(float dt) {
         const int n = rig->skeleton->findNode(s.node);
         if (n >= 0) {
             const float* pm = c->scene->placements[size_t(c->placement)].m;
-            float at[3], from[3] = {c->pos[0], c->pos[1], c->pos[2]};
-            xform(pm, spoutPose_[size_t(n)].t, at);
-            if (const int up = rig->skeleton->nodes[size_t(n)].parent; up >= 0) xform(pm, spoutPose_[size_t(up)].t, from);
-            float d[3] = {at[0] - from[0], at[1] - from[1], at[2] - from[2]}, m[16];
-            aimMatrix(at, d, true, 0, m);
+            // Los chorros salen por X, que es hacia donde van los huesos: va con los ejes del hueso
+            const NifXform& b = spoutPose_[size_t(n)];
+            float local[3], at[3], m[16] = {};
+            b.apply(s.offset, local);
+            xform(pm, local, at);
+            for (int col = 0; col < 3; ++col) {
+                const float axis[3] = {b.r[col], b.r[3 + col], b.r[6 + col]};
+                for (int k = 0; k < 3; ++k) m[col * 4 + k] = pm[k] * axis[0] + pm[4 + k] * axis[1] + pm[8 + k] * axis[2];
+            }
+            std::memcpy(&m[12], at, sizeof(at));
+            m[15] = 1;
             bursts_.move(s.burst, m);
             // Y salpica el suelo de debajo
             if (drips && (s.drip -= dt) <= 0 && s.info) {

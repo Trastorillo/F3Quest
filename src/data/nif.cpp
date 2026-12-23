@@ -684,7 +684,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         if (b < 0 || uint32_t(b) >= numBlocks || visited[b]) return;
         visited[b] = true;
         const std::string& t = typeOf(b);
-        bool isNode = endsWith(t, "Node");
+        bool isNode = endsWith(t, "Node") || t == "BSMasterParticleSystem";
         // BSSegmentedTriShape (bloques de LOD lejano) es un NiTriShape con una lista de segmentos al final
         bool isGeom = t == "NiTriShape" || t == "NiTriStrips" || t == "BSSegmentedTriShape";
         if (!isNode && !isGeom) return;

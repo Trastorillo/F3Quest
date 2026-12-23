@@ -37,7 +37,9 @@ public:
     static constexpr int kMaxLights = 3;
     using Handle = uint32_t;                 // 0: ninguno
 
-    explicit BurstFx(const GameData& data);
+    using AddOns = std::map<int, std::string>;  // índice de ADDN -> modelo
+    static AddOns addOnsOf(const EsmFile& esm);
+    BurstFx(const GameData& data, AddOns addOns);
     ~BurstFx();
 
     // Pide un modelo (ruta del ESM). Devuelve su número, que vale para launch; -1 si no cabe o la ruta está vacía
@@ -109,7 +111,7 @@ private:
     struct Pending { int model = -1; float m[16]; BurstSpec spec; float age = 0; };
     struct Flash { PointLight light; float hold = 0, fade = 0, age = 0; Handle follow = 0; bool on = false; };
 
-    static Read read(const GameData& data, int model, std::string key, bool images, int maxTexture, std::vector<std::string> have);
+    static Read read(const GameData& data, const AddOns& addOns, int model, std::string key, bool images, int maxTexture, std::vector<std::string> have);
     void adopt(Read r);
     void pump();
     void ready(Model& m);
@@ -119,6 +121,7 @@ private:
     void end(int slot);
 
     const GameData& data_;
+    const AddOns addOns_;
     std::vector<Model> models_;
     std::unordered_map<std::string, int> byPath_;  // tal como viene en el ESM
     std::unordered_map<std::string, int> byKey_;
