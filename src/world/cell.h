@@ -139,6 +139,9 @@ struct CellScene {
 
 class CollisionWorld;
 
+// Color, radio e intensidad de una luz (LIGH); la posición la pone quien la usa. false si no lo es
+bool lightOf(const EsmFile& esm, uint32_t ligh, PointLight& out);
+
 // Un tipo de agua (WATR): lo que pasa al beberla (XNAM, un hechizo: el del Potomac, WaterHeal4Bad, da 20 de
 // salud y 10 rads) y si hace daño (FNAM 0x01). Se lee una vez por tipo.
 struct WaterKind {

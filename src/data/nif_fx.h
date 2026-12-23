@@ -126,10 +126,13 @@ struct NifFx {
     std::vector<FxSystem> systems;
     std::vector<std::string> skipped;  // diagnóstico: bloques de efectos que no se entienden
     bool empty() const { return nodes.empty() && shapes.empty() && systems.empty(); }
+    float length = 0;                  // lo que dura (s), si se ha leído para lanzarlo una vez; 0: no tiene fin
     bool needsEye() const { for (const FxNode& n : nodes) if (n.billboard >= 0) return true; return false; }
 };
 
 // model: el mismo fichero ya leído con loadNif. false si no trae ningún efecto.
-bool loadNifFx(const uint8_t* data, size_t size, const NifModel& model, NifFx& out);
+// once: el efecto aparece de golpe y se va (fogonazo, impacto, explosión). Valen también los controladores que el juego
+// arranca al ponerlo (los de una sola pasada) y la secuencia de las explosiones, «SpecialIdle_AreaEffect».
+bool loadNifFx(const uint8_t* data, size_t size, const NifModel& model, NifFx& out, bool once = false);
 
 }  // namespace f3
