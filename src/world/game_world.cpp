@@ -2845,9 +2845,10 @@ void GameWorld::runPackages(float dt) {
                 uint32_t to = p->target ? p->target : QuestRuntime::kPlayerRef;
                 RefState* tr = ref(to);
                 if (!tr || !tr->enabled || !sameSpace(*tr, *a)) break;
-                float tx = tr->pos[0] - a->pos[0], ty = tr->pos[1] - a->pos[1];
+                // Con la altura, como el original: si no, hablaban al jugador desde el piso de arriba
+                float tx = tr->pos[0] - a->pos[0], ty = tr->pos[1] - a->pos[1], tz = tr->pos[2] - a->pos[2];
                 float reach = std::max(150.0f, std::min(p->targetDist, 400.0f));
-                if (tx * tx + ty * ty > reach * reach) break;
+                if (tx * tx + ty * ty + tz * tz > reach * reach) break;
                 // Al jugador: cuando nadie le esté hablando (lo que digan otros entre ellos, Cromwell predicando, no cuenta)
                 if (to == QuestRuntime::kPlayerRef &&
                     (menuOpen() || conversation_ || std::any_of(talks_.begin(), talks_.end(), [](const Talk& k) {
