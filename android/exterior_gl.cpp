@@ -1322,7 +1322,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
                           const std::vector<f3::FxShapeState>* states = nullptr) {
         for (const Shape& g : m.shapes) {
             if (g.blend != blendPass) continue;
-            const f3::FxShapeState* st = states && g.shape >= 0 ? &(*states)[size_t(g.shape)] : nullptr;
+            const f3::FxShapeState* st = states && g.shape >= 0 && size_t(g.shape) < states->size() ? &(*states)[size_t(g.shape)] : nullptr;
             if (st && st->hidden) continue;
             fxu_.set(g.fx, st);
             if (g.skinned) {
@@ -2029,7 +2029,7 @@ void ExteriorView::updateSky(float dt) {
         uint32_t loop = 0;
         if (const f3::WeatherDef* w = sky_.weather(st.weather))
             for (const auto& snd : w->sounds)
-                if (snd.type != 3) { loop = snd.sound; break; }  // el trueno va suelto (sin hacer aún)
+                if (snd.type != 3) { loop = snd.sound; break; }  // 3 sería un trueno: ningún tiempo del juego ni de sus DLC trae uno
         f3a::sky(st.hour, st.classification, loop);
     }
     if (frames_ % 800 == 400) {

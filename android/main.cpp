@@ -3222,7 +3222,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
             const std::vector<f3::FxShapeState>* states = fx.shapes(int(&p - placements.data()));
             for (const GpuShape& g : shapes) {
                 if (g.blend != (pass == 1)) continue;
-                const f3::FxShapeState* st = states ? &(*states)[size_t(g.shape)] : nullptr;
+                const f3::FxShapeState* st = states && size_t(g.shape) < states->size() ? &(*states)[size_t(g.shape)] : nullptr;
                 if (st && st->hidden) continue;
                 app.fxUniforms.set(g.fx, st);
                 const f3::NifXform* delta = deltas && size_t(g.shape) < deltas->size() ? &(*deltas)[size_t(g.shape)]
