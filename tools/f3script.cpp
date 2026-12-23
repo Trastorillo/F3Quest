@@ -772,17 +772,20 @@ public:
             if (when < 0 || t < when || !pl) continue;
             when = -1;
             const float* m = pl->m;
-            if (!views_.count(ref)) {
+            const std::string key = file.substr(0, file.find_last_of("123456") - 1);
+            if (!views_.count(key)) {
                 float best = -1;
                 for (int k = 0; k < 12; ++k) {
                     const float a = world->yawOf(ref) + 0.9f + float(k) * 0.5236f, o[3] = {m[12], m[13], m[14] + 80};
                     const float d[3] = {std::sin(a), std::cos(a), 0};
                     CollisionWorld::RayHit h;
-                    const float room = cw_->raycast(o, d, 190, h) ? h.t - 15 : 175;
-                    if (room > best + 20) best = room, views_[ref] = {o[0] + d[0] * room, o[1] + d[1] * room, o[2], a + 3.14159f};
+                    float room = cw_->raycast(o, d, 190, h) ? h.t - 15 : 175;
+                    const float low[3] = {o[0], o[1], o[2] - 18};  // que no se cuele por encima de una barra
+                    if (cw_->raycast(low, d, 190, h)) room = std::min(room, h.t - 15);
+                    if (room > best + 20) best = room, views_[key] = {o[0] + d[0] * room, o[1] + d[1] * room, o[2], a + 3.14159f};
                 }
             }
-            const std::array<float, 4>& v = views_[ref];
+            const std::array<float, 4>& v = views_[key];
             photo(t, idles, v.data(), v[3], file);
         }
     }
@@ -831,7 +834,7 @@ private:
     std::vector<Shot> shots_;
     std::map<std::string, uint32_t> sitter_;
     std::set<std::string> left_;
-    std::map<uint32_t, std::array<float, 4>> views_;
+    std::map<std::string, std::array<float, 4>> views_;  // una por mueble
     std::map<uint32_t, float> standing_;
     int standingSeats_ = 0;
     HeadLook heads_;
