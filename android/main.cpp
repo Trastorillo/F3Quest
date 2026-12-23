@@ -2397,6 +2397,7 @@ Mat4 xformMatrix(const f3::NifXform& x) {
 void updatePipPanel(App& app, bool forearmValid, const Mat4& forearmStage, bool rightValid, const float rightHand[16],
                     float dt) {
     if (forearmValid && app.body && app.body->screenValid) {
+        pipboyFit(app.pip, app.body->pipboyPivot, f3::PipboySize::value);
         // Por defecto, en la pantalla del modelo
         pipboySetDefault(app.pip, app.body->screenPanel);
         pipboySetScreen(app.pip, app.body.get(), app.body->screenMesh);
@@ -3582,6 +3583,16 @@ void android_main(android_app* a) {
         LOGE("no se pudo iniciar OpenXR");
         ANativeActivity_finish(a->activity);
     } else {
+        // Tamaño del Pip-Boy: un número (1.3) en "tamano_pipboy", en Android/data/io.f3quest/files (world/player_body.h)
+        if (const char* ext = a->activity->externalDataPath) {
+            char text[32] = "";
+            if (FILE* f = std::fopen((std::string(ext) + "/tamano_pipboy").c_str(), "rb")) {
+                text[std::fread(text, 1, sizeof(text) - 1, f)] = 0;
+                std::fclose(f);
+            }
+            f3::PipboySize::value = f3::PipboySize::parse(text);
+            LOGI("tamaño del Pip-Boy: %.2f", f3::PipboySize::value);
+        }
         pipboyLoad(app.pip, std::string(a->activity->internalDataPath ? a->activity->internalDataPath : "") +
                                 "/pipboy_panel2.txt");  // pipboy_panel.txt era del panel plano: con la malla no casa
         connectGame(app);

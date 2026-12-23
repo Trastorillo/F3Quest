@@ -4,6 +4,8 @@
 // de pie). Cada una parte de un brazo de verdad (hombro, codo y muñeca) del que se saca dónde y cómo estaría el mando;
 // se posa el cuerpo solo con el mando y se mide qué parte de la pantalla se ve desde los ojos, cuánto mira hacia ellos,
 // cuánto se tuerce el texto y lo que se aparta el codo del de verdad. Con salida, un PNG por postura desde los ojos.
+// Con las opciones --tamano=1.3 (PipboySize), --ropa=EDID, --arma=EDID, y "medidas" en vez de "posturas": tamaño del
+// Pip-Boy, del brazo y de la manga en el espacio del antebrazo.
 // f3info pipboy <carpeta Data> continuo: levantar y bajar el brazo, y miles de posturas con un cambio mínimo del mando:
 // el codo no puede dar saltos.
 #include <algorithm>
@@ -165,6 +167,7 @@ struct RealArm {
     float eyeHeight = 175;
     float leanY = 6, leanZ = -4;  // al mirar abajo los ojos avanzan y bajan; los hombros no
     bool look = true;    // se está mirando el Pip-Boy
+    V right{24, 34, -52};  // agarre del mando derecho
 };
 const RealArm kArms[] = {
     {"sentado_pecho", {2, 30, -30}, {-1, -0.2f, -0.7f}},
@@ -184,6 +187,8 @@ const RealArm kArms[] = {
     {"reposo_sentado", {-16, 30, -58}, {-0.5f, -0.8f, -0.8f}, 60, 0, 0, 175, 0, 0, false},
     {"reposo_depie", {-24, 8, -78}, {-0.3f, -1, 0}, 90, 0, 0, 168, 0, 0, false},
     {"apuntar_frente", {-10, 48, -26}, {-0.6f, -0.2f, -1}, 80, 0, 0, 175, 0, 0, false},
+    {"sujetar_arma", {-2, 44, -26}, {-0.6f, -0.2f, -1}, 100, 0, 0, 175, 0, 0, false, {8, 36, -26}},
+    {"codo_muy_doblado", {0, 18, -24}, {-0.8f, -0.1f, -1}},
 };
 
 struct ArmTruth {
@@ -223,7 +228,7 @@ ArmTruth realArm(const RealArm& a, const PlayerBody& b, const M& wristRel) {
     std::memcpy(in.handPos[0], &pos, sizeof(in.handPos[0]));
     std::memcpy(in.handRot[0], grip.r, sizeof(in.handRot[0]));
     const float fist[9] = {1, 0, 0, 0, 0, -1, 0, 1, 0};
-    const V right = head + V{24, 34, -52} * kCm;
+    const V right = head + a.right * kCm;
     std::memcpy(in.handPos[1], &right, sizeof(in.handPos[1]));
     std::memcpy(in.handRot[1], fist, sizeof(fist));
     return t;
@@ -335,12 +340,108 @@ Seen look(const PlayerBody& b, const NifModel& posed, const NifXform& fore, V ey
     return s;
 }
 
+// Cuánto se mete el Pip-Boy en lo demás: longitud (cm) de las líneas donde sus triángulos cortan a los de cada parte
+struct Cross {
+    float hand = 0, sleeve = 0, upper = 0, trunk = 0, right = 0, weapon = 0;
+};
+Cross crossing(const PlayerBody& b, const NifModel& posed, const std::vector<int>& which) {
+    struct Tri { V p[3]; Box box; float Cross::*part; };
+    auto tri = [](const NifShape& s, size_t t, float Cross::*part) {
+        Tri o;
+        o.part = part;
+        for (size_t j = 0; j < 3; ++j) o.p[j] = vec(&s.positions[s.indices[t + j] * 3u]), o.box.add(&s.positions[s.indices[t + j] * 3u]);
+        return o;
+    };
+    std::vector<Tri> pip, rest;
+    Box all;
+    for (size_t i = 0; i < posed.shapes.size(); ++i) {
+        const NifShape& s = posed.shapes[i];
+        const NifShape* o = which[i] >= 0 ? &b.model.shapes[size_t(which[i])] : nullptr;
+        const bool isPip = o && pipboyShape(b, *o);
+        if (isPip && (isScreenLayer(s) || s.name.rfind("PipBoyArm", 0) != 0)) continue;
+        for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
+            float Cross::*part = &Cross::weapon;
+            if (o && !isPip) {
+                const size_t v = s.indices[t] * 4u;
+                size_t best = 0;
+                for (size_t k = 1; k < 4; ++k) if (o->skin.vWeight[v + k] > o->skin.vWeight[v + best]) best = k;
+                const int n = o->skin.node[o->skin.vBone[v + best]];
+                const std::string nm = n >= 0 ? b.rig.skeleton->nodes[size_t(n)].name : "";
+                auto has = [&](const char* w) { return nm.find(w) != std::string::npos; };
+                part = has(" R ") && !has("Thigh") && !has("Calf") && !has("Foot") ? &Cross::right : has(" L Hand") || has(" L Finger") || has(" L Thumb") ? &Cross::hand
+                       : has(" L Fore") ? &Cross::sleeve : has(" L Up") || has("LUp") ? &Cross::upper : &Cross::trunk;
+            }
+            Tri x = tri(s, t, part);
+            if (isPip) for (const V& p : x.p) all.add(&p.x);
+            (isPip ? pip : rest).push_back(x);
+        }
+    }
+    auto apart = [](const Box& a, const Box& c) { for (int k = 0; k < 3; ++k) if (a.lo[k] > c.hi[k] || c.lo[k] > a.hi[k]) return true; return false; };
+    // Puntos donde las aristas de a atraviesan c
+    auto hits = [](const Tri& a, const Tri& c, std::vector<V>& out) {
+        const V e1 = c.p[1] - c.p[0], e2 = c.p[2] - c.p[0];
+        for (int j = 0; j < 3; ++j) {
+            const V d = a.p[(j + 1) % 3] - a.p[j], p = cross(d, e2), o = a.p[j] - c.p[0], q = cross(o, e1);
+            const float det = dot(e1, p);
+            if (std::fabs(det) < 1e-9f) continue;
+            const float u = dot(o, p) / det, v = dot(d, q) / det, k = dot(e2, q) / det;
+            if (u >= 0 && v >= 0 && u + v <= 1 && k >= 0 && k <= 1) out.push_back(a.p[j] + d * k);
+        }
+    };
+    Cross r;
+    for (const Tri& c : rest) {
+        if (apart(c.box, all)) continue;
+        for (const Tri& a : pip) {
+            if (apart(a.box, c.box)) continue;
+            std::vector<V> pts;
+            hits(a, c, pts), hits(c, a, pts);
+            float l = 0;
+            for (size_t i = 1; i < pts.size(); ++i) l = std::max(l, len(pts[i] - pts[0]));
+            r.*c.part += l / kCm;
+        }
+    }
+    return r;
+}
+
+// Añade el arma de la mano derecha, colocada con su nodo
+void addWeapon(const PlayerBody& b, const std::vector<NifXform>& world, NifModel& posed, std::vector<int>& which) {
+    if (!b.hasWeapon()) return;
+    const NifXform& wx = world[size_t(b.weaponBone)];
+    for (NifShape sh : b.weapon.shapes) {
+        for (size_t v = 0; v + 2 < sh.positions.size(); v += 3) {
+            float o[3];
+            wx.apply(&sh.positions[v], o);
+            std::memcpy(&sh.positions[v], o, sizeof(o));
+        }
+        for (size_t v = 0; v + 2 < sh.normals.size(); v += 3) {
+            float o[3];
+            wx.applyDir(&sh.normals[v], o);
+            std::memcpy(&sh.normals[v], o, sizeof(o));
+        }
+        sh.skinned = false;
+        posed.shapes.push_back(std::move(sh));
+        which.push_back(-1);
+    }
+}
+
+// Cómo se monta el cuerpo en las pruebas: con el mono, o con lo que diga --ropa, y el arma de --arma
+struct Wear {
+    std::vector<uint32_t> outfit;
+    bool custom = false;
+    std::string weapon;
+    bool build(const EsmFile& esm, const GameData& gd, PlayerBody& b, std::string* err) const {
+        if (!(custom ? buildPlayerBody(esm, gd, b, outfit, err, true) : buildPlayerBody(esm, gd, b, err))) return false;
+        if (!weapon.empty() && !loadPlayerWeapon(esm, gd, weapon, b, err)) std::printf("arma: %s\n", err->c_str());
+        return true;
+    }
+};
+
 // menuRgb: imagen de 384 × 256 o de 1008 × 720 (RGB sin cabecera; panel de texto o página del Pip-Boy) que se pone en la pantalla como el menú de las gafas
-int postures(const EsmFile& esm, const GameData& gd, const std::string& out, const std::string& menuRgb) {
+int postures(const EsmFile& esm, const GameData& gd, const Wear& wear, const std::string& out, const std::string& menuRgb) {
     PlayerBody b;
     std::string err;
     M rel;
-    if (!buildPlayerBody(esm, gd, b, &err) || !b.screenValid) { std::printf("cuerpo: %s\n", err.c_str()); return 1; }
+    if (!wear.build(esm, gd, b, &err) || !b.screenValid) { std::printf("cuerpo: %s\n", err.c_str()); return 1; }
     loadPlayerLocomotion(gd, b, &err);
     if (!gazeWrist(gd, rel)) { std::printf("falta pipboy.kf\n"); return 1; }
     std::vector<Image> imgs(b.textures.size());
@@ -356,7 +457,13 @@ int postures(const EsmFile& esm, const GameData& gd, const std::string& out, con
             for (auto [r, at] : {std::pair<float*, size_t>{x, 0}, {y, 1}, {u, 3}, {v, 4}})
                 r[0] = std::min(r[0], b.screenMesh[i + at]), r[1] = std::max(r[1], b.screenMesh[i + at]);
         const float k = std::sqrt(b.screenPanel[0] * b.screenPanel[0] + b.screenPanel[1] * b.screenPanel[1] + b.screenPanel[2] * b.screenPanel[2]) / kCm;
-        std::printf("menú: %.1f x %.1f cm (antes, plano: %.1f x %.1f)\n", (x[1] - x[0]) / (u[1] - u[0]) * k, (y[1] - y[0]) / (v[1] - v[0]) * k, 1.5f * k, k);
+        // Letra pequeña del menú del Pip-Boy: 720 líneas de alto, y sus mayúsculas, kCaps
+        constexpr float kCaps = 22;  // medido en la página de armas
+        const float high = (y[1] - y[0]) / (v[1] - v[0]) * k, px = high / 720;
+        std::printf("mayúsculas de la letra pequeña: %.2f mm;", px * kCaps * 10);
+        for (float d : {30.0f, 40.0f}) std::printf(" a %.0f cm, %.1f' y la página a %.0f píxeles por grado;", d, 2 * std::atan(px * kCaps / 2 / d) * kDeg * 60, 1 / (std::atan(px / d) * kDeg));
+        std::printf("\n");
+        std::printf("menú: %.1f x %.1f cm (plano: %.1f x %.1f)\n", (x[1] - x[0]) / (u[1] - u[0]) * k, (y[1] - y[0]) / (v[1] - v[0]) * k, 1.5f * k, k);
     }
     Image menu;
     if (FILE* f = menuRgb.empty() ? nullptr : std::fopen(menuRgb.c_str(), "rb")) {
@@ -376,15 +483,19 @@ int postures(const EsmFile& esm, const GameData& gd, const std::string& out, con
         std::fclose(f);
     }
     std::printf("%-20s %8s %7s %7s %6s | %9s %9s %s\n", "postura", "se ve", "ángulo", "texto", "cm", "codo cm", "antebr.", "codo (cm desde los ojos)");
+    Cross worst;
     // "texto" del brazo de verdad: lo que se torcería la pantalla solo por cómo la sujeta el jugador
     for (const RealArm& a : kArms) {
         const ArmTruth t = realArm(a, b, rel);
         BodyPoseState st;
         st.standEye = a.eyeHeight * kCm;
         std::vector<NifXform> world;
-        posePlayerBody(b, st, t.in, 0, world);
+        BodyPoseInput in = t.in;
+        in.weaponDrawn = b.hasWeapon();
+        posePlayerBody(b, st, in, 0, world);
         std::vector<int> which;
         NifModel posed = skinBody(b, world, which);
+        if (in.weaponDrawn) addWeapon(b, world, posed, which);
         const NifXform& fx = world[size_t(b.fore[0])];
         const Seen s = look(b, posed, fx, t.eye);
         const V E = vec(fx.t), W = vec(world[size_t(b.hand[0])].t);
@@ -395,6 +506,9 @@ int postures(const EsmFile& esm, const GameData& gd, const std::string& out, con
         const V re = (t.elbow - t.eye) * (1 / kCm);
         std::printf("%-20s %6.0f %% %6.0fº %6.0fº (real %3.0fº, codo %3.0f %3.0f %3.0f) %6.0f | %9.1f %8.0fº (%.0f %.0f %.0f), muñeca a %.1f cm del mando%s\n", a.name, s.visible * 100, s.angle, s.tilt, realTilt, re.x, re.y, re.z,
                     s.distance, len(E - t.elbow) / kCm, dirErr, e.x, e.y, e.z, len(W - t.wrist) / kCm, a.look ? "" : "  (sin mirar)");
+        const Cross x = crossing(b, posed, which);
+        std::printf("    corta (cm de línea): mano %.1f, manga %.1f, brazo %.1f, tronco y piernas %.1f, brazo derecho %.1f, arma %.1f\n", x.hand, x.sleeve, x.upper, x.trunk, x.right, x.weapon);
+        for (float Cross::*m : {&Cross::hand, &Cross::sleeve, &Cross::upper, &Cross::trunk, &Cross::right, &Cross::weapon}) worst.*m = std::max(worst.*m, x.*m);
         if (std::getenv("PIP_DEBUG")) {
             const V S = vec(world[size_t(b.upper[0])].t), cl = vec(world[size_t(b.rig.skeleton->nodes[size_t(b.upper[0])].parent)].t), hs = (S - t.eye) * (1 / kCm), cs = (cl - t.eye) * (1 / kCm);
             std::printf("    hombro (%.0f %.0f %.0f) clavícula %s (%.0f %.0f %.0f), brazo %.1f + %.1f cm, hombro-muñeca %.1f; escala %.2f\n", hs.x, hs.y, hs.z,
@@ -403,7 +517,8 @@ int postures(const EsmFile& esm, const GameData& gd, const std::string& out, con
         if (out.empty()) continue;
         CellScene sc;
         std::vector<int> tex;
-        for (int i : which) tex.push_back(b.shapeTexture[size_t(i)]);
+        size_t rigid = 0;
+        for (int i : which) tex.push_back(i >= 0 ? b.shapeTexture[size_t(i)] : b.weaponTexture[rigid++]);
         sc.models.push_back(std::move(posed));
         sc.shapeTexture.push_back(tex);
         sc.modelRig.push_back(-1);
@@ -413,7 +528,7 @@ int postures(const EsmFile& esm, const GameData& gd, const std::string& out, con
             // Con el menú abierto no se pinta el brillo (como drawBody)
             NifModel& pm = sc.models[0];
             for (size_t i = pm.shapes.size(); i-- > 0;)
-                if (b.glow[size_t(which[i])]) pm.shapes.erase(pm.shapes.begin() + long(i)), sc.shapeTexture[0].erase(sc.shapeTexture[0].begin() + long(i));
+                if (which[i] >= 0 && b.glow[size_t(which[i])]) pm.shapes.erase(pm.shapes.begin() + long(i)), sc.shapeTexture[0].erase(sc.shapeTexture[0].begin() + long(i));
             std::vector<float> quad = {-.75f, -.5f, 0, 0, 1, .75f, -.5f, 0, 1, 1, .75f, .5f, 0, 1, 0, -.75f, -.5f, 0, 0, 1, .75f, .5f, 0, 1, 0, -.75f, .5f, 0, 0, 0};
             const std::vector<float>& mesh = b.screenMesh.empty() || std::getenv("PIP_PLANO") ? quad : b.screenMesh;
             NifShape sh;
@@ -450,6 +565,61 @@ int postures(const EsmFile& esm, const GameData& gd, const std::string& out, con
         cam.pitch = std::asin(f.z);
         cam.fovDeg = 80;
         renderPreview(sc, all, cam, 800, 800, out + "_" + a.name + ".png");
+        // Y el codo de cerca, desde la izquierda y arriba: si se mete en el brazo
+        const V from = t.eye + V{-38, 22, 0} * kCm, to = norm(E * 0.6f + W * 0.4f - from);
+        std::memcpy(cam.pos, &from, sizeof(cam.pos));
+        cam.heading = std::atan2(to.x, to.y);
+        cam.pitch = std::asin(to.z);
+        cam.fovDeg = 50;
+        renderPreview(sc, all, cam, 600, 600, out + "_" + a.name + "_codo.png");
+    }
+    std::printf("lo peor: mano %.1f, manga %.1f, brazo %.1f, tronco y piernas %.1f, brazo derecho %.1f, arma %.1f\n", worst.hand, worst.sleeve, worst.upper, worst.trunk, worst.right, worst.weapon);
+    return 0;
+}
+
+// Pip-Boy y brazo en el espacio del hueso del antebrazo (X hacia la mano), en cm y en rodajas a lo largo de X
+int measures(const EsmFile& esm, const GameData& gd, const Wear& wear) {
+    std::printf("tamaño %.2f; lo que daría el fichero con:", PipboySize::value);
+    for (const char* t : {"", "1.3", " 1,45\r\n", "1", "0", "-2", "hola", "9", "0.1", "nan"}) std::printf(" «%s» %.2f;", std::strcmp(t, " 1,45\r\n") ? t : "1,45", PipboySize::parse(t));
+    std::printf("\n");
+    PlayerBody b;
+    std::string err;
+    if (!wear.build(esm, gd, b, &err)) { std::printf("cuerpo: %s\n", err.c_str()); return 1; }
+    std::vector<NifXform> rest;
+    rigWorld(b.rig, 0, rest);
+    const NifXform inv = rest[size_t(b.fore[0])].inverse();
+    std::vector<int> which;
+    NifModel posed = skinBody(b, rest, which);
+    float h[3];
+    inv.apply(rest[size_t(b.hand[0])].t, h);
+    std::printf("muñeca en X = %.1f cm; pantalla %.1f x %.1f cm, centro (%.1f %.1f %.1f)\n", h[0] / kCm, b.screenW / kCm, b.screenH / kCm, b.screenCenter[0] / kCm, b.screenCenter[1] / kCm, b.screenCenter[2] / kCm);
+    std::map<int, Box> slice[2];
+    for (size_t i = 0; i < posed.shapes.size(); ++i) {
+        const NifShape& orig = b.model.shapes[size_t(which[i])];
+        const bool pip = pipboyShape(b, orig);
+        Box all;
+        for (size_t v = 0; v * 3 < posed.shapes[i].positions.size(); ++v) {
+            float p[3];
+            inv.apply(&posed.shapes[i].positions[v * 3], p);
+            if (!pip) {  // solo lo que mueve sobre todo el brazo izquierdo
+                float w = 0;
+                for (size_t k = 0; k < 4; ++k) {
+                    const int n = orig.skin.node[orig.skin.vBone[v * 4 + k]];
+                    if (n >= 0 && b.rig.skeleton->nodes[size_t(n)].name.find(" L ") != std::string::npos) w += orig.skin.vWeight[v * 4 + k];
+                }
+                if (w < 0.5f || p[0] < -8 || p[0] > 40) continue;
+            }
+            for (float& c : p) c /= kCm;
+            all.add(p);
+            slice[pip][int(std::floor(p[0] / 2)) * 2].add(p);
+        }
+        if (all.lo[0] < 1e29f)
+            std::printf("  %s %-28s X %5.1f..%5.1f  Y %5.1f..%5.1f  Z %5.1f..%5.1f  %s\n", pip ? "PIP  " : "brazo", orig.name.c_str(), all.lo[0], all.hi[0], all.lo[1], all.hi[1], all.lo[2], all.hi[2], orig.diffuse.c_str());
+    }
+    for (const auto& [x, s] : slice[0]) {
+        std::printf("  X %3d: brazo Y %5.1f..%5.1f Z %5.1f..%5.1f", x, s.lo[1], s.hi[1], s.lo[2], s.hi[2]);
+        if (const auto it = slice[1].find(x); it != slice[1].end()) std::printf("   Pip-Boy Y %5.1f..%5.1f Z %5.1f..%5.1f", it->second.lo[1], it->second.hi[1], it->second.lo[2], it->second.hi[2]);
+        std::printf("\n");
     }
     return 0;
 }
@@ -546,14 +716,23 @@ int pipboyCommand(int argc, char** argv) {
     EsmFile esm;
     GameData gd;
     if (!openData(argv[2], esm, gd)) return 1;
-    // Al final, --mujer o --nino: el Pip-Boy de mujer es otro modelo
+    // Al final, --mujer o --nino (el Pip-Boy de mujer es otro modelo), --tamano=1.3, --ropa=EDID (sin nada: --ropa=) y --arma=EDID
+    Wear wear;
     while (argc > 4 && std::string(argv[argc - 1]).rfind("--", 0) == 0) {
         const std::string o = argv[--argc];
+        if (o.rfind("--tamano=", 0) == 0) PipboySize::value = PipboySize::parse(o.c_str() + 9);
+        if (o.rfind("--arma=", 0) == 0) wear.weapon = o.substr(7);
+        if (o.rfind("--ropa=", 0) == 0) {
+            wear.custom = true;
+            for (const std::string& e : {o.substr(7), std::string("PipBoy"), std::string("PipBoyGlove")})
+                if (const Record* r = esm.byEditorId(e)) wear.outfit.push_back(r->formId), std::printf("lleva %s\n", e.c_str());
+        }
         if (o == "--mujer") FaceState::get().setPlayerFemale(esm, true);
         if (o == "--nino") FaceState::get().agePlayer(esm, -1);
     }
     if (std::string(argv[3]) == "modelos") return models(gd);
-    if (std::string(argv[3]) == "posturas") return postures(esm, gd, argc > 4 ? argv[4] : "", argc > 5 ? argv[5] : "");
+    if (std::string(argv[3]) == "posturas") return postures(esm, gd, wear, argc > 4 ? argv[4] : "", argc > 5 ? argv[5] : "");
+    if (std::string(argv[3]) == "medidas") return measures(esm, gd, wear);
     if (std::string(argv[3]) == "continuo") return continuity(esm, gd);
     return 2;
 }

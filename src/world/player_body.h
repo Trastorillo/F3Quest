@@ -14,6 +14,16 @@ namespace f3 {
 
 class GameData;
 
+// Tamaño del Pip-Boy de la muñeca (modelo y pantalla juntos) respecto al del modelo del juego. Es el único sitio donde se
+// decide: en las gafas se cambia sin recompilar con un fichero "tamano_pipboy" (un número, como 1.3) en
+// Android/data/io.f3quest/files. Se aplica al montar el cuerpo.
+struct PipboySize {
+    static constexpr float kDefault = 1.3f, kMin = 0.8f, kMax = 1.6f;
+    static float value;
+    // Texto del fichero -> tamaño (acepta coma decimal). Lo que no es un número da kDefault; fuera de los límites, el límite.
+    static float parse(const char* text);
+};
+
 struct PlayerBody {
     NifModel model;                    // formas con piel (skin.node apunta a rig.skeleton)
     ActorRig rig;
@@ -39,6 +49,7 @@ struct PlayerBody {
     bool screenValid = false;
     float screenCenter[3], screenRight[3], screenUp[3], screenNormal[3];
     float screenW = 0, screenH = 0;
+    float pipboyPivot[3] = {0, 0, 0};  // punto del antebrazo desde el que se agranda (PipboySize)
     // Panel del menú sobre esa pantalla. screenPanel: del espacio del panel (cuadro de 1,5 × 1 centrado, mirando a +Z) al
     // del hueso, en columnas. screenMesh: la malla de la pantalla del modelo (forma pipboyscreen, curva) en el espacio del
     // panel, por triángulos (x, y, z, u, v; v = 0 arriba); vacía si el modelo no la trae.
@@ -73,6 +84,9 @@ struct PlayerBody {
     bool hasLocomotion() const { return loco[0][kLocoIdle] && loco[0][kLocoForward]; }
     bool valid() const { return !model.shapes.empty() && upper[0] >= 0 && upper[1] >= 0; }
 };
+
+// La forma es del Pip-Boy: rígida y sujeta al antebrazo izquierdo
+bool pipboyShape(const PlayerBody& b, const NifShape& sh);
 
 // Monta el cuerpo a partir del NPC_ Player (00000007) y el mono VaultSuit101. why: motivo si falla.
 bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, std::string* why = nullptr);
