@@ -199,7 +199,8 @@ public:
     void levelUp(const std::map<int, int>& points, uint32_t perk);  // reparte uno de los niveles pendientes
     void autoLevelUp();                    // sin menú (f3info): a las destacadas y la primera ventaja
     std::vector<std::pair<std::string, std::string>> effectList();  // lo que le afecta ahora (para el Pip-Boy)
-    void cast(uint32_t ref, uint32_t source, uint32_t caster = 0);
+    // limb: la parte del cuerpo a la que va el estimulante (valor de actor); -1: a todo
+    void cast(uint32_t ref, uint32_t source, uint32_t caster = 0, int limb = -1);
 
     // ---- Comercio, reparar y soltar
     static constexpr uint32_t kCaps = 0xF, kLockpick = 0xA;
@@ -212,7 +213,10 @@ public:
     int repairCost(uint32_t form, uint32_t who);
     bool repairBy(uint32_t form, uint32_t who);   // pagando
     bool canRepair(uint32_t form);         // con otro igual
-    bool repairOwn(uint32_t form);
+    bool repairOwn(uint32_t form, uint32_t part = 0);  // part: con cuál (0: la primera que sirva)
+    // Con qué se puede arreglar algo de lo que se lleva: otro igual o uno de su lista de recambios (REPL)
+    std::vector<uint32_t> repairParts(uint32_t form);
+    float repairResult(uint32_t form, uint32_t part);  // estado en que quedaría (0-1)
     bool dropItem(uint32_t form, int n = 0);  // n 0: uno, o todos si es munición o chapas
     const WeaponStats* weaponStats(uint32_t form);  // nullptr: no es un arma
     double weaponPower(uint32_t who, uint32_t weapon, double damage, bool melee);  // con su habilidad y el estado del arma
@@ -224,7 +228,7 @@ public:
     Inventory& playerInventory() { return inventory(kPlayerRef); }
     void setSpecial(const int values[7]);
     void setTags(const std::set<int>& skills);
-    bool useItem(uint32_t form);  // del jugador: ponerse/quitarse, tomar, leer
+    bool useItem(uint32_t form, int limb = -1);  // del jugador: ponerse/quitarse, tomar (limb: véase cast), leer
     int transfer(uint32_t container, uint32_t form, int n, bool toPlayer);  // n < 0: todos
     const std::vector<uint32_t>& noteList() const { return noteList_; }
     int specialPoints() const { return specialPoints_; }

@@ -161,11 +161,14 @@ void PipboyView::stats(const PipState& s) {
             const std::string part = std::string("stats_player_") + kPart[i];
             put(d, part.c_str(), "filename", std::string("Interface\\Stats\\") + kFile[i] + (s.limbs[i] > 0 ? ".dds" : "_broken.dds"));
             put(d, (part + "_pct_meter").c_str(), "_value", s.limbs[i]);
+            put(d, part.c_str(), "brightness", s.limb < 0 || s.limb == i ? 255.0f : 90.0f);  // la elegida, encendida
         }
         put(d, "stats_player_face", "filename", "Interface\\Stats\\face_0" + std::to_string(s.face) + ".dds");
+        put(d, "stats_player_face", "brightness", s.limb <= 0 ? 255.0f : 90.0f);
         put(d, "stats_player_name", "string", cp(s.player));
         button(d, "stats_stimpak_button", s.stimpaks, 21);
-        MenuDoc::set(d.find("stats_healing_mode"), "visible", 0.0f);
+        button(d, "stats_healing_mode", s.limb < 0 ? "Curar una parte" : "Dejar de curar", 24);
+        put(d, "stats_healing_mode", "visible", s.status == 0 && !s.stimpaks.empty() ? 1.0f : 0.0f);
         button(d, "stats_radaway_button", s.radaways, 21);
         button(d, "stats_radx_button", s.radx, 24);
         put(d, "stats_stimpak_button", "visible", s.status == 0 && !s.stimpaks.empty() ? 1.0f : 0.0f);

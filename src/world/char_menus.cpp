@@ -67,6 +67,7 @@ void CharacterMenus::openPipBoy() {
     reading_ = false;
     travel_ = 0;
     cursor_ = false;
+    limb_ = -1;
     scroll_ = 0;
     local_.reset();
     touch();
@@ -343,9 +344,10 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
             info(db.name(av::ActionPoints), fmt("%.0f", p.get(av::ActionPoints)) + "/" + fmt("%.0f", p.permanent(av::ActionPoints)));
             info(db.name(av::XP), fmt("%.0f", p.base(av::XP)) + "/" + fmt("%.0f", p.xpForLevel(p.level() + 1)));
             for (int a = av::PerceptionCondition; a <= av::RightMobilityCondition; ++a)
-                info(db.name(a), fmt("%.0f", p.get(a)));
+                info((a - av::PerceptionCondition == limb_ ? "> " : "") + db.name(a), fmt("%.0f", p.get(a)));
         }
-        s.footer = "A: ESTIMULANTE O RADAWAY   Y: RAD-X";
+        s.footer = limb_ >= 0 ? "STICK: PARTE   A: CURARLA   B: DEJARLO"
+                   : sel_ == 1 ? "A: RADAWAY   Y: RAD-X" : sel_ == 0 ? "A: ESTIMULANTE   Y: CURAR UNA PARTE" : "X: PESTAÑA";
         return;
     }
     if (tab_ == 0 && sub == kSubSpecial) {

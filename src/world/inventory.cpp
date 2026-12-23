@@ -63,6 +63,8 @@ const ItemInfo* ItemDb::item(uint32_t form) {
         else if (s.type == fourcc("FULL")) in.name = cp1252ToUtf8(s.data, s.size);
         else if (s.type == fourcc("ICON")) in.icon = zstring(s);
         else if (s.type == fourcc("SCRI") && s.size >= 4) in.script = rd32(s.data);
+        else if (s.type == fourcc("REPL") && s.size >= 4) in.repairList = rd32(s.data);
+        else if (s.type == fourcc("ONAM") && s.size >= 4 && t == fourcc("NOTE")) in.noteQuests.push_back(rd32(s.data));
         else if (s.type == fourcc("BMDT") && s.size >= 4) {
             in.slots = rd32(s.data);
             if (s.size >= 5) in.playable = (s.data[4] & kBmdtNonPlayable) == 0;

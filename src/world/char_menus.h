@@ -127,6 +127,7 @@ private:
     std::vector<MapDot> questDots(bool world) const;  // objetivos pendientes de la misión activa en ese mapa
     bool inputPipBoy(MenuInput in, const Row* row);
     bool inputCursor(MenuInput in);                   // moviendo el mapa para poner el marcador
+    bool inputLimb(MenuInput in);
     void selectRow(int kind);                         // elige la primera línea de ese tipo (si no hay, la primera)
     uint32_t aid(const char* edid) const;             // una medicina que lleva encima (0: no le queda)
     // Páginas del Pip-Boy: ESTADO y DATOS
@@ -189,6 +190,8 @@ private:
     int zoom_ = 1;
     // Poniendo el marcador: el punto del mapa que está en el centro, y hasta dónde llega el mapa que se enseña
     bool cursor_ = false;
+    // Curando una parte del cuerpo (0 cabeza, 1 torso, 2 y 3 brazos, 4 y 5 piernas); -1: no
+    int limb_ = -1;
     float curX_ = 0, curY_ = 0;
     mutable float mapLo_[2] = {-1e9f, -1e9f}, mapHi_[2] = {1e9f, 1e9f};
     mutable std::shared_ptr<const PipLocal> local_;   // geometría del mapa local (se pide al entrar en su página)

@@ -96,6 +96,7 @@ PipState CharacterMenus::pipState() const {
         auto shift = [&](int a) { return p.get(a) > p.base(a) + 0.5 ? "(+)" : p.get(a) < p.base(a) - 0.5 ? "(-)" : ""; };
         if (sub == kSubStatus) {
             o.status = std::clamp(sel_, 0, 2);
+            o.limb = limb_;
             const double health = p.permanent(av::Health) > 0 ? p.get(av::Health) / p.permanent(av::Health) : 0;
             o.face = health > 0.8 ? 0 : health > 0.6 ? 1 : health > 0.4 ? 2 : health > 0.2 ? 3 : 4;
             for (int i = 0; i < 6; ++i) {

@@ -53,6 +53,7 @@ struct PipState {
     // Estado: 0 CND, 1 RAD, 2 EFF
     int status = 0, face = 0;
     float limbs[6] = {1, 1, 1, 1, 1, 1};  // cabeza, torso, brazos (izq., der.), piernas (izq., der.)
+    int limb = -1;                   // la que se está eligiendo para curarla (-1: ninguna)
     std::string player, stimpaks, radaways, radx, radResist;
     float rads = 0;
     std::vector<std::pair<std::string, std::string>> radEffects;  // (cuánto, qué)

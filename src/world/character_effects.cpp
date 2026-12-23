@@ -11,6 +11,9 @@ namespace f3 {
 namespace {
 
 constexpr int kMaxRads = 1000;
+// Lo que le llega a la salud cuando el estimulante se pone en una parte del cuerpo. En el juego es una fracción fija
+// ("un poco"), pero su valor no se conoce: este es nuestro
+constexpr double kLimbToHealth = 0.25;
 constexpr double kMaxResist = 85;       // % como mucho de resistencia a la radiación o al veneno
 constexpr int kConditionOr = 0x1;       // CTDA: "o" con la siguiente
 enum { kWeaponSkillType = 109, kInList = 372 };  // condiciones sobre el arma
@@ -294,7 +297,7 @@ void CharacterSystem::change(uint32_t ref, const Effect& e, double amount, int s
     else damageAV(ref, e.av, amount);
 }
 
-void CharacterSystem::cast(uint32_t ref, uint32_t source, uint32_t caster) {
+void CharacterSystem::cast(uint32_t ref, uint32_t source, uint32_t caster, int limb) {
     (void)caster;
     const EffectSource* s = effects_.source(source);
     if (!s) return;
@@ -319,8 +322,14 @@ void CharacterSystem::cast(uint32_t ref, uint32_t source, uint32_t caster) {
             a.amount = perkValue(entry::DrinkRadiation, a.amount);
         switch (e.kind) {
             case EffectKind::Stimpak:  // además de la salud, las heridas
-                for (int b = av::PerceptionCondition; b <= av::BrainCondition; ++b) restoreAV(ref, b, a.amount);
-                restoreAV(ref, av::Health, a.amount);
+                if (limb >= av::PerceptionCondition && limb <= av::BrainCondition) {
+                    // A una parte: toda la cura va a ella y a la salud solo le llega un resto
+                    restoreAV(ref, limb, a.amount);
+                    restoreAV(ref, av::Health, a.amount * kLimbToHealth);
+                } else {
+                    for (int b = av::PerceptionCondition; b <= av::BrainCondition; ++b) restoreAV(ref, b, a.amount);
+                    restoreAV(ref, av::Health, a.amount);
+                }
                 if (ref == kPlayerRef) modMiscStat(kStimpaks, 1);
                 break;
             case EffectKind::CureAddiction:
@@ -643,9 +652,12 @@ bool CharacterSystem::trade(uint32_t merchant, uint32_t form, bool buying) {
     return true;
 }
 
+// Reparar, con el estado de 0 a 10 como lo cuenta el juego. De estos ajustes el ESM solo trae fRepairSkillMax; los
+// demás valores son los que da la documentación del GECK para el programa
 float CharacterSystem::repairLimit(uint32_t who) {
-    // Con 100 de Reparar se deja como nuevo; con 15, a la mitad
-    return float(std::clamp(0.4 + 0.6 * getAV(who, av::Repair) / 100, 0.4, 1.0));
+    const double base = statsDb_.gmst("fRepairSkillBase", 4), top = statsDb_.gmst("fRepairSkillMax", 10);
+    const double skill = std::clamp(getAV(who, av::Repair), 0.0, 100.0) / 100;
+    return float(std::clamp((base + (top - base) * skill) / 10, 0.0, 1.0));
 }
 
 int CharacterSystem::repairCost(uint32_t form, uint32_t who) {
@@ -669,17 +681,47 @@ bool CharacterSystem::repairBy(uint32_t form, uint32_t who) {
     return true;
 }
 
-bool CharacterSystem::canRepair(uint32_t form) {
+std::vector<uint32_t> CharacterSystem::repairParts(uint32_t form) {
+    std::vector<uint32_t> out;
+    const Inventory& inv = playerInventory();
     const ItemInfo* in = items_.item(form);
-    return in && in->health > 0 && playerInventory().count(form) > 1 &&
-           playerInventory().condition(form) < repairLimit(kPlayerRef);
+    if (!in || in->health <= 0 || !inv.count(form)) return out;
+    const uint32_t kind = in->type, list = in->repairList;
+    if (inv.count(form) > 1) out.push_back(form);
+    if (!list) return out;
+    const std::vector<uint32_t> ok = items_.formList(list);
+    for (const InvEntry& e : inv.items()) {
+        if (e.form == form || e.equipped || std::find(ok.begin(), ok.end(), e.form) == ok.end()) continue;
+        const ItemInfo* o = items_.item(e.form);
+        if (o && o->type == kind && o->health > 0 && o->playable && !o->quest) out.push_back(e.form);
+    }
+    return out;
 }
 
-bool CharacterSystem::repairOwn(uint32_t form) {
-    if (!canRepair(form)) return false;
+// La mejor de las dos más lo que ponen las manos y un poco de la peor, sin pasar de lo que da la habilidad
+float CharacterSystem::repairResult(uint32_t form, uint32_t part) {
+    const double a = playerInventory().condition(form) * 10, b = playerInventory().condition(part) * 10;
+    const double lo = statsDb_.gmst("fRepairMin", 0.5), hi = statsDb_.gmst("fRepairMax", 2);
+    const double skill = std::clamp(getAV(kPlayerRef, av::Repair), 0.0, 100.0) / 100;
+    const double c = std::max(a, b) + lo + (hi - lo) * skill + std::min(a, b) * statsDb_.gmst("fRepairScavengeMult", 0.05);
+    return float(std::min(c / 10, double(repairLimit(kPlayerRef))));
+}
+
+bool CharacterSystem::canRepair(uint32_t form) {
     const float c = playerInventory().condition(form);
-    playerInventory().remove(form, 1);
-    playerInventory().setCondition(form, std::min(repairLimit(kPlayerRef), c + std::max(0.1f, c * 0.6f)));
+    for (uint32_t part : repairParts(form))
+        if (std::lround(repairResult(form, part) * 100) > std::lround(c * 100)) return true;
+    return false;
+}
+
+bool CharacterSystem::repairOwn(uint32_t form, uint32_t part) {
+    const std::vector<uint32_t> parts = repairParts(form);
+    if (!part && !parts.empty()) part = parts.front();
+    if (std::find(parts.begin(), parts.end(), part) == parts.end()) return false;
+    const float c = repairResult(form, part);
+    if (std::lround(c * 100) <= std::lround(playerInventory().condition(form) * 100)) return false;
+    playerInventory().remove(part, 1);
+    playerInventory().setCondition(form, c);
     menus_.touch();
     return true;
 }

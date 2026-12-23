@@ -146,7 +146,7 @@ bool CharacterMenus::inputPlayer(MenuInput in, const Row* row) {
             item_ = 0;
             sel_ = itemSel_;
             if (row->index == 0) cs_.useItem(form);
-            else if (row->index == 1) cs_.repairOwn(form);
+            else if (row->index == 1) cs_.repairOwn(form, row->id);
             else cs_.dropItem(form, dropCount_);
             clampSelection();
         } else if ((left || right) && row && row->index == 2) {  // cuántos se sueltan; con muchos, de diez en diez
@@ -249,6 +249,7 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
         if (in == MenuInput::Up || in == MenuInput::Down || ok || in == MenuInput::Back) return true;
     }
     if (cursor_ && inputCursor(in)) return true;
+    if (limb_ >= 0 && inputLimb(in)) return true;
     if (travel_) {  // ¿seguro?
         const uint32_t place = travel_;
         travel_ = 0;
@@ -271,6 +272,20 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
     }
     if (tab_ == 0) {
         if (!row || (!ok && !alt)) return false;
+        if (row->kind == kRowCondition && alt && row->index == 0) {  // elegir qué se cura: se empieza por lo peor
+            if (!aid("Stimpak")) {
+                cs_.tell("No te queda ninguno");
+                return true;
+            }
+            ActorStats& p = cs_.player();
+            double worst = 2;
+            for (int i = 0; i < 6; ++i) {
+                const int a = av::PerceptionCondition + i;
+                const double c = p.permanent(a) > 0 ? p.get(a) / p.permanent(a) : 1;
+                if (c < worst - 0.001) worst = c, limb_ = i;
+            }
+            return true;
+        }
         if (row->kind == kRowCondition) {
             const char* what = ok && row->index == 0 ? "Stimpak" : ok && row->index == 1 ? "RadAway" : alt && row->index == 1 ? "RadX" : nullptr;
             if (!what) return true;
@@ -333,6 +348,31 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
             }
             return false;
         default: return false;
+    }
+}
+
+// El stick va de una parte del cuerpo a otra, como están en el dibujo; A le pone un estimulante; Y y B salen
+bool CharacterMenus::inputLimb(MenuInput in) {
+    // arriba, abajo, izquierda, derecha. El brazo y la pierna izquierdos (2 y 4) se dibujan a la derecha
+    static const int kNext[6][4] = {{0, 1, 3, 2}, {0, 5, 3, 2}, {0, 4, 1, 2}, {0, 5, 3, 1}, {2, 4, 5, 4}, {3, 5, 5, 4}};
+    switch (in) {
+        case MenuInput::Up: limb_ = kNext[limb_][0]; return true;
+        case MenuInput::Down: limb_ = kNext[limb_][1]; return true;
+        case MenuInput::Left: limb_ = kNext[limb_][2]; return true;
+        case MenuInput::Right: limb_ = kNext[limb_][3]; return true;
+        case MenuInput::Accept: {
+            const int a = av::PerceptionCondition + limb_;
+            if (cs_.player().get(a) >= cs_.player().permanent(a)) {
+                cs_.tell("Ahí no te hace falta");
+                return true;
+            }
+            if (const uint32_t form = aid("Stimpak")) cs_.useItem(form, a);
+            if (!aid("Stimpak")) limb_ = -1;
+            return true;
+        }
+        case MenuInput::Back:
+        case MenuInput::Alt: limb_ = -1; return true;
+        default: limb_ = -1; return false;
     }
 }
 
@@ -492,10 +532,14 @@ bool CharacterMenus::buildPlayer(MenuScreen& s, std::vector<Row>* rows) const {
         const bool wear = in->kind == ItemKind::Weapon || in->kind == ItemKind::Apparel;
         MenuLine use{wear ? (worn ? "QUITARSELO" : "PONERSELO") : "USAR", ""};
         ADD_ROW(use, (Row{kRowItem, item_, 0}));
-        if (cs_.canRepair(item_)) {
-            MenuLine fix{"REPARAR CON OTRO IGUAL", pad(int(cs_.repairLimit(CharacterSystem::kPlayerRef) * 100)) + "% MAX"};
-            ADD_ROW(fix, (Row{kRowItem, item_, 1}));
-        }
+        if (cs_.canRepair(item_))
+            for (uint32_t part : cs_.repairParts(item_)) {
+                const long now = std::lround(cs_.playerInventory().condition(item_) * 100), then = std::lround(cs_.repairResult(item_, part) * 100);
+                if (then <= now) continue;
+                MenuLine fix{part == item_ ? "REPARAR CON OTRO IGUAL" : "REPARAR CON " + cs_.formName(part),
+                             pad(int(now)) + "% > " + pad(int(then)) + "%"};
+                ADD_ROW(fix, (Row{kRowItem, part, 1}));
+            }
         if (!in->quest) {
             const int have = cs_.playerInventory().count(item_);
             MenuLine drop{"SOLTAR", have > 1 ? "< " + pad(std::min(dropCount_, have)) + " DE " + pad(have) + " >" : ""};

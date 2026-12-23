@@ -42,6 +42,8 @@ struct ItemInfo {
     int clip = 0;
     int bookSkill = -1;     // BOOK: código de la habilidad que enseña, o -1
     uint32_t script = 0;
+    uint32_t repairList = 0;  // WEAP y ARMO REPL: FLST de lo que sirve para repararlo
+    std::vector<uint32_t> noteQuests;  // NOTE ONAM: misiones con las que tiene que ver
     std::vector<ItemEffect> effects;
     std::string text;       // NOTE: texto (TNAM), UTF-8
     int noteType = 1;       // NOTE DATA: 0 sonido, 1 texto, 2 imagen, 3 voz (TNAM tema, SNAM quien habla)
