@@ -274,6 +274,7 @@ public:
     // Dónde lo vio u oyó por última vez (lo busca allí)
     bool lastKnown(uint32_t actor, float out[3]) const;
     static const char* detectionName(int level);
+    void seed(uint32_t s) { rng_ = s ? s : 1; }  // para repetir una prueba con otro azar
     // A quién nota el jugador (la brújula), del más cercano al más lejano. Se repasa a uno por fotograma
     struct Sensed { uint32_t ref = 0; float pos[3] = {0, 0, 0}; float dist = 0; bool hostile = false; };
     std::vector<Sensed> sensed() const;
@@ -504,6 +505,9 @@ private:
     void wantBlastFx(uint32_t expl);
     void wantBodyFx(const Combatant& c);
     void updateBursts(float dt);
+    // Lleva to hasta donde se puede llegar desde from: con una pared o la tierra en medio, se queda justo antes. Así nadie
+    // dispara desde el otro lado con el cañón metido. true: algo lo ha parado
+    bool stayOut(const float from[3], float to[3]) const;
     // Boca del cañón de un personaje (nodo ProjectileNode de su arma)
     bool gunMuzzle(const Combatant& a, float pos[3], float dir[3]);
     const PointLight* lightInfo(uint32_t ligh);

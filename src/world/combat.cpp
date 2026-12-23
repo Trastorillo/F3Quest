@@ -1714,7 +1714,12 @@ void CombatWorld::updatePlayerWeapon(float dt) {
         if (reserve() > 0) reloadLeft_ = w.reloadTime;
         return;
     }
-    fireOnce(input_.muzzle, input_.aim);
+    // Con el cañón atravesando una pared o metido en la tierra, el disparo da ahí. La mano puede asomar por una esquina
+    // sin que los ojos la vean; bajo tierra, no
+    float hand[3] = {input_.grip[0], input_.grip[1], input_.grip[2]}, from[3] = {input_.muzzle[0], input_.muzzle[1], input_.muzzle[2]}, land;
+    if (exterior_ && terrain && terrain(hand[0], hand[1], land) && hand[2] < land && stayOut(input_.eye, hand)) std::memcpy(from, hand, sizeof(from));
+    else stayOut(hand, from);
+    fireOnce(from, input_.aim);
     if (w.usesAmmo()) {
         clip_ -= w.ammoUse;
         useAmmo(w.ammoUse);
@@ -1848,27 +1853,37 @@ void CombatWorld::fireWeapon(uint32_t actor, uint32_t weapon, uint32_t target) {
     shoot(*a, *w, t.valid ? target : 0, aimAt);
 }
 
+bool CombatWorld::stayOut(const float from[3], float to[3]) const {
+    float d[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+    const float l = len3(d);
+    if (l < 1e-3f) return false;
+    for (float& v : d) v /= l;
+    CollisionWorld::RayHit h;
+    if (!rayWorld(from, d, l, h)) return false;
+    const float t = std::max(0.0f, h.t - 2);
+    for (int k = 0; k < 3; ++k) to[k] = from[k] + d[k] * t;
+    return true;
+}
+
 void CombatWorld::shoot(Combatant& a, const WeaponStats& w, uint32_t target, const float aimAt[3]) {
     // Boca del cañón: delante del arma que lleva en la mano (si se ha pintado), si no a la altura del pecho
     float fwd[2] = {std::sin(a.yaw), std::cos(a.yaw)};
     float muzzle[3] = {a.pos[0] + fwd[0] * (a.radius + 8), a.pos[1] + fwd[1] * (a.radius + 8), a.pos[2] + a.height * 0.72f};
-    if (a.weaponShown) {
+    const float chest[3] = {a.pos[0], a.pos[1], a.pos[2] + a.height * 0.72f};
+    float hand[3] = {a.weaponM[12], a.weaponM[13], a.weaponM[14]};
+    const bool stuck = a.weaponShown && stayOut(chest, hand);  // la mano ya está al otro lado
+    if (stuck) std::memcpy(muzzle, hand, sizeof(muzzle));
+    else if (a.weaponShown) {
         float aim[3] = {aimAt[0] - a.weaponM[12], aimAt[1] - a.weaponM[13], aimAt[2] - a.weaponM[14]};
         float l = len3(aim);
         if (l > 1)
             for (int k = 0; k < 3; ++k) muzzle[k] = a.weaponM[12 + k] + aim[k] / l * 14.0f;
     }
-    // La de verdad, si el arma la trae y no asoma por el otro lado de una pared
+    // La de verdad, si el arma la trae
     float barrel[3] = {0, 0, 0}, tip[3];
     const bool gun = &w == &a.weapon && gunMuzzle(a, tip, barrel);
-    if (gun) {
-        const float grip[3] = {a.weaponM[12], a.weaponM[13], a.weaponM[14]};
-        float out[3] = {tip[0] - grip[0], tip[1] - grip[1], tip[2] - grip[2]};
-        const float l = len3(out);
-        for (float& v : out) v /= std::max(l, 1e-3f);
-        CollisionWorld::RayHit h;
-        if (l > 1 && !rayWorld(grip, out, l, h)) std::memcpy(muzzle, tip, sizeof(muzzle));
-    }
+    if (gun && !stuck) std::memcpy(muzzle, tip, sizeof(muzzle));
+    if (!stuck) stayOut(a.weaponShown ? hand : chest, muzzle);
     float d[3] = {aimAt[0] - muzzle[0], aimAt[1] - muzzle[1], aimAt[2] - muzzle[2]};
     float dist = len3(d);
     for (float& v : d) v /= std::max(dist, 1e-3f);

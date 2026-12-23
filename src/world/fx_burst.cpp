@@ -412,7 +412,11 @@ void BurstFx::update(const FxView& view, FxFrame& frame, const SceneFx::TextureO
         const float k = std::min(1.0f, std::sqrt(dot3(d, d)) / s.spec.soften);
         fx_.setAlpha(int(i), std::max(0.06f, k * k * k));  // al cubo: son muchas capas una encima de otra
     }
+    // Con su propio tope: si gastara del de los demás efectos, en un tiroteo se apagaría el humo de lo lejos
+    const int others = frame.budget;
+    frame.budget = kFxMaxParticles;
     fx_.update(scene, v, frame, texture, nullptr);
+    frame.budget = others;
 }
 
 void BurstFx::clear() {

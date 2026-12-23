@@ -33,13 +33,14 @@ public:
 
     // Las marcas de este fotograma. La textura de una nueva se lee en otro hilo: la marca sale en cuanto llega
     void updateMarks(f3::BurstMarks& marks, const f3::FxView& v, const f3::CellScene* light) {
-        if (!ready_) ready_ = quads_.init();
+        if (!tried_) tried_ = true, ready_ = quads_.init();  // si falla, se sigue sin marcas
         if (job_.valid() && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) markTextures_[reading_] = makeTexture_(job_.get());
         marks.build(v.eye, v.fwd, light, frame_, [this](const std::string& path) { return markTexture(path); });
         quads_.upload(frame_);
     }
     // Antes que lo demás que se transparenta: pegadas a la pared, un poco por delante en profundidad
     void drawMarks(const float vp[16], const float eye[3], const fxgl::Particles::Look& look) {
+        if (!ready_) return;
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(-1.0f, -4.0f);
         quads_.draw(vp, eye, look);
@@ -84,7 +85,7 @@ private:
     MakeTexture makeTexture_ = nullptr;
     MakeShape makeShape_ = nullptr;
     fxgl::Particles quads_;
-    bool ready_ = false;
+    bool ready_ = false, tried_ = false;
     f3::FxFrame frame_;
     std::map<std::string, GLuint> markTextures_;
     std::future<f3::Image> job_;
