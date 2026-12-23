@@ -401,6 +401,7 @@ void GameWorld::Extras::persist(A& a) {
     if (a.version >= 4) io(a, jammed, hacked, failedSpeech, broadcast, dropped, station, outsideWorld, outsidePos);
     if (a.version >= 6) io(a, cellImageSpace, navOff, lodApocalypse);
     if (a.version >= 9) io(a, guestCell);
+    if (a.version >= 10) io(a, seen, markerSpace, markerPos);
 }
 
 template <class A>

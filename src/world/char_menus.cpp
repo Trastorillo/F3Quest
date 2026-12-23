@@ -66,6 +66,7 @@ void CharacterMenus::openPipBoy() {
     sel_ = 0;
     reading_ = false;
     travel_ = 0;
+    cursor_ = false;
     scroll_ = 0;
     local_.reset();
     touch();

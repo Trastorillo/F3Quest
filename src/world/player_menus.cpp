@@ -248,6 +248,7 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
         else reading_ = false, scroll_ = 0;
         if (in == MenuInput::Up || in == MenuInput::Down || ok || in == MenuInput::Back) return true;
     }
+    if (cursor_ && inputCursor(in)) return true;
     if (travel_) {  // ¿seguro?
         const uint32_t place = travel_;
         travel_ = 0;
@@ -287,7 +288,14 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
                 zoom_ = (zoom_ + 1) % 3;
                 return true;
             }
-            if (!ok || !row || sub == kSubLocal || row->kind != kRowPlace || !w) return ok;
+            if (!ok || !row || !w) return ok;
+            if (sub == kSubLocal || row->kind != kRowPlace) {  // desde ahí se busca dónde poner el marcador
+                MenuScreen s;
+                build(s, nullptr);
+                for (const MapDot& d : s.map)
+                    if (d.row == sel_) cursor_ = true, curX_ = d.x, curY_ = d.y;
+                return true;
+            }
             {
                 std::string why;
                 if (!row->index) cs_.tell("Aún no has estado allí");
@@ -326,6 +334,50 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
             return false;
         default: return false;
     }
+}
+
+void CharacterMenus::selectRow(int kind) {
+    MenuScreen s;
+    std::vector<Row> rows;
+    build(s, &rows);
+    sel_ = 0;
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (rows[i].kind == kind) {
+            sel_ = int(i);
+            return;
+        }
+}
+
+// El stick mueve el mapa bajo el recuadro del centro; A pone ahí el marcador (o lo trae), Y lo quita y B lo deja como
+// estaba. false: la pulsación sigue su curso normal
+bool CharacterMenus::inputCursor(MenuInput in) {
+    WorldServices* w = world();
+    const bool big = subtab_[2] == kSubMap;
+    float old[3];
+    const bool has = w && w->marker(big, old);
+    static const float kStep[3] = {2, 1, 0.5f};
+    const float step = (big ? 2400.0f : 240.0f) * kStep[zoom_];
+    switch (in) {
+        case MenuInput::Up: curY_ += step; break;
+        case MenuInput::Down: curY_ -= step; break;
+        case MenuInput::Left: curX_ -= step; break;
+        case MenuInput::Right: curX_ += step; break;
+        case MenuInput::Accept:
+            cursor_ = false;
+            if (w) w->setMarker(big, curX_, curY_);
+            selectRow(kRowMarker);
+            return true;
+        case MenuInput::Alt:
+            if (!has) return false;  // sin marcador, lo de siempre: ampliar
+            cursor_ = false;
+            w->clearMarker();
+            sel_ = 0;
+            return true;
+        case MenuInput::Back: cursor_ = false; return true;
+        default: cursor_ = false; return false;
+    }
+    curX_ = std::clamp(curX_, mapLo_[0], mapHi_[0]), curY_ = std::clamp(curY_, mapLo_[1], mapHi_[1]);
+    return true;
 }
 
 // Muerte y pausa: seguir, guardar, cargar una partida de la lista o, si no hay ninguna, seguir con vida
@@ -683,6 +735,11 @@ void CharacterMenus::buildMap(MenuScreen& s, std::vector<Row>* rows) const {
         d.x = me[0], d.y = me[1], d.kind = 3, d.yaw = yaw, d.name = "Estás aquí";
         add(d, Row{kRowInfo, 0, 0});
         for (const MapDot& t : questDots(true)) add(t, Row{kRowTarget, 0, 0});
+        if (float at[3]; w->marker(true, at)) {
+            MapDot m;
+            m.x = at[0], m.y = at[1], m.kind = 6, m.name = "Tu marcador";
+            add(m, Row{kRowMarker, 0, 0});
+        }
         std::vector<WorldServices::Place> all = w->places();
         std::sort(all.begin(), all.end(), [&](const auto& a, const auto& b) { return far(a.pos[0], a.pos[1]) < far(b.pos[0], b.pos[1]); });
         for (const WorldServices::Place& p : all) {
@@ -692,7 +749,8 @@ void CharacterMenus::buildMap(MenuScreen& s, std::vector<Row>* rows) const {
         }
     }
     if (s.lines.empty()) s.lines.push_back({"(SIN MAPA)", "", false});
-    s.footer = travel_ ? "A: CONFIRMAR EL VIAJE   B: NO" : "A: VIAJAR   Y: AMPLIAR   B: CERRAR";
+    s.footer = cursor_ ? "STICK: MOVER   A: PONER EL MARCADOR   B: DEJARLO"
+               : travel_ ? "A: CONFIRMAR EL VIAJE   B: NO" : "A: VIAJAR O MARCAR   Y: AMPLIAR   B: CERRAR";
 }
 
 void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
@@ -715,6 +773,11 @@ void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
     d.x = me[0], d.y = me[1], d.kind = 3, d.yaw = yaw, d.name = "Estás aquí";
     add(d, kRowInfo);
     for (const MapDot& t : questDots(false)) add(t, kRowTarget);
+    if (float at[3]; w->marker(false, at)) {
+        MapDot m;
+        m.x = at[0], m.y = at[1], m.kind = 6, m.name = "Tu marcador";
+        add(m, kRowMarker);
+    }
     std::vector<WorldServices::Place> all = w->doors();
     auto far = [&](const WorldServices::Place& p) { return std::hypot(p.pos[0] - me[0], p.pos[1] - me[1]); };
     std::sort(all.begin(), all.end(), [&](const auto& a, const auto& b) { return far(a) < far(b); });
@@ -722,9 +785,13 @@ void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
         if (far(p) > 6000) break;  // fuera del trozo que se enseña
         MapDot m;
         m.x = p.pos[0], m.y = p.pos[1], m.kind = 5, m.name = p.name;
+        // Como en el juego: una puerta donde no se ha visto nada no sale, y en el borde de lo visto se ve apagada
+        const float cell = WorldServices::kFogStep;
+        m.light = w->seenAt(int(std::floor(m.x / cell + 0.5f)), int(std::floor(m.y / cell + 0.5f)));
+        if (m.light <= 0) continue;
         add(m, kRowInfo);
     }
-    s.footer = "Y: AMPLIAR   B: CERRAR";
+    s.footer = cursor_ ? "STICK: MOVER   A: PONER EL MARCADOR   B: DEJARLO" : "A: MARCAR   Y: AMPLIAR   B: CERRAR";
 }
 
 }  // namespace f3

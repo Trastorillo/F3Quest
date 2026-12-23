@@ -90,23 +90,92 @@ std::vector<WorldServices::Place> GameWorld::doors() {
 
 bool GameWorld::targetAt(uint32_t id, bool worldMap, float pos[3]) {
     const RefState* s = ref(id);
-    if (!s) return false;
+    return s && pointAt(spaceOf(*s), s->pos, worldMap, pos);
+}
+
+// Dónde se señala un punto de un mundo o un interior: él mismo o, si está en otro sitio, la puerta que lleva a él
+bool GameWorld::pointAt(uint32_t space, const float at[3], bool worldMap, float pos[3]) {
+    auto isWorld = [&](uint32_t form) {
+        const Record* r = esm_.byFormId(form);
+        return r && r->type == fourcc("WRLD");
+    };
     const uint32_t here = spaceOf(player());
+    std::memcpy(pos, at, 3 * sizeof(float));
     if (!worldMap) {
-        if (spaceOf(*s) != here) s = ref(doorBetween(here, spaceOf(*s), player().pos));
-        if (!s) return false;
-    } else {
-        // Desde un interior, puerta a puerta hasta salir a la calle
-        const uint32_t goal = mapWorld();
-        for (int i = 0; s && !s->world && i < 16; ++i) {
-            const RefState* d = ref(doorBetween(s->cell, goal, s->pos));
-            s = d && d->teleport ? ref(d->teleport) : nullptr;
-        }
-        if (!s || !s->world) return false;
+        if (space == here) return true;
+        const RefState* s = ref(doorBetween(here, space, player().pos));
+        if (s) std::memcpy(pos, s->pos, sizeof(s->pos));
+        return s != nullptr;
     }
-    std::memcpy(pos, s->pos, sizeof(s->pos));
-    if (worldMap) onMap(s->world, pos);
+    // Desde un interior, puerta a puerta hasta salir a la calle
+    const uint32_t goal = mapWorld();
+    for (int i = 0; space && !isWorld(space) && i < 16; ++i) {
+        const RefState* d = ref(doorBetween(space, goal, pos));
+        const RefState* s = d && d->teleport ? ref(d->teleport) : nullptr;
+        space = s ? spaceOf(*s) : 0;
+        if (s) std::memcpy(pos, s->pos, sizeof(s->pos));
+    }
+    if (!isWorld(space)) return false;
+    onMap(space, pos);
     return true;
+}
+
+// ------------------------------------------------------------------ niebla del mapa local y marcador
+
+namespace {
+// Radio alrededor del jugador que se da por visto. En el juego también es una distancia fija, pero su valor no se
+// conoce (solo que no pasa de 2048): este es nuestro
+constexpr float kSeenRadius = 1500;
+uint32_t fogKey(int sx, int sy) { return uint32_t(uint16_t(sx >> 4)) << 16 | uint16_t(sy >> 4); }
+}  // namespace
+
+void GameWorld::lookAround() {
+    const RefState& p = player();
+    const uint32_t space = spaceOf(p);
+    if (!space) return;
+    auto& cells = x_.seen[space];
+    const int r = int(kSeenRadius / kFogStep) + 1;
+    const int px = int(std::floor(p.pos[0] / kFogStep)), py = int(std::floor(p.pos[1] / kFogStep));
+    for (int y = py - r; y <= py + r; ++y)
+        for (int x = px - r; x <= px + r; ++x) {
+            const float dx = (float(x) + 0.5f) * kFogStep - p.pos[0], dy = (float(y) + 0.5f) * kFogStep - p.pos[1];
+            if (dx * dx + dy * dy > kSeenRadius * kSeenRadius) continue;
+            std::vector<uint16_t>& rows = cells[fogKey(x, y)];
+            rows.resize(16);
+            rows[size_t(y & 15)] |= uint16_t(1u << (x & 15));
+        }
+}
+
+float GameWorld::seenAt(int cx, int cy) {
+    const auto cells = x_.seen.find(spaceOf(player()));
+    if (cells == x_.seen.end()) return 0;
+    int n = 0;
+    for (int y = cy - 1; y <= cy; ++y)
+        for (int x = cx - 1; x <= cx; ++x)
+            if (auto c = cells->second.find(fogKey(x, y)); c != cells->second.end() && c->second.size() == 16)
+                n += (c->second[size_t(y & 15)] >> (x & 15)) & 1;
+    return float(n) / 4;
+}
+
+bool GameWorld::marker(bool worldMap, float pos[3]) {
+    if (!x_.markerSpace) return false;
+    // Puesto en el mapa grande y ahora en una ciudad que cuelga de ese mapa (o al revés): es el mismo suelo
+    const uint32_t here = player().world;
+    if (!worldMap && here && here != x_.markerSpace) {
+        const MapSpace mine = mapSpace(here), its = mapSpace(x_.markerSpace);
+        if (mine.root == its.root) {
+            std::memcpy(pos, x_.markerPos, sizeof(x_.markerPos));
+            onMap(x_.markerSpace, pos);
+            pos[0] = (pos[0] - mine.x) / mine.scale, pos[1] = (pos[1] - mine.y) / mine.scale;
+            return true;
+        }
+    }
+    return pointAt(x_.markerSpace, x_.markerPos, worldMap, pos);
+}
+
+void GameWorld::setMarker(bool worldMap, float x, float y) {
+    x_.markerSpace = worldMap ? mapWorld() : spaceOf(player());
+    x_.markerPos[0] = x, x_.markerPos[1] = y, x_.markerPos[2] = worldMap ? 0 : player().pos[2];
 }
 
 std::string GameWorld::clock() {
@@ -263,6 +332,7 @@ void GameWorld::runPlayer(float dt) {
     if ((playerTimer_ += dt) < 1) return;
     const float secs = playerTimer_;
     playerTimer_ = 0;
+    lookAround();
     double rads = 0;
     for (uint32_t id : hereRefs_) {
         const RefState* s = ref(id);

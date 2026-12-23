@@ -350,6 +350,12 @@ public:
     std::string fillText(const std::string& s) override { return expandText(s); }
     std::vector<Place> doors() override;
     bool targetAt(uint32_t ref, bool worldMap, float pos[3]) override;
+    bool pointAt(uint32_t space, const float at[3], bool worldMap, float pos[3]);
+    void lookAround() override;
+    float seenAt(int cornerX, int cornerY) override;
+    bool marker(bool worldMap, float pos[3]) override;
+    void setMarker(bool worldMap, float x, float y) override;
+    void clearMarker() override { x_.markerSpace = 0; }
     void passHours(double hours, bool sleeping) override;
     std::string clock() override;
     std::vector<Station> stations() override;
@@ -600,6 +606,10 @@ private:
         std::set<uint32_t> jammed, hacked, failedSpeech;  // cerraduras y terminales inservibles; pirateados; retos fallados
         std::map<uint32_t, int> broadcast;           // emisora -> emite o no (SetBroadcastState)
         std::map<uint32_t, std::pair<int, float>> dropped;  // lo que ha soltado el jugador: cuántos y en qué estado
+        // Mapa local: lo visto de cada sitio (mundo o interior), por celdas de 16 x 16 cuadros (una máscara por fila)
+        std::map<uint32_t, std::map<uint32_t, std::vector<uint16_t>>> seen;
+        uint32_t markerSpace = 0;                    // marcador del jugador: mundo o interior (0: no hay)
+        float markerPos[3] = {0, 0, 0};
         uint32_t guestCell = 0;                      // celda donde una partida de antes dejó encerrado al jugador
         uint32_t station = 0, outsideWorld = 0;      // radio; último sitio del exterior donde ha estado
         float outsidePos[3] = {0, 0, 0};

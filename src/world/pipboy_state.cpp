@@ -209,6 +209,7 @@ PipState CharacterMenus::pipState() const {
         } else {
             float me[3];
             if (!cs_.query || !cs_.query->refPos(P, me)) return o;
+            if (w) w->lookAround();
             if (!local_ || std::fabs(local_->x0 + local_->size / 2 - me[0]) > 1 || std::fabs(local_->y0 + local_->size / 2 - me[1]) > 1) {
                 auto l = std::make_shared<PipLocal>();
                 l->size = kLocalReach * 2, l->x0 = me[0] - kLocalReach, l->y0 = me[1] - kLocalReach, l->feet = me[2];
@@ -223,18 +224,35 @@ PipState CharacterMenus::pipState() const {
                     far = std::min(far, kLocalReach);
                     l->size = far * 2, l->x0 = me[0] - far, l->y0 = me[1] - far;
                 }
+                if (w) {
+                    const float step = WorldServices::kFogStep;
+                    const int gx = int(std::floor(l->x0 / step)), gy = int(std::floor(l->y0 / step));
+                    l->fogW = int(std::ceil(l->size / step)) + 2;
+                    l->fogX = float(gx) * step, l->fogY = float(gy) * step, l->fogStep = step;
+                    for (int y = 0; y < l->fogW; ++y)
+                        for (int x = 0; x < l->fogW; ++x) l->fog.push_back(w->seenAt(gx + x, gy + y));
+                }
                 local_ = l;
             }
             o.local = local_;
         }
-        auto uv = [&](const MapDot& d, float& u, float& v) {
-            if (big) u = frame.u(d.x), v = frame.v(d.y);
-            else u = (d.x - local_->x0) / local_->size, v = 1 - (d.y - local_->y0) / local_->size;
+        auto uvAt = [&](float x, float y, float& u, float& v) {
+            if (big) u = frame.u(x), v = frame.v(y);
+            else u = (x - local_->x0) / local_->size, v = 1 - (y - local_->y0) / local_->size;
         };
+        auto uv = [&](const MapDot& d, float& u, float& v) { uvAt(d.x, d.y, u, v); };
+        if (big) {
+            mapLo_[0] = (std::min(frame.x0, frame.x1) - frame.offX) / frame.scale, mapHi_[0] = (std::max(frame.x0, frame.x1) - frame.offX) / frame.scale;
+            mapLo_[1] = (std::min(frame.y0, frame.y1) - frame.offY) / frame.scale, mapHi_[1] = (std::max(frame.y0, frame.y1) - frame.offY) / frame.scale;
+        } else {
+            mapLo_[0] = local_->x0, mapHi_[0] = local_->x0 + local_->size;
+            mapLo_[1] = local_->y0, mapHi_[1] = local_->y0 + local_->size;
+        }
         for (const MapDot& d : scr.map) {
             PipDot q;
             uv(d, q.u, q.v);
-            q.selected = d.row == sel_;
+            q.selected = d.row == sel_ && !cursor_;
+            q.light = d.light;
             if (q.selected) {
                 o.atU = std::clamp(q.u, 0.0f, 1.0f), o.atV = std::clamp(q.v, 0.0f, 1.0f);
                 o.highlight = d.name;
@@ -243,12 +261,26 @@ PipState CharacterMenus::pipState() const {
                 o.meU = q.u, o.meV = q.v, o.yaw = d.yaw;
                 continue;
             }
-            q.kind = d.kind == 4 ? PipDot::kQuest : d.kind == 5 ? PipDot::kDoor : d.known ? PipDot::kPlace : PipDot::kHidden;
+            q.kind = d.kind == 4 ? PipDot::kQuest : d.kind == 5 ? PipDot::kDoor : d.kind == 6 ? PipDot::kMarker : d.known ? PipDot::kPlace : PipDot::kHidden;
             q.type = d.type, q.name = d.name;
             o.dots.push_back(std::move(q));
         }
-        if (big && row && row->kind == kRowPlace && row->index) o.buttonA = travel_ ? "¿Seguro? Viajar" : "Viajar";
+        float at[3];
+        const bool marked = w && w->marker(big, at);
         o.buttonY = "Ampliar";
+        if (cursor_) {
+            // Lo que cae cerca del centro dice su nombre
+            uvAt(curX_, curY_, o.atU, o.atV);
+            float best = (big ? 0.012f : 0.03f) / o.zoom;
+            for (const PipDot& q : o.dots)
+                if (const float d = std::hypot(q.u - o.atU, q.v - o.atV); d < best) best = d, o.highlight = q.name;
+            o.buttonA = marked ? "Mover aquí" : "Marcar aquí";
+            if (marked) o.buttonY = "Quitar marcador";
+        } else if (big && row && row->kind == kRowPlace) {
+            if (row->index) o.buttonA = travel_ ? "¿Seguro? Viajar" : "Viajar";
+        } else if (row) {
+            o.buttonA = !marked ? "Poner marcador" : row->kind == kRowMarker ? "Mover o quitar" : "Mover marcador";
+        }
         return o;
     }
     if (sub == kSubQuests && row && row->kind == kRowQuest) {

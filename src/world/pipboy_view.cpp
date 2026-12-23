@@ -301,14 +301,16 @@ void PipboyView::map(const PipState& s, bool world) {
     for (const char* n : {"MapMarker", "WorldMapQuestMarker", "LocalMapQuestMarker"}) d.removeKids(parent, n);
     for (const PipDot& p : s.dots) {
         if (p.u < 0 || p.v < 0 || p.u > 1 || p.v > 1) continue;
-        const bool quest = p.kind == PipDot::kQuest;
+        const bool quest = p.kind == PipDot::kQuest || p.kind == PipDot::kMarker;  // la misma plantilla para los dos
         MenuTile* t = d.instance(quest ? (world ? "WorldMapQuestMarkerTemplate" : "LocalMapQuestMarkerTemplate") : "MapMarkerTemplate", parent);
         if (!t) break;
         MenuDoc::set(t, "_x", p.u);
         MenuDoc::set(t, "_y", p.v);
         MenuDoc::set(t, "_selected", p.selected ? 1.0f : 0.0f);
         if (quest) MenuDoc::set(t, "zoom", -1.0f);
-        MenuDoc::set(t, "filename", quest ? std::string("Interface\\HUD\\glow_hud_compass_objective_marker.dds")
+        if (p.light < 1) MenuDoc::set(t, "alpha", 255 * p.light);
+        MenuDoc::set(t, "filename", p.kind == PipDot::kMarker ? std::string("Interface\\HUD\\glow_hud_compass_pc_marker.dds")
+                                    : quest ? std::string("Interface\\HUD\\glow_hud_compass_objective_marker.dds")
                                     : p.kind == PipDot::kDoor ? std::string("Interface\\Icons\\Local Map\\icon_local_door.dds")
                                                               : std::string("Interface\\Icons\\World Map\\icon_map_") + markerIcon(p.kind == PipDot::kPlace ? p.type : 0) + ".dds");
     }
@@ -452,6 +454,14 @@ std::vector<uint8_t> drawLocalMap(const PipLocal& l, int n) {
             uint8_t* o = &out[at * 4];
             o[0] = o[1] = o[2] = uint8_t(std::clamp(c, 0.0f, 255.0f));
             o[3] = z[at] > none || wall[at] ? 255 : 0;  // donde no hay nada se ve el fondo de la pantalla
+            if (l.fogW < 2 || !o[3]) continue;
+            // Lo que no se ha visitado, a oscuras: suave entre las esquinas de la cuadrícula
+            const float gx = std::clamp((l.x0 + (float(x) + 0.5f) / k - l.fogX) / l.fogStep, 0.0f, float(l.fogW) - 1.001f);
+            const float gy = std::clamp((l.y0 + (float(n - y) - 0.5f) / k - l.fogY) / l.fogStep, 0.0f, float(l.fogW) - 1.001f);
+            const size_t c0 = size_t(int(gy)) * size_t(l.fogW) + size_t(int(gx)), c1 = c0 + size_t(l.fogW);
+            const float fx = gx - std::floor(gx), fy = gy - std::floor(gy);
+            const float light = (l.fog[c0] * (1 - fx) + l.fog[c0 + 1] * fx) * (1 - fy) + (l.fog[c1] * (1 - fx) + l.fog[c1 + 1] * fx) * fy;
+            o[3] = uint8_t(255 * std::clamp(light, 0.0f, 1.0f));
         }
     return out;
 }
