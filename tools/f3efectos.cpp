@@ -330,6 +330,40 @@ int statistics(const std::string& dir) {
     return 0;
 }
 
+// Dónde hay efectos en una celda interior o en un mundo (para buscar el encuadre)
+int places(const std::string& dir, const std::string& where, const std::string& filter) {
+    EsmFile esm;
+    GameData gd;
+    if (!openAll(dir, esm, gd)) return 1;
+    auto show = [&](const CellScene& sc, const std::string& at) {
+        for (const Placement& p : sc.placements) {
+            const NifModel& m = sc.models[size_t(p.model)];
+            size_t beams = 0;
+            for (const NifShape& s : m.shapes) beams += s.unlit && s.alphaBlend;
+            if ((!m.fx && !beams) || p.hidden) continue;
+            const std::string& key = sc.modelKeys[size_t(p.model)];
+            if (!filter.empty() && key.find(filter) == std::string::npos) continue;
+            std::printf("%s %08X (%.0f, %.0f, %.0f) r %.0f: %zu partículas, %zu haces, %zu nodos%s %s\n", at.c_str(), p.refId, double(p.center[0]), double(p.center[1]), double(p.center[2]),
+                        double(p.radius), m.fx ? m.fx->systems.size() : 0, beams, m.fx ? m.fx->nodes.size() : 0, p.emits ? p.emitRegion ? " luz de región" : " luz de lámpara" : "", key.c_str());
+        }
+    };
+    std::string err;
+    CellScene sc;
+    if (buildCell(esm, gd, where, sc, &err)) { show(sc, where); return 0; }
+    Worldspace ws;
+    if (!ws.open(esm, where, &err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+    int x0, y0, x1, y1;
+    ws.bounds(x0, y0, x1, y1);
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x)
+            if (const auto* c = ws.cell(x, y)) {
+                CellScene s;
+                addReferences(esm, gd, c->refs, s);
+                show(s, std::to_string(x) + "," + std::to_string(y));
+            }
+    return 0;
+}
+
 }  // namespace
 
 int efectosCommand(int argc, char** argv) {
@@ -337,6 +371,7 @@ int efectosCommand(int argc, char** argv) {
     const std::string what = argv[3];
     if (what == "inventario") return inventory(argv[2]);
     if (what == "datos") return statistics(argv[2]);
+    if (what == "sitios" && argc > 4) return places(argv[2], argv[4], argc > 5 ? argv[5] : "");
     if (what == "nif" && argc > 4) return showNifs(argv[2], argc - 4, argv + 4);
     return 2;
 }

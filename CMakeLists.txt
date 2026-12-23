@@ -25,6 +25,7 @@ add_library(f3data STATIC
     src/world/player_move.cpp
     src/world/exterior.cpp
     src/world/weather.cpp
+    src/world/fx.cpp
     src/world/water.cpp
     src/world/exposure.cpp
     src/world/quest.cpp

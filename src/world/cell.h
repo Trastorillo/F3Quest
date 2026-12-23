@@ -63,6 +63,10 @@ struct Placement {
     bool actor = false;   // personaje (NPC)
     float animPhase = 0;  // desfase de la animación (s), para que no se muevan todos a la vez
     uint32_t refId = 0, baseId = 0;  // referencia (REFR/ACHR) y objeto base, para depurar
+    // XEMI: de dónde sale el color de lo que brilla en su modelo (NifShape::externalEmit). Una luz, o una región
+    bool emits = false;
+    uint32_t emitRegion = 0;
+    float emitColor[3] = {1, 1, 1};  // en gamma
 };
 
 struct PointLight {
@@ -97,6 +101,7 @@ struct CellScene {
     std::vector<std::string> modelKeys;                // por modelo: ruta normalizada (o clave del personaje)
     std::vector<std::string> textures;                 // rutas normalizadas
     std::vector<std::vector<int>> shapeTexture;        // por modelo y forma: índice en textures o -1
+    std::vector<std::vector<int>> fxTexture;           // por modelo y sistema de partículas (NifFx): índice en textures o -1
     std::vector<int> modelRig;                         // por modelo: índice en rigs o -1 (modelo fijo)
     // Por modelo: animaciones que trae dentro ("Open", "Close"...). Solo se cargan para las puertas; puede ser más
     // corto que models (los que faltan no tienen).

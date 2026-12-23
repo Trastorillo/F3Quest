@@ -21,6 +21,7 @@
 #include "data/game_files.h"
 #include "data/nif.h"
 #include "preview.h"
+#include "world/fx.h"
 #include "world/menu_tiles.h"
 #include "world/cell.h"
 #include "world/actor.h"
@@ -339,6 +340,14 @@ int main(int argc, char** argv) {
                         cam.exposure, cam.emissiveMult);
         }
         std::printf("cámara (%.0f, %.0f, %.0f) rumbo %.1f (inicio %.1f)\n", cam.pos[0], cam.pos[1], cam.pos[2], cam.heading * 180 / 3.14159265f, sc.spawnYaw * 180 / 3.14159265f);
+        SceneFx fx;
+        FxFrame fxFrame;
+        double fxMax = 0;
+        const double fxMs = simulateFx(sc, cam, 12, &esm, 12, fx, fxFrame, &fxMax);
+        std::printf("efectos: %d partículas a la vista en %d sistemas y %zu lotes (%zu triángulos), %d vivas; CPU %.3f ms, máx. %.3f\n",
+                    fxFrame.particles, fxFrame.systems, fxFrame.batches.size(), fxFrame.vertices.size() / 2, fx.alive(), fxMs, fxMax);
+        const PreviewFx pfx{&fx, &fxFrame};
+        setPreviewFx(&pfx);
         if (!renderPreview(sc, imgs, cam, 1280, 720, argv[4])) { std::fprintf(stderr, "no se pudo escribir\n"); return 1; }
         std::printf("%s (%.1f s)\n", argv[4], secs());
         return 0;

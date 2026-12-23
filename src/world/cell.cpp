@@ -3,6 +3,7 @@
 #include "world/leveled.h"
 #include "world/actor.h"
 #include "world/collision.h"
+#include "world/fx.h"
 
 #include <algorithm>
 #include <array>
@@ -371,27 +372,34 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
     size_t sumN = 0;
 
     // Registra un modelo con sus texturas; devuelve su índice
+    auto addTexture = [&](const std::string& path) {
+        std::string tk = BsaArchive::normalize(path);
+        if (tk.rfind("textures\\", 0) != 0) tk = "textures\\" + tk;
+        auto ti = texIndex.find(tk);
+        if (ti == texIndex.end()) {
+            ti = texIndex.emplace(tk, int(out.textures.size())).first;
+            out.textures.push_back(tk);
+        }
+        return ti->second;
+    };
     auto addModel = [&](NifModel&& nif, const std::string& key) -> int {
-        std::vector<int> st;
+        std::vector<int> st, ft;
+        if (nif.fx)
+            for (const FxSystem& s : nif.fx->systems) ft.push_back(s.texture.empty() ? -1 : addTexture(s.texture));
         for (const NifShape& sh : nif.shapes) {
             if (sh.diffuse.empty()) {
                 st.push_back(-1);
                 out.diagnostics["forma sin textura [" + sh.propertyTypes + "]: " + key]++;
                 continue;
             }
-            std::string tk = BsaArchive::normalize(sh.diffuse);
-            if (tk.rfind("textures\\", 0) != 0) tk = "textures\\" + tk;
-            auto ti = texIndex.find(tk);
-            if (ti == texIndex.end()) {
-                ti = texIndex.emplace(tk, int(out.textures.size())).first;
-                out.textures.push_back(tk);
-            }
-            st.push_back(ti->second);
+            st.push_back(addTexture(sh.diffuse));
         }
         int mi = int(out.models.size());
         out.models.push_back(std::move(nif));
         out.modelKeys.push_back(key);
         out.shapeTexture.push_back(std::move(st));
+        out.fxTexture.resize(size_t(mi) + 1);
+        out.fxTexture.back() = std::move(ft);
         out.modelRig.push_back(-1);
         return mi;
     };
@@ -414,13 +422,14 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         uint32_t baseId = 0;
         float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0}, scale = 1, radiusOverride = 0;
         bool hasXtel = false;
-        uint32_t xtelRef = 0;
+        uint32_t xtelRef = 0, emit = 0;
         float xtelPos[3] = {0, 0, 0}, xtelRot[3] = {0, 0, 0};
         for (const SubRecord& s : subs) {
             if (s.type == fourcc("NAME") && s.size >= 4) baseId = rd32(s.data);
             else if (s.type == fourcc("DATA") && s.size >= 24)
                 for (int i = 0; i < 3; ++i) { pos[i] = rdf(s.data + i * 4); rot[i] = rdf(s.data + 12 + i * 4); }
             else if (s.type == fourcc("XSCL") && s.size >= 4) scale = rdf(s.data);
+            else if (s.type == fourcc("XEMI") && s.size >= 4) emit = rd32(s.data);
             else if (s.type == fourcc("XRDS") && s.size >= 4) radiusOverride = rdf(s.data);
             else if (s.type == fourcc("XTEL") && s.size >= 28) {
                 hasXtel = true;
@@ -547,8 +556,14 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         } else {
             NifModel nif;
             std::string nerr;
+            // Partículas, haces y piezas que se mueven solas. Un modelo puede no traer nada más que partículas
+            auto hasFx = [&](NifModel& m) {
+                auto fx = std::make_shared<NifFx>();
+                if (loadNifFx(bytes.data(), bytes.size(), m, *fx)) m.fx = std::move(fx);
+                return m.fx && !m.fx->systems.empty();
+            };
             bool found = data.read(key, bytes);
-            if (!found || !loadNif(bytes.data(), bytes.size(), nif, &nerr, true) || nif.shapes.empty()) {
+            if (!found || !loadNif(bytes.data(), bytes.size(), nif, &nerr, true) || (nif.shapes.empty() && !hasFx(nif))) {
                 modelIndex[key] = -1;
                 ++out.modelsFailed;
                 std::string why = !found ? "no está en los BSA" : !nerr.empty() ? nerr
@@ -557,18 +572,12 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
                 continue;
             }
             // Un arma por el suelo o en un estante: sin las piezas que solo salen al recargar
-            if (key.rfind("meshes\\weapons\\", 0) == 0)
+            const bool weapon = key.rfind("meshes\\weapons\\", 0) == 0;
+            if (weapon)
                 nif.shapes.erase(std::remove_if(nif.shapes.begin(), nif.shapes.end(), [](const NifShape& sh) { return sh.startsHidden; }),
                                  nif.shapes.end());
-            // Brillos de las lámparas: planos sin iluminación y con mezcla. En el juego se desvanecen según el ángulo de
-            // vista; aquí se verían como discos blancos, y la luz real ya la ponen las LIGH. Se quitan.
-            nif.shapes.erase(std::remove_if(nif.shapes.begin(), nif.shapes.end(), [&](const NifShape& sh) {
-                                 bool glow = sh.unlit && sh.alphaBlend;
-                                 if (glow) out.diagnostics["brillo omitido: " + key + " [" + sh.diffuse + "]"]++;
-                                 return glow;
-                             }),
-                             nif.shapes.end());
-            if (nif.shapes.empty()) {
+            if (!weapon && !nif.fx) hasFx(nif);  // después de quitar piezas: los efectos van por índice de forma
+            if (nif.shapes.empty() && !nif.fx) {
                 modelIndex[key] = -1;
                 continue;
             }
@@ -597,6 +606,13 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         p.refId = ref->formId;
         p.baseId = baseId;
         refMatrix(pos, rot, scale, p.m);
+        if (const Record* er = emit ? esm.byFormId(emit) : nullptr) {
+            PointLight L{};
+            p.emits = true;
+            if (er->type == fourcc("REGN")) p.emitRegion = emit;
+            else if (er->type == fourcc("LIGH") && readLight(esm, *er, L, nullptr)) std::memcpy(p.emitColor, L.colorG, sizeof(p.emitColor));
+            else p.emits = false;
+        }
         if (doorIdx >= 0) out.doors[size_t(doorIdx)].placement = int(out.placements.size());
         out.placements.push_back(p);
     }
@@ -615,7 +631,11 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
                     hi[k] = std::max(hi[k], s.positions[i + k]);
                 }
         float c[3], r2 = 0;
+        const bool moves = out.models[mi].fx != nullptr;
+        if (moves) fxBounds(out.models[mi], *out.models[mi].fx, lo, hi);
         for (int k = 0; k < 3; ++k) c[k] = (lo[k] + hi[k]) * 0.5f;
+        if (moves)  // con partículas o piezas sueltas: la esfera de la caja
+            for (int k = 0; k < 3; ++k) r2 += (hi[k] - c[k]) * (hi[k] - c[k]);
         for (const NifShape& s : out.models[mi].shapes)
             for (size_t i = 0; i + 2 < s.positions.size(); i += 3) {
                 float d0 = s.positions[i] - c[0], d1 = s.positions[i + 1] - c[1], d2 = s.positions[i + 2] - c[2];

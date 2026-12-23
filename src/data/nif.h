@@ -63,6 +63,7 @@ struct NifShape {
     // opacidad en cada extremo (BSShaderNoLightingProperty). Solo si hasFalloff.
     bool hasFalloff = false;
     float falloff[4] = {1, 0, 1, 1};
+    bool externalEmit = false;     // su color lo pone la referencia (XEMI): una lámpara o la luz de fuera
     bool startsHidden = false;     // la esconde un NiVisController al empezar (el cartón de balines, que solo sale al recargar)
     std::string name;              // nombre del bloque (las animaciones pueden mover la forma directamente)
     NifXform local;                // su transformación respecto al nodo padre
@@ -134,6 +135,8 @@ struct KfTrack {
     std::vector<float> rTime, rVal, tTime, tVal, sTime, sVal;  // claves con tiempo
     std::vector<float> eTime[3], eVal[3];  // rotación por ejes X, Y, Z (radianes), si viene así
 };
+// Valor de una pista en el instante t de sus claves
+void sampleKfTrack(const KfTrack& track, float t, KfKey& out);
 struct KfAnim {
     float duration = 0;
     float start = 0;   // tiempo de inicio de la secuencia (las claves van en ese tiempo)

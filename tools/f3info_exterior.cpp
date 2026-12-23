@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "data/bsa.h"
+#include "world/fx.h"
 #include "world/collision.h"
 #include "data/dds.h"
 #include "data/esm.h"
@@ -68,6 +69,13 @@ void mergeScene(CellScene& dst, CellScene&& src) {
             if (t >= 0) t += texBase;
         dst.shapeTexture.push_back(std::move(st));
     }
+    dst.fxTexture.resize(size_t(modelBase));
+    for (auto ft : src.fxTexture) {
+        for (int& t : ft)
+            if (t >= 0) t += texBase;
+        dst.fxTexture.push_back(std::move(ft));
+    }
+    dst.fxTexture.resize(dst.models.size());
     for (size_t i = 0; i < src.modelRig.size(); ++i) dst.modelRig.push_back(-1);  // la vista previa no anima
     for (auto& l : src.lights) dst.lights.push_back(l);
     for (Placement p : src.placements) {
@@ -1641,7 +1649,16 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             sky.setHour(h);
             const WeatherDef* w = sky.weather(sky.state().weather);
             std::string out = base + "_" + std::to_string(int(h)) + ".png";
+            SceneFx fx;
+            FxFrame fxFrame;
+            double fxMax = 0;
+            const double fxMs = simulateFx(all, cam, 12, &esm, h, fx, fxFrame, &fxMax);
+            std::printf("efectos: %d partículas a la vista en %d sistemas y %zu lotes (%zu triángulos), %d vivas; CPU %.3f ms, máx. %.3f\n",
+                        fxFrame.particles, fxFrame.systems, fxFrame.batches.size(), fxFrame.vertices.size() / 2, fx.alive(), fxMs, fxMax);
+            const PreviewFx pfx{&fx, &fxFrame};
+            setPreviewFx(&pfx);
             renderPreview(all, imgs, cam, 1280, 720, out);
+            setPreviewFx(nullptr);
             std::printf("%s: %s a las %.1f (%.1f s)\n", out.c_str(), w ? w->editorId.c_str() : "?", h, secs());
             while (*p && *p != ',') ++p;
             if (*p == ',') ++p;

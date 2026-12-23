@@ -36,6 +36,18 @@ struct PreviewWater {
 };
 void setPreviewWater(const PreviewWater* water);
 
+// Efectos: cómo están las formas y las partículas (world/fx.h). simulateFx los deja como tras unos segundos mirando.
+class SceneFx;
+class FxFrame;
+struct PreviewFx {
+    const SceneFx* scene = nullptr;
+    const FxFrame* frame = nullptr;
+};
+void setPreviewFx(const PreviewFx* fx);
+// step: duración de cada fotograma. Devuelve los ms de CPU por fotograma (media) ya en marcha
+double simulateFx(const CellScene& scene, const PreviewCamera& cam, double seconds, const EsmFile* esm, float hour, SceneFx& fx,
+                  FxFrame& frame, double* maxMs = nullptr);
+
 bool writePng(const std::string& path, int w, int h, const std::vector<uint8_t>& rgb);
 
 }  // namespace f3

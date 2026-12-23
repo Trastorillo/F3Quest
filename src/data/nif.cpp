@@ -496,6 +496,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                 s.u32();
                 sh.diffuse = s.sized();  // a menudo vacío: entonces se pinta con colores de vértice y material
                 sh.unlit = true;
+                sh.externalEmit = (flags & 0x20000000) != 0;
                 float fo[4];
                 for (float& v : fo) v = s.f32();
                 if (!s.bad && (flags & 0x40)) {
@@ -1110,41 +1111,42 @@ const NifSequence* NifSequences::find(const std::string& name) const {
     return nullptr;
 }
 
+void sampleKfTrack(const KfTrack& tr, float t, KfKey& k) {
+    k = tr.base;
+    k.prio = tr.priority;
+    float span = tr.stop - tr.start;
+    float x = span > 0 ? (t - tr.start) / span : 0.0f;
+    if (!tr.cT.empty()) { bsplineEval(tr.cT, tr.nCp, 3, x, k.t); k.hasT = true; }
+    if (!tr.cR.empty()) { bsplineEval(tr.cR, tr.nCp, 4, x, k.q); k.hasR = true; }
+    if (!tr.cS.empty()) { bsplineEval(tr.cS, tr.nCp, 1, x, &k.s); k.hasS = true; }
+    if (!tr.rTime.empty()) { keyEval(tr.rTime, tr.rVal, 4, t, k.q, true); k.hasR = true; }
+    if (!tr.eTime[0].empty() || !tr.eTime[1].empty() || !tr.eTime[2].empty()) {
+        // Ángulos por eje -> cuaternión de Rz * Ry * Rx (primero gira X y al final Z). Al revés, los huesos con
+        // giro en varios ejes salían mal: las hormigas y los escorpiones, erguidos. Es el orden que reproduce el
+        // reposo de los esqueletos (f3info criaturas <Data> --ejes)
+        float a[3] = {0, 0, 0};
+        for (int ax = 0; ax < 3; ++ax)
+            if (!tr.eTime[ax].empty()) keyEval(tr.eTime[ax], tr.eVal[ax], 1, t, &a[ax], false);
+        float q[4] = {1, 0, 0, 0};
+        for (int ax = 0; ax < 3; ++ax) {
+            float h = a[ax] * 0.5f, c = std::cos(h), sn = std::sin(h);
+            float b[4] = {c, ax == 0 ? sn : 0, ax == 1 ? sn : 0, ax == 2 ? sn : 0};
+            float r[4] = {b[0] * q[0] - b[1] * q[1] - b[2] * q[2] - b[3] * q[3],
+                          b[0] * q[1] + b[1] * q[0] + b[2] * q[3] - b[3] * q[2],
+                          b[0] * q[2] - b[1] * q[3] + b[2] * q[0] + b[3] * q[1],
+                          b[0] * q[3] + b[1] * q[2] - b[2] * q[1] + b[3] * q[0]};
+            std::memcpy(q, r, sizeof(q));
+        }
+        std::memcpy(k.q, q, sizeof(q));
+        k.hasR = true;
+    }
+    if (!tr.tTime.empty()) { keyEval(tr.tTime, tr.tVal, 3, t, k.t, false); k.hasT = true; }
+    if (!tr.sTime.empty()) { keyEval(tr.sTime, tr.sVal, 1, t, &k.s, false); k.hasS = true; }
+}
+
 void KfAnim::sample(float t, std::map<std::string, KfKey>& out) const {
     out.clear();
-    for (const KfTrack& tr : tracks) {
-        KfKey k = tr.base;
-        k.prio = tr.priority;
-        float span = tr.stop - tr.start;
-        float x = span > 0 ? (t - tr.start) / span : 0.0f;
-        if (!tr.cT.empty()) { bsplineEval(tr.cT, tr.nCp, 3, x, k.t); k.hasT = true; }
-        if (!tr.cR.empty()) { bsplineEval(tr.cR, tr.nCp, 4, x, k.q); k.hasR = true; }
-        if (!tr.cS.empty()) { bsplineEval(tr.cS, tr.nCp, 1, x, &k.s); k.hasS = true; }
-        if (!tr.rTime.empty()) { keyEval(tr.rTime, tr.rVal, 4, t, k.q, true); k.hasR = true; }
-        if (!tr.eTime[0].empty() || !tr.eTime[1].empty() || !tr.eTime[2].empty()) {
-            // Ángulos por eje -> cuaternión de Rz * Ry * Rx (primero gira X y al final Z). Al revés, los huesos con
-            // giro en varios ejes salían mal: las hormigas y los escorpiones, erguidos. Es el orden que reproduce el
-            // reposo de los esqueletos (f3info criaturas <Data> --ejes)
-            float a[3] = {0, 0, 0};
-            for (int ax = 0; ax < 3; ++ax)
-                if (!tr.eTime[ax].empty()) keyEval(tr.eTime[ax], tr.eVal[ax], 1, t, &a[ax], false);
-            float q[4] = {1, 0, 0, 0};
-            for (int ax = 0; ax < 3; ++ax) {
-                float h = a[ax] * 0.5f, c = std::cos(h), sn = std::sin(h);
-                float b[4] = {c, ax == 0 ? sn : 0, ax == 1 ? sn : 0, ax == 2 ? sn : 0};
-                float r[4] = {b[0] * q[0] - b[1] * q[1] - b[2] * q[2] - b[3] * q[3],
-                              b[0] * q[1] + b[1] * q[0] + b[2] * q[3] - b[3] * q[2],
-                              b[0] * q[2] - b[1] * q[3] + b[2] * q[0] + b[3] * q[1],
-                              b[0] * q[3] + b[1] * q[2] - b[2] * q[1] + b[3] * q[0]};
-                std::memcpy(q, r, sizeof(q));
-            }
-            std::memcpy(k.q, q, sizeof(q));
-            k.hasR = true;
-        }
-        if (!tr.tTime.empty()) { keyEval(tr.tTime, tr.tVal, 3, t, k.t, false); k.hasT = true; }
-        if (!tr.sTime.empty()) { keyEval(tr.sTime, tr.sVal, 1, t, &k.s, false); k.hasS = true; }
-        out[tr.node] = k;
-    }
+    for (const KfTrack& tr : tracks) sampleKfTrack(tr, t, out[tr.node]);
 }
 
 bool loadKfFirstFrame(const uint8_t* data, size_t size, std::map<std::string, KfKey>& out, std::string* error) {
