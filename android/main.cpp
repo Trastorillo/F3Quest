@@ -1534,7 +1534,9 @@ void stageToWorld(const App& app, const XrVector3f& s, float out[3]) {
 
 // Oyente: la cabeza (punto medio de los ojos) y su orientación, pasadas al mundo del juego
 void updateAudio(App& app, const XrPosef& head, float dt) {
-    if (app.ready) {
+    // En el exterior no hay celda interior montada (ready es false): sin mirarlo, el oyente se quedaba donde estuvo
+    // en el último interior y fuera no se oía nada que tenga sitio (voces, pasos, puertas, disparos)
+    if (app.ready || app.exterior.active()) {
         auto rot = [](const XrQuaternionf& q, float x, float y, float z, float out[3]) {
             // v' = v + 2w(q×v) + 2q×(q×v)
             float cx = q.y * z - q.z * y, cy = q.z * x - q.x * z, cz = q.x * y - q.y * x;

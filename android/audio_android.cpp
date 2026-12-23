@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <map>
 #include <functional>
@@ -405,6 +406,10 @@ void playVoice(const std::string& suffix, const std::shared_ptr<const f3::audio:
         if (!g->mixer->playing(it->second)) it = g->voices.erase(it);
         else ++it;
     int id = g->mixer->play(pcm, params);
+    float ear[3];
+    g->mixer->listenerPosition(ear);
+    const float dist = std::hypot(params.pos[0] - ear[0], params.pos[1] - ear[1], params.pos[2] - ear[2]);
+    if (dist >= params.maxDist) ALOGI("voz: %s empieza a %.0f m del jugador: no se oye", suffix.c_str(), dist / 70.0f);
     if (id) g->voices[suffix] = id;
     else ALOGE("voz: el mezclador rechazó %s (%zu canales activos)", suffix.c_str(), g->mixer->activeVoices());
 }
