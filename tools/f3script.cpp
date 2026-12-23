@@ -1261,6 +1261,13 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         for (const auto& [n, st] : setFirst)
             if (const Quest* q = db.questByEdid(n)) world.quests().setStage(q->formId, uint16_t(st));
         auto outside = [&] { return !follow.empty() && !world.inCharGen(); };
+        // El piloto atraviesa las paredes: los disparadores de una misión que aún no corre están detrás de una puerta que el
+        // juego tiene cerrada (los del examen, en el cumpleaños: CG02AtriumDoor solo la abre el Supervisor)
+        auto notYet = [&](uint32_t tr) {
+            const Record* b = esm.byFormId(world.baseOf(tr));
+            const Quest* q = b ? db.questByEdid(esm.editorId(*b).substr(0, 4)) : nullptr;
+            return q && !world.quests().running(q->formId);
+        };
         auto autopilot = [&]() {
             // Objetivos nuevos: los disparadores se pueden volver a pisar ("Sal de la clase")
             if (world.objectivesShown() != lastShown) {
@@ -1329,6 +1336,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             if (!target) {
                 float best = 1e9f;
                 for (uint32_t tr : world.triggers()) {
+                    if (notYet(tr)) continue;
                     if (visited.count(tr) || !world.refPos(tr, to)) continue;
                     float d = std::hypot(to[0] - anchor[0], to[1] - anchor[1]);  // cerca de donde salió el objetivo
                     if (d < best) best = d, target = tr;
