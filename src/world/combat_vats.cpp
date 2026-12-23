@@ -98,6 +98,7 @@ void CombatWorld::vatsBuild() {
     const bool melee = !playerWeapon_.formId || playerWeapon_.melee();
     const float maxDist = melee ? 400.0f : 4500.0f;
     float look[2] = {input_.aim[0], input_.aim[1]};
+    if (vatsClassic && (input_.look[0] != 0 || input_.look[1] != 0)) look[0] = input_.look[0], look[1] = input_.look[1];
     float ll = std::sqrt(look[0] * look[0] + look[1] * look[1]);
     for (const Combatant& c : actors_) {
         if (c.off || c.ashed || c.state == Combatant::kDead || !c.vatsTarget || noVats_.count(c.ref)) continue;
@@ -224,11 +225,13 @@ void CombatWorld::vatsInput(const PlayerCombatInput& in) {
     const bool edge = in.vats && !vatsWas_;
     vatsWas_ = in.vats;
     if (edge) {
-        if (vatsMode_ == 0) vatsEnter();
+        if (vatsMode_ == 0) vatsSound(vatsEnter() ? "UIVATSEnter" : "UIVATSEnterFail");
         else if (vatsMode_ == 1) vatsExecute();
     }
     const bool trig = in.trigger > 0.55f;
-    if (vatsMode_ == 1) {
+    if (vatsMode_ == 1 && vatsClassic) {
+        vatsClassicInput(in, trig && !vatsTrigWas_);
+    } else if (vatsMode_ == 1) {
         vatsBuild();
         bool stickUsed = false;
         if (std::fabs(in.stick[0]) > 0.6f && std::fabs(stickWas_[0]) < 0.3f) vatsSelect(in.stick[0] > 0 ? 1 : -1, 0), stickUsed = true;
@@ -254,6 +257,112 @@ void CombatWorld::vatsInput(const PlayerCombatInput& in) {
     }
     vatsTrigWas_ = trig;
     stickWas_[0] = in.stick[0], stickWas_[1] = in.stick[1];
+    const float left = std::hypot(in.leftStick[0], in.leftStick[1]);
+    leftWas_ = left > (leftWas_ ? 0.3f : 0.6f);  // hay que soltarlo para dar otro paso
+    acceptWas_ = in.accept, backWas_ = in.back;
+}
+
+void CombatWorld::vatsSound(const char* edid) {
+    if (vatsClassic) sound(soundNamed(edid), nullptr);
+}
+
+// El mundo está parado: lo que se vio al entrar (quién está a la vista, qué probabilidad tiene cada parte) no cambia
+void CombatWorld::vatsClassicInput(const PlayerCombatInput& in, bool pull) {
+    if (std::fabs(in.stick[0]) > 0.6f && std::fabs(stickWas_[0]) <= 0.6f) {
+        const int was = vatsT_;
+        vatsTurn(in.stick[0] > 0 ? 1 : -1);
+        if (vatsT_ != was) vatsSound("UIVATSSelectTarget");
+    }
+    if (!leftWas_ && std::hypot(in.leftStick[0], in.leftStick[1]) > 0.6f) {
+        const int was = vatsP_;
+        vatsStep(in.leftStick[0], in.leftStick[1]);
+        if (vatsP_ != was) vatsSound("UIVATSMove");
+    }
+    if (pull) vatsSound(vatsAddShot() ? "UIVATSSelectTargetPart" : "UIVATSInsufficientAP");
+    if (in.accept && !acceptWas_) {
+        if (vatsShots_.empty()) vatsSound("UIVATSInsufficientAP");
+        else vatsSound("UIVATSReady"), vatsExecute();
+    } else if (in.back && !backWas_) {
+        vatsUndo();
+        vatsSound(vatsMode_ == 0 ? "UIVATSExit" : "UIVATSMove");
+    }
+}
+
+namespace {
+// Derecha y arriba de quien mira de eye a at
+void viewAxes(const float eye[3], const float at[3], float right[3], float up[3]) {
+    float f[3] = {at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+    const float l = std::max(1e-3f, len3(f)), h = std::max(1e-3f, std::hypot(f[0], f[1]));
+    right[0] = f[1] / h, right[1] = -f[0] / h, right[2] = 0;
+    up[0] = -f[0] * f[2] / (h * l), up[1] = -f[1] * f[2] / (h * l), up[2] = h / l;
+}
+}  // namespace
+
+void CombatWorld::vatsTurn(int dir) {
+    const int n = int(vatsTargets_.size());
+    if (n < 2 || !dir) return;
+    // De izquierda a derecha desde donde se mira (ángulo respecto al primero: caben todos en menos de media vuelta)
+    auto angle = [&](int i) {
+        const Combatant *a = combatant(vatsTargets_[0].ref), *b = combatant(vatsTargets_[size_t(i)].ref);
+        if (!a || !b) return 0.0f;
+        const float ax = a->pos[0] - input_.eye[0], ay = a->pos[1] - input_.eye[1], bx = b->pos[0] - input_.eye[0], by = b->pos[1] - input_.eye[1];
+        return std::atan2(ay * bx - ax * by, ax * bx + ay * by);
+    };
+    std::vector<std::pair<float, int>> order;
+    for (int i = 0; i < n; ++i) order.push_back({angle(i), i});
+    std::sort(order.begin(), order.end());
+    for (int i = 0; i < n; ++i)
+        if (order[size_t(i)].second == vatsT_) {
+            vatsSelect(order[size_t(((i + dir) % n + n) % n)].second - vatsT_, 0);
+            return;
+        }
+}
+
+void CombatWorld::vatsStep(float x, float y) {
+    if (vatsT_ >= int(vatsTargets_.size())) return;
+    const auto& parts = vatsTargets_[size_t(vatsT_)].parts;
+    const float l = std::hypot(x, y);
+    if (vatsP_ >= int(parts.size()) || l < 1e-3f) return;
+    const float* from = parts[size_t(vatsP_)].pos;
+    float right[3], up[3];
+    viewAxes(input_.eye, from, right, up);
+    int best = -1;
+    float least = 1e30f;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (int(i) == vatsP_) continue;
+        const float d[3] = {parts[i].pos[0] - from[0], parts[i].pos[1] - from[1], parts[i].pos[2] - from[2]};
+        const float px = d[0] * right[0] + d[1] * right[1], py = d[0] * up[0] + d[1] * up[1] + d[2] * up[2];
+        const float far = std::max(0.5f, std::hypot(px, py)), along = (px * x + py * y) / (far * l);
+        if (along < 0.25f) continue;  // hacia otro lado
+        const float cost = far / (along * along);
+        if (cost < least) least = cost, best = int(i);
+    }
+    if (best >= 0) vatsP_ = best;
+}
+
+bool CombatWorld::vatsCanAdd() const {
+    if (vatsMode_ != 1 || vatsT_ >= int(vatsTargets_.size())) return false;
+    const auto& parts = vatsTargets_[size_t(vatsT_)].parts;
+    return vatsP_ < int(parts.size()) && parts[size_t(vatsP_)].chance > 0 && vatsPointsLeft() >= playerWeapon_.actionCost();
+}
+
+void CombatWorld::vatsUndo() {
+    if (vatsMode_ != 1) return;
+    if (vatsShots_.empty()) vatsCancel();
+    else vatsShots_.pop_back();
+}
+
+bool CombatWorld::vatsBody(uint32_t ref, VatsBody& out) const {
+    const Combatant* c = combatant(ref);
+    if (!c || !poseOf(*c, out.world, &out.rig)) return false;
+    if (c->driven) hideGone(*c, *out.rig, out.world);
+    const Placement& p = c->scene->placements[size_t(c->placement)];
+    out.model = &c->scene->models[size_t(p.model)];
+    out.parts = c->bodyParts.get();
+    out.place = p.m;
+    std::memcpy(out.center, c->pos, sizeof out.center);
+    out.center[2] += c->height * 0.5f;
+    return true;
 }
 
 void CombatWorld::vatsTick(float dt) {
@@ -268,6 +377,7 @@ void CombatWorld::vatsTick(float dt) {
     if (vatsTimer_ > 0) return;
     if (vatsShots_.empty()) {
         vatsMode_ = 0;
+        vatsSound("UIVATSExit");
         say("  V.A.T.S.: fin");
         return;
     }

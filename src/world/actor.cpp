@@ -675,6 +675,8 @@ bool ActorBuilder::buildCreature(const Record& crea, NifModel& out, std::string&
                 NifXform toBone;  // espacio del fichero de la pieza -> espacio del hueso
                 for (int n = sh.parentNode; n >= 0 && size_t(n) < m.nodes.size(); n = m.nodes[size_t(n)].parent) {
                     std::string nm = lower(m.nodes[size_t(n)].name);
+                    // O el que diga su dato "Prn": el cerebro de los protectrones, que si no se queda en el suelo
+                    if (const std::string prn = lower(m.nodes[size_t(n)].prn); !bones->count(nm) && bones->count(prn)) nm = prn;
                     if (bones->count(nm)) {
                         bone = nm;
                         toBone = m.nodes[size_t(n)].world.inverse();

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "data/nif.h"
+#include "world/text_depth.h"
 
 namespace f3 {
 class EsmFile;
@@ -38,6 +39,11 @@ struct CombatVrInput {
     bool reload = false;          // X (con el Pip-Boy cerrado)
     bool vats = false;            // gatillo izquierdo: entra en V.A.T.S. y, con disparos en la cola, los dispara
     float stick[2] = {0, 0};      // stick derecho (en V.A.T.S. cambia de blanco y de parte)
+    // V.A.T.S. como el original: stick izquierdo, A y B; la cabeza en el mundo y hacia dónde mira, en el mundo y en la
+    // sala; y si hay un menú delante
+    float leftStick[2] = {0, 0};
+    bool accept = false, back = false, menus = false;
+    float head[3] = {0, 0, 0}, headYaw = 0, stageYaw = 0;
     bool grab = false;            // grip derecho: agarra a un muerto
     bool handPose = false;        // hay mano derecha
     float hand[3] = {0, 0, 0};    // su sitio (mundo del juego)
@@ -76,6 +82,13 @@ public:
     float timeScale() const;
     bool vatsActive() const;
 
+    // El blanco de V.A.T.S. que flota delante (el modo Classic): color del visor, tamaño y a qué distancia va
+    void setVatsLook(const float rgb[3], float size, float metres);
+    bool vatsScreenShown() const;
+    f3::TextPanel vatsPanel() const;            // lo que ocupa, para que quede delante de lo que haya
+    std::function<float(const float from[3], const float dir[3], float maxDist)> wallRay;  // como TextDepth::ray
+    void setVatsDistance(float metres);         // lo más lejos que puede ir (TextDepth::distance)
+
     void initGl();
     // Por ojo, después de pintar la escena: efectos en el mundo (worldToClip = proyección · vista · mundo->STAGE)
     // y el tinte rojo a toda la vista
@@ -91,6 +104,8 @@ public:
 
 private:
     void drawModel(const void* gpuModel, const float worldToClip[16], const float model[16], const float tint[4]);
+    void updateVatsScreen(const CombatVrInput& in);
+    void drawVatsScreen(const float worldToClip[16]);
     void drawVatsPanel(const float worldToClip[16], const float eyeWorld[3]);
     struct Impl;
     std::unique_ptr<Impl> d;
