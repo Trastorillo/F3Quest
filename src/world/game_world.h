@@ -3,6 +3,7 @@
 // No pinta ni suena: se lo pide a un GameView (las gafas en android/, la consola en "f3info partida").
 // Implementa el WorldHost de QuestRuntime, y lleva el QuestRuntime dentro.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -603,6 +604,9 @@ private:
     void evaluatePackage(uint32_t actor);
     float bodyRadius(uint32_t base);  // medio ancho de una criatura (OBND)
     std::map<uint32_t, float> bodyRadius_;
+    // Hueco de una puerta en planta, en sus ejes (OBND): mínimos y máximos en X e Y. false si no trae medidas.
+    bool doorBounds(uint32_t base, std::array<float, 4>& out);
+    std::map<uint32_t, std::array<float, 4>> doorBounds_;
     // Objetos que se rompen (DEST del ESM): el daño los pasa de una etapa a otra y avisa a su guion
     void damageObject(uint32_t ref, float damage);
     void useWeaponAt(uint32_t actor, uint32_t weapon, uint32_t target, int shots);
@@ -796,7 +800,8 @@ private:
     // Un paso hacia goal. Devuelve lo que falta por andar (0: no puede acercarse más).
     float walkStep(RefState& a, const float goal[3], float arrive, float speed, float dt);
     void stopWalking(uint32_t id);
-    void openDoorsNear(const RefState& a);
+    void openDoorsAhead(const RefState& a);         // las que cruza su camino, no las que solo tiene cerca
+    bool pathCrosses(const Walker& w, const RefState& a, const RefState& door);
     void passDoor(uint32_t actor, uint32_t door);   // un personaje cruza una puerta con destino
     std::vector<uint32_t> doors_;                   // puertas sin destino de la zona
     bool packageGoal(RefState& a, const Package& p, float out[3], uint32_t& goalRef);
