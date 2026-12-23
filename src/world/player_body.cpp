@@ -106,6 +106,19 @@ void blendRot(const float* a, const float* b, float w, float* o) {
     mul(turn, a, o);
 }
 
+// Lo que le falta a un pie para pisar (< 0: hundido), en el espacio del actor. Mira también la bola y la punta: al despegar el
+// talón, con solo el tobillo a su altura los dedos quedaban enterrados
+float soleClear(const PlayerBody& b, const std::vector<NifXform>& act, int k) {
+    float best = 1e9f;
+    for (const PlayerBody::SolePoint& p : b.sole[k]) {
+        if (p.bone < 0) continue;
+        float o[3];
+        act[size_t(p.bone)].apply(p.at, o);
+        best = std::min(best, o[2] - p.rest);
+    }
+    return best < 1e8f ? best : 0;
+}
+
 std::string lower(std::string s) {
     for (char& c : s) c = char(std::tolower(uint8_t(c)));
     return s;
@@ -670,6 +683,20 @@ bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why)
             PoseFix fix = b.rig.fix;
             poseSkeleton(*b.rig.skeleton, pose, w, &fix);
             b.footRest = std::min(w[size_t(b.feet[0])].t[2], w[size_t(b.feet[1])].t[2]);
+            for (int k = 0; k < 2; ++k) {
+                const NifXform& ankle = w[size_t(b.feet[k])];
+                b.sole[k][0] = {b.feet[k], {0, 0, 0}, ankle.t[2]};
+                const int toe = b.rig.skeleton->findNode(k == 0 ? "Bip01 L Toe0" : "Bip01 R Toe0");
+                if (toe < 0) continue;
+                const NifXform& ball = w[size_t(toe)];
+                b.sole[k][1] = {toe, {0, 0, 0}, ball.t[2]};
+                // La punta: lo que sigue el dedo del pie más allá de la bola
+                V3 way = v3(ball.t) - v3(ankle.t);
+                way.z = 0;
+                const V3 tip = v3(ball.t) + norm(way) * 6.0f;
+                b.sole[k][2] = {toe, {0, 0, 0}, tip.z};
+                ball.inverse().apply(&tip.x, b.sole[k][2].at);
+            }
             if (b.head >= 0) b.eyeHeight = w[size_t(b.head)].t[2] + kEyeAboveHead;
         }
     }
@@ -992,8 +1019,10 @@ bool loadPlayerSeat(const GameData& data, const std::string& kf, PlayerBody& b) 
     b.seat.reset();
     if (kf.empty() || !b.valid() || b.head < 0) return false;
     std::vector<uint8_t> bytes;
+    std::string path = BsaArchive::normalize(kf);
+    if (path.rfind("meshes\\", 0) != 0) path = "meshes\\" + path;
     auto a = std::make_shared<KfAnim>();
-    if (!data.read(BsaArchive::normalize(kf), bytes) || !loadKf(bytes.data(), bytes.size(), *a) || a->tracks.empty()) return false;
+    if (!data.read(path, bytes) || !loadKf(bytes.data(), bytes.size(), *a) || a->tracks.empty()) return false;
     std::vector<NifXform> w;
     poseIdle(*b.rig.skeleton, *a, 0, w);
     const float* h = w[size_t(b.head)].t;
@@ -1015,10 +1044,11 @@ void plantFeet(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput& in, 
         if (b.thigh[k] < 0 || b.calf[k] < 0 || b.feet[k] < 0) return;
     const float s = root.s;
     const float kReach = 24.0f * s;  // lo más que se busca el suelo de un pie por encima o por debajo del del jugador
-    float height[2];                 // del pie sobre el suelo, en la animación
+    float height[2], clear[2];       // en la animación: altura del tobillo, y lo que le falta a la planta para pisar
     for (int k = 0; k < 2; ++k) {
         const float* f = act[size_t(b.feet[k])].t;
         height[k] = f[2] * s;
+        clear[k] = soleClear(b, act, k);
         float at[3], lift = 0, tilt[2] = {0, 0};
         root.apply(f, at);
         const auto ground = [&](float dx, float dy, float& z) {
@@ -1030,8 +1060,13 @@ void plantFeet(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput& in, 
             // Inclinación, entre el talón y la punta y de lado a lado; en el canto de un escalón no la hay
             const float d = 7.0f * s;
             float a, c;
-            if (ground(d, 0, a) && ground(-d, 0, c) && std::fabs(a + c - 2 * lift) < 3 * s) tilt[0] = (c - a) / (2 * d);
-            if (ground(0, d, a) && ground(0, -d, c) && std::fabs(a + c - 2 * lift) < 3 * s) tilt[1] = (c - a) / (2 * d);
+            float over = 0;  // lo que el suelo de alrededor asoma por encima del plano de la planta
+            for (int i = 0; i < 2; ++i) {
+                if (!ground(i ? 0 : d, i ? d : 0, a) || !ground(i ? 0 : -d, i ? -d : 0, c)) continue;
+                if (std::fabs(a + c - 2 * lift) < 3 * s) tilt[i] = (c - a) / (2 * d), over = std::max(over, (a + c) / 2 - lift);
+                else if (std::max(a, c) - lift < 10 * s) over = std::max(over, std::max(a, c) - lift);
+            }
+            lift += over;
         }
         const float smooth = st.grounded && in.dt > 0 ? std::min(1.0f, in.dt * 15.0f) : 1.0f;
         st.footLift[k] += (lift - st.footLift[k]) * smooth;
@@ -1071,7 +1106,7 @@ void plantFeet(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput& in, 
             propagate(*b.rig.skeleton, local, act, C);
         }
         // La planta: como en la animación, girada con el suelo cuando el pie está cerca de él
-        const float w = 1 - ramp(height[k] / s - b.footRest, 1.0f, 8.0f);
+        const float w = 1 - ramp(clear[k], 1.0f, 8.0f);
         const V3 up{st.footTilt[k][0] * w, st.footTilt[k][1] * w, 1};  // en el mundo
         float back[9], q[9], r[9];
         transpose(root.r, back);
@@ -1170,7 +1205,7 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         PoseFix fix = b.rig.fix;
         poseSkeleton(skel, pose, act, &fix);
         if (b.feet[0] >= 0 && b.feet[1] >= 0) {
-            float dz = b.footRest - std::min(act[size_t(b.feet[0])].t[2], act[size_t(b.feet[1])].t[2]);
+            const float dz = -std::min(soleClear(b, act, 0), soleClear(b, act, 1));
             for (NifXform& x : act) x.t[2] += dz;
         }
     } else {
@@ -1191,7 +1226,9 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
     } else {
         root.t[0] = in.eye[0] - hbW.x - fwd.x * kBehind * scale;
         root.t[1] = in.eye[1] - hbW.y - fwd.y * kBehind * scale;
-        root.t[2] = std::min(in.feetZ, in.eye[2] - modelEye * root.s);
+        // Al correr o andar agachado la animación baja la cabeza más que los ojos del jugador: el cuerpo sube con ellos (las
+        // piernas, que ahí van dobladas, llegan al suelo), o los hombros quedarían bajos para los brazos
+        root.t[2] = std::min(in.feetZ + 6.0f * scale * std::max(st.move, st.crouch), in.eye[2] - modelEye * root.s);
     }
 
     // Locales de la pose animada, para recolocar a los hijos de lo que mueva la IK

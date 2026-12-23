@@ -101,6 +101,9 @@ struct PlayerBody {
     int thigh[2] = {-1, -1}, calf[2] = {-1, -1};
     int feet[2] = {-1, -1};            // huesos de los pies: el más bajo se apoya en el suelo
     float footRest = 0;                // altura de los huesos de los pies en el reposo de pie
+    // Con qué pisa cada pie: el tobillo, la bola y la punta (punto en el espacio de su hueso, y su altura en ese reposo)
+    struct SolePoint { int bone = -1; float at[3] = {0, 0, 0}, rest = 0; };
+    SolePoint sole[2][3];
     // Sentado en un mueble: la postura del juego para ese asiento (la pone loadPlayerSeat) y dónde deja los ojos respecto
     // al sitio del asiento, mirando a +Y (unidades del modelo, sin escalar)
     std::shared_ptr<const KfAnim> seat;

@@ -354,15 +354,21 @@ void wasteland(const EsmFile& esm, const GameData& gd, const PlayerBody& b, int 
     const Case kCases[] = {{"quieto, erguido", 0, 0, 0}, {"quieto, 5 cm encogido", 5, 0, 0}, {"andando", 0, 77, 0}, {"corriendo", 0, 308, 1}, {"andando, 5 cm encogido", 5, 77, 0}};
     struct Worst { float deep = -1e9f, feet[3] = {0, 0, 0}, yaw = 0; } worst;
     for (const Case& c : kCases) {
-        std::vector<float> deep, slope;
+        std::vector<float> deep;
         uint32_t seed = 7;
         const auto rnd = [&seed] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / 16777216.0f; };
         for (int n = 0; n < 250; ++n) {
             float feet[3] = {(float(cx) - 0.7f + 2.4f * rnd()) * kExteriorCellSize, (float(cy) - 0.7f + 2.4f * rnd()) * kExteriorCellSize, 0};
             const float yaw = rnd() * 6.2831853f, phase = rnd();
             if (!ground(feet[0], feet[1], 1e6f, -1e6f, feet[2])) continue;
-            float g[2];  // en sitios donde se puede estar: sin escalones alrededor
-            if (!ground(feet[0] + 20, feet[1], feet[2] + 20, feet[2] - 20, g[0]) || !ground(feet[0], feet[1] + 20, feet[2] + 20, feet[2] - 20, g[1])) continue;
+            // Sin una roca ni un escalón de más de 25 cm al lado: ahí no caben los dos pies y no dice nada de cómo se apoyan
+            bool open = true;
+            for (int k = 0; k < 16 && open; ++k) {
+                const float a = float(k) * 0.785398f, r = k < 8 ? 12.0f : 26.0f;
+                float z;
+                open = ground(feet[0] + r * std::cos(a), feet[1] + r * std::sin(a), feet[2] + 60, feet[2] - 60, z) && std::fabs(z - feet[2]) < 17;
+            }
+            if (!open) continue;
             BodyPoseState st;
             BodyPoseInput in = inputAt(feet, feet[2] + stand, yaw);
             std::vector<NifXform> w;
@@ -381,14 +387,14 @@ void wasteland(const EsmFile& esm, const GameData& gd, const PlayerBody& b, int 
             }
             if (d < -1e8f) continue;
             deep.push_back(d);
-            slope.push_back(std::hypot(g[0] - feet[2], g[1] - feet[2]) / 20);
             if (!c.speed && d > worst.deep) worst.deep = d, std::memcpy(worst.feet, feet, sizeof(feet)), worst.yaw = yaw;
         }
         std::sort(deep.begin(), deep.end());
         if (deep.empty()) { ++bad; continue; }
         const auto cm = [&](float q) { return deep[size_t(q * float(deep.size() - 1))] / 0.7f; };
         std::printf("Yermo, %-24s %3zu sitios: el pie más hundido, mediana %+.1f cm, el 90 %% menos de %+.1f, peor %+.1f\n", c.name, deep.size(), cm(0.5f), cm(0.9f), cm(1));
-        if (!c.speed) check(cm(0.9f) < 3, "hundido (el 90 %)", cm(0.9f), "cm");
+        if (c.speed) check(cm(0.5f) < 4, "hundido (la mediana)", cm(0.5f), "cm");
+        else check(cm(0.9f) < 3, "hundido (el 90 %)", cm(0.9f), "cm");
     }
     if (base.empty()) return;
     // Capturas en los mismos sitios con cualquier versión: cuesta suave y cuesta fuerte, cerca del centro

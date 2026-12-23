@@ -349,7 +349,8 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"ResetInterior", DO(k.w.x_.cellLeft[k.form(0)] = -1000)},
         {"PlayMusic", DO(k.w.view_.playMusic(k.form(0)))},
         {"ExitGame", DO(k.w.exitGame())},
-        {"IsPC1stPerson", [](const Call&) -> double { return 1; }},
+        // Salvo para elegir cómo se sienta: las de primera persona solo mueven los brazos, y aquí se ve el cuerpo entero
+        {"IsPC1stPerson", [](const Call& k) -> double { return k.w.seatAsk_.who == QuestRuntime::kPlayerRef ? 0 : 1; }},
         {"Tan", FN(std::tan(k.num(0) / kDeg))},
         // ---- combate (CombatHooks: V.A.T.S., partes del cuerpo, empujones, cenizas, minas)
         {"GetVATSMode", FN(k.combat().vatsMode())},
