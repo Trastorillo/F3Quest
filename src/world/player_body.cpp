@@ -376,6 +376,11 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
         const V3 F{0, -std::sin(kHandPitch), -std::cos(kHandPitch)}, T{0, std::cos(kHandPitch), -std::sin(kHandPitch)};
         columns(F, T, cross(F, T), bc);
         mul(bc, blT, out.gripToHand[h]);  // mano (hueso) -> agarre: rotación del hueso = agarre · esto
+        // Los dedos se cierran alrededor de la línea de los nudillos y no del agarre: la mano va inclinada kHandPitch
+        // respecto a él, y con su eje se torcían de lado al cerrarse. Perpendicular al largo de la mano (el eje X de su hueso)
+        const V3 along{1, 0, 0}, kn = norm(tl - along * tl.x), k = h == 0 ? kn * -1.0f : kn, pn = cross(k, along);
+        std::memcpy(out.knuckles[h], &k, sizeof(out.knuckles[h]));
+        std::memcpy(out.palmN[h], &pn, sizeof(out.palmN[h]));
         // Centro de la palma: a medio camino entre la muñeca y la base del dedo corazón, en el espacio del hueso
         V3 mid = wrist + (tip - wrist) * 0.5f;
         NifXform inv = hx.inverse();
@@ -560,6 +565,24 @@ float rootSpeed(const KfAnim& a) {
 }
 
 
+namespace {
+// Giro de cada falange de una mano respecto a la anterior (0-3 índice a meñique, 4 pulgar) en una pose del esqueleto
+bool fingerTurns(const PlayerBody& b, int h, const KfAnim& a, float out[5][3][9]) {
+    std::map<std::string, KfKey> pose;
+    a.sample(0, pose);
+    std::vector<NifXform> w;
+    poseSkeleton(*b.rig.skeleton, pose, w);
+    for (int f = 0; f < 5; ++f)
+        for (int seg = 0; seg < 3; ++seg) {
+            const int n = f < 4 ? b.fingers[h][f][seg] : b.thumbs[h][seg];
+            const int p = n >= 0 ? b.rig.skeleton->nodes[size_t(n)].parent : -1;
+            if (p < 0) return false;
+            std::memcpy(out[f][seg], (w[size_t(p)].inverse() * w[size_t(n)]).r, sizeof(out[f][seg]));
+        }
+    return true;
+}
+}  // namespace
+
 bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why) {
     static const char* const kNames[2][PlayerBody::kLocoCount] = {
         {"locomotion\\mtidle", "locomotion\\male\\mtforward", "locomotion\\male\\mtbackward",
@@ -597,23 +620,22 @@ bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why)
             if (float v = rootSpeed(*b.locoFast[p][PlayerBody::kLocoForward]); v > 10) b.locoFastSpeed[p] = v;
     // Mano relajada: la izquierda del reposo de pie, que es también la que el juego deja libre al empuñar una pistola
     // (1hpaim.kf). La derecha de ese reposo va más cerrada. En espejo, los huesos de la derecha llevan la Z al revés.
-    b.hasRelaxed = b.valid() && b.loco[0][0];
-    if (b.hasRelaxed) {
-        std::map<std::string, KfKey> pose;
-        sampleLoop(*b.loco[0][0], 0, pose);
-        std::vector<NifXform> w;
-        poseSkeleton(*b.rig.skeleton, pose, w);
+    const auto mirrored = [](const float* a, float* o) {
+        for (int i = 0; i < 9; ++i) o[i] = a[i] * ((i / 3 == 2) != (i % 3 == 2) ? -1.0f : 1.0f);
+    };
+    b.hasRelaxed = b.valid() && b.loco[0][0] && fingerTurns(b, 0, *b.loco[0][0], b.relaxed[0]);
+    if (b.hasRelaxed)
         for (int f = 0; f < 5; ++f)
-            for (int seg = 0; seg < 3; ++seg) {
-                const int n = f < 4 ? b.fingers[0][f][seg] : b.thumbs[0][seg];
-                const int p = n >= 0 ? b.rig.skeleton->nodes[size_t(n)].parent : -1;
-                if (p < 0) { b.hasRelaxed = false; continue; }
-                const NifXform rel = w[size_t(p)].inverse() * w[size_t(n)];
-                std::memcpy(b.relaxed[0][f][seg], rel.r, sizeof(rel.r));
-                for (int i = 0; i < 9; ++i)
-                    b.relaxed[1][f][seg][i] = (i / 3 == 2) != (i % 3 == 2) ? -rel.r[i] : rel.r[i];
-            }
-    }
+            for (int seg = 0; seg < 3; ++seg) mirrored(b.relaxed[0][f][seg], b.relaxed[1][f][seg]);
+    float fist[5][3][9];
+    KfAnim fistKf;
+    b.hasFistThumb = b.valid() && data.read("meshes\\characters\\_male\\h2haim.kf", bytes) &&
+                     loadKf(bytes.data(), bytes.size(), fistKf) && fingerTurns(b, 0, fistKf, fist);
+    if (b.hasFistThumb)
+        for (int seg = 0; seg < 3; ++seg) {
+            std::memcpy(b.fistThumb[0][seg], fist[4][seg], sizeof(fist[4][seg]));
+            mirrored(fist[4][seg], b.fistThumb[1][seg]);
+        }
     // Cuánto bajan los ojos agachado: el hueso de la cabeza en el reposo de pie y en el agachado
     if (b.valid() && b.head >= 0 && b.loco[0][0] && b.loco[1][0]) {
         float z[2];
@@ -678,9 +700,11 @@ bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why)
 }
 
 namespace {
-// Radianes por falange: abierto (un poco curvado, como una mano relajada) y cerrado (~95° el dedo entero). kCurlArmed: lo
-// que cierran con un arma los tres dedos que la agarran
-constexpr float kCurlOpen = 0.08f, kCurlClosed = 0.55f, kCurlArmed = 0.9f;
+// Lo que gira cada falange (grados) de la mano relajada al puño cerrado, de índice a meñique: la diferencia entre el reposo
+// del juego (mtidle.kf) y su puño (h2haim.kf)
+constexpr float kFist[4][3] = {{72, 73, 72}, {65, 65, 65}, {63, 64, 63}, {59, 62, 60}};
+// Sin las animaciones del arma (no debería faltar ninguna), lo que se cierra la mano al empuñarla
+constexpr float kFistArmed = 0.7f;
 
 // Armas que son una malla con esqueleto (los puños de pinchos): traen su propia mano, que sobra porque ya está la del
 // jugador, y una pieza para cada mano. Se queda la de la derecha, rígida en el espacio de su hueso. Devuelve ese hueso
@@ -758,7 +782,7 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
     b.weaponTexture.clear();
     b.weaponBone = b.weaponHold = -1;
     b.weaponGrip[1] = 0;
-    b.gun = false;
+    b.gun = b.hasWeaponFingers = false;
     if (!b.valid()) { if (why) *why = "sin cuerpo"; return false; }
     const NifModel& skel = *b.rig.skeleton;
     int bone = skel.findNode("Weapon");
@@ -835,11 +859,16 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
     };
     keepHold(rel);
 
+    // Dedos: los de la animación del juego de tener en la mano esa clase de arma
+    WeaponStats ws;
+    readWeapon(esm, w->formId, ws);
+    if (KfAnim aimKf; data.read(std::string("meshes\\characters\\_male\\") + weaponAnimPrefix(int(ws.anim)) + "aim.kf", bytes) &&
+                      loadKf(bytes.data(), bytes.size(), aimKf))
+        b.hasWeaponFingers = fingerTurns(b, 1, aimKf, b.weaponFingers);
+
     // Sin cañón (bate, cuchillo, puños, granadas, minas): la mano va como sin arma y es el arma la que se coloca en ella,
     // donde la deja la animación de sacarla del juego. Llevar el bate a donde apuntan los dedos, como un cañón, doblaba la
     // muñeca 90°: en un puño cerrado el mango va atravesado.
-    WeaponStats ws;
-    readWeapon(esm, w->formId, ws);
     if (ws.anim == kAnimHandToHand || ws.anim == kAnimMelee1H || ws.anim == kAnimMelee2H || ws.anim >= kAnimGrenadeThrow) {
         KfAnim equip;
         WeaponHold hold;
@@ -881,11 +910,15 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
         mul(b.gripToHandWeapon, rel.r, weapR);
         transpose(weapR, weapT);
         V3 aim{0, -std::sin(0.6f), -std::cos(0.6f)};  // F, como abajo
-        if (!skinBone.empty()) {  // el dedo del que cuelga se cierra después: se descuenta ese giro
-            float curl[9];
-            rotAxis(V3{0, 1, 0}, -(kCurlOpen + (kCurlClosed - kCurlOpen) * kCurlArmed), curl);
-            aim = apply(curl, aim);
-        }
+        // En las que cuelgan de un dedo, con el dedo como lo deja posePlayerBody al empuñarlas
+        for (int f = 0; f < 5 && !skinBone.empty() && b.hasWeaponFingers; ++f)
+            for (int seg = 0; seg < 3; ++seg)
+                if ((f < 4 ? b.fingers[1][f][seg] : b.thumbs[1][seg]) == b.weaponHold) {
+                    float r[9];
+                    std::memcpy(r, b.gripToHandWeapon, sizeof(r));
+                    for (int k = 0; k <= seg; ++k) mul(r, b.weaponFingers[f][k], r);
+                    transpose(r, weapT);
+                }
         const V3 dir = norm(apply(weapT, aim));
         std::memcpy(b.barrel, &dir, sizeof(b.barrel));
         return true;
@@ -1039,7 +1072,7 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
     } else {
         rigWorld(b.rig, t, act);
     }
-    const float kThumbOpen = 0.0f, kThumbClosed = 0.45f;
+    const float kThumbClosed = 0.45f;
     NifXform root;
     float c = std::cos(st.yaw), s = std::sin(st.yaw);
     const float rz[9] = {c, -s, 0, s, c, 0, 0, 0, 1};
@@ -1214,63 +1247,64 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         setRot(act[size_t(H)], handR);
         propagate(skel, local, act, H);
 
-        // Dedos según el mando: cada falange gira hacia la palma (el eje es el lado del índice del agarre, +Y,
-        // con el signo de cada mano). El índice sigue al gatillo y los otros tres al grip.
-        V3 side{gripA[1], gripA[4], gripA[7]};  // columna Y del agarre
-        V3 axis = h == 0 ? side * -1.0f : side;
-        float curl[9];
-        // Mano vacía: de la relajada del juego (open = 0) a la cerrada. Doblar desde la animación de reposo sumaba dos
-        // flexiones (y agachado, tres) y, como el eje del mando no es el de los nudillos, torcía los dedos hacia abajo.
-        const bool empty = !armed && b.hasRelaxed;
-        const auto relax = [&](const int* bones, int f, float closed) {
-            if (!empty || closed >= 1) return;
-            float shut[3][9];  // la cerrada, cada falange respecto a la anterior
-            for (int seg = 0; seg < 3; ++seg) {
-                const int n = bones[seg], p = n >= 0 ? skel.nodes[size_t(n)].parent : -1;
-                if (p < 0) return;
-                std::memcpy(shut[seg], (act[size_t(p)].inverse() * act[size_t(n)]).r, sizeof(shut[seg]));
-            }
-            for (int seg = 0; seg < 3; ++seg) {
-                NifXform& x = act[size_t(bones[seg])];
-                blendRot(b.relaxed[h][f][seg], shut[seg], closed, r);
-                mul(act[size_t(skel.nodes[size_t(bones[seg])].parent)].r, r, r);
-                setRot(x, r);
-                propagate(skel, local, act, bones[seg]);
-            }
-        };
-        for (int f = 0; f < 4; ++f) {
-            // Con el arma, los otros tres dedos la agarran siempre y el índice va al gatillo
-            float amount = std::clamp(f == 0 ? (armed ? 0.3f + 0.5f * in.index[h] : in.index[h])
-                                             : (armed ? kCurlArmed : in.grip[h]), 0.0f, 1.0f);
-            // Sin apretar, el grip llega como kGripRest (android/main.cpp): eso es la mano relajada
-            const float kGripRest = 0.15f;
-            const float closed = f == 0 ? amount : std::max(0.0f, (amount - kGripRest) / (1 - kGripRest));
-            rotAxis(axis, kCurlOpen + (kCurlClosed - kCurlOpen) * (empty ? 1.0f : amount), curl);
-            for (int seg = 0; seg < 3; ++seg) {
-                int n = b.fingers[h][f][seg];
-                if (n < 0) continue;
-                mul(curl, act[size_t(n)].r, r);
-                setRot(act[size_t(n)], r);
-                propagate(skel, local, act, n);
-            }
-            relax(b.fingers[h][f], f, closed);
-        }
-        // Pulgar: hacia la palma si toca los botones o el stick; si no, estirado (o relajado, con la mano vacía)
-        V3 palmN = cross(axis, V3{gripA[2] * -1.0f, gripA[5] * -1.0f, gripA[8] * -1.0f});  // hacia la palma
-        float th = armed ? 1.0f : std::clamp(in.thumb[h], 0.0f, 1.0f);
-        for (int seg = 0; seg < 3; ++seg) {
-            int n = b.thumbs[h][seg];
-            int child = seg < 2 ? b.thumbs[h][seg + 1] : -1;
-            if (n < 0 || child < 0) continue;
-            V3 tdir = v3(act[size_t(child)].t) - v3(act[size_t(n)].t);
-            V3 k = cross(tdir, palmN);
-            if (len(k) < 1e-4f) continue;
-            rotAxis(k, kThumbOpen + (kThumbClosed - kThumbOpen) * (empty ? 1.0f : th) * (seg == 0 ? 0.6f : 1.0f), curl);
-            mul(curl, act[size_t(n)].r, r);
+        // Dedos: cada falange parte de la mano relajada del juego (con un arma, de la que la empuña) y se cierra girando
+        // alrededor de los nudillos. El eje va con la mano, no con el mando, así que los dedos bajan paralelos a ella en
+        // cualquier postura; y no cuenta la animación del cuerpo, que ya los trae doblados (más aún agachado).
+        const V3 axis = apply(handR, v3(b.knuckles[h])), palmN = apply(handR, v3(b.palmN[h]));
+        const bool holds = armed && b.hasWeaponFingers;
+        const float (*base)[3][9] = holds ? b.weaponFingers : b.hasRelaxed ? b.relaxed[h] : nullptr;
+        // Pone la falange como en base respecto a la anterior y la gira ang alrededor de k
+        const auto phalanx = [&](int f, int seg, int n, V3 k, float ang) {
+            const int p = skel.nodes[size_t(n)].parent;
+            if (base && p >= 0) mul(act[size_t(p)].r, base[f][seg], r);
+            else std::memcpy(r, act[size_t(n)].r, sizeof(r));
+            float curl[9];
+            rotAxis(k, ang, curl);
+            mul(curl, r, r);
             setRot(act[size_t(n)], r);
             propagate(skel, local, act, n);
+        };
+        // El índice sigue al gatillo y los otros tres al grip. Sin apretar, el grip llega como kGripRest y el dedo apoyado en
+        // el gatillo, como kTouch (android/main.cpp)
+        const float kGripRest = 0.15f, kTouch = 0.35f;
+        const float trigger = std::clamp(in.index[h], 0.0f, 1.0f), squeeze = std::clamp((in.grip[h] - kGripRest) / (1 - kGripRest), 0.0f, 1.0f);
+        for (int f = 0; f < 4; ++f) {
+            // Apoyado en el gatillo el índice queda en línea con los otros dedos relajados, y de ahí al puño sin saltos
+            float closed = f == 0 ? trigger * trigger * std::sqrt(trigger) : squeeze;
+            if (armed) closed = holds ? 0 : kFistArmed;
+            for (int seg = 0; seg < 3; ++seg) {
+                const int n = b.fingers[h][f][seg];
+                if (n < 0) continue;
+                float deg = kFist[f][seg] * closed;
+                if (gun && holds && f == 0) deg = 12.0f * (trigger - kTouch);  // aprieta el gatillo del arma
+                phalanx(f, seg, n, axis, deg / 57.29578f);
+            }
         }
-        relax(b.thumbs[h], 4, th);
+        // Pulgar: hacia la palma si toca los botones o el stick; si no, relajado. Con el grip apretado, por encima de los
+        // dedos cerrados, como en el puño del juego
+        const float th = armed ? (holds ? 0.0f : 1.0f) : std::clamp(in.thumb[h], 0.0f, 1.0f);
+        for (int seg = 0; seg < 3; ++seg) {
+            const int n = b.thumbs[h][seg], child = seg < 2 ? b.thumbs[h][seg + 1] : -1;
+            if (n < 0) continue;
+            phalanx(4, seg, n, axis, 0);
+            if (child < 0) continue;
+            const V3 k = cross(v3(act[size_t(child)].t) - v3(act[size_t(n)].t), palmN);
+            if (len(k) > 1e-4f) phalanx(4, seg, n, k, kThumbClosed * th * (seg == 0 ? 0.6f : 1.0f));
+        }
+        const float wrap = armed || !b.hasFistThumb ? 0.0f : th * squeeze;
+        if (wrap > 0) {
+            float rel[3][9];
+            const int* bones = b.thumbs[h];
+            const bool all = bones[0] >= 0 && bones[1] >= 0 && bones[2] >= 0;
+            for (int seg = 0; seg < 3 && all; ++seg)
+                std::memcpy(rel[seg], (act[size_t(skel.nodes[size_t(bones[seg])].parent)].inverse() * act[size_t(bones[seg])]).r, sizeof(rel[seg]));
+            for (int seg = 0; seg < 3 && all; ++seg) {
+                blendRot(rel[seg], b.fistThumb[h][seg], wrap, r);
+                mul(act[size_t(skel.nodes[size_t(bones[seg])].parent)].r, r, r);
+                setRot(act[size_t(bones[seg])], r);
+                propagate(skel, local, act, bones[seg]);
+            }
+        }
     }
 
     // Arma: pegada a la mano (o al antebrazo) con su pose (el nodo Weapon puede no colgar de ella)

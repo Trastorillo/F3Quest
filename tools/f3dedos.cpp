@@ -88,10 +88,67 @@ void printAngles(const NifModel& skel, const std::vector<NifXform>& w, const cha
     }
 }
 
+// Ángulo entre rotaciones y eje del giro que lleva de la a a la b
+void turnBetween(const float* a, const float* b, float* axis, float& deg) {
+    float d[9];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) d[i * 3 + j] = b[i * 3] * a[j * 3] + b[i * 3 + 1] * a[j * 3 + 1] + b[i * 3 + 2] * a[j * 3 + 2];
+    axis[0] = d[7] - d[5], axis[1] = d[2] - d[6], axis[2] = d[3] - d[1];
+    deg = std::atan2(std::sqrt(dot3(axis, axis)), d[0] + d[4] + d[8] - 1) * kDeg;
+    norm3(axis);
+}
+
+// Bisagra de cada falange: lo que gira respecto a la de antes desde la postura 'open' hasta la 'shut', y cuánto se aparta su
+// eje de la línea de los nudillos (0: dobla paralelo a la mano). side: + se inclina hacia la punta de los dedos; out: + se
+// sale del plano de la palma. Solo cuenta si gira más de 5 grados. Devuelve lo que más se aparta.
+float printHinges(const NifModel& skel, const std::vector<NifXform>& open, const std::vector<NifXform>& shut, const char* title,
+                  int from = 0) {
+    std::printf("%s\n", title);
+    float worst = 0;
+    for (int h = from; h < 2; ++h) {
+        const std::string b = std::string("Bip01 ") + (h ? "R " : "L ");
+        const int hand = skel.findNode(b + "Hand"), i1 = skel.findNode(b + "Finger1"), i4 = skel.findNode(b + "Finger4");
+        if (hand < 0 || i1 < 0 || i4 < 0) return worst;
+        // Ejes de la mano abierta, en el mundo de 'open': dedos (X del hueso), nudillos y normal de la palma
+        float hx[3], ax[3], nn[3];
+        for (int k = 0; k < 3; ++k) hx[k] = open[size_t(hand)].r[k * 3], ax[k] = (open[size_t(i1)].t[k] - open[size_t(i4)].t[k]) * (h ? 1.0f : -1.0f);
+        norm3(hx);
+        const float d = dot3(ax, hx);
+        for (int k = 0; k < 3; ++k) ax[k] -= hx[k] * d;
+        norm3(ax);
+        cross3(ax, hx, nn);
+        std::printf("  %s:", h ? "der" : "izq");
+        for (int f = 1; f <= 4; ++f) {
+            std::printf(" %s", f == 1 ? "índice" : f == 2 ? "corazón" : f == 3 ? "anular" : "meñique");
+            for (int s = 0; s < 3; ++s) {
+                const int n = skel.findNode(b + "Finger" + std::to_string(f) + (s ? std::to_string(s) : ""));
+                const int p = n >= 0 ? skel.nodes[size_t(n)].parent : -1;
+                if (p < 0) { std::printf(" ?"); continue; }
+                const NifXform a = open[size_t(p)].inverse() * open[size_t(n)], c = shut[size_t(p)].inverse() * shut[size_t(n)];
+                float k[3], w[3], deg;
+                turnBetween(a.r, c.r, k, deg);
+                open[size_t(p)].applyDir(k, w);
+                norm3(w);
+                if (deg < 5) { std::printf("%s%.0f(-)", s ? "/" : " ", deg); continue; }
+                const float off = std::acos(std::clamp(dot3(w, ax), -1.0f, 1.0f)) * kDeg;
+                worst = std::max(worst, off);
+                std::printf("%s%.0f(%.0f: %+.0f %+.0f)", s ? "/" : " ", deg, off, std::asin(std::clamp(dot3(w, hx), -1.0f, 1.0f)) * kDeg,
+                            std::asin(std::clamp(dot3(w, nn), -1.0f, 1.0f)) * kDeg);
+            }
+            std::printf(f < 4 ? " |" : "\n");
+        }
+    }
+    return worst;
+}
+
 // Lo que mandan los mandos en cada caso, como en android/main.cpp
 struct Fingers { const char* name; float index, grip, thumb; };
 const Fingers kFingers[] = {{"abierta", 0, 0.15f, 0}, {"toca", 0.35f, 0.15f, 1}, {"medio", 0.5f, 0.575f, 0.5f},
-                            {"agarra", 0, 1, 1}, {"puno", 1, 1, 1}};
+                            {"agarra", 0, 1, 1}, {"puno", 1, 1, 1}, {"apoya", 0.35f, 0.575f, 1}, {"apoya_agarra", 0.35f, 1, 1},
+                            // Solo números: el dedo apoyado en el gatillo y el grip a medias, como en la mano de verdad
+                            {"0,35 y 0,3", 0.35f, 0.3f, 0}, {"0,35 y 0,5", 0.35f, 0.5f, 1}, {"0,35 y 0,8", 0.35f, 0.8f, 0},
+                            {"0,35 y 0,15 sin pulgar", 0.35f, 0.15f, 0}};
+constexpr int kFingerPhotos = 7;
 
 // Ejes del agarre en el mundo (columnas X, Y, Z) con los dedos hacia fwd y el pulgar hacia up
 void gripAxes(const float* fwd, const float* up, float* r) {
@@ -226,7 +283,13 @@ int photos(const EsmFile& esm, const GameData& gd, PlayerBody& body, const std::
             for (const auto& fi : body.fingers[h]) for (int n : fi) dump(n);
             for (int n : body.thumbs[h]) dump(n);
         }
-        if (in.weaponDrawn) dump(body.weaponBone);
+        if (in.weaponDrawn) {
+            dump(body.weaponBone);
+            float p[4][3];  // de dónde sale y hacia dónde va el tiro o el golpe
+            weaponPoints(body, st.weaponStill, p[0], p[1], p[2], p[3]);
+            const char* const names[4] = {"boca", "apunta", "agarre", "punta"};
+            for (int i = 0; i < 4; ++i) std::fprintf(bones, "%s %s %.5f %.5f %.5f\n", tag.c_str(), names[i], p[i][0], p[i][1], p[i][2]);
+        }
         Scene s;
         buildScene(body, world, in.weaponDrawn, gd, cache, s);
         for (int h = from; h < 2; ++h) {
@@ -240,14 +303,14 @@ int photos(const EsmFile& esm, const GameData& gd, PlayerBody& body, const std::
         }
     };
     if (weapons.empty())
-        for (const Fingers& f : kFingers)
-            for (const View& v : views) shoot("", f, v, 0);
+        for (int i = 0; i < kFingerPhotos; ++i)
+            for (const View& v : views) shoot("", kFingers[i], v, 0);
     int bad = 0;
     for (const std::string& w : weapons) {
         std::string err;
         if (!loadPlayerWeapon(esm, gd, w, body, &err)) { std::printf("arma %s: %s\n", w.c_str(), err.c_str()); ++bad; continue; }
         for (const View& v : views) shoot(w, kFingers[0], v, 1);
-        shoot(w, kFingers[4], views[2], 1);
+        for (const View& v : views) shoot(w, kFingers[4], v, 1);
     }
     std::fclose(bones);
     return bad;
@@ -309,11 +372,14 @@ int dedosCommand(int argc, char** argv) {
         }
         std::printf("continuo, %s: como mucho %.2f grados por cada 0,005 del mando\n", what == 0 ? "gatillo" : what == 1 ? "agarre" : "pulgar", worst);
     }
+    std::vector<NifXform> relaxed;
+    float worst = 0;
     for (float crouch : {0.0f, 40.0f})
         for (const Fingers& f : kFingers) {
             BodyPoseInput in;
             in.eye[0] = in.eye[1] = 0, in.eye[2] = 120 - crouch, in.headYaw = 0, in.feetZ = 0;
             const float fwd[3] = {0, 1, 0}, up[3] = {0, 0, 1};
+            if (&f == kFingers) relaxed.clear();
             for (int h = 0; h < 2; ++h) {
                 in.hand[h] = true;
                 in.handPos[h][0] = h ? 13.0f : -13.0f, in.handPos[h][1] = 32, in.handPos[h][2] = 100 - crouch;
@@ -324,7 +390,10 @@ int dedosCommand(int argc, char** argv) {
             st.standEye = 120;
             posePlayerBody(body, st, in, 0, w);
             printAngles(*body.rig.skeleton, w, (std::string("VR ") + f.name + (crouch > 0 ? ", agachado" : ", de pie")).c_str());
+            if (relaxed.empty()) relaxed = w;
+            else worst = std::max(worst, printHinges(*body.rig.skeleton, relaxed, w, "  bisagras desde abierta: giro(se aparta de los nudillos)"));
         }
+    std::printf("la bisagra que más se aparta de los nudillos: %.1f grados\n", worst);
     std::vector<uint8_t> bytes;
     NifModel first;
     if (gd.read("meshes\\characters\\_1stperson\\skeleton.nif", bytes) && loadNif(bytes.data(), bytes.size(), first, nullptr)) {
@@ -344,6 +413,8 @@ int dedosCommand(int argc, char** argv) {
             a.sample(a.duration * t, pose);
             poseSkeleton(skel, pose, w);
             printAngles(skel, w, (key + " (" + std::to_string(n) + " pistas de dedos), al " + std::to_string(int(t * 100)) + " %").c_str());
+            // Desde la mano relajada del mismo esqueleto (la izquierda del reposo, en las dos: relaxed es la de VR abierta)
+            if (&skel == body.rig.skeleton.get()) printHinges(skel, relaxed, w, "  bisagras desde abierta: giro(se aparta de los nudillos)");
         }
     }
     return 0;
