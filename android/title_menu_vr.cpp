@@ -22,14 +22,24 @@ double nowSeconds() {
 void TitleMenuVr::open(std::vector<std::pair<std::string, std::string>> saves) {
     saves_ = std::move(saves);
     open_ = true;
+    inGame_ = false;
     page_ = Page::kLogo;
     logo_ = 0;
     shown_ = false;
     sel_ = first_ = 0;
     anchored_ = false;
-    selLatched_ = backLatched_ = true;
+    selLatched_ = backLatched_ = moreLatched_ = true;
     choice_ = Choice::kNone;
     dirty_ = true;
+}
+
+void TitleMenuVr::openSettings() {
+    open({});
+    inGame_ = true;
+    page_ = Page::kSettings;
+    category_ = option_ = 0;
+    heldX_ = heldY_ = 1;  // el stick con el que se llegó aquí no cuenta hasta soltarlo
+    againX_ = againY_ = nowSeconds() + 0.45;
 }
 
 void TitleMenuVr::close() {
@@ -41,7 +51,7 @@ void TitleMenuVr::close() {
 
 void TitleMenuVr::setData(const f3::EsmFile& esm, std::shared_ptr<f3::GameData> data) {
     data_ = std::move(data);
-    view_ = std::make_shared<f3::StartMenuView>(*data_, f3::menuSlides(esm, *data_));
+    view_ = std::make_shared<f3::StartMenuView>(*data_, inGame_ ? std::vector<std::string>{} : f3::menuSlides(esm, *data_));
     view_->load();
     haveData_ = true;
     dirty_ = true;
@@ -73,7 +83,54 @@ std::vector<int> TitleMenuVr::mainItems() const {
     return out;
 }
 
-void TitleMenuVr::update(const XrPosef& head, float stickY, bool select, bool back) {
+std::vector<std::string> TitleMenuVr::categories() const {
+    std::vector<std::string> out;
+    for (int i = 0; i < int(f3::OptionsPage::kCount); ++i) out.push_back(f3::optionsPageName(f3::OptionsPage(i)));
+    if (!inGame_) out.push_back("Datos");  // la pantalla 2D donde se elige la carpeta Data: hay que salir de las gafas
+    return out;
+}
+
+int TitleMenuVr::step(int& held, double& again, float v, double now) {
+    const int dir = v > 0.6f ? 1 : v < -0.6f ? -1 : 0;
+    const bool fresh = dir != held;
+    held = dir;
+    if (!dir || (!fresh && now < again)) return 0;
+    again = now + (fresh ? 0.45 : 0.12);
+    return dir;
+}
+
+void TitleMenuVr::updateSettings(int moveX, int moveY, bool pick, bool goBack, bool reset) {
+    if (moveX || moveY || pick || goBack || reset) dirty_ = true;
+    if (page_ == Page::kSettings) {
+        const int n = int(categories().size());
+        if (moveY) category_ = (category_ + (moveY < 0 ? 1 : n - 1)) % n;
+        if (goBack) {
+            if (inGame_) choice_ = Choice::kClosed;
+            else page_ = Page::kMain;
+        } else if (pick) {
+            if (category_ >= int(f3::OptionsPage::kCount)) choice_ = Choice::kSettings;
+            else page_ = Page::kOptions, option_ = 0;
+        }
+        return;
+    }
+    const auto p = f3::OptionsPage(category_);
+    const std::vector<f3::OptionRow> rows = f3::optionRows(*options_, p);
+    const int n = int(rows.size());
+    if (moveY) option_ = (option_ + (moveY < 0 ? 1 : n - 1)) % n;
+    if (goBack) {
+        page_ = Page::kSettings;
+        return;
+    }
+    if (reset) {
+        f3::resetOptions(*options_, p);
+        optionsChanged_ = true;
+    }
+    // A pasa al valor siguiente, como al pulsar encima; las barras solo se mueven con el stick
+    const int dir = moveX ? moveX : pick && !rows[size_t(option_)].meter ? 1 : 0;
+    if (dir && f3::changeOption(*options_, p, option_, dir)) optionsChanged_ = true;
+}
+
+void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool select, bool back, bool more) {
     if (!open_) return;
     if (!anchored_) {
         // Delante de donde se mira al abrir, a la altura de los ojos (como la pantalla del vídeo)
@@ -98,10 +155,20 @@ void TitleMenuVr::update(const XrPosef& head, float stickY, bool select, bool ba
         }
         return;
     }
-    if (now - pageTime_ > kSlideSeconds) {
+    if (now - pageTime_ > kSlideSeconds && !inGame_) {
         ++slide_;
         pageTime_ = now;
         dirty_ = true;
+    }
+    if (page_ == Page::kSettings || page_ == Page::kOptions) {
+        const bool pick = select && !selLatched_, goBack = back && !backLatched_, reset = more && !moreLatched_;
+        selLatched_ = select, backLatched_ = back, moreLatched_ = more;
+        // En diagonal manda el eje que más se empuja
+        const bool side = std::fabs(stickX) > std::fabs(stickY);
+        const int x = step(heldX_, againX_, side ? stickX : 0, now), y = step(heldY_, againY_, side ? 0 : stickY, now);
+        stickLatched_ = heldY_ != 0;
+        updateSettings(x, y, pick, goBack, reset);
+        return;
     }
     const int count = page_ == Page::kMain ? int(mainItems().size()) : page_ == Page::kLoad ? int(saves_.size()) : 0;
     const bool up = stickY > 0.6f, down = stickY < -0.6f;
@@ -152,7 +219,12 @@ void TitleMenuVr::update(const XrPosef& head, float stickY, bool select, bool ba
         sel_ = first_ = 0;
         dirty_ = true;
         break;
-    case 3: choice_ = Choice::kSettings; break;
+    case 3:
+        page_ = Page::kSettings;
+        category_ = 0;
+        moreLatched_ = true;
+        dirty_ = true;
+        break;
     case 4:
         page_ = Page::kCredits;
         first_ = 0;
@@ -182,6 +254,18 @@ void TitleMenuVr::redraw() {
     f3::StartMenuView::State s;
     s.page = page_;
     s.logo = logo_, s.slide = slide_, s.selected = sel_, s.first = first_;
+    const bool settings = page_ == Page::kSettings || page_ == Page::kOptions;
+    s.plain = inGame_;
+    if (settings) {
+        s.categories = categories();
+        s.category = category_;
+        if (page_ == Page::kOptions) s.options = f3::optionRows(*options_, f3::OptionsPage(category_)), s.selected = option_;
+    }
+    if (settings && !inGame_)
+        for (int i : mainItems()) {
+            if (i == 3) s.settingsItem = int(s.items.size());
+            s.items.push_back(kLabels[i]);
+        }
     if (page_ == Page::kMain)
         for (int i : mainItems()) s.items.push_back(kLabels[i]);
     else if (page_ == Page::kLoad)

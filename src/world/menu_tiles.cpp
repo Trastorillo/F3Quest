@@ -621,7 +621,7 @@ void StartMenuView::render(const State& s, std::vector<uint8_t>& out) {
         doc_.drawTexture(out, kFiles[std::clamp(s.logo, 0, kLogos - 1)]);
         return;
     }
-    if (!slides_.empty()) doc_.drawTexture(out, slides_[size_t(s.slide) % slides_.size()]);
+    if (!slides_.empty() && !s.plain) doc_.drawTexture(out, slides_[size_t(s.slide) % slides_.size()]);
     if (s.page == Page::kCredits) {
         for (int i = 0; i < kCreditRows && s.first + i < int(s.items.size()); ++i) {
             const std::string line = utf8ToCp1252(s.items[size_t(s.first + i)]);
@@ -629,36 +629,82 @@ void StartMenuView::render(const State& s, std::vector<uint8_t>& out) {
         }
         return;
     }
-    // Lo que en el juego pone el código y no el XML: opacidades, filas de la lista y cuál está elegida
-    const bool load = s.page == Page::kLoad;
-    MenuDoc::set(doc_.find("main_title"), "alpha", load ? 0.0f : 255.0f);
-    for (const char* name : {"main_container", "saveload_container"}) {
-        MenuTile* box = doc_.find(name);
-        if (!box) continue;
-        const bool on = load == (std::strcmp(name, "saveload_container") == 0);
-        doc_.removeKids(box, "lb_item_hotrect");
-        MenuDoc::set(box, "_alpha", on ? 255.0f : 0.0f);
-        MenuDoc::set(box, "_enabled", on ? kTrue : kFalse);
-        if (!on) continue;
-        const float row = doc_.number(doc_.find("StartMenu"), "_item_height");
-        const int shown = std::min(kRows, int(s.items.size()) - s.first);
-        MenuDoc::set(box, "_number_of_visible_items", float(shown));
-        MenuDoc::set(box, "height", float(shown) * row);
-        MenuDoc::set(box, "_highlight_y", float(s.selected - s.first) * row);
-        MenuDoc::set(box, "_selected_height", row);
-        MenuDoc::set(box->find("lb_scrollbar"), "_number_of_items", float(shown));
-        MenuDoc::set(box->find("lb_scrollbar"), "_current_value", 0.0f);
-        MenuDoc::set(box->find("lb_scrollbar"), "visible", int(s.items.size()) > shown ? kTrue : kFalse);
-        for (int i = 0; i < shown; ++i) {
-            MenuTile* t = doc_.instance("lb_item_template", box);
-            if (!t) break;
-            MenuDoc::set(t, "string", utf8ToCp1252(s.items[size_t(s.first + i)]));
-            MenuDoc::set(t, "_y", float(i) * row);
-            MenuDoc::set(t, "listindex", float(i));
-            MenuDoc::set(t, "_selected", s.first + i == s.selected ? kTrue : kFalse);
-        }
-    }
+    // Lo que en el juego pone el código y no el XML: opacidades, filas de las listas y cuál está elegida
+    const bool load = s.page == Page::kLoad, open = s.page == Page::kOptions, settings = open || s.page == Page::kSettings;
+    MenuDoc::set(doc_.find("main_title"), "alpha", load || settings || s.plain ? 0.0f : 255.0f);
+    list("saveload_container", load ? s.items : std::vector<std::string>{}, s.selected, s.first, kRows, load);
+    // Con Ajustes abierto, el menú principal sigue a la vista a su derecha (en plena partida no hay)
+    list("main_container", load ? std::vector<std::string>{} : s.items, s.mainSelected(), 0, kRows, s.page == Page::kMain);
+    list("settings_container", settings ? s.categories : std::vector<std::string>{}, s.category, 0, int(s.categories.size()), s.page == Page::kSettings);
+    options(s);
     doc_.draw(out);
+}
+
+// Llena una de las listas del menú con renglones de texto; vacía, la esconde
+void StartMenuView::list(const char* name, const std::vector<std::string>& items, int selected, int first, int rows, bool enabled) {
+    MenuTile* box = doc_.find(name);
+    if (!box) return;
+    doc_.removeKids(box, "lb_item_hotrect");
+    MenuDoc::set(box, "_alpha", items.empty() ? 0.0f : 255.0f);
+    MenuDoc::set(box, "_enabled", enabled ? kTrue : kFalse);
+    if (items.empty()) return;
+    const float row = doc_.number(doc_.find("StartMenu"), "_item_height");
+    const int shown = std::min(rows, int(items.size()) - first);
+    MenuDoc::set(box, "_number_of_visible_items", float(shown));
+    MenuDoc::set(box, "height", float(shown) * row);
+    MenuDoc::set(box, "_highlight_y", float(selected - first) * row);
+    MenuDoc::set(box, "_selected_height", row);
+    MenuDoc::set(box->find("lb_scrollbar"), "_number_of_items", float(shown));
+    MenuDoc::set(box->find("lb_scrollbar"), "_current_value", 0.0f);
+    MenuDoc::set(box->find("lb_scrollbar"), "visible", int(items.size()) > shown ? kTrue : kFalse);
+    for (int i = 0; i < shown; ++i) {
+        MenuTile* t = doc_.instance("lb_item_template", box);
+        if (!t) break;
+        MenuDoc::set(t, "string", utf8ToCp1252(items[size_t(first + i)]));
+        MenuDoc::set(t, "_y", float(i) * row);
+        MenuDoc::set(t, "listindex", float(i));
+        MenuDoc::set(t, "_selected", first + i == selected ? kTrue : kFalse);
+    }
+}
+
+// Las filas de un apartado de Ajustes, con las plantillas de barra y de valor con flechas del menú
+void StartMenuView::options(const State& s) {
+    MenuTile *menu = doc_.find("StartMenu"), *box = doc_.find("options_container");
+    if (!menu || !box) return;
+    const bool on = s.page == Page::kOptions;
+    for (const char* n : {"lb_meter_template_item", "lb_toggle_template_item"}) doc_.removeKids(box, n);
+    MenuDoc::set(box, "_alpha", on ? 255.0f : 0.0f);
+    MenuDoc::set(box, "_enabled", on ? kTrue : kFalse);
+    const bool any = on || s.page == Page::kSettings;
+    MenuDoc::set(menu, "user5", any ? kTrue : kFalse);  // con mando: los botones, con su dibujo
+    MenuDoc::set(doc_.find("main_back_button"), "_alpha", any ? 255.0f : 0.0f);
+    MenuDoc::set(doc_.find("main_defaults_button"), "string", utf8ToCp1252("Restablecer"));
+    MenuDoc::set(doc_.find("main_back_button"), "string", utf8ToCp1252("Atrás"));
+    for (const char* n : {"main_defaults_button", "main_back_button"})
+        if (MenuTile* b = doc_.find(n)) MenuDoc::set(b->find("xbox_button"), "_360controller", kTrue);
+    if (!on) return;
+    // Centro de los valores de cada apartado: user1 a user4 del propio menú
+    MenuDoc::set(menu, "_center_x", doc_.number(menu, "user" + std::to_string(std::clamp(s.category, 0, 3) + 1)));
+    const float row = doc_.number(menu, "_item_height");
+    MenuDoc::set(box, "height", float(kRows) * row);
+    MenuDoc::set(box, "_highlight_y", float(s.selected) * row);
+    MenuDoc::set(box, "_selected_height", row);
+    MenuDoc::set(box->find("lb_scrollbar"), "_number_of_items", float(s.options.size()));
+    MenuDoc::set(box->find("lb_scrollbar"), "_current_value", 0.0f);
+    MenuDoc::set(box->find("lb_scrollbar"), "visible", kFalse);
+    for (size_t i = 0; i < s.options.size(); ++i) {
+        const OptionRow& o = s.options[i];
+        MenuTile* t = doc_.instance(o.meter ? "lb_meter_template" : "lb_toggle_template", box);
+        if (!t) break;
+        MenuDoc::set(t, "string", utf8ToCp1252(o.label));
+        MenuDoc::set(t, "_y", float(i) * row);
+        MenuDoc::set(t, "height", row);
+        MenuDoc::set(t, "listindex", float(i));
+        MenuDoc::set(t, "mouseover", int(i) == s.selected ? kTrue : kFalse);  // las flechas, solo en la elegida
+        MenuDoc::set(t, "user2", o.less && o.more ? 1.0f : o.less ? 0.0f : 2.0f);
+        if (o.meter) MenuDoc::set(t, "user3", 20.0f), MenuDoc::set(t, "user0", std::round(o.amount * 20));
+        else MenuDoc::set(t, "user0", utf8ToCp1252(o.value));
+    }
 }
 
 std::vector<std::string> menuSlides(const EsmFile& esm, const GameData& data) {

@@ -29,7 +29,8 @@ struct Canvas {
 // Cuadro de 1 × 1 centrado en el origen, mirando a +Z, con la textura del lienzo (fila 0 arriba)
 struct Panel {
     GLuint program = 0, vao = 0, vbo = 0, tex = 0;
-    GLint uMvp = -1, uTex = -1;
+    GLint uMvp = -1, uTex = -1, uAlpha = -1;
+    float alpha = 1;  // opacidad de todo el panel
     int w = 0, h = 0;
     void init(int width, int height);
     void upload(const Canvas& c);

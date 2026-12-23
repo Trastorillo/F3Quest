@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "data/dds.h"
+#include "world/game_options.h"
 
 namespace f3 {
 class GameData;
@@ -43,6 +44,7 @@ public:
     // Lienzo de otro tamaño (el Pip-Boy). consoleHints: los menús enseñan los botones del mando, como en la consola
     MenuDoc(const GameData& data, int w, int h, const float rgb[3], bool consoleHints)
         : data_(data), w_(w), h_(h), color_{rgb[0], rgb[1], rgb[2]}, console_(consoleHints) {}
+    void setColor(const float rgb[3]) { color_[0] = rgb[0], color_[1] = rgb[1], color_[2] = rgb[2]; }
     // Rótulos del programa (&-sNombre;), en UTF-8. No están en los XML ni en el ESM: los pone quien usa el menú
     std::function<std::string(const std::string& name)> label;
     // Textura hecha en memoria (el mapa local): se usa por su nombre como las demás
@@ -108,11 +110,19 @@ private:
 // Menú de inicio (options\start_menu.xml) sobre las ilustraciones de carga de la copia del jugador
 class StartMenuView {
 public:
-    enum class Page { kLogo, kMain, kLoad, kCredits };
+    enum class Page { kLogo, kMain, kLoad, kCredits, kSettings, kOptions };
     struct State {
         Page page = Page::kMain;
         int logo = 0, slide = 0, selected = 0, first = 0;
         std::vector<std::string> items;  // UTF-8
+        // Ajustes: los apartados (el elegido, category) y las filas del que está abierto (kOptions)
+        std::vector<std::string> categories;
+        int category = 0;
+        std::vector<OptionRow> options;
+        // En Ajustes, la fila Ajustes del menú principal
+        int settingsItem = 0;
+        int mainSelected() const { return page == Page::kMain ? selected : settingsItem; }
+        bool plain = false;              // sobre negro, sin ilustración ni título (en plena partida)
     };
     static constexpr int kLogos = 3, kRows = 9, kCreditRows = 20;
     // slides: texturas de fondo (los ICON de los LSCR del ESM)
@@ -121,6 +131,8 @@ public:
     void render(const State& s, std::vector<uint8_t>& out);
 
 private:
+    void list(const char* box, const std::vector<std::string>& items, int selected, int first, int rows, bool enabled);
+    void options(const State& s);
     MenuDoc doc_;
     std::vector<std::string> slides_;
 };

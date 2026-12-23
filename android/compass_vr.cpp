@@ -120,11 +120,11 @@ void CompassVr::update(float dt, f3::GameWorld* world, f3::CharacterSystem* cs, 
     if (!info.shown || (!view_ && (tried_ || !init(*data)))) return;
     view_->build(info, me, yaw, quads_);
     float main[3], alt[3];
-    for (int i = 0; i < 3; ++i) main[i] = linear(f3::CompassView::kMain[i]), alt[i] = linear(f3::CompassView::kAlt[i]);
+    for (int i = 0; i < 3; ++i) main[i] = linear(color[i]), alt[i] = linear(f3::CompassView::kAlt[i]);
     verts_.clear();
     for (const f3::CompassQuad& q : quads_) {
         const float* c = q.alt ? alt : main;
-        const float a = q.alpha * f3::kCompass.alpha;
+        const float a = q.alpha * f3::kCompass.alpha * opacity;
         for (int i : {0, 1, 2, 0, 2, 3}) {
             const bool r = i == 1 || i == 2, b = i >= 2;
             const float v[kStride] = {q.x + (r ? q.w : 0), q.y + (b ? q.h : 0), r ? q.u1 : q.u0, b ? q.v1 : q.v0, c[0], c[1], c[2], a};

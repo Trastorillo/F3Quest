@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <future>
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -42,6 +43,7 @@ struct PipBoy {
     // jugador no los trae, se queda el panel de texto.
     std::shared_ptr<f3::GameData> data;
     std::shared_ptr<f3::PipboyView> view;
+    std::array<float, 3> color{26, 255, 128};  // menú Ajustes (sRGB, 0-255)
     std::future<std::vector<uint8_t>> drawing;
     bool viewFailed = false, viewShown = false, showView = false;
     uint32_t viewRevision = 0;
@@ -98,6 +100,9 @@ void pipboySetHead(PipBoy& pb, const float headStage[16]);
 void pipboyDraw(const PipBoy& pb, const float viewProj[16]);
 
 // Lee la colocación guardada (si no hay, se queda la de defaultOffset)
+void pipboySetColor(PipBoy& pb, const float rgb[3], bool factory);
+// Los botones que estén pulsados no cuentan hasta soltarlos (al cerrar algo que estaba delante)
+void pipboyIgnoreHeld(PipBoy& pb);
 void pipboyLoad(PipBoy& pb, const std::string& path);
 // Colocación por defecto (sobre la pantalla del modelo), si no hay una guardada
 void pipboySetDefault(PipBoy& pb, const float offset[16]);

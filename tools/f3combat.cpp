@@ -1,7 +1,7 @@
 // Órdenes de f3info para el combate (src/world/combat.*):
 //   f3info armas <Data> [EDID...]       lo que se lee de cada arma (WEAP y su PROJ)
 //   f3info combate <Data> <celda> [segundos] [--activar filtro]... [--arma EDID] [--municion n] [--enemigo FACT]
-//                  [--quieto] [--precision]
+//                  [--quieto] [--precision] [--dificultad 0-4]
 //       Monta la celda, activa los personajes cuyo editor ID contiene el filtro, pone al jugador cerca de ellos con
 //       el arma y simula: el jugador apunta y dispara solo (o golpea si el arma es de cuerpo a cuerpo y se acerca),
 //       la IA ataca, se escribe cada golpe, muerte y la salud del jugador.
@@ -29,6 +29,7 @@
 #include "world/combat.h"
 #include "world/combat_anim.h"
 #include "preview.h"
+#include "world/game_options.h"
 #include "world/weapon.h"
 
 using namespace f3;
@@ -528,6 +529,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
     bool still = false, precision = false, verbose = false, animLog = false;
     bool vats = false, pushTest = false;  // --vats: dispara con V.A.T.S.; --empujar: PushActorAway al primero
     std::string explosionTest;            // --explosion EDID: explota junto al primer enemigo a los 2 s
+    GameOptions level;
     for (int i = 4; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--activar" && i + 1 < argc) enable.push_back(lowerStr(argv[++i]));
@@ -537,6 +539,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
         else if (a == "--companero" && i + 1 < argc) mate = lowerStr(argv[++i]);
         else if (a == "--quieto") still = true;
         else if (a == "--precision") precision = true;
+        else if (a == "--dificultad" && i + 1 < argc) level.difficulty = std::atoi(argv[++i]);
         else if (a == "--detalle") verbose = true;
         else if (a == "--animaciones") animLog = true;
         else if (a == "--personaje") character = true;
@@ -564,6 +567,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
     placeActorsOnGround(sc, cw);
 
     CombatWorld w(esm, gd);
+    w.byPlayer = level.damageByPlayer(), w.toPlayer = level.damageToPlayer();
     float t = 0;
     w.log = [&](const std::string& s) { std::printf("%6.2f %s\n", t, s.c_str()); };
     w.onPlayerDeath = [&] { std::printf("%6.2f EL JUGADOR HA MUERTO\n", t); };

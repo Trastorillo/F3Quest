@@ -22,6 +22,7 @@
 #include "data/nif.h"
 #include "preview.h"
 #include "world/fx.h"
+#include "audio/mixer.h"
 #include "world/menu_tiles.h"
 #include "world/cell.h"
 #include "world/actor.h"
@@ -67,6 +68,58 @@ int main(int argc, char** argv) {
     auto t0 = std::chrono::steady_clock::now();
     auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     if (int r = soundCommand(argc, argv); r >= 0) return r;
+    if (cmd == "ajustes") {
+        // ajustes <carpeta vacía>: los valores del menú Ajustes, su fichero y los volúmenes del mezclador
+        int bad = 0;
+        auto check = [&](bool ok, const char* what) { std::printf("%s %s\n", ok ? "bien" : "MAL ", what); bad += !ok; };
+        const std::string file = std::string(argv[2]) + "/ajustes.txt";
+        GameOptions o, back;
+        check(!back.load(file + ".no") && back.difficulty == 2, "sin fichero, los de fábrica");
+        check(o.volumeGain(GameOptions::kMusic) == 1 && o.brightnessGain() == 1 && o.turnGain() == 1 && o.damageToPlayer() == 1,
+              "de fábrica no cambia nada");
+        int rows = 0;
+        for (int p = 0; p < int(OptionsPage::kCount); ++p)
+            for (size_t r = 0; r < optionRows(o, OptionsPage(p)).size(); ++r, ++rows) {
+                const auto was = optionRows(o, OptionsPage(p))[r];
+                const bool moved = changeOption(o, OptionsPage(p), int(r), was.more ? 1 : -1);
+                const auto now = optionRows(o, OptionsPage(p))[r];
+                check(moved && (now.value != was.value || now.amount != was.amount), (std::string(optionsPageName(OptionsPage(p))) + ": " + was.label).c_str());
+            }
+        check(o.save(file) && back.load(file), "se guarda y se lee");
+        back.snapTurn = o.snapTurn, back.seated = o.seated;  // estos dos los guarda Android
+        bool same = true;
+        for (int p = 0; p < int(OptionsPage::kCount); ++p) {
+            const auto a = optionRows(o, OptionsPage(p)), b = optionRows(back, OptionsPage(p));
+            for (size_t r = 0; r < a.size(); ++r) same = same && a[r].value == b[r].value && std::fabs(a[r].amount - b[r].amount) < 0.001f;
+            resetOptions(o, OptionsPage(p));
+        }
+        check(same, "vuelven los mismos valores");
+        check(o.difficulty == 2 && o.volume[GameOptions::kMusic] == 0.4f && o.seated && !o.snapTurn, "restablecer");
+        for (int i = 0; i < 30; ++i) changeOption(o, OptionsPage::kAudio, 1, -1);
+        check(o.volume[GameOptions::kMusic] == 0 && !changeOption(o, OptionsPage::kAudio, 1, -1), "la barra se para en 0");
+        // Un tono por cada clase de sonido: solo se calla la suya
+        auto loud = [](audio::Bus on, audio::Bus muted) {
+            audio::Mixer m(48000);
+            auto pcm = std::make_shared<audio::Pcm>();
+            pcm->rate = 48000, pcm->channels = 1;
+            for (int i = 0; i < 4800; ++i) pcm->samples.push_back(int16_t(8000 * std::sin(i * 0.05)));
+            audio::VoiceParams v;
+            v.bus = on;
+            m.setBusGain(muted, 0);
+            m.play(pcm, v);
+            std::vector<float> out(960);
+            m.render(out.data(), 480);
+            float top = 0;
+            for (float x : out) top = std::max(top, std::fabs(x));
+            return top;
+        };
+        bool buses = true;
+        for (int a = 0; a < audio::kBusMusic; ++a)
+            for (int b = 0; b < audio::kBusMusic; ++b) buses = buses && (loud(audio::Bus(a), audio::Bus(b)) > 0.01f) == (a != b);
+        check(buses, "cada volumen baja solo lo suyo");
+        std::printf("%d opciones, %d fallos\n", rows, bad);
+        return bad ? 1 : 0;
+    }
     if (cmd == "titulo") {
         // titulo <Data> <salida>: el arranque y el menú de inicio, a <salida>_*.png
         if (argc < 4) return usage();
@@ -98,6 +151,24 @@ int main(int argc, char** argv) {
         s.page = StartMenuView::Page::kLoad; s.slide = 3; s.selected = 1;
         s.items = {"Refugio 101 N1 20/12 15:00", "Megat\xC3\xB3n, se\xC3\xB1" "al N4 19/12 22:10"};
         shot("cargar", s);
+        // Ajustes, con los valores de fábrica y cada apartado
+        s = {};
+        s.items = {"Continuar", "Nueva", "Cargar", "Ajustes", "Cr\xC3\xA9" "ditos", "Salir"};
+        s.settingsItem = 3;
+        for (int p = 0; p < int(OptionsPage::kCount); ++p) s.categories.push_back(optionsPageName(OptionsPage(p)));
+        s.categories.push_back("Datos");
+        s.page = StartMenuView::Page::kSettings;
+        shot("ajustes", s);
+        s.page = StartMenuView::Page::kOptions;
+        for (int p = 0; p < int(OptionsPage::kCount); ++p) {
+            s.category = p, s.selected = p == 1 ? 2 : 0;
+            s.options = optionRows(GameOptions{}, OptionsPage(p));
+            shot(("ajustes" + std::to_string(p + 1)).c_str(), s);
+        }
+        s.items.clear();
+        s.categories.pop_back();
+        s.plain = true;
+        shot("ajustes_partida", s);
         return 0;
     }
 

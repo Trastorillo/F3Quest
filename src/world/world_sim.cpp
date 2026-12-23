@@ -844,6 +844,7 @@ bool GameWorld::fastTravel(uint32_t marker) {
     advanceHours(hours);
     const float none[3] = {0, 0, 0};
     moveTo(QuestRuntime::kPlayerRef, to->ref, none);
+    if (saveOnTravel) autosavePending_ = true;
     return true;
 }
 

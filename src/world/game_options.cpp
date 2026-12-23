@@ -1,0 +1,173 @@
+#include "world/game_options.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+
+namespace f3 {
+namespace {
+
+constexpr int kTicks = 20;  // pasos de una barra
+
+// Una opción: su rótulo y el valor al que apunta (solo uno de los tres)
+struct Option {
+    const char* label;
+    std::function<bool*(GameOptions&)> flag;
+    std::function<float*(GameOptions&)> bar;
+    std::function<int*(GameOptions&)> list;
+    std::vector<const char*> names;  // de la lista, o de no y sí
+};
+
+Option flag(const char* l, bool GameOptions::* m, const char* off = "No", const char* on = "Sí") {
+    return {l, [m](GameOptions& o) { return &(o.*m); }, {}, {}, {off, on}};
+}
+Option bar(const char* l, float GameOptions::* m) { return {l, {}, [m](GameOptions& o) { return &(o.*m); }, {}, {}}; }
+Option volume(const char* l, int i) { return {l, {}, [i](GameOptions& o) { return &o.volume[i]; }, {}, {}}; }
+Option list(const char* l, int GameOptions::* m, std::vector<const char*> names) {
+    return {l, {}, {}, [m](GameOptions& o) { return &(o.*m); }, std::move(names)};
+}
+
+// Las del original que aquí hacen algo, en su orden. No están las de los gráficos del PC, el punto de mira, invertir el
+// eje Y ni la asignación de teclas. Las dos últimas de Controles son de las gafas.
+const std::vector<Option>& options(OptionsPage p) {
+    using G = GameOptions;
+    static const std::vector<const char*> kColorNames = {"Verde", "Azul", "Ámbar", "Blanco"};
+    static const std::vector<Option> kAll[int(OptionsPage::kCount)] = {
+        {list("Dificultad", &G::difficulty, {"Muy fácil", "Fácil", "Normal", "Difícil", "Muy difícil"}),
+         flag("Guardar al dormir", &G::saveOnRest), flag("Guardar al esperar", &G::saveOnWait),
+         flag("Guardar al viajar", &G::saveOnTravel)},
+        {bar("Brillo", &G::brightness), bar("Opacidad visor", &G::hudOpacity), list("Color del visor", &G::hudColor, kColorNames),
+         list("Color Pip-Boy", &G::pipColor, kColorNames), flag("Subt. de diálogos", &G::dialogueSubs),
+         flag("Subt. generales", &G::generalSubs)},
+        {volume("General", G::kMaster), volume("Música", G::kMusic), volume("Pasos", G::kFoot), volume("Voces", G::kVoice),
+         volume("Efectos", G::kEffects), volume("Radio", G::kRadio)},
+        {bar("Sensibilidad", &G::turnSpeed), flag("Giro", &G::snapTurn, "Suave", "A saltos"),
+         flag("Postura", &G::seated, "De pie", "Sentado")},
+    };
+    return kAll[std::clamp(int(p), 0, int(OptionsPage::kCount) - 1)];
+}
+
+struct Named { const char* key; std::function<float(const GameOptions&)> get; std::function<void(GameOptions&, float)> set; };
+
+// Claves del fichero: las del original cuando existen
+const std::vector<Named>& saved() {
+    using G = GameOptions;
+    auto b = [](const char* k, bool G::* m) { return Named{k, [m](const G& o) { return o.*m ? 1.0f : 0.0f; }, [m](G& o, float v) { o.*m = v != 0; }}; };
+    auto f = [](const char* k, float G::* m) { return Named{k, [m](const G& o) { return o.*m; }, [m](G& o, float v) { o.*m = std::clamp(v, 0.0f, 1.0f); }}; };
+    auto n = [](const char* k, int G::* m, int top) { return Named{k, [m](const G& o) { return float(o.*m); }, [m, top](G& o, float v) { o.*m = int(std::clamp(v, 0.0f, float(top))); }}; };
+    auto s = [](const char* k, int i) { return Named{k, [i](const G& o) { return o.volume[i]; }, [i](G& o, float v) { o.volume[i] = std::clamp(v, 0.0f, 1.0f); }}; };
+    static const std::vector<Named> kSaved = {
+        n("iDifficulty", &G::difficulty, 4), b("bSaveOnRest", &G::saveOnRest), b("bSaveOnWait", &G::saveOnWait),
+        b("bSaveOnTravel", &G::saveOnTravel), f("brillo", &G::brightness), f("fHudOpacity", &G::hudOpacity),
+        n("colorVisor", &G::hudColor, G::kColors - 1), n("colorPipBoy", &G::pipColor, G::kColors - 1),
+        b("bDialogueSubtitles", &G::dialogueSubs), b("bGeneralSubtitles", &G::generalSubs),
+        s("fDefaultMasterVolume", G::kMaster), s("fDefaultMusicVolume", G::kMusic), s("fDefaultFootVolume", G::kFoot),
+        s("fDefaultVoiceVolume", G::kVoice), s("fDefaultEffectsVolume", G::kEffects), s("fDefaultRadioVolume", G::kRadio),
+        f("giro", &G::turnSpeed)};
+    return kSaved;
+}
+
+}  // namespace
+
+const float* GameOptions::color(int i) {
+    static const float kRgb[kColors][3] = {{26, 255, 128}, {46, 207, 255}, {255, 182, 66}, {192, 255, 255}};
+    return kRgb[std::clamp(i, 0, kColors - 1)];
+}
+
+float GameOptions::volumeGain(Volume v) const {
+    static const GameOptions kFactory;
+    return volume[v] / kFactory.volume[v];
+}
+
+float GameOptions::brightnessGain() const { return std::pow(2.0f, (brightness - 0.5f) * 2); }
+
+// Los multiplicadores de cada nivel (fDiffMultHPByPC* y fDiffMultHPToPC*) no están en el ESM: van en el programa
+float GameOptions::damageByPlayer() const {
+    static const float k[5] = {2, 1.5f, 1, 0.75f, 0.5f};
+    return k[std::clamp(difficulty, 0, 4)];
+}
+float GameOptions::damageToPlayer() const {
+    static const float k[5] = {0.5f, 0.75f, 1, 1.5f, 2};
+    return k[std::clamp(difficulty, 0, 4)];
+}
+
+bool GameOptions::load(const std::string& path) {
+    FILE* f = std::fopen(path.c_str(), "r");
+    if (!f) return false;
+    char key[64];
+    float v;
+    while (std::fscanf(f, " %63[^= ] = %f", key, &v) == 2)
+        if (std::isfinite(v))
+            for (const Named& n : saved())
+                if (std::string(n.key) == key) n.set(*this, v);
+    std::fclose(f);
+    return true;
+}
+
+bool GameOptions::save(const std::string& path) const {
+    const std::string part = path + ".nuevo";  // si se corta a medias, queda el de antes
+    FILE* f = std::fopen(part.c_str(), "w");
+    if (!f) return false;
+    for (const Named& n : saved()) std::fprintf(f, "%s=%.3f\n", n.key, double(n.get(*this)));
+    const bool ok = std::fclose(f) == 0;
+#ifdef _WIN32
+    std::remove(path.c_str());
+#endif
+    return ok && std::rename(part.c_str(), path.c_str()) == 0;
+}
+
+const char* optionsPageName(OptionsPage p) {
+    static const char* const k[] = {"Partida", "Pantalla", "Audio", "Controles"};
+    return k[std::clamp(int(p), 0, 3)];
+}
+
+std::vector<OptionRow> optionRows(const GameOptions& now, OptionsPage p) {
+    GameOptions o = now;
+    std::vector<OptionRow> out;
+    for (const Option& d : options(p)) {
+        OptionRow r;
+        r.label = d.label;
+        if (d.bar) {
+            r.meter = true;
+            r.amount = *d.bar(o);
+            r.less = r.amount > 0.001f, r.more = r.amount < 0.999f;
+        } else {
+            r.value = d.names[size_t(d.flag ? int(*d.flag(o)) : std::clamp(*d.list(o), 0, int(d.names.size()) - 1))];
+        }
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
+bool changeOption(GameOptions& o, OptionsPage p, int row, int dir) {
+    const auto& all = options(p);
+    if (row < 0 || row >= int(all.size()) || !dir) return false;
+    const Option& d = all[size_t(row)];
+    if (d.flag) {
+        *d.flag(o) = !*d.flag(o);
+        return true;
+    }
+    if (d.list) {  // da la vuelta
+        const int n = int(d.names.size());
+        *d.list(o) = (*d.list(o) + (dir > 0 ? 1 : n - 1)) % n;
+        return true;
+    }
+    float& v = *d.bar(o);
+    const float to = float(std::clamp(int(std::lround(v * kTicks)) + (dir > 0 ? 1 : -1), 0, kTicks)) / kTicks;
+    const bool moved = to != v;
+    v = to;
+    return moved;
+}
+
+void resetOptions(GameOptions& o, OptionsPage p) {
+    GameOptions factory;
+    for (const Option& d : options(p)) {
+        if (d.flag) *d.flag(o) = *d.flag(factory);
+        else if (d.list) *d.list(o) = *d.list(factory);
+        else *d.bar(o) = *d.bar(factory);
+    }
+}
+
+}  // namespace f3

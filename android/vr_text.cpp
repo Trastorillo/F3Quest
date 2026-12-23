@@ -170,8 +170,9 @@ const char* kFs = R"(#version 300 es
 precision mediump float;
 in vec2 vUv;
 uniform sampler2D uTex;
+uniform float uAlpha;
 out vec4 oColor;
-void main() { oColor = texture(uTex, vUv); })";
+void main() { oColor = texture(uTex, vUv); oColor.a *= uAlpha; })";
 
 }  // namespace
 
@@ -184,6 +185,7 @@ void Panel::init(int width, int height) {
     glLinkProgram(program);
     uMvp = glGetUniformLocation(program, "uMvp");
     uTex = glGetUniformLocation(program, "uTex");
+    uAlpha = glGetUniformLocation(program, "uAlpha");
     const float v[] = {
         -0.5f, -0.5f, 0, 0, 1,  0.5f, -0.5f, 0, 1, 1,  0.5f, 0.5f, 0, 1, 0,
         -0.5f, -0.5f, 0, 0, 1,  0.5f, 0.5f,  0, 1, 0,  -0.5f, 0.5f, 0, 0, 0,
@@ -218,6 +220,7 @@ void Panel::draw(const float mvp[16]) const {
     glUseProgram(program);
     glUniformMatrix4fv(uMvp, 1, GL_FALSE, mvp);
     glUniform1i(uTex, 0);
+    glUniform1f(uAlpha, alpha);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, tex);
     glDisable(GL_DEPTH_TEST);

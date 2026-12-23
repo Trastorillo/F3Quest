@@ -1,5 +1,6 @@
 #include "log.h"
 #include "audio_android.h"
+#include "world/game_options.h"
 
 #include <aaudio/AAudio.h>
 #include <unistd.h>
@@ -184,6 +185,17 @@ void enterExteriorCell(std::shared_ptr<const f3::EsmFile> esm, uint32_t cellForm
     if (g && g->files->archiveCount() && esm && cellFormId) g->world->enterExteriorCell(std::move(esm), cellFormId);
 }
 
+void volumes(const f3::GameOptions& o) {
+    if (!g) return;
+    using G = f3::GameOptions;
+    g->mixer->setMasterGain(o.volumeGain(G::kMaster));
+    g->mixer->setBusGain(f3::audio::kBusMusic, o.volumeGain(G::kMusic));
+    g->mixer->setBusGain(f3::audio::kBusFoot, o.volumeGain(G::kFoot));
+    g->mixer->setBusGain(f3::audio::kBusVoice, o.volumeGain(G::kVoice));
+    g->mixer->setBusGain(f3::audio::kBusEffects, o.volumeGain(G::kEffects));
+    g->mixer->setBusGain(f3::audio::kBusRadio, o.volumeGain(G::kRadio));
+}
+
 void leaveCell() {
     if (g) g->world->leaveCell();
 }
@@ -246,6 +258,7 @@ void playStep(const float feet[3], const std::shared_ptr<const f3::audio::Pcm>& 
     std::memcpy(p.pos, feet, sizeof(p.pos));
     p.minDist = 60;
     p.maxDist = 1500;
+    p.bus = f3::audio::kBusFoot;
     p.gain = gain;
     p.pitch = 0.94f + float(std::rand() % 120) / 1000.0f;  // que no suenen todos iguales
     g->mixer->play(pcm, p);
@@ -475,6 +488,7 @@ float voice(const std::string& folder, const std::string& suffix, const float po
     v->ready = std::move(ready);
     v->suffix = suffix;
     p.dialogue = true;
+    p.bus = f3::audio::kBusVoice;
     p.positional = true;
     std::memcpy(p.pos, pos, sizeof(p.pos));
     p.pos[2] += 110;  // la boca, no los pies
@@ -527,6 +541,7 @@ float radioAt[3] = {0, 0, 0};
 f3::audio::VoiceParams radioParams() {
     f3::audio::VoiceParams p;
     p.gain = kRadioGain;
+    p.bus = f3::audio::kBusRadio;
     if (radioPlaced) {
         p.positional = true;
         std::memcpy(p.pos, radioAt, sizeof(p.pos));

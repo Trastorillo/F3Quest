@@ -162,6 +162,11 @@ void Mixer::setMasterGain(float g) {
     master_ = g;
 }
 
+void Mixer::setBusGain(Bus b, float g) {
+    std::lock_guard<std::mutex> lk(mu_);
+    bus_[b] = g;
+}
+
 int Mixer::play(std::shared_ptr<const Pcm> pcm, const VoiceParams& p) {
     if (!pcm || pcm->frames() == 0 || pcm->rate <= 0) return 0;
     Voice v;
@@ -330,7 +335,7 @@ void Mixer::mixMusic(Music& m, float* out, size_t frames) {
         float l = a[0] + (a[2] - a[0]) * f, r = a[1] + (a[3] - a[1]) * f;
         if (m.fade < m.fadeTarget) m.fade = std::min(m.fadeTarget, m.fade + fadeDelta);
         else if (m.fade > m.fadeTarget) m.fade = std::max(m.fadeTarget, m.fade - fadeDelta);
-        float g = m.gain * m.fade * m.fade;  // curva cuadrática: el fundido suena más natural
+        float g = m.gain * bus_[kBusMusic] * m.fade * m.fade;  // curva cuadrática: el fundido suena más natural
         out[i * 2] += l * g;
         out[i * 2 + 1] += r * g;
         m.pos += m.step;
@@ -364,7 +369,7 @@ void Mixer::spatialize(const Voice& v, float& gl, float& gr, float& kl, float& k
         float edge = (p.maxDist - dist) / (0.25f * (p.maxDist - p.minDist));
         g *= std::clamp(edge, 0.0f, 1.0f);  // y se apaga del todo al llegar a maxDist
     }
-    g *= p.gain;
+    g *= p.gain * bus_[p.bus];
 
     // Dirección en los ejes de la cabeza
     float x = 0, y = 1;
@@ -399,7 +404,7 @@ void Mixer::mixVoice(Voice& v, float* out, size_t frames) {
     const Pcm& pcm = *v.pcm;
     bool loop = v.p.loop;
     if (!v.p.positional) {
-        float g = v.p.gain;
+        float g = v.p.gain * bus_[v.p.bus];
         for (size_t i = 0; i < frames; ++i) {
             float l, r;
             stereoAt(pcm, v.pos, loop, l, r);

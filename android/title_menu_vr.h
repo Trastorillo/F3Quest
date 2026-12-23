@@ -22,9 +22,15 @@ class GameData;
 
 class TitleMenuVr {
 public:
-    enum class Choice { kNone, kContinue, kNew, kLoad, kSettings, kQuit };
+    enum class Choice { kNone, kContinue, kNew, kLoad, kSettings, kQuit, kClosed };
 
     // saves: (nombre, texto) de las partidas guardadas, la última primero
+    // Los del menú Ajustes: se cambian aquí mismo
+    void setOptions(f3::GameOptions* o) { options_ = o; }
+    bool takeOptionsChanged() { const bool c = optionsChanged_; optionsChanged_ = false; return c; }
+    // Solo Ajustes, delante de la partida parada. Al volver atrás del todo, take() da kClosed
+    void openSettings();
+    bool inGame() const { return open_ && inGame_; }
     void open(std::vector<std::pair<std::string, std::string>> saves);
     bool active() const { return open_; }
     void close();
@@ -34,8 +40,8 @@ public:
     // Texto de los créditos (Data\Credits.txt de la copia del jugador), si se puede leer
     void setCredits(std::string text);
 
-    // Cada fotograma. stickY: arriba +1; select: A o gatillo; back: B.
-    void update(const XrPosef& head, float stickY, bool select, bool back);
+    // Cada fotograma. stickX: derecha +1; stickY: arriba +1; select: A o gatillo; back: B; more: Y.
+    void update(const XrPosef& head, float stickX, float stickY, bool select, bool back, bool more);
     // Lo elegido desde la última llamada (y la partida, con kLoad/kContinue)
     Choice take(std::string* save);
 
@@ -45,12 +51,20 @@ public:
 private:
     using Page = f3::StartMenuView::Page;
     void redraw();
+    void updateSettings(int moveX, int moveY, bool pick, bool goBack, bool reset);
+    std::vector<std::string> categories() const;
+    int step(int& held, double& again, float v, double now);  // -1, 0 o 1, con repetición al mantener el stick
     std::vector<int> mainItems() const;  // índices de kMainKeys que se ven (sin partidas no hay Continuar ni Cargar)
 
     bool open_ = false, haveData_ = false, dirty_ = true, gl_ = false;
     Page page_ = Page::kMain;
     int sel_ = 0, first_ = 0;
-    bool selLatched_ = true, backLatched_ = true, stickLatched_ = false;
+    bool selLatched_ = true, backLatched_ = true, moreLatched_ = true, stickLatched_ = false;
+    f3::GameOptions* options_ = nullptr;
+    bool optionsChanged_ = false, inGame_ = false;
+    int category_ = 0, option_ = 0;
+    int heldX_ = 0, heldY_ = 0;
+    double againX_ = 0, againY_ = 0;
     bool anchored_ = false;
     float anchor_[3] = {0, 0, 0}, yaw_ = 0;
     std::vector<std::pair<std::string, std::string>> saves_;

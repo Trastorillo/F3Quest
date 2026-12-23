@@ -456,7 +456,8 @@ struct App {
     // Animaciones sueltas de los personajes, y la del jugador al nacer: su cámara manda sobre la posición
     VideoVr video;  // PlayBink e introducción: el mundo no se pinta mientras dura
     TitleMenuVr title;  // pantalla de título al abrir la app (title_menu_vr.h): el mundo no se pinta mientras está
-    bool titleBack = false;
+    bool titleBack = false, titleMore = false;
+    f3::GameOptions options;                    // menú Ajustes
     bool videoSkip = false;
     f3::IdlePlayer idles;
     f3::HeadLook headLook;          // cabezas que siguen a alguien (Look)
@@ -783,6 +784,37 @@ std::vector<std::pair<std::string, std::string>> saveListAtStart(App& app) {
     return app.game.saveList();
 }
 
+std::string optionsPath(const App& app) {
+    const char* p = app.android->activity->internalDataPath;
+    return std::string(p ? p : "") + "/ajustes.txt";
+}
+
+void toggleSeated(App& app) {
+    app.seated = app.options.seated = javaBool(app, "toggleSeated");
+    app.calibrateHeight = true;
+    LOGI("postura: %s", app.seated ? "sentado" : "de pie");
+}
+
+// Lo del menú Ajustes, a cada parte. Se llama en cada fotograma: el mundo y el combate se crean más tarde
+void applyOptions(App& app, bool changed) {
+    const f3::GameOptions& o = app.options;
+    app.snapTurn = o.snapTurn;
+    app.compass.color = f3::GameOptions::color(o.hudColor);
+    app.compass.opacity = o.hudOpacity;
+    app.game.setHud(f3::GameOptions::color(o.hudColor), o.hudOpacity, o.dialogueSubs, o.generalSubs);
+    pipboySetColor(app.pip, f3::GameOptions::color(o.pipColor), o.pipColor == 0);
+    if (f3::GameWorld* w = app.game.world())
+        w->saveOnRest = o.saveOnRest, w->saveOnWait = o.saveOnWait, w->saveOnTravel = o.saveOnTravel;
+    if (f3::CombatWorld* c = app.systemsUp ? app.combat.combat() : nullptr)
+        c->byPlayer = o.damageByPlayer(), c->toPlayer = o.damageToPlayer();
+    if (!changed) return;
+    f3a::volumes(o);
+    // Giro y postura los guarda Android, con lo de la pantalla 2D
+    if (javaBool(app, "getSnapTurn") != o.snapTurn) javaBool(app, "toggleSnapTurn");
+    if (javaBool(app, "getSeated") != o.seated) toggleSeated(app);
+    if (!o.save(optionsPath(app))) LOGE("ajustes: no se pueden guardar en %s", optionsPath(app).c_str());
+}
+
 // Pantalla de título (como la del juego). Lo elegido:
 // Nueva -> la partida nueva de siempre (vídeo de introducción y CG00 en el Refugio que ya se está leyendo);
 // Continuar / Cargar -> esa partida (la partida se coloca sola en su celda: GameVr::onMovePlayer);
@@ -790,7 +822,8 @@ std::vector<std::pair<std::string, std::string>> saveListAtStart(App& app) {
 void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
     if (!app.title.hasData() && app.esm && app.gameData) {
         app.title.setData(*app.esm, app.gameData);
-        int fd = javaOpen(app, "Credits.txt");
+        if (!app.title.inGame()) {
+            int fd = javaOpen(app, "Credits.txt");
         if (FILE* f = fd >= 0 ? fdopen(fd, "rb") : nullptr) {
             std::string text;
             char buf[4096];
@@ -800,10 +833,12 @@ void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
             app.title.setCredits(f3::cp1252ToUtf8(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
         }
         f3a::titleMusic(true);
+        }
     }
     XrPosef head = view;
     head.position = headPos;
-    app.title.update(head, app.gameInput.stickY, app.gameInput.select, app.titleBack);
+    app.title.update(head, app.gameInput.stickX, app.gameInput.stickY, app.gameInput.select, app.titleBack, app.titleMore);
+    if (app.title.takeOptionsChanged()) applyOptions(app, true);
     std::string save;
     switch (app.title.take(&save)) {
     case TitleMenuVr::Choice::kNone: return;
@@ -824,6 +859,10 @@ void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
         break;
     }
     case TitleMenuVr::Choice::kSettings: javaBool(app, "openSettings"); return;
+    case TitleMenuVr::Choice::kClosed:  // de Ajustes a la pausa, que sigue abierta
+        app.title.close();
+        pipboyIgnoreHeld(app.pip);
+        return;
     case TitleMenuVr::Choice::kQuit: javaBool(app, "quitApp"); return;
     }
     app.title.close();
@@ -880,6 +919,11 @@ void startLoading(App& app) {
     }
     app.snapTurn = javaBool(app, "getSnapTurn");
     app.seated = javaBool(app, "getSeated");
+    if (app.options.load(optionsPath(app))) LOGI("ajustes: leídos");
+    app.options.snapTurn = app.snapTurn;
+    app.options.seated = app.seated;
+    app.title.setOptions(&app.options);
+    f3a::volumes(app.options);
     loadCellAsync(app, cell, std::move(plugins), resume ? last.pos : nullptr, last.yaw);
 }
 
@@ -2023,6 +2067,9 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         XrActionStateBoolean bb{XR_TYPE_ACTION_STATE_BOOLEAN};
         gi.action = app.pip.backAction;
         app.titleBack = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &bb)) && bb.isActive && bb.currentState;
+        bb = {XR_TYPE_ACTION_STATE_BOOLEAN};
+        gi.action = app.pip.moreAction;
+        app.titleMore = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &bb)) && bb.isActive && bb.currentState;
         app.gameInput.select = usePressed;
         usePressed = false;
         mv.isActive = tv.isActive = XR_FALSE;
@@ -2099,7 +2146,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             app.snapLatched = false;
         }
     } else if (std::fabs(tx) > 0.15f) {
-        app.playerYaw -= tx * 2.0f * dt;  // ~115°/s a tope
+        app.playerYaw -= tx * 2.0f * app.options.turnGain() * dt;  // ~115°/s a tope, sin tocar la sensibilidad
     }
 
     {
@@ -2355,6 +2402,35 @@ void updateExposure(App& app, float dt, const float eye[3], float yaw) {
     app.exposureDt = 0;
 }
 
+// Un triángulo que tapa toda la vista: después se pone uColor y la mezcla
+void beginFullScreen(App& app) {
+    if (!app.fadeProgram) {
+        GLuint vs = compile(GL_VERTEX_SHADER, "#version 300 es\nvoid main() { vec2 p = vec2(float((gl_VertexID & 1) * 4 - 1), "
+                                              "float((gl_VertexID & 2) * 2 - 1)); gl_Position = vec4(p, 0.0, 1.0); }");
+        GLuint fs = compile(GL_FRAGMENT_SHADER, "#version 300 es\nprecision mediump float; uniform vec4 uColor; out vec4 o; "
+                                                "void main() { o = uColor; }");
+        app.fadeProgram = glCreateProgram();
+        glAttachShader(app.fadeProgram, vs);
+        glAttachShader(app.fadeProgram, fs);
+        glLinkProgram(app.fadeProgram);
+        app.fadeColor = glGetUniformLocation(app.fadeProgram, "uColor");
+        glGenVertexArrays(1, &app.fadeVao);
+    }
+    glUseProgram(app.fadeProgram);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBindVertexArray(app.fadeVao);
+}
+
+void endFullScreen() {
+    glBindVertexArray(0);
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+}
+
 // Color que tapa la vista (fundidos de los guiones), por encima del mundo y por debajo de los carteles
 void drawFade(App& app) {
     float out[4] = {0, 0, 0, 0};
@@ -2380,24 +2456,7 @@ void drawFade(App& app) {
     }
     const bool tinted = std::min({tint[0], tint[1], tint[2]}) < 0.996f;
     if (out[3] < 0.004f && !tinted) return;
-    if (!app.fadeProgram) {
-        GLuint vs = compile(GL_VERTEX_SHADER, "#version 300 es\nvoid main() { vec2 p = vec2(float((gl_VertexID & 1) * 4 - 1), "
-                                              "float((gl_VertexID & 2) * 2 - 1)); gl_Position = vec4(p, 0.0, 1.0); }");
-        GLuint fs = compile(GL_FRAGMENT_SHADER, "#version 300 es\nprecision mediump float; uniform vec4 uColor; out vec4 o; "
-                                                "void main() { o = uColor; }");
-        app.fadeProgram = glCreateProgram();
-        glAttachShader(app.fadeProgram, vs);
-        glAttachShader(app.fadeProgram, fs);
-        glLinkProgram(app.fadeProgram);
-        app.fadeColor = glGetUniformLocation(app.fadeProgram, "uColor");
-        glGenVertexArrays(1, &app.fadeVao);
-    }
-    glUseProgram(app.fadeProgram);
-    glDisable(GL_DEPTH_TEST);
-    glDepthMask(GL_FALSE);
-    glDisable(GL_CULL_FACE);
-    glEnable(GL_BLEND);
-    glBindVertexArray(app.fadeVao);
+    beginFullScreen(app);
     if (tinted) {
         glUniform4f(app.fadeColor, tint[0], tint[1], tint[2], 1);
         glBlendFunc(GL_DST_COLOR, GL_ZERO);
@@ -2408,10 +2467,19 @@ void drawFade(App& app) {
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
-    glBindVertexArray(0);
-    glDisable(GL_BLEND);
-    glDepthMask(GL_TRUE);
-    glEnable(GL_DEPTH_TEST);
+    endFullScreen();
+}
+
+// Brillo del menú Ajustes: multiplica lo ya pintado (de la mitad al doble)
+void drawBrightness(App& app) {
+    const float gain = app.options.brightnessGain();
+    if (std::fabs(gain - 1) < 0.01f) return;
+    beginFullScreen(app);
+    const float c = gain > 1 ? gain - 1 : gain;
+    glUniform4f(app.fadeColor, c, c, c, 1);
+    glBlendFunc(GL_DST_COLOR, gain > 1 ? GL_ONE : GL_ZERO);  // destino * (1 + c), o destino * c
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    endFullScreen();
 }
 
 // Encima de la pose de un personaje: la cabeza hacia quien mire
@@ -2799,11 +2867,8 @@ void initSystems(App& app) {
     app.character->saves.load = [&app](const std::string& n) { app.game.askLoad(n); };
     // Sentado o de pie, desde el menú de pausa: se recalcula la altura de los ojos con la postura de ahora
     app.character->saves.seated = [&app] { return app.seated; };
-    app.character->saves.toggleSeated = [&app] {
-        app.seated = javaBool(app, "toggleSeated");
-        app.calibrateHeight = true;
-        LOGI("postura: %s", app.seated ? "sentado" : "de pie");
-    };
+    app.character->saves.toggleSeated = [&app] { toggleSeated(app); };
+    app.character->saves.settings = [&app] { app.title.openSettings(); };
     app.raceMenu.setData(app.esm, app.gameData.get());
     app.raceMenu.onSexChanged = [&app](bool female) {
         if (app.character) app.character->setPlayerFemale(female);
@@ -3667,7 +3732,8 @@ void renderFrame(App& app) {
         } else if (app.exterior.active()) {
             std::memcpy(info.pos, app.player, sizeof(info.pos));
         }
-        pipboyUpdate(app.pip, app.session, app.space, fs.predictedDisplayTime, double(fs.predictedDisplayTime) * 1e-9, info);
+        applyOptions(app, false);
+        if (!app.title.inGame()) pipboyUpdate(app.pip, app.session, app.space, fs.predictedDisplayTime, double(fs.predictedDisplayTime) * 1e-9, info);
     }
     updatePointer(app, fs.predictedDisplayTime);
     {
@@ -3779,9 +3845,10 @@ void renderFrame(App& app) {
             else if (app.ready) glClearColor(0.02f, 0.02f, 0.02f, 1);
             else if (app.loadDone && app.loaded && !app.loaded->error.empty()) glClearColor(0.35f, 0.05f, 0.05f, 1);  // error: rojo
             else glClearColor(0.05f, 0.12f, 0.06f, 1);  // cargando: verde Pip-Boy oscuro
-            if (app.video.active() || app.title.active()) glClearColor(0, 0, 0, 1);
+            const bool titleOnly = app.title.active() && !app.title.inGame();
+            if (app.video.active() || titleOnly) glClearColor(0, 0, 0, 1);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            if (app.title.active() && !app.video.active()) {
+            if (titleOnly && !app.video.active()) {
                 Mat4 eyeVp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose);
                 app.title.draw(eyeVp.m);
             } else if (app.video.active()) {
@@ -3830,8 +3897,13 @@ void renderFrame(App& app) {
                              viewFromPose(views[e].pose);
                 app.compass.draw(eyeVp.m);  // antes del fundido: también la tapa
                 drawFade(app);
-                pipboyDraw(app.pip, eyeVp.m);
-                app.game.draw(eyeVp.m);
+                drawBrightness(app);
+                if (app.title.inGame()) {
+                    app.title.draw(eyeVp.m);
+                } else {
+                    pipboyDraw(app.pip, eyeVp.m);
+                    app.game.draw(eyeVp.m);
+                }
                 if (app.raceMenu.isOpen()) app.raceMenu.draw(eyeVp.m);
             }
             }  // sin vídeo

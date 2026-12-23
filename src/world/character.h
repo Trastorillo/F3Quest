@@ -126,6 +126,7 @@ public:
         // Jugar sentado o de pie (menú de pausa): cómo está y cambiarlo
         std::function<bool()> seated;
         std::function<void()> toggleSeated;
+        std::function<void()> settings;  // Ajustes, delante de la pausa (que sigue abierta)
     } saves;
 
     // Geometría que toca una caja, de donde está el jugador (para el mapa local): la pone la vista

@@ -13,7 +13,11 @@
 
 namespace f3::audio {
 
+// Cada clase de sonido con su volumen (menú Ajustes > Audio)
+enum Bus { kBusEffects, kBusFoot, kBusVoice, kBusRadio, kBusMusic, kBuses };
+
 struct VoiceParams {
+    Bus bus = kBusEffects;
     float gain = 1;           // lineal
     float pitch = 1;          // 1 = velocidad original
     bool loop = false;
@@ -36,6 +40,7 @@ public:
     void setListener(const float pos[3], const float forward[3], const float up[3]);
     void listenerPosition(float out[3]) const;
     void setMasterGain(float g);
+    void setBusGain(Bus b, float g);  // vale también para lo que ya suena
 
     // Reverberación de los sonidos con posición (no la música ni el ambiente 2D): cuánto se oye (0: nada) y
     // cuánto tarda en apagarse (s, a -60 dB). Cambia poco a poco.
@@ -114,6 +119,7 @@ private:
     std::vector<Voice> voices_;
     int nextId_ = 1;
     float master_ = 1;
+    float bus_[kBuses] = {1, 1, 1, 1, 1};
     float lpos_[3] = {0, 0, 0}, lfwd_[3] = {0, 1, 0}, lup_[3] = {0, 0, 1}, lright_[3] = {1, 0, 0};
     Music music_[2];  // [0] actual, [1] la que se va
     std::vector<int16_t> pumpBuf_;

@@ -31,7 +31,7 @@ constexpr int kTabCount = 3;
 const uint8_t* glyphFor(char c) { return vrtext::glyph(c); }
 std::string plain(const std::string& s) { return vrtext::plain(s); }
 
-const uint8_t kInk[4] = {60, 255, 120, 255};
+uint8_t kInk[4] = {60, 255, 120, 255};  // cambia con el color del Pip-Boy (pipboySetColor)
 const uint8_t kPaper[4] = {6, 28, 12, 225};
 
 void fill(std::vector<uint8_t>& px, int x0, int y0, int x1, int y1, const uint8_t col[4]) {
@@ -254,13 +254,14 @@ bool updateView(PipBoy& pb, double now, bool opened) {
     if (pb.drawing.valid() || (!touched && (pb.viewAgain == 0 || now < pb.viewAgain))) return true;
     if (!touched) pb.viewAgain = 0;
     pb.viewRevision = menus.revision();
-    pb.drawing = std::async(std::launch::async, [&pb, data = pb.data, s = menus.pipState()]() {
+    pb.drawing = std::async(std::launch::async, [&pb, data = pb.data, s = menus.pipState(), color = pb.color]() {
         std::vector<uint8_t> px;
         if (!pb.view) {
             auto v = std::make_shared<View>(*data);
             if (!v->load()) return px;
             pb.view = v;
         }
+        pb.view->setColor(color.data());
         pb.view->render(s, px);
         return px;
     });
@@ -579,6 +580,19 @@ void pipboySetScreen(PipBoy& pb, const void* owner, const std::vector<float>& me
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 20, (void*)12);
     glBindVertexArray(0);
+}
+
+void pipboySetColor(PipBoy& pb, const float rgb[3], bool factory) {
+    const std::array<float, 3> c{rgb[0], rgb[1], rgb[2]};
+    if (c == pb.color) return;
+    pb.color = c;
+    static const uint8_t kGreen[3] = {60, 255, 120};  // el del panel de texto, un poco más claro que el de los menús
+    for (int i = 0; i < 3; ++i) kInk[i] = factory ? kGreen[i] : uint8_t(c[size_t(i)]);
+    if (pb.character) pb.character->menus().touch();
+}
+
+void pipboyIgnoreHeld(PipBoy& pb) {
+    pb.backLatched = pb.tabLatched = pb.moreLatched = pb.pauseLatched = pb.acceptLatched = true;
 }
 
 void pipboyLoad(PipBoy& pb, const std::string& path) {

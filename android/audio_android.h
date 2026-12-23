@@ -10,6 +10,7 @@
 
 namespace f3 {
 class EsmFile;
+struct GameOptions;
 namespace audio {
 class Stream;
 struct Pcm;
@@ -27,6 +28,7 @@ struct LooseFiles {
 // "Fallout - Sound.bsa", el juego sigue sin sonido.
 bool start(const std::vector<int>& bsaFds, LooseFiles loose);
 void shutdown();
+void volumes(const f3::GameOptions& o);  // los del menú Ajustes
 void pause(bool paused);  // la app pasa a segundo plano o vuelve
 
 void enterCell(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEditorId);

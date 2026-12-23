@@ -86,6 +86,7 @@ public:
     static constexpr int kW = 1008, kH = 720;  // la proporción de la pantalla del modelo (7,7 × 5,5 cm)
     explicit PipboyView(const GameData& data);
     bool load(std::string* error = nullptr);   // false: a la copia del jugador le faltan los menús
+    void setColor(const float rgb[3]) { for (MenuDoc& d : doc_) d.setColor(rgb); }  // sRGB, 0-255
     void render(const PipState& s, std::vector<uint8_t>& out);  // RGBA, kW × kH
     // Cuántos pasos se puede bajar el texto de lo último pintado
     int textEnd() const { return textEnd_; }

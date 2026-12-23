@@ -1,0 +1,50 @@
+// Ajustes del juego (Partida, Pantalla, Audio y Controles del menú Ajustes): valores, filas del menú y fichero donde se
+// guardan. Sin GL ni Android: en las gafas los aplica main.cpp y en el PC los comprueba f3info ajustes.
+#pragma once
+#include <string>
+#include <vector>
+
+namespace f3 {
+
+struct GameOptions {
+    enum Volume { kMaster, kMusic, kFoot, kVoice, kEffects, kRadio, kVolumes };
+    // Los de fábrica, los de FalloutPrefs.ini del original (subtítulos generales aparte: allí vienen quitados)
+    int difficulty = 2;  // 0 muy fácil ... 4 muy difícil
+    bool saveOnRest = true, saveOnWait = true, saveOnTravel = true;
+    float brightness = 0.5f, hudOpacity = 1;  // 0 a 1; el brillo, 0,5 es sin tocar
+    int hudColor = 0, pipColor = 0;           // kColors
+    bool dialogueSubs = true, generalSubs = true;
+    float volume[kVolumes] = {1, 0.4f, 0.5f, 0.75f, 1, 0.5f};
+    float turnSpeed = 0.5f;                   // giro suave; 0,5 es el de siempre
+    bool snapTurn = false, seated = true;     // de las gafas: los guarda Android con lo demás de la app
+
+    static constexpr int kColors = 4;
+    static const float* color(int i);         // sRGB, 0-255: verde, azul, ámbar y blanco
+
+    // Cuánto se multiplica cada cosa
+    float volumeGain(Volume v) const;         // respecto a los de fábrica, que suenan como hasta ahora
+    float brightnessGain() const;             // en luz lineal
+    float turnGain() const { return 0.25f + 1.5f * turnSpeed; }
+    float damageByPlayer() const;             // el daño que hace el jugador y el que recibe, según la dificultad
+    float damageToPlayer() const;
+
+    bool load(const std::string& path);       // false: no está (quedan los de fábrica)
+    bool save(const std::string& path) const;
+};
+
+// Una fila de un submenú: barra (lb_meter_template) o valor con flechas (lb_toggle_template)
+struct OptionRow {
+    std::string label, value;                 // UTF-8
+    bool meter = false;
+    float amount = 0;                         // barra, 0 a 1
+    bool less = true, more = true;            // qué flechas se ven
+};
+
+enum class OptionsPage { kGameplay, kDisplay, kAudio, kControls, kCount };
+const char* optionsPageName(OptionsPage p);
+std::vector<OptionRow> optionRows(const GameOptions& o, OptionsPage p);
+// Mueve la fila un paso (dir -1 o 1). true: ha cambiado
+bool changeOption(GameOptions& o, OptionsPage p, int row, int dir);
+void resetOptions(GameOptions& o, OptionsPage p);
+
+}  // namespace f3

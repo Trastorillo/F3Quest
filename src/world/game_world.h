@@ -33,6 +33,7 @@ struct SpeechLine {
     std::string speakerName;       // FULL del personaje
     std::string voiceFolder;       // "sound\voice\fallout3.esm\maleuniquedad" (vacío si no tiene tipo de voz)
     std::string baseVoiceFolder;   // INFO del juego base modificada por un DLC que puede reutilizar la grabación
+    bool conversation = false;     // de una charla con el jugador (subtítulos de diálogos; las demás, generales)
     std::string voiceSuffix;       // "_0001f381_1.ogg": el fichero de esa carpeta que acaba así
     float pos[3] = {0, 0, 0};      // dónde está quien habla (unidades del juego)
 };
@@ -380,6 +381,7 @@ public:
     uint32_t notePlaying() override { return voiceRef_ ? noteNow_ : 0; }
     void stopNote() override;
     void passHours(double hours, bool sleeping) override;
+    bool saveOnRest = false, saveOnWait = false, saveOnTravel = false;  // guardado automático (menú Ajustes)
     std::string clock() override;
     std::vector<Station> stations() override;
     uint32_t station() const override { return x_.station; }

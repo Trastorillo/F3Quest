@@ -252,6 +252,7 @@ public:
     float playerHealth() const;
     float playerMaxHealth() const;
     void damagePlayer(float amount, uint32_t attacker, uint32_t weapon);
+    float byPlayer = 1, toPlayer = 1;  // dificultad: por cuánto va el daño que hace y el que le hacen los demás
     // Destello rojo de la pantalla al recibir daño (0-1, baja solo)
     float damageFlash() const { return flash_; }  // borde de la vista al recibir un golpe (0 a 1)
     bool playerDead() const { return playerDead_; }

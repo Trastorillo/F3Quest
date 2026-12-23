@@ -237,11 +237,13 @@ struct GameVr::Impl : public f3::GameView {
         if (level < 0) return;
         static const uint8_t kWarn[4] = {255, 200, 60, 255}, kDanger[4] = {255, 70, 50, 255};
         const char* t = level >= 3 ? "[ PELIGRO ]" : level >= 1 ? "[ ATENCION ]" : "[ OCULTO ]";
-        const uint8_t* ink = level >= 3 ? kDanger : level >= 1 ? kWarn : kInk;
+        const uint8_t* ink = level >= 3 ? kDanger : level >= 1 ? kWarn : hudInk;
         const int w = int(std::strlen(t)) * 12 + 20, x = (kSneakW - w) / 2;
         sneakCanvas.fill(x, 0, x + w, kSneakH, kPaper);
         sneakCanvas.text(x + 10, 8, t, ink);
     }
+    uint8_t hudInk[4] = {26, 255, 128, 255};  // color del visor (menú Ajustes)
+    bool dialogueSubs = true, generalSubs = true;
     bool gl = false;
     XrPosef head{};
 
@@ -323,7 +325,7 @@ struct GameVr::Impl : public f3::GameView {
         subWho = l.speakerName;
         subText = l.text;
         float shown = d > 0 ? d : std::max(2.0f, float(l.text.size()) * 0.07f);
-        subLeft = shown + 0.6f;
+        subLeft = (l.conversation ? dialogueSubs : generalSubs) ? shown + 0.6f : 0;
         subDirty = true;
         F3LOG_ONLY("partida: %s: \"%s\" (%.1f s%s)", l.speakerName.c_str(), l.text.c_str(), shown, d > 0 ? "" : ", sin voz");
         return d;
@@ -340,7 +342,7 @@ struct GameVr::Impl : public f3::GameView {
         if (soun) return esm && f3a::radioSong(*esm, soun) ? 0 : 1;  // lo que dure lo dice radioBusy
         float d = f3a::radioVoice(l.voiceFolder, l.voiceSuffix);
         if (d < 0 && !l.baseVoiceFolder.empty()) d = f3a::radioVoice(l.baseVoiceFolder, l.voiceSuffix);
-        if (subLeft <= 0 && !l.text.empty()) {  // sin tapar a los que hablan de verdad
+        if (generalSubs && subLeft <= 0 && !l.text.empty()) {  // sin tapar a los que hablan de verdad
             subVoice.clear();
             subWho = l.speakerName;
             subText = l.text;
@@ -397,7 +399,7 @@ struct GameVr::Impl : public f3::GameView {
         }
         int n = std::min<int>(int(lines.size()), 8);
         noteCanvas.fill(0, 0, kNoteW, 12 + n * 20, kPaper);
-        for (int i = 0; i < n; ++i) noteCanvas.text(12, 8 + i * 20, lines[size_t(i)], kInk);
+        for (int i = 0; i < n; ++i) noteCanvas.text(12, 8 + i * 20, lines[size_t(i)], hudInk);
     }
 
     void drawAim() {
@@ -406,7 +408,7 @@ struct GameVr::Impl : public f3::GameView {
         std::string t = vrtext::plain(aimText).substr(0, size_t(kAimW / 12 - 2));
         const int w = int(t.size()) * 12 + 20, x = (kAimW - w) / 2;
         aimCanvas.fill(x, 0, x + w, kAimH, kPaper);
-        aimCanvas.text(x + 10, 8, t, kInk);
+        aimCanvas.text(x + 10, 8, t, hudInk);
     }
 
     // Modelo de un panel de width × height metros, a dist metros delante del ancla y dy por encima de los ojos
@@ -551,6 +553,22 @@ void GameVr::setAim(uint32_t ref, bool grab) {
     if (!s.gl) return;
     s.drawAim();
     s.aimPanel.upload(s.aimCanvas);
+}
+
+void GameVr::setHud(const float rgb[3], float opacity, bool dialogueSubs, bool generalSubs) {
+    Impl& s = *d;
+    s.dialogueSubs = dialogueSubs, s.generalSubs = generalSubs;
+    s.notePanel.alpha = s.aimPanel.alpha = s.sneakPanel.alpha = opacity;
+    bool same = true;
+    for (int i = 0; i < 3; ++i) {
+        const uint8_t v = uint8_t(rgb[i]);
+        same = same && v == s.hudInk[i];
+        s.hudInk[i] = v;
+    }
+    if (same) return;
+    s.noteDirty = true;
+    s.sneakShown = -2;  // se vuelven a pintar
+    s.aim = 0, s.aimText.clear();
 }
 
 f3::GameWorld* GameVr::world() { return d->world.get(); }

@@ -79,6 +79,13 @@ public class VrActivity extends NativeActivity {
         return v;
     }
 
+    /** Llamado desde C++ (menú Ajustes): cambia entre giro suave y a saltos, y lo guarda. Devuelve el nuevo. */
+    public boolean toggleSnapTurn() {
+        boolean v = !getSnapTurn();
+        getSharedPreferences("f3quest", MODE_PRIVATE).edit().putBoolean("snap", v).apply();
+        return v;
+    }
+
     public boolean getSnapTurn() {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("snap", false);
     }

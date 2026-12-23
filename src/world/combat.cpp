@@ -1039,7 +1039,7 @@ void CombatWorld::applyDamage(Combatant& v, float dmg, int part, uint32_t attack
     v.lastExplosive = explosiveHit_;
     v.lastWeapon = weapon;
     if (query) v.essential = query->isEssential(v.ref);
-    float d = dmg * partMult(part);
+    float d = dmg * partMult(part) * (attacker == kHookPlayerRef ? byPlayer : 1.0f);
     if (actors) actors->damageAV(v.ref, 16, d);
     v.health -= d;
     readHealth(v);
@@ -1263,6 +1263,7 @@ float CombatWorld::playerHealth() const {
 void CombatWorld::damagePlayer(float amount, uint32_t attacker, uint32_t weapon) {
     (void)weapon;
     if (playerDead_ || amount <= 0) return;
+    if (attacker && attacker != kHookPlayerRef) amount *= toPlayer;
     if (actors && actors->getBaseAV(kHookPlayerRef, 16) > 0) actors->damageAV(kHookPlayerRef, 16, amount);
     else ownHealth_ = playerHealth() - amount;
     // El original desenfoca los bordes (IMAD GetHit), igual con cualquier daño, y se apaga a ritmo constante. Aquí, el

@@ -872,6 +872,7 @@ void GameWorld::startLine(Talk& t) {
     l.topic = t.topic;
     l.info = t.info;
     l.response = int(t.response);
+    l.conversation = conversation_ && t.speaker == conversation_;
     RefState* s = ref(t.speaker);
     if (s) {
         l.speakerName = refName(t.speaker);
