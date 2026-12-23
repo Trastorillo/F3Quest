@@ -65,6 +65,10 @@ struct PlayerCombatInput {
     float aim[3] = {0, 1, 0};       // hacia donde apunta el cañón (unitario)
     float grip[3] = {0, 0, 0};      // empuñadura y punta del arma (cuerpo a cuerpo)
     float tip[3] = {0, 0, 0};
+    // El cañón tal como se pinta, con el gesto del retroceso o la recarga (muzzle y aim van sin él: de ahí sale el tiro).
+    // Aquí van el fogonazo y las llamas
+    bool seen = false;
+    float seenMuzzle[3] = {0, 0, 0}, seenAim[3] = {0, 1, 0};
     bool running = false;           // corre: se le nota más, también agachado
     float trigger = 0;              // gatillo derecho 0-1
     bool triggerBlocked = false;    // el gatillo está activando algo (puerta, objeto): no dispara
@@ -304,6 +308,14 @@ public:
     // Gesto del arma del jugador (para la mano en VR): retroceso 0-1 (baja solo) y recarga 0-1 (-1: no recarga)
     float playerRecoil() const { return recoil_; }
     float playerReloadProgress() const;
+    // Punto rojo: dónde daría ahora un tiro del jugador, con la misma cuenta que el disparo (el centro de la dispersión).
+    // false: no lleva un arma de fuego lista (recargando, en V.A.T.S., sin poder pelear) o no daría en nada
+    struct AimDot {
+        float pos[3] = {0, 0, 0};
+        uint32_t ref = 0;          // el personaje en el que da (0: pared, objeto o tierra)
+        int part = 0;
+    };
+    bool playerAimDot(AimDot& out);
     // El jugador está dando un golpe con un arma de cuerpo a cuerpo (los que pelean con porra se cubren)
     bool playerSwinging() const { return swingLeft_ > 0; }
 
@@ -400,6 +412,8 @@ public:
     bool grabbingBody() const { return grabbed_ != 0; }
 
     // --- Diagnóstico (f3info combate)
+    const float* lastShot() const { return shotEnd_; }  // dónde acabó el último tiro
+    bool steadyShots = false;                            // pruebas: los del jugador salen sin dispersión
     const std::vector<Combatant>& combatants() const { return actors_; }
     Combatant* combatant(uint32_t ref);
     const Combatant* combatant(uint32_t ref) const { return const_cast<CombatWorld*>(this)->combatant(ref); }
@@ -489,13 +503,29 @@ private:
     void writePlacement(Combatant& c);
     void updatePlayerWeapon(float dt);
     void fireOnce(const float from[3], const float dir[3]);
+    // Ayuda al apuntar: true si ha torcido dir
+    bool autoAim(const float from[3], float dir[3]) const;
+    // Lo primero que toca un disparo: pared o personaje
+    struct ShotHit {
+        float t = 0;                  // distancia (sin tocar nada, la máxima)
+        float dir[3] = {0, 1, 0};     // hacia donde ha ido, con la ayuda
+        bool wall = false;
+        CollisionWorld::RayHit wh;    // la pared
+        const CellScene* scene = nullptr;
+        int actor = -1;               // en actors_; -1: nadie
+        int part = kPartTorso;
+    };
+    ShotHit rayShot(const float from[3], const float dir[3], float maxDist, uint32_t owner, float radiusScale = 1, bool deadToo = true) const;
+    ShotHit aimShot(const float from[3], const float dir[3], float maxDist, uint32_t owner) const;  // con la ayuda, si es del jugador
+    void shotStart(float from[3]) const;  // de dónde sale el tiro del jugador
+    static bool instantShot(const WeaponStats& w);  // llega al momento; si no, vuela
+    bool bodySurface(const Combatant& c, const float o[3], const float d[3], float maxDist, float& t) const;
     // Rayo del jugador (o de un proyectil): pared o personaje más cercano. true si tocó algo.
-    void autoAim(const float from[3], float dir[3]);
     bool traceShot(const float from[3], const float dir[3], float maxDist, uint32_t owner, uint32_t weapon,
                    float damage, float critDamage, float critChance, float limbMult, uint32_t impactData);
     // Rayo contra los huesos de un personaje: distancia y parte
     bool hitBones(const Combatant& c, const float o[3], const float d[3], float maxDist, float radiusScale,
-                  float& t, int& part);
+                  float& t, int& part) const;
     void updateMelee(float dt);
     void applyDamage(Combatant& v, float dmg, int part, uint32_t attacker, uint32_t weapon, float limbMult);
     void die(Combatant& v, uint32_t killer);

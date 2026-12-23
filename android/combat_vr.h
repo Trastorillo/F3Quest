@@ -33,6 +33,8 @@ struct CombatVrInput {
     bool weaponShown = false;     // app.weaponShown: el arma está en la mano derecha y se pinta
     const f3::PlayerBody* body = nullptr;
     f3::NifXform weaponWorld;     // app.weaponWorld
+    f3::NifXform weaponStill;     // BodyPoseState::weaponStill: de ahí salen los tiros
+    bool aimDot = false;          // punto rojo (GameOptions::laserDot, y sin nada delante)
     bool running = false;         // corre (PlayerMove::running)
     float trigger = 0;            // gatillo derecho (0-1)
     bool triggerBlocked = false;  // el gatillo apunta a una puerta o a un objeto que se usa

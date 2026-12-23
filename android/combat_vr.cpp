@@ -39,6 +39,7 @@
 #include "world/collision.h"
 #include "world/combat.h"
 #include "world/player_body.h"
+#include "world/aim_dot.h"
 #include "world/vats_view.h"
 #include "vr_text.h"
 
@@ -128,6 +129,18 @@ out vec4 oColor;
 void main() { oColor = vec4(min(uColor * vLight, vec3(1.0)), 1.0); }
 )";
 
+// Punto rojo de la puntería (world/aim_dot.h): lleno, con el borde suave y el centro algo más claro
+const char* kDotFs = R"(#version 300 es
+precision mediump float;
+in vec4 vColor;
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+    float r = length(vUv);
+    oColor = vec4(mix(vec3(1.0, 0.25, 0.18), vColor.rgb, smoothstep(0.0, 0.5, r)), vColor.a * (1.0 - smoothstep(0.6, 1.0, r)));
+}
+)";
+
 GLuint compile(GLenum type, const char* src) {
     GLuint s = glCreateShader(type);
     glShaderSource(s, 1, &src, nullptr);
@@ -185,6 +198,10 @@ struct CombatVr::Impl {
     std::unique_ptr<f3::CombatWorld> world;
     GLuint prog = 0, vbo = 0, vao = 0;
     GLint uMvp = -1;
+    GLuint dotProg = 0;
+    GLint dotMvp = -1;
+    bool dotOn = false;
+    f3::CombatWorld::AimDot dot;
     std::vector<Vtx> verts;
     f3::CellScene* scene = nullptr;
     // Modelos
@@ -275,9 +292,13 @@ void CombatVr::update(const CombatVrInput& in) {
     pi.look[0] = -std::sin(in.headYaw), pi.look[1] = std::cos(in.headYaw);
     if (in.weaponShown && in.body && in.body->hasWeapon()) {
         pi.weaponPose = true;
-        f3::weaponPoints(*in.body, in.weaponWorld, pi.muzzle, pi.aim, pi.grip, pi.tip);
+        float grip[3], tip[3];
+        f3::weaponPoints(*in.body, in.weaponWorld, pi.seenMuzzle, pi.seenAim, grip, tip);
+        pi.seen = true;
+        f3::weaponPoints(*in.body, in.weaponStill, pi.muzzle, pi.aim, pi.grip, pi.tip);
     }
     d->world->playerInput(pi);
+    d->dotOn = in.aimDot && d->world->playerAimDot(d->dot);
     updateVatsScreen(in);
 }
 
@@ -525,6 +546,15 @@ void CombatVr::initGl() {
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(Vtx), reinterpret_cast<void*>(offsetof(Vtx, uv)));
     glBindVertexArray(0);
 
+    GLuint dvs = compile(GL_VERTEX_SHADER, kVs), dfs = compile(GL_FRAGMENT_SHADER, kDotFs);
+    d->dotProg = glCreateProgram();
+    glAttachShader(d->dotProg, dvs);
+    glAttachShader(d->dotProg, dfs);
+    glLinkProgram(d->dotProg);
+    glDeleteShader(dvs);
+    glDeleteShader(dfs);
+    d->dotMvp = glGetUniformLocation(d->dotProg, "uMvp");
+
     GLuint mvs = compile(GL_VERTEX_SHADER, kModelVs), mfs = compile(GL_FRAGMENT_SHADER, kModelFs);
     d->mprog = glCreateProgram();
     glAttachShader(d->mprog, mvs);
@@ -613,6 +643,29 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
             drawModel(g, worldToClip, h.m, tint);
         }
         if (any) glEnable(GL_CULL_FACE);
+    }
+    if (float q[4][3]; d->dotOn && f3::aimDotQuad(d->dot.pos, eyeWorld, q)) {
+        Vtx o[6];
+        const int order[6] = {0, 1, 2, 0, 2, 3};
+        for (int i = 0; i < 6; ++i) {
+            const int k = order[i];
+            o[i] = Vtx{{q[k][0], q[k][1], q[k][2]}, {1.0f, 0.01f, 0.01f, 1.0f}, {k == 1 || k == 2 ? 1.0f : -1.0f, k >= 2 ? 1.0f : -1.0f}};
+        }
+        glUseProgram(d->dotProg);
+        glUniformMatrix4fv(d->dotMvp, 1, GL_FALSE, worldToClip);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glBindVertexArray(d->vao);
+        glBindBuffer(GL_ARRAY_BUFFER, d->vbo);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(o), o, GL_STREAM_DRAW);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glBindVertexArray(0);
+        glDisable(GL_BLEND);
+        glEnable(GL_CULL_FACE);
+        glDepthMask(GL_TRUE);
     }
     auto& v = d->verts;
     v.clear();

@@ -30,7 +30,7 @@ Option list(const char* l, int GameOptions::* m, std::vector<const char*> names)
 }
 
 // Las del original que aquí hacen algo, en su orden. No están las de los gráficos del PC, el punto de mira, invertir el
-// eje Y ni la asignación de teclas. Las dos últimas de Controles son de las gafas.
+// eje Y ni la asignación de teclas. Las tres últimas de Controles son de las gafas.
 const std::vector<Option>& options(OptionsPage p) {
     using G = GameOptions;
     static const std::vector<const char*> kColorNames = {"Green", "Blue", "Amber", "White"};
@@ -44,7 +44,7 @@ const std::vector<Option>& options(OptionsPage p) {
         {volume("Master", G::kMaster), volume("Music", G::kMusic), volume("Foot", G::kFoot), volume("Voice", G::kVoice),
          volume("Effects", G::kEffects), volume("Radio", G::kRadio)},
         {bar("Sensitivity", &G::turnSpeed), flag("Turning", &G::snapTurn, "Smooth", "Snap"),
-         flag("Posture", &G::seated, "Standing", "Seated")},
+         flag("Posture", &G::seated, "Standing", "Seated"), flag("Laser Dot", &G::laserDot, "Off", "On")},
         // Todo este apartado es nuestro: en el original no hay nada que elegir
         {list("V.A.T.S. Mode", &G::vatsMode, {"Aim", "Classic"}), list("Target Size", &G::vatsSize, {"Small", "Medium", "Large"}),
          list("Target Distance", &G::vatsDistance, {"Near", "Medium", "Far"})},
@@ -69,7 +69,7 @@ const std::vector<Named>& saved() {
         s("fDefaultMasterVolume", G::kMaster), s("fDefaultMusicVolume", G::kMusic), s("fDefaultFootVolume", G::kFoot),
         s("fDefaultVoiceVolume", G::kVoice), s("fDefaultEffectsVolume", G::kEffects), s("fDefaultRadioVolume", G::kRadio),
         f("giro", &G::turnSpeed), n("vatsModo", &G::vatsMode, 1), n("vatsTamano", &G::vatsSize, 2),
-        n("vatsDistancia", &G::vatsDistance, 2)};
+        n("vatsDistancia", &G::vatsDistance, 2), b("puntoRojo", &G::laserDot)};
     return kSaved;
 }
 

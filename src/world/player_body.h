@@ -66,6 +66,7 @@ struct PlayerBody {
     float gripToHandWeapon[9];         // como gripToHand[1], pero con el arma empuñada (igual en las que no tienen cañón)
     float muzzle[3] = {0, 0, 0};       // boca del cañón (ProjectileNode) en el espacio del arma
     float barrel[3] = {0, 1, 0};       // dirección del cañón en el espacio del arma; sin cañón, hacia donde apunta el mando
+    bool gun = false;                  // tiene cañón: va hacia donde apunta el mando (BodyPoseInput::aim)
     float weaponGrip[3] = {};         // centro del agarre en el modelo, para la trayectoria del golpe
     float tip[3] = {0, 20, 0};         // punta del arma (lo más lejano de la empuñadura): golpes cuerpo a cuerpo
     bool hasWeapon() const { return weaponBone >= 0 && !weapon.shapes.empty(); }
@@ -110,6 +111,21 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
 void weaponPoints(const PlayerBody& b, const NifXform& weaponWorld, float muzzle[3], float dir[3], float grip[3],
                   float tip[3]);
 
+// Hacia dónde apunta el mando derecho, en el espacio de su agarre (X derecha, Y arriba, -Z adelante). OpenXR da la pose de
+// agarre y la de puntería por separado y el ángulo entre las dos depende del mando, así que se mide. No cambia con la mano:
+// se queda con lo primero que mide y solo lo suelta si pasa a ser otro de verdad (otro mando), para que no tiemble.
+struct HandAim {
+    // Sin medir: la de los Touch Plus en el emulador WebXR de Meta, 45° hacia abajo y 7° hacia dentro
+    float dir[3] = {-0.122f, -0.702f, -0.702f};
+    bool measured = false;
+    // forward: adelante de la pose de puntería, en el espacio del agarre. true: la dirección es nueva
+    bool update(const float forward[3]);
+    float downDeg() const;                // grados por debajo de -Z
+    float leftDeg() const;                // grados hacia la izquierda
+private:
+    int other_ = 0;                       // fotogramas seguidos midiendo otra cosa
+};
+
 // Lo que se sabe del jugador en este fotograma, en el mundo del juego (unidades, Z arriba)
 struct BodyPoseInput {
     float eye[3];          // punto medio de los ojos
@@ -121,6 +137,7 @@ struct BodyPoseInput {
     // Dedos según el mando (0 abierto, 1 cerrado): índice (gatillo), los otros tres (grip) y pulgar (tocando los
     // botones o el stick). Sin datos, un puño suave sobre el mando.
     float index[2] = {0.6f, 0.6f}, grip[2] = {0.8f, 0.8f}, thumb[2] = {1.0f, 1.0f};
+    float aim[3] = {-0.122f, -0.702f, -0.702f};  // HandAim::dir: ahí va el cañón, si el arma tiene
     bool weaponDrawn = false;  // el arma está en la mano derecha (la mano la empuña y el cañón sigue al mando)
     // Gesto del arma en la mano (CombatWorld::playerRecoil y playerReloadProgress): retroceso 0-1 (el cañón sube y
     // la mano va un poco atrás) y recarga 0-1 (el arma baja y gira hacia dentro, y vuelve); -1 sin recarga
@@ -138,6 +155,9 @@ struct BodyPoseState {
     float phase = 0;     // fase del paso (0-1), común a todas las animaciones de andar
     float crouch = 0;    // 0 de pie, 1 agachado (sale de la altura de los ojos, suavizado)
     float move = 0;      // 0 quieto, 1 andando (suavizado)
+    // Sale de posePlayerBody: el nodo Weapon en el mundo sin el gesto del retroceso ni el de la recarga. De aquí salen los
+    // tiros; el que se pinta (world[weaponBone]) lleva el gesto. Sin cañón, los dos son el mismo
+    NifXform weaponStill;
 };
 
 // Pose del esqueleto en el mundo del juego (un NifXform por nodo de rig.skeleton). t: reloj de la animación.

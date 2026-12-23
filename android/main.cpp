@@ -529,6 +529,7 @@ struct App {
              fingerGripAction = XR_NULL_HANDLE, fingerThumbAction = XR_NULL_HANDLE;
     XrPath handPath[2] = {XR_NULL_PATH, XR_NULL_PATH};
     XrSpace gripSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+    f3::HandAim handAim;  // hacia dónde apunta el mando derecho, visto desde su agarre
     bool rightHandValid = false;
     float rightHandPos[3] = {0, 0, 0};  // mundo del juego
 
@@ -2686,6 +2687,17 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         in.grip[h] = 0.15f + 0.85f * squeeze;
         in.thumb[h] = thumbTouch ? 1.0f : 0.0f;
     }
+    if (in.hand[1] && app.aimSpace != XR_NULL_HANDLE) {
+        XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+        if (XR_SUCCEEDED(xrLocateSpace(app.aimSpace, app.gripSpace[1], now, &loc)) && (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
+            const XrQuaternionf& q = loc.pose.orientation;
+            const float forward[3] = {-2 * (q.x * q.z + q.w * q.y), -2 * (q.y * q.z - q.w * q.x), -(1 - 2 * (q.x * q.x + q.y * q.y))};
+            if (app.handAim.update(forward))
+                LOGI("puntería: el mando derecho apunta %.1f grados por debajo de su agarre y %.1f hacia la izquierda",
+                     app.handAim.downDeg(), app.handAim.leftDeg());
+        }
+    }
+    std::memcpy(in.aim, app.handAim.dir, sizeof(in.aim));
     // En la partida, solo con un arma equipada (de niño no hay); sin partida, la de 10 mm como siempre
     in.weaponDrawn = b.hasWeapon() && (!app.game.active() || app.equippedWeapon != 0);
     if (app.systemsUp) in.weaponKick = app.combat.recoil(), in.weaponReload = app.combat.reloadProgress();
@@ -3110,6 +3122,9 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     ci.running = app.gait.running();
     ci.body = app.body.get();
     ci.weaponWorld = app.weaponWorld;
+    ci.weaponStill = app.bodyState.weaponStill;
+    ci.aimDot = app.options.laserDot && !menuInFront(app) && !app.pip.open && !app.cine.on &&
+                !(app.game.world() && app.game.world()->conversationWith());
     bool menus = app.game.menuOpen() || app.raceMenu.isOpen() || pipboyCapturesInput(app.pip);
     ci.trigger = app.fireHeld && !menus ? 1.0f : 0.0f;
     ci.triggerBlocked = app.aimedDoor >= 0 || app.aimedUsable != 0;

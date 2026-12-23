@@ -1406,7 +1406,7 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
     }
     for (int i = 0; i < w.numProjectiles; ++i) {
         // Dispersión: en VR la puntería es la de la mano, así que solo una parte de la del arma
-        float cone = spread * kPi / 180.0f * 0.5f;
+        float cone = steadyShots ? 0 : spread * kPi / 180.0f * 0.5f;
         float a = rnd() * 2 * kPi, r = std::sqrt(rnd()) * std::tan(cone);
         float up[3] = {0, 0, 1};
         if (std::fabs(dir[2]) > 0.9f) up[0] = 1, up[2] = 0;
@@ -1418,8 +1418,7 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
         for (int k = 0; k < 3; ++k) d[k] = dir[k] + s1[k] * r * std::cos(a) + s2[k] * r * std::sin(a);
         float dl = len3(d);
         for (float& v : d) v /= dl;
-        // Los rayos (láser) también llegan al momento, salvo los que explotan
-        if (w.projectile.hitscan || !w.projectileId || (w.projectile.type == 4 && !w.projectile.explosionId)) {
+        if (instantShot(w)) {
             traceShot(from, d, w.projectile.range, kHookPlayerRef, w.formId, float(w.damage), float(w.critDamage),
                       w.critChanceMult, w.limbDamageMult, w.impactData);
             shotTrail(w, from, shotEnd_, kHookPlayerRef);
@@ -1444,8 +1443,13 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
     }
 }
 
+// Los rayos (láser) también llegan al momento, salvo los que explotan
+bool CombatWorld::instantShot(const WeaponStats& w) {
+    return w.projectile.hitscan || !w.projectileId || (w.projectile.type == 4 && !w.projectile.explosionId);
+}
+
 bool CombatWorld::hitBones(const Combatant& c, const float o[3], const float d[3], float maxDist, float radiusScale,
-                           float& tOut, int& part) {
+                           float& tOut, int& part) const {
     CellScene* scene_ = c.scene;
     if (!scene_ || c.placement < 0 || c.ashed) return false;
     // Antes, el cilindro (con holgura): la mayoría de los rayos no pasan ni cerca
@@ -1472,7 +1476,7 @@ bool CombatWorld::hitBones(const Combatant& c, const float o[3], const float d[3
         CombatAnimState st = c.anim;
         drivenPose(c, rig, st, world);
     } else {
-        restWorld(c, world);
+        const_cast<CombatWorld*>(this)->restWorld(c, world);
     }
     const NifModel& skel = *rig.skeleton;
     if (world.size() != skel.nodes.size()) return false;
@@ -1510,10 +1514,10 @@ bool CombatWorld::hitBones(const Combatant& c, const float o[3], const float d[3
 // Ayuda al apuntar del jugador: si el disparo pasa cerca de alguien vivo y a la vista, se desvía hacia el centro de
 // su cuerpo, como mucho fAutoAimMaxDegrees grados y hasta fAutoAimMaxDistance unidades (ajustes del juego en el ESM).
 // Sin mira y con el arma en la mano, una cucaracha (huesos de 3 unidades de grosor) era casi imposible de tocar.
-void CombatWorld::autoAim(const float from[3], float dir[3]) {
+bool CombatWorld::autoAim(const float from[3], float dir[3]) const {
     const float maxDeg = float(query ? query->gameSetting("fAutoAimMaxDegrees", 3.0) : 3.0);
     const float maxDist = float(query ? query->gameSetting("fAutoAimMaxDistance", 1800.0) : 1800.0);
-    if (maxDeg <= 0 || maxDist <= 0) return;
+    if (maxDeg <= 0 || maxDist <= 0) return false;
     const float cosMax = std::cos(maxDeg * 3.14159265f / 180.0f);
     float best = cosMax, to[3] = {0, 0, 0};
     bool found = false;
@@ -1533,30 +1537,49 @@ void CombatWorld::autoAim(const float from[3], float dir[3]) {
         found = true;
     }
     if (found) std::memcpy(dir, to, sizeof(to));
+    return found;
+}
+
+CombatWorld::ShotHit CombatWorld::rayShot(const float from[3], const float dir[3], float maxDist, uint32_t owner, float radiusScale,
+                                          bool deadToo) const {
+    ShotHit s;
+    std::memcpy(s.dir, dir, sizeof(s.dir));
+    s.wall = rayWorld(from, dir, maxDist, s.wh, &s.scene);
+    s.t = s.wall ? s.wh.t : maxDist;
+    for (size_t i = 0; i < actors_.size(); ++i) {
+        const Combatant& c = actors_[i];
+        if (c.off || c.ref == owner || (!deadToo && c.state == Combatant::kDead)) continue;
+        float t;
+        int pt = kPartTorso;
+        if (hitBones(c, from, dir, s.t, radiusScale, t, pt) && t < s.t) s.t = t, s.actor = int(i), s.part = pt;
+    }
+    return s;
+}
+
+// Como en el original, la ayuda no toca un tiro que ya da en alguien vivo: apuntando a la cabeza se iba al torso. En
+// V.A.T.S. los fallos ya vienen torcidos a propósito y se queda como estaba
+CombatWorld::ShotHit CombatWorld::aimShot(const float from[3], const float dir[3], float maxDist, uint32_t owner) const {
+    if (owner == kHookPlayerRef && vatsMode_ != 0) {
+        float d[3] = {dir[0], dir[1], dir[2]};
+        autoAim(from, d);
+        return rayShot(from, d, maxDist, owner);
+    }
+    ShotHit s = rayShot(from, dir, maxDist, owner);
+    if (owner != kHookPlayerRef || (s.actor >= 0 && actors_[size_t(s.actor)].state != Combatant::kDead)) return s;
+    float d[3] = {dir[0], dir[1], dir[2]};
+    return autoAim(from, d) ? rayShot(from, d, maxDist, owner) : s;
 }
 
 bool CombatWorld::traceShot(const float from[3], const float dirIn[3], float maxDist, uint32_t owner, uint32_t weapon,
                             float damage, float critDamage, float critChance, float limbMult, uint32_t impactData) {
-    float dir[3] = {dirIn[0], dirIn[1], dirIn[2]};
-    if (owner == kHookPlayerRef) autoAim(from, dir);
-    float wallT = maxDist;
-    CollisionWorld::RayHit wh;
-    const CellScene* scene_ = nullptr;
-    bool wall = rayWorld(from, dir, maxDist, wh, &scene_);
-    if (wall) wallT = wh.t;
-    Combatant* hitC = nullptr;
-    int part = kPartTorso;
-    float hitT = wallT;
-    for (Combatant& c : actors_) {
-        if (c.off || c.ref == owner) continue;
-        float t;
-        int pt = kPartTorso;
-        if (hitBones(c, from, dir, hitT, 1.0f, t, pt) && t < hitT) {
-            hitT = t;
-            hitC = &c;
-            part = pt;
-        }
-    }
+    const ShotHit shot = aimShot(from, dirIn, maxDist, owner);
+    const float* dir = shot.dir;
+    const CollisionWorld::RayHit& wh = shot.wh;
+    const CellScene* scene_ = shot.scene;
+    const bool wall = shot.wall;
+    Combatant* hitC = shot.actor >= 0 ? &actors_[size_t(shot.actor)] : nullptr;
+    const int part = shot.part;
+    const float hitT = shot.t;
     float p[3] = {from[0] + dir[0] * hitT, from[1] + dir[1] * hitT, from[2] + dir[2] * hitT};
     std::memcpy(shotEnd_, p, sizeof(shotEnd_));
     if (hitC) {
@@ -1718,16 +1741,78 @@ void CombatWorld::updatePlayerWeapon(float dt) {
         if (reserve() > 0) reloadLeft_ = w.reloadTime;
         return;
     }
-    // Con el cañón atravesando una pared o metido en la tierra, el disparo da ahí. La mano puede asomar por una esquina
-    // sin que los ojos la vean; bajo tierra, no
-    float hand[3] = {input_.grip[0], input_.grip[1], input_.grip[2]}, from[3] = {input_.muzzle[0], input_.muzzle[1], input_.muzzle[2]}, land;
-    if (exterior_ && terrain && terrain(hand[0], hand[1], land) && hand[2] < land && stayOut(input_.eye, hand)) std::memcpy(from, hand, sizeof(from));
-    else stayOut(hand, from);
+    float from[3];
+    shotStart(from);
     fireOnce(from, input_.aim);
     if (w.usesAmmo()) {
         clip_ -= w.ammoUse;
         useAmmo(w.ammoUse);
     }
+}
+
+// Con el cañón atravesando una pared o metido en la tierra, el disparo da ahí. La mano puede asomar por una esquina
+// sin que los ojos la vean; bajo tierra, no
+void CombatWorld::shotStart(float from[3]) const {
+    float hand[3] = {input_.grip[0], input_.grip[1], input_.grip[2]}, land;
+    std::memcpy(from, input_.muzzle, sizeof(hand));
+    if (exterior_ && terrain && terrain(hand[0], hand[1], land) && hand[2] < land && stayOut(input_.eye, hand)) std::memcpy(from, hand, sizeof(hand));
+    else stayOut(hand, from);
+}
+
+bool CombatWorld::playerAimDot(AimDot& out) {
+    const WeaponStats& w = playerWeapon_;
+    if (!haveInput_ || !input_.weaponPose || !input_.fight || playerDead_ || vatsMode_ != 0 || reloadLeft_ > 0) return false;
+    if (!w.formId || w.melee() || w.thrown() || w.mine()) return false;
+    float from[3], dir[3] = {input_.aim[0], input_.aim[1], input_.aim[2]};
+    shotStart(from);
+    ShotHit s;
+    if (instantShot(w)) {
+        s = aimShot(from, dir, w.projectile.range, kHookPlayerRef);
+    } else {
+        // Lo que vuela sale sin ayuda. Los que explotan rozan de más y no se paran en los muertos (flyProjectile)
+        const bool blast = w.projectile.explosion && w.projectile.explosionId;
+        const float scale = blast ? 1.3f : 1.0f, speed = std::max(w.projectile.speed, 1.0f);
+        if (w.projectile.gravity <= 0) {
+            s = rayShot(from, dir, w.projectile.range, kHookPlayerRef, scale, !blast);
+        } else {
+            // En arco, con la misma caída que da flyProjectile: a tramos de ocho fotogramas a 72 y, donde
+            // toca, fotograma a fotograma (el tramo recto se separa del arco y el punto quedaría corrido)
+            constexpr float kStep = 1.0f / 72;
+            constexpr int kEach = 8;
+            const float drop = w.projectile.gravity * CollisionWorld::kGravity * kStep * kStep * 0.5f;
+            const float start[3] = {from[0], from[1], from[2]};
+            const int last = std::min(int(w.projectile.range / speed / kStep), 72 * 6);
+            auto stretch = [&](int a, int b) {
+                float l = 0;
+                for (int k = 0; k < 3; ++k) {
+                    from[k] = start[k] + input_.aim[k] * speed * kStep * float(a) - (k == 2 ? drop * float(a) * float(a + 1) : 0.0f);
+                    const float to = start[k] + input_.aim[k] * speed * kStep * float(b) - (k == 2 ? drop * float(b) * float(b + 1) : 0.0f);
+                    dir[k] = to - from[k], l += dir[k] * dir[k];
+                }
+                l = std::sqrt(l);
+                for (float& v : dir) v /= std::max(l, 1e-3f);
+                s = rayShot(from, dir, l, kHookPlayerRef, scale, !blast);
+                return s.wall || s.actor >= 0;
+            };
+            for (int n = 0; n < last; n += kEach) {
+                if (!stretch(n, n + kEach)) continue;
+                bool hit = false;
+                for (int k = n; k < n + 2 * kEach && !hit; ++k) hit = stretch(k, k + 1);
+                if (hit) break;
+            }
+        }
+    }
+    if (!s.wall && s.actor < 0) return false;
+    out.ref = 0, out.part = s.part;
+    if (s.actor >= 0) {
+        // El rayo se mide contra los huesos, que van por dentro: el punto, en la piel o la ropa que se ve
+        const Combatant& c = actors_[size_t(s.actor)];
+        out.ref = c.ref;
+        float skin;
+        if (bodySurface(c, from, s.dir, s.t + 30, skin) && (!s.wall || skin < s.wh.t)) s.t = skin;
+    }
+    for (int k = 0; k < 3; ++k) out.pos[k] = from[k] + s.dir[k] * s.t;
+    return true;
 }
 
 // ------------------------------------------------------------------ IA: lo que necesita de aquí

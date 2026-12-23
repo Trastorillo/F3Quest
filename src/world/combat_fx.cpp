@@ -312,7 +312,7 @@ void CombatWorld::updateBursts(float dt) {
         float pos[3], dir[3];
         if (owner == kHookPlayerRef) {
             if (!input_.weaponPose) return false;
-            aimMatrix(input_.muzzle, input_.aim, false, 0, m);
+            aimMatrix(input_.seen ? input_.seenMuzzle : input_.muzzle, input_.seen ? input_.seenAim : input_.aim, false, 0, m);
             return true;
         }
         const Combatant* c = combatant(owner);

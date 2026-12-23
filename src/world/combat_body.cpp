@@ -1,5 +1,6 @@
 // Partes del cuerpo (BPTD): ver combat_body.h
 #include "world/combat_body.h"
+#include "world/actor.h"
 
 #include <cstring>
 
@@ -164,6 +165,74 @@ bool CombatWorld::poseOf(const Combatant& c, std::vector<NifXform>& world, const
     if (world.size() != rig.skeleton->nodes.size()) return false;
     if (rigOut) *rigOut = &rig;
     return true;
+}
+
+// Rayo contra la malla de un personaje tal como está posado. Solo se mira a quien ya ha tocado el rayo contra los huesos
+bool CombatWorld::bodySurface(const Combatant& c, const float o[3], const float d[3], float maxDist, float& tOut) const {
+    std::vector<NifXform> world, pal;
+    const ActorRig* rig = nullptr;
+    if (!poseOf(c, world, &rig)) return false;
+    if (c.driven) hideGone(c, *rig, world);
+    const Placement& p = c.scene->placements[size_t(c.placement)];
+    NifXform place;  // la colocación, con su escala dentro de los ejes
+    for (int r = 0; r < 3; ++r) {
+        for (int k = 0; k < 3; ++k) place.r[r * 3 + k] = p.m[k * 4 + r];
+        place.t[r] = p.m[12 + r];
+    }
+    // Ejes con d hacia delante: el rayo pasa por el origen de (u, v)
+    const float up[3] = {std::fabs(d[2]) > 0.9f ? 1.0f : 0.0f, 0, std::fabs(d[2]) > 0.9f ? 0.0f : 1.0f};
+    float u[3] = {d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]};
+    const float ul = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    for (float& x : u) x /= ul;
+    const float v[3] = {u[1] * d[2] - u[2] * d[1], u[2] * d[0] - u[0] * d[2], u[0] * d[1] - u[1] * d[0]};
+    float best = maxDist;
+    bool found = false;
+    std::vector<float> at;
+    for (const NifShape& sh : c.scene->models[size_t(p.model)].shapes) {
+        const size_t nv = sh.rawPositions.size() / 3;
+        if (!nv || sh.skin.vBone.size() < nv * 4 || sh.skin.vWeight.size() < nv * 4) continue;
+        skinPalette(sh.skin, world, pal);
+        // Cada hueso, ya en (u, v, d): así cada vértice cuesta lo justo
+        std::vector<float> m(pal.size() * 12);
+        for (size_t b = 0; b < pal.size(); ++b) {
+            const NifXform x = place * pal[b];
+            const float* axis[3] = {u, v, d};
+            for (int r = 0; r < 3; ++r) {
+                float* q = &m[b * 12 + size_t(r) * 4];
+                for (int k = 0; k < 3; ++k) q[k] = x.s * (axis[r][0] * x.r[k] + axis[r][1] * x.r[3 + k] + axis[r][2] * x.r[6 + k]);
+                q[3] = axis[r][0] * (x.t[0] - o[0]) + axis[r][1] * (x.t[1] - o[1]) + axis[r][2] * (x.t[2] - o[2]);
+            }
+        }
+        at.assign(nv * 3, 0);
+        for (size_t i = 0; i < nv; ++i) {
+            const float* s = &sh.rawPositions[i * 3];
+            float sum = 0;
+            for (size_t k = 0; k < 4; ++k) {
+                const float w = sh.skin.vWeight[i * 4 + k];
+                const size_t b = sh.skin.vBone[i * 4 + k];
+                if (w <= 0 || b >= pal.size()) continue;
+                sum += w;
+                for (size_t r = 0; r < 3; ++r) {
+                    const float* q = &m[b * 12 + r * 4];
+                    at[i * 3 + r] += w * (q[0] * s[0] + q[1] * s[1] + q[2] * s[2] + q[3]);
+                }
+            }
+            if (sum > 0)
+                for (size_t r = 0; r < 3; ++r) at[i * 3 + r] /= sum;
+        }
+        for (size_t i = 0; i + 2 < sh.indices.size(); i += 3) {
+            if (sh.indices[i] >= nv || sh.indices[i + 1] >= nv || sh.indices[i + 2] >= nv) continue;
+            const float *a = &at[sh.indices[i] * 3u], *b = &at[sh.indices[i + 1] * 3u], *e = &at[sh.indices[i + 2] * 3u];
+            const float wa = b[0] * e[1] - b[1] * e[0], wb = e[0] * a[1] - e[1] * a[0], wc = a[0] * b[1] - a[1] * b[0];
+            if ((wa < 0 || wb < 0 || wc < 0) && (wa > 0 || wb > 0 || wc > 0)) continue;
+            const float area = wa + wb + wc;
+            if (std::fabs(area) < 1e-6f) continue;
+            const float t = (wa * a[2] + wb * b[2] + wc * e[2]) / area;
+            if (t > 0 && t < best) best = t, found = true;
+        }
+    }
+    if (found) tOut = best;
+    return found;
 }
 
 bool CombatWorld::bonePos(const Combatant& c, const std::string& node, float out[3]) const {

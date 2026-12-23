@@ -288,6 +288,7 @@ bool CombatWorld::flyProjectile(Projectile& p, float dt) {
             float at[3] = {from[0] + d[0] * best, from[1] + d[1] * best, from[2] + d[2] * best};
             if (!hit) std::memcpy(at, p.pos, sizeof(at));
             for (int k = 0; k < 3; ++k) blastOut_[k] = -1.5f * d[k];
+            if (p.owner == kHookPlayerRef) std::memcpy(shotEnd_, at, sizeof(shotEnd_));
             explodeAt(p.explosion, at, p.owner, p.weapon);
             blastOut_[0] = blastOut_[1] = blastOut_[2] = 0;
             return true;

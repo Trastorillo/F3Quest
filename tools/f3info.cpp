@@ -1310,6 +1310,7 @@ int pantallasCommand(int argc, char** argv);  // tools/f3pantallas.cpp
 int guardadoCommand(int argc, char** argv);  // tools/f3guardado.cpp
 int letrerosCommand(int argc, char** argv);  // tools/f3letreros.cpp
 int vatsCommand(int argc, char** argv);  // f3vats.cpp
+int punteriaCommand(int argc, char** argv);  // tools/f3punteria.cpp
 int brujulaCommand(int argc, char** argv);  // tools/f3brujula.cpp
 int tiendaCommand(int argc, char** argv);  // tools/f3tienda.cpp
 int iaCommand(int argc, char** argv);  // tools/f3ia.cpp
@@ -1322,6 +1323,7 @@ int juguetesCommand(int argc, char** argv);  // tools/f3juguetes.cpp
     if (cmd == "ia") { const int r = iaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "correr") { const int r = correrCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "vats") { const int r = vatsCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "punteria") { const int r = punteriaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "letreros") { const int r = letrerosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "brujula") { const int r = brujulaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "pantallas") { const int r = pantallasCommand(argc, argv); return r == 2 ? usage() : r; }

@@ -727,6 +727,7 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
     b.weaponTexture.clear();
     b.weaponBone = b.weaponHold = -1;
     b.weaponGrip[1] = 0;
+    b.gun = false;
     if (!b.valid()) { if (why) *why = "sin cuerpo"; return false; }
     const NifModel& skel = *b.rig.skeleton;
     int bone = skel.findNode("Weapon");
@@ -860,7 +861,8 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
     }
 
     // Empuñada: el cañón va a la dirección de los dedos con el mando (F, como en buildPlayerBody) y el arriba del
-    // arma a T. Arriba del arma: el eje +Z (o +Y si el cañón va por Z).
+    // arma a T. posePlayerBody gira luego mano y arma juntas hasta donde apunta el mando de verdad.
+    // Arriba del arma: el eje +Z (o +Y si el cañón va por Z).
     const float kHandPitch = 0.6f;
     const V3 F{0, -std::sin(kHandPitch), -std::cos(kHandPitch)}, T{0, std::cos(kHandPitch), -std::sin(kHandPitch)};
     // El cañón va por encima de la empuñadura: lo que la boca se aparta del eje del cañón marca el arriba del arma
@@ -879,8 +881,28 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
     mul(wg, wlT, weapG);                 // arma respecto al agarre
     transpose(rel.r, relT);
     mul(weapG, relT, b.gripToHandWeapon);  // mano respecto al agarre: mano = arma · rel⁻¹
+    b.gun = true;
     return true;
 }
+
+bool HandAim::update(const float forward[3]) {
+    V3 f = v3(forward);
+    const float l = len(f);
+    if (!(l > 0.5f && l < 2.0f)) return false;  // también si no es un número
+    f = f * (1 / l);
+    if (f.z > 0) return false;  // a más de 90° del agarre: no puede ser
+    if (measured && dot(f, v3(dir)) > 0.99985f) {  // la misma, a menos de 1°
+        other_ = 0;
+        return false;
+    }
+    if (measured && ++other_ < 30) return false;
+    std::memcpy(dir, &f, sizeof(dir));
+    measured = true;
+    other_ = 0;
+    return true;
+}
+float HandAim::downDeg() const { return std::atan2(-dir[1], -dir[2]) * 57.29578f; }
+float HandAim::leftDeg() const { return std::asin(std::clamp(-dir[0], -1.0f, 1.0f)) * 57.29578f; }
 
 void weaponPoints(const PlayerBody& b, const NifXform& w, float muzzle[3], float dir[3], float grip[3], float tip[3]) {
     w.apply(b.muzzle, muzzle);
@@ -1009,25 +1031,39 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
     }
 
     NifXform rootInv = root.inverse();
+    NifXform stillHand;       // la mano derecha sin el gesto del arma, en el espacio del actor
+    bool gestured = false;
     for (int h = 0; h < 2; ++h) {
         if (!in.hand[h]) continue;
         const int U = b.upper[h], F = b.fore[h], H = b.hand[h];
         // Objetivo en el espacio del actor: rotación de la mano y posición de la muñeca
         float gripA[9], handR[9];
         const bool armed = h == 1 && in.weaponDrawn && b.hasWeapon();
-        // Retroceso y recarga: se gira y se mueve el agarre (en su espacio: X a un lado, el cañón va por
-        // F = (0, -sin p, -cos p), como en loadPlayerWeapon) antes de poner la mano en él
+        // Con cañón, la mano y el arma giran juntas hasta que el cañón va por donde apunta el mando, con el arriba del arma
+        // en el plano vertical del agarre. Sin él todo se queda en F = (0, -sin p, -cos p), como en loadPlayerWeapon
+        const bool gun = armed && b.gun;
+        const float kHandPitch = 0.6f;
+        const V3 F0{0, -std::sin(kHandPitch), -std::cos(kHandPitch)}, T0{0, std::cos(kHandPitch), -std::sin(kHandPitch)};
+        const V3 barrelF = gun ? norm(v3(in.aim)) : F0;
+        const V3 barrelT = gun ? norm(V3{0, -barrelF.z, barrelF.y}) : T0;
+        float toAim[9];
+        if (gun) {
+            float from[9], fromT[9], to[9];
+            columns(F0, T0, cross(F0, T0), from);
+            columns(barrelF, barrelT, cross(barrelF, barrelT), to);
+            transpose(from, fromT);
+            mul(to, fromT, toAim);
+        }
+        // Retroceso y recarga: se gira y se mueve el agarre antes de poner la mano en él
         float gripRot[9], gripPos[3];
         std::memcpy(gripRot, in.handRot[h], sizeof(gripRot));
         std::memcpy(gripPos, in.handPos[h], sizeof(gripPos));
         if (armed && (in.weaponKick > 0.001f || in.weaponReload >= 0)) {
-            const float kHandPitch = 0.6f;
-            const V3 barrelF{0, -std::sin(kHandPitch), -std::cos(kHandPitch)};
             float bump = in.weaponReload >= 0 ? std::sin(3.14159265f * std::clamp(in.weaponReload, 0.0f, 1.0f)) : 0.0f;
             float pitch = 0.22f * in.weaponKick - 0.65f * bump;  // + el cañón sube
             float roll = 0.55f * bump;                           // gira el arma hacia dentro
             float rx[9], rf[9], tmp[9], loc[9];
-            rotAxis(V3{1, 0, 0}, pitch, rx);
+            rotAxis(gun ? cross(barrelF, barrelT) : V3{1, 0, 0}, pitch, rx);
             rotAxis(barrelF, roll, rf);
             mul(rx, rf, loc);
             mul(in.handRot[h], loc, tmp);
@@ -1038,7 +1074,9 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
             gripPos[1] -= fw.y * back;
             gripPos[2] -= fw.z * back;
             gripPos[2] -= 7.0f * bump;
+            gestured = gun;
         }
+        if (gun) mul(gripRot, toAim, gripRot);
         mul(rootInv.r, gripRot, gripA);
         mul(gripA, armed ? b.gripToHandWeapon : b.gripToHand[h], handR);
         float gp[3];
@@ -1086,6 +1124,18 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         float dist = std::clamp(len(toW), std::fabs(l1 - l2) + 0.5f, (l1 + l2) * 0.999f);
         V3 dir = norm(toW);
         W = S + dir * dist;
+        if (gestured && h == 1) {  // la misma cuenta con el agarre donde está de verdad
+            float g[9];
+            mul(in.handRot[h], toAim, g);
+            mul(rootInv.r, g, g);
+            mul(g, b.gripToHandWeapon, stillHand.r);
+            stillHand.s = act[size_t(H)].s;
+            rootInv.apply(in.handPos[h], gp);
+            const V3 to = v3(gp) - apply(stillHand.r, v3(b.palm[h])) * stillHand.s - S;
+            const float full = len(E0 - S) + len(W0 - E0), far = full * std::clamp(len(to) / full, 1.0f, 1.2f) * 0.999f;
+            const V3 at = S + norm(to) * std::min(len(to), far);
+            std::memcpy(stillHand.t, &at, sizeof(stillHand.t));
+        }
         // Codo: hacia abajo, hacia fuera y un poco atrás
         V3 pole{h == 0 ? -0.6f : 0.6f, -0.4f, -1.0f};
         // Izquierdo cruzado por delante del cuerpo (muñeca más a la derecha que el hombro): más hacia fuera
@@ -1187,6 +1237,15 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
 
     world.resize(act.size());
     for (size_t i = 0; i < act.size(); ++i) world[i] = root * act[i];
+    if (b.hasWeapon()) {
+        st.weaponStill = world[size_t(b.weaponBone)];
+        if (gestured) {
+            NifXform rel;
+            std::memcpy(rel.r, b.holdToWeapon, sizeof(rel.r));
+            std::memcpy(rel.t, b.holdToWeapon + 9, sizeof(rel.t));
+            st.weaponStill = root * (stillHand * rel);
+        }
+    }
 }
 
 }  // namespace f3
