@@ -26,6 +26,8 @@ public class SetupActivity extends Activity {
     private TermView.Key posture;
     private TermView.Key pick;
     private TermView.Key explore;
+    private TermView.Key coop;
+    private EditText friend;
     private boolean sure, testsOpen;
 
     @Override
@@ -80,24 +82,35 @@ public class SetupActivity extends Activity {
             }
             launch(false, true);
         });
-        cell = new EditText(this);
-        cell.setSingleLine(true);
-        cell.setText(p.getString("cell", "Vault101d"));
-        cell.setHint("Cell (EditorID)");
-        cell.setContentDescription("Cell (EditorID)");
-        cell.setTypeface(Typeface.MONOSPACE);
-        cell.setTextColor(TermScreen.INK);
-        cell.setHintTextColor(TermScreen.DIM);
-        cell.setTextSize(TermScreen.BUTTON);
-        cell.setBackgroundTintList(ColorStateList.valueOf(TermScreen.LINE));
-        view.field(cell, 60);
+        cell = entry(p.getString("cell", "Vault101d"), "Cell (EditorID)");
         explore = view.button("Explore the cell, no game", v -> launch(false, false));
+        coop = view.button("Co-op test: same Wi-Fi, same cell, no game", v -> {
+            getSharedPreferences("f3quest", MODE_PRIVATE).edit()
+                .putString("friend", friend.getText().toString().trim()).apply();
+            launch(false, false, true);
+        });
+        friend = entry(p.getString("friend", ""), "Friend's address, only if not found (192.168.1.20)");
         showTests();
         view.show(this);
         play2 = start;
         refresh();
         // Como el juego: con los datos listos, al abrir la app se va directo a la pantalla de título en las gafas
         if (ready() && !getIntent().getBooleanExtra(EXTRA_SETTINGS, false)) launchTitle();
+    }
+
+    private EditText entry(String text, String hint) {
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setText(text);
+        e.setHint(hint);
+        e.setContentDescription(hint);
+        e.setTypeface(Typeface.MONOSPACE);
+        e.setTextColor(TermScreen.INK);
+        e.setHintTextColor(TermScreen.DIM);
+        e.setTextSize(TermScreen.BUTTON);
+        e.setBackgroundTintList(ColorStateList.valueOf(TermScreen.LINE));
+        view.field(e, 60);
+        return e;
     }
 
     private TermView.Key play2;
@@ -108,19 +121,23 @@ public class SetupActivity extends Activity {
 
     private void launchTitle() {
         getSharedPreferences("f3quest", MODE_PRIVATE).edit()
-            .putBoolean("title", true).putBoolean("newgame", false).putBoolean("continue", false).apply();
+            .putBoolean("title", true).putBoolean("coop", false).putBoolean("newgame", false).putBoolean("continue", false).apply();
         startActivity(new Intent(this, VrActivity.class));
         finish();
     }
 
     private void showTests() {
-        for (View v : new View[] {resume, play, cell, explore}) v.setVisibility(testsOpen ? View.VISIBLE : View.GONE);
+        for (View v : new View[] {resume, play, cell, explore, coop, friend}) v.setVisibility(testsOpen ? View.VISIBLE : View.GONE);
     }
 
     private void launch(boolean resumeSave, boolean game) {
+        launch(resumeSave, game, false);
+    }
+
+    private void launch(boolean resumeSave, boolean game, boolean withFriend) {
         getSharedPreferences("f3quest", MODE_PRIVATE).edit()
             .putString("cell", cell.getText().toString().trim())
-            .putBoolean("newgame", game)
+            .putBoolean("newgame", game).putBoolean("coop", withFriend)
             .putBoolean("continue", resumeSave).putBoolean("title", false).apply();
         startActivity(new Intent(this, VrActivity.class));
         finish();
@@ -172,6 +189,7 @@ public class SetupActivity extends Activity {
         play.setEnabled(ready);
         play2.setEnabled(ready);
         explore.setEnabled(ready);
+        coop.setEnabled(ready);
         resume.setEnabled(ready && hasSaves());
         resume.setText(hasSaves() ? "Continue (skip title screen)" : "Continue (no saved games yet)");
         view.changed();
