@@ -1,4 +1,4 @@
-// f3info vats <carpeta Data> <celda> <salida> [filtro] [--arma EDID] [--lejos n] [--bala 1|2 [--salud n]]
+// f3info vats <carpeta Data> <celda> <salida> [filtro] [--arma EDID] [--lejos n] [--bala 1|2 [--salud n] [--corte arma|pelea|muerte|celda|sitio|menu[+]]]
 // V.A.T.S. como el original (world/vats_view.h): pone al jugador delante del primer personaje cuyo EditorID contiene el
 // filtro, entra, y maneja los mandos como en las gafas. Comprueba que se llega a todas las partes con el stick, la cola,
 // los puntos, deshacer, disparar y salir. Deja <salida>_ojos.png (lo que se ve), <salida>_malla.png y _lienzo.png.
@@ -40,7 +40,7 @@ std::string low(std::string s) {
 int vatsCommand(int argc, char** argv) {
     if (argc < 5) return 2;
     const std::string dir = argv[2], out = argv[4];
-    std::string who, weapon = "Weap10mmPistol", err;
+    std::string who, weapon = "Weap10mmPistol", err, cut;
     float away = 300, health = 0;
     int bullet = 0;
     for (int i = 5; i < argc; ++i) {
@@ -48,6 +48,7 @@ int vatsCommand(int argc, char** argv) {
         if (a == "--arma" && i + 1 < argc) weapon = argv[++i];
         else if (a == "--lejos" && i + 1 < argc) away = float(std::atof(argv[++i]));
         else if (a == "--bala" && i + 1 < argc) bullet = std::atoi(argv[++i]);
+        else if (a == "--corte" && i + 1 < argc) cut = argv[++i];
         else if (a == "--salud" && i + 1 < argc) health = float(std::atof(argv[++i]));
         else who = low(a);
     }
@@ -282,6 +283,44 @@ int vatsCommand(int argc, char** argv) {
     frame([](PlayerCombatInput& p) { p.accept = true; });
     check(w.vatsMode() == 2 && queued > 0, "A dispara la cola");
     int frames = 0;
+    if (bullet && !cut.empty()) {
+        // Algo la interrumpe a mitad (arma, pelea, muerte, celda, sitio, menu): la vista vuelve al jugador y sin velo
+        constexpr float kStep = 1 / 72.0f;
+        const bool watch = cut.back() == '+';  // con +, cuando ya ha dado
+        if (watch) cut.pop_back();
+        w.onPlayerDeath = [] {};
+        bool hits = false;  // la que va volando, acierta
+        w.log = [&](const std::string& s) { if (s.find("acierta en") != s.npos) hits = true; else if (s.find("falla ") != s.npos) hits = false; };
+        int n = 0;
+        auto step = [&] { w.tick(kStep * w.timeScale()), w.playerInput(in), w.bulletTick(kStep); };
+        while (++n < 5000 && !(w.bulletFlying() && w.bulletView().fade == 0)) step();
+        if (watch) while (++n < 5000 && w.bulletFlying()) step();
+        check(w.bulletView().on, "cámara en marcha");
+        const float hp = w.combatant(first)->health;
+        if (cut == "arma") w.unequipPlayerWeapon();
+        else if (cut == "pelea") in.fight = false;
+        else if (cut == "muerte") w.playerDies();
+        else if (cut == "celda") w.setScene(nullptr, nullptr);
+        else if (cut == "sitio") w.bulletStop(false);
+        if (cut == "menu") {
+            const float at = w.bulletView().pos[1];
+            for (int i = 0; i < 100; ++i) w.tick(0), w.playerInput(in), w.bulletTick(0);
+            check(w.bulletView().on && w.bulletView().pos[1] == at, "con un menú, la bala espera");
+        } else {
+            step();
+            // Sin el arma (se rompe con ese tiro) se acaba de ver caer al blanco: el mundo ya corre
+            check(!w.bulletView().on || (cut == "arma" && watch), "la vista, en el jugador en el mismo fotograma");
+        }
+        for (n = 0; n < 72 * 20 && (w.vatsMode() || w.bulletView().fade > 0); ++n) {
+            step();
+            if (cut == "muerte" && w.bulletView().on) { check(false, "muerto no se sigue ninguna"); break; }
+        }
+        for (int i = 0; i < 72; ++i) step();  // lo que le quede a un misil
+        if ((cut == "arma" || cut == "pelea") && !watch && hits) check(w.combatant(first)->health < hp, "la bala disparada da igual");
+        check(!w.bulletView().on && w.bulletView().fade == 0 && w.vatsMode() == 0 && w.timeScale() == 1, "acaba en el jugador, sin velo y a su velocidad");
+        std::printf("%s\n", bad ? "hay fallos" : "todo bien");
+        return bad ? 1 : 0;
+    }
     if (bullet) {
         // Como en las gafas: 72 fotogramas por segundo, con la cabeza moviéndose un poco
         constexpr float kStep = 1 / 72.0f;

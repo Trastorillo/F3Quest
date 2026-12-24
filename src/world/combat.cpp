@@ -1298,6 +1298,7 @@ void CombatWorld::playerDies() {
         return;
     }
     playerDead_ = true;
+    bulletStop(false);  // se muere desde los ojos
     say("  el jugador muere");
     onPlayerDeath();
 }
@@ -1387,6 +1388,7 @@ void CombatWorld::playerInput(const PlayerCombatInput& in) {
     haveInput_ = true;
     // Sin pelear (DisablePlayerControls) tampoco hay V.A.T.S.: si se quita a medias, se sale
     if (!in.fight) {
+        bulletStop(true);
         if (vatsMode_ != 0) vatsCancel();
         vatsWas_ = in.vats;
         return;
