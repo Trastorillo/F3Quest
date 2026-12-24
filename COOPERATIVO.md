@@ -264,8 +264,8 @@ Los guiones solo corren en el anfitrión. Para ellos, «el jugador» es siempre 
 - El fogonazo sale al momento en las gafas del que dispara; el impacto, cuando lo confirma el anfitrión.
 - **Sigilo:** el medidor es del jugador. Entre personajes solo se mira si hay línea de visión
   ([detection.cpp:254](src/world/detection.cpp:254)), así que agacharse no serviría al invitado al principio.
-- **Muerte:** hoy, a los 4 s se carga la última partida. Si muere el invitado, no se carga nada: vuelve junto al anfitrión
-  (decisión 6). Si muere el anfitrión, carga la suya y el invitado recibe otra foto del mundo.
+- **Muerte:** hoy, a los 4 s se carga la última partida. En cooperativo se cae en vez de morir
+  mientras el otro siga en pie, y solo si caen los dos se carga (decisión 6).
 - **Cuerpos y objetos sueltos:** la física la calcula una sola máquina (quien lo agarra, o el anfitrión) y se envía el
   resultado final.
 
@@ -452,11 +452,19 @@ ve más que un APK, y eso conviene tenerlo presente.
    abiertas.
 2. **Bibliotecas nuevas:** ¿se aprueban libdatachannel, libjuice, usrsctp, plog y Mbed TLS (fase 2) y, más adelante, Opus?
    Para la fase 1 no hace falta ninguna.
-3. **¿Qué se lleva el invitado?** *Propuesta: experiencia y objetos normales sí; nada de misiones.* Alternativa: nada, solo
-   de visita.
-4. **V.A.T.S.:** ¿para el mundo a los dos, se quita o no para el tiempo? *Propuesta: para a los dos.*
+3. **Qué se lleva el invitado: decidido** (Trasto, 24 de diciembre de 2026). Experiencia y objetos normales sí; nada de
+   misiones.
+4. **V.A.T.S.: decidido** (Trasto, 24 de diciembre de 2026). Cuando lo usa el anfitrión, el mundo se para para los dos.
 5. **¿El invitado ocupa el hueco del compañero o va además de él?** *Propuesta: va además; Dogmeat y los demás siguen.*
-6. **Si muere el invitado:** ¿vuelve junto al anfitrión al momento, o al acabar la pelea? *Propuesta: al acabar la pelea.*
+6. **Caer en vez de morir: decidido** (Trasto, 24 de diciembre de 2026; la idea sale de FO3WithMe). Vale para los dos:
+   - Con el amigo en pie, el golpe que mataría deja en el suelo: sin moverse, pelear ni abrir el Pip-Boy, y sin recibir daño.
+     En VR se puede seguir mirando; la vista no se tumba ni se mueve sola, que marea.
+   - El amigo lo levanta con un Stimpak (al momento) o agachándose a su lado 2 segundos. Si no, se levanta solo a los
+     30 segundos, con parte de la salud.
+   - Si caen los dos, es una muerte normal: el anfitrión carga su última partida y el invitado recibe otra vez el mundo.
+   - Fuera del cooperativo se muere como siempre.
+   - Va con la fase 4: hasta que no se pelee juntos, el invitado no recibe daño. Los tiempos y la salud al levantarse están
+     por probar.
 7. **Invitar: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Con `INVITE A FRIEND` en la
    pausa y `Join` en el menú de inicio (apartado 3), en la fase 3. Para pedir ayuda, **baliza y señal de radio** (idea
    suya), con **dos líneas en el menú de pausa: lanzarla, que abre la sala, y detectar las de los amigos**. En la misma wifi
@@ -471,6 +479,12 @@ ve más que un APK, y eso conviene tenerlo presente.
     propuesta mía, en `help_text`; `BACK TO MY OWN BUSINESS` es suyo.
 
 ## 11. Siguiente paso
+
+**Referencia de diseño:** [FO3WithMe](https://github.com/Marcm2003/FO3WithMe), cooperativo para el Fallout 3 de PC (GPL-3.0, alfa).
+Solo se consulta, sin copiar código: se engancha al ejecutable de Windows y su licencia obligaría a la nuestra. De ahí conviene
+tomar para el mundo en directo: mandar siempre el estado final («X está abierta») y nunca el cambio, comparar una huella del mundo
+cada pocos segundos y corregir lo que no case, y mirar sus fallos ya vistos (`docs/ROADMAP.md`): cuerpos que caen en sitios
+distintos, enemigos de lista que no son los mismos para los dos y muñecos que resbalan sin andar.
 
 Probar con las dos gafas el viaje a la partida del amigo (apartado 14); de paso se prueba la baliza. Si convence, lo siguiente es
 que el mundo del anfitrión se mueva también para el invitado: personajes, puertas y objetos en directo. Después, pelear juntos.
