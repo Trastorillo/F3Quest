@@ -72,6 +72,35 @@ std::vector<uint8_t> packHello(uint32_t from, const Hello& h) {
 }
 
 std::vector<uint8_t> packBye(uint32_t from) { return start(Kind::kBye, from).out; }
+std::vector<uint8_t> packSeek(uint32_t from) { return start(Kind::kSeek, from).out; }
+
+std::vector<uint8_t> packBeacon(uint32_t from, const Beacon& b) {
+    Writer w = start(Kind::kBeacon, from);
+    w.u32(b.data), w.u32(b.place);
+    for (float v : b.pos) w.f32(v);
+    const std::string name = cleanName(b.name);
+    w.u8(uint32_t(name.size()));
+    for (char c : name) w.u8(uint8_t(c));
+    return w.out;
+}
+
+std::string cleanName(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size();) {
+        const uint8_t c = uint8_t(s[i]);
+        size_t n = c < 0x80 ? 1 : c >= 0xC2 && c < 0xE0 ? 2 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xF0 && c < 0xF5 ? 4 : 0;
+        for (size_t k = 1; k < n; ++k)
+            if (i + k >= s.size() || (uint8_t(s[i + k]) & 0xC0) != 0x80) n = 0;
+        if (!n) { ++i; continue; }
+        if (out.size() + n > kMaxName) break;
+        // Fuera los controles, y '&' y '<', que en los textos del juego son marcas
+        const bool control = c < 32 || c == 127 || (c == 0xC2 && uint8_t(s[i + 1]) < 0xA0);
+        if (!control && c != '&' && c != '<' && c != '>') out.append(s, i, n);
+        i += n;
+    }
+    const size_t a = out.find_first_not_of(' '), b = out.find_last_not_of(' ');
+    return a == std::string::npos ? std::string() : out.substr(a, b - a + 1);
+}
 
 std::vector<uint8_t> packPose(uint32_t from, uint32_t seq, const Pose& p) {
     Writer w = start(Kind::kPose, from);
@@ -150,6 +179,17 @@ Packet unpack(const uint8_t* data, size_t size) {
             break;
         }
         case uint32_t(Kind::kBye): k.kind = Kind::kBye; break;
+        case uint32_t(Kind::kSeek): k.kind = Kind::kSeek; break;
+        case uint32_t(Kind::kBeacon): {
+            k.kind = Kind::kBeacon;
+            k.beacon.data = r.u32(), k.beacon.place = r.u32();
+            for (float& v : k.beacon.pos) v = r.f32(kFar);
+            const uint32_t n = r.u8();
+            if (!n || n > kMaxName) return bad;
+            for (uint32_t i = 0; i < n; ++i) k.beacon.name += char(r.u8());
+            if (cleanName(k.beacon.name) != k.beacon.name) return bad;
+            break;
+        }
         default: return bad;
     }
     return r.ok && !r.left ? k : bad;

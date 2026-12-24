@@ -69,8 +69,30 @@ public class VrActivity extends NativeActivity {
         }
     }
 
+    private android.net.wifi.WifiManager.MulticastLock beacons;
+
+    /** Llamado desde C++ (balizas de ayuda): oír los avisos a toda la red, solo mientras hace falta. */
+    public boolean hearBeacons() {
+        try {
+            if (beacons == null)
+                beacons = ((android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE)).createMulticastLock("f3quest-beacons");
+            beacons.setReferenceCounted(false);
+            beacons.acquire();
+            return true;
+        } catch (RuntimeException e) {
+            android.util.Log.w("F3Quest", "wifi: " + e);
+            return false;
+        }
+    }
+
+    public boolean dropBeacons() {
+        if (beacons != null && beacons.isHeld()) beacons.release();
+        return true;
+    }
+
     @Override
     protected void onDestroy() {
+        dropBeacons();
         if (wifi != null && wifi.isHeld()) wifi.release();
         if (broadcasts != null && broadcasts.isHeld()) broadcasts.release();
         super.onDestroy();

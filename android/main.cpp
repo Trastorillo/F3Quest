@@ -76,6 +76,7 @@
 #include "race_menu.h"
 #include "remote_player.h"
 #include "world/friend_body.h"
+#include "world/help_signal.h"
 #include "face_anim_vr.h"
 #include "exterior_gl.h"
 
@@ -586,6 +587,8 @@ struct App {
     uint32_t coopCellId = 0;
     f3net::Pose coopPose;
     std::vector<std::vector<float>> coopPalette;  // como bodyPalette
+    f3::HelpSignal help;                          // balizas de ayuda, en la partida
+    bool helpBusy = false;                        // oyendo los avisos de la red
 };
 
 bool xrOk(XrResult r, const char* what) {
@@ -3087,17 +3090,41 @@ void drawFriend(App& app, const Mat4& vp, const float eye[3]) {
     drawBodyMesh(app, vp, eye, app.coopPalette, chest, true, app.coop.armed() ? &app.coop.bones()[size_t(app.body->weaponBone)] : nullptr);
 }
 
+// Huella de los datos: qué plugins hay, en qué orden y con cuántos registros. Sin leer los ficheros enteros
+uint32_t dataPrint(const f3::EsmFile& esm) {
+    uint32_t data = fnv(2166136261u, std::to_string(esm.records().size()));
+    for (const std::string& p : esm.plugins()) data = fnv(data, p);
+    return data ? data : 1;
+}
+double steadySeconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+// Balizas de ayuda (world/help_signal): las dos líneas de la pausa, cada uno en su partida
+void initHelp(App& app) {
+    f3net::Beacons::Config c;
+    c.data = dataPrint(*app.esm);
+    c.address = javaString(app, "getCoopAddress");
+    app.help.setup(c);
+    app.help.attach(*app.character);
+    app.help.log = [](const std::string& s) { LOGI("%s", s.c_str()); };
+    app.help.tell = [&app](const std::string& s) { app.game.notify(s); };
+    app.help.changed = [&app] { if (app.character) app.character->menus().friendsChanged(); };
+}
+void updateHelp(App& app) {
+    if (app.help.busy() != app.helpBusy) {
+        app.helpBusy = !app.helpBusy;
+        javaBool(app, app.helpBusy ? "hearBeacons" : "dropBeacons");
+    }
+    app.help.update(steadySeconds(), app.game.world());
+}
+
 void updateCoop(App& app, const XrVector3f& headPos, float dt) {
     if (app.coopWanted && app.loadDone && app.esm) {
         app.coopWanted = false;
-        // Huella de los datos: qué plugins hay, en qué orden y con cuántos registros. Sin leer los ficheros enteros
-        uint32_t data = fnv(2166136261u, std::to_string(app.esm->records().size()));
-        for (const std::string& p : app.esm->plugins()) data = fnv(data, p);
         javaBool(app, "holdWifi");  // sin ahorro de energía, o los paquetes llegan a tandas
-        app.coop.open(app.coopRole, F3_VERSION, data ? data : 1, app.coopAddress);
+        app.coop.open(app.coopRole, F3_VERSION, dataPrint(*app.esm), app.coopAddress);
     }
     if (!app.coop.active()) return;
-    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const double now = steadySeconds();
     const bool loading = app.move.wanted || !app.loadDone || (app.exterior.active() ? !app.exterior.ready(app.player)
                                                                                     : app.loaded && !app.ready && app.loaded->error.empty());
     app.coop.update(now, dt, app.coopMine ? &app.coopPose : nullptr, coopPlace(app), loading, app.bodyUp ? app.body.get() : nullptr,
@@ -3178,6 +3205,7 @@ void initSystems(App& app) {
     app.character->saves.seated = [&app] { return app.seated; };
     app.character->saves.toggleSeated = [&app] { toggleSeated(app); };
     app.character->saves.settings = [&app] { app.title.openSettings(); };
+    initHelp(app);
     app.raceMenu.setData(app.esm, app.gameData.get());
     app.raceMenu.onSexChanged = [&app](bool female) {
         if (app.character) app.character->setPlayerFemale(female);
@@ -4161,6 +4189,7 @@ void renderFrame(App& app) {
     }
     updateBody(app, fs.predictedDisplayTime, headYaw, headPos, views[0].pose.orientation, app.animTime - animBefore);
     updateCoop(app, headPos, app.animTime - animBefore);
+    updateHelp(app);
     {
         XrPosef head = views[0].pose;
         head.position = headPos;
@@ -4399,6 +4428,7 @@ void android_main(android_app* a) {
     }
 
     app.coop.close();
+    app.help.close();
     f3a::shutdown();
     if (app.session) xrDestroySession(app.session);
     if (app.instance) xrDestroyInstance(app.instance);

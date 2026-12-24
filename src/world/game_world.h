@@ -36,6 +36,7 @@ struct SpeechLine {
     std::string baseVoiceFolder;   // INFO del juego base modificada por un DLC que puede reutilizar la grabación
     bool conversation = false;     // de una charla con el jugador (subtítulos de diálogos; las demás, generales)
     std::string voiceSuffix;       // "_0001f381_1.ogg": el fichero de esa carpeta que acaba así
+    bool caption = false;          // en la radio, con un sonido en vez de voz: enseñar también el texto
     float pos[3] = {0, 0, 0};      // dónde está quien habla (unidades del juego)
 };
 
@@ -389,13 +390,26 @@ public:
     bool marker(bool worldMap, float pos[3]) override;
     void setMarker(bool worldMap, float x, float y) override;
     void clearMarker() override { x_.markerSpace = 0; }
+    // Balizas de los amigos (cooperativo, help_signal.h): su marca en los mapas y su emisora. Son de otra partida: no se
+    // guardan en esta, ni siquiera que se esté oyendo una
+    struct Friend {
+        uint32_t id = 0;                         // el de la red, distinto de 0
+        std::string name;
+        uint32_t space = 0;                      // mundo o celda interior donde está
+        float pos[3] = {0, 0, 0};
+    };
+    void setFriends(const std::vector<Friend>& all);
+    std::vector<FriendMark> friendMarks(bool worldMap) override;
+    bool friendAt(const Friend& f, bool worldMap, float pos[3]);  // false: no está en ese mapa, ni hay puerta que lleve
+    uint32_t playerSpace(float pos[3]);          // mundo o celda del jugador, y dónde
+    void radioSignal(bool found);                // los sonidos del juego al encontrar o perder una señal
     uint32_t notePlaying() override { return voiceRef_ ? noteNow_ : 0; }
     void stopNote() override;
     void passHours(double hours, bool sleeping) override;
     bool saveOnRest = false, saveOnWait = false, saveOnTravel = false;  // guardado automático (menú Ajustes)
     std::string clock() override;
     std::vector<Station> stations() override;
-    uint32_t station() const override { return x_.station; }
+    uint32_t station() const override { return friendTuned_ ? friendTuned_ : x_.station; }
     void tune(uint32_t ref) override;
     uint32_t merchantStock(uint32_t merchant) override;
     int itemValue(uint32_t form) override;
@@ -748,6 +762,12 @@ private:
     bool radioPick(uint32_t topic);
     void radioLine();
     void runRadio(float dt);
+    void friendLine(const Friend& f);
+    static uint32_t friendStation(const Friend& f) { return 0xFE000000u | (f.id & 0xFFFFFF); }  // ni del ESM ni de PlaceAtMe
+    bool hasMap(uint32_t world);                 // tiene dibujo propio para el Pip-Boy (ICON)
+    std::map<uint32_t, bool> hasMap_;
+    std::vector<Friend> friends_;
+    uint32_t friendTuned_ = 0;                   // emisora de un amigo que se oye en vez de x_.station
     std::vector<Emitter> emitters_;
     bool stationsRead_ = false;
     // Radios del mundo: activadores con emisora (RNAM; encendidos = open, que se guarda; activarlos los

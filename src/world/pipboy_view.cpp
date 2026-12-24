@@ -312,7 +312,16 @@ void PipboyView::map(const PipState& s, bool world) {
         MenuDoc::set(t, "_selected", p.selected ? 1.0f : 0.0f);
         if (quest) MenuDoc::set(t, "zoom", -1.0f);
         if (p.light < 1) MenuDoc::set(t, "alpha", 255 * p.light);
+        if (p.kind == PipDot::kFriend) {  // la antena de los avisos de radio del juego: 76 puntos en medio de un dibujo de 128
+            const float width = (s.zoom < 1 ? 32.0f : 42.0f) * (p.selected ? 1.5f : 1.0f), k = width / 76;
+            MenuDoc::set(t, "width", width);
+            MenuDoc::set(t, "zoom", 100 * k);
+            MenuDoc::set(t, "cropx", 25 * k);
+            MenuDoc::set(t, "cropy", 26 * k);
+            MenuDoc::set(t, "depth", 12.0f);  // encima de los sitios
+        }
         MenuDoc::set(t, "filename", p.kind == PipDot::kMarker ? std::string("Interface\\HUD\\glow_hud_compass_pc_marker.dds")
+                                    : p.kind == PipDot::kFriend ? std::string("Interface\\Icons\\Message Icons\\glow_message_radio_tower.dds")
                                     : quest ? std::string("Interface\\HUD\\glow_hud_compass_objective_marker.dds")
                                     : p.kind == PipDot::kDoor ? std::string("Interface\\Icons\\Local Map\\icon_local_door.dds")
                                                               : std::string("Interface\\Icons\\World Map\\icon_map_") + markerIcon(p.kind == PipDot::kPlace ? p.type : 0) + ".dds");

@@ -10,6 +10,7 @@
 #include "world/character.h"
 #include "world/collision.h"
 #include "world/esm_text.h"
+#include "world/help_signal.h"
 #include "world/pipboy_view.h"
 
 namespace f3 {
@@ -457,6 +458,14 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
             cs_.saves.toggleSeated();
             break;
         case kRowSettings: cs_.saves.settings(); break;
+        case kRowBeacon:
+            cs_.closeMenu();
+            cs_.saves.toggleBeacon();
+            break;
+        case kRowDetect:
+            cs_.closeMenu();
+            cs_.saves.detectBeacons();
+            break;
         case kRowSave:
             cs_.closeMenu();
             if (cs_.saves.save) cs_.saves.save("");
@@ -665,6 +674,10 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     if (!dead && world()) ADD_ROW((MenuLine{"WAIT...", world()->clock()}), (Row{kRowWait, 0, 0}));
     if (!dead && cs_.saves.toggleSeated)
         ADD_ROW((MenuLine{"PLAY", cs_.saves.seated && cs_.saves.seated() ? "SEATED" : "STANDING"}), (Row{kRowPosture, 0, 0}));
+    if (!dead && world() && cs_.saves.toggleBeacon)
+        ADD_ROW((MenuLine{cs_.saves.beaconOn() ? help_text::kRemove : help_text::kSend, ""}), (Row{kRowBeacon, 0, 0}));
+    if (!dead && world() && cs_.saves.detectBeacons)
+        ADD_ROW((MenuLine{help_text::kDetect, cs_.saves.searching() ? help_text::kSearching : ""}), (Row{kRowDetect, 0, 0}));
     if (!dead && cs_.saves.settings) ADD_ROW((MenuLine{"SETTINGS", ""}), (Row{kRowSettings, 0, 0}));
     std::vector<std::pair<std::string, std::string>> all;
     if (cs_.saves.list && cs_.saves.load) all = cs_.saves.list();
@@ -802,6 +815,11 @@ void CharacterMenus::buildMap(MenuScreen& s, std::vector<Row>* rows) const {
             m.x = at[0], m.y = at[1], m.kind = 6, m.name = "Your marker";
             add(m, Row{kRowMarker, 0, 0});
         }
+        for (const WorldServices::FriendMark& f : w->friendMarks(true)) {
+            MapDot m;
+            m.x = f.pos[0], m.y = f.pos[1], m.kind = 7, m.name = help_text::mark(f.name);
+            add(m, Row{kRowFriend, 0, 0});
+        }
         std::vector<WorldServices::Place> all = w->places();
         std::sort(all.begin(), all.end(), [&](const auto& a, const auto& b) { return far(a.pos[0], a.pos[1]) < far(b.pos[0], b.pos[1]); });
         for (const WorldServices::Place& p : all) {
@@ -839,6 +857,11 @@ void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
         MapDot m;
         m.x = at[0], m.y = at[1], m.kind = 6, m.name = "Your marker";
         add(m, kRowMarker);
+    }
+    for (const WorldServices::FriendMark& f : w->friendMarks(false)) {
+        MapDot m;
+        m.x = f.pos[0], m.y = f.pos[1], m.kind = 7, m.name = help_text::mark(f.name);
+        add(m, kRowFriend);
     }
     std::vector<WorldServices::Place> all = w->doors();
     auto far = [&](const WorldServices::Place& p) { return std::hypot(p.pos[0] - me[0], p.pos[1] - me[1]); };

@@ -341,17 +341,22 @@ struct GameVr::Impl : public f3::GameView {
     }
     // Radio del Pip-Boy
     float radio(const f3::SpeechLine& l, uint32_t soun) override {
-        if (soun) return esm && f3a::radioSong(*esm, soun) ? 0 : 1;  // lo que dure lo dice radioBusy
+        if (soun) {
+            if (l.caption) radioCaption(l, 5);
+            return esm && f3a::radioSong(*esm, soun) ? 0 : 1;  // lo que dure lo dice radioBusy
+        }
         float d = f3a::radioVoice(l.voiceFolder, l.voiceSuffix);
         if (d < 0 && !l.baseVoiceFolder.empty()) d = f3a::radioVoice(l.baseVoiceFolder, l.voiceSuffix);
-        if (generalSubs && subLeft <= 0 && !l.text.empty()) {  // sin tapar a los que hablan de verdad
-            subVoice.clear();
-            subWho = l.speakerName;
-            subText = l.text;
-            subLeft = (d > 0 ? d : std::max(2.0f, float(l.text.size()) * 0.07f)) + 0.3f;
-            subDirty = true;
-        }
+        radioCaption(l, (d > 0 ? d : std::max(2.0f, float(l.text.size()) * 0.07f)) + 0.3f);
         return d;
+    }
+    void radioCaption(const f3::SpeechLine& l, float seconds) {
+        if (!generalSubs || subLeft > 0 || l.text.empty()) return;  // sin tapar a los que hablan de verdad
+        subVoice.clear();
+        subWho = l.speakerName;
+        subText = l.text;
+        subLeft = seconds;
+        subDirty = true;
     }
     void radioStop() override { f3a::radioStop(); }
     bool radioBusy() override { return f3a::radioBusy(); }

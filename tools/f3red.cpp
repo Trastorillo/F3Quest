@@ -6,6 +6,7 @@
 //   red amigo anfitrion <ip|-> <segundos> <Data> <celda> [celda...]
 //                                   unas gafas de invitado vienen a su celda; con varias, cambia de una a otra cada 40 s
 //                                   (ip: solo a esa dirección, sin avisar a toda la red; -: a toda la red)
+//   red baliza ...                  la baliza de ayuda (f3baliza.cpp)
 //   red foto <Data> <salida>        cómo se ve al otro (salida_*.png), con la postura pasada por los paquetes
 //   red hueco <Data> <celda>...     dónde se aparta el segundo jugador al empezar en el mismo punto
 //   red coste <Data>                lo que cuesta posar al otro en cada fotograma
@@ -34,6 +35,7 @@ using namespace f3;
 using namespace f3net;
 
 bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);
+int balizaCommand(int argc, char** argv);
 
 namespace {
 
@@ -149,9 +151,9 @@ void testPackets() {
     check(wild == 0 && kept > 0, "400.000 paquetes estropeados: ninguno trae números imposibles");
 }
 
-struct Net { const char* name; double delay, jitter, loss, copies; };
+struct Wifi { const char* name; double delay, jitter, loss, copies; };
 
-void testMotion(const Net& net) {
+void testMotion(const Wifi& net) {
     // El otro anda en círculo (y a veces se para) con la wifi simulada; se compara lo que se pinta con lo que hizo
     std::mt19937 rng(3);
     std::uniform_real_distribution<double> u(0, 1);
@@ -208,7 +210,7 @@ struct Node {
     Follow follow;
     uint32_t loadingPlace = 0, broken = 0;  // broken: una celda que no se puede cargar
     double loadedAt = 0;
-    int loads = 0, besides = 0;
+    int loads = 0, besides = 0, ticks = 0;
     bool open(const Link::Config& c) {
         link.log = [this](const std::string& s) { said += s + "\n"; };
         std::string err;
@@ -218,6 +220,7 @@ struct Node {
     }
     void tick() {
         if (!on) return;
+        ++ticks;
         const double now = seconds();
         link.update(now, pose.place ? &pose : nullptr);
         if (link.role() == Role::kHost) return;
@@ -275,13 +278,16 @@ void testLinks() {
     const auto together = [&] { return guest.with(host) && host.link.state() == State::kLinked; };
     const bool met = until(4, together, {&host, &guest});
     check(met && guest.loads == 1 && guest.besides == 1, "llega el anfitrión: el invitado carga su celda y aparece a su lado (" + std::to_string(int((seconds() - t0) * 1000)) + " ms, 300 de la carga)");
+    const int ticks0 = host.ticks;
     run(2.5, {&host, &guest});
+    const int ticks = host.ticks - ticks0;
     Pose p;
     check(host.link.friendPose(seconds(), p) && std::fabs(p.eye[0] - 1090) < 0.1f && p.place == kA, "el anfitrión ve al invitado en su sitio");
     const Link::Stats s = guest.link.stats();
     char line[160];
-    std::snprintf(line, sizeof line, "%u posturas, %u perdidas; ida y vuelta %.0f ms", s.poses, s.missed, guest.link.rttMs());
-    check(s.poses >= 70 && s.poses <= 110 && !s.missed && guest.link.rttMs() >= 0 && guest.link.rttMs() < 50, line);
+    std::snprintf(line, sizeof line, "%u posturas, %u perdidas; ida y vuelta %.0f ms (%d vueltas del programa en 2,5 s)", s.poses, s.missed, guest.link.rttMs(), ticks);
+    // Con el PC ocupado el programa da menos vueltas: no puede enviar más posturas que vueltas, ni contestar antes
+    check(int(s.poses) >= std::min(75, ticks) * 9 / 10 && s.poses <= 110 && !s.missed && guest.link.rttMs() >= 0 && guest.link.rttMs() < 20 + 2 * 2500.0f / float(std::max(1, ticks)), line);
     // Cambia de celda; y otra vez mientras el invitado carga
     host.pose = standing(-4000, kB);
     check(until(3, together, {&host, &guest}) && guest.loads == 2 && guest.besides == 2, "el anfitrión cambia de celda: el invitado le sigue");
@@ -678,13 +684,14 @@ int redCommand(int argc, char** argv) {
         if (role == "anfitrion" && argc > 7) return fakeHost(argv[4], std::atof(argv[5]), argv[6], argc - 7, argv + 7);
         return 2;
     }
+    if (mode == "baliza") return balizaCommand(argc, argv);
     if (mode == "foto" && argc > 4) return photos(argv[3], argv[4]);
     if (mode == "hueco" && argc > 4) return room(argv[3], argc - 4, argv + 4);
     if (mode == "coste" && argc > 3) return cost(argv[3]);
     if (mode != "prueba") return 2;
     testPackets();
     std::puts("Movimiento");
-    for (const Net& n : {Net{"wifi buena", 0.004, 0.01, 0, 0}, Net{"wifi regular", 0.01, 0.06, 0.03, 0.02}, Net{"wifi mala", 0.02, 0.12, 0.15, 0.05}}) testMotion(n);
+    for (const Wifi& n : {Wifi{"wifi buena", 0.004, 0.01, 0, 0}, Wifi{"wifi regular", 0.01, 0.06, 0.03, 0.02}, Wifi{"wifi mala", 0.02, 0.12, 0.15, 0.05}}) testMotion(n);
     testLinks();
     testRefusals();
     std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);

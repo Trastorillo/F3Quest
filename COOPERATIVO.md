@@ -1,7 +1,8 @@
 # Cooperativo: estudio
 
 Estudio del 24 de diciembre de 2026 sobre la 0.7 (`31f1bcf`). **La fase 1 está programada** (apartado 12), con
-anfitrión e invitado, y va en la 0.9. Falta probarla con dos gafas. El resto es la propuesta y las decisiones que hacen falta.
+anfitrión e invitado, y va en la 0.9. Falta probarla con dos gafas. **La baliza de ayuda también** (apartado 13), solo la
+señal: falta probarla en las gafas. El resto es la propuesta y las decisiones que hacen falta.
 
 **Sobre «proton».** La petición dice «con proton». Se entiende que es **Photon** (Exit Games), el servicio de red para
 juegos, pero Trasto no lo ha confirmado. Proton, a secas, es la capa de Valve para usar juegos de Windows en Linux, y no
@@ -125,7 +126,7 @@ se añaden solo dos opciones a menús que ya existen, con su mismo aspecto y en 
 - **Quien invita: menú de pausa.** Una línea más, `INVITE A FRIEND`, junto a `SAVE GAME` y `SETTINGS`. Al elegirla, sale el
   código en un mensaje de los de siempre. Con un amigo dentro, en su lugar sale la de salir (más abajo).
 - **Quien entra: menú de inicio.** Una opción más, `Join`, debajo de `Load`. Pide el código con el teclado que ya se usa
-  para el nombre del personaje. Con la baliza, las dos opciones quedan solo para emparejar las gafas (más abajo).
+  para el nombre del personaje. Las dos quedan para jugar entre dos casas: en la misma wifi basta la baliza (más abajo).
 - **Avisos** con el estilo de los del juego: «Your friend has joined», «Connection lost».
 
 El teclado del nombre está hoy dentro de `android/game_vr.cpp` y sale con la partida en marcha: hay que sacarlo de ahí para
@@ -133,21 +134,21 @@ usarlo desde el menú de inicio. El menú de pausa para el mundo, así que el c�
 
 ### La baliza de emergencia (idea de Trasto, 24 de diciembre de 2026)
 
-Cada uno juega **su** partida. Uno pone una baliza; al otro le aparece una señal en la radio del Pip-Boy; al sintonizarla,
-la brújula y el mapa apuntan a donde está el amigo, y al llegar allí pasa a su partida. Encaja con el juego: Fallout 3 ya
-tiene señales de socorro por radio («Vault 101 Emergency Frequency», «Ranger Emergency Frequency») **[C]**.
+Cada uno juega **su** partida. Uno pide ayuda; el otro la busca, le sale en el mapa y en la radio, y al llegar allí pasa a la
+partida de su amigo. Encaja con el juego: Fallout 3 ya tiene señales de socorro por radio («Vault 101 Emergency
+Frequency», «Ranger Emergency Frequency») **[C]**.
 
-Lo que sigue es la propuesta para llevarla a cabo:
+**Decidido por Trasto el 24 de diciembre de 2026** (puntos 1 a 4, ya programados: apartado 13). Sustituye a la propuesta
+anterior, en la que la señal aparecía sola:
 
-1. **Emparejar, una sola vez.** Para oír la señal, las gafas tienen que saber quién es el amigo. En la misma wifi se
-   encuentran solas; entre dos casas, `INVITE A FRIEND` da el código y `Join` lo escribe, y ya se recuerda. Las dos
-   opciones aprobadas se quedan, pero solo para esto.
-2. **Poner la baliza: desde el menú de pausa** (decidido por Trasto). Una línea más, `EMERGENCY BEACON` (nombre
-   propuesto), que con la baliza puesta sirve para quitarla. Las gafas de quien pide ayuda avisan de su sitio: mundo o celda, y posición. Son unos pocos bytes.
-3. **La señal.** Sale una emisora más en la radio del Pip-Boy, con el nombre del personaje. Se oye en todo el mapa que
-   comparten, con más señal cuanto más cerca; si dependiera del alcance, casi nunca se detectaría. Hay sonidos de socorro
-   en los datos del jugador (`VOCRadioDistressSignal01` a `03`) **[C]**; falta oírlos **[S]**.
-4. **La flecha.** Solo con la emisora sintonizada. El original no la pone en las emisoras: es un añadido nuestro.
+1. **Lanzar la baliza, desde la pausa.** Abre la sala como anfitrión, sin más pasos. Con ella puesta, la misma línea la quita.
+2. **Detectar, también desde la pausa.** Es algo que hace el jugador, no automático: busca balizas de amigos.
+3. **Si encuentra una:** marca en el mapa del Pip-Boy donde está el amigo, y una emisora más en la radio, con un SOS y su
+   nombre de jugador.
+4. **En la misma wifi no hay que emparejar nada.** `INVITE A FRIEND` y `Join` quedan para entre dos casas.
+
+Lo que falta es la propuesta para la fase 3, por hablar con Trasto:
+
 5. **Llegar y responder.** En la partida de quien ayuda aparece la baliza en ese punto. Se pasa al **activarla**, no al
    acercarse, para que nadie cambie de partida sin querer. Si el amigo está en un interior, sale junto a la puerta de la
    calle: en la otra partida puede estar cerrada, o ser de una misión aún no hecha.
@@ -155,9 +156,8 @@ Lo que sigue es la propuesta para llevarla a cabo:
    mayúsculas, como las demás de ese menú). Quien acudió vuelve a su partida, al mismo sitio, con una carga como la de ida.
    Si la elige quien pidió ayuda, el otro vuelve a la suya y él sigue donde está. En los dos casos se quita la baliza.
 
-**Qué hay ya en el motor [C].** Las emisoras, con su nombre y su señal (`stations`, `signalOf`), pero salen todas del ESM:
-hay que admitir una que venga de la red. `pointAt` ya señala un punto de otro sitio y busca el camino puerta a puerta, y la
-brújula y el mapa ya pintan marcas.
+**La flecha de la brújula** no está puesta. La idea del principio era que la señal apuntase hacia el amigo; lo decidido
+después habla del mapa y la radio. Se puede añadir **[por decidir]**.
 
 **¿Hace falta pantalla de carga?** Sí, al menos en la primera versión, y solo para quien acude; quien pidió ayuda sigue
 jugando. El terreno y los edificios son los mismos, pero la partida no: en una un personaje está muerto, una puerta abierta
@@ -417,7 +417,7 @@ Cada fase se prueba y se para. `src/net/` sería una carpeta nueva.
 |---|---|---|---|
 | **1. Verse** | Misma wifi, misma celda interior, sin partida. Cuerpo, cabeza, manos y movimiento del otro. Sin bibliotecas nuevas | Nuevos: `src/net/link.*`, `src/net/protocol.*`, `android/remote_player.*`, `tools/f3red.cpp`. Enganches: `android/main.cpp` (cuerpo), `src/world/player_body.*` (con cabeza), `SetupActivity.java`, `CMakeLists.txt`, `android/CMakeLists.txt` | Dos gafas 10 min en `Vault101d` sin cortes, a 72 fps y con movimiento suave |
 | **2. Entre dos casas** | Lo mismo por Internet, con código de sala, reconexión y comprobación de copias | `third_party/libdatachannel*`, `src/net/link_rtc.*`, `servidor/` (encuentro), `AndroidManifest.xml`, `src/data/esm.*` (huella) | Dos casas, una vez en directo y otra obligando a retransmitir |
-| **3. En la partida del amigo** | Entrar en el mundo del anfitrión: personajes, puertas, objetos, voces, subtítulos, cambio de celda. El invitado mira y anda. Se entra con la baliza | `src/net/replica.*`, `src/world/game_world.*`, `savegame.*`, `world_sim.cpp`, `companions.cpp`, `android/game_vr.*`, `extra_refs.*`, `main.cpp`; baliza y opciones: `world_player.cpp`, `compass.cpp`, `player_menus.cpp`, `android/title_menu_vr.*` | Una hora por Megatón y el Yermo; la partida del anfitrión no lleva rastro del invitado |
+| **3. En la partida del amigo** | Entrar en el mundo del anfitrión: personajes, puertas, objetos, voces, subtítulos, cambio de celda. El invitado mira y anda. Se entra con la baliza (la señal ya está, apartado 13) | `src/net/replica.*`, `src/world/game_world.*`, `savegame.*`, `world_sim.cpp`, `companions.cpp`, `android/game_vr.*`, `extra_refs.*`, `main.cpp`; baliza y opciones: `world_player.cpp`, `compass.cpp`, `player_menus.cpp`, `android/title_menu_vr.*` | Una hora por Megatón y el Yermo; la partida del anfitrión no lleva rastro del invitado |
 | **4. Pelear juntos** | Armas, daño, muerte, botín y experiencia. Vuelta a casa con lo ganado | `src/world/combat*.cpp`, `detection.cpp`, `character*.cpp`, `world_player.cpp`, `savegame.cpp`, `android/combat_vr.*` | Limpiar un interior entre dos; cortar la red a mitad y no perder nada |
 | **5. Lo demás** | Voz propia, V.A.T.S. del invitado, sigilo, comerciar | `src/audio/mixer.*`, `android/audio_android.*`, `combat_vats.cpp`, `pipboy.*` | Según se decida |
 
@@ -461,14 +461,18 @@ ve más que un APK, y eso conviene tenerlo presente.
 6. **Si muere el invitado:** ¿vuelve junto al anfitrión al momento, o al acabar la pelea? *Propuesta: al acabar la pelea.*
 7. **Invitar: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Con `INVITE A FRIEND` en la
    pausa y `Join` en el menú de inicio (apartado 3), en la fase 3. Para pedir ayuda, **baliza y señal de radio** (idea
-   suya), que se pone **desde el menú de pausa**. Para salir del
-   cooperativo, «Back to My Own Business», también en la pausa.
+   suya), con **dos líneas en el menú de pausa: lanzarla, que abre la sala, y detectar las de los amigos**. En la misma wifi
+   no hace falta emparejar. Para salir del cooperativo, «Back to My Own Business», también en la pausa.
 8. **Cuenta de servidor (fase 2):** ¿Cloudflare o un servidor alquilado? La cuenta la tiene que crear Trasto.
 9. **Pruebas: resuelto.** Trasto tiene dos gafas con su copia del juego (24 de diciembre de 2026).
+10. **Textos de la baliza:** `SEND HELP BEACON` / `REMOVE HELP BEACON` y `DETECT FRIEND BEACONS`, y los avisos.
+    *Propuestos, sin confirmar.* Están todos juntos en `src/world/help_signal.h` (`help_text`).
+11. **Sonido de la baliza:** *puesto, el pitido en morse del juego* (apartado 13), porque las voces de socorro no valen.
+12. **¿Flecha en la brújula hacia el amigo?** Sin poner.
 
 ## 11. Siguiente paso
 
-Probar la sala con las dos gafas, una de anfitrión y otra de invitado. Si convence, la fase 3 (entrar en la partida del
+Probar la baliza (apartado 13) y la sala con las dos gafas, una de anfitrión y otra de invitado. Si convence, la fase 3 (entrar en la partida del
 amigo) se puede hacer en la misma wifi, sin esperar a la 2. Para la 2 hacen falta las decisiones 2 y 8.
 
 ## 12. Fase 1, la sala de prueba: qué hay y cómo se prueba
@@ -532,3 +536,57 @@ puerta y en el exterior, y los carteles.
 
 **Permisos nuevos** en el manifiesto, sin preguntas al usuario: `CHANGE_WIFI_MULTICAST_STATE` (oír los avisos) y `WAKE_LOCK`
 (wifi sin ahorro de energía mientras dura). Nada sale de la red local, y sin entrar en la prueba no se abre la red.
+
+## 13. La baliza de ayuda: qué hay y cómo se prueba
+
+**Qué hace.** Solo la señal, en la misma wifi y cada uno en su partida. **No se entra todavía en la partida del amigo.**
+
+- **`SEND HELP BEACON`** (pausa). Emite el nombre del jugador, su mundo o celda y su posición, y se sigue jugando. Se actualiza
+  cada medio segundo. Con ella puesta, la línea es `REMOVE HELP BEACON`. Antes de tener nombre (el nacimiento) no se puede.
+- **`DETECT FRIEND BEACONS`** (pausa). Busca 4 segundos y lo dice con un mensaje del juego, también si no hay ninguna. Después
+  solo sigue las encontradas, hasta 4. Una baliza puesta más tarde no sale sola: hay que volver a buscar.
+- **En el mapa del Pip-Boy**, mundial y local, sale la antena de los avisos de radio del juego y «*nombre*'s help beacon». Si
+  el amigo está en un interior, en el mundial va en la puerta de la calle; en el local, en la puerta que lleva hacia él.
+- **En la radio**, la primera, «*nombre* Emergency Frequency». Al sintonizarla suena un pitido en morse, y los subtítulos (los
+  generales, si están puestos) dicen «SOS. This is *nombre*. Requesting help.».
+- **Si está en un mapa que no se comparte** (Point Lookout, el Pitt...), se dice, no hay marca y la emisora se queda.
+- **Si se quita la baliza**, marca y emisora desaparecen al momento; **si se deja de oír, a los 10 segundos**. Si se estaba
+  oyendo, vuelve la emisora de antes. Nada de esto se guarda en la partida.
+- Si no casan la versión o los DLC, se dice, y no se marca nada.
+
+**El sonido [C].** `VOCRadioDistressSignal01` a `03` no valen: son la voz de un personaje del juego, Bob Andersteen, que dice su
+nombre y habla de su familia y su hijo enfermo. En su lugar suena `UIRadioBeacon01`, también de la copia del jugador: 8,7 s de
+morse que descifrados dan «CQ CQ CQ K», una llamada general. No es literalmente un SOS; eso lo dice el subtítulo. Al encontrar
+y perder la señal suenan `UIRadioSignalFound` y `UIRadioSignalLost`, los del juego.
+
+**Pasos con unas gafas y el PC** (`-` avisa a toda la red; con una dirección, solo a esa):
+
+1. El PC pide ayuda y las gafas buscan. Cambia de sitio cada 40 s y, al acabar, quita la baliza:
+   `f3info red baliza lanzar - 200 <Data> Alice MegatonWorld,0,0 MegatonCratersideSupply DLC4Pointlookout`
+2. En las gafas, con una partida: pausa > `DETECT FRIEND BEACONS`. Mirar el mensaje, el mapa y la radio.
+3. Al revés: pausa > `SEND HELP BEACON`, y en el PC `f3info red baliza buscar - 120 <Data>`, que escribe dónde la ve.
+
+**Con dos gafas**, cada una en su partida: unas lanzan, las otras detectan. Si no se encuentran, se escribe la dirección de la
+otra en «Friend's address» (title > Settings > Data > Tests), como en la sala.
+
+| Pieza | Qué hace |
+|---|---|
+| `src/net/udp.*` | El UDP que comparten la sala y las balizas |
+| `src/net/beacons.*` | Lanzar, buscar, seguir y perder balizas. Dos paquetes nuevos en `protocol.*`; la versión sigue en la 2, porque quien no los conoce los tira |
+| `src/world/help_signal.*` | Las líneas de la pausa, los avisos y todos los textos |
+| `src/world/world_player.cpp` | La marca, de puerta en puerta hasta la calle, y la emisora |
+| `src/world/player_menus.cpp`, `pipboy_view.cpp` | Que salgan en la pausa, el mapa y la radio |
+| `android/main.cpp`, `game_vr.cpp`, `VrActivity.java` | Lo mismo en las gafas, y oír los avisos de la red solo mientras hace falta |
+| `tools/f3baliza.cpp` | `f3info red baliza prueba`, `lanzar` y `buscar` |
+
+**Comprobado en el PC.** `f3info red baliza prueba <Data> [carpeta]` monta partidas de verdad y pasa por lanzar, detectar,
+moverse, entrar en un interior, irse a otro mapa, quitar, perder la conexión, dos amigos a la vez, cargar otra partida, y
+versión o DLC distintos. La partida guardada con una señal encontrada, y oyéndola, es igual byte a byte que sin ella (salvo la
+cabecera, que no se compara: lleva la fecha). Dos programas separados se encuentran por el aviso a la red.
+`f3info partida ... 4000 --hasta MS16` da lo mismo que antes.
+
+**Sin comprobar [S]:** todo en las gafas. Sobre todo, que dos gafas se oigan por el aviso a la red, cómo se ven los mensajes y
+la marca, el volumen del pitido, y que buscar o emitir no baje los fps.
+
+**Límites:** al quitarse las gafas la app se para y la baliza deja de emitir; a los 10 segundos el amigo la pierde y tiene que
+volver a buscarla. Cualquiera en la misma wifi con F3Quest puede ver la baliza: no hay lista de amigos.

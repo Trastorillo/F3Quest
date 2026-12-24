@@ -91,6 +91,12 @@ public:
     virtual bool marker(bool worldMap, float pos[3]) { (void)worldMap; (void)pos; return false; }
     virtual void setMarker(bool worldMap, float x, float y) { (void)worldMap; (void)x; (void)y; }
     virtual void clearMarker() {}
+    // Balizas de los amigos que se han encontrado (help_signal.h): como marker(), dónde se señala cada una
+    struct FriendMark {
+        std::string name;               // del amigo
+        float pos[3] = {0, 0, 0};
+    };
+    virtual std::vector<FriendMark> friendMarks(bool worldMap) { (void)worldMap; return {}; }
     virtual uint32_t notePlaying() { return 0; }  // holocinta que está sonando
     virtual void stopNote() {}
 };

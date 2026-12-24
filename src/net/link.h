@@ -8,12 +8,12 @@
 
 #include "net/pose_track.h"
 #include "net/protocol.h"
+#include "net/udp.h"
 
 namespace f3net {
 
 class Link {
 public:
-    static constexpr uint16_t kPort = 28712;
     struct Config {
         Role role = Role::kHost;
         std::string version;     // de F3Quest: solo para decirla
@@ -47,8 +47,8 @@ public:
     State state() const { return state_; }
     // El amigo, para pintarlo. false: no está
     bool friendPose(double now, Pose& out) const { return peer_ && track_.at(now, out); }
-    bool isOpen() const { return socket_ != kNone; }
-    uint16_t port() const { return bound_; }
+    bool isOpen() const { return udp_.isOpen(); }
+    uint16_t port() const { return udp_.port(); }
     std::string myAddress() const;       // en la red local, "192.168.1.20"; vacía si no hay
     std::string friendAddress() const;   // vacía si no hay
     std::string friendVersion() const { return version_; }
@@ -61,10 +61,6 @@ public:
     std::function<void(const std::string&)> log;
 
 private:
-    static constexpr intptr_t kNone = -1;
-    struct Address { uint32_t ip = 0; uint16_t port = 0; bool operator==(const Address& o) const { return ip == o.ip && port == o.port; } };
-    bool openSocket(std::string* error);
-    void closeSocket();
     void send(const Address& to, const std::vector<uint8_t>& data);
     void hello(double now);
     void receive(double now);
@@ -73,12 +69,10 @@ private:
     void refuse(State why, const Address& to, double now);
     Hello about() const;
     void say(const std::string& s) const { if (log) log(s); }
-    static std::string text(const Address& a, bool port);
 
     Config cfg_;
     bool wanted_ = false;
-    intptr_t socket_ = kNone;
-    uint16_t bound_ = 0;
+    Udp udp_;
     uint32_t id_ = 0, peer_ = 0, seq_ = 0;
     Address peerAt_, manual_;
     PoseTrack track_;

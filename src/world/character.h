@@ -127,6 +127,9 @@ public:
         std::function<bool()> seated;
         std::function<void()> toggleSeated;
         std::function<void()> settings;  // Ajustes, delante de la pausa (que sigue abierta)
+        // Baliza de ayuda del cooperativo (help_signal.h): si está puesta, ponerla o quitarla, y buscar las de los amigos
+        std::function<bool()> beaconOn, searching;
+        std::function<void()> toggleBeacon, detectBeacons;
     } saves;
 
     // Palabras de los terminales: el texto de menus\falloutdict.txt (lo pone la vista) y las de un largo dado

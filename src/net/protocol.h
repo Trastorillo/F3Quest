@@ -47,7 +47,19 @@ struct Hello {
     std::string version;               // versión de F3Quest
 };
 
-enum class Kind : uint8_t { kBad = 0, kHello = 1, kPose = 2, kBye = 3 };
+// Baliza de ayuda (beacons.h): quién la ha puesto y dónde está en su partida
+struct Beacon {
+    uint32_t data = 0;                 // como Hello::data
+    uint32_t place = 0;                // como Pose::place
+    float pos[3] = {0, 0, 0};
+    std::string name;                  // del jugador, UTF-8 (cleanName)
+};
+constexpr size_t kMaxName = 40;        // bytes
+// Un nombre que se puede enseñar: sin controles, marcas de los textos del juego ni letras cortadas, y sin pasarse de largo
+std::string cleanName(const std::string& s);
+
+// kSeek: alguien busca balizas, o sigue la que ha encontrado
+enum class Kind : uint8_t { kBad = 0, kHello = 1, kPose = 2, kBye = 3, kSeek = 4, kBeacon = 5 };
 
 struct Packet {
     Kind kind = Kind::kBad;
@@ -56,11 +68,14 @@ struct Packet {
     uint32_t seq = 0;                  // kPose
     Hello hello;
     Pose pose;
+    Beacon beacon;
 };
 
 std::vector<uint8_t> packHello(uint32_t from, const Hello& h);
 std::vector<uint8_t> packPose(uint32_t from, uint32_t seq, const Pose& p);
 std::vector<uint8_t> packBye(uint32_t from);
+std::vector<uint8_t> packSeek(uint32_t from);
+std::vector<uint8_t> packBeacon(uint32_t from, const Beacon& b);
 // Kind::kBad si no es nuestro, está cortado, sobra algo o trae números imposibles. Con otra versión del protocolo da
 // kHello con solo protocol y from
 Packet unpack(const uint8_t* data, size_t size);

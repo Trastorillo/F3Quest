@@ -268,7 +268,7 @@ PipState CharacterMenus::pipState() const {
                 o.meU = q.u, o.meV = q.v, o.yaw = d.yaw;
                 continue;
             }
-            q.kind = d.kind == 4 ? PipDot::kQuest : d.kind == 5 ? PipDot::kDoor : d.kind == 6 ? PipDot::kMarker : d.known ? PipDot::kPlace : PipDot::kHidden;
+            q.kind = d.kind == 4 ? PipDot::kQuest : d.kind == 5 ? PipDot::kDoor : d.kind == 6 ? PipDot::kMarker : d.kind == 7 ? PipDot::kFriend : d.known ? PipDot::kPlace : PipDot::kHidden;
             q.type = d.type, q.name = d.name;
             o.dots.push_back(std::move(q));
         }

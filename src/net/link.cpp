@@ -1,28 +1,8 @@
 #include "net/link.h"
 
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <random>
 #include <vector>
-
-#ifdef _WIN32
-#define NOMINMAX
-#include <winsock2.h>
-#include <ws2tcpip.h>
-using SockLen = int;
-#else
-#include <arpa/inet.h>
-#include <cerrno>
-#include <fcntl.h>
-#include <ifaddrs.h>
-#include <net/if.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-using SockLen = socklen_t;
-#endif
 
 namespace f3net {
 namespace {
@@ -30,148 +10,33 @@ namespace {
 constexpr double kHelloEvery = 1, kAnswerEvery = 0.2, kReopenEvery = 2, kRefusedShown = 5, kRefuseEvery = 1;
 constexpr int kMaxPerUpdate = 64;  // paquetes por fotograma: una avalancha no para el juego
 
-#ifdef _WIN32
-int lastError() { return WSAGetLastError(); }
-bool nothingYet(int e) { return e == WSAEWOULDBLOCK; }
-// De un envío anterior al que nadie escuchaba, o demasiado grande: el enlace sigue valiendo
-bool harmless(int e) { return e == WSAECONNRESET || e == WSAENETRESET || e == WSAEMSGSIZE; }
-void closeHandle(intptr_t s) { closesocket(SOCKET(s)); }
-void startNet() { static const int once = [] { WSADATA d; return WSAStartup(MAKEWORD(2, 2), &d); }(); (void)once; }
-#else
-int lastError() { return errno; }
-bool nothingYet(int e) { return e == EAGAIN || e == EWOULDBLOCK || e == EINTR; }
-bool harmless(int e) { return e == ECONNREFUSED || e == EMSGSIZE; }
-void closeHandle(intptr_t s) { ::close(int(s)); }
-void startNet() {}
-#endif
-
-struct Net { uint32_t ip, broadcast; };  // en orden de red
-
-// Redes IPv4 encendidas que no son la del propio aparato
-std::vector<Net> nets() {
-    std::vector<Net> out;
-#ifdef _WIN32
-    startNet();
-    const SOCKET s = socket(AF_INET, SOCK_DGRAM, 0);
-    if (s == INVALID_SOCKET) return out;
-    INTERFACE_INFO info[32];
-    DWORD bytes = 0;
-    if (WSAIoctl(s, SIO_GET_INTERFACE_LIST, nullptr, 0, info, sizeof info, &bytes, nullptr, nullptr) == 0)
-        for (DWORD i = 0; i < bytes / sizeof(INTERFACE_INFO); ++i) {
-            if (!(info[i].iiFlags & IFF_UP) || (info[i].iiFlags & IFF_LOOPBACK)) continue;
-            const uint32_t ip = info[i].iiAddress.AddressIn.sin_addr.s_addr, mask = info[i].iiNetmask.AddressIn.sin_addr.s_addr;
-            out.push_back({ip, ip | ~mask});
-        }
-    closesocket(s);
-#else
-    ifaddrs* all = nullptr;
-    if (getifaddrs(&all) != 0) return out;
-    for (ifaddrs* a = all; a; a = a->ifa_next) {
-        if (!a->ifa_addr || !a->ifa_netmask || a->ifa_addr->sa_family != AF_INET) continue;
-        if (!(a->ifa_flags & IFF_UP) || (a->ifa_flags & IFF_LOOPBACK)) continue;
-        const uint32_t ip = reinterpret_cast<sockaddr_in*>(a->ifa_addr)->sin_addr.s_addr;
-        const uint32_t mask = reinterpret_cast<sockaddr_in*>(a->ifa_netmask)->sin_addr.s_addr;
-        out.push_back({ip, ip | ~mask});
-    }
-    freeifaddrs(all);
-#endif
-    return out;
-}
-
 uint32_t clockMs(double now) { return uint32_t(uint64_t(now * 1000)); }
 
 }  // namespace
-
-std::string Link::text(const Address& a, bool port) {
-    const uint8_t* b = reinterpret_cast<const uint8_t*>(&a.ip);
-    char s[32];
-    std::snprintf(s, sizeof s, port ? "%u.%u.%u.%u:%u" : "%u.%u.%u.%u", b[0], b[1], b[2], b[3], unsigned(a.port));
-    return s;
-}
-
-bool Link::openSocket(std::string* error) {
-    startNet();
-    const auto s = socket(AF_INET, SOCK_DGRAM, 0);
-#ifdef _WIN32
-    if (s == INVALID_SOCKET) {
-#else
-    if (s < 0) {
-#endif
-        if (error) *error = "no se puede abrir la red (" + std::to_string(lastError()) + ")";
-        return false;
-    }
-    socket_ = intptr_t(s);
-    const int on = 1;
-    setsockopt(s, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&on), sizeof on);
-    sockaddr_in at{};
-    at.sin_family = AF_INET;
-    at.sin_port = htons(cfg_.port);
-    if (bind(s, reinterpret_cast<sockaddr*>(&at), sizeof at) != 0) {
-        at.sin_port = 0;
-        if (bind(s, reinterpret_cast<sockaddr*>(&at), sizeof at) != 0) {
-            if (error) *error = "no hay ningún puerto libre (" + std::to_string(lastError()) + ")";
-            closeSocket();
-            return false;
-        }
-    }
-    SockLen n = sizeof at;
-    getsockname(s, reinterpret_cast<sockaddr*>(&at), &n);
-    bound_ = ntohs(at.sin_port);
-#ifdef _WIN32
-    u_long nb = 1;
-    const bool ok = ioctlsocket(s, FIONBIO, &nb) == 0;
-#else
-    const bool ok = fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK) == 0;
-#endif
-    if (!ok) {  // esperando a la red se pararían las gafas
-        if (error) *error = "la red no admite no esperar";
-        closeSocket();
-        return false;
-    }
-    return true;
-}
-
-void Link::closeSocket() {
-    if (socket_ != kNone) closeHandle(socket_);
-    socket_ = kNone;
-    bound_ = 0;
-}
 
 bool Link::open(const Config& c, std::string* error) {
     close();
     cfg_ = c;
     manual_ = {};
-    if (!c.address.empty()) {
-        std::string host = c.address;
-        host.erase(std::remove(host.begin(), host.end(), ' '), host.end());
-        long port = kPort;
-        if (const size_t colon = host.find(':'); colon != std::string::npos) {
-            port = std::strtol(host.c_str() + colon + 1, nullptr, 10);
-            host.resize(colon);
-        }
-        in_addr a{};
-        startNet();
-        if (port <= 0 || port > 65535 || inet_pton(AF_INET, host.c_str(), &a) != 1) {
-            if (error) *error = "dirección mal escrita: " + c.address;
-            return false;
-        }
-        manual_ = {a.s_addr, uint16_t(port)};
+    if (!c.address.empty() && !Address::parse(c.address, manual_)) {
+        if (error) *error = "dirección mal escrita: " + c.address;
+        return false;
     }
     std::random_device rd;
     do id_ = uint32_t(rd()); while (!id_);
     wanted_ = true;
     helloAt_ = answerAt_ = poseAt_ = reopenAt_ = refuseAt_ = 0, refusedAt_ = -100;
     seq_ = 0, stats_ = {};
-    if (!openSocket(error)) return false;
+    if (!udp_.open(cfg_.port, error)) return false;
     state_ = State::kSearching;
     return true;
 }
 
 void Link::close() {
-    if (socket_ != kNone && peer_)
+    if (peer_)
         for (int i = 0; i < 3; ++i) send(peerAt_, packBye(id_));  // alguno llegará
     drop();
-    closeSocket();
+    udp_.close();
     wanted_ = false;
     state_ = State::kOff;
 }
@@ -185,18 +50,7 @@ void Link::drop() {
 }
 
 void Link::send(const Address& to, const std::vector<uint8_t>& data) {
-    if (socket_ == kNone || !to.ip) return;
-    sockaddr_in at{};
-    at.sin_family = AF_INET;
-    at.sin_addr.s_addr = to.ip;
-    at.sin_port = htons(to.port);
-    // Si no sale (sin wifi, cola llena) se pierde, como cualquier otro: el siguiente va enseguida
-#ifdef _WIN32
-    const int n = sendto(SOCKET(socket_), reinterpret_cast<const char*>(data.data()), int(data.size()), 0, reinterpret_cast<sockaddr*>(&at), sizeof at);
-#else
-    const auto n = sendto(int(socket_), data.data(), data.size(), 0, reinterpret_cast<sockaddr*>(&at), sizeof at);
-#endif
-    if (n > 0) ++stats_.sent, stats_.sentBytes += uint64_t(n);
+    if (const size_t n = udp_.send(to, data)) ++stats_.sent, stats_.sentBytes += n;
 }
 
 Hello Link::about() const {
@@ -209,7 +63,7 @@ Hello Link::about() const {
 void Link::refuse(State why, const Address& to, double now) {
     if (!peer_) {
         static const char* const names[] = {"", "", "", "", "con otra versión del cooperativo", "con otros datos del juego", "con el mismo papel", "ya con otro"};
-        if (now - refusedAt_ > kRefusedShown || refused_ != why) say("alguien en " + text(to, false) + " " + names[int(why)]);
+        if (now - refusedAt_ > kRefusedShown || refused_ != why) say("alguien en " + to.text(false) + " " + names[int(why)]);
         refused_ = why;
         refusedAt_ = now;
     }
@@ -245,7 +99,7 @@ void Link::take(const Packet& k, const Address& from, double now) {
             if (k.hello.heard && k.hello.heard != id_) return refuse(State::kBusy, from, now);      // lo está él
             drop();
             peer_ = k.from;
-            say((cfg_.role == Role::kHost ? "invitado en " : "anfitrión en ") + text(from, true) + ", F3Quest " + k.hello.version);
+            say((cfg_.role == Role::kHost ? "invitado en " : "anfitrión en ") + from.text(true) + ", F3Quest " + k.hello.version);
             refusedAt_ = -100;
         } else if (k.hello.heard && k.hello.heard != id_) {
             drop();  // en un corte se ha unido a otro
@@ -268,6 +122,7 @@ void Link::take(const Packet& k, const Address& from, double now) {
         drop();
         return;
     }
+    if (k.kind != Kind::kPose) return;
     heard_ = now;
     track_.add(k.seq, k.pose, now);
 }
@@ -275,39 +130,35 @@ void Link::take(const Packet& k, const Address& from, double now) {
 void Link::receive(double now) {
     for (int i = 0; i < kMaxPerUpdate; ++i) {
         uint8_t buf[kMaxPacket + 1];
-        sockaddr_in at{};
-        SockLen len = sizeof at;
-#ifdef _WIN32
-        const int n = recvfrom(SOCKET(socket_), reinterpret_cast<char*>(buf), int(sizeof buf), 0, reinterpret_cast<sockaddr*>(&at), &len);
-#else
-        const auto n = recvfrom(int(socket_), buf, sizeof buf, 0, reinterpret_cast<sockaddr*>(&at), &len);
-#endif
-        if (n < 0) {
-            const int e = lastError();
-            if (nothingYet(e)) return;
-            if (harmless(e)) continue;
+        size_t n = 0;
+        Address from;
+        int e = 0;
+        const Udp::Got got = udp_.receive(buf, sizeof buf, n, from, &e);
+        if (got == Udp::Got::kNothing) return;
+        if (got == Udp::Got::kSkip) continue;
+        if (got == Udp::Got::kBroken) {
             say("la red ha fallado (" + std::to_string(e) + "): se abre otra vez");
-            closeSocket();
+            udp_.close();
             reopenAt_ = now + kReopenEvery;
             return;
         }
-        ++stats_.received, stats_.receivedBytes += uint64_t(n);
-        const Packet k = unpack(buf, size_t(n));
+        ++stats_.received, stats_.receivedBytes += n;
+        const Packet k = unpack(buf, n);
         if (k.kind == Kind::kBad) { ++stats_.bad; continue; }
-        take(k, {at.sin_addr.s_addr, ntohs(at.sin_port)}, now);
+        take(k, from, now);
     }
 }
 
 void Link::update(double now, const Pose* mine) {
     if (!wanted_) return;
-    if (socket_ == kNone) {
+    if (!udp_.isOpen()) {
         state_ = State::kOff;
         if (now < reopenAt_) return;
         reopenAt_ = now + kReopenEvery;
-        if (!openSocket(nullptr)) return;
+        if (!udp_.open(cfg_.port, nullptr)) return;
     }
     receive(now);
-    if (socket_ == kNone) return;
+    if (!udp_.isOpen()) return;
     if (now >= helloAt_) helloAt_ = now + kHelloEvery, hello(now);
     if (peer_ && mine && now >= poseAt_) {
         // A ritmo fijo, sin acumular retraso si hubo un parón
@@ -324,10 +175,10 @@ void Link::update(double now, const Pose* mine) {
 
 std::string Link::myAddress() const {
     const std::vector<Net> all = nets();
-    return all.empty() ? "" : text({all[0].ip, bound_}, bound_ != kPort && bound_);
+    return all.empty() ? "" : Address{all[0].ip, udp_.port()}.text(udp_.port() != kPort && udp_.port());
 }
 
-std::string Link::friendAddress() const { return peer_ ? text(peerAt_, false) : ""; }
+std::string Link::friendAddress() const { return peer_ ? peerAt_.text(false) : ""; }
 
 Link::Stats Link::stats() const {
     Stats s = stats_;

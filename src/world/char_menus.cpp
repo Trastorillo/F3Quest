@@ -123,6 +123,12 @@ void CharacterMenus::tick(float dt) {
     touch();
 }
 
+void CharacterMenus::friendsChanged() {
+    if (kind_ != kPipBoy || tab_ != 2 || (subtab_[2] != kSubLocal && subtab_[2] != kSubMap && subtab_[2] != kSubRadio)) return;
+    clampSelection();
+    touch();
+}
+
 int CharacterMenus::selectableCount() const {
     MenuScreen s;
     std::vector<Row> rows;

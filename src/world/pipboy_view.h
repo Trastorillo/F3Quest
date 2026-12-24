@@ -20,7 +20,7 @@ struct PipRow {
 
 // Punto de un mapa: u, v de 0 a 1 sobre su dibujo
 struct PipDot {
-    enum Kind { kPlace, kHidden, kDoor, kQuest, kMarker };
+    enum Kind { kPlace, kHidden, kDoor, kQuest, kMarker, kFriend };
     float u = 0, v = 0;
     int kind = kPlace, type = 0;     // type: dibujo del marcador (TNAM)
     std::string name;

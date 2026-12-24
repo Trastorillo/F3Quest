@@ -696,6 +696,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     RefState me = player();
     refs_.clear();
     x_ = Extras{};
+    friendTuned_ = 0;
     roam_.clear();
     walkers_.clear();
     away_.clear();
