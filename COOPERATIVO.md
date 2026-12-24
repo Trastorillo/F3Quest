@@ -123,7 +123,7 @@ Las invitaciones propias de Meta exigen su Platform SDK y registrar la app con e
 se añaden solo dos opciones a menús que ya existen, con su mismo aspecto y en inglés (aprobado por Trasto el mismo día):
 
 - **Quien invita: menú de pausa.** Una línea más, `INVITE A FRIEND`, junto a `SAVE GAME` y `SETTINGS`. Al elegirla, sale el
-  código en un mensaje de los de siempre. Con un amigo dentro, la línea pasa a `END CO-OP`.
+  código en un mensaje de los de siempre. Con un amigo dentro, en su lugar sale la de salir (más abajo).
 - **Quien entra: menú de inicio.** Una opción más, `Join`, debajo de `Load`. Pide el código con el teclado que ya se usa
   para el nombre del personaje. Con la baliza, las dos opciones quedan solo para emparejar las gafas (más abajo).
 - **Avisos** con el estilo de los del juego: «Your friend has joined», «Connection lost».
@@ -151,7 +151,9 @@ Lo que sigue es la propuesta para llevarla a cabo:
 5. **Llegar y responder.** En la partida de quien ayuda aparece la baliza en ese punto. Se pasa al **activarla**, no al
    acercarse, para que nadie cambie de partida sin querer. Si el amigo está en un interior, sale junto a la puerta de la
    calle: en la otra partida puede estar cerrada, o ser de una misión aún no hecha.
-6. **Volver.** Al irse, o si el otro quita la baliza, se vuelve a la partida propia, al mismo sitio.
+6. **Volver.** En el menú de pausa, mientras se juega juntos, sale la línea **«Back to My Own Business»** (texto de Trasto; en
+   mayúsculas, como las demás de ese menú). Quien acudió vuelve a su partida, al mismo sitio, con una carga como la de ida.
+   Si la elige quien pidió ayuda, el otro vuelve a la suya y él sigue donde está. En los dos casos se quita la baliza.
 
 **Qué hay ya en el motor [C].** Las emisoras, con su nombre y su señal (`stations`, `signalOf`), pero salen todas del ESM:
 hay que admitir una que venga de la red. `pointAt` ya señala un punto de otro sitio y busca el camino puerta a puerta, y la
@@ -459,7 +461,8 @@ ve más que un APK, y eso conviene tenerlo presente.
 6. **Si muere el invitado:** ¿vuelve junto al anfitrión al momento, o al acabar la pelea? *Propuesta: al acabar la pelea.*
 7. **Invitar: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Con `INVITE A FRIEND` en la
    pausa y `Join` en el menú de inicio (apartado 3), en la fase 3. Para pedir ayuda, **baliza y señal de radio** (idea
-   suya), que se pone **desde el menú de pausa**.
+   suya), que se pone **desde el menú de pausa**. Para salir del
+   cooperativo, «Back to My Own Business», también en la pausa.
 8. **Cuenta de servidor (fase 2):** ¿Cloudflare o un servidor alquilado? La cuenta la tiene que crear Trasto.
 9. **Pruebas: resuelto.** Trasto tiene dos gafas con su copia del juego (24 de diciembre de 2026).
 
