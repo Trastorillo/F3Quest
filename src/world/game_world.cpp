@@ -2050,18 +2050,11 @@ void GameWorld::leftAt(uint32_t id, const float pos[3], const float rot[3]) {
     std::memcpy(s->rot, rot, sizeof(s->rot));
 }
 
-// El cumpleaños y el examen comparten pasillo. Cruzarlo antes de que papá devuelva
-// los controles iniciaba la etapa 15 antes de la 6 y dejaba al jugador inmóvil.
-static bool earlyExamTrigger(uint32_t id, const QuestRuntime& rt) {
-    return (id == 0x00057AEB || id == 0x0007E496 || id == 0x0002B797 || id == 0x0002B799) &&
-           !rt.stageDone(0x00014E85, 10);  // CG03
-}
-
 std::vector<uint32_t> GameWorld::triggers() const {
     std::vector<uint32_t> out;
     for (uint32_t id : scripted_) {
         auto it = refs_.find(id);
-        if (it != refs_.end() && it->second.trigger && here(it->second) && !earlyExamTrigger(id, rt_)) out.push_back(id);
+        if (it != refs_.end() && it->second.trigger && here(it->second)) out.push_back(id);
     }
     return out;
 }
@@ -2114,7 +2107,7 @@ void GameWorld::runTriggers() {
     std::vector<uint32_t> list = scripted_;
     for (uint32_t id : list) {
         RefState* s = ref(id);
-        if (!s || !s->trigger || !here(*s) || earlyExamTrigger(id, rt_)) continue;
+        if (!s || !s->trigger || !here(*s)) continue;
         bool inside = false;
         if (s->enabled) {
             float dx = p.pos[0] - s->pos[0], dy = p.pos[1] - s->pos[1];
@@ -2137,7 +2130,7 @@ void GameWorld::runTriggers() {
     // Los demás personajes también los pisan (Liberty Prime abre así las barreras)
     for (uint32_t id : list) {
         RefState* s = ref(id);
-        if (!s || !s->trigger || !here(*s) || !s->script || earlyExamTrigger(id, rt_)) continue;
+        if (!s || !s->trigger || !here(*s) || !s->script) continue;
         if (!rt_.scriptHasBlock(s->script, kBlockOnTriggerEnter) && !rt_.scriptHasBlock(s->script, kBlockOnTriggerLeave) &&
             !rt_.scriptHasBlock(s->script, kBlockOnTrigger))
             continue;

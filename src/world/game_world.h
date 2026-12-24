@@ -909,7 +909,6 @@ private:
     std::vector<WaitingLine> waitingLines_;
     void scriptSay(uint32_t speaker, uint32_t target, uint32_t topic);
     void runWaitingLines(float dt);
-    void rescueBirthday();
     void rescueZeta();
     std::set<uint32_t> said_;         // INFO "di una vez" ya dichas
     std::unordered_map<uint32_t, std::vector<uint32_t>> ordered_;

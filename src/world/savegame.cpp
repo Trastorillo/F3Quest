@@ -631,23 +631,6 @@ std::vector<uint8_t> GameWorld::saveGame() {
     return packSave(secs);
 }
 
-// Partidas guardadas con la bienvenida del cumpleaños parada (versiones anteriores: si el jugador hablaba con su padre
-// antes del "¡Sorpresa!", esa frase se perdía). CG02SCRIPT va por pasos (intro 1 a 5) y el siguiente lo pone el guion
-// de resultado de una frase: si nadie la está diciendo y el reloj de la misión está parado, se repite el paso.
-void GameWorld::rescueBirthday() {
-    constexpr uint16_t kTimer = 5, kRunTimer = 6, kIntro = 11;  // variables de CG02SCRIPT
-    const Quest* q = db_.questByEdid("CG02");
-    if (!q || !rt_.running(q->formId) || rt_.getStage(q->formId) != 5) return;
-    const int intro = int(rt_.getRemoteVar(q->formId, kIntro));
-    if (intro < 1 || intro > 4 || rt_.getRemoteVar(q->formId, kRunTimer) != 0) return;
-    static const std::set<uint32_t> steps = {0x00059439, 0x00031632, 0x00059438, 0x0003162A, 0x0003162B};
-    for (const Talk& t : talks_)
-        if (steps.count(t.info)) return;  // la escena sigue sola
-    log("  cumpleaños parado en el paso " + std::to_string(intro) + ": se repite");
-    rt_.setRemoteVar(q->formId, kTimer, 1);
-    rt_.setRemoteVar(q->formId, kRunTimer, 1);
-}
-
 // Partidas anteriores a la distinción entre SayTo y GREETING y al soporte de PLDT 6.
 void GameWorld::rescueZeta() {
     const Quest* q = db_.questByEdid("DLC05MZ1");
@@ -795,7 +778,6 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     // Frases a medias de un DLC que ya no está en la carpeta
     talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& t) { return !db_.infos.count(t.info); }), talks_.end());
     if (std::none_of(talks_.begin(), talks_.end(), [&](const Talk& t) { return t.speaker == voiceRef_; })) voiceRef_ = 0;
-    rescueBirthday();
     rescueZeta();
     const RefState& p = player();
     log("partida cargada: " + head.place + ", nivel " + std::to_string(head.level) + ", " +
