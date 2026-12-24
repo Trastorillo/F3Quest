@@ -894,3 +894,75 @@ ruta MQ04 la salida de emergencia
  hablar MQDadRef MQ04DadLetsGo
  completa MQ04
  hecha MQ05 10
+
+ruta MQ07 comprarlos
+ etapa MQ07 0
+ ir ParadiseFallsMapMarker 5
+ dar Caps001 2500
+ hablar EulogyJonesRef MQ07EulogyPriceSoundsGood
+ hecha MQ07 90 20
+ esperar 8
+ hablar SammyRef MQ07SammyStage90KeepQuiet MQ07SammyStage90Lamplight MQ07SammyStage90Choice1
+ es MQ07.90Follow 1
+ ir ParadiseFallsMapMarker 40
+ hablar SammyRef SetStage_MQ07_200
+ completa MQ07
+ karma 300
+
+ruta MQ07 el plan de Squirrel
+ etapa MQ07 0
+ ir ParadiseFallsMapMarker 5
+ hecha MQ07 10
+ entrar 0x31858
+ esperar 15
+ hablar SammyRef 0x31D66 0x31D67
+ esperar 5
+ usar ParadiseFallsExteriorEntrance
+ ir SquirrelRef 30
+ hecha MQ07 15
+ hablar SammyRef MQ07SammyShootNo MQ07SammyShootAnyOtherIdeas
+ hablar SquirrelRef MQ07SquirrelPlanSkipToThePoint MQ07SquirrelPlanKeepGoing MQ07SquirrelPlanWhatDoIDo
+ hecha MQ07 20
+ fn SetAV player 39 60
+ usar MQ07JunctionBoxRef 1
+ hecha MQ07 30
+ hablar SquirrelRef MQ07SquirrelGuardOnIt
+ hecha MQ07 40
+ usar 0x2f53e
+ esperar 3
+ dar Caps001 200
+ hablar CrimsonRef MQ07CrimsonDistractMoney
+ hecha MQ07 45 150
+ esperar 40
+ es MQ07.SlaverNear 0 200
+ hablar SquirrelRef MQ07SquirrelPennyWhatNow MQ07SquirrelPennyWhatNow2
+ hecha MQ07 50
+ hablar PennyRef MQ07PennyRoryChoice1 MQ07PennyRoryChoice2 MQ07PennyRoryChoice3
+ hecha MQ07 60
+ dar PFallsSlavePenKey 1
+ hablar RoryMacLarenRef MQ07RoryFinishBeCareful MQ07RoryFinishRunForIt
+ hecha MQ07 70
+ hablar PennyRef MQ07PennyRorySafe1 MQ07PennyRorySafe2 MQ07PennyRorySafeLIE MQ07PennyRoryDead
+ hecha MQ07 80
+ ir ParadiseFallsSewerGrateRef 60
+ ir ParadiseFallsMapMarker 60
+ hablar SammyRef SetStage_MQ07_200
+ completa MQ07
+ karma 300
+
+ruta MQ07 a tiros
+ etapa MQ07 0
+ ir ParadiseFallsMapMarker 5
+ matar FortyRef
+ var FreeformParadiseFalls.Hostile 1
+ ir SquirrelRef 10
+ hablar SammyRef MQ07SammyHostileResponse1
+ hecha MQ07 155 20
+ dar PFallsSlavePenKey 1
+ usar PFallsKidPenGateRef
+ hecha MQ07 160 20
+ hablar SquirrelRef SetStage_MQ07_170
+ hecha MQ07 170
+ ir ParadiseFallsMapMarker 60
+ hablar SammyRef SetStage_MQ07_200
+ completa MQ07
