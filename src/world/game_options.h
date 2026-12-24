@@ -22,6 +22,7 @@ struct GameOptions {
     int bulletCamera = 0;                     // cámara que sigue la bala: nunca, el tiro que mata o todos
     float vatsScale() const { return vatsSize == 0 ? 0.8f : vatsSize == 1 ? 1.0f : 1.2f; }
     float vatsMetres() const { return vatsDistance == 0 ? 0.9f : vatsDistance == 1 ? 1.2f : 1.6f; }
+    bool spaceWarp = false;                   // SpaceWarp: se pinta uno de cada dos fotogramas (android/space_warp.h)
     bool laserDot = false;                    // punto rojo donde va a dar el tiro
     bool snapTurn = false, seated = true;     // de las gafas: los guarda Android con lo demás de la app
 

@@ -2,6 +2,7 @@
 #include "exterior_gl.h"
 #include "burst_gl.h"
 #include "frustum.h"
+#include "space_warp.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1410,6 +1411,9 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     };
     // deltas: puerta animada (una transformación por forma, encima de la de la colocación)
     // pals: paletas de huesos de la colocación (personajes), por forma
+    // SpaceWarp: lo que se mueve por su cuenta, apuntado al pintarlo (lo transparente y el LOD no cuentan)
+    SpaceWarp& warp = SpaceWarp::get();
+    struct { const f3::CellScene* scene = nullptr; size_t placement = 0; const float* was = nullptr; } track;
     enum Pass { kSolid, kCut, kLod, kCore, kEdge, kBlend };  // como drawScene (main.cpp): el pelo, núcleo y bordes
     auto drawShapes = [&](const Model& m, Pass pass, const float* placeM = nullptr,
                           const std::vector<f3::NifXform>* deltas = nullptr,
@@ -1433,6 +1437,12 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             }
             const f3::NifXform* delta = deltas && placeM && g.shape >= 0 && size_t(g.shape) < deltas->size() ? &(*deltas)[size_t(g.shape)]
                                         : st && st->moved && placeM ? &st->delta : nullptr;
+            const bool noted = track.scene && placeM && (g.skinned || delta || track.was);
+            auto note = [&](const float* model, const float* was) {
+                warp.addWorld(warpKey(track.scene, track.placement, g.shape), g.vao, g.count, model, g.skinned ? &(*pals)[size_t(g.shape)] : nullptr,
+                              g.doubleSided, was, g.tex, pass == kCore ? std::max(g.alphaRef, f3::kHairCore) : g.alphaRef);
+            };
+            if (noted && !delta) note(placeM, track.was);
             if (delta) {
                 const f3::NifXform& x = *delta;
                 float dm[16] = {0}, pm[16];
@@ -1447,6 +1457,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
                         pm[c * 4 + r] = v;
                     }
                 glUniformMatrix4fv(ou->model, 1, GL_FALSE, pm);
+                if (noted) note(pm, nullptr);
                 displaced = true;
             } else if (displaced) {  // la pieza anterior se movía; esta va en su sitio
                 glUniformMatrix4fv(ou->model, 1, GL_FALSE, placeM);
@@ -1516,6 +1527,13 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             setLights(ou->lightCount, ou->lightPos, ou->lightColor, ou->lightRadius, b.cell->data->scene, bp.lights, bp.lightCount,
                       bp.center, bp.radius);
         sent->lights = dark ? 0 : -2;
+        track.scene = nullptr;
+        // Los objetos quietos de lejos ni se miran: si algo se mueve allí, no se nota
+        if (warp.recording() && kind == f3::ExteriorKind::Objects && (pass == kSolid || pass == kCut || pass == kCore) &&
+            (bp.actor || b.dist2 < kWarpNear)) {
+            track.scene = &b.cell->data->scene, track.placement = b.placement;
+            track.was = warp.moved(warpKey(track.scene, b.placement, -1), pm);
+        }
         drawShapes(*b.model, pass, pm, b.cell->doors.shapeDeltas(int(b.placement)),
                    b.placement < b.cell->palettes.size() ? &b.cell->palettes[b.placement] : nullptr,
                    b.cell->fx.shapes(int(b.placement)));

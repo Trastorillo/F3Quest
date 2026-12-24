@@ -103,6 +103,16 @@ entre sistemas. Las puertas con destino pasan por `GameWorld::useTeleportDoor`.
 - Al personaje que no se va a pintar se le calcula la postura uno de cada 8 fotogramas (2 si pelea). El margen es mayor que el
   de pintar, así que el que asoma ya la trae hecha. El registro dice cuántos se han posado.
 
+## SpaceWarp (0.9, opcional)
+
+En Settings > Display, apagado de serie. Se pinta uno de cada dos fotogramas y las gafas calculan el otro con la
+profundidad y el movimiento de cada punto (`android/space_warp.*`). Lo quieto sale de la profundidad ya pintada; se
+vuelve a dibujar, en pequeño, lo que se mueve por su cuenta: personajes, manos, armas, puertas y carteles del HUD. Se
+apaga solo con un menú o el Pip-Boy delante y al seguir la bala, y se salta un fotograma en los teletransportes y los
+giros a golpes. Mientras está puesto no hay foveación. Límites: el humo, el fuego y los cristales no llevan movimiento
+propio y pueden temblar. La cuenta y los shaders están comprobados en el PC; cómo se ve y cuánto ahorra, sin probar en
+las gafas.
+
 ## Lo que falta
 
 - **Probar todo esto en las gafas.**

@@ -225,6 +225,7 @@ private:
     // Pose de los personajes: a menos de ~43 m cada fotograma; hasta ~100 m, uno de cada 2; más lejos, uno de cada 8
     static constexpr float kActorNear = 3000.0f;
     static constexpr float kActorMid = 7000.0f;
+    static constexpr float kWarpNear = 2500.0f;  // SpaceWarp: hasta dónde se mira si un objeto se ha movido
     float lastEye_[3] = {0, 0, 0};  // ojo del último draw()
     bool lastEyeValid_ = false;
     unsigned animFrame_ = 0;

@@ -17,6 +17,7 @@
 //      f3::loadPlayerWeapon(...) con su editor ID para cambiar el modelo de la mano.
 #include "log.h"
 #include "combat_vr.h"
+#include "space_warp.h"
 
 #include <GLES3/gl3.h>
 
@@ -680,6 +681,11 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
             if (a)
                 for (int k = 0; k < 3; ++k) tint[k] = std::clamp(0.3f + a[k] * 1.5f + (dl ? dl[k] * 0.4f : 0.0f), 0.25f, 1.2f);
             drawModel(g, worldToClip, h.m, tint);
+            if (f3x::SpaceWarp& warp = f3x::SpaceWarp::get(); warp.recording())  // por su sitio en la lista: casi siempre el mismo
+                for (size_t i = 0; i < g->parts.size(); ++i)
+                    if (const GpuPart& p = g->parts[i]; !p.blend)
+                        warp.addWorld(f3x::warpKey(g, size_t(&h - d->held.data()), int(i)), p.vao, p.count, h.m, nullptr, p.doubleSided, nullptr, p.tex,
+                                      p.alphaTest ? p.alphaRef : -1);
         }
         if (any) glEnable(GL_CULL_FACE);
     }

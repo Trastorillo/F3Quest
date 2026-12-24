@@ -1,5 +1,6 @@
 #include "log.h"
 #include "compass_vr.h"
+#include "space_warp.h"
 
 
 #include <algorithm>
@@ -175,6 +176,7 @@ void CompassVr::draw(const float viewProj[16]) const {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glBindVertexArray(vao_);
     glDrawArrays(GL_TRIANGLES, 0, count_);
+    f3x::SpaceWarp::get().addLabel(f3x::warpKey(this, 0, 0), vao_, count_, mvp, tex_, f3x::SpaceWarp::Uv::kPosZw);
     glBindVertexArray(0);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);

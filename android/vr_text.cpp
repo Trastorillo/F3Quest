@@ -1,5 +1,6 @@
 #include "log.h"
 #include "vr_text.h"
+#include "space_warp.h"
 
 
 namespace vrtext {
@@ -91,6 +92,7 @@ void Panel::draw(const float mvp[16]) const {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLES, 0, 6);
+    f3x::SpaceWarp::get().addLabel(f3x::warpKey(this, 0, 0), vao, 6, mvp, tex, f3x::SpaceWarp::Uv::kAttribute1);
     glBindVertexArray(0);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);

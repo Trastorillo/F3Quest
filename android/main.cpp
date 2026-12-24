@@ -68,6 +68,7 @@
 #include "world/stick_clicks.h"
 #include "extra_refs.h"
 #include "frustum.h"
+#include "space_warp.h"
 #include "gpu_shape.h"
 #include "burst_gl.h"
 #include "combat_vr.h"
@@ -467,6 +468,7 @@ struct App {
         // gráfica (que le devuelva la imagen donde pintar). Y objetos por ojo: pintados y tapados
         double simMs = 0, poseMs = 0, coverMs = 0, drawMs = 0, waitMs = 0, maxDrawMs = 0, maxWaitMs = 0;
         long drawn = 0, covered = 0, maxDrawn = 0, posed = 0;
+        int halved = 0;  // con SpaceWarp
     } sessionPerf;
     std::vector<int> visible;  // drawScene: lo que se pinta de una escena en este ojo
     // Contadores del sistema (XR_META_performance_metrics), si los tiene: se leen una vez por segundo
@@ -478,7 +480,10 @@ struct App {
         double next = 0;
         bool on = false;
     } metrics;
-    bool foveation = false;
+    bool foveation = false, foveated = false;  // si la hay, y si está puesta
+    XrFoveationProfileFB foveationOn = XR_NULL_HANDLE, foveationOff = XR_NULL_HANDLE;
+    PFN_xrUpdateSwapchainFB updateSwapchain = nullptr;
+    bool spaceWarp = false;  // las gafas tienen XR_FB_space_warp
     // Animaciones sueltas de los personajes, y la del jugador al nacer: su cámara manda sobre la posición
     VideoVr video;  // PlayBink e introducción: el mundo no se pinta mientras dura
     LoadScreenVr loading;  // pantalla de carga: tapa el mundo hasta que se puede jugar (updateLoading)
@@ -1273,7 +1278,8 @@ void initMetrics(App& app) {
     if (XR_FAILED(list(app.instance, n, &n, paths.data()))) return;
     const std::pair<const char*, const char*> want[] = {{"app/cpu_frametime", "CPU app"}, {"app/gpu_frametime", "GPU app"},
         {"compositor/gpu_frametime", "GPU sistema"}, {"compositor/dropped_frame_count", "perdidos"},
-        {"device/cpu_utilization_average", "uso CPU"}, {"device/gpu_utilization", "uso GPU"}};
+        {"device/cpu_utilization_average", "uso CPU"}, {"device/gpu_utilization", "uso GPU"},
+        {"compositor/spacewarp_mode", "SpaceWarp"}};
     for (uint32_t i = 0; i < n; ++i) {
         char text[XR_MAX_PATH_LENGTH];
         uint32_t len = 0;
@@ -1291,6 +1297,18 @@ void initMetrics(App& app) {
     st.enabled = XR_TRUE;
     M.on = M.count && XR_SUCCEEDED(set(app.session, &st));
     LOGI("contadores del sistema: %u, se leen %zu%s", n, M.count, M.on ? "" : " (apagados)");
+}
+
+// Con SpaceWarp, quitada: la profundidad de una imagen con foveación no se puede leer después
+void setFoveation(App& app, bool on) {
+    if (!app.foveation || app.foveated == on) return;
+    app.foveated = on;
+    for (const Swapchain& sc : app.swapchains) {
+        if (sc.handle == XR_NULL_HANDLE) continue;
+        XrSwapchainStateFoveationFB st{XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB};
+        st.profile = on ? app.foveationOn : app.foveationOff;
+        if (XR_FAILED(app.updateSwapchain(sc.handle, (XrSwapchainStateBaseHeaderFB*)&st))) app.foveation = false;
+    }
 }
 
 bool initXr(App& app) {
@@ -1321,6 +1339,8 @@ bool initXr(App& app) {
             exts.push_back(XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME);
             app.foveation = true;
         }
+        app.spaceWarp = has(XR_FB_SPACE_WARP_EXTENSION_NAME);
+        if (app.spaceWarp) exts.push_back(XR_FB_SPACE_WARP_EXTENSION_NAME);
         app.metrics.on = has(XR_META_PERFORMANCE_METRICS_EXTENSION_NAME);
         if (app.metrics.on) exts.push_back(XR_META_PERFORMANCE_METRICS_EXTENSION_NAME);
     }
@@ -1409,24 +1429,24 @@ bool initXr(App& app) {
     // Foveación alta y dinámica: el sistema la sube hasta ese nivel solo cuando la GPU va justa
     if (app.foveation) {
         PFN_xrCreateFoveationProfileFB createProfile = nullptr;
-        PFN_xrUpdateSwapchainFB updateSwapchain = nullptr;
         xrGetInstanceProcAddr(app.instance, "xrCreateFoveationProfileFB", (PFN_xrVoidFunction*)&createProfile);
-        xrGetInstanceProcAddr(app.instance, "xrUpdateSwapchainFB", (PFN_xrVoidFunction*)&updateSwapchain);
+        xrGetInstanceProcAddr(app.instance, "xrUpdateSwapchainFB", (PFN_xrVoidFunction*)&app.updateSwapchain);
         XrFoveationLevelProfileCreateInfoFB level{XR_TYPE_FOVEATION_LEVEL_PROFILE_CREATE_INFO_FB};
         level.level = XR_FOVEATION_LEVEL_HIGH_FB;
         level.verticalOffset = 0;
         level.dynamic = XR_FOVEATION_DYNAMIC_LEVEL_ENABLED_FB;
         XrFoveationProfileCreateInfoFB pci{XR_TYPE_FOVEATION_PROFILE_CREATE_INFO_FB};
         pci.next = &level;
-        XrFoveationProfileFB profile = XR_NULL_HANDLE;
-        app.foveation = createProfile && updateSwapchain && XR_SUCCEEDED(createProfile(app.session, &pci, &profile));
-        for (uint32_t i = 0; app.foveation && i < 2 && i < nViews; ++i) {
-            XrSwapchainStateFoveationFB st{XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB};
-            st.profile = profile;
-            if (XR_FAILED(updateSwapchain(app.swapchains[i].handle, (XrSwapchainStateBaseHeaderFB*)&st))) app.foveation = false;
-        }
+        app.foveation = createProfile && app.updateSwapchain && XR_SUCCEEDED(createProfile(app.session, &pci, &app.foveationOn));
+        level.level = XR_FOVEATION_LEVEL_NONE_FB;
+        level.dynamic = XR_FOVEATION_DYNAMIC_DISABLED_FB;
+        if (app.foveation && XR_FAILED(createProfile(app.session, &pci, &app.foveationOff))) app.spaceWarp = false;
+        setFoveation(app, true);
         LOGI("foveación fija: %s", app.foveation ? "alta y dinámica" : "no se pudo poner");
     }
+    if (app.spaceWarp)
+        app.spaceWarp = f3x::SpaceWarp::get().init(app.instance, app.system, app.session, fmts, app.swapchains[0].width, app.swapchains[0].height);
+    else LOGI("SpaceWarp: estas gafas no lo tienen");
 
     // Controles: stick izquierdo para andar, derecho para girar
     XrActionSetCreateInfo as{XR_TYPE_ACTION_SET_CREATE_INFO};
@@ -3037,6 +3057,7 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
         glUniform1fv(app.uLightRadius, nl, lrad);
     }
     const f3::PlayerBody& b = *app.body;
+    f3x::SpaceWarp& warp = f3x::SpaceWarp::get();
     for (int pass = 0; pass < 2; ++pass) {
         if (pass == 1) {
             glEnable(GL_BLEND);
@@ -3050,6 +3071,7 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
             glUniform1i(app.uSkinned, 1);
             glUniform4fv(app.uBones, GLsizei(rows.size() / 4), rows.data());
             GLuint tex = g.texture >= 0 ? app.bodyTextures[size_t(g.texture)] : 0;
+            if (pass == 0) warp.addWorld(f3x::warpKey(&palette, 0, g.shape), g.vao, g.count, id.m, &rows, g.doubleSided, nullptr, tex, g.alphaRef);
             glUniform1i(app.uHasTex, tex ? 1 : 0);
             glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
             glUniform1f(app.uAlphaRef, g.alphaRef);
@@ -3074,6 +3096,7 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
             for (const GpuShape& g : app.weaponShapes) {
                 if (g.blend != (pass == 1)) continue;
                 GLuint tex = g.texture >= 0 ? app.bodyTextures[size_t(g.texture)] : 0;
+                if (pass == 0) warp.addWorld(f3x::warpKey(&palette, 1, g.shape), g.vao, g.count, model.m, nullptr, g.doubleSided, nullptr, tex, g.alphaRef);
                 glUniform1i(app.uHasTex, tex ? 1 : 0);
                 glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
                 glUniform1f(app.uAlphaRef, g.alphaRef);
@@ -3849,7 +3872,9 @@ void noteSession(App& app, XrTime display, XrDuration period, double cpuMs) {
         const double ms = double(display - app.perf.lastDisplay) * 1e-6;
         P.intervalMs += ms;
         P.worstMs = std::max(P.worstMs, ms);
-        P.late += ms > double(period) * 1.5e-6;
+        const bool half = f3x::SpaceWarp::get().on();  // se pinta uno de cada dos
+        P.late += ms > double(period) * (half ? 2.5e-6 : 1.5e-6);
+        P.halved += half;
         ++P.frames;
     }
     P.cpuMs += cpuMs;
@@ -3894,9 +3919,9 @@ void noteSession(App& app, XrTime display, XrDuration period, double cpuMs) {
          1000.0 * P.frames / P.intervalMs, P.worstMs, P.late, P.frames, P.cpuMs / P.frames, P.maxCpuMs, more, app.fxFrame.particles,
          actors, alive, fighting);
     const double n = P.frames;
-    LOGI("partes, ms: partida %.1f, posturas %.1f, paredes %.1f, pintar %.1f/%.1f, esperar a la gráfica %.1f/%.1f; por ojo, %.0f/%ld objetos y %.0f tapados; %.1f personajes posados; en (%.0f, %.0f, %.0f)",
+    LOGI("partes, ms: partida %.1f, posturas %.1f, paredes %.1f, pintar %.1f/%.1f, esperar a la gráfica %.1f/%.1f; por ojo, %.0f/%ld objetos y %.0f tapados; %.1f personajes posados, %d con SpaceWarp; en (%.0f, %.0f, %.0f)",
          P.simMs / n, P.poseMs / n, P.coverMs / n, P.drawMs / n, P.maxDrawMs, P.waitMs / n, P.maxWaitMs, P.drawn / (2 * n),
-         P.maxDrawn / 2, P.covered / (2 * n), P.posed / n, app.player[0], app.player[1], app.player[2]);
+         P.maxDrawn / 2, P.covered / (2 * n), P.posed / n, P.halved, app.player[0], app.player[1], app.player[2]);
     P = App::SessionPerf{};
     P.start = now;
 }
@@ -3948,6 +3973,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     auto inPass = [](const GpuShape& g, int pass) {
         return g.hair ? pass == kCore || pass == kEdge : pass == (g.blend ? kBlend : kOpaque);
     };
+    f3x::SpaceWarp& warp = f3x::SpaceWarp::get();
     std::vector<const f3::Placement*>& hairy = app.hairy;
     hairy.clear();
     // Fuera de la vista de este ojo (margen para las animaciones y las puertas) o detrás de una pared: no se pinta
@@ -4010,6 +4036,9 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
             // Puerta abriéndose o abierta: cada pieza con su propia matriz
             const std::vector<f3::NifXform>* deltas = doors.shapeDeltas(int(&p - placements.data()));
             const std::vector<f3::FxShapeState>* states = fx.shapes(int(&p - placements.data()));
+            // SpaceWarp: lo que se mueve por su cuenta, apuntado al pintarlo (lo transparente no cuenta)
+            const bool track = warp.recording() && (pass == kOpaque || pass == kCore);
+            const float* was = track ? warp.moved(f3x::warpKey(&scene, size_t(&p - placements.data()), -1), p.m) : nullptr;
             for (const GpuShape& g : shapes) {
                 if (!inPass(g, pass)) continue;
                 const f3::FxShapeState* st = states && size_t(g.shape) < states->size() ? &(*states)[size_t(g.shape)] : nullptr;
@@ -4032,6 +4061,11 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                     glUniform1i(app.uSkinned, 0);
                 }
                 GLuint tex = g.texture >= 0 ? textures[size_t(g.texture)] : 0;
+                const bool posed = rows && !rows->empty();
+                if (track && (posed || delta || was))
+                    warp.addWorld(f3x::warpKey(&scene, size_t(&p - placements.data()), g.shape), g.vao, g.count,
+                                  delta ? (model * xformMatrix(*delta)).m : p.m, posed ? rows : nullptr, g.doubleSided, delta ? nullptr : was, tex,
+                                  pass == kCore ? std::max(g.alphaRef, f3::kHairCore) : g.alphaRef);
                 glUniform1i(app.uHasTex, tex ? 1 : 0);
                 glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
                 glUniform1f(app.uAlphaRef, pass == kCore ? std::max(g.alphaRef, f3::kHairCore) : hairPass ? std::max(g.alphaRef, 0.004f) : g.alphaRef);
@@ -4297,8 +4331,13 @@ void renderFrame(App& app) {
     const double coverBefore = parts.coverMs;
     const long drawnBefore = parts.drawn;
     double waited = 0;
+    f3x::SpaceWarp& warp = f3x::SpaceWarp::get();
     if (render) {
         Mat4 w2s = worldToStage(app);
+        // Con un menú delante, a todos los fotogramas: las letras se leen mejor. Y siguiendo la bala no se puede adivinar nada
+        warp.frame(app.options.spaceWarp && app.spaceWarp && (app.ready || app.exterior.active()) && !menuInFront(app) && !app.pip.open &&
+                   !app.bulletOn, w2s.m);
+        setFoveation(app, !warp.on());
         for (uint32_t e = 0; e < 2; ++e) {
             Swapchain& sc = app.swapchains[e];
             uint32_t idx = 0;
@@ -4312,7 +4351,8 @@ void renderFrame(App& app) {
 
             glBindFramebuffer(GL_FRAMEBUFFER, sc.fbo);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sc.images[idx].image, 0);
-            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sc.depth);
+            if (warp.on()) glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, warp.depthTexture(int(e)), 0);
+            else glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sc.depth);
             glViewport(0, 0, sc.width, sc.height);
             bool outside = app.exterior.active() && app.exterior.ready(app.player);
             if (outside) glClearColor(app.exterior.skyColor()[0], app.exterior.skyColor()[1], app.exterior.skyColor()[2], 1);
@@ -4333,6 +4373,12 @@ void renderFrame(App& app) {
                 Mat4 eyeVp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose);
                 app.video.draw(eyeVp.m);
             } else {
+            {
+                // Los planos, los del mundo que se pinta
+                const bool ext = app.exterior.active();
+                const float nearZ = ext ? 0.1f : 0.05f, farZ = ext ? f3x::ExteriorView::kFarMeters : 400.0f;
+                warp.beginEye(int(e), projection(views[e].fov, nearZ, farZ).m, viewFromPose(views[e].pose).m, nearZ, farZ);
+            }
 
             if (app.exterior.active()) {
                 Mat4 vp = projection(views[e].fov, 0.1f, f3x::ExteriorView::kFarMeters) * viewFromPose(views[e].pose) * w2s;
@@ -4399,6 +4445,7 @@ void renderFrame(App& app) {
             }
             }  // sin vídeo
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            warp.endEye();
 
             XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
             xrReleaseSwapchainImage(sc.handle, &ri);
@@ -4416,6 +4463,7 @@ void renderFrame(App& app) {
         parts.maxDrawn = std::max(parts.maxDrawn, parts.drawn - drawnBefore);
     }
     setBulletView(app, false, headYaw, headPos);
+    if (render) warp.attach(pv);
     XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     layer.space = app.space;
     layer.viewCount = 2;
