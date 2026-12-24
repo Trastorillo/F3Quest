@@ -29,6 +29,7 @@
 //                   <mundo> puede ser una celda interior; entonces N es 0 y el jugador se pone a la vista del primero
 //     --solo X:n     los enemigos solo llevan eso (se puede repetir)      --mas X:n   se añade a lo suyo
 //     --aliado EDID  uno de esos va con el jugador; con --mas y --solo no se toca; --suyo X:n le quita lo que lleva y le da eso, y empieza a media salud
+//     --disparos N   en vez de la pelea: lo que quita cada acierto de N disparos a 150 unidades, con el gatillo y en V.A.T.S.
 //     --vida P       empiezan con ese tanto por ciento de salud           --quieto    el jugador no dispara
 //     --dispara EDID con qué dispara el jugador, un tiro cada medio segundo al más cercano que vea (Weap10mmPistol)
 //     --esconde T    a los T segundos el jugador se mete donde ninguno lo vea
@@ -169,6 +170,7 @@ int iaCommand(int argc, char** argv) {
     std::string gift;
     int battle = -1;
     std::vector<std::pair<std::string, int>> only, extra, mine;
+    int volley = 0;
     std::string ally, playerGun = "Weap10mmPistol";
     float life = 100, hideAt = -1, saveAt = -1;
     bool still = false;
@@ -195,6 +197,7 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--pelea" && i + 1 < argc) battle = std::atoi(argv[++i]);
         else if (a == "--solo" && i + 1 < argc) only.push_back(pack(argv[++i]));
         else if (a == "--mas" && i + 1 < argc) extra.push_back(pack(argv[++i]));
+        else if (a == "--disparos" && i + 1 < argc) volley = std::atoi(argv[++i]);
         else if (a == "--suyo" && i + 1 < argc) mine.push_back(pack(argv[++i]));
         else if (a == "--aliado" && i + 1 < argc) ally = lower(argv[++i]);
         else if (a == "--vida" && i + 1 < argc) life = float(std::atof(argv[++i]));
@@ -904,6 +907,38 @@ int iaCommand(int argc, char** argv) {
         float cool = 1;
         unsigned dice = seed | 1;
         auto roll = [&] { dice = dice * 1664525u + 1013904223u; return float(dice >> 8) / 16777216.0f; };
+        if (volley > 0) {
+            // Lo que quita cada disparo que acierta: con el gatillo y en V.A.T.S.
+            const uint32_t ref = foes[0];
+            const Record* g = esm.byEditorId(playerGun);
+            if (WeaponStats ws; g && readWeapon(esm, g->formId, ws) && ws.ammo) character.addItem(kHookPlayerRef, ws.ammo, 1000, true);
+            for (int mode = 0; g && mode < 2; ++mode) {
+                double sum = 0;
+                int landed = 0;
+                for (int n = 0; n < volley; ++n) {
+                    Combatant& e = *combat.combatant(ref);
+                    character.forceAV(ref, av::Health, 1e6);
+                    e.health = e.maxHealth = 1e6f;
+                    character.restoreAV(kHookPlayerRef, av::Health, 1e9), character.restoreAV(kHookPlayerRef, av::ActionPoints, 1e9);
+                    float p[3] = {feet[0] + std::sin(spots[ref].second + 3.14159f) * 150, feet[1] + std::cos(spots[ref].second + 3.14159f) * 150, feet[2]};
+                    view.ground(p[0], p[1], feet[2] + 100, feet[2] - 200, p[2]);
+                    combat.placeActor(ref, p, spots[ref].second);
+                    const float from[3] = {feet[0], feet[1], feet[2] + 100};
+                    float d[3] = {p[0] - from[0], p[1] - from[1], p[2] + 70 - from[2]};
+                    const float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                    for (int k = 0; k < 3; ++k) aim[k] = d[k] / l;
+                    step();
+                    character.forceAV(ref, av::Health, 1e6);
+                    combat.combatant(ref)->health = 1e6f;
+                    if (!mode) combat.playerFired(g->formId, from, aim);
+                    else if (combat.vatsEnter() && combat.vatsAddShot()) combat.vatsExecute();
+                    for (int k = 0; k < (mode ? 200 : 1) && (!k || combat.vatsMode()); ++k) step();
+                    if (const float lost = 1e6f - combat.combatant(ref)->health; lost > 0.5f) sum += lost, ++landed;
+                }
+                std::printf("%s con %s: aciertan %d de %d, %.1f de daño cada uno\n", mode ? "V.A.T.S." : "gatillo", playerGun.c_str(), landed, volley, sum / std::max(1, landed));
+            }
+            return 0;
+        }
         total.clear(), fight.clear();
         const float t0 = view.t;
         float over = -1;
