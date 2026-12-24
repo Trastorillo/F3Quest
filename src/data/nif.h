@@ -45,6 +45,11 @@ struct NifNode {
 // Alfa desde el que un pelo tapa lo de detrás (escribe profundidad). Lo de menos son los bordes, que solo se mezclan.
 constexpr float kHairCore = 0.5f;
 
+// Flags de BSShaderPPLightingProperty: refracción (0x8000) y refracción de fuego (0x10000). El juego no pinta esas formas:
+// solo deforman la imagen que tienen detrás (el aire caliente de los propulsores, las ondas de las explosiones). Su textura
+// es blanca o un relieve, nunca su color.
+constexpr int64_t kShaderRefraction = 0x18000;
+
 struct NifShape {
     std::vector<float> positions;  // xyz, ya en el espacio del modelo (transformaciones de nodos aplicadas)
     std::vector<float> normals;    // xyz (puede estar vacío)
@@ -131,6 +136,7 @@ struct NifModel {
     float looseMass = 0;  // masa de su cuerpo si se mueve con la física (se puede agarrar); solo en las celdas (cell.cpp)
     std::vector<NifShape> shapes;
     size_t skippedEditorMarkers = 0;  // nodos EditorMarker descartados
+    size_t skippedRefraction = 0;  // formas que solo deforman lo de detrás (kShaderRefraction), descartadas
     size_t skippedSkinned = 0;  // formas con esqueleto (se pintan quietas, en pose de reposo)
     std::vector<NifNode> nodes;  // todos los nodos recorridos, en orden (el padre antes que el hijo)
     int findNode(const std::string& name) const;  // sin distinguir mayúsculas, -1 si no está

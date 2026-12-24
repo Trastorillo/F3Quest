@@ -328,6 +328,7 @@ int main(int argc, char** argv) {
                     }
                 }
                 if (m.skippedEditorMarkers) reasons["(marcador) modelos con EditorMarker"]++;
+                if (m.skippedRefraction) reasons["(refracción) modelos con formas que solo deforman lo de detrás"]++;
                 shapes += m.shapes.size();
                 skinned += m.skippedSkinned;
                 for (const auto& s : m.shapes) {
@@ -1100,9 +1101,14 @@ int main(int argc, char** argv) {
     }
 
     if (cmd == "creatures") {
-        // f3info creatures <carpeta Data> [filtro]: intenta montar cada criatura (CREA) y resume los fallos
+        // f3info creatures <carpeta Data> [filtro] [--formas]: intenta montar cada criatura (CREA) y resume los fallos.
+        // --formas: cada pieza que se pinta, con su textura (y si existe), sombreador y alfa
         std::string dir = argv[2];
-        std::string filt = argc > 3 ? argv[3] : "";
+        bool listShapes = false;
+        std::string filt;
+        for (int i = 3; i < argc; ++i)
+            if (std::string(argv[i]) == "--formas") listShapes = true;
+            else filt = argv[i];
         for (char& c : filt) c = char(std::tolower(uint8_t(c)));
         EsmFile esm;
         if (!loadGame(esm, dir, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
@@ -1124,6 +1130,21 @@ int main(int argc, char** argv) {
             if (!ab.buildCreature(r, m, key, scale, rig, &why)) { fails[why]++; if (!filt.empty()) std::printf("  falla %s: %s\n", id.c_str(), why.c_str()); continue; }
             ++ok;
             if (rig.anim) ++animated;
+            if (listShapes)
+                for (const NifShape& sh : m.shapes) {
+                    std::string tex = sh.diffuse;
+                    if (!tex.empty() && BsaArchive::normalize(tex).rfind("textures\\", 0) != 0) tex = "textures\\" + tex;
+                    std::vector<uint8_t> dds;
+                    const char* state = tex.empty() ? "SIN TEXTURA" : gd.read(tex, dds) ? "ok" : "NO EXISTE";
+                    std::printf("%s | %s | %s | %s | sombreador %d %08llx%s | mezcla %d (%d,%d) recorte %d (%d) alfa %.2f | "
+                                "emite %.1f,%.1f,%.1f | huesos %zu (%s) | tri %zu%s | %s\n",
+                                id.c_str(), sh.name.c_str(), tex.c_str(), state, sh.shaderType,
+                                static_cast<unsigned long long>(sh.shaderFlags & 0xffffffff), sh.unlit ? " sin luz" : "",
+                                sh.alphaBlend, sh.blendSrc, sh.blendDst, sh.alphaTest, sh.alphaRef, sh.materialAlpha,
+                                sh.emissive[0], sh.emissive[1], sh.emissive[2], sh.skin.bones.size(),
+                                sh.skin.bones.empty() ? "" : sh.skin.bones[0].c_str(), sh.indices.size() / 3,
+                                sh.startsHidden ? " ESCONDIDA AL EMPEZAR" : "", sh.propertyTypes.c_str());
+                }
             if (!filt.empty()) {
                 size_t nt = 0, maxBones = 0;
                 float lo = 1e9f, hi = -1e9f;
