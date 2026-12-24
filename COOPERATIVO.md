@@ -480,6 +480,14 @@ Todo eso se puede hacer en la misma wifi, sin esperar a la fase 2, para la que h
 comprimir son unos 32 kB por segundo. Falta el permiso del micrófono y que el mezclador admita sonido por trozos. Por internet,
 lo de ahora ya es directo entre gafas; faltan encontrarse a través de los routers y cifrar, que es la fase 2.
 
+**Otra forma para internet, más sencilla: un repetidor con código de sala.** Es la de
+[Strikers-Quest-MR](https://github.com/LanceSweatpants/Strikers-Quest-MR), un ejemplo que ha traído Trasto (`server/README.md`, mirado
+el 24 de diciembre de 2026): no es peer to peer. Las dos gafas abren una conexión cifrada (WebSocket) con un programa pequeño en el
+plan gratuito de Cloudflare, que pasa a cada una lo que dice la otra. Funciona detrás de cualquier router, sin bibliotecas nuevas en
+la app, y también lleva la voz. A cambio: hace falta una cuenta, hay algo más de retraso y el repetidor ve la IP de los jugadores.
+Nuestros paquetes caben (como mucho 1.200 bytes, y él admite 4.096). Solo es referencia: no se copia su código. **[S]** Falta echar
+la cuenta del límite gratuito con 30 posturas por segundo, y elegir entre esto y la fase 2 es decisión de Trasto.
+
 ## 12. Fase 1, la sala de prueba: qué hay y cómo se prueba
 
 **Qué hace.** Dos gafas en la misma wifi se encuentran solas, una de **anfitrión** y otra de **invitado**, y cada una ve a la
