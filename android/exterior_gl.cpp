@@ -185,6 +185,7 @@ uniform int uHasTex;
 uniform int uUnlit;
 uniform int uAdditive;
 uniform float uAlphaRef;
+uniform float uAlphaTop;   // > 0: solo lo que quede por debajo (los bordes del pelo)
 uniform float uMatAlpha;
 uniform vec3 uEmissive;
 uniform sampler2D uGlow;   // mapa de brillo: qué parte de la forma emite su luz propia
@@ -211,7 +212,7 @@ void main() {
     if (uSurface == 1 && uHasTex == 0) c = vec4(1.0);  // las sombras pintadas solo llevan colores de vértice
     c *= (uSurface == 1 ? vec4(pow(vCol.rgb, vec3(2.2)), vCol.a) : vCol) * uTint;
     c.a *= uMatAlpha * vFall;
-    if (c.a < uAlphaRef) discard;
+    if (c.a < uAlphaRef || (uAlphaTop > 0.0 && c.a >= uAlphaTop)) discard;
     if (uUnlit == 1) c.rgb *= uFxColor;
     if (uSurface == 1) c.a = fxAlpha(c.a, c.rgb, uAdditive == 1);
     vec3 emissive = uHasGlow == 1 ? uEmissive * texture(uGlow, vUv).rgb : uEmissive;
@@ -527,7 +528,7 @@ bool ExteriorView::init() {
     auto O = [&](const char* n) { return glGetUniformLocation(objectProg_, n); };
     ou_.vp = O("uVp"); ou_.model = O("uModel"); ou_.eye = O("uEye"); ou_.ambient = O("uAmbient"); ou_.sun = O("uSun");
     ou_.sunDir = O("uSunDir"); ou_.fogColor = O("uFogColor"); ou_.fog = O("uFog"); ou_.tex = O("uTex");
-    ou_.hasTex = O("uHasTex"); ou_.unlit = O("uUnlit"); ou_.alphaRef = O("uAlphaRef"); ou_.matAlpha = O("uMatAlpha");
+    ou_.hasTex = O("uHasTex"); ou_.unlit = O("uUnlit"); ou_.alphaRef = O("uAlphaRef"); ou_.alphaTop = O("uAlphaTop"); ou_.matAlpha = O("uMatAlpha");
     ou_.emissive = O("uEmissive"); ou_.glow = O("uGlow"); ou_.hasGlow = O("uHasGlow"); ou_.additive = O("uAdditive"); ou_.tint = O("uTint");
     ou_.hole = O("uHole");
     ou_.grade = O("uGrade"); ou_.gradeOff = O("uGradeOff");
@@ -1009,6 +1010,7 @@ bool ExteriorView::uploadCell(Cell& c) {
                 }
                 // Con mezcla y recorte a la vez (muy común en Fallout 3: rejillas, bordes rotos, hojas), se pinta como
                 // opaca recortada: escribe profundidad y no depende del orden. Si no, lo de detrás podía taparla.
+                g.hair = s.hair;
                 g.blend = s.alphaBlend && (!s.alphaTest || s.unlit);
                 g.fx = fxgl::ShapeFx(s);
                 g.src = blendFactor(s.blendSrc);
@@ -1016,10 +1018,10 @@ bool ExteriorView::uploadCell(Cell& c) {
                 if (s.alphaTest) g.alphaRef = s.alphaRef / 255.0f;
                 else if (s.alphaBlend) g.alphaRef = 0.004f;
                 g.unlit = s.unlit;
-                g.doubleSided = s.doubleSided || s.alphaBlend;
+                g.doubleSided = s.doubleSided || (s.alphaBlend && !s.hair);  // el pelo trae sus dos caras hechas
                 std::memcpy(g.emissive, s.emissive, sizeof(g.emissive));
                 g.matAlpha = s.materialAlpha;
-                (g.blend ? m.hasBlend : m.hasOpaque) = true;
+                (g.hair ? m.hasHair : g.blend ? m.hasBlend : m.hasOpaque) = true;
                 g.shape = int(si);
                 m.shapes.push_back(g);
             }
@@ -1354,12 +1356,14 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
                 float(centerY_ - kObjectRadius) * f3::kExteriorCellSize);
     // deltas: puerta animada (una transformación por forma, encima de la de la colocación)
     // pals: paletas de huesos de la colocación (personajes), por forma
-    auto drawShapes = [&](const Model& m, bool blendPass, const float* placeM = nullptr,
+    enum Pass { kOpaque, kCore, kEdge, kBlend };  // como drawScene (main.cpp): el pelo, núcleo y bordes
+    auto drawShapes = [&](const Model& m, Pass pass, const float* placeM = nullptr,
                           const std::vector<f3::NifXform>* deltas = nullptr,
                           const std::vector<std::vector<float>>* pals = nullptr,
                           const std::vector<f3::FxShapeState>* states = nullptr) {
         for (const Shape& g : m.shapes) {
-            if (g.blend != blendPass) continue;
+            const bool hairPass = pass == kCore || pass == kEdge;
+            if (g.hair ? !hairPass : pass != (g.blend ? kBlend : kOpaque)) continue;
             const f3::FxShapeState* st = states && g.shape >= 0 && size_t(g.shape) < states->size() ? &(*states)[size_t(g.shape)] : nullptr;
             if (st && st->hidden) continue;
             fxu_.set(g.fx, st);
@@ -1391,7 +1395,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             }
             glUniform1i(ou_.hasTex, g.tex ? 1 : 0);
             glUniform1i(ou_.unlit, g.unlit ? 1 : 0);
-            glUniform1f(ou_.alphaRef, g.alphaRef);
+            glUniform1f(ou_.alphaRef, pass == kCore ? std::max(g.alphaRef, f3::kHairCore) : hairPass ? std::max(g.alphaRef, 0.004f) : g.alphaRef);
             glUniform1f(ou_.matAlpha, st ? st->alpha : g.matAlpha);
             glUniform3fv(ou_.emissive, 1, st && st->colored ? st->color : g.emissive);
             glUniform1i(ou_.hasGlow, g.glow ? 1 : 0);
@@ -1403,7 +1407,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             glUniform1i(ou_.additive, fxgl::blendKind(g.blend, g.dst));
             if (g.doubleSided) glDisable(GL_CULL_FACE);
             else glEnable(GL_CULL_FACE);
-            if (blendPass) glBlendFunc(g.src, g.dst);
+            if (pass != kOpaque) glBlendFunc(g.src, g.dst);
             glBindTexture(GL_TEXTURE_2D, g.tex);
             glBindVertexArray(g.vao);
             glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
@@ -1412,6 +1416,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     };
     // Transparentes que se ven: se pintan después, de lejos a cerca, para que lo de detrás no tape lo de delante
     blended_.clear();
+    hairy_.clear();
     for (const auto& [k, c] : cells_) {
         if (!c.uploaded || c.data->kind == f3::ExteriorKind::Terrain) continue;
         const f3::CellScene& sc = c.data->scene;
@@ -1426,19 +1431,17 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             if (p.radius < kSmallObjectRadius && d2 > kSmallObjectDistance * kSmallObjectDistance) continue;
             if (p.radius > 0 && !fr.sphere(p.center, p.radius)) continue;
             if (m->hasBlend) blended_.push_back({d2, &c, pi, m});
+            if (m->hasHair) hairy_.push_back({d2, &c, pi, m});
             if (!m->hasOpaque) continue;
             glUniformMatrix4fv(ou_.model, 1, GL_FALSE, p.m);
             setLights(ou_.lightCount, ou_.lightPos, ou_.lightColor, ou_.lightRadius, sc, p.lights, p.lightCount,
                       p.center, p.radius);
-            drawShapes(*m, false, p.m, c.doors.shapeDeltas(int(pi)), pi < c.palettes.size() ? &c.palettes[pi] : nullptr,
+            drawShapes(*m, kOpaque, p.m, c.doors.shapeDeltas(int(pi)), pi < c.palettes.size() ? &c.palettes[pi] : nullptr,
                        c.fx.shapes(int(pi)));
         }
     }
     std::sort(blended_.begin(), blended_.end(), [](const Blended& a, const Blended& b) { return a.dist2 > b.dist2; });
-    glEnable(GL_BLEND);
-    glDepthMask(GL_FALSE);
-    drawWater(vp, eye, fr);  // antes que los demás transparentes, que casi siempre están por encima del agua
-    for (const Blended& b : blended_) {
+    auto drawLater = [&](const Blended& b, Pass pass) {
         const f3::ExteriorKind kind = b.cell->data->kind;
         setHole(kind);
         const f3::Placement& bp = b.cell->data->scene.placements[b.placement];
@@ -1446,10 +1449,18 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         glUniformMatrix4fv(ou_.model, 1, GL_FALSE, pm);
         setLights(ou_.lightCount, ou_.lightPos, ou_.lightColor, ou_.lightRadius, b.cell->data->scene, bp.lights, bp.lightCount,
                   bp.center, bp.radius);
-        drawShapes(*b.model, true, pm, b.cell->doors.shapeDeltas(int(b.placement)),
+        drawShapes(*b.model, pass, pm, b.cell->doors.shapeDeltas(int(b.placement)),
                    b.placement < b.cell->palettes.size() ? &b.cell->palettes[b.placement] : nullptr,
                    b.cell->fx.shapes(int(b.placement)));
-    }
+    };
+    glEnable(GL_BLEND);
+    for (const Blended& b : hairy_) drawLater(b, kCore);
+    glDepthMask(GL_FALSE);
+    glUniform1f(ou_.alphaTop, f3::kHairCore);
+    for (const Blended& b : hairy_) drawLater(b, kEdge);
+    glUniform1f(ou_.alphaTop, 0);
+    drawWater(vp, eye, fr);  // antes que los demás transparentes, que casi siempre están por encima del agua
+    for (const Blended& b : blended_) drawLater(b, kBlend);
     fxu_.reset();
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);

@@ -1634,6 +1634,8 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         // Reparto de los colores del cielo como en el modelo del juego (--cielo-viejo: el degradado de antes)
         bool oldSky = false;
         for (int i = 10; i < argc; ++i) oldSky = oldSky || std::string(argv[i]) == "--cielo-viejo";
+        for (int i = 10; i < argc; ++i)
+            if (std::string(argv[i]) == "--pelo-viejo") setPreviewOldHair(true);  // el pelo como antes, para comparar
         if (std::vector<uint8_t> nb; !oldSky && gd.read("meshes\\sky\\atmosphere.nif", nb)) {
             NifModel dm;
             SkyDome dome;

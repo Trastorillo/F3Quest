@@ -57,6 +57,7 @@ struct PreviewQuad {
     const std::vector<uint8_t>* rgba = nullptr;  // fila 0 arriba
 };
 void setPreviewQuads(const std::vector<PreviewQuad>* quads);
+void setPreviewOldHair(bool on);  // el pelo como un transparente más, sin escribir profundidad (para comparar)
 void setPreviewGlow(bool on);  // mapas de brillo (de serie, sí)
 // step: duración de cada fotograma. Devuelve los ms de CPU por fotograma (media) ya en marcha
 double simulateFx(const CellScene& scene, const PreviewCamera& cam, double seconds, const EsmFile* esm, float hour, SceneFx& fx,

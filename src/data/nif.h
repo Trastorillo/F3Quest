@@ -42,6 +42,9 @@ struct NifNode {
     std::string prn;     // hueso del que el juego cuelga este nodo (dato de texto "Prn" o "UPB"; la mochila de las armas pesadas)
 };
 
+// Alfa desde el que un pelo tapa lo de detrás (escribe profundidad). Lo de menos son los bordes, que solo se mezclan.
+constexpr float kHairCore = 0.5f;
+
 struct NifShape {
     std::vector<float> positions;  // xyz, ya en el espacio del modelo (transformaciones de nodos aplicadas)
     std::vector<float> normals;    // xyz (puede estar vacío)
@@ -67,6 +70,7 @@ struct NifShape {
     bool hasFalloff = false;
     float falloff[4] = {1, 0, 1, 1};
     bool externalEmit = false;     // su color lo pone la referencia (XEMI): una lámpara o la luz de fuera
+    bool hair = false;             // pelo, cejas o barba de un personaje (actor.cpp): se pinta en dos pasos, núcleo y bordes
     bool startsHidden = false;     // la esconde un NiVisController al empezar (el cartón de balines, que solo sale al recargar)
     std::string name;              // nombre del bloque (las animaciones pueden mover la forma directamente)
     NifXform local;                // su transformación respecto al nodo padre

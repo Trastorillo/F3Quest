@@ -18,6 +18,8 @@
 //       --ir-a <EDID>: comienza junto a una referencia del mismo exterior.
 //       --boton <texto>: el piloto elige el botón que lo contenga (para probar una decisión; se puede repetir)
 //       --foto <s> <png>: con --escena, lo que ve el jugador en ese segundo y a cuántos grados de él mira cada uno
+//       --retratos <s> <base>: con --escena, la cabeza de cada personaje cercano vista desde los ojos del jugador y de cerca,
+//       con el pelo como antes (_antes) y como ahora (_ahora)
 //       --celda <EDID>: la partida nueva empieza en esa celda, sin la historia (con --hora <h> y --quieto)
 //       --fotos-asiento <base>: con --escena, por cada tipo de mueble, el primero que lo usa entrando, sentado y saliendo
 //       El jugador anda como en las gafas: el cuerpo no gira (en las gafas solo lo gira el stick) y la cabeza mira aparte, a
@@ -674,8 +676,10 @@ public:
         }
     }
     // --foto: lo que ve el jugador, con cada personaje en su postura, y a cuántos grados de sus ojos mira cada uno
-    bool photo(float t, IdlePlayer& idles, const float eye[3], float heading, const std::string& png) {
+    bool photo(float t, IdlePlayer& idles, const float eye[3], float heading, const std::string& png, bool portraits = false) {
         if (!scene_) return false;
+        struct Head { std::string who; float at[3]; };
+        std::vector<Head> heads;
         CellScene sc = *scene_;
         std::vector<RefPlace> more;
         for (auto& e : extras_)
@@ -691,6 +695,12 @@ public:
             const int ri = sc.modelRig[size_t(p.model)];
             const NifModel& skel = *sc.rigs[size_t(ri)].skeleton;
             const int head = skel.findNode("Bip01 Head"), chest = skel.findNode("Bip01 Spine2");
+            if (portraits && head >= 0 && std::hypot(p.m[12] - eye[0], p.m[13] - eye[1], p.m[14] - eye[2]) < 700) {
+                Head h{formName(esm_, p.refId), {0, 0, 0}};
+                const float* b = w[size_t(head)].t;  // la nuca: el centro de la cabeza queda algo más arriba
+                for (int c = 0; c < 3; ++c) h.at[c] = p.m[c] * b[0] + p.m[4 + c] * b[1] + p.m[8 + c] * b[2] + p.m[12 + c] + (c == 2 ? 4.0f : 0.0f);
+                heads.push_back(h);
+            }
             if (head >= 0 && chest >= 0 && std::hypot(p.m[12] - eye[0], p.m[13] - eye[1]) < 800) {
                 float off[2];
                 const int bones[2] = {head, chest};
@@ -739,14 +749,45 @@ public:
             images_.assign(sc.textures.size(), Image());
             std::vector<uint8_t> buf;
             for (size_t i = 0; i < sc.textures.size(); ++i)
-                if (data_.read(sc.textures[i], buf)) decodeDds(buf.data(), buf.size(), images_[i], 256);
+                if (data_.read(sc.textures[i], buf)) decodeDds(buf.data(), buf.size(), images_[i], portraits ? 512 : 256);
         }
         PreviewCamera cam;
         std::memcpy(cam.pos, eye, sizeof(cam.pos));
         cam.heading = heading;
         cam.fovDeg = 100;
         cam.exposure = 1.6f;
+        auto effects = [&](SceneFx& fx, FxFrame& frame) { simulateFx(sc, cam, 6, &esm_, 12, fx, frame); };
+        for (const Head& h : heads)
+            for (int near = 0; near < 2; ++near) {
+                float d[3], l = 0;
+                for (int k = 0; k < 3; ++k) d[k] = h.at[k] - eye[k], l += d[k] * d[k];
+                l = std::sqrt(l) + 1e-3f;
+                const float from = near ? std::min(l, 45.0f) : l;
+                for (int k = 0; k < 3; ++k) cam.pos[k] = h.at[k] - d[k] / l * from;
+                cam.heading = std::atan2(d[0], d[1]), cam.pitch = std::asin(d[2] / l);
+                cam.fovDeg = 2 * std::atan(17.0f / from) * 57.2958f;
+                SceneFx fx;
+                FxFrame frame;
+                effects(fx, frame);
+                const PreviewFx pfx{&fx, &frame};
+                setPreviewFx(&pfx);
+                for (int now = 0; now < 2; ++now) {
+                    setPreviewOldHair(!now);
+                    const std::string f = png + "_" + h.who.substr(0, h.who.find(' ')) + (near ? "_cerca" : "_ojos") + (now ? "_ahora" : "_antes") + ".png";
+                    renderPreview(sc, images_, cam, 480, 480, f);
+                    std::printf("[%6.2f]   retrato %s\n", t, f.c_str());
+                }
+                setPreviewOldHair(false);
+                setPreviewFx(nullptr);
+            }
+        if (portraits) return true;
+        SceneFx fx;
+        FxFrame frame;
+        effects(fx, frame);
+        const PreviewFx pfx{&fx, &frame};
+        setPreviewFx(&pfx);
         const bool ok = renderPreview(sc, images_, cam, 1280, 720, png);
+        setPreviewFx(nullptr);
         std::printf("[%6.2f]   foto %s%s\n", t, png.c_str(), ok ? "" : " NO SE PUDO");
         return ok;
     }
@@ -1104,6 +1145,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::string lookAt;  // --mirar
         bool likeVr = true;                    // --exacto lo quita
         float headTurn = 110 / 57.29578f;      // --cabeza
+        std::vector<std::pair<float, std::string>> portraits;  // --retratos segundo base
         std::vector<float> standUps;  // --levantarse segundo: el jugador se levanta y se aparta del asiento
         std::vector<std::pair<float, std::string>> grabs;  // --agarrar EDID segundo: lo coge en ese momento y lo suelta 3 s después
         std::vector<std::pair<float, uint32_t>> drops;
@@ -1151,6 +1193,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 }
             }
             else if (std::string(argv[i]) == "--foto" && i + 2 < argc) photos.push_back({float(std::atof(argv[i + 1])), argv[i + 2]}), i += 2;
+            else if (std::string(argv[i]) == "--retratos" && i + 2 < argc) portraits.push_back({float(std::atof(argv[i + 1])), argv[i + 2]}), i += 2;
             else if (std::string(argv[i]) == "--hasta" && i + 1 < argc) until = argv[++i];
             else if (std::string(argv[i]) == "--levantarse" && i + 1 < argc) standUps.push_back(float(std::atof(argv[++i])));
             else if (std::string(argv[i]) == "--agarrar" && i + 2 < argc) grabs.push_back({float(std::atof(argv[i + 2])), argv[i + 1]}), i += 2;
@@ -1562,6 +1605,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 stage->turnHeads(view.t, view.idles, eye);
                 for (auto& [when, file] : photos)
                     if (when >= 0 && view.t >= when) when = -1, stage->photo(view.t, view.idles, eye, world.playerYaw(), file);
+                for (auto& [when, file] : portraits)
+                    if (when >= 0 && view.t >= when) when = -1, stage->photo(view.t, view.idles, eye, world.playerYaw(), file, true);
                 if (!seatShots.empty()) stage->seatPhotos(view.t, view.idles, seatShots);
             }
             if (plugs) {
