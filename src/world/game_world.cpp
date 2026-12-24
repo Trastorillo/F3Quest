@@ -2604,6 +2604,7 @@ void GameWorld::passDoor(uint32_t id, uint32_t door) {
 
 bool GameWorld::navStep(uint32_t id, const float from[3], const float to[3], float next[3]) {
     Walker& w = walkers_[id];
+    w.retry -= stepDt_;  // en combate no pasa por walkStep: sin esto seguía para siempre el primer camino
     if (!plan(id, w, from, to) || w.pts.empty()) return false;
     // Los que ya ha pasado
     while (w.next + 1 < w.pts.size() && std::hypot(w.pts[w.next][0] - from[0], w.pts[w.next][1] - from[1]) < 20) ++w.next;
@@ -2696,6 +2697,7 @@ void GameWorld::packageArrived(uint32_t id, const Package& p) {
 
 void GameWorld::runPackages(float dt) {
     plansLeft_ = 3;
+    stepDt_ = dt;
     std::vector<uint32_t> list = actors_;
     for (uint32_t id : list) {
         RefState* a = ref(id);
