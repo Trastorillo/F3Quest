@@ -25,6 +25,7 @@
 #include "data/dds.h"
 #include "data/game_files.h"
 #include "net/follow.h"
+#include "net/deal.h"
 #include "net/link.h"
 #include "preview.h"
 #include "world/actor.h"
@@ -413,12 +414,19 @@ void testWorld() {
         guest.askWorld();
         bool waited = false, early = false;
         double given = 0, done = 0, now = 100;
-        for (; now < 130 && !done; now += 0.014) {  // a 72 vueltas por segundo
+        // Y a la vez, recados en los dos sentidos: 300 de cada uno
+        std::vector<uint8_t> heard[2];
+        int told = 0;
+        auto all = [&] { return heard[0].size() >= 300 && heard[1].size() >= 300 && host.allHeard() && guest.allHeard(); };
+        for (; now < 130 && !(done && all()); now += 0.014) {  // a 72 vueltas por segundo
             host.update(now, nullptr), guest.update(now, nullptr);
+            for (; host.friendId() && guest.friendId() && told < 300 && told < (now - 100) * 60; ++told) host.post({uint8_t(told)}), guest.post({uint8_t(told + 1)});
+            for (const auto& m : guest.takeMail()) heard[0].push_back(m[0]);
+            for (const auto& m : host.takeMail()) heard[1].push_back(uint8_t(m[0] - 1));
             waited = waited || guest.toldToWait();
             early = early || (!given && guest.worldProgress() > 0);
             if (!given && waited && now > 101.5 && host.worldAsked()) given = now, host.giveWorld(world);
-            if (guest.takeWorld(got)) done = now;
+            if (!done && guest.takeWorld(got)) done = now;
             for (Udp* s : {&in, &out}) {
                 uint8_t buf[kMaxPacket + 1];
                 size_t n = 0;
@@ -443,6 +451,27 @@ void testWorld() {
         std::snprintf(line, sizeof line, "perdiendo el %.0f %%: 300 kB enteros en %.1f s", loss * 100, done - given);
         check(done && got == world && waited && !early && done - given < 12 && guest.friendName() == "Alice" && host.friendName() == "Bob", line);
         check(!host.worldAsked() && !guest.takeWorld(got), "se da una vez");
+        bool order = heard[0].size() == 300 && heard[0] == heard[1];
+        for (size_t i = 0; order && i < 300; ++i) order = heard[0][i] == uint8_t(i);
+        check(order, "y 300 recados de cada uno, una vez y en orden");
+        host.post({1, 2, 3});
+        host.update(now, nullptr);
+        host.close();
+        check(host.takeUnheard() == std::vector<std::vector<uint8_t>>{{1, 2, 3}} && host.takeUnheard().empty(), "al irse, sabe cuál se quedó sin llegar");
+    }
+    {
+        Deal d;
+        d.what = Deal::What::kInside, d.ref = 0x1234, d.more = true;
+        for (size_t i = 0; i < kMaxDealItems; ++i) d.items.push_back({uint32_t(i + 1), int(i) + 5, 0.5f});
+        const auto whole = packDeal(d);
+        Deal back, bad;
+        check(whole.size() <= kPiece && unpackDeal(whole, back) && back.items.size() == kMaxDealItems && back.items[7].count == 12 && back.more && back.ref == 0x1234, "un contenedor con " + std::to_string(kMaxDealItems) + " cosas cabe en un recado");
+        bool no = true;
+        for (size_t n = 0; n < whole.size(); ++n) no = no && !unpackDeal({whole.begin(), whole.begin() + long(n)}, bad);
+        Deal none = d, many = d;
+        none.what = Deal::What::kTake, none.items.clear();
+        many.items.assign(1, {5, kMaxGoods + 1, 1});
+        check(no && !unpackDeal(packDeal(none), bad) && !unpackDeal(packDeal(many), bad), "cortado, sin decir qué, o con una cantidad imposible, no vale");
     }
     // Lo que no puede ser, se tira
     const std::vector<uint8_t> bytes(kPiece, 7);

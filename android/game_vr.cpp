@@ -118,9 +118,9 @@ struct GameVr::Impl : public f3::GameView {
     void pollWrite() {
         if (writing.valid() && writing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) waitWrite();
     }
-    void saveTo(const std::string& name, bool automatic) {
+    void saveTo(const std::string& name, bool automatic) { write(world->saveGame(), name, automatic); }
+    void write(std::vector<uint8_t> bytes, const std::string& name, bool automatic) {
         waitWrite();
-        std::vector<uint8_t> bytes = world->saveGame();
         std::string n = name.empty() && !automatic ? store.newName() : name;
         GLOGI("partida: se guarda %s (%zu bytes)", automatic ? "sola" : n.c_str(), bytes.size());
         savesRead = false;
@@ -469,8 +469,8 @@ void GameVr::askLoad(const std::string& name) {
     d->loadAsked = true;
 }
 
-void GameVr::saveAlone() {
-    if (d->world && !d->store.dir().empty()) d->saveTo("", true);
+void GameVr::saveAlone(std::vector<uint8_t> bytes) {
+    if (!d->store.dir().empty()) d->write(std::move(bytes), "", true);
 }
 
 void GameVr::worldChanged() {
@@ -528,7 +528,9 @@ bool GameVr::failed() const { return d->failed; }
 bool GameVr::active() const { return d->world != nullptr; }
 
 bool GameVr::activate(uint32_t ref) {
-    if (!d->world || d->world->menuOpen() || !d->world->activationEnabled()) return false;
+    if (!d->world || d->world->menuOpen()) return false;
+    // De visita, solo objetos, contenedores y muertos; las puertas las abre la vista
+    if (d->world->visiting() ? d->world->lendKind(ref) == f3::GameWorld::Lend::kNothing : !d->world->activationEnabled()) return false;
     bool handled = d->world->activate(ref);
     GLOGI("partida: activa %08X%s", ref, handled ? "" : " (nada)");
     return handled;
@@ -556,6 +558,7 @@ static uint32_t mostCentered(f3::GameWorld& w, const std::vector<uint32_t>& all,
 }
 
 uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
+    if (d->world && d->world->visiting()) return mostCentered(*d->world, d->world->visitUsables(), eye, yaw, nullptr);
     if (!d->world || !d->world->activationEnabled()) return 0;
     std::vector<uint32_t> all = d->world->usables();
     // Los personajes: se les habla

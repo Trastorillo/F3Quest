@@ -101,8 +101,29 @@ public:
         float pos[3] = {0, 0, 0};
     };
     virtual std::vector<FriendMark> friendMarks(bool worldMap) { (void)worldMap; return {}; }
+    // De visita (friend_items.h). takeFromFriend: true si se le ha pedido (llegará luego); leaveWithFriend: se puede dejar allí;
+    // movedInBox: el jugador ha pasado algo de un contenedor a otro (put: cuántos ha metido, 0 si ha sacado)
+    virtual bool takeFromFriend(uint32_t box, uint32_t form, int n) { (void)box; (void)form; (void)n; return false; }
+    virtual bool leaveWithFriend(uint32_t form) { (void)form; return true; }
+    virtual void movedInBox(uint32_t box, uint32_t form, int put, float condition) { (void)box; (void)form; (void)put; (void)condition; }
     virtual uint32_t notePlaying() { return 0; }  // holocinta que está sonando
     virtual void stopNote() {}
+};
+
+// Los objetos que pasan entre el invitado y el anfitrión (friend_items.h). Lo llama GameWorld
+class VisitTrade {
+public:
+    virtual ~VisitTrade() = default;
+    // Del invitado: coger uno suelto o mirar un contenedor; sacar de él; y lo que ya ha metido o soltado
+    virtual void ask(uint32_t ref, bool box) = 0;
+    virtual void takeFrom(uint32_t box, uint32_t form, int n) = 0;
+    virtual void putIn(uint32_t box, uint32_t form, int n, float condition) = 0;
+    virtual void drop(uint32_t form, int n, float condition, uint32_t cell, const float pos[3]) = 0;
+    virtual void refuse(bool leaving) = 0;     // eso no se puede coger, o dejar
+    // Del anfitrión: un objeto que ya no está en el suelo, uno nuevo, y un contenedor que ha tocado
+    virtual void gone(uint32_t ref) = 0;
+    virtual void placed(uint32_t ref) = 0;
+    virtual void boxChanged(uint32_t box) = 0;
 };
 
 // Lo que los sistemas pueden preguntar al mundo (lo implementa GameWorld)
@@ -265,6 +286,7 @@ public:
     // RemoveAllItems: todo fuera; si dest != 0, a esa referencia (contenedor o personaje)
     virtual void removeAllItems(uint32_t ref, uint32_t dest);
     virtual int itemCount(uint32_t ref, uint32_t item);
+    virtual bool canLend(uint32_t item) { (void)item; return true; }  // puede pasar a la partida de un amigo: ni de misión, ni llaves...
     // EquipItem: noUnequip = el jugador no se lo puede quitar; UnequipItem
     virtual void equipItem(uint32_t ref, uint32_t item, bool noUnequip, bool silent);
     virtual void unequipItem(uint32_t ref, uint32_t item, bool silent);
@@ -291,6 +313,8 @@ public:
     virtual bool load(SaveReader& r);
     // De visita: los demás, como en theirs (la partida del amigo); el jugador, como en mine (la suya)
     virtual bool loadVisit(SaveReader& theirs, SaveReader& mine) { return load(theirs) && load(mine); }
+    // De vuelta: todo como en home, pero el jugador, como acabó la visita
+    virtual bool loadBack(SaveReader& home, SaveReader& visit) { return loadVisit(home, visit); }
 
     WorldQuery* query = nullptr;
     WorldEvents* events = nullptr;

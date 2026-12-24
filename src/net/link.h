@@ -4,7 +4,9 @@
 // Para viajar a la partida del amigo (world/friend_visit.h), además, el invitado pide el mundo del anfitrión y le llega a trozos.
 #pragma once
 #include <cstdint>
+#include <deque>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -74,16 +76,25 @@ public:
     float worldProgress() const { return pieces_.empty() ? 0.0f : 1 - float(missing_) / float(pieces_.size()); }
     bool takeWorld(std::vector<uint8_t>& out);
 
+    // Recados (deal.h): llegan todos, una vez y en orden, aunque se pierdan paquetes, mientras se siga con el mismo amigo
+    void post(std::vector<uint8_t> bytes);
+    bool allHeard() const { return mailOut_.empty(); }      // no queda ninguno sin respuesta
+    std::vector<std::vector<uint8_t>> takeMail() { return std::move(mailIn_); }  // los que han llegado, también si se acaba de ir
+    std::vector<std::vector<uint8_t>> takeUnheard() { return std::move(unheard_); }  // los que se quedaron sin llegar al irse
+
 private:
     void send(const Address& to, const std::vector<uint8_t>& data);
     void hello(double now);
     void receive(double now);
+    void throwAway();
     void take(const Packet& k, const Address& from, double now);
     void drop();
     void refuse(State why, const Address& to, double now);
     void takeWorldPart(const Packet& k, double now);
     void wantWorld(double now);
     void forgetWorld();
+    void takeMailPart(const Packet& k, double now);
+    void sendMail(double now);
     Hello about() const;
     void say(const std::string& s) const { if (log) log(s); }
 
@@ -95,7 +106,7 @@ private:
     PoseTrack track_;
     State state_ = State::kOff;
     std::string version_, name_;
-    double heard_ = 0, helloAt_ = 0, answerAt_ = 0, poseAt_ = 0, reopenAt_ = 0, refusedAt_ = -100, refuseAt_ = 0;
+    double now_ = -1, heard_ = 0, helloAt_ = 0, answerAt_ = 0, poseAt_ = 0, reopenAt_ = 0, refusedAt_ = -100, refuseAt_ = 0;
     State refused_ = State::kSearching;
     uint32_t theirTime_ = 0;
     double theirTimeAt_ = 0;
@@ -109,6 +120,13 @@ private:
     size_t missing_ = 0;
     std::vector<uint16_t> batchOf_;      // los de la última petición
     double wantAt_ = 0;
+    // Recados: los que salen (el primero es el outSeq_ + 1) y los que llegan
+    std::deque<std::vector<uint8_t>> mailOut_;
+    std::vector<std::vector<uint8_t>> mailIn_, unheard_;
+    std::map<uint32_t, std::vector<uint8_t>> early_;  // han llegado antes que los que van delante
+    uint32_t outBox_ = 0, outSeq_ = 0, inBox_ = 0, inSeq_ = 0;
+    size_t mailSent_ = 0;                // de los que salen, los ya enviados y sin respuesta
+    double mailAt_ = 0;
 };
 
 }  // namespace f3net

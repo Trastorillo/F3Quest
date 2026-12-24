@@ -105,6 +105,7 @@ public:
     void touch() { ++revision_; }
     // Han cambiado las balizas de los amigos: repinta los mapas o la radio, si están a la vista
     void friendsChanged();
+    void boxChanged(uint32_t ref);  // alguien más ha puesto o quitado algo del contenedor abierto
 
 private:
     enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave,

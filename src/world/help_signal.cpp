@@ -20,6 +20,7 @@ void HelpSignal::attach(CharacterSystem& cs) {
     cs.saves.together = [this] { return visit_.together(); };
     cs.saves.goBack = [this] { goBack(); };
     visit_.tell = [this](FriendVisit::News n, const std::string& why) { news(n, why); };
+    visit_.items().tell = [this](const std::string& s) { say(s); };
 }
 
 bool HelpSignal::mine(GameWorld& w, f3net::Beacon& out) const {

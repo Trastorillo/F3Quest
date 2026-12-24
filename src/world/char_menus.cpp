@@ -129,6 +129,12 @@ void CharacterMenus::friendsChanged() {
     touch();
 }
 
+void CharacterMenus::boxChanged(uint32_t ref) {
+    if (kind_ != kContainer || container_ != ref) return;
+    clampSelection();
+    touch();
+}
+
 int CharacterMenus::selectableCount() const {
     MenuScreen s;
     std::vector<Row> rows;

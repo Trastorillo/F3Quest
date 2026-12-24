@@ -10,6 +10,15 @@ namespace {
 constexpr double kHelloEvery = 1, kAnswerEvery = 0.2, kReopenEvery = 2, kRefusedShown = 5, kRefuseEvery = 1;
 constexpr int kMaxPerUpdate = 64;  // paquetes por fotograma: una avalancha no para el juego
 
+constexpr double kSlept = 2;           // s sin que nadie llame a update()
+constexpr size_t kMailWindow = 16;  // recados en camino a la vez
+
+uint32_t atRandom() {
+    std::random_device rd;
+    uint32_t n;
+    do n = uint32_t(rd()); while (!n);
+    return n;
+}
 uint32_t clockMs(double now) { return uint32_t(uint64_t(now * 1000)); }
 
 }  // namespace
@@ -22,18 +31,20 @@ bool Link::open(const Config& c, std::string* error) {
         if (error) *error = "dirección mal escrita: " + c.address;
         return false;
     }
-    std::random_device rd;
-    do id_ = uint32_t(rd()); while (!id_);
+    id_ = atRandom();
     wanted_ = true;
     helloAt_ = answerAt_ = poseAt_ = reopenAt_ = refuseAt_ = 0, refusedAt_ = -100;
     seq_ = 0, stats_ = {};
+    now_ = -1;
     asking_ = false;
+    mailIn_.clear(), unheard_.clear();
     if (!udp_.open(cfg_.port, error)) return false;
     state_ = State::kSearching;
     return true;
 }
 
 void Link::close() {
+    if (peer_ && udp_.isOpen()) receive(now_);  // puede que ya esté aquí la respuesta a lo último que se dijo
     if (peer_)
         for (int i = 0; i < 3; ++i) send(peerAt_, packBye(id_));  // alguno llegará
     drop();
@@ -48,6 +59,9 @@ void Link::drop() {
     track_.clear();
     version_.clear(), name_.clear();
     forgetWorld();
+    for (auto& m : mailOut_) unheard_.push_back(std::move(m));
+    mailOut_.clear();
+    outBox_ = atRandom(), outSeq_ = 0, mailSent_ = 0;  // la cuenta de los que llegan sigue: es del otro (Mail::box)
     theirTime_ = 0, rtt_ = -1;
 }
 
@@ -125,6 +139,7 @@ void Link::take(const Packet& k, const Address& from, double now) {
         return;
     }
     if (k.kind == Kind::kWant || k.kind == Kind::kWorld || k.kind == Kind::kPiece) return takeWorldPart(k, now);
+    if (k.kind == Kind::kMail || k.kind == Kind::kMailGot) return takeMailPart(k, now);
     if (k.kind != Kind::kPose) return;
     heard_ = now;
     track_.add(k.seq, k.pose, now);
@@ -143,8 +158,7 @@ void Link::forgetWorld() {
 void Link::giveWorld(std::vector<uint8_t> bytes) {
     if (!worldAsked() || bytes.empty() || bytes.size() > kMaxWorld) return;
     worldOut_ = std::move(bytes);
-    std::random_device rd;
-    do outId_ = uint32_t(rd()); while (!outId_);
+    outId_ = atRandom();
     say("se da el mundo: " + std::to_string(worldOut_.size()) + " bytes");
     send(peerAt_, packWorld(id_, outId_, uint32_t(worldOut_.size())));
 }
@@ -201,6 +215,37 @@ void Link::wantWorld(double now) {
     send(peerAt_, packWant(id_, inId_, batchOf_));
 }
 
+// ------------------------------------------------------------------ recados
+
+void Link::post(std::vector<uint8_t> bytes) {
+    if (peer_ && !bytes.empty() && bytes.size() <= kPiece) mailOut_.push_back(std::move(bytes));
+}
+
+void Link::takeMailPart(const Packet& k, double now) {
+    heard_ = now;
+    if (k.kind == Kind::kMailGot) {
+        if (k.mail.box != outBox_ || k.mail.seq <= outSeq_ || k.mail.seq - outSeq_ > mailSent_) return;
+        const size_t n = k.mail.seq - outSeq_;
+        mailOut_.erase(mailOut_.begin(), mailOut_.begin() + long(n));
+        outSeq_ += uint32_t(n), mailSent_ -= n;
+        return;
+    }
+    if (k.mail.box != inBox_) inBox_ = k.mail.box, inSeq_ = 0, early_.clear();
+    if (k.mail.seq > inSeq_ && k.mail.seq - inSeq_ <= kMailWindow) early_[k.mail.seq] = k.mail.bytes;
+    for (auto it = early_.begin(); it != early_.end() && it->first == inSeq_ + 1; it = early_.erase(it)) ++inSeq_, mailIn_.push_back(std::move(it->second));
+    send(peerAt_, packMailGot(id_, inBox_, inSeq_));
+}
+
+// Los nuevos salen al momento; si tarda la respuesta, otra vez todos los que faltan
+void Link::sendMail(double now) {
+    if (!peer_ || mailOut_.empty()) return;
+    if (mailSent_ && now >= mailAt_) mailSent_ = 0;
+    const size_t to = std::min(mailOut_.size(), kMailWindow);
+    if (mailSent_ >= to) return;
+    for (; mailSent_ < to; ++mailSent_) send(peerAt_, packMail(id_, outBox_, outSeq_ + 1 + uint32_t(mailSent_), mailOut_[mailSent_]));
+    mailAt_ = now + std::clamp(rtt_ * 0.003, 0.1, 0.5);
+}
+
 void Link::receive(double now) {
     for (int i = 0; i < kMaxPerUpdate; ++i) {
         uint8_t buf[kMaxPacket + 1];
@@ -223,18 +268,33 @@ void Link::receive(double now) {
     }
 }
 
+// La app ha estado parada (gafas dormidas): lo que se ha ido guardando es viejo, y el otro puede haber dado ya por perdido lo que
+// decía. Si sigue ahí, lo repetirá
+void Link::throwAway() {
+    uint8_t buf[kMaxPacket + 1];
+    size_t n = 0;
+    Address from;
+    int e = 0;
+    for (int i = 0; i < 20000; ++i)
+        if (const Udp::Got got = udp_.receive(buf, sizeof buf, n, from, &e); got == Udp::Got::kNothing || got == Udp::Got::kBroken) return;
+}
+
 void Link::update(double now, const Pose* mine) {
     if (!wanted_) return;
+    const bool slept = now_ >= 0 && now - now_ > kSlept;
+    now_ = now;
     if (!udp_.isOpen()) {
         state_ = State::kOff;
         if (now < reopenAt_) return;
         reopenAt_ = now + kReopenEvery;
         if (!udp_.open(cfg_.port, nullptr)) return;
     }
+    if (slept) throwAway();
     receive(now);
     if (!udp_.isOpen()) return;
     if (now >= helloAt_) helloAt_ = now + kHelloEvery, hello(now);
     wantWorld(now);
+    sendMail(now);
     if (peer_ && mine && now >= poseAt_) {
         // A ritmo fijo, sin acumular retraso si hubo un parón
         poseAt_ += 1 / double(kPoseHz);

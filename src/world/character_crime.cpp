@@ -225,6 +225,11 @@ void CharacterSystem::takingItem(uint32_t ref) {
     commitCrime(Crime::Steal, owner, 0, in ? int(in->value) : 1);
 }
 
+// En la partida de un amigo nadie mira, pero robar sigue siendo robar
+void CharacterSystem::tookFromFriend(uint32_t ref) {
+    if (crimeOwnerOf(ref)) rewardKarma(int(statsDb_.gmst("fKarmaModStealing", -5)));
+}
+
 int CharacterSystem::pickpocketChance(uint32_t actor, uint32_t form, int n) {
     const ItemInfo* in = items_.item(form);
     const double value = (in ? in->value : 1) * std::max(1, n);

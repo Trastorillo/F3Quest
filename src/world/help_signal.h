@@ -45,6 +45,9 @@ constexpr const char* kVisitVersion = "Your friend has a different version of F3
 constexpr const char* kVisitData = "Your friend has different game data. Both need the same DLC.";
 constexpr const char* kFailed = "You could not travel to your friend.";
 constexpr const char* kDoor = "Your friend has to go through this door first. You will follow.";
+// Coger y dejar cosas allí (friend_items.h)
+constexpr const char* kStays = "This has to stay in your friend's game.";
+constexpr const char* kNotHere = "You cannot leave this in your friend's game.";
 inline std::string elsewhere(const std::string& name) { return mark(name) + " (not on this map)"; }
 inline std::string traveling(const std::string& name) { return "Traveling to " + name + "..."; }
 inline std::string waiting(const std::string& name) { return name + " is busy. You will travel as soon as possible."; }

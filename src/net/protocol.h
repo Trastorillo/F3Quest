@@ -11,7 +11,8 @@
 
 namespace f3net {
 
-constexpr uint8_t kProtocol = 3;     // 2: anfitrión e invitado, y place es el formID; 3: nombres, y viajar a la partida del amigo
+constexpr uint8_t kProtocol = 4;     // 2: anfitrión e invitado, y place es el formID; 3: nombres, y viajar a la partida del
+                                     // amigo; 4: objetos (deal.h)
 constexpr size_t kMaxPacket = 1200;
 constexpr float kPoseHz = 30;
 
@@ -73,8 +74,16 @@ struct WorldPart {
     std::vector<uint16_t> want;        // kWant
 };
 
+// Un recado que tiene que llegar, una sola vez y en su orden (deal.h): se repite hasta que el otro dice que lo tiene
+struct Mail {
+    uint32_t box = 0;                  // de quién sale, al azar cada vez que se une: con otro, la cuenta empieza de nuevo
+    uint32_t seq = 0;                  // 1, 2, 3... En kMailGot, el último que ha llegado (0: ninguno)
+    std::vector<uint8_t> bytes;        // hasta kPiece
+};
+
 // kSeek: alguien busca balizas, o sigue la que ha encontrado
-enum class Kind : uint8_t { kBad = 0, kHello = 1, kPose = 2, kBye = 3, kSeek = 4, kBeacon = 5, kWant = 6, kWorld = 7, kPiece = 8 };
+enum class Kind : uint8_t { kBad = 0, kHello = 1, kPose = 2, kBye = 3, kSeek = 4, kBeacon = 5, kWant = 6, kWorld = 7, kPiece = 8,
+                            kMail = 9, kMailGot = 10 };
 
 struct Packet {
     Kind kind = Kind::kBad;
@@ -85,6 +94,7 @@ struct Packet {
     Pose pose;
     Beacon beacon;
     WorldPart world;
+    Mail mail;
 };
 
 std::vector<uint8_t> packHello(uint32_t from, const Hello& h);
@@ -95,6 +105,8 @@ std::vector<uint8_t> packBeacon(uint32_t from, const Beacon& b);
 std::vector<uint8_t> packWant(uint32_t from, uint32_t id, const std::vector<uint16_t>& pieces);
 std::vector<uint8_t> packWorld(uint32_t from, uint32_t id, uint32_t size);
 std::vector<uint8_t> packPiece(uint32_t from, uint32_t id, uint16_t index, const uint8_t* data, size_t size);
+std::vector<uint8_t> packMail(uint32_t from, uint32_t box, uint32_t seq, const std::vector<uint8_t>& bytes);
+std::vector<uint8_t> packMailGot(uint32_t from, uint32_t box, uint32_t seq);
 // Kind::kBad si no es nuestro, está cortado, sobra algo o trae números imposibles. Con otra versión del protocolo da
 // kHello con solo protocol y from
 Packet unpack(const uint8_t* data, size_t size);

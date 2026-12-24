@@ -1,6 +1,6 @@
 // Viajar a la partida de un amigo (cooperativo): quien ha puesto la baliza deja una puerta abierta (un Link de anfitrión); quien
 // viaja llama a ella, recibe el mundo del otro y entra con su propio personaje (GameWorld::visitGame). Mientras dura, los dos se
-// ven, y el invitado va detrás del anfitrión. Al volver, su partida sigue como la dejó. Los menús y los textos, en help_signal.
+// ven, y el invitado va detrás del anfitrión. Al volver, su partida sigue como la dejó, con lo que lleve encima (friend_items.h). Los menús y los textos, en help_signal.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -9,6 +9,7 @@
 
 #include "net/follow.h"
 #include "net/link.h"
+#include "world/friend_items.h"
 
 namespace f3 {
 
@@ -46,6 +47,7 @@ public:
     // El otro, si está a la vista (en el mismo sitio)
     bool friendPose(f3net::Pose& out) const { return seen_ ? (out = pose_, true) : false; }
     const f3net::Link& link() const { return link_; }
+    FriendItems& items() { return items_; }
 
     enum class News {
         kNoAnswer, kWait, kVersion, kData, kBusy, kFailed,  // no se viaja (kWait: todavía no)
@@ -54,7 +56,8 @@ public:
         kGuestHere, kGuestLeft, kGuestLost
     };
     std::function<void(News, const std::string& why)> tell;
-    std::function<void(const std::vector<uint8_t>& mine)> leaving;  // la partida propia, justo antes de irse: guardarla
+    // La partida propia, para guardarla: justo antes de irse, cuando cambia lo que lleva encima, y al volver
+    std::function<void(const std::vector<uint8_t>& mine)> keep;
     std::function<void()> loaded;                                    // el mundo ha cambiado entero (se ha ido o ha vuelto)
     std::function<void(const f3net::Pose& host)> beside;             // ponerse al lado del anfitrión
     std::function<void(const std::string&)> log;
@@ -72,10 +75,12 @@ private:
     uint32_t data_ = 0, loads_ = 0;
     f3net::Link link_;
     f3net::Follow follow_;
+    FriendItems items_;
     std::vector<uint8_t> home_, world_;     // la partida propia, y la del amigo recién llegada
     f3net::Pose pose_;
     bool heard_ = false, seen_ = false, met_ = false, back_ = false, told_ = false;
     double since_ = -1, stuck_ = -1, farAt_ = -100;
+    double backAt_ = -1, keptAt_ = -100;
     double cutAt_ = -100;  // último corte: al volver llega de golpe lo atrasado, también una despedida que no es querida
 };
 

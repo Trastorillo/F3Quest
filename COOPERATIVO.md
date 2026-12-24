@@ -452,8 +452,8 @@ ve más que un APK, y eso conviene tenerlo presente.
    abiertas.
 2. **Bibliotecas nuevas:** ¿se aprueban libdatachannel, libjuice, usrsctp, plog y Mbed TLS (fase 2) y, más adelante, Opus?
    Para la fase 1 no hace falta ninguna.
-3. **¿Qué se lleva el invitado?** *Propuesta: experiencia y objetos normales sí; nada de misiones.* Alternativa: nada, solo
-   de visita.
+3. **¿Qué se lleva el invitado? Decidido: los objetos** (Trasto, 24 de diciembre de 2026). Lleva encima lo suyo y se lleva lo que
+   coja (apartado 14). Los de misión se quedan. La experiencia, cuando se pueda pelear juntos.
 4. **V.A.T.S.:** ¿para el mundo a los dos, se quita o no para el tiempo? *Propuesta: para a los dos.*
 5. **¿El invitado ocupa el hueco del compañero o va además de él?** *Propuesta: va además; Dogmeat y los demás siguen.*
 6. **Si muere el invitado:** ¿vuelve junto al anfitrión al momento, o al acabar la pelea? *Propuesta: al acabar la pelea.*
@@ -473,8 +473,12 @@ ve más que un APK, y eso conviene tenerlo presente.
 ## 11. Siguiente paso
 
 Probar con las dos gafas el viaje a la partida del amigo (apartado 14); de paso se prueba la baliza. Si convence, lo siguiente es
-que el mundo del anfitrión se mueva también para el invitado: personajes, puertas y objetos en directo. Después, pelear juntos.
+que el mundo del anfitrión se mueva también para el invitado: personajes y puertas en directo. Después, pelear juntos.
 Todo eso se puede hacer en la misma wifi, sin esperar a la fase 2, para la que hacen falta las decisiones 2 y 8.
+
+**Voz e internet** (preguntas de Trasto, 24 de diciembre de 2026). La voz se puede hacer en la misma wifi sin bibliotecas: sin
+comprimir son unos 32 kB por segundo. Falta el permiso del micrófono y que el mezclador admita sonido por trozos. Por internet,
+lo de ahora ya es directo entre gafas; faltan encontrarse a través de los routers y cifrar, que es la fase 2.
 
 ## 12. Fase 1, la sala de prueba: qué hay y cómo se prueba
 
@@ -596,8 +600,9 @@ volver a buscarla. Cualquiera en la misma wifi con F3Quest puede ver la baliza: 
 ## 14. Viajar a la partida del amigo: qué hay y cómo se prueba
 
 **Qué hace.** Quien ha encontrado la baliza viaja desde el mapa a la partida de su amigo, con su propio personaje. Los dos se ven
-con cuerpo, cabeza y manos. **El mundo que ve el invitado es una foto del momento en que llegó:** los personajes están quietos y
-no se comparten puertas, objetos ni enemigos. No se pelea juntos todavía.
+con cuerpo, cabeza y manos. El visitante lleva encima lo suyo, y **lo que coge allí se lo lleva a su partida** (idea de Trasto, 24
+de diciembre de 2026). Lo demás del mundo del invitado es una foto del momento en que llegó: los personajes están quietos y no se
+comparten puertas ni enemigos. No se pelea juntos todavía. La meta es una **alpha jugable en la 0.9**.
 
 1. **Ir.** Pip-Boy > World Map > la baliza del amigo > `Travel`, y otra vez para confirmar. Vale desde un interior y aunque el
    amigo esté en otro mapa. No se puede con enemigos cerca. La partida propia se guarda sola antes de salir.
@@ -605,37 +610,50 @@ no se comparten puertas, objetos ni enemigos. No se pelea juntos todavía.
 3. **Allí.** Se aparece a su lado y se va detrás de él: si cruza una puerta a otro sitio o hace un viaje rápido, sale la carga y se
    le sigue. Las puertas a otro sitio no se cruzan solo. Las que no llevan a otro sitio sí se abren, también las cerradas con
    llave, y solo para el invitado: si no, se quedaría detrás de las que el amigo ya ha abierto.
-4. **Lo que no se puede de visita:** pelear, hablar, coger, usar, esperar, guardar ni cargar. Tampoco se recibe daño ni se muere.
-5. **Volver: pausa > `BACK TO MY OWN BUSINESS`.** Se vuelve a la partida propia, donde se estaba y tal como estaba: nada de lo que
-   pase allí cuenta, ni para bien ni para mal. La puede elegir también el anfitrión. En los dos casos se quita la baliza.
-6. **Si se corta la wifi** 10 segundos, o el anfitrión carga otra partida o cierra el juego, el invitado vuelve solo. Tras un corte
+4. **Coger y dejar cosas.** Con `A`, como siempre: objetos sueltos, contenedores y muertos. Lo que se coge desaparece de la partida
+   del amigo, y lo que se deja o se suelta se queda en ella: así se pueden pasar cosas el uno al otro. Si los dos van a por lo
+   mismo, se lo queda uno solo. Robar quita karma, como en el juego, pero no hay testigos.
+5. **Lo que se queda en su partida:** objetos de misión, llaves, notas y los que tienen guion o nombre propio en los datos, para no
+   estropearle las misiones. Sale `This has to stay in your friend's game.` Tampoco se abre lo que está cerrado con llave, hasta
+   que lo abra el amigo.
+6. **Lo que no se puede de visita:** pelear, hablar, usar terminales, agarrar con la mano (el grip), esperar, guardar ni cargar.
+   Tampoco se recibe daño ni se muere.
+7. **Volver: pausa > `BACK TO MY OWN BUSINESS`.** Se vuelve a la partida propia, donde se estaba y tal como estaba, pero con el
+   personaje como acabó la visita: lo cogido, lo dejado, lo gastado y los libros leídos. La puede elegir también el anfitrión. En
+   los dos casos se quita la baliza. La partida se guarda sola al volver y, durante la visita, cada vez que se coge o se deja algo.
+8. **Si se corta la wifi** 10 segundos, o el anfitrión carga otra partida o cierra el juego, el invitado vuelve solo. Tras un corte
    la baliza sigue puesta, y se puede volver a entrar.
 
-En la partida del anfitrión no cambia nada, y puede seguir jugando, peleando y guardando. Solo entra un invitado a la vez.
+En la partida del anfitrión solo cambia lo que el invitado coge o deja, y puede seguir jugando, peleando y guardando. Solo entra un invitado a la vez.
 
 **Pasos con dos gafas**, con esta misma versión, los mismos DLC y en la misma wifi, cada una en su partida:
 
 1. Unas: pausa > `SEND HELP BEACON`. Otras: pausa > `DETECT FRIEND BEACONS`.
 2. Las otras: Pip-Boy > World Map > la baliza > `Travel` dos veces. Mirar la carga, que se aparece al lado y que se ven bien.
 3. El anfitrión cruza una puerta, sale al Yermo y hace un viaje rápido. Mirar que el invitado va detrás.
-4. El invitado: pausa > `BACK TO MY OWN BUSINESS`. Mirar que está donde estaba, con sus cosas.
-5. Repetir, y esta vez que la elija el anfitrión. Y otra, quitándose unas gafas más de 10 segundos.
+4. El invitado coge algo del suelo y algo de un contenedor: a los dos les desaparece. Luego suelta algo suyo y lo coge el anfitrión.
+5. El invitado: pausa > `BACK TO MY OWN BUSINESS`. Mirar que está donde estaba, con sus cosas y lo que ha cogido.
+6. Repetir, y esta vez que la elija el anfitrión. Y otra, quitándose unas gafas más de 10 segundos.
 
 | Pieza | Qué hace |
 |---|---|
 | `src/net/link.*`, `protocol.*` | Pasar el mundo a trozos de 1.000 bytes: el invitado pide los que le faltan |
 | `src/world/friend_visit.*` | La puerta del anfitrión, y llamar, esperar, entrar, seguir y volver |
-| `src/world/savegame.cpp` | `GameWorld::visitGame`: el mundo de la partida del amigo con el personaje propio |
+| `src/net/link.*` (recados), `deal.*` | Los avisos de objetos: llegan todos, una vez y en orden, aunque se pierdan paquetes |
+| `src/world/friend_items.*` | El trato: el invitado pide y el anfitrión, que es quien manda, lo quita de su mundo y se lo da |
+| `src/world/savegame.cpp` | `GameWorld::visitGame`: el mundo de la partida del amigo con el personaje propio. `carryHome`: la partida propia con el personaje de la visita (sección `BACK`) |
 | `src/world/game_world.cpp`, `quest_runtime.*`, `combat.cpp` | El mundo quieto: ni guiones, ni horarios, ni combate |
 | `src/world/help_signal.*`, `player_menus.cpp`, `pipboy_state.cpp` | El viaje en el mapa, la línea de la pausa y los avisos |
 | `android/main.cpp`, `remote_player.*`, `game_vr.*` | La carga, el cuerpo del amigo en la partida y las puertas |
-| `tools/f3visita.cpp`, `coop_player.h` | `f3info red visita prueba <Data>` y `quietos <Data> <celda>` |
+| `tools/f3visita.cpp`, `coop_player.h` | `f3info red visita prueba <Data>`, `objetos <Data>` y `quietos <Data> <celda>` |
 
 **Comprobado en el PC.** `red visita prueba` monta tres partidas de verdad y pasa por todo lo de arriba: viajar, verse, seguir al
 amigo a una tienda, a Point Lookout y al Yermo, volver desde cada lado, el amigo ocupado, cortes, un tercero, enemigos cerca y un
-mundo que llega dañado. A la vuelta, la partida propia es igual byte a byte (salvo la cabecera, que lleva la fecha), y en la del
+mundo que llega dañado. Si no se ha tocado nada, a la vuelta la partida propia es igual byte a byte (salvo la cabecera, que lleva la fecha), y en la del
 anfitrión no queda el nombre del invitado. `red visita quietos` lo mira con el combate de verdad. `red prueba` pasa 300 kB
 perdiendo uno de cada cuatro paquetes en 2 o 3 segundos; el mundo de una partida en Megatón ocupa 14 kB.
+`red visita objetos` coge, saca, mete, suelta y gasta cosas en una tienda de Megatón, con los dos a por lo mismo, cortes en plena
+entrega y la app cerrada a media visita. Acaba con 400 movimientos al azar entre los dos, con cortes: no se pierde ni se duplica nada.
 Sin cooperativo, todo da lo mismo que antes: `f3info partida ... 4000 --hasta MS16`, `sistemas` y las 42 imágenes de `pantallas`.
 
 **Sin comprobar [S]:** nada de esto se ha visto en las gafas. Sobre todo: la pantalla de carga de ida y de vuelta, el cuerpo del
@@ -645,5 +663,8 @@ amigo dentro de la partida, los fps con él delante, aparecer bien a su lado, y 
 
 - El amigo se ve con el cuerpo y la ropa del personaje propio, no con los suyos.
 - De visita, el mapa y las misiones del Pip-Boy son los del amigo; el inventario, el propio.
-- Lo que cambie en el mundo del anfitrión después de llegar (un muerto, una puerta) no lo ve el invitado hasta que vuelva a entrar.
+- Lo que cambie en el mundo del anfitrión después de llegar (un muerto, una puerta), salvo los objetos, no lo ve el invitado hasta que vuelva a entrar.
+- Si el anfitrión sale sin guardar, o carga una partida de antes, recupera lo que se llevó el invitado, que también lo tiene.
+- Si la conexión se corta para siempre justo entre que llega un objeto y su acuse de recibo (centésimas), se queda en los dos sitios.
+- Lo que el anfitrión mueve con la mano, el invitado lo ve donde estaba.
 - Hace falta que las dos gafas tengan esta versión: las anteriores avisan de que no casan.

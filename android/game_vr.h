@@ -109,7 +109,7 @@ public:
     void askSave(const std::string& name);  // "": una nueva. Se hace en cuanto el mundo deja
     void askLoad(const std::string& name);
     void playerDied();                      // a los pocos segundos, la última partida guardada
-    void saveAlone();                       // ya, en la que se guarda sola (al irse a la partida de un amigo)
+    void saveAlone(std::vector<uint8_t> bytes);  // esa partida, en la que se guarda sola (visitas a un amigo)
     void worldChanged();                    // el mundo ha pasado a ser otro sin askLoad (al ir o volver de ella)
     // Objeto activable (no puerta) más centrado en la mirada, a menos de ~1,6 m; 0 si ninguno.
     // eye: ojos del jugador con la altura de los pies; yaw: hacia dónde mira (como aimedDoor de main.cpp).

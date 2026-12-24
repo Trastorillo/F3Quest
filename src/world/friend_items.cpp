@@ -1,0 +1,354 @@
+#include "world/friend_items.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "world/game_world.h"
+#include "world/help_signal.h"
+#include "world/inventory.h"
+
+namespace f3 {
+using f3net::Goods;
+namespace {
+
+constexpr uint32_t P = QuestRuntime::kPlayerRef;
+constexpr uint32_t kPlaced = 0xFF000000;  // desde aquí, lo que se ha puesto en la partida, que no es de nadie
+
+// Sin guiones ni listas: el montón se queda con el mejor estado de los dos, como al pasarlo de un contenedor a otro
+void put(ActorHooks& a, uint32_t who, const Goods& g, bool silent) {
+    const bool had = a.itemCount(who, g.form) > 0;
+    const float was = had ? a.itemCondition(who, g.form) : 0;
+    a.addItem(who, g.form, g.count, silent);
+    a.setItemCondition(who, g.form, std::max(was, g.condition));
+}
+
+}  // namespace
+
+// ------------------------------------------------------------------ en el mundo
+
+bool GameWorld::lendable(uint32_t form) { return !x_.questItems.count(form) && hooks_.actors->canLend(form); }
+
+GameWorld::Lend GameWorld::lendKind(uint32_t id) {
+    RefState* s = ref(id);
+    if (!s || !s->enabled || id == P || s->trigger || s->inaccessible || s->parentOnly || hasActivate(id) || activateChildren_.count(id)) return Lend::kNothing;
+    if (s->actor) return isDead(id) ? Lend::kBox : Lend::kNothing;
+    return isItem(id) ? Lend::kLoose : isContainer(id) ? Lend::kBox : Lend::kNothing;
+}
+
+bool GameWorld::mayLend(uint32_t id) {
+    RefState* s = ref(id);
+    if (!s || lendKind(id) != Lend::kLoose || !lendable(s->base)) return false;
+    // Los que tienen nombre propio en los datos los busca algún guion
+    const Record* r = s->placed ? nullptr : esm_.byFormId(id);
+    return !r || esm_.editorId(*r).empty();
+}
+
+bool GameWorld::boxLocked(uint32_t id) {
+    RefState* s = ref(lockRef(id));
+    return s && s->locked;
+}
+
+std::vector<uint32_t> GameWorld::visitUsables() {
+    std::vector<uint32_t> out;
+    for (uint32_t id : hereRefs_)
+        if (const RefState* s = ref(id); s && s->enabled && here(*s) && lendKind(id) != Lend::kNothing) out.push_back(id);
+    return out;
+}
+
+bool GameWorld::visitActivate(uint32_t id) {
+    const Lend k = lendKind(id);
+    if (!trade || k == Lend::kNothing) return true;  // no pasa nada: el mundo es de otro
+    if (k == Lend::kLoose && !mayLend(id)) trade->refuse(false);
+    else trade->ask(id, k == Lend::kBox);
+    return true;
+}
+
+bool GameWorld::lying(uint32_t id, uint32_t& form, int& count, float& condition) {
+    RefState* s = ref(id);
+    if (!s || !s->enabled || !isItem(id)) return false;
+    form = s->base;
+    // Lo que hay por el mundo está gastado; lo que ha soltado el jugador, como lo dejó
+    count = std::max(1, int(s->count)), condition = 0.4f + 0.5f * float((id * 2654435761u) >> 16) / 65535.0f;
+    if (const auto it = x_.dropped.find(id); it != x_.dropped.end()) count = std::max(1, it->second.first), condition = it->second.second;
+    return true;
+}
+
+void GameWorld::liftUp(uint32_t id) {
+    x_.dropped.erase(id);
+    setEnabled(id, false);
+}
+
+void GameWorld::putBack(uint32_t id, int count, float condition) {
+    if (!ref(id)) return;
+    x_.dropped[id] = {count, condition};
+    setEnabled(id, true);
+}
+
+uint32_t GameWorld::putDown(uint32_t id, uint32_t form, int count, float condition, uint32_t cell, const float pos[3]) {
+    const Record *c = esm_.byFormId(cell), *b = esm_.byFormId(form);
+    if (!c || c->type != fourcc("CELL") || !b || !ItemDb::isItemType(b->type) || (id && refs_.count(id))) return 0;
+    RefState s;
+    s.ref = id ? id : nextPlaced_++;
+    s.base = form;
+    s.placed = true;
+    setCell(s, cell);
+    std::memcpy(s.pos, pos, sizeof(s.pos));
+    fillBase(s);
+    s.count = count;
+    x_.dropped[s.ref] = {count, condition};
+    const RefState& r = refs_.emplace(s.ref, std::move(s)).first->second;
+    if (here(r)) addHere(r.ref), view_.placed(r.ref, r.base, r.pos, r.rot);
+    if (trade) trade->placed(r.ref);
+    return r.ref;
+}
+
+void GameWorld::openBox(uint32_t id) {
+    if (RefState* s = ref(lockRef(id))) s->locked = false;  // la ha abierto el amigo
+    if (!menuOpen() && !hookMenu_) openHookMenu(GameMenu::kContainer, int(id), refName(id), "");
+}
+
+bool GameWorld::takeFromFriend(uint32_t box, uint32_t form, int n) {
+    if (!visiting_ || !trade) return visiting_;
+    if (lendable(form)) trade->takeFrom(box, form, n);
+    else trade->refuse(false);
+    return true;
+}
+
+bool GameWorld::leaveWithFriend(uint32_t form) {
+    if (!visiting_) return true;
+    if (trade && lendable(form)) return true;
+    if (trade) trade->refuse(true);
+    return false;
+}
+
+void GameWorld::movedInBox(uint32_t box, uint32_t form, int put, float condition) {
+    if (!trade) return;
+    if (!visiting_) trade->boxChanged(box);
+    else if (put > 0) trade->putIn(box, form, put, condition);
+}
+
+// ------------------------------------------------------------------ el trato
+
+void FriendItems::start(Side side, const GameWorld* w) {
+    side_ = side;
+    loads_ = w ? w->loads() : 0;
+    out_.clear(), wish_.clear(), inside_.clear();
+    asked_ = shown_ = 0;
+    boxNews_ = refused_ = changed_ = false;
+}
+
+void FriendItems::send(Deal::What what, uint32_t ref, Deal::Why why) {
+    Deal d;
+    d.what = what, d.ref = ref, d.why = why;
+    send(d);
+}
+
+void FriendItems::update(GameWorld& w, f3net::Link& link) {
+    world_ = &w;
+    settle(w);
+    const auto mail = link.takeMail();
+    if (side_ == kNobody || w.loads() != loads_) return;
+    for (const std::vector<uint8_t>& m : mail) {
+        Deal d;
+        if (!f3net::unpackDeal(m, d)) continue;
+        if (side_ == kGuest) asGuest(w, d);
+        // Si ya se ha ido, lo que ha dejado se queda; lo que pedía, no
+        else if (link.friendId() || d.what == Deal::What::kPutIn || d.what == Deal::What::kDrop) asHost(w, d);
+    }
+    for (const auto& [box, all] : wish_)
+        for (size_t i = 0; i < all.size(); i += f3net::kMaxDealItems) {
+            Deal d;
+            d.what = Deal::What::kTakeFrom, d.ref = box;
+            d.items.assign(all.begin() + long(i), all.begin() + long(std::min(all.size(), i + f3net::kMaxDealItems)));
+            send(d);
+        }
+    wish_.clear();
+    if (std::exchange(refused_, false) && tell) tell(help_text::kStays);
+    if (std::exchange(boxNews_, false) && shown_) showInside(w, shown_);
+    if (link.friendId())
+        for (const Deal& d : out_) link.post(f3net::packDeal(d));
+    out_.clear();
+}
+
+void FriendItems::closed(f3net::Link& link) {
+    const auto unheard = link.takeUnheard();
+    if (!unheard.empty()) backLoads_ = loads_;
+    for (const std::vector<uint8_t>& m : unheard)
+        if (Deal d; f3net::unpackDeal(m, d)) back_.push_back(std::move(d));
+}
+
+void FriendItems::settle(GameWorld& w) {
+    const std::vector<Deal> all = std::move(back_);
+    back_.clear();
+    if (all.empty() || w.loads() != backLoads_) return;
+    for (const Deal& d : all) {
+        if (d.what == Deal::What::kPutIn || d.what == Deal::What::kDrop) {
+            for (const Goods& g : d.items) put(w.actorHooks(), P, g, true);
+            changed_ = true;
+        } else if (d.what == Deal::What::kGiven) {
+            if (log) log("objetos: no le ha llegado al amigo, vuelve a su sitio");
+            if (w.isItem(d.ref)) w.putBack(d.ref, d.items[0].count, d.items[0].condition);
+            else for (const Goods& g : d.items) put(w.actorHooks(), d.ref, g, true);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ el invitado
+
+void FriendItems::ask(uint32_t ref, bool box) {
+    if (side_ != kGuest) return;
+    if (box) return asked_ = ref, send(Deal::What::kOpen, ref);
+    Deal d;
+    d.what = Deal::What::kTake, d.ref = ref;
+    d.items.push_back({world_ ? world_->baseOf(ref) : 0, 1, 1});
+    if (d.items[0].form) send(d);
+}
+
+void FriendItems::takeFrom(uint32_t box, uint32_t form, int n) {
+    if (side_ == kGuest && n > 0) wish_[box].push_back({form, n, 1});
+}
+
+void FriendItems::putIn(uint32_t box, uint32_t form, int n, float condition) {
+    if (side_ != kGuest) return;
+    Deal d;
+    d.what = Deal::What::kPutIn, d.ref = box, d.items.push_back({form, n, condition});
+    send(d);
+    changed_ = true;
+}
+
+void FriendItems::drop(uint32_t form, int n, float condition, uint32_t cell, const float pos[3]) {
+    if (side_ != kGuest) return;
+    Deal d;
+    d.what = Deal::What::kDrop, d.place = cell, d.items.push_back({form, n, condition});
+    std::memcpy(d.pos, pos, sizeof(d.pos));
+    send(d);
+    changed_ = true;
+}
+
+void FriendItems::refuse(bool leaving) {
+    if (leaving && tell) tell(help_text::kNotHere);
+    else refused_ = true;  // con todo el contenedor a la vez, se dice una vez
+}
+
+void FriendItems::toPlayer(GameWorld& w, const Deal& d) {
+    for (const Goods& g : d.items) {
+        put(w.actorHooks(), P, g, w.hookMenuOpen());
+        if (w.crimeListener && d.ref < kPlaced) w.crimeListener->tookFromFriend(d.ref);
+    }
+    changed_ = true;
+}
+
+void FriendItems::asGuest(GameWorld& w, const Deal& d) {
+    switch (d.what) {
+        case Deal::What::kGiven: return toPlayer(w, d);
+        case Deal::What::kGone:
+            if (w.isItem(d.ref)) w.liftUp(d.ref);
+            return;
+        case Deal::What::kPlaced: w.putDown(d.ref, d.items[0].form, d.items[0].count, d.items[0].condition, d.place, d.pos); return;
+        case Deal::What::kNo:
+            if (asked_ == d.ref) asked_ = 0;
+            if (d.why == Deal::Why::kGone && w.isItem(d.ref)) w.liftUp(d.ref);
+            else if (d.why == Deal::Why::kLocked && tell) tell("Locked");
+            else if (d.why == Deal::Why::kNotYours) refused_ = true;
+            return;
+        case Deal::What::kInside: {
+            inside_.insert(inside_.end(), d.items.begin(), d.items.end());
+            if (d.more) return;
+            // Solo lo que cambia: el menú puede estar abierto
+            ActorHooks& a = w.actorHooks();
+            for (uint32_t form : a.itemsOf(d.ref))
+                if (std::none_of(inside_.begin(), inside_.end(), [&](const Goods& g) { return g.form == form; }))
+                    a.removeItem(d.ref, form, a.itemCount(d.ref, form), true);
+            for (const Goods& g : inside_) {
+                const int have = a.itemCount(d.ref, g.form);
+                if (have > g.count) a.removeItem(d.ref, g.form, have - g.count, true);
+                else if (have < g.count) a.addItem(d.ref, g.form, g.count - have, true);
+                a.setItemCondition(d.ref, g.form, g.condition);
+            }
+            inside_.clear();
+            if (asked_ == d.ref) asked_ = 0, w.openBox(d.ref);
+            return;
+        }
+        default: return;
+    }
+}
+
+// ------------------------------------------------------------------ el anfitrión
+
+void FriendItems::gone(uint32_t ref) {
+    if (side_ == kHost) send(Deal::What::kGone, ref);
+}
+
+void FriendItems::placed(uint32_t ref) {
+    if (side_ != kHost || !world_) return;
+    Deal d;
+    Goods g;
+    if (!world_->lying(ref, g.form, g.count, g.condition) || !world_->refPos(ref, d.pos)) return;
+    d.what = Deal::What::kPlaced, d.ref = ref, d.place = world_->refCell(ref), d.items.push_back(g);
+    send(d);
+}
+
+void FriendItems::boxChanged(uint32_t box) {
+    if (side_ == kHost && box == shown_) boxNews_ = true;
+}
+
+void FriendItems::showInside(GameWorld& w, uint32_t box) {
+    shown_ = box;
+    ActorHooks& a = w.actorHooks();
+    Deal d;
+    d.what = Deal::What::kInside, d.ref = box;
+    for (uint32_t form : a.itemsOf(box)) {
+        if (d.items.size() == f3net::kMaxDealItems) d.more = true, send(d), d.more = false, d.items.clear();
+        if (const int n = a.itemCount(box, form); n > 0) d.items.push_back({form, std::min(n, f3net::kMaxGoods), a.itemCondition(box, form)});
+    }
+    send(d);
+}
+
+void FriendItems::asHost(GameWorld& w, const Deal& d) {
+    using W = GameWorld::Lend;
+    ActorHooks& a = w.actorHooks();
+    const W kind = w.lendKind(d.ref);
+    switch (d.what) {
+        case Deal::What::kTake: {
+            Deal give;
+            Goods g;
+            if (!w.lying(d.ref, g.form, g.count, g.condition) || g.form != d.items[0].form) return send(Deal::What::kNo, d.ref, Deal::Why::kGone);
+            if (!w.mayLend(d.ref)) return send(Deal::What::kNo, d.ref, Deal::Why::kNotYours);
+            w.liftUp(d.ref);
+            give.what = Deal::What::kGiven, give.ref = d.ref, give.items.push_back(g);
+            return send(give);
+        }
+        case Deal::What::kOpen:
+        case Deal::What::kTakeFrom: {
+            if (kind != W::kBox) return send(Deal::What::kNo, d.ref, Deal::Why::kGone);
+            if (w.boxLocked(d.ref)) return send(Deal::What::kNo, d.ref, Deal::Why::kLocked);
+            Deal give;
+            give.what = Deal::What::kGiven, give.ref = d.ref;
+            for (Goods g : d.items) {
+                if (!w.lendable(g.form)) { send(Deal::What::kNo, d.ref, Deal::Why::kNotYours); continue; }
+                g.count = std::min(g.count, a.itemCount(d.ref, g.form));
+                if (g.count <= 0) continue;  // se ha adelantado el anfitrión
+                g.condition = a.itemCondition(d.ref, g.form);
+                a.removeItem(d.ref, g.form, g.count, true);
+                give.items.push_back(g);
+            }
+            if (!give.items.empty()) send(give);
+            return showInside(w, d.ref);
+        }
+        case Deal::What::kPutIn:
+            // Si el contenedor ya no está, a los pies del anfitrión: no se pierde nada
+            for (const Goods& g : d.items)
+                if (kind == W::kBox) put(a, d.ref, g, true);
+                else if (float at[3]; w.refPos(P, at)) w.putDown(0, g.form, g.count, g.condition, w.playerCellId(), at);
+            if (d.ref == shown_) boxNews_ = true;
+            return;
+        case Deal::What::kDrop:
+            for (const Goods& g : d.items)
+                if (float at[3]; !w.putDown(0, g.form, g.count, g.condition, d.place, d.pos) && w.refPos(P, at)) w.putDown(0, g.form, g.count, g.condition, w.playerCellId(), at);
+            return;
+        default: return;
+    }
+}
+
+}  // namespace f3

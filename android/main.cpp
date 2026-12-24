@@ -3135,7 +3135,7 @@ void initHelp(App& app) {
     app.help.tell = [&app](const std::string& s) { app.game.notify(s); };
     app.help.changed = [&app] { if (app.character) app.character->menus().friendsChanged(); };
     f3::FriendVisit& v = app.help.visit();
-    v.leaving = [&app](const std::vector<uint8_t>&) { app.game.saveAlone(); };
+    v.keep = [&app](const std::vector<uint8_t>& mine) { app.game.saveAlone(mine); };
     v.loaded = [&app] { app.game.worldChanged(); };
     v.beside = [&app](const f3net::Pose& host) { goBeside(app, host); };
 }
