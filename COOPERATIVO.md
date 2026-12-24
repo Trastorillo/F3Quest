@@ -125,11 +125,50 @@ se añaden solo dos opciones a menús que ya existen, con su mismo aspecto y en 
 - **Quien invita: menú de pausa.** Una línea más, `INVITE A FRIEND`, junto a `SAVE GAME` y `SETTINGS`. Al elegirla, sale el
   código en un mensaje de los de siempre. Con un amigo dentro, la línea pasa a `END CO-OP`.
 - **Quien entra: menú de inicio.** Una opción más, `Join`, debajo de `Load`. Pide el código con el teclado que ya se usa
-  para el nombre del personaje y entra con su última partida.
+  para el nombre del personaje. Con la baliza, las dos opciones quedan solo para emparejar las gafas (más abajo).
 - **Avisos** con el estilo de los del juego: «Your friend has joined», «Connection lost».
 
 El teclado del nombre está hoy dentro de `android/game_vr.cpp` y sale con la partida en marcha: hay que sacarlo de ahí para
 usarlo desde el menú de inicio. El menú de pausa para el mundo, así que el código tiene que seguir valiendo al cerrarlo.
+
+### La baliza de emergencia (idea de Trasto, 24 de diciembre de 2026)
+
+Cada uno juega **su** partida. Uno pone una baliza; al otro le aparece una señal en la radio del Pip-Boy; al sintonizarla,
+la brújula y el mapa apuntan a donde está el amigo, y al llegar allí pasa a su partida. Encaja con el juego: Fallout 3 ya
+tiene señales de socorro por radio («Vault 101 Emergency Frequency», «Ranger Emergency Frequency») **[C]**.
+
+Lo que sigue es la propuesta para llevarla a cabo:
+
+1. **Emparejar, una sola vez.** Para oír la señal, las gafas tienen que saber quién es el amigo. En la misma wifi se
+   encuentran solas; entre dos casas, `INVITE A FRIEND` da el código y `Join` lo escribe, y ya se recuerda. Las dos
+   opciones aprobadas se quedan, pero solo para esto.
+2. **Poner la baliza.** Las gafas de quien pide ayuda avisan de su sitio: mundo o celda, y posición. Son unos pocos bytes.
+3. **La señal.** Sale una emisora más en la radio del Pip-Boy, con el nombre del personaje. Se oye en todo el mapa que
+   comparten, con más señal cuanto más cerca; si dependiera del alcance, casi nunca se detectaría. Hay sonidos de socorro
+   en los datos del jugador (`VOCRadioDistressSignal01` a `03`) **[C]**; falta oírlos **[S]**.
+4. **La flecha.** Solo con la emisora sintonizada. El original no la pone en las emisoras: es un añadido nuestro.
+5. **Llegar y responder.** En la partida de quien ayuda aparece la baliza en ese punto. Se pasa al **activarla**, no al
+   acercarse, para que nadie cambie de partida sin querer. Si el amigo está en un interior, sale junto a la puerta de la
+   calle: en la otra partida puede estar cerrada, o ser de una misión aún no hecha.
+6. **Volver.** Al irse, o si el otro quita la baliza, se vuelve a la partida propia, al mismo sitio.
+
+**Qué hay ya en el motor [C].** Las emisoras, con su nombre y su señal (`stations`, `signalOf`), pero salen todas del ESM:
+hay que admitir una que venga de la red. `pointAt` ya señala un punto de otro sitio y busca el camino puerta a puerta, y la
+brújula y el mapa ya pintan marcas.
+
+**¿Hace falta pantalla de carga?** Sí, al menos en la primera versión, y solo para quien acude; quien pidió ayuda sigue
+jugando. El terreno y los edificios son los mismos, pero la partida no: en una un personaje está muerto, una puerta abierta
+o Megatón destruida, y son otras la hora y las misiones. Hay que guardar la partida propia, recibir lo que cambia en la del
+amigo (unos 25 KB) y ponerlo todo.
+
+- **En la calle:** la pantalla de carga del juego, como al cargar una partida. Si los dos están en el mismo mundo exterior, el
+  terreno ya está cargado y más adelante podría bastar un fundido a negro. No se ha medido cuánto tardaría **[S]**.
+- **En un interior:** la rueda sobre negro, como al cruzar una puerta.
+
+**Límites:** no hay señal si uno está en un mapa que no comparte con el otro (The Pitt, Point Lookout...) ni durante la
+infancia. La foto del mundo no se puede sacar con un menú o un diálogo abiertos (`canSave`): se espera a que se cierre.
+Entre dos casas, las gafas preguntan al servidor de vez en cuando si hay baliza; hay que contar esas consultas en el plan
+gratuito **[S]**.
 
 ## 4. Diseño: el anfitrión manda
 
@@ -375,7 +414,7 @@ Cada fase se prueba y se para. `src/net/` sería una carpeta nueva.
 |---|---|---|---|
 | **1. Verse** | Misma wifi, misma celda interior, sin partida. Cuerpo, cabeza, manos y movimiento del otro. Sin bibliotecas nuevas | Nuevos: `src/net/link.*`, `src/net/protocol.*`, `android/remote_player.*`, `tools/f3red.cpp`. Enganches: `android/main.cpp` (cuerpo), `src/world/player_body.*` (con cabeza), `SetupActivity.java`, `CMakeLists.txt`, `android/CMakeLists.txt` | Dos gafas 10 min en `Vault101d` sin cortes, a 72 fps y con movimiento suave |
 | **2. Entre dos casas** | Lo mismo por Internet, con código de sala, reconexión y comprobación de copias | `third_party/libdatachannel*`, `src/net/link_rtc.*`, `servidor/` (encuentro), `AndroidManifest.xml`, `src/data/esm.*` (huella) | Dos casas, una vez en directo y otra obligando a retransmitir |
-| **3. En la partida del amigo** | Entrar en el mundo del anfitrión: personajes, puertas, objetos, voces, subtítulos, cambio de celda. El invitado mira y anda | `src/net/replica.*`, `src/world/game_world.*`, `savegame.*`, `world_sim.cpp`, `companions.cpp`, `android/game_vr.*`, `extra_refs.*`, `main.cpp`; las dos opciones: `src/world/player_menus.cpp`, `android/title_menu_vr.*` | Una hora por Megatón y el Yermo; la partida del anfitrión no lleva rastro del invitado |
+| **3. En la partida del amigo** | Entrar en el mundo del anfitrión: personajes, puertas, objetos, voces, subtítulos, cambio de celda. El invitado mira y anda. Se entra con la baliza | `src/net/replica.*`, `src/world/game_world.*`, `savegame.*`, `world_sim.cpp`, `companions.cpp`, `android/game_vr.*`, `extra_refs.*`, `main.cpp`; baliza y opciones: `world_player.cpp`, `compass.cpp`, `player_menus.cpp`, `android/title_menu_vr.*` | Una hora por Megatón y el Yermo; la partida del anfitrión no lleva rastro del invitado |
 | **4. Pelear juntos** | Armas, daño, muerte, botín y experiencia. Vuelta a casa con lo ganado | `src/world/combat*.cpp`, `detection.cpp`, `character*.cpp`, `world_player.cpp`, `savegame.cpp`, `android/combat_vr.*` | Limpiar un interior entre dos; cortar la red a mitad y no perder nada |
 | **5. Lo demás** | Voz propia, V.A.T.S. del invitado, sigilo, comerciar | `src/audio/mixer.*`, `android/audio_android.*`, `combat_vats.cpp`, `pipboy.*` | Según se decida |
 
@@ -418,7 +457,10 @@ ve más que un APK, y eso conviene tenerlo presente.
 5. **¿El invitado ocupa el hueco del compañero o va además de él?** *Propuesta: va además; Dogmeat y los demás siguen.*
 6. **Si muere el invitado:** ¿vuelve junto al anfitrión al momento, o al acabar la pelea? *Propuesta: al acabar la pelea.*
 7. **Invitar: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Con `INVITE A FRIEND` en la
-   pausa y `Join` en el menú de inicio (apartado 3), en la fase 3.
+   pausa y `Join` en el menú de inicio (apartado 3), en la fase 3. Para pedir ayuda, **baliza y señal de radio** (idea
+   suya). Queda por decidir **cómo se pone la baliza**: *propuesta, una línea en el menú de pausa*. Alternativa: un objeto
+   del inventario que se deja en el suelo con la mano. El juego base no trae ninguna baliza así: habría que reutilizar
+   otro objeto suyo, como el Sensor Module.
 8. **Cuenta de servidor (fase 2):** ¿Cloudflare o un servidor alquilado? La cuenta la tiene que crear Trasto.
 9. **Pruebas: resuelto.** Trasto tiene dos gafas con su copia del juego (24 de diciembre de 2026).
 
