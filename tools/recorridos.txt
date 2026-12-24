@@ -1,0 +1,896 @@
+# Recorridos de "f3info recorridos" (tools/f3recorridos.cpp): solo EditorID y números, sin textos del juego.
+#   ruta MISION nombre            cada una empieza en la misma partida, recién salido del Refugio
+#   ir Ref [s]                    el jugador va a donde está       entrar Disparador
+#   hablar Ref frase...           habla hasta oír una: un tema, una INFO (0x...) o lo que hace su guion (SetStage_MS10_20);
+#                                 varias: cualquiera de ellas; con + entre medias, una detrás de otra
+#   seguir Ref [s] [Dueño.variable n]   va a su lado hasta que pasen s segundos o la variable valga n
+#   usar Ref [botón...]           la activa y pulsa esos botones (0, 1...) en los menús que salgan
+#   matar Ref | dar Objeto n | quitar Objeto n | esperar s | horas h | hora h | etapa Mision n
+#   var Dueño.variable n          la pone                          es Dueño.variable n [s]   la comprueba (espera hasta s)
+#   hecha, nohecha, objetivo (cumplido), visible, oculto Mision n [s] | completa, corre, parada Mision
+#   tiene, notiene Objeto n | activo, inactivo, muerto, vivo, abierta, cerrada, aqui Ref
+#   karma, xp, chapas n           lo ganado desde el principio     fn Funcion sobre|- argumentos
+
+ruta MS10 savia: Birch quiere que siga vivo
+ ir MS10MapleRef 40
+ hablar MS10BirchRef MS10BirchStartCT09
+ seguir MS10BirchRef 240 MS10.BirchEscort 4
+ es MS10.BirchEscort 4 5
+ hablar MS10BirchRef MS10BirchCTCeremony01
+ es MS10.CeremonyGo 2 120
+ usar MS10BowlRef 0
+ hecha MS10 5 120
+ objetivo MS10 5
+ entrar HaroldTalkTriggerRef
+ hablar HaroldRef SetStage_MS10_10
+ hecha MS10 10
+ abierta OasisDoorFromHaroldToOasis
+ entrar 0xBF1FB
+ es MS10.BirchArgueGreet 1 120
+ hablar MS10BirchRef MS10BirchPostCT07 MS10BirchPostCT08
+ es MS10.LaurelArgueGreet 1 60
+ hablar MS10LaurelRef SetStage_MS10_20
+ hecha MS10 20
+ usar MS10HaroldsHeartRef 1
+ hecha MS10 30
+ objetivo MS10 20
+ oculto MS10 30
+ hablar MS10BirchRef SetStage_MS10_100
+ completa MS10
+ parada MS10
+ corre MS10Fin
+ xp 300
+
+ruta MS10 ungüento: Laurel quiere que crezca
+ ir MS10MapleRef 40
+ hablar MS10BirchRef MS10BirchStartCT09
+ seguir MS10BirchRef 240 MS10.BirchEscort 4
+ es MS10.BirchEscort 4 5
+ hablar MS10BirchRef MS10BirchCTCeremony01
+ es MS10.CeremonyGo 2 120
+ usar MS10BowlRef 0
+ hecha MS10 5 120
+ objetivo MS10 5
+ entrar HaroldTalkTriggerRef
+ hablar HaroldRef SetStage_MS10_10
+ hecha MS10 10
+ abierta OasisDoorFromHaroldToOasis
+ entrar 0xBF1FB
+ es MS10.BirchArgueGreet 1 120
+ hablar MS10BirchRef MS10BirchPostCT07 MS10BirchPostCT08
+ es MS10.LaurelArgueGreet 1 60
+ hablar MS10LaurelRef SetStage_MS10_20
+ hecha MS10 20
+ usar MS10HaroldsHeartRef 2
+ hecha MS10 35
+ objetivo MS10 30
+ oculto MS10 20
+ hablar MS10LaurelRef SetStage_MS10_100
+ completa MS10
+ corre MS10Fin
+ xp 300
+
+ruta MS10 matarlo como él pide
+ ir MS10MapleRef 40
+ hablar MS10BirchRef MS10BirchStartCT09
+ seguir MS10BirchRef 240 MS10.BirchEscort 4
+ es MS10.BirchEscort 4 5
+ hablar MS10BirchRef MS10BirchCTCeremony01
+ es MS10.CeremonyGo 2 120
+ usar MS10BowlRef 0
+ hecha MS10 5 120
+ objetivo MS10 5
+ entrar HaroldTalkTriggerRef
+ hablar HaroldRef SetStage_MS10_10
+ hecha MS10 10
+ abierta OasisDoorFromHaroldToOasis
+ entrar 0xBF1FB
+ es MS10.BirchArgueGreet 1 120
+ hablar MS10BirchRef MS10BirchPostCT07 MS10BirchPostCT08
+ es MS10.LaurelArgueGreet 1 60
+ hablar MS10LaurelRef SetStage_MS10_20
+ hecha MS10 20
+ usar MS10HaroldsHeartRef 0
+ hecha MS10 40
+ activo MS10HaroldDeadRef
+ inactivo HaroldRef
+ hablar MS10BirchRef SetStage_MS10_100
+ completa MS10
+ xp 300
+
+ruta MS10 prenderle fuego
+ ir MS10MapleRef 40
+ hablar MS10BirchRef MS10BirchStartCT09
+ seguir MS10BirchRef 240 MS10.BirchEscort 4
+ es MS10.BirchEscort 4 5
+ hablar MS10BirchRef MS10BirchCTCeremony01
+ es MS10.CeremonyGo 2 120
+ usar MS10BowlRef 0
+ hecha MS10 5 120
+ objetivo MS10 5
+ entrar HaroldTalkTriggerRef
+ hablar HaroldRef SetStage_MS10_10
+ hecha MS10 10
+ abierta OasisDoorFromHaroldToOasis
+ entrar 0xBF1FB
+ golpear HaroldRef WeapFlamer
+ var MS10.OasisHostile 1
+ es MS10.InFlames 3 60
+ hecha MS10 100
+ completa MS10
+ karma -200
+
+ruta MS01 rescatar a los dos y enseñarles a disparar
+ hablar BigTownSentryRef SetStage_MS01_10
+ hablar KimbaRef SetStage_MS01_20
+ fn Unlock MS01RedJailCellDoorREF
+ hablar RedRef SetStage_MS01_30
+ hablar ShortyRef SetStage_MS01_45
+ ir BigtownCenterMARKER
+ hecha MS01 80 120
+ hecha MS01 90 120
+ fn SetAV jugador 41 80
+ hablar RedRef SetStage_MS01_50 + SetStage_MS01_60
+ corre MS01
+
+ruta MS02 retirar a los dos
+ hablar UncleRoeRef MS02Greeting2a
+ hecha MS02 20
+ ir xMS02BattleCenter
+ es MS02.battle 3 240
+ ir MoiraBrownREF 20
+ es MS02.MechanistEscaped 1 60
+ es MS02.AntAgonizerEscaped 1 60
+ hablar MechanistRef MS02Retire
+ hecha MS02 85
+ hecha MS02 100
+ var MS02.AntAgonizerName 1
+ hablar AntAgonizerRef MS02Retire + MS02RetireYes
+ hecha MS02 80
+ hecha MS02 120
+ hablar UncleRoeRef SetStage_MS02_200
+ completa MS02
+ tiene MS02SuitMechanist
+ chapas 600
+ karma 200
+ xp 300
+
+ruta MS02 matar a los dos
+ hablar UncleRoeRef MS02Greeting2b
+ matar MechanistRef
+ hecha MS02 95
+ matar AntAgonizerRef
+ hecha MS02 90
+ hecha MS02 120
+ hablar UncleRoeRef SetStage_MS02_200
+ completa MS02
+ chapas 400
+
+ruta MS03 la guía entera, con los extras
+ hablar MoiraBrownREF SetStage_MS03_5
+ hablar MoiraBrownREF 0xB1825 0x4BA3C
+ visible MS03 10
+ ir 0x4BDAF
+ var MS03.MS03a1 3
+ hablar MoiraBrownREF SetStage_MS03_14
+ hablar MoiraBrownREF MS03TaskAccept2
+ fn SetAV jugador 54 650
+ es MS03.MS03a2 3 60
+ hablar MoiraBrownREF SetStage_MS03_24
+ hecha MS03 25 60
+ hablar MoiraBrownREF MS03TaskAccept3
+ usar MS03MerryGoRoundREF
+ es MS03.MS03a3 2 30
+ hablar MoiraBrownREF SetStage_MS03_30
+ hecha MS03 38
+ hablar MoiraBrownREF MS03TaskSetDone
+ es MS03.MS03a 4
+ hablar MoiraBrownREF MS03TaskAccept1
+ var MS03.MS03b1 3
+ hablar MoiraBrownREF SetStage_MS03_44
+ hablar MoiraBrownREF MS03TaskAccept2
+ var MS03.MS03b2 2
+ hablar MoiraBrownREF SetStage_MS03_54
+ hablar MoiraBrownREF MS03TaskAccept3
+ fn DamageAV jugador 16 150
+ es MS03.MS03b3 2 60
+ hablar MoiraBrownREF SetStage_MS03_60
+ hecha MS03 61 60
+ hecha MS03 68
+ hablar MoiraBrownREF MS03TaskSetDone
+ hablar MoiraBrownREF MS03TaskAccept1
+ var MS03.MS03c1 3
+ hablar MoiraBrownREF SetStage_MS03_74
+ hablar MoiraBrownREF MS03TaskAccept2
+ var MS03.MS03c2 3
+ hablar MoiraBrownREF SetStage_MS03_84
+ hablar MoiraBrownREF MS03TaskAccept3
+ dar MS03LibraryCatalogueHolotape 1
+ dar MS03LibraryArchivesHolotape 1
+ hablar MoiraBrownREF SetStage_MS03_94
+ hablar MoiraBrownREF MS03TaskSetDone
+ hecha MS03 250
+ completa MS03
+ parada MS03
+
+ruta MS03 convencerla de dejarlo
+ hablar MoiraBrownREF SetStage_MS03_5
+ hablar MoiraBrownREF SetStage_MS03_215
+ completa MS03
+ karma -50
+ xp 300
+
+ruta MS03 muere quien la encarga
+ hablar MoiraBrownREF SetStage_MS03_5
+ matar MoiraBrownREF
+ hecha MS03 210
+ parada MS03
+
+ruta MS04 Lesko vivo y Bryan con Vera
+ hablar BryanWilksRef SetStage_MS04_10
+ visible MS04 10
+ ir FredWilksRef 5
+ hecha MS04 20 30
+ hablar BryanWilksRef SetStage_MS04_30
+ hablar DocLeskoRef SetStage_MS04_40
+ matar MS04NestGuard01
+ matar MS04NestGuard02
+ matar MS04NestGuard03
+ matar MS04NestGuard04
+ matar MS04NestGuard05
+ hecha MS04 45 30
+ ir MS04ChamberMarker
+ es MS04.ChamberMarked 1
+ hablar DocLeskoRef SetStage_MS04_50
+ hablar BryanWilksRef SetStage_MS04_60
+ hablar VeraWeatherlyRef 0x3BC7F
+ es MS04.OkayVera 1
+ hablar BryanWilksRef MS04AdoptionTLBryanYesVera
+ completa MS04
+ xp 300
+
+ruta MS04 matar a la reina
+ hablar BryanWilksRef SetStage_MS04_10
+ ir FredWilksRef 5
+ hecha MS04 20 30
+ hablar BryanWilksRef SetStage_MS04_30
+ matar DocLeskoRef
+ matar MS04QueenRef
+ hecha MS04 50 30
+ muerto MS04Ant01Ref
+ hablar BryanWilksRef SetStage_MS04_60 SetStage_MS04_100
+ hecha MS04 60
+
+ruta MS05 vendérselas a Sierra
+ hablar SierraRef SetStage_MS05_10
+ seguir SierraRef 60
+ hecha MS05 15 60
+ hablar SierraRef SetStage_MS05_20
+ activo RonaldLarenRef
+ dar MS05NukaColaQtm 30
+ hablar SierraRef MS05TLNukaCola
+ hecha MS05 100 30
+ completa MS05
+ chapas 1200
+ xp 300
+
+ruta MS05 muere Sierra
+ hablar SierraRef SetStage_MS05_10
+ matar SierraRef
+ hecha MS05 250
+ parada MS05
+
+ruta MS06 ayudar a los esclavos huidos
+ usar TempleUnionGateBell
+ hablar HannibalHamlinRef MS06Agree + SetStage_MS06_15
+ hablar CalebSmithRef SetStage_MS06_5
+ dar MS06Poster 1
+ hablar CalebSmithRef SetStage_MS06_25
+ matar LeroyWalkerRef
+ matar MS06Slaver01Ref
+ matar MS06Slaver02Ref
+ matar MS06Slaver03Ref
+ matar MS06Slaver04Ref
+ matar MS06Slaver05Ref
+ matar MS06Slaver06Ref
+ matar MS06Slaver07Ref
+ es MS06.SlaversDead 99 30
+ es MS06.Supermutants 1 20
+ hablar HannibalHamlinRef GREETING
+ es MS06.Journey 2 120
+ horas 24
+ ir MS06ArriveMarker 60
+ hecha MS06 100 60
+ completa MS06
+ karma 1200
+ xp 300
+
+ruta MS06 traicionarlos
+ dar MS06Pennies 1
+ hablar LeroyWalkerRef MS06YesPennies MS06FindSlaves
+ matar HannibalHamlinRef
+ hablar LeroyWalkerRef MS06HamlinDead
+ completa MS06
+ karma -500
+ xp 300
+
+ruta MS05 vendérselas a Ronald
+ hablar SierraRef SetStage_MS05_10
+ seguir SierraRef 60
+ hecha MS05 15 60
+ hablar SierraRef SetStage_MS05_20
+ activo RonaldLarenRef
+ hablar RonaldLarenRef GREETING
+ dar MS05NukaColaQtm 30
+ hablar RonaldLarenRef MS05TLNukaCola
+ hecha MS05 100 30
+ completa MS05
+ xp 300
+
+ruta MS08 decirle a Harkness quién es
+ hablar ZimmerRef SetStage_MS08_10
+ hablar DoctorPrestonRef MS08MedicalClue1 MS08MedicalClue2 MS08MedicalClue3 MS08MedicalClue4
+ hablar DoctorBarrowsRef MS08MedicalClue1 MS08MedicalClue2 MS08MedicalClue3 MS08MedicalClue4
+ hablar DocChurchRef MS08MedicalClue1 MS08MedicalClue2 MS08MedicalClue3 MS08MedicalClue4
+ usar PinkertonTerminalRef
+ etapa MS08 20
+ hablar PinkertonRef SetStage_MS08_100
+ visible MS08 100
+ hablar HarknessRef MS08HarknessEnd2 MS08HarknessEnd1c MS08HarknessEnd3b
+ completa MS08
+
+ruta MS08 entregarlo a Zimmer
+ hablar ZimmerRef SetStage_MS08_10
+ hablar DoctorPrestonRef MS08MedicalClue1 MS08MedicalClue2 MS08MedicalClue3 MS08MedicalClue4
+ hablar DoctorBarrowsRef MS08MedicalClue1 MS08MedicalClue2 MS08MedicalClue3 MS08MedicalClue4
+ hablar DocChurchRef MS08MedicalClue1 MS08MedicalClue2 MS08MedicalClue3 MS08MedicalClue4
+ usar PinkertonTerminalRef
+ etapa MS08 20
+ hablar PinkertonRef SetStage_MS08_100
+ hablar ZimmerRef MS08AndroidFound
+ completa MS08
+ karma -200
+ xp 300
+
+ruta MS08 mentir con la pieza del ferrocarril
+ hablar ZimmerRef SetStage_MS08_10
+ hablar DoctorPrestonRef MS08MedicalClue1 MS08MedicalClue2 MS08MedicalClue3 MS08MedicalClue4
+ hablar DoctorBarrowsRef MS08MedicalClue1 MS08MedicalClue2 MS08MedicalClue3 MS08MedicalClue4
+ hablar DocChurchRef MS08MedicalClue1 MS08MedicalClue2 MS08MedicalClue3 MS08MedicalClue4
+ hecha MS08 4 30
+ activo VictoriaWattsRef
+ hablar VictoriaWattsRef SetStage_MS08_15
+ tiene MS08AndroidComponent
+ hablar ZimmerRef MS08AndroidDeadLieZimmer
+ completa MS08
+
+ruta MS09 la carta y el acuerdo con la familia
+ hablar LucyWestRef SetStage_MS09_10
+ tiene MS09SealedEnvelope
+ hablar EvanKingRef SetStage_MS09_20
+ hecha MS09 20
+ var MS09.TalkedtoWest 1
+ var MS09.TalkedtoSchenzy 1
+ var MS09.TalkedtoEwers 1
+ hecha MS09 25 30
+ visible MS09 20
+ var MS09.BodyBeenExam 1
+ hablar EvanKingRef SetStage_MS09_30
+ objetivo MS09 25
+ activo ArefuIanWestRef
+ hablar FamRobertRef GREETING
+ var MS09.FoundFamily 1
+ hecha MS09 40 30
+ hablar ArefuIanWestRef SetStage_MS09_50
+ hablar FamVanceRef SetStage_MS09_60
+ hablar EvanKingRef SetStage_MS09_100
+ completa MS09
+ karma 300
+ xp 300
+
+ruta MS09 muere uno de Arefu
+ hablar LucyWestRef SetStage_MS09_10
+ matar EvanKingRef
+ hecha MS09 150
+
+ruta MS11 desarmar la bomba
+ hablar LucasSimmsRef SetStage_MS11_10
+ fn SetAV jugador 35 50
+ usar MegatonBombRef 1
+ hecha MS11 30
+ hablar LucasSimmsRef SetStage_MS11_210
+ completa MS11
+ xp 300
+
+ruta MS11 volar Megatón
+ hablar MisterBurkeRef SetStage_MS11_15
+ tiene FusionPulseCharge
+ fn SetAV jugador 35 50
+ usar MegatonBombRef 2
+ hecha MS11 40
+ ir MisterBurkeRef 5
+ hablar MisterBurkeRef SetStage_MS11_50
+ usar MS11DetonatorRef
+ esperar 5
+ usar MS11DetonatorRef
+ hecha MS11 60 120
+ muerto LucasSimmsRef
+ hablar MisterBurkeRef SetStage_MS11_200
+ completa MS11
+ chapas 1000
+ xp 300
+
+ruta MS11 delatar a Burke
+ hablar MisterBurkeRef SetStage_MS11_15
+ hablar LucasSimmsRef MS11BombChoiceTattleTail + MS11BombChoiceTattleTail2
+ ir MisterBurkeRef 60
+ muerto LucasSimmsRef 60
+ vivo MisterBurkeRef
+ ir MegatonBombRef 20
+ matar MisterBurkeRef
+
+ruta MS12 echar a los gules
+ hablar ChiefGustavoRef SetStage_MS12_10
+ es MS12.gustavoReward 700 10
+ matar RoyPhillipsRef
+ matar BessieLynnRef
+ matar MichaelMastersRef
+ hecha MS12 20
+ es MS12.gustavoReward 700 10
+ hablar ChiefGustavoRef SetStage_MS12_200
+ completa MS12
+ chapas 700
+ xp 300
+
+ruta MS12 abrirles la puerta
+ ir MS12FollowerEscapeHatchExteriorRef 5
+ ir MS12ArgumentTriggerRef 120
+ es RoyPhillipsRef.argumentStage 7 120
+ ir MoiraBrownREF 60
+ horas 24
+ esperar 60
+ hablar RoyPhillipsRef SetStage_MS12_100
+ visible MS12 100
+ var MS12.FeralsReleased 1
+ hablar RoyPhillipsRef SetStage_MS12_200
+ completa MS12
+ tiene MS12GhoulMask
+
+ruta MS13 traer a los cuatro
+ hablar GrouseRef SetStage_MS13_1
+ tiene WeapMesmetron
+ var MS13.SusanArrived 1
+ hablar GrouseRef SetStage_MS13_20
+ hecha MS13 25
+ var MS13.RedArrived 1
+ hablar GrouseRef SetStage_MS13_30
+ var MS13.FlakArrived 1
+ hablar GrouseRef SetStage_MS13_40
+ corre MS13
+ var MS13.ArkansasArrived 1
+ hablar GrouseRef SetStage_MS13_10
+ hecha MS13 200
+ completa MS13
+ chapas 1000
+ xp 300
+
+ruta MS13 mueren los cuatro
+ hablar GrouseRef SetStage_MS13_1
+ matar SusanLancasterRef
+ matar RedRef
+ matar FlakRef
+ matar ArkansasRef
+ hecha MS13 250
+
+ruta MS13 muere quien la encarga
+ hablar GrouseRef SetStage_MS13_1
+ matar GrouseRef
+ hecha MS13 240
+
+ruta MS12 el interfono de la entrada
+ ir ChiefGustavoRef 40
+ ir 0x1F4A5 30
+ hablar 0x1F4A5 TPIntercomTenpenny TPIntercomLook TPIntercomGhoul
+
+ruta MS14 acertar en la cabeza y cobrar
+ hablar MisterCrowleyRef SetStage_MS14_10
+ tiene WeapSniperRifle
+ matar DukovRef
+ matar TedStrayerRef
+ matar DaveRef
+ dar MS14DukovsKey 1
+ dar MS14TedsKey 1
+ dar MS14DavesKey 1
+ hablar MisterCrowleyRef SetStage_MS14_100
+ completa MS14
+ xp 300
+
+ruta MS14 quedarse la armadura
+ hablar MisterCrowleyRef SetStage_MS14_10
+ dar ArmorPowerT51b 1
+ completa MS14
+ xp 300
+
+ruta MS14 muere quien la encarga
+ hablar MisterCrowleyRef SetStage_MS14_10
+ matar MisterCrowleyRef
+ esperar 10
+
+ruta MS15 el documento de verdad
+ hablar AbrahamWashingtonRef SetStage_MS15_10
+ visible MS15 20
+ dar MS15DeclarationRolled 1
+ etapa MS15 60
+ hablar AbrahamWashingtonRef SetStage_MS15_100
+ completa MS15
+ chapas 400
+ xp 300
+
+ruta MS15 la copia
+ hablar AbrahamWashingtonRef SetStage_MS15_10
+ dar MS15DeclarationRolledForged 1
+ hablar AbrahamWashingtonRef SetStage_MS15_100
+ completa MS15
+ chapas 400
+ xp 300
+
+ruta MS17 el violín para Agatha
+ hablar AgathaRef SetStage_MS17_10
+ corre MS17
+ var MS17.VaultArrival 1
+ dar MS17SoilStrad 1
+ etapa MS17 50
+ visible MS17 50
+ hablar AgathaRef SetStage_MS17_100
+ completa MS17
+ karma 100
+ xp 300
+
+ruta MS17 venderlo
+ hablar AgathaRef SetStage_MS17_10
+ dar MS17SoilStrad 1
+ etapa MS17 50
+ hablar AhzrukhalRef SetStage_MS17_150
+ completa MS17
+ chapas 300
+ xp 300
+
+ruta MS13 el collar lleva a la gente a Paradise Falls
+ hablar GrouseRef SetStage_MS13_1
+ ir SusanLancasterRef 5
+ fn AddItem SusanLancasterRef MS13Collar 1
+ fn EquipItem SusanLancasterRef MS13Collar
+ esperar 10
+ ir GrouseRef 5
+ es MS13.SusanArrived 1 200
+ hablar GrouseRef SetStage_MS13_20
+
+ruta MS16 Amata y el Overseer hacen las paces
+ etapa MS16 0
+ etapa MS16 10
+ ir AmataREF 5
+ etapa MS16 20
+ hablar AmataREF SetStage_MS16_30
+ hablar AmataREF SetStage_MS16_40
+ visible MS16 40
+ fn SetAV jugador 43 100
+ hablar OverseerREF MS16OptionsStopYou3A MS16OptionsStopYou3B
+ hecha MS16 140
+ hablar AmataREF MS16AmataExileA MS16AmataExileB
+ hecha MS16 190
+ ir MS16VaultDoorCloseTrigREF 5
+ hecha MS16 210
+ completa MS16
+
+ruta MS16 matar al Overseer
+ etapa MS16 0
+ etapa MS16 10
+ ir AmataREF 5
+ etapa MS16 20
+ hablar AmataREF SetStage_MS16_30
+ matar OverseerREF
+ hecha MS16 140
+ nohecha MS16 200
+ hablar AmataREF MS16AmataWelcome2A MS16AmataWelcome2B MS16AmataWelcome1C
+ hecha MS16 190
+ ir MS16VaultDoorCloseTrigREF 5
+ completa MS16
+
+ruta MS16 convencer a Amata de dejarlo
+ etapa MS16 0
+ etapa MS16 10
+ ir AmataREF 5
+ etapa MS16 20
+ hablar AmataREF SetStage_MS16_30
+ fn SetAV jugador 43 100
+ hablar AmataREF MS16OptionsStopYou3A MS16OptionsStopYou3B
+ hecha MS16 160
+ hablar OverseerREF MS16OverseerWelcome2A MS16OverseerWelcome2B MS16OverseerWelcome2C
+ hecha MS16 190
+ ir MS16VaultDoorCloseTrigREF 5
+ completa MS16
+
+ruta MS16 sabotear el refugio
+ etapa MS16 0
+ etapa MS16 10
+ ir AmataREF 5
+ etapa MS16 20
+ hablar AmataREF SetStage_MS16_30
+ usar MS16WaterChipTerminalREF
+ etapa MS16 180
+ ir MS16VaultDoorCloseTrigREF 5
+ hecha MS16 240
+ completa MS16
+ xp 300
+ karma -250
+
+ruta MS16 mueren los dos
+ etapa MS16 0
+ etapa MS16 10
+ ir AmataREF 5
+ etapa MS16 20
+ hablar AmataREF SetStage_MS16_30
+ matar AmataREF
+ matar OverseerREF
+ hecha MS16 200
+ parada MS16
+
+ruta MS18 sacar a los tres de la azotea
+ usar ReillyRef
+ es MS18.BarrowsActive 1
+ hablar DoctorBarrowsRef MS18DocBarrowsCT05 MS18DocBarrowsCT02b
+ fn SetAV jugador 37 80
+ usar ReillyRef 0
+ es ReillyRef.WakeComa 1
+ hablar ReillyRef MS18ReillyQuestYes
+ hecha MS18 10
+ ir ButcherRef 10
+ etapa MS18 20
+ hablar ButcherRef SetStage_MS18_30
+ dar FissionBattery 1
+ objetivo MS18 25
+ fn SetAV jugador 39 80
+ usar MS18PanelRef 0
+ hecha MS18 40 200
+ etapa MS18 50
+ hablar ReillyRef SetStage_MS18_100
+ completa MS18
+ xp 300
+ karma 200
+
+ruta MS18 mueren los tres
+ usar ReillyRef
+ es MS18.BarrowsActive 1
+ hablar DoctorBarrowsRef MS18DocBarrowsCT05 MS18DocBarrowsCT02b
+ fn SetAV jugador 37 80
+ usar ReillyRef 0
+ es ReillyRef.WakeComa 1
+ hablar ReillyRef MS18ReillyQuestYes
+ hecha MS18 10
+ ir ButcherRef 10
+ matar ButcherRef
+ matar BrickRef
+ matar DonovanRef
+ hecha MS18 150
+ parada MS18
+
+ruta MS13 el collar, con el jugador lejos
+ hablar GrouseRef SetStage_MS13_1
+ ir SusanLancasterRef 5
+ fn AddItem SusanLancasterRef MS13Collar 1
+ fn EquipItem SusanLancasterRef MS13Collar
+ ir MoiraBrownREF 5
+ es MS13.SusanArrived 1 200
+
+ruta MQ02 la antena y vuelta con Three Dog
+ etapa MQ01 100
+ hablar ThreeDogRef MQ01ThreeDogQuestYes
+ hecha MQ01 200
+ completa MQ01
+ hecha MQ02 10
+ abierta GNR02toDupontCircle01REF
+ ir MQ02MuseumMarker 5
+ hecha MQ02 20
+ objetivo MQ02 10
+ usar MQ02DishRef 0
+ hecha MQ02 30
+ tiene MQ02VirgoIIDish
+ ir 0x4472C 5
+ hecha MQ02 40
+ ir MQ02RelayWithoutDish 5
+ usar MQ02RelayWithoutDish 0
+ hecha MQ02 50
+ notiene MQ02VirgoIIDish
+ activo MQ02DishDoneRef
+ karma 200
+ hablar ThreeDogRef MQ02ThreeDogCT04
+ completa MQ02
+ parada MQ02
+ xp 700
+ hecha MQ03 10
+
+ruta MQ02 con la antena ya cogida
+ etapa MQ01 100
+ usar MQ02DishRef 0
+ tiene MQ02VirgoIIDish
+ hablar ThreeDogRef MQ01ThreeDogQuestHaveDish
+ hecha MQ01 200
+ hecha MQ02 30
+ nohecha MQ02 10
+ ir 0x4472C 5
+ hecha MQ02 40
+ ir MQ02RelayWithoutDish 5
+ usar MQ02RelayWithoutDish 0
+ hecha MQ02 50
+ hablar ThreeDogRef MQ02ThreeDogCT04
+ completa MQ02
+ hecha MQ03 10
+
+ruta MQ02 con el laboratorio ya visitado: paga con armas
+ etapa MQ01 100
+ hablar ThreeDogRef MQ01ThreeDogQuestYes
+ hablar HarknessRef MQ03HarknessFatherDisappeared
+ hablar DoctorLiRef MQ03LiOldLabLocation
+ hecha MQ03 30
+ usar MQ02DishRef 0
+ ir 0x4472C 5
+ hecha MQ02 40
+ ir MQ02RelayWithoutDish 5
+ usar MQ02RelayWithoutDish 0
+ hecha MQ02 50
+ hablar ThreeDogRef MQ02TellMeCache MQ02TellMeCache01 MQ02TellMeCache02 MQ02TellMeCacheAlternate01 MQ02TellMeCacheAlternate02 MQ02TellMeCacheAlternate03
+ completa MQ02
+ tiene MQ02LootStashKey
+
+ruta MQ02 muere Three Dog con la antena a medias
+ etapa MQ01 100
+ hablar ThreeDogRef MQ01ThreeDogQuestYes
+ matar ThreeDogRef
+ hecha MQ02 250
+ parada MQ02
+ corre MQSearch
+ visible MQSearch 10
+
+ruta MQ01 muere Three Dog antes de hablar
+ etapa MQ01 100
+ matar ThreeDogRef
+ hecha MQ01 250
+ parada MQ01
+ corre MQSearch
+ visible MQSearch 10
+
+ruta MQ03 de Rivet City al Refugio 112
+ etapa MQ03 0
+ visible MQ03 10
+ hablar HarknessRef MQ03HarknessLiFather
+ hecha MQ03 20
+ hablar DoctorLiRef MQ03LiOldLabLocation
+ hecha MQ03 30
+ ir MQ05ControlRoomMarker 5
+ hecha MQ03 40
+ usar MQ03Holo21Ref
+ hecha MQ03 50
+ nota MQ03Holo21 60
+ es MQ03.HoloRead 1
+ hecha MQ03 60
+ objetivo MQ03 50
+ hablar MQ03Robobrain01 GREETING
+ es MQ03Robobrain01.GreetOnce 1 60
+ hecha MQ03 65
+ tiene VaultSuit112
+ poner VaultSuit112
+ hecha MQ03 70
+ usar MQ04PlayerPod
+ es MQ04.PlayerInTL 1 60
+ hecha MQ04 5
+
+ruta MQ04 los cuatro juegos de Betty
+ etapa MQ03 70
+ ir MQ04PlayerPod 2
+ poner VaultSuit112
+ usar MQ04PlayerPod
+ es MQ04.PlayerInTL 1 60
+ hecha MQ04 5
+ hablar OldLadyDithersRef GREETING
+ hecha MQ04 10
+ hablar BettyRef MQ04GameNo2 MQ04GameDetailsThatsIt MQ04GameDetailsCrazy MQ04GameDetailsWhosTimmy MQ04GameDetailsWhatKindOfGame
+ hecha MQ04 15
+ golpear TimmyNeusbaumRef
+ golpear TimmyNeusbaumRef
+ golpear TimmyNeusbaumRef
+ hecha MQ04 20 60
+ hablar BettyRef MQ04Betty1QNextTaskAccept MQ04Betty1QNextTaskAcceptMean MQ04Betty1Q1WhatElse MQ04Betty1Q1CantDoThis
+ hecha MQ04 25
+ dar MQ04RollingPin 1
+ matar MarthaSimpsonRef
+ es MQ04.Task2Complete 4
+ quitar MQ04RollingPin 1
+ ir RogerRockwellRef 90
+ hecha MQ04 30 120
+ hablar BettyRef MQ04Betty3NowWhat MQ04Betty3FunWhatsNext MQ04Betty3NeverSeeItComing MQ04Betty3HateItButDoIt
+ hecha MQ04 35
+ usar MQ04ChandelierRef 1
+ ir MQ04ChandelierRef 250
+ hecha MQ04 40 170
+ es MQ04.Task3Complete 3
+ hablar BettyRef MQ04Betty4SlasherSoundsLikeFun MQ04Betty4WhatSlasher MQ04Betty4YouCouldLeave MQ04Betty4DontDeserveThis
+ hecha MQ04 45
+ usar MQ04DoghouseRef 0
+ hecha MQ04 50 30
+ matar MabelHendersonRef
+ matar GeorgeNeusbaumRef
+ matar PatNeusbaumRef
+ matar TimmyNeusbaumRef
+ matar JanetRockwellRef
+ matar RogerRockwellRef
+ matar MarthaSimpsonRef
+ matar BillFosterRef
+ matar OldLadyDithersRef
+ hecha MQ04 60 30
+ hablar BettyRef MQ04BettyDoneLetMeOut MQ04BettyDoneSureWasFun
+ hecha MQ04 70
+ activo MQDadRef
+ usar MQ04ExitDoorActRef
+ hablar MQDadRef MQ04DadLetsGo
+ completa MQ04
+ hecha MQ05 10
+
+ruta MQ04 el patín de Mabel
+ etapa MQ03 70
+ ir MQ04PlayerPod 2
+ poner VaultSuit112
+ usar MQ04PlayerPod
+ es MQ04.PlayerInTL 1 60
+ hecha MQ04 5
+ hablar OldLadyDithersRef GREETING
+ hecha MQ04 10
+ hablar BettyRef MQ04GameNo2 MQ04GameDetailsThatsIt MQ04GameDetailsCrazy MQ04GameDetailsWhosTimmy MQ04GameDetailsWhatKindOfGame
+ hecha MQ04 15
+ golpear TimmyNeusbaumRef
+ golpear TimmyNeusbaumRef
+ golpear TimmyNeusbaumRef
+ hecha MQ04 20 60
+ hablar BettyRef MQ04Betty1QNextTaskAccept MQ04Betty1QNextTaskAcceptMean MQ04Betty1Q1WhatElse MQ04Betty1Q1CantDoThis
+ hecha MQ04 25
+ dar MQ04RollingPin 1
+ matar MarthaSimpsonRef
+ es MQ04.Task2Complete 4
+ quitar MQ04RollingPin 1
+ ir RogerRockwellRef 90
+ hecha MQ04 30 120
+ hablar BettyRef MQ04Betty3NowWhat MQ04Betty3FunWhatsNext MQ04Betty3NeverSeeItComing MQ04Betty3HateItButDoIt
+ hecha MQ04 35
+ usar MQ04RollerskateActivatorRef 1
+ ir MQ04SkateTriggerRef 250
+ hecha MQ04 40 170
+ es MQ04.Task3Complete 2
+
+ruta MQ04 la salida de emergencia
+ etapa MQ03 70
+ ir MQ04PlayerPod 2
+ poner VaultSuit112
+ usar MQ04PlayerPod
+ es MQ04.PlayerInTL 1 60
+ hecha MQ04 5
+ hablar OldLadyDithersRef GREETING
+ hecha MQ04 10
+ hablar BettyRef MQ04GameNo2 MQ04GameDetailsThatsIt MQ04GameDetailsCrazy MQ04GameDetailsWhosTimmy MQ04GameDetailsWhatKindOfGame
+ hecha MQ04 15
+ usar 0x2b804
+ usar 0x2b800
+ usar 0x2b802
+ usar 0x2b800
+ usar 0x2b7fe
+ usar 0x2b802
+ usar 0x2b7fc
+ es MQ04.FailSeq 8
+ activo MQ04FailsafeTerminalRef
+ var MQ04.Invasion 1
+ var MQ04.SafetyLock 1
+ hecha MQ04 70 30
+ karma 300
+ activo MQ04SoldierRef1
+ usar MQ04ExitDoorActRef
+ hablar MQDadRef MQ04DadLetsGo
+ completa MQ04
+ hecha MQ05 10

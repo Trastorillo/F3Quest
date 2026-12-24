@@ -78,6 +78,19 @@ ScriptCode setRemote(uint32_t owner, int index) {
     return s;
 }
 
+// "SetStage kQuest <dueño>.variable"
+ScriptCode setStageFrom(uint32_t owner, int index) {
+    ScriptCode s;
+    s.refs = {{false, kQuest}, {false, owner}};
+    put16(s.code, op("SetStage"));
+    put16(s.code, 11);
+    put16(s.code, 2);
+    s.code.push_back('r'), put16(s.code, 1);
+    s.code.push_back('r'), put16(s.code, 2);
+    s.code.push_back('s'), put16(s.code, uint32_t(index));
+    return s;
+}
+
 QuestStage stage(int index, uint8_t flags = 0, int then = -1) {
     QuestStage s;
     s.index = uint16_t(index);
@@ -194,6 +207,25 @@ int misionesCommand(int argc, char** argv) {
         rt.runResultScript(setRemote(kQuest, 3), P, "prueba");
         check("una variable entera de otra misión guarda un entero", rt.getRemoteVar(kQuest, 3) == 1,
               std::to_string(rt.getRemoteVar(kQuest, 3)));
+    }
+
+    std::printf("== Parámetros\n");
+    {
+        Nobody host;
+        QuestRuntime rt(esm, db, &host);
+        rt.setRemoteVar(kQuest, 3, 30);
+        check("«misión.variable» como parámetro da su valor", (rt.runResultScript(setStageFrom(kQuest, 3), P, "prueba"), rt.stageDone(kQuest, 30)));
+        // ShowMessage <mensaje> con dos números para el texto: uno del guion y otro de otra misión
+        ScriptCode sc;
+        sc.refs.push_back({false, kQuest});
+        std::vector<uint8_t> d;
+        put16(d, 1), d.push_back('r'), put16(d, 1);
+        put16(d, 2), d.push_back('s'), put16(d, 5), d.push_back('r'), put16(d, 1), d.push_back('s'), put16(d, 3);
+        put16(d, 0), put16(d, 0);
+        ScriptLocals locals;
+        locals.v[5] = 12;
+        const auto args = decodeArgs(op("ShowMessage"), d.data(), uint16_t(d.size()), sc, locals, rt);
+        check("ShowMessage recibe los números de su texto", args.size() == 3 && args[1].num == 12 && args[2].num == 30, std::to_string(args.size()));
     }
 
     std::printf("== Condiciones\n");
