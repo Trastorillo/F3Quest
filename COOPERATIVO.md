@@ -149,7 +149,11 @@ anterior, en la que la señal aparecía sola:
 
 Lo que falta es la propuesta para la fase 3, por hablar con Trasto:
 
-5. **Llegar y responder.** En la partida de quien ayuda aparece la baliza en ese punto. Se pasa al **activarla**, no al
+**Idea de Trasto (24 de diciembre de 2026): viajar desde el mapa.** Se elige al amigo en el mapa del Pip-Boy y una pantalla
+de carga lleva hasta él. Sustituiría al punto 5: no hay que ir andando ni activar nada allí. Falta concretar cómo se empieza
+**[por decidir]**.
+
+5. **Llegar y responder** (propuesta anterior). En la partida de quien ayuda aparece la baliza en ese punto. Se pasa al **activarla**, no al
    acercarse, para que nadie cambie de partida sin querer. Si el amigo está en un interior, sale junto a la puerta de la
    calle: en la otra partida puede estar cerrada, o ser de una misión aún no hecha.
 6. **Volver.** En el menú de pausa, mientras se juega juntos, sale la línea **«Back to My Own Business»** (texto de Trasto; en
