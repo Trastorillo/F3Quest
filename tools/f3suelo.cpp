@@ -1,6 +1,7 @@
 // f3info suelo <carpeta Data> <celda> [celda...]: el suelo de las puertas que se abren en el sitio. Compara "antes" (abierta,
 // se le quitaba toda la colisión) con "ahora" (DoorAnimator::setOpen: deja pasar, pero sostiene donde se pinta):
-//   - cruza cada puerta abierta por la malla de navegación, por los dos lados, andando y corriendo, a 72 y a 10 fps;
+//   - cruza cada puerta abierta por la malla de navegación, por los dos lados, agachado, andando y corriendo, a 72 y a 10 fps, y en
+//     diagonal (recto de una esquina del hueco a la otra, solo se cuenta);
 //   - se queda de pie alrededor mientras se abre y se cierra: ni caer, ni acabar al otro lado de una pared, ni encajado;
 //   - aparece de pie en el hueco con la puerta ya abierta (cargar una partida guardada ahí);
 //   - busca puntos de la malla de navegación sin suelo debajo.
@@ -232,7 +233,7 @@ bool cell(const EsmFile& esm, const GameData& gd, NavWorld& nav, const char* id,
                 float length = 0;
                 for (size_t i = 1; i < path.size(); ++i) length += std::hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]);
                 if (length > 700) continue;  // da un rodeo: no pasa por ella
-                for (float speed : {walk, run})
+                for (float speed : {walk * 0.57f, walk, run})
                     for (float fps : {72.0f, 10.0f}) {
                         ++tries;
                         int r[2];
@@ -244,6 +245,22 @@ bool cell(const EsmFile& esm, const GameData& gd, NavWorld& nav, const char* id,
                     }
             }
         }
+        int slant = 0, slantDown = 0, slants = 0;
+        if (tries)
+            for (float side : {-24.0f, 24.0f})
+                for (int back = 0; back < 2; ++back) {
+                    float a[3], b[3], at[3];
+                    world(-60, side, a), world(60, -side, b);
+                    const auto sa = nav.locate(cells, a, 90), sb = nav.locate(cells, b, 90);
+                    if (!sa || !sb) continue;
+                    std::vector<NavPoint> path{sa.p, sb.p};
+                    if (back) std::swap(path[0], path[1]);
+                    for (float speed : {walk * 0.57f, walk, run})
+                        for (float fps : {72.0f, 10.0f}) {
+                            const int r = follow(now[1], path, speed, fps, at);
+                            ++slants, slant += r == 0, slantDown += r == 1;
+                        }
+                }
         // De pie en el hueco con ella ya abierta (al cargar): antes se abría entonces, desde cerrada
         int load[2] = {}, tried = 0;
         float in[3], g;
@@ -302,6 +319,7 @@ bool cell(const EsmFile& esm, const GameData& gd, NavWorld& nav, const char* id,
             }
         std::printf("  %08X %-34s cruces %d: buenos %d -> %d, caídas %d -> %d | de pie %d: caen %d -> %d, atraviesan %d -> %d, encajados %d -> %d, movido %.0f -> %.0f | cargar %d -> %d",
                     d->refId, name, tries, good[0], good[1], down[0], down[1], stands, sf[0], sf[1], th[0], th[1], st[0], st[1], far[0], far[1], load[0], load[1]);
+        if (slants) std::printf(" | diagonal %d/%d, caen %d", slant, slants, slantDown);
         if (where[0] || where[1]) std::printf("  en (%.0f %.0f %.0f)", where[0], where[1], where[2]);
         std::printf("\n");
         ++all.doors, all.tries += tries, all.stands += stands, all.loads += tried;
