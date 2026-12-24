@@ -41,6 +41,7 @@
 #include "data/dds.h"
 #include "data/esm.h"
 #include "data/game_files.h"
+#include "world/occlusion.h"
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/exposure.h"
@@ -303,6 +304,7 @@ struct Loaded {
     f3::CellScene scene;
     std::vector<f3::Image> images;  // en el mismo orden que scene.textures
     f3::CollisionWorld collision;
+    f3::Occlusion occlusion;        // lo que tapan las paredes y las puertas cerradas
     bool hasSpawnOverride = false;  // al entrar por una puerta: donde dice la puerta, no el marcador de la celda
     float spawnPos[3] = {0, 0, 0};
     float spawnYaw = 0;
@@ -456,7 +458,12 @@ struct App {
     struct SessionPerf {
         double cpuMs = 0, maxCpuMs = 0, intervalMs = 0, worstMs = 0, start = 0;
         int frames = 0, late = 0;
+        // En qué se va el fotograma: partida y físicas, posturas y efectos, qué tapan las paredes, pintar, y esperar a la
+        // gráfica (que le devuelva la imagen donde pintar). Y objetos por ojo: pintados y tapados
+        double simMs = 0, poseMs = 0, coverMs = 0, drawMs = 0, waitMs = 0, maxDrawMs = 0, maxWaitMs = 0;
+        long drawn = 0, covered = 0, maxDrawn = 0;
     } sessionPerf;
+    std::vector<int> visible;  // drawScene: lo que se pinta de una escena en este ojo
     // Contadores del sistema (XR_META_performance_metrics), si los tiene: se leen una vez por segundo
     struct Metrics {
         struct Counter { XrPath path = XR_NULL_PATH; const char* label = ""; double sum = 0, max = 0; int n = 0; };
@@ -774,6 +781,7 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
             for (size_t i = 0; i < out->scene.textures.size(); ++i)
                 if (gd->read(out->scene.textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), out->images[i], 1024);
             out->collision.build(out->scene);
+        if (out->error.empty()) out->occlusion.build(out->scene);
             f3::placeActorsOnGround(out->scene, out->collision);
             LOGI("celda %s: %zu colocadas, %zu modelos, %zu texturas, %zu triángulos de colisión, %zu puertas",
                  cell.c_str(), out->scene.placements.size(), out->scene.models.size(), out->scene.textures.size(),
@@ -3672,6 +3680,10 @@ void noteSession(App& app, XrTime display, XrDuration period, double cpuMs) {
     LOGI("sesión: %.1f fps, peor fotograma %.0f ms, %d tardíos de %d, CPU %.1f/%.1f ms%s, %d partículas, %d personajes (%d vivos, %d peleando)",
          1000.0 * P.frames / P.intervalMs, P.worstMs, P.late, P.frames, P.cpuMs / P.frames, P.maxCpuMs, more, app.fxFrame.particles,
          actors, alive, fighting);
+    const double n = P.frames;
+    LOGI("partes, ms: partida %.1f, posturas %.1f, paredes %.1f, pintar %.1f/%.1f, esperar a la gráfica %.1f/%.1f; por ojo, %.0f/%ld objetos y %.0f tapados; en (%.0f, %.0f, %.0f)",
+         P.simMs / n, P.poseMs / n, P.coverMs / n, P.drawMs / n, P.maxDrawMs, P.waitMs / n, P.maxWaitMs, P.drawn / (2 * n),
+         P.maxDrawn / 2, P.covered / (2 * n), app.player[0], app.player[1], app.player[2]);
     P = App::SessionPerf{};
     P.start = now;
 }
@@ -3725,21 +3737,36 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     };
     std::vector<const f3::Placement*>& hairy = app.hairy;
     hairy.clear();
+    // Fuera de la vista de este ojo (margen para las animaciones y las puertas) o detrás de una pared: no se pinta
+    std::vector<int>& visible = app.visible;
+    visible.clear();
+    f3::Occlusion* cover = app.ready && app.loaded && app.loaded->occlusion.on() ? &app.loaded->occlusion : nullptr;
+    const bool own = cover && &scene == &app.loaded->scene;
+    for (size_t i = 0; i < placements.size(); ++i) {
+        const f3::Placement& p = placements[i];
+        if (p.hidden) continue;
+        if (p.radius > 0) {
+            if (!fr.sphere(p.center, p.radius * 1.2f + 20.0f)) {
+                ++app.perf.culled;
+                continue;
+            }
+            if (own ? cover->hides(scene, int(i), doors.shapeDeltas(int(i)) || fx.shapes(int(i)))
+                    : cover && cover->hidesSphere(p.refId, p.center, p.radius * 1.2f + 20.0f)) {
+                ++app.sessionPerf.covered;
+                continue;
+            }
+        }
+        ++app.perf.drawn, ++app.sessionPerf.drawn;
+        visible.push_back(int(i));
+    }
     for (int pass = 0; pass < kPasses; ++pass) {
         const bool hairPass = pass == kCore || pass == kEdge;
         if (pass != kOpaque) glEnable(GL_BLEND);
         glDepthMask(pass == kOpaque || pass == kCore ? GL_TRUE : GL_FALSE);
         glUniform1f(app.uAlphaTop, pass == kEdge ? f3::kHairCore : 0.0f);
-        const size_t count = hairPass ? hairy.size() : placements.size();
+        const size_t count = hairPass ? hairy.size() : visible.size();
         for (size_t at = 0; at < count; ++at) {
-            const f3::Placement& p = hairPass ? *hairy[at] : placements[at];
-            if (p.hidden) continue;
-            // Fuera de la vista de este ojo: no se pinta (margen para las animaciones y las puertas)
-            if (!hairPass && p.radius > 0 && !fr.sphere(p.center, p.radius * 1.2f + 20.0f)) {
-                if (pass == kOpaque) ++app.perf.culled;
-                continue;
-            }
-            if (pass == kOpaque) ++app.perf.drawn;
+            const f3::Placement& p = hairPass ? *hairy[at] : placements[size_t(visible[at])];
             const auto& shapes = models[size_t(p.model)];
             bool any = false;
             bool hair = false;
@@ -3863,6 +3890,10 @@ void drawParticles(App& app, const Mat4& vp, const float eye[3]) {
         drawScene(app, b.scene, light, app.bursts.models, app.bursts.textures, {}, none, b.fx(), vp, eye);
     }
     app.particles.draw(vp.m, eye, look);
+}
+
+double msSince(std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
 }
 
 void renderFrame(App& app) {
@@ -4022,6 +4053,9 @@ void renderFrame(App& app) {
                                               {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
     bool render = fs.shouldRender && nViews == 2 &&
                   (vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) != 0;
+    App::SessionPerf& parts = app.sessionPerf;
+    parts.simMs += msSince(cpuStart);
+    const auto poseStart = std::chrono::steady_clock::now();
     if (render) updatePalettes(app);
     if (render) {
         XrPosef head = views[0].pose;
@@ -4039,16 +4073,23 @@ void renderFrame(App& app) {
         app.title.setDistance(app.textDepth.distance());
         app.combat.setVatsDistance(app.textDepth.distance());
     }
+    parts.poseMs += msSince(poseStart);
+    const auto drawStart = std::chrono::steady_clock::now();
+    const double coverBefore = parts.coverMs;
+    const long drawnBefore = parts.drawn;
+    double waited = 0;
     if (render) {
         Mat4 w2s = worldToStage(app);
         for (uint32_t e = 0; e < 2; ++e) {
             Swapchain& sc = app.swapchains[e];
             uint32_t idx = 0;
+            const auto waitStart = std::chrono::steady_clock::now();
             XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
             xrAcquireSwapchainImage(sc.handle, &ai, &idx);
             XrSwapchainImageWaitInfo swi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
             swi.timeout = XR_INFINITE_DURATION;
             xrWaitSwapchainImage(sc.handle, &swi);
+            waited += msSince(waitStart);
 
             glBindFramebuffer(GL_FRAMEBUFFER, sc.fbo);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sc.images[idx].image, 0);
@@ -4084,6 +4125,10 @@ void renderFrame(App& app) {
                 Mat4 vp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose) * w2s;
                 float eye[3];
                 stageToWorld(app, views[e].pose.position, eye);
+                const auto coverStart = std::chrono::steady_clock::now();
+                app.loaded->occlusion.begin(app.loaded->scene, vp.m, eye,
+                                            [&app](int i) { return !app.doorAnim.shapeDeltas(i) && !app.fx.shapes(i); });
+                app.sessionPerf.coverMs += msSince(coverStart);
                 drawScene(app, app.loaded->scene, app.loaded->scene, app.models, app.textures, app.palettes, app.doorAnim, app.fx, vp, eye);
             }
             // Lo que ha puesto la partida (PlaceAtMe, los que llegan de otra celda)
@@ -4097,6 +4142,7 @@ void renderFrame(App& app) {
                 for (auto& b : app.extras.batches())
                     drawScene(app, b->scene, light, b->models, b->textures, b->palettes, b->anim, b->fx, vp, eye);
             }
+            if (app.loaded) app.loaded->occlusion.end();
             {
                 // Mismos planos que el mundo pintado (comparten el búfer de profundidad)
                 bool ext = app.exterior.active();
@@ -4136,6 +4182,12 @@ void renderFrame(App& app) {
         }
     }
 
+    {
+        const double draw = msSince(drawStart) - waited - (parts.coverMs - coverBefore);
+        parts.drawMs += draw, parts.waitMs += waited;
+        parts.maxDrawMs = std::max(parts.maxDrawMs, draw), parts.maxWaitMs = std::max(parts.maxWaitMs, waited);
+        parts.maxDrawn = std::max(parts.maxDrawn, parts.drawn - drawnBefore);
+    }
     setBulletView(app, false, headYaw, headPos);
     XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     layer.space = app.space;
