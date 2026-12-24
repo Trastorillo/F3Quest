@@ -64,7 +64,7 @@ Writer start(Kind k, uint32_t from) {
 
 std::vector<uint8_t> packHello(uint32_t from, const Hello& h) {
     Writer w = start(Kind::kHello, from);
-    w.u32(h.data), w.u32(h.heard), w.u32(h.time), w.u32(h.echo), w.u16(h.held);
+    w.u8(uint32_t(h.role)), w.u32(h.data), w.u32(h.heard), w.u32(h.time), w.u32(h.echo), w.u16(h.held);
     const size_t n = std::min<size_t>(h.version.size(), 24);
     w.u8(uint32_t(n));
     for (size_t i = 0; i < n; ++i) w.u8(uint8_t(h.version[i]));
@@ -110,6 +110,9 @@ Packet unpack(const uint8_t* data, size_t size) {
     switch (kind) {
         case uint32_t(Kind::kHello): {
             k.kind = Kind::kHello;
+            const uint32_t role = r.u8();
+            if (role != uint32_t(Role::kHost) && role != uint32_t(Role::kGuest)) return bad;
+            k.hello.role = Role(role);
             k.hello.data = r.u32(), k.hello.heard = r.u32(), k.hello.time = r.u32(), k.hello.echo = r.u32();
             k.hello.held = uint16_t(r.u16());
             const uint32_t n = r.u8();

@@ -26,7 +26,7 @@ public class SetupActivity extends Activity {
     private TermView.Key posture;
     private TermView.Key pick;
     private TermView.Key explore;
-    private TermView.Key coop;
+    private TermView.Key host, guest;
     private EditText friend;
     private boolean sure, testsOpen;
 
@@ -84,11 +84,8 @@ public class SetupActivity extends Activity {
         });
         cell = entry(p.getString("cell", "Vault101d"), "Cell (EditorID)");
         explore = view.button("Explore the cell, no game", v -> launch(false, false));
-        coop = view.button("Co-op test: same Wi-Fi, same cell, no game", v -> {
-            getSharedPreferences("f3quest", MODE_PRIVATE).edit()
-                .putString("friend", friend.getText().toString().trim()).apply();
-            launch(false, false, true);
-        });
+        host = view.button("Co-op test: host (your friend comes to this cell)", v -> launchCoop("host"));
+        guest = view.button("Co-op test: guest (go to the host's cell)", v -> launchCoop("guest"));
         friend = entry(p.getString("friend", ""), "Friend's address, only if not found (192.168.1.20)");
         showTests();
         view.show(this);
@@ -121,23 +118,30 @@ public class SetupActivity extends Activity {
 
     private void launchTitle() {
         getSharedPreferences("f3quest", MODE_PRIVATE).edit()
-            .putBoolean("title", true).putBoolean("coop", false).putBoolean("newgame", false).putBoolean("continue", false).apply();
+            .putBoolean("title", true).putString("cooprole", "").putBoolean("newgame", false).putBoolean("continue", false).apply();
         startActivity(new Intent(this, VrActivity.class));
         finish();
     }
 
     private void showTests() {
-        for (View v : new View[] {resume, play, cell, explore, coop, friend}) v.setVisibility(testsOpen ? View.VISIBLE : View.GONE);
+        for (View v : new View[] {resume, play, cell, explore, host, guest, friend}) v.setVisibility(testsOpen ? View.VISIBLE : View.GONE);
     }
 
     private void launch(boolean resumeSave, boolean game) {
-        launch(resumeSave, game, false);
+        launch(resumeSave, game, "");
     }
 
-    private void launch(boolean resumeSave, boolean game, boolean withFriend) {
+    /** Sala de prueba con otras gafas de la misma wifi, sin partida. */
+    private void launchCoop(String role) {
+        getSharedPreferences("f3quest", MODE_PRIVATE).edit()
+            .putString("friend", friend.getText().toString().trim()).apply();
+        launch(false, false, role);
+    }
+
+    private void launch(boolean resumeSave, boolean game, String coopRole) {
         getSharedPreferences("f3quest", MODE_PRIVATE).edit()
             .putString("cell", cell.getText().toString().trim())
-            .putBoolean("newgame", game).putBoolean("coop", withFriend)
+            .putBoolean("newgame", game).putString("cooprole", coopRole)
             .putBoolean("continue", resumeSave).putBoolean("title", false).apply();
         startActivity(new Intent(this, VrActivity.class));
         finish();
@@ -189,7 +193,8 @@ public class SetupActivity extends Activity {
         play.setEnabled(ready);
         play2.setEnabled(ready);
         explore.setEnabled(ready);
-        coop.setEnabled(ready);
+        host.setEnabled(ready);
+        guest.setEnabled(ready);
         resume.setEnabled(ready && hasSaves());
         resume.setText(hasSaves() ? "Continue (skip title screen)" : "Continue (no saved games yet)");
         view.changed();

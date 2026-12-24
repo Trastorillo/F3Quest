@@ -1,7 +1,7 @@
 # Cooperativo: estudio
 
-Estudio del 24 de diciembre de 2026 sobre la 0.7 (`31f1bcf`). **La fase 1 está programada** sobre la 0.8 (apartado 12) y
-probada en el PC; falta probarla en las gafas. El resto es la propuesta y las decisiones que hacen falta.
+Estudio del 24 de diciembre de 2026 sobre la 0.7 (`31f1bcf`). **La fase 1 está programada** (apartado 12), con
+anfitrión e invitado, y va en la 0.9. Falta probarla con dos gafas. El resto es la propuesta y las decisiones que hacen falta.
 
 **Sobre «proton».** La petición dice «con proton». Se entiende que es **Photon** (Exit Games), el servicio de red para
 juegos, pero Trasto no lo ha confirmado. Proton, a secas, es la capa de Valve para usar juegos de Windows en Linux, y no
@@ -468,39 +468,64 @@ ve más que un APK, y eso conviene tenerlo presente.
 
 ## 11. Siguiente paso
 
-Probar la fase 1 con las dos gafas. Si convence, para la fase 2 hacen falta las decisiones 2 y 8; para la 3, solo que la
-fase 1 esté aprobada (se puede hacer en la misma wifi, sin esperar a la 2).
+Probar la sala con las dos gafas, una de anfitrión y otra de invitado. Si convence, la fase 3 (entrar en la partida del
+amigo) se puede hacer en la misma wifi, sin esperar a la 2. Para la 2 hacen falta las decisiones 2 y 8.
 
-## 12. Fase 1: qué hay y cómo se prueba
+## 12. Fase 1, la sala de prueba: qué hay y cómo se prueba
 
-**Qué hace.** Dos gafas en la misma wifi se encuentran solas, entran en la misma celda y cada una ve a la otra con cuerpo,
-cabeza, manos, dedos, pistola, andando y agachada. Sin partida: no se comparten puertas, objetos ni personajes. Los dos
-llevan el mismo cuerpo (el personaje del juego, con el mono del Refugio).
+**Qué hace.** Dos gafas en la misma wifi se encuentran solas, una de **anfitrión** y otra de **invitado**, y cada una ve a la
+otra con cuerpo, cabeza, manos, dedos, pistola, andando y agachada. Sin partida: no se comparten puertas, objetos ni
+personajes. Los dos llevan el mismo cuerpo (el personaje del juego, con el mono del Refugio).
 
-**Cómo se prueba.** En las dos: título > Settings > Data > Tests > **«Co-op test: same Wi-Fi, same cell, no game»**, con la
-misma celda escrita (`Vault101d` de fábrica). Un cartel dice cómo va. Si no se encuentran, el cartel enseña la dirección de
-cada una: se escribe la de la otra en «Friend's address». Hay routers que no dejan hablar a los aparatos entre sí (las redes
-de invitados, casi siempre).
+**Manda el anfitrión:**
 
-**Con unas solas gafas:** `f3info red amigo` en un PC de la misma wifi hace de amigo: anda en círculo, se para y saluda.
+- Él elige la celda. El invitado no escribe ninguna: espera a oscuras y, al encontrarle, carga la suya y aparece a su lado.
+- Si el anfitrión cruza una puerta a otra celda, el invitado carga esa y va detrás. El invitado no puede cruzarlas: vibra el
+  mando y el cartel lo dice.
+- Si al anfitrión se le cierra la app y vuelve a entrar, el invitado va otra vez a su lado. Con un corte de wifi, no: al
+  volver, cada uno sigue donde estaba.
+- Dos anfitriones o dos invitados no se unen, y el cartel de los dos dice por qué. A un tercero se le dice que ya están con
+  otro. También se avisa si no casan la versión o los datos.
+
+**Pasos con dos gafas**, con la misma versión y en la misma wifi:
+
+1. En las dos: título > Settings > Data > Tests.
+2. Unas: escribir la celda (`Vault101d` de fábrica) y **«Co-op test: host (your friend comes to this cell)»**.
+3. Las otras: **«Co-op test: guest (go to the host's cell)»**. Da igual cuál entre primero.
+4. Mirar que se ven, que el invitado aparece al lado, y que le sigue cuando el anfitrión cruza una puerta a otra celda.
+5. Quitarse unas gafas unos segundos y volver; luego salir y entrar con cada una.
+
+Si no se encuentran, el cartel enseña la dirección de cada una: se escribe la de la otra en «Friend's address» (basta en
+una). Hay routers que no dejan hablar a los aparatos entre sí (las redes de invitados, casi siempre).
+
+**Con unas solas gafas**, el PC hace del otro (`-` avisa a toda la red; con una dirección, solo a esa):
+
+- Gafas de anfitrión: `f3info red amigo invitado <ip|->`
+- Gafas de invitado: `f3info red amigo anfitrion <ip|-> <segundos> <Data> Vault101d Vault101a` (cambia de celda cada 40 s)
 
 **Se da por buena si:** 10 minutos sin cortes, a 72 fps y con movimiento suave.
 
 | Pieza | Qué hace |
 |---|---|
-| `src/net/protocol.*` | Los paquetes: 93 bytes por postura. Lo que llega mal se tira entero |
+| `src/net/protocol.*` | Los paquetes: 93 bytes por postura. Lo que llega mal se tira entero. Versión 2: papeles y formID del sitio |
 | `src/net/pose_track.*` | Movimiento suave: pinta con 0,1 s de retraso y mezcla posturas |
-| `src/net/link.*` | Encontrarse (aviso por UDP al puerto 28712), enviar 30 posturas por segundo, cortes y vueltas |
+| `src/net/link.*` | Encontrarse (aviso por UDP al puerto 28712), papeles, 30 posturas por segundo, cortes y vueltas |
+| `src/net/follow.h` | Cuándo tiene el invitado que cargar la celda del anfitrión o ponerse a su lado |
 | `src/world/friend_body.*` | De la postura que llega al cuerpo, con la cabeza a donde mira |
 | `android/remote_player.*` | Todo eso en las gafas, y el cartel |
 | `tools/f3red.cpp` | `f3info red prueba`, `amigo`, `foto`, `hueco` y `coste` |
 
-**Comprobado en el PC:** con una wifi mala simulada (15 % de pérdidas y hasta 0,12 s de retraso de más) se aparta de su sitio
-1,3 cm de media y 3 como mucho. Dos programas se encuentran por la red de casa. Quitarse las gafas, cerrar la app de golpe,
-un tercero o datos distintos no lo estropean. El amigo son 35 piezas y 13.355 triángulos.
+**Comprobado en el PC** (`f3info red prueba`, con enlaces de verdad dentro del PC): el invitado espera, va a la celda, sigue
+al anfitrión aunque cambie dos veces seguidas y vuelve tras un corte o un cierre de cualquiera de los dos. También los
+papeles repetidos, el tercero y una celda que no se puede cargar. Con una wifi mala simulada (15 % de pérdidas y hasta 0,12 s
+de retraso de más) el otro se aparta de su sitio 1,3 cm de media y 3 como mucho. Son 35 piezas y 13.355 triángulos.
 
-**Sin comprobar [S]:** todo lo de las gafas: que la wifi del Quest oiga los avisos, la suavidad real, los 72 fps y la
-batería.
+**Comprobado en unas gafas**, con la primera versión, sin papeles, y el PC de amigo (24 de diciembre de 2026, según la sesión
+coordinadora): más de 1.600 posturas sin perder ninguna, 8-33 ms de ida y vuelta y 70-72 fps.
+
+**Sin comprobar [S]:** que dos gafas se encuentren solas por el aviso (en esa prueba se escribió la dirección), y todo lo de
+los papeles en las gafas: la espera del invitado sin celda, la carga de la del anfitrión, aparecer a su lado, seguirle por una
+puerta y en el exterior, y los carteles.
 
 **Permisos nuevos** en el manifiesto, sin preguntas al usuario: `CHANGE_WIFI_MULTICAST_STATE` (oír los avisos) y `WAKE_LOCK`
 (wifi sin ahorro de energía mientras dura). Nada sale de la red local, y sin entrar en la prueba no se abre la red.

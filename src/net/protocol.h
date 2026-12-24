@@ -11,7 +11,7 @@
 
 namespace f3net {
 
-constexpr uint8_t kProtocol = 1;
+constexpr uint8_t kProtocol = 2;     // 2: anfitrión e invitado, y place es el formID
 constexpr size_t kMaxPacket = 256;
 constexpr float kPoseHz = 30;
 
@@ -19,7 +19,7 @@ constexpr float kPoseHz = 30;
 // OpenXR (X derecha, Y arriba, -Z adelante) llevados al mundo
 struct Pose {
     uint32_t time = 0;                 // reloj de quien la envía (ms)
-    uint32_t place = 0;                // número de la celda interior o del mundo exterior (0: en ninguna aún)
+    uint32_t place = 0;                // formID de la celda interior o del mundo exterior (0: en ninguna aún)
     float eye[3] = {0, 0, 0};          // punto medio de los ojos
     float headYaw = 0;                 // como BodyPoseInput::headYaw
     float head[4] = {0, 0, 0, 1};
@@ -34,9 +34,13 @@ struct Pose {
     bool armed = false, onGround = true;
 };
 
+// Manda el anfitrión: el invitado va a su celda. Solo se unen uno de cada
+enum class Role : uint8_t { kHost = 1, kGuest = 2 };
+
 struct Hello {
+    Role role = Role::kHost;
     uint32_t data = 0;                 // huella de los datos (plugins y registros): si no casa, no se entra. 0: cualquiera (f3info)
-    uint32_t heard = 0;                // número del otro, si ya se le oye (0: todavía no)
+    uint32_t heard = 0;                // número de aquel con quien se está (0: con nadie)
     // Para medir la ida y vuelta: reloj propio, el último que llegó del otro (0: ninguno) y cuánto se ha tenido (ms)
     uint32_t time = 0, echo = 0;
     uint16_t held = 0;

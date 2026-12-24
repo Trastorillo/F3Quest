@@ -40,9 +40,9 @@ public class VrActivity extends NativeActivity {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("title", false);
     }
 
-    /** Prueba del cooperativo: otras gafas de la misma wifi, en la misma celda y sin partida. */
-    public boolean getCoop() {
-        return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("coop", false);
+    /** Prueba del cooperativo, con otras gafas de la misma wifi y sin partida: "host", "guest" o "" si no toca. */
+    public String getCoopRole() {
+        return getSharedPreferences("f3quest", MODE_PRIVATE).getString("cooprole", "");
     }
 
     /** Dirección de las otras gafas, si no se encuentran solas. Vacía: buscarlas. */

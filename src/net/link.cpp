@@ -27,7 +27,7 @@ using SockLen = socklen_t;
 namespace f3net {
 namespace {
 
-constexpr double kHelloEvery = 1, kAnswerEvery = 0.2, kReopenEvery = 2, kRefusedShown = 5;
+constexpr double kHelloEvery = 1, kAnswerEvery = 0.2, kReopenEvery = 2, kRefusedShown = 5, kRefuseEvery = 1;
 constexpr int kMaxPerUpdate = 64;  // paquetes por fotograma: una avalancha no para el juego
 
 #ifdef _WIN32
@@ -160,7 +160,7 @@ bool Link::open(const Config& c, std::string* error) {
     std::random_device rd;
     do id_ = uint32_t(rd()); while (!id_);
     wanted_ = true;
-    helloAt_ = answerAt_ = poseAt_ = reopenAt_ = 0, refusedAt_ = -100;
+    helloAt_ = answerAt_ = poseAt_ = reopenAt_ = refuseAt_ = 0, refusedAt_ = -100;
     seq_ = 0, stats_ = {};
     if (!openSocket(error)) return false;
     state_ = State::kSearching;
@@ -199,9 +199,29 @@ void Link::send(const Address& to, const std::vector<uint8_t>& data) {
     if (n > 0) ++stats_.sent, stats_.sentBytes += uint64_t(n);
 }
 
-void Link::hello(double now) {
+Hello Link::about() const {
     Hello h;
-    h.data = cfg_.data, h.heard = peer_, h.version = cfg_.version;
+    h.role = cfg_.role, h.data = cfg_.data, h.heard = peer_, h.version = cfg_.version;
+    return h;
+}
+
+// No se entra con ese: se apunta por qué y se le contesta, para que él también lo sepa
+void Link::refuse(State why, const Address& to, double now) {
+    if (!peer_) {
+        static const char* const names[] = {"", "", "", "", "con otra versión del cooperativo", "con otros datos del juego", "con el mismo papel", "ya con otro"};
+        if (now - refusedAt_ > kRefusedShown || refused_ != why) say("alguien en " + text(to, false) + " " + names[int(why)]);
+        refused_ = why;
+        refusedAt_ = now;
+    }
+    if (now < refuseAt_) return;
+    refuseAt_ = now + kRefuseEvery;
+    send(to, packHello(id_, about()));
+}
+
+void Link::hello(double now) {
+    Hello h = about();
+    // Si no se le oye ya no se está con él: que otro, o él mismo si ha vuelto a entrar, pueda unirse
+    if (now - heard_ > PoseTrack::kLost) h.heard = 0;
     h.time = std::max(1u, clockMs(now));
     if (theirTime_) h.echo = theirTime_, h.held = uint16_t(std::clamp((now - theirTimeAt_) * 1000, 0.0, 65535.0));
     const std::vector<uint8_t> data = packHello(id_, h);
@@ -218,19 +238,18 @@ void Link::take(const Packet& k, const Address& from, double now) {
     if (k.from == id_) return;  // el aviso propio, de vuelta
     if (k.kind == Kind::kHello) {
         if (k.from != peer_) {
-            const bool other = k.protocol != kProtocol;
-            if (other || (k.hello.data && cfg_.data && k.hello.data != cfg_.data)) {
-                if (now - refusedAt_ > kRefusedShown)
-                    say("alguien en " + text(from, false) + (other ? " con otra versión del cooperativo" : " con otros datos del juego"));
-                refused_ = other ? State::kVersion : State::kData;
-                refusedAt_ = now;
-                if (now >= answerAt_) answerAt_ = now + kAnswerEvery, send(from, packHello(id_, {cfg_.data, 0, 0, 0, 0, cfg_.version}));  // que él también lo sepa
-                return;
-            }
-            if (peer_ && now - heard_ <= PoseTrack::kLost) return;  // ya se está con otro
+            if (k.protocol != kProtocol) return refuse(State::kVersion, from, now);
+            if (k.hello.role == cfg_.role) return refuse(State::kSameRole, from, now);
+            if (k.hello.data && cfg_.data && k.hello.data != cfg_.data) return refuse(State::kData, from, now);
+            if (peer_ && now - heard_ <= PoseTrack::kLost) return refuse(State::kBusy, from, now);  // ya se está con otro
+            if (k.hello.heard && k.hello.heard != id_) return refuse(State::kBusy, from, now);      // lo está él
             drop();
             peer_ = k.from;
-            say("amigo en " + text(from, true) + ", F3Quest " + k.hello.version);
+            say((cfg_.role == Role::kHost ? "invitado en " : "anfitrión en ") + text(from, true) + ", F3Quest " + k.hello.version);
+            refusedAt_ = -100;
+        } else if (k.hello.heard && k.hello.heard != id_) {
+            drop();  // en un corte se ha unido a otro
+            return refuse(State::kBusy, from, now);
         }
         peerAt_ = from;
         heard_ = now;

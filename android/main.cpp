@@ -577,10 +577,13 @@ struct App {
     f3x::ExteriorView::DoorRef aimedExtDoor;
     ExtraRefs extras;  // lo que la partida pone en escena y la celda no trae montado
     unsigned frame = 0;
-    // Cooperativo, fase 1 (Tests > Co-op test): el otro jugador de la wifi en la misma celda, sin partida
+    // Cooperativo, sala de prueba (Tests > Co-op test): el otro jugador de la wifi, sin partida. Manda el anfitrión; el
+    // invitado empieza sin celda y va a la suya
     RemotePlayer coop;
     bool coopWanted = false, coopMine = false;  // coopMine: coopPose es de este fotograma
-    std::string coopAddress;
+    f3net::Role coopRole = f3net::Role::kHost;
+    std::string coopAddress, coopCell;  // coopCell y coopCellId: la última celda buscada (coopPlace)
+    uint32_t coopCellId = 0;
     f3net::Pose coopPose;
     std::vector<std::vector<float>> coopPalette;  // como bodyPalette
 };
@@ -683,6 +686,7 @@ struct PluginFds {
     std::vector<int> bsa;
 };
 
+constexpr const char* kNoCell = "-";  // solo los datos y el cuerpo, sin entrar en ninguna celda
 void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, const float* spawnPos, float spawnYaw) {
     app.loadDone = false;
     auto out = std::make_unique<Loaded>();
@@ -769,6 +773,10 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
                 LOGE("cuerpo del jugador: %s", why.c_str());
             }
             app.bodyLoaded = true;
+        }
+        if (out->error.empty() && cell == kNoCell) {
+            app.loadDone = true;
+            return;
         }
         // Exterior: "@Mundo x y", o el EditorID de un WRLD como primera palabra ("Wasteland -4 -4")
         bool exterior = !cell.empty() && cell[0] == '@';
@@ -973,8 +981,13 @@ void startLoading(App& app) {
         }
     }
     if (app.newGame) openFirstLoading(app);  // sin pasar por el título
-    app.coopWanted = !app.newGame && !app.title.active() && javaBool(app, "getCoop");
-    if (app.coopWanted) app.coopAddress = javaString(app, "getCoopAddress");
+    const std::string role = javaString(app, "getCoopRole");
+    app.coopWanted = !app.newGame && !app.title.active() && !role.empty();
+    if (app.coopWanted) {
+        app.coopRole = role == "guest" ? f3net::Role::kGuest : f3net::Role::kHost;
+        app.coopAddress = javaString(app, "getCoopAddress");
+        if (app.coopRole == f3net::Role::kGuest) cell = kNoCell;  // la dirá el anfitrión
+    }
     app.snapTurn = javaBool(app, "getSnapTurn");
     app.seated = javaBool(app, "getSeated");
     if (app.options.load(optionsPath(app))) LOGI("ajustes: leídos");
@@ -1808,6 +1821,11 @@ void useDoor(App& app, const f3::Door& d) {
         return;
     }
     const f3::CellScene& sc = app.loaded->scene;
+    if (app.coop.guest() && f3::BsaArchive::normalize(d.destCell) != f3::BsaArchive::normalize(sc.cellEditorId)) {
+        app.coop.doorRefused();  // el invitado va donde vaya el anfitrión
+        haptic(app, 0.8f, 250);
+        return;
+    }
     if (gameCrossDoor(app, d, d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos)) return;
     if (!d.destInterior && d.destWorld) {
         f3a::door(d.baseId, d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos, true);
@@ -1862,6 +1880,11 @@ void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
         f3a::door(d->baseId, d->pos, !d->open);
         app.exterior.toggleDoor(ref);
         haptic(app, 0.5f, 60);
+        return;
+    }
+    if (app.coop.guest()) {
+        app.coop.doorRefused();
+        haptic(app, 0.8f, 250);
         return;
     }
     if (gameCrossDoor(app, *d, d->pos)) return;
@@ -2802,9 +2825,14 @@ uint32_t fnv(uint32_t h, const std::string& s) {
 }
 
 // Dónde está el jugador, con un número igual en las dos gafas (0: aún en ningún sitio)
-uint32_t coopPlace(const App& app) {
+uint32_t coopPlace(App& app) {
     if (app.exterior.active()) return app.exterior.worldId();
-    return app.ready && app.loaded ? fnv(2166136261u, app.loaded->scene.cellEditorId) | 1 : 0;
+    if (!app.ready || !app.loaded || !app.esm) return 0;
+    if (app.coopCell != app.loaded->scene.cellEditorId) {
+        const f3::Record* c = app.esm->byEditorId(app.loaded->scene.cellEditorId);
+        app.coopCell = app.loaded->scene.cellEditorId, app.coopCellId = c ? c->formId : 0;
+    }
+    return app.coopCellId;
 }
 
 // Paletas de huesos para la GPU. all: también la cabeza (la del amigo)
@@ -3050,7 +3078,7 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
     drawBodyMesh(app, vp, eye, app.bodyPalette, chest, false, app.weaponShown ? &app.weaponWorld : nullptr);
 }
 
-// ---------------------------------------------------------------- cooperativo, fase 1 (android/remote_player)
+// ---------------------------------------------------------------- cooperativo, sala de prueba (android/remote_player)
 void drawFriend(App& app, const Mat4& vp, const float eye[3]) {
     if (!app.coop.shown()) return;
     const float* at = app.coop.eye();
@@ -3066,24 +3094,41 @@ void updateCoop(App& app, const XrVector3f& headPos, float dt) {
         uint32_t data = fnv(2166136261u, std::to_string(app.esm->records().size()));
         for (const std::string& p : app.esm->plugins()) data = fnv(data, p);
         javaBool(app, "holdWifi");  // sin ahorro de energía, o los paquetes llegan a tandas
-        app.coop.open(F3_VERSION, data ? data : 1, app.coopAddress);
+        app.coop.open(app.coopRole, F3_VERSION, data ? data : 1, app.coopAddress);
     }
     if (!app.coop.active()) return;
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    app.coop.update(now, dt, app.coopMine ? &app.coopPose : nullptr, coopPlace(app), app.bodyUp ? app.body.get() : nullptr,
+    const bool loading = app.move.wanted || !app.loadDone || (app.exterior.active() ? !app.exterior.ready(app.player)
+                                                                                    : app.loaded && !app.ready && app.loaded->error.empty());
+    app.coop.update(now, dt, app.coopMine ? &app.coopPose : nullptr, coopPlace(app), loading, app.bodyUp ? app.body.get() : nullptr,
                     [&app](float x, float y, float top, float bottom, float& z) {
                         if (app.exterior.active()) return app.exterior.groundHeight(x, y, top, bottom, z);
                         return app.ready && app.loaded && app.loaded->collision.groundHeight(x, y, top, bottom, z);
                     });
     if (app.coop.shown()) bodyRows(app, app.coop.bones(), true, app.coopPalette);
-    if (app.coop.takeApart() && app.ready && app.loaded && !app.exterior.active()) {
-        float head[3], to[3];
-        stageToWorld(app, headPos, head);
-        const float from[3] = {head[0], head[1], app.player[2]};
-        if (f3::stepAside([&app](float* p, float x, float y, float& vz, float t) { return app.loaded->collision.move(p, x, y, vz, t); }, from, to)) {
-            for (int k = 0; k < 2; ++k) app.player[k] += to[k] - from[k];
-            app.player[2] = to[2];
-        }
+    if (app.coop.follow() == f3net::Follow::Do::kLoad) {
+        // A la celda del anfitrión, donde está él. La carga empieza en applyMove, como al cruzar una puerta
+        const f3net::Pose& h = app.coop.host();
+        const f3::Record* to = app.esm->byFormId(h.place);
+        const bool world = to && to->type == f3::fourcc("WRLD");
+        const std::string cell = to && to->type == f3::fourcc("CELL") ? app.esm->editorId(*to) : "";
+        if (!world && cell.empty()) return LOGE("cooperativo: el anfitrión está en %08X, que no es ningún sitio", h.place);
+        app.move.wanted = true;
+        app.move.world = world ? h.place : 0;
+        app.move.cell = cell;
+        app.move.pos[0] = h.eye[0], app.move.pos[1] = h.eye[1], app.move.pos[2] = h.feetZ;
+        app.move.yaw = -h.headYaw;
+        app.move.save = false;
+    } else if (app.coop.follow() == f3net::Follow::Do::kBeside) {
+        const f3net::Pose& h = app.coop.host();
+        const float from[3] = {h.eye[0], h.eye[1], h.feetZ};
+        float to[3] = {from[0], from[1], from[2]};  // si no cabe en ningún lado, con él
+        f3::stepAside([&app](float* p, float x, float y, float& vz, float t) {
+            return app.exterior.active() ? app.exterior.move(p, x, y, vz, t) : app.loaded->collision.move(p, x, y, vz, t);
+        }, from, to);
+        std::memcpy(app.player, to, sizeof(app.player));
+        app.velZ = 0;
+        app.headToPlayer = true;
     }
 }
 

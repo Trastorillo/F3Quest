@@ -15,6 +15,7 @@ class Link {
 public:
     static constexpr uint16_t kPort = 28712;
     struct Config {
+        Role role = Role::kHost;
         std::string version;     // de F3Quest: solo para decirla
         uint32_t data = 0;       // huella de los datos
         std::string address;     // del amigo, si no se le encuentra ("192.168.1.20" o con ":puerto"); vacía: avisar a todos
@@ -27,7 +28,9 @@ public:
         kLinked,     // se reciben posturas
         kSilent,     // había amigo y no llega nada (PoseTrack::kLost)
         kVersion,    // ha contestado alguien con otra versión del cooperativo
-        kData        // o con otros datos del juego
+        kData,       // o con otros datos del juego
+        kSameRole,   // o con el mismo papel: dos anfitriones o dos invitados
+        kBusy        // o ya está con otro
     };
 
     Link() = default;
@@ -49,8 +52,9 @@ public:
     std::string myAddress() const;       // en la red local, "192.168.1.20"; vacía si no hay
     std::string friendAddress() const;   // vacía si no hay
     std::string friendVersion() const { return version_; }
-    // El de número más alto se aparta al empezar: los dos aparecen en el mismo punto
-    bool second() const { return peer_ && id_ > peer_; }
+    // Número del amigo (0: ninguno). Cambia si cierra la app y vuelve a entrar; con un corte de la wifi, no
+    uint32_t friendId() const { return peer_; }
+    Role role() const { return cfg_.role; }
     float rttMs() const { return rtt_; }  // ida y vuelta de la última medida; -1: ninguna
     struct Stats { uint64_t sent = 0, received = 0, sentBytes = 0, receivedBytes = 0, bad = 0; uint32_t poses = 0, missed = 0; };
     Stats stats() const;
@@ -66,6 +70,8 @@ private:
     void receive(double now);
     void take(const Packet& k, const Address& from, double now);
     void drop();
+    void refuse(State why, const Address& to, double now);
+    Hello about() const;
     void say(const std::string& s) const { if (log) log(s); }
     static std::string text(const Address& a, bool port);
 
@@ -78,7 +84,7 @@ private:
     PoseTrack track_;
     State state_ = State::kOff;
     std::string version_;
-    double heard_ = 0, helloAt_ = 0, answerAt_ = 0, poseAt_ = 0, reopenAt_ = 0, refusedAt_ = -100;
+    double heard_ = 0, helloAt_ = 0, answerAt_ = 0, poseAt_ = 0, reopenAt_ = 0, refusedAt_ = -100, refuseAt_ = 0;
     State refused_ = State::kSearching;
     uint32_t theirTime_ = 0;
     double theirTimeAt_ = 0;
