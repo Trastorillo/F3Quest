@@ -24,6 +24,7 @@ public:
 
     ~FriendVisit() { close(); }
     void setup(const std::string& version, uint32_t data) { version_ = version, data_ = data; }
+    void via(f3net::Relay* r) { link_.via(r); }  // también por internet
     void close();                           // sin avisos (se cierra la app). No devuelve a la partida propia
 
     // Anfitrión: con la baliza puesta, la puerta está abierta

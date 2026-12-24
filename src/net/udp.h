@@ -7,6 +7,8 @@
 
 namespace f3net {
 
+class Relay;
+
 constexpr uint16_t kPort = 28712;
 
 struct Address {
@@ -16,6 +18,8 @@ struct Address {
     std::string text(bool withPort) const;
     // "192.168.1.20" o con ":puerto" (si no, kPort). false: mal escrita
     static bool parse(std::string s, Address& out);
+    bool relayed() const;                    // el amigo de internet (relay.h)
+    static Address relay();                  // 240.0.0.1: de las que no son de nadie
 };
 
 struct Net { uint32_t ip, broadcast; };  // en orden de red
@@ -27,6 +31,9 @@ public:
     ~Udp() { close(); }
     Udp(const Udp&) = delete;
     Udp& operator=(const Udp&) = delete;
+    // Además de la red local, por internet (relay.h): lo que va a Address::relay(), y lo que llega de ella
+    void via(Relay* r, size_t channel) { relay_ = r, channel_ = channel; }
+    bool friendOnline() const;               // hay alguien al otro lado
     // Si el puerto está cogido, otro cualquiera. false: motivo en error
     bool open(uint16_t port, std::string* error);
     void close();
@@ -41,6 +48,8 @@ private:
     static constexpr intptr_t kNone = -1;
     intptr_t socket_ = kNone;
     uint16_t bound_ = 0;
+    Relay* relay_ = nullptr;
+    size_t channel_ = 0;
 };
 
 }  // namespace f3net

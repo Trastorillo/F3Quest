@@ -211,7 +211,7 @@ void Link::wantWorld(double now) {
     batchOf_.clear();
     for (size_t i = 0; i < pieces_.size() && batchOf_.size() < kMaxWant; ++i)
         if (!pieces_[i]) batchOf_.push_back(uint16_t(i));
-    wantAt_ = now + (inId_ ? std::clamp(rtt_ * 0.002, 0.06, 0.4) : 0.25);
+    wantAt_ = now + (inId_ ? std::clamp(rtt_ * 0.002, 0.06, 1.2) : 0.25);
     send(peerAt_, packWant(id_, inId_, batchOf_));
 }
 
@@ -243,7 +243,7 @@ void Link::sendMail(double now) {
     const size_t to = std::min(mailOut_.size(), kMailWindow);
     if (mailSent_ >= to) return;
     for (; mailSent_ < to; ++mailSent_) send(peerAt_, packMail(id_, outBox_, outSeq_ + 1 + uint32_t(mailSent_), mailOut_[mailSent_]));
-    mailAt_ = now + std::clamp(rtt_ * 0.003, 0.1, 0.5);
+    mailAt_ = now + std::clamp(rtt_ * 0.003, 0.1, 1.2);
 }
 
 void Link::receive(double now) {

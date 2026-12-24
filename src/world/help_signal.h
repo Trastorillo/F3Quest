@@ -1,6 +1,8 @@
 // La baliza de ayuda en la partida (cooperativo): las dos líneas de la pausa, lo que se le dice al jugador y pasar a la
 // partida las balizas encontradas (marca en el mapa y emisora, GameWorld::setFriends). La red, en net/beacons.h. Desde el mapa se
 // viaja a la partida del amigo, y desde la pausa se vuelve (friend_visit.h).
+// Por internet es la misma baliza: además de la red local, se abre una sala con un código (net/relay.h), que se ve en la pausa;
+// el amigo lo escribe, y desde ahí todo va igual.
 // Lo mismo en las gafas (android/main.cpp) y en el PC (f3info red baliza).
 #pragma once
 #include <functional>
@@ -8,6 +10,7 @@
 #include <string>
 
 #include "net/beacons.h"
+#include "net/relay.h"
 #include "world/friend_visit.h"
 
 namespace f3 {
@@ -21,6 +24,8 @@ constexpr const char* kSend = "SEND HELP BEACON";
 constexpr const char* kRemove = "REMOVE HELP BEACON";
 constexpr const char* kDetect = "DETECT FRIEND BEACONS";
 constexpr const char* kSearching = "SEARCHING";
+constexpr const char* kEnter = "ENTER FRIEND CODE";
+constexpr const char* kConnecting = "CONNECTING";
 constexpr const char* kSent = "Help beacon sent. Friends on this Wi-Fi can detect it.";
 constexpr const char* kTakenBack = "Help beacon removed.";
 constexpr const char* kLooking = "Searching for friend beacons...";
@@ -37,6 +42,14 @@ inline std::string away(const std::string& name) { return "Friend beacon detecte
 inline std::string moved(const std::string& name, bool onMap) { return name + (onMap ? "'s help beacon is back on your map." : "'s help beacon is no longer on your map."); }
 inline std::string removed(const std::string& name) { return name + " has removed the help beacon."; }
 inline std::string lost(const std::string& name) { return "Signal lost: " + name + "'s help beacon."; }
+// Por internet
+constexpr const char* kCodeTitle = "FRIEND CODE";  // el del teclado
+constexpr const char* kCalling = "Connecting to your friend...";
+constexpr const char* kNoServer = "No internet connection. Only friends on this Wi-Fi can detect your help beacon.";
+constexpr const char* kNoInternet = "No internet connection. Try again later.";
+inline std::string code(const std::string& c) { return "Your friend code is " + c + ". Friends elsewhere can enter it from the pause menu."; }
+inline std::string nobody(const std::string& c) { return "No help beacon with the code " + c + "."; }
+inline std::string codeFull() { return "Your friend already has company."; }
 // Viajar a su partida. kBack es de Trasto
 constexpr const char* kBack = "BACK TO MY OWN BUSINESS";
 constexpr const char* kHome = "Back to your own business.";
@@ -68,14 +81,21 @@ public:
     void attach(CharacterSystem& cs);
     void setup(const f3net::Beacons::Config& c, const std::string& version = "") { data_ = c.data, net_.setup(c), visit_.setup(version, c.data); }
 
+    // Por internet. server: "wss://...", o vacío: solo la red local, y en la pausa no sale nada de esto. Antes que attach()
+    void online(std::unique_ptr<f3net::Pipe> pipe, const std::string& server) { relay_.setup(std::move(pipe), server); }
+    const f3net::Relay& relay() const { return relay_; }
+    void enterCode();                            // pide el código con el teclado
+    void joinCode(const std::string& typed);     // busca la baliza de ese código
+    std::function<void(std::function<void(const std::string&)> done)> askCode;  // el teclado. No llama si se cancela
+
     void toggle();       // lanza la baliza, o la quita
     void detect();       // busca las de los amigos
     // En cada fotograma, también con la pausa o el Pip-Boy abiertos. w: nullptr mientras no hay partida (cargando): la
     // baliza sigue donde estaba, y lo encontrado se le da a la partida nueva
     // ready y mine, como en FriendVisit::update
     void update(double now, GameWorld* w, bool ready = true, const f3net::Pose* mine = nullptr);
-    void close() { visit_.close(); net_.close(); friends_ = 0; }
-    bool busy() const { return net_.busy() || visit_.busy(); }
+    void close() { visit_.close(); net_.close(); relay_.leave(); friends_ = 0; }
+    bool busy() const { return net_.busy() || visit_.busy() || relay_.active(); }
     void travelTo(uint32_t id);  // a la partida de ese amigo (FriendMark::id)
     void goBack();               // cada uno a lo suyo: el invitado vuelve, o el anfitrión se queda solo
     FriendVisit& visit() { return visit_; }
@@ -91,8 +111,13 @@ private:
     void say(const std::string& s) const { if (tell) tell(s); }
     void news(FriendVisit::News n, const std::string& why);
 
+    void updateOnline(double now);
+
+    f3net::Relay relay_;  // antes que quien lo usa: se cierra después
     f3net::Beacons net_;
     FriendVisit visit_;
+    std::string typed_;
+    double usedAt_ = 0;   // la última vez que hizo falta la sala del amigo
     GameWorld* world_ = nullptr;
     double now_ = 0, drawnAt_ = 0;
     size_t friends_ = 0;

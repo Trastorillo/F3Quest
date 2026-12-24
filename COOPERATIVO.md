@@ -461,7 +461,9 @@ ve más que un APK, y eso conviene tenerlo presente.
    pausa y `Join` en el menú de inicio (apartado 3), en la fase 3. Para pedir ayuda, **baliza y señal de radio** (idea
    suya), con **dos líneas en el menú de pausa: lanzarla, que abre la sala, y detectar las de los amigos**. En la misma wifi
    no hace falta emparejar. Para salir del cooperativo, «Back to My Own Business», también en la pausa.
-8. **Cuenta de servidor (fase 2):** ¿Cloudflare o un servidor alquilado? La cuenta la tiene que crear Trasto.
+8. **Internet: decidido, con un servidor de salas y un código** (Trasto, 24 de diciembre de 2026), en vez de la conexión directa de la
+   fase 2, y **en la propia baliza**: no hay líneas aparte para jugar por internet, solo `ENTER FRIEND CODE` (apartado 15). La
+   cuenta de Cloudflare la tiene que crear él.
 9. **Pruebas: resuelto.** Trasto tiene dos gafas con su copia del juego (24 de diciembre de 2026).
 10. **Textos de la baliza: decidido** (Trasto, 24 de diciembre de 2026). `SEND HELP BEACON` / `REMOVE HELP BEACON` y
     `DETECT FRIEND BEACONS`. Los avisos los he propuesto yo; están todos juntos en `src/world/help_signal.h` (`help_text`).
@@ -480,13 +482,8 @@ Todo eso se puede hacer en la misma wifi, sin esperar a la fase 2, para la que h
 comprimir son unos 32 kB por segundo. Falta el permiso del micrófono y que el mezclador admita sonido por trozos. Por internet,
 lo de ahora ya es directo entre gafas; faltan encontrarse a través de los routers y cifrar, que es la fase 2.
 
-**Otra forma para internet, más sencilla: un repetidor con código de sala.** Es la de
-[Strikers-Quest-MR](https://github.com/LanceSweatpants/Strikers-Quest-MR), un ejemplo que ha traído Trasto (`server/README.md`, mirado
-el 24 de diciembre de 2026): no es peer to peer. Las dos gafas abren una conexión cifrada (WebSocket) con un programa pequeño en el
-plan gratuito de Cloudflare, que pasa a cada una lo que dice la otra. Funciona detrás de cualquier router, sin bibliotecas nuevas en
-la app, y también lleva la voz. A cambio: hace falta una cuenta, hay algo más de retraso y el repetidor ve la IP de los jugadores.
-Nuestros paquetes caben (como mucho 1.200 bytes, y él admite 4.096). Solo es referencia: no se copia su código. **[S]** Falta echar
-la cuenta del límite gratuito con 30 posturas por segundo, y elegir entre esto y la fase 2 es decisión de Trasto.
+**Por internet, hecho con un servidor de salas** (apartado 15), a partir de un ejemplo que trajo Trasto,
+[Strikers-Quest-MR](https://github.com/LanceSweatpants/Strikers-Quest-MR). Solo se ha mirado cómo lo plantea; no se ha copiado código.
 
 ## 12. Fase 1, la sala de prueba: qué hay y cómo se prueba
 
@@ -676,3 +673,40 @@ amigo dentro de la partida, los fps con él delante, aparecer bien a su lado, y 
 - Si la conexión se corta para siempre justo entre que llega un objeto y su acuse de recibo (centésimas), se queda en los dos sitios.
 - Lo que el anfitrión mueve con la mano, el invitado lo ve donde estaba.
 - Hace falta que las dos gafas tengan esta versión: las anteriores avisan de que no casan.
+
+## 15. Por internet, con un código: qué hay y cómo se prueba
+
+**Qué hace.** La misma baliza y la misma visita, entre dos casas. Las dos gafas entran en una sala de un servidor nuestro
+(`servidor/`, en Cloudflare), que pasa a cada una lo que dice la otra. **Hace falta ponerlo en marcha una vez: los pasos están en
+[servidor/LEEME.md](servidor/LEEME.md).** Sin su dirección en `servidor/direccion.txt`, el APK sale solo con la wifi, como antes.
+
+1. **Quien pide ayuda:** pausa > `SEND HELP BEACON`. Sale para la wifi y para internet a la vez. Un aviso dice el código, de cinco
+   letras, y se ve también en la pausa, al lado de `REMOVE HELP BEACON`. Cambia cada vez que se pone.
+2. **El amigo:** pausa > `ENTER FRIEND CODE`, y lo escribe con el teclado del nombre del personaje. La baliza le sale en el mapa y
+   en la radio. A partir de ahí todo es como en los apartados 13 y 14.
+3. **Si no hay internet,** se avisa, la baliza sigue para la wifi y el código sale solo cuando vuelva la conexión.
+4. **Un corte** se arregla solo si dura menos de 10 segundos. Si dura más, el invitado vuelve a su partida, y con el mismo código puede
+   volver a entrar mientras la baliza siga puesta.
+5. Cabe un amigo por código. Si están los dos en la misma wifi, se habla por la wifi aunque se use el código.
+
+Los textos nuevos son propuesta mía, menos el código en la baliza y `ENTER FRIEND CODE`, elegidos por Trasto. Están en `help_text`.
+
+| Pieza | Qué hace |
+|---|---|
+| `servidor/salas.js` | Las salas: quién entra, y pasar los mensajes |
+| `src/net/relay.*` | Entrar, volver tras un corte y juntar lo que sale en unos 20 mensajes por segundo |
+| `src/net/udp.*` | El amigo de internet es una dirección más: la baliza y el enlace no cambian |
+| `android/java/.../RelaySocket.java`, `relay_android.*` | La conexión segura, con lo que trae Android, en hilos aparte |
+| `src/world/help_signal.*`, `player_menus.cpp`, `game_vr.*` | El código en la pausa, los avisos y el teclado |
+| `tools/f3internet.cpp`, `relay_pc.*` | `f3info red internet prueba`, `servidor` y `coste` |
+
+**Comprobado en el PC.** `red internet prueba` pasa por el código, códigos malos, un tercero, la visita con objetos, cortes de cada lado,
+medio segundo de ida y vuelta, el servidor caído y basura en la sala. `red internet servidor` hace lo principal con `salas.js` de verdad, en
+`local.mjs`. `Prueba.java` pasa la conexión de las gafas contra lo mismo, y rechaza certificados falsos, caducados y de otro sitio.
+
+**Lo que le cuesta al anfitrión** (pregunta de Trasto). `red internet coste`, en el PC: seguir al amigo y hablar con él, 0,004 ms por
+fotograma (a 72 fps hay 13,9); preparar la partida cuando entra, 0,4 ms una vez, con una partida nueva; posar su cuerpo, 0,06 ms. Pintarlo son
+35 piezas y 13.355 triángulos más, como otro personaje cerca. Las gafas son más lentas que el PC y ahí no está medido.
+
+**Sin comprobar [S]:** el servidor en Cloudflare de verdad, que el plan gratuito dé para lo calculado, el teclado del código visto en las
+gafas, y los fps del anfitrión con el amigo delante.

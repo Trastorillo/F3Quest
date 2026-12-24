@@ -133,6 +133,9 @@ public:
         // Baliza de ayuda del cooperativo (help_signal.h): si está puesta, ponerla o quitarla, y buscar las de los amigos
         std::function<bool()> beaconOn, searching;
         std::function<void()> toggleBeacon, detectBeacons;
+        // Por internet (si no, vacías): el código de la baliza propia, y escribir el de un amigo
+        std::function<std::string()> friendCode;
+        std::function<void()> enterCode;
         // Viajar a la partida del amigo (WorldServices::FriendMark::id), si se está con él, y volver cada uno a la suya
         std::function<void(uint32_t id)> travelTo;
         std::function<bool()> together;

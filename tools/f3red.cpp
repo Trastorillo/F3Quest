@@ -39,6 +39,7 @@ using namespace f3net;
 bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);
 int balizaCommand(int argc, char** argv);
 int visitaCommand(int argc, char** argv);
+int internetCommand(int argc, char** argv);
 
 namespace {
 
@@ -781,6 +782,7 @@ int redCommand(int argc, char** argv) {
     }
     if (mode == "baliza") return balizaCommand(argc, argv);
     if (mode == "visita") return visitaCommand(argc, argv);
+    if (mode == "internet") return internetCommand(argc, argv);
     if (mode == "foto" && argc > 4) return photos(argv[3], argv[4]);
     if (mode == "hueco" && argc > 4) return room(argv[3], argc - 4, argv + 4);
     if (mode == "coste" && argc > 3) return cost(argv[3]);

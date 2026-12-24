@@ -43,6 +43,7 @@ public:
     Link(const Link&) = delete;
     Link& operator=(const Link&) = delete;
 
+    void via(Relay* r) { udp_.via(r, 1); }  // también por internet, si la dirección del amigo es Address::relay()
     // false: motivo en error. Si la red falla más tarde se reintenta solo
     bool open(const Config& c, std::string* error = nullptr);
     void close();                 // se despide del otro

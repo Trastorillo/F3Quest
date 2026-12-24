@@ -50,6 +50,11 @@ public class VrActivity extends NativeActivity {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getString("friend", "");
     }
 
+    /** Llamado desde C++ (cooperativo por internet): la conexión con el servidor de salas, sin abrir. */
+    public RelaySocket relaySocket() {
+        return new RelaySocket();
+    }
+
     private android.net.wifi.WifiManager.WifiLock wifi;
     private android.net.wifi.WifiManager.MulticastLock broadcasts;
 

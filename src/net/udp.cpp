@@ -1,5 +1,7 @@
 #include "net/udp.h"
 
+#include "net/relay.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -92,8 +94,17 @@ bool Address::parse(std::string host, Address& out) {
     return true;
 }
 
+Address Address::relay() {
+    static const Address at = [] { Address a; parse("240.0.0.1", a); return a; }();
+    return at;
+}
+bool Address::relayed() const { return ip == relay().ip; }
+
+bool Udp::friendOnline() const { return relay_ && relay_->friendHere(); }
+
 bool Udp::open(uint16_t port, std::string* error) {
     close();
+    if (relay_) relay_->clear(channel_);  // lo que quedara de otra vez
     startNet();
     const auto s = socket(AF_INET, SOCK_DGRAM, 0);
 #ifdef _WIN32
@@ -143,6 +154,7 @@ void Udp::close() {
 
 size_t Udp::send(const Address& to, const std::vector<uint8_t>& data) {
     if (socket_ == kNone || !to.ip) return 0;
+    if (to.relayed()) return relay_ ? relay_->send(channel_, data) : 0;
     sockaddr_in at{};
     at.sin_family = AF_INET;
     at.sin_addr.s_addr = to.ip;
@@ -157,6 +169,13 @@ size_t Udp::send(const Address& to, const std::vector<uint8_t>& data) {
 
 Udp::Got Udp::receive(uint8_t* buf, size_t size, size_t& got, Address& from, int* error) {
     if (socket_ == kNone) return Got::kNothing;
+    if (std::vector<uint8_t> m; relay_ && relay_->receive(channel_, m)) {
+        if (m.size() > size) return Got::kSkip;
+        std::copy(m.begin(), m.end(), buf);
+        got = m.size();
+        from = Address::relay();
+        return Got::kPacket;
+    }
     sockaddr_in at{};
     SockLen len = sizeof at;
 #ifdef _WIN32
@@ -173,6 +192,7 @@ Udp::Got Udp::receive(uint8_t* buf, size_t size, size_t& got, Address& from, int
     }
     got = size_t(n);
     from = {uint32_t(at.sin_addr.s_addr), ntohs(at.sin_port)};
+    if (from.relayed()) return Got::kSkip;
     return Got::kPacket;
 }
 

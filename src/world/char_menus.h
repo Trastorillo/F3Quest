@@ -111,7 +111,7 @@ private:
     enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave,
                    kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive, kRowPosture, kRowSettings,
                    kRowCondition, kRowTarget, kRowMarker,
-                   kRowKeyring, kRowFriend, kRowBeacon, kRowDetect, kRowBack };
+                   kRowKeyring, kRowFriend, kRowBeacon, kRowDetect, kRowCode, kRowBack };
 public:
     // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.
     uint32_t activeQuest() const;

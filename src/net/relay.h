@@ -1,0 +1,94 @@
+// Por internet: las dos gafas entran en una sala de un servidor (servidor/salas.js) y él pasa a cada una lo que dice la otra.
+// Va por debajo de Udp: para la baliza y para el enlace, el otro es una dirección más (kRelayIp). Quien abre la sala lleva un
+// código de cinco letras, y quien lo escribe entra. Todo en el hilo que llama a update(), y nada espera.
+#pragma once
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace f3net {
+
+constexpr size_t kCodeLetters = 5;
+// Sin vocales, para que no salgan palabras
+constexpr const char* kCodeAlphabet = "BCDFGHJKLMNPQRSTVWXYZ";
+// Lo escrito, en mayúsculas y sin espacios; vacío si no puede ser un código
+std::string cleanCode(const std::string& typed);
+
+// La conexión con el servidor (WebSocket): en las gafas, android/java RelaySocket; en el PC, tools/relay_pc.h
+class Pipe {
+public:
+    enum class State { kClosed, kOpening, kOpen };
+    struct Message { bool text = false; std::vector<uint8_t> bytes; };
+    virtual ~Pipe() = default;
+    // Ninguna espera. open() cierra la de antes
+    virtual void open(const std::string& url, const std::string& role, const std::string& key) = 0;
+    virtual void close() = 0;             // después de enviar lo pendiente
+    virtual State state() = 0;
+    virtual int why() = 0;                // cerrada: lo que ha contestado el servidor (404, 409...), o 0 si es la red
+    virtual bool send(const std::vector<uint8_t>& bytes) = 0;  // false: hay demasiado esperando, y se pierde
+    virtual bool receive(Message& out) = 0;
+};
+
+class Relay {
+public:
+    static constexpr size_t kChannels = 2;      // 0: balizas; 1: enlace
+    static constexpr double kFlush = 0.045;     // s que se junta lo que sale, en un mensaje: los del servidor están contados
+    static constexpr size_t kBiggest = 16000;   // bytes por mensaje
+    static constexpr double kStay = 60;         // s intentando volver a la sala de un amigo
+    enum class Event {
+        kIn,          // dentro. El que abre: con el código code()
+        kNoServer,    // no se llega al servidor. El que abre sigue intentándolo
+        kNobody,      // nadie con ese código
+        kFull         // el amigo ya está con otro
+    };
+
+    ~Relay() { leave(); }
+    // server: "wss://..." sin barra al final; vacío: no hay partidas por internet
+    void setup(std::unique_ptr<Pipe> pipe, const std::string& server) { leave(); pipe_ = std::move(pipe), server_ = server; }
+    bool available() const { return pipe_ && !server_.empty(); }
+
+    void host();                          // abre una sala
+    bool join(const std::string& code);   // false: no es un código
+    void leave();
+    bool active() const { return role_ != kNone; }
+    bool hosting() const { return role_ == kHost; }
+    bool joined() const { return role_ == kGuest; }
+    bool in() const { return in_; }
+    const std::string& code() const { return code_; }  // el propio, solo si ya se puede dar; o el del amigo
+    bool friendHere() const { return in_ && other_; }
+
+    void update(double now);              // antes que quien lo usa
+    void flush(double now, bool all = false);  // y después
+    std::vector<Event> takeEvents() { return std::move(events_); }
+
+    // Para Udp
+    size_t send(size_t channel, const std::vector<uint8_t>& data);
+    bool receive(size_t channel, std::vector<uint8_t>& out);
+    void clear(size_t channel) { inbox_[channel].clear(); }
+
+    struct Stats { uint64_t out = 0, in = 0, outBytes = 0, inBytes = 0, lost = 0; };
+    const Stats& stats() const { return stats_; }  // mensajes del servidor, no paquetes
+    std::function<void(const std::string&)> log;
+
+private:
+    enum Role { kNone, kHost, kGuest } role_ = kNone;
+    void start(Role r, const std::string& code);
+    void connect();
+    void failed(double now);
+    void take(const std::vector<uint8_t>& m);
+    void say(const std::string& s) const { if (log) log(s); }
+
+    std::unique_ptr<Pipe> pipe_;
+    std::string server_, wanted_, code_, key_;
+    bool in_ = false, other_ = false, been_ = false, trying_ = false, told_ = false;
+    double retryAt_ = -1, outSince_ = -1, flushAt_ = 0, wait_ = 0;
+    std::vector<uint8_t> batch_;
+    std::deque<std::vector<uint8_t>> inbox_[kChannels];
+    std::vector<Event> events_;
+    Stats stats_;
+};
+
+}  // namespace f3net

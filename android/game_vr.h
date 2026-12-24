@@ -114,6 +114,9 @@ public:
     // Objeto activable (no puerta) más centrado en la mirada, a menos de ~1,6 m; 0 si ninguno.
     // eye: ojos del jugador con la altura de los pies; yaw: hacia dónde mira (como aimedDoor de main.cpp).
     uint32_t aimedUsable(const float eye[3], float yaw);
+    // El teclado del nombre, para el código de un amigo (cooperativo). done: lo escrito, o vacío si se cancela
+    bool typing() const;                   // con ese teclado delante
+    void askCode(std::function<void(const std::string&)> done);
     void notify(const std::string& text);  // un aviso del motor, como los de la partida
     // Lo que se puede coger con la mano, igual. can: si su modelo tiene masa (LooseObjects::grabbable)
     uint32_t aimedGrab(const float eye[3], float yaw, const std::function<bool(uint32_t)>& can);
