@@ -745,7 +745,10 @@ void GameWorld::tick(float dt) {
     std::vector<uint32_t> list = scripted_;
     for (uint32_t id : list) {
         RefState* s = ref(id);
-        if (!s || !s->enabled || !here(*s) || menuOpen()) continue;
+        if (!s || !here(*s) || menuOpen()) continue;
+        // Los apagados también corren el suyo: así se encienden solos los soldados de Tranquility Lane. Los que ya no
+        // existen (borrados, o cogidos por el jugador), no.
+        if (!s->enabled && (x_.deleted.count(id) || isItem(id))) continue;
         rt_.runObjectScript(id, s->script, kBlockGameMode, 0, 0, dt);
     }
 }
@@ -796,6 +799,10 @@ const std::vector<uint32_t>& GameWorld::orderedInfos(uint32_t topic) {
 bool GameWorld::infoUsable(const DialogInfo& in, uint32_t speaker, uint32_t target) {
     if ((in.flags & 0x04) && said_.count(in.formId)) return false;
     if (x_.failedSpeech.count(in.formId)) return false;
+    if (in.flags & kInfoOnceADay) {  // una vez al día cada personaje
+        auto it = x_.saidToday.find({speaker, in.formId});
+        if (it != x_.saidToday.end() && daysPassed() - it->second < 1.0) return false;
+    }
     if (in.quest && !rt_.running(in.quest)) return false;
     // Condiciones de diálogo de la misión (facción, tipo de voz...): valen para todas sus frases
     if (auto qi = db_.quests.find(in.quest); qi != db_.quests.end() && !qi->second.conditions.empty() &&
@@ -804,14 +811,63 @@ bool GameWorld::infoUsable(const DialogInfo& in, uint32_t speaker, uint32_t targ
     return evalConditions(in.conditions, speaker, target, rt_);
 }
 
+void GameWorld::markSaid(const DialogInfo& in, uint32_t speaker) {
+    said_.insert(in.formId);
+    if (!(in.flags & kInfoOnceADay)) return;
+    const double now = daysPassed();
+    for (auto it = x_.saidToday.begin(); it != x_.saidToday.end();)
+        it = now - it->second >= 1.0 ? x_.saidToday.erase(it) : std::next(it);
+    x_.saidToday[{speaker, in.formId}] = now;
+}
+
+uint32_t GameWorld::conditionRef(uint32_t runOn, uint32_t subject) {
+    if (runOn == 3) return subject ? hooks_.combat->combatTarget(subject) : 0;
+    const RefState* s = runOn == 4 ? ref(subject) : nullptr;
+    return s ? s->linkedRef : 0;
+}
+
+void GameWorld::questReset(uint32_t quest) {
+    for (auto* set : {&objectivesShown_, &objectivesDone_})
+        set->erase(set->lower_bound({quest, 0}), set->upper_bound({quest, 0xFFFFFFFFu}));
+    for (auto it = said_.begin(); it != said_.end();) {
+        auto in = db_.infos.find(*it);
+        it = in != db_.infos.end() && in->second.quest == quest ? said_.erase(it) : std::next(it);
+    }
+}
+
+const QuestObjective* GameWorld::objective(uint32_t quest, uint32_t index) const {
+    auto q = db_.quests.find(quest);
+    if (q == db_.quests.end()) return nullptr;
+    for (const QuestObjective& o : q->second.objectives)
+        if (uint32_t(o.index) == index) return &o;
+    return nullptr;
+}
+
 // La INFO que este personaje dice ahora en el tema. La primera que puede, salvo que sea aleatoria (0x02): entonces
 // entra en el sorteo con las aleatorias que la siguen, hasta la que cierra el grupo (0x20) o la primera normal.
 // Sin sorteo, una frase aleatoria era siempre la misma.
-uint32_t GameWorld::infoFor(uint32_t topic, uint32_t speaker, uint32_t target) {
+uint32_t GameWorld::infoFor(uint32_t topic, uint32_t speaker, uint32_t target, uint32_t from,
+                            const std::vector<Talk::Line>* before) {
+    constexpr uint32_t kAnyTopic = 0xD3;
     std::vector<uint32_t> group;
+    auto skip = [&](const DialogInfo& in) {
+        // Entre personajes, la que solo contesta a ciertos temas (TCLF) no se dice si no se viene de uno de ellos
+        if (target != QuestRuntime::kPlayerRef && !in.linkFrom.empty() &&
+            (!from || std::none_of(in.linkFrom.begin(), in.linkFrom.end(), [&](uint32_t f) { return f == from || f == kAnyTopic; })))
+            return true;
+        if (!before) return false;
+        // En la misma charla no se repite ni la frase ni, salvo que la misión lo permita, el tema
+        auto q = db_.quests.find(in.quest);
+        const bool again = q != db_.quests.end() && (q->second.flags & 0x04);
+        return std::any_of(before->begin(), before->end(), [&](const Talk::Line& l) {
+            auto said = db_.infos.find(l.info);
+            return l.info == in.formId ||
+                   (!again && l.topic == topic && said != db_.infos.end() && said->second.quest == in.quest);
+        });
+    };
     for (uint32_t id : orderedInfos(topic)) {
         auto ii = db_.infos.find(id);
-        if (ii == db_.infos.end() || !infoUsable(ii->second, speaker, target)) continue;
+        if (ii == db_.infos.end() || !infoUsable(ii->second, speaker, target) || skip(ii->second)) continue;
         if (!(ii->second.flags & kInfoRandom)) {
             if (group.empty()) return id;
             break;
@@ -840,22 +896,100 @@ bool GameWorld::say(uint32_t speaker, uint32_t target, uint32_t topic, uint32_t 
         t.target = target;
         t.topic = topic;
         t.info = id;
-        talks_.push_back(t);
-        rt_.runResultScript(db_.infos.at(id).beginScript, speaker, "INFO " + name(id) + " (al empezar)");
-        // El guion del principio puede cambiarlo todo; se busca otra vez la charla
-        for (Talk& tt : talks_)
-            if (tt.speaker == speaker && tt.info == id) {
-                startLine(tt);
-                break;
-            }
-        return true;
+        return playLine(t);
     }
     log("  " + name(speaker) + " no tiene nada que decir en " + name(topic));
     return false;
 }
 
+bool GameWorld::playLine(const Talk& t) {
+    const DialogInfo& in = db_.infos.at(t.info);
+    talks_.push_back(t);
+    if (!t.scene || !(in.flags & kInfoRunNow))
+        rt_.runResultScript(in.beginScript, t.speaker, "INFO " + name(t.info) + " (al empezar)");
+    // El guion del principio puede cambiarlo todo; se busca otra vez la charla
+    for (Talk& tt : talks_)
+        if (tt.speaker == t.speaker && tt.info == t.info) {
+            startLine(tt);
+            break;
+        }
+    return true;
+}
+
+// Los dos guiones de una INFO, y sus temas, sin decirla
+void GameWorld::runInfoResults(const DialogInfo& in, uint32_t who) {
+    rt_.runResultScript(in.beginScript, who, "INFO " + name(in.formId) + " (al empezar)");
+    rt_.runResultScript(in.endScript, who, "INFO " + name(in.formId) + " (al acabar)");
+    markSaid(in, who);
+    for (uint32_t a : in.addTopics) knownTopics_.insert(a);
+}
+
+// Una charla entre dos personajes. Como en el original, se decide entera al empezar: cada INFO se elige con las
+// condiciones de ese momento, y las "inmediatas" (0x08) corren ya sus guiones, con quien la empieza. Así, si el jugador
+// se va a mitad, la misión no se queda esperando una frase que nadie dirá.
+bool GameWorld::converse(uint32_t speaker, uint32_t target, uint32_t topic) {
+    if (RefState* tr = ref(target); tr && !tr->actor && tr->talkingActor) target = tr->talkingActor;
+    RefState* s = ref(speaker);
+    if (!s || !s->enabled || !target || (!here(*s) && !speaksThrough(speaker))) return false;
+    for (const Talk& t : talks_)
+        if (t.speaker == speaker) return false;
+    std::vector<Talk::Line> lines;
+    uint32_t first = speaker, second = target, current = topic ? topic : helloTopic(), previous = 0;
+    // Sin nada que decir: se despiden, salvo que el paquete pida un tema que no es de charla
+    auto closes = [&] {
+        auto t = db_.topics.find(topic);
+        return !topic || (t != db_.topics.end() && t->second.type == kTopicConversation);
+    };
+    while (current && lines.size() < 100) {
+        uint32_t id = infoFor(current, first, second, previous, &lines);
+        if (!id) {
+            if (!closes()) break;
+            current = goodbyeTopic();
+            id = infoFor(current, first, second, previous, &lines);
+            if (!id) break;
+        }
+        const DialogInfo& in = db_.infos.at(id);
+        if (in.flags & kInfoRunNow) runInfoResults(in, speaker);
+        lines.push_back({first, second, current, id});
+        previous = current;
+        current = 0;
+        // Las opciones (TCLT), en un orden al azar. Contesta el otro (0), sigue el mismo (1) o cualquiera (2)
+        std::vector<uint32_t> links = in.choices;
+        std::shuffle(links.begin(), links.end(), dice_);
+        for (uint32_t link : links) {
+            current = link;
+            if (in.nextSpeaker == 0 || (in.nextSpeaker == 2 && dice_() % 2 == 0)) std::swap(first, second);
+            if (infoFor(link, first, second, previous, &lines)) break;
+        }
+    }
+    if (lines.empty()) {
+        log("  " + name(speaker) + " no tiene nada que decir en " + name(topic ? topic : helloTopic()));
+        return false;
+    }
+    Talk t;
+    t.speaker = speaker;
+    t.target = lines.front().target;
+    t.topic = lines.front().topic;
+    t.info = lines.front().info;
+    t.scene = true;
+    t.rest.assign(lines.begin() + 1, lines.end());
+    return playLine(t);
+}
+
 void GameWorld::scriptSay(uint32_t speaker, uint32_t target, uint32_t topic) {
     const Because why(*this, "guion");
+    // Lejos del jugador nadie le oye, pero los guiones de la frase corren igual y al momento, como en el original: hay
+    // misiones que siguen desde ahí
+    if (const RefState* s = ref(speaker); s && s->actor && s->enabled && !here(*s) && !speaksThrough(speaker)) {
+        if (hooks_.combat->isDead(speaker)) return;
+        const uint32_t script = s->script;
+        if (const uint32_t id = infoFor(topic, speaker, target)) {
+            log("  " + name(speaker) + " dice lejos " + name(id) + ": solo sus guiones");
+            runInfoResults(db_.infos.at(id), speaker);
+            if (script) rt_.runObjectScript(speaker, script, kBlockSayToDone, 0, topic);
+        }
+        return;
+    }
     // Un SayTo puede encadenar la escena en su guion de fin. Si se solapa con
     // otra frase del actor, esperar en vez de perder la llamada (p. ej. Somah y Sally).
     bool busy = conversation_ == speaker;
@@ -977,13 +1111,16 @@ void GameWorld::startLine(Talk& t) {
 
 void GameWorld::finishTalk(const Talk& t) {
     const DialogInfo& in = db_.infos.at(t.info);
-    said_.insert(t.info);
-    for (uint32_t a : in.addTopics) knownTopics_.insert(a);
+    const bool ran = t.scene && (in.flags & kInfoRunNow);  // converse ya corrió sus guiones
+    if (!ran) {
+        markSaid(in, t.speaker);
+        for (uint32_t a : in.addTopics) knownTopics_.insert(a);
+    }
     // Un SayTo de ambientación no cuenta como conversación con el jugador.
     // Somah llama al jugador antes de su primer GREETING, que le devuelve el control.
     if (t.target == QuestRuntime::kPlayerRef && conversation_ == t.speaker)
         if (RefState* sp = ref(t.speaker)) sp->talkedToPC = true;
-    rt_.runResultScript(in.endScript, t.speaker, "INFO " + name(t.info) + " (al acabar)");
+    if (!ran) rt_.runResultScript(in.endScript, t.speaker, "INFO " + name(t.info) + " (al acabar)");
     view_.speechDone(t.speaker);
     for (uint32_t who : {t.speaker, t.target})
         if (speechIdles_.erase(who)) gesture(who, "");  // deja el gesto con el que hablaba
@@ -1019,35 +1156,30 @@ void GameWorld::finishTalk(const Talk& t) {
         if (!menuOpen()) openTopicMenu(t.speaker);
         return;
     }
-    // Entre personajes: se sigue por una opción (TCLT) al azar. La dice quien manda la INFO (0 el que escucha, 1 el
-    // mismo, 2 cualquiera); si no puede, el otro.
+    // Entre personajes: lo que converse decidió, si los dos siguen aquí. Una frase suelta de guion (SayTo) no encadena nada
     if (amongActors) {
-        bool more = false;
-        const Because why(*this, "charla, respuesta");
-        std::vector<uint32_t> links = in.choices;
-        std::shuffle(links.begin(), links.end(), dice_);
-        auto next = [&](uint32_t who, uint32_t to) {
-            for (uint32_t topic : links)
-                if (const uint32_t id = infoFor(topic, who, to); id && say(who, to, topic, id)) return true;
-            return false;
-        };
-        const bool same = in.nextSpeaker == 1 || (in.nextSpeaker == 2 && dice_() % 2);
-        const uint32_t first = same ? t.speaker : t.target, second = same ? t.target : t.speaker;
-        if (!(in.flags & 0x01)) {
-            more = next(first, second) || next(second, first);
-            // La charla de un paquete que se queda sin respuesta se cierra con una despedida
-            auto inPackage = [&](uint32_t who) {
-                const RefState* s = ref(who);
-                return s && s->talkPackage && s->talkPackage == s->current && !s->packageDone;
-            };
-            if (!more && !links.empty() && t.topic != goodbyeTopic() && (inPackage(t.speaker) || inPackage(t.target)))
-                if (const uint32_t bye = infoFor(goodbyeTopic(), first, second)) more = say(first, second, goodbyeTopic(), bye);
+        if (!t.rest.empty()) {
+            const Because why(*this, "charla, respuesta");
+            const Talk::Line& l = t.rest.front();
+            const RefState *who = ref(l.speaker), *to = ref(l.target);
+            const bool can = who && to && who->enabled && to->enabled && (here(*who) || speaksThrough(l.speaker)) &&
+                             !hooks_.combat->isDead(l.speaker) && !hooks_.combat->isDead(l.target) &&
+                             std::none_of(talks_.begin(), talks_.end(), [&](const Talk& k) { return k.speaker == l.speaker; });
+            if (can && db_.infos.count(l.info)) {
+                Talk next;
+                next.speaker = l.speaker;
+                next.target = l.target;
+                next.topic = l.topic;
+                next.info = l.info;
+                next.scene = true;
+                next.rest.assign(t.rest.begin() + 1, t.rest.end());
+                playLine(next);
+                return;
+            }
         }
-        if (!more) {
-            log("diálogo: fin de la charla de " + name(t.speaker) + " con " + name(t.target));
-            endPackage(t.speaker);
-            endPackage(t.target);
-        }
+        log("diálogo: fin de la charla de " + name(t.speaker) + " con " + name(t.target));
+        endPackage(t.speaker);
+        endPackage(t.target);
         return;
     }
     // Opciones para el jugador (TCLT): los temas que el que habla puede contestar
@@ -1961,7 +2093,7 @@ std::vector<uint32_t> GameWorld::objectiveTargets(uint32_t quest, int index) {
     for (const QuestObjective& o : q->second.objectives)
         if (o.index == index)
             for (const QuestTarget& t : o.targets)
-                if (ref(t.ref) && enabled(t.ref) && evalConditions(t.conditions, QuestRuntime::kPlayerRef, t.ref, rt_))
+                if (ref(t.ref) && enabled(t.ref) && evalConditions(t.conditions, t.ref, 0, rt_))
                     out.push_back(t.ref);
     return out;
 }
@@ -2344,7 +2476,7 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
         for (uint32_t pid : a->packages) {
             const Package* p = package(pid);
             if (!p) continue;
-            bool ok = scheduleOk(*p) && evalConditions(p->conditions, actor, 0, rt_);
+            bool ok = scheduleOk(*p) && evalConditions(p->conditions, actor, packageTarget(*p), rt_);
             // "Una vez al día" (0x400) ya hecho: se salta mientras sus condiciones se sigan cumpliendo
             if (ok && (p->flags & 0x400) && a->donePackages.count(pid)) continue;
             if (!ok) a->donePackages.erase(pid);
@@ -2851,8 +2983,7 @@ void GameWorld::runPackages(float dt) {
                 bool ok;
                 const Because why(*this, (toPlayer ? "paquete " : "charla, paquete ") + name(a->current));
                 if (!toPlayer && !p->topic && !infoFor(topic, id, to)) {
-                    topic = goodbyeTopic();
-                    if (!infoFor(topic, id, to)) {  // nada que decirse: hecho
+                    if (!infoFor(goodbyeTopic(), id, to)) {  // nada que decirse: hecho
                         log("  " + name(id) + " no tiene nada que decir a " + name(to) + " (" + name(a->current) + ")");
                         packageArrived(id, *p);
                         break;
@@ -2866,7 +2997,7 @@ void GameWorld::runPackages(float dt) {
                     break;
                 }
                 if (to == QuestRuntime::kPlayerRef) ok = startConversation(id, topic);
-                else ok = say(id, to, topic);
+                else ok = converse(id, to, p->topic);
                 if (ok) a->talkPackage = a->current;
                 else {
                     // Nada que decir todavía: se vuelve a probar dentro de un rato
@@ -3360,14 +3491,17 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "SetObjectiveCompleted") {
+        // En una misión acabada los objetivos ya no cambian. "Sin cumplir" lo deja como al principio: también se esconde
         std::pair<uint32_t, uint32_t> k{argForm(c, 0), uint32_t(argNum(c, 1))};
+        if (!objective(k.first, k.second) || rt_.completed(k.first)) return 0;
         if (argNum(c, 2) != 0) objectivesDone_.insert(k);
-        else objectivesDone_.erase(k);
+        else objectivesDone_.erase(k), objectivesShown_.erase(k);
         return 0;
     }
     if (f == "CompleteAllObjectives") {
-        for (const auto& k : objectivesShown_)
-            if (k.first == argForm(c, 0)) objectivesDone_.insert(k);
+        // Todos, también los que aún no se habían enseñado
+        if (auto q = db_.quests.find(argForm(c, 0)); q != db_.quests.end())
+            for (const QuestObjective& o : q->second.objectives) objectivesDone_.insert({q->first, uint32_t(o.index)});
         return 0;
     }
     if (f == "SetAV" || f == "SetActorValue") { A.setAV(t, int(argNum(c, 0)), argNum(c, 1)); return 0; }
@@ -3556,22 +3690,24 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "PlaceAtMe") return double(placeAtMe(t, argForm(c, 0), std::max(1, int(argNum(c, 1)))));
     if (f == "SetObjectiveDisplayed") {
         std::pair<uint32_t, uint32_t> k{argForm(c, 0), uint32_t(argNum(c, 1))};
+        const QuestObjective* o = objective(k.first, k.second);
+        if (!o || rt_.completed(k.first)) return 0;
+        // Enseñarlo o esconderlo lo deja sin cumplir; y enseñar uno arranca la misión
         if (argNum(c, 2) == 0) {
             objectivesShown_.erase(k);
+            objectivesDone_.erase(k);
             return 0;
         }
         if (!objectivesShown_.insert(k).second) return 0;
-        // Aviso con el texto del objetivo
-        auto qi = db_.quests.find(k.first);
-        if (qi != db_.quests.end())
-            for (const QuestObjective& o : qi->second.objectives)
-                if (uint32_t(o.index) == k.second && !o.text.empty()) {
-                    MessageBox m;
-                    m.kind = MessageBox::kNotification;
-                    m.title = "Objective";
-                    m.text = utf8(reinterpret_cast<const uint8_t*>(o.text.data()), o.text.size());
-                    if (killUpdatesAt_ != time_) openMenu(m);  // KillQuestUpdates en este mismo momento: sin aviso
-                }
+        objectivesDone_.erase(k);
+        rt_.startQuest(k.first);
+        if (!o->text.empty()) {  // Aviso con el texto del objetivo
+            MessageBox m;
+            m.kind = MessageBox::kNotification;
+            m.title = "Objective";
+            m.text = utf8(reinterpret_cast<const uint8_t*>(o->text.data()), o->text.size());
+            if (killUpdatesAt_ != time_) openMenu(m);  // KillQuestUpdates en este mismo momento: sin aviso
+        }
         return 0;
     }
     if (f == "Activate") {

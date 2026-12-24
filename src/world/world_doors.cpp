@@ -116,7 +116,7 @@ void GameWorld::keeperDay(uint32_t actor) {
     const std::vector<uint32_t> packs = a->packages;
     std::vector<const Package*> fit;  // las condiciones, como están ahora
     for (uint32_t pid : packs)
-        if (const Package* p = package(pid); p && evalConditions(p->conditions, actor, 0, rt_)) fit.push_back(p);
+        if (const Package* p = package(pid); p && evalConditions(p->conditions, actor, packageTarget(*p), rt_)) fit.push_back(p);
     const Package* fixed = a->package ? package(a->package) : nullptr;
     const double now = hour();
     std::map<uint32_t, std::pair<bool, bool>> last;  // celda -> cerrar, a la fuerza
@@ -160,7 +160,7 @@ bool GameWorld::staysForPlayer(uint32_t actor, uint32_t pick) {
     if (!p || !(p->flags & 0x200) || (p->flags & 0x400 && a->donePackages.count(p->id))) return false;
     auto at = std::find(a->packages.begin(), a->packages.end(), p->id);
     if (at == a->packages.end() || std::find(a->packages.begin(), at, pick) != at) return false;
-    return evalConditions(p->conditions, actor, 0, rt_);
+    return evalConditions(p->conditions, actor, packageTarget(*p), rt_);
 }
 
 // Las partidas de antes: se entraba en cualquier sitio cerrado (la hoja de fuera no tenía cerradura) y no se podía

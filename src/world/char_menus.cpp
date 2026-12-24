@@ -499,6 +499,7 @@ bool CharacterMenus::questFinished(uint32_t q) const {
     const auto* shown = cs_.objectivesShown();
     const auto* done = cs_.objectivesDone();
     if (!shown) return false;
+    if (cs_.query && cs_.query->questCompleted(q)) return true;  // también la que ha fallado con algo por hacer
     for (const auto& k : *shown)
         if (k.first == q && !(done && done->count(k))) return false;
     return true;

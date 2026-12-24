@@ -320,7 +320,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             const uint32_t topic = k.form(1);
             if (who == kPlayer) k.w.startConversation(k.t, topic);
             else if (k.t == kPlayer) k.w.startConversation(who, topic);
-            else k.w.say(k.t, who, topic ? topic : k.w.greetingTopic()))},
+            else k.w.converse(k.t, who, topic))},
         {"ShowMap", DO(  // ShowMap marcador [se puede viajar]
             int& s = k.w.x_.mapMarkers[k.form(0)];
             s = std::max(s, k.on(1) ? 2 : 1);

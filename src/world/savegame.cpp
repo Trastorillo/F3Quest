@@ -460,6 +460,7 @@ void GameWorld::Extras::persist(A& a) {
     if (a.version >= 6) io(a, cellImageSpace, navOff, lodApocalypse);
     if (a.version >= 9) io(a, guestCell);
     if (a.version >= 10) io(a, seen, markerSpace, markerPos);
+    if (a.version >= 11) io(a, saidToday);
 }
 
 // Quién está en qué sitio de su mueble y si se estaba sentando o levantando. En una partida sin esta sección, los
@@ -495,10 +496,16 @@ void GameWorld::persistSeats(A& a) {
 }
 
 template <class A>
+void GameWorld::Talk::Line::persist(A& a) {
+    io(a, speaker, target, topic, info);
+}
+
+template <class A>
 void GameWorld::Talk::persist(A& a) {
     uint64_t resp = response;
     io(a, speaker, target, topic, info, resp, left);
     if constexpr (A::loading) response = size_t(resp);
+    if (a.version >= 11) io(a, scene, rest);
 }
 
 template <class A>

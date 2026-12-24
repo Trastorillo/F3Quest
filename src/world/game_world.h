@@ -408,6 +408,8 @@ public:
 
     // WorldHost
     double call(const ScriptCall& c) override;
+    uint32_t conditionRef(uint32_t runOn, uint32_t subject) override;
+    void questReset(uint32_t quest) override;
 
     // WorldQuery
     bool refPos(uint32_t ref, float out[3]) override;
@@ -436,6 +438,7 @@ public:
     int reaction(uint32_t a, uint32_t b) override;
     bool isTeammate(uint32_t ref) override { return x_.teammates.count(ref) != 0; }
     bool isEssential(uint32_t ref) override;
+    bool questCompleted(uint32_t quest) override { return rt_.completed(quest); }
     bool isGhost(uint32_t ref) override { return x_.ghosts.count(ref) != 0; }
     bool isUnconscious(uint32_t ref) override { return x_.unconscious.count(ref) != 0; }
     bool gettingUp(uint32_t id) override { const RefState* s = ref(id); return s && s->sittingOn && s->sitStep; }
@@ -609,6 +612,14 @@ private:
         size_t response = 0;
         float left = 0;
         std::string voiceSuffix;  // solo durante la reproducción, se reconstruye al cargar
+        // Charla entre personajes: entera desde el principio (converse), con lo que queda por decir
+        struct Line {
+            uint32_t speaker = 0, target = 0, topic = 0, info = 0;
+            template <class A>
+            void persist(A& a);
+        };
+        bool scene = false;
+        std::vector<Line> rest;
         template <class A>
         void persist(A& a);
     };
@@ -656,10 +667,15 @@ private:
     void enterCell(uint32_t cell);
     bool say(uint32_t speaker, uint32_t target, uint32_t topic, uint32_t info = 0);  // info: la ya elegida con infoFor
     void voicePath(SpeechLine& line, uint32_t voice, int number) const;
+    bool converse(uint32_t speaker, uint32_t target, uint32_t topic);
+    void runInfoResults(const DialogInfo& in, uint32_t who);
+    bool playLine(const Talk& t);
     void startLine(Talk& t);
     void finishTalk(const Talk& t);
     const std::vector<uint32_t>& orderedInfos(uint32_t topic);
     bool infoUsable(const DialogInfo& in, uint32_t speaker, uint32_t target);
+    void markSaid(const DialogInfo& in, uint32_t speaker);
+    const QuestObjective* objective(uint32_t quest, uint32_t index) const;  // nullptr si la misión no lo tiene
     void showMessage(uint32_t mesg, const std::vector<double>& args = {});
     void openMenu(const MessageBox& m);
     // Terminales (TERM): menú con las opciones visibles; cada una corre su guion, enseña su texto, añade su nota
@@ -680,6 +696,8 @@ private:
     std::vector<TermItem> termItems_;   // las visibles, en el orden de los botones
     void moveTo(uint32_t who, uint32_t marker, const float offset[3]);
     const Package* package(uint32_t id);
+    // "El objetivo" en las condiciones de un paquete: la referencia a la que apunta
+    static uint32_t packageTarget(const Package& p) { return p.targetType == 0 ? p.target : 0; }
     void evaluatePackage(uint32_t actor, bool periodic = false);
     bool chatPackage(uint32_t pack);
     float bodyRadius(uint32_t base);  // medio ancho de una criatura (OBND)
@@ -712,6 +730,7 @@ private:
         std::map<uint32_t, uint32_t> cellImageSpace;  // celda -> IMGS (SetCellImageSpace)
         std::set<uint32_t> navOff;                    // mallas de navegación apagadas (DisableNavMesh)
         bool lodApocalypse = false;
+        std::map<std::pair<uint32_t, uint32_t>, double> saidToday;  // (personaje, INFO "una vez al día") -> cuándo
         std::set<uint32_t> jammed, hacked, failedSpeech;  // cerraduras y terminales inservibles; pirateados; retos fallados
         std::map<uint32_t, int> broadcast;           // emisora -> emite o no (SetBroadcastState)
         std::map<uint32_t, std::pair<int, float>> dropped;  // lo que ha soltado el jugador: cuántos y en qué estado
@@ -731,7 +750,9 @@ private:
     void rewardKill(uint32_t id, uint32_t killer);
     void runPlayer(float dt);
     int speechChance(const DialogInfo& in);
-    uint32_t infoFor(uint32_t topic, uint32_t speaker, uint32_t target);
+    // from: el tema del que se viene en una charla entre personajes; before: lo ya dicho en ella, que no se repite
+    uint32_t infoFor(uint32_t topic, uint32_t speaker, uint32_t target, uint32_t from = 0,
+                     const std::vector<Talk::Line>* before = nullptr);
     std::string challengeTag(const DialogInfo& in);
     bool speechFails(uint32_t speaker, uint32_t info);
     struct Emitter { uint32_t ref = 0, at = 0; float range = 0; int type = 0; };  // XRDO
@@ -822,6 +843,7 @@ private:
     bool roam(RefState& a, const Package& p, float dt);  // true: se ocupa él de moverlo
     std::vector<uint32_t> followers();
     void bringFollowers(const std::vector<uint32_t>& who);
+    void catchUp(uint32_t id);
     void maybeReset(const std::vector<uint32_t>& refs);
     void respawn(uint32_t id);
     void discoverMarkers();

@@ -229,7 +229,8 @@ void GameWorld::runAway(float dt) {
         if (t < kAwaySeconds || a->packageDone || !a->current) continue;
         t = -120;  // ya está en su sitio: se le vuelve a mirar dentro de un rato
         const uint32_t cur = a->current;
-        settle(id);
+        if (followsPlayer(id)) catchUp(id);
+        else settle(id);
         a = ref(id);
         const Package* p = package(cur);
         if (p && a->current == cur && !a->packageDone && (p->type == kFind || p->type == kTravel || p->type == kEscort)) {
@@ -374,6 +375,21 @@ void GameWorld::bringFollowers(const std::vector<uint32_t>& who) {
         stopWalking(id);
         log("  " + name(id) + " va con el jugador");
     }
+}
+
+// Uno que sigue al jugador y se quedó en otra zona: acaba alcanzándolo. Entra por la puerta que las une; sin ella (los
+// dos en el mismo mundo exterior, o demasiado lejos), detrás del jugador
+void GameWorld::catchUp(uint32_t id) {
+    RefState* a = ref(id);
+    if (!a || hooks_.combat->isRestrained(id) || x_.unconscious.count(id)) return;
+    const uint32_t from = spaceOf(player()), to = spaceOf(*a);
+    bringFollowers({id});
+    const RefState* d = from != to ? ref(doorBetween(from, to, player().pos)) : nullptr;
+    const RefState* o = d && d->teleport ? ref(d->teleport) : nullptr;
+    if (!o || !o->teleport) return;
+    a = ref(id);
+    for (int i = 0; i < 3; ++i) a->pos[i] = o->teleportPos[i];
+    a->rot[2] = o->teleportPos[5];
 }
 
 // ---------------------------------------------------------------- restablecer celdas

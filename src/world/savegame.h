@@ -34,7 +34,8 @@ namespace f3 {
 // 7: delitos del personaje; 8: postura de los muertos que cayeron con física
 // 9: la cerradura de una puerta con destino vale para sus dos hojas
 // 10: lo visto en el mapa local, el marcador del jugador y las notas leídas
-constexpr uint32_t kSaveVersion = 10;
+// 11: las frases que cada uno dice una vez al día
+constexpr uint32_t kSaveVersion = 11;
 
 class SaveWriter {
 public:

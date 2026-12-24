@@ -122,6 +122,7 @@ public:
         return agg >= 3 || r == 1 || (agg == 2 && r <= 0);
     }
     virtual bool isEssential(uint32_t ref) { (void)ref; return false; }    // cae, pero no muere
+    virtual bool questCompleted(uint32_t quest) { (void)quest; return false; }  // acabada, bien o mal
     virtual bool isGhost(uint32_t ref) { (void)ref; return false; }        // SetGhost: no recibe daño
     virtual bool isUnconscious(uint32_t ref) { (void)ref; return false; }  // ni anda ni pelea
     virtual bool gettingUp(uint32_t ref) { (void)ref; return false; }      // aún en un asiento: primero se levanta

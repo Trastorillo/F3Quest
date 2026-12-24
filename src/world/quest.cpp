@@ -39,6 +39,9 @@ bool readCondition(const SubRecord& s, Condition& c) {
     c.param2 = rd32(s.data + 16);
     c.runOn = s.size >= 24 ? rd32(s.data + 20) : 0;
     c.reference = s.size >= 28 ? rd32(s.data + 24) : 0;
+    // En las antiguas lo dicen las banderas: 0x02 sobre el objetivo, 0x08 sobre una referencia
+    if (c.flags & 0x02) c.runOn = 1;
+    else if (c.flags & 0x08) c.runOn = 2;
     return true;
 }
 
