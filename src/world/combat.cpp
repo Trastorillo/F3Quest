@@ -1419,7 +1419,7 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
         float dl = len3(d);
         for (float& v : d) v /= dl;
         if (instantShot(w)) {
-            traceShot(from, d, w.projectile.range, kHookPlayerRef, w.formId, float(w.damage), float(w.critDamage),
+            traceShot(from, d, w.projectile.range, kHookPlayerRef, w.formId, w.pelletDamage(), float(w.critDamage),
                       w.critChanceMult, w.limbDamageMult, w.impactData);
             shotTrail(w, from, shotEnd_, kHookPlayerRef);
         } else {
@@ -1431,7 +1431,7 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
             p.owner = kHookPlayerRef;
             p.weapon = w.formId;
             p.impactData = w.impactData;
-            p.damage = float(w.damage);
+            p.damage = w.pelletDamage();
             p.critDamage = float(w.critDamage);
             p.critChance = w.critChanceMult;
             p.limbMult = w.limbDamageMult;
@@ -2005,7 +2005,7 @@ void CombatWorld::shoot(Combatant& a, const WeaponStats& w, uint32_t target, con
             pr.life = w.projectile.range / w.projectile.speed;
             pr.gravity = w.projectile.gravity;
             pr.owner = a.ref, pr.weapon = w.formId, pr.impactData = w.impactData;
-            pr.damage = float(w.damage), pr.critDamage = float(w.critDamage), pr.critChance = w.critChanceMult;
+            pr.damage = w.pelletDamage(), pr.critDamage = float(w.critDamage), pr.critChance = w.critChanceMult;
             pr.limbMult = w.limbDamageMult;
             pr.explosion = w.projectile.explosionId;
             pr.model = w.projectile.model;
@@ -2051,7 +2051,7 @@ void CombatWorld::shoot(Combatant& a, const WeaponStats& w, uint32_t target, con
         }
         float p[3] = {muzzle[0] + dir[0] * best, muzzle[1] + dir[1] * best, muzzle[2] + dir[2] * best};
         shotTrail(w, muzzle, p, a.ref);
-        float dmg = float(w.damage) * (0.85f + rnd() * 0.3f);
+        float dmg = w.pelletDamage() * (0.85f + rnd() * 0.3f);
         float limb = w.limbDamageMult;
         if (hitPlayer) {
             if (actors) dmg = strike(a.ref, kHookPlayerRef, w.formId, false, dmg, float(w.critDamage), w.critChanceMult, limb);

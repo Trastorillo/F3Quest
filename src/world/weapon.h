@@ -110,6 +110,12 @@ struct WeaponStats {
     uint32_t impactData = 0;     // INAM: IPDS, sonido e impacto según el material
     ProjectileStats projectile;
 
+    // Lo que hace cada perdigón: el daño del arma se reparte entre ellos, y cada uno es un golpe aparte, con su
+    // armadura y su crítico (el daño del crítico, ese sí, entero en cada uno)
+    float pelletDamage() const { return float(damage) / float(numProjectiles > 1 ? numProjectiles : 1); }
+    // Los personajes no gastan munición, salvo con las armas que lo dicen (DNAM: granadas, minas, Fat Man)
+    bool npcsUseAmmo() const { return (flags2 & 0x02) != 0; }
+    bool playable() const { return (flags1 & 0x80) == 0; }
     bool melee() const { return anim <= kAnimMelee2H; }
     bool automatic() const { return (flags1 & 0x02) != 0; }
     bool usesAmmo() const { return !melee() && ammo != 0; }

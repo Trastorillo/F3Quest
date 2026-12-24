@@ -464,7 +464,7 @@ void CombatWorld::vatsFire(const VatsShot& s) {
         return;
     }
     if (!hit) {
-        traceShot(from, d, std::max(w.projectile.range, 4000.0f), kHookPlayerRef, w.formId, float(w.damage),
+        traceShot(from, d, std::max(w.projectile.range, 4000.0f), kHookPlayerRef, w.formId, w.pelletDamage(),
                   float(w.critDamage), w.critChanceMult, w.limbDamageMult, w.impactData);
         shotTrail(w, from, shotEnd_, kHookPlayerRef);
         return;
@@ -475,7 +475,7 @@ void CombatWorld::vatsFire(const VatsShot& s) {
     float total = 0;
     for (int i = 0; i < std::max(1, w.numProjectiles); ++i) {
         float limb = w.limbDamageMult;
-        total += strike(kHookPlayerRef, c->ref, w.formId, false, float(w.damage), float(w.critDamage), w.critChanceMult, limb);
+        total += strike(kHookPlayerRef, c->ref, w.formId, false, w.pelletDamage(), float(w.critDamage), w.critChanceMult, limb);
     }
     applyDamage(*c, total, part, kHookPlayerRef, w.formId, w.limbDamageMult);
     c->lastHitLimb = s.limb;
