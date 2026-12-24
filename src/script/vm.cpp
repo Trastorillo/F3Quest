@@ -2,6 +2,7 @@
 // pila de if/elseif/else/endif; los saltos que guarda el bytecode no se usan (se busca el endif emparejado).
 #include "script/vm.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -45,6 +46,37 @@ bool firstParamIsCode(uint16_t op) {
 bool firstParamIsString(uint16_t op) {
     static const uint16_t bink = opcodeByName("PlayBink"), gs = opcodeByName("GetGameSetting");
     return (bink && op == bink) || (gs && op == gs);
+}
+
+// Funciones cuyo primer parámetro es una referencia: en una condición, si viene vacía, es "el otro"
+bool firstParamIsRef(uint16_t op) {
+    static const uint16_t ops[] = {
+        opcodeByName("GetDistance"), opcodeByName("GetDetected"), opcodeByName("GetDisposition"),
+        opcodeByName("GetHeadingAngle"), opcodeByName("GetLineOfSight"), opcodeByName("GetInSameCell"),
+        opcodeByName("GetIsReference"), opcodeByName("GetFriendHit"), opcodeByName("GetDetectionLevel"),
+        opcodeByName("GetShouldAttack"), opcodeByName("IsCurrentFurnitureRef"), opcodeByName("IsCombatTarget"),
+        opcodeByName("GetThreatRatio")};
+    for (uint16_t o : ops)
+        if (o && o == op) return true;
+    return false;
+}
+
+// Funciones que no preguntan por nadie: misiones, globales, reloj, el jugador, el azar
+bool worksWithoutRef(uint16_t op) {
+    static const uint16_t ops[] = {
+        opcodeByName("GetStage"), opcodeByName("GetStageDone"), opcodeByName("GetQuestRunning"),
+        opcodeByName("GetQuestCompleted"), opcodeByName("GetQuestVariable"), opcodeByName("GetGlobalValue"),
+        opcodeByName("GetObjectiveCompleted"), opcodeByName("GetObjectiveDisplayed"), opcodeByName("GetDeadCount"),
+        opcodeByName("GetRandomPercent"), opcodeByName("GetCurrentTime"), opcodeByName("GetDayOfWeek"),
+        opcodeByName("GetPCIsClass"), opcodeByName("GetPCIsRace"), opcodeByName("GetPCIsSex"),
+        opcodeByName("GetPCInFaction"), opcodeByName("GetPCMiscStat"), opcodeByName("GetPCFame"),
+        opcodeByName("GetPlayerTeammateCount"), opcodeByName("GetScriptVariable"), opcodeByName("GetInCell"),
+        opcodeByName("IsPlayerTagSkill"), opcodeByName("IsPlayerActionActive"), opcodeByName("GetPlayerName"),
+        opcodeByName("GetPCExpelled"), opcodeByName("GetPCEnemyofFaction"), opcodeByName("GetVATSMode"),
+        opcodeByName("GetVATSValue"), opcodeByName("IsPlayerMovingIntoNewSpace"), opcodeByName("GetDisabled")};
+    for (uint16_t o : ops)
+        if (o && o == op) return true;
+    return false;
 }
 
 // Funciones cuyo primer parámetro es un eje: un solo byte, 'X', 'Y' o 'Z'
@@ -183,6 +215,8 @@ public:
             return;
         }
         if (ref) {
+            // También las enteras de otro guion: su clase viene en el propio bytecode
+            if (kind == 's' || kind == 'l') v = std::trunc(v);
             host_.setRemoteVar(resolveRef(sc_, ref, locals_), idx, v);
             return;
         }
@@ -258,6 +292,8 @@ std::vector<ScriptArg> decodeArgs(uint16_t op, const uint8_t* p, uint16_t len, c
     if (len < 2 || !p) return out;
     uint16_t count = rd16(p);
     size_t i = 2;
+    std::vector<size_t> remote;  // dónde hay un «Dueño.variable»
+    bool counted = false;
     for (uint16_t k = 0; k < count && i < len; ++k) {
         ScriptArg a;
         if (k == 0 && firstParamIsString(op) && i + 2 <= len) {
@@ -283,7 +319,13 @@ std::vector<ScriptArg> decodeArgs(uint16_t op, const uint8_t* p, uint16_t len, c
             continue;
         }
         uint8_t t = p[i];
-        if ((t == 'r' || t == 'G') && i + 3 <= len) {
+        if (!counted) remote = remoteVarArgs(p, len, i, count - k), counted = true;
+        if (std::find(remote.begin(), remote.end(), i) != remote.end()) {
+            a.kind = ScriptArg::kNumber;
+            a.num = host.getRemoteVar(resolveRef(sc, rd16(p + i + 1), locals), rd16(p + i + 4));
+            a.form = a.num > 0 ? uint32_t(a.num) : 0;  // por si guarda una referencia
+            i += 6;
+        } else if ((t == 'r' || t == 'G') && i + 3 <= len) {
             uint16_t idx = rd16(p + i + 1);
             a.kind = ScriptArg::kForm;
             a.form = resolveRef(sc, idx, locals);
@@ -305,6 +347,35 @@ std::vector<ScriptArg> decodeArgs(uint16_t op, const uint8_t* p, uint16_t len, c
             a.kind = ScriptArg::kCode;
             a.num = rd16(p + i);
             i += 2;
+        } else {
+            break;
+        }
+        out.push_back(std::move(a));
+    }
+    // ShowMessage: detrás van los números que rellenan el texto (u16 cuántos y cada uno con su etiqueta) y el tiempo (u32)
+    static const uint16_t showMessage = opcodeByName("ShowMessage");
+    if (op != showMessage || i + 2 > len) return out;
+    uint16_t values = rd16(p + i);
+    i += 2;
+    while (values-- && i + 3 <= len) {
+        ScriptArg a;
+        a.kind = ScriptArg::kNumber;
+        const uint8_t t = p[i];
+        if (t == 'r' && i + 6 <= len) {  // Dueño.variable
+            a.num = host.getRemoteVar(resolveRef(sc, rd16(p + i + 1), locals), rd16(p + i + 4));
+            i += 6;
+        } else if (t == 's' || t == 'l' || t == 'f') {
+            a.num = locals.get(rd16(p + i + 1));
+            i += 3;
+        } else if (t == 'G') {
+            a.num = host.getGlobal(resolveRef(sc, rd16(p + i + 1), locals));
+            i += 3;
+        } else if (t == 'n' && i + 5 <= len) {
+            a.num = int32_t(rd32(p + i + 1));
+            i += 5;
+        } else if (t == 'z' && i + 9 <= len) {
+            std::memcpy(&a.num, p + i + 1, 8);
+            i += 9;
         } else {
             break;
         }
@@ -377,18 +448,27 @@ bool evalConditions(const std::vector<Condition>& cs, uint32_t subject, uint32_t
         ScriptCall call;
         call.op = uint16_t(c.function + kOpFunctionBase);
         call.self = subject;
-        call.target = c.runOn == 1 ? target : c.runOn == 2 ? c.reference : subject;
+        // Sobre quién se mira y quién es "el otro", que ocupa el sitio de un parámetro de referencia vacío
+        uint32_t other = target;
+        call.target = subject;
+        if (c.runOn == 1) call.target = target, other = subject;
+        else if (c.runOn == 2) call.target = c.reference;
+        else if (c.runOn == 3) call.target = host.conditionRef(3, subject), other = subject;
+        else if (c.runOn == 4) call.target = host.conditionRef(4, subject), other = 0;
         call.explicitTarget = c.runOn != 0;
-        for (uint32_t p : {c.param1, c.param2}) {
+        const uint32_t p1 = !c.param1 && firstParamIsRef(call.op) ? other : c.param1;
+        for (uint32_t p : {p1, c.param2}) {
             ScriptArg a;
             a.kind = ScriptArg::kForm;
             a.form = p;
             a.num = double(p);
             call.args.push_back(a);
         }
-        double v = host.call(call);
-        double ref = (c.flags & 0x04) ? host.getGlobal(c.global) : double(c.value);
-        bool ok = compareCondition(c.op, v, ref);
+        // Si no hay sobre quién mirarla (nadie con quien pelee, sin enlazar), no se cumple, compare lo que compare
+        const bool missing = !call.target && !worksWithoutRef(call.op);
+        const double v = missing ? 0.0 : host.call(call);
+        const double ref = (c.flags & 0x04) ? host.getGlobal(c.global) : double(c.value);
+        const bool ok = !missing && compareCondition(c.op, float(v), float(ref));
         group = inGroup ? (group || ok) : ok;
         inGroup = true;
         if (!(c.flags & 0x01)) {  // fin del grupo OR

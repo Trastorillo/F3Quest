@@ -22,6 +22,11 @@ class WorldHost {
 public:
     virtual ~WorldHost() = default;
     virtual double call(const ScriptCall& c) = 0;
+    virtual uint32_t conditionRef(uint32_t runOn, uint32_t subject) { (void)runOn; (void)subject; return 0; }
+    // ResetQuest: olvida los objetivos de la misión y sus frases ya dichas
+    virtual void questReset(uint32_t quest) { (void)quest; }
+    // Ha acabado el guion que corría, y no hay otro a medias por encima
+    virtual void scriptsDone() {}
 };
 
 class QuestRuntime : public ScriptHost {
@@ -44,7 +49,7 @@ public:
     bool running(uint32_t quest) const;
     bool completed(uint32_t quest) const;          // GetQuestCompleted
     void setDelay(uint32_t quest, float seconds);  // SetQuestDelay
-    void resetQuest(uint32_t quest);               // ResetQuest: sin etapas hechas
+    void resetQuest(uint32_t quest);               // ResetQuest: como recién empezada la partida
 
     // De visita en la partida de un amigo: ni corre ningún guion ni cambia ninguna misión, que eso es cosa de la suya
     void setFrozen(bool on) { frozen_ = on; }
@@ -63,6 +68,9 @@ public:
     // Guion de un efecto de magia sobre self: sus variables son de la instancia, no de quien lo recibe
     void runEffectScript(uint32_t instance, uint32_t scriptId, uint16_t blockType, uint32_t self, float seconds);
     bool scriptHasBlock(uint32_t script, uint16_t blockType);
+    // ¿Lo tiene con esa referencia como parámetro ("begin OnTriggerEnter MQ04ChandelierRef")?
+    bool scriptBlockNames(uint32_t script, uint16_t blockType, uint32_t form);
+    bool insideScript() const { return depth_ > 0; }
     // ¿Lo tiene, pero vacío? ("begin OnActivate ... end" sin nada: el juego lo usa para que no se pueda activar)
     bool scriptBlockEmpty(uint32_t script, uint16_t blockType);
 
@@ -76,6 +84,9 @@ public:
     double getGlobal(uint32_t glob) override;
     void setGlobal(uint32_t glob, double value) override;
     bool blockMatches(uint16_t blockType, const std::vector<ScriptArg>& params, uint16_t wanted) override;
+    uint32_t conditionRef(uint32_t runOn, uint32_t subject) override {
+        return world_ ? world_->conditionRef(runOn, subject) : 0;
+    }
 
     // Estado para guardar y cargar la partida (src/world/savegame.cpp)
     template <class A>
@@ -90,8 +101,9 @@ private:
         int stage = -1;  // última etapa puesta
         std::set<uint16_t> done;
         ScriptLocals locals;
-        float timer = 0;
-        bool completed = false;
+        float timer = 0;     // lo que falta para la próxima pasada del guion (0: en el próximo tick)
+        float elapsed = -1;  // desde la última pasada (GetSecondsPassed); < 0: recién cargada, se deduce de timer
+        bool completed = false;  // completada o fallida; no por eso deja de correr
         float delay = -1;  // SetQuestDelay; < 0: la de los datos
         template <class A>
         void persist(A& a);
@@ -115,7 +127,8 @@ private:
     float secondsPassed_ = 0;
     uint32_t actionRef_ = 0;
     uint32_t blockParam_ = 0;
-    int depth_ = 0;  // SetStage dentro de SetStage
+    void leaveScript() { if (--depth_ == 0 && world_) world_->scriptsDone(); }
+    int depth_ = 0;  // guiones a medias, unos dentro de otros
     bool frozen_ = false;
 };
 

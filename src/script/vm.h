@@ -47,6 +47,9 @@ public:
     virtual void setRemoteVar(uint32_t owner, uint32_t index, double value) = 0;
     virtual double getGlobal(uint32_t glob) = 0;
     virtual void setGlobal(uint32_t glob, double value) = 0;
+    // Sobre quién se mira una condición que no es ni el sujeto ni su objetivo: 3 con quien pelea el sujeto, 4 su
+    // referencia enlazada. 0 si no hay.
+    virtual uint32_t conditionRef(uint32_t runOn, uint32_t subject) { (void)runOn; (void)subject; return 0; }
     // ¿Se ejecuta este begin? (tipo de bloque y su parámetro, p. ej. MenuMode 1036)
     virtual bool blockMatches(uint16_t blockType, const std::vector<ScriptArg>& params, uint16_t wanted) {
         (void)params;

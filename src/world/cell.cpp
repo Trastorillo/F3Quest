@@ -1,6 +1,7 @@
 #include "cell.h"
 
 #include "world/leveled.h"
+#include "world/script_edits.h"
 #include "world/actor.h"
 #include "world/collision.h"
 #include "world/fx.h"
@@ -663,6 +664,7 @@ bool lightOf(const EsmFile& esm, uint32_t ligh, PointLight& out) {
 }
 
 const WaterKind& waterKind(const EsmFile& esm, uint32_t watr) {
+    watr = waterNow(watr);
     static std::mutex mu;
     static std::map<std::pair<const EsmFile*, uint32_t>, WaterKind> cache;
     std::lock_guard<std::mutex> lk(mu);

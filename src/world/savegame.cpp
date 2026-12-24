@@ -1,4 +1,5 @@
 #include "world/leveled.h"
+#include "world/script_edits.h"
 #include "world/savegame.h"
 
 #include <algorithm>
@@ -506,6 +507,7 @@ void GameWorld::Extras::persist(A& a) {
     if (a.version >= 6) io(a, cellImageSpace, navOff, lodApocalypse);
     if (a.version >= 9) io(a, guestCell);
     if (a.version >= 10) io(a, seen, markerSpace, markerPos);
+    if (a.version >= 11) io(a, saidToday);
 }
 
 // Quién está en qué sitio de su mueble y si se estaba sentando o levantando. En una partida sin esta sección, los
@@ -541,10 +543,16 @@ void GameWorld::persistSeats(A& a) {
 }
 
 template <class A>
+void GameWorld::Talk::Line::persist(A& a) {
+    io(a, speaker, target, topic, info);
+}
+
+template <class A>
 void GameWorld::Talk::persist(A& a) {
     uint64_t resp = response;
     io(a, speaker, target, topic, info, resp, left);
     if constexpr (A::loading) response = size_t(resp);
+    if (a.version >= 11) io(a, scene, rest);
 }
 
 template <class A>
@@ -668,6 +676,19 @@ std::vector<uint8_t> GameWorld::saveGame() {
     add(kCmbt, [&](SaveWriter& w) { hooks_.combat->save(w); });
     add(fourcc("CMPN"), [&](SaveWriter& w) { persistCompanions(w); });  // companions.cpp
     add(fourcc("LOOK"), [&](SaveWriter& w) { io(w, looking_); });  // una app anterior se salta la sección
+    add(fourcc("PATR"), [&](SaveWriter& w) {  // por qué marcador va cada patrulla
+        std::map<uint32_t, uint32_t> at;
+        for (const auto& [id, r] : roam_)
+            if (const RefState* a = ref(id); a && r.at)
+                if (const Package* p = package(a->current); p && p->type == 13) at[id] = r.at;
+        io(w, at);
+    });
+    add(fourcc("THRU"), [&](SaveWriter& w) { io(w, through_); });  // quién habla por un interfono
+    add(fourcc("NOAI"), [&](SaveWriter& w) { io(w, x_.noAi); });
+    add(fourcc("EDIT"), [&](SaveWriter& w) {  // listas y aguas que han cambiado los guiones
+        ScriptEdits e = scriptEdits();
+        io(w, e.forms, e.items, e.water);
+    });
     add(fourcc("LSCR"), [&](SaveWriter& w) { io(w, placeScreensOnly_); });  // igual
     add(fourcc("SEAT"), [&](SaveWriter& w) { persistSeats(w); });
     add(fourcc("PAUS"), [&](SaveWriter& w) { persistPaused(w); });
@@ -748,6 +769,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     x_ = Extras{};
     friendTuned_ = 0;
     roam_.clear();
+    through_.clear();
     walkers_.clear();
     away_.clear();
     awayFor_.clear();
@@ -779,6 +801,15 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
                 io(r, m);
             }
         restoreSpawns(m);
+        ScriptEdits e;
+        for (const SaveSection& s : secs)
+            if (s.tag == fourcc("EDIT")) {
+                SaveReader r(s.data, s.size);
+                r.version = s.version;
+                io(r, e.forms, e.items, e.water);
+                if (!r.ok()) e = {};
+            }
+        setScriptEdits(e);
     }
     bool ok = true;
     for (const SaveSection& s : secs) {
@@ -788,6 +819,13 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         else if (s.tag == kWrld) persist(r), oldLocks_ = r.version < 9;
         else if (s.tag == fourcc("CMPN")) persistCompanions(r);
         else if (s.tag == fourcc("LOOK")) io(r, looking_);
+        else if (s.tag == fourcc("PATR")) {
+            std::map<uint32_t, uint32_t> at;
+            io(r, at);
+            for (const auto& [id, marker] : at) roam_[id].at = marker;
+        }
+        else if (s.tag == fourcc("THRU")) io(r, through_);
+        else if (s.tag == fourcc("NOAI")) io(r, x_.noAi);
         else if (s.tag == fourcc("LSCR")) io(r, placeScreensOnly_);
         else if (s.tag == fourcc("SEAT")) persistSeats(r);
         else if (s.tag == fourcc("PAUS")) persistPaused(r);
@@ -848,6 +886,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     else view_.sit(QuestRuntime::kPlayerRef, SitPhase::kNone, {});  // que no siga sentado de la partida de antes
     restoring_ = true;
     replayTalks_ = !talks_.empty();
+    if (const RefState* s = ref(conversation_); s && !here(*s) && speaksThrough(conversation_)) through_.insert(conversation_);
     enteredCell_ = 0;
     // Frases a medias de un DLC que ya no está en la carpeta
     talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& t) { return !db_.infos.count(t.info); }), talks_.end());

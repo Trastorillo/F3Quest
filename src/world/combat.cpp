@@ -2197,7 +2197,7 @@ void CombatWorld::tick(float dt) {
         if (a.driven && !a.ragdoll) {
             const KfAnim* k = a.anim.cur.get();
             const float t0 = a.anim.t;
-            a.anim.advance(dt);
+            if (a.state == Combatant::kDead || !query || !query->isFrozen(a.ref)) a.anim.advance(dt);
             if (k && k == a.anim.cur.get() && !a.anim.reverse && !k->textKeys.empty() && !a.off) keySounds(*k, t0, a.anim.t, a.pos);
         }
         if (fighting_.count(a.ref)) fightTime_[a.ref] += dt;

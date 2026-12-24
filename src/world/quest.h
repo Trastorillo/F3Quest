@@ -85,15 +85,17 @@ struct Response {
     uint32_t speakerIdle = 0, listenerIdle = 0;  // SNAM, LNAM: animaciones (IDLE) del que habla y del que escucha
 };
 
-enum InfoFlags : uint16_t { kInfoGoodbye = 0x01, kInfoRandom = 0x02, kInfoSayOnce = 0x04, kInfoRandomEnd = 0x20, kInfoChallenge = 0x80 };
+enum InfoFlags : uint16_t { kInfoGoodbye = 0x01, kInfoRandom = 0x02, kInfoSayOnce = 0x04, kInfoRunNow = 0x08, kInfoRandomEnd = 0x20, kInfoChallenge = 0x80,
+                            kInfoOnceADay = 0x100 };
 
 struct DialogInfo {
     uint32_t formId = 0;
     uint32_t topic = 0;
     uint32_t quest = 0;     // QSTI
     uint8_t type = 0, nextSpeaker = 0;  // quién sigue: 0 el otro, 1 el mismo, 2 cualquiera
-    uint16_t flags = 0;     // InfoFlags; 0x100 una vez al día
+    uint16_t flags = 0;     // InfoFlags
     uint32_t prevInfo = 0;  // PNAM: orden dentro del tema
+    bool hasPrev = false;   // con PNAM a 0 va la primera de su misión; sin PNAM, la última
     std::vector<Response> responses;
     std::vector<Condition> conditions;
     std::vector<uint32_t> choices;    // TCLT: temas que se ofrecen como respuesta del jugador

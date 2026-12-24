@@ -38,7 +38,7 @@ std::vector<uint32_t> GameWorld::onlookers() {
     constexpr uint32_t kPlayer = QuestRuntime::kPlayerRef;
     for (uint32_t id : actors_) {
         const RefState* s = ref(id);
-        if (!s || id == kPlayer || !s->enabled || !here(*s) || isDead(id) || x_.unconscious.count(id) ||
+        if (!s || id == kPlayer || !s->enabled || !here(*s) || isDead(id) || isUnconscious(id) ||
             x_.teammates.count(id))
             continue;
         if (hooks_.combat->lineOfSight(id, kPlayer)) out.push_back(id);

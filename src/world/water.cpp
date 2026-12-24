@@ -1,4 +1,5 @@
 #include "world/water.h"
+#include "world/script_edits.h"
 
 #include <cstring>
 #include <map>
@@ -103,6 +104,7 @@ void finish(ExteriorCell& c, WaterSurface&& s) {
 bool isWaterShape(const NifShape& s) { return s.propertyTypes.find("WaterShaderProperty") != std::string::npos; }
 
 const WaterLook& waterLook(const EsmFile& esm, uint32_t watr) {
+    watr = waterNow(watr);
     static std::mutex mu;
     static std::map<std::pair<const EsmFile*, uint32_t>, WaterLook> cache;
     std::lock_guard<std::mutex> lk(mu);

@@ -1,5 +1,6 @@
 #include "script/bytecode.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -72,6 +73,24 @@ bool walkExpression(const uint8_t* p, size_t len, uint16_t pendingRef,
 }
 
 }  // namespace
+
+std::vector<size_t> remoteVarArgs(const uint8_t* p, size_t len, size_t from, size_t count) {
+    std::vector<size_t> pairs;
+    size_t pieces = 0;
+    bool ref = false;  // la pieza de antes es una referencia
+    for (size_t i = from; i < len; ++pieces) {
+        const uint8_t t = p[i];
+        const bool var = t == 's' || t == 'l' || t == 'f';
+        const size_t n = var || t == 'r' || t == 'G' ? 3 : t == 'n' ? 5 : t == 'z' ? 9 : 2;
+        if (i + n > len) return {};
+        if (var && ref) pairs.push_back(i - 3);
+        ref = t == 'r';
+        i += n;
+    }
+    const size_t extra = pieces > count ? pieces - count : 0;
+    if (extra > pairs.size()) return {};
+    return {pairs.end() - ptrdiff_t(extra), pairs.end()};
+}
 
 const char* blockTypeName(uint16_t t) {
     // Comprobado con el texto de los guiones (f3info opderive)
@@ -172,10 +191,14 @@ std::string params(const ScriptCode& sc, const uint8_t* p, uint16_t len, const S
     uint16_t count = rd16(p);
     std::string s;
     size_t i = 2;
+    const std::vector<size_t> remote = remoteVarArgs(p, len, i, count);
     for (uint16_t k = 0; k < count && i < len; ++k) {
         uint8_t t = p[i];
         s += ' ';
-        if ((t == 'r' || t == 'G') && i + 3 <= len) {
+        if (std::find(remote.begin(), remote.end(), i) != remote.end()) {
+            s += refName(sc, rd16(p + i + 1), nm) + "." + std::to_string(rd16(p + i + 4));
+            i += 6;
+        } else if ((t == 'r' || t == 'G') && i + 3 <= len) {
             s += refName(sc, rd16(p + i + 1), nm);
             i += 3;
         } else if ((t == 's' || t == 'l' || t == 'f') && i + 3 <= len) {

@@ -2,6 +2,7 @@
 
 #include "script/bytecode.h"
 
+#include <algorithm>
 #include <cstdio>
 
 #include "script/opcodes.h"
@@ -82,7 +83,6 @@ void QuestRuntime::startQuest(uint32_t quest) {
     QuestState& s = state(quest);
     if (s.running) return;
     s.running = true;
-    s.timer = 0;
     trace("StartQuest " + name(quest));
 }
 
@@ -99,39 +99,40 @@ void QuestRuntime::setStage(uint32_t quest, uint16_t stage) {
     if (qi == db_.quests.end()) return;
     const Quest& q = qi->second;
     QuestState& s = state(quest);
-    // SetStage arranca la misión si no lo estaba
-    if (!s.running) startQuest(quest);
+    // Una etapa que no está en los datos no hace nada: ni cuenta para GetStage
+    const QuestStage* st = q.stage(stage);
+    if (!st) {
+        trace("SetStage " + q.edid + " " + std::to_string(stage) + " (no existe)");
+        return;
+    }
+    // SetStage arranca la misión si no lo estaba, salvo que ya esté acabada
+    if (!s.running && (!s.completed || (q.flags & 0x08))) startQuest(quest);
+    if (int(stage) > s.stage) s.stage = stage;
     if (s.done.count(stage) && !(q.flags & 0x08)) {
         trace("SetStage " + q.edid + " " + std::to_string(stage) + " (ya hecha)");
         return;
     }
-    // La etapa de la misión es la más alta puesta: CG02 pone la 32 (charla con Amata) después de la 38
-    if (int(stage) > s.stage) s.stage = stage;
     s.done.insert(stage);
     trace("SetStage " + q.edid + " " + std::to_string(stage));
     if (depth_ > 32) return;  // cadenas de etapas sin fin
-    const QuestStage* st = q.stage(stage);
-    if (!st) return;
     // Todas las entradas cuyas condiciones se cumplan, en orden (CG02 da un regalo en la primera entrada de las
     // etapas 20/21/23 y, en la segunda, si ya están los tres, pasa a la 34)
-    bool stop = false;
+    // El guion corre sobre el jugador. Completar o fallar la misión no la para: su guion y sus frases siguen, y solo
+    // StopQuest la apaga (Moira, los de Megaton... hablan de su misión cuando ya está hecha).
     for (const QuestLogEntry& e : st->entries) {
         if (!evalConditions(e.conditions, kPlayerRef, 0, *this)) continue;
+        if (e.flags & 0x03) {
+            trace((e.flags & 0x01 ? "  misión completada: " : "  misión fallida: ") + q.edid);
+            state(quest).completed = true;  // también la fallida: es lo que contesta GetQuestCompleted
+        }
         if (!e.script.empty()) {
             ++depth_;
             std::string err;
-            if (!runScript(e.script, state(quest).locals, 0, *this, 0xFFFF, &err))
+            if (!runScript(e.script, state(quest).locals, kPlayerRef, *this, 0xFFFF, &err))
                 trace("  error en el guion de la etapa: " + err);
-            --depth_;
+            leaveScript();
         }
-        if (e.flags & 0x01) {
-            trace("  misión completada: " + q.edid);
-            state(quest).completed = true;
-        }
-        if (e.flags & 0x02) trace("  misión fallida: " + q.edid);
-        if (e.flags & 0x03) stop = true;
     }
-    if (stop) stopQuest(quest);
 }
 
 int QuestRuntime::getStage(uint32_t quest) const {
@@ -159,11 +160,16 @@ void QuestRuntime::setDelay(uint32_t quest, float seconds) {
 }
 
 void QuestRuntime::resetQuest(uint32_t quest) {
-    auto it = quests_.find(quest);
-    if (it == quests_.end()) return;
-    it->second.stage = -1;
-    it->second.done.clear();
-    it->second.completed = false;
+    auto qi = db_.quests.find(quest);
+    if (qi == db_.quests.end()) return;
+    QuestState& s = state(quest);
+    trace("ResetQuest " + qi->second.edid);
+    s.stage = -1;
+    s.done.clear();
+    s.locals.v.clear();
+    s.completed = false;
+    s.running = (qi->second.flags & 0x10) != 0;
+    if (world_) world_->questReset(quest);
 }
 
 void QuestRuntime::runQuestScript(uint32_t quest, uint16_t blockType, float secondsPassed) {
@@ -173,9 +179,11 @@ void QuestRuntime::runQuestScript(uint32_t quest, uint16_t blockType, float seco
     const ScriptCode* sc = script(qi->second.script);
     if (!sc) return;
     secondsPassed_ = secondsPassed;
+    ++depth_;
     std::string err;
     if (!runScript(*sc, state(quest).locals, 0, *this, blockType, &err))
         trace("error en " + sc->edid + ": " + err);
+    leaveScript();
 }
 
 void QuestRuntime::tick(float dt) {
@@ -191,11 +199,19 @@ void QuestRuntime::tick(float dt) {
         if (qi == db_.quests.end()) continue;
         const Quest& q = qi->second;
         float delay = s.delay > 0 ? s.delay : q.delay > 0 ? q.delay : kDefaultDelay;
-        s.timer += dt;
-        if (s.timer < delay) continue;
-        float passed = s.timer;
-        s.timer = 0;
-        runQuestScript(id, 0 /* GameMode */, passed);
+        // La primera pasada es inmediata (en el Refugio, la misión pone la escena en el mismo fotograma que arranca);
+        // después, cada delay, y lo que se pase de largo se descuenta de la siguiente
+        if (s.elapsed < 0) s.elapsed = s.timer > 0 ? std::max(0.0f, delay - s.timer) : 0;
+        if (s.timer > 0) {
+            s.timer -= dt;
+            s.elapsed += dt;
+            if (s.timer > 0) continue;
+        }
+        runQuestScript(id, 0 /* GameMode */, s.elapsed > 0 ? s.elapsed : dt);
+        QuestState& after = state(id);  // el guion puede haber cambiado el retardo (SetQuestDelay)
+        delay = after.delay > 0 ? after.delay : q.delay > 0 ? q.delay : kDefaultDelay;
+        after.timer += delay;
+        after.elapsed = 0;
     }
 }
 
@@ -224,10 +240,10 @@ bool QuestRuntime::runObjectScript(uint32_t ref, uint32_t scriptId, uint16_t blo
     secondsPassed_ = seconds;
     std::string err;
     bool ok = runScript(*sc, refLocals_[ref], ref, *this, blockType, &err);
-    --depth_;
     actionRef_ = prevAction;
     blockParam_ = prevParam;
     secondsPassed_ = prevSeconds;
+    leaveScript();
     if (!ok) trace("error en " + sc->edid + ": " + err);
     return true;
 }
@@ -243,7 +259,7 @@ void QuestRuntime::runEffectScript(uint32_t instance, uint32_t scriptId, uint16_
         std::string err;
         if (!runScript(*sc, refLocals_[instance], self, *this, blockType, &err)) trace("error en " + sc->edid + ": " + err);
         secondsPassed_ = before;
-        --depth_;
+        leaveScript();
     }
     if (blockType == 18) {  // ScriptEffectFinish: se acabó
         refLocals_.erase(instance);
@@ -254,6 +270,19 @@ void QuestRuntime::runEffectScript(uint32_t instance, uint32_t scriptId, uint16_
 bool QuestRuntime::scriptHasBlock(uint32_t scriptId, uint16_t blockType) {
     const ScriptCode* sc = script(scriptId);
     return sc && hasBlock(*sc, blockType);
+}
+
+bool QuestRuntime::scriptBlockNames(uint32_t scriptId, uint16_t blockType, uint32_t form) {
+    const ScriptCode* sc = script(scriptId);
+    std::vector<Statement> all;
+    if (!sc || !form || !parseStatements(sc->code, all, nullptr)) return false;
+    for (const Statement& st : all) {
+        // begin: tipo (2), largo del bloque (4), nº de parámetros (2), 'r', índice de la referencia (2)
+        if (st.op != kOpBegin || st.len < 11 || (st.data[0] | st.data[1] << 8) != blockType || st.data[8] != 'r') continue;
+        const size_t i = size_t(st.data[9] | st.data[10] << 8);
+        if (i && i <= sc->refs.size() && !sc->refs[i - 1].isLocal && sc->refs[i - 1].id == form) return true;
+    }
+    return false;
 }
 
 bool QuestRuntime::scriptBlockEmpty(uint32_t scriptId, uint16_t blockType) {
@@ -275,7 +304,7 @@ void QuestRuntime::runResultScript(const ScriptCode& sc, uint32_t self, const st
     ++depth_;
     std::string err;
     if (!runScript(sc, locals, self, *this, 0xFFFF, &err)) trace("error en " + what + ": " + err);
-    --depth_;
+    leaveScript();
 }
 
 bool QuestRuntime::blockMatches(uint16_t blockType, const std::vector<ScriptArg>& params, uint16_t wanted) {
@@ -320,7 +349,7 @@ double QuestRuntime::call(const ScriptCall& c) {
     if (c.op == o.getStageDone) return stageDone(form(c, 0), uint16_t(num(c, 1)));
     if (c.op == o.startQuest) { startQuest(form(c, 0)); return 0; }
     if (c.op == o.stopQuest) { stopQuest(form(c, 0)); return 0; }
-    if (c.op == o.completeQuest) { trace("CompleteQuest " + name(form(c, 0))); state(form(c, 0)).completed = true; stopQuest(form(c, 0)); return 0; }
+    if (c.op == o.completeQuest) { trace("CompleteQuest " + name(form(c, 0))); state(form(c, 0)).completed = true; return 0; }
     if (c.op == o.getQuestRunning) return running(form(c, 0));
     if (c.op == o.getQuestVariable) return getRemoteVar(form(c, 0), uint32_t(num(c, 1)));
     if (c.op == o.getGlobalValue) return getGlobal(form(c, 0));

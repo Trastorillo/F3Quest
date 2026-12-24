@@ -450,6 +450,9 @@ public:
 
     // WorldHost
     double call(const ScriptCall& c) override;
+    uint32_t conditionRef(uint32_t runOn, uint32_t subject) override;
+    void questReset(uint32_t quest) override;
+    void scriptsDone() override;
 
     // WorldQuery
     bool refPos(uint32_t ref, float out[3]) override;
@@ -478,8 +481,11 @@ public:
     int reaction(uint32_t a, uint32_t b) override;
     bool isTeammate(uint32_t ref) override { return x_.teammates.count(ref) != 0; }
     bool isEssential(uint32_t ref) override;
+    bool questCompleted(uint32_t quest) override { return rt_.completed(quest); }
     bool isGhost(uint32_t ref) override { return x_.ghosts.count(ref) != 0; }
-    bool isUnconscious(uint32_t ref) override { return x_.unconscious.count(ref) != 0; }
+    // Sin sentido, o con la IA parada por un guion: ni anda ni pelea ni se entera de nada
+    bool isUnconscious(uint32_t ref) override { return x_.unconscious.count(ref) != 0 || x_.noAi.count(ref) != 0; }
+    bool isFrozen(uint32_t ref) override { return x_.noAi.count(ref) != 0; }
     bool gettingUp(uint32_t id) override { const RefState* s = ref(id); return s && s->sittingOn && s->sitStep; }
     double actorValue(uint32_t ref, int av) override { return hooks_.actors->getAV(ref, av); }
     double gameSetting(const std::string& n, double fallback) override { return hooks_.actors->gameSetting(n, fallback); }
@@ -584,6 +590,7 @@ private:
         std::vector<std::string> idles;  // IDLA: mientras dura
         float idleEvery = 0;             // IDLT: s entre una y otra
         uint8_t idleFlags = 0;           // IDLF: 1 en orden (si no, al azar), 4 una sola vez
+        bool repeats = true;             // PKPT: la patrulla vuelve a empezar; si no, acaba en el último marcador
     };
     // Animaciones de un paquete en marcha (IDLA). No se guarda: al cargar vuelven a empezar.
     struct IdleRun { uint32_t pack = 0; size_t next = 0; float left = 0; bool done = false; };
@@ -651,6 +658,14 @@ private:
         size_t response = 0;
         float left = 0;
         std::string voiceSuffix;  // solo durante la reproducción, se reconstruye al cargar
+        // Charla entre personajes: entera desde el principio (converse), con lo que queda por decir
+        struct Line {
+            uint32_t speaker = 0, target = 0, topic = 0, info = 0;
+            template <class A>
+            void persist(A& a);
+        };
+        bool scene = false;
+        std::vector<Line> rest;
         template <class A>
         void persist(A& a);
     };
@@ -698,10 +713,15 @@ private:
     void enterCell(uint32_t cell);
     bool say(uint32_t speaker, uint32_t target, uint32_t topic, uint32_t info = 0);  // info: la ya elegida con infoFor
     void voicePath(SpeechLine& line, uint32_t voice, int number) const;
+    bool converse(uint32_t speaker, uint32_t target, uint32_t topic);
+    void runInfoResults(const DialogInfo& in, uint32_t who);
+    bool playLine(const Talk& t);
     void startLine(Talk& t);
     void finishTalk(const Talk& t);
     const std::vector<uint32_t>& orderedInfos(uint32_t topic);
     bool infoUsable(const DialogInfo& in, uint32_t speaker, uint32_t target);
+    void markSaid(const DialogInfo& in, uint32_t speaker);
+    const QuestObjective* objective(uint32_t quest, uint32_t index) const;  // nullptr si la misión no lo tiene
     void showMessage(uint32_t mesg, const std::vector<double>& args = {});
     void openMenu(const MessageBox& m);
     // Terminales (TERM): menú con las opciones visibles; cada una corre su guion, enseña su texto, añade su nota
@@ -722,6 +742,8 @@ private:
     std::vector<TermItem> termItems_;   // las visibles, en el orden de los botones
     void moveTo(uint32_t who, uint32_t marker, const float offset[3]);
     const Package* package(uint32_t id);
+    // "El objetivo" en las condiciones de un paquete: la referencia a la que apunta
+    static uint32_t packageTarget(const Package& p) { return p.targetType == 0 ? p.target : 0; }
     void evaluatePackage(uint32_t actor, bool periodic = false);
     bool chatPackage(uint32_t pack);
     float bodyRadius(uint32_t base);  // medio ancho de una criatura (OBND)
@@ -738,6 +760,7 @@ private:
     // ---- Mundo en marcha (src/world/world_sim.cpp)
     // Lo que las funciones de guion cambian y no es de una referencia cargada. Se guarda entero.
     struct Extras {
+        std::set<uint32_t> noAi;  // SetActorsAI 0 (sección NOAI)
         std::set<uint32_t> unconscious, teammates, ghosts, deleted, questItems, destroyed, pickedLocks, alarmed;
         std::map<uint32_t, bool> essential;
         std::map<uint32_t, int> mapMarkers, disposition, itemValue;
@@ -754,6 +777,7 @@ private:
         std::map<uint32_t, uint32_t> cellImageSpace;  // celda -> IMGS (SetCellImageSpace)
         std::set<uint32_t> navOff;                    // mallas de navegación apagadas (DisableNavMesh)
         bool lodApocalypse = false;
+        std::map<std::pair<uint32_t, uint32_t>, double> saidToday;  // (personaje, INFO "una vez al día") -> cuándo
         std::set<uint32_t> jammed, hacked, failedSpeech;  // cerraduras y terminales inservibles; pirateados; retos fallados
         std::map<uint32_t, int> broadcast;           // emisora -> emite o no (SetBroadcastState)
         std::map<uint32_t, std::pair<int, float>> dropped;  // lo que ha soltado el jugador: cuántos y en qué estado
@@ -773,7 +797,9 @@ private:
     void rewardKill(uint32_t id, uint32_t killer);
     void runPlayer(float dt);
     int speechChance(const DialogInfo& in);
-    uint32_t infoFor(uint32_t topic, uint32_t speaker, uint32_t target);
+    // from: el tema del que se viene en una charla entre personajes; before: lo ya dicho en ella, que no se repite
+    uint32_t infoFor(uint32_t topic, uint32_t speaker, uint32_t target, uint32_t from = 0,
+                     const std::vector<Talk::Line>* before = nullptr);
     std::string challengeTag(const DialogInfo& in);
     bool speechFails(uint32_t speaker, uint32_t info);
     struct Emitter { uint32_t ref = 0, at = 0; float range = 0; int type = 0; };  // XRDO
@@ -814,7 +840,6 @@ private:
     std::unordered_map<uint32_t, std::pair<float, float>> radiation_;  // marca -> rads/s, radio
     // AddFormToFormList (los DLC añaden sus objetos a las listas del juego base): lista -> lo añadido.
     // Aún no va en la partida guardada: los guiones de los DLC lo vuelven a hacer al cargar si su variable lo pide.
-    std::map<uint32_t, std::vector<uint32_t>> listAdds_;
     float playerTimer_ = 0, effectSeconds_ = 0;
     double radsNow_ = 0;
     std::mt19937 dice_{4177};
@@ -823,9 +848,17 @@ private:
         float wait = 0;
         bool going = false;
         uint32_t at = 0;        // patrulla: marcador; si no, mueble en el que va a sentarse
-        int dir = 1;
+        bool back = false;      // patrulla: de vuelta hacia el primer marcador
+        bool there = false;     // patrulla: ya está en él, y ha hecho lo que se hace allí
     };
-    std::unordered_map<uint32_t, Roam> roam_;       // pasear y patrullar; no se guarda
+    std::unordered_map<uint32_t, Roam> roam_;       // pasear y patrullar; se guarda por qué marcador va cada uno
+    // Lo que se hace en un marcador de patrulla (REFR: XPRD, INAM, SCHR, TNAM)
+    struct PatrolStop { float wait = 0; std::string idle; ScriptCode script; uint32_t topic = 0; };
+    std::unordered_map<uint32_t, PatrolStop> patrolStops_;
+    const PatrolStop& patrolStop(uint32_t marker);
+    std::vector<uint32_t> patrolPath(const RefState& a, const Package& p, int& loop);  // loop: a cuál vuelve el último (-1: a ninguno)
+    bool patrol(RefState& a, const Package& p, float dt);
+    void patrolAway(uint32_t id, const Package& p);  // la acaba lejos del jugador
     std::set<uint32_t> away_;                       // personajes con paquete fuera de la zona del jugador
     float awayTimer_ = 0, slowTimer_ = 0;
     std::unordered_map<uint32_t, float> awayFor_;   // cuánto llevan con el paquete de ahora
@@ -866,10 +899,12 @@ private:
     void settleArrivals(uint32_t space);
     bool packagePlace(RefState& a, const Package& p, uint32_t& cell, float pos[3], float& radius);
     bool settle(uint32_t id);       // lo pone donde lo tendría su paquete
+    bool crossAway(uint32_t id);  // el siguiente paso de un viaje largo, sin que nadie lo vea
     void runAway(float dt);
     bool roam(RefState& a, const Package& p, float dt);  // true: se ocupa él de moverlo
     std::vector<uint32_t> followers();
     void bringFollowers(const std::vector<uint32_t>& who);
+    void catchUp(uint32_t id);
     void maybeReset(const std::vector<uint32_t>& refs);
     void respawn(uint32_t id);
     void discoverMarkers();
@@ -899,6 +934,7 @@ private:
     friend struct WorldFuncs;
     void setFullName(uint32_t id, uint32_t mesg);   // SetActorFullName, SetCellFullName
     std::unordered_map<uint32_t, uint32_t> killedBy_;  // quién mató a quién (IsKiller); no se guarda
+    std::vector<uint32_t> justDied_;  // muertos en mitad de un guion: su OnDeath corre cuando ese acabe
     void runTriggers();
     bool defaultActivate(uint32_t ref);
     void setOpen(uint32_t ref, bool open);
@@ -935,6 +971,7 @@ private:
     void passDoor(uint32_t actor, uint32_t door);   // un personaje cruza una puerta con destino
     std::vector<uint32_t> doors_;                   // puertas sin destino de la zona
     bool packageGoal(RefState& a, const Package& p, float out[3], uint32_t& goalRef);
+    uint32_t cellToReach(const RefState& a, const Package& p);  // interior (o mundo) al que manda el paquete, si aún no está
     void openHookMenu(GameMenu menu, int arg, const std::string& title, const std::string& text);
     uint32_t placeAtMe(uint32_t at, uint32_t base, int count);
     uint32_t greetingTopic();
@@ -971,9 +1008,10 @@ private:
     std::vector<uint32_t> menuTopics_;  // opciones de diálogo (kDialogue): tema de cada botón
     uint32_t menuSpeaker_ = 0;
     int button_ = -1;                   // GetButtonPressed: último botón pulsado, una sola vez
-    float buttonAge_ = 0;               // segundos desde que se pulsó
-    const ScriptCode* asked_ = nullptr; // guion (y su referencia) que enseñó el mensaje: el botón es suyo
+    // De quién es el botón: la referencia que enseñó el mensaje, o su guion si no hay (misiones) o está creada en marcha
+    const ScriptCode* asked_ = nullptr;
     uint32_t askedBy_ = 0;
+    static uint32_t askerOf(const ScriptCall& c) { return (c.target >> 24) == 0xFF ? 0 : c.target; }
     bool controls_ = true;
     std::string playerName_;  // el que se escribe en CG00 (vacío: aún no tiene)
     std::string expandText(const std::string& s) const;  // &PCName; y compañía
@@ -1007,12 +1045,15 @@ private:
     bool crossed_ = false;
     uint32_t conversation_ = 0;  // con quién habla el jugador (menú de temas al acabar cada frase)
     uint32_t greeting_ = 0, hello_ = 0, goodbye_ = 0;
-    std::set<uint32_t> choiceTopics_;
     std::set<uint32_t> knownTopics_;
     double time_ = 0;  // segundos de juego desde la partida nueva
     // Frase que dice cada uno ahora: emoción (GetDialogueEmotion) y hasta cuándo; si habla por un interfono
     struct Speaking { int emotion = 0, value = 0; double until = 0; bool throughActivator = false; };
     std::map<uint32_t, Speaking> speaking_;
+    // Con quién se habla por un activador (el interfono, SetTalkingActivatorActor), desde antes de elegir la primera frase
+    // (IsActorTalkingThroughActivator) hasta que acaba la charla
+    std::set<uint32_t> through_;
+    uint32_t behindActivator(uint32_t ref);  // quien habla por él, y lo apunta; o el mismo
     double killUpdatesAt_ = -1;     // KillQuestUpdates: sin avisos de objetivos en este momento
     uint32_t lastExtDoor_ = 0;      // SetLastExtDoorActivated
     std::set<uint32_t> noActivationSound_;

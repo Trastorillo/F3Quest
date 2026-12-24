@@ -5,6 +5,7 @@
 
 #include "world/esm_text.h"
 #include "world/leveled.h"
+#include "world/script_edits.h"
 #include "world/player_stats.h"
 #include "world/weapon.h"
 
@@ -158,6 +159,7 @@ void ItemDb::resolve(uint32_t form, int count, int level, std::vector<std::pair<
         else if (s.type == fourcc("LVLO") && s.size >= 10)
             entries.push_back({int16_t(rd16(s.data)), rd32(s.data + 4), int16_t(rd16(s.data + 8))});
     }
+    for (const AddedItem& a : addedItems(form)) entries.push_back({a.level, a.item, a.count});
     std::uniform_int_distribution<int> pct(0, 99);
     int rolls = (flags & kLvlEach) ? count : 1;
     for (int k = 0; k < rolls; ++k) {
@@ -217,6 +219,7 @@ std::vector<uint32_t> ItemDb::formList(uint32_t form) const {
     if (esm_.subRecords(*r, subs, scratch))
         for (const SubRecord& s : subs)
             if (s.type == fourcc("LNAM") && s.size >= 4) out.push_back(rd32(s.data));
+    for (uint32_t f : addedForms(form)) out.push_back(f);
     return out;
 }
 

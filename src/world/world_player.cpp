@@ -751,7 +751,7 @@ void GameWorld::runRadio(float dt) {
             return;
         }
         radio_.info = 0;
-        said_.insert(in.formId);
+        markSaid(in, station);
         radio_.next = (in.flags & 0x01) ? std::vector<uint32_t>{} : in.choices;
         rt_.runResultScript(in.endScript, station, "radio (al acabar)");
         if (station != listen_) return;
