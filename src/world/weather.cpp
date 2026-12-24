@@ -89,13 +89,21 @@ bool readWeather(const EsmFile& esm, uint32_t id, WeatherDef& out, std::string* 
             out.sounds.push_back({rd32(s.data), rd32(s.data + 4)});
         }
     }
-    // Tinte de cada momento: TNAM de su IMAD (claves de 5 floats: tiempo, r, g, b, cantidad; vale la primera)
+    // Imagen de cada momento, de su IMAD (de cada curva vale la primera clave). Tinte: TNAM (tiempo, r, g, b, cantidad).
+    // Ajustes: "\x11IAD" a "\x14IAD" lo que multiplica (tiempo, valor) y, con 0x40 más, lo que suma
     for (int k = 0; k < kSkyTimes; ++k) {
         const Record* m = imad[k] ? esm.byFormId(imad[k]) : nullptr;
         if (!m || m->type != fourcc("IMAD") || !esm.subRecords(*m, subs, scratch)) continue;
-        for (const SubRecord& s : subs)
+        out.hasImage[k] = true;
+        for (const SubRecord& s : subs) {
             if (s.type == fourcc("TNAM") && s.size >= 20)
                 for (int i = 0; i < 4; ++i) out.tint[k][i] = std::min(1.0f, std::max(0.0f, rdf(s.data + 4 + i * 4)));
+            if ((s.type >> 8) != (fourcc("xIAD") >> 8) || s.size < 8) continue;
+            const int n = int(s.type & 0xFF), knob = (n & 0x3F) - 0x11;
+            const float v = rdf(s.data + 4);
+            if (knob < 0 || knob >= kImageKnobs || n >= 0x80 || !std::isfinite(v)) continue;
+            (n & 0x40 ? out.imageAdd : out.imageMult)[k][knob] = v;
+        }
     }
     return true;
 }
@@ -124,6 +132,8 @@ bool readClimate(const EsmFile& esm, uint32_t id, ClimateDef& out, std::string* 
             out.sunsetBegin = s.data[2] / 6.0f;
             out.sunsetEnd = s.data[3] / 6.0f;
             out.volatility = s.data[4];
+            out.moon = (s.data[5] & 0x80) != 0;
+            out.phaseDays = s.data[5] & 0x3F;
         }
     }
     if (out.sunriseEnd <= out.sunriseBegin || out.sunsetBegin <= out.sunriseEnd || out.sunsetEnd <= out.sunsetBegin) {
@@ -146,6 +156,27 @@ uint32_t worldClimate(const EsmFile& esm, uint32_t worldId) {
         worldId = parent;
     }
     return 0;
+}
+
+uint32_t worldImageSpace(const EsmFile& esm, uint32_t worldId) {
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    for (int depth = 0; depth < 4 && worldId; ++depth) {
+        const Record* w = esm.byFormId(worldId);
+        if (!w || w->type != fourcc("WRLD") || !esm.subRecords(*w, subs, scratch)) break;
+        uint32_t parent = 0, own = 0;
+        bool fromParent = false;
+        for (const SubRecord& s : subs) {
+            if (s.type == fourcc("INAM") && s.size >= 4) own = rd32(s.data);
+            if (s.type == fourcc("WNAM") && s.size >= 4) parent = rd32(s.data);
+            if (s.type == fourcc("PNAM") && s.size >= 1) fromParent = (s.data[0] & 0x20) != 0;
+        }
+        if (own && !(fromParent && parent)) return own;
+        if (!fromParent) break;
+        worldId = parent;
+    }
+    const Record* d = esm.byEditorId("DefaultImageSpaceExterior");
+    return d ? d->formId : 0;
 }
 
 std::vector<ClimateDef::Entry> regionWeathers(const EsmFile& esm, uint32_t regionId) {
@@ -210,6 +241,7 @@ bool SkySystem::open(const EsmFile& esm, uint32_t worldId, std::string* error) {
     cur_ = prev_ = 0;
     trans_ = 1;
     nextChange_ = 0;
+    loadImageSpace(esm, worldImageSpace(esm, worldId), base_);
     uint32_t cl = worldClimate(esm, worldId);
     if (!cl || !readClimate(esm, cl, climate_, error)) {
         climate_ = ClimateDef();
@@ -220,7 +252,7 @@ bool SkySystem::open(const EsmFile& esm, uint32_t worldId, std::string* error) {
     float v;
     if (globalValue(esm, "GameHour", v) && v >= 0 && v < 24) hour_ = v;
     if (globalValue(esm, "TimeScale", v) && v > 0) timeScale = v;
-    if (globalValue(esm, "GameDay", v)) day_ = int(v);
+    if (globalValue(esm, "GameDaysPassed", v)) days_ = v;
     pickWeather(true);
     compute();
     return true;
@@ -250,7 +282,7 @@ void SkySystem::setRegionWeathers(const std::vector<ClimateDef::Entry>& list) {
     // Si el tiempo actual no está en la lista nueva, se cambia (con transición)
     const auto& l = region_.empty() ? climate_.weathers : region_;
     bool found = false;
-    for (const auto& e : l) found |= e.weather == cur_ && e.chance > 0;
+    for (const auto& e : l) found |= e.weather == cur_ && chanceOf(e) > 0;
     if (!found) pickWeather(false);
 }
 
@@ -264,21 +296,30 @@ void SkySystem::forceWeather(uint32_t id, bool instant) {
     compute();
 }
 
+// Probabilidad de un tiempo: la suya o, si nombra una variable global, lo que valga (así Megatón pasa a tener otro cielo
+// según lo que se haga con su bomba)
+int SkySystem::chanceOf(const ClimateDef::Entry& e) const {
+    if (!e.global) return std::max(0, e.chance);
+    if (globalOf) return std::max(0, int(globalOf(e.global)));
+    const Record* g = esm_->byFormId(e.global);
+    float v = 0;
+    return g && globalValue(*esm_, esm_->editorId(*g), v) ? std::max(0, int(v)) : std::max(0, e.chance);
+}
+
 void SkySystem::pickWeather(bool instant) {
     const auto& l = region_.empty() ? climate_.weathers : region_;
     int total = 0;
-    for (const auto& e : l) total += std::max(0, e.chance);
+    for (const auto& e : l) total += chanceOf(e);
     uint32_t pick = l.empty() ? 0 : l[0].weather;
     if (total > 0) {
         int r = std::uniform_int_distribution<int>(0, total - 1)(rng_);
         for (const auto& e : l) {
-            r -= std::max(0, e.chance);
+            r -= chanceOf(e);
             if (r < 0) { pick = e.weather; break; }
         }
     }
-    // Próximo cambio: entre 4 y 12 horas de juego (antes cuanto más volátil sea el clima)
-    float vol = climate_.volatility / 255.0f;
-    nextChange_ = std::uniform_real_distribution<float>(4.0f, 12.0f)(rng_) * (1.0f - 0.6f * vol);
+    // Próximo cambio, como en el juego: de 23 horas con un clima nada volátil (todos los suyos) a 1 con el que más
+    nextChange_ = 1.0f + (255 - climate_.volatility) * 22 / 255.0f;
     if (!weather(pick)) return;
     if (instant || !cur_) {
         prev_ = cur_ = pick;
@@ -294,7 +335,8 @@ void SkySystem::update(float realSeconds) {
     if (!valid()) return;
     float gameHours = realSeconds * timeScale / 3600.0f;
     hour_ += gameHours;
-    while (hour_ >= 24) { hour_ -= 24; ++day_; }
+    while (hour_ >= 24) hour_ -= 24;
+    days_ += gameHours / 24;
     nextChange_ -= gameHours;
     if (nextChange_ <= 0) pickWeather(false);
     if (trans_ < 1) {
@@ -323,8 +365,28 @@ void SkySystem::timeWeights(float h, float w[kSkyTimes]) const {
     else blend(kSunset, kNight, (h - ssMid) / (c.sunsetEnd - ssMid));
 }
 
+// La luna, como en el juego: gira 15 grados por hora alrededor del eje este-oeste, así que sale hacia las 18, está en lo
+// más alto a medianoche y se pone hacia las 6, siempre del mismo tamaño. Los datos no traen la inclinación, el tamaño ni
+// lo que tarda en aparecer (son ajustes del motor): valen los que se conocen de él.
+void SkySystem::moon() {
+    SkyState& s = state_;
+    s.moon = 0;
+    if (!climate_.moon || climate_.phaseDays <= 0) return;
+    // El juego solo cambia de fase con la luna escondida: vale la del momento en que salió
+    const float turn = frac((hour_ - 18.0f) / 24.0f), deg = turn * 360.0f;
+    s.moonPhase = std::max(0, int(days_ - turn)) / climate_.phaseDays % 8;
+    if (deg >= 180) return;
+    constexpr float kTilt = 35 * kPi / 180, kFade = 15;
+    const float a = deg * kPi / 180, ca = std::cos(a), sa = std::sin(a), ct = std::cos(kTilt), st = std::sin(kTilt);
+    s.moonDir[0] = st, s.moonDir[1] = ct * ca, s.moonDir[2] = ct * sa;
+    s.moonRight[0] = ct, s.moonRight[1] = -st * ca, s.moonRight[2] = -st * sa;
+    s.moonUp[0] = 0, s.moonUp[1] = -sa, s.moonUp[2] = ca;
+    s.moon = std::min(1.0f, std::min(deg, 180 - deg) / kFade);
+}
+
 void SkySystem::compute() {
     SkyState& s = state_;
+    moon();
     s.hour = hour_;
     s.weather = cur_;
     s.transition = trans_;
@@ -350,8 +412,11 @@ void SkySystem::compute() {
         s.fogFar = 160000;
         s.fogPower = 1;
         s.sunVisible = 0;
-        s.stars = 0;
+        s.stars = s.moon = 0;
+        s.image[kSaturation] = s.image[kContrast] = s.image[kBrightness] = 1;
         for (float& t : s.tint) t = 0;
+        for (float& v : s.wind) v = 0;
+        packGrade(s.image, s.tint, s.grade, s.gradeOff);
         for (auto& c : s.clouds) c = SkyState::Cloud();
         return;
     }
@@ -376,14 +441,28 @@ void SkySystem::compute() {
     float stars[3];
     col(kStarsColor, stars);
     s.classification = (t >= 0.5f || !wp ? wc : wp)->classification;
+    const float world[kImageKnobs] = {base_.saturation, base_.contrastLum, base_.contrast, base_.brightness};
     for (int k = 0; k < 4; ++k) {
-        float a = 0, b = 0;
-        for (int m = 0; m < kSkyTimes; ++m) {
-            a += tw[m] * wc->tint[m][k];
-            if (wp) b += tw[m] * wp->tint[m][k];
+        float tint[2] = {0, 0}, mult[2] = {0, 0}, add[2] = {0, 0};
+        for (int i = 0; i < (wp ? 2 : 1); ++i) {
+            const WeatherDef* w = i ? wp : wc;
+            for (int m = 0; m < kSkyTimes; ++m) {
+                tint[i] += tw[m] * (w->hasImage[m] ? w->tint[m][k] : base_.tint[k]);
+                mult[i] += tw[m] * w->imageMult[m][k];
+                add[i] += tw[m] * w->imageAdd[m][k];
+            }
         }
-        s.tint[k] = wp ? b + (a - b) * t : a;
+        auto mix = [&](const float v[2]) { return wp ? v[1] + (v[0] - v[1]) * t : v[0]; };
+        s.tint[k] = mix(tint);
+        s.image[k] = world[k] * mix(mult) + mix(add);
     }
+    packGrade(s.image, s.tint, s.grade, s.gradeOff);
+    // De noche el contraste baja lo oscuro, pero el juego antes sube la imagen entera (su adaptación del ojo, que al aire
+    // libre aquí no se hace): sin eso solo quedaría negro, así que esa bajada se quita según la noche que sea
+    if (s.gradeOff < 0) s.gradeOff *= 1 - tw[kNight];
+    // Viento: hacia el norte (el juego no lo gira nunca), hasta 100 unidades por segundo
+    s.wind[0] = s.wind[2] = 0;
+    s.wind[1] = 100 / 255.0f * (wp ? wp->windSpeed + (wc->windSpeed - wp->windSpeed) * t : wc->windSpeed);
 
     // Niebla: de día o de noche según la luz (el amanecer y el atardecer, a medias)
     float night = tw[kNight] + 0.5f * (tw[kSunrise] + tw[kSunset]);

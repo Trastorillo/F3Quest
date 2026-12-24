@@ -77,13 +77,13 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
 - Clima y hora (`src/world/weather.*`, `SkySystem`): el WRLD da su clima (CNAM -> CLMT: horas de amanecer y
   atardecer, sol, tiempos posibles). Cada WTHR trae 10 colores para amanecer, día, atardecer y noche (cielo arriba,
   abajo, horizonte, niebla, ambiente, luz del sol, sol, estrellas), la niebla de día y de noche con su potencia, 4
-  capas de nubes, sus sonidos y, por momento del día, un IMAD cuyo tinte (TNAM) da al Yermo su tono amarillento.
+  capas de nubes, sus sonidos y, por momento del día, un IMAD que ajusta la imagen (abajo).
   En el Yermo el clima solo trae `WastelandClear`: el tiempo lo eligen las regiones (XCLR de la celda -> REGN,
   datos de tipo 3, RDWT; la de más prioridad). Hay 14 (norte, este, ciudad, Megaton, oasis...): al pasar de una a
   otra cambia el tiempo con una transición de ~20 s. El reloj empieza en `GameHour` (12:00) y avanza con
   `TimeScale` (30: un día dura 48 minutos); se conserva al entrar y salir de interiores.
   - Luz: ambiente + sol·max(n·d, 0) sumados en gamma, como el juego, y pasados a lineal. El sol hace un arco del
-    principio del amanecer (5:00) al final del atardecer (20:00) por el sur; de noche, la luna (el color "luz del
+    principio del amanecer (5:00) al final del atardecer (20:00) por el sur; de noche, la de la luna (el color "luz del
     sol" de la noche) en el arco que falta. Se apaga cerca del horizonte para que no haya saltos.
   - Niebla: `1 - ((lejos - d) / (lejos - cerca)) ^ potencia` (el juego pasa al shader lejos, lejos - cerca y la
     potencia): con potencia 0,4 apenas hay de cerca y se cierra al final.
@@ -91,6 +91,26 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
     (`skystars.dds`) de noche, el sol (`sun.dds` y `sunglare.dds` del clima) y las nubes: las formas de
     `meshes\sky\clouds.nif` (CloudDome, HorizonLayerClear, HorizonLayerOvercast, LowerLayer = DNAM, CNAM, ANAM,
     BNAM del WTHR) con la textura y el color de la capa, desplazándose con su velocidad.
+  - Imagen: la base es el IMGS del mundo (INAM; el del padre si su PNAM tiene 0x20) y cada IMAD multiplica y suma
+    (subregistros `11`-`14` y `51`-`54` en hexadecimal + `IAD`; vale su primera clave) saturación, luminancia media del
+    contraste, contraste y brillo; el tinte es su TNAM. Se aplican como el shader del juego, después de la niebla y en
+    gamma: saturación, tinte, brillo, contraste. Todo junto es «color·a + luminancia·rgb + algo fijo» (`packGrade`), así
+    que en el shader cuesta una raíz, un producto escalar y tres sumas con producto por píxel. También lo llevan el cuerpo, las armas y las
+    partículas. De noche no se resta el término fijo: el juego sube antes la imagen con su adaptación del ojo, que fuera
+    no se hace, y sin ella lo oscuro se quedaría en negro.
+  - Luna: el último byte del TNAM del clima dice si sale (0x80) y cuántos días dura cada fase (los 6 bits bajos: 3 en
+    casi todos, 24 el ciclo; el Tranquility Lane no tiene). Ocho texturas (`sky\masser_*.dds`) según `GameDaysPassed`, y
+    `moonshadow.dds` tapa las estrellas en su parte oscura. Gira 15 grados por hora: sale a las 18, arriba a medianoche,
+    se pone a las 6. El tamaño (85), la inclinación (35 grados) y el fundido junto al horizonte (15 grados) son ajustes del motor
+    que no vienen en los datos: sin comprobar contra el juego. La luz direccional de la noche sigue con su propio arco.
+  - Cambios de tiempo: cada `1 + (255 - volatilidad)·22/255` horas de juego (23 con todos los climas del juego). Si un tiempo nombra una
+    variable global, su probabilidad es lo que valga en la partida (Megatón y su bomba).
+  - Lluvia: no hay. El motor tiene precipitación, pero sale del modelo del WTHR (MODL) y ninguno de los 45 lo trae.
+    La nieve está solo en Anchorage, y son efectos colocados en el escenario (`dlcanch\effects\dlcanchsnow*.nif`), que ya
+    se pintan como los demás (unas 2700 partículas vivas en el peor sitio probado).
+  - Viento: arrastra solo las partículas con `BSWindModifier`, que en todo el juego y Anchorage son las de dos explosiones
+    (`explosiongrenadefrag.nif` y `explosionnukacaps.nif`), y muy poco (3 %). Los demás humos y polvos llevan su propia
+    dirección en el modelo.
   - Las fórmulas están en `weather.h` (`skyVertexLight`, `skyFog`, `skyGrade`, `skyColorAt`) y repetidas en los
     shaders de `exterior_gl.cpp`; la vista previa del PC usa las de `weather.h`.
 - Sonido (`src/audio/soundscape.*`, `gatherExteriorSounds`): al cambiar de celda se monta lo que suena en ella:
@@ -113,6 +133,7 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
     f3info extrender <Data> Wasteland -3 -1 yermo.png 0 200 -10   # vista previa (giro, altura extra, inclinación)
     f3info extrender <Data> Wasteland -3 -1 yermo.png 90 400 -5 "6,13,18,22" [WTHR]   # con el cielo a esas horas
     f3info clima     <Data> Wasteland [regiones|cielo]  # clima, tiempos, colores, el cielo hora a hora
+    f3info efectos   <Data> viento                  # el viento arrastra las partículas que le hacen caso
     f3info extinteriors <Data> Wasteland [rapido|celda] # puertas del mundo a interiores: se montan y hay suelo
     f3info lod       <Data> Wasteland               # ficheros de LOD que hay en los BSA
     f3info lodcheck  <Data> Wasteland -4 -4         # bloques de LOD que se eligen desde una celda
@@ -182,9 +203,8 @@ forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra f
 - Textura del suelo sin pintar: la del juego es `Landscape\DirtWasteland01.dds` (`sDefaultLandDiffuseTexture`,
   confirmado en la decompilación), la que ya se usa.
 - Clima (por comprobar en las gafas): brillo de día y de noche, el tamaño del sol, las nubes (de PC solo se ha
-  visto la luz y el cielo sin nubes, con `extrender ... "6,13,18,22"`). No se hace: lluvia ni
-  la luna con sus fases, los otros efectos de los IMAD (brillo, contraste, saturación) ni la imagen base (IMGS).
-  El tinte de los IMAD se toma de su primera clave.
+  visto la luz y el cielo sin nubes, con `extrender ... "6,13,18,22"`), la imagen de cada tiempo, y el tamaño y el
+  camino de la luna. No se hace el HDR ni el resplandor (bloom) de los IMAD y los IMGS.
 - Truenos y relámpagos: Fallout 3 no los tiene. Ninguno de los 45 WTHR (juego y cinco DLC) trae un sonido de tipo 3
   (trueno), y no hay ningún SOUN ni archivo de sonido con ese nombre. Los nublados urbanos llevan el color del
   relámpago en blanco (DATA 12-14), pero sin sonido ni modelo. Los retumbos lejanos son sonidos de región

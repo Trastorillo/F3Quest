@@ -313,6 +313,7 @@ void SceneFx::update(const CellScene& scene, const FxView& view, FxFrame& frame,
                      const RegionColor& region) {
     if (seen_ != scene.placements.size() || itemOf_.size() != scene.placements.size()) build(scene);
     if (items_.empty()) return;
+    std::memcpy(wind_, view.wind, sizeof(wind_));
     order_.clear();
     placeM_.resize(items_.size() * 16);
     for (size_t i = 0; i < items_.size(); ++i) {
@@ -479,6 +480,10 @@ void SceneFx::step(const Placement& place, Item& it, size_t index, float dt) {
             turnBack(placed, F.axis, F.axis);
         }
         F.strength = f.strengthC.valueOr(now, f.strength);
+        if (f.kind == FxForce::Wind) {  // axis: lo que las arrastra, en su espacio
+            turnBack(placed = placeXform(place.m), wind_, F.axis);
+            F.strength /= std::max(placed.s, 1e-3f);
+        }
     }
     for (const FxPlane& p : d.planes) {
         if (np == 4) break;
@@ -514,6 +519,8 @@ void SceneFx::step(const Placement& place, Item& it, size_t index, float dt) {
                     }
                     const float k2 = std::min(1.0f, F.strength * near * dt) * dot3(q.v, F.axis);
                     for (int c = 0; c < 3; ++c) q.v[c] -= F.axis[c] * k2;
+                } else if (f.kind == FxForce::Wind) {  // las lleva consigo, sin cambiarles la velocidad
+                    for (int c = 0; c < 3; ++c) q.p[c] += F.axis[c] * F.strength * dt;
                 } else {
                     float a[3] = {q.p[0] - F.at[0], q.p[1] - F.at[1], q.p[2] - F.at[2]};
                     const float l = std::sqrt(dot3(a, a));

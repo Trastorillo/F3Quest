@@ -231,19 +231,21 @@ vec3 cellLight(vec3 emissive) {
 uniform int uAdditive;     // 1, suma luz: la niebla la apaga en vez de teñirla. 2, multiplica lo de detrás (sombras)
 // Imagen de la celda (IMGS): saturación, centro del contraste, contraste, brillo; y el tinte (rgb y cuánto)
 uniform vec4 uCine;
-uniform vec4 uGrade;
+uniform vec4 uCellTint;
+uniform int uOutdoors;     // 1: el ajuste de la imagen es el del tiempo que hace, y va después de la niebla
+//GRADE
 vec3 graded(vec3 c) {
     c *= uCine.w;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = mix(vec3(l), c, uCine.x);
     if (uAdditive == 0) c = max(mix(vec3(uCine.y), c, uCine.z), 0.0);
-    return mix(c, l * uGrade.rgb, uGrade.a);
+    return mix(c, l * uCellTint.rgb, uCellTint.a);
 }
 vec3 fogged(vec3 c) {
-    if (uAdditive != 2) c = graded(c);
-    if (uFog.y <= uFog.x) return c;
-    highp float f = 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z);  // fogFactor() en lighting.h
-    return uAdditive == 1 ? c * (1.0 - f) : mix(c, uAdditive == 2 ? vec3(1.0) : uFogColor, f);
+    if (uAdditive != 2 && uOutdoors == 0) c = graded(c);
+    highp float f = uFog.y <= uFog.x ? 0.0 : 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z);  // fogFactor() en lighting.h
+    c = uAdditive == 1 ? c * (1.0 - f) : mix(c, uAdditive == 2 ? vec3(1.0) : uFogColor, f);
+    return uOutdoors == 1 && uAdditive != 2 ? grade(c, uAdditive == 1 ? 0.0 : 1.0) : c;
 }
 uniform int uHasTex;
 uniform int uUnlit;
@@ -357,7 +359,7 @@ struct App {
     GLuint program = 0;
     GLint uMvp = -1, uModel = -1, uTex = -1, uHasTex = -1, uUnlit = -1, uAlphaRef = -1, uMatAlpha = -1, uEmissive = -1, uGlow = -1, uHasGlow = -1;
     GLint uSkinned = -1, uBones = -1;
-    GLint uEye = -1, uFogColor = -1, uFog = -1, uAdditive = -1, uCine = -1, uGrade = -1, uExposureG = -1;
+    GLint uEye = -1, uFogColor = -1, uFog = -1, uAdditive = -1, uCine = -1, uCellTint = -1, uOutdoors = -1, uGrade = -1, uGradeOff = -1, uExposureG = -1;
     // Exposición automática de los interiores y brillo de lo que emite luz (de la IMGS de la celda). Se mide cada
     // kExposureEvery fotogramas con unos rayos (world/exposure.h), el mismo valor para los dos ojos. Se quita con un
     // fichero "sin_exposicion" en Android/data/io.f3quest/files
@@ -977,6 +979,10 @@ void enterExterior(App& app, uint32_t world, const std::string& worldName, const
     releaseCell(app);
     app.move.wanted = false;
     if (!app.exteriorInit) app.exteriorInit = app.exterior.init();
+    app.exterior.setGlobals([&app](uint32_t id) {
+        f3::GameWorld* w = app.game.world();
+        return w ? float(w->quests().getGlobal(id)) : 0.0f;
+    });
     if (world && app.game.world() && !app.exterior.worldspace(world))
         app.exterior.offerWorld(app.esm, app.game.world()->worldspace(world));
     app.exterior.start(app.esm, app.gameData, world, worldName);
@@ -1512,10 +1518,14 @@ bool initXr(App& app) {
     app.uFog = glGetUniformLocation(app.program, "uFog");
     app.uCine = glGetUniformLocation(app.program, "uCine");
     app.uExposureG = glGetUniformLocation(app.program, "uExposureG");
+    app.uCellTint = glGetUniformLocation(app.program, "uCellTint");
+    app.uOutdoors = glGetUniformLocation(app.program, "uOutdoors");
     app.uGrade = glGetUniformLocation(app.program, "uGrade");
+    app.uGradeOff = glGetUniformLocation(app.program, "uGradeOff");
     glUseProgram(app.program);  // sin imagen hasta que se diga (a 0 se vería todo negro)
     glUniform4f(app.uCine, 1, 0.5f, 1, 1);
-    glUniform4f(app.uGrade, 1, 1, 1, 0);
+    glUniform4f(app.uCellTint, 1, 1, 1, 0);
+    glUniform1i(app.uOutdoors, 0);
     glUseProgram(0);
     app.uAdditive = glGetUniformLocation(app.program, "uAdditive");
     app.uSkinned = glGetUniformLocation(app.program, "uSkinned");
@@ -2346,8 +2356,8 @@ void updateCine(App& app, float headYaw, const XrVector3f& headPos) {
     app.velZ = 0;
 }
 
-// Imagen de la celda interior (IMGS) para el programa de los interiores. Fuera, nada: el tono del Yermo ya lo da
-// el tiempo atmosférico (ExteriorView). El juego aplica brillo y contraste a una imagen HDR con su propio ajuste
+// Imagen de la celda interior (IMGS) para el programa de los interiores. Fuera, la del tiempo que hace, la misma que
+// usa ExteriorView: con ese programa se pintan también el cuerpo, las armas y lo suelto. El juego aplica brillo y contraste a una imagen HDR con su propio ajuste
 // de exposición, que aquí no hay: van a la mitad (a ojo, por comprobar en las gafas); la saturación, entera.
 void setImageSpace(App& app) {
     std::string cell;
@@ -2382,7 +2392,14 @@ void setImageSpace(App& app) {
         app.imgGrade[3] = tl > 0.05f ? is.tint[3] : 0.0f;
     }
     glUniform4fv(app.uCine, 1, app.imgCine);
-    glUniform4fv(app.uGrade, 1, app.imgGrade);
+    glUniform4fv(app.uCellTint, 1, app.imgGrade);
+    const bool outdoors = app.exterior.active();
+    glUniform1i(app.uOutdoors, outdoors ? 1 : 0);
+    if (outdoors) {
+        const f3::SkyState& sky = app.exterior.sky().state();
+        glUniform4fv(app.uGrade, 1, sky.grade);
+        glUniform1f(app.uGradeOff, sky.gradeOff);
+    }
     glUniform1f(app.uExposureG, std::pow(cell.empty() ? 1.0f : app.exposure.gain, 1.0f / 2.2f));
 }
 
@@ -3655,6 +3672,7 @@ void updateFx(App& app, const XrPosef& head, float dt) {
     for (int k = 0; k < 3; ++k) v.fwd[k] = -r[k * 3 + 2];
     v.dt = std::clamp(dt, 0.0f, 0.1f);
     v.time = app.fxTime += double(v.dt);
+    if (app.exterior.active()) std::memcpy(v.wind, app.exterior.sky().state().wind, sizeof(v.wind));
     app.fxFrame.begin(v);
     const f3::GameWorld* w = app.game.world();
     const float hour = w ? float(w->hour()) : app.exterior.active() ? app.exterior.hour() : 12.0f;
@@ -3681,7 +3699,7 @@ void drawParticles(App& app, const Mat4& vp, const float eye[3]) {
     const f3::CellScene& light = ext ? app.exterior.lighting() : app.loaded->scene;
     fxgl::Particles::Look look{light.fogColor, light.fogNear, light.fogFar, light.fogPower};
     if (ext) {
-        std::memcpy(look.grade, app.exterior.sky().state().tint, sizeof(look.grade));
+        look.sky = &app.exterior.sky().state();
     } else {
         std::memcpy(look.cine, app.imgCine, sizeof(look.cine));
         std::memcpy(look.grade, app.imgGrade, sizeof(look.grade));
@@ -3792,6 +3810,7 @@ void renderFrame(App& app) {
                         }
                 w->exteriorCellShown(x, y);
             }
+            app.exterior.setDays(w->daysPassed());
             app.exterior.setHour(float(w->hour()));  // el reloj es el de la partida
         }
     }

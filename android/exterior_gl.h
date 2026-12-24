@@ -67,6 +67,9 @@ public:
     // en 48 minutos reales). Empieza en GameHour del ESM y se conserva al entrar y salir de interiores.
     float hour() const { return sky_.hour(); }
     void setHour(float h) { sky_.setHour(h); }
+    void setDays(double d) { sky_.setDays(d); }  // días pasados: la fase de la luna
+    // Variables globales de la partida, para los tiempos cuya probabilidad depende de una
+    void setGlobals(std::function<float(uint32_t)> f) { sky_.globalOf = std::move(f); }
     const f3::SkySystem& sky() const { return sky_; }
     // Luz y niebla del exterior (para pintar con ellas lo que no es del mundo: el cuerpo del jugador)
     const f3::CellScene& lighting() const { return light_; }
@@ -298,7 +301,7 @@ private:
     GLuint waterProg_ = 0;
     struct {
         GLint vp, eye, scroll, uvScale, range, shallow, deep, reflection, optics, murk, sky, ambient, sun, sunDir, sunPos,
-            sunColor, fogColor, fog, grade;
+            sunColor, fogColor, fog, grade, gradeOff;
     } wu_{};
     GLuint skyProg_ = 0, skyVao_ = 0, skyVbo_ = 0, skyIbo_ = 0;
     // Cielo: clima, hora, nubes, sol y estrellas
@@ -320,10 +323,11 @@ private:
     void loadClouds();
     GLuint cloudProg_ = 0;
     struct {
-        GLint vp, eye, upper, lower, horizon, fogColor, sunPos, sunColor, sunVis, stars, grade, hasSun, hasGlare, hasStars, domeN, domeS, domeW;
+        GLint vp, eye, upper, lower, horizon, fogColor, sunPos, sunColor, sunVis, stars, grade, gradeOff, hasSun, hasGlare, hasStars, domeN, domeS, domeW,
+            moon, moonDir, moonRight, moonUp;
     } su_{};
     struct {
-        GLint vp, eye, scroll, color, alpha, grade;
+        GLint vp, eye, scroll, color, alpha, grade, gradeOff;
     } cu_{};
     unsigned frames_ = 0;
     // Rendimiento (para el registro, cada ~11 s): ms de CPU de update, animate y draw (por ojo), medias y máximos,
@@ -337,12 +341,12 @@ private:
     Perf perfUpdate_, perfAnimate_, perfDraw_, perfUpload_;
     size_t drawCalls_ = 0, drawPasses_ = 0;
     struct {
-        GLint vp, eye, ambient, sun, sunDir, fogColor, fog, origin, layers, base, layer[f3::kMaxLandLayers], grade,
+        GLint vp, eye, ambient, sun, sunDir, fogColor, fog, origin, layers, base, layer[f3::kMaxLandLayers], grade, gradeOff,
             lightCount, lightPos, lightColor, lightRadius;
     } tu_{};
     struct {
         GLint vp, model, eye, ambient, sun, sunDir, fogColor, fog, tex, hasTex, unlit, alphaRef, matAlpha, emissive, glow, hasGlow,
-            additive, tint, hole, holeBits, holeCell0, grade, skinned, bones, lightCount, lightPos, lightColor,
+            additive, tint, hole, holeBits, holeCell0, grade, gradeOff, skinned, bones, lightCount, lightPos, lightColor,
             lightRadius;
     } ou_{};
 };

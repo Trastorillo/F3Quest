@@ -91,12 +91,11 @@ uniform sampler2D uL0, uL1, uL2, uL3, uL4, uL5;
 uniform int uLayers;
 uniform vec3 uFogColor;
 uniform highp vec3 uFog;    // cerca, lejos, potencia
-uniform vec4 uGrade;  // tinte de la imagen: rgb y cuánto
+//GRADE
 out vec4 oColor;
 float fogAmount(highp float d) {  // en highp: la niebla de fuera llega a 250000, más de lo que cabe en mediump (65504)
     return uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - d) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
 }
-vec3 grade(vec3 c) { return mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a); }
 void main() {
     vec3 c = texture(uBase, vUv).rgb;
     // Las capas se pintan encima en orden, cada una con su opacidad por vértice
@@ -107,7 +106,7 @@ void main() {
     if (uLayers > 4) c = mix(c, texture(uL4, vUv).rgb, vW1.x);
     if (uLayers > 5) c = mix(c, texture(uL5, vUv).rgb, vW1.y);
     c *= vLit;
-    oColor = vec4(grade(mix(c, uFogColor, fogAmount(vDist))), 1.0);
+    oColor = vec4(grade(mix(c, uFogColor, fogAmount(vDist)), 1.0), 1.0);
 })";
 
 // Objetos: como el shader de los interiores (piel en la GPU para los personajes, luces puntuales), con la luz
@@ -193,7 +192,7 @@ uniform int uHasGlow;
 uniform vec4 uTint;
 uniform vec3 uFogColor;
 uniform highp vec3 uFog;    // cerca, lejos, potencia
-uniform vec4 uGrade;  // tinte de la imagen
+//GRADE
 uniform highp vec4 uHole;  // LOD: no se pinta dentro de este rectángulo (xmin, ymin, xmax, ymax), que ya está con detalle
 // LOD de edificios: no se pinta en las celdas que ya tienen sus objetos (bit y * HOLE_SIDE + x de las celdas
 // alrededor del jugador, empezando en la esquina suroeste uHoleCell0)
@@ -219,7 +218,7 @@ void main() {
     vec3 rgb = uUnlit == 1 ? c.rgb : c.rgb * vLit + c.rgb * emissive;
     highp float f = uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
     rgb = uAdditive == 1 ? rgb * (1.0 - f) : mix(rgb, uAdditive == 2 ? vec3(1.0) : uFogColor, f);
-    if (uAdditive != 2) rgb = mix(rgb, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a);
+    if (uAdditive != 2) rgb = grade(rgb, uAdditive == 1 ? 0.0 : 1.0);
     oColor = vec4(rgb, c.a);
 })";
 
@@ -253,7 +252,7 @@ uniform vec3 uSky[SKY_N];            // cielo a las alturas de kWaterSkyZ
 uniform vec3 uAmbient, uSun, uSunDir, uSunPos, uSunColor;
 uniform vec3 uFogColor;
 uniform vec3 uFog;
-uniform vec4 uGrade;
+//GRADE
 out vec4 oColor;                     // color por su opacidad, y 1 - lo que se ve de detrás
 float sat(float v) { return clamp(v, 0.0, 1.0); }
 vec3 skyAt(float z) {
@@ -287,7 +286,7 @@ void main() {
     float through = (1.0 - murk) * (1.0 - f);
     float fog = uFog.y > uFog.x ? 1.0 - pow(sat((uFog.y - dist) / (uFog.y - uFog.x)), uFog.z) : 0.0;
     c = c * (1.0 - fog) + uFogColor * fog * (1.0 - through);
-    c = mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a);
+    c = grade(c, sqrt(1.0 - through));   // va multiplicado por su opacidad, y la cuenta es sobre su raíz
     oColor = vec4(c, 1.0 - through);
 })";
 
@@ -309,7 +308,10 @@ in vec3 vDir;
 uniform vec3 uUpper, uLower, uHorizon, uFogColor;
 uniform vec3 uSunPos, uSunColor;
 uniform float uSunVis, uStars;
-uniform vec4 uGrade;
+uniform vec3 uMoonDir, uMoonRight, uMoonUp;
+uniform float uMoon;         // cuánto se ve la luna
+uniform sampler2D uMoonTex, uMoonShadow;
+//GRADE
 uniform sampler2D uSunTex, uGlareTex, uStarsTex;
 uniform int uHasSun, uHasGlare, uHasStars;
 // Reparto de los colores con la altura, como los colores de los vértices del cielo del juego (atmosphere.nif):
@@ -339,6 +341,20 @@ void main() {
         vec2 st = d.xy / (1.0 + d.z) * 2.0;
         c += texture(uStarsTex, st).rgb * uStars * smoothstep(0.0, 0.25, d.z);
     }
+    if (uMoon > 0.0) {
+        float facing = dot(d, uMoonDir);
+        if (facing > 0.9) {
+            vec2 p = vec2(dot(d, uMoonRight), -dot(d, uMoonUp)) / (facing * MOON_HALF) * 0.5 + 0.5;
+            if (all(greaterThan(p, vec2(0.0))) && all(lessThan(p, vec2(1.0)))) {
+                // Su sombra, del color del cielo de arriba, tapa las estrellas; encima, la parte iluminada suma luz (en
+                // gamma, como en el juego)
+                c = mix(c, uUpper, texture(uMoonShadow, p).a * min(uMoon, uStars));
+                vec4 m = texture(uMoonTex, p);
+                c = sqrt(c) + sqrt(m.rgb) * m.a * uMoon;
+                c *= c;
+            }
+        }
+    }
     if (uSunVis > 0.0) {
         vec3 r = normalize(cross(uSunPos, vec3(0.0, 0.0, 1.0)));
         vec3 u = cross(r, uSunPos);
@@ -362,7 +378,7 @@ void main() {
             }
         }
     }
-    oColor = vec4(mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a), 1.0);
+    oColor = vec4(grade(c, 1.0), 1.0);
 })";
 
 // Nubes: las capas de meshes\sky\clouds.nif alrededor del ojo, con la textura y el color de la capa del WTHR
@@ -388,12 +404,12 @@ in float vA;
 uniform sampler2D uTex;
 uniform vec3 uColor;
 uniform float uAlpha;
-uniform vec4 uGrade;
+//GRADE
 out vec4 oColor;
 void main() {
     vec4 t = texture(uTex, vUv);
     vec3 c = t.rgb * uColor;
-    oColor = vec4(mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) * uGrade.rgb, uGrade.a), t.a * vA * uAlpha);
+    oColor = vec4(grade(c, 1.0), t.a * vA * uAlpha);
 })";
 
 GLuint compileShader(GLenum type, const char* src) {
@@ -445,7 +461,7 @@ bool ExteriorView::init() {
     std::snprintf(tile, sizeof(tile), "%.1f", double(f3::kLandTextureTile));
     std::string tvs = kTerrainVs;
     tvs.replace(tvs.find("TILE"), 4, tile);
-    terrainProg_ = link(tvs, kTerrainFs);
+    terrainProg_ = link(tvs, fxgl::expand(kTerrainFs).c_str());
     std::string ofs = kObjectFs;
     for (size_t at; (at = ofs.find("HOLE_SIDE")) != std::string::npos;) ofs.replace(at, 9, std::to_string(kHoleSide));
     bool linked = false;
@@ -455,22 +471,27 @@ bool ExteriorView::init() {
         glDeleteProgram(objectProg_);
         objectProg_ = link(fxgl::expand(kObjectVs, false), fxgl::expand(ofs.c_str(), false).c_str());
     }
-    skyProg_ = link(kSkyVs, kSkyFs);
+    std::string sfs = fxgl::expand(kSkyFs);
+    sfs.replace(sfs.find("MOON_HALF"), 9, std::to_string(f3::kMoonHalf));
+    skyProg_ = link(kSkyVs, sfs.c_str());
     {
         auto S = [&](const char* n) { return glGetUniformLocation(skyProg_, n); };
         su_.vp = S("uVp"); su_.eye = S("uEye"); su_.upper = S("uUpper"); su_.lower = S("uLower");
         su_.horizon = S("uHorizon"); su_.fogColor = S("uFogColor"); su_.sunPos = S("uSunPos"); su_.sunColor = S("uSunColor");
-        su_.sunVis = S("uSunVis"); su_.stars = S("uStars"); su_.grade = S("uGrade"); su_.hasSun = S("uHasSun");
+        su_.sunVis = S("uSunVis"); su_.stars = S("uStars"); su_.grade = S("uGrade"); su_.gradeOff = S("uGradeOff"); su_.hasSun = S("uHasSun");
         su_.hasGlare = S("uHasGlare"); su_.hasStars = S("uHasStars");
+        su_.moon = S("uMoon"); su_.moonDir = S("uMoonDir"); su_.moonRight = S("uMoonRight"); su_.moonUp = S("uMoonUp");
         su_.domeN = S("uDomeN"); su_.domeS = S("uDomeS"); su_.domeW = S("uDomeW");
         glUseProgram(skyProg_);
         glUniform1i(S("uSunTex"), 0);
         glUniform1i(S("uGlareTex"), 1);
         glUniform1i(S("uStarsTex"), 2);
-        cloudProg_ = link(kCloudVs, kCloudFs);
+        glUniform1i(S("uMoonTex"), 3);
+        glUniform1i(S("uMoonShadow"), 4);
+        cloudProg_ = link(kCloudVs, fxgl::expand(kCloudFs).c_str());
         auto C = [&](const char* n) { return glGetUniformLocation(cloudProg_, n); };
         cu_.vp = C("uVp"); cu_.eye = C("uEye"); cu_.scroll = C("uScroll"); cu_.color = C("uColor");
-        cu_.alpha = C("uAlpha"); cu_.grade = C("uGrade");
+        cu_.alpha = C("uAlpha"); cu_.grade = C("uGrade"); cu_.gradeOff = C("uGradeOff");
         glUseProgram(cloudProg_);
         glUniform1i(C("uTex"), 0);
         glUseProgram(0);
@@ -494,7 +515,7 @@ bool ExteriorView::init() {
     auto T = [&](const char* n) { return glGetUniformLocation(terrainProg_, n); };
     tu_.vp = T("uVp"); tu_.eye = T("uEye"); tu_.ambient = T("uAmbient"); tu_.sun = T("uSun"); tu_.sunDir = T("uSunDir");
     tu_.fogColor = T("uFogColor"); tu_.fog = T("uFog"); tu_.origin = T("uOrigin"); tu_.layers = T("uLayers");
-    tu_.grade = T("uGrade");
+    tu_.grade = T("uGrade"); tu_.gradeOff = T("uGradeOff");
     tu_.lightCount = T("uLightCount"); tu_.lightPos = T("uLightPos"); tu_.lightColor = T("uLightColor");
     tu_.lightRadius = T("uLightRadius");
     tu_.base = T("uBase");
@@ -509,7 +530,7 @@ bool ExteriorView::init() {
     ou_.hasTex = O("uHasTex"); ou_.unlit = O("uUnlit"); ou_.alphaRef = O("uAlphaRef"); ou_.matAlpha = O("uMatAlpha");
     ou_.emissive = O("uEmissive"); ou_.glow = O("uGlow"); ou_.hasGlow = O("uHasGlow"); ou_.additive = O("uAdditive"); ou_.tint = O("uTint");
     ou_.hole = O("uHole");
-    ou_.grade = O("uGrade");
+    ou_.grade = O("uGrade"); ou_.gradeOff = O("uGradeOff");
     ou_.skinned = O("uSkinned"); ou_.bones = O("uBones");
     ou_.lightCount = O("uLightCount"); ou_.lightPos = O("uLightPos"); ou_.lightColor = O("uLightColor");
     ou_.lightRadius = O("uLightRadius");
@@ -525,7 +546,7 @@ bool ExteriorView::init() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 
     // Agua
-    std::string wfs = kWaterFs;
+    std::string wfs = fxgl::expand(kWaterFs);
     wfs.replace(wfs.find("SKY_N"), 5, std::to_string(f3::kWaterSky));
     wfs.replace(wfs.find("FLAT"), 4, std::to_string(f3::kWaterFlatDistance));
     waterProg_ = link(kWaterVs, wfs.c_str());
@@ -534,7 +555,7 @@ bool ExteriorView::init() {
     wu_.range = A("uRange"); wu_.shallow = A("uShallow"); wu_.deep = A("uDeep"); wu_.reflection = A("uReflection");
     wu_.optics = A("uOptics"); wu_.murk = A("uMurk"); wu_.sky = A("uSky"); wu_.ambient = A("uAmbient");
     wu_.sun = A("uSun"); wu_.sunDir = A("uSunDir"); wu_.sunPos = A("uSunPos"); wu_.sunColor = A("uSunColor");
-    wu_.fogColor = A("uFogColor"); wu_.fog = A("uFog"); wu_.grade = A("uGrade");
+    wu_.fogColor = A("uFogColor"); wu_.fog = A("uFog"); wu_.grade = A("uGrade"); wu_.gradeOff = A("uGradeOff");
     glUseProgram(waterProg_);
     glUniform1i(A("uWaves"), 0);
     glUseProgram(0);
@@ -1199,7 +1220,7 @@ void ExteriorView::drawWater(const float vp[16], const float eye[3], const Frust
                             sky.sunColor[2] * sky.sunVisible);
                 glUniform3fv(wu_.fogColor, 1, sky.fogColor);
                 glUniform3f(wu_.fog, sky.fogNear, sky.fogFar, sky.fogPower);
-                glUniform4fv(wu_.grade, 1, sky.tint);
+                glUniform4fv(wu_.grade, 1, sky.grade); glUniform1f(wu_.gradeOff, sky.gradeOff);
                 glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
                 glDisable(GL_CULL_FACE);
             }
@@ -1286,7 +1307,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glUniform3fv(tu_.sunDir, 1, sky.sunDir);
     glUniform3fv(tu_.fogColor, 1, sky.fogColor);
     glUniform3f(tu_.fog, sky.fogNear, sky.fogFar, sky.fogPower);
-    glUniform4fv(tu_.grade, 1, sky.tint);
+    glUniform4fv(tu_.grade, 1, sky.grade); glUniform1f(tu_.gradeOff, sky.gradeOff);
     glUniform1i(tu_.base, 0);
     for (int i = 0; i < f3::kMaxLandLayers; ++i) glUniform1i(tu_.layer[i], 1 + i);
     for (const auto& [k, c] : cells_) {
@@ -1320,7 +1341,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glUniform3fv(ou_.sunDir, 1, sky.sunDir);
     glUniform3fv(ou_.fogColor, 1, sky.fogColor);
     glUniform3f(ou_.fog, sky.fogNear, sky.fogFar, sky.fogPower);
-    glUniform4fv(ou_.grade, 1, sky.tint);
+    glUniform4fv(ou_.grade, 1, sky.grade); glUniform1f(ou_.gradeOff, sky.gradeOff);
     glUniform1i(ou_.tex, 0);
     glUniform1i(ou_.glow, 1);
     glUniform4f(ou_.tint, 1, 1, 1, 1);
@@ -2247,7 +2268,7 @@ void ExteriorView::drawSky(const float vp[16], const float eye[3]) {
     glUniform3fv(su_.sunColor, 1, st.sunColor);
     glUniform1f(su_.sunVis, st.sunVisible);
     glUniform1f(su_.stars, st.stars);
-    glUniform4fv(su_.grade, 1, st.tint);
+    glUniform4fv(su_.grade, 1, st.grade); glUniform1f(su_.gradeOff, st.gradeOff);
     glUniform1i(su_.domeN, st.dome ? st.dome->n : 0);
     if (st.dome && st.dome->n > 1) {
         glUniform1fv(su_.domeS, st.dome->n, st.dome->s);
@@ -2256,6 +2277,8 @@ void ExteriorView::drawSky(const float vp[16], const float eye[3]) {
     GLuint sun = st.sunVisible > 0 ? skyTexture(cl.sunTex) : 0;
     GLuint glare = st.sunVisible > 0 ? skyTexture(cl.glareTex) : 0;
     GLuint stars = st.stars > 0 ? skyTexture("textures\\sky\\skystars.dds") : 0;
+    const GLuint moon = st.moon > 0 ? skyTexture(f3::moonTexture(st.moonPhase)) : 0;
+    const GLuint shadow = moon ? skyTexture("textures\\sky\\moonshadow.dds") : 0;
     glUniform1i(su_.hasSun, sun ? 1 : 0);
     glUniform1i(su_.hasGlare, glare ? 1 : 0);
     glUniform1i(su_.hasStars, stars ? 1 : 0);
@@ -2265,6 +2288,16 @@ void ExteriorView::drawSky(const float vp[16], const float eye[3]) {
     glBindTexture(GL_TEXTURE_2D, glare ? glare : fallbackTex_);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, stars ? stars : fallbackTex_);
+    glUniform1f(su_.moon, shadow ? st.moon : 0.0f);
+    if (shadow) {
+        glUniform3fv(su_.moonDir, 1, st.moonDir);
+        glUniform3fv(su_.moonRight, 1, st.moonRight);
+        glUniform3fv(su_.moonUp, 1, st.moonUp);
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D, moon);
+        glActiveTexture(GL_TEXTURE4);
+        glBindTexture(GL_TEXTURE_2D, shadow);
+    }
     glActiveTexture(GL_TEXTURE0);
     glBindVertexArray(skyVao_);
     glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_SHORT, nullptr);
@@ -2276,7 +2309,7 @@ void ExteriorView::drawSky(const float vp[16], const float eye[3]) {
         glUseProgram(cloudProg_);
         glUniformMatrix4fv(cu_.vp, 1, GL_FALSE, vp);
         glUniform3fv(cu_.eye, 1, eye);
-        glUniform4fv(cu_.grade, 1, st.tint);
+        glUniform4fv(cu_.grade, 1, st.grade); glUniform1f(cu_.gradeOff, st.gradeOff);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         for (int set = 1; set >= 0; --set)
