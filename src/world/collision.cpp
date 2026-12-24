@@ -68,7 +68,7 @@ void CollisionWorld::build(const CellScene& scene) {
     for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
         const Placement& p = scene.placements[pi];
         first_[pi] = uint32_t(tris_.size());
-        if (p.hidden) off_[pi] = 1;
+        if (p.hidden) off_[pi] = kOff;
         if (p.actor) continue;  // los personajes no hacen de suelo ni de pared (de momento)
         const NifModel& model = scene.models[size_t(p.model)];
         for (size_t si = 0; si < model.shapes.size(); ++si) {
@@ -226,11 +226,15 @@ void CollisionWorld::setActors(const CellScene& scene) {
 }
 
 void CollisionWorld::setEnabled(int placement, bool on) {
-    if (placement >= 0 && size_t(placement) < off_.size()) off_[size_t(placement)] = on ? 0 : 1;
+    if (placement >= 0 && size_t(placement) < off_.size()) off_[size_t(placement)] = on ? kSolid : kOff;
+}
+
+void CollisionWorld::setOpened(int placement) {
+    if (placement >= 0 && size_t(placement) < off_.size()) off_[size_t(placement)] = kOpened;
 }
 
 template <typename F>
-void CollisionWorld::forNear(float x0, float y0, float x1, float y1, F&& f) const {
+void CollisionWorld::forNear(float x0, float y0, float x1, float y1, F&& f, bool opened) const {
     if (++stampValue_ == 0) {
         std::fill(stamp_.begin(), stamp_.end(), 0);
         stampValue_ = 1;
@@ -242,34 +246,10 @@ void CollisionWorld::forNear(float x0, float y0, float x1, float y1, F&& f) cons
             for (uint32_t i : it->second) {
                 if (stamp_[i] == stampValue_) continue;
                 stamp_[i] = stampValue_;
-                if (off_[size_t(tris_[i].placement)]) continue;
+                if (const uint8_t o = off_[size_t(tris_[i].placement)]; o == kOff || (o == kOpened && !opened)) continue;
                 f(tris_[i]);
             }
         }
-}
-
-bool CollisionWorld::groundHeight(float x, float y, float zTop, float zBottom, float& z) const {
-    bool found = false;
-    float best = zBottom;
-    forNear(x, y, x, y, [&](const Tri& t) {
-        if (t.wall) return;
-        // Rayo vertical contra el triángulo (coordenadas baricéntricas en XY)
-        float v0x = t.b[0] - t.a[0], v0y = t.b[1] - t.a[1];
-        float v1x = t.c[0] - t.a[0], v1y = t.c[1] - t.a[1];
-        float v2x = x - t.a[0], v2y = y - t.a[1];
-        float den = v0x * v1y - v1x * v0y;
-        if (std::fabs(den) < 1e-6f) return;
-        float u = (v2x * v1y - v1x * v2y) / den;
-        float v = (v0x * v2y - v2x * v0y) / den;
-        if (u < 0 || v < 0 || u + v > 1) return;
-        float h = t.a[2] + u * (t.b[2] - t.a[2]) + v * (t.c[2] - t.a[2]);
-        if (h <= zTop && h >= best) {
-            best = h;
-            found = true;
-        }
-    });
-    if (found) z = best;
-    return found;
 }
 
 namespace {
@@ -288,15 +268,33 @@ bool heightIn(const float* a, const float* b, const float* c, float x, float y, 
 }
 }  // namespace
 
-bool CollisionWorld::groundSurface(float x, float y, float zTop, float zBottom, Surface& out) const {
-    bool found = false;
-    float best = zBottom;
+const CollisionWorld::Tri* CollisionWorld::floorAt(float x, float y, float zTop, float zBottom, float& z) const {
+    // Lo de una puerta abierta solo cuenta si no hay otro suelo a mano (dos escalones): su canto de abajo no es un bache
+    const Tri *floor = nullptr, *door = nullptr;
+    float best = zBottom, top = zBottom;
     forNear(x, y, x, y, [&](const Tri& t) {
         float h;
-        if (t.wall || !heightIn(t.a, t.b, t.c, x, y, h)) return;
-        if (h <= zTop && h >= best) best = h, out = t.surface, found = true;
-    });
-    return found;
+        if (t.wall || !heightIn(t.a, t.b, t.c, x, y, h) || h > zTop) return;
+        if (off_[size_t(t.placement)] == kOpened) {
+            if (h >= top) top = h, door = &t;
+        } else if (h >= best) {
+            best = h, floor = &t;
+        }
+    }, true);
+    if (door && (!floor || (top > best && best < zTop - 2 * kStepHeight))) best = top, floor = door;
+    if (floor) z = best;
+    return floor;
+}
+
+bool CollisionWorld::groundHeight(float x, float y, float zTop, float zBottom, float& z) const {
+    return floorAt(x, y, zTop, zBottom, z) != nullptr;
+}
+
+bool CollisionWorld::groundSurface(float x, float y, float zTop, float zBottom, Surface& out) const {
+    float z;
+    const Tri* t = floorAt(x, y, zTop, zBottom, z);
+    if (t) out = t->surface;
+    return t != nullptr;
 }
 
 bool CollisionWorld::waterAt(float x, float y, float zTop, float& z) const {
@@ -481,6 +479,41 @@ bool CollisionWorld::roomToWalk(const float at[3]) const {
     return false;
 }
 
+// Una rendija más estrecha que el cuerpo no deja caer: con suelo a los dos lados, a menos de un radio, se pisa entre
+// ellos. Un borde (suelo solo a un lado) o un hueco más ancho dejan caer como siempre.
+bool CollisionWorld::bridge(const float pos[3], float down, float& z) const {
+    for (int k = 0; k < 4; ++k) {
+        const float a = float(k) * 0.7853982f, x = std::cos(a) * kRadius, y = std::sin(a) * kRadius;
+        float g, h;
+        if (groundHeight(pos[0] + x, pos[1] + y, pos[2] + kStepHeight, pos[2] - down, g) &&
+            groundHeight(pos[0] - x, pos[1] - y, pos[2] + kStepHeight, pos[2] - down, h) && std::fabs(g - h) <= kStepHeight) {
+            z = (g + h) * 0.5f;
+            return true;
+        }
+    }
+    return false;
+}
+
+// De pie y sin nada debajo, ni a lo lejos: no es un pozo, es un sitio al que le falta el suelo. No se pasa: se desliza
+// por el borde o se queda donde estaba; si allí tampoco lo hay (una pared que se cierra con el jugador encima), al
+// suelo más cercano.
+bool CollisionWorld::backToFloor(const float from[3], float pos[3], float& z) const {
+    const float tries[3][2] = {{pos[0], from[1]}, {from[0], pos[1]}, {from[0], from[1]}};
+    for (const auto& t : tries)
+        if (groundHeight(t[0], t[1], from[2] + kStepHeight, from[2] - 4096.0f, z)) {
+            pos[0] = t[0], pos[1] = t[1];
+            return true;
+        }
+    for (float r = 6; r <= 60; r += 6)
+        for (int k = 0; k < 16; ++k) {
+            const float a = float(k) * 0.3926991f, x = from[0] + std::cos(a) * r, y = from[1] + std::sin(a) * r;
+            if (!groundHeight(x, y, from[2] + kStepHeight, from[2] - kStepHeight, z)) continue;
+            pos[0] = x, pos[1] = y;
+            return true;
+        }
+    return false;
+}
+
 bool CollisionWorld::move(float pos[3], float dx, float dy, float& velZ, float dt) const {
     // Pasos cortos para no atravesar paredes finas, cada uno con su suelo: corriendo con un fotograma largo (31
     // unidades a 10 por segundo) se avanza más que un escalón, y la altura tiene que ir subiendo a la vez
@@ -513,6 +546,11 @@ bool CollisionWorld::move(float pos[3], float dx, float dy, float& velZ, float d
     // Suelo: el más alto entre los pies + escalón y un poco por debajo
     float ground;
     bool has = groundHeight(pos[0], pos[1], pos[2] + kStepHeight, pos[2] - 4096.0f, ground);
+    if (velZ <= 0 && (!has || ground < pos[2] - kStepHeight)) {
+        float g;
+        if (bridge(pos, wasOnGround ? kStepHeight : 2.0f - velZ * dt, g) || (!has && wasOnGround && backToFloor(from, pos, g)))
+            ground = g, has = true;
+    }
     // En el suelo, subiendo un escalón o bajándolo (de pie se sigue el suelo cuesta abajo, como en el exterior: si
     // no, al correr escaleras abajo se iría por el aire); no al subir de un salto
     if (velZ <= 0 && has && ground >= pos[2] - (wasOnGround ? kStepHeight : 2.0f)) {
@@ -622,7 +660,7 @@ void CollisionWorld::trianglesIn(const float lo[3], const float hi[3], std::vect
         std::memcpy(o.b, t.b, sizeof(o.b));
         std::memcpy(o.c, t.c, sizeof(o.c));
         out.push_back(o);
-    });
+    }, true);
 }
 
 bool CollisionWorld::raycastActors(const float o[3], const float dir[3], float maxDist, RayHit& hit,

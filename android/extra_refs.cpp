@@ -24,7 +24,7 @@ bool ExtraRefs::has(uint32_t ref) const { return const_cast<ExtraRefs*>(this)->f
 
 void ExtraRefs::update(std::shared_ptr<const f3::EsmFile> esm, std::shared_ptr<const f3::GameData> data,
                        const f3::CellScene* cell, float dt) {
-    for (auto& b : batches_) b->anim.update(b->scene, dt, nullptr, &b->collision);
+    for (auto& b : batches_) b->anim.update(b->scene, dt, &b->collision);
     if (job_.valid() && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         std::unique_ptr<Batch> b = job_.get();
         if (!stale_) finish(std::move(b));
@@ -164,13 +164,11 @@ bool ExtraRefs::enableRef(uint32_t ref, bool on) {
     return true;
 }
 
-bool ExtraRefs::openRef(uint32_t ref, bool open) {
+bool ExtraRefs::openRef(uint32_t ref, bool open, bool instant) {
     Batch* b = nullptr;
     int i = 0;
-    f3::Placement* p = find(ref, &b, &i);
-    if (!p) return false;
-    if (!b->anim.start(b->scene, i, open)) p->hidden = open;
-    b->collision.setEnabled(i, !open);
+    if (!find(ref, &b, &i)) return false;
+    b->anim.setOpen(b->scene, b->collision, i, open, instant);
     return true;
 }
 

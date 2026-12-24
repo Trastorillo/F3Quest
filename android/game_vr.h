@@ -43,7 +43,7 @@ public:
     std::function<void(uint32_t ref, const float pos[3], const float rot[3])> onMoveRef;
     std::function<void(uint32_t ref, bool enabled)> onEnableRef;
     // Una puerta se abre o se cierra (SetOpenState, o el jugador la activa y el mundo lo deja)
-    std::function<void(uint32_t ref, bool open)> onSetOpenState;
+    std::function<void(uint32_t ref, bool open, bool instant)> onSetOpenState;
     // El jugador cambia de tamaño o pasa a andar como un bebé (CG01)
     std::function<void(float scale, bool toddler)> onPlayerScale;
     // AgeRace (child) y SetPCYoung (young); FaceState ha cambiado (hay que volver a montar a esos personajes)

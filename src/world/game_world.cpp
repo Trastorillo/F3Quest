@@ -544,7 +544,7 @@ void GameWorld::syncView(const std::vector<uint32_t>& refs) {
         } else if (std::memcmp(s.pos, s.homePos, sizeof(s.pos)) || std::memcmp(s.rot, s.homeRot, sizeof(s.rot))) {
             view_.moveRef(id, s.pos, s.rot);
         }
-        if (s.open) view_.setOpenState(id, true);
+        if (s.open) view_.setOpenState(id, true, true);
         if (auto g = lateGroups_.find(id); g != lateGroups_.end() &&
             view_.animGroup(id, g->second.first, float(time_ - g->second.second)) >= 0)
             lateGroups_.erase(id);
@@ -1541,7 +1541,7 @@ void GameWorld::setOpen(uint32_t id, bool open) {
     if (!s || s->open == open) return;
     s->open = open;
     log("  " + name(id) + (open ? " se abre" : " se cierra"));
-    if (here(*s)) view_.setOpenState(id, open);
+    if (here(*s)) view_.setOpenState(id, open, false);
 }
 
 // ---------------------------------------------------------------- consultas de los enchufes (WorldQuery)
