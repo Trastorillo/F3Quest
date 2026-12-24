@@ -201,6 +201,7 @@ public:
     bool hasActivate(uint32_t ref);
     // Conversación con el jugador (activar a un personaje): saludo y menú de temas. 0: tema GREETING.
     bool startConversation(uint32_t speaker, uint32_t topic);
+    bool talkTo(uint32_t speaker);  // el jugador le habla: si está en una charla con otro personaje, la interrumpe
     bool skipDialogueLine();  // A: terminar una sola frase dirigida al jugador
     uint32_t conversationWith() const { return conversation_; }
     // Objetivos (misión, índice) mostrados y cumplidos
@@ -495,6 +496,7 @@ private:
         float waitLeft = 0;       // paquete de esperar: segundos que quedan
         uint32_t arrivedAt = 0;   // paquete con el que ya ha llegado
         bool packageTalked = false;  // paquete de diálogo: ya ha empezado a hablar
+        bool atTalkSpot = false;     // y ya ha llegado a donde espera (no se guarda: se vuelve a mirar)
         uint32_t talkPackage = 0;    // paquete de diálogo cuya charla está en curso
         std::set<uint32_t> donePackages;  // "una vez al día" ya hechos
         bool female = false;
@@ -632,7 +634,6 @@ private:
         void persist(A& a);
     };
     std::vector<Talk> paused_;  // charlas entre personajes que el jugador ha interrumpido (sección PAUS)
-    bool talkTo(uint32_t speaker);
     void pauseScene(uint32_t actor);
     void runPaused(float dt);
     template <class A> void persistPaused(A& a);

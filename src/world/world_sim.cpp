@@ -75,7 +75,8 @@ bool GameWorld::packagePlace(RefState& a, const Package& p, uint32_t& cell, floa
     };
     const bool target = p.targetType == 0 && p.target;
     if (p.type == kFollow || p.type == kAccompany) return target && at(p.target);
-    if (p.type == kDialogue) return p.locType == 0 && p.locRef && at(p.locRef);
+    // Hablarle en una celda (locType 1): le espera dentro (Midea en su chabola, DLC01Quest02)
+    if (p.type == kDialogue && p.locType != 1) return p.locType == 0 && p.locRef && at(p.locRef);
     if (p.locType == 0) return p.locRef && at(p.locRef);
     if (p.locType == 1) {  // en una celda: si ya está en ella, ahí mismo
         const Record* c = esm_.byFormId(p.locRef);

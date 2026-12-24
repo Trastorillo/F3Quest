@@ -171,6 +171,7 @@ NavWorld::Spot NavWorld::locate(const std::vector<uint32_t>& cells, const float 
 
 bool NavWorld::randomNear(const std::vector<uint32_t>& cells, const float p[3], float r, uint32_t seed, NavPoint& out) {
     int n = 0;
+    const bool anywhere = r >= kWholeCell;  // sin punto de partida: a cualquier altura
     for (uint32_t c : cells)
         for (uint32_t id : ofCell(c)) {
             const NavMesh* m = mesh(id);
@@ -179,7 +180,7 @@ bool NavWorld::randomNear(const std::vector<uint32_t>& cells, const float p[3], 
                 float q[3];
                 m->centroid(t, q);
                 float dx = q[0] - p[0], dy = q[1] - p[1];
-                if (dx * dx + dy * dy > r * r || std::fabs(q[2] - p[2]) > 300) continue;
+                if (!anywhere && (dx * dx + dy * dy > r * r || std::fabs(q[2] - p[2]) > 300)) continue;
                 // Muestreo de embalse: todos con la misma probabilidad
                 seed = seed * 1664525u + 1013904223u;
                 if ((seed >> 8) % uint32_t(++n) == 0) out = {q[0], q[1], q[2]};

@@ -2566,7 +2566,7 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
     a->current = pick;
     a->furnitureGoal = 0;
     a->packageDone = false;
-    a->packageTalked = false;
+    a->packageTalked = a->atTalkSpot = false;
     if (a->sittingOn) {
         // Se levanta, salvo que el paquete nuevo sea en la misma silla (Butch en el cumpleaños pasa de "sentado" a
         // "habla con Wally" en su silla cada pocos segundos: se levantaba y se volvía a sentar en bucle). Si el
@@ -2868,9 +2868,18 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
         case kPackAccompany:
             return hasTarget && at(p.target == QuestRuntime::kPlayerRef ? QuestRuntime::kPlayerRef : p.target);
         case kPackDialogue:
-            // Espera en su sitio a que el otro entre donde dice el paquete; entonces va a él, hasta tenerlo cerca
+            // Primero a su sitio; allí espera a que el otro entre donde dice el paquete, y entonces va a él, hasta tenerlo
+            // cerca. Yendo derecho a él, Rothchild hablaba antes de llegar al mapa y MQ06 no seguía.
             if (p.talkRadius > 0 && hasTarget) {
-                if (!inTalkPlace(a, p)) return hasLoc && at(p.locRef);
+                if (!a.atTalkSpot && hasLoc) {
+                    const RefState* m = ref(p.locRef);
+                    const float reach = std::max(p.radius, 24.0f) + 10;
+                    if (m && sameSpace(*m, a)) {
+                        const float x = m->pos[0] - a.pos[0], y = m->pos[1] - a.pos[1];
+                        a.atTalkSpot = x * x + y * y <= reach * reach && std::fabs(m->pos[2] - a.pos[2]) < kOtherFloor;
+                    }
+                }
+                if ((hasLoc && !a.atTalkSpot) || !inTalkPlace(a, p)) return hasLoc && at(p.locRef);
                 const RefState* t = ref(p.target);
                 const float x = t->pos[0] - a.pos[0], y = t->pos[1] - a.pos[1], z = t->pos[2] - a.pos[2], near = talkReach(p);
                 return x * x + y * y + z * z > near * near && at(p.target);
@@ -3070,7 +3079,7 @@ void GameWorld::runPackages(float dt) {
                 // Con la altura, como el original: si no, hablaban al jugador desde el piso de arriba
                 float tx = tr->pos[0] - a->pos[0], ty = tr->pos[1] - a->pos[1], tz = tr->pos[2] - a->pos[2];
                 const float reach = talkReach(*p);
-                if (p->talkRadius > 0 && !inTalkPlace(*a, *p)) break;
+                if (p->talkRadius > 0 && (!inTalkPlace(*a, *p) || (p->locType == 0 && p->locRef && !a->atTalkSpot))) break;
                 if (tx * tx + ty * ty + tz * tz > reach * reach) break;
                 // Al jugador: cuando nadie le esté hablando (lo que digan otros entre ellos, Cromwell predicando, no cuenta)
                 if (to == QuestRuntime::kPlayerRef &&
