@@ -677,8 +677,8 @@ amigo dentro de la partida, los fps con él delante, aparecer bien a su lado, y 
 ## 15. Por internet, con un código: qué hay y cómo se prueba
 
 **Qué hace.** La misma baliza y la misma visita, entre dos casas. Las dos gafas entran en una sala de un servidor nuestro
-(`servidor/`, en Cloudflare), que pasa a cada una lo que dice la otra. **Hace falta ponerlo en marcha una vez: los pasos están en
-[servidor/LEEME.md](servidor/LEEME.md).** Sin su dirección en `servidor/direccion.txt`, el APK sale solo con la wifi, como antes.
+(`servidor/`, en Cloudflare), que pasa a cada una lo que dice la otra. **En marcha desde el 24 de diciembre de 2026, en la cuenta de
+Trasto; los pasos están en [servidor/LEEME.md](servidor/LEEME.md).** Sin su dirección en `servidor/direccion.txt`, el APK sale solo con la wifi, como antes.
 
 1. **Quien pide ayuda:** pausa > `SEND HELP BEACON`. Sale para la wifi y para internet a la vez. Un aviso dice el código, de cinco
    letras, y se ve también en la pausa, al lado de `REMOVE HELP BEACON`. Cambia cada vez que se pone.
@@ -718,7 +718,10 @@ fotograma (a 72 fps hay 13,9); preparar la partida cuando entra, 0,4 ms una vez,
 
 **Al ir directo, cada uno puede ver la IP del otro.** Va cifrado, y el servidor no guarda las claves, pero pasan por él.
 
-**Sin comprobar [S]:** la conexión directa entre dos casas de verdad, el servidor en Cloudflare de verdad, que el plan gratuito dé para lo calculado, el teclado del código visto en las
+**Con el servidor de Cloudflare de verdad,** desde un solo PC: `red internet servidor`, directo y por el servidor, y `Prueba.java`, todo bien. Ida y vuelta por
+el servidor, 100 ms.
+
+**Sin comprobar [S]:** la conexión directa entre dos casas de verdad, que el plan gratuito dé para lo calculado, el teclado del código visto en las
 gafas, y los fps del anfitrión con el amigo delante.
 
 ## 16. Balizas públicas: qué hay y cómo se prueba
@@ -753,5 +756,5 @@ denunciar a nadie. Y el bloqueo va por un número al azar guardado en las gafas:
 El protocolo sube a 5: hay una respuesta nueva, «no tienes permiso».
 
 **Comprobado en el PC.** `red internet publicas` pasa por la pausa de los dos: la lista, el permiso, bloquear, el que no viene y el fichero de
-bloqueados. `publicas.mjs`, contra `local.mjs` y contra el motor real de Cloudflare en local (`wrangler dev`). **Sin comprobar [S]:** en las gafas, y con el
-servidor subido.
+bloqueados. `publicas.mjs`, contra `local.mjs` y contra el motor real de Cloudflare en local (`wrangler dev`). Con el servidor ya subido, `red internet servidor`
+pone una, la elige en la lista y bloquea. **Sin comprobar [S]:** en las gafas.
