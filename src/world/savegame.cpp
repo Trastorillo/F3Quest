@@ -629,6 +629,14 @@ std::vector<uint8_t> GameWorld::saveGame() {
     add(kCmbt, [&](SaveWriter& w) { hooks_.combat->save(w); });
     add(fourcc("CMPN"), [&](SaveWriter& w) { persistCompanions(w); });  // companions.cpp
     add(fourcc("LOOK"), [&](SaveWriter& w) { io(w, looking_); });  // una app anterior se salta la sección
+    add(fourcc("PATR"), [&](SaveWriter& w) {  // por qué marcador va cada patrulla
+        std::map<uint32_t, uint32_t> at;
+        for (const auto& [id, r] : roam_)
+            if (const RefState* a = ref(id); a && r.at)
+                if (const Package* p = package(a->current); p && p->type == 13) at[id] = r.at;
+        io(w, at);
+    });
+    add(fourcc("THRU"), [&](SaveWriter& w) { io(w, through_); });  // quién habla por un interfono
     add(fourcc("LSCR"), [&](SaveWriter& w) { io(w, placeScreensOnly_); });  // igual
     add(fourcc("SEAT"), [&](SaveWriter& w) { persistSeats(w); });
     add(fourcc("PAUS"), [&](SaveWriter& w) { persistPaused(w); });
@@ -704,6 +712,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     refs_.clear();
     x_ = Extras{};
     roam_.clear();
+    through_.clear();
     walkers_.clear();
     away_.clear();
     awayFor_.clear();
@@ -744,6 +753,12 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         else if (s.tag == kWrld) persist(r), oldLocks_ = r.version < 9;
         else if (s.tag == fourcc("CMPN")) persistCompanions(r);
         else if (s.tag == fourcc("LOOK")) io(r, looking_);
+        else if (s.tag == fourcc("PATR")) {
+            std::map<uint32_t, uint32_t> at;
+            io(r, at);
+            for (const auto& [id, marker] : at) roam_[id].at = marker;
+        }
+        else if (s.tag == fourcc("THRU")) io(r, through_);
         else if (s.tag == fourcc("LSCR")) io(r, placeScreensOnly_);
         else if (s.tag == fourcc("SEAT")) persistSeats(r);
         else if (s.tag == fourcc("PAUS")) persistPaused(r);
@@ -796,6 +811,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     else view_.sit(QuestRuntime::kPlayerRef, SitPhase::kNone, {});  // que no siga sentado de la partida de antes
     restoring_ = true;
     replayTalks_ = !talks_.empty();
+    if (const RefState* s = ref(conversation_); s && !here(*s) && speaksThrough(conversation_)) through_.insert(conversation_);
     enteredCell_ = 0;
     // Frases a medias de un DLC que ya no está en la carpeta
     talks_.erase(std::remove_if(talks_.begin(), talks_.end(), [&](const Talk& t) { return !db_.infos.count(t.info); }), talks_.end());

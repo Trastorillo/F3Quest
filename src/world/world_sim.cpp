@@ -199,6 +199,24 @@ void GameWorld::settleArrivals(uint32_t space) {
     }
 }
 
+// Lejos del jugador, quien viaja a otro sitio va de puerta en puerta, no de golpe: hay guiones que esperan verle pasar por
+// los sitios de en medio (el collar de esclavo mira si ya ha entrado en Paradise Falls).
+bool GameWorld::crossAway(uint32_t id) {
+    RefState* a = ref(id);
+    const Package* p = package(a->current);
+    if (!p || (p->type != kTravel && p->type != kEscort) || hooks_.combat->isRestrained(id) || x_.unconscious.count(id)) return false;
+    uint32_t cell = 0;
+    float pos[3], radius = 0;
+    if (!packagePlace(*a, *p, cell, pos, radius)) return false;
+    const uint32_t world = worldOfCell(cell), goal = world ? world : cell;
+    const uint32_t door = doorBetween(spaceOf(*a), goal, a->pos);
+    const RefState* d = door ? ref(door) : nullptr;
+    const RefState* o = d && d->teleport ? ref(d->teleport) : nullptr;
+    if (!o || spaceOf(*o) == goal) return false;
+    passDoor(id, door);
+    return true;
+}
+
 // Los que tienen un paquete en marcha lejos del jugador: se les vuelve a mirar y, al cabo de un rato, han llegado
 void GameWorld::runAway(float dt) {
     slowTimer_ += dt;
@@ -221,19 +239,26 @@ void GameWorld::runAway(float dt) {
             continue;
         }
         const uint32_t before = a->current;
-        evaluatePackage(id);
+        evaluatePackage(id, true);
         a = ref(id);
         float& t = awayFor_[id];
         if (a->current != before) t = 0;
         t += passed;
         if (t < kAwaySeconds || a->packageDone || !a->current) continue;
+        if (crossAway(id)) {  // va de camino: la siguiente puerta, enseguida
+            t = kAwaySeconds;
+            awayTimer_ = 4.5f;  // dentro de medio segundo: que los guiones le vean aquí, y poco más
+            if (here(*ref(id))) addHere(id), syncView({id});  // pasa por donde está el jugador: de aquí sigue andando
+            continue;
+        }
         t = -120;  // ya está en su sitio: se le vuelve a mirar dentro de un rato
         const uint32_t cur = a->current;
         if (followsPlayer(id)) catchUp(id);
         else settle(id);
         a = ref(id);
         const Package* p = package(cur);
-        if (p && a->current == cur && !a->packageDone && (p->type == kFind || p->type == kTravel || p->type == kEscort)) {
+        if (p && a->current == cur && !a->packageDone && p->type == kPatrol && !p->repeats) patrolAway(id, *p);
+        else if (p && a->current == cur && !a->packageDone && (p->type == kFind || p->type == kTravel || p->type == kEscort)) {
             log("  " + name(id) + " llega a su sitio (" + name(cur) + ")");
             packageArrived(id, *p);
         }
@@ -255,13 +280,143 @@ void GameWorld::addHere(uint32_t id) {
 
 // ---------------------------------------------------------------- pasear y patrullar
 
+const GameWorld::PatrolStop& GameWorld::patrolStop(uint32_t marker) {
+    const auto [it, fresh] = patrolStops_.try_emplace(marker);
+    PatrolStop& stop = it->second;
+    const Record* r = fresh ? esm_.byFormId(marker) : nullptr;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!r || !esm_.subRecords(*r, subs, scratch)) return stop;
+    size_t i = 0;
+    while (i < subs.size() && subs[i].type != fourcc("XPRD")) ++i;
+    for (; i < subs.size(); ++i) {
+        const SubRecord& s = subs[i];
+        if (s.type == fourcc("XPRD") && s.size >= 4) std::memcpy(&stop.wait, s.data, 4);
+        else if (s.type == fourcc("INAM") && s.size >= 4 && rd32(s.data)) stop.idle = name(rd32(s.data));
+        else if (s.type == fourcc("SCHR")) i = std::max(i, readScriptSubs(subs, i, stop.script) - 1);
+        else if (s.type == fourcc("TNAM") && s.size >= 4) {
+            stop.topic = rd32(s.data);
+            break;
+        }
+    }
+    return stop;
+}
+
+std::vector<uint32_t> GameWorld::patrolPath(const RefState& a, const Package& p, int& loop) {
+    loop = -1;
+    std::vector<uint32_t> path;
+    uint32_t next = p.locType == 0 && p.locRef ? p.locRef : a.linkedRef;
+    while (const RefState* m = next ? ref(next) : nullptr) {
+        path.push_back(next);
+        next = m->linkedRef;
+        if (const auto it = std::find(path.begin(), path.end(), next); it != path.end()) {
+            loop = int(it - path.begin());
+            break;
+        }
+    }
+    return path;
+}
+
+// Va de marcador en marcador por sus enlaces (XLKR). En cada uno se para lo que diga y hace lo suyo: un gesto, un guion,
+// una frase (la visita que enseña Sierra). Al llegar al último, si la patrulla se repite vuelve sobre sus pasos, o al
+// que enlace; si no, el paquete ha acabado.
+bool GameWorld::patrol(RefState& a, const Package& p, float dt) {
+    const uint32_t id = a.ref;
+    int loop = -1;
+    const std::vector<uint32_t> path = patrolPath(a, p, loop);
+    if (path.empty()) return false;
+    Roam& r = roam_[id];
+    size_t at = size_t(std::find(path.begin(), path.end(), r.at) - path.begin());
+    if (at == path.size()) {
+        at = 0;
+        r.at = path[0];
+        r.there = r.back = false;
+    }
+    const PatrolStop& stop = patrolStop(r.at);
+    RefState* m = ref(r.at);
+    const float pace = p.flags & 0x2000 ? 230.0f : 85.0f;
+    if (!r.there) {
+        if (!sameSpace(*m, a)) {  // en otra zona: por la puerta que lleva allí
+            const RefState* d = ref(doorBetween(spaceOf(a), spaceOf(*m), a.pos));
+            if (!d || !d->teleport) return true;
+            if (a.sittingOn) requestStand(a);
+            else if (walkStep(a, d->pos, 60, pace, dt) <= 60) stopWalking(id), passDoor(id, d->ref);
+            return true;
+        }
+        if (m->baseType == fourcc("FURN") && !spotsOf(m->base).empty()) {
+            if (a.sittingOn && a.sittingOn != r.at) {
+                requestStand(a);
+                return true;
+            }
+            if (goSit(a, r.at, pace, dt, false) == SitGo::kGoing) return true;
+        } else {
+            if (a.sittingOn) {
+                requestStand(a);
+                return true;
+            }
+            const float reach = std::clamp(p.radius, 32.0f, 500.0f);
+            const float left = walkStep(a, m->pos, reach, pace, dt);
+            if (left > reach) {
+                auto w = walkers_.find(id);  // sin camino: al cabo de un poco, como si hubiera llegado
+                if (left < 1e8f || w == walkers_.end() || !w->second.planned || w->second.waited < 1) return true;
+            } else if (m->baseType == fourcc("STAT")) {
+                a.rot[2] = m->rot[2];
+                view_.moveRef(id, a.pos, a.rot);
+            }
+            stopWalking(id);
+        }
+        r.there = true;
+        r.wait = stop.wait;
+        if (!stop.idle.empty()) gesture(id, stop.idle);
+        rt_.runResultScript(stop.script, id, name(m->ref) + " (marcador de patrulla)");
+        if (stop.topic) {
+            const Because why(*this, "marcador de patrulla");
+            say(id, 0, stop.topic);
+        }
+        return true;
+    }
+    r.wait -= dt;
+    if (r.wait > 0 || std::any_of(talks_.begin(), talks_.end(), [&](const Talk& t) { return t.speaker == id; })) return true;
+    if (!r.back && at + 1 < path.size()) ++at;
+    else if (r.back && at > 0) --at;
+    else if (!p.repeats) {
+        roam_.erase(id);
+        packageArrived(id, p);
+        return true;
+    } else if (!r.back && loop >= 0) at = size_t(loop);
+    else if (path.size() > 1) {
+        r.back = !r.back;
+        at = r.back ? at - 1 : 1;
+    } else return true;  // un solo marcador: se queda en él
+    r.at = path[at];
+    r.there = false;
+    return true;
+}
+
+void GameWorld::patrolAway(uint32_t id, const Package& p) {
+    RefState* a = ref(id);
+    int loop = -1;
+    const std::vector<uint32_t> path = patrolPath(*a, p, loop);
+    if (path.empty()) return;
+    for (uint32_t m : path) rt_.runResultScript(patrolStop(m).script, id, name(m) + " (marcador de patrulla)");
+    a = ref(id);
+    if (const RefState* last = ref(path.back()); last && !here(*a)) {
+        setCell(*a, last->cell);
+        std::memcpy(a->pos, last->pos, sizeof(a->pos));
+        releaseSeat(*a);
+    }
+    roam_.erase(id);
+    log("  " + name(id) + " acaba su recorrido (" + name(p.id) + ")");
+    packageArrived(id, p);
+}
+
 bool GameWorld::roam(RefState& a, const Package& p, float dt) {
-    if (inCharGen_ || (p.type != kWander && p.type != kSandbox && p.type != kPatrol && p.type != kEat)) return false;
+    if (p.type == kPatrol) return patrol(a, p, dt);
+    if (inCharGen_ || (p.type != kWander && p.type != kSandbox && p.type != kEat)) return false;
     const uint32_t id = a.ref;
     uint32_t cell = a.cell;
     float c[3], radius = p.radius;
     if (!packagePlace(a, p, cell, c, radius)) {
-        if (p.type == kPatrol) return false;
         const bool nearHome = !a.placed && (a.world ? worldOfCell(a.homeCell) == a.world : a.homeCell == a.cell);
         std::memcpy(c, nearHome ? a.homePos : a.pos, sizeof(c));
     } else if (worldOfCell(cell) ? worldOfCell(cell) != a.world : cell != a.cell) {
@@ -270,48 +425,36 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
     radius = std::clamp(radius, 250.0f, 1500.0f);
     Roam& r = roam_[id];
     // Lejos de su sitio, primero vuelve; pero si ya iba a algún punto de dentro, el camino puede dar un rodeo por fuera
-    if (!r.going && p.type != kPatrol && flat(a.pos, c) > radius * 1.5f && p.locType == 0) return false;
+    if (!r.going && flat(a.pos, c) > radius * 1.5f && p.locType == 0) return false;
     if (!r.going) {
         stopWalking(id);
         r.wait -= dt;
         if (r.wait > 0) return true;
         const uint32_t dice = uint32_t(std::rand());
-        if (p.type == kPatrol) {
-            RefState* m = ref(r.at ? r.at : p.locRef);
-            if (r.at && m) m = ref(m->linkedRef);  // el marcador siguiente
-            if (!m) m = ref(p.locRef);
-            if (!m || !sameSpace(*m, a) || m->ref == r.at) {
-                r.wait = 20;
+        r.at = 0;
+        // Sentarse un rato en un mueble libre de alrededor, o andar hasta un punto cualquiera
+        if (p.type != kWander && dice % 3 == 0) {
+            std::vector<uint32_t> free;
+            for (uint32_t f : hereRefs_) {
+                const RefState* o = ref(f);
+                if (!o || !o->enabled || o->baseType != fourcc("FURN") || flat(o->pos, c) >= radius ||
+                    std::fabs(o->pos[2] - a.pos[2]) >= 200 || a.creature)
+                    continue;
+                SeatSpot s;  // las camas no: para dormir hay otro paquete
+                if (seatSpot(f, freePlace(f, id), s) && !s.bed() && reachable(a, f, s)) free.push_back(f);
+            }
+            if (!free.empty()) {
+                r.at = free[dice / 3 % free.size()];
+            }
+        }
+        if (!r.at) {
+            NavPoint q;
+            if (!nav().randomNear(navCells(a.world, a.cell, c), c, radius, dice, q)) {
+                if (!a.sittingOn) a.furnitureGoal = 0;
+                r.wait = 30;
                 return true;
             }
-            r.at = m->ref;
-            std::memcpy(r.goal, m->pos, sizeof(r.goal));
-        } else {
-            r.at = 0;
-            // Sentarse un rato en un mueble libre de alrededor, o andar hasta un punto cualquiera
-            if (p.type != kWander && dice % 3 == 0) {
-                std::vector<uint32_t> free;
-                for (uint32_t f : hereRefs_) {
-                    const RefState* o = ref(f);
-                    if (!o || !o->enabled || o->baseType != fourcc("FURN") || flat(o->pos, c) >= radius ||
-                        std::fabs(o->pos[2] - a.pos[2]) >= 200 || a.creature)
-                        continue;
-                    SeatSpot s;  // las camas no: para dormir hay otro paquete
-                    if (seatSpot(f, freePlace(f, id), s) && !s.bed() && reachable(a, f, s)) free.push_back(f);
-                }
-                if (!free.empty()) {
-                    r.at = free[dice / 3 % free.size()];
-                }
-            }
-            if (!r.at) {
-                NavPoint q;
-                if (!nav().randomNear(navCells(a.world, a.cell, c), c, radius, dice, q)) {
-                    if (!a.sittingOn) a.furnitureGoal = 0;
-                    r.wait = 30;
-                    return true;
-                }
-                for (size_t i = 0; i < 3; ++i) r.goal[i] = q[i];
-            }
+            for (size_t i = 0; i < 3; ++i) r.goal[i] = q[i];
         }
         // El mueble al que iba al entrar en su zona ya no es para él: si no lo suelta, sigue pedido y nadie más se sienta
         if (!a.sittingOn && a.furnitureGoal != r.at) a.furnitureGoal = 0;
@@ -335,7 +478,7 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
         if (w == walkers_.end() || !w->second.planned || w->second.waited < 1) return true;
     }
     r.going = false;
-    r.wait = p.type == kPatrol ? 2.0f : 6.0f + float(std::rand() % 200) / 10;
+    r.wait = 6.0f + float(std::rand() % 200) / 10;
     stopWalking(id);
     return true;
 }

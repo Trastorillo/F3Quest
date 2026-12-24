@@ -303,6 +303,15 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"StartRadioConversation", DO(k.w.radioTopic(k.t, k.form(0)))},
         {"ForceRadioStationUpdate", DO(k.w.radioTopic(k.w.x_.station, 0))},
         {"PipBoyRadioOff", DO(k.w.tune(0))},
+        // Encender (enable, on, 1), apagar (disable, off, 0) o cambiar de emisora (tune: solo si ya está encendida)
+        {"PipboyRadio", [](const Call& k) -> double {
+            std::string what = k.c.args.empty() ? std::string() : k.c.args[0].str;
+            for (char& ch : what) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+            const uint32_t to = k.form(1);
+            if (what == "disable" || what == "off" || what[0] == '0') k.w.tune(0);
+            else if (to && (what != "tune" || k.w.x_.station)) k.w.tune(to);
+            return 0;
+        }},
         // SetNPCRadio encendida emisora: el personaje suena como una radio de esa emisora (GNRBroadcastEffect)
         {"SetNPCRadio", DO(if (k.on(0) && k.form(1)) k.w.npcRadio_[k.t] = k.form(1); else k.w.npcRadio_.erase(k.t))},
         {"GetLockLevel", FN(k.w.lockLevel(k.t))},
@@ -411,7 +420,8 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         }},
         {"IsActorTalkingThroughActivator", [](const Call& k) -> double {
             auto it = k.w.speaking_.find(k.t);
-            return it != k.w.speaking_.end() && k.w.time_ < it->second.until && it->second.throughActivator;
+            return k.w.through_.count(k.t) ||
+                   (it != k.w.speaking_.end() && k.w.time_ < it->second.until && it->second.throughActivator);
         }},
         // ---- mundo
         {"IsPlayerMovingIntoNewSpace", FN(!k.w.cellReady_)},  // cargando la celda nueva

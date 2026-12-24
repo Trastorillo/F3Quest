@@ -95,6 +95,7 @@ struct DialogInfo {
     uint8_t type = 0, nextSpeaker = 0;  // quién sigue: 0 el otro, 1 el mismo, 2 cualquiera
     uint16_t flags = 0;     // InfoFlags
     uint32_t prevInfo = 0;  // PNAM: orden dentro del tema
+    bool hasPrev = false;   // con PNAM a 0 va la primera de su misión; sin PNAM, la última
     std::vector<Response> responses;
     std::vector<Condition> conditions;
     std::vector<uint32_t> choices;    // TCLT: temas que se ofrecen como respuesta del jugador

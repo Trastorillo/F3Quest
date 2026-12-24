@@ -62,6 +62,7 @@ constexpr float kEscortWait = 350;      // escoltar: espera si el jugador está 
 constexpr float kOtherFloor = 200;      // un mueble más arriba o más abajo que esto está en otro piso
 constexpr float kResume = 1.0f;        // lo que tardan en retomar una charla que el jugador interrumpió (s)
 constexpr float kChatRest = 20.0f;     // lo que tarda un personaje en empezar otra charla con alguien (s)
+constexpr float kAfterChat = 5.0f;     // lo que espera a mirar sus paquetes quien contestaba en una charla (s)
 constexpr float kReevaluate = 1.0f;     // cada cuánto se mira otra vez qué paquete toca (s)
 constexpr uint8_t kPackFind = 0, kPackFollow = 1, kPackEscort = 2, kPackEat = 3, kPackWander = 5, kPackTravel = 6,
                   kPackAccompany = 7, kPackSandbox = 12, kPackPatrol = 13, kPackGuard = 14, kPackDialogue = 15,
@@ -613,6 +614,7 @@ void GameWorld::noteConversation() {
 
 void GameWorld::endConversation(const char* why) {
     if (conversation_ && conversation_ == loggedTalk_) log("diálogo: " + std::string(why) + "; con " + name(conversation_));
+    through_.erase(conversation_);
     conversation_ = loggedTalk_ = 0;
 }
 
@@ -700,7 +702,6 @@ void GameWorld::tick(float dt) {
     runTalks(dt, 0);
     runWaitingLines(dt);
     runPaused(dt);
-    if (button_ >= 0 && (buttonAge_ += dt) > 2) button_ = -1;
     rt_.tick(dt);
     if (!cellReady_) return;
     // En las celdas de Zeta, la muerte del hablante cancela su frase y su guion de fin.
@@ -761,38 +762,34 @@ const std::vector<uint32_t>& GameWorld::orderedInfos(uint32_t topic) {
     std::vector<uint32_t>& out = ordered_[topic];
     auto ti = db_.topics.find(topic);
     if (ti == db_.topics.end()) return out;
-    // Orden del tema: cada INFO dice cuál va antes (PNAM). Se empieza por las que no tienen anterior en el tema.
+    // Como el original: cada misión tiene su lista de frases en el tema, y dentro de ella cada INFO dice cuál va antes
+    // (PNAM; 0 la primera, sin él la última). Las misiones van por prioridad y, a igual prioridad, en el orden en que
+    // las nombra el tema (QSTI), no en el de sus frases.
     const std::vector<uint32_t>& infos = ti->second.infos;
-    std::set<uint32_t> inTopic(infos.begin(), infos.end());
-    std::multimap<uint32_t, uint32_t> next;
-    std::vector<uint32_t> heads;
+    const std::set<uint32_t> inTopic(infos.begin(), infos.end());
+    std::vector<std::pair<uint32_t, std::vector<uint32_t>>> lists;
+    for (uint32_t q : ti->second.quests) lists.push_back({q, {}});
     for (uint32_t id : infos) {
-        uint32_t prev = db_.infos.count(id) ? db_.infos.at(id).prevInfo : 0;
-        if (prev && inTopic.count(prev) && prev != id) next.emplace(prev, id);
-        else heads.push_back(id);
-    }
-    std::set<uint32_t> done;
-    std::vector<uint32_t> stack(heads.rbegin(), heads.rend());
-    while (!stack.empty()) {
-        uint32_t id = stack.back();
-        stack.pop_back();
-        if (!done.insert(id).second) continue;
-        out.push_back(id);
-        auto range = next.equal_range(id);
-        std::vector<uint32_t> kids;
-        for (auto k = range.first; k != range.second; ++k) kids.push_back(k->second);
-        for (auto k = kids.rbegin(); k != kids.rend(); ++k) stack.push_back(*k);
-    }
-    for (uint32_t id : infos)  // ciclos: al final, en el orden del ESM
-        if (done.insert(id).second) out.push_back(id);
-    // Entre misiones manda la prioridad de la misión (GREETING, HELLO... los comparten todas)
-    auto prio = [&](uint32_t id) {
         auto ii = db_.infos.find(id);
-        if (ii == db_.infos.end()) return 0;
-        auto qi = db_.quests.find(ii->second.quest);
+        if (ii == db_.infos.end()) continue;
+        const DialogInfo& in = ii->second;
+        auto l = std::find_if(lists.begin(), lists.end(), [&](const auto& e) { return e.first == in.quest; });
+        if (l == lists.end()) l = lists.insert(lists.end(), {in.quest, {}});
+        std::vector<uint32_t>& list = l->second;
+        if (std::find(list.begin(), list.end(), id) != list.end()) continue;
+        auto prev = in.prevInfo ? std::find(list.begin(), list.end(), in.prevInfo) : list.end();
+        // Una del juego base que un DLC cambia para ponerla detrás de otra que aún no está: se queda donde estaba
+        const bool stays = in.prevInfo && inTopic.count(in.prevInfo) && !(id >> 24);
+        if (!in.hasPrev || (prev == list.end() && stays)) list.push_back(id);
+        else if (prev == list.end()) list.insert(list.begin(), id);
+        else list.insert(prev + 1, id);
+    }
+    auto prio = [&](uint32_t quest) {
+        auto qi = db_.quests.find(quest);
         return qi == db_.quests.end() ? 0 : int(qi->second.priority);
     };
-    std::stable_sort(out.begin(), out.end(), [&](uint32_t a, uint32_t b) { return prio(a) > prio(b); });
+    std::stable_sort(lists.begin(), lists.end(), [&](const auto& a, const auto& b) { return prio(a.first) > prio(b.first); });
+    for (const auto& [quest, list] : lists) out.insert(out.end(), list.begin(), list.end());
     return out;
 }
 
@@ -879,9 +876,20 @@ uint32_t GameWorld::infoFor(uint32_t topic, uint32_t speaker, uint32_t target, u
     return group.size() == 1 ? group[0] : group[std::uniform_int_distribution<size_t>(0, group.size() - 1)(dice_)];
 }
 
+// Hablar con un activador que habla (el interfono) es hablar con quien está detrás (SetTalkingActivatorActor)
+uint32_t GameWorld::behindActivator(uint32_t id) {
+    const RefState* r = ref(id);
+    if (!r || r->actor || !r->talkingActor) return id;
+    through_.insert(r->talkingActor);
+    return r->talkingActor;
+}
+
 bool GameWorld::say(uint32_t speaker, uint32_t target, uint32_t topic, uint32_t info) {
-    // Hablar con un activador que habla (el interfono): se habla con quien está detrás (SetTalkingActivatorActor)
-    if (RefState* tr = ref(target); tr && !tr->actor && tr->talkingActor) target = tr->talkingActor;
+    if (const uint32_t who = behindActivator(target); who != target) {
+        const bool said = say(speaker, who, topic, info);
+        through_.erase(who);
+        return said;
+    }
     for (const Talk& t : talks_)
         if (t.speaker == speaker) {  // ya está hablando
             log("  " + name(speaker) + " aún está diciendo " + name(t.info));
@@ -928,7 +936,11 @@ void GameWorld::runInfoResults(const DialogInfo& in, uint32_t who) {
 // condiciones de ese momento, y las "inmediatas" (0x08) corren ya sus guiones, con quien la empieza. Así, si el jugador
 // se va a mitad, la misión no se queda esperando una frase que nadie dirá.
 bool GameWorld::converse(uint32_t speaker, uint32_t target, uint32_t topic) {
-    if (RefState* tr = ref(target); tr && !tr->actor && tr->talkingActor) target = tr->talkingActor;
+    if (const uint32_t who = behindActivator(target); who != target) {
+        if (converse(speaker, who, topic)) return true;
+        through_.erase(who);
+        return false;
+    }
     RefState* s = ref(speaker);
     if (!s || !s->enabled || !target || (!here(*s) && !speaksThrough(speaker))) return false;
     for (const Talk& t : talks_)
@@ -1178,6 +1190,12 @@ void GameWorld::finishTalk(const Talk& t) {
             }
         }
         log("diálogo: fin de la charla de " + name(t.speaker) + " con " + name(t.target));
+        through_.erase(t.speaker);
+        through_.erase(t.target);
+        // Quien solo contestaba tarda en mirar qué le toca: en el original el que empezó la charla se mueve antes
+        for (uint32_t id : {t.speaker, t.target})
+            if (RefState* s = ref(id); s && id != QuestRuntime::kPlayerRef && s->talkPackage != s->current)
+                s->evalTimer = std::max(s->evalTimer, kAfterChat);
         endPackage(t.speaker);
         endPackage(t.target);
         return;
@@ -1391,7 +1409,7 @@ void GameWorld::pressButton(int index) {
         else openTerminal(tref, tbase, it.result);
         return;
     }
-    if (m.kind == MessageBox::kMessage) button_ = index, buttonAge_ = 0;
+    if (m.kind == MessageBox::kMessage) button_ = index;
 }
 
 void GameWorld::showMessage(uint32_t mesg, const std::vector<double>& args) {
@@ -1507,7 +1525,7 @@ bool GameWorld::activate(uint32_t id) {
         return isDead(id) ? loot(id) : talkTo(id);
     }
     // Activador que habla (SetTalkingActivatorActor: el interfono)
-    if (s->talkingActor) return talkTo(s->talkingActor);
+    if (s->talkingActor) return talkTo(id);
     return defaultActivate(id);
 }
 
@@ -1844,7 +1862,18 @@ void GameWorld::actorDied(uint32_t id, uint32_t killer) {
     cutTalks(id, "muere");
     releaseSeat(*s);
     view_.actorDied(id);
-    if (s->script) rt_.runObjectScript(id, s->script, kBlockOnDeath, killer);
+    // OnDeath es una marca que el guion del muerto mira la próxima vez que corre: nunca en mitad del que lo mata
+    // (el de la lámpara de MQ04 hace Kill y después pone lo que ese OnDeath consulta)
+    if (s->script && rt_.insideScript()) justDied_.push_back(id);
+    else if (s->script) rt_.runObjectScript(id, s->script, kBlockOnDeath, killer);
+}
+
+void GameWorld::scriptsDone() {
+    while (!justDied_.empty()) {
+        const uint32_t id = justDied_.front();
+        justDied_.erase(justDied_.begin());
+        if (const RefState* s = ref(id); s && s->script) rt_.runObjectScript(id, s->script, kBlockOnDeath, killedBy_[id]);
+    }
 }
 
 void GameWorld::actorHit(uint32_t id, uint32_t attacker, uint32_t weapon) {
@@ -2284,6 +2313,15 @@ void GameWorld::runTriggers() {
                 if (dz > s->box[2] || dz + 100 < -s->box[2]) continue;  // de los pies a la altura del pecho
                 now.insert(who);
             }
+            // Y las cosas, cuando acaba la animación que las mueve, si el guion las nombra: la lámpara que cae en MQ04
+            for (const auto& [what, until] : animUntil_) {
+                const RefState* o = time_ >= until ? ref(what) : nullptr;
+                if (!o || o->actor || !o->enabled || !here(*o) || !rt_.scriptBlockNames(s->script, kBlockOnTriggerEnter, what))
+                    continue;
+                const float dx = o->pos[0] - s->pos[0], dy = o->pos[1] - s->pos[1], dz = o->pos[2] - s->pos[2];
+                if (std::fabs(c * dx - sn * dy) <= s->box[0] && std::fabs(sn * dx + c * dy) <= s->box[1] && std::fabs(dz) <= s->box[2])
+                    now.insert(what);
+            }
         }
         if (now.empty() && was.empty()) continue;
         if (now.empty()) x_.inTrigger.erase(id);
@@ -2356,6 +2394,8 @@ const GameWorld::Package* GameWorld::package(uint32_t id) {
             std::memcpy(&p.idleEvery, s.data, 4);
         } else if (s.type == fourcc("IDLF") && s.size >= 1) {
             p.idleFlags = s.data[0];
+        } else if (s.type == fourcc("PKPT") && s.size >= 1) {
+            p.repeats = s.data[0] != 0;
         } else if (s.type == fourcc("PKDD") && s.size >= 8) {
             p.topic = rd32(s.data + 4);
         } else if (s.type == fourcc("CTDA")) {
@@ -2464,7 +2504,7 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
         startPackageIdle(actor, old, package(a->current));
         return;
     }
-    if (!a || !a->actor) return;
+    if (!a || !a->actor || hooks_.combat->isDead(actor)) return;  // un muerto no cambia de paquete, ni con EVP
     // En mitad de la charla de su paquete: no cambia hasta que se acabe, aunque sus condiciones ya no se cumplan
     if (inScene(actor)) return;
     // El original revisa los paquetes cada 20 s, y aquí cada segundo: quien acaba una charla y vuelve a lo suyo no
@@ -2472,6 +2512,14 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
     const auto rest = chatRest_.find(actor);
     const bool resting = periodic && rest != chatRest_.end() && time_ < rest->second;
     uint32_t pick = a->package;
+    // Un viaje que tiene que llegar (0x02) o acabar (0x04) no se deja a medias en los repasos, aunque sus condiciones ya no
+    // se cumplan: el de Hannibal a su monumento solo vale junto a la salida. Si se lo pide un guion, sí se mira.
+    if (const Package* now = periodic && !pick && !a->packageDone ? package(a->current) : nullptr;
+        now && now->type == kPackTravel && (now->flags & 0x06) &&
+        std::find(a->packages.begin(), a->packages.end(), a->current) != a->packages.end()) {
+        packageDoors(actor, now, now);
+        return;
+    }
     if (!pick)
         for (uint32_t pid : a->packages) {
             const Package* p = package(pid);
@@ -2504,7 +2552,9 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
         float goal[3];
         uint32_t goalRef = 0;
         const Package* np = package(pick);
-        const bool sameSeat = np && packageGoal(*a, *np, goal, goalRef) && goalRef == a->sittingOn;
+        // De un paquete normal a otro en la misma silla, sí: Burke tiene que ponerse en pie para disparar a Simms.
+        const bool chat = chatPackage(old) || chatPackage(pick);
+        const bool sameSeat = chat && np && packageGoal(*a, *np, goal, goalRef) && goalRef == a->sittingOn;
         a = ref(actor);
         if (!sameSeat) requestStand(*a);
         else a->sitLeave = false;
@@ -2743,6 +2793,13 @@ bool GameWorld::navStep(uint32_t id, const float from[3], const float to[3], flo
     return true;
 }
 
+// Los que dicen solo la celda (PLDT 1), sin marcador: basta con entrar en ella
+uint32_t GameWorld::cellToReach(const RefState& a, const Package& p) {
+    if (p.locType != 1 || !p.locRef || p.type == kPackFollow || p.type == kPackAccompany) return 0;
+    const uint32_t world = worldOfCell(p.locRef), space = world ? world : p.locRef;
+    return space == spaceOf(a) ? 0 : space;
+}
+
 bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_t& goalRef) {
     goalRef = 0;
     auto at = [&](uint32_t id) {
@@ -2761,6 +2818,10 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
     };
     // PLDT 6 usa la referencia enlazada del actor (XLKR), p. ej. los guardias de Zeta.
     if (p.locType == 6 && p.type == kPackTravel && a.linkedRef) return at(a.linkedRef);
+    if (const uint32_t space = cellToReach(a, p)) {  // por la puerta que lleva allí
+        const uint32_t d = doorBetween(spaceOf(a), space, a.pos);
+        return d && ref(d)->teleport && at(d);
+    }
     bool hasLoc = p.locType == 0 && p.locRef;
     bool hasTarget = p.targetType == 0 && p.target;
     switch (p.type) {
@@ -2866,6 +2927,10 @@ void GameWorld::runPackages(float dt) {
         float goal[3];
         uint32_t goalRef = 0;
         bool moving = packageGoal(*a, *p, goal, goalRef);
+        if (!moving && cellToReach(*a, *p)) {  // no hay por dónde: llegará cuando el jugador no le vea (runAway)
+            stopWalking(id);
+            continue;
+        }
         RefState* g = ref(goalRef);
         float arrive = std::max(p->radius, 24.0f);
         if (p->type == kPackFollow || p->type == kPackAccompany) arrive = std::max(p->targetDist * 0.5f, 120.0f);
@@ -3051,7 +3116,8 @@ uint32_t GameWorld::greetingTopic() {
 // retoma luego. A quien dice una frase de guion no se le interrumpe.
 bool GameWorld::talkTo(uint32_t speaker) {
     const RefState* s = ref(speaker);
-    if (s && s->enabled && !seatBusy(*s) && !menuOpen() && inScene(speaker)) pauseScene(speaker);
+    if (s && !s->actor && s->talkingActor) s = ref(s->talkingActor);
+    if (s && s->enabled && !seatBusy(*s) && !menuOpen() && inScene(s->ref)) pauseScene(s->ref);
     return startConversation(speaker, 0);
 }
 
@@ -3106,6 +3172,11 @@ void GameWorld::runPaused(float dt) {
 }
 
 bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {
+    if (const uint32_t who = behindActivator(speaker); who != speaker) {
+        if (startConversation(who, topic)) return true;
+        if (conversation_ != who) through_.erase(who);
+        return false;
+    }
     RefState* s = ref(speaker);
     // Un personaje o un activador que habla (TACT: interfonos, ordenadores)
     if (!s || !s->enabled || (!s->actor && s->baseType != fourcc("TACT")) || hooks_.combat->isDead(speaker)) return false;
@@ -3122,8 +3193,9 @@ bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {
     return false;
 }
 
-// Temas que el jugador puede sacar con este personaje: los de tipo "Topic" de las misiones activas que no son
-// solo respuestas (TCLT) de otra INFO, con alguna INFO que este personaje pueda decir. Y "adiós".
+// Temas que el jugador puede sacar con este personaje: los que conoce (de primer nivel, o añadidos por una frase o un
+// guion) de las misiones activas, con alguna INFO que este personaje pueda decir. Y "adiós". Que un tema sea además la
+// respuesta (TCLT) de otra INFO no lo quita de aquí: así se cobran las misiones de Uncle Roe o de Moira.
 bool GameWorld::openTopicMenu(uint32_t speaker) {
     // Ya no está donde el jugador (un guion se lo ha llevado, o la partida se guardó a mitad de charla): se acaba
     if (RefState* sp = ref(speaker); !sp || (!here(*sp) && !speaksThrough(speaker))) {
@@ -3133,22 +3205,18 @@ bool GameWorld::openTopicMenu(uint32_t speaker) {
     // Aún dice una frase (la de abrir el inventario, al volver de él): el menú, cuando acabe (lo abre tick)
     for (const Talk& t : talks_)
         if (t.speaker == speaker && conversation_ == speaker) return true;
-    if (choiceTopics_.empty())
-        for (const auto& [id, in] : db_.infos)
-            for (uint32_t c : in.choices) choiceTopics_.insert(c);
     MessageBox m;
     m.kind = MessageBox::kDialogue;
     m.title = ref(speaker) ? ref(speaker)->name : name(speaker);
     std::vector<uint32_t> topics;
     for (const auto& [tid, topic] : db_.topics) {
-        if (topic.type != 0 || tid == greetingTopic() || choiceTopics_.count(tid) || topic.edid == "GOODBYE") continue;
+        if (topic.type != 0 || tid == greetingTopic() || topic.edid == "GOODBYE") continue;
         for (uint32_t id : orderedInfos(tid)) {
             auto ii = db_.infos.find(id);
             if (ii == db_.infos.end() || !ii->second.quest) continue;
             // Solo temas que el jugador ya conoce (otra frase los ha añadido, o son de primer nivel) y frases que
             // son de este personaje
             if (!knownTopics_.count(tid) && !(topic.flags & 0x02)) continue;  // DIAL DATA 0x02: de primer nivel
-            if (!speakerSpecific(ii->second)) continue;
             if (!infoUsable(ii->second, speaker, QuestRuntime::kPlayerRef)) continue;
             const std::string& prompt = ii->second.prompt;
             std::string text = !prompt.empty() ? prompt : topic.name;
@@ -3264,9 +3332,9 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "GetScale") return t == QuestRuntime::kPlayerRef ? scale_ : 1;
     if (f == "GetObjectiveCompleted") return (double)objectivesDone_.count({argForm(c, 0), uint32_t(argNum(c, 1))});
     if (f == "GetButtonPressed") {
-        // Primero el guion que preguntó; si no lo recoge, cualquier otro, pero solo un rato
-        if (button_ < 0) return -1;
-        if (asked_ && !(asked_ == c.script && askedBy_ == c.self) && buttonAge_ < 0.5f) return -1;
+        // Solo quien preguntó, y sin prisa. Dárselo a otro hacía que la antena de MQ02 se cogiera sola con el botón de
+        // un aviso cualquiera.
+        if (button_ < 0 || askedBy_ != askerOf(c) || (!askedBy_ && asked_ != c.script)) return -1;
         int b = button_;
         button_ = -1;
         return b;
@@ -3373,7 +3441,7 @@ double GameWorld::call(const ScriptCall& c) {
         std::vector<double> args;
         for (size_t i = 1; i < c.args.size(); ++i) args.push_back(c.args[i].num);
         asked_ = c.script;
-        askedBy_ = c.self;
+        askedBy_ = askerOf(c);
         showMessage(argForm(c, 0), args);
         return 0;
     }

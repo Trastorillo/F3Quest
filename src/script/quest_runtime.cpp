@@ -129,7 +129,7 @@ void QuestRuntime::setStage(uint32_t quest, uint16_t stage) {
             std::string err;
             if (!runScript(e.script, state(quest).locals, kPlayerRef, *this, 0xFFFF, &err))
                 trace("  error en el guion de la etapa: " + err);
-            --depth_;
+            leaveScript();
         }
     }
 }
@@ -177,9 +177,11 @@ void QuestRuntime::runQuestScript(uint32_t quest, uint16_t blockType, float seco
     const ScriptCode* sc = script(qi->second.script);
     if (!sc) return;
     secondsPassed_ = secondsPassed;
+    ++depth_;
     std::string err;
     if (!runScript(*sc, state(quest).locals, 0, *this, blockType, &err))
         trace("error en " + sc->edid + ": " + err);
+    leaveScript();
 }
 
 void QuestRuntime::tick(float dt) {
@@ -235,10 +237,10 @@ bool QuestRuntime::runObjectScript(uint32_t ref, uint32_t scriptId, uint16_t blo
     secondsPassed_ = seconds;
     std::string err;
     bool ok = runScript(*sc, refLocals_[ref], ref, *this, blockType, &err);
-    --depth_;
     actionRef_ = prevAction;
     blockParam_ = prevParam;
     secondsPassed_ = prevSeconds;
+    leaveScript();
     if (!ok) trace("error en " + sc->edid + ": " + err);
     return true;
 }
@@ -253,7 +255,7 @@ void QuestRuntime::runEffectScript(uint32_t instance, uint32_t scriptId, uint16_
         std::string err;
         if (!runScript(*sc, refLocals_[instance], self, *this, blockType, &err)) trace("error en " + sc->edid + ": " + err);
         secondsPassed_ = before;
-        --depth_;
+        leaveScript();
     }
     if (blockType == 18) {  // ScriptEffectFinish: se acabó
         refLocals_.erase(instance);
@@ -264,6 +266,19 @@ void QuestRuntime::runEffectScript(uint32_t instance, uint32_t scriptId, uint16_
 bool QuestRuntime::scriptHasBlock(uint32_t scriptId, uint16_t blockType) {
     const ScriptCode* sc = script(scriptId);
     return sc && hasBlock(*sc, blockType);
+}
+
+bool QuestRuntime::scriptBlockNames(uint32_t scriptId, uint16_t blockType, uint32_t form) {
+    const ScriptCode* sc = script(scriptId);
+    std::vector<Statement> all;
+    if (!sc || !form || !parseStatements(sc->code, all, nullptr)) return false;
+    for (const Statement& st : all) {
+        // begin: tipo (2), largo del bloque (4), nº de parámetros (2), 'r', índice de la referencia (2)
+        if (st.op != kOpBegin || st.len < 11 || (st.data[0] | st.data[1] << 8) != blockType || st.data[8] != 'r') continue;
+        const size_t i = size_t(st.data[9] | st.data[10] << 8);
+        if (i && i <= sc->refs.size() && !sc->refs[i - 1].isLocal && sc->refs[i - 1].id == form) return true;
+    }
+    return false;
 }
 
 bool QuestRuntime::scriptBlockEmpty(uint32_t scriptId, uint16_t blockType) {
@@ -285,7 +300,7 @@ void QuestRuntime::runResultScript(const ScriptCode& sc, uint32_t self, const st
     ++depth_;
     std::string err;
     if (!runScript(sc, locals, self, *this, 0xFFFF, &err)) trace("error en " + what + ": " + err);
-    --depth_;
+    leaveScript();
 }
 
 bool QuestRuntime::blockMatches(uint16_t blockType, const std::vector<ScriptArg>& params, uint16_t wanted) {

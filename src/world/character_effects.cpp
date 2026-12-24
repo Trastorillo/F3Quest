@@ -189,7 +189,7 @@ void CharacterSystem::refreshMagic(uint32_t ref) {
     for (const InvEntry& e : a.inv.items())
         if (e.equipped)
             if (const ItemInfo* in = items_.item(e.form); in && in->kind == ItemKind::Apparel)
-                if (uint32_t en = effects_.enchantment(e.form)) always(en, ref == kPlayerRef);
+                if (uint32_t en = effects_.enchantment(e.form)) always(en, true);  // el guion de lo puesto, a cualquiera (el collar)
     if (ref == kPlayerRef) {
         for (const auto& [id, rank] : perks_)
             if (const Perk* p = effects_.perk(id))

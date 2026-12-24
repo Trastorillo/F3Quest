@@ -52,6 +52,12 @@ struct CallSite {
 bool forEachCall(const std::vector<uint8_t>& code, const std::function<void(const CallSite&)>& fn,
                  std::string* error = nullptr);
 
+// «Dueño.variable» como parámetro ocupa dos piezas seguidas ('r' u16 y la variable, 's'/'l'/'f' u16), y solo la cuenta lo
+// distingue de dos parámetros sueltos: si hay más piezas que parámetros, las que sobran van unidas a la referencia de
+// delante. De haber donde elegir, las del final: delante suele ir el objeto o el mensaje.
+// p + from es donde empiezan los parámetros con etiqueta que quedan (count); devuelve dónde está cada pareja.
+std::vector<size_t> remoteVarArgs(const uint8_t* p, size_t len, size_t from, size_t count);
+
 // Nombres para el desensamblado
 struct ScriptNames {
     std::function<std::string(uint16_t op)> function;      // opcode -> nombre

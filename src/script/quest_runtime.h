@@ -25,6 +25,8 @@ public:
     virtual uint32_t conditionRef(uint32_t runOn, uint32_t subject) { (void)runOn; (void)subject; return 0; }
     // ResetQuest: olvida los objetivos de la misión y sus frases ya dichas
     virtual void questReset(uint32_t quest) { (void)quest; }
+    // Ha acabado el guion que corría, y no hay otro a medias por encima
+    virtual void scriptsDone() {}
 };
 
 class QuestRuntime : public ScriptHost {
@@ -63,6 +65,9 @@ public:
     // Guion de un efecto de magia sobre self: sus variables son de la instancia, no de quien lo recibe
     void runEffectScript(uint32_t instance, uint32_t scriptId, uint16_t blockType, uint32_t self, float seconds);
     bool scriptHasBlock(uint32_t script, uint16_t blockType);
+    // ¿Lo tiene con esa referencia como parámetro ("begin OnTriggerEnter MQ04ChandelierRef")?
+    bool scriptBlockNames(uint32_t script, uint16_t blockType, uint32_t form);
+    bool insideScript() const { return depth_ > 0; }
     // ¿Lo tiene, pero vacío? ("begin OnActivate ... end" sin nada: el juego lo usa para que no se pueda activar)
     bool scriptBlockEmpty(uint32_t script, uint16_t blockType);
 
@@ -119,7 +124,8 @@ private:
     float secondsPassed_ = 0;
     uint32_t actionRef_ = 0;
     uint32_t blockParam_ = 0;
-    int depth_ = 0;  // SetStage dentro de SetStage
+    void leaveScript() { if (--depth_ == 0 && world_) world_->scriptsDone(); }
+    int depth_ = 0;  // guiones a medias, unos dentro de otros
 };
 
 }  // namespace f3
