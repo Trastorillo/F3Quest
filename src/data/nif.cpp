@@ -788,6 +788,9 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             sh.startsHidden = hiddenDepth > 0;
             sh.local = av.xf;
             shadeInfo(av.properties, sh);
+            // Deformar lo de detrás pediría copiar la imagen a medio pintar, muy caro en las gafas: no se cargan. Pintadas
+            // como una malla cualquiera son manchas blancas (los propulsores de Andy en el cumpleaños)
+            if (sh.shaderFlags >= 0 && (sh.shaderFlags & kShaderRefraction)) { out.skippedRefraction++; return; }
             if (!readGeometry(dataRef, xf, sh)) return;
             if (skin >= 0) {
                 // Se guarda la geometría sin transformar para poder deformarla con otra pose

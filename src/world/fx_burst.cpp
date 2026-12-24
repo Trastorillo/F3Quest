@@ -131,9 +131,8 @@ BurstFx::Read BurstFx::read(const GameData& data, const AddOns& addOns, int mode
         return int(r.textures.size()) - 1;
     };
     for (NifShape& s : r.nif.shapes) {
-        // Las que deforman lo que hay detrás (refracción) no se pintan: habría que copiar la imagen a medio pintar. Las que
-        // no traen textura son bultos de trabajo (OrderedAlphaBound)
-        if (s.diffuse.empty() || (s.shaderFlags >= 0 && (s.shaderFlags & 0x18000))) s.indices.clear();
+        // Las que no traen textura son bultos de trabajo (OrderedAlphaBound). Las de refracción ya no las carga loadNif
+        if (s.diffuse.empty()) s.indices.clear();
         r.shapeTexture.push_back(s.indices.empty() ? -1 : texture(s.diffuse));
         if (!s.indices.empty()) texture(s.glow);  // su mapa de brillo (glowTexture lo busca por la ruta)
     }
