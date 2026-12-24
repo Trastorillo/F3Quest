@@ -438,7 +438,7 @@ bool loadNifRagdoll(const uint8_t* data, size_t size, const NifModel& skel, NifR
     return !out.bodies.empty() && !out.joints.empty();
 }
 
-bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error, bool ignoreRoot) {
+bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error, bool ignoreRoot, int stage) {
     out = {};
     Header h;
     if (!parseHeader(data, size, h, error)) return false;
@@ -727,14 +727,22 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         if (b < 0 || uint32_t(b) >= numBlocks || visited[b]) return;
         visited[b] = true;
         const std::string& t = typeOf(b);
-        bool isNode = endsWith(t, "Node") || t == "BSMasterParticleSystem";
+        const bool isStage = stage > 0 && t == "BSDamageStage";
+        bool isNode = endsWith(t, "Node") || t == "BSMasterParticleSystem" || isStage;
         // BSSegmentedTriShape (bloques de LOD lejano) es un NiTriShape con una lista de segmentos al final
         bool isGeom = t == "NiTriShape" || t == "NiTriStrips" || t == "BSSegmentedTriShape";
         if (!isNode && !isGeom) return;
         Reader rd = blockReader(b);
         AvObject av;
         readAvObject(rd, av);
-        if (rd.bad || (av.flags & 1)) return;  // oculto
+        if (rd.bad || ((av.flags & 1) && !isStage)) return;  // oculto (los de una etapa siempre lo están: los enseña el juego)
+        if (isStage) {
+            Reader end = rd;
+            for (int list = 0; list < 2; ++list)
+                for (uint32_t n = std::min<uint32_t>(end.u32(), 4096); n && !end.bad; --n) end.i32();
+            const int first = end.u8(), last = end.u8();
+            if (end.bad || stage < first || stage > last) return;
+        }
         struct Depth {
             int& n;
             const bool on;

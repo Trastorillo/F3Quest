@@ -268,7 +268,7 @@ PipState CharacterMenus::pipState() const {
                 o.meU = q.u, o.meV = q.v, o.yaw = d.yaw;
                 continue;
             }
-            q.kind = d.kind == 4 ? PipDot::kQuest : d.kind == 5 ? PipDot::kDoor : d.kind == 6 ? PipDot::kMarker : d.known ? PipDot::kPlace : PipDot::kHidden;
+            q.kind = d.kind == 4 ? PipDot::kQuest : d.kind == 5 ? PipDot::kDoor : d.kind == 6 ? PipDot::kMarker : d.kind == 7 ? PipDot::kFriend : d.known ? PipDot::kPlace : PipDot::kHidden;
             q.type = d.type, q.name = d.name;
             o.dots.push_back(std::move(q));
         }
@@ -285,6 +285,9 @@ PipState CharacterMenus::pipState() const {
             if (marked) o.buttonY = "Remove Marker";
         } else if (big && row && row->kind == kRowPlace) {
             if (row->index) o.buttonA = travel_ ? "Sure? Travel" : "Travel";
+        } else if (big && row && row->kind == kRowFriend && cs_.saves.travelTo) {
+            o.buttonA = travel_ ? "Sure? Travel" : "Travel";
+            if (o.highlight.empty() && size_t(sel_) < scr.lines.size()) o.highlight = scr.lines[size_t(sel_)].text;  // en otro mapa: sin marca
         } else if (row) {
             o.buttonA = !marked ? "Place Marker" : row->kind == kRowMarker ? "Move or Remove" : "Move Marker";
         }

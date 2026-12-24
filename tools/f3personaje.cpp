@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "data/esm.h"
+#include "script/opcodes.h"
 #include "world/character.h"
 #include "world/game_world.h"
 #include "world/quest.h"
@@ -176,6 +177,38 @@ int delitosTest(const EsmFile& esm) {
         for (uint32_t a : world.actorsHere()) fighting += world.combatHooks().isInCombat(a);
         check("los suyos atacan", fighting > 0, std::to_string(fighting));
         check("GetMinorCrimeCount", world.crimeFunction("GetMinorCrimeCount", P, 0, 0, 0, 0) == 1);
+    }
+    // Comprar y vender no es robar, aunque la caja de la tienda tenga dueño y miren
+    if (!start(12)) return 1;
+    uint32_t shop = 0;
+    for (uint32_t a : world.actorsHere())
+        if (!world.isDead(a) && world.merchantBox(a) && cs.crimeOwnerOf(cs.stockOf(a))) { shop = a; break; }
+    check("hay tienda con caja con dueño", shop != 0, shop ? world.editorIdOf(shop) : "");
+    if (shop) {
+        cs.addItem(P, CharacterSystem::kCaps, 5000, true);
+        const double karma = cs.getAV(P, av::Karma);
+        uint32_t what = 0;
+        for (const InvEntry& e : cs.inventory(cs.stockOf(shop)).items())
+            if (e.form != CharacterSystem::kCaps && cs.trade(shop, e.form, true)) { what = e.form; break; }
+        const bool sold = what && cs.trade(shop, what, false);
+        run(1);
+        notices();
+        int fighting = 0;
+        for (uint32_t a : world.actorsHere()) fighting += world.combatHooks().isInCombat(a);
+        check("se compra y se vende", sold);
+        check("sin karma, sin delito y sin enfados", cs.getAV(P, av::Karma) == karma && cs.minorCrimes() == 0 && !fighting,
+              std::to_string(cs.minorCrimes()) + " delitos, " + std::to_string(fighting) + " atacan");
+        // Con un compañero, también agachado: se habla, no se le roba del bolsillo
+        ScriptCall hire;
+        for (uint32_t op = 0; op < 0x1400 && !hire.op; ++op)
+            if (const char* s = opcodeName(uint16_t(op)); s && std::string(s) == "SetPlayerTeammate") hire.op = uint16_t(op);
+        hire.target = shop, hire.explicitTarget = true;
+        hire.args.push_back({ScriptArg::kNumber, 1});
+        world.call(hire);
+        world.setPlayerSneaking(true);
+        world.activate(shop);
+        check("a un compañero, agachado, no se le roba", world.isTeammate(shop) && !cs.pickpocketing(shop));
+        world.setPlayerSneaking(false);
     }
     // Robar del bolsillo, agachado
     if (!start(12)) return 1;

@@ -165,6 +165,8 @@ struct NifAddOn {
     int index = 0;   // el de ADDN
 };
 std::vector<NifAddOn> nifAddOns(const uint8_t* data, size_t size, const NifModel& model);
+// Fuegos, humos y puntos de explosión de las etapas de rotura (loadNif no entra en esos nodos)
+std::vector<NifStageSpot> nifStageSpots(const uint8_t* data, size_t size);
 // Pega en el nodo node de model los sistemas de partículas de otro fichero (src y sus efectos), con sus nodos
 void addFxAt(NifModel& model, NifFx& fx, int node, const NifModel& src, const NifFx& srcFx);
 

@@ -40,7 +40,7 @@ const std::vector<Option>& options(OptionsPage p) {
          flag("Save on Travel", &G::saveOnTravel)},
         {bar("Brightness", &G::brightness), bar("HUD Opacity", &G::hudOpacity), list("HUD Color", &G::hudColor, kColorNames),
          list("Pip-Boy Color", &G::pipColor, kColorNames), flag("Dialogue Subtitles", &G::dialogueSubs),
-         flag("General Subtitles", &G::generalSubs)},
+         flag("General Subtitles", &G::generalSubs), flag("SpaceWarp", &G::spaceWarp, "Off", "On")},
         {volume("Master", G::kMaster), volume("Music", G::kMusic), volume("Foot", G::kFoot), volume("Voice", G::kVoice),
          volume("Effects", G::kEffects), volume("Radio", G::kRadio)},
         {bar("Sensitivity", &G::turnSpeed), flag("Turning", &G::snapTurn, "Smooth", "Snap"),
@@ -70,7 +70,7 @@ const std::vector<Named>& saved() {
         s("fDefaultMasterVolume", G::kMaster), s("fDefaultMusicVolume", G::kMusic), s("fDefaultFootVolume", G::kFoot),
         s("fDefaultVoiceVolume", G::kVoice), s("fDefaultEffectsVolume", G::kEffects), s("fDefaultRadioVolume", G::kRadio),
         f("giro", &G::turnSpeed), n("vatsModo", &G::vatsMode, 1), n("vatsTamano", &G::vatsSize, 2),
-        n("vatsDistancia", &G::vatsDistance, 2), b("puntoRojo", &G::laserDot),
+        n("vatsDistancia", &G::vatsDistance, 2), b("puntoRojo", &G::laserDot), b("spaceWarp", &G::spaceWarp),
         n("camaraBala", &G::bulletCamera, 2)};
     return kSaved;
 }

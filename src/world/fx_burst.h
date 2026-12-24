@@ -41,6 +41,7 @@ public:
 
     using AddOns = std::map<int, std::string>;  // índice de ADDN -> modelo
     static AddOns addOnsOf(const EsmFile& esm);
+    std::string addOn(int index) const { auto it = addOns_.find(index); return it == addOns_.end() ? std::string() : it->second; }
     BurstFx(const GameData& data, AddOns addOns);
     ~BurstFx();
 

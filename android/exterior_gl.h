@@ -19,6 +19,7 @@
 
 #include "data/esm.h"
 #include "world/cell.h"
+#include "world/destruction.h"
 #include "world/door_anim.h"
 #include "world/exterior.h"
 #include "world/weather.h"
@@ -105,6 +106,8 @@ public:
     // ---- Partida (GameWorld): cambios en las referencias de las celdas cargadas. Devuelven false si no está montada.
     bool moveRef(uint32_t ref, const float pos[3], const float rot[3]);
     bool enableRef(uint32_t ref, bool on);
+    bool setLook(uint32_t ref, int look, float since);  // lo que se rompe (world/destruction.h)
+    const std::vector<f3::NifXform>* deltas(const f3::CellScene* scene, int placement) const;
     bool openRef(uint32_t ref, bool open, bool instant = false);
     // TriggerLODApocalypse: desde ahora el LOD de Megatón, destruido (y los bloques ya puestos, otra vez)
     void lodApocalypse();
@@ -137,6 +140,8 @@ public:
     }
     // Cada fotograma: avanza las puertas que se están moviendo
     void animate(float dt);
+    // Pose de los personajes para este fotograma, con lo que ven los ojos. fighting: si está en combate
+    void poseActors(const EyesView& eyes, const std::function<bool(uint32_t)>& fighting);
     // Partículas y demás efectos de las celdas cargadas, vistos desde view. Después de animate() y antes de draw()
     void updateFx(const f3::FxView& view, f3::FxFrame& frame, const f3::SceneFx::RegionColor& region);
 
@@ -220,10 +225,10 @@ private:
     // Pose de los personajes: a menos de ~43 m cada fotograma; hasta ~100 m, uno de cada 2; más lejos, uno de cada 8
     static constexpr float kActorNear = 3000.0f;
     static constexpr float kActorMid = 7000.0f;
+    static constexpr float kWarpNear = 2500.0f;  // SpaceWarp: hasta dónde se mira si un objeto se ha movido
     float lastEye_[3] = {0, 0, 0};  // ojo del último draw()
     bool lastEyeValid_ = false;
     unsigned animFrame_ = 0;
-    void updateActors();
     // Las luces de una colocación (o del terreno) a los uniformes del programa
     void setLights(GLint count, GLint pos, GLint color, GLint radius, const f3::CellScene& sc, const int* lights, int n,
                    const float center[3], float reach);

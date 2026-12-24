@@ -79,7 +79,7 @@ int QuestRuntime::startMissingQuests() {
 }
 
 void QuestRuntime::startQuest(uint32_t quest) {
-    if (!db_.quests.count(quest)) return;
+    if (frozen_ || !db_.quests.count(quest)) return;
     QuestState& s = state(quest);
     if (s.running) return;
     s.running = true;
@@ -88,12 +88,13 @@ void QuestRuntime::startQuest(uint32_t quest) {
 
 void QuestRuntime::stopQuest(uint32_t quest) {
     auto it = quests_.find(quest);
-    if (it == quests_.end() || !it->second.running) return;
+    if (frozen_ || it == quests_.end() || !it->second.running) return;
     it->second.running = false;
     trace("StopQuest " + name(quest));
 }
 
 void QuestRuntime::setStage(uint32_t quest, uint16_t stage) {
+    if (frozen_) return;
     auto qi = db_.quests.find(quest);
     if (qi == db_.quests.end()) return;
     const Quest& q = qi->second;
@@ -172,6 +173,7 @@ void QuestRuntime::resetQuest(uint32_t quest) {
 }
 
 void QuestRuntime::runQuestScript(uint32_t quest, uint16_t blockType, float secondsPassed) {
+    if (frozen_) return;
     auto qi = db_.quests.find(quest);
     if (qi == db_.quests.end()) return;
     const ScriptCode* sc = script(qi->second.script);
@@ -222,6 +224,7 @@ void QuestRuntime::runMenuMode() {
 
 bool QuestRuntime::runObjectScript(uint32_t ref, uint32_t scriptId, uint16_t blockType, uint32_t actionRef,
                                    uint32_t blockParam, float seconds) {
+    if (frozen_) return false;
     const ScriptCode* sc = script(scriptId);
     if (!sc || !hasBlock(*sc, blockType)) return false;
     if (depth_ > 40) {  // guiones que se activan unos a otros sin fin
@@ -246,6 +249,7 @@ bool QuestRuntime::runObjectScript(uint32_t ref, uint32_t scriptId, uint16_t blo
 }
 
 void QuestRuntime::runEffectScript(uint32_t instance, uint32_t scriptId, uint16_t blockType, uint32_t self, float seconds) {
+    if (frozen_) return;
     const ScriptCode* sc = script(scriptId);
     if (sc && hasBlock(*sc, blockType) && depth_ <= 40) {
         ++depth_;
@@ -295,7 +299,7 @@ bool QuestRuntime::scriptBlockEmpty(uint32_t scriptId, uint16_t blockType) {
 }
 
 void QuestRuntime::runResultScript(const ScriptCode& sc, uint32_t self, const std::string& what) {
-    if (sc.empty()) return;
+    if (frozen_ || sc.empty()) return;
     ScriptLocals locals;
     ++depth_;
     std::string err;

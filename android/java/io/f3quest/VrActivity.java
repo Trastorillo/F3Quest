@@ -40,14 +40,19 @@ public class VrActivity extends NativeActivity {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("title", false);
     }
 
-    /** Prueba del cooperativo: otras gafas de la misma wifi, en la misma celda y sin partida. */
-    public boolean getCoop() {
-        return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("coop", false);
+    /** Prueba del cooperativo, con otras gafas de la misma wifi y sin partida: "host", "guest" o "" si no toca. */
+    public String getCoopRole() {
+        return getSharedPreferences("f3quest", MODE_PRIVATE).getString("cooprole", "");
     }
 
     /** Dirección de las otras gafas, si no se encuentran solas. Vacía: buscarlas. */
     public String getCoopAddress() {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getString("friend", "");
+    }
+
+    /** Llamado desde C++ (cooperativo por internet): la conexión con el servidor de salas, sin abrir. */
+    public RelaySocket relaySocket() {
+        return new RelaySocket();
     }
 
     private android.net.wifi.WifiManager.WifiLock wifi;
@@ -69,8 +74,30 @@ public class VrActivity extends NativeActivity {
         }
     }
 
+    private android.net.wifi.WifiManager.MulticastLock beacons;
+
+    /** Llamado desde C++ (balizas de ayuda): oír los avisos a toda la red, solo mientras hace falta. */
+    public boolean hearBeacons() {
+        try {
+            if (beacons == null)
+                beacons = ((android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE)).createMulticastLock("f3quest-beacons");
+            beacons.setReferenceCounted(false);
+            beacons.acquire();
+            return true;
+        } catch (RuntimeException e) {
+            android.util.Log.w("F3Quest", "wifi: " + e);
+            return false;
+        }
+    }
+
+    public boolean dropBeacons() {
+        if (beacons != null && beacons.isHeld()) beacons.release();
+        return true;
+    }
+
     @Override
     protected void onDestroy() {
+        dropBeacons();
         if (wifi != null && wifi.isHeld()) wifi.release();
         if (broadcasts != null && broadcasts.isHeld()) broadcasts.release();
         super.onDestroy();

@@ -1,0 +1,134 @@
+// Alice, Bob y Carol: tres partidas con sus balizas y sus visitas, para f3visita.cpp y f3internet.cpp
+#pragma once
+#include "coop_player.h"
+#include "world/facegen.h"
+
+// Primero la condición y luego el texto, que suele ser lo último que se ha dicho
+#define CHECK(cond, what) do { const bool ok_ = (cond); check(ok_, what); } while (0)
+
+namespace {
+
+// Las caras son de todo el programa (FaceState): cada uno, con las suyas mientras le toca
+struct Friend : Player {
+    std::string faces;
+    f3net::Pose pose;
+    bool on = true, ready = true;
+    int besides = 0;
+    std::vector<uint8_t> home;   // la partida propia al irse
+    std::vector<uint8_t> kept;   // la última que se ha guardado sola
+    int keeps = 0;
+    Friend(const EsmFile& e, const QuestDb& db, const std::string& who) : Player(e, db, who) {
+        cs.saves.save = [](const std::string&) {};  // que la línea exista
+        help.visit().keep = [this](const std::vector<uint8_t>& mine) {
+            if (help.visit().calling()) home = mine;
+            kept = mine, ++keeps;
+        };
+        help.visit().beside = [this](const f3net::Pose& h) {
+            const float at[3] = {h.eye[0] + 90, h.eye[1], h.feetZ};
+            w->setPlayerPos(at, 0), ++besides;
+        };
+    }
+    template <class F>
+    auto as(F f) {
+        FaceState::get().load(faces);
+        struct Back { Friend& me; ~Back() { me.faces = FaceState::get().save(); } } back{*this};
+        return f();
+    }
+    void step(double now, float dt) {
+        if (!on) return;
+        as([&] {
+            tick(dt);
+            float at[3];
+            pose = {};
+            pose.place = w->playerSpace(at);
+            pose.eye[0] = at[0], pose.eye[1] = at[1], pose.eye[2] = at[2] + 120, pose.feetZ = at[2];
+            pose.onGround = true;
+            help.update(now, w.get(), ready, &pose);
+        });
+    }
+    std::vector<uint8_t> save() { return as([&] { return w->saveGame(); }); }
+    bool sees(const Friend& o) const {
+        f3net::Pose p;
+        return help.visit().friendPose(p) && std::hypot(p.eye[0] - o.pose.eye[0], p.eye[1] - o.pose.eye[1]) < 5;
+    }
+    uint32_t space() { float at[3]; return w->playerSpace(at); }
+    bool line(const std::string& text) {
+        cs.openPauseMenu();
+        bool any = false;
+        for (const MenuLine& l : cs.menus().screen().lines) any = any || l.text == text;
+        cs.closeMenu();
+        return any;
+    }
+    // Abrir el mapa del mundo y elegir esa línea
+    bool map(const std::string& row) {
+        CharacterMenus& m = cs.menus();
+        w->openPipBoy();
+        for (int i = 0; i < 4 && m.pipState().tab != PipState::kData; ++i) m.input(MenuInput::NextTab);
+        for (int i = 0; i < 6 && m.pipState().sub != PipState::kWorldMap; ++i) m.input(MenuInput::Right);
+        for (int i = 0; i < 90; ++i) {
+            const MenuScreen s = m.screen();
+            if (s.selected >= 0 && s.lines[size_t(s.selected)].text == row) return true;
+            m.input(MenuInput::Down);
+        }
+        cs.closeMenu();
+        return false;
+    }
+    std::string last() const { return told.empty() ? "" : told.back(); }
+};
+
+// Alice, Bob y Carol, cada uno con su partida, y el tiempo que pasa para los tres
+struct Table {
+    const EsmFile& esm;
+    Friend a, b, c;
+    double now = 100;
+    int napMs = 1;                       // por cada vuelta
+    double stride = 0.05;                // s de juego en cada vuelta: más, para que pasen minutos sin que haga falta mirar
+    std::function<void(double)> before;  // antes de cada vuelta
+    Table(const EsmFile& e, const QuestDb& db) : esm(e), a(e, db, "Alice"), b(e, db, "Bob"), c(e, db, "Carol") {}
+    bool start() {
+        for (Friend* p : {&a, &b, &c}) {
+            if (!p->as([&] { return p->start(); })) { std::puts("no empieza la partida"); return false; }
+            p->baptize();
+            p->cs.equipItem(P, form("PipBoy"), true, true);
+        }
+        const uint16_t pa = freePort();
+        auto config = [&](uint16_t port) {
+            Beacons::Config k;
+            k.port = port, k.address = "127.0.0.1:" + std::to_string(pa), k.broadcast = false, k.data = 77;
+            return k;
+        };
+        a.help.setup(config(pa), "0.9"), b.help.setup(config(0), "0.9"), c.help.setup(config(0), "0.9");
+        return true;
+    }
+    uint32_t form(const char* edid) const {
+        const Record* r = esm.byEditorId(edid);
+        if (!r) std::printf("  no está %s\n", edid);
+        return r ? r->formId : 0u;
+    }
+    void run(double time) {
+        for (double end = now + time; now < end; now += stride) {
+            if (before) before(now);
+            a.step(now, float(stride)), b.step(now, float(stride)), c.step(now, float(stride));
+            nap(napMs);
+        }
+    }
+    bool until(double time, const std::function<bool()>& f) {
+        const double from = now;
+        while (now < from + time && !f()) run(0.05);
+        return f();
+    }
+    bool away() const { return b.help.visit().away(); }
+    bool offer() {  // Alice pide ayuda y Bob la encuentra
+        if (!a.help.net().raised()) a.pause(help_text::kSend);
+        if (b.all().empty()) b.pause(help_text::kDetect);
+        return until(5, [&] { return !b.all().empty() && b.help.net().found()[0].beacon.door; });
+    }
+    bool travel() {
+        const auto m = b.all();
+        if (m.empty() || !b.map(m[0].onMap ? help_text::mark(m[0].name) : help_text::elsewhere(m[0].name))) return false;
+        b.cs.menus().input(MenuInput::Accept), b.cs.menus().input(MenuInput::Accept);
+        return true;
+    }
+};
+
+}  // namespace

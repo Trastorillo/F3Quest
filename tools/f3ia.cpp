@@ -57,6 +57,7 @@
 #include "world/cell.h"
 #include "world/character.h"
 #include "world/collision.h"
+#include "world/destruction.h"
 #include "world/door_anim.h"
 #include "world/combat.h"
 #include "world/exterior.h"
@@ -67,6 +68,8 @@
 #include "world/leveled.h"
 #include "world/loose.h"
 #include "world/player_stats.h"
+#include "data/dds.h"
+#include "preview.h"
 #include "world/savegame.h"
 
 using namespace f3;
@@ -109,10 +112,13 @@ public:
     void enableRef(uint32_t ref, bool on) override {
         auto i = where.find(ref);
         if (i == where.end()) return;
-        Placement& p = i->second.first->scene.placements[size_t(i->second.second)];
-        p.hidden = p.disabled = !on;
-        if (p.actor) i->second.first->collision.setActors(i->second.first->scene);
-        else i->second.first->collision.setEnabled(i->second.second, on);
+        showObject(i->second.first->scene, i->second.first->collision, i->second.second, on);
+    }
+    void setLook(uint32_t ref, int look, float since) override {
+        auto i = where.find(ref);
+        if (i == where.end()) return;
+        const bool done = setObjectLook(i->second.first->scene, i->second.first->collision, doors[i->second.first], i->second.second, look, since);
+        std::printf("%7.2f   aspecto %d%s\n", t, look, done ? "" : ": NO LO TIENE");
     }
     void moveRef(uint32_t ref, const float pos[3], const float rot[3]) override {
         auto i = where.find(ref);
@@ -177,6 +183,8 @@ int iaCommand(int argc, char** argv) {
     int volley = 0;
     float eyes = 112;
     std::string ally, playerGun = "Weap10mmPistol";
+    std::string wreck, photo;
+    float blow = 120;
     float life = 100, hideAt = -1, saveAt = -1;
     bool still = false;
     auto pack = [](const std::string& v) {
@@ -212,6 +220,9 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--esconde" && i + 1 < argc) hideAt = float(std::atof(argv[++i]));
         else if (a == "--guarda" && i + 1 < argc) saveAt = float(std::atof(argv[++i]));
         else if (a == "--rayos") rays = true;
+        else if (a == "--rompe" && i + 1 < argc) wreck = lower(argv[++i]);
+        else if (a == "--foto" && i + 1 < argc) photo = argv[++i];
+        else if (a == "--golpe" && i + 1 < argc) blow = float(std::atof(argv[++i]));
         else if (a == "--tierra") ground = true;
         else if (a == "--huye") runAway = true;
         else if (a == "--sin-terreno") noTerrain = true;
@@ -240,6 +251,7 @@ int iaCommand(int argc, char** argv) {
     CharacterSystem character(esm);
     if (!character.load(&err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     TimedCombat combat(esm, gd);
+    combat.bursts().wantImages = !photo.empty();
     if (seed) combat.seed(seed);
     if (verbose) combat.log = [&](const std::string& s) { view.log(s); };
     if (!noTerrain) combat.terrain = [&](float x, float y, float& z) { return view.terrain(x, y, z); };
@@ -266,7 +278,7 @@ int iaCommand(int argc, char** argv) {
         c->collision.build(c->scene);
         placeActorsOnGround(c->scene, c->collision);
         for (size_t i = 0; i < c->scene.placements.size(); ++i)
-            if (c->scene.placements[i].refId) view.where[c->scene.placements[i].refId] = {c.get(), int(i)};
+            if (c->scene.placements[i].refId) view.where.emplace(c->scene.placements[i].refId, std::make_pair(c.get(), int(i)));
         view.cells[{0, 0}] = std::move(c);
     }
     for (int dy = -2; dy <= 2 && !indoors; ++dy)
@@ -277,7 +289,7 @@ int iaCommand(int argc, char** argv) {
             placeActorsOnGround(c->scene, c->collision);
             if (c->terrainPlacement >= 0) c->collision.setEnabled(c->terrainPlacement, false);
             for (size_t i = 0; i < c->scene.placements.size(); ++i)
-                if (c->scene.placements[i].refId) view.where[c->scene.placements[i].refId] = {c.get(), int(i)};
+                if (c->scene.placements[i].refId) view.where.emplace(c->scene.placements[i].refId, std::make_pair(c.get(), int(i)));
             view.cells[{cx + dx, cy + dy}] = std::move(c);
         }
     float feet[3] = {(cx + 0.5f) * 4096, (cy + 0.5f) * 4096, 0};
@@ -322,6 +334,119 @@ int iaCommand(int argc, char** argv) {
             std::printf("  %-30s animación %5.0f u/s, escala %.2f, esqueleto %.2f, SpeedMult %3.0f -> %4.0f u/s = %.1f m/s; alto %.1f m\n",
                         c.edid.c_str(), c.anims->runSpeed, c.scale, bone, c.speedMult * 100, v, v / 70, c.height / 70);
         }
+        return 0;
+    }
+    if (!wreck.empty()) {  // rompe el objeto de esa base más cercano y mira qué pasa alrededor
+        uint32_t target = 0, base = 0;
+        float best = 1e30f, at[3] = {0, 0, 0};
+        size_t breakable = 0, spots = 0, pieces = 0;
+        for (const auto& [k, c] : view.cells)
+            for (const Placement& p : c->scene.placements) {
+                if (!p.looks) continue;
+                ++breakable;
+                const Record* r = esm.byFormId(p.baseId);
+                if (!r || lower(esm.editorId(*r)).rfind(wreck, 0) != 0) continue;
+                const float d = std::hypot(p.center[0] - feet[0], p.center[1] - feet[1]);
+                if (d >= best) continue;
+                best = d, target = p.refId, base = p.baseId;
+                std::memcpy(at, p.center, sizeof(at));
+                spots = c->scene.models[size_t(p.model)].stages.size();
+                const size_t w = size_t((&p)[1].model);
+                pieces = 0;
+                if (w < c->scene.modelAnims.size() && c->scene.modelAnims[w])
+                    if (const NifSequence* q = c->scene.modelAnims[w]->find(kThrowSequence)) pieces = q->anim.tracks.size();
+            }
+        std::printf("%zu objetos con modelo roto; el elegido %08X a %.0f, con %zu puntos de fuego o explosión y %zu piezas que saltan\n",
+                    breakable, target, best, spots, pieces);
+        if (!target) return 1;
+        combat.log = [&](const std::string& s) { if (s.find("explosión") != std::string::npos) view.log(s), std::printf("%7.2f %s\n", view.t, s.c_str()); };
+        PlayerCombatInput in;
+        in.feet[0] = in.eye[0] = at[0] + 600, in.feet[1] = in.eye[1] = at[1], in.feet[2] = at[2], in.eye[2] = at[2] + 100;
+        world.setPlayerPos(in.feet, 0);
+        double most = 0;
+        int burning = 0, stage = -1;
+        for (int i = 0; i < int(seconds * 72); ++i) {
+            view.t = float(i) / 72;
+            if (i == 72) combat.events->objectBlast(target, base, kHookPlayerRef, blow);
+            combat.playerInput(in);
+            const auto t0 = std::chrono::steady_clock::now();
+            world.tick(1 / 72.0f);
+            for (auto& [c, d] : view.doors) d.update(c->scene, 1 / 72.0f, &c->collision);
+            most = std::max(most, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            burning = std::max(burning, combat.bursts().active());
+            // Fotos: antes, ardiendo, al estallar y al final (el humo y las llamas necesitan el reloj de cada fotograma)
+            if (!photo.empty()) {
+                static FxFrame frame;
+                static double lookAt = -1;
+                if (world.objectLook(target) && lookAt < 0) lookAt = view.t;
+                PreviewCamera cam{};
+                const float back = 520;
+                cam.pos[0] = at[0] + back, cam.pos[1] = at[1] + back * 0.5f, cam.pos[2] = at[2] + 190;
+                cam.heading = std::atan2(at[0] - cam.pos[0], at[1] - cam.pos[1]), cam.pitch = -0.2f, cam.fovDeg = 80;
+                FxView v;
+                std::memcpy(v.eye, cam.pos, sizeof(v.eye));
+                const float ch = std::cos(cam.heading), sh = std::sin(cam.heading), cp = std::cos(cam.pitch), sp = std::sin(cam.pitch);
+                v.fwd[0] = sh * cp, v.fwd[1] = ch * cp, v.fwd[2] = sp;
+                v.time = view.t;
+                v.dt = 1 / 72.0f;
+                const int snap = i == 70 ? 0 : i == 72 * 3 ? 1 : lookAt >= 0 && std::fabs(view.t - lookAt - 0.55) < 0.007 ? 2 : i == int(seconds * 72) - 1 ? 3 : -1;
+                CellScene all;
+                std::vector<Image> im;
+                if (snap >= 0) {
+                    exteriorDaylight(all);
+                    ExteriorCell* c = view.where[target].first;
+                    const CellScene& s = c->scene;
+                    all.textures = s.textures;
+                    for (size_t n = 0; n < s.placements.size(); ++n) {
+                        Placement p = s.placements[n];
+                        if (p.hidden || p.actor) continue;
+                        NifModel m = s.models[size_t(p.model)];
+                        if (const auto* d = view.doors[c].shapeDeltas(int(n)))
+                            for (size_t k2 = 0; k2 < m.shapes.size() && k2 < d->size(); ++k2)
+                                for (size_t j = 0; j + 2 < m.shapes[k2].positions.size(); j += 3) {
+                                    float q[3], *w = &m.shapes[k2].positions[j];
+                                    (*d)[k2].apply(w, q), std::memcpy(w, q, 12);
+                                }
+                        all.shapeTexture.push_back(s.shapeTexture[size_t(p.model)]);
+                        all.modelKeys.push_back(s.modelKeys[size_t(p.model)]);
+                        all.modelRig.push_back(-1);
+                        all.models.push_back(std::move(m));
+                        p.model = int(all.models.size()) - 1, p.lightCount = 0;
+                        all.placements.push_back(p);
+                    }
+                    im.resize(all.textures.size());
+                    std::vector<uint8_t> buf;
+                    for (size_t n = 0; n < im.size(); ++n) if (gd.read(all.textures[n], buf)) decodeDds(buf.data(), buf.size(), im[n], 512);
+                }
+                const size_t own = im.size();
+                frame.begin(v);
+                combat.bursts().update(v, frame, [&](int n) { return uint32_t(own + size_t(n) + 1); });
+                frame.finish();
+                if (snap >= 0) {
+                    PreviewFx pfx;
+                    pfx.frame = &frame, pfx.burst = &combat.bursts().scene, pfx.burstFx = &combat.bursts().fx(), pfx.burstImages = &combat.bursts().images;
+                    setPreviewFx(&pfx);
+                    renderPreview(all, im, cam, 800, 560, photo + "_" + std::to_string(snap) + ".png");
+                    setPreviewFx(nullptr);
+                    std::printf("%7.2f   foto %d: %d efectos, %d partículas\n", view.t, snap, combat.bursts().active(), frame.particles);
+                }
+            }
+            if (const int s = world.destructionStage(target); s != stage) stage = s, std::printf("%7.2f   etapa %d\n", view.t, s);
+        }
+        size_t gone = 0;
+        for (const auto& [k, c] : view.cells) for (const Placement& p : c->scene.placements) gone += p.look > 0;
+        std::printf("rotos al final %zu; efectos a la vez %d; peor fotograma %.2f ms\n", gone, burning, most);
+        // Guardar, montar las celdas como dice el ESM y cargar: lo roto tiene que seguir roto
+        const std::vector<uint8_t> saved = world.saveGame();
+        for (auto& [k, c] : view.cells)
+            for (size_t i = 0; i < c->scene.placements.size(); ++i)
+                if (c->scene.placements[i].look) setObjectLook(c->scene, c->collision, view.doors[c.get()], int(i), 0, 0);
+        if (!world.loadGame(saved, &err)) { std::printf("MAL: no se carga (%s)\n", err.c_str()); return 1; }
+        for (const auto& [k, c] : view.cells) world.exteriorCellShown(k.first, k.second);
+        world.tick(1 / 72.0f);
+        size_t again = 0;
+        for (const auto& [k, c] : view.cells) for (const Placement& p : c->scene.placements) again += p.look > 0;
+        std::printf("%s: %zu rotos tras guardar y cargar\n", again == gone ? "bien" : "MAL", again);
         return 0;
     }
     if (arms) {

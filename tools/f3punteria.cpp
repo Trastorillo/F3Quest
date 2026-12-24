@@ -5,6 +5,7 @@
 // f3info punteria <Data> fuera <mundo> <x> <y>  lo mismo en el exterior, contra el terreno y los objetos
 // f3info punteria <Data> foto <salida> [EDID]... cada arma desde los ojos y de lado, antes y ahora: en verde, la dirección del
 //                                               mando; en rojo, la del tiro
+// f3info punteria <Data> balas <salida> [EDID]... las balas junto al arma, desde los ojos, con varias posturas (world/ammo_label.h)
 // f3info punteria <Data> punto <celda> <salida> [NPC]  el punto rojo en la celda, visto con los dos ojos
 #include <algorithm>
 #include <array>
@@ -27,6 +28,7 @@
 #include "preview.h"
 #include "world/actor.h"
 #include "world/aim_dot.h"
+#include "world/ammo_label.h"
 #include "world/cell.h"
 #include "world/collision.h"
 #include "world/combat.h"
@@ -849,6 +851,79 @@ int dotPhoto(int argc, char** argv) {
     }
     return 0;
 }
+
+// Las balas junto al arma, desde los ojos
+int ammoPhotos(int argc, char** argv) {
+    if (argc < 5) return 2;
+    EsmFile esm;
+    GameData gd;
+    std::string err;
+    if (!openAll(argv[2], esm, gd)) return 1;
+    PlayerBody b;
+    if (!buildPlayerBody(esm, gd, b, &err)) return 1;
+    std::vector<std::string> names;
+    for (int i = 5; i < argc; ++i) names.push_back(argv[i]);
+    if (names.empty()) names = {"Weap10mmPistol", "WeapHuntingRifle"};
+    AmmoLabel label(gd);
+    if (!label.ready()) return 1;
+    const HandAim real;
+    CombatWorld combat(esm, gd);
+    for (const std::string& n : names) {
+        const Record* rec = esm.byEditorId(n);
+        if (!rec || !loadPlayerWeapon(esm, gd, n, b, &err)) { std::fprintf(stderr, "%s: %s\n", n.c_str(), err.c_str()); continue; }
+        WeaponStats st;
+        if (!readWeapon(esm, rec->formId, st)) continue;
+        combat.addAmmo(st.ammo, 60);
+        combat.equipPlayerWeapon(rec->formId);
+        const std::string text = ammoText(combat);
+        std::printf("%s: \"%s\", letra de %.0f de alto y %.0f de ancho\n", n.c_str(), text.c_str(), MenuDoc(gd).lineHeight(8), MenuDoc(gd).textWidth(8, text));
+        if (text.empty()) continue;
+        std::vector<Image> imgs(b.textures.size());
+        std::vector<uint8_t> buf;
+        for (size_t i = 0; i < imgs.size(); ++i) if (gd.read(b.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 512);
+        std::vector<uint8_t> px;
+        label.render(text, GameOptions::color(0), px);
+        for (const Posture& p : kPostures) {
+            const Aimed a = pose(b, real.dir, p, 0, false);
+            CellScene sc;
+            sc.textures = b.textures;
+            NifModel m;
+            std::vector<int> ti;
+            for (size_t i = 0; i < b.model.shapes.size(); ++i) {
+                if (!b.visible[i]) continue;
+                NifShape sh = b.model.shapes[i];
+                bakeInto(a.world, sh);
+                m.shapes.push_back(std::move(sh)), ti.push_back(b.shapeTexture[i]);
+            }
+            for (size_t i = 0; i < b.weapon.shapes.size(); ++i) {
+                NifShape sh = b.weapon.shapes[i];
+                for (size_t v = 0; v + 2 < sh.positions.size(); v += 3) { float o[3]; a.weapon.apply(&sh.positions[v], o); std::memcpy(&sh.positions[v], o, sizeof(o)); }
+                for (size_t v = 0; v + 2 < sh.normals.size(); v += 3) { float o[3]; a.weapon.applyDir(&sh.normals[v], o); std::memcpy(&sh.normals[v], o, sizeof(o)); }
+                sh.skinned = false;
+                m.shapes.push_back(std::move(sh)), ti.push_back(b.weaponTexture[i]);
+            }
+            addPart(sc, std::move(m), ti);
+            for (int k = 0; k < 3; ++k) sc.ambient[k] = 0.5f, sc.directional[k] = 0.6f, sc.fogColor[k] = 0.1f;
+            sc.directionalDir[0] = 0.4f, sc.directionalDir[1] = -0.5f, sc.directionalDir[2] = 0.75f;
+            syncLightingGamma(sc);
+            // La cabeza mira hacia el arma
+            PreviewCamera eye;
+            eye.pos[0] = 0, eye.pos[1] = 0, eye.pos[2] = 120, eye.fovDeg = 75;
+            eye.heading = std::atan2(p.pos[0], p.pos[1]) * 0.7f;
+            eye.pitch = std::atan2(p.pos[2] - 120, std::hypot(p.pos[0], p.pos[1])) * 0.7f;
+            float at[16];
+            label.place(b, a.weapon, eye.pos, -eye.heading, at);
+            PreviewQuad q;
+            for (int k = 0; k < 3; ++k) q.center[k] = at[12 + k], q.right[k] = at[k] / 2, q.up[k] = at[4 + k] / 2;
+            q.w = AmmoLabel::kW, q.h = AmmoLabel::kH, q.rgba = &px;
+            const std::vector<PreviewQuad> quads{q};
+            setPreviewQuads(&quads);
+            renderPreview(sc, imgs, eye, 640, 640, std::string(argv[4]) + "_" + n + "_" + p.name + ".png");
+            setPreviewQuads(nullptr);
+        }
+    }
+    return 0;
+}
 }  // namespace
 
 int punteriaCommand(int argc, char** argv) {
@@ -858,6 +933,7 @@ int punteriaCommand(int argc, char** argv) {
     if (what == "tiros") return shots(argc, argv);
     if (what == "fuera") return outside(argc, argv);
     if (what == "foto") return photos(argc, argv);
+    if (what == "balas") return ammoPhotos(argc, argv);
     if (what == "punto") return dotPhoto(argc, argv);
     return 2;
 }

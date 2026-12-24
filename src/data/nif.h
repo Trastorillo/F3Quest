@@ -22,6 +22,15 @@ struct NifXform {
     void applyDir(const float* in, float* out) const;
 };
 
+// Lo que un modelo que se rompe trae para sus etapas de rotura: dónde arde o echa humo (BSDamageStage) y desde dónde estalla
+// (BSBlastNode). nif_fx.h: nifStageSpots
+struct NifStageSpot {
+    int first = 0, last = 0;  // etapas en las que vale
+    bool blast = false;
+    int addOn = -1;           // fuego y humo: índice de ADDN
+    NifXform at;              // en el espacio del modelo
+};
+
 // Piel de una malla con esqueleto (NiSkinInstance + NiSkinData)
 struct NifSkin {
     std::vector<std::string> bones;   // nombres de los huesos
@@ -135,6 +144,7 @@ struct NifModel {
     std::shared_ptr<const NifFx> fx;            // solo en los objetos de las celdas que los traen (cell.cpp)
     std::shared_ptr<const NifRagdoll> ragdoll;  // solo en los esqueletos cargados con ActorBuilder (loadNifRagdoll)
     float looseMass = 0;  // masa de su cuerpo si se mueve con la física (se puede agarrar); solo en las celdas (cell.cpp)
+    std::vector<NifStageSpot> stages;  // solo en los objetos de las celdas que se rompen (cell.cpp)
     std::vector<NifShape> shapes;
     size_t skippedEditorMarkers = 0;  // nodos EditorMarker descartados
     size_t skippedRefraction = 0;  // formas que solo deforman lo de detrás (kShaderRefraction), descartadas
@@ -210,7 +220,8 @@ void poseSkinnedShapes(NifModel& model, BonePoseFn pose, const void* ctx);
 
 // ignoreRoot: sin la transformación del nodo raíz, como hace el juego con los objetos que coloca en una celda (su
 // referencia manda). Las piezas de la cabeza (ojos, boca, pelo) sí la necesitan: se cuelgan del hueso de la cabeza.
-bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error = nullptr, bool ignoreRoot = false);
+bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error = nullptr, bool ignoreRoot = false,
+             int stage = 0);  // stage: etapa de rotura en la que se ve (los restos de un autobús solo salen de la 3 a la 6)
 
 // Piezas rígidas animadas (puertas, engranajes...): con una pose de los nodos (por nombre en minúsculas), lo que se
 // mueve cada forma respecto a como viene guardada (delta * posición guardada = posición animada). Una por forma.

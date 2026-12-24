@@ -328,6 +328,7 @@ void GameWorld::refreshEnabled(uint32_t id) {
             log("  " + std::string(s->enabled ? "Enable " : "Disable ") + name(r));
             if (!s->enabled && s->actor) releaseSeat(*s);
             if (here(*s)) view_.enableRef(r, s->enabled);
+            if (trade && !s->enabled && isItem(r)) trade->gone(r);
         }
         auto range = enableChildren_.equal_range(r);
         for (auto it = range.first; it != range.second; ++it) todo.push_back(it->second);
@@ -353,6 +354,7 @@ bool GameWorld::newGame(const std::string& cellEdid, const std::string& questEdi
         log("partida nueva: no está la celda " + cellEdid + " o la misión " + questEdid);
         return false;
     }
+    ++loads_;
     setCell(player(), cell->formId);
     enterCell(cell->formId);
     rt_.newGame();
@@ -437,8 +439,8 @@ void GameWorld::enterCell(uint32_t cell) {
         if (RefState* s = ref(id); s && !s->placed && !here(*s)) x_.cellLeft[s->homeCell] = daysPassed();
     if (moving) before.insert(hereRefs_.begin(), hereRefs_.end());
     if (x_.guestCell != cell) x_.guestCell = 0;  // ha salido: ya no es un encerrado
-    arriving_ = !restoring_;
-    settleArrivals(world ? world : cell);
+    arriving_ = !restoring_ && !visiting_;
+    if (!visiting_) settleArrivals(world ? world : cell);
     hereRefs_.clear();
     scripted_.clear();
     actors_.clear();
@@ -464,7 +466,7 @@ void GameWorld::enterCell(uint32_t cell) {
             if (r->type == fourcc("REFR") || r->type == fourcc("ACHR") || r->type == fourcc("ACRE")) add(ref(r->formId));
     }
     // Los que a esta hora estarían en otra parte (o en otro punto) se van a su sitio antes de que se les vea
-    if (!restoring_ && !inCharGen_) {
+    if (!restoring_ && !inCharGen_ && !visiting_) {
         std::vector<uint32_t> fresh;
         for (uint32_t id : hereRefs_)
             if (!before.count(id)) fresh.push_back(id);
@@ -476,7 +478,7 @@ void GameWorld::enterCell(uint32_t cell) {
             v->erase(std::remove_if(v->begin(), v->end(), gone), v->end());
     }
     arriving_ = false;
-    if (oldLocks_ || (!restoring_ && !moving)) updateKeepers(true);
+    if (oldLocks_ || (!restoring_ && !moving && !visiting_)) updateKeepers(true);
     if (oldLocks_) freeTrappedPlayer();
     oldLocks_ = false;
     // Las que han llegado con MoveTo desde otra celda (o las de PlaceAtMe)
@@ -549,6 +551,12 @@ void GameWorld::syncView(const std::vector<uint32_t>& refs) {
             view_.moveRef(id, s.pos, s.rot);
         }
         if (s.open) view_.setOpenState(id, true, true);
+        if (auto h = x_.objectHealth.find(id); h != x_.objectHealth.end() && !s.actor) {  // roto, o a medias
+            const Destruction& d = destruction(s.base);
+            const int at = d.stageAt(h->second);
+            if (const int look = d.lookAt(h->second)) view_.setLook(id, look, 1e6f);
+            if (at >= 0) hooks_.combat->objectStage(id, s.pos, d.stages[size_t(at)].number, 0, 0), burning_.emplace(id, 0u);
+        }
         if (auto g = lateGroups_.find(id); g != lateGroups_.end() &&
             view_.animGroup(id, g->second.first, float(time_ - g->second.second)) >= 0)
             lateGroups_.erase(id);
@@ -671,6 +679,7 @@ void GameWorld::runTalks(float dt, uint32_t only) {
 void GameWorld::tick(float dt) {
     time_ += dt;
     runRadio(dt);
+    if (visiting_) return tickVisit(dt);
     if (!heldMenus_.empty() && !menuOpen() && !hookMenu_ && !conversation_) {
         MessageBox m = heldMenus_.front();
         heldMenus_.erase(heldMenus_.begin());
@@ -739,12 +748,12 @@ void GameWorld::tick(float dt) {
         }
     } else quiet_ = 0;
     runTriggers();
-    burnObjects(dt);
     if (menuOpen()) return;
     runPlayer(dt);
     if (hookMenu_) return;
     runSeats(dt);
     runPackages(dt);
+    burnObjects(dt);
     hooks_.combat->tick(dt);
     // GameMode de los objetos de la celda del jugador, cada fotograma
     std::vector<uint32_t> list = scripted_;
@@ -756,6 +765,27 @@ void GameWorld::tick(float dt) {
         if (!s->enabled && (x_.deleted.count(id) || isItem(id))) continue;
         rt_.runObjectScript(id, s->script, kBlockGameMode, 0, 0, dt);
     }
+}
+
+// De visita: el sitio donde se está, y nada más
+void GameWorld::tickVisit(float dt) {
+    if (menuOpen() || hookMenu_) return;
+    if (player().cell != enteredCell_ && cellReady_) enterCell(player().cell);
+    advanceHours(double(dt) * (scaleGlob_ ? rt_.getGlobal(scaleGlob_) : 30.0) / 3600.0);
+    if (cellReady_) hooks_.combat->tick(dt);
+}
+
+void GameWorld::visitMove(uint32_t space, const float pos[3], float yaw) {
+    const Record* r = esm_.byFormId(space);
+    if (!visiting_ || !r || (r->type != fourcc("WRLD") && r->type != fourcc("CELL"))) return;
+    RefState& p = player();
+    std::memcpy(p.pos, pos, sizeof(p.pos));
+    p.rot[2] = yaw;
+    if (r->type == fourcc("CELL")) setCell(p, space);
+    else p.world = space, p.cell = 0, fixPlayerCell();
+    if (!p.cell) return log("  visita: ahí no hay nada");
+    log("  visita: detrás del amigo, a " + cellName(p.cell));
+    view_.movePlayer(p.cell, cellName(p.cell), p.pos, yaw);
 }
 
 // ---------------------------------------------------------------- diálogo
@@ -1523,6 +1553,7 @@ bool GameWorld::hasActivate(uint32_t id) {
 bool GameWorld::activate(uint32_t id) {
     RefState* s = ref(id);
     if (!s || !s->enabled) return false;
+    if (visiting_) return visitActivate(id);
     if (s->inaccessible || s->parentOnly) return true;  // no es cosa del jugador: no pasa nada
     const Because why(*this, "botón A");
     if (hasActivate(id) && !activating_.count(id)) {
@@ -1532,9 +1563,10 @@ bool GameWorld::activate(uint32_t id) {
         return true;
     }
     if (s->actor && id != QuestRuntime::kPlayerRef) {
-        // Delitos (world_crime.cpp): las ventajas que dan otra opción, y agachado, robarle del bolsillo
+        // Delitos (world_crime.cpp): las ventajas que dan otra opción, y agachado, robarle del bolsillo (a un
+        // compañero no: con él se habla y se intercambia)
         if (!plainActivate_ && crimeListener && crimeListener->activateChoice(id)) return true;
-        if (!plainActivate_ && crimeListener && sneaking_ && !isDead(id) && !isCreature(id) && !hooks_.combat->isInCombat(id) &&
+        if (!plainActivate_ && crimeListener && sneaking_ && !isDead(id) && !isCreature(id) && !isTeammate(id) && !hooks_.combat->isInCombat(id) &&
             crimeListener->pickpocket(id)) {
             openHookMenu(GameMenu::kContainer, int(id), refName(id), "");
             return true;
@@ -1710,6 +1742,7 @@ void GameWorld::setOpen(uint32_t id, bool open) {
     RefState* s = ref(id);
     if (!s || s->open == open) return;
     s->open = open;
+    if (trade && !visiting_ && !s->teleport && s->baseType == fourcc("DOOR")) trade->doorChanged(id, open);
     log("  " + name(id) + (open ? " se abre" : " se cierra"));
     if (here(*s)) view_.setOpenState(id, open, false);
 }
@@ -2109,6 +2142,7 @@ uint32_t GameWorld::doorBetween(uint32_t start, uint32_t goal, const float from[
 }
 
 bool GameWorld::useTeleportDoor(uint32_t door) {
+    if (visiting_) return true;  // se va detrás del amigo
     RefState* s = ref(door);
     if (!s || !s->teleport || !s->enabled || s->inaccessible) return false;
     if (hasActivate(door) && !activating_.count(door)) {

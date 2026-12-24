@@ -16,11 +16,15 @@ target_link_libraries(f3quest PRIVATE f3data f3audio native_app_glue openxr_load
 if(F3_COMMIT)
     set_source_files_properties(main.cpp PROPERTIES COMPILE_DEFINITIONS "F3_COMMIT=\"${F3_COMMIT}\";F3_VERSION=\"${F3_VERSION}\"")
 endif()
+# Servidor de salas del cooperativo por internet (servidor/direccion.txt). Vacío: solo la red local
+target_compile_definitions(f3quest PRIVATE F3_RELAY="${F3_RELAY}")
 # ANativeActivity_onCreate tiene que quedar exportada aunque nadie la llame desde C
 target_link_options(f3quest PRIVATE -u ANativeActivity_onCreate)
 
 # Exteriores (terreno, celdas alrededor del jugador)
 target_sources(f3quest PRIVATE exterior_gl.cpp fx_gl.cpp)
+# SpaceWarp: profundidad y movimiento para que las gafas calculen la mitad de los fotogramas
+target_sources(f3quest PRIVATE space_warp.cpp)
 
 # Combate en las gafas (fogonazos, impactos, destello rojo, sonidos y vibración del combate)
 target_sources(f3quest PRIVATE combat_vr.cpp)
@@ -37,7 +41,7 @@ target_link_libraries(f3quest PRIVATE ff_avformat ff_avcodec ff_avutil)
 # Editor de cara (ShowRaceMenu) con la vista previa de la cabeza
 target_sources(f3quest PRIVATE race_menu.cpp)
 # Cooperativo, fase 1: el otro jugador
-target_sources(f3quest PRIVATE remote_player.cpp)
+target_sources(f3quest PRIVATE remote_player.cpp relay_android.cpp)
 # Brújula del visor
 target_sources(f3quest PRIVATE compass_vr.cpp)
 # Gestos de la cara (parpadeo, mirada, labios con la voz)

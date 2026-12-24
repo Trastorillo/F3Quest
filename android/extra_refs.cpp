@@ -158,10 +158,22 @@ bool ExtraRefs::enableRef(uint32_t ref, bool on) {
     int i = 0;
     f3::Placement* p = find(ref, &b, &i);
     if (!p) return false;
-    p->hidden = p->disabled = !on;
-    if (p->actor) b->collision.setActors(b->scene);
-    else b->collision.setEnabled(i, on);
+    f3::showObject(b->scene, b->collision, i, on);
     return true;
+}
+
+bool ExtraRefs::setLook(uint32_t ref, int look, float since) {
+    Batch* b = nullptr;
+    int i = 0;
+    if (!find(ref, &b, &i)) return false;
+    f3::setObjectLook(b->scene, b->collision, b->anim, i, look, since);
+    return true;
+}
+
+const std::vector<f3::NifXform>* ExtraRefs::deltas(const f3::CellScene* scene, int placement) const {
+    for (const auto& b : batches_)
+        if (&b->scene == scene) return b->anim.shapeDeltas(placement);
+    return nullptr;
 }
 
 bool ExtraRefs::openRef(uint32_t ref, bool open, bool instant) {

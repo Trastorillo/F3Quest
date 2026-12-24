@@ -1,6 +1,13 @@
-// Cooperativo, fase 1: pruebas de la red en el PC, sin gafas.
-//   red prueba                      paquetes, movimiento con una wifi mala simulada y dos enlaces de verdad en este PC
-//   red amigo [ip|-] [segundos]     hace de amigo: se une a las gafas de la red, anda en círculo a su lado y saluda
+// Cooperativo, sala de prueba: la red en el PC, sin gafas.
+//   red prueba                      paquetes, movimiento con una wifi mala simulada, y anfitrión e invitado de verdad en este
+//                                   PC (no avisa a la red de casa)
+//   red amigo invitado [ip|-] [segundos]
+//                                   se une a unas gafas que hacen de anfitrión: va a su celda, anda en círculo y saluda
+//   red amigo anfitrion <ip|-> <segundos> <Data> <celda> [celda...]
+//                                   unas gafas de invitado vienen a su celda; con varias, cambia de una a otra cada 40 s
+//                                   (ip: solo a esa dirección, sin avisar a toda la red; -: a toda la red)
+//   red baliza ...                  la baliza de ayuda (f3baliza.cpp)
+//   red visita ...                  viajar a la partida del amigo (f3visita.cpp)
 //   red foto <Data> <salida>        cómo se ve al otro (salida_*.png), con la postura pasada por los paquetes
 //   red hueco <Data> <celda>...     dónde se aparta el segundo jugador al empezar en el mismo punto
 //   red coste <Data>                lo que cuesta posar al otro en cada fotograma
@@ -17,7 +24,10 @@
 
 #include "data/dds.h"
 #include "data/game_files.h"
+#include "net/follow.h"
+#include "net/deal.h"
 #include "net/link.h"
+#include "net/seal.h"
 #include "preview.h"
 #include "world/actor.h"
 #include "world/cell.h"
@@ -28,6 +38,9 @@ using namespace f3;
 using namespace f3net;
 
 bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);
+int balizaCommand(int argc, char** argv);
+int visitaCommand(int argc, char** argv);
+int internetCommand(int argc, char** argv);
 
 namespace {
 
@@ -130,7 +143,7 @@ void testPackets() {
     check(unpack(longer.data(), longer.size()).kind == Kind::kBad, "si sobra algo se tira");
     long wild = 0, kept = 0;
     for (int i = 0; i < 400000; ++i) {
-        auto d = i % 3 ? good : packHello(5, {1, 2, 3, 4, 5, "0.8"});
+        auto d = i % 3 ? good : packHello(5, {Role::kGuest, 1, 2, 3, 4, 5, "0.8"});
         for (int n = 1 + int(rng() % 6); n--;) d[4 + rng() % (d.size() - 4)] = uint8_t(rng());
         if (i % 7 == 0) d.resize(rng() % 300, uint8_t(rng()));
         const Packet k = unpack(d.data(), d.size());
@@ -143,9 +156,9 @@ void testPackets() {
     check(wild == 0 && kept > 0, "400.000 paquetes estropeados: ninguno trae números imposibles");
 }
 
-struct Net { const char* name; double delay, jitter, loss, copies; };
+struct Wifi { const char* name; double delay, jitter, loss, copies; };
 
-void testMotion(const Net& net) {
+void testMotion(const Wifi& net) {
     // El otro anda en círculo (y a veces se para) con la wifi simulada; se compara lo que se pinta con lo que hizo
     std::mt19937 rng(3);
     std::uniform_real_distribution<double> u(0, 1);
@@ -193,11 +206,16 @@ void testMotion(const Net& net) {
     check(sum / double(n) < 4 && worst < 45 && step < 1500, line);
 }
 
+// Unas gafas de mentira: el enlace y, si es invitado, ir a la celda del anfitrión (con una carga que tarda)
 struct Node {
     Link link;
     Pose pose;
     bool on = true;
     std::string said;
+    Follow follow;
+    uint32_t loadingPlace = 0, broken = 0;  // broken: una celda que no se puede cargar
+    double loadedAt = 0;
+    int loads = 0, besides = 0, ticks = 0;
     bool open(const Link::Config& c) {
         link.log = [this](const std::string& s) { said += s + "\n"; };
         std::string err;
@@ -205,7 +223,24 @@ struct Node {
         if (!ok) std::printf("  no se abre: %s\n", err.c_str());
         return ok;
     }
-    void tick() { if (on) link.update(seconds(), &pose); }
+    void tick() {
+        if (!on) return;
+        ++ticks;
+        const double now = seconds();
+        link.update(now, pose.place ? &pose : nullptr);
+        if (link.role() == Role::kHost) return;
+        if (loadingPlace && now >= loadedAt) pose.place = loadingPlace == broken ? 0 : loadingPlace, loadingPlace = 0;
+        Pose h;
+        const bool here = link.friendPose(now, h);
+        switch (follow.update(now, here ? &h : nullptr, link.friendId(), pose.place, loadingPlace != 0)) {
+            case Follow::Do::kLoad: ++loads, loadingPlace = h.place, loadedAt = now + 0.3, pose.place = 0; break;
+            case Follow::Do::kBeside: ++besides, pose.eye[0] = h.eye[0] + 90, pose.eye[1] = h.eye[1]; break;
+            default: break;
+        }
+    }
+    bool with(const Node& host) const {
+        return link.state() == Link::State::kLinked && pose.place == host.pose.place && !loadingPlace && std::fabs(pose.eye[0] - host.pose.eye[0] - 90) < 1;
+    }
 };
 
 template <class F> bool until(double limit, F done, std::initializer_list<Node*> nodes) {
@@ -216,120 +251,406 @@ template <class F> bool until(double limit, F done, std::initializer_list<Node*>
     }
     return done();
 }
+void run(double time, std::initializer_list<Node*> nodes) { until(time, [] { return false; }, nodes); }
+
+constexpr uint32_t kA = 0x1111, kB = 0x2222, kC = 0x3333;
+
+Link::Config config(Role role, uint16_t to) {
+    Link::Config c;
+    c.role = role, c.version = "prueba", c.data = 77, c.port = 0, c.broadcast = false;
+    if (to) c.address = "127.0.0.1:" + std::to_string(to);
+    return c;
+}
+
+Pose standing(float x, uint32_t place) {
+    const float at[3] = {x, 20, 30};
+    Pose p = person(at, 0);
+    p.place = place;
+    return p;
+}
 
 void testLinks() {
-    std::puts("Dos enlaces de verdad en este PC");
-    const float at[3] = {10, 20, 30}, bt[3] = {500, 20, 30};
-    Node a, b;
-    a.pose = person(at, 0), b.pose = person(bt, 1);
-    Link::Config c;
-    c.version = "prueba", c.data = 77, c.port = 0, c.broadcast = false;
-    if (!a.open(c)) { check(false, "abrir la red"); return; }
-    const std::string home = "127.0.0.1:" + std::to_string(a.link.port());
-    c.address = home;
-    if (!b.open(c)) { check(false, "abrir la red"); return; }
-    const auto linked = [&] { return a.link.state() == Link::State::kLinked && b.link.state() == Link::State::kLinked; };
+    std::puts("Anfitrión e invitado de verdad en este PC");
+    using State = Link::State;
+    Node host, guest;
+    host.pose = standing(1000, kA);
+    // El invitado entra primero y espera: sin celda, sin moverse
+    if (!guest.open(config(Role::kGuest, 0))) { check(false, "abrir la red"); return; }
+    run(1.5, {&guest});
+    check(guest.link.state() == State::kSearching && !guest.loads && !guest.pose.place, "el invitado llega antes: espera sin cargar nada");
+    if (!host.open(config(Role::kHost, guest.link.port()))) { check(false, "abrir la red"); return; }
     const double t0 = seconds();
-    const bool met = until(4, linked, {&a, &b});
-    check(met, "se encuentran y se ven (" + std::to_string(int((seconds() - t0) * 1000)) + " ms)");
-    until(2.5, [] { return false; }, {&a, &b});
+    const auto together = [&] { return guest.with(host) && host.link.state() == State::kLinked; };
+    const bool met = until(4, together, {&host, &guest});
+    check(met && guest.loads == 1 && guest.besides == 1, "llega el anfitrión: el invitado carga su celda y aparece a su lado (" + std::to_string(int((seconds() - t0) * 1000)) + " ms, 300 de la carga)");
+    const int ticks0 = host.ticks;
+    run(2.5, {&host, &guest});
+    const int ticks = host.ticks - ticks0;
     Pose p;
-    check(a.link.friendPose(seconds(), p) && std::fabs(p.eye[0] - 500) < 0.1f, "la postura del otro llega bien");
-    check(a.link.second() != b.link.second(), "solo uno de los dos se aparta al empezar");
-    const Link::Stats s = a.link.stats();
+    check(host.link.friendPose(seconds(), p) && std::fabs(p.eye[0] - 1090) < 0.1f && p.place == kA, "el anfitrión ve al invitado en su sitio");
+    const Link::Stats s = guest.link.stats();
     char line[160];
-    std::snprintf(line, sizeof line, "%u posturas en 2,5 s, %u perdidas; ida y vuelta %.0f ms", s.poses, s.missed, a.link.rttMs());
-    check(s.poses >= 60 && s.poses <= 90 && a.link.rttMs() >= 0 && a.link.rttMs() < 50, line);
-    b.on = false;
-    check(until(3, [&] { return a.link.state() == Link::State::kSilent; }, {&a, &b}), "el otro se quita las gafas: se nota");
-    check(a.link.friendPose(seconds(), p), "y sigue a la vista, quieto");
-    check(until(4, [&] { return !a.link.friendPose(seconds(), p); }, {&a, &b}), "a los 5 s deja de verse");
-    b.on = true;
-    check(until(3, linked, {&a, &b}), "se las pone: vuelve solo");
-    // Un tercero no se mete
-    Node third;
-    third.pose = person(at, 0);
-    third.open(c);
-    until(1.5, [] { return false; }, {&a, &b, &third});
-    check(linked() && third.link.state() == Link::State::kSearching, "un tercero no se cuela");
-    third.link.close();
-    b.link.close();
-    check(until(1, [&] { return a.link.state() == Link::State::kSearching; }, {&a}), "al irse, se despide");
-    check(b.open(c) && until(4, linked, {&a, &b}), "vuelve a abrir la app: se encuentran otra vez");
-    b.link.close();
-    // Se cierra de golpe (sin despedirse) y vuelve: es otro número
-    Node crash;
-    crash.pose = person(bt, 1);
-    crash.open(c);
-    until(4, [&] { return a.link.state() == Link::State::kLinked; }, {&a, &crash});
-    crash.on = false;
-    Node back;
-    back.pose = person(bt, 1);
-    back.open(c);
-    check(until(6, [&] { return a.link.state() == Link::State::kLinked && back.link.state() == Link::State::kLinked; }, {&a, &back}), "se le cierra la app de golpe y vuelve a entrar");
-    back.link.close();
-    crash.link.close();
-    until(1, [&] { return a.link.state() == Link::State::kSearching; }, {&a});
+    std::snprintf(line, sizeof line, "%u posturas, %u perdidas; ida y vuelta %.0f ms (%d vueltas del programa en 2,5 s)", s.poses, s.missed, guest.link.rttMs(), ticks);
+    // Con el PC ocupado el programa da menos vueltas: no puede enviar más posturas que vueltas, ni contestar antes
+    check(int(s.poses) >= std::min(75, ticks) * 9 / 10 && s.poses <= 110 && !s.missed && guest.link.rttMs() >= 0 && guest.link.rttMs() < 20 + 2 * 2500.0f / float(std::max(1, ticks)), line);
+    // Cambia de celda; y otra vez mientras el invitado carga
+    host.pose = standing(-4000, kB);
+    check(until(3, together, {&host, &guest}) && guest.loads == 2 && guest.besides == 2, "el anfitrión cambia de celda: el invitado le sigue");
+    host.pose = standing(50, kC);
+    run(0.25, {&host, &guest});
+    host.pose = standing(700, kA);
+    check(until(4, together, {&host, &guest}) && guest.pose.place == kA, "cambia dos veces seguidas: acaba con él");
+    // Andar no arrastra al invitado
+    const int moves = guest.loads + guest.besides;
+    host.pose = standing(900, kA);
+    run(0.7, {&host, &guest});
+    check(guest.loads + guest.besides == moves && std::fabs(guest.pose.eye[0] - 790) < 1, "si el anfitrión anda por su celda, el invitado se queda donde quiera");
+    // Un tercero no se mete, de ningún papel
+    Node third, boss;
+    third.pose = standing(0, 0), boss.pose = standing(0, kB);
+    third.open(config(Role::kGuest, host.link.port()));
+    boss.open(config(Role::kHost, guest.link.port()));
+    run(2.2, {&host, &guest, &third, &boss});
+    check(host.link.state() == State::kLinked && guest.link.state() == State::kLinked && guest.pose.place == kA && guest.loads + guest.besides == moves, "un tercero no molesta a los dos que ya están");
+    check(third.link.state() == State::kBusy && !third.loads && boss.link.state() == State::kBusy, "y se le dice que ya están con otro");
+    third.link.close(), boss.link.close();
+    // Un corte de la wifi: ninguno de los dos oye al otro
+    guest.on = false;
+    run(1, {&host});
+    host.on = false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+    host.on = guest.on = true;
+    until(0.5, [&] { return false; }, {&host, &guest});
+    check(until(4, [&] { return host.link.state() == State::kLinked && guest.link.state() == State::kLinked; }, {&host, &guest}) && guest.loads + guest.besides == moves, "tras un corte vuelven solos, cada uno donde estaba");
+    // Se le cierra la app al anfitrión y vuelve a entrar en la misma celda, por la puerta
+    host.on = false;
+    Node host2;
+    host2.pose = standing(3000, kA);
+    host2.open(config(Role::kHost, guest.link.port()));
+    check(until(6, [&] { return guest.with(host2) && host2.link.state() == State::kLinked; }, {&host2, &guest}) && guest.loads == moves - guest.besides + 1, "al anfitrión se le cierra la app y vuelve: el invitado va a su lado sin cargar otra vez");
+    // Y al invitado
+    guest.on = false;
+    Node guest2;
+    guest2.open(config(Role::kGuest, host2.link.port()));
+    check(until(6, [&] { return guest2.with(host2) && host2.link.state() == State::kLinked; }, {&host2, &guest2}) && guest2.loads == 1, "al invitado se le cierra la app y vuelve: carga la celda y va a su lado");
+    guest2.on = false;
+    check(until(3, [&] { return host2.link.state() == State::kSilent; }, {&host2}), "si uno se quita las gafas, el otro lo nota");
+    check(host2.link.friendPose(seconds(), p), "y le sigue viendo, quieto");
+    check(until(4, [&] { return !host2.link.friendPose(seconds(), p); }, {&host2}), "a los 5 s deja de verle");
+    guest2.on = true;
+    until(3, [&] { return host2.link.state() == State::kLinked; }, {&host2, &guest2});
+    guest2.link.close();
+    check(until(1, [&] { return host2.link.state() == State::kSearching; }, {&host2}), "al salir, se despide");
+}
+
+// Los ejemplos de la norma (RFC 8439, 2.8.2), y que no cuele nada cambiado
+void testSeal() {
+    std::puts("Cifrado");
+    auto hex = [](const std::string& s) {
+        std::vector<uint8_t> v;
+        for (size_t i = 0; i + 1 < s.size(); i += 2) v.push_back(uint8_t(std::stoi(s.substr(i, 2), nullptr, 16)));
+        return v;
+    };
+    Key key{};
+    for (size_t i = 0; i < 32; ++i) key[i] = uint8_t(0x80 + i);
+    const Nonce nonce = {7, 0, 0, 0, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47};
+    const std::vector<uint8_t> head = hex("50515253c0c1c2c3c4c5c6c7");
+    const std::string text = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+    const std::vector<uint8_t> plain(text.begin(), text.end());
+    const std::vector<uint8_t> want = hex(
+        "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b36"
+        "92ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691");
+    std::vector<uint8_t> got = seal(key, nonce, head, plain), back;
+    check(got == want, "igual que el ejemplo de la norma");
+    check(unseal(key, nonce, head, got.data(), got.size(), back) && back == plain, "y se descifra");
+    bool no = true;
+    for (size_t i = 0; i < got.size(); ++i) got[i] ^= 1, no = no && !unseal(key, nonce, head, got.data(), got.size(), back), got[i] ^= 1;
+    std::vector<uint8_t> head2 = head;
+    head2[0] ^= 1;
+    Key other = key;
+    other[31] ^= 1;
+    no = no && !unseal(key, nonce, head2, got.data(), got.size(), back) && !unseal(other, nonce, head, got.data(), got.size(), back) && !unseal(key, nonce, head, got.data(), 15, back);
+    check(no, "con un bit cambiado en cualquier sitio, no vale");
+    std::mt19937 rng(3);
+    bool all = true;
+    for (size_t n = 0; n < 1300; ++n) {
+        std::vector<uint8_t> p(n);
+        for (uint8_t& b : p) b = uint8_t(n % 3 ? rng() : 255);
+        const auto s = seal(key, nonce, {}, p);
+        all = all && unseal(key, nonce, {}, s.data(), s.size(), back) && back == p;
+    }
+    check(all, "de 0 a 1.300 bytes, va y vuelve");
+}
+
+void testRefusals() {
+    std::puts("Los que no se unen");
+    using State = Link::State;
+    for (const Role role : {Role::kHost, Role::kGuest}) {
+        Node a, b;
+        a.pose = standing(0, kA), b.pose = standing(500, kB);
+        a.open(config(role, 0)), b.open(config(role, a.link.port()));
+        const bool both = until(3, [&] { return a.link.state() == State::kSameRole && b.link.state() == State::kSameRole; }, {&a, &b});
+        run(2.5, {&a, &b});
+        check(both && a.link.state() == State::kSameRole && b.link.state() == State::kSameRole && !a.link.friendId() && !b.link.friendId() && !a.loads && !b.loads,
+              role == Role::kHost ? "dos anfitriones no se unen, y los dos lo saben" : "dos invitados no se unen, y los dos lo saben");
+        // Uno sale y entra con el otro papel
+        b.link.close();
+        Node c;
+        c.pose = standing(500, role == Role::kHost ? 0 : kB);
+        c.open(config(role == Role::kHost ? Role::kGuest : Role::kHost, a.link.port()));
+        Node &h = role == Role::kHost ? a : c, &g = role == Role::kHost ? c : a;
+        g.pose.place = 0;
+        check(until(4, [&] { return g.with(h); }, {&a, &c}), "uno vuelve con el otro papel: se unen");
+    }
+    Node a, b;
+    a.pose = standing(0, kA);
+    a.open(config(Role::kHost, 0));
+    Link::Config c = config(Role::kGuest, a.link.port());
     c.data = 78;
-    Node other;
-    other.open(c);
-    check(until(3, [&] { return a.link.state() == Link::State::kData && other.link.state() == Link::State::kData; }, {&a, &other}), "con otros datos del juego no se entra, y los dos lo saben");
-    other.link.close();
+    b.open(c);
+    check(until(3, [&] { return a.link.state() == State::kData && b.link.state() == State::kData; }, {&a, &b}), "con otros datos del juego no se entra, y los dos lo saben");
+    b.link.close();
+    // La celda del anfitrión no se puede cargar: no se queda intentándolo sin parar
+    Node g;
+    g.broken = kA;
+    g.open(config(Role::kGuest, a.link.port()));
+    until(3, [&] { return g.loads > 0; }, {&a, &g});
+    run(1.5, {&a, &g});
+    Pose h;
+    check(g.loads == 1 && g.link.friendPose(seconds(), h) && g.follow.failed(&h, g.pose.place, false), "una celda que no se puede cargar: se dice y se espera antes de repetir");
+    a.pose = standing(0, kB);
+    check(until(3, [&] { return g.with(a); }, {&a, &g}), "y si el anfitrión va a otra, le sigue");
+    // Uno de la versión 1 del protocolo (la primera sala de prueba): se le dice que no casa, y él lo dice también
+    Hello old;
+    auto packet = packHello(9, old);
+    packet[3] = 1;
+    const Packet k = unpack(packet.data(), packet.size());
+    check(k.kind == Kind::kHello && k.protocol == 1 && k.from == 9, "a la versión anterior se la reconoce");
     std::string err;
     c.address = "casa";
-    const bool opened = other.link.open(c, &err);
+    const bool opened = b.link.open(c, &err);
     check(!opened, "una dirección mal escrita se dice: " + err);
 }
 
-int fakeFriend(const std::string& ip, double howLong) {
+// El mundo del anfitrión, a trozos, por una red que pierde, repite y retrasa paquetes: un puente entre los dos
+void testWorld() {
+    std::puts("Pasar el mundo");
+    for (const double loss : {0.0, 0.05, 0.25}) {
+        Link host, guest;
+        Udp in, out;  // in: a donde llama el invitado; out: con quien habla el anfitrión
+        Link::Config h, g;
+        h.role = Role::kHost, h.port = 0, h.broadcast = false, h.name = "Alice";
+        g.role = Role::kGuest, g.port = 0, g.broadcast = false, g.name = "Bob";
+        if (!host.open(h, nullptr) || !in.open(0, nullptr) || !out.open(0, nullptr)) return check(false, "no hay red");
+        g.address = "127.0.0.1:" + std::to_string(in.port());
+        if (!guest.open(g, nullptr)) return check(false, "no hay red");
+        Address toHost, toGuest;
+        Address::parse("127.0.0.1:" + std::to_string(host.port()), toHost);
+        std::mt19937 rng(5);
+        std::uniform_real_distribution<double> u(0, 1);
+        struct Fly { double at; bool up; std::vector<uint8_t> data; };
+        std::vector<Fly> fly;
+        std::vector<uint8_t> world(300000), got;
+        for (uint8_t& b : world) b = uint8_t(rng());
+        guest.askWorld();
+        bool waited = false, early = false;
+        double given = 0, done = 0, now = 100;
+        // Y a la vez, recados en los dos sentidos: 300 de cada uno
+        std::vector<uint8_t> heard[2];
+        int told = 0;
+        auto all = [&] { return heard[0].size() >= 300 && heard[1].size() >= 300 && host.allHeard() && guest.allHeard(); };
+        for (; now < 130 && !(done && all()); now += 0.014) {  // a 72 vueltas por segundo
+            host.update(now, nullptr), guest.update(now, nullptr);
+            for (; host.friendId() && guest.friendId() && told < 300 && told < (now - 100) * 60; ++told) host.post({uint8_t(told)}), guest.post({uint8_t(told + 1)});
+            for (const auto& m : guest.takeMail()) heard[0].push_back(m[0]);
+            for (const auto& m : host.takeMail()) heard[1].push_back(uint8_t(m[0] - 1));
+            waited = waited || guest.toldToWait();
+            early = early || (!given && guest.worldProgress() > 0);
+            if (!given && waited && now > 101.5 && host.worldAsked()) given = now, host.giveWorld(world);
+            if (!done && guest.takeWorld(got)) done = now;
+            for (Udp* s : {&in, &out}) {
+                uint8_t buf[kMaxPacket + 1];
+                size_t n = 0;
+                Address from;
+                int e = 0;
+                for (Udp::Got r; (r = s->receive(buf, sizeof buf, n, from, &e)) != Udp::Got::kNothing && r != Udp::Got::kBroken;) {
+                    if (r == Udp::Got::kSkip) continue;
+                    if (s == &in) toGuest = from;
+                    for (int k = u(rng) < 0.05 ? 2 : 1; k > 0; --k)
+                        if (u(rng) >= loss) fly.push_back({now + 0.003 + 0.02 * u(rng) * u(rng), s == &in, {buf, buf + n}});
+                }
+            }
+            for (size_t i = 0; i < fly.size();) {
+                if (fly[i].at > now) { ++i; continue; }
+                if (fly[i].up) out.send(toHost, fly[i].data);
+                else in.send(toGuest, fly[i].data);
+                fly.erase(fly.begin() + long(i));
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        char line[200];
+        std::snprintf(line, sizeof line, "perdiendo el %.0f %%: 300 kB enteros en %.1f s", loss * 100, done - given);
+        check(done && got == world && waited && !early && done - given < 12 && guest.friendName() == "Alice" && host.friendName() == "Bob", line);
+        check(!host.worldAsked() && !guest.takeWorld(got), "se da una vez");
+        bool order = heard[0].size() == 300 && heard[0] == heard[1];
+        for (size_t i = 0; order && i < 300; ++i) order = heard[0][i] == uint8_t(i);
+        check(order, "y 300 recados de cada uno, una vez y en orden");
+        host.post({1, 2, 3});
+        host.update(now, nullptr);
+        host.close();
+        check(host.takeUnheard() == std::vector<std::vector<uint8_t>>{{1, 2, 3}} && host.takeUnheard().empty(), "al irse, sabe cuál se quedó sin llegar");
+    }
+    {
+        Deal d;
+        d.what = Deal::What::kInside, d.ref = 0x1234, d.more = true;
+        for (size_t i = 0; i < kMaxDealItems; ++i) d.items.push_back({uint32_t(i + 1), int(i) + 5, 0.5f});
+        const auto whole = packDeal(d);
+        Deal back, bad;
+        check(whole.size() <= kPiece && unpackDeal(whole, back) && back.items.size() == kMaxDealItems && back.items[7].count == 12 && back.more && back.ref == 0x1234, "un contenedor con " + std::to_string(kMaxDealItems) + " cosas cabe en un recado");
+        bool no = true;
+        for (size_t n = 0; n < whole.size(); ++n) no = no && !unpackDeal({whole.begin(), whole.begin() + long(n)}, bad);
+        Deal none = d, many = d;
+        none.what = Deal::What::kTake, none.items.clear();
+        many.items.assign(1, {5, kMaxGoods + 1, 1});
+        check(no && !unpackDeal(packDeal(none), bad) && !unpackDeal(packDeal(many), bad), "cortado, sin decir qué, o con una cantidad imposible, no vale");
+    }
+    // Lo que no puede ser, se tira
+    const std::vector<uint8_t> bytes(kPiece, 7);
+    auto piece = packPiece(5, 9, 3, bytes.data(), bytes.size());
+    const bool whole = unpack(piece.data(), piece.size()).world.bytes == bytes;
+    piece.push_back(1);
+    check(whole && unpack(piece.data(), piece.size()).kind == Kind::kBad && unpack(piece.data(), 9).kind == Kind::kBad, "un trozo vuelve entero; más largo de la cuenta o cortado, no vale");
+    const auto huge = packWorld(5, 9, kMaxWorld + 1), empty = packWorld(5, 9, 0), later = packWorld(5, 0, 0);
+    check(unpack(huge.data(), huge.size()).kind == Kind::kBad && unpack(empty.data(), empty.size()).kind == Kind::kBad && unpack(later.data(), later.size()).kind == Kind::kWorld, "ni un mundo sin fin, ni uno vacío");
+}
+
+// Lo del amigo falso que no depende del papel
+struct Fake {
     Link link;
-    link.log = [](const std::string& s) { std::printf("%s\n", s.c_str()); std::fflush(stdout); };
-    Link::Config c;
-    c.version = "f3info", c.address = ip == "-" ? "" : ip;
-    std::string err;
-    if (!link.open(c, &err)) { std::printf("%s\n", err.c_str()); return 1; }
-    std::printf("este PC: %s, puerto %u. Buscando unas gafas en Tests > Co-op test...\n", link.myAddress().c_str(), link.port());
-    std::fflush(stdout);
+    double said = 0;
+    bool open(Role role, const std::string& ip) {
+        link.log = [](const std::string& s) { std::printf("%s\n", s.c_str()); std::fflush(stdout); };
+        Link::Config c;
+        c.role = role, c.version = "f3info", c.address = ip == "-" ? "" : ip, c.broadcast = ip == "-";
+        std::string err;
+        if (!link.open(c, &err)) { std::printf("%s\n", err.c_str()); return false; }
+        std::printf("este PC: %s, puerto %u, de %s\n", link.myAddress().c_str(), link.port(), role == Role::kHost ? "anfitrión" : "invitado");
+        std::fflush(stdout);
+        return true;
+    }
+    void note(double now) {
+        if (now - said < 5) return;
+        said = now;
+        const Link::Stats s = link.stats();
+        static const char* const names[] = {"sin red", "buscando", "juntos", "callado", "otra versión", "otros datos", "mismo papel", "ya está con otro"};
+        std::printf("%s: %u posturas, %u perdidas, ida y vuelta %.0f ms, enviados %.1f kB, recibidos %.1f kB\n", names[int(link.state())], s.poses, s.missed,
+                    link.rttMs(), double(s.sentBytes) / 1000, double(s.receivedBytes) / 1000);
+        std::fflush(stdout);
+    }
+};
+
+// Un rato anda en círculo alrededor de center y otro se para a saludar mirando al otro (nullptr: al frente)
+Pose stroll(const float center[3], float radius, double t, const Pose* theirs) {
+    const double turn = std::fmod(t, 12.0);
+    const bool walks = turn < 8;
+    const double speed = 99.0 / radius, angle = (std::floor(t / 12) * 8 + std::min(turn, 8.0)) * speed;
+    const float at[3] = {center[0] + float(radius * std::cos(angle)), center[1] + float(radius * std::sin(angle)), center[2]};
+    float hands[2][3] = {{-16, 12, -40}, {16, 12, -40}};
+    float yaw = float(angle);  // hacia donde anda
+    if (walks) hands[0][1] += float(8 * std::sin(t * 6)), hands[1][1] -= float(8 * std::sin(t * 6));
+    else {
+        if (theirs) yaw = std::atan2(-(theirs->eye[0] - at[0]), theirs->eye[1] - at[1]);
+        hands[1][0] = 20 + float(7 * std::sin(t * 8)), hands[1][1] = 14, hands[1][2] = 4;
+    }
+    Pose p = person(at, yaw, walks ? 0 : float(0.25 * std::sin(t * 3)), 0, hands, !walks);
+    if (walks) p.vel[0] = float(-99 * std::sin(angle)), p.vel[1] = float(99 * std::cos(angle));
+    return p;
+}
+
+int fakeGuest(const std::string& ip, double howLong) {
+    Fake f;
+    if (!f.open(Role::kGuest, ip)) return 1;
+    std::puts("Buscando unas gafas en Tests > Co-op test: host...");
+    Follow follow;
     float center[3] = {0, 0, 0};
-    bool placed = false;
-    double from = 0, said = 0;
+    uint32_t place = 0, going = 0;
+    double from = 0, arrives = 0;
     Pose mine;
-    for (const double end = seconds() + howLong; seconds() < end;) {
+    for (const double end = seconds() + howLong; seconds() < end; std::this_thread::sleep_for(std::chrono::milliseconds(8))) {
         const double now = seconds();
-        Pose theirs;
-        if (link.friendPose(now, theirs) && theirs.place) {
-            if (!placed || theirs.place != mine.place) {
-                // Alrededor de donde está ahora quien lleva las gafas
-                center[0] = theirs.eye[0], center[1] = theirs.eye[1], center[2] = theirs.feetZ;
-                placed = true, from = now;
-            }
-            // Un rato anda en círculo y otro se para a saludar mirando al jugador
-            const double t = now - from, turn = std::fmod(t, 12.0);
-            const bool walks = turn < 8;
-            const double angle = (std::floor(t / 12) * 8 + std::min(turn, 8.0)) * 0.9;
-            const float at[3] = {center[0] + float(110 * std::cos(angle)), center[1] + float(110 * std::sin(angle)), center[2]};
-            float hands[2][3] = {{-16, 12, -40}, {16, 12, -40}};
-            float yaw = float(angle);  // hacia donde anda
-            if (walks) hands[0][1] += float(8 * std::sin(t * 6)), hands[1][1] -= float(8 * std::sin(t * 6));
-            else {
-                yaw = std::atan2(-(theirs.eye[0] - at[0]), theirs.eye[1] - at[1]);
-                hands[1][0] = 20 + float(7 * std::sin(t * 8)), hands[1][1] = 14, hands[1][2] = 4;
-            }
-            mine = person(at, yaw, walks ? 0 : float(0.25 * std::sin(t * 3)), 0, hands, !walks);
-            mine.place = theirs.place;
-            if (walks) mine.vel[0] = float(-99 * std::sin(angle)), mine.vel[1] = float(99 * std::cos(angle));
+        Pose h;
+        const bool here = f.link.friendPose(now, h);
+        if (going && now >= arrives) place = going, going = 0;
+        switch (follow.update(now, here ? &h : nullptr, f.link.friendId(), place, going != 0)) {
+            case Follow::Do::kLoad:
+                going = h.place, arrives = now + 2, place = 0;  // lo que tardaría en cargar
+                std::printf("el anfitrión está en %08X: allá va\n", h.place);
+                break;
+            case Follow::Do::kBeside:
+                center[0] = h.eye[0], center[1] = h.eye[1], center[2] = h.feetZ, from = now;
+                std::puts("a su lado");
+                break;
+            default: break;
         }
-        link.update(now, placed ? &mine : nullptr);
-        // Hasta saber dónde está el otro no hay postura que enviar, pero él sí envía la suya
-        if (now - said > 5) {
-            said = now;
-            const Link::Stats s = link.stats();
-            static const char* const names[] = {"sin red", "buscando", "juntos", "callado", "otra versión", "otros datos"};
-            std::printf("%s: %u posturas, %u perdidas, ida y vuelta %.0f ms, enviados %.1f kB, recibidos %.1f kB\n", names[int(link.state())], s.poses, s.missed,
-                        link.rttMs(), double(s.sentBytes) / 1000, double(s.receivedBytes) / 1000);
-            std::fflush(stdout);
+        if (place) mine = stroll(center, 110, now - from, here ? &h : nullptr), mine.place = place;
+        f.link.update(now, place ? &mine : nullptr);
+        f.note(now);
+    }
+    return 0;
+}
+
+int fakeHost(const std::string& ip, double howLong, const std::string& dir, int n, char** cells) {
+    EsmFile esm;
+    GameData gd;
+    std::string err;
+    if (!loadGame(esm, dir, &err) || !openGameData(esm, dir, gd, &err)) { std::printf("%s\n", err.c_str()); return 1; }
+    struct Spot { std::string name; uint32_t place; float at[3], radius; };
+    std::vector<Spot> spots;
+    for (int i = 0; i < n; ++i) {
+        const Record* c = esm.byEditorId(cells[i]);
+        CellScene sc;
+        if (!c || !buildCell(esm, gd, cells[i], sc, &err)) { std::printf("%s: %s\n", cells[i], c ? err.c_str() : "no hay una celda con ese nombre"); return 1; }
+        CollisionWorld col;
+        col.build(sc);
+        Spot s{cells[i], c->formId, {sc.spawn[0], sc.spawn[1], sc.spawn[2]}, 0};
+        float z;
+        if (col.groundHeight(s.at[0], s.at[1], s.at[2] + 64, s.at[2] - 512, z)) s.at[2] = z;
+        // El círculo más grande que se puede andar entero sin chocar
+        for (s.radius = 110; s.radius > 20; s.radius -= 15) {
+            bool fits = true;
+            float p[3] = {s.at[0], s.at[1], s.at[2]}, vz = 0;
+            for (int k = 0; k < int(s.radius / 5); ++k) col.move(p, 5, 0, vz, 1.0f / 72);
+            for (int k = 0; k <= 72 && fits; ++k) {
+                const float a = float(k) * 0.0872665f, x = s.at[0] + s.radius * std::cos(a), y = s.at[1] + s.radius * std::sin(a);
+                col.move(p, x - p[0], y - p[1], vz, 1.0f / 72);
+                fits = std::hypot(x - p[0], y - p[1]) < 3 && std::fabs(p[2] - s.at[2]) < 20;
+            }
+            if (fits) break;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        std::printf("%s (%08X): anda en un círculo de %.0f unidades\n", cells[i], s.place, s.radius);
+        spots.push_back(s);
+    }
+    Fake f;
+    if (!f.open(Role::kHost, ip)) return 1;
+    std::puts("Esperando unas gafas en Tests > Co-op test: guest...");
+    size_t now_in = 0;
+    double from = seconds();
+    bool with = false;
+    for (const double end = seconds() + howLong; seconds() < end; std::this_thread::sleep_for(std::chrono::milliseconds(8))) {
+        const double now = seconds();
+        Pose g;
+        const bool here = f.link.friendPose(now, g) && g.place == spots[now_in].place;
+        if (here && !with) std::printf("el invitado está en %s\n", spots[now_in].name.c_str()), from = now;
+        with = here;
+        // Los 40 s cuentan con el invitado ya dentro
+        if (spots.size() > 1 && with && now - from > 40) {
+            now_in = (now_in + 1) % spots.size(), from = now, with = false;
+            std::printf("el anfitrión se va a %s\n", spots[now_in].name.c_str());
+        }
+        Pose mine = stroll(spots[now_in].at, spots[now_in].radius, now - from, here ? &g : nullptr);
+        mine.place = spots[now_in].place;
+        f.link.update(now, &mine);
+        f.note(now);
     }
     return 0;
 }
@@ -493,15 +814,26 @@ int cost(const std::string& dir) {
 
 int redCommand(int argc, char** argv) {
     const std::string mode = argc > 2 ? argv[2] : "";
-    if (mode == "amigo") return fakeFriend(argc > 3 ? argv[3] : "-", argc > 4 ? std::atof(argv[4]) : 600);
+    if (mode == "amigo") {
+        const std::string role = argc > 3 ? argv[3] : "";
+        if (role == "invitado") return fakeGuest(argc > 4 ? argv[4] : "-", argc > 5 ? std::atof(argv[5]) : 600);
+        if (role == "anfitrion" && argc > 7) return fakeHost(argv[4], std::atof(argv[5]), argv[6], argc - 7, argv + 7);
+        return 2;
+    }
+    if (mode == "baliza") return balizaCommand(argc, argv);
+    if (mode == "visita") return visitaCommand(argc, argv);
+    if (mode == "internet") return internetCommand(argc, argv);
     if (mode == "foto" && argc > 4) return photos(argv[3], argv[4]);
     if (mode == "hueco" && argc > 4) return room(argv[3], argc - 4, argv + 4);
     if (mode == "coste" && argc > 3) return cost(argv[3]);
     if (mode != "prueba") return 2;
     testPackets();
     std::puts("Movimiento");
-    for (const Net& n : {Net{"wifi buena", 0.004, 0.01, 0, 0}, Net{"wifi regular", 0.01, 0.06, 0.03, 0.02}, Net{"wifi mala", 0.02, 0.12, 0.15, 0.05}}) testMotion(n);
+    for (const Wifi& n : {Wifi{"wifi buena", 0.004, 0.01, 0, 0}, Wifi{"wifi regular", 0.01, 0.06, 0.03, 0.02}, Wifi{"wifi mala", 0.02, 0.12, 0.15, 0.05}}) testMotion(n);
     testLinks();
+    testSeal();
+    testRefusals();
+    testWorld();
     std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
     return failures ? 1 : 0;
 }

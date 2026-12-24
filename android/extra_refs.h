@@ -14,6 +14,7 @@
 #include "gpu_shape.h"
 #include "world/cell.h"
 #include "world/collision.h"
+#include "world/destruction.h"
 #include "world/door_anim.h"
 
 class ExtraRefs {
@@ -55,6 +56,8 @@ public:
     // Devuelven false si no la lleva
     bool moveRef(uint32_t ref, const float pos[3], const float rot[3]);
     bool enableRef(uint32_t ref, bool on);
+    bool setLook(uint32_t ref, int look, float since);  // lo que se rompe (world/destruction.h)
+    const std::vector<f3::NifXform>* deltas(const f3::CellScene* scene, int placement) const;
     bool setSolid(uint32_t ref, bool on);      // que choque o no, sin dejar de pintarse
     // Su modelo y dónde está (LooseObjects). false: no la lleva o no se ve
     bool place(uint32_t ref, const f3::NifModel*& model, const float*& m);

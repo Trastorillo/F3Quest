@@ -58,6 +58,7 @@ public:
     void removeItem(uint32_t ref, uint32_t item, int count, bool silent) override;
     void removeAllItems(uint32_t ref, uint32_t dest) override;
     int itemCount(uint32_t ref, uint32_t item) override;  // item puede ser una lista FLST
+    bool canLend(uint32_t item) override;
     void equipItem(uint32_t ref, uint32_t item, bool noUnequip, bool silent) override;
     void unequipItem(uint32_t ref, uint32_t item, bool silent) override;
     bool isEquipped(uint32_t ref, uint32_t item) override;
@@ -95,6 +96,8 @@ public:
     bool hasNote(uint32_t note) override;
     void save(SaveWriter& w) override;  // src/world/savegame.cpp
     bool load(SaveReader& r) override;
+    bool loadVisit(SaveReader& theirs, SaveReader& mine) override;
+    bool loadBack(SaveReader& home, SaveReader& visit) override;
 
     // ---- MenuHooks: kSpecialBook (arg: puntos en total; 0 = los de SetSPECIALPoints o 40), kTagSkills (arg:
     // cuántas; 0 = las de SetTagSkills o 3), kPipboy. kName: false (sigue el cartel del mundo).
@@ -127,6 +130,31 @@ public:
         std::function<bool()> seated;
         std::function<void()> toggleSeated;
         std::function<void()> settings;  // Ajustes, delante de la pausa (que sigue abierta)
+        // Baliza de ayuda del cooperativo (help_signal.h): si está puesta, ponerla o quitarla, y buscar las de los amigos
+        std::function<bool()> beaconOn, searching;
+        std::function<void()> toggleBeacon, detectBeacons;
+        // Por internet (si no, vacías): el código de la baliza propia, y escribir el de un amigo
+        std::function<std::string()> friendCode;
+        std::function<void()> enterCode;
+        // Balizas públicas (si no, vacías): poner la propia; pedir la lista, lo que hay (note: qué decir si no hay nada) y elegir una;
+        // y los bloqueados
+        struct PublicRow { std::string name, level, place; };
+        std::function<void()> togglePublic, lookPublic, unblockAll, blockStranger;
+        std::function<std::vector<PublicRow>(std::string& note)> publicBeacons;
+        std::function<void(int)> answerPublic;
+        std::function<int()> blockedPlayers;
+        std::function<std::string()> friendAction;
+        std::function<void()> toggleFriend;
+        std::function<std::vector<std::string>()> contacts;
+        std::function<void(int)> forgetContact;
+        // Con un desconocido en la partida propia: su nombre (vacío: no lo hay), si puede coger cosas, y cambiarlo
+        std::function<std::string()> stranger;
+        std::function<bool()> mayTake;
+        std::function<void(bool)> allowItems;
+        // Viajar a la partida del amigo (WorldServices::FriendMark::id), si se está con él, y volver cada uno a la suya
+        std::function<void(uint32_t id)> travelTo;
+        std::function<bool()> together;
+        std::function<void()> goBack;
     } saves;
 
     // Palabras de los terminales: el texto de menus\falloutdict.txt (lo pone la vista) y las de un largo dado
@@ -150,6 +178,7 @@ public:
     // ---- Delitos y sigilo (src/world/character_crime.cpp)
     enum class Crime { Steal, Pickpocket, Trespass, Murder, Cannibal, Assault };
     void takingItem(uint32_t ref) override;
+    void tookFromFriend(uint32_t ref) override;
     void actorKilled(uint32_t ref, uint32_t killer) override;
     void actorAssaulted(uint32_t ref) override;
     bool factionAngry(uint32_t faction) override { return crime_.angry.count(faction) != 0; }
@@ -235,7 +264,8 @@ public:
     void setSpecial(const int values[7]);
     void setTags(const std::set<int>& skills);
     bool useItem(uint32_t form, int limb = -1);  // del jugador: ponerse/quitarse, tomar (limb: véase cast), leer
-    int transfer(uint32_t container, uint32_t form, int n, bool toPlayer);  // n < 0: todos
+    // n < 0: todos. paid: comprado, no es robar aunque la caja de la tienda tenga dueño
+    int transfer(uint32_t container, uint32_t form, int n, bool toPlayer, bool paid = false);
     const std::vector<uint32_t>& noteList() const { return noteList_; }
     bool noteRead(uint32_t note) const { return readNotes_.count(note) != 0; }
     void markRead(uint32_t note) { readNotes_.insert(note); }

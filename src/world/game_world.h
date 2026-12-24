@@ -17,6 +17,7 @@
 #include "data/esm.h"
 #include "script/quest_runtime.h"
 #include "world/character_crime.h"
+#include "world/destruction.h"
 #include "world/hooks.h"
 #include "world/navmesh.h"
 #include "world/quest.h"
@@ -36,6 +37,7 @@ struct SpeechLine {
     std::string baseVoiceFolder;   // INFO del juego base modificada por un DLC que puede reutilizar la grabación
     bool conversation = false;     // de una charla con el jugador (subtítulos de diálogos; las demás, generales)
     std::string voiceSuffix;       // "_0001f381_1.ogg": el fichero de esa carpeta que acaba así
+    bool caption = false;          // en la radio, con un sonido en vez de voz: enseñar también el texto
     float pos[3] = {0, 0, 0};      // dónde está quien habla (unidades del juego)
 };
 
@@ -57,6 +59,8 @@ public:
     // Una referencia de la celda del jugador cambia de sitio (rot en radianes, del juego)
     virtual void moveRef(uint32_t ref, const float pos[3], const float rot[3]) { (void)ref; (void)pos; (void)rot; }
     virtual void enableRef(uint32_t ref, bool enabled) { (void)ref; (void)enabled; }
+    // Lo que se rompe cambia de aspecto (world/destruction.h: Placement::look). since: segundos que hace
+    virtual void setLook(uint32_t ref, int look, float since) { (void)ref; (void)look; (void)since; }
     // Empieza una frase. Devuelve cuánto dura (s), o < 0 si no lo sabe (se calcula por la longitud del texto).
     virtual float speak(const SpeechLine& l) { (void)l; return -1; }
     virtual void speechDone(uint32_t speaker) { (void)speaker; }
@@ -152,6 +156,32 @@ public:
     std::vector<uint8_t> saveGame();
     // En vez de newGame, o en marcha: sustituye toda la partida y pide a la vista que monte la celda (loadCell)
     bool loadGame(const std::vector<uint8_t>& bytes, std::string* error = nullptr);
+    // De visita en la partida de un amigo (friend_visit.h): el mundo pasa a ser el de theirs, su partida, con el personaje de
+    // mine, la propia (saveGame). Se queda como estaba al llegar: ni guiones, ni peleas, ni horarios, ni guardar. Se vuelve
+    // cargando mine. false: no se ha podido, y todo sigue como en mine
+    bool visitGame(const std::vector<uint8_t>& mine, const std::vector<uint8_t>& theirs, std::string* error = nullptr);
+    bool visiting() const { return visiting_; }
+    void visitDoorState(uint32_t id, bool open);
+    bool visitingFriend() const override { return visiting_; }
+    bool canVisit(std::string* why = nullptr) override;       // buen momento para irse
+    // Los objetos de la visita (friend_items.cpp). trade: quien lleva el trato con el otro
+    VisitTrade* trade = nullptr;
+    enum class Lend { kNothing, kLoose, kBox };
+    Lend lendKind(uint32_t id);                       // un objeto suelto, un contenedor o un muerto
+    bool lendable(uint32_t form);                     // puede cambiar de partida
+    bool mayLend(uint32_t id);                        // ese suelto, también por cuál es
+    bool boxLocked(uint32_t id);
+    std::vector<uint32_t> visitUsables();             // usables(), de visita
+    bool lying(uint32_t id, uint32_t& form, int& count, float& condition);  // qué hay ahí en el suelo
+    void liftUp(uint32_t id);
+    void putBack(uint32_t id, int count, float condition);
+    uint32_t putDown(uint32_t id, uint32_t form, int count, float condition, uint32_t cell, const float pos[3]);  // id: 0, uno nuevo
+    void openBox(uint32_t id);
+    // La partida propia con el personaje como está ahora, de visita: para guardarla y para volver
+    std::vector<uint8_t> carryHome(const std::vector<uint8_t>& home);
+    bool canLend() const { return canSave() && !inCharGen_; }  // y para que entre otro en esta
+    void visitMove(uint32_t space, const float pos[3], float yaw);  // detrás del amigo, a otro mundo o celda
+    uint32_t loads() const { return loads_; }        // cuántas partidas se han empezado o cargado en este mundo
     SaveHeader saveHeader() const;
     // Nombre de un sitio para el jugador: FULL de la celda o, en el exterior, del mundo
     std::string placeName(uint32_t cell) const;
@@ -178,6 +208,8 @@ public:
     bool standSpot(uint32_t furniture, int place, float out[3]);  // dónde queda al levantarse de ese sitio
     // La vista ya tiene cargada la celda del jugador (hasta entonces no corren los guiones de objeto)
     void cellReady(bool ready) { cellReady_ = ready; }
+    int destructionStage(uint32_t ref);  // lo que se rompe (world/destruction.h): etapa, como GetDestructionStage
+    int objectLook(uint32_t ref);        // y el aspecto que le toca (Placement::look)
     // Exterior: la vista acaba de montar la celda (x, y); el mundo le cuenta lo que ha cambiado en ella
     void exteriorCellShown(int x, int y);
     // Índice de un mundo exterior (se abre la primera vez)
@@ -236,10 +268,10 @@ public:
     // Raza del jugador: la del editor de cara, o la del registro del jugador en el ESM
     uint32_t playerRace();
     bool controlsEnabled() const { return controls_; }
-    bool fightingEnabled() const { return fightControls_; }
+    bool fightingEnabled() const { return fightControls_ && (!visiting_ || hooks_.combat->visitorArmed()); }
     // El jugador puede activar (hablar, coger, abrir). Lo quita el sexto argumento de DisablePlayerControls: el
     // cumpleaños (CG02 5) no deja hablar con nadie hasta que acaba la bienvenida (CG02 12).
-    bool activationEnabled() const { return activateControls_; }
+    bool activationEnabled() const { return activateControls_ && !visiting_; }
     uint32_t playerCellId() const { return player().cell; }
     std::string cellName(uint32_t cell) const;
     uint32_t baseOf(uint32_t id) { RefState* s = ref(id); return s ? s->base : 0; }
@@ -391,13 +423,26 @@ public:
     bool marker(bool worldMap, float pos[3]) override;
     void setMarker(bool worldMap, float x, float y) override;
     void clearMarker() override { x_.markerSpace = 0; }
+    // Balizas de los amigos (cooperativo, help_signal.h): su marca en los mapas y su emisora. Son de otra partida: no se
+    // guardan en esta, ni siquiera que se esté oyendo una
+    struct Friend {
+        uint32_t id = 0;                         // el de la red, distinto de 0
+        std::string name;
+        uint32_t space = 0;                      // mundo o celda interior donde está
+        float pos[3] = {0, 0, 0};
+    };
+    void setFriends(const std::vector<Friend>& all);
+    std::vector<FriendMark> friendMarks(bool worldMap) override;
+    bool friendAt(const Friend& f, bool worldMap, float pos[3]);  // false: no está en ese mapa, ni hay puerta que lleve
+    uint32_t playerSpace(float pos[3]);          // mundo o celda del jugador, y dónde
+    void radioSignal(bool found);                // los sonidos del juego al encontrar o perder una señal
     uint32_t notePlaying() override { return voiceRef_ ? noteNow_ : 0; }
     void stopNote() override;
     void passHours(double hours, bool sleeping) override;
     bool saveOnRest = false, saveOnWait = false, saveOnTravel = false;  // guardado automático (menú Ajustes)
     std::string clock() override;
     std::vector<Station> stations() override;
-    uint32_t station() const override { return x_.station; }
+    uint32_t station() const override { return friendTuned_ ? friendTuned_ : x_.station; }
     void tune(uint32_t ref) override;
     uint32_t merchantStock(uint32_t merchant) override;
     int itemValue(uint32_t form) override;
@@ -407,6 +452,9 @@ public:
     int terminalOf(uint32_t ref) override;
     void terminalDone(uint32_t ref, bool hacked) override;
     void dropItem(uint32_t form, int count, float condition) override;
+    bool takeFromFriend(uint32_t box, uint32_t form, int n) override;
+    bool leaveWithFriend(uint32_t form) override;
+    void movedInBox(uint32_t box, uint32_t form, int put, float condition) override;
 
     // WorldHost
     double call(const ScriptCall& c) override;
@@ -643,6 +691,11 @@ private:
     void persist(A& a);
     static uint64_t refHash(RefState& s);
     void fillBase(RefState& s);   // lo que sale de la base: guion, nombre, facciones, paquetes...
+    const Destruction& destruction(uint32_t base);
+    void burnObjects(float dt);                      // lo que arde sigue perdiendo salud
+    std::map<uint32_t, Destruction> destructions_;   // por objeto base
+    std::map<uint32_t, uint32_t> burning_;           // roto a medias y a la vista -> quién le dio
+    float burnTimer_ = 0;
     void syncView(const std::vector<uint32_t>& refs);  // le dice a la vista lo que ya no está como en el ESM
     // Dónde está cada cosa (ver game_world.cpp)
     static constexpr int kAreaRadius = 2;  // celdas exteriores alrededor del jugador que están en marcha
@@ -718,22 +771,12 @@ private:
     // Hueco de una puerta en planta, en sus ejes (OBND): mínimos y máximos en X e Y. false si no trae medidas.
     bool doorBounds(uint32_t base, std::array<float, 4>& out);
     std::map<uint32_t, std::array<float, 4>> doorBounds_;
-    // Objetos que se rompen (DEST del ESM): el daño los pasa de una etapa a otra y avisa a su guion
-    // y lo que manda cada una (arder solo, explotar, desaparecer), si lleva guion.
-    struct Destruction {
-        struct Stage { int percent, kind, flags; float perSecond; uint32_t explosion; };
-        float health = 0;
-        std::vector<Stage> stages;
-    };
-    const Destruction& destruction(uint32_t base);
-    std::map<uint32_t, Destruction> destructions_;
-    std::map<uint32_t, uint32_t> brokenBy_;  // quién le ha dado: suya es la explosión
-    int destructionStage(uint32_t ref);
-    void damageObject(uint32_t ref, float damage, uint32_t attacker = 0);
-    void burnObjects(float dt);
+    // Daño a algo que se rompe: pasa por sus etapas (explosión, fuego, modelo roto y su guion)
+    void damageObject(uint32_t ref, float damage, uint32_t by = 0);
+    void repairObject(uint32_t ref);                 // ClearDestruction
     void shotThrough(const float from[3], const float to[3], uint32_t attacker, uint32_t weapon) override;
-    void blast(const float pos[3], float radius, float damage, uint32_t attacker) override;
     void fillModelBox(RefState& s);
+    void objectBlast(uint32_t ref, uint32_t base, uint32_t owner, float damage) override;
     void useWeaponAt(uint32_t actor, uint32_t weapon, uint32_t target, int shots);
     void objectHit(uint32_t ref, uint32_t attacker, uint32_t weapon) override;
     bool inScene(uint32_t actor);
@@ -797,6 +840,12 @@ private:
     bool radioPick(uint32_t topic);
     void radioLine();
     void runRadio(float dt);
+    void friendLine(const Friend& f);
+    static uint32_t friendStation(const Friend& f) { return 0xFE000000u | (f.id & 0xFFFFFF); }  // ni del ESM ni de PlaceAtMe
+    bool hasMap(uint32_t world);                 // tiene dibujo propio para el Pip-Boy (ICON)
+    std::map<uint32_t, bool> hasMap_;
+    std::vector<Friend> friends_;
+    uint32_t friendTuned_ = 0;                   // emisora de un amigo que se oye en vez de x_.station
     std::vector<Emitter> emitters_;
     bool stationsRead_ = false;
     // Radios del mundo: activadores con emisora (RNAM; encendidos = open, que se guarda; activarlos los
@@ -896,6 +945,7 @@ private:
     void onMap(uint32_t world, float pos[3]);           // de coordenadas del mundo a las de su mapa
     uint32_t zoneOf(const RefState& s);
     bool take(uint32_t id);
+    bool visitActivate(uint32_t id);
     bool tryLock(uint32_t id);
     bool loot(uint32_t id);
     void addHere(uint32_t id);
@@ -1003,6 +1053,9 @@ private:
     bool restoring_ = false;    // la próxima entrada en la celda es de una partida cargada
     bool replayTalks_ = false;  // partida cargada a media frase: se vuelve a decir
     bool autosavePending_ = false;
+    bool visiting_ = false;
+    uint32_t loads_ = 0;
+    void tickVisit(float dt);
     uint32_t hourGlob_ = 0, dayGlob_ = 0, monthGlob_ = 0, yearGlob_ = 0, daysGlob_ = 0, scaleGlob_ = 0;
     uint32_t enteredCell_ = 0;
     std::map<std::string, int> unsupported_;

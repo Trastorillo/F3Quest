@@ -35,6 +35,7 @@ struct CombatVrInput {
     const f3::PlayerBody* body = nullptr;
     f3::NifXform weaponWorld;     // app.weaponWorld
     f3::NifXform weaponStill;     // BodyPoseState::weaponStill: de ahí salen los tiros
+    bool ammo = false;            // las balas que quedan, junto al arma (sin nada delante)
     bool aimDot = false;          // punto rojo (GameOptions::laserDot, y sin nada delante)
     bool running = false;         // corre (PlayerMove::running)
     float trigger = 0;            // gatillo derecho (0-1)
@@ -87,6 +88,7 @@ public:
 
     // El blanco de V.A.T.S. que flota delante (el modo Classic): color del visor, tamaño y a qué distancia va
     void setVatsLook(const float rgb[3], float size, float metres);
+    void setAmmoAlpha(float a);                 // opacidad del visor, para las balas junto al arma
     bool vatsScreenShown() const;
     f3::TextPanel vatsPanel() const;            // lo que ocupa, para que quede delante de lo que haya
     std::function<float(const float from[3], const float dir[3], float maxDist)> wallRay;  // como TextDepth::ray
@@ -108,6 +110,8 @@ public:
 private:
     void drawModel(const void* gpuModel, const float worldToClip[16], const float model[16], const float tint[4]);
     void updateVatsScreen(const CombatVrInput& in);
+    void updateAmmo(const CombatVrInput& in);
+    void drawAmmo(const float worldToClip[16]);
     void drawVatsScreen(const float worldToClip[16]);
     void drawVatsPanel(const float worldToClip[16], const float eyeWorld[3]);
     struct Impl;

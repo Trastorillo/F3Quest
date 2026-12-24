@@ -1,5 +1,7 @@
 #include "net/protocol.h"
 
+#include "net/wire.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -13,47 +15,6 @@ constexpr float kReach = 500;        // la mano, respecto a los ojos
 constexpr float kFeet = 1000;        // los pies, por debajo de los ojos
 constexpr float kFast = 4000;        // unidades/s
 
-struct Writer {
-    std::vector<uint8_t> out;
-    void u8(uint32_t v) { out.push_back(uint8_t(v)); }
-    void u16(uint32_t v) { u8(v), u8(v >> 8); }
-    void u32(uint32_t v) { u16(v), u16(v >> 16); }
-    void f32(float v) { uint32_t u; std::memcpy(&u, &v, 4), u32(u); }
-    // v entre -range y range, en 16 bits
-    void part(float v, float range) { u16(uint16_t(int16_t(std::lround(std::clamp(std::isfinite(v) ? v / range : 0.0f, -1.0f, 1.0f) * 32767)))); }
-    void unit(float v) { u8(uint32_t(std::lround(std::clamp(std::isfinite(v) ? v : 0.0f, 0.0f, 1.0f) * 255))); }
-    void quat(const float q[4]) { for (int i = 0; i < 4; ++i) part(q[i], 1); }
-};
-
-struct Reader {
-    const uint8_t* p;
-    size_t left;
-    bool ok = true;
-    uint32_t u8() {
-        if (!left) { ok = false; return 0; }
-        --left;
-        return *p++;
-    }
-    uint32_t u16() { const uint32_t a = u8(); return a | u8() << 8; }
-    uint32_t u32() { const uint32_t a = u16(); return a | u16() << 16; }
-    float f32(float range) {
-        const uint32_t u = u32();
-        float v;
-        std::memcpy(&v, &u, 4);
-        if (!std::isfinite(v) || std::fabs(v) > range) { ok = false; return 0; }
-        return v;
-    }
-    float part(float range) { return float(int16_t(uint16_t(u16()))) / 32767 * range; }
-    float unit() { return float(u8()) / 255; }
-    void quat(float q[4]) {
-        float n = 0;
-        for (int i = 0; i < 4; ++i) q[i] = part(1), n += q[i] * q[i];
-        if (n < 0.8f || n > 1.2f) { ok = false; return; }
-        n = std::sqrt(n);
-        for (int i = 0; i < 4; ++i) q[i] /= n;
-    }
-};
-
 Writer start(Kind k, uint32_t from) {
     Writer w;
     w.u8('F'), w.u8('3'), w.u8('Q'), w.u8(kProtocol), w.u8(uint32_t(k)), w.u32(from);
@@ -64,14 +25,131 @@ Writer start(Kind k, uint32_t from) {
 
 std::vector<uint8_t> packHello(uint32_t from, const Hello& h) {
     Writer w = start(Kind::kHello, from);
-    w.u32(h.data), w.u32(h.heard), w.u32(h.time), w.u32(h.echo), w.u16(h.held);
+    w.u8(uint32_t(h.role)), w.u32(h.data), w.u32(h.heard), w.u32(h.time), w.u32(h.echo), w.u16(h.held);
     const size_t n = std::min<size_t>(h.version.size(), 24);
     w.u8(uint32_t(n));
     for (size_t i = 0; i < n; ++i) w.u8(uint8_t(h.version[i]));
+    const std::string name = cleanName(h.name);
+    w.u8(uint32_t(name.size()));
+    for (char c : name) w.u8(uint8_t(c));
     return w.out;
 }
 
 std::vector<uint8_t> packBye(uint32_t from) { return start(Kind::kBye, from).out; }
+std::vector<uint8_t> packSeek(uint32_t from) { return start(Kind::kSeek, from).out; }
+
+std::vector<uint8_t> packBeacon(uint32_t from, const Beacon& b) {
+    Writer w = start(Kind::kBeacon, from);
+    w.u32(b.data), w.u32(b.place);
+    for (float v : b.pos) w.f32(v);
+    w.u16(b.door);
+    const std::string name = cleanName(b.name);
+    w.u8(uint32_t(name.size()));
+    for (char c : name) w.u8(uint8_t(c));
+    return w.out;
+}
+
+std::vector<uint8_t> packWant(uint32_t from, uint32_t id, const std::vector<uint16_t>& pieces) {
+    Writer w = start(Kind::kWant, from);
+    const size_t n = std::min(pieces.size(), kMaxWant);
+    w.u32(id), w.u8(uint32_t(n));
+    for (size_t i = 0; i < n; ++i) w.u16(pieces[i]);
+    return w.out;
+}
+
+std::vector<uint8_t> packWorld(uint32_t from, uint32_t id, uint32_t size) {
+    Writer w = start(Kind::kWorld, from);
+    w.u32(id), w.u32(size);
+    return w.out;
+}
+
+std::vector<uint8_t> packPiece(uint32_t from, uint32_t id, uint16_t index, const uint8_t* data, size_t size) {
+    Writer w = start(Kind::kPiece, from);
+    w.u32(id), w.u16(index);
+    w.out.insert(w.out.end(), data, data + std::min(size, kPiece));
+    return w.out;
+}
+
+std::vector<uint8_t> packFight(const Fight& e) {
+    Writer w;
+    w.u8(kFightTag), w.u8(e.type), w.u32(e.place);
+    if (e.type == Fight::Shot) {
+        w.u32(e.weapon);
+        for (float v : e.from) w.f32(v);
+        for (float v : e.dir) w.part(v, 1);
+    } else if (e.type == Fight::Hurt) {
+        w.u32(e.attacker), w.u32(e.weapon), w.f32(e.amount), w.u8(e.melee);
+    }
+    return w.out;
+}
+
+bool unpackFight(const std::vector<uint8_t>& bytes, Fight& e) {
+    Reader r{bytes.data(), bytes.size()};
+    e = {};
+    if (r.u8() != kFightTag) return false;
+    e.type = Fight::Type(r.u8());
+    e.place = r.u32();
+    if (!e.place) return false;
+    if (e.type == Fight::Shot) {
+        e.weapon = r.u32();
+        if (!e.weapon) return false;
+        for (float& v : e.from) v = r.f32(4e6f);
+        float len = 0;
+        for (float& v : e.dir) v = r.part(1), len += v*v;
+        if (std::abs(len - 1.f) > 0.002f) return false;
+        for (float& v : e.dir) v /= std::sqrt(len);
+    } else if (e.type == Fight::Hurt) {
+        e.attacker = r.u32(), e.weapon = r.u32(), e.amount = r.f32(100000.f);
+        const auto m = r.u8();
+        if (!e.attacker || e.attacker == 0x14 || e.amount <= 0 || m > 1) return false;
+        e.melee = m != 0;
+    } else if (e.type != Fight::Down && e.type != Fight::Up) return false;
+    return r.ok && !r.left;
+}
+
+std::vector<uint8_t> packActors(uint32_t from, uint32_t seq, const Actors& actors) {
+    if (!actors.place || actors.all.empty() || actors.all.size() > kMaxActors) return {};
+    Writer w = start(Kind::kActors, from);
+    w.u32(seq), w.u32(actors.place), w.u8(uint32_t(actors.all.size()));
+    for (const ActorState& a : actors.all) {
+        w.u32(a.ref);
+        for (float v : a.pos) w.f32(v);
+        w.part(std::remainder(a.yaw, 6.2831853f), 3.1415927f);
+        w.f32(a.health), w.f32(a.maximum), w.u8(uint32_t(a.action) | (a.armed ? 8 : 0));
+    }
+    return w.out;
+}
+
+std::vector<uint8_t> packMail(uint32_t from, uint32_t box, uint32_t seq, const std::vector<uint8_t>& bytes) {
+    Writer w = start(Kind::kMail, from);
+    w.u32(box), w.u32(seq);
+    w.out.insert(w.out.end(), bytes.begin(), bytes.begin() + long(std::min(bytes.size(), kPiece)));
+    return w.out;
+}
+
+std::vector<uint8_t> packMailGot(uint32_t from, uint32_t box, uint32_t seq) {
+    Writer w = start(Kind::kMailGot, from);
+    w.u32(box), w.u32(seq);
+    return w.out;
+}
+
+std::string cleanName(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size();) {
+        const uint8_t c = uint8_t(s[i]);
+        size_t n = c < 0x80 ? 1 : c >= 0xC2 && c < 0xE0 ? 2 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xF0 && c < 0xF5 ? 4 : 0;
+        for (size_t k = 1; k < n; ++k)
+            if (i + k >= s.size() || (uint8_t(s[i + k]) & 0xC0) != 0x80) n = 0;
+        if (!n) { ++i; continue; }
+        if (out.size() + n > kMaxName) break;
+        // Fuera los controles, y '&' y '<', que en los textos del juego son marcas
+        const bool control = c < 32 || c == 127 || (c == 0xC2 && uint8_t(s[i + 1]) < 0xA0);
+        if (!control && c != '&' && c != '<' && c != '>') out.append(s, i, n);
+        i += n;
+    }
+    const size_t a = out.find_first_not_of(' '), b = out.find_last_not_of(' ');
+    return a == std::string::npos ? std::string() : out.substr(a, b - a + 1);
+}
 
 std::vector<uint8_t> packPose(uint32_t from, uint32_t seq, const Pose& p) {
     Writer w = start(Kind::kPose, from);
@@ -110,6 +188,9 @@ Packet unpack(const uint8_t* data, size_t size) {
     switch (kind) {
         case uint32_t(Kind::kHello): {
             k.kind = Kind::kHello;
+            const uint32_t role = r.u8();
+            if (role != uint32_t(Role::kHost) && role != uint32_t(Role::kGuest)) return bad;
+            k.hello.role = Role(role);
             k.hello.data = r.u32(), k.hello.heard = r.u32(), k.hello.time = r.u32(), k.hello.echo = r.u32();
             k.hello.held = uint16_t(r.u16());
             const uint32_t n = r.u8();
@@ -117,6 +198,28 @@ Packet unpack(const uint8_t* data, size_t size) {
             for (uint32_t i = 0; i < n; ++i) {
                 const uint32_t c = r.u8();
                 k.hello.version += c >= 32 && c < 127 ? char(c) : '?';
+            }
+            const uint32_t m = r.u8();
+            if (m > kMaxName) return bad;
+            for (uint32_t i = 0; i < m; ++i) k.hello.name += char(r.u8());
+            if (cleanName(k.hello.name) != k.hello.name) return bad;
+            break;
+        }
+        case uint32_t(Kind::kActors): {
+            k.kind = Kind::kActors;
+            k.seq = r.u32(), k.actors.place = r.u32();
+            const uint32_t n = r.u8();
+            if (!k.actors.place || !n || n > kMaxActors || r.left != n * 27) return bad;
+            k.actors.all.resize(n);
+            for (auto& a : k.actors.all) {
+                a.ref = r.u32();
+                for (float& v : a.pos) v = r.f32(4e6f);
+                a.yaw = r.part(3.1415927f);
+                a.health = r.f32(1e7f), a.maximum = r.f32(1e7f);
+                const uint32_t bits = r.u8();
+                a.action = ActorState::Action(bits & 7), a.armed = (bits & 8) != 0;
+                if (!r.ok || !a.ref || a.ref == 0x14 || bits > 15 || a.maximum <= 0 || a.health < 0 ||
+                    a.health > a.maximum || (a.action == ActorState::Dead && a.health != 0)) return bad;
             }
             break;
         }
@@ -147,6 +250,47 @@ Packet unpack(const uint8_t* data, size_t size) {
             break;
         }
         case uint32_t(Kind::kBye): k.kind = Kind::kBye; break;
+        case uint32_t(Kind::kSeek): k.kind = Kind::kSeek; break;
+        case uint32_t(Kind::kBeacon): {
+            k.kind = Kind::kBeacon;
+            k.beacon.data = r.u32(), k.beacon.place = r.u32();
+            for (float& v : k.beacon.pos) v = r.f32(kFar);
+            k.beacon.door = uint16_t(r.u16());
+            const uint32_t n = r.u8();
+            if (!n || n > kMaxName) return bad;
+            for (uint32_t i = 0; i < n; ++i) k.beacon.name += char(r.u8());
+            if (cleanName(k.beacon.name) != k.beacon.name) return bad;
+            break;
+        }
+        case uint32_t(Kind::kWant): {
+            k.kind = Kind::kWant;
+            k.world.id = r.u32();
+            const uint32_t n = r.u8();
+            if (n > kMaxWant) return bad;
+            for (uint32_t i = 0; i < n; ++i) k.world.want.push_back(uint16_t(r.u16()));
+            break;
+        }
+        case uint32_t(Kind::kWorld):
+            k.kind = Kind::kWorld;
+            k.world.id = r.u32(), k.world.size = r.u32();
+            if (k.world.id ? !k.world.size || k.world.size > kMaxWorld : k.world.size != 0) return bad;
+            break;
+        case uint32_t(Kind::kPiece):
+            k.kind = Kind::kPiece;
+            k.world.id = r.u32(), k.world.index = uint16_t(r.u16());
+            if (!r.ok || !r.left || r.left > kPiece) return bad;
+            k.world.bytes.reserve(r.left);
+            while (r.left) k.world.bytes.push_back(uint8_t(r.u8()));
+            break;
+        case uint32_t(Kind::kMail):
+        case uint32_t(Kind::kMailGot):
+            k.kind = Kind(kind);
+            k.mail.box = r.u32(), k.mail.seq = r.u32();
+            if (!r.ok || !k.mail.box) return bad;
+            if (k.kind == Kind::kMailGot) break;
+            if (!k.mail.seq || !r.left || r.left > kPiece) return bad;
+            while (r.left) k.mail.bytes.push_back(uint8_t(r.u8()));
+            break;
         default: return bad;
     }
     return r.ok && !r.left ? k : bad;

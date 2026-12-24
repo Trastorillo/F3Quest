@@ -42,6 +42,7 @@ public:
     std::function<void(uint32_t cell, const std::string& cellEdid, const float pos[3], float yaw, bool reload)> onMovePlayer;
     std::function<void(uint32_t ref, const float pos[3], const float rot[3])> onMoveRef;
     std::function<void(uint32_t ref, bool enabled)> onEnableRef;
+    std::function<void(uint32_t ref, int look, float since)> onSetLook;  // lo que se rompe cambia de aspecto
     // Una puerta se abre o se cierra (SetOpenState, o el jugador la activa y el mundo lo deja)
     std::function<void(uint32_t ref, bool open, bool instant)> onSetOpenState;
     // El jugador cambia de tamaño o pasa a andar como un bebé (CG01)
@@ -109,9 +110,14 @@ public:
     void askSave(const std::string& name);  // "": una nueva. Se hace en cuanto el mundo deja
     void askLoad(const std::string& name);
     void playerDied();                      // a los pocos segundos, la última partida guardada
+    void saveAlone(std::vector<uint8_t> bytes);  // esa partida, en la que se guarda sola (visitas a un amigo)
+    void worldChanged();                    // el mundo ha pasado a ser otro sin askLoad (al ir o volver de ella)
     // Objeto activable (no puerta) más centrado en la mirada, a menos de ~1,6 m; 0 si ninguno.
     // eye: ojos del jugador con la altura de los pies; yaw: hacia dónde mira (como aimedDoor de main.cpp).
     uint32_t aimedUsable(const float eye[3], float yaw);
+    // El teclado del nombre, para el código de un amigo (cooperativo). done: lo escrito, o vacío si se cancela
+    bool typing() const;                   // con ese teclado delante
+    void askCode(std::function<void(const std::string&)> done);
     void notify(const std::string& text);  // un aviso del motor, como los de la partida
     // Lo que se puede coger con la mano, igual. can: si su modelo tiene masa (LooseObjects::grabbable)
     uint32_t aimedGrab(const float eye[3], float yaw, const std::function<bool(uint32_t)>& can);

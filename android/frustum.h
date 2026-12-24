@@ -25,3 +25,16 @@ struct Frustum {
     }
 };
 
+// Lo que ven los dos ojos en este fotograma. A un personaje que no se va a pintar no hace falta calcularle la postura: el
+// margen es mayor que el de pintar, así que el que asoma ya la trae hecha
+struct EyesView {
+    Frustum left, right;
+    bool sees(const float* c, float r) const { return left.sphere(c, r * 1.3f + 100) || right.sphere(c, r * 1.3f + 100); }
+    // Cada cuántos fotogramas se posa uno: el humo que lleva encima y de dónde dispara siguen saliendo de su postura
+    unsigned poseEvery(const float* c, float r, const float eye[3], bool fighting) const {
+        const float dx = c[0] - eye[0], dy = c[1] - eye[1];
+        if (r <= 0 || dx * dx + dy * dy < 300.0f * 300.0f || sees(c, r)) return 1;
+        return fighting ? 2 : 8;
+    }
+};
+

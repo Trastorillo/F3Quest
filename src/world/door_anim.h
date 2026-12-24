@@ -27,6 +27,8 @@ public:
     // PlayGroup de un guion sobre un activador: número del grupo (3 Forward, 4 Backward, 5 Left...). Devuelve lo que
     // dura, o < 0 si el modelo no la trae. Al acabar se queda como esté. since: segundos que hace que empezó.
     float playGroup(const CellScene& sc, int placement, int group, float since = 0);
+    // Lo mismo con una secuencia por su nombre
+    float playSequence(const CellScene& sc, int placement, const char* name, float since = 0);
     static const char* groupName(int group);  // nullptr si no es de objeto
     // Avanza el reloj. collision: la de la celda; lo que mueve un PlayGroup choca donde se pinta, y las puertas al acabar.
     void update(const CellScene& sc, float dt, CollisionWorld* collision = nullptr);

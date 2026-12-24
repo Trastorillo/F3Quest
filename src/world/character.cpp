@@ -234,6 +234,7 @@ void CharacterSystem::addItem(uint32_t ref, uint32_t item, int count, bool silen
         }
     }
     if (ref == kPlayerRef) menus_.touch();
+    else menus_.boxChanged(ref);
 }
 
 void CharacterSystem::removeItem(uint32_t ref, uint32_t item, int count, bool silent) {
@@ -244,7 +245,7 @@ void CharacterSystem::removeItem(uint32_t ref, uint32_t item, int count, bool si
     if (ref == kPlayerRef && n) {
         if (!silent) notice(formName(item) + (n > 1 ? " (" + std::to_string(n) + ")" : "") + " removed");
         menus_.touch();
-    }
+    } else if (n) menus_.boxChanged(ref);
 }
 
 void CharacterSystem::removeAllItems(uint32_t ref, uint32_t dest) {
@@ -266,6 +267,11 @@ int CharacterSystem::itemCount(uint32_t ref, uint32_t item) {
     int n = 0;
     for (uint32_t f : list) n += inv.count(f);
     return n;
+}
+
+bool CharacterSystem::canLend(uint32_t item) {
+    const ItemInfo* in = items_.item(item);
+    return in && !in->quest && in->playable && !in->script && in->kind != ItemKind::Key && in->kind != ItemKind::Note;
 }
 
 void CharacterSystem::equipItem(uint32_t ref, uint32_t item, bool noUnequip, bool silent) {
@@ -392,7 +398,7 @@ bool CharacterSystem::useItem(uint32_t form, int limb) {
     }
 }
 
-int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toPlayer) {
+int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toPlayer, bool paid) {
     Inventory& from = toPlayer ? inventory(container) : playerInventory();
     Inventory& to = toPlayer ? playerInventory() : inventory(container);
     if (!toPlayer) {
@@ -403,9 +409,12 @@ int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toP
     int have = from.count(form);
     if (n < 0 || n > have) n = have;
     if (n <= 0) return 0;
+    WorldServices* ws = query ? query->services() : nullptr;
+    if (ws && (toPlayer ? ws->takeFromFriend(container, form, n) : !ws->leaveWithFriend(form))) return 0;
     // Del bolsillo de alguien vivo: puede salir mal. De un sitio con dueño: es robar.
     uint32_t stealOwner = 0;
-    if (pickpocketing_.count(container)) {
+    if (paid) {
+    } else if (pickpocketing_.count(container)) {
         if (toPlayer && from.equipped(form)) {
             tell("You cannot take an equipped item");
             return 0;
@@ -433,6 +442,7 @@ int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toP
     if (wasEq) outfitChanged(kPlayerRef);
     if (wasEq) itemEvent(kPlayerRef, form, WorldEvents::kUnequipped);
     itemEvent(toPlayer ? kPlayerRef : container, form, WorldEvents::kAdded);
+    if (ws) ws->movedInBox(container, form, toPlayer ? 0 : n, condition);
     if (const ItemInfo* in = items_.item(form); in && toPlayer && in->kind == ItemKind::Note) {
         to.remove(form, n);
         addNote(form);

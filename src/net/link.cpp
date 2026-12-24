@@ -1,177 +1,54 @@
 #include "net/link.h"
 
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <random>
 #include <vector>
-
-#ifdef _WIN32
-#define NOMINMAX
-#include <winsock2.h>
-#include <ws2tcpip.h>
-using SockLen = int;
-#else
-#include <arpa/inet.h>
-#include <cerrno>
-#include <fcntl.h>
-#include <ifaddrs.h>
-#include <net/if.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-using SockLen = socklen_t;
-#endif
 
 namespace f3net {
 namespace {
 
-constexpr double kHelloEvery = 1, kAnswerEvery = 0.2, kReopenEvery = 2, kRefusedShown = 5;
+constexpr double kHelloEvery = 1, kAnswerEvery = 0.2, kReopenEvery = 2, kRefusedShown = 5, kRefuseEvery = 1;
 constexpr int kMaxPerUpdate = 64;  // paquetes por fotograma: una avalancha no para el juego
 
-#ifdef _WIN32
-int lastError() { return WSAGetLastError(); }
-bool nothingYet(int e) { return e == WSAEWOULDBLOCK; }
-// De un envío anterior al que nadie escuchaba, o demasiado grande: el enlace sigue valiendo
-bool harmless(int e) { return e == WSAECONNRESET || e == WSAENETRESET || e == WSAEMSGSIZE; }
-void closeHandle(intptr_t s) { closesocket(SOCKET(s)); }
-void startNet() { static const int once = [] { WSADATA d; return WSAStartup(MAKEWORD(2, 2), &d); }(); (void)once; }
-#else
-int lastError() { return errno; }
-bool nothingYet(int e) { return e == EAGAIN || e == EWOULDBLOCK || e == EINTR; }
-bool harmless(int e) { return e == ECONNREFUSED || e == EMSGSIZE; }
-void closeHandle(intptr_t s) { ::close(int(s)); }
-void startNet() {}
-#endif
+constexpr double kSlept = 2;           // s sin que nadie llame a update()
+constexpr size_t kMailWindow = 16;  // recados en camino a la vez
 
-struct Net { uint32_t ip, broadcast; };  // en orden de red
-
-// Redes IPv4 encendidas que no son la del propio aparato
-std::vector<Net> nets() {
-    std::vector<Net> out;
-#ifdef _WIN32
-    startNet();
-    const SOCKET s = socket(AF_INET, SOCK_DGRAM, 0);
-    if (s == INVALID_SOCKET) return out;
-    INTERFACE_INFO info[32];
-    DWORD bytes = 0;
-    if (WSAIoctl(s, SIO_GET_INTERFACE_LIST, nullptr, 0, info, sizeof info, &bytes, nullptr, nullptr) == 0)
-        for (DWORD i = 0; i < bytes / sizeof(INTERFACE_INFO); ++i) {
-            if (!(info[i].iiFlags & IFF_UP) || (info[i].iiFlags & IFF_LOOPBACK)) continue;
-            const uint32_t ip = info[i].iiAddress.AddressIn.sin_addr.s_addr, mask = info[i].iiNetmask.AddressIn.sin_addr.s_addr;
-            out.push_back({ip, ip | ~mask});
-        }
-    closesocket(s);
-#else
-    ifaddrs* all = nullptr;
-    if (getifaddrs(&all) != 0) return out;
-    for (ifaddrs* a = all; a; a = a->ifa_next) {
-        if (!a->ifa_addr || !a->ifa_netmask || a->ifa_addr->sa_family != AF_INET) continue;
-        if (!(a->ifa_flags & IFF_UP) || (a->ifa_flags & IFF_LOOPBACK)) continue;
-        const uint32_t ip = reinterpret_cast<sockaddr_in*>(a->ifa_addr)->sin_addr.s_addr;
-        const uint32_t mask = reinterpret_cast<sockaddr_in*>(a->ifa_netmask)->sin_addr.s_addr;
-        out.push_back({ip, ip | ~mask});
-    }
-    freeifaddrs(all);
-#endif
-    return out;
+uint32_t atRandom() {
+    std::random_device rd;
+    uint32_t n;
+    do n = uint32_t(rd()); while (!n);
+    return n;
 }
-
 uint32_t clockMs(double now) { return uint32_t(uint64_t(now * 1000)); }
 
 }  // namespace
-
-std::string Link::text(const Address& a, bool port) {
-    const uint8_t* b = reinterpret_cast<const uint8_t*>(&a.ip);
-    char s[32];
-    std::snprintf(s, sizeof s, port ? "%u.%u.%u.%u:%u" : "%u.%u.%u.%u", b[0], b[1], b[2], b[3], unsigned(a.port));
-    return s;
-}
-
-bool Link::openSocket(std::string* error) {
-    startNet();
-    const auto s = socket(AF_INET, SOCK_DGRAM, 0);
-#ifdef _WIN32
-    if (s == INVALID_SOCKET) {
-#else
-    if (s < 0) {
-#endif
-        if (error) *error = "no se puede abrir la red (" + std::to_string(lastError()) + ")";
-        return false;
-    }
-    socket_ = intptr_t(s);
-    const int on = 1;
-    setsockopt(s, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&on), sizeof on);
-    sockaddr_in at{};
-    at.sin_family = AF_INET;
-    at.sin_port = htons(cfg_.port);
-    if (bind(s, reinterpret_cast<sockaddr*>(&at), sizeof at) != 0) {
-        at.sin_port = 0;
-        if (bind(s, reinterpret_cast<sockaddr*>(&at), sizeof at) != 0) {
-            if (error) *error = "no hay ningún puerto libre (" + std::to_string(lastError()) + ")";
-            closeSocket();
-            return false;
-        }
-    }
-    SockLen n = sizeof at;
-    getsockname(s, reinterpret_cast<sockaddr*>(&at), &n);
-    bound_ = ntohs(at.sin_port);
-#ifdef _WIN32
-    u_long nb = 1;
-    const bool ok = ioctlsocket(s, FIONBIO, &nb) == 0;
-#else
-    const bool ok = fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK) == 0;
-#endif
-    if (!ok) {  // esperando a la red se pararían las gafas
-        if (error) *error = "la red no admite no esperar";
-        closeSocket();
-        return false;
-    }
-    return true;
-}
-
-void Link::closeSocket() {
-    if (socket_ != kNone) closeHandle(socket_);
-    socket_ = kNone;
-    bound_ = 0;
-}
 
 bool Link::open(const Config& c, std::string* error) {
     close();
     cfg_ = c;
     manual_ = {};
-    if (!c.address.empty()) {
-        std::string host = c.address;
-        host.erase(std::remove(host.begin(), host.end(), ' '), host.end());
-        long port = kPort;
-        if (const size_t colon = host.find(':'); colon != std::string::npos) {
-            port = std::strtol(host.c_str() + colon + 1, nullptr, 10);
-            host.resize(colon);
-        }
-        in_addr a{};
-        startNet();
-        if (port <= 0 || port > 65535 || inet_pton(AF_INET, host.c_str(), &a) != 1) {
-            if (error) *error = "dirección mal escrita: " + c.address;
-            return false;
-        }
-        manual_ = {a.s_addr, uint16_t(port)};
+    if (!c.address.empty() && !Address::parse(c.address, manual_)) {
+        if (error) *error = "dirección mal escrita: " + c.address;
+        return false;
     }
-    std::random_device rd;
-    do id_ = uint32_t(rd()); while (!id_);
+    id_ = atRandom();
     wanted_ = true;
-    helloAt_ = answerAt_ = poseAt_ = reopenAt_ = 0, refusedAt_ = -100;
+    helloAt_ = answerAt_ = poseAt_ = reopenAt_ = refuseAt_ = 0, refusedAt_ = -100;
     seq_ = 0, stats_ = {};
-    if (!openSocket(error)) return false;
+    now_ = -1;
+    asking_ = false;
+    mailIn_.clear(), unheard_.clear();
+    if (!udp_.open(cfg_.port, error)) return false;
     state_ = State::kSearching;
     return true;
 }
 
 void Link::close() {
-    if (socket_ != kNone && peer_)
+    if (peer_ && udp_.isOpen()) receive(now_);  // puede que ya esté aquí la respuesta a lo último que se dijo
+    if (peer_)
         for (int i = 0; i < 3; ++i) send(peerAt_, packBye(id_));  // alguno llegará
     drop();
-    closeSocket();
+    udp_.close();
     wanted_ = false;
     state_ = State::kOff;
 }
@@ -180,28 +57,43 @@ void Link::drop() {
     peer_ = 0;
     peerAt_ = {};
     track_.clear();
-    version_.clear();
+    latest_ = {}, actorsSeen_ = actorsSent_ = 0;
+    fightIn_.clear();
+    version_.clear(), name_.clear();
+    forgetWorld();
+    for (auto& m : mailOut_) unheard_.push_back(std::move(m));
+    mailOut_.clear();
+    outBox_ = atRandom(), outSeq_ = 0, mailSent_ = 0;  // la cuenta de los que llegan sigue: es del otro (Mail::box)
     theirTime_ = 0, rtt_ = -1;
 }
 
 void Link::send(const Address& to, const std::vector<uint8_t>& data) {
-    if (socket_ == kNone || !to.ip) return;
-    sockaddr_in at{};
-    at.sin_family = AF_INET;
-    at.sin_addr.s_addr = to.ip;
-    at.sin_port = htons(to.port);
-    // Si no sale (sin wifi, cola llena) se pierde, como cualquier otro: el siguiente va enseguida
-#ifdef _WIN32
-    const int n = sendto(SOCKET(socket_), reinterpret_cast<const char*>(data.data()), int(data.size()), 0, reinterpret_cast<sockaddr*>(&at), sizeof at);
-#else
-    const auto n = sendto(int(socket_), data.data(), data.size(), 0, reinterpret_cast<sockaddr*>(&at), sizeof at);
-#endif
-    if (n > 0) ++stats_.sent, stats_.sentBytes += uint64_t(n);
+    if (const size_t n = udp_.send(to, data)) ++stats_.sent, stats_.sentBytes += n;
+}
+
+Hello Link::about() const {
+    Hello h;
+    h.role = cfg_.role, h.data = cfg_.data, h.heard = peer_, h.version = cfg_.version, h.name = cfg_.name;
+    return h;
+}
+
+// No se entra con ese: se apunta por qué y se le contesta, para que él también lo sepa
+void Link::refuse(State why, const Address& to, double now) {
+    if (!peer_) {
+        static const char* const names[] = {"", "", "", "", "con otra versión del cooperativo", "con otros datos del juego", "con el mismo papel", "ya con otro"};
+        if (now - refusedAt_ > kRefusedShown || refused_ != why) say("alguien en " + to.text(false) + " " + names[int(why)]);
+        refused_ = why;
+        refusedAt_ = now;
+    }
+    if (now < refuseAt_) return;
+    refuseAt_ = now + kRefuseEvery;
+    send(to, packHello(id_, about()));
 }
 
 void Link::hello(double now) {
-    Hello h;
-    h.data = cfg_.data, h.heard = peer_, h.version = cfg_.version;
+    Hello h = about();
+    // Si no se le oye ya no se está con él: que otro, o él mismo si ha vuelto a entrar, pueda unirse
+    if (now - heard_ > PoseTrack::kLost) h.heard = 0;
     h.time = std::max(1u, clockMs(now));
     if (theirTime_) h.echo = theirTime_, h.held = uint16_t(std::clamp((now - theirTimeAt_) * 1000, 0.0, 65535.0));
     const std::vector<uint8_t> data = packHello(id_, h);
@@ -218,23 +110,22 @@ void Link::take(const Packet& k, const Address& from, double now) {
     if (k.from == id_) return;  // el aviso propio, de vuelta
     if (k.kind == Kind::kHello) {
         if (k.from != peer_) {
-            const bool other = k.protocol != kProtocol;
-            if (other || (k.hello.data && cfg_.data && k.hello.data != cfg_.data)) {
-                if (now - refusedAt_ > kRefusedShown)
-                    say("alguien en " + text(from, false) + (other ? " con otra versión del cooperativo" : " con otros datos del juego"));
-                refused_ = other ? State::kVersion : State::kData;
-                refusedAt_ = now;
-                if (now >= answerAt_) answerAt_ = now + kAnswerEvery, send(from, packHello(id_, {cfg_.data, 0, 0, 0, 0, cfg_.version}));  // que él también lo sepa
-                return;
-            }
-            if (peer_ && now - heard_ <= PoseTrack::kLost) return;  // ya se está con otro
+            if (k.protocol != kProtocol) return refuse(State::kVersion, from, now);
+            if (k.hello.role == cfg_.role) return refuse(State::kSameRole, from, now);
+            if (k.hello.data && cfg_.data && k.hello.data != cfg_.data) return refuse(State::kData, from, now);
+            if (peer_ && now - heard_ <= PoseTrack::kLost) return refuse(State::kBusy, from, now);  // ya se está con otro
+            if (k.hello.heard && k.hello.heard != id_) return refuse(State::kBusy, from, now);      // lo está él
             drop();
             peer_ = k.from;
-            say("amigo en " + text(from, true) + ", F3Quest " + k.hello.version);
+            say((cfg_.role == Role::kHost ? "invitado en " : "anfitrión en ") + from.text(true) + ", F3Quest " + k.hello.version);
+            refusedAt_ = -100;
+        } else if (k.hello.heard && k.hello.heard != id_) {
+            drop();  // en un corte se ha unido a otro
+            return refuse(State::kBusy, from, now);
         }
         peerAt_ = from;
         heard_ = now;
-        version_ = k.hello.version;
+        version_ = k.hello.version, name_ = k.hello.name;
         if (k.hello.time) theirTime_ = k.hello.time, theirTimeAt_ = now;
         if (k.hello.echo) {
             const int32_t ms = int32_t(clockMs(now) - k.hello.echo - k.hello.held);
@@ -249,47 +140,183 @@ void Link::take(const Packet& k, const Address& from, double now) {
         drop();
         return;
     }
+    if (k.kind == Kind::kWant || k.kind == Kind::kWorld || k.kind == Kind::kPiece) return takeWorldPart(k, now);
+    if (k.kind == Kind::kMail || k.kind == Kind::kMailGot) return takeMailPart(k, now);
+    if (k.kind == Kind::kActors) {
+        if (cfg_.role == Role::kGuest && int32_t(k.seq - actorsSeen_) > 0) {
+            actorsSeen_ = k.seq;
+            latest_ = k.actors;
+        }
+        return;
+    }
+    if (k.kind != Kind::kPose) return;
     heard_ = now;
     track_.add(k.seq, k.pose, now);
+}
+
+// ------------------------------------------------------------------ el mundo del anfitrión
+
+void Link::forgetWorld() {
+    asked_ = waiting_ = false;
+    worldOut_.clear(), worldIn_.clear(), pieces_.clear(), batchOf_.clear();
+    outId_ = inId_ = 0;
+    missing_ = 0;
+    wantAt_ = 0;
+}
+
+void Link::giveWorld(std::vector<uint8_t> bytes) {
+    if (!worldAsked() || bytes.empty() || bytes.size() > kMaxWorld) return;
+    worldOut_ = std::move(bytes);
+    outId_ = atRandom();
+    say("se da el mundo: " + std::to_string(worldOut_.size()) + " bytes");
+    send(peerAt_, packWorld(id_, outId_, uint32_t(worldOut_.size())));
+}
+
+bool Link::takeWorld(std::vector<uint8_t>& out) {
+    if (!asking_ || pieces_.empty() || missing_) return false;
+    out = std::move(worldIn_);
+    asking_ = false;
+    forgetWorld();
+    return true;
+}
+
+void Link::takeWorldPart(const Packet& k, double now) {
+    heard_ = now;
+    const WorldPart& p = k.world;
+    if (cfg_.role == Role::kHost) {
+        if (k.kind != Kind::kWant) return;
+        asked_ = true;
+        if (worldOut_.empty() || p.id != outId_) return send(peerAt_, packWorld(id_, outId_, uint32_t(worldOut_.size())));
+        for (uint16_t i : p.want)
+            if (const size_t at = size_t(i) * kPiece; at < worldOut_.size())
+                send(peerAt_, packPiece(id_, outId_, i, worldOut_.data() + at, std::min(kPiece, worldOut_.size() - at)));
+        return;
+    }
+    if (!asking_) return;
+    if (k.kind == Kind::kWorld) {
+        waiting_ = !p.id;
+        if (!p.id || p.id == inId_) return;
+        inId_ = p.id;
+        worldIn_.assign(p.size, 0);
+        pieces_.assign((p.size + kPiece - 1) / kPiece, false);
+        missing_ = pieces_.size();
+        batchOf_.clear();
+        wantAt_ = 0;
+        return;
+    }
+    if (k.kind != Kind::kPiece || !inId_ || p.id != inId_ || p.index >= pieces_.size() || pieces_[p.index]) return;
+    const size_t at = size_t(p.index) * kPiece;
+    if (p.bytes.size() != std::min(kPiece, worldIn_.size() - at)) return;
+    std::copy(p.bytes.begin(), p.bytes.end(), worldIn_.begin() + long(at));
+    pieces_[p.index] = true;
+    --missing_;
+}
+
+// En cada vuelta: si ha llegado todo lo último que se pidió, lo siguiente; si no, al rato, otra vez lo que falte
+void Link::wantWorld(double now) {
+    if (!asking_ || !peer_ || (inId_ && !missing_)) return;
+    const bool done = inId_ && std::all_of(batchOf_.begin(), batchOf_.end(), [&](uint16_t i) { return pieces_[i]; });
+    if (now < wantAt_ && !(done && !batchOf_.empty())) return;
+    batchOf_.clear();
+    for (size_t i = 0; i < pieces_.size() && batchOf_.size() < kMaxWant; ++i)
+        if (!pieces_[i]) batchOf_.push_back(uint16_t(i));
+    wantAt_ = now + (inId_ ? std::clamp(rtt_ * 0.002, 0.06, 1.2) : 0.25);
+    send(peerAt_, packWant(id_, inId_, batchOf_));
+}
+
+// ------------------------------------------------------------------ recados
+
+void Link::sendActors(const Actors& actors) {
+    if (!peer_ || cfg_.role != Role::kHost) return;
+    const auto bytes = packActors(id_, ++actorsSent_, actors);
+    if (!bytes.empty()) send(peerAt_, bytes);
+}
+
+void Link::post(std::vector<uint8_t> bytes) {
+    if (peer_ && !bytes.empty() && bytes.size() <= kPiece) mailOut_.push_back(std::move(bytes));
+}
+
+void Link::takeMailPart(const Packet& k, double now) {
+    heard_ = now;
+    if (k.kind == Kind::kMailGot) {
+        if (k.mail.box != outBox_ || k.mail.seq <= outSeq_ || k.mail.seq - outSeq_ > mailSent_) return;
+        const size_t n = k.mail.seq - outSeq_;
+        mailOut_.erase(mailOut_.begin(), mailOut_.begin() + long(n));
+        outSeq_ += uint32_t(n), mailSent_ -= n;
+        return;
+    }
+    if (k.mail.box != inBox_) inBox_ = k.mail.box, inSeq_ = 0, early_.clear();
+    if (k.mail.seq > inSeq_ && k.mail.seq - inSeq_ <= kMailWindow) early_[k.mail.seq] = k.mail.bytes;
+    for (auto it = early_.begin(); it != early_.end() && it->first == inSeq_ + 1; it = early_.erase(it)) {
+        ++inSeq_;
+        const auto& data = it->second;
+        Fight event;
+        if (unpackFight(data, event)) {
+            if (fightIn_.size() < 64) fightIn_.push_back(event);
+        } else mailIn_.push_back(std::move(it->second));
+    }
+    send(peerAt_, packMailGot(id_, inBox_, inSeq_));
+}
+
+// Los nuevos salen al momento; si tarda la respuesta, otra vez todos los que faltan
+void Link::sendMail(double now) {
+    if (!peer_ || mailOut_.empty()) return;
+    if (mailSent_ && now >= mailAt_) mailSent_ = 0;
+    const size_t to = std::min(mailOut_.size(), kMailWindow);
+    if (mailSent_ >= to) return;
+    for (; mailSent_ < to; ++mailSent_) send(peerAt_, packMail(id_, outBox_, outSeq_ + 1 + uint32_t(mailSent_), mailOut_[mailSent_]));
+    mailAt_ = now + std::clamp(rtt_ * 0.003, 0.1, 1.2);
 }
 
 void Link::receive(double now) {
     for (int i = 0; i < kMaxPerUpdate; ++i) {
         uint8_t buf[kMaxPacket + 1];
-        sockaddr_in at{};
-        SockLen len = sizeof at;
-#ifdef _WIN32
-        const int n = recvfrom(SOCKET(socket_), reinterpret_cast<char*>(buf), int(sizeof buf), 0, reinterpret_cast<sockaddr*>(&at), &len);
-#else
-        const auto n = recvfrom(int(socket_), buf, sizeof buf, 0, reinterpret_cast<sockaddr*>(&at), &len);
-#endif
-        if (n < 0) {
-            const int e = lastError();
-            if (nothingYet(e)) return;
-            if (harmless(e)) continue;
+        size_t n = 0;
+        Address from;
+        int e = 0;
+        const Udp::Got got = udp_.receive(buf, sizeof buf, n, from, &e);
+        if (got == Udp::Got::kNothing) return;
+        if (got == Udp::Got::kSkip) continue;
+        if (got == Udp::Got::kBroken) {
             say("la red ha fallado (" + std::to_string(e) + "): se abre otra vez");
-            closeSocket();
+            udp_.close();
             reopenAt_ = now + kReopenEvery;
             return;
         }
-        ++stats_.received, stats_.receivedBytes += uint64_t(n);
-        const Packet k = unpack(buf, size_t(n));
+        ++stats_.received, stats_.receivedBytes += n;
+        const Packet k = unpack(buf, n);
         if (k.kind == Kind::kBad) { ++stats_.bad; continue; }
-        take(k, {at.sin_addr.s_addr, ntohs(at.sin_port)}, now);
+        take(k, from, now);
     }
+}
+
+// La app ha estado parada (gafas dormidas): lo que se ha ido guardando es viejo, y el otro puede haber dado ya por perdido lo que
+// decía. Si sigue ahí, lo repetirá
+void Link::throwAway() {
+    uint8_t buf[kMaxPacket + 1];
+    size_t n = 0;
+    Address from;
+    int e = 0;
+    for (int i = 0; i < 20000; ++i)
+        if (const Udp::Got got = udp_.receive(buf, sizeof buf, n, from, &e); got == Udp::Got::kNothing || got == Udp::Got::kBroken) return;
 }
 
 void Link::update(double now, const Pose* mine) {
     if (!wanted_) return;
-    if (socket_ == kNone) {
+    const bool slept = now_ >= 0 && now - now_ > kSlept;
+    now_ = now;
+    if (!udp_.isOpen()) {
         state_ = State::kOff;
         if (now < reopenAt_) return;
         reopenAt_ = now + kReopenEvery;
-        if (!openSocket(nullptr)) return;
+        if (!udp_.open(cfg_.port, nullptr)) return;
     }
+    if (slept) throwAway();
     receive(now);
-    if (socket_ == kNone) return;
+    if (!udp_.isOpen()) return;
     if (now >= helloAt_) helloAt_ = now + kHelloEvery, hello(now);
+    wantWorld(now);
+    sendMail(now);
     if (peer_ && mine && now >= poseAt_) {
         // A ritmo fijo, sin acumular retraso si hubo un parón
         poseAt_ += 1 / double(kPoseHz);
@@ -305,10 +332,10 @@ void Link::update(double now, const Pose* mine) {
 
 std::string Link::myAddress() const {
     const std::vector<Net> all = nets();
-    return all.empty() ? "" : text({all[0].ip, bound_}, bound_ != kPort && bound_);
+    return all.empty() ? "" : Address{all[0].ip, udp_.port()}.text(udp_.port() != kPort && udp_.port());
 }
 
-std::string Link::friendAddress() const { return peer_ ? text(peerAt_, false) : ""; }
+std::string Link::friendAddress() const { return peer_ ? peerAt_.text(false) : ""; }
 
 Link::Stats Link::stats() const {
     Stats s = stats_;

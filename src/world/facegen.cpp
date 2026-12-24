@@ -962,6 +962,17 @@ std::string FaceState::save() const {
     return o.str();
 }
 
+std::string FaceState::visit(const std::string& theirs, const std::string& mine) {
+    std::string out = "caras 1\n";
+    for (const bool own : {true, false}) {
+        std::istringstream all(own ? mine : theirs);
+        std::string line;
+        while (std::getline(all, line))
+            if (own ? line.rfind("jugador ", 0) == 0 || line.rfind("partes", 0) == 0 : line.rfind("npc ", 0) == 0) out += line + "\n";
+    }
+    return out;
+}
+
 bool FaceState::load(const std::string& text) {
     std::istringstream all(text);
     std::string line;

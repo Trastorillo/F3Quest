@@ -9,6 +9,7 @@
 #include "world/cell.h"
 #include "world/esm_text.h"
 #include "world/game_world.h"
+#include "world/help_signal.h"
 
 namespace f3 {
 namespace {
@@ -55,16 +56,20 @@ bool GameWorld::playerOnMap(float pos[3], float& yaw) {
     return out;
 }
 
+bool GameWorld::hasMap(uint32_t world) {
+    if (auto it = hasMap_.find(world); it != hasMap_.end()) return it->second;
+    const Record* r = world ? esm_.byFormId(world) : nullptr;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (r && r->type == fourcc("WRLD") && esm_.subRecords(*r, subs, scratch))
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("ICON") && s.size > 1) return hasMap_[world] = true;
+    return hasMap_[world] = false;
+}
+
 uint32_t GameWorld::mapWorld() {
     // Un mundo sin dibujo propio ni padre que se lo preste (la Ciudadela) enseña el del Yermo, como los interiores
-    if (const uint32_t root = mapSpace(player().world).root; root)
-        if (const Record* r = esm_.byFormId(root)) {
-            std::vector<SubRecord> subs;
-            std::vector<uint8_t> scratch;
-            if (esm_.subRecords(*r, subs, scratch))
-                for (const SubRecord& s : subs)
-                    if (s.type == fourcc("ICON") && s.size > 1) return root;
-        }
+    if (const uint32_t root = mapSpace(player().world).root; hasMap(root)) return root;
     const Record* y = esm_.byEditorId("Wasteland");
     return y ? y->formId : 0;
 }
@@ -177,6 +182,73 @@ void GameWorld::setMarker(bool worldMap, float x, float y) {
     x_.markerPos[0] = x, x_.markerPos[1] = y, x_.markerPos[2] = worldMap ? 0 : player().pos[2];
 }
 
+// ------------------------------------------------------------------ balizas de los amigos (help_signal.h)
+
+uint32_t GameWorld::playerSpace(float pos[3]) {
+    std::memcpy(pos, player().pos, sizeof(player().pos));
+    return spaceOf(player());
+}
+
+void GameWorld::setFriends(const std::vector<Friend>& all) {
+    friends_ = all;
+    if (!friendTuned_ || std::any_of(all.begin(), all.end(), [&](const Friend& f) { return friendStation(f) == friendTuned_; })) return;
+    // La que se oía ya no está: se calla, y vuelve la de antes
+    if (listen_ == friendTuned_) view_.radioStop(), listen_ = 0, radio_ = {};
+    friendTuned_ = 0;
+}
+
+bool GameWorld::friendAt(const Friend& f, bool worldMap, float pos[3]) {
+    const Record* r = f.space ? esm_.byFormId(f.space) : nullptr;
+    if (!r || (r->type != fourcc("WRLD") && r->type != fourcc("CELL"))) return false;
+    if (!worldMap) return pointAt(f.space, f.pos, false, pos);
+    // En el mapa grande, donde está o, puerta a puerta, por donde salió de la calle. Si por el camino hay un mundo con otro
+    // mapa (Point Lookout, el Pitt), no está en este
+    const uint32_t goal = mapWorld();
+    uint32_t space = f.space;
+    std::memcpy(pos, f.pos, sizeof(f.pos));
+    for (int i = 0; space && i < 16; ++i) {
+        const uint32_t root = mapSpace(space).root;
+        if (root == goal) {
+            onMap(space, pos);
+            return true;
+        }
+        if (hasMap(root)) return false;
+        const RefState* d = ref(doorBetween(space, goal, pos));
+        const RefState* s = d && d->teleport ? ref(d->teleport) : nullptr;
+        space = s ? spaceOf(*s) : 0;
+        if (s) std::memcpy(pos, s->pos, sizeof(s->pos));
+    }
+    return false;
+}
+
+std::vector<WorldServices::FriendMark> GameWorld::friendMarks(bool worldMap) {
+    std::vector<FriendMark> out;
+    for (const Friend& f : friends_) {
+        FriendMark m;
+        m.id = f.id, m.name = f.name;
+        m.onMap = friendAt(f, worldMap, m.pos);
+        if (m.onMap || worldMap) out.push_back(std::move(m));
+    }
+    return out;
+}
+
+void GameWorld::radioSignal(bool found) {
+    if (const Record* r = esm_.byEditorId(found ? "UIRadioSignalFound" : "UIRadioSignalLost")) view_.playSound(r->formId, nullptr);
+}
+
+// El SOS: la baliza en morse del juego, que no dice el nombre de nadie («CQ CQ CQ K», a quien escuche). Las llamadas de
+// socorro con voz (VOCRadioDistressSignal01 a 03) son de Bob Andersteen y hablan de su hijo: no valen para otro
+void GameWorld::friendLine(const Friend& f) {
+    const Record* beep = esm_.byEditorId("UIRadioBeacon01");
+    SpeechLine l;
+    l.speaker = listen_;
+    l.speakerName = help_text::station(f.name);
+    l.text = help_text::sos(f.name);
+    l.caption = true;
+    const float d = view_.radio(l, beep ? beep->formId : 0);
+    radio_.left = (d > 0 ? d : 8.7f) + 2.0f;  // lo que dura el pitido, y un descanso
+}
+
 std::string GameWorld::clock() {
     const double h = hour();
     char b[48];
@@ -267,6 +339,11 @@ bool GameWorld::tryTerminal(uint32_t id) {
 }
 
 void GameWorld::dropItem(uint32_t form, int count, float condition) {
+    if (visiting_) {  // aparece cuando lo ponga el amigo
+        const float at[3] = {player().pos[0] + 50 * std::sin(player().rot[2]), player().pos[1] + 50 * std::cos(player().rot[2]), player().pos[2]};
+        if (trade) trade->drop(form, count, condition, player().cell, at);
+        return;
+    }
     const uint32_t id = placeAtMe(kPlayer, form, 1);
     RefState* s = id ? ref(id) : nullptr;
     if (!s) return;
@@ -275,6 +352,7 @@ void GameWorld::dropItem(uint32_t form, int count, float condition) {
     s->pos[0] += 50 * std::sin(player().rot[2]);
     s->pos[1] += 50 * std::cos(player().rot[2]);
     view_.moveRef(id, s->pos, s->rot);
+    if (trade) trade->placed(id);
 }
 
 // ------------------------------------------------------------------ salud, ventajas y efectos
@@ -466,11 +544,27 @@ std::vector<WorldServices::Station> GameWorld::stations() {
         else if (s.signal > same->signal || s.ref == x_.station) *same = s;
     }
     std::sort(out.begin(), out.end(), [](const Station& a, const Station& b) { return a.name < b.name; });
+    // Las de los amigos, delante: son las que se han ido a buscar
+    for (size_t i = friends_.size(); i-- > 0;) {
+        Station s;
+        s.ref = friendStation(friends_[i]), s.name = help_text::station(friends_[i].name);
+        out.insert(out.begin(), s);
+    }
     return out;
 }
 
 void GameWorld::tune(uint32_t id) {
-    if (id == x_.station) return;
+    for (const Friend& f : friends_)
+        if (friendStation(f) == id) {  // sin tocar x_.station, que se guarda en la partida
+            if (friendTuned_ == id) return;
+            friendTuned_ = id;
+            radio_ = {};
+            view_.radioStop();
+            log("  radio: la baliza de un amigo");
+            return;
+        }
+    if (id == station()) return;
+    friendTuned_ = 0;
     x_.station = id;
     radio_ = {};
     view_.radioStop();
@@ -624,7 +718,7 @@ bool GameWorld::radioSpeaker(float pos[3]) {
 void GameWorld::runRadio(float dt) {
     // La del Pip-Boy; si está apagado, la de la radio del mundo encendida más cercana
     uint32_t from = 0;
-    const uint32_t want = x_.station ? x_.station : worldRadio(from);
+    const uint32_t want = station() ? station() : worldRadio(from);
     if (want != listen_) {
         if (listen_) view_.radioStop();
         listen_ = want;
@@ -632,6 +726,12 @@ void GameWorld::runRadio(float dt) {
     }
     radioFrom_ = from;
     if (!listen_) return;
+    if (friendTuned_) {
+        if ((radio_.left -= dt) > 0 || view_.radioBusy()) return;
+        for (const Friend& f : friends_)
+            if (friendStation(f) == friendTuned_) return friendLine(f);
+        return;
+    }
     if ((radio_.check += dt) > 2) {  // sin señal: se calla, y vuelve cuando llega
         radio_.check = 0;
         readStations();

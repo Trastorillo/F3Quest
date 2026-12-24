@@ -634,7 +634,7 @@ bool CharacterSystem::trade(uint32_t merchant, uint32_t form, bool buying) {
             notice("You don't have enough caps");
             return false;
         }
-        if (transfer(box, form, 1, true) != 1) return false;
+        if (transfer(box, form, 1, true, true) != 1) return false;
         removeItem(kPlayerRef, kCaps, cost, true);
         inventory(box).add(kCaps, cost);
         return true;
@@ -644,7 +644,7 @@ bool CharacterSystem::trade(uint32_t merchant, uint32_t form, bool buying) {
         notice("They don't have enough caps");
         return false;
     }
-    if (transfer(box, form, 1, false) != 1) return false;
+    if (transfer(box, form, 1, false, true) != 1) return false;
     const int fromBox = std::min(pay, inventory(box).count(kCaps));
     if (fromBox > 0) inventory(box).remove(kCaps, fromBox);
     if (pay > fromBox) inventory(merchant).remove(kCaps, pay - fromBox);
@@ -730,7 +730,7 @@ bool CharacterSystem::dropItem(uint32_t form, int count) {
     const ItemInfo* in = items_.item(form);
     WorldServices* ws = query ? query->services() : nullptr;
     const int have = playerInventory().count(form);
-    if (!in || !ws || in->quest || !in->playable || !have || actor(kPlayerRef).locked.count(form)) return false;
+    if (!in || !ws || in->quest || !in->playable || !have || actor(kPlayerRef).locked.count(form) || !ws->leaveWithFriend(form)) return false;
     const int n = count > 0 ? std::min(count, have) : in->kind == ItemKind::Ammo || form == kCaps ? have : 1;
     const bool off = playerInventory().equipped(form) && have <= n;
     if (off) itemEvent(kPlayerRef, form, WorldEvents::kUnequipped);

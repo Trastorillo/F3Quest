@@ -844,6 +844,42 @@ std::vector<NifAddOn> nifAddOns(const uint8_t* data, size_t size, const NifModel
     return out;
 }
 
+std::vector<NifStageSpot> nifStageSpots(const uint8_t* data, size_t size) {
+    std::vector<NifStageSpot> out;
+    NifModel empty;
+    NifFx none;
+    Parser p{data, {}, empty, none, {}, {}, {}, {}, {}, true, {}};
+    if (!readNifBlocks(data, size, p.h)) return out;
+    struct Step { int32_t block; NifXform parent; int first, last, depth; };
+    std::vector<Step> todo{{0, {}, -1, -1, 0}};
+    for (size_t done = 0; !todo.empty() && done < 4096; ++done) {
+        Step s = todo.back();
+        todo.pop_back();
+        const std::string& t = p.type(s.block);
+        const bool stage = t == "BSDamageStage", blast = t == "BSBlastNode";
+        if (!stage && !blast && t != "BSValueNode" && t != "NiNode" && t != "BSFadeNode") continue;
+        Rd r = p.rd(s.block);
+        NifXform local;
+        p.avObject(r, &local, nullptr);
+        const NifXform at = s.depth ? s.parent * local : NifXform{};  // la raíz no cuenta, como en loadNif
+        std::vector<int32_t> kids(std::min<uint32_t>(r.u32(), 4096));
+        for (int32_t& k : kids) k = r.i32();
+        r.skip(size_t(r.u32()) * 4);
+        if (r.bad) continue;
+        if (stage || blast) {
+            const uint16_t range = r.u16();  // primera y última
+            if (r.bad) continue;
+            s.first = range & 0xFF, s.last = range >> 8;
+            if (blast) out.push_back({s.first, s.last, true, -1, at});
+        } else if (t == "BSValueNode" && s.first >= 0) {
+            const int32_t index = r.i32();
+            if (!r.bad) out.push_back({s.first, s.last, false, index, at});
+        }
+        if (s.depth < 32) for (size_t i = kids.size(); i-- > 0;) todo.push_back({kids[i], at, s.first, s.last, s.depth + 1});
+    }
+    return out;
+}
+
 void addFxAt(NifModel& model, NifFx& fx, int node, const NifModel& src, const NifFx& srcFx) {
     const int base = int(model.nodes.size());
     auto at = [&](int n) { return n < 0 ? node : base + n; };

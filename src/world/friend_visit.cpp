@@ -1,0 +1,229 @@
+#include "world/friend_visit.h"
+
+#include <cmath>
+
+#include "world/game_world.h"
+
+namespace f3 {
+using f3net::Link;
+
+void FriendVisit::stop() {
+    link_.close();
+    items_.closed(link_);
+    items_.start(FriendItems::kNobody, nullptr);
+    actorsAt_ = 0;
+    role_ = kOff;
+    follow_ = {};
+    world_.clear();
+    heard_ = seen_ = met_ = back_ = told_ = false;
+    since_ = stuck_ = backAt_ = -1;
+}
+
+void FriendVisit::close() {
+    stop();
+    home_.clear();
+}
+
+void FriendVisit::openDoor(const std::string& myName) {
+    if (role_ != kOff) return;
+    stop();
+    myName_ = myName;
+    Link::Config c;
+    c.role = f3net::Role::kHost, c.version = version_, c.name = myName, c.data = data_;
+    c.port = 0, c.broadcast = false;  // el puerto lo dice la baliza
+    link_.log = log;
+    std::string err;
+    if (!link_.open(c, &err)) {
+        if (log) log("puerta para el amigo: " + err);
+        return;
+    }
+    role_ = kHost;
+    loads_ = 0;
+}
+
+void FriendVisit::closeDoor() {
+    if (role_ == kHost) stop();
+}
+
+void FriendVisit::travel(const std::string& friendName, const f3net::Address& door, const std::string& myName) {
+    if (role_ == kCalling || role_ == kThere) return;
+    stop();
+    friend_ = friendName;
+    Link::Config c;
+    c.role = f3net::Role::kGuest, c.version = version_, c.name = myName, c.data = data_;
+    c.port = 0, c.broadcast = false, c.address = door.text(true);
+    link_.log = log;
+    std::string err;
+    if (!door.port || !link_.open(c, &err)) return say(News::kNoAnswer);
+    link_.askWorld();
+    role_ = kCalling;
+}
+
+void FriendVisit::host(double now, GameWorld* w) {
+    // Ha cargado otra partida: el mundo del invitado ya no es este
+    const uint32_t loads = w ? w->loads() : 0;
+    const bool other = loads_ && loads != loads_;
+    if (loads) loads_ = loads;
+    if (!link_.friendId() || other || link_.silence(now) > kLost) {
+        const bool was = met_;
+        const bool lost = !other && (link_.friendId() || now - cutAt_ < 3);
+        if (link_.friendId()) {  // se le despide y la puerta queda abierta para otro
+            const std::string me = myName_;
+            const std::string who = friend_;
+            stop();
+            openDoor(me);
+            friend_ = who;
+            loads_ = loads;
+        }
+        met_ = seen_ = false;
+        if (was) say(lost ? News::kGuestLost : News::kGuestLeft);
+        return;
+    }
+    friend_ = link_.friendName();
+    // Desde que se le da el mundo, se le cuenta lo que cambie en el suelo
+    if (link_.worldAsked() && w && w->canLend()) link_.giveWorld(w->saveGame()), items_.start(FriendItems::kHost, w);
+    if (heard_ && w && items_.side() == FriendItems::kNobody) items_.start(FriendItems::kHost, w);  // ha vuelto de un corte
+    if (heard_ && !met_) met_ = true, say(News::kGuestHere);  // sus posturas solo llegan cuando ya está en esta partida
+}
+
+void FriendVisit::call(double now, GameWorld* w, bool ready) {
+    auto give = [&](News n, const std::string& why = "") {
+        stop();
+        say(n, why);
+    };
+    if (world_.empty()) {
+        const Link::State s = link_.state();
+        if (s == Link::State::kVersion) return give(News::kVersion);
+        if (s == Link::State::kData) return give(News::kData);
+        if (s == Link::State::kBusy) return give(News::kBusy);
+        if (now - since_ > (link_.friendId() ? kPatience : kNoAnswer) || link_.silence(now) > kNoAnswer) return give(News::kNoAnswer);
+        if (link_.toldToWait() && !told_) told_ = true, say(News::kWait);
+        if (!link_.takeWorld(world_)) return;
+        stuck_ = now;
+    }
+    if (!w || !ready || w->menuOpen() || w->hookMenuOpen()) {  // con un menú delante, al cerrarlo
+        if (now - stuck_ > kPatience || !link_.friendId()) give(News::kNoAnswer);
+        return;
+    }
+    std::string why;
+    if (!w->canVisit(&why)) return give(News::kBadMoment, why);
+    if (!w->canSave()) {  // un guion a medias: enseguida acaba
+        if (now - stuck_ > kPatience) give(News::kFailed);
+        return;
+    }
+    home_ = w->saveGame();
+    if (keep) keep(home_);
+    std::string err;
+    const bool ok = w->visitGame(home_, world_, &err);
+    world_.clear();
+    if (loaded) loaded();
+    if (!ok) {
+        if (log) log("no se entra en la partida del amigo: " + err);
+        home_.clear();
+        return give(News::kFailed);
+    }
+    role_ = kThere;
+    loads_ = w->loads();
+    stuck_ = -1;
+    items_.start(FriendItems::kGuest, w);
+    say(News::kArrived);
+}
+
+void FriendVisit::home(GameWorld& w, News why) {
+    stop();
+    items_.settle(w);
+    std::string err;
+    const std::vector<uint8_t> mine = w.carryHome(home_);
+    if (w.loadGame(mine, &err)) {
+        if (keep) keep(mine);
+    } else {
+        if (log) log("no se vuelve con lo que llevaba: " + err);
+        if (!w.loadGame(home_, &err) && log) log("no se vuelve a la partida propia: " + err);
+    }
+    home_.clear();
+    if (loaded) loaded();
+    say(why);
+}
+
+void FriendVisit::there(double now, GameWorld* w, bool ready) {
+    if (!w) return;
+    if (w->loads() != loads_) {  // ha cargado otra partida: ya no está aquí
+        close();
+        return;
+    }
+    if (back_) {  // lo último que ha dejado allí, antes de irse
+        if (backAt_ < 0) backAt_ = now;
+        if (link_.allHeard() || link_.silence(now) > 1 || now - backAt_ > 2) return home(*w, News::kBack);
+    }
+    if (!link_.friendId()) return home(*w, News::kEnded);
+    if (link_.silence(now) > kLost) return home(*w, News::kLostHost);
+    if (now - keptAt_ > 2 && items_.takeChanged()) {
+        keptAt_ = now;
+        if (keep) keep(w->carryHome(home_));
+    }
+    // Un sitio que no se llega a cargar
+    if (ready) stuck_ = -1;
+    else if (stuck_ < 0) stuck_ = now;
+    else if (now - stuck_ > kPatience) return home(*w, News::kFailed);
+    if (!heard_ || !ready) return;
+    float at[3];
+    const uint32_t place = w->playerSpace(at);
+    // En el mismo mundo pero lejos: ha hecho un viaje rápido, o el invitado se aleja demasiado
+    if (pose_.place == place && std::hypot(at[0] - pose_.eye[0], at[1] - pose_.eye[1]) > kLeash && now - farAt_ > 2) {
+        farAt_ = now;
+        follow_ = {};
+        const float to[3] = {pose_.eye[0], pose_.eye[1], pose_.feetZ};
+        w->visitMove(place, to, pose_.headYaw);
+        return;
+    }
+    switch (follow_.update(now, &pose_, link_.friendId(), place, false)) {
+        case f3net::Follow::Do::kLoad: {
+            const float to[3] = {pose_.eye[0], pose_.eye[1], pose_.feetZ};
+            w->visitMove(pose_.place, to, pose_.headYaw);
+            break;
+        }
+        case f3net::Follow::Do::kBeside:
+            if (beside) beside(pose_);
+            break;
+        default: break;
+    }
+}
+
+void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose* mine) {
+    items_.log = log;
+    if (w) w->trade = &items_, items_.settle(*w);
+    if (role_ == kOff) {
+        if (w) w->combatHooks().resetVisitFight();
+        return;
+    }
+    if (since_ < 0) since_ = now;
+    // El invitado no enseña su postura hasta estar en la otra partida: en la suya, el sitio puede ser el mismo
+    if (link_.silence(now) > f3net::PoseTrack::kLost) cutAt_ = now;
+    link_.update(now, role_ == kCalling || !ready ? nullptr : mine);
+    heard_ = link_.friendPose(now, pose_);
+    if (w && (role_ == kHost || role_ == kThere)) items_.update(*w, link_), items_.closed(link_);
+    if (role_ == kHost) host(now, w);
+    else if (role_ == kCalling) call(now, w, ready);
+    else if (role_ == kThere) there(now, w, ready);
+    float at[3];
+    seen_ = heard_ && ready && w && together() && pose_.place && pose_.place == w->playerSpace(at);
+    auto events = link_.takeFight();
+    if (w) {
+        const bool received = !events.empty();
+        w->combatHooks().visitFight(seen_ && !back_ ? &pose_ : nullptr, role_ == kThere, events);
+        if (role_ == kThere && (received || !events.empty())) items_.playerChanged();
+        if (seen_) for (const auto& event : events) link_.post(f3net::packFight(event));
+    }
+    if (role_ == kThere) {
+        const auto frame = link_.takeActors();
+        if (seen_ && w->visiting() && frame.place == pose_.place) w->combatHooks().applyActors(frame);
+    } else if (role_ == kHost && seen_ && now >= actorsAt_) {
+        actorsAt_ = now + 0.1;
+        f3net::Actors frame;
+        frame.place = pose_.place;
+        w->combatHooks().collectActors(at, frame);
+        link_.sendActors(frame);
+    }
+}
+
+}  // namespace f3

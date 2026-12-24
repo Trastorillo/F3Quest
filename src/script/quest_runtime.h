@@ -51,6 +51,9 @@ public:
     void setDelay(uint32_t quest, float seconds);  // SetQuestDelay
     void resetQuest(uint32_t quest);               // ResetQuest: como recién empezada la partida
 
+    // De visita en la partida de un amigo: ni corre ningún guion ni cambia ninguna misión, que eso es cosa de la suya
+    void setFrozen(bool on) { frozen_ = on; }
+
     // Cada fotograma (o cada paso de la simulación): guiones de misión cuyo retardo se ha cumplido
     void tick(float dt);
     // Bloques MenuMode de las misiones activas (al abrir un menú; la partida nueva empieza así)
@@ -126,6 +129,7 @@ private:
     uint32_t blockParam_ = 0;
     void leaveScript() { if (--depth_ == 0 && world_) world_->scriptsDone(); }
     int depth_ = 0;  // guiones a medias, unos dentro de otros
+    bool frozen_ = false;
 };
 
 }  // namespace f3

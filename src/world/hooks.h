@@ -29,6 +29,8 @@
 #include <string>
 #include <vector>
 
+namespace f3net { struct Actors; struct Pose; struct Fight; }
+
 namespace f3 {
 
 class SaveWriter;
@@ -59,6 +61,8 @@ public:
     virtual bool canFastTravel(std::string* why) = 0;
     virtual bool fastTravel(uint32_t place) = 0;
     virtual bool canWait(std::string* why) = 0;
+    virtual bool canVisit(std::string* why) { return canWait(why); }  // irse a la partida de un amigo
+    virtual bool visitingFriend() const { return false; }             // está en ella
     virtual void passHours(double hours, bool sleeping) = 0;
     virtual std::string clock() = 0;                          // "14:30, día 3"
     virtual std::vector<Station> stations() = 0;
@@ -91,8 +95,38 @@ public:
     virtual bool marker(bool worldMap, float pos[3]) { (void)worldMap; (void)pos; return false; }
     virtual void setMarker(bool worldMap, float x, float y) { (void)worldMap; (void)x; (void)y; }
     virtual void clearMarker() {}
+    // Balizas de los amigos que se han encontrado (help_signal.h): como marker(), dónde se señala cada una
+    struct FriendMark {
+        uint32_t id = 0;                // para viajar hasta él (SaveMenu::travelTo)
+        std::string name;               // del amigo
+        bool onMap = true;              // false: en otro mapa (solo en el grande). Se puede ir igual
+        float pos[3] = {0, 0, 0};
+    };
+    virtual std::vector<FriendMark> friendMarks(bool worldMap) { (void)worldMap; return {}; }
+    // De visita (friend_items.h). takeFromFriend: true si se le ha pedido (llegará luego); leaveWithFriend: se puede dejar allí;
+    // movedInBox: el jugador ha pasado algo de un contenedor a otro (put: cuántos ha metido, 0 si ha sacado)
+    virtual bool takeFromFriend(uint32_t box, uint32_t form, int n) { (void)box; (void)form; (void)n; return false; }
+    virtual bool leaveWithFriend(uint32_t form) { (void)form; return true; }
+    virtual void movedInBox(uint32_t box, uint32_t form, int put, float condition) { (void)box; (void)form; (void)put; (void)condition; }
     virtual uint32_t notePlaying() { return 0; }  // holocinta que está sonando
     virtual void stopNote() {}
+};
+
+// Los objetos que pasan entre el invitado y el anfitrión (friend_items.h). Lo llama GameWorld
+class VisitTrade {
+public:
+    virtual ~VisitTrade() = default;
+    // Del invitado: coger uno suelto o mirar un contenedor; sacar de él; y lo que ya ha metido o soltado
+    virtual void ask(uint32_t ref, bool box) = 0;
+    virtual void takeFrom(uint32_t box, uint32_t form, int n) = 0;
+    virtual void putIn(uint32_t box, uint32_t form, int n, float condition) = 0;
+    virtual void drop(uint32_t form, int n, float condition, uint32_t cell, const float pos[3]) = 0;
+    virtual void refuse(bool leaving) = 0;     // eso no se puede coger, o dejar
+    // Del anfitrión: un objeto que ya no está en el suelo, uno nuevo, y un contenedor que ha tocado
+    virtual void doorChanged(uint32_t ref, bool open) = 0;
+    virtual void gone(uint32_t ref) = 0;
+    virtual void placed(uint32_t ref) = 0;
+    virtual void boxChanged(uint32_t box) = 0;
 };
 
 // Lo que los sistemas pueden preguntar al mundo (lo implementa GameWorld)
@@ -166,14 +200,12 @@ public:
     virtual void grabbed(uint32_t ref, bool grab) = 0;
     // Un objeto (diana, arma...) recibe un disparo: OnHit / OnHitWith de una referencia que no es personaje
     virtual void objectHit(uint32_t ref, uint32_t attacker, uint32_t weapon) { actorHit(ref, attacker, weapon); }
-    // Por dónde ha pasado un tiro (lo que hay en el aire, como el gas, no lo para pero lo recibe) y dónde ha habido una
-    // explosión con daño (lo que se rompe con guion también lo sufre)
+    // Por dónde ha pasado un tiro: lo que hay en el aire, como el gas, no lo para pero lo recibe
     virtual void shotThrough(const float from[3], const float to[3], uint32_t attacker, uint32_t weapon) {
         (void)from; (void)to; (void)attacker; (void)weapon;
     }
-    virtual void blast(const float pos[3], float radius, float damage, uint32_t attacker) {
-        (void)pos; (void)radius; (void)damage; (void)attacker;
-    }
+    // Una explosión alcanza a un objeto
+    virtual void objectBlast(uint32_t ref, uint32_t base, uint32_t owner, float damage) { (void)ref; (void)base; (void)owner; (void)damage; }
     // Un objeto pasa a llevarlo alguien, se lo pone, se lo quita o lo suelta: los bloques de su guion
     enum ItemEvent { kAdded = 3, kEquipped = 4, kUnequipped = 5, kDropped = 6 };
     virtual void itemEvent(uint32_t owner, uint32_t item, ItemEvent what) { (void)owner; (void)item; (void)what; }
@@ -265,6 +297,7 @@ public:
     // RemoveAllItems: todo fuera; si dest != 0, a esa referencia (contenedor o personaje)
     virtual void removeAllItems(uint32_t ref, uint32_t dest);
     virtual int itemCount(uint32_t ref, uint32_t item);
+    virtual bool canLend(uint32_t item) { (void)item; return true; }  // puede pasar a la partida de un amigo: ni de misión, ni llaves...
     // EquipItem: noUnequip = el jugador no se lo puede quitar; UnequipItem
     virtual void equipItem(uint32_t ref, uint32_t item, bool noUnequip, bool silent);
     virtual void unequipItem(uint32_t ref, uint32_t item, bool silent);
@@ -289,6 +322,10 @@ public:
     // Guardar y cargar la partida (src/world/savegame.h). load() sustituye todo el estado.
     virtual void save(SaveWriter& w);
     virtual bool load(SaveReader& r);
+    // De visita: los demás, como en theirs (la partida del amigo); el jugador, como en mine (la suya)
+    virtual bool loadVisit(SaveReader& theirs, SaveReader& mine) { return load(theirs) && load(mine); }
+    // De vuelta: todo como en home, pero el jugador, como acabó la visita
+    virtual bool loadBack(SaveReader& home, SaveReader& visit) { return loadVisit(home, visit); }
 
     WorldQuery* query = nullptr;
     WorldEvents* events = nullptr;
@@ -318,6 +355,17 @@ public:
     virtual void walking(uint32_t actor, float speed) { (void)actor; (void)speed; }
     // Cada fotograma, después de los paquetes de IA. El combate mueve a los suyos y decide golpes y muertes.
     virtual void tick(float dt);
+    virtual void collectActors(const float*, f3net::Actors&) const {}
+    virtual void applyActors(const f3net::Actors&) {}
+    virtual void visitFight(const f3net::Pose*, bool, std::vector<f3net::Fight>&) {}
+    virtual bool visitorArmed() const { return false; }
+    virtual void resetVisitFight() {}
+    // De visita en la partida de un amigo: nadie pelea, y al jugador no le pasa nada
+    void setFrozen(bool on) {
+        resetVisitFight();
+        frozen_ = on;
+        if (on) fighting_.clear(), fightTime_.clear();
+    }
     // StartCombat: actor ataca a target (0: a quien quiera, el jugador si está cerca)
     virtual void startCombat(uint32_t actor, uint32_t target);
     virtual void stopCombat(uint32_t actor);
@@ -382,6 +430,11 @@ public:
     virtual void disableAllMines(uint32_t ref) { (void)ref; }
     // Una explosión (EXPL) en pos que causa owner (PlaceAtMe de una explosión, un arma o una mina)
     virtual void explode(uint32_t expl, const float pos[3], uint32_t owner) { (void)expl; (void)pos; (void)owner; }
+    // Un objeto que se rompe (world/destruction.h) llega a una etapa: arde lo que diga su modelo y, si explosion no es 0,
+    // estalla. pos: dónde está, por si no se ve. stage < 0: vuelve a estar entero
+    virtual void objectStage(uint32_t ref, const float pos[3], int stage, uint32_t explosion, uint32_t owner) {
+        (void)ref; (void)pos; (void)stage; (void)explosion; (void)owner;
+    }
 
     virtual void save(SaveWriter& w);
     virtual bool load(SaveReader& r);
@@ -398,6 +451,7 @@ public:
     float autoKillSeconds = 6.0f;
 
 protected:
+    bool frozen_ = false;
     std::map<uint32_t, uint32_t> fighting_;  // actor -> objetivo
     float lookTime_ = 0;
     std::map<uint32_t, float> fightTime_;

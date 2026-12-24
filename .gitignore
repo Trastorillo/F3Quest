@@ -23,3 +23,7 @@ Data/
 *.egm
 *.egt
 *.tri
+
+# Herramienta de Cloudflare
+.wrangler/
+node_modules/

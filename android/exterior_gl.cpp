@@ -2,6 +2,7 @@
 #include "exterior_gl.h"
 #include "burst_gl.h"
 #include "frustum.h"
+#include "space_warp.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1410,6 +1411,9 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     };
     // deltas: puerta animada (una transformación por forma, encima de la de la colocación)
     // pals: paletas de huesos de la colocación (personajes), por forma
+    // SpaceWarp: lo que se mueve por su cuenta, apuntado al pintarlo (lo transparente y el LOD no cuentan)
+    SpaceWarp& warp = SpaceWarp::get();
+    struct { const f3::CellScene* scene = nullptr; size_t placement = 0; const float* was = nullptr; } track;
     enum Pass { kSolid, kCut, kLod, kCore, kEdge, kBlend };  // como drawScene (main.cpp): el pelo, núcleo y bordes
     auto drawShapes = [&](const Model& m, Pass pass, const float* placeM = nullptr,
                           const std::vector<f3::NifXform>* deltas = nullptr,
@@ -1433,6 +1437,12 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             }
             const f3::NifXform* delta = deltas && placeM && g.shape >= 0 && size_t(g.shape) < deltas->size() ? &(*deltas)[size_t(g.shape)]
                                         : st && st->moved && placeM ? &st->delta : nullptr;
+            const bool noted = track.scene && placeM && (g.skinned || delta || track.was);
+            auto note = [&](const float* model, const float* was) {
+                warp.addWorld(warpKey(track.scene, track.placement, g.shape), g.vao, g.count, model, g.skinned ? &(*pals)[size_t(g.shape)] : nullptr,
+                              g.doubleSided, was, g.tex, pass == kCore ? std::max(g.alphaRef, f3::kHairCore) : g.alphaRef);
+            };
+            if (noted && !delta) note(placeM, track.was);
             if (delta) {
                 const f3::NifXform& x = *delta;
                 float dm[16] = {0}, pm[16];
@@ -1447,6 +1457,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
                         pm[c * 4 + r] = v;
                     }
                 glUniformMatrix4fv(ou->model, 1, GL_FALSE, pm);
+                if (noted) note(pm, nullptr);
                 displaced = true;
             } else if (displaced) {  // la pieza anterior se movía; esta va en su sitio
                 glUniformMatrix4fv(ou->model, 1, GL_FALSE, placeM);
@@ -1516,6 +1527,13 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             setLights(ou->lightCount, ou->lightPos, ou->lightColor, ou->lightRadius, b.cell->data->scene, bp.lights, bp.lightCount,
                       bp.center, bp.radius);
         sent->lights = dark ? 0 : -2;
+        track.scene = nullptr;
+        // Los objetos quietos de lejos ni se miran: si algo se mueve allí, no se nota
+        if (warp.recording() && kind == f3::ExteriorKind::Objects && (pass == kSolid || pass == kCut || pass == kCore) &&
+            (bp.actor || b.dist2 < kWarpNear)) {
+            track.scene = &b.cell->data->scene, track.placement = b.placement;
+            track.was = warp.moved(warpKey(track.scene, b.placement, -1), pm);
+        }
         drawShapes(*b.model, pass, pm, b.cell->doors.shapeDeltas(int(b.placement)),
                    b.placement < b.cell->palettes.size() ? &b.cell->palettes[b.placement] : nullptr,
                    b.cell->fx.shapes(int(b.placement)));
@@ -2043,6 +2061,7 @@ bool ExteriorView::moveRef(uint32_t ref, const float pos[3], const float rot[3])
         to[2] = f3::actorFloor(pos, inFurniture && inFurniture(ref), 60, 400,
                                [this](float x, float y, float top, float bottom, float& z) { return groundHeight(x, y, top, bottom, z); });
     f3::movePlacement(p, to, rot);
+    for (int i = 1; i <= p.looks; ++i) f3::movePlacement((&p)[i], to, rot);
     if (p.actor) c->data->collision.setActors(c->data->scene);
     return true;
 }
@@ -2070,11 +2089,22 @@ bool ExteriorView::enableRef(uint32_t ref, bool on) {
     int pi;
     Cell* c = cellOfRef(ref, pi);
     if (!c) return false;
-    f3::Placement& p = c->data->scene.placements[size_t(pi)];
-    p.hidden = p.disabled = !on;
-    if (p.actor) c->data->collision.setActors(c->data->scene);
-    else c->data->collision.setEnabled(pi, on);
+    f3::showObject(c->data->scene, c->data->collision, pi, on);
     return true;
+}
+
+bool ExteriorView::setLook(uint32_t ref, int look, float since) {
+    int pi;
+    Cell* c = cellOfRef(ref, pi);
+    if (!c) return false;
+    f3::setObjectLook(c->data->scene, c->data->collision, c->doors, pi, look, since);
+    return true;
+}
+
+const std::vector<f3::NifXform>* ExteriorView::deltas(const f3::CellScene* scene, int placement) const {
+    for (const auto& [k, c] : cells_)
+        if (c.data && &c.data->scene == scene) return c.doors.shapeDeltas(placement);
+    return nullptr;
 }
 
 float ExteriorView::playGroup(uint32_t ref, int group, float since) {
@@ -2126,7 +2156,6 @@ void ExteriorView::animate(float dt) {
     updateSky(dt);
     animTime_ += dt;
     waterTime_ += double(dt);
-    updateActors();
     for (auto& [k, c] : cells_)
         if (c.data) c.doors.update(c.data->scene, dt, &c.data->collision);
     perfAnimate_.add(nowMs() - t0);
@@ -2432,8 +2461,8 @@ void ExteriorView::setLights(GLint count, GLint pos, GLint color, GLint radius, 
 }
 
 // Pose de los personajes de las celdas cercanas: su animación de reposo en bucle (como en los interiores). Los
-// cercanos, cada fotograma; los lejanos, uno de cada 8 (no se nota y ahorra CPU).
-void ExteriorView::updateActors() {
+// cercanos, cada fotograma; los lejanos, y los que no se ven, de vez en cuando (no se nota y ahorra CPU).
+void ExteriorView::poseActors(const EyesView& eyes, const std::function<bool(uint32_t)>& fighting) {
     ++animFrame_;
     float eye[3] = {ptrOrigin_[0], ptrOrigin_[1], ptrOrigin_[2]};
     bool haveEye = lastEyeValid_;
@@ -2454,6 +2483,7 @@ void ExteriorView::updateActors() {
                 float dx = p.center[0] - eye[0], dy = p.center[1] - eye[1];
                 float d2 = dx * dx + dy * dy;
                 unsigned every = d2 < kActorNear * kActorNear ? 1 : d2 < kActorMid * kActorMid ? 2 : 8;
+                if (every < 8) every = std::max(every, eyes.poseEvery(p.center, p.radius, eye, fighting && fighting(p.refId)));
                 if ((animFrame_ + unsigned(pi)) % every != 0) continue;
             }
             if (!actorPose || !actorPose(sc, int(pi), world))
