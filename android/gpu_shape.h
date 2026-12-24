@@ -11,6 +11,7 @@ struct GpuShape {
     int glow = -1;           // mapa de brillo: qué parte emite su luz propia (-1: toda la forma)
     bool hasColors = false;
     bool blend = false;
+    bool hair = false;       // pelo, cejas, barba: con mezcla, pero su núcleo escribe profundidad (kHairCore, src/data/nif.h)
     GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;
     float alphaRef = -1;     // < 0: sin recorte
     bool unlit = false;

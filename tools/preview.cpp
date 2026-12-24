@@ -78,12 +78,15 @@ const SkyState* gSky = nullptr;
 const PreviewWater* gWater = nullptr;
 const PreviewFx* gFx = nullptr;
 bool gGlow = true;
+bool gOldHair = false;
+enum Pass { kOpaque, kHairCorePass, kHairEdgePass, kBlend, kPasses };  // el orden de drawScene (android/main.cpp)
 
 }  // namespace
 
 void setPreviewSky(const SkyState* sky) { gSky = sky; }
 void setPreviewWater(const PreviewWater* water) { gWater = water; }
 void setPreviewGlow(bool on) { gGlow = on; }
+void setPreviewOldHair(bool on) { gOldHair = on; }
 void setPreviewFx(const PreviewFx* fx) { gFx = fx; }
 
 double simulateFx(const CellScene& scene, const PreviewCamera& cam, double seconds, const EsmFile* esm, float hour, SceneFx& fx,
@@ -264,8 +267,8 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
             }
         }
     };
-    for (int pass = 0; pass < 2; ++pass) {
-        if (pass == 1 && gSky && gWater) drawWater();
+    for (int pass = 0; pass < kPasses; ++pass) {
+        if (pass == kBlend && gSky && gWater) drawWater();
         auto drawShape = [&](const Placement& pl, const NifShape& s, const float* m, int ti, const FxShapeState* st) {
             {
                 const bool fxSurface = s.unlit && s.alphaBlend;  // haz, brillo o partícula
@@ -274,8 +277,11 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 const LinearImage* G = nullptr;  // mapa de brillo
                 if (!s.glow.empty())
                     if (auto g = byPath.find(s.glow); g != byPath.end()) G = g->second;
-                bool doubleSided = s.doubleSided || s.alphaBlend;
+                bool doubleSided = s.doubleSided || (s.alphaBlend && (!s.hair || gOldHair));  // el pelo trae sus dos caras hechas
                 float alphaRef = s.alphaTest ? s.alphaRef / 255.0f : s.alphaBlend ? 0.004f : -1.0f;
+                float alphaMax = 2;
+                if (pass == kHairCorePass) alphaRef = std::max(alphaRef, kHairCore);
+                if (pass == kHairEdgePass) alphaRef = std::max(alphaRef, 0.004f), alphaMax = std::max(alphaRef, kHairCore);
 
                 size_t nv = s.positions.size() / 3;
                 std::vector<V> cv(nv);
@@ -375,10 +381,10 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                 }
                                 for (int k = 0; k < 4; ++k) {
                                     float vc = b[0] * P[0]->c[k] + b[1] * P[1]->c[k] + b[2] * P[2]->c[k];
-                                    c[k] *= (k < 3) ? std::pow(vc, 2.2f) : vc;
+                                    c[k] *= (k < 3 && fxSurface) ? std::pow(std::max(0.0f, vc), 2.2f) : vc;  // como los shaders: solo los efectos lo pasan a lineal
                                 }
                                 c[3] *= shapeAlpha;
-                                if (c[3] < alphaRef) continue;
+                                if (c[3] < alphaRef || c[3] >= alphaMax) continue;
                                 if (s.unlit) {
                                     if (st && st->colored) for (int k = 0; k < 3; ++k) c[k] *= std::pow(std::max(0.0f, st->color[k]), 2.2f);
                                     if (fxSurface) c[3] = fxAlpha(c[3], c, s.blendDst == 0);
@@ -425,9 +431,9 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         c[k] = additive ? c[k] * (1 - fog) : c[k] + (fc[k] - c[k]) * fog;
                                 }
                                 float* dst = &color[di * 4];
-                                if (pass == 0) {
+                                if (pass == kOpaque || pass == kHairCorePass) depth[di] = z;
+                                if (pass == kOpaque) {
                                     std::memcpy(dst, c, 12);
-                                    depth[di] = z;
                                 } else {
                                     float sf[3], df[3];
                                     for (int k = 0; k < 3; ++k) {
@@ -466,7 +472,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
             if (pl.hidden) continue;  // puerta abierta o personaje desactivado
             float d2 = 0;
             for (int k = 0; k < 3; ++k) d2 += (pl.center[k] - cam.pos[k]) * (pl.center[k] - cam.pos[k]);
-            order.push_back({pass ? -d2 : 0.0f, pi});  // los transparentes, de lejos a cerca
+            order.push_back({pass == kBlend && gSky ? -d2 : 0.0f, pi});  // fuera, los transparentes de lejos a cerca; dentro no se ordenan
         }
         std::stable_sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first < b.first; });
         for (auto& [far, pi] : order) {
@@ -475,7 +481,9 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
             const auto* states = fx ? fx->shapes(int(pi)) : nullptr;
             for (size_t si = 0; si < model.shapes.size(); ++si) {
                 const NifShape& s = model.shapes[si];
-                if (s.alphaBlend != (pass == 1)) continue;
+                const bool hair = s.hair && !gOldHair;
+                const bool blends = s.alphaBlend && (!gSky || !s.alphaTest || s.unlit);  // fuera, con recorte van como opacas (exterior_gl.cpp)
+                if (hair ? pass != kHairCorePass && pass != kHairEdgePass : pass != (blends ? kBlend : kOpaque)) continue;
                 if (gSky && gWater && isWaterShape(s)) continue;
                 if (s.unlit && s.alphaBlend && !gFx) continue;
                 const FxShapeState* st = states ? &(*states)[si] : nullptr;
@@ -495,9 +503,9 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
         }
         };
         drawScene(scene, gFx ? gFx->scene : nullptr, 0);
-        if (pass == 1 && gFx && gFx->marks) drawFrame(*gFx->marks);
+        if (pass == kBlend && gFx && gFx->marks) drawFrame(*gFx->marks);
         if (gFx && gFx->burst) drawScene(*gFx->burst, gFx->burstFx, int(own));
-        if (pass == 1 && gFx && gFx->frame) drawFrame(*gFx->frame);
+        if (pass == kBlend && gFx && gFx->frame) drawFrame(*gFx->frame);
     }
 
     if (gSky)

@@ -531,6 +531,7 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
                 if (lower(t).rfind("textures\\", 0) != 0) t = "textures\\" + t;
                 sh.diffuse = t;
             }
+            sh.hair = p.hair && sh.alphaBlend && !sh.unlit;
             if (p.hair && info.hasHairColor) {
                 size_t nv = sh.positions.size() / 3;
                 sh.colors.assign(nv * 4, 255);

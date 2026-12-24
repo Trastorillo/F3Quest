@@ -252,6 +252,7 @@ vec3 fogged(vec3 c) {
 uniform int uHasTex;
 uniform int uUnlit;
 uniform float uAlphaRef;   // < 0: sin recorte por alfa
+uniform float uAlphaTop;   // > 0: solo lo que quede por debajo (los bordes del pelo)
 uniform float uMatAlpha;
 uniform vec3 uEmissive;
 uniform sampler2D uGlow;   // mapa de brillo: qué parte de la forma emite su luz propia
@@ -261,7 +262,7 @@ void main() {
     vec4 c = uHasTex == 1 ? texture(uTex, vUv) : vec4(1.0);
     c *= uSurface == 1 ? vec4(pow(vCol.rgb, vec3(2.2)), vCol.a) : vCol;  // color de vértice (blanco si no tiene)
     c.a *= uMatAlpha * vFall;
-    if (c.a < uAlphaRef) discard;
+    if (c.a < uAlphaRef || (uAlphaTop > 0.0 && c.a >= uAlphaTop)) discard;
     if (uUnlit == 1) {         // brillos, conos de luz, pantallas: sin iluminación
         c.rgb *= uFxColor;
         if (uSurface == 1) c.a = fxAlpha(c.a, c.rgb, uAdditive == 1);
@@ -359,7 +360,7 @@ struct App {
 
     // Mundo
     GLuint program = 0;
-    GLint uMvp = -1, uModel = -1, uTex = -1, uHasTex = -1, uUnlit = -1, uAlphaRef = -1, uMatAlpha = -1, uEmissive = -1, uGlow = -1, uHasGlow = -1;
+    GLint uMvp = -1, uModel = -1, uTex = -1, uHasTex = -1, uUnlit = -1, uAlphaRef = -1, uAlphaTop = -1, uMatAlpha = -1, uEmissive = -1, uGlow = -1, uHasGlow = -1;
     GLint uSkinned = -1, uBones = -1;
     GLint uEye = -1, uFogColor = -1, uFog = -1, uAdditive = -1, uCine = -1, uCellTint = -1, uOutdoors = -1, uGrade = -1, uGradeOff = -1, uExposureG = -1;
     // Exposición automática de los interiores y brillo de lo que emite luz (de la IMGS de la celda). Se mide cada
@@ -378,6 +379,7 @@ struct App {
     float imgCine[4] = {1, 0.5f, 1, 1}, imgGrade[4] = {1, 1, 1, 0};
     GLint uAmbient = -1, uDirColor = -1, uDirVec = -1, uLightCount = -1, uLightPos = -1, uLightColor = -1, uLightRadius = -1;
     std::vector<std::vector<GpuShape>> models;
+    std::vector<const f3::Placement*> hairy;  // drawScene: los que se ven y tienen pelo
     std::vector<GLuint> textures;
     std::unique_ptr<Loaded> loaded;
     // Datos del juego: se abren una vez y se reutilizan al cambiar de celda (solo los toca el hilo de carga)
@@ -1145,12 +1147,13 @@ GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture,
     g.glow = f3::glowTexture(textures, s);
     g.hasColors = !s.colors.empty();
     g.blend = s.alphaBlend;
+    g.hair = s.hair;
     g.src = blendFactor(s.blendSrc);
     g.dst = blendFactor(s.blendDst);
     if (s.alphaTest) g.alphaRef = s.alphaRef / 255.0f;
     else if (s.alphaBlend) g.alphaRef = 0.004f;  // descarta lo totalmente transparente
     g.unlit = s.unlit;
-    g.doubleSided = s.doubleSided || s.alphaBlend;
+    g.doubleSided = s.doubleSided || (s.alphaBlend && !s.hair);  // el pelo trae sus dos caras hechas: se pelearían
     g.fx = fxgl::ShapeFx(s);
     std::memcpy(g.emissive, s.emissive, sizeof(g.emissive));
     g.matAlpha = s.materialAlpha;
@@ -1567,6 +1570,7 @@ bool initXr(App& app) {
     app.uTex = glGetUniformLocation(app.program, "uTex");
     app.uUnlit = glGetUniformLocation(app.program, "uUnlit");
     app.uAlphaRef = glGetUniformLocation(app.program, "uAlphaRef");
+    app.uAlphaTop = glGetUniformLocation(app.program, "uAlphaTop");
     app.uMatAlpha = glGetUniformLocation(app.program, "uMatAlpha");
     app.uEmissive = glGetUniformLocation(app.program, "uEmissive");
     app.uGlow = glGetUniformLocation(app.program, "uGlow");
@@ -3720,24 +3724,35 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     glUniform3fv(app.uFogColor, 1, light.fogColor);
     glUniform3f(app.uFog, light.fogNear, light.fogFar, light.fogPower);
     setImageSpace(app);
-    // Pasada 0: opacos. Pasada 1: transparentes (brillos, cristales, conos de luz) con la
-    // mezcla de cada modelo y sin escribir profundidad.
-    for (int pass = 0; pass < 2; ++pass) {
-        if (pass == 1) {
-            glEnable(GL_BLEND);
-            glDepthMask(GL_FALSE);
-        }
-        for (const f3::Placement& p : placements) {
+    // Opacos; pelo, en dos pasos (el núcleo, que escribe profundidad para que los haces de luz de detrás no lo borren, y
+    // los bordes, que solo se mezclan); y transparentes (brillos, cristales, conos de luz) con la mezcla de cada modelo y
+    // sin escribir profundidad.
+    enum { kOpaque, kCore, kEdge, kBlend, kPasses };
+    auto inPass = [](const GpuShape& g, int pass) {
+        return g.hair ? pass == kCore || pass == kEdge : pass == (g.blend ? kBlend : kOpaque);
+    };
+    std::vector<const f3::Placement*>& hairy = app.hairy;
+    hairy.clear();
+    for (int pass = 0; pass < kPasses; ++pass) {
+        const bool hairPass = pass == kCore || pass == kEdge;
+        if (pass != kOpaque) glEnable(GL_BLEND);
+        glDepthMask(pass == kOpaque || pass == kCore ? GL_TRUE : GL_FALSE);
+        glUniform1f(app.uAlphaTop, pass == kEdge ? f3::kHairCore : 0.0f);
+        const size_t count = hairPass ? hairy.size() : placements.size();
+        for (size_t at = 0; at < count; ++at) {
+            const f3::Placement& p = hairPass ? *hairy[at] : placements[at];
             if (p.hidden) continue;
             // Fuera de la vista de este ojo: no se pinta (margen para las animaciones y las puertas)
-            if (p.radius > 0 && !fr.sphere(p.center, p.radius * 1.2f + 20.0f)) {
-                if (pass == 0) ++app.perf.culled;
+            if (!hairPass && p.radius > 0 && !fr.sphere(p.center, p.radius * 1.2f + 20.0f)) {
+                if (pass == kOpaque) ++app.perf.culled;
                 continue;
             }
-            if (pass == 0) ++app.perf.drawn;
+            if (pass == kOpaque) ++app.perf.drawn;
             const auto& shapes = models[size_t(p.model)];
             bool any = false;
-            for (const GpuShape& g : shapes) any |= (g.blend == (pass == 1));
+            bool hair = false;
+            for (const GpuShape& g : shapes) any |= inPass(g, pass), hair |= g.hair;
+            if (pass == kOpaque && hair) hairy.push_back(&p);
             if (!any) continue;
             Mat4 model = fromArray(p.m);
             Mat4 mvp = vp * model;
@@ -3764,7 +3779,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
             const std::vector<f3::NifXform>* deltas = doors.shapeDeltas(int(&p - placements.data()));
             const std::vector<f3::FxShapeState>* states = fx.shapes(int(&p - placements.data()));
             for (const GpuShape& g : shapes) {
-                if (g.blend != (pass == 1)) continue;
+                if (!inPass(g, pass)) continue;
                 const f3::FxShapeState* st = states && size_t(g.shape) < states->size() ? &(*states)[size_t(g.shape)] : nullptr;
                 if (st && st->hidden) continue;
                 app.fxUniforms.set(g.fx, st);
@@ -3787,13 +3802,13 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 GLuint tex = g.texture >= 0 ? textures[size_t(g.texture)] : 0;
                 glUniform1i(app.uHasTex, tex ? 1 : 0);
                 glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
-                glUniform1f(app.uAlphaRef, g.alphaRef);
+                glUniform1f(app.uAlphaRef, pass == kCore ? std::max(g.alphaRef, f3::kHairCore) : hairPass ? std::max(g.alphaRef, 0.004f) : g.alphaRef);
                 glUniform1f(app.uMatAlpha, st ? st->alpha : g.matAlpha);
                 glUniform3fv(app.uEmissive, 1, emissiveScaled(app, st && st->colored ? st->color : g.emissive).data());
                 useGlow(app, g.glow >= 0 ? textures[size_t(g.glow)] : 0);
                 if (g.doubleSided) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
-                if (pass == 1) glBlendFunc(g.src, g.dst);
+                if (pass != kOpaque) glBlendFunc(g.src, g.dst);
                 glUniform1i(app.uAdditive, fxgl::blendKind(g.blend, g.dst));
                 glBindTexture(GL_TEXTURE_2D, tex);
                 glBindVertexArray(g.vao);
@@ -3801,6 +3816,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
             }
         }
     }
+    glUniform1f(app.uAlphaTop, 0);
     app.fxUniforms.reset();  // el cuerpo y las armas usan el mismo programa
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
