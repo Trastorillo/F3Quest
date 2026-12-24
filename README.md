@@ -13,7 +13,7 @@ Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu pro
 
 > **¿Vas a continuar el proyecto?** Empieza por [SIGUIENTE_PASO.md](SIGUIENTE_PASO.md).
 
-## Estado (0.5)
+## Estado (0.6)
 
 - Lectores propios de BSA (v104), ESM (TES4), NIF (20.2.0.7 / BS 34) y DDS (DXT1/3/5), con descompresión zlib propia.
   Probados con los datos de la versión GOG 1.7.0.3:

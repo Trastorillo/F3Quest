@@ -29,6 +29,7 @@
 //                   <mundo> puede ser una celda interior; entonces N es 0 y el jugador se pone a la vista del primero
 //     --solo X:n     los enemigos solo llevan eso (se puede repetir)      --mas X:n   se añade a lo suyo
 //     --aliado EDID  uno de esos va con el jugador; con --mas y --solo no se toca; --suyo X:n le quita lo que lleva y le da eso, y empieza a media salud
+//     --ojos N       altura de los ojos del jugador (112; agachado, unos 60)
 //     --disparos N   en vez de la pelea: lo que quita cada acierto de N disparos a 150 unidades, con el gatillo y en V.A.T.S.
 //     --vida P       empiezan con ese tanto por ciento de salud           --quieto    el jugador no dispara
 //     --dispara EDID con qué dispara el jugador, un tiro cada medio segundo al más cercano que vea (Weap10mmPistol)
@@ -171,6 +172,7 @@ int iaCommand(int argc, char** argv) {
     int battle = -1;
     std::vector<std::pair<std::string, int>> only, extra, mine;
     int volley = 0;
+    float eyes = 112;
     std::string ally, playerGun = "Weap10mmPistol";
     float life = 100, hideAt = -1, saveAt = -1;
     bool still = false;
@@ -198,6 +200,7 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--solo" && i + 1 < argc) only.push_back(pack(argv[++i]));
         else if (a == "--mas" && i + 1 < argc) extra.push_back(pack(argv[++i]));
         else if (a == "--disparos" && i + 1 < argc) volley = std::atoi(argv[++i]);
+        else if (a == "--ojos" && i + 1 < argc) eyes = float(std::atof(argv[++i]));
         else if (a == "--suyo" && i + 1 < argc) mine.push_back(pack(argv[++i]));
         else if (a == "--aliado" && i + 1 < argc) ally = lower(argv[++i]);
         else if (a == "--vida" && i + 1 < argc) life = float(std::atof(argv[++i]));
@@ -399,7 +402,7 @@ int iaCommand(int argc, char** argv) {
         PlayerCombatInput in;
         std::memcpy(in.feet, feet, sizeof feet);
         std::memcpy(in.eye, feet, sizeof feet);
-        in.eye[2] += 112;
+        in.eye[2] += eyes;
         in.vats = pressVats;
         in.weaponPose = armed;
         std::memcpy(in.grip, feet, sizeof feet);

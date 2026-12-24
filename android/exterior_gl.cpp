@@ -304,11 +304,11 @@ void main() {
 
 const char* kSkyFs = R"(#version 300 es
 precision mediump float;
-in vec3 vDir;
+in highp vec3 vDir;
 uniform vec3 uUpper, uLower, uHorizon, uFogColor;
 uniform vec3 uSunPos, uSunColor;
 uniform float uSunVis, uStars;
-uniform vec3 uMoonDir, uMoonRight, uMoonUp;
+uniform highp vec3 uMoonDir, uMoonRight, uMoonUp;  // en 16 bits la luna saldría con escalones
 uniform float uMoon;         // cuánto se ve la luna
 uniform sampler2D uMoonTex, uMoonShadow;
 //GRADE
@@ -321,7 +321,7 @@ uniform float uDomeS[16];
 uniform vec4 uDomeW[16];
 out vec4 oColor;
 void main() {
-    vec3 d = normalize(vDir);
+    highp vec3 d = normalize(vDir);
     vec3 c;
     if (uDomeN > 1) {
         int i = 0;
@@ -342,9 +342,9 @@ void main() {
         c += texture(uStarsTex, st).rgb * uStars * smoothstep(0.0, 0.25, d.z);
     }
     if (uMoon > 0.0) {
-        float facing = dot(d, uMoonDir);
+        highp float facing = dot(d, uMoonDir);
         if (facing > 0.9) {
-            vec2 p = vec2(dot(d, uMoonRight), -dot(d, uMoonUp)) / (facing * MOON_HALF) * 0.5 + 0.5;
+            highp vec2 p = vec2(dot(d, uMoonRight), -dot(d, uMoonUp)) / (facing * MOON_HALF) * 0.5 + 0.5;
             if (all(greaterThan(p, vec2(0.0))) && all(lessThan(p, vec2(1.0)))) {
                 // Su sombra, del color del cielo de arriba, tapa las estrellas; encima, la parte iluminada suma luz (en
                 // gamma, como en el juego)

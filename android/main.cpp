@@ -3155,7 +3155,9 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     ci.animTime = app.animTime;
     std::memcpy(ci.feet, app.player, sizeof(ci.feet));
     std::memcpy(ci.eye, app.player, sizeof(ci.eye));
-    ci.eye[2] += (app.bodyUp && app.body ? app.body->eyeHeight : 120.0f) * app.playerScale * app.bodyHeight;
+    // Los ojos de verdad: agachado o sentado los enemigos ven y apuntan más abajo, y una mesa o un muro bajo tapan
+    const float stand = (app.bodyUp && app.body ? app.body->eyeHeight : 120.0f) * app.playerScale * app.bodyHeight, eyes = app.eyeWorld[2] - app.player[2];
+    ci.eye[2] += eyes > 0 && eyes < stand * 1.5f ? std::clamp(eyes, std::min(25.0f, stand), stand) : stand;
     ci.weaponShown = app.weaponShown;
     ci.running = app.gait.running();
     ci.body = app.body.get();
