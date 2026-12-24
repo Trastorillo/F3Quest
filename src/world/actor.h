@@ -56,6 +56,8 @@ public:
     void setFaceGen(bool on) { faceGen_ = on; }
     // De dónde salió la textura de la última cara montada ("facemods ...", "egt", "" si ninguna)
     const std::string& lastFaceSource() const { return faceSource_; }
+    // Ranuras (BMDT) que ocupa la ropa del último personaje montado
+    uint32_t lastSlots() const { return slots_; }
     // Criatura (CREA): esqueleto (MODL), piezas del cuerpo (NIFZ) y su animación de reposo, si la tiene.
     // Mismo resultado que build(): espacio de la criatura, formas con piel y skin.node apuntando al esqueleto.
     // scale: escala base de la criatura (BNAM).
@@ -98,6 +100,7 @@ private:
     const GameData& data_;
     bool faceGen_ = true;
     std::string faceSource_;
+    uint32_t slots_ = 0;
     std::map<std::string, std::unique_ptr<Skeleton>> skeletons_;  // por ruta y animaciones (vacío si no se pudo)
 };
 

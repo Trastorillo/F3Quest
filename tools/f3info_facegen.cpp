@@ -220,12 +220,15 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
     // --png <carpeta>: además, una imagen de la cara con y sin FaceGen
     // --gesto Nombre=peso,...: la cara con esos gestos del .tri (Aah=1,BlinkLeft=1...)
     // --cuerpo: la imagen es de la cabeza y el pecho, sin ropa (para ver si el cuerpo tiene el tono de la cara)
+    // --giro <grados>: la imagen, desde ese lado (0 de frente, 180 por detrás)
+    float turn = 0;
     float gesture[kFaceMorphs] = {};
     bool anyGesture = false, wholeBody = false;
     for (int i = 3; i < argc; ++i) {
         std::string a = argv[i];
         int used = 0;
         if (a == "--png" && i + 1 < argc) { outDir = argv[i + 1]; used = 2; }
+        else if (a == "--giro" && i + 1 < argc) { turn = float(std::atof(argv[i + 1])) * 3.14159265f / 180; used = 2; }
         else if (a == "--cuerpo") { wholeBody = true; used = 1; }
         else if (a == "--gesto" && i + 1 < argc) {
             std::string g = argv[i + 1];
@@ -347,6 +350,10 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
                 float zc = zmax - 0.45f * (zmax - zmin < 40 ? zmax - zmin : 30.0f);
                 PreviewCamera cam{{0, 38, zc}, 3.14159265f, 0, 40};
                 if (wholeBody) cam = PreviewCamera{{0, 75, zmax - 30}, 3.14159265f, 0, 60};  // cara, cuello y pecho
+                if (turn != 0) {
+                    const float d = cam.pos[1];
+                    cam.pos[0] = d * std::sin(turn), cam.pos[1] = d * std::cos(turn), cam.heading += turn;
+                }
                 std::string png = outDir + "/" + argv[i] + (fg ? "_facegen" : "_defecto") + (anyGesture ? "_gesto" : "") +
                                   (wholeBody ? "_cuerpo" : "") + ".png";
                 if (renderPreview(sc, imgs, cam, 320, 320, png)) std::printf("    -> %s\n", png.c_str());
