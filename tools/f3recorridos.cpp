@@ -102,8 +102,11 @@ int recorridosCommand(int argc, char** argv) {
     std::string dir = argv[2];
     dir = dir.substr(0, dir.find_last_of("/\\") + 1);
     // Las mallas: dónde se sienta uno en cada mueble
-    auto bsa = std::make_unique<BsaArchive>();
-    if (bsa->open(dir + "Fallout - Meshes.bsa", &err)) data.addArchive(std::move(bsa));
+    for (const std::string& plugin : gamePlugins())
+        if (const std::string at = dir + pluginArchives(plugin).front(); std::ifstream(at).good()) {
+            auto bsa = std::make_unique<BsaArchive>();
+            if (bsa->open(at, &err)) data.addArchive(std::move(bsa));
+        }
     std::vector<uint8_t> save;
     if (FILE* f = std::fopen(argv[3], "rb")) {
         uint8_t buf[65536];
@@ -383,7 +386,8 @@ int recorridosCommand(int argc, char** argv) {
                 for (size_t i = 2; i < w.size(); ++i) buttons.push_back(std::atoi(w[i].c_str()));
                 run(10, [&] { return !world.menuOpen() && !world.conversationWith(); });
                 if (!world.enabled(id)) why = "no está";
-                else if (!world.activate(id)) world.useTeleportDoor(id);
+                else if (world.isPassage(id)) world.useTeleportDoor(id);
+                else world.activate(id);
                 run(2);
             } else if (k == "matar") {
                 // Al llegar puede que se vaya a donde le toca a esa hora: se le sigue

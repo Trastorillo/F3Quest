@@ -12,7 +12,7 @@
 #   karma, xp, chapas n           lo ganado desde el principio     fn Funcion sobre|- argumentos
 
 ruta MS10 savia: Birch quiere que siga vivo
- ir MS10MapleRef 40
+ ir MS10MapleRef 2
  hablar MS10BirchRef MS10BirchStartCT09
  seguir MS10BirchRef 240 MS10.BirchEscort 4
  es MS10.BirchEscort 4 5
@@ -42,7 +42,7 @@ ruta MS10 savia: Birch quiere que siga vivo
  xp 300
 
 ruta MS10 ungüento: Laurel quiere que crezca
- ir MS10MapleRef 40
+ ir MS10MapleRef 2
  hablar MS10BirchRef MS10BirchStartCT09
  seguir MS10BirchRef 240 MS10.BirchEscort 4
  es MS10.BirchEscort 4 5
@@ -71,7 +71,7 @@ ruta MS10 ungüento: Laurel quiere que crezca
  xp 300
 
 ruta MS10 matarlo como él pide
- ir MS10MapleRef 40
+ ir MS10MapleRef 2
  hablar MS10BirchRef MS10BirchStartCT09
  seguir MS10BirchRef 240 MS10.BirchEscort 4
  es MS10.BirchEscort 4 5
@@ -99,7 +99,7 @@ ruta MS10 matarlo como él pide
  xp 300
 
 ruta MS10 prenderle fuego
- ir MS10MapleRef 40
+ ir MS10MapleRef 2
  hablar MS10BirchRef MS10BirchStartCT09
  seguir MS10BirchRef 240 MS10.BirchEscort 4
  es MS10.BirchEscort 4 5
@@ -966,3 +966,128 @@ ruta MQ07 a tiros
  ir ParadiseFallsMapMarker 60
  hablar SammyRef SetStage_MQ07_200
  completa MQ07
+
+ruta DLC02OA4 Anchorage de principio a fin: se entra sin equipo y se sale con el de antes
+ hecha DLC02OA1 10 120
+ activo DLC02OutcastRadioSignalREF
+ visible DLC02OA1 10
+ dar Caps001 77
+ ir DLC02MorrillGreetMarker 3
+ hablar DLC02DefenderMorrillREF SetStage_DLC02OA1_20
+ hecha DLC02OA1 20
+ usar DLC02ElevAboveDoorREF
+ ir DLC02BaseOutcast2Ref 5
+ hablar DLC02ProtectorMcGrawREF SetStage_DLC02OA1_40
+ hecha DLC02OA1 40
+ aqui DLC02DefenderSibleyREF
+ hablar DLC02SpecialistOlinREF SetStage_DLC02OA1_45
+ tiene DLC02ArmorSimSuit
+ poner DLC02ArmorSimSuit
+ hecha DLC02OA1 50
+ usar DLC02SimChairREF
+ es DLC02OA1.PlayerInChair -1 40
+ notiene Weap10mmPistol
+ notiene Caps001
+ tiene DLC02ArmorCombatSnow
+ tiene DLC02Charges 3
+ aqui DLC02MontgomeryRef
+ completa DLC02OA1
+ visible DLC02OA2 10
+ ir DLC02TestDropin 3
+ objetivo DLC02OA2 10
+ entrar DLC02TriggRef
+ hablar DLC02MontgomeryRef DLC02OA2MontgomeryReturns06 DLC02OA2MontgomeryReturns04
+ objetivo DLC02OA2 20
+ usar DLC02ControlBoxA 0
+ usar DLC02ControlBoxB 0
+ usar DLC02ControlBoxC 0
+ es DLC02OA2.OA2GunCDestroyed 1 40
+ es DLC02OA2.OA2GunADestroyed 1 40
+ objetivo DLC02OA2 30
+ notiene DLC02Charges
+ es DLC02OA2.EndWarp -1 40
+ aqui DLC02GeneralChaseREF
+ hablar DLC02GeneralChaseREF SetStage_DLC02OA2_200
+ completa DLC02OA2
+ parada DLC02OA2
+ visible DLC02OA3 10
+ entrar 0x010022D9
+ es DLC02OA3.OA3BriefingDone 1 180
+ visible DLC02OA3 15
+ hablar DLC02MorganRef 0x010022D3
+ tiene DLC02RecruitmentMarker 5
+ tiene DLC02Charges 2
+ visible DLC02OA3 20
+ visible DLC02OA3 30
+ usar 0x010050AE 0 0 1 0 2 0 3 0
+ es DLC02StrikeTeam.STDeployGo -1 20
+ usar 0x010029AB 0
+ es DLC02StrikeTeam.STHaveReq 1
+ usar DLC02OA3CommandTentDoorRezMeRef
+ es DLC02StrikeTeam.STUnitCount 3 30
+ aqui 0x01002D23
+ usar DLC02FuelTankPanelARef 0
+ usar DLC02FuelTankPanelBRef 0
+ es DLC02OA3.OA3FuelTanksDone 1 60
+ objetivo DLC02OA3 20
+ entrar 0x010036A8
+ matar 0x010071D9
+ matar 0x010071D8
+ matar 0x01002E10
+ matar 0x01002E0F
+ matar 0x0100293A
+ matar DLCCommCenterRunnerA
+ entrar 0x0100A799
+ matar 0x0100A797
+ entrar 0x0100A875
+ matar 0x01002E14
+ matar 0x01002E13
+ matar 0x0100BA0D
+ entrar 0x0100A78A
+ matar 0x0100A78D
+ matar 0x0100A78F
+ matar 0x0100A792
+ entrar 0x0100A874
+ matar 0x01002E15
+ matar 0x01002E16
+ matar 0x01002E07
+ entrar 0x010036A9
+ matar 0x01002E0C
+ matar 0x01002E0E
+ es DLC02OA3.OA3ListenPostDone 1 10
+ objetivo DLC02OA3 30
+ completa DLC02OA3
+ parada DLC02OA3
+ visible DLC02OA4 10
+ usar DLC02MinefieldSwitchREF
+ es DLC02OA4.SwitchThrown 3 30
+ hecha DLC02OA4 20
+ objetivo DLC02OA4 10
+ abierta 0x01001098
+ usar 0x01001098
+ entrar DLC02EndBattleTriggerREF
+ hecha DLC02OA4 30
+ activo DLC02GeneralJingweiREF
+ hablar DLC02GeneralJingweiREF 0x01002978
+ matar DLC02GeneralJingweiREF
+ hecha DLC02OA4 40
+ aqui DLC02GeneralChaseREF
+ hablar DLC02GeneralChaseREF SetStage_DLC02OA4_50
+ hecha DLC02OA4 50
+ es DLC02OA4.PlayerMove -1 30
+ aqui DLC02SimChairREF
+ hecha DLC02OA4 60
+ esperar 3
+ tiene Caps001 77
+ tiene Weap10mmPistol
+ notiene DLC02ArmorCombatSnow
+ notiene DLC02RequisitionHoloFireTeam
+ hablar DLC02ProtectorMcGrawREF 0x0100767E
+ usar 0x01008CB6 0
+ hecha DLC02OA4 60
+ abierta DLC02RewardDoor
+ entrar 0x01009F02
+ completa DLC02OA4
+ corre DLC02OAFin
+ xp 500
+ es DLC02OAFin.DLC02FinEndConv -10 120

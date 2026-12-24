@@ -1400,15 +1400,28 @@ void GameWorld::pressButton(int index) {
     if (m.kind == MessageBox::kTerminal) {
         if (index < 0 || size_t(index) >= termItems_.size()) {  // Salir
             termItems_.clear();
+            termPath_.clear();
             return;
         }
         TermItem it = termItems_[size_t(index)];
         uint32_t tref = termRef_, tbase = termBase_;
+        termBack_ = false;
         rt_.runResultScript(it.script, tref, "terminal " + name(tbase) + " (" + it.text + ")");
         if (it.note) hooks_.actors->addNote(it.note);
         if (menuOpen()) return;  // el guion ha abierto otro menú
-        if (it.submenu) openTerminal(tref, it.submenu);
-        else openTerminal(tref, tbase, it.result);
+        if (termBack_) {
+            termBack_ = false;
+            termItems_.clear();
+            if (termPath_.empty()) return;
+            const uint32_t before = termPath_.back();
+            termPath_.pop_back();
+            openTerminal(tref, before);
+        } else if (it.submenu) {
+            termPath_.push_back(tbase);
+            openTerminal(tref, it.submenu);
+        } else {
+            openTerminal(tref, tbase, it.result);
+        }
         return;
     }
     if (m.kind == MessageBox::kMessage) button_ = index;
@@ -1664,7 +1677,10 @@ bool GameWorld::defaultActivate(uint32_t id) {
         return take(id);
     }
     if (isContainer(id)) return loot(id);
-    if (s && s->baseType == fourcc("TERM")) return tryTerminal(id) ? openTerminal(id, s->base) : true;
+    if (s && s->baseType == fourcc("TERM")) {
+        termPath_.clear();
+        return tryTerminal(id) ? openTerminal(id, s->base) : true;
+    }
     // Activador que se abre y se cierra con su animación (la puerta engranaje del Refugio: su guion llama a Activate)
     if (s && s->baseType == fourcc("ACTI")) {
         if (drinkFrom(id)) return true;  // lavabo, fuente...
@@ -2375,6 +2391,10 @@ const GameWorld::Package* GameWorld::package(uint32_t id) {
             p.locRef = rd32(s.data + 4);
             p.radius = float(int32_t(rd32(s.data + 8)));
             firstLoc = false;
+        } else if (s.type == fourcc("PLD2") && s.size >= 12 && p.talkType < 0) {
+            p.talkType = int32_t(rd32(s.data));
+            p.talkRef = rd32(s.data + 4);
+            p.talkRadius = float(int32_t(rd32(s.data + 8)));
         } else if (s.type == fourcc("PTDT") && s.size >= 12) {
             p.targetType = int32_t(rd32(s.data));
             p.target = rd32(s.data + 4);
@@ -2805,6 +2825,20 @@ uint32_t GameWorld::cellToReach(const RefState& a, const Package& p) {
     return space == spaceOf(a) ? 0 : space;
 }
 
+bool GameWorld::inTalkPlace(const RefState& a, const Package& p) {
+    const RefState* t = ref(p.target ? p.target : QuestRuntime::kPlayerRef);
+    if (!t || !t->enabled || !sameSpace(*t, a)) return false;
+    if (p.talkType == 1) return t->cell == p.talkRef;
+    const float* c = p.talkType == 3 ? a.homePos : a.pos;
+    if (p.talkType == 0) {
+        const RefState* m = ref(p.talkRef);
+        if (!m || !sameSpace(*m, *t)) return false;
+        c = m->pos;
+    }
+    const float x = t->pos[0] - c[0], y = t->pos[1] - c[1], z = t->pos[2] - c[2];
+    return x * x + y * y + z * z <= p.talkRadius * p.talkRadius;
+}
+
 bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_t& goalRef) {
     goalRef = 0;
     auto at = [&](uint32_t id) {
@@ -2834,6 +2868,13 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
         case kPackAccompany:
             return hasTarget && at(p.target == QuestRuntime::kPlayerRef ? QuestRuntime::kPlayerRef : p.target);
         case kPackDialogue:
+            // Espera en su sitio a que el otro entre donde dice el paquete; entonces va a él, hasta tenerlo cerca
+            if (p.talkRadius > 0 && hasTarget) {
+                if (!inTalkPlace(a, p)) return hasLoc && at(p.locRef);
+                const RefState* t = ref(p.target);
+                const float x = t->pos[0] - a.pos[0], y = t->pos[1] - a.pos[1], z = t->pos[2] - a.pos[2], near = talkReach(p);
+                return x * x + y * y + z * z > near * near && at(p.target);
+            }
             if (hasLoc) return at(p.locRef);
             return hasTarget && at(p.target);
         default:
@@ -3028,7 +3069,8 @@ void GameWorld::runPackages(float dt) {
                 if (!tr || !tr->enabled || !sameSpace(*tr, *a)) break;
                 // Con la altura, como el original: si no, hablaban al jugador desde el piso de arriba
                 float tx = tr->pos[0] - a->pos[0], ty = tr->pos[1] - a->pos[1], tz = tr->pos[2] - a->pos[2];
-                float reach = std::max(150.0f, std::min(p->targetDist, 400.0f));
+                const float reach = talkReach(*p);
+                if (p->talkRadius > 0 && !inTalkPlace(*a, *p)) break;
                 if (tx * tx + ty * ty + tz * tz > reach * reach) break;
                 // Al jugador: cuando nadie le esté hablando (lo que digan otros entre ellos, Cromwell predicando, no cuenta)
                 if (to == QuestRuntime::kPlayerRef &&
@@ -3746,13 +3788,18 @@ double GameWorld::call(const ScriptCall& c) {
             if (d < 0) lateGroups_[t] = {group, time_};
             else lateGroups_.erase(t);
             animUntil_[t] = time_ + (d < 0 ? 3.0f : d);
+            animPlays_[t] = group;
         }
         return 0;
     }
     if (f == "PlayIdle") {
         // El guion compilado lleva el nombre de la animación (texto), no su formulario
         const std::string idle = !c.args.empty() && c.args[0].kind == ScriptArg::kString ? c.args[0].str : name(argForm(c, 0));
-        if (T && here(*T)) gesture(t, idle, true);
+        if (T && here(*T)) {
+            const float d = gesture(t, idle, true);
+            animUntil_[t] = idle.empty() ? 0 : time_ + (d < 0 ? 3.0f : d);  // hay guiones que esperan a que acabe
+            animPlays_[t] = 2;
+        }
         return 0;
     }
     if (f == "SetTalkingActivatorActor") {
