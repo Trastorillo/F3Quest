@@ -36,6 +36,8 @@ target_sources(f3quest PRIVATE title_screen.cpp title_gl.cpp load_screen_vr.cpp)
 target_link_libraries(f3quest PRIVATE ff_avformat ff_avcodec ff_avutil)
 # Editor de cara (ShowRaceMenu) con la vista previa de la cabeza
 target_sources(f3quest PRIVATE race_menu.cpp)
+# Cooperativo, fase 1: el otro jugador
+target_sources(f3quest PRIVATE remote_player.cpp)
 # Brújula del visor
 target_sources(f3quest PRIVATE compass_vr.cpp)
 # Gestos de la cara (parpadeo, mirada, labios con la voz)

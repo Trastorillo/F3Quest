@@ -40,6 +40,42 @@ public class VrActivity extends NativeActivity {
         return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("title", false);
     }
 
+    /** Prueba del cooperativo: otras gafas de la misma wifi, en la misma celda y sin partida. */
+    public boolean getCoop() {
+        return getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("coop", false);
+    }
+
+    /** Dirección de las otras gafas, si no se encuentran solas. Vacía: buscarlas. */
+    public String getCoopAddress() {
+        return getSharedPreferences("f3quest", MODE_PRIVATE).getString("friend", "");
+    }
+
+    private android.net.wifi.WifiManager.WifiLock wifi;
+    private android.net.wifi.WifiManager.MulticastLock broadcasts;
+
+    /** Llamado desde C++ (cooperativo): wifi sin ahorro de energía y oyendo los avisos a toda la red. */
+    public boolean holdWifi() {
+        if (wifi != null) return true;
+        try {
+            android.net.wifi.WifiManager m = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            broadcasts = m.createMulticastLock("f3quest");
+            broadcasts.acquire();
+            wifi = m.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "f3quest");
+            wifi.acquire();
+            return true;
+        } catch (RuntimeException e) {
+            android.util.Log.w("F3Quest", "wifi: " + e);
+            return false;
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (wifi != null && wifi.isHeld()) wifi.release();
+        if (broadcasts != null && broadcasts.isHeld()) broadcasts.release();
+        super.onDestroy();
+    }
+
     /** Llamado desde C++ al acabar la historia: vuelve a la pantalla de título, como el juego. */
     public boolean backToMenu() {
         runOnUiThread(() -> {

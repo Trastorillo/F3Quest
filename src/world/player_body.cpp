@@ -366,7 +366,9 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
                 if (bi < isHead.size() && isHead[bi]) headW += w;
             }
         const bool otherSleeve = lower(sh.name).rfind(wearsPipboy ? "pipboyoff" : "pipboyon", 0) == 0;
-        out.visible.push_back(!(total > 0 && headW > 0.5 * total) && !otherSleeve);
+        const bool ofHead = total > 0 && headW > 0.5 * total;
+        out.visible.push_back(!ofHead && !otherSleeve);
+        out.headShape.push_back(ofHead && !otherSleeve);
         std::string d = lower(sh.diffuse);
         out.glow.push_back(d.find("screenglare") != std::string::npos || d.find("fxwhite") != std::string::npos);
     }

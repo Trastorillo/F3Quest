@@ -13,8 +13,12 @@
     <!-- Cargador OpenXR de Khronos (Apache 2.0) -->
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
-    <!-- Botón Update: mirar las releases de GitHub y ponerse al día. La app no se conecta para nada más -->
+    <!-- Botón Update: mirar las releases de GitHub y ponerse al día. Y la prueba del cooperativo, solo dentro de la wifi de
+         casa. La app no se conecta para nada más -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Cooperativo: oír los avisos de las otras gafas y que la wifi no ahorre energía mientras dura -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <queries>

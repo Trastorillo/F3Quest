@@ -27,6 +27,10 @@ add_library(f3data STATIC
     src/world/face_editor.cpp
     src/world/face_anim.cpp
     src/world/player_body.cpp
+    src/world/friend_body.cpp
+    src/net/protocol.cpp
+    src/net/pose_track.cpp
+    src/net/link.cpp
     src/world/player_move.cpp
     src/world/eye_height.cpp
     src/world/exterior.cpp
@@ -92,6 +96,9 @@ target_include_directories(f3data PUBLIC src)
 # Hilo de carga de los exteriores
 find_package(Threads REQUIRED)
 target_link_libraries(f3data PUBLIC Threads::Threads)
+if(WIN32)
+    target_link_libraries(f3data PUBLIC ws2_32)  # src/net
+endif()
 if(MSVC)
     target_compile_options(f3data PRIVATE /W4 /utf-8)
     target_compile_definitions(f3data PUBLIC _CRT_SECURE_NO_WARNINGS)
@@ -126,7 +133,7 @@ endif()
 
 # Órdenes de f3info para los exteriores
 if(NOT ANDROID)
-    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3piloto.cpp tools/f3nav.cpp tools/f3idle.cpp tools/f3personaje.cpp tools/f3sistemas.cpp tools/f3combat.cpp tools/f3armas.cpp tools/f3info_facegen.cpp tools/f3companeros.cpp tools/f3caida.cpp tools/f3criaturas.cpp tools/f3correr.cpp tools/f3cruzar.cpp tools/f3pipboy.cpp tools/f3pantallas.cpp tools/f3tienda.cpp tools/f3asientos.cpp tools/f3ia.cpp tools/f3efectos.cpp tools/f3guardado.cpp tools/f3brujula.cpp tools/f3disparos.cpp tools/f3juguetes.cpp tools/f3registro.cpp tools/f3letreros.cpp tools/f3vats.cpp tools/f3punteria.cpp tools/f3dedos.cpp tools/f3altura.cpp tools/f3pelo.cpp tools/f3pintado.cpp tools/f3suelo.cpp tools/f3jugador.cpp)
+    target_sources(f3info PRIVATE tools/f3info_exterior.cpp tools/f3script.cpp tools/f3piloto.cpp tools/f3nav.cpp tools/f3idle.cpp tools/f3personaje.cpp tools/f3sistemas.cpp tools/f3combat.cpp tools/f3armas.cpp tools/f3info_facegen.cpp tools/f3companeros.cpp tools/f3caida.cpp tools/f3criaturas.cpp tools/f3correr.cpp tools/f3cruzar.cpp tools/f3pipboy.cpp tools/f3pantallas.cpp tools/f3tienda.cpp tools/f3asientos.cpp tools/f3ia.cpp tools/f3efectos.cpp tools/f3guardado.cpp tools/f3brujula.cpp tools/f3disparos.cpp tools/f3juguetes.cpp tools/f3registro.cpp tools/f3letreros.cpp tools/f3vats.cpp tools/f3punteria.cpp tools/f3dedos.cpp tools/f3altura.cpp tools/f3pelo.cpp tools/f3pintado.cpp tools/f3suelo.cpp tools/f3jugador.cpp tools/f3red.cpp)
     # Menú de inicio: el mismo de las gafas, con la parte de GPU hecha por software
     target_sources(f3info PRIVATE tools/f3menus.cpp tools/title_gl_pc.cpp android/title_menu_vr.cpp android/title_screen.cpp)
     target_sources(f3info PRIVATE tools/f3carga.cpp android/load_screen_vr.cpp)

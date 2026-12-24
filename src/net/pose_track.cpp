@@ -1,0 +1,97 @@
+#include "net/pose_track.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace f3net {
+namespace {
+
+float mix(float a, float b, float k) { return a + (b - a) * k; }
+
+void slerp(const float a[4], const float b[4], float k, float out[4]) {
+    float d = 0, n = 0;
+    for (int i = 0; i < 4; ++i) d += a[i] * b[i];
+    const float s = d < 0 ? -1.0f : 1.0f;
+    for (int i = 0; i < 4; ++i) out[i] = mix(a[i], s * b[i], k), n += out[i] * out[i];
+    n = std::sqrt(n);
+    for (int i = 0; i < 4; ++i) out[i] = n > 1e-4f ? out[i] / n : b[i];
+}
+
+float distance(const float a[3], const float b[3]) { return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
+
+}  // namespace
+
+Pose blend(const Pose& a, const Pose& b, float k) {
+    if (a.place != b.place || distance(a.eye, b.eye) > PoseTrack::kJump) return k < 1 ? a : b;  // puerta: no cruza la sala
+    Pose o = k < 0.5f ? a : b;
+    for (int i = 0; i < 3; ++i) o.eye[i] = mix(a.eye[i], b.eye[i], k), o.aim[i] = mix(a.aim[i], b.aim[i], k);
+    o.headYaw = a.headYaw + std::remainder(b.headYaw - a.headYaw, 6.2831853f) * k;
+    slerp(a.head, b.head, k, o.head);
+    o.feetZ = mix(a.feetZ, b.feetZ, k);
+    o.scale = mix(a.scale, b.scale, k);
+    for (int i = 0; i < 2; ++i) o.vel[i] = mix(a.vel[i], b.vel[i], k);
+    o.run = mix(a.run, b.run, k);
+    for (int h = 0; h < 2; ++h) {
+        if (!a.hand[h] || !b.hand[h]) continue;
+        for (int i = 0; i < 3; ++i) o.handPos[h][i] = mix(a.handPos[h][i], b.handPos[h][i], k);
+        slerp(a.handRot[h], b.handRot[h], k, o.handRot[h]);
+        o.index[h] = mix(a.index[h], b.index[h], k);
+        o.grip[h] = mix(a.grip[h], b.grip[h], k);
+        o.thumb[h] = mix(a.thumb[h], b.thumb[h], k);
+    }
+    return o;
+}
+
+void PoseTrack::clear() { *this = PoseTrack(); }
+
+bool PoseTrack::add(uint32_t seq, const Pose& p, double now) {
+    if (!any_) base_ = p.time;
+    const double t = double(int32_t(p.time - base_)) / 1000;  // sin problema cuando el contador da la vuelta
+    // Tras un corte largo el otro puede haber parado su reloj (gafas en reposo): se empieza de cero
+    if (any_ && now - last_ > kLost) samples_.clear(), offset_ = now - t;
+    if (any_ && (seq == newest_ || (!samples_.empty() && int32_t(seq - samples_.front().seq) <= 0))) return false;
+    auto it = samples_.end();
+    while (it != samples_.begin() && int32_t(std::prev(it)->seq - seq) > 0) --it;
+    if (it != samples_.begin() && std::prev(it)->seq == seq) return false;
+    if ((it != samples_.begin() && std::prev(it)->t >= t) || (it != samples_.end() && it->t <= t)) return false;
+    if (!any_) offset_ = now - t, first_ = newest_ = seq;
+    any_ = true;
+    // El retraso menor visto es el de la red en calma. Sube muy despacio, por si los relojes no van igual
+    offset_ = std::min(offset_ + 0.002 * std::max(0.0, now - last_) * (last_ > 0), now - t);
+    last_ = std::max(last_, now);
+    if (int32_t(seq - newest_) > 0) newest_ = seq;
+    if (int32_t(seq - first_) < 0) first_ = seq;
+    ++received_;
+    samples_.insert(it, Sample{seq, t, p});
+    while (samples_.size() > 32) samples_.pop_front();
+    return true;
+}
+
+bool PoseTrack::at(double now, Pose& out) const {
+    if (samples_.empty() || silence(now) > kGone) return false;
+    const double t = now - offset_ - kDelay;
+    const Sample& last = samples_.back();
+    if (t >= last.t) {
+        out = last.p;
+        // Un hueco: sigue andando un momento, y luego se para
+        const double ahead = std::min(t - last.t, kAhead);
+        for (int i = 0; i < 2; ++i) {
+            const float d = float(last.p.vel[i] * ahead);
+            out.eye[i] += d;
+            for (auto& h : out.handPos) h[i] += d;
+        }
+        if (t - last.t > kAhead) out.vel[0] = out.vel[1] = 0;
+        return true;
+    }
+    size_t i = samples_.size() - 1;
+    while (i > 0 && samples_[i - 1].t > t) --i;
+    if (i == 0) {
+        out = samples_[0].p;
+        return true;
+    }
+    const Sample &a = samples_[i - 1], &b = samples_[i];
+    out = blend(a.p, b.p, float((t - a.t) / (b.t - a.t)));
+    return true;
+}
+
+}  // namespace f3net

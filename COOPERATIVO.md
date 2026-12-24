@@ -1,0 +1,506 @@
+# Cooperativo: estudio
+
+Estudio del 24 de diciembre de 2026 sobre la 0.7 (`31f1bcf`). **La fase 1 está programada** sobre la 0.8 (apartado 12) y
+probada en el PC; falta probarla en las gafas. El resto es la propuesta y las decisiones que hacen falta.
+
+**Sobre «proton».** La petición dice «con proton». Se entiende que es **Photon** (Exit Games), el servicio de red para
+juegos, pero Trasto no lo ha confirmado. Proton, a secas, es la capa de Valve para usar juegos de Windows en Linux, y no
+sirve para esto.
+
+Cómo leer este documento: **[C]** es comprobado (en el código, en una medida o en la página enlazada); **[S]** es
+supuesto o estimado, y hay que confirmarlo.
+
+## 1. Resumen y recomendación
+
+1. **Se puede hacer, y la idea encaja con el motor.** El anfitrión lleva el mundo entero, como ahora. El invitado entra en
+   él como un personaje más con la marca de compañero (`SetPlayerTeammate`), movido por sus gafas en vez de por la IA.
+2. **Photon no.** Funciona técnicamente, pero es código cerrado y choca con la norma del proyecto. Además, su plan gratuito
+   de Realtime no permite publicar, y su biblioteca de Android añade unos 45 MB a un APK que hoy ocupa 5,3.
+3. **En su lugar:** en la misma wifi, conexión directa con código propio y sin ninguna biblioteca. Entre dos casas,
+   **libdatachannel** (código abierto, MPL 2.0) con un servidor pequeño para el código de sala y un retransmisor para
+   cuando los routers no dejen conectar directamente. Coste previsto: 0 € al mes.
+4. **Empezar por lo mínimo:** dos gafas en la misma wifi, en la misma celda, viéndose cuerpo, cabeza y manos. Sin
+   partida, sin guiones y sin Internet. Si eso no convence en VR, se para ahí sin haber tocado el juego.
+5. **Lo difícil no es la red.** El motor, como el Fallout 3 original, da por hecho que hay un solo jugador: el tiempo se para en los
+   menús y en V.A.T.S., y solo existe la zona que rodea al jugador. Por eso el invitado va **con** el anfitrión y no por
+   su cuenta.
+
+Lo que no entra en esta propuesta: más de dos jugadores, jugadores en celdas distintas, y jugar el nacimiento y la
+infancia en compañía.
+
+## 2. Photon
+
+Hay dos productos que valdrían para un motor propio en C++. **[C]**
+
+| | Realtime Core | Fusion Core |
+|---|---|---|
+| Qué es | Salas y mensajes ([introducción](https://doc.photonengine.com/realtime-core/v6/realtime-core-intro)) | Una capa por encima, con sincronización de objetos ([descarga](https://doc.photonengine.com/fusion-core/v3/getting-started/sdk-download)) |
+| Android arm64 | Sí, NDK 25 y C++20 ([plataformas](https://doc.photonengine.com/realtime-core/v6/getting-started/sdk-download)) | Sí, C++20 |
+| Cómo se consigue | Descarga; la [página de SDK](https://www.photonengine.com/sdks) pide iniciar sesión | «Contact us»: hay que pedirlo |
+| Tamaño añadido | 44,97 MB en Android arm64, según su tabla | No lo dicen |
+| Gratis | 20 conectados, **solo para desarrollar** | 100 conectados, se puede publicar, una app por cuenta |
+| De pago | 200 conectados, 8 $/mes | 200 conectados, 8 $/mes |
+
+Precios: [guía de planes](https://doc.photonengine.com/photon/current/pricing),
+[Realtime](https://www.photonengine.com/realtime/pricing) y [Fusion](https://www.photonengine.com/fusion/pricing).
+
+**Qué obliga a meter en el APK [C]:** bibliotecas ya compiladas, sin su código fuente (la licencia define el SDK como
+«object code»), y un App ID de una cuenta de Photon. F3Quest compila hoy en C++17, así que habría que pasar a C++20 al
+menos lo que use Photon.
+
+**Por qué choca con las normas.** El README dice «Sin código propietario» y `TAREAS.md`, «nada de código cerrado»; las
+excepciones hasta ahora son bibliotecas abiertas. Photon no lo es, y nadie podría recompilar F3Quest entero sin aceptar su licencia.
+
+**Otros problemas de su [licencia](https://www.photonengine.com/terms/licenseterms) [C]:**
+
+- El software gratuito de prueba es solo para uso interno, y no puede ir en una aplicación que se entregue a otros.
+  La guía de planes dice lo mismo del plan de 20: publicar con él no está cubierto. Pasar el APK a amigos ya es dudoso.
+- Prohíbe usar ese software de prueba con un «Mod», que define de forma muy amplia. No está claro si F3Quest contaría **[S]**.
+- Transmitir voz propia por su red pide permiso escrito. Para voz tienen otro producto, Photon Voice.
+- Si alguien reclama por propiedad intelectual, el cliente (Trasto) responde ante ellos.
+- Pueden dar por terminado el servicio con 12 meses de aviso, y sin sus servidores el cooperativo deja de funcionar.
+
+**A su favor:** resuelve de golpe salas, códigos, servidores y retransmisión, y hay quien lo mantiene. También tiene
+[mensajes directos entre jugadores](https://doc.photonengine.com/realtime-core/v6/manual/direct-messaging), aunque ellos
+mismos los desaconsejan salvo casos muy concretos.
+
+**Para usarlo haría falta** que Trasto cree la cuenta, acepte la licencia y cambie la norma del proyecto. No se ha creado
+ninguna cuenta ni descargado ningún SDK.
+
+## 3. Alternativas de código abierto
+
+| | Licencia | Entre dos casas | Cifrado | Dependencias | Para F3Quest |
+|---|---|---|---|---|---|
+| Sockets propios | Nuestra | No | No | Ninguna | **Fase 1**, misma wifi |
+| [ENet](http://enet.bespin.org/Features.html) | [MIT](https://github.com/lsalzman/enet/blob/master/LICENSE) | No trae cómo atravesar el router | No trae | Ninguna | Buena en wifi; se queda corta fuera |
+| [libjuice](https://github.com/paullouisageneau/libjuice) | MPL 2.0 | Sí, directa o retransmitida | No | Ninguna | Alternativa pequeña: habría que poner cifrado y reenvíos |
+| [libdatachannel](https://github.com/paullouisageneau/libdatachannel) | MPL 2.0 | Sí (usa libjuice) | Sí | Mbed TLS, usrsctp, plog, libjuice | **Recomendada** |
+| [GameNetworkingSockets](https://github.com/ValveSoftware/GameNetworkingSockets) | BSD 3 | [Sí, con servidor propio](https://github.com/ValveSoftware/GameNetworkingSockets/blob/master/README_P2P.md) | Sí | [OpenSSL o libsodium, y protobuf](https://github.com/ValveSoftware/GameNetworkingSockets/blob/master/BUILDING.md) | Muy buena, más pesada de compilar; su guía no trata Android |
+
+Datos leídos en las páginas enlazadas **[C]**; la última columna es valoración propia.
+
+**Por qué libdatachannel:** su README nombra Android entre las plataformas, trae canales fiables y no fiables en la misma
+conexión, cifra siempre y evita escribir protocolo propio. Todas sus piezas son abiertas:
+MPL 2.0 (libdatachannel y libjuice), Apache 2.0 o GPL
+([Mbed TLS](https://github.com/Mbed-TLS/mbedtls), se elegiría Apache), BSD
+([usrsctp](https://github.com/sctplab/usrsctp/blob/master/LICENSE.md)) y MIT
+([plog](https://github.com/SergiusTheBest/plog/blob/master/LICENSE)). La MPL solo obliga a publicar los cambios que se
+hagan en sus propios ficheros. Aun así, **son cinco bibliotecas nuevas y hay que aprobarlas**. Falta compilarla con el NDK
+29 y medir lo que ocupa **[S]**.
+
+### Servidores, coste y código de sala
+
+Entre dos casas hacen falta tres cosas:
+
+| Pieza | Para qué | Opción propuesta | Coste |
+|---|---|---|---|
+| Encuentro | Junta a los dos por el código de sala; después no pasa nada por él | Programa nuestro en Cloudflare Workers y Durable Objects | [Plan gratuito](https://developers.cloudflare.com/durable-objects/platform/pricing/): 100.000 peticiones al día |
+| STUN | Dice a cada uno su dirección pública | El mismo servicio TURN | Incluido |
+| TURN | Retransmite si no hay conexión directa | [Cloudflare TURN](https://developers.cloudflare.com/realtime/turn/faq/) | 1.000 GB al mes gratis; después, 0,05 $/GB |
+
+La alternativa sin Cloudflare es un servidor alquilado con el retransmisor libre
+[coturn](https://github.com/coturn/coturn): en [Hetzner](https://www.hetzner.com/cloud/), desde 5,49 € al mes sin IVA. Es
+más trabajo, porque hay que mantenerlo al día.
+
+- **Quién paga:** el dueño de la cuenta, es decir, Trasto. Con las cuentas del apartado 7, los 1.000 GB dan para unas
+  12.000 horas de pareja al mes aunque **todo** se retransmita. Si la cuenta gratuita pide tarjeta, no está comprobado **[S]**.
+- **Cuántas parejas necesitarán TURN:** no hay cifra reciente para casas. Una medida antigua de
+  [webrtcHacks](https://webrtchacks.com/usage-stats/) daba un 12 % de llamadas que no llegaban a conectar, casi siempre por
+  el router o el cortafuegos. Para hacer cuentas, supongamos una de cada cinco **[S]**.
+- **Claves:** la del TURN se queda en el servidor, que da a cada pareja
+  [credenciales que caducan](https://developers.cloudflare.com/realtime/turn/generate-credentials/). En el APK no va
+  ningún secreto **[C]**.
+- **Privacidad:** en conexión directa cada uno ve la dirección IP del otro. Entre amigos parece asumible; se podría
+  ofrecer «solo por retransmisor».
+
+**La invitación:** el anfitrión recibe un código de 6 letras, se lo dice al amigo por donde sea y el amigo lo escribe. Son
+solo letras porque el teclado que ya hay en el juego no tiene números. Sin la I y la O quedan 24, o sea, unos 190 millones
+de códigos. Caduca a los 10 minutos, vale una vez y el servidor limita los intentos. No hay cuentas ni lista de amigos.
+
+Las invitaciones propias de Meta exigen su Platform SDK y registrar la app con ellos. Es otro SDK cerrado: descartado.
+
+**Dónde se pone: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Fallout 3 no tiene nada parecido, así que
+se añaden solo dos opciones a menús que ya existen, con su mismo aspecto y en inglés (aprobado por Trasto el mismo día):
+
+- **Quien invita: menú de pausa.** Una línea más, `INVITE A FRIEND`, junto a `SAVE GAME` y `SETTINGS`. Al elegirla, sale el
+  código en un mensaje de los de siempre. Con un amigo dentro, en su lugar sale la de salir (más abajo).
+- **Quien entra: menú de inicio.** Una opción más, `Join`, debajo de `Load`. Pide el código con el teclado que ya se usa
+  para el nombre del personaje. Con la baliza, las dos opciones quedan solo para emparejar las gafas (más abajo).
+- **Avisos** con el estilo de los del juego: «Your friend has joined», «Connection lost».
+
+El teclado del nombre está hoy dentro de `android/game_vr.cpp` y sale con la partida en marcha: hay que sacarlo de ahí para
+usarlo desde el menú de inicio. El menú de pausa para el mundo, así que el código tiene que seguir valiendo al cerrarlo.
+
+### La baliza de emergencia (idea de Trasto, 24 de diciembre de 2026)
+
+Cada uno juega **su** partida. Uno pone una baliza; al otro le aparece una señal en la radio del Pip-Boy; al sintonizarla,
+la brújula y el mapa apuntan a donde está el amigo, y al llegar allí pasa a su partida. Encaja con el juego: Fallout 3 ya
+tiene señales de socorro por radio («Vault 101 Emergency Frequency», «Ranger Emergency Frequency») **[C]**.
+
+Lo que sigue es la propuesta para llevarla a cabo:
+
+1. **Emparejar, una sola vez.** Para oír la señal, las gafas tienen que saber quién es el amigo. En la misma wifi se
+   encuentran solas; entre dos casas, `INVITE A FRIEND` da el código y `Join` lo escribe, y ya se recuerda. Las dos
+   opciones aprobadas se quedan, pero solo para esto.
+2. **Poner la baliza: desde el menú de pausa** (decidido por Trasto). Una línea más, `EMERGENCY BEACON` (nombre
+   propuesto), que con la baliza puesta sirve para quitarla. Las gafas de quien pide ayuda avisan de su sitio: mundo o celda, y posición. Son unos pocos bytes.
+3. **La señal.** Sale una emisora más en la radio del Pip-Boy, con el nombre del personaje. Se oye en todo el mapa que
+   comparten, con más señal cuanto más cerca; si dependiera del alcance, casi nunca se detectaría. Hay sonidos de socorro
+   en los datos del jugador (`VOCRadioDistressSignal01` a `03`) **[C]**; falta oírlos **[S]**.
+4. **La flecha.** Solo con la emisora sintonizada. El original no la pone en las emisoras: es un añadido nuestro.
+5. **Llegar y responder.** En la partida de quien ayuda aparece la baliza en ese punto. Se pasa al **activarla**, no al
+   acercarse, para que nadie cambie de partida sin querer. Si el amigo está en un interior, sale junto a la puerta de la
+   calle: en la otra partida puede estar cerrada, o ser de una misión aún no hecha.
+6. **Volver.** En el menú de pausa, mientras se juega juntos, sale la línea **«Back to My Own Business»** (texto de Trasto; en
+   mayúsculas, como las demás de ese menú). Quien acudió vuelve a su partida, al mismo sitio, con una carga como la de ida.
+   Si la elige quien pidió ayuda, el otro vuelve a la suya y él sigue donde está. En los dos casos se quita la baliza.
+
+**Qué hay ya en el motor [C].** Las emisoras, con su nombre y su señal (`stations`, `signalOf`), pero salen todas del ESM:
+hay que admitir una que venga de la red. `pointAt` ya señala un punto de otro sitio y busca el camino puerta a puerta, y la
+brújula y el mapa ya pintan marcas.
+
+**¿Hace falta pantalla de carga?** Sí, al menos en la primera versión, y solo para quien acude; quien pidió ayuda sigue
+jugando. El terreno y los edificios son los mismos, pero la partida no: en una un personaje está muerto, una puerta abierta
+o Megatón destruida, y son otras la hora y las misiones. Hay que guardar la partida propia, recibir lo que cambia en la del
+amigo (unos 25 KB) y ponerlo todo.
+
+- **En la calle:** la pantalla de carga del juego, como al cargar una partida. Si los dos están en el mismo mundo exterior, el
+  terreno ya está cargado y más adelante podría bastar un fundido a negro. No se ha medido cuánto tardaría **[S]**.
+- **En un interior:** la rueda sobre negro, como al cruzar una puerta.
+
+**Límites:** no hay señal si uno está en un mapa que no comparte con el otro (The Pitt, Point Lookout...) ni durante la
+infancia. La foto del mundo no se puede sacar con un menú o un diálogo abiertos (`canSave`): se espera a que se cierre.
+Entre dos casas, las gafas preguntan al servidor de vez en cuando si hay baliza; hay que contar esas consultas en el plan
+gratuito **[S]**.
+
+## 4. Diseño: el anfitrión manda
+
+```
+ Gafas del anfitrión                          Gafas del invitado
+ GameWorld completo                           GameWorld «espejo»
+ (guiones, misiones, IA, combate)             (sin guiones ni IA; solo aplica lo que llega)
+        │  estado y sucesos  ───────────────▶        │
+        │  ◀─── postura y peticiones                  │
+ pinta su vista                               pinta su vista con SU copia del juego
+```
+
+- **El invitado pide, el anfitrión decide.** «Activo esta puerta», «disparo desde aquí hacia allí», «cojo esto». Los dados
+  (aciertos, botín, IA) solo se tiran en el anfitrión.
+- **Cada uno manda en su cuerpo:** cabeza, manos y movimiento se aplican al momento en sus gafas. Esperar a la red para
+  mover la vista marearía.
+- **Solo viajan números:** formID, posiciones y estados. De una frase se manda qué INFO es y quién la dice; el texto y la
+  voz los pone cada copia. Ningún fichero ni texto del juego sale de las gafas.
+
+### Lo que ya juega a favor [C]
+
+- `GameView` ([game_world.h:50](src/world/game_world.h:50)) ya separa el mundo de lo que se ve: mover una referencia,
+  activarla, abrir una puerta, hablar, sentarse, morir. Esos avisos son casi la lista de sucesos que hay que enviar.
+- La partida guardada ya convierte el mundo en bytes con `persist()`, y **solo con lo que ha cambiado** respecto al ESM. Es
+  la «foto» para el invitado al entrar. Diez partidas de prueba ocupan entre 95 y 107 KB. Más avanzadas serán mayores.
+- `posePlayerBody` ([player_body.h:199](src/world/player_body.h:199)) saca el cuerpo entero de la cabeza, las manos y los
+  dedos. Basta con enviar eso; cada uno calcula los brazos del otro.
+- Los personajes ya pisan disparadores, ya son blanco de los enemigos y las muertes que causa un compañero ya dan
+  experiencia al jugador ([world_player.cpp:314](src/world/world_player.cpp:314)).
+- `f3info` puede hacer de segundo jugador falso desde el PC, así que gran parte se prueba con unas solas gafas.
+
+### El problema de fondo [C]
+
+`0x14` (`kPlayerRef`) significa «el jugador», y aparece en 33 ficheros de `src/` y `android/`; solo en `game_world.cpp`, en 73 líneas.
+Convertir todo eso a varios jugadores sería rehacer el motor. La propuesta lo evita:
+
+- En **cada** máquina, `0x14` es quien lleva esas gafas.
+- El otro es una referencia especial, con un formID reservado por debajo de `0xFF000800` (ahí empiezan las de `PlaceAtMe`).
+- Al enviar y recibir se cambia uno por otro.
+
+Los guiones solo corren en el anfitrión. Para ellos, «el jugador» es siempre el anfitrión, como en el original.
+
+## 5. Sistema por sistema
+
+### Compañeros
+
+- **Hoy:** contratar, esperar y despedir lo hacen los guiones (misión Followers). El motor pone seguir al jugador y cruzar
+  puertas con él (`followers`, `bringFollowers`, [world_sim.cpp:344](src/world/world_sim.cpp:344)), y solo con quien
+  tiene un paquete de IA de seguir.
+- **Se rompe:** el invitado no tiene paquete, así que no cruzaría; y la IA intentaría moverlo.
+- **Solución:** marca de compañero del motor (`teammates`) sin paquetes ni IA, y traerlo de forma explícita en cada cambio
+  de sitio. **No** se toca la misión Followers. Así no se alteran los guiones, y que el invitado sustituya a Charon o
+  vaya además de él queda como regla nuestra (decisión 5).
+
+### Partida guardada
+
+- **Se rompe:** `PlaceAtMe` y los inventarios se guardan enteros, de modo que el invitado se quedaría dentro de la partida
+  del anfitrión.
+- **Solución:** una marca de «de paso» que `saveGame` se salta. El invitado no guarda el mundo ajeno.
+- La foto de entrada solo se puede sacar cuando `canSave()` lo permite
+  ([savegame.cpp:577](src/world/savegame.cpp:577)): no se entra en mitad de una conversación o de un menú; se espera.
+- `loadGame` avisa si el número de registros no coincide, pero **sigue**. En cooperativo tiene que impedir la entrada.
+
+### Guiones y misiones
+
+- **Qué se sincroniza:** etapas, objetivos, notas y avisos, solo para enseñarlos. El invitado no ejecuta guiones.
+- **Se rompe:** cientos de guiones preguntan por la posición, el inventario o la habilidad de `PlayerRef`. Si el invitado
+  coge el objeto de una misión, la misión no se entera.
+- **Solución:** hablar con personajes de misión y coger objetos de misión es cosa del anfitrión. Si el invitado coge uno,
+  va al inventario del anfitrión. En un disparador, el invitado cuenta como un personaje, no como el jugador.
+- Es el modelo de *Skyrim Together Reborn*: solo el jefe del grupo avanza las misiones y los demás acompañan
+  ([guía](https://pingperfect.com/index.php/knowledgebase/1102/Skyrim-Together-Reborn--Guidance.html)). Es un buen aviso de por
+  dónde vienen los fallos.
+- **Creación de personaje:** con `inCharGen()` activo no se admite a nadie. Se puede entrar desde la salida del Refugio 101.
+
+### Diálogo
+
+- **Se rompe:** hay una sola conversación y un solo menú abierto (`conversation_`, `menu_`).
+- **Solución:** habla el anfitrión. El invitado oye la voz en su sitio y lee los subtítulos, sin poder elegir. Comerciar
+  por su cuenta puede venir más adelante.
+
+### Combate
+
+- **Hoy:** el jugador tiene un camino propio (`playerInput`, una sola `playerWeapon_`) y los personajes otro (`shoot`,
+  [combat.cpp:1984](src/world/combat.cpp:1984)), que apunta con dispersión de IA.
+- **Se rompe:** el disparo del invitado no cabe en ninguno: apunta él, pero no es el jugador. Las ventajas solo existen
+  para `0x14` (`hasPerk`), así que se perderían las suyas.
+- **Solución:** una entrada nueva, «dispara este actor con este rayo». El invitado calcula en sus gafas el daño de su arma
+  con sus habilidades y ventajas; el anfitrión decide si acierta y a quién. Al revés igual: el anfitrión dice «te ha dado
+  esto» y las gafas del invitado aplican su armadura y su salud. Es confiar en el amigo: vale para dos conocidos, no para
+  partidas públicas.
+- El fogonazo sale al momento en las gafas del que dispara; el impacto, cuando lo confirma el anfitrión.
+- **Sigilo:** el medidor es del jugador. Entre personajes solo se mira si hay línea de visión
+  ([detection.cpp:254](src/world/detection.cpp:254)), así que agacharse no serviría al invitado al principio.
+- **Muerte:** hoy, a los 4 s se carga la última partida. Si muere el invitado, no se carga nada: vuelve junto al anfitrión
+  (decisión 6). Si muere el anfitrión, carga la suya y el invitado recibe otra foto del mundo.
+- **Cuerpos y objetos sueltos:** la física la calcula una sola máquina (quien lo agarra, o el anfitrión) y se envía el
+  resultado final.
+
+### V.A.T.S.
+
+- **Hoy:** eligiendo, el tiempo va a 0; disparando, a cámara lenta (`timeScale`, [combat.h:397](src/world/combat.h:397)).
+  Frena todo el mundo, incluidos los movimientos del jugador.
+- **Se rompe:** hay un solo tiempo para dos personas.
+- **Propuesta:** cuando el anfitrión lo usa, el mundo se para para los dos, como en el original. El invitado puede seguir
+  mirando y moviendo las manos, pero no andar ni disparar, y ve un aviso. El invitado no lo usa hasta una fase posterior.
+  Las cámaras de la bala solo las ve quien dispara. Otras opciones: quitarlo en cooperativo, o que no pare el tiempo. Esto
+  último cambia el juego original (decisión 4).
+
+### Menús y pausas
+
+- **Hoy:** con un menú abierto, `tick()` termina enseguida y el mundo no avanza
+  ([game_world.cpp:666](src/world/game_world.cpp:666)). Hay guiones que cuentan con ello.
+- **Propuesta:** los menús del **invitado** no paran nada. Los del **anfitrión** paran el mundo, como ahora, y el invitado
+  lo ve quieto con un aviso. Cambiarlo tiene riesgo de romper guiones.
+- **Quitarse las gafas:** Android deja de pedir fotogramas. La red va en su propio hilo para seguir diciendo «en pausa» y
+  que no parezca un corte. Es posible que el sistema suspenda también ese hilo **[S]**.
+- **Esperar, dormir y viaje rápido:** solo el anfitrión. *Skyrim Together Reborn* desactiva esperar y dormir. Aquí basta
+  con mandar la hora nueva y llevarse al invitado.
+- **Contenedores:** mientras uno tiene abierta una caja, el otro no puede abrirla. Cerraduras y terminales, igual.
+
+### Cambio de celda
+
+- **Hoy:** `here()` ([game_world.cpp:405](src/world/game_world.cpp:405)) dice qué está en marcha: la celda interior del
+  jugador o, fuera, 5×5 celdas a su alrededor. Lo demás está parado.
+- **Se rompe:** si el invitado se va por su cuenta, en su sitio no hay mundo.
+- **Solución:** una correa. En interiores, la misma celda; en el exterior, no más de unos 100 m (la zona garantiza 117 m
+  hacia cada lado). Si se aleja, un aviso y luego vuelve junto al anfitrión.
+- Las puertas con carga las cruza el anfitrión, y el invitado va con él. Cada uno carga a su ritmo; el que tarda más
+  aparece al terminar y mientras tanto no recibe daño.
+
+### Referencias creadas en partida
+
+- **Se rompe:** cada máquina numeraría las suyas desde `0xFF000800`, y el mismo número sería dos cosas distintas.
+- **Solución:** solo numera el anfitrión. El invitado recibe «aparece esta base, con este número, aquí». Las listas por
+  nivel ya vienen resueltas en la foto (sección `SPWN`).
+
+### Reloj, clima, radio y música
+
+La hora la manda el anfitrión cada pocos segundos, y el clima al cambiar. La música y la radio del Pip-Boy pueden ser de
+cada uno.
+
+## 6. Personaje, VR, voz y copias del juego
+
+### Qué lleva y qué se lleva el invitado (propuesta)
+
+| | Entra con | Vuelve a su partida |
+|---|---|---|
+| Aspecto, S.P.E.C.I.A.L., habilidades, ventajas | Los suyos | Sí |
+| Experiencia y nivel | Los suyos | Sí: gana lo mismo que el anfitrión por las muertes |
+| Objetos, munición, chapas y desgaste | Los suyos | Sí, con lo ganado y lo gastado |
+| Objetos y notas de misión | Se quedan en su partida | No |
+| Misiones, mapa, karma y delitos | No cuentan | No: su mundo queda como estaba |
+
+- Se copia el personaje de su última partida guardada. Al irse se escribe **una partida nueva** con su mundo intacto y
+  solo su ficha cambiada: si algo falla, la de antes sigue ahí.
+- **Detalle técnico:** la sección `CHAR` guarda juntos al jugador y a todos los personajes y cajas. Hay que sacar solo la
+  ficha de `0x14` y las ventajas, los efectos y los contadores, no copiar la sección entera.
+- Un amigo de nivel 20 en una partida de nivel 3 lo desequilibra todo, y el botín se puede duplicar repitiendo visitas.
+  Es la otra cara de dejar llevarse cosas (decisión 3).
+
+### Si se corta la conexión
+
+- A los 2 s sin noticias, el invitado queda quieto y sin recibir daño. Se reintenta durante 60 s; si vuelve, recibe otra
+  foto y sigue.
+- Si no vuelve: el anfitrión sigue solo y el invitado desaparece de su mundo. En las gafas del invitado se guarda su
+  personaje y se vuelve al menú.
+- Además, las gafas del invitado guardan su ficha cada minuto, por si se cierra la app o se acaba la batería.
+- Si se cae el anfitrión, la visita termina. No se pasa el mando al invitado, porque no tiene la partida completa.
+
+### Postura en VR
+
+- Se envían los pies, el giro, la cabeza, las dos manos, los dedos y si va agachado, 30 veces por segundo. Quien recibe
+  pinta con unos 100 ms de retraso para suavizar los huecos.
+- Falta pintar **otro** `PlayerBody` (hoy hay uno, `app.body`) y con cabeza, que en el propio se oculta.
+- Para saludar y señalar va bien. Chocar las manos tendrá el desfase de la red.
+
+### Voz
+
+- **Al principio, sin voz propia:** una llamada de grupo del sistema de Meta o el móvil. No está comprobado que la llamada
+  de Meta funcione con una app instalada a mano como esta **[S]**.
+- **Después:** micrófono con AAudio, compresión con [Opus](https://opus-codec.org/license/) (BSD, otra biblioteca que
+  aprobar) y el sonido saliendo de la boca del otro. El mezclador tiene sonido 3D, pero solo de sonidos enteros:
+  hay que añadirle voz por trozos. Haría falta el permiso de micrófono, que la app hoy no pide.
+
+### Las dos copias del juego
+
+Al conectar, antes de enviar nada más, se compara y, si algo falla, no se entra y se dice qué:
+
+1. Versión de F3Quest, versión del protocolo y `kSaveVersion`.
+2. Lista de DLC, **exacta y en el mismo orden**. Si a uno le falta The Pitt, los formID de los DLC siguientes cambian de número.
+3. Huella de cada `.esm`, calculada una vez y guardada. Se envía la huella, nunca el fichero.
+
+Los BSA de modelos y sonidos no hace falta que coincidan. Con dos idiomas distintos las huellas no casarán aunque los
+formID sí. Para empezar se exige la misma copia; se puede afinar después.
+
+El manifiesto dice hoy que la app solo usa Internet para actualizarse. Habrá que cambiar ese texto y el del README.
+
+## 7. Datos por segundo y rendimiento
+
+### Las cuentas
+
+Cada paquete lleva 56 bytes de envoltorio: 28 de IP y UDP, 12 de cabecera nuestra y 16 de cifrado. Con libdatachannel
+serán algunos más. Todo este apartado es una estimación **[S]**, salvo lo que se marca como medido.
+
+| Qué | Cuenta | kbit/s |
+|---|---|---|
+| Postura de un jugador | (60 + 56) × 30 | 27,8 |
+| 12 personajes moviéndose | (12 × 16 + 56) × 15 | 29,8 |
+| 54 personajes, lo peor | (54 × 16 + 56) × 15 | 110,4 |
+| Sucesos del anfitrión | (40 + 56) × 5 | 3,8 |
+| Peticiones del invitado | (40 + 56) × 2 | 1,5 |
+| Voz | 24 kbit/s + 56 bytes × 50 | 46,4 |
+
+- **Los 60 bytes de la postura:** pies 9, giro 2, velocidad 2, cabeza 12, manos 24, dedos 3, estado 2, reloj 4; suman 58.
+- **Los 16 bytes de un personaje:** número 2, sitio 6, giro 1, velocidad 2, animación 3, estado 1, salud 1.
+- **54 personajes** son los que el ESM pone en `Vault101d` (medido con `f3info`; en la partida, muchos están desactivados).
+
+| | Lo normal | Lo peor |
+|---|---|---|
+| Sube el anfitrión | 108 kbit/s | 188 kbit/s |
+| Sube el invitado | 76 kbit/s | 76 kbit/s |
+| Total en una hora | 83 MB | 119 MB |
+
+La foto de entrada pesa unos 107 KB: menos de un segundo a 1 Mbit/s. Cualquier conexión de casa sobra. Lo que importa es
+el retraso, no la cantidad: por debajo de unos 100 ms debería ir bien **[S]**.
+
+### Riesgos en Quest 3
+
+| Riesgo | Qué se sabe | Qué hacer |
+|---|---|---|
+| Pintar otro cuerpo | Un personaje tiene entre 13 y 26 piezas y de 7.600 a 13.700 triángulos (medido en `Vault101d`) | Es como un NPC más; medir en la fase 1 |
+| CPU del anfitrión | 2,5-9 ms por fotograma en la escena del parto (9 dic.); la 0.8 trabaja en la fluidez de interiores | Red en otro hilo, y no empezar hasta que la 0.8 esté asentada |
+| Tirones al montar el cuerpo del otro | El propio se rehace de una vez al cambiar de ropa | Montarlo en otro hilo |
+| CPU del invitado | Menor que ahora: no lleva guiones ni IA | — |
+| Batería y wifi | Sin medir | Prueba larga en la fase 2 |
+
+## 8. Plan por fases
+
+Cada fase se prueba y se para. `src/net/` sería una carpeta nueva.
+
+| Fase | Qué se consigue | Ficheros | Se da por buena si |
+|---|---|---|---|
+| **1. Verse** | Misma wifi, misma celda interior, sin partida. Cuerpo, cabeza, manos y movimiento del otro. Sin bibliotecas nuevas | Nuevos: `src/net/link.*`, `src/net/protocol.*`, `android/remote_player.*`, `tools/f3red.cpp`. Enganches: `android/main.cpp` (cuerpo), `src/world/player_body.*` (con cabeza), `SetupActivity.java`, `CMakeLists.txt`, `android/CMakeLists.txt` | Dos gafas 10 min en `Vault101d` sin cortes, a 72 fps y con movimiento suave |
+| **2. Entre dos casas** | Lo mismo por Internet, con código de sala, reconexión y comprobación de copias | `third_party/libdatachannel*`, `src/net/link_rtc.*`, `servidor/` (encuentro), `AndroidManifest.xml`, `src/data/esm.*` (huella) | Dos casas, una vez en directo y otra obligando a retransmitir |
+| **3. En la partida del amigo** | Entrar en el mundo del anfitrión: personajes, puertas, objetos, voces, subtítulos, cambio de celda. El invitado mira y anda. Se entra con la baliza | `src/net/replica.*`, `src/world/game_world.*`, `savegame.*`, `world_sim.cpp`, `companions.cpp`, `android/game_vr.*`, `extra_refs.*`, `main.cpp`; baliza y opciones: `world_player.cpp`, `compass.cpp`, `player_menus.cpp`, `android/title_menu_vr.*` | Una hora por Megatón y el Yermo; la partida del anfitrión no lleva rastro del invitado |
+| **4. Pelear juntos** | Armas, daño, muerte, botín y experiencia. Vuelta a casa con lo ganado | `src/world/combat*.cpp`, `detection.cpp`, `character*.cpp`, `world_player.cpp`, `savegame.cpp`, `android/combat_vr.*` | Limpiar un interior entre dos; cortar la red a mitad y no perder nada |
+| **5. Lo demás** | Voz propia, V.A.T.S. del invitado, sigilo, comerciar | `src/audio/mixer.*`, `android/audio_android.*`, `combat_vats.cpp`, `pipboy.*` | Según se decida |
+
+**Fase 1, en detalle.** El lanzador ya tiene, dentro de Tests, «Explore the cell, no game», que entra en una celda sin
+partida. Uno abre la sala y el otro lo encuentra por la wifi; si el router no deja, se escribe la dirección. Antes de usar
+dos gafas, `f3info` hace de amigo falso desde el PC: anda en círculo y mueve las manos. **Hacen falta dos Quest, cada una
+con su copia de `Data`.** Por el código, ese modo ya monta y pinta el cuerpo del jugador (con el mono del Refugio), pero
+no se ha comprobado en las gafas **[S]**.
+
+**Las fases 1 y 2 son pruebas técnicas:** no hay partida a la que invitar, así que se arrancan desde Tests, como ese modo.
+`INVITE A FRIEND` y `Join` llegan en la fase 3, cuando ya se entra en la partida del amigo.
+
+**Choque con la 0.8.** Las fases 1 y 3 tocan `android/main.cpp`, donde también trabaja la coordinadora. Conviene empezar
+cuando la 0.8 esté en `main`.
+
+## 9. Riesgos
+
+| Riesgo | Gravedad | Cómo se reduce |
+|---|---|---|
+| Misiones atascadas porque el invitado hace algo que el guion esperaba del jugador | Alta | Solo el anfitrión avanza misiones; `f3info partida` con un invitado falso |
+| Desajustes: puerta abierta para uno y cerrada para otro | Alta | Comparar una huella de la zona cada pocos segundos y reenviar lo que no case |
+| Estropear una partida guardada | Alta | Marca «de paso», partida nueva al volver y nunca encima de la anterior |
+| El juego base aún se está probando en las gafas: no se sabrá si un fallo es del cooperativo | Media | Fases 3 y 4 solo sobre una versión estable |
+| Datos malformados por la red (`SaveReader` se hizo para ficheros propios) | Media | Límites de tamaño, conexión solo con código y pruebas con datos rotos |
+| El servicio gratuito cambia de condiciones | Baja | Servidor nuestro y pequeño; se puede llevar a otro sitio |
+
+Sobre la parte legal, esto no es consejo jurídico: el diseño no copia ni envía nada del juego, cada uno usa su copia, y
+hay precedentes de aficionados como [NV:MP](https://nv-mp.com/), para New Vegas. Montar un servicio público en línea se
+ve más que un APK, y eso conviene tenerlo presente.
+
+## 10. Decisiones de Trasto
+
+1. **Photon: decidido, no se usa** (Trasto, 24 de diciembre de 2026). El cooperativo se hará con código propio y bibliotecas
+   abiertas.
+2. **Bibliotecas nuevas:** ¿se aprueban libdatachannel, libjuice, usrsctp, plog y Mbed TLS (fase 2) y, más adelante, Opus?
+   Para la fase 1 no hace falta ninguna.
+3. **¿Qué se lleva el invitado?** *Propuesta: experiencia y objetos normales sí; nada de misiones.* Alternativa: nada, solo
+   de visita.
+4. **V.A.T.S.:** ¿para el mundo a los dos, se quita o no para el tiempo? *Propuesta: para a los dos.*
+5. **¿El invitado ocupa el hueco del compañero o va además de él?** *Propuesta: va además; Dogmeat y los demás siguen.*
+6. **Si muere el invitado:** ¿vuelve junto al anfitrión al momento, o al acabar la pelea? *Propuesta: al acabar la pelea.*
+7. **Invitar: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Con `INVITE A FRIEND` en la
+   pausa y `Join` en el menú de inicio (apartado 3), en la fase 3. Para pedir ayuda, **baliza y señal de radio** (idea
+   suya), que se pone **desde el menú de pausa**. Para salir del
+   cooperativo, «Back to My Own Business», también en la pausa.
+8. **Cuenta de servidor (fase 2):** ¿Cloudflare o un servidor alquilado? La cuenta la tiene que crear Trasto.
+9. **Pruebas: resuelto.** Trasto tiene dos gafas con su copia del juego (24 de diciembre de 2026).
+
+## 11. Siguiente paso
+
+Probar la fase 1 con las dos gafas. Si convence, para la fase 2 hacen falta las decisiones 2 y 8; para la 3, solo que la
+fase 1 esté aprobada (se puede hacer en la misma wifi, sin esperar a la 2).
+
+## 12. Fase 1: qué hay y cómo se prueba
+
+**Qué hace.** Dos gafas en la misma wifi se encuentran solas, entran en la misma celda y cada una ve a la otra con cuerpo,
+cabeza, manos, dedos, pistola, andando y agachada. Sin partida: no se comparten puertas, objetos ni personajes. Los dos
+llevan el mismo cuerpo (el personaje del juego, con el mono del Refugio).
+
+**Cómo se prueba.** En las dos: título > Settings > Data > Tests > **«Co-op test: same Wi-Fi, same cell, no game»**, con la
+misma celda escrita (`Vault101d` de fábrica). Un cartel dice cómo va. Si no se encuentran, el cartel enseña la dirección de
+cada una: se escribe la de la otra en «Friend's address». Hay routers que no dejan hablar a los aparatos entre sí (las redes
+de invitados, casi siempre).
+
+**Con unas solas gafas:** `f3info red amigo` en un PC de la misma wifi hace de amigo: anda en círculo, se para y saluda.
+
+**Se da por buena si:** 10 minutos sin cortes, a 72 fps y con movimiento suave.
+
+| Pieza | Qué hace |
+|---|---|
+| `src/net/protocol.*` | Los paquetes: 93 bytes por postura. Lo que llega mal se tira entero |
+| `src/net/pose_track.*` | Movimiento suave: pinta con 0,1 s de retraso y mezcla posturas |
+| `src/net/link.*` | Encontrarse (aviso por UDP al puerto 28712), enviar 30 posturas por segundo, cortes y vueltas |
+| `src/world/friend_body.*` | De la postura que llega al cuerpo, con la cabeza a donde mira |
+| `android/remote_player.*` | Todo eso en las gafas, y el cartel |
+| `tools/f3red.cpp` | `f3info red prueba`, `amigo`, `foto`, `hueco` y `coste` |
+
+**Comprobado en el PC:** con una wifi mala simulada (15 % de pérdidas y hasta 0,12 s de retraso de más) se aparta de su sitio
+1,3 cm de media y 3 como mucho. Dos programas se encuentran por la red de casa. Quitarse las gafas, cerrar la app de golpe,
+un tercero o datos distintos no lo estropean. El amigo son 35 piezas y 13.355 triángulos.
+
+**Sin comprobar [S]:** todo lo de las gafas: que la wifi del Quest oiga los avisos, la suavidad real, los 72 fps y la
+batería.
+
+**Permisos nuevos** en el manifiesto, sin preguntas al usuario: `CHANGE_WIFI_MULTICAST_STATE` (oír los avisos) y `WAKE_LOCK`
+(wifi sin ahorro de energía mientras dura). Nada sale de la red local, y sin entrar en la prueba no se abre la red.

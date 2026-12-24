@@ -74,6 +74,8 @@
 #include "game_vr.h"
 #include "pipboy.h"
 #include "race_menu.h"
+#include "remote_player.h"
+#include "world/friend_body.h"
 #include "face_anim_vr.h"
 #include "exterior_gl.h"
 
@@ -575,6 +577,12 @@ struct App {
     f3x::ExteriorView::DoorRef aimedExtDoor;
     ExtraRefs extras;  // lo que la partida pone en escena y la celda no trae montado
     unsigned frame = 0;
+    // Cooperativo, fase 1 (Tests > Co-op test): el otro jugador de la wifi en la misma celda, sin partida
+    RemotePlayer coop;
+    bool coopWanted = false, coopMine = false;  // coopMine: coopPose es de este fotograma
+    std::string coopAddress;
+    f3net::Pose coopPose;
+    std::vector<std::vector<float>> coopPalette;  // como bodyPalette
 };
 
 bool xrOk(XrResult r, const char* what) {
@@ -965,6 +973,8 @@ void startLoading(App& app) {
         }
     }
     if (app.newGame) openFirstLoading(app);  // sin pasar por el título
+    app.coopWanted = !app.newGame && !app.title.active() && javaBool(app, "getCoop");
+    if (app.coopWanted) app.coopAddress = javaString(app, "getCoopAddress");
     app.snapTurn = javaBool(app, "getSnapTurn");
     app.seated = javaBool(app, "getSeated");
     if (app.options.load(optionsPath(app))) LOGI("ajustes: leídos");
@@ -2786,8 +2796,39 @@ bool beingBorn(App& app) {
     return q && w->quests().running(q->formId) && !w->quests().stageDone(q->formId, 100);
 }
 
-void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, float dt) {
+uint32_t fnv(uint32_t h, const std::string& s) {
+    for (char c : s) h = (h ^ uint8_t(std::tolower(uint8_t(c)))) * 16777619u;
+    return h;
+}
+
+// Dónde está el jugador, con un número igual en las dos gafas (0: aún en ningún sitio)
+uint32_t coopPlace(const App& app) {
+    if (app.exterior.active()) return app.exterior.worldId();
+    return app.ready && app.loaded ? fnv(2166136261u, app.loaded->scene.cellEditorId) | 1 : 0;
+}
+
+// Paletas de huesos para la GPU. all: también la cabeza (la del amigo)
+void bodyRows(const App& app, const std::vector<f3::NifXform>& world, bool all, std::vector<std::vector<float>>& out) {
+    const f3::PlayerBody& b = *app.body;
+    std::vector<f3::NifXform> pal;
+    out.resize(b.model.shapes.size());
+    for (const GpuShape& g : app.bodyShapes) {
+        if (!g.skinned || !(b.visible[size_t(g.shape)] || (all && b.headShape[size_t(g.shape)]))) continue;
+        f3::skinPalette(b.model.shapes[size_t(g.shape)].skin, world, pal);
+        std::vector<float>& rows = out[size_t(g.shape)];
+        rows.resize(pal.size() * 12);
+        for (size_t k = 0; k < pal.size(); ++k)
+            for (int i = 0; i < 3; ++i) {
+                float* r = &rows[k * 12 + size_t(i) * 4];
+                for (int c = 0; c < 3; ++c) r[c] = pal[k].s * pal[k].r[i * 3 + c];
+                r[3] = pal[k].t[i];
+            }
+    }
+}
+
+void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, const XrQuaternionf& headRot, float dt) {
     app.bodyPalette.clear();
+    app.coopMine = false;
     // Mano derecha (para agarrar el panel), aunque no haya cuerpo
     float rightHand[16];
     bool rightValid = false;
@@ -2869,29 +2910,26 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
     in.vel[1] = app.moveVel[1];
     in.run = app.gait.runBlend();
     in.dt = dt;
-    std::vector<f3::NifXform> world, pal;
+    if (app.coop.active()) {
+        float r[9];
+        stageRotToWorld(app, headRot, r);
+        app.coopPose = f3::friendPoseOf(in, r, coopPlace(app), app.onGround);
+        app.coopMine = true;
+    }
+    std::vector<f3::NifXform> world;
     f3::posePlayerBody(b, app.bodyState, in, app.animTime, world);
     app.weaponShown = in.weaponDrawn && in.hand[1];
     if (app.weaponShown) app.weaponWorld = world[size_t(b.weaponBone)];
     updatePipPanel(app, true, worldToStage(app) * xformMatrix(world[size_t(b.fore[0])]), rightValid, rightHand, dt);
-    app.bodyPalette.resize(b.model.shapes.size());
-    for (const GpuShape& g : app.bodyShapes) {
-        if (!g.skinned || !b.visible[size_t(g.shape)]) continue;
-        f3::skinPalette(b.model.shapes[size_t(g.shape)].skin, world, pal);
-        std::vector<float>& rows = app.bodyPalette[size_t(g.shape)];
-        rows.resize(pal.size() * 12);
-        for (size_t k = 0; k < pal.size(); ++k)
-            for (int i = 0; i < 3; ++i) {
-                float* r = &rows[k * 12 + size_t(i) * 4];
-                for (int c = 0; c < 3; ++c) r[c] = pal[k].s * pal[k].r[i * 3 + c];
-                r[3] = pal[k].t[i];
-            }
-    }
+    bodyRows(app, world, false, app.bodyPalette);
 }
 
 // Pinta el cuerpo con el programa del mundo. vp: la misma vista-proyección que el mundo (comparten profundidad).
-void drawBody(App& app, const Mat4& vp, const float eye[3]) {
-    if (app.bodyPalette.empty()) return;
+// palette: la de cada pieza (bodyRows). chest: por dónde se miran las luces. other: es el amigo, con cabeza. weapon: el nodo
+// del arma, o nullptr si no la lleva en la mano.
+void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vector<std::vector<float>>& palette, const float chest[3],
+                  bool other, const f3::NifXform* weapon) {
+    if (palette.empty()) return;
     const f3::CellScene* light = nullptr;
     if (app.exterior.active()) light = &app.exterior.lighting();
     else if (app.ready && app.loaded) light = &app.loaded->scene;
@@ -2917,7 +2955,6 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
     float lpos[8 * 3], lcol[8 * 3], lrad[8];
     int nl = 0;
     if (!app.exterior.active() && app.ready && app.loaded) {
-        const float chest[3] = {eye[0], eye[1], eye[2] - 40.0f};
         std::vector<std::pair<float, size_t>> near;
         const auto& lights = app.loaded->scene.lights;
         for (size_t i = 0; i < lights.size(); ++i) {
@@ -2939,7 +2976,6 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
         }
     }
     if (const f3::BurstFx* b = app.bursts.bursts()) {  // y su propio fogonazo
-        const float chest[3] = {eye[0], eye[1], eye[2] - 40.0f};
         nl = addFlashes(b->lights(), chest, 60, nl, lpos, lcol, lrad);
     }
     glUniform1i(app.uLightCount, nl);
@@ -2955,9 +2991,9 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
             glDepthMask(GL_FALSE);
         }
         for (const GpuShape& g : app.bodyShapes) {
-            if (g.blend != (pass == 1) || !g.skinned || !b.visible[size_t(g.shape)]) continue;
-            if (app.pip.open && b.glow[size_t(g.shape)]) continue;  // el brillo taparía el menú
-            const std::vector<float>& rows = app.bodyPalette[size_t(g.shape)];
+            if (g.blend != (pass == 1) || !g.skinned || !(b.visible[size_t(g.shape)] || (other && b.headShape[size_t(g.shape)]))) continue;
+            if (!other && app.pip.open && b.glow[size_t(g.shape)]) continue;  // el brillo taparía el menú
+            const std::vector<float>& rows = palette[size_t(g.shape)];
             if (rows.empty()) continue;
             glUniform1i(app.uSkinned, 1);
             glUniform4fv(app.uBones, GLsizei(rows.size() / 4), rows.data());
@@ -2977,8 +3013,8 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
             glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
         }
         // Arma: rígida, con la matriz del nodo Weapon
-        if (app.weaponShown && !app.weaponShapes.empty()) {
-            Mat4 model = xformMatrix(app.weaponWorld);
+        if (weapon && !app.weaponShapes.empty()) {
+            Mat4 model = xformMatrix(*weapon);
             Mat4 mvp = vp * model;
             glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, mvp.m);
             glUniformMatrix4fv(app.uModel, 1, GL_FALSE, model.m);
@@ -3007,6 +3043,48 @@ void drawBody(App& app, const Mat4& vp, const float eye[3]) {
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
     glBindVertexArray(0);
+}
+
+void drawBody(App& app, const Mat4& vp, const float eye[3]) {
+    const float chest[3] = {eye[0], eye[1], eye[2] - 40.0f};
+    drawBodyMesh(app, vp, eye, app.bodyPalette, chest, false, app.weaponShown ? &app.weaponWorld : nullptr);
+}
+
+// ---------------------------------------------------------------- cooperativo, fase 1 (android/remote_player)
+void drawFriend(App& app, const Mat4& vp, const float eye[3]) {
+    if (!app.coop.shown()) return;
+    const float* at = app.coop.eye();
+    const float chest[3] = {at[0], at[1], at[2] - 40.0f};
+    if (!Frustum(vp.m).sphere(chest, 140)) return;
+    drawBodyMesh(app, vp, eye, app.coopPalette, chest, true, app.coop.armed() ? &app.coop.bones()[size_t(app.body->weaponBone)] : nullptr);
+}
+
+void updateCoop(App& app, const XrVector3f& headPos, float dt) {
+    if (app.coopWanted && app.loadDone && app.esm) {
+        app.coopWanted = false;
+        // Huella de los datos: qué plugins hay, en qué orden y con cuántos registros. Sin leer los ficheros enteros
+        uint32_t data = fnv(2166136261u, std::to_string(app.esm->records().size()));
+        for (const std::string& p : app.esm->plugins()) data = fnv(data, p);
+        javaBool(app, "holdWifi");  // sin ahorro de energía, o los paquetes llegan a tandas
+        app.coop.open(F3_VERSION, data ? data : 1, app.coopAddress);
+    }
+    if (!app.coop.active()) return;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    app.coop.update(now, dt, app.coopMine ? &app.coopPose : nullptr, coopPlace(app), app.bodyUp ? app.body.get() : nullptr,
+                    [&app](float x, float y, float top, float bottom, float& z) {
+                        if (app.exterior.active()) return app.exterior.groundHeight(x, y, top, bottom, z);
+                        return app.ready && app.loaded && app.loaded->collision.groundHeight(x, y, top, bottom, z);
+                    });
+    if (app.coop.shown()) bodyRows(app, app.coop.bones(), true, app.coopPalette);
+    if (app.coop.takeApart() && app.ready && app.loaded && !app.exterior.active()) {
+        float head[3], to[3];
+        stageToWorld(app, headPos, head);
+        const float from[3] = {head[0], head[1], app.player[2]};
+        if (f3::stepAside([&app](float* p, float x, float y, float& vz, float t) { return app.loaded->collision.move(p, x, y, vz, t); }, from, to)) {
+            for (int k = 0; k < 2; ++k) app.player[k] += to[k] - from[k];
+            app.player[2] = to[2];
+        }
+    }
 }
 
 // ---------------------------------------------------------------- partida (android/game_vr)
@@ -4036,7 +4114,8 @@ void renderFrame(App& app) {
         poseMatrix(head, m);
         if (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) pipboySetHead(app.pip, m);
     }
-    updateBody(app, fs.predictedDisplayTime, headYaw, headPos, app.animTime - animBefore);
+    updateBody(app, fs.predictedDisplayTime, headYaw, headPos, views[0].pose.orientation, app.animTime - animBefore);
+    updateCoop(app, headPos, app.animTime - animBefore);
     {
         XrPosef head = views[0].pose;
         head.position = headPos;
@@ -4153,6 +4232,7 @@ void renderFrame(App& app) {
                 float eye[3];
                 stageToWorld(app, views[e].pose.position, eye);
                 if (!app.bulletOn) drawBody(app, bodyVp, eye);
+                drawFriend(app, bodyVp, eye);
                 drawParticles(app, bodyVp, eye);
                 if (app.systemsUp) app.combat.draw(bodyVp.m, eye);
             }
@@ -4171,6 +4251,13 @@ void renderFrame(App& app) {
                     app.game.draw(eyeVp.m);
                 }
                 if (app.raceMenu.isOpen()) app.raceMenu.draw(eyeVp.m);
+                if (app.coop.active()) {
+                    XrPosef head = views[0].pose;
+                    head.position = headPos;
+                    Mat4 m;
+                    poseMatrix(head, m.m);
+                    app.coop.drawText((eyeVp * m).m);
+                }
             }
             }  // sin vídeo
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -4266,6 +4353,7 @@ void android_main(android_app* a) {
         if (app.running) renderFrame(app);
     }
 
+    app.coop.close();
     f3a::shutdown();
     if (app.session) xrDestroySession(app.session);
     if (app.instance) xrDestroyInstance(app.instance);
