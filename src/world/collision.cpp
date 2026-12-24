@@ -716,8 +716,50 @@ bool CollisionWorld::lineOfSight(const float a[3], const float b[3]) const {
     float l = std::sqrt(dot(d, d));
     if (l < 1e-3f) return true;
     for (float& v : d) v /= l;
-    RayHit h;
-    return !raycast(a, d, l - 1.0f, h);
+    // Lo mismo que !raycast, pero basta con que algo tape: casilla a casilla por donde pasa el rayo, y al primer choque se
+    // acaba. Era lo que más costaba de una pelea
+    const float maxDist = l - 1.0f;
+    if (tris_.empty() || !(maxDist > 0)) return true;
+    float from = 0, to = maxDist;
+    for (int k = 0; k < 2; ++k) {
+        const float lo = float(lo_[k]) * kCell - a[k], hi = float(hi_[k] + 1) * kCell - a[k];
+        if (std::fabs(d[k]) < 1e-6f) {
+            if (lo > 0 || hi < 0) return true;
+            continue;
+        }
+        const float p = lo / d[k], q = hi / d[k];
+        from = std::max(from, std::min(p, q));
+        to = std::min(to, std::max(p, q));
+    }
+    if (from > to) return true;
+    if (++stampValue_ == 0) {
+        std::fill(stamp_.begin(), stamp_.end(), 0);
+        stampValue_ = 1;
+    }
+    int cell[2], step[2], last[2];
+    float next[2], every[2];
+    for (int k = 0; k < 2; ++k) {
+        cell[k] = int(std::floor((a[k] + d[k] * from) / kCell));
+        last[k] = int(std::floor((a[k] + d[k] * to) / kCell));
+        step[k] = d[k] > 0 ? 1 : -1;
+        const bool still = std::fabs(d[k]) < 1e-6f;
+        every[k] = still ? 1e30f : kCell / std::fabs(d[k]);
+        next[k] = still ? 1e30f : (float(cell[k] + (d[k] > 0)) * kCell - a[k]) / d[k];
+    }
+    for (int left = std::abs(last[0] - cell[0]) + std::abs(last[1] - cell[1]) + 1; left > 0; --left) {
+        if (auto it = grid_.find(key(cell[0], cell[1])); it != grid_.end())
+            for (uint32_t i : it->second) {
+                if (stamp_[i] == stampValue_) continue;
+                stamp_[i] = stampValue_;
+                const Tri& t = tris_[i];
+                float at;
+                if (off_[size_t(t.placement)] == kSolid && rayTri(a, d, t.a, t.b, t.c, at) && at < maxDist) return false;
+            }
+        const int k = next[0] < next[1] ? 0 : 1;
+        cell[k] += step[k];
+        next[k] += every[k];
+    }
+    return true;
 }
 
 void CollisionWorld::updateActor(int placement, const float pos[3]) {

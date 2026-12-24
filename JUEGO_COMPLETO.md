@@ -90,6 +90,19 @@ entre sistemas. Las puertas con destino pasan por `GameWorld::useTeleportDoor`.
 - Comprobar: `f3info sistemas <esm> <partida.sav>` (la partida, ya fuera del Refugio y con el personaje creado:
   `partida <esm> 1750 --hasta MS16 --guardar 1740 <f3q>`) y `f3info combate <Data> <celda> --personaje`.
 
+## Lo que se rompe, y las peleas grandes (0.9)
+
+- Autobuses, coches, camiones, helicópteros y barriles pasan por las etapas de su `DEST` (`world/destruction.h`): fuego y
+  humo, explosión, modelo calcinado y su guion. Lo que arde se sigue dañando solo hasta estallar, una explosión alcanza a
+  los objetos de alrededor (en cadena, uno detrás de otro) y las piezas sueltas vuelan con un recorrido calculado al
+  cargar: no hay física en ese momento. La partida guarda la salud del objeto, y la etapa sale de ella.
+- Prueba: `f3info ia <Data> <mundo> <x> <y> --rompe EDID --golpe daño [--foto base]`; también guarda, carga y lo compara.
+- En una pelea, el 80 % del tiempo se iba en mirar si cada enemigo ve a su blanco. Ahora `lineOfSight` para en lo primero
+  que tapa, y cada uno mira unas diez veces por segundo (`seesTarget`): mismos tiros y aciertos, y 16 asaltantes pasan de
+  0,48 a 0,16 ms por fotograma en el PC. Que los lejanos pensaran menos veces casi no ahorraba y les cambiaba el paso: no.
+- Al personaje que no se va a pintar se le calcula la postura uno de cada 8 fotogramas (2 si pelea). El margen es mayor que el
+  de pintar, así que el que asoma ya la trae hecha. El registro dice cuántos se han posado.
+
 ## Lo que falta
 
 - **Probar todo esto en las gafas.**

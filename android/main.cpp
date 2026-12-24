@@ -466,7 +466,7 @@ struct App {
         // En qué se va el fotograma: partida y físicas, posturas y efectos, qué tapan las paredes, pintar, y esperar a la
         // gráfica (que le devuelva la imagen donde pintar). Y objetos por ojo: pintados y tapados
         double simMs = 0, poseMs = 0, coverMs = 0, drawMs = 0, waitMs = 0, maxDrawMs = 0, maxWaitMs = 0;
-        long drawn = 0, covered = 0, maxDrawn = 0;
+        long drawn = 0, covered = 0, maxDrawn = 0, posed = 0;
     } sessionPerf;
     std::vector<int> visible;  // drawScene: lo que se pinta de una escena en este ojo
     // Contadores del sistema (XR_META_performance_metrics), si los tiene: se leen una vez por segundo
@@ -2707,7 +2707,7 @@ void turnHead(App& app, const f3::Placement& p, const f3::NifModel& skeleton, st
 
 // Pose de cada personaje en este instante: una paleta de huesos por forma (se usa en los dos ojos)
 // Las de una escena: la celda interior o una tanda de referencias sueltas
-void posePalettes(App& app, const f3::CellScene& scene, const std::vector<std::vector<GpuShape>>& models, bool combat,
+void posePalettes(App& app, const EyesView& eyes, const f3::CellScene& scene, const std::vector<std::vector<GpuShape>>& models, bool combat,
                   std::vector<std::vector<std::vector<float>>>& palettes, f3::SceneFx& fx) {
     palettes.resize(scene.placements.size());
     std::vector<f3::NifXform> world, pal;
@@ -2716,6 +2716,9 @@ void posePalettes(App& app, const f3::CellScene& scene, const std::vector<std::v
         auto& out = palettes[pi];
         int ri = p.actor && !p.hidden ? scene.modelRig[size_t(p.model)] : -1;
         if (ri < 0) { out.clear(); continue; }
+        const bool fighting = combat && app.combat.combat()->isInCombat(p.refId);
+        if (!out.empty() && (app.frame + unsigned(pi)) % eyes.poseEvery(p.center, p.radius, app.eyeWorld, fighting)) continue;
+        ++app.sessionPerf.posed;
         if (!(combat && app.combat.actorPose(&scene, int(pi), world))) {
             f3::rigWorld(scene.rigs[size_t(ri)], app.animTime + p.animPhase, world);
             app.idles.pose(p.refId, *scene.rigs[size_t(ri)].skeleton, app.animTime, world);
@@ -2741,8 +2744,10 @@ void posePalettes(App& app, const f3::CellScene& scene, const std::vector<std::v
     }
 }
 
-void updatePalettes(App& app) {
+void updatePalettes(App& app, const EyesView& eyes) {
     ++app.frame;
+    if (app.exterior.active())
+        app.exterior.poseActors(eyes, [&app](uint32_t ref) { return app.systemsUp && app.combat.combat()->isInCombat(ref); });
     // Los que andan cambian de luces: se vuelven a elegir de vez en cuando, unos pocos por fotograma
     auto lights = [&](f3::CellScene& sc) {
         if (sc.lights.empty()) return;
@@ -2751,11 +2756,11 @@ void updatePalettes(App& app) {
     };
     if (app.ready && app.loaded) {
         lights(app.loaded->scene);
-        posePalettes(app, app.loaded->scene, app.models, app.combatScene, app.palettes, app.fx);
+        posePalettes(app, eyes, app.loaded->scene, app.models, app.combatScene, app.palettes, app.fx);
     }
     for (auto& b : app.extras.batches()) {
         lights(b->scene);
-        posePalettes(app, b->scene, b->models, app.systemsUp, b->palettes, b->fx);
+        posePalettes(app, eyes, b->scene, b->models, app.systemsUp, b->palettes, b->fx);
     }
 }
 
@@ -3889,9 +3894,9 @@ void noteSession(App& app, XrTime display, XrDuration period, double cpuMs) {
          1000.0 * P.frames / P.intervalMs, P.worstMs, P.late, P.frames, P.cpuMs / P.frames, P.maxCpuMs, more, app.fxFrame.particles,
          actors, alive, fighting);
     const double n = P.frames;
-    LOGI("partes, ms: partida %.1f, posturas %.1f, paredes %.1f, pintar %.1f/%.1f, esperar a la gráfica %.1f/%.1f; por ojo, %.0f/%ld objetos y %.0f tapados; en (%.0f, %.0f, %.0f)",
+    LOGI("partes, ms: partida %.1f, posturas %.1f, paredes %.1f, pintar %.1f/%.1f, esperar a la gráfica %.1f/%.1f; por ojo, %.0f/%ld objetos y %.0f tapados; %.1f personajes posados; en (%.0f, %.0f, %.0f)",
          P.simMs / n, P.poseMs / n, P.coverMs / n, P.drawMs / n, P.maxDrawMs, P.waitMs / n, P.maxWaitMs, P.drawn / (2 * n),
-         P.maxDrawn / 2, P.covered / (2 * n), app.player[0], app.player[1], app.player[2]);
+         P.maxDrawn / 2, P.covered / (2 * n), P.posed / n, app.player[0], app.player[1], app.player[2]);
     P = App::SessionPerf{};
     P.start = now;
 }
@@ -4266,7 +4271,11 @@ void renderFrame(App& app) {
     App::SessionPerf& parts = app.sessionPerf;
     parts.simMs += msSince(cpuStart);
     const auto poseStart = std::chrono::steady_clock::now();
-    if (render) updatePalettes(app);
+    if (render) {
+        const Mat4 w2s = worldToStage(app);
+        const auto frustum = [&](int e) { return Frustum((projection(views[e].fov, 0.05f, f3x::ExteriorView::kFarMeters) * viewFromPose(views[e].pose) * w2s).m); };
+        updatePalettes(app, {frustum(0), frustum(1)});
+    }
     if (render) {
         XrPosef head = views[0].pose;
         head.position = headPos;

@@ -2138,7 +2138,6 @@ void ExteriorView::animate(float dt) {
     updateSky(dt);
     animTime_ += dt;
     waterTime_ += double(dt);
-    updateActors();
     for (auto& [k, c] : cells_)
         if (c.data) c.doors.update(c.data->scene, dt, &c.data->collision);
     perfAnimate_.add(nowMs() - t0);
@@ -2444,8 +2443,8 @@ void ExteriorView::setLights(GLint count, GLint pos, GLint color, GLint radius, 
 }
 
 // Pose de los personajes de las celdas cercanas: su animación de reposo en bucle (como en los interiores). Los
-// cercanos, cada fotograma; los lejanos, uno de cada 8 (no se nota y ahorra CPU).
-void ExteriorView::updateActors() {
+// cercanos, cada fotograma; los lejanos, y los que no se ven, de vez en cuando (no se nota y ahorra CPU).
+void ExteriorView::poseActors(const EyesView& eyes, const std::function<bool(uint32_t)>& fighting) {
     ++animFrame_;
     float eye[3] = {ptrOrigin_[0], ptrOrigin_[1], ptrOrigin_[2]};
     bool haveEye = lastEyeValid_;
@@ -2466,6 +2465,7 @@ void ExteriorView::updateActors() {
                 float dx = p.center[0] - eye[0], dy = p.center[1] - eye[1];
                 float d2 = dx * dx + dy * dy;
                 unsigned every = d2 < kActorNear * kActorNear ? 1 : d2 < kActorMid * kActorMid ? 2 : 8;
+                if (every < 8) every = std::max(every, eyes.poseEvery(p.center, p.radius, eye, fighting && fighting(p.refId)));
                 if ((animFrame_ + unsigned(pi)) % every != 0) continue;
             }
             if (!actorPose || !actorPose(sc, int(pi), world))

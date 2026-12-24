@@ -944,6 +944,14 @@ bool CombatWorld::canSee(const Combatant& a, const float eye[3]) const {
     return clearLine(e, eye);
 }
 
+bool CombatWorld::seesTarget(Combatant& a, const Target& t, float dt) {
+    a.sightTime -= dt;
+    if (a.sightTime > 0 && a.sightOf == t.ref) return a.sight;
+    a.sightOf = t.ref;
+    a.sightTime = 0.08f + 0.005f * float(a.ref % 9);  // cada uno a su ritmo, para que no miren todos a la vez
+    return a.sight = canSee(a, t.eye);
+}
+
 void CombatWorld::beginCombat(Combatant& a, uint32_t target) {
     if (a.state == Combatant::kDead || a.state == Combatant::kDown || dead_.count(a.ref) || target == a.ref) return;
     bool was = fighting_.count(a.ref) != 0;
@@ -2179,8 +2187,8 @@ void CombatWorld::tick(float dt) {
         }
         if (a.off && !wasOff && fighting_.count(a.ref)) CombatHooks::stopCombat(a.ref);
         float before[4] = {a.pos[0], a.pos[1], a.pos[2], a.yaw};
-        a.moveSpeed = 0;
         a.hitStun = std::max(0.0f, a.hitStun - dt);
+        a.moveSpeed = 0;
         a.yawBefore = a.yaw;
         if (!a.off) combatThink(*this, a, dt);
         // Inclinación hacia el blanco (personas con arma de fuego en combate)

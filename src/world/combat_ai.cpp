@@ -382,8 +382,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         default: {
             if (usesMelee(a)) {
                 float reach = (a.creature ? 30.0f : 50.0f * (a.hasWeapon ? a.weapon.reach : 1.0f));
-                bool see = w.canSee(a, t.eye);
-                if (gap > reach || !see) {
+                if (gap > reach || !w.seesTarget(a, t, dt)) {
                     a.state = Combatant::kChase;
                     if (!runTo(w, a, t.pos, w.runSpeed(a), dt)) w.faceTowards(a, t.pos, dt);
                 } else {
@@ -409,7 +408,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
             } else {
                 // Arma de fuego
                 float maxR = a.weapon.maxRange > 100 ? std::min(a.weapon.maxRange, 1800.0f) : 1200.0f;
-                bool see = w.canSee(a, t.eye);
+                const bool see = dist <= maxR && w.seesTarget(a, t, dt);  // si no llega, va a acercarse igual
                 const bool blind = !see && suppress;
                 const float* mark = blind ? a.seenAt : t.pos;
                 if (blind) dx = mark[0] - a.pos[0], dy = mark[1] - a.pos[1];

@@ -166,6 +166,9 @@ struct Combatant {
     enum Flush : uint8_t { kFlushNo, kFlushReady, kFlushDone } flush = kFlushNo;  // una por cada vez que se esconde
     bool inSight = true, seenOnce = false, throwing = false, thrown = false;
     float hidden = 0, lookTime = 0, flushTime = 0;  // segundos sin verlo; hasta volver a mirar; hasta repasar la granada
+    uint32_t sightOf = 0;            // seesTarget: a quién miró, qué vio y cuánto falta para volver a mirar
+    bool sight = false;
+    float sightTime = 0;
     uint32_t watching = 0;           // de quién son inSight, hidden y seenAt
     float seenAt[3] = {0, 0, 0}, throwAt[3] = {0, 0, 0};
     uint32_t aiding = 0;             // ALCH que se está poniendo
@@ -485,6 +488,8 @@ public:
     bool hostileTo(const Combatant& a, uint32_t other) const;  // lo atacaría por sí mismo (o por rencor)
     int reaction(const Combatant& a, uint32_t other) const;    // 0 neutral, 1 enemigo, 2 aliado, 3 amigo
     bool canSee(const Combatant& a, const float eye[3]) const;
+    // Lo mismo contra su blanco, mirando unas diez veces por segundo en vez de en cada fotograma
+    bool seesTarget(Combatant& a, const Target& t, float dt);
     // El terreno del exterior (combat_terrain.cpp): dónde da un rayo en él, y si tapa la recta entre dos puntos
     bool rayTerrain(const float o[3], const float dir[3], float maxDist, CollisionWorld::RayHit& hit) const;
     bool terrainBetween(const float a[3], const float b[3]) const;

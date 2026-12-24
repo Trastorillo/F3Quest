@@ -140,6 +140,8 @@ public:
     }
     // Cada fotograma: avanza las puertas que se están moviendo
     void animate(float dt);
+    // Pose de los personajes para este fotograma, con lo que ven los ojos. fighting: si está en combate
+    void poseActors(const EyesView& eyes, const std::function<bool(uint32_t)>& fighting);
     // Partículas y demás efectos de las celdas cargadas, vistos desde view. Después de animate() y antes de draw()
     void updateFx(const f3::FxView& view, f3::FxFrame& frame, const f3::SceneFx::RegionColor& region);
 
@@ -226,7 +228,6 @@ private:
     float lastEye_[3] = {0, 0, 0};  // ojo del último draw()
     bool lastEyeValid_ = false;
     unsigned animFrame_ = 0;
-    void updateActors();
     // Las luces de una colocación (o del terreno) a los uniformes del programa
     void setLights(GLint count, GLint pos, GLint color, GLint radius, const f3::CellScene& sc, const int* lights, int n,
                    const float center[3], float reach);
