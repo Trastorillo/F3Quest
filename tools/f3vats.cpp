@@ -1,4 +1,4 @@
-// f3info vats <carpeta Data> <celda> <salida> [filtro] [--arma EDID] [--lejos n] [--bala 1|2 [--salud n] [--corte arma|pelea|muerte|celda|sitio|menu[+]]]
+// f3info vats <carpeta Data> <celda> <salida> [filtro] [--arma EDID] [--lejos n] [--bala 1|2 [--salud n] [--corte arma|pelea|muerte|celda|sitio|menu[+]]] [--viaje 1|2]
 // V.A.T.S. como el original (world/vats_view.h): pone al jugador delante del primer personaje cuyo EditorID contiene el
 // filtro, entra, y maneja los mandos como en las gafas. Comprueba que se llega a todas las partes con el stick, la cola,
 // los puntos, deshacer, disparar y salir. Deja <salida>_ojos.png (lo que se ve), <salida>_malla.png y _lienzo.png.
@@ -40,6 +40,7 @@ std::string low(std::string s) {
 int vatsCommand(int argc, char** argv) {
     if (argc < 5) return 2;
     const std::string dir = argv[2], out = argv[4];
+    int travel = 0;
     std::string who, weapon = "Weap10mmPistol", err, cut;
     float away = 300, health = 0;
     int bullet = 0;
@@ -49,6 +50,7 @@ int vatsCommand(int argc, char** argv) {
         else if (a == "--lejos" && i + 1 < argc) away = float(std::atof(argv[++i]));
         else if (a == "--bala" && i + 1 < argc) bullet = std::atoi(argv[++i]);
         else if (a == "--corte" && i + 1 < argc) cut = argv[++i];
+        else if (a == "--viaje" && i + 1 < argc) travel = std::atoi(argv[++i]);
         else if (a == "--salud" && i + 1 < argc) health = float(std::atof(argv[++i]));
         else who = low(a);
     }
@@ -276,6 +278,25 @@ int vatsCommand(int argc, char** argv) {
     renderPreview(view3, imgs, cam, 1000, 1000, out + "_malla.png");
     setPreviewQuads(nullptr);
     view3.placements.pop_back();
+
+    // --- Eligiendo (1) o disparando (2), viaje o partida cargada de un sitio del exterior a otro: las celdas se cambian sueltas
+    if (travel) {
+        if (travel == 2) {
+            frame([](PlayerCombatInput& p) { p.trigger = 1; });
+            frame([](PlayerCombatInput& p) { p.accept = true; });
+        }
+        check(w.vatsMode() == travel, "V.A.T.S. en marcha al irse");
+        w.removeArea(&sc);
+        w.playerArrived();
+        for (int i = 0; i < 10; ++i) frame([](PlayerCombatInput&) {});
+        std::printf("tras llegar: modo %d, el mundo a %.2f, %zu tiros en la cola\n", w.vatsMode(), w.timeScale(), w.vatsShots().size());
+        check(w.vatsMode() == 0 && w.timeScale() == 1 && w.vatsShots().empty(), "al llegar el mundo corre");
+        w.addArea(&sc, &cw);  // y donde haya alguien se puede volver a entrar
+        frame([](PlayerCombatInput& p) { p.vats = true; });
+        check(w.vatsMode() == 1, "V.A.T.S. otra vez");
+        std::printf("%s\n", bad ? "hay fallos" : "todo bien");
+        return bad ? 1 : 0;
+    }
 
     // --- Disparar y salir
     if (w.vatsShots().empty()) frame([](PlayerCombatInput& p) { p.trigger = 1; });

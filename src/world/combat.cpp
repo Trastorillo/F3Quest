@@ -1303,6 +1303,13 @@ void CombatWorld::playerDies() {
     onPlayerDeath();
 }
 
+// Aparece en otro sitio (viaje, puerta, partida cargada): lo que hubiera a medias en V.A.T.S. se deja. De un sitio del
+// exterior a otro no pasa por setScene, y con los blancos ya lejos el mundo se quedaba parado hasta pulsar B
+void CombatWorld::playerArrived() {
+    bulletStop(false);
+    vatsCancel();
+}
+
 void CombatWorld::revivePlayer() {
     if (!playerDead_) return;
     playerDead_ = false;

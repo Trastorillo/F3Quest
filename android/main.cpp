@@ -2309,7 +2309,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     // Las colisiones van donde está la cabeza (el cuerpo debajo), no en el centro de la zona de juego
     float head[3];
     if (app.headToPlayer) {
-        if (app.systemsUp) app.combat.combat()->bulletStop(false);  // en otro sitio (viaje, partida cargada): nada que seguir
+        if (app.systemsUp) app.combat.combat()->playerArrived();
         // Al llegar (puerta, asiento, guion) se mira hacia donde dice el juego. playerYaw solo gira la zona de juego:
         // la vista es playerYaw + headYaw, así que si la cabeza no miraba al frente de la zona de juego (en el sofá,
         // casi nunca) se llegaba girado eso mismo, p. ej. 90 grados en el pupitre del examen. Se descuenta.

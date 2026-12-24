@@ -417,6 +417,7 @@ public:
     bool bulletBusy() const { return bullet_.phase != BulletFlight::kNone; }
     // Fuera la cámara ya mismo y la vista al jugador. land: la bala que iba volando da (ya se ha disparado); si no, se pierde
     void bulletStop(bool land);
+    void playerArrived();  // aparece en otro sitio: fuera V.A.T.S. y su cámara
     void bulletTick(float dt);          // cada fotograma, con tiempo de verdad (0 con un menú delante)
 
     // --- Explosivos (combat_explosive.cpp)
