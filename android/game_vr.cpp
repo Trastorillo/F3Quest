@@ -19,6 +19,7 @@
 #include "menu_box.h"
 #include "vr_text.h"
 #include "world/game_world.h"
+#include "world/menu_buttons.h"
 #include "world/quest.h"
 #include "world/text_depth.h"
 
@@ -162,7 +163,6 @@ struct GameVr::Impl : public f3::GameView {
     std::string nameText;
     std::function<void(const std::string&)> nameDone;
     int keyRow = 0, keyCol = 0;
-    bool stickXLatched = false;
     static constexpr const char* kKeys[3] = {"ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ-' ."};
     static constexpr const char* kWide[3] = {"DELETE", "SPACE", "ACCEPT"};
     bool askName(const std::string& now, std::function<void(const std::string&)> done) override {
@@ -170,7 +170,7 @@ struct GameVr::Impl : public f3::GameView {
         nameText = now;
         nameDone = std::move(done);
         keyRow = keyCol = 0;
-        selectLatched = true;
+        buttons.select = true;
         anchorSet = false;
         menuDirty = true;
         return true;
@@ -222,7 +222,7 @@ struct GameVr::Impl : public f3::GameView {
         menuCanvas.text(14, kMenuH - 22, "STICK: MOVE   A OR TRIGGER: PRESS", kInk);
     }
     bool subDirty = false, menuDirty = false, noteDirty = false;
-    bool selectLatched = true, stickLatched = false;
+    f3::MenuButtons buttons;
     float anchorYaw = 0;
     bool anchorSet = false;
     bool turning = false;
@@ -361,7 +361,7 @@ struct GameVr::Impl : public f3::GameView {
             return;
         }
         box = {};
-        selectLatched = true;  // hay que soltar el botón antes de elegir (no vale el que abrió el menú)
+        buttons.select = true;  // hay que soltar el botón antes de elegir (no vale el que abrió el menú)
         menuDirty = true;
         anchorSet = false;     // el menú aparece delante de donde se mire
     }
@@ -673,42 +673,39 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
     // Teclado del nombre: el stick mueve por las teclas
     if (s.naming) {
         const bool up = in.stickY > 0.6f, down = in.stickY < -0.6f, left = in.stickX < -0.6f, right = in.stickX > 0.6f;
-        if ((up || down) && !s.stickLatched) {
+        if ((up || down) && !s.buttons.stickY) {
             const int cols = s.keyRow == 3 ? 3 : 10;
             const float at = (float(s.keyCol) + 0.5f) / float(cols);
             s.keyRow = (s.keyRow + (down ? 1 : 3)) % 4;
             s.keyCol = std::min(int(at * float(s.keyRow == 3 ? 3 : 10)), s.keyRow == 3 ? 2 : 9);
             s.menuDirty = true;
         }
-        if ((left || right) && !s.stickXLatched) {
+        if ((left || right) && !s.buttons.stickX) {
             const int cols = s.keyRow == 3 ? 3 : 10;
             s.keyCol = (s.keyCol + (right ? 1 : cols - 1)) % cols;
             s.menuDirty = true;
         }
-        s.stickLatched = up || down;
-        s.stickXLatched = left || right;
-        if (in.select && !s.selectLatched) s.pressKey();
-    } else if (w.menuOpen()) {  // Menú: el stick mueve la selección, A o el gatillo aceptan
-        int n = int(w.menu().buttons.size());
-        bool up = in.stickY > 0.6f, down = in.stickY < -0.6f;
-        if ((up || down) && !s.stickLatched && n > 0) {
-            s.box.selected = (s.box.selected + (down ? 1 : n - 1)) % n;
+        s.buttons.stickY = up || down;
+        s.buttons.stickX = left || right;
+        if (in.select && !s.buttons.select) s.pressKey();
+        s.buttons.select = in.select;
+    } else {  // Menú: el stick mueve la selección, A o el gatillo aceptan
+        const f3::MenuButtons::Press p = s.buttons.read(w, in.stickX, in.stickY, in.select);
+        const int n = int(w.menu().buttons.size());
+        if (p.move && n > 0) {
+            s.box.selected = (s.box.selected + (p.move > 0 ? 1 : n - 1)) % n;
             s.menuDirty = true;
         }
-        s.stickLatched = up || down;
         // Texto por páginas (si no cabe entero): stick a los lados
-        const bool left = in.stickX < -0.6f && !up && !down, right = in.stickX > 0.6f && !up && !down;
-        if ((left || right) && !s.stickXLatched && s.box.pages > 1) {
-            s.box.page = std::clamp(s.box.page + (right ? 1 : -1), 0, s.box.pages - 1);
+        if (p.page && s.box.pages > 1) {
+            s.box.page = std::clamp(s.box.page + p.page, 0, s.box.pages - 1);
             s.menuDirty = true;
         }
-        s.stickXLatched = left || right;
-        if (in.select && !s.selectLatched) {
+        if (p.accept) {
             w.pressButton(s.box.selected);
             s.menuDirty = true;
         }
     }
-    s.selectLatched = in.select;
     if (s.exitAsked && !w.menuOpen()) {
         s.exitAsked = false;
         s.waitWrite();
