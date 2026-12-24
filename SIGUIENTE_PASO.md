@@ -115,8 +115,11 @@ Hecho el 5 de diciembre de 2026 y probado en el PC; **falta probarlo en las gafa
 - **Andar y correr** (`src/world/player_move.*`): el stick derecho pulsado enciende y apaga correr (`src/world/stick_clicks.h`) y
   el izquierdo dice cuánto: andando, el paso entero desde medio stick; corriendo, en proporción. Las piernas, los pasos e
   IsRunning van con la velocidad real (corre desde 2 veces el paso de andar). Con los GMST del ESM: fMoveBaseSpeed 77 u/s, por fMoveRunMult 4 (308 u/s, 4,4 m/s) y por fMoveSneakMult 0,57
-  agachado; las piernas tullidas y SpeedMult también cuentan, y con demasiado peso no se corre. No están en el ESM
-  fMoveRunAthleticsMult ni los fMoveWeight* (el peso que se lleva no frena poco a poco). `f3info correr <Data>
+  agachado; las piernas tullidas y SpeedMult también cuentan, y con demasiado peso no se corre. El peso de lo
+  puesto (ropa y arma, no el inventario entero) frena: con el arma en la mano, hasta un 40 % con 150 lb o más; sin arma, hasta
+  un 30 % y se va a x1,1. La cuenta es una sola para el jugador y los personajes (`PlayerMoveSettings::walkSpeed`). Esos
+  ajustes (fMoveWeight*, fMoveEncumEffect*, fMoveNoWeaponMult) no están en ningún ESM: son los de la documentación del GECK.
+  Pendiente de decidir: el original va más lento o más rápido hacia atrás y de lado según el arma. `f3info correr <Data>
   <celda>` lo mide y prueba la colisión a esa velocidad; `f3info body`, las piernas corriendo.
 - **Cuerpo** (`src/world/player_body.*`, pintado en `android/main.cpp`): el NPC_ Player con `VaultSuit101`, su
   Pip-Boy y el guante, sin las formas de la cabeza. Va bajo los ojos (la cabeza 10 unidades por detrás), gira con

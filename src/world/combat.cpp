@@ -262,7 +262,7 @@ void CombatWorld::loadStats(Combatant& c, const Record& base) {
         for (const auto& [form, n] : items.contents(base.formId, currentSpawn().level)) worn.add(form, n);
         worn.autoEquip(items);
         for (uint32_t form : worn.equippedArmor(items))
-            if (const ItemInfo* in = items.item(form)) c.armorWeight += in->weight;
+            if (const ItemInfo* in = items.item(form)) c.armorWeight += in->weight * float(worn.count(form));
     }
     // ¿Servoarmadura? (ARMO, BMDT: ranura del cuerpo 0x4 e indicador general 0x20)
     if (!c.creature)

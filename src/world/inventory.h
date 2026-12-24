@@ -40,6 +40,7 @@ struct ItemInfo {
     int damage = 0;         // WEAP: daño base
     uint32_t ammo = 0;      // WEAP: munición (NAM0)
     int clip = 0;
+    bool thrown = false;    // WEAP: granada (animación de lanzar)
     int bookSkill = -1;     // BOOK: código de la habilidad que enseña, o -1
     uint32_t script = 0;
     uint32_t repairList = 0;  // WEAP y ARMO REPL: FLST de lo que sirve para repararlo
@@ -106,6 +107,9 @@ public:
     // Lo que se pone al empezar un personaje: la primera ropa de cada ranura y la primera arma
     void autoEquip(ItemDb& db);
     float weight(ItemDb& db) const;
+    // Lo que pesa lo que lleva puesto (ropa y arma), que es lo que frena al moverse. Como en el juego, cuentan todas las
+    // copias iguales que se lleven, salvo de lo que se lanza, que cuenta una
+    float equippedWeight(ItemDb& db) const;
     // ARMO puestas, en orden (para montar el cuerpo)
     std::vector<uint32_t> equippedArmor(ItemDb& db) const;
     uint32_t equippedWeapon(ItemDb& db) const;

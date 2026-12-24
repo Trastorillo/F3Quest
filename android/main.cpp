@@ -2039,8 +2039,9 @@ float moveSpeed(App& app, float stick, float dt) {
             app.gait.settings.read([&A](const std::string& n, double f) { return A.gameSetting(n, f); });
             app.gaitSettings = true;
             const f3::PlayerMoveSettings& s = app.gait.settings;
-            LOGI("andar: %.0f u/s, corriendo x%.2f, agachado x%.2f, una pierna x%.2f, las dos x%.2f", s.base, s.runMult,
-                 s.sneakMult, s.oneLeg, s.twoLegs);
+            LOGI("andar: %.0f u/s, corriendo x%.2f, agachado x%.2f, una pierna x%.2f, las dos x%.2f; %.0f de peso frenan x%.2f "
+                 "con el arma, x%.2f sin ella, que va a x%.2f", s.base, s.runMult, s.sneakMult, s.oneLeg, s.twoLegs, s.weightMax,
+                 s.drawnDrag, s.stowedDrag, s.stowedMult);
         }
         in.speedMult = float(A.getAV(kPlayer, f3::av::SpeedMult));
         in.crippledLegs = (A.getAV(kPlayer, f3::av::LeftMobilityCondition) <= 0) + (A.getAV(kPlayer, f3::av::RightMobilityCondition) <= 0);
@@ -2049,6 +2050,9 @@ float moveSpeed(App& app, float stick, float dt) {
             app.tooHeavy = overEncumbered(app);
         }
         in.overEncumbered = app.tooHeavy;
+        if (A.getAV(kPlayer, f3::av::IgnoreCrippledLimbs) > 0) in.crippledLegs = 0;
+        // El arma equipada va siempre en la mano: "guardada" es no llevar ninguna
+        if (app.character) in.load = {app.character->playerEquippedWeight(), app.equippedWeapon != 0};
     }
     const float v = app.gait.update(in);
     if (app.gait.blockedByWeight() && !app.heavySaid) app.game.notify("You are overencumbered and cannot run!");
