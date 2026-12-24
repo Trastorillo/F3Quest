@@ -119,6 +119,10 @@ Hecho el 5 de diciembre de 2026 y probado en el PC; **falta probarlo en las gafa
   puesto (ropa y arma, no el inventario entero) frena: con el arma en la mano, hasta un 40 % con 150 lb o más; sin arma, hasta
   un 30 % y se va a x1,1. La cuenta es una sola para el jugador y los personajes (`PlayerMoveSettings::walkSpeed`). Esos
   ajustes (fMoveWeight*, fMoveEncumEffect*, fMoveNoWeaponMult) no están en ningún ESM: son los de la documentación del GECK.
+  `f3info correr` recorre además la celda entera andando y dice dónde se cae al vacío (`--havok`, con la colisión del
+  original, para saber si el hueco es del nivel). Una pared no se cruza nunca desde su cara de delante, y donde debajo no hay
+  nada sostiene lo que haya a menos del radio del cuerpo (rendijas entre piezas, escombros empinados). Faltan las paredes
+  invisibles del original (CollisionMarker, unas 1.100 referencias) y mirar si por una rendija se cae a un piso de abajo.
   Pendiente de decidir: el original va más lento o más rápido hacia atrás y de lado según el arma. `f3info correr <Data>
   <celda>` lo mide y prueba la colisión a esa velocidad; `f3info body`, las piernas corriendo.
 - **Cuerpo** (`src/world/player_body.*`, pintado en `android/main.cpp`): el NPC_ Player con `VaultSuit101`, su

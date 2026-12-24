@@ -382,6 +382,24 @@ bool swimStep(SwimState& s, float pos[3], const float vel[3], float waterZ, floa
 }
 
 // Empuja el cuerpo fuera de las paredes cercanas (solo en horizontal)
+bool CollisionWorld::supportHeight(float x, float y, float zTop, float zBottom, float& z) const {
+    bool found = false;
+    float best = zBottom;
+    forNear(x, y, x, y, [&](const Tri& t) {
+        float h;
+        if (!t.wall || std::fabs(t.n[2]) < 0.2f || !heightIn(t.a, t.b, t.c, x, y, h) || h > zTop || h < best) return;
+        best = h, found = true;
+    });
+    for (float r : {kRadius * 0.5f, kRadius})
+        for (int k = 0; k < 8 && !found; ++k) {
+            const float a = float(k) * 0.78539816f;
+            float h;
+            if (groundHeight(x + std::sin(a) * r, y + std::cos(a) * r, zTop, zBottom, h)) best = std::max(best, h), found = true;
+        }
+    if (found) z = best;
+    return found;
+}
+
 void CollisionWorld::pushOut(float pos[3]) const {
     // Tres esferas a lo largo del cuerpo, por encima de la altura de escalón
     const float heights[3] = {kStepHeight + kRadius, (kStepHeight + kHeight) * 0.5f, kHeight - kRadius};
@@ -530,25 +548,40 @@ bool CollisionWorld::move(float pos[3], float dx, float dy, float& velZ, float d
     pos[1] += dy;
     pushOut(pos);
     // En un rincón estrecho los empujones de varias piezas se suman y podían lanzar al otro lado de la pared: si se ha
-    // ido lejos con una pared por medio, se queda donde estaba (salvo que ya estuviera metido en algo y tenga que salir)
-    if (const float jx = pos[0] - from[0], jy = pos[1] - from[1], jump = std::sqrt(jx * jx + jy * jy); jump > len + kRadius) {
-        const float dir[3] = {jx / jump, jy / jump, 0};
+    // ido lejos con una pared por medio, se queda donde estaba. Si ya estaba metido en algo tiene que poder salir, pero
+    // solo por la cara de detrás de lo que lo encierra: una pared nunca se cruza desde su cara de delante
+    const auto between = [&](float jx, float jy, bool& front) {
+        const float l = std::sqrt(jx * jx + jy * jy);
         bool wall = false;
+        front = false;
+        if (l < 1e-4f) return false;
+        const float dir[3] = {jx / l, jy / l, 0};
         for (float h : {kStepHeight + kRadius, (kStepHeight + kHeight) * 0.5f, kHeight - kRadius}) {
             const float o[3] = {from[0], from[1], from[2] + h};
             RayHit hit;
-            wall = wall || raycast(o, dir, jump, hit);
+            if (raycast(o, dir, l, hit)) wall = true, front = front || !hit.behind;
         }
-        float still[3] = {from[0], from[1], from[2]};
-        if (wall) pushOut(still);
-        if (wall && std::hypot(still[0] - from[0], still[1] - from[1]) < kRadius) pos[0] = still[0], pos[1] = still[1];
+        return wall;
+    };
+    if (const float jx = pos[0] - from[0], jy = pos[1] - from[1], jump = std::sqrt(jx * jx + jy * jy); jump > len + 2) {
+        bool front, other;
+        if (between(jx, jy, front) && (front || jump > len + kRadius)) {
+            float still[3] = {from[0], from[1], from[2]};
+            pushOut(still);
+            const float sx = still[0] - from[0], sy = still[1] - from[1];
+            if (std::hypot(sx, sy) < kRadius && (!between(sx, sy, other) || !other)) pos[0] = still[0], pos[1] = still[1];
+            else if (front) pos[0] = from[0], pos[1] = from[1];
+        }
     }
     // Suelo: el más alto entre los pies + escalón y un poco por debajo
     float ground;
     bool has = groundHeight(pos[0], pos[1], pos[2] + kStepHeight, pos[2] - 4096.0f, ground);
     if (velZ <= 0 && (!has || ground < pos[2] - kStepHeight)) {
+        const float down = wasOnGround ? kStepHeight : 2.0f - velZ * dt;
         float g;
-        if (bridge(pos, wasOnGround ? kStepHeight : 2.0f - velZ * dt, g) || (!has && wasOnGround && backToFloor(from, pos, g)))
+        if (bridge(pos, down, g) ||
+            (!has && (supportHeight(pos[0], pos[1], pos[2] + kStepHeight, pos[2] - std::max(kStepHeight, down), g) ||
+                      (wasOnGround && backToFloor(from, pos, g)))))
             ground = g, has = true;
     }
     // En el suelo, subiendo un escalón o bajándolo (de pie se sigue el suelo cuesta abajo, como en el exterior: si
@@ -644,7 +677,8 @@ bool CollisionWorld::raycast(const float o[3], const float dir[3], float maxDist
     if (!bestTri) return false;
     hit.t = best;
     std::memcpy(hit.n, bestTri->n, sizeof(hit.n));
-    if (dot(hit.n, dir) > 0)
+    hit.behind = dot(hit.n, dir) > 0;
+    if (hit.behind)
         for (float& v : hit.n) v = -v;
     hit.placement = bestTri->placement;
     return true;

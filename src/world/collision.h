@@ -90,6 +90,11 @@ public:
     // Altura del suelo bajo (x, y) entre zBottom y zTop. Devuelve false si no hay nada.
     bool groundHeight(float x, float y, float zTop, float zBottom, float& z) const;
 
+    // Donde bajo (x, y) no hay nada: lo que sostiene el cuerpo, que tiene su ancho. Lo que se pinta deja rendijas entre
+    // piezas y cuestas de escombros demasiado empinadas para ser suelo; la colisión del juego las tapa. Lo más alto entre
+    // zBottom y zTop de lo empinado que haya justo debajo y del suelo a menos de kRadius. false: vacío de verdad.
+    bool supportHeight(float x, float y, float zTop, float zBottom, float& z) const;
+
     // Material de lo que se pisa en (x, y) (lo más alto entre zBottom y zTop). false si no hay nada.
     bool groundSurface(float x, float y, float zTop, float zBottom, Surface& s) const;
 
@@ -117,6 +122,7 @@ public:
     struct RayHit {
         float t = 0;                 // distancia desde el origen
         float n[3] = {0, 0, 1};      // normal de lo tocado (hacia el rayo)
+        bool behind = false;         // le ha dado por detrás (la cara que no se pinta): se sale de dentro de algo
         int placement = -1;          // colocación tocada
     };
     // Rayo (dir unitario) contra la geometría que choca: el primer impacto a menos de maxDist

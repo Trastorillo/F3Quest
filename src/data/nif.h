@@ -138,6 +138,13 @@ inline void addGlowTexture(std::vector<std::string>& textures, const NifShape& s
     if (!s.glow.empty() && glowTexture(textures, s) < 0) textures.push_back(s.glow);
 }
 
+struct NifModel;
+// Mallas de colisión de Havok de un modelo fijo (paredes, suelos), en el espacio del modelo y en unidades del juego: 9
+// números por triángulo. El juego todavía choca con lo que se pinta (world/collision.h); con esto las herramientas de PC lo
+// comparan con el nivel original. Solo lo que frena al jugador; skipped cuenta las formas que no se saben leer.
+bool loadNifCollision(const uint8_t* data, size_t size, const NifModel& model, std::vector<float>& tris,
+                      std::map<std::string, int>* skipped = nullptr);
+
 struct NifFx;  // efectos del modelo (src/data/nif_fx.h)
 
 struct NifModel {

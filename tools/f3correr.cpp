@@ -1,14 +1,25 @@
 // f3info correr <carpeta Data> <celda>: andar y correr (world/player_move), los clics de los sticks y la colisión a esa
 // velocidad: desde el inicio, las puertas y los personajes de la celda, en 16 direcciones y a 72, 36 y 10 fotogramas
-// por segundo, cuenta las paredes atravesadas, las caídas del mundo y lo que se va por el aire.
+// por segundo, cuenta las paredes atravesadas, las caídas del mundo y lo que se va por el aire. Antes recorre la celda
+// entera andando desde donde se puede llegar a ella, con las puertas abiertas, y dice dónde se cae y dónde no se sale.
+//   --saltos     el recorrido, también saltando
+//   --havok      lo mismo con las mallas de colisión del original (Havok), para saber si un hueco está en el nivel
+//   --marcas     con las paredes invisibles del nivel (CollisionMarker), que el juego todavía no tiene
+//   --recorrido  solo el recorrido
+//   --camino     por dónde se llega a cada caída
+//   --caidas     cada caída desde las salidas de siempre, con lo que se pinta y con Havok
+//   --traza x,y,z,rumbo   cada paso desde un punto
+//   --suelo x,y,z         dónde hay suelo alrededor de un punto
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <cstdio>
-#include <cstring>
+#include <deque>
 #include <memory>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "data/bsa.h"
@@ -17,12 +28,129 @@
 #include "world/collision.h"
 #include "world/combat.h"
 #include "world/combat_anim.h"
+#include "data/nif.h"
 #include "world/inventory.h"
+#include "world/navmesh.h"
 #include "world/player_move.h"
 #include "world/player_stats.h"
 #include "world/stick_clicks.h"
 
 using namespace f3;
+
+namespace {
+struct FallSpot { float at[3]; float angle; bool jump; int node; };
+// Hasta dónde se llega andando desde unos puntos, con las puertas que se abren ya abiertas: se recorre la celda en
+// casillas de kStep, en 8 direcciones (y con jumps, también saltando), y se apuntan los sitios donde se cae del mundo.
+struct Reach {
+    static constexpr float kStep = 24, kLayer = 48;
+    std::unordered_map<uint64_t, std::vector<std::array<float, 3>>> nodes;
+    std::vector<FallSpot> falls;
+    size_t count = 0;
+    std::vector<std::array<float, 3>> all;  // por orden, con el sitio del que se vino
+    std::vector<int> parent;
+    std::vector<int> stuck;                 // de estos no se sale
+    static uint64_t key(float x, float y) {
+        return (uint64_t(uint32_t(int(std::floor(x / kStep)))) << 32) | uint32_t(int(std::floor(y / kStep)));
+    }
+    bool add(const float* p, int by = -1) {
+        auto& v = nodes[key(p[0], p[1])];
+        for (const auto& q : v)
+            if (std::fabs(q[2] - p[2]) < kLayer) return false;
+        v.push_back({p[0], p[1], p[2]});
+        all.push_back({p[0], p[1], p[2]});
+        parent.push_back(by);
+        ++count;
+        return true;
+    }
+    // A menos de dos casillas de donde se llega y, si se da la colisión, sin pared por medio
+    bool near(const float* p, const CollisionWorld* cw = nullptr) const {
+        for (int i = -2; i <= 2; ++i)
+            for (int j = -2; j <= 2; ++j)
+                if (auto it = nodes.find(key(p[0] + float(i) * kStep, p[1] + float(j) * kStep)); it != nodes.end())
+                    for (const auto& q : it->second)
+                        if (std::fabs(q[2] - p[2]) < kLayer && std::hypot(q[0] - p[0], q[1] - p[1]) < 2 * kStep) {
+                            const float a[3] = {q[0], q[1], q[2] + 74}, b[3] = {p[0], p[1], p[2] + 74};
+                            if (!cw || cw->lineOfSight(a, b)) return true;
+                        }
+        return false;
+    }
+    void run(const CollisionWorld& cw, const std::vector<std::array<float, 3>>& from, bool jumps, float speed) {
+        std::deque<int> open;
+        for (const auto& f : from) {
+            float p[3] = {f[0], f[1], f[2]}, g;
+            if (cw.groundHeight(p[0], p[1], p[2] + 40, p[2] - 200, g) && add((p[2] = g, p))) open.push_back(int(count) - 1);
+        }
+        // Por tandas, repartidas en hilos: cada uno con su copia de la colisión (sus consultas no valen desde varios)
+        constexpr float dt = 1.0f / 36;
+        struct End { int from; float p[3], last[3], angle; bool jump, on, fell; };
+        const size_t threads = std::max(2u, std::thread::hardware_concurrency() / 2);
+        std::vector<CollisionWorld> worlds(threads, cw);
+        while (!open.empty() && count < 400000) {
+            const std::vector<int> now(open.begin(), open.end());
+            open.clear();
+            std::vector<std::vector<End>> ends(threads);
+            auto work = [&](size_t t) {
+                for (size_t i = t; i < now.size(); i += threads)
+                    for (int d = 0; d < 8; ++d)
+                        for (int j = 0; j <= int(jumps); ++j) {
+                            const auto n = all[size_t(now[i])];
+                            const float a = float(d) * 0.78539816f, fx = std::sin(a), fy = std::cos(a);
+                            End e{now[i], {n[0], n[1], n[2]}, {n[0], n[1], n[2]}, a * 57.29578f, j != 0, false, false};
+                            float vz = j ? CollisionWorld::jumpVelocity() : 0, gone = 0;
+                            for (int k = 0; k < 200; ++k) {
+                                e.on = worlds[t].move(e.p, fx * speed * dt, fy * speed * dt, vz, dt);
+                                gone += speed * dt;
+                                if (e.on) std::memcpy(e.last, e.p, 12);
+                                if (e.on && gone >= kStep) break;
+                                if (e.p[2] < n[2] - 1500) { e.fell = true; break; }
+                            }
+                            ends[t].push_back(e);
+                        }
+            };
+            std::vector<std::thread> pool;
+            for (size_t t = 0; t < threads; ++t) pool.emplace_back(work, t);
+            for (std::thread& t : pool) t.join();
+            for (const auto& v : ends)
+                for (const End& e : v) {
+                    if (e.fell) falls.push_back({{e.last[0], e.last[1], e.last[2]}, e.angle, e.jump, e.from});
+                    else if (e.on && add(e.p, e.from)) open.push_back(int(count) - 1);
+                }
+        }
+        // Los sitios de los que no se sale: ni andando ni saltando se avanza más de 24 unidades
+        struct Stuck { std::vector<int> v; };
+        std::vector<Stuck> jam(threads);
+        std::vector<std::thread> pool;
+        for (size_t t = 0; t < threads; ++t)
+            pool.emplace_back([&, t] {
+                for (size_t i = t; i < all.size(); i += threads) {
+                    bool out = false;
+                    for (int d = 0; d < 32 && !out; ++d) {
+                        const float a = float(d % 16) * 0.3926991f;
+                        float p[3] = {all[i][0], all[i][1], all[i][2]}, vz = d >= 16 ? CollisionWorld::jumpVelocity() : 0;
+                        for (int k = 0; k < 40 && !out; ++k) {
+                            worlds[t].move(p, std::sin(a) * speed * dt, std::cos(a) * speed * dt, vz, dt);
+                            out = std::hypot(p[0] - all[i][0], p[1] - all[i][1]) > 24;
+                        }
+                    }
+                    if (!out) jam[t].v.push_back(int(i));
+                }
+            });
+        for (std::thread& t : pool) t.join();
+        for (const Stuck& s : jam) stuck.insert(stuck.end(), s.v.begin(), s.v.end());
+    }
+    // Las caídas, juntando las que están a menos de 100 unidades
+    std::vector<std::pair<FallSpot, int>> groups() const {
+        std::vector<std::pair<FallSpot, int>> out;
+        for (const FallSpot& f : falls) {
+            bool old = false;
+            for (auto& g : out)
+                if (!old && std::hypot(g.first.at[0] - f.at[0], g.first.at[1] - f.at[1]) < 100 && std::fabs(g.first.at[2] - f.at[2]) < 100) ++g.second, old = true;
+            if (!old) out.push_back({f, 1});
+        }
+        return out;
+    }
+};
+}  // namespace
 
 int correrCommand(int argc, char** argv) {
     if (argc < 4) return 2;
@@ -244,38 +372,232 @@ int correrCommand(int argc, char** argv) {
     CollisionWorld cw;
     cw.build(sc);
     placeActorsOnGround(sc, cw);
-    struct P { float p[3]; };
+    // El mismo nivel con la colisión de Havok del original en vez de lo que se pinta
+    CellScene hs;
+    hs.placements = sc.placements;
+    hs.models.resize(sc.models.size());
+    {
+        std::map<std::string, int> skipped;
+        size_t with = 0, tris = 0;
+        for (size_t i = 0; i < sc.models.size(); ++i) {
+            std::vector<uint8_t> bytes;
+            std::vector<float> t;
+            if (!gd.read(sc.modelKeys[i], bytes) || !loadNifCollision(bytes.data(), bytes.size(), sc.models[i], t, &skipped) || t.empty()) continue;
+            ++with, tris += t.size() / 9;
+            for (size_t k = 0; k < t.size(); k += 9 * 20000) {
+                NifShape s;
+                s.positions.assign(t.begin() + long(k), t.begin() + long(std::min(t.size(), k + 9 * 20000)));
+                for (size_t v = 0; v < s.positions.size() / 3; ++v) s.indices.push_back(uint16_t(v));
+                hs.models[i].shapes.push_back(std::move(s));
+            }
+        }
+        std::printf("Havok: %zu de %zu modelos con colisión, %zu triángulos;", with, sc.models.size(), tris);
+        for (const auto& [k, v] : skipped) std::printf(" %s x%d", k.c_str(), v);
+        std::printf("\n");
+    }
+    bool marks = false, route = false, havok = false, jumps = false;
+    for (int i = 4; i < argc; ++i) {
+        const std::string a = argv[i];
+        marks = marks || a == "--marcas", route = route || a == "--camino", havok = havok || a == "--havok", jumps = jumps || a == "--saltos";
+    }
+    CollisionWorld hw;
+    hw.build(hs);
+    NavWorld nav(esm);
+    const Record* cellRec = esm.byEditorId(argv[3]);
+    const std::vector<uint32_t> cells{cellRec ? cellRec->formId : 0};
+    struct P { float p[3]; std::string what; bool outside = false; };
     std::vector<P> starts;
-    auto add = [&](float x, float y, float z) {
-        P s{{x, y, z}};
+    size_t noFloor = 0;
+    auto add = [&](float x, float y, float z, std::string what) {
+        P s{{x, y, z}, std::move(what)};
         float g;
         if (!cw.groundHeight(x, y, z + 40, z - 200, g)) return;
         s.p[2] = g;
         cw.pushOut(s.p);
+        // Apartada de la pared puede haber quedado sobre el vacío: no es un sitio donde estar de pie
+        if (!cw.groundHeight(s.p[0], s.p[1], s.p[2] + 40, s.p[2] - 200, g)) { ++noFloor; return; }
+        s.p[2] = g;
         starts.push_back(s);
     };
-    add(sc.spawn[0], sc.spawn[1], sc.spawn[2]);
+    add(sc.spawn[0], sc.spawn[1], sc.spawn[2], "llegada");
     for (const Placement& p : sc.placements)
-        if (p.actor) add(p.m[12] + 45, p.m[13], p.m[14]);
+        if (p.actor) add(p.m[12] + 45, p.m[13], p.m[14], "personaje");
     for (const Door& d : sc.doors)
-        for (int s : {-1, 1}) add(d.pos[0] + 70.0f * float(s), d.pos[1] + 70.0f * float(s), d.pos[2]);
+        for (int s : {-1, 1}) {
+            char w[100];
+            std::snprintf(w, sizeof(w), "puerta %08X lado %+d%s%s", d.refId, s, d.teleport ? " de carga" : "", d.inaccessible ? " de adorno" : "");
+            add(d.pos[0] + 70.0f * float(s), d.pos[1] + 70.0f * float(s), d.pos[2], w);
+        }
     if (starts.size() > 40) {
         std::vector<P> some;
         for (size_t i = 0; i < 40; ++i) some.push_back(starts[i * starts.size() / 40]);
         starts = some;
     }
-    std::printf("%s: %zu triángulos, %zu salidas x 16 direcciones, 3 s cada una\n", argv[3], cw.triangleCount(), starts.size());
+    // Lo jugable: desde la llegada y desde donde dejan las puertas de carga que traen aquí
+    std::vector<std::array<float, 3>> from{{sc.spawn[0], sc.spawn[1], sc.spawn[2]}};
+    for (const Door& d : sc.doors)
+        if (const Record* r = d.teleport ? esm.byFormId(d.destRef) : nullptr) {
+            std::vector<SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            if (esm.subRecords(*r, subs, scratch))
+                for (const SubRecord& s : subs)
+                    if (s.type == fourcc("XTEL") && s.size >= 28) {
+                        std::array<float, 3> p;
+                        std::memcpy(p.data(), s.data + 4, 12);
+                        std::printf("se llega por %08X a (%.0f %.0f %.0f)\n", d.refId, p[0], p[1], p[2]);
+                        from.push_back(p);
+                    }
+        }
+    // Paredes invisibles del nivel (CollisionMarker con su caja, XPRM): el juego de momento no las tiene
+    if (cellRec)
+        for (const Record* r : esm.cellChildren(*cellRec)) {
+            std::vector<SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            if (!esm.subRecords(*r, subs, scratch)) continue;
+            uint32_t base = 0;
+            float at[6] = {}, half[3] = {};
+            for (const SubRecord& s : subs) {
+                if (s.type == fourcc("NAME") && s.size >= 4) std::memcpy(&base, s.data, 4);
+                else if (s.type == fourcc("DATA") && s.size >= 24) std::memcpy(at, s.data, 24);
+                else if (s.type == fourcc("XPRM") && s.size >= 12) std::memcpy(half, s.data, 12);
+            }
+            if (base != 0x21 || !(half[0] > 0)) continue;
+            NifShape s;
+            const float c = std::cos(at[5]), n = std::sin(at[5]);
+            for (int k = 0; k < 8; ++k) {
+                const float x = (k & 1 ? 1 : -1) * half[0], y = (k & 2 ? 1 : -1) * half[1], z = (k & 4 ? 1 : -1) * half[2];
+                for (float v : {at[0] + x * c + y * n, at[1] - x * n + y * c, at[2] + z}) s.positions.push_back(v);
+            }
+            s.indices = {0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5};
+            if (!marks) continue;
+            sc.models.emplace_back().shapes.push_back(s);
+            hs.models.emplace_back().shapes.push_back(std::move(s));
+            Placement p = hs.placements.empty() ? Placement{} : hs.placements[0];
+            p.actor = p.hidden = false;
+            p.model = int(hs.models.size()) - 1;
+            for (int i = 0; i < 16; ++i) p.m[i] = i % 5 == 0 ? 1.0f : 0.0f;
+            hs.placements.push_back(p);
+            p.model = int(sc.models.size()) - 1;
+            sc.placements.push_back(p);
+            std::printf("pared invisible en (%.0f %.0f %.0f), medias medidas %.0f %.0f %.0f\n", at[0], at[1], at[2], half[0], half[1], half[2]);
+        }
+    if (marks) hw.build(hs), cw.build(sc), cw.setActors(sc);
+    // El suelo alrededor de un punto, en una rejilla de 41 x 41 cada 2 unidades: # hay, . no
+    for (int i = 4; i + 1 < argc; ++i)
+        if (std::string(argv[i]) == "--suelo") {
+            float t[3] = {};
+            std::sscanf(argv[i + 1], "%f,%f,%f", &t[0], &t[1], &t[2]);
+            for (int w = 0; w < 2; ++w) {
+                std::printf("%s\n", w ? "Havok" : "pintado");
+                for (int y = 20; y >= -20; --y) {
+                    for (int x = -20; x <= 20; ++x) {
+                        float g;
+                        std::putchar((w ? hw : cw).groundHeight(t[0] + 2.0f * float(x), t[1] + 2.0f * float(y), t[2] + 40, t[2] - 100, g) ? '#' : '.');
+                    }
+                    std::printf("\n");
+                }
+            }
+            return 0;
+        }
+    for (int i = 4; i + 1 < argc; ++i)
+        if (std::string(argv[i]) == "--traza") {
+            float t[4] = {};
+            std::sscanf(argv[i + 1], "%f,%f,%f,%f", &t[0], &t[1], &t[2], &t[3]);
+            for (int w = 0; w < 2; ++w) {
+                const CollisionWorld& c = w ? hw : cw;
+                float p[3] = {t[0], t[1], t[2]}, vz = 0;
+                const float a = t[3] / 57.29578f;
+                std::printf("%s\n", w ? "Havok" : "pintado");
+                for (int f = 0; f < 90; ++f) {
+                    const float q[3] = {p[0], p[1], p[2]};
+                    const bool on = c.move(p, std::sin(a) * walk / 72, std::cos(a) * walk / 72, vz, 1.0f / 72);
+                    if (std::hypot(p[0] - q[0], p[1] - q[1]) > 3 || !on || f < 25 || f % 10 == 0)
+                        std::printf("  %2d (%.1f %.1f %.1f) %s\n", f, p[0], p[1], p[2], on ? "" : "aire");
+                    const float o[3] = {p[0], p[1], p[2] + 60};
+                    if (f % 15 == 0)
+                        for (int d = 0; d < 8; ++d) {
+                            const float dir[3] = {std::sin(float(d) * 0.785398f), std::cos(float(d) * 0.785398f), 0};
+                            CollisionWorld::RayHit h;
+                            if (c.raycast(o, dir, 150, h)) std::printf("      rayo %d: %.0f normal (%.2f %.2f %.2f) ref %08X\n", d * 45, h.t, h.n[0], h.n[1], h.n[2], (w ? hs : sc).placements[size_t(h.placement)].refId);
+                        }
+                }
+            }
+            return 0;
+        }
+    Reach reach[2];
+    auto flood = [&](int w) {
+        CollisionWorld c = w ? hw : cw;
+        for (const Door& d : sc.doors)
+            if (!d.teleport && !d.inaccessible && d.placement >= 0) c.setEnabled(d.placement, false);
+        reach[w].run(c, from, jumps, walk);
+    };
+    {
+        flood(0);
+        if (havok) flood(1);
+    }
+    for (int i = 4; i + 1 < argc; ++i)
+        if (std::string(argv[i]) == "--sitios")
+            if (FILE* f = std::fopen(argv[i + 1], "w")) {
+                for (int w = 0; w < 2; ++w)
+                    for (size_t q = 0; q < reach[w].all.size(); ++q) {
+                        const int up = reach[w].parent[q];
+                        std::fprintf(f, "%d %zu %d %.1f %.1f %.1f\n", w, q, up, reach[w].all[q][0], reach[w].all[q][1], reach[w].all[q][2]);
+                    }
+                std::fclose(f);
+            }
+    for (int w = 0; w < 1 + int(havok); ++w) {
+        std::printf("%s: %zu sitios a los que se llega andando, %zu caídas, de %zu no se sale\n", w ? "Havok" : "pintado", reach[w].count, reach[w].falls.size(), reach[w].stuck.size());
+        for (size_t i = 0; i < reach[w].stuck.size() && i < 12; ++i) {
+            const auto& n = reach[w].all[size_t(reach[w].stuck[i])];
+            std::printf("   encajado en (%.0f %.0f %.0f)\n", n[0], n[1], n[2]);
+        }
+        for (const auto& [g, k] : reach[w].groups()) {
+            const auto m = nav.locate(cells, g.at, 2000);
+            std::printf("   cae en (%.0f %.0f %.0f) hacia %.0f, x%d; navmesh a %.0f; el otro llega: %s\n", g.at[0], g.at[1], g.at[2], g.angle, k,
+                        m ? m.off : -1.0f, reach[1 - w].near(g.at) ? "sí" : "no");
+            // Las puertas por las que se ha pasado, de la caída a la salida
+            if (route)
+                for (int q = g.node; q >= 0; q = reach[w].parent[size_t(q)])
+                    std::printf(" %.0f,%.0f,%.0f", reach[w].all[size_t(q)][0], reach[w].all[size_t(q)][1], reach[w].all[size_t(q)][2]);
+            std::printf("     por:");
+            const Door* before = nullptr;
+            int k2 = g.node;
+            while (k2 >= 0) {
+                const auto& n = reach[w].all[size_t(k2)];
+                for (const Door& d : sc.doors)
+                    if (&d != before && std::hypot(d.pos[0] - n[0], d.pos[1] - n[1]) < 60 && std::fabs(d.pos[2] - n[2]) < 60)
+                        std::printf(" %08X", d.refId), before = &d;
+                if (reach[w].parent[size_t(k2)] < 0) std::printf(" desde (%.0f %.0f %.0f)", n[0], n[1], n[2]);
+                k2 = reach[w].parent[size_t(k2)];
+            }
+            std::printf("\n");
+        }
+    }
+    std::fflush(stdout);
+    for (int i = 4; i < argc; ++i)
+        if (std::string(argv[i]) == "--recorrido") return 0;
+    // Las salidas a las que no se llega andando (detrás de una puerta de adorno, fuera de las salas) no cuentan
+    size_t outside = 0;
+    CollisionWorld open = cw;
+    for (const Door& d : sc.doors)
+        if (!d.teleport && !d.inaccessible && d.placement >= 0) open.setEnabled(d.placement, false);
+    for (P& s : starts)
+        if (!reach[0].near(s.p, &open)) {
+            s.outside = true, ++outside;
+            std::printf("   no se llega a %s (%.0f %.0f %.0f)\n", s.what.c_str(), s.p[0], s.p[1], s.p[2]);
+        }
+    std::printf("%s: %zu triángulos, %zu salidas x 16 direcciones, 3 s cada una (%zu sin contar, sobre el vacío)\n", argv[3], cw.triangleCount(), starts.size(), noFloor);
     // Cada ritmo, en su hilo y con su copia de la colisión (sus consultas no se pueden hacer desde varios hilos)
     struct Fall { float from[3], angle; };
     const float rates[3] = {72, 36, 10};
     std::string text[2][3];
     std::vector<Fall> falls[2];
     auto runs = [&](int fi) {
-        const CollisionWorld cw2 = cw;
+        const CollisionWorld cw2 = cw, hw2 = hw;
         for (int si = 0; si < 2; ++si) {
             const float speed = si ? run : walk, fps = rates[fi];
             const float dt = 1 / fps;
-            long crossed = 0, fell = 0, air = 0, frames = 0;
+            long crossed = 0, fell = 0, off = 0, original = 0, air = 0, frames = 0;
             double dist = 0;
             for (const P& s : starts)
                 for (int d = 0; d < 16; ++d) {
@@ -305,13 +627,22 @@ int correrCommand(int argc, char** argv) {
                     }
                     crossed += cross;
                     if (p[2] < s.p[2] - 1500) {
+                        if (fi == 0 && si == 1 && !s.outside)
+                            std::printf("  cae de %s (%.0f %.0f %.0f) hacia %.0f, en (%.0f %.0f %.0f)\n", s.what.c_str(), s.p[0], s.p[1], s.p[2],
+                                        a * 57.29578f, last[0], last[1], last[2]);
+                        if (s.outside) { ++off; continue; }
+                        // ¿Se cae por el mismo sitio con la colisión del original? Entonces el hueco es del nivel
+                        float h[3] = {s.p[0], s.p[1], s.p[2]}, hl[3] = {s.p[0], s.p[1], s.p[2]}, hz = 0;
+                        for (int i = 0; i < int(3 * fps); ++i)
+                            if (hw2.move(h, fx * speed * dt, fy * speed * dt, hz, dt)) std::memcpy(hl, h, sizeof(hl));
+                        if (h[2] < s.p[2] - 1500 && std::hypot(hl[0] - last[0], hl[1] - last[1]) < 60) { ++original; continue; }
                         ++fell;
                         if (fi == 0) falls[si].push_back({{last[0], last[1], last[2]}, a * 57.29578f});
                     }
                 }
-            char buf[200];
-            std::snprintf(buf, sizeof(buf), "  %5.0f u/s a %2.0f fps: %ld paredes atravesadas, %ld caídas al vacío, %.1f %% en el aire, %.0f u de media\n",
-                        speed, fps, crossed, fell, 100.0 * double(air) / double(frames), dist / double(starts.size() * 16));
+            char buf[300];
+            std::snprintf(buf, sizeof(buf), "  %5.0f u/s a %2.0f fps: %ld paredes atravesadas, %ld caídas al vacío (más %ld por huecos que también tiene el original y %ld desde sitios a los que no se llega), %.1f %% en el aire, %.0f u de media\n",
+                        speed, fps, crossed, fell, original, off, 100.0 * double(air) / double(frames), dist / double(starts.size() * 16));
             text[si][fi] = buf;
         }
     };
@@ -320,6 +651,28 @@ int correrCommand(int argc, char** argv) {
     a.join(), b.join();
     for (const auto& s : text)
         for (const std::string& l : s) std::printf("%s", l.c_str());
+    if (argc > 4 && std::string(argv[4]) == "--caidas") {
+        for (const P& s : starts)
+            for (int d = 0; d < 16; ++d) {
+                const float a = float(d) * 0.3926991f;
+                float end[2] = {0, 0}, last[2][3];
+                for (int w = 0; w < 2; ++w) {
+                    const CollisionWorld& c = w ? hw : cw;
+                    float p[3] = {s.p[0], s.p[1], s.p[2]}, vz = 0;
+                    std::memcpy(last[w], p, 12);
+                    for (int i = 0; i < 216; ++i)
+                        if (c.move(p, std::sin(a) * run / 72, std::cos(a) * run / 72, vz, 1.0f / 72)) std::memcpy(last[w], p, 12);
+                    end[w] = p[2];
+                }
+                if (end[0] > s.p[2] - 1500 && end[1] > s.p[2] - 1500) continue;
+                float g;
+                const auto n = nav.locate(cells, s.p, 2000), m = nav.locate(cells, last[0], 2000);
+                std::printf("CAE pintado %s Havok %s | %s | sale (%.0f %.0f %.0f), navmesh a %.0f, suelo Havok %s | %3.0f grados | pierde el suelo (%.0f %.0f %.0f), navmesh a %.0f; Havok en (%.0f %.0f %.0f)\n",
+                            end[0] <= s.p[2] - 1500 ? "sí" : "no", end[1] <= s.p[2] - 1500 ? "sí" : "no", s.what.c_str(), s.p[0], s.p[1], s.p[2],
+                            n ? n.off : -1.0f, hw.groundHeight(s.p[0], s.p[1], s.p[2] + 40, s.p[2] - 40, g) ? "sí" : "NO", a * 57.29578f,
+                            last[0][0], last[0][1], last[0][2], m ? m.off : -1.0f, last[1][0], last[1][1], last[1][2]);
+            }
+    }
     // Desde dónde se cae al correr y no al andar: bordes que andando no se alcanzan en 3 s, o un fallo de la colisión
     for (const Fall& f : falls[1]) {
         bool also = false;

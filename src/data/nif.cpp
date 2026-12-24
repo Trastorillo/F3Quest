@@ -270,6 +270,148 @@ float nifLooseMass(const uint8_t* data, size_t size) {
     return mass;
 }
 
+bool loadNifCollision(const uint8_t* data, size_t size, const NifModel& model, std::vector<float>& tris,
+                      std::map<std::string, int>* skipped) {
+    tris.clear();
+    Header h;
+    if (!parseHeader(data, size, h, nullptr)) return false;
+    constexpr float kUnits = 6.9991f;  // unidades del juego por metro de la física
+    const int32_t n = int32_t(h.blockType.size());
+    auto type = [&](int32_t b) -> const std::string& {
+        static const std::string none;
+        return b >= 0 && b < n ? h.typeNames[h.blockType[size_t(b)]] : none;
+    };
+    auto reader = [&](int32_t b) { return Reader{data + h.blockStart[size_t(b)], h.blockSize[size_t(b)]}; };
+    auto put = [&](const Xform& xf, const float* a, const float* b, const float* c) {
+        for (const float* v : {a, b, c}) {
+            float o[3];
+            xf.apply(v, o);
+            tris.insert(tris.end(), o, o + 3);
+        }
+    };
+    std::function<void(int32_t, const Xform&, int)> shape = [&](int32_t b, const Xform& xf, int depth) {
+        if (b < 0 || b >= n || depth > 8) return;
+        const std::string& t = type(b);
+        Reader r = reader(b);
+        if (t == "bhkMoppBvTreeShape") {
+            shape(r.i32(), xf, depth + 1);
+        } else if (t == "bhkListShape") {
+            const uint32_t k = r.u32();
+            for (uint32_t i = 0; i < k && !r.bad; ++i) shape(r.i32(), xf, depth + 1);
+        } else if (t == "bhkConvexTransformShape" || t == "bhkTransformShape") {
+            const int32_t inner = r.i32();
+            r.u32(), r.f32(), r.skip(8);
+            Xform m;  // la matriz viene por columnas
+            for (int col = 0; col < 4; ++col)
+                for (int row = 0; row < 4; ++row) {
+                    const float v = r.f32();
+                    if (row > 2) continue;
+                    if (col < 3) m.r[row * 3 + col] = v;
+                    else m.t[row] = v * kUnits;
+                }
+            if (!r.bad) shape(inner, xf * m, depth + 1);
+        } else if (t == "bhkPackedNiTriStripsShape") {
+            r.skip(16);  // datos de usuario, dos sin uso y el radio
+            float scale[3];
+            for (float& v : scale) v = r.f32();
+            r.skip(4 + 4 + 16);
+            const int32_t d = r.i32();
+            if (r.bad || type(d) != "hkPackedNiTriStripsData") { if (skipped) ++(*skipped)["bhkPacked sin datos"]; return; }
+            Reader q = reader(d);
+            const uint32_t nt = q.u32();
+            const size_t at = q.pos;
+            q.skip(size_t(nt) * 8);
+            const uint32_t nv = q.u32();
+            const bool half = q.u8() != 0;
+            if (q.bad || half) { if (skipped) ++(*skipped)["vértices comprimidos o mal"]; return; }
+            std::vector<float> v(size_t(nv) * 3);
+            for (float& f : v) f = q.f32();
+            if (q.bad) { if (skipped) ++(*skipped)["hkPacked corto"]; return; }
+            for (size_t i = 0; i < v.size(); ++i) v[i] *= kUnits * scale[i % 3];
+            Reader i = reader(d);
+            i.pos = at;
+            for (uint32_t k = 0; k < nt; ++k) {
+                const uint16_t x = i.u16(), y = i.u16(), z = i.u16();
+                i.u16();
+                if (x < nv && y < nv && z < nv) put(xf, &v[size_t(x) * 3], &v[size_t(y) * 3], &v[size_t(z) * 3]);
+            }
+        } else if (t == "bhkBoxShape") {
+            r.u32(), r.f32(), r.skip(8);
+            float e[3], c[8][3];
+            for (float& v : e) v = r.f32() * kUnits;
+            if (r.bad) return;
+            for (int k = 0; k < 8; ++k)
+                for (int a = 0; a < 3; ++a) c[k][a] = (k >> a) & 1 ? e[a] : -e[a];
+            static const int f[12][3] = {{0, 1, 3}, {0, 3, 2}, {4, 5, 7}, {4, 7, 6}, {0, 1, 5}, {0, 5, 4},
+                                         {2, 3, 7}, {2, 7, 6}, {0, 2, 6}, {0, 6, 4}, {1, 3, 7}, {1, 7, 5}};
+            for (const auto& k : f) put(xf, c[k[0]], c[k[1]], c[k[2]]);
+        } else if (t == "bhkConvexVerticesShape") {
+            r.u32(), r.f32(), r.skip(24);
+            const uint32_t nv = r.u32();
+            if (nv > 512) return;
+            std::vector<float> v(size_t(nv) * 3);
+            for (uint32_t i = 0; i < nv; ++i) {
+                for (int k = 0; k < 3; ++k) v[i * 3 + size_t(k)] = r.f32() * kUnits;
+                r.f32();
+            }
+            if (r.bad) return;
+            // Las caras: cada trío con todos los demás a un lado (son pocos vértices)
+            for (uint32_t a = 0; a < nv; ++a)
+                for (uint32_t b2 = a + 1; b2 < nv; ++b2)
+                    for (uint32_t c = b2 + 1; c < nv; ++c) {
+                        const float *A = &v[a * 3], *B = &v[b2 * 3], *C = &v[c * 3];
+                        const float u[3] = {B[0] - A[0], B[1] - A[1], B[2] - A[2]}, w[3] = {C[0] - A[0], C[1] - A[1], C[2] - A[2]};
+                        float m[3] = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]};
+                        const float l = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+                        if (l < 1e-4f) continue;
+                        bool up = false, down = false;
+                        for (uint32_t k = 0; k < nv && !(up && down); ++k) {
+                            const float d = ((v[k * 3] - A[0]) * m[0] + (v[k * 3 + 1] - A[1]) * m[1] + (v[k * 3 + 2] - A[2]) * m[2]) / l;
+                            up = up || d > 0.05f, down = down || d < -0.05f;
+                        }
+                        if (!(up && down)) put(xf, A, B, C);
+                    }
+        } else if (skipped) {
+            ++(*skipped)[t];
+        }
+    };
+    for (int32_t b = 0; b < n; ++b) {
+        if (type(b) != "bhkCollisionObject") continue;
+        Reader r = reader(b);
+        const int32_t target = r.i32();
+        r.u16();
+        const int32_t body = r.i32();
+        if (r.bad || (type(body) != "bhkRigidBody" && type(body) != "bhkRigidBodyT")) continue;
+        Xform node;
+        for (const NifNode& k : model.nodes)
+            if (k.block == target) node = k.world;
+        Reader br = reader(body);
+        const int32_t sh = br.i32();
+        const uint8_t layer = br.u8();
+        if (layer == 12 || layer == 15 || layer == 6 || layer == 7) {  // disparadores, sin choque, proyectiles
+            if (skipped) ++(*skipped)["capa " + std::to_string(layer)];
+            continue;
+        }
+        br.pos = 52;
+        Xform xf;
+        float t[3], q[4];
+        for (float& v : t) v = br.f32() * kUnits;
+        br.f32();
+        for (float& v : q) v = br.f32();
+        if (br.bad) continue;
+        if (type(body) == "bhkRigidBodyT") {
+            const float x = q[0], y = q[1], z = q[2], w = q[3];
+            const float m[9] = {1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+                                2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+                                2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)};
+            std::memcpy(xf.r, m, sizeof(m));
+            std::memcpy(xf.t, t, sizeof(t));
+        }
+        shape(sh, node * xf, 0);
+    }
+    return true;
+}
+
 bool loadNifRagdoll(const uint8_t* data, size_t size, const NifModel& skel, NifRagdoll& out,
                     std::map<std::string, int>* skipped) {
     out = {};

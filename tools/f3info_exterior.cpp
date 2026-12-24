@@ -486,6 +486,88 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         return 0;
     }
 
+    // Entrar por cada puerta de carga del juego que da a un interior, quedarse quieto y andar en 8 direcciones como en las
+    // gafas: dónde se cae al vacío. "k/n" hace una parte de n (para repartirlo), o un EditorID, solo ese interior
+    if (cmd == "llegadas") {
+        if (argc < 3) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        const std::string which = argc > 3 ? argv[3] : "0/1";
+        int part = 0, parts = 0;
+        if (std::sscanf(which.c_str(), "%d/%d", &part, &parts) != 2) parts = 0;
+        struct In { uint32_t door; float pos[3], yaw; };
+        std::map<std::string, std::vector<In>> cells;
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        for (const Record& r : esm.records()) {
+            if (r.type != fourcc("REFR") || !esm.subRecords(r, subs, scratch)) continue;
+            for (const SubRecord& s : subs) {
+                if (s.type != fourcc("XTEL") || s.size < 28) continue;
+                uint32_t to;
+                std::memcpy(&to, s.data, 4);
+                const Record* dr = esm.byFormId(to);
+                const Record* dc = dr && !esm.inWorldspace(*dr) ? esm.cellOf(*dr) : nullptr;
+                if (!dc || esm.editorId(*dc).empty()) break;
+                In in{r.formId, {}, 0};
+                std::memcpy(in.pos, s.data + 4, 12), std::memcpy(&in.yaw, s.data + 24, 4);
+                cells[esm.editorId(*dc)].push_back(in);
+                break;
+            }
+        }
+        int at = 0, tried = 0, doors = 0, bad = 0, moved = 0;
+        for (const auto& [name, ins] : cells) {
+            if (parts ? at++ % parts != part : BsaArchive::normalize(name) != BsaArchive::normalize(which)) continue;
+            CellScene sc;
+            std::string e;
+            if (!buildCell(esm, gd, name, sc, &e)) {
+                std::printf("NO SE MONTA %s: %s\n", name.c_str(), e.c_str()), ++bad;
+                continue;
+            }
+            CollisionWorld cw;
+            cw.build(sc);
+            ++tried;
+            for (const In& in : ins) {
+                ++doors;
+                float p[3] = {in.pos[0], in.pos[1], in.pos[2]}, g;
+                bool floor = cw.groundHeight(p[0], p[1], p[2] + 64, p[2] - 512, g);
+                if (floor) p[2] = g;
+                else {
+                    const float fwd[2] = {std::sin(in.yaw), std::cos(in.yaw)};
+                    floor = findLanding(cw, p, fwd), moved += floor;
+                }
+                int falls = 0;
+                float where[3] = {};
+                std::string how;
+                for (float fps : {72.0f, 20.0f})
+                    for (int k = -1; k < 8; ++k) {
+                        float b[3] = {p[0], p[1], p[2]}, v = 0;
+                        const float a = float(k) * 0.7853982f, step = k < 0 ? 0 : 140.0f / fps;
+                        // Al acabar de andar, si va por el aire se le deja caer: pasar sobre una rendija no es caerse del mundo
+                        float last[3] = {b[0], b[1], b[2]};
+                        bool on = true;
+                        for (int i = 0; i < int(fps * 8) && (i < int(fps * 2.5f) || !on); ++i) {
+                            const float go = i < int(fps * 2.5f) ? step : 0;
+                            on = cw.move(b, std::sin(a) * go, std::cos(a) * go, v, 1 / fps);
+                            if (on) std::memcpy(last, b, sizeof(last));
+                            if (b[2] < last[2] - 4096) break;
+                        }
+                        if (float under; !on && !cw.groundHeight(b[0], b[1], b[2] + 40, b[2] - 4096, under)) {
+                            ++falls;
+                            if (how.empty()) std::memcpy(where, last, sizeof(last)), how = k < 0 ? "quieto" : "andando " + std::to_string(k * 45);
+                        }
+                    }
+                if (!floor || falls) {
+                    ++bad;
+                    std::printf("CAE %s por %08X (%.0f %.0f %.0f): %s%d de 18, %s en (%.0f %.0f %.0f)\n", name.c_str(), in.door, in.pos[0],
+                                in.pos[1], in.pos[2], floor ? "" : "SIN SUELO al llegar, ", falls, how.c_str(), where[0], where[1], where[2]);
+                }
+            }
+        }
+        std::printf("%d interiores, %d llegadas, %d movidas al suelo más cercano, %d mal\n", tried, doors, moved, bad);
+        return bad ? 1 : 0;
+    }
+
     // Todas las puertas del mundo que llevan a un interior: que el interior tenga EditorID (las gafas lo cargan por
     // él), que se monte y que haya suelo donde se aparece. "rapido" no monta los interiores; con un EditorID, solo
     // ese interior.
