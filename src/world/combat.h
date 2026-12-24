@@ -116,6 +116,8 @@ struct Combatant {
         int rounds = -1;                         // lo que quedó en el cargador al guardarla (-1: lleno)
     };
     std::vector<Arm> arms;
+    enum : uint16_t { kIgnoreSelf = 0x20, kIgnoreGroup = 0x40, kIgnoreSpectators = 0x80 };
+    uint16_t style = kIgnoreGroup | kIgnoreSpectators;  // CSTY: a quién no le importa alcanzar con una explosión
     int weaponRule = 0;              // CSTY: 0 cualquiera, 1 solo cuerpo a cuerpo, 2 solo a distancia
     float rangeMult = 1;             // CSTY: multiplica el alcance de las armas
     bool fixedWeapon = false;        // puesta a mano (setActorWeapon): no la cambia
@@ -146,6 +148,26 @@ struct Combatant {
     float yawBefore = 0;
     float moveDir[2] = {0, 0};
     float strafeTime = 0, strafeSide = 1;
+    // Cubrirse, según su CSTY: hasta dónde busca, con qué probabilidad (0-1), cuánto espera y cuánto dispara (s)
+    float coverRadius = 2048, coverChance = 1, coverWait[2] = {2, 2}, fireFor[2] = {2, 2};
+    float fireTime = -1, waitTime = 0;  // lo que le queda disparando; lo que espera a cubierto
+    // Con los suyos (combat_group.cpp)
+    float groupTime = 0, groupLast[3] = {0, 0, 0};
+    int groupLevel = 0, searches = 0;   // cuánto saben del jugador; sitios donde ya ha mirado
+    bool searching = false, scared = false;
+    float lookAround = 0;               // segundos hasta mirar otra vez
+    float pushOn = 0;                   // segundos en los que sigue el camino aunque roce un mueble
+    float blockedFor = 0;
+    float goalTime = 0, stuckTime = 0;  // segundos para llegar a goal; los que lleva sin poder moverse
+    float threatTime = 0, fleeWait = 0; // cuándo repasa si huir; cuánto lleva escondido
+    // Granadas y curas (combat_items.cpp)
+    enum Flush : uint8_t { kFlushNo, kFlushReady, kFlushDone } flush = kFlushNo;  // una por cada vez que se esconde
+    bool inSight = true, seenOnce = false, throwing = false, thrown = false;
+    float hidden = 0, lookTime = 0, flushTime = 0;  // segundos sin verlo; hasta volver a mirar; hasta repasar la granada
+    uint32_t watching = 0;           // de quién son inSight, hidden y seenAt
+    float seenAt[3] = {0, 0, 0}, throwAt[3] = {0, 0, 0};
+    uint32_t aiding = 0;             // ALCH que se está poniendo
+    float aidTime = 0;               // segundos hasta poder tomarse otra cosa
     float blockTime = 0;             // se cubre con el arma
     float aimPitch = 0;              // inclina la columna hacia el blanco (rad, + arriba)
     // Estado
@@ -455,8 +477,24 @@ public:
     bool holsterWeapon(Combatant& a);
     // Recarga de un personaje con arma de fuego (animación y cargador lleno al acabar)
     void reloadActor(Combatant& a);
+    // Lo que hacen juntos (combat_group.cpp)
+    int groupDetection(Combatant& a, float last[3]);    // cuánto saben del jugador entre todos, y dónde estaba
+    bool searchSpot(Combatant& a, const float around[3]);
+    float strengthOf(uint32_t ref) const;
+    float threatRatio(const Combatant& a, uint32_t target) const;
+    bool wantsToFlee(Combatant& a, uint32_t target);
+    bool fleeSpot(Combatant& a, const Target& t);
+    bool coverSpot(Combatant& a, const Target& t);
+    bool launchSafe(const Combatant& a, const float at[3], uint32_t target) const;  // su arma no explota encima de nadie
+    // Lo que gastan (combat_items.cpp)
+    bool hasRounds(const Combatant& a) const;           // le queda munición para recargar
+    void spendRounds(Combatant& a);                     // las de un disparo
+    bool grenadeThink(Combatant& a, const Target& t, float dt);  // true: está lanzando una
+    bool aidThink(Combatant& a, float dt);              // true: se está poniendo un estimulante
+    int grenadesThrown() const { return grenadesThrown_; }
+    int aidsTaken() const { return aidsTaken_; }
     // Hacia dónde andar para llegar a 'to' (navegación del mundo): dirección en dx, dy. Si no hay camino, recto.
-    void steer(const Combatant& a, const float to[3], float& dx, float& dy);
+    bool steer(const Combatant& a, const float to[3], float& dx, float& dy);  // true: por un camino
     void sound(uint32_t soun, const float* pos) { if (soun && onSound) onSound(soun, pos); }
     float rnd();                                      // 0-1
     const std::vector<Combatant>& all() const { return actors_; }
@@ -488,6 +526,19 @@ private:
     void addArm(std::vector<Combatant::Arm>& to, uint32_t form) const;
     void refreshArms(Combatant& a);
     void wield(Combatant& a, uint32_t form);  // 0: a puñetazos
+    bool spendsAmmo(const Combatant& a) const;
+    bool sameSide(const Combatant& a, uint32_t other) const;
+    bool blastSafe(const Combatant& a, float radius, const float at[3], uint32_t target) const;
+    bool throwArc(const float from[3], const float to[3], const WeaponStats& w, float vel[3]) const;
+    void throwFrom(const Combatant& a, float out[3]) const;
+    const Combatant::Arm* grenadeOf(const Combatant& a) const;
+    bool canThrowAt(const Combatant& a, const Combatant::Arm& m, const float at[3], uint32_t target) const;
+    void throwGrenade(Combatant& a);
+    struct Aid { float heals = 0; uint32_t sound = 0; };
+    const Aid& aidOf(uint32_t form);
+    void takeAid(Combatant& a, uint32_t form);
+    std::map<uint32_t, Aid> aids_;
+    int grenadesThrown_ = 0, aidsTaken_ = 0;
     const ActorRig* rigOf(const Combatant& c) const;
     void registerScene(CellScene* scene, CollisionWorld* cw);
     // Contra todas las escenas

@@ -69,6 +69,8 @@ add_library(f3data STATIC
     src/world/combat.cpp
     src/world/combat_ai.cpp
     src/world/combat_speed.cpp
+    src/world/combat_items.cpp
+    src/world/combat_group.cpp
     src/world/combat_arms.cpp
     src/world/combat_terrain.cpp
     src/world/combat_body.cpp

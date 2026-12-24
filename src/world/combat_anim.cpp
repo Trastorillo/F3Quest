@@ -171,7 +171,10 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::humanSet(int weaponAnim,
     s->aim = first(*this, *s, dir, {cat("aim.kf"), "h2haim.kf"});
     s->walk = first(*this, *s, loc, {cat("forward.kf"), "male\\mtforward.kf"});
     s->run = first(*this, *s, loc, {cat("fastforward.kf"), "male\\mtfastforward.kf"});
-    if (p == "1hp" || p == "2hr" || p == "2ha" || p == "2hl" || p == "2hh")
+    if (p == "1gt") {
+        all(*this, *s, dir, {"1gtattackthrow.kf"}, s->attacks);
+        if (!s->attacks.empty()) s->releaseTime = std::max(0.0f, markTime(*s->attacks[0], "release"));
+    } else if (p == "1hp" || p == "2hr" || p == "2ha" || p == "2hl" || p == "2hh")
         all(*this, *s, dir, {cat("attackright.kf"), cat("attackleft.kf"), cat("attack3.kf")}, s->attacks);
     else
         all(*this, *s, dir,
@@ -225,6 +228,9 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::humanSet(int weaponAnim,
         s->block = first(*this, *s, dir, {cat("blockidle.kf"), "1hmblockidle.kf"});
         s->blockHit = first(*this, *s, dir, {cat("blockhit.kf"), "1hmblockhit.kf"});
     }
+    // Las pesadas tienen el suyo (ActStimpakSource y su hijo 3rdP2HHStimpak)
+    s->aid = p == "2hh" ? first(*this, *s, dir, {"idleanims\\3rdp_2hh_stimpak.kf", "idleanims\\3rdp_specialidle_stempak.kf"})
+                        : first(*this, *s, dir, {"idleanims\\3rdp_specialidle_stempak.kf"});
     s->walkRest = first(*this, *s, loc, {"male\\mtforward.kf"});
     s->runRest = first(*this, *s, loc, {"male\\mtfastforward.kf"});
     // Morir: caer de espaldas o de bruces (las de levantarse, al revés). deathpose2 es de pie y no vale.

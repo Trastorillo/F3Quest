@@ -437,7 +437,7 @@ void CombatWorld::heldWeapons(std::vector<HeldWeapon>& out) const {
     const CellScene* light = areas_.empty() ? nullptr : areas_.front().scene;
     for (const Combatant& c : actors_) {
         if (c.off || !c.scene || c.placement < 0 || c.scene->placements[size_t(c.placement)].hidden) continue;
-        if (c.weaponShown && !c.ashed) {
+        if (c.weaponShown && !c.ashed && !(c.throwing && c.thrown)) {  // la granada ya va por el aire
             HeldWeapon h;
             h.scene = c.scene;
             h.model = c.weapon.model;
