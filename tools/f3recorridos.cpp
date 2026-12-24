@@ -252,8 +252,11 @@ int recorridosCommand(int argc, char** argv) {
             a.kind = ScriptArg::kForm;
             a.form = where;
             k.args.push_back(a);
+            // Al llegar a una celda cada uno aparece en su sitio del horario: solo si se cambia de verdad, o la persona a la que
+            // se va se iría de al lado
+            const bool here = world.sameSpaceAsPlayer(where);
             world.call(k);
-            world.cellReady(true);
+            if (!here) world.cellReady(true);
         };
         // "Mision.variable" o "Referencia.variable"
         auto variable = [&](const std::string& what, uint32_t& owner, uint32_t& index) {

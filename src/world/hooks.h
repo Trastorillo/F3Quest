@@ -384,8 +384,11 @@ public:
         (void)weapon; (void)from; (void)dir;
     }
     // Restraint (SetRestrained): no se mueve ni ataca
-    virtual void setRestrained(uint32_t actor, bool on) { (void)actor; (void)on; }
-    virtual bool isRestrained(uint32_t actor) { (void)actor; return false; }
+    virtual void setRestrained(uint32_t actor, bool on) {
+        if (on) held_.insert(actor);
+        else held_.erase(actor);
+    }
+    virtual bool isRestrained(uint32_t actor) { return held_.count(actor) != 0; }
     virtual bool lineOfSight(uint32_t a, uint32_t b) { (void)a; (void)b; return true; }
     // GetKnockedState: 0 de pie, 1 en el suelo (inconsciente o despedido), 2 levantándose
     virtual int knockedState(uint32_t ref) { (void)ref; return 0; }
@@ -452,6 +455,7 @@ protected:
     float lookTime_ = 0;
     std::map<uint32_t, float> fightTime_;
     std::set<uint32_t> dead_;
+    std::set<uint32_t> held_;  // SetRestrained
 };
 
 // ------------------------------------------------------------------ menús (hilos caras y personaje)
