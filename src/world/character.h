@@ -188,6 +188,7 @@ public:
     bool takeBodyDirty();                    // la ropa del jugador ha cambiado: montar otra vez el cuerpo
     std::vector<uint32_t> playerOutfit();    // ARMO puestas, en orden (para buildPlayerBody)
     uint32_t playerWeapon();
+    float playerEquippedWeight();            // lo que pesa lo que lleva puesto y el arma (frena al moverse)
     bool playerFemale() const { return female_; }
     bool playerToddler() const { return toddler_; }
     bool playerYoung() const { return young_; }

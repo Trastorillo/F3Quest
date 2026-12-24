@@ -15,6 +15,9 @@
 #include "data/esm.h"
 #include "world/cell.h"
 #include "world/collision.h"
+#include "world/combat.h"
+#include "world/combat_anim.h"
+#include "world/inventory.h"
 #include "world/player_move.h"
 #include "world/player_stats.h"
 #include "world/stick_clicks.h"
@@ -38,7 +41,7 @@ int correrCommand(int argc, char** argv) {
     db.load(esm);
     for (const char* n : {"fMoveBaseSpeed", "fMoveRunMult", "fMoveSneakMult", "fMoveRunAthleticsMult", "fMoveOneCrippledLegSpeedMult",
                           "fMoveTwoCrippledLegsSpeedMult", "fMoveLegConditionMult", "fSneakRunningMult", "fMoveWeightMin",
-                          "fMoveWeightMax", "fMoveEncumEffect", "fMoveSwimMult"}) {
+                          "fMoveWeightMax", "fMoveEncumEffect", "fMoveEncumEffectNoWea", "fMoveNoWeaponMult", "fMoveSwimMult"}) {
         const float a = db.gmst(n, -1), b = db.gmst(n, -2);
         if (a == b) std::printf("  %-30s %g\n", n, a);
         else std::printf("  %-30s no está en el ESM\n", n);
@@ -69,11 +72,98 @@ int correrCommand(int argc, char** argv) {
     std::printf("dos piernas, corre:"); in.crippledLegs = 2; settle(in);
     std::printf("con mucho peso:    "); in.crippledLegs = 0; in.overEncumbered = true; settle(in);
     std::printf("bebé, corre:       "); in.overEncumbered = false; in.toddler = true; settle(in);
+    // Lo que avanza la propia animación en cada dirección: el juego la pone al ritmo de la de ir hacia delante, así que
+    // hacia atrás y de lado se va en proporción a esto
+    std::printf("avance de las animaciones (u/s): delante, atrás, izquierda, derecha\n");
+    const auto way = [&](const std::string& dir, const std::string& name) {
+        float v[4] = {0, 0, 0, 0};
+        const char* const w[4] = {"forward", "backward", "left", "right"};
+        for (int i = 0; i < 4; ++i) {
+            std::vector<uint8_t> bytes;
+            KfAnim a;
+            if (gd.read("meshes\\characters\\" + dir + name + w[i] + ".kf", bytes) && loadKf(bytes.data(), bytes.size(), a, nullptr)) v[i] = rootSpeed(a);
+        }
+        if (v[0] > 0)
+            std::printf("  %-26s %-14s %4.0f %4.0f %4.0f %4.0f   (x%.2f x%.2f x%.2f)\n", dir.c_str(), name.c_str(), v[0], v[1], v[2], v[3],
+                        v[1] / v[0], v[2] / v[0], v[3] / v[0]);
+    };
+    for (const char* d : {"_male\\locomotion\\male\\", "_male\\locomotion\\female\\", "_male\\locomotion\\", "_male\\", "_1stperson\\locomotion\\", "_1stperson\\"})
+        for (const char* n : {"mt", "mtfast", "h2h", "h2hfast", "1hm", "1hmfast", "2hm", "2hmfast", "1hp", "1hpfast", "2hr", "2hrfast", "2ha", "2hafast", "2hh", "2hhfast",
+                              "2hl", "2hlfast", "sneakmt", "sneakmtfast", "sneak1hp", "sneak1hpfast", "sneak2hr", "sneak2hrfast", "sneak2hh", "sneak2hhfast", "swimmt", "swimmtfast"}) way(d, n);
     int bad = 0;
     auto check = [&bad](const char* what, bool ok) {
         bad += !ok;
         std::printf("  %s %s\n", ok ? "bien:" : "MAL: ", what);
     };
+    {
+        // Lo que se lleva puesto: jugador (desde el inventario, con la colisión del stick) y personaje, contra la cuenta
+        // del original hecha aparte, en double y con los números a mano
+        ItemDb items(esm);
+        CombatWorld combat(esm, gd);
+        struct Kit { const char* name; std::vector<const char*> wear; const char* weapon; };
+        const Kit kits[] = {{"sin nada", {}, nullptr},
+                            {"traje del Refugio y pistola 10 mm", {"VaultSuit101"}, "Weap10mmPistol"},
+                            {"armadura combate, casco y fusil", {"ArmorCombat", "ArmorCombatHelmet"}, "WeapAssaultRifle"},
+                            {"servoarmadura, casco y minigun", {"ArmorPower", "ArmorPowerHelmet"}, "WeapMinigun"}};
+        bool same = true, npc = true, runs = true, reads = true;
+        std::printf("m/s con lo puesto (antes, el jugador: 1,10 andando, 4,40 corriendo, 0,63 y 2,51 agachado)\n");
+        for (const Kit& k : kits)
+            for (bool out : {true, false}) {
+                Inventory inv;
+                double weight = 0;
+                std::vector<const char*> all = k.wear;
+                if (k.weapon) all.push_back(k.weapon);
+                for (const char* n : all) {
+                    const Record* r = esm.byEditorId(n);
+                    const ItemInfo* it = r ? items.item(r->formId) : nullptr;
+                    if (!it) { std::printf("  no está %s\n", n); reads = false; continue; }
+                    inv.equip(items, it->form);
+                    weight += it->weight;
+                }
+                reads = reads && std::fabs(inv.equippedWeight(items) - weight) < 0.01;
+                PlayerMoveInput t;
+                t.dt = 1.0f / 72, t.stick = 1, t.load = {inv.equippedWeight(items), out};
+                double got[4];
+                for (int i = 0; i < 4; ++i) {
+                    t.run = i & 1, t.sneaking = i & 2;
+                    PlayerMove m;
+                    m.settings = pm.settings;
+                    float v = 0;
+                    for (int f = 0; f < 72; ++f) v = m.update(t);
+                    runs = runs && m.running() == t.run && std::fabs(m.runBlend() - (t.run ? 1.0f : 0.0f)) < 0.01f;
+                    const double level = std::min(weight, 150.0);
+                    double want = out ? 77.0 * (1 - level / 150 * 0.4) : 77.0 * 1.1 * (1 - level / 150 * 0.3);
+                    want *= (t.run ? 4 : 1) * (t.sneaking ? 0.57 : 1);
+                    same = same && std::fabs(v - want) < 0.05;
+                    got[i] = v / 70;
+                }
+                Combatant c;
+                c.scale = 1, c.speedMult = 1, c.hasWeapon = k.weapon != nullptr, c.weaponOut = out;
+                if (k.weapon) c.weapon.weight = items.item(esm.byEditorId(k.weapon)->formId)->weight;
+                c.armorWeight = float(weight) - (c.hasWeapon ? c.weapon.weight : 0);
+                npc = npc && std::fabs(combat.runSpeed(c) / 70 - got[1]) < 0.001;
+                std::printf("  %-34s %5.1f lb, arma %-8s andando %.2f, corriendo %.2f, agachado %.2f y %.2f\n", k.name, weight,
+                            out ? "sacada" : "guardada", got[0], got[1], got[2], got[3]);
+            }
+        check("los objetos están y su peso sale del inventario", reads);
+        check("el jugador va como la cuenta del original", same);
+        check("un personaje con lo mismo corre igual que el jugador", npc);
+        check("con mucho peso, correr sigue contando como correr", runs);
+        PlayerMoveSettings s = pm.settings;
+        check("más de 150 lb ya no frena más", s.walkSpeed(100, 0, {150, true}, 0) == s.walkSpeed(100, 0, {900, true}, 0));
+        if (const Record* p = esm.byEditorId("Weap10mmPistol"), *g = esm.byEditorId("WeapGrenadeFrag"); p && g) {
+            Inventory inv;
+            inv.add(p->formId, 3);
+            inv.equip(items, p->formId);
+            const float one = items.item(p->formId)->weight, three = inv.equippedWeight(items);
+            inv.unequip(items, p->formId);
+            const float none = inv.equippedWeight(items);
+            inv.add(g->formId, 5);
+            inv.equip(items, g->formId);
+            check("tres pistolas iguales pesan las tres; quitada, nada; de cinco granadas, una",
+                  std::fabs(three - 3 * one) < 0.01f && none == 0 && std::fabs(inv.equippedWeight(items) - items.item(g->formId)->weight) < 0.01f);
+        }
+    }
     {
         // El stick recorrido despacio: corriendo nunca se va más lento que andando ni hay saltos de velocidad
         const float dt = 1.0f / 72;

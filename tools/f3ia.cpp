@@ -8,7 +8,7 @@
 //   --lejos N       a cuántas unidades se pone (1400)
 //   --arma EDID     el enemigo lleva esa arma
 //   --armas         qué arma elige cada persona de la zona, y cuál es la primera de su inventario
-//   --velocidades   a cuánto corre cada criatura de la zona y de dónde sale: lo que avanza su animación, la escala con la
+//   --velocidades   a cuánto corre cada persona (lo que pesa lo puesto, con el arma guardada y sacada) y cada criatura de la zona y de dónde sale: lo que avanza su animación, la escala con la
 //                   que se pinta (BNAM de la criatura por XSCL de la referencia) y la que traiga su esqueleto
 //   --da EDID       a los 5 s se le da esa arma (con munición) al enemigo
 //   --colina        un enemigo quieto tras una colina y luego el mismo a la vista, a la misma distancia (--lejos): cuánto
@@ -299,7 +299,15 @@ int iaCommand(int argc, char** argv) {
         }
     if (speeds) {
         for (const Combatant& c : combat.combatants()) {
-            if (!c.creature || !c.anims) continue;
+            if (!c.creature) {
+                Combatant drawn = c;  // con el arma sacada, como va peleando
+                drawn.weaponOut = c.hasWeapon;
+                const float v = combat.runSpeed(c), d = combat.runSpeed(drawn);
+                std::printf("  %-30s ropa %5.1f lb, arma %4.1f lb, escala %.2f, SpeedMult %3.0f -> %4.0f u/s = %.2f m/s; con el arma %4.0f = %.2f\n",
+                            c.edid.c_str(), c.armorWeight, c.hasWeapon ? c.weapon.weight : 0.0f, c.scale, c.speedMult * 100, v, v / 70, d, d / 70);
+                continue;
+            }
+            if (!c.anims) continue;
             const Placement& p = c.scene->placements[size_t(c.placement)];
             const int ri = c.scene->modelRig[size_t(p.model)];
             float bone = 1;  // escala de los nodos por encima de Bip01, que también estiraría el avance

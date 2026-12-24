@@ -598,6 +598,7 @@ bool CharacterSystem::takeBodyDirty() {
 }
 
 std::vector<uint32_t> CharacterSystem::playerOutfit() { return inventory(kPlayerRef).equippedArmor(items_); }
+float CharacterSystem::playerEquippedWeight() { return inventory(kPlayerRef).equippedWeight(items_); }
 uint32_t CharacterSystem::playerWeapon() { return inventory(kPlayerRef).equippedWeapon(items_); }
 
 }  // namespace f3

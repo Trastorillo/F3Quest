@@ -11,6 +11,24 @@ void PlayerMoveSettings::read(const std::function<double(const std::string&, dou
     sneakMult = float(gmst("fMoveSneakMult", d.sneakMult));
     oneLeg = float(gmst("fMoveOneCrippledLegSpeedMult", d.oneLeg));
     twoLegs = float(gmst("fMoveTwoCrippledLegsSpeedMult", d.twoLegs));
+    weightMin = float(gmst("fMoveWeightMin", d.weightMin));
+    weightMax = float(gmst("fMoveWeightMax", d.weightMax));
+    drawnDrag = float(gmst("fMoveEncumEffect", d.drawnDrag));
+    stowedDrag = float(gmst("fMoveEncumEffectNoWea", d.stowedDrag));
+    stowedMult = float(gmst("fMoveNoWeaponMult", d.stowedMult));
+}
+
+float PlayerMoveSettings::walkSpeed(float speedMult, int crippledLegs, const MoveLoad& load, float sneak) const {
+    float v = base * speedMult / 100;
+    if (crippledLegs == 1) v *= oneLeg;
+    else if (crippledLegs >= 2) v *= twoLegs;
+    // Así lo hace el juego: el mínimo se suma al peso en vez de restarse (de serie es 0 y da igual)
+    const float range = weightMax - weightMin;
+    const float laden = range > 0 ? (weightMin + std::min(load.weight, weightMax)) / range : 0.0f;
+    v *= 1 - laden * (load.weaponOut ? drawnDrag : stowedDrag);
+    if (!load.weaponOut) v *= stowedMult;
+    v *= 1 + (sneakMult - 1) * sneak;
+    return std::max(v, 0.0f);
 }
 
 void PlayerMove::stop() {
@@ -40,11 +58,7 @@ float PlayerMove::update(const PlayerMoveInput& in) {
                                                                : std::clamp((pace - 1) / (settings.runMult - 1), 0.0f, 1.0f);
     if (in.toddler) return kToddlerSpeed * stick;
     if (in.swimming) return kSwimSpeed * stick;
-    float speed = settings.base * std::max(0.0f, in.speedMult) / 100.0f;
-    if (in.crippledLegs == 1) speed *= settings.oneLeg;
-    else if (in.crippledLegs >= 2) speed *= settings.twoLegs;
-    speed *= 1 + (settings.sneakMult - 1) * sneak_;
-    return speed * pace;
+    return settings.walkSpeed(in.speedMult, in.crippledLegs, in.load, sneak_) * pace;
 }
 
 }  // namespace f3

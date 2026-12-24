@@ -1,7 +1,6 @@
 // A qué velocidad corren los personajes en combate (CombatWorld::runSpeed).
-//   - Personas: la misma cuenta que el jugador (player_move.h: fMoveBaseSpeed, SpeedMult, piernas tullidas y
-//     fMoveRunMult), menos lo que frena el peso de lo que llevan puesto y del arma. Con el arma guardada frena menos y
-//     se va algo más deprisa.
+//   - Personas: la misma cuenta que el jugador (PlayerMoveSettings::walkSpeed), también con lo que frena el peso de lo
+//     que llevan puesto y del arma.
 //   - Criaturas: lo que avanza su propia animación de correr, por SpeedMult.
 #include <algorithm>
 
@@ -11,28 +10,23 @@
 
 namespace f3 {
 
-namespace {
-// Estos GMST no vienen en Fallout3.esm: son los valores que el programa trae de serie (documentación del GECK)
-constexpr float kWeightRange = 150;   // fMoveWeightMax - fMoveWeightMin
-constexpr float kEncumDrawn = 0.4f;   // fMoveEncumEffect
-constexpr float kEncumStowed = 0.3f;  // fMoveEncumEffectNoWea
-constexpr float kStowedMult = 1.1f;   // fMoveNoWeaponMult
-}  // namespace
-
 float CombatWorld::runSpeed(const Combatant& a) const {
     PlayerMoveSettings g;
     if (query) g.read([this](const std::string& n, double d) { return query->gameSetting(n, d); });
-    const int legs = int(a.crippled(kPartLeftLeg)) + int(a.crippled(kPartRightLeg));
-    float mult = a.speedMult * (legs == 0 ? 1.0f : legs == 1 ? g.oneLeg : g.twoLegs);
+    const bool real = query && query->isActor(a.ref);
+    int legs = int(a.crippled(kPartLeftLeg)) + int(a.crippled(kPartRightLeg));
+    if (real && query->actorValue(a.ref, av::IgnoreCrippledLimbs) > 0) legs = 0;
+    float mult = a.speedMult;
     // SpeedMult de los guiones y los efectos (100 si nadie lo toca; el de la ficha ya está en speedMult)
-    if (query && query->isActor(a.ref)) mult *= std::clamp(float(query->actorValue(a.ref, av::SpeedMult)) / 100, 0.0f, 5.0f);
+    if (real) mult *= std::clamp(float(query->actorValue(a.ref, av::SpeedMult)) / 100, 0.0f, 5.0f);
     if (a.creature) {
         const float own = a.anims ? std::max(a.anims->runSpeed, a.anims->walkSpeed) : 0;
-        return (own > 10 ? own : 240.0f) * mult * a.scale;
+        return (own > 10 ? own : 240.0f) * mult * (legs == 0 ? 1.0f : legs == 1 ? g.oneLeg : g.twoLegs) * a.scale;
     }
-    const float weight = a.armorWeight + (a.hasWeapon ? a.weapon.weight : 0);
-    const float drag = 1 - std::min(weight / kWeightRange, 1.0f) * (a.weaponOut ? kEncumDrawn : kEncumStowed);
-    return g.base * g.runMult * mult * drag * (a.weaponOut ? 1.0f : kStowedMult) * a.scale;
+    // Cuentan todas las armas iguales que lleve, como en Inventory::equippedWeight
+    const int copies = a.hasWeapon && !a.weapon.thrown() && actors ? std::max(1, actors->itemCount(a.ref, a.weapon.formId)) : 1;
+    const MoveLoad load{a.armorWeight + (a.hasWeapon ? a.weapon.weight * float(copies) : 0), a.weaponOut};
+    return g.runSpeed(mult * 100, legs, load, 0) * a.scale;
 }
 
 }  // namespace f3

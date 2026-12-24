@@ -6,6 +6,7 @@
 #include "world/esm_text.h"
 #include "world/leveled.h"
 #include "world/player_stats.h"
+#include "world/weapon.h"
 
 namespace f3 {
 namespace {
@@ -74,6 +75,7 @@ const ItemInfo* ItemDb::item(uint32_t form) {
             if (in.noteType == 3 && s.size == 4) in.noteTopic = rd32(s.data);
             else in.text = cp1252ToUtf8(s.data, s.size);
         } else if (s.type == fourcc("SNAM") && t == fourcc("NOTE") && s.size >= 4) in.noteSpeaker = rd32(s.data);
+        else if (s.type == fourcc("DNAM") && s.size >= 4 && t == fourcc("WEAP")) in.thrown = rd32(s.data) == kAnimGrenadeThrow;
         else if (s.type == fourcc("DNAM") && s.size >= 2 && t == fourcc("ARMO")) in.dr = float(int16_t(rd16(s.data))) / 100;
         else if (s.type == fourcc("DATA")) {
             if (t == fourcc("WEAP") && s.size >= 15) {
@@ -302,6 +304,14 @@ float Inventory::weight(ItemDb& db) const {
     float w = 0;
     for (const InvEntry& e : items_)
         if (const ItemInfo* in = db.item(e.form)) w += in->weight * float(e.count);
+    return w;
+}
+
+float Inventory::equippedWeight(ItemDb& db) const {
+    float w = 0;
+    for (const InvEntry& e : items_)
+        if (e.equipped)
+            if (const ItemInfo* in = db.item(e.form)) w += in->weight * float(in->thrown ? 1 : e.count);
     return w;
 }
 
