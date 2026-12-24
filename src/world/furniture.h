@@ -32,6 +32,10 @@ struct SeatSpot {
 // Marcas del modelo de un mueble, en su orden. false: no tiene, y no se puede usar.
 bool furnitureMarks(const EsmFile& esm, const GameData& data, uint32_t base, std::vector<FurnitureMarker>& out);
 
+// Lo que dura un PlayGroup en el modelo de una base (en bucle, sin fin), o < 0 si no lo trae. Para las herramientas,
+// que no montan las celdas; en las gafas lo dice DoorAnimator.
+float modelGroupTime(const EsmFile& esm, const GameData& data, uint32_t base, int group);
+
 // Los sitios que el mueble tiene puestos (MNAM), en sus ejes
 std::vector<SeatSpot> seatSpots(const EsmFile& esm, uint32_t base, const std::vector<FurnitureMarker>& marks);
 

@@ -104,7 +104,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         }},
         {"IsActor", FN(k.T && k.T->actor)},
         // Con un grupo, solo si es ese el que se mueve; sin él, cualquiera
-        {"IsAnimPlaying", FN(k.w.animUntil_.count(k.t) && k.w.animUntil_[k.t] > k.w.time_ &&
+        {"IsAnimPlaying", FN(k.T && k.w.here(*k.T) && k.w.animUntil_.count(k.t) && k.w.animUntil_[k.t] > k.w.time_ &&
                              (k.c.args.empty() || k.w.animPlays_[k.t] == int(k.num(0))))},
         {"IsIdlePlaying", FN(k.w.animUntil_.count(k.t) && k.w.animUntil_[k.t] > k.w.time_)},
         {"IsLastIdlePlayed", FN(k.w.lastIdle_.count(k.t) && k.w.lastIdle_[k.t] == k.w.name(k.form(0)))},

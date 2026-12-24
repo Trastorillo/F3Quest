@@ -24,6 +24,7 @@
 #include "script/opcodes.h"
 #include "world/character.h"
 #include "world/furniture.h"
+#include "world/idle.h"
 #include "world/game_world.h"
 #include "world/player_stats.h"
 
@@ -37,8 +38,24 @@ using Words = std::vector<std::string>;
 struct View : GameView {
     const EsmFile& esm;
     const GameData& data;
-    View(const EsmFile& e, const GameData& d) : esm(e), data(d) {}
+    View(const EsmFile& e, const GameData& d) : esm(e), data(d) { idles.init(&esm, &data); }
     bool furnitureMarks(uint32_t base, std::vector<FurnitureMarker>& out) override { return f3::furnitureMarks(esm, data, base, out); }
+    // Lo que tardan los PlayGroup, como en las gafas: hay guiones que esperan a que acaben
+    GameWorld* world = nullptr;
+    std::map<std::pair<uint32_t, int>, float> groups;
+    float animGroup(uint32_t ref, int group, float) override {
+        const uint32_t base = world ? world->baseOf(ref) : 0;
+        auto [it, first] = groups.try_emplace({base, group}, -1.0f);
+        if (first && base) it->second = modelGroupTime(esm, data, base, group);
+        return it->second;
+    }
+    // Y las de los personajes: sentarse, los gestos
+    IdlePlayer idles;
+    double now = 0;
+    float playAnim(uint32_t ref, const std::string& a) override { return idles.play(ref, a, now); }
+    float sit(uint32_t ref, SitPhase phase, const SeatClips& c) override {
+        return ref == P ? 0 : idles.sit(ref, phase, c, now);
+    }
     bool quiet = true;
     std::vector<uint32_t> spoken;
     std::vector<std::string> lines;
@@ -189,6 +206,7 @@ int recorridosCommand(int argc, char** argv) {
         View view(esm, data);
         view.quiet = !verbose;
         GameWorld world(esm, db, view);
+        view.world = &world;
         world.alwaysPersuade = true;
         CharacterSystem cs(esm);
         if (!cs.load(&err)) return 1;
@@ -204,6 +222,7 @@ int recorridosCommand(int argc, char** argv) {
         uint32_t keep = 0;         // la conversación con este no se cierra sola
         auto step = [&] {
             world.cellReady(true);
+            view.now += 0.05;
             world.tick(0.05f);
             cs.tick(0.05f);
             if (world.hookMenuOpen() && cs.menus().open()) cs.closeMenu();
@@ -462,13 +481,17 @@ int recorridosCommand(int argc, char** argv) {
             else if (k == "inactivo") { if (!run(20, [&] { return !world.enabled(id); })) why = "sigue activado"; }
             else if (k == "muerto") { if (!run(20, [&] { return world.isDead(id); })) why = "vive"; }
             else if (k == "vivo") { if (world.isDead(id)) why = "está muerto"; }
-            else if (k == "abierta") { if (world.doorLocked(id)) why = "sigue cerrada con llave"; }
+            else if (k == "abierta") { if (world.doorLocked(id) && call("GetOpenState", id, {}) != 1) why = "sigue cerrada con llave"; }
             else if (k == "cerrada") { if (!world.doorLocked(id)) why = "no está cerrada"; }
             else if (k == "aqui") { if (!run(60, [&] { return world.sameSpaceAsPlayer(id); })) why = "está en " + N(world.refCell(id)); }
             else if (k == "karma") { const double d = world.actorValue(P, av::Karma) - karma0; if (d != num(1, 0)) why = "ha cambiado " + std::to_string(int(d)); }
             else if (k == "xp") { const double d = world.actorValue(P, av::XP) - xp0; if (d < num(1, 0)) why = "ha ganado " + std::to_string(int(d)); }
             else if (k == "chapas") { const int d = caps() - caps0; if (d != int(num(1, 0))) why = "ha ganado " + std::to_string(d); }
-            else if (k == "fn") call(arg(1), F(arg(2)), Words(w.begin() + std::min<size_t>(3, w.size()), w.end())), run(1);  // fn Funcion sobre quién (o -) argumentos
+            else if (k == "fn") {
+                const double v = call(arg(1), F(arg(2)), Words(w.begin() + std::min<size_t>(3, w.size()), w.end()));
+                if (!view.quiet) std::printf("      = %g\n", v);
+                run(1);
+            }  // fn Funcion sobre quién (o -) argumentos
             else why = "paso desconocido";
             // En mitad de una charla no se guarda, como en el juego: salir de ella sería contestar algo que la ruta no ha elegido
             if (saving && why.empty() && !world.conversationWith() && run(20, [&] { return world.canSave() || world.conversationWith(); }) &&

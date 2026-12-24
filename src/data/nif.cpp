@@ -1064,9 +1064,10 @@ void parseSequence(const uint8_t* data, const Header& h, uint32_t b, KfAnim& ani
         float w = r.f32();
         (void)w;
         r.i32();
-        r.u32();
+        const uint32_t cycle = r.u32();
         r.f32();
         float st = r.f32(), en = r.f32();
+        if (!r.bad && cycle < 3) anim.cycle = int(cycle);
         if (!r.bad && en > st) {
             anim.duration = en - st;
             anim.start = st;
@@ -1152,17 +1153,26 @@ bool loadNifSequences(const uint8_t* data, size_t size, NifSequences& out, std::
         NifSequence s;
         parseSequence(data, h, b, s.anim, &s.name);
         if (!s.anim.tracks.empty()) out.sequences.push_back(std::move(s));
+        else if (s.anim.duration > 0) out.still.push_back(std::move(s));
     }
     return true;
 }
 
-const NifSequence* NifSequences::find(const std::string& name) const {
-    for (const NifSequence& s : sequences)
+namespace {
+const NifSequence* namedSequence(const std::vector<NifSequence>& list, const std::string& name) {
+    for (const NifSequence& s : list)
         if (s.name.size() == name.size() &&
             std::equal(s.name.begin(), s.name.end(), name.begin(),
                        [](char a, char b) { return std::tolower(uint8_t(a)) == std::tolower(uint8_t(b)); }))
             return &s;
     return nullptr;
+}
+}  // namespace
+
+const NifSequence* NifSequences::find(const std::string& name) const { return namedSequence(sequences, name); }
+const NifSequence* NifSequences::findAny(const std::string& name) const {
+    const NifSequence* s = find(name);
+    return s ? s : namedSequence(still, name);
 }
 
 void sampleKfTrack(const KfTrack& tr, float t, KfKey& k) {

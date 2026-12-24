@@ -999,6 +999,13 @@ public:
         std::printf("[%6.2f]   anima %s: %s (%.1f s)%s\n", t, formName(esm_, ref).c_str(), a.c_str(), d, d < 0 ? " SIN FICHERO" : "");
         return d;
     }
+    std::map<std::pair<uint32_t, int>, float> groups_;
+    float animGroup(uint32_t ref, int group, float) override {
+        const uint32_t base = world ? world->baseOf(ref) : 0;
+        auto [it, first] = groups_.try_emplace({base, group}, -1.0f);
+        if (first && base) it->second = modelGroupTime(esm_, meshes_, base, group);
+        return it->second;
+    }
     bool furnitureMarks(uint32_t base, std::vector<FurnitureMarker>& out) override {
         return f3::furnitureMarks(esm_, meshes_, base, out);
     }

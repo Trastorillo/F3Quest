@@ -633,6 +633,7 @@ private:
     struct SeatIdle {  // nodo del árbol IDLE de los muebles
         uint32_t id = 0;
         std::string kf;  // vacío: solo agrupa
+        bool endless = false;  // se repite hasta que se quite
         std::vector<std::vector<Condition>> groups;  // cada grupo, sus condiciones unidas por OR
         std::vector<size_t> kids;
     };
@@ -641,6 +642,7 @@ private:
     SeatAsk seatAsk_;  // por quién se pregunta al árbol, como si ya estuviera en ese estado
     std::map<uint32_t, std::vector<SeatSpot>> spots_;  // por base
     std::map<uint32_t, std::string> lateIdle_;  // gesto de paquete para cuando acabe de sentarse o levantarse
+    std::map<uint32_t, double> enterUntil_;  // en una marca de hacer algo de pie: hasta cuándo dura su primer gesto
     std::map<uint32_t, double> gestureAt_;  // sentado: cuándo empezó su último gesto
     std::map<uint32_t, double> settled_;  // ya estaban en la celda al entrar el jugador (y cuándo): aparecen en su asiento
     std::map<std::pair<uint32_t, uint32_t>, double> noWay_;  // (quién, mueble) al que no hay camino, hasta cuándo
@@ -891,9 +893,11 @@ private:
     std::unordered_map<uint32_t, double> animUntil_;
     std::unordered_map<uint32_t, int> animPlays_;  // y qué grupo es (2: un gesto, SpecialIdle)
     std::unordered_map<uint32_t, std::string> lastIdle_;    // el último gesto de cada uno (IsLastIdlePlayed)
-    // PlayGroup pedidos cuando la vista aún no tenía montado el objeto: grupo y cuándo empezó. Se le piden otra vez al
-    // montarlo (syncView). El portón de Megatón, abierto, lo pide su OnLoad nada más volver al Yermo.
-    std::unordered_map<uint32_t, std::pair<int, double>> lateGroups_;
+    // El último PlayGroup de cada objeto y cuándo empezó: se le pide otra vez a la vista al montarlo (syncView), si
+    // aún no lo tenía o se ha vuelto a la celda, y se guarda en la partida (sección ANIM). El portón de Megatón,
+    // abierto, lo pide su OnLoad nada más volver al Yermo.
+    std::map<uint32_t, std::pair<int, double>> animGroups_;
+    void showGroup(uint32_t id);  // se lo pide a la vista y apunta hasta cuándo dura
     bool sneaking_ = false;
     // Vídeos pedidos mientras suena otro (el final los encadena todos de golpe), y salir al acabarlos
     std::vector<std::string> videoQueue_;

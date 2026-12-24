@@ -182,6 +182,7 @@ ruta MS03 la guía entera, con los extras
  fn SetAV jugador 54 650
  es MS03.MS03a2 3 60
  hablar MoiraBrownREF SetStage_MS03_24
+ esperar 5
  ir MoiraBrownREF
  hecha MS03 25 60
  hablar MoiraBrownREF MS03TaskAccept3

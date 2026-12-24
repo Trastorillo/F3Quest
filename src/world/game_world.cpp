@@ -529,6 +529,15 @@ void GameWorld::enterCell(uint32_t cell) {
     }
 }
 
+void GameWorld::showGroup(uint32_t id) {
+    auto g = animGroups_.find(id);
+    if (g == animGroups_.end()) return;
+    const auto [group, from] = g->second;
+    const float d = view_.animGroup(id, group, float(time_ - from));
+    animUntil_[id] = from + (d < 0 ? 3.0 : double(d));  // hay guiones que esperan a que acabe
+    animPlays_[id] = group;
+}
+
 // La vista monta la celda con lo que dice el ESM: aquí se le cuenta lo que ha cambiado en la partida
 void GameWorld::syncView(const std::vector<uint32_t>& refs) {
     for (uint32_t id : refs) {
@@ -557,9 +566,7 @@ void GameWorld::syncView(const std::vector<uint32_t>& refs) {
             if (const int look = d.lookAt(h->second)) view_.setLook(id, look, 1e6f);
             if (at >= 0) hooks_.combat->objectStage(id, s.pos, d.stages[size_t(at)].number, 0, 0), burning_.emplace(id, 0u);
         }
-        if (auto g = lateGroups_.find(id); g != lateGroups_.end() &&
-            view_.animGroup(id, g->second.first, float(time_ - g->second.second)) >= 0)
-            lateGroups_.erase(id);
+        showGroup(id);
         if (s.actor && s.sittingOn)  // ya estaba sentado: no se le ve sentarse
             if (const int type = furnitureMarker(id); type && type <= 20)
                 view_.sit(id, s.sitStep == kStanding ? SitPhase::kExit : SitPhase::kSeated, seatClips(id, baseOf(s.sittingOn), type));
@@ -1742,6 +1749,7 @@ void GameWorld::setOpen(uint32_t id, bool open) {
     RefState* s = ref(id);
     if (!s || s->open == open) return;
     s->open = open;
+    animGroups_.erase(id);
     if (trade && !visiting_ && !s->teleport && s->baseType == fourcc("DOOR")) trade->doorChanged(id, open);
     log("  " + name(id) + (open ? " se abre" : " se cierra"));
     if (here(*s)) view_.setOpenState(id, open, false);
@@ -3839,12 +3847,7 @@ double GameWorld::call(const ScriptCall& c) {
     }
     if (f == "PlayGroup") {
         if (T) {
-            const int group = int(argNum(c, 0));
-            float d = here(*T) ? view_.animGroup(t, group, 0) : 0;
-            if (d < 0) lateGroups_[t] = {group, time_};
-            else lateGroups_.erase(t);
-            animUntil_[t] = time_ + (d < 0 ? 3.0f : d);
-            animPlays_[t] = group;
+            if (here(*T)) animGroups_[t] = {int(argNum(c, 0)), time_}, showGroup(t);
         }
         return 0;
     }
