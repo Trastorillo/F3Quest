@@ -95,6 +95,7 @@ public:
     bool hasNote(uint32_t note) override;
     void save(SaveWriter& w) override;  // src/world/savegame.cpp
     bool load(SaveReader& r) override;
+    bool loadVisit(SaveReader& theirs, SaveReader& mine) override;
 
     // ---- MenuHooks: kSpecialBook (arg: puntos en total; 0 = los de SetSPECIALPoints o 40), kTagSkills (arg:
     // cuántas; 0 = las de SetTagSkills o 3), kPipboy. kName: false (sigue el cartel del mundo).
@@ -130,6 +131,10 @@ public:
         // Baliza de ayuda del cooperativo (help_signal.h): si está puesta, ponerla o quitarla, y buscar las de los amigos
         std::function<bool()> beaconOn, searching;
         std::function<void()> toggleBeacon, detectBeacons;
+        // Viajar a la partida del amigo (WorldServices::FriendMark::id), si se está con él, y volver cada uno a la suya
+        std::function<void(uint32_t id)> travelTo;
+        std::function<bool()> together;
+        std::function<void()> goBack;
     } saves;
 
     // Palabras de los terminales: el texto de menus\falloutdict.txt (lo pone la vista) y las de un largo dado

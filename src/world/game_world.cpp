@@ -350,6 +350,7 @@ bool GameWorld::newGame(const std::string& cellEdid, const std::string& questEdi
         log("partida nueva: no está la celda " + cellEdid + " o la misión " + questEdid);
         return false;
     }
+    ++loads_;
     setCell(player(), cell->formId);
     enterCell(cell->formId);
     rt_.newGame();
@@ -434,8 +435,8 @@ void GameWorld::enterCell(uint32_t cell) {
         if (RefState* s = ref(id); s && !s->placed && !here(*s)) x_.cellLeft[s->homeCell] = daysPassed();
     if (moving) before.insert(hereRefs_.begin(), hereRefs_.end());
     if (x_.guestCell != cell) x_.guestCell = 0;  // ha salido: ya no es un encerrado
-    arriving_ = !restoring_;
-    settleArrivals(world ? world : cell);
+    arriving_ = !restoring_ && !visiting_;
+    if (!visiting_) settleArrivals(world ? world : cell);
     hereRefs_.clear();
     scripted_.clear();
     actors_.clear();
@@ -461,7 +462,7 @@ void GameWorld::enterCell(uint32_t cell) {
             if (r->type == fourcc("REFR") || r->type == fourcc("ACHR") || r->type == fourcc("ACRE")) add(ref(r->formId));
     }
     // Los que a esta hora estarían en otra parte (o en otro punto) se van a su sitio antes de que se les vea
-    if (!restoring_ && !inCharGen_) {
+    if (!restoring_ && !inCharGen_ && !visiting_) {
         std::vector<uint32_t> fresh;
         for (uint32_t id : hereRefs_)
             if (!before.count(id)) fresh.push_back(id);
@@ -473,7 +474,7 @@ void GameWorld::enterCell(uint32_t cell) {
             v->erase(std::remove_if(v->begin(), v->end(), gone), v->end());
     }
     arriving_ = false;
-    if (oldLocks_ || (!restoring_ && !moving)) updateKeepers(true);
+    if (oldLocks_ || (!restoring_ && !moving && !visiting_)) updateKeepers(true);
     if (oldLocks_) freeTrappedPlayer();
     oldLocks_ = false;
     // Las que han llegado con MoveTo desde otra celda (o las de PlaceAtMe)
@@ -666,6 +667,7 @@ void GameWorld::runTalks(float dt, uint32_t only) {
 void GameWorld::tick(float dt) {
     time_ += dt;
     runRadio(dt);
+    if (visiting_) return tickVisit(dt);
     if (!heldMenus_.empty() && !menuOpen() && !hookMenu_ && !conversation_) {
         MessageBox m = heldMenus_.front();
         heldMenus_.erase(heldMenus_.begin());
@@ -748,6 +750,27 @@ void GameWorld::tick(float dt) {
         if (!s || !s->enabled || !here(*s) || menuOpen()) continue;
         rt_.runObjectScript(id, s->script, kBlockGameMode, 0, 0, dt);
     }
+}
+
+// De visita: el sitio donde se está, y nada más
+void GameWorld::tickVisit(float dt) {
+    if (menuOpen() || hookMenu_) return;
+    if (player().cell != enteredCell_ && cellReady_) enterCell(player().cell);
+    advanceHours(double(dt) * (scaleGlob_ ? rt_.getGlobal(scaleGlob_) : 30.0) / 3600.0);
+    if (cellReady_) hooks_.combat->tick(dt);
+}
+
+void GameWorld::visitMove(uint32_t space, const float pos[3], float yaw) {
+    const Record* r = esm_.byFormId(space);
+    if (!visiting_ || !r || (r->type != fourcc("WRLD") && r->type != fourcc("CELL"))) return;
+    RefState& p = player();
+    std::memcpy(p.pos, pos, sizeof(p.pos));
+    p.rot[2] = yaw;
+    if (r->type == fourcc("CELL")) setCell(p, space);
+    else p.world = space, p.cell = 0, fixPlayerCell();
+    if (!p.cell) return log("  visita: ahí no hay nada");
+    log("  visita: detrás del amigo, a " + cellName(p.cell));
+    view_.movePlayer(p.cell, cellName(p.cell), p.pos, yaw);
 }
 
 // ---------------------------------------------------------------- diálogo
@@ -1356,6 +1379,7 @@ bool GameWorld::hasActivate(uint32_t id) {
 bool GameWorld::activate(uint32_t id) {
     RefState* s = ref(id);
     if (!s || !s->enabled) return false;
+    if (visiting_) return true;  // no pasa nada: el mundo es de otro
     if (s->inaccessible || s->parentOnly) return true;  // no es cosa del jugador: no pasa nada
     const Because why(*this, "botón A");
     if (hasActivate(id) && !activating_.count(id)) {
@@ -1918,6 +1942,7 @@ uint32_t GameWorld::doorBetween(uint32_t start, uint32_t goal, const float from[
 }
 
 bool GameWorld::useTeleportDoor(uint32_t door) {
+    if (visiting_) return true;  // se va detrás del amigo
     RefState* s = ref(door);
     if (!s || !s->teleport || !s->enabled || s->inaccessible) return false;
     if (hasActivate(door) && !activating_.count(door)) {

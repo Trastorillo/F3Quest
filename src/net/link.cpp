@@ -27,6 +27,7 @@ bool Link::open(const Config& c, std::string* error) {
     wanted_ = true;
     helloAt_ = answerAt_ = poseAt_ = reopenAt_ = refuseAt_ = 0, refusedAt_ = -100;
     seq_ = 0, stats_ = {};
+    asking_ = false;
     if (!udp_.open(cfg_.port, error)) return false;
     state_ = State::kSearching;
     return true;
@@ -45,7 +46,8 @@ void Link::drop() {
     peer_ = 0;
     peerAt_ = {};
     track_.clear();
-    version_.clear();
+    version_.clear(), name_.clear();
+    forgetWorld();
     theirTime_ = 0, rtt_ = -1;
 }
 
@@ -55,7 +57,7 @@ void Link::send(const Address& to, const std::vector<uint8_t>& data) {
 
 Hello Link::about() const {
     Hello h;
-    h.role = cfg_.role, h.data = cfg_.data, h.heard = peer_, h.version = cfg_.version;
+    h.role = cfg_.role, h.data = cfg_.data, h.heard = peer_, h.version = cfg_.version, h.name = cfg_.name;
     return h;
 }
 
@@ -107,7 +109,7 @@ void Link::take(const Packet& k, const Address& from, double now) {
         }
         peerAt_ = from;
         heard_ = now;
-        version_ = k.hello.version;
+        version_ = k.hello.version, name_ = k.hello.name;
         if (k.hello.time) theirTime_ = k.hello.time, theirTimeAt_ = now;
         if (k.hello.echo) {
             const int32_t ms = int32_t(clockMs(now) - k.hello.echo - k.hello.held);
@@ -122,9 +124,81 @@ void Link::take(const Packet& k, const Address& from, double now) {
         drop();
         return;
     }
+    if (k.kind == Kind::kWant || k.kind == Kind::kWorld || k.kind == Kind::kPiece) return takeWorldPart(k, now);
     if (k.kind != Kind::kPose) return;
     heard_ = now;
     track_.add(k.seq, k.pose, now);
+}
+
+// ------------------------------------------------------------------ el mundo del anfitrión
+
+void Link::forgetWorld() {
+    asked_ = waiting_ = false;
+    worldOut_.clear(), worldIn_.clear(), pieces_.clear(), batchOf_.clear();
+    outId_ = inId_ = 0;
+    missing_ = 0;
+    wantAt_ = 0;
+}
+
+void Link::giveWorld(std::vector<uint8_t> bytes) {
+    if (!worldAsked() || bytes.empty() || bytes.size() > kMaxWorld) return;
+    worldOut_ = std::move(bytes);
+    std::random_device rd;
+    do outId_ = uint32_t(rd()); while (!outId_);
+    say("se da el mundo: " + std::to_string(worldOut_.size()) + " bytes");
+    send(peerAt_, packWorld(id_, outId_, uint32_t(worldOut_.size())));
+}
+
+bool Link::takeWorld(std::vector<uint8_t>& out) {
+    if (!asking_ || pieces_.empty() || missing_) return false;
+    out = std::move(worldIn_);
+    asking_ = false;
+    forgetWorld();
+    return true;
+}
+
+void Link::takeWorldPart(const Packet& k, double now) {
+    heard_ = now;
+    const WorldPart& p = k.world;
+    if (cfg_.role == Role::kHost) {
+        if (k.kind != Kind::kWant) return;
+        asked_ = true;
+        if (worldOut_.empty() || p.id != outId_) return send(peerAt_, packWorld(id_, outId_, uint32_t(worldOut_.size())));
+        for (uint16_t i : p.want)
+            if (const size_t at = size_t(i) * kPiece; at < worldOut_.size())
+                send(peerAt_, packPiece(id_, outId_, i, worldOut_.data() + at, std::min(kPiece, worldOut_.size() - at)));
+        return;
+    }
+    if (!asking_) return;
+    if (k.kind == Kind::kWorld) {
+        waiting_ = !p.id;
+        if (!p.id || p.id == inId_) return;
+        inId_ = p.id;
+        worldIn_.assign(p.size, 0);
+        pieces_.assign((p.size + kPiece - 1) / kPiece, false);
+        missing_ = pieces_.size();
+        batchOf_.clear();
+        wantAt_ = 0;
+        return;
+    }
+    if (k.kind != Kind::kPiece || !inId_ || p.id != inId_ || p.index >= pieces_.size() || pieces_[p.index]) return;
+    const size_t at = size_t(p.index) * kPiece;
+    if (p.bytes.size() != std::min(kPiece, worldIn_.size() - at)) return;
+    std::copy(p.bytes.begin(), p.bytes.end(), worldIn_.begin() + long(at));
+    pieces_[p.index] = true;
+    --missing_;
+}
+
+// En cada vuelta: si ha llegado todo lo último que se pidió, lo siguiente; si no, al rato, otra vez lo que falte
+void Link::wantWorld(double now) {
+    if (!asking_ || !peer_ || (inId_ && !missing_)) return;
+    const bool done = inId_ && std::all_of(batchOf_.begin(), batchOf_.end(), [&](uint16_t i) { return pieces_[i]; });
+    if (now < wantAt_ && !(done && !batchOf_.empty())) return;
+    batchOf_.clear();
+    for (size_t i = 0; i < pieces_.size() && batchOf_.size() < kMaxWant; ++i)
+        if (!pieces_[i]) batchOf_.push_back(uint16_t(i));
+    wantAt_ = now + (inId_ ? std::clamp(rtt_ * 0.002, 0.06, 0.4) : 0.25);
+    send(peerAt_, packWant(id_, inId_, batchOf_));
 }
 
 void Link::receive(double now) {
@@ -160,6 +234,7 @@ void Link::update(double now, const Pose* mine) {
     receive(now);
     if (!udp_.isOpen()) return;
     if (now >= helloAt_) helloAt_ = now + kHelloEvery, hello(now);
+    wantWorld(now);
     if (peer_ && mine && now >= poseAt_) {
         // A ritmo fijo, sin acumular retraso si hubo un parón
         poseAt_ += 1 / double(kPoseHz);

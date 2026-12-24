@@ -773,6 +773,7 @@ bool GameWorld::canWait(std::string* why) {
         if (why) *why = s;
         return false;
     };
+    if (visiting_) return no("You cannot do that in your friend's game");
     if ((menuOpen() && !hookMenu_) || conversation_) return no("You cannot do that right now");
     if (inCharGen_) return no("You cannot do that yet");
     for (uint32_t id : actors_)
@@ -792,6 +793,15 @@ bool GameWorld::canFastTravel(std::string* why) {
     };
     if (!x_.canTravel || !controls_) return no("You cannot fast travel right now");
     if (!player().world) return no("You cannot fast travel from inside");
+    return true;
+}
+
+// A la partida de un amigo se puede ir también desde un interior: no se anda, se cambia de partida
+bool GameWorld::canVisit(std::string* why) {
+    if (!canWait(why)) {
+        if (why && why->find("enemies") != std::string::npos) *why = "You cannot travel to your friend when enemies are nearby.";
+        return false;
+    }
     return true;
 }
 

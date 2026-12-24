@@ -7,6 +7,7 @@
 //                                   unas gafas de invitado vienen a su celda; con varias, cambia de una a otra cada 40 s
 //                                   (ip: solo a esa dirección, sin avisar a toda la red; -: a toda la red)
 //   red baliza ...                  la baliza de ayuda (f3baliza.cpp)
+//   red visita ...                  viajar a la partida del amigo (f3visita.cpp)
 //   red foto <Data> <salida>        cómo se ve al otro (salida_*.png), con la postura pasada por los paquetes
 //   red hueco <Data> <celda>...     dónde se aparta el segundo jugador al empezar en el mismo punto
 //   red coste <Data>                lo que cuesta posar al otro en cada fotograma
@@ -36,6 +37,7 @@ using namespace f3net;
 
 bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);
 int balizaCommand(int argc, char** argv);
+int visitaCommand(int argc, char** argv);
 
 namespace {
 
@@ -388,6 +390,70 @@ void testRefusals() {
     check(!opened, "una dirección mal escrita se dice: " + err);
 }
 
+// El mundo del anfitrión, a trozos, por una red que pierde, repite y retrasa paquetes: un puente entre los dos
+void testWorld() {
+    std::puts("Pasar el mundo");
+    for (const double loss : {0.0, 0.05, 0.25}) {
+        Link host, guest;
+        Udp in, out;  // in: a donde llama el invitado; out: con quien habla el anfitrión
+        Link::Config h, g;
+        h.role = Role::kHost, h.port = 0, h.broadcast = false, h.name = "Alice";
+        g.role = Role::kGuest, g.port = 0, g.broadcast = false, g.name = "Bob";
+        if (!host.open(h, nullptr) || !in.open(0, nullptr) || !out.open(0, nullptr)) return check(false, "no hay red");
+        g.address = "127.0.0.1:" + std::to_string(in.port());
+        if (!guest.open(g, nullptr)) return check(false, "no hay red");
+        Address toHost, toGuest;
+        Address::parse("127.0.0.1:" + std::to_string(host.port()), toHost);
+        std::mt19937 rng(5);
+        std::uniform_real_distribution<double> u(0, 1);
+        struct Fly { double at; bool up; std::vector<uint8_t> data; };
+        std::vector<Fly> fly;
+        std::vector<uint8_t> world(300000), got;
+        for (uint8_t& b : world) b = uint8_t(rng());
+        guest.askWorld();
+        bool waited = false, early = false;
+        double given = 0, done = 0, now = 100;
+        for (; now < 130 && !done; now += 0.014) {  // a 72 vueltas por segundo
+            host.update(now, nullptr), guest.update(now, nullptr);
+            waited = waited || guest.toldToWait();
+            early = early || (!given && guest.worldProgress() > 0);
+            if (!given && waited && now > 101.5 && host.worldAsked()) given = now, host.giveWorld(world);
+            if (guest.takeWorld(got)) done = now;
+            for (Udp* s : {&in, &out}) {
+                uint8_t buf[kMaxPacket + 1];
+                size_t n = 0;
+                Address from;
+                int e = 0;
+                for (Udp::Got r; (r = s->receive(buf, sizeof buf, n, from, &e)) != Udp::Got::kNothing && r != Udp::Got::kBroken;) {
+                    if (r == Udp::Got::kSkip) continue;
+                    if (s == &in) toGuest = from;
+                    for (int k = u(rng) < 0.05 ? 2 : 1; k > 0; --k)
+                        if (u(rng) >= loss) fly.push_back({now + 0.003 + 0.02 * u(rng) * u(rng), s == &in, {buf, buf + n}});
+                }
+            }
+            for (size_t i = 0; i < fly.size();) {
+                if (fly[i].at > now) { ++i; continue; }
+                if (fly[i].up) out.send(toHost, fly[i].data);
+                else in.send(toGuest, fly[i].data);
+                fly.erase(fly.begin() + long(i));
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        char line[200];
+        std::snprintf(line, sizeof line, "perdiendo el %.0f %%: 300 kB enteros en %.1f s", loss * 100, done - given);
+        check(done && got == world && waited && !early && done - given < 12 && guest.friendName() == "Alice" && host.friendName() == "Bob", line);
+        check(!host.worldAsked() && !guest.takeWorld(got), "se da una vez");
+    }
+    // Lo que no puede ser, se tira
+    const std::vector<uint8_t> bytes(kPiece, 7);
+    auto piece = packPiece(5, 9, 3, bytes.data(), bytes.size());
+    const bool whole = unpack(piece.data(), piece.size()).world.bytes == bytes;
+    piece.push_back(1);
+    check(whole && unpack(piece.data(), piece.size()).kind == Kind::kBad && unpack(piece.data(), 9).kind == Kind::kBad, "un trozo vuelve entero; más largo de la cuenta o cortado, no vale");
+    const auto huge = packWorld(5, 9, kMaxWorld + 1), empty = packWorld(5, 9, 0), later = packWorld(5, 0, 0);
+    check(unpack(huge.data(), huge.size()).kind == Kind::kBad && unpack(empty.data(), empty.size()).kind == Kind::kBad && unpack(later.data(), later.size()).kind == Kind::kWorld, "ni un mundo sin fin, ni uno vacío");
+}
+
 // Lo del amigo falso que no depende del papel
 struct Fake {
     Link link;
@@ -685,6 +751,7 @@ int redCommand(int argc, char** argv) {
         return 2;
     }
     if (mode == "baliza") return balizaCommand(argc, argv);
+    if (mode == "visita") return visitaCommand(argc, argv);
     if (mode == "foto" && argc > 4) return photos(argv[3], argv[4]);
     if (mode == "hueco" && argc > 4) return room(argv[3], argc - 4, argv + 4);
     if (mode == "coste" && argc > 3) return cost(argv[3]);
@@ -694,6 +761,7 @@ int redCommand(int argc, char** argv) {
     for (const Wifi& n : {Wifi{"wifi buena", 0.004, 0.01, 0, 0}, Wifi{"wifi regular", 0.01, 0.06, 0.03, 0.02}, Wifi{"wifi mala", 0.02, 0.12, 0.15, 0.05}}) testMotion(n);
     testLinks();
     testRefusals();
+    testWorld();
     std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
     return failures ? 1 : 0;
 }

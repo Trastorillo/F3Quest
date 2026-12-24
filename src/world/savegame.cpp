@@ -390,6 +390,24 @@ bool CharacterSystem::load(SaveReader& r) {
     return r.ok();
 }
 
+bool CharacterSystem::loadVisit(SaveReader& theirs, SaveReader& mine) {
+    if (!load(theirs)) return false;
+    std::map<uint32_t, Actor> all;
+    for (auto& [id, a] : actors_) all[id] = std::move(a);
+    if (!load(mine)) return false;
+    Actor me = std::move(actors_[kPlayerRef]);
+    actors_.clear();
+    for (auto& [id, a] : all) actors_[id] = std::move(a);
+    actors_[kPlayerRef] = std::move(me);
+    // Lo que hacía efecto sobre los de la otra partida no es de estos
+    auto other = [](const auto& e) { return e.ref != kPlayerRef; };
+    temps_.erase(std::remove_if(temps_.begin(), temps_.end(), other), temps_.end());
+    active_.erase(std::remove_if(active_.begin(), active_.end(), other), active_.end());
+    dirtyMagic_.clear();
+    for (const auto& [id, a] : actors_) dirtyMagic_.insert(id);
+    return true;
+}
+
 // ------------------------------------------------------------------ combate
 
 void CombatHooks::save(SaveWriter& w) { io(w, fighting_, fightTime_, dead_); }
@@ -575,7 +593,7 @@ void GameWorld::persist(A& a) {
 }
 
 bool GameWorld::canSave() const {
-    return !menuOpen() && waitingLines_.empty() && heldMenus_.empty() && !hookMenu_ && activating_.empty() && player().cell != 0;
+    return !visiting_ && !menuOpen() && waitingLines_.empty() && heldMenus_.empty() && !hookMenu_ && activating_.empty() && player().cell != 0;
 }
 
 SaveHeader GameWorld::saveHeader() const {
@@ -679,6 +697,10 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     if (head.esmRecords != uint32_t(esm_.records().size()))
         log("cargar: la partida se guardó con otro Fallout3.esm; lo que falte se ignora");
     // Como recién creado
+    ++loads_;
+    visiting_ = false;
+    rt_.setFrozen(false);
+    hooks_.combat->setFrozen(false);
     menu_ = MessageBox{};
     menu_.kind = MessageBox::kNotification;
     hookMenu_ = pipBoyOpen_ = false;
@@ -809,6 +831,73 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     nav().disabled = x_.navOff;
     imageOn_.clear();
     view_.loadCell(p.cell, cellName(p.cell), p.pos, p.rot[2]);
+    return true;
+}
+
+bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<uint8_t>& theirs, std::string* error) {
+    std::vector<SaveSection> own, his;
+    SaveHeader head;
+    if (!unpackSave(mine, own, error) || !readSaveHeader(theirs, head, error) || !unpackSave(theirs, his, error)) return false;
+    auto fail = [&](const char* s) {
+        if (error) *error = s;
+        return false;
+    };
+    // Los formID no dirían lo mismo
+    if (head.esmRecords != uint32_t(esm_.records().size())) return fail("la partida es de otros datos");
+    if (!esm_.byFormId(head.cell)) return fail("no hay esa celda");
+    auto part = [](const std::vector<SaveSection>& all, uint32_t tag) {
+        for (const SaveSection& s : all)
+            if (s.tag == tag) return s;
+        return SaveSection{};
+    };
+    auto face = [](const SaveSection& s) {
+        SaveReader r(s.data, s.size);
+        std::string t;
+        io(r, t);
+        return t;
+    };
+    const std::string name = playerName_;
+    const bool female = female_, toddler = toddler_, child = child_;
+    const float scale = scale_;
+    const uint32_t station = x_.station;
+    if (!loadGame(theirs, error)) {
+        loadGame(mine);
+        return false;
+    }
+    if (inCharGen_ || !player().cell) {
+        loadGame(mine);
+        return fail("todavía es un niño");
+    }
+    // El personaje es el propio
+    playerName_ = name;
+    female_ = female, toddler_ = toddler, child_ = child, scale_ = scale;
+    x_.station = station, x_.markerSpace = 0;
+    const SaveSection hisChar = part(his, kChar), ownChar = part(own, kChar);
+    SaveReader a(hisChar.data, hisChar.size), b(ownChar.data, ownChar.size);
+    a.version = hisChar.version, b.version = ownChar.version;
+    if (!hooks_.actors->loadVisit(a, b) || !FaceState::get().load(FaceState::visit(face(part(his, kFace)), face(part(own, kFace))))) {
+        loadGame(mine);
+        return fail("el personaje no se lee");
+    }
+    // Nadie a medias de una frase, ni el jugador en el asiento del amigo
+    talks_.clear(), paused_.clear(), heldMenus_.clear();
+    conversation_ = voiceRef_ = 0;
+    replayTalks_ = false;
+    seatPlayer_ = false;
+    RefState& p = player();
+    p.sittingOn = p.furnitureGoal = 0;
+    p.sitStep = {};
+    view_.sit(QuestRuntime::kPlayerRef, SitPhase::kNone, {});
+    controls_ = pipBoyControls_ = true;
+    visiting_ = true;
+    rt_.setFrozen(true);
+    hooks_.combat->setFrozen(true);
+    view_.playerScale(scale_, toddler_);
+    view_.playerSex(female_);
+    view_.playerAge(child_);
+    view_.playerYoung(FaceState::get().playerYoung());
+    view_.playerControls(controls_);
+    log("de visita en la partida de un amigo: " + head.place);
     return true;
 }
 

@@ -256,8 +256,10 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
         travel_ = 0;
         if (in == MenuInput::Back) return true;
         if (ok && row && row->id == place && w) {
+            const bool toFriend = row->kind == kRowFriend;
             cs_.closeMenu();
-            w->fastTravel(place);
+            if (toFriend) cs_.saves.travelTo(place);
+            else w->fastTravel(place);
             return true;
         }
     }
@@ -315,6 +317,12 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
                 return true;
             }
             if (!ok || !row || !w) return ok;
+            if (sub == kSubMap && row->kind == kRowFriend && cs_.saves.travelTo) {  // a su partida; la segunda pulsación lo confirma
+                std::string why;
+                if (!w->canVisit(&why)) cs_.tell(why);
+                else travel_ = row->id;
+                return true;
+            }
             if (sub == kSubLocal || row->kind != kRowPlace) {  // desde ahí se busca dónde poner el marcador
                 MenuScreen s;
                 build(s, nullptr);
@@ -461,6 +469,10 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
         case kRowBeacon:
             cs_.closeMenu();
             cs_.saves.toggleBeacon();
+            break;
+        case kRowBack:
+            cs_.closeMenu();
+            cs_.saves.goBack();
             break;
         case kRowDetect:
             cs_.closeMenu();
@@ -670,17 +682,20 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     const bool dead = kind_ == kDeath;
     s.title = dead ? "YOU ARE DEAD" : "PAUSED";
     if (!dead) ADD_ROW((MenuLine{"CONTINUE", ""}), (Row{kRowResume, 0, 0}));
-    if (!dead && cs_.saves.save) ADD_ROW((MenuLine{"SAVE GAME", ""}), (Row{kRowSave, 0, 0}));
-    if (!dead && world()) ADD_ROW((MenuLine{"WAIT...", world()->clock()}), (Row{kRowWait, 0, 0}));
+    // En la partida de un amigo no se guarda, ni se espera, ni se pide ayuda: se vuelve a la propia
+    const bool visiting = !dead && world() && world()->visitingFriend(), together = !dead && cs_.saves.together && cs_.saves.together();
+    if (!dead && !visiting && cs_.saves.save) ADD_ROW((MenuLine{"SAVE GAME", ""}), (Row{kRowSave, 0, 0}));
+    if (!dead && !visiting && world()) ADD_ROW((MenuLine{"WAIT...", world()->clock()}), (Row{kRowWait, 0, 0}));
     if (!dead && cs_.saves.toggleSeated)
         ADD_ROW((MenuLine{"PLAY", cs_.saves.seated && cs_.saves.seated() ? "SEATED" : "STANDING"}), (Row{kRowPosture, 0, 0}));
-    if (!dead && world() && cs_.saves.toggleBeacon)
+    if (together) ADD_ROW((MenuLine{help_text::kBack, ""}), (Row{kRowBack, 0, 0}));
+    if (!dead && !together && world() && cs_.saves.toggleBeacon)
         ADD_ROW((MenuLine{cs_.saves.beaconOn() ? help_text::kRemove : help_text::kSend, ""}), (Row{kRowBeacon, 0, 0}));
-    if (!dead && world() && cs_.saves.detectBeacons)
+    if (!dead && !together && world() && cs_.saves.detectBeacons)
         ADD_ROW((MenuLine{help_text::kDetect, cs_.saves.searching() ? help_text::kSearching : ""}), (Row{kRowDetect, 0, 0}));
     if (!dead && cs_.saves.settings) ADD_ROW((MenuLine{"SETTINGS", ""}), (Row{kRowSettings, 0, 0}));
     std::vector<std::pair<std::string, std::string>> all;
-    if (cs_.saves.list && cs_.saves.load) all = cs_.saves.list();
+    if (!visiting && cs_.saves.list && cs_.saves.load) all = cs_.saves.list();
     if (!all.empty()) s.lines.push_back({dead ? "LOAD:" : "LOAD GAME:", "", false});
     for (size_t i = 0; i < all.size(); ++i) {
         MenuLine l{all[i].second, i == 0 ? "LATEST" : ""};
@@ -816,9 +831,13 @@ void CharacterMenus::buildMap(MenuScreen& s, std::vector<Row>* rows) const {
             add(m, Row{kRowMarker, 0, 0});
         }
         for (const WorldServices::FriendMark& f : w->friendMarks(true)) {
+            if (!f.onMap) {  // en otro mapa: sin marca, pero se puede ir
+                ADD_ROW((MenuLine{help_text::elsewhere(f.name), ""}), (Row{kRowFriend, f.id, 0}));
+                continue;
+            }
             MapDot m;
             m.x = f.pos[0], m.y = f.pos[1], m.kind = 7, m.name = help_text::mark(f.name);
-            add(m, Row{kRowFriend, 0, 0});
+            add(m, Row{kRowFriend, f.id, 0});
         }
         std::vector<WorldServices::Place> all = w->places();
         std::sort(all.begin(), all.end(), [&](const auto& a, const auto& b) { return far(a.pos[0], a.pos[1]) < far(b.pos[0], b.pos[1]); });

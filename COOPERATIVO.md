@@ -138,7 +138,7 @@ Cada uno juega **su** partida. Uno pide ayuda; el otro la busca, le sale en el m
 partida de su amigo. Encaja con el juego: Fallout 3 ya tiene señales de socorro por radio («Vault 101 Emergency
 Frequency», «Ranger Emergency Frequency») **[C]**.
 
-**Decidido por Trasto el 24 de diciembre de 2026** (puntos 1 a 4, ya programados: apartado 13). Sustituye a la propuesta
+**Decidido por Trasto el 24 de diciembre de 2026** (puntos 1 a 4: apartado 13; 5 y 6: apartado 14). Sustituye a la propuesta
 anterior, en la que la señal aparecía sola:
 
 1. **Lanzar la baliza, desde la pausa.** Abre la sala como anfitrión, sin más pasos. Con ella puesta, la misma línea la quita.
@@ -146,18 +146,12 @@ anterior, en la que la señal aparecía sola:
 3. **Si encuentra una:** marca en el mapa del Pip-Boy donde está el amigo, y una emisora más en la radio, con un SOS y su
    nombre de jugador.
 4. **En la misma wifi no hay que emparejar nada.** `INVITE A FRIEND` y `Join` quedan para entre dos casas.
-
-Lo que falta es la propuesta para la fase 3, por hablar con Trasto:
-
-**Idea de Trasto (24 de diciembre de 2026): viajar desde el mapa.** Se elige al amigo en el mapa del Pip-Boy y una pantalla
-de carga lleva hasta él. Sustituiría al punto 5: no hay que ir andando ni activar nada allí. Falta concretar cómo se empieza
-**[por decidir]**.
-
-5. **Llegar y responder** (propuesta anterior). En la partida de quien ayuda aparece la baliza en ese punto. Se pasa al **activarla**, no al
-   acercarse, para que nadie cambie de partida sin querer. Si el amigo está en un interior, sale junto a la puerta de la
-   calle: en la otra partida puede estar cerrada, o ser de una misión aún no hecha.
+5. **Llegar: viajando desde el mapa** (Trasto, el mismo día). Se elige al amigo en el mapa del Pip-Boy, como en un viaje rápido,
+   y una pantalla de carga lleva hasta él. Sustituye a la propuesta de ir andando hasta la baliza y activarla. Ya está
+   programado: apartado 14.
 6. **Volver.** En el menú de pausa, mientras se juega juntos, sale la línea **«Back to My Own Business»** (texto de Trasto; en
    mayúsculas, como las demás de ese menú). Quien acudió vuelve a su partida, al mismo sitio, con una carga como la de ida.
+   Hecho: apartado 14.
    Si la elige quien pidió ayuda, el otro vuelve a la suya y él sigue donde está. En los dos casos se quita la baliza.
 
 **La flecha de la brújula** no está puesta. La idea del principio era que la señal apuntase hacia el amigo; lo decidido
@@ -421,7 +415,7 @@ Cada fase se prueba y se para. `src/net/` sería una carpeta nueva.
 |---|---|---|---|
 | **1. Verse** | Misma wifi, misma celda interior, sin partida. Cuerpo, cabeza, manos y movimiento del otro. Sin bibliotecas nuevas | Nuevos: `src/net/link.*`, `src/net/protocol.*`, `android/remote_player.*`, `tools/f3red.cpp`. Enganches: `android/main.cpp` (cuerpo), `src/world/player_body.*` (con cabeza), `SetupActivity.java`, `CMakeLists.txt`, `android/CMakeLists.txt` | Dos gafas 10 min en `Vault101d` sin cortes, a 72 fps y con movimiento suave |
 | **2. Entre dos casas** | Lo mismo por Internet, con código de sala, reconexión y comprobación de copias | `third_party/libdatachannel*`, `src/net/link_rtc.*`, `servidor/` (encuentro), `AndroidManifest.xml`, `src/data/esm.*` (huella) | Dos casas, una vez en directo y otra obligando a retransmitir |
-| **3. En la partida del amigo** | Entrar en el mundo del anfitrión: personajes, puertas, objetos, voces, subtítulos, cambio de celda. El invitado mira y anda. Se entra con la baliza (la señal ya está, apartado 13) | `src/net/replica.*`, `src/world/game_world.*`, `savegame.*`, `world_sim.cpp`, `companions.cpp`, `android/game_vr.*`, `extra_refs.*`, `main.cpp`; baliza y opciones: `world_player.cpp`, `compass.cpp`, `player_menus.cpp`, `android/title_menu_vr.*` | Una hora por Megatón y el Yermo; la partida del anfitrión no lleva rastro del invitado |
+| **3. En la partida del amigo** | Entrar en el mundo del anfitrión: personajes, puertas, objetos, voces, subtítulos, cambio de celda. El invitado mira y anda. Se entra con la baliza. **Hecho: viajar, verse, ir detrás y volver, con el mundo quieto (apartado 14)** | `src/net/replica.*`, `src/world/game_world.*`, `savegame.*`, `world_sim.cpp`, `companions.cpp`, `android/game_vr.*`, `extra_refs.*`, `main.cpp`; baliza y opciones: `world_player.cpp`, `compass.cpp`, `player_menus.cpp`, `android/title_menu_vr.*` | Una hora por Megatón y el Yermo; la partida del anfitrión no lleva rastro del invitado |
 | **4. Pelear juntos** | Armas, daño, muerte, botín y experiencia. Vuelta a casa con lo ganado | `src/world/combat*.cpp`, `detection.cpp`, `character*.cpp`, `world_player.cpp`, `savegame.cpp`, `android/combat_vr.*` | Limpiar un interior entre dos; cortar la red a mitad y no perder nada |
 | **5. Lo demás** | Voz propia, V.A.T.S. del invitado, sigilo, comerciar | `src/audio/mixer.*`, `android/audio_android.*`, `combat_vats.cpp`, `pipboy.*` | Según se decida |
 
@@ -473,11 +467,14 @@ ve más que un APK, y eso conviene tenerlo presente.
     `DETECT FRIEND BEACONS`. Los avisos los he propuesto yo; están todos juntos en `src/world/help_signal.h` (`help_text`).
 11. **Sonido de la baliza:** *puesto, el pitido en morse del juego* (apartado 13), porque las voces de socorro no valen.
 12. **¿Flecha en la brújula hacia el amigo?** Sin poner.
+13. **Cómo se llega al amigo: decidido, viajando desde el mapa** (Trasto, 24 de diciembre de 2026). Los avisos del viaje son
+    propuesta mía, en `help_text`; `BACK TO MY OWN BUSINESS` es suyo.
 
 ## 11. Siguiente paso
 
-Probar la baliza (apartado 13) y la sala con las dos gafas, una de anfitrión y otra de invitado. Si convence, la fase 3 (entrar en la partida del
-amigo) se puede hacer en la misma wifi, sin esperar a la 2. Para la 2 hacen falta las decisiones 2 y 8.
+Probar con las dos gafas el viaje a la partida del amigo (apartado 14); de paso se prueba la baliza. Si convence, lo siguiente es
+que el mundo del anfitrión se mueva también para el invitado: personajes, puertas y objetos en directo. Después, pelear juntos.
+Todo eso se puede hacer en la misma wifi, sin esperar a la fase 2, para la que hacen falta las decisiones 2 y 8.
 
 ## 12. Fase 1, la sala de prueba: qué hay y cómo se prueba
 
@@ -515,7 +512,7 @@ una). Hay routers que no dejan hablar a los aparatos entre sí (las redes de inv
 
 | Pieza | Qué hace |
 |---|---|
-| `src/net/protocol.*` | Los paquetes: 93 bytes por postura. Lo que llega mal se tira entero. Versión 2: papeles y formID del sitio |
+| `src/net/protocol.*` | Los paquetes: 93 bytes por postura. Lo que llega mal se tira entero. Versión 3: nombres y el mundo a trozos |
 | `src/net/pose_track.*` | Movimiento suave: pinta con 0,1 s de retraso y mezcla posturas |
 | `src/net/link.*` | Encontrarse (aviso por UDP al puerto 28712), papeles, 30 posturas por segundo, cortes y vueltas |
 | `src/net/follow.h` | Cuándo tiene el invitado que cargar la celda del anfitrión o ponerse a su lado |
@@ -543,7 +540,7 @@ puerta y en el exterior, y los carteles.
 
 ## 13. La baliza de ayuda: qué hay y cómo se prueba
 
-**Qué hace.** Solo la señal, en la misma wifi y cada uno en su partida. **No se entra todavía en la partida del amigo.**
+**Qué hace.** La señal, en la misma wifi y cada uno en su partida. Entrar en la del amigo es el apartado 14.
 
 - **`SEND HELP BEACON`** (pausa). Emite el nombre del jugador, su mundo o celda y su posición, y se sigue jugando. Se actualiza
   cada medio segundo. Con ella puesta, la línea es `REMOVE HELP BEACON`. Antes de tener nombre (el nacimiento) no se puede.
@@ -553,7 +550,8 @@ puerta y en el exterior, y los carteles.
   el amigo está en un interior, en el mundial va en la puerta de la calle; en el local, en la puerta que lleva hacia él.
 - **En la radio**, la primera, «*nombre* Emergency Frequency». Al sintonizarla suena un pitido en morse, y los subtítulos (los
   generales, si están puestos) dicen «SOS. This is *nombre*. Requesting help.».
-- **Si está en un mapa que no se comparte** (Point Lookout, el Pitt...), se dice, no hay marca y la emisora se queda.
+- **Si está en un mapa que no se comparte** (Point Lookout, el Pitt...), se dice, no hay marca y la emisora se queda. En la lista
+  del mapa mundial sigue saliendo, con «(not on this map)», porque se puede viajar igual.
 - **Si se quita la baliza**, marca y emisora desaparecen al momento; **si se deja de oír, a los 10 segundos**. Si se estaba
   oyendo, vuelve la emisora de antes. Nada de esto se guarda en la partida.
 - Si no casan la versión o los DLC, se dice, y no se marca nada.
@@ -576,7 +574,7 @@ otra en «Friend's address» (title > Settings > Data > Tests), como en la sala.
 | Pieza | Qué hace |
 |---|---|
 | `src/net/udp.*` | El UDP que comparten la sala y las balizas |
-| `src/net/beacons.*` | Lanzar, buscar, seguir y perder balizas. Dos paquetes nuevos en `protocol.*`; la versión sigue en la 2, porque quien no los conoce los tira |
+| `src/net/beacons.*` | Lanzar, buscar, seguir y perder balizas. Dos paquetes en `protocol.*` |
 | `src/world/help_signal.*` | Las líneas de la pausa, los avisos y todos los textos |
 | `src/world/world_player.cpp` | La marca, de puerta en puerta hasta la calle, y la emisora |
 | `src/world/player_menus.cpp`, `pipboy_view.cpp` | Que salgan en la pausa, el mapa y la radio |
@@ -594,3 +592,58 @@ la marca, el volumen del pitido, y que buscar o emitir no baje los fps.
 
 **Límites:** al quitarse las gafas la app se para y la baliza deja de emitir; a los 10 segundos el amigo la pierde y tiene que
 volver a buscarla. Cualquiera en la misma wifi con F3Quest puede ver la baliza: no hay lista de amigos.
+
+## 14. Viajar a la partida del amigo: qué hay y cómo se prueba
+
+**Qué hace.** Quien ha encontrado la baliza viaja desde el mapa a la partida de su amigo, con su propio personaje. Los dos se ven
+con cuerpo, cabeza y manos. **El mundo que ve el invitado es una foto del momento en que llegó:** los personajes están quietos y
+no se comparten puertas, objetos ni enemigos. No se pelea juntos todavía.
+
+1. **Ir.** Pip-Boy > World Map > la baliza del amigo > `Travel`, y otra vez para confirmar. Vale desde un interior y aunque el
+   amigo esté en otro mapa. No se puede con enemigos cerca. La partida propia se guarda sola antes de salir.
+2. **Si el amigo no puede en ese momento** (un menú, una conversación), se sigue jugando y se entra en cuanto acabe.
+3. **Allí.** Se aparece a su lado y se va detrás de él: si cruza una puerta a otro sitio o hace un viaje rápido, sale la carga y se
+   le sigue. Las puertas a otro sitio no se cruzan solo. Las que no llevan a otro sitio sí se abren, también las cerradas con
+   llave, y solo para el invitado: si no, se quedaría detrás de las que el amigo ya ha abierto.
+4. **Lo que no se puede de visita:** pelear, hablar, coger, usar, esperar, guardar ni cargar. Tampoco se recibe daño ni se muere.
+5. **Volver: pausa > `BACK TO MY OWN BUSINESS`.** Se vuelve a la partida propia, donde se estaba y tal como estaba: nada de lo que
+   pase allí cuenta, ni para bien ni para mal. La puede elegir también el anfitrión. En los dos casos se quita la baliza.
+6. **Si se corta la wifi** 10 segundos, o el anfitrión carga otra partida o cierra el juego, el invitado vuelve solo. Tras un corte
+   la baliza sigue puesta, y se puede volver a entrar.
+
+En la partida del anfitrión no cambia nada, y puede seguir jugando, peleando y guardando. Solo entra un invitado a la vez.
+
+**Pasos con dos gafas**, con esta misma versión, los mismos DLC y en la misma wifi, cada una en su partida:
+
+1. Unas: pausa > `SEND HELP BEACON`. Otras: pausa > `DETECT FRIEND BEACONS`.
+2. Las otras: Pip-Boy > World Map > la baliza > `Travel` dos veces. Mirar la carga, que se aparece al lado y que se ven bien.
+3. El anfitrión cruza una puerta, sale al Yermo y hace un viaje rápido. Mirar que el invitado va detrás.
+4. El invitado: pausa > `BACK TO MY OWN BUSINESS`. Mirar que está donde estaba, con sus cosas.
+5. Repetir, y esta vez que la elija el anfitrión. Y otra, quitándose unas gafas más de 10 segundos.
+
+| Pieza | Qué hace |
+|---|---|
+| `src/net/link.*`, `protocol.*` | Pasar el mundo a trozos de 1.000 bytes: el invitado pide los que le faltan |
+| `src/world/friend_visit.*` | La puerta del anfitrión, y llamar, esperar, entrar, seguir y volver |
+| `src/world/savegame.cpp` | `GameWorld::visitGame`: el mundo de la partida del amigo con el personaje propio |
+| `src/world/game_world.cpp`, `quest_runtime.*`, `combat.cpp` | El mundo quieto: ni guiones, ni horarios, ni combate |
+| `src/world/help_signal.*`, `player_menus.cpp`, `pipboy_state.cpp` | El viaje en el mapa, la línea de la pausa y los avisos |
+| `android/main.cpp`, `remote_player.*`, `game_vr.*` | La carga, el cuerpo del amigo en la partida y las puertas |
+| `tools/f3visita.cpp`, `coop_player.h` | `f3info red visita prueba <Data>` y `quietos <Data> <celda>` |
+
+**Comprobado en el PC.** `red visita prueba` monta tres partidas de verdad y pasa por todo lo de arriba: viajar, verse, seguir al
+amigo a una tienda, a Point Lookout y al Yermo, volver desde cada lado, el amigo ocupado, cortes, un tercero, enemigos cerca y un
+mundo que llega dañado. A la vuelta, la partida propia es igual byte a byte (salvo la cabecera, que lleva la fecha), y en la del
+anfitrión no queda el nombre del invitado. `red visita quietos` lo mira con el combate de verdad. `red prueba` pasa 300 kB
+perdiendo uno de cada cuatro paquetes en 2 o 3 segundos; el mundo de una partida en Megatón ocupa 14 kB.
+Sin cooperativo, todo da lo mismo que antes: `f3info partida ... 4000 --hasta MS16`, `sistemas` y las 42 imágenes de `pantallas`.
+
+**Sin comprobar [S]:** nada de esto se ha visto en las gafas. Sobre todo: la pantalla de carga de ida y de vuelta, el cuerpo del
+amigo dentro de la partida, los fps con él delante, aparecer bien a su lado, y seguirle por el Yermo.
+
+**Límites:**
+
+- El amigo se ve con el cuerpo y la ropa del personaje propio, no con los suyos.
+- De visita, el mapa y las misiones del Pip-Boy son los del amigo; el inventario, el propio.
+- Lo que cambie en el mundo del anfitrión después de llegar (un muerto, una puerta) no lo ve el invitado hasta que vuelva a entrar.
+- Hace falta que las dos gafas tengan esta versión: las anteriores avisan de que no casan.

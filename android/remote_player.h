@@ -10,6 +10,27 @@
 #include "vr_text.h"
 #include "world/player_body.h"
 
+using GroundAt = std::function<bool(float x, float y, float top, float bottom, float& z)>;
+
+// Su cuerpo en la postura que llega: vale para la sala de prueba y para la partida
+class FriendBody {
+public:
+    // p: nullptr si no está a la vista. body: el cuerpo ya cargado, o nullptr
+    void update(float dt, const f3net::Pose* p, const f3::PlayerBody* body, const GroundAt& ground);
+    bool shown() const { return shown_; }
+    // Huesos en el mundo, dónde tiene los ojos y si lleva el arma en la mano
+    const std::vector<f3::NifXform>& bones() const { return bones_; }
+    const float* eye() const { return pose_.eye; }
+    bool armed() const { return pose_.armed && pose_.hand[1]; }
+
+private:
+    bool shown_ = false;
+    f3net::Pose pose_;
+    f3::BodyPoseState state_;
+    std::vector<f3::NifXform> bones_;
+    float clock_ = 0;
+};
+
 class RemotePlayer {
 public:
     void open(f3net::Role role, const std::string& version, uint32_t data, const std::string& address);
@@ -18,15 +39,11 @@ public:
     bool guest() const { return on_ && link_.role() == f3net::Role::kGuest; }  // va a donde esté el anfitrión
 
     // Cada fotograma, en el hilo de GL. mine: la postura propia (nullptr: aún no hay). place: dónde está el jugador, como
-    // f3net::Pose::place; loading: se está cargando un sitio. body: el cuerpo ya cargado, o nullptr
-    void update(double now, float dt, const f3net::Pose* mine, uint32_t place, bool loading, const f3::PlayerBody* body,
-                const std::function<bool(float x, float y, float top, float bottom, float& z)>& ground);
+    // f3net::Pose::place; loading: se está cargando un sitio
+    void update(double now, const f3net::Pose* mine, uint32_t place, bool loading);
 
-    // Está a la vista: huesos en el mundo, dónde tiene los ojos y si lleva el arma en la mano
-    bool shown() const { return shown_; }
-    const std::vector<f3::NifXform>& bones() const { return bones_; }
-    const float* eye() const { return pose_.eye; }
-    bool armed() const { return pose_.armed && pose_.hand[1]; }
+    // Su postura, si está a la vista
+    const f3net::Pose* seen() const { return seen_ ? &heard_ : nullptr; }
     // Lo que le toca hacer al invitado en este fotograma, y el anfitrión al que va
     f3net::Follow::Do follow() const { return do_; }
     const f3net::Pose& host() const { return heard_; }
@@ -38,15 +55,11 @@ public:
 
 private:
     f3net::Link link_;
-    bool on_ = false, shown_ = false, met_ = false;
+    bool on_ = false, seen_ = false, met_ = false;
     f3net::Follow follow_;
     f3net::Follow::Do do_ = f3net::Follow::Do::kNothing;
     f3net::Pose heard_;
     std::string address_, failed_;
-    f3net::Pose pose_;
-    f3::BodyPoseState state_;
-    std::vector<f3::NifXform> bones_;
-    float clock_ = 0;
     double notedAt_ = 0, metAt_ = -100, now_ = 0, doorAt_ = -100;
     std::string text_, drawn_;
     vrtext::Canvas canvas_;

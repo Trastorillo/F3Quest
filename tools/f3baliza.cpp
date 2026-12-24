@@ -8,157 +8,9 @@
 //   red baliza buscar <ip|-> <segundos> <Data>
 //                                        hace de quien la busca, con una partida en Megatón
 //   (ip: solo a esa dirección; -: a toda la red)
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <memory>
-#include <string>
-#include <thread>
-#include <vector>
-
-#include "data/game_files.h"
-#include "preview.h"
-#include "world/cell.h"
-#include "world/character.h"
-#include "world/game_world.h"
-#include "world/help_signal.h"
-#include "world/pipboy_view.h"
-#include "world/savegame.h"
-
-using namespace f3;
-using f3net::Beacons;
-
-bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);
+#include "coop_player.h"
 
 namespace {
-
-constexpr uint32_t P = CharacterSystem::kPlayerRef;
-int failures = 0;
-bool check(bool ok, const std::string& what) {
-    std::printf("  %s  %s\n", ok ? "bien" : "MAL ", what.c_str());
-    failures += !ok;
-    return ok;
-}
-void nap(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
-double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-uint16_t freePort() {
-    f3net::Udp u;
-    return u.open(0, nullptr) ? u.port() : 0;
-}
-
-// Una partida con su baliza: como las gafas, sin pintar nada
-struct Player : GameView {
-    const EsmFile& esm;
-    std::string name;
-    CharacterSystem cs;
-    std::unique_ptr<GameWorld> w;
-    HelpSignal help;
-    std::vector<std::string> told;
-    std::vector<uint32_t> sounds;
-    std::vector<SpeechLine> lines;   // lo que ha sonado por la radio
-    uint32_t lastSound = 0;
-    int stops = 0, repaints = 0;
-
-    Player(const EsmFile& e, const QuestDb& db, const std::string& who) : esm(e), name(who), cs(e) {
-        std::string err;
-        cs.load(&err);
-        fresh(db);
-        help.attach(cs);
-        help.tell = [this](const std::string& s) { told.push_back(s); };
-        help.changed = [this] { ++repaints, cs.menus().friendsChanged(); };
-        cs.holdWorld = [this](const std::function<bool(std::function<void()>)>& open) { return w->holdMenu(open); };
-    }
-    ~Player() override { help.close(); }
-    void fresh(const QuestDb& db) {
-        w = std::make_unique<GameWorld>(esm, db, *this);
-        cs.attachQuests(&db, &w->objectivesShown(), &w->objectivesDone());
-        GameHooks h;
-        h.actors = &cs, h.character = &cs;
-        w->setHooks(h);
-    }
-    bool start() {
-        if (!w->newGame("MegatonCratersideSupply", "DialogueMegaton")) return false;
-        w->cellReady(true);
-        for (int i = 0; i < 20; ++i) tick(0.1f);
-        for (int i = 0; i < 8 && w->menuOpen(); ++i) w->pressButton(0), tick(0.1f);
-        return true;
-    }
-    void tick(float dt) { w->tick(dt), cs.tick(dt); }
-    void call(uint16_t op, uint32_t form) {
-        ScriptCall c;
-        c.op = op, c.target = P, c.explicitTarget = true;
-        if (form) {
-            ScriptArg a;
-            a.kind = ScriptArg::kForm, a.form = form;
-            c.args.push_back(a);
-        }
-        w->call(c);
-    }
-    void baptize() { call(0x11E1, 0); }          // GetPlayerName
-    bool go(uint32_t space) {                    // MoveTo a algo de esa celda o mundo
-        const Record* s = esm.byFormId(space);
-        if (!s) return false;
-        uint32_t to = 0;
-        if (s->type == fourcc("CELL")) {
-            for (const Record* r : esm.cellChildren(*s))
-                if (r->type == fourcc("REFR")) { to = r->formId; break; }
-        } else {
-            for (const Record& r : esm.records())
-                if (r.type == fourcc("REFR") && (r.flags & 0x400) && esm.worldOf(r) == space) { to = r.formId; break; }
-        }
-        if (!to) return false;
-        call(0x109E, to);
-        w->cellReady(true);
-        float at[3];
-        return w->playerSpace(at) == space;
-    }
-    // Una línea de la pausa, con los botones
-    bool pause(const std::string& line) {
-        if (!cs.openPauseMenu()) return false;
-        CharacterMenus& m = cs.menus();
-        for (int i = 0; i < 20; ++i) {
-            const MenuScreen s = m.screen();
-            if (s.selected >= 0 && s.lines[size_t(s.selected)].text == line) {
-                m.input(MenuInput::Accept);
-                return true;
-            }
-            m.input(MenuInput::Down);
-        }
-        cs.closeMenu();
-        return false;
-    }
-    bool said(const std::string& s) const { return std::find(told.begin(), told.end(), s) != told.end(); }
-    bool heard(const char* edid) const {
-        const Record* r = esm.byEditorId(edid);
-        return r && std::find(sounds.begin(), sounds.end(), r->formId) != sounds.end();
-    }
-    std::vector<WorldServices::FriendMark> marks(bool big = true) { return w->friendMarks(big); }
-
-    void log(const std::string&) override {}
-    bool askName(const std::string&, std::function<void(const std::string&)> done) override { return done(name), true; }
-    void playSound(uint32_t s, const float*) override { sounds.push_back(s); }
-    float radio(const SpeechLine& l, uint32_t soun) override {
-        lines.push_back(l), lastSound = soun;
-        return 1;
-    }
-    void radioStop() override { ++stops; }
-};
-
-// Las secciones de la partida, menos la cabecera (lleva la fecha)
-std::vector<uint8_t> body(const std::vector<uint8_t>& save) {
-    std::vector<SaveSection> s;
-    std::vector<uint8_t> out;
-    if (!unpackSave(save, s)) return out;
-    for (const SaveSection& x : s)
-        if (fourccStr(x.tag) != "HEAD") out.insert(out.end(), x.data, x.data + x.size);
-    return out;
-}
-bool contains(const std::vector<uint8_t>& in, const std::string& what) {
-    return std::search(in.begin(), in.end(), what.begin(), what.end()) != in.end();
-}
 
 int test(const std::string& dir, const std::string& out) {
     EsmFile esm;
@@ -282,6 +134,9 @@ int test(const std::string& dir, const std::string& out) {
         const PipState s = m.pipState();
         check(std::count_if(s.dots.begin(), s.dots.end(), [](const PipDot& d) { return d.kind == PipDot::kFriend; }) == 1 && s.highlight == help_text::mark("Alice"), "y dibujada, con su nombre");
         shot("mapa");
+        m.input(MenuInput::Accept);
+        shot("seguro");
+        m.input(MenuInput::Back);
     }
     b.repaints = 0;
     run(3);
@@ -366,6 +221,9 @@ int test(const std::string& dir, const std::string& out) {
         run(1.2);
         check(b.marks().empty() && b.told.size() == 1 && b.told[0] == help_text::moved("Alice", false), "que tiene otro mapa: " + (b.told.empty() ? "" : b.told[0]));
         check(b.w->stations().size() == before.size() + 1, "la emisora sigue");
+        check(pip(PipState::kWorldMap, help_text::elsewhere("Alice")), "y en la lista, para poder viajar hasta ella: " + help_text::elsewhere("Alice"));
+        shot("lejos");
+        b.cs.closeMenu();
         b.told.clear();
         b.help.detect();
         run(1);

@@ -285,6 +285,9 @@ PipState CharacterMenus::pipState() const {
             if (marked) o.buttonY = "Remove Marker";
         } else if (big && row && row->kind == kRowPlace) {
             if (row->index) o.buttonA = travel_ ? "Sure? Travel" : "Travel";
+        } else if (big && row && row->kind == kRowFriend && cs_.saves.travelTo) {
+            o.buttonA = travel_ ? "Sure? Travel" : "Travel";
+            if (o.highlight.empty() && size_t(sel_) < scr.lines.size()) o.highlight = scr.lines[size_t(sel_)].text;  // en otro mapa: sin marca
         } else if (row) {
             o.buttonA = !marked ? "Place Marker" : row->kind == kRowMarker ? "Move or Remove" : "Move Marker";
         }

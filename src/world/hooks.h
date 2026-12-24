@@ -59,6 +59,8 @@ public:
     virtual bool canFastTravel(std::string* why) = 0;
     virtual bool fastTravel(uint32_t place) = 0;
     virtual bool canWait(std::string* why) = 0;
+    virtual bool canVisit(std::string* why) { return canWait(why); }  // irse a la partida de un amigo
+    virtual bool visitingFriend() const { return false; }             // está en ella
     virtual void passHours(double hours, bool sleeping) = 0;
     virtual std::string clock() = 0;                          // "14:30, día 3"
     virtual std::vector<Station> stations() = 0;
@@ -93,7 +95,9 @@ public:
     virtual void clearMarker() {}
     // Balizas de los amigos que se han encontrado (help_signal.h): como marker(), dónde se señala cada una
     struct FriendMark {
+        uint32_t id = 0;                // para viajar hasta él (SaveMenu::travelTo)
         std::string name;               // del amigo
+        bool onMap = true;              // false: en otro mapa (solo en el grande). Se puede ir igual
         float pos[3] = {0, 0, 0};
     };
     virtual std::vector<FriendMark> friendMarks(bool worldMap) { (void)worldMap; return {}; }
@@ -285,6 +289,8 @@ public:
     // Guardar y cargar la partida (src/world/savegame.h). load() sustituye todo el estado.
     virtual void save(SaveWriter& w);
     virtual bool load(SaveReader& r);
+    // De visita: los demás, como en theirs (la partida del amigo); el jugador, como en mine (la suya)
+    virtual bool loadVisit(SaveReader& theirs, SaveReader& mine) { return load(theirs) && load(mine); }
 
     WorldQuery* query = nullptr;
     WorldEvents* events = nullptr;
@@ -314,6 +320,11 @@ public:
     virtual void walking(uint32_t actor, float speed) { (void)actor; (void)speed; }
     // Cada fotograma, después de los paquetes de IA. El combate mueve a los suyos y decide golpes y muertes.
     virtual void tick(float dt);
+    // De visita en la partida de un amigo: nadie pelea, y al jugador no le pasa nada
+    void setFrozen(bool on) {
+        frozen_ = on;
+        if (on) fighting_.clear(), fightTime_.clear();
+    }
     // StartCombat: actor ataca a target (0: a quien quiera, el jugador si está cerca)
     virtual void startCombat(uint32_t actor, uint32_t target);
     virtual void stopCombat(uint32_t actor);
@@ -394,6 +405,7 @@ public:
     float autoKillSeconds = 6.0f;
 
 protected:
+    bool frozen_ = false;
     std::map<uint32_t, uint32_t> fighting_;  // actor -> objetivo
     float lookTime_ = 0;
     std::map<uint32_t, float> fightTime_;

@@ -1,0 +1,82 @@
+// Viajar a la partida de un amigo (cooperativo): quien ha puesto la baliza deja una puerta abierta (un Link de anfitrión); quien
+// viaja llama a ella, recibe el mundo del otro y entra con su propio personaje (GameWorld::visitGame). Mientras dura, los dos se
+// ven, y el invitado va detrás del anfitrión. Al volver, su partida sigue como la dejó. Los menús y los textos, en help_signal.
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "net/follow.h"
+#include "net/link.h"
+
+namespace f3 {
+
+class GameWorld;
+
+class FriendVisit {
+public:
+    static constexpr double kLost = 10;     // s sin saber del otro: se acabó
+    static constexpr double kNoAnswer = 6;  // s llamando sin que conteste nadie
+    static constexpr double kPatience = 60; // s esperando a que el otro pueda dejar entrar, o a que cargue un sitio
+    static constexpr float kLeash = 8000;   // unidades (unos 115 m): más lejos no se va del anfitrión
+
+    ~FriendVisit() { close(); }
+    void setup(const std::string& version, uint32_t data) { version_ = version, data_ = data; }
+    void close();                           // sin avisos (se cierra la app). No devuelve a la partida propia
+
+    // Anfitrión: con la baliza puesta, la puerta está abierta
+    void openDoor(const std::string& myName);
+    void closeDoor();                       // echa al invitado, si lo hay
+    uint16_t door() const { return role_ == kHost && !link_.friendId() ? link_.port() : uint16_t(0); }
+
+    // Invitado: door, la dirección del amigo con su puerta
+    void travel(const std::string& friendName, const f3net::Address& door, const std::string& myName);
+    void goBack() { if (role_ == kThere) back_ = true; }
+
+    bool calling() const { return role_ == kCalling; }
+    bool away() const { return role_ == kThere; }            // en la partida del amigo
+    bool guestHere() const { return role_ == kHost && met_; }
+    bool together() const { return away() || guestHere(); }
+    bool busy() const { return role_ != kOff; }              // hace falta la red
+    const std::string& friendName() const { return friend_; }
+
+    // En cada fotograma. w: nullptr si no hay partida. ready: el sitio del jugador está cargado. mine: su postura, o nullptr
+    void update(double now, GameWorld* w, bool ready, const f3net::Pose* mine);
+    // El otro, si está a la vista (en el mismo sitio)
+    bool friendPose(f3net::Pose& out) const { return seen_ ? (out = pose_, true) : false; }
+    const f3net::Link& link() const { return link_; }
+
+    enum class News {
+        kNoAnswer, kWait, kVersion, kData, kBusy, kFailed,  // no se viaja (kWait: todavía no)
+        kBadMoment,                         // why dice por qué
+        kArrived, kBack, kEnded, kLostHost, // invitado: ha llegado, ha vuelto, el otro ha terminado, o se ha perdido
+        kGuestHere, kGuestLeft, kGuestLost
+    };
+    std::function<void(News, const std::string& why)> tell;
+    std::function<void(const std::vector<uint8_t>& mine)> leaving;  // la partida propia, justo antes de irse: guardarla
+    std::function<void()> loaded;                                    // el mundo ha cambiado entero (se ha ido o ha vuelto)
+    std::function<void(const f3net::Pose& host)> beside;             // ponerse al lado del anfitrión
+    std::function<void(const std::string&)> log;
+
+private:
+    enum Role { kOff, kHost, kCalling, kThere } role_ = kOff;
+    void stop();
+    void host(double now, GameWorld* w);
+    void call(double now, GameWorld* w, bool ready);
+    void there(double now, GameWorld* w, bool ready);
+    void home(GameWorld& w, News why);
+    void say(News n, const std::string& why = "") const { if (tell) tell(n, why); }
+
+    std::string version_, friend_, myName_;
+    uint32_t data_ = 0, loads_ = 0;
+    f3net::Link link_;
+    f3net::Follow follow_;
+    std::vector<uint8_t> home_, world_;     // la partida propia, y la del amigo recién llegada
+    f3net::Pose pose_;
+    bool heard_ = false, seen_ = false, met_ = false, back_ = false, told_ = false;
+    double since_ = -1, stuck_ = -1, farAt_ = -100;
+    double cutAt_ = -100;  // último corte: al volver llega de golpe lo atrasado, también una despedida que no es querida
+};
+
+}  // namespace f3

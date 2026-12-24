@@ -1,5 +1,6 @@
 // La baliza de ayuda en la partida (cooperativo): las dos líneas de la pausa, lo que se le dice al jugador y pasar a la
-// partida las balizas encontradas (marca en el mapa y emisora, GameWorld::setFriends). La red, en net/beacons.h.
+// partida las balizas encontradas (marca en el mapa y emisora, GameWorld::setFriends). La red, en net/beacons.h. Desde el mapa se
+// viaja a la partida del amigo, y desde la pausa se vuelve (friend_visit.h).
 // Lo mismo en las gafas (android/main.cpp) y en el PC (f3info red baliza).
 #pragma once
 #include <functional>
@@ -7,6 +8,7 @@
 #include <string>
 
 #include "net/beacons.h"
+#include "world/friend_visit.h"
 
 namespace f3 {
 
@@ -35,21 +37,46 @@ inline std::string away(const std::string& name) { return "Friend beacon detecte
 inline std::string moved(const std::string& name, bool onMap) { return name + (onMap ? "'s help beacon is back on your map." : "'s help beacon is no longer on your map."); }
 inline std::string removed(const std::string& name) { return name + " has removed the help beacon."; }
 inline std::string lost(const std::string& name) { return "Signal lost: " + name + "'s help beacon."; }
+// Viajar a su partida. kBack es de Trasto
+constexpr const char* kBack = "BACK TO MY OWN BUSINESS";
+constexpr const char* kHome = "Back to your own business.";
+constexpr const char* kNotNow = "You cannot travel to your friend right now";
+constexpr const char* kVisitVersion = "Your friend has a different version of F3Quest. Update both.";
+constexpr const char* kVisitData = "Your friend has different game data. Both need the same DLC.";
+constexpr const char* kFailed = "You could not travel to your friend.";
+constexpr const char* kDoor = "Your friend has to go through this door first. You will follow.";
+inline std::string elsewhere(const std::string& name) { return mark(name) + " (not on this map)"; }
+inline std::string traveling(const std::string& name) { return "Traveling to " + name + "..."; }
+inline std::string waiting(const std::string& name) { return name + " is busy. You will travel as soon as possible."; }
+inline std::string noAnswer(const std::string& name) { return name + " is not responding."; }
+inline std::string full(const std::string& name) { return name + " already has company."; }
+inline std::string closed(const std::string& name) { return "You cannot travel to " + name + " right now"; }
+inline std::string arrived(const std::string& name) { return "You are now in " + name + "'s game."; }
+inline std::string ended(const std::string& name) { return name + " has ended the visit. You are back in your own game."; }
+inline std::string cut(const std::string& name) { return "Connection to " + name + " lost. You are back in your own game."; }
+inline std::string here(const std::string& name) { return name + " has come to help you."; }
+inline std::string left(const std::string& name) { return name + " has left your game."; }
+inline std::string dropped(const std::string& name) { return "Connection lost: " + name + " has left your game."; }
 }  // namespace help_text
 
 class HelpSignal {
 public:
     // Pone las dos líneas en la pausa
     void attach(CharacterSystem& cs);
-    void setup(const f3net::Beacons::Config& c) { data_ = c.data, net_.setup(c); }
+    void setup(const f3net::Beacons::Config& c, const std::string& version = "") { data_ = c.data, net_.setup(c), visit_.setup(version, c.data); }
 
     void toggle();       // lanza la baliza, o la quita
     void detect();       // busca las de los amigos
     // En cada fotograma, también con la pausa o el Pip-Boy abiertos. w: nullptr mientras no hay partida (cargando): la
     // baliza sigue donde estaba, y lo encontrado se le da a la partida nueva
-    void update(double now, GameWorld* w);
-    void close() { net_.close(); friends_ = 0; }
-    bool busy() const { return net_.busy(); }
+    // ready y mine, como en FriendVisit::update
+    void update(double now, GameWorld* w, bool ready = true, const f3net::Pose* mine = nullptr);
+    void close() { visit_.close(); net_.close(); friends_ = 0; }
+    bool busy() const { return net_.busy() || visit_.busy(); }
+    void travelTo(uint32_t id);  // a la partida de ese amigo (FriendMark::id)
+    void goBack();               // cada uno a lo suyo: el invitado vuelve, o el anfitrión se queda solo
+    FriendVisit& visit() { return visit_; }
+    const FriendVisit& visit() const { return visit_; }
     const f3net::Beacons& net() const { return net_; }
 
     std::function<void(const std::string&)> tell;  // aviso al jugador
@@ -59,8 +86,10 @@ public:
 private:
     bool mine(GameWorld& w, f3net::Beacon& out) const;
     void say(const std::string& s) const { if (tell) tell(s); }
+    void news(FriendVisit::News n, const std::string& why);
 
     f3net::Beacons net_;
+    FriendVisit visit_;
     GameWorld* world_ = nullptr;
     double now_ = 0, drawnAt_ = 0;
     size_t friends_ = 0;

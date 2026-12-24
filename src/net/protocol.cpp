@@ -68,6 +68,9 @@ std::vector<uint8_t> packHello(uint32_t from, const Hello& h) {
     const size_t n = std::min<size_t>(h.version.size(), 24);
     w.u8(uint32_t(n));
     for (size_t i = 0; i < n; ++i) w.u8(uint8_t(h.version[i]));
+    const std::string name = cleanName(h.name);
+    w.u8(uint32_t(name.size()));
+    for (char c : name) w.u8(uint8_t(c));
     return w.out;
 }
 
@@ -78,9 +81,31 @@ std::vector<uint8_t> packBeacon(uint32_t from, const Beacon& b) {
     Writer w = start(Kind::kBeacon, from);
     w.u32(b.data), w.u32(b.place);
     for (float v : b.pos) w.f32(v);
+    w.u16(b.door);
     const std::string name = cleanName(b.name);
     w.u8(uint32_t(name.size()));
     for (char c : name) w.u8(uint8_t(c));
+    return w.out;
+}
+
+std::vector<uint8_t> packWant(uint32_t from, uint32_t id, const std::vector<uint16_t>& pieces) {
+    Writer w = start(Kind::kWant, from);
+    const size_t n = std::min(pieces.size(), kMaxWant);
+    w.u32(id), w.u8(uint32_t(n));
+    for (size_t i = 0; i < n; ++i) w.u16(pieces[i]);
+    return w.out;
+}
+
+std::vector<uint8_t> packWorld(uint32_t from, uint32_t id, uint32_t size) {
+    Writer w = start(Kind::kWorld, from);
+    w.u32(id), w.u32(size);
+    return w.out;
+}
+
+std::vector<uint8_t> packPiece(uint32_t from, uint32_t id, uint16_t index, const uint8_t* data, size_t size) {
+    Writer w = start(Kind::kPiece, from);
+    w.u32(id), w.u16(index);
+    w.out.insert(w.out.end(), data, data + std::min(size, kPiece));
     return w.out;
 }
 
@@ -150,6 +175,10 @@ Packet unpack(const uint8_t* data, size_t size) {
                 const uint32_t c = r.u8();
                 k.hello.version += c >= 32 && c < 127 ? char(c) : '?';
             }
+            const uint32_t m = r.u8();
+            if (m > kMaxName) return bad;
+            for (uint32_t i = 0; i < m; ++i) k.hello.name += char(r.u8());
+            if (cleanName(k.hello.name) != k.hello.name) return bad;
             break;
         }
         case uint32_t(Kind::kPose): {
@@ -184,12 +213,33 @@ Packet unpack(const uint8_t* data, size_t size) {
             k.kind = Kind::kBeacon;
             k.beacon.data = r.u32(), k.beacon.place = r.u32();
             for (float& v : k.beacon.pos) v = r.f32(kFar);
+            k.beacon.door = uint16_t(r.u16());
             const uint32_t n = r.u8();
             if (!n || n > kMaxName) return bad;
             for (uint32_t i = 0; i < n; ++i) k.beacon.name += char(r.u8());
             if (cleanName(k.beacon.name) != k.beacon.name) return bad;
             break;
         }
+        case uint32_t(Kind::kWant): {
+            k.kind = Kind::kWant;
+            k.world.id = r.u32();
+            const uint32_t n = r.u8();
+            if (n > kMaxWant) return bad;
+            for (uint32_t i = 0; i < n; ++i) k.world.want.push_back(uint16_t(r.u16()));
+            break;
+        }
+        case uint32_t(Kind::kWorld):
+            k.kind = Kind::kWorld;
+            k.world.id = r.u32(), k.world.size = r.u32();
+            if (k.world.id ? !k.world.size || k.world.size > kMaxWorld : k.world.size != 0) return bad;
+            break;
+        case uint32_t(Kind::kPiece):
+            k.kind = Kind::kPiece;
+            k.world.id = r.u32(), k.world.index = uint16_t(r.u16());
+            if (!r.ok || !r.left || r.left > kPiece) return bad;
+            k.world.bytes.reserve(r.left);
+            while (r.left) k.world.bytes.push_back(uint8_t(r.u8()));
+            break;
         default: return bad;
     }
     return r.ok && !r.left ? k : bad;

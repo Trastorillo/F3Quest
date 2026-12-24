@@ -17,6 +17,22 @@ float apart(const float a[3], const float b[3]) { return std::hypot(a[0] - b[0],
 
 }  // namespace
 
+void FriendBody::update(float dt, const f3net::Pose* p, const f3::PlayerBody* body, const GroundAt& ground) {
+    const bool was = shown_;
+    shown_ = p && body && body->valid();
+    if (!shown_) return;
+    if (!was || apart(p->eye, pose_.eye) > f3net::PoseTrack::kJump) state_ = {};  // acaba de aparecer
+    f3::BodyPoseInput in = f3::bodyInputOf(*p);
+    in.dt = dt;
+    if (p->onGround) in.ground = ground;
+    in.weaponDrawn = p->armed && body->hasWeapon();
+    clock_ += dt;
+    f3::posePlayerBody(*body, state_, in, clock_, bones_);
+    f3::poseFriendHead(*body, state_, *p, bones_);
+    pose_ = *p;
+    pose_.armed = in.weaponDrawn;
+}
+
 void RemotePlayer::open(f3net::Role role, const std::string& version, uint32_t data, const std::string& address) {
     close();
     on_ = true;
@@ -36,7 +52,7 @@ void RemotePlayer::open(f3net::Role role, const std::string& version, uint32_t d
 
 void RemotePlayer::close() {
     link_.close();
-    on_ = shown_ = met_ = false;
+    on_ = seen_ = met_ = false;
     follow_ = {};
     do_ = f3net::Follow::Do::kNothing;
     text_.clear();
@@ -44,8 +60,7 @@ void RemotePlayer::close() {
 
 void RemotePlayer::doorRefused() { doorAt_ = now_; }
 
-void RemotePlayer::update(double now, float dt, const f3net::Pose* mine, uint32_t place, bool loading, const f3::PlayerBody* body,
-                          const std::function<bool(float, float, float, float, float&)>& ground) {
+void RemotePlayer::update(double now, const f3net::Pose* mine, uint32_t place, bool loading) {
     if (!on_) return;
     link_.update(now, mine);
     using State = f3net::Link::State;
@@ -58,24 +73,11 @@ void RemotePlayer::update(double now, float dt, const f3net::Pose* mine, uint32_
     do_ = f3net::Follow::Do::kNothing;
     if (guest()) {
         do_ = follow_.update(now, here ? &p : nullptr, link_.friendId(), place, loading);
-        if (here) heard_ = p;
         if (do_ == f3net::Follow::Do::kLoad) F3LOG(ANDROID_LOG_INFO, "cooperativo: el anfitrión está en %08X, se va con él", p.place);
     }
     const bool host = !guest();
-    const bool was = shown_;
-    shown_ = same && body && body->valid();
-    if (shown_) {
-        if (!was || apart(p.eye, pose_.eye) > f3net::PoseTrack::kJump) state_ = {};  // acaba de aparecer
-        f3::BodyPoseInput in = f3::bodyInputOf(p);
-        in.dt = dt;
-        if (p.onGround) in.ground = ground;
-        in.weaponDrawn = p.armed && body->hasWeapon();
-        clock_ += dt;
-        f3::posePlayerBody(*body, state_, in, clock_, bones_);
-        f3::poseFriendHead(*body, state_, p, bones_);
-        pose_ = p;
-        pose_.armed = in.weaponDrawn;
-    }
+    seen_ = same;
+    if (here) heard_ = p;
 
     const std::string who = host ? "YOUR GUEST" : "THE HOST";
     if (!failed_.empty()) text_ = failed_;

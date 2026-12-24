@@ -11,8 +11,8 @@
 
 namespace f3net {
 
-constexpr uint8_t kProtocol = 2;     // 2: anfitrión e invitado, y place es el formID
-constexpr size_t kMaxPacket = 256;
+constexpr uint8_t kProtocol = 3;     // 2: anfitrión e invitado, y place es el formID; 3: nombres, y viajar a la partida del amigo
+constexpr size_t kMaxPacket = 1200;
 constexpr float kPoseHz = 30;
 
 // Postura de un jugador en el mundo del juego (unidades, Z arriba). Los giros son cuaterniones (x, y, z, w) de los ejes de
@@ -45,6 +45,7 @@ struct Hello {
     uint32_t time = 0, echo = 0;
     uint16_t held = 0;
     std::string version;               // versión de F3Quest
+    std::string name;                  // del jugador (cleanName); vacío en la sala de prueba
 };
 
 // Baliza de ayuda (beacons.h): quién la ha puesto y dónde está en su partida
@@ -52,14 +53,28 @@ struct Beacon {
     uint32_t data = 0;                 // como Hello::data
     uint32_t place = 0;                // como Pose::place
     float pos[3] = {0, 0, 0};
+    uint16_t door = 0;                 // puerto por el que se entra en su partida (0: ahora no se puede)
     std::string name;                  // del jugador, UTF-8 (cleanName)
 };
 constexpr size_t kMaxName = 40;        // bytes
 // Un nombre que se puede enseñar: sin controles, marcas de los textos del juego ni letras cortadas, y sin pasarse de largo
 std::string cleanName(const std::string& s);
 
+// El mundo del anfitrión (sus cambios, como en una partida guardada) para el invitado que llega: más grande que un paquete,
+// así que va a trozos, y es el invitado quien pide los que le faltan
+constexpr size_t kPiece = 1000;              // bytes de cada trozo
+constexpr uint32_t kMaxWorld = 8u << 20;
+constexpr size_t kMaxWant = 32;              // trozos por petición
+struct WorldPart {
+    uint32_t id = 0;                   // cuál (al azar). kWant: 0, uno nuevo; kWorld: 0, todavía no puede ser
+    uint32_t size = 0;                 // kWorld: bytes en total
+    uint16_t index = 0;                // kPiece
+    std::vector<uint8_t> bytes;        // kPiece
+    std::vector<uint16_t> want;        // kWant
+};
+
 // kSeek: alguien busca balizas, o sigue la que ha encontrado
-enum class Kind : uint8_t { kBad = 0, kHello = 1, kPose = 2, kBye = 3, kSeek = 4, kBeacon = 5 };
+enum class Kind : uint8_t { kBad = 0, kHello = 1, kPose = 2, kBye = 3, kSeek = 4, kBeacon = 5, kWant = 6, kWorld = 7, kPiece = 8 };
 
 struct Packet {
     Kind kind = Kind::kBad;
@@ -69,6 +84,7 @@ struct Packet {
     Hello hello;
     Pose pose;
     Beacon beacon;
+    WorldPart world;
 };
 
 std::vector<uint8_t> packHello(uint32_t from, const Hello& h);
@@ -76,6 +92,9 @@ std::vector<uint8_t> packPose(uint32_t from, uint32_t seq, const Pose& p);
 std::vector<uint8_t> packBye(uint32_t from);
 std::vector<uint8_t> packSeek(uint32_t from);
 std::vector<uint8_t> packBeacon(uint32_t from, const Beacon& b);
+std::vector<uint8_t> packWant(uint32_t from, uint32_t id, const std::vector<uint16_t>& pieces);
+std::vector<uint8_t> packWorld(uint32_t from, uint32_t id, uint32_t size);
+std::vector<uint8_t> packPiece(uint32_t from, uint32_t id, uint16_t index, const uint8_t* data, size_t size);
 // Kind::kBad si no es nuestro, está cortado, sobra algo o trae números imposibles. Con otra versión del protocolo da
 // kHello con solo protocol y from
 Packet unpack(const uint8_t* data, size_t size);

@@ -16,24 +16,84 @@ void HelpSignal::attach(CharacterSystem& cs) {
     cs.saves.toggleBeacon = [this] { toggle(); };
     cs.saves.searching = [this] { return net_.scanning(); };
     cs.saves.detectBeacons = [this] { detect(); };
+    cs.saves.travelTo = [this](uint32_t id) { travelTo(id); };
+    cs.saves.together = [this] { return visit_.together(); };
+    cs.saves.goBack = [this] { goBack(); };
+    visit_.tell = [this](FriendVisit::News n, const std::string& why) { news(n, why); };
 }
 
 bool HelpSignal::mine(GameWorld& w, f3net::Beacon& out) const {
     out.name = f3net::cleanName(w.playerName());
     out.place = w.playerSpace(out.pos);
     out.data = data_;
-    return !out.name.empty() && out.place;
+    out.door = w.inCharGen() ? uint16_t(0) : visit_.door();
+    return !out.name.empty() && out.place && !w.visiting();
 }
 
 void HelpSignal::toggle() {
     if (net_.raised()) {
+        visit_.closeDoor();
         net_.lower();
         say(help_text::kTakenBack);
         return;
     }
     f3net::Beacon b;
     if (!world_ || !mine(*world_, b)) return say(help_text::kNotYet);  // aún sin nombre (el nacimiento)
-    say(net_.raise(b) ? help_text::kSent : help_text::kNoNetwork);
+    const bool ok = net_.raise(b);
+    if (ok) visit_.openDoor(b.name);
+    say(ok ? help_text::kSent : help_text::kNoNetwork);
+}
+
+void HelpSignal::travelTo(uint32_t id) {
+    if (!world_ || visit_.away() || visit_.calling()) return;
+    if (visit_.guestHere()) return say(help_text::kNotNow);  // con un invitado no se le deja solo
+    std::string why;
+    if (!world_->canVisit(&why)) return say(why);
+    for (const Beacons::Found& f : net_.found()) {
+        if (f.id != id) continue;
+        const std::string me = f3net::cleanName(world_->playerName());
+        if (me.empty()) return say(help_text::kNotYet);
+        if (!f.beacon.door) return say(help_text::closed(f.beacon.name));
+        visit_.closeDoor(), net_.lower();  // quien va a ayudar no pide ayuda
+        say(help_text::traveling(f.beacon.name));
+        visit_.travel(f.beacon.name, {f.at.ip, f.beacon.door}, me);
+        return;
+    }
+}
+
+void HelpSignal::goBack() {
+    if (visit_.away()) return visit_.goBack();
+    if (!visit_.guestHere()) return;
+    const std::string who = visit_.friendName();
+    visit_.closeDoor();
+    net_.lower();
+    say(help_text::left(who));
+}
+
+void HelpSignal::news(FriendVisit::News n, const std::string& why) {
+    using N = FriendVisit::News;
+    const std::string& who = visit_.friendName();
+    switch (n) {
+        case N::kNoAnswer: return say(help_text::noAnswer(who));
+        case N::kWait: return say(help_text::waiting(who));
+        case N::kVersion: return say(help_text::kVisitVersion);
+        case N::kData: return say(help_text::kVisitData);
+        case N::kBusy: return say(help_text::full(who));
+        case N::kFailed: return say(help_text::kFailed);
+        case N::kBadMoment: return say(why.empty() ? help_text::kNotNow : why);
+        case N::kArrived: return say(help_text::arrived(who));
+        case N::kBack: return say(help_text::kHome);
+        case N::kEnded: return say(help_text::ended(who));
+        case N::kLostHost: return say(help_text::cut(who));
+        case N::kGuestHere: return say(help_text::here(who));
+        case N::kGuestLeft: {  // ya ha ayudado. En un corte la baliza sigue, para que pueda volver
+            const std::string name = who;
+            visit_.closeDoor();
+            net_.lower();
+            return say(help_text::left(name));
+        }
+        case N::kGuestLost: return say(help_text::dropped(who));
+    }
 }
 
 void HelpSignal::detect() {
@@ -42,10 +102,11 @@ void HelpSignal::detect() {
     if (net_.scanning()) say(help_text::kLooking);
 }
 
-void HelpSignal::update(double now, GameWorld* w) {
+void HelpSignal::update(double now, GameWorld* w, bool ready, const f3net::Pose* mine_) {
     now_ = now;
     world_ = w;
-    net_.log = log;
+    net_.log = visit_.log = log;
+    visit_.update(now, w, ready, mine_);
     f3net::Beacon b;
     if (w && net_.raised() && mine(*w, b)) net_.move(b);
     net_.update(now);

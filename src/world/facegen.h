@@ -202,6 +202,8 @@ public:
     // Para guardar y cargar la partida: texto de una línea por entrada
     std::string save() const;
     bool load(const std::string& text);
+    // De visita en la partida de un amigo: la cara del jugador de mine y las demás de theirs
+    static std::string visit(const std::string& theirs, const std::string& mine);
     void reset();
 
 private:

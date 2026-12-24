@@ -469,6 +469,16 @@ void GameVr::askLoad(const std::string& name) {
     d->loadAsked = true;
 }
 
+void GameVr::saveAlone() {
+    if (d->world && !d->store.dir().empty()) d->saveTo("", true);
+}
+
+void GameVr::worldChanged() {
+    d->subLeft = 0;
+    d->subDirty = d->menuDirty = true;
+    d->justLoaded = true;
+}
+
 void GameVr::playerDied() {
     if (d->deathLeft > 0) return;
     d->deathLeft = 4;

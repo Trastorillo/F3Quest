@@ -153,6 +153,16 @@ public:
     std::vector<uint8_t> saveGame();
     // En vez de newGame, o en marcha: sustituye toda la partida y pide a la vista que monte la celda (loadCell)
     bool loadGame(const std::vector<uint8_t>& bytes, std::string* error = nullptr);
+    // De visita en la partida de un amigo (friend_visit.h): el mundo pasa a ser el de theirs, su partida, con el personaje de
+    // mine, la propia (saveGame). Se queda como estaba al llegar: ni guiones, ni peleas, ni horarios, ni guardar. Se vuelve
+    // cargando mine. false: no se ha podido, y todo sigue como en mine
+    bool visitGame(const std::vector<uint8_t>& mine, const std::vector<uint8_t>& theirs, std::string* error = nullptr);
+    bool visiting() const { return visiting_; }
+    bool visitingFriend() const override { return visiting_; }
+    bool canVisit(std::string* why = nullptr) override;       // buen momento para irse
+    bool canLend() const { return canSave() && !inCharGen_; }  // y para que entre otro en esta
+    void visitMove(uint32_t space, const float pos[3], float yaw);  // detrás del amigo, a otro mundo o celda
+    uint32_t loads() const { return loads_; }        // cuántas partidas se han empezado o cargado en este mundo
     SaveHeader saveHeader() const;
     // Nombre de un sitio para el jugador: FULL de la celda o, en el exterior, del mundo
     std::string placeName(uint32_t cell) const;
@@ -236,10 +246,10 @@ public:
     // Raza del jugador: la del editor de cara, o la del registro del jugador en el ESM
     uint32_t playerRace();
     bool controlsEnabled() const { return controls_; }
-    bool fightingEnabled() const { return fightControls_; }
+    bool fightingEnabled() const { return fightControls_ && !visiting_; }
     // El jugador puede activar (hablar, coger, abrir). Lo quita el sexto argumento de DisablePlayerControls: el
     // cumpleaños (CG02 5) no deja hablar con nadie hasta que acaba la bienvenida (CG02 12).
-    bool activationEnabled() const { return activateControls_; }
+    bool activationEnabled() const { return activateControls_ && !visiting_; }
     uint32_t playerCellId() const { return player().cell; }
     std::string cellName(uint32_t cell) const;
     uint32_t baseOf(uint32_t id) { RefState* s = ref(id); return s ? s->base : 0; }
@@ -958,6 +968,9 @@ private:
     bool restoring_ = false;    // la próxima entrada en la celda es de una partida cargada
     bool replayTalks_ = false;  // partida cargada a media frase: se vuelve a decir
     bool autosavePending_ = false;
+    bool visiting_ = false;
+    uint32_t loads_ = 0;
+    void tickVisit(float dt);
     uint32_t hourGlob_ = 0, dayGlob_ = 0, monthGlob_ = 0, yearGlob_ = 0, daysGlob_ = 0, scaleGlob_ = 0;
     uint32_t enteredCell_ = 0;
     std::map<std::string, int> unsupported_;

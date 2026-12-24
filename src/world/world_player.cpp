@@ -225,8 +225,9 @@ std::vector<WorldServices::FriendMark> GameWorld::friendMarks(bool worldMap) {
     std::vector<FriendMark> out;
     for (const Friend& f : friends_) {
         FriendMark m;
-        m.name = f.name;
-        if (friendAt(f, worldMap, m.pos)) out.push_back(std::move(m));
+        m.id = f.id, m.name = f.name;
+        m.onMap = friendAt(f, worldMap, m.pos);
+        if (m.onMap || worldMap) out.push_back(std::move(m));
     }
     return out;
 }

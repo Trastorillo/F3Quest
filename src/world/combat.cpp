@@ -1277,7 +1277,7 @@ float CombatWorld::playerHealth() const {
 
 void CombatWorld::damagePlayer(float amount, uint32_t attacker, uint32_t weapon) {
     (void)weapon;
-    if (playerDead_ || amount <= 0) return;
+    if (playerDead_ || frozen_ || amount <= 0) return;
     if (attacker && attacker != kHookPlayerRef) amount *= toPlayer;
     if (actors && actors->getBaseAV(kHookPlayerRef, 16) > 0) actors->damageAV(kHookPlayerRef, 16, amount);
     else ownHealth_ = playerHealth() - amount;
@@ -1293,7 +1293,7 @@ void CombatWorld::damagePlayer(float amount, uint32_t attacker, uint32_t weapon)
 // Sin salud, o con toda la radiación que se aguanta
 void CombatWorld::playerDies() {
     if (playerDead_) return;
-    if (!onPlayerDeath) {
+    if (!onPlayerDeath || frozen_) {
         CombatHooks::playerDies();
         return;
     }
@@ -2121,6 +2121,16 @@ void CombatWorld::tick(float dt) {
     }
     if (areas_.empty()) {
         CombatHooks::tick(dt);  // sin escena no hay combate de verdad
+        return;
+    }
+    if (frozen_) {  // de visita: cada uno donde estaba; los muertos, tendidos
+        flash_ = 0;
+        for (Combatant& a : actors_) {
+            if (!a.driven) syncFromScene(a);
+            else a.off = a.scene->placements[size_t(a.placement)].hidden, a.anim.advance(dt);
+            a.moveSpeed = 0;
+        }
+        updateRagdolls(dt);
         return;
     }
     flash_ = std::max(0.0f, flash_ - dt / flashTime_);
