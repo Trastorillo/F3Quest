@@ -49,6 +49,7 @@ Comprobación de siempre: `f3info partida <Fallout3.esm> 2600 --hasta MS16` tien
   final. MQ02 no la recorre. Última pasada (18-12-2026): el final llega en el segundo 9733, con 2 puertas forzadas
   (`TRAMPA`: ChevyChasetoGNR01Ref y MQ05CisternDoorRef). Los «ATASCO» que quedan son del piloto, no del juego: agota
   las charlas opcionales (Lucas Simms, Doctor Li, Elder Lyons) y la marcha de Liberty Prime (MQ11 30) dura unos 940 s.
+- Cada misión por sus salidas: `f3info recorridos` y `tools/recorridos.txt`. Estado de todas en [MISIONES.md](MISIONES.md).
 - `--boton <texto>`: el piloto elige el botón que lo contenga (para probar decisiones, como quién entra al Purificador).
 
 ## Final (MQ11 y EndingBinks)
