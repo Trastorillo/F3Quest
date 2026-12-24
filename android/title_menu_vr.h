@@ -52,6 +52,9 @@ public:
     void setCredits(std::string text);
     const std::vector<std::string>& credits() const { return credits_; }
 
+    // Hay una versión más nueva publicada: se dice una vez, al llegar al menú principal (Yes da kUpdate)
+    void offerUpdate(const std::string& version) { if (!inGame_) offer_ = version; }
+
     // Cada fotograma. stickX: derecha +1; stickY: arriba +1; select: A o gatillo; back: B; more: Y.
     void update(const XrPosef& head, float stickX, float stickY, bool select, bool back, bool more);
     // Lo elegido desde la última llamada (y la partida, con kLoad/kContinue)
@@ -64,6 +67,7 @@ private:
     using Page = f3::StartMenuView::Page;
     void redraw();
     void backToMain();
+    void confirm(bool yes);
     double now() const;
     void play(const char* edid) const { if (sound_) sound_(edid); }
     void updateSettings(int moveX, int moveY, bool pick, bool goBack, bool reset);
@@ -93,6 +97,8 @@ private:
     int logo_ = 0, slide_ = 0;
     double pageTime_ = 0;  // reloj (s) del último rótulo o ilustración
     bool shown_ = false;
+    std::string offer_, newVersion_;  // la que falta por decir y la que se está diciendo
+    int mainSel_ = 0;
     Choice choice_ = Choice::kNone;
     std::string choiceSave_;
     std::function<void(const std::string&)> sound_;

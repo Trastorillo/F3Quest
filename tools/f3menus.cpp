@@ -117,6 +117,16 @@ int session(const std::string& dir, const std::string& out, bool withSaves) {
         s.run(1), s.shot("menu2");
         s.check(s.menu.screen().gl().pixels() != before, "cambia de ilustración");
     }
+    // Versión nueva: se pregunta una vez en el menú principal
+    s.menu.offerUpdate("9.9.9");
+    s.frame(0.02), s.settle(), s.frame(1), s.frame(0.02);
+    s.shot("version");
+    s.press('d'), s.press('a'), s.check(s.take() == C::kNone, "versión nueva: No vuelve al menú");
+    s.shot("version_no");
+    s.menu.offerUpdate("9.9.9"), s.frame(0.02), s.settle(), s.frame(1), s.frame(0.02);
+    s.press('b'), s.check(s.take() == C::kNone, "versión nueva: B, también");
+    s.menu.offerUpdate("9.9.9"), s.frame(0.02), s.settle(), s.frame(1), s.frame(0.02);
+    s.press('a'), s.check(s.take() == C::kUpdate, "versión nueva: Yes abre la actualización");
     // Recorrido: cada fila hace lo suyo
     std::string save;
     s.sounds.clear();

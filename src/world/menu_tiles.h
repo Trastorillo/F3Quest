@@ -115,7 +115,7 @@ private:
 // Menú de inicio (options\start_menu.xml) sobre las ilustraciones de carga de la copia del jugador
 class StartMenuView {
 public:
-    enum class Page { kLogo, kMain, kLoad, kCredits, kSettings, kOptions };
+    enum class Page { kLogo, kMain, kLoad, kCredits, kSettings, kOptions, kConfirm };
     struct State {
         Page page = Page::kMain;
         int logo = 0, slide = 0, selected = 0, first = 0;
@@ -133,6 +133,7 @@ public:
         struct Save { std::string prefix, place, when, level, played; };
         std::vector<Save> saves;
         int loadItem = 0;                // en Cargar, la fila Load del menú principal
+        std::string warning, question;   // kConfirm: el aviso y la pregunta; items son las respuestas
     };
     static constexpr int kLogos = 3, kRows = 9, kCreditRows = 20;
     static constexpr int kLoadRows = 5;  // saveload_container en el menú principal
@@ -146,6 +147,7 @@ private:
     void saves(const State& s);
     void list(const char* box, const std::vector<std::string>& items, int selected, int first, int rows, bool enabled);
     void options(const State& s);
+    void confirm(const State& s);
     MenuDoc doc_;
     std::vector<std::string> slides_;
 };

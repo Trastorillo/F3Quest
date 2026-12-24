@@ -125,6 +125,29 @@ public class VrActivity extends NativeActivity {
         return true;
     }
 
+    private volatile String newer = "";
+    private boolean lookedForUpdate;
+
+    /**
+     * Llamado desde C++ en la pantalla de título: la versión más nueva publicada en GitHub, o "" si no la hay o aún no se
+     * sabe. Lo mira una vez por arranque, en otro hilo; sin conexión no dice nada.
+     */
+    public String newVersion() {
+        if (!lookedForUpdate) {
+            lookedForUpdate = true;
+            new Thread(() -> {
+                try {
+                    Updater.Release r = new Updater(this).newer();
+                    android.util.Log.i("f3quest", "actualización: " + (r == null ? "es la última" : "hay la " + r.version));
+                    if (r != null) newer = r.version;
+                } catch (java.io.IOException | Updater.Problem | RuntimeException e) {
+                    android.util.Log.i("f3quest", "actualización: no se ha podido mirar: " + e);
+                }
+            }, "newer").start();
+        }
+        return newer;
+    }
+
     /** Llamado desde C++ (Update en Ajustes de la pantalla de título): la pantalla 2D que busca versiones nuevas. */
     public boolean openUpdate() {
         runOnUiThread(() -> {

@@ -30,9 +30,9 @@ import java.util.Set;
 
 /**
  * Busca la última versión en las releases públicas de GitHub, la descarga, la comprueba y la pasa al instalador de
- * Android, que la pone encima (partidas y ajustes se quedan). Sin claves ni cuenta. Solo lo usa UpdateActivity, cuando
- * el usuario pulsa Update: la app no se conecta a internet en ningún otro momento (la prueba del
- * cooperativo no sale de la wifi de casa).
+ * Android, que la pone encima (partidas y ajustes se quedan). Sin claves ni cuenta. La pantalla de título mira una vez
+ * por arranque si hay otra (VrActivity.newVersion); descargar e instalar, solo desde UpdateActivity, cuando el usuario
+ * lo pide.
  */
 final class Updater {
     // La lista entera y no "latest", que se salta las marcadas como prerelease

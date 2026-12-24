@@ -111,6 +111,13 @@ void TitleMenuVr::backToMain() {
     first_ = 0;
 }
 
+void TitleMenuVr::confirm(bool yes) {
+    if (yes) choice_ = Choice::kUpdate;
+    page_ = Page::kMain;
+    sel_ = mainSel_, first_ = 0;
+    dirty_ = true;
+}
+
 std::vector<int> TitleMenuVr::mainItems() const {
     std::vector<int> out;
     for (int i = 0; i < 6; ++i) {
@@ -218,7 +225,17 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
         updateSettings(x, y, pick, goBack, reset);
         return;
     }
-    const int count = page_ == Page::kMain ? int(mainItems().size()) : page_ == Page::kLoad ? int(saves_.size()) : 0;
+    if (page_ == Page::kMain && !offer_.empty() && shownPage_ == Page::kMain) {
+        newVersion_ = std::move(offer_);
+        offer_.clear();
+        page_ = Page::kConfirm;
+        mainSel_ = sel_, sel_ = first_ = 0;
+        selLatched_ = backLatched_ = stickLatched_ = true;  // lo que se estuviera pulsando era para el menú
+        play("UIMenuOK");
+        dirty_ = true;
+        return;
+    }
+    const int count = page_ == Page::kConfirm ? 2 : page_ == Page::kMain ? int(mainItems().size()) : page_ == Page::kLoad ? int(saves_.size()) : 0;
     const bool up = stickY > 0.6f, down = stickY < -0.6f;
     if ((up || down) && !stickLatched_) {
         if (page_ == Page::kCredits) {
@@ -238,12 +255,14 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
     backLatched_ = back;
     if (goBack && page_ != Page::kMain) {
         play("UIMenuCancel");
-        backToMain();
+        if (page_ == Page::kConfirm) confirm(false);
+        else backToMain();
         dirty_ = true;
         return;
     }
     if (!pick) return;
     play("UIMenuOK");
+    if (page_ == Page::kConfirm) return confirm(sel_ == 0);
     if (page_ == Page::kCredits) {
         backToMain();
         dirty_ = true;
@@ -333,6 +352,11 @@ void TitleMenuVr::redraw() {
     }
     else if (page_ == Page::kCredits)
         s.items = credits_;
+    else if (page_ == Page::kConfirm) {
+        s.warning = "Attention, Vault Dweller! F3Quest " + newVersion_ + " is now available.";
+        s.question = "Update before returning to the Wasteland?";
+        s.items = {"Yes", "No"};
+    }
     drawing_ = std::async(std::launch::async, [v = view_, d = data_, s]() {
         std::vector<uint8_t> px;
         v->render(s, px);

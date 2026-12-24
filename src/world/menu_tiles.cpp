@@ -647,7 +647,9 @@ void StartMenuView::render(const State& s, std::vector<uint8_t>& out) {
     MenuDoc::set(doc_.find("main_title"), "alpha", load || settings || s.plain ? 0.0f : 255.0f);
     saves(s);
     // Con Ajustes o Cargar abiertos, el menú principal sigue a la vista a su derecha (en plena partida no hay)
-    list("main_container", s.items, s.mainSelected(), 0, kRows, s.page == Page::kMain);
+    const bool ask = s.page == Page::kConfirm;
+    list("main_container", ask ? std::vector<std::string>{} : s.items, s.mainSelected(), 0, kRows, s.page == Page::kMain);
+    confirm(s);
     list("settings_container", settings ? s.categories : std::vector<std::string>{}, s.category, 0, int(s.categories.size()), s.page == Page::kSettings);
     options(s);
     doc_.draw(out);
@@ -690,6 +692,24 @@ void StartMenuView::saves(const State& s) {
         MenuDoc::set(t, "listindex", float(i));
         MenuDoc::set(t, "_selected", s.first + i == s.selected ? kTrue : kFalse);
     }
+}
+
+// El cuadro de confirmar del menú: las respuestas en el sitio del menú principal y, a su izquierda, la pregunta y el aviso
+void StartMenuView::confirm(const State& s) {
+    const bool on = s.page == Page::kConfirm;
+    list("confirm_container", on ? s.items : std::vector<std::string>{}, s.selected, 0, kRows, on);
+    MenuTile *box = doc_.find("confirm_container"), *main = doc_.find("main_container");
+    if (!on || !box || !main) return;
+    // Sitio y ancho, que en el juego pone el código
+    const float w = doc_.number(main, "width"), h = doc_.number(box, "height");
+    MenuDoc::set(box, "width", w);
+    MenuDoc::set(box, "x", doc_.number(main, "x"));
+    MenuDoc::set(box, "y", (float(MenuDoc::kH) - h) / 2);
+    const std::string warning = utf8ToCp1252(s.warning);
+    MenuDoc::set(box->find("confirm_question"), "string", utf8ToCp1252(s.question));
+    MenuDoc::set(box->find("confirm_warning"), "string", warning);
+    // El aviso, acabando donde la pregunta: el del menú empieza donde ella y, más largo, se saldría por la derecha
+    MenuDoc::set(box->find("confirm_warning"), "x", -20 - doc_.textWidth(7, warning));
 }
 
 // Llena una de las listas del menú con renglones de texto; vacía, la esconde

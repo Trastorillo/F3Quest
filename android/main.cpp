@@ -410,6 +410,8 @@ struct App {
     float heightOffset = 0;
     bool snapLatched = false;
     float velZ = 0;
+    bool updateTold = false;  // el aviso de versión nueva, en el título
+    double updateAsk = 0;
     bool onGround = false;   // pisa suelo (se puede saltar)
     bool jumpHeld = false, jumpPressed = false;  // B: apretado, y recién apretado en este fotograma con el juego delante
     f3::PlayerMove gait;     // andar y correr según el stick y clicks.run (src/world/player_move.h)
@@ -640,6 +642,20 @@ bool javaBool(App& app, const char* method) {
     bool v = app.env->CallBooleanMethod(act, mid);
     app.env->DeleteLocalRef(cls);
     return v;
+}
+
+std::string javaString(App& app, const char* method) {
+    jobject act = app.android->activity->clazz;
+    jclass cls = app.env->GetObjectClass(act);
+    std::string out;
+    if (auto s = static_cast<jstring>(app.env->CallObjectMethod(act, app.env->GetMethodID(cls, method, "()Ljava/lang/String;")))) {
+        const char* c = app.env->GetStringUTFChars(s, nullptr);
+        out = c;
+        app.env->ReleaseStringUTFChars(s, c);
+        app.env->DeleteLocalRef(s);
+    }
+    app.env->DeleteLocalRef(cls);
+    return out;
 }
 
 std::vector<std::string> javaList(App& app, const std::string& dir) {
@@ -904,6 +920,10 @@ void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
         }
         f3a::titleMusic(true);
         }
+    }
+    if (!app.title.inGame() && !app.updateTold && steadySeconds() >= app.updateAsk) {
+        app.updateAsk = steadySeconds() + 0.5;
+        if (const std::string v = javaString(app, "newVersion"); !v.empty()) app.title.offerUpdate(v), app.updateTold = true;
     }
     XrPosef head = view;
     head.position = headPos;
