@@ -55,6 +55,25 @@ void readSounds(const std::vector<uint8_t>& b, const NifBlocks& h, const char* s
     }
 }
 
+// La textura de una forma es la del primer TileShaderProperty que viene detrás de ella
+std::string shapeTexture(const std::vector<uint8_t>& b, const NifBlocks& h, const NifShape& s) {
+    for (size_t i = size_t(std::max(0, s.block)); i < h.blockType.size(); ++i)
+        if (h.typeNames[h.blockType[i]] == "TileShaderProperty") return tileTexture(b.data() + h.blockStart[i], h.blockSize[i]);
+    return {};
+}
+
+int textureIndex(std::vector<std::string>& all, const std::string& tex) {
+    auto it = std::find(all.begin(), all.end(), tex);
+    const int id = int(it - all.begin());
+    if (it == all.end()) all.push_back(tex);
+    return id;
+}
+
+// Factores de NiAlphaProperty: 1,2 = 0 y color (multiplica); destino 0 = 1 (suma)
+MenuSlides::Blend blendOf(const NifShape& s) {
+    return s.blendSrc == 1 && s.blendDst == 2 ? MenuSlides::kMultiply : s.blendDst == 0 ? MenuSlides::kAdd : MenuSlides::kOver;
+}
+
 struct P { float v[4]; };
 // Recorta un polígono por el borde donde sign * (eje - limit) <= 0
 void clip(std::vector<P>& poly, int axis, float limit, float sign) {
@@ -94,30 +113,20 @@ bool MenuSlides::load(const GameData& data, std::string* error) {
     if (!data.read("meshes\\interface\\loading\\loadinganim01.nif", b)) return fail("no está loadinganim01.nif");
     if (!loadNif(b.data(), b.size(), model_, error) || !readNifBlocks(b.data(), b.size(), h, error) || !loadNifSequences(b.data(), b.size(), seq, error))
         return fail("loadinganim01.nif no se entiende");
-    const NifSequence *enter = seq.find("Left"), *next = seq.find("Forward");
-    if (!enter || !next || enter->anim.duration <= 0 || next->anim.duration <= 0) return fail("loadinganim01.nif sin secuencias");
-    anim_[kEnter] = enter->anim, anim_[kNext] = next->anim;
-    readSounds(b, h, "left", sounds_[kEnter]);
-    readSounds(b, h, "forward", sounds_[kNext]);
+    static const char* const kNames[kMoves] = {"left", "forward", "backward"};
+    for (int m = 0; m < kMoves; ++m) {
+        const NifSequence* s = seq.find(kNames[m]);
+        if (!s || s->anim.duration <= 0) return fail("loadinganim01.nif sin secuencias");
+        anim_[m] = s->anim;
+        readSounds(b, h, kNames[m], sounds_[m]);
+    }
     bool plate = false;
     for (const NifShape& s : model_.shapes) {
-        // Su textura es el primer TileShaderProperty que viene detrás de la forma
-        std::string tex;
-        for (size_t i = size_t(std::max(0, s.block)); i < h.blockType.size(); ++i)
-            if (h.typeNames[h.blockType[i]] == "TileShaderProperty") {
-                tex = tileTexture(b.data() + h.blockStart[i], h.blockSize[i]);
-                break;
-            }
         const std::string name = lower(s.name);
         int id = name.rfind("slide01", 0) == 0 ? kCurrent : name.rfind("slide02", 0) == 0 ? kIncoming : 0;
-        if (!id) {
-            auto it = std::find(textures_.begin(), textures_.end(), tex);
-            id = int(it - textures_.begin());
-            if (it == textures_.end()) textures_.push_back(tex);
-        }
+        if (!id) id = textureIndex(textures_, shapeTexture(b, h, s));
         shapeTex_.push_back(id);
-        // Factores de NiAlphaProperty: 1,2 = 0 y color (multiplica); destino 0 = 1 (suma)
-        shapeBlend_.push_back(s.blendSrc == 1 && s.blendDst == 2 ? kMultiply : s.blendDst == 0 ? kAdd : kOver);
+        shapeBlend_.push_back(blendOf(s));
         if (name.rfind("background", 0) == 0) {
             // La placa llena la pantalla de alto; de ancho es de 16:9 y en la de 4:3 le sobran los lados
             float lo = 1e9f, hi = -1e9f;
@@ -165,6 +174,50 @@ void MenuSlides::at(Move m, float t, float w, float h, std::vector<Layer>& out) 
                 for (const P* q : {&poly[0], &poly[c - 1], &poly[c]}) l.verts.insert(l.verts.end(), q->v, q->v + 4);
         }
         if (!l.verts.empty()) out.push_back(std::move(l));
+    }
+}
+
+bool MenuWheel::load(const GameData& data, std::string* error) {
+    std::vector<uint8_t> b;
+    NifBlocks h;
+    NifSequences seq;
+    const NifSequence* idle = nullptr;
+    if (data.read("meshes\\interface\\circular loading\\loading01.nif", b) && loadNif(b.data(), b.size(), model_, error) &&
+        readNifBlocks(b.data(), b.size(), h, error) && loadNifSequences(b.data(), b.size(), seq, error))
+        idle = seq.find("Idle");
+    if (!idle || idle->anim.duration <= 0) {
+        if (error && error->empty()) *error = "loading01.nif no está o no trae su secuencia";
+        model_ = {};
+        return false;
+    }
+    idle_ = idle->anim;
+    for (const NifShape& s : model_.shapes) {
+        shapeTex_.push_back(textureIndex(textures_, shapeTexture(b, h, s)));
+        shapeBlend_.push_back(blendOf(s));
+    }
+    return true;
+}
+
+void MenuWheel::at(float t, float x, float y, float scale, std::vector<MenuSlides::Layer>& out) const {
+    out.clear();
+    if (!ready()) return;
+    std::map<std::string, KfKey> pose;
+    std::vector<NifXform> delta;
+    idle_.sample(std::fmod(std::max(0.0f, t), idle_.duration), pose);
+    poseRigidShapes(model_, pose, delta);
+    for (size_t i = 0; i < model_.shapes.size(); ++i) {
+        const NifShape& s = model_.shapes[i];
+        if (s.uvs.size() / 2 < s.positions.size() / 3) continue;
+        MenuSlides::Layer l;
+        l.texture = shapeTex_[i], l.blend = shapeBlend_[i];
+        for (const auto v : s.indices) {
+            float p[3];
+            delta[i].apply(&s.positions[size_t(v) * 3], p);
+            // La secuencia la tumba en el plano XY, con la Y hacia abajo, como las ilustraciones
+            const float q[4] = {x + p[0] * scale, y + p[1] * scale, s.uvs[size_t(v) * 2], s.uvs[size_t(v) * 2 + 1]};
+            l.verts.insert(l.verts.end(), q, q + 4);
+        }
+        out.push_back(std::move(l));
     }
 }
 
