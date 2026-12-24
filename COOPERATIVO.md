@@ -142,7 +142,8 @@ Lo que sigue es la propuesta para llevarla a cabo:
 1. **Emparejar, una sola vez.** Para oír la señal, las gafas tienen que saber quién es el amigo. En la misma wifi se
    encuentran solas; entre dos casas, `INVITE A FRIEND` da el código y `Join` lo escribe, y ya se recuerda. Las dos
    opciones aprobadas se quedan, pero solo para esto.
-2. **Poner la baliza.** Las gafas de quien pide ayuda avisan de su sitio: mundo o celda, y posición. Son unos pocos bytes.
+2. **Poner la baliza: desde el menú de pausa** (decidido por Trasto). Una línea más, `EMERGENCY BEACON` (nombre
+   propuesto), que con la baliza puesta sirve para quitarla. Las gafas de quien pide ayuda avisan de su sitio: mundo o celda, y posición. Son unos pocos bytes.
 3. **La señal.** Sale una emisora más en la radio del Pip-Boy, con el nombre del personaje. Se oye en todo el mapa que
    comparten, con más señal cuanto más cerca; si dependiera del alcance, casi nunca se detectaría. Hay sonidos de socorro
    en los datos del jugador (`VOCRadioDistressSignal01` a `03`) **[C]**; falta oírlos **[S]**.
@@ -458,9 +459,7 @@ ve más que un APK, y eso conviene tenerlo presente.
 6. **Si muere el invitado:** ¿vuelve junto al anfitrión al momento, o al acabar la pelea? *Propuesta: al acabar la pelea.*
 7. **Invitar: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Con `INVITE A FRIEND` en la
    pausa y `Join` en el menú de inicio (apartado 3), en la fase 3. Para pedir ayuda, **baliza y señal de radio** (idea
-   suya). Queda por decidir **cómo se pone la baliza**: *propuesta, una línea en el menú de pausa*. Alternativa: un objeto
-   del inventario que se deja en el suelo con la mano. El juego base no trae ninguna baliza así: habría que reutilizar
-   otro objeto suyo, como el Sensor Module.
+   suya), que se pone **desde el menú de pausa**.
 8. **Cuenta de servidor (fase 2):** ¿Cloudflare o un servidor alquilado? La cuenta la tiene que crear Trasto.
 9. **Pruebas: resuelto.** Trasto tiene dos gafas con su copia del juego (24 de diciembre de 2026).
 
