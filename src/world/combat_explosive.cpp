@@ -52,7 +52,7 @@ const ExplosionStats* CombatWorld::explosionStats(uint32_t id) {
 
 void CombatWorld::explode(uint32_t expl, const float pos[3], uint32_t owner) { explodeAt(expl, pos, owner, 0); }
 
-void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, uint32_t weapon, bool harm) {
+void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, uint32_t weapon, bool harm, float top, uint32_t source) {
     const ExplosionStats* x = explosionStats(expl);
     if (!x) return;
     const float radius = std::max(x->radius, 1.0f);
@@ -73,7 +73,7 @@ void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, u
             ") en (" + std::to_string(int(pos[0])) + ", " + std::to_string(int(pos[1])) + ", " + std::to_string(int(pos[2])) +
             ")" + (near.empty() ? std::string() : ":" + near));
     }
-    float from[3] = {pos[0], pos[1], pos[2] + 8};
+    float from[3] = {pos[0], pos[1], std::max(top, pos[2] + 8)};
     explosiveHit_ = true;
     for (size_t i = 0; i < actors_.size(); ++i) {
         Combatant& c = actors_[i];
@@ -125,6 +125,7 @@ void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, u
         float d[3] = {m.pos[0] - pos[0], m.pos[1] - pos[1], m.pos[2] - pos[2]};
         if (len3(d) < radius * 0.8f) m.alarm = 0.15f + rnd() * 0.2f;
     }
+    blastObjects(pos, radius, x->damage, owner, source);
 }
 
 // ------------------------------------------------------------------ minas

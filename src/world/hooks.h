@@ -197,6 +197,8 @@ public:
     virtual void grabbed(uint32_t ref, bool grab) = 0;
     // Un objeto (diana, arma...) recibe un disparo: OnHit / OnHitWith de una referencia que no es personaje
     virtual void objectHit(uint32_t ref, uint32_t attacker, uint32_t weapon) { actorHit(ref, attacker, weapon); }
+    // Una explosión alcanza a un objeto
+    virtual void objectBlast(uint32_t ref, uint32_t base, uint32_t owner, float damage) { (void)ref; (void)base; (void)owner; (void)damage; }
     // Un objeto pasa a llevarlo alguien, se lo pone, se lo quita o lo suelta: los bloques de su guion
     enum ItemEvent { kAdded = 3, kEquipped = 4, kUnequipped = 5, kDropped = 6 };
     virtual void itemEvent(uint32_t owner, uint32_t item, ItemEvent what) { (void)owner; (void)item; (void)what; }
@@ -415,6 +417,11 @@ public:
     virtual void disableAllMines(uint32_t ref) { (void)ref; }
     // Una explosión (EXPL) en pos que causa owner (PlaceAtMe de una explosión, un arma o una mina)
     virtual void explode(uint32_t expl, const float pos[3], uint32_t owner) { (void)expl; (void)pos; (void)owner; }
+    // Un objeto que se rompe (world/destruction.h) llega a una etapa: arde lo que diga su modelo y, si explosion no es 0,
+    // estalla. pos: dónde está, por si no se ve. stage < 0: vuelve a estar entero
+    virtual void objectStage(uint32_t ref, const float pos[3], int stage, uint32_t explosion, uint32_t owner) {
+        (void)ref; (void)pos; (void)stage; (void)explosion; (void)owner;
+    }
 
     virtual void save(SaveWriter& w);
     virtual bool load(SaveReader& r);

@@ -550,6 +550,12 @@ void GameWorld::syncView(const std::vector<uint32_t>& refs) {
             view_.moveRef(id, s.pos, s.rot);
         }
         if (s.open) view_.setOpenState(id, true, true);
+        if (auto h = x_.objectHealth.find(id); h != x_.objectHealth.end() && !s.actor) {  // roto, o a medias
+            const Destruction& d = destruction(s.base);
+            const int at = d.stageAt(h->second);
+            if (const int look = d.lookAt(h->second)) view_.setLook(id, look, 1e6f);
+            if (at >= 0) hooks_.combat->objectStage(id, s.pos, d.stages[size_t(at)].number, 0, 0), burning_.emplace(id, 0u);
+        }
         if (auto g = lateGroups_.find(id); g != lateGroups_.end() &&
             view_.animGroup(id, g->second.first, float(time_ - g->second.second)) >= 0)
             lateGroups_.erase(id);
@@ -746,6 +752,7 @@ void GameWorld::tick(float dt) {
     if (hookMenu_) return;
     runSeats(dt);
     runPackages(dt);
+    burnObjects(dt);
     hooks_.combat->tick(dt);
     // GameMode de los objetos de la celda del jugador, cada fotograma
     std::vector<uint32_t> list = scripted_;

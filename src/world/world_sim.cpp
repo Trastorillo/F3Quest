@@ -1019,35 +1019,99 @@ bool GameWorld::fastTravel(uint32_t marker) {
 
 // ------------------------------------------------------------------ objetos que se rompen
 
-void GameWorld::damageObject(uint32_t id, float damage) {
-    RefState* s = ref(id);
-    if (!s || damage <= 0 || x_.destroyed.count(id)) return;
-    const Record* r = esm_.byFormId(s->base);
-    std::vector<SubRecord> subs;
-    std::vector<uint8_t> scratch;
-    if (!r || !esm_.subRecords(*r, subs, scratch)) return;
-    float full = 0;
-    struct Stage { int percent, kind; };
-    std::vector<Stage> stages;
-    for (const SubRecord& sr : subs) {
-        if (sr.type == fourcc("DEST") && sr.size >= 4) full = float(int32_t(rd32(sr.data)));
-        else if (sr.type == fourcc("DSTD") && sr.size >= 4) stages.push_back({sr.data[0], sr.data[2]});
-    }
-    if (full <= 0) {  // sin datos de rotura: un golpe de guion basta
+const Destruction& GameWorld::destruction(uint32_t base) {
+    auto [it, fresh] = destructions_.try_emplace(base);
+    if (fresh) readDestruction(esm_, base, it->second);
+    return it->second;
+}
+
+void GameWorld::damageObject(uint32_t id, float damage, uint32_t by) {
+    const RefState* s = ref(id);
+    if (!s || s->actor || damage <= 0) return;
+    const Destruction& d = destruction(s->base);
+    auto it = x_.objectHealth.find(id);
+    if (it == x_.objectHealth.end() && x_.destroyed.count(id)) return;  // lo dio por roto un guion
+    if (d.health <= 0) {  // sin datos de rotura: un golpe de guion basta
         x_.destroyed.insert(id);
         return;
     }
-    auto it = x_.objectHealth.emplace(id, full).first;
-    const float before = it->second / full * 100, after = (it->second - damage) / full * 100;
-    it->second -= damage;
-    if (after <= 0) {
-        x_.destroyed.insert(id);
-        log("  se rompe " + name(id));
-    }
+    if (it == x_.objectHealth.end()) it = x_.objectHealth.emplace(id, d.health).first;
+    if (it->second <= 0) return;
+    const int was = d.stageAt(it->second);
+    float left = std::max(0.0f, it->second - damage);
+    int now = d.stageAt(left);
+    for (int i = was + 1; i <= now; ++i)
+        if (d.stages[size_t(i)].flags & DestroyStage::kCap) {  // el golpe se queda en esta
+            left = std::max(left, d.health * float(d.stages[size_t(i)].percent) / 100);
+            now = d.stageAt(left);
+            break;
+        }
+    it->second = left;
+    if (left <= 0) x_.destroyed.insert(id);
+    uint32_t& last = burning_[id];
+    if (by) last = by;
+    by = last;
     const uint32_t script = s->script;
-    for (const Stage& st : stages)
-        if (before > float(st.percent) && after <= float(st.percent) && script)
-            rt_.runObjectScript(id, script, 35, 0, uint32_t(st.kind));
+    const float pos[3] = {s->pos[0], s->pos[1], s->pos[2]};
+    for (int i = was + 1; i <= now; ++i) {  // d no se mueve de sitio (std::map); s sí puede, con lo que haga el guion
+        const DestroyStage& g = d.stages[size_t(i)];
+        if (g.flags & DestroyStage::kDestroy) x_.destroyed.insert(id);
+        log("  se rompe " + name(id) + ": etapa " + std::to_string(g.number) + " (" + std::to_string(g.percent) + " %)");
+        const RefState* o = ref(id);
+        const bool seen = o && here(*o);
+        if (seen) hooks_.combat->objectStage(id, pos, g.number, g.explosion, by);
+        if (seen && g.look) view_.setLook(id, g.look, 0);
+        if (g.flags & DestroyStage::kDisable) setEnabled(id, false);
+        if (script) rt_.runObjectScript(id, script, 35, 0, uint32_t(g.number));
+    }
+}
+
+int GameWorld::destructionStage(uint32_t id) {
+    const RefState* s = ref(id);
+    if (!s) return 0;
+    const Destruction& d = destruction(s->base);
+    auto it = x_.objectHealth.find(id);
+    if (it == x_.objectHealth.end() || d.health <= 0) return x_.destroyed.count(id) ? 1 : 0;
+    const int at = d.stageAt(it->second);
+    return at < 0 ? 0 : d.stages[size_t(at)].number;
+}
+
+int GameWorld::objectLook(uint32_t id) {
+    auto it = x_.objectHealth.find(id);
+    const RefState* s = it == x_.objectHealth.end() ? nullptr : ref(id);
+    return s ? destruction(s->base).lookAt(it->second) : 0;
+}
+
+void GameWorld::repairObject(uint32_t id) {
+    x_.destroyed.erase(id);
+    burning_.erase(id);
+    if (!x_.objectHealth.erase(id)) return;
+    const RefState* s = ref(id);
+    if (!s || !here(*s)) return;
+    hooks_.combat->objectStage(id, s->pos, -1, 0, 0);
+    view_.setLook(id, 0, 0);
+}
+
+void GameWorld::burnObjects(float dt) {
+    constexpr float kEvery = 0.25f;
+    if ((burnTimer_ += dt) < kEvery) return;
+    const float step = burnTimer_;
+    burnTimer_ = 0;
+    std::vector<std::pair<uint32_t, float>> hurt;
+    for (auto it = burning_.begin(); it != burning_.end();) {
+        const RefState* s = ref(it->first);
+        auto h = x_.objectHealth.find(it->first);
+        if (!s || !s->enabled || !here(*s) || h == x_.objectHealth.end() || h->second <= 0) { it = burning_.erase(it); continue; }
+        const Destruction& d = destruction(s->base);
+        const int at = d.stageAt(h->second);
+        if (at >= 0 && d.stages[size_t(at)].burn > 0) hurt.push_back({it->first, d.stages[size_t(at)].burn * step});
+        ++it;
+    }
+    for (const auto& [id, damage] : hurt) damageObject(id, damage);
+}
+
+void GameWorld::objectBlast(uint32_t id, uint32_t base, uint32_t owner, float damage) {
+    if (destruction(base).health > 0) damageObject(id, damage, owner);
 }
 
 // Un disparo mandado (UseWeapon, o un paquete de usar un arma). Contra un objeto da siempre en el blanco; si el
@@ -1079,7 +1143,7 @@ void GameWorld::objectHit(uint32_t id, uint32_t attacker, uint32_t weapon) {
     if (r && r->type == fourcc("WEAP") && esm_.subRecords(*r, subs, scratch))
         for (const SubRecord& sr : subs)  // valor, salud, peso, daño
             if (sr.type == fourcc("DATA") && sr.size >= 14) damage = float(int16_t(sr.data[12] | (sr.data[13] << 8)));
-    if (RefState* s = ref(id); s && !s->actor) damageObject(id, damage);
+    if (RefState* s = ref(id); s && !s->actor && destruction(s->base).health > 0) damageObject(id, damage, attacker);
     actorHit(id, attacker, weapon);
 }
 

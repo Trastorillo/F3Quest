@@ -330,6 +330,9 @@ void CombatWorld::setScene(CellScene* scene, CollisionWorld* cw) {
     projectiles_.clear();
     effects_.clear();
     bursts_.clear();
+    objectFires_.clear();
+    objectHits_.clear();
+    queued_.clear();
     wantImpactFx(fistImpact_);
     marks_.clear();
     spouts_.clear();
@@ -489,6 +492,13 @@ void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
     std::set<std::string> reported;
     for (size_t pi = 0; pi < scene_->placements.size(); ++pi) {
         const Placement& p = scene_->placements[pi];
+        if (!p.actor && p.looks && brokenFx_.insert(p.baseId).second) {  // lo que se rompe: su fuego y su explosión, ya leídos
+            Destruction d;
+            if (readDestruction(esm_, p.baseId, d)) for (const DestroyStage& g : d.stages) wantBlastFx(g.explosion);
+            for (int k = 0; k <= p.looks; ++k)
+                for (const NifStageSpot& s : scene_->models[size_t(scene_->placements[pi + size_t(k)].model)].stages)
+                    if (!s.blast) bursts_.want(bursts_.addOn(s.addOn));
+        }
         if (!p.actor || !p.refId) continue;
         const Record* base = esm_.byFormId(p.baseId);
         if (!base || (base->type != fourcc("NPC_") && base->type != fourcc("CREA"))) continue;
@@ -2149,6 +2159,7 @@ void CombatWorld::tick(float dt) {
     }
     vatsTick(dt);
     updateExplosives(dt);
+    updateObjects(dt);
     updateBursts(dt);
     updateDetection(dt);
     updatePlayerWeapon(dt);

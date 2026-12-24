@@ -19,6 +19,7 @@
 
 #include "data/esm.h"
 #include "world/cell.h"
+#include "world/destruction.h"
 #include "world/door_anim.h"
 #include "world/exterior.h"
 #include "world/weather.h"
@@ -105,6 +106,8 @@ public:
     // ---- Partida (GameWorld): cambios en las referencias de las celdas cargadas. Devuelven false si no está montada.
     bool moveRef(uint32_t ref, const float pos[3], const float rot[3]);
     bool enableRef(uint32_t ref, bool on);
+    bool setLook(uint32_t ref, int look, float since);  // lo que se rompe (world/destruction.h)
+    const std::vector<f3::NifXform>* deltas(const f3::CellScene* scene, int placement) const;
     bool openRef(uint32_t ref, bool open, bool instant = false);
     // TriggerLODApocalypse: desde ahora el LOD de Megatón, destruido (y los bloques ya puestos, otra vez)
     void lodApocalypse();

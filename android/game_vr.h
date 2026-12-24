@@ -42,6 +42,7 @@ public:
     std::function<void(uint32_t cell, const std::string& cellEdid, const float pos[3], float yaw, bool reload)> onMovePlayer;
     std::function<void(uint32_t ref, const float pos[3], const float rot[3])> onMoveRef;
     std::function<void(uint32_t ref, bool enabled)> onEnableRef;
+    std::function<void(uint32_t ref, int look, float since)> onSetLook;  // lo que se rompe cambia de aspecto
     // Una puerta se abre o se cierra (SetOpenState, o el jugador la activa y el mundo lo deja)
     std::function<void(uint32_t ref, bool open, bool instant)> onSetOpenState;
     // El jugador cambia de tamaño o pasa a andar como un bebé (CG01)

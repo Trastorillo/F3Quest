@@ -63,6 +63,9 @@ struct Placement {
     bool actor = false;   // personaje (NPC)
     float animPhase = 0;  // desfase de la animación (s), para que no se muevan todos a la vez
     uint32_t refId = 0, baseId = 0;  // referencia (REFR/ACHR) y objeto base, para depurar
+    // Lo que se rompe (world/destruction.h): sus modelos rotos son las looks colocaciones que le siguen, con su misma
+    // referencia y escondidas. look: cuál se ve (0: esta)
+    int looks = 0, look = 0;
     // XEMI: de dónde sale el color de lo que brilla en su modelo (NifShape::externalEmit). Una luz, o una región
     bool emits = false;
     uint32_t emitRegion = 0;
@@ -174,6 +177,7 @@ struct RefPlace {
     uint32_t ref = 0, base = 0;
     float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0};
     bool enabled = true;
+    int look = 0;  // lo roto que está (Placement::look)
 };
 void addPlaced(const EsmFile& esm, const GameData& data, const std::vector<RefPlace>& refs, CellScene& out);
 // Lleva una colocación a otro sitio (los personajes solo giran sobre Z), con su escala

@@ -51,6 +51,7 @@
 #include "world/game_world.h"
 #include "world/collision.h"
 #include "world/eye_height.h"
+#include "world/destruction.h"
 #include "world/door_anim.h"
 #include "world/esm_text.h"
 #include "world/facegen.h"
@@ -3266,6 +3267,11 @@ void initSystems(App& app) {
         if (up) app.combat.addArea(&sc, &cw);
         else app.combat.removeArea(&sc);
     };
+    app.combat.combat()->objectDeltas = [&app](const f3::CellScene* scene, int placement) {
+        if (app.loaded && scene == &app.loaded->scene) return app.doorAnim.shapeDeltas(placement);
+        const auto* d = app.exterior.deltas(scene, placement);
+        return d ? d : app.extras.deltas(scene, placement);
+    };
     app.combat.combat()->terrain = [&app](float x, float y, float& z) {
         return app.exterior.active() && app.exterior.terrainHeight(x, y, z);
     };
@@ -3546,6 +3552,7 @@ void connectExtras(App& app) {
         w->refRot(ref, p.rot);
         p.ref = ref;
         p.base = w->refBase(ref);
+        p.look = w->objectLook(ref);
         return p.base != 0;
     };
     app.extras.siteReady = [&app](const f3::RefPlace& p) { return app.exterior.active() ? app.exterior.ready(p.pos) : app.ready; };
@@ -3807,10 +3814,13 @@ void connectGame(App& app) {
             if (on) app.extras.want(ref);
             return;
         }
-        f3::Placement& p = app.loaded->scene.placements[size_t(pi)];
-        p.hidden = p.disabled = !on;
-        if (p.actor) app.loaded->collision.setActors(app.loaded->scene);
-        else app.loaded->collision.setEnabled(pi, on);
+        f3::showObject(app.loaded->scene, app.loaded->collision, pi, on);
+    };
+    app.game.onSetLook = [&app](uint32_t ref, int look, float since) {
+        if (app.extras.setLook(ref, look, since)) return;
+        if (app.exterior.active()) { app.exterior.setLook(ref, look, since); return; }
+        const int pi = placementOfRef(app, ref);
+        if (pi >= 0) f3::setObjectLook(app.loaded->scene, app.loaded->collision, app.doorAnim, pi, look, since);
     };
 }
 

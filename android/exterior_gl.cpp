@@ -2043,6 +2043,7 @@ bool ExteriorView::moveRef(uint32_t ref, const float pos[3], const float rot[3])
         to[2] = f3::actorFloor(pos, inFurniture && inFurniture(ref), 60, 400,
                                [this](float x, float y, float top, float bottom, float& z) { return groundHeight(x, y, top, bottom, z); });
     f3::movePlacement(p, to, rot);
+    for (int i = 1; i <= p.looks; ++i) f3::movePlacement((&p)[i], to, rot);
     if (p.actor) c->data->collision.setActors(c->data->scene);
     return true;
 }
@@ -2070,11 +2071,22 @@ bool ExteriorView::enableRef(uint32_t ref, bool on) {
     int pi;
     Cell* c = cellOfRef(ref, pi);
     if (!c) return false;
-    f3::Placement& p = c->data->scene.placements[size_t(pi)];
-    p.hidden = p.disabled = !on;
-    if (p.actor) c->data->collision.setActors(c->data->scene);
-    else c->data->collision.setEnabled(pi, on);
+    f3::showObject(c->data->scene, c->data->collision, pi, on);
     return true;
+}
+
+bool ExteriorView::setLook(uint32_t ref, int look, float since) {
+    int pi;
+    Cell* c = cellOfRef(ref, pi);
+    if (!c) return false;
+    f3::setObjectLook(c->data->scene, c->data->collision, c->doors, pi, look, since);
+    return true;
+}
+
+const std::vector<f3::NifXform>* ExteriorView::deltas(const f3::CellScene* scene, int placement) const {
+    for (const auto& [k, c] : cells_)
+        if (c.data && &c.data->scene == scene) return c.doors.shapeDeltas(placement);
+    return nullptr;
 }
 
 float ExteriorView::playGroup(uint32_t ref, int group, float since) {

@@ -17,6 +17,7 @@
 #include "data/esm.h"
 #include "script/quest_runtime.h"
 #include "world/character_crime.h"
+#include "world/destruction.h"
 #include "world/hooks.h"
 #include "world/navmesh.h"
 #include "world/quest.h"
@@ -58,6 +59,8 @@ public:
     // Una referencia de la celda del jugador cambia de sitio (rot en radianes, del juego)
     virtual void moveRef(uint32_t ref, const float pos[3], const float rot[3]) { (void)ref; (void)pos; (void)rot; }
     virtual void enableRef(uint32_t ref, bool enabled) { (void)ref; (void)enabled; }
+    // Lo que se rompe cambia de aspecto (world/destruction.h: Placement::look). since: segundos que hace
+    virtual void setLook(uint32_t ref, int look, float since) { (void)ref; (void)look; (void)since; }
     // Empieza una frase. Devuelve cuánto dura (s), o < 0 si no lo sabe (se calcula por la longitud del texto).
     virtual float speak(const SpeechLine& l) { (void)l; return -1; }
     virtual void speechDone(uint32_t speaker) { (void)speaker; }
@@ -204,6 +207,8 @@ public:
     bool standSpot(uint32_t furniture, int place, float out[3]);  // dónde queda al levantarse de ese sitio
     // La vista ya tiene cargada la celda del jugador (hasta entonces no corren los guiones de objeto)
     void cellReady(bool ready) { cellReady_ = ready; }
+    int destructionStage(uint32_t ref);  // lo que se rompe (world/destruction.h): etapa, como GetDestructionStage
+    int objectLook(uint32_t ref);        // y el aspecto que le toca (Placement::look)
     // Exterior: la vista acaba de montar la celda (x, y); el mundo le cuenta lo que ha cambiado en ella
     void exteriorCellShown(int x, int y);
     // Índice de un mundo exterior (se abre la primera vez)
@@ -679,6 +684,11 @@ private:
     void persist(A& a);
     static uint64_t refHash(RefState& s);
     void fillBase(RefState& s);   // lo que sale de la base: guion, nombre, facciones, paquetes...
+    const Destruction& destruction(uint32_t base);
+    void burnObjects(float dt);                      // lo que arde sigue perdiendo salud
+    std::map<uint32_t, Destruction> destructions_;   // por objeto base
+    std::map<uint32_t, uint32_t> burning_;           // roto a medias y a la vista -> quién le dio
+    float burnTimer_ = 0;
     void syncView(const std::vector<uint32_t>& refs);  // le dice a la vista lo que ya no está como en el ESM
     // Dónde está cada cosa (ver game_world.cpp)
     static constexpr int kAreaRadius = 2;  // celdas exteriores alrededor del jugador que están en marcha
@@ -751,8 +761,10 @@ private:
     // Hueco de una puerta en planta, en sus ejes (OBND): mínimos y máximos en X e Y. false si no trae medidas.
     bool doorBounds(uint32_t base, std::array<float, 4>& out);
     std::map<uint32_t, std::array<float, 4>> doorBounds_;
-    // Objetos que se rompen (DEST del ESM): el daño los pasa de una etapa a otra y avisa a su guion
-    void damageObject(uint32_t ref, float damage);
+    // Daño a algo que se rompe: pasa por sus etapas (explosión, fuego, modelo roto y su guion)
+    void damageObject(uint32_t ref, float damage, uint32_t by = 0);
+    void repairObject(uint32_t ref);                 // ClearDestruction
+    void objectBlast(uint32_t ref, uint32_t base, uint32_t owner, float damage) override;
     void useWeaponAt(uint32_t actor, uint32_t weapon, uint32_t target, int shots);
     void objectHit(uint32_t ref, uint32_t attacker, uint32_t weapon) override;
     bool inScene(uint32_t actor);

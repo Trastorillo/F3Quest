@@ -86,7 +86,11 @@ const char* DoorAnimator::groupName(int group) {
 
 float DoorAnimator::playGroup(const CellScene& sc, int placement, int group, float since) {
     const char* n = groupName(group);
-    if (!n || placement < 0 || size_t(placement) >= sc.placements.size()) return -1;
+    return n ? playSequence(sc, placement, n, since) : -1;
+}
+
+float DoorAnimator::playSequence(const CellScene& sc, int placement, const char* n, float since) {
+    if ( placement < 0 || size_t(placement) >= sc.placements.size()) return -1;
     const size_t mi = size_t(sc.placements[size_t(placement)].model);
     if (mi >= sc.modelAnims.size() || !sc.modelAnims[mi]) return -1;
     const NifSequence* q = sc.modelAnims[mi]->find(n);
@@ -94,8 +98,9 @@ float DoorAnimator::playGroup(const CellScene& sc, int placement, int group, flo
     State& s = states_[placement];
     s = {};
     s.anim = &q->anim;
-    s.open = s.running = s.group = true;
+    s.open = s.group = true;
     s.t = std::clamp(since, 0.0f, q->anim.duration);
+    s.running = s.t < q->anim.duration;
     pose(sc, placement, s);
     return q->anim.duration;
 }

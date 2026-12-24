@@ -277,7 +277,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             addToFormList(k.form(0), k.form(1));
         })},
         {"GetActorFactionPlayerEnemy", FN(k.w.reaction(k.t, kPlayer) == 1)},
-        {"ClearDestruction", DO(k.w.x_.destroyed.erase(k.t); k.w.x_.objectHealth.erase(k.t))},
+        {"ClearDestruction", DO(k.w.repairObject(k.t))},
         {"GetAnimAction", NOOP},          // sin animaciones de acción del jugador todavía: 0
         {"Rotate", NOOP},                 // giro continuo de un objeto (solo un guion de prueba de Zeta)
         {"SetActorAlpha", NOOP},          // transparencia de un personaje (teletransporte de Zeta): solo se ve
@@ -329,7 +329,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"SetDestroyed", DO(toggle(k.w.x_.destroyed, k.t, k.on(0)))},
         {"DamageObject", DO(k.w.damageObject(k.t, float(k.num(0))))},
         {"GetDestroyed", FN(k.w.x_.destroyed.count(k.t))},
-        {"GetDestructionStage", FN(k.w.x_.destroyed.count(k.t))},
+        {"GetDestructionStage", FN(k.w.destructionStage(k.t))},
         // ---- misiones, mapa y tiempo
         {"GetQuestCompleted", FN(k.w.rt_.completed(k.form(0)))},
         {"SetQuestDelay", DO(k.w.rt_.setDelay(k.form(0), float(k.num(1))))},

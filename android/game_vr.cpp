@@ -309,6 +309,9 @@ struct GameVr::Impl : public f3::GameView {
     void enableRef(uint32_t ref, bool on) override {
         if (owner->onEnableRef) owner->onEnableRef(ref, on);
     }
+    void setLook(uint32_t ref, int look, float since) override {
+        if (owner->onSetLook) owner->onSetLook(ref, look, since);
+    }
     void setOpenState(uint32_t ref, bool open, bool instant) override {
         if (owner->onSetOpenState) owner->onSetOpenState(ref, open, instant);
     }

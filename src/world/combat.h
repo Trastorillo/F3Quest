@@ -22,6 +22,7 @@
 #include "world/collision.h"
 #include "world/combat_anim.h"
 #include "world/combat_body.h"
+#include "world/destruction.h"
 #include "world/hooks.h"
 #include "world/ragdoll.h"
 #include "world/fx_burst.h"
@@ -248,6 +249,9 @@ public:
     void attachAshPile(uint32_t ref, uint32_t base) override;
     void disableAllMines(uint32_t ref) override;
     void explode(uint32_t expl, const float pos[3], uint32_t owner) override;
+    void objectStage(uint32_t ref, const float pos[3], int stage, uint32_t explosion, uint32_t owner) override;  // combat_objects.cpp
+    // Lo que una animación (PlayGroup) ha movido cada forma de una colocación, o nullptr: el fuego de un helicóptero va con él
+    std::function<const std::vector<NifXform>*(const CellScene* scene, int placement)> objectDeltas;
     int detectionLevel(uint32_t actor, uint32_t target) override;  // detection.cpp
     int knockedState(uint32_t ref) override;
     int friendHits(uint32_t ref) override { auto it = friendHits_.find(ref); return it == friendHits_.end() ? 0 : it->second; }
@@ -637,6 +641,30 @@ private:
     void wantBlastFx(uint32_t expl);
     void wantBodyFx(const Combatant& c);
     void updateBursts(float dt);
+    // Lo que se rompe (combat_objects.cpp)
+    struct ObjectFire {
+        uint32_t ref = 0;
+        int stage = 0;
+        std::vector<uint32_t> bursts;
+    };
+    struct QueuedBlast {
+        uint32_t explosion = 0, owner = 0, source = 0;
+        float pos[3] = {0, 0, 0}, top = 0;  // top: altura desde la que se mira a quién alcanza (por encima de la chapa)
+    };
+    struct ObjectHit {
+        uint32_t ref = 0, base = 0, owner = 0;
+        float damage = 0, wait = 0;
+    };
+    std::vector<ObjectHit> objectHits_;   // de una explosión: llegan un instante después, y la cadena va de uno en uno
+    std::vector<ObjectFire> objectFires_;
+    std::vector<QueuedBlast> queued_;
+    float fireTimer_ = 0;
+    std::map<uint32_t, Destruction> breakable_;  // por objeto base; salud -1: no se rompe
+    std::set<uint32_t> brokenFx_;  // bases con sus efectos ya pedidos
+    void updateObjects(float dt);
+    void blastObjects(const float pos[3], float radius, float damage, uint32_t owner, uint32_t source);
+    const Placement* objectPlacement(uint32_t ref, const CellScene** scene, int* index) const;
+    void spotAt(const CellScene& scene, int index, const NifStageSpot& spot, float m[16]) const;
     // Lleva to hasta donde se puede llegar desde from: con una pared o la tierra en medio, se queda justo antes. Así nadie
     // dispara desde el otro lado con el cañón metido. true: algo lo ha parado
     bool stayOut(const float from[3], float to[3]) const;
@@ -716,7 +744,8 @@ private:
     void registerMines(CellScene* scene);
     void updateExplosives(float dt);
     // harm false: solo se ve y se oye (los restos de un miembro que revienta)
-    void explodeAt(uint32_t expl, const float pos[3], uint32_t owner, uint32_t weapon, bool harm = true);
+    void explodeAt(uint32_t expl, const float pos[3], uint32_t owner, uint32_t weapon, bool harm = true,
+                   float top = -1e9f, uint32_t source = 0);  // source: el objeto que estalla; top: ver QueuedBlast
     // Casquillo que sale del arma del jugador
     void ejectCasing(const float from[3], const float aim[3]);
     void playerThrow(float dt);

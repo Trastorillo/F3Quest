@@ -16,6 +16,7 @@ add_library(f3data STATIC
     src/data/session_log.cpp
     src/world/cell.cpp
     src/world/collision.cpp
+    src/world/destruction.cpp
     src/world/occlusion.cpp
     src/world/door_anim.cpp
     src/world/actor.cpp
@@ -95,7 +96,7 @@ add_library(f3data STATIC
     src/world/combat_bullet.cpp
     src/world/vats_view.cpp
     src/world/ammo_label.cpp
-    src/world/combat_explosive.cpp
+    src/world/combat_objects.cpp src/world/combat_explosive.cpp
     src/world/detection.cpp
     src/world/menu_slides.cpp
     src/world/load_screens.cpp

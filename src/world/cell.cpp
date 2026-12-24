@@ -4,6 +4,7 @@
 #include "world/script_edits.h"
 #include "world/actor.h"
 #include "world/collision.h"
+#include "world/destruction.h"
 #include "world/fx.h"
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <set>
 
 namespace f3 {
 
@@ -406,6 +408,44 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         return mi;
     };
     ActorBuilder actors(esm, data);
+    std::set<int> spotted;                        // modelos con sus etapas ya leídas
+    std::unordered_map<int, float> thrownTo;      // hasta dónde llegan las piezas que suelta
+    auto stageSpots = [&](int model, const std::string& key) {
+        std::vector<uint8_t> file;
+        if (spotted.insert(model).second && data.read(key, file)) out.models[size_t(model)].stages = nifStageSpots(file.data(), file.size());
+    };
+    auto wreckModel = [&](const std::string& path, int stage) -> int {
+        const std::string key = path + "|" + std::to_string(stage);  // puesto de adorno, el mismo modelo no enseña lo de sus etapas
+        auto it = modelIndex.find(key);
+        int mi = it == modelIndex.end() ? -1 : it->second;
+        if (it == modelIndex.end()) {
+            std::vector<uint8_t> file;
+            NifModel nif;
+            if (data.read(path, file) && loadNif(file.data(), file.size(), nif, nullptr, true, stage) && !nif.shapes.empty()) {
+                // Sin material no se pinta: la caja que guarda el autobús para calcular sus choques salía como un cubo blanco
+                nif.shapes.erase(std::remove_if(nif.shapes.begin(), nif.shapes.end(), [](const NifShape& sh) {
+                    return sh.propertyTypes.find("Shader") == std::string::npos;
+                }), nif.shapes.end());
+                auto fx = std::make_shared<NifFx>();
+                if (loadNifFx(file.data(), file.size(), nif, *fx)) nif.fx = std::move(fx);
+                mi = addModel(std::move(nif), key);
+            } else {
+                ++out.modelsFailed;
+                out.diagnostics["modelo roto fallido: " + key]++;
+            }
+            modelIndex[key] = mi;
+        }
+        if (mi < 0 || thrownTo.count(mi)) return mi;
+        stageSpots(mi, path);
+        KfAnim pieces = wreckThrow(out.models[size_t(mi)], thrownTo[mi]);
+        if (pieces.tracks.empty()) return mi;
+        if (out.modelAnims.size() <= size_t(mi)) out.modelAnims.resize(size_t(mi) + 1);
+        auto seqs = std::make_shared<NifSequences>();
+        if (out.modelAnims[size_t(mi)]) *seqs = *out.modelAnims[size_t(mi)];
+        seqs->sequences.push_back({kThrowSequence, std::move(pieces)});
+        out.modelAnims[size_t(mi)] = std::move(seqs);
+        return mi;
+    };
 
     for (size_t refIndex = 0; refIndex < refs.size(); ++refIndex) {
         const Record* ref = refs[refIndex];
@@ -617,7 +657,28 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
             else p.emits = false;
         }
         if (doorIdx >= 0) out.doors[size_t(doorIdx)].placement = int(out.placements.size());
+        // Lo que se rompe: dónde arde y, escondidos detrás, sus modelos rotos
+        std::vector<int> wrecks;
+        if (Destruction broken; readDestruction(baseSubs, broken)) {
+            stageSpots(mi, key);
+            for (size_t i = 0; i < broken.looks.size(); ++i) {
+                int stage = 0;
+                for (const DestroyStage& d : broken.stages) if (!stage && d.look == int(i) + 1) stage = d.number;
+                wrecks.push_back(wreckModel(BsaArchive::normalize("meshes\\" + broken.looks[i]), stage));
+            }
+            if (std::count(wrecks.begin(), wrecks.end(), -1)) wrecks.clear();  // si falta alguno, se queda entero
+        }
+        p.looks = int(wrecks.size());
+        p.look = place ? std::clamp(place->look, 0, p.looks) : 0;
+        p.hidden = p.look > 0;
         out.placements.push_back(p);
+        for (size_t i = 0; i < wrecks.size(); ++i) {
+            Placement w = p;
+            w.model = wrecks[i];
+            w.looks = w.look = 0;
+            w.hidden = p.look != int(i) + 1;
+            out.placements.push_back(w);
+        }
     }
     if (!out.hasSpawn && sumN) {
         for (int i = 0; i < 3; ++i) out.spawn[i] = sum[i] / float(sumN);
@@ -644,7 +705,8 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
                 float d0 = s.positions[i] - c[0], d1 = s.positions[i + 1] - c[1], d2 = s.positions[i + 2] - c[2];
                 r2 = std::max(r2, d0 * d0 + d1 * d1 + d2 * d2);
             }
-        bounds[mi] = {c[0], c[1], c[2], std::sqrt(r2)};
+        auto thrown = thrownTo.find(int(mi));
+        bounds[mi] = {c[0], c[1], c[2], std::max(std::sqrt(r2), thrown == thrownTo.end() ? 0.0f : thrown->second)};
     }
     // A cada objeto, las luces que más le afectan (como hace el juego, que limita las luces por objeto)
     for (Placement& p : out.placements) {
