@@ -1,9 +1,13 @@
 // La baliza y la visita por internet (net/relay.h), sin gafas:
 //   red internet prueba <Data>                  con un servidor de mentira: el código, viajar, objetos, y todo lo que puede ir mal
 //   red internet directo <Data>                 y de unas gafas a otras, sin pasar por el servidor, con routers de mentira
+//   red internet publicas <Data>                balizas públicas: la lista, permiso para coger cosas, echar y bloquear
 //   red internet servidor <Data> <ws://...> [directo]  lo principal con uno de verdad (node servidor/local.mjs, o el de Cloudflare)
 //   red internet coste <Data>                   lo que le cuesta al anfitrión tener a alguien de visita
 #include "coop_friends.h"
+#include <filesystem>
+#include <fstream>
+
 #include "fake_nat.h"
 #include "relay_pc.h"
 
@@ -17,11 +21,11 @@ bool openGame(const std::string& dir, EsmFile& esm, QuestDb& db) {
 }
 
 // Sin nada en común en la red local: solo internet
-void online(Friend& p, std::unique_ptr<f3net::Pipe> pipe, const std::string& server, std::unique_ptr<f3net::Datagrams> net = nullptr) {
+void online(Friend& p, std::unique_ptr<f3net::Pipe> pipe, const std::string& server, std::unique_ptr<f3net::Datagrams> net = nullptr, std::unique_ptr<f3net::Pipe> list = nullptr) {
     Beacons::Config k;
     k.port = 0, k.broadcast = false, k.data = 77;
     p.help.setup(k, "0.9");
-    p.help.online(std::move(pipe), server, std::move(net));
+    p.help.online(std::move(pipe), server, std::move(net), std::move(list));
     p.help.attach(p.cs);
 }
 std::string pauseValue(Friend& p, const char* line) {
@@ -286,6 +290,196 @@ int straight(const std::string& dir) {
     return failures ? 1 : 0;
 }
 
+// La página de las balizas públicas: abrirla, esperar y leerla; y elegir a alguien
+using Lines = std::vector<std::string>;
+Lines readPublic(Table& t, Friend& p) {
+    p.pause(help_text::kPublicList);
+    t.until(8, [&] { return p.help.publicList().state() != f3net::PublicList::State::kLooking; });
+    Lines out;
+    const MenuScreen s = p.cs.menus().screen();
+    for (const MenuLine& l : s.lines) out.push_back(l.value.empty() ? l.text : l.text + ", " + l.value);
+    if (!s.info.empty()) out.push_back(s.info[0]);
+    return out;
+}
+std::string joined(const Lines& l) {
+    std::string s;
+    for (const std::string& x : l) s += (s.empty() ? "" : " | ") + x;
+    return s;
+}
+bool answer(Table& t, Friend& p, const std::string& who) {
+    readPublic(t, p);
+    CharacterMenus& m = p.cs.menus();
+    for (int i = 0; i < 40; ++i) {
+        const MenuScreen s = m.screen();
+        if (s.selected >= 0 && s.lines[size_t(s.selected)].text == who) return m.input(MenuInput::Accept), true;
+        m.input(MenuInput::Down);
+    }
+    p.cs.closeMenu();
+    return false;
+}
+
+int open(const std::string& dir) {
+    EsmFile esm;
+    QuestDb db;
+    if (!openGame(dir, esm, db)) return 1;
+    FakeRooms rooms;
+    FakeInternet net;
+    Table t(esm, db);
+    Friend &a = t.a, &b = t.b, &c = t.c;
+    Friend* all[3] = {&a, &b, &c};
+    if (!t.start()) return 1;
+    t.napMs = 0;  // nada va por la red de verdad
+    t.before = [&](double now) { rooms.now = net.now = now; };
+    if (std::getenv("F3_TRAZA")) for (Friend* p : all) p->help.log = [p, &t](const std::string& s) { std::printf("  [%.2f %s] %s\n", t.now, p->name.c_str(), s.c_str()); };
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "f3quest_publicas";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    const std::string file = (folder / "alice.txt").string();
+    a.help.remember(file);
+
+    FakeRooms::Client* line[3];
+    int k = 0;
+    for (Friend* p : all) {
+        auto x = std::make_unique<FakeRooms::Client>(rooms);
+        line[k] = x.get();
+        const std::string ip = std::to_string(80 + k) + ".1.1.1:1";
+        online(*p, std::move(x), "wss://prueba", std::make_unique<FakeInternet::Box>(net, FakeInternet::kNormal, "192.168.1.2:5000", ip), std::make_unique<FakeRooms::Client>(rooms));
+        ++k;
+    }
+    const uint32_t cola = t.form("NukaCola");
+    a.go(t.form("MegatonWorld"));
+    t.run(0.5);
+    auto direct = [&](Friend& p) { return a.help.relay().isDirect() && p.help.relay().isDirect(); };
+
+    std::puts("La lista");
+    Lines l = readPublic(t, b);
+    CHECK(l == Lines{help_text::kPublicNone}, joined(l));
+    b.cs.menus().input(MenuInput::Back);
+    CHECK(b.cs.menus().open() && b.cs.menus().screen().lines[size_t(b.cs.menus().screen().selected)].text == help_text::kPublicList, "B vuelve a la pausa, en la misma línea");
+    b.cs.closeMenu();
+    rooms.up = false;
+    l = readPublic(t, b);
+    CHECK(l == Lines{help_text::kPublicFailed}, joined(l));
+    b.cs.closeMenu();
+    rooms.up = true;
+    a.pause(help_text::kSendPublic);
+    CHECK(a.last() == help_text::kPublicSent && t.until(3, [&] { return a.last() == help_text::kPublicOn; }) && pauseValue(a, help_text::kRemove) == help_text::kPublic, a.last());
+    CHECK(!a.line(help_text::kSendPublic) && !a.line(help_text::kMayTake), "con la baliza puesta no se ofrece otra, ni nada de visitantes");
+    c.pause(help_text::kSend);
+    t.run(1);
+    l = readPublic(t, b);
+    CHECK(l == (Lines{"Alice, LEVEL 1", "Megaton"}), "sale Alice, y Carol, que la ha puesto con código, no: " + joined(l));
+    b.cs.closeMenu();
+    l = readPublic(t, a);
+    CHECK(l == Lines{help_text::kPublicNone}, "Alice no se ve a sí misma");
+    a.cs.closeMenu();
+    c.pause(help_text::kRemove);
+    a.go(t.form("MegatonCratersideSupply"));
+    t.run(12);
+    l = readPublic(t, b);
+    CHECK(l.size() == 2 && l[1] == "Craterside Supply", "si se mueve, cambia: " + joined(l));
+    b.cs.closeMenu();
+    a.go(t.form("MegatonWorld"));
+    const size_t cards = rooms.cards;
+    t.stride = 0.3;
+    t.run(60);
+    t.stride = 0.05;
+    CHECK(rooms.cards - cards <= 2 && rooms.messages == 0, "quieta un minuto, no gasta");
+
+    std::puts("La visita");
+    size_t sent = net.sent;
+    CHECK(answer(t, b, "Alice") && b.last() == help_text::answering("Alice") && t.until(5, [&] { return b.all().size() == 1; }) && b.last() == help_text::found("Alice"), b.last());
+    t.run(3);
+    CHECK(net.sent == sent && !direct(b), "antes de viajar, ninguno sabe la dirección del otro");
+    l = readPublic(t, c);
+    CHECK(l == Lines{help_text::kPublicNone}, "con Bob dentro, Alice ya no sale");
+    c.cs.closeMenu();
+    CHECK(t.travel() && t.until(15, [&] { return t.away(); }) && t.until(4, [&] { return a.said(help_text::here("Bob")); }), "Bob viaja");
+    CHECK(t.until(6, [&] { return direct(b); }), "y entonces van directos");
+    a.cs.addItem(P, cola, 3, true);
+    a.cs.dropItem(cola, 1), a.cs.dropItem(cola, 1);
+    std::vector<uint32_t> lying;
+    t.until(3, [&] {
+        lying.clear();
+        for (uint32_t id : b.w->visitUsables()) if (b.w->refBase(id) == cola) lying.push_back(id);
+        return lying.size() > 1;
+    });
+    const int had = b.cs.itemCount(P, cola);
+    a.told.clear();
+    for (const uint32_t id : lying) b.w->activate(id), t.run(0.5);
+    CHECK(lying.size() > 1 && b.cs.itemCount(P, cola) == had && b.said(help_text::kAskFirst), "sin permiso no coge nada: " + b.last());
+    CHECK(std::count(a.told.begin(), a.told.end(), help_text::wants("Bob")) == 1, "Alice se entera, una vez: " + a.last());
+    CHECK(pauseValue(a, help_text::kMayTake) == "NO" && a.pause(help_text::kMayTake) && a.last() == help_text::allowed("Bob", true) && pauseValue(a, help_text::kMayTake) == "YES", a.last());
+    b.w->activate(lying[0]);
+    CHECK(t.until(3, [&] { return b.cs.itemCount(P, cola) == had + 1; }), "con permiso, sí");
+    a.pause(help_text::kMayTake);
+    b.w->activate(lying[1]);
+    t.run(1);
+    CHECK(b.cs.itemCount(P, cola) == had + 1 && a.said(help_text::allowed("Bob", false)), "se lo quita, y ya no");
+    b.cs.dropItem(cola, 1);
+    CHECK(t.until(3, [&] { return b.cs.itemCount(P, cola) == had; }) && !b.line(help_text::kMayTake), "dejar cosas sí puede, y en su pausa no sale el permiso");
+    a.pause(help_text::kMayTake);
+
+    std::puts("Echar y bloquear");
+    b.told.clear();
+    CHECK(a.pause(help_text::block("Bob")) && a.last() == help_text::blocked("Bob") && t.until(4, [&] { return !t.away(); }) && b.said(help_text::ended("Alice")), "Bob: " + b.last());
+    t.run(12);
+    CHECK(!a.help.net().raised() && !a.help.relay().active() && !b.help.busy(), "se cierra todo");
+    a.pause(help_text::kSendPublic);
+    t.run(2);
+    b.told.clear();
+    CHECK(answer(t, b, "Alice") && t.until(4, [&] { return !b.help.relay().active(); }) && b.last() == help_text::full("Alice"), "Bob no puede volver: " + b.last());
+    CHECK(answer(t, c, "Alice") && t.until(5, [&] { return c.all().size() == 1; }), "Carol sí entra");
+    t.stride = 0.3;
+    t.run(170);
+    t.stride = 0.05;
+    CHECK(c.all().size() == 1 && t.until(30, [&] { return c.all().empty(); }) && a.help.relay().in() && c.last() == help_text::lost("Alice"), "si no viene en 3 minutos, deja el sitio: " + c.last());
+    t.until(12, [&] { return !c.help.busy(); });
+    CHECK(answer(t, c, "Alice") && t.until(5, [&] { return c.all().size() == 1; }) && t.until(1, [&] { return c.help.net().found()[0].beacon.door != 0; }), "y puede volver a entrar");
+
+    CHECK(c.map(help_text::mark("Alice")), "la tiene en el mapa");
+    c.cs.menus().input(MenuInput::Accept), c.cs.menus().input(MenuInput::Accept);
+    CHECK(t.until(15, [&] { return c.help.visit().away(); }) && t.until(4, [&] { return a.help.isStranger(); }) && pauseValue(a, help_text::kMayTake) == "NO", "Carol viaja, y el permiso de Bob no le vale a ella");
+    c.pause(help_text::kBack);
+    CHECK(t.until(4, [&] { return a.said(help_text::left("Carol")); }) && !a.help.net().raised(), a.last());
+    t.run(12);
+
+    std::puts("Lo que se guarda");
+    HelpSignal again;
+    again.remember(file);
+    CHECK(again.blocked().size() == 1 && again.blocked()[0].second == "Bob", "Bob sigue bloqueado al volver a abrir el juego");
+    { std::ofstream(file, std::ios::binary) << "basura\n\n1234 x\n" << std::string(5000, 'z'); }
+    again.remember(file);
+    std::string first;
+    { std::ifstream in(file); std::getline(in, first); }
+    CHECK(again.blocked().empty() && first.size() == 32, "un fichero estropeado se rehace");
+    b.pause(help_text::kSendPublic);
+    t.run(2);
+    a.told.clear();
+    CHECK(answer(t, a, "Bob") && t.until(5, [&] { return !a.help.relay().active(); }) && a.last() == help_text::kPublicGone && a.all().empty(), "Alice tampoco va con quien ha bloqueado: " + a.last());
+    l = readPublic(t, a);
+    CHECK(l.size() == 3 && l[1] == std::string(help_text::kUnblock) + ", 1", joined(l));
+    a.cs.menus().input(MenuInput::Down), a.cs.menus().input(MenuInput::Accept);
+    CHECK(a.help.blocked().empty() && a.last() == help_text::kUnblocked && a.cs.menus().screen().lines.size() == 1, a.last());
+    a.cs.closeMenu();
+    CHECK(answer(t, a, "Bob") && t.until(5, [&] { return a.all().size() == 1; }), "y ya puede");
+    b.pause(help_text::kRemove);
+    t.run(12);
+
+    std::puts("Con código, como antes");
+    a.pause(help_text::kSend);
+    t.until(3, [&] { return a.help.relay().in(); });
+    CHECK(pauseValue(a, help_text::kRemove) == a.help.relay().code() && readPublic(t, c) == Lines{help_text::kPublicNone}, "no sale en la lista");
+    c.cs.closeMenu();
+    type(b, a.help.relay().code());
+    CHECK(t.until(5, [&] { return b.all().size() == 1; }) && t.travel() && t.until(15, [&] { return t.away(); }) && t.until(4, [&] { return a.help.visit().guestHere(); }), "Bob viaja");
+    CHECK(!a.line(help_text::kMayTake) && !a.help.visit().items().asksFirst(), "y a un amigo no se le pide permiso");
+    for (Friend* p : all) p->help.close();
+    std::filesystem::remove_all(folder);
+    std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
+    return failures ? 1 : 0;
+}
+
 int real(const std::string& dir, const std::string& server, bool direct) {
     EsmFile esm;
     QuestDb db;
@@ -293,7 +487,7 @@ int real(const std::string& dir, const std::string& server, bool direct) {
     Table t(esm, db);
     Friend &a = t.a, &b = t.b, &c = t.c;
     if (!t.start()) return 1;
-    for (Friend* p : {&a, &b, &c}) online(*p, makeWebPipe(), server, direct ? f3net::makeDatagrams() : nullptr);
+    for (Friend* p : {&a, &b, &c}) online(*p, makeWebPipe(), server, direct ? f3net::makeDatagrams() : nullptr, makeWebPipe());
     a.help.log = [](const std::string& s) { if (s.find("internet") == 0) std::printf("     %s\n", s.c_str()); };
     t.napMs = 45;  // el servidor va a su ritmo
     a.go(t.form("MegatonWorld"));
@@ -327,6 +521,22 @@ int real(const std::string& dir, const std::string& server, bool direct) {
     CHECK(t.until(8, [&] { return b.all().size() == 1; }), "otra vez, con otro código");
     a.pause(help_text::kRemove);
     CHECK(t.until(5, [&] { return b.all().empty(); }), b.last());
+    t.until(12, [&] { return !b.help.busy(); });
+    a.pause(help_text::kSendPublic);
+    CHECK(t.until(8, [&] { return a.said(help_text::kPublicOn); }), a.last());
+    t.run(1);
+    CHECK(answer(t, b, "Alice") && t.until(8, [&] { return b.all().size() == 1; }), "baliza pública, elegida en la lista: " + b.last());
+    const Lines seen = readPublic(t, c);
+    CHECK(std::none_of(seen.begin(), seen.end(), [](const std::string& s) { return s.find("Alice") == 0; }), "con Bob dentro ya no sale: " + joined(seen));
+    c.cs.closeMenu();
+    CHECK(t.travel() && t.until(20, [&] { return t.away(); }) && t.until(4, [&] { return a.help.isStranger(); }), "viaja");
+    a.pause(help_text::block("Bob"));
+    CHECK(t.until(4, [&] { return !t.away(); }) && a.last() == help_text::blocked("Bob"), a.last());
+    t.until(12, [&] { return !b.help.busy(); });
+    a.pause(help_text::kSendPublic);
+    t.until(8, [&] { return a.help.relay().in(); });
+    t.run(1);
+    CHECK(answer(t, b, "Alice") && t.until(8, [&] { return !b.help.relay().active(); }) && b.last() == help_text::full("Alice"), "y no puede volver: " + b.last());
     for (Friend* p : {&a, &b, &c}) p->help.close();
     nap(300);
     std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
@@ -385,6 +595,7 @@ int internetCommand(int argc, char** argv) {
     const std::string mode = argc > 3 ? argv[3] : "";
     if (mode == "prueba" && argc > 4) return test(argv[4]);
     if (mode == "servidor" && argc > 5) return real(argv[4], argv[5], argc > 6 && std::string(argv[6]) == "directo");
+    if (mode == "publicas" && argc > 4) return open(argv[4]);
     if (mode == "directo" && argc > 4) return straight(argv[4]);
     if (mode == "coste" && argc > 4) return cost(argv[4]);
     return 2;

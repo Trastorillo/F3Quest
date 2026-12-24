@@ -2,6 +2,7 @@
 // salas.js va tal cual; aquí está lo poco de Cloudflare que usa, hecho con lo que trae Node.
 import http from "node:http";
 import crypto from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 
 const port = Number(process.argv[2] || 8787);
 const delay = Number(process.argv[3] || 0);  // ms que tarda cada mensaje, para imitar internet
@@ -28,6 +29,7 @@ class Side {
     this.tags = [];
     this.waiting = [];
   }
+  accept() {}
   serializeAttachment(v) { this.note = structuredClone(v); }
   deserializeAttachment() { return this.note; }
   send(what) {
@@ -60,9 +62,9 @@ class Side {
       if (done) return;
       done = true;
       this.readyState = 2;
-      room.object.webSocketClose(this);
+      room?.object.webSocketClose(this);
       this.readyState = 3;
-      room.sockets.delete(this);
+      room?.sockets.delete(this);
       socket.destroy();
     };
     const read = (more) => {
@@ -85,7 +87,7 @@ class Side {
         if (!fin) continue;
         const whole = Buffer.concat(parts);
         parts = [];
-        room.object.webSocketMessage(this, this.kind === 1 ? whole.toString() : new Uint8Array(whole).buffer);
+        room?.object.webSocketMessage(this, this.kind === 1 ? whole.toString() : new Uint8Array(whole).buffer);
       }
     };
     socket.on("data", read);
@@ -94,9 +96,24 @@ class Side {
   }
 }
 
-const { default: worker, Room } = await import("./salas.js");
+const { default: worker, Room, Board } = await import("./salas.js");
 const rooms = new Map();
+const boards = new Map();
 const env = {
+  BOARDS: {
+    idFromName: (n) => n,
+    get(name) {
+      if (!boards.has(name)) {
+        const db = new DatabaseSync(":memory:");
+        const exec = (q, ...a) => {
+          const s = db.prepare(q), rows = /^SELECT/.test(q) ? s.all(...a) : (s.run(...a), []);
+          return { toArray: () => rows };
+        };
+        boards.set(name, new Board({ storage: { sql: { exec } } }));
+      }
+      return { fetch: (url, init) => boards.get(name).fetch(new Request(url, init)) };
+    },
+  },
   ROOMS: {
     idFromName: (n) => n,
     get(name) {
@@ -106,7 +123,7 @@ const env = {
           acceptWebSocket(ws, tags) { ws.tags = tags, ws.room = room, room.sockets.add(ws); },
           getWebSockets: (tag) => [...room.sockets].filter((ws) => !tag || ws.tags.includes(tag)),
           getTags: (ws) => ws.tags,
-        });
+        }, env);
         rooms.set(name, room);
       }
       return rooms.get(name).object;

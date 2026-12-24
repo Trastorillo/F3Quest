@@ -720,3 +720,38 @@ fotograma (a 72 fps hay 13,9); preparar la partida cuando entra, 0,4 ms una vez,
 
 **Sin comprobar [S]:** la conexión directa entre dos casas de verdad, el servidor en Cloudflare de verdad, que el plan gratuito dé para lo calculado, el teclado del código visto en las
 gafas, y los fps del anfitrión con el amigo delante.
+
+## 16. Balizas públicas: qué hay y cómo se prueba
+
+**Qué hace** (idea de Trasto, 24 de diciembre de 2026). Pedir ayuda a cualquiera, sin dar un código, y ver quién la pide.
+
+1. **Quien pide ayuda:** pausa > `SEND PUBLIC BEACON`. Avisa de que se verán su nombre, nivel y sitio, y de que quien venga puede ver su IP.
+   En la pausa, al lado de `REMOVE HELP BEACON`, pone `PUBLIC`.
+2. **Quien quiere ayudar:** pausa > `PUBLIC BEACONS`. Sale una lista con el nombre y el nivel; debajo, el sitio de la elegida. Con A entra, igual
+   que si hubiera escrito el código: la baliza le sale en el mapa y viaja desde ahí. Se ven las 30 últimas, solo de quien tiene los mismos
+   datos del juego y el mismo protocolo, y sin nadie dentro.
+3. **Coger cosas, con permiso.** En la pausa del que ha pedido ayuda, `VISITOR CAN TAKE ITEMS` empieza en `NO`: el visitante no coge nada ni abre
+   contenedores, aunque sí puede dejar cosas en el suelo. Si lo intenta, se avisa a los dos. El permiso es de ese visitante, no del siguiente.
+4. **Echar:** `BACK TO MY OWN BUSINESS`, como siempre. **Bloquear:** `BLOCK <nombre>` lo echa y no vuelve a entrar en las balizas públicas de
+   ese jugador, ni él en las suyas. En la lista, `UNBLOCK ALL PLAYERS` los perdona a todos.
+5. Quien entra y no viaja en 3 minutos deja el sitio libre.
+
+Con los códigos de amigo no cambia nada: el amigo coge cosas sin pedir permiso.
+
+**Contra abusos.** Hasta que empieza la visita no se dan las direcciones: nadie recoge la IP de otro solo con mirar la lista. Tres balizas públicas
+como mucho desde la misma casa, y 300 por lista. Nombres sin caracteres raros y cortos. **Lo que no hay:** filtro de palabras en los nombres, ni forma de
+denunciar a nadie. Y el bloqueo va por un número al azar guardado en las gafas: quien borre los datos de la app puede volver.
+
+| Pieza | Qué hace |
+|---|---|
+| `servidor/salas.js` | La ficha de cada sala, y `Board`: la lista de cada versión y juego de datos |
+| `src/net/public_list.*` | Pedir la lista y leerla |
+| `src/net/relay.*` | Enviar la ficha si cambia (cada 10 s como mucho), y no dar direcciones antes de tiempo |
+| `src/world/help_signal.*` | Permiso, echar, bloquear y guardar los bloqueados (`cooperativo.txt`, en los datos de la app) |
+| `servidor/prueba/publicas.mjs` | La lista y los abusos, contra el servidor en marcha |
+
+El protocolo sube a 5: hay una respuesta nueva, «no tienes permiso».
+
+**Comprobado en el PC.** `red internet publicas` pasa por la pausa de los dos: la lista, el permiso, bloquear, el que no viene y el fichero de
+bloqueados. `publicas.mjs`, contra `local.mjs` y contra el motor real de Cloudflare en local (`wrangler dev`). **Sin comprobar [S]:** en las gafas, y con el
+servidor subido.

@@ -45,7 +45,8 @@ public:
         kIn,          // dentro. El que abre: con el código code()
         kNoServer,    // no se llega al servidor. El que abre sigue intentándolo
         kNobody,      // nadie con ese código
-        kFull         // el amigo ya está con otro
+        kFull,        // el amigo ya está con otro
+        kUnlisted     // pública, pero no cabe en la lista
     };
 
     ~Relay() { leave(); }
@@ -53,6 +54,14 @@ public:
     void setup(std::unique_ptr<Pipe> pipe, const std::string& server) { leave(); pipe_ = std::move(pipe), server_ = server; }
     // Y directo, si los routers dejan. stun: a quién preguntar la dirección propia vista desde fuera
     void direct(std::unique_ptr<Datagrams> net, const std::string& stun) { direct_.setup(std::move(net), stun); }
+    // false: que el otro no llegue a saber la dirección de esta casa. Con desconocidos, hasta que empieza la visita
+    void allowDirect(bool on) { allowed_ = on; }
+    // 32 cifras hexadecimales que son siempre las mismas en estas gafas; el otro solo ve un resumen (friendWho)
+    void identity(const std::string& id) { id_ = id; }
+    const std::string& friendWho() const { return who_; }  // vacío: aún no ha entrado nadie
+    std::string key();
+    // Baliza pública: lo que se enseña en la lista (public_list.h), como lo quiere servidor/salas.js. Vacía: no es pública
+    void publish(const std::string& card) { card_ = card; }
     bool isDirect() const { return direct_.up(); }
     bool available() const { return pipe_ && !server_.empty(); }
 
@@ -91,11 +100,16 @@ private:
     void say(const std::string& s) const { if (log) log(s); }
 
     static constexpr size_t kOffers = kChannels;  // canal de la sala para presentarse
+    static constexpr uint8_t kCard = 3;           // primer byte del mensaje con la ficha: es para el servidor
+    static constexpr double kCardEvery = 10, kCardAgain = 300;  // s: si cambia, y si no
+    void showCard(double now);
 
     std::unique_ptr<Pipe> pipe_;
     Direct direct_;
-    std::string server_, wanted_, code_, key_;
+    std::string server_, wanted_, code_, key_, id_, who_, card_, shown_;
     bool in_ = false, other_ = false, been_ = false, trying_ = false, told_ = false;
+    bool allowed_ = true;
+    double cardAt_ = -1;
     double retryAt_ = -1, outSince_ = -1, flushAt_ = 0, wait_ = 0;
     std::vector<uint8_t> batch_;
     std::deque<std::vector<uint8_t>> inbox_[kChannels];

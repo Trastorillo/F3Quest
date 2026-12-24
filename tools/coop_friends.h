@@ -81,7 +81,8 @@ struct Table {
     const EsmFile& esm;
     Friend a, b, c;
     double now = 100;
-    int napMs = 1;                       // por cada 50 ms de juego
+    int napMs = 1;                       // por cada vuelta
+    double stride = 0.05;                // s de juego en cada vuelta: más, para que pasen minutos sin que haga falta mirar
     std::function<void(double)> before;  // antes de cada vuelta
     Table(const EsmFile& e, const QuestDb& db) : esm(e), a(e, db, "Alice"), b(e, db, "Bob"), c(e, db, "Carol") {}
     bool start() {
@@ -105,9 +106,9 @@ struct Table {
         return r ? r->formId : 0u;
     }
     void run(double time) {
-        for (double end = now + time; now < end; now += 0.05) {
+        for (double end = now + time; now < end; now += stride) {
             if (before) before(now);
-            a.step(now, 0.05f), b.step(now, 0.05f), c.step(now, 0.05f);
+            a.step(now, float(stride)), b.step(now, float(stride)), c.step(now, float(stride));
             nap(napMs);
         }
     }

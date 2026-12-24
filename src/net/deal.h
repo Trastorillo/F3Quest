@@ -30,7 +30,7 @@ struct Deal {
         kGone = 9,         // ref: ya no está en el suelo
         kPlaced = 10       // ref, place, pos, items[0]: hay uno nuevo en el suelo
     } what = What::kOpen;
-    enum class Why : uint8_t { kNone = 0, kGone = 1, kLocked = 2, kNotYours = 3 } why = Why::kNone;
+    enum class Why : uint8_t { kNone = 0, kGone = 1, kLocked = 2, kNotYours = 3, kNotAllowed = 4 } why = Why::kNone;
     bool more = false;
     uint32_t ref = 0, place = 0;           // place: la celda
     float pos[3] = {0, 0, 0};

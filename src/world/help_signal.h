@@ -3,13 +3,19 @@
 // viaja a la partida del amigo, y desde la pausa se vuelve (friend_visit.h).
 // Por internet es la misma baliza: además de la red local, se abre una sala con un código (net/relay.h), que se ve en la pausa;
 // el amigo lo escribe, y desde ahí todo va igual.
+// Baliza pública: en vez de dar el código, sale en una lista (net/public_list.h) que ve cualquiera; quien la elige entra como si lo
+// hubiera escrito. Como es un desconocido, no coge nada sin permiso, no sabe la dirección de la casa hasta que está dentro, y se le puede
+// bloquear: los bloqueados se guardan en estas gafas (remember).
 // Lo mismo en las gafas (android/main.cpp) y en el PC (f3info red baliza).
 #pragma once
 #include <functional>
 #include <map>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "net/beacons.h"
+#include "net/public_list.h"
 #include "net/relay.h"
 #include "world/friend_visit.h"
 
@@ -50,6 +56,26 @@ constexpr const char* kNoInternet = "No internet connection. Try again later.";
 inline std::string code(const std::string& c) { return "Your friend code is " + c + ". Friends elsewhere can enter it from the pause menu."; }
 inline std::string nobody(const std::string& c) { return "No help beacon with the code " + c + "."; }
 inline std::string codeFull() { return "Your friend already has company."; }
+// Públicas
+constexpr const char* kSendPublic = "SEND PUBLIC BEACON";
+constexpr const char* kPublic = "PUBLIC";             // al lado de REMOVE HELP BEACON
+constexpr const char* kPublicList = "PUBLIC BEACONS";
+constexpr const char* kPublicSent = "Sending a public help beacon. Anyone can see your name, level and location, and come to you. Visitors may see your IP address.";
+constexpr const char* kPublicOn = "Your help beacon is now public.";
+constexpr const char* kUnlisted = "Your help beacon could not be made public. Try again later.";
+constexpr const char* kPublicNone = "NO PUBLIC BEACONS RIGHT NOW";
+constexpr const char* kPublicFailed = "NO INTERNET CONNECTION";
+constexpr const char* kPublicGone = "That help beacon is no longer there.";
+constexpr const char* kUnblock = "UNBLOCK ALL PLAYERS";
+constexpr const char* kUnblocked = "All players are unblocked.";
+constexpr const char* kMayTake = "VISITOR CAN TAKE ITEMS";
+constexpr const char* kAskFirst = "Your friend has to give you permission to take items.";
+inline std::string answering(const std::string& name) { return "Connecting to " + name + "..."; }
+inline std::string level(int n) { return "LEVEL " + std::to_string(n); }
+inline std::string wants(const std::string& name) { return name + " wants to take items. You can allow it from the pause menu."; }
+inline std::string allowed(const std::string& name, bool yes) { return name + (yes ? " can now take items from your game." : " can no longer take items from your game."); }
+inline std::string block(const std::string& name) { return "BLOCK " + name; }
+inline std::string blocked(const std::string& name) { return name + " is blocked and cannot come back."; }
 // Viajar a su partida. kBack es de Trasto
 constexpr const char* kBack = "BACK TO MY OWN BUSINESS";
 constexpr const char* kHome = "Back to your own business.";
@@ -82,11 +108,23 @@ public:
     void setup(const f3net::Beacons::Config& c, const std::string& version = "") { data_ = c.data, net_.setup(c), visit_.setup(version, c.data); }
 
     // Por internet. server: "wss://...", o vacío: solo la red local, y en la pausa no sale nada de esto. Antes que attach()
-    // net: para hablarse sin pasar por él cuando los routers dejan; nullptr, siempre por él
-    void online(std::unique_ptr<f3net::Pipe> pipe, const std::string& server, std::unique_ptr<f3net::Datagrams> net = nullptr, const std::string& stun = f3net::kStunHost) {
-        relay_.setup(std::move(pipe), server), relay_.direct(std::move(net), stun);
+    // list: otra conexión, para ver las balizas públicas; nullptr, sin ellas. net: para hablarse sin pasar por él cuando los routers dejan; nullptr, siempre por él
+    void online(std::unique_ptr<f3net::Pipe> pipe, const std::string& server, std::unique_ptr<f3net::Datagrams> net = nullptr, std::unique_ptr<f3net::Pipe> list = nullptr, const std::string& stun = f3net::kStunHost) {
+        relay_.setup(std::move(pipe), server), relay_.direct(std::move(net), stun), list_.setup(std::move(list), server);
     }
     const f3net::Relay& relay() const { return relay_; }
+    // Dónde se guarda quién son estas gafas (un número al azar) y a quién se ha bloqueado
+    void remember(const std::string& file);
+    bool isPublic() const { return public_; }
+    void togglePublic();                         // como toggle(), a la vista de cualquiera
+    void lookPublic() { list_.look(f3net::publicList(data_), relay_.key()); }
+    void answerPublic(size_t i);                 // al código de esa
+    const f3net::PublicList& publicList() const { return list_; }
+    bool isStranger() const { return public_ && visit_.guestHere(); }
+    void allowItems(bool yes);
+    void block();                                // echa al visitante, y no vuelve
+    void unblockAll();
+    const std::vector<std::pair<std::string, std::string>>& blocked() const { return blocked_; }  // quién y su nombre
     void enterCode();                            // pide el código con el teclado
     void joinCode(const std::string& typed);     // busca la baliza de ese código
     std::function<void(std::function<void(const std::string&)> done)> askCode;  // el teclado. No llama si se cancela
@@ -97,7 +135,7 @@ public:
     // baliza sigue donde estaba, y lo encontrado se le da a la partida nueva
     // ready y mine, como en FriendVisit::update
     void update(double now, GameWorld* w, bool ready = true, const f3net::Pose* mine = nullptr);
-    void close() { visit_.close(); net_.close(); relay_.leave(); friends_ = 0; }
+    void close() { visit_.close(); net_.close(); relay_.leave(); list_.stop(); friends_ = 0; public_ = stranger_ = false; }
     bool busy() const { return net_.busy() || visit_.busy() || relay_.active(); }
     void travelTo(uint32_t id);  // a la partida de ese amigo (FriendMark::id)
     void goBack();               // cada uno a lo suyo: el invitado vuelve, o el anfitrión se queda solo
@@ -115,6 +153,22 @@ private:
     void news(FriendVisit::News n, const std::string& why);
 
     void updateOnline(double now);
+    void send(bool open);
+    void join(const std::string& code);
+    std::string card(GameWorld& w, const f3net::Beacon& b) const;
+    void write() const;
+
+    static constexpr size_t kMostBlocked = 100;   // como en servidor/salas.js
+    static constexpr double kIdler = 180;         // s que puede estar alguien en la sala pública sin venir
+    CharacterSystem* cs_ = nullptr;
+    f3net::PublicList list_;
+    std::string file_, id_;
+    std::vector<std::pair<std::string, std::string>> blocked_;
+    std::string answered_;                        // el de la lista al que se va
+    std::string allowed_;                         // el desconocido que puede coger cosas
+    bool public_ = false, stranger_ = false;      // la baliza propia; y la del amigo
+    bool unlisted_ = false;                       // ya se ha dicho que no cabe
+    double idleAt_ = 0, wantedAt_ = -100, cardAt_ = -100;
 
     f3net::Relay relay_;  // antes que quien lo usa: se cierra después
     f3net::Beacons net_;

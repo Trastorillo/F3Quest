@@ -105,13 +105,15 @@ public:
     void touch() { ++revision_; }
     // Han cambiado las balizas de los amigos: repinta los mapas o la radio, si están a la vista
     void friendsChanged();
+    void publicChanged();           // ha llegado la lista de balizas públicas
     void boxChanged(uint32_t ref);  // alguien más ha puesto o quitado algo del contenedor abierto
 
 private:
     enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave,
                    kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive, kRowPosture, kRowSettings,
                    kRowCondition, kRowTarget, kRowMarker,
-                   kRowKeyring, kRowFriend, kRowBeacon, kRowDetect, kRowCode, kRowBack };
+                   kRowKeyring, kRowFriend, kRowBeacon, kRowDetect, kRowCode, kRowBack,
+                   kRowSendPublic, kRowPublic, kRowAnswer, kRowUnblock, kRowMayTake, kRowBlock };
 public:
     // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.
     uint32_t activeQuest() const;
@@ -156,6 +158,7 @@ private:
     void buildLevel(MenuScreen& s, std::vector<Row>* rows) const;
     void buildSaves(MenuScreen& s, std::vector<Row>* rows) const;  // muerte y pausa
     void inputSaves(MenuInput in, const Row* row);
+    void buildPublic(MenuScreen& s, std::vector<Row>* rows) const;  // página de la pausa: las balizas públicas
     bool buildPages(MenuScreen& s, std::vector<Row>* rows) const;
     int pointsLeft() const;
     void finishLevel(uint32_t perk);
@@ -200,6 +203,7 @@ private:
     bool cursor_ = false;
     // Curando una parte del cuerpo (0 cabeza, 1 torso, 2 y 3 brazos, 4 y 5 piernas); -1: no
     int limb_ = -1;
+    bool public_ = false;       // en la pausa, mirando las balizas públicas
     bool keyring_ = false;      // mirando las llaves
     bool notesActive_ = false;  // solo las notas de la misión activa
     uint32_t playing_ = 0;      // holocinta que sonaba la última vez que se miró

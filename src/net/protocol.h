@@ -11,8 +11,8 @@
 
 namespace f3net {
 
-constexpr uint8_t kProtocol = 4;     // 2: anfitrión e invitado, y place es el formID; 3: nombres, y viajar a la partida del
-                                     // amigo; 4: objetos (deal.h)
+constexpr uint8_t kProtocol = 5;     // 2: anfitrión e invitado, y place es el formID; 3: nombres, y viajar a la partida del
+                                     // amigo; 4: objetos (deal.h); 5: cogerlos con permiso
 constexpr size_t kMaxPacket = 1200;
 constexpr float kPoseHz = 30;
 

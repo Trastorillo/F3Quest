@@ -251,6 +251,7 @@ void FriendItems::asGuest(GameWorld& w, const Deal& d) {
             if (d.why == Deal::Why::kGone && w.isItem(d.ref)) w.liftUp(d.ref);
             else if (d.why == Deal::Why::kLocked && tell) tell("Locked");
             else if (d.why == Deal::Why::kNotYours) refused_ = true;
+            else if (d.why == Deal::Why::kNotAllowed && tell) tell(help_text::kAskFirst);
             return;
         case Deal::What::kInside: {
             inside_.insert(inside_.end(), d.items.begin(), d.items.end());
@@ -309,6 +310,10 @@ void FriendItems::asHost(GameWorld& w, const Deal& d) {
     using W = GameWorld::Lend;
     ActorHooks& a = w.actorHooks();
     const W kind = w.lendKind(d.ref);
+    if (askFirst_ && (d.what == Deal::What::kTake || d.what == Deal::What::kOpen || d.what == Deal::What::kTakeFrom)) {
+        if (wants) wants();
+        return send(Deal::What::kNo, d.ref, Deal::Why::kNotAllowed);
+    }
     switch (d.what) {
         case Deal::What::kTake: {
             Deal give;

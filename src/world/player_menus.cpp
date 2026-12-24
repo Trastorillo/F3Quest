@@ -51,6 +51,7 @@ void CharacterMenus::start(Kind k, uint32_t ref) {
     kind_ = k;
     container_ = ref;
     sel_ = side_ = step_ = 0;
+    public_ = false;
     touch();
 }
 
@@ -448,6 +449,7 @@ bool CharacterMenus::inputCursor(MenuInput in) {
 // Muerte y pausa: seguir, guardar, cargar una partida de la lista o, si no hay ninguna, seguir con vida
 void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
     if (in == MenuInput::Back) {
+        if (public_) return public_ = false, selectRow(kRowPublic);
         if (kind_ == kPause) cs_.closeMenu();  // al morir no hay vuelta atrás
         return;
     }
@@ -481,6 +483,34 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
         case kRowCode:
             cs_.closeMenu();
             cs_.saves.enterCode();
+            break;
+        case kRowSendPublic:
+            cs_.closeMenu();
+            cs_.saves.togglePublic();
+            break;
+        case kRowPublic:
+            public_ = true, sel_ = 0;
+            cs_.saves.lookPublic();
+            break;
+        case kRowAnswer: {
+            const int which = row->index;
+            cs_.closeMenu();
+            cs_.saves.answerPublic(which);
+            break;
+        }
+        case kRowUnblock:
+            cs_.saves.unblockAll();
+            sel_ = 0;
+            break;
+        case kRowMayTake: {
+            const bool yes = !cs_.saves.mayTake();
+            cs_.closeMenu();
+            cs_.saves.allowItems(yes);
+            break;
+        }
+        case kRowBlock:
+            cs_.closeMenu();
+            cs_.saves.blockStranger();
             break;
         case kRowSave:
             cs_.closeMenu();
@@ -682,7 +712,21 @@ bool CharacterMenus::buildPlayer(MenuScreen& s, std::vector<Row>* rows) const {
     return false;
 }
 
+void CharacterMenus::buildPublic(MenuScreen& s, std::vector<Row>* rows) const {
+    s.title = help_text::kPublicList;
+    std::string note;
+    const auto all = cs_.saves.publicBeacons(note);
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (int(i) == sel_) s.info.push_back(all[i].place);
+        ADD_ROW((MenuLine{all[i].name, all[i].level}), (Row{kRowAnswer, 0, int(i)}));
+    }
+    if (!note.empty()) s.lines.push_back({note, "", false});
+    if (const int n = cs_.saves.blockedPlayers()) ADD_ROW((MenuLine{help_text::kUnblock, pad(n)}), (Row{kRowUnblock, 0, 0}));
+    s.footer = all.empty() ? "B: BACK" : "A: ANSWER   B: BACK";
+}
+
 void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
+    if (public_) return buildPublic(s, rows);
     const bool dead = kind_ == kDeath;
     s.title = dead ? "YOU ARE DEAD" : "PAUSED";
     if (!dead) ADD_ROW((MenuLine{"CONTINUE", ""}), (Row{kRowResume, 0, 0}));
@@ -693,11 +737,18 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     if (!dead && cs_.saves.toggleSeated)
         ADD_ROW((MenuLine{"PLAY", cs_.saves.seated && cs_.saves.seated() ? "SEATED" : "STANDING"}), (Row{kRowPosture, 0, 0}));
     if (together) ADD_ROW((MenuLine{help_text::kBack, ""}), (Row{kRowBack, 0, 0}));
+    if (const std::string who = together && cs_.saves.stranger ? cs_.saves.stranger() : ""; !who.empty()) {
+        ADD_ROW((MenuLine{help_text::kMayTake, cs_.saves.mayTake() ? "YES" : "NO"}), (Row{kRowMayTake, 0, 0}));
+        ADD_ROW((MenuLine{help_text::block(who), ""}), (Row{kRowBlock, 0, 0}));
+    }
     if (!dead && !together && world() && cs_.saves.toggleBeacon)
         ADD_ROW((MenuLine{cs_.saves.beaconOn() ? help_text::kRemove : help_text::kSend, cs_.saves.friendCode ? cs_.saves.friendCode() : ""}), (Row{kRowBeacon, 0, 0}));
+    if (!dead && !together && world() && cs_.saves.togglePublic && !cs_.saves.beaconOn())
+        ADD_ROW((MenuLine{help_text::kSendPublic, ""}), (Row{kRowSendPublic, 0, 0}));
     if (!dead && !together && world() && cs_.saves.detectBeacons)
         ADD_ROW((MenuLine{help_text::kDetect, cs_.saves.searching() ? help_text::kSearching : ""}), (Row{kRowDetect, 0, 0}));
     if (!dead && !together && world() && cs_.saves.enterCode) ADD_ROW((MenuLine{help_text::kEnter, ""}), (Row{kRowCode, 0, 0}));
+    if (!dead && !together && world() && cs_.saves.lookPublic) ADD_ROW((MenuLine{help_text::kPublicList, ""}), (Row{kRowPublic, 0, 0}));
     if (!dead && cs_.saves.settings) ADD_ROW((MenuLine{"SETTINGS", ""}), (Row{kRowSettings, 0, 0}));
     std::vector<std::pair<std::string, std::string>> all;
     if (!visiting && cs_.saves.list && cs_.saves.load) all = cs_.saves.list();
