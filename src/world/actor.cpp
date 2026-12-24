@@ -327,6 +327,7 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
         taken |= slots;
         armor.push_back({m, slots});
     }
+    slots_ = taken;
 
     // Textura de los ojos (EYES)
     std::string eyeTex;
@@ -406,16 +407,21 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
                     if (s.type == fourcc("MODL")) { pieces.push_back({zstr(s), "", true, kHeadSkin}); break; }
         }
     }
-    // Pelo: la forma "NoHat"; con sombrero (sin tapar el pelo), la "Hat", que queda por dentro. Nunca las dos.
-    if (!(taken & kSlotHair) && info.hair) {
+    // Pelo, como en el original: lo que ocupa la cabeza lo quita entero. Con sombrero se ve la forma "Hat", la recortada que
+    // queda por dentro, aunque el sombrero ocupe también la ranura del pelo. Sin sombrero, o si ese pelo no tiene "Hat",
+    // la "NoHat", salvo que la ranura del pelo esté ocupada. Nunca las dos.
+    if (!(taken & kSlotHead) && info.hair) {
         if (const Record* h = esm_.byFormId(info.hair)) {
             std::vector<SubRecord> subs;
             std::vector<uint8_t> scratch;
             if (esm_.subRecords(*h, subs, scratch))
                 for (const SubRecord& s : subs)
                     if (s.type == fourcc("MODL")) {
-                        bool hat = (taken & kSlotHat) != 0;
                         std::string m = zstr(s);
+                        bool hat = false;
+                        if (NifModel hm; (taken & kSlotHat) && loadModel(m, hm))
+                            for (const NifShape& sh : hm.shapes) hat = hat || lower(sh.name) == "hat";
+                        if (!hat && (taken & kSlotHair)) break;
                         pieces.push_back({m, "", true, kHeadSkin, hat ? "hat" : "nohat", hairEgmModel(m, hat)});
                         break;
                     }

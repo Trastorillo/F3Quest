@@ -1,5 +1,7 @@
 // f3info pelo <carpeta Data> [prefijo de celda]: pelos, cejas y barbas de los personajes de esas celdas (Vault101 de serie):
 // mezcla, recorte, alfa de los vértices en el fichero y reparto del alfa de su textura, también en los mipmaps
+// f3info pelo <carpeta Data> ranuras [prefijo de celda]: qué pelo se le ve a cada personaje según las ranuras de lo que lleva,
+// con la regla de antes y con la de ahora; sin prefijo, todos los NPC_ y solo el recuento
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -15,6 +17,7 @@
 #include "data/esm.h"
 #include "data/game_files.h"
 #include "data/nif.h"
+#include "world/actor.h"
 #include "world/cell.h"
 
 using namespace f3;
@@ -36,6 +39,57 @@ void coverage(const std::vector<uint8_t>& a, int ref, const char* what) {
                 zero / n, soft / n, full / n, ref, pass / n, half / n);
 }
 
+int hairSlots(const EsmFile& esm, const GameData& gd, const std::string& prefix) {
+    std::vector<SubRecord> ss;
+    std::vector<uint8_t> a;
+    std::map<uint32_t, int> armo;
+    for (const Record& r : esm.records()) {
+        if (r.type != fourcc("ARMO") || !esm.subRecords(r, ss, a)) continue;
+        for (const SubRecord& s : ss)
+            if (s.type == fourcc("BMDT")) ++armo[id32(s) & 0x403];
+    }
+    std::printf("ARMO por ranuras (1 cabeza, 2 pelo, 400 sombrero):\n");
+    for (const auto& [slots, n] : armo) std::printf("  %03x: %d\n", slots, n);
+    std::map<uint32_t, std::string> who;  // base -> celda
+    for (const Record& r : esm.records()) {
+        if (prefix.empty()) {
+            if (r.type == fourcc("NPC_")) who[r.formId] = "";
+        } else if (r.type == fourcc("CELL") && BsaArchive::normalize(esm.editorId(r)).rfind(prefix, 0) == 0) {
+            for (const Record* c : esm.cellChildren(r))
+                if (c->type == fourcc("ACHR") && esm.subRecords(*c, ss, a))
+                    for (const SubRecord& s : ss)
+                        if (s.type == fourcc("NAME")) who[id32(s)] = esm.editorId(r);
+        }
+    }
+    ActorBuilder ab(esm, gd);
+    ab.setFaceGen(false);
+    std::map<std::string, std::pair<int, std::string>> changes;
+    for (const auto& [id, cell] : who) {
+        const Record* npc = esm.byFormId(id);
+        NifModel m;
+        std::string key;
+        float scale;
+        ActorRig rig;
+        if (!npc || npc->type != fourcc("NPC_") || !ab.build(*npc, m, key, scale, rig, nullptr, nullptr, nullptr, true)) continue;
+        const uint32_t s = ab.lastSlots();
+        const std::string now = key.find("@hat") != std::string::npos ? "Hat" : key.find("@nohat") != std::string::npos ? "NoHat" : "nada";
+        std::string was = s & 2 ? "nada" : s & 0x400 ? "Hat" : "NoHat";
+        if (now == "nada") {  // ¿calvo de por sí?
+            ab.onlyExtraItems = true;
+            if (ab.build(*npc, m, key, scale, rig, nullptr, nullptr, nullptr, true) && key.find("@") == std::string::npos) was = "calvo";
+            ab.onlyExtraItems = false;
+        }
+        char k[80];
+        std::snprintf(k, sizeof k, "ranuras %05x: antes %-5s ahora %s", s & ~0x3cu, was.c_str(), now.c_str());
+        auto& c = changes[k];
+        ++c.first;
+        if (c.first <= 4 || (was != now && was != "calvo")) c.second += " " + esm.editorId(*npc);
+        if (!prefix.empty()) std::printf("%-12s %-28s %s\n", cell.c_str(), esm.editorId(*npc).c_str(), k);
+    }
+    for (const auto& [k, c] : changes) std::printf("%5d  %s  p. ej.%s\n", c.first, k.c_str(), c.second.c_str());
+    return 0;
+}
+
 }  // namespace
 
 int peloCommand(int argc, char** argv) {
@@ -50,6 +104,7 @@ int peloCommand(int argc, char** argv) {
         if (!bsa->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         gd.addArchive(std::move(bsa));
     }
+    if (argc > 3 && std::string(argv[3]) == "ranuras") return hairSlots(esm, gd, argc > 4 ? BsaArchive::normalize(argv[4]) : "");
     std::map<std::string, std::set<std::string>> used;  // modelo -> quién lo lleva
     std::vector<SubRecord> ss, bs;
     std::vector<uint8_t> a, b;
