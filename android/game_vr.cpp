@@ -636,6 +636,7 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
     if (!s.world) return;
     f3::GameWorld& w = *s.world;
     w.setPlayerPos(player, yaw);
+    w.setPlayerLook(in.lookYaw);
     w.setPlayerSneaking(in.sneaking);
     if (s.gl) {
         auto* cw = dynamic_cast<f3::CombatWorld*>(&w.combatHooks());
