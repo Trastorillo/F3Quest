@@ -685,6 +685,7 @@ std::vector<uint8_t> GameWorld::saveGame() {
     });
     add(fourcc("THRU"), [&](SaveWriter& w) { io(w, through_); });  // quién habla por un interfono
     add(fourcc("NOAI"), [&](SaveWriter& w) { io(w, x_.noAi); });
+    add(fourcc("ANIM"), [&](SaveWriter& w) { io(w, animGroups_); });  // cómo han dejado los guiones cada objeto
     add(fourcc("EDIT"), [&](SaveWriter& w) {  // listas y aguas que han cambiado los guiones
         ScriptEdits e = scriptEdits();
         io(w, e.forms, e.items, e.water);
@@ -777,7 +778,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     awayFor_.clear();
     animUntil_.clear();
     animPlays_.clear();
-    lateGroups_.clear();
+    animGroups_.clear();
+    enterUntil_.clear();
     enableChildren_.clear();
     activateChildren_.clear();
     pendingActivations_.clear();
@@ -829,6 +831,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         }
         else if (s.tag == fourcc("THRU")) io(r, through_);
         else if (s.tag == fourcc("NOAI")) io(r, x_.noAi);
+        else if (s.tag == fourcc("ANIM")) io(r, animGroups_);
         else if (s.tag == fourcc("LSCR")) io(r, placeScreensOnly_);
         else if (s.tag == fourcc("SEAT")) persistSeats(r);
         else if (s.tag == fourcc("PAUS")) persistPaused(r);

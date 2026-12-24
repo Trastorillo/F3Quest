@@ -186,6 +186,7 @@ struct KfAnim {
     float duration = 0;
     float start = 0;   // tiempo de inicio de la secuencia (las claves van en ese tiempo)
     float loopStart = -1, loopStop = -1;  // tramo que se repite (marcas StartLoop y EndLoop), -1 si no las trae
+    int cycle = 2;     // al llegar al final: 0 vuelve a empezar (no se acaba sola), 1 va y viene, 2 se queda ahí
     std::vector<KfTrack> tracks;
     // Marcas de texto (NiTextKeyExtraData) tal como vienen, con su tiempo desde el principio: "Sound: ...", "Hit"...
     std::vector<std::pair<float, std::string>> textKeys;
@@ -199,7 +200,9 @@ struct NifSequence {
 };
 struct NifSequences {
     std::vector<NifSequence> sequences;
+    std::vector<NifSequence> still;  // sin nodos que se muevan (solo luces y materiales): cuentan lo que duran
     const NifSequence* find(const std::string& name) const;  // sin distinguir mayúsculas
+    const NifSequence* findAny(const std::string& name) const;  // también entre las de still
 };
 // Marcas de un mueble (BSFurnitureMarker): por dónde se entra y hacia dónde se mira, en el espacio del modelo
 struct FurnitureMarker { float offset[3]; float heading; int id; };

@@ -287,6 +287,7 @@ struct GameVr::Impl : public f3::GameView {
         return owner->onSit ? owner->onSit(ref, phase, clips) : 0;
     }
     bool roomToWalk(const float pos[3]) override { return !owner->onRoomToWalk || owner->onRoomToWalk(pos); }
+    int restGroup(uint32_t base) override { return owner->onRestGroup ? owner->onRestGroup(base) : -1; }
     bool furnitureMarks(uint32_t base, std::vector<f3::FurnitureMarker>& out) override {
         return owner->onFurnitureMarks && owner->onFurnitureMarks(base, out);
     }

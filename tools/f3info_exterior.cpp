@@ -1050,6 +1050,12 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                 continue;
             }
             std::printf("%s: %zu formas, %zu nodos\n", path.c_str(), m.shapes.size(), m.nodes.size());
+            NifSequences seqs;
+            loadNifSequences(bytes.data(), bytes.size(), seqs);
+            for (const auto* list : {&seqs.sequences, &seqs.still})
+                for (const NifSequence& q : *list)
+                    std::printf("  secuencia '%s' %.2f s, %zu pistas, %s\n", q.name.c_str(), q.anim.duration, q.anim.tracks.size(),
+                                q.anim.cycle == 0 ? "en bucle" : q.anim.cycle == 1 ? "va y viene" : "una vez");
             for (size_t i = 0; i < m.shapes.size(); ++i) {
                 const NifShape& sh = m.shapes[i];
                 // Triángulos cuyo sentido (antihorario) coincide con las normales de sus vértices; y los que miran abajo

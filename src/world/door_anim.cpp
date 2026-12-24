@@ -1,6 +1,7 @@
 #include "world/door_anim.h"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <string>
 
@@ -78,8 +79,16 @@ const char* DoorAnimator::groupName(int group) {
         case 9: return "FastLeft";
         case 10: return "FastRight";
         case 15: return "TurnLeft";
+        case 16: return "TurnRight";
         case 24: return "Equip";
         case 25: return "Unequip";
+        // Los números de los guiones compilados de Fallout 3 (los del generador de Zeta)
+        case 142: return "ReloadA";
+        case 143: return "ReloadB";
+        case 144: return "ReloadC";
+        case 145: return "ReloadD";
+        case 146: return "ReloadE";
+        case 147: return "ReloadF";
         default: return nullptr;
     }
 }
@@ -93,16 +102,18 @@ float DoorAnimator::playSequence(const CellScene& sc, int placement, const char*
     if ( placement < 0 || size_t(placement) >= sc.placements.size()) return -1;
     const size_t mi = size_t(sc.placements[size_t(placement)].model);
     if (mi >= sc.modelAnims.size() || !sc.modelAnims[mi]) return -1;
-    const NifSequence* q = sc.modelAnims[mi]->find(n);
+    const NifSequence* q = sc.modelAnims[mi]->findAny(n);
     if (!q || q->anim.duration <= 0) return -1;
+    if (q->anim.tracks.empty()) return lasts(q->anim);  // no mueve nada: solo cuenta el tiempo
     State& s = states_[placement];
     s = {};
     s.anim = &q->anim;
     s.open = s.group = true;
-    s.t = std::clamp(since, 0.0f, q->anim.duration);
-    s.running = s.t < q->anim.duration;
+    const bool loops = q->anim.cycle != 2;
+    s.t = loops ? std::fmod(std::max(0.0f, since), 2 * q->anim.duration) : std::clamp(since, 0.0f, q->anim.duration);
+    s.running = loops || s.t < q->anim.duration;
     pose(sc, placement, s);
-    return q->anim.duration;
+    return lasts(q->anim);
 }
 
 void DoorAnimator::update(const CellScene& sc, float dt, CollisionWorld* collision) {
@@ -111,7 +122,9 @@ void DoorAnimator::update(const CellScene& sc, float dt, CollisionWorld* collisi
         State& s = it->second;
         if (!s.running) { ++it; continue; }
         s.t += dt;
-        if (s.t >= s.anim->duration) {
+        if (s.group && s.anim->cycle != 2) {
+            if (s.t >= 2 * s.anim->duration) s.t = std::fmod(s.t, 2 * s.anim->duration);
+        } else if (s.t >= s.anim->duration) {
             s.t = s.anim->duration;
             s.running = false;
         }
@@ -129,7 +142,9 @@ void DoorAnimator::update(const CellScene& sc, float dt, CollisionWorld* collisi
 
 void DoorAnimator::pose(const CellScene& sc, int placement, State& s) {
     const NifModel& m = sc.models[size_t(sc.placements[size_t(placement)].model)];
-    float t = s.reverse ? s.anim->duration - s.t : s.t;
+    const float len = s.anim->duration;
+    float t = s.reverse ? len - s.t : s.t;
+    if (s.group && s.anim->cycle != 2 && t >= len) t = s.anim->cycle == 1 ? 2 * len - t : t - len;
     std::map<std::string, KfKey> keys;
     s.anim->sample(s.anim->start + t, keys);
     poseRigidShapes(m, keys, s.delta);

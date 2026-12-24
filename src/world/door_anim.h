@@ -24,8 +24,12 @@ public:
     // pero sigue sosteniendo donde se pinta (CollisionWorld::setOpened). Sin animación, abierta se quita de en medio.
     // instant: ya está así (al cargar una partida o volver a la celda), no se la ve moverse. Devuelve si se mueve.
     bool setOpen(CellScene& sc, CollisionWorld& collision, int placement, bool open, bool instant = false);
+    // Lo que "dura" una animación en bucle: no se acaba hasta que le ponen otra
+    static constexpr float kEndless = 1e9f;
+    static float lasts(const KfAnim& a) { return a.cycle == 2 ? a.duration : kEndless; }
     // PlayGroup de un guion sobre un activador: número del grupo (3 Forward, 4 Backward, 5 Left...). Devuelve lo que
-    // dura, o < 0 si el modelo no la trae. Al acabar se queda como esté. since: segundos que hace que empezó.
+    // dura (kEndless si se repite), o < 0 si el modelo no la trae. Al acabar se queda como esté. since: segundos que
+    // hace que empezó.
     float playGroup(const CellScene& sc, int placement, int group, float since = 0);
     // Lo mismo con una secuencia por su nombre
     float playSequence(const CellScene& sc, int placement, const char* name, float since = 0);

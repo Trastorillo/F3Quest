@@ -7,6 +7,7 @@
 #include "data/bsa.h"
 #include "data/esm.h"
 #include "world/actor.h"
+#include "world/door_anim.h"
 
 namespace f3 {
 
@@ -27,16 +28,43 @@ float setting(const EsmFile& esm, int type, const char* what) {
 
 }  // namespace
 
-bool furnitureMarks(const EsmFile& esm, const GameData& data, uint32_t base, std::vector<FurnitureMarker>& out) {
-    out.clear();
-    const Record* r = esm.byFormId(base);
+namespace {
+bool readModel(const EsmFile& esm, const GameData& data, const Record& r, std::vector<uint8_t>& buf) {
     std::vector<SubRecord> subs;
-    std::vector<uint8_t> scratch, buf;
-    if (!r || r->type != fourcc("FURN") || !esm.subRecords(*r, subs, scratch)) return false;
+    std::vector<uint8_t> scratch;
+    if (!esm.subRecords(r, subs, scratch)) return false;
     std::string path;
     for (const SubRecord& s : subs)
         if (s.type == fourcc("MODL")) path.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
-    return !path.empty() && data.read(BsaArchive::normalize("meshes\\" + path), buf) && loadFurnitureMarkers(buf.data(), buf.size(), out);
+    return !path.empty() && data.read(BsaArchive::normalize("meshes\\" + path), buf);
+}
+}  // namespace
+
+bool furnitureMarks(const EsmFile& esm, const GameData& data, uint32_t base, std::vector<FurnitureMarker>& out) {
+    out.clear();
+    const Record* r = esm.byFormId(base);
+    std::vector<uint8_t> buf;
+    return r && r->type == fourcc("FURN") && readModel(esm, data, *r, buf) && loadFurnitureMarkers(buf.data(), buf.size(), out);
+}
+
+float modelGroupTime(const EsmFile& esm, const GameData& data, uint32_t base, int group) {
+    const char* name = DoorAnimator::groupName(group);
+    const Record* r = esm.byFormId(base);
+    std::vector<uint8_t> buf;
+    NifSequences seqs;
+    if (!name || !r || !readModel(esm, data, *r, buf) || !loadNifSequences(buf.data(), buf.size(), seqs)) return -1;
+    const NifSequence* q = seqs.findAny(name);
+    return q && q->anim.duration > 0 ? DoorAnimator::lasts(q->anim) : -1.0f;
+}
+
+int modelRestGroup(const EsmFile& esm, const GameData& data, uint32_t base) {
+    const Record* r = esm.byFormId(base);
+    std::vector<uint8_t> buf;
+    NifSequences seqs;
+    if (!r || !readModel(esm, data, *r, buf) || !loadNifSequences(buf.data(), buf.size(), seqs)) return -1;
+    for (int group : {2, 0})
+        if (const NifSequence* q = seqs.findAny(DoorAnimator::groupName(group)); q && q->anim.duration > 0 && q->anim.cycle != 2) return group;
+    return -1;
 }
 
 std::vector<SeatSpot> seatSpots(const EsmFile& esm, uint32_t base, const std::vector<FurnitureMarker>& marks) {

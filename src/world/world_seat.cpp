@@ -102,6 +102,8 @@ void GameWorld::loadSeatIdles() {
             } else if (s.type == fourcc("ANAM") && s.size >= 8) {
                 std::memcpy(&n.parent, s.data, 4);
                 std::memcpy(&n.prev, s.data + 4, 4);
+            } else if (s.type == fourcc("DATA") && s.size >= 3) {
+                n.node.endless = s.data[2] == 255;  // veces que se repite, como mucho
             } else if (s.type == fourcc("CTDA") && readCondition(s, c)) {
                 group.push_back(c);
                 if (!(c.flags & 1)) n.node.groups.push_back(std::move(group)), group.clear();
@@ -163,14 +165,19 @@ SeatClips GameWorld::seatClips(uint32_t who, uint32_t furnitureBase, int type) {
     return c;
 }
 
-// GetSitting / GetSleeping: 0 no, 2 sentándose, 3 sentado, 4 levantándose
+// GetSitting / GetSleeping: 0 no, 2 sentándose, 3 sentado, 4 levantándose. Haciendo algo de pie (un conducto por el que
+// se mete, una pizarra), 2 mientras dura el primer gesto: siempre, si es de los que no se acaban. Lo miran los guiones
+// de Zeta, Anchorage y Point Lookout para saber cuándo ha entrado.
 int GameWorld::sitState(uint32_t id, bool bed) {
     if (seatAsk_.who == id && id) return (seatAsk_.type < 10) == bed ? seatAsk_.state : 0;
     const RefState* s = ref(id);
     if (!s || !s->sittingOn) return 0;
     SeatSpot spot;
     if (!seatSpot(s->sittingOn, s->sitPlace, spot)) return bed ? 0 : s->sitStep;
-    return (bed ? spot.bed() : spot.seat()) ? s->sitStep : 0;
+    if (spot.type <= 20) return (bed ? spot.bed() : spot.seat()) ? s->sitStep : 0;
+    if (bed) return 0;
+    const auto until = enterUntil_.find(id);
+    return s->sitStep == kSeated && (until == enterUntil_.end() || time_ < until->second) ? int(kSitting) : s->sitStep;
 }
 
 int GameWorld::furnitureMarker(uint32_t id) {
@@ -209,6 +216,7 @@ bool GameWorld::beginSit(RefState& a, uint32_t furniture, int place, bool now) {
     stopWalking(a.ref);
     a.sitStep = kSeated;
     a.sitLeft = 0;
+    enterUntil_.erase(a.ref);
     log("  " + name(a.ref) + (now ? " aparece en " : " usa ") + name(furniture) + " (sitio " + std::to_string(place) + ", tipo " +
         std::to_string(s.type) + ")");
     if (!here(a)) return true;
@@ -347,6 +355,7 @@ void GameWorld::runSeats(float dt) {
                 const SeatIdle* n = inScene(id) ? nullptr : seatIdle(id, f->base, s.type, 2);
                 const float d = n ? view_.playAnim(id, name(n->id)) : 0;
                 a->sitLeft = d > 0 ? d + 1 : 5;
+                if (!inScene(id)) enterUntil_.try_emplace(id, d <= 0 ? time_ : n->endless ? 1e18 : time_ + d);
             }
             continue;
         }
