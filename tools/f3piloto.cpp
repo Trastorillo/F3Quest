@@ -53,7 +53,7 @@ QuestPilot::Goal QuestPilot::pick() {
     Goal best;
     auto look = [&](uint32_t quest) {
         auto qi = db_.quests.find(quest);
-        if (qi == db_.quests.end()) return false;
+        if (qi == db_.quests.end() || w_.questCompleted(quest)) return false;
         bool any = false;
         for (auto k = w_.objectivesShown().rbegin(); k != w_.objectivesShown().rend(); ++k) {
             if (k->first != quest || w_.objectivesDone().count(*k)) continue;
@@ -67,6 +67,10 @@ QuestPilot::Goal QuestPilot::pick() {
                     int n = uses_[r] * 4 + (w_.isDead(r) && w_.isActor(r) ? 2 : 0);
                     if (n < tries) tries = n, g.ref = r;
                 }
+                // Un objetivo sin marca a la vista (MQ08: la suya no sale nunca, como en el original): se va igual
+                if (!g.ref)
+                    for (const QuestTarget& t : o.targets)
+                        if (w_.enabled(t.ref) && uses_[t.ref] * 4 < tries) tries = uses_[t.ref] * 4, g.ref = t.ref;
                 if (g.ref) {
                     best = g;
                     return true;
