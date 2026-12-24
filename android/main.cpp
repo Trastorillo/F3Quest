@@ -622,6 +622,8 @@ int javaOpen(App& app, const char* name) {
     return fd;
 }
 
+double steadySeconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
 std::string javaString(App& app, const char* method) {
     jobject act = app.android->activity->clazz;
     jclass cls = app.env->GetObjectClass(act);
@@ -642,20 +644,6 @@ bool javaBool(App& app, const char* method) {
     bool v = app.env->CallBooleanMethod(act, mid);
     app.env->DeleteLocalRef(cls);
     return v;
-}
-
-std::string javaString(App& app, const char* method) {
-    jobject act = app.android->activity->clazz;
-    jclass cls = app.env->GetObjectClass(act);
-    std::string out;
-    if (auto s = static_cast<jstring>(app.env->CallObjectMethod(act, app.env->GetMethodID(cls, method, "()Ljava/lang/String;")))) {
-        const char* c = app.env->GetStringUTFChars(s, nullptr);
-        out = c;
-        app.env->ReleaseStringUTFChars(s, c);
-        app.env->DeleteLocalRef(s);
-    }
-    app.env->DeleteLocalRef(cls);
-    return out;
 }
 
 std::vector<std::string> javaList(App& app, const std::string& dir) {
@@ -3160,7 +3148,6 @@ uint32_t dataPrint(const f3::EsmFile& esm) {
     for (const std::string& p : esm.plugins()) data = fnv(data, p);
     return data ? data : 1;
 }
-double steadySeconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 // Al lado del otro jugador, que está en este mismo sitio
 void goBeside(App& app, const f3net::Pose& h) {
