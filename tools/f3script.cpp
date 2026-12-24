@@ -31,6 +31,7 @@
 //       --respuesta <n>: en los menús de diálogo elige siempre la opción n (o la última)
 //       --max-repes <n>: falla si alguien dice la misma frase más de n veces (con --quieto, los diálogos que se atascan)
 //       --escena: con la celda montada y el combate del motor, como en las gafas; al final, quién se desliza al andar
+//       --jugador <pasos>: con --escena y sin piloto, un jugador con los mandos y los choques de las gafas (f3jugador.h)
 //   f3info refs <esm> <celda> [filtro]        referencias de una celda: base, posición, caja de disparo (XPRM)
 //   f3info pack <esm> <filtro>               paquetes de IA cuyo EditorID contiene el filtro: tipo, sitio, objetivo
 //   f3info info <esm> <formID hex>            una INFO: misión, tema, condiciones
@@ -74,6 +75,7 @@
 #include "world/head_look.h"
 #include "preview.h"
 #include "f3piloto.h"
+#include "f3jugador.h"
 
 using namespace f3;
 
@@ -447,6 +449,8 @@ class PartidaStage {
 public:
     PartidaStage(const EsmFile& esm, const GameData& data) : combat(esm, data), esm_(esm), data_(data) {}
     CombatWorld combat;
+    const CellScene* scene() const { return scene_.get(); }
+    CollisionWorld* collision() { return cw_.get(); }
 
     int placementOf(uint32_t ref) const {
         for (size_t i = 0; scene_ && i < scene_->placements.size(); ++i)
@@ -903,6 +907,7 @@ private:
 class PartidaView : public GameView {
 public:
     PartidaStage* stage = nullptr;
+    VrPlayer* vr = nullptr;  // --jugador
     PartidaView(const EsmFile& esm, const std::string& esmPath) : esm_(esm) {
         std::string dir = esmPath;
         dir = gameDataDir(dir);
@@ -929,6 +934,7 @@ public:
     }
     void log(const std::string& s) override { std::printf("[%6.2f] %s\n", t, s.c_str()); }
     void movePlayer(uint32_t, const std::string& cell, const float pos[3], float yaw) override {
+        if (vr) vr->moved(pos, yaw);
         std::printf("[%6.2f]   jugador -> %s (%.0f, %.0f, %.0f) giro %.0f\n", t, cell.c_str(), pos[0], pos[1], pos[2],
                     yaw * 57.2958f);
     }
@@ -995,6 +1001,7 @@ public:
         if (!idlesUp_) idles.init(&esm_, &meshes_), idlesUp_ = true;
         static const char* const what[] = {"deja el asiento", "se sienta", "está sentado", "se levanta"};
         const std::string& kf = phase == SitPhase::kExit ? c.exit : phase == SitPhase::kEnter ? c.enter : c.pose;
+        if (ref == 0x14 && vr) vr->sat(phase);
         const float d = ref == 0x14 ? 0 : idles.sit(ref, phase, c, t);
         if (ref != 0x14 && stage) {
             stage->sitLog.push_back({ref, phase, t, d});
@@ -1040,6 +1047,7 @@ public:
         std::printf("[%6.2f]   controles %s\n", t, on ? "activados" : "desactivados");
     }
     void setOpenState(uint32_t ref, bool open, bool) override {
+        if (vr) vr->doorSet(ref, open);
         std::printf("[%6.2f]   puerta %s %s\n", t, formName(esm_, ref).c_str(), open ? "abierta" : "cerrada");
     }
     void playerScale(float scale, bool toddler) override {
@@ -1131,7 +1139,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         float total = argc > 3 ? float(std::atof(argv[3])) : 60.0f;
         float step = argc > 4 && argv[4][0] != '-' ? float(std::atof(argv[4])) : 0.05f;
         bool female = false, plugs = true, staged = false;
-        std::string loadFrom, saveTo, goTo, startCell, seatShots;
+        std::string loadFrom, saveTo, goTo, startCell, seatShots, vrSteps;
         int startHour = -1;
         float saveAt = -1, saveEvery = 0, nextCheck = 0;
         int roundTrips = 0, badTrips = 0;
@@ -1161,6 +1169,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             if (std::string(argv[i]) == "--mujer") female = true;
             if (std::string(argv[i]) == "--sin-enchufes") plugs = false;
             if (std::string(argv[i]) == "--escena") staged = true;
+            if (std::string(argv[i]) == "--jugador" && i + 1 < argc) vrSteps = argv[++i], staged = stay = true;
             if (std::string(argv[i]) == "--celda" && i + 1 < argc) startCell = argv[++i];
             if (std::string(argv[i]) == "--hora" && i + 1 < argc) startHour = std::atoi(argv[++i]);
             if (std::string(argv[i]) == "--fotos-asiento" && i + 1 < argc) seatShots = argv[++i];
@@ -1254,6 +1263,19 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             }
             world.setHooks(h);
             world.alwaysPersuade = true;
+        }
+        std::unique_ptr<VrPlayer> vr;
+        if (!vrSteps.empty() && stage) {
+            vr = std::make_unique<VrPlayer>(esm, db, world, vrSteps);
+            vr->scene = [s = stage.get()] { return s->scene(); };
+            vr->collision = [s = stage.get()] { return s->collision(); };
+            vr->setCharacter(&character);
+            vr->down = [s = stage.get()](uint32_t r) {
+                for (const Combatant& c : s->combat.combatants())
+                    if (c.ref == r) return c.state == Combatant::kDown || c.state == Combatant::kDead;
+                return false;
+            };
+            view.vr = vr.get();
         }
         float charMenuTime = 0;
         if (!loadFrom.empty()) {
@@ -1573,7 +1595,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 std::memcpy(pi.eye, pi.feet, sizeof(pi.eye));
                 pi.eye[2] += 90;
                 pi.fight = true;
-                if (character.playerWeapon() != stageWeapon) {
+                if (character.playerWeapon() != stageWeapon && !(vr && stageWeapon == 0x1F4)) {
                     stageWeapon = character.playerWeapon();
                     if (stageWeapon) stage->combat.equipPlayerWeapon(stageWeapon);
                     else stage->combat.unequipPlayerWeapon();
@@ -1592,10 +1614,22 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     pi.weaponPose = true;
                     pi.trigger = 1;
                 }
+                if (vr) {
+                    pi.fight = world.fightingEnabled();
+                    if (float at[3]; vr->punching() && world.refPos(vr->punching(), at)) {  // la mano, de lado a lado del pecho
+                        for (float* p : {pi.grip, pi.tip}) std::memcpy(p, at, sizeof(at)), p[2] += world.seatOf(vr->punching()) ? 45.0f : 70.0f;
+                        const float side = std::fmod(view.t, 1.0f) < 0.5f ? 25.0f : -25.0f;
+                        pi.grip[0] -= side, pi.tip[0] += side;
+                        pi.weaponPose = true, pi.trigger = 1;
+                        if (!stageWeapon) stage->combat.equipPlayerWeapon(stageWeapon = 0x1F4);  // los puños
+                    }
+                }
                 stage->combat.playerInput(pi);
             }
             // Simula una pulsación de A por frase, sin elegir las respuestas del menú.
             if (skipLines && world.skipDialogueLine()) std::printf("[%6.2f]   A: frase pasada\n", view.t);
+            if (vr) vr->frame(view.t, step);
+            if (vr && vr->over()) break;
             world.tick(step);
             if (stage) stage->updateExtras(), stage->measure(view.t, step, view.idles);
             if (stage) {
@@ -1611,7 +1645,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             }
             if (plugs) {
                 character.tick(step);
-                if (character.menus().open()) {
+                if (character.menus().open() && !(vr && vr->drives())) {
                     charMenuTime += step;
                     if (charMenuTime > 1.0f && pilotMenu(character, world, esm, view.t)) {
                         charMenuTime = 0;
@@ -1636,7 +1670,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     pilot.tick(view.t, step);
                 } else autopilot();
             }
-            if (world.menuOpen()) {
+            if (world.menuOpen() && !vr) {
                 menuTime += step;
                 if (menuTime > 1.0f) {
                     const MessageBox& m = world.menu();
@@ -1704,7 +1738,9 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                 if (world.playerInside(tr)) std::printf(", dentro de %s", formName(esm, tr).c_str());
             std::printf("\n");
         }
-        if (stage) stage->report();
+        if (stage && !vr) stage->report();
+        if (vr && db.questByEdid("CG04") && world.quests().stageDone(db.questByEdid("CG04")->formId, 0)) vr->checkSkills();
+        if (vr) std::printf("jugador: %s, %d fallos\n", vr->done() ? "todos los pasos" : "SIN ACABAR los pasos", vr->failures());
         std::printf("al cabo de %.1f s:", view.t);
         for (const char* n : {"CG00", "CG01", "CG02", "CG03", "CG04", "CGTutorial"})
             if (const Quest* q = db.questByEdid(n))
@@ -1773,7 +1809,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             std::printf("frases repetidas más de %d veces: %d\n", maxRepeats, bad);
             return bad ? 1 : 0;
         }
-        return 0;
+        return vr && vr->failures() ? 1 : 0;
     }
 
     if (cmd == "info") {

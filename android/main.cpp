@@ -46,6 +46,7 @@
 #include "world/exposure.h"
 #include "world/character.h"
 #include "world/combat.h"
+#include "world/menu_buttons.h"
 #include "world/game_world.h"
 #include "world/collision.h"
 #include "world/eye_height.h"
@@ -3091,7 +3092,7 @@ void initSystems(App& app) {
         if (app.raceMenu.isOpen()) return true;
         f3::GameWorld* w = app.game.world();
         if (!w) return false;  // sin partida: se abre directamente en el personaje
-        return w->openPipBoy() || w->menuOpen();
+        return f3::askPipBoy(w);
     };
     LOGI("enchufes: personaje, combate y editor de cara listos");
 }

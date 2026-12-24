@@ -323,7 +323,8 @@ public:
     virtual void resurrect(uint32_t ref);
     // SetAlert
     virtual void setAlert(uint32_t actor, bool alert) { (void)actor; (void)alert; }
-    virtual void stopCombatAlarm(uint32_t actor) { stopCombat(actor); }
+    // StopCombatAlarmOnActor: deja de pelear él y todos los que le atacan
+    virtual void stopCombatAlarm(uint32_t actor);
     // El jugador dispara (las gafas): arma y rayo en unidades del juego. Por defecto no hace nada.
     virtual void playerFired(uint32_t weapon, const float from[3], const float dir[3]) {
         (void)weapon; (void)from; (void)dir;
