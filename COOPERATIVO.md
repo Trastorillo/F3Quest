@@ -475,18 +475,11 @@ ve más que un APK, y eso conviene tenerlo presente.
 2. **Bibliotecas nuevas:** ¿se aprueban libdatachannel, libjuice, usrsctp, plog y Mbed TLS (fase 2) y, más adelante, Opus?
    Para la fase 1 no hace falta ninguna.
 3. **Qué se lleva el invitado: decidido** (Trasto, 24 de diciembre de 2026). Lleva encima lo suyo y se lleva los objetos que
-   coja (apartado 14); los de misión se quedan. La experiencia, también, cuando se pueda pelear juntos. Nada de misiones.
+   coja (apartado 14); los de misión se quedan. La experiencia, también. Nada de misiones.
 4. **V.A.T.S.: decidido** (Trasto, 24 de diciembre de 2026). Cuando lo usa el anfitrión, el mundo se para para los dos.
 5. **¿El invitado ocupa el hueco del compañero o va además de él?** *Propuesta: va además; Dogmeat y los demás siguen.*
-6. **Caer en vez de morir: decidido** (Trasto, 24 de diciembre de 2026; la idea sale de FO3WithMe). Vale para los dos:
-   - Con el amigo en pie, el golpe que mataría deja en el suelo: sin moverse, pelear ni abrir el Pip-Boy, y sin recibir daño.
-     En VR se puede seguir mirando; la vista no se tumba ni se mueve sola, que marea.
-   - El amigo lo levanta con un Stimpak (al momento) o agachándose a su lado 2 segundos. Si no, se levanta solo a los
-     30 segundos, con parte de la salud.
-   - Si caen los dos, es una muerte normal: el anfitrión carga su última partida y el invitado recibe otra vez el mundo.
-   - Fuera del cooperativo se muere como siempre.
-   - Va con la fase 4: hasta que no se pelee juntos, el invitado no recibe daño. Los tiempos y la salud al levantarse están
-     por probar.
+6. **Caer: decidido, el visitante vuelve a su partida** (Trasto, 25 de diciembre de 2026), vivo y con la salud que tenía al irse. Sustituye a la
+   idea anterior de caer al suelo 30 segundos. El anfitrión muere como siempre (apartado 14).
 7. **Invitar: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Con `INVITE A FRIEND` en la
    pausa y `Join` en el menú de inicio (apartado 3), en la fase 3. Para pedir ayuda, **baliza y señal de radio** (idea
    suya), con **dos líneas en el menú de pausa: lanzarla, que abre la sala, y detectar las de los amigos**. En la misma wifi
@@ -643,36 +636,40 @@ volver a buscarla. Cualquiera en la misma wifi con F3Quest puede ver la baliza: 
 **Qué hace.** Quien ha encontrado la baliza viaja desde el mapa a la partida de su amigo, con su propio personaje. Los dos se ven
 con cuerpo, cabeza y manos. El visitante lleva encima lo suyo, y **lo que coge allí se lo lleva a su partida** (idea de Trasto, 24
 de diciembre de 2026). El invitado recibe los cambios de las puertas normales y de los combatientes cercanos del anfitrión.
-El visitante también puede disparar a los enemigos en esta fase. La meta es una **alpha jugable en la 0.9**.
+El visitante pelea junto al anfitrión. La meta es una **alpha jugable en la 0.9**.
 
-### Enemigos en la visita (0.9, en pruebas)
+### Pelear juntos (0.9, en pruebas)
 
-El anfitrión simula la IA y envía hasta 36 actores ya cargados por actualización, con prioridad para
-los que pelean y los cercanos. Se envían como máximo diez actualizaciones por segundo mientras los dos están
-en la misma zona. Cada una contiene referencia, posición, giro, salud, salud máxima, arma desenfundada y
-acción básica. El número de secuencia descarta estados retrasados. Cada actualización es independiente
-de las anteriores. Con 36 referencias son 990 bytes por actualización antes del transporte.
+**Decidido por Trasto** (24 y 25 de diciembre de 2026):
 
-El visitante interpola durante 100 ms y reproduce la muerte sin llamar a los guiones ni otorgar experiencia.
-Mantiene desactivada su IA. Ambos jugadores necesitan el protocolo 6. El visitante usa su munición y su
-cargador. El anfitrión recibe arma, origen y dirección por el canal fiable, comprueba la cadencia y la
-trayectoria y resuelve el daño base con la armadura y la zona alcanzada. Los tiros del visitante no activan
-guiones de objetos ni hieren a compañeros o personajes no hostiles. El anfitrión sigue gestionando las bajas.
+1. El visitante solo puede herir a quien ya es enemigo del anfitrión, o pelea con él o con sus compañeros.
+2. Los disparos de uno no hieren al otro. La experiencia de cada enemigo que cae es para los dos.
+3. Con un menú delante, al visitante no le atacan ni le hacen daño. Lo que ve se sigue moviendo.
+4. **Si lo tumban, vuelve a su partida**, vivo, con la salud que tenía al irse y con lo que llevaba. La baliza sigue puesta y puede volver.
 
-Los enemigos pueden atacar al visitante visible o al anfitrión. Los impactos en el visitante se resuelven
-con su armadura. Ante un golpe letal conserva un punto de salud, deja de disparar y de ser objetivo durante
-30 segundos y recupera un cuarto de su salud máxima. Es una primera versión. Faltan la reanimación manual,
-la caída del anfitrión, el reparto de experiencia, las ventajas del tirador visitante, sincronizar nuevas
-apariciones y las pruebas de rendimiento en dos Quest. El visitante no usa V.A.T.S., armas explosivas,
-arrojadizas ni ataques cuerpo a cuerpo en esta versión.
+Si muere el anfitrión, es una muerte normal: carga su última partida, y el visitante vuelve a la suya.
 
-Pruebas de PC con dos mundos y dos escenas por UDP local:
+**Con qué se pelea.** Armas de fuego y de energía, golpes, granadas, minas y lanzamisiles, con las habilidades, las ventajas y el estado del arma de
+cada uno. El visitante no usa V.A.T.S.; si lo usa el anfitrión, el mundo se para para los dos.
 
-- `f3info red visita enemigos <Data> SuperDuperMart`
-- `f3info red visita enemigos <Data> SpringvaleSchool01`
+**Cómo va** (`src/world/combat_visit.cpp`, protocolo 7):
 
-En dos Quest, entrar por la baliza, observar que el mismo enemigo sigue al anfitrión, herirlo y abatirlo.
-Comprobar el cambio de zona, regresar a la partida del visitante y medir los FPS y el tráfico en una pelea grande.
+- Manda el anfitrión: en sus gafas piensan, pegan y mueren los enemigos. Diez veces por segundo envía hasta 36, primero los que pelean y los
+  cercanos: sitio, giro, salud, acción, arma, partes perdidas y si queda ceniza. Y hasta 7 disparos, para verlos y oírlos. Como mucho, 1.179 bytes.
+- El visitante apunta y golpea sobre su copia, y cuenta lo que ha hecho: con qué, por dónde y a quién le ha dado. El anfitrión mira que
+  esté donde dice, que el arma dispare a ese ritmo y que sea un enemigo, y hace el daño. Si el enemigo se ha movido un poco entretanto, el tiro va con él.
+- Granadas, minas y explosiones se ven en los dos sitios, y el daño lo hace el anfitrión.
+- Los que aparecen a media visita también le salen al visitante, y los de las listas por nivel son los mismos en las dos partidas.
+
+**Comprobado en el PC,** con dos mundos por la red local, y otra vez perdiendo el 10 % de los paquetes y con hasta 80 ms de retraso en cada sentido:
+`f3info red visita enemigos <Data> SuperDuperMart` y `SpringvaleSchool01`, y con `mala` detrás. Pasa por todo lo de arriba, incluido caer y volver a entrar.
+`red prueba` mira que la basura no pase. Sin cooperativo, el combate y la partida automática dan lo mismo que antes.
+
+**Sin comprobar [S]:** nada de esto se ha visto en dos gafas. Sobre todo: que los golpes con la mano se noten bien, los fps en una pelea grande y el
+tráfico por internet.
+
+**Límites:** solo hay un visitante. Sus balas y golpes no rompen objetos; sus explosiones, sí. Los perdigones de su escopeta se reparten otra vez en la partida del anfitrión, así
+que pueden no dar justo donde los ve.
 
 1. **Ir.** Pip-Boy > World Map > la baliza del amigo > `Travel`, y otra vez para confirmar. Vale desde un interior y aunque el
    amigo esté en otro mapa. No se puede con enemigos cerca. La partida propia se guarda sola antes de salir.
@@ -688,7 +685,7 @@ Comprobar el cambio de zona, regresar a la partida del visitante y medir los FPS
    estropearle las misiones. Sale `This has to stay in your friend's game.` Tampoco se abre lo que está cerrado con llave, hasta
    que lo abra el amigo.
 6. **Lo que no se puede de visita:** hablar, usar terminales, agarrar con la mano (el grip), esperar, guardar ni cargar.
-   Tampoco se recibe daño ni se muere.
+   No se muere: ver «Pelear juntos».
 7. **Volver: pausa > `BACK TO MY OWN BUSINESS`.** Se vuelve a la partida propia, donde se estaba y tal como estaba, pero con el
    personaje como acabó la visita: lo cogido, lo dejado, lo gastado y los libros leídos. La puede elegir también el anfitrión. En
    los dos casos se quita la baliza. La partida se guarda sola al volver y, durante la visita, cada vez que se coge o se deja algo.
@@ -734,7 +731,7 @@ amigo dentro de la partida, los fps con él delante, aparecer bien a su lado, y 
 
 - El amigo se ve con el cuerpo y la ropa del personaje propio, no con los suyos.
 - De visita, el mapa y las misiones del Pip-Boy son los del amigo; el inventario, el propio.
-- Lo que cambie en el mundo del anfitrión después de llegar (un muerto, una puerta), salvo los objetos, no lo ve el invitado hasta que vuelva a entrar.
+- Lo que cambie en el mundo del anfitrión después de llegar, salvo personajes, objetos y puertas normales, no lo ve el invitado hasta que vuelva a entrar.
 - Si el anfitrión sale sin guardar, o carga una partida de antes, recupera lo que se llevó el invitado, que también lo tiene.
 - Si la conexión se corta para siempre justo entre que llega un objeto y su acuse de recibo (centésimas), se queda en los dos sitios.
 - Lo que el anfitrión mueve con la mano, el invitado lo ve donde estaba.
@@ -819,7 +816,7 @@ denunciar a nadie. Y el bloqueo va por un número al azar guardado en las gafas:
 | `src/world/help_signal.*` | Permiso, echar, bloquear y guardar los bloqueados (`cooperativo.txt`, en los datos de la app) |
 | `servidor/prueba/publicas.mjs` | La lista y los abusos, contra el servidor en marcha |
 
-El protocolo sube a 5: hay una respuesta nueva, «no tienes permiso».
+El protocolo subió a 5 (ahora es el 7): hay una respuesta nueva, «no tienes permiso».
 
 **Comprobado en el PC.** `red internet publicas` pasa por la pausa de los dos: la lista, el permiso, bloquear, el que no viene y el fichero de
 bloqueados. `publicas.mjs`, contra `local.mjs` y contra el motor real de Cloudflare en local (`wrangler dev`). Con el servidor ya subido, `red internet servidor`

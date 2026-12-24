@@ -226,6 +226,7 @@ void CombatWorld::throwGrenade(Combatant& a) {
     p.explosion = w.projectile.explosionId;
     p.bounce = true;
     p.model = !w.projectile.model.empty() ? w.projectile.model : w.model;
+    noteThrow(p);
     projectiles_.push_back(p);
     ++grenadesThrown_;
     if (actors && query && query->isActor(a.ref)) actors->removeItem(a.ref, w.formId, 1, true);

@@ -980,6 +980,8 @@ bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<ui
     view_.sit(QuestRuntime::kPlayerRef, SitPhase::kNone, {});
     controls_ = pipBoyControls_ = true;
     visiting_ = true;
+    fightControls_ = true;
+    setLeveledPlayerLevel(head.level);  // los enemigos que salgan de una lista, los mismos que le salen a él
     nextPlaced_ |= 0x00800000;  // los números que use el amigo para lo que aparezca en su partida, libres también aquí
     rt_.setFrozen(true);
     hooks_.combat->setFrozen(true);

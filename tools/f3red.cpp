@@ -432,6 +432,56 @@ void testRefusals() {
     check(!opened, "una dirección mal escrita se dice: " + err);
 }
 
+// Pelear juntos: que cada recado vuelva entero, y que la basura no pase
+void testFight() {
+    std::puts("Pelear juntos");
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<float> u(-1, 1);
+    auto good = [](const Fight& e) {
+        for (const float* v : {e.from, e.dir, e.seen}) for (int i = 0; i < 3; ++i) if (!std::isfinite(v[i])) return false;
+        return std::isfinite(e.amount) && e.amount >= -1e6f && e.amount <= 1e6f && e.place && e.attacker != 0x14 && e.type >= Fight::Shot && e.type <= Fight::Spawn;
+    };
+    bool same = true, cut = true, junk = true;
+    for (int type = Fight::Shot; type <= Fight::Spawn; ++type) {
+        Fight e, b;
+        e.type = Fight::Type(type), e.place = 7, e.weapon = 0x434F, e.attacker = 0x1234, e.amount = 1.5f, e.dir[0] = 0.6f, e.dir[1] = 0.8f, e.from[2] = 500, e.critical = true;
+        const auto data = packFight(e);
+        same = same && unpackFight(data, b) && b.type == e.type && packFight(b) == data;
+        for (size_t n = 0; n < data.size(); ++n) cut = cut && !unpackFight({data.begin(), data.begin() + long(n)}, b);
+        for (int i = 0; i < 20000; ++i) {
+            auto x = data;
+            for (int k = 0; k < 3; ++k) x[1 + rng() % (x.size() - 1)] = uint8_t(rng());
+            if (unpackFight(x, b)) junk = junk && good(b);
+        }
+    }
+    check(same && cut && junk, "los recados vuelven enteros; cortados o con basura, no hacen nada raro");
+    Actors a;
+    a.place = 7, a.origin[0] = 90000, a.origin[1] = -80000;
+    for (size_t i = 0; i < kMaxActors; ++i) {
+        ActorState s;
+        s.ref = uint32_t(100 + i), s.weapon = 5, s.maximum = 100, s.health = 40, s.limbs = 9, s.beat = uint8_t(i & 7), s.action = ActorState::Attack;
+        for (int k = 0; k < 3; ++k) s.pos[k] = a.origin[k] + 12000 * u(rng);
+        a.all.push_back(s);
+    }
+    for (size_t i = 0; i < kMaxSeen; ++i) a.shots.push_back({0x14, 5, {a.origin[0], a.origin[1], a.origin[2]}, {a.origin[0] + 30000, a.origin[1] + 15000, 0}});
+    const auto data = packActors(3, 9, a);
+    const Packet k = unpack(data.data(), data.size());
+    float worst = 0;
+    for (size_t i = 0; i < k.actors.all.size(); ++i)
+        for (int c = 0; c < 3; ++c) worst = std::max(worst, std::fabs(k.actors.all[i].pos[c] - a.all[i].pos[c]));
+    bool safe = true;
+    for (size_t n = 0; n < data.size(); ++n) safe = safe && unpack(data.data(), n).kind != Kind::kActors;
+    for (int i = 0; i < 50000; ++i) {
+        auto x = data;
+        for (int j = 0; j < 4; ++j) x[rng() % x.size()] = uint8_t(rng());
+        const Packet q = unpack(x.data(), x.size());
+        if (q.kind == Kind::kActors)
+            for (const ActorState& s : q.actors.all) safe = safe && std::isfinite(s.pos[0]) && std::isfinite(s.yaw) && s.health >= 0 && s.health <= s.maximum && s.ref != 0x14;
+    }
+    const bool line = k.actors.shots.size() == kMaxSeen && std::fabs((k.actors.shots[0].to[1] - a.origin[1]) / (k.actors.shots[0].to[0] - a.origin[0]) - 0.5f) < 0.001f;
+    check(k.kind == Kind::kActors && data.size() <= kMaxPacket && worst < 0.5f && line && safe, "36 enemigos y 7 disparos caben en " + std::to_string(data.size()) + " bytes, y la basura no pasa");
+}
+
 // El mundo del anfitrión, a trozos, por una red que pierde, repite y retrasa paquetes: un puente entre los dos
 void testWorld() {
     std::puts("Pasar el mundo");
@@ -833,6 +883,7 @@ int redCommand(int argc, char** argv) {
     testLinks();
     testSeal();
     testRefusals();
+    testFight();
     testWorld();
     std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
     return failures ? 1 : 0;

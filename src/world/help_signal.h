@@ -97,6 +97,8 @@ inline std::string closed(const std::string& name) { return "You cannot travel t
 inline std::string arrived(const std::string& name) { return "You are now in " + name + "'s game."; }
 inline std::string ended(const std::string& name) { return name + " has ended the visit. You are back in your own game."; }
 inline std::string cut(const std::string& name) { return "Connection to " + name + " lost. You are back in your own game."; }
+constexpr const char* kFell = "You were defeated. You are back in your own game.";
+inline std::string fell(const std::string& name) { return name + " was defeated and has left your game. Your help beacon is still active."; }
 inline std::string here(const std::string& name) { return name + " has come to help you."; }
 inline std::string left(const std::string& name) { return name + " has left your game."; }
 inline std::string dropped(const std::string& name) { return "Connection lost: " + name + " has left your game."; }

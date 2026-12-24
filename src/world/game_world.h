@@ -508,6 +508,10 @@ public:
     void combatStarted(uint32_t ref, uint32_t target) override;
     void combatEnded(uint32_t ref) override;
     void grabbed(uint32_t ref, bool grab) override;  // OnGrab y OnRelease de su guion
+    void friendKill(uint32_t ref) override;
+    bool friendAppears(uint32_t ref, uint32_t base, const float pos[3], float yaw) override;
+    void friendLeaves(uint32_t ref) override;
+    void friendStands(uint32_t ref) override;
     void actorMoved(uint32_t ref, const float pos[3], float yaw) override;
     void healthGone(uint32_t ref, uint32_t cause) override;
     void perkStage(uint32_t quest, int stage) override;

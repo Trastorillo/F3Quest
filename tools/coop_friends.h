@@ -1,6 +1,9 @@
 // Alice, Bob y Carol: tres partidas con sus balizas y sus visitas, para f3visita.cpp y f3internet.cpp
 #pragma once
 #include "coop_player.h"
+#include <random>
+
+#include "net/udp.h"
 #include "world/facegen.h"
 
 // Primero la condición y luego el texto, que suele ser lo último que se ha dicho
@@ -76,6 +79,47 @@ struct Friend : Player {
     std::string last() const { return told.empty() ? "" : told.back(); }
 };
 
+// Un puente entre un invitado y la puerta de una partida, por una mala red
+struct Bridge {
+    f3net::Udp in, out;  // in: a donde llama el invitado; out: con quien habla el anfitrión
+    f3net::Address host, guest;
+    std::mt19937 rng{5};
+    struct Fly { double at; bool up; std::vector<uint8_t> data; };
+    std::vector<Fly> fly;
+    double loss = 0.1, copies = 0.05, delay = 0.02, jitter = 0.06;
+    bool open(uint16_t door) {
+        in.close(), out.close(), fly.clear();
+        return f3net::Address::parse("127.0.0.1:" + std::to_string(door), host) && in.open(0, nullptr) && out.open(0, nullptr);
+    }
+    f3net::Address at() const {
+        f3net::Address a;
+        f3net::Address::parse("127.0.0.1:" + std::to_string(in.port()), a);
+        return a;
+    }
+    void step(double now) {
+        std::uniform_real_distribution<double> u(0, 1);
+        for (f3net::Udp* s : {&in, &out}) {
+            if (!s->isOpen()) return;
+            uint8_t buf[f3net::kMaxPacket + 1];
+            size_t n = 0;
+            f3net::Address from;
+            int e = 0;
+            for (f3net::Udp::Got r; (r = s->receive(buf, sizeof buf, n, from, &e)) != f3net::Udp::Got::kNothing && r != f3net::Udp::Got::kBroken;) {
+                if (r == f3net::Udp::Got::kSkip) continue;
+                if (s == &in) guest = from;
+                for (int k = u(rng) < copies ? 2 : 1; k > 0; --k)
+                    if (u(rng) >= loss) fly.push_back({now + delay + jitter * u(rng), s == &in, {buf, buf + n}});
+            }
+        }
+        for (size_t i = 0; i < fly.size();) {
+            if (fly[i].at > now) { ++i; continue; }
+            if (fly[i].up) out.send(host, fly[i].data);
+            else in.send(guest, fly[i].data);
+            fly.erase(fly.begin() + long(i));
+        }
+    }
+};
+
 // Alice, Bob y Carol, cada uno con su partida, y el tiempo que pasa para los tres
 struct Table {
     const EsmFile& esm;
@@ -117,6 +161,7 @@ struct Table {
         while (now < from + time && !f()) run(0.05);
         return f();
     }
+    static double xp(Friend& p) { return p.cs.getAV(P, av::XP); }
     bool away() const { return b.help.visit().away(); }
     bool offer() {  // Alice pide ayuda y Bob la encuentra
         if (!a.help.net().raised()) a.pause(help_text::kSend);

@@ -5,13 +5,16 @@
 #include "world/game_world.h"
 
 namespace f3 {
+using f3net::Fight;
 using f3net::Link;
+
+namespace { constexpr int kHealth = 16; }  // av::Health
 
 void FriendVisit::stop() {
     link_.close();
     items_.closed(link_);
     items_.start(FriendItems::kNobody, nullptr);
-    actorsAt_ = 0;
+    actorsAt_ = 0, fellAt_ = -1, guestFell_ = false;
     role_ = kOff;
     follow_ = {};
     world_.clear();
@@ -66,6 +69,8 @@ void FriendVisit::host(double now, GameWorld* w) {
     if (loads) loads_ = loads;
     if (!link_.friendId() || other || link_.silence(now) > kLost) {
         const bool was = met_;
+        const bool fell = guestFell_;
+        guestFell_ = false;
         const bool lost = !other && (link_.friendId() || now - cutAt_ < 3);
         if (link_.friendId()) {  // se le despide y la puerta queda abierta para otro
             const std::string me = myName_;
@@ -76,7 +81,7 @@ void FriendVisit::host(double now, GameWorld* w) {
             loads_ = loads;
         }
         met_ = seen_ = false;
-        if (was) say(lost ? News::kGuestLost : News::kGuestLeft);
+        if (was) say(fell ? News::kGuestFell : lost ? News::kGuestLost : News::kGuestLeft);
         return;
     }
     friend_ = link_.friendName();
@@ -112,6 +117,7 @@ void FriendVisit::call(double now, GameWorld* w, bool ready) {
         return;
     }
     home_ = w->saveGame();
+    health_ = w->actorHooks().getAV(kHookPlayerRef, kHealth);
     if (keep) keep(home_);
     std::string err;
     const bool ok = w->visitGame(home_, world_, &err);
@@ -130,6 +136,12 @@ void FriendVisit::call(double now, GameWorld* w, bool ready) {
 }
 
 void FriendVisit::home(GameWorld& w, News why) {
+    // Si ha caído, vuelve vivo y con la salud que tenía al irse
+    if (fellAt_ >= 0 || w.combatHooks().visitorFell()) {
+        why = News::kFell;
+        const double now = w.actorHooks().getAV(kHookPlayerRef, kHealth);
+        if (now < health_) w.actorHooks().restoreAV(kHookPlayerRef, kHealth, health_ - now);
+    }
     stop();
     items_.settle(w);
     std::string err;
@@ -155,9 +167,16 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
         if (backAt_ < 0) backAt_ = now;
         if (link_.allHeard() || link_.silence(now) > 1 || now - backAt_ > 2) return home(*w, News::kBack);
     }
+    if (w->combatHooks().visitorFell() && fellAt_ < 0) {
+        fellAt_ = now;
+        Fight e;
+        e.type = Fight::Fell, e.place = 1;  // el sitio da igual
+        link_.post(f3net::packFight(e));
+    }
+    if (fellAt_ >= 0 && now - fellAt_ > kFallen && (link_.allHeard() || now - fellAt_ > 2 * kFallen + 1)) return home(*w, News::kFell);
     if (!link_.friendId()) return home(*w, News::kEnded);
     if (link_.silence(now) > kLost) return home(*w, News::kLostHost);
-    if (now - keptAt_ > 2 && items_.takeChanged()) {
+    if (fellAt_ < 0 && now - keptAt_ > 2 && items_.takeChanged()) {
         keptAt_ = now;
         if (keep) keep(w->carryHome(home_));
     }
@@ -210,7 +229,8 @@ void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose
     auto events = link_.takeFight();
     if (w) {
         const bool received = !events.empty();
-        w->combatHooks().visitFight(seen_ && !back_ ? &pose_ : nullptr, role_ == kThere, events);
+        for (const Fight& e : events) guestFell_ |= role_ == kHost && e.type == Fight::Fell;
+        w->combatHooks().visitFight(seen_ && !back_ ? &pose_ : nullptr, role_ == kThere, w->menuOpen() || w->hookMenuOpen(), events);
         if (role_ == kThere && (received || !events.empty())) items_.playerChanged();
         if (seen_) for (const auto& event : events) link_.post(f3net::packFight(event));
     }

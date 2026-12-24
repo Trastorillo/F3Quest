@@ -311,6 +311,8 @@ void HelpSignal::news(FriendVisit::News n, const std::string& why) {
             return say(help_text::left(name));
         }
         case N::kGuestLost: return say(help_text::dropped(who));
+        case N::kFell: return say(help_text::kFell);
+        case N::kGuestFell: return say(help_text::fell(who));  // la baliza sigue: puede volver
     }
 }
 
