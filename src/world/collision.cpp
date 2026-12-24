@@ -570,7 +570,13 @@ bool CollisionWorld::move(float pos[3], float dx, float dy, float& velZ, float d
             pushOut(still);
             const float sx = still[0] - from[0], sy = still[1] - from[1];
             if (std::hypot(sx, sy) < kRadius && (!between(sx, sy, other) || !other)) pos[0] = still[0], pos[1] = still[1];
-            else if (front) pos[0] = from[0], pos[1] = from[1];
+            else if (front) {
+                // Encajado: los empujones lo mandan al otro lado. Se le deja dar el paso tal cual, sin ellos, si no cruza
+                // nada y allí hay suelo: por donde ha entrado siempre puede salir
+                float g;
+                const bool blocked = between(dx, dy, other) || !groundHeight(from[0] + dx, from[1] + dy, from[2] + kStepHeight, from[2] - kStepHeight, g);
+                pos[0] = from[0] + (blocked ? 0 : dx), pos[1] = from[1] + (blocked ? 0 : dy);
+            }
         }
     }
     // Suelo: el más alto entre los pies + escalón y un poco por debajo

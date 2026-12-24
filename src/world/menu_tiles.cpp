@@ -705,6 +705,7 @@ void StartMenuView::confirm(const State& s) {
     MenuDoc::set(box, "width", w);
     MenuDoc::set(box, "x", doc_.number(main, "x"));
     MenuDoc::set(box, "y", (float(MenuDoc::kH) - h) / 2);
+    MenuDoc::set(box, "clipwindow", kFalse);  // los textos van fuera de la lista, y en el juego solo se recorta lo que lleva clips
     const std::string warning = utf8ToCp1252(s.warning);
     MenuDoc::set(box->find("confirm_question"), "string", utf8ToCp1252(s.question));
     MenuDoc::set(box->find("confirm_warning"), "string", warning);
