@@ -63,7 +63,7 @@ Comprobación de siempre: `f3info partida <Fallout3.esm> 2600 --hasta MS16` tien
   y raza (B19 a B26). `GetPCIsRace` mira la raza del editor de cara.
 - En el PC: «FIN: el juego vuelve al menú» y la simulación para. En las gafas, `exitGame` cierra la app
   (`android/main.cpp`): volver al menú de inicio necesita allí un cambio pequeño.
-- Seguir jugando después del final es de Broken Steel (DLC): pendiente del hilo de los DLC.
+- Con Broken Steel se sigue jugando después del final: hecho en el PC (`DLC03BS1`, ver `MISIONES.md`).
 - Funciones nuevas: `SetCellImageSpace` (la vista la recibe en `GameView::cellImageSpace`), `IsImageSpaceActive`
   (efectos en marcha y su duración), `DisableNavMesh`/`EnableNavmesh` (los caminos no entran en esa malla) y
   `TriggerLODApocalypse` (`GameView::lodApocalypse`). Todo va en la partida (versión 6). `CompleteQuest` ya estaba.

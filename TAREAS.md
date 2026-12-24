@@ -17,7 +17,7 @@ mira aquí; si no está, apúntalo con tu nombre y tu rama.**
 | Tarea | Quién | Rama | Estado | Ficheros |
 |---|---|---|---|---|
 | Comienzo completo y juego completo: rama de integración | Coordinador | `claude/inicio-completo` | Lleva dentro todo lo de abajo. 18 dic.: vídeos (introducción y saltos de tiempo) con FFmpeg; nombre del jugador con teclado, avisos de objetos, notas largas por páginas, sentarse y levantarse. 17 dic.: animaciones de los paquetes, guiones y frases, cámara del nacimiento, sentarse, fundidos, libro S.P.E.C.I.A.L. visible de bebé. `f3info partida --hasta MS16` acaba con hombre y con mujer. **Falta probarlo en las gafas**; si va bien, a `main` | `android/*`, `src/world/*`, `tools/*` |
-| DLC: cargar los 5 ESM, sus BSA y sus funciones | partida-nueva | `claude/partida-nueva-f76925` | En marcha (18 dic.) | `src/data/*`, carga en `android/main.cpp`, `tools/f3info.cpp` |
+| DLC: cargar los 5 ESM, sus BSA y sus funciones | partida-nueva | `claude/partida-nueva-f76925` | Hecho en el PC (25 dic., ver `MISIONES.md`) | `src/data/*`, carga en `android/main.cpp`, `tools/f3info.cpp` |
 | Final del juego y misión principal entera (MQ01–MQ12) | juego-completo | `claude/juego-completo-2055d0` | En marcha (18 dic.) | `src/world/quest*`, guiones en `game_world.*`, `world_funcs.cpp`, `world_sim.cpp` |
 | V.A.T.S., explosivos, miembros tullidos y desmembrar | combate | `claude/combate-f4b3ec` | En marcha (18 dic.) | `src/world/combat*`, `weapon*`, `player_body*`, `android/combat_vr.*` |
 | Agua y nadar, pasos, reverberación, radios del mundo | exterior | `claude/exterior-016dce` | En marcha (18 dic.) | `src/world/exterior*`, `cell*`, `collision*`, `weather*`, `src/audio/*`, `android/audio_android.*` |
@@ -116,13 +116,12 @@ quemadura, y sangre al herir y al cortar. `src/world/fx_burst.*` (puestos, luces
 ### Juego completo (repaso del 18 dic. 2026)
 
 Guiones: de las 286 funciones que llaman los guiones del juego y de los 5 DLC (`f3info opall <esm>`), el motor
-conoce todas las del juego base; faltan 17 opcodes sin nombre, todos de los DLC. Pero unas 60 se conocen y no hacen
+ya las conoce todas, también las de los DLC (repaso del 25 dic.). Pero algunas se conocen y no hacen
 nada (lista `NOOP` en `src/world/world_funcs.cpp`); de ahí salen varios de estos huecos.
 
-1. **DLC**: solo se carga `Fallout3.esm`. Faltan Anchorage, The Pitt, Broken Steel, Point Lookout y Mothership Zeta
-   (cargar varios ESM con sus índices de formID, BSA de cada uno, y sus 17 funciones propias).
+1. **DLC**: hechos en el PC los cinco, de principio a fin (tabla en `MISIONES.md`). Falta verlos en las gafas.
 2. **Final del juego**: hecho en el PC (ver `JUEGO_COMPLETO.md`, «Final»). Falta: en las gafas, volver al menú en vez
-   de cerrar la app; pintar `cellImageSpace` y `lodApocalypse`; con Broken Steel, seguir jugando después.
+   de cerrar la app; pintar `cellImageSpace` y `lodApocalypse`.
 3. **V.A.T.S.**: no existe (en VR, una pausa con lista de partes del cuerpo y probabilidad).
 4. **Explosivos**: granadas y minas (lanzar, detectar, desactivar), explosiones con daño en área, misiles, Fat Man.
 5. **Cuerpos**: desmembramiento, miembros tullidos (el daño por parte del cuerpo ya existe), empujones

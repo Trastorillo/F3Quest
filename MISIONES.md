@@ -10,7 +10,8 @@ Estados: **bien** (nunca falló), **arreglada** (fallaba y ya no), **con fallo**
 
 - `f3info recorridos <Fallout3.esm> <salida.f3q> tools/recorridos.txt [filtro] [--guardar] [--detalle]`: recorre cada
   misión por una de sus salidas (hablar, usar, matar, dar, esperar...) y comprueba etapas, objetivos, puertas, karma y
-  dinero. 59 recorridos, todos bien. Con `--guardar`, guarda y carga a cada paso: también bien los 59.
+  dinero. 106 recorridos, todos bien. Con `--guardar`, guarda y carga a cada paso: bien, salvo la batalla de naves de
+  Zeta, que se pierde porque guardar tras cada disparo la alarga. `--salida <partida>` guarda al acabar bien.
 - `f3info partida <esm> 4000 --hasta MS16` (hombre y con `--mujer`): 0 funciones sin hacer, mismas etapas que antes.
 - `f3info partida ... --mision MQ01,...`: el piloto, de la salida del Refugio al final (llega a `DLC03BS1`).
 - `f3info misiones`: reglas sueltas del motor de misiones (40 comprobaciones).
@@ -80,14 +81,20 @@ Se comprueban con `f3info recorridos` (`tools/recorridos.txt`). La principal va 
 | DLC01 (Anchorage) | arreglada | recorridos | verla en las gafas |
 | DLC02 (The Pitt) | arreglada | recorridos | entrar sin disfraz; la emboscada de Reddup |
 | DLC03BS1, BS2, BS3 (dos finales), WQ01-WQ03 | arreglada | recorridos, también guardando y cargando | vender sangre; `SetScale` sobre personajes |
-| DLC04MQ01, MQ02 | arreglada | recorridos | guardando y cargando; el viaje en barco no se ve (escena de cámara sin hacer) |
-| DLC04MQ03 | bien | recorrido | guardando y cargando |
-| DLC04MQ04, MQ05a, MQ05b | arreglada | recorridos de las dos ramas | guardando y cargando; antes el jefe final no moría |
-| DLC04MQPQ, volver en barco al Yermo | sin revisar | | |
-| DLC04FF01, FF02 (dos finales), FF03, FF06 | bien | recorridos | guardando y cargando |
-| DLC04FF04 | arreglada | recorrido | guardando y cargando; tiro al blanco y escondite |
-| DLC04FF05 | a medias | recorrido hasta la segunda cinta (etapa 10) | de la etapa 30 al final |
-| DLC05 (Zeta), todas | sin revisar | | |
+| DLC04MQ01, MQ02 | arreglada | recorridos, también guardando y cargando | el viaje en barco no se ve (escena de cámara sin hacer) |
+| DLC04MQ03 | bien | recorrido, también guardando y cargando | verla en las gafas |
+| DLC04MQ04, MQ05a, MQ05b | arreglada | recorridos de las dos ramas, también guardando y cargando | verla en las gafas |
+| Volver en barco al Yermo y regresar | bien | recorrido, también guardando y cargando | sin escena, unos segundos en negro |
+| DLC04MQPQ | sin revisar | | solo despide a Desmond al acabar |
+| DLC04FF01, FF02 (dos finales), FF03, FF06 | bien | recorridos, también guardando y cargando | verla en las gafas |
+| DLC04FF04 | arreglada | recorrido, también guardando y cargando | el tiro al blanco y el escondite, en las gafas |
+| DLC04FF05 | bien | recorridos, hasta escapar del búnker (100) | verla en las gafas |
+| DLC05MZ1 (abducción, pelea fingida, sala de máquinas) | arreglada | recorridos; con Somah viva y muerta, también guardando y cargando | en la abducción no se ve levitar al jugador |
+| DLC05MZ2 (tres generadores, paseo espacial) | bien | recorridos, también guardando y cargando | la levitación |
+| DLC05MZ3 (laboratorios, rayo de la muerte, puente, batalla) | arreglada | recorridos, también guardando y cargando | verla en las gafas |
+| DLC05Post (volver al Yermo y a la nave) | bien | recorrido, también guardando y cargando | verla en las gafas |
+| DLC05Asm (robots), DLC05HQ (hangar), DLC05ExLab (tiro) | arreglada | recorridos | las tres se paraban a medias. En la de tiro, solo empezar y fallar, no ganar la ventaja |
+| DLC05CoreScene, DLC05FF01, DLC05SamuraiScenes | bien | recorridos, también guardando y cargando | la caída de la vagoneta |
 
 Arreglado en Point Lookout, como reglas generales:
 
@@ -96,13 +103,25 @@ Arreglado en Point Lookout, como reglas generales:
 - El gas no prendía, y no saltaban las trampas ni los disparadores que llevan modelo en vez de caja.
 - Los personajes tomaban puertas que solo abre un guion (Desmond, por la escotilla de salida) y daban rodeos por puertas desactivadas.
 
-Dudas, sin tocar: coches, extintores y cajas eléctricas sin guion no arden ni explotan, aunque sus datos lo piden; los
-personajes no hacen saltar las trampas con modelo.
+Dudas, sin tocar: los personajes no hacen saltar las trampas con modelo; dos torretas del montaje de robots de Zeta
+(`RAsmTurretC1` y `C2`) no atacan, porque sus datos dicen agresividad 0, y hay que romperlas para abrir la puerta; a Somah
+se la puede matar sin querer en la pelea fingida.
+
+## Sin objetivos en el Pip-Boy
+
+| ID | Estado | Cómo se comprobó | Falta |
+|---|---|---|---|
+| FreeformMegaton | bien | recorrido: las tres fugas, cobrar, vender piezas | |
+| FreeformDC | bien | recorrido: Falls Church, rescatar al iniciado | las placas y los libros |
+| HD01 | bien | recorrido: poner un tema | verlo |
+| FollowersHireJericho, FollowersHireCharon | bien | recorridos: contratarlos y que sigan; Charon ajusta cuentas | sus órdenes en las gafas |
+| FFERepeatA y B, FFEUniqueA y B (encuentros al azar) | bien | las 78 etapas, una a una: aparece quien toca y no falla ninguna función | su final, y el dado de cada zona |
 
 ## Sin revisar
 
-- Las 18 misiones `FF*` (sin marcar), los `Freeform*`, `Followers*`, `HD01` y `HD02`.
-- Encuentros al azar. Zeta entero (DLC05) y lo que dice la tabla de los DLC.
+
+- Los `Freeform*` sin etapas (Tenpenny, Big Town, Andale, Underworld...), `HD02`, contratar a los demás compañeros y lo que
+  dice la tabla de los DLC.
 - En las secundarias: cambiar el orden, o hacer una parte antes de que la encarguen, solo se ha mirado donde lo dice la tabla.
 
 ## Lo que fallaba (reglas del motor)
@@ -133,6 +152,13 @@ Guiones:
 15. `OnDeath` corría en mitad del guion que mata; ahora, cuando ese acaba.
 16. Una cosa que se mueve por su animación pisa el disparador que la nombra.
 17. Guion de los objetos puestos, también en los personajes. `PipboyRadio` no estaba hecha.
+18. El guion de una etapa usaba las variables de la misión como suyas, y las pisaba (solo pasa en los DLC).
+19. `GetRandomPercent` daba el mismo número 15 s: varios dados seguidos salían iguales. Ahora solo en los paquetes.
+20. `IsAnimPlaying` no veía el reposo en bucle con el que se carga un objeto.
+
+Paquetes:
+21. La frase al empezar, acabar o cambiar (219 paquetes) no se decía, ni corría su guion.
+22. El de usar un mueble que tiene que llegar o acabar se dejaba a medias en los repasos.
 
 ## Funciones vacías o de valor fijo
 
@@ -147,7 +173,9 @@ Guiones:
 | `IsPC1stPerson` = 1 | Panel final de MQ11 | Bien: siempre es primera persona |
 | `IsWin32` = 1, `IsXBox`, `IsPS3` = 0 | CGTutorial | Salen los avisos de PC |
 | `IsGoreDisabled` = 0 | Fuego | Bien |
-| `GetAnimAction`, `SetActorAlpha`, `TriggerHitShader`, `SetActorsAI`, `SetWeaponHealthPerc`, `AddItemToLeveledList`, `RemapWaterType` | Solo DLC | **Sin revisar**: `SetActorsAI` está en las batallas de Anchorage |
+| `GetAnimAction`, `SetActorAlpha`, `TriggerHitShader`, `SetWeaponHealthPerc`, `AddItemToLeveledList`, `RemapWaterType` | Solo DLC | Efectos y detalles; ningún recorrido se para por ellas |
+| `SetScale` en personajes | Zeta, un encuentro al azar | Una criatura no crece |
+| `AddScriptPackage` al jugador | Abducción, paseo espacial y vagoneta de Zeta | El jugador no levita ni cae; la misión sigue |
 
 ## Dudas y diferencias que no se han tocado
 
@@ -160,10 +188,10 @@ No se dan por error: no se pueden confirmar, son grandes, o cambian la forma de 
 - `ModDisposition` hacia alguien concreto, `SetFactionReaction`, `StartCombat` en mitad de una charla.
 - `DisablePlayerControls` sin parámetros; `ResetHealth` también cura miembros; `Resurrect`.
 - `GetEquipped`, `AddItem` y `RemoveItem` con listas; `GetLocked` de una cerradura rota; `SetScale` en personajes.
-- `GetRandomPercent` guarda su valor un rato en el original.
+- En los paquetes, el dado vale lo mismo para toda la lista de un personaje; en el original, uno por condición.
 - Una función que necesita una referencia y no la tiene corta allí el resto del guion.
 - Los efectos con guion de los hechizos de base de las criaturas no corren.
-- «Tiene que llegar» solo se respeta en los viajes, no en patrullas ni charlas.
+- «Tiene que llegar» solo se respeta en los viajes y al usar un mueble, no en patrullas ni charlas.
 
 Parecen fallos y son del original: el marcador de MQ08 que nunca se ve; el objetivo 40 de MQ06 que se queda pendiente;
 matar a Mabel a mano no cuenta (MQ04); Crimson no baja hasta que se entra en casa de Eulogy; hablar con Squirrel con un
