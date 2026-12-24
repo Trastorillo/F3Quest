@@ -12,6 +12,7 @@
 #include "world/actor.h"
 #include "world/facegen.h"
 #include "world/leveled.h"
+#include "world/script_edits.h"
 
 namespace f3 {
 namespace {
@@ -75,6 +76,7 @@ GameWorld::GameWorld(const EsmFile& esm, const QuestDb& db, GameView& view)
     : esm_(esm), db_(db), view_(view), rt_(esm, db, this) {
     rt_.log = [this](const std::string& s) { view_.log(s); };
     setHooks(GameHooks{});
+    setScriptEdits({});
     RefState& p = refs_[QuestRuntime::kPlayerRef];
     p.ref = QuestRuntime::kPlayerRef;
     p.base = kPlayerBase;
@@ -2469,7 +2471,7 @@ uint32_t GameWorld::lookingAt(uint32_t actor) {
     const uint32_t who = it->second;
     const RefState *a = ref(actor), *o = ref(who);
     if (!a || !o || a->creature || !a->enabled || !o->enabled || !sameSpace(*a, *o)) return 0;
-    if (hooks_.combat->isDead(actor) || hooks_.combat->isInCombat(actor) || x_.unconscious.count(actor)) return 0;
+    if (hooks_.combat->isDead(actor) || hooks_.combat->isInCombat(actor) || isUnconscious(actor)) return 0;
     return who;
 }
 
@@ -2897,9 +2899,13 @@ void GameWorld::runPackages(float dt) {
         const RefState& pl = player();
         if (!a || !a->enabled || !here(*a) || (a->packages.empty() && !a->package)) continue;
         if (hooks_.combat->isInCombat(id)) continue;  // el combate usa su camino (navStep)
+        if (x_.noAi.count(id)) {  // SetActorsAI 0: quieto como esté, también a medio sentarse
+            stopWalking(id);
+            continue;
+        }
         if (seatBusy(*a) && !hooks_.combat->isDead(id)) continue;  // hasta que acabe de sentarse o levantarse, nada más
         // En el suelo sin sentido tampoco: iba a su pupitre tumbado y se sentaba antes de volver en sí
-        if (hooks_.combat->isDead(id) || hooks_.combat->isRestrained(id) || x_.unconscious.count(id) || hooks_.combat->knockedState(id)) {
+        if (hooks_.combat->isDead(id) || hooks_.combat->isRestrained(id) || isUnconscious(id) || hooks_.combat->knockedState(id)) {
             stopWalking(id);
             continue;
         }
@@ -3396,9 +3402,8 @@ double GameWorld::call(const ScriptCall& c) {
                 for (const SubRecord& sr : subs)
                     if (sr.type == fourcc("LNAM") && sr.size >= 4 && (rd32(sr.data) == want || rd32(sr.data) == t)) return 1;
         }
-        if (auto it = listAdds_.find(argForm(c, 0)); it != listAdds_.end())
-            for (uint32_t f : it->second)
-                if (f == want || f == t) return 1;
+        for (uint32_t f : addedForms(argForm(c, 0)))
+            if (f == want || f == t) return 1;
         return 0;
     }
     if (f == "GetHeadingAngle") {

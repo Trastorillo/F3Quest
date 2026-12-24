@@ -441,7 +441,9 @@ public:
     bool isEssential(uint32_t ref) override;
     bool questCompleted(uint32_t quest) override { return rt_.completed(quest); }
     bool isGhost(uint32_t ref) override { return x_.ghosts.count(ref) != 0; }
-    bool isUnconscious(uint32_t ref) override { return x_.unconscious.count(ref) != 0; }
+    // Sin sentido, o con la IA parada por un guion: ni anda ni pelea ni se entera de nada
+    bool isUnconscious(uint32_t ref) override { return x_.unconscious.count(ref) != 0 || x_.noAi.count(ref) != 0; }
+    bool isFrozen(uint32_t ref) override { return x_.noAi.count(ref) != 0; }
     bool gettingUp(uint32_t id) override { const RefState* s = ref(id); return s && s->sittingOn && s->sitStep; }
     double actorValue(uint32_t ref, int av) override { return hooks_.actors->getAV(ref, av); }
     double gameSetting(const std::string& n, double fallback) override { return hooks_.actors->gameSetting(n, fallback); }
@@ -716,6 +718,7 @@ private:
     // ---- Mundo en marcha (src/world/world_sim.cpp)
     // Lo que las funciones de guion cambian y no es de una referencia cargada. Se guarda entero.
     struct Extras {
+        std::set<uint32_t> noAi;  // SetActorsAI 0 (sección NOAI)
         std::set<uint32_t> unconscious, teammates, ghosts, deleted, questItems, destroyed, pickedLocks, alarmed;
         std::map<uint32_t, bool> essential;
         std::map<uint32_t, int> mapMarkers, disposition, itemValue;
@@ -789,7 +792,6 @@ private:
     std::unordered_map<uint32_t, std::pair<float, float>> radiation_;  // marca -> rads/s, radio
     // AddFormToFormList (los DLC añaden sus objetos a las listas del juego base): lista -> lo añadido.
     // Aún no va en la partida guardada: los guiones de los DLC lo vuelven a hacer al cargar si su variable lo pide.
-    std::map<uint32_t, std::vector<uint32_t>> listAdds_;
     float playerTimer_ = 0, effectSeconds_ = 0;
     double radsNow_ = 0;
     std::mt19937 dice_{4177};

@@ -1,4 +1,5 @@
 #include "world/leveled.h"
+#include "world/script_edits.h"
 #include "world/savegame.h"
 
 #include <algorithm>
@@ -637,6 +638,11 @@ std::vector<uint8_t> GameWorld::saveGame() {
         io(w, at);
     });
     add(fourcc("THRU"), [&](SaveWriter& w) { io(w, through_); });  // quién habla por un interfono
+    add(fourcc("NOAI"), [&](SaveWriter& w) { io(w, x_.noAi); });
+    add(fourcc("EDIT"), [&](SaveWriter& w) {  // listas y aguas que han cambiado los guiones
+        ScriptEdits e = scriptEdits();
+        io(w, e.forms, e.items, e.water);
+    });
     add(fourcc("LSCR"), [&](SaveWriter& w) { io(w, placeScreensOnly_); });  // igual
     add(fourcc("SEAT"), [&](SaveWriter& w) { persistSeats(w); });
     add(fourcc("PAUS"), [&](SaveWriter& w) { persistPaused(w); });
@@ -744,6 +750,15 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
                 io(r, m);
             }
         restoreSpawns(m);
+        ScriptEdits e;
+        for (const SaveSection& s : secs)
+            if (s.tag == fourcc("EDIT")) {
+                SaveReader r(s.data, s.size);
+                r.version = s.version;
+                io(r, e.forms, e.items, e.water);
+                if (!r.ok()) e = {};
+            }
+        setScriptEdits(e);
     }
     bool ok = true;
     for (const SaveSection& s : secs) {
@@ -759,6 +774,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
             for (const auto& [id, marker] : at) roam_[id].at = marker;
         }
         else if (s.tag == fourcc("THRU")) io(r, through_);
+        else if (s.tag == fourcc("NOAI")) io(r, x_.noAi);
         else if (s.tag == fourcc("LSCR")) io(r, placeScreensOnly_);
         else if (s.tag == fourcc("SEAT")) persistSeats(r);
         else if (s.tag == fourcc("PAUS")) persistPaused(r);

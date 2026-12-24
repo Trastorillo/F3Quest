@@ -7,6 +7,7 @@
 
 #include "world/game_world.h"
 #include "world/player_stats.h"
+#include "world/script_edits.h"
 
 namespace f3 {
 namespace {
@@ -48,6 +49,11 @@ struct WorldFuncs {
     static void toggle(std::set<uint32_t>& s, uint32_t id, bool on) {
         if (on) s.insert(id);
         else s.erase(id);
+    }
+    static uint32_t heldWeapon(const Call& k) {
+        for (uint32_t it : k.actors().equipped(k.t))
+            if (const Record* r = k.w.esm_.byFormId(it); r && r->type == fourcc("WEAP")) return it;
+        return 0;
     }
     static double disposition(const Call& k) {
         const uint32_t other = k.form(0) ? k.form(0) : kPlayer;
@@ -241,7 +247,10 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"RemoveNote", DO(k.actors().removeNote(k.form(0)))},
         {"ResetInventory", DO(k.actors().resetInventory(k.t))},
         {"SetItemValue", DO(k.w.x_.itemValue[k.form(0)] = int(k.num(1)))},
-        {"GetWeaponHealthPerc", [](const Call&) -> double { return 100; }},
+        {"GetWeaponHealthPerc", [](const Call& k) -> double {
+            const uint32_t w = heldWeapon(k);
+            return w ? k.actors().itemCondition(k.t, w) * 100 : 100;
+        }},
         {"GetWeaponAnimType", [](const Call& k) -> double {
             std::vector<SubRecord> subs;
             std::vector<uint8_t> scratch;
@@ -265,8 +274,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         // Sin en grados; con un 1 detrás es el arcoseno (así lo usa Broken Steel)
         {"Sin", FN(k.on(1) ? std::asin(std::clamp(k.num(0), -1.0, 1.0)) * kDeg : std::sin(k.num(0) / kDeg))},
         {"AddFormToFormList", DO({
-            auto& v = k.w.listAdds_[k.form(0)];
-            if (k.form(1) && std::find(v.begin(), v.end(), k.form(1)) == v.end()) v.push_back(k.form(1));
+            addToFormList(k.form(0), k.form(1));
         })},
         {"GetActorFactionPlayerEnemy", FN(k.w.reaction(k.t, kPlayer) == 1)},
         {"ClearDestruction", DO(k.w.x_.destroyed.erase(k.t); k.w.x_.objectHealth.erase(k.t))},
@@ -274,10 +282,13 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"Rotate", NOOP},                 // giro continuo de un objeto (solo un guion de prueba de Zeta)
         {"SetActorAlpha", NOOP},          // transparencia de un personaje (teletransporte de Zeta): solo se ve
         {"TriggerHitShader", NOOP},       // sacudida de pantalla (cañones de Anchorage): solo se ve
-        {"SetActorsAI", NOOP},            // parar la IA de todos (cinemáticas de los DLC)
-        {"SetWeaponHealthPerc", NOOP},    // GetWeaponHealthPerc da siempre 100
-        {"AddItemToLeveledList", NOOP},   // listas de nivel de los vendedores (Point Lookout): aún no
-        {"RemapWaterType", NOOP},         // agua de Broken Steel (purificada): aún no
+        {"SetActorsAI", DO(toggle(k.w.x_.noAi, k.t, !k.on(0)))},  // para la IA de ese personaje, como esté
+        {"SetWeaponHealthPerc", DO({
+            if (uint32_t w = heldWeapon(k)) k.actors().setItemCondition(k.t, w, float(std::clamp(k.num(0) / 100, 0.0, 1.0)));
+        })},
+        // lista, objeto, nivel, cuántos (y su estado, que solo importa en armas y armaduras)
+        {"AddItemToLeveledList", DO(addToLeveledList(k.form(0), k.form(1), int(k.num(2)), int(k.num(3))))},
+        {"RemapWaterType", DO(remapWater(k.form(0), k.form(1)))},  // el agua purificada de Broken Steel
         {"OpenTeammateContainer", DO(k.w.openHookMenu(GameMenu::kContainer, int(k.t), k.w.refName(k.t), ""))},
         {"ShowBarterMenu", DO(k.w.openHookMenu(GameMenu::kBarter, int(k.t), "BARTER", "Not available yet."))},
         {"ShowRepairMenu", DO(k.w.openHookMenu(GameMenu::kRepair, int(k.t), "REPAIR", "Not available yet."))},

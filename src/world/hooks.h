@@ -125,6 +125,7 @@ public:
     virtual bool questCompleted(uint32_t quest) { (void)quest; return false; }  // acabada, bien o mal
     virtual bool isGhost(uint32_t ref) { (void)ref; return false; }        // SetGhost: no recibe daño
     virtual bool isUnconscious(uint32_t ref) { (void)ref; return false; }  // ni anda ni pelea
+    virtual bool isFrozen(uint32_t ref) { (void)ref; return false; }       // IA parada: ni se mueve su animación
     virtual bool gettingUp(uint32_t ref) { (void)ref; return false; }      // aún en un asiento: primero se levanta
     // Valor de actor (pasa por ActorHooks); comodidad para el combate
     virtual double actorValue(uint32_t ref, int av) = 0;

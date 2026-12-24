@@ -329,7 +329,7 @@ void GameWorld::runSeats(float dt) {
     const std::vector<uint32_t> list = actors_;
     for (uint32_t id : list) {
         RefState* a = ref(id);
-        if (!a || !a->sittingOn || id == QuestRuntime::kPlayerRef) continue;
+        if (!a || !a->sittingOn || id == QuestRuntime::kPlayerRef || x_.noAi.count(id)) continue;
         const RefState* f = ref(a->sittingOn);
         if (!f || !f->enabled || !sameSpace(*f, *a)) {  // se han llevado el mueble
             releaseSeat(*a);

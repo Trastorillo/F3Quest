@@ -159,7 +159,7 @@ void GameWorld::indexActors() {
 bool GameWorld::settle(uint32_t id) {
     RefState* a = ref(id);
     if (!a || !a->actor || !a->enabled || id == QuestRuntime::kPlayerRef || (a->packages.empty() && !a->package)) return false;
-    if (hooks_.combat->isDead(id) || hooks_.combat->isRestrained(id) || x_.unconscious.count(id)) return false;
+    if (hooks_.combat->isDead(id) || hooks_.combat->isRestrained(id) || isUnconscious(id)) return false;
     evaluatePackage(id);
     a = ref(id);
     const Package* p = package(a->current);
@@ -204,7 +204,7 @@ void GameWorld::settleArrivals(uint32_t space) {
 bool GameWorld::crossAway(uint32_t id) {
     RefState* a = ref(id);
     const Package* p = package(a->current);
-    if (!p || (p->type != kTravel && p->type != kEscort) || hooks_.combat->isRestrained(id) || x_.unconscious.count(id)) return false;
+    if (!p || (p->type != kTravel && p->type != kEscort) || hooks_.combat->isRestrained(id) || isUnconscious(id)) return false;
     uint32_t cell = 0;
     float pos[3], radius = 0;
     if (!packagePlace(*a, *p, cell, pos, radius)) return false;
@@ -490,7 +490,7 @@ std::vector<uint32_t> GameWorld::followers() {
     if (inCharGen_) return out;
     for (uint32_t id : actors_) {
         RefState* a = ref(id);
-        if (!a || !a->enabled || !here(*a) || hooks_.combat->isDead(id) || x_.unconscious.count(id)) continue;
+        if (!a || !a->enabled || !here(*a) || hooks_.combat->isDead(id) || isUnconscious(id)) continue;
         const Package* p = package(a->current);
         if (!p || (p->type != kFollow && p->type != kAccompany) || p->target != QuestRuntime::kPlayerRef) continue;
         if (flat(a->pos, player().pos) < kFollowReach) out.push_back(id);
@@ -524,7 +524,7 @@ void GameWorld::bringFollowers(const std::vector<uint32_t>& who) {
 // dos en el mismo mundo exterior, o demasiado lejos), detrás del jugador
 void GameWorld::catchUp(uint32_t id) {
     RefState* a = ref(id);
-    if (!a || hooks_.combat->isRestrained(id) || x_.unconscious.count(id)) return;
+    if (!a || hooks_.combat->isRestrained(id) || isUnconscious(id)) return;
     const uint32_t from = spaceOf(player()), to = spaceOf(*a);
     bringFollowers({id});
     const RefState* d = from != to ? ref(doorBetween(from, to, player().pos)) : nullptr;

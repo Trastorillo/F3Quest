@@ -1362,8 +1362,10 @@ int juguetesCommand(int argc, char** argv);  // tools/f3juguetes.cpp
 int redCommand(int argc, char** argv);  // tools/f3red.cpp
 int misionesCommand(int argc, char** argv);  // tools/f3misiones.cpp
 int recorridosCommand(int argc, char** argv);  // tools/f3recorridos.cpp
+int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "red") { const int r = redCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "misiones") { const int r = misionesCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "dlc") { const int r = dlcCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "recorridos") { const int r = recorridosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "guardado") { const int r = guardadoCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "asientos") { const int r = asientosCommand(argc, argv); return r == 2 ? usage() : r; }
