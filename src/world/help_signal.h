@@ -13,7 +13,7 @@ namespace f3 {
 class CharacterSystem;
 class GameWorld;
 
-// Todos los textos de la baliza, aquí para cambiarlos fácil. SEND, REMOVE y DETECT son propuestas: falta que Trasto los elija
+// Todos los textos de la baliza, aquí para cambiarlos fácil. SEND, REMOVE y DETECT, confirmados por Trasto
 namespace help_text {
 constexpr const char* kSend = "SEND HELP BEACON";
 constexpr const char* kRemove = "REMOVE HELP BEACON";

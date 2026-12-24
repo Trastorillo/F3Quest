@@ -465,8 +465,8 @@ ve más que un APK, y eso conviene tenerlo presente.
    no hace falta emparejar. Para salir del cooperativo, «Back to My Own Business», también en la pausa.
 8. **Cuenta de servidor (fase 2):** ¿Cloudflare o un servidor alquilado? La cuenta la tiene que crear Trasto.
 9. **Pruebas: resuelto.** Trasto tiene dos gafas con su copia del juego (24 de diciembre de 2026).
-10. **Textos de la baliza:** `SEND HELP BEACON` / `REMOVE HELP BEACON` y `DETECT FRIEND BEACONS`, y los avisos.
-    *Propuestos, sin confirmar.* Están todos juntos en `src/world/help_signal.h` (`help_text`).
+10. **Textos de la baliza: decidido** (Trasto, 24 de diciembre de 2026). `SEND HELP BEACON` / `REMOVE HELP BEACON` y
+    `DETECT FRIEND BEACONS`. Los avisos los he propuesto yo; están todos juntos en `src/world/help_signal.h` (`help_text`).
 11. **Sonido de la baliza:** *puesto, el pitido en morse del juego* (apartado 13), porque las voces de socorro no valen.
 12. **¿Flecha en la brújula hacia el amigo?** Sin poner.
 
