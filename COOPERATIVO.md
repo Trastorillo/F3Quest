@@ -516,12 +516,15 @@ una). Hay routers que no dejan hablar a los aparatos entre sí (las redes de inv
 | `tools/f3red.cpp` | `f3info red prueba`, `amigo`, `foto`, `hueco` y `coste` |
 
 **Comprobado en el PC** (`f3info red prueba`, con enlaces de verdad dentro del PC): el invitado espera, va a la celda, sigue
-al anfitrión aunque cambie dos veces seguidas y vuelve tras un corte o un cierre de cualquiera de los dos. También los
+al anfitrión aunque cambie dos veces seguidas y vuelve tras un corte o un cierre de cualquiera de los dos. Dos programas del
+mismo PC se encuentran solos por el aviso a la red, y la primera versión y esta se dicen que no casan. También los
 papeles repetidos, el tercero y una celda que no se puede cargar. Con una wifi mala simulada (15 % de pérdidas y hasta 0,12 s
 de retraso de más) el otro se aparta de su sitio 1,3 cm de media y 3 como mucho. Son 35 piezas y 13.355 triángulos.
 
 **Comprobado en unas gafas**, con la primera versión, sin papeles, y el PC de amigo (24 de diciembre de 2026, según la sesión
-coordinadora): más de 1.600 posturas sin perder ninguna, 8-33 ms de ida y vuelta y 70-72 fps.
+coordinadora): 2 min 40 s seguidos sin cortes, 4.782 posturas en las gafas y 4.807 en el PC sin perder ninguna, 8-33 ms de
+ida y vuelta, y mediana de 71 fps (mínimo 62,5 en un tramo de 10 s). Al cerrar la app, el PC lo supo. Trasto: «todo bien».
+No se llegó a los 10 minutos de la fase 1.
 
 **Sin comprobar [S]:** que dos gafas se encuentren solas por el aviso (en esa prueba se escribió la dirección), y todo lo de
 los papeles en las gafas: la espera del invitado sin celda, la carga de la del anfitrión, aparecer a su lado, seguirle por una
