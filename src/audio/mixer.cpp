@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <cstring>
 
 namespace f3::audio {
@@ -20,6 +21,8 @@ void normalize(float* v) {
     float l = std::sqrt(dot(v, v));
     if (l > 1e-6f) for (int i = 0; i < 3; ++i) v[i] /= l;
 }
+
+bool finite3(const float v[3]) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); }
 
 // Coeficiente de un filtro paso bajo de un polo para la frecuencia de corte fc
 float onePole(float fc, int rate) { return 1.0f - std::exp(-2.0f * kPi * fc / float(rate)); }
@@ -77,6 +80,14 @@ void Mixer::Reverb::setup(int rate) {
         const float extra = ch ? 0.5f : 0.0f;
         for (int i = 0; i < 4; ++i) comb[ch][i].assign(size_t((combMs[i] + extra) * 0.001f * float(rate)), 0.0f);
         for (int i = 0; i < 2; ++i) allpass[ch][i].assign(size_t((apMs[i] + extra) * 0.001f * float(rate)), 0.0f);
+    }
+}
+
+void Mixer::Reverb::clear() {
+    for (int ch = 0; ch < 2; ++ch) {
+        for (auto& b : comb[ch]) std::fill(b.begin(), b.end(), 0.0f);
+        for (auto& b : allpass[ch]) std::fill(b.begin(), b.end(), 0.0f);
+        for (float& s : combStore[ch]) s = 0;
     }
 }
 
@@ -144,6 +155,8 @@ void Mixer::listenerPosition(float out[3]) const {
 }
 
 void Mixer::setListener(const float pos[3], const float forward[3], const float up[3]) {
+    // Un sitio que no es un número dejaría mudos los filtros para siempre: se queda el de antes
+    if (!finite3(pos) || !finite3(forward) || !finite3(up)) return;
     float f[3] = {forward[0], forward[1], forward[2]}, u[3] = {up[0], up[1], up[2]};
     normalize(f);
     normalize(u);
@@ -169,6 +182,7 @@ void Mixer::setBusGain(Bus b, float g) {
 
 int Mixer::play(std::shared_ptr<const Pcm> pcm, const VoiceParams& p) {
     if (!pcm || pcm->frames() == 0 || pcm->rate <= 0) return 0;
+    if (!finite3(p.pos) || !std::isfinite(p.gain) || !std::isfinite(p.pitch)) return 0;
     Voice v;
     v.pcm = std::move(pcm);
     v.p = p;
@@ -213,6 +227,7 @@ void Mixer::stopAll(float fadeSeconds) {
 }
 
 void Mixer::setPosition(int id, const float pos[3]) {
+    if (!finite3(pos)) return;
     std::lock_guard<std::mutex> lk(mu_);
     for (Voice& v : voices_)
         if (v.id == id) std::memcpy(v.p.pos, pos, sizeof(v.p.pos));
@@ -222,6 +237,16 @@ void Mixer::setGain(int id, float gain) {
     std::lock_guard<std::mutex> lk(mu_);
     for (Voice& v : voices_)
         if (v.id == id) v.p.gain = gain;
+}
+
+float Mixer::takePeak() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return std::exchange(peak_, 0.0f);
+}
+
+float Mixer::effectsLevel() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return fxGain_;
 }
 
 bool Mixer::playing(int id) const {
@@ -473,6 +498,17 @@ void Mixer::render(float* out, size_t frames) {
         out[f * 2] = uwL_ * fxGain_;
         out[f * 2 + 1] = uwR_ * fxGain_;
     }
+    // Lo que no es un número se quedaría dando vueltas en los filtros y en la reverberación: se empieza de cero
+    if (!std::isfinite(uwL_) || !std::isfinite(uwR_) || !std::isfinite(uwK_)) {
+        uwL_ = uwR_ = 0, uwK_ = uwTarget_;
+        reverb_.clear();
+        std::memset(out, 0, frames * 2 * sizeof(float));
+        voices_.erase(std::remove_if(voices_.begin(), voices_.end(),
+                                     [](const Voice& v) {
+                                         return !std::isfinite(v.gl + v.gr + v.lpL + v.lpR + v.itd + v.fade) || !std::isfinite(v.pos);
+                                     }),
+                      voices_.end());
+    }
     // Fuera las que han acabado o se han fundido
     voices_.erase(std::remove_if(voices_.begin(), voices_.end(),
                                  [](const Voice& v) {
@@ -487,6 +523,7 @@ void Mixer::render(float* out, size_t frames) {
         float x = out[i] * master_, ax = std::abs(x);
         if (ax > 0.8f) x = std::copysign(0.8f + 0.2f * std::tanh((ax - 0.8f) * 5.0f), x);
         out[i] = x;
+        peak_ = std::max(peak_, std::fabs(x));
     }
 }
 

@@ -58,6 +58,9 @@ public:
     void setGain(int id, float gain);
     bool playing(int id) const;
     size_t activeVoices() const;
+    // Para el registro: lo más alto que ha salido desde la última vez, y si los efectos están apagados (FadeSFX)
+    float takePeak();
+    float effectsLevel() const;
 
     // Música (2D). La anterior se funde mientras entra la nueva.
     int playMusic(std::unique_ptr<Stream> s, float gain, float fadeSeconds = 2.0f);  // número de la pista, 0 si no se puede
@@ -104,6 +107,7 @@ private:
         float feedback[4] = {}, damp = 0.3f;
         float wet = 0, wetTarget = 0, decay = 0;
         void setup(int rate);
+        void clear();
         void setDecay(float seconds, int rate);
         void process(const float* in, float* out, size_t frames);  // estéreo entrelazado; suma en out
     } reverb_;
@@ -119,7 +123,7 @@ private:
     mutable std::mutex mu_;
     std::vector<Voice> voices_;
     int nextId_ = 1;
-    float master_ = 1;
+    float master_ = 1, peak_ = 0;
     float bus_[kBuses] = {1, 1, 1, 1, 1};
     float lpos_[3] = {0, 0, 0}, lfwd_[3] = {0, 1, 0}, lup_[3] = {0, 0, 1}, lright_[3] = {1, 0, 0};
     int lastMusic_ = 0;

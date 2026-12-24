@@ -398,7 +398,7 @@ bool CharacterSystem::useItem(uint32_t form, int limb) {
     }
 }
 
-int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toPlayer) {
+int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toPlayer, bool paid) {
     Inventory& from = toPlayer ? inventory(container) : playerInventory();
     Inventory& to = toPlayer ? playerInventory() : inventory(container);
     if (!toPlayer) {
@@ -413,7 +413,8 @@ int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toP
     if (ws && (toPlayer ? ws->takeFromFriend(container, form, n) : !ws->leaveWithFriend(form))) return 0;
     // Del bolsillo de alguien vivo: puede salir mal. De un sitio con dueño: es robar.
     uint32_t stealOwner = 0;
-    if (pickpocketing_.count(container)) {
+    if (paid) {
+    } else if (pickpocketing_.count(container)) {
         if (toPlayer && from.equipped(form)) {
             tell("You cannot take an equipped item");
             return 0;

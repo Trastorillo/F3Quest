@@ -634,7 +634,7 @@ bool CharacterSystem::trade(uint32_t merchant, uint32_t form, bool buying) {
             notice("You don't have enough caps");
             return false;
         }
-        if (transfer(box, form, 1, true) != 1) return false;
+        if (transfer(box, form, 1, true, true) != 1) return false;
         removeItem(kPlayerRef, kCaps, cost, true);
         inventory(box).add(kCaps, cost);
         return true;
@@ -644,7 +644,7 @@ bool CharacterSystem::trade(uint32_t merchant, uint32_t form, bool buying) {
         notice("They don't have enough caps");
         return false;
     }
-    if (transfer(box, form, 1, false) != 1) return false;
+    if (transfer(box, form, 1, false, true) != 1) return false;
     const int fromBox = std::min(pay, inventory(box).count(kCaps));
     if (fromBox > 0) inventory(box).remove(kCaps, fromBox);
     if (pay > fromBox) inventory(merchant).remove(kCaps, pay - fromBox);

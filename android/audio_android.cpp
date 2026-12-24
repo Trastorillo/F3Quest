@@ -35,21 +35,29 @@ struct State : std::enable_shared_from_this<State> {
     int rate = 48000;
     bool paused = false;
     std::atomic<bool> restarting{false};
+    std::atomic<uint32_t> blocks{0};  // las veces que la salida ha pedido sonido
+    uint32_t seenBlocks = 0;          // vigilancia, en el hilo del juego
+    float still = 0, report = 0;
 };
 std::shared_ptr<State> g;
 
 aaudio_data_callback_result_t onData(AAudioStream*, void* user, void* audioData, int32_t frames) {
     auto* s = static_cast<State*>(user);
     s->mixer->render(static_cast<float*>(audioData), size_t(frames));
+    ++s->blocks;
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
 bool openStream(State& s);
+void reopen(State* s);
 
 void onError(AAudioStream*, void* user, aaudio_result_t error) {
     // P. ej. al cambiar de salida (auriculares). No se puede cerrar aquí: se reabre desde otro hilo.
-    auto* s = static_cast<State*>(user);
     ALOGE("audio: error %s, se reabre la salida", AAudio_convertResultToText(error));
+    reopen(static_cast<State*>(user));
+}
+
+void reopen(State* s) {
     if (s->restarting.exchange(true)) return;
     std::thread([s = s->shared_from_this()]() {
         {
@@ -173,7 +181,13 @@ void pause(bool paused) {
         return;
     }
     if (paused) AAudioStream_requestPause(g->stream);
-    else AAudioStream_requestStart(g->stream);
+    else if (const aaudio_result_t r = AAudioStream_requestStart(g->stream); r != AAUDIO_OK) {
+        // La salida se ha perdido mientras estaba en pausa
+        ALOGE("audio: no sigue tras la pausa: %s, se reabre la salida", AAudio_convertResultToText(r));
+        AAudioStream_close(g->stream);
+        g->stream = nullptr;
+        openStream(*g);
+    }
 }
 
 void enterCell(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEditorId) {
@@ -188,6 +202,8 @@ void enterExteriorCell(std::shared_ptr<const f3::EsmFile> esm, uint32_t cellForm
 void volumes(const f3::GameOptions& o) {
     if (!g) return;
     using G = f3::GameOptions;
+    ALOGI("audio: volúmenes, general %.2f, música %.2f, pasos %.2f, voces %.2f, efectos %.2f, radio %.2f", o.volumeGain(G::kMaster),
+          o.volumeGain(G::kMusic), o.volumeGain(G::kFoot), o.volumeGain(G::kVoice), o.volumeGain(G::kEffects), o.volumeGain(G::kRadio));
     g->mixer->setMasterGain(o.volumeGain(G::kMaster));
     g->mixer->setBusGain(f3::audio::kBusMusic, o.volumeGain(G::kMusic));
     g->mixer->setBusGain(f3::audio::kBusFoot, o.volumeGain(G::kFoot));
@@ -207,8 +223,27 @@ void listener(const float pos[3], const float forward[3], const float up[3]) {
 static void startReadyVoices();
 static void startRadioIfReady();
 
+// Si la salida deja de pedir sonido (o no se pudo reabrir), se abre otra vez, y otra cada 2 s hasta que suene.
+// Cada minuto, al registro: lo que sale y con qué volúmenes
+static void watch(float dt) {
+    State& s = *g;
+    const uint32_t blocks = s.blocks;
+    s.still = blocks != s.seenBlocks || s.paused || s.restarting ? 0 : s.still + std::min(dt, 0.1f);
+    s.seenBlocks = blocks;
+    if (s.still > 2) {
+        s.still = 0;
+        ALOGE("audio: la salida lleva 2 s parada, se reabre");
+        reopen(&s);
+    }
+    if ((s.report += dt) < 60) return;
+    s.report = 0;
+    ALOGI("audio: pico %.3f en el último minuto, %zu voces, efectos al %.0f %%", s.mixer->takePeak(), s.mixer->activeVoices(),
+          s.mixer->effectsLevel() * 100);
+}
+
 void update(float dt) {
     if (!g) return;
+    watch(dt);
     g->world->update(dt);
     startReadyVoices();
     startRadioIfReady();
@@ -380,7 +415,12 @@ void door(uint32_t doorBaseId, const float pos[3], bool opening) {
 }
 
 void sound(uint32_t sounFormId, const float* pos) {
-    if (g && g->files->archiveCount()) g->world->playSound(sounFormId, pos);
+    if (!g || !g->files->archiveCount()) return;
+    if (pos && !(std::isfinite(pos[0]) && std::isfinite(pos[1]) && std::isfinite(pos[2]))) {
+        ALOGE("audio: el sonido %08x viene de ningún sitio", sounFormId);
+        return;
+    }
+    g->world->playSound(sounFormId, pos);
 }
 
 void menuSound(const f3::EsmFile& esm, const std::string& edid) {

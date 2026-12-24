@@ -200,6 +200,7 @@ ruta MS03 la guía entera, con los extras
  fn DamageAV jugador 16 150
  es MS03.MS03b3 2 60
  hablar MoiraBrownREF SetStage_MS03_60
+ ir MoiraBrownREF
  hecha MS03 61 60
  hecha MS03 68
  hablar MoiraBrownREF MS03TaskSetDone

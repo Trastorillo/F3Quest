@@ -109,6 +109,45 @@ bool openSoundData(const std::string& dir, SoundFiles& files) {
     return files.archiveCount() > 0;
 }
 
+// f3info mezclador x: un sitio que no es un número (ni al empezar, ni a medias, ni el del oyente) no deja mudo lo demás
+int mixerCheck() {
+    int bad = 0;
+    auto check = [&](bool ok, const char* what) { std::printf("%s %s\n", ok ? "bien" : "MAL ", what); bad += !ok; };
+    auto tone = std::make_shared<Pcm>();
+    tone->rate = 48000, tone->channels = 1;
+    for (int i = 0; i < 48000; ++i) tone->samples.push_back(int16_t(9000 * std::sin(i * 0.06)));
+    const float nan = std::nanf(""), here[3] = {0, 100, 0}, nowhere[3] = {nan, nan, nan}, zero[3] = {0, 0, 0}, fw[3] = {0, 1, 0}, up[3] = {0, 0, 1};
+    std::vector<float> out(960 * 2);
+    auto heard = [&](Mixer& m) {
+        m.takePeak();
+        for (int i = 0; i < 20; ++i) m.render(out.data(), 960);
+        for (float x : out) if (!std::isfinite(x)) return false;
+        return m.takePeak() > 0.05f;
+    };
+    VoiceParams p;
+    p.positional = p.loop = true;
+    std::memcpy(p.pos, here, sizeof here);
+    for (int k = 0; k < 4; ++k) {
+        Mixer m(48000);
+        m.setReverb(0.4f, 1.5f);
+        m.setListener(zero, fw, up);
+        const int id = m.play(tone, p);
+        VoiceParams q = p;
+        if (k == 0) std::memcpy(q.pos, nowhere, sizeof nowhere), m.play(tone, q);
+        if (k == 1) m.setPosition(id, nowhere);
+        if (k == 2) m.setListener(nowhere, fw, up);
+        if (k == 3) {  // uno que se cuela por el volumen
+            m.setGain(m.play(tone, q), nan);
+            m.render(out.data(), 960);
+        }
+        static const char* const kWhat[] = {"un sonido que empieza en ningún sitio", "uno que se va a ningún sitio", "el oyente en ningún sitio",
+                                            "un volumen que no es un número"};
+        check(heard(m), kWhat[k]);
+    }
+    std::printf(bad ? "%d mal\n" : "todo bien\n", bad);
+    return bad;
+}
+
 // f3info voztiempo <Voices.bsa> [n]: cuánto cuesta decodificar una voz entera frente a sacar solo su duración
 // (lo que hace ahora f3a::voice en el hilo del juego), en las n primeras voces .ogg del archivo
 int voiceTiming(const std::string& bsaPath, size_t n) {
@@ -325,6 +364,7 @@ int sound(int argc, char** argv) {
 // Devuelve -1 si la orden no es de sonido
 int soundCommand(int argc, char** argv) {
     std::string cmd = argv[1];
+    if (cmd == "mezclador") return mixerCheck();
     if (cmd == "soundcheck") return soundcheck(argv[2]);
     if (cmd == "pasos" && argc >= 6) return footstepDemo(argv[2], argv[3], std::atoi(argv[4]), argv[5]);
     if (cmd == "voztiempo") return voiceTiming(argv[2], argc > 3 ? size_t(std::atoi(argv[3])) : 300);

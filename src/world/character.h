@@ -264,7 +264,8 @@ public:
     void setSpecial(const int values[7]);
     void setTags(const std::set<int>& skills);
     bool useItem(uint32_t form, int limb = -1);  // del jugador: ponerse/quitarse, tomar (limb: véase cast), leer
-    int transfer(uint32_t container, uint32_t form, int n, bool toPlayer);  // n < 0: todos
+    // n < 0: todos. paid: comprado, no es robar aunque la caja de la tienda tenga dueño
+    int transfer(uint32_t container, uint32_t form, int n, bool toPlayer, bool paid = false);
     const std::vector<uint32_t>& noteList() const { return noteList_; }
     bool noteRead(uint32_t note) const { return readNotes_.count(note) != 0; }
     void markRead(uint32_t note) { readNotes_.insert(note); }

@@ -1562,9 +1562,10 @@ bool GameWorld::activate(uint32_t id) {
         return true;
     }
     if (s->actor && id != QuestRuntime::kPlayerRef) {
-        // Delitos (world_crime.cpp): las ventajas que dan otra opción, y agachado, robarle del bolsillo
+        // Delitos (world_crime.cpp): las ventajas que dan otra opción, y agachado, robarle del bolsillo (a un
+        // compañero no: con él se habla y se intercambia)
         if (!plainActivate_ && crimeListener && crimeListener->activateChoice(id)) return true;
-        if (!plainActivate_ && crimeListener && sneaking_ && !isDead(id) && !isCreature(id) && !hooks_.combat->isInCombat(id) &&
+        if (!plainActivate_ && crimeListener && sneaking_ && !isDead(id) && !isCreature(id) && !isTeammate(id) && !hooks_.combat->isInCombat(id) &&
             crimeListener->pickpocket(id)) {
             openHookMenu(GameMenu::kContainer, int(id), refName(id), "");
             return true;
