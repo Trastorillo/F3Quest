@@ -15,7 +15,8 @@ class GameData;
 
 class MenuSlides {
 public:
-    enum Move { kEnter, kNext, kMoves };  // «Left»: entra la primera; «Forward»: sale una y entra la siguiente
+    // «Left»: entra la primera; «Forward»: sale una y entra la siguiente; «Backward»: vuelve a la otra tira
+    enum Move { kEnter, kNext, kBack, kMoves };
     enum Blend : uint8_t { kOver, kMultiply, kAdd };
     static constexpr int kCurrent = -1, kIncoming = -2;  // en Layer::texture: la ilustración puesta y la que entra
     struct Layer {
@@ -40,6 +41,23 @@ private:
     KfAnim anim_[kMoves];
     std::vector<std::pair<float, std::string>> sounds_[kMoves];
     float plateZ_ = 1, plateH_ = 1;
+};
+
+// La rueda de las cargas (Interface\Circular Loading\loading01.nif): su dibujo y la aguja, que da vueltas
+class MenuWheel {
+public:
+    bool load(const GameData& data, std::string* error = nullptr);
+    bool ready() const { return !model_.shapes.empty(); }
+    const std::vector<std::string>& textures() const { return textures_; }
+    // x, y: el origen del modelo en la pantalla; scale: píxeles del menú por unidad. texture: índice en textures()
+    void at(float t, float x, float y, float scale, std::vector<MenuSlides::Layer>& out) const;
+
+private:
+    NifModel model_;
+    std::vector<int> shapeTex_;
+    std::vector<MenuSlides::Blend> shapeBlend_;
+    std::vector<std::string> textures_;
+    KfAnim idle_;
 };
 
 struct Image;

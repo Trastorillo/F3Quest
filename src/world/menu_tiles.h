@@ -46,6 +46,7 @@ public:
         : data_(data), w_(w), h_(h), color_{rgb[0], rgb[1], rgb[2]}, console_(consoleHints) {}
     // El lienzo empieza transparente y así se queda donde no se pinta (para ponerlo encima del mundo)
     void setTransparent(bool on) { transparent_ = on; }
+    const float* color() const { return color_; }
     void setColor(const float rgb[3]) { color_[0] = rgb[0], color_[1] = rgb[1], color_[2] = rgb[2]; }
     // Rótulos del programa (&-sNombre;), en UTF-8. No están en los XML ni en el ESM: los pone quien usa el menú
     std::function<std::string(const std::string& name)> label;

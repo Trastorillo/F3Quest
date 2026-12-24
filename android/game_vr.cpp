@@ -508,6 +508,8 @@ bool GameVr::movementLocked() const {
     return d->world && !d->world->controlsEnabled() && d->world->inCharGen();
 }
 
+bool GameVr::failed() const { return d->failed; }
+
 bool GameVr::active() const { return d->world != nullptr; }
 
 bool GameVr::activate(uint32_t ref) {

@@ -18,6 +18,7 @@ struct ItemInfo;
 struct InvEntry;
 struct PipState;
 struct PipLocal;
+struct LoadPlayer;
 
 // Alt: qué más se puede hacer con lo que está elegido (reparar o soltar un objeto)
 enum class MenuInput { Up, Down, Left, Right, Accept, Back, NextTab, PrevTab, Alt };
@@ -113,6 +114,7 @@ public:
     uint32_t activeQuest() const;
     std::vector<MapDot> questDots(bool world) const;  // objetivos pendientes de la misión activa en ese mapa
     void setActiveQuest(uint32_t q) { activeQuest_ = q; touch(); }
+    LoadPlayer loadPlayer() const;  // lo que enseñan las pantallas de carga (load_screens.h)
     // Cada rato (CharacterSystem::tick): apunta las misiones nuevas para saber cuál llegó la última
     void noteQuests() const { questOrder(); }
     // Dónde están los objetivos pendientes de la misión activa (unidades del juego; los que se sabe dónde están)
@@ -122,6 +124,7 @@ private:
     mutable uint32_t activeQuest_ = 0;
     mutable std::vector<uint32_t> questSeen_;    // en el orden en que se han visto (la nueva pasa a ser la activa)
     std::vector<uint32_t> questOrder() const;    // misiones con objetivos a la vista, en el orden en que salieron
+    std::vector<std::pair<std::string, double>> counters() const;  // STATS > GENERAL
     bool questFinished(uint32_t q) const;        // todos sus objetivos a la vista cumplidos
     void questInfo(uint32_t q, std::vector<std::string>& out) const;
     void buildGeneral(MenuScreen& s, std::vector<Row>* rows) const;

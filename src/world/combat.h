@@ -414,6 +414,9 @@ public:
     // mirando hacia dir. Solo se gira en horizontal
     static void bulletRoom(const BulletView& v, const float head[3], float headYaw, float floor[3], float& yaw);
     bool bulletFlying() const { return bullet_.phase == BulletFlight::kFly; }
+    bool bulletBusy() const { return bullet_.phase != BulletFlight::kNone; }
+    // Fuera la cámara ya mismo y la vista al jugador. land: la bala que iba volando da (ya se ha disparado); si no, se pierde
+    void bulletStop(bool land);
     void bulletTick(float dt);          // cada fotograma, con tiempo de verdad (0 con un menú delante)
 
     // --- Explosivos (combat_explosive.cpp)
@@ -692,6 +695,7 @@ private:
     struct BulletFlight {
         enum Phase { kNone, kLeave, kFly, kWatch } phase = kNone;
         VatsPlan plan;
+        WeaponStats weapon;  // con la que se ha disparado: puede romperse con ese tiro
         float camFrom[3], camTo[3], from[3], to[3];
         float time = 0, stops = 1, lasts = 1;  // s; cuándo se para la cámara y cuándo llega la bala
         bool big = false;

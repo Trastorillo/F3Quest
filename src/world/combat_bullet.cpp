@@ -34,7 +34,7 @@ bool CombatWorld::bulletFollows(VatsPlan& p) {
     const WeaponStats& w = playerWeapon_;
     const Combatant* c = combatant(p.shot.ref);
     // Ni rayos ni llamas: no hay bala
-    if (!bulletCamera || !c || w.projectile.type == 4 || w.projectile.type == 8 || w.projectile.model.empty()) return false;
+    if (!bulletCamera || playerDead_ || !c || w.projectile.type == 4 || w.projectile.type == 8 || w.projectile.model.empty()) return false;
     const float to[3] = {p.end[0] - p.from[0], p.end[1] - p.from[1], p.end[2] - p.from[2]};
     if (len3(to) < kNearest) return false;
     if (bulletCamera == 2 || p.missile) return true;
@@ -45,6 +45,7 @@ bool CombatWorld::bulletFollows(VatsPlan& p) {
 
 void CombatWorld::bulletStart(const VatsPlan& p) {
     bullet_.plan = p;
+    bullet_.weapon = playerWeapon_;
     bullet_.phase = BulletFlight::kLeave;
 }
 
@@ -135,12 +136,24 @@ void CombatWorld::bulletCancel() {
     bullet_.phase = BulletFlight::kNone;
 }
 
+void CombatWorld::bulletStop(bool land) {
+    if (land && bullet_.phase == BulletFlight::kFly) {
+        bullet_.phase = BulletFlight::kWatch;  // un misil sigue desde donde se le ve
+        VatsPlan p = bullet_.plan;
+        const WeaponStats now = playerWeapon_;
+        playerWeapon_ = bullet_.weapon;
+        vatsLand(p);
+        playerWeapon_ = now;
+    }
+    bulletCancel();
+}
+
 void CombatWorld::bulletTick(float dt) {
     BulletFlight& b = bullet_;
     float& fade = bulletView_.fade;
     if (b.phase != BulletFlight::kFly || b.time >= b.stops) bulletView_.tunnel = std::max(0.0f, bulletView_.tunnel - dt / kWiden);
     auto clear = [&] { fade = std::max(0.0f, fade - dt / kFadeIn); };
-    if ((b.phase == BulletFlight::kLeave || b.phase == BulletFlight::kFly) && playerWeapon_.formId != b.plan.weapon) bulletCancel();
+    if ((b.phase == BulletFlight::kLeave || b.phase == BulletFlight::kFly) && playerWeapon_.formId != b.plan.weapon) bulletStop(true);
     switch (b.phase) {
         case BulletFlight::kNone: clear(); break;
         case BulletFlight::kLeave:

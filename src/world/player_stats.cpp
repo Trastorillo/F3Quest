@@ -373,11 +373,12 @@ double ActorStats::xpForLevel(int level) const {
     return total;
 }
 
+int ActorStats::maxLevel() const { return db_ ? int(db_->gmst("iMaxCharacterLevel", 20)) : 20; }
+
 int ActorStats::addXP(double xp) {
     setBase(av::XP, base(av::XP) + xp);
-    int maxLevel = db_ ? int(db_->gmst("iMaxCharacterLevel", 20)) : 20;
     int up = 0;
-    while (level_ < maxLevel && base(av::XP) >= xpForLevel(level_ + 1)) {
+    while (level_ < maxLevel() && base(av::XP) >= xpForLevel(level_ + 1)) {
         ++level_;
         ++up;
     }

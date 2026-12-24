@@ -5,6 +5,7 @@
 
 #include "world/character.h"
 #include "world/esm_text.h"
+#include "world/load_screens.h"
 
 namespace f3 {
 namespace {
@@ -562,12 +563,12 @@ void CharacterMenus::questInfo(uint32_t q, std::vector<std::string>& out) const 
     }
 }
 
-// STATS > GENERAL: los contadores de la partida (ModPCMiscStat y los del motor), por su número
-void CharacterMenus::buildGeneral(MenuScreen& s, std::vector<Row>* rows) const {
-    auto add = [&](const std::string& t, double v) { ADD_ROW((MenuLine{t, fmt("%.0f", v)}), (Row{kRowInfo, 0, 0})); };
+// Los contadores de la partida (ModPCMiscStat y los del motor), por su número
+std::vector<std::pair<std::string, double>> CharacterMenus::counters() const {
+    std::vector<std::pair<std::string, double>> out;
     int finished = 0;
     for (uint32_t q : questOrder()) finished += questFinished(q);
-    add("Quests Completed", std::max(double(finished), cs_.miscStat(0)));
+    out.push_back({"Quests Completed", std::max(double(finished), cs_.miscStat(0))});
     static const char* const kCounters[] = {
         "Locations Discovered", "People Killed", "Creatures Killed", "Locks Picked", "Computers Hacked",
         "Stimpaks Taken", "Rad-X Taken", "RadAway Taken", "Chems Taken", "Times Addicted", "Mines Disarmed",
@@ -575,7 +576,35 @@ void CharacterMenus::buildGeneral(MenuScreen& s, std::vector<Row>* rows) const {
         "Weapons Created", "People Mezzed", "Captives Rescued", "Sandman Kills", "Paralyzing Punches",
         "Robots Disabled", "Contracts Completed", "Corpses Eaten", "Mysterious Stranger Visits"};
     int i = 1;
-    for (const char* t : kCounters) add(t, cs_.miscStat(i++));
+    for (const char* t : kCounters) out.push_back({t, cs_.miscStat(i++)});
+    return out;
+}
+
+void CharacterMenus::buildGeneral(MenuScreen& s, std::vector<Row>* rows) const {
+    for (const auto& [t, v] : counters()) ADD_ROW((MenuLine{t, fmt("%.0f", v)}), (Row{kRowInfo, 0, 0}));
+}
+
+LoadPlayer CharacterMenus::loadPlayer() const {
+    LoadPlayer out;
+    const ActorStats& p = cs_.player();
+    const double from = p.xpForLevel(p.level()), to = p.xpForLevel(p.level() + 1);
+    out.level = p.level();
+    // En el nivel máximo, a cero
+    if (p.level() < p.maxLevel() && to > from) out.progress = float((p.base(av::XP) - from) / (to - from));
+    out.counters = counters();
+    const uint32_t q = activeQuest();
+    const QuestDb* qdb = cs_.questDb();
+    const auto *shown = cs_.objectivesShown(), *done = cs_.objectivesDone();
+    if (!q || !qdb || !shown) return out;
+    if (auto qi = qdb->quests.find(q); qi != qdb->quests.end())
+        for (const QuestObjective& o : qi->second.objectives) {
+            const std::pair<uint32_t, uint32_t> key{q, uint32_t(o.index)};
+            if (shown->count(key) && !(done && done->count(key))) {
+                out.objective = o.text;
+                break;
+            }
+        }
+    return out;
 }
 
 }  // namespace f3
