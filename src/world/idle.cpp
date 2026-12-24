@@ -1,5 +1,7 @@
 #include "world/idle.h"
 
+#include "world/combat_anim.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -66,9 +68,10 @@ NifXform keyXform(const KfKey& k) {
 }  // namespace
 
 void poseIdle(const NifModel& skel, const KfAnim& anim, float t, std::vector<NifXform>& world, int anchor,
-              const KfAnim* match) {
+              const KfAnim* match, const KfAnim* under, float underT) {
     std::map<std::string, KfKey> pose;
-    anim.sample(t, pose);
+    if (under) layeredKeys({{&anim, t, 1}, {under, underT, 1}}, pose);
+    else anim.sample(t, pose);
     // Movimiento de la raíz respecto al principio o al final
     NifXform rootDelta;
     bool rooted = false;
@@ -253,10 +256,18 @@ float IdlePlayer::sit(uint32_t ref, SitPhase phase, const SeatClips& c, double n
 
 bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vector<NifXform>& world) {
     bool any = false;
+    const KfAnim* under = nullptr;
+    float underT = 0;
     if (auto b = base_.find(ref); b != base_.end() && now >= b->second.start) {
-        poseIdle(skel, *b->second.clip.anim, b->second.clip.time(float(now - b->second.start)), world);
+        under = b->second.clip.anim.get();
+        underT = b->second.clip.time(float(now - b->second.start));
+        poseIdle(skel, *under, underT, world);
         any = true;
     }
+    // Un gesto va encima de la postura; sentarse y levantarse (ancladas) la llevan ellas
+    auto over = [&](const Clip& c, float at, std::vector<NifXform>& out) {
+        poseIdle(skel, *c.anim, at, out, c.anchor, c.match.get(), c.anchor < 0 ? under : nullptr, underT);
+    };
     auto it = playing_.find(ref);
     if (it == playing_.end()) return any;
     Play& p = it->second;
@@ -265,15 +276,15 @@ bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vecto
     const bool rest = world.size() == skel.nodes.size();
     if (!p.clip.anim) {  // saliendo
         if (t >= kFade || !rest) { playing_.erase(it); return any; }
-        poseIdle(skel, *p.from.anim, p.from.time(float(now - p.fromStart)), w, p.from.anchor, p.from.match.get());
+        over(p.from, p.from.time(float(now - p.fromStart)), w);
         blend(world, w, 1 - t / kFade);
         return true;
     }
     const float len = p.clip.length();
     if (len >= 0 && t >= len && !p.clip.hold) { playing_.erase(it); return any; }
-    poseIdle(skel, *p.clip.anim, p.clip.time(t), w, p.clip.anchor, p.clip.match.get());
+    over(p.clip, p.clip.time(t), w);
     if (t < kFade) {
-        if (p.from.anim) poseIdle(skel, *p.from.anim, p.from.time(float(now - p.fromStart)), f, p.from.anchor, p.from.match.get());
+        if (p.from.anim) over(p.from, p.from.time(float(now - p.fromStart)), f);
         else if (rest) f = world;
         // Sentarse: el actor ya está en el asiento, pero hasta ahora estaba de pie en la marca
         if (p.clip.anchor == 1 && f.size() == w.size()) {

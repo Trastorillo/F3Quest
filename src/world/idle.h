@@ -21,8 +21,10 @@ class GameData;
 // 0: cuenta desde el principio (levantarse: sale del asiento); 1: cuenta hasta el final (sentarse: acaba en él).
 // match: con anchor, la postura en la que tiene que empezar o acabar (la de estar sentado): se gira y se mueve la
 // animación para que "Bip01 NonAccum" coincida con la suya en ese momento.
+// under: la postura de fondo (sentado) en underT. Cada hueso, de la que tenga más prioridad en su .kf, como en el
+// original: la de sentado lleva 45, los gestos hechos para sentados 50 en el tronco y los de estar de pie 40 o menos.
 void poseIdle(const NifModel& skeleton, const KfAnim& anim, float t, std::vector<NifXform>& world, int anchor = -1,
-              const KfAnim* match = nullptr);
+              const KfAnim* match = nullptr, const KfAnim* under = nullptr, float underT = 0);
 
 class IdlePlayer {
 public:
