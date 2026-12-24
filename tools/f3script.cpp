@@ -20,6 +20,9 @@
 //       --foto <s> <png>: con --escena, lo que ve el jugador en ese segundo y a cuántos grados de él mira cada uno
 //       --celda <EDID>: la partida nueva empieza en esa celda, sin la historia (con --hora <h> y --quieto)
 //       --fotos-asiento <base>: con --escena, por cada tipo de mueble, el primero que lo usa entrando, sentado y saliendo
+//       El jugador anda como en las gafas: el cuerpo no gira (en las gafas solo lo gira el stick) y la cabeza mira aparte, a
+//       --cabeza <grados> del cuerpo al llegar a un sitio (110); se para donde le pilla, no en el centro, y no está nunca quieto del
+//       todo, tampoco sentado. --exacto: como antes, al centro de cada sitio y girando el cuerpo entero
 //       --mirar <EDID>: el jugador gira la cabeza hacia él, sin girar el cuerpo (en las gafas son dos giros)
 //       --recorrido <s> x,y [x,y,z...]: desde ese segundo el jugador va por esos puntos (sin choques), pase lo que pase; con --quieto.
 //       Sigue el suelo; con z, a esa altura de golpe (otro piso)
@@ -29,6 +32,7 @@
 //   f3info refs <esm> <celda> [filtro]        referencias de una celda: base, posición, caja de disparo (XPRM)
 //   f3info pack <esm> <filtro>               paquetes de IA cuyo EditorID contiene el filtro: tipo, sitio, objetivo
 //   f3info info <esm> <formID hex>            una INFO: misión, tema, condiciones
+//   f3info condiciones <esm> <Función,...>   diálogos, paquetes y misiones cuyas condiciones la usan, con lo que piden
 //   f3info vmcheck <esm>                      ejecuta todos los guiones en seco y cuenta los errores
 #include <algorithm>
 #include <cctype>
@@ -1056,7 +1060,7 @@ static bool pilotMenu(f3::CharacterSystem& cs, f3::GameWorld& world, const f3::E
 
 int scriptCommand(const std::string& cmd, int argc, char** argv) {
     static const std::set<std::string> mine = {"quests", "quest", "script", "dialog", "opderive", "opcount",
-                                               "scriptcheck", "opall", "usos", "etapa", "partida", "vmcheck", "refs", "pack", "info"};
+                                               "scriptcheck", "opall", "usos", "etapa", "partida", "vmcheck", "refs", "pack", "info", "condiciones"};
     if (!mine.count(cmd)) return -1;
     if (argc < 3) return 2;
     EsmFile esm;
@@ -1098,6 +1102,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::vector<std::pair<std::string, int>> setFirst;
         std::vector<std::pair<float, std::string>> photos;  // --foto segundo fichero.png (con --escena)
         std::string lookAt;  // --mirar
+        bool likeVr = true;                    // --exacto lo quita
+        float headTurn = 110 / 57.29578f;      // --cabeza
         std::vector<float> standUps;  // --levantarse segundo: el jugador se levanta y se aparta del asiento
         std::vector<std::pair<float, std::string>> grabs;  // --agarrar EDID segundo: lo coge en ese momento y lo suelta 3 s después
         std::vector<std::pair<float, uint32_t>> drops;
@@ -1123,6 +1129,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             else if (std::string(argv[i]) == "--saltar") pushOn = true;
             else if (std::string(argv[i]) == "--pasar-frases") skipLines = true;
             else if (std::string(argv[i]) == "--quieto") stay = true;
+            else if (std::string(argv[i]) == "--exacto") likeVr = false;
+            else if (std::string(argv[i]) == "--cabeza" && i + 1 < argc) headTurn = float(std::atof(argv[++i])) / 57.29578f;
             else if (std::string(argv[i]) == "--mirar" && i + 1 < argc) lookAt = argv[++i];
             else if (std::string(argv[i]) == "--respuesta" && i + 1 < argc) answer = std::atoi(argv[++i]);
             else if (std::string(argv[i]) == "--max-repes" && i + 1 < argc) maxRepeats = std::atoi(argv[++i]);
@@ -1271,6 +1279,21 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             const Quest* q = b ? db.questByEdid(esm.editorId(*b).substr(0, 4)) : nullptr;
             return q && !world.quests().running(q->formId);
         };
+        // Como en las gafas: cada fotograma llega dónde está la cabeza (con su vaivén), el giro del cuerpo y el de la cabeza
+        float room = 0, roomSent = 1e9f, sway[2] = {0, 0}, sentPos[2] = {1e9f, 1e9f};
+        auto likeHeadset = [&] {
+            float me[3];
+            if (!world.refPos(QuestRuntime::kPlayerRef, me)) return;
+            // El juego lo ha puesto en otro sitio o girado (puerta, asiento, guion): se mira a donde dice, con la cabeza ya girada
+            if (std::fabs(world.playerYaw() - roomSent) > 1e-4f) room = std::remainder(world.playerYaw() - headTurn, 6.2831853f), spin = world.playerYaw();
+            const bool moved = std::hypot(me[0] - sentPos[0], me[1] - sentPos[1]) > 60;
+            const float reach = world.playerSitting() ? 18.0f : 6.0f;
+            const float now[2] = {reach * std::sin(view.t * 0.7f), reach * std::sin(view.t * 0.45f + 1)};
+            for (int k = 0; k < 2; ++k) me[k] += now[k] - (moved ? 0 : sway[k]), sway[k] = now[k], sentPos[k] = me[k];
+            world.setPlayerPos(me, room);
+            roomSent = room;
+            world.setPlayerLook(spin);
+        };
         auto autopilot = [&]() {
             // Objetivos nuevos: los disparadores se pueden volver a pisar ("Sal de la clase")
             if (world.objectivesShown() != lastShown) {
@@ -1404,18 +1427,19 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             bool isTrigger = false;
             for (uint32_t tr : world.triggers()) isTrigger = isTrigger || tr == target;
             float stop = isTrigger ? 4.0f : 30.0f;  // a un disparador se entra hasta el centro
+            if (likeVr && isTrigger && world.playerInside(target)) stop = 25.0f;  // ya está dentro: no afina más
             if (d > stop) {
                 float s = std::min(d - stop + 1.0f, speed * step);
                 me[0] += dx / d * s;
                 me[1] += dy / d * s;
                 if (!onFloor(me)) me[2] += (to[2] - me[2]) * std::min(1.0f, s / std::max(d, 1.0f));
                 world.standUp();  // anda: como el stick en las gafas
-                world.setPlayerPos(me, std::atan2(dx, dy));
                 spin = std::atan2(dx, dy);
+                world.setPlayerPos(me, likeVr ? room : spin);
             } else {
                 // Ha llegado: mira alrededor despacio (algunos disparadores piden mirar hacia alguien)
                 spin += 0.8f * step;
-                world.setPlayerPos(me, spin);
+                world.setPlayerPos(me, likeVr ? room : spin);
                 // Un marcador de objetivo al que se llega sin que pase nada: 20 s a los disparadores de alrededor
                 if (objTarget && !usable && !door && !activatedAt.count(target)) {
                     activatedAt[target] = view.t;
@@ -1479,6 +1503,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     world.setPlayerPos(me, 0);
                     std::printf("[%6.2f]   (prueba) el jugador se levanta: sentado %d\n", view.t, world.sitting(QuestRuntime::kPlayerRef) ? 1 : 0);
                 }
+            if (likeVr && !stay && !outside()) likeHeadset();
             if (!lookAt.empty()) {  // la cabeza gira hacia él; el cuerpo, no
                 const Record* r = esm.byEditorId(lookAt);
                 float me[3], it[3];
@@ -1717,6 +1742,32 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     formName(esm, in.topic).c_str(), in.flags);
         for (const Condition& c : in.conditions)
             std::printf("  si %s (función %u, sobre %u)\n", condText(esm, db, c).c_str(), c.function, c.runOn);
+        return 0;
+    }
+
+    if (cmd == "condiciones") {
+        if (argc < 4) return 2;
+        const std::string want = "," + lower(argv[3]) + ",";
+        auto show = [&](const std::string& where, const std::vector<Condition>& cs) {
+            std::string hits;
+            for (const Condition& c : cs) {
+                const char* n = opcodeName(uint16_t(c.function + 0x1000));
+                if (n && want.find("," + lower(n) + ",") != std::string::npos) hits += " [" + condText(esm, db, c) + ", sobre " + std::to_string(c.runOn) + "]";
+            }
+            if (!hits.empty()) std::printf("%s%s\n", where.c_str(), hits.c_str());
+        };
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        for (const Record& r : esm.records()) {
+            if (r.type == fourcc("INFO") || !esm.subRecords(r, subs, scratch)) continue;
+            std::vector<Condition> cs;
+            Condition c;
+            for (const SubRecord& s : subs)
+                if (s.type == fourcc("CTDA") && readCondition(s, c)) cs.push_back(c);
+            show(fourccStr(r.type) + " " + formName(esm, r.formId), cs);
+        }
+        for (const auto& [id, in] : db.infos)
+            show("INFO " + formName(esm, id) + " de " + formName(esm, in.quest) + " tema " + formName(esm, in.topic), in.conditions);
         return 0;
     }
 
