@@ -82,7 +82,10 @@ public:
     void setup(const f3net::Beacons::Config& c, const std::string& version = "") { data_ = c.data, net_.setup(c), visit_.setup(version, c.data); }
 
     // Por internet. server: "wss://...", o vacío: solo la red local, y en la pausa no sale nada de esto. Antes que attach()
-    void online(std::unique_ptr<f3net::Pipe> pipe, const std::string& server) { relay_.setup(std::move(pipe), server); }
+    // net: para hablarse sin pasar por él cuando los routers dejan; nullptr, siempre por él
+    void online(std::unique_ptr<f3net::Pipe> pipe, const std::string& server, std::unique_ptr<f3net::Datagrams> net = nullptr, const std::string& stun = f3net::kStunHost) {
+        relay_.setup(std::move(pipe), server), relay_.direct(std::move(net), stun);
+    }
     const f3net::Relay& relay() const { return relay_; }
     void enterCode();                            // pide el código con el teclado
     void joinCode(const std::string& typed);     // busca la baliza de ese código

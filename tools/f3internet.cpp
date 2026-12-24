@@ -1,8 +1,10 @@
 // La baliza y la visita por internet (net/relay.h), sin gafas:
 //   red internet prueba <Data>                  con un servidor de mentira: el código, viajar, objetos, y todo lo que puede ir mal
-//   red internet servidor <Data> <ws://...>     lo principal con uno de verdad (node servidor/local.mjs, o el de Cloudflare)
+//   red internet directo <Data>                 y de unas gafas a otras, sin pasar por el servidor, con routers de mentira
+//   red internet servidor <Data> <ws://...> [directo]  lo principal con uno de verdad (node servidor/local.mjs, o el de Cloudflare)
 //   red internet coste <Data>                   lo que le cuesta al anfitrión tener a alguien de visita
 #include "coop_friends.h"
+#include "fake_nat.h"
 #include "relay_pc.h"
 
 namespace {
@@ -15,11 +17,11 @@ bool openGame(const std::string& dir, EsmFile& esm, QuestDb& db) {
 }
 
 // Sin nada en común en la red local: solo internet
-void online(Friend& p, std::unique_ptr<f3net::Pipe> pipe, const std::string& server) {
+void online(Friend& p, std::unique_ptr<f3net::Pipe> pipe, const std::string& server, std::unique_ptr<f3net::Datagrams> net = nullptr) {
     Beacons::Config k;
     k.port = 0, k.broadcast = false, k.data = 77;
     p.help.setup(k, "0.9");
-    p.help.online(std::move(pipe), server);
+    p.help.online(std::move(pipe), server, std::move(net));
     p.help.attach(p.cs);
 }
 std::string pauseValue(Friend& p, const char* line) {
@@ -183,14 +185,116 @@ int test(const std::string& dir) {
     return failures ? 1 : 0;
 }
 
-int real(const std::string& dir, const std::string& server) {
+int straight(const std::string& dir) {
+    EsmFile esm;
+    QuestDb db;
+    if (!openGame(dir, esm, db)) return 1;
+    using Nat = FakeInternet;
+    FakeRooms rooms;
+    FakeInternet net;
+    Table t(esm, db);
+    Friend &a = t.a, &b = t.b;
+    if (!t.start()) return 1;
+    t.before = [&](double now) { rooms.now = net.now = now; };
+    a.go(t.form("MegatonWorld"));
+    t.run(0.5);
+    FakeRooms::Client *la = nullptr, *lb = nullptr;
+    FakeInternet::Box *ba = nullptr, *bb = nullptr;
+    auto homes = [&](Nat::Nat na, Nat::Nat nb) {
+        if (t.away()) b.pause(help_text::kBack), t.until(4, [&] { return !t.away(); });
+        t.run(0.5);
+        a.help.close(), b.help.close();
+        t.run(0.2);
+        auto pa = std::make_unique<FakeRooms::Client>(rooms), pb = std::make_unique<FakeRooms::Client>(rooms);
+        auto da = std::make_unique<FakeInternet::Box>(net, na, "192.168.1.20:5000", "80.1.1.1:1");
+        auto db2 = std::make_unique<FakeInternet::Box>(net, nb, "192.168.1.20:5000", "90.2.2.2:1");  // la misma en las dos casas, que pasa
+        la = pa.get(), lb = pb.get(), ba = da.get(), bb = db2.get();
+        online(a, std::move(pa), "wss://prueba", std::move(da)), online(b, std::move(pb), "wss://prueba", std::move(db2));
+        a.told.clear(), b.told.clear();
+    };
+    auto direct = [&] { return a.help.relay().isDirect() && b.help.relay().isDirect(); };
+    auto visit = [&] {
+        a.pause(help_text::kSend);
+        if (!t.until(5, [&] { return a.help.relay().in(); })) return false;
+        type(b, a.help.relay().code());
+        return t.until(6, [&] { return b.all().size() == 1; }) && t.travel() && t.until(15, [&] { return t.away(); });
+    };
+    auto well = [&] { return a.help.visit().link().silence(t.now) < 0.5 && b.help.visit().link().silence(t.now) < 0.5 && b.sees(a) && a.sees(b); };
+    struct Case { Nat::Nat a, b; bool ok; const char* what; };
+    for (const Case& c : {Case{Nat::kNormal, Nat::kNormal, true, "dos routers corrientes"}, Case{Nat::kNormal, Nat::kFull, true, "uno corriente y uno abierto"},
+                          Case{Nat::kFull, Nat::kSymmetric, true, "uno abierto y uno difícil"}, Case{Nat::kSymmetric, Nat::kFull, true, "al revés"},
+                          Case{Nat::kNormal, Nat::kSymmetric, false, "uno corriente y uno difícil"}, Case{Nat::kSymmetric, Nat::kSymmetric, false, "dos difíciles"},
+                          Case{Nat::kNormal, Nat::kClosed, false, "uno que no deja salir"}}) {
+        homes(c.a, c.b);
+        const bool in = visit();
+        t.until(5, direct);
+        const size_t before = rooms.messages;
+        t.run(10);
+        const size_t used = rooms.messages - before;
+        CHECK(in && t.away() && well() && direct() == c.ok && (c.ok ? used == 0 : used > 100), std::string(c.what) + (c.ok ? ": directo" : ": por el servidor") + ", " + std::to_string(used) + " mensajes en 10 s");
+    }
+    CHECK(net.plain == 0, "por fuera no se lee nada: ni los nombres");
+
+    std::puts("Cambios en mitad de la visita");
+    homes(Nat::kNormal, Nat::kNormal);
+    CHECK(visit() && t.until(5, direct), "directo");
+    la->cable = lb->cable = false;
+    t.run(15);
+    CHECK(t.away() && well() && direct(), "si se cae el servidor, no se nota");
+    la->cable = lb->cable = true;
+    t.run(20);
+    CHECK(a.help.relay().in() && b.help.relay().in() && direct() && well(), "vuelve, y siguen directos");
+    ba->cable = false;
+    t.run(3);
+    CHECK(t.away() && !direct() && t.until(2, well), "si se corta lo directo, por el servidor");
+    ba->cable = true;
+    CHECK(t.until(6, direct) && well(), "y cuando se puede, directo otra vez");
+    bb->newRouter("91.3.3.3:1");
+    CHECK(t.until(12, [&] { return direct() && well(); }) && t.away(), "a Bob le cambia la dirección: se encuentran de nuevo");
+    net.loss = 20;
+    t.run(15);
+    CHECK(t.away() && t.until(2, well), "perdiendo uno de cada cinco paquetes, aguanta");
+    net.loss = 0;
+    // Alguien que copia paquetes y los repite, o manda basura al puerto
+    t.run(3);
+    {
+        const std::vector<FakeInternet::Fly> copied = net.fly;
+        t.run(1);
+        for (int k = 0; k < 20; ++k)
+            for (FakeInternet::Fly f : copied) {
+                f.at = t.now;
+                net.fly.push_back(f);
+                f.data[f.data.size() / 2] ^= 4;
+                net.fly.push_back(f);
+                f.data.resize(size_t(k) * 2);
+                net.fly.push_back(f);
+            }
+        t.run(2);
+        CHECK(!copied.empty() && t.away() && direct() && well(), "paquetes repetidos, cambiados y cortados: como si nada");
+    }
+    CHECK(b.pause(help_text::kBack) && t.until(4, [&] { return !t.away(); }) && b.said(help_text::kHome), b.last());
+    CHECK(t.until(3, [&] { return a.said(help_text::left("Bob")); }) && t.until(12, [&] { return !b.help.busy(); }) && !ba->isOpen && !bb->isOpen, "se despiden y se cierran los puertos");
+    CHECK(visit() && t.until(5, direct), "otra visita, con otro código");
+
+    std::puts("Sin saber la dirección de fuera");
+    net.stunUp = false;
+    homes(Nat::kNormal, Nat::kNormal);
+    CHECK(visit() && (t.run(6), well()) && !direct(), "sin STUN: por el servidor");
+    net.stunUp = true;
+    for (Friend* p : {&a, &b, &t.c}) p->help.close();
+    std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
+    return failures ? 1 : 0;
+}
+
+int real(const std::string& dir, const std::string& server, bool direct) {
     EsmFile esm;
     QuestDb db;
     if (!openGame(dir, esm, db)) return 1;
     Table t(esm, db);
     Friend &a = t.a, &b = t.b, &c = t.c;
     if (!t.start()) return 1;
-    for (Friend* p : {&a, &b, &c}) online(*p, makeWebPipe(), server);
+    for (Friend* p : {&a, &b, &c}) online(*p, makeWebPipe(), server, direct ? f3net::makeDatagrams() : nullptr);
+    a.help.log = [](const std::string& s) { if (s.find("internet") == 0) std::printf("     %s\n", s.c_str()); };
     t.napMs = 45;  // el servidor va a su ritmo
     a.go(t.form("MegatonWorld"));
     t.run(0.5);
@@ -207,10 +311,12 @@ int real(const std::string& dir, const std::string& server) {
     CHECK(t.travel() && t.until(20, [&] { return t.away(); }), "Bob viaja");
     std::printf("     en %.1f s\n", t.now - t0);
     CHECK(t.until(4, [&] { return b.sees(a) && a.sees(b); }), "se ven");
+    if (direct) t.until(5, [&] { return a.help.relay().isDirect() && b.help.relay().isDirect(); });
     const auto s = a.help.relay().stats();
     t.run(10);
     const auto e = a.help.relay().stats();
-    std::printf("     Alice: %.0f mensajes por segundo; ida y vuelta, %.0f ms\n", double(e.out - s.out) / 10, a.help.visit().link().rttMs());
+    std::printf("     Alice: %.0f mensajes por segundo; ida y vuelta, %.0f ms; %s\n", double(e.out - s.out) / 10, a.help.visit().link().rttMs(), a.help.relay().isDirect() ? "directo" : "por el servidor");
+    CHECK(a.help.relay().isDirect() == direct && b.help.relay().isDirect() == direct, direct ? "van directos" : "van por el servidor");
     CHECK(t.away() && b.sees(a), "10 s juntos");
     CHECK(b.pause(help_text::kBack) && t.until(4, [&] { return !t.away(); }), b.last());
     CHECK(t.until(4, [&] { return a.said(help_text::left("Bob")); }), a.last());
@@ -278,7 +384,8 @@ int cost(const std::string& dir) {
 int internetCommand(int argc, char** argv) {
     const std::string mode = argc > 3 ? argv[3] : "";
     if (mode == "prueba" && argc > 4) return test(argv[4]);
-    if (mode == "servidor" && argc > 5) return real(argv[4], argv[5]);
+    if (mode == "servidor" && argc > 5) return real(argv[4], argv[5], argc > 6 && std::string(argv[6]) == "directo");
+    if (mode == "directo" && argc > 4) return straight(argv[4]);
     if (mode == "coste" && argc > 4) return cost(argv[4]);
     return 2;
 }

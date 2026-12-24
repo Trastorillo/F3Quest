@@ -31,14 +31,18 @@ plan gratuito de Cloudflare y no necesita mantenimiento.
 ## Límites del plan gratuito
 
 Son 100.000 peticiones al día para todos los que jueguen, y 20 mensajes cuentan como una. Una pareja envía unos 40 mensajes por
-segundo, así que salen **unas 13 horas de pareja al día**. La página de precios no aclara si lo de contar 20 como una vale también
+segundo **si pasa por el servidor**, así que salen **unas 13 horas de pareja al día**. La página de precios no aclara si lo de contar 20 como una vale también
 en el plan gratuito: si no valiera, serían unos 40 minutos. Se ve en el panel de Cloudflare después de jugar un rato. Al
 agotarse deja de funcionar hasta las 00:00 UTC, sin cobrar nada; en la misma wifi se sigue jugando. Una baliza puesta sin nadie no gasta.
+
+Cuando los routers dejan que las gafas se hablen directamente, que es lo que se intenta siempre, una pareja gasta solo unas pocas
+peticiones para encontrarse, y ese tiempo no cuenta.
 
 ## Quién ve qué
 
 La conexión va cifrada entre cada gafa y Cloudflare, no de una gafa a otra: el servidor podría leer lo que pasa por él (la partida del
-anfitrión, posturas, objetos y el nombre del personaje). Cloudflare ve la IP de cada uno; el amigo, no. Quien tenga el código
+anfitrión, posturas, objetos y el nombre del personaje). Cloudflare ve la IP de cada uno; el amigo también, si
+van directos. Lo directo va cifrado de una gafa a la otra, con claves que se dan por el servidor. Quien tenga el código
 puede entrar mientras la baliza esté puesta. Son unos cuatro millones de códigos, y cambia cada vez que se pone.
 
 ## Probar en este PC
@@ -47,7 +51,7 @@ puede entrar mientras la baliza esté puesta. Son unos cuatro millones de códig
 node servidor/local.mjs 8787 40
 ```
 
-El `40` son los milisegundos que tarda cada mensaje. Con eso en marcha: `f3info red internet servidor <Data> ws://localhost:8787`.
+El `40` son los milisegundos que tarda cada mensaje. Con eso en marcha: `f3info red internet servidor <Data> ws://localhost:8787` (y `directo` al final para que no pase por él).
 Para probar las gafas contra este PC, en la misma wifi: `python tools/build_apk.py --salas ws://<dirección del PC>:8787`.
 
 La conexión de las gafas (con `tls` mira también que rechace certificados malos, en badssl.com):

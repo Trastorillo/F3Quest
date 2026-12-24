@@ -14,7 +14,8 @@
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
     <!-- Botón Update: mirar las releases de GitHub y ponerse al día. Y el cooperativo: con las gafas de la misma wifi, o con
-         el servidor de salas al poner la baliza o escribir un código. La app no se conecta para nada más -->
+         el servidor de salas al poner la baliza o escribir un código (y uno de Cloudflare, STUN, que dice la dirección
+         de fuera, para que las gafas se hablen directamente). La app no se conecta para nada más -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Cooperativo: oír los avisos de las otras gafas y que la wifi no ahorre energía mientras dura -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />

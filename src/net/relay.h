@@ -1,6 +1,7 @@
 // Por internet: las dos gafas entran en una sala de un servidor (servidor/salas.js) y él pasa a cada una lo que dice la otra.
 // Va por debajo de Udp: para la baliza y para el enlace, el otro es una dirección más (kRelayIp). Quien abre la sala lleva un
-// código de cinco letras, y quien lo escribe entra. Todo en el hilo que llama a update(), y nada espera.
+// código de cinco letras, y quien lo escribe entra. En cuanto se puede, lo que se dicen va directo de unas gafas a otras (direct.h) y
+// el servidor se queda mirando; si se corta, vuelve a pasar por él. Todo en el hilo que llama a update(), y nada espera.
 #pragma once
 #include <cstdint>
 #include <deque>
@@ -8,6 +9,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+#include "net/direct.h"
 
 namespace f3net {
 
@@ -48,6 +51,9 @@ public:
     ~Relay() { leave(); }
     // server: "wss://..." sin barra al final; vacío: no hay partidas por internet
     void setup(std::unique_ptr<Pipe> pipe, const std::string& server) { leave(); pipe_ = std::move(pipe), server_ = server; }
+    // Y directo, si los routers dejan. stun: a quién preguntar la dirección propia vista desde fuera
+    void direct(std::unique_ptr<Datagrams> net, const std::string& stun) { direct_.setup(std::move(net), stun); }
+    bool isDirect() const { return direct_.up(); }
     bool available() const { return pipe_ && !server_.empty(); }
 
     void host();                          // abre una sala
@@ -58,7 +64,7 @@ public:
     bool joined() const { return role_ == kGuest; }
     bool in() const { return in_; }
     const std::string& code() const { return code_; }  // el propio, solo si ya se puede dar; o el del amigo
-    bool friendHere() const { return in_ && other_; }
+    bool friendHere() const { return (in_ && other_) || direct_.up(); }
 
     void update(double now);              // antes que quien lo usa
     void flush(double now, bool all = false);  // y después
@@ -69,8 +75,8 @@ public:
     bool receive(size_t channel, std::vector<uint8_t>& out);
     void clear(size_t channel) { inbox_[channel].clear(); }
 
-    struct Stats { uint64_t out = 0, in = 0, outBytes = 0, inBytes = 0, lost = 0; };
-    const Stats& stats() const { return stats_; }  // mensajes del servidor, no paquetes
+    struct Stats { uint64_t out = 0, in = 0, outBytes = 0, inBytes = 0, lost = 0, direct = 0; };
+    const Stats& stats() const { return stats_; }  // mensajes del servidor; direct, paquetes sin él
     std::function<void(const std::string&)> log;
 
 private:
@@ -79,9 +85,15 @@ private:
     void connect();
     void failed(double now);
     void take(const std::vector<uint8_t>& m);
+    void keep(size_t channel, std::vector<uint8_t> data);
+    void batch(size_t channel, const std::vector<uint8_t>& data);
+    void talk(double now);
     void say(const std::string& s) const { if (log) log(s); }
 
+    static constexpr size_t kOffers = kChannels;  // canal de la sala para presentarse
+
     std::unique_ptr<Pipe> pipe_;
+    Direct direct_;
     std::string server_, wanted_, code_, key_;
     bool in_ = false, other_ = false, been_ = false, trying_ = false, told_ = false;
     double retryAt_ = -1, outSince_ = -1, flushAt_ = 0, wait_ = 0;

@@ -27,6 +27,7 @@
 #include "net/follow.h"
 #include "net/deal.h"
 #include "net/link.h"
+#include "net/seal.h"
 #include "preview.h"
 #include "world/actor.h"
 #include "world/cell.h"
@@ -340,6 +341,45 @@ void testLinks() {
     until(3, [&] { return host2.link.state() == State::kLinked; }, {&host2, &guest2});
     guest2.link.close();
     check(until(1, [&] { return host2.link.state() == State::kSearching; }, {&host2}), "al salir, se despide");
+}
+
+// Los ejemplos de la norma (RFC 8439, 2.8.2), y que no cuele nada cambiado
+void testSeal() {
+    std::puts("Cifrado");
+    auto hex = [](const std::string& s) {
+        std::vector<uint8_t> v;
+        for (size_t i = 0; i + 1 < s.size(); i += 2) v.push_back(uint8_t(std::stoi(s.substr(i, 2), nullptr, 16)));
+        return v;
+    };
+    Key key{};
+    for (size_t i = 0; i < 32; ++i) key[i] = uint8_t(0x80 + i);
+    const Nonce nonce = {7, 0, 0, 0, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47};
+    const std::vector<uint8_t> head = hex("50515253c0c1c2c3c4c5c6c7");
+    const std::string text = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+    const std::vector<uint8_t> plain(text.begin(), text.end());
+    const std::vector<uint8_t> want = hex(
+        "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b36"
+        "92ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691");
+    std::vector<uint8_t> got = seal(key, nonce, head, plain), back;
+    check(got == want, "igual que el ejemplo de la norma");
+    check(unseal(key, nonce, head, got.data(), got.size(), back) && back == plain, "y se descifra");
+    bool no = true;
+    for (size_t i = 0; i < got.size(); ++i) got[i] ^= 1, no = no && !unseal(key, nonce, head, got.data(), got.size(), back), got[i] ^= 1;
+    std::vector<uint8_t> head2 = head;
+    head2[0] ^= 1;
+    Key other = key;
+    other[31] ^= 1;
+    no = no && !unseal(key, nonce, head2, got.data(), got.size(), back) && !unseal(other, nonce, head, got.data(), got.size(), back) && !unseal(key, nonce, head, got.data(), 15, back);
+    check(no, "con un bit cambiado en cualquier sitio, no vale");
+    std::mt19937 rng(3);
+    bool all = true;
+    for (size_t n = 0; n < 1300; ++n) {
+        std::vector<uint8_t> p(n);
+        for (uint8_t& b : p) b = uint8_t(n % 3 ? rng() : 255);
+        const auto s = seal(key, nonce, {}, p);
+        all = all && unseal(key, nonce, {}, s.data(), s.size(), back) && back == p;
+    }
+    check(all, "de 0 a 1.300 bytes, va y vuelve");
 }
 
 void testRefusals() {
@@ -791,6 +831,7 @@ int redCommand(int argc, char** argv) {
     std::puts("Movimiento");
     for (const Wifi& n : {Wifi{"wifi buena", 0.004, 0.01, 0, 0}, Wifi{"wifi regular", 0.01, 0.06, 0.03, 0.02}, Wifi{"wifi mala", 0.02, 0.12, 0.15, 0.05}}) testMotion(n);
     testLinks();
+    testSeal();
     testRefusals();
     testWorld();
     std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);

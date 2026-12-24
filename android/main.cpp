@@ -3131,7 +3131,7 @@ void initHelp(App& app) {
     c.data = dataPrint(*app.esm);
     c.address = javaString(app, "getCoopAddress");
     app.help.setup(c, F3_VERSION);
-    if (*F3_RELAY) app.help.online(makeRelayPipe(app.env, app.android->activity->clazz), F3_RELAY);
+    if (*F3_RELAY) app.help.online(makeRelayPipe(app.env, app.android->activity->clazz), F3_RELAY, f3net::makeDatagrams());
     app.help.askCode = [&app](std::function<void(const std::string&)> done) {
         app.game.askCode([done](const std::string& code) { if (!code.empty()) done(code); });
     };

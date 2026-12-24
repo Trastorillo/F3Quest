@@ -688,6 +688,9 @@ amigo dentro de la partida, los fps con él delante, aparecer bien a su lado, y 
 4. **Un corte** se arregla solo si dura menos de 10 segundos. Si dura más, el invitado vuelve a su partida, y con el mismo código puede
    volver a entrar mientras la baliza siga puesta.
 5. Cabe un amigo por código. Si están los dos en la misma wifi, se habla por la wifi aunque se use el código.
+6. **Directo si se puede** (decidido por Trasto el 24 de diciembre de 2026, porque lo jugará mucha gente). El servidor presenta a las
+   dos gafas y, si los routers dejan, se hablan sin él: menos retraso y el límite gratuito casi no se gasta. Si no dejan, o se corta, sigue por
+   el servidor sin que se note. No hay nada que elegir.
 
 Los textos nuevos son propuesta mía, menos el código en la baliza y `ENTER FRIEND CODE`, elegidos por Trasto. Están en `help_text`.
 
@@ -695,18 +698,25 @@ Los textos nuevos son propuesta mía, menos el código en la baliza y `ENTER FRI
 |---|---|
 | `servidor/salas.js` | Las salas: quién entra, y pasar los mensajes |
 | `src/net/relay.*` | Entrar, volver tras un corte y juntar lo que sale en unos 20 mensajes por segundo |
+| `src/net/direct.*` | La conexión directa: saber la dirección de fuera (STUN de Cloudflare), escribirse a la vez y vigilar que siga |
+| `src/net/seal.*` | Cifrar lo que va directo: ChaCha20-Poly1305, según la norma RFC 8439. Cada lado da su clave al otro por la sala, nueva en cada sala |
 | `src/net/udp.*` | El amigo de internet es una dirección más: la baliza y el enlace no cambian |
 | `android/java/.../RelaySocket.java`, `relay_android.*` | La conexión segura, con lo que trae Android, en hilos aparte |
 | `src/world/help_signal.*`, `player_menus.cpp`, `game_vr.*` | El código en la pausa, los avisos y el teclado |
 | `tools/f3internet.cpp`, `relay_pc.*` | `f3info red internet prueba`, `servidor` y `coste` |
 
 **Comprobado en el PC.** `red internet prueba` pasa por el código, códigos malos, un tercero, la visita con objetos, cortes de cada lado,
-medio segundo de ida y vuelta, el servidor caído y basura en la sala. `red internet servidor` hace lo principal con `salas.js` de verdad, en
+medio segundo de ida y vuelta, el servidor caído y basura en la sala. `red internet directo` prueba siete parejas de
+routers de mentira y, en plena visita, que caiga el servidor, que se corte lo directo, que cambie la dirección, y paquetes repetidos o cambiados.
+Con dos routers corrientes va directo y sin gastar mensajes; con uno de los que dan un puerto distinto a cada destino (operadoras de móvil,
+empresas), por el servidor si el otro es corriente. `red internet servidor` hace lo principal con `salas.js` de verdad, en
 `local.mjs`. `Prueba.java` pasa la conexión de las gafas contra lo mismo, y rechaza certificados falsos, caducados y de otro sitio.
 
 **Lo que le cuesta al anfitrión** (pregunta de Trasto). `red internet coste`, en el PC: seguir al amigo y hablar con él, 0,004 ms por
 fotograma (a 72 fps hay 13,9); preparar la partida cuando entra, 0,4 ms una vez, con una partida nueva; posar su cuerpo, 0,06 ms. Pintarlo son
 35 piezas y 13.355 triángulos más, como otro personaje cerca. Las gafas son más lentas que el PC y ahí no está medido.
 
-**Sin comprobar [S]:** el servidor en Cloudflare de verdad, que el plan gratuito dé para lo calculado, el teclado del código visto en las
+**Al ir directo, cada uno puede ver la IP del otro.** Va cifrado, y el servidor no guarda las claves, pero pasan por él.
+
+**Sin comprobar [S]:** la conexión directa entre dos casas de verdad, el servidor en Cloudflare de verdad, que el plan gratuito dé para lo calculado, el teclado del código visto en las
 gafas, y los fps del anfitrión con el amigo delante.

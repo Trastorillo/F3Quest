@@ -5,6 +5,8 @@
 #include <cstring>
 #include <random>
 
+#include "net/protocol.h"
+
 namespace f3net {
 namespace {
 constexpr double kFirstWait = 2, kLongestWait = 30;  // s entre intentos: el que abre, cada vez más espaciados
@@ -43,6 +45,7 @@ void Relay::start(Role r, const std::string& code) {
     wanted_ = code;
     if (key_.empty()) key_ = randomKey();
     wait_ = kFirstWait;
+    direct_.start(r == kHost);
     connect();
 }
 
@@ -61,6 +64,7 @@ void Relay::leave() {
     if (role_ != kNone) {
         flush(0, true);
         pipe_->close();
+        direct_.stop();
     }
     role_ = kNone;
     in_ = other_ = been_ = trying_ = told_ = false;
@@ -88,7 +92,7 @@ void Relay::failed(double now) {
             told_ = true;
             events_.push_back(Event::kNoServer);
         }
-    } else if (!been_ || (outSince_ >= 0 && now - outSince_ > kStay)) {
+    } else if (!been_ || (outSince_ >= 0 && now - outSince_ > kStay && !direct_.up())) {
         const bool first = !been_;
         leave();
         if (first) events_.push_back(why == 404 ? Event::kNobody : why == 409 ? Event::kFull : Event::kNoServer);
@@ -105,19 +109,36 @@ void Relay::take(const std::vector<uint8_t>& m) {
     for (size_t at = 0; at + 3 <= m.size();) {
         const size_t channel = m[at], n = size_t(m[at + 1]) | size_t(m[at + 2]) << 8;
         at += 3;
-        if (channel >= kChannels || !n || n > m.size() - at) return;
-        auto& q = inbox_[channel];
-        if (q.size() >= kWaiting) q.pop_front();
-        q.emplace_back(m.begin() + long(at), m.begin() + long(at + n));
+        if (channel > kOffers || !n || n > m.size() - at) return;
+        std::vector<uint8_t> data(m.begin() + long(at), m.begin() + long(at + n));
+        if (channel == kOffers) direct_.takeOffer(data);
+        else keep(channel, std::move(data));
         at += n;
     }
+}
+
+void Relay::keep(size_t channel, std::vector<uint8_t> data) {
+    if (channel >= kChannels || data.empty()) return;
+    auto& q = inbox_[channel];
+    if (q.size() >= kWaiting) q.pop_front();
+    q.push_back(std::move(data));
+}
+
+void Relay::talk(double now) {
+    const bool was = direct_.up(), knew = direct_.knowsOutside();
+    direct_.present(in_ && other_);
+    direct_.update(now, [this](size_t channel, std::vector<uint8_t> data) { keep(channel, std::move(data)); });
+    std::vector<uint8_t> offer;
+    if (in_ && other_ && direct_.nextOffer(offer)) batch(kOffers, offer);
+    if (!knew && direct_.knowsOutside()) say("internet: se sabe la dirección de fuera");  // cuál, no: el registro se comparte
+    if (was != direct_.up()) say(was ? "internet: por el servidor" : "internet: conexión directa");
 }
 
 void Relay::update(double now) {
     if (role_ == kNone) return;
     if (retryAt_ >= 0) {
         if (now >= retryAt_) connect();
-        return;
+        return talk(now);
     }
     // Antes de mirar si se ha cortado, lo que llegara a tiempo
     const Pipe::State s = pipe_->state();
@@ -138,6 +159,7 @@ void Relay::update(double now) {
         if (word == "gone") other_ = false;
     }
     if (s == Pipe::State::kClosed) failed(now);
+    if (role_ != kNone) talk(now);
 }
 
 void Relay::flush(double now, bool all) {
@@ -149,7 +171,14 @@ void Relay::flush(double now, bool all) {
 }
 
 size_t Relay::send(size_t channel, const std::vector<uint8_t>& data) {
-    if (!friendHere() || channel >= kChannels || data.empty() || data.size() > 0xFFFF || data.size() + 3 > kBiggest) return 0;
+    if (!friendHere() || channel >= kChannels || data.empty() || data.size() + 3 > kBiggest) return 0;
+    if (direct_.up() && data.size() <= kMaxPacket) direct_.send(channel, data), ++stats_.direct;
+    else if (in_ && other_) batch(channel, data);
+    else return 0;
+    return data.size();
+}
+
+void Relay::batch(size_t channel, const std::vector<uint8_t>& data) {
     if (batch_.size() + data.size() + 3 > kBiggest) {
         if (pipe_->send(batch_)) ++stats_.out, stats_.outBytes += batch_.size();
         else ++stats_.lost;
@@ -159,7 +188,6 @@ size_t Relay::send(size_t channel, const std::vector<uint8_t>& data) {
     batch_.push_back(uint8_t(data.size()));
     batch_.push_back(uint8_t(data.size() >> 8));
     batch_.insert(batch_.end(), data.begin(), data.end());
-    return data.size();
 }
 
 bool Relay::receive(size_t channel, std::vector<uint8_t>& out) {
