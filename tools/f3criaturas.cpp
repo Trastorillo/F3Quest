@@ -6,6 +6,9 @@
 //   f3info criaturas <Data> [filtro] --hoja <salida.png>
 //       Lámina con cada criatura en reposo y, al lado, andando (o atacando). Con --persona <ruta.kf> (varias veces),
 //       una persona con cada una de esas animaciones.
+//   f3info criaturas <Data> --llamas <salida> <EDID>...
+//       Las criaturas que se digan, en fila y con lo que se mueve solo en ellas (la llama de los propulsores, vista por
+//       SceneFx como en las gafas), desde cuatro lados y en dos momentos: <salida>_<giro>_<momento>.png. Lee también los DLC.
 //   f3info criaturas <Data> --ejes
 //       En qué orden se componen los giros por ejes de los .kf, comparado con el reposo del esqueleto. Con --todo, cada fichero.
 #include <algorithm>
@@ -21,11 +24,16 @@
 #include "data/bsa.h"
 #include "data/dds.h"
 #include "data/esm.h"
+#include "data/game_files.h"
+#include "data/nif_fx.h"
 #include "preview.h"
 #include "world/actor.h"
 #include "world/combat_anim.h"
+#include "world/fx.h"
 
 using namespace f3;
+
+bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);  // f3info.cpp
 
 // Orden en que se componen los giros por ejes (X, Y, Z) de las pistas: muchas empiezan con el hueso como está en el
 // esqueleto, así que el orden bueno es el que más veces reproduce el giro de reposo con las primeras claves.
@@ -106,6 +114,92 @@ static int axisOrder(const std::string& dir, bool list) {
         std::printf("  R%c*R%c*R%c: %zu coinciden (menos de 3°), diferencia media %.1f°\n", "xyz"[orders[o][0]],
                     "xyz"[orders[o][1]], "xyz"[orders[o][2]], good[o], n ? sum[o] / double(n) : 0.0);
     return 0;
+}
+
+static int flames(const std::string& dir, const std::string& out, char** ids, int n) {
+    EsmFile esm;
+    GameData gd;
+    std::string err;
+    if (!loadGame(esm, dir, &err) || !openGameData(esm, dir, gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    ActorBuilder ab(esm, gd);
+    std::vector<Image> images;
+    int bad = 0;
+    constexpr float kApart = 170;
+    for (int side = 0; side < 4; ++side)
+        for (int moment = 0; moment < 2; ++moment) {
+            CellScene sc;
+            std::vector<std::vector<NifXform>> worlds;
+            for (int i = 0; i < n; ++i) {
+                const Record* r = esm.byEditorId(ids[i]);
+                NifModel m;
+                std::string key, why;
+                float scale = 1;
+                ActorRig rig;
+                if (!r || !ab.buildCreature(*r, m, key, scale, rig, &why)) { std::printf("%s: no sale %s\n", ids[i], why.c_str()); ++bad; continue; }
+                std::vector<NifXform> world, pal;
+                rigWorld(rig, 1.0f + float(moment) * 0.3f, world);
+                std::vector<int> st;
+                for (NifShape& sh : m.shapes) {
+                    skinPalette(sh.skin, world, pal);
+                    for (size_t v = 0; v * 3 + 2 < sh.rawPositions.size() && v * 4 + 3 < sh.skin.vBone.size(); ++v) {
+                        float o[3] = {0, 0, 0}, q[3];
+                        for (size_t k = 0; k < 4; ++k) {
+                            const float g = sh.skin.vWeight[v * 4 + k];
+                            const size_t b = sh.skin.vBone[v * 4 + k];
+                            if (g <= 0 || b >= pal.size()) continue;
+                            pal[b].apply(&sh.rawPositions[v * 3], q);
+                            for (int c = 0; c < 3; ++c) o[c] += g * q[c];
+                        }
+                        std::memcpy(&sh.positions[v * 3], o, sizeof(o));
+                    }
+                    int t = -1;
+                    if (!sh.diffuse.empty()) {
+                        std::string path = BsaArchive::normalize(sh.diffuse);
+                        if (path.rfind("textures\\", 0) != 0) path = "textures\\" + path;
+                        t = int(std::find(sc.textures.begin(), sc.textures.end(), path) - sc.textures.begin());
+                        if (t == int(sc.textures.size())) sc.textures.push_back(path);
+                    }
+                    st.push_back(t);
+                }
+                if (side == 0 && moment == 0)
+                    std::printf("%s: %zu formas, %zu nodos que se mueven, %zu formas que cambian\n", ids[i], m.shapes.size(),
+                                m.fx ? m.fx->nodes.size() : size_t(0), m.fx ? m.fx->shapes.size() : size_t(0));
+                Placement p{};
+                p.model = int(sc.models.size());
+                p.actor = true;
+                // Cada una gira sobre sí misma; la cámara no se mueve
+                const float a = float(side) * 1.5707963f, c = std::cos(a) * scale, s = std::sin(a) * scale;
+                const float x = (float(i) - float(n - 1) / 2) * kApart;
+                const float pm[16] = {c, s, 0, 0, -s, c, 0, 0, 0, 0, scale, 0, x, 0, 0, 1};
+                std::memcpy(p.m, pm, sizeof(pm));
+                p.center[0] = x, p.center[2] = 60, p.radius = 120;
+                sc.models.push_back(std::move(m));
+                sc.shapeTexture.push_back(std::move(st));
+                sc.fxTexture.emplace_back();
+                sc.modelRig.push_back(-1);
+                sc.placements.push_back(p);
+                worlds.push_back(std::move(world));
+            }
+            if (images.empty()) {
+                images.resize(sc.textures.size());
+                std::vector<uint8_t> buf;
+                for (size_t i = 0; i < images.size(); ++i)
+                    if (gd.read(sc.textures[i], buf)) decodeDds(buf.data(), buf.size(), images[i], 512);
+            }
+            PreviewCamera cam{};
+            cam.pos[1] = -float(n) * kApart * 0.62f - 60, cam.pos[2] = 130;
+            cam.fovDeg = 80, cam.exposure = 1, cam.emissiveMult = 1;
+            SceneFx fx;
+            FxFrame frame;
+            for (size_t i = 0; i < worlds.size(); ++i) fx.setBones(sc, int(i), worlds[i]);
+            simulateFx(sc, cam, 1.0 + moment * 0.15, &esm, 12, fx, frame);
+            const PreviewFx pfx{&fx, &frame};
+            setPreviewFx(&pfx);
+            const std::string file = out + "_" + std::to_string(side * 90) + "_" + std::to_string(moment) + ".png";
+            if (!renderPreview(sc, images, cam, 1600, 520, file)) ++bad;
+            setPreviewFx(nullptr);
+        }
+    return bad ? 1 : 0;
 }
 
 // Lámina con todas las criaturas (o las personas con las animaciones que se digan) en fila, cada una con su pose
@@ -205,6 +299,7 @@ int creatureCommand(const std::string& cmd, int argc, char** argv) {
         else if (std::string(argv[i]) == "--persona" && i + 1 < argc) human.push_back(argv[++i]);
         else filter = argv[i];
     }
+    if (argc > 5 && std::string(argv[3]) == "--llamas") return flames(dir, argv[4], argv + 5, argc - 5);
     EsmFile esm;
     GameData gd;
     std::string err;

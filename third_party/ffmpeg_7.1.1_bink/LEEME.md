@@ -9,4 +9,4 @@ juego (`Data/Video/*.bik`): el demultiplexor `bink` y los decodificadores `bink`
 - Código fuente: <https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz>
   (SHA-256 `733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1`).
 - Para compilarlas otra vez: descomprime ese archivo junto a `build-android.sh` y ejecútalo con `sh` (Git Bash vale)
-  con el NDK 29.0.14206865 instalado. Copia luego `out-arm64/lib/*.so` e `out-arm64/include` aquí.
+  con el NDK 29.0.14206865 instalado (no deja dentro rutas de quien compila). Copia luego `out-arm64/lib/*.so` e `out-arm64/include` aquí.

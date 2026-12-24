@@ -83,6 +83,8 @@ public:
     // Cada fotograma, antes de pintar. Añade a frame lo que se ve.
     void update(const CellScene& scene, const FxView& view, FxFrame& frame, const TextureOf& texture,
                 const RegionColor& region);
+    // Criaturas: la postura de sus huesos en este fotograma (rigWorld), antes de update. No hace nada si no trae efectos.
+    void setBones(const CellScene& scene, int placement, const std::vector<NifXform>& world);
     // nullptr: esta colocación no tiene efectos en sus formas
     const std::vector<FxShapeState>* shapes(int placement) const {
         if (placement < 0 || size_t(placement) >= itemOf_.size() || itemOf_[size_t(placement)] < 0) return nullptr;
@@ -124,6 +126,7 @@ private:
         const NifModel* model = nullptr;
         std::shared_ptr<const NifFx> fx;
         std::vector<NifXform> world;        // nodos animados, en el espacio del modelo
+        std::vector<NifXform> carried;      // criaturas: espacio de la pieza -> espacio del actor, por nodo
         std::vector<char> hidden;
         std::vector<FxShapeState> shapes;
         std::vector<System> systems;

@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <set>
 #include <unordered_map>
 
@@ -861,6 +862,40 @@ void addFxAt(NifModel& model, NifFx& fx, int node, const NifModel& src, const Ni
         for (FxPlane& p : s.planes) if (p.node >= 0) p.node = at(p.node);
         fx.systems.push_back(std::move(s));
     }
+}
+
+int addCreatureFx(NifModel& model, NifFx& fx, const NifModel& part, NifFx partFx, const std::vector<FxBone>& boneOf,
+                  const std::vector<int>& shapeAt) {
+    auto once = [](const FxClock& c) { return (c.flags & 6) == 4; };
+    auto drop = [&](FxCurve& c) { if (c.present && once(c.clock)) c = FxCurve(); };
+    const int base = int(model.nodes.size());
+    std::vector<FxNode> nodes;
+    std::vector<FxShape> shapes;
+    for (FxNode& n : partFx.nodes) {
+        drop(n.visible);
+        if (n.moves && once(n.clock)) n.moves = false;
+        if (!n.moves && n.billboard < 0 && !n.visible.present) continue;
+        n.node += base;
+        nodes.push_back(std::move(n));
+    }
+    for (FxShape& s : partFx.shapes) {
+        const int at = shapeAt[size_t(s.shape)];
+        for (FxCurve& c : s.uv) drop(c);
+        for (FxCurve* c : {&s.alpha, &s.emissive, &s.emissiveMult, &s.visible}) drop(*c);
+        if (at < 0 || !(s.hasUv || s.alpha.present || s.emissive.present || s.emissiveMult.present || s.visible.present)) continue;
+        s.shape = at;
+        shapes.push_back(std::move(s));
+    }
+    if (nodes.empty() && shapes.empty()) return -1;
+    for (NifNode n : part.nodes) {
+        if (n.parent >= 0) n.parent += base;
+        n.block = -1;
+        model.nodes.push_back(std::move(n));
+    }
+    fx.bones.insert(fx.bones.end(), boneOf.begin(), boneOf.end());
+    std::move(nodes.begin(), nodes.end(), std::back_inserter(fx.nodes));
+    std::move(shapes.begin(), shapes.end(), std::back_inserter(fx.shapes));
+    return base;
 }
 
 }  // namespace f3

@@ -145,8 +145,9 @@ void SceneFx::build(const CellScene& scene) {
     for (size_t pi = itemOf_.size(); pi < scene.placements.size(); ++pi) {
         itemOf_.push_back(-1);
         const Placement& p = scene.placements[pi];
-        if (p.actor || p.model < 0 || size_t(p.model) >= scene.models.size()) continue;
+        if (p.model < 0 || size_t(p.model) >= scene.models.size()) continue;
         const NifModel& m = scene.models[size_t(p.model)];
+        if (p.actor && (!m.fx || m.fx->bones.empty())) continue;
         bool lit = false;
         if (p.emits) for (const NifShape& s : m.shapes) lit |= s.externalEmit && s.unlit;
         if (!m.fx && !lit && !once_) continue;
@@ -172,6 +173,21 @@ void SceneFx::build(const CellScene& scene) {
         items_.push_back(std::move(it));
     }
     seen_ = scene.placements.size();
+}
+
+void SceneFx::setBones(const CellScene& scene, int placement, const std::vector<NifXform>& world) {
+    if (placement < 0 || size_t(placement) >= scene.placements.size()) return;
+    const Placement& p = scene.placements[size_t(placement)];
+    if (p.model < 0 || !scene.models[size_t(p.model)].fx) return;
+    if (seen_ != scene.placements.size() || itemOf_.size() != scene.placements.size()) build(scene);
+    if (itemOf_[size_t(placement)] < 0) return;
+    Item& it = items_[size_t(itemOf_[size_t(placement)])];
+    if (!it.fx) return;
+    it.carried.resize(it.fx->bones.size());
+    for (size_t i = 0; i < it.carried.size(); ++i) {
+        const FxBone& b = it.fx->bones[i];
+        it.carried[i] = b.bone >= 0 && size_t(b.bone) < world.size() ? world[size_t(b.bone)] * b.toBone : NifXform();
+    }
 }
 
 void SceneFx::launch(const CellScene& scene, int placement, double time) {
@@ -234,7 +250,9 @@ void SceneFx::keepInWorld(const Placement& p, Item& it) {
 
 void SceneFx::pose(const Placement& p, Item& it, const FxView& view, const RegionColor& region) {
     const NifModel& m = *it.model;
-    if (it.fx && !it.fx->nodes.empty()) {
+    // Criaturas: los nodos van en el espacio de su pieza, y cada pieza cuelga de un hueso
+    const bool bones = !it.carried.empty() && it.carried.size() == m.nodes.size();
+    if (it.fx && !it.fx->nodes.empty() && (bones || it.fx->bones.empty())) {  // una criatura sin postura, como viene
         const NifXform place = placeXform(p.m);
         float eye[3], up[3];
         place.inverse().apply(view.eye, eye);
@@ -256,15 +274,21 @@ void SceneFx::pose(const Placement& p, Item& it, const FxView& view, const Regio
                                 (f && f->visible.present && f->visible.value(it.now) < 0.5f));
             if (f && f->billboard >= 0) {
                 float e[3], u[3];
-                it.world[i].inverse().apply(eye, e);
-                turnBack(it.world[i], up, u);
+                const NifXform at = bones ? it.carried[i] * it.world[i] : it.world[i];
+                at.inverse().apply(eye, e);
+                turnBack(at, up, u);
                 it.world[i] = it.world[i] * towards(f->billboard, e, u);
             }
         }
         for (size_t i = 0; i < it.shapes.size(); ++i) {
             const int n = m.shapes[i].parentNode;
-            if (n < 0) continue;
+            // Con una forma que se mueva, todas llevan matriz: quien pinta no la repone entre las de un mismo objeto
+            if (n < 0) {
+                it.shapes[i].moved = !it.fx->bones.empty();
+                continue;
+            }
             it.shapes[i].delta = it.world[size_t(n)] * m.nodes[size_t(n)].world.inverse();
+            if (bones) it.shapes[i].delta = it.carried[size_t(n)] * it.shapes[i].delta * it.carried[size_t(n)].inverse();
             it.shapes[i].moved = true;
             it.shapes[i].hidden = it.hidden[size_t(n)] != 0;
         }
@@ -321,6 +345,9 @@ void SceneFx::update(const CellScene& scene, const FxView& view, FxFrame& frame,
         const Placement& p = scene.placements[size_t(it.placement)];
         it.visible = false;
         if (p.hidden) continue;
+        // La lista de modelos puede haber crecido y cambiado de sitio
+        if (size_t(p.model) < scene.models.size() && scene.models[size_t(p.model)].fx == it.fx) it.model = &scene.models[size_t(p.model)];
+        else continue;
         it.now = once_ ? std::max(0.0, view.time - it.start) : view.time;
         const float d[3] = {p.center[0] - view.eye[0], p.center[1] - view.eye[1], p.center[2] - view.eye[2]};
         it.dist2 = dot3(d, d);

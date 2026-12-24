@@ -124,8 +124,15 @@ struct FxSystem {
     float spawnChance = 0, spawnSpeedVar = 0, spawnDirVar = 0, spawnLife = 0, spawnLifeVar = 0;
 };
 
+// Hueso que lleva un nodo de una pieza de criatura
+struct FxBone {
+    int bone = -1;               // nodo del esqueleto (-1: ninguno)
+    NifXform toBone;             // espacio de la pieza -> espacio del hueso
+};
+
 struct NifFx {
     std::vector<FxNode> nodes;
+    std::vector<FxBone> bones;   // criaturas: uno por nodo de NifModel::nodes. Vacío en lo demás
     std::vector<FxShape> shapes;
     std::vector<FxSystem> systems;
     std::vector<std::string> skipped;  // diagnóstico: bloques de efectos que no se entienden
@@ -142,6 +149,14 @@ struct NifFx {
 void fxUvMatrix(int method, const float t[5], const float center[2], float U[3], float V[3]);
 
 bool loadNifFx(const uint8_t* data, size_t size, const NifModel& model, NifFx& out, bool once = false);
+
+// Suma a una criatura los nodos y los efectos de una de sus piezas: lo que mira a la cámara, lo que se mueve en bucle y las
+// texturas que se desplazan (la llama de los propulsores). Lo de una sola pasada (la cúpula que salta, los apagones al
+// morir) lo arranca el juego con una animación: se queda como viene. Las partículas de las piezas no se leen todavía.
+// boneOf: hueso de cada nodo de la pieza. shapeAt: índice que tendrá en model cada forma de part (-1: no se pone).
+// Devuelve el índice del primer nodo de la pieza en model.nodes, o -1 si no trae nada.
+int addCreatureFx(NifModel& model, NifFx& fx, const NifModel& part, NifFx partFx, const std::vector<FxBone>& boneOf,
+                  const std::vector<int>& shapeAt);
 
 // Añadidos (BSValueNode): un nodo que solo lleva un número pide que ahí salgan las partículas del registro ADDN que lo tiene
 // de índice. Es lo que ponen los trozos de hormigón, el polvo, las gotas de sangre o el humo del cañón.
