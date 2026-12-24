@@ -62,6 +62,7 @@ public:
     double silence(double now) const { return peer_ ? now - heard_ : 0; }  // s sin saber nada de él
     // Número del amigo (0: ninguno). Cambia si cierra la app y vuelve a entrar; con un corte de la wifi, no
     uint32_t friendId() const { return peer_; }
+    bool friendRelayed() const { return peer_ && peerAt_.relayed(); }  // por internet
     Role role() const { return cfg_.role; }
     float rttMs() const { return rtt_; }  // ida y vuelta de la última medida; -1: ninguna
     struct Stats { uint64_t sent = 0, received = 0, sentBytes = 0, receivedBytes = 0, bad = 0; uint32_t poses = 0, missed = 0; };

@@ -136,6 +136,17 @@ public:
         // Por internet (si no, vacías): el código de la baliza propia, y escribir el de un amigo
         std::function<std::string()> friendCode;
         std::function<void()> enterCode;
+        // Balizas públicas (si no, vacías): poner la propia; pedir la lista, lo que hay (note: qué decir si no hay nada) y elegir una;
+        // y los bloqueados
+        struct PublicRow { std::string name, level, place; };
+        std::function<void()> togglePublic, lookPublic, unblockAll, blockStranger;
+        std::function<std::vector<PublicRow>(std::string& note)> publicBeacons;
+        std::function<void(int)> answerPublic;
+        std::function<int()> blockedPlayers;
+        // Con un desconocido en la partida propia: su nombre (vacío: no lo hay), si puede coger cosas, y cambiarlo
+        std::function<std::string()> stranger;
+        std::function<bool()> mayTake;
+        std::function<void(bool)> allowItems;
         // Viajar a la partida del amigo (WorldServices::FriendMark::id), si se está con él, y volver cada uno a la suya
         std::function<void(uint32_t id)> travelTo;
         std::function<bool()> together;

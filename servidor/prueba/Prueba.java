@@ -21,11 +21,12 @@ public class Prueba {
     }
     static boolean word(RelaySocket s, String w) throws Exception {
         byte[] m = next(s);
-        return m != null && m[0] == 1 && new String(m, 1, m.length - 1, "US-ASCII").equals(w);
+        return m != null && m[0] == 1 && new String(m, 1, m.length - 1, "US-ASCII").split(" ")[0].equals(w);  // "here <quién>"
     }
     static byte[] bytes(int n, int seed) {
         byte[] b = new byte[n];
         new java.util.Random(seed).nextBytes(b);
+        b[0] &= 1;  // como el canal, que es lo primero de cada mensaje del juego: 3 es la ficha, y se la queda el servidor
         return b;
     }
     static boolean arrives(RelaySocket to, byte[] what) throws Exception {
@@ -34,7 +35,7 @@ public class Prueba {
     }
 
     public static void main(String[] a) throws Exception {
-        String room = a[0] + "/room/BCDFG", k1 = "0123456789abcdef0123456789abcdef", k2 = k1.replace('0', 'f');
+        String room = a[0] + "/room/BCDFH", k1 = "0123456789abcdef".repeat(4), k2 = k1.replace('0', 'f');
         RelaySocket host = new RelaySocket(), guest = new RelaySocket(), third = new RelaySocket();
         guest.open(room, "guest", k2);
         check(guest.state() == RelaySocket.OPENING, "abrir no espera");
@@ -65,6 +66,8 @@ public class Prueba {
         host.close();
         check(arrives(guest, bytes(77, 7)) && word(guest, "gone"), "al irse, sale lo último que dijo y se avisa");
         check(host.state() == RelaySocket.CLOSED && !host.send(bytes(5, 5)), "cerrada no envía");
+        third.open(a[0] + "/public/00000001-5", "guest", k1);
+        check(word(third, "") && until(3000, () -> third.state() == RelaySocket.CLOSED), "la lista de balizas públicas: llega, vacía, y se cierra");
         guest.close();
         host.open("ws://localhost:1/room/BCDFG", "host", k1);
         check(until(9000, () -> host.state() == RelaySocket.CLOSED) && host.why() == 0, "sin servidor: " + host.why());

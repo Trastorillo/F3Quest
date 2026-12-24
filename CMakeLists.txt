@@ -35,6 +35,7 @@ add_library(f3data STATIC
     src/net/deal.cpp
     src/net/udp.cpp
     src/net/relay.cpp
+    src/net/public_list.cpp
     src/net/direct.cpp
     src/net/seal.cpp
     src/net/beacons.cpp

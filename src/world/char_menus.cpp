@@ -129,6 +129,12 @@ void CharacterMenus::friendsChanged() {
     touch();
 }
 
+void CharacterMenus::publicChanged() {
+    if (kind_ != kPause || !public_) return;
+    clampSelection();
+    touch();
+}
+
 void CharacterMenus::boxChanged(uint32_t ref) {
     if (kind_ != kContainer || container_ != ref) return;
     clampSelection();

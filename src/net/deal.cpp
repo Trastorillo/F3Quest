@@ -22,7 +22,7 @@ bool unpackDeal(const std::vector<uint8_t>& bytes, Deal& out) {
     Reader r{bytes.data(), bytes.size()};
     out = {};
     const uint32_t what = r.u8(), why = r.u8(), more = r.u8();
-    if (what < uint32_t(W::kTake) || what > uint32_t(W::kPlaced) || why > uint32_t(Deal::Why::kNotYours) || more > 1) return false;
+    if (what < uint32_t(W::kTake) || what > uint32_t(W::kPlaced) || why > uint32_t(Deal::Why::kNotAllowed) || more > 1) return false;
     out.what = W(what), out.why = Deal::Why(why), out.more = more != 0;
     out.ref = r.u32(), out.place = r.u32();
     for (float& v : out.pos) v = r.f32(4.0e6f);

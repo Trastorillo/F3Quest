@@ -2,7 +2,17 @@
   "name": "f3quest",
   "main": "salas.js",
   "compatibility_date": "2026-06-01",
-  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "BOARDS", "class_name": "Board" }
+    ]
+  },
+  // Las ya subidas no se tocan: las clases nuevas van en otra
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Room"] },
+    { "tag": "v2", "new_sqlite_classes": ["Board"] }
+  ],
   "observability": { "enabled": false }
 }

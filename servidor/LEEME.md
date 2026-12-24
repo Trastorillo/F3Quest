@@ -1,6 +1,6 @@
 # Servidor de salas
 
-Para que dos gafas en casas distintas jueguen juntas. Pasa a cada una lo que dice la otra; no guarda ni apunta nada. Va en el
+Para que dos gafas en casas distintas jueguen juntas. Pasa a cada una lo que dice la otra, y tiene la lista de balizas públicas. Va en el
 plan gratuito de Cloudflare y no necesita mantenimiento.
 
 | Fichero | Qué es |
@@ -9,6 +9,7 @@ plan gratuito de Cloudflare y no necesita mantenimiento.
 | `direccion.txt` | Su dirección, que va en el APK. **Vacío: el APK sale sin partidas por internet** |
 | `local.mjs` | El mismo servidor en este PC, para probar sin cuenta. No instala nada |
 | `prueba/Prueba.java` | Prueba de la conexión de las gafas en el PC |
+| `prueba/publicas.mjs` | Prueba de las balizas públicas y de los abusos |
 
 ## Ponerlo en marcha (una vez)
 
@@ -28,6 +29,8 @@ plan gratuito de Cloudflare y no necesita mantenimiento.
 4. Al acabar enseña una dirección `https://f3quest.<nombre>.workers.dev`. Abierta en el navegador dice `F3Quest`.
 5. Escribirla en `direccion.txt` empezando por `wss://` en vez de `https://`, y hacer el APK con `python tools/build_apk.py`.
 
+Si cambia `salas.js` o `wrangler.jsonc`, se repite solo el paso 3. La dirección es la misma.
+
 ## Límites del plan gratuito
 
 Son 100.000 peticiones al día para todos los que jueguen, y 20 mensajes cuentan como una. Una pareja envía unos 40 mensajes por
@@ -45,6 +48,10 @@ anfitrión, posturas, objetos y el nombre del personaje). Cloudflare ve la IP de
 van directos. Lo directo va cifrado de una gafa a la otra, con claves que se dan por el servidor. Quien tenga el código
 puede entrar mientras la baliza esté puesta. Son unos cuatro millones de códigos, y cambia cada vez que se pone.
 
+**Balizas públicas.** Mientras está puesta, el servidor guarda su código, el nombre del personaje, el nivel, el sitio y un resumen de la conexión que no se
+puede deshacer (para que nadie llene la lista). Se borra al quitarla, o a los 12 minutos si se pierde. El nombre, el nivel y el sitio los ve cualquiera.
+Cada baliza pública gasta unas pocas peticiones por hora, y mirar la lista, dos.
+
 ## Probar en este PC
 
 ```powershell
@@ -53,6 +60,12 @@ node servidor/local.mjs 8787 40
 
 El `40` son los milisegundos que tarda cada mensaje. Con eso en marcha: `f3info red internet servidor <Data> ws://localhost:8787` (y `directo` al final para que no pase por él).
 Para probar las gafas contra este PC, en la misma wifi: `python tools/build_apk.py --salas ws://<dirección del PC>:8787`.
+
+Las balizas públicas, contra ese servidor o contra el motor de Cloudflare en este PC, sin cuenta (`npx wrangler dev --local --port 8787`):
+
+```powershell
+node servidor/prueba/publicas.mjs ws://localhost:8787
+```
 
 La conexión de las gafas (con `tls` mira también que rechace certificados malos, en badssl.com):
 

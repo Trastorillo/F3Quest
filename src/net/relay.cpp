@@ -43,10 +43,15 @@ void Relay::start(Role r, const std::string& code) {
     events_.clear();
     role_ = r;
     wanted_ = code;
-    if (key_.empty()) key_ = randomKey();
     wait_ = kFirstWait;
     direct_.start(r == kHost);
     connect();
+}
+
+std::string Relay::key() {
+    if (key_.empty()) key_ = randomKey();
+    if (id_.empty()) id_ = randomKey();
+    return key_ + id_;
 }
 
 void Relay::host() {
@@ -68,7 +73,8 @@ void Relay::leave() {
     }
     role_ = kNone;
     in_ = other_ = been_ = trying_ = told_ = false;
-    code_.clear(), wanted_.clear(), batch_.clear();
+    code_.clear(), wanted_.clear(), batch_.clear(), who_.clear(), shown_.clear();
+    cardAt_ = -1;
     retryAt_ = outSince_ = -1;
     for (auto& q : inbox_) q.clear();
 }
@@ -76,7 +82,7 @@ void Relay::leave() {
 void Relay::connect() {
     trying_ = true;
     retryAt_ = -1;
-    pipe_->open(server_ + "/room/" + wanted_, role_ == kHost ? "host" : "guest", key_);
+    pipe_->open(server_ + "/room/" + wanted_, role_ == kHost ? "host" : "guest", key());
 }
 
 void Relay::failed(double now) {
@@ -126,12 +132,21 @@ void Relay::keep(size_t channel, std::vector<uint8_t> data) {
 
 void Relay::talk(double now) {
     const bool was = direct_.up(), knew = direct_.knowsOutside();
-    direct_.present(in_ && other_);
+    direct_.present(in_ && other_ && allowed_);
     direct_.update(now, [this](size_t channel, std::vector<uint8_t> data) { keep(channel, std::move(data)); });
     std::vector<uint8_t> offer;
-    if (in_ && other_ && direct_.nextOffer(offer)) batch(kOffers, offer);
+    if (in_ && other_ && allowed_ && direct_.nextOffer(offer)) batch(kOffers, offer);
     if (!knew && direct_.knowsOutside()) say("internet: se sabe la dirección de fuera");  // cuál, no: el registro se comparte
     if (was != direct_.up()) say(was ? "internet: por el servidor" : "internet: conexión directa");
+}
+
+void Relay::showCard(double now) {
+    if (role_ != kHost || !in_ || card_.empty()) return;
+    if (cardAt_ >= 0 && now - cardAt_ < (card_ == shown_ ? kCardAgain : kCardEvery)) return;
+    std::vector<uint8_t> m = {kCard};
+    m.insert(m.end(), card_.begin(), card_.end());
+    cardAt_ = now, shown_ = card_;
+    if (m.size() <= kBiggest) pipe_->send(m);
 }
 
 void Relay::update(double now) {
@@ -148,6 +163,7 @@ void Relay::update(double now) {
         const bool isNew = code_ != wanted_;
         code_ = wanted_;
         been_ = true;
+        cardAt_ = -1;
         say("internet: dentro de la sala");  // el código, no: el registro se comparte
         if (isNew) events_.push_back(Event::kIn);
     }
@@ -155,11 +171,12 @@ void Relay::update(double now) {
     while (in_ && pipe_->receive(m)) {
         if (!m.text) { take(m.bytes); continue; }
         const std::string word(m.bytes.begin(), m.bytes.end());
-        if (word == "here") other_ = true;
+        if (word.compare(0, 5, "here ") == 0) other_ = true, who_ = word.substr(5, 16);
+        if (word == "unlisted") events_.push_back(Event::kUnlisted);
         if (word == "gone") other_ = false;
     }
     if (s == Pipe::State::kClosed) failed(now);
-    if (role_ != kNone) talk(now);
+    if (role_ != kNone) showCard(now), talk(now);
 }
 
 void Relay::flush(double now, bool all) {
