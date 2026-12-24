@@ -120,7 +120,7 @@ de códigos. Caduca a los 10 minutos, vale una vez y el servidor limita los inte
 Las invitaciones propias de Meta exigen su Platform SDK y registrar la app con ellos. Es otro SDK cerrado: descartado.
 
 **Dónde se pone: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Fallout 3 no tiene nada parecido, así que
-la propuesta es añadir solo dos opciones a menús que ya existen, con su mismo aspecto y en inglés:
+se añaden solo dos opciones a menús que ya existen, con su mismo aspecto y en inglés (aprobado por Trasto el mismo día):
 
 - **Quien invita: menú de pausa.** Una línea más, `INVITE A FRIEND`, junto a `SAVE GAME` y `SETTINGS`. Al elegirla, sale el
   código en un mensaje de los de siempre. Con un amigo dentro, la línea pasa a `END CO-OP`.
@@ -417,8 +417,8 @@ ve más que un APK, y eso conviene tenerlo presente.
 4. **V.A.T.S.:** ¿para el mundo a los dos, se quita o no para el tiempo? *Propuesta: para a los dos.*
 5. **¿El invitado ocupa el hueco del compañero o va además de él?** *Propuesta: va además; Dogmeat y los demás siguen.*
 6. **Si muere el invitado:** ¿vuelve junto al anfitrión al momento, o al acabar la pelea? *Propuesta: al acabar la pelea.*
-7. **Invitar: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Queda por aprobar cómo: *propuesta,
-   `INVITE A FRIEND` en la pausa y `Join` en el menú de inicio* (apartado 3). No hace falta hasta la fase 3.
+7. **Invitar: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Con `INVITE A FRIEND` en la
+   pausa y `Join` en el menú de inicio (apartado 3), en la fase 3.
 8. **Cuenta de servidor (fase 2):** ¿Cloudflare o un servidor alquilado? La cuenta la tiene que crear Trasto.
 9. **Pruebas: resuelto.** Trasto tiene dos gafas con su copia del juego (24 de diciembre de 2026).
 
