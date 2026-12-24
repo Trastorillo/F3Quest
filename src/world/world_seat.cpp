@@ -391,7 +391,7 @@ bool GameWorld::sitPlayer(uint32_t furniture) {
     std::memcpy(playerSeat_, p.pos, sizeof(playerSeat_));
     log("  el jugador se sienta en " + name(furniture));
     view_.movePlayer(p.cell, cellName(p.cell), p.pos, p.rot[2]);
-    view_.sit(QuestRuntime::kPlayerRef, SitPhase::kSeated, {});
+    view_.sit(QuestRuntime::kPlayerRef, SitPhase::kSeated, seatClips(QuestRuntime::kPlayerRef, baseOf(furniture), s.type));
     return true;
 }
 

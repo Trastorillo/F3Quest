@@ -2,6 +2,7 @@
 // colocado bajo los ojos y con los brazos llevados a los mandos (IK de dos huesos). Todo sale de los datos del
 // usuario; aquí solo está el montaje y la pose.
 #pragma once
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -96,8 +97,17 @@ struct PlayerBody {
     float locoFastSpeed[2] = {300, 170};
     float fastPhase[2][kLocoCount] = {};
     float crouchDrop = 0;              // cuánto bajan los ojos al agacharse (unidades del modelo, sin escalar)
+    float eyeHeight = 120;             // altura de los ojos de pie (unidades del modelo, sin escalar)
+    int thigh[2] = {-1, -1}, calf[2] = {-1, -1};
     int feet[2] = {-1, -1};            // huesos de los pies: el más bajo se apoya en el suelo
     float footRest = 0;                // altura de los huesos de los pies en el reposo de pie
+    // Con qué pisa cada pie: el tobillo, la bola y la punta (punto en el espacio de su hueso, y su altura en ese reposo)
+    struct SolePoint { int bone = -1; float at[3] = {0, 0, 0}, rest = 0; };
+    SolePoint sole[2][3];
+    // Sentado en un mueble: la postura del juego para ese asiento (la pone loadPlayerSeat) y dónde deja los ojos respecto
+    // al sitio del asiento, mirando a +Y (unidades del modelo, sin escalar)
+    std::shared_ptr<const KfAnim> seat;
+    float seatEye[3] = {0, 0, 0};
     bool hasLocomotion() const { return loco[0][kLocoIdle] && loco[0][kLocoForward]; }
     bool valid() const { return !model.shapes.empty() && upper[0] >= 0 && upper[1] >= 0; }
 };
@@ -115,6 +125,9 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
 
 // Animaciones de andar y de agacharse (de pie y sneak). Después de buildPlayerBody. why: las que falten.
 bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why = nullptr);
+
+// Postura de estar sentado (ruta del .kf, SeatClips::pose; vacía la quita). Después de loadPlayerLocomotion.
+bool loadPlayerSeat(const GameData& data, const std::string& kf, PlayerBody& b);
 
 // Carga un arma (WEAP por editor ID) para la mano derecha. Después de buildPlayerBody. why: motivo si falla.
 bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::string& edid, PlayerBody& b,
@@ -145,6 +158,12 @@ struct BodyPoseInput {
     float eye[3];          // punto medio de los ojos
     float headYaw;         // hacia dónde mira la cabeza: adelante = (-sin, cos), como en main.cpp
     float feetZ;           // suelo bajo el jugador
+    float scale = 0;       // tamaño del personaje; 0: el de su raza (PlayerBody::scale). No sale de la altura de los ojos
+    // Suelo en un punto (lo más alto entre top y bottom): cada pie se apoya en el suyo. Sin ella, los dos en feetZ
+    std::function<bool(float x, float y, float top, float bottom, float& z)> ground;
+    // Sentado en un mueble (PlayerBody::seat): el cuerpo se queda en el asiento, mirando a seatYaw (como headYaw)
+    bool seated = false;
+    float seatPos[3] = {0, 0, 0}, seatYaw = 0;
     bool hand[2] = {false, false};
     float handPos[2][3];   // origen del agarre de cada mando
     float handRot[2][9];   // ejes del agarre en el mundo del juego, en filas: R(i, j) = r[i*3+j], columnas X, Y, Z
@@ -165,10 +184,12 @@ struct BodyPoseInput {
 struct BodyPoseState {
     bool init = false;
     float yaw = 0;
-    float standEye = 0;  // altura de los ojos de pie (lo más alto reciente): da la escala del cuerpo
     float phase = 0;     // fase del paso (0-1), común a todas las animaciones de andar
     float crouch = 0;    // 0 de pie, 1 agachado (sale de la altura de los ojos, suavizado)
     float move = 0;      // 0 quieto, 1 andando (suavizado)
+    // Suelo de cada pie respecto a feetZ y su inclinación (normal en x, y), suavizados
+    bool grounded = false;
+    float footLift[2] = {0, 0}, footTilt[2][2] = {{0, 0}, {0, 0}};
     // Sale de posePlayerBody: el nodo Weapon en el mundo sin el gesto del retroceso ni el de la recarga. De aquí salen los
     // tiros; el que se pinta (world[weaponBone]) lleva el gesto. Sin cañón, los dos son el mismo
     NifXform weaponStill;
