@@ -408,9 +408,9 @@ ve más que un APK, y eso conviene tenerlo presente.
 6. **Si muere el invitado:** ¿vuelve junto al anfitrión al momento, o al acabar la pelea? *Propuesta: al acabar la pelea.*
 7. **¿Dónde se invita?** *Propuesta: en el lanzador de Android, sin menús nuevos dentro del juego.*
 8. **Cuenta de servidor (fase 2):** ¿Cloudflare o un servidor alquilado? La cuenta la tiene que crear Trasto.
-9. **Pruebas:** ¿hay unas segundas gafas con su copia del juego?
+9. **Pruebas: resuelto.** Trasto tiene dos gafas con su copia del juego (24 de diciembre de 2026).
 
 ## 11. Siguiente paso
 
-Para empezar la **fase 1** bastan las respuestas 7 y 9, y que la 0.8 esté en `main`. No necesita cuentas, servidores
+Para empezar la **fase 1** bastan la respuesta 7 y que la 0.8 esté en `main`. No necesita cuentas, servidores
 ni bibliotecas.
