@@ -105,6 +105,7 @@ int main(int argc, char** argv) {
             return x.load(f) ? x.vatsMode : -1;
         };
         check(GameOptions().vatsMode == 1, "V.A.T.S. de fábrica: Classic");
+        check(GameOptions().bulletCamera == 0, "cámara de la bala: apagada de fábrica");
         check(vatsOf("iDifficulty=3.000\n") == 1, "ajustes guardados sin el modo de V.A.T.S.: Classic");
         check(vatsOf("vatsModo=0.000\n") == 0 && vatsOf("vatsModo=1.000\n") == 1, "ajustes guardados con el modo de V.A.T.S.: el suyo");
         for (int i = 0; i < 30; ++i) changeOption(o, OptionsPage::kAudio, 1, -1);

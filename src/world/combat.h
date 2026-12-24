@@ -33,6 +33,7 @@ class CollisionWorld;
 
 enum BodyPart { kPartTorso, kPartHead, kPartLeftArm, kPartRightArm, kPartLeftLeg, kPartRightLeg, kPartCount };
 const char* bodyPartName(int part);
+float partMult(int part);  // cuánto se multiplica el daño en cada parte
 
 // Luz pequeña que parpadea en las minas (la pinta la vista: android/combat_vr). Los fogonazos, impactos, explosiones y
 // marcas van con los modelos del juego en CombatWorld::bursts() y marks().
@@ -391,7 +392,29 @@ public:
     float maxActionPoints() const;
     float vatsPointsLeft() const;       // puntos menos los de la cola
     // Velocidad del mundo: 1 normal, 0 eligiendo en V.A.T.S., 0.3 disparando (main.cpp multiplica dt)
-    float timeScale() const { return vatsMode_ == 1 ? 0.0f : vatsMode_ == 2 ? 0.3f : 1.0f; }
+    // (0 también mientras la cámara sigue una bala)
+    static constexpr float kFireScale = 0.3f;
+    float timeScale() const {
+        if (vatsMode_ == 2) return bullet_.phase == BulletFlight::kLeave || bullet_.phase == BulletFlight::kFly ? 0.0f : kFireScale;
+        return vatsMode_ == 1 ? 0.0f : 1.0f;
+    }
+
+    // Cámara que sigue la bala (combat_bullet.cpp)
+    int bulletCamera = 0;               // 0 no, 1 solo el tiro que mata (y los misiles), 2 todos
+    struct BulletView {
+        bool on = false;                // se pinta desde pos y no desde el jugador
+        int shot = 0;                   // cambia con cada bala: la sala se vuelve a encarar hacia dir
+        float pos[3] = {0, 0, 0}, dir[3] = {0, 1, 0};
+        float bullet[3] = {0, 0, 0};
+        float tunnel = 0;               // bordes a oscuras, 0 a 1: mientras se mueve
+        float fade = 0;                 // negro, 0 a 1 (también justo antes y después)
+    };
+    const BulletView& bulletView() const { return bulletView_; }
+    // Dónde queda la sala (su suelo y su giro, como los del jugador) para que la cabeza (metros, STAGE) caiga en pos
+    // mirando hacia dir. Solo se gira en horizontal
+    static void bulletRoom(const BulletView& v, const float head[3], float headYaw, float floor[3], float& yaw);
+    bool bulletFlying() const { return bullet_.phase == BulletFlight::kFly; }
+    void bulletTick(float dt);          // cada fotograma, con tiempo de verdad (0 con un menú delante)
 
     // --- Explosivos (combat_explosive.cpp)
     struct Mine {
@@ -655,6 +678,32 @@ private:
     void vatsBuild();
     void vatsTick(float dt);
     void vatsFire(const VatsShot& s);
+    // Un disparo de la cola, ya decidido: si acierta, por dónde va y, si se ha mirado, el daño que hará
+    struct VatsPlan {
+        VatsShot shot;
+        uint32_t weapon = 0;
+        bool hit = false, missile = false, rolled = false;
+        float from[3] = {0, 0, 0}, dir[3] = {0, 1, 0}, end[3] = {0, 0, 0};
+        float damage = 0;
+    };
+    void vatsRoll(VatsPlan& p);
+    void vatsShoot(const VatsPlan& p, bool trail);  // sale: ruido, fogonazo y munición
+    void vatsLand(VatsPlan& p);                     // llega
+    struct BulletFlight {
+        enum Phase { kNone, kLeave, kFly, kWatch } phase = kNone;
+        VatsPlan plan;
+        float camFrom[3], camTo[3], from[3], to[3];
+        float time = 0, stops = 1, lasts = 1;  // s; cuándo se para la cámara y cuándo llega la bala
+        bool big = false;
+        BurstFx::Handle burst = 0;
+    };
+    static std::string bulletModel(const WeaponStats& w);
+    bool bulletFollows(VatsPlan& p);
+    void bulletStart(const VatsPlan& p);
+    void bulletLaunch();
+    void bulletPlace();
+    void bulletHome();
+    void bulletCancel();
     float vatsChance(const Combatant& c, const BodyPartDef& part, float dist) const;
     void spendActionPoints(float n);
     // Explosivos
@@ -763,6 +812,8 @@ private:
     std::vector<VatsTarget> vatsTargets_;
     int vatsT_ = 0, vatsP_ = 0;
     std::vector<VatsShot> vatsShots_;
+    BulletFlight bullet_;
+    BulletView bulletView_;
     float vatsTimer_ = 0;
     bool vatsWas_ = false, vatsTrigWas_ = false;
     float stickWas_[2] = {0, 0};

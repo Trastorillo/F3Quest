@@ -152,7 +152,9 @@ int session(const std::string& dir, const std::string& out, bool withSaves) {
     s.press('l'), s.check(s.options.vatsMode == 0 && s.menu.takeOptionsChanged(), "Settings > V.A.T.S.: Aim");
     s.shot("ajustes5_aim");
     s.press('d'), s.press('r'), s.check(s.options.vatsSize == 2, "Settings > V.A.T.S.: Target Size");
-    s.press('y'), s.check(s.options.vatsMode == 1 && s.options.vatsSize == 1, "Settings > V.A.T.S.: Defaults");
+    s.press('d'), s.press('d'), s.press('r'), s.check(s.options.bulletCamera == 1, "Settings > V.A.T.S.: Bullet Camera");
+    s.shot("ajustes5_bala");
+    s.press('y'), s.check(s.options.vatsMode == 1 && s.options.vatsSize == 1 && s.options.bulletCamera == 0, "Settings > V.A.T.S.: Defaults");
     s.press('b');
     s.press('d'), s.press('a'), s.check(s.take() == C::kSettings, "Settings > Data");
     s.press('d'), s.press('a'), s.check(s.take() == C::kUpdate, "Settings > Update");

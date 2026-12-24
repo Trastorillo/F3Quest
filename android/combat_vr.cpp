@@ -298,6 +298,8 @@ void CombatVr::update(const CombatVrInput& in) {
         f3::weaponPoints(*in.body, in.weaponStill, pi.muzzle, pi.aim, pi.grip, pi.tip);
     }
     d->world->playerInput(pi);
+    // Con un menú delante la bala espera
+    d->world->bulletTick(in.menus && d->world->vatsMode() == 2 ? 0 : std::min(in.frameDt, 0.1f));
     d->dotOn = in.aimDot && d->world->playerAimDot(d->dot);
     updateVatsScreen(in);
 }

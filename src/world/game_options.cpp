@@ -47,7 +47,8 @@ const std::vector<Option>& options(OptionsPage p) {
          flag("Posture", &G::seated, "Standing", "Seated"), flag("Laser Dot", &G::laserDot, "Off", "On")},
         // Todo este apartado es nuestro: en el original no hay nada que elegir
         {list("V.A.T.S. Mode", &G::vatsMode, {"Aim", "Classic"}), list("Target Size", &G::vatsSize, {"Small", "Medium", "Large"}),
-         list("Target Distance", &G::vatsDistance, {"Near", "Medium", "Far"})},
+         list("Target Distance", &G::vatsDistance, {"Near", "Medium", "Far"}),
+         list("Bullet Camera", &G::bulletCamera, {"Off", "Kill Shots", "All Shots"})},
     };
     return kAll[std::clamp(int(p), 0, int(OptionsPage::kCount) - 1)];
 }
@@ -69,7 +70,8 @@ const std::vector<Named>& saved() {
         s("fDefaultMasterVolume", G::kMaster), s("fDefaultMusicVolume", G::kMusic), s("fDefaultFootVolume", G::kFoot),
         s("fDefaultVoiceVolume", G::kVoice), s("fDefaultEffectsVolume", G::kEffects), s("fDefaultRadioVolume", G::kRadio),
         f("giro", &G::turnSpeed), n("vatsModo", &G::vatsMode, 1), n("vatsTamano", &G::vatsSize, 2),
-        n("vatsDistancia", &G::vatsDistance, 2), b("puntoRojo", &G::laserDot)};
+        n("vatsDistancia", &G::vatsDistance, 2), b("puntoRojo", &G::laserDot),
+        n("camaraBala", &G::bulletCamera, 2)};
     return kSaved;
 }
 

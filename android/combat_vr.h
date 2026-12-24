@@ -27,6 +27,7 @@ struct PlayerBody;
 
 struct CombatVrInput {
     float dt = 0;
+    float frameDt = 0;            // el tiempo de verdad, aunque el mundo esté parado (cámara de la bala)
     float animTime = 0;           // app.animTime (reloj de las animaciones de la escena)
     float feet[3] = {0, 0, 0};    // pies del jugador (mundo del juego)
     float eye[3] = {0, 0, 0};     // ojos (mundo del juego)

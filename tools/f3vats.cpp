@@ -1,7 +1,9 @@
-// f3info vats <carpeta Data> <celda> <salida> [filtro] [--arma EDID] [--lejos n]
+// f3info vats <carpeta Data> <celda> <salida> [filtro] [--arma EDID] [--lejos n] [--bala 1|2 [--salud n]]
 // V.A.T.S. como el original (world/vats_view.h): pone al jugador delante del primer personaje cuyo EditorID contiene el
 // filtro, entra, y maneja los mandos como en las gafas. Comprueba que se llega a todas las partes con el stick, la cola,
 // los puntos, deshacer, disparar y salir. Deja <salida>_ojos.png (lo que se ve), <salida>_malla.png y _lienzo.png.
+// --bala: con la cámara que sigue la bala (1, el tiro que mata; 2, todos). Comprueba que no se mueve a tirones, que solo se
+// cambia de sitio en negro, que no gira y que no atraviesa nada, y deja <salida>_bala_*.png. --salud: la que le queda al blanco
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -39,11 +41,14 @@ int vatsCommand(int argc, char** argv) {
     if (argc < 5) return 2;
     const std::string dir = argv[2], out = argv[4];
     std::string who, weapon = "Weap10mmPistol", err;
-    float away = 300;
+    float away = 300, health = 0;
+    int bullet = 0;
     for (int i = 5; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--arma" && i + 1 < argc) weapon = argv[++i];
         else if (a == "--lejos" && i + 1 < argc) away = float(std::atof(argv[++i]));
+        else if (a == "--bala" && i + 1 < argc) bullet = std::atoi(argv[++i]);
+        else if (a == "--salud" && i + 1 < argc) health = float(std::atof(argv[++i]));
         else who = low(a);
     }
     EsmFile esm;
@@ -67,8 +72,10 @@ int vatsCommand(int argc, char** argv) {
     w.onSound = [&](uint32_t id, const float*) {
         if (const Record* r = esm.byFormId(id)) if (const std::string e = esm.editorId(*r); e.rfind("UIVATS", 0) == 0) sounds.push_back(e);
     };
+    if (bullet) w.bursts().wantImages = true;
     w.setScene(&sc, &cw);
     w.vatsClassic = true;
+    w.bulletCamera = bullet;
     const Record* wr = esm.byEditorId(weapon);
     if (!wr) { std::fprintf(stderr, "no está %s\n", weapon.c_str()); return 1; }
     w.equipPlayerWeapon(wr->formId);
@@ -190,7 +197,12 @@ int vatsCommand(int argc, char** argv) {
     for (size_t i = 0; i < sc.textures.size(); ++i) if (gd.read(sc.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 256);
     CellScene& view3 = sc;
     std::vector<NifXform> pose;
-    for (const Combatant& c : w.combatants()) {  // los personajes, posados
+    auto poseAll = [&] {
+    std::vector<const Combatant*> all;
+    for (const Combatant& c : w.combatants()) if (c.ref != first) all.push_back(&c);
+    all.push_back(w.combatant(first));  // el último: si comparten modelo, manda su postura
+    for (const Combatant* cp : all) {  // los personajes, posados
+        const Combatant& c = *cp;
         if (c.off || c.placement < 0) continue;
         CombatWorld::VatsBody b;
         if (!w.vatsBody(c.ref, b)) continue;
@@ -213,6 +225,8 @@ int vatsCommand(int argc, char** argv) {
         const Placement at = sc.placements[size_t(c.placement)];
         sc.models[size_t(at.model)] = std::move(posed);
     }
+    };
+    poseAll();
     const float* rgb = GameOptions::color(0);
     NifModel ghost;
     NifShape veil;
@@ -263,10 +277,108 @@ int vatsCommand(int argc, char** argv) {
     view3.placements.pop_back();
 
     // --- Disparar y salir
+    if (w.vatsShots().empty()) frame([](PlayerCombatInput& p) { p.trigger = 1; });
     const size_t queued = w.vatsShots().size();
     frame([](PlayerCombatInput& p) { p.accept = true; });
     check(w.vatsMode() == 2 && queued > 0, "A dispara la cola");
     int frames = 0;
+    if (bullet) {
+        // Como en las gafas: 72 fotogramas por segundo, con la cabeza moviéndose un poco
+        constexpr float kStep = 1 / 72.0f;
+        if (health > 0) w.combatant(first)->health = health;
+        CombatWorld::BulletView was;
+        float room = 0, lastStep = 0, odd = 0, worstStep = 0, inFlight = 0, black = 0, headYaw = 0.4f, nearest = 1e9f;
+        float head0[3] = {0, 1.6f, 0}, still[3];
+        int followed = 0, cuts = 0, badCuts = 0, walls = 0, turned = 0, moved = 0, shot = 0;
+        bool flying = false;
+        float dirZ = 0;
+        auto picture = [&](const std::string& name) {
+            poseAll();
+            const CombatWorld::BulletView& b = w.bulletView();
+            PreviewCamera eye;
+            std::memcpy(eye.pos, b.on ? b.pos : in.eye, sizeof eye.pos);
+            eye.heading = b.on ? std::atan2(b.dir[0], b.dir[1]) : std::atan2(in.look[0], in.look[1]);
+            eye.exposure = 1.6f, eye.fovDeg = 96;
+            FxFrame frame;
+            FxView v;
+            std::memcpy(v.eye, eye.pos, sizeof v.eye);
+            v.fwd[0] = std::sin(eye.heading), v.fwd[1] = std::cos(eye.heading), v.fwd[2] = 0;
+            v.dt = 0;
+            frame.begin(v);
+            w.bursts().update(v, frame, [&](int i) { return uint32_t(imgs.size() + size_t(i) + 1); });
+            frame.finish();
+            PreviewFx fx;
+            fx.frame = &frame, fx.burst = &w.bursts().scene, fx.burstFx = &w.bursts().fx(), fx.burstImages = &w.bursts().images;
+            setPreviewFx(&fx);
+            renderPreview(sc, imgs, eye, 1100, 1000, out + "_bala_" + name + ".png");
+            setPreviewFx(nullptr);
+        };
+        int n = 0, seen = 0;
+        for (; (w.vatsMode() == 2 || w.bulletView().fade > 0) && frames < 72 * 120; ++frames) {
+            w.tick(kStep * w.timeScale());  // en las gafas, el mundo va antes que los mandos
+            w.playerInput(in);
+            w.bulletTick(kStep);
+            const CombatWorld::BulletView& b = w.bulletView();
+            black += b.fade >= 1 ? kStep : 0;
+            if (b.on != was.on || (b.on && b.shot != was.shot)) ++cuts, badCuts += b.fade < 0.9f;
+            const float head[3] = {head0[0] + 0.05f * std::sin(frames * 0.05f), head0[1], head0[2] + 0.03f * std::cos(frames * 0.04f)};
+            float floor[3], yaw = 0;
+            if (b.on) {
+                CombatWorld::bulletRoom(b, head0, headYaw, floor, yaw);
+                // El ojo, como stageToWorld: donde la cámara, más lo que se haya movido la cabeza
+                const float c = std::cos(yaw), s = std::sin(yaw), x = head[0] * 70, y = -head[2] * 70;
+                const float eye[3] = {floor[0] + c * x - s * y, floor[1] + s * x + c * y, floor[2] + head[1] * 70};
+                moved += std::fabs(std::hypot(eye[0] - b.pos[0], eye[1] - b.pos[1]) - 70 * std::hypot(head[0] - head0[0], head[2] - head0[2])) > 0.05f ||
+                         std::fabs(eye[2] - b.pos[2]) > 0.05f;
+                const float look = yaw + headYaw, flat = std::hypot(b.dir[0], b.dir[1]);
+                turned += (-std::sin(look) * b.dir[0] + std::cos(look) * b.dir[1]) / flat < 0.9999f;
+                const Combatant* c0 = w.combatant(first);
+                if (b.shot != was.shot || !was.on) {
+                    ++followed, lastStep = odd = 0, room = yaw, shot = n = 0, dirZ = b.dir[2];
+                    std::memcpy(still, c0->pos, sizeof still);
+                } else {
+                    turned += std::fabs(yaw - room) > 1e-5f;
+                    const float d[3] = {b.pos[0] - was.pos[0], b.pos[1] - was.pos[1], b.pos[2] - was.pos[2]};
+                    const float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                    if (w.bulletFlying()) {
+                        inFlight += kStep;
+                        if (l < 1e-4f) continue;  // ya parada, y la bala a punto de dar
+                        // El último paso, al pararse, puede quedarse corto: solo cuenta si después viene otro
+                        worstStep = std::max(worstStep, odd);
+                        odd = lastStep > 0 ? std::fabs(l - lastStep) : 0;
+                        lastStep = l;
+                        moved += w.timeScale() != 0 || std::memcmp(still, c0->pos, sizeof still) != 0;
+                        CollisionWorld::RayHit h;
+                        const float dir[3] = {d[0] / std::max(l, 1e-3f), d[1] / std::max(l, 1e-3f), d[2] / std::max(l, 1e-3f)};
+                        walls += l > 1e-3f && cw.raycast(was.pos, dir, l + 5, h);
+                        nearest = std::min(nearest, std::hypot(b.pos[0] - c0->pos[0], b.pos[1] - c0->pos[1]));
+                    }
+                }
+                ++n;
+                if (followed == 1 && w.bulletFlying() && (n == 20 || n == 45)) picture(n == 20 ? "1_sale" : "2_vuela");
+                if (followed == 1 && flying && !w.bulletFlying()) seen = frames;
+                if (seen && frames == seen + 5) picture("3_da");
+                if (seen && frames == seen + 170) picture("4_cae");
+            } else {
+                lastStep = 0;
+            }
+            flying = w.bulletFlying();
+            was = b;
+        }
+        const bool dead = w.combatant(first)->state == Combatant::kDead;
+        std::printf("cámara de la bala: %d seguidas, %.1f s volando, %.1f s en negro, %.1f s en total; ángulo del tiro %.0f grados, a %.1f m del blanco%s\n",
+                    followed, inFlight, black, frames * kStep, std::asin(dirZ) * 57.3f, nearest / 70, dead ? ", muerto" : "");
+        const ProjectileStats& ps = w.playerWeapon()->projectile;
+        check(ps.type == 4 || ps.type == 8 || (bullet == 1 && !dead && !ps.explosionId) ? followed == 0 : followed > 0, "sigue las que tiene que seguir");
+        check(bullet == 2 || followed <= 1 || w.playerWeapon()->projectile.explosionId, "solo la que mata");
+        check(worstStep < 0.01f, "velocidad constante");
+        check(cuts % 2 == 0 || followed > 1, "va y vuelve"), check(badCuts == 0, "cambia de sitio solo en negro (" + std::to_string(cuts) + " veces)");
+        check(turned == 0, "no gira y mira hacia el tiro");
+        check(moved == 0, "la cabeza va libre, a su altura, y el mundo espera a la bala");
+        check(walls == 0, "no atraviesa paredes");
+        check(!w.bulletView().on && w.bulletView().fade == 0, "al acabar, otra vez en el sitio del jugador y sin velo");
+        picture("5_vuelta");
+    }
     for (; w.vatsMode() == 2 && frames < 72 * 60; ++frames) w.playerInput(in), w.tick(0.014f * w.timeScale());
     check(w.vatsMode() == 0 && w.vatsShots().empty() && sounds.back() == "UIVATSExit", "acaba y sale solo");
     check(w.actionPoints() < before, "ha gastado puntos: quedan " + std::to_string(int(w.actionPoints())) + " de " + std::to_string(int(before)));

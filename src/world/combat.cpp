@@ -69,6 +69,8 @@ int partOfBone(const std::string& name) {
     return kPartTorso;
 }
 // Multiplicador de daño por parte (aproximado: la cabeza duele el doble, las extremidades algo menos)
+}  // namespace
+
 float partMult(int part) {
     switch (part) {
         case kPartHead: return 2.0f;
@@ -76,8 +78,6 @@ float partMult(int part) {
         default: return 0.75f;
     }
 }
-
-}  // namespace
 
 const char* bodyPartName(int part) {
     static const char* n[] = {"tronco", "cabeza", "brazo izq.", "brazo der.", "pierna izq.", "pierna der."};

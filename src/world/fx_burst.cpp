@@ -102,6 +102,8 @@ BurstFx::Read BurstFx::read(const GameData& data, const AddOns& addOns, int mode
     Read r;
     r.model = model;
     std::vector<uint8_t> bytes;
+    const size_t bare = key.find(kNearBullet);
+    if (bare != std::string::npos) key.resize(bare);
     if (!data.read(key, bytes) || !loadNif(bytes.data(), bytes.size(), r.nif, nullptr, true)) return r;
     auto fx = std::make_shared<NifFx>();
     loadNifFx(bytes.data(), bytes.size(), r.nif, *fx, true);
@@ -136,6 +138,15 @@ BurstFx::Read BurstFx::read(const GameData& data, const AddOns& addOns, int mode
         if (!s.indices.empty()) texture(s.glow);  // su mapa de brillo (glowTexture lo busca por la ruta)
     }
     if (r.nif.fx) for (const FxSystem& s : r.nif.fx->systems) r.fxTexture.push_back(texture(s.texture));
+    if (bare != std::string::npos)
+        for (NifShape& s : r.nif.shapes) {
+            if (!s.unlit) continue;
+            float back = 1, wide = 0.1f;
+            for (size_t i = 0; i < s.positions.size(); ++i)
+                if (i % 3 == 1) back = std::max(back, -s.positions[i]);
+                else wide = std::max(wide, std::fabs(s.positions[i]));
+            for (size_t i = 0; i < s.positions.size(); ++i) s.positions[i] *= i % 3 == 1 ? std::min(1.0f, 7 / back) : std::min(1.0f, 0.5f / wide);
+        }
     r.ok = r.nif.fx && !r.nif.fx->systems.empty();
     for (const NifShape& s : r.nif.shapes) r.ok |= !s.indices.empty();
     r.images.resize(r.textures.size());
