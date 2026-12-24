@@ -175,6 +175,7 @@ bool CombatWorld::vatsEnter() {
     }
     vatsMode_ = 1;
     vatsShots_.clear();
+    if (bulletCamera) bursts_.want(bulletModel(playerWeapon_));  // que esté leída al disparar
     say("  V.A.T.S.: " + std::to_string(vatsTargets_.size()) + " blancos, " + std::to_string(int(actionPoints())) +
         " puntos de acción");
     return true;
@@ -183,6 +184,7 @@ bool CombatWorld::vatsEnter() {
 void CombatWorld::vatsCancel() {
     vatsMode_ = 0;
     vatsShots_.clear();
+    bulletCancel();
 }
 
 void CombatWorld::vatsSelect(int dTarget, int dPart) {
@@ -372,11 +374,12 @@ void CombatWorld::vatsTick(float dt) {
         if (actionPoints() < maxActionPoints()) spendActionPoints(-dt * (3.0f + agi * 0.2f));
         return;
     }
-    if (vatsMode_ != 2) return;
+    if (vatsMode_ != 2 || bullet_.phase == BulletFlight::kLeave || bullet_.phase == BulletFlight::kFly) return;
     vatsTimer_ -= dt;
     if (vatsTimer_ > 0) return;
     if (vatsShots_.empty()) {
         vatsMode_ = 0;
+        bulletHome();
         vatsSound("UIVATSExit");
         say("  V.A.T.S.: fin");
         return;
@@ -384,6 +387,7 @@ void CombatWorld::vatsTick(float dt) {
     VatsShot s = vatsShots_.front();
     vatsShots_.erase(vatsShots_.begin());
     vatsFire(s);
+    if (bullet_.phase == BulletFlight::kWatch) bulletHome();  // este no se sigue: desde el jugador
     vatsTimer_ = vatsShots_.empty() ? 0.5f : 0.4f;
 }
 
@@ -437,9 +441,34 @@ void CombatWorld::vatsFire(const VatsShot& s) {
         if (onHaptic) onHaptic(0.9f, 0.12f);
         return;
     }
-    // Arma de fuego: como un disparo del gatillo, pero hacia la parte elegida
+    VatsPlan p;
+    p.shot = s, p.weapon = w.formId, p.hit = hit;
+    p.missile = !w.projectile.hitscan && w.projectileId && w.projectile.explosionId;
+    std::memcpy(p.from, from, sizeof p.from), std::memcpy(p.dir, d, sizeof p.dir);
+    for (int k = 0; k < 3; ++k) p.end[k] = hit ? aimAt[k] : from[k] + d[k] * dist;
+    if (bulletFollows(p)) {
+        bulletStart(p);
+        return;
+    }
+    vatsShoot(p, true);
+    vatsLand(p);
+}
+
+void CombatWorld::vatsRoll(VatsPlan& p) {
+    if (p.rolled) return;
+    const WeaponStats& w = playerWeapon_;
+    p.rolled = true;
+    for (int i = 0; i < std::max(1, w.numProjectiles); ++i) {
+        float limb = w.limbDamageMult;
+        p.damage += strike(kHookPlayerRef, p.shot.ref, w.formId, false, w.pelletDamage(), float(w.critDamage), w.critChanceMult, limb);
+    }
+}
+
+// Arma de fuego: como un disparo del gatillo, pero hacia la parte elegida
+void CombatWorld::vatsShoot(const VatsPlan& p, bool trail) {
+    const WeaponStats& w = playerWeapon_;
     sound(w.soundShoot2D ? w.soundShoot2D : w.soundShoot3D, nullptr);
-    muzzleFlash(w, from, d, 0);
+    muzzleFlash(w, p.from, p.dir, 0);
     recoil_ = 1;
     shotHaptic(w);
     if (actors) actors->weaponFired(kHookPlayerRef, w.formId);
@@ -447,10 +476,19 @@ void CombatWorld::vatsFire(const VatsShot& s) {
         clip_ -= w.ammoUse;
         useAmmo(w.ammoUse);
     }
-    if (!w.projectile.hitscan && w.projectileId && w.projectile.explosionId) {
+    if (trail && p.hit && !p.missile) shotTrail(w, p.from, p.end, kHookPlayerRef);
+}
+
+void CombatWorld::vatsLand(VatsPlan& plan) {
+    const WeaponStats& w = playerWeapon_;
+    const float *from = plan.from, *d = plan.dir;
+    const bool seen = bullet_.phase == BulletFlight::kWatch;  // ya se la ha visto volar
+    if (plan.missile) {
         // Misiles: salen hacia la parte; explotan al tocar
         Projectile p;
         std::memcpy(p.pos, from, sizeof(p.pos));
+        if (seen)  // lo que queda, desde donde ha llegado
+            for (int k = 0; k < 3; ++k) p.pos[k] = bulletView_.bullet[k] - d[k] * 20;
         for (int k = 0; k < 3; ++k) p.vel[k] = d[k] * w.projectile.speed;
         p.life = w.projectile.range / w.projectile.speed;
         p.gravity = 0;
@@ -463,23 +501,20 @@ void CombatWorld::vatsFire(const VatsShot& s) {
         showProjectile(projectiles_.back());
         return;
     }
-    if (!hit) {
+    if (!plan.hit) {
         traceShot(from, d, std::max(w.projectile.range, 4000.0f), kHookPlayerRef, w.formId, w.pelletDamage(),
                   float(w.critDamage), w.critChanceMult, w.limbDamageMult, w.impactData);
-        shotTrail(w, from, shotEnd_, kHookPlayerRef);
+        if (!seen) shotTrail(w, from, shotEnd_, kHookPlayerRef);
         return;
     }
-    shotTrail(w, from, aimAt, kHookPlayerRef);
+    Combatant* c = combatant(plan.shot.ref);
+    if (!c) return;
     float back[3] = {-d[0], -d[1], -d[2]};
-    bodyImpact(aimAt, back, w.impactData, *c);
-    float total = 0;
-    for (int i = 0; i < std::max(1, w.numProjectiles); ++i) {
-        float limb = w.limbDamageMult;
-        total += strike(kHookPlayerRef, c->ref, w.formId, false, w.pelletDamage(), float(w.critDamage), w.critChanceMult, limb);
-    }
-    applyDamage(*c, total, part, kHookPlayerRef, w.formId, w.limbDamageMult);
-    c->lastHitLimb = s.limb;
-    if (c->state == Combatant::kDead) c->killLimb = s.limb;
+    bodyImpact(plan.end, back, w.impactData, *c);
+    vatsRoll(plan);
+    applyDamage(*c, plan.damage, bodyPartOfLimb(plan.shot.limb), kHookPlayerRef, w.formId, w.limbDamageMult);
+    c->lastHitLimb = plan.shot.limb;
+    if (c->state == Combatant::kDead) c->killLimb = plan.shot.limb;
 }
 
 }  // namespace f3

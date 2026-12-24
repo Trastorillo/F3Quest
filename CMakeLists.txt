@@ -79,6 +79,7 @@ add_library(f3data STATIC
     src/world/loose.cpp
     src/world/combat_ragdoll.cpp
     src/world/combat_vats.cpp
+    src/world/combat_bullet.cpp
     src/world/vats_view.cpp
     src/world/combat_explosive.cpp
     src/world/detection.cpp

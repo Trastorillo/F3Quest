@@ -484,6 +484,13 @@ struct App {
     std::vector<Effect> effects;
     GLuint fadeProgram = 0, fadeVao = 0;
     GLint fadeColor = -1;
+    // Cámara que sigue la bala (setBulletView): encendida solo mientras se pinta
+    bool bulletOn = false;
+    int bulletShot = 0;
+    XrVector3f bulletHead{0, 0, 0};  // la cabeza al empezar cada bala
+    float bulletHeadYaw = 0, bulletFloor[3] = {0, 0, 0}, bulletYaw = 0;
+    GLuint tunnelProgram = 0;
+    GLint tunnelFov = -1, tunnelK = -1;
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
     bool useLatched = false, aDown = false;
     bool useTaken = false;  // esta pulsación ya ha saltado un vídeo o elegido en un menú: no activa hasta soltarla
@@ -816,7 +823,8 @@ void applyOptions(App& app, bool changed) {
     if (f3::GameWorld* w = app.game.world())
         w->saveOnRest = o.saveOnRest, w->saveOnWait = o.saveOnWait, w->saveOnTravel = o.saveOnTravel;
     if (f3::CombatWorld* c = app.systemsUp ? app.combat.combat() : nullptr)
-        c->byPlayer = o.damageByPlayer(), c->toPlayer = o.damageToPlayer(), c->vatsClassic = o.vatsMode == 1;
+        c->byPlayer = o.damageByPlayer(), c->toPlayer = o.damageToPlayer(), c->vatsClassic = o.vatsMode == 1,
+        c->bulletCamera = o.bulletCamera;
     app.combat.setVatsLook(f3::GameOptions::color(o.hudColor), o.vatsScale(), o.vatsMetres());
     if (!changed) return;
     f3a::volumes(o);
@@ -1573,13 +1581,19 @@ void pollEvents(App& app) {
     }
 }
 
+// Desde dónde se pinta y se oye: el jugador o, en V.A.T.S., la cámara que sigue la bala (setBulletView)
+struct ViewPlace { float pos[3], yaw; };
+ViewPlace viewPlace(const App& app) {
+    if (app.bulletOn) return {{app.bulletFloor[0], app.bulletFloor[1], app.bulletFloor[2]}, app.bulletYaw};
+    return {{app.player[0], app.player[1], app.player[2] + app.heightOffset - app.crouchView}, app.playerYaw};
+}
+
 // Mundo del juego (Z arriba, unidades) -> espacio STAGE (Y arriba, metros), con el jugador en el origen
 Mat4 worldToStage(const App& app) {
+    const ViewPlace v = viewPlace(app);
     Mat4 t = Mat4::identity();
-    t.m[12] = -app.player[0];
-    t.m[13] = -app.player[1];
-    t.m[14] = -(app.player[2] + app.heightOffset - app.crouchView);
-    float c = std::cos(-app.playerYaw), s = std::sin(-app.playerYaw);
+    for (int k = 0; k < 3; ++k) t.m[12 + k] = -v.pos[k];
+    float c = std::cos(-v.yaw), s = std::sin(-v.yaw);
     Mat4 rz = Mat4::identity();
     rz.m[0] = c; rz.m[1] = s; rz.m[4] = -s; rz.m[5] = c;
     // Ejes: x -> x, z (arriba) -> y, y (adelante) -> -z
@@ -1596,10 +1610,27 @@ Mat4 worldToStage(const App& app) {
 // Punto del espacio STAGE (metros, Y arriba) -> mundo del juego. Inversa de worldToStage.
 void stageToWorld(const App& app, const XrVector3f& s, float out[3]) {
     float ax = s.x * kUnitsPerMeter, ay = -s.z * kUnitsPerMeter, az = s.y * kUnitsPerMeter;
-    float c = std::cos(app.playerYaw), sn = std::sin(app.playerYaw);
-    out[0] = app.player[0] + c * ax - sn * ay;
-    out[1] = app.player[1] + sn * ax + c * ay;
-    out[2] = app.player[2] + app.heightOffset - app.crouchView + az;
+    const ViewPlace v = viewPlace(app);
+    float c = std::cos(v.yaw), sn = std::sin(v.yaw);
+    out[0] = v.pos[0] + c * ax - sn * ay;
+    out[1] = v.pos[1] + sn * ax + c * ay;
+    out[2] = v.pos[2] + az;
+}
+
+// Cámara que sigue la bala: solo cambia desde dónde se pinta y se oye este fotograma, del final de lo que mueve al jugador al
+// final de pintar. El jugador (sitio, giro y altura) no se toca, así que al apagarse está donde estaba. Con cada bala la
+// sala se encara al tiro una vez, en negro; desde ahí la cabeza va libre
+void setBulletView(App& app, bool on, float headYaw, const XrVector3f& headPos) {
+    app.bulletOn = on && app.systemsUp && app.combat.combat()->bulletView().on;
+    if (!app.bulletOn) return;
+    const f3::CombatWorld::BulletView& v = app.combat.combat()->bulletView();
+    if (app.bulletShot != v.shot) {
+        app.bulletShot = v.shot;
+        app.bulletHead = headPos;
+        app.bulletHeadYaw = headYaw;
+    }
+    const float head[3] = {app.bulletHead.x, app.bulletHead.y, app.bulletHead.z};
+    f3::CombatWorld::bulletRoom(v, head, app.bulletHeadYaw, app.bulletFloor, app.bulletYaw);
 }
 
 // Talla del personaje: la del guion (SetScale) por la de su raza (de niño, más bajo)
@@ -1619,7 +1650,7 @@ void updateAudio(App& app, const XrPosef& head, float dt) {
             out[2] = z + 2 * (q.w * cz + ccz);
         };
         // STAGE (Y arriba, -Z adelante) -> juego (Z arriba, +Y adelante con yaw 0), girado por el jugador
-        float c = std::cos(app.playerYaw), sn = std::sin(app.playerYaw);
+        const float yaw = viewPlace(app).yaw, c = std::cos(yaw), sn = std::sin(yaw);
         auto toWorld = [&](const float v[3], float out[3]) {
             float ax = v[0], ay = -v[2], az = v[1];
             out[0] = c * ax - sn * ay;
@@ -2497,6 +2528,10 @@ void drawFade(App& app) {
         for (int c = 0; c < 3; ++c) out[c] = out[c] * (1 - f) + k[c] * f;
         out[3] = out[3] + (1 - out[3]) * f;
     }
+    if (const float f = app.systemsUp ? app.combat.combat()->bulletView().fade : 0.0f; f > 0) {  // cámara de la bala: a negro
+        for (int c = 0; c < 3; ++c) out[c] *= 1 - f;
+        out[3] = out[3] + (1 - out[3]) * f;
+    }
     const bool tinted = std::min({tint[0], tint[1], tint[2]}) < 0.996f;
     if (out[3] < 0.004f && !tinted) return;
     beginFullScreen(app);
@@ -2510,6 +2545,31 @@ void drawFade(App& app) {
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
+    endFullScreen();
+}
+
+// Con la bala en vuelo, los bordes de la vista a oscuras: lo que se ve pasar de reojo es lo que marea
+void drawTunnel(App& app, const XrFovf& fov) {
+    const float strength = app.bulletOn ? app.combat.combat()->bulletView().tunnel : 0;
+    if (strength <= 0) return;
+    if (!app.tunnelProgram) {
+        GLuint vs = compile(GL_VERTEX_SHADER, "#version 300 es\nuniform vec4 uFov; out vec2 vTan; void main() { vec2 p = vec2("
+                                              "float((gl_VertexID & 1) * 4 - 1), float((gl_VertexID & 2) * 2 - 1)); "
+                                              "vTan = mix(uFov.xy, uFov.zw, p * 0.5 + 0.5); gl_Position = vec4(p, 0.0, 1.0); }");
+        GLuint fs = compile(GL_FRAGMENT_SHADER, "#version 300 es\nprecision mediump float; in vec2 vTan; uniform float uK; out vec4 o; "
+                                                "void main() { o = vec4(0.0, 0.0, 0.0, uK * smoothstep(0.5, 0.85, length(vTan))); }");
+        app.tunnelProgram = glCreateProgram();
+        glAttachShader(app.tunnelProgram, vs);
+        glAttachShader(app.tunnelProgram, fs);
+        glLinkProgram(app.tunnelProgram);
+        app.tunnelFov = glGetUniformLocation(app.tunnelProgram, "uFov"), app.tunnelK = glGetUniformLocation(app.tunnelProgram, "uK");
+    }
+    beginFullScreen(app);
+    glUseProgram(app.tunnelProgram);
+    glUniform1f(app.tunnelK, strength);
+    glUniform4f(app.tunnelFov, std::tan(fov.angleLeft), std::tan(fov.angleDown), std::tan(fov.angleRight), std::tan(fov.angleUp));
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
     endFullScreen();
 }
 
@@ -2592,7 +2652,7 @@ void stageRotToWorld(const App& app, const XrQuaternionf& q, float out[9]) {
     const float cs[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)},
                             {2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)},
                             {2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)}};
-    float c = std::cos(app.playerYaw), sn = std::sin(app.playerYaw);
+    const float yaw = viewPlace(app).yaw, c = std::cos(yaw), sn = std::sin(yaw);
     for (int col = 0; col < 3; ++col) {
         // STAGE (Y arriba, -Z adelante) -> juego (Z arriba, +Y adelante), girado por el jugador
         float ax = cs[col][0], ay = -cs[col][2], az = cs[col][1];
@@ -3151,7 +3211,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     }
     // Combate: arma de la mano derecha, gatillo y X (después de updateBody)
     CombatVrInput ci;
-    ci.dt = dt;
+    ci.dt = dt, ci.frameDt = app.frameDt;
     ci.animTime = app.animTime;
     std::memcpy(ci.feet, app.player, sizeof(ci.feet));
     std::memcpy(ci.eye, app.player, sizeof(ci.eye));
@@ -3747,7 +3807,8 @@ void renderFrame(App& app) {
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
     xrBeginFrame(app.session, &bi);
 
-    app.textDepth.begin(app.eyeWorld);
+    const bool onBullet = app.systemsUp && app.combat.combat()->bulletView().on;
+    app.textDepth.begin(onBullet ? app.combat.combat()->bulletView().pos : app.eyeWorld);
     checkExteriorStart(app);
     if (app.exterior.active()) {
         app.exterior.update(app.player);  // pide celdas alrededor del jugador y sube un poco a la GPU
@@ -3881,6 +3942,7 @@ void renderFrame(App& app) {
         updateSystems(app, app.animTime - animBefore, head);
         applyMove(app);
     }
+    setBulletView(app, true, headYaw, headPos);
     {
         XrPosef head = views[0].pose;
         head.position = headPos;
@@ -3970,7 +4032,7 @@ void renderFrame(App& app) {
                               viewFromPose(views[e].pose) * w2s;
                 float eye[3];
                 stageToWorld(app, views[e].pose.position, eye);
-                drawBody(app, bodyVp, eye);
+                if (!app.bulletOn) drawBody(app, bodyVp, eye);
                 drawParticles(app, bodyVp, eye);
                 if (app.systemsUp) app.combat.draw(bodyVp.m, eye);
             }
@@ -3979,6 +4041,7 @@ void renderFrame(App& app) {
                 Mat4 eyeVp = projection(views[e].fov, ext ? 0.1f : 0.05f, ext ? f3x::ExteriorView::kFarMeters : 400.0f) *
                              viewFromPose(views[e].pose);
                 app.compass.draw(eyeVp.m);  // antes del fundido: también la tapa
+                drawTunnel(app, views[e].fov);
                 drawFade(app);
                 drawBrightness(app);
                 if (app.title.inGame()) {
@@ -4001,6 +4064,7 @@ void renderFrame(App& app) {
         }
     }
 
+    setBulletView(app, false, headYaw, headPos);
     XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     layer.space = app.space;
     layer.viewCount = 2;

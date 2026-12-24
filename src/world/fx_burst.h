@@ -36,6 +36,7 @@ public:
     static constexpr int kMaxPerModel = 10;
     static constexpr int kMaxActive = 48;    // a la vez
     static constexpr int kMaxLights = 3;
+    static constexpr const char* kNearBullet = "|bala";  // detrás de la ruta: el mismo modelo, con la trazadora corta y fina
     using Handle = uint32_t;                 // 0: ninguno
 
     using AddOns = std::map<int, std::string>;  // índice de ADDN -> modelo

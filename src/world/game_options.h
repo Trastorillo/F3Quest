@@ -19,6 +19,7 @@ struct GameOptions {
     // V.A.T.S.: 0 apuntando con el arma a las partes, 1 como en el original, con el blanco flotando delante
     int vatsMode = 1;
     int vatsSize = 1, vatsDistance = 1;       // del blanco que flota: de pequeño a grande y de cerca a lejos
+    int bulletCamera = 0;                     // cámara que sigue la bala: nunca, el tiro que mata o todos
     float vatsScale() const { return vatsSize == 0 ? 0.8f : vatsSize == 1 ? 1.0f : 1.2f; }
     float vatsMetres() const { return vatsDistance == 0 ? 0.9f : vatsDistance == 1 ? 1.2f : 1.6f; }
     bool laserDot = false;                    // punto rojo donde va a dar el tiro
