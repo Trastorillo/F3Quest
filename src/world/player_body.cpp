@@ -846,10 +846,18 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
         return false;
     }
     const std::string skinBone = rigidFromSkin(b.weapon);
-    // Fuera lo que no se ve en la mano: formas sin geometría y piezas que solo salen al recargar
+    // Fuera lo que no se ve en la mano: formas sin geometría, piezas que solo salen al recargar, la mochila de las armas
+    // pesadas (va a la espalda) y lo que no tiene sombreador, que el juego no pinta (como en loadHeldModel)
+    const auto inPack = [&](int n) {
+        for (; n > 0; n = b.weapon.nodes[size_t(n)].parent)
+            if (b.weapon.nodes[size_t(n)].name == "Backpack") return true;
+        return false;
+    };
     std::vector<NifShape> keep;
     for (NifShape& sh : b.weapon.shapes)
-        if (!sh.positions.empty() && !sh.indices.empty() && !sh.startsHidden) keep.push_back(std::move(sh));
+        if (!sh.positions.empty() && !sh.indices.empty() && !sh.startsHidden && !inPack(sh.parentNode) &&
+            sh.propertyTypes.find("Shader") != std::string::npos)
+            keep.push_back(std::move(sh));
     b.weapon.shapes = std::move(keep);
     if (b.weapon.shapes.empty()) { if (why) *why = key + " sin formas"; return false; }
     for (const NifShape& sh : b.weapon.shapes) {
