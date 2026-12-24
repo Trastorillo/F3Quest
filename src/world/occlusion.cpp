@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstring>
 
+#include "world/exterior.h"
+
 namespace f3 {
 namespace {
 constexpr float kNear = 0.05f;       // metros: el plano cercano de los interiores
@@ -17,17 +19,18 @@ void transform(const float m[16], const float* p, float out[4]) {
 }  // namespace
 
 void Occlusion::clear() {
-    models_.clear();
-    seen_.clear();
+    own_ = Occluders();
     seenRefs_.clear();
     on_ = false;
 }
 
-void Occlusion::build(const CellScene& scene) {
-    size_t mi = models_.size();  // los que lleguen después (otra ropa) se añaden
-    models_.resize(scene.models.size());
+void Occlusion::build(const CellScene& scene) { own_.build(scene, kMinArea); }
+
+void Occluders::build(const CellScene& scene, float minArea, bool solids) {
+    size_t mi = models.size();  // los que lleguen después (otra ropa) se añaden
+    models.resize(scene.models.size());
     for (; mi < scene.models.size(); ++mi) {
-        Model& out = models_[mi];
+        Model& out = models[mi];
         for (const NifShape& s : scene.models[mi].shapes) {
             for (size_t i = 0; i + 2 < s.positions.size(); i += 3)
                 for (int k = 0; k < 3; ++k) {
@@ -36,6 +39,7 @@ void Occlusion::build(const CellScene& scene) {
                     out.hi[k] = out.any ? std::max(out.hi[k], v) : v;
                     if (k == 2) out.any = true;
                 }
+            if (!solids) continue;
             // Con recorte, mezcla o transparencia se ve a través; y los personajes se mueven
             if (s.alphaBlend || s.alphaTest || s.skinned || s.hair || s.startsHidden || s.materialAlpha < 1 || scene.modelRig[mi] >= 0) continue;
             for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
@@ -44,7 +48,7 @@ void Occlusion::build(const CellScene& scene) {
                 const float u[3] = {p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]};
                 const float w[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
                 const float n[3] = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]};
-                if (0.5f * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) < kMinArea) continue;
+                if (0.5f * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) < minArea) continue;
                 for (const float* q : p) out.tris.insert(out.tris.end(), q, q + 3);
                 out.twoSided.push_back(s.doubleSided);
             }
@@ -52,40 +56,101 @@ void Occlusion::build(const CellScene& scene) {
     }
 }
 
+// El terreno, en cuadros de kStep x kStep: cada esquina, a la altura más baja de los cuadros que la tocan. Así queda entero
+// por debajo del de verdad y no tapa nada que se vea.
+void Occluders::addLand(const TerrainChunk& t) {
+    constexpr int kStep = 4, N = (kLandSide - 1) / kStep + 1;
+    if (!t.valid) return;
+    std::vector<float> z(size_t(N * N));
+    for (int r = 0; r < N; ++r)
+        for (int c = 0; c < N; ++c) {
+            float low = 1e30f;
+            for (int y = std::max(0, (r - 1) * kStep); y <= std::min(kLandSide - 1, (r + 1) * kStep); ++y)
+                for (int x = std::max(0, (c - 1) * kStep); x <= std::min(kLandSide - 1, (c + 1) * kStep); ++x)
+                    low = std::min(low, t.heights[y * kLandSide + x]);
+            z[size_t(r * N + c)] = low;
+        }
+    auto put = [&](int r, int c) {
+        land.insert(land.end(), {t.originX() + float(c * kStep) * kLandSpacing, t.originY() + float(r * kStep) * kLandSpacing,
+                                 z[size_t(r * N + c)]});
+    };
+    landLo[0] = t.originX(), landHi[0] = landLo[0] + kExteriorCellSize;
+    landLo[1] = t.originY(), landHi[1] = landLo[1] + kExteriorCellSize;
+    landLo[2] = *std::min_element(z.begin(), z.end()), landHi[2] = *std::max_element(z.begin(), z.end());
+    for (int r = 0; r + 1 < N; ++r)
+        for (int c = 0; c + 1 < N; ++c) {
+            put(r, c), put(r, c + 1), put(r + 1, c + 1);
+            put(r, c), put(r + 1, c + 1), put(r + 1, c);
+        }
+}
+
 void Occlusion::begin(const CellScene& scene, const float vp[16], const float eye[3], const std::function<bool(int)>& solid) {
     on_ = false;
     used_ = 0;
-    if (models_.empty() || models_.size() > scene.models.size()) return;
-    if (models_.size() < scene.models.size()) build(scene);
+    if (own_.models.empty() || own_.models.size() > scene.models.size()) return;
+    if (own_.models.size() < scene.models.size()) build(scene);
+    start(vp, eye);
+    add(own_, scene);
+    finish([&](const Occluders&, int i) { return solid(i); });
+}
+
+void Occlusion::start(const float vp[16], const float eye[3], int maxTriangles) {
+    most_ = maxTriangles;
+    on_ = false;
+    used_ = 0;
     std::memcpy(vp_, vp, sizeof(vp_));
+    std::memcpy(eye_, eye, sizeof(eye_));
     ++call_;
-    seen_.resize(scene.placements.size(), 0);
     // Menos de medio píxel en cada eje, repartidos por igual (los dos ojos pasan por todos)
     const float at = float((call_ / 2) % kPhases + 1);
     const float jx = (std::fmod(at * 0.7548777f, 1.0f) - 0.5f) * 2 / kSize, jy = (std::fmod(at * 0.5698403f, 1.0f) - 0.5f) * 2 / kSize;
     for (int c = 0; c < 4; ++c) vp_[c * 4] += jx * vp_[c * 4 + 3], vp_[c * 4 + 1] += jy * vp_[c * 4 + 3];
     std::fill(raw_.begin(), raw_.end(), 0.0f);
     order_.clear();
+}
+
+void Occlusion::add(Occluders& s, const CellScene& scene) {
+    s.seen.resize(scene.placements.size(), 0);
+    // El terreno que está a la vista entra siempre: es lo que más tapa
+    bool ahead = !s.land.empty();
+    if (ahead) {
+        int out[3] = {0, 0, 0};
+        for (int i = 0; i < 8; ++i) {
+            const float q[3] = {i & 1 ? s.landHi[0] : s.landLo[0], i & 2 ? s.landHi[1] : s.landLo[1], i & 4 ? s.landHi[2] : s.landLo[2]};
+            float c[4];
+            transform(vp_, q, c);
+            out[0] += c[3] <= kNear, out[1] += c[0] > c[3], out[2] += c[0] < -c[3];
+        }
+        ahead = out[0] < 8 && out[1] < 8 && out[2] < 8;
+    }
+    for (size_t t = 0; ahead && t + 8 < s.land.size(); t += 9) {
+        float v[3][4];
+        for (size_t k = 0; k < 3; ++k) transform(vp_, &s.land[t + k * 3], v[k]);
+        triangle(v, false);
+    }
+    const float scale = std::sqrt(vp_[3] * vp_[3] + vp_[7] * vp_[7] + vp_[11] * vp_[11]);
     for (size_t i = 0; i < scene.placements.size(); ++i) {
         const Placement& p = scene.placements[i];
-        if (p.hidden || p.actor || p.radius < 40 || models_[size_t(p.model)].tris.empty()) continue;
-        const float d[3] = {p.center[0] - eye[0], p.center[1] - eye[1], p.center[2] - eye[2]};
+        if (p.hidden || p.actor || p.radius < 40 || p.model < 0 || size_t(p.model) >= s.models.size() || s.models[size_t(p.model)].tris.empty()) continue;
+        const float d[3] = {p.center[0] - eye_[0], p.center[1] - eye_[1], p.center[2] - eye_[2]};
         const float dist = std::max(0.0f, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) - p.radius);
         if (dist > kReach) continue;
         // Detrás de la cabeza
         float c[4];
         transform(vp_, p.center, c);
-        const float scale = std::sqrt(vp_[3] * vp_[3] + vp_[7] * vp_[7] + vp_[11] * vp_[11]);
         if (c[3] < -p.radius * scale) continue;
-        order_.push_back({dist, int(i)});  // de cerca a lejos
+        order_.push_back({dist, &s, &scene, int(i)});
     }
-    std::sort(order_.begin(), order_.end());
-    for (const auto& [dist, i] : order_) {
-        const Placement& p = scene.placements[size_t(i)];
-        const Model& m = models_[size_t(p.model)];
+}
+
+void Occlusion::finish(const Solid& solid) {
+    std::sort(order_.begin(), order_.end(), [](const Near& a, const Near& b) { return a.dist < b.dist; });  // de cerca a lejos
+    for (const Near& o : order_) {
+        const Placement& p = o.scene->placements[size_t(o.placement)];
+        const Occluders::Model& m = o.set->models[size_t(p.model)];
         const int n = int(m.twoSided.size());
-        if (used_ + n > kMaxTriangles) continue;
-        if (!solid(i)) continue;
+        if (used_ + n > most_) continue;
+        if (!solid(*o.set, o.placement)) continue;
         float mvp[16];
         for (int c = 0; c < 4; ++c)
             for (int r = 0; r < 4; ++r) {
@@ -100,7 +165,7 @@ void Occlusion::begin(const CellScene& scene, const float vp[16], const float ey
             triangle(v, m.twoSided[size_t(t)] != 0);
         }
     }
-    finish();
+    shrink();
     on_ = true;
 }
 
@@ -162,7 +227,7 @@ void Occlusion::flat(const float* a, const float* b, const float* c, bool twoSid
 }
 
 // Un píxel solo tapa si también lo hacen sus vecinos: el mapa es basto y el borde de una pared no cae justo en un píxel
-void Occlusion::finish() {
+void Occlusion::shrink() {
     constexpr int N = kSize;
     std::vector<float>& tmp = near_;
     static thread_local std::vector<float> rows;
@@ -228,6 +293,27 @@ bool Occlusion::hidesSphere(uint32_t ref, const float center[3], float radius) {
     return on_ && unseen(seenRefs_[ref], sphereCovered(center, radius));
 }
 
+bool Occlusion::hidesBox(uint32_t& seen, const float lo[3], const float hi[3]) {
+    if (!on_) return false;
+    float c[8][3];
+    for (int i = 0; i < 8; ++i)
+        for (int k = 0; k < 3; ++k) c[i][k] = (i >> k) & 1 ? hi[k] : lo[k];
+    return unseen(seen, covered(c, 8));
+}
+
+void terrainBox(const TerrainChunk& t, int quad, float lo[3], float hi[3]) {
+    constexpr int kSide = kQuadSide - 1;
+    const int c0 = quad & 1 ? kSide : 0, r0 = quad & 2 ? kSide : 0;
+    lo[0] = t.originX() + float(c0) * kLandSpacing, hi[0] = lo[0] + float(kSide) * kLandSpacing;
+    lo[1] = t.originY() + float(r0) * kLandSpacing, hi[1] = lo[1] + float(kSide) * kLandSpacing;
+    lo[2] = 1e30f, hi[2] = -1e30f;
+    for (int r = r0; r <= r0 + kSide; ++r)
+        for (int c = c0; c <= c0 + kSide; ++c) {
+            const float z = t.heights[r * kLandSide + c];
+            lo[2] = std::min(lo[2], z), hi[2] = std::max(hi[2], z);
+        }
+}
+
 bool Occlusion::sphereCovered(const float center[3], float radius) const {
     float c[8][3];
     for (int i = 0; i < 8; ++i)
@@ -235,19 +321,21 @@ bool Occlusion::sphereCovered(const float center[3], float radius) const {
     return covered(c, 8);
 }
 
-bool Occlusion::hides(const CellScene& scene, int i, bool moves) {
-    if (!on_) return false;
+bool Occlusion::hides(const CellScene& scene, int i, bool moves) { return hides(own_, scene, i, moves); }
+
+bool Occlusion::hides(Occluders& s, const CellScene& scene, int i, bool moves) {
+    if (!on_ || size_t(i) >= s.seen.size()) return false;
     const Placement& p = scene.placements[size_t(i)];
-    if (p.radius <= 0) return false;
-    const Model& m = models_[size_t(p.model)];
+    if (p.radius <= 0 || p.model < 0 || size_t(p.model) >= s.models.size()) return false;
+    const Occluders::Model& m = s.models[size_t(p.model)];
     // El mismo margen que al recortar por la vista (animaciones y puertas)
-    if (moves || p.actor || !m.any) return unseen(seen_[size_t(i)], sphereCovered(p.center, p.radius * 1.2f + 20.0f));
+    if (moves || p.actor || !m.any) return unseen(s.seen[size_t(i)], sphereCovered(p.center, p.radius * 1.2f + 20.0f));
     float c[8][3];
     for (int n = 0; n < 8; ++n) {
         const float q[3] = {n & 1 ? m.hi[0] + 1 : m.lo[0] - 1, n & 2 ? m.hi[1] + 1 : m.lo[1] - 1, n & 4 ? m.hi[2] + 1 : m.lo[2] - 1};
         for (int k = 0; k < 3; ++k) c[n][k] = p.m[k] * q[0] + p.m[4 + k] * q[1] + p.m[8 + k] * q[2] + p.m[12 + k];
     }
-    return unseen(seen_[size_t(i)], covered(c, 8));
+    return unseen(s.seen[size_t(i)], covered(c, 8));
 }
 
 }  // namespace f3

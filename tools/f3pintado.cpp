@@ -19,6 +19,7 @@
 #include <atomic>
 #include <chrono>
 #include <mutex>
+#include <memory>
 #include <random>
 #include <thread>
 
@@ -29,6 +30,8 @@
 #include "world/collision.h"
 #include "world/occlusion.h"
 #include "world/door_anim.h"
+#include "world/exterior.h"
+#include "world/water.h"
 #include "data/dds.h"
 #include "preview.h"
 
@@ -47,9 +50,9 @@ struct Count {
 };
 
 // Proyección de 100 grados mirando a yaw (rumbo del juego)
-void camera(const float eye[3], float yaw, float vp[16]) {
+void camera(const float eye[3], float yaw, float vp[16], float f = 28000) {
     const float fw[3] = {std::sin(yaw), std::cos(yaw), 0}, rt[3] = {std::cos(yaw), -std::sin(yaw), 0}, up[3] = {0, 0, 1};
-    const float s = 1 / std::tan(50 / 57.2958f), n = 3.5f, f = 28000;
+    const float s = 1 / std::tan(50 / 57.2958f), n = 3.5f;
     auto dot = [&](const float* a) { return a[0] * eye[0] + a[1] * eye[1] + a[2] * eye[2]; };
     const float a = (f + n) / (f - n), b = -2 * f * n / (f - n);
     for (int c = 0; c < 3; ++c) vp[c * 4] = rt[c] * s, vp[c * 4 + 1] = up[c] * s, vp[c * 4 + 2] = fw[c] * a, vp[c * 4 + 3] = fw[c];
@@ -60,6 +63,7 @@ void camera(const float eye[3], float yaw, float vp[16]) {
 struct Raster {
     std::vector<float> z = std::vector<float>(kN * kN);
     std::vector<int> id = std::vector<int>(kN * kN);
+    long passed = 0;  // píxeles que pasan la prueba de profundidad
     std::vector<int>* touched = nullptr;  // lo transparente: no tapa, solo cuenta los píxeles donde se vería
     void clear() { std::fill(z.begin(), z.end(), 1e30f), std::fill(id.begin(), id.end(), -1); }
     void tri(const float (&v)[3][4], int who, bool twoSided) {
@@ -96,6 +100,7 @@ struct Raster {
                 const float d = 1 / (e0 * w[0] + e1 * w[1] + e2 * w[2]);
                 const size_t k = size_t(j) * kN + size_t(i);
                 if (d >= z[k]) continue;
+                ++passed;
                 if (touched) ++(*touched)[size_t(who)];
                 else z[k] = d, id[k] = who;
             }
@@ -458,4 +463,249 @@ int paintedCommand(int argc, char** argv) {
     std::printf("formas por ojo: media %.0f -> %.0f, la peor %d -> %d; %.2f ms de media y %.2f el peor; %d quitados que se ven, de %d\n",
                 shapes / n, kept / n, worst, worstKept, ms / n, worstMs, wrong, objects);
     return wrong ? 1 : 0;
+}
+
+// f3info pintadofuera <Data> <mundo> <x,y,z>... [--sitios n]
+// Lo mismo al aire libre, con las celdas y el LOD que cargan las gafas (android/exterior_gl.cpp): alrededor del primer sitio.
+// --sitios: en n sitios más a menos de una celda. Cuenta también los píxeles que se pintan para nada: con el orden de antes
+// (cielo, terreno y objetos según salen) y con el de ahora (de cerca a lejos; terreno, LOD y cielo al final)
+int paintedOutsideCommand(int argc, char** argv) {
+    if (argc < 5) return 2;
+    std::string dir = argv[2], err;
+    EsmFile esm;
+    GameData gd;
+    Worldspace ws;
+    if (!loadGame(esm, dir, &err) || !openGameData(esm, dir, gd, &err) || !ws.open(esm, argv[3], &err)) {
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        return 1;
+    }
+    struct Eye { float p[3]; };
+    std::vector<Eye> from;
+    int places = 0;
+    for (int i = 4; i < argc; ++i) {
+        Eye e;
+        if (std::string(argv[i]) == "--sitios" && i + 1 < argc) places = std::atoi(argv[++i]);
+        else if (std::sscanf(argv[i], "%f,%f,%f", e.p, e.p + 1, e.p + 2) == 3) from.push_back(e);
+    }
+    if (from.empty()) return 2;
+    const int cx = cellCoord(from[0].p[0]), cy = cellCoord(from[0].p[1]);
+    const float kArea = std::getenv("AREA") ? float(std::atof(std::getenv("AREA"))) : 1000;
+    const int most = std::getenv("TRIS") ? std::atoi(std::getenv("TRIS")) : 12000;
+    constexpr int kObjects = 2, kTerrain = 4, kLod = 40, kLodObjects = 12;  // android/exterior_gl.h
+    LandTextures tex(esm, gd);
+    std::vector<std::unique_ptr<ExteriorCell>> cells;
+    std::vector<Occluders> sets;
+    double prep = 0;
+    auto put = [&](std::unique_ptr<ExteriorCell> c) {
+        Occluders o;
+        const auto t = std::chrono::steady_clock::now();
+        if (c->kind != ExteriorKind::Terrain) o.build(c->scene, kArea, c->kind == ExteriorKind::Objects);
+        if (c->terrainPlacement >= 0) o.models[size_t(c->scene.placements[size_t(c->terrainPlacement)].model)].tris.clear();
+        if (c->hasLand) o.addLand(c->terrain);
+        prep += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+        cells.push_back(std::move(c)), sets.push_back(std::move(o));
+    };
+    for (int dy = -kTerrain; dy <= kTerrain; ++dy)
+        for (int dx = -kTerrain; dx <= kTerrain; ++dx) {
+            const bool full = std::max(std::abs(dx), std::abs(dy)) <= kObjects;
+            auto c = std::make_unique<ExteriorCell>();
+            if (!buildExteriorCell(esm, gd, ws, tex, cx + dx, cy + dy, full, *c, &err)) continue;
+            c->kind = full ? ExteriorKind::Objects : ExteriorKind::Terrain;
+            if (full) c->collision.build(c->scene), placeActorsOnGround(c->scene, c->collision);
+            put(std::move(c));
+        }
+    for (const LodBlockId& id : selectLod(gd, ws.editorId(), cx, cy, kLod, kLodObjects, kTerrain, kObjects)) {
+        auto c = std::make_unique<ExteriorCell>();
+        if (buildLodBlock(gd, ws.editorId(), id, *c, &err)) put(std::move(c));
+    }
+    std::mt19937 rnd(7);
+    for (int n = 0; n < places; ++n) {
+        const float x = from[0].p[0] + float(int(rnd() % 6000) - 3000), y = from[0].p[1] + float(int(rnd() % 6000) - 3000);
+        for (const auto& c : cells)
+            if (c->hasLand && c->x == cellCoord(x) && c->y == cellCoord(y) && c->lodLevel == 0) {
+                float z = c->terrain.heightAt(x, y), g;  // encima de lo que haya hasta tres metros
+                if (c->collision.groundHeight(x, y, z + 200, z - 50, g)) z = std::max(z, g);
+                from.push_back({{x, y, z + 120}});
+                break;
+            }
+    }
+    std::printf("%zu celdas y bloques, %zu sitios; preparar lo que tapa, %.0f ms en total\n", cells.size(), from.size(), prep);
+    // Lo que se pinta: colocaciones de cada celda y cuadrantes de terreno
+    struct Item { int cell, placement, quad; };
+    std::vector<Item> items;
+    for (size_t c = 0; c < cells.size(); ++c) {
+        if (cells[c]->hasLand) for (int q = 0; q < 4; ++q) items.push_back({int(c), -1, q});
+        for (size_t p = 0; p < cells[c]->scene.placements.size(); ++p)
+            if (int(p) != cells[c]->terrainPlacement) items.push_back({int(c), int(p), -1});
+    }
+    struct Result { int calls = 0, kept = 0, wrong = 0, wrongPx = 0, tris = 0; double ms = 0, land = 0, raster = 0; long before = 0, after = 0, screen = 0; std::string lost; };
+    std::vector<Result> all(from.size() * 4);
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+        std::vector<Occluders> mine = sets;
+        Occlusion oc;
+        Raster R;
+        std::vector<std::vector<uint32_t>> land(cells.size(), std::vector<uint32_t>(4));
+        std::vector<int> px(items.size());
+        std::vector<char> in(items.size()), gone(items.size());
+        for (size_t at; (at = next++) < all.size();) {
+            const float* eye = from[at / 4].p;
+            Result& res = all[at];
+            float vp[16];
+            camera(eye, (float(at % 4) * 90 + 13.7f) / 57.2958f, vp, 175000);
+            const Frustum fr(vp);
+            double part[2] = {0, 0};
+            oc = Occlusion();
+            for (auto& s : mine) s.seen.clear();
+            for (auto& l : land) std::fill(l.begin(), l.end(), 0u);
+            auto once = [&] {
+                const auto t0 = std::chrono::steady_clock::now();
+                oc.start(vp, eye, most);
+                for (size_t c = 0; c < cells.size(); ++c) oc.add(mine[c], cells[c]->scene);
+                const auto t1 = std::chrono::steady_clock::now();
+                oc.finish([](const Occluders&, int) { return true; });
+                const auto t2 = std::chrono::steady_clock::now();
+                part[0] = std::chrono::duration<double, std::milli>(t1 - t0).count(), part[1] = std::chrono::duration<double, std::milli>(t2 - t1).count();
+                for (size_t i = 0; i < items.size(); ++i) {
+                    const Item& it = items[i];
+                    const ExteriorCell& c = *cells[size_t(it.cell)];
+                    if (it.quad >= 0) {
+                        float lo[3], hi[3];
+                        terrainBox(c.terrain, it.quad, lo, hi);
+                        const float mid[3] = {(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2};
+                        in[i] = fr.sphere(mid, std::hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2);
+                        gone[i] = in[i] && oc.hidesBox(land[size_t(it.cell)][size_t(it.quad)], lo, hi);
+                        continue;
+                    }
+                    const Placement& p = c.scene.placements[size_t(it.placement)];
+                    const float d2 = (p.center[0] - eye[0]) * (p.center[0] - eye[0]) + (p.center[1] - eye[1]) * (p.center[1] - eye[1]) + (p.center[2] - eye[2]) * (p.center[2] - eye[2]);
+                    in[i] = !p.hidden && !(p.radius < 64 && d2 > 6000.0f * 6000.0f) && (p.radius <= 0 || fr.sphere(p.center, p.radius));
+                    gone[i] = in[i] && oc.hides(mine[size_t(it.cell)], c.scene, it.placement, false);
+                }
+            };
+            for (uint32_t k = 0; k + 1 < Occlusion::kKeep; ++k) once();
+            const auto t = std::chrono::steady_clock::now();
+            once();
+            res.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+            res.tris = oc.triangles(), res.land = part[0], res.raster = part[1];
+            // which: 0 lo que escribe profundidad y tapa (celdas enteras, sin recorte), 1 lo demás, 2 todo lo opaco
+            auto paint = [&](size_t i, int which) {
+                const Item& it = items[i];
+                const ExteriorCell& c = *cells[size_t(it.cell)];
+                if (it.quad >= 0) {
+                    if (which == 1) return;
+                    const int c0 = it.quad & 1 ? 16 : 0, r0 = it.quad & 2 ? 16 : 0;
+                    for (int r = r0; r < r0 + 16; ++r)
+                        for (int k = c0; k < c0 + 16; ++k) {
+                            float v[4][4];
+                            for (int n = 0; n < 4; ++n) {
+                                const int gx = k + (n & 1), gy = r + (n >> 1);
+                                const float q[3] = {c.terrain.originX() + float(gx) * kLandSpacing, c.terrain.originY() + float(gy) * kLandSpacing, c.terrain.heights[gy * kLandSide + gx]};
+                                for (int row = 0; row < 4; ++row) v[n][row] = vp[row] * q[0] + vp[4 + row] * q[1] + vp[8 + row] * q[2] + vp[12 + row];
+                            }
+                            float a[3][4], b[3][4];
+                            std::memcpy(a[0], v[0], 16), std::memcpy(a[1], v[1], 16), std::memcpy(a[2], v[3], 16);
+                            std::memcpy(b[0], v[0], 16), std::memcpy(b[1], v[3], 16), std::memcpy(b[2], v[2], 16);
+                            R.tri(a, int(i), false), R.tri(b, int(i), false);
+                        }
+                    return;
+                }
+                const bool lod = c.lodLevel > 0;
+                const Placement& p = c.scene.placements[size_t(it.placement)];
+                float mvp[16];
+                for (int col = 0; col < 4; ++col)
+                    for (int row = 0; row < 4; ++row) {
+                        mvp[col * 4 + row] = 0;
+                        for (int k = 0; k < 4; ++k) mvp[col * 4 + row] += vp[k * 4 + row] * p.m[col * 4 + k];
+                    }
+                const int hole = c.kind == ExteriorKind::LodTerrain ? kTerrain : kObjects;
+                for (const NifShape& s : c.scene.models[size_t(p.model)].shapes) {
+                    if (s.startsHidden || isWaterShape(s)) continue;
+                    const bool blend = s.alphaBlend && (!s.alphaTest || s.unlit);
+                    if (which == 2 ? blend : (lod || s.alphaBlend || s.alphaTest) != (which == 1)) continue;
+                    for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
+                        float v[3][4];
+                        int inside = 0;
+                        for (int k = 0; k < 3; ++k) {
+                            const float* q = &s.positions[size_t(s.indices[t + size_t(k)]) * 3];
+                            for (int row = 0; row < 4; ++row) v[k][row] = mvp[row] * q[0] + mvp[4 + row] * q[1] + mvp[8 + row] * q[2] + mvp[12 + row];
+                            if (lod) inside += std::abs(cellCoord(p.m[12] + p.m[0] * q[0] + p.m[4] * q[1] + p.m[8] * q[2]) - cx) <= hole &&
+                                               std::abs(cellCoord(p.m[13] + p.m[1] * q[0] + p.m[5] * q[1] + p.m[9] * q[2]) - cy) <= hole;
+                        }
+                        if (inside < 3) R.tri(v, int(i), s.doubleSided || s.alphaBlend);
+                    }
+                }
+            };
+            auto callsOf = [&](size_t i) {
+                const Item& it = items[i];
+                return it.quad >= 0 ? 1 : int(cells[size_t(it.cell)]->scene.models[size_t(cells[size_t(it.cell)]->scene.placements[size_t(it.placement)].model)].shapes.size());
+            };
+            R.clear();
+            std::fill(px.begin(), px.end(), 0);
+            for (int pass = 0; pass < 2; ++pass) {
+                R.touched = pass ? &px : nullptr;
+                for (size_t i = 0; i < items.size(); ++i)
+                    if (in[i]) paint(i, pass);
+            }
+            R.touched = nullptr;
+            for (int w : R.id)
+                if (w >= 0) ++px[size_t(w)];
+            for (size_t i = 0; i < items.size(); ++i) {
+                if (!in[i]) continue;
+                res.calls += callsOf(i);
+                if (!gone[i]) { res.kept += callsOf(i); continue; }
+                if (!px[i]) continue;
+                ++res.wrong, res.wrongPx = std::max(res.wrongPx, px[i]);
+                const Item& it = items[i];
+                const ExteriorCell& c = *cells[size_t(it.cell)];
+                char b[200];
+                if (it.quad >= 0) std::snprintf(b, sizeof(b), "    terreno %d,%d cuadrante %d, %d píxeles\n", c.x, c.y, it.quad, px[i]);
+                else std::snprintf(b, sizeof(b), "    %08X %s, %d píxeles\n", c.scene.placements[size_t(it.placement)].refId, c.scene.modelKeys[size_t(c.scene.placements[size_t(it.placement)].model)].c_str(), px[i]);
+                res.lost += b;
+            }
+            // Píxeles pintados, con los dos órdenes
+            R.clear(), R.passed = 0;
+            for (int land2 = 1; land2 >= 0; --land2)
+                for (size_t i = 0; i < items.size(); ++i)
+                    if (in[i] && (items[i].quad >= 0) == (land2 == 1)) paint(i, 2);
+            res.before = R.passed + long(kN) * kN;  // el cielo entero, primero
+            std::vector<std::pair<float, size_t>> order;
+            for (size_t i = 0; i < items.size(); ++i) {
+                if (!in[i] || gone[i]) continue;
+                const ExteriorCell& c = *cells[size_t(items[i].cell)];
+                float lo[3], hi[3], d = 0;
+                if (items[i].quad >= 0) {
+                    terrainBox(c.terrain, items[i].quad, lo, hi);
+                    for (int k = 0; k < 3; ++k) d += std::pow((lo[k] + hi[k]) / 2 - eye[k], 2.0f);
+                } else {
+                    const Placement& p = c.scene.placements[size_t(items[i].placement)];
+                    for (int k = 0; k < 3; ++k) d += std::pow(p.center[k] - eye[k], 2.0f);
+                    d = std::pow(std::max(0.0f, std::sqrt(d) - p.radius), 2.0f);
+                }
+                order.push_back({d + (c.lodLevel ? 2e12f : items[i].quad >= 0 ? 1e12f : 0.0f), i});
+            }
+            std::sort(order.begin(), order.end());
+            R.clear(), R.passed = 0;
+            for (const auto& o : order) paint(o.second, 2);
+            res.after = R.passed;
+            for (int w : R.id) res.screen += w >= 0;
+            res.after += long(kN) * kN - res.screen;  // el cielo, solo donde no hay nada
+        }
+    };
+    std::vector<std::thread> pool;
+    for (unsigned i = 0; i < std::max(2u, std::thread::hardware_concurrency() / 2); ++i) pool.emplace_back(work);
+    for (std::thread& th : pool) th.join();
+    Result sum;
+    double worst = 0;
+    for (size_t i = 0; i < all.size(); ++i) {
+        const Result& r = all[i];
+        if (i / 4 < 4) std::printf("  (%.0f, %.0f, %.0f) a %3d: %5d órdenes -> %5d, %5d triángulos que tapan, %.2f ms, píxeles pintados %.2f -> %.2f por píxel\n", from[i / 4].p[0], from[i / 4].p[1], from[i / 4].p[2], int(i % 4) * 90, r.calls, r.kept, r.tris, r.ms, double(r.before) / kN / kN, double(r.after) / kN / kN);
+        if (r.wrong) std::printf("  MAL desde (%.0f, %.0f, %.0f) a %d grados, faltan %d:\n%s", from[i / 4].p[0], from[i / 4].p[1], from[i / 4].p[2], int(i % 4) * 90, r.wrong, r.lost.c_str());
+        sum.calls += r.calls, sum.kept += r.kept, sum.wrong += r.wrong, sum.ms += r.ms, sum.land += r.land, sum.raster += r.raster, sum.before += r.before, sum.after += r.after;
+        worst = std::max(worst, r.ms);
+    }
+    const double n = double(all.size());
+    std::printf("órdenes de pintado por ojo: media %.0f -> %.0f; %.2f ms de media (terreno %.2f, objetos %.2f) y %.2f el peor; píxeles pintados %.2f -> %.2f por píxel; %d quitados que se ven\n",
+                sum.calls / n, sum.kept / n, sum.ms / n, sum.land / n, sum.raster / n, worst, double(sum.before) / n / kN / kN, double(sum.after) / n / kN / kN, sum.wrong);
+    return sum.wrong ? 1 : 0;
 }

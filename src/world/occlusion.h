@@ -13,6 +13,30 @@
 
 namespace f3 {
 
+struct TerrainChunk;
+
+// Lo que tapa de una escena, y cuándo se vio cada cosa suya. Al aire libre cada celda llega aparte, con la suya. Se prepara
+// en el hilo de carga; lo demás, en el de pintar.
+struct Occluders {
+    struct Model {
+        std::vector<float> tris;  // xyz de los tres vértices, seguidos
+        std::vector<uint8_t> twoSided;
+        float lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
+        bool any = false;  // tiene formas (y por tanto caja)
+    };
+    std::vector<Model> models;
+    std::vector<float> land;     // el terreno, en el mundo: basto y siempre por debajo del de verdad
+    float landLo[3] = {0, 0, 0}, landHi[3] = {0, 0, 0};
+    std::vector<uint32_t> seen;  // por colocación: en qué llamada se vio
+    const void* owner = nullptr;  // de quien pone la escena
+    // minArea: los triángulos más pequeños no tapan casi nada. solids = false: solo las cajas (el LOD, que lleva huecos)
+    void build(const CellScene& scene, float minArea, bool solids = true);
+    void addLand(const TerrainChunk& t);
+};
+
+// Caja de un cuadrante del terreno (0 SO, 1 SE, 2 NO, 3 NE), sin el faldón
+void terrainBox(const TerrainChunk& t, int quad, float lo[3], float hi[3]);
+
 class Occlusion {
 public:
     static constexpr int kSize = 256;         // píxeles por lado
@@ -23,12 +47,20 @@ public:
     // Qué triángulos de cada modelo tapan. Al montar la celda (en el hilo de carga).
     void build(const CellScene& scene);
     void clear();
-    bool built() const { return !models_.empty(); }
+    bool built() const { return !own_.models.empty(); }
 
     // Empieza un ojo. vp: mundo -> recorte, en columnas. solid(i): la colocación i está como en su modelo (ni puerta
     // abierta, ni piezas que se mueven solas).
     void begin(const CellScene& scene, const float vp[16], const float eye[3], const std::function<bool(int)>& solid);
     void end() { on_ = false; }
+
+    // Lo mismo con varias escenas: start, add con cada una, finish, y luego hides
+    using Solid = std::function<bool(const Occluders&, int)>;
+    void start(const float vp[16], const float eye[3], int maxTriangles = kMaxTriangles);
+    void add(Occluders& s, const CellScene& scene);
+    void finish(const Solid& solid);
+    bool hides(Occluders& s, const CellScene& scene, int i, bool moves);
+    bool hidesBox(uint32_t& seen, const float lo[3], const float hi[3]);  // seen: lo guarda quien llama, empieza en 0
     bool on() const { return on_; }
 
     // Si la colocación i de la escena con la que se empezó está tapada. moves: se mueve por dentro; vale su esfera.
@@ -38,29 +70,29 @@ public:
     int triangles() const { return used_; }
 
 private:
-    struct Model {
-        std::vector<float> tris;  // xyz de los tres vértices, seguidos
-        std::vector<uint8_t> twoSided;
-        float lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
-        bool any = false;  // tiene formas (y por tanto caja)
-    };
     void triangle(const float (&v)[3][4], bool twoSided);
     void flat(const float* a, const float* b, const float* c, bool twoSided);
-    void finish();
+    void shrink();
     bool covered(const float (*corners)[3], int n) const;
     bool sphereCovered(const float center[3], float radius) const;
     bool unseen(uint32_t& last, bool now) const;
 
-    std::vector<Model> models_;
+    Occluders own_;  // la escena de begin()
     std::vector<float> raw_ = std::vector<float>(kSize * kSize);   // 1 / distancia; 0: nada
     std::vector<float> near_ = std::vector<float>(kSize * kSize);  // la más lejana de cada píxel y sus vecinos
     std::vector<float> tiles_ = std::vector<float>((kSize / 8) * (kSize / 8));
-    std::vector<std::pair<float, int>> order_;
+    struct Near {
+        float dist;
+        const Occluders* set;
+        const CellScene* scene;
+        int placement;
+    };
+    std::vector<Near> order_;
+    float eye_[3] = {0, 0, 0};
     float vp_[16] = {};
     bool on_ = false;
-    int used_ = 0;
+    int used_ = 0, most_ = kMaxTriangles;
     uint32_t call_ = kKeep + 1;               // cuántas veces se ha llamado a begin
-    std::vector<uint32_t> seen_;              // por colocación: en qué llamada se vio
     std::unordered_map<uint32_t, uint32_t> seenRefs_;
 };
 

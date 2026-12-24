@@ -2,6 +2,7 @@
 // poco, terreno con sus capas de textura, objetos, agua, colisiones y puertas. Va aparte de main.cpp para que
 // el resto del motor no dependa de esto: main.cpp solo llama a update(), draw(), move() y a las puertas.
 #pragma once
+#include <cmath>
 #include <GLES3/gl3.h>
 
 #include <atomic>
@@ -161,6 +162,7 @@ private:
         bool hair = false;  // pelo, cejas, barba: el núcleo escribe profundidad y los bordes se mezclan (kHairCore)
         GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;
         float alphaRef = -1;
+        bool solid() const { return !blend && !hair && alphaRef <= 0; }  // sin recorte: tapa entera
         bool unlit = false, doubleSided = false;
         float emissive[3] = {0, 0, 0};
         float matAlpha = 1;
@@ -171,7 +173,7 @@ private:
     struct Model {
         std::vector<Shape> shapes;
         int refs = 0;
-        bool hasBlend = false, hasOpaque = false, hasHair = false;
+        bool hasBlend = false, hasSolid = false, hasCut = false, hasHair = false;
     };
     struct Tex {
         GLuint id = 0;
@@ -212,7 +214,7 @@ private:
         int terrainLightCount = 0;
     };
     std::vector<std::pair<float, Cell*>> fxOrder_;
-    fxgl::Uniforms fxu_;
+    fxgl::Uniforms fxu_, fxs_;  // de objectProg_ y solidProg_
     double waterTime_ = 0;  // reloj de las olas (s)
     float animTime_ = 0;  // reloj de las animaciones de los personajes (s)
     // Pose de los personajes: a menos de ~43 m cada fotograma; hasta ~100 m, uno de cada 2; más lejos, uno de cada 8
@@ -255,7 +257,8 @@ private:
         size_t placement;
         const Model* model;
     };
-    std::vector<Blended> blended_, hairy_;
+    std::vector<std::pair<float, const Cell*>> ground_;  // terreno, de cerca a lejos
+    std::vector<Blended> blended_, hairy_, near_, lod_;  // near_ y lod_: lo opaco, de cerca a lejos
     void drawPointer();
     bool pointerOn_ = false;
     float ptrOrigin_[3] = {0, 0, 0}, ptrDir_[3] = {0, 0, 1}, ptrDist_ = 0;
@@ -297,7 +300,7 @@ private:
     std::set<std::string> claimed_;  // texturas ya decodificadas o en la GPU (las decide el hilo de carga)
 
     f3::CellScene light_;  // luz y niebla del exterior
-    GLuint terrainProg_ = 0, objectProg_ = 0;
+    GLuint terrainProg_ = 0, objectProg_ = 0, solidProg_ = 0;
     GLuint fallbackTex_ = 0;
     GLuint waterProg_ = 0;
     struct {
@@ -345,11 +348,16 @@ private:
         GLint vp, eye, ambient, sun, sunDir, fogColor, fog, origin, layers, base, layer[f3::kMaxLandLayers], grade, gradeOff,
             lightCount, lightPos, lightColor, lightRadius;
     } tu_{};
-    struct {
+    struct ObjectU {
         GLint vp, model, eye, ambient, sun, sunDir, fogColor, fog, tex, hasTex, unlit, alphaRef, alphaTop, matAlpha, emissive, glow, hasGlow,
             additive, tint, hole, holeBits, holeCell0, grade, gradeOff, skinned, bones, lightCount, lightPos, lightColor,
             lightRadius;
-    } ou_{};
+    } ou_{}, os_{};  // de objectProg_ y solidProg_
+    // Lo último que se le ha mandado a cada programa en este ojo, para no repetirlo. -2 y NAN: no se sabe
+    struct Sent {
+        int skinned = -2, hasTex = -2, unlit = -2, hasGlow = -2, additive = -2, lights = -2, hole = -2;
+        float alphaRef = NAN, matAlpha = NAN, emissive[3] = {NAN, NAN, NAN};
+    };
 };
 
 }  // namespace f3x

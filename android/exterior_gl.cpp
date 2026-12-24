@@ -202,17 +202,21 @@ uniform highp vec2 uHoleCell0;
 in highp vec2 vWorld;
 out vec4 oColor;
 void main() {
+//CUT
     if (vWorld.x > uHole.x && vWorld.y > uHole.y && vWorld.x < uHole.z && vWorld.y < uHole.w) discard;
     if (uHoleBits != 0) {
         highp ivec2 hc = ivec2(floor((vWorld - uHoleCell0) / 4096.0));
         if (hc.x >= 0 && hc.y >= 0 && hc.x < HOLE_SIDE && hc.y < HOLE_SIDE && ((uHoleBits >> (hc.y * HOLE_SIDE + hc.x)) & 1) != 0)
             discard;
     }
+//END
     vec4 c = uHasTex == 1 ? texture(uTex, vUv) : vec4(0.6, 0.6, 0.6, 1.0);  // sin textura: gris, como en los interiores
     if (uSurface == 1 && uHasTex == 0) c = vec4(1.0);  // las sombras pintadas solo llevan colores de vértice
     c *= (uSurface == 1 ? vec4(pow(vCol.rgb, vec3(2.2)), vCol.a) : vCol) * uTint;
     c.a *= uMatAlpha * vFall;
+//CUT
     if (c.a < uAlphaRef || (uAlphaTop > 0.0 && c.a >= uAlphaTop)) discard;
+//END
     if (uUnlit == 1) c.rgb *= uFxColor;
     if (uSurface == 1) c.a = fxAlpha(c.a, c.rgb, uAdditive == 1);
     vec3 emissive = uHasGlow == 1 ? uEmissive * texture(uGlow, vUv).rgb : uEmissive;
@@ -300,7 +304,7 @@ uniform vec3 uEye;
 out vec3 vDir;
 void main() {
     vDir = aPos;
-    gl_Position = uVp * vec4(uEye + aPos * 1000.0, 1.0);
+    gl_Position = (uVp * vec4(uEye + aPos * 1000.0, 1.0)).xyww;  // al fondo del todo: se pinta donde no hay nada
 })";
 
 const char* kSkyFs = R"(#version 300 es
@@ -395,7 +399,7 @@ out float vA;
 void main() {
     vUv = aUv + vec2(uScroll, 0.0);
     vA = aCol.a;
-    gl_Position = uVp * vec4(uEye + aPos * 2.0, 1.0);
+    gl_Position = (uVp * vec4(uEye + aPos * 2.0, 1.0)).xyww;  // al fondo, como el cielo
 })";
 
 const char* kCloudFs = R"(#version 300 es
@@ -472,6 +476,16 @@ bool ExteriorView::init() {
         glDeleteProgram(objectProg_);
         objectProg_ = link(fxgl::expand(kObjectVs, false), fxgl::expand(ofs.c_str(), false).c_str());
     }
+    // El mismo sin recorte, para lo que tapa entero: con un discard, aunque no se use, la GPU no puede apuntar la
+    // profundidad antes de calcular el color, y pinta lo que luego queda detrás
+    std::string solid = ofs;
+    for (size_t at; (at = solid.find("//CUT")) != std::string::npos;) solid.erase(at, solid.find("//END", at) + 5 - at);
+    solidProg_ = link(fxgl::expand(kObjectVs, linked), fxgl::expand(solid.c_str(), linked).c_str(), &linked);
+    if (!linked) {
+        XLOGE("exteriores: lo que tapa entero se pinta con el programa de lo recortado");
+        glDeleteProgram(solidProg_);
+        solidProg_ = objectProg_;
+    }
     std::string sfs = fxgl::expand(kSkyFs);
     sfs.replace(sfs.find("MOON_HALF"), 9, std::to_string(f3::kMoonHalf));
     skyProg_ = link(kSkyVs, sfs.c_str());
@@ -525,19 +539,24 @@ bool ExteriorView::init() {
         std::snprintf(n, sizeof(n), "uL%d", i);
         tu_.layer[i] = T(n);
     }
-    auto O = [&](const char* n) { return glGetUniformLocation(objectProg_, n); };
-    ou_.vp = O("uVp"); ou_.model = O("uModel"); ou_.eye = O("uEye"); ou_.ambient = O("uAmbient"); ou_.sun = O("uSun");
-    ou_.sunDir = O("uSunDir"); ou_.fogColor = O("uFogColor"); ou_.fog = O("uFog"); ou_.tex = O("uTex");
-    ou_.hasTex = O("uHasTex"); ou_.unlit = O("uUnlit"); ou_.alphaRef = O("uAlphaRef"); ou_.alphaTop = O("uAlphaTop"); ou_.matAlpha = O("uMatAlpha");
-    ou_.emissive = O("uEmissive"); ou_.glow = O("uGlow"); ou_.hasGlow = O("uHasGlow"); ou_.additive = O("uAdditive"); ou_.tint = O("uTint");
-    ou_.hole = O("uHole");
-    ou_.grade = O("uGrade"); ou_.gradeOff = O("uGradeOff");
-    ou_.skinned = O("uSkinned"); ou_.bones = O("uBones");
-    ou_.lightCount = O("uLightCount"); ou_.lightPos = O("uLightPos"); ou_.lightColor = O("uLightColor");
-    ou_.lightRadius = O("uLightRadius");
+    for (const bool whole : {false, true}) {
+    const GLuint prog = whole ? solidProg_ : objectProg_;
+    ObjectU& ou = whole ? os_ : ou_;
+    auto O = [&](const char* n) { return glGetUniformLocation(prog, n); };
+    ou.vp = O("uVp"); ou.model = O("uModel"); ou.eye = O("uEye"); ou.ambient = O("uAmbient"); ou.sun = O("uSun");
+    ou.sunDir = O("uSunDir"); ou.fogColor = O("uFogColor"); ou.fog = O("uFog"); ou.tex = O("uTex");
+    ou.hasTex = O("uHasTex"); ou.unlit = O("uUnlit"); ou.alphaRef = O("uAlphaRef"); ou.alphaTop = O("uAlphaTop"); ou.matAlpha = O("uMatAlpha");
+    ou.emissive = O("uEmissive"); ou.glow = O("uGlow"); ou.hasGlow = O("uHasGlow"); ou.additive = O("uAdditive"); ou.tint = O("uTint");
+    ou.hole = O("uHole");
+    ou.grade = O("uGrade"); ou.gradeOff = O("uGradeOff");
+    ou.skinned = O("uSkinned"); ou.bones = O("uBones");
+    ou.lightCount = O("uLightCount"); ou.lightPos = O("uLightPos"); ou.lightColor = O("uLightColor");
+    ou.lightRadius = O("uLightRadius");
+    ou.holeBits = O("uHoleBits");
+    ou.holeCell0 = O("uHoleCell0");
+    }
     fxu_.find(objectProg_);
-    ou_.holeBits = O("uHoleBits");
-    ou_.holeCell0 = O("uHoleCell0");
+    fxs_.find(solidProg_);
 
     // Textura de reserva (tierra parda) para el suelo sin textura
     const uint8_t px[4] = {120, 104, 84, 255};
@@ -1021,7 +1040,7 @@ bool ExteriorView::uploadCell(Cell& c) {
                 g.doubleSided = s.doubleSided || (s.alphaBlend && !s.hair);  // el pelo trae sus dos caras hechas
                 std::memcpy(g.emissive, s.emissive, sizeof(g.emissive));
                 g.matAlpha = s.materialAlpha;
-                (g.hair ? m.hasHair : g.blend ? m.hasBlend : m.hasOpaque) = true;
+                (g.hair ? m.hasHair : g.blend ? m.hasBlend : g.solid() ? m.hasSolid : m.hasCut) = true;
                 g.shape = int(si);
                 m.shapes.push_back(g);
             }
@@ -1293,88 +1312,122 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glFrontFace(GL_CCW);
     glCullFace(GL_BACK);
     glEnable(GL_CULL_FACE);
-
-    // Cielo y nubes, sin profundidad: todo lo demás se pinta encima
-    drawSky(vp, eye);
-    glEnable(GL_DEPTH_TEST);
-    glEnable(GL_CULL_FACE);
     const f3::SkyState& sky = sky_.state();
 
-    // Terreno
-    glUseProgram(terrainProg_);
-    glUniformMatrix4fv(tu_.vp, 1, GL_FALSE, vp);
-    glUniform3fv(tu_.eye, 1, eye);
-    glUniform3fv(tu_.ambient, 1, sky.ambientG);
-    glUniform3fv(tu_.sun, 1, sky.sunlightG);
-    glUniform3fv(tu_.sunDir, 1, sky.sunDir);
-    glUniform3fv(tu_.fogColor, 1, sky.fogColor);
-    glUniform3f(tu_.fog, sky.fogNear, sky.fogFar, sky.fogPower);
-    glUniform4fv(tu_.grade, 1, sky.grade); glUniform1f(tu_.gradeOff, sky.gradeOff);
-    glUniform1i(tu_.base, 0);
-    for (int i = 0; i < f3::kMaxLandLayers; ++i) glUniform1i(tu_.layer[i], 1 + i);
-    for (const auto& [k, c] : cells_) {
-        if (!c.terrainUp || !c.tVao) continue;
-        const f3::TerrainChunk& t = c.data->terrain;
-        float half = f3::kExteriorCellSize / 2, hz = (t.maxZ - t.minZ) / 2;
-        float center[3] = {t.originX() + half, t.originY() + half, (t.minZ + t.maxZ) / 2};
-        if (!fr.sphere(center, std::sqrt(2 * half * half + hz * hz))) continue;
-        glUniform2f(tu_.origin, t.originX(), t.originY());
-        setLights(tu_.lightCount, tu_.lightPos, tu_.lightColor, tu_.lightRadius, c.data->scene, c.terrainLights,
-                  c.terrainLightCount, center, std::sqrt(2 * half * half + hz * hz));
-        glBindVertexArray(c.tVao);
-        for (int q = 0; q < 4; ++q) {
-            for (int u = 0; u <= c.quadLayers[q]; ++u) {
-                glActiveTexture(GLenum(GL_TEXTURE0 + u));
-                glBindTexture(GL_TEXTURE_2D, c.quadTex[q][u] ? c.quadTex[q][u] : fallbackTex_);
-            }
-            glUniform1i(tu_.layers, c.quadLayers[q]);
-            glDrawElements(GL_TRIANGLES, c.quadCount[q], GL_UNSIGNED_SHORT, (void*)(size_t(c.quadFirst[q]) * 2));
-            ++drawCalls_;
+    // Orden: de cerca a lejos, para que la GPU descarte lo que ya queda detrás. Lo que tapa entero, el terreno, lo
+    // recortado (rejillas, hojas), el LOD y el cielo; encima, lo que se mezcla con lo de detrás.
+    auto drawTerrain = [&] {
+        // Terreno
+        glUseProgram(terrainProg_);
+        glUniformMatrix4fv(tu_.vp, 1, GL_FALSE, vp);
+        glUniform3fv(tu_.eye, 1, eye);
+        glUniform3fv(tu_.ambient, 1, sky.ambientG);
+        glUniform3fv(tu_.sun, 1, sky.sunlightG);
+        glUniform3fv(tu_.sunDir, 1, sky.sunDir);
+        glUniform3fv(tu_.fogColor, 1, sky.fogColor);
+        glUniform3f(tu_.fog, sky.fogNear, sky.fogFar, sky.fogPower);
+        glUniform4fv(tu_.grade, 1, sky.grade); glUniform1f(tu_.gradeOff, sky.gradeOff);
+        glUniform1i(tu_.base, 0);
+        for (int i = 0; i < f3::kMaxLandLayers; ++i) glUniform1i(tu_.layer[i], 1 + i);
+        const float half = f3::kExteriorCellSize / 2;
+        ground_.clear();
+        for (const auto& [k, c] : cells_) {
+            if (!c.terrainUp || !c.tVao) continue;
+            const float dx = c.data->terrain.originX() + half - eye[0], dy = c.data->terrain.originY() + half - eye[1];
+            ground_.push_back({dx * dx + dy * dy, &c});
         }
-    }
-    glActiveTexture(GL_TEXTURE0);
+        std::sort(ground_.begin(), ground_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (const auto& [far, cell] : ground_) {
+            const Cell& c = *cell;
+            const f3::TerrainChunk& t = c.data->terrain;
+            float hz = (t.maxZ - t.minZ) / 2;
+            float center[3] = {t.originX() + half, t.originY() + half, (t.minZ + t.maxZ) / 2};
+            if (!fr.sphere(center, std::sqrt(2 * half * half + hz * hz))) continue;
+            glUniform2f(tu_.origin, t.originX(), t.originY());
+            setLights(tu_.lightCount, tu_.lightPos, tu_.lightColor, tu_.lightRadius, c.data->scene, c.terrainLights,
+                      c.terrainLightCount, center, std::sqrt(2 * half * half + hz * hz));
+            glBindVertexArray(c.tVao);
+            const int first = (eye[0] > center[0] ? 1 : 0) | (eye[1] > center[1] ? 2 : 0);  // el cuadrante más cercano
+            for (int i = 0; i < 4; ++i) {
+                const int q = first ^ i;
+                for (int u = 0; u <= c.quadLayers[q]; ++u) {
+                    glActiveTexture(GLenum(GL_TEXTURE0 + u));
+                    glBindTexture(GL_TEXTURE_2D, c.quadTex[q][u] ? c.quadTex[q][u] : fallbackTex_);
+                }
+                glUniform1i(tu_.layers, c.quadLayers[q]);
+                glDrawElements(GL_TRIANGLES, c.quadCount[q], GL_UNSIGNED_SHORT, (void*)(size_t(c.quadFirst[q]) * 2));
+                ++drawCalls_;
+            }
+        }
+        glActiveTexture(GL_TEXTURE0);
+    };
 
     // Objetos: opacos, luego transparentes y agua
-    glUseProgram(objectProg_);
-    glUniformMatrix4fv(ou_.vp, 1, GL_FALSE, vp);
-    glUniform3fv(ou_.eye, 1, eye);
-    glUniform3fv(ou_.ambient, 1, sky.ambientG);
-    glUniform3fv(ou_.sun, 1, sky.sunlightG);
-    glUniform3fv(ou_.sunDir, 1, sky.sunDir);
-    glUniform3fv(ou_.fogColor, 1, sky.fogColor);
-    glUniform3f(ou_.fog, sky.fogNear, sky.fogFar, sky.fogPower);
-    glUniform4fv(ou_.grade, 1, sky.grade); glUniform1f(ou_.gradeOff, sky.gradeOff);
-    glUniform1i(ou_.tex, 0);
-    glUniform1i(ou_.glow, 1);
-    glUniform4f(ou_.tint, 1, 1, 1, 1);
+    Sent sentCut, sentSolid;
+    const ObjectU* ou = &ou_;
+    Sent* sent = &sentCut;
+    fxgl::Uniforms* fx = &fxu_;
+    GLuint lastTex = 0, lastGlow = 0, lastVao = 0;
+    int lastCull = -1;
+    auto forget = [&] { lastTex = lastGlow = lastVao = 0, lastCull = -1; };  // otro ha tocado el estado de OpenGL
+    auto use = [&](bool solid) {
+        solid = solid && solidProg_ != objectProg_;
+        glUseProgram(solid ? solidProg_ : objectProg_);
+        ou = solid ? &os_ : &ou_, sent = solid ? &sentSolid : &sentCut, fx = solid ? &fxs_ : &fxu_;
+        glActiveTexture(GL_TEXTURE0);
+        forget();
+    };
+    auto start = [&](bool solid) {  // lo que vale para todo el ojo
+        use(solid);
+        glUniformMatrix4fv(ou->vp, 1, GL_FALSE, vp);
+        glUniform3fv(ou->eye, 1, eye);
+        glUniform3fv(ou->ambient, 1, sky.ambientG);
+        glUniform3fv(ou->sun, 1, sky.sunlightG);
+        glUniform3fv(ou->sunDir, 1, sky.sunDir);
+        glUniform3fv(ou->fogColor, 1, sky.fogColor);
+        glUniform3f(ou->fog, sky.fogNear, sky.fogFar, sky.fogPower);
+        glUniform4fv(ou->grade, 1, sky.grade); glUniform1f(ou->gradeOff, sky.gradeOff);
+        glUniform1i(ou->tex, 0);
+        glUniform1i(ou->glow, 1);
+        glUniform4f(ou->tint, 1, 1, 1, 1);
+        glUniform2f(ou->holeCell0, float(centerX_ - kObjectRadius) * f3::kExteriorCellSize,
+                    float(centerY_ - kObjectRadius) * f3::kExteriorCellSize);
+    };
+    auto put = [](GLint at, int& last, int v) {
+        if (last != v) glUniform1i(at, last = v);
+    };
+    auto putf = [](GLint at, float& last, float v) {
+        if (last != v) glUniform1f(at, last = v);  // NAN: siempre distinto
+    };
     const float noHole[4] = {1, 1, 0, 0};
     auto setHole = [&](f3::ExteriorKind kind) {
-        glUniform4fv(ou_.hole, 1, kind == f3::ExteriorKind::LodTerrain ? holeTerrain_ : noHole);
-        glUniform1i(ou_.holeBits, kind == f3::ExteriorKind::LodObjects ? int(holeBits_) : 0);
+        if (sent->hole == int(kind)) return;
+        sent->hole = int(kind);
+        glUniform4fv(ou->hole, 1, kind == f3::ExteriorKind::LodTerrain ? holeTerrain_ : noHole);
+        glUniform1i(ou->holeBits, kind == f3::ExteriorKind::LodObjects ? int(holeBits_) : 0);
     };
-    glUniform2f(ou_.holeCell0, float(centerX_ - kObjectRadius) * f3::kExteriorCellSize,
-                float(centerY_ - kObjectRadius) * f3::kExteriorCellSize);
     // deltas: puerta animada (una transformación por forma, encima de la de la colocación)
     // pals: paletas de huesos de la colocación (personajes), por forma
-    enum Pass { kOpaque, kCore, kEdge, kBlend };  // como drawScene (main.cpp): el pelo, núcleo y bordes
+    enum Pass { kSolid, kCut, kLod, kCore, kEdge, kBlend };  // como drawScene (main.cpp): el pelo, núcleo y bordes
     auto drawShapes = [&](const Model& m, Pass pass, const float* placeM = nullptr,
                           const std::vector<f3::NifXform>* deltas = nullptr,
                           const std::vector<std::vector<float>>* pals = nullptr,
                           const std::vector<f3::FxShapeState>* states = nullptr) {
+        bool displaced = false;
         for (const Shape& g : m.shapes) {
             const bool hairPass = pass == kCore || pass == kEdge;
-            if (g.hair ? !hairPass : pass != (g.blend ? kBlend : kOpaque)) continue;
+            if (g.hair ? !hairPass : g.blend ? pass != kBlend : pass != kLod && pass != (g.solid() ? kSolid : kCut)) continue;
             const f3::FxShapeState* st = states && g.shape >= 0 && size_t(g.shape) < states->size() ? &(*states)[size_t(g.shape)] : nullptr;
             if (st && st->hidden) continue;
-            fxu_.set(g.fx, st);
+            fx->set(g.fx, st);
             if (g.skinned) {
                 const std::vector<float>* rows =
                     pals && g.shape >= 0 && size_t(g.shape) < pals->size() ? &(*pals)[size_t(g.shape)] : nullptr;
                 if (!rows || rows->empty()) continue;  // aún sin pose: no se pinta en espacio de la malla
-                glUniform1i(ou_.skinned, 1);
-                glUniform4fv(ou_.bones, GLsizei(rows->size() / 4), rows->data());
+                put(ou->skinned, sent->skinned, 1);
+                glUniform4fv(ou->bones, GLsizei(rows->size() / 4), rows->data());
             } else {
-                glUniform1i(ou_.skinned, 0);
+                put(ou->skinned, sent->skinned, 0);
             }
             const f3::NifXform* delta = deltas && placeM && g.shape >= 0 && size_t(g.shape) < deltas->size() ? &(*deltas)[size_t(g.shape)]
                                         : st && st->moved && placeM ? &st->delta : nullptr;
@@ -1391,36 +1444,46 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
                         for (int k = 0; k < 4; ++k) v += placeM[k * 4 + r] * dm[c * 4 + k];
                         pm[c * 4 + r] = v;
                     }
-                glUniformMatrix4fv(ou_.model, 1, GL_FALSE, pm);
+                glUniformMatrix4fv(ou->model, 1, GL_FALSE, pm);
+                displaced = true;
+            } else if (displaced) {  // la pieza anterior se movía; esta va en su sitio
+                glUniformMatrix4fv(ou->model, 1, GL_FALSE, placeM);
+                displaced = false;
             }
-            glUniform1i(ou_.hasTex, g.tex ? 1 : 0);
-            glUniform1i(ou_.unlit, g.unlit ? 1 : 0);
-            glUniform1f(ou_.alphaRef, pass == kCore ? std::max(g.alphaRef, f3::kHairCore) : hairPass ? std::max(g.alphaRef, 0.004f) : g.alphaRef);
-            glUniform1f(ou_.matAlpha, st ? st->alpha : g.matAlpha);
-            glUniform3fv(ou_.emissive, 1, st && st->colored ? st->color : g.emissive);
-            glUniform1i(ou_.hasGlow, g.glow ? 1 : 0);
-            if (g.glow) {
+            put(ou->hasTex, sent->hasTex, g.tex ? 1 : 0);
+            put(ou->unlit, sent->unlit, g.unlit ? 1 : 0);
+            putf(ou->alphaRef, sent->alphaRef, pass == kCore ? std::max(g.alphaRef, f3::kHairCore) : hairPass ? std::max(g.alphaRef, 0.004f) : g.alphaRef);
+            putf(ou->matAlpha, sent->matAlpha, st ? st->alpha : g.matAlpha);
+            const float* light = st && st->colored ? st->color : g.emissive;
+            if (sent->emissive[0] != light[0] || sent->emissive[1] != light[1] || sent->emissive[2] != light[2]) {
+                std::memcpy(sent->emissive, light, sizeof(sent->emissive));
+                glUniform3fv(ou->emissive, 1, light);
+            }
+            put(ou->hasGlow, sent->hasGlow, g.glow ? 1 : 0);
+            if (g.glow && g.glow != lastGlow) {
                 glActiveTexture(GL_TEXTURE1);
-                glBindTexture(GL_TEXTURE_2D, g.glow);
+                glBindTexture(GL_TEXTURE_2D, lastGlow = g.glow);
                 glActiveTexture(GL_TEXTURE0);
             }
-            glUniform1i(ou_.additive, fxgl::blendKind(g.blend, g.dst));
-            if (g.doubleSided) glDisable(GL_CULL_FACE);
-            else glEnable(GL_CULL_FACE);
-            if (pass != kOpaque) glBlendFunc(g.src, g.dst);
-            glBindTexture(GL_TEXTURE_2D, g.tex);
-            glBindVertexArray(g.vao);
+            put(ou->additive, sent->additive, fxgl::blendKind(g.blend, g.dst));
+            if (lastCull != int(!g.doubleSided)) {
+                lastCull = !g.doubleSided;
+                if (g.doubleSided) glDisable(GL_CULL_FACE);
+                else glEnable(GL_CULL_FACE);
+            }
+            if (pass > kLod) glBlendFunc(g.src, g.dst);
+            if (g.tex && g.tex != lastTex) glBindTexture(GL_TEXTURE_2D, lastTex = g.tex);  // sin textura no se lee
+            if (g.vao != lastVao) glBindVertexArray(lastVao = g.vao);
             glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
             ++drawCalls_;
         }
     };
-    // Transparentes que se ven: se pintan después, de lejos a cerca, para que lo de detrás no tape lo de delante
-    blended_.clear();
-    hairy_.clear();
+    // Lo que se ve: lo opaco se pinta de cerca a lejos; lo transparente, después y al revés, para que lo de detrás no
+    // tape lo de delante
+    blended_.clear(), hairy_.clear(), near_.clear(), lod_.clear();
     for (const auto& [k, c] : cells_) {
         if (!c.uploaded || c.data->kind == f3::ExteriorKind::Terrain) continue;
         const f3::CellScene& sc = c.data->scene;
-        setHole(c.data->kind);
         for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
             const f3::Placement& p = sc.placements[pi];
             if (p.hidden || int(pi) == c.data->terrainPlacement) continue;
@@ -1432,35 +1495,48 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             if (p.radius > 0 && !fr.sphere(p.center, p.radius)) continue;
             if (m->hasBlend) blended_.push_back({d2, &c, pi, m});
             if (m->hasHair) hairy_.push_back({d2, &c, pi, m});
-            if (!m->hasOpaque) continue;
-            glUniformMatrix4fv(ou_.model, 1, GL_FALSE, p.m);
-            setLights(ou_.lightCount, ou_.lightPos, ou_.lightColor, ou_.lightRadius, sc, p.lights, p.lightCount,
-                      p.center, p.radius);
-            drawShapes(*m, kOpaque, p.m, c.doors.shapeDeltas(int(pi)), pi < c.palettes.size() ? &c.palettes[pi] : nullptr,
-                       c.fx.shapes(int(pi)));
+            if (m->hasSolid || m->hasCut)
+                (c.data->kind == f3::ExteriorKind::Objects ? near_ : lod_).push_back({std::max(0.0f, std::sqrt(d2) - p.radius), &c, pi, m});
         }
     }
+    auto closer = [](const Blended& a, const Blended& b) { return a.dist2 < b.dist2; };
+    std::sort(near_.begin(), near_.end(), closer);
+    std::sort(lod_.begin(), lod_.end(), closer);
     std::sort(blended_.begin(), blended_.end(), [](const Blended& a, const Blended& b) { return a.dist2 > b.dist2; });
-    auto drawLater = [&](const Blended& b, Pass pass) {
+    auto drawOne = [&](const Blended& b, Pass pass) {
         const f3::ExteriorKind kind = b.cell->data->kind;
         setHole(kind);
         const f3::Placement& bp = b.cell->data->scene.placements[b.placement];
         const float* pm = bp.m;
-        glUniformMatrix4fv(ou_.model, 1, GL_FALSE, pm);
-        setLights(ou_.lightCount, ou_.lightPos, ou_.lightColor, ou_.lightRadius, b.cell->data->scene, bp.lights, bp.lightCount,
-                  bp.center, bp.radius);
+        glUniformMatrix4fv(ou->model, 1, GL_FALSE, pm);
+        const bool dark = bp.lightCount <= 0 && (!flashes_ || flashes_->empty());
+        if (!dark || sent->lights != 0)
+            setLights(ou->lightCount, ou->lightPos, ou->lightColor, ou->lightRadius, b.cell->data->scene, bp.lights, bp.lightCount,
+                      bp.center, bp.radius);
+        sent->lights = dark ? 0 : -2;
         drawShapes(*b.model, pass, pm, b.cell->doors.shapeDeltas(int(b.placement)),
                    b.placement < b.cell->palettes.size() ? &b.cell->palettes[b.placement] : nullptr,
                    b.cell->fx.shapes(int(b.placement)));
     };
+    start(true);
+    for (const Blended& b : near_)
+        if (b.model->hasSolid) drawOne(b, kSolid);
+    drawTerrain();
+    start(false);
+    for (const Blended& b : near_)
+        if (b.model->hasCut) drawOne(b, kCut);
+    for (const Blended& b : lod_) drawOne(b, kLod);
+    drawSky(vp, eye);
+    use(false);
     glEnable(GL_BLEND);
-    for (const Blended& b : hairy_) drawLater(b, kCore);
+    for (const Blended& b : hairy_) drawOne(b, kCore);
     glDepthMask(GL_FALSE);
-    glUniform1f(ou_.alphaTop, f3::kHairCore);
-    for (const Blended& b : hairy_) drawLater(b, kEdge);
-    glUniform1f(ou_.alphaTop, 0);
+    glUniform1f(ou->alphaTop, f3::kHairCore);
+    for (const Blended& b : hairy_) drawOne(b, kEdge);
+    glUniform1f(ou->alphaTop, 0);
     drawWater(vp, eye, fr);  // antes que los demás transparentes, que casi siempre están por encima del agua
-    for (const Blended& b : blended_) drawLater(b, kBlend);
+    forget();
+    for (const Blended& b : blended_) drawOne(b, kBlend);
     fxu_.reset();
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
@@ -2252,7 +2328,8 @@ void ExteriorView::loadClouds() {
 void ExteriorView::drawSky(const float vp[16], const float eye[3]) {
     const f3::SkyState& st = sky_.state();
     const f3::ClimateDef& cl = sky_.climate();
-    glDisable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_FALSE);
     glDisable(GL_CULL_FACE);
     glUseProgram(skyProg_);
     glUniformMatrix4fv(su_.vp, 1, GL_FALSE, vp);
@@ -2324,6 +2401,8 @@ void ExteriorView::drawSky(const float vp[16], const float eye[3]) {
             }
         glDisable(GL_BLEND);
     }
+    glDepthMask(GL_TRUE);
+    glDepthFunc(GL_LESS);
     glBindVertexArray(0);
 }
 
