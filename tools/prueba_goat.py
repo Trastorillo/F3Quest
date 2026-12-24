@@ -18,6 +18,7 @@ EXAMEN = "usar 2B793; etapa CG03 60 90; etapa CG03 70 400; levantar; "
 SALE = "usar CG03MrBrotchREF; etapa CG03 80 200; andar 2B797 5; etapa CG03 100 60"
 FIN = HABLA + EXAMEN + SALE
 PASILLO = "andar 57AEB 20; esperar 8; "
+SALTA = "andar 4389,-8582 60; etapa CG03 45 90; esperar 6; andar 2B797 5; etapa CG03 100 60"
 CASOS = {
     "normal": FIN,
     "tarde": HABLA + "esperar 40; " + EXAMEN + SALE,
@@ -31,6 +32,19 @@ CASOS = {
     # Y con alguien sin sentido
     "tumba_paul": PASILLO + "noquear CG03PaulHannonREF; " + FIN,
     "tumba_brotch": PASILLO + "noquear CG03MrBrotchREF; " + FIN,
+    # Habilidades: otras tres, quitar y poner, DONE con una sola, y B, menú, X e Y, que no cierran
+    "habilidades": "habilidades repair,explosives,speech; cuando habilidades ddddddAdddAddddddddddddddAAABYXM; " + FIN,
+    "saltarselo": "habilidades sneak,barter,repair; cuando habilidades ddAdddAddddddddddddddAAABYXM; "
+                  "elige have to take; elige let me see the results; " + SALTA,
+    "que_lo_rellene": "cuando etapa:45 MdA.MdddA.YXB; elige have to take; elige bullshit; elige patients; " + SALTA,
+    # Pausa (M) y Pip-Boy (Y): lo que se pulsa en ellos no contesta la pregunta de detrás, y sin permiso no hay Pip-Boy
+    "pausa_sentado": "cuando sentado M.BY.XrdlB; cuando etapa:55 MdA; cuando etapa:60 MdA; " + FIN,
+    "pausa_preguntas": "cuando pregunta:1 MdA; cuando pregunta:2 YXB; cuando pregunta:4 MddAAM; cuando pregunta:6 MuuB; "
+                       "cuando pregunta:9 MdA; cuando pregunta:10 MA; " + FIN,
+    "pausa_entre": "cuando tras:1 MB; cuando tras:3 Y; cuando tras:5 MddAM; cuando tras:8 MdAY; " + FIN,
+    # Guardar y cargar desde la pausa
+    "carga_pregunta": "cuando pregunta:1 MdA; cuando pregunta:10 MdddA; " + FIN,
+    "carga_entre": "cuando tras:2 MdA; cuando tras:4 MdddA; cuando etapa:70 MdA.MdddA.Y.XrB; cuando etapa:80 MdA.MdddA.YXB; " + FIN,
 }
 
 

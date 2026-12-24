@@ -15,6 +15,10 @@
 //   elige <texto>             en los menús, el botón que lo contenga (se acumulan; "elige" solo: borra)
 //   opcion <n>                en los avisos con botones, siempre esa (-1: la primera)
 //   guardar <f> / cargar <f> / pipboy / fin
+//   habilidades <a,b,c>       las que se eligen al acabar ("small_guns"; sin él, las que vengan puestas)
+//   cuando <momento> <botones>   se apunta y se pulsan al llegar el momento: pregunta:N (la del examen, sin contestar),
+//                             tras:N (1 s después de contestarla), sentado, etapa:N (1 s después), habilidades.
+//                             Botones: M menú, Y, B, X, A, stick u d l r, '.' un segundo. La pausa guarda y carga de verdad
 #pragma once
 #include <functional>
 #include <memory>
@@ -23,8 +27,10 @@
 #include <vector>
 
 #include "world/cell.h"
+#include "world/character.h"
 #include "world/collision.h"
 #include "world/game_world.h"
+#include "world/menu_buttons.h"
 #include "world/navmesh.h"
 
 namespace f3 {
@@ -34,7 +40,9 @@ public:
     VrPlayer(const EsmFile& esm, const QuestDb& db, GameWorld& w, const std::string& steps);
     std::function<const CellScene*()> scene;
     std::function<CollisionWorld*()> collision;
-    std::function<bool()> systemMenu;  // Pip-Boy, editor de cara...
+    void setCharacter(CharacterSystem* c);  // sus menús (pausa, Pip-Boy, habilidades), con los botones
+    bool drives() const;  // el menú abierto lo lleva este jugador, y no se cierra solo
+    void checkSkills();   // al final: tres habilidades, y las pedidas
 
     // Lo que la vista recibe del mundo
     void moved(const float pos[3], float yaw);
@@ -59,6 +67,11 @@ private:
     void next() { ++at_, began_ = -1; }
     void step();
     void pressMenu();
+    void watch();        // los "cuando"
+    void pickSkills();
+    void buttons();      // pipboyUpdate y GameVr::update
+    void saves();
+    std::string menuId() const;
 
     const EsmFile& esm_;
     const QuestDb& db_;
@@ -89,6 +102,23 @@ private:
     std::vector<std::string> prefer_;
     std::set<std::string> chosen_;
     int option_ = -1;
+    CharacterSystem* cs_ = nullptr;
+    MenuButtons press_;
+    int selected_ = 0;
+    std::string shown_;   // el menú del mundo que se ve
+    struct When { std::string what, keys; int n = 0; bool done = false; float since = -1; };
+    std::vector<When> whens_;
+    std::string keys_;    // por pulsar
+    char key_ = 0;
+    float keyAt_ = 0;
+    bool acceptLatched_ = true;
+    int asked_ = 0;       // preguntas del examen vistas
+    std::string heldMenu_;  // la pregunta que había al empezar a pulsar botones, que tiene que seguir igual
+    int heldSelected_ = 0;
+    bool guard_ = false;
+    std::vector<std::string> want_;
+    std::vector<std::vector<uint8_t>> slots_;
+    bool saveAsked_ = false, loadAsked_ = false;
     struct Swing { int placement; float at; };
     std::vector<Swing> swings_;
 };

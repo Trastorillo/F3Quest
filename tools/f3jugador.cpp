@@ -270,9 +270,149 @@ void VrPlayer::step() {
         std::string why;
         if (!w_.loadGame(b, &why)) fail("no carga: " + why);
         next();
+    } else if (c == "habilidades") {
+        std::stringstream l(arg(1));
+        want_.clear();
+        for (std::string x; std::getline(l, x, ',');) std::replace(x.begin(), x.end(), '_', ' '), want_.push_back(low(x));
+        next();
+    } else if (c == "cuando") {
+        When w;
+        const size_t k = arg(1).find(':');
+        w.what = arg(1).substr(0, k);
+        if (k != std::string::npos) w.n = std::atoi(arg(1).c_str() + k + 1);
+        for (size_t i = 2; i < s.size(); ++i) w.keys += s[i];
+        whens_.push_back(w);
+        next();
     } else if (c == "pipboy") say(w_.openPipBoy() ? "abre el Pip-Boy" : "el Pip-Boy no se abre"), next();
     else if (c == "fin") over_ = true, next();
     else fail("paso desconocido " + c), next();
+}
+
+void VrPlayer::setCharacter(CharacterSystem* c) {
+    cs_ = c;
+    c->holdWorld = [this](const std::function<bool(std::function<void()>)>& open) { return w_.holdMenu(open); };
+    c->saves.save = [this](const std::string&) { saveAsked_ = true; };
+    c->saves.load = [this](const std::string&) { loadAsked_ = true; };
+    c->saves.list = [this] {
+        std::vector<std::pair<std::string, std::string>> l;
+        for (size_t i = slots_.size(); i-- > 0;) l.push_back({std::to_string(i), "SAVE " + std::to_string(i)});
+        return l;
+    };
+}
+
+bool VrPlayer::drives() const {
+    const auto k = cs_ ? cs_->menus().kind() : CharacterMenus::kNone;
+    return k == CharacterMenus::kTags || k == CharacterMenus::kPause || k == CharacterMenus::kPipBoy || k == CharacterMenus::kWait;
+}
+
+void VrPlayer::checkSkills() {
+    std::string all;
+    size_t good = 0;
+    const std::set<int> tags = cs_->player().tags();
+    for (int a : tags) {
+        const std::string n = cs_->statsDb().name(a);
+        all += " " + n + ",";
+        good += std::count(want_.begin(), want_.end(), low(n));
+    }
+    say("habilidades:" + all);
+    if (tags.size() != 3 || good != want_.size()) fail("no son las tres habilidades elegidas");
+}
+
+std::string VrPlayer::menuId() const {
+    if (!w_.menuOpen() || w_.menu().buttons.empty()) return "";
+    std::string s = w_.menu().title;
+    for (const std::string& b : w_.menu().buttons) s += "|" + b;
+    return s;
+}
+
+void VrPlayer::watch() {
+    const Quest* q = db_.questByEdid("CG03");
+    auto stage = [&](int n) { return q && w_.quests().stageDone(q->formId, uint16_t(n)); };
+    const std::string id = menuId();
+    if (id != shown_) {
+        shown_ = id;
+        selected_ = 0;
+        if (!id.empty()) {
+            press_.select = true;
+            if (w_.menu().title.rfind("G.O.A.T. Question", 0) == 0 && stage(60) && !stage(70)) ++asked_;
+        }
+    }
+    const bool sys = cs_->menus().open();
+    if (sys && cs_->menus().kind() == CharacterMenus::kPipBoy && !w_.hookMenuOpen()) {
+        fail("el Pip-Boy se abre sin que el juego deje, y el mundo sigue detrás");
+        cs_->closeMenu();
+    }
+    if (!keys_.empty() || key_) return;
+    if (guard_ && !sys) {
+        guard_ = false;
+        if (menuId() != heldMenu_) fail("al cerrar la pausa se ha contestado la pregunta de detrás");
+        else if (selected_ != heldSelected_) fail("el stick de la pausa ha movido la respuesta de detrás");
+    }
+    for (When& w : whens_) {
+        if (w.done) continue;
+        const bool asking = !id.empty() && !w_.hookMenuOpen();
+        bool now = false;
+        if (w.what == "pregunta") now = asking && asked_ == w.n;
+        else if (w.what == "tras") now = asked_ == w.n && !asking;
+        else if (w.what == "sentado") now = sitting_;
+        else if (w.what == "etapa") now = stage(w.n) && !sys;
+        else if (w.what == "habilidades") now = cs_->menus().kind() == CharacterMenus::kTags;
+        else return w.done = true, fail("no hay momento " + w.what);
+        if (!now) { w.since = -1; continue; }
+        if (w.since < 0) w.since = t_;
+        if (t_ - w.since < (w.what == "tras" || w.what == "etapa" ? 1 : 0.5f)) continue;
+        w.done = true;
+        keys_ = w.keys;
+        say("en " + w.what + " " + std::to_string(w.n) + " pulsa " + w.keys);
+        if (asking) guard_ = true, heldMenu_ = id, heldSelected_ = selected_;
+        return;
+    }
+}
+
+// Con el stick y A: primero quita las que sobran, luego pone las que faltan, y DONE
+void VrPlayer::pickSkills() {
+    const MenuScreen s = cs_->menus().screen();
+    size_t marked = 0;
+    for (const MenuLine& l : s.lines) marked += l.mark;
+    int go = int(s.lines.size()) - 1;
+    for (int pass = 0; pass < 2; ++pass)
+        for (size_t i = 0; i + 1 < s.lines.size() && go == int(s.lines.size()) - 1; ++i) {
+            const MenuLine& l = s.lines[i];
+            const bool asked = std::count(want_.begin(), want_.end(), low(l.text)) != 0;
+            if (pass == 0 ? l.mark && !want_.empty() && !asked : !l.mark && marked < 3 && (want_.empty() || asked)) go = int(i);
+        }
+    keys_ = s.selected < go ? "d" : s.selected > go ? "u" : "A";
+    if (keys_ == "A") say("SKILLS: A en " + s.lines[size_t(go)].text + (s.lines[size_t(go)].mark ? " (quita)" : ""));
+}
+
+// Cada pulsación dura un fotograma y se suelta 0,2 s
+void VrPlayer::buttons() {
+    const bool tags = cs_->menus().kind() == CharacterMenus::kTags;
+    if (key_) key_ = 0, keyAt_ = t_ + 0.2f;
+    else if (t_ >= keyAt_) {
+        if (keys_.empty() && tags && std::none_of(whens_.begin(), whens_.end(), [](const When& w) { return w.what == "habilidades" && !w.done; })) pickSkills();
+        if (!keys_.empty()) {
+            key_ = keys_[0];
+            keys_.erase(0, 1);
+            if (key_ == '.') key_ = 0, keyAt_ = t_ + 1;
+        }
+    }
+    if (key_ == 'A') a_ = true;
+}
+
+void VrPlayer::saves() {
+    if (loadAsked_) {
+        loadAsked_ = saveAsked_ = guard_ = false;
+        std::string why;
+        if (slots_.empty() || !w_.loadGame(slots_.back(), &why)) return fail("no carga: " + why);
+        say("partida cargada desde la pausa");
+        shown_.clear();
+        path_.clear();
+    } else if (saveAsked_ && w_.canSave()) {
+        saveAsked_ = false;
+        slots_.push_back(w_.saveGame());
+        say("partida guardada desde la pausa");
+    }
 }
 
 // Un segundo para leer, el stick hasta la opción y A
@@ -312,7 +452,8 @@ void VrPlayer::frame(float t, float dt) {
         else ++i;
     stick_[0] = stick_[1] = 0;
     a_ = false;
-    const bool sys = systemMenu && systemMenu(), menu = w_.menuOpen();
+    if (cs_) saves(), watch(), buttons();
+    const bool sys = cs_ && cs_->menus().open(), menu = w_.menuOpen();
     if (!sys && !menu) step();
     if (t_ < pushUntil_) stick_[0] = 0.7f, stick_[1] = 0.72f;
     if (t_ < mashUntil_ && (mash_ += dt) > 0.35f) a_ = true, mash_ = 0;
@@ -322,7 +463,7 @@ void VrPlayer::frame(float t, float dt) {
     else if (menu || sys) useTaken_ = true;
     else if (!useTaken_ && w_.skipDialogueLine()) useTaken_ = true, say("A pasa la frase");
     if (useTaken_) use = false;
-    if (menu) pressMenu();
+    if (menu && !sys && keys_.empty() && !key_ && !guard_) pressMenu();
     else menuSince_ = -1;
     bool move = !(menu || sys || (!w_.controlsEnabled() && w_.inCharGen()));
     const float mag = std::hypot(stick_[0], stick_[1]);
@@ -366,6 +507,32 @@ void VrPlayer::frame(float t, float dt) {
         say("A con " + (id ? w_.editorIdOf(id) + " (" + w_.useText(id) + ")" : std::string("nada delante")) + (ok ? "" : ": nada"));
     }
     useLatched_ = use;
+    if (cs_) {
+        // pipboyUpdate, en el mismo orden
+        CharacterMenus& m = cs_->menus();
+        if (key_ == 'B' && m.open()) m.input(MenuInput::Back);
+        if (key_ == 'X' && m.open()) m.input(MenuInput::NextTab);
+        if (key_ == 'Y') {
+            if (m.open()) m.input(MenuInput::Alt);
+            else if (cs_->pipBoyAvailable() && !askPipBoy(&w_)) cs_->open(GameMenu::kPipboy, 0, nullptr);
+        }
+        if (key_ == 'M') {
+            if (m.kind() == CharacterMenus::kPause) m.input(MenuInput::Back);
+            else say(cs_->openPauseMenu() ? "se abre la pausa" : "la pausa no se abre");
+        }
+        const float x = key_ == 'r' ? 1.0f : key_ == 'l' ? -1.0f : 0, y = key_ == 'u' ? 1.0f : key_ == 'd' ? -1.0f : 0;
+        if (m.open()) {
+            if (y != 0) m.input(y > 0 ? MenuInput::Up : MenuInput::Down);
+            if (x != 0) m.input(x > 0 ? MenuInput::Right : MenuInput::Left);
+            if (key_ == 'A' && !acceptLatched_) m.input(MenuInput::Accept);
+            acceptLatched_ = key_ == 'A';
+        } else acceptLatched_ = true;
+        // GameVr::update: el menú del mundo
+        const MenuButtons::Press p = press_.read(w_, x, y, a_);
+        const int n = int(w_.menu().buttons.size());
+        if (p.move && n) selected_ = (selected_ + (p.move > 0 ? 1 : n - 1)) % n;
+        if (p.accept) w_.pressButton(selected_);
+    }
     // GameVr::update
     head(h);
     w_.setPlayerPos(h, -yaw_);

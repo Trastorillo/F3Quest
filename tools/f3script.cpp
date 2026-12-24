@@ -1215,7 +1215,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             vr = std::make_unique<VrPlayer>(esm, db, world, vrSteps);
             vr->scene = [s = stage.get()] { return s->scene(); };
             vr->collision = [s = stage.get()] { return s->collision(); };
-            vr->systemMenu = [&] { return character.menus().open(); };
+            vr->setCharacter(&character);
             vr->down = [s = stage.get()](uint32_t r) {
                 for (const Combatant& c : s->combat.combatants())
                     if (c.ref == r) return c.state == Combatant::kDown || c.state == Combatant::kDead;
@@ -1566,7 +1566,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             }
             if (plugs) {
                 character.tick(step);
-                if (character.menus().open()) {
+                if (character.menus().open() && !(vr && vr->drives())) {
                     charMenuTime += step;
                     if (charMenuTime > 1.0f && pilotMenu(character, world, esm, view.t)) {
                         charMenuTime = 0;
@@ -1660,6 +1660,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             std::printf("\n");
         }
         if (stage && !vr) stage->report();
+        if (vr && db.questByEdid("CG04") && world.quests().stageDone(db.questByEdid("CG04")->formId, 0)) vr->checkSkills();
         if (vr) std::printf("jugador: %s, %d fallos\n", vr->done() ? "todos los pasos" : "SIN ACABAR los pasos", vr->failures());
         std::printf("al cabo de %.1f s:", view.t);
         for (const char* n : {"CG00", "CG01", "CG02", "CG03", "CG04", "CGTutorial"})
