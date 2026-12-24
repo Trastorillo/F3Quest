@@ -591,7 +591,8 @@ bool ExteriorView::init() {
         if (!std::strcmp(e, "GL_EXT_texture_compression_s3tc_srgb")) srgb = true;
     }
     s3tc_ = s3tc && srgb;
-    XLOGI("exterior: texturas DXT %s", s3tc_ ? "directas a la GPU" : "descomprimidas (la GPU no tiene S3TC sRGB)");
+    XLOGI("exterior: texturas DXT %s, filtrado anisótropo %.0fx", s3tc_ ? "directas a la GPU" : "descomprimidas (la GPU no tiene S3TC sRGB)",
+          double(fxgl::sharpen()));
 
     f3::exteriorDaylight(light_);
     sky_.setHour(12);  // sin clima aún: el mediodía fijo (el reloj de verdad empieza al abrir el mundo)
@@ -880,6 +881,7 @@ GLuint ExteriorView::acquireTex(const std::string& path, const f3::Image* img) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     }
+    if (t.id) fxgl::sharpen();
     textures_[path] = t;
     return t.id;
 }

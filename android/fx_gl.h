@@ -151,6 +151,25 @@ private:
     GLint uvU_ = -1, uvV_ = -1, falloff_ = -1, falls_ = -1, surface_ = -1, color_ = -1;
     bool changed_ = true;
 };
+// Filtrado anisótropo de la textura puesta en GL_TEXTURE_2D: el suelo y las paredes vistos de lado no se emborronan a
+// pocos metros. 4 es el tope que se pide: más, en las gafas, cuesta y casi no se nota. Devuelve el nivel (1: sin él)
+inline float sharpen() {
+    constexpr GLenum kMaxAnisotropy = 0x84FE, kTopAnisotropy = 0x84FF;  // GL_EXT_texture_filter_anisotropic
+    static const float level = [] {
+        GLint n = 0;
+        glGetIntegerv(GL_NUM_EXTENSIONS, &n);
+        for (GLint i = 0; i < n; ++i) {
+            const char* e = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, GLuint(i)));
+            if (!e || std::strcmp(e, "GL_EXT_texture_filter_anisotropic")) continue;
+            GLfloat top = 1;
+            glGetFloatv(kTopAnisotropy, &top);
+            return std::min(4.0f, top);
+        }
+        return 1.0f;
+    }();
+    if (level > 1) glTexParameterf(GL_TEXTURE_2D, kMaxAnisotropy, level);
+    return level;
+}
 // uAdditive: 1 suma luz, 2 multiplica lo de detrás (sombras pintadas)
 inline int blendKind(bool blend, GLenum dst) { return !blend ? 0 : dst == GL_ONE ? 1 : dst == GL_SRC_COLOR ? 2 : 0; }
 
