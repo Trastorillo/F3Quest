@@ -113,15 +113,23 @@ más trabajo, porque hay que mantenerlo al día.
 - **Privacidad:** en conexión directa cada uno ve la dirección IP del otro. Entre amigos parece asumible; se podría
   ofrecer «solo por retransmisor».
 
-**La invitación:** el anfitrión recibe un código de 6 letras y números, se lo dice al amigo por donde sea y el amigo lo
-escribe. Sin letras confundibles (0/O, 1/I) quedan 32 símbolos, o sea, unos mil millones de códigos. Caduca a los 10
-minutos, vale una vez y el servidor limita los intentos. No hay cuentas ni lista de amigos.
+**La invitación:** el anfitrión recibe un código de 6 letras, se lo dice al amigo por donde sea y el amigo lo escribe. Son
+solo letras porque el teclado que ya hay en el juego no tiene números. Sin la I y la O quedan 24, o sea, unos 190 millones
+de códigos. Caduca a los 10 minutos, vale una vez y el servidor limita los intentos. No hay cuentas ni lista de amigos.
 
 Las invitaciones propias de Meta exigen su Platform SDK y registrar la app con ellos. Es otro SDK cerrado: descartado.
 
-**Dónde se pone.** Para no inventar menús dentro del juego, lo más limpio es el **lanzador** (la pantalla de Android con
-Play y Update), que ya es nuestra y usa el teclado del sistema. Dentro del juego solo saldrían avisos con el estilo que ya
-existe («Your friend has joined»). Es decisión de Trasto.
+**Dónde se pone: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Fallout 3 no tiene nada parecido, así que
+la propuesta es añadir solo dos opciones a menús que ya existen, con su mismo aspecto y en inglés:
+
+- **Quien invita: menú de pausa.** Una línea más, `INVITE A FRIEND`, junto a `SAVE GAME` y `SETTINGS`. Al elegirla, sale el
+  código en un mensaje de los de siempre. Con un amigo dentro, la línea pasa a `END CO-OP`.
+- **Quien entra: menú de inicio.** Una opción más, `Join`, debajo de `Load`. Pide el código con el teclado que ya se usa
+  para el nombre del personaje y entra con su última partida.
+- **Avisos** con el estilo de los del juego: «Your friend has joined», «Connection lost».
+
+El teclado del nombre está hoy dentro de `android/game_vr.cpp` y sale con la partida en marcha: hay que sacarlo de ahí para
+usarlo desde el menú de inicio. El menú de pausa para el mundo, así que el código tiene que seguir valiendo al cerrarlo.
 
 ## 4. Diseño: el anfitrión manda
 
@@ -366,8 +374,8 @@ Cada fase se prueba y se para. `src/net/` sería una carpeta nueva.
 | Fase | Qué se consigue | Ficheros | Se da por buena si |
 |---|---|---|---|
 | **1. Verse** | Misma wifi, misma celda interior, sin partida. Cuerpo, cabeza, manos y movimiento del otro. Sin bibliotecas nuevas | Nuevos: `src/net/link.*`, `src/net/protocol.*`, `android/remote_player.*`, `tools/f3red.cpp`. Enganches: `android/main.cpp` (cuerpo), `src/world/player_body.*` (con cabeza), `SetupActivity.java`, `CMakeLists.txt`, `android/CMakeLists.txt` | Dos gafas 10 min en `Vault101d` sin cortes, a 72 fps y con movimiento suave |
-| **2. Entre dos casas** | Lo mismo por Internet, con código de sala, reconexión y comprobación de copias | `third_party/libdatachannel*`, `src/net/link_rtc.*`, `servidor/` (encuentro), lanzador, `AndroidManifest.xml`, `src/data/esm.*` (huella) | Dos casas, una vez en directo y otra obligando a retransmitir |
-| **3. En la partida del amigo** | Entrar en el mundo del anfitrión: personajes, puertas, objetos, voces, subtítulos, cambio de celda. El invitado mira y anda | `src/net/replica.*`, `src/world/game_world.*`, `savegame.*`, `world_sim.cpp`, `companions.cpp`, `android/game_vr.*`, `extra_refs.*`, `main.cpp` | Una hora por Megatón y el Yermo; la partida del anfitrión no lleva rastro del invitado |
+| **2. Entre dos casas** | Lo mismo por Internet, con código de sala, reconexión y comprobación de copias | `third_party/libdatachannel*`, `src/net/link_rtc.*`, `servidor/` (encuentro), `AndroidManifest.xml`, `src/data/esm.*` (huella) | Dos casas, una vez en directo y otra obligando a retransmitir |
+| **3. En la partida del amigo** | Entrar en el mundo del anfitrión: personajes, puertas, objetos, voces, subtítulos, cambio de celda. El invitado mira y anda | `src/net/replica.*`, `src/world/game_world.*`, `savegame.*`, `world_sim.cpp`, `companions.cpp`, `android/game_vr.*`, `extra_refs.*`, `main.cpp`; las dos opciones: `src/world/player_menus.cpp`, `android/title_menu_vr.*` | Una hora por Megatón y el Yermo; la partida del anfitrión no lleva rastro del invitado |
 | **4. Pelear juntos** | Armas, daño, muerte, botín y experiencia. Vuelta a casa con lo ganado | `src/world/combat*.cpp`, `detection.cpp`, `character*.cpp`, `world_player.cpp`, `savegame.cpp`, `android/combat_vr.*` | Limpiar un interior entre dos; cortar la red a mitad y no perder nada |
 | **5. Lo demás** | Voz propia, V.A.T.S. del invitado, sigilo, comerciar | `src/audio/mixer.*`, `android/audio_android.*`, `combat_vats.cpp`, `pipboy.*` | Según se decida |
 
@@ -376,6 +384,9 @@ partida. Uno abre la sala y el otro lo encuentra por la wifi; si el router no de
 dos gafas, `f3info` hace de amigo falso desde el PC: anda en círculo y mueve las manos. **Hacen falta dos Quest, cada una
 con su copia de `Data`.** Por el código, ese modo ya monta y pinta el cuerpo del jugador (con el mono del Refugio), pero
 no se ha comprobado en las gafas **[S]**.
+
+**Las fases 1 y 2 son pruebas técnicas:** no hay partida a la que invitar, así que se arrancan desde Tests, como ese modo.
+`INVITE A FRIEND` y `Join` llegan en la fase 3, cuando ya se entra en la partida del amigo.
 
 **Choque con la 0.8.** Las fases 1 y 3 tocan `android/main.cpp`, donde también trabaja la coordinadora. Conviene empezar
 cuando la 0.8 esté en `main`.
@@ -406,11 +417,11 @@ ve más que un APK, y eso conviene tenerlo presente.
 4. **V.A.T.S.:** ¿para el mundo a los dos, se quita o no para el tiempo? *Propuesta: para a los dos.*
 5. **¿El invitado ocupa el hueco del compañero o va además de él?** *Propuesta: va además; Dogmeat y los demás siguen.*
 6. **Si muere el invitado:** ¿vuelve junto al anfitrión al momento, o al acabar la pelea? *Propuesta: al acabar la pelea.*
-7. **¿Dónde se invita?** *Propuesta: en el lanzador de Android, sin menús nuevos dentro del juego.*
+7. **Invitar: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Queda por aprobar cómo: *propuesta,
+   `INVITE A FRIEND` en la pausa y `Join` en el menú de inicio* (apartado 3). No hace falta hasta la fase 3.
 8. **Cuenta de servidor (fase 2):** ¿Cloudflare o un servidor alquilado? La cuenta la tiene que crear Trasto.
 9. **Pruebas: resuelto.** Trasto tiene dos gafas con su copia del juego (24 de diciembre de 2026).
 
 ## 11. Siguiente paso
 
-Para empezar la **fase 1** bastan la respuesta 7 y que la 0.8 esté en `main`. No necesita cuentas, servidores
-ni bibliotecas.
+Para empezar la **fase 1** solo falta que la 0.8 esté en `main`. No necesita cuentas, servidores ni bibliotecas.
