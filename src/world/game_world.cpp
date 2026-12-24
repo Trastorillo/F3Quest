@@ -2600,7 +2600,6 @@ bool GameWorld::plan(uint32_t id, Walker& w, const float from[3], const float go
     const RefState* a = ref(id);
     w.planned = true;
     w.retry = 0.7f;
-    w.waited = 0;
     std::memcpy(w.goal, goal, sizeof(w.goal));
     w.next = 0;
     w.found = w.complete = false;
@@ -2620,6 +2619,10 @@ bool GameWorld::plan(uint32_t id, Walker& w, const float from[3], const float go
         return 0.0f;
     };
     w.found = nav().path(s, e, w.pts, w.complete, 12000, locked.empty() ? std::function<float(const NavPoint&)>() : penalty);
+    // Lo que lleva parado solo se olvida si el camino nuevo llega o le acerca de verdad. Antes se olvidaba siempre, y como
+    // se recalcula a los 4 s nunca pasaba de ahí: Crimson se quedaba en su balcón sin bajar a hablar con Forty (MQ07)
+    const auto off = [&](const float* p) { return std::hypot(p[0] - goal[0], p[1] - goal[1], p[2] - goal[2]); };
+    if (w.complete || (w.found && !w.pts.empty() && off(w.pts.back().data()) < off(from) - 100)) w.waited = 0;
     return w.found;
 }
 
