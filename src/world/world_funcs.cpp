@@ -107,6 +107,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsAnimPlaying", FN(k.w.animUntil_.count(k.t) && k.w.animUntil_[k.t] > k.w.time_ &&
                              (k.c.args.empty() || k.w.animPlays_[k.t] == int(k.num(0))))},
         {"IsIdlePlaying", FN(k.w.animUntil_.count(k.t) && k.w.animUntil_[k.t] > k.w.time_)},
+        {"IsLastIdlePlayed", FN(k.w.lastIdle_.count(k.t) && k.w.lastIdle_[k.t] == k.w.name(k.form(0)))},
         {"IsCurrentFurnitureRef", FN(k.T && k.T->sittingOn && k.T->sittingOn == k.form(0))},
         {"IsCurrentFurnitureObj", [](const Call& k) -> double {
             if (k.w.seatAsk_.who == k.t && k.t) return k.w.seatAsk_.base == k.form(0);
@@ -331,7 +332,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"SetDestroyed", DO(toggle(k.w.x_.destroyed, k.t, k.on(0)))},
         {"DamageObject", DO(k.w.damageObject(k.t, float(k.num(0))))},
         {"GetDestroyed", FN(k.w.x_.destroyed.count(k.t))},
-        {"GetDestructionStage", FN(k.w.x_.destroyed.count(k.t))},
+        {"GetDestructionStage", FN(k.w.destructionStage(k.t))},
         // ---- misiones, mapa y tiempo
         {"GetQuestCompleted", FN(k.w.rt_.completed(k.form(0)))},
         {"SetQuestDelay", DO(k.w.rt_.setDelay(k.form(0), float(k.num(1))))},

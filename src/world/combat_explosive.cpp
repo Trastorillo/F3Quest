@@ -125,6 +125,10 @@ void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, u
         float d[3] = {m.pos[0] - pos[0], m.pos[1] - pos[1], m.pos[2] - pos[2]};
         if (len3(d) < radius * 0.8f) m.alarm = 0.15f + rnd() * 0.2f;
     }
+    if (events) {
+        const float at[3] = {pos[0], pos[1], pos[2]};
+        events->blast(at, radius, x->damage, owner);
+    }
 }
 
 // ------------------------------------------------------------------ minas

@@ -1603,6 +1603,7 @@ bool CombatWorld::traceShot(const float from[3], const float dirIn[3], float max
     const float hitT = shot.t;
     float p[3] = {from[0] + dir[0] * hitT, from[1] + dir[1] * hitT, from[2] + dir[2] * hitT};
     std::memcpy(shotEnd_, p, sizeof(shotEnd_));
+    if (events) events->shotThrough(from, p, owner, weapon);
     if (hitC) {
         float back[3] = {-dir[0], -dir[1], -dir[2]};
         bodyImpact(p, back, impactData, *hitC);
@@ -2082,6 +2083,7 @@ void CombatWorld::shoot(Combatant& a, const WeaponStats& w, uint32_t target, con
             }
         }
         float p[3] = {muzzle[0] + dir[0] * best, muzzle[1] + dir[1] * best, muzzle[2] + dir[2] * best};
+        if (events) events->shotThrough(muzzle, p, a.ref, w.formId);
         shotTrail(w, muzzle, p, a.ref);
         float dmg = w.pelletDamage() * (0.85f + rnd() * 0.3f);
         float limb = w.limbDamageMult;

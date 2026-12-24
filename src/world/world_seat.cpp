@@ -182,6 +182,7 @@ int GameWorld::furnitureMarker(uint32_t id) {
 
 // Un gesto (de paquete, frase o guion). Sentándose o levantándose no se corta esa animación: keep lo deja para después.
 float GameWorld::gesture(uint32_t id, const std::string& idle, bool keep) {
+    if (!idle.empty()) lastIdle_[id] = idle;
     const RefState* s = ref(id);
     if (!s || id == QuestRuntime::kPlayerRef || !seatBusy(*s)) {
         if (s && s->sittingOn && !idle.empty()) gestureAt_[id] = time_;

@@ -166,6 +166,14 @@ public:
     virtual void grabbed(uint32_t ref, bool grab) = 0;
     // Un objeto (diana, arma...) recibe un disparo: OnHit / OnHitWith de una referencia que no es personaje
     virtual void objectHit(uint32_t ref, uint32_t attacker, uint32_t weapon) { actorHit(ref, attacker, weapon); }
+    // Por dónde ha pasado un tiro (lo que hay en el aire, como el gas, no lo para pero lo recibe) y dónde ha habido una
+    // explosión con daño (lo que se rompe con guion también lo sufre)
+    virtual void shotThrough(const float from[3], const float to[3], uint32_t attacker, uint32_t weapon) {
+        (void)from; (void)to; (void)attacker; (void)weapon;
+    }
+    virtual void blast(const float pos[3], float radius, float damage, uint32_t attacker) {
+        (void)pos; (void)radius; (void)damage; (void)attacker;
+    }
     // Un objeto pasa a llevarlo alguien, se lo pone, se lo quita o lo suelta: los bloques de su guion
     enum ItemEvent { kAdded = 3, kEquipped = 4, kUnequipped = 5, kDropped = 6 };
     virtual void itemEvent(uint32_t owner, uint32_t item, ItemEvent what) { (void)owner; (void)item; (void)what; }

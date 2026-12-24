@@ -1015,35 +1015,157 @@ bool GameWorld::fastTravel(uint32_t marker) {
 
 // ------------------------------------------------------------------ objetos que se rompen
 
-void GameWorld::damageObject(uint32_t id, float damage) {
-    RefState* s = ref(id);
-    if (!s || damage <= 0 || x_.destroyed.count(id)) return;
-    const Record* r = esm_.byFormId(s->base);
+const GameWorld::Destruction& GameWorld::destruction(uint32_t base) {
+    const auto [it, isNew] = destructions_.try_emplace(base);
+    Destruction& d = it->second;
+    const Record* r = isNew ? esm_.byFormId(base) : nullptr;
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
-    if (!r || !esm_.subRecords(*r, subs, scratch)) return;
-    float full = 0;
-    struct Stage { int percent, kind; };
-    std::vector<Stage> stages;
+    if (!r || !esm_.subRecords(*r, subs, scratch)) return d;
     for (const SubRecord& sr : subs) {
-        if (sr.type == fourcc("DEST") && sr.size >= 4) full = float(int32_t(rd32(sr.data)));
-        else if (sr.type == fourcc("DSTD") && sr.size >= 4) stages.push_back({sr.data[0], sr.data[2]});
+        if (sr.type == fourcc("DEST") && sr.size >= 4) d.health = float(int32_t(rd32(sr.data)));
+        else if (sr.type == fourcc("DSTD") && sr.size >= 12)
+            d.stages.push_back({sr.data[0], sr.data[2], sr.data[3], float(int32_t(rd32(sr.data + 4))), rd32(sr.data + 8)});
     }
-    if (full <= 0) {  // sin datos de rotura: un golpe de guion basta
+    return d;
+}
+
+// GetDestructionStage: la fase de daño de la última etapa en la que ha entrado
+int GameWorld::destructionStage(uint32_t id) {
+    const RefState* s = ref(id);
+    if (!s) return 0;
+    const Destruction& d = destruction(s->base);
+    const auto it = x_.objectHealth.find(id);
+    if (d.health <= 0 || it == x_.objectHealth.end()) return x_.destroyed.count(id) ? 1 : 0;
+    int stage = 0;
+    for (const Destruction::Stage& st : d.stages)
+        if (it->second / d.health * 100 <= float(st.percent) + 0.001f) stage = st.kind;
+    return stage;
+}
+
+void GameWorld::damageObject(uint32_t id, float damage, uint32_t attacker) {
+    enum { kCap = 1, kDisable = 2, kDestroy = 4 };  // DSTD: no pasarse de esta etapa, desaparecer, dejar de servir
+    constexpr float kSlack = 0.001f;
+    RefState* s = ref(id);
+    if (!s || damage <= 0) return;
+    if (attacker) brokenBy_[id] = attacker;
+    else if (const auto by = brokenBy_.find(id); by != brokenBy_.end()) attacker = by->second;
+    const Destruction& d = destruction(s->base);
+    if (d.health <= 0) {  // sin datos de rotura: un golpe de guion basta
         x_.destroyed.insert(id);
         return;
     }
-    auto it = x_.objectHealth.emplace(id, full).first;
-    const float before = it->second / full * 100, after = (it->second - damage) / full * 100;
-    it->second -= damage;
+    if (x_.destroyed.count(id) && !x_.objectHealth.count(id)) return;  // SetDestroyed
+    float& health = x_.objectHealth.emplace(id, d.health).first->second;
+    if (health <= 0) return;
+    // Los coches y demás cosas sin guion se quedan como estaban: cuentan el daño, pero ni arden ni explotan
+    const uint32_t script = s->script;
+    const float before = health / d.health * 100;
+    float after = (health - damage) / d.health * 100;
+    std::vector<Destruction::Stage> entered;
+    for (const Destruction::Stage& st : d.stages) {
+        if (before <= float(st.percent) + kSlack || after > float(st.percent) + kSlack) continue;
+        entered.push_back(st);
+        if (script && (st.flags & kCap)) {
+            after = float(st.percent);
+            break;
+        }
+    }
+    health = after * d.health / 100;
     if (after <= 0) {
+        health = 0;
         x_.destroyed.insert(id);
         log("  se rompe " + name(id));
     }
-    const uint32_t script = s->script;
-    for (const Stage& st : stages)
-        if (before > float(st.percent) && after <= float(st.percent) && script)
-            rt_.runObjectScript(id, script, 35, 0, uint32_t(st.kind));
+    if (!script) return;
+    const float at[3] = {s->pos[0], s->pos[1], s->pos[2]};
+    for (const Destruction::Stage& st : entered) {
+        if (st.flags & kDestroy) x_.destroyed.insert(id);
+        rt_.runObjectScript(id, script, 35, 0, uint32_t(st.kind));
+        if (st.explosion) {
+            log("  " + name(id) + ": " + name(st.explosion));
+            hooks_.combat->explode(st.explosion, at, attacker ? attacker : id);
+        }
+        if (st.flags & kDisable) setEnabled(id, false);
+    }
+}
+
+// Lo que ha empezado a arder pierde salud solo (DSTD, daño por segundo) hasta la etapa siguiente
+void GameWorld::burnObjects(float dt) {
+    std::vector<std::pair<uint32_t, float>> burning;
+    for (const auto& [id, health] : x_.objectHealth) {
+        const RefState* s = health > 0 ? ref(id) : nullptr;
+        if (!s || !s->script || !s->enabled || !here(*s)) continue;
+        const Destruction& d = destruction(s->base);
+        float per = 0;
+        for (const Destruction::Stage& st : d.stages)
+            if (health / d.health * 100 <= float(st.percent) + 0.001f) per = st.perSecond;
+        if (per > 0) burning.push_back({id, per * dt});
+    }
+    for (const auto& [id, damage] : burning) damageObject(id, damage);
+}
+
+// La caja del modelo (OBND) para lo que la lleva dentro: en el original es un volumen sin cuerpo del propio NIF
+void GameWorld::fillModelBox(RefState& s) {
+    s.modelBox = false;
+    const Record* r = s.baseType == fourcc("ACTI") ? esm_.byFormId(s.base) : nullptr;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!r || !esm_.subRecords(*r, subs, scratch)) return;
+    bool model = false;
+    const uint8_t* box = nullptr;
+    for (const SubRecord& sr : subs) {
+        if (sr.type == fourcc("OBND") && sr.size >= 12) box = sr.data;
+        else if (sr.type == fourcc("MODL")) model = true;
+    }
+    if (!model || !box) return;
+    for (int i = 0; i < 3; ++i) {
+        const float lo = float(int16_t(box[i * 2] | (box[i * 2 + 1] << 8))), hi = float(int16_t(box[i * 2 + 6] | (box[i * 2 + 7] << 8)));
+        s.box[i] = (hi - lo) / 2;
+        s.boxMid[i] = (hi + lo) / 2;
+    }
+    s.modelBox = s.box[0] > 0 && s.box[1] > 0 && s.box[2] > 0;
+}
+
+void GameWorld::shotThrough(const float from[3], const float to[3], uint32_t attacker, uint32_t weapon) {
+    if (!weapon) return;
+    std::vector<uint32_t> hit;
+    for (uint32_t id : scripted_) {
+        const RefState* s = ref(id);
+        if (!s || !s->modelBox || !s->enabled || !here(*s) || !rt_.scriptHasBlock(s->script, 9 /* OnHitWith */)) continue;
+        // El tramo contra la caja, en sus ejes
+        const float c = std::cos(s->rot[2]), sn = std::sin(s->rot[2]);
+        float a[3], d[3];
+        for (int k = 0; k < 2; ++k) {
+            const float* p = k ? to : from;
+            const float x = p[0] - s->pos[0], y = p[1] - s->pos[1];
+            const float l[3] = {c * x - sn * y - s->boxMid[0], sn * x + c * y - s->boxMid[1], p[2] - s->pos[2] - s->boxMid[2]};
+            for (int i = 0; i < 3; ++i) (k ? d : a)[i] = k ? l[i] - a[i] : l[i];
+        }
+        float t0 = 0, t1 = 1;
+        for (int i = 0; i < 3 && t0 <= t1; ++i) {
+            if (std::fabs(d[i]) < 1e-4f) {
+                if (std::fabs(a[i]) > s->box[i]) t1 = -1;
+                continue;
+            }
+            float u = (-s->box[i] - a[i]) / d[i], v = (s->box[i] - a[i]) / d[i];
+            if (u > v) std::swap(u, v);
+            t0 = std::max(t0, u), t1 = std::min(t1, v);
+        }
+        if (t0 <= t1) hit.push_back(id);
+    }
+    for (uint32_t id : hit) brokenBy_[id] = attacker, actorHit(id, attacker, weapon);
+}
+
+void GameWorld::blast(const float pos[3], float radius, float damage, uint32_t attacker) {
+    std::vector<std::pair<uint32_t, float>> hit;
+    for (uint32_t id : scripted_) {
+        const RefState* s = ref(id);
+        if (!s || s->actor || !s->enabled || !here(*s) || destruction(s->base).health <= 0) continue;
+        const float dist = std::hypot(s->pos[0] - pos[0], s->pos[1] - pos[1], s->pos[2] - pos[2]);
+        if (dist <= radius) hit.push_back({id, damage * (1.0f - dist / std::max(radius, 1.0f) * 0.7f)});  // en el borde, el 30 %
+    }
+    for (const auto& [id, d] : hit) damageObject(id, d, attacker);
 }
 
 // Un disparo mandado (UseWeapon, o un paquete de usar un arma). Contra un objeto da siempre en el blanco; si el
@@ -1075,7 +1197,7 @@ void GameWorld::objectHit(uint32_t id, uint32_t attacker, uint32_t weapon) {
     if (r && r->type == fourcc("WEAP") && esm_.subRecords(*r, subs, scratch))
         for (const SubRecord& sr : subs)  // valor, salud, peso, daño
             if (sr.type == fourcc("DATA") && sr.size >= 14) damage = float(int16_t(sr.data[12] | (sr.data[13] << 8)));
-    if (RefState* s = ref(id); s && !s->actor) damageObject(id, damage);
+    if (RefState* s = ref(id); s && !s->actor) damageObject(id, damage, attacker);
     actorHit(id, attacker, weapon);
 }
 
