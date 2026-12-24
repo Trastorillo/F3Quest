@@ -369,7 +369,7 @@ int recorridosCommand(int argc, char** argv) {
             const bool questStep = k == "etapa" || k == "hecha" || k == "nohecha" || k == "completa" || k == "fallida" || k == "corre" ||
                                    k == "parada" || k == "objetivo" || k == "visible" || k == "oculto";
             const uint32_t id = F(arg(1));
-            if (w.size() > 1 && !id && k != "var" && k != "es" && k != "esperar" && k != "hora" && k != "horas" && k != "fn" && k != "karma" && k != "xp" && k != "chapas") {
+            if (w.size() > 1 && !id && k != "var" && k != "es" && k != "esperar" && k != "limpiar" && k != "hora" && k != "horas" && k != "fn" && k != "karma" && k != "xp" && k != "chapas") {
                 why = "no existe " + arg(1);
                 break;
             }
@@ -420,9 +420,20 @@ int recorridosCommand(int argc, char** argv) {
                 for (int i = 0; i < 4 && !world.sameSpaceAsPlayer(id); ++i) go(id), run(1);
                 world.combatHooks().kill(id, P);
                 run(2);
+            } else if (k == "limpiar") {  // limpiar [s] [Mision.var valor]: mata a lo que le ataca, también lo que va apareciendo
+                const float until = float(num(1, 30));
+                uint32_t owner = 0, index = 0;
+                if (w.size() > 3 && !variable(w[2], owner, index)) why = "no hay variable " + w[2];
+                for (float t = 0; t < until && why.empty(); t += 2) {
+                    if (owner && rt.getRemoteVar(owner, index) >= std::atof(w[3].c_str())) break;
+                    for (uint32_t a : world.actorsInPlayerCell())
+                        if (a != P && world.enabled(a) && !world.isDead(a) && world.hostile(a, P)) world.combatHooks().kill(a, P);
+                    run(2);
+                }
             } else if (k == "golpear") {  // golpear Ref Arma: el aviso de que le ha dado con ella
                 if (!world.sameSpaceAsPlayer(id)) go(id), run(1);
-                world.actorHit(id, P, F(arg(2)));
+                f3::WorldEvents& ev = world;
+                world.isActor(id) ? ev.actorHit(id, P, F(arg(2))) : ev.objectHit(id, P, F(arg(2)));
                 run(2);
             } else if (k == "nota") cs.playNote(id), run(float(num(2, 20)));  // la escucha en el Pip-Boy
             else if (k == "poner") { if (!cs.itemCount(P, id)) call("AddItem", P, {arg(1), "1"}); cs.useItem(id), run(2); }

@@ -573,7 +573,8 @@ private:
         uint32_t ownerForm = 0;     // XOWN
         // Disparador: caja (medias medidas, XPRM) y si el jugador está dentro
         bool trigger = false, inside = false;
-        float box[3] = {0, 0, 0};
+        float box[3] = {0, 0, 0}, boxMid[3] = {0, 0, 0};  // medias medidas y centro, en sus ejes
+        bool modelBox = false;  // la caja es la del modelo (trampas, gas): sin XPRM en la referencia
         // Dónde la pone el ESM, si la ha creado la partida (PlaceAtMe) y la huella de su estado recién leído
         uint32_t homeCell = 0;
         float homePos[3] = {0, 0, 0}, homeRot[3] = {0, 0, 0};
@@ -713,6 +714,7 @@ private:
     struct DoorLink { uint32_t door = 0, other = 0, space = 0, toSpace = 0; };
     const std::map<uint32_t, std::vector<DoorLink>>& doorGraph();
     uint32_t doorBetween(uint32_t start, uint32_t goal, const float from[3]);
+    uint32_t doorBetween(uint32_t start, uint32_t goal, const float from[3], bool sealed);  // sealed: también las que no se abren
     std::map<uint32_t, std::vector<DoorLink>> doorGraph_;
     std::unordered_map<uint32_t, uint32_t> cellWorld_;
     std::map<uint32_t, std::shared_ptr<const Worldspace>> worlds_;
@@ -776,6 +778,8 @@ private:
     // Daño a algo que se rompe: pasa por sus etapas (explosión, fuego, modelo roto y su guion)
     void damageObject(uint32_t ref, float damage, uint32_t by = 0);
     void repairObject(uint32_t ref);                 // ClearDestruction
+    void shotThrough(const float from[3], const float to[3], uint32_t attacker, uint32_t weapon) override;
+    void fillModelBox(RefState& s);
     void objectBlast(uint32_t ref, uint32_t base, uint32_t owner, float damage) override;
     void useWeaponAt(uint32_t actor, uint32_t weapon, uint32_t target, int shots);
     void objectHit(uint32_t ref, uint32_t attacker, uint32_t weapon) override;
@@ -890,6 +894,7 @@ private:
     bool actorsIndexed_ = false;
     std::unordered_map<uint32_t, double> animUntil_;
     std::unordered_map<uint32_t, int> animPlays_;  // y qué grupo es (2: un gesto, SpecialIdle)
+    std::unordered_map<uint32_t, std::string> lastIdle_;    // el último gesto de cada uno (IsLastIdlePlayed)
     // PlayGroup pedidos cuando la vista aún no tenía montado el objeto: grupo y cuándo empezó. Se le piden otra vez al
     // montarlo (syncView). El portón de Megatón, abierto, lo pide su OnLoad nada más volver al Yermo.
     std::unordered_map<uint32_t, std::pair<int, double>> lateGroups_;

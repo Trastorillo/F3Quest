@@ -101,6 +101,9 @@ public:
         if (refIndex) {
             c.target = resolveRef(sc_, refIndex, locals_);
             c.explicitTarget = true;
+            // Una variable ref aún vacía: no se hace sobre nadie. Antes caía en quien corre el guion, y el de Kenny
+            // (DLC04FF04 50) desactivaba al jugador
+            if (!c.target) return 0;
         } else {
             c.target = self_;
         }

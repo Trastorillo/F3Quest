@@ -1115,6 +1115,58 @@ void GameWorld::objectBlast(uint32_t id, uint32_t base, uint32_t owner, float da
     if (destruction(base).health > 0) damageObject(id, damage, owner);
 }
 
+// La caja del modelo (OBND) para lo que la lleva dentro: en el original es un volumen sin cuerpo del propio NIF
+void GameWorld::fillModelBox(RefState& s) {
+    s.modelBox = false;
+    const Record* r = s.baseType == fourcc("ACTI") ? esm_.byFormId(s.base) : nullptr;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!r || !esm_.subRecords(*r, subs, scratch)) return;
+    bool model = false;
+    const uint8_t* box = nullptr;
+    for (const SubRecord& sr : subs) {
+        if (sr.type == fourcc("OBND") && sr.size >= 12) box = sr.data;
+        else if (sr.type == fourcc("MODL")) model = true;
+    }
+    if (!model || !box) return;
+    for (int i = 0; i < 3; ++i) {
+        const float lo = float(int16_t(box[i * 2] | (box[i * 2 + 1] << 8))), hi = float(int16_t(box[i * 2 + 6] | (box[i * 2 + 7] << 8)));
+        s.box[i] = (hi - lo) / 2;
+        s.boxMid[i] = (hi + lo) / 2;
+    }
+    s.modelBox = s.box[0] > 0 && s.box[1] > 0 && s.box[2] > 0;
+}
+
+void GameWorld::shotThrough(const float from[3], const float to[3], uint32_t attacker, uint32_t weapon) {
+    if (!weapon) return;
+    std::vector<uint32_t> hit;
+    for (uint32_t id : scripted_) {
+        const RefState* s = ref(id);
+        if (!s || !s->modelBox || !s->enabled || !here(*s) || !rt_.scriptHasBlock(s->script, 9 /* OnHitWith */)) continue;
+        // El tramo contra la caja, en sus ejes
+        const float c = std::cos(s->rot[2]), sn = std::sin(s->rot[2]);
+        float a[3], d[3];
+        for (int k = 0; k < 2; ++k) {
+            const float* p = k ? to : from;
+            const float x = p[0] - s->pos[0], y = p[1] - s->pos[1];
+            const float l[3] = {c * x - sn * y - s->boxMid[0], sn * x + c * y - s->boxMid[1], p[2] - s->pos[2] - s->boxMid[2]};
+            for (int i = 0; i < 3; ++i) (k ? d : a)[i] = k ? l[i] - a[i] : l[i];
+        }
+        float t0 = 0, t1 = 1;
+        for (int i = 0; i < 3 && t0 <= t1; ++i) {
+            if (std::fabs(d[i]) < 1e-4f) {
+                if (std::fabs(a[i]) > s->box[i]) t1 = -1;
+                continue;
+            }
+            float u = (-s->box[i] - a[i]) / d[i], v = (s->box[i] - a[i]) / d[i];
+            if (u > v) std::swap(u, v);
+            t0 = std::max(t0, u), t1 = std::min(t1, v);
+        }
+        if (t0 <= t1) hit.push_back(id);
+    }
+    for (uint32_t id : hit) actorHit(id, attacker, weapon);
+}
+
 // Un disparo mandado (UseWeapon, o un paquete de usar un arma). Contra un objeto da siempre en el blanco; si el
 // blanco es una marca, en lo que haya allí que se pueda romper (los helicópteros de la misión final).
 void GameWorld::useWeaponAt(uint32_t actor, uint32_t weapon, uint32_t target, int shots) {

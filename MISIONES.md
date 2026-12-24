@@ -70,10 +70,39 @@ MS07 no existe en el juego. PE y karma, con lo que da el propio recorrido.
 | MS17 | 00014EA4 | bien | El violín para Agatha; venderlo | |
 | MS18 | 00014EA5 | bien | Sacar a los tres; mueren los tres | |
 
+## DLC
+
+Se comprueban con `f3info recorridos` (`tools/recorridos.txt`). La principal va igual con los cinco y sin ellos
+(`F3_SIN_DLC=1`); sin ellos acaba en los créditos y con ellos sigue en `DLC03BS1`.
+
+| ID | Estado | Cómo se comprobó | Falta |
+|---|---|---|---|
+| DLC01 (Anchorage) | arreglada | recorridos | verla en las gafas |
+| DLC02 (The Pitt) | arreglada | recorridos | entrar sin disfraz; la emboscada de Reddup |
+| DLC03BS1, BS2, BS3 (dos finales), WQ01-WQ03 | arreglada | recorridos, también guardando y cargando | vender sangre; `SetScale` sobre personajes |
+| DLC04MQ01, MQ02 | arreglada | recorridos | guardando y cargando; el viaje en barco no se ve (escena de cámara sin hacer) |
+| DLC04MQ03 | bien | recorrido | guardando y cargando |
+| DLC04MQ04, MQ05a, MQ05b | arreglada | recorridos de las dos ramas | guardando y cargando; antes el jefe final no moría |
+| DLC04MQPQ, volver en barco al Yermo | sin revisar | | |
+| DLC04FF01, FF02 (dos finales), FF03, FF06 | bien | recorridos | guardando y cargando |
+| DLC04FF04 | arreglada | recorrido | guardando y cargando; tiro al blanco y escondite |
+| DLC04FF05 | a medias | recorrido hasta la segunda cinta (etapa 10) | de la etapa 30 al final |
+| DLC05 (Zeta), todas | sin revisar | | |
+
+Arreglado en Point Lookout, como reglas generales:
+
+- Una función sobre una variable de referencia vacía caía en quien corre el guion: Kenny desactivaba al jugador.
+- `GetDestructionStage` solo daba 0 o 1; ahora da la fase de daño. Sin ella no morían el jefe final ni los reactores de Zeta.
+- El gas no prendía, y no saltaban las trampas ni los disparadores que llevan modelo en vez de caja.
+- Los personajes tomaban puertas que solo abre un guion (Desmond, por la escotilla de salida) y daban rodeos por puertas desactivadas.
+
+Dudas, sin tocar: coches, extintores y cajas eléctricas sin guion no arden ni explotan, aunque sus datos lo piden; los
+personajes no hacen saltar las trampas con modelo.
+
 ## Sin revisar
 
 - Las 18 misiones `FF*` (sin marcar), los `Freeform*`, `Followers*`, `HD01` y `HD02`.
-- Encuentros al azar. DLC.
+- Encuentros al azar. Zeta entero (DLC05) y lo que dice la tabla de los DLC.
 - En las secundarias: cambiar el orden, o hacer una parte antes de que la encarguen, solo se ha mirado donde lo dice la tabla.
 
 ## Lo que fallaba (reglas del motor)

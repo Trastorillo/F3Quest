@@ -9,6 +9,7 @@
 #   var Dueño.variable n          la pone                          es Dueño.variable n [s]   la comprueba (espera hasta s)
 #   hecha, nohecha, objetivo (cumplido), visible, oculto Mision n [s] | completa, corre, parada Mision
 #   tiene, notiene Objeto n | activo, inactivo, muerto, vivo, abierta, cerrada, aqui Ref
+#   limpiar [s] [Dueño.variable n]     mata a lo que le ataca, también lo que va apareciendo
 #   karma, xp, chapas n           lo ganado desde el principio     fn Funcion sobre|- argumentos
 
 ruta MS10 savia: Birch quiere que siga vivo
@@ -1444,3 +1445,285 @@ ruta DLC03WQ03 el agua bendita: beberla y acabar con la Llama
  hecha DLC03WQ03 150
  hablar DLC03BigsleyRef DLC03WQRewardMegaton
  completa DLC03WQ03
+
+ruta DLC04MQ01 Point Lookout: el barco y la mansión asaltada
+ etapa MQ09 60
+ hecha DLC04MQ01 10 60
+ dar Caps001 2000
+ hablar DLC04CatherineREF SetStage_DLC04MQ01_20
+ hablar DLC04TobarREF DLC04AboutPointLookout
+ hecha DLC04MQ01 30
+ dar DLC04BoatTicket 1
+ hecha DLC04MQ01 50 20
+ usar DLC04CapitalDuchessTravelActivatorREF 1
+ hecha DLC04MQ01 100 60
+ es DLC04PlayerArriveTriggerREF.doOnce 5 120
+ notiene DLC04BoatTicket
+ hablar DLC04TobarREF SetStage_DLC04MQ01_120
+ hecha DLC04MQ01 120
+ entrar DLC04MQ01MansionExtTriggerREF
+ hecha DLC04MQ01 130
+ entrar DLC04ManSiegeStartTriggerREF
+ hecha DLC04MQ01 150
+ ir DLC04DesmondREF 2
+ es DLC04MQ02LD.desmondGreetStage 3 100
+ ir DLC04ManDesmondWaitForPlayerREF 2
+ esperar 10
+ seguir DLC04DesmondREF 200 DLC04MQ02LD.desmondGreetStage 5
+ hecha DLC04MQ01 160 60
+ entrar 0x040035D4
+ es DLC04ManMasterTrigREF.stage01DoorClosed 1 90
+ es DLC04ManMasterTrigREF.TribalDropBeat 7 60
+ entrar 0x04003624
+ entrar 0x0400360A
+ activo DLC04ManGasHack01REF
+ golpear DLC04ManGasHack01REF WeapLaserPistol
+ hecha DLC04MQ01 165 60
+ entrar 0x04003637
+ es DLC04MQ02LD.desmondStage02Talk 2 100
+ entrar 0x0400B7FF
+ activo DLC04ManGasHack02REF
+ entrar 0x0400B7BB
+ golpear DLC04ManGasHack02REF WeapLaserPistol
+ hecha DLC04MQ01 170 60
+ entrar 0x0400D00A
+ seguir DLC04DesmondREF 200 DLC04MQ02LD.desmondStage02Talk 6
+ seguir DLC04DesmondREF 200 DLC04ManMasterTrigREF.finalWaveStart 1
+ es DLC04ManMasterTrigREF.finalWaveNumber 2 60
+ matar 0x040102B9
+ matar 0x040102B8
+ matar 0x04010298
+ matar 0x04010297
+ es DLC04ManMasterTrigREF.finalWaveNumber 3 60
+ matar 0x040102BD
+ matar 0x040102BC
+ matar 0x0400CFBF
+ matar 0x0400CFBE
+ es DLC04ManMasterTrigREF.finalWaveNumber 4 60
+ matar 0x040102BB
+ matar 0x040102BA
+ matar 0x040102B7
+ matar 0x040102B6
+ es DLC04ManMasterTrigREF.finalWaveNumber 5 60
+ matar 0x0400CFC3
+ matar 0x0400CFC2
+ matar 0x0400CFC0
+ hecha DLC04MQ01 190 60
+ esperar 20
+ hablar DLC04DesmondREF SetStage_DLC04MQ01_200
+ completa DLC04MQ01
+ hecha DLC04MQ02 5
+ marca pl2
+
+ruta DLC04MQ02 Point Lookout: el interfono de la catedral, la ciénaga y el despertar
+ copia DLC04MQ01 pl2
+ hablar DLC04DesmondREF SetStage_DLC04MQ02_10
+ hecha DLC04MQ02 10
+ hablar DLC04CathedralIntercomREF SetStage_DLC04MQ02_50
+ hecha DLC04MQ02 50
+ abierta DLC04BogDoorREF
+ usar 0x0401205F
+ hecha DLC04MQ02 150
+ esperar 20
+ tiene DLC04pungaseeds
+ entrar 0x0400E162
+ hecha DLC04MQ02 180
+ hablar DLC04JimsonREF SetStage_DLC04MQ02_200
+ completa DLC04MQ02
+ hecha DLC04MQ03 10
+ marca pl3
+
+ruta DLC04MQ03 Point Lookout: Nadine, la cueva y la voz del Cerebro; la noria
+ copia DLC04MQ02 pl3
+ hora 10
+ hablar DLC04NadineREF DLC04JacksonLocation1A DLC04JacksonLocation1B
+ hecha DLC04MQ03 50
+ tiene DLC04SeaCaveKey
+ entrar 0x0400A86D
+ hecha DLC04MQ03 130 120
+ hecha DLC04MQ03 150 120
+ hablar DLC04TheBrainHoloREF SetStage_DLC04MQ03_200
+ completa DLC04MQ03
+ hecha DLC04MQ04 10
+ hablar DLC04DesmondREF SetStage_DLC04MQ04_20
+ hecha DLC04MQ04 20
+ tiene DLC04Jammer
+ marca pl4
+
+ruta DLC04MQ05A Point Lookout: el inhibidor en la noria, con Desmond contra el Cerebro
+ copia DLC04MQ03 pl4
+ entrar 0x04006641
+ hecha DLC04MQ04 25 200
+ usar DLC04FerrisWheelREF 0
+ hecha DLC04MQ04 99
+ notiene DLC04Jammer
+ hecha DLC04MQ04 100
+ entrar 0x04005A2E
+ hecha DLC04MQ04 200 120
+ completa DLC04MQ04
+ hecha DLC04MQ05a 10
+ hablar DLC04DesmondREF SetStage_DLC04MQ05a_50
+ hecha DLC04MQ05a 50
+ seguir DLC04DesmondREF 60
+ usar DLC04MQ05DoorSwitch01REF
+ entrar DLC04LabDesmondPOS05TRIG
+ esperar 8
+ entrar DLC04LabDesmondPOS10TRIG
+ esperar 8
+ entrar DLC04LabDesmondPOS12TRIG
+ esperar 8
+ entrar DLC04LabDesmondPOS15TRIG
+ esperar 8
+ entrar DLC04LabDesmondPOS20TRIG
+ esperar 8
+ entrar DLC04LabDesmondPOS25TRIG
+ esperar 8
+ entrar DLC04LabDesmondPOS30TRIG
+ esperar 8
+ seguir DLC04DesmondREF 60
+ hecha DLC04MQ05a 75 60
+ hecha DLC04MQ05a 100 200
+ activo DLC04TheBrainREF
+ marca pl5
+ golpear DLC04TheBrainREF WeapMissileLauncher
+ fn DamageObject DLC04TheBrainREF 100
+ es DLC04TheBrainREF.fightState 2 10
+ fn DamageObject DLC04TheBrainREF 300
+ es DLC04TheBrainREF.stepper 7 10
+ completa DLC04MQ05a
+ hablar DLC04DesmondREF DLC04DesmondSt185Greeting1a DLC04DesmondSt185Greeting1b
+ tiene DLC04MQ05RewardKey
+
+ruta DLC04MQ05B Point Lookout: destruir el inhibidor, con el Cerebro contra Desmond
+ copia DLC04MQ03 pl4
+ entrar 0x04006641
+ hecha DLC04MQ04 25 200
+ usar DLC04MQ04CompactorREF 0
+ hecha DLC04MQ04 101
+ notiene DLC04Jammer
+ entrar 0x04005A2E
+ hecha DLC04MQ04 200 120
+ completa DLC04MQ04
+ hecha DLC04MQ05b 10
+ usar DLC04LighthouseDoorExteriorREF
+ hecha DLC04MQ05b 50
+ hablar DLC04DesmondREF SetStage_DLC04MQ05b_100
+ hecha DLC04MQ05b 100
+ marca pl6
+ matar DLC04DesmondREF
+ hecha DLC04MQ05b 150
+ hablar DLC04TheBrainREF GREETING
+ hecha DLC04MQ05b 180
+ fn DamageObject DLC04TheBrainREF 100
+ fn DamageObject DLC04TheBrainREF 300
+ completa DLC04MQ05b
+
+ruta DLC04FF01 Point Lookout: las tres cintas del submarino y la caja de Bysshe
+ copia DLC04MQ01 pl1
+ usar DL4FF01Note01
+ entrar 0x0400E764
+ hecha DLC04FF01 10
+ objetivo DLC04FF01 11
+ usar DL4FF01Note02
+ entrar 0x0400E765
+ objetivo DLC04FF01 12
+ usar DL4FF01Note03
+ entrar 0x0400E766
+ objetivo DLC04FF01 13
+ hecha DLC04FF01 50
+ usar DL4FF01TerminalREF 1 2 3 0 9
+ completa DLC04FF01
+ abierta DLC04FF01rewardSafeREF
+
+ruta DLC04FF02 Point Lookout: el libro para Obadiah
+ copia DLC04MQ01 pl1
+ hablar DLC04ObadiahREF SetStage_DLC04FF02_10
+ hecha DLC04FF02 10
+ activo DLC04FF02RitualSiteMarker
+ usar 0x04003147 0
+ hecha DLC04FF02 30
+ tiene DLC04FF02Book
+ activo DLC04FF02DunwichObeliskREF
+ hablar DLC04ObadiahREF SetStage_DLC04FF02_140
+ completa DLC04FF02
+ notiene DLC04FF02Book
+ chapas 3000
+
+ruta DLC04FF02 Point Lookout: Marcella y quemar el libro en Dunwich
+ copia DLC04MQ01 pl1
+ hablar DLC04ObadiahREF SetStage_DLC04FF02_10
+ hablar DLC04MarcellaREF SetStage_DLC04FF02_20
+ hecha DLC04FF02 20
+ usar 0x04003147 0
+ hecha DLC04FF02 30
+ entrar 0x040030F2
+ hecha DLC04FF02 40
+ usar DLC04FF02DunwichObeliskREF 0
+ completa DLC04FF02
+ karma 500
+ notiene DLC04FF02Book
+
+ruta DLC04FF03 Point Lookout: el alambique de Marguerite
+ copia DLC04MQ01 pl1
+ hablar DLC04MargueriteREF SetStage_DLC04FF03_15
+ hecha DLC04FF03 15
+ dar DLC04PungaWild 20
+ dar DLC04Yeast 3
+ dar FissionBattery 6
+ hablar DLC04MargueriteREF DLC04QuestPunga
+ hablar DLC04MargueriteREF DLC04QuestYeast
+ hablar DLC04MargueriteREF DLC04QuestBatteries
+ hecha DLC04FF03 90
+ notiene DLC04Yeast
+ horas 24
+ horas 3
+ hecha DLC04FF03 100
+ hablar DLC04MargueriteREF SetStage_DLC04FF03_101
+ completa DLC04FF03
+ chapas 2300
+ tiene DLC04FF03Moonshine 6
+
+ruta DLC04FF04 Point Lookout: Kenny y su osito
+ copia DLC04MQ01 pl1
+ hablar DLC04KennyRef DLC04FF04HideoutTeddyAgree
+ es DLC04FF04.fetchTeddy 1
+ dar DLC04FF04KennyBear 1
+ es DLC04FF04.fetchTeddy 2
+ hablar DLC04KennyRef SetStage_DLC04FF04_100
+ es DLC04FF04.movedIn 1
+ abierta DLC04LadderRef
+ hablar DLC04KennyRef SetStage_DLC04FF04_152
+ es DLC04FF04.playingTag 1
+ es DLC04FF04.whosIt 2
+ hablar DLC04KennyRef SetStage_DLC04FF04_151
+ es DLC04FF04.whosIt 1
+ es DLC04FF04.whosIt 2 60
+
+ruta DLC04FF06 Point Lookout: el foso de Plik
+ copia DLC04MQ01 pl1
+ dar Caps001 1000
+ hablar DLC04FF06HostREF SetStage_DLC04FF06_50
+ hecha DLC04FF06 50
+ abierta DLC04FF06ArenaDoorREF
+ usar DLC04FF06SwitchREF
+ hecha DLC04FF06 51
+ cerrada DLC04FF06ArenaDoorREF
+ limpiar 200 DLC04FF06.bodyCount 26
+ es DLC04FF06.bodyCount 26
+ hecha DLC04FF06 70
+ abierta DLC04FF06ArenaDoorREF
+ hablar DLC04FF06HostREF SetStage_DLC04FF06_100
+ completa DLC04FF06
+ tiene DLC04WeapUniqueDismemberer
+
+ruta DLC04FF05 Point Lookout: el espía, del motel al búnker
+ copia DLC04MQ01 pl1
+ usar 0x0400E863 0 9
+ hecha DLC04FF05 5
+ usar 0x04007330 0 9
+ hecha DLC04FF05 10
+ nota DLC04FF05holoContact
+ dar DLC04FF05LockerKey 1
+ ir 0x04005B70
+ nota DLC04FF05holoPassword
+ marca pl7

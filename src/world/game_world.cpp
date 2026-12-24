@@ -492,9 +492,10 @@ void GameWorld::enterCell(uint32_t cell) {
     for (uint32_t id : scripted_) {
         RefState* s = ref(id);
         if (!s) continue;
-        s->trigger = s->box[0] > 0 && s->box[1] > 0 && s->box[2] > 0 &&
-                     (rt_.scriptHasBlock(s->script, kBlockOnTrigger) || rt_.scriptHasBlock(s->script, kBlockOnTriggerEnter) ||
-                      rt_.scriptHasBlock(s->script, kBlockOnTriggerLeave));
+        const bool asks = rt_.scriptHasBlock(s->script, kBlockOnTrigger) || rt_.scriptHasBlock(s->script, kBlockOnTriggerEnter) ||
+                          rt_.scriptHasBlock(s->script, kBlockOnTriggerLeave);
+        if (asks && s->box[0] <= 0) fillModelBox(*s);
+        s->trigger = s->box[0] > 0 && s->box[1] > 0 && s->box[2] > 0 && asks;
         if (!restoring_ && !before.count(id)) s->inside = false;
         nTriggers += s->trigger;
     }
@@ -2147,9 +2148,19 @@ uint32_t GameWorld::doorToward(uint32_t cell) {
 }
 
 // Primera puerta para ir de un sitio a otro: el camino de menos puertas y, entre las que lo empiezan igual, la más
-// cercana a 'from'. 0 si es el mismo sitio o no hay camino.
+// cercana a 'from'. 0 si es el mismo sitio o no hay camino. Las cerradas sin llave que valga (nivel 255: solo las abre un
+// guion) no cuentan mientras haya otro camino: Desmond entraba al laboratorio por la escotilla de salida (DLC04MQ05a).
 uint32_t GameWorld::doorBetween(uint32_t start, uint32_t goal, const float from[3]) {
+    const uint32_t door = doorBetween(start, goal, from, false);
+    return door ? door : doorBetween(start, goal, from, true);
+}
+
+uint32_t GameWorld::doorBetween(uint32_t start, uint32_t goal, const float from[3], bool sealed) {
     if (!start || !goal || start == goal) return 0;
+    const auto shut = [&](uint32_t door) {
+        const RefState* k = sealed ? nullptr : ref(lockRef(door));
+        return k && k->locked && k->lockDiff == 255 && !k->lockKey;
+    };
     const auto& graph = doorGraph();
     // Distancia en puertas desde el destino (las puertas van en los dos sentidos)
     std::map<uint32_t, int> dist{{goal, 0}};
@@ -2160,7 +2171,7 @@ uint32_t GameWorld::doorBetween(uint32_t start, uint32_t goal, const float from[
             auto g = graph.find(c);
             if (g == graph.end()) continue;
             for (const DoorLink& l : g->second) {
-                if (RefState* o = ref(l.other); !o || !o->enabled) continue;
+                if (RefState* o = ref(l.other); !o || !o->enabled || shut(l.other)) continue;
                 if (dist.emplace(l.toSpace, d).second) next.push_back(l.toSpace);
             }
         }
@@ -2175,8 +2186,8 @@ uint32_t GameWorld::doorBetween(uint32_t start, uint32_t goal, const float from[
         auto t = dist.find(l.toSpace);
         if (t == dist.end() || t->second != ds->second - 1) continue;
         RefState* s = ref(l.door);
-        if (!s || !s->enabled) continue;
-        float dx = s->pos[0] - from[0], dy = s->pos[1] - from[1], d2 = dx * dx + dy * dy;
+        if (!s || !s->enabled || shut(l.door)) continue;
+        float dx = s->pos[0] - from[0], dy = s->pos[1] - from[1], dz = s->pos[2] - from[2], d2 = dx * dx + dy * dy + dz * dz;
         if (d2 < bestD) bestD = d2, best = l.door;
     }
     return best;
@@ -2382,9 +2393,9 @@ void GameWorld::runTriggers() {
         if (s->enabled) {
             float dx = p.pos[0] - s->pos[0], dy = p.pos[1] - s->pos[1];
             float c = std::cos(s->rot[2]), sn = std::sin(s->rot[2]);
-            float lx = c * dx - sn * dy, ly = sn * dx + c * dy;
+            float lx = c * dx - sn * dy - s->boxMid[0], ly = sn * dx + c * dy - s->boxMid[1];
             for (float h : {10.0f, 60.0f * scale_}) {
-                float lz = p.pos[2] + h - s->pos[2];
+                float lz = p.pos[2] + h - s->pos[2] - s->boxMid[2];
                 if (std::fabs(lx) <= s->box[0] + body && std::fabs(ly) <= s->box[1] + body && std::fabs(lz) <= s->box[2]) inside = true;
             }
         }
@@ -2400,7 +2411,8 @@ void GameWorld::runTriggers() {
     // Los demás personajes también los pisan (Liberty Prime abre así las barreras)
     for (uint32_t id : list) {
         RefState* s = ref(id);
-        if (!s || !s->trigger || !here(*s) || !s->script) continue;
+        // (las trampas, no: sus cajas van con el modelo y el original no dice si las saltan)
+        if (!s || !s->trigger || !here(*s) || !s->script || s->modelBox) continue;
         if (!rt_.scriptHasBlock(s->script, kBlockOnTriggerEnter) && !rt_.scriptHasBlock(s->script, kBlockOnTriggerLeave) &&
             !rt_.scriptHasBlock(s->script, kBlockOnTrigger))
             continue;
@@ -2719,7 +2731,7 @@ bool GameWorld::plan(uint32_t id, Walker& w, const float from[3], const float go
     // Las puertas cerradas con llave se evitan si hay otro camino
     std::vector<const RefState*> locked;
     for (uint32_t d : doors_)
-        if (const RefState* r = ref(d); r && r->locked && !r->open) locked.push_back(r);
+        if (const RefState* r = ref(d); r && r->enabled && r->locked && !r->open) locked.push_back(r);
     auto penalty = [&locked](const NavPoint& p) {
         for (const RefState* r : locked) {
             float x = r->pos[0] - p[0], y = r->pos[1] - p[1];
@@ -3345,7 +3357,7 @@ bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {
 // respuesta (TCLT) de otra INFO no lo quita de aquí: así se cobran las misiones de Uncle Roe o de Moira.
 bool GameWorld::openTopicMenu(uint32_t speaker) {
     // Ya no está donde el jugador (un guion se lo ha llevado, o la partida se guardó a mitad de charla): se acaba
-    if (RefState* sp = ref(speaker); !sp || (!here(*sp) && !speaksThrough(speaker))) {
+    if (RefState* sp = ref(speaker); !sp || ((!sp->enabled || !here(*sp)) && !speaksThrough(speaker))) {
         if (conversation_ == speaker) endConversation("corte, ya no está aquí");
         return false;
     }

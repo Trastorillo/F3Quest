@@ -206,6 +206,10 @@ public:
     virtual void friendStands(uint32_t ref) { (void)ref; }
     // Un objeto (diana, arma...) recibe un disparo: OnHit / OnHitWith de una referencia que no es personaje
     virtual void objectHit(uint32_t ref, uint32_t attacker, uint32_t weapon) { actorHit(ref, attacker, weapon); }
+    // Por dónde ha pasado un tiro: lo que hay en el aire, como el gas, no lo para pero lo recibe
+    virtual void shotThrough(const float from[3], const float to[3], uint32_t attacker, uint32_t weapon) {
+        (void)from; (void)to; (void)attacker; (void)weapon;
+    }
     // Una explosión alcanza a un objeto
     virtual void objectBlast(uint32_t ref, uint32_t base, uint32_t owner, float damage) { (void)ref; (void)base; (void)owner; (void)damage; }
     // Un objeto pasa a llevarlo alguien, se lo pone, se lo quita o lo suelta: los bloques de su guion
