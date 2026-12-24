@@ -24,9 +24,19 @@
 //   --semillas N    (con --colina) a la vista, N veces con distinto azar: tiros y aciertos de cada una
 //   --huye          el jugador se aleja del enemigo a 250 unidades/s desde que recarga por primera vez
 //   --sin-terreno   el combate no sabe la altura del terreno (como estaba)
+//   --pelea N       una pelea de verdad contra N de --enemigo, puestos en arco a --lejos del jugador (0: donde estén). El
+//                   jugador no muere: se apunta lo que recibe. Una línea por pelea, con lo que han gastado y hecho.
+//                   <mundo> puede ser una celda interior; entonces N es 0 y el jugador se pone a la vista del primero
+//     --solo X:n     los enemigos solo llevan eso (se puede repetir)      --mas X:n   se añade a lo suyo
+//     --aliado EDID  uno de esos va con el jugador; con --mas y --solo no se toca; --suyo X:n le quita lo que lleva y le da eso, y empieza a media salud
+//     --vida P       empiezan con ese tanto por ciento de salud           --quieto    el jugador no dispara
+//     --dispara EDID con qué dispara el jugador, un tiro cada medio segundo al más cercano que vea (Weap10mmPistol)
+//     --esconde T    a los T segundos el jugador se mete donde ninguno lo vea
+//     --guarda T     a los T segundos se guarda y se carga la partida, y la pelea sigue
 // Sin --enemigo dice, por anillo de celdas (0: la del jugador), cuántos personajes hay y cuántos han actuado, y lo que
 // cuestan los paquetes, el combate y los efectos (partículas, girando la vista) por fotograma.
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -40,6 +50,7 @@
 #include "data/bsa.h"
 #include "data/esm.h"
 #include "data/game_files.h"
+#include "script/opcodes.h"
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/character.h"
@@ -52,6 +63,8 @@
 #include "world/inventory.h"
 #include "world/leveled.h"
 #include "world/loose.h"
+#include "world/player_stats.h"
+#include "world/savegame.h"
 
 using namespace f3;
 
@@ -106,6 +119,10 @@ public:
         movePlacement(p, to, rot);
         i->second.first->collision.setActors(i->second.first->scene);
     }
+    // Las puertas que abren al andar: aquí, abiertas del todo
+    void setOpenState(uint32_t ref, bool open) override {
+        if (auto i = where.find(ref); i != where.end()) i->second.first->collision.setEnabled(i->second.second, !open);
+    }
     bool terrain(float x, float y, float& h) const {
         auto it = cells.find({cellCoord(x), cellCoord(y)});
         if (it == cells.end() || !it->second->hasLand) return false;
@@ -150,6 +167,15 @@ int iaCommand(int argc, char** argv) {
     int seeds = 0;
     uint32_t seed = 0;
     std::string gift;
+    int battle = -1;
+    std::vector<std::pair<std::string, int>> only, extra, mine;
+    std::string ally, playerGun = "Weap10mmPistol";
+    float life = 100, hideAt = -1, saveAt = -1;
+    bool still = false;
+    auto pack = [](const std::string& v) {
+        const size_t c = v.find(':');
+        return std::pair<std::string, int>{v.substr(0, c), c == std::string::npos ? 1 : std::atoi(v.c_str() + c + 1)};
+    };
     for (int i = 6; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--segundos" && i + 1 < argc) seconds = float(std::atof(argv[++i]));
@@ -166,6 +192,16 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--lanzar") toss = true;
         else if (a == "--semilla" && i + 1 < argc) seed = uint32_t(std::atoi(argv[++i])) * 2654435769u;
         else if (a == "--semillas" && i + 1 < argc) seeds = std::atoi(argv[++i]);
+        else if (a == "--pelea" && i + 1 < argc) battle = std::atoi(argv[++i]);
+        else if (a == "--solo" && i + 1 < argc) only.push_back(pack(argv[++i]));
+        else if (a == "--mas" && i + 1 < argc) extra.push_back(pack(argv[++i]));
+        else if (a == "--suyo" && i + 1 < argc) mine.push_back(pack(argv[++i]));
+        else if (a == "--aliado" && i + 1 < argc) ally = lower(argv[++i]);
+        else if (a == "--vida" && i + 1 < argc) life = float(std::atof(argv[++i]));
+        else if (a == "--dispara" && i + 1 < argc) playerGun = argv[++i];
+        else if (a == "--quieto") still = true;
+        else if (a == "--esconde" && i + 1 < argc) hideAt = float(std::atof(argv[++i]));
+        else if (a == "--guarda" && i + 1 < argc) saveAt = float(std::atof(argv[++i]));
         else if (a == "--rayos") rays = true;
         else if (a == "--tierra") ground = true;
         else if (a == "--huye") runAway = true;
@@ -184,9 +220,11 @@ int iaCommand(int argc, char** argv) {
     QuestDb db;
     if (!db.load(esm, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     Worldspace ws;
-    if (!ws.open(esm, argv[3], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
-    const Worldspace::CellInfo* ci = ws.cell(cx, cy);
-    if (!ci || !ci->cell) { std::fprintf(stderr, "no hay celda %d,%d\n", cx, cy); return 1; }
+    const Record* room = battle >= 0 ? esm.byEditorId(argv[3]) : nullptr;
+    const bool indoors = room && room->type == fourcc("CELL");
+    if (!indoors && !ws.open(esm, argv[3], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    const Worldspace::CellInfo* ci = indoors ? nullptr : ws.cell(cx, cy);
+    if (!indoors && (!ci || !ci->cell)) { std::fprintf(stderr, "no hay celda %d,%d\n", cx, cy); return 1; }
 
     Zone view;
     view.verbose = verbose;
@@ -204,7 +242,7 @@ int iaCommand(int argc, char** argv) {
     h.combat = &combat;
     world.setHooks(h);
     // Se empieza en la celda con nombre de ese mundo más cercana al punto pedido
-    std::string named;
+    std::string named = indoors ? argv[3] : "";
     for (int r = 0; r < 40 && named.empty(); ++r)
         for (int dy = -r; dy <= r && named.empty(); ++dy)
             for (int dx = -r; dx <= r && named.empty(); ++dx)
@@ -213,7 +251,16 @@ int iaCommand(int argc, char** argv) {
     world.cellReady(true);
     if (named.empty() || !world.newGame(named, "DialogueMegaton")) { std::fprintf(stderr, "no se puede empezar en ese mundo\n"); return 1; }
     LandTextures tex(esm, gd);
-    for (int dy = -2; dy <= 2; ++dy)
+    if (indoors) {
+        auto c = std::make_unique<ExteriorCell>();
+        if (!buildCell(esm, gd, argv[3], c->scene, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        c->collision.build(c->scene);
+        placeActorsOnGround(c->scene, c->collision);
+        for (size_t i = 0; i < c->scene.placements.size(); ++i)
+            if (c->scene.placements[i].refId) view.where[c->scene.placements[i].refId] = {c.get(), int(i)};
+        view.cells[{0, 0}] = std::move(c);
+    }
+    for (int dy = -2; dy <= 2 && !indoors; ++dy)
         for (int dx = -2; dx <= 2; ++dx) {
             auto c = std::make_unique<ExteriorCell>();
             if (!buildExteriorCell(esm, gd, ws, tex, cx + dx, cy + dy, true, *c, &err)) continue;
@@ -225,10 +272,14 @@ int iaCommand(int argc, char** argv) {
             view.cells[{cx + dx, cy + dy}] = std::move(c);
         }
     float feet[3] = {(cx + 0.5f) * 4096, (cy + 0.5f) * 4096, 0};
-    if (!view.ground(feet[0], feet[1], 1e6f, -1e6f, feet[2])) return 1;
+    if (indoors) {
+        for (const Placement& p : view.cells.begin()->second->scene.placements)
+            if (p.actor) { feet[0] = p.m[12], feet[1] = p.m[13], feet[2] = p.m[14]; break; }
+    } else if (!view.ground(feet[0], feet[1], 1e6f, -1e6f, feet[2])) return 1;
     world.setPlayerPos(feet, 0);
     world.tick(0.1f);
     for (auto& [k, c] : view.cells) {
+        if (indoors) { combat.setScene(&c->scene, &c->collision); continue; }
         combat.addArea(&c->scene, &c->collision);
         world.exteriorCellShown(k.first, k.second);
     }
@@ -753,6 +804,203 @@ int iaCommand(int argc, char** argv) {
             combat.stopCombat(who);
         }
 
+        return 0;
+    }
+
+    if (battle >= 0) {
+        std::vector<uint32_t> foes;
+        uint32_t mate = 0;
+        std::vector<std::pair<float, uint32_t>> near;
+        for (const Combatant& c : combat.combatants()) {
+            if (c.off || c.state == Combatant::kDead) continue;
+            if (!ally.empty() && !mate && lower(c.edid).find(ally) != std::string::npos) { mate = c.ref; continue; }
+            if (lower(c.edid).find(enemy) != std::string::npos) near.push_back({std::hypot(c.pos[0] - feet[0], c.pos[1] - feet[1]), c.ref});
+        }
+        std::sort(near.begin(), near.end());
+        for (const auto& [d, ref] : near)
+            if (!battle || int(foes.size()) < battle) foes.push_back(ref);
+        if (foes.empty() || (!ally.empty() && !mate)) { std::printf("faltan personajes: %zu enemigos\n", foes.size()); return 1; }
+        for (const Combatant& c : combat.combatants())
+            if (c.ref != mate && std::find(foes.begin(), foes.end(), c.ref) == foes.end()) c.scene->placements[size_t(c.placement)].hidden = true;
+        auto sees = [&](const float a[3], const float b[3]) {
+            for (const auto& [key, c] : view.cells) if (!c->collision.lineOfSight(a, b)) return false;
+            return indoors || !combat.terrainBetween(a, b);
+        };
+        std::map<uint32_t, std::pair<std::array<float, 3>, float>> spots;
+        if (battle) {
+            // El arco con más sitios a la vista del jugador
+            int best = -1;
+            for (int k = 0; k < 32; ++k) {
+                std::map<uint32_t, std::pair<std::array<float, 3>, float>> now;
+                int good = 0;
+                for (size_t i = 0; i < foes.size(); ++i) {
+                    const float ang = float(k) * 0.19635f + (float(i) - float(foes.size() - 1) / 2) * 160 / far;
+                    std::array<float, 3> p{feet[0] + std::sin(ang) * far, feet[1] + std::cos(ang) * far, 0};
+                    if (!view.ground(p[0], p[1], feet[2] + 600, feet[2] - 600, p[2])) continue;
+                    const float a[3] = {feet[0], feet[1], feet[2] + 100}, b[3] = {p[0], p[1], p[2] + 90};
+                    good += sees(a, b);
+                    now[foes[i]] = {p, ang + 3.14159f};
+                }
+                if (good > best) best = good, spots = now;
+            }
+        } else {
+            // A la vista del primero, a --lejos o lo más que se pueda
+            const Combatant& c = *combat.combatant(foes[0]);
+            float best = 0, put[3] = {c.pos[0], c.pos[1], c.pos[2]};
+            for (int k = 0; k < 64; ++k)
+                for (float d = 150; d <= far; d += 50) {
+                    float p[3] = {c.pos[0] + std::sin(float(k) * 0.0982f) * d, c.pos[1] + std::cos(float(k) * 0.0982f) * d, 0};
+                    if (d <= best || !view.ground(p[0], p[1], c.pos[2] + 60, c.pos[2] - 60, p[2])) continue;
+                    const float a[3] = {p[0], p[1], p[2] + 100}, b[3] = {c.pos[0], c.pos[1], c.pos[2] + 90};
+                    if (sees(a, b)) best = d, std::memcpy(put, p, sizeof p);
+                }
+            std::memcpy(feet, put, sizeof put);
+        }
+        const auto stock = [&](uint32_t ref, const std::vector<std::pair<std::string, int>>& what) {
+            for (const auto& [id, n] : what) {
+                const Record* r = esm.byEditorId(id);
+                if (!r) { std::printf("no hay %s\n", id.c_str()); continue; }
+                character.addItem(ref, r->formId, n, true);
+            }
+        };
+        step();
+        for (uint32_t ref : foes) {
+            if (!only.empty())
+                for (uint32_t it : character.itemsOf(ref))
+                    if (const Record* r = esm.byFormId(it); r && r->type != fourcc("ARMO")) character.removeItem(ref, it, character.itemCount(ref, it), true);
+            stock(ref, only), stock(ref, extra);
+            if (life < 100) character.damageAV(ref, av::Health, character.getAV(ref, av::Health) * (1 - life / 100));
+        }
+        if (mate && !mine.empty()) {
+            for (uint32_t it : character.itemsOf(mate))
+                if (const Record* r = esm.byFormId(it); r && r->type != fourcc("ARMO")) character.removeItem(mate, it, character.itemCount(mate, it), true);
+            stock(mate, mine);
+            character.damageAV(mate, av::Health, character.getAV(mate, av::Health) * 0.5f);
+        }
+        if (mate) {
+            ScriptCall k;
+            for (uint32_t op = 0; op < 0x1400 && !k.op; ++op)
+                if (const char* n = opcodeName(uint16_t(op)); n && std::string(n) == "SetPlayerTeammate") k.op = uint16_t(op);
+            ScriptArg on;
+            on.num = 1;
+            k.target = mate, k.explicitTarget = true, k.args = {on};
+            world.call(k);
+        }
+        if (const Record* g = esm.byEditorId(playerGun)) combat.equipPlayerWeapon(g->formId);
+        std::map<std::string, int> count;
+        static const std::pair<const char*, const char*> kSigns[] = {
+            {" lanza ", "granadas"}, {" se toma ", "curas"}, {" huye", "huidas"}, {"se pone a cubierto", "coberturas"}, {" recarga", "recargas"},
+            {"cambia de arma", "cambios de arma"}, {"deja de buscar", "se rinden"}, {"explosión", "explosiones"}, {"vuelve a la pelea", "vuelven"}};
+        combat.log = [&](const std::string& s) {
+            for (const auto& [sign, name] : kSigns) count[name] += s.find(sign) != std::string::npos;
+            if (verbose) std::printf("> %6.2f %s\n", view.t, s.c_str());
+        };
+        for (uint32_t ref : foes) combat.startCombat(ref, kHookPlayerRef);
+        if (mate) { float p[3] = {feet[0] + 80, feet[1] - 60, feet[2]}; view.ground(p[0], p[1], feet[2] + 100, feet[2] - 200, p[2]); combat.placeActor(mate, p, 0); std::memcpy(combat.combatant(mate)->pos, p, sizeof p); }
+        step();
+        for (const auto& [ref, s] : spots) combat.placeActor(ref, s.first.data(), s.second);
+        double hurt = 0, first100 = -1, moved = 0, active = 0;
+        int hits = 0, shots = 0, fired = 0;
+        float cool = 1;
+        unsigned dice = seed | 1;
+        auto roll = [&] { dice = dice * 1664525u + 1013904223u; return float(dice >> 8) / 16777216.0f; };
+        total.clear(), fight.clear();
+        const float t0 = view.t;
+        float over = -1;
+        while (view.t < t0 + seconds) {
+            const float now = view.t - t0;
+            character.restoreAV(kHookPlayerRef, av::Health, 1e9);
+            const double hp = character.getAV(kHookPlayerRef, av::Health);
+            std::map<uint32_t, std::pair<int, std::array<float, 2>>> was;
+            for (uint32_t ref : foes) if (const Combatant* c = combat.combatant(ref)) was[ref] = {c->rounds, {c->pos[0], c->pos[1]}};
+            step();
+            if (const double left = character.getAV(kHookPlayerRef, av::Health); left < hp - 1e-3) {
+                hurt += hp - left, ++hits;
+                if (first100 < 0 && hurt >= 100) first100 = now;
+            }
+            if (verbose && std::fmod(now, 3.0f) < dt)
+                for (uint32_t ref : foes)
+                    if (const Combatant* c = combat.combatant(ref); c && c->state != Combatant::kDead)
+                        std::printf("> %6.2f   %s %08X a %.0f (%.0f de alto), estado %d, clip %d, detección %d, %s\n", now, c->edid.c_str(), ref, std::hypot(c->pos[0] - feet[0], c->pos[1] - feet[1]),
+                                    c->pos[2] - feet[2], int(c->state), c->anim.clip, combat.detectionLevel(ref, kHookPlayerRef), c->hasWeapon ? c->weapon.edid.c_str() : "puños");
+            int alive = 0;
+            const Combatant* mark = nullptr;
+            float close = 1e9f;
+            for (uint32_t ref : foes) {
+                const Combatant* c = combat.combatant(ref);
+                if (!c || c->state == Combatant::kDead) continue;
+                ++alive, active += dt;
+                if (c->rounds < was[ref].first) shots += was[ref].first - c->rounds;
+                moved += std::hypot(c->pos[0] - was[ref].second[0], c->pos[1] - was[ref].second[1]);
+                const float a[3] = {feet[0], feet[1], feet[2] + 100}, b[3] = {c->pos[0], c->pos[1], c->pos[2] + c->height * 0.6f};
+                const float d = std::hypot(c->pos[0] - feet[0], c->pos[1] - feet[1]);
+                if (!still && d < close && cool <= dt && sees(a, b)) close = d, mark = c;
+            }
+            if (!alive) { over = now; break; }
+            if ((cool -= dt) <= 0) {
+                cool = 0.5f;
+                const Record* g = esm.byEditorId(playerGun);
+                if (mark && g) {
+                    const float from[3] = {feet[0], feet[1], feet[2] + 100};
+                    float d[3] = {mark->pos[0] - from[0], mark->pos[1] - from[1], mark->pos[2] + mark->height * 0.6f - from[2]};
+                    const float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                    for (int k = 0; k < 3; ++k) aim[k] = d[k] / l + (roll() - 0.5f) * 0.06f;
+                    combat.playerFired(g->formId, from, aim), ++fired;
+                }
+            }
+            if (hideAt >= 0 && now >= hideAt) {
+                hideAt = -1;
+                for (int k = 0; k < 4000; ++k) {
+                    const float ang = roll() * 6.2832f, r = 150 + roll() * 700;
+                    float p[3] = {feet[0] + std::sin(ang) * r, feet[1] + std::cos(ang) * r, 0};
+                    if (!view.ground(p[0], p[1], feet[2] + 100, feet[2] - 100, p[2])) continue;
+                    const float eye[3] = {p[0], p[1], p[2] + 112};
+                    bool seen = false;
+                    for (uint32_t ref : foes) if (const Combatant* c = combat.combatant(ref); c && c->state != Combatant::kDead) seen = seen || combat.canSee(*c, eye);
+                    if (seen) continue;
+                    std::memcpy(feet, p, sizeof p);
+                    view.log("  el jugador se esconde");
+                    break;
+                }
+            }
+            if (saveAt >= 0 && now >= saveAt) {
+                saveAt = -1;
+                auto what = [&] {
+                    std::string s;
+                    for (uint32_t ref : foes) {
+                        s += " " + std::to_string(int(character.getAV(ref, av::Health))) + "/";
+                        for (uint32_t it : character.itemsOf(ref)) s += std::to_string(character.itemCount(ref, it)) + ",";
+                    }
+                    return s;
+                };
+                const std::string before = what();
+                SaveWriter w;
+                character.save(w), combat.save(w);
+                SaveReader rd(w.out.data(), w.out.size());
+                const bool ok = character.load(rd) && combat.load(rd);
+                step();
+                std::printf("guardar y cargar: %s, salud e inventario %s\n", ok ? "bien" : "MAL", what() == before ? "iguales" : "DISTINTOS");
+                int again = 0;
+                for (uint32_t ref : foes) again += combat.isInCombat(ref);
+                std::printf("  siguen peleando %d de %zu\n", again, foes.size());
+            }
+        }
+        double sum = 0;
+        for (double x : fight) sum += x;
+        std::printf("daño %.0f en %d golpes, 100 a los %.1f s, tiros %d, el jugador %d, acaba %.1f, se mueven %.0f u/s, coste %.3f/%.3f ms;", hurt, hits, first100, shots, fired,
+                    over, active > 0 ? moved / active : 0, sum / double(std::max<size_t>(1, fight.size())), percentile(fight, 0.95));
+        int dead = 0;
+        for (uint32_t ref : foes) dead += combat.isDead(ref);
+        std::printf(" muertos %d", dead);
+        for (const auto& [name, n] : count) if (n) std::printf(", %s %d", name.c_str(), n);
+        std::printf("\n");
+        if (mate) foes.push_back(mate);
+        if (verbose)
+            for (uint32_t ref : foes) {
+                std::printf("  %s %s:", combat.combatant(ref) ? combat.combatant(ref)->edid.c_str() : "?", combat.isDead(ref) ? "(muerto)" : "");
+                for (uint32_t it : character.itemsOf(ref)) if (const Record* r = esm.byFormId(it)) std::printf(" %s x%d", esm.editorId(*r).c_str(), character.itemCount(ref, it));
+                std::printf("\n");
+            }
         return 0;
     }
 

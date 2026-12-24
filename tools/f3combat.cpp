@@ -593,7 +593,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
     static const char* kClipNames[] = {"reposo de combate", "andar", "correr", "ataque", "golpe recibido", "muerte", "recarga",
                                        "reposo", "sacar arma", "guardar arma", "girar izq.", "girar der.", "paso izq.",
                                        "paso der.", "atrás", "cubrirse", "golpe parado", "andar (arma guardada)",
-                                       "correr (arma guardada)", "levantarse"};
+                                       "correr (arma guardada)", "levantarse", "estimulante"};
     int clipsSeen = 0;
     if (animLog)
         w.onClip = [&](const Combatant& a, int clip, const std::string& file) {
