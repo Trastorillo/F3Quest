@@ -193,6 +193,13 @@ void CombatHooks::stopCombat(uint32_t actor) {
     if (events) events->combatEnded(actor);
 }
 
+void CombatHooks::stopCombatAlarm(uint32_t actor) {
+    std::vector<uint32_t> all{actor};
+    for (const auto& [a, t] : fighting_)
+        if (t == actor && a != actor) all.push_back(a);
+    for (uint32_t a : all) stopCombat(a);
+}
+
 bool CombatHooks::isInCombat(uint32_t actor) { return fighting_.count(actor) != 0; }
 
 uint32_t CombatHooks::combatTarget(uint32_t actor) {

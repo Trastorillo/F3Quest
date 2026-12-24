@@ -2700,7 +2700,8 @@ void GameWorld::runPackages(float dt) {
         if (!a || !a->enabled || !here(*a) || (a->packages.empty() && !a->package)) continue;
         if (hooks_.combat->isInCombat(id)) continue;  // el combate usa su camino (navStep)
         if (seatBusy(*a) && !hooks_.combat->isDead(id)) continue;  // hasta que acabe de sentarse o levantarse, nada más
-        if (hooks_.combat->isDead(id) || hooks_.combat->isRestrained(id) || x_.unconscious.count(id)) {
+        // En el suelo sin sentido tampoco: iba a su pupitre tumbado y se sentaba antes de volver en sí
+        if (hooks_.combat->isDead(id) || hooks_.combat->isRestrained(id) || x_.unconscious.count(id) || hooks_.combat->knockedState(id)) {
             stopWalking(id);
             continue;
         }
@@ -2979,7 +2980,7 @@ bool GameWorld::startConversation(uint32_t speaker, uint32_t topic) {
     for (const Talk& t : talks_)
         // Está hablando con otro, o le están hablando a él: no se le interrumpe
         if (t.speaker == speaker || (t.target == speaker && t.speaker != QuestRuntime::kPlayerRef)) return false;
-    if (seatBusy(*s)) return false;  // cuando acabe de sentarse o levantarse
+    if (seatBusy(*s) || hooks_.combat->knockedState(speaker)) return false;  // cuando acabe de sentarse o levantarse, o vuelva en sí
     conversation_ = speaker;
     if (say(speaker, QuestRuntime::kPlayerRef, topic ? topic : greetingTopic())) return true;
     // Sin saludo: el menú de temas directamente
