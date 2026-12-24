@@ -99,12 +99,12 @@ public:
     const f3::Door* door(const DoorRef& d) const;
     // Abre o cierra una puerta sin destino: con la animación de su modelo si la trae (deja de chocar al acabar de
     // abrirse); si no, se oculta y deja de chocar
-    void toggleDoor(const DoorRef& d);
+    void toggleDoor(const DoorRef& d, bool instant = false);
 
     // ---- Partida (GameWorld): cambios en las referencias de las celdas cargadas. Devuelven false si no está montada.
     bool moveRef(uint32_t ref, const float pos[3], const float rot[3]);
     bool enableRef(uint32_t ref, bool on);
-    bool openRef(uint32_t ref, bool open);
+    bool openRef(uint32_t ref, bool open, bool instant = false);
     // TriggerLODApocalypse: desde ahora el LOD de Megatón, destruido (y los bloques ya puestos, otra vez)
     void lodApocalypse();
     bool hasRef(uint32_t ref) { int pi; return cellOfRef(ref, pi) != nullptr; }

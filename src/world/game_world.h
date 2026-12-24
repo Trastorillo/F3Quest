@@ -66,7 +66,8 @@ public:
     virtual void playSound(uint32_t soun, const float* pos) { (void)soun; (void)pos; }
     virtual void playerControls(bool enabled) { (void)enabled; }
     // Puerta que se abre o se cierra (SetOpenState, o el jugador la activa y no está cerrada con llave)
-    virtual void setOpenState(uint32_t ref, bool open) { (void)ref; (void)open; }
+    // instant: ya estaba así al cargar la partida o llegar a la celda; no se la ve moverse
+    virtual void setOpenState(uint32_t ref, bool open, bool instant) { (void)ref; (void)open; (void)instant; }
     // El jugador cambia de tamaño (SetScale: 0,4 de bebé) o anda como un bebé (SetPCToddler)
     virtual void playerScale(float scale, bool toddler) { (void)scale; (void)toddler; }
     // AgeRace: el jugador crece o vuelve a ser niño (age -1 niño, 0 adulto). La altura de los ojos y el cuerpo.

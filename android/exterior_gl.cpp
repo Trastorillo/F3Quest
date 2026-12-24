@@ -2001,7 +2001,7 @@ void ExteriorView::lodApocalypse() {
     XLOGI("exterior: Megatón destruida, %zu bloques de LOD otra vez", n);
 }
 
-bool ExteriorView::openRef(uint32_t ref, bool open) {
+bool ExteriorView::openRef(uint32_t ref, bool open, bool instant) {
     for (auto& [k, c] : cells_) {
         if (!c.data || c.data->kind != f3::ExteriorKind::Objects) continue;
         const auto& doors = c.data->scene.doors;
@@ -2010,7 +2010,7 @@ bool ExteriorView::openRef(uint32_t ref, bool open) {
                 DoorRef d;
                 d.cell = k;
                 d.index = int(i);
-                if (!doors[i].teleport && doors[i].open != open) toggleDoor(d);
+                if (!doors[i].teleport && doors[i].open != open) toggleDoor(d, instant);
                 return true;
             }
     }
@@ -2018,26 +2018,18 @@ bool ExteriorView::openRef(uint32_t ref, bool open) {
     int pi;
     Cell* c = cellOfRef(ref, pi);
     if (!c) return false;
-    if (!c->doors.start(c->data->scene, pi, open)) c->data->scene.placements[size_t(pi)].hidden = open;
-    c->data->collision.setEnabled(pi, !open);
+    c->doors.setOpen(c->data->scene, c->data->collision, pi, open, instant);
     return true;
 }
 
-void ExteriorView::toggleDoor(const DoorRef& d) {
+void ExteriorView::toggleDoor(const DoorRef& d, bool instant) {
     auto it = cells_.find(d.cell);
     if (!d.valid() || it == cells_.end()) return;
     f3::ExteriorCell& c = *it->second.data;
     if (size_t(d.index) >= c.scene.doors.size()) return;
     f3::Door& door = c.scene.doors[size_t(d.index)];
     door.open = !door.open;
-    if (door.placement >= 0) {
-        if (it->second.doors.start(c.scene, door.placement, door.open)) {
-            if (!door.open) c.collision.setEnabled(door.placement, true);  // se cierra: choca ya
-        } else {
-            c.scene.placements[size_t(door.placement)].hidden = door.open;
-            c.collision.setEnabled(door.placement, !door.open);
-        }
-    }
+    it->second.doors.setOpen(c.scene, c.collision, door.placement, door.open, instant);
 }
 
 void ExteriorView::animate(float dt) {
@@ -2046,14 +2038,8 @@ void ExteriorView::animate(float dt) {
     animTime_ += dt;
     waterTime_ += double(dt);
     updateActors();
-    std::vector<f3::DoorAnimator::Finished> fin;
-    for (auto& [k, c] : cells_) {
-        if (!c.data) continue;
-        fin.clear();
-        c.doors.update(c.data->scene, dt, &fin, &c.data->collision);
-        for (const auto& f : fin)
-            if (f.open) c.data->collision.setEnabled(f.placement, false);  // abierta del todo: deja pasar
-    }
+    for (auto& [k, c] : cells_)
+        if (c.data) c.doors.update(c.data->scene, dt, &c.data->collision);
     perfAnimate_.add(nowMs() - t0);
 }
 

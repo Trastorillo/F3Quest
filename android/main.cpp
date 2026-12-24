@@ -1749,21 +1749,14 @@ int aimedDoor(const Loaded& L, const float player[3], float yaw) {
     return best;
 }
 
-// Puerta normal: se abre con su animación (deja pasar al acabar de abrirse) o se cierra (choca en cuanto empieza a
-// cerrarse). Si su modelo no trae animación, desaparece y deja pasar.
-void setDoorOpen(App& app, f3::Door& door, bool open) {
+// Puerta normal: se abre o se cierra con su animación, y choca donde se la ve. Si su modelo no trae animación,
+// desaparece y deja pasar. instant: ya estaba así (al cargar una partida o volver a la celda), sin moverse ni sonar.
+void setDoorOpen(App& app, f3::Door& door, bool open, bool instant = false) {
     if (door.open == open) return;
-    const f3::CellScene& sc = app.loaded->scene;
+    f3::CellScene& sc = app.loaded->scene;
     door.open = open;
-    f3a::door(door.baseId, door.placement >= 0 ? sc.placements[size_t(door.placement)].center : door.pos, door.open);
-    if (door.placement >= 0) {
-        if (app.doorAnim.start(sc, door.placement, door.open)) {
-            if (!door.open) app.loaded->collision.setEnabled(door.placement, true);
-        } else {
-            app.loaded->scene.placements[size_t(door.placement)].hidden = door.open;
-            app.loaded->collision.setEnabled(door.placement, !door.open);
-        }
-    }
+    if (!instant) f3a::door(door.baseId, door.placement >= 0 ? sc.placements[size_t(door.placement)].center : door.pos, door.open);
+    app.doorAnim.setOpen(sc, app.loaded->collision, door.placement, door.open, instant);
 }
 
 // Cruza una puerta con destino. En una partida lo decide el mundo (guion de la puerta, llave) y él mueve al jugador.
@@ -2216,11 +2209,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     app.animTime += app.systemsUp ? dt * app.combat.timeScale() : dt;  // V.A.T.S. para o frena el mundo
     if (app.exterior.active()) app.exterior.animate(dt);
     if (app.ready && app.loaded && !app.exterior.active()) {
-        // Puertas que se mueven: al acabar de abrirse dejan pasar
-        std::vector<f3::DoorAnimator::Finished> fin;
-        app.doorAnim.update(app.loaded->scene, dt, &fin, &app.loaded->collision);
-        for (const auto& f : fin)
-            if (f.open) app.loaded->collision.setEnabled(f.placement, false);
+        app.doorAnim.update(app.loaded->scene, dt, &app.loaded->collision);  // puertas que se mueven
         faceAnimFrame(app.loaded->scene, app.models, app.player, dt);  // parpadeo, mirada y labios
     }
 
@@ -3553,24 +3542,22 @@ void connectGame(App& app) {
     app.game.onMusic = [&app](uint32_t musc) { f3a::scriptMusic(app.esm, musc); };
     // Fin de la historia: a la pantalla de inicio (desde ahí, Partida nueva o Continuar)
     app.game.onExit = [&app] { javaBool(app, "backToMenu"); };
-    app.game.onSetOpenState = [&app](uint32_t ref, bool open) {
-        if (app.extras.openRef(ref, open)) return;
+    app.game.onSetOpenState = [&app](uint32_t ref, bool open, bool instant) {
+        if (app.extras.openRef(ref, open, instant)) return;
         if (app.exterior.active()) {
-            app.exterior.openRef(ref, open);
+            app.exterior.openRef(ref, open, instant);
             return;
         }
         if (!app.loaded) return;
         for (f3::Door& d : app.loaded->scene.doors)
             if (d.refId == ref) {
-                if (!d.teleport) setDoorOpen(app, d, open);
+                if (!d.teleport) setDoorOpen(app, d, open, instant);
                 return;
             }
         // No es una puerta: si su modelo no trae la animación, abierta = se quita de en medio (ni se pinta ni choca)
         int pi = placementOfRef(app, ref);
         if (pi < 0) return;
-        bool moves = app.doorAnim.start(app.loaded->scene, pi, open);
-        if (!moves) app.loaded->scene.placements[size_t(pi)].hidden = open;
-        app.loaded->collision.setEnabled(pi, !open);
+        const bool moves = app.doorAnim.setOpen(app.loaded->scene, app.loaded->collision, pi, open, instant);
         LOGI("partida: %08X %s%s", ref, open ? "abierta" : "cerrada", moves ? "" : " (sin animación)");
     };
     app.game.onPlayerScale = [&app](float scale, bool toddler) {

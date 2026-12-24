@@ -144,14 +144,8 @@ public:
         return it != cells.end() && it->second.data;
     }
     void animate(float dt) {
-        std::vector<DoorAnimator::Finished> fin;
-        for (auto& [k, c] : cells) {
-            if (!c.data) continue;
-            fin.clear();
-            c.doors.update(c.data->scene, dt, &fin, follow ? &c.data->collision : nullptr);
-            for (const auto& f : fin)
-                if (f.open) c.data->collision.setEnabled(f.placement, false);
-        }
+        for (auto& [k, c] : cells)
+            if (c.data) c.doors.update(c.data->scene, dt, follow ? &c.data->collision : nullptr);
     }
     bool terrain(float x, float y, float& h) const {
         auto it = cells.find({cellCoord(x), cellCoord(y)});

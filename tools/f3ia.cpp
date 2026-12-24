@@ -57,6 +57,7 @@
 #include "world/cell.h"
 #include "world/character.h"
 #include "world/collision.h"
+#include "world/door_anim.h"
 #include "world/combat.h"
 #include "world/exterior.h"
 #include "world/fx.h"
@@ -97,6 +98,7 @@ class Zone : public GameView {
 public:
     std::map<std::pair<int, int>, std::unique_ptr<ExteriorCell>> cells;
     std::map<uint32_t, std::pair<ExteriorCell*, int>> where;  // referencia -> celda y colocación
+    std::map<ExteriorCell*, DoorAnimator> doors;
     bool verbose = false;
     float t = 0;
 
@@ -122,8 +124,9 @@ public:
         i->second.first->collision.setActors(i->second.first->scene);
     }
     // Las puertas que abren al andar: aquí, abiertas del todo
-    void setOpenState(uint32_t ref, bool open) override {
-        if (auto i = where.find(ref); i != where.end()) i->second.first->collision.setEnabled(i->second.second, !open);
+    void setOpenState(uint32_t ref, bool open, bool) override {
+        if (auto i = where.find(ref); i != where.end())
+            doors[i->second.first].setOpen(i->second.first->scene, i->second.first->collision, i->second.second, open, true);
     }
     bool terrain(float x, float y, float& h) const {
         auto it = cells.find({cellCoord(x), cellCoord(y)});

@@ -44,6 +44,27 @@ bool DoorAnimator::start(const CellScene& sc, int placement, bool open) {
     return true;
 }
 
+bool DoorAnimator::setOpen(CellScene& sc, CollisionWorld& collision, int placement, bool open, bool instant) {
+    if (placement < 0 || size_t(placement) >= sc.placements.size()) return false;
+    if (!start(sc, placement, open)) {
+        sc.placements[size_t(placement)].hidden = open;
+        collision.setEnabled(placement, !open);
+        return false;
+    }
+    State& s = states_[placement];
+    if (!open) {  // se cierra: choca ya, y cerrada
+        collision.poseShapes(sc, placement, std::vector<NifXform>(s.delta.size()));
+        collision.setEnabled(placement, true);
+    }
+    if (instant) {
+        s.t = s.anim->duration;
+        s.running = false;
+        pose(sc, placement, s);
+        if (open) collision.poseShapes(sc, placement, s.delta), collision.setOpened(placement);
+    }
+    return true;
+}
+
 const char* DoorAnimator::groupName(int group) {
     switch (group) {
         case 0: return "Idle";
@@ -79,7 +100,7 @@ float DoorAnimator::playGroup(const CellScene& sc, int placement, int group, flo
     return q->anim.duration;
 }
 
-void DoorAnimator::update(const CellScene& sc, float dt, std::vector<Finished>* finished, CollisionWorld* collision) {
+void DoorAnimator::update(const CellScene& sc, float dt, CollisionWorld* collision) {
     constexpr float kCollisionStep = 0.25f;  // cada cuánto se mueve la colisión mientras dura la animación
     for (auto it = states_.begin(); it != states_.end();) {
         State& s = it->second;
@@ -88,12 +109,12 @@ void DoorAnimator::update(const CellScene& sc, float dt, std::vector<Finished>* 
         if (s.t >= s.anim->duration) {
             s.t = s.anim->duration;
             s.running = false;
-            if (finished && !s.group) finished->push_back({it->first, s.open});
         }
         pose(sc, it->first, s);
-        if (s.group && collision && ((s.wait -= dt) <= 0 || !s.running)) {
+        if (collision && (s.group ? (s.wait -= dt) <= 0 || !s.running : s.open && !s.running)) {
             s.wait = kCollisionStep;
             collision->poseShapes(sc, it->first, s.delta);
+            if (!s.group) collision->setOpened(it->first);
         }
         // Cerrada y quieta: vuelve a su pose guardada
         if (!s.running && !s.open) { it = states_.erase(it); continue; }

@@ -58,7 +58,7 @@ public:
     bool setSolid(uint32_t ref, bool on);      // que choque o no, sin dejar de pintarse
     // Su modelo y dónde está (LooseObjects). false: no la lleva o no se ve
     bool place(uint32_t ref, const f3::NifModel*& model, const float*& m);
-    bool openRef(uint32_t ref, bool open);
+    bool openRef(uint32_t ref, bool open, bool instant = false);
     float playGroup(uint32_t ref, int group, float since);  // duración, < 0 si no la lleva o no tiene esa animación
     void remove(uint32_t ref);                 // la escena de verdad se hace cargo
 

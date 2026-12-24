@@ -71,6 +71,9 @@ public:
     size_t triangleCount() const { return tris_.size(); }
     // Quita o pone los triángulos de una colocación (puertas que se abren)
     void setEnabled(int placement, bool on);
+    // Puerta abierta: deja pasar (una hoja abierta que chocase estrechaba el paso), pero sostiene donde no hay otro suelo.
+    // La pared secreta del Refugio baja y se cruza por encima de su canto
+    void setOpened(int placement);
     // Las formas de una colocación se han movido (un PlayGroup abre el portón de Megatón): sus triángulos van donde se
     // pintan. deltas: desplazamiento de cada forma respecto a su pose guardada (DoorAnimator::shapeDeltas).
     void poseShapes(const CellScene& scene, int placement, const std::vector<NifXform>& deltas);
@@ -151,7 +154,8 @@ private:
     };
     std::vector<int> nonSolid_;  // colocaciones que no estorban (personajes muertos)
     std::vector<Actor> actors_;
-    std::vector<uint8_t> off_;  // por colocación: 1 si está desactivada
+    enum : uint8_t { kSolid = 0, kOff = 1, kOpened = 2 };
+    std::vector<uint8_t> off_;  // por colocación: si choca (kSolid), no está (kOff) o es una puerta abierta (kOpened)
     std::vector<uint32_t> first_;  // por colocación: su primer triángulo en tris_ (van seguidos)
     std::unordered_map<uint64_t, NifXform> posed_;  // (colocación, forma) -> desplazamiento que ya llevan sus triángulos
     static constexpr float kCell = 128.0f;
@@ -162,10 +166,15 @@ private:
 
     static uint64_t key(int gx, int gy) { return (uint64_t(uint32_t(gx)) << 32) | uint32_t(gy); }
     void toGrid(uint32_t tri, bool add);
+    bool bridge(const float pos[3], float down, float& z) const;
+    bool backToFloor(const float from[3], float pos[3], float& z) const;
     // Lo que ocupan los triángulos en planta (en casillas): los rayos que no pasan por aquí no miran nada. En el
     // exterior cada línea de vista se prueba contra 25 celdas y solo cruza unas pocas
     int lo_[2] = {1 << 30, 1 << 30}, hi_[2] = {-(1 << 30), -(1 << 30)};
-    template <typename F> void forNear(float x0, float y0, float x1, float y1, F&& f) const;
+    // opened: también las puertas abiertas
+    template <typename F> void forNear(float x0, float y0, float x1, float y1, F&& f, bool opened = false) const;
+    // El suelo de (x, y): el triángulo que se pisa, o nullptr
+    const Tri* floorAt(float x, float y, float zTop, float zBottom, float& z) const;
 
 };
 

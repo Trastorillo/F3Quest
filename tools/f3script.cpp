@@ -993,7 +993,7 @@ public:
     void playerControls(bool on) override {
         std::printf("[%6.2f]   controles %s\n", t, on ? "activados" : "desactivados");
     }
-    void setOpenState(uint32_t ref, bool open) override {
+    void setOpenState(uint32_t ref, bool open, bool) override {
         std::printf("[%6.2f]   puerta %s %s\n", t, formName(esm_, ref).c_str(), open ? "abierta" : "cerrada");
     }
     void playerScale(float scale, bool toddler) override {

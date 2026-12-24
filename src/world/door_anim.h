@@ -17,20 +17,19 @@ public:
     // La animación de abrir o cerrar del modelo de esta colocación, o nullptr si no tiene
     static const KfAnim* animFor(const CellScene& sc, int placement, bool open, bool* reverse = nullptr);
 
-    // Empieza a abrir (open = true) o cerrar. Devuelve false si el modelo no trae animación: entonces la puerta
-    // se abre a la antigua (se oculta). Si ya se estaba moviendo, sigue desde donde iba.
+    // Empieza a abrir (open = true) o cerrar. Devuelve false si el modelo no trae animación. Si ya se estaba moviendo,
+    // sigue desde donde iba.
     bool start(const CellScene& sc, int placement, bool open);
+    // Abre o cierra una colocación, con su colisión. Mientras se mueve choca cerrada; al acabar de abrirse deja pasar,
+    // pero sigue sosteniendo donde se pinta (CollisionWorld::setOpened). Sin animación, abierta se quita de en medio.
+    // instant: ya está así (al cargar una partida o volver a la celda), no se la ve moverse. Devuelve si se mueve.
+    bool setOpen(CellScene& sc, CollisionWorld& collision, int placement, bool open, bool instant = false);
     // PlayGroup de un guion sobre un activador: número del grupo (3 Forward, 4 Backward, 5 Left...). Devuelve lo que
     // dura, o < 0 si el modelo no la trae. Al acabar se queda como esté. since: segundos que hace que empezó.
     float playGroup(const CellScene& sc, int placement, int group, float since = 0);
     static const char* groupName(int group);  // nullptr si no es de objeto
-    // Avanza el reloj. finished: colocaciones que acaban de terminar de moverse (con su estado final)
-    struct Finished {
-        int placement;
-        bool open;
-    };
-    // collision: la de la celda; lo que mueve un PlayGroup choca donde se pinta (las puertas las quita quien llama).
-    void update(const CellScene& sc, float dt, std::vector<Finished>* finished = nullptr, CollisionWorld* collision = nullptr);
+    // Avanza el reloj. collision: la de la celda; lo que mueve un PlayGroup choca donde se pinta, y las puertas al acabar.
+    void update(const CellScene& sc, float dt, CollisionWorld* collision = nullptr);
     // Desplazamiento de cada forma de la colocación (nullptr: está en su pose guardada)
     const std::vector<NifXform>* shapeDeltas(int placement) const;
     bool moving(int placement) const;
@@ -43,7 +42,7 @@ private:
         bool open = false;     // hacia dónde va
         float t = 0;           // segundos desde el principio de la animación
         bool running = false;
-        bool group = false;    // PlayGroup: no es una puerta, no avisa al acabar
+        bool group = false;    // PlayGroup: no es una puerta
         float wait = 0;        // PlayGroup: segundos hasta volver a mover su colisión
         std::vector<NifXform> delta;
     };
