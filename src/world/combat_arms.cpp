@@ -20,12 +20,13 @@ constexpr float kRethink = 3.0f;        // segundos entre una elección y otra
 constexpr float kKeepBonus = 1.2f;      // la de la mano: que no cambie por casi nada
 constexpr float kWrongStyle = 0.01f;    // la que no quiere el estilo: solo si no hay otra
 constexpr float kOutOfReach = 0.1f;     // no llega, o le estallaría encima
+constexpr float kGrenadeWorth = 0.1f;   // una granada vale la décima parte de lo que hace al estallar
 constexpr float kBaseCrit = 0.05f;      // probabilidad de crítico con Suerte 5
 }  // namespace
 
 bool CombatWorld::npcCanUse(const WeaponStats& w) const {
-    // Las granadas y las minas no: los personajes aún no las lanzan
-    return !(w.flags2 & (kPlayerOnly | kNotInCombat)) && !w.thrown() && !w.mine();
+    // Las minas no las usan peleando: el juego les da valor cero
+    return !(w.flags2 & (kPlayerOnly | kNotInCombat)) && !w.mine();
 }
 
 void CombatWorld::refreshArms(Combatant& a) {
@@ -55,6 +56,7 @@ void CombatWorld::addArm(std::vector<Combatant::Arm>& to, uint32_t form) const {
 
 float CombatWorld::armScore(const Combatant& a, const Combatant::Arm& m) const {
     const WeaponStats& w = m.w;
+    if (w.thrown()) return m.blastDamage * kGrenadeWorth;
     const float skill = query && w.skill ? float(query->actorValue(a.ref, int(w.skill))) : float(a.combatSkill);
     const float wear = w.melee() ? 0.5f + 0.5f * m.condition : 0.66f + 0.34f * m.condition;
     float hit = float(w.damage) * wear * (0.5f + 0.5f * std::clamp(skill, 0.0f, 100.0f) / 100);
@@ -73,6 +75,7 @@ uint32_t CombatWorld::bestArm(const Combatant& a, float dist) const {
         if (!m.hasAmmo) continue;
         const bool held = a.hasWeapon && a.weapon.formId == m.w.formId;
         float s = armScore(a, m);
+        if (m.w.thrown() && dist >= 0 && dist < m.blastRadius) continue;  // antes a puñetazos
         if ((a.weaponRule == 1 && !m.w.melee()) || (a.weaponRule == 2 && m.w.melee())) s *= kWrongStyle;
         if (dist >= 0 && !m.w.melee()) {
             const float reach = m.w.maxRange * a.rangeMult * farMult * (held ? heldMult : 1.0f);
@@ -103,6 +106,7 @@ void CombatWorld::wield(Combatant& a, uint32_t form) {
     a.anims = anims_.humanSet(a.hasWeapon ? int(a.weapon.anim) : -1, rig ? rig->anim : nullptr, a.servoArmor);
     if (rig) setupHolster(a, *rig);
     if (rounds >= 0) a.rounds = rounds;
+    if (spendsAmmo(a) && a.weapon.usesAmmo()) a.rounds = std::min(a.rounds, actors->itemCount(a.ref, a.weapon.ammo));
     a.burst = 0;
     // Que lo sepa el inventario: es la que se le ve y la que consultan los guiones
     if (form && actors && query && query->isActor(a.ref)) actors->equipItem(a.ref, form, false, true);

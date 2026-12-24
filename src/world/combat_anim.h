@@ -33,6 +33,7 @@ enum CombatClip {
     kClipBlockHit, // le dan mientras se cubre
     kClipWalkRest, kClipRunRest,       // andar y correr con el arma guardada (fuera de combate)
     kClipGetUp,    // se levanta del suelo (inconsciente que vuelve en sí)
+    kClipAid,      // se pone un estimulante
     kClipCount
 };
 
@@ -54,7 +55,9 @@ struct CombatAnimSet {
     std::shared_ptr<const KfAnim> idle, aim, walk, run, hit;
     std::shared_ptr<const KfAnim> equip, unequip, turnLeft, turnRight, left, right, back, block, blockHit;
     std::shared_ptr<const KfAnim> walkRest, runRest;
+    std::shared_ptr<const KfAnim> aid;     // se pone un estimulante (IDLE ActStimpakSource)
     WeaponHold grip, holster;            // el arma en la mano (al acabar *equip.kf) y guardada (*holster.kf)
+    float releaseTime = 0;               // marca Release de lanzar una granada
     float attachTime = 0, detachTime = 0;  // marcas Attach de equip y Detach de unequip: ahí cambia de hueso
     // Golpe recibido por parte del cuerpo (mismo orden que BodyPart de combat.h: tronco, cabeza, brazo izq., brazo
     // der., pierna izq., pierna der.); la que falte usa hit

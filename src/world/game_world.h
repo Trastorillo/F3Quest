@@ -866,6 +866,7 @@ private:
         float waited = 0;       // parado sin poder llegar
     };
     std::unordered_map<uint32_t, Walker> walkers_;
+    float stepDt_ = 0;          // lo que dura este paso
     int plansLeft_ = 0;         // caminos que se pueden calcular todavía en este paso
     std::unique_ptr<NavWorld> nav_;
     NavWorld& nav();
