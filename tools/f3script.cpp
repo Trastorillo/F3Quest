@@ -20,6 +20,7 @@
 //       --foto <s> <png>: con --escena, lo que ve el jugador en ese segundo y a cuántos grados de él mira cada uno
 //       --celda <EDID>: la partida nueva empieza en esa celda, sin la historia (con --hora <h> y --quieto)
 //       --fotos-asiento <base>: con --escena, por cada tipo de mueble, el primero que lo usa entrando, sentado y saliendo
+//       --mirar <EDID>: el jugador gira la cabeza hacia él, sin girar el cuerpo (en las gafas son dos giros)
 //       --recorrido <s> x,y [x,y,z...]: desde ese segundo el jugador va por esos puntos (sin choques), pase lo que pase; con --quieto.
 //       Sigue el suelo; con z, a esa altura de golpe (otro piso)
 //       --respuesta <n>: en los menús de diálogo elige siempre la opción n (o la última)
@@ -1096,6 +1097,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         float stuckAfter = 300;
         std::vector<std::pair<std::string, int>> setFirst;
         std::vector<std::pair<float, std::string>> photos;  // --foto segundo fichero.png (con --escena)
+        std::string lookAt;  // --mirar
         std::vector<float> standUps;  // --levantarse segundo: el jugador se levanta y se aparta del asiento
         std::vector<std::pair<float, std::string>> grabs;  // --agarrar EDID segundo: lo coge en ese momento y lo suelta 3 s después
         std::vector<std::pair<float, uint32_t>> drops;
@@ -1121,6 +1123,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             else if (std::string(argv[i]) == "--saltar") pushOn = true;
             else if (std::string(argv[i]) == "--pasar-frases") skipLines = true;
             else if (std::string(argv[i]) == "--quieto") stay = true;
+            else if (std::string(argv[i]) == "--mirar" && i + 1 < argc) lookAt = argv[++i];
             else if (std::string(argv[i]) == "--respuesta" && i + 1 < argc) answer = std::atoi(argv[++i]);
             else if (std::string(argv[i]) == "--max-repes" && i + 1 < argc) maxRepeats = std::atoi(argv[++i]);
             else if (std::string(argv[i]) == "--recorrido" && i + 2 < argc) {
@@ -1476,6 +1479,12 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     world.setPlayerPos(me, 0);
                     std::printf("[%6.2f]   (prueba) el jugador se levanta: sentado %d\n", view.t, world.sitting(QuestRuntime::kPlayerRef) ? 1 : 0);
                 }
+            if (!lookAt.empty()) {  // la cabeza gira hacia él; el cuerpo, no
+                const Record* r = esm.byEditorId(lookAt);
+                float me[3], it[3];
+                if (r && world.refPos(QuestRuntime::kPlayerRef, me) && world.refPos(r->formId, it))
+                    world.setPlayerLook(std::atan2(it[0] - me[0], it[1] - me[1]));
+            }
             // Como en las gafas: se puede andar mientras alguien habla, pero no con un menú abierto
             if (walkFrom >= 0 && view.t >= walkFrom && routeAt < route.size() && !world.menuOpen() && world.controlsEnabled()) {
                 float me[3];

@@ -167,6 +167,9 @@ public:
     void pressButton(int index);
     // El juego dice dónde está de verdad el jugador (se mueve con el mando)
     void setPlayerPos(const float pos[3], float yaw);
+    // Hacia dónde mira: en las gafas, el giro del cuerpo (stick) más el de la cabeza. Lo usa GetHeadingAngle (la foto
+    // del cumpleaños pide mirar a Jonas). Quien no lo dé, mira hacia donde está girado el cuerpo.
+    void setPlayerLook(float yaw) { playerLook_ = yaw, playerLookSet_ = true; }
     float playerYaw() const { return player().rot[2]; }
     // El jugador se levanta del mueble (en las gafas, al empujar el stick un rato)
     void standUp();
@@ -926,6 +929,8 @@ private:
     std::string expandText(const std::string& s) const;  // &PCName; y compañía
     void itemNotice(const char* verb, uint32_t item, int n);
     bool pipBoyControls_ = true, fightControls_ = true;  // DisablePlayerControls con argumentos
+    float playerLook_ = 0;
+    bool playerLookSet_ = false;
     bool activateControls_ = true;  // no se guarda: al cargar se puede activar
     bool female_ = false;
     bool cellReady_ = true;

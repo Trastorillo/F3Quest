@@ -25,6 +25,7 @@ struct TextPanel;
 }
 
 struct GameVrInput {
+    float lookYaw = 0;            // hacia dónde mira la cabeza, en el giro del juego (como yaw de update)
     bool sneaking = false;        // agachado: el ataque por sorpresa y los guiones lo tienen en cuenta
     bool select = false;  // A o gatillo derecho
     float stickY = 0;     // stick izquierdo o derecho, arriba +1

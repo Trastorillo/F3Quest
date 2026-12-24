@@ -3943,6 +3943,7 @@ void renderFrame(App& app) {
         std::memcpy(app.eyeWorld, body, sizeof(app.eyeWorld));
         body[2] = app.player[2];
         app.gameInput.sneaking = app.clicks.crouched;
+        app.gameInput.lookYaw = -(app.playerYaw + headYaw);
         app.game.update(app.animTime - animBefore, cellReady, body, -app.playerYaw, head, app.gameInput);
         if (f3::GameWorld* w = app.game.world(); w && app.exterior.active()) {
             for (auto [x, y] : app.exterior.takeShown()) {

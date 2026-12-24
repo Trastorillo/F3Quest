@@ -2106,6 +2106,8 @@ bool GameWorld::doorBounds(uint32_t base, std::array<float, 4>& out) {
 
 void GameWorld::runTriggers() {
     const RefState& p = player();
+    // Basta con que lo toque el cuerpo, como a los demás: los de la foto del cumpleaños miden 26 x 45 unidades
+    const float body = bodyRadius(p.base) * scale_;
     std::vector<uint32_t> list = scripted_;
     for (uint32_t id : list) {
         RefState* s = ref(id);
@@ -2117,7 +2119,7 @@ void GameWorld::runTriggers() {
             float lx = c * dx - sn * dy, ly = sn * dx + c * dy;
             for (float h : {10.0f, 60.0f * scale_}) {
                 float lz = p.pos[2] + h - s->pos[2];
-                if (std::fabs(lx) <= s->box[0] && std::fabs(ly) <= s->box[1] && std::fabs(lz) <= s->box[2]) inside = true;
+                if (std::fabs(lx) <= s->box[0] + body && std::fabs(ly) <= s->box[1] + body && std::fabs(lz) <= s->box[2]) inside = true;
             }
         }
         bool was = s->inside;
@@ -3199,9 +3201,8 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "GetHeadingAngle") {
         RefState* o = ref(argForm(c, 0));
         if (!T || !o) return 0;
-        float a = std::atan2(o->pos[0] - T->pos[0], o->pos[1] - T->pos[1]) - T->rot[2];
-        while (a > 3.14159265f) a -= 6.2831853f;
-        while (a < -3.14159265f) a += 6.2831853f;
+        const float yaw = t == QuestRuntime::kPlayerRef && playerLookSet_ ? playerLook_ : T->rot[2];
+        float a = std::remainder(std::atan2(o->pos[0] - T->pos[0], o->pos[1] - T->pos[1]) - yaw, 6.2831853f);
         return a * 57.29578f;
     }
     if (f == "GetScriptVariable") return rt_.getRemoteVar(argForm(c, 0), uint32_t(argNum(c, 1)));
