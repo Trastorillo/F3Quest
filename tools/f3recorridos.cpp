@@ -49,6 +49,7 @@ struct View : GameView {
         if (first && base) it->second = modelGroupTime(esm, data, base, group);
         return it->second;
     }
+    int restGroup(uint32_t base) override { return modelRestGroup(esm, data, base); }
     // Y las de los personajes: sentarse, los gestos
     IdlePlayer idles;
     double now = 0;
@@ -89,12 +90,13 @@ std::string join(const Words& w, size_t from = 0) {
 
 int recorridosCommand(int argc, char** argv) {
     if (argc < 5) return 2;
-    std::string only;
+    std::string only, out;  // out: dónde dejar la partida al acabar, para seguir desde ahí con otra ruta
     bool verbose = false, saving = false;
     for (int i = 5; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--detalle") verbose = true;
         else if (a == "--guardar") saving = true;
+        else if (a == "--salida" && i + 1 < argc) out = argv[++i];
         else only = low(a);
     }
     std::vector<Route> routes;
@@ -500,6 +502,12 @@ int recorridosCommand(int argc, char** argv) {
                 if (!world.loadGame(now, &err)) why = "no se carga lo guardado: " + err;
                 run(0.5f);
             }
+        }
+        if (!out.empty() && why.empty()) {
+            if (!run(30, [&] { return world.canSave(); })) why = "no se puede guardar";
+            const std::vector<uint8_t> now = world.saveGame();
+            std::ofstream f(out, std::ios::binary);
+            if (!f.write(reinterpret_cast<const char*>(now.data()), std::streamsize(now.size()))) why = "no se puede escribir " + out;
         }
         const Quest* main = db.questByEdid(route.quest);
         std::printf("%-4s %s %s (etapa %d, %+d PE, %+d karma, %+d chapas)%s\n", why.empty() ? "OK" : "MAL", route.quest.c_str(), route.label.c_str(),

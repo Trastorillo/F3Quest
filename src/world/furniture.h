@@ -36,6 +36,9 @@ bool furnitureMarks(const EsmFile& esm, const GameData& data, uint32_t base, std
 // que no montan las celdas; en las gafas lo dice DoorAnimator.
 float modelGroupTime(const EsmFile& esm, const GameData& data, uint32_t base, int group);
 
+// El grupo en bucle que el modelo lleva puesto al cargarlo sin que nadie se lo pida (SpecialIdle o Idle), o < 0
+int modelRestGroup(const EsmFile& esm, const GameData& data, uint32_t base);
+
 // Los sitios que el mueble tiene puestos (MNAM), en sus ejes
 std::vector<SeatSpot> seatSpots(const EsmFile& esm, uint32_t base, const std::vector<FurnitureMarker>& marks);
 

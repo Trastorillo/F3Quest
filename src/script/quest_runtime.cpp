@@ -128,7 +128,10 @@ void QuestRuntime::setStage(uint32_t quest, uint16_t stage) {
         if (!e.script.empty()) {
             ++depth_;
             std::string err;
-            if (!runScript(e.script, state(quest).locals, kPlayerRef, *this, 0xFFFF, &err))
+            // Con sus propias variables, no las de la misión: el número al azar del asedio del hangar (DLC05HQ 102)
+            // pisaba el contador de enemigos
+            ScriptLocals locals;
+            if (!runScript(e.script, locals, kPlayerRef, *this, 0xFFFF, &err))
                 trace("  error en el guion de la etapa: " + err);
             leaveScript();
         }

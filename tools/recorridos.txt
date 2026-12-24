@@ -1728,3 +1728,776 @@ ruta DLC04FF05 Point Lookout: el espía, del motel al búnker
  ir 0x04005B70
  nota DLC04FF05holoPassword
  marca pl7
+
+ruta DLC04FF05 Point Lookout: el banco, el submarino y el búnker
+ usar 0x04005B70
+ dar DLC04FF05holoPassword 1
+ entrar 0x04005BCB
+ ir 0x0400DEBF
+ hecha DLC04FF05 30 10
+ entrar 0x04005BC5
+ nota DLC04FF05holoPassword 6
+ hecha DLC04FF05 40 20
+ nota DLC04FF05holoDebriefing 40
+ hecha DLC04FF05 50 60
+ ir DLC04FF05WanYangLockerREF
+ usar DLC04FF05WanYangLockerREF 1
+ esperar 5
+ tiene DLC04FF05DentalRecord
+ hecha DLC04FF05 60 10
+ ir 0x0400C2D6
+ usar 0x0400C2D6 1 9
+ hecha DLC04FF05 65
+ usar 0x04006ABB 1
+ es DLC04FF05.selfDestructInitiated 1
+ ir DLC04FF05SubMarkerREF
+ hecha DLC04FF05 70 30
+ inactivo DLC04FF05SubmarineREF
+ usar 0x04007330 2 9
+ hecha DLC04FF05 80
+ usar DLC04FF05glassesREF
+ tiene DLC04FF05spyGlasses
+ ir DLC04FF05secretEntranceMarker
+ ir 0x04007360
+ usar 0x04007360 0 9
+ hecha DLC04FF05 90
+ entrar 0x040105D5
+ hecha DLC04FF05 100 10
+ completa DLC04FF05
+ marca pl8
+
+ruta DLC04Boat Point Lookout: volver al Yermo en el barco y regresar
+ copia DLC04FF05 pl8
+ dar DLC04BoatTicket 1
+ usar DLC04LookoutDuchessTravelActivatorREF 1
+ esperar 45
+ aqui DLC04CapitalDuchessTravelActivatorREF
+ dar DLC04BoatTicket 1
+ usar DLC04CapitalDuchessTravelActivatorREF 1
+ esperar 45
+ aqui DLC04LookoutDuchessTravelActivatorREF
+
+ruta DLC05MZ1 Zeta: la abducción, la pelea fingida, Sally y el núcleo
+ dar WeapHuntingRifle 1
+ dar Stimpak 7
+ hecha DLC05MZ1 10 120
+ ir AlienRadioBeaconREF
+ es DLC05MZ1.DLC05Abducted -1 200
+ notiene WeapHuntingRifle
+ notiene Stimpak
+ esperar 5
+ hablar DLC05SomahREF 0x0500683A
+ es DLC05MZ1.DLC05MZ1ClawFlag -1 60
+ hablar DLC05SomahREF DLC05MZ1SomahFightC1
+ es DLC05MZ1.DLC05MZ1Fight 6 120
+ matar DLC05MZ1AlienGuardRef1
+ matar DLC05MZ1AlienGuardRef2
+ hecha DLC05MZ1 30 60
+ abierta DLC05MZ1HoldingCellBlockingDoorREF
+ limpiar 10
+ hecha DLC05MZ1 35 20
+ entrar DLC05SallyCellTriggerREF
+ hecha DLC05MZ1 40 60
+ usar 0x0500B2E7
+ esperar 10
+ usar 0x0500B2DE
+ usar 0x0500B2DF
+ usar 0x0500B2E0
+ es DLC05cellsGeneratorREF.activatedSwitches 3 30
+ inactivo DLC05cellsGeneratorREF
+ hablar DLC05SallyREF DLC05MZ1SallyGreet1 DLC05MZ1SallyGreet2 DLC05MZ1SallyGreetB1 DLC05MZ1SallyGreetB2
+ es DLC05MZ1.DLC05MZ1SallyDoor 4 120
+ abierta DLC05MZ1HoldingCellIntDoorREF
+ usar DLC05PlayerContainerREF
+ objetivo DLC05MZ1 30
+ marca z1
+
+ruta DLC05MZ1B Zeta: la sala de máquinas y el núcleo
+ copia DLC05MZ1 z1
+ fn GetItemCount DLC05PlayerContainerREF WeapHuntingRifle
+ fn RemoveAllItems DLC05PlayerContainerREF player
+ tiene WeapHuntingRifle
+ dar WeapGrenadeFrag 3
+ usar DLC05SwitchCellsToSteamREF
+ activo 0x050032EF
+ entrar DLC05SteamQuestStepBegin
+ hecha DLC05MZ1 50
+ entrar DLC05SteamQuestStep05
+ hecha DLC05SteamworksLD 6 60
+ hablar DLC05SallyREF DLC05SteamSallyTopicGrenadeFrag
+ hecha DLC05SteamworksLD 9 60
+ entrar DLC05SteamQuestStep10
+ limpiar 5
+ entrar DLC05SteamQuestStep15
+ esperar 30
+ abierta DLC05SteamLockedDoor
+ limpiar 5
+ entrar DLC05SteamQuestStep16
+ limpiar 5
+ entrar DLC05SteamQuestStep20
+ limpiar 5
+ entrar DLC05SteamQuestStep25
+ entrar DLC05SteamQuestStep30
+ limpiar 5
+ entrar DLC05SteamQuestStep35
+ abierta DLC05SteamWorksDoor
+ entrar DLC05SteamQuestStep40
+ entrar DLC05SteamQuestStep45
+ entrar DLC05SteamQuestStep50
+ limpiar 5
+ entrar DLC05SteamQuestStep55
+ matar DLC05SteamAlienQS55A
+ matar DLC05SteamAlienQS55B
+ es DLC05SteamworksLD.sallyFinal 2 60
+ abierta DLC05SteamDoorExit
+ entrar DLC05SteamQuestStep60
+ entrar DLC05SteamQuestStep65
+ entrar 0x0500ADE0
+ parada DLC05SteamworksLD
+ seguir DLC05SallyREF 60 DLC05MZ1.DLC05MZ1SallyCoreUpdate 1
+ es DLC05MZ1.DLC05MZ1SallyCoreUpdate 2 30
+ seguir DLC05SallyREF 60 DLC05MZ1.DLC05MZ1SallyCoreUpdate 3
+ seguir DLC05SallyREF 60
+ usar 0x050033EE 0
+ hecha DLC05MZ1 200 60
+ completa DLC05MZ1
+ corre DLC05MZ2
+ marca z2
+
+ruta DLC05MZ2 Zeta: los tres generadores
+ copia DLC05MZ1B z2
+ esperar 20
+ hablar DLC05SallyREF 0x05003980
+ es DLC05MZ2.MZ2SallyTalked 1 120
+ ir DLC05CryoGeneratorREF
+ usar 0x05006DB0
+ esperar 10
+ usar 0x05003D01
+ usar 0x05003D00
+ usar 0x05003CFB
+ inactivo DLC05CryoGeneratorREF
+ es DLC05MZ2.MZ2Generator 1 20
+ ir DLC05AsmGeneratorRef
+ usar 0x05006E08
+ esperar 10
+ usar 0x05006E0B
+ usar 0x05006E0A
+ usar 0x05006E09
+ inactivo DLC05AsmGeneratorRef
+ es DLC05MZ2.MZ2Generator 2 20
+ ir DLC05HangarGeneratorRef
+ usar 0x05006E0D
+ esperar 10
+ usar 0x05006E12
+ usar 0x05006E0F
+ usar 0x05006E0E
+ inactivo DLC05HangarGeneratorRef
+ es DLC05MZ2.MZ2Generator 3 20
+ objetivo DLC05MZ2 30
+ objetivo DLC05MZ2 40
+ objetivo DLC05MZ2 50
+ visible DLC05MZ2 60
+ marca z3
+
+ruta DLC05MZ2B Zeta: el paseo espacial
+ copia DLC05MZ2 z3
+ ir DLC05MZSpaceWalkDoorRef
+ fn RemoveAllItems DLC05DeadAstronautRef player
+ tiene DLC05AstronautSuit
+ fn EquipItem jugador DLC05AstronautSuit
+ usar DLC05MZSpaceWalkDoorRef
+ aqui DLC05SpaceBridge01MasTrigREF
+ usar 0x050058FB
+ entrar 0x05004719
+ es DLC05SpaceWalkQ.zeroAtmo 1 60
+ esperar 15
+ vivo jugador
+ usar 0x050043C8
+ aqui DLC05SpaceWalk02MasTrigREF
+ esperar 5
+ usar 0x05007394
+ usar 0x0500738C
+ usar 0x0500738B
+ es DLC05SpaceWalk02MasTrigREF.allNodesRepaired 2 60
+ entrar DLC05SpaceWalkLevitateTrigREF
+ esperar 40
+ vivo jugador
+ marca z4
+
+ruta DLC05MZ3 Zeta: el laboratorio y la pantalla
+ copia DLC05MZ2B z4
+ usar 0x05005A33
+ esperar 25
+ abierta DLC05SpaceBridge02DecompressionDoor02REF
+ usar 0x05004E6A
+ hecha DLC05MZ3 10
+ aqui DLC05SallyREF
+ es DLC05MZ3.DLC05MZ3SallyOpenDoor1 -1 120
+ abierta DLC05MZ3LabBlockingDoor1REF
+ ir DLC05MZ3ExLabSceneSallyMarker
+ es DLC05MZ3.DLC05MZ3SallyOpenDoor2 -1 200
+ hecha DLC05MZ3 20
+ abierta DLC05MZ3LabBlockingDoor2REF
+ marca z5
+
+ruta DLC05MZ3B Zeta: los laboratorios y el rayo de la muerte
+ copia DLC05MZ3 z5
+ usar 0x05004BBC
+ vivo jugador
+ usar 0x05005F8D
+ usar 0x05005FCC
+ # generador del laboratorio
+ usar 0x05006E01
+ esperar 12
+ usar 0x05006E04
+ usar 0x05006E03
+ usar 0x05006E02
+ esperar 40
+ inactivo DLC05ExLabGeneratorREF
+ usar 0x050067DA
+ ir 0x05007E27
+ usar 0x05007E27
+ aqui DLC05SallyREF
+ hablar DLC05SallyREF 0x0500573F
+ usar 0x05004BD4
+ usar 0x050048C3
+ vivo jugador
+ marca z6
+ esperar 20
+ usar DLC05DeathRayPos02ButtonREF
+ esperar 15
+ es DLC05DeathRayREF.pos02 3
+ usar DLC05DeathRayChargeButtonREF
+ esperar 15
+ es DLC05DeathRayREF.chargeStage 1
+ usar 0x05007A8C
+ usar 0x05007A8D
+ usar 0x05007A8E
+ es DLC05DeathRayREF.gen1D 1 60
+ usar DLC05DeathRayChargeButtonREF
+ esperar 15
+ usar 0x05007C98
+ usar 0x05007C99
+ usar 0x05007C9F
+ es DLC05DeathRayREF.gen2D 1 60
+ usar DLC05DeathRayChargeButtonREF
+ esperar 15
+ usar 0x05007CA0
+ usar 0x05007CA6
+ usar 0x05007CA7
+ es DLC05DeathRayREF.gen3D 1 60
+ usar DLC05DeathRayChargeButtonREF
+ esperar 15
+ usar 0x05007CA8
+ usar 0x05007CAE
+ usar 0x05007CAF
+ es DLC05DeathRayREF.gen4D 1 60
+ es DLC05MZ3.DLC05MZ3AllGeneratorsDestroyed 1
+ abierta DLC05DRtoLQForceFieldREF
+ marca z7
+
+ruta DLC05MZ3C Zeta: el puente y la batalla
+ copia DLC05MZ3B z7
+ usar DLC05MZ3DeathRaytoQuartersDoorREF
+ vivo jugador
+ esperar 10
+ usar 0x05003099
+ hecha DLC05MZ3 25
+ esperar 15
+ matar DLC05BridgeCrewA
+ esperar 1
+ matar DLC05BridgeCrewB
+ esperar 1
+ matar DLC05BridgeCrewC
+ esperar 1
+ matar DLC05BridgeCrewD
+ esperar 1
+ nohecha DLC05MZ3 30
+ matar DLC05BridgeCaptain
+ hecha DLC05MZ3 30
+ hecha DLC05BridgeLD 50
+ esperar 8
+ limpiar
+ hecha DLC05BridgeLD 52 200
+ hecha DLC05MZ3 40
+ marca puente
+ vivo jugador
+ usar DLC05BridgePowerGun
+ esperar 3
+ es DLC05BridgeLD.powerCurrentState 2
+ usar DLC05BridgeFireControlREF
+ esperar 7.5
+ usar DLC05BridgeFireControlREF
+ esperar 7.5
+ usar DLC05BridgeFireControlREF
+ esperar 7.5
+ usar DLC05BridgeFireControlREF
+ esperar 7.5
+ es DLC05BridgeLD.powerCurrentState -1 60
+ usar DLC05BridgeGeneratorControlA
+ esperar 3
+ usar DLC05BridgeGeneratorControlB
+ esperar 3
+ usar DLC05BridgeGeneratorControlC
+ esperar 3
+ usar DLC05BridgeGeneratorControlD
+ esperar 3
+ es DLC05BridgeLD.generatorCount 4
+ esperar 3
+ usar DLC05BridgeFireControlREF
+ esperar 7.5
+ usar DLC05BridgeFireControlREF
+ esperar 7.5
+ usar DLC05BridgeFireControlREF
+ esperar 7.5
+ usar DLC05BridgeFireControlREF
+ esperar 7.5
+ usar DLC05BridgeFireControlREF
+ esperar 7.5
+ usar DLC05BridgeFireControlREF
+ esperar 7.5
+ usar DLC05BridgeFireControlREF
+ esperar 7.5
+ usar DLC05BridgeFireControlREF
+ esperar 7.5
+ usar DLC05BridgeFireControlREF
+ hecha DLC05MZ3 200 15
+ corre DLC05Post
+ vivo jugador
+ marca z8
+
+ruta DLC05POST Zeta: volver al Yermo y volver a la nave
+ copia DLC05MZ3C z8
+ aqui DLC05SallyREF
+ esperar 30
+ ir DLC05PostTeleporterUpdateTriggerREF
+ esperar 40
+ hecha DLC05Post 10 60
+ activo DLC05TeleporterToWasteland
+ usar DLC05TeleporterToWasteland
+ esperar 20
+ vivo jugador
+ usar DLC05TeleporterWastelandToShip
+ esperar 12
+ es DLC05Post.DLC05PQTeleport 0
+ aqui DLC05SallyREF
+ aqui DLC05TercorienRef
+ hablar DLC05SallyREF 0x0500AB61 0x0500AB62 0x0500AB63
+ es DLC05Post.DLC05PQSallySupplies 1
+ hablar DLC05TercorienRef 0x0500AB58 0x0500AB59 0x0500AB5A
+ es DLC05Post.DLC05PQElliottSupplies 1
+ usar DLC05TeleporterToWasteland
+ esperar 5
+ vivo jugador
+
+ruta DLC05MZ1S Zeta: con Somah viva, la abducción, la pelea fingida, Sally y el núcleo
+ dar WeapHuntingRifle 1
+ dar Stimpak 7
+ hecha DLC05MZ1 10 120
+ ir AlienRadioBeaconREF
+ es DLC05MZ1.DLC05Abducted -1 200
+ notiene WeapHuntingRifle
+ notiene Stimpak
+ esperar 5
+ hablar DLC05SomahREF 0x0500683A
+ es DLC05MZ1.DLC05MZ1ClawFlag -1 60
+ fn SetEssential - DLC05Somah 1
+ hablar DLC05SomahREF DLC05MZ1SomahFightC1
+ es DLC05MZ1.DLC05MZ1Fight 6 120
+ matar DLC05MZ1AlienGuardRef1
+ matar DLC05MZ1AlienGuardRef2
+ hecha DLC05MZ1 30 60
+ abierta DLC05MZ1HoldingCellBlockingDoorREF
+ limpiar 10
+ hecha DLC05MZ1 35 20
+ vivo DLC05SomahREF
+ fn SetEssential - DLC05Somah 0
+ entrar DLC05SallyCellTriggerREF
+ hecha DLC05MZ1 40 60
+ usar 0x0500B2E7
+ esperar 10
+ usar 0x0500B2DE
+ usar 0x0500B2DF
+ usar 0x0500B2E0
+ es DLC05cellsGeneratorREF.activatedSwitches 3 30
+ inactivo DLC05cellsGeneratorREF
+ hablar DLC05SallyREF DLC05MZ1SallyGreet1 DLC05MZ1SallyGreet2 DLC05MZ1SallyGreetB1 DLC05MZ1SallyGreetB2
+ es DLC05MZ1.DLC05MZ1SallyDoor 4 120
+ abierta DLC05MZ1HoldingCellIntDoorREF
+ usar DLC05PlayerContainerREF
+ objetivo DLC05MZ1 30
+ fn GetItemCount DLC05PlayerContainerREF WeapHuntingRifle
+ fn RemoveAllItems DLC05PlayerContainerREF player
+ tiene WeapHuntingRifle
+ dar WeapGrenadeFrag 3
+ usar DLC05SwitchCellsToSteamREF
+ activo 0x050032EF
+ entrar DLC05SteamQuestStepBegin
+ hecha DLC05MZ1 50
+ entrar DLC05SteamQuestStep05
+ hecha DLC05SteamworksLD 6 60
+ hablar DLC05SallyREF DLC05SteamSallyTopicGrenadeFrag
+ hecha DLC05SteamworksLD 9 60
+ entrar DLC05SteamQuestStep10
+ limpiar 5
+ entrar DLC05SteamQuestStep15
+ esperar 30
+ abierta DLC05SteamLockedDoor
+ limpiar 5
+ entrar DLC05SteamQuestStep16
+ limpiar 5
+ entrar DLC05SteamQuestStep20
+ limpiar 5
+ entrar DLC05SteamQuestStep25
+ entrar DLC05SteamQuestStep30
+ limpiar 5
+ entrar DLC05SteamQuestStep35
+ abierta DLC05SteamWorksDoor
+ entrar DLC05SteamQuestStep40
+ entrar DLC05SteamQuestStep45
+ entrar DLC05SteamQuestStep50
+ limpiar 5
+ entrar DLC05SteamQuestStep55
+ matar DLC05SteamAlienQS55A
+ matar DLC05SteamAlienQS55B
+ es DLC05SteamworksLD.sallyFinal 2 60
+ abierta DLC05SteamDoorExit
+ entrar DLC05SteamQuestStep60
+ entrar DLC05SteamQuestStep65
+ entrar 0x0500ADE0
+ parada DLC05SteamworksLD
+ seguir DLC05SallyREF 60 DLC05MZ1.DLC05MZ1SallyCoreUpdate 1
+ es DLC05MZ1.DLC05MZ1SallyCoreUpdate 2 30
+ seguir DLC05SallyREF 60 DLC05MZ1.DLC05MZ1SallyCoreUpdate 3
+ seguir DLC05SallyREF 60
+ usar 0x050033EE 0
+ hecha DLC05MZ1 200 60
+ completa DLC05MZ1
+ corre DLC05MZ2
+ marca zs2
+ aqui DLC05SomahREF
+
+ruta DLC05Asm Zeta: el montaje de robots con Somah
+ copia DLC05MZ1S zs2
+ esperar 20
+ hablar DLC05SallyREF 0x05003980
+ es DLC05MZ2.MZ2SallyTalked 1 120
+ hablar DLC05SomahREF 0x05007BC3
+ es DLC05MZ2.MZ2SomahFollow 1
+ ir 0x050033A5
+ hecha DLC05Asm 1
+ aqui DLC05SomahREF
+ ir 0x05005176
+ hecha DLC05Asm 2
+ hecha DLC05Asm 4 60
+ hecha DLC05Asm 5 120
+ hecha DLC05Asm 6 200
+ esperar 10
+ ir 0x050033B0
+ hecha DLC05Asm 3
+ ir 0x0500A923
+ hecha DLC05Asm 7
+ esperar 5
+ limpiar
+ esperar 5
+ limpiar
+ ir 0x0500A774
+ hecha DLC05Asm 16
+ esperar 5
+ limpiar
+ hecha DLC05Asm 19 60
+ ir 0x05003450
+ seguir DLC05SomahREF 60
+ ir 0x050033F8
+ hecha DLC05Asm 20
+ esperar 20
+ usar 0x0500684A
+ hecha DLC05Asm 25 30
+ esperar 5
+ limpiar
+ matar RAsmTurretC1
+ matar RAsmTurretC2
+ ir 0x050039C3
+ hecha DLC05Asm 24
+ esperar 5
+ limpiar
+ esperar 5
+ limpiar
+ hecha DLC05Asm 27 60
+ vivo DLC05SomahREF
+ ir 0x0500344D
+ hecha DLC05Asm 30
+ esperar 5
+ limpiar
+ esperar 5
+ limpiar
+ hecha DLC05Asm 40 60
+ ir DLC05AsmGeneratorRef
+ usar 0x05006E08
+ esperar 10
+ usar 0x05006E0B
+ usar 0x05006E0A
+ usar 0x05006E09
+ hecha DLC05Asm 255 20
+
+ruta DLC05HQ Zeta: el asedio del hangar con Paulson
+ copia DLC05MZ1S zs2
+ esperar 20
+ hablar DLC05SallyREF 0x05003980
+ es DLC05MZ2.MZ2SallyTalked 1 120
+ hablar DLC05PaulsonRef 0x05003992
+ es DLC05MZ2.MZ2PaulsonFollow 1
+ ir 0x050041D0
+ hecha DLC05HQ 1
+ aqui DLC05PaulsonRef
+ ir 0x050041F3
+ hecha DLC05HQ 10
+ ir 0x050041F6
+ hecha DLC05HQ 20
+ ir 0x050041F9
+ hecha DLC05HQ 30
+ ir 0x050041FC
+ hecha DLC05HQ 40
+ usar 0x05006D11
+ hecha DLC05HQ 100
+ hecha DLC05HQ 46 60
+ ir 0x050098EC
+ hecha DLC05HQ 101
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ hecha DLC05HQ 105 60
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ hecha DLC05HQ 107 60
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ esperar 6
+ limpiar 5
+ hecha DLC05HQ 111 60
+ esperar 5
+ limpiar 5
+ usar 0x05006D11
+ esperar 3
+ ir 0x050070A2
+ hecha DLC05HQ 50
+ vivo DLC05PaulsonRef
+ ir DLC05HangarGeneratorRef
+ usar 0x05006E0D
+ esperar 10
+ usar 0x05006E12
+ usar 0x05006E0F
+ usar 0x05006E0E
+ hecha DLC05HQ 255 20
+
+ruta DLC05CoreScene Zeta: con todos vivos, la escena del núcleo al volver de las cloacas
+ copia DLC05MZ1S zs2
+ esperar 20
+ hablar DLC05SallyREF 0x05003980
+ es DLC05MZ2.MZ2SallyTalked 1 120
+ usar DLC05hubToSewer01
+ ir DLC05sewer01to02
+ usar DLC05sewer01to02
+ esperar 2
+ usar DLC05SewertoCoreRef
+ hecha DLC05CoreScene 10
+ ir DLC05CoreSceneMarkerAlien
+ hecha DLC05CoreScene 200 120
+ hecha DLC05CoreScene 255 60
+ vivo DLC05SallyREF
+ vivo DLC05PaulsonRef
+ vivo DLC05SomahREF
+ vivo DLC05TercorienRef
+
+ruta DLC05FF01 Zeta: la vagoneta y las cloacas con Sally
+ copia DLC05MZ1B z2
+ usar DLC05hubToSewer01
+ esperar 3
+ ir 0x0500746D
+ hecha DLC05FF01 10
+ esperar 6
+ aqui DLC05SallyREF
+ hablar DLC05SallyREF 0x0500AAC6
+ hecha DLC05FF01 15
+ hecha DLC05FF01 40 200
+ vivo jugador
+ hecha DLC05FF01 45 60
+ esperar 20
+ marca zf
+
+ruta DLC05FF01B Zeta: las cloacas
+ copia DLC05FF01 zf
+ hablar DLC05SallyREF 0x05007EB2
+ hecha DLC05FF01 46
+ usar DLC05sewer01to02
+ ir DLC05FF01BarkTrig01
+ hecha DLC05FF01 50
+ ir DLC05FF01BarkTrig02
+ ir DLC05FF01BarkTrig03
+ ir DLC05FF01AirlockBark01
+ esperar 8
+ abierta DLC05AirlockFrame01
+ ir DLC05FF01AirlockBark02
+ esperar 14
+ ir DLC05FF01AirlockBark03
+ esperar 20
+ ir DLC05FF01AirlockBark04
+ esperar 20
+ ir DLC05FF01preArenaBark
+ abierta DLC05FF01ArenaEntryDoor
+ ir 0x05006AF7
+ esperar 5
+ limpiar
+ esperar 10
+ usar DLC05FF01arenaDoorController
+ esperar 5
+ ir DLC05PostArenaBark
+ ir DLC05FF01FinalBarkTRIG
+ hecha DLC05FF01 90
+ esperar 10
+ ir DLC05FF01preControlRoomTRIG
+ esperar 5
+ hablar DLC05SallyREF 0x05007EB1
+ hecha DLC05FF01 91
+ usar DLC05SamuraiSwordRef
+ tiene DLC05WeapSamuraiSword
+ ir 0x0500AB34
+ hecha DLC05FF01 100
+ usar DLC05SewertoCoreRef
+ vivo jugador
+
+ruta DLC05ExLab Zeta: la galería de tiro del laboratorio
+ copia DLC05MZ3B z7
+ ir 0x0500CAD5
+ usar 0x0500CAD5
+ hecha DLC05ExLab 1
+ esperar 45
+ fn GetQuestVariable - DLC05ExLab 1
+
+ruta DLC05SamuraiScenes Zeta: el samurái en los camarotes
+ copia DLC05MZ3B z7
+ usar DLC05MZ3DeathRaytoQuartersDoorREF
+ ir 0x0500CE7A
+ hecha DLC05SamuraiScenes 10
+ es DLC05SamuraiScenes.meditate 1
+ aqui DLC05SamuraiRef
+
+ruta DLC05SamuraiScenes Zeta: el samurái en la batalla del puente
+ copia DLC05MZ3C puente
+ esperar 20
+ limpiar
+ hecha DLC05SamuraiScenes 50 30
+ hecha DLC05SamuraiScenes 55 200
+ vivo DLC05SamuraiRef
+ es DLC05SamuraiScenes.bridgeSceneRunning -1
+ esperar 20
+
+ruta FreeformMegaton Las fugas de agua de Megaton y las piezas para Walter
+ hablar WalterRef MegFFWalterHelpPipes1
+ es FreeformMegaton.WalterAskedPlayerForHelp 1
+ usar MegatonLeakingPipe01REF 1
+ inactivo MegatonFFWaterLeak01REF
+ usar MegatonLeakingPipe02REF 1
+ usar MegatonLeakingPipe03REF 1
+ es FreeformMegaton.AllPipesRepaired 1 5
+ hablar WalterRef MegFFWalterRewardChoiceDeal
+ chapas 200
+ es FreeformMegaton.WalterWillBuyParts 1
+ dar SpareParts 5
+ hablar WalterRef MegFFWalterBuyParts5
+ notiene SpareParts
+
+ruta FollowersHireJericho Jericó: solo con mal karma, y por mil chapas
+ fn RewardKarma jugador -600
+ dar Caps001 1000
+ hablar JerichoREF FollowersJerichoHire1a1a
+ es Followers.JerichoHired 1
+ ir DogmeatREF
+ esperar 10
+ aqui JerichoREF
+
+ruta FollowersHireCharon Charon: comprar el contrato y que ajuste cuentas
+ dar Caps001 2000
+ hablar AhzrukhalRef FollowersAhzrukhalHireCharonOffer2000
+ hecha FollowersHireCharon 100
+ tiene FollowersCharonContract
+ hablar CharonREF GREETING
+ esperar 40
+ muerto AhzrukhalRef
+ esperar 5
+ es Followers.CharonHired 1 60
+ ir JerichoREF
+ esperar 10
+ aqui CharonREF
+
+ruta FreeformDC Falls Church: rescatar al iniciado
+ entrar 0x00015835
+ activo FallsChurchBoSLeader01REF
+ limpiar 10
+ hablar FallsChurchBoSLeader01REF FF02FallsChurchLeaderGreeting1d
+ hecha FreeformDC 11
+ vivo FF02InititiateREF
+ hablar FF02InititiateREF FF02FallsChurchInitiateGreetingLetsGo1 FF02FallsChurchInitiateGreeting1a1 FF02FallsChurchInitiateGreeting1b FF02FallsChurchInitiateGreetingLetsGo2
+ hecha FreeformDC 14
+ seguir FF02InititiateREF 20
+ ir FallsChurchBoSLeader01REF
+ hecha FreeformDC 18 60
+ hablar FallsChurchBoSLeader01REF SetStage_FreeformDC_19
+ hecha FreeformDC 19
+
+ruta HD01 La casa de Megaton: poner un tema (mientras hay un menú abierto)
+ fn StartQuest - HD01
+ dar HD00BoSTheme 1
+ usar MegatonLeakingPipe01REF 1
+ activo HD01VaultTheme01

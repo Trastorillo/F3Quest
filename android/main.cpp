@@ -3747,6 +3747,7 @@ void connectGame(App& app) {
     app.game.onRoomToWalk = [&app](const float pos[3]) {
         return app.exterior.active() || !app.ready || !app.loaded || app.loaded->collision.roomToWalk(pos);
     };
+    app.game.onRestGroup = [&app](uint32_t base) { return app.gameData ? f3::modelRestGroup(*app.esm, *app.gameData, base) : -1; };
     app.game.onFurnitureMarks = [&app](uint32_t base, std::vector<f3::FurnitureMarker>& out) {
         return app.gameData && f3::furnitureMarks(*app.esm, *app.gameData, base, out);
     };

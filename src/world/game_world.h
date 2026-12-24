@@ -130,6 +130,8 @@ public:
         (void)ref; (void)group; (void)since;
         return -1;
     }
+    // El grupo que lleva puesto el modelo de una base sin que nadie se lo pida, o < 0 (world/furniture.h: modelRestGroup)
+    virtual int restGroup(uint32_t base) { (void)base; return -1; }
     virtual void playMusic(uint32_t musc) { (void)musc; }
     // La radio del Pip-Boy: una frase (voz) o, si soun no es 0, una canción. Suena en los oídos, no en un sitio.
     // Devuelve cuánto dura, o < 0 si no se sabe.
@@ -600,6 +602,7 @@ private:
         std::vector<Condition> conditions;
         ScriptCode begin, end, change;  // POBA / POEA / POCA
         std::string idleBegin, idleEnd, idleChange;  // INAM detrás de POBA, POEA y POCA: al empezar, acabar y cambiar
+        uint32_t topicBegin = 0, topicEnd = 0, topicChange = 0;  // TNAM: la frase que dice en cada uno
         std::vector<std::string> idles;  // IDLA: mientras dura
         float idleEvery = 0;             // IDLT: s entre una y otra
         uint8_t idleFlags = 0;           // IDLF: 1 en orden (si no, al azar), 4 una sola vez
@@ -768,6 +771,8 @@ private:
     static uint32_t packageTarget(const Package& p) { return p.targetType == 0 ? p.target : 0; }
     void evaluatePackage(uint32_t actor, bool periodic = false);
     bool chatPackage(uint32_t pack);
+    void packageLine(uint32_t actor, uint32_t topic);
+    bool packageConditions(uint32_t actor, const Package& p);
     float bodyRadius(uint32_t base);  // medio ancho de una criatura (OBND)
     std::map<uint32_t, float> bodyRadius_;
     // Hueco de una puerta en planta, en sus ejes (OBND): mínimos y máximos en X e Y. false si no trae medidas.
@@ -897,6 +902,9 @@ private:
     // aún no lo tenía o se ha vuelto a la celda, y se guarda en la partida (sección ANIM). El portón de Megatón,
     // abierto, lo pide su OnLoad nada más volver al Yermo.
     std::map<uint32_t, std::pair<int, double>> animGroups_;
+    // ¿Suena algo en un objeto (group < 0) o ese grupo? Desde que se carga hasta su primer PlayGroup, su reposo.
+    bool animPlaying(uint32_t id, int group);
+    std::unordered_map<uint32_t, int> restGroups_;  // el reposo de cada base (view_.restGroup)
     void showGroup(uint32_t id);  // se lo pide a la vista y apunta hasta cuándo dura
     bool sneaking_ = false;
     // Vídeos pedidos mientras suena otro (el final los encadena todos de golpe), y salir al acabarlos
@@ -1089,6 +1097,7 @@ private:
     double killUpdatesAt_ = -1;     // KillQuestUpdates: sin avisos de objetivos en este momento
     uint32_t lastExtDoor_ = 0;      // SetLastExtDoorActivated
     std::set<uint32_t> noActivationSound_;
+    bool choosingPackage_ = false;  // mirando las condiciones de un paquete
     std::unordered_map<uint32_t, std::pair<int, double>> random_;  // GetRandomPercent: valor y hasta cuándo   // temas que alguna frase ya ha añadido (NAME)  // temas que solo salen como respuesta (TCLT) de otra INFO    // useTeleportDoor: el OnActivate de la puerta la ha cruzado
     std::multimap<uint32_t, uint32_t> enableChildren_;  // padre de activación -> hijas
     // Activación encadenada (XAPR): al activar una referencia (interruptor, cable de trampa...), se activan estas otras

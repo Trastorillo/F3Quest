@@ -1006,6 +1006,7 @@ public:
         if (first && base) it->second = modelGroupTime(esm_, meshes_, base, group);
         return it->second;
     }
+    int restGroup(uint32_t base) override { return modelRestGroup(esm_, meshes_, base); }
     bool furnitureMarks(uint32_t base, std::vector<FurnitureMarker>& out) override {
         return f3::furnitureMarks(esm_, meshes_, base, out);
     }

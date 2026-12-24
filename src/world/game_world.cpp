@@ -66,7 +66,7 @@ constexpr float kChatRest = 20.0f;     // lo que tarda un personaje en empezar o
 constexpr float kAfterChat = 5.0f;     // lo que espera a mirar sus paquetes quien contestaba en una charla (s)
 constexpr float kReevaluate = 1.0f;     // cada cuánto se mira otra vez qué paquete toca (s)
 constexpr uint8_t kPackFind = 0, kPackFollow = 1, kPackEscort = 2, kPackEat = 3, kPackWander = 5, kPackTravel = 6,
-                  kPackAccompany = 7, kPackSandbox = 12, kPackPatrol = 13, kPackGuard = 14, kPackDialogue = 15,
+                  kPackAccompany = 7, kPackUseItemAt = 8, kPackSandbox = 12, kPackPatrol = 13, kPackGuard = 14, kPackDialogue = 15,
                   kPackUseWeapon = 16;
 constexpr uint32_t kPlayerBase = 0x7;
 
@@ -536,6 +536,19 @@ void GameWorld::showGroup(uint32_t id) {
     const float d = view_.animGroup(id, group, float(time_ - from));
     animUntil_[id] = from + (d < 0 ? 3.0 : double(d));  // hay guiones que esperan a que acabe
     animPlays_[id] = group;
+}
+
+// El original arranca solo el reposo en bucle de los objetos al cargarlos, y hay guiones que cuentan con ello: los botones
+// del rayo de la muerte de Zeta no hacen nada si no está sonando su SpecialIdle, y nadie se lo pone.
+bool GameWorld::animPlaying(uint32_t id, int group) {
+    const RefState* s = ref(id);
+    if (!s || !here(*s)) return false;
+    if (auto u = animUntil_.find(id); u != animUntil_.end())
+        return u->second > time_ && (group < 0 || animPlays_[id] == group);
+    if (s->actor || s->open) return false;
+    auto [it, first] = restGroups_.try_emplace(s->base, -1);
+    if (first) it->second = view_.restGroup(s->base);
+    return it->second >= 0 && (group < 0 || it->second == group);
 }
 
 // La vista monta la celda con lo que dice el ESM: aquí se le cuenta lo que ha cambiado en la partida
@@ -2435,6 +2448,7 @@ const GameWorld::Package* GameWorld::package(uint32_t id) {
     p.id = id;
     ScriptCode* next = nullptr;  // guion que viene detrás de POBA / POEA / POCA
     std::string* nextIdle = &p.idleBegin;  // y su animación (INAM)
+    uint32_t* nextTopic = nullptr;         // y su frase (TNAM)
     bool firstLoc = true;
     for (size_t i = 0; i < subs.size();) {
         const SubRecord& s = subs[i];
@@ -2478,9 +2492,10 @@ const GameWorld::Package* GameWorld::package(uint32_t id) {
         } else if (s.type == fourcc("CTDA")) {
             Condition c;
             if (readCondition(s, c)) p.conditions.push_back(c);
-        } else if (s.type == fourcc("POBA")) next = &p.begin, nextIdle = &p.idleBegin;
-        else if (s.type == fourcc("POEA")) next = &p.end, nextIdle = &p.idleEnd;
-        else if (s.type == fourcc("POCA")) next = &p.change, nextIdle = &p.idleChange;
+        } else if (s.type == fourcc("POBA")) next = &p.begin, nextIdle = &p.idleBegin, nextTopic = &p.topicBegin;
+        else if (s.type == fourcc("POEA")) next = &p.end, nextIdle = &p.idleEnd, nextTopic = &p.topicEnd;
+        else if (s.type == fourcc("POCA")) next = &p.change, nextIdle = &p.idleChange, nextTopic = &p.topicChange;
+        else if (s.type == fourcc("TNAM") && s.size >= 4 && nextTopic) *nextTopic = rd32(s.data);
         else if (s.type == fourcc("SCHR") && next) {
             size_t j = readScriptSubs(subs, i, *next);
             i = j > i ? j : i + 1;
@@ -2591,8 +2606,11 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
     uint32_t pick = a->package;
     // Un viaje que tiene que llegar (0x02) o acabar (0x04) no se deja a medias en los repasos, aunque sus condiciones ya no
     // se cumplan: el de Hannibal a su monumento solo vale junto a la salida. Si se lo pide un guion, sí se mira.
+    // Tampoco el de usar un mueble (8), hasta acabar de colocarse en él: el del segundo conducto de Sally en Zeta solo vale
+    // durante un paso del guion, y desde ahí la misión espera a que esté entrando.
     if (const Package* now = periodic && !pick && !a->packageDone ? package(a->current) : nullptr;
-        now && now->type == kPackTravel && (now->flags & 0x06) &&
+        now && (now->type == kPackTravel || (now->type == kPackUseItemAt && (a->arrivedAt != a->current || sitState(actor, false) == 2))) &&
+        (now->flags & 0x06) &&
         std::find(a->packages.begin(), a->packages.end(), a->current) != a->packages.end()) {
         packageDoors(actor, now, now);
         return;
@@ -2601,7 +2619,7 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
         for (uint32_t pid : a->packages) {
             const Package* p = package(pid);
             if (!p) continue;
-            bool ok = scheduleOk(*p) && evalConditions(p->conditions, actor, packageTarget(*p), rt_);
+            bool ok = scheduleOk(*p) && packageConditions(actor, *p);
             // "Una vez al día" (0x400) ya hecho: se salta mientras sus condiciones se sigan cumpliendo
             if (ok && (p->flags & 0x400) && a->donePackages.count(pid)) continue;
             if (!ok) a->donePackages.erase(pid);
@@ -2638,7 +2656,10 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
     }
     packageDoors(actor, package(old), package(pick));
     log("  " + name(actor) + ": paquete " + (pick ? name(pick) : std::string("ninguno")));
-    if (const Package* op = package(old)) rt_.runResultScript(op->change, actor, name(old) + " (al cambiar)");
+    if (const Package* op = package(old)) {
+        rt_.runResultScript(op->change, actor, name(old) + " (al cambiar)");
+        packageLine(actor, op->topicChange);
+    }
     if (RefState* b = ref(actor); old && b && b->script) rt_.runObjectScript(actor, b->script, kBlockOnPackageChange, 0, old);
     a = ref(actor);
     if (!here(*a)) away_.insert(actor), awayFor_[actor] = 0;
@@ -2646,6 +2667,7 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
     if (const Package* p = package(pick)) {
         if (here(*a)) startPackageIdle(actor, package(old), p);
         rt_.runResultScript(p->begin, actor, name(pick) + " (al empezar)");
+        packageLine(actor, p->topicBegin);
         if (RefState* b = ref(actor); b && b->script) rt_.runObjectScript(actor, b->script, kBlockOnPackageStart, 0, pick);
     }
 }
@@ -2980,6 +3002,21 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
     }
 }
 
+bool GameWorld::packageConditions(uint32_t actor, const Package& p) {
+    choosingPackage_ = true;
+    const bool ok = evalConditions(p.conditions, actor, packageTarget(p), rt_);
+    choosingPackage_ = false;
+    return ok;
+}
+
+// La frase que un paquete dice al empezar, al acabar o al cambiar: algunas llevan el guion que mueve la misión
+void GameWorld::packageLine(uint32_t actor, uint32_t topic) {
+    const RefState* a = topic ? ref(actor) : nullptr;
+    if (!a || !here(*a) || hooks_.combat->isDead(actor)) return;
+    const Because why(*this, "paquete");
+    say(actor, 0, topic);
+}
+
 void GameWorld::packageArrived(uint32_t id, const Package& p) {
     RefState* a = ref(id);
     if (!a) return;
@@ -2992,6 +3029,7 @@ void GameWorld::packageArrived(uint32_t id, const Package& p) {
     }
     if (!p.idleEnd.empty()) gesture(id, p.idleEnd, true);
     rt_.runResultScript(p.end, id, name(pid) + " (al acabar)");
+    packageLine(id, p.topicEnd);
     if (RefState* b = ref(id); b && b->script) rt_.runObjectScript(id, b->script, kBlockOnPackageDone, 0, pid);
 }
 
@@ -3480,7 +3518,9 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "GetIsRace") return T && T->race == argForm(c, 0);
     if (f == "GetLinkedRef") return T ? double(T->linkedRef) : 0;
     if (f == "GetRandomPercent") {
-        // En las condiciones de los paquetes, el mismo número durante un rato (si no, cambian cada segundo)
+        // El original tira el dado cada vez. Solo en las condiciones de los paquetes sale el mismo número durante un rato:
+        // aquí se miran cada segundo, y allí cada 20.
+        if (!choosingPackage_) return std::rand() % 100;
         auto& r = random_[t];
         if (time_ >= r.second) r = {std::rand() % 100, time_ + 15.0};
         return r.first;
