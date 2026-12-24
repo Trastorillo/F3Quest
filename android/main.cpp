@@ -58,6 +58,7 @@
 #include "world/title_saves.h"
 #include "video_vr.h"
 #include "title_menu_vr.h"
+#include "load_screen_vr.h"
 #include "world/player_body.h"
 #include "world/player_move.h"
 #include "world/stick_clicks.h"
@@ -457,6 +458,7 @@ struct App {
     bool foveation = false;
     // Animaciones sueltas de los personajes, y la del jugador al nacer: su cámara manda sobre la posición
     VideoVr video;  // PlayBink e introducción: el mundo no se pinta mientras dura
+    LoadScreenVr loading;  // pantalla de carga: tapa el mundo hasta que se puede jugar (updateLoading)
     TitleMenuVr title;  // pantalla de título al abrir la app (title_menu_vr.h): el mundo no se pinta mientras está
     bool titleBack = false, titleMore = false;
     f3::GameOptions options;                    // menú Ajustes
@@ -542,6 +544,7 @@ struct App {
         uint32_t world = 0;   // != 0: exterior
         std::string cell;
         float pos[3] = {0, 0, 0}, yaw = 0;
+        bool save = false;    // se carga una partida: las fichas también en los interiores
     } move;
     std::vector<uint8_t> startSave;  // partida guardada con la que se empieza (botón Continuar)
     bool exteriorSnap = false;  // poner al jugador sobre el suelo en cuanto llegue su celda
@@ -819,6 +822,14 @@ void applyOptions(App& app, bool changed) {
     if (!o.save(optionsPath(app))) LOGE("ajustes: no se pueden guardar en %s", optionsPath(app).c_str());
 }
 
+// Pantalla de carga de una partida que empieza: la nueva o la de startSave
+void openFirstLoading(App& app) {
+    f3::SaveHeader to;
+    const bool saved = !app.startSave.empty() && f3::readSaveHeader(app.startSave, to);
+    app.loading.open(saved ? LoadScreenVr::Kind::kFull : LoadScreenVr::Kind::kNewGame, to.world ? to.world : to.cell,
+                     saved && f3::savedPlaceScreensOnly(app.startSave));
+}
+
 // Pantalla de título (como la del juego). Lo elegido:
 // Nueva -> la partida nueva de siempre (vídeo de introducción y CG00 en el Refugio que ya se está leyendo);
 // Continuar / Cargar -> esa partida (la partida se coloca sola en su celda: GameVr::onMovePlayer);
@@ -870,8 +881,10 @@ void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
         return;
     case TitleMenuVr::Choice::kQuit: javaBool(app, "quitApp"); return;
     }
+    // Sigue en el sitio del menú y con su música, como en el original, hasta que se pueda jugar
+    openFirstLoading(app);
+    app.loading.placeAt(app.title.anchor(), app.title.yaw());
     app.title.close();
-    f3a::titleMusic(false);
 }
 
 void startLoading(App& app) {
@@ -925,6 +938,7 @@ void startLoading(App& app) {
             break;
         }
     }
+    if (app.newGame) openFirstLoading(app);  // sin pasar por el título
     app.snapTurn = javaBool(app, "getSnapTurn");
     app.seated = javaBool(app, "getSeated");
     if (app.options.load(optionsPath(app))) LOGI("ajustes: leídos");
@@ -932,6 +946,7 @@ void startLoading(App& app) {
     app.options.seated = app.seated;
     app.title.setOptions(&app.options);
     app.title.setSound([&app](const std::string& edid) { if (app.esm) f3a::menuSound(*app.esm, edid); });
+    app.loading.setSound([&app](const std::string& edid) { if (app.esm) f3a::menuSound(*app.esm, edid); });
     f3a::volumes(app.options);
     loadCellAsync(app, cell, std::move(plugins), resume ? last.pos : nullptr, last.yaw);
 }
@@ -962,10 +977,39 @@ void releaseCell(App& app) {
     f3a::leaveCell();
 }
 
+// Como el original: a un interior, solo la rueda; a un exterior o cargando una partida, las fichas. place: celda o mundo
+void openLoading(App& app, uint32_t place, bool interior) {
+    const f3::GameWorld* w = app.game.world();
+    app.loading.open(interior && !app.move.save ? LoadScreenVr::Kind::kInterior : LoadScreenVr::Kind::kFull, place, w && w->placeScreensOnly());
+    app.move.save = false;
+}
+
+// Quita la pantalla de carga en cuanto se puede jugar, o si la carga ha fallado (se ve lo mismo que sin ella)
+void updateLoading(App& app, const XrPosef& head) {
+    if (!app.loading.hasData() && app.loadDone && app.esm && app.gameData) app.loading.setData(app.esm, app.gameData);
+    if (app.loading.active()) {
+        const bool failed = (app.loadDone && app.loaded && !app.loaded->error.empty()) || app.game.failed() ||
+                            (app.loadDone && !app.loaded && !app.exterior.error().empty()) || app.loading.seconds() > LoadScreenVr::kLimitSeconds;
+        const bool starting = app.newGame && !app.game.active();  // las misiones y la partida se leen con la celda ya puesta
+        const bool here = app.exterior.active() ? app.exterior.ready(app.player) : app.ready && app.loaded;
+        if (failed || (here && !starting && !app.move.wanted)) {
+            LOGI("pantalla de carga: %.1f s%s, fotograma más largo %.0f ms", app.loading.seconds(), failed ? " (sin acabar)" : "",
+                 app.loading.worstFrame() * 1000);
+            app.loading.close();
+            f3a::titleMusic(false);
+        } else if (app.loading.wantsPlayer() && !starting && app.character) {
+            app.loading.setPlayer(app.character->menus().loadPlayer());
+        }
+    }
+    app.loading.update(head);
+}
+
 // Libera la celda actual de la GPU y carga otra (al cruzar una puerta)
 void changeCell(App& app, const std::string& cell, const float spawnPos[3], float spawnYaw) {
     if (app.exterior.active()) app.exterior.stop();  // su hilo lee los BSA: se para antes de cargar
     app.move.wanted = false;
+    const f3::Record* to = app.esm ? app.esm->byEditorId(cell) : nullptr;
+    openLoading(app, to ? to->formId : 0, true);
     releaseCell(app);
     LOGI("cambiando a la celda %s", cell.c_str());
     loadCellAsync(app, cell, {}, spawnPos, spawnYaw);
@@ -980,6 +1024,8 @@ void enterExterior(App& app, uint32_t world, const std::string& worldName, const
     if (world && app.game.world() && !app.exterior.worldspace(world))
         app.exterior.offerWorld(app.esm, app.game.world()->worldspace(world));
     app.exterior.start(app.esm, app.gameData, world, worldName);
+    const f3::Record* to = world || !app.esm ? nullptr : app.esm->byEditorId(worldName);
+    openLoading(app, to ? to->formId : world, false);
     std::memcpy(app.player, pos, sizeof(app.player));
     app.playerYaw = -yaw;  // el juego gira en sentido horario; aquí, antihorario
     app.velZ = 0;
@@ -1523,6 +1569,7 @@ bool initXr(App& app) {
     pipboyInitGl(app.pip);
     app.game.initGl();
     app.title.initGl();
+    app.loading.initGl();
     app.fxUniforms.find(app.program);
     if (!app.particles.init()) LOGE("efectos: se sigue sin partículas");
     app.combat.initGl();
@@ -1766,7 +1813,7 @@ void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
 
 // Hay algo delante del juego que se queda con los botones
 bool menuInFront(App& app) {
-    return app.title.active() || app.video.active() || app.raceMenu.isOpen() || pipboyCapturesInput(app.pip) ||
+    return app.title.active() || app.loading.active() || app.video.active() || app.raceMenu.isOpen() || pipboyCapturesInput(app.pip) ||
            app.game.menuOpen() || (app.systemsUp && app.combat.vatsActive());
 }
 
@@ -2085,6 +2132,12 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         usePressed = false;
         mv.isActive = tv.isActive = XR_FALSE;
     }
+    if (app.loading.active()) {  // detrás de la pantalla de carga no se oye ningún botón
+        if (!app.video.active()) usePressed = false;
+        app.gameInput.select = false;
+        app.gameInput.stickX = app.gameInput.stickY = 0;
+        mv.isActive = tv.isActive = XR_FALSE;
+    }
     if (app.video.active()) {
         // Vídeo: A o el gatillo lo saltan; no se anda ni se usa nada
         app.videoSkip = usePressed;
@@ -2096,7 +2149,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     // La pulsación que salta un vídeo o elige en un menú no activa además lo de delante al cerrarse: saltar "9 years
     // later" hablaba con el padre antes de tiempo
     if (!useHeld) app.useTaken = false;
-    else if (app.title.active() || app.video.active() || app.game.menuOpen() || sysMenu ||
+    else if (app.title.active() || app.loading.active() || app.video.active() || app.game.menuOpen() || sysMenu ||
              (app.systemsUp && app.combat.vatsActive())) app.useTaken = true;
     else if (aPressed && !app.useTaken && app.game.active() && app.game.world() &&
              app.game.world()->skipDialogueLine())
@@ -3129,7 +3182,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     ci.triggerBlocked = app.aimedDoor >= 0 || app.aimedUsable != 0;
     ci.reload = app.reloadHeld && !menus;
     ci.vats = app.vatsHeld && !menus;
-    ci.menus = menus || app.title.active() || app.video.active();
+    ci.menus = menus || app.title.active() || app.loading.active() || app.video.active();
     if (!ci.menus) {
         std::memcpy(ci.leftStick, app.leftStick, sizeof ci.leftStick);
         ci.accept = app.aDown, ci.back = app.jumpHeld;
@@ -3270,9 +3323,13 @@ void connectGame(App& app) {
             app.move.cell = cell;
             std::memcpy(app.move.pos, pos, sizeof(app.move.pos));
             app.move.yaw = yaw;
+            app.move.save = reload;
         };
         if (world) {
             if (app.exterior.active() && app.exterior.worldId() == world && !reload && !app.move.wanted) {
+                // Lejos dentro del mismo mundo: ficha hasta que llegue la celda (andando no sale nunca)
+                const int far = std::max(std::abs(f3::cellCoord(pos[0]) - f3::cellCoord(app.player[0])), std::abs(f3::cellCoord(pos[1]) - f3::cellCoord(app.player[1])));
+                if (far > 1 && !app.exterior.ready(pos)) openLoading(app, world, false);
                 std::memcpy(app.player, pos, sizeof(app.player));  // las celdas de alrededor se cargan solas
                 app.playerYaw = -yaw;
                 app.velZ = 0;
@@ -3759,7 +3816,8 @@ void renderFrame(App& app) {
             std::memcpy(info.pos, app.player, sizeof(info.pos));
         }
         applyOptions(app, false);
-        if (!app.title.inGame()) pipboyUpdate(app.pip, app.session, app.space, fs.predictedDisplayTime, double(fs.predictedDisplayTime) * 1e-9, info);
+        if (app.loading.active()) pipboyIgnoreHeld(app.pip);
+        else if (!app.title.inGame()) pipboyUpdate(app.pip, app.session, app.space, fs.predictedDisplayTime, double(fs.predictedDisplayTime) * 1e-9, info);
     }
     updatePointer(app, fs.predictedDisplayTime);
     {
@@ -3834,6 +3892,7 @@ void renderFrame(App& app) {
         head.position = headPos;
         updateSystems(app, app.animTime - animBefore, head);
         applyMove(app);
+        updateLoading(app, head);
     }
     {
         XrPosef head = views[0].pose;
@@ -3883,11 +3942,14 @@ void renderFrame(App& app) {
             else if (app.loadDone && app.loaded && !app.loaded->error.empty()) glClearColor(0.35f, 0.05f, 0.05f, 1);  // error: rojo
             else glClearColor(0.05f, 0.12f, 0.06f, 1);  // cargando: verde Pip-Boy oscuro
             const bool titleOnly = app.title.active() && !app.title.inGame();
-            if (app.video.active() || titleOnly) glClearColor(0, 0, 0, 1);
+            if (app.video.active() || titleOnly || app.loading.active()) glClearColor(0, 0, 0, 1);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             if (titleOnly && !app.video.active()) {
                 Mat4 eyeVp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose);
                 app.title.draw(eyeVp.m);
+            } else if (app.loading.active() && !app.video.active()) {
+                Mat4 eyeVp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose);
+                app.loading.draw(eyeVp.m);
             } else if (app.video.active()) {
                 // Solo el vídeo, en una sala a oscuras
                 Mat4 eyeVp = projection(views[e].fov, 0.05f, 400.0f) * viewFromPose(views[e].pose);

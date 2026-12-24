@@ -622,6 +622,7 @@ std::vector<uint8_t> GameWorld::saveGame() {
     add(kCmbt, [&](SaveWriter& w) { hooks_.combat->save(w); });
     add(fourcc("CMPN"), [&](SaveWriter& w) { persistCompanions(w); });  // companions.cpp
     add(fourcc("LOOK"), [&](SaveWriter& w) { io(w, looking_); });  // una app anterior se salta la sección
+    add(fourcc("LSCR"), [&](SaveWriter& w) { io(w, placeScreensOnly_); });  // igual
     add(fourcc("SEAT"), [&](SaveWriter& w) { persistSeats(w); });
     add(fourcc("PAUS"), [&](SaveWriter& w) { persistPaused(w); });
     add(kFace, [&](SaveWriter& w) {
@@ -676,6 +677,18 @@ void GameWorld::rescueZeta() {
     }
 }
 
+bool savedPlaceScreensOnly(const std::vector<uint8_t>& bytes) {
+    std::vector<SaveSection> secs;
+    bool on = false;
+    if (unpackSave(bytes, secs))
+        for (const SaveSection& s : secs)
+            if (s.tag == fourcc("LSCR")) {
+                SaveReader r(s.data, s.size);
+                io(r, on);
+            }
+    return on;
+}
+
 bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) {
     std::vector<SaveSection> secs;
     SaveHeader head;
@@ -719,6 +732,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     seatPlayer_ = false;
     chatRest_.clear();
     loggedTalk_ = 0;
+    placeScreensOnly_ = false;
     heldMenus_.clear();
     refs_[QuestRuntime::kPlayerRef] = me;
     // Las listas por nivel se reparten como en la partida guardada: antes de leer ninguna referencia
@@ -740,6 +754,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         else if (s.tag == kWrld) persist(r), oldLocks_ = r.version < 9;
         else if (s.tag == fourcc("CMPN")) persistCompanions(r);
         else if (s.tag == fourcc("LOOK")) io(r, looking_);
+        else if (s.tag == fourcc("LSCR")) io(r, placeScreensOnly_);
         else if (s.tag == fourcc("SEAT")) persistSeats(r);
         else if (s.tag == fourcc("PAUS")) persistPaused(r);
         else if (s.tag == kChar) hooks_.actors->load(r);

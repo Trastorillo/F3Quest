@@ -134,6 +134,7 @@ public:
 
     // Jugador: experiencia. Devuelve cuántos niveles se suben.
     int addXP(double xp);
+    int maxLevel() const;
     double xpForLevel(int level) const;  // experiencia total para llegar a ese nivel
 
     template <class A>

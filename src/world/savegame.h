@@ -225,6 +225,7 @@ std::vector<uint8_t> packSave(const std::vector<std::pair<uint32_t, std::vector<
 // Comprueba la cabecera y el CRC y devuelve las secciones (apuntan dentro de bytes)
 bool unpackSave(const std::vector<uint8_t>& bytes, std::vector<SaveSection>& out, std::string* error = nullptr);
 bool readSaveHeader(const std::vector<uint8_t>& bytes, SaveHeader& out, std::string* error = nullptr);
+bool savedPlaceScreensOnly(const std::vector<uint8_t>& bytes);  // GameWorld::placeScreensOnly de esa partida
 
 // Carpeta de partidas. Cada una es <nombre>.f3q; se escribe en un fichero aparte y se cambia de nombre al acabar,
 // para que un corte a medias no estropee la que había.

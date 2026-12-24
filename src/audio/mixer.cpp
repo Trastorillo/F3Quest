@@ -237,8 +237,8 @@ size_t Mixer::activeVoices() const {
 }
 
 // ---------------------------------------------------------------- música
-void Mixer::playMusic(std::unique_ptr<Stream> s, float gain, float fadeSeconds) {
-    if (!s || s->rate() <= 0 || s->channels() <= 0) return;
+int Mixer::playMusic(std::unique_ptr<Stream> s, float gain, float fadeSeconds) {
+    if (!s || s->rate() <= 0 || s->channels() <= 0) return 0;
     std::lock_guard<std::mutex> lk(mu_);
     float rate = 1.0f / std::max(0.01f, fadeSeconds);
     // La actual pasa a irse (si había otra yéndose, se corta: el hilo principal la libera en pumpMusic)
@@ -256,11 +256,13 @@ void Mixer::playMusic(std::unique_ptr<Stream> s, float gain, float fadeSeconds) 
     m.fadeTarget = 1;
     m.fadeRate = rate;
     m.s = std::move(s);  // si había una tercera, se libera aquí (hilo principal)
+    return m.id = ++lastMusic_;
 }
 
-void Mixer::stopMusic(float fadeSeconds) {
+void Mixer::stopMusic(float fadeSeconds, int id) {
     std::lock_guard<std::mutex> lk(mu_);
     for (Music& m : music_) {
+        if (id && m.id != id) continue;
         m.fadeTarget = 0;
         m.fadeRate = 1.0f / std::max(0.01f, fadeSeconds);
     }

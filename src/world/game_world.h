@@ -204,6 +204,7 @@ public:
     const std::set<std::pair<uint32_t, uint32_t>>& objectivesDone() const { return objectivesDone_; }
     float playerScale() const { return scale_; }
     bool playerToddler() const { return toddler_; }
+    bool placeScreensOnly() const { return placeScreensOnly_; }  // cargas solo con las fichas del sitio (load_screens.h)
 
     bool menuOpen() const { return hookMenu_ || menu_.kind != MessageBox::kNotification && !menu_.buttons.empty(); }
     const MessageBox& menu() const { return menu_; }
@@ -941,6 +942,7 @@ private:
     bool plainActivate_ = false;       // activar sin las opciones de las ventajas ni robar del bolsillo
     float scale_ = 1;
     bool toddler_ = false;
+    bool placeScreensOnly_ = false;  // SetLocationSpecificLoadScreensOnly
     bool child_ = false;      // AgeRace -1
     bool inCharGen_ = false;
     bool hookMenu_ = false;

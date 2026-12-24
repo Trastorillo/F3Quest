@@ -421,8 +421,9 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"SetLastExtDoorActivated", DO(k.w.lastExtDoor_ = k.form(0) ? k.form(0) : k.t)},
         {"SetNoActivationSound", DO(k.w.noActivationSound_.insert(k.t))},
         {"ClearNoActivationSound", DO(k.w.noActivationSound_.erase(k.t))},
-        // ---- sin efecto aquí (logros, pantallas de carga, efectos que no se pintan, uso mínimo de la IA): se conocen y dan 0
-        {"AddAchievement", NOOP}, {"SetLocationSpecificLoadScreensOnly", NOOP},
+        {"SetLocationSpecificLoadScreensOnly", DO(k.w.placeScreensOnly_ = k.num(0) != 0)},  // load_screens.h
+        // ---- sin efecto aquí (logros, efectos que no se pintan, uso mínimo de la IA): se conocen y dan 0
+        {"AddAchievement", NOOP},
         {"AutoDisplayObjectives", NOOP}, {"ForceTerminalBack", NOOP},
         {"PlayMagicShaderVisuals", NOOP}, {"StopMagicShaderVisuals", NOOP},
         {"SetMinimalUse", NOOP},

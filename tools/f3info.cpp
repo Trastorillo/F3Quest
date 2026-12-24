@@ -37,6 +37,7 @@ using namespace f3;
 
 int soundCommand(int argc, char** argv);  // f3sound.cpp
 int menusCommand(int argc, char** argv);  // tools/f3menus.cpp
+int cargaCommand(int argc, char** argv);  // tools/f3carga.cpp
 
 // BSA de mallas y texturas de los plugins cargados (los de Fallout3.esm son obligatorios; el de un DLC, si falta,
 // se avisa y se sigue)
@@ -70,6 +71,7 @@ int main(int argc, char** argv) {
     auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     if (int r = soundCommand(argc, argv); r >= 0) return r;
     if (cmd == "menus") { const int r = menusCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "carga") { const int r = cargaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ajustes") {
         // ajustes <carpeta vacía>: los valores del menú Ajustes, su fichero y los volúmenes del mezclador
         int bad = 0;

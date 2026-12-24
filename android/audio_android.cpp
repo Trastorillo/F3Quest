@@ -348,8 +348,11 @@ private:
 
 void titleMusic(bool on) {
     if (!g) return;
+    static int playing = 0;
     if (!on) {
-        g->mixer->stopMusic(1.0f);
+        // Solo la del título: puede que ya suene la del sitio al que se ha llegado, o un vídeo
+        if (playing) g->mixer->stopMusic(1.0f, playing);
+        playing = 0;
         return;
     }
     FILE* f = g->files->openLoose ? g->files->openLoose("Music\\Special\\MainTitle.mp3") : nullptr;
@@ -363,7 +366,7 @@ void titleMusic(bool on) {
     while ((n = fread(buf, 1, sizeof(buf), f)) > 0) bytes->insert(bytes->end(), buf, buf + n);
     fclose(f);
     auto s = std::make_unique<LoopStream>(bytes);
-    if (s->ok()) g->mixer->playMusic(std::move(s), 0.8f, 1.0f);
+    if (s->ok()) playing = g->mixer->playMusic(std::move(s), 0.8f, 1.0f);
 }
 
 void sky(float hour, uint32_t weatherClass, uint32_t weatherLoopSound) {

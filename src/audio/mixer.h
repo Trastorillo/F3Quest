@@ -60,8 +60,8 @@ public:
     size_t activeVoices() const;
 
     // Música (2D). La anterior se funde mientras entra la nueva.
-    void playMusic(std::unique_ptr<Stream> s, float gain, float fadeSeconds = 2.0f);
-    void stopMusic(float fadeSeconds = 2.0f);
+    int playMusic(std::unique_ptr<Stream> s, float gain, float fadeSeconds = 2.0f);  // número de la pista, 0 si no se puede
+    void stopMusic(float fadeSeconds = 2.0f, int id = 0);                             // id: solo esa pista, si sigue sonando
     bool musicPlaying() const;
     // Decodifica música por adelantado (hilo principal) para que render() no tenga que hacerlo.
     void pumpMusic();
@@ -86,6 +86,7 @@ private:
         bool primed = false;
     };
     struct Music {
+        int id = 0;
         std::unique_ptr<Stream> s;
         std::vector<float> fifo;  // estéreo entrelazado, ya a la frecuencia del origen
         size_t head = 0;          // lectura (en floats)
@@ -121,6 +122,7 @@ private:
     float master_ = 1;
     float bus_[kBuses] = {1, 1, 1, 1, 1};
     float lpos_[3] = {0, 0, 0}, lfwd_[3] = {0, 1, 0}, lup_[3] = {0, 0, 1}, lright_[3] = {1, 0, 0};
+    int lastMusic_ = 0;
     Music music_[2];  // [0] actual, [1] la que se va
     std::vector<int16_t> pumpBuf_;
 };
