@@ -691,6 +691,7 @@ public:
                 if (!p.hidden) more.emplace_back(), more.back().ref = p.refId, more.back().base = world->refBase(p.refId);
         if (!more.empty()) addPlaced(esm_, data_, more, sc);
         const size_t n = sc.placements.size();
+        std::vector<std::pair<int, std::vector<NifXform>>> poses;  // para lo que se mueve solo en las criaturas
         for (size_t i = 0; i < n; ++i) {
             Placement& p = sc.placements[i];
             std::vector<NifXform> w, pal;
@@ -748,6 +749,7 @@ public:
             sc.shapeTexture.push_back(std::vector<int>(sc.shapeTexture[size_t(p.model)]));
             p.model = int(sc.models.size());
             sc.models.push_back(std::move(m));
+            poses.emplace_back(int(i), std::move(w));
         }
         if (images_.size() != sc.textures.size()) {
             images_.assign(sc.textures.size(), Image());
@@ -760,7 +762,10 @@ public:
         cam.heading = heading;
         cam.fovDeg = 100;
         cam.exposure = 1.6f;
-        auto effects = [&](SceneFx& fx, FxFrame& frame) { simulateFx(sc, cam, 6, &esm_, 12, fx, frame); };
+        auto effects = [&](SceneFx& fx, FxFrame& frame) {
+            for (const auto& [i, w] : poses) fx.setBones(sc, i, w);
+            simulateFx(sc, cam, 6, &esm_, 12, fx, frame);
+        };
         for (const Head& h : heads)
             for (int near = 0; near < 2; ++near) {
                 float d[3], l = 0;

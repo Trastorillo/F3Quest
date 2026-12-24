@@ -29,6 +29,7 @@ struct NifSkin {
     NifXform overall;                 // transformación global de NiSkinData
     std::vector<uint16_t> vBone;      // 4 por vértice
     std::vector<float> vWeight;       // 4 por vértice (suman ~1)
+    std::vector<uint16_t> parts;      // BSDismemberSkinInstance: miembro del cuerpo de cada partición (0 torso, 1 cabeza...)
     std::vector<int> node;            // por hueso: nodo del esqueleto que lo mueve (-1: ninguno, se queda fijo)
 };
 

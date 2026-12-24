@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "data/bsa.h"
+#include "data/nif_fx.h"
 #include "world/face_anim.h"
 #include "world/cell.h"
 #include "world/inventory.h"
@@ -623,6 +624,19 @@ bool ActorBuilder::resolveCreature(const Record& crea, CreatureInfo& info, int d
     return !info.skeleton.empty() && !info.parts.empty();
 }
 
+// Piezas de una criatura entera que el juego no enseña
+static bool neverSeen(const NifShape& sh) {
+    // Tapas de desmembramiento: solo salen al cortar un miembro. Casi todas llevan una textura de gore, pero no siempre: los
+    // Gutsy y los centinelas de la nieve las traen sin textura (parches blancos) y los robocerebros, con la suya. Lo que manda
+    // es el miembro de sus particiones: 1xx cierra el que se corta y 2xx, el torso
+    if (lower(sh.diffuse).find("\\gore\\") != std::string::npos) return true;
+    size_t caps = 0;
+    for (uint16_t p : sh.skin.parts) caps += p >= 100 && p < 300;
+    if (caps && (caps == sh.skin.parts.size() || sh.diffuse.empty())) return true;
+    // Marcas sin sombreador ni textura: solo dicen dónde se engancha algo (DomeRoot, VisorRoot, FXMarkerLeft...)
+    return sh.diffuse.empty() && sh.shaderFlags < 0 && !sh.unlit;
+}
+
 bool ActorBuilder::buildCreature(const Record& crea, NifModel& out, std::string& key, float& scale, ActorRig& rig,
                                  std::string* why) {
     out = {};
@@ -663,9 +677,12 @@ bool ActorBuilder::buildCreature(const Record& crea, NifModel& out, std::string&
     key = "crea|" + lower(info.skeleton);
     for (const std::string& p : info.parts) key += "|" + lower(p);
 
+    auto fx = std::make_shared<NifFx>();
     for (const std::string& part : info.parts) {
         NifModel m;
         if (!loadModel(dir + part, m)) continue;
+        std::vector<int> shapeAt(m.shapes.size(), -1);  // dónde acaba cada forma de la pieza en out
+        const size_t firstShape = out.shapes.size();
         poseSkinnedShapes(m, [](const void* ctx, const std::string& bone, NifXform& w) {
             const auto& b = *static_cast<const std::map<std::string, NifXform>*>(ctx);
             auto it = b.find(lower(bone));
@@ -673,23 +690,34 @@ bool ActorBuilder::buildCreature(const Record& crea, NifModel& out, std::string&
             w = it->second;
             return true;
         }, bones);
-        for (NifShape& sh : m.shapes) {
-            if (lower(sh.diffuse).find("\\gore\\") != std::string::npos) continue;  // tapas de desmembramiento
-            if (!sh.skinned) {
-                // Pieza rígida (frecuente en robots): sigue al primer nodo de su fichero que sea un hueso del
-                // esqueleto. Se convierte en una piel de un solo hueso, como las de los personajes.
-                std::string bone;
-                NifXform toBone;  // espacio del fichero de la pieza -> espacio del hueso
-                for (int n = sh.parentNode; n >= 0 && size_t(n) < m.nodes.size(); n = m.nodes[size_t(n)].parent) {
-                    std::string nm = lower(m.nodes[size_t(n)].name);
-                    // O el que diga su dato "Prn": el cerebro de los protectrones, que si no se queda en el suelo
-                    if (const std::string prn = lower(m.nodes[size_t(n)].prn); !bones->count(nm) && bones->count(prn)) nm = prn;
-                    if (bones->count(nm)) {
-                        bone = nm;
-                        toBone = m.nodes[size_t(n)].world.inverse();
-                        break;
-                    }
+        // Primer nodo de su fichero, subiendo desde n, que sea un hueso del esqueleto. toBone: espacio del fichero de la
+        // pieza -> espacio del hueso
+        auto carrier = [&](int n, NifXform& toBone) {
+            for (; n >= 0 && size_t(n) < m.nodes.size(); n = m.nodes[size_t(n)].parent) {
+                std::string nm = lower(m.nodes[size_t(n)].name);
+                // O el que diga su dato "Prn": el cerebro de los protectrones, que si no se queda en el suelo
+                if (const std::string prn = lower(m.nodes[size_t(n)].prn); !bones->count(nm) && bones->count(prn)) {
+                    // El juego cuelga el nodo entero del hueso, con su giro propio. Sin él, los propulsores echaban la llama
+                    // de lado; también lo traen los ojos de los perros y la peluca de Button Gwinnett
+                    const int up = m.nodes[size_t(n)].parent;
+                    toBone = up >= 0 ? m.nodes[size_t(up)].world.inverse() : NifXform();
+                    return prn;
                 }
+                if (bones->count(nm)) {
+                    toBone = m.nodes[size_t(n)].world.inverse();
+                    return nm;
+                }
+            }
+            return std::string();
+        };
+        for (size_t si = 0; si < m.shapes.size(); ++si) {
+            NifShape& sh = m.shapes[si];
+            if (neverSeen(sh)) continue;
+            if (!sh.skinned) {
+                // Pieza rígida (frecuente en robots): sigue a su hueso. Se convierte en una piel de un solo hueso, como las
+                // de los personajes.
+                NifXform toBone;
+                const std::string bone = carrier(sh.parentNode, toBone);
                 size_t nv = sh.positions.size() / 3;
                 sh.rawPositions = sh.positions;
                 sh.rawNormals = sh.normals;
@@ -712,10 +740,28 @@ bool ActorBuilder::buildCreature(const Record& crea, NifModel& out, std::string&
                 auto it = b.empty() ? sk->index.end() : sk->index.find(lower(b));
                 sh.skin.node.push_back(b.empty() ? -1 : it == sk->index.end() ? 0 : it->second);
             }
+            shapeAt[si] = int(out.shapes.size());
             out.shapes.push_back(std::move(sh));
         }
+        // Lo que se mueve solo en la pieza
+        std::vector<uint8_t> bytes;
+        std::string file = BsaArchive::normalize(dir + part);
+        if (file.rfind("meshes\\", 0) != 0) file = "meshes\\" + file;
+        NifFx partFx;
+        int base = -1;
+        if (data_.read(file, bytes) && loadNifFx(bytes.data(), bytes.size(), m, partFx)) {
+            std::vector<FxBone> boneOf(m.nodes.size());
+            for (size_t n = 0; n < m.nodes.size(); ++n) {
+                const std::string bone = carrier(int(n), boneOf[n].toBone);
+                if (auto it = sk->index.find(bone); !bone.empty() && it != sk->index.end()) boneOf[n].bone = it->second;
+            }
+            base = addCreatureFx(out, *fx, m, std::move(partFx), boneOf, shapeAt);
+        }
+        for (size_t i = firstShape; i < out.shapes.size(); ++i)
+            out.shapes[i].parentNode = base >= 0 && out.shapes[i].parentNode >= 0 ? base + out.shapes[i].parentNode : -1;
     }
     if (out.shapes.empty()) { if (why) *why = "piezas sin geometría"; return false; }
+    if (!fx->empty()) out.fx = std::move(fx);
     return true;
 }
 

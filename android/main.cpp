@@ -781,7 +781,7 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
             for (size_t i = 0; i < out->scene.textures.size(); ++i)
                 if (gd->read(out->scene.textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), out->images[i], 1024);
             out->collision.build(out->scene);
-        if (out->error.empty()) out->occlusion.build(out->scene);
+            out->occlusion.build(out->scene);
             f3::placeActorsOnGround(out->scene, out->collision);
             LOGI("celda %s: %zu colocadas, %zu modelos, %zu texturas, %zu triángulos de colisión, %zu puertas",
                  cell.c_str(), out->scene.placements.size(), out->scene.models.size(), out->scene.textures.size(),
@@ -2655,7 +2655,7 @@ void turnHead(App& app, const f3::Placement& p, const f3::NifModel& skeleton, st
 // Pose de cada personaje en este instante: una paleta de huesos por forma (se usa en los dos ojos)
 // Las de una escena: la celda interior o una tanda de referencias sueltas
 void posePalettes(App& app, const f3::CellScene& scene, const std::vector<std::vector<GpuShape>>& models, bool combat,
-                  std::vector<std::vector<std::vector<float>>>& palettes) {
+                  std::vector<std::vector<std::vector<float>>>& palettes, f3::SceneFx& fx) {
     palettes.resize(scene.placements.size());
     std::vector<f3::NifXform> world, pal;
     for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
@@ -2670,6 +2670,7 @@ void posePalettes(App& app, const f3::CellScene& scene, const std::vector<std::v
         turnHead(app, p, *scene.rigs[size_t(ri)].skeleton, world);
         if (combat) app.combat.notePose(&scene, int(pi), world);  // su arma va con esta pose
         app.textDepth.addActor(scene, p, world);
+        fx.setBones(scene, int(pi), world);
         const f3::NifModel& m = scene.models[size_t(p.model)];
         out.resize(m.shapes.size());
         for (const GpuShape& g : models[size_t(p.model)]) {
@@ -2697,11 +2698,11 @@ void updatePalettes(App& app) {
     };
     if (app.ready && app.loaded) {
         lights(app.loaded->scene);
-        posePalettes(app, app.loaded->scene, app.models, app.combatScene, app.palettes);
+        posePalettes(app, app.loaded->scene, app.models, app.combatScene, app.palettes, app.fx);
     }
     for (auto& b : app.extras.batches()) {
         lights(b->scene);
-        posePalettes(app, b->scene, b->models, app.systemsUp, b->palettes);
+        posePalettes(app, b->scene, b->models, app.systemsUp, b->palettes, b->fx);
     }
 }
 

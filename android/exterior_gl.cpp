@@ -2377,6 +2377,7 @@ void ExteriorView::updateActors() {
             }
             if (!actorPose || !actorPose(sc, int(pi), world))
                 f3::rigWorld(sc.rigs[size_t(ri)], animTime_ + p.animPhase, world);
+            c.fx.setBones(sc, int(pi), world);
             const f3::NifModel& nm = sc.models[size_t(p.model)];
             out.resize(nm.shapes.size());
             for (const Shape& g : m->shapes) {

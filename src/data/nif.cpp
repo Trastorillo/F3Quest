@@ -650,6 +650,14 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             Reader nr = blockReader(b);
             sk.bones.push_back(nameOf(nr.i32()));
         }
+        if (it == "BSDismemberSkinInstance") {
+            const uint32_t np = r.u32();
+            for (uint32_t i = 0; i < np && i < 256 && !r.bad; ++i) {
+                r.u16();  // flags
+                const uint16_t part = r.u16();
+                if (!r.bad) sk.parts.push_back(part);
+            }
+        }
         if (typeOf(dataRef) != "NiSkinData") return false;
         Reader d = blockReader(dataRef);
         auto readXf = [&](Xform& x) {

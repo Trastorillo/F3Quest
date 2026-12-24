@@ -633,7 +633,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
                     hi[k] = std::max(hi[k], s.positions[i + k]);
                 }
         float c[3], r2 = 0;
-        const bool moves = out.models[mi].fx != nullptr;
+        const bool moves = out.models[mi].fx && out.models[mi].fx->bones.empty();  // en las criaturas, solo la llama
         if (moves) fxBounds(out.models[mi], *out.models[mi].fx, lo, hi);
         for (int k = 0; k < 3; ++k) c[k] = (lo[k] + hi[k]) * 0.5f;
         if (moves)  // con partículas o piezas sueltas: la esfera de la caja

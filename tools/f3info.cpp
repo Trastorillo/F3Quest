@@ -1136,14 +1136,16 @@ int main(int argc, char** argv) {
                     if (!tex.empty() && BsaArchive::normalize(tex).rfind("textures\\", 0) != 0) tex = "textures\\" + tex;
                     std::vector<uint8_t> dds;
                     const char* state = tex.empty() ? "SIN TEXTURA" : gd.read(tex, dds) ? "ok" : "NO EXISTE";
+                    std::string parts;
+                    for (uint16_t p : sh.skin.parts) parts += (parts.empty() ? "" : ",") + std::to_string(p);
                     std::printf("%s | %s | %s | %s | sombreador %d %08llx%s | mezcla %d (%d,%d) recorte %d (%d) alfa %.2f | "
-                                "emite %.1f,%.1f,%.1f | huesos %zu (%s) | tri %zu%s | %s\n",
+                                "emite %.1f,%.1f,%.1f | huesos %zu (%s) | tri %zu%s | %s | miembros %s\n",
                                 id.c_str(), sh.name.c_str(), tex.c_str(), state, sh.shaderType,
                                 static_cast<unsigned long long>(sh.shaderFlags & 0xffffffff), sh.unlit ? " sin luz" : "",
                                 sh.alphaBlend, sh.blendSrc, sh.blendDst, sh.alphaTest, sh.alphaRef, sh.materialAlpha,
                                 sh.emissive[0], sh.emissive[1], sh.emissive[2], sh.skin.bones.size(),
                                 sh.skin.bones.empty() ? "" : sh.skin.bones[0].c_str(), sh.indices.size() / 3,
-                                sh.startsHidden ? " ESCONDIDA AL EMPEZAR" : "", sh.propertyTypes.c_str());
+                                sh.startsHidden ? " ESCONDIDA AL EMPEZAR" : "", sh.propertyTypes.c_str(), parts.c_str());
                 }
             if (!filt.empty()) {
                 size_t nt = 0, maxBones = 0;
