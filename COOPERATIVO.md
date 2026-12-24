@@ -397,7 +397,8 @@ ve más que un APK, y eso conviene tenerlo presente.
 
 ## 10. Decisiones de Trasto
 
-1. **¿«Proton» era Photon?** Y, si lo era, ¿se acepta no usarlo? *Propuesta: no usarlo.*
+1. **Photon: decidido, no se usa** (Trasto, 24 de diciembre de 2026). El cooperativo se hará con código propio y bibliotecas
+   abiertas.
 2. **Bibliotecas nuevas:** ¿se aprueban libdatachannel, libjuice, usrsctp, plog y Mbed TLS (fase 2) y, más adelante, Opus?
    Para la fase 1 no hace falta ninguna.
 3. **¿Qué se lleva el invitado?** *Propuesta: experiencia y objetos normales sí; nada de misiones.* Alternativa: nada, solo
@@ -411,5 +412,5 @@ ve más que un APK, y eso conviene tenerlo presente.
 
 ## 11. Siguiente paso
 
-Para empezar la **fase 1** bastan las respuestas 1, 7 y 9, y que la 0.8 esté en `main`. No necesita cuentas, servidores
+Para empezar la **fase 1** bastan las respuestas 7 y 9, y que la 0.8 esté en `main`. No necesita cuentas, servidores
 ni bibliotecas.
