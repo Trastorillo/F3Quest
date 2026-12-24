@@ -26,6 +26,7 @@ struct FxView {
     float fwd[3] = {0, 1, 0};
     double time = 0;
     float dt = 0;
+    float wind[3] = {0, 0, 0};          // el del tiempo que hace (SkyState::wind); en los interiores no hay
 };
 
 // Cómo está ahora una forma con efectos
@@ -152,6 +153,7 @@ private:
     std::vector<float> placeM_;             // matrices de este fotograma, por item (16)
     size_t seen_ = 0;
     bool once_ = false;
+    float wind_[3] = {0, 0, 0};
     uint32_t seed_ = 0x9E3779B9u;
 };
 

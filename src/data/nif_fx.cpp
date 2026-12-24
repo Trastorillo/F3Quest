@@ -584,6 +584,13 @@ struct Parser {
             f.decay = r.f32(); f.strength = r.f32();
             f.type = int(r.u32()); f.symmetry = int(r.u32());
             if (!r.bad) s.forces.push_back(std::move(f));
+        } else if (t == "BSWindModifier") {  // el viento del tiempo que hace; solo lo llevan dos explosiones
+            FxForce f;
+            f.kind = FxForce::Wind;
+            f.name = name;
+            f.on = on;
+            f.strength = r.f32();
+            if (!r.bad) s.forces.push_back(std::move(f));
         } else if (t == "NiPSysAgeDeathModifier") {
             s.spawnOnDeath = r.u8() != 0;
             const int32_t sp = r.i32();
@@ -625,7 +632,7 @@ struct Parser {
                 c = next;
             }
         } else if (t != "NiPSysPositionModifier" && t != "NiPSysBoundUpdateModifier" && t != "NiPSysSpawnModifier") {
-            skipped.insert(t);  // BSWindModifier, BSParentVelocityModifier...
+            skipped.insert(t);  // BSParentVelocityModifier...
         }
     }
 

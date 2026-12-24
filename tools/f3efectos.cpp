@@ -1,4 +1,5 @@
 // Órdenes de f3info para los efectos (partículas, haces, texturas que se mueven, golpes y truenos):
+//   f3info efectos <Data> viento         el viento arrastra las partículas de los modelos que le hacen caso
 //   f3info efectos <Data> datos          valores que traen los sistemas de partículas y las superficies sin luz (histogramas)
 //   f3info efectos <Data> nif <ruta>...   lo que se ha leído de un modelo
 //   f3info efectos <Data> orientacion    el polvo corre a lo largo de su lámina y las llamas quedan de pie, desde varios sitios
@@ -26,6 +27,7 @@
 #include "world/cell.h"
 #include "world/exterior.h"
 #include "world/fx.h"
+#include "world/fx_burst.h"
 
 using namespace f3;
 
@@ -508,6 +510,46 @@ int orientation(const std::string& dir) {
     return bad ? 1 : 0;
 }
 
+// El viento del tiempo que hace arrastra las partículas de los modelos que traen BSWindModifier: cuánto se va cada
+// explosión hacia el norte en un segundo. Los modelos solo hacen caso a un 3 % del viento (con el más fuerte, 3 unidades
+// por segundo: apenas se ve), así que aquí sopla cien veces más de lo que puede, para que no lo tape el azar
+int windCheck(const std::string& dir) {
+    EsmFile esm;
+    GameData gd;
+    if (!openAll(dir, esm, gd)) return 1;
+    bool ok = true;
+    for (const char* path : {"effects\\explosiongrenadefrag.nif", "effects\\explosionnukacaps.nif"}) {
+        double north[2] = {0, 0};
+        for (int windy = 0; windy < 2; ++windy) {
+            BurstFx fx(gd, BurstFx::addOnsOf(esm));
+            const int model = fx.want(path);
+            if (model < 0) return 1;
+            const float at[3] = {0, 0, 0}, up[3] = {0, 0, 1};
+            float m[16];
+            aimMatrix(at, up, true, 0, m);
+            BurstSpec spec;
+            fx.launch(model, m, spec);
+            FxView v;
+            v.eye[1] = -1000;
+            v.wind[1] = windy ? 10000.0f : 0.0f;
+            FxFrame frame;
+            for (int i = 0; i < 72; ++i) {
+                v.dt = 1.0f / 72, v.time = i / 72.0;
+                fx.tick(v.dt);
+                frame.begin(v);
+                fx.update(v, frame, [](int t) { return uint32_t(t + 1); });
+                frame.finish();
+            }
+            for (const FxVertex& x : frame.vertices) north[windy] += double(x.pos[1]) / double(frame.vertices.size());
+        }
+        const double moved = north[1] - north[0];
+        std::printf("%s: %.1f unidades hacia el norte con un viento cien veces el máximo\n", path, moved);
+        ok = ok && moved > 20;
+    }
+    std::puts(ok ? "todo bien" : "MAL: el viento no las mueve");
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 int efectosCommand(int argc, char** argv) {
@@ -541,6 +583,7 @@ int efectosCommand(int argc, char** argv) {
         }
         return 0;
     }
+    if (what == "viento") return windCheck(argv[2]);
     if (what == "datos") return statistics(argv[2]);
     if (what == "sitios" && argc > 4) return places(argv[2], argv[4], argc > 5 ? argv[5] : "");
     if (what == "nif" && argc > 4) return showNifs(argv[2], argc - 4, argv + 4);

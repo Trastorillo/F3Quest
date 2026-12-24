@@ -33,24 +33,30 @@ uniform sampler2D uTex;
 uniform vec3 uFogColor;
 uniform highp vec3 uFog;     // cerca, lejos, potencia
 uniform vec4 uCine;
-uniform vec4 uGrade;
+uniform vec4 uCellTint;
+uniform int uOutdoors;       // 1: el ajuste de la imagen es el del tiempo, y va después de la niebla
 uniform int uAdditive;
+//GRADE
 out vec4 oColor;
 //FXALPHA
 void main() {
     vec4 c = texture(uTex, vUv) * vCol;
     if (c.a < 0.004) discard;
     c.a = fxAlpha(c.a, c.rgb, uAdditive == 1);
-    vec3 rgb = c.rgb * uCine.w;
-    float l = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-    rgb = mix(vec3(l), rgb, uCine.x);
-    if (uAdditive == 0) rgb = max(mix(vec3(uCine.y), rgb, uCine.z), 0.0);
-    rgb = mix(rgb, l * uGrade.rgb, uGrade.a);
+    vec3 rgb = c.rgb;
+    if (uOutdoors == 0) {
+        rgb *= uCine.w;
+        float l = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+        rgb = mix(vec3(l), rgb, uCine.x);
+        if (uAdditive == 0) rgb = max(mix(vec3(uCine.y), rgb, uCine.z), 0.0);
+        rgb = mix(rgb, l * uCellTint.rgb, uCellTint.a);
+    }
     highp float f = 0.0;
     if (uFog.y > uFog.x) f = 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z);
     if (uAdditive == 1) rgb *= 1.0 - f;
     else if (uAdditive == 2) rgb = mix(c.rgb, vec3(1.0), f);
     else rgb = mix(rgb, uFogColor, f);
+    if (uOutdoors == 1 && uAdditive != 2) rgb = grade(rgb, uAdditive == 1 ? 0.0 : 1.0);
     oColor = vec4(rgb, c.a);
 })";
 
@@ -77,7 +83,7 @@ GLuint compile(GLenum type, const std::string& src) {
 }  // namespace
 
 bool Particles::init() {
-    std::string fs = kFs;
+    std::string fs = expand(kFs);
     const std::string mark = "//FXALPHA";
     fs.replace(fs.find(mark), mark.size(), alphaCode());
     program_ = glCreateProgram();
@@ -96,7 +102,7 @@ bool Particles::init() {
         return false;
     }
     auto u = [&](const char* n) { return glGetUniformLocation(program_, n); };
-    mvp_ = u("uMvp"), eye_ = u("uEye"), fogColor_ = u("uFogColor"), fog_ = u("uFog"), cine_ = u("uCine"), grade_ = u("uGrade"), additive_ = u("uAdditive");
+    mvp_ = u("uMvp"), eye_ = u("uEye"), fogColor_ = u("uFogColor"), fog_ = u("uFog"), cine_ = u("uCine"), tint_ = u("uCellTint"), outdoors_ = u("uOutdoors"), grade_ = u("uGrade"), gradeOff_ = u("uGradeOff"), additive_ = u("uAdditive");
     glUseProgram(program_);
     glUniform1i(u("uTex"), 0);
     std::vector<uint16_t> idx;
@@ -142,7 +148,9 @@ void Particles::draw(const float vp[16], const float eye[3], const Look& look) {
     glUniform3fv(fogColor_, 1, look.fogColor);
     glUniform3f(fog_, look.fogNear, look.fogFar, look.fogPower);
     glUniform4fv(cine_, 1, look.cine);
-    glUniform4fv(grade_, 1, look.grade);
+    glUniform4fv(tint_, 1, look.grade);
+    glUniform1i(outdoors_, look.sky ? 1 : 0);
+    if (look.sky) glUniform4fv(grade_, 1, look.sky->grade), glUniform1f(gradeOff_, look.sky->gradeOff);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
     glDepthMask(GL_FALSE);

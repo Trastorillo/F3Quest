@@ -9,6 +9,7 @@
 #include <string>
 
 #include "world/fx.h"
+#include "world/weather.h"
 
 namespace fxgl {
 
@@ -85,7 +86,20 @@ const vec3 uFxColor = vec3(1.0);
 float fxAlpha(float a, vec3 c, bool additive) { return a; }
 )";
 }
-// Sustituye las marcas //FX de un shader
+// Ajuste final de la imagen al aire libre: skyGrade (src/world/weather.h). part: qué parte de lo que se ve pone este
+// píxel (menos de 1 en lo que ya va multiplicado por su opacidad, 0 en lo que suma luz)
+inline const char* gradeCode() {
+    return R"(
+uniform vec4 uGrade;       // por la luminancia (rgb) y por el color (a)
+uniform float uGradeOff;   // lo que se suma
+vec3 grade(vec3 c, float part) {
+    c = sqrt(max(c, 0.0));
+    c = max(c * uGrade.a + dot(c, vec3(0.299, 0.587, 0.114)) * uGrade.rgb + uGradeOff * part, 0.0);
+    return c * c;
+}
+)";
+}
+// Sustituye las marcas //FX y //GRADE de un shader
 inline std::string expand(const char* src, bool effects = true) {
     std::string s = src;
     auto put = [&](const char* mark, const std::string& code) {
@@ -93,6 +107,7 @@ inline std::string expand(const char* src, bool effects = true) {
         if (at != std::string::npos) s.replace(at, std::strlen(mark), code);
     };
     put("//FXVS", effects ? vertexCode() : plainVertexCode());
+    put("//GRADE", gradeCode());
     put("//FXFS", effects ? std::string(fragmentCode()) + alphaCode() : std::string(plainFragmentCode()));
     return s;
 }
@@ -148,12 +163,13 @@ public:
         float fogNear, fogFar, fogPower;
         float cine[4] = {1, 0.5f, 1, 1};    // saturación, centro del contraste, contraste, brillo
         float grade[4] = {1, 1, 1, 0};
+        const f3::SkyState* sky = nullptr;  // al aire libre: la imagen es la del tiempo que hace, y no las dos de arriba
     };
     void draw(const float vp[16], const float eye[3], const Look& look);
 
 private:
     GLuint program_ = 0, vao_ = 0, vbo_ = 0, ibo_ = 0;
-    GLint mvp_ = -1, eye_ = -1, fogColor_ = -1, fog_ = -1, cine_ = -1, grade_ = -1, additive_ = -1;
+    GLint mvp_ = -1, eye_ = -1, fogColor_ = -1, fog_ = -1, cine_ = -1, tint_ = -1, outdoors_ = -1, grade_ = -1, gradeOff_ = -1, additive_ = -1;
     float origin_[3] = {0, 0, 0};
     std::vector<f3::FxBatch> batches_;
 };

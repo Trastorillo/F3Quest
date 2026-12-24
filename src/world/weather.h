@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -32,6 +33,9 @@ enum WeatherColor : int {
     kWeatherColors
 };
 
+// Ajustes de la imagen (la parte «cinemática» de IMGS e IMAD), en este orden
+enum ImageKnob : int { kSaturation = 0, kContrastLum, kContrast, kBrightness, kImageKnobs };
+
 struct WeatherDef {
     uint32_t id = 0;
     std::string editorId;
@@ -42,8 +46,12 @@ struct WeatherDef {
     std::string cloudTex[4];
     float cloudSpeed[4] = {};
     float cloudColor[4][kSkyTimes][3] = {};
-    // Tinte de la imagen por momento del día (de los IMAD): rgb y cuánto (0: nada)
+    // Imagen por momento del día (de los IMAD). Los ajustes: el valor del mundo (IMGS) por imageMult más imageAdd; sin
+    // IMAD, el del mundo tal cual. Y el tinte: rgb y cuánto (0: nada)
+    float imageMult[kSkyTimes][kImageKnobs] = {{1, 1, 1, 1}, {1, 1, 1, 1}, {1, 1, 1, 1}, {1, 1, 1, 1}};
+    float imageAdd[kSkyTimes][kImageKnobs] = {};
     float tint[kSkyTimes][4] = {};
+    bool hasImage[kSkyTimes] = {};
     uint8_t windSpeed = 0;
     float transDelta = 0;    // velocidad de la transición a este tiempo (DATA[3] / 1000 por segundo, aprox.)
     uint8_t classification = 0;  // 0x01 agradable, 0x02 nublado, 0x04 lluvioso, 0x08 nieve
@@ -67,7 +75,26 @@ struct ClimateDef {
     // Horas (0-24) de principio y fin del amanecer y del atardecer
     float sunriseBegin = 5, sunriseEnd = 9, sunsetBegin = 16, sunsetEnd = 20;
     uint8_t volatility = 0;
+    // Luna (último byte del TNAM): si sale y cuántos días dura cada una de sus ocho fases. La segunda luna de otros
+    // juegos del mismo motor (el bit 0x40) no la usa ningún clima de este
+    bool moon = false;
+    int phaseDays = 0;
 };
+
+// Imagen de una celda o de un mundo (IMGS): la parte «cinemática» del DNAM, que es lo que da a cada sitio su tono (el
+// Refugio azulado, Tranquility Lane en blanco y negro...). Lo demás (HDR, bloom) no se hace.
+// El DNAM mide 132, 148 o 152 bytes según la versión del editor; el bloque va al final: saturación, luminancia
+// media del contraste, contraste, brillo, tinte (r, g, b) y cuánto tinte.
+struct ImageSpace {
+    float saturation = 1, contrastLum = 0.5f, contrast = 1, brightness = 1;
+    float tint[4] = {1, 1, 1, 0};
+    // HDR (el principio del DNAM): adaptación del ojo, multiplicador de lo que emite luz, luminosidad objetivo y su
+    // techo, brillo. 0 en target: sin datos de HDR
+    float eyeAdapt = 0.3f, emissiveMult = 1, targetLum = 0, upperLumClamp = 1, brightScale = 1;
+};
+bool loadImageSpace(const EsmFile& esm, uint32_t imgs, ImageSpace& out);
+// Imagen de un mundo exterior: su INAM, o la del mundo padre si su PNAM lo dice; si no hay, la de fábrica del juego
+uint32_t worldImageSpace(const EsmFile& esm, uint32_t worldId);
 
 bool readWeather(const EsmFile& esm, uint32_t id, WeatherDef& out, std::string* error = nullptr);
 bool readClimate(const EsmFile& esm, uint32_t id, ClimateDef& out, std::string* error = nullptr);
@@ -95,7 +122,15 @@ struct SkyState {
     float sunColor[3] = {}, sunVisible = 0;  // disco del sol (0 de noche)
     float sunPos[3] = {0, 0, 1};             // dirección al sol (aunque esté bajo el horizonte)
     float stars = 0;                         // brillo de las estrellas (0 de día)
-    float tint[4] = {};                      // tinte de la imagen
+    // Luna: un cuadro de cara al ojo, con su textura (la de la fase de esta noche) y su sombra, que tapa las estrellas
+    float moon = 0;                          // cuánto se ve (0: no ha salido, o el clima no tiene)
+    int moonPhase = 0;                       // 0 llena, 4 nueva
+    float moonDir[3] = {0, 0, 1}, moonRight[3] = {1, 0, 0}, moonUp[3] = {0, 1, 0};
+    // Imagen: color del tiempo, contraste y brillo (ver skyGrade). rgb: por la luminancia; a: por el color. gradeOff: lo
+    // que se suma
+    float grade[4] = {0, 0, 0, 1}, gradeOff = 0;
+    float image[kImageKnobs] = {1, 0.5f, 1, 1}, tint[4] = {};  // de dónde salen, para mirarlos
+    float wind[3] = {};                      // viento, en unidades por segundo (solo lo notan algunas partículas)
     struct Cloud {
         std::string tex;
         float color[3] = {};
@@ -123,10 +158,35 @@ inline float skyFog(const SkyState& s, float dist) {
     float f = std::min(1.0f, std::max(0.0f, (s.fogFar - dist) / (s.fogFar - s.fogNear)));
     return 1.0f - std::pow(f, s.fogPower);
 }
-// Tinte de la imagen: hacia la luminancia teñida, en la cantidad del IMAD
+// Ajuste final de la imagen, como el del juego: saturación, tinte hacia la luminancia, brillo y contraste alrededor de
+// una luminancia media, todo sobre el color tal como sale por la pantalla (en gamma; aquí, con raíz y cuadrado, que
+// en las gafas es lo barato). Las cuatro cosas juntas son «color·a + luminancia·rgb + algo fijo» (packGrade).
 inline void skyGrade(const SkyState& s, float c[3]) {
-    float lum = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
-    for (int k = 0; k < 3; ++k) c[k] += (lum * s.tint[k] - c[k]) * s.tint[3];
+    float g[3], lum = 0;
+    for (int k = 0; k < 3; ++k) g[k] = std::sqrt(std::max(0.0f, c[k]));
+    lum = 0.299f * g[0] + 0.587f * g[1] + 0.114f * g[2];
+    for (int k = 0; k < 3; ++k) {
+        const float v = std::max(0.0f, g[k] * s.grade[3] + lum * s.grade[k] + s.gradeOff);
+        c[k] = v * v;
+    }
+}
+inline void packGrade(const float image[kImageKnobs], const float tint[4], float grade[4], float& off) {
+    const float scale = image[kBrightness] * image[kContrast], keep = 1 - tint[3];
+    for (int k = 0; k < 3; ++k) grade[k] = ((1 - image[kSaturation]) * keep + tint[k] * tint[3]) * scale;
+    grade[3] = image[kSaturation] * keep * scale;
+    off = image[kContrastLum] * (1 - image[kContrast]);
+}
+// Medio lado del cuadro de la luna, visto desde su centro (tangente). El disco ocupa dos quintos de la textura
+constexpr float kMoonHalf = 85.0f / 512.0f;
+// Texturas de las fases, en el orden del ciclo
+inline const char* moonTexture(int phase) {
+    static const char* const k[8] = {"full", "three_wan", "half_wan", "one_wan", "new", "one_wax", "half_wax", "three_wax"};
+    static const std::vector<std::string> paths = [] {
+        std::vector<std::string> v;
+        for (const char* n : k) v.push_back(std::string("textures\\sky\\masser_") + n + ".dds");
+        return v;
+    }();
+    return paths[size_t(phase & 7)].c_str();
 }
 // Cómo reparte el cielo del juego sus colores con la altura: los colores de los vértices de meshes\sky\atmosphere.nif
 // (rojo: niebla, verde: horizonte, azul: arriba; alfa: cuánto tapa al color de abajo), por filas de altura (seno de
@@ -182,8 +242,12 @@ public:
 
     float timeScale = 30;  // minutos de juego por minuto real (GLOB TimeScale)
     float hour() const { return hour_; }
-    int day() const { return day_; }
+    double days() const { return days_; }  // días de juego pasados (GLOB GameDaysPassed): de él sale la fase de la luna
     void setHour(float h);
+    void setDays(double d) { days_ = d; }
+    // Valor de una variable global de la partida (hay tiempos cuya probabilidad la pone una misión: el de Megatón). Sin
+    // ella, el valor inicial
+    std::function<float(uint32_t)> globalOf;
     // Tiempos posibles aquí (de la región del jugador). Vacío: los del clima.
     void setRegionWeathers(const std::vector<ClimateDef::Entry>& list);
     // Cambia ya (con transición) a otro tiempo; 0: vuelve a elegir al azar
@@ -203,14 +267,17 @@ public:
 
 private:
     void pickWeather(bool instant);
+    int chanceOf(const ClimateDef::Entry& e) const;
+    void moon();
     void compute();
 
     const EsmFile* esm_ = nullptr;
     ClimateDef climate_;
+    ImageSpace base_;          // la del mundo
     std::unordered_map<uint32_t, WeatherDef> weathers_;
     std::vector<ClimateDef::Entry> region_;
     float hour_ = 12;
-    int day_ = 0;
+    double days_ = 0;
     uint32_t cur_ = 0, prev_ = 0;
     float trans_ = 1;          // 0..1
     float nextChange_ = 0;     // horas de juego hasta el próximo cambio
@@ -219,18 +286,5 @@ private:
     SkyState state_;
     SkyDome dome_;
 };
-
-// Imagen de una celda (IMGS): la parte «cinemática» del DNAM, que es lo que da a cada sitio su tono (el
-// Refugio azulado, Tranquility Lane en blanco y negro...). Lo demás (HDR, bloom) no se hace.
-// El DNAM mide 132, 148 o 152 bytes según la versión del editor; el bloque va al final: saturación, luminancia
-// media del contraste, contraste, brillo, tinte (r, g, b) y cuánto tinte.
-struct ImageSpace {
-    float saturation = 1, contrastLum = 0.5f, contrast = 1, brightness = 1;
-    float tint[4] = {1, 1, 1, 0};
-    // HDR (el principio del DNAM): adaptación del ojo, multiplicador de lo que emite luz, luminosidad objetivo y su
-    // techo, brillo. 0 en target: sin datos de HDR
-    float eyeAdapt = 0.3f, emissiveMult = 1, targetLum = 0, upperLumClamp = 1, brightScale = 1;
-};
-bool loadImageSpace(const EsmFile& esm, uint32_t imgs, ImageSpace& out);
 
 }  // namespace f3

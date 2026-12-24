@@ -71,7 +71,7 @@ struct FxEmitter {
     float axis[3] = {1, 0, 0};
 };
 struct FxForce {
-    enum Kind : uint8_t { Gravity, Drag, Bomb } kind = Gravity;
+    enum Kind : uint8_t { Gravity, Drag, Bomb, Wind } kind = Gravity;
     std::string name;
     int node = -1;
     float axis[3] = {0, 0, 1};

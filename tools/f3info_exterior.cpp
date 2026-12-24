@@ -36,6 +36,7 @@
 #include "world/collision.h"
 #include "data/dds.h"
 #include "data/esm.h"
+#include "data/game_files.h"
 #include "data/nif.h"
 #include "preview.h"
 #include "world/cell.h"
@@ -50,12 +51,17 @@ namespace {
 
 bool openData(const std::string& dir, EsmFile& esm, GameData& gd) {
     std::string err;
-    if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return false; }
-    for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
-        auto a = std::make_unique<BsaArchive>();
-        if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return false; }
-        gd.addArchive(std::move(a));
-    }
+    if (!loadGame(esm, dir, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return false; }
+    for (const std::string& pl : esm.plugins())
+        for (const std::string& n : pluginArchives(pl)) {
+            auto a = std::make_unique<BsaArchive>();
+            if (!a->open(dir + "/" + n, &err)) {
+                std::fprintf(stderr, "error: %s\n", err.c_str());
+                if (n.rfind("Fallout - ", 0) == 0) return false;
+                continue;  // un DLC sin sus archivos: se sigue sin él
+            }
+            gd.addArchive(std::move(a));
+        }
     return true;
 }
 
@@ -299,7 +305,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
     if (cmd == "clima") {
         if (argc < 4) return 2;
         EsmFile esm;
-        if (!esm.load(std::string(argv[2]) + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        if (!loadGame(esm, argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         const Record* wr = esm.byEditorId(argv[3]);
         if (!wr || wr->type != fourcc("WRLD")) { std::fprintf(stderr, "error: no hay un mundo %s\n", argv[3]); return 1; }
         SkySystem sky;
@@ -309,6 +315,20 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                     c.id, c.editorId.c_str(), c.sunTex.c_str(), c.glareTex.c_str(), c.sunriseBegin, c.sunriseEnd,
                     c.sunsetBegin, c.sunsetEnd, c.volatility);
         std::printf("hora inicial %.2f, escala %.0f\n", sky.hour(), sky.timeScale);
+        if (c.moon) {
+            std::printf("luna: cambia de fase cada %d días\n", c.phaseDays);
+            const double first = sky.days();
+            for (int d = 0; d < 24; d += c.phaseDays) {
+                sky.setDays(first + d), sky.setHour(0);
+                std::printf("  día %.0f a medianoche: %s\n", first + d, moonTexture(sky.state().moonPhase));
+            }
+            sky.setDays(first);
+            for (float h : {17.0f, 18.5f, 21.0f, 0.0f, 3.0f, 5.5f, 7.0f}) {
+                sky.setHour(h);
+                const SkyState& st = sky.state();
+                std::printf("  a las %4.1f se ve %.2f, a %.0f grados de altura\n", h, st.moon, std::asin(st.moonDir[2]) * 57.2958f);
+            }
+        } else std::puts("sin luna");
         {
             // Luces puntuales del mundo (referencias a LIGH), por si alguna celda las tiene
             size_t n = 0, persistentSounds = 0;

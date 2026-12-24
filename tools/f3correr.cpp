@@ -3,6 +3,7 @@
 // por segundo, cuenta las paredes atravesadas, las caídas del mundo y lo que se va por el aire.
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <cstring>
 #include <memory>
