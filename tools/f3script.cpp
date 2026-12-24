@@ -1384,7 +1384,9 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                          (!world.isActor(target) || world.isCreature(target));
             bool usable = !approach && !shoot && (world.hasActivate(target) || world.isActor(target) || sitTarget ||
                                                      world.isTerminal(target));
-            if (shoot && d < 400.0f) {
+            // Con la escena, un armario tumbado o una caja paran el tiro a una cucaracha: se acerca más, como un jugador
+            const float shotRange = stage && world.isCreature(target) ? 150.0f : 400.0f;
+            if (shoot && d < shotRange) {
                 if (view.t - lastShot >= 1.0f) {
                     lastShot = view.t;
                     float eye[3] = {me[0], me[1], me[2] + 50.0f};
@@ -1508,6 +1510,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     float l = 0;
                     for (int k = 0; k < 3; ++k) pi.aim[k] = at[k] - pi.muzzle[k], l += pi.aim[k] * pi.aim[k];
                     for (float& v : pi.aim) v /= std::sqrt(l);
+                    // La mano, junto a la boca: sin ella el tiro salía de la primera pared entre el origen de la celda y el arma
+                    std::memcpy(pi.grip, pi.muzzle, sizeof(pi.grip));
                     pi.weaponPose = true;
                     pi.trigger = 1;
                 }
