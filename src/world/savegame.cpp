@@ -756,6 +756,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     noteNow_ = 0;
     menuTopics_.clear();
     termItems_.clear();
+    termPath_.clear();
+    termBack_ = false;
     activating_.clear();
     waitingLines_.clear();
     activateControls_ = true;
@@ -774,6 +776,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     away_.clear();
     awayFor_.clear();
     animUntil_.clear();
+    animPlays_.clear();
     lateGroups_.clear();
     enableChildren_.clear();
     activateChildren_.clear();

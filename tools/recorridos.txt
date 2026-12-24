@@ -12,7 +12,7 @@
 #   karma, xp, chapas n           lo ganado desde el principio     fn Funcion sobre|- argumentos
 
 ruta MS10 savia: Birch quiere que siga vivo
- ir MS10MapleRef 40
+ ir MS10MapleRef 2
  hablar MS10BirchRef MS10BirchStartCT09
  seguir MS10BirchRef 240 MS10.BirchEscort 4
  es MS10.BirchEscort 4 5
@@ -42,7 +42,7 @@ ruta MS10 savia: Birch quiere que siga vivo
  xp 300
 
 ruta MS10 ungüento: Laurel quiere que crezca
- ir MS10MapleRef 40
+ ir MS10MapleRef 2
  hablar MS10BirchRef MS10BirchStartCT09
  seguir MS10BirchRef 240 MS10.BirchEscort 4
  es MS10.BirchEscort 4 5
@@ -71,7 +71,7 @@ ruta MS10 ungüento: Laurel quiere que crezca
  xp 300
 
 ruta MS10 matarlo como él pide
- ir MS10MapleRef 40
+ ir MS10MapleRef 2
  hablar MS10BirchRef MS10BirchStartCT09
  seguir MS10BirchRef 240 MS10.BirchEscort 4
  es MS10.BirchEscort 4 5
@@ -99,7 +99,7 @@ ruta MS10 matarlo como él pide
  xp 300
 
 ruta MS10 prenderle fuego
- ir MS10MapleRef 40
+ ir MS10MapleRef 2
  hablar MS10BirchRef MS10BirchStartCT09
  seguir MS10BirchRef 240 MS10.BirchEscort 4
  es MS10.BirchEscort 4 5
@@ -966,3 +966,469 @@ ruta MQ07 a tiros
  ir ParadiseFallsMapMarker 60
  hablar SammyRef SetStage_MQ07_200
  completa MQ07
+
+ruta DLC02OA4 Anchorage de principio a fin: se entra sin equipo y se sale con el de antes
+ hecha DLC02OA1 10 120
+ activo DLC02OutcastRadioSignalREF
+ visible DLC02OA1 10
+ dar Caps001 77
+ ir DLC02MorrillGreetMarker 3
+ hablar DLC02DefenderMorrillREF SetStage_DLC02OA1_20
+ hecha DLC02OA1 20
+ usar DLC02ElevAboveDoorREF
+ ir DLC02BaseOutcast2Ref 5
+ hablar DLC02ProtectorMcGrawREF SetStage_DLC02OA1_40
+ hecha DLC02OA1 40
+ aqui DLC02DefenderSibleyREF
+ hablar DLC02SpecialistOlinREF SetStage_DLC02OA1_45
+ tiene DLC02ArmorSimSuit
+ poner DLC02ArmorSimSuit
+ hecha DLC02OA1 50
+ usar DLC02SimChairREF
+ es DLC02OA1.PlayerInChair -1 40
+ notiene Weap10mmPistol
+ notiene Caps001
+ tiene DLC02ArmorCombatSnow
+ tiene DLC02Charges 3
+ aqui DLC02MontgomeryRef
+ completa DLC02OA1
+ visible DLC02OA2 10
+ ir DLC02TestDropin 3
+ objetivo DLC02OA2 10
+ entrar DLC02TriggRef
+ hablar DLC02MontgomeryRef DLC02OA2MontgomeryReturns06 DLC02OA2MontgomeryReturns04
+ objetivo DLC02OA2 20
+ usar DLC02ControlBoxA 0
+ usar DLC02ControlBoxB 0
+ usar DLC02ControlBoxC 0
+ es DLC02OA2.OA2GunCDestroyed 1 40
+ es DLC02OA2.OA2GunADestroyed 1 40
+ objetivo DLC02OA2 30
+ notiene DLC02Charges
+ es DLC02OA2.EndWarp -1 40
+ aqui DLC02GeneralChaseREF
+ hablar DLC02GeneralChaseREF SetStage_DLC02OA2_200
+ completa DLC02OA2
+ parada DLC02OA2
+ visible DLC02OA3 10
+ entrar 0x010022D9
+ es DLC02OA3.OA3BriefingDone 1 180
+ visible DLC02OA3 15
+ hablar DLC02MorganRef 0x010022D3
+ tiene DLC02RecruitmentMarker 5
+ tiene DLC02Charges 2
+ visible DLC02OA3 20
+ visible DLC02OA3 30
+ usar 0x010050AE 0 0 1 0 2 0 3 0
+ es DLC02StrikeTeam.STDeployGo -1 20
+ usar 0x010029AB 0
+ es DLC02StrikeTeam.STHaveReq 1
+ usar DLC02OA3CommandTentDoorRezMeRef
+ es DLC02StrikeTeam.STUnitCount 3 30
+ aqui 0x01002D23
+ usar DLC02FuelTankPanelARef 0
+ usar DLC02FuelTankPanelBRef 0
+ es DLC02OA3.OA3FuelTanksDone 1 60
+ objetivo DLC02OA3 20
+ entrar 0x010036A8
+ matar 0x010071D9
+ matar 0x010071D8
+ matar 0x01002E10
+ matar 0x01002E0F
+ matar 0x0100293A
+ matar DLCCommCenterRunnerA
+ entrar 0x0100A799
+ matar 0x0100A797
+ entrar 0x0100A875
+ matar 0x01002E14
+ matar 0x01002E13
+ matar 0x0100BA0D
+ entrar 0x0100A78A
+ matar 0x0100A78D
+ matar 0x0100A78F
+ matar 0x0100A792
+ entrar 0x0100A874
+ matar 0x01002E15
+ matar 0x01002E16
+ matar 0x01002E07
+ entrar 0x010036A9
+ matar 0x01002E0C
+ matar 0x01002E0E
+ es DLC02OA3.OA3ListenPostDone 1 10
+ objetivo DLC02OA3 30
+ completa DLC02OA3
+ parada DLC02OA3
+ visible DLC02OA4 10
+ usar DLC02MinefieldSwitchREF
+ es DLC02OA4.SwitchThrown 3 30
+ hecha DLC02OA4 20
+ objetivo DLC02OA4 10
+ abierta 0x01001098
+ usar 0x01001098
+ entrar DLC02EndBattleTriggerREF
+ hecha DLC02OA4 30
+ activo DLC02GeneralJingweiREF
+ hablar DLC02GeneralJingweiREF 0x01002978
+ matar DLC02GeneralJingweiREF
+ hecha DLC02OA4 40
+ aqui DLC02GeneralChaseREF
+ hablar DLC02GeneralChaseREF SetStage_DLC02OA4_50
+ hecha DLC02OA4 50
+ es DLC02OA4.PlayerMove -1 30
+ aqui DLC02SimChairREF
+ hecha DLC02OA4 60
+ esperar 3
+ tiene Caps001 77
+ tiene Weap10mmPistol
+ notiene DLC02ArmorCombatSnow
+ notiene DLC02RequisitionHoloFireTeam
+ hablar DLC02ProtectorMcGrawREF 0x0100767E
+ usar 0x01008CB6 0
+ hecha DLC02OA4 60
+ abierta DLC02RewardDoor
+ entrar 0x01009F02
+ completa DLC02OA4
+ corre DLC02OAFin
+ xp 500
+ es DLC02OAFin.DLC02FinEndConv -10 120
+
+ruta DLC01Q1 The Pitt: de esclavo por la puerta, sin equipo, y con Ashur
+ hecha DLC01Quest01 10 120
+ activo DLC01RadioStationREF
+ visible DLC01Quest01 10
+ dar Caps001 677
+ entrar DLC01RadioTowerSceneTriggerREF
+ hablar DLC01WernherREF SetStage_DLC01Quest01_50
+ hecha DLC01Quest01 50
+ visible DLC01Quest01 50
+ inactivo DLC01RadioStationREF
+ hablar DLC01RamseyREF 0x02002BA2
+ tiene DLC01DCSlavePenKey
+ hablar DLC01ProsperREF 0x02002BC0 0x02002BB4
+ tiene DLC01SlaveOutfit
+ hecha DLC01Quest01 90
+ hablar DLC01WernherREF SetStage_DLC01Quest01_100
+ hecha DLC01Quest01 100
+ usar SlaveCamptoPittWorldREF
+ aqui DLC01WernherREF
+ usar 0x0200A75C 1
+ es DLC01Quest01.WernherEscortPlayer 1 30
+ inactivo RadioEnclaveRef
+ entrar DLC01PittArrivalTriggerREF
+ hablar DLC01WernherREF SetStage_DLC01Quest01_150 + 0x0200A81D
+ hecha DLC01Quest01 150
+ tiene DLC01ConcealedPistol
+ poner DLC01SlaveOutfit
+ entrar DLC01MarketSquareGateTriggerREF
+ es DLC01Quest01.PittGateOpen 1
+ abierta DLC01DowntownGateREF
+ entrar DLC01FrontGateEnterTriggerREF
+ hablar DLC01MexREF 0x0200A7E1
+ usar PittWorldtoMarketSquareREF
+ notiene Weap10mmPistol
+ notiene DLC01ConcealedPistol
+ tiene DLC01SlaveOutfit
+ notiene Caps001
+ entrar 0x02006846
+ completa DLC01Quest01
+ hecha DLC01Quest02 10
+ hablar DLC01MideaREF SetStage_DLC01Quest02_15
+ hecha DLC01Quest02 15
+ usar MarketSquaretoMideaHutREF
+ aqui DLC01MideaREF
+ hablar DLC01MideaREF SetStage_DLC01Quest02_50
+ hecha DLC01Quest02 50
+ visible DLC01Quest02 50
+ abierta DLC01DoorToSteelyardREF
+ usar DLC01MideaHuttoMarketSquareREF
+ usar MarketSquaretoSteelMill01REF
+ usar DLC01DoorToSteelyardREF
+ dar DLC01SteelPlate 10
+ hecha DLC01Quest02 75
+ hablar DLC01MideaREF SetStage_DLC01Quest02_100
+ hecha DLC01Quest02 100
+ entrar DLC01AshurSpeechTRIGRef
+ hecha DLC01Quest02 120 240
+ hablar DLC01PhaedraREF SetStage_DLC01Quest02_125 + 0x020032C8
+ abierta SteelMill03to04REF
+ usar SteelMill03to04REF
+ hecha DLC01Quest02 130
+ es DLCArenaControlREF.FightOneStart 1 30
+ entrar DLCArenaControlREF
+ es DLCArenaControlREF.FightOneStart 2 5
+ matar 0x020071BA
+ matar 0x020071B9
+ matar 0x020071B7
+ hecha DLC01Quest02 135
+ abierta SteelMill04to03REF
+ usar SteelMill04to03REF
+ hablar DLC01PhaedraREF SetStage_DLC01Quest02_140 + 0x02007146
+ usar SteelMill03to04REF
+ hecha DLC01Quest02 145
+ es DLCArenaControlREF.FightTwoStart 1 30
+ entrar DLCArenaControlREF
+ matar 0x020071B5
+ matar DLC01ArenaCombatant03REF
+ hecha DLC01Quest02 150
+ usar SteelMill04to03REF
+ hablar DLC01PhaedraREF SetStage_DLC01Quest02_160 + 0x020032C7
+ usar SteelMill03to04REF
+ hecha DLC01Quest02 165
+ es DLCArenaControlREF.FightThreeStart 1 30
+ entrar DLCArenaControlREF
+ matar 0x020071BC
+ hecha DLC01Quest02 170
+ activo DLC01PlayerItemContainerReturnREF
+ inactivo DLC01PlayerItemContainerREF
+ usar SteelMill04to03REF
+ completa DLC01Quest02
+ hecha DLC01Quest03 0
+ abierta PittWorldtoMarketSquareREF
+ activo MarketSquaretoHavenRef
+ usar DLC01PlayerItemContainerReturnREF
+ fn RemoveAllItems DLC01PlayerItemContainerReturnREF player 0
+ tiene Weap10mmPistol
+ tiene Caps001 77
+ usar SteelMilltoHavenREF
+ usar HaventoAshurPalaceREF
+ entrar 0x0200A71F
+ hecha DLC01Quest03 10
+ usar 0x02007E02
+ entrar DLC01Q3SceneTriggerREF
+ es DLC01Quest03.AshurSceneDone 1 180
+ hablar DLC01AshurREF 0x02001864
+ hecha DLC01Quest03 20 60
+ hecha DLC01Quest03 22 60
+ visible DLC01Quest03 20
+ marca elegir
+ hablar DLC01SandraREF SetStage_DLC01Quest03_30 + 0x02002E6C
+ notiene DLC01Baby
+ hecha DLC01Quest03 30
+ usar AshurPalacetoHavenREF
+ usar DLC01AshurDoor2REF
+ hecha DLC01Quest03 50
+ usar MarketSquaretoMideaHutREF
+ aqui DLC01MideaREF
+ hablar DLC01MideaREF SetStage_DLC01Quest03_70
+ hecha DLC01Quest03 70
+ usar DLC01SteelMillExteriortoWernherHideoutREF
+ aqui DLC01WernherREF
+ matar DLC01WernherREF
+ hecha DLC01Quest03 100
+ abierta HaventoAshurPalaceREF
+ usar HaventoAshurPalaceREF
+ usar 0x02007E02
+ hablar DLC01AshurREF SetStage_DLC01Quest03_200
+ completa DLC01Quest03
+ parada DLC01Quest03
+ corre DLC01Quest03fin
+ abierta DLC01DowntownGateREF
+ usar MarketSquaretoPittWorldREF
+ usar 0x0200A60B 1
+ activo RadioEnclaveRef
+
+ruta DLC01Q3B The Pitt: con los esclavos, la niña a Wernher y las luces apagadas
+ copia DLC01Q1 elegir
+ usar DLC01AshurCribREF 1
+ tiene DLC01Baby
+ usar AshurPalacetoHavenREF
+ usar DLC01AshurDoor2REF
+ hecha DLC01Quest03 55
+ usar MarketSquaretoMideaHutREF
+ aqui DLC01MideaREF
+ hablar DLC01MideaREF SetStage_DLC01Quest03_70
+ hecha DLC01Quest03 70
+ usar DLC01SteelMillExteriortoWernherHideoutREF
+ aqui DLC01WernherREF
+ hablar DLC01WernherREF SetStage_DLC01Quest03_95
+ hecha DLC01Quest03 95
+ usar DLC01WernerCribREF
+ hecha DLC01Quest03 105
+ notiene DLC01Baby
+ tiene DLC01powerplantkey
+ usar DLC01SteelYardtoPowerPlantREF
+ usar DLC01LightControlREF 0
+ hecha DLC01Quest03 155
+ hablar DLC01WernherREF SetStage_DLC01Quest03_205
+ completa DLC01Quest03
+ parada DLC01Quest03
+
+ruta MQ06 Rothchild espera junto al mapa
+ etapa MQ05 200
+ etapa MQ06 30
+ ir ScribeRothchildRef 2
+ hablar ScribeRothchildRef MQ06RothchildNeedVault87Nice MQ06RothchildNeedVault87
+ ir ScribeRothchildRef 2
+ ir ScribeRothchildRef 1
+ esperar 6
+ ir MQ06RothchildMapMarker 5
+ es MQ06.RothMap 2 90
+ hecha MQ06 40 200
+
+ruta DLC03BS1 Broken Steel: despertar en la Ciudadela, Tristan, la estación de radio y volver
+ etapa MQ08 200
+ etapa MQ09 200
+ etapa MQ11 1
+ var EndingBinks.EndDeath 1
+ var EndingBinks.EndEden 3
+ fn StartQuest - EndingBinks
+ hecha DLC03BS1 2 60
+ aqui ElderLyonsRef
+ hablar ElderLyonsREF 0x03001094 0x03001FC9
+ visible DLC03BS1 10
+ hablar ScribeRothchildRef 0x03009A3A 0x03009A39 0x03009A48
+ ir DLC03BS1CitadelMapMarker 2
+ es DLC03BS1.DLC03RothStep -1 300
+ hablar ScribeRothchildRef GREETING
+ hecha DLC03BS1 20 60
+ abierta DLC03RocklandTunnelExtDoorREF
+ usar DLC03RocklandTunnelExtDoorREF
+ hablar DLC03TristanREF 0x03002DB7 0x03003207
+ abierta DLC03BS1CarTunnelDoorREF
+ usar DLC03BS1CarTunnelDoorREF
+ entrar 0x03007FD6
+ es DLC03BS1.DLC03PrimeDown 1 400
+ hecha DLC03BS1 30 120
+ usar 0x03000B16
+ usar DLC03RelayTerminalRef1 1 1
+ hecha DLC03BS1 40
+ ir ScribeRothchildRef 2
+ hablar ScribeRothchildRef SetStage_DLC03BS1_50
+ hecha DLC03BS1 50
+ hablar ElderLyonsREF SetStage_DLC03BS1_200
+ completa DLC03BS1
+ corre DLC03BS2
+ marca bs2
+
+ruta DLC03BS2 Broken Steel: la bobina Tesla de Old Olney y vuelta
+ copia DLC03BS1 bs2
+ hablar DLC03TristanREF SetStage_DLC03BS2_20
+ hecha DLC03BS2 20
+ visible DLC03BS2 20
+ hablar DLC03TristanREF DLC03BS2TLTristanExtraHelp
+ es DLC03BS2.VallincourtFlag 1
+ hablar DLC03ScribeVallincourtREF DLC03BS2TLVallincourtNeedHelp
+ tiene DLC03SignalScrambler
+ abierta DLC03OlneyUnderworksDoorREF
+ usar DLC03OlneyUnderworksDoorREF
+ usar DLC03Powerworks02to03
+ usar DLC03Powerworks03to01
+ hecha DLC03BS2 30 10
+ usar DLC03PowerWorksTeslaCoilMain
+ tiene DLC03TeslaCoil
+ hecha DLC03BS2 40 10
+ usar DLC03Powerworks01toExterior
+ hablar DLC03TristanREF SetStage_DLC03BS2_200
+ completa DLC03BS2
+ corre DLC03BS3
+ abierta DLC03PresMetroDoor01REF
+ marca bs3
+
+ruta DLC03BS3 Broken Steel: metro, Adams, la plataforma y contra la Enclave
+ copia DLC03BS2 bs3
+ usar DLC03PresMetroDoor01REF
+ es DLC03BS3.BS3ArrivedMetro 1 20
+ hablar DLC03MargotRef GREETING
+ abierta DLC03PresMetroMargotDoorREF
+ usar DLC03PresMetroMargotDoorREF
+ usar DLC03MetroSwitch01REF
+ esperar 40
+ usar DLC03PresMetro03toAFBREF
+ ir DLC03AFBArrivalMarker 3
+ es DLC03BS3.BS3ArrivedAdams 1 20
+ visible DLC03BS3 30
+ usar DLC03AFBTeslaCannonCrateREF
+ usar DLC03RampTerminalRef 0
+ visible DLC03BS3 50
+ usar 0x03002490
+ es DLC03BS3.BS3ArrivedPlatform 1 20
+ usar 0x03006EF9
+ usar DLC03MBExitDoor01
+ usar 0x030022F9
+ marca torre
+ usar DLC03StrikeTerminalRef 3 4 0 0
+ es DLC03BS3.BS3StrikeTarget 1
+ visible DLC03BS3 70
+ usar DLC03EnclaveTowerTopDoorREF
+ entrar DLC03AFBEnclaveBaseVertibird01TrigREF
+ activo DLC03SarahREF
+ esperar 40
+ usar DLC03AFBEnclaveBaseVertibird01REF
+ esperar 60
+ aqui DLC03SarahREF
+ esperar 90
+ usar DLC03AFBControlTowerVertibird01REF
+ esperar 40
+ hablar ElderLyonsREF SetStage_DLC03BS3_200
+ completa DLC03BS3
+ corre DLC03PostQuest
+
+ruta DLC03BS3B Broken Steel: contra la Ciudadela
+ copia DLC03BS3 torre
+ usar DLC03StrikeTerminalRef 3 0 0 0
+ es DLC03BS3.BS3StrikeTarget 2
+ usar DLC03EnclaveTowerTopDoorREF
+ entrar DLC03AFBEnclaveBaseVertibird01TrigREF
+ esperar 40
+ usar DLC03AFBEnclaveBaseVertibird01REF
+ esperar 150
+ completa DLC03BS3
+ corre DLC03PostQuest
+
+ruta DLC03WQ01 el agua de Rivet City: la caravana, la banda y el pago
+ fn StartQuest - DLC03WQ
+ etapa DLC03WQFunctions 0
+ hablar DLC03BigsleyRef DLC03WQRivetCityYes
+ hecha DLC03WQ01 1
+ hablar DLC03LepelletierRef DLC03WQ01Briefing4
+ hecha DLC03WQ01 2
+ hablar DLC03WQ01Guard1Ref GREETING
+ hecha DLC03WQ01 3
+ matar DLC03WQ01BanditRefA
+ matar DLC03WQ01BanditRefB
+ matar DLC03WQ01BanditRefC
+ marca banda
+ etapa DLC03WQ01 10
+ visible DLC03WQ01 10
+ matar DLC03SplitJackRef
+ hecha DLC03WQ01 100
+ hablar DLC03LepelletierRef DLC03WQ01RewardA1 DLC03WQ01RewardA2 DLC03WQ01RewardA3
+ hecha DLC03WQ01 150
+ hablar DLC03BigsleyRef DLC03WQRewardRivetCity
+ completa DLC03WQ01
+
+ruta DLC03WQ02 Griffon: el agua falsa, la nota y desenmascararlo
+ fn StartQuest - DLC03WQ
+ etapa DLC03WQFunctions 0
+ hablar DLC03GriffonRef GREETING
+ hecha DLC03WQ02 5
+ etapa DLC03WQ 3
+ hecha DLC03WQ02 10
+ hablar DLC03BigsleyRef DLC03WQ02AboutGriffon
+ hecha DLC03WQ02 30
+ usar DLC03WQ02NoteRef
+ nota DLC03WQ02Note
+ hecha DLC03WQ02 40
+ hablar DLC03GriffonRef SetStage_DLC03WQ02_200
+ completa DLC03WQ02
+
+ruta DLC03WQ03 el agua bendita: beberla y acabar con la Llama
+ fn StartQuest - DLC03WQ
+ etapa DLC03WQFunctions 0
+ etapa DLC03WQ 2
+ hecha DLC03WQ03 10
+ hablar DLC03WQ03BrotherGerardREF GREETING
+ hecha DLC03WQ03 55
+ tiene DLC03WQ03WaterHoly
+ poner DLC03WQ03WaterHoly
+ hecha DLC03WQ03 56 20
+ hora 12
+ hablar DLC03WQ03BrotherGerardREF GREETING
+ hecha DLC03WQ03 57
+ ir 0x0300C1FC 1
+ entrar 0x030071ED
+ hecha DLC03WQ03 100
+ hablar DLC03WQ03MotherCurieREF SetStage_DLC03WQ03_150
+ hecha DLC03WQ03 150
+ hablar DLC03BigsleyRef DLC03WQRewardMegaton
+ completa DLC03WQ03

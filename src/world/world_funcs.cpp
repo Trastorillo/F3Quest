@@ -103,7 +103,9 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             return k.T && o && k.w.sameSpace(*k.T, *o) && k.combat().lineOfSight(k.t, o->ref);
         }},
         {"IsActor", FN(k.T && k.T->actor)},
-        {"IsAnimPlaying", FN(k.w.animUntil_.count(k.t) && k.w.animUntil_[k.t] > k.w.time_)},
+        // Con un grupo, solo si es ese el que se mueve; sin él, cualquiera
+        {"IsAnimPlaying", FN(k.w.animUntil_.count(k.t) && k.w.animUntil_[k.t] > k.w.time_ &&
+                             (k.c.args.empty() || k.w.animPlays_[k.t] == int(k.num(0))))},
         {"IsIdlePlaying", FN(k.w.animUntil_.count(k.t) && k.w.animUntil_[k.t] > k.w.time_)},
         {"IsCurrentFurnitureRef", FN(k.T && k.T->sittingOn && k.T->sittingOn == k.form(0))},
         {"IsCurrentFurnitureObj", [](const Call& k) -> double {
@@ -444,9 +446,10 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"SetNoActivationSound", DO(k.w.noActivationSound_.insert(k.t))},
         {"ClearNoActivationSound", DO(k.w.noActivationSound_.erase(k.t))},
         {"SetLocationSpecificLoadScreensOnly", DO(k.w.placeScreensOnly_ = k.num(0) != 0)},  // load_screens.h
+        {"ForceTerminalBack", DO(k.w.termBack_ = true)},  // al menú anterior del terminal; en el primero, lo deja
         // ---- sin efecto aquí (logros, efectos que no se pintan, uso mínimo de la IA): se conocen y dan 0
         {"AddAchievement", NOOP},
-        {"AutoDisplayObjectives", NOOP}, {"ForceTerminalBack", NOOP},
+        {"AutoDisplayObjectives", NOOP},
         {"PlayMagicShaderVisuals", NOOP}, {"StopMagicShaderVisuals", NOOP},
         {"SetMinimalUse", NOOP},
         {"ShowTutorialMenu", NOOP},

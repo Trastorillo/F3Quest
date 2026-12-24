@@ -90,6 +90,17 @@ int recorridosCommand(int argc, char** argv) {
             Words w;
             for (std::string x; in >> x;) w.push_back(x);
             if (w.empty()) continue;
+            if (w[0] == "copia" && w.size() > 2 && !routes.empty()) {  // copia RUTA marca: sus pasos hasta «marca nombre»
+                std::vector<Words> copied;
+                for (const Route& r : routes)
+                    if (r.quest == w[1])
+                        for (const Words& s : r.steps) {
+                            if (s[0] == "marca" && s.size() > 1 && s[1] == w[2]) break;
+                            copied.push_back(s);
+                        }
+                routes.back().steps.insert(routes.back().steps.end(), copied.begin(), copied.end());
+                continue;
+            }
             if (w[0] == "ruta" && w.size() > 2) routes.push_back({w[1], join(w, 2), {}});
             else if (!routes.empty()) routes.back().steps.push_back(w);
         }
@@ -102,8 +113,11 @@ int recorridosCommand(int argc, char** argv) {
     std::string dir = argv[2];
     dir = dir.substr(0, dir.find_last_of("/\\") + 1);
     // Las mallas: dónde se sienta uno en cada mueble
-    auto bsa = std::make_unique<BsaArchive>();
-    if (bsa->open(dir + "Fallout - Meshes.bsa", &err)) data.addArchive(std::move(bsa));
+    for (const std::string& plugin : gamePlugins())
+        if (const std::string at = dir + pluginArchives(plugin).front(); std::ifstream(at).good()) {
+            auto bsa = std::make_unique<BsaArchive>();
+            if (bsa->open(at, &err)) data.addArchive(std::move(bsa));
+        }
     std::vector<uint8_t> save;
     if (FILE* f = std::fopen(argv[3], "rb")) {
         uint8_t buf[65536];
@@ -274,6 +288,10 @@ int recorridosCommand(int argc, char** argv) {
             view.spoken.clear();
             std::map<uint32_t, int> dist = distances(groups[0]);
             std::map<uint32_t, int> tried;
+            auto near = [&](uint32_t id) {  // también si está lejos en el mismo mundo
+                const auto here = world.actorsHere();
+                return world.sameSpaceAsPlayer(id) && (!world.isActor(id) || std::find(here.begin(), here.end(), id) != here.end());
+            };
             auto said = [&] {
                 while (now < groups.size() &&
                        std::any_of(view.spoken.begin(), view.spoken.end(), [&](uint32_t i) { return groups[now].count(i) != 0; })) {
@@ -286,9 +304,16 @@ int recorridosCommand(int argc, char** argv) {
             bool ok = false;
             int menus = 0;
             for (int round = 0; round < 6 && !ok; ++round) {
-                for (int i = 0; i < 4 && !world.sameSpaceAsPlayer(who); ++i) go(who), run(0.5f);  // si al llegar se va, se le sigue
-                if (!run(20, [&] { return with() || (!world.menuOpen() && !world.conversationWith() && (world.hasActivate(who) ? world.activate(who) : world.startConversation(who, 0)) && with()); })) {
-                    path += " (no habla)";
+                for (int i = 0; i < 4 && !near(who); ++i) go(who), run(0.5f);  // si al llegar se va, se le sigue
+                if (!run(20, [&] { return with() || (!world.menuOpen() && !world.conversationWith() && (world.hasActivate(who) ? world.activate(who) : world.talkTo(who)) && with()); })) {
+                    path += " (no habla:";
+                    if (!world.enabled(who)) path += " desactivado";
+                    if (world.isDead(who)) path += " muerto";
+                    if (world.combatHooks().isInCombat(who)) path += " en combate";
+                    if (!world.sameSpaceAsPlayer(who)) path += " está en " + N(world.refCell(who));
+                    if (world.menuOpen()) path += " hay un menú: " + world.menu().title + world.menu().text;
+                    if (world.conversationWith()) path += " se habla con " + N(world.conversationWith());
+                    path += " " + N(world.currentPackage(who)) + ")";
                     break;
                 }
                 for (int i = 0; i < 4000; ++i) {
@@ -334,6 +359,7 @@ int recorridosCommand(int argc, char** argv) {
         for (; at < route.steps.size() && why.empty(); ++at) {
             const Words& w = route.steps[at];
             const std::string& k = w[0];
+            if (k == "marca") continue;
             auto arg = [&](size_t i) { return i < w.size() ? w[i] : std::string(); };
             auto num = [&](size_t i, double other) { return i < w.size() ? std::atof(w[i].c_str()) : other; };
             if (verbose) std::printf("   > %s\n", join(w).c_str());
@@ -383,7 +409,8 @@ int recorridosCommand(int argc, char** argv) {
                 for (size_t i = 2; i < w.size(); ++i) buttons.push_back(std::atoi(w[i].c_str()));
                 run(10, [&] { return !world.menuOpen() && !world.conversationWith(); });
                 if (!world.enabled(id)) why = "no está";
-                else if (!world.activate(id)) world.useTeleportDoor(id);
+                else if (world.isPassage(id)) world.useTeleportDoor(id);
+                else world.activate(id);
                 run(2);
             } else if (k == "matar") {
                 // Al llegar puede que se vaya a donde le toca a esa hora: se le sigue

@@ -232,6 +232,7 @@ public:
     bool hasActivate(uint32_t ref);
     // Conversación con el jugador (activar a un personaje): saludo y menú de temas. 0: tema GREETING.
     bool startConversation(uint32_t speaker, uint32_t topic);
+    bool talkTo(uint32_t speaker);  // el jugador le habla: si está en una charla con otro personaje, la interrumpe
     bool skipDialogueLine();  // A: terminar una sola frase dirigida al jugador
     uint32_t conversationWith() const { return conversation_; }
     // Objetivos (misión, índice) mostrados y cumplidos
@@ -334,6 +335,7 @@ public:
     std::vector<std::pair<uint32_t, uint32_t>> doorsHere();  // (puerta, celda de destino)
     // El jugador cruza una puerta con destino (XTEL): MoveTo al otro lado. false si no tiene destino o está cerrada.
     bool useTeleportDoor(uint32_t door);
+    bool isPassage(uint32_t id) { const RefState* s = ref(id); return s && s->teleport; }  // puerta que lleva a otro sitio
     // Puerta con destino de la celda del jugador por la que se va (camino más corto de puertas) a la celda dada;
     // 0 si ya está en ella o no hay camino
     uint32_t doorToward(uint32_t cell);
@@ -541,6 +543,7 @@ private:
         float waitLeft = 0;       // paquete de esperar: segundos que quedan
         uint32_t arrivedAt = 0;   // paquete con el que ya ha llegado
         bool packageTalked = false;  // paquete de diálogo: ya ha empezado a hablar
+        bool atTalkSpot = false;     // y ya ha llegado a donde espera (no se guarda: se vuelve a mirar)
         uint32_t talkPackage = 0;    // paquete de diálogo cuya charla está en curso
         std::set<uint32_t> donePackages;  // "una vez al día" ya hechos
         bool female = false;
@@ -586,6 +589,9 @@ private:
         int duration = 0;            // PSDT: horas que dura desde startHour
         int startHour = -1, weekDay = -1, month = -1, date = 0;  // -1 (0 en date): cualquiera
         float targetDist = 0;        // PTDT: distancia (seguir, diálogo)
+        int32_t talkType = -1;       // PLD2 de un paquete de diálogo: dónde tiene que estar el otro para que empiece
+        uint32_t talkRef = 0;        // (tipos, los de PLDT); mientras, espera en su sitio
+        float talkRadius = 0;
         uint32_t target2 = 0;        // PTD2: a qué se dispara (usar un arma)
         uint32_t topic = 0;          // PKDD: tema del paquete de diálogo (0: GREETING al jugador, HELLO a otro)
         uint32_t flags = 0;          // PKDT
@@ -675,7 +681,6 @@ private:
         void persist(A& a);
     };
     std::vector<Talk> paused_;  // charlas entre personajes que el jugador ha interrumpido (sección PAUS)
-    bool talkTo(uint32_t speaker);
     void pauseScene(uint32_t actor);
     void runPaused(float dt);
     template <class A> void persistPaused(A& a);
@@ -750,6 +755,8 @@ private:
     bool openTerminal(uint32_t ref, uint32_t term, const std::string& shown = std::string());
     uint32_t termRef_ = 0, termBase_ = 0;
     std::vector<TermItem> termItems_;   // las visibles, en el orden de los botones
+    std::vector<uint32_t> termPath_;    // los menús de los que se viene, para volver
+    bool termBack_ = false;             // el guion de la opción ha pedido volver (ForceTerminalBack)
     void moveTo(uint32_t who, uint32_t marker, const float offset[3]);
     const Package* package(uint32_t id);
     // "El objetivo" en las condiciones de un paquete: la referencia a la que apunta
@@ -877,6 +884,7 @@ private:
     std::map<uint32_t, std::vector<uint32_t>> actorsOf_;  // sitio -> persistentes con algún paquete en él
     bool actorsIndexed_ = false;
     std::unordered_map<uint32_t, double> animUntil_;
+    std::unordered_map<uint32_t, int> animPlays_;  // y qué grupo es (2: un gesto, SpecialIdle)
     // PlayGroup pedidos cuando la vista aún no tenía montado el objeto: grupo y cuándo empezó. Se le piden otra vez al
     // montarlo (syncView). El portón de Megatón, abierto, lo pide su OnLoad nada más volver al Yermo.
     std::unordered_map<uint32_t, std::pair<int, double>> lateGroups_;
@@ -983,6 +991,8 @@ private:
     void passDoor(uint32_t actor, uint32_t door);   // un personaje cruza una puerta con destino
     std::vector<uint32_t> doors_;                   // puertas sin destino de la zona
     bool packageGoal(RefState& a, const Package& p, float out[3], uint32_t& goalRef);
+    static float talkReach(const Package& p) { return std::max(150.0f, std::min(p.targetDist, 400.0f)); }
+    bool inTalkPlace(const RefState& a, const Package& p);  // el objetivo está donde pide su PLD2
     uint32_t cellToReach(const RefState& a, const Package& p);  // interior (o mundo) al que manda el paquete, si aún no está
     void openHookMenu(GameMenu menu, int arg, const std::string& title, const std::string& text);
     uint32_t placeAtMe(uint32_t at, uint32_t base, int count);
