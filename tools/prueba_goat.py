@@ -29,9 +29,8 @@ CASOS = {
     "pelea_paul": PASILLO + "pelear CG03PaulHannonREF 10; " + FIN,
     "pelea_wally": PASILLO + "pelear CG03WallyMackREF 10; " + FIN,
     "pelea_susie": PASILLO + "pelear CG03SusieMackREF 10; " + FIN,
-    # Y con alguien sin sentido
-    "tumba_paul": PASILLO + "noquear CG03PaulHannonREF; " + FIN,
-    "tumba_brotch": PASILLO + "noquear CG03MrBrotchREF; " + FIN,
+    # Y con alguien sin sentido. Se le pega enseguida: al empezar la clase el guion quita los golpes
+    "tumba_brotch": "noquear CG03MrBrotchREF; " + FIN,
     # Habilidades: otras tres, quitar y poner, DONE con una sola, y B, menú, X e Y, que no cierran
     "habilidades": "habilidades repair,explosives,speech; cuando habilidades ddddddAdddAddddddddddddddAAABYXM; " + FIN,
     "saltarselo": "habilidades sneak,barter,repair; cuando habilidades ddAdddAddddddddddddddAAABYXM; "
@@ -54,7 +53,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     save = out / "pasillo.sav"
     if not save.exists():
-        subprocess.run([F3INFO, "partida", esm, "880", "--escena", "--guardar", "875", save], stdout=subprocess.DEVNULL, check=True)
+        subprocess.run([F3INFO, "partida", esm, "850", "--hasta", "CG04", "--exacto", "--escena", "--guardar", "845", save], stdout=subprocess.DEVNULL, check=True)
 
     def run(name):
         log = out / (name + ".txt")
@@ -67,7 +66,7 @@ def main():
 
     bad = 0
     names = sys.argv[3:] or list(CASOS)
-    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
         for name, (ok, why) in zip(names, pool.map(run, names)):
             print(("bien  " if ok else "FALLA ") + name + ("" if ok else ": " + why), flush=True)
             bad += not ok
