@@ -70,16 +70,41 @@ std::vector<uint8_t> packPiece(uint32_t from, uint32_t id, uint16_t index, const
     return w.out;
 }
 
+namespace {
+
+// Qué lleva cada recado de pelea
+enum : uint32_t { kWho = 1, kThing = 2, kFrom = 4, kDir = 8, kVel = 16, kAmount = 32, kFlags = 64, kSeen = 128, kPart = 256, kNobody = 512 };
+constexpr uint32_t kFightParts[] = {
+    0,
+    kThing | kFrom | kDir | kAmount | kFlags | kWho | kNobody | kSeen,  // Shot
+    kWho | kNobody | kThing | kAmount | kFlags,                         // Hurt
+    0, 0,                                                               // Away, Here
+    kWho | kThing | kFrom | kAmount | kFlags | kSeen | kPart,           // Swing
+    kThing | kFrom | kVel | kAmount,                                    // Throw
+    kThing | kFrom | kAmount,                                           // Mine
+    kThing | kFrom,                                                     // Blast
+    kWho, 0, kWho,                                                      // Kill, Fell, Ask
+    kWho | kThing | kFrom | kAmount,                                    // Spawn
+};
+constexpr float kMostAmount = 100000, kMostSpeed = 20000;
+constexpr size_t kActorSize = 28, kSeenSize = 20;
+
+}  // namespace
+
 std::vector<uint8_t> packFight(const Fight& e) {
     Writer w;
+    if (e.type < Fight::Shot || e.type > Fight::Spawn) return {};
+    const uint32_t has = kFightParts[e.type];
     w.u8(kFightTag), w.u8(e.type), w.u32(e.place);
-    if (e.type == Fight::Shot) {
-        w.u32(e.weapon);
-        for (float v : e.from) w.f32(v);
-        for (float v : e.dir) w.part(v, 1);
-    } else if (e.type == Fight::Hurt) {
-        w.u32(e.attacker), w.u32(e.weapon), w.f32(e.amount), w.u8(e.melee);
-    }
+    if (has & kWho) w.u32(e.attacker);
+    if (has & kThing) w.u32(e.weapon);
+    if (has & kFrom) for (float v : e.from) w.f32(v);
+    if (has & kDir) for (float v : e.dir) w.part(v, 1);
+    if (has & kVel) for (float v : e.dir) w.part(v, kMostSpeed);
+    if (has & kAmount) w.f32(e.amount);
+    if (has & kFlags) w.u8((e.melee ? 1 : 0) | (e.critical ? 2 : 0));
+    if (has & kSeen) for (float v : e.seen) w.f32(v);
+    if (has & kPart) w.u8(e.part);
     return w.out;
 }
 
@@ -87,35 +112,64 @@ bool unpackFight(const std::vector<uint8_t>& bytes, Fight& e) {
     Reader r{bytes.data(), bytes.size()};
     e = {};
     if (r.u8() != kFightTag) return false;
-    e.type = Fight::Type(r.u8());
+    const uint32_t type = r.u8();
+    if (type < Fight::Shot || type > Fight::Spawn) return false;
+    e.type = Fight::Type(type);
+    const uint32_t has = kFightParts[type];
     e.place = r.u32();
     if (!e.place) return false;
-    if (e.type == Fight::Shot) {
+    if (has & kWho) {
+        e.attacker = r.u32();
+        if (e.attacker == 0x14 || (!e.attacker && !(has & kNobody))) return false;
+    }
+    if (has & kThing) {
         e.weapon = r.u32();
-        if (!e.weapon) return false;
-        for (float& v : e.from) v = r.f32(4e6f);
+        if (!e.weapon && e.type != Fight::Hurt) return false;  // a puñetazos, o a mordiscos
+    }
+    if (has & kFrom) for (float& v : e.from) v = r.f32(kFar);
+    if (has & kDir) {
         float len = 0;
-        for (float& v : e.dir) v = r.part(1), len += v*v;
+        for (float& v : e.dir) v = r.part(1), len += v * v;
         if (std::abs(len - 1.f) > 0.002f) return false;
         for (float& v : e.dir) v /= std::sqrt(len);
-    } else if (e.type == Fight::Hurt) {
-        e.attacker = r.u32(), e.weapon = r.u32(), e.amount = r.f32(100000.f);
-        const auto m = r.u8();
-        if (!e.attacker || e.attacker == 0x14 || e.amount <= 0 || m > 1) return false;
-        e.melee = m != 0;
-    } else if (e.type != Fight::Down && e.type != Fight::Up) return false;
+    }
+    if (has & kVel) for (float& v : e.dir) v = r.part(kMostSpeed);
+    if (has & kAmount) {
+        e.amount = r.f32(kMostAmount);
+        if (e.type != Fight::Spawn && e.amount <= 0) return false;
+    }
+    if (has & kFlags) {
+        const uint32_t f = r.u8();
+        if (f > 3) return false;
+        e.melee = f & 1, e.critical = f & 2;
+    }
+    if (has & kSeen) for (float& v : e.seen) v = r.f32(kFar);
+    if (has & kPart) e.part = uint8_t(r.u8());
     return r.ok && !r.left;
 }
 
-std::vector<uint8_t> packActors(uint32_t from, uint32_t seq, const Actors& actors) {
-    if (!actors.place || actors.all.empty() || actors.all.size() > kMaxActors) return {};
+std::vector<uint8_t> packActors(uint32_t from, uint32_t seq, const Actors& a) {
+    if (!a.place || (a.all.empty() && a.shots.empty()) || a.all.size() > kMaxActors || a.shots.size() > kMaxSeen) return {};
     Writer w = start(Kind::kActors, from);
-    w.u32(seq), w.u32(actors.place), w.u8(uint32_t(actors.all.size()));
-    for (const ActorState& a : actors.all) {
-        w.u32(a.ref);
-        for (float v : a.pos) w.f32(v);
-        w.part(std::remainder(a.yaw, 6.2831853f), 3.1415927f);
-        w.f32(a.health), w.f32(a.maximum), w.u8(uint32_t(a.action) | (a.armed ? 8 : 0));
+    auto near = [&](const float p[3]) { for (int i = 0; i < 3; ++i) w.part(p[i] - a.origin[i], kNear); };
+    w.u32(seq), w.u32(a.place), w.u8(uint32_t(a.all.size())), w.u8(uint32_t(a.shots.size()));
+    for (float v : a.origin) w.f32(v);
+    for (const ActorState& s : a.all) {
+        w.u32(s.ref), near(s.pos);
+        w.part(std::remainder(s.yaw, 2 * kPi), kPi);
+        w.f32(s.health), w.f32(s.maximum);
+        w.u8(uint32_t(s.action) | (s.armed ? 16 : 0) | (s.ash ? 32 : 0) | (s.goo ? 64 : 0)), w.u8(s.beat & 7);
+        w.u32(s.weapon), w.u16(s.limbs);
+    }
+    for (const SeenShot& s : a.shots) {
+        // Lo que se aleja más de lo que cabe se acorta, sin torcerlo
+        float k = 1, to[3];
+        for (int i = 0; i < 3; ++i) {
+            const float room = kNear - std::fabs(s.from[i] - a.origin[i]), d = std::fabs(s.to[i] - s.from[i]);
+            if (d > room) k = std::min(k, std::max(room, 0.0f) / d);
+        }
+        for (int i = 0; i < 3; ++i) to[i] = s.from[i] + (s.to[i] - s.from[i]) * k;
+        w.u32(s.who), w.u32(s.weapon), near(s.from), near(to);
     }
     return w.out;
 }
@@ -208,18 +262,25 @@ Packet unpack(const uint8_t* data, size_t size) {
         case uint32_t(Kind::kActors): {
             k.kind = Kind::kActors;
             k.seq = r.u32(), k.actors.place = r.u32();
-            const uint32_t n = r.u8();
-            if (!k.actors.place || !n || n > kMaxActors || r.left != n * 27) return bad;
-            k.actors.all.resize(n);
-            for (auto& a : k.actors.all) {
-                a.ref = r.u32();
-                for (float& v : a.pos) v = r.f32(4e6f);
-                a.yaw = r.part(3.1415927f);
+            const uint32_t n = r.u8(), shots = r.u8();
+            Actors& all = k.actors;
+            for (float& v : all.origin) v = r.f32(kFar);
+            if (!r.ok || !all.place || n + shots == 0 || n > kMaxActors || shots > kMaxSeen || r.left != n * kActorSize + shots * kSeenSize) return bad;
+            auto near = [&](float p[3]) { for (int i = 0; i < 3; ++i) p[i] = all.origin[i] + r.part(kNear); };
+            all.all.resize(n), all.shots.resize(shots);
+            for (ActorState& a : all.all) {
+                a.ref = r.u32(), near(a.pos);
+                a.yaw = r.part(kPi);
                 a.health = r.f32(1e7f), a.maximum = r.f32(1e7f);
-                const uint32_t bits = r.u8();
-                a.action = ActorState::Action(bits & 7), a.armed = (bits & 8) != 0;
-                if (!r.ok || !a.ref || a.ref == 0x14 || bits > 15 || a.maximum <= 0 || a.health < 0 ||
-                    a.health > a.maximum || (a.action == ActorState::Dead && a.health != 0)) return bad;
+                const uint32_t bits = r.u8(), beat = r.u8();
+                a.action = ActorState::Action(bits & 15), a.armed = bits & 16, a.ash = bits & 32, a.goo = bits & 64, a.beat = uint8_t(beat);
+                a.weapon = r.u32(), a.limbs = uint16_t(r.u16());
+                if (!r.ok || !a.ref || a.ref == 0x14 || bits > 127 || beat > 7 || a.action > ActorState::Gone || a.maximum <= 0 ||
+                    a.health < 0 || a.health > a.maximum || (a.action == ActorState::Dead && a.health != 0)) return bad;
+            }
+            for (SeenShot& s : all.shots) {
+                s.who = r.u32(), s.weapon = r.u32(), near(s.from), near(s.to);
+                if (!r.ok || !s.who || !s.weapon) return bad;
             }
             break;
         }

@@ -497,6 +497,7 @@ void CombatWorld::vatsLand(VatsPlan& plan) {
         p.limbMult = w.limbDamageMult;
         p.explosion = w.projectile.explosionId;
         p.model = w.projectile.model;
+        noteThrow(p);
         projectiles_.push_back(p);
         showProjectile(projectiles_.back());
         return;

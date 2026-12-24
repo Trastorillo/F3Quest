@@ -547,6 +547,11 @@ void CharacterSystem::hit(HitInfo& h) {
         if (h.critical) dmg += h.critDamage;
     }
     if (h.target == kPlayerRef) h.limb *= perkValue(entry::LimbDamage, 1);
+    if (h.blow) {
+        if (mine && w && h.melee) wear(kPlayerRef, h.weapon, dmg * g("fDamageToWeaponMeleeMult", 0.05f));
+        h.damage = dmg;
+        return;
+    }
     const double dr = std::clamp(getAV(h.target, av::DamageResist), 0.0, g("fMaxArmorRating", 85));
     const double stopped = dmg * dr / 100;
     if (h.target == kPlayerRef && stopped > 0) {

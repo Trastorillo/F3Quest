@@ -145,7 +145,11 @@ void Link::take(const Packet& k, const Address& from, double now) {
     if (k.kind == Kind::kActors) {
         if (cfg_.role == Role::kGuest && int32_t(k.seq - actorsSeen_) > 0) {
             actorsSeen_ = k.seq;
+            // Dos seguidos sin que nadie los mire: del primero solo valen los disparos
+            std::vector<SeenShot> shots = std::move(latest_.shots);
+            if (latest_.place != k.actors.place || shots.size() > 2 * kMaxSeen) shots.clear();
             latest_ = k.actors;
+            latest_.shots.insert(latest_.shots.begin(), shots.begin(), shots.end());
         }
         return;
     }

@@ -768,10 +768,62 @@ void GameWorld::tick(float dt) {
 
 // De visita: el sitio donde se está, y nada más
 void GameWorld::tickVisit(float dt) {
-    if (menuOpen() || hookMenu_) return;
-    if (player().cell != enteredCell_ && cellReady_) enterCell(player().cell);
-    advanceHours(double(dt) * (scaleGlob_ ? rt_.getGlobal(scaleGlob_) : 30.0) / 3600.0);
+    // El mundo es del otro y no se para: con un menú delante solo deja de correr el reloj de aquí
+    const bool menu = menuOpen() || hookMenu_;
+    if (!menu && player().cell != enteredCell_ && cellReady_) enterCell(player().cell);
+    if (!menu) advanceHours(double(dt) * (scaleGlob_ ? rt_.getGlobal(scaleGlob_) : 30.0) / 3600.0);
     if (cellReady_) hooks_.combat->tick(dt);
+}
+
+void GameWorld::friendKill(uint32_t id) {
+    if (visiting_ && ref(id)) rewardKill(id, QuestRuntime::kPlayerRef);
+}
+
+void GameWorld::friendStands(uint32_t id) {
+    RefState* s = visiting_ ? ref(id) : nullptr;
+    if (s && s->actor && s->sittingOn) releaseSeat(*s);
+}
+
+void GameWorld::friendLeaves(uint32_t id) {
+    if (RefState* s = visiting_ ? ref(id) : nullptr; s && s->actor) setEnabled(id, false);
+}
+
+// Alguien que el anfitrión tiene aquí y esta copia no: apareció después, un guion lo ha activado, o ha venido de otro sitio
+bool GameWorld::friendAppears(uint32_t id, uint32_t base, const float pos[3], float yaw) {
+    if (!visiting_ || id == QuestRuntime::kPlayerRef) return true;
+    uint32_t cell = player().world ? cellAt(player().world, pos[0], pos[1]) : 0;
+    if (!cell) cell = player().cell;
+    RefState* s = ref(id);
+    if (!s) {
+        const Record* b = base ? esm_.byFormId(base) : nullptr;
+        if (!b) return base != 0;  // sin saber qué es, hay que preguntar
+        if (b->type != fourcc("NPC_") && b->type != fourcc("CREA")) return true;
+        notRefs_.erase(id);
+        RefState n;
+        n.ref = id, n.base = base, n.placed = true;
+        setCell(n, cell);
+        std::memcpy(n.pos, pos, sizeof(n.pos));
+        n.rot[2] = yaw;
+        fillBase(n);
+        s = &refs_.emplace(id, std::move(n)).first->second;
+        addHere(id);
+        log("  visita: aparece " + name(base));
+        view_.placed(id, s->base, s->pos, s->rot);
+        return true;
+    }
+    if (!s->actor) return true;
+    const bool was = here(*s);
+    if (was && s->enabled) return true;  // la vista aún no lo ha montado
+    releaseSeat(*s);
+    std::memcpy(s->pos, pos, sizeof(s->pos));
+    s->rot[2] = yaw;
+    if (!was) setCell(*s, cell), addHere(id);
+    s->enableParent = 0, s->selfEnabled = true;  // aquí manda lo que ve el anfitrión
+    refreshEnabled(id);
+    if (was) view_.moveRef(id, s->pos, s->rot);
+    else syncView({id});
+    log("  visita: viene " + name(id));
+    return true;
 }
 
 void GameWorld::visitMove(uint32_t space, const float pos[3], float yaw) {

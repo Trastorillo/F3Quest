@@ -11,8 +11,9 @@
 
 namespace f3net {
 
-constexpr uint8_t kProtocol = 6;     // 2: anfitrión e invitado, y place es el formID; 3: nombres, y viajar a la partida del
-                                     // amigo; 4: objetos (deal.h); 5: cogerlos con permiso; 6: combate de visita
+constexpr uint8_t kProtocol = 7;     // 2: anfitrión e invitado, y place es el formID; 3: nombres, y viajar a la partida del
+                                     // amigo; 4: objetos (deal.h); 5: cogerlos con permiso; 6: combate de visita;
+                                     // 7: golpes, granadas, minas y explosivos del visitante, lo que se ve disparar y los que aparecen
 constexpr size_t kMaxPacket = 1200;
 constexpr float kPoseHz = 30;
 
@@ -86,19 +87,43 @@ enum class Kind : uint8_t { kBad = 0, kHello = 1, kPose = 2, kBye = 3, kSeek = 4
                             kMail = 9, kMailGot = 10, kActors = 11 };
 
 // Estado absoluto: el siguiente paquete corrige las pérdidas sin retrasar las posturas ni los objetos.
-constexpr size_t kMaxActors = 36;
+constexpr size_t kMaxActors = 36, kMaxSeen = 7;
+constexpr float kNear = 12500;       // unidades desde Actors::origin que caben
 struct ActorState {
-    uint32_t ref = 0;
+    uint32_t ref = 0, weapon = 0;      // weapon: la que lleva (0: ninguna)
     float pos[3] = {}, yaw = 0, health = 0, maximum = 0;
-    enum Action : uint8_t { Rest, Aim, Walk, Run, Attack, Hit, Down, Dead } action = Rest;
+    enum Action : uint8_t { Rest, Aim, Walk, Run, Attack, Hit, Down, Dead, Gone } action = Rest;  // Gone: ya no está
+    uint8_t beat = 0;                  // 0 a 7: cambia cada vez que empieza otra vez la misma acción (otro ataque)
     bool armed = false;
+    bool ash = false, goo = false;     // no queda cuerpo: ceniza, o baba
+    uint16_t limbs = 0;                // las partes que ha perdido
 };
-// Recados fiables y ordenados. El invitado solo propone una trayectoria, nunca el blanco ni el daño.
+// Un disparo de los del anfitrión, solo para verlo y oírlo
+struct SeenShot {
+    uint32_t who = 0, weapon = 0;      // who 0x14: el propio anfitrión
+    float from[3] = {}, to[3] = {};
+};
+// Recados fiables y ordenados. Del invitado: lo que hace, y a quién le ha dado en su copia (attacker) con el sitio donde lo
+// veía (seen); si vale o no, lo decide el anfitrión.
 struct Fight {
-    enum Type : uint8_t { Shot = 1, Hurt, Down, Up } type = Shot;
+    enum Type : uint8_t {
+        Shot = 1,   // I: weapon dispara de from hacia dir. amount: por cuánto se multiplica el daño del arma
+        Hurt,       // A: attacker (0: nadie) quita amount al invitado, antes de su armadura
+        Away, Here, // los dos: con un menú delante no se le toca, o ya se puede
+        Swing,      // I: golpe con weapon a attacker, en part, en el punto from
+        Throw,      // los dos: algo que vuela y explota. dir: velocidad
+        Mine,       // los dos: una mina en from
+        Blast,      // A: la explosión weapon en from, para verla
+        Kill,       // A: ha caído attacker, y cuenta para los dos
+        Fell,       // I: lo han tumbado, y se vuelve a su partida
+        Ask,        // I: no tiene a attacker
+        Spawn       // A: es weapon (su base) y está en from, girado amount
+    } type = Shot;
     uint32_t place = 0, weapon = 0, attacker = 0;
     float from[3] = {}, dir[3] = {}, amount = 0;
-    bool melee = false;
+    bool melee = false, critical = false;
+    float seen[3] = {};
+    uint8_t part = 0;
 };
 constexpr uint8_t kFightTag = 0xF3;
 std::vector<uint8_t> packFight(const Fight& event);
@@ -106,7 +131,9 @@ bool unpackFight(const std::vector<uint8_t>& bytes, Fight& event);
 
 struct Actors {
     uint32_t place = 0;
+    float origin[3] = {};              // los ojos del anfitrión
     std::vector<ActorState> all;
+    std::vector<SeenShot> shots;
 };
 std::vector<uint8_t> packActors(uint32_t from, uint32_t seq, const Actors& actors);
 

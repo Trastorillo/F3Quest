@@ -60,7 +60,15 @@ void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, u
     sound(x->sound, pos);
     if (x->sound2) sound(x->sound2, pos);
     if (!harm) return;
+    if (coopPlace_ && !frozen_ && !quietBlast_) {
+        f3net::Fight e;
+        e.type = f3net::Fight::Blast, e.weapon = expl;
+        std::memcpy(e.from, pos, sizeof(e.from));
+        sendVisit(e);
+    }
     ++explosionCount_;
+    const bool visit = owner == kVisitor;  // del invitado: con sus habilidades, y solo a los enemigos
+    const uint32_t by = visit ? kHookPlayerRef : owner;
     {
         // Quién está cerca (para el registro)
         std::string near;
@@ -75,9 +83,10 @@ void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, u
     }
     float from[3] = {pos[0], pos[1], std::max(top, pos[2] + 8)};
     explosiveHit_ = true;
-    for (size_t i = 0; i < actors_.size(); ++i) {
+    for (size_t i = 0; i < actors_.size() && !frozen_; ++i) {  // de visita, el daño lo hace el anfitrión
         Combatant& c = actors_[i];
         if (c.off || c.ashed) continue;
+        if (visit && c.state != Combatant::kDead && !visitorMayHurt(c)) continue;
         float center[3] = {c.pos[0], c.pos[1], c.pos[2] + c.height * 0.5f};
         float d[3] = {center[0] - pos[0], center[1] - pos[1], center[2] - pos[2]};
         float dist = std::max(0.0f, len3(d) - c.radius);
@@ -87,15 +96,15 @@ void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, u
         if (x->force > 0) pushFrom(c, pos, x->force * f);
         if (c.state == Combatant::kDead) continue;
         float limb = 1;
-        float dmg = x->damage * f;
-        if (actors) dmg = strike(owner, c.ref, weapon, false, dmg, 0, 0, limb);
+        float dmg = x->damage * f * (visit ? visitorPower_ : 1);
+        if (actors) dmg = strike(visit ? 0 : owner, c.ref, weapon, false, dmg, 0, 0, limb);
         // Las piernas y los brazos también sufren
         for (int k = kPartLeftArm; k < kPartCount; ++k)
             c.limb[k] = std::max(0.0f, c.limb[k] - dmg * 50.0f / std::max(c.maxHealth, 1.0f));
-        applyDamage(c, dmg, kPartTorso, owner, weapon, 1);
+        applyDamage(c, dmg, kPartTorso, by, weapon, 1);
     }
     explosiveHit_ = false;
-    if (visitor_.valid && owner && owner != kHookPlayerRef && radius > 0) {
+    if (visitor_.valid && by != kHookPlayerRef) {
         const float center[3] = {visitor_.pos[0], visitor_.pos[1], visitor_.pos[2] + 60};
         const float dist = std::max(0.f, std::hypot(center[0]-pos[0], center[1]-pos[1], center[2]-pos[2]) - visitor_.radius);
         if (dist < radius) {
@@ -104,7 +113,7 @@ void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, u
         }
     }
     // El jugador
-    if (haveInput_ && !playerDead_) {
+    if (haveInput_ && !playerDead_ && !visit) {
         float center[3] = {input_.feet[0], input_.feet[1], input_.feet[2] + 60};
         float d[3] = {center[0] - pos[0], center[1] - pos[1], center[2] - pos[2]};
         float dist = std::max(0.0f, len3(d) - CollisionWorld::kRadius);
@@ -127,13 +136,14 @@ void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, u
             if (onImageEffect) onImageEffect(x->imageEffect, k);
         }
     }
+    if (frozen_) return;
     // Las minas de alrededor saltan también
     for (Mine& m : mines_) {
         if (m.off || m.alarm >= 0) continue;
         float d[3] = {m.pos[0] - pos[0], m.pos[1] - pos[1], m.pos[2] - pos[2]};
         if (len3(d) < radius * 0.8f) m.alarm = 0.15f + rnd() * 0.2f;
     }
-    blastObjects(pos, radius, x->damage, owner, source);
+    blastObjects(pos, radius, x->damage, by, source);
 }
 
 // ------------------------------------------------------------------ minas
@@ -183,6 +193,14 @@ void CombatWorld::dropMine() {
     if (groundAt(m.pos[0], m.pos[1], m.pos[2] + 60, m.pos[2] - 200, z)) m.pos[2] = z;
     m.armTime = 2.0f;
     mines_.push_back(m);
+    if (coopPlace_) {
+        f3net::Fight e;
+        bool crit = false;
+        e.type = f3net::Fight::Mine, e.weapon = w.formId;
+        e.amount = frozen_ ? visitPower(w, float(w.damage), 0, crit) : 1;
+        std::memcpy(e.from, m.pos, sizeof(e.from));
+        sendVisit(e);
+    }
     if (actors) actors->removeItem(kHookPlayerRef, w.formId, 1, true);
     else if (ownThrown_ > 0) --ownThrown_;
     sound(w.soundEquip, m.pos);
@@ -232,6 +250,7 @@ void CombatWorld::playerThrow(float dt) {
     p.explosion = w.projectile.explosionId;
     p.bounce = true;
     p.model = !w.projectile.model.empty() ? w.projectile.model : w.model;
+    noteThrow(p);
     projectiles_.push_back(p);
     notePlayerAction(2);
     if (actors) actors->removeItem(kHookPlayerRef, w.formId, 1, true);
@@ -269,7 +288,7 @@ bool CombatWorld::flyProjectile(Projectile& p, float dt) {
                 for (float& v : p.vel) v *= 0.2f;
         }
         if (p.life <= 0) {
-            explodeAt(p.explosion, p.pos, p.owner, p.weapon);
+            projectileBlast(p, p.pos);
             return true;
         }
         return false;
@@ -300,14 +319,18 @@ bool CombatWorld::flyProjectile(Projectile& p, float dt) {
             if (!hit) std::memcpy(at, p.pos, sizeof(at));
             for (int k = 0; k < 3; ++k) blastOut_[k] = -1.5f * d[k];
             if (p.owner == kHookPlayerRef) std::memcpy(shotEnd_, at, sizeof(shotEnd_));
-            explodeAt(p.explosion, at, p.owner, p.weapon);
+            projectileBlast(p, at);
             blastOut_[0] = blastOut_[1] = blastOut_[2] = 0;
             return true;
         }
         return false;
     }
     bool hit = false;
-    if (l > 1e-3f) hit = traceShot(from, d, l, p.owner, p.weapon, p.damage, p.critDamage, p.critChance, p.limbMult, p.impactData, p.visitor);
+    if (l > 1e-3f) {
+        visitorActs_ = p.visitor && !frozen_, visitorPower_ = p.power, visitorCrit_ = p.crit;
+        hit = traceShot(from, d, l, p.owner, p.weapon, p.damage, p.critDamage, p.critChance, p.limbMult, p.impactData, p.visitor);
+        visitorActs_ = false;
+    }
     return hit || p.life <= 0;
 }
 
@@ -356,11 +379,14 @@ void CombatWorld::updateExplosives(float dt) {
         const float prox = m.weapon.projectile.proximity > 1 ? m.weapon.projectile.proximity : 90.0f;
         float pd[2] = {input_.feet[0] - m.pos[0], input_.feet[1] - m.pos[1]};
         const float playerDist = haveInput_ ? std::sqrt(pd[0] * pd[0] + pd[1] * pd[1]) : 1e9f;
-        if (m.alarm < 0) {
-            bool near = m.owner != kHookPlayerRef && playerDist < prox && std::fabs(input_.feet[2] - m.pos[2]) < 90;
+        const bool laid = m.owner == kHookPlayerRef || m.owner == kVisitor;  // de uno de los dos: no salta con ellos
+        if (m.alarm < 0 && !frozen_) {  // de visita, cuándo saltan lo dice el anfitrión
+            bool near = !laid && playerDist < prox && std::fabs(input_.feet[2] - m.pos[2]) < 90;
+            if (!laid && visitor_.valid) near |= std::hypot(visitor_.pos[0] - m.pos[0], visitor_.pos[1] - m.pos[1]) < prox && std::fabs(visitor_.pos[2] - m.pos[2]) < 90;
             for (const Combatant& c : actors_) {
                 if (near) break;
-                if (c.off || c.state == Combatant::kDead || c.ref == m.owner || m.owner != kHookPlayerRef) continue;
+                if (c.off || c.state == Combatant::kDead || c.ref == m.owner || !laid) continue;
+                if (m.owner == kVisitor && !visitorMayHurt(c)) continue;
                 float dx = c.pos[0] - m.pos[0], dy = c.pos[1] - m.pos[1];
                 near = dx * dx + dy * dy < prox * prox && std::fabs(c.pos[2] - m.pos[2]) < 90;
             }
@@ -384,7 +410,9 @@ void CombatWorld::updateExplosives(float dt) {
             if (m.alarm < 0) {
                 m.off = true;
                 if (m.placement >= 0 && m.scene) m.scene->placements[size_t(m.placement)].hidden = true;
+                visitorPower_ = m.power, visitorActs_ = m.owner == kVisitor;
                 explodeAt(m.weapon.projectile.explosionId, m.pos, m.owner, m.weapon.formId);
+                visitorActs_ = false;
             }
         }
     }

@@ -911,87 +911,6 @@ bool CombatWorld::hostileTo(const Combatant& a, uint32_t other) const {
     }
 }
 
-// El visitante dispara localmente, pero solo el anfitrión traza los impactos contra su mundo.
-void CombatWorld::resetVisitFight() {
-    visitor_ = {};
-    coopPlace_ = 0;
-    visitorDown_ = false;
-    nextGuestShot_ = downFor_ = 0;
-    fightOut_.clear();
-}
-
-bool CombatWorld::canVisitShoot(const WeaponStats& w) const {
-    return w.formId && !w.melee() && !w.thrown() && !w.mine() && !w.projectile.explosionId &&
-           !w.projectile.explosion && (instantShot(w) || w.projectile.speed > 0);
-}
-
-void CombatWorld::visitFight(const f3net::Pose* peer, bool guest, std::vector<f3net::Fight>& messages) {
-    using F = f3net::Fight;
-    if (!peer || !peer->place || guest != frozen_) {
-        visitor_.valid = false;
-        coopPlace_ = 0;
-        messages.clear();
-        fightOut_.clear();
-        return;
-    }
-    if (coopPlace_ != peer->place) {
-        fightOut_.clear();
-        coopPlace_ = peer->place;
-        if (guest) fightOut_.push_back({downFor_ > 0 ? F::Down : F::Up, coopPlace_});
-    }
-    if (!guest) {
-        visitor_.ref = kVisitor;
-        std::memcpy(visitor_.eye, peer->eye, sizeof(visitor_.eye));
-        visitor_.pos[0] = peer->eye[0], visitor_.pos[1] = peer->eye[1], visitor_.pos[2] = peer->feetZ;
-        visitor_.radius = CollisionWorld::kRadius;
-        visitor_.valid = !visitorDown_;
-    }
-    for (const F& e : messages) {
-        if (e.place != coopPlace_) continue;
-        if (!guest) {
-            if (e.type == F::Shot && visitor_.valid) receiveShot(e);
-            if (e.type == F::Down || e.type == F::Up) visitorDown_ = e.type == F::Down, visitor_.valid = !visitorDown_;
-        } else if (e.type == F::Hurt && downFor_ <= 0 && combatant(e.attacker)) {
-            float limb = 1;
-            const float damage = strike(e.attacker, kHookPlayerRef, e.weapon, e.melee, e.amount, 0, 0, limb);
-            damagePlayer(damage, e.attacker, e.weapon);
-        }
-    }
-    messages.clear();
-    messages.swap(fightOut_);
-}
-
-void CombatWorld::receiveShot(const f3net::Fight& e) {
-    if (clock_ + 0.025f < nextGuestShot_ || areas_.empty() || playerDead_) return;
-    if (std::hypot(e.from[0]-visitor_.eye[0], e.from[1]-visitor_.eye[1], e.from[2]-visitor_.eye[2]) > 220 ||
-        !clearLine(visitor_.eye, e.from)) return;
-    WeaponStats w;
-    if (!readWeapon(esm_, e.weapon, w) || !canVisitShoot(w)) return;
-    nextGuestShot_ = std::max(clock_, nextGuestShot_) + w.shotInterval();
-    sound(w.soundShoot3D, e.from);
-    muzzleFlash(w, e.from, e.dir, 0);
-    makeNoise(e.from, 110, 2600);
-    fireRounds(w, e.from, e.dir, w.minSpread + w.spread * 0.25f, true);
-}
-
-void CombatWorld::hitVisitor(uint32_t attacker, uint32_t weapon, float damage, bool melee) {
-    if (!visitor_.valid || frozen_ || !attacker || attacker == kHookPlayerRef || damage <= 0 || fightOut_.size() >= 64) return;
-    f3net::Fight event;
-    event.type = f3net::Fight::Hurt;
-    event.place = coopPlace_, event.attacker = attacker, event.weapon = weapon;
-    event.amount = damage, event.melee = melee;
-    fightOut_.push_back(event);
-}
-
-bool CombatWorld::preferVisitor(const Combatant& a) {
-    if (!visitor_.valid) return false;
-    auto distance = [&](const float* p) { return std::hypot(a.pos[0]-p[0], a.pos[1]-p[1], a.pos[2]-p[2]); };
-    if (distance(visitor_.pos) > 6000) return false;
-    if (a.sightOf == kVisitor && a.sightTime > 0 ? !a.sight : !canSee(a, visitor_.eye)) return false;
-    return !haveInput_ || playerDead_ || distance(visitor_.pos) < distance(input_.feet) || !canSee(a, input_.eye) ||
-           detectionLevel(a.ref, kHookPlayerRef) != kSeen;
-}
-
 CombatWorld::Target CombatWorld::targetOf(uint32_t ref) const {
     if (ref == kVisitor) return visitor_;
     Target t;
@@ -1044,7 +963,7 @@ void CombatWorld::beginCombat(Combatant& a, uint32_t target) {
         Awareness& w = aware_[a.ref];
         w.meter = std::max(w.meter, 100.0f);
         if (w.level != kSeen) w.level = kLost, w.since = 0;
-        std::memcpy(w.last, input_.feet, sizeof(w.last));
+        std::memcpy(w.last, visitorActs_ && visitor_.ref ? visitor_.pos : input_.feet, sizeof(w.last));
         w.hasLast = true;
     }
     if (a.state == Combatant::kIdle) {
@@ -1228,7 +1147,7 @@ void CombatWorld::die(Combatant& v, uint32_t killer) {
         uint8_t lie = 1;
         float from[3];
         bool have = false;
-        if (killer == kHookPlayerRef) std::memcpy(from, input_.feet, sizeof(from)), have = haveInput_;
+        if (killer == kHookPlayerRef) std::memcpy(from, visitorActs_ ? visitor_.pos : input_.feet, sizeof(from)), have = haveInput_ || visitorActs_;
         else if (const Combatant* k = combatant(killer)) std::memcpy(from, k->pos, sizeof(from)), have = true;
         if (have) {
             const float ang = std::remainder(std::atan2(from[0] - v.pos[0], from[1] - v.pos[1]) - v.yaw, 6.2831853f);
@@ -1256,7 +1175,7 @@ void CombatWorld::die(Combatant& v, uint32_t killer) {
             bodyHit(v, hitAt_, hitDir_, v.lastDamage);
         } else if (const Combatant* k = combatant(killer); (k || (killer == kHookPlayerRef && haveInput_)) && !v.lastExplosive) {
             // Golpe cuerpo a cuerpo: desde quien lo da, a la altura del pecho
-            const float* f = k ? k->pos : input_.feet;
+            const float* f = k ? k->pos : visitorActs_ ? visitor_.pos : input_.feet;
             float d[3] = {v.pos[0] - f[0], v.pos[1] - f[1], 0};
             const float l = std::max(1.0f, std::sqrt(d[0] * d[0] + d[1] * d[1]));
             d[0] /= l, d[1] /= l;
@@ -1296,6 +1215,11 @@ void CombatWorld::die(Combatant& v, uint32_t killer) {
             }
     }
     if (!melted) dismember(v);
+    if (coopPlace_ && (killer == kHookPlayerRef || (killer && query && query->isTeammate(killer)))) {  // la experiencia, para los dos
+        f3net::Fight e;
+        e.type = f3net::Fight::Kill, e.attacker = v.ref;
+        sendVisit(e);
+    }
     if (events) events->actorDied(v.ref, killer);
     // Quien luchaba contra él busca otro
     std::vector<uint32_t> free;
@@ -1381,10 +1305,10 @@ void CombatWorld::damagePlayer(float amount, uint32_t attacker, uint32_t weapon)
     if (playerDead_ || (frozen_ && !visitorArmed()) || amount <= 0) return;
     if (attacker && attacker != kHookPlayerRef) amount *= toPlayer;
     if (frozen_ && amount >= playerHealth()) {
-        // Nunca exportar una muerte a la partida propia del visitante.
+        // De visita no se muere: se vuelve vivo a la partida propia (FriendVisit)
         amount = std::max(0.f, playerHealth() - 1.f);
-        downFor_ = 30;
-        fightOut_.push_back({f3net::Fight::Down, coopPlace_});
+        fell_ = true;
+        say("  el visitante cae");
     }
     if (actors && actors->getBaseAV(kHookPlayerRef, 16) > 0) actors->damageAV(kHookPlayerRef, 16, amount);
     else ownHealth_ = playerHealth() - amount;
@@ -1402,6 +1326,7 @@ void CombatWorld::playerDies() {
     if (playerDead_) return;
     if (!onPlayerDeath || frozen_) {
         CombatHooks::playerDies();
+        if (frozen_) fell_ = true;  // veneno, radiación... también se vuelve
         return;
     }
     playerDead_ = true;
@@ -1525,26 +1450,16 @@ void CombatWorld::fireOnce(const float from[3], const float dir[3]) {
     recoil_ = 1;
     shotHaptic(w);
     ejectCasing(from, dir);
-    if (frozen_) {
-        if (visitorArmed() && canVisitShoot(w)) {
-            f3net::Fight e;
-            e.place = coopPlace_, e.weapon = w.formId;
-            std::memcpy(e.from, from, sizeof(e.from));
-            std::memcpy(e.dir, dir, sizeof(e.dir));
-            fightOut_.push_back(e);
-            if (actors) actors->weaponFired(kHookPlayerRef, w.formId);
-        }
-        return;
-    }
     // El ruido del disparo (detection.cpp): los que están cerca lo oyen aunque no lo vean y se ponen a buscar; si
     // lo ven, atacan. Las armas silenciadas casi no suenan.
-    makeNoise(from, w.melee() ? 25.0f : 110.0f, w.melee() ? 400.0f : 2600.0f);
+    if (!frozen_) makeNoise(from, w.melee() ? 25.0f : 110.0f, w.melee() ? 400.0f : 2600.0f);
     float spread = w.minSpread + w.spread * 0.25f;
     if (actors) {
         spread = float(actors->weaponSpread(kHookPlayerRef, w.formId, w.minSpread, w.spread, spread));
         actors->weaponFired(kHookPlayerRef, w.formId);
     }
-    fireRounds(w, from, dir, spread, false);
+    if (frozen_) guestShot(w, from, dir, spread);
+    else fireRounds(w, from, dir, spread, false);
 }
 
 void CombatWorld::fireRounds(const WeaponStats& w, const float from[3], const float dir[3], float spread, bool visitor) {
@@ -1566,6 +1481,7 @@ void CombatWorld::fireRounds(const WeaponStats& w, const float from[3], const fl
             traceShot(from, d, w.projectile.range, kHookPlayerRef, w.formId, w.pelletDamage(), float(w.critDamage),
                       w.critChanceMult, w.limbDamageMult, w.impactData, visitor);
             shotTrail(w, from, shotEnd_, visitor ? 0 : kHookPlayerRef);
+            if (!visitor && i == 0) noteShot(kHookPlayerRef, w, from, shotEnd_);
         } else {
             Projectile p;
             std::memcpy(p.pos, from, sizeof(p.pos));
@@ -1573,7 +1489,7 @@ void CombatWorld::fireRounds(const WeaponStats& w, const float from[3], const fl
             p.life = w.projectile.range / w.projectile.speed;
             p.gravity = w.projectile.gravity;
             p.owner = kHookPlayerRef;
-            p.visitor = visitor;
+            p.visitor = visitor, p.crit = visitor && visitorCrit_, p.power = visitor ? visitorPower_ : 1;
             p.weapon = w.formId;
             p.impactData = w.impactData;
             p.damage = w.pelletDamage();
@@ -1582,6 +1498,12 @@ void CombatWorld::fireRounds(const WeaponStats& w, const float from[3], const fl
             p.limbMult = w.limbDamageMult;
             if (w.projectile.explosion) p.explosion = w.projectile.explosionId;
             p.model = w.projectile.model;
+            if (!visitor && p.explosion) noteThrow(p);
+            else if (!visitor && i == 0) {
+                float to[3];
+                for (int k = 0; k < 3; ++k) to[k] = from[k] + d[k] * std::min(w.projectile.range, 4000.0f);
+                noteShot(kHookPlayerRef, w, from, to);
+            }
             projectiles_.push_back(p);
             showProjectile(projectiles_.back());
         }
@@ -1717,7 +1639,8 @@ CombatWorld::ShotHit CombatWorld::aimShot(const float from[3], const float dir[3
 
 bool CombatWorld::traceShot(const float from[3], const float dirIn[3], float maxDist, uint32_t owner, uint32_t weapon,
                             float damage, float critDamage, float critChance, float limbMult, uint32_t impactData, bool visitor) {
-    const ShotHit shot = visitor ? rayShot(from, dirIn, maxDist, owner) : aimShot(from, dirIn, maxDist, owner);
+    // El tiro del invitado ya viene apuntado; con algo de holgura, por lo que tarda en llegar
+    const ShotHit shot = visitor ? rayShot(from, dirIn, maxDist, owner, 1.4f) : aimShot(from, dirIn, maxDist, owner);
     const float* dir = shot.dir;
     const CollisionWorld::RayHit& wh = shot.wh;
     const CellScene* scene_ = shot.scene;
@@ -1728,16 +1651,21 @@ bool CombatWorld::traceShot(const float from[3], const float dirIn[3], float max
     float p[3] = {from[0] + dir[0] * hitT, from[1] + dir[1] * hitT, from[2] + dir[2] * hitT};
     std::memcpy(shotEnd_, p, sizeof(shotEnd_));
     if (hitC) {
-        if (visitor && ((query && query->isTeammate(hitC->ref)) ||
-            (!hostileTo(*hitC, kHookPlayerRef) && combatTarget(hitC->ref) != kHookPlayerRef))) return true;
+        if (visitor && hitC->state != Combatant::kDead && !visitorMayHurt(*hitC)) return true;
         float back[3] = {-dir[0], -dir[1], -dir[2]};
         bodyImpact(p, back, impactData, *hitC);
         if (hitC->state == Combatant::kDead) {  // ya muerto: el cuerpo encaja el tiro
             bodyHit(*hitC, p, dir, damage);
             return true;
         }
-        // No usar las ventajas ni el sigilo del anfitrión para el arma del visitante.
-        float dmg = strike(visitor ? 0 : owner, hitC->ref, weapon, false, damage, critDamage, critChance, limbMult);
+        if (frozen_) {  // de visita solo se ve: el daño lo hace el anfitrión
+            shotRef_ = hitC->ref;
+            return true;
+        }
+        // Lo del invitado ya trae sus habilidades: ni las ventajas ni el sigilo del anfitrión
+        float dmg = visitor ? strike(0, hitC->ref, weapon, false, damage * visitorPower_, 0, 0, limbMult)
+                            : strike(owner, hitC->ref, weapon, false, damage, critDamage, critChance, limbMult);
+        if (visitor) hitC->lastCrit = visitorCrit_;
         std::memcpy(hitAt_, p, sizeof(hitAt_));
         std::memcpy(hitDir_, dir, sizeof(hitDir_));
         haveHit_ = true;
@@ -1747,7 +1675,7 @@ bool CombatWorld::traceShot(const float from[3], const float dirIn[3], float max
     }
     if (wall) {
         wallImpact(p, wh.n, dir, impactData, scene_, wh.placement);
-        if (visitor) return true;
+        if (visitor || frozen_) return true;
         // Objetos con guion (dianas, botellas): OnHit
         if (events && scene_ && wh.placement >= 0 && size_t(wh.placement) < scene_->placements.size() &&
             scene_->placements[size_t(wh.placement)].refId)
@@ -1799,6 +1727,13 @@ void CombatWorld::updateMelee(float dt) {
                     swingHit_ = true;
                     float k = std::clamp(swingSpeed_ / 300.0f, 0.6f, 1.5f);
                     float p[3] = {sg[0][0] + d[0] * t, sg[0][1] + d[1] * t, sg[0][2] + d[2] * t};
+                    if (frozen_) {  // de visita: lo decide el anfitrión
+                        const float back[3] = {-d[0], -d[1], -d[2]};
+                        bodyImpact(p, back, w.impactData, c);
+                        if (onHaptic) onHaptic(0.9f, 0.12f);
+                        guestSwing(w, c, part, k, p);
+                        break;
+                    }
                     // Se cubre con el arma y mira hacia el jugador: para casi todo el golpe
                     float fx = input_.feet[0] - c.pos[0], fy = input_.feet[1] - c.pos[1];
                     bool facing = fx * std::sin(c.yaw) + fy * std::cos(c.yaw) > 0;
@@ -2170,6 +2105,7 @@ void CombatWorld::shoot(Combatant& a, const WeaponStats& w, uint32_t target, con
             pr.limbMult = w.limbDamageMult;
             pr.explosion = w.projectile.explosionId;
             pr.model = w.projectile.model;
+            noteThrow(pr);
             projectiles_.push_back(pr);
             showProjectile(projectiles_.back());
             continue;
@@ -2214,6 +2150,7 @@ void CombatWorld::shoot(Combatant& a, const WeaponStats& w, uint32_t target, con
         }
         float p[3] = {muzzle[0] + dir[0] * best, muzzle[1] + dir[1] * best, muzzle[2] + dir[2] * best};
         shotTrail(w, muzzle, p, a.ref);
+        if (shot == 0) noteShot(a.ref, w, muzzle, p);
         float dmg = w.pelletDamage() * (0.85f + rnd() * 0.3f);
         float limb = w.limbDamageMult;
         if (hitPlayer && hitGuest) {
@@ -2243,91 +2180,6 @@ float CombatWorld::playerReloadProgress() const {
 
 // ------------------------------------------------------------------ cada fotograma
 
-void CombatWorld::collectActors(const float* eye, f3net::Actors& frame) const {
-    using A = f3net::ActorState;
-    frame.all.clear();
-    if (frozen_) return;
-    std::vector<std::pair<float, size_t>> nearActors;
-    for (size_t i = 0; i < actors_.size(); ++i) {
-        const auto& a = actors_[i];
-        if (!a.ref || a.ref == kHookPlayerRef || a.off || a.maxHealth <= 0) continue;
-        const float dx = eye[0]-a.pos[0], dy = eye[1]-a.pos[1], dz = eye[2]-a.pos[2];
-        const float d2 = dx*dx + dy*dy + dz*dz;
-        if (d2 <= 12000.f * 12000.f) nearActors.emplace_back(fighting_.count(a.ref) ? d2 * 0.1f : d2, i);
-    }
-    const size_t n = std::min(nearActors.size(), f3net::kMaxActors);
-    std::partial_sort(nearActors.begin(), nearActors.begin()+n, nearActors.end());
-    for (size_t i = 0; i < n; ++i) {
-        const auto& a = actors_[nearActors[i].second];
-        A s;
-        s.ref = a.ref;
-        std::memcpy(s.pos, a.pos, sizeof(s.pos));
-        s.yaw = a.yaw;
-        s.maximum = a.maxHealth;
-        s.health = std::clamp(a.health, 0.f, s.maximum);
-        s.armed = a.weaponOut;
-        if (a.state == Combatant::kDead) s.action = A::Dead, s.health = 0;
-        else if (a.state == Combatant::kDown) s.action = A::Down;
-        else if (a.driven && a.anim.clip == kClipHit && !a.anim.finished()) s.action = A::Hit;
-        else if (a.driven && a.anim.clip == kClipAttack && !a.anim.finished()) s.action = A::Attack;
-        else if (a.moveSpeed > 1) s.action = a.moveSpeed > 170 ? A::Run : A::Walk;
-        else if (fighting_.count(a.ref)) s.action = A::Aim;
-        frame.all.push_back(s);
-    }
-}
-
-void CombatWorld::applyActors(const f3net::Actors& frame) {
-    if (!frozen_) return;
-    using A = f3net::ActorState;
-    for (const A& s : frame.all) {
-        Combatant* ptr = combatant(s.ref);
-        if (!ptr || ptr->off || ptr->state == Combatant::kDead || s.ref == kHookPlayerRef) continue;
-        auto& a = *ptr;
-        a.health = s.health;
-        a.maxHealth = s.maximum;
-        a.weaponOut = s.armed;
-        std::memcpy(a.remotePos, s.pos, sizeof(s.pos));
-        a.remoteYaw = s.yaw;
-        a.remoteLeft = 0.1f;
-        const float dist = std::hypot(a.pos[0]-s.pos[0], a.pos[1]-s.pos[1], a.pos[2]-s.pos[2]);
-        if (dist > 400 || s.action == A::Dead) {
-            std::memcpy(a.pos, s.pos, sizeof(a.pos));
-            a.yaw = s.yaw;
-            a.remoteLeft = 0;
-            writePlacement(a);
-        }
-        if (s.action == A::Dead) {
-            // Solo la presentación. die() ejecutaría guiones, concedería experiencia y avisaría a la IA.
-            dead_.insert(a.ref);
-            a.state = Combatant::kDead;
-            a.driven = true;
-            if (a.cw) a.cw->setActorSolid(a.placement, false);
-            if (a.anims && !a.anims->deaths.empty()) playClip(a, kClipDeath, false, 1, 0.1f);
-            else if (a.anims && a.anims->getUp) {
-                a.anim.play(a.anims->getUp, kClipDeath, false, 2, 0.1f);
-                a.anim.reverse = true;
-            } else a.anim.flip = 1, a.anim.flipHeight = a.modelHeight;
-            continue;
-        }
-        if (a.remoteAction == int(s.action)) continue;
-        const bool resting = a.remoteAction < 0 && !a.driven && s.action == A::Rest;
-        a.remoteAction = int(s.action);
-        if (resting) continue;
-        a.state = s.action == A::Down ? Combatant::kDown : Combatant::kIdle;
-        int clip = kClipRest;
-        switch (s.action) {
-            case A::Aim: clip = kClipIdle; break;
-            case A::Run: clip = s.armed ? kClipRun : kClipRunRest; break;
-            case A::Walk: clip = s.armed ? kClipWalk : kClipWalkRest; break;
-            case A::Attack: clip = kClipAttack; break;
-            case A::Hit: clip = kClipHit; break;
-            case A::Down: clip = kClipDeath; break;
-            default: break;
-        }
-        playClip(a, clip, s.action < A::Attack, 1, 0.08f, true);
-    }
-}
-
 void CombatWorld::tick(float dt) {
     clock_ += dt;
     // Tras cargar una partida: los personajes, otra vez desde las escenas montadas (load los suelta)
@@ -2341,33 +2193,7 @@ void CombatWorld::tick(float dt) {
         CombatHooks::tick(dt);  // sin escena no hay combate de verdad
         return;
     }
-    if (frozen_) {  // de visita: solo se interpola la copia del anfitrión
-        flash_ = std::max(0.f, flash_ - dt / flashTime_);
-        recoil_ = std::max(0.f, recoil_ - dt * 7);
-        for (auto& e : effects_) e.age += dt;
-        effects_.erase(std::remove_if(effects_.begin(), effects_.end(), [](const CombatEffect& e) { return e.age >= e.life; }), effects_.end());
-        updateBursts(dt);
-        if (downFor_ > 0 && (downFor_ -= dt) <= 0) {
-            if (actors) actors->restoreAV(kHookPlayerRef, 16, playerMaxHealth() * 0.25f);
-            else ownHealth_ = playerMaxHealth() * 0.25f;
-            fightOut_.push_back({f3net::Fight::Up, coopPlace_});
-        }
-        if (visitorArmed() && canVisitShoot(playerWeapon_)) updatePlayerWeapon(dt);
-        for (Combatant& a : actors_) {
-            if (!a.driven) syncFromScene(a);
-            else a.off = a.scene->placements[size_t(a.placement)].hidden, a.anim.advance(dt);
-            a.moveSpeed = 0;
-            if (a.remoteLeft > 0 && dt > 0) {
-                const float f = std::min(1.f, dt / a.remoteLeft);
-                for (int i = 0; i < 3; ++i) a.pos[i] += (a.remotePos[i] - a.pos[i]) * f;
-                a.yaw = std::remainder(a.yaw + std::remainder(a.remoteYaw - a.yaw, 6.2831853f) * f, 6.2831853f);
-                a.remoteLeft = std::max(0.f, a.remoteLeft - dt);
-                writePlacement(a);
-            }
-        }
-        updateRagdolls(dt);
-        return;
-    }
+    if (frozen_) return visitTick(dt);
     flash_ = std::max(0.0f, flash_ - dt / flashTime_);
     recoil_ = std::max(0.0f, recoil_ - dt * 7.0f);
     for (CombatEffect& e : effects_) e.age += dt;

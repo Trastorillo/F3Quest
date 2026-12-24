@@ -20,6 +20,7 @@ public:
     static constexpr double kLost = 10;     // s sin saber del otro: se acabó
     static constexpr double kNoAnswer = 6;  // s llamando sin que conteste nadie
     static constexpr double kPatience = 60; // s esperando a que el otro pueda dejar entrar, o a que cargue un sitio
+    static constexpr double kFallen = 1.5;  // s desde que cae hasta que se vuelve
     static constexpr float kLeash = 8000;   // unidades (unos 115 m): más lejos no se va del anfitrión
 
     ~FriendVisit() { close(); }
@@ -54,7 +55,8 @@ public:
         kNoAnswer, kWait, kVersion, kData, kBusy, kFailed,  // no se viaja (kWait: todavía no)
         kBadMoment,                         // why dice por qué
         kArrived, kBack, kEnded, kLostHost, // invitado: ha llegado, ha vuelto, el otro ha terminado, o se ha perdido
-        kGuestHere, kGuestLeft, kGuestLost
+        kFell,                              // invitado: lo han tumbado, y ha vuelto
+        kGuestHere, kGuestLeft, kGuestLost, kGuestFell
     };
     std::function<void(News, const std::string& why)> tell;
     // La partida propia, para guardarla: justo antes de irse, cuando cambia lo que lleva encima, y al volver
@@ -77,7 +79,9 @@ private:
     f3net::Link link_;
     f3net::Follow follow_;
     FriendItems items_;
-    double actorsAt_ = 0;
+    double actorsAt_ = 0, fellAt_ = -1;
+    double health_ = 0;                     // la que tenía al irse
+    bool guestFell_ = false;
     std::vector<uint8_t> home_, world_;     // la partida propia, y la del amigo recién llegada
     f3net::Pose pose_;
     bool heard_ = false, seen_ = false, met_ = false, back_ = false, told_ = false;

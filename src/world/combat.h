@@ -91,8 +91,11 @@ struct PlayerCombatInput {
 // Un personaje o criatura de la celda del jugador, con lo que el combate sabe de él
 struct Combatant {
     // Solo para la copia del visitante. Nunca se escribe en la partida.
-    float remotePos[3] = {}, remoteYaw = 0, remoteLeft = 0;
+    float remotePos[3] = {}, remoteYaw = 0, remoteLeft = 0, remoteAt = -1, remoteAlive = 0;
     int remoteAction = -1;
+    uint32_t remoteWeapon = 0;
+    uint8_t beat = 0;                // la misma acción, otra vez (net/protocol.h). En el anfitrión, con beatT
+    float beatT = 0;
     uint32_t ref = 0, base = 0;
     int placement = -1;
     CellScene* scene = nullptr;      // dónde está su colocación y con qué choca
@@ -235,11 +238,12 @@ public:
     // --- CombatHooks
     void walking(uint32_t actor, float speed) override;
     void tick(float dt) override;
-    void collectActors(const float* eye, f3net::Actors& frame) const override;
+    void collectActors(const float* eye, f3net::Actors& frame) override;
     void applyActors(const f3net::Actors& frame) override;
-    void visitFight(const f3net::Pose* peer, bool guest, std::vector<f3net::Fight>& events) override;
+    void visitFight(const f3net::Pose* peer, bool guest, bool busy, std::vector<f3net::Fight>& events) override;
     void resetVisitFight() override;
-    bool visitorArmed() const override { return frozen_ && coopPlace_ && downFor_ <= 0; }
+    bool visitorArmed() const override { return frozen_ && coopPlace_ && !fell_ && !busy_ && !peerAway_; }
+    bool visitorFell() const override { return fell_; }
     void startCombat(uint32_t actor, uint32_t target) override;
     void stopCombat(uint32_t actor) override;
     void kill(uint32_t ref, uint32_t killer) override;
@@ -441,7 +445,8 @@ public:
     struct Mine {
         CellScene* scene = nullptr;
         int placement = -1;              // la del mundo; -1: la ha puesto el jugador (la pinta el combate)
-        uint32_t ref = 0, owner = 0;
+        uint32_t ref = 0, owner = 0;     // owner kVisitor: del invitado
+        float power = 1;                 // y por cuánto multiplica el daño
         WeaponStats weapon;
         float pos[3] = {0, 0, 0};
         float armTime = 0;               // segundos hasta que se arma (las que pone el jugador)
@@ -558,14 +563,35 @@ public:
 private:
     Target visitor_;
     uint32_t coopPlace_ = 0;
-    float downFor_ = 0, nextGuestShot_ = 0;
-    bool visitorDown_ = false;
-    std::vector<f3net::Fight> fightOut_;
+    // Pelear juntos, de visita (combat_visit.cpp)
+    float nextGuestShot_ = 0;
+    bool busy_ = false, peerAway_ = false, fell_ = false, told_ = false;
+    bool visitorActs_ = false;         // lo que se resuelve ahora lo ha hecho el invitado
+    float visitorPower_ = 1;
+    bool visitorCrit_ = false, quietBlast_ = false;
+    uint32_t shotRef_ = 0;             // a quién le ha dado el último tiro del invitado en su copia
+    std::vector<f3net::Fight> fightOut_, fightLater_;
+    std::vector<f3net::SeenShot> seenOut_;
+    std::map<uint32_t, float> shown_, askedFor_;
+    void visitTick(float dt);
+    void sendVisit(f3net::Fight e);
+    void takeGuest(const f3net::Fight& e);
+    void takeHost(const f3net::Fight& e);
     void receiveShot(const f3net::Fight& e);
+    void receiveSwing(const f3net::Fight& e);
+    bool guestMayAct(const WeaponStats& w, const float from[3]);
+    bool visitorMayHurt(const Combatant& c);
+    float visitPower(const WeaponStats& w, float damage, uint32_t target, bool& critical);
+    void guestShot(const WeaponStats& w, const float from[3], const float dir[3], float spread);
+    void guestSwing(const WeaponStats& w, const Combatant& c, int part, float k, const float at[3]);
     void hitVisitor(uint32_t attacker, uint32_t weapon, float damage, bool melee);
-    bool canVisitShoot(const WeaponStats& w) const;
+    void visitorDeath(Combatant& a, const f3net::ActorState& s, bool live);
+    void noteShot(uint32_t who, const WeaponStats& w, const float from[3], const float to[3]);
+    const WeaponStats* weaponOf(uint32_t form);
     struct Projectile {
-        bool visitor = false;
+        bool visitor = false;        // del invitado. En su copia, del anfitrión o de los enemigos: solo se ve
+        bool crit = false;
+        float power = 1;             // del invitado: por cuánto multiplica el daño
         float pos[3], vel[3];
         float life;
         float gravity;
@@ -577,6 +603,8 @@ private:
         float spin = 0;
         BurstFx::Handle burst = 0;   // lo que vuela, con su estela y su brillo
     };
+    void noteThrow(const Projectile& p);
+    void projectileBlast(const Projectile& p, const float at[3]);
     struct StatsCache;
     void loadStats(Combatant& c, const Record& base);
     // Armas de los personajes (combat_arms.cpp)

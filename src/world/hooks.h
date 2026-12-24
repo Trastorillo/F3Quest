@@ -198,6 +198,12 @@ public:
     virtual void actorMoved(uint32_t ref, const float pos[3], float yaw) { (void)ref; (void)pos; (void)yaw; }
     // El jugador coge o suelta algo con la mano (OnGrab / OnRelease del objeto)
     virtual void grabbed(uint32_t ref, bool grab) = 0;
+    // De visita: ha caído un enemigo de los dos (experiencia); el anfitrión ve a ref aquí, que en esta copia no está (base 0: aún
+    // no se sabe qué es; false: hay que preguntárselo); ya no lo ve; y ha dejado de estar sentado
+    virtual void friendKill(uint32_t ref) { (void)ref; }
+    virtual bool friendAppears(uint32_t ref, uint32_t base, const float pos[3], float yaw) { (void)ref; (void)base; (void)pos; (void)yaw; return true; }
+    virtual void friendLeaves(uint32_t ref) { (void)ref; }
+    virtual void friendStands(uint32_t ref) { (void)ref; }
     // Un objeto (diana, arma...) recibe un disparo: OnHit / OnHitWith de una referencia que no es personaje
     virtual void objectHit(uint32_t ref, uint32_t attacker, uint32_t weapon) { actorHit(ref, attacker, weapon); }
     // Una explosión alcanza a un objeto
@@ -255,6 +261,7 @@ public:
         double critDamage = 0, critChance = 0;  // del arma: daño y multiplicador de la probabilidad
         bool critical = false;                   // sale
         double limb = 1;       // sale: multiplicador de las partes del cuerpo
+        bool blow = false;     // solo lo que pone el que pega: ni la armadura del otro ni los efectos del arma (los pone otro mundo)
     };
     virtual void hit(HitInfo& h) { (void)h; }
     // Dispersión (grados) con la habilidad del que dispara; def: la que tendría sin este enchufe
@@ -351,10 +358,13 @@ public:
     virtual void walking(uint32_t actor, float speed) { (void)actor; (void)speed; }
     // Cada fotograma, después de los paquetes de IA. El combate mueve a los suyos y decide golpes y muertes.
     virtual void tick(float dt);
-    virtual void collectActors(const float*, f3net::Actors&) const {}
+    // Pelear juntos (combat_visit.cpp). Anfitrión: lo que ve el invitado; invitado: ponerlo en su copia
+    virtual void collectActors(const float*, f3net::Actors&) {}
     virtual void applyActors(const f3net::Actors&) {}
-    virtual void visitFight(const f3net::Pose*, bool, std::vector<f3net::Fight>&) {}
-    virtual bool visitorArmed() const { return false; }
+    // Los recados: entran los del otro, salen los propios. peer: el otro, si está a la vista. busy: con un menú delante
+    virtual void visitFight(const f3net::Pose* peer, bool guest, bool busy, std::vector<f3net::Fight>& mail) { (void)peer; (void)guest; (void)busy; (void)mail; }
+    virtual bool visitorArmed() const { return false; }   // el invitado puede pelear, y le pueden dar
+    virtual bool visitorFell() const { return false; }    // lo han tumbado: que se vuelva a su partida
     virtual void resetVisitFight() {}
     // De visita en la partida de un amigo: nadie pelea, y al jugador no le pasa nada
     void setFrozen(bool on) {
