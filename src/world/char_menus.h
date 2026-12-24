@@ -113,7 +113,7 @@ private:
                    kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive, kRowPosture, kRowSettings,
                    kRowCondition, kRowTarget, kRowMarker,
                    kRowKeyring, kRowFriend, kRowBeacon, kRowDetect, kRowCode, kRowBack,
-                   kRowSendPublic, kRowPublic, kRowAnswer, kRowUnblock, kRowMayTake, kRowBlock };
+                   kRowSendPublic, kRowPublic, kRowAnswer, kRowUnblock, kRowMayTake, kRowBlock, kRowSaveFriend, kRowContacts, kRowForget };
 public:
     // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.
     uint32_t activeQuest() const;
@@ -203,6 +203,7 @@ private:
     bool cursor_ = false;
     // Curando una parte del cuerpo (0 cabeza, 1 torso, 2 y 3 brazos, 4 y 5 piernas); -1: no
     int limb_ = -1;
+    bool contacts_ = false;
     bool public_ = false;       // en la pausa, mirando las balizas públicas
     bool keyring_ = false;      // mirando las llaves
     bool notesActive_ = false;  // solo las notas de la misión activa

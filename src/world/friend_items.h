@@ -27,6 +27,7 @@ public:
     // Al cerrar el enlace: lo que no llegó a su destino vuelve a donde estaba (settle, con el mundo delante)
     void closed(f3net::Link& link);
     void settle(GameWorld& w);
+    void playerChanged() { changed_ = true; }  // salud, munición y desgaste durante el combate
     bool takeChanged() { return std::exchange(changed_, false); }  // el inventario del invitado ha cambiado: guardarlo
 
     // Anfitrión con un desconocido: no coge nada sin permiso. Dejar sí puede
@@ -42,6 +43,7 @@ public:
     void putIn(uint32_t box, uint32_t form, int n, float condition) override;
     void drop(uint32_t form, int n, float condition, uint32_t cell, const float pos[3]) override;
     void refuse(bool leaving) override;
+    void doorChanged(uint32_t ref, bool open) override;
     void gone(uint32_t ref) override;
     void placed(uint32_t ref) override;
     void boxChanged(uint32_t box) override;

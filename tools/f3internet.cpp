@@ -336,6 +336,8 @@ int open(const std::string& dir) {
     std::filesystem::create_directories(folder);
     const std::string file = (folder / "alice.txt").string();
     a.help.remember(file);
+    const auto bobFile = (folder / "bob.txt").string();
+    b.help.remember(bobFile);
 
     FakeRooms::Client* line[3];
     int k = 0;
@@ -396,6 +398,10 @@ int open(const std::string& dir) {
     c.cs.closeMenu();
     CHECK(t.travel() && t.until(15, [&] { return t.away(); }) && t.until(4, [&] { return a.said(help_text::here("Bob")); }), "Bob viaja");
     CHECK(t.until(6, [&] { return direct(b); }), "y entonces van directos");
+    CHECK(a.pause("ADD FRIEND Bob") && b.pause("ADD FRIEND Alice"), "se guardan mutuamente durante la visita");
+    CHECK(a.line("REMOVE FRIEND Bob") && b.line("REMOVE FRIEND Alice"), "ambos pueden borrar al amigo");
+    b.help.remember(bobFile);
+    CHECK(b.line("REMOVE FRIEND Alice"), "se conserva al volver a leer el fichero");
     a.cs.addItem(P, cola, 3, true);
     a.cs.dropItem(cola, 1), a.cs.dropItem(cola, 1);
     std::vector<uint32_t> lying;
@@ -420,6 +426,17 @@ int open(const std::string& dir) {
     CHECK(t.until(3, [&] { return b.cs.itemCount(P, cola) == had; }) && !b.line(help_text::kMayTake), "dejar cosas sí puede, y en su pausa no sale el permiso");
     a.pause(help_text::kMayTake);
 
+    CHECK(a.pause(help_text::kBack) && t.until(5, [&] { return !t.away(); }), "termina la primera visita");
+    t.run(12);
+    a.pause(help_text::kSendPublic);
+    t.run(3);
+    l = readPublic(t, b);
+    CHECK(!l.empty() && l[0] == "Alice, FRIEND  LEVEL 1", "nueva baliza de la misma amiga: " + joined(l));
+    b.cs.closeMenu();
+    CHECK(answer(t, b, "Alice") && t.until(5, [&] { return b.all().size() == 1; }) &&
+          t.until(3, [&] { return b.help.net().found()[0].beacon.door != 0; }) && t.travel() &&
+          t.until(15, [&] { return t.away() && a.help.visit().guestHere(); }), "segunda visita");
+    CHECK(pauseValue(a, help_text::kMayTake) == "NO", "la amistad no da permiso para coger cosas");
     std::puts("Echar y bloquear");
     b.told.clear();
     CHECK(a.pause(help_text::block("Bob")) && a.last() == help_text::blocked("Bob") && t.until(4, [&] { return !t.away(); }) && b.said(help_text::ended("Alice")), "Bob: " + b.last());

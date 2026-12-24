@@ -95,6 +95,14 @@ void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, u
         applyDamage(c, dmg, kPartTorso, owner, weapon, 1);
     }
     explosiveHit_ = false;
+    if (visitor_.valid && owner && owner != kHookPlayerRef && radius > 0) {
+        const float center[3] = {visitor_.pos[0], visitor_.pos[1], visitor_.pos[2] + 60};
+        const float dist = std::max(0.f, std::hypot(center[0]-pos[0], center[1]-pos[1], center[2]-pos[2]) - visitor_.radius);
+        if (dist < radius) {
+            const float f = (1 - 0.7f * dist / radius) * (clearLine(from, center) ? 1.f : 0.3f);
+            hitVisitor(owner, weapon, x->damage * f, false);
+        }
+    }
     // El jugador
     if (haveInput_ && !playerDead_) {
         float center[3] = {input_.feet[0], input_.feet[1], input_.feet[2] + 60};
@@ -278,13 +286,15 @@ bool CombatWorld::flyProjectile(Projectile& p, float dt) {
             int part;
             if (l > 1e-3f && hitBones(c, from, d, best, 1.3f, t, part) && t < best) best = t, hit = true;
         }
-        if (p.owner != kHookPlayerRef && haveInput_) {
-            float c[3] = {input_.feet[0], input_.feet[1], input_.feet[2] + 60};
+        auto touchPlayer = [&](const float* feet) {
+            float c[3] = {feet[0], feet[1], feet[2] + 60};
             float w[3] = {c[0] - from[0], c[1] - from[1], c[2] - from[2]};
             float t = std::clamp(w[0] * d[0] + w[1] * d[1] + w[2] * d[2], 0.0f, best);
             float q[3] = {from[0] + d[0] * t - c[0], from[1] + d[1] * t - c[1], from[2] + d[2] * t - c[2]};
             if (len3(q) < 45) best = t, hit = true;
-        }
+        };
+        if (p.owner != kHookPlayerRef && haveInput_) touchPlayer(input_.feet);
+        if (p.owner != kHookPlayerRef && visitor_.valid) touchPlayer(visitor_.pos);
         if (hit || p.life <= 0) {
             float at[3] = {from[0] + d[0] * best, from[1] + d[1] * best, from[2] + d[2] * best};
             if (!hit) std::memcpy(at, p.pos, sizeof(at));
@@ -297,7 +307,7 @@ bool CombatWorld::flyProjectile(Projectile& p, float dt) {
         return false;
     }
     bool hit = false;
-    if (l > 1e-3f) hit = traceShot(from, d, l, p.owner, p.weapon, p.damage, p.critDamage, p.critChance, p.limbMult, p.impactData);
+    if (l > 1e-3f) hit = traceShot(from, d, l, p.owner, p.weapon, p.damage, p.critDamage, p.critChance, p.limbMult, p.impactData, p.visitor);
     return hit || p.life <= 0;
 }
 

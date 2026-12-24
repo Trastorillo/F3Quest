@@ -51,7 +51,7 @@ void CharacterMenus::start(Kind k, uint32_t ref) {
     kind_ = k;
     container_ = ref;
     sel_ = side_ = step_ = 0;
-    public_ = false;
+    contacts_ = public_ = false;
     touch();
 }
 
@@ -449,6 +449,7 @@ bool CharacterMenus::inputCursor(MenuInput in) {
 // Muerte y pausa: seguir, guardar, cargar una partida de la lista o, si no hay ninguna, seguir con vida
 void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
     if (in == MenuInput::Back) {
+        if (contacts_) return contacts_ = false, selectRow(kRowContacts);
         if (public_) return public_ = false, selectRow(kRowPublic);
         if (kind_ == kPause) cs_.closeMenu();  // al morir no hay vuelta atrás
         return;
@@ -508,6 +509,18 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
             cs_.saves.allowItems(yes);
             break;
         }
+        case kRowSaveFriend:
+            cs_.closeMenu();
+            cs_.saves.toggleFriend();
+            break;
+        case kRowContacts:
+            contacts_ = true, sel_ = 0;
+            break;
+        case kRowForget:
+            cs_.saves.forgetContact(row->index);
+            if (cs_.saves.contacts().empty()) contacts_ = false, selectRow(kRowContacts);
+            else sel_ = 0;
+            break;
         case kRowBlock:
             cs_.closeMenu();
             cs_.saves.blockStranger();
@@ -726,6 +739,15 @@ void CharacterMenus::buildPublic(MenuScreen& s, std::vector<Row>* rows) const {
 }
 
 void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
+    if (contacts_) {
+        s.title = help_text::kFriends;
+        const auto names = cs_.saves.contacts();
+        for (size_t i = 0; i < names.size(); ++i)
+            ADD_ROW((MenuLine{names[i], "REMOVE"}), (Row{kRowForget, 0, int(i)}));
+        s.info.push_back("Find mutual friends under PUBLIC BEACONS.");
+        s.footer = "A: REMOVE   B: BACK";
+        return;
+    }
     if (public_) return buildPublic(s, rows);
     const bool dead = kind_ == kDeath;
     s.title = dead ? "YOU ARE DEAD" : "PAUSED";
@@ -737,6 +759,12 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     if (!dead && cs_.saves.toggleSeated)
         ADD_ROW((MenuLine{"PLAY", cs_.saves.seated && cs_.saves.seated() ? "SEATED" : "STANDING"}), (Row{kRowPosture, 0, 0}));
     if (together) ADD_ROW((MenuLine{help_text::kBack, ""}), (Row{kRowBack, 0, 0}));
+    if (together && cs_.saves.friendAction) {
+        const auto action = cs_.saves.friendAction();
+        if (!action.empty()) ADD_ROW((MenuLine{action, ""}), (Row{kRowSaveFriend, 0, 0}));
+    }
+    if (!dead && !together && cs_.saves.contacts && !cs_.saves.contacts().empty())
+        ADD_ROW((MenuLine{help_text::kFriends, pad(int(cs_.saves.contacts().size()))}), (Row{kRowContacts, 0, 0}));
     if (const std::string who = together && cs_.saves.stranger ? cs_.saves.stranger() : ""; !who.empty()) {
         ADD_ROW((MenuLine{help_text::kMayTake, cs_.saves.mayTake() ? "YES" : "NO"}), (Row{kRowMayTake, 0, 0}));
         ADD_ROW((MenuLine{help_text::block(who), ""}), (Row{kRowBlock, 0, 0}));

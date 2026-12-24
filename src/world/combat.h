@@ -27,6 +27,7 @@
 #include "world/ragdoll.h"
 #include "world/fx_burst.h"
 #include "world/weapon.h"
+#include "net/protocol.h"
 
 namespace f3 {
 
@@ -89,6 +90,9 @@ struct PlayerCombatInput {
 
 // Un personaje o criatura de la celda del jugador, con lo que el combate sabe de él
 struct Combatant {
+    // Solo para la copia del visitante. Nunca se escribe en la partida.
+    float remotePos[3] = {}, remoteYaw = 0, remoteLeft = 0;
+    int remoteAction = -1;
     uint32_t ref = 0, base = 0;
     int placement = -1;
     CellScene* scene = nullptr;      // dónde está su colocación y con qué choca
@@ -231,6 +235,11 @@ public:
     // --- CombatHooks
     void walking(uint32_t actor, float speed) override;
     void tick(float dt) override;
+    void collectActors(const float* eye, f3net::Actors& frame) const override;
+    void applyActors(const f3net::Actors& frame) override;
+    void visitFight(const f3net::Pose* peer, bool guest, std::vector<f3net::Fight>& events) override;
+    void resetVisitFight() override;
+    bool visitorArmed() const override { return frozen_ && coopPlace_ && downFor_ <= 0; }
     void startCombat(uint32_t actor, uint32_t target) override;
     void stopCombat(uint32_t actor) override;
     void kill(uint32_t ref, uint32_t killer) override;
@@ -484,7 +493,10 @@ public:
         float radius = 18;
         bool valid = false;
     };
+    // Solo se usa al apuntar. El objetivo persistente sigue siendo el grupo del jugador.
+    static constexpr uint32_t kVisitor = 0xFFFFFFFEu;
     Target targetOf(uint32_t ref) const;
+    bool preferVisitor(const Combatant& a);
     bool hostileTo(const Combatant& a, uint32_t other) const;  // lo atacaría por sí mismo (o por rencor)
     int reaction(const Combatant& a, uint32_t other) const;    // 0 neutral, 1 enemigo, 2 aliado, 3 amigo
     bool canSee(const Combatant& a, const float eye[3]) const;
@@ -544,7 +556,16 @@ public:
     float clockSeconds() const { return clock_; }
 
 private:
+    Target visitor_;
+    uint32_t coopPlace_ = 0;
+    float downFor_ = 0, nextGuestShot_ = 0;
+    bool visitorDown_ = false;
+    std::vector<f3net::Fight> fightOut_;
+    void receiveShot(const f3net::Fight& e);
+    void hitVisitor(uint32_t attacker, uint32_t weapon, float damage, bool melee);
+    bool canVisitShoot(const WeaponStats& w) const;
     struct Projectile {
+        bool visitor = false;
         float pos[3], vel[3];
         float life;
         float gravity;
@@ -591,6 +612,7 @@ private:
     void writePlacement(Combatant& c);
     void updatePlayerWeapon(float dt);
     void fireOnce(const float from[3], const float dir[3]);
+    void fireRounds(const WeaponStats& w, const float from[3], const float dir[3], float spread, bool visitor);
     // Ayuda al apuntar: true si ha torcido dir
     bool autoAim(const float from[3], float dir[3]) const;
     // Lo primero que toca un disparo: pared o personaje
@@ -610,7 +632,7 @@ private:
     bool bodySurface(const Combatant& c, const float o[3], const float d[3], float maxDist, float& t) const;
     // Rayo del jugador (o de un proyectil): pared o personaje más cercano. true si tocó algo.
     bool traceShot(const float from[3], const float dir[3], float maxDist, uint32_t owner, uint32_t weapon,
-                   float damage, float critDamage, float critChance, float limbMult, uint32_t impactData);
+                   float damage, float critDamage, float critChance, float limbMult, uint32_t impactData, bool visitor = false);
     // Rayo contra los huesos de un personaje: distancia y parte
     bool hitBones(const Combatant& c, const float o[3], const float d[3], float maxDist, float radiusScale,
                   float& t, int& part) const;

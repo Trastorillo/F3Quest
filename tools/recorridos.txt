@@ -166,8 +166,12 @@ ruta MS02 matar a los dos
  completa MS02
  chapas 400
 
+# Visitar la tienda abierta en las tres rutas. Entrar de madrugada provoca un allanamiento.
 ruta MS03 la guía entera, con los extras
+ hora 12
  hablar MoiraBrownREF SetStage_MS03_5
+ vivo MoiraBrownREF
+ vivo MegatonSettlerMercCratersideREF
  hablar MoiraBrownREF 0xB1825 0x4BA3C
  visible MS03 10
  ir 0x4BDAF
@@ -215,14 +219,20 @@ ruta MS03 la guía entera, con los extras
  parada MS03
 
 ruta MS03 convencerla de dejarlo
+ hora 12
  hablar MoiraBrownREF SetStage_MS03_5
+ vivo MoiraBrownREF
+ vivo MegatonSettlerMercCratersideREF
  hablar MoiraBrownREF SetStage_MS03_215
  completa MS03
  karma -50
  xp 300
 
 ruta MS03 muere quien la encarga
+ hora 12
  hablar MoiraBrownREF SetStage_MS03_5
+ vivo MoiraBrownREF
+ vivo MegatonSettlerMercCratersideREF
  matar MoiraBrownREF
  hecha MS03 210
  parada MS03

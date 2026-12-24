@@ -57,6 +57,8 @@ void Link::drop() {
     peer_ = 0;
     peerAt_ = {};
     track_.clear();
+    latest_ = {}, actorsSeen_ = actorsSent_ = 0;
+    fightIn_.clear();
     version_.clear(), name_.clear();
     forgetWorld();
     for (auto& m : mailOut_) unheard_.push_back(std::move(m));
@@ -140,6 +142,13 @@ void Link::take(const Packet& k, const Address& from, double now) {
     }
     if (k.kind == Kind::kWant || k.kind == Kind::kWorld || k.kind == Kind::kPiece) return takeWorldPart(k, now);
     if (k.kind == Kind::kMail || k.kind == Kind::kMailGot) return takeMailPart(k, now);
+    if (k.kind == Kind::kActors) {
+        if (cfg_.role == Role::kGuest && int32_t(k.seq - actorsSeen_) > 0) {
+            actorsSeen_ = k.seq;
+            latest_ = k.actors;
+        }
+        return;
+    }
     if (k.kind != Kind::kPose) return;
     heard_ = now;
     track_.add(k.seq, k.pose, now);
@@ -217,6 +226,12 @@ void Link::wantWorld(double now) {
 
 // ------------------------------------------------------------------ recados
 
+void Link::sendActors(const Actors& actors) {
+    if (!peer_ || cfg_.role != Role::kHost) return;
+    const auto bytes = packActors(id_, ++actorsSent_, actors);
+    if (!bytes.empty()) send(peerAt_, bytes);
+}
+
 void Link::post(std::vector<uint8_t> bytes) {
     if (peer_ && !bytes.empty() && bytes.size() <= kPiece) mailOut_.push_back(std::move(bytes));
 }
@@ -232,7 +247,14 @@ void Link::takeMailPart(const Packet& k, double now) {
     }
     if (k.mail.box != inBox_) inBox_ = k.mail.box, inSeq_ = 0, early_.clear();
     if (k.mail.seq > inSeq_ && k.mail.seq - inSeq_ <= kMailWindow) early_[k.mail.seq] = k.mail.bytes;
-    for (auto it = early_.begin(); it != early_.end() && it->first == inSeq_ + 1; it = early_.erase(it)) ++inSeq_, mailIn_.push_back(std::move(it->second));
+    for (auto it = early_.begin(); it != early_.end() && it->first == inSeq_ + 1; it = early_.erase(it)) {
+        ++inSeq_;
+        const auto& data = it->second;
+        Fight event;
+        if (unpackFight(data, event)) {
+            if (fightIn_.size() < 64) fightIn_.push_back(event);
+        } else mailIn_.push_back(std::move(it->second));
+    }
     send(peerAt_, packMailGot(id_, inBox_, inSeq_));
 }
 

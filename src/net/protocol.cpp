@@ -70,6 +70,56 @@ std::vector<uint8_t> packPiece(uint32_t from, uint32_t id, uint16_t index, const
     return w.out;
 }
 
+std::vector<uint8_t> packFight(const Fight& e) {
+    Writer w;
+    w.u8(kFightTag), w.u8(e.type), w.u32(e.place);
+    if (e.type == Fight::Shot) {
+        w.u32(e.weapon);
+        for (float v : e.from) w.f32(v);
+        for (float v : e.dir) w.part(v, 1);
+    } else if (e.type == Fight::Hurt) {
+        w.u32(e.attacker), w.u32(e.weapon), w.f32(e.amount), w.u8(e.melee);
+    }
+    return w.out;
+}
+
+bool unpackFight(const std::vector<uint8_t>& bytes, Fight& e) {
+    Reader r{bytes.data(), bytes.size()};
+    e = {};
+    if (r.u8() != kFightTag) return false;
+    e.type = Fight::Type(r.u8());
+    e.place = r.u32();
+    if (!e.place) return false;
+    if (e.type == Fight::Shot) {
+        e.weapon = r.u32();
+        if (!e.weapon) return false;
+        for (float& v : e.from) v = r.f32(4e6f);
+        float len = 0;
+        for (float& v : e.dir) v = r.part(1), len += v*v;
+        if (std::abs(len - 1.f) > 0.002f) return false;
+        for (float& v : e.dir) v /= std::sqrt(len);
+    } else if (e.type == Fight::Hurt) {
+        e.attacker = r.u32(), e.weapon = r.u32(), e.amount = r.f32(100000.f);
+        const auto m = r.u8();
+        if (!e.attacker || e.attacker == 0x14 || e.amount <= 0 || m > 1) return false;
+        e.melee = m != 0;
+    } else if (e.type != Fight::Down && e.type != Fight::Up) return false;
+    return r.ok && !r.left;
+}
+
+std::vector<uint8_t> packActors(uint32_t from, uint32_t seq, const Actors& actors) {
+    if (!actors.place || actors.all.empty() || actors.all.size() > kMaxActors) return {};
+    Writer w = start(Kind::kActors, from);
+    w.u32(seq), w.u32(actors.place), w.u8(uint32_t(actors.all.size()));
+    for (const ActorState& a : actors.all) {
+        w.u32(a.ref);
+        for (float v : a.pos) w.f32(v);
+        w.part(std::remainder(a.yaw, 6.2831853f), 3.1415927f);
+        w.f32(a.health), w.f32(a.maximum), w.u8(uint32_t(a.action) | (a.armed ? 8 : 0));
+    }
+    return w.out;
+}
+
 std::vector<uint8_t> packMail(uint32_t from, uint32_t box, uint32_t seq, const std::vector<uint8_t>& bytes) {
     Writer w = start(Kind::kMail, from);
     w.u32(box), w.u32(seq);
@@ -153,6 +203,24 @@ Packet unpack(const uint8_t* data, size_t size) {
             if (m > kMaxName) return bad;
             for (uint32_t i = 0; i < m; ++i) k.hello.name += char(r.u8());
             if (cleanName(k.hello.name) != k.hello.name) return bad;
+            break;
+        }
+        case uint32_t(Kind::kActors): {
+            k.kind = Kind::kActors;
+            k.seq = r.u32(), k.actors.place = r.u32();
+            const uint32_t n = r.u8();
+            if (!k.actors.place || !n || n > kMaxActors || r.left != n * 27) return bad;
+            k.actors.all.resize(n);
+            for (auto& a : k.actors.all) {
+                a.ref = r.u32();
+                for (float& v : a.pos) v = r.f32(4e6f);
+                a.yaw = r.part(3.1415927f);
+                a.health = r.f32(1e7f), a.maximum = r.f32(1e7f);
+                const uint32_t bits = r.u8();
+                a.action = ActorState::Action(bits & 7), a.armed = (bits & 8) != 0;
+                if (!r.ok || !a.ref || a.ref == 0x14 || bits > 15 || a.maximum <= 0 || a.health < 0 ||
+                    a.health > a.maximum || (a.action == ActorState::Dead && a.health != 0)) return bad;
+            }
             break;
         }
         case uint32_t(Kind::kPose): {

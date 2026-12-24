@@ -161,6 +161,7 @@ public:
     // cargando mine. false: no se ha podido, y todo sigue como en mine
     bool visitGame(const std::vector<uint8_t>& mine, const std::vector<uint8_t>& theirs, std::string* error = nullptr);
     bool visiting() const { return visiting_; }
+    void visitDoorState(uint32_t id, bool open);
     bool visitingFriend() const override { return visiting_; }
     bool canVisit(std::string* why = nullptr) override;       // buen momento para irse
     // Los objetos de la visita (friend_items.cpp). trade: quien lleva el trato con el otro
@@ -267,7 +268,7 @@ public:
     // Raza del jugador: la del editor de cara, o la del registro del jugador en el ESM
     uint32_t playerRace();
     bool controlsEnabled() const { return controls_; }
-    bool fightingEnabled() const { return fightControls_ && !visiting_; }
+    bool fightingEnabled() const { return fightControls_ && (!visiting_ || hooks_.combat->visitorArmed()); }
     // El jugador puede activar (hablar, coger, abrir). Lo quita el sexto argumento de DisablePlayerControls: el
     // cumpleaños (CG02 5) no deja hablar con nadie hasta que acaba la bienvenida (CG02 12).
     bool activationEnabled() const { return activateControls_ && !visiting_; }

@@ -77,6 +77,7 @@ private:
     f3net::Link link_;
     f3net::Follow follow_;
     FriendItems items_;
+    double actorsAt_ = 0;
     std::vector<uint8_t> home_, world_;     // la partida propia, y la del amigo recién llegada
     f3net::Pose pose_;
     bool heard_ = false, seen_ = false, met_ = false, back_ = false, told_ = false;

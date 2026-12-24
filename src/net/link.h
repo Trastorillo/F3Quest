@@ -79,6 +79,9 @@ public:
     bool takeWorld(std::vector<uint8_t>& out);
 
     // Recados (deal.h): llegan todos, una vez y en orden, aunque se pierdan paquetes, mientras se siga con el mismo amigo
+    void sendActors(const Actors& actors);
+    std::vector<Fight> takeFight() { return std::move(fightIn_); }
+    Actors takeActors() { Actors result; std::swap(result, latest_); return result; }
     void post(std::vector<uint8_t> bytes);
     bool allHeard() const { return mailOut_.empty(); }      // no queda ninguno sin respuesta
     std::vector<std::vector<uint8_t>> takeMail() { return std::move(mailIn_); }  // los que han llegado, también si se acaba de ir
@@ -129,6 +132,9 @@ private:
     uint32_t outBox_ = 0, outSeq_ = 0, inBox_ = 0, inSeq_ = 0;
     size_t mailSent_ = 0;                // de los que salen, los ya enviados y sin respuesta
     double mailAt_ = 0;
+    Actors latest_;
+    std::vector<Fight> fightIn_;
+    uint32_t actorsSent_ = 0, actorsSeen_ = 0;
 };
 
 }  // namespace f3net

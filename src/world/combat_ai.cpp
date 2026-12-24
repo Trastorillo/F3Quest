@@ -73,7 +73,7 @@ uint32_t lookForEnemy(CombatWorld& w, Combatant& a, float range) {
     uint32_t best = 0;
     float bestD = range * range;
     auto consider = [&](uint32_t ref) {
-        if (!w.hostileTo(a, ref)) return;
+        if (!w.hostileTo(a, ref == CombatWorld::kVisitor ? kHookPlayerRef : ref)) return;
         CombatWorld::Target t = w.targetOf(ref);
         if (!t.valid) return;
         float dx = t.pos[0] - a.pos[0], dy = t.pos[1] - a.pos[1], dz = t.pos[2] - a.pos[2];
@@ -82,9 +82,10 @@ uint32_t lookForEnemy(CombatWorld& w, Combatant& a, float range) {
         if (d2 >= bestD) return;
         if (ref == kHookPlayerRef ? w.detectionLevel(a.ref, kHookPlayerRef) != CombatWorld::kSeen : !w.canSee(a, t.eye)) return;
         bestD = d2;
-        best = ref;
+        best = ref == CombatWorld::kVisitor ? kHookPlayerRef : ref;
     };
     consider(kHookPlayerRef);
+    if (w.targetOf(CombatWorld::kVisitor).valid) consider(CombatWorld::kVisitor);
     for (const Combatant& o : w.all())
         if (o.ref != a.ref && !o.off && o.state != Combatant::kDead) consider(o.ref);
     return best;
@@ -221,13 +222,14 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
     }
 
     // Objetivo: si murió o desapareció, otro que vea; si no hay, se acaba el combate
+    if (tref == kHookPlayerRef && w.preferVisitor(a)) tref = CombatWorld::kVisitor;
     CombatWorld::Target t = w.targetOf(tref);
     if (!t.valid) {
         uint32_t e = lookForEnemy(w, a, 2500);
         if (e) {
             w.beginCombat(a, e);
-            t = w.targetOf(e);
-            tref = e;
+            tref = e == kHookPlayerRef && w.preferVisitor(a) ? CombatWorld::kVisitor : e;
+            t = w.targetOf(tref);
         } else {
             w.stopCombat(a.ref);
             return;
@@ -305,7 +307,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
     float gap = dist - a.radius - t.radius;
 
     // Huir, o volver, según lo que valen los dos bandos (combat_group.cpp)
-    if (w.wantsToFlee(a, tref) != (a.state == Combatant::kFlee) && a.state != Combatant::kMelee) {
+    if (w.wantsToFlee(a, tref == CombatWorld::kVisitor ? kHookPlayerRef : tref) != (a.state == Combatant::kFlee) && a.state != Combatant::kMelee) {
         const bool flee = a.state != Combatant::kFlee;
         a.state = flee ? Combatant::kFlee : Combatant::kChase;
         a.stateTime = a.fleeWait = 0;

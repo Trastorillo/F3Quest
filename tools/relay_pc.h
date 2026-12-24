@@ -19,11 +19,12 @@ struct FakeRooms {
     struct Client;
     struct Room { Client* host = nullptr; Client* guest = nullptr; };
     std::map<std::string, Room> rooms;
-    std::string listOf(const std::string& list) {
+    std::string listOf(const std::string& list, const std::string& viewer) {
         std::string s;
         for (auto& [code, r] : rooms) {
             if (!r.host || r.guest || r.host->card.size() < 5 || r.host->card[0] != list || r.host->card[4] != "0") continue;
             s += (s.empty() ? "" : "\n") + code + "\t" + r.host->card[2] + "\t" + r.host->card[1] + "\t" + r.host->card[3];
+            if (std::count(r.host->card.begin() + 5, r.host->card.end(), "+" + viewer)) s += "\t" + r.host->who;
         }
         return s;
     }
@@ -67,7 +68,7 @@ struct FakeRooms {
             if (st != State::kClosed && (!cable || !s.up)) out(0);
             if (st == State::kOpening && s.now >= openAt) {
                 if (list) {
-                    st = State::kOpen, word(s.listOf(room));
+                    st = State::kOpen, word(s.listOf(room, who));
                     return st;
                 }
                 Client* there = seat();

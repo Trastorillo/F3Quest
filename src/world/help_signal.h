@@ -59,6 +59,7 @@ inline std::string codeFull() { return "Your friend already has company."; }
 // Públicas
 constexpr const char* kSendPublic = "SEND PUBLIC BEACON";
 constexpr const char* kPublic = "PUBLIC";             // al lado de REMOVE HELP BEACON
+constexpr const char* kFriends = "SAVED FRIENDS";
 constexpr const char* kPublicList = "PUBLIC BEACONS";
 constexpr const char* kPublicSent = "Sending a public help beacon. Anyone can see your name, level and location, and come to you. Visitors may see your IP address.";
 constexpr const char* kPublicOn = "Your help beacon is now public.";
@@ -157,6 +158,10 @@ private:
     void join(const std::string& code);
     std::string card(GameWorld& w, const f3net::Beacon& b) const;
     void write() const;
+    bool saved(const std::string& who) const;
+    void changeFriend(const std::string& who, const std::string& name);
+    std::map<std::string, std::string> contacts_;
+    static constexpr size_t kContacts = 50;
 
     static constexpr size_t kMostBlocked = 100;   // como en servidor/salas.js
     static constexpr double kIdler = 180;         // s que puede estar alguien en la sala pública sin venir

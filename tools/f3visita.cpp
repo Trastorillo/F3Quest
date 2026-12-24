@@ -2,6 +2,7 @@
 //   red visita prueba <Data>            partidas de verdad en este PC, sin avisar a la red: viajar desde el mapa, verse, ir detrás
 //                                       del amigo, volver desde la pausa, y todo lo que puede ir mal
 //   red visita objetos <Data>           coger, dejar y repartirse objetos en la partida del amigo, y volver con lo que se lleve encima
+//   red visita enemigos <Data> <celda>  dos mundos en red: posición, salud, muerte y vuelta a la partida propia
 //   red visita quietos <Data> <celda>   con el combate de verdad: de visita nadie anda, pelea ni le hace daño al jugador
 #include <random>
 
@@ -90,6 +91,29 @@ int test(const std::string& dir) {
     CHECK(!contains(a.save(), "Bob"), "en la partida de Alice no queda nada de Bob");
     a.go(supply);
     CHECK(until(3, [&] { return b.space() == supply && b.sees(a); }) && b.movedTo == supply && b.fullLoads == 1, "Alice entra en una tienda y Bob va detrás");
+    {
+        const uint32_t door = F("MS01RedJailCellDoorREF");
+        auto state = [&](Friend& p) {
+            ScriptCall get;
+            get.op = 0x109D, get.target = door, get.explicitTarget = true;
+            return p.w->call(get);
+        };
+        auto change = [&](bool open) {
+            ScriptCall set;
+            set.op = 0x10DD, set.target = door, set.explicitTarget = true;
+            ScriptArg arg;
+            arg.kind = ScriptArg::kNumber, arg.num = open;
+            set.args.push_back(arg);
+            a.w->call(set);
+        };
+        const bool was = state(a) == 1;
+        a.w->visitDoorState(door, !was);
+        CHECK(door && !a.w->isLoadDoor(door) && state(a) == (was ? 1 : 3), "un aviso remoto no cambia la puerta del anfitrión");
+        change(!was);
+        CHECK(until(2, [&] { return state(b) == (was ? 3 : 1); }), "Bob recibe el cambio de la puerta de la cárcel");
+        change(was);
+        CHECK(until(2, [&] { return state(b) == (was ? 1 : 3); }), "Bob recibe también el cambio inverso");
+    }
     a.go(lookout);
     CHECK(until(3, [&] { return b.space() == lookout && b.sees(a); }), "se va a Point Lookout, y Bob con ella");
     a.go(wasteland);
@@ -503,6 +527,148 @@ int items(const std::string& dir) {
     return failures ? 1 : 0;
 }
 
+// Dos simulaciones y dos escenas independientes, unidas por la visita normal sobre UDP local.
+int enemies(const std::string& dir, const std::string& cell) {
+    EsmFile esm;
+    GameData gd;
+    QuestDb db;
+    std::string err;
+    CellScene home, copy;
+    if (!loadGame(esm, dir, &err) || !db.load(esm, &err) || !openGameData(esm, dir, gd, &err) ||
+        !buildCell(esm, gd, cell, home, &err) || !buildCell(esm, gd, cell, copy, &err)) {
+        std::puts(err.c_str());
+        return 1;
+    }
+    CollisionWorld ca, cb;
+    ca.build(home), cb.build(copy);
+    placeActorsOnGround(home, ca), placeActorsOnGround(copy, cb);
+    CombatWorld host(esm, gd), guest(esm, gd);
+    Table t(esm, db);
+    auto attach = [](Friend& p, CombatWorld& combat) {
+        GameHooks h;
+        h.actors = &p.cs, h.character = &p.cs, h.combat = &combat;
+        p.w->setHooks(h);
+    };
+    attach(t.a, host), attach(t.b, guest);
+    if (!t.start() || !t.a.go(t.form(cell.c_str()))) return 1;
+    t.run(0.5);
+    CHECK(t.offer() && t.travel() && t.until(10, [&] { return t.away() && t.a.sees(t.b); }), "dos jugadores en la misma celda");
+    if (!t.away()) return 1;
+    host.setScene(&home, &ca), guest.setScene(&copy, &cb);
+    t.run(0.5);
+    float eye[3];
+    t.a.w->playerSpace(eye);
+    f3net::Actors frame;
+    frame.place = t.a.space();
+    host.collectActors(eye, frame);
+    uint32_t id = 0;
+    for (const auto& a : frame.all)
+        if (a.health > 1 && guest.combatant(a.ref) && !host.combatant(a.ref)->essential) { id = a.ref; break; }
+    CHECK(id != 0, "una referencia viva en ambos mundos");
+    if (!id) return 1;
+    auto bytes = f3net::packActors(123, 1, frame);
+    CHECK(!bytes.empty() && bytes.size() <= f3net::kMaxPacket &&
+        f3net::unpack(bytes.data(), bytes.size()).actors.all.size() == frame.all.size(), "paquete completo dentro del límite");
+    bytes.pop_back();
+    CHECK(f3net::unpack(bytes.data(), bytes.size()).kind == f3net::Kind::kBad, "se descarta un paquete truncado");
+    const auto* x = host.combatant(id);
+    const auto* y = guest.combatant(id);
+    float dest[3] = {x->pos[0]+90, x->pos[1], x->pos[2]};
+    host.placeActor(id, dest, 1.2f);
+    host.setHealth(id, x->health * 0.5f);
+    CHECK(t.until(3, [&] { return std::abs(y->pos[0]-dest[0]) < 0.1f && std::abs(y->yaw-1.2f) < 0.001f &&
+        y->health == x->health && y->health > 0 && y->health < y->maxHealth; }), "posición, giro y herida llegan al invitado");
+    std::printf("  %08X: X %.1f / %.1f, giro %.2f / %.2f, salud %.1f / %.1f\n", id, x->pos[0], y->pos[0], x->yaw, y->yaw, x->health, y->health);
+    // La IA queda inmóvil en esta prueba de puntería hasta ordenar el contraataque.
+    const uint32_t gun = t.form("Weap10mmPistol");
+    WeaponStats pistol;
+    if (!readWeapon(esm, gun, pistol)) return 1;
+    t.b.cs.addItem(P, gun, 1, true);
+    t.b.cs.addItem(P, pistol.ammo, 30, true);
+    CHECK(guest.equipPlayerWeapon(gun) && t.b.w->fightingEnabled(), "el visitante puede usar el arma que lleva");
+    auto* enemy = host.combatant(id);
+    enemy->grudges.insert(P);
+    enemy->restrained = true;
+    host.steadyShots = true;
+    PlayerCombatInput bob;
+    std::memcpy(bob.feet, x->pos, sizeof(bob.feet));
+    bob.feet[1] -= 115;
+    std::memcpy(bob.eye, bob.feet, sizeof(bob.eye));
+    bob.eye[2] += 120;
+    std::memcpy(bob.muzzle, bob.eye, sizeof(bob.eye));
+    bob.muzzle[1] += 45;
+    bob.muzzle[2] = x->pos[2] + x->height * 0.6f;
+    std::memcpy(bob.grip, bob.muzzle, sizeof(bob.grip));
+    bob.weaponPose = true;
+    t.b.w->setPlayerPos(bob.feet, 0);
+    guest.playerInput(bob);
+    t.run(0.45);
+    f3net::Fight testShot, decoded;
+    testShot.place = frame.place, testShot.weapon = gun;
+    CHECK(!f3net::unpackFight(f3net::packFight(testShot), decoded), "se rechaza un disparo sin dirección");
+    testShot.dir[1] = 1;
+    auto truncated = f3net::packFight(testShot);
+    truncated.pop_back();
+    CHECK(!f3net::unpackFight(truncated, decoded), "se rechaza un disparo truncado");
+    const int ammo = t.b.cs.itemCount(P, pistol.ammo);
+    const float before = x->health;
+    bob.trigger = 1;
+    guest.playerInput(bob);
+    t.run(0.1);
+    bob.trigger = 0;
+    guest.playerInput(bob);
+    CHECK(t.until(2, [&] { return x->health < before && y->health == x->health; }), "el disparo del visitante hiere al enemigo en las dos escenas");
+    CHECK(t.b.cs.itemCount(P, pistol.ammo) == ammo - 1, "solo se gasta una bala del visitante");
+    std::printf("  enemigo %.1f -> %.1f, munición %d -> %d, visitante %.1f\n", before, x->health, ammo, t.b.cs.itemCount(P, pistol.ammo), guest.playerHealth());
+    PlayerCombatInput alice = bob;
+    alice.feet[1] += 255;
+    alice.eye[1] += 255;
+    host.playerInput(alice);
+    CHECK(host.preferVisitor(*x), "el enemigo puede elegir al visitante cercano");
+    const auto hpBefore = guest.playerHealth(), hostBefore = host.playerHealth();
+    host.fireWeapon(id, gun, CombatWorld::kVisitor);
+    CHECK(t.until(1, [&] { return guest.playerHealth() < hpBefore; }) && host.playerHealth() == hostBefore, "el visitante recibe el disparo que le corresponde");
+    const auto wounded = guest.playerHealth();
+    host.fireWeapon(id, gun, P);
+    CHECK(t.until(1, [&] { return host.playerHealth() < hostBefore; }) && guest.playerHealth() == wounded, "el anfitrión sigue recibiendo sus propios impactos");
+    std::printf("  salud anfitrión %.1f -> %.1f, visitante %.1f -> %.1f\n", hostBefore, host.playerHealth(), hpBefore, guest.playerHealth());
+    host.setHealth(id, enemy->maxHealth);
+    enemy->restrained = false;
+    enemy->confidence = 4;
+    host.setActorWeapon(id, gun);
+    enemy->rounds = 12;
+    enemy->attackCd = 0;
+    const auto hpAI = guest.playerHealth();
+    CHECK(t.until(8, [&] { return guest.playerHealth() < hpAI; }), "la IA decide y ataca al visitante sin ordenar el disparo");
+    enemy->restrained = true;
+    t.run(0.35);
+    // Un golpe letal no debe abrir el menú de muerte ni borrar la partida de quien visita.
+    t.b.cs.damageAV(P, 16, guest.playerHealth() - 1);
+    host.fireWeapon(id, gun, CombatWorld::kVisitor);
+    CHECK(t.until(2, [&] { return !host.targetOf(CombatWorld::kVisitor).valid && !guest.visitorArmed(); }) &&
+          guest.playerHealth() > 0, "al caer se detienen el fuego del visitante y los ataques contra él");
+    CHECK(t.until(32, [&] { return guest.visitorArmed() && host.targetOf(CombatWorld::kVisitor).valid; }) &&
+          guest.playerHealth() > 1, "tras 30 segundos vuelve con parte de la salud");
+    const float hp = guest.playerHealth();
+    host.setHealth(id, 1);
+    enemy->restrained = true;
+    host.placeActor(id, dest, 1.2f);
+    bob.trigger = 1;
+    guest.playerInput(bob);
+    t.run(0.1);
+    bob.trigger = 0;
+    guest.playerInput(bob);
+    CHECK(t.until(2, [&] { return host.isDead(id); }), "el visitante puede abatir al enemigo en el mundo del anfitrión");
+    CHECK(t.until(3, [&] { return guest.isDead(id) && y->state == Combatant::kDead && y->health == 0; }), "el enemigo muere también en la copia");
+    t.run(1);
+    CHECK(!guest.isInCombat(id) && guest.playerHealth() == hp, "sin segunda IA ni daño local al visitante");
+    guest.applyActors(frame);
+    CHECK(guest.isDead(id) && !y->health, "una postura vieja no revive al muerto");
+    CHECK(t.b.pause(help_text::kBack) && t.until(4, [&] { return !t.away(); }) && !guest.isDead(id), "la muerte no pasa a la partida del invitado");
+    CHECK(t.b.cs.itemCount(P, pistol.ammo) == ammo - 2, "las dos balas gastadas no reaparecen al volver");
+    return failures ? 1 : 0;
+}
+
 int still(const std::string& dir, const std::string& cell) {
     EsmFile esm;
     GameData gd;
@@ -582,6 +748,7 @@ int visitaCommand(int argc, char** argv) {
     const std::string mode = argc > 3 ? argv[3] : "";
     if (mode == "prueba" && argc > 4) return test(argv[4]);
     if (mode == "objetos" && argc > 4) return items(argv[4]);
+    if (mode == "enemigos" && argc > 5) return enemies(argv[4], argv[5]);
     if (mode == "quietos" && argc > 5) return still(argv[4], argv[5]);
     return 2;
 }

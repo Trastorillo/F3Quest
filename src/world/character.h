@@ -143,6 +143,10 @@ public:
         std::function<std::vector<PublicRow>(std::string& note)> publicBeacons;
         std::function<void(int)> answerPublic;
         std::function<int()> blockedPlayers;
+        std::function<std::string()> friendAction;
+        std::function<void()> toggleFriend;
+        std::function<std::vector<std::string>()> contacts;
+        std::function<void(int)> forgetContact;
         // Con un desconocido en la partida propia: su nombre (vacío: no lo hay), si puede coger cosas, y cambiarlo
         std::function<std::string()> stranger;
         std::function<bool()> mayTake;

@@ -35,7 +35,7 @@ void HelpSignal::attach(CharacterSystem& cs) {
         cs.saves.publicBeacons = [this](std::string& note) {
             using S = f3net::PublicList::State;
             std::vector<CharacterSystem::SaveMenu::PublicRow> rows;
-            for (const f3net::PublicBeacon& b : list_.all()) rows.push_back({b.name, help_text::level(b.level), b.place});
+            for (const f3net::PublicBeacon& b : list_.all()) rows.push_back({b.name, (saved(b.contact) ? "FRIEND  " : "") + help_text::level(b.level), b.place});
             note = list_.state() == S::kLooking ? std::string(help_text::kSearching) + "..." : list_.state() == S::kFailed ? help_text::kPublicFailed : rows.empty() ? help_text::kPublicNone : "";
             return rows;
         };
@@ -45,6 +45,25 @@ void HelpSignal::attach(CharacterSystem& cs) {
         cs.saves.stranger = [this] { return isStranger() ? visit_.friendName() : std::string(); };
         cs.saves.mayTake = [this] { return !visit_.items().asksFirst(); };
         cs.saves.allowItems = [this](bool yes) { allowItems(yes); };
+        cs.saves.friendAction = [this]() -> std::string {
+            const auto& who = relay_.friendWho();
+            if (file_.empty() || !visit_.link().friendRelayed() || who.empty() || !relay_.friendHere()) return {};
+            return (saved(who) ? "REMOVE FRIEND " : "ADD FRIEND ") + visit_.friendName();
+        };
+        cs.saves.toggleFriend = [this] {
+            if (visit_.together() && visit_.link().friendRelayed() && relay_.friendHere())
+                changeFriend(relay_.friendWho(), visit_.friendName());
+        };
+        cs.saves.contacts = [this] {
+            std::vector<std::string> names;
+            for (const auto& entry : contacts_) names.push_back(entry.second);
+            return names;
+        };
+        cs.saves.forgetContact = [this](int i) {
+            if (i < 0 || size_t(i) >= contacts_.size()) return;
+            const auto entry = *std::next(contacts_.begin(), i);
+            changeFriend(entry.first, entry.second);
+        };
         cs.saves.blockStranger = [this] { block(); };
     }
     visit_.tell = [this](FriendVisit::News n, const std::string& why) { news(n, why); };
@@ -126,6 +145,7 @@ std::string HelpSignal::card(GameWorld& w, const f3net::Beacon& b) const {
     std::string s = f3net::publicList(data_) + "\n" + b.name + "\n" + std::to_string(cs_ ? cs_->level(CharacterSystem::kPlayerRef) : 1) + "\n" +
                     f3net::cleanName(w.placeName(w.playerCellId())) + "\n" + (b.door ? "0" : "1");
     for (const auto& [who, name] : blocked_) s += "\n" + who;
+    for (const auto& entry : contacts_) s += "\n+" + entry.first;
     return s;
 }
 
@@ -141,6 +161,7 @@ void HelpSignal::block() {
     if (!who.empty()) {
         blocked_.erase(std::remove_if(blocked_.begin(), blocked_.end(), [&](const auto& b) { return b.first == who; }), blocked_.end());
         if (blocked_.size() >= kMostBlocked) blocked_.erase(blocked_.begin());
+        contacts_.erase(who);
         blocked_.push_back({who, name});
         write();
     }
@@ -154,15 +175,34 @@ void HelpSignal::unblockAll() {
     say(help_text::kUnblocked);
 }
 
-// Primera línea, el número de estas gafas; en las demás, a quién se ha bloqueado
+bool HelpSignal::saved(const std::string& who) const { return contacts_.count(who) != 0; }
+
+void HelpSignal::changeFriend(const std::string& who, const std::string& name) {
+    if (who.size() != 16 || who.find_first_not_of("0123456789abcdef") != std::string::npos || file_.empty()) return;
+    if (contacts_.erase(who)) say("Removed " + name + " from saved friends.");
+    else {
+        if (contacts_.size() >= kContacts) return say("Friends list full. Remove a saved friend first.");
+        if (std::any_of(blocked_.begin(), blocked_.end(), [&](const auto& b) { return b.first == who; })) return;
+        contacts_[who] = f3net::cleanName(name);
+        say("Saved " + name + ". Add each other to highlight public beacons.");
+    }
+    write();
+}
+
+// Primera línea: estas gafas. Un + distingue a los amigos de los bloqueados.
 void HelpSignal::remember(const std::string& file) {
     auto hex = [](const std::string& s, size_t n) { return s.size() == n && s.find_first_not_of("0123456789abcdef") == std::string::npos; };
-    file_ = file, id_.clear(), blocked_.clear();
+    file_ = file, id_.clear(), blocked_.clear(), contacts_.clear();
     std::ifstream in(file, std::ios::binary);
     std::string line;
     if (std::getline(in, line) && hex(line, 32)) id_ = line;
-    while (blocked_.size() < kMostBlocked && std::getline(in, line))
-        if (line.size() > 17 && hex(line.substr(0, 16), 16)) blocked_.push_back({line.substr(0, 16), f3net::cleanName(line.substr(17))});
+    while (std::getline(in, line)) {
+        if (line.size() > 18 && line[0] == '+' && line[17] == ' ' && hex(line.substr(1, 16), 16) && contacts_.size() < kContacts)
+            contacts_[line.substr(1, 16)] = f3net::cleanName(line.substr(18));
+        else if (line.size() > 17 && line[16] == ' ' && hex(line.substr(0, 16), 16) && blocked_.size() < kMostBlocked)
+            blocked_.push_back({line.substr(0, 16), f3net::cleanName(line.substr(17))});
+    }
+    for (const auto& b : blocked_) contacts_.erase(b.first);
     if (id_.empty()) {
         uint8_t b[16];
         f3net::randomBytes(b, sizeof b);
@@ -176,6 +216,7 @@ void HelpSignal::write() const {
     if (file_.empty()) return;
     std::ofstream out(file_, std::ios::binary | std::ios::trunc);
     out << id_ << "\n";
+    for (const auto& [who, name] : contacts_) out << "+" << who << " " << name << "\n";
     for (const auto& [who, name] : blocked_) out << who << " " << name << "\n";
 }
 

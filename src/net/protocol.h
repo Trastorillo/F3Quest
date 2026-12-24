@@ -11,8 +11,8 @@
 
 namespace f3net {
 
-constexpr uint8_t kProtocol = 5;     // 2: anfitrión e invitado, y place es el formID; 3: nombres, y viajar a la partida del
-                                     // amigo; 4: objetos (deal.h); 5: cogerlos con permiso
+constexpr uint8_t kProtocol = 6;     // 2: anfitrión e invitado, y place es el formID; 3: nombres, y viajar a la partida del
+                                     // amigo; 4: objetos (deal.h); 5: cogerlos con permiso; 6: combate de visita
 constexpr size_t kMaxPacket = 1200;
 constexpr float kPoseHz = 30;
 
@@ -83,9 +83,35 @@ struct Mail {
 
 // kSeek: alguien busca balizas, o sigue la que ha encontrado
 enum class Kind : uint8_t { kBad = 0, kHello = 1, kPose = 2, kBye = 3, kSeek = 4, kBeacon = 5, kWant = 6, kWorld = 7, kPiece = 8,
-                            kMail = 9, kMailGot = 10 };
+                            kMail = 9, kMailGot = 10, kActors = 11 };
+
+// Estado absoluto: el siguiente paquete corrige las pérdidas sin retrasar las posturas ni los objetos.
+constexpr size_t kMaxActors = 36;
+struct ActorState {
+    uint32_t ref = 0;
+    float pos[3] = {}, yaw = 0, health = 0, maximum = 0;
+    enum Action : uint8_t { Rest, Aim, Walk, Run, Attack, Hit, Down, Dead } action = Rest;
+    bool armed = false;
+};
+// Recados fiables y ordenados. El invitado solo propone una trayectoria, nunca el blanco ni el daño.
+struct Fight {
+    enum Type : uint8_t { Shot = 1, Hurt, Down, Up } type = Shot;
+    uint32_t place = 0, weapon = 0, attacker = 0;
+    float from[3] = {}, dir[3] = {}, amount = 0;
+    bool melee = false;
+};
+constexpr uint8_t kFightTag = 0xF3;
+std::vector<uint8_t> packFight(const Fight& event);
+bool unpackFight(const std::vector<uint8_t>& bytes, Fight& event);
+
+struct Actors {
+    uint32_t place = 0;
+    std::vector<ActorState> all;
+};
+std::vector<uint8_t> packActors(uint32_t from, uint32_t seq, const Actors& actors);
 
 struct Packet {
+    Actors actors;
     Kind kind = Kind::kBad;
     uint8_t protocol = 0;              // se lee aunque no sea el nuestro, para poder decirlo
     uint32_t from = 0;

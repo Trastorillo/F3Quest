@@ -1740,6 +1740,7 @@ void GameWorld::setOpen(uint32_t id, bool open) {
     RefState* s = ref(id);
     if (!s || s->open == open) return;
     s->open = open;
+    if (trade && !visiting_ && !s->teleport && s->baseType == fourcc("DOOR")) trade->doorChanged(id, open);
     log("  " + name(id) + (open ? " se abre" : " se cierra"));
     if (here(*s)) view_.setOpenState(id, open, false);
 }

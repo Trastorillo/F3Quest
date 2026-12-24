@@ -54,8 +54,8 @@ class Client {
   }
   close() { this.s?.destroy(); return nap(150); }
 }
-const all = async (which = list) => {
-  const c = await new Client("/public/" + which, "guest").ready;
+const all = async (which = list, key) => {
+  const c = await new Client("/public/" + which, "guest", key).ready;
   await nap(150);
   return { c, rows: (c.got[0] || "").split("\n").filter(Boolean).map((l) => l.split("\t")) };
 };
@@ -84,6 +84,12 @@ const who = a.got.find((m) => String(m).startsWith("here "))?.slice(5);
 check(/^[0-9a-f]{16}$/.test(who) && !kb.includes(who) && !JSON.stringify(b.got).includes("Alice"), "Alice sabe quién es sin ver su clave, y su ficha no le llega al otro");
 await b.close();
 check((await all()).rows.length === 1, "al irse, vuelve a salir");
+const alice = b.got.find(m => String(m).startsWith("here "))?.slice(5);
+await a.card("Alice", { not: ["+" + who] });
+check((await all(list, hex() + kb.slice(32))).rows[0]?.[4] === alice && !!alice, "Bob reconoce a Alice en otra sesión");
+check((await all()).rows[0]?.length === 4, "el resto no recibe su identificador ni sus contactos");
+await a.card("Alice");
+check((await all(list, kb)).rows[0]?.length === 4, "al borrar a Bob deja de reconocerla");
 const b2 = await new Client("/room/" + a.room, "guest", hex() + kb.slice(32)).ready;
 await a.card("Alice", { not: [who] });
 b2.send([1, 1, 0, 66]);  // ni caso al cierre

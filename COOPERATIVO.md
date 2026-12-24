@@ -1,4 +1,26 @@
-# Cooperativo: estudio
+# Cooperativo de F3Quest
+
+## Modalidades acordadas para la 0.9 y siguientes
+
+- **Ayuda por baliza.** El visitante viaja con su personaje y vuelve con sus cosas. En la lista pública
+  aparecen el nombre y nivel de quien pide ayuda. Al seleccionar una baliza se ve el lugar.
+- **Campaña cooperativa (diseño, pendiente de implementar).** Se entra por la misma vía, pero el visitante controla
+  un compañero fijo de esa campaña. El anfitrión guarda el personaje, su inventario, equipo, experiencia y nivel.
+  El visitante puede subirlo de nivel. No se importa el personaje de la partida personal del visitante ni se exporta
+  el progreso del compañero. Se mantienen las características normales de acompañante.
+  Propuesta para desconexiones y partidas en solitario: devolver el mismo actor a la IA y recuperar el control al
+  reconectar. Probar que nunca coexistan el control humano y el de la IA, que guardar y cargar conserve la progresión
+  y que el invitado no duplique objetos al volver. Falta decidir cómo se asigna el compañero.
+- **Amigos (probado localmente).** En una visita por internet, ambos eligen `ADD FRIEND` en la pausa.
+  La lista `SAVED FRIENDS` permite borrar contactos. Una baliza pública de un amigo mutuo muestra
+  `FRIEND` junto a su nivel aunque cambie el código. Solo el anfitrión que guarda al visitante comparte
+  con él su identificador de instalación en la lista. No se muestra presencia fuera de la baliza.
+  Bloquear borra la amistad local. La amistad no concede permisos de inventario.
+  Requiere el nuevo cliente y actualizar el servidor de salas. Probar con dos Quest antes de publicar.
+
+Las decisiones anteriores prevalecen sobre las propuestas del estudio histórico que sigue.
+
+## Estudio inicial
 
 Estudio del 24 de diciembre de 2026 sobre la 0.7 (`31f1bcf`). **La fase 1 está programada** (apartado 12), con
 anfitrión e invitado, y va en la 0.9. Falta probarla con dos gafas. **La baliza de ayuda también** (apartado 13), solo la
@@ -620,22 +642,52 @@ volver a buscarla. Cualquiera en la misma wifi con F3Quest puede ver la baliza: 
 
 **Qué hace.** Quien ha encontrado la baliza viaja desde el mapa a la partida de su amigo, con su propio personaje. Los dos se ven
 con cuerpo, cabeza y manos. El visitante lleva encima lo suyo, y **lo que coge allí se lo lleva a su partida** (idea de Trasto, 24
-de diciembre de 2026). Lo demás del mundo del invitado es una foto del momento en que llegó: los personajes están quietos y no se
-comparten puertas ni enemigos. No se pelea juntos todavía. La meta es una **alpha jugable en la 0.9**.
+de diciembre de 2026). El invitado recibe los cambios de las puertas normales y de los combatientes cercanos del anfitrión.
+El visitante también puede disparar a los enemigos en esta fase. La meta es una **alpha jugable en la 0.9**.
+
+### Enemigos en la visita (0.9, en pruebas)
+
+El anfitrión simula la IA y envía hasta 36 actores ya cargados por actualización, con prioridad para
+los que pelean y los cercanos. Se envían como máximo diez actualizaciones por segundo mientras los dos están
+en la misma zona. Cada una contiene referencia, posición, giro, salud, salud máxima, arma desenfundada y
+acción básica. El número de secuencia descarta estados retrasados. Cada actualización es independiente
+de las anteriores. Con 36 referencias son 990 bytes por actualización antes del transporte.
+
+El visitante interpola durante 100 ms y reproduce la muerte sin llamar a los guiones ni otorgar experiencia.
+Mantiene desactivada su IA. Ambos jugadores necesitan el protocolo 6. El visitante usa su munición y su
+cargador. El anfitrión recibe arma, origen y dirección por el canal fiable, comprueba la cadencia y la
+trayectoria y resuelve el daño base con la armadura y la zona alcanzada. Los tiros del visitante no activan
+guiones de objetos ni hieren a compañeros o personajes no hostiles. El anfitrión sigue gestionando las bajas.
+
+Los enemigos pueden atacar al visitante visible o al anfitrión. Los impactos en el visitante se resuelven
+con su armadura. Ante un golpe letal conserva un punto de salud, deja de disparar y de ser objetivo durante
+30 segundos y recupera un cuarto de su salud máxima. Es una primera versión. Faltan la reanimación manual,
+la caída del anfitrión, el reparto de experiencia, las ventajas del tirador visitante, sincronizar nuevas
+apariciones y las pruebas de rendimiento en dos Quest. El visitante no usa V.A.T.S., armas explosivas,
+arrojadizas ni ataques cuerpo a cuerpo en esta versión.
+
+Pruebas de PC con dos mundos y dos escenas por UDP local:
+
+- `f3info red visita enemigos <Data> SuperDuperMart`
+- `f3info red visita enemigos <Data> SpringvaleSchool01`
+
+En dos Quest, entrar por la baliza, observar que el mismo enemigo sigue al anfitrión, herirlo y abatirlo.
+Comprobar el cambio de zona, regresar a la partida del visitante y medir los FPS y el tráfico en una pelea grande.
 
 1. **Ir.** Pip-Boy > World Map > la baliza del amigo > `Travel`, y otra vez para confirmar. Vale desde un interior y aunque el
    amigo esté en otro mapa. No se puede con enemigos cerca. La partida propia se guarda sola antes de salir.
 2. **Si el amigo no puede en ese momento** (un menú, una conversación), se sigue jugando y se entra en cuanto acabe.
 3. **Allí.** Se aparece a su lado y se va detrás de él: si cruza una puerta a otro sitio o hace un viaje rápido, sale la carga y se
-   le sigue. Las puertas a otro sitio no se cruzan solo. Las que no llevan a otro sitio sí se abren, también las cerradas con
-   llave, y solo para el invitado: si no, se quedaría detrás de las que el amigo ya ha abierto.
+   le sigue. Las puertas a otro sitio no se cruzan solo. Si el anfitrión abre o cierra una puerta normal sin cambio de zona, el invitado recibe el
+   cambio por el mismo canal fiable que los objetos. El visitante aún puede moverla localmente para no quedarse
+   atrás, sin cambiar la partida del anfitrión. Las puertas con activador especial quedan fuera de esta prueba.
 4. **Coger y dejar cosas.** Con `A`, como siempre: objetos sueltos, contenedores y muertos. Lo que se coge desaparece de la partida
    del amigo, y lo que se deja o se suelta se queda en ella: así se pueden pasar cosas el uno al otro. Si los dos van a por lo
    mismo, se lo queda uno solo. Robar quita karma, como en el juego, pero no hay testigos.
 5. **Lo que se queda en su partida:** objetos de misión, llaves, notas y los que tienen guion o nombre propio en los datos, para no
    estropearle las misiones. Sale `This has to stay in your friend's game.` Tampoco se abre lo que está cerrado con llave, hasta
    que lo abra el amigo.
-6. **Lo que no se puede de visita:** pelear, hablar, usar terminales, agarrar con la mano (el grip), esperar, guardar ni cargar.
+6. **Lo que no se puede de visita:** hablar, usar terminales, agarrar con la mano (el grip), esperar, guardar ni cargar.
    Tampoco se recibe daño ni se muere.
 7. **Volver: pausa > `BACK TO MY OWN BUSINESS`.** Se vuelve a la partida propia, donde se estaba y tal como estaba, pero con el
    personaje como acabó la visita: lo cogido, lo dejado, lo gastado y los libros leídos. La puede elegir también el anfitrión. En

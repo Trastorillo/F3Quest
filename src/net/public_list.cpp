@@ -46,6 +46,8 @@ bool PublicList::update(double now) {
             std::string code, level, name, place;
             std::getline(fields, code, '\t'), std::getline(fields, level, '\t'), std::getline(fields, name, '\t'), std::getline(fields, place, '\t');
             PublicBeacon b;
+            std::getline(fields, b.contact, '\t');
+            if (b.contact.size() != 16 || b.contact.find_first_not_of("0123456789abcdef") != std::string::npos) b.contact.clear();
             b.code = cleanCode(code), b.name = cleanName(name), b.place = cleanName(place);
             b.level = std::clamp(std::atoi(level.c_str()), 1, 99);
             if (!b.code.empty() && !b.name.empty()) all_.push_back(std::move(b));

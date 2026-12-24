@@ -11,6 +11,7 @@ void FriendVisit::stop() {
     link_.close();
     items_.closed(link_);
     items_.start(FriendItems::kNobody, nullptr);
+    actorsAt_ = 0;
     role_ = kOff;
     follow_ = {};
     world_.clear();
@@ -191,7 +192,10 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
 void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose* mine) {
     items_.log = log;
     if (w) w->trade = &items_, items_.settle(*w);
-    if (role_ == kOff) return;
+    if (role_ == kOff) {
+        if (w) w->combatHooks().resetVisitFight();
+        return;
+    }
     if (since_ < 0) since_ = now;
     // El invitado no enseña su postura hasta estar en la otra partida: en la suya, el sitio puede ser el mismo
     if (link_.silence(now) > f3net::PoseTrack::kLost) cutAt_ = now;
@@ -203,6 +207,23 @@ void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose
     else if (role_ == kThere) there(now, w, ready);
     float at[3];
     seen_ = heard_ && ready && w && together() && pose_.place && pose_.place == w->playerSpace(at);
+    auto events = link_.takeFight();
+    if (w) {
+        const bool received = !events.empty();
+        w->combatHooks().visitFight(seen_ && !back_ ? &pose_ : nullptr, role_ == kThere, events);
+        if (role_ == kThere && (received || !events.empty())) items_.playerChanged();
+        if (seen_) for (const auto& event : events) link_.post(f3net::packFight(event));
+    }
+    if (role_ == kThere) {
+        const auto frame = link_.takeActors();
+        if (seen_ && w->visiting() && frame.place == pose_.place) w->combatHooks().applyActors(frame);
+    } else if (role_ == kHost && seen_ && now >= actorsAt_) {
+        actorsAt_ = now + 0.1;
+        f3net::Actors frame;
+        frame.place = pose_.place;
+        w->combatHooks().collectActors(at, frame);
+        link_.sendActors(frame);
+    }
 }
 
 }  // namespace f3

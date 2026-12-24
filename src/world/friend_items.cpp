@@ -56,6 +56,15 @@ std::vector<uint32_t> GameWorld::visitUsables() {
     return out;
 }
 
+void GameWorld::visitDoorState(uint32_t id, bool open) {
+    if (!visiting_) return;
+    RefState* s = ref(id);
+    if (!s || s->teleport || s->baseType != fourcc("DOOR")) return;
+    // El visitante puede haber movido la hoja solo en la vista. Reconciliarla incluso si el dato ya coincide.
+    s->open = open;
+    if (here(*s)) view_.setOpenState(id, open, false);
+}
+
 bool GameWorld::visitActivate(uint32_t id) {
     const Lend k = lendKind(id);
     if (!trade || k == Lend::kNothing) return true;  // no pasa nada: el mundo es de otro
@@ -241,6 +250,8 @@ void FriendItems::toPlayer(GameWorld& w, const Deal& d) {
 
 void FriendItems::asGuest(GameWorld& w, const Deal& d) {
     switch (d.what) {
+        case Deal::What::kDoorOpen: case Deal::What::kDoorClosed:
+            return w.visitDoorState(d.ref, d.what == Deal::What::kDoorOpen);
         case Deal::What::kGiven: return toPlayer(w, d);
         case Deal::What::kGone:
             if (w.isItem(d.ref)) w.liftUp(d.ref);
@@ -276,6 +287,10 @@ void FriendItems::asGuest(GameWorld& w, const Deal& d) {
 }
 
 // ------------------------------------------------------------------ el anfitrión
+
+void FriendItems::doorChanged(uint32_t ref, bool open) {
+    if (side_ == kHost) send(open ? Deal::What::kDoorOpen : Deal::What::kDoorClosed, ref);
+}
 
 void FriendItems::gone(uint32_t ref) {
     if (side_ == kHost) send(Deal::What::kGone, ref);

@@ -29,6 +29,8 @@
 #include <string>
 #include <vector>
 
+namespace f3net { struct Actors; struct Pose; struct Fight; }
+
 namespace f3 {
 
 class SaveWriter;
@@ -121,6 +123,7 @@ public:
     virtual void drop(uint32_t form, int n, float condition, uint32_t cell, const float pos[3]) = 0;
     virtual void refuse(bool leaving) = 0;     // eso no se puede coger, o dejar
     // Del anfitrión: un objeto que ya no está en el suelo, uno nuevo, y un contenedor que ha tocado
+    virtual void doorChanged(uint32_t ref, bool open) = 0;
     virtual void gone(uint32_t ref) = 0;
     virtual void placed(uint32_t ref) = 0;
     virtual void boxChanged(uint32_t box) = 0;
@@ -348,8 +351,14 @@ public:
     virtual void walking(uint32_t actor, float speed) { (void)actor; (void)speed; }
     // Cada fotograma, después de los paquetes de IA. El combate mueve a los suyos y decide golpes y muertes.
     virtual void tick(float dt);
+    virtual void collectActors(const float*, f3net::Actors&) const {}
+    virtual void applyActors(const f3net::Actors&) {}
+    virtual void visitFight(const f3net::Pose*, bool, std::vector<f3net::Fight>&) {}
+    virtual bool visitorArmed() const { return false; }
+    virtual void resetVisitFight() {}
     // De visita en la partida de un amigo: nadie pelea, y al jugador no le pasa nada
     void setFrozen(bool on) {
+        resetVisitFight();
         frozen_ = on;
         if (on) fighting_.clear(), fightTime_.clear();
     }

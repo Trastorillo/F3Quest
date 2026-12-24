@@ -28,6 +28,7 @@ struct Deal {
         kInside = 7,       // ref, items: lo que hay dentro. more: sigue en el siguiente
         kNo = 8,           // ref, why
         kGone = 9,         // ref: ya no está en el suelo
+        kDoorOpen = 11, kDoorClosed = 12,  // ref: puerta sin cambio de zona, solo del anfitrión
         kPlaced = 10       // ref, place, pos, items[0]: hay uno nuevo en el suelo
     } what = What::kOpen;
     enum class Why : uint8_t { kNone = 0, kGone = 1, kLocked = 2, kNotYours = 3, kNotAllowed = 4 } why = Why::kNone;

@@ -41,7 +41,7 @@ export default {
       return new Response("role, key\n", { status: 400 });
     if (room) return env.ROOMS.get(env.ROOMS.idFromName(room[1])).fetch(request);
 
-    const all = await (await board(env, list[1], "list")).text();
+    const all = await (await board(env, list[1], "list", { viewer: hash(request.headers.get("X-F3-Key").slice(32)) })).text();
     const [client, server] = Object.values(new WebSocketPair());
     server.accept();
     say(server, all);
@@ -111,6 +111,7 @@ export class Room {
     me.left = left - 1, me.cardAt = now;
     Object.assign(me, { list, name: clean(name), level: Math.min(99, Math.max(1, parseInt(level) || 1)), place: clean(place), busy: busy !== "0" });
     me.not = not.filter((w) => /^[0-9a-f]{16}$/.test(w)).slice(0, MOST_BLOCKED);
+    me.contacts = not.filter((w) => /^\+[0-9a-f]{16}$/.test(w) && !me.not.includes(w.slice(1))).slice(0, 50).map(w => w.slice(1));
     ws.serializeAttachment(me);
     for (const guest of this.in("guest")) {
       if (!me.not.includes(guest.deserializeAttachment().who)) continue;
@@ -125,7 +126,7 @@ export class Room {
     for (const ws of this.in("host")) {
       const me = ws.deserializeAttachment();
       if (!me.list) continue;
-      const card = { code: me.room, name: me.name, level: me.level, place: me.place, busy: me.busy || this.in("guest").length > 0, home: me.home };
+      const card = { code: me.room, owner: me.who, contacts: me.contacts || [], name: me.name, level: me.level, place: me.place, busy: me.busy || this.in("guest").length > 0, home: me.home };
       const now = JSON.stringify(card);
       if (now === me.told && Date.now() - me.toldAt < REPEAT) continue;
       Object.assign(me, { told: now, toldAt: Date.now() });
@@ -163,6 +164,7 @@ export class Board {
   constructor(ctx) {
     this.sql = ctx.storage.sql;
     this.sql.exec("CREATE TABLE IF NOT EXISTS beacons (code TEXT PRIMARY KEY, name TEXT, level INTEGER, place TEXT, busy INTEGER, home TEXT, since INTEGER, seen INTEGER) WITHOUT ROWID");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS audience (code TEXT PRIMARY KEY, owner TEXT, contacts TEXT) WITHOUT ROWID");
     this.sql.exec("CREATE TABLE IF NOT EXISTS salt (salt TEXT)");
     if (!this.sql.exec("SELECT salt FROM salt").toArray().length) this.sql.exec("INSERT INTO salt VALUES (?)", randomUUID());
     this.salt = this.sql.exec("SELECT salt FROM salt").toArray()[0].salt;
@@ -172,12 +174,14 @@ export class Board {
     const what = new URL(request.url).pathname;
     const b = await request.json();
     const now = Date.now();
+    if (what === "/drop" || what === "/put") this.sql.exec("DELETE FROM audience WHERE code = ?", b.code);
     if (what === "/drop") {
       this.sql.exec("DELETE FROM beacons WHERE code = ?", b.code);
       return new Response();
     }
     if (what === "/put") {
       this.sql.exec("DELETE FROM beacons WHERE seen < ?", now - FORGET);
+      this.sql.exec("DELETE FROM audience WHERE code NOT IN (SELECT code FROM beacons)");
       // De la conexión solo se apunta un resumen que no se puede deshacer, y se borra con la baliza
       const from = hash(this.salt + b.home);
       const [{ total, same }] = this.sql.exec("SELECT COUNT(*) AS total, COALESCE(SUM(home = ?), 0) AS same FROM beacons WHERE code != ?", from, b.code).toArray();
@@ -187,10 +191,11 @@ export class Board {
       }
       this.sql.exec("INSERT INTO beacons VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (code) DO UPDATE SET name = excluded.name, level = excluded.level, place = excluded.place, busy = excluded.busy, home = excluded.home, seen = excluded.seen",
         b.code, b.name, b.level, b.place, b.busy ? 1 : 0, from, now, now);
+      if (b.contacts?.length) this.sql.exec("INSERT INTO audience VALUES (?, ?, ?)", b.code, b.owner, "|" + b.contacts.join("|") + "|");
       return new Response();
     }
-    const all = this.sql.exec("SELECT code, level, name, place FROM beacons WHERE busy = 0 AND seen >= ? ORDER BY since DESC LIMIT ?", now - FORGET, SHOWN).toArray();
-    return new Response(all.map((r) => [r.code, r.level, r.name, r.place].join("\t")).join("\n"));
+    const all = this.sql.exec("SELECT code, level, name, place, CASE WHEN instr(contacts, ?) > 0 THEN owner END AS contact FROM beacons LEFT JOIN audience USING(code) WHERE busy = 0 AND seen >= ? ORDER BY (contact IS NOT NULL) DESC, since DESC LIMIT ?", "|" + b.viewer + "|", now - FORGET, SHOWN).toArray();
+    return new Response(all.map((r) => [r.code, r.level, r.name, r.place].join("\t") + (r.contact ? "\t" + r.contact : "")).join("\n"));
   }
 }
 
