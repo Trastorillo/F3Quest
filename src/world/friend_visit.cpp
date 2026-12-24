@@ -9,11 +9,13 @@ using f3net::Link;
 
 void FriendVisit::stop() {
     link_.close();
+    items_.closed(link_);
+    items_.start(FriendItems::kNobody, nullptr);
     role_ = kOff;
     follow_ = {};
     world_.clear();
     heard_ = seen_ = met_ = back_ = told_ = false;
-    since_ = stuck_ = -1;
+    since_ = stuck_ = backAt_ = -1;
 }
 
 void FriendVisit::close() {
@@ -77,7 +79,9 @@ void FriendVisit::host(double now, GameWorld* w) {
         return;
     }
     friend_ = link_.friendName();
-    if (link_.worldAsked() && w && w->canLend()) link_.giveWorld(w->saveGame());
+    // Desde que se le da el mundo, se le cuenta lo que cambie en el suelo
+    if (link_.worldAsked() && w && w->canLend()) link_.giveWorld(w->saveGame()), items_.start(FriendItems::kHost, w);
+    if (heard_ && w && items_.side() == FriendItems::kNobody) items_.start(FriendItems::kHost, w);  // ha vuelto de un corte
     if (heard_ && !met_) met_ = true, say(News::kGuestHere);  // sus posturas solo llegan cuando ya está en esta partida
 }
 
@@ -107,7 +111,7 @@ void FriendVisit::call(double now, GameWorld* w, bool ready) {
         return;
     }
     home_ = w->saveGame();
-    if (leaving) leaving(home_);
+    if (keep) keep(home_);
     std::string err;
     const bool ok = w->visitGame(home_, world_, &err);
     world_.clear();
@@ -120,13 +124,21 @@ void FriendVisit::call(double now, GameWorld* w, bool ready) {
     role_ = kThere;
     loads_ = w->loads();
     stuck_ = -1;
+    items_.start(FriendItems::kGuest, w);
     say(News::kArrived);
 }
 
 void FriendVisit::home(GameWorld& w, News why) {
     stop();
+    items_.settle(w);
     std::string err;
-    if (!w.loadGame(home_, &err) && log) log("no se vuelve a la partida propia: " + err);
+    const std::vector<uint8_t> mine = w.carryHome(home_);
+    if (w.loadGame(mine, &err)) {
+        if (keep) keep(mine);
+    } else {
+        if (log) log("no se vuelve con lo que llevaba: " + err);
+        if (!w.loadGame(home_, &err) && log) log("no se vuelve a la partida propia: " + err);
+    }
     home_.clear();
     if (loaded) loaded();
     say(why);
@@ -138,9 +150,16 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
         close();
         return;
     }
-    if (back_) return home(*w, News::kBack);
+    if (back_) {  // lo último que ha dejado allí, antes de irse
+        if (backAt_ < 0) backAt_ = now;
+        if (link_.allHeard() || link_.silence(now) > 1 || now - backAt_ > 2) return home(*w, News::kBack);
+    }
     if (!link_.friendId()) return home(*w, News::kEnded);
     if (link_.silence(now) > kLost) return home(*w, News::kLostHost);
+    if (now - keptAt_ > 2 && items_.takeChanged()) {
+        keptAt_ = now;
+        if (keep) keep(w->carryHome(home_));
+    }
     // Un sitio que no se llega a cargar
     if (ready) stuck_ = -1;
     else if (stuck_ < 0) stuck_ = now;
@@ -170,12 +189,15 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
 }
 
 void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose* mine) {
+    items_.log = log;
+    if (w) w->trade = &items_, items_.settle(*w);
     if (role_ == kOff) return;
     if (since_ < 0) since_ = now;
     // El invitado no enseña su postura hasta estar en la otra partida: en la suya, el sitio puede ser el mismo
     if (link_.silence(now) > f3net::PoseTrack::kLost) cutAt_ = now;
     link_.update(now, role_ == kCalling || !ready ? nullptr : mine);
     heard_ = link_.friendPose(now, pose_);
+    if (w && (role_ == kHost || role_ == kThere)) items_.update(*w, link_), items_.closed(link_);
     if (role_ == kHost) host(now, w);
     else if (role_ == kCalling) call(now, w, ready);
     else if (role_ == kThere) there(now, w, ready);

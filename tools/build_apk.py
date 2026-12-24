@@ -41,6 +41,15 @@ def stamp():
     return version, commit
 
 
+def relay():
+    """Servidor de salas del cooperativo por internet: --salas ws://..., o servidor/direccion.txt. Vacío: no hay."""
+    at = sys.argv[sys.argv.index("--salas") + 1] if "--salas" in sys.argv else (ROOT / "servidor" / "direccion.txt").read_text(encoding="utf-8")
+    at = at.strip().rstrip("/")
+    if at and not re.fullmatch(r"wss?://[A-Za-z0-9.-]+(:\d+)?", at):
+        sys.exit(f"dirección del servidor mal escrita: {at}")
+    return at
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     APK.parent.mkdir(exist_ok=True)
@@ -48,7 +57,7 @@ def main():
     # 1. Parte nativa
     native = OUT / "native"
     version, commit = stamp()
-    run(CMAKE / f"cmake{EXE}", "-S", ROOT, "-B", native, "-G", "Ninja", f"-DF3_VERSION={version}", f"-DF3_COMMIT={commit}",
+    run(CMAKE / f"cmake{EXE}", "-S", ROOT, "-B", native, "-G", "Ninja", f"-DF3_VERSION={version}", f"-DF3_COMMIT={commit}", f"-DF3_RELAY={relay()}",
         f"-DCMAKE_MAKE_PROGRAM={CMAKE / ('ninja' + EXE)}",
         f"-DCMAKE_TOOLCHAIN_FILE={NDK / 'build' / 'cmake' / 'android.toolchain.cmake'}",
         "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-29", "-DCMAKE_BUILD_TYPE=Release")

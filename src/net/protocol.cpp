@@ -1,5 +1,7 @@
 #include "net/protocol.h"
 
+#include "net/wire.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -12,47 +14,6 @@ constexpr float kFar = 4.0e6f;       // más lejos que cualquier punto de los mu
 constexpr float kReach = 500;        // la mano, respecto a los ojos
 constexpr float kFeet = 1000;        // los pies, por debajo de los ojos
 constexpr float kFast = 4000;        // unidades/s
-
-struct Writer {
-    std::vector<uint8_t> out;
-    void u8(uint32_t v) { out.push_back(uint8_t(v)); }
-    void u16(uint32_t v) { u8(v), u8(v >> 8); }
-    void u32(uint32_t v) { u16(v), u16(v >> 16); }
-    void f32(float v) { uint32_t u; std::memcpy(&u, &v, 4), u32(u); }
-    // v entre -range y range, en 16 bits
-    void part(float v, float range) { u16(uint16_t(int16_t(std::lround(std::clamp(std::isfinite(v) ? v / range : 0.0f, -1.0f, 1.0f) * 32767)))); }
-    void unit(float v) { u8(uint32_t(std::lround(std::clamp(std::isfinite(v) ? v : 0.0f, 0.0f, 1.0f) * 255))); }
-    void quat(const float q[4]) { for (int i = 0; i < 4; ++i) part(q[i], 1); }
-};
-
-struct Reader {
-    const uint8_t* p;
-    size_t left;
-    bool ok = true;
-    uint32_t u8() {
-        if (!left) { ok = false; return 0; }
-        --left;
-        return *p++;
-    }
-    uint32_t u16() { const uint32_t a = u8(); return a | u8() << 8; }
-    uint32_t u32() { const uint32_t a = u16(); return a | u16() << 16; }
-    float f32(float range) {
-        const uint32_t u = u32();
-        float v;
-        std::memcpy(&v, &u, 4);
-        if (!std::isfinite(v) || std::fabs(v) > range) { ok = false; return 0; }
-        return v;
-    }
-    float part(float range) { return float(int16_t(uint16_t(u16()))) / 32767 * range; }
-    float unit() { return float(u8()) / 255; }
-    void quat(float q[4]) {
-        float n = 0;
-        for (int i = 0; i < 4; ++i) q[i] = part(1), n += q[i] * q[i];
-        if (n < 0.8f || n > 1.2f) { ok = false; return; }
-        n = std::sqrt(n);
-        for (int i = 0; i < 4; ++i) q[i] /= n;
-    }
-};
 
 Writer start(Kind k, uint32_t from) {
     Writer w;
@@ -106,6 +67,19 @@ std::vector<uint8_t> packPiece(uint32_t from, uint32_t id, uint16_t index, const
     Writer w = start(Kind::kPiece, from);
     w.u32(id), w.u16(index);
     w.out.insert(w.out.end(), data, data + std::min(size, kPiece));
+    return w.out;
+}
+
+std::vector<uint8_t> packMail(uint32_t from, uint32_t box, uint32_t seq, const std::vector<uint8_t>& bytes) {
+    Writer w = start(Kind::kMail, from);
+    w.u32(box), w.u32(seq);
+    w.out.insert(w.out.end(), bytes.begin(), bytes.begin() + long(std::min(bytes.size(), kPiece)));
+    return w.out;
+}
+
+std::vector<uint8_t> packMailGot(uint32_t from, uint32_t box, uint32_t seq) {
+    Writer w = start(Kind::kMailGot, from);
+    w.u32(box), w.u32(seq);
     return w.out;
 }
 
@@ -239,6 +213,15 @@ Packet unpack(const uint8_t* data, size_t size) {
             if (!r.ok || !r.left || r.left > kPiece) return bad;
             k.world.bytes.reserve(r.left);
             while (r.left) k.world.bytes.push_back(uint8_t(r.u8()));
+            break;
+        case uint32_t(Kind::kMail):
+        case uint32_t(Kind::kMailGot):
+            k.kind = Kind(kind);
+            k.mail.box = r.u32(), k.mail.seq = r.u32();
+            if (!r.ok || !k.mail.box) return bad;
+            if (k.kind == Kind::kMailGot) break;
+            if (!k.mail.seq || !r.left || r.left > kPiece) return bad;
+            while (r.left) k.mail.bytes.push_back(uint8_t(r.u8()));
             break;
         default: return bad;
     }

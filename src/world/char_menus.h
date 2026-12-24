@@ -105,12 +105,13 @@ public:
     void touch() { ++revision_; }
     // Han cambiado las balizas de los amigos: repinta los mapas o la radio, si están a la vista
     void friendsChanged();
+    void boxChanged(uint32_t ref);  // alguien más ha puesto o quitado algo del contenedor abierto
 
 private:
     enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave,
                    kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive, kRowPosture, kRowSettings,
                    kRowCondition, kRowTarget, kRowMarker,
-                   kRowKeyring, kRowFriend, kRowBeacon, kRowDetect, kRowBack };
+                   kRowKeyring, kRowFriend, kRowBeacon, kRowDetect, kRowCode, kRowBack };
 public:
     // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.
     uint32_t activeQuest() const;

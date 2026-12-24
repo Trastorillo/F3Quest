@@ -478,6 +478,10 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
             cs_.closeMenu();
             cs_.saves.detectBeacons();
             break;
+        case kRowCode:
+            cs_.closeMenu();
+            cs_.saves.enterCode();
+            break;
         case kRowSave:
             cs_.closeMenu();
             if (cs_.saves.save) cs_.saves.save("");
@@ -690,9 +694,10 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
         ADD_ROW((MenuLine{"PLAY", cs_.saves.seated && cs_.saves.seated() ? "SEATED" : "STANDING"}), (Row{kRowPosture, 0, 0}));
     if (together) ADD_ROW((MenuLine{help_text::kBack, ""}), (Row{kRowBack, 0, 0}));
     if (!dead && !together && world() && cs_.saves.toggleBeacon)
-        ADD_ROW((MenuLine{cs_.saves.beaconOn() ? help_text::kRemove : help_text::kSend, ""}), (Row{kRowBeacon, 0, 0}));
+        ADD_ROW((MenuLine{cs_.saves.beaconOn() ? help_text::kRemove : help_text::kSend, cs_.saves.friendCode ? cs_.saves.friendCode() : ""}), (Row{kRowBeacon, 0, 0}));
     if (!dead && !together && world() && cs_.saves.detectBeacons)
         ADD_ROW((MenuLine{help_text::kDetect, cs_.saves.searching() ? help_text::kSearching : ""}), (Row{kRowDetect, 0, 0}));
+    if (!dead && !together && world() && cs_.saves.enterCode) ADD_ROW((MenuLine{help_text::kEnter, ""}), (Row{kRowCode, 0, 0}));
     if (!dead && cs_.saves.settings) ADD_ROW((MenuLine{"SETTINGS", ""}), (Row{kRowSettings, 0, 0}));
     std::vector<std::pair<std::string, std::string>> all;
     if (!visiting && cs_.saves.list && cs_.saves.load) all = cs_.saves.list();

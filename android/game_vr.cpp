@@ -19,6 +19,7 @@
 #include "menu_box.h"
 #include "vr_text.h"
 #include "world/game_world.h"
+#include "world/help_signal.h"
 #include "world/menu_buttons.h"
 #include "world/quest.h"
 #include "world/text_depth.h"
@@ -118,9 +119,9 @@ struct GameVr::Impl : public f3::GameView {
     void pollWrite() {
         if (writing.valid() && writing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) waitWrite();
     }
-    void saveTo(const std::string& name, bool automatic) {
+    void saveTo(const std::string& name, bool automatic) { write(world->saveGame(), name, automatic); }
+    void write(std::vector<uint8_t> bytes, const std::string& name, bool automatic) {
         waitWrite();
-        std::vector<uint8_t> bytes = world->saveGame();
         std::string n = name.empty() && !automatic ? store.newName() : name;
         GLOGI("partida: se guarda %s (%zu bytes)", automatic ? "sola" : n.c_str(), bytes.size());
         savesRead = false;
@@ -160,6 +161,7 @@ struct GameVr::Impl : public f3::GameView {
     menubox::State box;    // opción elegida, desplazamiento y página del texto
     // Teclado del nombre (ShowNameMenu): letras en filas de 10 y una fila de teclas anchas
     bool naming = false;
+    bool coding = false;   // el mismo teclado, para el código de un amigo: solo letras, y se puede cancelar
     std::string nameText;
     std::function<void(const std::string&)> nameDone;
     int keyRow = 0, keyCol = 0;
@@ -167,6 +169,7 @@ struct GameVr::Impl : public f3::GameView {
     static constexpr const char* kWide[3] = {"DELETE", "SPACE", "ACCEPT"};
     bool askName(const std::string& now, std::function<void(const std::string&)> done) override {
         naming = true;
+        coding = false;
         nameText = now;
         nameDone = std::move(done);
         keyRow = keyCol = 0;
@@ -176,6 +179,21 @@ struct GameVr::Impl : public f3::GameView {
         return true;
     }
     void pressKey() {
+        if (coding) {
+            if (keyRow < 3) {
+                const char c = kKeys[keyRow][keyCol];
+                if (c >= 'A' && c <= 'Z' && nameText.size() < f3net::kCodeLetters) nameText += c;
+            } else if (keyCol == 0) {
+                if (!nameText.empty()) nameText.pop_back();
+            } else if (keyCol == 1 || nameText.size() == f3net::kCodeLetters) {
+                naming = coding = false;
+                auto d = std::move(nameDone);
+                nameDone = nullptr;
+                if (d) d(keyCol == 1 ? "" : nameText);
+            }
+            menuDirty = true;
+            return;
+        }
         if (keyRow == 3) {
             if (keyCol == 0 && !nameText.empty()) nameText.pop_back();
             else if (keyCol == 1 && !nameText.empty() && nameText.back() != ' ' && nameText.size() < 20) nameText += ' ';
@@ -199,7 +217,7 @@ struct GameVr::Impl : public f3::GameView {
         menuCanvas.fill(0, 0, kMenuW, kMenuH, kMenuPaper);
         menuCanvas.fill(0, 0, kMenuW, 3, kInk);
         menuCanvas.fill(0, kMenuH - 3, kMenuW, kMenuH, kInk);
-        menuCanvas.text(14, 14, "YOUR NAME", kName);
+        menuCanvas.text(14, 14, coding ? f3::help_text::kCodeTitle : "YOUR NAME", kName);
         menuCanvas.fill(14, 44, kMenuW - 14, 74, kPaper);
         menuCanvas.text(22, 52, nameText + "_", kWhite);
         const int cw = (kMenuW - 28) / 10, top = 96, rh = 56;
@@ -216,7 +234,7 @@ struct GameVr::Impl : public f3::GameView {
             const bool sel = keyRow == 3 && keyCol == c;
             const int x = 14 + c * ww;
             if (sel) menuCanvas.fill(x + 2, y, x + ww - 2, y + rh - 8, kInk);
-            const std::string t = kWide[c];
+            const std::string t = coding && c == 1 ? "CANCEL" : kWide[c];
             menuCanvas.text(x + ww / 2 - int(t.size()) * 6, y + 14, t, sel ? kMenuPaper : kInk);
         }
         menuCanvas.text(14, kMenuH - 22, "STICK: MOVE   A OR TRIGGER: PRESS", kInk);
@@ -469,8 +487,8 @@ void GameVr::askLoad(const std::string& name) {
     d->loadAsked = true;
 }
 
-void GameVr::saveAlone() {
-    if (d->world && !d->store.dir().empty()) d->saveTo("", true);
+void GameVr::saveAlone(std::vector<uint8_t> bytes) {
+    if (!d->store.dir().empty()) d->write(std::move(bytes), "", true);
 }
 
 void GameVr::worldChanged() {
@@ -511,7 +529,16 @@ bool GameVr::requested() const { return d->db != nullptr; }
 
 void GameVr::notify(const std::string& text) { d->notice(text); }
 
-bool GameVr::menuOpen() const { return d->world && d->world->menuOpen(); }
+bool GameVr::menuOpen() const { return d->world && (d->world->menuOpen() || typing()); }
+bool GameVr::typing() const { return d->naming && d->coding; }
+
+void GameVr::askCode(std::function<void(const std::string&)> done) {
+    if (!d->world || d->naming) return;
+    // El mundo se para, como con la pausa
+    d->world->holdMenu([&](std::function<void()> closed) {
+        return d->askName("", [closed, done = std::move(done)](const std::string& code) { closed(), done(code); }) && (d->coding = true);
+    });
+}
 
 void GameVr::standUp() {
     if (d->world) d->world->standUp();
@@ -528,7 +555,9 @@ bool GameVr::failed() const { return d->failed; }
 bool GameVr::active() const { return d->world != nullptr; }
 
 bool GameVr::activate(uint32_t ref) {
-    if (!d->world || d->world->menuOpen() || !d->world->activationEnabled()) return false;
+    if (!d->world || d->world->menuOpen()) return false;
+    // De visita, solo objetos, contenedores y muertos; las puertas las abre la vista
+    if (d->world->visiting() ? d->world->lendKind(ref) == f3::GameWorld::Lend::kNothing : !d->world->activationEnabled()) return false;
     bool handled = d->world->activate(ref);
     GLOGI("partida: activa %08X%s", ref, handled ? "" : " (nada)");
     return handled;
@@ -556,6 +585,7 @@ static uint32_t mostCentered(f3::GameWorld& w, const std::vector<uint32_t>& all,
 }
 
 uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
+    if (d->world && d->world->visiting()) return mostCentered(*d->world, d->world->visitUsables(), eye, yaw, nullptr);
     if (!d->world || !d->world->activationEnabled()) return 0;
     std::vector<uint32_t> all = d->world->usables();
     // Los personajes: se les habla

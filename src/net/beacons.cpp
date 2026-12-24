@@ -7,6 +7,9 @@ namespace f3net {
 namespace {
 constexpr double kShout = 1, kSeek = 1, kReopen = 2, kFollower = 5;
 constexpr int kMaxPerUpdate = 64;
+// Al mismo amigo se le puede oír por la wifi y por internet: mientras se le oiga por la wifi, por ahí
+constexpr double kNear = 3;
+bool better(const Address& now, double heard, const Address& from, double t) { return !from.relayed() || now.relayed() || t - heard > kNear; }
 }  // namespace
 
 bool Beacons::reachable() const { return manual_.ip || !cfg_.broadcast || !nets().empty(); }
@@ -35,7 +38,13 @@ void Beacons::close() {
     id_ = 0;
 }
 
+void Beacons::forgetOnline() {
+    found_.erase(std::remove_if(found_.begin(), found_.end(), [](const Found& f) { return f.at.relayed(); }), found_.end());
+    followers_.erase(std::remove_if(followers_.begin(), followers_.end(), [](const Follower& f) { return f.at.relayed(); }), followers_.end());
+}
+
 void Beacons::toAll(const std::vector<uint8_t>& data) {
+    if (udp_.friendOnline()) udp_.send(Address::relay(), data);
     if (manual_.ip) udp_.send(manual_, data);
     if (cfg_.broadcast)
         for (const Net& n : nets()) udp_.send({n.broadcast, kPort}, data);
@@ -88,7 +97,7 @@ void Beacons::take(const Packet& k, const Address& from, double now) {
         if (!raised_) return;
         for (Follower& f : followers_)
             if (f.id == k.from) {
-                f.at = from, f.heard = now;
+                if (better(f.at, f.heard, from, now)) f.at = from, f.heard = now;
                 return;
             }
         if (followers_.size() >= kMost) return;
@@ -114,7 +123,8 @@ void Beacons::take(const Packet& k, const Address& from, double now) {
         found_.push_back({k.from, {}, {}, 0});
         f = found_.end() - 1;
     }
-    f->beacon = k.beacon, f->at = from, f->heard = now;
+    f->beacon = k.beacon;
+    if (better(f->at, f->heard, from, now) || !f->at.ip) f->at = from, f->heard = now;
     if (scanning() && std::find(told_.begin(), told_.end(), k.from) == told_.end()) {
         told_.push_back(k.from);
         events_.push_back({Event::kFound, k.beacon.name, k.from});

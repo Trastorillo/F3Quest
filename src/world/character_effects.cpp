@@ -730,7 +730,7 @@ bool CharacterSystem::dropItem(uint32_t form, int count) {
     const ItemInfo* in = items_.item(form);
     WorldServices* ws = query ? query->services() : nullptr;
     const int have = playerInventory().count(form);
-    if (!in || !ws || in->quest || !in->playable || !have || actor(kPlayerRef).locked.count(form)) return false;
+    if (!in || !ws || in->quest || !in->playable || !have || actor(kPlayerRef).locked.count(form) || !ws->leaveWithFriend(form)) return false;
     const int n = count > 0 ? std::min(count, have) : in->kind == ItemKind::Ammo || form == kCaps ? have : 1;
     const bool off = playerInventory().equipped(form) && have <= n;
     if (off) itemEvent(kPlayerRef, form, WorldEvents::kUnequipped);

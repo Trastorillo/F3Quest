@@ -339,6 +339,11 @@ bool GameWorld::tryTerminal(uint32_t id) {
 }
 
 void GameWorld::dropItem(uint32_t form, int count, float condition) {
+    if (visiting_) {  // aparece cuando lo ponga el amigo
+        const float at[3] = {player().pos[0] + 50 * std::sin(player().rot[2]), player().pos[1] + 50 * std::cos(player().rot[2]), player().pos[2]};
+        if (trade) trade->drop(form, count, condition, player().cell, at);
+        return;
+    }
     const uint32_t id = placeAtMe(kPlayer, form, 1);
     RefState* s = id ? ref(id) : nullptr;
     if (!s) return;
@@ -347,6 +352,7 @@ void GameWorld::dropItem(uint32_t form, int count, float condition) {
     s->pos[0] += 50 * std::sin(player().rot[2]);
     s->pos[1] += 50 * std::cos(player().rot[2]);
     view_.moveRef(id, s->pos, s->rot);
+    if (trade) trade->placed(id);
 }
 
 // ------------------------------------------------------------------ salud, ventajas y efectos

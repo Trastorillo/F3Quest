@@ -160,6 +160,21 @@ public:
     bool visiting() const { return visiting_; }
     bool visitingFriend() const override { return visiting_; }
     bool canVisit(std::string* why = nullptr) override;       // buen momento para irse
+    // Los objetos de la visita (friend_items.cpp). trade: quien lleva el trato con el otro
+    VisitTrade* trade = nullptr;
+    enum class Lend { kNothing, kLoose, kBox };
+    Lend lendKind(uint32_t id);                       // un objeto suelto, un contenedor o un muerto
+    bool lendable(uint32_t form);                     // puede cambiar de partida
+    bool mayLend(uint32_t id);                        // ese suelto, también por cuál es
+    bool boxLocked(uint32_t id);
+    std::vector<uint32_t> visitUsables();             // usables(), de visita
+    bool lying(uint32_t id, uint32_t& form, int& count, float& condition);  // qué hay ahí en el suelo
+    void liftUp(uint32_t id);
+    void putBack(uint32_t id, int count, float condition);
+    uint32_t putDown(uint32_t id, uint32_t form, int count, float condition, uint32_t cell, const float pos[3]);  // id: 0, uno nuevo
+    void openBox(uint32_t id);
+    // La partida propia con el personaje como está ahora, de visita: para guardarla y para volver
+    std::vector<uint8_t> carryHome(const std::vector<uint8_t>& home);
     bool canLend() const { return canSave() && !inCharGen_; }  // y para que entre otro en esta
     void visitMove(uint32_t space, const float pos[3], float yaw);  // detrás del amigo, a otro mundo o celda
     uint32_t loads() const { return loads_; }        // cuántas partidas se han empezado o cargado en este mundo
@@ -429,6 +444,9 @@ public:
     int terminalOf(uint32_t ref) override;
     void terminalDone(uint32_t ref, bool hacked) override;
     void dropItem(uint32_t form, int count, float condition) override;
+    bool takeFromFriend(uint32_t box, uint32_t form, int n) override;
+    bool leaveWithFriend(uint32_t form) override;
+    void movedInBox(uint32_t box, uint32_t form, int put, float condition) override;
 
     // WorldHost
     double call(const ScriptCall& c) override;
@@ -866,6 +884,7 @@ private:
     void onMap(uint32_t world, float pos[3]);           // de coordenadas del mundo a las de su mapa
     uint32_t zoneOf(const RefState& s);
     bool take(uint32_t id);
+    bool visitActivate(uint32_t id);
     bool tryLock(uint32_t id);
     bool loot(uint32_t id);
     void addHere(uint32_t id);

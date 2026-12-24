@@ -19,7 +19,13 @@ void HelpSignal::attach(CharacterSystem& cs) {
     cs.saves.travelTo = [this](uint32_t id) { travelTo(id); };
     cs.saves.together = [this] { return visit_.together(); };
     cs.saves.goBack = [this] { goBack(); };
+    net_.via(&relay_), visit_.via(&relay_);
+    if (relay_.available()) {
+        cs.saves.friendCode = [this] { return !relay_.hosting() ? "" : relay_.in() ? relay_.code() : std::string(help_text::kConnecting); };
+        cs.saves.enterCode = [this] { enterCode(); };
+    }
     visit_.tell = [this](FriendVisit::News n, const std::string& why) { news(n, why); };
+    visit_.items().tell = [this](const std::string& s) { say(s); };
 }
 
 bool HelpSignal::mine(GameWorld& w, f3net::Beacon& out) const {
@@ -34,14 +40,57 @@ void HelpSignal::toggle() {
     if (net_.raised()) {
         visit_.closeDoor();
         net_.lower();
+        if (relay_.hosting()) relay_.leave();
         say(help_text::kTakenBack);
         return;
     }
     f3net::Beacon b;
     if (!world_ || !mine(*world_, b)) return say(help_text::kNotYet);  // aún sin nombre (el nacimiento)
     const bool ok = net_.raise(b);
-    if (ok) visit_.openDoor(b.name);
+    if (ok) {
+        visit_.openDoor(b.name);
+        if (!relay_.hosting()) net_.forgetOnline(), relay_.host();
+    }
     say(ok ? help_text::kSent : help_text::kNoNetwork);
+}
+
+void HelpSignal::enterCode() {
+    if (!askCode) return;
+    if (!world_ || f3net::cleanName(world_->playerName()).empty()) return say(help_text::kNotYet);
+    askCode([this](const std::string& typed) { joinCode(typed); });
+}
+
+void HelpSignal::joinCode(const std::string& typed) {
+    if (visit_.together() || visit_.calling()) return say(help_text::kNotNow);
+    if (f3net::cleanCode(typed).empty()) return say(help_text::nobody(typed));
+    if (net_.raised()) toggle();  // quien va a ayudar no pide ayuda
+    net_.forgetOnline();
+    typed_ = f3net::cleanCode(typed);
+    if (relay_.join(typed_)) say(help_text::kCalling);
+}
+
+void HelpSignal::updateOnline(double now) {
+    relay_.log = log;
+    if (relay_.hosting() && !net_.raised() && !visit_.guestHere()) relay_.leave();
+    if (relay_.joined()) {  // mientras se siga su baliza, o se esté allí
+        const auto& f = net_.found();
+        if (!relay_.in() || net_.scanning() || visit_.busy() || std::any_of(f.begin(), f.end(), [](const Beacons::Found& o) { return o.at.relayed(); })) usedAt_ = now;
+        if (now - usedAt_ > 5) relay_.leave();
+    }
+    relay_.update(now);
+    for (const f3net::Relay::Event e : relay_.takeEvents()) {
+        using E = f3net::Relay::Event;
+        const bool host = relay_.hosting();
+        switch (e) {
+            case E::kIn:
+                if (host) say(help_text::code(relay_.code()));
+                else usedAt_ = now, net_.scan(now);
+                break;
+            case E::kNoServer: say(host ? help_text::kNoServer : help_text::kNoInternet); break;
+            case E::kNobody: say(help_text::nobody(typed_)); break;
+            case E::kFull: say(help_text::codeFull()); break;
+        }
+    }
 }
 
 void HelpSignal::travelTo(uint32_t id) {
@@ -106,10 +155,12 @@ void HelpSignal::update(double now, GameWorld* w, bool ready, const f3net::Pose*
     now_ = now;
     world_ = w;
     net_.log = visit_.log = log;
+    updateOnline(now);
     visit_.update(now, w, ready, mine_);
     f3net::Beacon b;
     if (w && net_.raised() && mine(*w, b)) net_.move(b);
     net_.update(now);
+    relay_.flush(now);
 
     if (!w) return;  // lo que haya pasado se dice cuando vuelva a haber partida
     std::vector<GameWorld::Friend> all;

@@ -1,130 +1,34 @@
 // Viajar a la partida de un amigo (world/friend_visit), sin gafas:
 //   red visita prueba <Data>            partidas de verdad en este PC, sin avisar a la red: viajar desde el mapa, verse, ir detrás
 //                                       del amigo, volver desde la pausa, y todo lo que puede ir mal
+//   red visita objetos <Data>           coger, dejar y repartirse objetos en la partida del amigo, y volver con lo que se lleve encima
 //   red visita quietos <Data> <celda>   con el combate de verdad: de visita nadie anda, pelea ni le hace daño al jugador
-#include "coop_player.h"
+#include <random>
+
+#include "coop_friends.h"
 #include "world/collision.h"
 #include "world/combat.h"
 #include "world/facegen.h"
 
-// Primero la condición y luego el texto, que suele ser lo último que se ha dicho
-#define CHECK(cond, what) do { const bool ok_ = (cond); check(ok_, what); } while (0)
-
 namespace {
-
-// Las caras son de todo el programa (FaceState): cada uno, con las suyas mientras le toca
-struct Friend : Player {
-    std::string faces;
-    f3net::Pose pose;
-    bool on = true, ready = true;
-    int besides = 0;
-    std::vector<uint8_t> home;   // la partida propia al irse
-    Friend(const EsmFile& e, const QuestDb& db, const std::string& who) : Player(e, db, who) {
-        cs.saves.save = [](const std::string&) {};  // que la línea exista
-        help.visit().leaving = [this](const std::vector<uint8_t>& mine) { home = mine; };
-        help.visit().beside = [this](const f3net::Pose& h) {
-            const float at[3] = {h.eye[0] + 90, h.eye[1], h.feetZ};
-            w->setPlayerPos(at, 0), ++besides;
-        };
-    }
-    template <class F>
-    auto as(F f) {
-        FaceState::get().load(faces);
-        struct Back { Friend& me; ~Back() { me.faces = FaceState::get().save(); } } back{*this};
-        return f();
-    }
-    void step(double now, float dt) {
-        if (!on) return;
-        as([&] {
-            tick(dt);
-            float at[3];
-            pose = {};
-            pose.place = w->playerSpace(at);
-            pose.eye[0] = at[0], pose.eye[1] = at[1], pose.eye[2] = at[2] + 120, pose.feetZ = at[2];
-            pose.onGround = true;
-            help.update(now, w.get(), ready, &pose);
-        });
-    }
-    std::vector<uint8_t> save() { return as([&] { return w->saveGame(); }); }
-    bool sees(const Friend& o) const {
-        f3net::Pose p;
-        return help.visit().friendPose(p) && std::hypot(p.eye[0] - o.pose.eye[0], p.eye[1] - o.pose.eye[1]) < 5;
-    }
-    uint32_t space() { float at[3]; return w->playerSpace(at); }
-    bool line(const std::string& text) {
-        cs.openPauseMenu();
-        bool any = false;
-        for (const MenuLine& l : cs.menus().screen().lines) any = any || l.text == text;
-        cs.closeMenu();
-        return any;
-    }
-    // Abrir el mapa del mundo y elegir esa línea
-    bool map(const std::string& row) {
-        CharacterMenus& m = cs.menus();
-        w->openPipBoy();
-        for (int i = 0; i < 4 && m.pipState().tab != PipState::kData; ++i) m.input(MenuInput::NextTab);
-        for (int i = 0; i < 6 && m.pipState().sub != PipState::kWorldMap; ++i) m.input(MenuInput::Right);
-        for (int i = 0; i < 90; ++i) {
-            const MenuScreen s = m.screen();
-            if (s.selected >= 0 && s.lines[size_t(s.selected)].text == row) return true;
-            m.input(MenuInput::Down);
-        }
-        cs.closeMenu();
-        return false;
-    }
-    std::string last() const { return told.empty() ? "" : told.back(); }
-};
 
 int test(const std::string& dir) {
     EsmFile esm;
     QuestDb db;
     std::string err;
     if (!loadGame(esm, dir, &err) || !db.load(esm, &err)) { std::printf("%s\n", err.c_str()); return 1; }
-    auto F = [&](const char* edid) {
-        const Record* r = esm.byEditorId(edid);
-        if (!r) std::printf("  no está %s\n", edid);
-        return r ? r->formId : 0u;
-    };
+    Table t(esm, db);
+    Friend &a = t.a, &b = t.b, &c = t.c;
+    double& now = t.now;
+    auto F = [&](const char* edid) { return t.form(edid); };
+    auto run = [&](double time) { t.run(time); };
+    auto until = [&](double time, const std::function<bool()>& f) { return t.until(time, f); };
+    auto away = [&] { return t.away(); };
+    auto offer = [&] { return t.offer(); };
+    auto travel = [&] { return t.travel(); };
+    if (!t.start()) return 1;
     const uint32_t megaton = F("MegatonWorld"), wasteland = F("Wasteland"), supply = F("MegatonCratersideSupply"), lookout = F("DLC4Pointlookout");
     const uint32_t caps = F("Caps001"), quest = F("MS11");
-    Friend a(esm, db, "Alice"), b(esm, db, "Bob"), c(esm, db, "Carol");
-    for (Friend* p : {&a, &b, &c}) {
-        if (!p->as([&] { return p->start(); })) { std::puts("no empieza la partida"); return 1; }
-        p->baptize();
-        p->cs.equipItem(P, F("PipBoy"), true, true);
-    }
-    const uint16_t pa = freePort();
-    auto config = [&](uint16_t port) {
-        Beacons::Config k;
-        k.port = port, k.address = "127.0.0.1:" + std::to_string(pa), k.broadcast = false, k.data = 77;
-        return k;
-    };
-    a.help.setup(config(pa), "0.9"), b.help.setup(config(0), "0.9"), c.help.setup(config(0), "0.9");
-    double now = 100;
-    auto run = [&](double time) {
-        for (double end = now + time; now < end; now += 0.05) {
-            a.step(now, 0.05f), b.step(now, 0.05f), c.step(now, 0.05f);
-            nap(1);
-        }
-    };
-    auto until = [&](double time, const std::function<bool()>& f) {
-        const double from = now;
-        while (now < from + time && !f()) run(0.05);
-        return f();
-    };
-    auto away = [&] { return b.help.visit().away(); };
-    auto offer = [&] {  // Alice pide ayuda y Bob la encuentra
-        if (!a.help.net().raised()) a.pause(help_text::kSend);
-        if (b.all().empty()) b.pause(help_text::kDetect);
-        return until(5, [&] { return !b.all().empty() && b.help.net().found()[0].beacon.door; });
-    };
-    auto travel = [&] {
-        const auto m = b.all();
-        if (m.empty() || !b.map(m[0].onMap ? help_text::mark(m[0].name) : help_text::elsewhere(m[0].name))) return false;
-        b.cs.menus().input(MenuInput::Accept), b.cs.menus().input(MenuInput::Accept);
-        return true;
-    };
-
     // Que se note de quién es cada mundo y cada personaje
     a.go(megaton);
     a.w->setQuestStage(quest, 10);
@@ -215,6 +119,8 @@ int test(const std::string& dir) {
         // Bob ha seguido 1 fotograma: se compara recién cargada
         b.as([&] { return b.w->loadGame(b.home, &err); });
         CHECK(!body(b.home).empty() && body(b.save()) == body(clean) && body(clean) == body(b.home) && body(before).size() == body(b.home).size(), "su partida es la misma, byte a byte");
+        d.as([&] { return d.w->loadGame(b.kept, &err); });
+        CHECK(b.kept != b.home && body(d.save()) == body(clean), "y con lo que llevaba puesto encima, que es lo mismo, también");
     }
     CHECK(b.cs.itemCount(P, caps) == bobCaps && b.w->quests().getStage(quest) == stageB && !b.w->isDead(dead) && b.w->canSave() && b.w->fightingEnabled(), "con lo suyo, y todo otra vez en marcha");
     run(1);
@@ -314,6 +220,289 @@ int test(const std::string& dir) {
     return failures ? 1 : 0;
 }
 
+int items(const std::string& dir) {
+    EsmFile esm;
+    QuestDb db;
+    std::string err;
+    if (!loadGame(esm, dir, &err) || !db.load(esm, &err)) { std::printf("%s\n", err.c_str()); return 1; }
+    Table t(esm, db);
+    Friend &a = t.a, &b = t.b;
+    if (!t.start()) return 1;
+    const uint32_t supply = t.form("MegatonCratersideSupply"), caps = t.form("Caps001"), stim = t.form("Stimpak"), pistol = t.form("Weap10mmPistol"),
+                   cola = t.form("NukaCola"), quest = t.form("MS11");
+    uint32_t key = 0;
+    for (const Record& r : esm.records())
+        if (!key && r.type == fourcc("KEYM")) key = r.formId;
+    auto has = [&](Friend& p, uint32_t form, uint32_t who = P) { return p.cs.itemCount(who, form); };
+    auto karma = [&](Friend& p) { return p.cs.getAV(P, av::Karma); };
+    auto lies = [&](Friend& p, uint32_t ref) { uint32_t f; int n; float c; return p.w->lying(ref, f, n, c); };
+    auto on = [&](Friend& p, uint32_t form) {  // cuántos hay de eso por el suelo
+        int all = 0;
+        for (uint32_t id : p.w->visitUsables()) { uint32_t f; int n; float c; if (p.w->lying(id, f, n, c) && f == form) all += n; }
+        return all;
+    };
+    auto row = [&](Friend& p, const std::string& start) {  // elegir una línea del contenedor abierto
+        CharacterMenus& m = p.cs.menus();
+        for (int i = 0; i < 60; ++i) m.input(MenuInput::Up);
+        for (int i = 0; i < 60; ++i) {
+            const MenuScreen s = m.screen();
+            if (s.selected >= 0 && s.lines[size_t(s.selected)].text.rfind(start, 0) == 0) return true;
+            m.input(MenuInput::Down);
+        }
+        return false;
+    };
+    auto name = [&](uint32_t form) { return a.cs.formName(form); };
+
+    a.cs.addItem(P, caps, 55, true), b.cs.addItem(P, caps, 700, true), b.cs.addItem(P, stim, 5, true);
+    b.cs.addItem(P, pistol, 1, true), b.cs.setItemCondition(P, pistol, 0.31f), b.cs.equipItem(P, pistol, false, true);
+    b.w->setQuestStage(quest, 10);
+    const int stage = b.w->quests().getStage(quest);
+    a.go(supply), b.go(supply);
+    t.run(0.5);
+    CHECK(t.offer() && t.travel() && t.until(5, [&] { return t.away(); }), "Bob llega a la partida de Alice");
+    CHECK(has(b, caps) == a.cs.itemCount(P, caps) + 645 && has(b, stim) >= 5 && b.cs.isEquipped(P, pistol), "con lo que llevaba encima, y su pistola en la mano");
+    t.run(1);
+
+    std::puts("Coger cosas del suelo");
+    std::vector<uint32_t> loose, boxes;
+    for (uint32_t id : b.w->visitUsables()) {
+        if (b.w->mayLend(id)) loose.push_back(id);
+        else if (b.w->lendKind(id) == GameWorld::Lend::kBox && !b.w->boxLocked(id) && !b.w->isActor(id)) boxes.push_back(id);
+    }
+    std::printf("     en la tienda: %zu objetos y %zu contenedores\n", loose.size(), boxes.size());
+    if (!check(loose.size() > 6 && !boxes.empty(), "hay de todo")) return 1;
+    {
+        const uint32_t ref = loose[0], form = b.w->refBase(ref);
+        const int hers = has(a, form), his = has(b, form);
+        const double k = karma(b);
+        b.cs.takeNotices();
+        const bool did = b.w->activate(ref);
+        CHECK(did && has(b, form) == his, "Bob coge " + name(form) + ": lo pide, y aún no lo tiene");
+        CHECK(t.until(1, [&] { return has(b, form) > his; }) && !lies(a, ref) && !lies(b, ref) && has(a, form) == hers, "lo tiene, y ha desaparecido para los dos");
+        const auto said = b.cs.takeNotices();
+        CHECK(!said.empty() && said[0].find("added") != std::string::npos, said.empty() ? "sin aviso" : said[0]);
+        CHECK(!b.cs.crimeOwnerOf(ref) || karma(b) < k, "era de la tienda: robar quita karma (" + std::to_string(int(karma(b) - k)) + ")");
+        Friend d(esm, db, "Dan");
+        const auto save = a.save();
+        d.as([&] { return d.w->loadGame(save, &err); });
+        CHECK(!lies(d, ref) && lies(d, loose[1]), "tampoco está en la partida que guarde Alice");
+    }
+    {
+        const uint32_t ref = loose[1], form = b.w->refBase(ref);
+        const int hers = has(a, form), his = has(b, form);
+        b.w->activate(ref), a.w->activate(ref);  // los dos a la vez
+        t.run(1);
+        CHECK(has(a, form) > hers && has(b, form) == his && !lies(b, ref), "los dos quieren el mismo: solo lo tiene Alice");
+        a.w->activate(loose[2]);
+        CHECK(t.until(1, [&] { return !lies(b, loose[2]); }), "lo que coge Alice desaparece para Bob");
+    }
+    {
+        a.w->dropItem(key, 1, 1);
+        CHECK(t.until(1, [&] { return on(b, key) == 1; }), "lo que suelta Alice le aparece a Bob: " + name(key));
+        uint32_t ref = 0;
+        for (uint32_t id : b.w->visitUsables())
+            if (b.w->refBase(id) == key) ref = id;
+        b.told.clear();
+        b.w->activate(ref);
+        t.run(0.5);
+        CHECK(!has(b, key) && lies(a, ref) && b.said(help_text::kStays), "pero una llave no se la lleva: " + b.last());
+    }
+
+    std::puts("Contenedores");
+    const uint32_t box = boxes[0];
+    CharacterMenus& m = b.cs.menus();
+    a.cs.addItem(box, stim, 3, true), a.cs.addItem(box, cola, 2, true), a.cs.addItem(box, key, 1, true);
+    b.w->activate(box);
+    CHECK(t.until(1, [&] { return m.container() == box; }) && b.cs.itemsOf(box) == a.cs.itemsOf(box) && has(b, cola, box) == has(a, cola, box), "Bob lo abre y ve lo que hay ahora (" + std::to_string(a.cs.itemsOf(box).size()) + " cosas)");
+    {
+        const int n = has(b, cola), there = has(a, cola, box);
+        CHECK(row(b, name(cola)), "elige " + name(cola));
+        m.input(MenuInput::Accept), m.input(MenuInput::Accept);  // dos veces seguidas
+        CHECK(t.until(1, [&] { return has(b, cola) == n + there; }) && !has(a, cola, box) && !has(b, cola, box), "y se lo lleva, una sola vez");
+        a.cs.transfer(box, stim, -1, true);
+        CHECK(t.until(1, [&] { return !has(b, stim, box); }) && m.container() == box, "Alice saca algo: a Bob se le quita de la lista, con el menú abierto");
+        const int mine = has(b, caps);
+        m.input(MenuInput::Right);
+        CHECK(row(b, name(caps)), "en YOUR ITEMS, sus chapas");
+        m.input(MenuInput::Accept);
+        CHECK(!has(b, caps) && t.until(1, [&] { return has(a, caps, box) >= mine; }), "las deja, y Alice las encuentra dentro");
+        a.cs.transfer(box, caps, 100, true);
+        t.run(0.3);
+        const int all = has(b, caps) + has(a, caps, box);
+        m.input(MenuInput::Left);
+        b.told.clear();
+        CHECK(row(b, "TAKE ALL") || row(b, "STEAL ALL"), "todo de una vez");
+        m.input(MenuInput::Accept);
+        t.run(1);
+        CHECK(all >= mine - 100 && has(b, caps) == all && a.cs.itemsOf(box) == std::vector<uint32_t>{key} && b.said(help_text::kStays) && std::count(b.told.begin(), b.told.end(), std::string(help_text::kStays)) == 1, "se lo lleva todo menos la llave: " + b.last());
+        b.cs.closeMenu();
+        t.run(0.2);
+    }
+    {
+        uint32_t dead = 0;
+        for (uint32_t id : a.w->actorsInPlayerCell())
+            if (!dead && a.w->enabled(id) && !a.w->isEssential(id)) dead = id;
+        if (dead) {
+            a.cs.addItem(dead, stim, 2, true);
+            CHECK(b.w->lendKind(dead) == GameWorld::Lend::kNothing, "a alguien vivo no se le registra");
+            const int n = has(b, stim);
+            a.w->combatHooks().kill(dead, P), b.w->combatHooks().kill(dead, P);
+            b.w->activate(dead);
+            t.until(1, [&] { return m.container() == dead; });
+            const bool found = row(b, name(stim));
+            m.input(MenuInput::Accept);
+            CHECK(found && t.until(1, [&] { return has(b, stim) == n + 2; }) && !has(a, stim, dead), "a un muerto, sí");
+            b.cs.closeMenu();
+        }
+        ScriptCall lock;
+        lock.op = 0x1072, lock.target = box, lock.explicitTarget = true;
+        ScriptArg level;
+        level.kind = ScriptArg::kNumber, level.num = 50;
+        lock.args.push_back(level);
+        a.w->call(lock);
+        b.told.clear();
+        b.w->activate(box);
+        t.run(0.5);
+        CHECK(a.w->boxLocked(box) && !m.container() && b.said("Locked"), "si está cerrado con llave, no se abre: " + b.last());
+    }
+
+    std::puts("Soltar y gastar");
+    {
+        const int n = has(b, stim), life = has(a, pistol), lying = on(a, pistol);
+        CHECK(b.cs.useItem(stim) && has(b, stim) == n - 1, "un estimulante gastado en la visita");
+        b.cs.dropItem(pistol, 1);
+        CHECK(!has(b, pistol) && t.until(1, [&] { return on(a, pistol) == lying + 1 && on(b, pistol) == lying + 1; }), "Bob suelta su pistola: la ven los dos");
+        uint32_t ref = 0;
+        for (uint32_t id : a.w->visitUsables())
+            if (a.w->refBase(id) == pistol && id >= 0xFF000000) ref = id;
+        a.w->activate(ref);
+        t.run(0.5);
+        CHECK(has(a, pistol) == life + 1 && on(b, pistol) == lying && std::fabs(a.cs.itemCondition(P, pistol) - 0.31f) < (life ? 1 : 0.01f), "y Alice la coge, tan gastada como estaba (" + std::to_string(life) + " -> " + std::to_string(has(a, pistol)) + ", " + std::to_string(a.cs.itemCondition(P, pistol)) + ")");
+        b.told.clear();
+        b.cs.addItem(P, key, 1, true);
+        CHECK(!b.cs.dropItem(key, 1) && has(b, key) == 1 && b.said(help_text::kNotHere), "su llave no la puede dejar: " + b.last());
+        b.cs.removeItem(P, key, 1, true);
+    }
+
+    std::puts("Volver");
+    t.run(3);
+    const std::vector<uint32_t> bag = b.cs.itemsOf(P);
+    auto same = [&](Friend& p) {
+        for (uint32_t f : bag)
+            if (has(p, f) != has(b, f) || p.cs.isEquipped(P, f) != b.cs.isEquipped(P, f)) return false;
+        return p.cs.itemsOf(P) == bag;
+    };
+    {
+        Friend d(esm, db, "Dan");
+        d.as([&] { return d.w->loadGame(b.kept, &err); });
+        CHECK(same(d) && !d.w->visiting() && d.w->quests().getStage(quest) == stage, "si se cierra la app en plena visita, su partida ya tiene lo que lleva encima");
+        std::vector<int> counts;
+        for (uint32_t f : bag) counts.push_back(has(b, f));
+        const double k = karma(b);
+        b.pause(help_text::kBack);
+        CHECK(t.until(3, [&] { return !t.away(); }), "BACK TO MY OWN BUSINESS");
+        bool ok = b.cs.itemsOf(P) == bag;
+        for (size_t i = 0; i < bag.size() && ok; ++i) ok = has(b, bag[i]) == counts[i];
+        CHECK(ok && karma(b) == k && b.w->quests().getStage(quest) == stage && lies(b, loose[0]), "con todo lo que llevaba, y su tienda como estaba");
+        d.as([&] { return d.w->loadGame(b.kept, &err); });
+        CHECK(same(d), "y ya guardado");
+        // Lo demás de su partida, igual
+        std::vector<SaveSection> was, is;
+        d.as([&] { return d.w->loadGame(b.home, &err); });
+        const auto s1 = d.save();
+        d.as([&] { return d.w->loadGame(b.kept, &err); });
+        const auto s2 = d.save();
+        bool rest = unpackSave(s1, was) && unpackSave(s2, is) && was.size() == is.size();
+        for (size_t i = 0; rest && i < was.size(); ++i)
+            if (const std::string tag = fourccStr(was[i].tag); tag != "HEAD" && tag != "CHAR") rest = was[i].size == is[i].size && !std::memcmp(was[i].data, is[i].data, was[i].size);
+        CHECK(rest, "y lo que no es el personaje, byte a byte");
+    }
+
+    std::puts("Cortes");
+    t.run(1.5);
+    auto visit = [&] { return (a.help.net().raised() || t.until(20, [&] { return b.all().empty() && !b.help.net().scanning(); })) && t.offer() && t.travel() && t.until(5, [&] { return t.away(); }) && (t.run(1), true); };
+    CHECK(visit(), "otra visita");
+    {
+        const uint32_t ref = loose[3], form = b.w->refBase(ref);
+        const int his = has(b, form);
+        b.w->activate(ref);
+        for (int i = 0; i < 2; ++i) b.step(t.now += 0.05, 0.05f), nap(2);  // lo pide, y se le va la wifi
+        b.on = false;
+        CHECK(t.until(1, [&] { return !lies(a, ref); }), "Alice se lo da, pero Bob ya no está");
+        CHECK(t.until(14, [&] { return !a.help.visit().together(); }) && t.until(1, [&] { return lies(a, ref); }), "y cuando se le da por perdido, vuelve a su sitio");
+        b.on = true;
+        CHECK(t.until(12, [&] { return !t.away(); }) && has(b, form) == his, "Bob vuelve a su partida sin ello");
+    }
+    t.run(1);
+    CHECK(visit(), "y otra");
+    {
+        const int n = has(b, caps);
+        a.on = false;
+        b.cs.dropItem(caps, 40);
+        CHECK(has(b, caps) == n - 40, "Bob suelta 40 chapas y Alice no lo oye");
+        CHECK(t.until(14, [&] { return !t.away(); }) && has(b, caps) == n, "al volver las tiene otra vez");
+        a.on = true;
+        t.run(2);
+        CHECK(!on(a, caps), "y en la de Alice no están");
+    }
+    CHECK(visit(), "la última");
+    {
+        const uint32_t ref = loose[4], form = b.w->refBase(ref);
+        const int his = has(b, form);
+        b.w->activate(ref);
+        t.until(1, [&] { return has(b, form) > his; });
+        const int now = has(b, form);
+        a.pause(help_text::kBack);
+        CHECK(now > his && t.until(3, [&] { return !t.away(); }) && has(b, form) == now && !lies(a, ref), "la termina Alice: Bob se lleva lo cogido (" + name(form) + ", " + std::to_string(his) + " -> " + std::to_string(now) + " -> " + std::to_string(has(b, form)) + ")");
+    }
+
+    std::puts("Que nada se pierda ni se duplique");
+    t.run(1.5);
+    CHECK(visit(), "otra vez dentro: " + b.last() + " / " + a.last());
+    {
+        const uint32_t chest = boxes.size() > 1 ? boxes[1] : box;
+        std::mt19937 rng(7);
+        auto pick = [&](size_t n) { return size_t(rng() % n); };
+        const std::vector<uint32_t> what{caps, stim, cola};
+        a.cs.addItem(chest, caps, 300, true), a.cs.addItem(chest, stim, 20, true), a.cs.addItem(P, cola, 10, true);
+        t.run(0.3);
+        auto total = [&](uint32_t f) { return has(a, f) + has(a, f, chest) + on(a, f) + has(b, f); };
+        std::vector<int> before;
+        for (uint32_t f : what) before.push_back(total(f));
+        int moved = 0;
+        for (int i = 0; i < 400; ++i) {
+            Friend& p = rng() % 2 ? a : b;
+            const uint32_t f = what[pick(what.size())];
+            const int n = 1 + int(rng() % 5), had = has(b, f);
+            if (&p == &b && rng() % 8 == 0) b.w->activate(chest);
+            switch (rng() % 4) {
+                case 0: p.cs.transfer(chest, f, n, true); break;
+                case 1: p.cs.transfer(chest, f, n, false); break;
+                case 2: p.cs.dropItem(f, n); break;
+                case 3:
+                    for (uint32_t id : p.w->visitUsables())
+                        if (p.w->refBase(id) == f) { p.w->activate(id); break; }
+            }
+            if (i % 60 == 30) a.on = false;
+            if (i % 60 == 45) a.on = true;
+            t.run(rng() % 3 ? 0.05 : 0.2);
+            if (b.cs.menus().container() && rng() % 3 == 0) b.cs.closeMenu();
+            moved += had != has(b, f);
+        }
+        a.on = true;
+        b.cs.closeMenu();
+        t.run(3);
+        bool ok = t.away();
+        for (size_t i = 0; i < what.size(); ++i) ok = ok && total(what[i]) == before[i];
+        CHECK(ok && moved > 60, "400 cosas al azar entre los dos, con cortes: salen las cuentas (" + std::to_string(moved) + " cambios en lo de Bob)");
+        ok = b.cs.itemsOf(chest).size() == a.cs.itemsOf(chest).size() && on(a, caps) == on(b, caps) && on(a, stim) == on(b, stim) && on(a, cola) == on(b, cola);
+        CHECK(ok, "y los dos ven lo mismo en el suelo");
+    }
+    for (Friend* p : {&a, &b, &t.c}) p->help.close();
+    std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
+    return failures ? 1 : 0;
+}
+
 int still(const std::string& dir, const std::string& cell) {
     EsmFile esm;
     GameData gd;
@@ -392,6 +581,7 @@ int still(const std::string& dir, const std::string& cell) {
 int visitaCommand(int argc, char** argv) {
     const std::string mode = argc > 3 ? argv[3] : "";
     if (mode == "prueba" && argc > 4) return test(argv[4]);
+    if (mode == "objetos" && argc > 4) return items(argv[4]);
     if (mode == "quietos" && argc > 5) return still(argv[4], argv[5]);
     return 2;
 }

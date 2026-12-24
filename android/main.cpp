@@ -74,6 +74,7 @@
 #include "game_vr.h"
 #include "pipboy.h"
 #include "race_menu.h"
+#include "relay_android.h"
 #include "remote_player.h"
 #include "world/friend_body.h"
 #include "world/help_signal.h"
@@ -3131,12 +3132,16 @@ void initHelp(App& app) {
     c.data = dataPrint(*app.esm);
     c.address = javaString(app, "getCoopAddress");
     app.help.setup(c, F3_VERSION);
+    if (*F3_RELAY) app.help.online(makeRelayPipe(app.env, app.android->activity->clazz), F3_RELAY, f3net::makeDatagrams());
+    app.help.askCode = [&app](std::function<void(const std::string&)> done) {
+        app.game.askCode([done](const std::string& code) { if (!code.empty()) done(code); });
+    };
     app.help.attach(*app.character);
     app.help.log = [](const std::string& s) { LOGI("%s", s.c_str()); };
     app.help.tell = [&app](const std::string& s) { app.game.notify(s); };
     app.help.changed = [&app] { if (app.character) app.character->menus().friendsChanged(); };
     f3::FriendVisit& v = app.help.visit();
-    v.leaving = [&app](const std::vector<uint8_t>&) { app.game.saveAlone(); };
+    v.keep = [&app](const std::vector<uint8_t>& mine) { app.game.saveAlone(mine); };
     v.loaded = [&app] { app.game.worldChanged(); };
     v.beside = [&app](const f3net::Pose& host) { goBeside(app, host); };
 }
@@ -3233,6 +3238,7 @@ void initSystems(App& app) {
         app.character->playerDied();  // fundido y menú para cargar una partida (character.h)
     };
     app.character->holdWorld = [&app](const std::function<bool(std::function<void()>)>& open) {
+        if (app.game.typing()) return true;  // delante está el teclado del código: ni la pausa encima
         f3::GameWorld* w = app.game.world();
         return w && w->holdMenu(open);
     };

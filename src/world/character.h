@@ -58,6 +58,7 @@ public:
     void removeItem(uint32_t ref, uint32_t item, int count, bool silent) override;
     void removeAllItems(uint32_t ref, uint32_t dest) override;
     int itemCount(uint32_t ref, uint32_t item) override;  // item puede ser una lista FLST
+    bool canLend(uint32_t item) override;
     void equipItem(uint32_t ref, uint32_t item, bool noUnequip, bool silent) override;
     void unequipItem(uint32_t ref, uint32_t item, bool silent) override;
     bool isEquipped(uint32_t ref, uint32_t item) override;
@@ -96,6 +97,7 @@ public:
     void save(SaveWriter& w) override;  // src/world/savegame.cpp
     bool load(SaveReader& r) override;
     bool loadVisit(SaveReader& theirs, SaveReader& mine) override;
+    bool loadBack(SaveReader& home, SaveReader& visit) override;
 
     // ---- MenuHooks: kSpecialBook (arg: puntos en total; 0 = los de SetSPECIALPoints o 40), kTagSkills (arg:
     // cuántas; 0 = las de SetTagSkills o 3), kPipboy. kName: false (sigue el cartel del mundo).
@@ -131,6 +133,9 @@ public:
         // Baliza de ayuda del cooperativo (help_signal.h): si está puesta, ponerla o quitarla, y buscar las de los amigos
         std::function<bool()> beaconOn, searching;
         std::function<void()> toggleBeacon, detectBeacons;
+        // Por internet (si no, vacías): el código de la baliza propia, y escribir el de un amigo
+        std::function<std::string()> friendCode;
+        std::function<void()> enterCode;
         // Viajar a la partida del amigo (WorldServices::FriendMark::id), si se está con él, y volver cada uno a la suya
         std::function<void(uint32_t id)> travelTo;
         std::function<bool()> together;
@@ -158,6 +163,7 @@ public:
     // ---- Delitos y sigilo (src/world/character_crime.cpp)
     enum class Crime { Steal, Pickpocket, Trespass, Murder, Cannibal, Assault };
     void takingItem(uint32_t ref) override;
+    void tookFromFriend(uint32_t ref) override;
     void actorKilled(uint32_t ref, uint32_t killer) override;
     void actorAssaulted(uint32_t ref) override;
     bool factionAngry(uint32_t faction) override { return crime_.angry.count(faction) != 0; }

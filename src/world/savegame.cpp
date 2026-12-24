@@ -20,7 +20,7 @@ namespace {
 
 constexpr uint32_t kMagic = fourcc("F3QS");
 constexpr uint32_t kHead = fourcc("HEAD"), kSpwn = fourcc("SPWN"), kQust = fourcc("QUST"), kWrld = fourcc("WRLD"), kChar = fourcc("CHAR"),
-                   kCmbt = fourcc("CMBT"), kFace = fourcc("FACE");
+                   kCmbt = fourcc("CMBT"), kFace = fourcc("FACE"), kBack = fourcc("BACK");  // BACK: el personaje tras una visita (carryHome)
 
 uint32_t crc32(const uint8_t* p, size_t n) {
     static const std::vector<uint32_t> table = [] {
@@ -408,6 +408,34 @@ bool CharacterSystem::loadVisit(SaveReader& theirs, SaveReader& mine) {
     return true;
 }
 
+bool CharacterSystem::loadBack(SaveReader& home, SaveReader& visit) {
+    if (!load(home)) return false;
+    // Lo que hacía efecto sobre los de su partida sigue; lo del jugador, como en la visita
+    auto mine = [](const auto& e) { return e.ref == kPlayerRef; };
+    auto others = [&](auto list) {
+        list.erase(std::remove_if(list.begin(), list.end(), mine), list.end());
+        return list;
+    };
+    const auto temps = others(temps_);
+    const auto active = others(active_);
+    std::map<uint32_t, Actor> all;
+    for (auto& [id, a] : actors_)
+        if (id != kPlayerRef) all[id] = std::move(a);
+    if (!load(visit)) return false;
+    auto notMine = [&](const auto& e) { return !mine(e); };
+    temps_.erase(std::remove_if(temps_.begin(), temps_.end(), notMine), temps_.end());
+    active_.erase(std::remove_if(active_.begin(), active_.end(), notMine), active_.end());
+    Actor me = std::move(actors_[kPlayerRef]);
+    actors_.clear();
+    for (auto& [id, a] : all) actors_[id] = std::move(a);
+    actors_[kPlayerRef] = std::move(me);
+    temps_.insert(temps_.end(), temps.begin(), temps.end());
+    active_.insert(active_.end(), active.begin(), active.end());
+    dirtyMagic_.clear();
+    for (const auto& [id, a] : actors_) dirtyMagic_.insert(id);
+    return true;
+}
+
 // ------------------------------------------------------------------ combate
 
 void CombatHooks::save(SaveWriter& w) { io(w, fighting_, fightTime_, dead_); }
@@ -763,7 +791,15 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         else if (s.tag == fourcc("LSCR")) io(r, placeScreensOnly_);
         else if (s.tag == fourcc("SEAT")) persistSeats(r);
         else if (s.tag == fourcc("PAUS")) persistPaused(r);
-        else if (s.tag == kChar) hooks_.actors->load(r);
+        else if (s.tag == kChar) {
+            const auto back = std::find_if(secs.begin(), secs.end(), [](const SaveSection& x) { return x.tag == kBack; });
+            if (back == secs.end()) hooks_.actors->load(r);
+            else {
+                SaveReader mine(back->data, back->size);
+                mine.version = back->version;
+                if (!hooks_.actors->loadBack(r, mine)) r.fail();
+            }
+        }
         else if (s.tag == kCmbt) hooks_.combat->load(r);
         else if (s.tag == kFace) {
             std::string t;
@@ -834,6 +870,18 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     return true;
 }
 
+std::vector<uint8_t> GameWorld::carryHome(const std::vector<uint8_t>& home) {
+    std::vector<SaveSection> own;
+    std::vector<std::pair<uint32_t, std::vector<uint8_t>>> secs;
+    if (!unpackSave(home, own)) return home;
+    for (const SaveSection& s : own)
+        if (s.tag != kBack) secs.push_back({s.tag, {s.data, s.data + s.size}});
+    SaveWriter w;
+    hooks_.actors->save(w);
+    secs.push_back({kBack, std::move(w.out)});
+    return packSave(secs);
+}
+
 bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<uint8_t>& theirs, std::string* error) {
     std::vector<SaveSection> own, his;
     SaveHeader head;
@@ -890,6 +938,7 @@ bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<ui
     view_.sit(QuestRuntime::kPlayerRef, SitPhase::kNone, {});
     controls_ = pipBoyControls_ = true;
     visiting_ = true;
+    nextPlaced_ |= 0x00800000;  // los números que use el amigo para lo que aparezca en su partida, libres también aquí
     rt_.setFrozen(true);
     hooks_.combat->setFrozen(true);
     view_.playerScale(scale_, toddler_);

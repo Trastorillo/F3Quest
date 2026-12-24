@@ -35,6 +35,7 @@ class CrimeListener {
 public:
     virtual ~CrimeListener() = default;
     virtual void takingItem(uint32_t ref) = 0;                    // el jugador va a coger un objeto suelto
+    virtual void tookFromFriend(uint32_t ref) { (void)ref; }      // de visita: algo suelto, o de ese contenedor
     virtual void actorKilled(uint32_t ref, uint32_t killer) = 0;
     // El jugador ha pegado a alguien (el combate, por GameWorld::actorHit): si no era hostil, es agresión
     virtual void actorAssaulted(uint32_t ref) { (void)ref; }

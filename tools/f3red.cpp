@@ -25,7 +25,9 @@
 #include "data/dds.h"
 #include "data/game_files.h"
 #include "net/follow.h"
+#include "net/deal.h"
 #include "net/link.h"
+#include "net/seal.h"
 #include "preview.h"
 #include "world/actor.h"
 #include "world/cell.h"
@@ -38,6 +40,7 @@ using namespace f3net;
 bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);
 int balizaCommand(int argc, char** argv);
 int visitaCommand(int argc, char** argv);
+int internetCommand(int argc, char** argv);
 
 namespace {
 
@@ -340,6 +343,45 @@ void testLinks() {
     check(until(1, [&] { return host2.link.state() == State::kSearching; }, {&host2}), "al salir, se despide");
 }
 
+// Los ejemplos de la norma (RFC 8439, 2.8.2), y que no cuele nada cambiado
+void testSeal() {
+    std::puts("Cifrado");
+    auto hex = [](const std::string& s) {
+        std::vector<uint8_t> v;
+        for (size_t i = 0; i + 1 < s.size(); i += 2) v.push_back(uint8_t(std::stoi(s.substr(i, 2), nullptr, 16)));
+        return v;
+    };
+    Key key{};
+    for (size_t i = 0; i < 32; ++i) key[i] = uint8_t(0x80 + i);
+    const Nonce nonce = {7, 0, 0, 0, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47};
+    const std::vector<uint8_t> head = hex("50515253c0c1c2c3c4c5c6c7");
+    const std::string text = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+    const std::vector<uint8_t> plain(text.begin(), text.end());
+    const std::vector<uint8_t> want = hex(
+        "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b36"
+        "92ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691");
+    std::vector<uint8_t> got = seal(key, nonce, head, plain), back;
+    check(got == want, "igual que el ejemplo de la norma");
+    check(unseal(key, nonce, head, got.data(), got.size(), back) && back == plain, "y se descifra");
+    bool no = true;
+    for (size_t i = 0; i < got.size(); ++i) got[i] ^= 1, no = no && !unseal(key, nonce, head, got.data(), got.size(), back), got[i] ^= 1;
+    std::vector<uint8_t> head2 = head;
+    head2[0] ^= 1;
+    Key other = key;
+    other[31] ^= 1;
+    no = no && !unseal(key, nonce, head2, got.data(), got.size(), back) && !unseal(other, nonce, head, got.data(), got.size(), back) && !unseal(key, nonce, head, got.data(), 15, back);
+    check(no, "con un bit cambiado en cualquier sitio, no vale");
+    std::mt19937 rng(3);
+    bool all = true;
+    for (size_t n = 0; n < 1300; ++n) {
+        std::vector<uint8_t> p(n);
+        for (uint8_t& b : p) b = uint8_t(n % 3 ? rng() : 255);
+        const auto s = seal(key, nonce, {}, p);
+        all = all && unseal(key, nonce, {}, s.data(), s.size(), back) && back == p;
+    }
+    check(all, "de 0 a 1.300 bytes, va y vuelve");
+}
+
 void testRefusals() {
     std::puts("Los que no se unen");
     using State = Link::State;
@@ -413,12 +455,19 @@ void testWorld() {
         guest.askWorld();
         bool waited = false, early = false;
         double given = 0, done = 0, now = 100;
-        for (; now < 130 && !done; now += 0.014) {  // a 72 vueltas por segundo
+        // Y a la vez, recados en los dos sentidos: 300 de cada uno
+        std::vector<uint8_t> heard[2];
+        int told = 0;
+        auto all = [&] { return heard[0].size() >= 300 && heard[1].size() >= 300 && host.allHeard() && guest.allHeard(); };
+        for (; now < 130 && !(done && all()); now += 0.014) {  // a 72 vueltas por segundo
             host.update(now, nullptr), guest.update(now, nullptr);
+            for (; host.friendId() && guest.friendId() && told < 300 && told < (now - 100) * 60; ++told) host.post({uint8_t(told)}), guest.post({uint8_t(told + 1)});
+            for (const auto& m : guest.takeMail()) heard[0].push_back(m[0]);
+            for (const auto& m : host.takeMail()) heard[1].push_back(uint8_t(m[0] - 1));
             waited = waited || guest.toldToWait();
             early = early || (!given && guest.worldProgress() > 0);
             if (!given && waited && now > 101.5 && host.worldAsked()) given = now, host.giveWorld(world);
-            if (guest.takeWorld(got)) done = now;
+            if (!done && guest.takeWorld(got)) done = now;
             for (Udp* s : {&in, &out}) {
                 uint8_t buf[kMaxPacket + 1];
                 size_t n = 0;
@@ -443,6 +492,27 @@ void testWorld() {
         std::snprintf(line, sizeof line, "perdiendo el %.0f %%: 300 kB enteros en %.1f s", loss * 100, done - given);
         check(done && got == world && waited && !early && done - given < 12 && guest.friendName() == "Alice" && host.friendName() == "Bob", line);
         check(!host.worldAsked() && !guest.takeWorld(got), "se da una vez");
+        bool order = heard[0].size() == 300 && heard[0] == heard[1];
+        for (size_t i = 0; order && i < 300; ++i) order = heard[0][i] == uint8_t(i);
+        check(order, "y 300 recados de cada uno, una vez y en orden");
+        host.post({1, 2, 3});
+        host.update(now, nullptr);
+        host.close();
+        check(host.takeUnheard() == std::vector<std::vector<uint8_t>>{{1, 2, 3}} && host.takeUnheard().empty(), "al irse, sabe cuál se quedó sin llegar");
+    }
+    {
+        Deal d;
+        d.what = Deal::What::kInside, d.ref = 0x1234, d.more = true;
+        for (size_t i = 0; i < kMaxDealItems; ++i) d.items.push_back({uint32_t(i + 1), int(i) + 5, 0.5f});
+        const auto whole = packDeal(d);
+        Deal back, bad;
+        check(whole.size() <= kPiece && unpackDeal(whole, back) && back.items.size() == kMaxDealItems && back.items[7].count == 12 && back.more && back.ref == 0x1234, "un contenedor con " + std::to_string(kMaxDealItems) + " cosas cabe en un recado");
+        bool no = true;
+        for (size_t n = 0; n < whole.size(); ++n) no = no && !unpackDeal({whole.begin(), whole.begin() + long(n)}, bad);
+        Deal none = d, many = d;
+        none.what = Deal::What::kTake, none.items.clear();
+        many.items.assign(1, {5, kMaxGoods + 1, 1});
+        check(no && !unpackDeal(packDeal(none), bad) && !unpackDeal(packDeal(many), bad), "cortado, sin decir qué, o con una cantidad imposible, no vale");
     }
     // Lo que no puede ser, se tira
     const std::vector<uint8_t> bytes(kPiece, 7);
@@ -752,6 +822,7 @@ int redCommand(int argc, char** argv) {
     }
     if (mode == "baliza") return balizaCommand(argc, argv);
     if (mode == "visita") return visitaCommand(argc, argv);
+    if (mode == "internet") return internetCommand(argc, argv);
     if (mode == "foto" && argc > 4) return photos(argv[3], argv[4]);
     if (mode == "hueco" && argc > 4) return room(argv[3], argc - 4, argv + 4);
     if (mode == "coste" && argc > 3) return cost(argv[3]);
@@ -760,6 +831,7 @@ int redCommand(int argc, char** argv) {
     std::puts("Movimiento");
     for (const Wifi& n : {Wifi{"wifi buena", 0.004, 0.01, 0, 0}, Wifi{"wifi regular", 0.01, 0.06, 0.03, 0.02}, Wifi{"wifi mala", 0.02, 0.12, 0.15, 0.05}}) testMotion(n);
     testLinks();
+    testSeal();
     testRefusals();
     testWorld();
     std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);

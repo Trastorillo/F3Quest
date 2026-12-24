@@ -325,6 +325,7 @@ void GameWorld::refreshEnabled(uint32_t id) {
             log("  " + std::string(s->enabled ? "Enable " : "Disable ") + name(r));
             if (!s->enabled && s->actor) releaseSeat(*s);
             if (here(*s)) view_.enableRef(r, s->enabled);
+            if (trade && !s->enabled && isItem(r)) trade->gone(r);
         }
         auto range = enableChildren_.equal_range(r);
         for (auto it = range.first; it != range.second; ++it) todo.push_back(it->second);
@@ -1379,7 +1380,7 @@ bool GameWorld::hasActivate(uint32_t id) {
 bool GameWorld::activate(uint32_t id) {
     RefState* s = ref(id);
     if (!s || !s->enabled) return false;
-    if (visiting_) return true;  // no pasa nada: el mundo es de otro
+    if (visiting_) return visitActivate(id);
     if (s->inaccessible || s->parentOnly) return true;  // no es cosa del jugador: no pasa nada
     const Because why(*this, "botón A");
     if (hasActivate(id) && !activating_.count(id)) {

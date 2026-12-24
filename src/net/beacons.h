@@ -39,6 +39,7 @@ public:
     Beacons() = default;
     ~Beacons() { close(); }
     void setup(const Config& c) { cfg_ = c; }
+    void via(Relay* r) { udp_.via(r, 0); }  // también por internet
     void close();                 // quita la propia y deja de seguir a las demás
 
     // La baliza propia. false: no hay red, y no se pone
@@ -51,6 +52,7 @@ public:
     void scan(double now);
     bool scanning() const { return scanUntil_ > 0; }
     const std::vector<Found>& found() const { return found_; }
+    void forgetOnline();          // las de internet, sin decir nada: se ha salido de esa sala
     std::vector<Event> takeEvents();
 
     void update(double now);
