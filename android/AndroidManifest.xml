@@ -29,9 +29,13 @@
 
     <application
         android:label="F3Quest"
+        android:icon="@mipmap/ic_launcher"
+        android:banner="@drawable/banner"
         android:hasCode="true"
         android:allowBackup="false">
 
+        <!-- Portada mientras carga la parte VR: assets/vr_splash.png. La de la biblioteca solo sale con ficha en la tienda -->
+        <meta-data android:name="com.oculus.ossplash" android:value="true" />
         <meta-data android:name="com.oculus.supportedDevices" android:value="quest3|quest3s|quest2|questpro" />
 
         <!-- Pantalla 2D: elegir la carpeta Data del juego -->
