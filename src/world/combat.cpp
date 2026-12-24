@@ -1362,6 +1362,7 @@ int CombatWorld::playerAmmoCount() const {
     auto it = ammo_.find(playerWeapon_.ammo);
     return it == ammo_.end() ? 0 : it->second;
 }
+int CombatWorld::thrownLeft() const { return actors ? actors->itemCount(kHookPlayerRef, playerWeapon_.formId) : ownThrown_; }
 int CombatWorld::reserve() const { return std::max(0, playerAmmoCount() - clip_); }
 void CombatWorld::addAmmo(uint32_t ammo, int count) { ammo_[ammo] += count; }
 void CombatWorld::useAmmo(int n) {

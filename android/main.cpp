@@ -861,6 +861,7 @@ void applyOptions(App& app, bool changed) {
         c->byPlayer = o.damageByPlayer(), c->toPlayer = o.damageToPlayer(), c->vatsClassic = o.vatsMode == 1,
         c->bulletCamera = o.bulletCamera;
     app.combat.setVatsLook(f3::GameOptions::color(o.hudColor), o.vatsScale(), o.vatsMetres());
+    app.combat.setAmmoAlpha(o.hudOpacity);
     if (!changed) return;
     f3a::volumes(o);
     // Giro y postura los guarda Android, con lo de la pantalla 2D
@@ -3473,8 +3474,9 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     ci.body = app.body.get();
     ci.weaponWorld = app.weaponWorld;
     ci.weaponStill = app.bodyState.weaponStill;
-    ci.aimDot = app.options.laserDot && !menuInFront(app) && !app.pip.open && !app.cine.on &&
-                !(app.game.world() && app.game.world()->conversationWith());
+    const bool clear = !menuInFront(app) && !app.pip.open && !app.cine.on && !(app.game.world() && app.game.world()->conversationWith());
+    ci.aimDot = app.options.laserDot && clear;
+    ci.ammo = clear;
     bool menus = app.game.menuOpen() || app.raceMenu.isOpen() || pipboyCapturesInput(app.pip);
     ci.trigger = app.fireHeld && !menus ? 1.0f : 0.0f;
     ci.triggerBlocked = app.aimedDoor >= 0 || app.aimedUsable != 0;

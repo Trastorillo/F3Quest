@@ -278,6 +278,7 @@ public:
     const WeaponStats* playerWeapon() const { return playerWeapon_.formId ? &playerWeapon_ : nullptr; }
     int clip() const { return clip_; }
     int reserve() const;                      // munición fuera del cargador
+    int thrownLeft() const;                   // granadas o minas de las que lleva en la mano: son objetos, no munición
     void addAmmo(uint32_t ammo, int count);   // sin ActorHooks (f3info)
     bool reloading() const { return reloadLeft_ > 0; }
     float playerHealth() const;

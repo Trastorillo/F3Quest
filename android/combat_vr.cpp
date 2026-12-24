@@ -35,6 +35,7 @@
 #include "data/bsa.h"
 #include "data/dds.h"
 #include "data/esm.h"
+#include "world/ammo_label.h"
 #include "world/cell.h"
 #include "world/collision.h"
 #include "world/combat.h"
@@ -230,6 +231,13 @@ struct CombatVr::Impl {
     f3::VatsScreen screen;
     bool drawn = false;                          // screen ya está pintado o pintándose
     std::shared_ptr<f3::VatsView> view;
+    // Las balas junto al arma (world/ammo_label.h)
+    std::unique_ptr<f3::AmmoLabel> ammo;
+    vrtext::Canvas ammoCanvas;
+    vrtext::Panel ammoPanel;
+    std::string ammoText;
+    float ammoRgb[3] = {0, 0, 0}, ammoAt[16] = {};
+    bool ammoOn = false;
     std::future<std::vector<uint8_t>> drawing;   // en otro hilo: no se pierden fotogramas
     float vatsFar() const { return std::min(vatsMetres, vatsCap / (1 + mesh.depth)); }
     GLuint texture(const std::string& path);
@@ -302,6 +310,33 @@ void CombatVr::update(const CombatVrInput& in) {
     d->world->bulletTick(in.menus && d->world->bulletBusy() ? 0 : std::min(in.frameDt, 0.1f));
     d->dotOn = in.aimDot && d->world->playerAimDot(d->dot);
     updateVatsScreen(in);
+    updateAmmo(in);
+}
+
+void CombatVr::setAmmoAlpha(float a) { d->ammoPanel.alpha = a; }
+
+void CombatVr::updateAmmo(const CombatVrInput& in) {
+    d->ammoOn = false;
+    if (!in.ammo || !in.weaponShown || !in.body || !in.body->hasWeapon() || !d->ammoPanel.program || d->world->vatsMode() != 0) return;
+    const std::string text = f3::ammoText(*d->world);
+    if (text.empty()) return;
+    if (!d->ammo) d->ammo = std::make_unique<f3::AmmoLabel>(*d->data);
+    if (!d->ammo->ready()) return;
+    if (text != d->ammoText || std::memcmp(d->ammoRgb, d->rgb, sizeof d->rgb) != 0) {
+        d->ammoText = text;
+        std::memcpy(d->ammoRgb, d->rgb, sizeof d->rgb);
+        d->ammo->render(text, d->rgb, d->ammoCanvas.px);
+        d->ammoPanel.upload(d->ammoCanvas);
+    }
+    d->ammo->place(*in.body, in.weaponStill, in.head, in.headYaw, d->ammoAt);
+    d->ammoOn = true;
+}
+
+void CombatVr::drawAmmo(const float worldToClip[16]) {
+    if (!d->ammoOn) return;
+    float mvp[16];
+    mul4(worldToClip, d->ammoAt, mvp);
+    d->ammoPanel.draw(mvp);
 }
 
 void CombatVr::setVatsLook(const float rgb[3], float size, float metres) {
@@ -600,6 +635,8 @@ void CombatVr::initGl() {
     glBindVertexArray(0);
     d->labels.w = f3::VatsView::kW, d->labels.h = f3::VatsView::kH;
     d->labelsPanel.init(f3::VatsView::kW, f3::VatsView::kH);
+    d->ammoCanvas.resize(f3::AmmoLabel::kW, f3::AmmoLabel::kH);
+    d->ammoPanel.init(f3::AmmoLabel::kW, f3::AmmoLabel::kH);
 }
 
 void CombatVr::drawModel(const void* gm, const float worldToClip[16], const float model[16], const float tint[4]) {
@@ -727,6 +764,7 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
     }
     float flash = d->world->damageFlash();
     if (v.empty() && flash <= 0.01f) {
+        drawAmmo(worldToClip);
         if (vatsMode == 1) drawVatsPanel(worldToClip, eyeWorld);
         if (vatsScreen) drawVatsScreen(worldToClip);
         return;
@@ -771,6 +809,7 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glBindVertexArray(0);
+    drawAmmo(worldToClip);
     if (vatsMode == 1) drawVatsPanel(worldToClip, eyeWorld);
     if (vatsScreen) drawVatsScreen(worldToClip);
 }
