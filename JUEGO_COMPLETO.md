@@ -140,7 +140,7 @@ y la resolución cada diez segundos. Los menús y el Pip-Boy suspenden SpaceWarp
 En multivista, cada programa de vértices usa `Stereo::vs()`, `TO_EYE` y, si necesita la posición del ojo,
 `EYE_OF`. El bloque de uniformes 0 queda reservado. El descarte exige que ninguno de los dos ojos vea el objeto.
 
-- **Performance 2** (1.3, sin probar en las gafas) es Performance con los dos ojos de una vez: multivista, MSAA 2x implícito
+- **Performance 2** (1.3) es Performance con los dos ojos de una vez: multivista, MSAA 2x implícito
   y `android/multiview_depth.h`. Si las gafas no pueden, se queda en Performance.
 
 La primera versión de esto (la prueba 5) dio imagen doble en movimiento pese a pasar la prueba de profundidad. Esa prueba
@@ -149,8 +149,9 @@ píxel, y en los bordes salía el color mezclado con la distancia del fondo, as�
 sirve para separarlas: en multivista ese controlador devuelve basura. Ahora se pinta una vez por muestra con `glSampleMaski`,
 cada una en su canal, y al leer se coge la más cercana, como en Performance (`f3::nearestDepth`). Esa copia se borra a cero:
 con el color del cielo, que se suma a la distancia, el giro y sobre todo el HUD salían dobles. Un `glFlush` o un
-`glFenceSync` a mitad del dibujo pierde la profundidad entera (medido); subir texturas o búferes, no. La distancia de los bordes
-está comprobada en las gafas; que con eso se vaya la imagen doble en el juego, todavía no. El archivo
+`glFenceSync` a mitad del dibujo pierde la profundidad entera (medido); subir texturas o búferes, no. Probado en
+las Quest 3 el 25-12-2026: ya no se ve doble. Delante de Megatón, frente a Performance: CPU de unos 16 a unos 11 ms y GPU de unos
+18 a unos 21 ms, a 36 fotogramas en los dos. Sin medir en las zonas donde la CPU no llega. El archivo
 `sin_multivista` en `Android/data/io.f3quest/files` fuerza la compatibilidad por ojo sin MSAA.
 En PC se comprueba con `f3info ojos x` y `f3info ajustes <carpeta vacía>`. En Quest se usan las pruebas EGL
 `tools/f3depth_quest.cpp` y `tools/f3multiview_quest.cpp`. Ambas esperan 64 y 191 de profundidad y 255 y 255
