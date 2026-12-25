@@ -59,6 +59,7 @@ void main(){
     glViewport(252,264,1176,1232);
     glEnable(GL_DEPTH_TEST);
     copy.begin();
+    glClearColor(0.3f,0.4f,0.6f,1);  // como el cielo: no se tiene que colar en la distancia
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     copy.cleared();
     draw(R"(#version 300 es

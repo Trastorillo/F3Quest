@@ -73,8 +73,11 @@ void main(){ highp float e=1.0-gl_LastFragDepthARM; o=vec2(e); })");
         glDrawBuffers(2, out);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     }
-    // Ya borradas: el mundo solo pinta en la primera
+    // Ya borradas: el mundo solo pinta en la primera. La segunda, a cero y no al color del cielo: cada muestra deja sin tocar
+    // el canal de la otra, y lo que hubiera ahí se sumaría a la distancia
     void cleared() const {
+        const float zero[4] = {0, 0, 0, 0};
+        glClearBufferfv(GL_COLOR, 1, zero);
         mask_(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
     }
     void done() const {
