@@ -40,6 +40,7 @@ bool GameWorld::seatSpot(uint32_t furniture, int place, SeatSpot& out) {
 }
 
 // El primer sitio que nadie ocupa ni tiene pedido, como el original. near: para el jugador, el de la marca más cercana.
+// Al jugador no le cuentan los pedidos: si está vacío es suyo, aunque alguien vaya de camino.
 int GameWorld::freePlace(uint32_t furniture, uint32_t who, const float* near) {
     const RefState* f = ref(furniture);
     if (!f || !f->enabled || f->baseType != fourcc("FURN")) return -1;
@@ -49,7 +50,7 @@ int GameWorld::freePlace(uint32_t furniture, uint32_t who, const float* near) {
         const RefState* o = id == who ? nullptr : ref(id);
         if (!o || !o->enabled) return;
         if (o->sittingOn == furniture) taken.push_back(o->sitPlace);
-        if (o->furnitureGoal == furniture) taken.push_back(o->goalPlace);
+        if (o->furnitureGoal == furniture && who != QuestRuntime::kPlayerRef) taken.push_back(o->goalPlace);
     };
     for (uint32_t id : actors_) note(id);
     note(QuestRuntime::kPlayerRef);
@@ -388,11 +389,20 @@ void GameWorld::showSeated(RefState& s) {
 
 // ---------------------------------------------------------------- el jugador
 
+int GameWorld::playerPlace(uint32_t furniture) {
+    const int place = freePlace(furniture, QuestRuntime::kPlayerRef, player().pos);
+    SeatSpot s;
+    return seatSpot(furniture, place, s) && (s.bed() || s.seat()) ? place : -1;
+}
+
 bool GameWorld::sitPlayer(uint32_t furniture) {
     RefState& p = player();
-    const int place = freePlace(furniture, QuestRuntime::kPlayerRef, p.pos);
+    const int place = playerPlace(furniture);
     SeatSpot s;
-    if (!seatSpot(furniture, place, s) || !(s.bed() || s.seat())) return false;  // ocupado, o no es para sentarse
+    if (!seatSpot(furniture, place, s)) return false;
+    // Quien venía a este mueble busca otro sitio, o espera: no se sienta encima
+    for (uint32_t id : actors_)
+        if (RefState* a = ref(id); a && id != QuestRuntime::kPlayerRef && a->furnitureGoal == furniture) a->furnitureGoal = 0;
     p.sittingOn = furniture;
     p.sitPlace = place;
     p.sitStep = kSeated;

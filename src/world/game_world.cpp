@@ -2327,6 +2327,8 @@ std::vector<uint32_t> GameWorld::usables() {
     for (uint32_t id : hereRefs_) {
         RefState* s = ref(id);
         if (!s || !s->enabled || !here(*s) || s->trigger) continue;
+        // Un asiento ocupado no se ofrece, como en el original. Solo se mira en los que están a mano
+        if (s->baseType == fourcc("FURN") && std::hypot(s->pos[0] - player().pos[0], s->pos[1] - player().pos[1]) < 250 && !isBed(s->base) && playerPlace(id) < 0) continue;
         if (s->actor ? isDead(id) && !hasActivate(id)
                      : !hasActivate(id) && ((s->baseType == fourcc("ACTI") && !s->parentOnly && activateChildren_.count(id)) ||  // interruptor
                                             s->baseType == fourcc("TERM") || s->baseType == fourcc("FURN") || s->baseType == fourcc("TACT") || isItem(id) || isContainer(id)))

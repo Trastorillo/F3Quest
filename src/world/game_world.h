@@ -678,6 +678,7 @@ private:
     void runSeats(float dt);
     void showSeated(RefState& s);
     bool sitPlayer(uint32_t furniture);
+    int playerPlace(uint32_t furniture);  // el sitio que cogería el jugador, o -1: ocupado, o no es para sentarse
     template <class A> void persistSeats(A& a);  // sección SEAT
     void runIdles(uint32_t id, const Package& p, float dt);
     void startPackageIdle(uint32_t actor, const Package* old, const Package* now);

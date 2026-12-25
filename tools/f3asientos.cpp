@@ -1,5 +1,7 @@
 // f3info asientos <datos_fallout3\Data\Fallout3.esm> [--parte i/n] [--celda EDID]... [--minutos m] [--detalle]
 // f3info asientos <esm> --partes: la tabla de animaciones por tipo de marca (lado) y persona
+// f3info asientos <esm> --jugador [--celda EDID]... [--minutos m] [--quieto REF]: el jugador usa cada asiento vacío durante ese
+// rato. Falla si alguno no le deja o si se le ofrece uno ocupado. Con --quieto se queda en ese: nadie se le puede sentar encima.
 // Sentarse y levantarse, con personajes de verdad en celdas de todo el juego ("EDID>": en la calle a la que da esa
 // celda). Los asientos salen de los modelos de los muebles y de los GMST del ESM, no de lo que diga el mundo. Falla si:
 //   - alguien con postura de sentado no está en un asiento, o no mira hacia donde ese asiento mira
@@ -257,11 +259,138 @@ int partsTable(const EsmFile& esm, Game& g) {
 
 }  // namespace
 
+// --jugador: el jugador usa cada asiento de la celda, con la gente en sus sitios. Enseña los que no puede usar.
+// Como GameVr::aimedUsable: solo hacia qué lado mira la cabeza
+static uint32_t aimedFlat(GameWorld& w, const std::vector<uint32_t>& all, const float feet[3], float yaw) {
+    uint32_t best = 0;
+    float bestCos = std::cos(0.5f);
+    for (uint32_t id : all) {
+        float p[3];
+        if (!w.refPos(id, p)) continue;
+        const float vx = p[0] - feet[0], vy = p[1] - feet[1], vz = p[2] - feet[2], dist = std::hypot(vx, vy);
+        if (dist > 110 || vz < -80 || vz > 150) continue;
+        const float c = dist < 1 ? 1 : (vx * std::sin(yaw) + vy * std::cos(yaw)) / dist;
+        if (c > bestCos) bestCos = c, best = id;
+    }
+    return best;
+}
+
+static int playerSeats(Game& g, const std::string& cell, float minutes, uint32_t stay) {
+    if (!g.make(cell)) return 1;
+    CellScene scene;
+    std::string err;
+    if (!buildCell(g.esm, g.data, cell, scene, &err)) return 1;
+    CollisionWorld cw;
+    cw.build(scene);
+    int bad = 0, wrong = 0, refused = 0;
+    // Todo ese rato: cada poco intenta usar cada asiento vacío. Los que no le dejan, con quién lo tiene pedido
+    std::map<uint32_t, std::pair<int, int>> denied;  // intentos con el asiento vacío, y los que no le dejan
+    std::map<uint32_t, std::map<std::string, int>> sitters;
+    std::vector<uint32_t> all, terms;
+    for (const Record& r : g.esm.records())
+        if (r.type == fourcc("REFR") && g.w->refCell(r.formId) == g.w->playerCell()) {
+            const Record* b = g.esm.byFormId(g.w->baseOf(r.formId));
+            if (b && b->type == fourcc("FURN")) all.push_back(r.formId);
+            if (b && b->type == fourcc("TERM")) terms.push_back(r.formId);
+        }
+    for (int i = 0; i < int(minutes * 60 / kStep); ++i) {
+        g.step();
+        if (stay) {
+            if (!i) g.w->activate(stay);
+            if (!g.w->playerSitting()) { std::printf("MAL: el jugador ya no está sentado\n"); return 1; }
+            for (uint32_t a : g.w->actorsInPlayerCell())
+                if (a != P && g.w->seatOf(a) == stay) { std::printf("MAL: %s se sienta encima del jugador\n", g.who(a).c_str()); return 1; }
+            continue;
+        }
+        if (i % 50) continue;
+        const std::vector<uint32_t> offered = g.w->usables();
+        float me[3];
+        g.w->refPos(P, me);
+        for (uint32_t id : all) {
+            const std::vector<SeatSpot>& spots = g.of(g.w->baseOf(id));
+            if (spots.size() != 1 || !spots[0].seat() || g.w->hasActivate(id)) continue;
+            bool used = false;
+            for (uint32_t a : g.w->actorsInPlayerCell())
+                if (a != P && g.w->seatOf(a) == id) used = true, ++sitters[id][g.who(a)];
+            if (used) {
+                float at[3];
+                g.w->refPos(id, at);
+                wrong += std::hypot(at[0] - me[0], at[1] - me[1]) < 200 && std::find(offered.begin(), offered.end(), id) != offered.end();
+                continue;
+            }
+            g.w->activate(id);
+            ++denied[id].first;
+            if (g.w->playerSitting()) g.w->standUp();
+            else ++denied[id].second;
+        }
+    }
+    if (stay) { std::printf("%s: sentado todo el rato, nadie encima\n", cell.c_str()); return 0; }
+    for (const auto& [id, n] : denied)
+        if (refused += n.second; n.second) std::printf("vacío y no deja: %08X %s, %d de %d veces\n", id, g.who(g.w->baseOf(id)).c_str(), n.second, n.first);
+    for (const auto& [id, who] : sitters)
+        for (const auto& [n, c] : who) std::printf("ocupado: %08X por %s, %d veces\n", id, n.c_str(), c);
+    const std::vector<uint32_t> usables = g.w->usables();
+    for (uint32_t id : all) {
+        float p[3], q[3];
+        g.w->refPos(id, p);
+        float near = 1e9f;
+        uint32_t term = 0;
+        for (uint32_t t : terms)
+            if (g.w->refPos(t, q) && std::hypot(q[0] - p[0], q[1] - p[1]) < near) near = std::hypot(q[0] - p[0], q[1] - p[1]), term = t;
+        const uint32_t base = g.w->baseOf(id);
+        std::string users;
+        for (uint32_t a : g.w->actorsInPlayerCell()) {
+            if (g.w->seatOf(a) == id) users += " sentado:" + g.who(a);
+        }
+        const bool listed = std::find(usables.begin(), usables.end(), id) != usables.end();
+        const bool did = g.w->activate(id), sat = g.w->playerSitting();
+        if (sat) g.w->standUp();
+        std::printf("%s %08X %s (%s) en %.0f %.0f %.0f, %zu sitios, %s, terminal a %.0f %s%s%s\n", sat ? "bien" : "NO  ", id, g.who(base).c_str(), g.w->useText(id).c_str(),
+                    double(p[0]), double(p[1]), double(p[2]), g.of(base).size(), listed ? "se ofrece" : "NO SE OFRECE", double(near), g.who(g.w->baseOf(term)).c_str(),
+                    g.w->hasActivate(id) ? ", con guion" : "", (users + (did ? "" : " sin efecto")).c_str());
+        bad += !sat;
+        // De pie alrededor, mirando al asiento, unos grados arriba o abajo de más: ¿qué se elige?
+        const std::vector<SeatSpot>& spots = g.of(base);
+        float rot[3];
+        if (spots.empty() || !spots[0].seat() || !g.w->refRot(id, rot) || near > 150) continue;
+        const float floor = placeSeat(spots[0], p, rot[2]).mark[2];
+        std::map<std::string, int> flat, ahead, doors;
+        int places = 0;
+        for (float r = 30; r <= 105; r += 15)
+            for (int k = 0; k < 48; ++k) {
+                const float a = float(k) * 0.1309f, feet[3] = {p[0] + std::sin(a) * r, p[1] + std::cos(a) * r, floor};
+                if (!cw.roomToWalk(feet)) continue;
+                ++places;
+                for (float off : {-0.1f, -0.05f, 0.0f, 0.05f, 0.1f}) {
+                    const float yaw = std::atan2(p[0] - feet[0], p[1] - feet[1]) + off, eye[3] = {feet[0], feet[1], floor + 112};
+                    const float dir[3] = {std::sin(yaw) * r, std::cos(yaw) * r, floor + 40 - eye[2]};
+                    auto say = [&](uint32_t got) { return !got ? std::string("nada") : got == id ? std::string("LA SILLA") : g.who(g.w->baseOf(got)); };
+                    for (const Door& d : scene.doors) {
+                        const float* c = d.placement >= 0 ? scene.placements[size_t(d.placement)].center : d.pos;
+                        const float vx = c[0] - feet[0], vy = c[1] - feet[1], vz = c[2] - feet[2], dist = std::hypot(vx, vy);
+                        if (dist > 160 || vz < -100 || vz > 250 || dist > r) continue;
+                        if ((vx * std::sin(yaw) + vy * std::cos(yaw)) / std::max(dist, 1.0f) > std::cos(0.6f)) ++doors[g.who(d.baseId)];
+                    }
+                    ++flat[say(aimedFlat(*g.w, usables, feet, yaw))], ++ahead[say(g.w->usableAhead(eye, dir))];
+                }
+            }
+        for (const auto& [n, c] : doors) std::printf("     puerta por delante: %s %d\n", n.c_str(), c);
+        for (const auto* m : {&flat, &ahead}) {
+            std::printf("     %s desde %d sitios:", m == &flat ? "hacia dónde gira" : "por donde mira  ", places);
+            for (const auto& [n, c] : *m) std::printf("  %s %d", n.c_str(), c);
+            std::puts("");
+        }
+    }
+    std::printf("%s: %zu muebles, %d ocupados o de otra cosa; vacíos que no dejan %d, ocupados que se ofrecen %d\n", cell.c_str(), all.size(), bad, refused, wrong);
+    return refused || wrong;
+}
+
 int asientosCommand(int argc, char** argv) {
     if (argc < 3) return 2;
     int part = 0, parts = 1;
     float minutes = 5;
-    bool verbose = false, table = false;
+    bool verbose = false, table = false, player = false;
+    uint32_t stay = 0;
     std::vector<std::string> cells;
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
@@ -269,6 +398,8 @@ int asientosCommand(int argc, char** argv) {
         else if (a == "--celda" && i + 1 < argc) cells.push_back(argv[++i]);
         else if (a == "--minutos" && i + 1 < argc) minutes = float(std::atof(argv[++i]));
         else if (a == "--partes") table = true;
+        else if (a == "--jugador") player = true;
+        else if (a == "--quieto" && i + 1 < argc) stay = uint32_t(std::strtoul(argv[++i], nullptr, 16));
         else if (a == "--detalle") verbose = true;
         else return 2;
     }
@@ -295,6 +426,12 @@ int asientosCommand(int argc, char** argv) {
         const int bad = partsTable(esm, g);
         std::printf("partes que faltan: %d\n%s\n", bad, bad ? "MAL" : "OK");
         return bad ? 1 : 0;
+    }
+    if (player) {
+        int failed = 0;
+        for (const std::string& c : cells) failed += playerSeats(g, c, minutes, stay);
+        std::puts(failed ? "MAL" : "OK");
+        return failed ? 1 : 0;
     }
     Counts total[kKindCount];
     int standing = 0;
