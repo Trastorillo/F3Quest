@@ -639,6 +639,7 @@ private:
     std::map<uint32_t, double> chatRest_;  // hasta cuándo no empieza otra charla con alguien (no se guarda)
     std::set<uint32_t> speechIdles_;  // los que están con el gesto de una frase
     bool playerInConversation(uint32_t but) const;  // alguien que no es but le habla al jugador, o tiene sus temas abiertos
+    bool atSeat_ = false;              // la vista ya lo ha puesto allí
     float playerSeat_[3] = {0, 0, 0};  // dónde se ha sentado el jugador (se levanta al alejarse de ahí)
     // ---- Sentarse y levantarse (world_seat.cpp)
     static constexpr uint8_t kSitting = 2, kSeated = 3, kStanding = 4;  // sitStep, como GetSitting

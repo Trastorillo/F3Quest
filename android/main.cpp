@@ -4366,6 +4366,7 @@ void renderFrame(App& app) {
         float body[3];
         stageToWorld(app, headPos, body);
         std::memcpy(app.eyeWorld, body, sizeof(app.eyeWorld));
+        if (app.headToPlayer) std::memcpy(body, app.player, sizeof(body));  // lo acaban de mover: ahí irá la cabeza
         body[2] = app.player[2];
         app.gameInput.sneaking = app.clicks.crouched;
         app.gameInput.lookYaw = -(app.playerYaw + headYaw);

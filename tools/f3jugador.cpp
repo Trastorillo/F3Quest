@@ -232,6 +232,9 @@ void VrPlayer::step() {
         const Quest* q = db_.questByEdid(arg(1));
         if (!q || w_.quests().stageDone(q->formId, uint16_t(num(2, 0)))) next();
         else if (spent > num(3, 300)) fail("no llega a " + arg(1) + " " + arg(2)), next();
+    } else if (c == "sentado" || c == "depie") {
+        if (w_.playerSitting() != (c == "sentado") || sitting_ != (c == "sentado")) return fail(c == "sentado" ? "no está sentado" : "sigue sentado");
+        say(c == "sentado" ? "sigue sentado" : "está de pie"), next();
     } else if (c == "levantar") {
         if (!sitting_ && spent > 0) next();
         else if (spent > 0.3f) pushUntil_ = t_ + 0.05f;

@@ -8,6 +8,7 @@
 //   mirar <EDID|formID> / pulsar       A a lo que tenga delante, sea lo que sea
 //   esperar <s> / etapa <misión> <n> [s]   falla si no llega en ese tiempo (300). Un fallo acaba la partida
 //   levantar                  suelta el stick y lo empuja 0,8 s / empujar <s>: lo mantiene desde ya
+//   sentado / depie           falla si no lo está, para el mundo o para la vista
 //   cabeza <x> <z> <grados>   dónde está la cabeza en la zona de juego (m) y su giro
 //   noquear <EDID>            se acerca y le pega puñetazos de verdad (golpe del mando) hasta que cae
 //   pelear <EDID> [s]        lo mismo unos segundos (10), y lo deja a medias

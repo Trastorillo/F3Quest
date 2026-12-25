@@ -515,6 +515,7 @@ void GameWorld::enterCell(uint32_t cell) {
         RefState& p = player();
         showSeated(p);
         std::memcpy(playerSeat_, p.pos, sizeof(playerSeat_));
+        atSeat_ = false;
         view_.movePlayer(p.cell, cellName(p.cell), p.pos, p.rot[2]);
         SeatSpot seat;
         const int type = seatSpot(p.sittingOn, p.sitPlace, seat) ? seat.type : 0;
@@ -604,7 +605,13 @@ void GameWorld::setPlayerPos(const float pos[3], float yaw) {
     // mueve, o el piloto anda): con 40 bastaba con echarse hacia delante en el sofá para levantarse sin querer
     if (p.sittingOn && !seatPlayer_) {
         float dx = pos[0] - playerSeat_[0], dy = pos[1] - playerSeat_[1];
-        if (dx * dx + dy * dy > 150.0f * 150.0f) {
+        if (dx * dx + dy * dy <= 150.0f * 150.0f) {
+            atSeat_ = true;
+        } else if (!atSeat_) {
+            // Recién sentado, la vista aún no lo ha llevado: a quien juega lejos del centro de su zona de juego (el sofá
+            // a más de 2 m) se le levantaba en el mismo fotograma en que se sentaba
+            return;
+        } else {
             releaseSeat(p);
             log("  el jugador se levanta");
         }
