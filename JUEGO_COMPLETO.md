@@ -144,15 +144,15 @@ En multivista, cada programa de vértices usa `Stereo::vs()`, `TO_EYE` y, si nec
   y `android/multiview_depth.h`. Si las gafas no pueden, se queda en Performance.
 
 La primera versión de esto (la prueba 5) dio imagen doble en movimiento pese a pasar la prueba de profundidad. Esa prueba
-pintaba una superficie lisa y no tenía bordes. La gráfica lee cada muestra por separado y deja la **media**
-(`ARM_shader_framebuffer_fetch_depth_stencil`), así que en cada borde SpaceWarp recibía una distancia que no es de nada.
-Ahora se guarda la cercanía y su cuadrado y con las dos medias sale la muestra más cercana, como en Performance
-(`f3::nearestDepth`). Además, la copia se hace sin cambiar de salidas a mitad del dibujo, porque ahí la extensión permite
-tirar la profundidad con MSAA. Es la causa más probable, no una comprobada: falta verlo en las gafas. El archivo
+pintaba una superficie lisa y no tenía bordes. Medido en las Quest 3: al copiar la profundidad se leía una sola muestra por
+píxel, y en los bordes salía el color mezclado con la distancia del fondo, así que SpaceWarp lo movía mal. `gl_SampleID` no
+sirve para separarlas: en multivista ese controlador devuelve basura. Ahora se pinta una vez por muestra con `glSampleMaski`,
+cada una en su canal, y al leer se coge la más cercana, como en Performance (`f3::nearestDepth`). La distancia de los bordes
+está comprobada en las gafas; que con eso se vaya la imagen doble en el juego, todavía no. El archivo
 `sin_multivista` en `Android/data/io.f3quest/files` fuerza la compatibilidad por ojo sin MSAA.
 En PC se comprueba con `f3info ojos x` y `f3info ajustes <carpeta vacía>`. En Quest se usan las pruebas EGL
 `tools/f3depth_quest.cpp` y `tools/f3multiview_quest.cpp`. Ambas esperan 64 y 191 de profundidad y 255 y 255
-de color. La segunda cuenta además los puntos de un borde con una distancia que no existe (0). También amplifica dos valores muy cercanos al plano lejano para comprobar la precisión.
+de color. La segunda mira además los puntos de un borde: ninguno sin la distancia de lo más cercano. También amplifica dos valores muy cercanos al plano lejano para comprobar la precisión.
 
 ## SpaceWarp (0.9, opcional)
 

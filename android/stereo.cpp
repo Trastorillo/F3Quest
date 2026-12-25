@@ -79,8 +79,7 @@ bool Stereo::enableMultiviewDepth(GLuint color, int width, int height) {
         return false;
     }
     maxSamples_ = 2;
-    F3LOG(ANDROID_LOG_INFO, "ojos: los dos a la vez, MSAA 2x y profundidad de la muestra más cercana para SpaceWarp%s",
-          mvDepth_.onePass() ? "" : " (cambiando de salida al final)");
+    F3LOG(ANDROID_LOG_INFO, "ojos: los dos a la vez, MSAA 2x y profundidad de la muestra más cercana para SpaceWarp");
     return true;
 }
 

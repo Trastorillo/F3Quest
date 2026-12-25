@@ -61,7 +61,6 @@ void main(){
     copy.begin();
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     copy.cleared();
-    printf("una sola pasada: %s\n", copy.onePass() ? "si" : "no");
     draw(R"(#version 300 es
 #extension GL_OVR_multiview2 : require
 precision highp float;
@@ -97,20 +96,20 @@ precision highp float;
 uniform highp sampler2DArray depthTex, colorTex;
 uniform int uEdge;
 out vec4 result;
-float nearest(vec2 e) {
-    float v = e.y - e.x * e.x;
-    return 1.0 - min(v > e.x * e.x * 1e-6 ? e.x + sqrt(v) : e.x, 1.0);
-}
+float nearest(vec2 e) { return 1.0 - 2.0 * max(e.x, e.y); }
 void main(){
     if (uEdge == 1) {
-        // Cada píxel mira un trozo distinto del borde: cuenta los que no son ni el triángulo ni el fondo, y los mezclados
+        // Cada píxel mira un trozo distinto: puntos con el color mezclado de los dos, y de ellos los que no traen la distancia del triángulo
         float wrong = 0.0, mixed = 0.0;
         int y = 264 + int(gl_FragCoord.y) * 38, layer = int(gl_FragCoord.x) & 1;
         for (int x = 252; x < 600; ++x) {
             vec2 e = texelFetch(depthTex, ivec3(x, y, layer), 0).rg;
             float d = nearest(e);
-            if (abs(d - 0.25) > 0.001 && d < 0.999) wrong += 1.0;
-            if (abs(e.x - 0.75) > 0.001 && e.x > 0.001) mixed += 1.0;
+            vec3 c = texelFetch(colorTex, ivec3(x, y, layer), 0).rgb;
+            if (c.b > 0.05 && c.b < 0.95) {
+                mixed += 1.0;
+                if (abs(d - 0.25) > 0.0001) wrong += 1.0;
+            }
         }
         result = vec4(wrong / 255.0, mixed / 255.0, 0.0, 1.0);
         return;
@@ -137,7 +136,7 @@ void main(){
     glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,all);
     int wrong=0, mixed=0;
     for (int i=0;i<32*32;++i) wrong+=all[i*4], mixed+=all[i*4+1];
-    std::printf("borde: %d puntos con una distancia que no existe (esperado 0); %d mezclados por la grafica\n",wrong,mixed);
-    if (wrong) return 7;
+    std::printf("borde: %d puntos, %d sin la distancia de lo mas cercano (esperado 0)\n",mixed,wrong);
+    if (wrong || !mixed) return 7;
     return glGetError() || p[0]<63 || p[0]>65 || p[1]<190 || p[1]>192 || p[2]!=255 || p[3]!=255;
 }

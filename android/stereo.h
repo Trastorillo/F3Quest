@@ -54,7 +54,7 @@ public:
     void cleared();  // justo después de borrarlo
     // Al acabar: la profundidad no hace falta guardarla en memoria, salvo que se vaya a leer
     void finish(bool keepDepth);
-    bool depthPair() const { return multiviewDepth(); }  // depth() trae la cercanía y su cuadrado (multiview_depth.h)
+    bool depthPair() const { return multiviewDepth(); }  // depth() trae las dos muestras (multiview_depth.h)
     GLuint depth() const { return multiviewDepth() ? mvDepth_.texture() : depth_; }  // de dos capas
 
 private:
