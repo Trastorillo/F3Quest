@@ -148,6 +148,30 @@ bool unpackFight(const std::vector<uint8_t>& bytes, Fight& e) {
     return r.ok && !r.left;
 }
 
+std::string cleanMeta(const std::string& s) {
+    std::string out;
+    for (const char c : s.substr(!s.empty() && s[0] == '@' ? 1 : 0)) {
+        const char low = c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c;
+        if (!((low >= 'a' && low <= 'z') || (low >= '0' && low <= '9') || low == '.' || low == '_' || low == '-')) return "";
+        out += low;
+    }
+    return out.size() < 2 || out.size() > kMaxMeta ? "" : out;
+}
+
+std::vector<uint8_t> packMeta(const std::string& name) {
+    const std::string s = cleanMeta(name);
+    if (s.empty()) return {};
+    std::vector<uint8_t> out{kMetaTag};
+    out.insert(out.end(), s.begin(), s.end());
+    return out;
+}
+
+bool unpackMeta(const std::vector<uint8_t>& bytes, std::string& name) {
+    if (bytes.empty() || bytes[0] != kMetaTag || bytes.size() > kMaxMeta + 1) return false;
+    name = cleanMeta({bytes.begin() + 1, bytes.end()});
+    return !name.empty();
+}
+
 std::vector<uint8_t> packActors(uint32_t from, uint32_t seq, const Actors& a) {
     if (!a.place || (a.all.empty() && a.shots.empty()) || a.all.size() > kMaxActors || a.shots.size() > kMaxSeen) return {};
     Writer w = start(Kind::kActors, from);

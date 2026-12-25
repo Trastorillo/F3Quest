@@ -49,6 +49,8 @@ public:
     // El otro, si está a la vista (en el mismo sitio)
     bool friendPose(f3net::Pose& out) const { return seen_ ? (out = pose_, true) : false; }
     const f3net::Link& link() const { return link_; }
+    std::string takeMeta() { return link_.takeMeta(); }
+    void sendMeta(const std::string& name) { if (together()) link_.post(f3net::packMeta(name)); }
     FriendItems& items() { return items_; }
 
     enum class News {

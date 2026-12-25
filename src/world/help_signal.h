@@ -24,11 +24,12 @@ namespace f3 {
 class CharacterSystem;
 class GameWorld;
 
-// Todos los textos de la baliza, aquí para cambiarlos fácil. SEND, REMOVE y DETECT están decididos
+// Todos los textos de la baliza, aquí para cambiarlos fácil. SEND y REMOVE están decididos
 namespace help_text {
 constexpr const char* kSend = "SEND HELP BEACON";
 constexpr const char* kRemove = "REMOVE HELP BEACON";
-constexpr const char* kDetect = "DETECT FRIEND BEACONS";
+constexpr const char* kDetect = "DETECT LOCAL FRIENDS";  // busca solo en la red local
+constexpr const char* kDetectHow = "Searches this Wi-Fi for friends who have sent a help beacon.";
 constexpr const char* kSearching = "SEARCHING";
 constexpr const char* kEnter = "ENTER FRIEND CODE";
 constexpr const char* kConnecting = "CONNECTING";
@@ -77,6 +78,16 @@ inline std::string wants(const std::string& name) { return name + " wants to tak
 inline std::string allowed(const std::string& name, bool yes) { return name + (yes ? " can now take items from your game." : " can no longer take items from your game."); }
 inline std::string block(const std::string& name) { return "BLOCK " + name; }
 inline std::string blocked(const std::string& name) { return name + " is blocked and cannot come back."; }
+// El nombre de Meta, para seguirse y usar el chat de voz de las gafas
+constexpr const char* kShareMeta = "SHARE MY META NAME";
+constexpr const char* kMetaTitle = "YOUR META USERNAME";  // el del teclado
+constexpr const char* kMetaBad = "That is not a valid Meta username.";
+inline std::string onMeta(const std::string& name) { return name + " ON META"; }  // en la pausa, y al lado, cómo se llama allí
+inline std::string metaLine(const std::string& meta) { return "META NAME: " + meta; }
+inline std::string metaSent(const std::string& name, const std::string& meta) { return name + " can now see your Meta name: " + meta + "."; }
+inline std::string metaOf(const std::string& name, const std::string& meta) {
+    return name + "'s Meta name is " + meta + ". To use the headset's voice chat, press the Meta button, search for it in Chats and follow it.";
+}
 // Viajar a su partida. kBack está decidido
 constexpr const char* kBack = "BACK TO MY OWN BUSINESS";
 constexpr const char* kHome = "Back to your own business.";
@@ -132,6 +143,11 @@ public:
     void joinCode(const std::string& typed);     // busca la baliza de ese código
     std::function<void(std::function<void(const std::string&)> done)> askCode;  // el teclado. No llama si se cancela
 
+    // El nombre de Meta: se escribe una vez, se guarda en estas gafas y solo se le enseña a quien está de visita cuando se pide
+    void shareMeta();
+    const std::string& friendMeta() const { return friendMeta_; }  // el que ha enseñado el otro
+    std::function<void(const std::string& now, std::function<void(const std::string&)> done)> askMeta;  // el teclado. No llama si se cancela
+
     void toggle();       // lanza la baliza, o la quita
     void detect();       // busca las de los amigos
     // En cada fotograma, también con la pausa o el Pip-Boy abiertos. w: nullptr mientras no hay partida (cargando): la
@@ -162,7 +178,11 @@ private:
     void write() const;
     bool saved(const std::string& who) const;
     void changeFriend(const std::string& who, const std::string& name);
-    std::map<std::string, std::string> contacts_;
+    void updateMeta();
+    std::map<std::string, std::string> contacts_, metas_;  // metas_: su nombre de Meta, si lo han enseñado
+    std::string meta_, friendMeta_, metaIn_;
+    bool metaSent_ = false;
+    double metaAt_ = -100;
     static constexpr size_t kContacts = 50;
 
     static constexpr size_t kMostBlocked = 100;   // como en servidor/salas.js

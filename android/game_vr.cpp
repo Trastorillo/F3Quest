@@ -192,9 +192,13 @@ struct GameVr::Impl : public f3::GameView {
     int keyRow = 0, keyCol = 0;
     static constexpr const char* kKeys[3] = {"ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ-' ."};
     static constexpr const char* kWide[3] = {"DELETE", "SPACE", "ACCEPT"};
+    bool metaName = false;  // y para el nombre de Meta: también números
+    static constexpr const char* kMetaKeys[4] = {"1234567890", "ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ-_. "};
+    const char* const* keys() const { return metaName ? kMetaKeys : kKeys; }
+    int keyRows() const { return metaName ? 4 : 3; }
     bool askName(const std::string& now, std::function<void(const std::string&)> done) override {
         naming = true;
-        coding = false;
+        coding = metaName = false;
         nameText = now;
         nameDone = std::move(done);
         keyRow = keyCol = 0;
@@ -205,12 +209,14 @@ struct GameVr::Impl : public f3::GameView {
     }
     void pressKey() {
         if (coding) {
-            if (keyRow < 3) {
-                const char c = kKeys[keyRow][keyCol];
-                if (c >= 'A' && c <= 'Z' && nameText.size() < f3net::kCodeLetters) nameText += c;
+            if (keyRow < keyRows()) {
+                const char c = keys()[keyRow][keyCol];
+                if (metaName) {
+                    if (c != ' ' && nameText.size() < f3net::kMaxMeta) nameText += c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c;
+                } else if (c >= 'A' && c <= 'Z' && nameText.size() < f3net::kCodeLetters) nameText += c;
             } else if (keyCol == 0) {
                 if (!nameText.empty()) nameText.pop_back();
-            } else if (keyCol == 1 || nameText.size() == f3net::kCodeLetters) {
+            } else if (keyCol == 1 || (metaName ? !nameText.empty() : nameText.size() == f3net::kCodeLetters)) {
                 naming = coding = false;
                 auto d = std::move(nameDone);
                 nameDone = nullptr;
@@ -242,21 +248,22 @@ struct GameVr::Impl : public f3::GameView {
         menuCanvas.fill(0, 0, kMenuW, kMenuH, kMenuPaper);
         menuCanvas.fill(0, 0, kMenuW, 3, kInk);
         menuCanvas.fill(0, kMenuH - 3, kMenuW, kMenuH, kInk);
-        menuCanvas.text(14, 14, coding ? f3::help_text::kCodeTitle : "YOUR NAME", kName);
+        menuCanvas.text(14, 14, metaName ? f3::help_text::kMetaTitle : coding ? f3::help_text::kCodeTitle : "YOUR NAME", kName);
         menuCanvas.fill(14, 44, kMenuW - 14, 74, kPaper);
         menuCanvas.text(22, 52, nameText + "_", kWhite);
         const int cw = (kMenuW - 28) / 10, top = 96, rh = 56;
-        for (int r = 0; r < 3; ++r)
+        for (int r = 0; r < keyRows(); ++r)
             for (int c = 0; c < 10; ++c) {
+                if (metaName && keys()[r][c] == ' ') continue;
                 const bool sel = keyRow == r && keyCol == c;
                 const int x = 14 + c * cw, y = top + r * rh;
                 if (sel) menuCanvas.fill(x + 2, y, x + cw - 2, y + rh - 8, kInk);
-                const char k = kKeys[r][c];
+                const char k = keys()[r][c];
                 menuCanvas.text(x + cw / 2 - 6, y + 14, k == ' ' ? std::string("_") : std::string(1, k), sel ? kMenuPaper : kInk);
             }
-        const int ww = (kMenuW - 28) / 3, y = top + 3 * rh;
+        const int ww = (kMenuW - 28) / 3, y = top + keyRows() * rh;
         for (int c = 0; c < 3; ++c) {
-            const bool sel = keyRow == 3 && keyCol == c;
+            const bool sel = keyRow == keyRows() && keyCol == c;
             const int x = 14 + c * ww;
             if (sel) menuCanvas.fill(x + 2, y, x + ww - 2, y + rh - 8, kInk);
             const std::string t = coding && c == 1 ? "CANCEL" : kWide[c];
@@ -592,6 +599,13 @@ void GameVr::askCode(std::function<void(const std::string&)> done) {
     });
 }
 
+void GameVr::askMeta(const std::string& now, std::function<void(const std::string&)> done) {
+    if (!d->world || d->naming) return;
+    d->world->holdMenu([&](std::function<void()> closed) {
+        return d->askName(now, [closed, done = std::move(done)](const std::string& name) { closed(), done(name); }) && (d->coding = d->metaName = true);
+    });
+}
+
 void GameVr::standUp() {
     if (d->world) d->world->standUp();
 }
@@ -781,14 +795,14 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
     if (s.naming) {
         const bool up = in.stickY > 0.6f, down = in.stickY < -0.6f, left = in.stickX < -0.6f, right = in.stickX > 0.6f;
         if ((up || down) && !s.buttons.stickY) {
-            const int cols = s.keyRow == 3 ? 3 : 10;
+            const int last = s.keyRows(), cols = s.keyRow == last ? 3 : 10;
             const float at = (float(s.keyCol) + 0.5f) / float(cols);
-            s.keyRow = (s.keyRow + (down ? 1 : 3)) % 4;
-            s.keyCol = std::min(int(at * float(s.keyRow == 3 ? 3 : 10)), s.keyRow == 3 ? 2 : 9);
+            s.keyRow = (s.keyRow + (down ? 1 : last)) % (last + 1);
+            s.keyCol = std::min(int(at * float(s.keyRow == last ? 3 : 10)), s.keyRow == last ? 2 : 9);
             s.menuDirty = true;
         }
         if ((left || right) && !s.buttons.stickX) {
-            const int cols = s.keyRow == 3 ? 3 : 10;
+            const int cols = s.keyRow == s.keyRows() ? 3 : 10;
             s.keyCol = (s.keyCol + (right ? 1 : cols - 1)) % cols;
             s.menuDirty = true;
         }

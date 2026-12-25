@@ -76,6 +76,7 @@ add_library(f3data STATIC
     src/world/char_menus.cpp
     src/world/pipboy_state.cpp
     src/world/pipboy_view.cpp
+    src/world/pause_view.cpp
     src/world/compass.cpp
     src/world/text_depth.cpp
     src/world/text_canvas.cpp

@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "net/pose_track.h"
@@ -81,6 +82,7 @@ public:
     // Recados (deal.h): llegan todos, una vez y en orden, aunque se pierdan paquetes, mientras se siga con el mismo amigo
     void sendActors(const Actors& actors);
     std::vector<Fight> takeFight() { return std::move(fightIn_); }
+    std::string takeMeta() { return std::exchange(metaIn_, {}); }  // el nombre de Meta que ha enseñado; vacío: nada nuevo
     Actors takeActors() { Actors result; std::swap(result, latest_); return result; }
     void post(std::vector<uint8_t> bytes);
     bool allHeard() const { return mailOut_.empty(); }      // no queda ninguno sin respuesta
@@ -134,6 +136,7 @@ private:
     double mailAt_ = 0;
     Actors latest_;
     std::vector<Fight> fightIn_;
+    std::string metaIn_;
     uint32_t actorsSent_ = 0, actorsSeen_ = 0;
 };
 

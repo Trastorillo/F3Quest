@@ -59,6 +59,7 @@ void Link::drop() {
     track_.clear();
     latest_ = {}, actorsSeen_ = actorsSent_ = 0;
     fightIn_.clear();
+    metaIn_.clear();
     version_.clear(), name_.clear();
     forgetWorld();
     for (auto& m : mailOut_) unheard_.push_back(std::move(m));
@@ -257,6 +258,8 @@ void Link::takeMailPart(const Packet& k, double now) {
         Fight event;
         if (unpackFight(data, event)) {
             if (fightIn_.size() < 64) fightIn_.push_back(event);
+        } else if (std::string meta; unpackMeta(data, meta)) {
+            metaIn_ = meta;
         } else mailIn_.push_back(std::move(it->second));
     }
     send(peerAt_, packMailGot(id_, inBox_, inSeq_));

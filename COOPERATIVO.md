@@ -489,7 +489,7 @@ ve más que un APK, y eso conviene tenerlo presente.
    cuenta de Cloudflare es aparte (`servidor/LEEME.md`).
 9. **Pruebas: resuelto.** Hay dos gafas para probar.
 10. **Textos de la baliza: decidido**. `SEND HELP BEACON` / `REMOVE HELP BEACON` y
-    `DETECT FRIEND BEACONS`. Los avisos los he propuesto yo; están todos juntos en `src/world/help_signal.h` (`help_text`).
+    `DETECT LOCAL FRIENDS`. Los avisos los he propuesto yo; están todos juntos en `src/world/help_signal.h` (`help_text`).
 11. **Sonido de la baliza:** *puesto, el pitido en morse del juego* (apartado 13), porque las voces de socorro no valen.
 12. **¿Flecha en la brújula hacia el amigo?** Sin poner.
 13. **Cómo se llega al amigo: decidido, viajando desde el mapa**. Los avisos del viaje son
@@ -582,7 +582,7 @@ puerta y en el exterior, y los carteles.
 
 - **`SEND HELP BEACON`** (pausa). Emite el nombre del jugador, su mundo o celda y su posición, y se sigue jugando. Se actualiza
   cada medio segundo. Con ella puesta, la línea es `REMOVE HELP BEACON`. Antes de tener nombre (el nacimiento) no se puede.
-- **`DETECT FRIEND BEACONS`** (pausa). Busca 4 segundos y lo dice con un mensaje del juego, también si no hay ninguna. Después
+- **`DETECT LOCAL FRIENDS`** (pausa). Busca 4 segundos y lo dice con un mensaje del juego, también si no hay ninguna. Después
   solo sigue las encontradas, hasta 4. Una baliza puesta más tarde no sale sola: hay que volver a buscar.
 - **En el mapa del Pip-Boy**, mundial y local, sale la antena de los avisos de radio del juego y «*nombre*'s help beacon». Si
   el amigo está en un interior, en el mundial va en la puerta de la calle; en el local, en la puerta que lleva hacia él.
@@ -603,7 +603,7 @@ y perder la señal suenan `UIRadioSignalFound` y `UIRadioSignalLost`, los del ju
 
 1. El PC pide ayuda y las gafas buscan. Cambia de sitio cada 40 s y, al acabar, quita la baliza:
    `f3info red baliza lanzar - 200 <Data> Alice MegatonWorld,0,0 MegatonCratersideSupply DLC4Pointlookout`
-2. En las gafas, con una partida: pausa > `DETECT FRIEND BEACONS`. Mirar el mensaje, el mapa y la radio.
+2. En las gafas, con una partida: pausa > `DETECT LOCAL FRIENDS`. Mirar el mensaje, el mapa y la radio.
 3. Al revés: pausa > `SEND HELP BEACON`, y en el PC `f3info red baliza buscar - 120 <Data>`, que escribe dónde la ve.
 
 **Con dos gafas**, cada una en su partida: unas lanzan, las otras detectan. Si no se encuentran, se escribe la dirección de la
@@ -695,7 +695,7 @@ En la partida del anfitrión solo cambia lo que el invitado coge o deja, y puede
 
 **Pasos con dos gafas**, con esta misma versión, los mismos DLC y en la misma wifi, cada una en su partida:
 
-1. Unas: pausa > `SEND HELP BEACON`. Otras: pausa > `DETECT FRIEND BEACONS`.
+1. Unas: pausa > `SEND HELP BEACON`. Otras: pausa > `DETECT LOCAL FRIENDS`.
 2. Las otras: Pip-Boy > World Map > la baliza > `Travel` dos veces. Mirar la carga, que se aparece al lado y que se ven bien.
 3. El anfitrión cruza una puerta, sale al Yermo y hace un viaje rápido. Mirar que el invitado va detrás.
 4. El invitado coge algo del suelo y algo de un contenedor: a los dos les desaparece. Luego suelta algo suyo y lo coge el anfitrión.
@@ -822,3 +822,20 @@ El protocolo subió a 5 (ahora es el 7): hay una respuesta nueva, «no tienes pe
 **Comprobado en el PC.** `red internet publicas` pasa por la pausa de los dos: la lista, el permiso, bloquear, el que no viene y el fichero de
 bloqueados. `publicas.mjs`, contra `local.mjs` y contra el motor real de Cloudflare en local (`wrangler dev`). Con el servidor ya subido, `red internet servidor`
 pone una, la elige en la lista y bloquea. **Sin comprobar [S]:** en las gafas.
+
+## 17. La pausa, la señal de wifi y el nombre de Meta
+
+**La pausa** (y las balizas, los amigos y la muerte) se pinta con la letra del juego, leída de la copia del jugador (`src/world/pause_view.*`):
+960 × 760 puntos en vez de 384 × 256, a 1 m en vez de a 0,6 y con 0,97 m de ancho en vez de 0,5. Si faltan las letras, sale el panel de texto de
+antes. `f3info red internet pausa <Data> <salida>` la dibuja en el PC.
+
+**La señal de wifi** va delante de lo que usa internet. `DETECT LOCAL FRIENDS` (antes `DETECT FRIEND BEACONS`) no la lleva: busca solo en la red
+local, y lo explica al elegirla. `SEND HELP BEACON` sale a la vez para la red local y para internet.
+
+**El nombre de Meta.** Con el amigo en la partida, `SHARE MY META NAME` pide el nombre con el teclado (la primera vez), lo guarda en
+`cooperativo.txt` y se lo enseña al otro, que ve un aviso y lo tiene en la pausa mientras dura la visita; si está en los amigos guardados, también
+ahí. Volver a elegirla sirve para corregirlo. No sale nada sin pedirlo, ni en la lista pública ni en la ficha de la sala. Va como un recado más
+(`kMetaTag`), así que el protocolo sigue siendo el 7: la 1.2 lo descarta. La app no agrega a nadie ni usa el micrófono: seguirse y llamar se hace en
+el menú de las gafas. El botón oficial de agregar amigos pide la biblioteca cerrada de Meta y registrar la app.
+
+**Sin comprobar [S]:** en las gafas, y que la llamada de Meta siga sonando con el juego abierto.

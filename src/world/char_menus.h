@@ -30,6 +30,8 @@ struct MenuLine {
     bool mark = false;   // marcado (habilidad destacada, objeto puesto, objetivo cumplido)
     bool dim = false;    // apagado (objetivo cumplido, opción que aún no se puede elegir)
     int indent = 0;
+    enum Icon { kNoIcon, kOnline };
+    int icon = kNoIcon;  // kOnline: la señal de wifi, en lo que va por internet (world/pause_view.h)
 };
 
 // Punto del mapa, en unidades del juego
@@ -120,7 +122,7 @@ private:
                    kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive, kRowPosture, kRowSettings,
                    kRowCondition, kRowTarget, kRowMarker,
                    kRowKeyring, kRowFriend, kRowBeacon, kRowDetect, kRowCode, kRowBack,
-                   kRowSendPublic, kRowPublic, kRowAnswer, kRowUnblock, kRowMayTake, kRowBlock, kRowSaveFriend, kRowContacts, kRowForget,
+                   kRowSendPublic, kRowPublic, kRowAnswer, kRowUnblock, kRowMayTake, kRowBlock, kRowSaveFriend, kRowMeta, kRowContacts, kRowForget,
                    kRowKeep, kRowDelete };
 public:
     // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.

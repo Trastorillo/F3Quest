@@ -150,6 +150,11 @@ public:
         std::function<void()> toggleFriend;
         std::function<std::vector<std::string>()> contacts;
         std::function<void(int)> forgetContact;
+        std::function<std::string(int)> contactMeta;
+        // Con el amigo delante: enseñarle el nombre de Meta propio, si ya se ha hecho, y el que ha enseñado él (de quién y cuál; vacío: ninguno)
+        std::function<void()> shareMeta;
+        std::function<bool()> metaShared;
+        std::function<std::pair<std::string, std::string>()> friendMeta;
         // Con un desconocido en la partida propia: su nombre (vacío: no lo hay), si puede coger cosas, y cambiarlo
         std::function<std::string()> stranger;
         std::function<bool()> mayTake;

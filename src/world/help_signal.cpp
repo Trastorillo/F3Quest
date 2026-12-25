@@ -4,6 +4,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <utility>
 #include <vector>
 
 #include "world/character.h"
@@ -20,6 +21,9 @@ void HelpSignal::attach(CharacterSystem& cs) {
     cs.saves.travelTo = [this](uint32_t id) { travelTo(id); };
     cs.saves.together = [this] { return visit_.together(); };
     cs.saves.goBack = [this] { goBack(); };
+    cs.saves.shareMeta = [this] { shareMeta(); };
+    cs.saves.metaShared = [this] { return metaSent_; };
+    cs.saves.friendMeta = [this] { return friendMeta_.empty() ? std::pair<std::string, std::string>() : std::pair(help_text::onMeta(visit_.friendName()), friendMeta_); };
     cs_ = &cs;
     net_.via(&relay_), visit_.via(&relay_);
     if (relay_.available()) {
@@ -61,6 +65,11 @@ void HelpSignal::attach(CharacterSystem& cs) {
             std::vector<std::string> names;
             for (const auto& entry : contacts_) names.push_back(entry.second);
             return names;
+        };
+        cs.saves.contactMeta = [this](int i) -> std::string {
+            if (i < 0 || size_t(i) >= contacts_.size()) return {};
+            const auto at = metas_.find(std::next(contacts_.begin(), i)->first);
+            return at == metas_.end() ? "" : at->second;
         };
         cs.saves.forgetContact = [this](int i) {
             if (i < 0 || size_t(i) >= contacts_.size()) return;
@@ -164,7 +173,7 @@ void HelpSignal::block() {
     if (!who.empty()) {
         blocked_.erase(std::remove_if(blocked_.begin(), blocked_.end(), [&](const auto& b) { return b.first == who; }), blocked_.end());
         if (blocked_.size() >= kMostBlocked) blocked_.erase(blocked_.begin());
-        contacts_.erase(who);
+        contacts_.erase(who), metas_.erase(who);
         blocked_.push_back({who, name});
         write();
     }
@@ -182,30 +191,69 @@ bool HelpSignal::saved(const std::string& who) const { return contacts_.count(wh
 
 void HelpSignal::changeFriend(const std::string& who, const std::string& name) {
     if (who.size() != 16 || who.find_first_not_of("0123456789abcdef") != std::string::npos || file_.empty()) return;
-    if (contacts_.erase(who)) say("Removed " + name + " from saved friends.");
+    if (contacts_.erase(who)) metas_.erase(who), say("Removed " + name + " from saved friends.");
     else {
         if (contacts_.size() >= kContacts) return say("Friends list full. Remove a saved friend first.");
         if (std::any_of(blocked_.begin(), blocked_.end(), [&](const auto& b) { return b.first == who; })) return;
         contacts_[who] = f3net::cleanName(name);
+        if (!friendMeta_.empty() && who == relay_.friendWho()) metas_[who] = friendMeta_;
         say("Saved " + name + ". Add each other to highlight public beacons.");
     }
     write();
 }
 
-// Primera línea: estas gafas. Un + distingue a los amigos de los bloqueados.
+void HelpSignal::shareMeta() {
+    if (!visit_.together()) return;
+    auto send = [this] {
+        if (!visit_.together()) return;  // se ha ido mientras se escribía
+        visit_.sendMeta(meta_);
+        metaSent_ = true;
+        say(help_text::metaSent(visit_.friendName(), meta_));
+    };
+    if (!meta_.empty() && !metaSent_) return send();
+    if (!askMeta) return;
+    askMeta(meta_, [this, send](const std::string& typed) {  // la primera vez, o para corregirlo
+        const std::string name = f3net::cleanMeta(typed);
+        if (name.empty()) return say(help_text::kMetaBad);
+        meta_ = name;
+        write();
+        send();
+    });
+}
+
+void HelpSignal::updateMeta() {
+    if (!visit_.together()) metaSent_ = false, friendMeta_.clear();
+    if (!visit_.busy()) metaIn_.clear();
+    if (const std::string got = visit_.takeMeta(); !got.empty()) metaIn_ = got;
+    if (!visit_.together() || metaIn_.empty()) return;
+    const std::string name = std::exchange(metaIn_, {});
+    if (name == friendMeta_) return;
+    friendMeta_ = name;
+    const std::string& who = relay_.friendWho();
+    if (visit_.link().friendRelayed() && saved(who)) metas_[who] = name, write();
+    if (now_ - metaAt_ < 5) return;  // que no pueda llenar la vista de avisos
+    metaAt_ = now_;
+    say(help_text::metaOf(visit_.friendName(), name));
+}
+
+// Primera línea: estas gafas. Un + distingue a los amigos de los bloqueados; @, el nombre de Meta propio, y =, el de un amigo.
 void HelpSignal::remember(const std::string& file) {
     auto hex = [](const std::string& s, size_t n) { return s.size() == n && s.find_first_not_of("0123456789abcdef") == std::string::npos; };
-    file_ = file, id_.clear(), blocked_.clear(), contacts_.clear();
+    file_ = file, id_.clear(), blocked_.clear(), contacts_.clear(), metas_.clear(), meta_.clear();
     std::ifstream in(file, std::ios::binary);
     std::string line;
     if (std::getline(in, line) && hex(line, 32)) id_ = line;
     while (std::getline(in, line)) {
         if (line.size() > 18 && line[0] == '+' && line[17] == ' ' && hex(line.substr(1, 16), 16) && contacts_.size() < kContacts)
             contacts_[line.substr(1, 16)] = f3net::cleanName(line.substr(18));
+        else if (!line.empty() && line[0] == '@')
+            meta_ = f3net::cleanMeta(line.substr(1));
+        else if (line.size() > 18 && line[0] == '=' && line[17] == ' ' && contacts_.count(line.substr(1, 16)) && !f3net::cleanMeta(line.substr(18)).empty())
+            metas_[line.substr(1, 16)] = f3net::cleanMeta(line.substr(18));
         else if (line.size() > 17 && line[16] == ' ' && hex(line.substr(0, 16), 16) && blocked_.size() < kMostBlocked)
             blocked_.push_back({line.substr(0, 16), f3net::cleanName(line.substr(17))});
     }
-    for (const auto& b : blocked_) contacts_.erase(b.first);
+    for (const auto& b : blocked_) contacts_.erase(b.first), metas_.erase(b.first);
     if (id_.empty()) {
         uint8_t b[16];
         f3net::randomBytes(b, sizeof b);
@@ -219,7 +267,9 @@ void HelpSignal::write() const {
     if (file_.empty()) return;
     std::ofstream out(file_, std::ios::binary | std::ios::trunc);
     out << id_ << "\n";
+    if (!meta_.empty()) out << "@" << meta_ << "\n";
     for (const auto& [who, name] : contacts_) out << "+" << who << " " << name << "\n";
+    for (const auto& [who, name] : metas_) out << "=" << who << " " << name << "\n";
     for (const auto& [who, name] : blocked_) out << who << " " << name << "\n";
 }
 
@@ -333,6 +383,7 @@ void HelpSignal::update(double now, GameWorld* w, bool ready, const f3net::Pose*
     net_.log = visit_.log = log;
     updateOnline(now);
     visit_.update(now, w, ready, mine_);
+    updateMeta();
     f3net::Beacon b;
     if (w && net_.raised() && mine(*w, b)) {
         net_.move(b);

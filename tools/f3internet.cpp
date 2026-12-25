@@ -3,6 +3,7 @@
 //   red internet directo <Data>                 y de unas gafas a otras, sin pasar por el servidor, con routers de mentira
 //   red internet publicas <Data>                balizas públicas: la lista, permiso para coger cosas, echar y bloquear
 //   red internet servidor <Data> <ws://...> [directo]  lo principal con uno de verdad (node servidor/local.mjs, o el de Cloudflare)
+//   red internet pausa <Data> <salida>          la pausa, sola y con un amigo, dibujada como en las gafas (<salida>_*.png)
 //   red internet coste <Data>                   lo que le cuesta al anfitrión tener a alguien de visita
 #include "coop_friends.h"
 #include <filesystem>
@@ -10,6 +11,9 @@
 
 #include "fake_nat.h"
 #include "relay_pc.h"
+#include "world/cell.h"
+#include "preview.h"
+#include "world/pause_view.h"
 
 namespace {
 
@@ -290,6 +294,82 @@ int straight(const std::string& dir) {
     return failures ? 1 : 0;
 }
 
+int pauseShots(const std::string& dir, const std::string& to) {
+    EsmFile esm;
+    QuestDb db;
+    GameData data;
+    std::string err;
+    auto bsa = std::make_unique<BsaArchive>();
+    if (!openGame(dir, esm, db) || !bsa->open(dir + "/Fallout - Textures.bsa", &err)) return 1;
+    data.addArchive(std::move(bsa));
+    FakeRooms rooms;
+    Table t(esm, db);
+    Friend &a = t.a, &b = t.b;
+    if (!t.start()) return 1;
+    for (Friend* p : {&a, &b}) online(*p, std::make_unique<FakeRooms::Client>(rooms), "wss://prueba", nullptr, std::make_unique<FakeRooms::Client>(rooms));
+    t.before = [&](double now) { rooms.now = now; };
+    a.go(t.form("MegatonWorld"));
+    a.cs.saves.toggleSeated = [] {}, a.cs.saves.settings = [] {};
+    auto photo = std::make_shared<Image>();
+    photo->width = 4, photo->height = 3;
+    for (int i = 0; i < 12; ++i) for (const int v : {i * 20, i * 20, i * 20, 255}) photo->rgba.push_back(uint8_t(v));
+    a.cs.saves.list = [] {
+        std::vector<std::pair<std::string, std::string>> all;
+        for (int i = 9; i > 0; --i) all.push_back({"g" + std::to_string(i), "Save " + std::to_string(i) + "  Alice, Springvale Elementary School"});
+        return all;
+    };
+    a.cs.saves.load = [](const std::string&) {}, a.cs.saves.remove = [](const std::string&) { return true; };
+    a.cs.saves.card = [&](const std::string&) {
+        SaveCard c;
+        c.player = "Alice", c.level = "LEVEL 7", c.when = "25/12/2026 18:40", c.played = "12:34:56", c.picture = photo;
+        return c;
+    };
+    t.run(1);
+    PauseView view(data);
+    CHECK(view.ready(), "están las letras del juego");
+    const float green[3] = {26, 255, 128};
+    double worst = 0;
+    auto shot = [&](Friend& p, const char* name) {
+        const MenuScreen s = p.cs.menus().screen();
+        std::vector<uint8_t> px, rgb;
+        const double from = seconds();
+        const int rows = view.render(s, green, px);
+        worst = std::max(worst, seconds() - from);
+        for (size_t i = 0; i < px.size(); i += 4) rgb.insert(rgb.end(), {px[i], px[i + 1], px[i + 2]});
+        CHECK(writePng(to + "_" + name + ".png", PauseView::kW, PauseView::kH, rgb), std::string(name) + ": " + std::to_string(s.lines.size()) + " líneas, " + std::to_string(rows) + " a la vista");
+        return s;
+    };
+    auto select = [&](Friend& p, const std::string& text) {
+        p.cs.openPauseMenu();
+        for (int i = 0; i < 40 && p.cs.menus().screen().lines[size_t(p.cs.menus().screen().selected)].text.find(text) != 0; ++i) p.cs.menus().input(MenuInput::Down);
+        return p.cs.menus().screen().lines[size_t(p.cs.menus().screen().selected)].text.find(text) == 0;
+    };
+    CHECK(select(a, "SAVE GAME"), "SAVE GAME");
+    MenuScreen s = shot(a, "sola");
+    auto online = [&](const char* text) { return std::any_of(s.lines.begin(), s.lines.end(), [&](const MenuLine& l) { return l.text == text && l.icon == MenuLine::kOnline; }); };
+    CHECK(online(help_text::kSend) && online(help_text::kSendPublic) && online(help_text::kEnter) && online(help_text::kPublicList) && !online(help_text::kDetect) && !online("SAVE GAME"),
+          "la señal, solo en lo que va por internet");
+    CHECK(select(a, help_text::kDetect), help_text::kDetect);
+    s = shot(a, "local");
+    CHECK(s.info.size() == 1 && s.info[0] == help_text::kDetectHow, "explica dónde busca");
+    CHECK(select(a, "Save 8"), "una partida"); shot(a, "partida");
+    CHECK(select(a, "Save 1"), "la última"); shot(a, "ultima");
+    a.cs.closeMenu();
+    a.pause(help_text::kSend);
+    t.until(3, [&] { return a.help.relay().in(); });
+    type(b, a.help.relay().code());
+    t.until(5, [&] { return b.all().size() == 1; });
+    CHECK(t.travel() && t.until(15, [&] { return t.away(); }) && t.until(4, [&] { return a.said(help_text::here("Bob")); }), "Bob viaja");
+    b.help.askMeta = [](const std::string&, std::function<void(const std::string&)> done) { done("bob_quest3"); };
+    b.pause(help_text::kShareMeta);
+    t.until(3, [&] { return !a.help.friendMeta().empty(); });
+    CHECK(select(a, help_text::kShareMeta), help_text::kShareMeta); shot(a, "juntos");
+    a.cs.closeMenu();
+    std::printf("lo que más tarda: %.1f ms\n", worst * 1000);
+    std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
+    return failures ? 1 : 0;
+}
+
 // La página de las balizas públicas: abrirla, esperar y leerla; y elegir a alguien
 using Lines = std::vector<std::string>;
 Lines readPublic(Table& t, Friend& p) {
@@ -417,6 +497,31 @@ int open(const std::string& dir) {
     CHECK(a.line("REMOVE FRIEND Bob") && b.line("REMOVE FRIEND Alice"), "ambos pueden borrar al amigo");
     b.help.remember(bobFile);
     CHECK(b.line("REMOVE FRIEND Alice"), "se conserva al volver a leer el fichero");
+
+    std::puts("El nombre de Meta");
+    {
+        std::string typed = "Alice_Q3", shown;
+        int asked = 0;
+        for (Friend* p : {&a, &b}) p->help.askMeta = [&](const std::string& now, std::function<void(const std::string&)> done) { ++asked, shown = now, done(typed); };
+        t.run(2);
+        CHECK(a.help.friendMeta().empty() && b.help.friendMeta().empty() && !b.line(help_text::onMeta("Alice")), "sin pedirlo no se enseña nada");
+        CHECK(a.pause(help_text::kShareMeta) && asked == 1 && a.last() == help_text::metaSent("Bob", "alice_q3"), a.last());
+        CHECK(t.until(3, [&] { return b.said(help_text::metaOf("Alice", "alice_q3")); }) && pauseValue(b, help_text::onMeta("Alice").c_str()) == "alice_q3", b.last());
+        CHECK(a.help.friendMeta().empty() && pauseValue(a, help_text::kShareMeta) == "SENT" && pauseValue(b, help_text::kShareMeta) == "", "el de Bob sigue siendo suyo");
+        typed = "bob sin permiso";
+        CHECK(b.pause(help_text::kShareMeta) && b.last() == help_text::kMetaBad, "uno imposible: " + b.last());
+        t.run(1);
+        CHECK(a.help.friendMeta().empty(), "y no sale");
+        typed = "alice.nueva";
+        t.run(5);
+        CHECK(a.pause(help_text::kShareMeta) && shown == "alice_q3" && t.until(3, [&] { return b.help.friendMeta() == "alice.nueva"; }), "se puede corregir");
+        b.help.remember(bobFile);
+        CHECK(b.cs.saves.contactMeta(0) == "alice.nueva", "queda en los amigos guardados al volver a leer el fichero: " + b.cs.saves.contactMeta(0));
+        std::string out;
+        CHECK(f3net::cleanMeta("@Uno-2.x_") == "uno-2.x_" && f3net::cleanMeta("a").empty() && f3net::cleanMeta(std::string(33, 'a')).empty() && f3net::cleanMeta("a\nb").empty() &&
+              !f3net::unpackMeta({f3net::kMetaTag, 'a', '<', 'b'}, out) && !f3net::unpackMeta({f3net::kMetaTag}, out) && f3net::unpackMeta(f3net::packMeta("Eva"), out) && out == "eva",
+              "de la red solo pasa un nombre que lo parezca");
+    }
     a.cs.addItem(P, cola, 3, true);
     a.cs.dropItem(cola, 1), a.cs.dropItem(cola, 1);
     std::vector<uint32_t> lying;
@@ -649,6 +754,7 @@ int internetCommand(int argc, char** argv) {
     if (mode == "servidor" && argc > 5) return real(argv[4], argv[5], argc > 6 && std::string(argv[6]) == "directo");
     if (mode == "publicas" && argc > 4) return open(argv[4]);
     if (mode == "directo" && argc > 4) return straight(argv[4]);
+    if (mode == "pausa" && argc > 5) return pauseShots(argv[4], argv[5]);
     if (mode == "coste" && argc > 4) return cost(argv[4]);
     return 2;
 }

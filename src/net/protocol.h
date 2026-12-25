@@ -126,6 +126,13 @@ struct Fight {
     uint8_t part = 0;
 };
 constexpr uint8_t kFightTag = 0xF3;
+// El nombre de Meta que alguien ha querido enseñar, para que el otro lo siga y se hablen con el chat de las gafas. Solo sale si su
+// dueño lo pide. Una versión que no lo conoce lo tira
+constexpr uint8_t kMetaTag = 0xF4;
+constexpr size_t kMaxMeta = 32;
+std::string cleanMeta(const std::string& s);   // letras, números, punto, guion y guion bajo; vacío si no puede ser uno
+std::vector<uint8_t> packMeta(const std::string& name);
+bool unpackMeta(const std::vector<uint8_t>& bytes, std::string& name);
 std::vector<uint8_t> packFight(const Fight& event);
 bool unpackFight(const std::vector<uint8_t>& bytes, Fight& event);
 

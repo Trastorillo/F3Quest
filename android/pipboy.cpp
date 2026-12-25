@@ -6,6 +6,7 @@
 #include "data/dds.h"
 #include "world/char_menus.h"
 #include "world/character.h"
+#include "world/pause_view.h"
 #include "world/pipboy_view.h"
 
 
@@ -287,6 +288,43 @@ bool updateView(PipBoy& pb, double now, bool opened) {
     return true;
 }
 
+// Lo mismo con los menús que van delante de la cabeza. opened: acaba de abrirse (lo pintado de antes ya no vale)
+bool updateFront(PipBoy& pb, bool opened) {
+    using View = f3::PauseView;
+    if (pb.frontFailed || !pb.data) return false;
+    f3::CharacterMenus& menus = pb.character->menus();
+    if (opened) pb.frontShown = false, pb.frontRevision = menus.revision() - 1;
+    if (pb.frontDrawing.valid() && pb.frontDrawing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const std::vector<uint8_t> px = pb.frontDrawing.get();
+        if (px.empty()) {
+            pb.frontFailed = true;
+            pb.drawnRevision = menus.revision() - 1;
+            pb.floatingSet = false;
+            F3LOG(ANDROID_LOG_WARN, "pausa: no están las letras del juego; sigue el panel de texto");
+            return false;
+        }
+        if (pb.frontRevision == menus.revision() || pb.frontShown) {
+            glBindTexture(GL_TEXTURE_2D, pb.frontTex);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, View::kW, View::kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+            glGenerateMipmap(GL_TEXTURE_2D);
+            pb.frontShown = true;
+        }
+    }
+    if (pb.frontDrawing.valid() || menus.revision() == pb.frontRevision) return true;
+    pb.frontRevision = menus.revision();
+    pb.frontDrawing = std::async(std::launch::async, [&pb, data = pb.data, s = menus.screen(), color = pb.color]() {
+        std::vector<uint8_t> px;
+        if (!pb.front) {
+            auto v = std::make_shared<View>(*data);
+            if (!v->ready()) return px;
+            pb.front = v;
+        }
+        pb.front->render(s, color.data(), px);
+        return px;
+    });
+    return true;
+}
+
 GLuint compileShader(GLenum type, const char* src) {
     GLuint s = glCreateShader(type);
     glShaderSource(s, 1, &src, nullptr);
@@ -434,6 +472,14 @@ void pipboyInitGl(PipBoy& pb) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glGenTextures(1, &pb.frontTex);
+    glBindTexture(GL_TEXTURE_2D, pb.frontTex);
+    glTexStorage2D(GL_TEXTURE_2D, 4, GL_SRGB8_ALPHA8, f3::PauseView::kW, f3::PauseView::kH);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
 void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTime, double now, const PipInfo& info) {
@@ -543,7 +589,10 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
         // página pintada
         const bool pip = pb.open && cs->menus().kind() == f3::CharacterMenus::kPipBoy && updateView(pb, now, !was || !pb.showView);
         pb.showView = pip;
-        if (pb.open && !(pip && pb.viewShown) && (!was || cs->menus().revision() != pb.drawnRevision)) {
+        const bool front = pb.open && cs->menus().floats() && updateFront(pb, !was || !pb.showFront);
+        if (front != pb.showFront) pb.floatingSet = false;  // el otro panel tiene otro sitio
+        pb.showFront = front;
+        if (pb.open && !front && !(pip && pb.viewShown) && (!was || cs->menus().revision() != pb.drawnRevision)) {
             redrawMenu(pb, cs->menus().screen());
             pb.drawnRevision = cs->menus().revision();
         }
@@ -660,21 +709,24 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
     pb.anchorValid = forearmValid && pb.hasOffset && !floatMenu;
     if (!pb.anchorValid && pb.open && pb.headValid) {
         // Sin antebrazo (bebé, o el cuerpo aún no está): el menú queda quieto delante de la cabeza, a 0,6 m, en
-        // horizontal, con 0,5 m de ancho
+        // horizontal, con 0,5 m de ancho. La pausa y los que son como ella, algo más lejos y más grandes (PauseView)
         if (!pb.floatingSet) {
             float fx = -pb.head[8], fz = -pb.head[10];
             float l = std::sqrt(fx * fx + fz * fz);
             if (l < 1e-3f) fx = 0, fz = -1, l = 1;
             fx /= l, fz /= l;
-            const float w = 0.5f / kAspect;
+            // El cuadro mide 1,5 x 1: sx, sy lo llevan al tamaño del panel
+            using View = f3::PauseView;
+            const float away = pb.showFront ? View::kAway : 0.6f, sx = pb.showFront ? View::kWide / kAspect : 0.5f / kAspect;
+            const float sy = pb.showFront ? View::kWide * float(View::kH) / float(View::kW) : sx;
             float* m = pb.floating;
             std::memset(m, 0, sizeof(pb.floating));
-            m[0] = -fz * w; m[2] = fx * w;   // derecha
-            m[5] = w;                        // arriba
-            m[8] = -fx * w; m[10] = -fz * w; // hacia la cabeza
-            m[12] = pb.head[12] + fx * 0.6f;
+            m[0] = -fz * sx; m[2] = fx * sx;   // derecha
+            m[5] = sy;                       // arriba
+            m[8] = -fx * sx; m[10] = -fz * sx; // hacia la cabeza
+            m[12] = pb.head[12] + fx * away;
             m[13] = pb.head[13] - 0.1f;
-            m[14] = pb.head[14] + fz * 0.6f;
+            m[14] = pb.head[14] + fz * away;
             m[15] = 1;
             pb.floatingSet = true;
         }
@@ -720,14 +772,14 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
 
 void pipboyDraw(const PipBoy& pb, const float viewProj[16]) {
     const bool view = pb.showView && pb.viewShown;
-    if (!(pb.open || pb.grabbing) || !pb.anchorValid || (pb.pixels.empty() && !view)) return;
+    if (!(pb.open || pb.grabbing) || !pb.anchorValid || (pb.showFront ? !pb.frontShown : pb.pixels.empty() && !view)) return;
     float mvp[16];
     mul(viewProj, pb.anchor, mvp);
     glUseProgram(pb.program);
     glUniformMatrix4fv(pb.uMvp, 1, GL_FALSE, mvp);
     glUniform1i(pb.uTex, 0);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, view ? pb.viewTex : pb.tex);
+    glBindTexture(GL_TEXTURE_2D, pb.showFront ? pb.frontTex : view ? pb.viewTex : pb.tex);
     // Con profundidad: queda encajado en el modelo del Pip-Boy (va un poco por encima de su pantalla)
     // Delante de la cabeza no: una pared o un mueble cercano lo taparía y parecería que no se abre.
     if (pb.floatingSet) glDisable(GL_DEPTH_TEST);

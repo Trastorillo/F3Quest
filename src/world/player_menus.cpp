@@ -536,6 +536,10 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
             cs_.closeMenu();
             cs_.saves.toggleFriend();
             break;
+        case kRowMeta:
+            cs_.closeMenu();
+            cs_.saves.shareMeta();
+            break;
         case kRowContacts:
             contacts_ = true, sel_ = 0;
             break;
@@ -772,6 +776,7 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
         const auto names = cs_.saves.contacts();
         for (size_t i = 0; i < names.size(); ++i)
             ADD_ROW((MenuLine{names[i], "REMOVE"}), (Row{kRowForget, 0, int(i)}));
+        if (const std::string meta = cs_.saves.contactMeta ? cs_.saves.contactMeta(sel_) : ""; !meta.empty()) s.info.push_back(help_text::metaLine(meta));
         s.info.push_back("Find mutual friends under PUBLIC BEACONS.");
         s.footer = "A: REMOVE   B: BACK";
         return;
@@ -792,6 +797,12 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
         s.footer = "A: ACCEPT   B: BACK";
         return;
     }
+    // Lo que va por internet lleva la señal de wifi. Sin servidor, la baliza es solo para la red local
+    auto online = [](const std::string& text, const std::string& value) {
+        MenuLine l{text, value};
+        l.icon = MenuLine::kOnline;
+        return l;
+    };
     const bool dead = kind_ == kDeath;
     s.title = dead ? "YOU ARE DEAD" : "PAUSED";
     if (!dead) ADD_ROW((MenuLine{"CONTINUE", ""}), (Row{kRowResume, 0, 0}));
@@ -804,22 +815,31 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     if (together) ADD_ROW((MenuLine{help_text::kBack, ""}), (Row{kRowBack, 0, 0}));
     if (together && cs_.saves.friendAction) {
         const auto action = cs_.saves.friendAction();
-        if (!action.empty()) ADD_ROW((MenuLine{action, ""}), (Row{kRowSaveFriend, 0, 0}));
+        if (!action.empty()) ADD_ROW(online(action, ""), (Row{kRowSaveFriend, 0, 0}));
+    }
+    if (together && cs_.saves.shareMeta) {
+        ADD_ROW(online(help_text::kShareMeta, cs_.saves.metaShared() ? "SENT" : ""), (Row{kRowMeta, 0, 0}));
+        if (const auto [who, meta] = cs_.saves.friendMeta(); !meta.empty()) s.lines.push_back({who, meta, false});
     }
     if (!dead && !together && cs_.saves.contacts && !cs_.saves.contacts().empty())
-        ADD_ROW((MenuLine{help_text::kFriends, pad(int(cs_.saves.contacts().size()))}), (Row{kRowContacts, 0, 0}));
+        ADD_ROW(online(help_text::kFriends, pad(int(cs_.saves.contacts().size()))), (Row{kRowContacts, 0, 0}));
     if (const std::string who = together && cs_.saves.stranger ? cs_.saves.stranger() : ""; !who.empty()) {
         ADD_ROW((MenuLine{help_text::kMayTake, cs_.saves.mayTake() ? "YES" : "NO"}), (Row{kRowMayTake, 0, 0}));
         ADD_ROW((MenuLine{help_text::block(who), ""}), (Row{kRowBlock, 0, 0}));
     }
-    if (!dead && !together && world() && cs_.saves.toggleBeacon)
-        ADD_ROW((MenuLine{cs_.saves.beaconOn() ? help_text::kRemove : help_text::kSend, cs_.saves.friendCode ? cs_.saves.friendCode() : ""}), (Row{kRowBeacon, 0, 0}));
+    if (!dead && !together && world() && cs_.saves.toggleBeacon) {
+        MenuLine l{cs_.saves.beaconOn() ? help_text::kRemove : help_text::kSend, cs_.saves.friendCode ? cs_.saves.friendCode() : ""};
+        if (cs_.saves.friendCode) l.icon = MenuLine::kOnline;
+        ADD_ROW(l, (Row{kRowBeacon, 0, 0}));
+    }
     if (!dead && !together && world() && cs_.saves.togglePublic && !cs_.saves.beaconOn())
-        ADD_ROW((MenuLine{help_text::kSendPublic, ""}), (Row{kRowSendPublic, 0, 0}));
-    if (!dead && !together && world() && cs_.saves.detectBeacons)
+        ADD_ROW(online(help_text::kSendPublic, ""), (Row{kRowSendPublic, 0, 0}));
+    if (!dead && !together && world() && cs_.saves.detectBeacons) {
+        if (std::count_if(s.lines.begin(), s.lines.end(), [](const MenuLine& l) { return l.selectable; }) == sel_) s.info.push_back(help_text::kDetectHow);
         ADD_ROW((MenuLine{help_text::kDetect, cs_.saves.searching() ? help_text::kSearching : ""}), (Row{kRowDetect, 0, 0}));
-    if (!dead && !together && world() && cs_.saves.enterCode) ADD_ROW((MenuLine{help_text::kEnter, ""}), (Row{kRowCode, 0, 0}));
-    if (!dead && !together && world() && cs_.saves.lookPublic) ADD_ROW((MenuLine{help_text::kPublicList, ""}), (Row{kRowPublic, 0, 0}));
+    }
+    if (!dead && !together && world() && cs_.saves.enterCode) ADD_ROW(online(help_text::kEnter, ""), (Row{kRowCode, 0, 0}));
+    if (!dead && !together && world() && cs_.saves.lookPublic) ADD_ROW(online(help_text::kPublicList, ""), (Row{kRowPublic, 0, 0}));
     if (!dead && cs_.saves.settings) ADD_ROW((MenuLine{"SETTINGS", ""}), (Row{kRowSettings, 0, 0}));
     std::vector<std::pair<std::string, std::string>> all;
     if (!visiting && cs_.saves.list && cs_.saves.load) all = cs_.saves.list();

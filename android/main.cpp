@@ -3235,6 +3235,9 @@ void initHelp(App& app) {
     app.help.askCode = [&app](std::function<void(const std::string&)> done) {
         app.game.askCode([done](const std::string& code) { if (!code.empty()) done(code); });
     };
+    app.help.askMeta = [&app](const std::string& now, std::function<void(const std::string&)> done) {
+        app.game.askMeta(now, [done](const std::string& name) { if (!name.empty()) done(name); });
+    };
     app.help.attach(*app.character);
     app.help.log = [](const std::string& s) { LOGI("%s", s.c_str()); };
     app.help.tell = [&app](const std::string& s) { app.game.notify(s); };
