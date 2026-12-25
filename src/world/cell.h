@@ -181,6 +181,8 @@ struct RefPlace {
 };
 void addPlaced(const EsmFile& esm, const GameData& data, const std::vector<RefPlace>& refs, CellScene& out);
 // Lleva una colocación a otro sitio (los personajes solo giran sobre Z), con su escala
+// Giro de una referencia: se aplica X, luego Y, luego Z, con los ángulos en sentido horario
+void refMatrix(const float pos[3], const float rot[3], float scale, float m[16]);
 void movePlacement(Placement& p, const float pos[3], const float rot[3]);
 // Vuelve a elegir las luces de una colocación (un personaje que ha andado)
 void relight(const CellScene& scene, Placement& p);

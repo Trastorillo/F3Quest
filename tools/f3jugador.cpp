@@ -138,6 +138,10 @@ uint32_t VrPlayer::aim(int* door) const {
         if (std::hypot(u[0] - eye[0], u[1] - eye[1]) < std::hypot(c[0] - eye[0], c[1] - eye[1])) *door = -1;
         else best = 0;
     }
+    if (*door < 0 && !best && w_.activationEnabled()) {
+        const float up[3] = {eye[0], eye[1], eye[2] + 112}, dir[3] = {fx * 0.97f, fy * 0.97f, -0.24f};
+        best = w_.usableAhead(up, dir);
+    }
     return best;
 }
 

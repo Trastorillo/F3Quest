@@ -240,7 +240,8 @@ float lightWeight(const PointLight& L, const float* c, float r) {
     return a * (L.color[0] + L.color[1] + L.color[2]);
 }
 
-// Giro de una referencia: se aplica X, luego Y, luego Z, con los ángulos en sentido horario.
+}  // namespace
+
 void refMatrix(const float pos[3], const float rot[3], float scale, float m[16]) {
     float cx = std::cos(-rot[0]), sx = std::sin(-rot[0]);
     float cy = std::cos(-rot[1]), sy = std::sin(-rot[1]);
@@ -261,6 +262,8 @@ void refMatrix(const float pos[3], const float rot[3], float scale, float m[16])
     m[14] = pos[2];
     m[15] = 1;
 }
+
+namespace {
 
 std::string modelPathOf(const EsmFile& esm, const Record& base, std::vector<SubRecord>& subs, std::vector<uint8_t>& scratch) {
     if (!esm.subRecords(base, subs, scratch)) return {};

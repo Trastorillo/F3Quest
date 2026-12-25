@@ -1142,6 +1142,7 @@ void CombatWorld::applyDamage(Combatant& v, float dmg, int part, uint32_t attack
 }
 
 void CombatWorld::die(Combatant& v, uint32_t killer) {
+    vatsKill_ |= vatsMode_ == 2 && killer == kHookPlayerRef && !stranger_.ref;
     // Cómo queda tendido: el golpe de frente lo tira de espaldas (boca arriba); de lado, sobre el otro costado
     {
         uint8_t lie = 1;

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <unordered_map>
 
+#include "world/effects.h"
 #include "world/game_world.h"
 #include "world/player_stats.h"
 #include "world/script_edits.h"
@@ -259,8 +260,8 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             for (uint32_t it : k.actors().equipped(k.t))
                 if (const Record* r = k.w.esm_.byFormId(it); r && r->type == fourcc("WEAP") && k.subs(it, subs, scratch))
                     for (const SubRecord& s : subs)
-                        if (s.type == fourcc("DNAM") && s.size >= 4) return rd32(s.data) & 0xFF;
-            return 0;
+                        if (s.type == fourcc("DNAM") && s.size >= 4) return weaponAnimGroup(rd32(s.data) & 0xFF);
+            return weaponAnimGroup(0);  // los puños
         }},
         {"IsWeaponInList", [](const Call& k) -> double {
             std::vector<SubRecord> subs;

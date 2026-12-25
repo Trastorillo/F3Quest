@@ -84,10 +84,16 @@ entre sistemas. Las puertas con destino pasan por `GameWorld::useTeleportDoor`.
   rápido, radio, ventajas, efectos, y qué hacer con un objeto.
 - Combate (`CombatWorld`): la salud de todos es su valor de actor. `strike()` pasa cada golpe por `ActorHooks::hit`.
   Un guion dispara con `fireWeapon`; morir por radiación o veneno pasa por `playerDies`.
-- Y abre el Pip-Boy y B lo cierra; sin menú, B salta.
+- Y abre el Pip-Boy (al soltarlo) y B lo cierra; sin menú, B salta. Y mantenido enciende y apaga su luz: es la LIGH del
+  juego (`PipboyLight640`), sale de la muñeca (`BurstFx::setLamp`) y hace que a uno lo vean mejor (`lightAt`).
+- Las ventajas que no son un número del personaje las pregunta el combate con `ActorHooks::perkEntry` (`entry` en `effects.h`):
+  probabilidad en V.A.T.S., Concentrated Fire, Paralyzing Palm, Mysterious Stranger, Grim Reaper's Sprint, minas, correr
+  agachado y lo que dejan los muertos. Lo que suma Concentrated Fire por disparo (5 %) es nuestro: no está en los datos.
+- Lo que se usa se busca por su punto de referencia (`mostCentered`) y, si no hay nada, por su cuerpo (`usableAhead`, OBND):
+  en la bomba de Megatón, el relé de MQ02 o las teclas del purificador ese punto no se alcanza.
 - Mandos en los menús: stick derecho mueve, A o gatillo derecho acepta, B vuelve, X cambia de pestaña, Y (sobre un objeto
   del Pip-Boy) abre usar, reparar o soltar. Agacharse cuenta como sigilo.
-- Comprobar: `f3info sistemas <esm> <partida.sav>` (la partida, ya fuera del Refugio y con el personaje creado:
+- Comprobar: `f3info ventajas <Data>`, `f3info alcance <Data> <mundo|celda> <referencia>...`, `f3info sistemas <esm> <partida.sav>` (la partida, ya fuera del Refugio y con el personaje creado:
   `partida <esm> 1750 --hasta MS16 --guardar 1740 <f3q>`) y `f3info combate <Data> <celda> --personaje`.
 
 ## Lo que se rompe, y las peleas grandes (0.9)
@@ -118,4 +124,3 @@ las gafas.
 - **Probar todo esto en las gafas.**
 - Escribir el nombre del jugador (`GetPlayerName`), V.A.T.S. y puntos de acción, explosiones con onda, radiación del agua,
   radios colocadas en el mundo, reparar con objetos parecidos (listas REPL), `SetScale` sobre personajes.
-- El argumento numérico de algunos mensajes (`ShowMessage` con `%.0f`, la bomba de Megaton) sale sin rellenar.

@@ -448,16 +448,21 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
     b = {XR_TYPE_ACTION_STATE_BOOLEAN};
     xrGetActionStateBoolean(session, &gi, &b);
     down = b.isActive && b.currentState;
-    // Y: con un menú abierto, más opciones; si no, abre el Pip-Boy (por el mundo, para que pare el juego). Cada
-    // pulsación hace una de las dos cosas
-    if (down && !pb.moreLatched) {
-        if (!cs) {
-            pb.open = changed = true;
-        } else if (cs->menus().open()) {
-            cs->menus().input(f3::MenuInput::Alt);
-        } else if (cs->pipBoyAvailable()) {
-            if (!(pb.requestOpen && pb.requestOpen())) cs->open(f3::GameMenu::kPipboy, 0, nullptr);
-        }
+    // Y: con un menú abierto, más opciones. Si no, al soltarlo abre el Pip-Boy (por el mundo, para que pare el juego), y si
+    // se mantiene, la luz. Cada pulsación hace una sola cosa
+    constexpr double kLightHold = 0.4;
+    if (cs && cs->menus().open()) {
+        if (down && !pb.moreLatched) cs->menus().input(f3::MenuInput::Alt);
+        pb.moreSince = -1;
+    } else if (down && !pb.moreLatched) {
+        if (!cs) pb.open = changed = true;
+        else if (cs->pipBoyAvailable()) pb.moreSince = now;
+    } else if (down && pb.moreSince >= 0 && now - pb.moreSince >= kLightHold) {
+        pb.moreSince = -1;
+        if (pb.toggleLight) pb.toggleLight();
+    } else if (!down && pb.moreSince >= 0) {
+        pb.moreSince = -1;
+        if (!(pb.requestOpen && pb.requestOpen())) cs->open(f3::GameMenu::kPipboy, 0, nullptr);
     }
     pb.moreLatched = down;
     // Botón de menú: la pausa (o cerrarla)
@@ -593,6 +598,7 @@ void pipboySetColor(PipBoy& pb, const float rgb[3], bool factory) {
 
 void pipboyIgnoreHeld(PipBoy& pb) {
     pb.backLatched = pb.tabLatched = pb.moreLatched = pb.pauseLatched = pb.acceptLatched = true;
+    pb.moreSince = -1;
 }
 
 void pipboyLoad(PipBoy& pb, const std::string& path) {

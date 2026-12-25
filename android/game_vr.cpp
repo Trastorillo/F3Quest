@@ -598,6 +598,10 @@ uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
     return mostCentered(*d->world, all, eye, yaw, nullptr);
 }
 
+uint32_t GameVr::usableAhead(const float eye[3], const float dir[3]) {
+    return d->world && !d->world->visiting() && d->world->activationEnabled() ? d->world->usableAhead(eye, dir) : 0;
+}
+
 uint32_t GameVr::aimedGrab(const float eye[3], float yaw, const std::function<bool(uint32_t)>& can) {
     return d->world && d->world->activationEnabled() ? mostCentered(*d->world, d->world->grabCandidates(), eye, yaw, &can) : 0;
 }

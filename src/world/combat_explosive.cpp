@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "world/combat.h"
+#include "world/effects.h"
 
 namespace f3 {
 namespace {
@@ -365,13 +366,16 @@ void CombatWorld::ejectCasing(const float from[3], const float aim[3]) {
 // ------------------------------------------------------------------ cada fotograma
 
 void CombatWorld::updateExplosives(float dt) {
+    int light = -1;  // Light Step: con el jugador no saltan (se mira solo si hay una cerca)
     for (Mine& m : mines_) {
         if (m.off) continue;
         if (m.placement >= 0 && m.scene && m.scene->placements[size_t(m.placement)].hidden) {
             m.off = true;  // recogida (activarla la desactiva y se la queda el jugador) o quitada por un guion
             say("  mina desactivada");
+            if (m.seen && actors && haveInput_ && std::hypot(input_.feet[0] - m.pos[0], input_.feet[1] - m.pos[1]) < 250) actors->modMiscStat(kMinesDisarmed, 1);
             continue;
         }
+        m.seen = true;
         if (m.armTime > 0) {
             m.armTime -= dt;
             continue;
@@ -382,6 +386,8 @@ void CombatWorld::updateExplosives(float dt) {
         const bool laid = m.owner == kHookPlayerRef || m.owner == kVisitor;  // de uno de los dos: no salta con ellos
         if (m.alarm < 0 && !frozen_) {  // de visita, cuándo saltan lo dice el anfitrión
             bool near = !laid && playerDist < prox && std::fabs(input_.feet[2] - m.pos[2]) < 90;
+            if (near && light < 0) light = actors && actors->perkEntry(entry::MineExplodes, 1) <= 0;
+            near = near && light != 1;
             if (!laid && visitor_.valid) near |= std::hypot(visitor_.pos[0] - m.pos[0], visitor_.pos[1] - m.pos[1]) < prox && std::fabs(visitor_.pos[2] - m.pos[2]) < 90;
             for (const Combatant& c : actors_) {
                 if (near) break;

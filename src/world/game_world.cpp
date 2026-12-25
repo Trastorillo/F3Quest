@@ -2035,7 +2035,7 @@ void GameWorld::grabbed(uint32_t id, bool grab) {
 }
 
 bool GameWorld::openPipBoy() {
-    if (hookMenu_ || menuOpen() || !pipBoyControls_) return false;
+    if (!canUsePipBoy()) return false;
     hookMenu_ = pipBoyOpen_ = true;
     bool opened = hooks_.character->open(GameMenu::kPipboy, 0, [this]() { hookMenu_ = pipBoyOpen_ = false; });
     if (!opened) hookMenu_ = pipBoyOpen_ = false;
@@ -2117,6 +2117,18 @@ uint32_t GameWorld::placeAtMe(uint32_t at, uint32_t base, int count) {
         if (in && r.script && !restoring_) rt_.runObjectScript(r.ref, r.script, kBlockOnLoad);
     }
     return last;
+}
+
+uint32_t GameWorld::strangerComes(const float pos[3], float yaw) {
+    const Record* who = esm_.byEditorId("Stranger");
+    const uint32_t id = who ? placeAtMe(QuestRuntime::kPlayerRef, who->formId, 1) : 0;
+    if (RefState* s = ref(id)) std::memcpy(s->pos, pos, sizeof(s->pos)), s->rot[2] = yaw;
+    return id;
+}
+
+void GameWorld::strangerLeaves(uint32_t id) {
+    x_.deleted.insert(id);
+    setEnabled(id, false);
 }
 
 // ---------------------------------------------------------------- puertas con destino
@@ -2321,6 +2333,72 @@ std::vector<uint32_t> GameWorld::usables() {
             out.push_back(id);
     }
     return out;
+}
+
+const GameWorld::UseBox& GameWorld::useBox(uint32_t id) {
+    auto it = useBox_.find(id);
+    if (it != useBox_.end()) return it->second;
+    UseBox b{{0, 0, 0}, {-1, -1, -1}, 1};
+    const RefState* s = ref(id);
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (const Record* r = s ? esm_.byFormId(s->base) : nullptr; r && esm_.subRecords(*r, subs, scratch))
+        for (const SubRecord& sr : subs)
+            if (sr.type == fourcc("OBND") && sr.size >= 12)
+                for (int i = 0; i < 3; ++i) {
+                    const float lo = float(int16_t(sr.data[i * 2] | (sr.data[i * 2 + 1] << 8))), hi = float(int16_t(sr.data[i * 2 + 6] | (sr.data[i * 2 + 7] << 8)));
+                    b.mid[i] = (hi + lo) / 2, b.half[i] = (hi - lo) / 2;
+                }
+    if (b.half[0] <= 0 || b.half[1] <= 0 || b.half[2] <= 0) b.half[0] = -1;
+    if (const Record* r = esm_.byFormId(id); r && esm_.subRecords(*r, subs, scratch))
+        for (const SubRecord& sr : subs)
+            if (sr.type == fourcc("XSCL") && sr.size >= 4) b.scale = rdf(sr.data);
+    if (b.scale <= 0) b.scale = 1;
+    return useBox_[id] = b;
+}
+
+uint32_t GameWorld::usableAhead(const float eye[3], const float dir[3]) {
+    const float reach = float(gameSetting("iActivatePickLength", 150)), long1 = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    if (long1 <= 0) return 0;
+    const float unit[3] = {dir[0] / long1, dir[1] / long1, dir[2] / long1};
+    constexpr float kAcross = 110;  // en planta, lo mismo que para todo lo demás
+    uint32_t best = 0;
+    float bestCos = std::cos(0.3f), bestDist = 1e9f;
+    for (uint32_t id : usables()) {
+        const RefState* s = ref(id);
+        if (!s || s->actor || isItem(id)) continue;
+        if (std::fabs(s->pos[0] - eye[0]) > 1500 || std::fabs(s->pos[1] - eye[1]) > 1500) continue;
+        const UseBox& b = useBox(id);
+        if (b.half[0] < 0) continue;
+        // Los ojos y la mirada, en los ejes del objeto
+        float m[16], e[3], d[3];
+        refMatrix(s->pos, s->rot, b.scale, m);
+        const float to[3] = {eye[0] - m[12], eye[1] - m[13], eye[2] - m[14]}, k = 1 / (b.scale * b.scale);
+        for (int i = 0; i < 3; ++i) {
+            e[i] = (m[i * 4] * to[0] + m[i * 4 + 1] * to[1] + m[i * 4 + 2] * to[2]) * k - b.mid[i];
+            d[i] = (m[i * 4] * unit[0] + m[i * 4 + 1] * unit[1] + m[i * 4 + 2] * unit[2]) * k;  // por unidad del mundo
+        }
+        // La caja es más grande que el objeto: con los ojos dentro, una más pequeña
+        float h[3] = {b.half[0], b.half[1], b.half[2]};
+        for (int n = 0; n < 12 && std::fabs(e[0]) <= h[0] && std::fabs(e[1]) <= h[1] && std::fabs(e[2]) <= h[2]; ++n)
+            for (float& v : h) v *= 0.7f;
+        // El punto de la caja más cerca de la mirada (un segmento de largo reach), yendo de uno a otro
+        float t = 0, q[3] = {0, 0, 0};
+        const float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        for (int n = 0; n < 24; ++n) {
+            for (int i = 0; i < 3; ++i) q[i] = std::clamp(e[i] + d[i] * t, -h[i], h[i]);
+            t = std::clamp(((q[0] - e[0]) * d[0] + (q[1] - e[1]) * d[1] + (q[2] - e[2]) * d[2]) / dd, 0.0f, reach);
+        }
+        const float v[3] = {q[0] - e[0], q[1] - e[1], q[2] - e[2]};
+        const float dist = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * b.scale;
+        if (dist > reach || dist < 0.01f) continue;
+        const float up = (m[2] * v[0] + m[6] * v[1] + m[10] * v[2]);
+        if (dist * dist - up * up > kAcross * kAcross) continue;
+        const float c = (v[0] * d[0] + v[1] * d[1] + v[2] * d[2]) / std::sqrt(dd) / (dist / b.scale);
+        // Si la mirada da en varios, el más cercano
+        if (c > bestCos + 1e-4f || (c > bestCos - 1e-4f && dist < bestDist)) bestCos = std::max(bestCos, c), bestDist = dist, best = id;
+    }
+    return best;
 }
 
 std::string GameWorld::grabText(uint32_t id) {

@@ -222,6 +222,9 @@ public:
     bool activate(uint32_t ref);
     // Lo que se puede activar en la celda del jugador sin ser puerta ni personaje (el libro de CG01...)
     std::vector<uint32_t> usables();
+    // El que se está mirando, por su cuerpo y no por su punto de referencia: de la bomba de Megatón, Harold o las teclas del
+    // purificador ese punto queda dentro o a varios pasos. eye y dir: los ojos y hacia dónde miran, en el mundo. 0: ninguno
+    uint32_t usableAhead(const float eye[3], const float dir[3]);
     // Lo que se podría coger con la mano aquí (falta que su modelo tenga masa: LooseObjects::grabbable)
     std::vector<uint32_t> grabCandidates();
     // Se ha parado ahí después de soltarlo: ese es su sitio (se guarda en la partida)
@@ -292,6 +295,7 @@ public:
     // El jugador abre el Pip-Boy (B): pasa por el enchufe del personaje y el mundo va en MenuMode.
     // false si no se puede (no lo lleva, es un bebé o ya hay un menú abierto).
     bool openPipBoy();
+    bool canUsePipBoy() const { return !hookMenu_ && !menuOpen() && pipBoyControls_; }  // también para su luz
     // Un menú propio de la vista o del personaje (muerte, pausa) que para el mundo hasta que avise con done.
     // false si ya hay uno de los enchufes abierto.
     template <class Open>
@@ -506,6 +510,8 @@ public:
 
     // WorldEvents
     void actorDied(uint32_t ref, uint32_t killer) override;
+    uint32_t strangerComes(const float pos[3], float yaw) override;
+    void strangerLeaves(uint32_t ref) override;
     void actorHit(uint32_t ref, uint32_t attacker, uint32_t weapon) override;
     void combatStarted(uint32_t ref, uint32_t target) override;
     void combatEnded(uint32_t ref) override;
@@ -777,6 +783,9 @@ private:
     bool chatPackage(uint32_t pack);
     void packageLine(uint32_t actor, uint32_t topic);
     bool packageConditions(uint32_t actor, const Package& p);
+    struct UseBox { float mid[3], half[3], scale; };  // OBND, en los ejes del modelo; half[0] < 0: no tiene
+    const UseBox& useBox(uint32_t id);
+    std::map<uint32_t, UseBox> useBox_;
     float bodyRadius(uint32_t base);  // medio ancho de una criatura (OBND)
     std::map<uint32_t, float> bodyRadius_;
     // Hueco de una puerta en planta, en sus ejes (OBND): mínimos y máximos en X e Y. false si no trae medidas.

@@ -45,7 +45,15 @@ namespace entry {
 enum : int { WeaponDamage = 0, CritChance = 1, CritDamage = 2, MineExplodes = 4, LimbDamage = 6, HitChance = 8, Experience = 9,
              SkillPoints = 10, BookSkill = 11, HealthRecovered = 12, BuyPrice = 17, RetryTerminal = 20, DeathItems = 21,
              MaxCarry = 22, AddictionChance = 23, ChemDuration = 25, DrinkRadiation = 26, HackBonus = 30,
-             RetryLock = 32, GunSpread = 34, EnemyCritChance = 36 };
+             Stranger = 28, ParalyzingPalm = 29, SilentRunning = 31, RetryLock = 32, ConcentratedFire = 33, GunSpread = 34,
+             ActionPoints = 35, EnemyCritChance = 36 };
+}
+
+// Lo que devuelve GetWeaponAnimType con el tipo de animación de un arma (WEAP DNAM): 1 puños, 2 y 3 cuerpo a cuerpo a una y a
+// dos manos, 4 pistola, 5 rifle, 6 automática, 7 pesada, 8 lanzador, 9 lo que se tira, 10 minas. Las de energía, con las suyas
+inline int weaponAnimGroup(uint32_t anim) {
+    constexpr int kGroup[13] = {1, 2, 3, 4, 4, 5, 6, 5, 7, 8, 9, 10, 10};
+    return anim < 13 ? kGroup[anim] : 0;
 }
 
 struct PerkEffect {
@@ -55,6 +63,7 @@ struct PerkEffect {
     int stage = 0;
     int point = 0, function = 0;  // función: 1 pone, 2 suma, 3 multiplica
     float value = 0;
+    uint32_t list = 0;            // LVLI que da, en vez de un número
     std::vector<std::pair<int, std::vector<Condition>>> conditions;  // pestaña (0 quien la tiene, 1 arma, 2 objetivo...)
 };
 

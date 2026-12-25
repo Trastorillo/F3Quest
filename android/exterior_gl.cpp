@@ -1522,7 +1522,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         const f3::Placement& bp = b.cell->data->scene.placements[b.placement];
         const float* pm = bp.m;
         glUniformMatrix4fv(ou->model, 1, GL_FALSE, pm);
-        const bool dark = bp.lightCount <= 0 && (!flashes_ || flashes_->empty());
+        const bool dark = bp.lightCount <= 0 && !flashReaches(bp.center, bp.radius);
         if (!dark || sent->lights != 0)
             setLights(ou->lightCount, ou->lightPos, ou->lightColor, ou->lightRadius, b.cell->data->scene, bp.lights, bp.lightCount,
                       bp.center, bp.radius);
@@ -2458,6 +2458,15 @@ void ExteriorView::setLights(GLint count, GLint pos, GLint color, GLint radius, 
         glUniform3fv(color, k, lc);
         glUniform1fv(radius, k, lr);
     }
+}
+
+bool ExteriorView::flashReaches(const float center[3], float reach) const {
+    if (flashes_)
+        for (const f3::PointLight& L : *flashes_) {
+            const float d[3] = {L.pos[0] - center[0], L.pos[1] - center[1], L.pos[2] - center[2]}, r = L.radius + reach;
+            if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= r * r) return true;
+        }
+    return false;
 }
 
 // Pose de los personajes de las celdas cercanas: su animación de reposo en bucle (como en los interiores). Los

@@ -1,7 +1,7 @@
 // Menú de muñeca: se pinta en la pantalla (curva) del modelo del Pip-Boy del cuerpo, con pestañas de texto.
 // Va pegado al antebrazo izquierdo del cuerpo; con el Pip-Boy abierto se agarra con el grip derecho, se recoloca
 // (el stick derecho arriba y abajo cambia su tamaño) y al soltarlo se guarda dónde queda respecto al antebrazo.
-// Se abre con Y y se cierra con B (sin menú, B salta: main.cpp); X cambia de pestaña. Va aparte de main.cpp para no mezclarse con el resto.
+// Se abre con Y (mantenido, la luz) y se cierra con B (sin menú, B salta: main.cpp); X cambia de pestaña. Va aparte de main.cpp para no mezclarse con el resto.
 #pragma once
 #include <GLES3/gl3.h>
 #include <openxr/openxr.h>
@@ -32,6 +32,9 @@ struct PipBoy {
     // Abrir el Pip-Boy a través del mundo, para que vaya en MenuMode (GameWorld: openHookMenu(GameMenu::kPipboy)).
     // Sin ella se abre directamente en el personaje (sin parar el juego).
     std::function<bool()> requestOpen;
+    // Y mantenido, como en el original: enciende o apaga la luz
+    std::function<void()> toggleLight;
+    double moreSince = -1;  // desde cuándo está pulsado, sin menú (-1: no lo está, o ya ha hecho lo suyo)
     // Mandos para moverse por los menús: stick derecho (arriba/abajo elige, izquierda/derecha cambia), A o
     // gatillo derecho aceptan, X cambia de pestaña, B atrás/cierra
     XrAction navAction = XR_NULL_HANDLE, acceptAction = XR_NULL_HANDLE;

@@ -75,7 +75,7 @@ BurstFx::BurstFx(const GameData& data, AddOns addOns) : data_(data), addOns_(std
     slots_.reserve(kMaxSlots);
     scene.placements.reserve(kMaxSlots);
     pending_.reserve(16);
-    lit_.reserve(kMaxLights);
+    lit_.reserve(kMaxLights + 1);
     fx_.setOnce(true);
 }
 
@@ -371,6 +371,12 @@ void BurstFx::light(const PointLight& L, float hold, float fade, Handle follow) 
     flashes_[use] = {L, hold, fade, 0, follow, true};
 }
 
+void BurstFx::setLamp(const PointLight* lamp) {
+    if (lampOn_ && !lit_.empty()) lit_.pop_back();
+    lampOn_ = lamp != nullptr;
+    if (lampOn_) lit_.push_back(lamp_ = *lamp);
+}
+
 // ---------------------------------------------------------------- cada fotograma
 
 void BurstFx::tick(float dt) {
@@ -409,6 +415,7 @@ void BurstFx::tick(float dt) {
         if (s) std::memcpy(lit_.back().pos, &scene.placements[size_t(f.follow & 0xFF) - 1].m[12], 12);
         for (int c = 0; c < 3; ++c) lit_.back().color[c] *= k, lit_.back().colorG[c] *= k;
     }
+    if (lampOn_) lit_.push_back(lamp_);
 }
 
 void BurstFx::update(const FxView& view, FxFrame& frame, const SceneFx::TextureOf& texture) {
@@ -435,6 +442,7 @@ void BurstFx::clear() {
     for (Flash& f : flashes_) f.on = false;
     pending_.clear();
     lit_.clear();
+    lampOn_ = false;  // la vista la vuelve a poner en su siguiente fotograma
 }
 
 // ---------------------------------------------------------------- marcas

@@ -7,12 +7,20 @@
 #include <cstring>
 
 #include "world/combat.h"
+#include "world/effects.h"
 #include "world/player_stats.h"
 
 namespace f3 {
 namespace {
 
 float len3(const float* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+
+constexpr float kMostChance = 0.95f;
+// Lo que suma Concentrated Fire por cada disparo ya puesto en esa parte: los datos solo dicen que se tiene, no cuánto da
+constexpr float kConcentrate = 0.05f;
+constexpr float kPalmTime = 30;       // lo que dura la parálisis de Paralyzing Palm (la de su SPEL)
+// El Mysterious Stranger, en segundos de verdad: lo que se espera a que esté leído, lo que apunta y lo que se queda
+constexpr float kStrangerWait = 4, kStrangerAim = 1.2f, kStrangerStay = 1.6f;
 
 }  // namespace
 
@@ -83,7 +91,23 @@ float CombatWorld::vatsChance(const Combatant& c, const BodyPartDef& part, float
     }
     // La parte del cuerpo (BPTD) y el arma (su bonificación de V.A.T.S.)
     ch *= float(std::max(part.toHit, 5)) / 100.0f * (1.0f + float(w.vatsChance) / 100.0f);
-    return std::clamp(ch, 0.0f, 0.95f);
+    // Las ventajas del jugador: Commando, Gunslinger, Sniper (solo a la cabeza), Wired Reflexes
+    if (actors) {
+        const int condition = limb == kLimbBrain ? int(av::BrainCondition) : bodyPartOfLimb(limb) == kPartHead ? int(av::PerceptionCondition) : -1;
+        ch = float(actors->perkEntry(entry::HitChance, ch, c.ref, w.formId, condition));
+    }
+    return std::clamp(ch, 0.0f, kMostChance);
+}
+
+void CombatWorld::vatsConcentrate() {
+    const bool on = actors && actors->perkEntry(entry::ConcentratedFire, 0) > 0;
+    for (VatsTarget& t : vatsTargets_)
+        for (VatsPart& p : t.parts) {
+            p.chance = p.base;
+            if (!on || p.base <= 0) continue;
+            for (const VatsShot& s : vatsShots_) if (s.ref == t.ref && s.limb == p.limb) p.chance += kConcentrate;
+            p.chance = std::min(std::max(kMostChance, p.base), p.chance);
+        }
 }
 
 void CombatWorld::vatsBuild() {
@@ -138,8 +162,10 @@ void CombatWorld::vatsBuild() {
             vp.chance = vatsChance(c, torso, dist);
             t.parts.push_back(vp);
         }
+        for (VatsPart& p : t.parts) p.base = p.chance;
         vatsTargets_.push_back(std::move(t));
     }
+    vatsConcentrate();
     std::sort(vatsTargets_.begin(), vatsTargets_.end(), [](const VatsTarget& a, const VatsTarget& b) { return a.dist < b.dist; });
     vatsT_ = 0, vatsP_ = 0;
     for (size_t i = 0; i < vatsTargets_.size(); ++i) {
@@ -182,6 +208,8 @@ bool CombatWorld::vatsEnter() {
 }
 
 void CombatWorld::vatsCancel() {
+    if (stranger_.ref && events) events->strangerLeaves(stranger_.ref);
+    stranger_ = {};
     vatsMode_ = 0;
     vatsShots_.clear();
     bulletCancel();
@@ -210,6 +238,7 @@ bool CombatWorld::vatsAddShot() {
     if (vatsPointsLeft() < cost || p.chance <= 0) return false;
     vatsShots_.push_back({t.ref, p.limb, p.chance, cost});
     say("  V.A.T.S.: " + t.name + ", " + p.name + " (" + std::to_string(int(std::lround(p.chance * 100))) + "%)");
+    vatsConcentrate();
     return true;
 }
 
@@ -221,6 +250,8 @@ void CombatWorld::vatsExecute() {
     }
     vatsMode_ = 2;
     vatsTimer_ = 0.12f;
+    vatsKill_ = false;
+    stranger_ = {};
 }
 
 void CombatWorld::vatsInput(const PlayerCombatInput& in) {
@@ -351,7 +382,7 @@ bool CombatWorld::vatsCanAdd() const {
 void CombatWorld::vatsUndo() {
     if (vatsMode_ != 1) return;
     if (vatsShots_.empty()) vatsCancel();
-    else vatsShots_.pop_back();
+    else vatsShots_.pop_back(), vatsConcentrate();
 }
 
 bool CombatWorld::vatsBody(uint32_t ref, VatsBody& out) const {
@@ -378,8 +409,13 @@ void CombatWorld::vatsTick(float dt) {
     vatsTimer_ -= dt;
     if (vatsTimer_ > 0) return;
     if (vatsShots_.empty()) {
+        if (vatsStranger(dt)) return;
         vatsMode_ = 0;
         bulletHome();
+        if (vatsKill_ && actors) {  // Grim Reaper's Sprint: los puntos, otra vez
+            const float now = actionPoints(), then = std::min(maxActionPoints(), float(actors->perkEntry(entry::ActionPoints, now)));
+            if (then > now) spendActionPoints(now - then);
+        }
         vatsSound("UIVATSExit");
         say("  V.A.T.S.: fin");
         return;
@@ -391,7 +427,89 @@ void CombatWorld::vatsTick(float dt) {
     vatsTimer_ = vatsShots_.empty() ? 0.5f : 0.4f;
 }
 
+void CombatWorld::vatsPalm(Combatant& c) {
+    auto gs = [&](const char* n, double f) { return float(query ? query->gameSetting(n, f) : f); };
+    if (!actors || c.state == Combatant::kDead || c.state == Combatant::kDown || actors->perkEntry(entry::ParalyzingPalm, 0) <= 0) return;
+    if (rnd() >= gs("fVATSParalyzePalmChance", 0.3)) return;
+    const Record* spell = esm_.byEditorId("PerkParalyzingPalm");
+    if (!spell || isRestrained(c.ref)) return;
+    actors->castOnSelf(c.ref, spell->formId);  // su efecto lo sujeta mientras dura; a los robots no les hace nada
+    if (!isRestrained(c.ref)) return;
+    actors->modMiscStat(kParalyzingPunches, 1);
+    c.state = Combatant::kDown;
+    c.downTime = kPalmTime;
+    if (c.anims && !c.anims->deaths.empty()) playClip(c, kClipDeath, false, 1, 0.1f);
+    say("  Paralyzing Palm: " + c.edid + " cae paralizado");
+}
+
+// Al acabarse la cola, si el último blanco sigue vivo y le queda poca salud, a veces aparece a su lado y lo remata.
+// La probabilidad, la salud y la distancia son las del juego (fVATSStrangerOdds, iVATSStrangerMaxHP, fVATSStrangerDistance)
+bool CombatWorld::vatsStranger(float dt) {
+    auto gs = [&](const char* n, double f) { return float(query ? query->gameSetting(n, f) : f); };
+    auto leave = [&]() {
+        if (stranger_.ref && events) events->strangerLeaves(stranger_.ref);
+        stranger_.ref = 0;
+        return false;
+    };
+    Combatant* t = combatant(stranger_.tried ? stranger_.target : vatsLast_);
+    if (!stranger_.tried) {
+        stranger_.tried = true;
+        if (!t || t->off || t->state == Combatant::kDead || t->state == Combatant::kDown || visitor_.valid || !events || !actors) return false;
+        if (actors->perkEntry(entry::Stranger, 0) <= 0 || t->health > gs("iVATSStrangerMaxHP", 150)) return false;
+        if ((query && query->isEssential(t->ref)) || rnd() >= gs("fVATSStrangerOdds", 0.1)) return false;
+        // Un sitio con suelo desde el que se le vea, mejor a un lado de por donde mira el jugador
+        const float dist = gs("fVATSStrangerDistance", 164), chest[3] = {t->pos[0], t->pos[1], t->pos[2] + t->height * 0.6f};
+        const float line = std::atan2(input_.feet[0] - t->pos[0], input_.feet[1] - t->pos[1]);
+        for (const float turn : {1.4f, -1.4f, 1.0f, -1.0f, 2.0f, -2.0f, 2.6f, -2.6f}) {
+            float p[3] = {t->pos[0] + std::sin(line + turn) * dist, t->pos[1] + std::cos(line + turn) * dist, t->pos[2]};
+            if (!groundAt(p[0], p[1], t->pos[2] + 60, t->pos[2] - 60, p[2])) continue;
+            const float eye[3] = {p[0], p[1], p[2] + 100};
+            if (!clearLine(eye, chest)) continue;
+            stranger_.ref = events->strangerComes(p, std::atan2(t->pos[0] - p[0], t->pos[1] - p[1]));
+            break;
+        }
+        if (!stranger_.ref) return false;
+        stranger_.target = t->ref;
+        setRestrained(stranger_.ref, true);  // lo lleva esto, no su IA
+        sound(soundNamed(rnd() < 0.5f ? "MUSMysteriousStrangerA01" : "MUSMysteriousStrangerA02"), nullptr);
+        say("  Mysterious Stranger: viene por " + t->edid);
+        return true;
+    }
+    if (!stranger_.ref) return false;
+    stranger_.time += dt / kFireScale;
+    Combatant* s = combatant(stranger_.ref);
+    if (stranger_.step == 0) {
+        if (!s) return stranger_.time < kStrangerWait || leave();
+        s->weaponOut = true, s->driven = true;
+        playClip(*s, kClipIdle, true, 1, 0.1f);
+        actors->modMiscStat(kStrangerVisits, 1);
+        stranger_.step = 1, stranger_.time = 0;
+    } else if (stranger_.step == 1 && stranger_.time >= kStrangerAim) {
+        if (!s || !t || t->state == Combatant::kDead) return leave();
+        const float from[3] = {s->weaponShown ? s->weaponM[12] : s->pos[0], s->weaponShown ? s->weaponM[13] : s->pos[1],
+                               s->weaponShown ? s->weaponM[14] : s->pos[2] + s->height * 0.72f};
+        const float to[3] = {t->pos[0], t->pos[1], t->pos[2] + t->height * 0.65f};
+        float d[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+        const float l = std::max(1e-3f, len3(d));
+        for (float& v : d) v /= l;
+        const float back[3] = {-d[0], -d[1], -d[2]};
+        playClip(*s, kClipAttack, false, 1, 0.05f, true);
+        if (s->hasWeapon) {
+            sound(s->weapon.soundShoot3D, from);
+            muzzleFlash(s->weapon, from, d, s->ref);
+            shotTrail(s->weapon, from, to, s->ref);
+            bodyImpact(to, back, s->weapon.impactData, *t);
+        }
+        applyDamage(*t, t->maxHealth * 10, kPartTorso, kHookPlayerRef, s->hasWeapon ? s->weapon.formId : 0, 1);  // cuenta como del jugador
+        stranger_.step = 2, stranger_.time = 0;
+    } else if (stranger_.step == 2 && stranger_.time >= kStrangerStay) {
+        return leave();
+    }
+    return true;
+}
+
 void CombatWorld::vatsFire(const VatsShot& s) {
+    vatsLast_ = s.ref;
     Combatant* c = combatant(s.ref);
     if (!c || c->off || c->state == Combatant::kDead) return;  // ya caído: no se gastan los puntos
     const WeaponStats& w = playerWeapon_;
@@ -438,6 +556,7 @@ void CombatWorld::vatsFire(const VatsShot& s) {
         applyDamage(*c, dmg, part, kHookPlayerRef, w.formId, limb);
         c->lastHitLimb = s.limb;
         if (c->state == Combatant::kDead) c->killLimb = s.limb;
+        if (!w.formId) vatsPalm(*c);
         if (onHaptic) onHaptic(0.9f, 0.12f);
         return;
     }

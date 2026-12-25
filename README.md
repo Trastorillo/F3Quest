@@ -65,7 +65,7 @@ los mandos Touch, salvo B e Y, que están cambiados (saltar con la mano derecha 
 | A | Activar | Abrir y cruzar puertas. Con un mensaje o un menú de la partida delante: aceptar la opción marcada |
 | B | Pip-Boy | Saltar. Con un menú delante: volver o cerrarlo |
 | X | Recargar | Con el Pip-Boy abierto, cambiar de pestaña |
-| Y | Saltar | Abrir el Pip-Boy. Con un menú delante: más opciones |
+| Y | Saltar | Abrir el Pip-Boy; mantenido, su luz. Con un menú delante: más opciones |
 | Gatillo derecho | Disparar | La pistola de 10 mm va en la mano derecha, pero aún no dispara: también activa. Con el puntero de depuración encendido solo marca: escribe el objeto señalado en el registro (`MARCA n:`), sin disparar ni activar |
 | Gatillo izquierdo | Apuntar | Reservado |
 | Agarre derecho | Agarrar (Z en el PC) | Coge lo que toca la mano o lo que se mira de cerca (juguetes, botes...); al abrir la mano se suelta o se lanza. También arrastra a los muertos |

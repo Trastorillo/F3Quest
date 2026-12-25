@@ -60,6 +60,9 @@ public:
     bool recent(int model, const float pos[3], float radius, float seconds) const;
     void light(const PointLight& L, float hold, float fade, Handle follow = 0);
     const std::vector<PointLight>& lights() const { return lit_; }  // las encendidas ahora, ya con su fuerza
+    // La luz del Pip-Boy del jugador: una más, la última, hasta que se quite. nullptr: apagada
+    void setLamp(const PointLight* lamp);
+    const PointLight* lamp() const { return lampOn_ ? &lamp_ : nullptr; }
 
     void tick(float dt);                     // con el reloj del mundo (en V.A.T.S. va despacio)
     // Cada fotograma, antes que los demás efectos: mueve las partículas y las añade a frame
@@ -132,6 +135,8 @@ private:
     std::vector<Pending> pending_;
     Flash flashes_[kMaxLights];
     std::vector<PointLight> lit_;
+    PointLight lamp_{};
+    bool lampOn_ = false;
     std::future<Read> job_;
     SceneFx fx_;
     double clock_ = 0;

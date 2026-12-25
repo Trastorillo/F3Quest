@@ -41,7 +41,7 @@ misión, no que se pueda llegar andando ni que el combate esté equilibrado. Tam
 | MQ07 | 00014E8D | arreglada | 3 recorridos: comprarlos, el plan de Squirrel, a tiros (el piloto no la recorre). El plan se atascaba en la etapa 40 | Crimson aparece de golpe junto a Forty; en el original baja andando por la casa |
 | MQ08 | 00014E8E | arreglada | Piloto (200). Fawkes no hablaba por el interfono | Oír a Fawkes por el interfono |
 | MQ09 | 00014E8F | bien | Piloto (200) | |
-| MQ11 | 00014E91 | bien | Piloto, hasta el código y el final | Los finales con otra elección no se han repetido (ver JUEGO_COMPLETO.md) |
+| MQ11 | 00014E91 | bien | Piloto, hasta el código y el final. Las teclas no se alcanzaban con la mirada (1.1) | Los finales con otra elección no se han repetido (ver JUEGO_COMPLETO.md) |
 | MQA | 00014E93 | bien | Piloto (100) | Usar el virus |
 | MQSearch | 000872E6 | bien | Arranca al morir Three Dog | Acabarla |
 
@@ -62,7 +62,7 @@ MS07 no existe en el juego. PE y karma, con lo que da el propio recorrido.
 | MS08 | 00014E9B | arreglada | Decírselo a Harkness; a Zimmer; mentir con la pieza. No empezaba | |
 | MS09 | 00014E9C | bien | El acuerdo (100); muere uno (150) | |
 | MS10 | 0002A274 | bien | Savia, ungüento, matarlo, fuego (sin PE, −200) | El brillo de Harold: `PlayMagicShaderVisuals` está vacía |
-| MS11 | 00014E9E | arreglada | Desarmar; volar; delatar a Burke (mata a Simms). Burke no se levantaba a disparar | La escena del bar |
+| MS11 | 00014E9E | arreglada | Desarmar; volar; delatar a Burke (mata a Simms). Burke no se levantaba a disparar. A la bomba no se llegaba desde ningún lado (1.1) | La escena del bar, y la bomba en las gafas |
 | MS12 | 00014E9F | arreglada | Echar a los gules (pagaba 1 chapa en vez de 700); abrirles la puerta; el interfono (era imposible) | Oír las voces por el interfono |
 | MS13 | 00014EA0 | arreglada | Traer a cuatro; mueren; muere Grouse; el collar, cerca y lejos. El collar no hacía nada | |
 | MS14 | 00014EA1 | arreglada | Cobrar; quedarse la armadura; muere Tenpenny | Cobrar por la otra vía (200) |

@@ -254,6 +254,7 @@ bool CharacterSystem::pickpocket(uint32_t actor) {
 void CharacterSystem::actorKilled(uint32_t ref, uint32_t killer) {
     if (killer != kPlayerRef || !query || crime_.murdered.count(ref)) return;
     crime_.murdered.insert(ref);
+    giveDeathItems(ref);
     const uint32_t base = baseOf(ref);
     // Karma del muerto (ACBS +16) y si iba contra el jugador
     double karma = 0;

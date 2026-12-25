@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "world/effects.h"
 #include "world/player_stats.h"
 
 namespace f3 {
@@ -45,13 +46,15 @@ float CombatWorld::lightAt(const float p[3]) const {
         const CellScene& sc = *ar.scene;
         float c[3];
         for (int k = 0; k < 3; ++k) c[k] = sc.ambient[k] + sc.directional[k] * std::max(0.0f, sc.directionalDir[2]) * 0.8f;
-        for (const PointLight& L : sc.lights) {
+        const auto add = [&](const PointLight& L) {
             float d[3] = {L.pos[0] - p[0], L.pos[1] - p[1], L.pos[2] - p[2]};
             float d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
             float att = 1.0f - d2 / (L.radius * L.radius);
-            if (att <= 0) continue;
+            if (att <= 0) return;
             for (int k = 0; k < 3; ++k) c[k] += L.color[k] * att * 0.7f;
-        }
+        };
+        for (const PointLight& L : sc.lights) add(L);
+        if (const PointLight* lamp = bursts_.lamp()) add(*lamp);  // con la luz del Pip-Boy se le ve más
         best = std::max(best, std::pow(std::max(0.0f, lum(c)), 1 / 2.2f));  // la escena va en lineal: a lo que se ve
         any = true;
     }
@@ -77,7 +80,7 @@ float CombatWorld::detectScore(const Combatant& a, bool& sight, bool& heard) con
     const float per = query ? float(query->actorValue(a.ref, av::Perception)) : 5;
     const float sneakSkill = query ? float(query->actorValue(kHookPlayerRef, av::Sneak)) : 15;
     // Movimiento del jugador: quieto, andando o corriendo
-    const float moveF = playerSpeed_ < 15 ? 0.7f : input_.running || playerSpeed_ > 260 ? g("fSneakRunningMult", 1.5) : 1.0f;
+    const float moveF = playerSpeed_ < 15 ? 0.7f : (input_.running || playerSpeed_ > 260) && !(sneaking && quietRun_) ? g("fSneakRunningMult", 1.5) : 1.0f;
     float score = 0;
     if (d < maxD) {
         const float distF = 1 - d / maxD;
@@ -151,6 +154,7 @@ void CombatWorld::updateDetection(float dt) {
         detectTimer_ = 0;
         float head[3] = {input_.feet[0], input_.feet[1], input_.feet[2] + 50};
         playerLight_ = lightOverride_ >= 0 ? lightOverride_ : lightAt(head);
+        quietRun_ = actors && actors->perkEntry(entry::SilentRunning, 0) > 0;
     }
     // Cada uno mira cada 0,2 s, pero repartidos: todos a la vez eran 5 ms de golpe en el PC con 36 en el Yermo
     for (Combatant& a : actors_) {

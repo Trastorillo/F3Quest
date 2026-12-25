@@ -85,6 +85,7 @@ const Perk* EffectDb::perk(uint32_t form) {
     if (!r || r->type != fourcc("PERK") || !esm_.subRecords(*r, d.s, d.scratch)) return nullptr;
     out.form = form;
     PerkEffect* e = nullptr;
+    bool listed = false;  // EPFT 3: lo que sigue es una lista
     for (const SubRecord& s : d.s) {
         if (s.type == fourcc("PRKE") && s.size >= 2) {
             out.effects.emplace_back();
@@ -108,7 +109,10 @@ const Perk* EffectDb::perk(uint32_t form) {
             } else if (s.type == fourcc("PRKC") && s.size >= 1) {
                 e->conditions.push_back({s.data[0], {}});
             } else if (s.type == fourcc("EPFD") && s.size == 4) {
-                e->value = rdf(s.data);
+                if (e->kind == 2 && listed) e->list = rd32(s.data);
+                else e->value = rdf(s.data);
+            } else if (s.type == fourcc("EPFT") && s.size >= 1) {
+                listed = s.data[0] == 3;
             }
         } else if (s.type == fourcc("EDID")) out.edid = zstring(s);
         else if (s.type == fourcc("FULL")) out.name = cp1252ToUtf8(s.data, s.size);

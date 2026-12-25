@@ -379,6 +379,10 @@ struct App {
     bool exposureOff = false;
     CompassVr compass;                               // brújula del visor (world/compass.h: sitio y tamaño)
     int exposureFrame = 0;
+    // Luz del Pip-Boy (Y mantenido): la LIGH del juego, en la muñeca. Encendida hasta que se apaga o se sale de la partida
+    bool pipLight = false;
+    f3::PointLight pipLamp{};       // radius 0: aún sin leer
+    float pipLampAt[3] = {0, 0, 0};  // dónde va este fotograma
     float frameDt = 0;
     float exposureDt = 0, emissiveMult = 1, imgTarget = 0, imgAdapt = 0.3f;
     // Imagen de la celda interior (IMGS: la XCIM de la celda o la de SetCellImageSpace)
@@ -2210,6 +2214,15 @@ void setAimed(App& app, uint32_t use, const float eye[3], float yaw) {
     app.game.setAim(use ? use : app.aimedGrab, !use);
 }
 
+// Sin nada al alcance de lo de siempre: lo grande que se tiene delante, por su cuerpo (la bomba de Megatón)
+uint32_t usableAhead(App& app, float headYaw, const XrVector3f& headPos) {
+    float eye[3];
+    stageToWorld(app, headPos, eye);
+    const float yaw = app.playerYaw + headYaw, across = std::cos(app.headPitch);
+    const float dir[3] = {-std::sin(yaw) * across, std::cos(yaw) * across, std::sin(app.headPitch)};
+    return app.game.usableAhead(eye, dir);
+}
+
 void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
     XrActiveActionSet aas{app.actionSet, XR_NULL_PATH};
     XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO};
@@ -2468,6 +2481,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         if (aimed.valid() && aimed != app.aimedExtDoor) haptic(app, 0.25f, 30);
         app.aimedExtDoor = aimed;
         uint32_t usable = !aimed.valid() ? app.game.aimedUsable(eye, app.playerYaw + headYaw) : 0;
+        if (!usable && !aimed.valid()) usable = usableAhead(app, headYaw, headPos);
         if (usable && usable != app.aimedUsable) haptic(app, 0.25f, 30);
         app.aimedUsable = usable;
         {
@@ -2498,6 +2512,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             else
                 usable = 0;
         }
+        if (!usable && aimed < 0) usable = usableAhead(app, headYaw, headPos);
         if (usable && usable != app.aimedUsable) haptic(app, 0.25f, 30);
         app.aimedUsable = usable;
         if (aimed >= 0 && aimed != app.aimedDoor) haptic(app, 0.25f, 30);  // aviso suave: se puede usar
@@ -2619,7 +2634,8 @@ void updateExposure(App& app, float dt, const float eye[3], float yaw) {
     }
     if (app.exposure.adapted >= 0 && ++app.exposureFrame < kExposureEvery) return;
     app.exposureFrame = 0;
-    const float lum = f3::sceneLuminance(app.loaded->scene, app.loaded->collision, eye, yaw);
+    const float lum = f3::sceneLuminance(app.loaded->scene, app.loaded->collision, eye, yaw,
+                                         app.systemsUp ? app.combat.combat()->bursts().lamp() : nullptr);
     app.exposure.update(lum, app.exposureDt, app.imgTarget, app.imgAdapt, f3::kMaxExposure);
     app.exposureDt = 0;
 }
@@ -2931,6 +2947,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
     if (!app.bodyUp || !(app.ready || app.exterior.active()) || app.playerScale < 0.9f || beingBorn(app)) {
         // Sin cuerpo (tampoco de bebé: el de adulto no cabe bajo unos ojos tan bajos)
         app.bodyPalette.clear();
+        stageToWorld(app, headPos, app.pipLampAt), app.pipLampAt[2] -= 35 * app.playerScale;  // la luz, a la altura del pecho
         updatePipPanel(app, false, Mat4::identity(), rightValid, rightHand, dt);
         return;
     }
@@ -3007,6 +3024,11 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
     f3::posePlayerBody(b, app.bodyState, in, app.animTime, world);
     app.weaponShown = in.weaponDrawn && in.hand[1];
     if (app.weaponShown) app.weaponWorld = world[size_t(b.weaponBone)];
+    {
+        const f3::NifXform& fore = world[size_t(b.fore[0])];
+        const float* p = b.pipboyPivot;
+        for (int r = 0; r < 3; ++r) app.pipLampAt[r] = fore.t[r] + fore.s * (fore.r[r * 3] * p[0] + fore.r[r * 3 + 1] * p[1] + fore.r[r * 3 + 2] * p[2]);
+    }
     updatePipPanel(app, true, worldToStage(app) * xformMatrix(world[size_t(b.fore[0])]), rightValid, rightHand, dt);
     bodyRows(app, world, false, app.bodyPalette);
 }
@@ -3347,6 +3369,15 @@ void initSystems(App& app) {
         f3::GameWorld* w = app.game.world();
         if (!w) return false;  // sin partida: se abre directamente en el personaje
         return f3::askPipBoy(w);
+    };
+    app.pip.toggleLight = [&app]() {
+        const f3::GameWorld* w = app.game.world();
+        if (app.raceMenu.isOpen() || (w && !w->canUsePipBoy())) return;
+        const f3::Record* light = app.esm ? app.esm->byEditorId("PipboyLight640") : nullptr;
+        if (app.pipLamp.radius <= 0 && (!light || !f3::lightOf(*app.esm, light->formId, app.pipLamp))) return;
+        app.pipLight = !app.pipLight;
+        if (const f3::Record* s = app.esm->byEditorId(app.pipLight ? "UIPipBoyLightOn" : "UIPipBoyLightOff")) f3a::sound(s->formId, nullptr);
+        LOGI("luz del Pip-Boy: %s", app.pipLight ? "encendida" : "apagada");
     };
     LOGI("enchufes: personaje, combate y editor de cara listos");
 }
@@ -4125,6 +4156,9 @@ void updateFx(App& app, const XrPosef& head, float dt) {
     auto from = [](const std::vector<GLuint>& t) { return [&t](int i) { return size_t(i) < t.size() ? t[size_t(i)] : 0u; }; };
     if (app.systemsUp) {  // primero lo de los disparos: si se llega al tope de partículas, que no falte
         f3::CombatWorld& c = *app.combat.combat();
+        const bool lamp = app.pipLight && app.pipLamp.radius > 0 && app.game.active() && app.character && app.character->pipBoyAvailable();
+        std::memcpy(app.pipLamp.pos, app.pipLampAt, sizeof app.pipLamp.pos);
+        c.bursts().setLamp(lamp ? &app.pipLamp : nullptr);
         c.bursts().update(v, app.fxFrame, from(app.bursts.textures));
         app.bursts.updateMarks(c.marks(), v, app.exterior.active() ? &app.exterior.lighting() : app.loaded ? &app.loaded->scene : nullptr);
         app.exterior.setFlashes(&c.bursts().lights());

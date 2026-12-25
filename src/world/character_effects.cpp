@@ -16,7 +16,8 @@ constexpr int kMaxRads = 1000;
 constexpr double kLimbToHealth = 0.25;
 constexpr double kMaxResist = 85;       // % como mucho de resistencia a la radiación o al veneno
 constexpr int kConditionOr = 0x1;       // CTDA: "o" con la siguiente
-enum { kWeaponSkillType = 109, kInList = 372 };  // condiciones sobre el arma
+enum { kIsForm = 72, kWeaponAnimType = 108, kWeaponSkillType = 109, kInList = 372, kVatsValue = 408 };  // condiciones que se miran aquí
+constexpr uint32_t kVatsTargetPart = 5;
 enum MiscStat { kStimpaks = 6, kChemsTaken = 9, kTimesAddicted = 10 };
 
 // Valores que una habilidad puesta va curando o dañando, en vez de subir el máximo
@@ -43,27 +44,37 @@ const WeaponStats* CharacterSystem::weaponStats(uint32_t form) {
 
 // ------------------------------------------------------------------ ventajas
 
-double CharacterSystem::perkValue(int point, double v, uint32_t target, uint32_t weapon) {
-    auto tabOk = [&](int tab, const std::vector<Condition>& cs) {
-        if (tab == 0) return allowed(cs, kPlayerRef, target);
-        if (tab == 2 || !weapon) return target && allowed(cs, target, kPlayerRef);
-        // Sobre el arma: su habilidad, o si está en una lista
-        bool group = false, all = true;
-        for (size_t i = 0; i < cs.size(); ++i) {
+double CharacterSystem::perkValue(int point, double v, uint32_t target, uint32_t weapon, int limb) {
+    // Pestaña 0: el jugador; 1: el arma, si la hay; las demás, el otro
+    auto conditionOk = [&](int tab, const Condition& c) {
+        if (c.function == kVatsValue) return c.param1 == kVatsTargetPart && (int(c.param2) == limb) == (c.value != 0);
+        // El tipo de arma lo preguntan al jugador (la que lleva): si se sabe cuál es, esa
+        if (c.function == kWeaponAnimType && weapon && tab < 2) {
+            const WeaponStats* w = weaponStats(weapon);
+            return (weaponAnimGroup(w ? w->anim : 0) == int(c.value)) == (c.op == 0);
+        }
+        if (tab == 1 && weapon) {
+            const WeaponStats* w = weaponStats(weapon);
             bool yes = false;
-            if (cs[i].function == kWeaponSkillType) {
-                const WeaponStats* w = weaponStats(weapon);
-                yes = w && w->skill == cs[i].param1;
-            } else if (cs[i].function == kInList) {
-                const std::vector<uint32_t> l = items_.formList(cs[i].param1);
+            if (c.function == kWeaponSkillType) yes = w && w->skill == c.param1;
+            else if (c.function == kIsForm) yes = weapon == c.param1;
+            else if (c.function == kInList) {
+                const std::vector<uint32_t> l = items_.formList(c.param1);
                 yes = std::find(l.begin(), l.end(), weapon) != l.end();
             }
-            group = group || yes == (cs[i].value != 0);
+            return yes == (c.value != 0);
+        }
+        return tab == 0 ? allowed({c}, kPlayerRef, target) : target && allowed({c}, target, kPlayerRef);
+    };
+    auto tabOk = [&](int tab, const std::vector<Condition>& cs) {
+        bool group = false;
+        for (size_t i = 0; i < cs.size(); ++i) {
+            group = group || conditionOk(tab, cs[i]);
             if ((cs[i].flags & kConditionOr) && i + 1 < cs.size()) continue;
-            all = all && group;
+            if (!group) return false;
             group = false;
         }
-        return all;
+        return true;
     };
     for (const auto& [id, rank] : perks_) {
         const Perk* p = effects_.perk(id);
@@ -79,6 +90,21 @@ double CharacterSystem::perkValue(int point, double v, uint32_t target, uint32_t
         }
     }
     return v;
+}
+
+void CharacterSystem::giveDeathItems(uint32_t dead) {
+    for (const auto& [id, rank] : perks_) {
+        const Perk* p = effects_.perk(id);
+        if (!p) continue;
+        for (const PerkEffect& e : p->effects) {
+            if (e.kind != 2 || e.point != entry::DeathItems || !e.list || e.rank != rank - 1) continue;
+            bool ok = true;
+            for (const auto& [tab, cs] : e.conditions) ok = ok && allowed(cs, tab == 0 ? kPlayerRef : dead, tab == 0 ? dead : kPlayerRef);
+            if (!ok) continue;
+            addItem(dead, e.list, 1, true);
+            trace("  (personaje) " + p->edid + " deja algo en " + formName(baseOf(dead)));
+        }
+    }
 }
 
 bool CharacterSystem::hasPerk(uint32_t ref, uint32_t perk) { return ref == kPlayerRef && perkRank(perk) > 0; }

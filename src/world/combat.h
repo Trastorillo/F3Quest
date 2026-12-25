@@ -327,6 +327,8 @@ public:
     // Dónde lo vio u oyó por última vez (lo busca allí)
     bool lastKnown(uint32_t actor, float out[3]) const;
     static const char* detectionName(int level);
+    // Cuánto lo nota ahora, como el medidor
+    float detectScore(const Combatant& a, bool& sight, bool& heard) const;
     void seed(uint32_t s) { rng_ = s ? s : 1; }  // para repetir una prueba con otro azar
     // A quién nota el jugador (la brújula), del más cercano al más lejano. Se repasa a uno por fotograma
     struct Sensed { uint32_t ref = 0; float pos[3] = {0, 0, 0}; float dist = 0; bool hostile = false; };
@@ -371,6 +373,7 @@ public:
         std::string name;
         float chance = 0;       // 0-1
         float pos[3] = {0, 0, 0};
+        float base = 0;         // sin lo que suma Concentrated Fire por los que ya hay en la cola
     };
     struct VatsTarget {
         uint32_t ref = 0;
@@ -453,6 +456,7 @@ public:
         float alarm = -1;                // >= 0: pita y explota cuando llega a 0
         float blink = 0;
         bool off = false;                // desactivada (DisableAllMines o recogida)
+        bool seen = false;               // ha estado puesta: si desaparece, es que alguien la ha recogido
     };
     const std::vector<Mine>& mines() const { return mines_; }
     int explosions() const { return explosionCount_; }
@@ -757,7 +761,6 @@ private:
     void pushFrom(Combatant& c, const float src[3], float force);
     // Detección
     float lightAt(const float p[3]) const;
-    float detectScore(const Combatant& a, bool& sight, bool& heard) const;
     void updateDetection(float dt);
     // V.A.T.S.
     void vatsInput(const PlayerCombatInput& in);
@@ -765,6 +768,9 @@ private:
     void vatsSound(const char* edid);
     void vatsBuild();
     void vatsTick(float dt);
+    void vatsConcentrate();             // Concentrated Fire: cada disparo a la misma parte sube la probabilidad del siguiente
+    void vatsPalm(Combatant& c);        // Paralyzing Palm
+    bool vatsStranger(float dt);        // Mysterious Stranger; true mientras está
     void vatsFire(const VatsShot& s);
     // Un disparo de la cola, ya decidido: si acierta, por dónde va y, si se ha mirado, el daño que hará
     struct VatsPlan {
@@ -910,6 +916,10 @@ private:
     bool leftWas_ = false, acceptWas_ = false, backWas_ = false;
     int pointedT_ = -1, pointedP_ = -1;    // lo último que se señaló con el arma
     float ownAp_ = -1;                     // sin ActorHooks (f3info)
+    bool vatsKill_ = false;                // ha matado a alguien en este V.A.T.S. (Grim Reaper's Sprint)
+    struct { bool tried = false; uint32_t ref = 0, target = 0; int step = 0; float time = 0; } stranger_;
+    uint32_t vatsLast_ = 0;                // a quien ha ido el último disparo
+    bool quietRun_ = false;                // Silent Running
     std::set<uint32_t> noVats_;
     // Explosivos y cuerpos
     std::vector<Mine> mines_;

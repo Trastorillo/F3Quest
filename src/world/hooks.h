@@ -225,11 +225,17 @@ public:
     }
     // Efecto que deja sin moverse a un personaje (parálisis)
     virtual void paralyzed(uint32_t ref, bool on) { (void)ref; (void)on; }
+    // V.A.T.S.: aparece ahí el Mysterious Stranger (su referencia, o 0), y se va
+    virtual uint32_t strangerComes(const float pos[3], float yaw) { (void)pos; (void)yaw; return 0; }
+    virtual void strangerLeaves(uint32_t ref) { (void)ref; }
     // El jugador pone una holocinta en el Pip-Boy: suena (NOTE de voz: su tema de diálogo)
     virtual void notePlayed(uint32_t note) { (void)note; }
 };
 
 // ------------------------------------------------------------------ hilo personaje
+
+// Contadores del Pip-Boy que lleva el motor (los demás los suman los guiones)
+enum : int { kMinesDisarmed = 11, kPocketsPicked = 13, kParalyzingPunches = 21, kStrangerVisits = 25 };
 
 class ActorHooks {
 public:
@@ -274,6 +280,12 @@ public:
         return def;
     }
     virtual void weaponFired(uint32_t who, uint32_t weapon) { (void)who; (void)weapon; }  // se desgasta
+    // Lo que dejan las ventajas del jugador en ese punto del juego (effects.h, entry). limb: valor de actor de la parte del
+    // cuerpo a la que se apunta en V.A.T.S. (25 la cabeza), o -1
+    virtual double perkEntry(int point, double v, uint32_t target = 0, uint32_t weapon = 0, int limb = -1) {
+        (void)point; (void)target; (void)weapon; (void)limb;
+        return v;
+    }
     // Esperar o dormir: pasan horas de golpe (efectos que se acaban; dormir cura)
     virtual void timePassed(double hours, bool sleeping) { (void)hours; if (sleeping) resetHealth(0x14); }
 

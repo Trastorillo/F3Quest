@@ -428,6 +428,7 @@ int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toP
             return 0;
         }
         if (toPlayer) rewardKarma(int(statsDb_.gmst("fKarmaModStealing", -5)));
+        modMiscStat(kPocketsPicked, 1);
     } else if (toPlayer) {
         stealOwner = crimeOwnerOf(container);
     }
