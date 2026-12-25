@@ -44,8 +44,8 @@ constexpr const char* kData = "A friend beacon was detected, but it has differen
 inline std::string station(const std::string& name) { return name + " Emergency Frequency"; }  // como las del juego
 inline std::string sos(const std::string& name) { return "SOS. This is " + name + ". Requesting help."; }
 inline std::string mark(const std::string& name) { return name + "'s help beacon"; }
-inline std::string found(const std::string& name) { return "Friend beacon detected: " + name + ". Added to your map and radio."; }
-inline std::string away(const std::string& name) { return "Friend beacon detected: " + name + ". Added to your radio, but it is not on your map."; }
+inline std::string found(const std::string& name) { return "Friend beacon detected: " + name + ". To go there, press Y, open the World Map and travel to the beacon."; }
+inline std::string away(const std::string& name) { return "Friend beacon detected: " + name + ". It is on another map, but you can travel to it from your World Map."; }
 inline std::string moved(const std::string& name, bool onMap) { return name + (onMap ? "'s help beacon is back on your map." : "'s help beacon is no longer on your map."); }
 inline std::string removed(const std::string& name) { return name + " has removed the help beacon."; }
 inline std::string lost(const std::string& name) { return "Signal lost: " + name + "'s help beacon."; }
@@ -99,18 +99,20 @@ constexpr const char* kDoor = "Your friend has to go through this door first. Yo
 // Coger y dejar cosas allí (friend_items.h)
 constexpr const char* kStays = "This has to stay in your friend's game.";
 constexpr const char* kNotHere = "You cannot leave this in your friend's game.";
+inline std::string far(const std::string& name) { return name + " (not on this map)"; }
 inline std::string elsewhere(const std::string& name) { return mark(name) + " (not on this map)"; }
 inline std::string traveling(const std::string& name) { return "Traveling to " + name + "..."; }
 inline std::string waiting(const std::string& name) { return name + " is busy. You will travel as soon as possible."; }
 inline std::string noAnswer(const std::string& name) { return name + " is not responding."; }
 inline std::string full(const std::string& name) { return name + " already has company."; }
 inline std::string closed(const std::string& name) { return "You cannot travel to " + name + " right now"; }
-inline std::string arrived(const std::string& name) { return "You are now in " + name + "'s game."; }
+inline std::string arrived(const std::string& name) { return "You are now in " + name + "'s game. Your compass and map show where they are."; }
 inline std::string ended(const std::string& name) { return name + " has ended the visit. You are back in your own game."; }
 inline std::string cut(const std::string& name) { return "Connection to " + name + " lost. You are back in your own game."; }
 constexpr const char* kFell = "You were defeated. You are back in your own game.";
 inline std::string fell(const std::string& name) { return name + " was defeated and has left your game. Your help beacon is still active."; }
-inline std::string here(const std::string& name) { return name + " has come to help you."; }
+inline std::string here(const std::string& name) { return name + " has come to help you. Your compass and map show where they are."; }
+inline std::string coming(const std::string& name) { return (name.empty() ? "Someone" : name) + " is answering your help beacon."; }  // aún no ha llegado
 inline std::string left(const std::string& name) { return name + " has left your game."; }
 inline std::string dropped(const std::string& name) { return "Connection lost: " + name + " has left your game."; }
 }  // namespace help_text
@@ -141,6 +143,8 @@ public:
     const std::vector<std::pair<std::string, std::string>>& blocked() const { return blocked_; }  // quién y su nombre
     void enterCode();                            // pide el código con el teclado
     void joinCode(const std::string& typed);     // busca la baliza de ese código
+    // Quien elige una baliza de la lista viaja en cuanto se la encuentra. false: espera a que la busque en el mapa, como hasta la 1.4.1
+    bool goAtOnce = true;
     std::function<void(std::function<void(const std::string&)> done)> askCode;  // el teclado. No llama si se cancela
 
     // El nombre de Meta: se escribe una vez, se guarda en estas gafas y solo se le enseña a quien está de visita cuando se pide
@@ -154,7 +158,7 @@ public:
     // baliza sigue donde estaba, y lo encontrado se le da a la partida nueva
     // ready y mine, como en FriendVisit::update
     void update(double now, GameWorld* w, bool ready = true, const f3net::Pose* mine = nullptr);
-    void close() { visit_.close(); net_.close(); relay_.leave(); list_.stop(); friends_ = 0; public_ = stranger_ = false; }
+    void close() { visit_.close(); net_.close(); relay_.leave(); list_.stop(); friends_ = 0; public_ = stranger_ = false, goUntil_ = -1; }
     bool busy() const { return net_.busy() || visit_.busy() || relay_.active(); }
     void travelTo(uint32_t id);  // a la partida de ese amigo (FriendMark::id)
     void goBack();               // cada uno a lo suyo: el invitado vuelve, o el anfitrión se queda solo
@@ -172,6 +176,7 @@ private:
     void news(FriendVisit::News n, const std::string& why);
 
     void updateOnline(double now);
+    void goToBeacon(double now);
     void send(bool open);
     void join(const std::string& code);
     std::string card(GameWorld& w, const f3net::Beacon& b) const;
@@ -191,6 +196,10 @@ private:
     f3net::PublicList list_;
     std::string file_, id_;
     std::vector<std::pair<std::string, std::string>> blocked_;
+    static constexpr double kGoing = 15;          // s buscando la baliza elegida para ir a ella
+    double goUntil_ = -1;
+    std::string toldWho_;                         // quién se ha dicho que viene, y cuándo
+    double toldAt_ = -100;
     std::string answered_;                        // el de la lista al que se va
     std::string allowed_;                         // el desconocido que puede coger cosas
     bool public_ = false, stranger_ = false;      // la baliza propia; y la del amigo

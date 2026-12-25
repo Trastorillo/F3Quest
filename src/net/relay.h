@@ -46,7 +46,8 @@ public:
         kNoServer,    // no se llega al servidor. El que abre sigue intentándolo
         kNobody,      // nadie con ese código
         kFull,        // el amigo ya está con otro
-        kUnlisted     // pública, pero no cabe en la lista
+        kUnlisted,    // pública, pero no cabe en la lista
+        kHere         // ha entrado alguien: friendWho(). Solo a quien abre
     };
 
     ~Relay() { leave(); }

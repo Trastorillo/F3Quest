@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstring>
 #include <random>
+#include <utility>
 
 #include "net/protocol.h"
 
@@ -171,7 +172,11 @@ void Relay::update(double now) {
     while (in_ && pipe_->receive(m)) {
         if (!m.text) { take(m.bytes); continue; }
         const std::string word(m.bytes.begin(), m.bytes.end());
-        if (word.compare(0, 5, "here ") == 0) other_ = true, who_ = word.substr(5, 16);
+        if (word.compare(0, 5, "here ") == 0) {
+            const bool was = std::exchange(other_, true);
+            who_ = word.substr(5, 16);
+            if (!was && role_ == kHost) events_.push_back(Event::kHere);
+        }
         if (word == "unlisted") events_.push_back(Event::kUnlisted);
         if (word == "gone") other_ = false;
     }

@@ -1,5 +1,5 @@
 // Brújula del visor (HUDMainMenu del juego): el rumbo de la mirada y lo que hay alrededor. Sin GL:
-//   - Compass (hilo del juego) junta lo que se marca: sitios, objetivos, tu marcador y personajes.
+//   - Compass (hilo del juego) junta lo que se marca: sitios, objetivos, tu marcador y personajes, y el amigo con el que se juega.
 //   - CompassView la monta con el menú y las texturas de la copia del jugador (menus\main\hud_main_menu.xml) y da los
 //     cuadros que hay que pintar; en las gafas los pinta android/compass_vr.cpp y en el PC, f3info brujula.
 #pragma once
@@ -34,7 +34,7 @@ inline constexpr CompassStyle kCompass{};
 void compassToHead(float m[16], const CompassStyle& s = kCompass);
 
 struct CompassMark {
-    enum Kind { kActor, kPlace, kKnown, kMine, kQuest };  // en el orden en que se pintan; kKnown: sitio ya descubierto
+    enum Kind { kActor, kPlace, kKnown, kMine, kQuest, kFriend, kKinds };  // en el orden en que se pintan; kKnown: sitio ya descubierto; kFriend: con quien se juega
     Kind kind = kPlace;
     float pos[3] = {0, 0, 0};
     bool hostile = false;
@@ -88,7 +88,7 @@ private:
     void add(std::vector<CompassQuad>& out, const Icon& i, float x, float alpha, bool alt) const;
     const GameData& data_;
     Image atlas_;
-    Icon bracket_, strip_, icon_[5];
+    Icon bracket_, strip_, icon_[CompassMark::kKinds];
     float left_ = 0;
 };
 

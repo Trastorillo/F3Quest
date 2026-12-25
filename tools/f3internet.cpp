@@ -2,6 +2,7 @@
 //   red internet prueba <Data>                  con un servidor de mentira: el código, viajar, objetos, y todo lo que puede ir mal
 //   red internet directo <Data>                 y de unas gafas a otras, sin pasar por el servidor, con routers de mentira
 //   red internet publicas <Data>                balizas públicas: la lista, permiso para coger cosas, echar y bloquear
+//   red internet acudir <Data>                  elegir una baliza lleva hasta ella; los avisos, y dónde está cada uno
 //   red internet servidor <Data> <ws://...> [directo]  lo principal con uno de verdad (node servidor/local.mjs, o el de Cloudflare)
 //   red internet pausa <Data> <salida>          la pausa, sola y con un amigo, dibujada como en las gafas (<salida>_*.png)
 //   red internet lista <Data> <wss://...>       las balizas públicas que hay ahora mismo para esos datos (solo mirar)
@@ -15,6 +16,7 @@
 #include "relay_pc.h"
 #include "world/cell.h"
 #include "preview.h"
+#include "world/compass.h"
 #include "world/pause_view.h"
 
 namespace {
@@ -400,6 +402,106 @@ bool answer(Table& t, Friend& p, const std::string& who) {
     return false;
 }
 
+// Elegir una baliza de la lista lleva hasta quien la ha puesto, y cada uno sabe dónde está el otro
+int answering(const std::string& dir) {
+    EsmFile esm;
+    QuestDb db;
+    if (!openGame(dir, esm, db)) return 1;
+    FakeRooms rooms;
+    FakeInternet net;
+    Table t(esm, db);
+    Friend &a = t.a, &b = t.b, &c = t.c;
+    if (!t.start()) return 1;
+    t.napMs = 0;
+    t.before = [&](double now) { rooms.now = net.now = now; };
+    int k = 0;
+    for (Friend* p : {&a, &b, &c}) {
+        const std::string ip = std::to_string(80 + k++) + ".1.1.1:1";
+        online(*p, std::make_unique<FakeRooms::Client>(rooms), "wss://prueba", std::make_unique<FakeInternet::Box>(net, FakeInternet::kNormal, "192.168.1.2:5000", ip), std::make_unique<FakeRooms::Client>(rooms));
+    }
+    const uint32_t megaton = t.form("MegatonWorld"), shop = t.form("MegatonCratersideSupply");
+    a.go(megaton), b.go(t.form("Vault101a"));
+    t.run(0.5);
+    struct Seen { bool map = false, local = false, compass = false; float off = 1e9f, compassOff = 1e9f; int marks = 0; };
+    // Cómo ve uno al otro en los dos mapas y en la brújula
+    auto look = [&](Friend& me, Friend& other) {
+        Seen s;
+        for (const bool big : {true, false})
+            for (const auto& m : me.w->friendMarks(big))
+                if (m.here && m.name == other.name) {
+                    (big ? s.map : s.local) = m.onMap;
+                    if (!big) s.off = std::hypot(m.pos[0] - other.pose.eye[0], m.pos[1] - other.pose.eye[1]);
+                }
+        Compass comp;
+        for (const CompassMark& m : comp.update(0.1f, *me.w, &me.cs, nullptr).marks)
+            if (m.kind == CompassMark::kFriend) ++s.marks, s.compass = true, s.compassOff = std::hypot(m.pos[0] - other.pose.eye[0], m.pos[1] - other.pose.eye[1]);
+        return s;
+    };
+
+    std::puts("De la lista a su partida");
+    a.pause(help_text::kSendPublic);
+    t.run(2);
+    CHECK(!look(a, b).map && !look(a, b).compass, "sin nadie no hay ninguna marca");
+    a.sounds.clear(), a.told.clear();
+    CHECK(answer(t, b, "Alice") && b.last() == help_text::answering("Alice"), b.last());
+    CHECK(t.until(5, [&] { return a.said(help_text::coming("")); }) && a.heard("UIRadioSignalFound"), "Alice se entera de que alguien responde, con sonido: " + a.last());
+    CHECK(t.until(20, [&] { return t.away(); }), "Bob viaja sin tocar nada más: " + b.last());
+    CHECK(t.until(4, [&] { return a.said(help_text::here("Bob")); }) && std::count(a.told.begin(), a.told.end(), help_text::coming("")) == 1, a.last());
+    CHECK(b.said(help_text::arrived("Alice")), b.last());
+
+    std::puts("Dónde está cada uno");
+    t.run(1);
+    Seen s = look(a, b), r = look(b, a);
+    CHECK(s.map && s.local && s.compass && s.marks == 1 && s.off < 5 && s.compassOff < 5, "Alice ve a Bob en los dos mapas y en la brújula");
+    CHECK(r.map && r.local && r.compass && r.marks == 1 && r.off < 5 && r.compassOff < 5, "y Bob a Alice");
+    CHECK(b.all().size() == 1 && a.map("Bob"), "una sola marca, con su nombre");
+    a.cs.closeMenu();
+    CHECK(b.map("Alice"), "también en el mapa de Bob");
+    b.cs.menus().input(MenuInput::Accept);
+    CHECK(b.help.visit().away() && !b.help.visit().calling(), "elegirla no intenta viajar otra vez");
+    b.cs.closeMenu();
+    float at[3];
+    b.w->playerSpace(at);
+    at[0] += 2000, at[1] += 700;
+    b.w->setPlayerPos(at, 0);
+    t.run(1);
+    s = look(a, b);
+    CHECK(s.off < 5 && s.compassOff < 5 && std::hypot(b.pose.eye[0] - a.pose.eye[0], b.pose.eye[1] - a.pose.eye[1]) > 1000, "se aleja, y la marca va con él");
+    // Alice entra en la tienda y Bob aún está fuera: la marca lleva a la puerta
+    b.ready = false;
+    a.go(shop);
+    t.run(0.5);
+    s = look(a, b), r = look(b, a);
+    CHECK(s.map && s.compass && r.map && r.compass, "en sitios distintos, cada uno ve por dónde ir hasta el otro");
+    CHECK(a.w->stations().size() == [&] { size_t n = 0; for (const auto& x : a.w->stations()) n += x.name != help_text::station("Bob"); return n; }(), "Bob no es una emisora de radio");
+    b.ready = true;
+    CHECK(t.until(20, [&] { return b.space() == shop && b.sees(a); }), "y Bob le sigue");
+
+    std::puts("Se va");
+    a.sounds.clear();
+    b.pause(help_text::kBack);
+    CHECK(t.until(5, [&] { return a.said(help_text::left("Bob")); }) && a.heard("UIRadioSignalLost"), a.last());
+    t.run(2);
+    CHECK(!look(a, b).map && !look(a, b).compass && !look(b, a).compass, "ya no hay marcas");
+
+    std::puts("Con una versión de antes, o si no se puede ir");
+    t.run(12);
+    c.help.goAtOnce = false;
+    a.pause(help_text::kSendPublic);
+    t.run(2);
+    a.told.clear();
+    CHECK(answer(t, c, "Alice") && t.until(5, [&] { return a.said(help_text::coming("")) && c.said(help_text::found("Alice")); }), "quien no viaja solo también se anuncia: " + c.last());
+    t.run(20);
+    CHECK(!c.help.visit().away() && std::count(a.told.begin(), a.told.end(), help_text::coming("")) == 1, "un solo aviso aunque tarde");
+    CHECK(c.map(help_text::mark("Alice")), "la tiene en su mapa");
+    c.cs.menus().input(MenuInput::Accept), c.cs.menus().input(MenuInput::Accept);
+    CHECK(t.until(15, [&] { return c.help.visit().away(); }) && t.until(4, [&] { return a.said(help_text::here("Carol")); }), "y viaja como antes");
+    CHECK(look(a, c).compass && look(c, a).compass, "los dos se ven en la brújula");
+    for (Friend* p : {&a, &b, &c}) p->help.close();
+    std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
+    return failures ? 1 : 0;
+}
+
 int open(const std::string& dir) {
     EsmFile esm;
     QuestDb db;
@@ -411,6 +513,7 @@ int open(const std::string& dir) {
     Friend* all[3] = {&a, &b, &c};
     if (!t.start()) return 1;
     t.napMs = 0;  // nada va por la red de verdad
+    for (Friend* p : all) p->help.goAtOnce = false;  // paso a paso; el viaje directo, en "acudir"
     t.before = [&](double now) { rooms.now = net.now = now; };
     if (std::getenv("F3_TRAZA")) for (Friend* p : all) p->help.log = [p, &t](const std::string& s) { std::printf("  [%.2f %s] %s\n", t.now, p->name.c_str(), s.c_str()); };
     const std::filesystem::path folder = std::filesystem::temp_directory_path() / "f3quest_publicas";
@@ -780,6 +883,7 @@ int internetCommand(int argc, char** argv) {
     if (mode == "prueba" && argc > 4) return test(argv[4]);
     if (mode == "servidor" && argc > 5) return real(argv[4], argv[5], argc > 6 && std::string(argv[6]) == "directo");
     if (mode == "publicas" && argc > 4) return open(argv[4]);
+    if (mode == "acudir" && argc > 4) return answering(argv[4]);
     if (mode == "directo" && argc > 4) return straight(argv[4]);
     if (mode == "pausa" && argc > 5) return pauseShots(argv[4], argv[5]);
     if (mode == "lista" && argc > 5) return look(argv[4], argv[5]);

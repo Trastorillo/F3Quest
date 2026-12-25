@@ -767,7 +767,7 @@ void CharacterMenus::buildPublic(MenuScreen& s, std::vector<Row>* rows) const {
     }
     if (!note.empty()) s.lines.push_back({note, "", false});
     if (const int n = cs_.saves.blockedPlayers()) ADD_ROW((MenuLine{help_text::kUnblock, pad(n)}), (Row{kRowUnblock, 0, 0}));
-    s.footer = all.empty() ? "Y: REFRESH   B: BACK" : "A: ANSWER  Y: REFRESH  B: BACK";
+    s.footer = all.empty() ? "Y: REFRESH   B: BACK" : "A: TRAVEL  Y: REFRESH  B: BACK";
 }
 
 void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
@@ -984,12 +984,12 @@ void CharacterMenus::buildMap(MenuScreen& s, std::vector<Row>* rows) const {
         }
         for (const WorldServices::FriendMark& f : w->friendMarks(true)) {
             if (!f.onMap) {  // en otro mapa: sin marca, pero se puede ir
-                ADD_ROW((MenuLine{help_text::elsewhere(f.name), ""}), (Row{kRowFriend, f.id, 0}));
+                ADD_ROW((MenuLine{f.here ? help_text::far(f.name) : help_text::elsewhere(f.name), ""}), (Row{f.here ? kRowInfo : kRowFriend, f.id, 0}));
                 continue;
             }
             MapDot m;
-            m.x = f.pos[0], m.y = f.pos[1], m.kind = 7, m.name = help_text::mark(f.name);
-            add(m, Row{kRowFriend, f.id, 0});
+            m.x = f.pos[0], m.y = f.pos[1], m.kind = 7, m.name = f.here ? f.name : help_text::mark(f.name);
+            add(m, Row{f.here ? kRowInfo : kRowFriend, f.id, 0});
         }
         std::vector<WorldServices::Place> all = w->places();
         std::sort(all.begin(), all.end(), [&](const auto& a, const auto& b) { return far(a.pos[0], a.pos[1]) < far(b.pos[0], b.pos[1]); });
@@ -1031,8 +1031,8 @@ void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
     }
     for (const WorldServices::FriendMark& f : w->friendMarks(false)) {
         MapDot m;
-        m.x = f.pos[0], m.y = f.pos[1], m.kind = 7, m.name = help_text::mark(f.name);
-        add(m, kRowFriend);
+        m.x = f.pos[0], m.y = f.pos[1], m.kind = 7, m.name = f.here ? f.name : help_text::mark(f.name);
+        add(m, f.here ? kRowInfo : kRowFriend);
     }
     std::vector<WorldServices::Place> all = w->doors();
     auto far = [&](const WorldServices::Place& p) { return std::hypot(p.pos[0] - me[0], p.pos[1] - me[1]); };

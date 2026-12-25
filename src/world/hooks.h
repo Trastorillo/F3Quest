@@ -100,6 +100,7 @@ public:
         uint32_t id = 0;                // para viajar hasta él (SaveMenu::travelTo)
         std::string name;               // del amigo
         bool onMap = true;              // false: en otro mapa (solo en el grande). Se puede ir igual
+        bool here = false;              // está en esta misma partida: es él, no su baliza
         float pos[3] = {0, 0, 0};
     };
     virtual std::vector<FriendMark> friendMarks(bool worldMap) { (void)worldMap; return {}; }

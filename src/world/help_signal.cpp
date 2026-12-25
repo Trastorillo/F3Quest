@@ -138,7 +138,7 @@ void HelpSignal::joinCode(const std::string& typed) {
 void HelpSignal::join(const std::string& code) {
     if (net_.raised()) toggle();  // quien va a ayudar no pide ayuda
     net_.forgetOnline();
-    typed_ = code;
+    typed_ = code, goUntil_ = -1;
     relay_.join(typed_);
 }
 
@@ -147,9 +147,13 @@ void HelpSignal::answerPublic(size_t i) {
     const f3net::PublicBeacon b = list_.all()[i];
     if (visit_.together() || visit_.calling()) return say(help_text::kNotNow);
     if (!world_ || f3net::cleanName(world_->playerName()).empty()) return say(help_text::kNotYet);
+    // Si no va a poder ir, que no ocupe el sitio de otro
+    if (std::string why; goAtOnce && !world_->canVisit(&why)) return say(why);
     stranger_ = true, answered_ = b.name;
     join(b.code);
-    if (relay_.joined()) say(help_text::answering(b.name));
+    if (!relay_.joined()) return;
+    say(help_text::answering(b.name));
+    if (goAtOnce) goUntil_ = now_ + kGoing;
 }
 
 // Líneas, como las quiere servidor/salas.js
@@ -310,6 +314,17 @@ void HelpSignal::updateOnline(double now) {
             case E::kNoServer: say(host ? help_text::kNoServer : help_text::kNoInternet); break;
             case E::kNobody: say(stranger_ ? std::string(help_text::kPublicGone) : help_text::nobody(typed_)); break;
             case E::kFull: say(stranger_ ? help_text::full(answered_) : help_text::codeFull()); break;
+            case E::kHere: {
+                const std::string& who = relay_.friendWho();
+                // Quien vuelve de un corte no es otra visita
+                if (visit_.guestHere() || (who == toldWho_ && now - toldAt_ < 60)) break;
+                toldWho_ = who, toldAt_ = now;
+                if (log) log("baliza: alguien responde");
+                if (world_) world_->radioSignal(true);
+                const auto c = contacts_.find(who);
+                say(help_text::coming(c == contacts_.end() ? "" : c->second));
+                break;
+            }
             case E::kUnlisted:
                 if (!std::exchange(unlisted_, true)) say(help_text::kUnlisted);
                 break;
@@ -334,6 +349,20 @@ void HelpSignal::travelTo(uint32_t id) {
     }
 }
 
+// A la baliza elegida en la lista, en cuanto se sabe dónde está. Si no se puede, queda en el mapa y se dice cómo ir
+void HelpSignal::goToBeacon(double now) {
+    if (goUntil_ < 0) return;
+    if (!relay_.joined()) return void(goUntil_ = -1);  // ya no está, o no hay sitio: ya se ha dicho
+    for (const Beacons::Found& f : net_.found()) {
+        if (!f.at.relayed() || (!f.beacon.door && now < goUntil_)) continue;
+        goUntil_ = -1;
+        travelTo(f.id);
+        if (!visit_.calling()) say(help_text::found(f.beacon.name));
+        return;
+    }
+    if (now >= goUntil_) goUntil_ = -1, say(help_text::noAnswer(answered_));
+}
+
 void HelpSignal::goBack() {
     if (visit_.away()) return visit_.goBack();
     if (!visit_.guestHere()) return;
@@ -346,6 +375,10 @@ void HelpSignal::goBack() {
 void HelpSignal::news(FriendVisit::News n, const std::string& why) {
     using N = FriendVisit::News;
     const std::string& who = visit_.friendName();
+    if (n == N::kGuestHere || n == N::kGuestLeft || n == N::kGuestLost || n == N::kGuestFell) {
+        if (log) log(n == N::kGuestHere ? "baliza: ha llegado" : "baliza: ya no está");
+        if (world_) world_->radioSignal(n == N::kGuestHere);
+    }
     switch (n) {
         case N::kNoAnswer: return say(help_text::noAnswer(who));
         case N::kWait: return say(help_text::waiting(who));
@@ -393,14 +426,24 @@ void HelpSignal::update(double now, GameWorld* w, bool ready, const f3net::Pose*
     relay_.flush(now);
 
     if (!w) return;  // lo que haya pasado se dice cuando vuelva a haber partida
+    f3net::Pose there;
+    const bool with = visit_.friendPlace(there);
     std::vector<GameWorld::Friend> all;
     for (const Beacons::Found& f : net_.found()) {
+        if (with && f.beacon.name == visit_.friendName()) continue;  // ya se le ve a él
         GameWorld::Friend g;
         g.id = f.id, g.name = f.beacon.name, g.space = f.beacon.place;
         std::memcpy(g.pos, f.beacon.pos, sizeof(g.pos));
         all.push_back(std::move(g));
     }
-    w->setFriends(all);
+    std::vector<GameWorld::Friend> shown = all;
+    if (with) {
+        GameWorld::Friend g;
+        g.id = 1, g.name = visit_.friendName(), g.space = there.place, g.here = true;
+        g.pos[0] = there.eye[0], g.pos[1] = there.eye[1], g.pos[2] = there.feetZ;
+        shown.push_back(std::move(g));
+    }
+    w->setFriends(shown);
     // Si sale o no en el mapa solo cambia al pasar de un sitio a otro, él o el jugador
     const uint32_t map = all.empty() ? 0 : w->mapWorld();
     std::map<uint32_t, bool> was = onMap_;
@@ -418,6 +461,7 @@ void HelpSignal::update(double now, GameWorld* w, bool ready, const f3net::Pose*
         switch (e.what) {
             case Beacons::Event::kFound:
                 said.push_back(e.id);
+                if (goUntil_ >= 0) break;  // se va a ella ahora mismo
                 w->radioSignal(true);
                 say(onMap_.count(e.id) && onMap_[e.id] ? help_text::found(e.name) : help_text::away(e.name));
                 break;
@@ -435,8 +479,9 @@ void HelpSignal::update(double now, GameWorld* w, bool ready, const f3net::Pose*
     for (auto it = onMap_.begin(); it != onMap_.end();)
         it = std::any_of(all.begin(), all.end(), [&](const GameWorld::Friend& g) { return g.id == it->first; }) ? std::next(it) : onMap_.erase(it);
     // Con el mapa abierto, las marcas se mueven cada segundo
-    if (changed && (news || all.size() != friends_ || (!all.empty() && now - drawnAt_ > 1))) drawnAt_ = now, changed();
-    friends_ = all.size();
+    if (changed && (news || shown.size() != friends_ || (!shown.empty() && now - drawnAt_ > 1))) drawnAt_ = now, changed();
+    friends_ = shown.size();
+    goToBeacon(now);
 }
 
 }  // namespace f3

@@ -55,7 +55,22 @@ const CompassInfo& Compass::update(float dt, GameWorld& w, CharacterSystem* cs, 
                     info_.marks.push_back(k);
                 }
         }
+        // Él en otro sitio: la puerta por la que se va
+        if (const GameWorld::Friend* f = info_.shown ? w.companion() : nullptr) {
+            CompassMark k;
+            k.kind = CompassMark::kFriend;
+            if (f->space != w.playerSpace(k.pos) && w.friendAt(*f, false, k.pos)) info_.marks.push_back(k);
+        }
         still_ = info_.marks.size();
+    }
+    if (const GameWorld::Friend* f = info_.shown ? w.companion() : nullptr) {
+        float me[3];
+        if (f->space == w.playerSpace(me)) {
+            CompassMark k;
+            k.kind = CompassMark::kFriend;
+            std::memcpy(k.pos, f->pos, sizeof(k.pos));
+            info_.marks.push_back(k);
+        }
     }
     if (info_.shown && combat) {
         std::vector<CombatWorld::Sensed> who = combat->sensed();
@@ -106,7 +121,7 @@ bool CompassView::load(std::string* error) {
     }
     MenuDoc::set(icons, "y", kIconsY);
     MenuDoc::set(actors, "y", kActorsY);
-    MenuTile* t[5] = {};
+    MenuTile* t[CompassMark::kKinds] = {};
     t[CompassMark::kActor] = doc.instance("compass_npc_icon", actors);
     t[CompassMark::kPlace] = doc.instance("template_compass_icon_marker", icons);
     t[CompassMark::kKnown] = doc.instance("template_compass_icon_marker", icons);
@@ -114,6 +129,8 @@ bool CompassView::load(std::string* error) {
     t[CompassMark::kQuest] = doc.instance("template_compass_icon_quest", icons);
     // Los sitios descubiertos llevan el mismo icono relleno (lo cambia el programa)
     MenuDoc::set(t[CompassMark::kKnown], "filename", std::string("Interface\\HUD\\glow_hud_compass_landmark_discovered.dds"));
+    t[CompassMark::kFriend] = doc.instance("template_compass_icon_marker", icons);
+    MenuDoc::set(t[CompassMark::kFriend], "filename", std::string("Interface\\Icons\\Message Icons\\glow_message_radio_tower.dds"));  // la de su baliza en el mapa
     doc.changed();
 
     atlas_ = Image{};
@@ -144,10 +161,16 @@ bool CompassView::load(std::string* error) {
     };
     if (!place(strip, strip_, 0, 0) || !place(bracket, bracket_, 0, 0)) return false;
     left_ = strip_.x;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < CompassMark::kKinds; ++i) {
         MenuTile* group = i == CompassMark::kActor ? actors : icons;
         if (!place(t[i], icon_[i], strip_.x + doc.number(group, "x"), strip_.y + doc.number(group, "y"))) return false;
     }
+    // La antena ocupa 76 puntos en medio de un dibujo de 128, y se centra donde la punta de los demás
+    Icon& f = icon_[CompassMark::kFriend];
+    const Icon& like = icon_[CompassMark::kPlace];
+    const float k = float(f.tex.w) / 128, size = 34;
+    f.tex = {f.tex.x + int(25 * k), f.tex.y + int(26 * k), int(76 * k), int(76 * k)};
+    f.x = like.x + 18 - size / 2, f.w = f.h = size, f.scaled = true;
     return true;
 }
 
@@ -171,11 +194,11 @@ void CompassView::build(const CompassInfo& c, const float me[3], float yaw, std:
     out.push_back({strip_.x, strip_.y, a, h, from / full, v0, (from + a) / full, v1});
     if (a < strip_.w) out.push_back({strip_.x + a, strip_.y, strip_.w - a, h, 0, v0, (strip_.w - a) / full, v1});
     // Los iconos van con la misma escala que la tira; los objetivos se quedan en el borde aunque caigan fuera
-    for (int kind = CompassMark::kActor; kind <= CompassMark::kQuest; ++kind)
+    for (int kind = CompassMark::kActor; kind < CompassMark::kKinds; ++kind)
         for (const CompassMark& m : c.marks) {
             if (m.kind != kind) continue;
             float at = kHalf + bearing(me, m.pos, yaw) / kDegrees, alpha = 1;
-            if (kind == CompassMark::kQuest) at = std::clamp(at, 0.0f, 2 * kHalf);
+            if (kind == CompassMark::kQuest || kind == CompassMark::kFriend) at = std::clamp(at, 0.0f, 2 * kHalf);
             else if (at <= 0 || at >= 2 * kHalf) continue;
             else if (at > kFadeFrom * 2 * kHalf) alpha = (2 * kHalf - at) / ((1 - kFadeFrom) * 2 * kHalf);
             add(out, icon_[kind], icon_[kind].x + at + (kind == CompassMark::kActor ? 2.0f : 0.0f), alpha, m.hostile);

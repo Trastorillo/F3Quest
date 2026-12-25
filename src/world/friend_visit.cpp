@@ -16,7 +16,7 @@ void FriendVisit::stop() {
     items_.start(FriendItems::kNobody, nullptr);
     actorsAt_ = 0, fellAt_ = -1, guestFell_ = false;
     role_ = kOff;
-    follow_ = {};
+    follow_ = {}, last_ = {};
     world_.clear();
     heard_ = seen_ = met_ = back_ = told_ = false;
     since_ = stuck_ = backAt_ = -1;
@@ -80,7 +80,7 @@ void FriendVisit::host(double now, GameWorld* w) {
             friend_ = who;
             loads_ = loads;
         }
-        met_ = seen_ = false;
+        met_ = seen_ = false, last_ = {};
         if (was) say(fell ? News::kGuestFell : lost ? News::kGuestLost : News::kGuestLeft);
         return;
     }
@@ -220,6 +220,7 @@ void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose
     if (link_.silence(now) > f3net::PoseTrack::kLost) cutAt_ = now;
     link_.update(now, role_ == kCalling || !ready ? nullptr : mine);
     heard_ = link_.friendPose(now, pose_);
+    if (heard_) last_ = pose_;
     if (w && (role_ == kHost || role_ == kThere)) items_.update(*w, link_), items_.closed(link_);
     if (role_ == kHost) host(now, w);
     else if (role_ == kCalling) call(now, w, ready);

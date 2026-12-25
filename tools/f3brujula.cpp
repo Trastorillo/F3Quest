@@ -180,6 +180,23 @@ int brujulaCommand(int argc, char** argv) {
         c.marks = {far};
         view.build(c, zero, 0, q);
         check("el objetivo a la espalda se queda en el borde derecho", q.back().x > view.centre() + 110);
+        CompassMark pal;
+        pal.kind = CompassMark::kFriend;
+        pal.pos[0] = 500, pal.pos[1] = 3000;
+        c.marks = {pal};
+        view.build(c, zero, 0, q);
+        const float tip = q.back().x + q.back().w / 2 - view.centre(), want = CompassView::bearing(zero, pal.pos, 0) / CompassView::kDegrees;
+        std::printf("     amigo: %.2f° de diferencia\n", std::fabs(tip - want) * CompassView::kDegrees);
+        check("el amigo cae sobre su rumbo", std::fabs(tip - want) * CompassView::kDegrees < 1);  // como los demás
+        CompassMark place;
+        place.pos[0] = -900, place.pos[1] = 3000;
+        c.marks = {place, pal};
+        view.build(c, zero, 0, q);
+        alone("amigo");
+        c.marks = {far};
+        c.marks[0].kind = CompassMark::kFriend;
+        view.build(c, zero, 0, q);
+        check("y a la espalda, en el borde", q.back().x > view.centre() + 100);
     }
 
     Quiet quiet;

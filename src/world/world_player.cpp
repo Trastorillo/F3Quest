@@ -191,7 +191,7 @@ uint32_t GameWorld::playerSpace(float pos[3]) {
 
 void GameWorld::setFriends(const std::vector<Friend>& all) {
     friends_ = all;
-    if (!friendTuned_ || std::any_of(all.begin(), all.end(), [&](const Friend& f) { return friendStation(f) == friendTuned_; })) return;
+    if (!friendTuned_ || std::any_of(all.begin(), all.end(), [&](const Friend& f) { return !f.here && friendStation(f) == friendTuned_; })) return;
     // La que se oía ya no está: se calla, y vuelve la de antes
     if (listen_ == friendTuned_) view_.radioStop(), listen_ = 0, radio_ = {};
     friendTuned_ = 0;
@@ -221,11 +221,17 @@ bool GameWorld::friendAt(const Friend& f, bool worldMap, float pos[3]) {
     return false;
 }
 
+const GameWorld::Friend* GameWorld::companion() const {
+    for (const Friend& f : friends_)
+        if (f.here) return &f;
+    return nullptr;
+}
+
 std::vector<WorldServices::FriendMark> GameWorld::friendMarks(bool worldMap) {
     std::vector<FriendMark> out;
     for (const Friend& f : friends_) {
         FriendMark m;
-        m.id = f.id, m.name = f.name;
+        m.id = f.id, m.name = f.name, m.here = f.here;
         m.onMap = friendAt(f, worldMap, m.pos);
         if (m.onMap || worldMap) out.push_back(std::move(m));
     }
@@ -546,6 +552,7 @@ std::vector<WorldServices::Station> GameWorld::stations() {
     std::sort(out.begin(), out.end(), [](const Station& a, const Station& b) { return a.name < b.name; });
     // Las de los amigos, delante: son las que se han ido a buscar
     for (size_t i = friends_.size(); i-- > 0;) {
+        if (friends_[i].here) continue;
         Station s;
         s.ref = friendStation(friends_[i]), s.name = help_text::station(friends_[i].name);
         out.insert(out.begin(), s);

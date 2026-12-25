@@ -48,6 +48,8 @@ public:
     void update(double now, GameWorld* w, bool ready, const f3net::Pose* mine);
     // El otro, si está a la vista (en el mismo sitio)
     bool friendPose(f3net::Pose& out) const { return seen_ ? (out = pose_, true) : false; }
+    // Dónde está el otro, aunque sea en otro sitio o esté cargando (lo último que se supo)
+    bool friendPlace(f3net::Pose& out) const { return together() && last_.place ? (out = last_, true) : false; }
     const f3net::Link& link() const { return link_; }
     std::string takeMeta() { return link_.takeMeta(); }
     void sendMeta(const std::string& name) { if (together()) link_.post(f3net::packMeta(name)); }
@@ -85,7 +87,7 @@ private:
     double health_ = 0;                     // la que tenía al irse
     bool guestFell_ = false;
     std::vector<uint8_t> home_, world_;     // la partida propia, y la del amigo recién llegada
-    f3net::Pose pose_;
+    f3net::Pose pose_, last_;
     bool heard_ = false, seen_ = false, met_ = false, back_ = false, told_ = false;
     double since_ = -1, stuck_ = -1, farAt_ = -100;
     double backAt_ = -1, keptAt_ = -100;

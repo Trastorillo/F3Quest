@@ -436,9 +436,11 @@ public:
         std::string name;
         uint32_t space = 0;                      // mundo o celda interior donde está
         float pos[3] = {0, 0, 0};
+        bool here = false;                       // se está jugando con él: es él, no su baliza
     };
     void setFriends(const std::vector<Friend>& all);
     std::vector<FriendMark> friendMarks(bool worldMap) override;
+    const Friend* companion() const;             // con quien se está jugando, o nullptr
     bool friendAt(const Friend& f, bool worldMap, float pos[3]);  // false: no está en ese mapa, ni hay puerta que lleve
     uint32_t playerSpace(float pos[3]);          // mundo o celda del jugador, y dónde
     void radioSignal(bool found);                // los sonidos del juego al encontrar o perder una señal
