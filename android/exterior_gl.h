@@ -350,14 +350,14 @@ private:
         double avg() const { return n ? sum / n : 0; }
     };
     Perf perfUpdate_, perfAnimate_, perfDraw_, perfUpload_;
-    size_t drawCalls_ = 0, drawPasses_ = 0;
+    size_t drawCalls_ = 0, drawPasses_ = 0, mostCalls_ = 0;
     struct {
         GLint vp, eye, ambient, sun, sunDir, fogColor, fog, origin, layers, base, layer[f3::kMaxLandLayers], grade, gradeOff,
             lightCount, lightPos, lightColor, lightRadius;
     } tu_{};
     struct ObjectU {
         GLint vp, model, eye, ambient, sun, sunDir, fogColor, fog, tex, hasTex, unlit, alphaRef, alphaTop, matAlpha, emissive, glow, hasGlow,
-            additive, tint, hole, holeBits, holeCell0, grade, gradeOff, skinned, bones, lightCount, lightPos, lightColor,
+            additive, tint, hole, holeBits, holeCell0, grade, gradeOff, skinned, lightCount, lightPos, lightColor,
             lightRadius;
     } ou_{}, os_{};  // de objectProg_ y solidProg_
     // Lo último que se le ha mandado a cada programa en este ojo, para no repetirlo. -2 y NAN: no se sabe

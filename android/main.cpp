@@ -75,6 +75,7 @@
 #include "world/stereo_math.h"
 #include "world/draw_lists.h"
 #include "gpu_shape.h"
+#include "bones_gl.h"
 #include "burst_gl.h"
 #include "combat_vr.h"
 #include "compass_vr.h"
@@ -168,7 +169,7 @@ layout(location=3) in vec4 aCol;
 layout(location=4) in vec4 aBone;    // índices de hueso (bytes sin normalizar)
 layout(location=5) in vec4 aWeight;  // pesos (bytes normalizados)
 uniform int uSkinned;      // 1: personaje animado, la posición está en espacio de la malla
-uniform vec4 uBones[192];  // 3 filas (rotación·escala | traslación) por hueso, hasta 64 huesos
+//BONES  uBones: 3 filas (rotación·escala | traslación) por hueso, hasta 64 huesos (bones_gl.h)
 uniform mat4 uMvp;         // modelo -> recorte
 uniform mat4 uModel;       // modelo -> mundo del juego
 uniform vec3 uEye;         // ojo en el mundo del juego (para la niebla)
@@ -382,7 +383,7 @@ struct App {
     // Mundo
     GLuint program = 0;
     GLint uMvp = -1, uModel = -1, uTex = -1, uHasTex = -1, uUnlit = -1, uAlphaRef = -1, uAlphaTop = -1, uMatAlpha = -1, uEmissive = -1, uGlow = -1, uHasGlow = -1;
-    GLint uSkinned = -1, uBones = -1;
+    GLint uSkinned = -1;
     GLint uEye = -1, uFogColor = -1, uFog = -1, uAdditive = -1, uCine = -1, uCellTint = -1, uOutdoors = -1, uGrade = -1, uGradeOff = -1, uExposureG = -1;
     // Exposición automática de los interiores y brillo de lo que emite luz (de la IMGS de la celda). Se mide cada
     // kExposureEvery fotogramas con unos rayos (world/exposure.h), el mismo valor para los dos ojos. Se quita con un
@@ -1703,7 +1704,8 @@ bool initXr(App& app) {
     glUseProgram(0);
     app.uAdditive = glGetUniformLocation(app.program, "uAdditive");
     app.uSkinned = glGetUniformLocation(app.program, "uSkinned");
-    app.uBones = glGetUniformLocation(app.program, "uBones");
+    f3x::BoneBuffer::link(app.program);
+    f3x::BoneBuffer::get().init();
     pipboyInitGl(app.pip);
     app.game.initGl();
     app.title.initGl();
@@ -3137,7 +3139,7 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
             const std::vector<float>& rows = palette[size_t(g.shape)];
             if (rows.empty()) continue;
             glUniform1i(app.uSkinned, 1);
-            glUniform4fv(app.uBones, GLsizei(rows.size() / 4), rows.data());
+            f3x::BoneBuffer::get().set(rows);
             GLuint tex = g.texture >= 0 ? app.bodyTextures[size_t(g.texture)] : 0;
             if (pass == 0) warp.addWorld(f3x::warpKey(&palette, 0, g.shape), g.vao, g.count, id.m, &rows, g.doubleSided, nullptr, tex, g.alphaRef);
             glUniform1i(app.uHasTex, tex ? 1 : 0);
@@ -4184,7 +4186,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                     g.skinned && pals && size_t(g.shape) < pals->size() ? &(*pals)[size_t(g.shape)] : nullptr;
                 if (rows && !rows->empty()) {
                     glUniform1i(app.uSkinned, 1);
-                    glUniform4fv(app.uBones, GLsizei(rows->size() / 4), rows->data());
+                    f3x::BoneBuffer::get().set(*rows);
                 } else {
                     glUniform1i(app.uSkinned, 0);
                 }

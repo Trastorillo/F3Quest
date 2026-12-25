@@ -1,5 +1,6 @@
 #include "log.h"
 #include "exterior_gl.h"
+#include "bones_gl.h"
 #include "burst_gl.h"
 #include "frustum.h"
 #include "space_warp.h"
@@ -121,7 +122,7 @@ layout(location=3) in vec4 aCol;
 layout(location=4) in vec4 aBone;    // índices de hueso (bytes sin normalizar)
 layout(location=5) in vec4 aWeight;  // pesos (bytes normalizados)
 uniform int uSkinned;                // 1: personaje animado, la posición está en espacio de la malla
-uniform vec4 uBones[192];            // 3 filas (rotación·escala | traslación) por hueso, hasta 64 huesos
+//BONES  uBones: 3 filas (rotación·escala | traslación) por hueso, hasta 64 huesos (bones_gl.h)
 uniform int uLightCount;
 uniform vec3 uLightPos[8];
 uniform vec3 uLightColor[8];
@@ -551,7 +552,8 @@ bool ExteriorView::init() {
     ou.emissive = O("uEmissive"); ou.glow = O("uGlow"); ou.hasGlow = O("uHasGlow"); ou.additive = O("uAdditive"); ou.tint = O("uTint");
     ou.hole = O("uHole");
     ou.grade = O("uGrade"); ou.gradeOff = O("uGradeOff");
-    ou.skinned = O("uSkinned"); ou.bones = O("uBones");
+    ou.skinned = O("uSkinned");
+    BoneBuffer::link(prog);
     ou.lightCount = O("uLightCount"); ou.lightPos = O("uLightPos"); ou.lightColor = O("uLightColor");
     ou.lightRadius = O("uLightRadius");
     ou.holeBits = O("uHoleBits");
@@ -787,11 +789,11 @@ void ExteriorView::update(const float player[3]) {
     if (frames_ % 800 == 0) {
         // Tiempos de CPU del exterior en el hilo de pintar (draw: por ojo) y llamadas de pintado por ojo
         XLOGI("exterior, ms de CPU (media/máx.): update %.2f/%.1f (subidas %.2f/%.1f), animate %.2f/%.1f, draw por ojo "
-              "%.2f/%.1f; %zu llamadas de pintado por ojo",
+              "%.2f/%.1f; %zu llamadas de pintado por ojo (máx. %zu)",
               perfUpdate_.avg(), perfUpdate_.max, perfUpload_.avg(), perfUpload_.max, perfAnimate_.avg(), perfAnimate_.max,
-              perfDraw_.avg(), perfDraw_.max, drawPasses_ ? drawCalls_ / drawPasses_ : size_t(0));
+              perfDraw_.avg(), perfDraw_.max, drawPasses_ ? drawCalls_ / drawPasses_ : size_t(0), mostCalls_);
         perfUpdate_ = perfUpload_ = perfAnimate_ = perfDraw_ = Perf();
-        drawCalls_ = drawPasses_ = 0;
+        drawCalls_ = drawPasses_ = mostCalls_ = 0;
     }
 }
 
@@ -1306,8 +1308,9 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     struct Measure {
         Perf& p;
         double t;
-        ~Measure() { p.add(nowMs() - t); }
-    } measure{perfDraw_, nowMs()};
+        size_t &most, &calls, before;
+        ~Measure() { p.add(nowMs() - t), most = std::max(most, calls - before); }
+    } measure{perfDraw_, nowMs(), mostCalls_, drawCalls_, drawCalls_};
     ++drawPasses_;
     std::memcpy(lastEye_, eye, sizeof(lastEye_));
     lastEyeValid_ = true;
@@ -1432,7 +1435,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
                     pals && g.shape >= 0 && size_t(g.shape) < pals->size() ? &(*pals)[size_t(g.shape)] : nullptr;
                 if (!rows || rows->empty()) continue;  // aún sin pose: no se pinta en espacio de la malla
                 put(ou->skinned, sent->skinned, 1);
-                glUniform4fv(ou->bones, GLsizei(rows->size() / 4), rows->data());
+                BoneBuffer::get().set(*rows);
             } else {
                 put(ou->skinned, sent->skinned, 0);
             }

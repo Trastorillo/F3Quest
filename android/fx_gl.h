@@ -8,6 +8,7 @@
 #include <cstring>
 #include <string>
 
+#include "bones_gl.h"
 #include "world/fx.h"
 #include "world/weather.h"
 
@@ -99,7 +100,7 @@ vec3 grade(vec3 c, float part) {
 }
 )";
 }
-// Sustituye las marcas //FX y //GRADE de un shader
+// Sustituye las marcas //FX, //GRADE y //BONES de un shader
 inline std::string expand(const char* src, bool effects = true) {
     std::string s = src;
     auto put = [&](const char* mark, const std::string& code) {
@@ -108,6 +109,7 @@ inline std::string expand(const char* src, bool effects = true) {
     };
     put("//FXVS", effects ? vertexCode() : plainVertexCode());
     put("//GRADE", gradeCode());
+    put("//BONES", std::string(f3x::BoneBuffer::kCode) + "  //");
     put("//FXFS", effects ? std::string(fragmentCode()) + alphaCode() : std::string(plainFragmentCode()));
     return s;
 }
