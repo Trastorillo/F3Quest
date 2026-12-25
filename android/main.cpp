@@ -352,6 +352,7 @@ struct App {
     Swapchain swapchain;  // la de los dos ojos: una capa cada uno
     int activeRenderMode = f3::GameOptions::Custom;
     f3::RenderScale renderScale;
+    f3::FrameBudget frameBudget;
     int samples = 0;            // el suavizado y el trozo de la última imagen, para el registro
     float scaleSum = 0, scaleMin = 1;
     int scaleFrames = 0;
@@ -4063,6 +4064,12 @@ float chooseScale(App& app, const XrFrameState& fs, bool half, bool world) {
     App::Metrics& M = app.metrics;
     const double now = double(fs.predictedDisplayTime) * 1e-9;
     f3::RenderScale& R = app.renderScale;
+    const double period = double(fs.predictedDisplayPeriod) * 1e-6;
+    const float budget = app.frameBudget.update(period, half);
+    if (static float said = 0; world && std::fabs(budget - said) > 0.5f) {
+        said = budget;
+        LOGI("resolución: la gráfica tiene %.1f ms por fotograma (periodo que dan las gafas: %.1f)", budget, period);
+    }
     if ((app.activeRenderMode == f3::GameOptions::Custom && !app.options.dynamicResolution) || !M.on || M.gpu < 0) {
         R.reset();
     } else if (world && R.due(now)) {  // cargando o en el título no dice nada de cómo va el juego
@@ -4070,7 +4077,7 @@ float chooseScale(App& app, const XrFrameState& fs, bool half, bool world) {
         float ms = 0;
         if (XR_SUCCEEDED(M.query(app.session, M.counters[size_t(M.gpu)].path, &v)) &&
             (v.counterFlags & XR_PERFORMANCE_METRICS_COUNTER_FLOAT_VALUE_VALID_BIT_META)) ms = v.floatValue;
-        R.update(now, ms, float(double(fs.predictedDisplayPeriod) * (half ? 2e-6 : 1e-6)));  // con SpaceWarp hay el doble de tiempo
+        R.update(now, ms, budget);
     }
     ++app.scaleFrames, app.scaleSum += R.value(), app.scaleMin = std::min(app.scaleMin, R.value());
     return R.value();

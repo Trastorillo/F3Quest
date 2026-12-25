@@ -135,7 +135,8 @@ La aplicación elige el tipo de renderizado antes de compilar los shaders.
   Mientras SpaceWarp genera fotogramas se suspende el MSAA en este perfil. La combinación con la resolución
   implícita de profundidad produjo imagen doble en movimiento en las Quest 3.
 
-La resolución dinámica puede bajar al 70 % del ancho y el alto. El registro indica los tiempos, el suavizado
+La resolución dinámica puede bajar al 70 % del ancho y el alto. Hasta la 1.2 no bajaba con SpaceWarp: las gafas ya
+dan el periodo doblado y se volvía a doblar (`f3::FrameBudget`; el registro dice los dos números). El registro indica los tiempos, el suavizado
 y la resolución cada diez segundos. Los menús y el Pip-Boy suspenden SpaceWarp.
 En multivista, cada programa de vértices usa `Stereo::vs()`, `TO_EYE` y, si necesita la posición del ojo,
 `EYE_OF`. El bloque de uniformes 0 queda reservado. El descarte exige que ninguno de los dos ojos vea el objeto.

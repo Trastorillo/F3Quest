@@ -6,6 +6,19 @@
 
 namespace f3 {
 
+// Lo que tiene la gráfica para cada fotograma, en ms. Con SpaceWarp se pinta uno de cada dos, y entonces las gafas ya dan el
+// periodo doblado: doblarlo otra vez era creer que sobraba la mitad. Se parte del de la pantalla, el más corto que se ha visto
+class FrameBudget {
+public:
+    float update(double periodMs, bool half) {
+        if (periodMs > 1 && (!(screen_ > 0) || periodMs < screen_)) screen_ = periodMs;
+        return float(half ? screen_ * 2 : screen_);
+    }
+
+private:
+    double screen_ = 0;
+};
+
 class RenderScale {
 public:
     static constexpr float kMin = 0.7f, kStep = 0.05f;

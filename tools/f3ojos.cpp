@@ -164,6 +164,17 @@ void scale() {
     check(heavy.last < 0.95f && heavy.last >= 0.8f && heavy.changes <= 3 && heavy.over < 0.5, "si no llega, baja lo justo y se queda ahí");
     const Run awful = run([](double) { return 40.0f; }, 30, hz72);
     check(std::fabs(awful.last - f3::RenderScale::kMin) < 1e-4f, "nunca por debajo del 70 %");
+    {
+        // Con SpaceWarp hay 27,8 ms, doblen las gafas el periodo o no; y al quitarlo, otra vez 13,9
+        f3::FrameBudget b;
+        const float title = b.update(13.889, false), doubled = b.update(27.778, true), same = b.update(13.889, true), late = b.update(27.778, false);
+        check(std::fabs(title - 13.889f) < .01f && std::fabs(doubled - 27.778f) < .01f && std::fabs(same - 27.778f) < .01f &&
+              std::fabs(late - 13.889f) < .01f, "lo que tiene la gráfica con SpaceWarp y sin él");
+        f3::RenderScale r;  // al norte de Megatón, medido: 28,5 ms
+        for (double t = 0; t < 10; t += 1 / 36.0)
+            if (r.due(t)) r.update(t, 28.5f * r.value() * r.value(), doubled);
+        check(r.value() < 0.99f && r.value() > 0.85f, "con SpaceWarp y la gráfica a tope, baja la resolución");
+    }
     const Run spike = run([](double t) { return t > 9.9 && t < 11.1 ? 18000.0f : 10.0f; }, 30, hz72);
     check(spike.changes == 0, "las medidas absurdas de una carga no la mueven");
     const Run back = run([](double t) { return t < 15 ? 18.0f : 9.0f; }, 60, hz72);
