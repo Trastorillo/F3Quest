@@ -7,21 +7,18 @@
 namespace f3 {
 
 // Lo que tiene la gráfica para cada fotograma, en ms. Con SpaceWarp se pinta uno de cada dos, y entonces las gafas ya dan el
-// periodo doblado: doblarlo otra vez era creer que sobraba la mitad. Se parte del de la pantalla, el más corto que se ha visto
-class FrameBudget {
-public:
-    float update(double periodMs, bool half) {
-        if (periodMs > 1 && (!(screen_ > 0) || periodMs < screen_)) screen_ = periodMs;
-        return float(half ? screen_ * 2 : screen_);
-    }
-
-private:
-    double screen_ = 0;
-};
+// periodo doblado: doblarlo otra vez era creer que sobraba la mitad. Al poner y quitar SpaceWarp tarda en cambiar, así que se mira
+// el número y no el modo: ninguna pantalla va a menos de 50 Hz. Y siempre el de ahora: al abrir el juego las gafas van un momento a
+// 90 Hz, y quedarse con ese era creer que faltaba tiempo y bajar la resolución sin motivo
+inline float frameBudget(double periodMs, bool half) {
+    const double screen = periodMs > 20 ? periodMs / 2 : periodMs;
+    return float(half ? screen * 2 : screen);
+}
 
 class RenderScale {
 public:
     static constexpr float kMin = 0.7f, kStep = 0.05f;
+    static constexpr float kMinWarp = 0.9f;  // con SpaceWarp: por debajo, los bordes a saltos se repiten en el fotograma calculado
     static constexpr float kFull = 0.93f;   // parte del tiempo que hay a partir de la cual va justa. Por debajo, el sistema
                                             // aún le puede subir la velocidad a la gráfica, y es lo que se quiere
     static constexpr float kAim = 0.88f;    // a lo que se baja
@@ -33,6 +30,8 @@ public:
 
     float value() const { return float(step_) * kStep; }
     bool due(double now) const { return now >= next_ || now < next_ - 10; }
+    // Hasta dónde puede bajar desde ahora. Si estaba más abajo, sube ya
+    void setLeast(float least) { least_ = int(std::lround(least / kStep)), step_ = std::max(step_, least_); }
     void reset() { step_ = kTop, tight_ = 0, calmSince_ = -1, next_ = 0; }
 
     // gpuMs: lo que ha tardado la gráfica; periodMs: lo que tiene. true: ha cambiado
@@ -46,7 +45,7 @@ public:
             calmSince_ = -1;
             if (++tight_ < 2) return false;  // un pico suelto no cuenta
             const int want = int(std::floor(value() * std::sqrt(kAim / load) / kStep + 1e-3f));
-            step_ = std::clamp(std::clamp(want, step_ - kMost, step_ - 1), kBottom, kTop);
+            step_ = std::clamp(std::clamp(want, step_ - kMost, step_ - 1), least_, kTop);
         } else {
             tight_ = 0;
             const float up = float(step_ + 1) / float(step_);
@@ -71,7 +70,7 @@ public:
 
 private:
     static constexpr int kTop = 20, kBottom = 14, kMost = 3;  // en pasos: 1, kMin y lo que baja de una vez
-    int step_ = kTop, tight_ = 0;
+    int step_ = kTop, tight_ = 0, least_ = kBottom;
     double next_ = 0, calmSince_ = -1;
 };
 

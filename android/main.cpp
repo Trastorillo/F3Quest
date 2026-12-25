@@ -353,7 +353,6 @@ struct App {
     Swapchain swapchain;  // la de los dos ojos: una capa cada uno
     int activeRenderMode = f3::GameOptions::Custom;
     f3::RenderScale renderScale;
-    f3::FrameBudget frameBudget;
     int samples = 0;            // el suavizado y el trozo de la última imagen, para el registro
     float scaleSum = 0, scaleMin = 1;
     int scaleFrames = 0;
@@ -4070,11 +4069,12 @@ float chooseScale(App& app, const XrFrameState& fs, bool half, bool world) {
     const double now = double(fs.predictedDisplayTime) * 1e-9;
     f3::RenderScale& R = app.renderScale;
     const double period = double(fs.predictedDisplayPeriod) * 1e-6;
-    const float budget = app.frameBudget.update(period, half);
+    const float budget = f3::frameBudget(period, half);
     if (static float said = 0; world && std::fabs(budget - said) > 0.5f) {
         said = budget;
         LOGI("resolución: la gráfica tiene %.1f ms por fotograma (periodo que dan las gafas: %.1f)", budget, period);
     }
+    R.setLeast(half ? f3::RenderScale::kMinWarp : f3::RenderScale::kMin);
     if ((app.activeRenderMode == f3::GameOptions::Custom && !app.options.dynamicResolution) || !M.on || M.gpu < 0) {
         R.reset();
     } else if (world && R.due(now)) {  // cargando o en el título no dice nada de cómo va el juego

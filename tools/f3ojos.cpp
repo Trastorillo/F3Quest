@@ -166,14 +166,31 @@ void scale() {
     check(std::fabs(awful.last - f3::RenderScale::kMin) < 1e-4f, "nunca por debajo del 70 %");
     {
         // Con SpaceWarp hay 27,8 ms, doblen las gafas el periodo o no; y al quitarlo, otra vez 13,9
-        f3::FrameBudget b;
-        const float title = b.update(13.889, false), doubled = b.update(27.778, true), same = b.update(13.889, true), late = b.update(27.778, false);
+        f3::frameBudget(11.111, false);  // las gafas, al abrir el juego: no debe quedarse con este
+        const float title = f3::frameBudget(13.889, false), doubled = f3::frameBudget(27.778, true), same = f3::frameBudget(13.889, true), late = f3::frameBudget(27.778, false);
+        check(std::fabs(f3::frameBudget(11.111, true) - 22.222f) < .01f && std::fabs(f3::frameBudget(22.222, true) - 22.222f) < .01f, "a 90 Hz, también");
         check(std::fabs(title - 13.889f) < .01f && std::fabs(doubled - 27.778f) < .01f && std::fabs(same - 27.778f) < .01f &&
               std::fabs(late - 13.889f) < .01f, "lo que tiene la gráfica con SpaceWarp y sin él");
         f3::RenderScale r;  // al norte de Megatón, medido: 28,5 ms
         for (double t = 0; t < 10; t += 1 / 36.0)
             if (r.due(t)) r.update(t, 28.5f * r.value() * r.value(), doubled);
         check(r.value() < 0.99f && r.value() > 0.85f, "con SpaceWarp y la gráfica a tope, baja la resolución");
+        // En Springvale, medido: el sistema frena la gráfica para que ronde los 20 ms, se pinte lo que se pinte
+        f3::RenderScale calm;
+        calm.setLeast(f3::RenderScale::kMinWarp);
+        int changes = 0;
+        for (double t = 0; t < 60; t += 1 / 36.0)
+            if (calm.due(t)) changes += calm.update(t, 20.4f + 1.3f * float(std::sin(t)), doubled);
+        check(changes == 0 && calm.value() > 0.999f, "si el sistema la frena a 20 ms, la imagen sigue entera");
+        for (double t = 60; t < 90; t += 1 / 36.0)
+            if (calm.due(t)) calm.update(t, 40, doubled);
+        check(std::fabs(calm.value() - f3::RenderScale::kMinWarp) < 1e-4f, "con SpaceWarp, nunca por debajo del 90 %");
+        calm.setLeast(f3::RenderScale::kMin);
+        for (double t = 90; t < 120; t += 1 / 36.0)
+            if (calm.due(t)) calm.update(t, 40, title);
+        const float low = calm.value();
+        calm.setLeast(f3::RenderScale::kMinWarp);
+        check(low < 0.71f && calm.value() > 0.89f, "al volver de un menú a SpaceWarp, sube en el acto");
     }
     const Run spike = run([](double t) { return t > 9.9 && t < 11.1 ? 18000.0f : 10.0f; }, 30, hz72);
     check(spike.changes == 0, "las medidas absurdas de una carga no la mueven");
