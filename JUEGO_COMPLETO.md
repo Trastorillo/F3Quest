@@ -109,6 +109,15 @@ entre sistemas. Las puertas con destino pasan por `GameWorld::useTeleportDoor`.
 - Al personaje que no se va a pintar se le calcula la postura uno de cada 8 fotogramas (2 si pelea). El margen es mayor que el
   de pintar, así que el que asoma ya la trae hecha. El registro dice cuántos se han posado.
 
+## Partidas guardadas (1.3)
+
+La lista de Load enseña la foto, el personaje, el nivel, la fecha y el tiempo jugado, en los huecos de `start_menu.xml`.
+Con Y (Delete) se borra una, después de confirmarlo. En la pausa, igual, con la foto en el color de la pantalla. El nombre
+y la foto van en las secciones `NAME` y `PICT`: el formato no cambia y una versión anterior se las salta. La foto sale del
+ojo izquierdo (`android/save_picture.h`). Si no llega en segundo y medio, se guarda sin ella. Cuando una pregunta o una
+conversación retiene el guardado, sale un aviso. Se comprueba con `f3info guardado foto <carpeta nueva>` y `f3info menus
+<Data> sesion <salida>`.
+
 ## Pantalla y subtítulos (1.2)
 
 `Settings > Display > Subtitle Height` mueve tanto las frases de diálogo como las ambientales.
@@ -131,13 +140,19 @@ y la resolución cada diez segundos. Los menús y el Pip-Boy suspenden SpaceWarp
 En multivista, cada programa de vértices usa `Stereo::vs()`, `TO_EYE` y, si necesita la posición del ojo,
 `EYE_OF`. El bloque de uniformes 0 queda reservado. El descarte exige que ninguno de los dos ojos vea el objeto.
 
-La prueba 5 con multivista, MSAA 2x y SpaceWarp dio problemas de imagen en el visor pese a pasar la
-prueba de profundidad. Se retiró del menú. El valor de prueba 2 se carga como Performance y se conserva
-Custom si se eligió expresamente. Los marcadores de prueba ya no eligen el perfil. El archivo
+- **Performance 2** (1.3, sin probar en las gafas) es Performance con los dos ojos de una vez: multivista, MSAA 2x implícito
+  y `android/multiview_depth.h`. Si las gafas no pueden, se queda en Performance.
+
+La primera versión de esto (la prueba 5) dio imagen doble en movimiento pese a pasar la prueba de profundidad. Esa prueba
+pintaba una superficie lisa y no tenía bordes. La gráfica lee cada muestra por separado y deja la **media**
+(`ARM_shader_framebuffer_fetch_depth_stencil`), así que en cada borde SpaceWarp recibía una distancia que no es de nada.
+Ahora se guarda la cercanía y su cuadrado y con las dos medias sale la muestra más cercana, como en Performance
+(`f3::nearestDepth`). Además, la copia se hace sin cambiar de salidas a mitad del dibujo, porque ahí la extensión permite
+tirar la profundidad con MSAA. Es la causa más probable, no una comprobada: falta verlo en las gafas. El archivo
 `sin_multivista` en `Android/data/io.f3quest/files` fuerza la compatibilidad por ojo sin MSAA.
 En PC se comprueba con `f3info ojos x` y `f3info ajustes <carpeta vacía>`. En Quest se usan las pruebas EGL
 `tools/f3depth_quest.cpp` y `tools/f3multiview_quest.cpp`. Ambas esperan 64 y 191 de profundidad y 255 y 255
-de color. La segunda amplifica dos valores muy cercanos al plano lejano para comprobar la precisión.
+de color. La segunda cuenta además los puntos de un borde con una distancia que no existe (0). También amplifica dos valores muy cercanos al plano lejano para comprobar la precisión.
 
 ## SpaceWarp (0.9, opcional)
 

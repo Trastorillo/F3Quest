@@ -371,7 +371,7 @@ int personajeCommand(const std::string& cmd, int argc, char** argv) {
         auto keys = [&](const std::string& k) {
             for (char ch : k) {
                 MenuInput in = ch == 'u' ? MenuInput::Up : ch == 'd' ? MenuInput::Down : ch == 'l' ? MenuInput::Left
-                             : ch == 'r' ? MenuInput::Right : ch == 'a' ? MenuInput::Accept : ch == 'b' ? MenuInput::Back
+                             : ch == 'r' ? MenuInput::Right : ch == 'a' ? MenuInput::Accept : ch == 'b' ? MenuInput::Back : ch == 'y' ? MenuInput::Alt
                              : MenuInput::NextTab;
                 cs.menus().input(in);
             }
@@ -387,11 +387,16 @@ int personajeCommand(const std::string& cmd, int argc, char** argv) {
                 cs.activate(parseForm(esm, argv[4]));
             } else if (which == "muerte" || which == "muerte0" || which == "pausa") {
                 // Partidas de mentira: muerte0 es sin ninguna
-                cs.saves.list = [which] {
-                    std::vector<std::pair<std::string, std::string>> l;
-                    if (which != "muerte0") l = {{"auto1", "(AUTO) Refugio 101 N2"}, {"p1", "Megaton N4"}};
-                    return l;
+                auto all = std::make_shared<std::vector<std::pair<std::string, std::string>>>();
+                if (which != "muerte0") *all = {{"auto1", "(AUTO) Refugio 101 N2"}, {"p1", "Megaton N4"}, {"p2", "Springvale N3"}};
+                cs.saves.list = [all] { return *all; };
+                cs.saves.remove = [all](const std::string& n) {
+                    std::printf("  borrar %s\n", n.c_str());
+                    for (size_t i = 0; i < all->size(); ++i)
+                        if ((*all)[i].first == n) return all->erase(all->begin() + long(i)), true;
+                    return false;
                 };
+                cs.saves.card = [](const std::string& n) { return SaveCard{"Albert", "Level 4", n, "06:12:55", nullptr}; };
                 cs.saves.load = [](const std::string& n) { std::printf("  cargar %s\n", n.c_str()); };
                 cs.saves.save = [](const std::string& n) { std::printf("  guardar '%s'\n", n.c_str()); };
                 cs.holdWorld = [&](const std::function<bool(std::function<void()>)>& open) { return open(onDone); };

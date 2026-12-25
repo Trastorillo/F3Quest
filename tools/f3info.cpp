@@ -98,7 +98,9 @@ int main(int argc, char** argv) {
         for (int p = 0; p < int(OptionsPage::kCount); ++p)
             for (size_t r = 0; r < optionRows(o, OptionsPage(p)).size(); ++r, ++rows) {
                 const auto was = optionRows(o, OptionsPage(p))[r];
-                const bool moved = changeOption(o, OptionsPage(p), int(r), was.more ? 1 : -1);
+                // El modo, a Custom: es el que enseña los ajustes que siguen
+                const bool mode = OptionsPage(p) == display && was.value == "Performance";
+                const bool moved = changeOption(o, OptionsPage(p), int(r), was.more && !mode ? 1 : -1);
                 const auto now = optionRows(o, OptionsPage(p))[r];
                 check(moved && (now.value != was.value || now.amount != was.amount), (std::string(optionsPageName(OptionsPage(p))) + ": " + was.label).c_str());
             }
@@ -109,6 +111,9 @@ int main(int argc, char** argv) {
             check(changeOption(test, display, index, 1) && test.renderMode == GameOptions::Performance &&
                   test.save(file) && other.load(file) && other.renderMode == test.renderMode &&
                   other.subtitleHeight == 2, "se guardan Performance y la altura de subtítulos");
+            check(changeOption(other, display, index, 1) && other.renderMode == GameOptions::BothEyes && other.save(file) &&
+                  test.load(file) && test.renderMode == GameOptions::BothEyes && optionRows(other, display).size() == menu.size(),
+                  "Performance 2: se guarda y también fija los tres ajustes");
             check(changeOption(other, display, index, 1) && other.renderMode == GameOptions::Custom &&
                   optionRows(other, display).size() == menu.size() + 3 && other.antialias == o.antialias &&
                   other.spaceWarp == o.spaceWarp && other.dynamicResolution == o.dynamicResolution,
@@ -190,7 +195,7 @@ int main(int argc, char** argv) {
         shot("menu", s);
         s.page = StartMenuView::Page::kLoad; s.slide = 3; s.selected = 1;
         s.loadItem = 2;
-        s.saves = {{"AUTO", "Vault 101", "20 Dec 2026, 15:00", "Level 1", "00:41:07"}, {"3", "Megaton", "19 Dec 2026, 22:10", "Level 4", "06:12:55"}};
+        s.saves = {{"AUTO", "Vault 101", "20 Dec 2026, 15:00", "Level 1", "00:41:07", "Albert"}, {"3", "Megaton", "19 Dec 2026, 22:10", "Level 4", "06:12:55", "Albert"}};
         shot("cargar", s);
         // Ajustes, con los valores de fábrica y cada apartado
         s = {};
@@ -1422,7 +1427,8 @@ int iaCommand(int argc, char** argv);  // tools/f3ia.cpp
 int registroCommand(int argc, char** argv);  // tools/f3registro.cpp
 int juguetesCommand(int argc, char** argv);  // tools/f3juguetes.cpp
 int ventajasCommand(int argc, char** argv);  // tools/f3ventajas.cpp
-int alcanceCommand(int argc, char** argv);  // tools/f3alcance.cpp
+int alcanceCommand(int argc, char** argv);
+int trampasCommand(int argc, char** argv);  // tools/f3alcance.cpp
 int eyesCheck();  // tools/f3ojos.cpp
 int redCommand(int argc, char** argv);  // tools/f3red.cpp
 int misionesCommand(int argc, char** argv);  // tools/f3misiones.cpp
@@ -1430,6 +1436,7 @@ int recorridosCommand(int argc, char** argv);  // tools/f3recorridos.cpp
 int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "ventajas") { const int r = ventajasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ojos") return eyesCheck();
+    if (cmd == "trampas") { const int r = trampasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "alcance") { const int r = alcanceCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "red") { const int r = redCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "misiones") { const int r = misionesCommand(argc, argv); return r == 2 ? usage() : r; }

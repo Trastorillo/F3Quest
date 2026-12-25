@@ -11,6 +11,7 @@
 #include <unistd.h>
 #endif
 
+#include "data/dds.h"
 #include "world/character.h"
 #include "world/combat.h"
 #include "world/facegen.h"
@@ -21,7 +22,7 @@ namespace {
 
 constexpr uint32_t kMagic = fourcc("F3QS");
 constexpr uint32_t kHead = fourcc("HEAD"), kSpwn = fourcc("SPWN"), kQust = fourcc("QUST"), kWrld = fourcc("WRLD"), kChar = fourcc("CHAR"),
-                   kCmbt = fourcc("CMBT"), kFace = fourcc("FACE"), kBack = fourcc("BACK");  // BACK: el personaje tras una visita (carryHome)
+                   kCmbt = fourcc("CMBT"), kFace = fourcc("FACE"), kBack = fourcc("BACK"), kName = fourcc("NAME"), kPict = fourcc("PICT");  // BACK: el personaje tras una visita (carryHome)
 
 uint32_t crc32(const uint8_t* p, size_t n) {
     static const std::vector<uint32_t> table = [] {
@@ -128,6 +129,57 @@ bool readSaveHeader(const std::vector<uint8_t>& bytes, SaveHeader& out, std::str
     return false;
 }
 
+std::vector<uint8_t> addSavePicture(const std::vector<uint8_t>& save, const Image& picture) {
+    std::vector<SaveSection> secs;
+    const size_t n = size_t(std::max(0, picture.width)) * size_t(std::max(0, picture.height));
+    if (!n || picture.rgba.size() != n * 4 || !unpackSave(save, secs)) return save;
+    std::vector<std::pair<uint32_t, std::vector<uint8_t>>> out;
+    for (const SaveSection& s : secs)
+        if (s.tag != kPict) out.push_back({s.tag, {s.data, s.data + s.size}});
+    std::vector<uint8_t> px(n * 2);  // 565: la mitad de sitio
+    for (size_t i = 0; i < n; ++i) {
+        const uint8_t* c = &picture.rgba[i * 4];
+        const uint32_t v = uint32_t(c[0] >> 3) << 11 | uint32_t(c[1] >> 2) << 5 | uint32_t(c[2] >> 3);
+        px[i * 2] = uint8_t(v), px[i * 2 + 1] = uint8_t(v >> 8);
+    }
+    SaveWriter w;
+    uint32_t wide = uint32_t(picture.width), high = uint32_t(picture.height);
+    io(w, wide, high, px);
+    out.push_back({kPict, std::move(w.out)});
+    return packSave(out);
+}
+
+bool readSavePicture(const std::vector<uint8_t>& save, Image& out) {
+    std::vector<SaveSection> secs;
+    if (!unpackSave(save, secs)) return false;
+    for (const SaveSection& s : secs) {
+        if (s.tag != kPict) continue;
+        SaveReader r(s.data, s.size);
+        r.version = s.version;
+        uint32_t wide = 0, high = 0;
+        std::vector<uint8_t> px;
+        io(r, wide, high, px);
+        if (!r.ok() || !wide || !high || wide > 1024 || high > 1024 || px.size() != size_t(wide) * high * 2) return false;
+        out = {};
+        out.width = int(wide), out.height = int(high);
+        out.rgba.resize(size_t(wide) * high * 4);
+        for (size_t i = 0; i < px.size() / 2; ++i) {
+            const uint32_t v = uint32_t(px[i * 2]) | uint32_t(px[i * 2 + 1]) << 8, r5 = v >> 11, g6 = v >> 5 & 63, b5 = v & 31;
+            out.rgba[i * 4] = uint8_t(r5 << 3 | r5 >> 2), out.rgba[i * 4 + 1] = uint8_t(g6 << 2 | g6 >> 4);
+            out.rgba[i * 4 + 2] = uint8_t(b5 << 3 | b5 >> 2), out.rgba[i * 4 + 3] = 255;
+        }
+        return true;
+    }
+    return false;
+}
+
+std::shared_ptr<const Image> SaveStore::picture(const std::string& name) const {
+    std::vector<uint8_t> bytes;
+    auto im = std::make_shared<Image>();
+    if (!read(name, bytes) || !readSavePicture(bytes, *im)) return nullptr;
+    return im;
+}
+
 bool SaveStore::write(const std::string& name, const std::vector<uint8_t>& bytes, std::string* error) const {
     std::error_code ec;
     std::filesystem::create_directories(dir_, ec);
@@ -204,7 +256,17 @@ std::vector<SaveStore::Entry> SaveStore::list() const {
         Entry e;
         e.name = it->path().stem().string();
         std::vector<uint8_t> bytes;
-        if (read(e.name, bytes) && readSaveHeader(bytes, e.header)) out.push_back(std::move(e));
+        if (!read(e.name, bytes) || !readSaveHeader(bytes, e.header)) continue;
+        std::vector<SaveSection> secs;
+        unpackSave(bytes, secs);
+        for (const SaveSection& s : secs)
+            if (s.tag == kName) {
+                SaveReader r(s.data, s.size);
+                r.version = s.version;
+                io(r, e.player);
+                if (!r.ok()) e.player.clear();
+            }
+        out.push_back(std::move(e));
     }
     std::sort(out.begin(), out.end(), [](const Entry& a, const Entry& b) {
         return a.header.when != b.header.when ? a.header.when > b.header.when : a.name < b.name;
@@ -666,6 +728,7 @@ std::vector<uint8_t> GameWorld::saveGame() {
         SaveHeader h = saveHeader();
         io(w, h);
     });
+    add(kName, [&](SaveWriter& w) { io(w, playerName_); });  // para la lista de partidas
     add(kSpwn, [&](SaveWriter& w) {
         auto m = dumpSpawns();
         io(w, m);

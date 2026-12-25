@@ -58,13 +58,36 @@ void main(){
     };
     glViewport(252,264,1176,1232);
     glEnable(GL_DEPTH_TEST);
+    copy.begin();
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    copy.cleared();
+    printf("una sola pasada: %s\n", copy.onePass() ? "si" : "no");
     draw(R"(#version 300 es
 #extension GL_OVR_multiview2 : require
 precision highp float;
 layout(location=0) out vec4 col;
 void main(){float v=float(gl_ViewID_OVR);col=vec4(v,1.0-v,0.0,1.0);})");
+    // Un triángulo inclinado, más cerca (profundidad 0,25): en su borde, los píxeles tienen una muestra suya y otra del fondo
+    {
+        GLuint prog=glCreateProgram();
+        glAttachShader(prog,shader(GL_VERTEX_SHADER,R"(#version 300 es
+#extension GL_OVR_multiview2 : require
+layout(num_views=2) in;
+void main(){
+    vec2 p=gl_VertexID==0?vec2(-1.0,-1.0):gl_VertexID==1?vec2(-0.5,-1.0):vec2(-1.0,1.0);
+    gl_Position=vec4(p,-0.5,1.0);
+})"));
+        glAttachShader(prog,shader(GL_FRAGMENT_SHADER,R"(#version 300 es
+precision highp float;
+layout(location=0) out vec4 col;
+void main(){col=vec4(0.0,0.0,1.0,1.0);})"));
+        glLinkProgram(prog);
+        glUseProgram(prog);
+        glDrawArrays(GL_TRIANGLES,0,3);
+        printf("borde %x\n",glGetError());
+    }
     if(copy.capture()!=GL_NO_ERROR) return 6;
+    copy.done();
     GLenum depth=GL_DEPTH_ATTACHMENT;glInvalidateFramebuffer(GL_FRAMEBUFFER,1,&depth); glBindFramebuffer(GL_FRAMEBUFFER,0);
     GLuint prog=glCreateProgram();
     glAttachShader(prog,shader(GL_VERTEX_SHADER,R"(#version 300 es
@@ -72,10 +95,28 @@ void main(){gl_Position=vec4((gl_VertexID==1)?3.0:-1.0,(gl_VertexID==2)?3.0:-1.0
     glAttachShader(prog,shader(GL_FRAGMENT_SHADER,R"(#version 300 es
 precision highp float;
 uniform highp sampler2DArray depthTex, colorTex;
+uniform int uEdge;
 out vec4 result;
+float nearest(vec2 e) {
+    float v = e.y - e.x * e.x;
+    return 1.0 - min(v > e.x * e.x * 1e-6 ? e.x + sqrt(v) : e.x, 1.0);
+}
 void main(){
+    if (uEdge == 1) {
+        // Cada píxel mira un trozo distinto del borde: cuenta los que no son ni el triángulo ni el fondo, y los mezclados
+        float wrong = 0.0, mixed = 0.0;
+        int y = 264 + int(gl_FragCoord.y) * 38, layer = int(gl_FragCoord.x) & 1;
+        for (int x = 252; x < 600; ++x) {
+            vec2 e = texelFetch(depthTex, ivec3(x, y, layer), 0).rg;
+            float d = nearest(e);
+            if (abs(d - 0.25) > 0.001 && d < 0.999) wrong += 1.0;
+            if (abs(e.x - 0.75) > 0.001 && e.x > 0.001) mixed += 1.0;
+        }
+        result = vec4(wrong / 255.0, mixed / 255.0, 0.0, 1.0);
+        return;
+    }
     ivec3 a=ivec3(840,880,0),b=ivec3(840,880,1);
-    result=vec4((texelFetch(depthTex,a,0).r-0.999755859375)*65536.0,(texelFetch(depthTex,b,0).r-0.999755859375)*65536.0,
+    result=vec4((nearest(texelFetch(depthTex,a,0).rg)-0.999755859375)*65536.0,(nearest(texelFetch(depthTex,b,0).rg)-0.999755859375)*65536.0,
                 texelFetch(colorTex,a,0).g,texelFetch(colorTex,b,0).r);
 })"));
     glLinkProgram(prog);
@@ -90,5 +131,13 @@ void main(){
     GLubyte p[4]={};
     glReadPixels(16,16,1,1,GL_RGBA,GL_UNSIGNED_BYTE,p);
     std::printf("profundidad %d %d, color %d %d (esperado 64 191 255 255)\n",p[0],p[1],p[2],p[3]);
+    glUniform1i(glGetUniformLocation(prog,"uEdge"),1);
+    glDrawArrays(GL_TRIANGLES,0,3);
+    static GLubyte all[32*32*4];
+    glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,all);
+    int wrong=0, mixed=0;
+    for (int i=0;i<32*32;++i) wrong+=all[i*4], mixed+=all[i*4+1];
+    std::printf("borde: %d puntos con una distancia que no existe (esperado 0); %d mezclados por la grafica\n",wrong,mixed);
+    if (wrong) return 7;
     return glGetError() || p[0]<63 || p[0]>65 || p[1]<190 || p[1]>192 || p[2]!=255 || p[3]!=255;
 }

@@ -45,6 +45,12 @@ struct MapDot {
     float light = 1;    // cuánto se ha visto a su alrededor (mapa local)
 };
 
+struct Image;
+// Lo que se enseña de una partida en la pausa
+struct SaveCard {
+    std::string player, level, when, played;
+    std::shared_ptr<const Image> picture;
+};
 struct MenuScreen {
     std::string title;
     std::vector<std::string> tabs;     // pestañas de arriba (Pip-Boy) o vacío
@@ -54,6 +60,7 @@ struct MenuScreen {
     std::vector<MenuLine> lines;
     int selected = -1;                 // índice en lines
     std::vector<std::string> info;     // texto de la derecha o de debajo: descripción, peso, valor...
+    std::shared_ptr<const Image> picture;  // una foto a la izquierda de info
     std::vector<MapDot> map;           // si no está vacío, se pinta un mapa con ellos junto a la lista
     std::string footer;                // ayuda de los botones / puntos que quedan
 };
@@ -113,7 +120,8 @@ private:
                    kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive, kRowPosture, kRowSettings,
                    kRowCondition, kRowTarget, kRowMarker,
                    kRowKeyring, kRowFriend, kRowBeacon, kRowDetect, kRowCode, kRowBack,
-                   kRowSendPublic, kRowPublic, kRowAnswer, kRowUnblock, kRowMayTake, kRowBlock, kRowSaveFriend, kRowContacts, kRowForget };
+                   kRowSendPublic, kRowPublic, kRowAnswer, kRowUnblock, kRowMayTake, kRowBlock, kRowSaveFriend, kRowContacts, kRowForget,
+                   kRowKeep, kRowDelete };
 public:
     // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.
     uint32_t activeQuest() const;
@@ -158,6 +166,7 @@ private:
     void buildLevel(MenuScreen& s, std::vector<Row>* rows) const;
     void buildSaves(MenuScreen& s, std::vector<Row>* rows) const;  // muerte y pausa
     void inputSaves(MenuInput in, const Row* row);
+    void stopDeleting();
     void buildPublic(MenuScreen& s, std::vector<Row>* rows) const;  // página de la pausa: las balizas públicas
     bool buildPages(MenuScreen& s, std::vector<Row>* rows) const;
     int pointsLeft() const;
@@ -204,6 +213,8 @@ private:
     // Curando una parte del cuerpo (0 cabeza, 1 torso, 2 y 3 brazos, 4 y 5 piernas); -1: no
     int limb_ = -1;
     bool contacts_ = false;
+    std::string deleting_;      // la partida que se está a punto de borrar, por confirmar
+    int deletingAt_ = 0;        // su sitio en la lista
     bool public_ = false;       // en la pausa, mirando las balizas públicas
     bool keyring_ = false;      // mirando las llaves
     bool notesActive_ = false;  // solo las notas de la misión activa

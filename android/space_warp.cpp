@@ -31,10 +31,16 @@ uniform sampler2DArray uDepth;
 uniform vec4 uSize;   // la de esta imagen y la del trozo pintado de la escena
 uniform ivec3 uFrom;  // dónde empieza ese trozo, y la capa del ojo
 uniform mat4 uBack;   // recorte de ahora -> recorte del anterior
+uniform int uPair;    // 1: cercanía y su cuadrado, en vez de la profundidad (f3::nearestDepth)
 out vec4 oMotion;
+float nearest(vec2 e) {
+    float v = e.y - e.x * e.x;
+    return 1.0 - min(v > e.x * e.x * 1e-6 ? e.x + sqrt(v) : e.x, 1.0);
+}
 void main() {
     vec2 at = gl_FragCoord.xy / uSize.xy;
-    float d = texelFetch(uDepth, uFrom + ivec3(at * uSize.zw, 0), 0).r;
+    vec2 seen = texelFetch(uDepth, uFrom + ivec3(at * uSize.zw, 0), 0).rg;
+    float d = uPair == 1 ? nearest(seen) : seen.r;
     vec3 now = vec3(at, d) * 2.0 - 1.0;
     vec4 b = uBack * vec4(now, 1.0);
     oMotion = vec4(b.w > 0.0 ? now - b.xyz / b.w : vec3(0.0), 1.0);
@@ -228,6 +234,7 @@ bool SpaceWarp::init(XrInstance instance, XrSystemId system, XrSession session, 
         return false;
     }
     uBack_ = glGetUniformLocation(stillProg_, "uBack"), uSize_ = glGetUniformLocation(stillProg_, "uSize"), uFrom_ = glGetUniformLocation(stillProg_, "uFrom");
+    uPair_ = glGetUniformLocation(stillProg_, "uPair");
     uNow_ = glGetUniformLocation(moveProg_, "uNow"), uBefore_ = glGetUniformLocation(moveProg_, "uBefore");
     uSkinned_ = glGetUniformLocation(moveProg_, "uSkinned"), uUv_ = glGetUniformLocation(moveProg_, "uUv");
     uAlpha_ = glGetUniformLocation(moveProg_, "uAlpha"), uFlat_ = glGetUniformLocation(moveProg_, "uFlat");
@@ -357,6 +364,7 @@ void SpaceWarp::still(const Eye& e, int eye) {
     glUniformMatrix4fv(uBack_, 1, GL_FALSE, m);
     glUniform4f(uSize_, float(width_), float(height_), float(rect_[2]), float(rect_[3]));
     glUniform3i(uFrom_, rect_[0], rect_[1], eye);
+    glUniform1i(uPair_, Stereo::get().depthPair() ? 1 : 0);
     glBindTexture(GL_TEXTURE_2D_ARRAY, sceneDepth_);
     glDepthFunc(GL_ALWAYS);
     glDisable(GL_CULL_FACE);

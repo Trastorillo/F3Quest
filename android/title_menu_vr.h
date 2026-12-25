@@ -38,6 +38,10 @@ public:
     void setDistance(float metres) { dist_ = metres < kDist ? metres : kDist; }
     // details: lo que enseña Load de cada una, en el mismo orden
     void open(std::vector<std::pair<std::string, std::string>> saves, std::vector<f3::StartMenuView::State::Save> details = {});
+    // Para Load: la foto de una partida (se pide desde otro hilo) y borrarla
+    void setSaves(std::function<std::shared_ptr<const f3::Image>(const std::string&)> picture, std::function<bool(const std::string&)> remove) {
+        picture_ = std::move(picture), remove_ = std::move(remove);
+    }
     // Sonidos del menú y del lector de microfichas, por su EditorID (UIMenuOK, UILoadScreenMicroFiche01...)
     void setSound(std::function<void(const std::string&)> play) { sound_ = std::move(play); }
     // Reloj propio, para las pruebas del PC (en segundos)
@@ -99,6 +103,9 @@ private:
     bool shown_ = false;
     std::string offer_, newVersion_;  // la que falta por decir y la que se está diciendo
     int mainSel_ = 0;
+    std::function<std::shared_ptr<const f3::Image>(const std::string&)> picture_;
+    std::function<bool(const std::string&)> remove_;
+    bool deleting_ = false;  // el cuadro de confirmar es para borrar la partida elegida (mainSel_)
     Choice choice_ = Choice::kNone;
     std::string choiceSave_;
     std::function<void(const std::string&)> sound_;

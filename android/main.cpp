@@ -69,6 +69,7 @@
 #include "extra_refs.h"
 #include "frustum.h"
 #include "space_warp.h"
+#include "save_picture.h"
 #include "stereo.h"
 #include "world/render_scale.h"
 #include "world/stereo_math.h"
@@ -324,6 +325,7 @@ struct Loaded {
 
 struct Swapchain {
     XrSwapchain handle = XR_NULL_HANDLE;
+    GLenum format = 0;
     int32_t width = 0, height = 0;
     std::vector<XrSwapchainImageOpenGLESKHR> images;
 };
@@ -346,6 +348,7 @@ struct App {
     XrSpace space = XR_NULL_HANDLE;
     XrSessionState state = XR_SESSION_STATE_UNKNOWN;
     bool running = false;
+    f3x::SavePicture savePicture;
     Swapchain swapchain;  // la de los dos ojos: una capa cada uno
     int activeRenderMode = f3::GameOptions::Custom;
     f3::RenderScale renderScale;
@@ -994,7 +997,9 @@ void startLoading(App& app) {
         app.newGame = false;
         auto saves = saveListAtStart(app);
         std::vector<f3::StartMenuView::State::Save> details;
-        for (const auto& e : app.game.saveEntries()) details.push_back(f3::titleSave(e.name, e.header));
+        for (const auto& e : app.game.saveEntries()) details.push_back(f3::titleSave(e.name, e.header, e.player));
+        app.title.setSaves([store = f3::SaveStore(saveDir(app))](const std::string& n) { return store.picture(n); },
+                           [&app](const std::string& n) { return app.game.removeSave(n); });
         app.title.open(std::move(saves), std::move(details));
     }
     f3::SaveHeader last;
@@ -1440,6 +1445,7 @@ bool initXr(App& app) {
         ci2.arraySize = 2;
         ci2.mipCount = 1;
         if (!xrOk(xrCreateSwapchain(app.session, &ci2, &sc.handle), "xrCreateSwapchain")) return false;
+        sc.format = GLenum(format);
         sc.width = int32_t(ci2.width);
         sc.height = int32_t(ci2.height);
         uint32_t nImg = 0;
@@ -1461,6 +1467,12 @@ bool initXr(App& app) {
         if (app.options.load(optionsPath(app))) LOGI("ajustes: leídos");
         app.activeRenderMode = disabled ? G::Custom : app.options.renderMode;
         stereo.init(!disabled && app.activeRenderMode != G::Performance, sc.images[0].image, sc.width, sc.height);
+        if (app.activeRenderMode == G::BothEyes && !stereo.enableMultiviewDepth(sc.images[0].image, sc.width, sc.height)) {
+            // Estas gafas no pueden: como en Performance
+            LOGI("ojos: los dos a la vez con suavizado y SpaceWarp, no; se pinta como en Performance");
+            app.activeRenderMode = G::Performance;
+            stereo.init(false, sc.images[0].image, sc.width, sc.height);
+        }
         if (app.activeRenderMode == G::Performance) stereo.enableEyeResolve(sc.width, sc.height, GLenum(format));
     }
     // Foveación alta y dinámica: el sistema la sube hasta ese nivel solo cuando la GPU va justa
@@ -3329,6 +3341,19 @@ void initSystems(App& app) {
     app.character->saves.list = [&app] { return app.game.saveList(); };
     app.character->saves.save = [&app](const std::string& n) { app.game.askSave(n); };
     app.character->saves.load = [&app](const std::string& n) { app.game.askLoad(n); };
+    app.character->saves.remove = [&app](const std::string& n) { return app.game.removeSave(n); };
+    app.character->saves.card = [&app, last = std::make_shared<std::pair<std::string, f3::SaveCard>>()](const std::string& n) {
+        for (const auto& e : app.game.saveEntries()) {
+            if (e.name != n) continue;
+            const std::string key = n + "/" + std::to_string(e.header.when);
+            if (last->first != key) {
+                const auto t = f3::titleSave(e.name, e.header, e.player);
+                *last = {key, {t.player, t.level, t.when, t.played, app.game.savePicture(n)}};
+            }
+            return last->second;
+        }
+        return f3::SaveCard{};
+    };
     // Sentado o de pie, desde el menú de pausa: se recalcula la altura de los ojos con la postura de ahora
     app.character->saves.seated = [&app] { return app.seated; };
     app.character->saves.toggleSeated = [&app] { toggleSeated(app); };
@@ -4328,6 +4353,7 @@ void renderFrame(App& app) {
         body[2] = app.player[2];
         app.gameInput.sneaking = app.clicks.crouched;
         app.gameInput.lookYaw = -(app.playerYaw + headYaw);
+        if (f3::Image im; app.savePicture.poll(im)) app.game.setPicture(im);
         app.game.update(app.animTime - animBefore, cellReady, body, -app.playerYaw, head, app.gameInput);
         if (f3::GameWorld* w = app.game.world(); w && app.exterior.active()) {
             for (auto [x, y] : app.exterior.takeShown()) {
@@ -4478,6 +4504,7 @@ void renderFrame(App& app) {
             else if (app.loadDone && app.loaded && !app.loaded->error.empty()) glClearColor(0.35f, 0.05f, 0.05f, 1);  // error: rojo
             else glClearColor(0.05f, 0.12f, 0.06f, 1);  // cargando: verde Pip-Boy oscuro
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            stereo.cleared();
             const Mat4 eyeVp = proj[e] * view[e], vp = eyeVp * w2s;
             const float* eye = eyes[e];
             if (app.video.active()) {
@@ -4544,6 +4571,9 @@ void renderFrame(App& app) {
             if (!copying || stereo.multiviewDepth()) warp.end(stereo.depth(), rect.x, rect.y, rect.w, rect.h);
         }
 
+        if (world && app.game.wantsPicture())
+            app.savePicture.take(sc.images[idx].image, 0, rect.x, rect.y, rect.w, rect.h, p[0], sc.format);
+
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         xrReleaseSwapchainImage(sc.handle, &ri);
         for (int e = 0; e < 2; ++e) {
@@ -4587,6 +4617,7 @@ void onCmd(android_app* a, int32_t cmd) {
         f3a::pause(false);
     } else if (cmd == APP_CMD_PAUSE) {
         app->resumed = false;
+        app->game.flushSave();
         f3a::pause(true);
         LOGI("aplicación: en pausa");
         f3::SessionLog::get().flush();

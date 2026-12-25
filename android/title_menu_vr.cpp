@@ -34,7 +34,7 @@ void TitleMenuVr::open(std::vector<std::pair<std::string, std::string>> saves, s
     logo_ = 0;
     shown_ = false;
     sel_ = first_ = 0;
-    anchored_ = false;
+    anchored_ = deleting_ = false;
     selLatched_ = backLatched_ = moreLatched_ = true;
     choice_ = Choice::kNone;
     dirty_ = true;
@@ -112,6 +112,22 @@ void TitleMenuVr::backToMain() {
 }
 
 void TitleMenuVr::confirm(bool yes) {
+    if (deleting_) {
+        // De vuelta a la lista, en la que se iba a borrar o en la que ha quedado en su sitio
+        deleting_ = false;
+        const size_t at = size_t(mainSel_);
+        if (yes && at < saves_.size() && remove_ && remove_(saves_[at].first)) {
+            saves_.erase(saves_.begin() + long(at));
+            details_.erase(details_.begin() + long(at));
+        }
+        page_ = Page::kLoad;
+        const int rows = f3::StartMenuView::kLoadRows;
+        sel_ = std::clamp(mainSel_, 0, std::max(0, int(saves_.size()) - 1));
+        first_ = std::clamp(sel_ - rows + 1, 0, std::max(0, int(saves_.size()) - rows));
+        if (saves_.empty()) backToMain();
+        dirty_ = true;
+        return;
+    }
     if (yes) choice_ = Choice::kUpdate;
     page_ = Page::kMain;
     sel_ = mainSel_, first_ = 0;
@@ -252,9 +268,18 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
         dirty_ = true;
     }
     stickLatched_ = up || down;
-    const bool pick = select && !selLatched_, goBack = back && !backLatched_;
+    const bool pick = select && !selLatched_, goBack = back && !backLatched_, extra = more && !moreLatched_;
     selLatched_ = select;
     backLatched_ = back;
+    moreLatched_ = more;
+    if (extra && page_ == Page::kLoad && remove_ && sel_ < int(saves_.size())) {
+        play("UIMenuOK");
+        deleting_ = true;
+        page_ = Page::kConfirm;
+        mainSel_ = sel_, sel_ = 1, first_ = 0;  // en «No»
+        dirty_ = true;
+        return;
+    }
     if (goBack && page_ != Page::kMain) {
         play("UIMenuCancel");
         if (page_ == Page::kConfirm) confirm(false);
@@ -354,12 +379,19 @@ void TitleMenuVr::redraw() {
     }
     else if (page_ == Page::kCredits)
         s.items = credits_;
+    else if (page_ == Page::kConfirm && deleting_) {
+        const auto& d = details_[size_t(mainSel_)];
+        s.warning = d.place + ", " + d.when;
+        s.question = "Delete this saved game?";
+        s.items = {"Yes", "No"};
+    }
     else if (page_ == Page::kConfirm) {
         s.warning = "Attention, Vault Dweller! F3Quest " + newVersion_ + " is now available.";
         s.question = "Update before returning to the Wasteland?";
         s.items = {"Yes", "No"};
     }
-    drawing_ = std::async(std::launch::async, [v = view_, d = data_, s]() {
+    drawing_ = std::async(std::launch::async, [v = view_, d = data_, s, picture = picture_, save = page_ == Page::kLoad && sel_ < int(saves_.size()) ? saves_[size_t(sel_)].first : std::string()]() mutable {
+        if (picture && !save.empty()) s.picture = picture(save);
         std::vector<uint8_t> px;
         v->render(s, px);
         return px;

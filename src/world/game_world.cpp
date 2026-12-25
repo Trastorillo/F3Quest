@@ -2507,11 +2507,11 @@ void GameWorld::runTriggers() {
         if (inside) rt_.runObjectScript(id, s->script, kBlockOnTrigger, QuestRuntime::kPlayerRef);
         if (!inside && was) rt_.runObjectScript(id, s->script, kBlockOnTriggerLeave, QuestRuntime::kPlayerRef);
     }
-    // Los demás personajes también los pisan (Liberty Prime abre así las barreras)
+    // Los demás personajes también los pisan: Liberty Prime abre así las barreras, y las trampas saltan con cualquiera
+    // (sus guiones miran a quien las toca, y algunos solo al jugador)
     for (uint32_t id : list) {
         RefState* s = ref(id);
-        // (las trampas, no: sus cajas van con el modelo y el original no dice si las saltan)
-        if (!s || !s->trigger || !here(*s) || !s->script || s->modelBox) continue;
+        if (!s || !s->trigger || !here(*s) || !s->script) continue;
         if (!rt_.scriptHasBlock(s->script, kBlockOnTriggerEnter) && !rt_.scriptHasBlock(s->script, kBlockOnTriggerLeave) &&
             !rt_.scriptHasBlock(s->script, kBlockOnTrigger))
             continue;
@@ -2522,9 +2522,9 @@ void GameWorld::runTriggers() {
             for (uint32_t who : actors_) {
                 RefState* a = ref(who);
                 if (!a || !a->enabled || hooks_.combat->isDead(who)) continue;
-                const float dx = a->pos[0] - s->pos[0], dy = a->pos[1] - s->pos[1], dz = a->pos[2] - s->pos[2];
+                const float dx = a->pos[0] - s->pos[0], dy = a->pos[1] - s->pos[1], dz = a->pos[2] - s->pos[2] - s->boxMid[2];
                 const float wide = bodyRadius(a->base);  // basta con que lo toque el cuerpo
-                if (std::fabs(c * dx - sn * dy) > s->box[0] + wide || std::fabs(sn * dx + c * dy) > s->box[1] + wide)
+                if (std::fabs(c * dx - sn * dy - s->boxMid[0]) > s->box[0] + wide || std::fabs(sn * dx + c * dy - s->boxMid[1]) > s->box[1] + wide)
                     continue;
                 if (dz > s->box[2] || dz + 100 < -s->box[2]) continue;  // de los pies a la altura del pecho
                 now.insert(who);
@@ -2534,8 +2534,9 @@ void GameWorld::runTriggers() {
                 const RefState* o = time_ >= until ? ref(what) : nullptr;
                 if (!o || o->actor || !o->enabled || !here(*o) || !rt_.scriptBlockNames(s->script, kBlockOnTriggerEnter, what))
                     continue;
-                const float dx = o->pos[0] - s->pos[0], dy = o->pos[1] - s->pos[1], dz = o->pos[2] - s->pos[2];
-                if (std::fabs(c * dx - sn * dy) <= s->box[0] && std::fabs(sn * dx + c * dy) <= s->box[1] && std::fabs(dz) <= s->box[2])
+                const float dx = o->pos[0] - s->pos[0], dy = o->pos[1] - s->pos[1], dz = o->pos[2] - s->pos[2] - s->boxMid[2];
+                if (std::fabs(c * dx - sn * dy - s->boxMid[0]) <= s->box[0] && std::fabs(sn * dx + c * dy - s->boxMid[1]) <= s->box[1] &&
+                    std::fabs(dz) <= s->box[2])
                     now.insert(what);
             }
         }

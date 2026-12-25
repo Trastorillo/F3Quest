@@ -80,6 +80,7 @@ struct GameVr::Impl : public f3::GameView {
     f3::SaveStore store;
     std::vector<f3::SaveStore::Entry> saves;
     bool savesRead = false;
+    float saveWait = 0;  // lo que lleva esperando el guardado pedido; -1: ya se ha avisado
     std::future<bool> writing;   // el fichero se escribe en otro hilo
     bool writingAuto = false;
     std::vector<uint8_t> startSave;
@@ -111,17 +112,41 @@ struct GameVr::Impl : public f3::GameView {
         noteLeft = notes.front().second;
         notes.pop_front();
     }
+    // Guardada, a falta de la foto de lo que se ve (la hace quien pinta, en el fotograma siguiente)
+    struct Held {
+        std::vector<uint8_t> bytes;
+        std::string name;
+        bool automatic = false;
+        std::chrono::steady_clock::time_point until;
+    };
+    std::unique_ptr<Held> held;
+    void flushHeld() {
+        if (!held) return;
+        const auto h = std::move(held);
+        put(std::move(h->bytes), h->name, h->automatic);
+    }
     void waitWrite() {
+        flushHeld();
+        finishWrite();
+    }
+    void finishWrite() {
         if (!writing.valid()) return;
         const bool ok = writing.get();
         notice(!ok ? "The game could not be saved" : writingAuto ? "Autosaved" : "Game saved");
     }
     void pollWrite() {
-        if (writing.valid() && writing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) waitWrite();
+        if (held && std::chrono::steady_clock::now() > held->until) flushHeld();
+        if (writing.valid() && writing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) finishWrite();
     }
     void saveTo(const std::string& name, bool automatic) { write(world->saveGame(), name, automatic); }
-    void write(std::vector<uint8_t> bytes, const std::string& name, bool automatic) {
+    void write(std::vector<uint8_t> bytes, const std::string& name, bool automatic, bool photo = true) {
         waitWrite();
+        if (!photo) return put(std::move(bytes), name, automatic);
+        savesRead = false;
+        held = std::make_unique<Held>(Held{std::move(bytes), name, automatic, std::chrono::steady_clock::now() + std::chrono::milliseconds(1500)});
+    }
+    void put(std::vector<uint8_t> bytes, const std::string& name, bool automatic) {
+        finishWrite();
         std::string n = name.empty() && !automatic ? store.newName() : name;
         GLOGI("partida: se guarda %s (%zu bytes)", automatic ? "sola" : n.c_str(), bytes.size());
         savesRead = false;
@@ -477,6 +502,27 @@ std::vector<std::pair<std::string, std::string>> GameVr::saveList() {
     return out;
 }
 
+std::shared_ptr<const f3::Image> GameVr::savePicture(const std::string& name) { return d->store.picture(name); }
+
+bool GameVr::removeSave(const std::string& name) {
+    d->waitWrite();
+    const bool ok = d->store.remove(name);
+    GLOGI("partida: %s %s", ok ? "se borra" : "no se puede borrar", name.c_str());
+    if (!ok) d->notice("The save could not be deleted");
+    d->savesRead = false;
+    return ok;
+}
+
+bool GameVr::wantsPicture() const { return d->held != nullptr; }
+
+void GameVr::setPicture(const f3::Image& picture) {
+    if (!d->held) return;
+    d->held->bytes = f3::addSavePicture(d->held->bytes, picture);
+    d->flushHeld();
+}
+
+void GameVr::flushSave() { d->flushHeld(); }
+
 const std::vector<f3::SaveStore::Entry>& GameVr::saveEntries() {
     saveList();
     return d->saves;
@@ -485,6 +531,7 @@ const std::vector<f3::SaveStore::Entry>& GameVr::saveEntries() {
 void GameVr::askSave(const std::string& name) {
     d->wantSave = name;
     d->saveAsked = true;
+    d->saveWait = 0;
 }
 
 void GameVr::askLoad(const std::string& name) {
@@ -493,7 +540,7 @@ void GameVr::askLoad(const std::string& name) {
 }
 
 void GameVr::saveAlone(std::vector<uint8_t> bytes) {
-    if (!d->store.dir().empty()) d->write(std::move(bytes), "", true);
+    if (!d->store.dir().empty()) d->write(std::move(bytes), "", true, false);  // lo que se ve es del mundo del amigo
 }
 
 void GameVr::worldChanged() {
@@ -721,6 +768,10 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
     } else if (s.saveAsked && w.canSave()) {
         s.saveAsked = false;
         s.saveTo(s.wantSave, false);
+    } else if (s.saveAsked && s.saveWait >= 0 && (s.saveWait += dt) > 0.5f) {
+        // Hay algo a medias (una pregunta, una conversación): que se sepa que no se ha perdido
+        s.saveWait = -1;
+        s.notice("Your game will be saved as soon as this is finished");
     }
     if (s.justLoaded) {
         s.justLoaded = false;

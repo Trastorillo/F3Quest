@@ -3,6 +3,7 @@
 #include "stereo.h"
 #include "vr_text.h"
 
+#include "data/dds.h"
 #include "world/char_menus.h"
 #include "world/character.h"
 #include "world/pipboy_view.h"
@@ -177,6 +178,10 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
     fill(px, 0, row * kCellH - 2, kTexW, row * kCellH, kInk);
     // Información: hasta 4 filas, partida por palabras y por saltos de línea
     std::vector<std::string> info;
+    // Con foto (128 x 96), los textos van a su derecha
+    constexpr int kPhotoW = 128, kPhotoRows = 6, kPhotoCols = 12;
+    const bool photo = m.picture && m.picture->width > 0 && m.picture->rgba.size() == size_t(m.picture->width) * size_t(m.picture->height) * 4;
+    const int infoCol = photo ? kPhotoCols : 1;
     for (const std::string& t : m.map.empty() ? m.info : std::vector<std::string>(6, " ")) {
         size_t a = 0;
         while (!m.map.empty() && info.size() < 6) info.push_back("");  // sitio para el mapa
@@ -184,12 +189,13 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
             size_t b = t.find('\n', a);
             std::string part = t.substr(a, b == std::string::npos ? std::string::npos : b - a);
             if (!part.empty() && part.back() == '\r') part.pop_back();
-            for (const std::string& w : vrtext::wrap(part, kCols - 2))
+            for (const std::string& w : vrtext::wrap(part, kCols - 1 - infoCol))
                 if (info.size() < 4) info.push_back(w);
             if (b == std::string::npos) break;
             a = b + 1;
         }
     }
+    if (photo) info.resize(size_t(kPhotoRows));
     int listEnd = kRows - 1 - (info.empty() ? 0 : int(info.size()) + 1);
     int visible = std::max(1, listEnd - row);
     int first = 0;
@@ -214,7 +220,19 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
     if (!info.empty()) {
         int y0 = (kRows - 1 - int(info.size())) * kCellH - 2;
         fill(px, 0, y0, kTexW, y0 + 2, kInk);
-        for (size_t i = 0; i < info.size(); ++i) text(px, 1, kRows - 1 - int(info.size()) + int(i), info[i]);
+        for (size_t i = 0; i < info.size(); ++i) text(px, infoCol, kRows - 1 - int(info.size()) + int(i), info[i]);
+        if (photo) {
+            // En el color de la pantalla, como todo lo demás
+            const int x0 = 6, top = y0 + 3, high = kPhotoRows * kCellH - 3;
+            for (int y = 0; y < high; ++y)
+                for (int x = 0; x < kPhotoW; ++x) {
+                    const uint8_t* c = &m.picture->rgba[(size_t(y * m.picture->height / high) * size_t(m.picture->width) + size_t(x * m.picture->width / kPhotoW)) * 4];
+                    const int light = (c[0] * 77 + c[1] * 150 + c[2] * 29) >> 8;
+                    uint8_t* p = &px[size_t((top + y) * kTexW + x0 + x) * 4];
+                    for (int k = 0; k < 3; ++k) p[k] = uint8_t(kPaper[k] + (kInk[k] - kPaper[k]) * light / 255);
+                    p[3] = 255;
+                }
+        }
         if (!m.map.empty()) drawMap(px, m.map, y0 + 2, kTexH - kCellH - 2);
     }
     fill(px, 0, kTexH - kCellH - 2, kTexW, kTexH - kCellH, kInk);

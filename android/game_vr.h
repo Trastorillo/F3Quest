@@ -108,6 +108,12 @@ public:
     void setSaveDir(const std::string& dir);
     std::vector<std::pair<std::string, std::string>> saveList();  // (nombre, texto para el menú), la última primero
     const std::vector<f3::SaveStore::Entry>& saveEntries();       // las mismas, con su cabecera
+    std::shared_ptr<const f3::Image> savePicture(const std::string& name);  // su foto, si la tiene
+    bool removeSave(const std::string& name);
+    // La partida que se está guardando espera un momento a su foto: si hace falta, y ponérsela
+    bool wantsPicture() const;
+    void setPicture(const f3::Image& picture);
+    void flushSave();                       // sin esperar más (la aplicación se va)
     void askSave(const std::string& name);  // "": una nueva. Se hace en cuanto el mundo deja
     void askLoad(const std::string& name);
     void playerDied();                      // a los pocos segundos, la última partida guardada

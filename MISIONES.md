@@ -103,7 +103,9 @@ Arreglado en Point Lookout, como reglas generales:
 - El gas no prendía, y no saltaban las trampas ni los disparadores que llevan modelo en vez de caja.
 - Los personajes tomaban puertas que solo abre un guion (Desmond, por la escotilla de salida) y daban rodeos por puertas desactivadas.
 
-Dudas, sin tocar: los personajes no hacen saltar las trampas con modelo; dos torretas del montaje de robots de Zeta
+Los personajes también hacen saltar las trampas con modelo desde la 1.3 (`f3info trampas <Data>`).
+
+Dudas, sin tocar: dos torretas del montaje de robots de Zeta
 (`RAsmTurretC1` y `C2`) no atacan, porque sus datos dicen agresividad 0, y hay que romperlas para abrir la puerta; a Somah
 se la puede matar sin querer en la pelea fingida.
 
@@ -179,10 +181,11 @@ Paquetes:
 
 ## Lo que dice el decomp de tres dudas (25-12-2026)
 
-Consultado, sin copiar nada. Todavía no se ha cambiado el motor.
+Consultado, sin copiar nada. Lo de las trampas está cambiado en la 1.3; lo demás, no.
 
 - **Trampas: sí las pisan todos.** `TESTrapListener::contactPointAddedCallback` da por bueno el contacto de cualquiera
-  que cumpla `IsActor()`, no solo del jugador. Aquí, `runTriggers` deja fuera a los personajes (`modelBox`).
+  que cumpla `IsActor()`, no solo del jugador. Aquí, igual desde la 1.3: con `f3info trampas <Data> celdas`, de 124 trampas en interiores solo
+  salta sola el cepo del Museo de Historia que el juego pone debajo de un necrófago.
 - **Cruzar una puerta la activa.** `HighProcess::FadeUpdate` desvanece al personaje y luego llama a `Activate` de la
   puerta con él, así que corre el guion de la puerta. Aquí, no.
 - **Atajar por dentro de una casa: no sale de ese buscador.** `TeleportDoorSearch` mira si ya se está en la zona de

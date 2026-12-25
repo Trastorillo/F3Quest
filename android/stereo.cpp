@@ -79,7 +79,8 @@ bool Stereo::enableMultiviewDepth(GLuint color, int width, int height) {
         return false;
     }
     maxSamples_ = 2;
-    F3LOG(ANDROID_LOG_INFO, "ojos: prueba 5, multivista 2x y profundidad R32F para SpaceWarp");
+    F3LOG(ANDROID_LOG_INFO, "ojos: los dos a la vez, MSAA 2x y profundidad de la muestra más cercana para SpaceWarp%s",
+          mvDepth_.onePass() ? "" : " (cambiando de salida al final)");
     return true;
 }
 
@@ -105,6 +106,7 @@ void Stereo::bind(GLuint color, int eye, int samples) {
     glBindFramebuffer(GL_FRAMEBUFFER, multiviewDepth() ? mvFbo_ : fbo_);
     bool ok;
     if (on_) {
+        if (multiviewDepth()) mvDepth_.begin();
         ok = attach(color, std::clamp(samples, 1, maxSamples_));
     } else {
         glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, color, 0, eye);
@@ -114,6 +116,10 @@ void Stereo::bind(GLuint color, int eye, int samples) {
     resolving_ = ok && explicitResolve() && samples > 1;
     if (resolving_) resolve_.begin();
     if (!ok && bad_++ == 0) F3LOG(ANDROID_LOG_ERROR, "ojos: no se puede pintar en la imagen (suavizado %dx)", samples);
+}
+
+void Stereo::cleared() {
+    if (on_ && multiviewDepth()) mvDepth_.cleared();
 }
 
 void Stereo::finish(bool keepDepth) {
@@ -126,7 +132,8 @@ void Stereo::finish(bool keepDepth) {
         }
         return;
     }
-    if (multiviewDepth() && keepDepth) {
+    const bool both = multiviewDepth(), copied = both && keepDepth;
+    if (copied) {
         const GLenum err = mvDepth_.capture();
         if (err != GL_NO_ERROR) {
             F3LOG(ANDROID_LOG_ERROR, "ojos: error 0x%x al copiar profundidad en multivista, se desactiva MSAA", unsigned(err));
@@ -134,6 +141,11 @@ void Stereo::finish(bool keepDepth) {
             maxSamples_ = 1;
         }
         keepDepth = false;
+    }
+    if (both) {
+        mvDepth_.done();
+        const GLenum copy = GL_COLOR_ATTACHMENT1;  // sin SpaceWarp nadie la lee
+        if (!copied) glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &copy);
     }
     const GLenum depth = GL_DEPTH_ATTACHMENT;
     if (!keepDepth) glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &depth);

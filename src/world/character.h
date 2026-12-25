@@ -127,6 +127,8 @@ public:
         std::function<std::vector<std::pair<std::string, std::string>>()> list;  // (nombre, texto), la última primero
         std::function<void(const std::string& name)> save;                       // "": una nueva
         std::function<void(const std::string& name)> load;
+        std::function<bool(const std::string& name)> remove;       // borrarla
+        std::function<SaveCard(const std::string& name)> card;     // de quién es, cuándo se guardó y su foto
         // Jugar sentado o de pie (menú de pausa): cómo está y cambiarlo
         std::function<bool()> seated;
         std::function<void()> toggleSeated;

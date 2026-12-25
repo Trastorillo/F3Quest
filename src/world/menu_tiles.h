@@ -130,12 +130,14 @@ public:
         bool plain = false;              // sobre negro, sin ilustración ni título (en plena partida)
         bool overlay = false;            // solo el menú, transparente: el fondo lo pone world/menu_slides.h
         // Cargar partida: una fila por partida y, arriba, los datos de la elegida
-        struct Save { std::string prefix, place, when, level, played; };
+        struct Save { std::string prefix, place, when, level, played, player = {}; };
         std::vector<Save> saves;
+        std::shared_ptr<const Image> picture;  // la foto de la elegida, si la tiene
         int loadItem = 0;                // en Cargar, la fila Load del menú principal
         std::string warning, question;   // kConfirm: el aviso y la pregunta; items son las respuestas
     };
     static constexpr int kLogos = 3, kRows = 9, kCreditRows = 20;
+    static constexpr float kPhotoW = 400;  // la foto de la partida
     static constexpr int kLoadRows = 5;  // saveload_container en el menú principal
     // slides: texturas de fondo (los ICON de los LSCR del ESM)
     StartMenuView(const GameData& data, std::vector<std::string> slides) : doc_(data), slides_(std::move(slides)) {}

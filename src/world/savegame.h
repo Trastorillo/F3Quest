@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -222,6 +223,13 @@ struct SaveSection {
     size_t size = 0;
 };
 
+// La foto y el nombre que enseña la lista de partidas. Van en secciones aparte (PICT y NAME): las partidas de antes no los
+// llevan, y una aplicación anterior se los salta
+constexpr int kSavePictureW = 256, kSavePictureH = 192;
+struct Image;
+std::vector<uint8_t> addSavePicture(const std::vector<uint8_t>& save, const Image& picture);  // la misma partida, con la foto
+bool readSavePicture(const std::vector<uint8_t>& save, Image& out);
+
 std::vector<uint8_t> packSave(const std::vector<std::pair<uint32_t, std::vector<uint8_t>>>& sections);
 // Comprueba la cabecera y el CRC y devuelve las secciones (apuntan dentro de bytes)
 bool unpackSave(const std::vector<uint8_t>& bytes, std::vector<SaveSection>& out, std::string* error = nullptr);
@@ -237,10 +245,12 @@ public:
     struct Entry {
         std::string name;
         SaveHeader header;
+        std::string player = {};  // cómo se llama el personaje; vacío si la partida es de antes de guardarlo
     };
     bool write(const std::string& name, const std::vector<uint8_t>& bytes, std::string* error = nullptr) const;
     bool read(const std::string& name, std::vector<uint8_t>& bytes, std::string* error = nullptr) const;
     bool remove(const std::string& name) const;
+    std::shared_ptr<const Image> picture(const std::string& name) const;  // nullptr si no tiene
     // Guardado automático: "auto1" es el último; los anteriores pasan a auto2 y auto3
     bool writeAuto(const std::vector<uint8_t>& bytes, std::string* error = nullptr) const;
     // Nombre libre para una partida nueva guardada a mano ("partida7")

@@ -52,6 +52,7 @@ void CharacterMenus::start(Kind k, uint32_t ref) {
     container_ = ref;
     sel_ = side_ = step_ = 0;
     contacts_ = public_ = false;
+    deleting_.clear();
     touch();
 }
 
@@ -446,6 +447,17 @@ bool CharacterMenus::inputCursor(MenuInput in) {
     return true;
 }
 
+// De vuelta a la lista, en la partida que se iba a borrar (o en la que ha quedado en su sitio)
+void CharacterMenus::stopDeleting() {
+    const auto all = cs_.saves.list ? cs_.saves.list() : std::vector<std::pair<std::string, std::string>>{};
+    size_t at = 0;
+    while (at < all.size() && all[at].first != deleting_) ++at;
+    if (at == all.size()) at = std::min(size_t(deletingAt_), all.empty() ? 0 : all.size() - 1);
+    deleting_.clear();
+    selectRow(kRowLoad);
+    if (!all.empty()) sel_ += int(at);
+}
+
 // Muerte y pausa: seguir, guardar, cargar una partida de la lista o, si no hay ninguna, seguir con vida
 void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
     if (public_ && in == MenuInput::Alt && cs_.saves.lookPublic) {
@@ -453,7 +465,13 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
         cs_.saves.lookPublic();
         return;
     }
+    if (in == MenuInput::Alt && row && row->kind == kRowLoad && cs_.saves.remove && cs_.saves.list) {
+        const auto all = cs_.saves.list();
+        if (size_t(row->index) < all.size()) deleting_ = all[size_t(row->index)].first, deletingAt_ = row->index, sel_ = 0;
+        return;
+    }
     if (in == MenuInput::Back) {
+        if (!deleting_.empty()) return stopDeleting();
         if (contacts_) return contacts_ = false, selectRow(kRowContacts);
         if (public_) return public_ = false, selectRow(kRowPublic);
         if (kind_ == kPause) cs_.closeMenu();  // al morir no hay vuelta atrás
@@ -543,6 +561,11 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
             cs_.saves.load(all[size_t(row->index)].first);
             break;
         }
+        case kRowKeep: stopDeleting(); break;
+        case kRowDelete:
+            cs_.saves.remove(deleting_);
+            stopDeleting();
+            break;
         case kRowRevive:
             cs_.closeMenu();
             cs_.revive();
@@ -754,6 +777,21 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
         return;
     }
     if (public_) return buildPublic(s, rows);
+    auto card = [&](const std::string& name) {
+        if (!cs_.saves.card) return;
+        const SaveCard c = cs_.saves.card(name);
+        for (const std::string& t : {c.player, c.level, c.when, c.played})
+            if (!t.empty()) s.info.push_back(t);
+        s.picture = c.picture;
+    };
+    if (!deleting_.empty()) {
+        s.title = "DELETE THIS SAVED GAME?";
+        ADD_ROW((MenuLine{"NO", ""}), (Row{kRowKeep, 0, 0}));
+        ADD_ROW((MenuLine{"YES", ""}), (Row{kRowDelete, 0, 0}));
+        card(deleting_);
+        s.footer = "A: ACCEPT   B: BACK";
+        return;
+    }
     const bool dead = kind_ == kDeath;
     s.title = dead ? "YOU ARE DEAD" : "PAUSED";
     if (!dead) ADD_ROW((MenuLine{"CONTINUE", ""}), (Row{kRowResume, 0, 0}));
@@ -785,6 +823,7 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     if (!dead && cs_.saves.settings) ADD_ROW((MenuLine{"SETTINGS", ""}), (Row{kRowSettings, 0, 0}));
     std::vector<std::pair<std::string, std::string>> all;
     if (!visiting && cs_.saves.list && cs_.saves.load) all = cs_.saves.list();
+    const int firstSave = int(std::count_if(s.lines.begin(), s.lines.end(), [](const MenuLine& l) { return l.selectable; }));
     if (!all.empty()) s.lines.push_back({dead ? "LOAD:" : "LOAD GAME:", "", false});
     for (size_t i = 0; i < all.size(); ++i) {
         MenuLine l{all[i].second, i == 0 ? "LATEST" : ""};
@@ -796,6 +835,10 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
         ADD_ROW((MenuLine{"CONTINUE HERE", ""}), (Row{kRowRevive, 0, 0}));
     }
     s.footer = dead ? "STICK: SELECT   A: ACCEPT" : "A: ACCEPT   B: RESUME";
+    if (const int at = sel_ - firstSave; at >= 0 && at < int(all.size())) {
+        card(all[size_t(at)].first);
+        if (cs_.saves.remove) s.footer = dead ? "A: ACCEPT   Y: DELETE" : "A: ACCEPT  Y: DELETE  B: RESUME";
+    }
 }
 
 void CharacterMenus::buildLevel(MenuScreen& s, std::vector<Row>* rows) const {

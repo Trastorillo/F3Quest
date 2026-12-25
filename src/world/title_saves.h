@@ -9,13 +9,14 @@
 
 namespace f3 {
 
-inline StartMenuView::State::Save titleSave(const std::string& name, const SaveHeader& h) {
+inline StartMenuView::State::Save titleSave(const std::string& name, const SaveHeader& h, const std::string& player = {}) {
     static const char* const kMonths[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     StartMenuView::State::Save s;
     // Como en el original: el número de la partida, o AUTO
     if (name.rfind("auto", 0) == 0) s.prefix = "AUTO";
     else if (const size_t d = name.find_first_of("0123456789"); d != std::string::npos) s.prefix = name.substr(d);
     s.place = h.place;
+    s.player = player;
     char b[64];
     const std::time_t t = std::time_t(h.when);
     std::tm tm{};

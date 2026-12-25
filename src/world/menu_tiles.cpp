@@ -664,11 +664,25 @@ void StartMenuView::saves(const State& s) {
     MenuDoc::set(box, "_alpha", on ? 255.0f : 0.0f);
     MenuDoc::set(box, "_enabled", on ? kTrue : kFalse);
     const State::Save* at = on && s.selected < int(s.saves.size()) ? &s.saves[size_t(s.selected)] : nullptr;
-    const std::pair<const char*, const std::string*> texts[] = {{"saveload_playername", at ? &at->when : nullptr},
-        {"saveload_playerlevel", at ? &at->level : nullptr}, {"saveload_playtime", at ? &at->played : nullptr}};
+    // El nombre del personaje y, con su nivel, cuándo se guardó. Sin nombre (partidas de antes), la fecha en su sitio
+    const std::string who = !at ? "" : at->player.empty() ? at->when : at->player;
+    const std::string level = !at ? "" : at->player.empty() ? at->level : at->level + "  -  " + at->when;
+    const std::pair<const char*, const std::string*> texts[] = {{"saveload_playername", at ? &who : nullptr},
+        {"saveload_playerlevel", at ? &level : nullptr}, {"saveload_playtime", at ? &at->played : nullptr}};
     for (const auto& t : texts) {
         MenuDoc::set(doc_.find(t.first), "visible", t.second ? kTrue : kFalse);
         MenuDoc::set(doc_.find(t.first), "string", t.second ? utf8ToCp1252(*t.second) : std::string());
+    }
+    // La foto: el sitio lo da el menú (encima del nombre) y el tamaño, el código
+    MenuTile* photo = doc_.find("saveload_screenshot");
+    const bool seen = at && s.picture && !s.picture->rgba.empty();
+    MenuDoc::set(photo, "visible", seen ? kTrue : kFalse);
+    if (seen) {
+        doc_.putTexture("f3quest_partida", s.picture->width, s.picture->height, s.picture->rgba);
+        MenuDoc::set(photo, "filename", std::string("f3quest_partida"));
+        MenuDoc::set(photo, "zoom", 100 * kPhotoW / float(s.picture->width));
+        MenuDoc::set(photo, "width", kPhotoW);
+        MenuDoc::set(photo, "height", kPhotoW * float(s.picture->height) / float(s.picture->width));
     }
     if (!on) return;
     const float row = doc_.number(doc_.find("StartMenu"), "_item_height");
@@ -749,10 +763,11 @@ void StartMenuView::options(const State& s) {
     MenuDoc::set(box, "_alpha", on ? 255.0f : 0.0f);
     MenuDoc::set(box, "_enabled", on ? kTrue : kFalse);
     const bool any = on || s.page == Page::kSettings || s.page == Page::kLoad;
-    MenuDoc::set(doc_.find("main_defaults_button"), "user0", s.page == Page::kLoad ? kFalse : kTrue);  // en Cargar sería «borrar»
+    MenuDoc::set(doc_.find("main_defaults_button"), "user0", kTrue);
+    MenuDoc::set(doc_.find("main_defaults_button"), "_target", s.page == Page::kLoad ? kTrue : kFalse);  // hay una elegida
     MenuDoc::set(menu, "user5", any ? kTrue : kFalse);  // con mando: los botones, con su dibujo
     MenuDoc::set(doc_.find("main_back_button"), "_alpha", any ? 255.0f : 0.0f);
-    MenuDoc::set(doc_.find("main_defaults_button"), "string", utf8ToCp1252("Defaults"));
+    MenuDoc::set(doc_.find("main_defaults_button"), "string", utf8ToCp1252(s.page == Page::kLoad ? "Delete" : "Defaults"));
     MenuDoc::set(doc_.find("main_back_button"), "string", utf8ToCp1252("Back"));
     for (const char* n : {"main_defaults_button", "main_back_button"})
         if (MenuTile* b = doc_.find(n)) MenuDoc::set(b->find("xbox_button"), "_360controller", kTrue);

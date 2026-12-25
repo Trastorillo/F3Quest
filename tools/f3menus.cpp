@@ -81,8 +81,21 @@ int session(const std::string& dir, const std::string& out, bool withSaves) {
             h.place = places[i], h.level = 8 - i, h.played = 41000 - i * 5000, h.when = 1766500000 - uint64_t(i) * 40000;
             const std::string name = i == 0 ? "auto1" : "partida" + std::to_string(8 - i);
             saves.push_back({name, h.place});
-            details.push_back(f3::titleSave(name, h));
+            details.push_back(f3::titleSave(name, h, i < 5 ? "Albert" : ""));  // las dos últimas, de antes de guardar el nombre
         }
+    std::vector<std::string> removed;
+    s.menu.setSaves([](const std::string& n) {
+        auto im = std::make_shared<f3::Image>();
+        if (n == "partida6") return std::shared_ptr<const f3::Image>();  // una sin foto
+        im->width = f3::kSavePictureW, im->height = f3::kSavePictureH;
+        im->rgba.resize(size_t(im->width) * size_t(im->height) * 4);
+        for (int y = 0; y < im->height; ++y)
+            for (int x = 0; x < im->width; ++x) {
+                uint8_t* p = &im->rgba[size_t(y * im->width + x) * 4];
+                p[0] = uint8_t(x), p[1] = uint8_t(y), p[2] = uint8_t((x / 16 + y / 16) % 2 * 160), p[3] = 255;
+            }
+        return std::shared_ptr<const f3::Image>(im);
+    }, [&removed](const std::string& n) { removed.push_back(n); return true; });
     s.menu.setClock([&s] { return s.clock; });
     s.menu.setSound([&s](const std::string& e) { s.sounds.push_back(e); if (e.rfind("UILoad", 0) == 0) std::printf("  suena %s en %.2f\n", e.c_str(), s.clock - 100); });
     s.menu.setOptions(&s.options);
@@ -142,6 +155,15 @@ int session(const std::string& dir, const std::string& out, bool withSaves) {
         for (int i = 0; i < 5; ++i) s.press('d');
         s.shot("cargar_bajando");
         s.press('a'), s.check(s.take(&save) == C::kLoad && save == "partida3", "Load: la elegida (" + save + ")");
+        // Borrar: se pregunta, empieza en «No» y B no borra nada
+        s.press('y'), s.shot("borrar");
+        s.press('a'), s.check(removed.empty(), "Delete: No, a la lista sin borrar");
+        s.press('a'), s.check(s.take(&save) == C::kLoad && save == "partida3", "y sigue elegida la misma");
+        s.press('y'), s.press('b'), s.check(removed.empty(), "Delete: B, tampoco borra");
+        s.press('y'), s.press('u'), s.press('a');
+        s.check(removed == std::vector<std::string>{"partida3"} && s.take() == C::kNone, "Delete: Yes borra la elegida");
+        s.shot("borrada");
+        s.press('a'), s.check(s.take(&save) == C::kLoad && save == "partida2", "queda elegida la que ocupa su sitio (" + save + ")");
         s.sounds.clear();
         s.press('b'), s.check(s.heard("UIMenuCancel"), "B suena");
         s.press('d');

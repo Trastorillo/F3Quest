@@ -114,7 +114,7 @@ private:
     std::vector<Draw> draws_;
     std::vector<float> bones_;
     GLuint fbo_ = 0, empty_ = 0, ubo_ = 0, stillProg_ = 0, moveProg_ = 0;
-    GLint uBack_ = -1, uSize_ = -1, uFrom_ = -1, uNow_ = -1, uBefore_ = -1, uSkinned_ = -1, uUv_ = -1, uAlpha_ = -1, uFlat_ = -1;
+    GLint uBack_ = -1, uSize_ = -1, uFrom_ = -1, uNow_ = -1, uBefore_ = -1, uSkinned_ = -1, uUv_ = -1, uAlpha_ = -1, uFlat_ = -1, uPair_ = -1;
     GLint align_ = 256;
     XrCompositionLayerSpaceWarpInfoFB info_[2];
 };

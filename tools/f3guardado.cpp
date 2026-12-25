@@ -5,6 +5,7 @@
 //     una sola, que no sale en la lista y que, si no se puede hacer, la partida no se toca
 //   - partidas cortadas o dañadas
 //   - una partida con DLC abierta sin ellos: no se cierra
+// f3info guardado foto <carpeta nueva>: el nombre y la foto de la lista de partidas, y borrar una
 // La carpeta de pruebas se crea aparte dentro de la que se diga; las partidas de entrada solo se leen.
 #include <cmath>
 #include <cstdio>
@@ -16,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "data/dds.h"
 #include "data/esm.h"
 #include "data/game_files.h"
 #include "world/character.h"
@@ -136,7 +138,49 @@ void sections(const Bytes& a, const Bytes& b) {
 }
 }  // namespace
 
+// El nombre y la foto que enseña la lista, y borrar una. No necesita los datos del juego
+int photo(const std::string& dir) {
+    std::error_code ec;
+    if (fs::exists(dir, ec)) return std::fprintf(stderr, "ya existe %s: hace falta una carpeta nueva\n", dir.c_str()), 1;
+    SaveHeader h;
+    h.place = "Megaton", h.level = 4, h.when = 1766500000;
+    SaveWriter head, name, other;
+    io(head, h);
+    std::string who = "Albert";
+    io(name, who);
+    std::vector<uint32_t> rest{1, 2, 3};
+    io(other, rest);
+    const Bytes old = packSave({{fourcc("HEAD"), head.out}, {fourcc("WRLD"), other.out}});
+    const Bytes named = packSave({{fourcc("HEAD"), head.out}, {fourcc("NAME"), name.out}, {fourcc("WRLD"), other.out}});
+    Image im;
+    im.width = kSavePictureW, im.height = kSavePictureH;
+    for (int i = 0; i < im.width * im.height; ++i)
+        for (int c : {i % 256, i / 256, i * 7 % 256, 255}) im.rgba.push_back(uint8_t(c));
+    const Bytes full = addSavePicture(named, im);
+    std::vector<SaveSection> a, b;
+    bool same = unpackSave(named, a) && unpackSave(full, b) && b.size() == a.size() + 1;
+    for (size_t i = 0; same && i < a.size(); ++i) same = a[i].tag == b[i].tag && a[i].size == b[i].size && !std::memcmp(a[i].data, b[i].data, a[i].size);
+    check("con la foto, lo demás queda igual", same, std::to_string(full.size() - named.size()) + " bytes más");
+    Image back;
+    bool close = readSavePicture(full, back) && back.width == im.width && back.height == im.height && back.rgba.size() == im.rgba.size();
+    for (size_t i = 0; close && i < im.rgba.size(); ++i) close = std::abs(int(back.rgba[i]) - int(im.rgba[i])) <= 8;
+    check("la foto vuelve entera", close);
+    unpackSave(addSavePicture(full, im), b);
+    check("ponerla dos veces no la repite", b.size() == a.size() + 1);
+    check("una foto vacía no cambia la partida", addSavePicture(named, Image{}) == named);
+    const SaveStore st(dir);
+    st.write("partida1", old), st.write("partida2", full);
+    std::string first, second;
+    for (const auto& e : st.list()) (e.name == "partida1" ? first : second) = e.player + "/" + e.header.place;
+    check("la lista: con nombre, y sin él las de antes", first == "/Megaton" && second == "Albert/Megaton", first + " " + second);
+    check("la de antes no tiene foto; la nueva, sí", !st.picture("partida1") && st.picture("partida2"));
+    check("se borra solo la elegida", st.remove("partida2") && st.list().size() == 1 && st.list()[0].name == "partida1");
+    std::printf(bad ? "HAY FALLOS: %d mal\n" : "todo bien\n", bad);
+    return bad ? 1 : 0;
+}
+
 int guardadoCommand(int argc, char** argv) {
+    if (argc == 4 && std::string(argv[2]) == "foto") return photo(argv[3]);
     if (argc < 5) return 2;
     std::string err;
     EsmFile esm, base;
