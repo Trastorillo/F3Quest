@@ -31,7 +31,7 @@ Ya fusionadas en esa rama (no seguir en ellas): `claude/cg01-48f73e`, `claude/ex
 
 ## Hecho y en `main`
 
-- 22 dic. 2026 — Todo lo de `claude/caida-fisica` pasa a `main`, a petición de Trasto y **sin probar aún en las gafas**:
+- 22 dic. 2026 — Todo lo de `claude/caida-fisica` pasa a `main`, **sin probar aún en las gafas**:
   comienzo completo, combate, personaje, caras, sigilo, Pip-Boy, iluminación, menú de inicio y caída con física de los
   muertos. Las ramas ya fusionadas se han borrado; las que se nombran arriba son solo historia.
 - 10 dic. 2026 — Reparto del comienzo completo en cuatro hilos (nota que estaba solo en `main`; ya terminado):

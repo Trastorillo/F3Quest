@@ -24,7 +24,7 @@ namespace f3 {
 class CharacterSystem;
 class GameWorld;
 
-// Todos los textos de la baliza, aquí para cambiarlos fácil. SEND, REMOVE y DETECT, confirmados por Trasto
+// Todos los textos de la baliza, aquí para cambiarlos fácil. SEND, REMOVE y DETECT están decididos
 namespace help_text {
 constexpr const char* kSend = "SEND HELP BEACON";
 constexpr const char* kRemove = "REMOVE HELP BEACON";
@@ -77,7 +77,7 @@ inline std::string wants(const std::string& name) { return name + " wants to tak
 inline std::string allowed(const std::string& name, bool yes) { return name + (yes ? " can now take items from your game." : " can no longer take items from your game."); }
 inline std::string block(const std::string& name) { return "BLOCK " + name; }
 inline std::string blocked(const std::string& name) { return name + " is blocked and cannot come back."; }
-// Viajar a su partida. kBack es de Trasto
+// Viajar a su partida. kBack está decidido
 constexpr const char* kBack = "BACK TO MY OWN BUSINESS";
 constexpr const char* kHome = "Back to your own business.";
 constexpr const char* kNotNow = "You cannot travel to your friend right now";

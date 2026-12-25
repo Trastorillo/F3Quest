@@ -3,8 +3,8 @@
 Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu propia copia de Fallout 3 para PC**.
 
 - **Sin código propietario.** Todo el código es propio. Las únicas bibliotecas de terceros son el cargador OpenXR de
-  Khronos (Apache 2.0, `third_party/openxr_loader_1.1.63`) y dos decodificadores de sonido de dominio público
-  (`third_party/stb_vorbis` para OGG y `third_party/dr_mp3` para MP3). No se usa ningún SDK cerrado de Meta.
+  Khronos (Apache 2.0, `third_party/openxr_loader_1.1.63`), dos decodificadores de sonido de dominio público
+  (`third_party/stb_vorbis` para OGG y `third_party/dr_mp3` para MP3) y FFmpeg (LGPL, solo para los vídeos Bink). No se usa ningún SDK cerrado de Meta.
 - **Sin nada del juego.** El APK no lleva ningún fichero de Fallout 3. Al abrirlo, pide la carpeta `Data` de tu copia
   con el selector de archivos de Android y lee de ahí el `.esm`, los modelos y las texturas.
 - **Referencia.** La decompilación [f3_decomp](https://github.com/momusdigital/f3_decomp) sirve solo para consultar
@@ -13,7 +13,16 @@ Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu pro
 
 > **¿Vas a continuar el proyecto?** Empieza por [SIGUIENTE_PASO.md](SIGUIENTE_PASO.md).
 
-## Estado (0.7)
+## Estado (1.0)
+
+- La misión principal y los cinco DLC llegan al final en las pruebas automáticas del PC, por 106 recorridos distintos. En las
+  gafas solo se ha jugado una parte (ver [MISIONES.md](MISIONES.md)).
+- Cooperativo para dos, en alfa: se pide ayuda desde la pausa y un amigo viaja a tu partida, en la misma wifi o por internet
+  (ver [COOPERATIVO.md](COOPERATIVO.md)).
+- **Conexión a internet.** Al abrirse, pregunta a GitHub si hay una versión nueva. Con el cooperativo por internet, además,
+  usa un servidor de salas ([qué ve cada uno](servidor/LEEME.md)). No envía nada más.
+
+Lo demás, por partes:
 
 - Lectores propios de BSA (v104), ESM (TES4), NIF (20.2.0.7 / BS 34) y DDS (DXT1/3/5), con descompresión zlib propia.
   Probados con los datos de la versión GOG 1.7.0.3:
@@ -35,10 +44,7 @@ Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu pro
   plataforma y pulsando A: tarda 25 s, como en el juego.
 - Exteriores: terreno con sus capas, objetos, LOD lejano, agua, cielo y colisiones, cargados alrededor del jugador
   (ver [EXTERIORES.md](EXTERIORES.md)).
-- Personajes (NPC_): se montan con su esqueleto, cuerpo, cabeza, ojos, pelo, ropa y Pip-Boy, y se colocan donde
-  los pone el ESM. Por ahora salen quietos, en el primer fotograma de la animación de reposo.
-- Animación de reposo: resuelta en el PC (`src/world/actor.cpp`) y con la piel en GPU ya escrita en
-  `android/main.cpp`, pero aún sin probar en las gafas.
+- Personajes: con su esqueleto, cuerpo, cabeza, ojos, pelo, ropa y Pip-Boy, sus horarios, conversaciones y combate.
 - Sonido (si está `Fallout - Sound.bsa`): el ambiente de cada celda (su espacio acústico), los emisores colocados
   y las actividades y luces que zumban, en 3D respecto a la cabeza (nivel y retardo entre oídos y sombra de la
   cabeza), los sonidos de las puertas y la música de la celda (los MP3 sueltos de `Data/Music`). En el exterior, el
@@ -138,6 +144,7 @@ Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/buil
 | `src/data/` | Lectores de formatos: `inflate`, `bsa`, `esm`, `nif`, `dds` |
 | `src/world/` | Montaje de una celda a partir de las referencias del ESM, iluminación, colisiones y personajes (`actor`) |
 | `src/audio/` | Sonido: decodificadores (WAV, OGG, MP3), mezclador con sonido 3D y lo que suena en cada celda |
+| `src/net/`, `servidor/` | Cooperativo: red entre gafas y servidor de salas |
 | `android/` | Parte VR nativa (`main.cpp`), salida de sonido (`audio_android.cpp`), el menú de muñeca (`pipboy.cpp`), las actividades Java (selector de carpeta) y el manifiesto |
 | `tools/` | `build_apk.py`, `build_pc.cmd` y la herramienta de PC `f3info` |
 | `third_party/` | Cargador OpenXR de Khronos, stb_vorbis y dr_mp3 |

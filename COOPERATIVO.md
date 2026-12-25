@@ -27,7 +27,7 @@ anfitrión e invitado, y va en la 0.9. Falta probarla con dos gafas. **La baliza
 señal: falta probarla en las gafas. El resto es la propuesta y las decisiones que hacen falta.
 
 **Sobre «proton».** La petición dice «con proton». Se entiende que es **Photon** (Exit Games), el servicio de red para
-juegos, pero Trasto no lo ha confirmado. Proton, a secas, es la capa de Valve para usar juegos de Windows en Linux, y no
+juegos. Proton, a secas, es la capa de Valve para usar juegos de Windows en Linux, y no
 sirve para esto.
 
 Cómo leer este documento: **[C]** es comprobado (en el código, en una medida o en la página enlazada); **[S]** es
@@ -80,14 +80,14 @@ excepciones hasta ahora son bibliotecas abiertas. Photon no lo es, y nadie podr�
   La guía de planes dice lo mismo del plan de 20: publicar con él no está cubierto. Pasar el APK a amigos ya es dudoso.
 - Prohíbe usar ese software de prueba con un «Mod», que define de forma muy amplia. No está claro si F3Quest contaría **[S]**.
 - Transmitir voz propia por su red pide permiso escrito. Para voz tienen otro producto, Photon Voice.
-- Si alguien reclama por propiedad intelectual, el cliente (Trasto) responde ante ellos.
+- Si alguien reclama por propiedad intelectual, el cliente responde ante ellos.
 - Pueden dar por terminado el servicio con 12 meses de aviso, y sin sus servidores el cooperativo deja de funcionar.
 
 **A su favor:** resuelve de golpe salas, códigos, servidores y retransmisión, y hay quien lo mantiene. También tiene
 [mensajes directos entre jugadores](https://doc.photonengine.com/realtime-core/v6/manual/direct-messaging), aunque ellos
 mismos los desaconsejan salvo casos muy concretos.
 
-**Para usarlo haría falta** que Trasto cree la cuenta, acepte la licencia y cambie la norma del proyecto. No se ha creado
+**Para usarlo haría falta** crear la cuenta, aceptar la licencia y cambiar la norma del proyecto. No se ha creado
 ninguna cuenta ni descargado ningún SDK.
 
 ## 3. Alternativas de código abierto
@@ -125,7 +125,7 @@ La alternativa sin Cloudflare es un servidor alquilado con el retransmisor libre
 [coturn](https://github.com/coturn/coturn): en [Hetzner](https://www.hetzner.com/cloud/), desde 5,49 € al mes sin IVA. Es
 más trabajo, porque hay que mantenerlo al día.
 
-- **Quién paga:** el dueño de la cuenta, es decir, Trasto. Con las cuentas del apartado 7, los 1.000 GB dan para unas
+- **Quién paga:** el dueño de la cuenta. Con las cuentas del apartado 7, los 1.000 GB dan para unas
   12.000 horas de pareja al mes aunque **todo** se retransmita. Si la cuenta gratuita pide tarjeta, no está comprobado **[S]**.
 - **Cuántas parejas necesitarán TURN:** no hay cifra reciente para casas. Una medida antigua de
   [webrtcHacks](https://webrtchacks.com/usage-stats/) daba un 12 % de llamadas que no llegaban a conectar, casi siempre por
@@ -142,8 +142,8 @@ de códigos. Caduca a los 10 minutos, vale una vez y el servidor limita los inte
 
 Las invitaciones propias de Meta exigen su Platform SDK y registrar la app con ellos. Es otro SDK cerrado: descartado.
 
-**Dónde se pone: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Fallout 3 no tiene nada parecido, así que
-se añaden solo dos opciones a menús que ya existen, con su mismo aspecto y en inglés (aprobado por Trasto el mismo día):
+**Dónde se pone: decidido, dentro del juego**. Fallout 3 no tiene nada parecido, así que
+se añaden solo dos opciones a menús que ya existen, con su mismo aspecto y en inglés (aprobado el mismo día):
 
 - **Quien invita: menú de pausa.** Una línea más, `INVITE A FRIEND`, junto a `SAVE GAME` y `SETTINGS`. Al elegirla, sale el
   código en un mensaje de los de siempre. Con un amigo dentro, en su lugar sale la de salir (más abajo).
@@ -154,13 +154,13 @@ se añaden solo dos opciones a menús que ya existen, con su mismo aspecto y en 
 El teclado del nombre está hoy dentro de `android/game_vr.cpp` y sale con la partida en marcha: hay que sacarlo de ahí para
 usarlo desde el menú de inicio. El menú de pausa para el mundo, así que el código tiene que seguir valiendo al cerrarlo.
 
-### La baliza de emergencia (idea de Trasto, 24 de diciembre de 2026)
+### La baliza de emergencia
 
 Cada uno juega **su** partida. Uno pide ayuda; el otro la busca, le sale en el mapa y en la radio, y al llegar allí pasa a la
 partida de su amigo. Encaja con el juego: Fallout 3 ya tiene señales de socorro por radio («Vault 101 Emergency
 Frequency», «Ranger Emergency Frequency») **[C]**.
 
-**Decidido por Trasto el 24 de diciembre de 2026** (puntos 1 a 4: apartado 13; 5 y 6: apartado 14). Sustituye a la propuesta
+**Decidido el 24 de diciembre de 2026** (puntos 1 a 4: apartado 13; 5 y 6: apartado 14). Sustituye a la propuesta
 anterior, en la que la señal aparecía sola:
 
 1. **Lanzar la baliza, desde la pausa.** Abre la sala como anfitrión, sin más pasos. Con ella puesta, la misma línea la quita.
@@ -168,10 +168,10 @@ anterior, en la que la señal aparecía sola:
 3. **Si encuentra una:** marca en el mapa del Pip-Boy donde está el amigo, y una emisora más en la radio, con un SOS y su
    nombre de jugador.
 4. **En la misma wifi no hay que emparejar nada.** `INVITE A FRIEND` y `Join` quedan para entre dos casas.
-5. **Llegar: viajando desde el mapa** (Trasto, el mismo día). Se elige al amigo en el mapa del Pip-Boy, como en un viaje rápido,
+5. **Llegar: viajando desde el mapa**. Se elige al amigo en el mapa del Pip-Boy, como en un viaje rápido,
    y una pantalla de carga lleva hasta él. Sustituye a la propuesta de ir andando hasta la baliza y activarla. Ya está
    programado: apartado 14.
-6. **Volver.** En el menú de pausa, mientras se juega juntos, sale la línea **«Back to My Own Business»** (texto de Trasto; en
+6. **Volver.** En el menú de pausa, mientras se juega juntos, sale la línea **«Back to My Own Business»** (en
    mayúsculas, como las demás de ese menú). Quien acudió vuelve a su partida, al mismo sitio, con una carga como la de ida.
    Hecho: apartado 14.
    Si la elige quien pidió ayuda, el otro vuelve a la suya y él sigue donde está. En los dos casos se quita la baliza.
@@ -468,32 +468,32 @@ Sobre la parte legal, esto no es consejo jurídico: el diseño no copia ni enví
 hay precedentes de aficionados como [NV:MP](https://nv-mp.com/), para New Vegas. Montar un servicio público en línea se
 ve más que un APK, y eso conviene tenerlo presente.
 
-## 10. Decisiones de Trasto
+## 10. Decisiones
 
-1. **Photon: decidido, no se usa** (Trasto, 24 de diciembre de 2026). El cooperativo se hará con código propio y bibliotecas
+1. **Photon: decidido, no se usa**. El cooperativo se hará con código propio y bibliotecas
    abiertas.
 2. **Bibliotecas nuevas:** ¿se aprueban libdatachannel, libjuice, usrsctp, plog y Mbed TLS (fase 2) y, más adelante, Opus?
    Para la fase 1 no hace falta ninguna.
-3. **Qué se lleva el invitado: decidido** (Trasto, 24 de diciembre de 2026). Lleva encima lo suyo y se lleva los objetos que
+3. **Qué se lleva el invitado: decidido**. Lleva encima lo suyo y se lleva los objetos que
    coja (apartado 14); los de misión se quedan. La experiencia, también. Nada de misiones.
-4. **V.A.T.S.: decidido** (Trasto, 24 de diciembre de 2026). Cuando lo usa el anfitrión, el mundo se para para los dos.
+4. **V.A.T.S.: decidido**. Cuando lo usa el anfitrión, el mundo se para para los dos.
 5. **¿El invitado ocupa el hueco del compañero o va además de él?** *Propuesta: va además; Dogmeat y los demás siguen.*
-6. **Caer: decidido, el visitante vuelve a su partida** (Trasto, 25 de diciembre de 2026), vivo y con la salud que tenía al irse. Sustituye a la
+6. **Caer: decidido, el visitante vuelve a su partida**, vivo y con la salud que tenía al irse. Sustituye a la
    idea anterior de caer al suelo 30 segundos. El anfitrión muere como siempre (apartado 14).
-7. **Invitar: decidido, dentro del juego** (Trasto, 24 de diciembre de 2026). Con `INVITE A FRIEND` en la
+7. **Invitar: decidido, dentro del juego**. Con `INVITE A FRIEND` en la
    pausa y `Join` en el menú de inicio (apartado 3), en la fase 3. Para pedir ayuda, **baliza y señal de radio** (idea
    suya), con **dos líneas en el menú de pausa: lanzarla, que abre la sala, y detectar las de los amigos**. En la misma wifi
    no hace falta emparejar. Para salir del cooperativo, «Back to My Own Business», también en la pausa.
-8. **Internet: decidido, con un servidor de salas y un código** (Trasto, 24 de diciembre de 2026), en vez de la conexión directa de la
+8. **Internet: decidido, con un servidor de salas y un código**, en vez de la conexión directa de la
    fase 2, y **en la propia baliza**: no hay líneas aparte para jugar por internet, solo `ENTER FRIEND CODE` (apartado 15). La
-   cuenta de Cloudflare la tiene que crear él.
-9. **Pruebas: resuelto.** Trasto tiene dos gafas con su copia del juego (24 de diciembre de 2026).
-10. **Textos de la baliza: decidido** (Trasto, 24 de diciembre de 2026). `SEND HELP BEACON` / `REMOVE HELP BEACON` y
+   cuenta de Cloudflare es aparte (`servidor/LEEME.md`).
+9. **Pruebas: resuelto.** Hay dos gafas para probar.
+10. **Textos de la baliza: decidido**. `SEND HELP BEACON` / `REMOVE HELP BEACON` y
     `DETECT FRIEND BEACONS`. Los avisos los he propuesto yo; están todos juntos en `src/world/help_signal.h` (`help_text`).
 11. **Sonido de la baliza:** *puesto, el pitido en morse del juego* (apartado 13), porque las voces de socorro no valen.
 12. **¿Flecha en la brújula hacia el amigo?** Sin poner.
-13. **Cómo se llega al amigo: decidido, viajando desde el mapa** (Trasto, 24 de diciembre de 2026). Los avisos del viaje son
-    propuesta mía, en `help_text`; `BACK TO MY OWN BUSINESS` es suyo.
+13. **Cómo se llega al amigo: decidido, viajando desde el mapa**. Los avisos del viaje son
+    propuesta mía, en `help_text`; `BACK TO MY OWN BUSINESS` está decidido.
 
 ## 11. Siguiente paso
 
@@ -507,11 +507,11 @@ Probar con las dos gafas el viaje a la partida del amigo (apartado 14); de paso 
 que el mundo del anfitrión se mueva también para el invitado: personajes y puertas en directo. Después, pelear juntos.
 Todo eso se puede hacer en la misma wifi, sin esperar a la fase 2, para la que hacen falta las decisiones 2 y 8.
 
-**Voz e internet** (preguntas de Trasto, 24 de diciembre de 2026). La voz se puede hacer en la misma wifi sin bibliotecas: sin
+**Voz e internet.** La voz se puede hacer en la misma wifi sin bibliotecas: sin
 comprimir son unos 32 kB por segundo. Falta el permiso del micrófono y que el mezclador admita sonido por trozos. Por internet,
 lo de ahora ya es directo entre gafas; faltan encontrarse a través de los routers y cifrar, que es la fase 2.
 
-**Por internet, hecho con un servidor de salas** (apartado 15), a partir de un ejemplo que trajo Trasto,
+**Por internet, hecho con un servidor de salas** (apartado 15), a partir de un ejemplo,
 [Strikers-Quest-MR](https://github.com/LanceSweatpants/Strikers-Quest-MR). Solo se ha mirado cómo lo plantea; no se ha copiado código.
 
 ## 12. Fase 1, la sala de prueba: qué hay y cómo se prueba
@@ -566,7 +566,7 @@ de retraso de más) el otro se aparta de su sitio 1,3 cm de media y 3 como mucho
 
 **Comprobado en unas gafas**, con la primera versión, sin papeles, y el PC de amigo (24 de diciembre de 2026, según la sesión
 coordinadora): 2 min 40 s seguidos sin cortes, 4.782 posturas en las gafas y 4.807 en el PC sin perder ninguna, 8-33 ms de
-ida y vuelta, y mediana de 71 fps (mínimo 62,5 en un tramo de 10 s). Al cerrar la app, el PC lo supo. Trasto: «todo bien».
+ida y vuelta, y mediana de 71 fps (mínimo 62,5 en un tramo de 10 s). Al cerrar la app, el PC lo supo.
 No se llegó a los 10 minutos de la fase 1.
 
 **Sin comprobar [S]:** que dos gafas se encuentren solas por el aviso (en esa prueba se escribió la dirección), y todo lo de
@@ -634,13 +634,12 @@ volver a buscarla. Cualquiera en la misma wifi con F3Quest puede ver la baliza: 
 ## 14. Viajar a la partida del amigo: qué hay y cómo se prueba
 
 **Qué hace.** Quien ha encontrado la baliza viaja desde el mapa a la partida de su amigo, con su propio personaje. Los dos se ven
-con cuerpo, cabeza y manos. El visitante lleva encima lo suyo, y **lo que coge allí se lo lleva a su partida** (idea de Trasto, 24
-de diciembre de 2026). El invitado recibe los cambios de las puertas normales y de los combatientes cercanos del anfitrión.
+con cuerpo, cabeza y manos. El visitante lleva encima lo suyo, y **lo que coge allí se lo lleva a su partida**. El invitado recibe los cambios de las puertas normales y de los combatientes cercanos del anfitrión.
 El visitante pelea junto al anfitrión. La meta es una **alpha jugable en la 0.9**.
 
 ### Pelear juntos (0.9, en pruebas)
 
-**Decidido por Trasto** (24 y 25 de diciembre de 2026):
+**Decidido** (24 y 25 de diciembre de 2026):
 
 1. El visitante solo puede herir a quien ya es enemigo del anfitrión, o pelea con él o con sus compañeros.
 2. Los disparos de uno no hieren al otro. La experiencia de cada enemigo que cae es para los dos.
@@ -740,8 +739,8 @@ amigo dentro de la partida, los fps con él delante, aparecer bien a su lado, y 
 ## 15. Por internet, con un código: qué hay y cómo se prueba
 
 **Qué hace.** La misma baliza y la misma visita, entre dos casas. Las dos gafas entran en una sala de un servidor nuestro
-(`servidor/`, en Cloudflare), que pasa a cada una lo que dice la otra. **En marcha desde el 24 de diciembre de 2026, en la cuenta de
-Trasto; los pasos están en [servidor/LEEME.md](servidor/LEEME.md).** Sin su dirección en `servidor/direccion.txt`, el APK sale solo con la wifi, como antes.
+(`servidor/`, en Cloudflare), que pasa a cada una lo que dice la otra. **En marcha desde el 24 de diciembre de 2026;
+los pasos están en [servidor/LEEME.md](servidor/LEEME.md).** Sin su dirección en `servidor/direccion.txt`, el APK sale solo con la wifi, como antes.
 
 1. **Quien pide ayuda:** pausa > `SEND HELP BEACON`. Sale para la wifi y para internet a la vez. Un aviso dice el código, de cinco
    letras, y se ve también en la pausa, al lado de `REMOVE HELP BEACON`. Cambia cada vez que se pone.
@@ -751,11 +750,11 @@ Trasto; los pasos están en [servidor/LEEME.md](servidor/LEEME.md).** Sin su dir
 4. **Un corte** se arregla solo si dura menos de 10 segundos. Si dura más, el invitado vuelve a su partida, y con el mismo código puede
    volver a entrar mientras la baliza siga puesta.
 5. Cabe un amigo por código. Si están los dos en la misma wifi, se habla por la wifi aunque se use el código.
-6. **Directo si se puede** (decidido por Trasto el 24 de diciembre de 2026, porque lo jugará mucha gente). El servidor presenta a las
+6. **Directo si se puede** (decidido el 24 de diciembre de 2026, porque lo jugará mucha gente). El servidor presenta a las
    dos gafas y, si los routers dejan, se hablan sin él: menos retraso y el límite gratuito casi no se gasta. Si no dejan, o se corta, sigue por
    el servidor sin que se note. No hay nada que elegir.
 
-Los textos nuevos son propuesta mía, menos el código en la baliza y `ENTER FRIEND CODE`, elegidos por Trasto. Están en `help_text`.
+Los textos nuevos son propuesta mía, menos el código en la baliza y `ENTER FRIEND CODE`, ya elegidos. Están en `help_text`.
 
 | Pieza | Qué hace |
 |---|---|
@@ -775,7 +774,7 @@ Con dos routers corrientes va directo y sin gastar mensajes; con uno de los que 
 empresas), por el servidor si el otro es corriente. `red internet servidor` hace lo principal con `salas.js` de verdad, en
 `local.mjs`. `Prueba.java` pasa la conexión de las gafas contra lo mismo, y rechaza certificados falsos, caducados y de otro sitio.
 
-**Lo que le cuesta al anfitrión** (pregunta de Trasto). `red internet coste`, en el PC: seguir al amigo y hablar con él, 0,004 ms por
+**Lo que le cuesta al anfitrión.** `red internet coste`, en el PC: seguir al amigo y hablar con él, 0,004 ms por
 fotograma (a 72 fps hay 13,9); preparar la partida cuando entra, 0,4 ms una vez, con una partida nueva; posar su cuerpo, 0,06 ms. Pintarlo son
 35 piezas y 13.355 triángulos más, como otro personaje cerca. Las gafas son más lentas que el PC y ahí no está medido.
 
@@ -789,7 +788,7 @@ gafas, y los fps del anfitrión con el amigo delante.
 
 ## 16. Balizas públicas: qué hay y cómo se prueba
 
-**Qué hace** (idea de Trasto, 24 de diciembre de 2026). Pedir ayuda a cualquiera, sin dar un código, y ver quién la pide.
+**Qué hace.** Pedir ayuda a cualquiera, sin dar un código, y ver quién la pide.
 
 1. **Quien pide ayuda:** pausa > `SEND PUBLIC BEACON`. Avisa de que se verán su nombre, nivel y sitio, y de que quien venga puede ver su IP.
    En la pausa, al lado de `REMOVE HELP BEACON`, pone `PUBLIC`.
