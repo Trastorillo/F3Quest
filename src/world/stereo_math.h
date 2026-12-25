@@ -11,9 +11,10 @@ constexpr int eyeSamples(bool warp, int requested, int limit, bool explicitDepth
     return warp && !explicitDepth ? 1 : (requested < limit ? requested : limit);
 }
 
-// La profundidad de la muestra más cercana. Cada una llega en su canal, como cercanía (1 - profundidad) y a la mitad: al
-// juntar las dos, la gráfica hace la media con el cero de la otra (multiview_depth.h). Igual que en space_warp.cpp
-inline float nearestDepth(float half0, float half1) { return 1.0f - 2.0f * (half0 > half1 ? half0 : half1); }
+// La profundidad de la muestra más cercana. Cada una llega en su canal, como cercanía (1 - profundidad) por 1024 y a la mitad:
+// al juntar las dos, la gráfica hace la media con el cero de la otra (multiview_depth.h). Son números de 16 bits: se deja un
+// 0,1 % más lejos, para que el redondeo no ponga nunca lo pintado delante de sí mismo. Igual que en space_warp.cpp
+inline float nearestDepth(float half0, float half1) { return 1.0f - (half0 > half1 ? half0 : half1) * (2.0f / 1024.0f * 0.999f); }
 
 inline void mulD(const double* a, const double* b, double* out) {  // out = a * b, en columnas
     double r[16];

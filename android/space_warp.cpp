@@ -31,12 +31,12 @@ uniform sampler2DArray uDepth;
 uniform vec4 uSize;   // la de esta imagen y la del trozo pintado de la escena
 uniform ivec3 uFrom;  // dónde empieza ese trozo, y la capa del ojo
 uniform mat4 uBack;   // recorte de ahora -> recorte del anterior
-uniform int uPair;    // 1: la mitad de la cercanía de cada muestra, en vez de la profundidad (f3::nearestDepth)
+uniform int uPair;    // 1: la cercanía de cada muestra, en vez de la profundidad (f3::nearestDepth)
 out vec4 oMotion;
 void main() {
     vec2 at = gl_FragCoord.xy / uSize.xy;
     vec2 seen = texelFetch(uDepth, uFrom + ivec3(at * uSize.zw, 0), 0).rg;
-    float d = uPair == 1 ? 1.0 - 2.0 * max(seen.x, seen.y) : seen.r;
+    float d = uPair == 1 ? 1.0 - max(seen.x, seen.y) * (2.0 / 1024.0 * 0.999) : seen.r;
     vec3 now = vec3(at, d) * 2.0 - 1.0;
     vec4 b = uBack * vec4(now, 1.0);
     oMotion = vec4(b.w > 0.0 ? now - b.xyz / b.w : vec3(0.0), 1.0);

@@ -12,6 +12,9 @@ namespace f3x {
 // con la máscara de muestras: cada una deja su cercanía (1 - profundidad) en su canal, a la mitad por la media con el cero de
 // la otra. Al leer se coge la mayor, como en eye_resolve.h (f3::nearestDepth en world/stereo_math.h y space_warp.cpp).
 //
+// En RG16F: cuesta la mitad que en RG32F (medido, de 2,0 a 1,1 ms por fotograma) y se va un 0,1 % como mucho. Por 1024, para
+// que lo lejano no caiga donde estos números pierden precisión.
+//
 // La segunda salida está puesta todo el rato, tapada con la máscara: cambiar de salidas a medias parte el dibujo en dos,
 // y entre una parte y otra la profundidad con MSAA se puede perder.
 class MultiviewDepth {
@@ -39,7 +42,7 @@ void main() {
 #extension GL_ARM_shader_framebuffer_fetch_depth_stencil : require
 precision highp float;
 layout(location=1) out highp vec2 o;
-void main(){ highp float e=1.0-gl_LastFragDepthARM; o=vec2(e); })");
+void main(){ highp float e=1.0-gl_LastFragDepthARM; o=vec2(e*1024.0); })");
         glLinkProgram(program_);
         GLint linked = 0;
         glGetProgramiv(program_, GL_LINK_STATUS, &linked);
@@ -49,7 +52,7 @@ void main(){ highp float e=1.0-gl_LastFragDepthARM; o=vec2(e); })");
         }
         glGenTextures(1, &depth_);
         glBindTexture(GL_TEXTURE_2D_ARRAY, depth_);
-        glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_RG32F, width, height, 2);
+        glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_RG16F, width, height, 2);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glBindTexture(GL_TEXTURE_2D_ARRAY, 0);

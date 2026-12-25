@@ -151,10 +151,11 @@ cada una en su canal, y al leer se coge la más cercana, como en Performance (`f
 con el color del cielo, que se suma a la distancia, el giro y sobre todo el HUD salían dobles. Un `glFlush` o un
 `glFenceSync` a mitad del dibujo pierde la profundidad entera (medido); subir texturas o búferes, no. Probado en
 las Quest 3 el 25-12-2026: ya no se ve doble. Delante de Megatón, frente a Performance: CPU de unos 16 a unos 11 ms y GPU de unos
-18 a unos 21 ms, a 36 fotogramas en los dos. Sin medir en las zonas donde la CPU no llega. El archivo
+18 a unos 21 ms, a 36 fotogramas en los dos. Sin medir en las zonas donde la CPU no llega. Después se pasó la copia
+de RG32F a RG16F: en la prueba de carga baja de 2,0 a 1,1 ms (falta medirlo en el juego). El archivo
 `sin_multivista` en `Android/data/io.f3quest/files` fuerza la compatibilidad por ojo sin MSAA.
 En PC se comprueba con `f3info ojos x` y `f3info ajustes <carpeta vacía>`. En Quest se usan las pruebas EGL
-`tools/f3depth_quest.cpp` y `tools/f3multiview_quest.cpp`. Ambas esperan 64 y 191 de profundidad y 255 y 255
+`tools/f3depth_quest.cpp` y `tools/f3multiview_quest.cpp`. La primera espera 64 y 191 de profundidad; la segunda, de 64 a 72 y de 191 a 199. Las dos, 255 y 255
 de color. La segunda mira además los puntos de un borde: ninguno sin la distancia de lo más cercano. También amplifica dos valores muy cercanos al plano lejano para comprobar la precisión.
 
 ## SpaceWarp (0.9, opcional)

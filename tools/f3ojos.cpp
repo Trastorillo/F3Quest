@@ -194,18 +194,22 @@ int eyesCheck() {
     check(f3::eyeSamples(true, 2, 2, true) == 2 && f3::eyeSamples(true, 2, 1, true) == 1 &&
           f3::eyeSamples(true, 2, 2, false) == 1, "SpaceWarp y MSAA solo con copia de profundidad por ojo");
     {
-        // La muestra más cercana, desde lo que deja la gráfica al juntar las dos: de 0,05 a 400 m, solas y con otra más lejana
-        double flat = 0, edge = 0;
-        for (float z = 0.06f; z < 380; z *= 1.07f)
-            for (float far = z; far < 390; far *= 1.31f) {
-                auto depth = [](float m) { return float(std::floor((400.0 / 399.95) * (1 - 0.05 / double(m)) * 16777215) / 16777215); };
-                const float a = 1 - depth(z), b = 1 - depth(far);
-                const double got = 1 - double(f3::nearestDepth((b + 0) / 2, (0 + a) / 2)), off = std::fabs(got - double(a)) / double(a);
-                (far == z ? flat : edge) = std::max(far == z ? flat : edge, off);
-            }
-        std::printf("    error: %.5f %% en lo liso, %.5f %% en los bordes\n", flat * 100, edge * 100);
-        check(flat < 1e-3 && edge < 5e-3, "la profundidad de los bordes es la de lo más cercano, no la media");
-        check(f3::nearestDepth(0, 0) == 1 && f3::nearestDepth(0.5f, 0.5f) == 0, "el fondo y lo pegado a los ojos");
+        // La muestra más cercana, desde lo que deja la gráfica al juntar las dos en 16 bits: de 0,05 a 2000 m, solas y con otra
+        // más lejana. Hasta un 0,3 % más lejos vale; más cerca, nunca (salvo dos pasos de la profundidad de 24 bits: a lo que se
+        // mueve se le dan 16 de ventaja, en space_warp.cpp)
+        auto half = [](double v, int up) { int e; const double m = std::frexp(v, &e); return float(std::ldexp((std::floor(m * 2048) + up) / 2048, e)); };
+        double off = 0, ahead = 0;
+        for (double z = 0.06; z < 1900; z *= 1.07)
+            for (double far = z; far < 1950; far *= 1.31)
+                for (int up = 0; up < 2; ++up) {
+                    auto near = [](double m) { return 1 - (2000 / 1999.95) * (1 - 0.05 / m); };
+                    const float a = half(half(near(z) * 1024, up) / 2, 0), b = half(half(near(far) * 1024, up) / 2, 0);
+                    const double step = 2.0 / (1 << 24), got = 1 - double(f3::nearestDepth(b, a)), rel = (got - near(z)) / near(z), one = step / near(z);
+                    off = std::max(off, -rel - one), ahead = std::max(ahead, rel - one);
+                }
+        std::printf("    como mucho, un %.3f %% más lejos y un %.3f %% más cerca\n", off * 100, ahead * 100);
+        check(off < 3e-3 && ahead <= 0, "la profundidad de los bordes es la de lo más cercano, no la media");
+        check(f3::nearestDepth(0, 0) == 1 && f3::nearestDepth(512, 512) < 0.002f, "el fondo y lo pegado a los ojos");
     }
     drawLists();
     eyes();
