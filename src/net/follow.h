@@ -19,7 +19,11 @@ public:
     // invitado (0: en ningún sitio). loading: hay una carga en marcha
     Do update(double now, const Pose* host, uint32_t hostId, uint32_t place, bool loading) {
         if (!host || !hostId || !host->place || loading) return Do::kNothing;
-        if (hostId != id_) id_ = hostId, beside_ = true;  // otro anfitrión, o el mismo que ha vuelto a entrar
+        if (hostId != id_) {
+            id_ = hostId;
+            asked_ = 0;  // el reintento de la misma celda solo corresponde al anfitrión anterior
+            beside_ = true;
+        }
         if (host->place != place) {
             beside_ = true;
             if (asked_ == host->place && now - askedAt_ < kRetry) return Do::kNothing;  // no se pudo: se espera

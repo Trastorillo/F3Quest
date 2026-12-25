@@ -40,7 +40,10 @@ void HelpSignal::attach(CharacterSystem& cs) {
             return rows;
         };
         cs.saves.answerPublic = [this](int i) { answerPublic(size_t(i)); };
-        cs.saves.blockedPlayers = [this] { return int(blocked_.size()); };
+        // Al refrescar, A no debe pasar de responder una baliza a desbloquear a todos.
+        cs.saves.blockedPlayers = [this] {
+            return list_.state() == f3net::PublicList::State::kLooking ? 0 : int(blocked_.size());
+        };
         cs.saves.unblockAll = [this] { unblockAll(); };
         cs.saves.stranger = [this] { return isStranger() ? visit_.friendName() : std::string(); };
         cs.saves.mayTake = [this] { return !visit_.items().asksFirst(); };
@@ -236,12 +239,14 @@ void HelpSignal::updateOnline(double now) {
     // Quien entra en una sala pública y no viene ocupa el sitio de otro
     if (!public_ || !relay_.hosting() || !relay_.friendHere() || visit_.guestHere()) idleAt_ = now;
     if (now - idleAt_ > kIdler) idleAt_ = now, relay_.host();
-    // El permiso es de quien lo tiene, no del siguiente que venga
-    if (public_ && relay_.hosting() && relay_.friendWho() != allowed_) visit_.items().askFirst(true);
     relay_.allowDirect(relay_.hosting() ? !public_ || visit_.guestHere() : !stranger_ || visit_.away());
     relay_.update(now);
+    // El servidor puede anunciar un cambio de visitante en este mismo fotograma.
+    // Revisar el permiso antes de entregar las peticiones de objetos a la visita.
+    if (public_ && relay_.hosting() && relay_.friendWho() != allowed_) visit_.items().askFirst(true);
     if (list_.update(now)) {
         if (relay_.hosting()) list_.forget(relay_.code());
+        list_.friendsFirst([this](const std::string& who) { return saved(who); });
         if (cs_) cs_->menus().publicChanged();
     }
     for (const f3net::Relay::Event e : relay_.takeEvents()) {

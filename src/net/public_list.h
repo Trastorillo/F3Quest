@@ -1,6 +1,7 @@
 // Las balizas públicas que hay ahora (servidor/salas.js): se piden, llegan de una vez y se cierra la conexión. Cada una trae el
 // código de su sala, y desde ahí es como escribirlo (relay.h). Todo en el hilo que llama a update(), y nada espera.
 #pragma once
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -27,6 +28,12 @@ public:
     bool available() const { return pipe_ && !server_.empty(); }
     void look(const std::string& list, const std::string& key);
     void stop();
+    // Ordenar la lista que se usa también al responder: el índice siempre identifica la misma sala.
+    template<class Saved> void friendsFirst(Saved saved) {
+        std::stable_partition(all_.begin(), all_.end(), [&](const PublicBeacon& b) {
+            return !b.contact.empty() && saved(b.contact);
+        });
+    }
     void forget(const std::string& code);  // la propia no se enseña
     bool update(double now);   // true: ha cambiado
     State state() const { return state_; }

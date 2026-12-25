@@ -448,6 +448,11 @@ bool CharacterMenus::inputCursor(MenuInput in) {
 
 // Muerte y pausa: seguir, guardar, cargar una partida de la lista o, si no hay ninguna, seguir con vida
 void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
+    if (public_ && in == MenuInput::Alt && cs_.saves.lookPublic) {
+        sel_ = 0;
+        cs_.saves.lookPublic();
+        return;
+    }
     if (in == MenuInput::Back) {
         if (contacts_) return contacts_ = false, selectRow(kRowContacts);
         if (public_) return public_ = false, selectRow(kRowPublic);
@@ -735,7 +740,7 @@ void CharacterMenus::buildPublic(MenuScreen& s, std::vector<Row>* rows) const {
     }
     if (!note.empty()) s.lines.push_back({note, "", false});
     if (const int n = cs_.saves.blockedPlayers()) ADD_ROW((MenuLine{help_text::kUnblock, pad(n)}), (Row{kRowUnblock, 0, 0}));
-    s.footer = all.empty() ? "B: BACK" : "A: ANSWER   B: BACK";
+    s.footer = all.empty() ? "Y: REFRESH   B: BACK" : "A: ANSWER  Y: REFRESH  B: BACK";
 }
 
 void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {

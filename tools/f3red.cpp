@@ -383,6 +383,17 @@ void testSeal() {
 }
 
 void testRefusals() {
+    {
+        Follow f;
+        const Pose p = standing(0, kA);
+        using Do = Follow::Do;
+        check(f.update(0, &p, 41, kB, false) == Do::kLoad &&
+              f.update(1, &p, 41, kB, false) == Do::kNothing &&
+              f.update(2, &p, 42, kB, false) == Do::kLoad &&
+              f.update(3, &p, 42, kA, false) == Do::kBeside &&
+              f.update(4, &p, 42, kA, false) == Do::kNothing,
+              "un nuevo anfitrión no hereda la espera por la misma celda");
+    }
     std::puts("Los que no se unen");
     using State = Link::State;
     for (const Role role : {Role::kHost, Role::kGuest}) {

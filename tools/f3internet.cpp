@@ -362,13 +362,28 @@ int open(const std::string& dir) {
     rooms.up = false;
     l = readPublic(t, b);
     CHECK(l == Lines{help_text::kPublicFailed}, joined(l));
-    b.cs.closeMenu();
+    CHECK(b.cs.menus().screen().footer.find("Y: REFRESH") != std::string::npos, "la lista fallida ofrece reintentar");
     rooms.up = true;
     a.pause(help_text::kSendPublic);
     CHECK(a.last() == help_text::kPublicSent && t.until(3, [&] { return a.last() == help_text::kPublicOn; }) && pauseValue(a, help_text::kRemove) == help_text::kPublic, a.last());
     CHECK(!a.line(help_text::kSendPublic) && !a.line(help_text::kMayTake), "con la baliza puesta no se ofrece otra, ni nada de visitantes");
     c.pause(help_text::kSend);
     t.run(1);
+    using ListState = f3net::PublicList::State;
+    auto& menu = b.cs.menus();
+    menu.input(MenuInput::Alt);
+    CHECK(b.help.publicList().state() == ListState::kLooking, "Y repite la búsqueda sin salir del menú");
+    menu.input(MenuInput::Accept);
+    CHECK(menu.open() && !b.help.relay().joined(), "mientras busca no entra en una sala antigua");
+    CHECK(t.until(3, [&] {
+        if (b.help.publicList().state() == ListState::kLooking) menu.input(MenuInput::Alt);
+        return b.help.publicList().state() == ListState::kReady;
+    }), "pulsar Y mientras espera no reinicia la solicitud");
+    CHECK(menu.screen().footer.size() <= 30 && menu.screen().footer.find("Y: REFRESH") != std::string::npos,
+          "las tres acciones caben en el panel de las gafas");
+    CHECK(menu.open() && !menu.screen().lines.empty() && menu.screen().lines.front().text == "Alice",
+          "al volver el servidor, Alice aparece en la misma pantalla");
+    b.cs.closeMenu();
     l = readPublic(t, b);
     CHECK(l == (Lines{"Alice, LEVEL 1", "Megaton"}), "sale Alice, y Carol, que la ha puesto con código, no: " + joined(l));
     b.cs.closeMenu();
@@ -432,6 +447,21 @@ int open(const std::string& dir) {
     t.run(3);
     l = readPublic(t, b);
     CHECK(!l.empty() && l[0] == "Alice, FRIEND  LEVEL 1", "nueva baliza de la misma amiga: " + joined(l));
+    c.pause(help_text::kSendPublic);
+    t.run(2);
+    menu.input(MenuInput::Alt);
+    CHECK(t.until(3, [&] { return b.help.publicList().state() == ListState::kReady; }), "refresca una lista con gente");
+    const auto& beacons = b.help.publicList().all();
+    CHECK(beacons.size() == 2 && beacons.front().code == a.help.relay().code() &&
+          beacons.back().code == c.help.relay().code() && menu.screen().selected == 0,
+          "primero la amiga y después Carol, con sus códigos correctos");
+    menu.input(MenuInput::Down);
+    c.pause(help_text::kRemove);
+    t.run(2);
+    menu.input(MenuInput::Alt);
+    CHECK(t.until(3, [&] { return b.help.publicList().state() == ListState::kReady; }) &&
+          beacons.size() == 1 && menu.screen().selected == 0 && beacons.front().name == "Alice",
+          "al desaparecer la baliza seleccionada no queda un índice antiguo");
     b.cs.closeMenu();
     CHECK(answer(t, b, "Alice") && t.until(5, [&] { return b.all().size() == 1; }) &&
           t.until(3, [&] { return b.help.net().found()[0].beacon.door != 0; }) && t.travel() &&
@@ -476,6 +506,11 @@ int open(const std::string& dir) {
     CHECK(answer(t, a, "Bob") && t.until(5, [&] { return !a.help.relay().active(); }) && a.last() == help_text::kPublicGone && a.all().empty(), "Alice tampoco va con quien ha bloqueado: " + a.last());
     l = readPublic(t, a);
     CHECK(l.size() == 3 && l[1] == std::string(help_text::kUnblock) + ", 1", joined(l));
+    a.cs.menus().input(MenuInput::Alt);
+    a.cs.menus().input(MenuInput::Accept);
+    CHECK(a.help.blocked().size() == 1 && a.cs.menus().open(), "A durante el refresco no desbloquea jugadores");
+    CHECK(t.until(3, [&] { return a.help.publicList().state() == ListState::kReady; }),
+          "vuelve la lista con el bloqueo intacto");
     a.cs.menus().input(MenuInput::Down), a.cs.menus().input(MenuInput::Accept);
     CHECK(a.help.blocked().empty() && a.last() == help_text::kUnblocked && a.cs.menus().screen().lines.size() == 1, a.last());
     a.cs.closeMenu();

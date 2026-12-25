@@ -16,7 +16,7 @@ std::string publicList(uint32_t data) {
 }
 
 void PublicList::look(const std::string& list, const std::string& key) {
-    if (!available()) return;
+    if (!available() || state_ == State::kLooking) return;
     all_.clear();
     state_ = State::kLooking, since_ = -1;
     pipe_->open(server_ + "/public/" + list, "guest", key);

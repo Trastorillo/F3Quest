@@ -792,9 +792,11 @@ gafas, y los fps del anfitrión con el amigo delante.
 
 1. **Quien pide ayuda:** pausa > `SEND PUBLIC BEACON`. Avisa de que se verán su nombre, nivel y sitio, y de que quien venga puede ver su IP.
    En la pausa, al lado de `REMOVE HELP BEACON`, pone `PUBLIC`.
-2. **Quien quiere ayudar:** pausa > `PUBLIC BEACONS`. Sale una lista con el nombre y el nivel; debajo, el sitio de la elegida. Con A entra, igual
-   que si hubiera escrito el código: la baliza le sale en el mapa y viaja desde ahí. Se ven las 30 últimas, solo de quien tiene los mismos
-   datos del juego y el mismo protocolo, y sin nadie dentro.
+2. **Quien quiere ayudar** abre `PUBLIC BEACONS` desde la pausa. Aparecen el nombre, el nivel y el lugar de la baliza seleccionada.
+   Los amigos que se han guardado mutuamente salen primero con la marca `FRIEND`. Dentro de cada grupo se conserva el orden del servidor.
+   **Y** actualiza la lista sin salir, también si ha fallado la conexión. Mientras se busca, otra pulsación de Y no reinicia la solicitud.
+   **A** responde a la baliza seleccionada y permite viajar desde el mapa. **B** vuelve a la pausa.
+   Solo se muestran salas disponibles con los mismos datos del juego y protocolo.
 3. **Coger cosas, con permiso.** En la pausa del que ha pedido ayuda, `VISITOR CAN TAKE ITEMS` empieza en `NO`: el visitante no coge nada ni abre
    contenedores, aunque sí puede dejar cosas en el suelo. Si lo intenta, se avisa a los dos. El permiso es de ese visitante, no del siguiente.
 4. **Echar:** `BACK TO MY OWN BUSINESS`, como siempre. **Bloquear:** `BLOCK <nombre>` lo echa y no vuelve a entrar en las balizas públicas de
