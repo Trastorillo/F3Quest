@@ -33,6 +33,7 @@
     </queries>
 
     <application
+        android:name=".F3App"
         android:label="F3Quest"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/banner"

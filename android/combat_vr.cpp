@@ -317,7 +317,13 @@ void CombatVr::update(const CombatVrInput& in) {
 void CombatVr::setAmmoAlpha(float a) { d->ammoPanel.alpha = a; }
 
 void CombatVr::updateAmmo(const CombatVrInput& in) {
+    const bool was = d->ammoOn;
     d->ammoOn = false;
+    placeAmmo(in);
+    if (d->ammoOn != was) F3LOG_ONLY("balas junto al arma: %s", d->ammoOn ? d->ammoText.c_str() : "no se ven");
+}
+
+void CombatVr::placeAmmo(const CombatVrInput& in) {
     if (!in.ammo || !in.weaponShown || !in.body || !in.body->hasWeapon() || !d->ammoPanel.program || d->world->vatsMode() != 0) return;
     const std::string text = f3::ammoText(*d->world);
     if (text.empty()) return;

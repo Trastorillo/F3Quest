@@ -57,6 +57,11 @@ void upload(const f3::FaceRig& rig, const std::vector<GpuShape>& shapes, const f
 
 }  // namespace
 
+void faceAnimReset() {
+    lastScene = nullptr;
+    uploaded.clear();
+}
+
 void faceAnimFrame(const f3::CellScene& scene, const std::vector<std::vector<GpuShape>>& models, const float eye[3],
                    float dt) {
     f3::FaceAnimator& anim = f3::FaceAnimator::get();

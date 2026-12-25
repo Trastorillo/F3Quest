@@ -203,6 +203,7 @@ bool SpaceWarp::chain(Chain& c, int64_t format, XrSwapchainUsageFlags usage) {
 }
 
 bool SpaceWarp::init(XrInstance instance, XrSystemId system, XrSession session, const std::vector<int64_t>& formats, int width, int height) {
+    *this = SpaceWarp();  // Android puede abrir otra vez el juego en el mismo proceso: lo de la sesión anterior ya no vale
     session_ = session;
     sceneW_ = width, sceneH_ = height;
     XrSystemSpaceWarpPropertiesFB warp{XR_TYPE_SYSTEM_SPACE_WARP_PROPERTIES_FB};

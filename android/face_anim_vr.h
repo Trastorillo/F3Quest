@@ -9,5 +9,6 @@
 namespace f3 { struct CellScene; }
 
 // eye: dónde está el jugador (unidades del juego). Solo los personajes a menos de ~10 m, los más cercanos.
+void faceAnimReset();  // al cerrar: lo subido era de esta sesión
 void faceAnimFrame(const f3::CellScene& scene, const std::vector<std::vector<GpuShape>>& models, const float eye[3],
                    float dt);

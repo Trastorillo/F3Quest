@@ -3529,9 +3529,12 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     ci.body = app.body.get();
     ci.weaponWorld = app.weaponWorld;
     ci.weaponStill = app.bodyState.weaponStill;
-    const bool clear = !menuInFront(app) && !app.pip.open && !app.cine.on && !(app.game.world() && app.game.world()->conversationWith());
+    const bool talking = app.game.world() && app.game.world()->conversationWith();
+    const bool clear = !menuInFront(app) && !app.pip.open && !app.cine.on && !talking;
     ci.aimDot = app.options.laserDot && clear;
-    ci.ammo = clear;
+    // Con el Pip-Boy en el brazo, también: es donde se elige el arma
+    ci.ammo = clear || (app.pip.open && app.pip.showView && !app.game.menuOpen() && !app.raceMenu.isOpen() && !app.title.active() &&
+                        !app.loading.active() && !app.video.active() && !app.cine.on && !talking && !app.combat.vatsActive());
     bool menus = app.game.menuOpen() || app.raceMenu.isOpen() || pipboyCapturesInput(app.pip);
     ci.trigger = app.fireHeld && !menus ? 1.0f : 0.0f;
     ci.triggerBlocked = app.aimedDoor >= 0 || app.aimedUsable != 0;
@@ -4563,6 +4566,10 @@ void android_main(android_app* a) {
     f3a::shutdown();
     if (app.session) xrDestroySession(app.session);
     if (app.instance) xrDestroyInstance(app.instance);
+    faceAnimReset();
+    const EGLDisplay display = app.display;
+    const EGLContext context = app.context;
+    const EGLSurface surface = app.surface;
     // Al salir con la carga a medias (Update, en cuanto se ve el menú) la App se queda hasta que acaba. Aquí no se espera:
     // la pantalla siguiente ya está abierta, y su hilo sí nos espera a nosotros
     if (!app.loaders) owned.reset();
@@ -4570,6 +4577,12 @@ void android_main(android_app* a) {
         while (p->loaders) std::this_thread::sleep_for(std::chrono::milliseconds(50));
         delete p;
     }).detach();
+    // Con el contexto se va lo que quede en la gráfica: el proceso puede seguir (Data, Update, volver al menú)
+    if (context != EGL_NO_CONTEXT) {
+        eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (surface != EGL_NO_SURFACE) eglDestroySurface(display, surface);
+        eglDestroyContext(display, context);
+    }
     a->activity->vm->DetachCurrentThread();
     LOGI("aplicación: cerrada");
     f3::SessionLog::get().stop();

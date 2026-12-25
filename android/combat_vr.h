@@ -111,6 +111,7 @@ private:
     void drawModel(const void* gpuModel, const float worldToClip[16], const float model[16], const float tint[4]);
     void updateVatsScreen(const CombatVrInput& in);
     void updateAmmo(const CombatVrInput& in);
+    void placeAmmo(const CombatVrInput& in);
     void drawAmmo(const float worldToClip[16]);
     void drawVatsScreen(const float worldToClip[16]);
     void drawVatsPanel(const float worldToClip[16], const float eyeWorld[3]);
