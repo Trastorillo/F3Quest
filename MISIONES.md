@@ -177,6 +177,19 @@ Paquetes:
 | `SetScale` en personajes | Zeta, un encuentro al azar | Una criatura no crece |
 | `AddScriptPackage` al jugador | Abducción, paseo espacial y vagoneta de Zeta | El jugador no levita ni cae; la misión sigue |
 
+## Lo que dice el decomp de tres dudas (25-12-2026)
+
+Consultado, sin copiar nada. Todavía no se ha cambiado el motor.
+
+- **Trampas: sí las pisan todos.** `TESTrapListener::contactPointAddedCallback` da por bueno el contacto de cualquiera
+  que cumpla `IsActor()`, no solo del jugador. Aquí, `runTriggers` deja fuera a los personajes (`modelBox`).
+- **Cruzar una puerta la activa.** `HighProcess::FadeUpdate` desvanece al personaje y luego llama a `Activate` de la
+  puerta con él, así que corre el guion de la puerta. Aquí, no.
+- **Atajar por dentro de una casa: no sale de ese buscador.** `TeleportDoorSearch` mira si ya se está en la zona de
+  destino antes de probar puertas: con origen y destino en la misma, no cruza ninguna. No se ha encontrado quién lo llama,
+  así que no se descarta otro camino.
+- **`SetScale` sí vale en personajes**: entre 0,01 y 10, y rehace su cuerpo físico.
+
 ## Dudas y diferencias que no se han tocado
 
 No se dan por error: no se pueden confirmar, son grandes, o cambian la forma de jugar.
