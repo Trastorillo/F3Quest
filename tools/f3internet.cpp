@@ -4,10 +4,12 @@
 //   red internet publicas <Data>                balizas públicas: la lista, permiso para coger cosas, echar y bloquear
 //   red internet servidor <Data> <ws://...> [directo]  lo principal con uno de verdad (node servidor/local.mjs, o el de Cloudflare)
 //   red internet pausa <Data> <salida>          la pausa, sola y con un amigo, dibujada como en las gafas (<salida>_*.png)
+//   red internet lista <Data> <wss://...>       las balizas públicas que hay ahora mismo para esos datos (solo mirar)
 //   red internet coste <Data>                   lo que le cuesta al anfitrión tener a alguien de visita
 #include "coop_friends.h"
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 #include "fake_nat.h"
 #include "relay_pc.h"
@@ -746,6 +748,31 @@ int cost(const std::string& dir) {
     return 0;
 }
 
+int look(const std::string& dir, const std::string& server) {
+    EsmFile esm;
+    QuestDb db;
+    if (!openGame(dir, esm, db)) return 1;
+    auto fnv = [](uint32_t h, const std::string& s) {  // como dataPrint (main.cpp)
+        for (char c : s) h = (h ^ uint8_t(std::tolower(uint8_t(c)))) * 16777619u;
+        return h;
+    };
+    uint32_t data = fnv(2166136261u, std::to_string(esm.records().size()));
+    for (const std::string& p : esm.plugins()) data = fnv(data, p), std::printf("%s ", p.c_str());
+    std::random_device rd;
+    std::string key;
+    while (key.size() < 64) key += "0123456789abcdef"[rd() % 16];
+    f3net::PublicList l;
+    l.setup(makeWebPipe(), server);
+    l.look(f3net::publicList(data ? data : 1), key);
+    std::printf("\nlista %s\n", f3net::publicList(data ? data : 1).c_str());
+    const double t0 = seconds();
+    while (!l.update(seconds() - t0) && l.state() == f3net::PublicList::State::kLooking) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (l.state() != f3net::PublicList::State::kReady) return std::puts("el servidor no contesta"), 1;
+    std::printf("%zu balizas libres\n", l.all().size());
+    for (const auto& b : l.all()) std::printf("  %s, nivel %d, en %s\n", b.name.c_str(), b.level, b.place.c_str());
+    return 0;
+}
+
 }  // namespace
 
 int internetCommand(int argc, char** argv) {
@@ -755,6 +782,7 @@ int internetCommand(int argc, char** argv) {
     if (mode == "publicas" && argc > 4) return open(argv[4]);
     if (mode == "directo" && argc > 4) return straight(argv[4]);
     if (mode == "pausa" && argc > 5) return pauseShots(argv[4], argv[5]);
+    if (mode == "lista" && argc > 5) return look(argv[4], argv[5]);
     if (mode == "coste" && argc > 4) return cost(argv[4]);
     return 2;
 }
