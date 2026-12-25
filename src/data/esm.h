@@ -116,6 +116,7 @@ private:
         std::vector<std::string> masters;
         PluginStats stats;
     };
+    std::string editorId(const Record& r, std::vector<uint8_t>& scratch) const;
     bool parseRange(uint16_t file, size_t begin, size_t end, int32_t parent, std::string* error);
     const uint8_t* recordData(const Record& r) const { return &files_[r.file].data[r.fileOffset]; }
 

@@ -72,8 +72,8 @@ const uint16_t kDistBase[30] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97,
                                 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
 const uint8_t kDistExtra[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
 
-bool codes(BitReader& br, std::vector<uint8_t>& out, const Huffman& lit, const Huffman& dist) {
-    for (;;) {
+bool codes(BitReader& br, std::vector<uint8_t>& out, const Huffman& lit, const Huffman& dist, size_t enough) {
+    while (out.size() < enough) {
         int sym = decodeSym(br, lit);
         if (sym < 0) return false;
         if (sym < 256) {
@@ -92,6 +92,7 @@ bool codes(BitReader& br, std::vector<uint8_t>& out, const Huffman& lit, const H
             for (int i = 0; i < len; ++i) out.push_back(out[from + i]);
         }
     }
+    return true;
 }
 
 struct FixedTables {
@@ -109,12 +110,12 @@ struct FixedTables {
     }
 };
 
-bool fixedBlock(BitReader& br, std::vector<uint8_t>& out) {
+bool fixedBlock(BitReader& br, std::vector<uint8_t>& out, size_t enough) {
     static const FixedTables t;  // inicialización segura entre hilos
-    return codes(br, out, t.lit, t.dist);
+    return codes(br, out, t.lit, t.dist, enough);
 }
 
-bool dynamicBlock(BitReader& br, std::vector<uint8_t>& out) {
+bool dynamicBlock(BitReader& br, std::vector<uint8_t>& out, size_t enough) {
     static const uint8_t order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
     int nlen = br.bits(5) + 257;
     int ndist = br.bits(5) + 1;
@@ -152,17 +153,15 @@ bool dynamicBlock(BitReader& br, std::vector<uint8_t>& out) {
     if (e < 0 || (e > 0 && nlen - lit.count[0] != 1)) return false;
     e = buildHuffman(dist, lengths + nlen, ndist);
     if (e < 0 || (e > 0 && ndist - dist.count[0] != 1)) return false;
-    return codes(br, out, lit, dist);
+    return codes(br, out, lit, dist, enough);
 }
 
-}  // namespace
-
-bool zlibInflate(const uint8_t* src, size_t srcLen, std::vector<uint8_t>& out, size_t expected) {
+// enough: con esos bytes basta, y se para ahí
+bool inflateUntil(const uint8_t* src, size_t srcLen, std::vector<uint8_t>& out, size_t enough) {
     out.clear();
     if (srcLen < 2) return false;
     if ((src[0] & 0x0F) != 8 || ((src[0] << 8) | src[1]) % 31 != 0) return false;
     if (src[1] & 0x20) return false;  // diccionario predefinido: no se usa
-    if (expected) out.reserve(expected);
     BitReader br{src + 2, srcLen - 2};
     int last;
     do {
@@ -180,14 +179,25 @@ bool zlibInflate(const uint8_t* src, size_t srcLen, std::vector<uint8_t>& out, s
             out.insert(out.end(), br.p + br.pos, br.p + br.pos + len);
             br.pos += len;
         } else if (type == 1) {
-            if (!fixedBlock(br, out)) return false;
+            if (!fixedBlock(br, out, enough)) return false;
         } else if (type == 2) {
-            if (!dynamicBlock(br, out)) return false;
+            if (!dynamicBlock(br, out, enough)) return false;
         } else {
             return false;
         }
-    } while (!last);
-    return expected == 0 || out.size() == expected;
+    } while (!last && out.size() < enough);
+    return true;
+}
+
+}  // namespace
+
+bool zlibInflate(const uint8_t* src, size_t srcLen, std::vector<uint8_t>& out, size_t expected) {
+    if (expected) out.reserve(expected);
+    return inflateUntil(src, srcLen, out, SIZE_MAX) && (expected == 0 || out.size() == expected);
+}
+
+bool zlibInflateHead(const uint8_t* src, size_t srcLen, std::vector<uint8_t>& out, size_t enough) {
+    return inflateUntil(src, srcLen, out, enough);
 }
 
 }  // namespace f3

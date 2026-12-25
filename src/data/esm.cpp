@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <unordered_set>
 
 #include "inflate.h"
@@ -355,9 +356,12 @@ const Record* EsmFile::byFormId(uint32_t id) const {
 }
 
 const Record* EsmFile::byEditorId(const std::string& edid) const {
-    if (!edidIndexed_) {
+    // Lo pueden pedir a la vez el hilo de carga y el de dibujo: lo hace el primero, y el otro espera
+    static std::mutex making;
+    if (std::unique_lock<std::mutex> lock(making); !edidIndexed_) {
+        std::vector<uint8_t> scratch;
         for (size_t i = 0; i < records_.size(); ++i) {
-            std::string e = editorId(records_[i]);
+            std::string e = editorId(records_[i], scratch);
             if (!e.empty()) byEdid_.emplace(lower(e), i);
         }
         edidIndexed_ = true;
@@ -396,21 +400,30 @@ bool EsmFile::subRecords(const Record& r, std::vector<SubRecord>& out, std::vect
 }
 
 std::string EsmFile::editorId(const Record& r) const {
-    // EDID casi siempre es el primer subregistro: se lee sin descomprimir si se puede.
-    if (!r.compressed()) {
-        const uint8_t* p = recordData(r) + kHeader;
-        if (r.dataSize >= 6 && rd32(p) == fourcc("EDID")) {
-            uint16_t sz = rd16(p + 4);
-            if (6u + sz <= r.dataSize && sz > 0) return std::string(reinterpret_cast<const char*>(p + 6), strnlen(reinterpret_cast<const char*>(p + 6), sz));
-        }
-        return {};
-    }
-    std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
-    if (!subRecords(r, subs, scratch)) return {};
-    for (const SubRecord& s : subs)
-        if (s.type == fourcc("EDID")) return std::string(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
-    return {};
+    return editorId(r, scratch);
+}
+
+std::string EsmFile::editorId(const Record& r, std::vector<uint8_t>& scratch) const {
+    // EDID, si lo hay, es el primer subregistro: de los comprimidos basta con el principio (los terrenos y las mallas de
+    // navegación son grandes, y descomprimirlos enteros eran segundos)
+    const uint8_t* p = recordData(r) + kHeader;
+    size_t size = r.dataSize;
+    if (r.compressed()) {
+        if (size < 4) return {};
+        const uint8_t* packed = p + 4;
+        const size_t packedSize = size - 4;
+        if (!zlibInflateHead(packed, packedSize, scratch, 6)) return {};
+        if (scratch.size() >= 6 && rd32(scratch.data()) == fourcc("EDID") &&
+            !zlibInflateHead(packed, packedSize, scratch, 6u + rd16(scratch.data() + 4)))
+            return {};
+        p = scratch.data(), size = scratch.size();
+    }
+    if (size < 6 || rd32(p) != fourcc("EDID")) return {};
+    const size_t sz = rd16(p + 4);
+    if (6 + sz > size) return {};
+    const char* text = reinterpret_cast<const char*>(p + 6);
+    return std::string(text, strnlen(text, sz));
 }
 
 std::vector<const Record*> EsmFile::cellChildren(const Record& cell) const {

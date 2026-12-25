@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "data/bsa.h"
@@ -228,6 +229,36 @@ int main(int argc, char** argv) {
             return bad ? 1 : 0;
         }
         return 0;
+    }
+
+    // Los nombres (EDID) que salen leyendo solo el principio de cada registro, contra los de descomprimirlo entero; y el
+    // índice, pedido desde dos hilos a la vez como en las gafas (la carga y el menú)
+    if (cmd == "nombres") {
+        EsmFile esm;
+        if (!loadGame(esm, argv[2], &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        const double before = secs();
+        const Record *a = nullptr, *b = nullptr;
+        std::thread other([&] { a = esm.byEditorId("Vault101a"); });
+        b = esm.byEditorId("MegatonWorld");
+        other.join();
+        const double took = secs() - before;
+        size_t named = 0, bad = !a + !b;
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        for (const Record& r : esm.records()) {
+            std::string want;
+            if (esm.subRecords(r, subs, scratch))
+                for (const SubRecord& s : subs)
+                    if (s.type == fourcc("EDID")) {
+                        want.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+                        break;
+                    }
+            const std::string got = esm.editorId(r);
+            named += !got.empty();
+            if (got != want && ++bad < 10) std::printf("MAL %08X: «%s» y es «%s»\n", r.formId, got.c_str(), want.c_str());
+        }
+        std::printf("%zu registros, %zu con nombre, %zu mal; el índice, en %.2f s\n", esm.records().size(), named, bad, took);
+        return bad ? 1 : 0;
     }
 
     if (cmd == "esm" || cmd == "cells") {

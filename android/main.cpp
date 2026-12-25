@@ -394,6 +394,7 @@ struct App {
     // Datos del juego: se abren una vez y se reutilizan al cambiar de celda (solo los toca el hilo de carga)
     std::shared_ptr<f3::EsmFile> esm;
     std::shared_ptr<f3::GameData> gameData;
+    std::atomic<int> loaders{0};  // hilos de carga que aún usan esto (loadCellAsync)
     std::atomic<bool> loadDone{false};
     size_t uploadedTextures = 0, uploadedModels = 0;
     bool ready = false;
@@ -713,7 +714,12 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
     }
     std::shared_ptr<f3::EsmFile> esm = app.esm;
     std::shared_ptr<f3::GameData> gd = app.gameData;
+    ++app.loaders;
     std::thread([&app, out = std::move(out), cell, plugins, esm, gd]() mutable {
+        struct Leaving {
+            std::atomic<int>& n;
+            ~Leaving() { --n; }  // lo último: después, la App puede dejar de existir
+        } leaving{app.loaders};
         std::string err;
         if (!esm) {
             // Se lee directamente del descriptor que da el selector de Android: reabrirlo por ruta
@@ -759,6 +765,7 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
                 if (!out->error.empty()) closeAll(i + 1);
             }
             if (out->error.empty()) {
+                esm->byEditorId("");  // el índice de nombres, aquí: si no, lo hacía el menú al primer clic, y se paraba
                 app.esm = esm;
                 app.gameData = gd;
             }
@@ -4508,7 +4515,8 @@ void onCmd(android_app* a, int32_t cmd) {
 void android_main(android_app* a) {
     if (const char* ext = a->activity->externalDataPath)
         f3::SessionLog::get().start(ext, "F3Quest " F3_VERSION ", commit " F3_COMMIT);
-    App app;
+    auto owned = std::make_unique<App>();
+    App& app = *owned;
     app.android = a;
     a->userData = &app;
     a->onAppCmd = onCmd;
@@ -4548,11 +4556,20 @@ void android_main(android_app* a) {
         if (app.running) renderFrame(app);
     }
 
+    a->onAppCmd = nullptr;
     app.coop.close();
     app.help.close();
+    app.help.online(nullptr, "");  // suelta lo que tiene de Java, con el hilo aún unido a él
     f3a::shutdown();
     if (app.session) xrDestroySession(app.session);
     if (app.instance) xrDestroyInstance(app.instance);
+    // Al salir con la carga a medias (Update, en cuanto se ve el menú) la App se queda hasta que acaba. Aquí no se espera:
+    // la pantalla siguiente ya está abierta, y su hilo sí nos espera a nosotros
+    if (!app.loaders) owned.reset();
+    else std::thread([p = owned.release()] {
+        while (p->loaders) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        delete p;
+    }).detach();
     a->activity->vm->DetachCurrentThread();
     LOGI("aplicación: cerrada");
     f3::SessionLog::get().stop();
