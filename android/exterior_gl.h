@@ -154,11 +154,14 @@ public:
     static constexpr float kPointerRange = 6000.0f;  // ~85 m
 
     std::string stats() const;  // para el registro
+    // Lo más que miden las texturas de los objetos (GameOptions::objectTextureSize). Antes de start()
+    void setObjectTextureSize(int size) { objectTexSize_ = size; }
 
     // formID del registro CELL de la celda (x, y) del mundo cargado (0 si aún no está o no existe). Para el sonido.
     uint32_t cellFormId(int x, int y) const;
 
 private:
+    int objectTexSize_ = 512;
     struct Shape {
         GLuint vao = 0, vbo = 0, ibo = 0;
         GLsizei count = 0;

@@ -94,6 +94,11 @@ int main(int argc, char** argv) {
               height.subtitleY() == -0.38f && low < height.subtitleY(), "alturas Low, Lower y Original");
         resetOptions(height, display);
         check(height.subtitleY() == low, "se recupera la altura de fábrica");
+        check(height.objectTextureSize() == 512 && height.anisotropy() == 4, "de fábrica, texturas normales");
+        for (int i = 0; i < int(menu.size()); ++i) if (menu[size_t(i)].label == "Textures (restart)") changeOption(height, display, i, 1);
+        GameOptions high;
+        check(height.objectTextureSize() == 1024 && height.anisotropy() == 8 && height.save(file) && high.load(file) && high.textures == 1,
+              "Textures High: se elige y se guarda");
         int rows = 0;
         for (int p = 0; p < int(OptionsPage::kCount); ++p)
             for (size_t r = 0; r < optionRows(o, OptionsPage(p)).size(); ++r, ++rows) {

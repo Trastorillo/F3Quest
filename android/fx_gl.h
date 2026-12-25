@@ -154,7 +154,8 @@ private:
     bool changed_ = true;
 };
 // Filtrado anisótropo de la textura puesta en GL_TEXTURE_2D: el suelo y las paredes vistos de lado no se emborronan a
-// pocos metros. 4 es el tope que se pide: más, en las gafas, cuesta y casi no se nota. Devuelve el nivel (1: sin él)
+// pocos metros. El tope, el de los ajustes (GameOptions::anisotropy), puesto antes de la primera textura. Devuelve el nivel (1: sin él)
+inline float topSharpness = 4;
 inline float sharpen() {
     constexpr GLenum kMaxAnisotropy = 0x84FE, kTopAnisotropy = 0x84FF;  // GL_EXT_texture_filter_anisotropic
     static const float level = [] {
@@ -165,7 +166,7 @@ inline float sharpen() {
             if (!e || std::strcmp(e, "GL_EXT_texture_filter_anisotropic")) continue;
             GLfloat top = 1;
             glGetFloatv(kTopAnisotropy, &top);
-            return std::min(4.0f, top);
+            return std::min(topSharpness, top);
         }
         return 1.0f;
     }();

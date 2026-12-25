@@ -4,6 +4,8 @@
 //   f3info efectos <Data> nif <ruta>...   lo que se ha leído de un modelo
 //   f3info efectos <Data> orientacion    el polvo corre a lo largo de su lámina y las llamas quedan de pie, desde varios sitios
 //   f3info efectos <Data> brillos        luz propia de las formas: con mapa de brillo y sin él
+//   f3info efectos <Data> texturas <mundo> <x> <y>...  lo que ocupan en la GPU las de los objetos de fuera, normales y altas, y lo
+//       que hay que pintar, con 2 y con 3 celdas alrededor
 //   f3info efectos <Data> memoria <celda>...  lo que ocupan en la GPU las texturas de una celda interior y sus mapas de brillo
 //   f3info efectos <Data> inventario     tipos de bloque de efectos: en cuántos nif salen, en todo el juego y en Megatón
 #include <algorithm>
@@ -26,6 +28,7 @@
 #include "data/nif_fx.h"
 #include "world/cell.h"
 #include "world/exterior.h"
+#include "world/game_options.h"
 #include "world/fx.h"
 #include "world/fx_burst.h"
 
@@ -581,6 +584,45 @@ int efectosCommand(int argc, char** argv) {
             }
             std::printf("%s: %zu texturas, %.0f MB; %d mapas de brillo, %.0f MB; los usan %zu de %zu formas\n", argv[i], sc.textures.size(), all, n, extra, lit, shapes);
         }
+        return 0;
+    }
+    if (what == "texturas" && argc > 6) {
+        EsmFile esm;
+        GameData gd;
+        if (!openAll(argv[2], esm, gd)) return 1;
+        Worldspace ws;
+        std::string err;
+        if (!ws.open(esm, argv[4], &err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+        for (int i = 5; i + 1 < argc; i += 2)
+            for (int radius : {2, 3}) {
+                CellScene sc;
+                const int cx = std::atoi(argv[i]), cy = std::atoi(argv[i + 1]);
+                for (int y = cy - radius; y <= cy + radius; ++y)
+                    for (int x = cx - radius; x <= cx + radius; ++x)
+                        if (const auto* c = ws.cell(x, y)) addReferences(esm, gd, c->refs, sc);
+                double mb[2] = {0, 0}, triangles = 0;
+                size_t bigger = 0, shapes = 0;
+                std::vector<uint8_t> buf;
+                for (const std::string& t : sc.textures) {
+                    if (!gd.read(t, buf)) continue;
+                    size_t bytes[2] = {0, 0};
+                    for (int k = 0; k < 2; ++k) {
+                        Image im;
+                        GameOptions o;
+                        o.textures = k;
+                        const int size = o.objectTextureSize();
+                        if (ddsBlocks(buf.data(), buf.size(), im, size)) bytes[k] = im.blocks.size();
+                        else if (decodeDds(buf.data(), buf.size(), im, size)) bytes[k] = im.rgba.size() * 4 / 3;
+                        mb[k] += double(bytes[k]) / 1048576;
+                    }
+                    bigger += bytes[1] > bytes[0];
+                }
+                for (const Placement& p : sc.placements)
+                    if (!p.hidden && p.model >= 0)
+                        for (const NifShape& s : sc.models[size_t(p.model)].shapes) ++shapes, triangles += double(s.indices.size() / 3);
+                std::printf("%s %d,%d, %d celdas alrededor: %zu texturas, normales %.0f MB, altas %.0f MB (cambian %zu); %zu colocadas, %zu formas, %.0f mil triángulos\n",
+                            argv[4], cx, cy, radius, sc.textures.size(), mb[0], mb[1], bigger, sc.placements.size(), shapes, triangles / 1000);
+            }
         return 0;
     }
     if (what == "viento") return windCheck(argv[2]);

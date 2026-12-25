@@ -66,6 +66,11 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
 - Memoria: si la GPU tiene S3TC sRGB (las Quest 3 sí), las texturas DXT se suben tal cual con sus mips (4 a 8
   veces menos que RGBA); si no, se descomprimen. El LOD de terreno usa texturas de 256 (512 los bloques de 4
   celdas). Cada ~11 s el registro dice los MB de texturas y la memoria del proceso.
+- Texturas altas (1.4, `Settings > Display > Textures (restart)`, de fábrica Normal): las de los objetos de fuera llegan a 1024 en
+  vez de a 512, y el filtrado de lado sube de 4x a 8x en todo. En la gráfica de las Quest 3, con tres lecturas por píxel a pantalla
+  entera, de 0,85 a 1,19 ms por ojo; subir una DXT5 de 1024 tarda 1,4 ms (0,4 la de 512). `f3info efectos <Data> texturas
+  <mundo> <x> <y>` calcula la memoria: unas 2,3 veces más alrededor de Megatón. Con 3 celdas en vez de 2 habría un 80 % más de
+  triángulos, así que la distancia no se toca.
 - `android/main.cpp` solo llama a `ExteriorView`: al cruzar una puerta que da al exterior, al volver a un
   interior y al arrancar con una celda de inicio `@Mundo x y`.
 - Puertas (`useDoor` y `useExteriorDoor` en `main.cpp`): la XTEL de la puerta da la referencia del otro lado; si

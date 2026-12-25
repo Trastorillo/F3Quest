@@ -41,6 +41,7 @@ const std::vector<Option>& options(OptionsPage p) {
         {bar("Brightness", &G::brightness), bar("HUD Opacity", &G::hudOpacity), list("HUD Color", &G::hudColor, kColorNames),
          list("Pip-Boy Color", &G::pipColor, kColorNames), flag("Dialogue Subtitles", &G::dialogueSubs),
          flag("General Subtitles", &G::generalSubs), list("Subtitle Height", &G::subtitleHeight, {"Original", "Low", "Lower"}),
+         list("Textures (restart)", &G::textures, {"Normal", "High"}),
          list("Mode (restart)", &G::renderMode, {"Custom", "Performance", "Performance 2"}),
          flag("SpaceWarp", &G::spaceWarp, "Off", "On"),
          list("Antialiasing", &G::antialias, {"Off", "2x", "4x"}), flag("Dynamic Resolution", &G::dynamicResolution, "Off", "On")},
@@ -75,7 +76,7 @@ const std::vector<Named>& saved() {
         s("fDefaultVoiceVolume", G::kVoice), s("fDefaultEffectsVolume", G::kEffects), s("fDefaultRadioVolume", G::kRadio),
         f("giro", &G::turnSpeed), n("vatsModo", &G::vatsMode, 1), n("vatsTamano", &G::vatsSize, 2),
         n("vatsDistancia", &G::vatsDistance, 2), b("puntoRojo", &G::laserDot), b("spaceWarp", &G::spaceWarp),
-        n("modoRender", &G::renderMode, G::BothEyes), n("suavizado", &G::antialias, 2), b("resolucionVariable", &G::dynamicResolution),
+        n("texturas", &G::textures, 1), n("modoRender", &G::renderMode, G::BothEyes), n("suavizado", &G::antialias, 2), b("resolucionVariable", &G::dynamicResolution),
         n("camaraBala", &G::bulletCamera, 2)};
     return kSaved;
 }

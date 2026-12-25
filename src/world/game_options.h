@@ -24,6 +24,10 @@ struct GameOptions {
     int bulletCamera = 0;                     // cámara que sigue la bala: nunca, el tiro que mata o todos
     float vatsScale() const { return vatsSize == 0 ? 0.8f : vatsSize == 1 ? 1.0f : 1.2f; }
     float vatsMetres() const { return vatsDistance == 0 ? 0.9f : vatsDistance == 1 ? 1.2f : 1.6f; }
+    // Texturas: 0 normales; 1 altas, las del exterior a su tamaño (hasta 1024) y con más filtrado de lado. Se aplica al arrancar
+    int textures = 0;
+    int objectTextureSize() const { return textures ? 1024 : 512; }
+    float anisotropy() const { return textures ? 8.0f : 4.0f; }
     enum { Custom = 0, Performance = 1, BothEyes = 2 };  // BothEyes: como Performance, con los dos ojos de una vez
     int renderMode = Performance;  // se aplica al arrancar, antes de compilar los shaders
     bool spaceWarp = false;                   // SpaceWarp: se pinta uno de cada dos fotogramas (android/space_warp.h)

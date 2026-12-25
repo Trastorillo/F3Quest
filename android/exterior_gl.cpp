@@ -30,7 +30,6 @@ namespace {
 
 // Tamaño máximo al decodificar: el suelo se ve de cerca; los objetos, a menos resolución para ahorrar memoria
 constexpr int kTerrainTexSize = 1024;
-constexpr int kObjectTexSize = 512;
 // Lo que se sube a la GPU por fotograma, para no dar tirones
 // Reloj monotónico en ms (para medir y para el presupuesto de subidas)
 double nowMs() {
@@ -687,7 +686,7 @@ void ExteriorView::prepare(f3::ExteriorCell& c) {
         bool terrain = std::find(c.terrain.textures.begin(), c.terrain.textures.end(), paths[i]) != c.terrain.textures.end();
         // LOD: desde lejos no se nota el detalle. Terreno lejano a 256 (512 los bloques de 4 celdas, los más
         // cercanos); el atlas de edificios, compartido por todos los bloques, a 1024.
-        int maxSize = terrain ? kTerrainTexSize : kObjectTexSize;
+        int maxSize = terrain ? kTerrainTexSize : objectTexSize_;
         if (c.kind == f3::ExteriorKind::LodTerrain) maxSize = c.lodLevel <= 4 ? 512 : 256;
         else if (c.kind == f3::ExteriorKind::LodObjects) maxSize = 1024;
         if (data_->read(paths[i], buf)) {

@@ -1466,6 +1466,10 @@ bool initXr(App& app) {
         const bool disabled = flag("sin_multivista");
         using G = f3::GameOptions;
         if (app.options.load(optionsPath(app))) LOGI("ajustes: leídos");
+        fxgl::topSharpness = app.options.anisotropy();
+        app.exterior.setObjectTextureSize(app.options.objectTextureSize());
+        LOGI("texturas: %s, objetos hasta %d y filtrado %.0fx", app.options.textures ? "altas" : "normales", app.options.objectTextureSize(),
+             double(app.options.anisotropy()));
         app.activeRenderMode = disabled ? G::Custom : app.options.renderMode;
         stereo.init(!disabled && app.activeRenderMode != G::Performance, sc.images[0].image, sc.width, sc.height);
         if (app.activeRenderMode == G::BothEyes && !stereo.enableMultiviewDepth(sc.images[0].image, sc.width, sc.height)) {
