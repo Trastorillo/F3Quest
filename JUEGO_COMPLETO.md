@@ -144,6 +144,12 @@ En multivista, cada programa de vértices usa `Stereo::vs()`, `TO_EYE` y, si nec
 - **Performance 2** (1.3) es Performance con los dos ojos de una vez: multivista, MSAA 2x implícito
   y `android/multiview_depth.h`. Si las gafas no pueden, se queda en Performance.
 
+Puntos claros en los contornos (visto en Springvale con Performance 2): el controlador partía el dibujo en dos al llenarse su
+memoria de órdenes, y con MSAA implícito eso mezcla el objeto con el color de borrado. Lo llenaban los 192 vectores de huesos,
+que se copiaban en cada pieza aunque no fuera un personaje. Ahora van en un búfer aparte (`android/bones_gl.h`): en la prueba se
+partía desde unas 3500 piezas y ya no lo hace ni con 16000. No volver a meter bloques grandes entre los uniformes de lo que se
+pinta muchas veces, ni consultas, `glFlush` o vallas a mitad del dibujo. El registro dice el máximo de piezas por ojo.
+
 La primera versión de esto (la prueba 5) dio imagen doble en movimiento pese a pasar la prueba de profundidad. Esa prueba
 pintaba una superficie lisa y no tenía bordes. Medido en las Quest 3: al copiar la profundidad se leía una sola muestra por
 píxel, y en los bordes salía el color mezclado con la distancia del fondo, así que SpaceWarp lo movía mal. `gl_SampleID` no
@@ -154,12 +160,6 @@ con el color del cielo, que se suma a la distancia, el giro y sobre todo el HUD 
 las Quest 3 el 25-12-2026: ya no se ve doble. Delante de Megatón, frente a Performance: CPU de unos 16 a unos 11 ms y GPU de unos
 18 a unos 21 ms, a 36 fotogramas en los dos. Sin medir en las zonas donde la CPU no llega. Después se pasó la copia
 de RG32F a RG16F: en la prueba de carga baja de 2,0 a 1,1 ms (falta medirlo en el juego). El archivo
-Puntos claros en los contornos (visto en Springvale con Performance 2): el controlador partía el dibujo en dos al llenarse su
-memoria de órdenes, y con MSAA implícito eso mezcla el objeto con el color de borrado. Lo llenaban los 192 vectores de huesos,
-que se copiaban en cada pieza aunque no fuera un personaje. Ahora van en un búfer aparte (`android/bones_gl.h`): en la prueba se
-partía desde unas 3500 piezas y ya no lo hace ni con 16000. No volver a meter bloques grandes entre los uniformes de lo que se
-pinta muchas veces, ni consultas, `glFlush` o vallas a mitad del dibujo. El registro dice el máximo de piezas por ojo.
-
 `sin_multivista` en `Android/data/io.f3quest/files` fuerza la compatibilidad por ojo sin MSAA.
 En PC se comprueba con `f3info ojos x` y `f3info ajustes <carpeta vacía>`. En Quest se usan las pruebas EGL
 `tools/f3depth_quest.cpp` y `tools/f3multiview_quest.cpp`. La primera espera 64 y 191 de profundidad; la segunda, de 64 a 72 y de 191 a 199. Las dos, 255 y 255
