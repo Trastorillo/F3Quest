@@ -16,6 +16,7 @@ namespace {
 constexpr int kBones = 192;               // filas de uBones, como en los programas de personajes
 constexpr double kJumpMetres = 1.0;       // de un fotograma a otro, más que esto es un salto de sitio
 constexpr double kJumpCos = 0.985;        // y más de 10 grados, un giro a golpes
+constexpr float kWiden = 0.75f;          // lo que se ensanchan las manos, en puntos de la imagen de movimiento
 constexpr float kNewPlace = 150;          // unidades del juego: un objeto que aparece en otro sitio no ha ido hasta allí
 
 // Lo quieto: del punto de la pantalla y su profundidad, dónde estaba en el fotograma anterior
@@ -54,6 +55,7 @@ layout(location=5) in vec4 aWeight;
 layout(std140) uniform Bones { vec4 uBones[192]; vec4 uOld[192]; };
 uniform mat4 uNow, uBefore;
 uniform int uSkinned, uUv, uFlat;
+uniform vec2 uShift;  // para ensanchar el borde: se pinta corrido, con el movimiento de siempre
 out vec4 vNow, vBefore;
 out vec2 vUv;
 void main() {
@@ -72,7 +74,7 @@ void main() {
     }
     vNow = uNow * a;
     vBefore = uBefore * b;
-    gl_Position = vNow;
+    gl_Position = vec4(vNow.xy + uShift * vNow.w, vNow.zw);
 })";
 const char* kMoveFs = R"(#version 300 es
 precision highp float;
@@ -80,9 +82,16 @@ in vec4 vNow, vBefore;
 in vec2 vUv;
 uniform sampler2D uTex;
 uniform float uAlpha;
+uniform int uSpread;  // 1: un rótulo. Vale si hay letra en este punto o en los de al lado: las rayas finas caen entre dos centros
 out vec4 oMotion;
 void main() {
-    if (uAlpha >= 0.0 && texture(uTex, vUv).a < uAlpha) discard;
+    if (uSpread == 1) {
+        vec2 dx = dFdx(vUv) * 0.5, dy = dFdy(vUv) * 0.5;
+        float a = 0.0;
+        for (int y = -2; y <= 2; ++y)
+            for (int x = -2; x <= 2; ++x) a = max(a, textureLod(uTex, vUv + dx * float(x) + dy * float(y), 0.0).a);
+        if (a < uAlpha) discard;
+    } else if (uAlpha >= 0.0 && texture(uTex, vUv).a < uAlpha) discard;
     oMotion = vec4(vBefore.w > 0.0 ? vNow.xyz / vNow.w - vBefore.xyz / vBefore.w : vec3(0.0), 1.0);
 })";
 
@@ -234,6 +243,7 @@ bool SpaceWarp::init(XrInstance instance, XrSystemId system, XrSession session, 
     uNow_ = glGetUniformLocation(moveProg_, "uNow"), uBefore_ = glGetUniformLocation(moveProg_, "uBefore");
     uSkinned_ = glGetUniformLocation(moveProg_, "uSkinned"), uUv_ = glGetUniformLocation(moveProg_, "uUv");
     uAlpha_ = glGetUniformLocation(moveProg_, "uAlpha"), uFlat_ = glGetUniformLocation(moveProg_, "uFlat");
+    uShift_ = glGetUniformLocation(moveProg_, "uShift"), uSpread_ = glGetUniformLocation(moveProg_, "uSpread");
     glUniformBlockBinding(moveProg_, glGetUniformBlockIndex(moveProg_, "Bones"), 1);  // el 0 es de stereo.h
     glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &align_);
     glGenFramebuffers(1, &fbo_);
@@ -300,7 +310,7 @@ const float* SpaceWarp::moved(uint64_t key, const float model[16]) {
 }
 
 void SpaceWarp::addWorld(uint64_t key, GLuint vao, GLsizei count, const float model[16], const std::vector<float>* bones, bool doubleSided,
-                         const float* was, GLuint tex, float alphaRef) {
+                         const float* was, GLuint tex, float alphaRef, bool wide) {
     if (!recording()) return;
     Item& r = items_[key];
     if (r.frame != frame_) {  // el segundo ojo pinta lo mismo
@@ -318,7 +328,7 @@ void SpaceWarp::addWorld(uint64_t key, GLuint vao, GLsizei count, const float mo
     }
     Draw d;
     d.item = &r;
-    d.vao = vao, d.count = count, d.doubleSided = doubleSided, d.tex = tex, d.alphaRef = tex ? alphaRef : -1;
+    d.vao = vao, d.count = count, d.doubleSided = doubleSided, d.wide = wide, d.tex = tex, d.alphaRef = tex ? alphaRef : -1;
     draws_.push_back(d);
 }
 
@@ -409,13 +419,19 @@ void SpaceWarp::moving(const Eye& e, int eye) {
         glUniform1i(uUv_, d.uv);
         glUniform1i(uFlat_, d.uv == int(Uv::kPosZw) ? 1 : 0);
         glUniform1f(uAlpha_, d.alphaRef);
+        glUniform1i(uSpread_, d.label ? 1 : 0);
         glBindTexture(GL_TEXTURE_2D, d.tex);
         glDepthFunc(d.item ? GL_LEQUAL : GL_ALWAYS);
         if (d.doubleSided) glDisable(GL_CULL_FACE);
         else glEnable(GL_CULL_FACE);
         glBindVertexArray(d.vao);
-        if (d.item) glDrawElements(GL_TRIANGLES, d.count, GL_UNSIGNED_SHORT, nullptr);
-        else glDrawArrays(GL_TRIANGLES, 0, d.count);
+        // Lo ensanchado, corrido hacia las cuatro esquinas y al final en su sitio
+        for (int i = d.wide ? 0 : 4; i < 5; ++i) {
+            const float s = i < 4 ? kWiden * 2 : 0;  // la pantalla mide 2 de lado
+            glUniform2f(uShift_, (i & 1 ? s : -s) / float(width_), (i & 2 ? s : -s) / float(height_));
+            if (d.item) glDrawElements(GL_TRIANGLES, d.count, GL_UNSIGNED_SHORT, nullptr);
+            else glDrawArrays(GL_TRIANGLES, 0, d.count);
+        }
     }
     glDisable(GL_POLYGON_OFFSET_FILL);
     glBindBuffer(GL_UNIFORM_BUFFER, 0);

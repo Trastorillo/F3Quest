@@ -50,10 +50,11 @@ public:
     // apuntarlo); si no, nullptr
     const float* moved(uint64_t key, const float model[16]);
     // Una forma en el mundo del juego. bones: su paleta (3 filas de 4 por hueso), o nullptr. was: lo que ha dicho moved.
-    // alphaRef >= 0: recorta con tex
+    // alphaRef >= 0: recorta con tex. wide: con el borde ensanchado (las manos), porque al andar van muy distintas del fondo y el
+    // trozo de borde que no llega al centro de un punto de esta imagen, cuatro veces más pequeña, se iría con él
     void addWorld(uint64_t key, GLuint vao, GLsizei count, const float model[16], const std::vector<float>* bones, bool doubleSided,
-                  const float* was = nullptr, GLuint tex = 0, float alphaRef = -1);
-    // Un rótulo pintado encima de todo, con su matriz hasta el recorte
+                  const float* was = nullptr, GLuint tex = 0, float alphaRef = -1, bool wide = false);
+    // Un rótulo pintado encima de todo, con su matriz hasta el recorte. También ensanchado
     enum class Uv { kAttribute1 = 1, kAttribute2 = 2, kPosZw = 3 };
     void addLabel(uint64_t key, GLuint vao, GLsizei count, const float mvp[16], GLuint tex, Uv uv);
 
@@ -88,7 +89,7 @@ private:
         const Label* label = nullptr;
         GLuint vao = 0, tex = 0;
         GLsizei count = 0;
-        bool doubleSided = false;
+        bool doubleSided = false, wide = false;
         float alphaRef = -1;
         int uv = 2;
     };
@@ -114,7 +115,7 @@ private:
     std::vector<Draw> draws_;
     std::vector<float> bones_;
     GLuint fbo_ = 0, empty_ = 0, ubo_ = 0, stillProg_ = 0, moveProg_ = 0;
-    GLint uBack_ = -1, uSize_ = -1, uFrom_ = -1, uNow_ = -1, uBefore_ = -1, uSkinned_ = -1, uUv_ = -1, uAlpha_ = -1, uFlat_ = -1, uPair_ = -1;
+    GLint uBack_ = -1, uSize_ = -1, uFrom_ = -1, uNow_ = -1, uBefore_ = -1, uSkinned_ = -1, uUv_ = -1, uAlpha_ = -1, uFlat_ = -1, uPair_ = -1, uShift_ = -1, uSpread_ = -1;
     GLint align_ = 256;
     XrCompositionLayerSpaceWarpInfoFB info_[2];
 };

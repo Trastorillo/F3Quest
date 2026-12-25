@@ -3140,7 +3140,7 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
             glUniform1i(app.uSkinned, 1);
             f3x::BoneBuffer::get().set(rows);
             GLuint tex = g.texture >= 0 ? app.bodyTextures[size_t(g.texture)] : 0;
-            if (pass == 0) warp.addWorld(f3x::warpKey(&palette, 0, g.shape), g.vao, g.count, id.m, &rows, g.doubleSided, nullptr, tex, g.alphaRef);
+            if (pass == 0) warp.addWorld(f3x::warpKey(&palette, 0, g.shape), g.vao, g.count, id.m, &rows, g.doubleSided, nullptr, tex, g.alphaRef, !other);
             glUniform1i(app.uHasTex, tex ? 1 : 0);
             glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
             glUniform1f(app.uAlphaRef, g.alphaRef);
@@ -3165,7 +3165,7 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
             for (const GpuShape& g : app.weaponShapes) {
                 if (g.blend != (pass == 1)) continue;
                 GLuint tex = g.texture >= 0 ? app.bodyTextures[size_t(g.texture)] : 0;
-                if (pass == 0) warp.addWorld(f3x::warpKey(&palette, 1, g.shape), g.vao, g.count, model.m, nullptr, g.doubleSided, nullptr, tex, g.alphaRef);
+                if (pass == 0) warp.addWorld(f3x::warpKey(&palette, 1, g.shape), g.vao, g.count, model.m, nullptr, g.doubleSided, nullptr, tex, g.alphaRef, !other);
                 glUniform1i(app.uHasTex, tex ? 1 : 0);
                 glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
                 glUniform1f(app.uAlphaRef, g.alphaRef);
