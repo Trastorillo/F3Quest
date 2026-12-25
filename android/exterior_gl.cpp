@@ -3,6 +3,7 @@
 #include "burst_gl.h"
 #include "frustum.h"
 #include "space_warp.h"
+#include "stereo.h"
 
 #include <algorithm>
 #include <cctype>
@@ -76,8 +77,8 @@ void main() {
     vLit = lit * aCol.rgb;
     vW0 = aW0;
     vW1 = aW1;
-    vDist = length(aPos - uEye);
-    gl_Position = uVp * vec4(aPos, 1.0);
+    vDist = length(aPos - EYE_OF(uEye));
+    gl_Position = TO_EYE(uVp * vec4(aPos, 1.0));
 })";
 
 const char* kTerrainFs = R"(#version 300 es
@@ -170,9 +171,9 @@ void main() {
     vLit = lit;
     vUv = fxUv(aUv);
     vCol = aCol;
-    vFall = fxFall(mat3(uModel) * nrm, uEye - w.xyz);
-    vDist = length(w.xyz - uEye);
-    gl_Position = uVp * w;
+    vFall = fxFall(mat3(uModel) * nrm, EYE_OF(uEye) - w.xyz);
+    vDist = length(w.xyz - EYE_OF(uEye));
+    gl_Position = TO_EYE(uVp * w);
 })";
 
 const char* kObjectFs = R"(#version 300 es
@@ -241,8 +242,8 @@ out highp vec4 vEye;                 // del agua al ojo, y profundidad
 void main() {
     vec2 uv = aPos.xy / uUvScale;
     vUv = vec4(uv, uv) + uScroll;
-    vEye = vec4(uEye - aPos.xyz, aPos.w);
-    gl_Position = uVp * vec4(aPos.xyz, 1.0);
+    vEye = vec4(EYE_OF(uEye) - aPos.xyz, aPos.w);
+    gl_Position = TO_EYE(uVp * vec4(aPos.xyz, 1.0));
 })";
 
 const char* kWaterFs = R"(#version 300 es
@@ -305,7 +306,7 @@ uniform vec3 uEye;
 out vec3 vDir;
 void main() {
     vDir = aPos;
-    gl_Position = (uVp * vec4(uEye + aPos * 1000.0, 1.0)).xyww;  // al fondo del todo: se pinta donde no hay nada
+    gl_Position = TO_EYE(uVp * vec4(EYE_OF(uEye) + aPos * 1000.0, 1.0)).xyww;  // al fondo del todo: se pinta donde no hay nada
 })";
 
 const char* kSkyFs = R"(#version 300 es
@@ -400,7 +401,7 @@ out float vA;
 void main() {
     vUv = aUv + vec2(uScroll, 0.0);
     vA = aCol.a;
-    gl_Position = (uVp * vec4(uEye + aPos * 2.0, 1.0)).xyww;  // al fondo, como el cielo
+    gl_Position = TO_EYE(uVp * vec4(EYE_OF(uEye) + aPos * 2.0, 1.0)).xyww;  // al fondo, como el cielo
 })";
 
 const char* kCloudFs = R"(#version 300 es
@@ -434,7 +435,7 @@ GLuint compileShader(GLenum type, const char* src) {
 
 GLuint link(const std::string& vs, const char* fs, bool* linked = nullptr) {
     GLuint p = glCreateProgram();
-    GLuint v = compileShader(GL_VERTEX_SHADER, vs.c_str()), f = compileShader(GL_FRAGMENT_SHADER, fs);
+    GLuint v = compileShader(GL_VERTEX_SHADER, Stereo::get().vs(vs).c_str()), f = compileShader(GL_FRAGMENT_SHADER, fs);
     glAttachShader(p, v);
     glAttachShader(p, f);
     glLinkProgram(p);
@@ -1219,7 +1220,7 @@ ExteriorView::Waves ExteriorView::waves(const f3::WaterLook& look) {
     return w;
 }
 
-void ExteriorView::drawWater(const float vp[16], const float eye[3], const Frustum& fr) {
+void ExteriorView::drawWater(const float vp[16], const float eye[3], const EyesFrustum& fr) {
     const f3::SkyState& sky = sky_.state();
     bool ready = false;
     for (const auto& [k, c] : cells_) {
@@ -1310,7 +1311,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     ++drawPasses_;
     std::memcpy(lastEye_, eye, sizeof(lastEye_));
     lastEyeValid_ = true;
-    Frustum fr(vp);
+    const EyesFrustum fr = Stereo::get().frustum(vp);
     glEnable(GL_DEPTH_TEST);
     glFrontFace(GL_CCW);
     glCullFace(GL_BACK);

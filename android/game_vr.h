@@ -92,7 +92,7 @@ public:
     void draw(const float eyeVp[16]);
 
     // Menú Ajustes: color (sRGB, 0-255) y opacidad de los avisos, y qué subtítulos se ven
-    void setHud(const float rgb[3], float opacity, bool dialogueSubs, bool generalSubs);
+    void setHud(const float rgb[3], float opacity, bool dialogueSubs, bool generalSubs, float subtitleY);
 
     bool menuOpen() const;       // hay que elegir: el gatillo y A no abren puertas
     void standUp();              // el jugador se levanta del mueble (el stick, empujado un rato)

@@ -36,11 +36,14 @@ public:
     // Al empezar a pintar un fotograma. on: si este va con SpaceWarp. worldToStage: del mundo del juego al espacio de la capa
     void frame(bool on, const float worldToStage[16]);
     bool on() const { return on_; }  // este fotograma va con SpaceWarp
-    GLuint depthTexture(int eye);    // donde pintar la profundidad de ese ojo (en vez del búfer de siempre)
 
-    // Entre begin y end de cada ojo se pinta la escena y se apunta lo que se mueve. view: del espacio de la capa al ojo
-    void beginEye(int eye, const float projection[16], const float view[16], float nearZ, float farZ);
-    void endEye();
+    // Dónde está cada ojo en este fotograma. view: del espacio de la capa al ojo
+    void place(int eye, const float projection[16], const float view[16], float nearZ, float farZ);
+    // Entre begin y end se pinta la escena y se apunta lo que se mueve. both: los dos ojos de una vez (stereo.h), con las
+    // matrices del izquierdo
+    void begin(int eye, bool both);
+    // Con la escena ya pintada. depth: su profundidad, de dos capas; x, y, w, h: el trozo que se ha pintado
+    void end(GLuint depth, int x, int y, int w, int h);
     bool recording() const { return eye_ >= 0; }
 
     // Un objeto rígido que normalmente está quieto: si se ha movido, dónde estaba en el fotograma anterior (y hay que
@@ -64,7 +67,6 @@ private:
     };
     struct Eye {
         Chain motion, depth;
-        GLuint sceneDepth = 0;
         double clip[16], prevClip[16];    // capa -> recorte, este fotograma y el anterior
         double world[16], prevWorld[16];  // mundo del juego -> recorte
         bool drawn = false;
@@ -93,13 +95,17 @@ private:
     bool chain(Chain& c, int64_t format, XrSwapchainUsageFlags usage);
     GLuint program(const char* vs, const char* fs);
     int acquire(Chain& c);
-    void still(const Eye& e);
+    void write(int eye);
+    void still(const Eye& e, int eye);
     void moving(const Eye& e, int eye);
     void forget();
 
     XrSession session_ = XR_NULL_HANDLE;
     bool ready_ = false, on_ = false, before_ = false;
-    int width_ = 0, height_ = 0, sceneW_ = 0, sceneH_ = 0, eye_ = -1;
+    int width_ = 0, height_ = 0, eye_ = -1;
+    bool both_ = false;
+    GLuint sceneDepth_ = 0;
+    int rect_[4] = {0, 0, 0, 0};
     unsigned frame_ = 1;
     Eye eyes_[2];
     double stage_[16], prevStage_[16], delta_[16];  // delta: de la capa de este fotograma a la del anterior
@@ -108,7 +114,7 @@ private:
     std::vector<Draw> draws_;
     std::vector<float> bones_;
     GLuint fbo_ = 0, empty_ = 0, ubo_ = 0, stillProg_ = 0, moveProg_ = 0;
-    GLint uBack_ = -1, uSize_ = -1, uNow_ = -1, uBefore_ = -1, uSkinned_ = -1, uUv_ = -1, uAlpha_ = -1, uFlat_ = -1;
+    GLint uBack_ = -1, uSize_ = -1, uFrom_ = -1, uNow_ = -1, uBefore_ = -1, uSkinned_ = -1, uUv_ = -1, uAlpha_ = -1, uFlat_ = -1;
     GLint align_ = 256;
     XrCompositionLayerSpaceWarpInfoFB info_[2];
 };

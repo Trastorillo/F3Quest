@@ -1,5 +1,6 @@
 #include "log.h"
 #include "pipboy.h"
+#include "stereo.h"
 #include "vr_text.h"
 
 #include "world/char_menus.h"
@@ -289,7 +290,7 @@ uniform mat4 uMvp;
 out vec2 vUv;
 void main() {
     vUv = aUv;
-    gl_Position = uMvp * vec4(aPos, 1.0);
+    gl_Position = TO_EYE(uMvp * vec4(aPos, 1.0));
 })";
 
 const char* kFs = R"(#version 300 es
@@ -376,7 +377,7 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
 
 void pipboyInitGl(PipBoy& pb) {
     pb.program = glCreateProgram();
-    glAttachShader(pb.program, compileShader(GL_VERTEX_SHADER, kVs));
+    glAttachShader(pb.program, compileShader(GL_VERTEX_SHADER, f3x::Stereo::get().vs(kVs).c_str()));
     glAttachShader(pb.program, compileShader(GL_FRAGMENT_SHADER, kFs));
     glLinkProgram(pb.program);
     pb.uMvp = glGetUniformLocation(pb.program, "uMvp");

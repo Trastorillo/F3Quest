@@ -1,6 +1,7 @@
 #include "log.h"
 #include "vr_text.h"
 #include "space_warp.h"
+#include "stereo.h"
 
 
 namespace vrtext {
@@ -27,7 +28,7 @@ uniform mat4 uMvp;
 out vec2 vUv;
 void main() {
     vUv = aUv;
-    gl_Position = uMvp * vec4(aPos, 1.0);
+    gl_Position = TO_EYE(uMvp * vec4(aPos, 1.0));
 })";
 const char* kFs = R"(#version 300 es
 precision mediump float;
@@ -43,7 +44,7 @@ void Panel::init(int width, int height) {
     w = width;
     h = height;
     program = glCreateProgram();
-    glAttachShader(program, compileShader(GL_VERTEX_SHADER, kVs));
+    glAttachShader(program, compileShader(GL_VERTEX_SHADER, f3x::Stereo::get().vs(kVs).c_str()));
     glAttachShader(program, compileShader(GL_FRAGMENT_SHADER, kFs));
     glLinkProgram(program);
     uMvp = glGetUniformLocation(program, "uMvp");

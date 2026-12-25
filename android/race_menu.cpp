@@ -1,5 +1,6 @@
 #include "log.h"
 #include "race_menu.h"
+#include "stereo.h"
 
 #include <GLES3/gl3.h>
 
@@ -81,7 +82,7 @@ void main() {
     vUv = aUv;
     vNrm = uRot * aNrm;
     vCol = aCol;
-    gl_Position = uMvp * vec4(aPos, 1.0);
+    gl_Position = TO_EYE(uMvp * vec4(aPos, 1.0));
 })";
 const char* kFs = R"(#version 300 es
 precision mediump float;
@@ -395,7 +396,7 @@ void RaceMenuVr::initGl() {
     d->canvas.resize(kW, kH);
     d->panel.init(kW, kH);
     d->program = glCreateProgram();
-    glAttachShader(d->program, compile(GL_VERTEX_SHADER, kVs));
+    glAttachShader(d->program, compile(GL_VERTEX_SHADER, f3x::Stereo::get().vs(kVs).c_str()));
     glAttachShader(d->program, compile(GL_FRAGMENT_SHADER, kFs));
     glLinkProgram(d->program);
     d->uMvp = glGetUniformLocation(d->program, "uMvp");

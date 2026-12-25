@@ -14,6 +14,8 @@ struct GameOptions {
     float brightness = 0.5f, hudOpacity = 1;  // 0 a 1; el brillo, 0,5 es sin tocar
     int hudColor = 0, pipColor = 0;           // kColors
     bool dialogueSubs = true, generalSubs = true;
+    int subtitleHeight = 1;  // Original, Low, Lower. Metros desde la mirada a 1,5 m de distancia.
+    float subtitleY() const { return subtitleHeight == 0 ? -0.38f : subtitleHeight == 1 ? -0.84f : -0.96f; }
     float volume[kVolumes] = {1, 0.4f, 0.5f, 0.75f, 1, 0.5f};
     float turnSpeed = 0.5f;                   // giro suave; 0,5 es el de siempre
     // V.A.T.S.: 0 apuntando con el arma a las partes, 1 como en el original, con el blanco flotando delante
@@ -22,7 +24,12 @@ struct GameOptions {
     int bulletCamera = 0;                     // cámara que sigue la bala: nunca, el tiro que mata o todos
     float vatsScale() const { return vatsSize == 0 ? 0.8f : vatsSize == 1 ? 1.0f : 1.2f; }
     float vatsMetres() const { return vatsDistance == 0 ? 0.9f : vatsDistance == 1 ? 1.2f : 1.6f; }
+    enum { Custom = 0, Performance = 1, MultiviewTest = 2 };
+    int renderMode = Performance;  // se aplica al arrancar, antes de compilar los shaders
     bool spaceWarp = false;                   // SpaceWarp: se pinta uno de cada dos fotogramas (android/space_warp.h)
+    int antialias = 2;                        // suavizado de bordes: no, 2x o 4x (android/stereo.h)
+    int samples() const { return antialias == 0 ? 1 : antialias == 1 ? 2 : 4; }
+    bool dynamicResolution = true;            // la resolución baja sola cuando la gráfica va justa (render_scale.h)
     bool laserDot = false;                    // punto rojo donde va a dar el tiro
     bool snapTurn = false, seated = true;     // de las gafas: los guarda Android con lo demás de la app
 

@@ -18,6 +18,7 @@
 #include "log.h"
 #include "combat_vr.h"
 #include "space_warp.h"
+#include "stereo.h"
 
 #include <GLES3/gl3.h>
 
@@ -51,6 +52,7 @@ namespace {
 
 const char* kVs = R"(#version 300 es
 uniform mat4 uMvp;
+uniform int uFlat;  // 1: aPos ya es de recorte, igual en los dos ojos
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec4 aColor;
 layout(location = 2) in vec2 aUv;
@@ -59,7 +61,7 @@ out vec2 vUv;
 void main() {
     vColor = aColor;
     vUv = aUv;
-    gl_Position = uMvp * vec4(aPos, 1.0);
+    gl_Position = uFlat == 1 ? vec4(aPos, 1.0) : TO_EYE(uMvp * vec4(aPos, 1.0));
 }
 )";
 // Mancha redonda que se apaga hacia el borde (uv de -1 a 1); con uv.y fijo a 0 es una línea (trazadora)
@@ -87,7 +89,7 @@ out vec4 vColor;
 void main() {
     vUv = aUv;
     vColor = aColor;
-    gl_Position = uMvp * vec4(aPos, 1.0);
+    gl_Position = TO_EYE(uMvp * vec4(aPos, 1.0));
 }
 )";
 const char* kModelFs = R"(#version 300 es
@@ -120,7 +122,7 @@ void main() {
     float face = abs(aNormal.z), rim = (1.0 - face) * (1.0 - face);
     vLight = 0.09 + 0.22 * max(0.0, aNormal.y * 0.5 + 0.5) * face + 0.5 * rim;
     if (abs(aLimb - uLimb) < 0.5) vLight += 0.25 + 0.3 * uPulse;
-    gl_Position = uMvp * vec4(aPos, 1.0);
+    gl_Position = TO_EYE(uMvp * vec4(aPos, 1.0));
 }
 )";
 const char* kVatsFs = R"(#version 300 es
@@ -199,7 +201,7 @@ struct CombatVr::Impl {
     const f3::GameData* data = nullptr;
     std::unique_ptr<f3::CombatWorld> world;
     GLuint prog = 0, vbo = 0, vao = 0;
-    GLint uMvp = -1;
+    GLint uMvp = -1, uFlat = -1;
     GLuint dotProg = 0;
     GLint dotMvp = -1;
     bool dotOn = false;
@@ -570,14 +572,14 @@ const GpuModel* CombatVr::Impl::model(const std::string& path) {
 }
 
 void CombatVr::initGl() {
-    GLuint vs = compile(GL_VERTEX_SHADER, kVs), fs = compile(GL_FRAGMENT_SHADER, kFs);
+    GLuint vs = compile(GL_VERTEX_SHADER, f3x::Stereo::get().vs(kVs).c_str()), fs = compile(GL_FRAGMENT_SHADER, kFs);
     d->prog = glCreateProgram();
     glAttachShader(d->prog, vs);
     glAttachShader(d->prog, fs);
     glLinkProgram(d->prog);
     glDeleteShader(vs);
     glDeleteShader(fs);
-    d->uMvp = glGetUniformLocation(d->prog, "uMvp");
+    d->uMvp = glGetUniformLocation(d->prog, "uMvp"), d->uFlat = glGetUniformLocation(d->prog, "uFlat");
     glGenVertexArrays(1, &d->vao);
     glGenBuffers(1, &d->vbo);
     glBindVertexArray(d->vao);
@@ -590,7 +592,7 @@ void CombatVr::initGl() {
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(Vtx), reinterpret_cast<void*>(offsetof(Vtx, uv)));
     glBindVertexArray(0);
 
-    GLuint dvs = compile(GL_VERTEX_SHADER, kVs), dfs = compile(GL_FRAGMENT_SHADER, kDotFs);
+    GLuint dvs = compile(GL_VERTEX_SHADER, f3x::Stereo::get().vs(kVs).c_str()), dfs = compile(GL_FRAGMENT_SHADER, kDotFs);
     d->dotProg = glCreateProgram();
     glAttachShader(d->dotProg, dvs);
     glAttachShader(d->dotProg, dfs);
@@ -599,7 +601,7 @@ void CombatVr::initGl() {
     glDeleteShader(dfs);
     d->dotMvp = glGetUniformLocation(d->dotProg, "uMvp");
 
-    GLuint mvs = compile(GL_VERTEX_SHADER, kModelVs), mfs = compile(GL_FRAGMENT_SHADER, kModelFs);
+    GLuint mvs = compile(GL_VERTEX_SHADER, f3x::Stereo::get().vs(kModelVs).c_str()), mfs = compile(GL_FRAGMENT_SHADER, kModelFs);
     d->mprog = glCreateProgram();
     glAttachShader(d->mprog, mvs);
     glAttachShader(d->mprog, mfs);
@@ -616,7 +618,7 @@ void CombatVr::initGl() {
     d->canvas.resize(320, 208);
     d->panel.init(320, 208);
 
-    GLuint vvs = compile(GL_VERTEX_SHADER, kVatsVs), vfs = compile(GL_FRAGMENT_SHADER, kVatsFs);
+    GLuint vvs = compile(GL_VERTEX_SHADER, f3x::Stereo::get().vs(kVatsVs).c_str()), vfs = compile(GL_FRAGMENT_SHADER, kVatsFs);
     d->vprog = glCreateProgram();
     glAttachShader(d->vprog, vvs);
     glAttachShader(d->vprog, vfs);
@@ -797,8 +799,7 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
         // Bordes en rojo oscuro; el centro queda casi limpio. Un cuadrado en recorte, fijo a la vista
         glDisable(GL_DEPTH_TEST);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        const float id[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-        glUniformMatrix4fv(d->uMvp, 1, GL_FALSE, id);
+        glUniform1i(d->uFlat, 1);
         // Anillo: cuatro bandas que se apagan hacia el centro. Se usa la mancha al revés: uv grande en el centro.
         auto& o = d->verts;
         o.clear();
@@ -816,6 +817,7 @@ void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
         }
         glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(o.size() * sizeof(Vtx)), o.data(), GL_STREAM_DRAW);
         glDrawArrays(GL_TRIANGLES, 0, GLsizei(o.size()));
+        glUniform1i(d->uFlat, 0);
         glEnable(GL_DEPTH_TEST);
     }
     glDepthMask(GL_TRUE);

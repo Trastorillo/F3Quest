@@ -25,6 +25,7 @@
 #include "world/weather.h"
 #include "frustum.h"
 #include "fx_gl.h"
+#include "stereo.h"
 
 namespace f3x {
 
@@ -249,7 +250,7 @@ private:
     void uploadWater(Cell& c);
     Waves waves(const f3::WaterLook& look);
     std::unordered_map<const f3::WaterLook*, Waves> waves_;
-    void drawWater(const float vp[16], const float eye[3], const Frustum& fr);
+    void drawWater(const float vp[16], const float eye[3], const EyesFrustum& fr);
     GLuint acquireTex(const std::string& path, const f3::Image* img);
     void releaseTex(const std::string& path);
     void freeCell(Cell& c);

@@ -1,5 +1,6 @@
 #include "log.h"
 #include "fx_gl.h"
+#include "stereo.h"
 
 
 #include <cstddef>
@@ -21,8 +22,8 @@ out vec4 vCol;
 void main() {
     vUv = aUv;
     vCol = vec4(pow(aCol.rgb, vec3(2.2)), aCol.a);
-    vDist = length(aPos - uEye);
-    gl_Position = uMvp * vec4(aPos, 1.0);
+    vDist = length(aPos - EYE_OF(uEye));
+    gl_Position = TO_EYE(uMvp * vec4(aPos, 1.0));
 })";
 const char* kFs = R"(#version 300 es
 precision mediump float;
@@ -87,7 +88,7 @@ bool Particles::init() {
     const std::string mark = "//FXALPHA";
     fs.replace(fs.find(mark), mark.size(), alphaCode());
     program_ = glCreateProgram();
-    const GLuint v = compile(GL_VERTEX_SHADER, kVs), f = compile(GL_FRAGMENT_SHADER, fs);
+    const GLuint v = compile(GL_VERTEX_SHADER, f3x::Stereo::get().vs(kVs)), f = compile(GL_FRAGMENT_SHADER, fs);
     glAttachShader(program_, v);
     glAttachShader(program_, f);
     glLinkProgram(program_);

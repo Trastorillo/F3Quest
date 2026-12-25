@@ -82,6 +82,18 @@ int main(int argc, char** argv) {
         check(!back.load(file + ".no") && back.difficulty == 2, "sin fichero, los de fábrica");
         check(o.volumeGain(GameOptions::kMusic) == 1 && o.brightnessGain() == 1 && o.turnGain() == 1 && o.damageToPlayer() == 1,
               "de fábrica no cambia nada");
+        check(o.renderMode == GameOptions::Performance && o.subtitleHeight == 1, "de fábrica Performance y subtítulos bajos");
+        GameOptions height;
+        const auto display = OptionsPage::kDisplay;
+        const auto menu = optionRows(height, display);
+        int h = -1;
+        for (int i = 0; i < int(menu.size()); ++i) if (menu[size_t(i)].label == "Subtitle Height") h = i;
+        const float low = height.subtitleY();
+        check(h >= 0 && menu[size_t(h)].value == "Low" && changeOption(height, display, h, 1) &&
+              height.subtitleY() < low && changeOption(height, display, h, 1) &&
+              height.subtitleY() == -0.38f && low < height.subtitleY(), "alturas Low, Lower y Original");
+        resetOptions(height, display);
+        check(height.subtitleY() == low, "se recupera la altura de fábrica");
         int rows = 0;
         for (int p = 0; p < int(OptionsPage::kCount); ++p)
             for (size_t r = 0; r < optionRows(o, OptionsPage(p)).size(); ++r, ++rows) {
@@ -90,6 +102,18 @@ int main(int argc, char** argv) {
                 const auto now = optionRows(o, OptionsPage(p))[r];
                 check(moved && (now.value != was.value || now.amount != was.amount), (std::string(optionsPageName(OptionsPage(p))) + ": " + was.label).c_str());
             }
+        check(o.renderMode == GameOptions::Custom, "Display: modo Custom");
+        {
+            GameOptions test = o, other;
+            const int index = int(optionRows(other, display).size()) - 1;
+            check(changeOption(test, display, index, 1) && test.renderMode == GameOptions::Performance &&
+                  test.save(file) && other.load(file) && other.renderMode == test.renderMode &&
+                  other.subtitleHeight == 2, "se guardan Performance y la altura de subtítulos");
+            check(changeOption(other, display, index, 1) && other.renderMode == GameOptions::Custom &&
+                  optionRows(other, display).size() == menu.size() + 3 && other.antialias == o.antialias &&
+                  other.spaceWarp == o.spaceWarp && other.dynamicResolution == o.dynamicResolution,
+                  "Custom recupera los tres ajustes originales");
+        }
         check(o.save(file) && back.load(file), "se guarda y se lee");
         back.snapTurn = o.snapTurn, back.seated = o.seated;  // estos dos los guarda Android
         bool same = true;
@@ -99,7 +123,7 @@ int main(int argc, char** argv) {
             resetOptions(o, OptionsPage(p));
         }
         check(same, "vuelven los mismos valores");
-        check(o.difficulty == 2 && o.volume[GameOptions::kMusic] == 0.4f && o.seated && !o.snapTurn && o.vatsMode == 1, "restablecer");
+        check(o.renderMode == GameOptions::Performance && o.subtitleHeight == 1 && o.difficulty == 2 && o.volume[GameOptions::kMusic] == 0.4f && o.seated && !o.snapTurn && o.vatsMode == 1, "restablecer");
         // V.A.T.S. clásico de fábrica; lo ya elegido se queda
         auto vatsOf = [&](const char* text) {
             const std::string f = file + ".vats";
@@ -182,6 +206,13 @@ int main(int argc, char** argv) {
             s.category = p, s.selected = p == 1 ? 2 : 0;
             s.options = optionRows(GameOptions{}, OptionsPage(p));
             shot(("ajustes" + std::to_string(p + 1)).c_str(), s);
+            if (p == int(OptionsPage::kDisplay)) {
+                GameOptions custom;
+                custom.renderMode = GameOptions::Custom;
+                s.options = optionRows(custom, OptionsPage::kDisplay);
+                s.selected = int(s.options.size()) - 1;
+                shot("ajustes_custom", s);
+            }
         }
         s.items.clear();
         s.categories.resize(size_t(OptionsPage::kCount));
@@ -1392,11 +1423,13 @@ int registroCommand(int argc, char** argv);  // tools/f3registro.cpp
 int juguetesCommand(int argc, char** argv);  // tools/f3juguetes.cpp
 int ventajasCommand(int argc, char** argv);  // tools/f3ventajas.cpp
 int alcanceCommand(int argc, char** argv);  // tools/f3alcance.cpp
+int eyesCheck();  // tools/f3ojos.cpp
 int redCommand(int argc, char** argv);  // tools/f3red.cpp
 int misionesCommand(int argc, char** argv);  // tools/f3misiones.cpp
 int recorridosCommand(int argc, char** argv);  // tools/f3recorridos.cpp
 int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "ventajas") { const int r = ventajasCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "ojos") return eyesCheck();
     if (cmd == "alcance") { const int r = alcanceCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "red") { const int r = redCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "misiones") { const int r = misionesCommand(argc, argv); return r == 2 ? usage() : r; }

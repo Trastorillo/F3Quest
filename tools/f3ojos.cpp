@@ -1,0 +1,201 @@
+// f3info ojos: comprueba lo que hace que se pinten los dos ojos de una vez (world/stereo_math.h) y la resolución que se adapta
+// sola (world/render_scale.h). No necesita los datos del juego.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <random>
+#include <vector>
+
+#include "../android/frustum.h"
+#include "world/render_scale.h"
+#include "world/draw_lists.h"
+#include "world/stereo_math.h"
+
+namespace {
+
+int bad = 0;
+void check(bool ok, const char* what) {
+    std::printf("  %s  %s\n", ok ? "bien" : "MAL ", what);
+    bad += !ok;
+}
+
+void drawLists() {
+    struct Shape { bool hair, blend; };
+    f3::DrawLists lists;
+    bool same = true;
+    for (unsigned mask = 0; mask < 16; ++mask) {
+        std::vector<Shape> shapes;
+        for (unsigned k = 0; k < 4; ++k)
+            if (mask & (1u << k)) shapes.push_back({bool(k & 2), bool(k & 1)});
+        lists.begin(2);
+        lists.add(3, 0, shapes);
+        lists.add(5, 1, std::vector<Shape>{{false, true}, {true, false}, {false, false}});
+        lists.add(9, 0, shapes);
+        const std::vector<std::size_t> both{3, 5, 9}, single{5};
+        same &= lists.opaque == ((mask & 1) ? both : single);
+        same &= lists.blend == ((mask & 2) ? both : single);
+        same &= lists.hair == ((mask & 12) ? both : single);
+    }
+    check(same, "orden y selección de opacos, pelo y transparentes en 16 combinaciones, con modelos repetidos");
+}
+
+struct M { float m[16]; };
+M mul(const M& a, const M& b) {
+    M o{};
+    for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r)
+            for (int k = 0; k < 4; ++k) o.m[c * 4 + r] += a.m[k * 4 + r] * b.m[c * 4 + k];
+    return o;
+}
+// Como projection() y viewFromPose() de main.cpp, con los ángulos en tangentes y la cabeza girada en dos ejes
+M perspective(float l, float r, float d, float u, float n, float f) {
+    M p{};
+    p.m[0] = 2 / (r - l), p.m[5] = 2 / (u - d), p.m[8] = (r + l) / (r - l), p.m[9] = (u + d) / (u - d);
+    p.m[10] = -(f + n) / (f - n), p.m[11] = -1, p.m[14] = -2 * f * n / (f - n);
+    return p;
+}
+M viewOf(float yaw, float pitch, const float at[3]) {
+    const float cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
+    const float ax[3][3] = {{cy, 0, -sy}, {sy * sp, cp, cy * sp}, {sy * cp, -sp, cy * cp}};
+    M v{};
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) v.m[c * 4 + r] = ax[r][c];
+        v.m[12 + r] = -(ax[r][0] * at[0] + ax[r][1] * at[1] + ax[r][2] * at[2]);
+    }
+    v.m[15] = 1;
+    return v;
+}
+template <class A, class B, class C> void apply(const A* m, const B* p, C* out) {
+    for (int r = 0; r < 4; ++r) out[r] = C(m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r] * p[3]);
+}
+
+void eyes() {
+    std::printf("del ojo izquierdo al derecho\n");
+    std::mt19937 rng(7);
+    auto in = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); };
+    double worst[2] = {0, 0}, was = 0, depth = 0, depthWas = 0, matrix = 0;
+    int points = 0, wrong = 0, seen = 0;
+    for (int n = 0; n < 4000; ++n) {
+        const bool ext = n & 1;
+        const float nearZ = ext ? 0.1f : 0.05f, farZ = ext ? 3000.0f : 400.0f;
+        const float yaw = in(-3, 3), pitch = in(-1.2f, 1.2f), cant = n % 8 == 0 ? 0.05f : 0.0f;  // y con las pantallas giradas
+        const float head[3] = {in(-2, 2), in(1, 2), in(-2, 2)}, half = in(0.028f, 0.036f);
+        const float ex[3] = {std::cos(yaw) * half, 0, -std::sin(yaw) * half};
+        const float a0[3] = {head[0] - ex[0], head[1], head[2] - ex[2]}, a1[3] = {head[0] + ex[0], head[1], head[2] + ex[2]};
+        const M p0 = perspective(-1.38f, 0.84f, -1.43f, 0.97f, nearZ, farZ), p1 = perspective(-0.84f, 1.38f, -1.43f, 0.97f, nearZ, farZ);
+        const M v0 = viewOf(yaw + cant, pitch, a0), v1 = viewOf(yaw - cant, pitch, a1);
+        double fix[16], same[16];
+        f3::eyeToEye(p0.m, v0.m, p1.m, v1.m, fix);
+        f3::eyeToEye(p0.m, v0.m, p0.m, v0.m, same);
+        float ff[16], fs[16];
+        for (int i = 0; i < 16; ++i) ff[i] = float(fix[i]), fs[i] = float(same[i]);
+        // El mundo del juego: 70 unidades por metro, lejos del origen, girado
+        M w{};
+        const float s = 1 / 70.0f, t = in(-3, 3);
+        w.m[0] = s * std::cos(t), w.m[2] = -s * std::sin(t), w.m[4] = -s * std::sin(t), w.m[6] = -s * std::cos(t), w.m[9] = s, w.m[15] = 1;
+        const float at[3] = {in(-90000, 90000), in(-90000, 90000), in(0, 15000)};
+        for (int r = 0; r < 3; ++r) w.m[12 + r] = -(w.m[r] * at[0] + w.m[4 + r] * at[1] + w.m[8 + r] * at[2]);
+        const M l = mul(mul(p0, v0), w), rr = mul(mul(p1, v1), w);
+        M made;
+        f3::eyeMatrix(fix, l.m, made.m);
+        const Frustum fr(rr.m), fm(made.m);
+        for (int k = 0; k < 50; ++k, ++points) {
+            const float reach = k % 5 == 0 ? 60.0f : k % 5 == 1 ? 300.0f : 20000.0f;
+            const float q[4] = {at[0] + in(-reach, reach), at[1] + in(-reach, reach), at[2] + in(-reach, reach), 1};
+            float a[4], b[4], c[4];
+            apply(l.m, q, a), apply(rr.m, q, b), apply(made.m, q, c);
+            const float r = in(1, 400);
+            seen += fr.sphere(q, r), wrong += fr.sphere(q, r) != fm.sphere(q, r);
+            if (b[3] < 0.25f || std::fabs(b[0]) > b[3] || std::fabs(b[1]) > b[3]) continue;
+            const float one[4] = {a[0], a[1], 1, a[3]};  // lo que hace TO_EYE
+            float g[4], h[4];
+            apply(ff, one, g), apply(fs, one, h);
+            // Lo exacto, en doble precisión: con lo que se compara tanto lo de antes (b) como lo de ahora (g)
+            double t0[4], t1[4], t2[4], e[4];
+            const double qd[4] = {q[0], q[1], q[2], 1};
+            apply(w.m, qd, t0), apply(v1.m, t0, t1), apply(p1.m, t1, t2);
+            std::copy(t2, t2 + 4, e);
+            auto pixels = [](const auto* x, const auto* y) {
+                return std::max(std::fabs(double(x[0]) / x[3] - double(y[0]) / y[3]) * 840, std::fabs(double(x[1]) / x[3] - double(y[1]) / y[3]) * 880);
+            };
+            worst[0] = std::max(worst[0], double(pixels(h, a))), worst[1] = std::max(worst[1], pixels(g, e)), was = std::max(was, pixels(b, e));
+            matrix = std::max(matrix, pixels(c, e));
+            // La profundidad, en metros
+            auto metres = [&](const auto* x) { return double(p1.m[14]) / (double(x[2]) / double(x[3]) + double(p1.m[10])); };
+            if (b[3] < 20) depth = std::max(depth, std::fabs(metres(g) - e[3]) / e[3]), depthWas = std::max(depthWas, std::fabs(metres(b) - e[3]) / e[3]);
+        }
+    }
+    std::printf("  %d puntos; el que más se va de lo exacto: derecho %.3f píxeles (antes, %.3f), con la matriz entera %.3f; profundidad %.3f%% (antes, %.3f%%); %d a la vista, %d distintos\n",
+                points, worst[1], was, matrix, depth * 100, depthWas * 100, seen, wrong);
+    check(worst[0] < 0.01, "el ojo izquierdo no cambia");
+    check(worst[1] < was * 1.25, "el derecho queda tan en su sitio como con su propia matriz");
+    check(matrix < was * 1.25, "y la matriz entera, también");
+    check(depth < depthWas * 1.25, "la profundidad es igual de buena");
+    check(seen > 1000 && wrong < seen / 500, "ve lo mismo que veía");
+}
+
+void scale() {
+    std::printf("resolución que se adapta sola\n");
+    // Una gráfica con un gasto fijo y otro que va con los píxeles. La medida cambia una vez por segundo: es lo peor que puede pasar
+    struct Run { float last, least; int changes; double over; };
+    auto run = [](const std::function<float(double)>& full, double seconds, float period) {
+        f3::RenderScale r;
+        std::vector<float> past;
+        Run out{1, 1, 0, 0};
+        for (int i = 0; i < int(seconds * 72); ++i) {
+            const double now = 100 + i / 72.0;
+            const float ms = full(now - 100) * (0.25f + 0.75f * r.value() * r.value());
+            past.push_back(ms);
+            if (r.due(now)) out.changes += r.update(now, past[size_t(i / 72 * 72)], period);
+            out.least = std::min(out.least, r.value());
+            out.over += now - 100 > 6 && ms > period ? 1 / 72.0 : 0;
+        }
+        out.last = r.value();
+        return out;
+    };
+    const float hz72 = 13.89f;
+    const Run light = run([](double) { return 9.0f; }, 30, hz72);
+    check(light.changes == 0, "si sobra, no se toca");
+    const Run near = run([](double) { return 12.7f; }, 30, hz72);
+    check(near.changes == 0, "ni cuando va llena sin pasarse: ahí el sistema aún le sube la velocidad");
+    const Run heavy = run([](double) { return 17.0f; }, 30, hz72);
+    std::printf("  a 17 ms: se queda en %.2f, %d cambios, %.1f s pasada de tiempo\n", heavy.last, heavy.changes, heavy.over);
+    check(heavy.last < 0.95f && heavy.last >= 0.8f && heavy.changes <= 3 && heavy.over < 0.5, "si no llega, baja lo justo y se queda ahí");
+    const Run awful = run([](double) { return 40.0f; }, 30, hz72);
+    check(std::fabs(awful.last - f3::RenderScale::kMin) < 1e-4f, "nunca por debajo del 70 %");
+    const Run spike = run([](double t) { return t > 9.9 && t < 11.1 ? 18000.0f : 10.0f; }, 30, hz72);
+    check(spike.changes == 0, "las medidas absurdas de una carga no la mueven");
+    const Run back = run([](double t) { return t < 15 ? 18.0f : 9.0f; }, 60, hz72);
+    check(back.least < 0.95f && back.last > 0.999f, "al salir de lo cargado vuelve a estar entera");
+    const Run warp = run([](double) { return 17.0f; }, 30, hz72 * 2);
+    check(warp.changes == 0, "con SpaceWarp hay el doble de tiempo");
+    int most = 0;
+    for (float ms = 12; ms < 26; ms += 0.1f) most = std::max(most, run([&](double) { return ms; }, 60, hz72).changes);
+    std::printf("  en 60 s con cualquier carga fija, %d cambios como mucho\n", most);
+    check(most <= 6, "no se pasa el rato subiendo y bajando");
+    bool fits = true;
+    for (int i = 14; i <= 20; ++i) {
+        const auto r = f3::RenderScale::rect(1680, 1760, float(i) * 0.05f);
+        fits &= r.x >= 0 && r.y >= 0 && r.x + r.w <= 1680 && r.y + r.h <= 1760 && std::abs(r.w - 84 * i) <= 4 && std::abs(r.h - 88 * i) <= 4;
+    }
+    check(fits, "el trozo que se pinta cabe en la imagen y va en el centro");
+}
+
+}  // namespace
+
+int eyesCheck() {
+    for (int n : {1, 2, 4}) {
+        check(f3::eyeSamples(true, n, 4) == 1, "sin MSAA mientras se generan fotogramas con SpaceWarp");
+        check(f3::eyeSamples(false, n, 4) == n, "se recupera el suavizado al salir de SpaceWarp");
+    }
+    check(f3::eyeSamples(false, 4, 2) == 2 && f3::eyeSamples(false, 4, 1) == 1,
+          "se respeta el máximo de la gráfica y el modo por ojo");
+    check(f3::eyeSamples(true, 2, 2, true) == 2 && f3::eyeSamples(true, 2, 1, true) == 1 &&
+          f3::eyeSamples(true, 2, 2, false) == 1, "SpaceWarp y MSAA solo con copia de profundidad por ojo");
+    drawLists();
+    eyes();
+    scale();
+    std::printf(bad ? "%d MAL\n" : "todo bien\n", bad);
+    return bad ? 1 : 0;
+}

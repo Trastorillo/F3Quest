@@ -109,9 +109,39 @@ entre sistemas. Las puertas con destino pasan por `GameWorld::useTeleportDoor`.
 - Al personaje que no se va a pintar se le calcula la postura uno de cada 8 fotogramas (2 si pelea). El margen es mayor que el
   de pintar, así que el que asoma ya la trae hecha. El registro dice cuántos se han posado.
 
+## Pantalla y subtítulos (1.2)
+
+`Settings > Display > Subtitle Height` mueve tanto las frases de diálogo como las ambientales.
+`Original` conserva la posición anterior, `Low` es la nueva altura de fábrica y `Lower` baja un poco más.
+Se aplica en la partida sin reiniciar. Se guarda como `alturaSubtitulos` y se recupera con los demás ajustes.
+Los controles de visibilidad de los dos tipos de subtítulos siguen siendo independientes.
+
+En `Settings > Display > Mode (restart)` se elige el perfil. Cierra y vuelve a abrir el juego para aplicarlo.
+La aplicación elige el tipo de renderizado antes de compilar los shaders.
+
+- **Performance** es el modo predeterminado y conserva la configuración probada de noche en Megatón en Quest 3. Pinta por separado cada ojo con
+  MSAA 2x, SpaceWarp en partida y resolución dinámica. El shader de `android/eye_resolve.h` mezcla el color y conserva
+  la profundidad más cercana para SpaceWarp.
+- **Custom** conserva los ajustes manuales de SpaceWarp, Antialiasing y Dynamic Resolution.
+  Mientras SpaceWarp genera fotogramas se suspende el MSAA en este perfil. La combinación con la resolución
+  implícita de profundidad produjo imagen doble en movimiento en las Quest 3.
+
+La resolución dinámica puede bajar al 70 % del ancho y el alto. El registro indica los tiempos, el suavizado
+y la resolución cada diez segundos. Los menús y el Pip-Boy suspenden SpaceWarp.
+En multivista, cada programa de vértices usa `Stereo::vs()`, `TO_EYE` y, si necesita la posición del ojo,
+`EYE_OF`. El bloque de uniformes 0 queda reservado. El descarte exige que ninguno de los dos ojos vea el objeto.
+
+La prueba 5 con multivista, MSAA 2x y SpaceWarp dio problemas de imagen en el visor pese a pasar la
+prueba de profundidad. Se retiró del menú. El valor de prueba 2 se carga como Performance y se conserva
+Custom si se eligió expresamente. Los marcadores de prueba ya no eligen el perfil. El archivo
+`sin_multivista` en `Android/data/io.f3quest/files` fuerza la compatibilidad por ojo sin MSAA.
+En PC se comprueba con `f3info ojos x` y `f3info ajustes <carpeta vacía>`. En Quest se usan las pruebas EGL
+`tools/f3depth_quest.cpp` y `tools/f3multiview_quest.cpp`. Ambas esperan 64 y 191 de profundidad y 255 y 255
+de color. La segunda amplifica dos valores muy cercanos al plano lejano para comprobar la precisión.
+
 ## SpaceWarp (0.9, opcional)
 
-En Settings > Display, apagado de serie. Se pinta uno de cada dos fotogramas y las gafas calculan el otro con la
+En Performance está activo durante el juego. En Custom se puede elegir en Settings > Display. Se pinta uno de cada dos fotogramas y las gafas calculan el otro con la
 profundidad y el movimiento de cada punto (`android/space_warp.*`). Lo quieto sale de la profundidad ya pintada; se
 vuelve a dibujar, en pequeño, lo que se mueve por su cuenta: personajes, manos, armas, puertas y carteles del HUD. Se
 apaga solo con un menú o el Pip-Boy delante y al seguir la bala, y se salta un fotograma en los teletransportes y los

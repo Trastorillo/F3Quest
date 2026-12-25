@@ -3,6 +3,7 @@
 #include <GLES3/gl3.h>
 
 #include "log.h"
+#include "stereo.h"
 
 namespace {
 
@@ -60,7 +61,7 @@ uniform highp mat4 uMvp;
 out highp vec2 vUv;
 void main() {
     vUv = aPosUv.zw;
-    gl_Position = uMvp * vec4(aPosUv.xy, 0.0, 1.0);
+    gl_Position = TO_EYE(uMvp * vec4(aPosUv.xy, 0.0, 1.0));
 })";
 // Lo compuesto está en sRGB sin decir; la imagen de las gafas espera luz lineal (la pasa ella a sRGB)
 const char* kPanelFs = R"(#version 300 es
@@ -98,7 +99,7 @@ void TitleGl::init(int w, int h) {
     w_ = w, h_ = h;
     layerProg_ = program(kLayerVs, kLayerFs);
     menuProg_ = program(kLayerVs, kMenuFs);
-    panelProg_ = program(kPanelVs, kPanelFs);
+    panelProg_ = program(f3x::Stereo::get().vs(kPanelVs).c_str(), kPanelFs);  // el único que pinta en los ojos
     for (unsigned p : {layerProg_, menuProg_, panelProg_}) {
         glUseProgram(p);
         glUniform1i(glGetUniformLocation(p, "uTex"), 0);

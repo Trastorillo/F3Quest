@@ -1,5 +1,6 @@
 #include "log.h"
 #include "space_warp.h"
+#include "stereo.h"
 
 #include <algorithm>
 #include <cmath>
@@ -25,14 +26,15 @@ void main() {
 })";
 const char* kStillFs = R"(#version 300 es
 precision highp float;
-precision highp sampler2D;
-uniform sampler2D uDepth;
-uniform vec4 uSize;   // la de esta imagen y la de la escena
+precision highp sampler2DArray;
+uniform sampler2DArray uDepth;
+uniform vec4 uSize;   // la de esta imagen y la del trozo pintado de la escena
+uniform ivec3 uFrom;  // dónde empieza ese trozo, y la capa del ojo
 uniform mat4 uBack;   // recorte de ahora -> recorte del anterior
 out vec4 oMotion;
 void main() {
     vec2 at = gl_FragCoord.xy / uSize.xy;
-    float d = texelFetch(uDepth, ivec2(at * uSize.zw), 0).r;
+    float d = texelFetch(uDepth, uFrom + ivec3(at * uSize.zw, 0), 0).r;
     vec3 now = vec3(at, d) * 2.0 - 1.0;
     vec4 b = uBack * vec4(now, 1.0);
     oMotion = vec4(b.w > 0.0 ? now - b.xyz / b.w : vec3(0.0), 1.0);
@@ -205,7 +207,6 @@ bool SpaceWarp::chain(Chain& c, int64_t format, XrSwapchainUsageFlags usage) {
 bool SpaceWarp::init(XrInstance instance, XrSystemId system, XrSession session, const std::vector<int64_t>& formats, int width, int height) {
     *this = SpaceWarp();  // Android puede abrir otra vez el juego en el mismo proceso: lo de la sesión anterior ya no vale
     session_ = session;
-    sceneW_ = width, sceneH_ = height;
     XrSystemSpaceWarpPropertiesFB warp{XR_TYPE_SYSTEM_SPACE_WARP_PROPERTIES_FB};
     XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
     props.next = &warp;
@@ -226,32 +227,17 @@ bool SpaceWarp::init(XrInstance instance, XrSystemId system, XrSession session, 
         WLOGI("SpaceWarp: no disponible (%dx%d, formatos 0x%x y 0x%x)", width_, height_, unsigned(color), unsigned(depth));
         return false;
     }
-    uBack_ = glGetUniformLocation(stillProg_, "uBack"), uSize_ = glGetUniformLocation(stillProg_, "uSize");
+    uBack_ = glGetUniformLocation(stillProg_, "uBack"), uSize_ = glGetUniformLocation(stillProg_, "uSize"), uFrom_ = glGetUniformLocation(stillProg_, "uFrom");
     uNow_ = glGetUniformLocation(moveProg_, "uNow"), uBefore_ = glGetUniformLocation(moveProg_, "uBefore");
     uSkinned_ = glGetUniformLocation(moveProg_, "uSkinned"), uUv_ = glGetUniformLocation(moveProg_, "uUv");
     uAlpha_ = glGetUniformLocation(moveProg_, "uAlpha"), uFlat_ = glGetUniformLocation(moveProg_, "uFlat");
-    glUniformBlockBinding(moveProg_, glGetUniformBlockIndex(moveProg_, "Bones"), 0);
+    glUniformBlockBinding(moveProg_, glGetUniformBlockIndex(moveProg_, "Bones"), 1);  // el 0 es de stereo.h
     glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &align_);
     glGenFramebuffers(1, &fbo_);
     glGenVertexArrays(1, &empty_);
     glGenBuffers(1, &ubo_);
-    WLOGI("SpaceWarp: disponible, movimiento a %dx%d (la escena, a %dx%d)", width_, height_, sceneW_, sceneH_);
+    WLOGI("SpaceWarp: disponible, movimiento a %dx%d (la escena, a %dx%d)", width_, height_, width, height);
     return ready_ = true;
-}
-
-GLuint SpaceWarp::depthTexture(int eye) {
-    GLuint& t = eyes_[eye].sceneDepth;
-    if (!t) {
-        glGenTextures(1, &t);
-        glBindTexture(GL_TEXTURE_2D, t);
-        glTexStorage2D(GL_TEXTURE_2D, 1, GL_DEPTH_COMPONENT24, sceneW_, sceneH_);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glBindTexture(GL_TEXTURE_2D, 0);
-    }
-    return t;
 }
 
 void SpaceWarp::frame(bool on, const float worldToStage[16]) {
@@ -279,9 +265,8 @@ void SpaceWarp::forget() {
     for (auto i = labels_.begin(); i != labels_.end();) i = frame_ - i->second.frame[0] > 200 ? labels_.erase(i) : std::next(i);
 }
 
-void SpaceWarp::beginEye(int eye, const float projection[16], const float view[16], float nearZ, float farZ) {
+void SpaceWarp::place(int eye, const float projection[16], const float view[16], float nearZ, float farZ) {
     if (!on_) return;
-    eye_ = eye;
     Eye& e = eyes_[eye];
     e.nearZ = nearZ, e.farZ = farZ;
     std::memcpy(e.prevClip, e.clip, sizeof e.clip);
@@ -291,6 +276,11 @@ void SpaceWarp::beginEye(int eye, const float projection[16], const float view[1
     mul(e.clip, stage_, e.world);
     if (!before_) std::memcpy(e.prevClip, e.clip, sizeof e.clip);
     mul(e.prevClip, prevStage_, e.prevWorld);
+}
+
+void SpaceWarp::begin(int eye, bool both) {
+    if (!on_) return;
+    eye_ = eye, both_ = both;
     draws_.clear();
 }
 
@@ -332,12 +322,14 @@ void SpaceWarp::addWorld(uint64_t key, GLuint vao, GLsizei count, const float mo
 void SpaceWarp::addLabel(uint64_t key, GLuint vao, GLsizei count, const float mvp[16], GLuint tex, Uv uv) {
     if (!recording()) return;
     Label& l = labels_[key];
-    const int e = eye_;
-    l.known[e] = l.frame[e] == frame_ - 1;
-    l.frame[e] = frame_;
-    std::memcpy(l.before[e], l.now[e], sizeof l.now[e]);
-    std::memcpy(l.now[e], mvp, sizeof l.now[e]);
-    if (!l.known[e]) std::memcpy(l.before[e], l.now[e], sizeof l.now[e]);
+    for (int e = eye_; e <= (both_ ? 1 : eye_); ++e) {
+        l.known[e] = l.frame[e] == frame_ - 1;
+        l.frame[e] = frame_;
+        std::memcpy(l.before[e], l.now[e], sizeof l.now[e]);
+        if (e != eye_) Stereo::get().right(mvp, l.now[e]);
+        else std::memcpy(l.now[e], mvp, sizeof l.now[e]);
+        if (!l.known[e]) std::memcpy(l.before[e], l.now[e], sizeof l.now[e]);
+    }
     Draw d;
     d.label = &l;
     d.vao = vao, d.count = count, d.doubleSided = true, d.tex = tex, d.alphaRef = 0.3f, d.uv = int(uv);
@@ -354,7 +346,7 @@ int SpaceWarp::acquire(Chain& c) {
     return i < c.images.size() ? int(i) : -1;
 }
 
-void SpaceWarp::still(const Eye& e) {
+void SpaceWarp::still(const Eye& e, int eye) {
     double inv[16], back[16];
     float m[16];
     if (!invert(e.clip, inv)) return;
@@ -363,12 +355,14 @@ void SpaceWarp::still(const Eye& e) {
     narrow(back, m);
     glUseProgram(stillProg_);
     glUniformMatrix4fv(uBack_, 1, GL_FALSE, m);
-    glUniform4f(uSize_, float(width_), float(height_), float(sceneW_), float(sceneH_));
-    glBindTexture(GL_TEXTURE_2D, e.sceneDepth);
+    glUniform4f(uSize_, float(width_), float(height_), float(rect_[2]), float(rect_[3]));
+    glUniform3i(uFrom_, rect_[0], rect_[1], eye);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, sceneDepth_);
     glDepthFunc(GL_ALWAYS);
     glDisable(GL_CULL_FACE);
     glBindVertexArray(empty_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
 }
 
 void SpaceWarp::moving(const Eye& e, int eye) {
@@ -388,7 +382,7 @@ void SpaceWarp::moving(const Eye& e, int eye) {
     }
     glBindBuffer(GL_UNIFORM_BUFFER, ubo_);
     glBufferData(GL_UNIFORM_BUFFER, GLsizeiptr(bones_.size() * 4), bones_.data(), GL_STREAM_DRAW);
-    glBindBufferRange(GL_UNIFORM_BUFFER, 0, ubo_, 0, GLsizeiptr(block * 4));
+    glBindBufferRange(GL_UNIFORM_BUFFER, 1, ubo_, 0, GLsizeiptr(block * 4));
     glUseProgram(moveProg_);
     glEnable(GL_POLYGON_OFFSET_FILL);
     // Su profundidad ya está puesta, sacada de la imagen grande: un poco por delante, para que no se quede en la duda
@@ -406,7 +400,7 @@ void SpaceWarp::moving(const Eye& e, int eye) {
         glUniformMatrix4fv(uNow_, 1, GL_FALSE, now);
         glUniformMatrix4fv(uBefore_, 1, GL_FALSE, before);
         const bool skin = d.item && !d.item->bones.empty();
-        if (skin) glBindBufferRange(GL_UNIFORM_BUFFER, 0, ubo_, GLintptr(at++ * step * 4), GLsizeiptr(block * 4));
+        if (skin) glBindBufferRange(GL_UNIFORM_BUFFER, 1, ubo_, GLintptr(at++ * step * 4), GLsizeiptr(block * 4));
         glUniform1i(uSkinned_, skin ? 1 : 0);
         glUniform1i(uUv_, d.uv);
         glUniform1i(uFlat_, d.uv == int(Uv::kPosZw) ? 1 : 0);
@@ -423,11 +417,17 @@ void SpaceWarp::moving(const Eye& e, int eye) {
     glBindBuffer(GL_UNIFORM_BUFFER, 0);
 }
 
-void SpaceWarp::endEye() {
+void SpaceWarp::end(GLuint depth, int x, int y, int w, int h) {
     if (!recording()) return;
-    const int eye = eye_;
-    Eye& e = eyes_[eye];
+    const int first = eye_, last = both_ ? 1 : eye_;
     eye_ = -1;
+    sceneDepth_ = depth;
+    rect_[0] = x, rect_[1] = y, rect_[2] = w, rect_[3] = h;
+    for (int e = first; e <= last; ++e) write(e);
+}
+
+void SpaceWarp::write(int eye) {
+    Eye& e = eyes_[eye];
     const int motion = acquire(e.motion), depth = acquire(e.depth);
     if (motion >= 0 && depth >= 0) {
         glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
@@ -446,7 +446,7 @@ void SpaceWarp::endEye() {
             glClearColor(0, 0, 0, 0);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             glActiveTexture(GL_TEXTURE0);
-            still(e);
+            still(e, eye);
             moving(e, eye);
             glDepthFunc(GL_LESS);
             glDisable(GL_CULL_FACE);

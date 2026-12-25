@@ -761,17 +761,18 @@ void StartMenuView::options(const State& s) {
     MenuDoc::set(menu, "_center_x", doc_.number(menu, "user" + std::to_string(std::clamp(s.category, 0, 3) + 1)));
     const float row = doc_.number(menu, "_item_height");
     MenuDoc::set(box, "height", float(kRows) * row);
-    MenuDoc::set(box, "_highlight_y", float(s.selected) * row);
+    const int first = std::max(0, s.selected - kRows + 1);
+    MenuDoc::set(box, "_highlight_y", float(s.selected - first) * row);
     MenuDoc::set(box, "_selected_height", row);
     MenuDoc::set(box->find("lb_scrollbar"), "_number_of_items", float(s.options.size()));
     MenuDoc::set(box->find("lb_scrollbar"), "_current_value", 0.0f);
     MenuDoc::set(box->find("lb_scrollbar"), "visible", kFalse);
-    for (size_t i = 0; i < s.options.size(); ++i) {
+    for (size_t i = size_t(first); i < s.options.size() && i < size_t(first + kRows); ++i) {
         const OptionRow& o = s.options[i];
         MenuTile* t = doc_.instance(o.meter ? "lb_meter_template" : "lb_toggle_template", box);
         if (!t) break;
         MenuDoc::set(t, "string", utf8ToCp1252(o.label));
-        MenuDoc::set(t, "_y", float(i) * row);
+        MenuDoc::set(t, "_y", float(int(i) - first) * row);
         MenuDoc::set(t, "height", row);
         MenuDoc::set(t, "listindex", float(i));
         MenuDoc::set(t, "mouseover", int(i) == s.selected ? kTrue : kFalse);  // las flechas, solo en la elegida

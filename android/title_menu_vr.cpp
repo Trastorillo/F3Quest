@@ -172,7 +172,9 @@ void TitleMenuVr::updateSettings(int moveX, int moveY, bool pick, bool goBack, b
     }
     if (reset) {
         f3::resetOptions(*options_, p);
+        option_ = 0;  // al restablecer Performance desaparecen las tres filas de Custom
         optionsChanged_ = true;
+        return;
     }
     // A pasa al valor siguiente, como al pulsar encima; las barras solo se mueven con el stick
     const int dir = moveX ? moveX : pick && !rows[size_t(option_)].meter ? 1 : 0;

@@ -1,5 +1,6 @@
 #include "log.h"
 #include "video_vr.h"
+#include "stereo.h"
 
 
 #include <algorithm>
@@ -59,7 +60,7 @@ out vec2 vUv;
 void main() {
     vec2 p = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
     vUv = vec2(p.x, 1.0 - p.y);
-    gl_Position = uMvp * vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    gl_Position = TO_EYE(uMvp * vec4(p * 2.0 - 1.0, 0.0, 1.0));
 }
 )";
 // YUV de los vídeos (BT.601, rango de estudio) a RGB
@@ -110,7 +111,7 @@ void VideoVr::finish() {
 
 void VideoVr::upload(const f3v::Frame& f) {
     if (!prog_) {
-        GLuint vs = compileShader(GL_VERTEX_SHADER, kVs), fs = compileShader(GL_FRAGMENT_SHADER, kFs);
+        GLuint vs = compileShader(GL_VERTEX_SHADER, f3x::Stereo::get().vs(kVs).c_str()), fs = compileShader(GL_FRAGMENT_SHADER, kFs);
         prog_ = glCreateProgram();
         glAttachShader(prog_, vs);
         glAttachShader(prog_, fs);

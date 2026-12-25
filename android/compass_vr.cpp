@@ -1,6 +1,7 @@
 #include "log.h"
 #include "compass_vr.h"
 #include "space_warp.h"
+#include "stereo.h"
 
 
 #include <algorithm>
@@ -24,7 +25,7 @@ out mediump vec4 vColor;
 void main() {
     vUv = aPosUv.zw;
     vColor = aColor;
-    gl_Position = uMvp * vec4(aPosUv.xy, 0.0, 1.0);
+    gl_Position = TO_EYE(uMvp * vec4(aPosUv.xy, 0.0, 1.0));
 })";
 const char* kFs = R"(#version 300 es
 precision mediump float;
@@ -74,7 +75,7 @@ bool CompassVr::init(const f3::GameData& data) {
         return false;
     }
     program_ = glCreateProgram();
-    const GLuint vs = compile(GL_VERTEX_SHADER, kVs), fs = compile(GL_FRAGMENT_SHADER, kFs);
+    const GLuint vs = compile(GL_VERTEX_SHADER, f3x::Stereo::get().vs(kVs).c_str()), fs = compile(GL_FRAGMENT_SHADER, kFs);
     glAttachShader(program_, vs);
     glAttachShader(program_, fs);
     glLinkProgram(program_);

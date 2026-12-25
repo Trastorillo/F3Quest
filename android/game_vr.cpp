@@ -263,6 +263,7 @@ struct GameVr::Impl : public f3::GameView {
     }
     uint8_t hudInk[4] = {26, 255, 128, 255};  // color del visor (menú Ajustes)
     bool dialogueSubs = true, generalSubs = true;
+    float subtitleY = -0.84f;
     bool gl = false;
     XrPosef head{};
 
@@ -617,9 +618,10 @@ void GameVr::setAim(uint32_t ref, bool grab) {
     s.aimPanel.upload(s.aimCanvas);
 }
 
-void GameVr::setHud(const float rgb[3], float opacity, bool dialogueSubs, bool generalSubs) {
+void GameVr::setHud(const float rgb[3], float opacity, bool dialogueSubs, bool generalSubs, float subtitleY) {
     Impl& s = *d;
     s.dialogueSubs = dialogueSubs, s.generalSubs = generalSubs;
+    s.subtitleY = subtitleY;
     s.notePanel.alpha = s.aimPanel.alpha = s.sneakPanel.alpha = opacity;
     bool same = true;
     for (int i = 0; i < 3; ++i) {
@@ -800,7 +802,7 @@ void GameVr::placeText(f3::TextDepth& depth, float dt, float pitch, std::vector<
     s.shown.clear();
     if (s.gl && s.world) {
         const bool menu = s.world->menuOpen();
-        if (s.subLeft > 0) s.show(s.subPanel, 1.1f, 1.1f * kSubH / kSubW, 1.5f, -0.38f);
+        if (s.subLeft > 0) s.show(s.subPanel, 1.1f, 1.1f * kSubH / kSubW, 1.5f, s.subtitleY);
         if (s.sneakShown >= 0 && !menu) s.show(s.sneakPanel, 0.32f, 0.32f * kSneakH / kSneakW, 1.4f, -0.13f);
         if (!s.aimText.empty() && !menu) {
             s.show(s.aimPanel, 0.8f, 0.8f * kAimH / kAimW, 1.4f, -0.2f);
