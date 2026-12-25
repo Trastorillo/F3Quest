@@ -18,7 +18,9 @@ inline float frameBudget(double periodMs, bool half) {
 class RenderScale {
 public:
     static constexpr float kMin = 0.7f, kStep = 0.05f;
-    static constexpr float kMinWarp = 0.9f;  // con SpaceWarp: por debajo, los bordes a saltos se repiten en el fotograma calculado
+    // Con SpaceWarp, entera. Al 70 % se veía doble, y más hacia las esquinas (la brújula): es lo que saldría si las gafas aplican
+    // el movimiento a la imagen completa y no al trozo pintado. No está documentado
+    static constexpr float kMinWarp = 1.0f;
     static constexpr float kFull = 0.93f;   // parte del tiempo que hay a partir de la cual va justa. Por debajo, el sistema
                                             // aún le puede subir la velocidad a la gráfica, y es lo que se quiere
     static constexpr float kAim = 0.88f;    // a lo que se baja

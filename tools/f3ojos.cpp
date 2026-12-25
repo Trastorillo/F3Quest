@@ -174,7 +174,7 @@ void scale() {
         f3::RenderScale r;  // al norte de Megatón, medido: 28,5 ms
         for (double t = 0; t < 10; t += 1 / 36.0)
             if (r.due(t)) r.update(t, 28.5f * r.value() * r.value(), doubled);
-        check(r.value() < 0.99f && r.value() > 0.85f, "con SpaceWarp y la gráfica a tope, baja la resolución");
+        check(r.value() < 0.99f && r.value() > 0.85f, "con 27,8 ms y la gráfica a tope, baja lo justo");
         // En Springvale, medido: el sistema frena la gráfica para que ronde los 20 ms, se pinte lo que se pinte
         f3::RenderScale calm;
         calm.setLeast(f3::RenderScale::kMinWarp);
@@ -184,13 +184,13 @@ void scale() {
         check(changes == 0 && calm.value() > 0.999f, "si el sistema la frena a 20 ms, la imagen sigue entera");
         for (double t = 60; t < 90; t += 1 / 36.0)
             if (calm.due(t)) calm.update(t, 40, doubled);
-        check(std::fabs(calm.value() - f3::RenderScale::kMinWarp) < 1e-4f, "con SpaceWarp, nunca por debajo del 90 %");
+        check(std::fabs(calm.value() - f3::RenderScale::kMinWarp) < 1e-4f, "con SpaceWarp, siempre entera");
         calm.setLeast(f3::RenderScale::kMin);
         for (double t = 90; t < 120; t += 1 / 36.0)
             if (calm.due(t)) calm.update(t, 40, title);
         const float low = calm.value();
         calm.setLeast(f3::RenderScale::kMinWarp);
-        check(low < 0.71f && calm.value() > 0.89f, "al volver de un menú a SpaceWarp, sube en el acto");
+        check(low < 0.71f && calm.value() > 0.999f, "al volver de un menú a SpaceWarp, sube en el acto");
     }
     const Run spike = run([](double t) { return t > 9.9 && t < 11.1 ? 18000.0f : 10.0f; }, 30, hz72);
     check(spike.changes == 0, "las medidas absurdas de una carga no la mueven");
