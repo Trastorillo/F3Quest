@@ -8,6 +8,9 @@
 //                   gafas), vuelve por donde se fue y cruza otra vez
 //   --descarga N   a más de N celdas se descargan (3)
 //   --tarda N       las celdas tardan N segundos en llegar al cambiar de mundo (el hilo de carga de las gafas; 3)
+//   --adelantada x,y  no anda hasta la puerta: va en línea recta del primer punto al segundo, y las celdas se piden desde
+//                   su sitio más x,y (el centro de la zona de juego, con la cabeza a un lado). Al final todo lo activado
+//                   de las celdas montadas tiene que verse; con --png, <base>_final.png
 //   --antes         sin que la colisión siga a las animaciones de PlayGroup (como estaba)
 //   --png base      capturas: <base>_llegada.png, <base>_puerta.png y <base>_dentro.png
 #include <algorithm>
@@ -59,6 +62,8 @@ public:
     GameWorld* world = nullptr;
     float t = 0, late = 3, readyAt = 0;
     int unloadAt = 3;    // a más celdas que estas se descargan
+    int radius = 1;      // celdas montadas alrededor
+    float lead[2] = {0, 0};  // desde dónde se piden, respecto al jugador
     bool follow = true;  // la colisión sigue a PlayGroup
     uint32_t space = 0;
     std::shared_ptr<Worldspace> ws;
@@ -119,12 +124,12 @@ public:
     // Las celdas de alrededor de la del jugador (las que chocan en las gafas: la suya y sus 8 vecinas)
     void stream() {
         if (!ws || t < readyAt) return;
-        const int cx = cellCoord(pos[0]), cy = cellCoord(pos[1]);
+        const int cx = cellCoord(pos[0] + lead[0]), cy = cellCoord(pos[1] + lead[1]);
         // Fuera las que quedan lejos (en las gafas, a más de kObjectRadius + 1)
         for (auto it = cells.begin(); it != cells.end();)
             it = std::max(std::abs(it->first.first - cx), std::abs(it->first.second - cy)) > unloadAt ? cells.erase(it) : std::next(it);
-        for (int dy = -1; dy <= 1; ++dy)
-            for (int dx = -1; dx <= 1; ++dx) {
+        for (int dy = -radius; dy <= radius; ++dy)
+            for (int dx = -radius; dx <= radius; ++dx) {
                 Cell& c = cells[{cx + dx, cy + dy}];
                 if (c.data || c.shown) continue;
                 c.shown = true;
@@ -138,6 +143,22 @@ public:
                 std::printf("[%6.2f]   celda %d,%d montada\n", t, cx + dx, cy + dy);
                 world->exteriorCellShown(cx + dx, cy + dy);
             }
+    }
+    // Lo que la partida tiene activado y en su sitio, y la vista no enseña
+    size_t missing(size_t& total) const {
+        size_t n = 0;
+        for (const auto& [k, c] : cells) {
+            if (!c.data) continue;
+            size_t here = 0;
+            for (const Placement& p : c.data->scene.placements) {
+                if (!p.refId || p.actor || p.look > 0 || !world->enabled(p.refId)) continue;
+                ++total;
+                here += p.disabled;
+            }
+            if (here) std::printf("  celda %d,%d: %zu objetos escondidos\n", k.first, k.second, here);
+            n += here;
+        }
+        return n;
     }
     bool ready() const {
         auto it = cells.find({cellCoord(pos[0]), cellCoord(pos[1])});
@@ -283,7 +304,8 @@ int cruzarCommand(int argc, char** argv) {
     std::string err, dir = argv[2], png;
     std::vector<std::array<float, 3>> path;
     float limit = 60, late = 3;
-    bool back = false, before = false, leave = false;
+    bool back = false, before = false, leave = false, ahead = false;
+    float lead[2] = {0, 0};
     float far[2] = {0, 0};
     int unloadAt = 3;
     for (int i = 4; i < argc; ++i) {
@@ -293,6 +315,7 @@ int cruzarCommand(int argc, char** argv) {
         else if (a == "--png" && i + 1 < argc) png = argv[++i];
         else if (a == "--lejos" && i + 1 < argc) leave = std::sscanf(argv[++i], "%f,%f", far, far + 1) == 2;
         else if (a == "--descarga" && i + 1 < argc) unloadAt = std::atoi(argv[++i]);
+        else if (a == "--adelantada" && i + 1 < argc) ahead = std::sscanf(argv[++i], "%f,%f", lead, lead + 1) == 2;
         else if (a == "--vuelta") back = true;
         else if (a == "--antes") before = true;
         else {
@@ -343,6 +366,23 @@ int cruzarCommand(int argc, char** argv) {
     const std::string named = di && di->cell ? esm.editorId(*di->cell) : "";
     if (!world.newGame(named, "DialogueMegaton")) return 1;
     world.setPlayerPos(view.pos, 0);
+    if (ahead && path.size() > 1) {
+        view.radius = 2;
+        view.lead[0] = lead[0], view.lead[1] = lead[1];
+        for (int i = 0; i <= 400; ++i, view.t += 1.0f / 36) {
+            for (int k = 0; k < 2; ++k) view.pos[k] = path[0][size_t(k)] + (path[1][size_t(k)] - path[0][size_t(k)]) * float(i) / 400;
+            view.pos[2] = path[1][2] > 1e29f ? 0 : path[1][2];
+            view.stream();
+            world.cellReady(true);
+            world.setPlayerPos(view.pos, 0);
+            world.tick(1.0f / 36);
+        }
+        size_t total = 0;
+        const size_t gone = view.missing(total);
+        if (!png.empty()) view.shot(png + "_final.png", std::atan2(-3009 - view.pos[0], -23900 - view.pos[1]), 0);
+        std::printf("RESULTADO: %zu de %zu objetos escondidos%s\n", gone, total, gone || !total ? "  MAL" : "");
+        return gone || !total ? 1 : 0;
+    }
     view.stream();
     float g;
     if (view.ground(view.pos[0], view.pos[1], path[0][2] > 1e29f ? 1e6f : path[0][2] + 60, -1e6f, g)) view.pos[2] = g;

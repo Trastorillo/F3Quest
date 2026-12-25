@@ -328,6 +328,7 @@ void GameWorld::refreshEnabled(uint32_t id) {
             log("  " + std::string(s->enabled ? "Enable " : "Disable ") + name(r));
             if (!s->enabled && s->actor) releaseSeat(*s);
             if (here(*s)) view_.enableRef(r, s->enabled);
+            else if (s->enabled && s->world && s->world == player().world) hiddenAway_.insert(r);  // se enseña al acercarse
             if (trade && !s->enabled && isItem(r)) trade->gone(r);
         }
         auto range = enableChildren_.equal_range(r);
@@ -432,6 +433,7 @@ void GameWorld::enterCell(uint32_t cell) {
     // Si se sigue en el mismo mundo, lo que ya estaba en la zona se queda y solo entra lo nuevo
     const bool moving = world && world == areaWorld_ && !restoring_;
     areaWorld_ = world;
+    if (!moving) hiddenAway_.clear();  // la vista lo monta todo otra vez
     std::set<uint32_t> before;
     for (uint32_t id : actors_)
         if (RefState* s = ref(id); s && s->current && !here(*s)) away_.insert(id), awayFor_[id] = 0;
@@ -563,8 +565,14 @@ void GameWorld::syncView(const std::vector<uint32_t>& refs) {
         bool native = !s.placed && (player().world ? worldOfCell(s.homeCell) == player().world : s.homeCell == player().cell);
         if (native) {
             const Record* r = esm_.byFormId(id);
-            bool on = in && s.enabled;
-            if (r && on != initiallyEnabled(esm_, *r)) view_.enableRef(id, on);
+            // Lo que sigue en su celda se enseña aunque esa celda quede fuera de la zona: la vista carga alrededor del centro
+            // de la zona de juego y aquí cuenta la cabeza, así que una celda puede llegar un poco antes de pisar la de al lado.
+            // Escondida entonces, ya no volvía a salir: faltaban las murallas, las casas y las piedras de media Megaton
+            const bool home = s.world && s.world == player().world && cellCoord(s.pos[0]) == cellCoord(s.homePos[0]) &&
+                              cellCoord(s.pos[1]) == cellCoord(s.homePos[1]);
+            const bool on = (in || home) && s.enabled, was = hiddenAway_.erase(id) != 0;
+            if (r && (on != initiallyEnabled(esm_, *r) || (on && was))) view_.enableRef(id, on);
+            if (!on && s.enabled) hiddenAway_.insert(id);
         }
         if (!in) continue;
         if (s.actor && s.sittingOn) showSeated(s);
@@ -588,12 +596,18 @@ void GameWorld::syncView(const std::vector<uint32_t>& refs) {
     }
 }
 
+// Se va a otra parte: la vista lo esconde, y se apunta para enseñarlo otra vez si vuelve
+void GameWorld::hideAway(uint32_t id) {
+    view_.enableRef(id, false);
+    hiddenAway_.insert(id);
+}
+
 void GameWorld::exteriorCellShown(int x, int y) {
     auto ws = worldspace(player().world);
     const Worldspace::CellInfo* ci = ws ? ws->cell(x, y) : nullptr;
     if (!ci) return;
     std::vector<uint32_t> ids;
-    for (const Record* r : ci->refs) ids.push_back(r->formId);
+    for (const Record* r : ci->refs) ids.push_back(r->formId), hiddenAway_.erase(r->formId);  // recién montada: como en el ESM
     for (uint32_t id : hereRefs_)  // y las que no son de aquí pero han venido
         if (RefState* s = ref(id); s && s->placed && cellCoord(s->pos[0]) == x && cellCoord(s->pos[1]) == y) ids.push_back(id);
     syncView(ids);
@@ -1617,7 +1631,7 @@ void GameWorld::moveTo(uint32_t who, uint32_t marker, const float offset[3]) {
             syncView({who});
         }
     } else {
-        if (wasHere) view_.enableRef(who, false);  // se va de la celda
+        if (wasHere) hideAway(who);  // se va de la celda
         if (w->actor) away_.insert(who), awayFor_[who] = 0;
     }
 }
@@ -3020,7 +3034,7 @@ void GameWorld::passDoor(uint32_t id, uint32_t door) {
     stopWalking(id);
     log("  " + name(id) + " cruza " + name(door) + " hacia " + cellName(a->cell));
     if (here(*a)) view_.moveRef(id, a->pos, a->rot);
-    else view_.enableRef(id, false);
+    else hideAway(id);
 }
 
 bool GameWorld::navStep(uint32_t id, const float from[3], const float to[3], float next[3]) {

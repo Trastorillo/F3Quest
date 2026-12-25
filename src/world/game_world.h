@@ -716,6 +716,8 @@ private:
     std::map<uint32_t, uint32_t> burning_;           // roto a medias y a la vista -> quién le dio
     float burnTimer_ = 0;
     void syncView(const std::vector<uint32_t>& refs);  // le dice a la vista lo que ya no está como en el ESM
+    std::set<uint32_t> hiddenAway_;  // escondidas en la vista solo por estar en otra parte: al volver, se enseñan
+    void hideAway(uint32_t id);
     // Dónde está cada cosa (ver game_world.cpp)
     static constexpr int kAreaRadius = 2;  // celdas exteriores alrededor del jugador que están en marcha
     uint32_t worldOfCell(uint32_t cell);

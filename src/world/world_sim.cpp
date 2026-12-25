@@ -980,7 +980,7 @@ void GameWorld::passTime(double hours, bool sleeping) {
             if (!a || !here(*a) || !settle(id)) continue;
             a = ref(id);
             if (here(*a)) view_.moveRef(id, a->pos, a->rot);
-            else view_.enableRef(id, false);
+            else hideAway(id);
         }
         const uint32_t space = player().world ? player().world : player().cell;
         settleArrivals(space);
