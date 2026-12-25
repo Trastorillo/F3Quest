@@ -1160,6 +1160,7 @@ void CombatWorld::die(Combatant& v, uint32_t killer) {
     v.health = 0;
     v.state = Combatant::kDead;
     v.stateTime = 0;
+    v.anim.sloped = v.anim.deathFixed = false;
     dead_.insert(v.ref);
     fighting_.erase(v.ref);
     fightTime_.erase(v.ref);

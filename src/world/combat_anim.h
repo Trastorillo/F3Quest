@@ -114,6 +114,8 @@ struct CombatAnimState {
     float flipHeight = 10;
     PoseFix deathFix;      // apoyo en el suelo del cuerpo muerto (se calcula una vez)
     bool deathFixed = false;
+    bool sloped = false;   // ya se ha mirado la cuesta en la que cae (CombatWorld::lieOnSlope)
+    float slope[2] = {0, 0}, slopeAt[2] = {0, 0}, lift = 0;  // lo que sube el suelo por unidad, y lo que se levanta el cuerpo
     float blendSpeed_ = 5;
     bool prevReverse_ = false;
     // Capa de abajo: la de moverse (andar, correr, de lado...) mientras cur es una acción (recargar, disparar, sacar

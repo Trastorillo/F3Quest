@@ -22,7 +22,78 @@ const ActorRig* rigOf(const Combatant& c) {
 
 void CombatWorld::drivenPose(const Combatant& c, const ActorRig& rig, CombatAnimState& st, std::vector<NifXform>& world) const {
     if (c.ragdoll) c.ragdoll->pose(c.scene->placements[size_t(c.placement)].m, world);
-    else combatPose(rig, st, world);
+    else {
+        combatPose(rig, st, world);
+        if (c.state != Combatant::kDead) return;
+        // Otra vez si un guion o un empujón lo ha llevado a otro sitio
+        if (!st.sloped || std::hypot(c.pos[0] - st.slopeAt[0], c.pos[1] - st.slopeAt[1]) > 15) lieOnSlope(c, rig, st);
+        if (!st.sloped) return;
+        const float k = std::clamp(st.flip >= 0 ? st.flip : st.progress(), 0.0f, 1.0f);
+        const float l = std::hypot(st.slope[0], st.slope[1]);
+        NifXform tilt;
+        if (l > 1e-4f) {  // girar la vertical hasta la del suelo, alrededor de los pies
+            const float a = std::atan(l) * k, s = std::sin(a), q = 1 - std::cos(a), ux = st.slope[1] / l, uy = -st.slope[0] / l;
+            const float r[9] = {1 - q * uy * uy, q * ux * uy, s * uy, q * ux * uy, 1 - q * ux * ux, -s * ux, -s * uy, s * ux, 1 - q};
+            std::memcpy(tilt.r, r, sizeof(r));
+        }
+        tilt.t[2] = st.lift * k;
+        for (NifXform& x : world) x = tilt * x;
+    }
+}
+
+// La animación de caer acaba tendida en llano: en una cuesta quedaría medio enterrada. Se busca el plano del suelo que
+// hay bajo el cuerpo ya caído. Una vez por muerte, y solo fuera (dentro el suelo es llano, y puede haber una mesa encima).
+void CombatWorld::lieOnSlope(const Combatant& c, const ActorRig& rig, CombatAnimState& st) const {
+    float z;
+    if (!exterior_ || !terrain || !terrain(c.pos[0], c.pos[1], z)) return;
+    CombatAnimState end = st;
+    end.blend = 1;
+    if (end.cur) end.t = end.cur->duration;
+    if (end.flip >= 0) end.flip = 1;
+    std::vector<NifXform> w;
+    combatPose(rig, end, w);
+    const float* m = c.scene->placements[size_t(c.placement)].m;
+    const float size = std::max(0.01f, std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]));
+    struct P { float x, y, z, g; };
+    std::vector<P> all;
+    for (size_t i = 0; i < w.size(); ++i) {
+        if (rig.skeleton->nodes[i].name.rfind("Bip01", 0) != 0) continue;
+        const float* t = w[i].t;
+        const float x = m[0] * t[0] + m[4] * t[1] + m[12], y = m[1] * t[0] + m[5] * t[1] + m[13];
+        const float far = 40 + 1.2f * std::hypot(x - m[12], y - m[13]);
+        if (groundAt(x, y, m[14] + far, m[14] - far, z)) all.push_back({t[0], t[1], t[2], (z - m[14]) / size});
+    }
+    st.sloped = true;
+    st.slopeAt[0] = c.pos[0], st.slopeAt[1] = c.pos[1];
+    st.slope[0] = st.slope[1] = st.lift = 0;
+    if (all.size() < 3) return;
+    // Mínimos cuadrados: g = a + b·x + c·y. Tres vueltas, cada una sin lo que se sale del plano (una piedra, un bordillo)
+    float a = 0;
+    std::vector<P> use = all;
+    for (int turn = 0; turn < 3; ++turn) {
+        double n = double(use.size()), mx = 0, my = 0, mg = 0, xx = 0, xy = 0, yy = 0, xg = 0, yg = 0;
+        for (const P& p : use) mx += p.x / n, my += p.y / n, mg += p.g / n;
+        for (const P& p : use) {
+            const double x = p.x - mx, y = p.y - my, g = p.g - mg;
+            xx += x * x, xy += x * y, yy += y * y, xg += x * g, yg += y * g;
+        }
+        xx += n, yy += n;  // un cuerpo estrecho no dice nada de la cuesta a través: ahí se queda como estaba
+        const double det = xx * yy - xy * xy;
+        st.slope[0] = float((xg * yy - yg * xy) / det), st.slope[1] = float((yg * xx - xg * xy) / det);
+        if (const float l = std::hypot(st.slope[0], st.slope[1]); l > 1.2f) st.slope[0] *= 1.2f / l, st.slope[1] *= 1.2f / l;
+        a = float(mg - st.slope[0] * mx - st.slope[1] * my);
+        std::vector<P> flat;
+        for (const P& p : use)
+            if (std::fabs(p.g - (a + st.slope[0] * p.x + st.slope[1] * p.y)) < 12) flat.push_back(p);
+        if (flat.size() == use.size() || flat.size() * 2 < all.size()) break;
+        use = std::move(flat);
+    }
+    // Lo más bajo del cuerpo toca ese plano, y como mucho se levanta un poco más por lo que sobresalga debajo
+    const float cosA = 1 / std::sqrt(1 + st.slope[0] * st.slope[0] + st.slope[1] * st.slope[1]);
+    float low = 1e9f, over = -1e9f;
+    for (const P& p : all) low = std::min(low, p.z * cosA);
+    for (const P& p : use) over = std::max(over, p.g - (st.slope[0] * p.x + st.slope[1] * p.y + p.z * cosA));
+    st.lift = std::clamp(std::clamp(over, a - low, a - low + 12) + 3.0f, -150.0f, 150.0f);
 }
 
 bool CombatWorld::startRagdoll(Combatant& c, const float* velocity) {
@@ -124,6 +195,7 @@ void CombatWorld::updateRagdolls(float dt) {
     auto gather = [this](const float lo[3], const float hi[3], std::vector<CollisionTri>& out) {
         for (const Area& a : areas_)
             if (a.cw) a.cw->trianglesIn(lo, hi, out);
+        terrainIn(lo, hi, out);
     };
     for (Combatant& c : actors_) {
         if (!c.ragdoll) continue;

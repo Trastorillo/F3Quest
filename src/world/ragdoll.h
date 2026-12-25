@@ -97,7 +97,7 @@ private:
     };
     struct Sphere { int body; V at; float r; V prev; };  // puntos de choque de las cápsulas
     struct Contact { int sphere; V n, q; bool pressed = false; };
-    struct Tri { V a, b, c, lo, hi; };
+    struct Tri { V a, b, c, lo, hi; bool land = false; V n; };
 
     static V add(V a, V b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
     static V sub(V a, V b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -111,6 +111,7 @@ private:
     static Q qmul(const Q& a, const Q& b);
     static void turn(Q& q, V r);            // gira q un vector de rotación pequeño (mundo)
     static V closest(V p, const Tri& t);
+    static bool overLand(V p, const Tri& t, float& height);
 
     V invInertia(const Body& b, V t) const;
     float invMassAt(const Body& b, V r, V n) const;

@@ -15,6 +15,7 @@ constexpr float kSkin = 1.5f;            // holgura con la que se buscan los con
 constexpr float kDepenetrate = 150.0f;   // a lo que sale de donde se haya metido (unidades/s)
 constexpr float kFriction = 0.8f;
 constexpr float kStillMove = 1.0f, kStillTurn = 0.05f, kStillTime = 0.3f;  // en ese rato, menos que esto: parado
+constexpr float kSunken = 100.0f;       // hundido en el terreno hasta esto, vuelve arriba; más, es que está en algo bajo tierra
 constexpr float kTired = 5.0f, kGiveUp = 12.0f;  // segundos: a partir de aquí se congela aunque tiemble / pase lo que pase
 
 std::string lowered(std::string s) {
@@ -416,6 +417,7 @@ void Ragdoll::collect(float dt, const GatherFn& gather) {
         Tri o{v(t.a), v(t.b), v(t.c), {}, {}};
         o.lo = {std::min({o.a.x, o.b.x, o.c.x}), std::min({o.a.y, o.b.y, o.c.y}), std::min({o.a.z, o.b.z, o.c.z})};
         o.hi = {std::max({o.a.x, o.b.x, o.c.x}), std::max({o.a.y, o.b.y, o.c.y}), std::max({o.a.z, o.b.z, o.c.z})};
+        if ((o.land = t.land)) o.n = norm(cross(sub(o.b, o.a), sub(o.c, o.a)));
         tris_.push_back(o);
     }
     cost_.tris = std::max(cost_.tris, tris_.size());
@@ -425,11 +427,15 @@ void Ragdoll::collect(float dt, const GatherFn& gather) {
     for (size_t i = 0; i < spheres_.size(); ++i) {
         const Sphere& s = spheres_[i];
         const Body& b = bodies_[size_t(s.body)];
-        if (b.ghost > 0) continue;
         const V r = rot(b.q, s.at), c = add(b.x, r);
         const float reach = s.r + kSkin + (std::min(kMaxSpeed, len(add(b.v, cross(b.w, r)))) + kGravity * dt) * dt;
         near.clear();
         for (const Tri& t : tris_) {
+            if (t.land) {  // siempre hacia arriba, aunque el centro ya esté por debajo
+                if (float up; overLand(c, t, up) && up < reach) near.push_back({up, t.n, sub(c, mul(t.n, up))});
+                continue;
+            }
+            if (b.ghost > 0) continue;
             if (t.hi.x < c.x - reach || t.lo.x > c.x + reach || t.hi.y < c.y - reach || t.lo.y > c.y + reach ||
                 t.hi.z < c.z - reach || t.lo.z > c.z + reach)
                 continue;
@@ -450,6 +456,14 @@ void Ragdoll::collect(float dt, const GatherFn& gather) {
     }
 }
 
+// Lo que hay de p al plano de un triángulo del terreno, si lo tiene justo encima o debajo
+bool Ragdoll::overLand(V p, const Tri& t, float& height) {
+    auto side = [&](V a, V b) { return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x); };
+    if (side(t.a, t.b) < 0 || side(t.b, t.c) < 0 || side(t.c, t.a) < 0) return false;
+    height = dot(sub(p, t.a), t.n);
+    return height > -kSunken;
+}
+
 // Si un punto ha cruzado un triángulo desde el paso anterior, su cuerpo vuelve al lado bueno
 void Ragdoll::keepOut() {
     bool moved = false;
@@ -464,7 +478,7 @@ void Ragdoll::keepOut() {
         float best = 1;
         V n;
         for (const Tri& t : tris_) {
-            if (t.hi.x < std::min(c.x, s.prev.x) || t.lo.x > std::max(c.x, s.prev.x) || t.hi.y < std::min(c.y, s.prev.y) ||
+            if (t.land || t.hi.x < std::min(c.x, s.prev.x) || t.lo.x > std::max(c.x, s.prev.x) || t.hi.y < std::min(c.y, s.prev.y) ||
                 t.lo.y > std::max(c.y, s.prev.y) || t.hi.z < std::min(c.z, s.prev.z) || t.lo.z > std::max(c.z, s.prev.z))
                 continue;
             const V e1 = sub(t.b, t.a), e2 = sub(t.c, t.a), p = cross(d, e2);
@@ -853,7 +867,14 @@ float Ragdoll::penetration(const GatherFn& gather) const {
         const V c = add(b.x, rot(b.q, s.at));
         for (const CollisionTri& t : found) {
             auto v = [&](const float* p) { return V{p[0] - origin_[0], p[1] - origin_[1], p[2] - origin_[2]}; };
-            worst = std::max(worst, s.r - len(sub(c, closest(c, {v(t.a), v(t.b), v(t.c), {}, {}}))));
+            Tri o;
+            o.a = v(t.a), o.b = v(t.b), o.c = v(t.c);
+            if (t.land) {
+                o.n = norm(cross(sub(o.b, o.a), sub(o.c, o.a)));
+                if (float up; overLand(c, o, up)) worst = std::max(worst, s.r - up);
+            } else {
+                worst = std::max(worst, s.r - len(sub(c, closest(c, o))));
+            }
         }
     }
     return worst;

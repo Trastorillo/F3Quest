@@ -421,6 +421,7 @@ void CombatWorld::takeHost(const Fight& e) {
 void CombatWorld::visitorDeath(Combatant& a, const f3net::ActorState& s, bool live) {
     dead_.insert(a.ref);
     a.state = Combatant::kDead;
+    a.anim.sloped = a.anim.deathFixed = false;
     a.health = 0;
     a.driven = true;
     a.remoteLeft = 0;

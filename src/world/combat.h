@@ -513,6 +513,8 @@ public:
     bool seesTarget(Combatant& a, const Target& t, float dt);
     // El terreno del exterior (combat_terrain.cpp): dónde da un rayo en él, y si tapa la recta entre dos puntos
     bool rayTerrain(const float o[3], const float dir[3], float maxDist, CollisionWorld::RayHit& hit) const;
+    // Los triángulos del terreno que hay en una caja: no están en la colisión de las celdas
+    void terrainIn(const float lo[3], const float hi[3], std::vector<CollisionTri>& out) const;
     bool terrainBetween(const float a[3], const float b[3]) const;
     void eyeOf(const Combatant& a, float out[3]) const;
     // Mueve hacia (dx, dy) normalizado a speed: esquiva paredes, sigue el suelo, no se mete en otros
@@ -638,6 +640,7 @@ private:
     // Solo los objetos: para andar, que una cuesta no es una pared
     bool rayObjects(const float o[3], const float dir[3], float maxDist, CollisionWorld::RayHit& hit,
                   const CellScene** scene = nullptr) const;
+    void lieOnSlope(const Combatant& c, const ActorRig& rig, CombatAnimState& st) const;
     bool groundAt(float x, float y, float zTop, float zBottom, float& z) const;
     bool clearLine(const float a[3], const float b[3]) const;
     void syncFromScene(Combatant& c);

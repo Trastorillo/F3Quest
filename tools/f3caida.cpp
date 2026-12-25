@@ -7,6 +7,8 @@
 //       doblan de más, y lo que cuesta. El PNG: figuras de cápsulas, de lado, en cinco momentos de cada caída.
 //   f3info caida <Data> --coste <celda> [--activar filtro]...   microsegundos por fotograma según cuántos caen, y
 //       lo que cuesta la postura de un muerto congelado frente a la de la animación
+//   f3info caida <Data> --fuera <mundo> <x> <y> [--max n]   en campo abierto: los personajes de alrededor mueren en n sitios
+//       de esa celda, con física y con la animación, y se mira cuánto queda cada uno por debajo del suelo
 //   f3info caida <Data> --pruebas <celda>   congelarse, volver a la celda, guardar, tiro, agarrar y los límites
 #include <algorithm>
 #include <chrono>
@@ -27,6 +29,7 @@
 #include "world/collision.h"
 #include "world/combat.h"
 #include "world/combat_anim.h"
+#include "world/exterior.h"
 #include "world/ragdoll.h"
 #include "world/savegame.h"
 
@@ -356,6 +359,134 @@ int runCell(const std::string& dir, const Options& o) {
     return 0;
 }
 
+// Matar en sitios al azar del exterior, donde el terreno no está en la colisión de las celdas
+int runLand(const std::string& dir, const std::string& world, int cx, int cy, int count) {
+    EsmFile esm;
+    GameData gd;
+    std::string err;
+    if (!openAll(dir, esm, gd)) return 1;
+    Worldspace ws;
+    if (!ws.open(esm, world, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    LandTextures tex(esm, gd);
+    std::map<std::pair<int, int>, std::unique_ptr<ExteriorCell>> cells;
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+            auto c = std::make_unique<ExteriorCell>();
+            if (!buildExteriorCell(esm, gd, ws, tex, cx + dx, cy + dy, true, *c, &err)) continue;
+            c->collision.build(c->scene);
+            placeActorsOnGround(c->scene, c->collision);
+            if (c->terrainPlacement >= 0) c->collision.setEnabled(c->terrainPlacement, false);  // como ExteriorStreamer
+            cells[{cx + dx, cy + dy}] = std::move(c);
+        }
+    CombatWorld w(esm, gd);
+    w.terrain = [&](float x, float y, float& z) {
+        auto i = cells.find({cellCoord(x), cellCoord(y)});
+        if (i == cells.end() || !i->second->hasLand) return false;
+        z = i->second->terrain.heightAt(x, y);
+        return true;
+    };
+    for (auto& [k, c] : cells) w.addArea(&c->scene, &c->collision);
+    auto ground = [&](float x, float y, float top, float& z) {
+        float h;
+        bool any = w.terrain(x, y, z);
+        for (auto& [k, c] : cells)
+            if (c->collision.groundHeight(x, y, top, any ? z : top - 3000, h) && (!any || h > z)) z = h, any = true;
+        return any;
+    };
+    std::vector<uint32_t> refs;
+    for (const Combatant& c : w.combatants()) {
+        const Placement& p = c.scene->placements[size_t(c.placement)];
+        if (p.model >= 0 && size_t(p.model) < c.scene->modelRig.size() && c.scene->modelRig[size_t(p.model)] >= 0) refs.push_back(c.ref);
+    }
+    if (refs.empty()) { std::printf("no hay personajes en %s %d,%d\n", world.c_str(), cx, cy); return 1; }
+    for (uint32_t r : refs) {
+        Combatant& c = *w.combatant(r);
+        c.scene->placements[size_t(c.placement)].hidden = c.off = true;
+    }
+    int bad = 0;
+    unsigned dice = 7;
+    auto rnd = [&] { dice = dice * 1664525u + 1013904223u; return float(dice >> 8) / 16777216.0f; };
+    const float dt = 1.0f / 72;
+    for (bool physics : {true, false}) {
+        w.ragdollLimits.on = physics;
+        int n = 0, sunk = 0, falling = 0, floating = 0, through = 0;
+        float worst = 0, sum = 0, high = 0;
+        for (int tries = 0; n < count && tries < count * 20; ++tries) {
+            const float x = (float(cx) + 0.05f + 0.9f * rnd()) * 4096, y = (float(cy) + 0.05f + 0.9f * rnd()) * 4096;
+            float g, gx, gy;
+            if (!ground(x, y, 1e5f, g) || !ground(x + 20, y, g + 60, gx) || !ground(x, y + 20, g + 60, gy)) continue;
+            const float slope = std::hypot(gx - g, gy - g) / 20;
+            if (slope > 1) continue;
+            Combatant& c = *w.combatant(refs[size_t(n) % refs.size()]);
+            c.scene->placements[size_t(c.placement)].hidden = c.off = false;
+            w.resurrect(c.ref);
+            c.pos[0] = x, c.pos[1] = y, c.pos[2] = g;
+            float* m = c.scene->placements[size_t(c.placement)].m;
+            m[12] = x, m[13] = y, m[14] = g;
+            PlayerCombatInput in;
+            const float a = rnd() * 6.2832f;
+            in.feet[0] = x + std::sin(a) * 140, in.feet[1] = y + std::cos(a) * 140, in.feet[2] = g;
+            std::memcpy(in.eye, in.feet, sizeof(in.eye)), in.eye[2] += 110;
+            w.playerInput(in);
+            w.kill(c.ref, kHookPlayerRef);
+            for (float t = 0; t < 13; t += dt) {
+                w.tick(dt);
+                if (c.ragdoll ? c.ragdoll->frozen() : t > 4) break;
+            }
+            // Lo más hundido: el centro de cada cápsula, o de cada hueso, por debajo del suelo que tiene ahí
+            float deep = 0, air = 1e9f;  // y lo que le falta para tocar algo
+            auto look = [&](const float* q) {
+                float h;
+                // Con la animación, solo el terreno: no sabe nada de las piedras que tenga al lado
+                if (physics ? ground(q[0], q[1], q[2] + 40, h) : w.terrain(q[0], q[1], h)) deep = std::max(deep, h - q[2]);
+                if (ground(q[0], q[1], q[2] + 40, h)) air = std::min(air, q[2] - h);
+            };
+            std::vector<NifXform> pose;
+            if (c.ragdoll) {
+                std::vector<Ragdoll::Capsule> caps;
+                c.ragdoll->capsules(caps);
+                // La cadera, contra todo; las demás piezas, contra el terreno (una pata que atraviesa una piedra se cuenta aparte)
+                float root[3], h;
+                c.ragdoll->rootPos(root);
+                look(root);
+                float inside = 0;
+                for (const auto& k : caps)
+                    for (const float* q : {k.a, k.b}) {
+                        if (w.terrain(q[0], q[1], h)) deep = std::max(deep, h - q[2]);
+                        if (ground(q[0], q[1], q[2] + 40, h)) air = std::min(air, q[2] - h), inside = std::max(inside, h - q[2]);
+                    }
+                through += inside > 5 && deep <= 5;
+            } else if (w.actorPose(c.scene, c.placement, pose)) {
+                const ActorRig& rig = c.scene->rigs[size_t(c.scene->modelRig[size_t(c.scene->placements[size_t(c.placement)].model)])];
+                for (size_t i = 0; i < pose.size() && i < rig.skeleton->nodes.size(); ++i) {
+                    if (rig.skeleton->nodes[i].name.rfind("Bip01", 0) != 0) continue;
+                    const float* t = pose[i].t;
+                    float q[3];
+                    for (int k = 0; k < 3; ++k) q[k] = m[k] * t[0] + m[4 + k] * t[1] + m[8 + k] * t[2] + m[12 + k];
+                    look(q);
+                }
+            }
+            const bool wrong = deep > (physics ? 5.0f : 12.0f);
+            const bool loose = c.ragdoll && !c.ragdoll->frozen();
+            falling += loose;
+            if (loose && falling <= 4)
+                std::printf("  %-26s no se para: %.1f s, a %.0f u/s, %d cayendo, off %d, estado %d\n", c.edid.c_str(), c.ragdoll->age(), c.ragdoll->maxSpeed(),
+                            w.ragdollStats().active, int(c.off), int(c.state));
+            if (air > 30 && ++floating <= 4) std::printf("  %-26s en %.0f %.0f: a %.0f del suelo\n", c.edid.c_str(), x, y, air);
+            ++n, sunk += wrong, sum += deep, worst = std::max(worst, deep), high = std::max(high, air);
+            if (wrong && sunk <= 4)
+                std::printf("  %-26s en %.0f %.0f, cuesta de %.0f grados: %.0f por debajo (%s; inclinado %.2f %.2f, sube %.0f, alto %.0f)\n", c.edid.c_str(), x, y, std::atan(slope) * 57.3f, deep,
+                            c.ragdoll ? "física" : c.anim.flip >= 0 ? "se da la vuelta" : c.anim.reverse ? "al revés" : "animación", c.anim.slope[0], c.anim.slope[1], c.anim.lift, c.anim.flipHeight);
+            c.scene->placements[size_t(c.placement)].hidden = c.off = true;
+        }
+        bad += sunk + falling + floating;
+        std::printf("%s %d,%d %s: %d muertes, %d hundidos, %d sin parar, %d en el aire, %d con una pata en una piedra; por debajo, media %.1f y peor %.1f; el que menos toca, a %.0f\n", world.c_str(), cx, cy,
+                    physics ? "con física" : "con animación", n, sunk, falling, floating, through, n ? sum / float(n) : 0.0f, worst, high);
+    }
+    std::puts(bad ? "MAL" : "OK");
+    return bad ? 1 : 0;
+}
+
 }  // namespace
 
 int caidaCommand(int argc, char** argv) {
@@ -363,6 +494,8 @@ int caidaCommand(int argc, char** argv) {
     const std::string dir = argv[2];
     if (std::string(argv[3]) == "--esqueletos") return listSkeletons(dir);
     if (std::string(argv[3]) == "--topes") return checkLimits(dir);
+    if (std::string(argv[3]) == "--fuera" && argc >= 7)
+        return runLand(dir, argv[4], std::atoi(argv[5]), std::atoi(argv[6]), argc >= 9 && std::string(argv[7]) == "--max" ? std::atoi(argv[8]) : 40);
     Options o;
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];

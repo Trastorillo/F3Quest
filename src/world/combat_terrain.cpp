@@ -4,6 +4,7 @@
 // basta mirar la altura en esos cortes para no saltarse ninguna loma, sin tantear a pasos fijos.
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 #include "world/combat.h"
@@ -56,6 +57,28 @@ bool CombatWorld::rayTerrain(const float o[3], const float dir[3], float maxDist
         known = here, gap = g, t = to;
     }
     return false;
+}
+
+void CombatWorld::terrainIn(const float lo[3], const float hi[3], std::vector<CollisionTri>& out) const {
+    if (!terrain || !exterior_) return;
+    const float g = kLandSpacing;
+    for (int y = int(std::floor(lo[1] / g)); float(y) * g <= hi[1]; ++y)
+        for (int x = int(std::floor(lo[0] / g)); float(x) * g <= hi[0]; ++x) {
+            float p[4][3];
+            bool known = true;
+            for (int k = 0; k < 4 && known; ++k) {
+                p[k][0] = float(x + (k == 1 || k == 2)) * g, p[k][1] = float(y + (k > 1)) * g;
+                known = terrain(p[k][0], p[k][1], p[k][2]);
+            }
+            if (!known) continue;
+            // Cortado como lo corta TerrainChunk::heightAt
+            for (int k = 1; k < 3; ++k) {
+                CollisionTri t;
+                std::memcpy(t.a, p[0], sizeof(t.a)), std::memcpy(t.b, p[k], sizeof(t.b)), std::memcpy(t.c, p[k + 1], sizeof(t.c));
+                t.land = true;
+                if (std::max({t.a[2], t.b[2], t.c[2]}) >= lo[2]) out.push_back(t);
+            }
+        }
 }
 
 bool CombatWorld::terrainBetween(const float a0[3], const float b0[3]) const {

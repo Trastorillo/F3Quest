@@ -43,7 +43,10 @@ bool swimStep(SwimState& s, float pos[3], const float vel[3], float waterZ, floa
               const GroundFn& ground);
 
 // Triángulo del escenario que choca (mundo)
-struct CollisionTri { float a[3], b[3], c[3]; };
+struct CollisionTri {
+    float a[3], b[3], c[3];
+    bool land = false;  // del terreno: un campo de alturas, solo tiene cara de arriba
+};
 
 // Altura a la que se pinta un personaje que la partida tiene en pos: la del suelo de verdad, entre `up` por encima y
 // `down` por debajo (la malla de navegación no lo sigue del todo). En un mueble, la del mueble: lo que hay debajo es la
