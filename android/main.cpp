@@ -2,6 +2,7 @@
 // Carga una celda de los ficheros del usuario y la pinta a escala real.
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
+#include <android/asset_manager.h>
 #include <android_native_app_glue.h>
 #include <jni.h>
 #include <unistd.h>
@@ -43,6 +44,7 @@
 #include "data/esm.h"
 #include "data/game_files.h"
 #include "world/occlusion.h"
+#include "world/origami.h"
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/exposure.h"
@@ -837,6 +839,13 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
             auto adopt = [](int fd) -> FILE* { return fd >= 0 ? fdopen(fd, "rb") : nullptr; };
             esm = std::make_shared<f3::EsmFile>();
             gd = std::make_shared<f3::GameData>();
+            // Las figuras de origami vienen en el APK
+            if (AAsset* a = AAssetManager_open(app.android->activity->assetManager, "origami.pak", AASSET_MODE_BUFFER)) {
+                std::vector<uint8_t> pak(size_t(AAsset_getLength64(a)));
+                const bool ok = AAsset_read(a, pak.data(), pak.size()) == int(pak.size()) && f3::loadOrigami(pak);
+                AAsset_close(a);
+                LOGI("figuras de origami: %zu%s", f3::origamiCount(), ok ? "" : " (no se leen)");
+            }
             auto closeAll = [&](size_t from) {
                 for (size_t i = from; i < plugins.size(); ++i) {
                     if (plugins[i].esm >= 0) close(plugins[i].esm);

@@ -6,6 +6,7 @@
 #include "world/collision.h"
 #include "world/destruction.h"
 #include "world/fx.h"
+#include "world/origami.h"
 
 #include <algorithm>
 #include <array>
@@ -95,7 +96,7 @@ std::string GameData::localized(const std::string& path) const {
 }
 
 bool GameData::exists(const std::string& path) const {
-    if (generated_->find(path)) return true;
+    if (generated_->find(path) || origamiFile(path, nullptr)) return true;
     const std::string p = localized(path);
     for (const auto& a : archives_)
         if (a->find(p)) return true;
@@ -107,6 +108,7 @@ bool GameData::read(const std::string& path, std::vector<uint8_t>& out) const {
         out = *g;
         return true;
     }
+    if (origamiFile(path, &out)) return true;
     const std::string p = localized(path);
     for (auto it = archives_.rbegin(); it != archives_.rend(); ++it)
         if (const auto* e = (*it)->find(p)) return (*it)->read(*e, out);
@@ -310,6 +312,7 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
         out.waterType = type;
     }
     addReferences(esm, data, esm.cellChildren(*cell), out);
+    addOrigami(out);
     return true;
 }
 

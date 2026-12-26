@@ -1,0 +1,32 @@
+// Figuras de origami de adorno sobre algunas mesas. No son del juego: las ha plegado y escaneado el autor de F3Quest y van
+// en android/assets/origami.pak (lo hace tools/origami/empaqueta.py). Son objetos fijos sin referencia: ni se cogen ni
+// salen en las partidas guardadas. Sin el fichero cargado, no hay ninguna.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "world/cell.h"
+
+namespace f3 {
+
+struct OrigamiSpot {
+    const char* cell;    // EditorID de la celda interior
+    const char* figure;  // nombre en el fichero
+    float x, y, z;       // donde se apoya (unidades del juego)
+    float yaw;           // hacia dónde mira, en grados (0: +Y, como las referencias)
+    float cm;            // su lado mayor
+};
+const std::vector<OrigamiSpot>& origamiSpots();
+
+// Una vez, al arrancar. false si no es un fichero de figuras
+bool loadOrigami(const std::vector<uint8_t>& bytes);
+size_t origamiCount();
+bool origamiHas(const std::string& figure);
+// La textura de una figura ("textures\\origami\\<figura>.dds"). La usa GameData
+bool origamiFile(const std::string& path, std::vector<uint8_t>* out);
+// Pone en la escena las figuras de su celda. Al final de buildCell: no cambia los índices de lo demás
+void addOrigami(CellScene& scene);
+void placeOrigami(CellScene& scene, const OrigamiSpot& spot);
+
+}  // namespace f3

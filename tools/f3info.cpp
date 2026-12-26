@@ -10,6 +10,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <string>
@@ -27,6 +29,7 @@
 #include "world/menu_tiles.h"
 #include "world/cell.h"
 #include "world/spot.h"
+#include "world/origami.h"
 #include "world/actor.h"
 #include "world/collision.h"
 #include "world/exposure.h"
@@ -67,6 +70,7 @@ static int usage() {
 }
 
 int focosCommand(int argc, char** argv);  // tools/f3focos.cpp
+int origamiCommand(int argc, char** argv);  // tools/f3origami.cpp
 int relieveCommand(int argc, char** argv);  // tools/f3relieve.cpp
 int main(int argc, char** argv) {
     if (argc < 3) return usage();
@@ -75,6 +79,14 @@ int main(int argc, char** argv) {
     auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     if (int r = soundCommand(argc, argv); r >= 0) return r;
     if (std::getenv("F3_RELIEVE")) nifRelief = true;  // cualquier orden, como en el modo Quality
+    {
+        // Las figuras de origami, desde la carpeta del repositorio o desde F3_ORIGAMI (vacía: sin ellas)
+        const char* at = std::getenv("F3_ORIGAMI");
+        std::ifstream f(at ? at : "android/assets/origami.pak", std::ios::binary);
+        std::vector<uint8_t> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (!b.empty() && !loadOrigami(b)) std::fprintf(stderr, "origami.pak no se lee\n");
+    }
+    if (cmd == "origami") { const int r = origamiCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "focos") { const int r = focosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "relieve") { const int r = relieveCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "menus") { const int r = menusCommand(argc, argv); return r == 2 ? usage() : r; }
