@@ -53,6 +53,8 @@ struct CombatVrInput {
     bool handPose = false;        // hay mano derecha
     float hand[3] = {0, 0, 0};    // su sitio (mundo del juego)
     bool fight = true;            // puede pelear (ver PlayerCombatInput::fight)
+    bool fistPose[2] = {false, false};  // manos vacías (izquierda, derecha) y dónde están
+    float fist[2][3] = {};
 };
 
 class CombatVr {
@@ -108,7 +110,7 @@ public:
     void draw(const float worldToClip[16], const float eyeWorld[3]);
 
     // Vibración del mando derecho (main.cpp: haptic(app, amplitud, ms))
-    std::function<void(float amplitude, float seconds)> haptic;
+    std::function<void(float amplitude, float seconds)> haptic, leftHaptic;
     // Golpes y explosiones: los dos mandos, y el efecto de imagen de la explosión (IMAD y fuerza)
     std::function<void(float amplitude, float seconds)> shake;
     std::function<void(uint32_t imad, float strength)> imageEffect;

@@ -263,6 +263,9 @@ void CombatVr::init(std::shared_ptr<const f3::EsmFile> esm, const f3::GameData& 
     d->world->onHaptic = [this](float a, float s) {
         if (haptic) haptic(a, s);
     };
+    d->world->onLeftHaptic = [this](float a, float s) {
+        if (leftHaptic) leftHaptic(a, s);
+    };
     d->world->onShake = [this](float a, float s) {
         if (shake) shake(a, s);
     };
@@ -300,6 +303,7 @@ void CombatVr::update(const CombatVrInput& in) {
     pi.reload = in.reload;
     pi.vats = in.vats;
     pi.fight = in.fight;
+    std::memcpy(pi.fistPose, in.fistPose, sizeof(pi.fistPose)), std::memcpy(pi.fist, in.fist, sizeof(pi.fist));
     pi.grab = in.grab, pi.handPose = in.handPose;
     std::memcpy(pi.hand, in.hand, sizeof(pi.hand));
     pi.stick[0] = in.stick[0], pi.stick[1] = in.stick[1];

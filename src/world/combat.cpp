@@ -90,8 +90,9 @@ CombatWorld::CombatWorld(const EsmFile& esm, const GameData& data) : esm_(esm), 
     autoKillSeconds = 0;  // aquí hay combate de verdad
     ImageEffect hit;
     if (loadImageEffect(esm, kGetHitImad, hit) && hit.duration > 0) flashTime_ = hit.duration;
-    WeaponStats fists;
-    if (readWeapon(esm, 0x1F4, fists)) fistImpact_ = fists.impactData;
+    if (readWeapon(esm, 0x1F4, fists_)) fistImpact_ = fists_.impactData;
+    else fists_.formId = 0;
+    fists_.soundSwingOrEmpty = soundNamed("WPNHandSwing");  // el de sus animaciones (h2hattackleft_a.kf...)
 }
 CombatWorld::~CombatWorld() = default;
 
@@ -1436,6 +1437,7 @@ void CombatWorld::playerInput(const PlayerCombatInput& in) {
         bulletStop(true);
         if (vatsMode_ != 0) vatsCancel();
         vatsWas_ = in.vats;
+        leftTap_ = false;
         return;
     }
     vatsInput(in);
@@ -1691,6 +1693,93 @@ bool CombatWorld::traceShot(const float from[3], const float dirIn[3], float max
     return false;
 }
 
+void CombatWorld::meleeHit(const WeaponStats& w, Combatant& c, int part, const float at[3], const float d[3], float k) {
+    const float back[3] = {-d[0], -d[1], -d[2]};
+    if (frozen_) {  // de visita: lo decide el anfitrión
+        bodyImpact(at, back, w.impactData, c);
+        guestSwing(w, c, part, k, at);
+        return;
+    }
+    // Se cubre con el arma y mira hacia el jugador: para casi todo el golpe
+    const float fx = input_.feet[0] - c.pos[0], fy = input_.feet[1] - c.pos[1];
+    if (c.state == Combatant::kBlock && fx * std::sin(c.yaw) + fy * std::cos(c.yaw) > 0) {
+        k *= 0.25f;
+        playClip(c, kClipBlockHit, false, 1, 0.05f, true);
+        sound(c.weapon.soundBlock, at);
+        const ImpactInfo& ii = impact(w.impactData, kMatMetal);  // arma contra arma
+        float m[16];
+        aimMatrix(at, back, true, 0, m);
+        BurstSpec spark;
+        spark.hold = ii.duration, spark.whole = true;
+        bursts_.launch(bursts_.want(ii.model), m, spark);
+        sound(ii.sound, at);
+        say("  " + c.edid + " para el golpe");
+    } else {
+        bodyImpact(at, back, w.impactData, c);
+    }
+    float limb = w.limbDamageMult;
+    float dmg = strike(kHookPlayerRef, c.ref, w.formId, true, float(w.damage) * k, float(w.critDamage), w.critChanceMult, limb);
+    if (w.damage <= 0) dmg *= k;  // los puños no hacen daño por sí mismos: todo viene de la habilidad
+    applyDamage(c, dmg, part, kHookPlayerRef, w.formId, limb);
+}
+
+// Sin arma: puñetazos con las dos manos. Cada una, con su gatillo apretado, por lo mismo que en updateMelee
+void CombatWorld::updateFists(float dt) {
+    // ~2,4 m/s con el brazo; más de 17 no es un golpe: el mando ha saltado, o el jugador ha girado de golpe
+    constexpr float kPunchSpeed = 170, kJump = 1200, kKnuckles = 8;
+    const WeaponStats& w = fists_;
+    const bool held[2] = {input_.vats, input_.trigger > 0.55f && !input_.triggerBlocked};
+    if (input_.vats) leftHeld_ += dt;
+    for (int h = 0; h < 2; ++h) {
+        Fist& f = fist_[h];
+        f.cd = std::max(0.0f, f.cd - dt);
+        if (!input_.fistPose[h] || !w.formId || dt <= 0) {
+            f.have = false, f.left = 0;
+            continue;
+        }
+        const float* at = input_.fist[h];
+        float d[3] = {at[0] - f.was[0], at[1] - f.was[1], at[2] - f.was[2]}, from[3], speed = 0;
+        std::memcpy(from, f.was, sizeof(from));
+        if (f.have) {
+            float own[3];
+            for (int k = 0; k < 3; ++k) own[k] = d[k] - (input_.eye[k] - fistEye_[k]);
+            speed = len3(own) / dt;
+        }
+        std::memcpy(f.was, at, sizeof(f.was));
+        const bool moved = f.have && speed < kJump;
+        f.have = true;
+        if (!moved) {
+            f.left = 0;
+            continue;
+        }
+        if (held[h] && speed > kPunchSpeed && f.left <= 0 && f.cd <= 0) {
+            f.left = 0.3f, f.hit = false, f.speed = 0;
+            if (h == 0) leftTap_ = false;
+            notePlayerAction(1);
+            sound(w.soundSwingOrEmpty, nullptr);
+        }
+        if (f.left <= 0) continue;
+        f.left -= dt, f.speed = std::max(f.speed, speed);
+        const float l = len3(d);
+        if (!f.hit && l > 0.2f) {
+            for (float& v : d) v /= l;
+            for (Combatant& c : actors_) {
+                if (c.off || c.state == Combatant::kDead) continue;
+                float t;
+                int part = kPartTorso;
+                if (!hitBones(c, from, d, l + kKnuckles, 1.6f, t, part)) continue;
+                f.hit = true;
+                const float p[3] = {from[0] + d[0] * t, from[1] + d[1] * t, from[2] + d[2] * t};
+                meleeHit(w, c, part, p, d, std::clamp(f.speed / 250.0f, 0.6f, 1.5f));
+                if (auto& buzz = h ? onHaptic : onLeftHaptic) buzz(0.9f, 0.12f);
+                break;
+            }
+        }
+        if (f.left <= 0) f.cd = std::max(0.15f, w.shotInterval() * 0.5f);
+    }
+    std::memcpy(fistEye_, input_.eye, sizeof(fistEye_));
+}
+
 void CombatWorld::updateMelee(float dt) {
     const WeaponStats& w = playerWeapon_;
     swingCd_ = std::max(0.0f, swingCd_ - dt);
@@ -1731,39 +1820,9 @@ void CombatWorld::updateMelee(float dt) {
                     int part = kPartTorso;
                     if (!hitBones(c, sg[0], d, l, 1.6f, t, part)) continue;
                     swingHit_ = true;
-                    float k = std::clamp(swingSpeed_ / 300.0f, 0.6f, 1.5f);
-                    float p[3] = {sg[0][0] + d[0] * t, sg[0][1] + d[1] * t, sg[0][2] + d[2] * t};
-                    if (frozen_) {  // de visita: lo decide el anfitrión
-                        const float back[3] = {-d[0], -d[1], -d[2]};
-                        bodyImpact(p, back, w.impactData, c);
-                        if (onHaptic) onHaptic(0.9f, 0.12f);
-                        guestSwing(w, c, part, k, p);
-                        break;
-                    }
-                    // Se cubre con el arma y mira hacia el jugador: para casi todo el golpe
-                    float fx = input_.feet[0] - c.pos[0], fy = input_.feet[1] - c.pos[1];
-                    bool facing = fx * std::sin(c.yaw) + fy * std::cos(c.yaw) > 0;
-                    if (c.state == Combatant::kBlock && facing) {
-                        k *= 0.25f;
-                        playClip(c, kClipBlockHit, false, 1, 0.05f, true);
-                        sound(c.weapon.soundBlock, p);
-                        const ImpactInfo& ii = impact(w.impactData, kMatMetal);  // arma contra arma
-                        float back[3] = {-d[0], -d[1], -d[2]}, m[16];
-                        aimMatrix(p, back, true, 0, m);
-                        BurstSpec spark;
-                        spark.hold = ii.duration, spark.whole = true;
-                        bursts_.launch(bursts_.want(ii.model), m, spark);
-                        sound(ii.sound, p);
-                        say("  " + c.edid + " para el golpe");
-                    } else {
-                        float back[3] = {-d[0], -d[1], -d[2]};
-                        bodyImpact(p, back, w.impactData, c);
-                    }
+                    const float p[3] = {sg[0][0] + d[0] * t, sg[0][1] + d[1] * t, sg[0][2] + d[2] * t};
+                    meleeHit(w, c, part, p, d, std::clamp(swingSpeed_ / 300.0f, 0.6f, 1.5f));
                     if (onHaptic) onHaptic(0.9f, 0.12f);
-                    float limb = w.limbDamageMult;
-                    float dmg = strike(kHookPlayerRef, c.ref, w.formId, true, float(w.damage) * k, float(w.critDamage),
-                                       w.critChanceMult, limb);
-                    applyDamage(c, dmg, part, kHookPlayerRef, w.formId, limb);
                     break;
                 }
                 if (swingHit_) break;
@@ -1777,6 +1836,9 @@ void CombatWorld::updateMelee(float dt) {
 
 void CombatWorld::updatePlayerWeapon(float dt) {
     shotCd_ = std::max(0.0f, shotCd_ - dt);
+    const bool punches = !playerWeapon_.formId && !playerDead_ && haveInput_ && input_.fight && vatsMode_ == 0;
+    if (punches) updateFists(dt);
+    else for (Fist& f : fist_) f = {};
     if (!playerWeapon_.formId || playerDead_ || !haveInput_) {
         triggerWas_ = false;
         return;

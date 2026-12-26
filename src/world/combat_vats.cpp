@@ -60,7 +60,7 @@ void CombatWorld::setVatsTarget(uint32_t ref, bool on) {
 }
 
 float CombatWorld::vatsChance(const Combatant& c, const BodyPartDef& part, float dist) const {
-    const WeaponStats& w = playerWeapon_;
+    const WeaponStats& w = inHand();
     const int limb = part.limb;
     if (limb >= 0 && limb < 32 && (c.limbsGone >> limb) & 1) return 0;
     float skill = 50, per = 5;
@@ -71,7 +71,7 @@ float CombatWorld::vatsChance(const Combatant& c, const BodyPartDef& part, float
     (void)per;
     auto gs = [&](const char* n, double f) { return float(query ? query->gameSetting(n, f) : f); };
     float ch;
-    if (!w.formId || w.melee()) {
+    if (w.melee()) {
         // Cuerpo a cuerpo: al alcance del brazo, seguro; fuera, nada
         if (dist > c.radius + 100.0f * w.reach + 60.0f) return 0;
         ch = 1.0f;
@@ -182,7 +182,7 @@ void CombatWorld::vatsBuild() {
 
 bool CombatWorld::vatsEnter() {
     if (vatsMode_ != 0 || playerDead_) return false;
-    const WeaponStats& w = playerWeapon_;
+    const WeaponStats& w = inHand();
     if (w.thrown() || w.mine()) {
         say("  V.A.T.S.: no con " + w.edid);
         return false;
@@ -234,7 +234,7 @@ bool CombatWorld::vatsAddShot() {
     const VatsTarget& t = vatsTargets_[size_t(vatsT_)];
     if (vatsP_ >= int(t.parts.size())) return false;
     const VatsPart& p = t.parts[size_t(vatsP_)];
-    const float cost = playerWeapon_.actionCost();
+    const float cost = inHand().actionCost();
     if (vatsPointsLeft() < cost || p.chance <= 0) return false;
     vatsShots_.push_back({t.ref, p.limb, p.chance, cost});
     say("  V.A.T.S.: " + t.name + ", " + p.name + " (" + std::to_string(int(std::lround(p.chance * 100))) + "%)");
@@ -255,7 +255,12 @@ void CombatWorld::vatsExecute() {
 }
 
 void CombatWorld::vatsInput(const PlayerCombatInput& in) {
-    const bool edge = in.vats && !vatsWas_;
+    bool edge = in.vats && !vatsWas_;
+    if (vatsMode_ == 0 && !playerWeapon_.formId && in.fistPose[0]) {
+        // Con la izquierda vacía, su gatillo también es para pegar: entra al soltarlo, si ha sido un toque sin golpe
+        if (edge) leftTap_ = true, leftHeld_ = 0;
+        edge = !in.vats && vatsWas_ && leftTap_ && leftHeld_ < 0.4f;
+    }
     vatsWas_ = in.vats;
     if (edge) {
         if (vatsMode_ == 0) vatsSound(vatsEnter() ? "UIVATSEnter" : "UIVATSEnterFail");
@@ -376,7 +381,7 @@ void CombatWorld::vatsStep(float x, float y) {
 bool CombatWorld::vatsCanAdd() const {
     if (vatsMode_ != 1 || vatsT_ >= int(vatsTargets_.size())) return false;
     const auto& parts = vatsTargets_[size_t(vatsT_)].parts;
-    return vatsP_ < int(parts.size()) && parts[size_t(vatsP_)].chance > 0 && vatsPointsLeft() >= playerWeapon_.actionCost();
+    return vatsP_ < int(parts.size()) && parts[size_t(vatsP_)].chance > 0 && vatsPointsLeft() >= inHand().actionCost();
 }
 
 void CombatWorld::vatsUndo() {
@@ -512,7 +517,7 @@ void CombatWorld::vatsFire(const VatsShot& s) {
     vatsLast_ = s.ref;
     Combatant* c = combatant(s.ref);
     if (!c || c->off || c->state == Combatant::kDead) return;  // ya caído: no se gastan los puntos
-    const WeaponStats& w = playerWeapon_;
+    const WeaponStats& w = inHand();
     const BodyPartDef* bp = c->bodyParts ? c->bodyParts->byLimb(s.limb) : nullptr;
     float aimAt[3] = {c->pos[0], c->pos[1], c->pos[2] + c->height * 0.5f};
     if (bp) bonePos(*c, bp->target.empty() ? bp->node : bp->target, aimAt);
@@ -545,18 +550,17 @@ void CombatWorld::vatsFire(const VatsShot& s) {
     }
     const std::string who = c->name.empty() ? c->edid : c->name;
     say("  V.A.T.S.: " + std::string(hit ? "acierta en " : "falla ") + (bp ? bp->name : std::string("Torso")) + " de " + who);
-    if (!w.formId || w.melee()) {
+    if (w.melee()) {
         sound(w.soundSwingOrEmpty, nullptr);
         if (!hit) return;
         float back[3] = {-d[0], -d[1], -d[2]};
         bodyImpact(aimAt, back, w.impactData, *c);
         float limb = w.limbDamageMult;
-        float base = w.formId ? float(w.damage) : float(std::max(2, int(actors ? actors->getAV(kHookPlayerRef, av::MeleeDamage) : 2)));
-        float dmg = strike(kHookPlayerRef, c->ref, w.formId, true, base, float(w.critDamage), w.critChanceMult, limb);
+        float dmg = strike(kHookPlayerRef, c->ref, w.formId, true, float(w.damage), float(w.critDamage), w.critChanceMult, limb);
         applyDamage(*c, dmg, part, kHookPlayerRef, w.formId, limb);
         c->lastHitLimb = s.limb;
         if (c->state == Combatant::kDead) c->killLimb = s.limb;
-        if (!w.formId) vatsPalm(*c);
+        if (!playerWeapon_.formId) vatsPalm(*c);
         if (onHaptic) onHaptic(0.9f, 0.12f);
         return;
     }
@@ -575,7 +579,7 @@ void CombatWorld::vatsFire(const VatsShot& s) {
 
 void CombatWorld::vatsRoll(VatsPlan& p) {
     if (p.rolled) return;
-    const WeaponStats& w = playerWeapon_;
+    const WeaponStats& w = inHand();
     p.rolled = true;
     for (int i = 0; i < std::max(1, w.numProjectiles); ++i) {
         float limb = w.limbDamageMult;
@@ -585,7 +589,7 @@ void CombatWorld::vatsRoll(VatsPlan& p) {
 
 // Arma de fuego: como un disparo del gatillo, pero hacia la parte elegida
 void CombatWorld::vatsShoot(const VatsPlan& p, bool trail) {
-    const WeaponStats& w = playerWeapon_;
+    const WeaponStats& w = inHand();
     sound(w.soundShoot2D ? w.soundShoot2D : w.soundShoot3D, nullptr);
     muzzleFlash(w, p.from, p.dir, 0);
     recoil_ = 1;
@@ -599,7 +603,7 @@ void CombatWorld::vatsShoot(const VatsPlan& p, bool trail) {
 }
 
 void CombatWorld::vatsLand(VatsPlan& plan) {
-    const WeaponStats& w = playerWeapon_;
+    const WeaponStats& w = inHand();
     const float *from = plan.from, *d = plan.dir;
     const bool seen = bullet_.phase == BulletFlight::kWatch;  // ya se la ha visto volar
     if (plan.missile) {

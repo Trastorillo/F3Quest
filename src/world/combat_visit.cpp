@@ -224,7 +224,7 @@ void CombatWorld::receiveSwing(const Fight& e) {
     }
     makeNoise(at, 25, 400);
     float limb = w.limbDamageMult;
-    const float dmg = strike(0, c->ref, w.formId, true, float(w.damage) * k, 0, 0, limb);
+    const float dmg = strike(0, c->ref, w.formId, true, std::max(float(w.damage), 1.0f) * k, 0, 0, limb);
     c->lastCrit = e.critical;
     applyDamage(*c, dmg, std::min<int>(e.part, kPartCount - 1), kHookPlayerRef, w.formId, limb);
 }
@@ -317,7 +317,7 @@ void CombatWorld::collectActors(const float* eye, f3net::Actors& frame) {
 // Lo que multiplican al daño de su arma sus habilidades, el estado del arma y las ventajas, con el crítico ya echado
 float CombatWorld::visitPower(const WeaponStats& w, float damage, uint32_t target, bool& critical) {
     critical = false;
-    if (!actors || damage <= 0) return 1;
+    if (!actors || (damage <= 0 && !w.melee())) return 1;
     ActorHooks::HitInfo h;
     h.attacker = kHookPlayerRef, h.target = target, h.weapon = w.formId;
     h.melee = w.melee(), h.blow = true;
@@ -325,7 +325,7 @@ float CombatWorld::visitPower(const WeaponStats& w, float damage, uint32_t targe
     if (!w.projectile.explosionId) h.critDamage = w.critDamage, h.critChance = w.critChanceMult;
     actors->hit(h);
     critical = h.critical;
-    return std::clamp(float(h.damage) / damage, 0.01f, kMostPower);
+    return std::clamp(float(h.damage) / std::max(damage, 1.0f), 0.01f, kMostPower);  // los puños: de por sí, 0
 }
 
 void CombatWorld::guestShot(const WeaponStats& w, const float from[3], const float dir[3], float spread) {

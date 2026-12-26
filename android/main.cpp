@@ -548,6 +548,8 @@ struct App {
     GLuint tunnelProgram = 0;
     GLint tunnelFov = -1, tunnelK = -1;
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
+    bool triggerUses = false;       // esta pulsación del gatillo derecho activa lo de delante; si no, dispara o pega
+    bool fistShut[2] = {false, false};  // sin arma y con su gatillo apretado: puño cerrado
     bool useLatched = false, aDown = false;
     bool useTaken = false;  // esta pulsación ya ha saltado un vídeo o elegido en un menú: no activa hasta soltarla
     int aimedDoor = -1;
@@ -2307,6 +2309,20 @@ uint32_t usableAhead(App& app, float headYaw, const XrVector3f& headPos) {
     return app.game.usableAhead(eye, dir);
 }
 
+// El gatillo derecho hace de A solo cuando no es para pelear. Con un arma en la mano, disparar junto a un muerto o una caja
+// los registraba y paraba la partida: ahí usa solo A. Queda hablar con quien se tiene delante, si no hay pelea: el que
+// usa el gatillo para eso no debe pegarle un tiro. Se decide al apretarlo y vale hasta soltarlo
+bool triggerIsForUse(App& app) {
+    f3::GameWorld* w = app.game.world();
+    if (!w || !w->fightingEnabled()) return true;
+    f3::CombatWorld& c = *app.combat.combat();
+    for (const f3::Combatant& a : c.combatants())
+        if (!a.off && a.state != f3::Combatant::kDead && c.isInCombat(a.ref) && c.combatTarget(a.ref) == f3::kHookPlayerRef) return false;
+    if (!app.character || !app.character->playerWeapon()) return true;
+    const f3::Combatant* who = app.aimedUsable ? c.combatant(app.aimedUsable) : nullptr;
+    return who && who->state != f3::Combatant::kDead;
+}
+
 void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
     XrActiveActionSet aas{app.actionSet, XR_NULL_PATH};
     XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO};
@@ -2332,6 +2348,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     if (trigger && !app.triggerDown)
         app.triggerMarks = app.markPressed = app.pointerOn && app.exterior.active() && !menuInFront(app);
     if (!trigger) app.triggerMarks = false;
+    if (trigger && !app.triggerDown) app.triggerUses = triggerIsForUse(app);
     app.triggerDown = trigger;
     const bool aHeld = use.isActive && use.currentState;
     const bool aPressed = aHeld && !app.aDown;
@@ -2400,7 +2417,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     else if (aPressed && !app.useTaken && app.game.active() && app.game.world() &&
              app.game.world()->skipDialogueLine())
         app.useTaken = true;
-    if (app.useTaken) usePressed = false;
+    if (app.useTaken || (!aHeld && !app.triggerUses)) usePressed = false;
     if (app.game.menuOpen() || app.game.movementLocked() || sysMenu) mv.isActive = XR_FALSE;
     if (sysMenu) tv.isActive = XR_FALSE;
 
@@ -3092,7 +3109,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         bool thumbTouch = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &fi, &bv)) && bv.isActive && bv.currentState;
         // Índice: estirado si no toca el gatillo (señalar), apoyado si lo toca y cerrándose al apretarlo
         in.index[h] = triggerTouch || trigger > 0.05f ? 0.35f + 0.65f * trigger : 0.0f;
-        in.grip[h] = 0.15f + 0.85f * squeeze;
+        in.grip[h] = 0.15f + 0.85f * (app.fistShut[h] ? std::max(squeeze, trigger) : squeeze);
         in.thumb[h] = thumbTouch ? 1.0f : 0.0f;
     }
     if (in.hand[1] && app.aimSpace != XR_NULL_HANDLE) {
@@ -3492,6 +3509,7 @@ void initSystems(App& app) {
     app.combat.init(app.esm, *app.gameData);
     app.bursts.connect(app.combat.combat()->bursts(), *app.gameData, makeTexture, makeGpuShape);
     app.combat.haptic = [&app](float a, float s) { haptic(app, a, int(s * 1000)); };
+    app.combat.leftHaptic = [&app](float a, float s) { haptic(app, a, int(s * 1000), 0); };
     app.combat.shake = [&app](float a, float s) { for (int h = 0; h < 2; ++h) haptic(app, a, int(s * 1000), h); };
     app.combat.imageEffect = [&app](uint32_t imad, float strength) {
         // Una explosión tras otra no se acumulan: vale la última
@@ -3919,7 +3937,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
                         !app.loading.active() && !app.video.active() && !app.cine.on && !talking && !app.combat.vatsActive());
     bool menus = app.game.menuOpen() || app.raceMenu.isOpen() || pipboyCapturesInput(app.pip);
     ci.trigger = app.fireHeld && !menus ? 1.0f : 0.0f;
-    ci.triggerBlocked = app.aimedDoor >= 0 || app.aimedUsable != 0;
+    ci.triggerBlocked = app.triggerUses && (app.aimedDoor >= 0 || app.aimedUsable != 0);
     ci.reload = app.reloadHeld && !menus;
     ci.vats = app.vatsHeld && !menus;
     ci.menus = menus || app.title.active() || app.loading.active() || app.video.active();
@@ -3983,6 +4001,14 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     app.handBusy = app.loose.held() ? 0.4f : std::max(0.0f, app.handBusy - dt);
     if (app.loose.held()) ci.trigger = 0, ci.vats = false;
     if (app.handBusy > 0) ci.fight = false;
+    // Sin arma pegan las dos manos, si no llevan nada ni sujetan el panel
+    const bool bare = gw && ci.fight && !menus && !app.pip.open && app.character && !app.character->playerWeapon();
+    for (int h = 0; h < 2; ++h) {
+        ci.fistPose[h] = bare && app.rawHand[h].valid && !app.loose.held(h ? 0 : 1) && app.hands.stimHand() != h &&
+                         !(app.combat.combat()->grabbingBody() && app.dragHand == h);
+        std::memcpy(ci.fist[h], app.rawHand[h].pos, sizeof(ci.fist[h]));
+        app.fistShut[h] = ci.fistPose[h] && app.combat.combat()->vatsMode() == 0 && (h ? ci.trigger > 0 && !ci.triggerBlocked : ci.vats);
+    }
     app.combat.update(ci);
     if (gripEdge && !app.loose.held() && !app.combat.combat()->grabbingBody() && app.aimedGrab &&
         app.loose.grab(app.aimedGrab, hand, gw->grabCandidates()))

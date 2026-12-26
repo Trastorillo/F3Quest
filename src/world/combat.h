@@ -86,6 +86,9 @@ struct PlayerCombatInput {
     bool handPose = false;          // se sabe dónde está la mano derecha
     float hand[3] = {0, 0, 0};
     bool fight = true;              // puede pelear (DisablePlayerControls lo quita; de niño, sin arma de fuego, tampoco)
+    // Las manos vacías, izquierda y derecha: sin arma pegan las dos, cada una con su gatillo apretado
+    bool fistPose[2] = {false, false};
+    float fist[2][3] = {};
 };
 
 // Un personaje o criatura de la celda del jugador, con lo que el combate sabe de él
@@ -464,6 +467,7 @@ public:
     // --- Salida (sonidos, vibración, que el mundo sepa que alguien se movió)
     std::function<void(uint32_t soun, const float* pos)> onSound;    // pos nullptr: 2D
     std::function<void(float amplitude, float seconds)> onHaptic;    // mando derecho
+    std::function<void(float amplitude, float seconds)> onLeftHaptic;
     std::function<void(float amplitude, float seconds)> onShake;     // golpe o explosión: los dos mandos (la cámara, nunca)
     std::function<void(uint32_t imad, float strength)> onImageEffect;  // explosión cerca: su efecto de imagen, 0 a 1
     std::function<void(uint32_t ref, const float pos[3], float yaw)> onActorMoved;
@@ -672,6 +676,10 @@ private:
     bool hitBones(const Combatant& c, const float o[3], const float d[3], float maxDist, float radiusScale,
                   float& t, int& part) const;
     void updateMelee(float dt);
+    void updateFists(float dt);
+    // El jugador da en alguien cuerpo a cuerpo: at, donde da; d, hacia dónde va el golpe; k, lo fuerte que es
+    void meleeHit(const WeaponStats& w, Combatant& c, int part, const float at[3], const float d[3], float k);
+    const WeaponStats& inHand() const { return playerWeapon_.formId ? playerWeapon_ : fists_; }
     void applyDamage(Combatant& v, float dmg, int part, uint32_t attacker, uint32_t weapon, float limbMult);
     void die(Combatant& v, uint32_t killer);
     // Con ActorHooks la salud de todos es su valor de actor (guiones, medicinas, veneno); sin ellos, la de aquí
@@ -846,6 +854,7 @@ private:
     std::vector<NifXform> spoutPose_;
     std::map<uint32_t, ImpactMaterial> bodyMaterials_;  // por BPTD
     uint32_t fistImpact_ = 0;            // IPDS de los puños
+    WeaponStats fists_;                  // el arma "Fists" del juego
     float shotEnd_[3] = {0, 0, 0};       // donde acabó el último traceShot
     std::vector<std::string> animReport_;
     PlayerCombatInput input_;
@@ -871,6 +880,13 @@ private:
     float swingLeft_ = 0, swingCd_ = 0;
     bool swingHit_ = false;
     float swingSpeed_ = 0;
+    struct Fist {
+        float was[3] = {0, 0, 0}, left = 0, cd = 0, speed = 0;
+        bool have = false, hit = false;
+    } fist_[2];
+    float fistEye_[3] = {0, 0, 0};    // los ojos, el fotograma anterior: andar no es pegar
+    bool leftTap_ = false;            // gatillo izquierdo apretado sin arma y sin haber pegado con él: al soltarlo, V.A.T.S.
+    float leftHeld_ = 0;
     float recoil_ = 0;
     // Detección
     struct Awareness {

@@ -36,8 +36,8 @@ Lo demás, por partes:
 - Controles: los de Fallout 3 en consola, pasados a los mandos Touch (ver la tabla de abajo).
 - Colisiones con la geometría que se pinta: el suelo se sigue (escaleras y rampas de hasta ~40 cm por paso), las
   paredes frenan y se desliza a lo largo de ellas, y hay gravedad.
-- Puertas: mira una puerta de cerca (vibra un poco el mando derecho) y pulsa **A** (o el gatillo derecho) para
-  cruzarla. Se carga la celda del otro lado, también si es el exterior (salida del Refugio 101 al Yermo y vuelta).
+- Puertas: mira una puerta de cerca (vibra un poco el mando derecho) y pulsa **A** (o, sin arma en la mano, el gatillo
+  derecho) para cruzarla. Se carga la celda del otro lado, también si es el exterior (salida del Refugio 101 al Yermo y vuelta).
   Las que se abren en el sitio lo hacen con la animación de su modelo ("Open" / "Close": bisagras, engranajes,
   cierres, correderas) y dejan pasar al acabar de abrirse. La puerta grande del Refugio con forma de engranaje
   (un activador, que en el juego abre un script desde la consola del supervisor) se abre igual, mirándola desde la
@@ -66,8 +66,8 @@ los mandos Touch, salvo B e Y, que están cambiados (saltar con la mano derecha 
 | B | Pip-Boy | Saltar. Con un menú delante: volver o cerrarlo |
 | X | Recargar | Con el Pip-Boy abierto, cambiar de pestaña |
 | Y | Saltar | Abrir el Pip-Boy; mantenido, su luz. Con un menú delante: más opciones |
-| Gatillo derecho | Disparar | Disparar o golpear con lo que lleva la mano derecha; también activa. Con el puntero de depuración encendido solo marca: escribe el objeto señalado en el registro (`MARCA n:`), sin disparar ni activar |
-| Gatillo izquierdo | Apuntar | V.A.T.S. |
+| Gatillo derecho | Disparar | Disparar o golpear con lo que lleva la mano derecha. Sin arma, apretado mientras se lanza la mano, un puñetazo; y fuera de una pelea activa, como A. Con un arma, solo habla con quien se tiene delante si no hay pelea: lo demás se activa con A. Con el puntero de depuración encendido solo marca: escribe el objeto señalado en el registro (`MARCA n:`), sin disparar ni activar |
+| Gatillo izquierdo | Apuntar | V.A.T.S. Sin arma, apretado mientras se lanza la mano, un puñetazo; V.A.T.S., con un toque |
 | Agarre derecho | Agarrar (Z en el PC) | Coge lo que toca la mano o lo que se mira de cerca (juguetes, botes...); al abrir la mano se suelta o se lanza. También arrastra a los muertos. En la cadera o por encima del hombro guarda el arma que lleva la mano, o saca la que hay ahí |
 | Agarre izquierdo | Granada | Coge lo que toca la mano, como el derecho. En el pecho saca un estimulante: se clava en el otro antebrazo o volviendo al pecho. En el cañón de un arma larga, la sujeta con las dos manos |
 

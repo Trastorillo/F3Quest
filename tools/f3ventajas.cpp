@@ -292,6 +292,64 @@ int ventajasCommand(int argc, char** argv) {
     CHECK(fallen > 0 && down > 25 && down < 35 && !w.isRestrained(ref), "Paralyzing Palm: con los puños lo tumba 30 segundos");
     cs.removePerk(F("ParalyzingPalm"));
 
+    // Puñetazos con las manos, sin V.A.T.S.: cada una con su gatillo
+    std::puts("== a puñetazos");
+    {
+        const PlayerCombatInput before = in;
+        Combatant& c = *w.combatant(ref);
+        while (c.state == Combatant::kDown && down < 90) step(0.1f), down += 0.1f;
+        w.setRestrained(ref, true);
+        float to[2] = {c.pos[0] - in.feet[0], c.pos[1] - in.feet[1]};
+        const float far = std::hypot(to[0], to[1]);
+        to[0] /= far, to[1] /= far;
+        // La mano h va de 30 a 70 unidades por delante en time segundos; carry: además anda hacia atrás
+        auto punch = [&](int h, bool held, float time, float carry) {
+            in.fistPose[0] = in.fistPose[1] = true;
+            const float feet[2] = {in.feet[0], in.feet[1]};
+            const float was = w.combatant(ref)->health;
+            for (float t = 0; t < 1.2f; t += 0.014f) {
+                const float out = 30 + 40 * std::clamp((t - 0.2f) / time, 0.0f, 1.0f), back = carry * std::max(0.0f, t - 0.2f);
+                in.feet[0] = in.eye[0] = feet[0] - to[0] * back, in.feet[1] = in.eye[1] = feet[1] - to[1] * back;
+                for (int k = 0; k < 2; ++k) {
+                    const float r = k == h ? out : 20.0f, side = k ? 1.0f : -1.0f, off = k == h ? 0.0f : 12 * side;
+                    in.fist[k][0] = in.feet[0] + to[0] * r + to[1] * off, in.fist[k][1] = in.feet[1] + to[1] * r - to[0] * off;
+                    in.fist[k][2] = c.pos[2] + 85;
+                }
+                const bool pull = held && t > 0.1f && t < 0.2f + time + 0.1f;
+                in.trigger = h == 1 && pull ? 1.0f : 0.0f, in.vats = h == 0 && pull;
+                step(0.013f);
+            }
+            in.feet[0] = in.eye[0] = feet[0], in.feet[1] = in.eye[1] = feet[1], in.trigger = 0, in.vats = false;
+            return was - w.combatant(ref)->health;
+        };
+        cs.setAV(P, av::Unarmed, 15);
+        cs.setAV(P, av::CritChance, 0);
+        heal();
+        const float right = punch(1, true, 0.14f, 0), left = punch(0, true, 0.14f, 0);
+        const int mode = w.vatsMode();
+        const float loose = punch(1, false, 0.14f, 0), slow = punch(1, true, 0.9f, 0), walking = punch(0, false, 0.9f, 250);
+        cs.setAV(P, av::Unarmed, 100);
+        heal();
+        const float expert = punch(1, true, 0.14f, 0);
+        cs.addPerk(F("IronFist"));
+        const float iron = punch(1, true, 0.14f, 0);
+        cs.removePerk(F("IronFist"));
+        std::printf("    derecha %.2f, izquierda %.2f, sin gatillo %.2f, despacio %.2f; con 100, %.2f; con Iron Fist, %.2f\n", right, left, loose, slow, expert, iron);
+        CHECK(right > 0 && left > 0 && mode == 0, "pegan las dos manos, y la izquierda no abre V.A.T.S.");
+        CHECK(loose == 0 && slow == 0 && walking == 0, "sin gatillo o despacio, no");
+        CHECK(expert > right * 1.5f && iron > expert, "hacen lo que manda la habilidad y Iron Fist");
+        // Un toque del gatillo izquierdo, sin golpe, entra al soltarlo
+        cs.restoreAV(P, av::ActionPoints, 1e4);
+        in.vats = true, step(0.1f);
+        const int during = w.vatsMode();
+        in.vats = false, step(0.05f);
+        const int after = w.vatsMode();
+        w.vatsCancel();
+        in.vats = true, step(0.8f), in.vats = false, step(0.05f);
+        CHECK(during == 0 && after == 1 && w.vatsMode() == 0, "V.A.T.S.: con un toque, y no tras mantenerlo");
+        in = before;
+    }
+
     // Los que vienen al final: un blanco medio muerto y otro de la celda haciendo de Stranger
     in = front;
     w.setRestrained(ref, true);
