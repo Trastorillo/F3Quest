@@ -2422,6 +2422,15 @@ void setAimed(App& app, uint32_t use, const float eye[3], float yaw, const std::
     app.game.setAim(use ? use : app.aimedGrab, !use);
 }
 
+// Lo que usa A: lo de la partida que se tiene delante. eye: a la altura de los pies
+uint32_t aimedUsable(App& app, const float eye[3], float headYaw, const XrVector3f& headPos) {
+    float eyes[3];
+    stageToWorld(app, headPos, eyes);
+    const float yaw = app.playerYaw + headYaw, across = std::cos(app.headPitch);
+    const float dir[3] = {-std::sin(yaw) * across, std::cos(yaw) * across, std::sin(app.headPitch)};
+    return app.game.aimedUsable(eye, yaw, eyes, dir);
+}
+
 // Sin nada al alcance de lo de siempre: lo grande que se tiene delante, por su cuerpo (la bomba de Megatón)
 uint32_t usableAhead(App& app, float headYaw, const XrVector3f& headPos) {
     float eye[3];
@@ -2745,7 +2754,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         if (aimed.valid() && aimed != app.aimedExtDoor) haptic(app, 0.25f, 30);
         app.aimedExtDoor = aimed;
         app.aimedOrigami = nullptr;
-        uint32_t usable = !aimed.valid() ? app.game.aimedUsable(eye, app.playerYaw + headYaw) : 0;
+        uint32_t usable = !aimed.valid() ? aimedUsable(app, eye, headYaw, headPos) : 0;
         if (!usable && !aimed.valid()) usable = usableAhead(app, headYaw, headPos);
         if (usable && usable != app.aimedUsable) haptic(app, 0.25f, 30);
         app.aimedUsable = usable;
@@ -2764,7 +2773,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         eye[2] = app.player[2];  // la altura se compara desde los pies
         int aimed = aimedDoor(*app.loaded, eye, app.playerYaw + headYaw);
         // Objetos de la partida que se activan (el libro de CG01) y personas
-        uint32_t usable = app.game.aimedUsable(eye, app.playerYaw + headYaw);
+        uint32_t usable = aimedUsable(app, eye, headYaw, headPos);
         // Puerta y persona a la vez: la más cercana. Antes ganaba siempre la puerta (llega más lejos), y no se podía
         // hablar con quien estaba junto a una, como Butch en el pasillo del examen
         if (aimed >= 0 && usable) {

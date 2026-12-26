@@ -1587,6 +1587,16 @@ void GameWorld::pressButton(int index) {
         return;
     }
     if (m.kind == MessageBox::kTerminal) {
+        if (std::exchange(termPage_, false)) {
+            openTerminal(termRef_, termBase_);
+            return;
+        }
+        if (size_t(index) == termItems_.size() && !termPath_.empty()) {  // Volver
+            const uint32_t before = termPath_.back();
+            termPath_.pop_back();
+            openTerminal(termRef_, before);
+            return;
+        }
         if (index < 0 || size_t(index) >= termItems_.size()) {  // Salir
             termItems_.clear();
             termPath_.clear();
@@ -1596,7 +1606,7 @@ void GameWorld::pressButton(int index) {
         uint32_t tref = termRef_, tbase = termBase_;
         termBack_ = false;
         rt_.runResultScript(it.script, tref, "terminal " + name(tbase) + " (" + it.text + ")");
-        if (it.note) hooks_.actors->addNote(it.note);
+        if (it.note && it.flags & 1) hooks_.actors->addNote(it.note);  // las demás solo se leen en la pantalla
         if (menuOpen()) return;  // el guion ha abierto otro menú
         if (termBack_) {
             termBack_ = false;
@@ -1608,6 +1618,10 @@ void GameWorld::pressButton(int index) {
         } else if (it.submenu) {
             termPath_.push_back(tbase);
             openTerminal(tref, it.submenu);
+        } else if (const std::string read = noteText(it.note); !read.empty()) {
+            showTerminalPage(it.note, it.text, read);
+        } else if (it.result.size() > 120) {
+            showTerminalPage(0, it.text, it.result);
         } else {
             openTerminal(tref, tbase, it.result);
         }
@@ -1799,6 +1813,7 @@ bool GameWorld::openTerminal(uint32_t ref, uint32_t term, const std::string& sho
     }
     termRef_ = ref;
     termBase_ = term;
+    termPage_ = false;
     termItems_.clear();
     for (TermItem& it : all)
         if (evalConditions(it.conditions, ref, QuestRuntime::kPlayerRef, rt_)) {
@@ -1806,10 +1821,33 @@ bool GameWorld::openTerminal(uint32_t ref, uint32_t term, const std::string& sho
             termItems_.push_back(std::move(it));
         }
     if (!shown.empty()) m.text = shown;
+    // En el original, salir de un submenú lleva al anterior. Casi ninguno trae una opción para volver
+    if (!termPath_.empty()) m.buttons.push_back("Back");
     m.buttons.push_back("Exit");
     log("  terminal " + name(term) + ": " + std::to_string(termItems_.size()) + " opciones");
     openMenu(m);
     return true;
+}
+
+std::string GameWorld::noteText(uint32_t note) {
+    const Record* r = note ? esm_.byFormId(note) : nullptr;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    std::string text;
+    bool written = false;
+    if (r && r->type == fourcc("NOTE") && esm_.subRecords(*r, subs, scratch))
+        for (const SubRecord& s : subs) {
+            if (s.type == fourcc("DATA") && s.size >= 1) written = s.data[0] == 1;  // en las de voz, TNAM es otra cosa
+            else if (s.type == fourcc("TNAM")) text = utf8(s.data, s.size);
+        }
+    return written && text.find_first_not_of(" \r\n\t") != std::string::npos ? text : std::string();
+}
+
+void GameWorld::showTerminalPage(uint32_t note, const std::string& title, const std::string& text) {
+    MessageBox m;
+    m.kind = MessageBox::kTerminal, m.id = note, m.title = title, m.text = text, m.buttons = {"Back"};
+    termPage_ = true;
+    openMenu(m);
 }
 
 bool GameWorld::isBed(uint32_t base) {
@@ -2494,6 +2532,34 @@ uint32_t GameWorld::usableAhead(const float eye[3], const float dir[3]) {
         const float c = (v[0] * d[0] + v[1] * d[1] + v[2] * d[2]) / std::sqrt(dd) / (dist / b.scale);
         // Si la mirada da en varios, el más cercano
         if (c > bestCos + 1e-4f || (c > bestCos - 1e-4f && dist < bestDist)) bestCos = std::max(bestCos, c), bestDist = dist, best = id;
+    }
+    return best;
+}
+
+uint32_t GameWorld::pickUsable(uint32_t flat, const float eye[3], const float dir[3]) {
+    // Entre asientos, ordenadores y botones, el que tiene el centro más cerca de la mirada
+    auto small = [&](uint32_t id, const RefState* s) {
+        if (!s || s->actor) return false;
+        const uint32_t t = s->baseType;
+        return t == fourcc("TERM") || (t == fourcc("FURN") && !isBed(s->base)) || (t == fourcc("ACTI") && std::max({useBox(id).half[0], useBox(id).half[1], useBox(id).half[2]}) * useBox(id).scale < 40);
+    };
+    if (!small(flat, ref(flat))) return flat;
+    const float across = std::hypot(dir[0], dir[1]), length = std::hypot(across, dir[2]);
+    if (across <= 0) return flat;
+    uint32_t best = flat;
+    float bestCos = -1;
+    for (uint32_t id : usables()) {
+        const RefState* s = ref(id);
+        if (!s || std::hypot(s->pos[0] - eye[0], s->pos[1] - eye[1]) > 110 || !small(id, s)) continue;
+        const UseBox& b = useBox(id);
+        float m[16], v[3];
+        refMatrix(s->pos, s->rot, b.scale, m);
+        for (int i = 0; i < 3; ++i) v[i] = m[12 + i] - eye[i] + (b.half[0] < 0 ? 0 : m[i] * b.mid[0] + m[4 + i] * b.mid[1] + m[8 + i] * b.mid[2]);
+        if (v[2] < -200 || v[2] > 60) continue;  // de otro piso
+        const float flatWay = std::hypot(v[0], v[1]), way = std::hypot(flatWay, v[2]);
+        if (way < 0.01f || (flatWay > 1 && (v[0] * dir[0] + v[1] * dir[1]) / flatWay / across < std::cos(0.5f))) continue;
+        const float c = (v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2]) / way / length;
+        if (c > bestCos) bestCos = c, best = id;
     }
     return best;
 }

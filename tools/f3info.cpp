@@ -47,7 +47,7 @@ int cargaCommand(int argc, char** argv);  // tools/f3carga.cpp
 
 // BSA de mallas y texturas de los plugins cargados (los de Fallout3.esm son obligatorios; el de un DLC, si falta,
 // se avisa y se sigue)
-static bool openGameArchives(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err) {
+bool openGameArchives(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err) {
     for (const std::string& pl : esm.plugins())
         for (const std::string& n : pluginArchives(pl)) {
             auto a = std::make_unique<BsaArchive>();
@@ -1501,6 +1501,7 @@ int punteriaCommand(int argc, char** argv);  // tools/f3punteria.cpp
 int brujulaCommand(int argc, char** argv);  // tools/f3brujula.cpp
 int tiendaCommand(int argc, char** argv);  // tools/f3tienda.cpp
 int asientosCommand(int argc, char** argv);  // tools/f3asientos.cpp
+int terminalesCommand(int argc, char** argv);  // tools/f3terminales.cpp
 int iaCommand(int argc, char** argv);  // tools/f3ia.cpp
 int registroCommand(int argc, char** argv);  // tools/f3registro.cpp
 int juguetesCommand(int argc, char** argv);  // tools/f3juguetes.cpp
@@ -1529,6 +1530,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "dlc") { const int r = dlcCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "recorridos") { const int r = recorridosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "guardado") { const int r = guardadoCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "terminales") { const int r = terminalesCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "asientos") { const int r = asientosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "tienda") { const int r = tiendaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "registro") { const int r = registroCommand(argc, argv); return r == 2 ? usage() : r; }

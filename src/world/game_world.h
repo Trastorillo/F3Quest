@@ -243,6 +243,9 @@ public:
     // El que se está mirando, por su cuerpo y no por su punto de referencia: de la bomba de Megatón, Harold o las teclas del
     // purificador ese punto queda dentro o a varios pasos. eye y dir: los ojos y hacia dónde miran, en el mundo. 0: ninguno
     uint32_t usableAhead(const float eye[3], const float dir[3]);
+    // De lo que se tiene delante, lo que usa A. flat: el más centrado sin contar si se mira arriba o abajo, que con una silla
+    // delante de su ordenador podía ser la silla mirando a la pantalla
+    uint32_t pickUsable(uint32_t flat, const float eye[3], const float dir[3]);
     // Lo que se podría coger con la mano aquí (falta que su modelo tenga masa: LooseObjects::grabbable)
     std::vector<uint32_t> grabCandidates();
     // Se ha parado ahí después de soltarlo: ese es su sitio (se guarda en la partida)
@@ -804,6 +807,10 @@ private:
     std::string noteSuffix_;                 // su frase de ahora
     bool pipBoyOpen_ = false;
     bool openTerminal(uint32_t ref, uint32_t term, const std::string& shown = std::string());
+    // Lo que se lee en la pantalla al elegir una opción (una nota, un texto largo), con «Back» para volver al menú
+    void showTerminalPage(uint32_t note, const std::string& title, const std::string& text);
+    std::string noteText(uint32_t note);     // de una nota de texto; vacío si es un sonido o una imagen
+    bool termPage_ = false;
     uint32_t termRef_ = 0, termBase_ = 0;
     std::vector<TermItem> termItems_;   // las visibles, en el orden de los botones
     std::vector<uint32_t> termPath_;    // los menús de los que se viene, para volver

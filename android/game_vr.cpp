@@ -184,6 +184,7 @@ struct GameVr::Impl : public f3::GameView {
     std::string note;
     float noteLeft = 0;
     menubox::State box;    // opción elegida, desplazamiento y página del texto
+    std::map<uint32_t, int> termAt;  // por menú del ordenador, la opción que se eligió
     // Teclado del nombre (ShowNameMenu): letras en filas de 10 y una fila de teclas anchas
     bool naming = false;
     bool coding = false;   // el mismo teclado, para el código de un amigo: solo letras, y se puede cancelar
@@ -653,14 +654,14 @@ static uint32_t mostCentered(f3::GameWorld& w, const std::vector<uint32_t>& all,
     return best;
 }
 
-uint32_t GameVr::aimedUsable(const float eye[3], float yaw) {
+uint32_t GameVr::aimedUsable(const float eye[3], float yaw, const float eyes[3], const float dir[3]) {
     if (d->world && d->world->visiting()) return mostCentered(*d->world, d->world->visitUsables(), eye, yaw, nullptr);
     if (!d->world || !d->world->activationEnabled()) return 0;
     std::vector<uint32_t> all = d->world->usables();
     // Los personajes: se les habla
     for (uint32_t id : d->world->actorsInPlayerCell())
         if (d->world->enabled(id) && !d->world->isCreature(id) && !d->world->hostile(id, f3::kHookPlayerRef) && !d->world->combatHooks().isDead(id)) all.push_back(id);
-    return mostCentered(*d->world, all, eye, yaw, nullptr);
+    return d->world->pickUsable(mostCentered(*d->world, all, eye, yaw, nullptr), eyes, dir);
 }
 
 uint32_t GameVr::usableAhead(const float eye[3], const float dir[3]) {
@@ -834,7 +835,16 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
             s.menuDirty = true;
         }
         if (p.accept) {
+            // En un ordenador, el menú siguiente sale donde estaba este, y al volver a uno, en la opción en la que se dejó
+            const bool screen = w.menu().kind == f3::MessageBox::kTerminal;
+            if (screen) s.termAt[w.menu().id] = s.box.selected;
             w.pressButton(s.box.selected);
+            if (screen && w.menuOpen() && w.menu().kind == f3::MessageBox::kTerminal) {
+                s.anchorSet = true;
+                if (const auto at = s.termAt.find(w.menu().id); at != s.termAt.end()) s.box.selected = std::min(at->second, int(w.menu().buttons.size()) - 1);
+            } else {
+                s.termAt.clear();
+            }
             s.menuDirty = true;
         }
     }
