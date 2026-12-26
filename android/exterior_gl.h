@@ -167,6 +167,8 @@ private:
         GLsizei count = 0;
         GLuint tex = 0;
         GLuint glow = 0;  // mapa de brillo (0: su luz propia sale de toda la forma)
+        GLuint relief = 0;  // mapa de relieve (0: liso) y lo cerrado que es su brillo
+        float gloss = 0;
         bool blend = false;
         bool hair = false;  // pelo, cejas, barba: el núcleo escribe profundidad y los bordes se mezclan (kHairCore)
         GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;
@@ -359,14 +361,14 @@ private:
             lightCount, lightPos, lightColor, lightRadius;
     } tu_{};
     struct ObjectU {
-        GLint vp, model, eye, ambient, sun, sunDir, fogColor, fog, tex, hasTex, unlit, alphaRef, alphaTop, matAlpha, emissive, glow, hasGlow,
+        GLint vp, model, eye, ambient, sun, sunDir, fogColor, fog, tex, hasTex, unlit, alphaRef, alphaTop, matAlpha, emissive, glow, hasGlow, relief, hasRelief, gloss,
             additive, tint, hole, holeBits, holeCell0, grade, gradeOff, skinned, lightCount, lightPos, lightColor,
             lightRadius;
     } ou_{}, os_{};  // de objectProg_ y solidProg_
     // Lo último que se le ha mandado a cada programa en este ojo, para no repetirlo. -2 y NAN: no se sabe
     struct Sent {
-        int skinned = -2, hasTex = -2, unlit = -2, hasGlow = -2, additive = -2, lights = -2, hole = -2;
-        float alphaRef = NAN, matAlpha = NAN, emissive[3] = {NAN, NAN, NAN};
+        int skinned = -2, hasTex = -2, unlit = -2, hasGlow = -2, hasRelief = -2, additive = -2, lights = -2, hole = -2;
+        float alphaRef = NAN, matAlpha = NAN, gloss = NAN, emissive[3] = {NAN, NAN, NAN};
     };
 };
 

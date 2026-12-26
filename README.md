@@ -31,7 +31,7 @@ Lo demás, por partes:
   - 10.961 de 10.989 modelos se leen (los 28 restantes son ficheros viejos que el juego no pinta);
   - las 12.261 texturas se decodifican.
 - VR: carga una celda interior (por defecto `Vault101d`) y la pinta a escala real con sus texturas, materiales,
-  transparencias y la iluminación de la celda (ambiente, direccional y hasta 8 luces por objeto, por vértice), con
+  transparencias y la iluminación de la celda (ambiente, direccional y hasta 8 luces por objeto), con
   la niebla lineal de la celda.
 - Controles: los de Fallout 3 en consola, pasados a los mandos Touch (ver la tabla de abajo).
 - Colisiones con la geometría que se pinta: el suelo se sigue (escaleras y rampas de hasta ~40 cm por paso), las

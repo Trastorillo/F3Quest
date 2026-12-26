@@ -2,6 +2,7 @@
 
 #include "world/fx.h"
 #include "world/lighting.h"
+#include "world/relief.h"
 #include "world/weather.h"
 
 #include <algorithm>
@@ -72,6 +73,7 @@ struct V {  // vértice en espacio de cámara
     float n[3];  // normal en el mundo
     float lit[3];  // luz del vértice (lineal; solo en el exterior)
     float w[3];    // posición en el mundo (los interiores se iluminan por píxel)
+    float t[3];    // tangente en el mundo (relieve)
 };
 
 const SkyState* gSky = nullptr;
@@ -274,6 +276,10 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 const bool fxSurface = s.unlit && s.alphaBlend;  // haz, brillo o partícula
                 const float shapeAlpha = st ? st->alpha : s.materialAlpha;
                 const LinearImage* T = (ti >= 0 && tex[size_t(ti)].w > 0) ? &tex[size_t(ti)] : nullptr;
+                const Image* R = nullptr;  // mapa de relieve
+                if (!s.relief.empty() && s.tangents.size() == s.positions.size() / 3 * 4)
+                    for (size_t i = 0; i < own && i < scene.textures.size(); ++i)
+                        if (scene.textures[i] == s.relief && !images[i].rgba.empty()) { R = &images[i]; break; }
                 const LinearImage* G = nullptr;  // mapa de brillo
                 if (!s.glow.empty())
                     if (auto g = byPath.find(s.glow); g != byPath.end()) G = g->second;
@@ -311,6 +317,8 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                     }
                     len = std::sqrt(len) + 1e-9f;
                     for (float& c : o.n) c /= len;
+                    for (int r = 0; r < 3; ++r)
+                        o.t[r] = R ? (m[r] * s.tangents[i * 4] + m[4 + r] * s.tangents[i * 4 + 1] + m[8 + r] * s.tangents[i * 4 + 2]) / 127.0f : 0.0f;
                     std::memcpy(o.w, w, sizeof(w));
                     if (s.hasFalloff) {
                         const float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) + 1e-6f;
@@ -338,6 +346,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                             for (int q = 0; q < 3; ++q) c.n[q] = A.n[q] + (B.n[q] - A.n[q]) * k;
                             for (int q = 0; q < 3; ++q) c.lit[q] = A.lit[q] + (B.lit[q] - A.lit[q]) * k;
                             for (int q = 0; q < 3; ++q) c.w[q] = A.w[q] + (B.w[q] - A.w[q]) * k;
+                            for (int q = 0; q < 3; ++q) c.t[q] = A.t[q] + (B.t[q] - A.t[q]) * k;
                             if (np < 4) poly[np++] = c;
                         }
                     }
@@ -399,7 +408,38 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         for (int k = 0; k < 3; ++k) emis[k] *= gSky ? g[k] : std::pow(g[k], 1 / 2.2f);
                                     }
                                     if (!T) for (int k = 0; k < 3; ++k) c[k] *= 0.6f;
-                                    if (gSky) {
+                                    if (R) {  // relieve y brillo (world/relief.h)
+                                        float wp[3], nn[3], tt[3], eye[3], l[3], shine[3], nl = 0, el = 0;
+                                        for (int k = 0; k < 3; ++k) {
+                                            wp[k] = b[0] * P[0]->w[k] + b[1] * P[1]->w[k] + b[2] * P[2]->w[k];
+                                            nn[k] = b[0] * P[0]->n[k] + b[1] * P[1]->n[k] + b[2] * P[2]->n[k];
+                                            tt[k] = b[0] * P[0]->t[k] + b[1] * P[1]->t[k] + b[2] * P[2]->t[k];
+                                            eye[k] = cam.pos[k] - wp[k], nl += nn[k] * nn[k], el += eye[k] * eye[k];
+                                        }
+                                        nl = std::sqrt(nl) + 1e-9f, el = std::sqrt(el) + 1e-6f;
+                                        for (int k = 0; k < 3; ++k) nn[k] /= nl, eye[k] /= el;
+                                        // Bilineal: a un texel por punto, el relieve sale a escalones
+                                        const float fu = lerp(&V::u) * R->width - 0.5f, fv = lerp(&V::v) * R->height - 0.5f;
+                                        float map[4] = {0, 0, 0, 0};
+                                        for (int j = 0; j < 4; ++j) {
+                                            const int xi = int(std::floor(fu)) + (j & 1), yi = int(std::floor(fv)) + (j >> 1);
+                                            const float ax = fu - std::floor(fu), ay = fv - std::floor(fv), k = (j & 1 ? ax : 1 - ax) * (j >> 1 ? ay : 1 - ay);
+                                            const int tx = ((xi % R->width) + R->width) % R->width, ty = ((yi % R->height) + R->height) % R->height;
+                                            for (int q = 0; q < 4; ++q) map[q] += k * R->rgba[(size_t(ty) * size_t(R->width) + size_t(tx)) * 4 + size_t(q)] / 255.0f;
+                                        }
+                                        const ReliefPoint rp(nn, tt, float(s.tangents[size_t(s.indices[t]) * 4 + 3]), map, reliefAmount(el));
+                                        const float em[3] = {emis[0] * cam.emissiveMult, emis[1] * cam.emissiveMult, emis[2] * cam.emissiveMult};
+                                        if (gSky) {
+                                            skyVertexLight(*gSky, rp.bump, l);
+                                            ShineSum sun;
+                                            sun.add(rp.n, gSky->sunDir, gSky->sunlightG, 1);
+                                            sun.shine(rp, eye, s.gloss, shine);
+                                            for (int k = 0; k < 3; ++k) l[k] += em[k];
+                                        } else {
+                                            reliefLight(scene, pl, wp, rp, eye, s.gloss, em, l, shine, cam.exposure);
+                                        }
+                                        for (int k = 0; k < 3; ++k) c[k] = addShine(c[k] * l[k], shine[k]);
+                                    } else if (gSky) {
                                         for (int k = 0; k < 3; ++k) {
                                             float l = b[0] * P[0]->lit[k] + b[1] * P[1]->lit[k] + b[2] * P[2]->lit[k];
                                             c[k] = c[k] * l + c[k] * emis[k] * cam.emissiveMult;

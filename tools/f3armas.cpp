@@ -177,7 +177,7 @@ int armasPosesCommand(int argc, char** argv, const EsmFile& esm, const GameData&
         std::vector<int> keepTex;
         for (NifShape& sh : m.shapes) {
             if (sh.startsHidden || sh.positions.empty()) continue;
-            addGlowTexture(out.textures, sh);
+            addMapTextures(out.textures, sh);
             std::string t = BsaArchive::normalize(sh.diffuse);
             if (!t.empty() && t.rfind("textures\\", 0) != 0) t = "textures\\" + t;
             keepTex.push_back(t.empty() ? -1 : int(out.textures.size()));

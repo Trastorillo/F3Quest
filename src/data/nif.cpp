@@ -55,6 +55,20 @@ int NifModel::findNode(const std::string& name) const {
     return -1;
 }
 
+void turnTangents(const NifXform& x, const std::vector<int8_t>& in, std::vector<int8_t>& out) {
+    out.resize(in.size());
+    const float* r = x.r;
+    const float det = (r[0] * (r[4] * r[8] - r[5] * r[7]) - r[1] * (r[3] * r[8] - r[5] * r[6]) + r[2] * (r[3] * r[7] - r[4] * r[6])) * x.s;
+    for (size_t i = 0; i + 3 < in.size(); i += 4) {
+        const float t[3] = {float(in[i]), float(in[i + 1]), float(in[i + 2])};
+        float o[3];
+        x.applyDir(t, o);
+        const float len = std::sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
+        for (size_t k = 0; k < 3; ++k) out[i + k] = len > 0 ? int8_t(std::lround(o[k] / len * 127.0f)) : int8_t(0);
+        out[i + 3] = int8_t(det < 0 ? -in[i + 3] : in[i + 3]);
+    }
+}
+
 void poseSkinnedShapes(NifModel& model, BonePoseFn pose, const void* ctx) {
     for (NifShape& sh : model.shapes) {
         if (!sh.skinned) continue;
@@ -73,8 +87,10 @@ void poseSkinnedShapes(NifModel& model, BonePoseFn pose, const void* ctx) {
         sh.positions.assign(nv * 3, 0.0f);
         bool nrm = sh.rawNormals.size() == nv * 3;
         if (nrm) sh.normals.assign(nv * 3, 0.0f);
+        const bool tan = sh.rawTangents.size() == nv * 4;
+        if (tan) sh.tangents.assign(nv * 4, 0);
         for (size_t v = 0; v < nv; ++v) {
-            float tot = 0;
+            float tot = 0, side[3] = {0, 0, 0};
             for (int k = 0; k < 4; ++k) {
                 float w = sk.vWeight[v * 4 + k];
                 if (w <= 0) continue;
@@ -86,12 +102,22 @@ void poseSkinnedShapes(NifModel& model, BonePoseFn pose, const void* ctx) {
                     x.applyDir(&sh.rawNormals[v * 3], n);
                     for (int c = 0; c < 3; ++c) sh.normals[v * 3 + c] += n[c] * w;
                 }
+                if (tan) {
+                    const float t[3] = {float(sh.rawTangents[v * 4]), float(sh.rawTangents[v * 4 + 1]), float(sh.rawTangents[v * 4 + 2])};
+                    x.applyDir(t, n);
+                    for (int c = 0; c < 3; ++c) side[c] += n[c] * w;
+                }
                 tot += w;
             }
             if (tot > 0 && tot != 1) {
                 for (int c = 0; c < 3; ++c) sh.positions[v * 3 + c] /= tot;
             } else if (tot == 0) {
                 std::memcpy(&sh.positions[v * 3], &sh.rawPositions[v * 3], 12);
+            }
+            if (tan) {
+                const float len = std::sqrt(side[0] * side[0] + side[1] * side[1] + side[2] * side[2]);
+                for (size_t c = 0; c < 3; ++c) sh.tangents[v * 4 + c] = len > 0 ? int8_t(std::lround(side[c] / len * 127.0f)) : int8_t(0);
+                sh.tangents[v * 4 + 3] = sh.rawTangents[v * 4 + 3];
             }
         }
     }
@@ -599,6 +625,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
     // Textura difusa y modo alfa a partir de la lista de propiedades
     auto shadeInfo = [&](const std::vector<int32_t>& props, NifShape& sh) {
         bool emits = false;  // tiene luz propia, o un controlador que se la puede dar
+        float gloss = 0;
         for (int32_t pr : props) {
             const std::string& t = typeOf(pr);
             if (!sh.propertyTypes.empty()) sh.propertyTypes += ',';
@@ -628,13 +655,14 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                 const bool changes = m.i32() >= 0;
                 m.skip(12);  // especular
                 float e[3] = {m.f32(), m.f32(), m.f32()};
-                m.f32();     // brillo
+                const float shine = m.f32();
                 float alpha = m.f32();
                 float mult = m.f32();
                 if (!m.bad) {
                     for (int k = 0; k < 3; ++k) sh.emissive[k] = e[k] * mult;
                     emits = changes || e[0] * mult > 0 || e[1] * mult > 0 || e[2] * mult > 0;
                     sh.materialAlpha = alpha;
+                    gloss = shine;
                 }
             } else if (t == "BSShaderPPLightingProperty") {
                 Reader s = blockReader(pr);
@@ -651,9 +679,9 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                     int32_t n = ts.i32();
                     if (n > 0 && n < 16) sh.diffuse = ts.sized();
                     if (n > 2 && n < 16) {
-                        ts.sized();                             // relieve
+                        sh.relief = ts.sized();
                         sh.glow = ts.sized();
-                        if (ts.bad) sh.glow.clear();
+                        if (ts.bad) sh.glow.clear(), sh.relief.clear();
                     }
                 }
             } else if (t == "BSShaderNoLightingProperty") {
@@ -679,11 +707,16 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         }
         // El mapa de brillo solo sirve con luz propia: sin ella no se carga
         if (!emits || sh.unlit) sh.glow.clear();
-        if (!sh.glow.empty()) {
-            sh.glow = BsaArchive::normalize(sh.glow);
-            if (sh.glow.rfind("data\\", 0) == 0) sh.glow.erase(0, 5);
-            if (sh.glow.rfind("textures\\", 0) != 0) sh.glow = "textures\\" + sh.glow;
+        if (!nifRelief || sh.unlit) sh.relief.clear();
+        for (std::string* path : {&sh.glow, &sh.relief}) {
+            if (path->empty()) continue;
+            *path = BsaArchive::normalize(*path);
+            if (path->rfind("data\\", 0) == 0) path->erase(0, 5);
+            if (path->rfind("textures\\", 0) != 0) *path = "textures\\" + *path;
         }
+        if (!isReliefPath(sh.relief)) sh.relief.clear();
+        // Bit 0: brilla. Demasiado cerrado, en las gafas el brillo son puntos que chispean
+        if (!sh.relief.empty() && sh.shaderFlags >= 0 && (sh.shaderFlags & 1) && gloss > 0) sh.gloss = std::min(std::max(gloss, 4.0f), 60.0f);
     };
 
     auto readGeometry = [&](int32_t dataBlock, const Xform& xf, NifShape& sh) -> bool {
@@ -695,13 +728,14 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         uint16_t nv = g.u16();
         g.u8(); g.u8();          // keep / compress flags
         bool hasVerts = g.u8() != 0;
-        std::vector<float> pos, nrm, uv, col;
+        std::vector<float> pos, nrm, uv, col, tan, bin;
         if (hasVerts) g.floats(pos, size_t(nv) * 3);
         uint16_t bsFlags = g.u16();
         bool hasNormals = g.u8() != 0;
         if (hasNormals) {
             g.floats(nrm, size_t(nv) * 3);
-            if (bsFlags & 0x1000) g.skip(size_t(nv) * 24);  // tangentes y bitangentes
+            if ((bsFlags & 0x1000) && !sh.relief.empty()) g.floats(bin, size_t(nv) * 3), g.floats(tan, size_t(nv) * 3);  // primero la de la v (f3info relieve)
+            else if (bsFlags & 0x1000) g.skip(size_t(nv) * 24);  // tangentes y bitangentes
         }
         g.skip(16);              // centro y radio
         bool hasColors = g.u8() != 0;
@@ -748,6 +782,21 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         if (!nrm.empty()) {
             sh.normals.resize(nrm.size());
             for (size_t v = 0; v < nv; ++v) xf.applyDir(&nrm[v * 3], &sh.normals[v * 3]);
+        }
+        if (tan.size() == size_t(nv) * 3 && bin.size() == tan.size() && nrm.size() == tan.size() && uv.size() == size_t(nv) * 2) {
+            sh.tangents.resize(size_t(nv) * 4);
+            for (size_t v = 0; v < nv; ++v) {
+                float tv[3], b[3];
+                xf.applyDir(&tan[v * 3], tv);
+                xf.applyDir(&bin[v * 3], b);
+                const float* n = &sh.normals[v * 3];
+                const float len = std::sqrt(tv[0] * tv[0] + tv[1] * tv[1] + tv[2] * tv[2]);
+                const float side = (n[1] * tv[2] - n[2] * tv[1]) * b[0] + (n[2] * tv[0] - n[0] * tv[2]) * b[1] + (n[0] * tv[1] - n[1] * tv[0]) * b[2];
+                for (size_t k = 0; k < 3; ++k) sh.tangents[v * 4 + k] = std::isfinite(len) && len > 0 ? int8_t(std::lround(tv[k] / len * 127.0f)) : int8_t(0);
+                sh.tangents[v * 4 + 3] = side < 0 ? int8_t(-127) : int8_t(127);
+            }
+        } else {
+            sh.relief.clear(), sh.gloss = 0;
         }
         sh.uvs = std::move(uv);
         if (col.size() == size_t(nv) * 4) {
@@ -960,8 +1009,10 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                     sh.rawNormals.resize(nv * 3);
                     for (size_t v = 0; v < nv; ++v) inv.applyDir(&sh.normals[v * 3], &sh.rawNormals[v * 3]);
                 }
+                if (!sh.tangents.empty()) turnTangents(inv, sh.tangents, sh.rawTangents);
                 sh.skinned = readSkin(skin, nv, sh.skin);
                 if (!sh.skinned) {
+                    sh.rawTangents.clear();
                     sh.rawPositions.clear();
                     sh.rawNormals.clear();
                     sh.skin = {};

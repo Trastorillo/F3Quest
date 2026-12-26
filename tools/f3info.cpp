@@ -65,12 +65,15 @@ static int usage() {
     return 2;
 }
 
+int relieveCommand(int argc, char** argv);  // tools/f3relieve.cpp
 int main(int argc, char** argv) {
     if (argc < 3) return usage();
     std::string cmd = argv[1], err;
     auto t0 = std::chrono::steady_clock::now();
     auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     if (int r = soundCommand(argc, argv); r >= 0) return r;
+    if (std::getenv("F3_RELIEVE")) nifRelief = true;  // cualquier orden, como en el modo Quality
+    if (cmd == "relieve") { const int r = relieveCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "menus") { const int r = menusCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "carga") { const int r = cargaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ajustes") {
@@ -79,6 +82,7 @@ int main(int argc, char** argv) {
         auto check = [&](bool ok, const char* what) { std::printf("%s %s\n", ok ? "bien" : "MAL ", what); bad += !ok; };
         const std::string file = std::string(argv[2]) + "/ajustes.txt";
         GameOptions o, back;
+        check(o.refreshRate() == 72, "de fábrica, la pantalla a 72 Hz");
         check(!back.load(file + ".no") && back.difficulty == 2, "sin fichero, los de fábrica");
         check(o.volumeGain(GameOptions::kMusic) == 1 && o.brightnessGain() == 1 && o.turnGain() == 1 && o.damageToPlayer() == 1,
               "de fábrica no cambia nada");
@@ -119,7 +123,18 @@ int main(int argc, char** argv) {
             check(changeOption(other, display, index, 1) && other.renderMode == GameOptions::BothEyes && other.save(file) &&
                   test.load(file) && test.renderMode == GameOptions::BothEyes && optionRows(other, display).size() == menu.size(),
                   "Performance 2: se guarda y también fija los tres ajustes");
-            check(changeOption(other, display, index, 1) && other.renderMode == GameOptions::Custom &&
+            const auto textures = [&](const GameOptions& g) {
+                const auto all = optionRows(g, display);
+                for (int i = 0; i < int(all.size()); ++i) if (all[size_t(i)].label == "Textures (restart)") return i;
+                return -1;
+            };
+            other.textures = 0;
+            check(changeOption(other, display, index, 1) && other.renderMode == GameOptions::Quality && other.save(file) &&
+                  test.load(file) && test.renderMode == GameOptions::Quality && optionRows(other, display).size() == menu.size() &&
+                  other.objectTextureSize() == 1024 && optionRows(other, display)[size_t(textures(other))].value == "High" &&
+                  !changeOption(other, display, textures(other), 1) && other.textures == 0,
+                  "Quality: se guarda, lleva las texturas altas y no toca las elegidas");
+            check(changeOption(other, display, index, 1) && other.renderMode == GameOptions::Custom && other.objectTextureSize() == 512 &&
                   optionRows(other, display).size() == menu.size() + 3 && other.antialias == o.antialias &&
                   other.spaceWarp == o.spaceWarp && other.dynamicResolution == o.dynamicResolution,
                   "Custom recupera los tres ajustes originales");
@@ -486,7 +501,16 @@ int main(int argc, char** argv) {
         cam.pos[1] = sc.spawn[1];
         cam.pos[2] = sc.spawn[2] + 112;  // ojos a 1,6 m
         cam.heading = sc.spawnYaw + (argc > 5 ? float(std::atof(argv[5])) * 3.14159265f / 180 : 0.0f);
-        if (argc > 5 && argv[5][0] == '@') {
+        if (argc > 5 && argv[5][0] == '#') {
+            // #n: delante de la cara del enésimo personaje de la celda
+            int left = std::atoi(argv[5] + 1);
+            for (const Placement& p : sc.placements) {
+                if (!p.actor || left-- > 0) continue;
+                for (int i = 0; i < 3; ++i) cam.pos[i] = p.m[12 + i] + p.m[4 + i] * 55 + (i == 2 ? 112.0f : 0.0f);
+                cam.heading = std::atan2(-p.m[4], -p.m[5]), cam.pitch = 0;
+                break;
+            }
+        } else if (argc > 5 && argv[5][0] == '@') {
             // @x,y,z,rumbo[,inclinación]: ojos en ese punto del mundo (grados)
             float v[5] = {0, 0, 0, 0, 0};
             std::sscanf(argv[5] + 1, "%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4]);

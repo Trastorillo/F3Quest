@@ -8,6 +8,7 @@ namespace f3 {
 
 struct Image {
     int width = 0, height = 0;
+    bool linear = false;  // no es un color (relieve): se sube sin corregir la gamma
     std::vector<uint8_t> rgba;
     // Si no está vacío, la textura va en bloques DXT tal cual (para GPUs con S3TC): format 1, 3 o 5 y los niveles
     // de mip desde width x height hacia abajo, seguidos en `blocks` (mipSizes da los bytes de cada uno). rgba vacío.

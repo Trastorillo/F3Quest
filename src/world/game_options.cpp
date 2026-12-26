@@ -43,7 +43,8 @@ const std::vector<Option>& options(OptionsPage p) {
          flag("Pip-Boy Screen", &G::pipFront, "Wrist", "Large"), flag("Dialogue Subtitles", &G::dialogueSubs),
          flag("General Subtitles", &G::generalSubs), list("Subtitle Height", &G::subtitleHeight, {"Original", "Low", "Lower"}),
          list("Textures (restart)", &G::textures, {"Normal", "High"}),
-         list("Mode (restart)", &G::renderMode, {"Custom", "Performance", "Performance 2"}),
+         list("Refresh Rate", &G::refresh, {"72 Hz", "90 Hz"}),
+         list("Mode (restart)", &G::renderMode, {"Custom", "Performance", "Performance 2", "Quality"}),
          flag("SpaceWarp", &G::spaceWarp, "Off", "On"),
          list("Antialiasing", &G::antialias, {"Off", "2x", "4x"}), flag("Dynamic Resolution", &G::dynamicResolution, "Off", "On")},
         {volume("Master", G::kMaster), volume("Music", G::kMusic), volume("Foot", G::kFoot), volume("Voice", G::kVoice),
@@ -81,7 +82,7 @@ const std::vector<Named>& saved() {
         f("giro", &G::turnSpeed), n("vatsModo", &G::vatsMode, 1), n("vatsTamano", &G::vatsSize, 2),
         n("vatsDistancia", &G::vatsDistance, 2), b("puntoRojo", &G::laserDot), b("armasEnCuerpo", &G::holsters), b("estimulantePecho", &G::chestStimpak),
         b("dosManos", &G::twoHands), b("miras", &G::scopes), b("spaceWarp", &G::spaceWarp),
-        n("texturas", &G::textures, 1), n("modoRender", &G::renderMode, G::BothEyes), n("suavizado", &G::antialias, 2), b("resolucionVariable", &G::dynamicResolution),
+        n("texturas", &G::textures, 1), n("modoRender", &G::renderMode, G::Quality), n("pantallaHz", &G::refresh, 1), n("suavizado", &G::antialias, 2), b("resolucionVariable", &G::dynamicResolution),
         n("camaraBala", &G::bulletCamera, 2)};
     return kSaved;
 }
@@ -151,7 +152,8 @@ std::vector<OptionRow> optionRows(const GameOptions& now, OptionsPage p) {
             r.amount = *d.bar(o);
             r.less = r.amount > 0.001f, r.more = r.amount < 0.999f;
         } else {
-            r.value = d.names[size_t(d.flag ? int(*d.flag(o)) : std::clamp(*d.list(o), 0, int(d.names.size()) - 1))];
+            const bool forced = p == OptionsPage::kDisplay && d.list && d.list(o) == &o.textures && o.renderMode == GameOptions::Quality;
+            r.value = forced ? d.names.back() : d.names[size_t(d.flag ? int(*d.flag(o)) : std::clamp(*d.list(o), 0, int(d.names.size()) - 1))];
         }
         out.push_back(std::move(r));
         // Los perfiles fijan SpaceWarp, MSAA y resolución dinámica. Conservar los valores de Custom.
@@ -170,6 +172,7 @@ bool changeOption(GameOptions& o, OptionsPage p, int row, int dir) {
         return true;
     }
     if (d.list) {  // da la vuelta
+        if (d.list(o) == &o.textures && o.renderMode == GameOptions::Quality) return false;  // Quality ya las pone altas
         const int n = int(d.names.size());
         *d.list(o) = (*d.list(o) + (dir > 0 ? 1 : n - 1)) % n;
         return true;

@@ -159,6 +159,7 @@ void alignHeadPart(NifModel& m) {
         if (sh.parentNode < 0) sh.local = turn * sh.local;
         for (size_t i = 0; i + 2 < sh.positions.size(); i += 3) turn.apply(&sh.positions[i], &sh.positions[i]);
         for (size_t i = 0; i + 2 < sh.normals.size(); i += 3) turn.applyDir(&sh.normals[i], &sh.normals[i]);
+        turnTangents(turn, sh.tangents, sh.tangents);
     }
 }
 
@@ -539,6 +540,7 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
                 sh.diffuse = t;
             }
             sh.hair = p.hair && sh.alphaBlend && !sh.unlit;
+            if (sh.hair) sh.gloss = 0;  // el alfa del relieve de los pelos no es su brillo
             if (p.hair && info.hasHairColor) {
                 size_t nv = sh.positions.size() / 3;
                 sh.colors.assign(nv * 4, 255);
@@ -565,6 +567,8 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
                 for (size_t v = 0; v < nv; ++v) x.apply(&sh.positions[v * 3], &sh.positions[v * 3]);
                 if (sh.normals.size() == nv * 3)
                     for (size_t v = 0; v < nv; ++v) x.applyDir(&sh.normals[v * 3], &sh.normals[v * 3]);
+                sh.rawTangents = sh.tangents;
+                turnTangents(x, sh.rawTangents, sh.tangents);
             }
             sh.skin.node.clear();
             for (const std::string& b : sh.skin.bones) sh.skin.node.push_back(b.empty() ? -1 : nodeOf(b));
@@ -728,11 +732,13 @@ bool ActorBuilder::buildCreature(const Record& crea, NifModel& out, std::string&
                 sh.skin.vWeight.assign(nv * 4, 0.0f);
                 for (size_t v = 0; v < nv; ++v) sh.skin.vWeight[v * 4] = 1.0f;
                 sh.skinned = true;
+                sh.rawTangents = sh.tangents;
                 if (!bone.empty()) {
                     NifXform x = bones->at(bone) * toBone;
                     for (size_t v = 0; v < nv; ++v) x.apply(&sh.rawPositions[v * 3], &sh.positions[v * 3]);
                     if (sh.normals.size() == nv * 3)
                         for (size_t v = 0; v < nv; ++v) x.applyDir(&sh.rawNormals[v * 3], &sh.normals[v * 3]);
+                    turnTangents(x, sh.rawTangents, sh.tangents);
                 }
             }
             sh.skin.node.clear();
@@ -786,7 +792,7 @@ std::vector<int> refreshActors(const EsmFile& esm, const GameData& data, CellSce
             if (!ab.build(*npc, m, key, height, rig, &why)) continue;
             std::vector<int> st;
             for (const NifShape& sh : m.shapes) {
-                addGlowTexture(scene.textures, sh);
+                addMapTextures(scene.textures, sh);
                 if (sh.diffuse.empty()) { st.push_back(-1); continue; }
                 std::string tk = BsaArchive::normalize(sh.diffuse);
                 if (tk.rfind("textures\\", 0) != 0) tk = "textures\\" + tk;

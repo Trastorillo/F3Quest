@@ -5,6 +5,8 @@
 #include "frustum.h"
 #include "space_warp.h"
 #include "stereo.h"
+#include "texture_gl.h"
+#include "world/light_flicker.h"
 
 #include <algorithm>
 #include <cctype>
@@ -133,6 +135,12 @@ uniform vec3 uAmbient;
 uniform vec3 uSun;
 uniform vec3 uSunDir;
 //FXVS
+//RELIEFVS
+#ifdef RELIEF
+out vec3 vNrm;
+out vec3 vPoint;       // lo que dan las luces cercanas (lineal) y por dónde les da
+out vec3 vPointDir;
+#endif
 out vec4 vCol;
 out vec3 vLit;
 out highp float vDist;
@@ -140,6 +148,9 @@ out highp vec2 vWorld;
 void main() {
     vec3 pos = aPos;
     vec3 nrm = aNrm;
+#ifdef RELIEF
+    vec3 tangent = aTan.xyz;
+#endif
     if (uSkinned == 1) {
         // Los 4 pesos más fuertes no suman 1: se normalizan (como en los interiores)
         float tw = aWeight.x + aWeight.y + aWeight.z + aWeight.w;
@@ -154,11 +165,17 @@ void main() {
         vec4 p4 = vec4(aPos, 1.0);
         pos = vec3(dot(r0, p4), dot(r1, p4), dot(r2, p4));
         nrm = vec3(dot(r0.xyz, aNrm), dot(r1.xyz, aNrm), dot(r2.xyz, aNrm));
+#ifdef RELIEF
+        tangent = vec3(dot(r0.xyz, aTan.xyz), dot(r1.xyz, aTan.xyz), dot(r2.xyz, aTan.xyz));
+#endif
     }
     vec4 w = uModel * vec4(pos, 1.0);
     vWorld = w.xy;
     vec3 n = normalize(mat3(uModel) * nrm);
     vec3 lit = pow(min(uAmbient + uSun * max(dot(n, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
+#ifdef RELIEF
+    vec3 sunOnly = lit, from = vec3(0.0);
+#endif
     for (int i = 0; i < 8; ++i) {
         if (i >= uLightCount) break;
         vec3 d = uLightPos[i] - w.xyz;
@@ -167,8 +184,18 @@ void main() {
         if (att <= 0.0) continue;
         float nl = dot(n, d) / (sqrt(d2) + 1e-4);
         if (nl > 0.0) lit += uLightColor[i] * att * nl;
+#ifdef RELIEF
+        if (nl > 0.0) from += d / (sqrt(d2) + 1e-4) * (att * nl * dot(uLightColor[i], vec3(1.0)));
+#endif
     }
     vLit = lit;
+#ifdef RELIEF
+    vPoint = lit - sunOnly;
+    vPointDir = from;
+    vNrm = n;
+    vTan = vec4(mat3(uModel) * tangent, aTan.w);
+    vToEye = EYE_OF(uEye) - w.xyz;
+#endif
     vUv = fxUv(aUv);
     vCol = aCol;
     vFall = fxFall(mat3(uModel) * nrm, EYE_OF(uEye) - w.xyz);
@@ -192,6 +219,30 @@ uniform float uMatAlpha;
 uniform vec3 uEmissive;
 uniform sampler2D uGlow;   // mapa de brillo: qué parte de la forma emite su luz propia
 uniform int uHasGlow;
+//RELIEFFS
+#ifdef RELIEF
+in vec3 vNrm;
+in vec3 vPoint;
+in vec3 vPointDir;
+uniform highp vec3 uAmbient;  // highp: como en el otro shader, o no se dejan juntar
+uniform highp vec3 uSun;
+uniform highp vec3 uSunDir;
+// La luz con relieve: el sol, por píxel; las luces cercanas, las del vértice, según se incline el relieve hacia ellas
+vec3 reliefLit() {
+    vec3 n = normalize(vNrm);
+    reliefAt(n, vDist);
+    vec3 lit = pow(min(uAmbient + uSun * max(dot(rBump, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
+    shineFrom(uSunDir, uSun, 1.0);
+    float near = length(vPointDir);
+    if (near > 1e-3) {
+        vec3 l = vPointDir / near;
+        lit += vPoint * clamp(max(dot(rBump, l), 0.0) / max(dot(n, l), 0.25), 0.0, 2.0);
+        shineFrom(l, sqrt(max(vPoint, 0.0)), 1.0);
+    }
+    // Donde se apaga el relieve queda la luz por vértice, la misma que llevan los que ya no lo tienen
+    return mix(vLit, lit, clamp(float((RELIEF_FAR - vDist) / RELIEF_FADE), 0.0, 1.0));
+}
+#endif
 uniform vec4 uTint;
 uniform vec3 uFogColor;
 uniform highp vec3 uFog;    // cerca, lejos, potencia
@@ -223,6 +274,9 @@ void main() {
     if (uSurface == 1) c.a = fxAlpha(c.a, c.rgb, uAdditive == 1);
     vec3 emissive = uHasGlow == 1 ? uEmissive * texture(uGlow, vUv).rgb : uEmissive;
     vec3 rgb = uUnlit == 1 ? c.rgb : c.rgb * vLit + c.rgb * emissive;
+#ifdef RELIEF
+    if (uHasRelief == 1) rgb = addShine(c.rgb * (reliefLit() + emissive), shineSum());
+#endif
     highp float f = uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
     rgb = uAdditive == 1 ? rgb * (1.0 - f) : mix(rgb, uAdditive == 2 ? vec3(1.0) : uFogColor, f);
     if (uAdditive != 2) rgb = grade(rgb, uAdditive == 1 ? 0.0 : 1.0);
@@ -549,6 +603,7 @@ bool ExteriorView::init() {
     ou.sunDir = O("uSunDir"); ou.fogColor = O("uFogColor"); ou.fog = O("uFog"); ou.tex = O("uTex");
     ou.hasTex = O("uHasTex"); ou.unlit = O("uUnlit"); ou.alphaRef = O("uAlphaRef"); ou.alphaTop = O("uAlphaTop"); ou.matAlpha = O("uMatAlpha");
     ou.emissive = O("uEmissive"); ou.glow = O("uGlow"); ou.hasGlow = O("uHasGlow"); ou.additive = O("uAdditive"); ou.tint = O("uTint");
+    ou.relief = O("uRelief"); ou.hasRelief = O("uHasRelief"); ou.gloss = O("uGloss");
     ou.hole = O("uHole");
     ou.grade = O("uGrade"); ou.gradeOff = O("uGradeOff");
     ou.skinned = O("uSkinned");
@@ -689,7 +744,10 @@ void ExteriorView::prepare(f3::ExteriorCell& c) {
         int maxSize = terrain ? kTerrainTexSize : objectTexSize_;
         if (c.kind == f3::ExteriorKind::LodTerrain) maxSize = c.lodLevel <= 4 ? 512 : 256;
         else if (c.kind == f3::ExteriorKind::LodObjects) maxSize = 1024;
-        if (data_->read(paths[i], buf)) {
+        if (f3::isReliefPath(paths[i])) {
+            // El relieve, a la mitad que los colores: se nota mucho menos y son muchos
+            if (data_->read(paths[i], buf)) f3::decodeSceneTexture(paths[i], buf, c.images[i], std::min(maxSize, 512));
+        } else if (data_->read(paths[i], buf)) {
             // Con S3TC en la GPU (las Quest 3 lo tienen) los DXT se suben tal cual: 4 a 8 veces menos memoria que
             // RGBA y sin descomprimir en la CPU. Si no, se descomprimen.
             if (!s3tc_ || !f3::ddsBlocks(buf.data(), buf.size(), c.images[i], maxSize))
@@ -850,41 +908,8 @@ GLuint ExteriorView::acquireTex(const std::string& path, const f3::Image* img) {
     }
     Tex t;
     t.refs = 1;
-    if (img && img->width > 0 && img->dxt) {
-        // Bloques DXT con sus mips (sRGB; DXT1 con su alfa de un bit para los recortes)
-        constexpr GLenum kSrgbDxt1A = 0x8C4D, kSrgbDxt3 = 0x8C4E, kSrgbDxt5 = 0x8C4F;
-        GLenum fmt = img->dxt == 1 ? kSrgbDxt1A : img->dxt == 3 ? kSrgbDxt3 : kSrgbDxt5;
-        glGenTextures(1, &t.id);
-        glBindTexture(GL_TEXTURE_2D, t.id);
-        size_t off = 0;
-        int w = img->width, h = img->height;
-        for (size_t m = 0; m < img->mipSizes.size(); ++m) {
-            glCompressedTexImage2D(GL_TEXTURE_2D, GLint(m), fmt, w, h, 0, GLsizei(img->mipSizes[m]), img->blocks.data() + off);
-            off += img->mipSizes[m];
-            w = w > 1 ? w / 2 : 1;
-            h = h > 1 ? h / 2 : 1;
-        }
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, GLint(img->mipSizes.size()) - 1);
-        t.bytes = img->blocks.size();
-        texBytes_ += t.bytes;
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    } else if (img && img->width > 0) {
-        t.bytes = size_t(img->width) * size_t(img->height) * 4 * 4 / 3;  // RGBA con mipmaps
-        texBytes_ += t.bytes;
-        glGenTextures(1, &t.id);
-        glBindTexture(GL_TEXTURE_2D, t.id);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, img->width, img->height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                     img->rgba.data());
-        glGenerateMipmap(GL_TEXTURE_2D);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    }
-    if (t.id) fxgl::sharpen();
+    if (img) t.id = fxgl::uploadTexture(*img, &t.bytes);
+    texBytes_ += t.bytes;
     textures_[path] = t;
     return t.id;
 }
@@ -1002,7 +1027,7 @@ bool ExteriorView::uploadCell(Cell& c) {
                 glBindVertexArray(g.vao);
                 glGenBuffers(1, &g.vbo);
                 glBindBuffer(GL_ARRAY_BUFFER, g.vbo);
-                glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size()), v.data(), GL_STATIC_DRAW);
+                fxgl::verticesWithTangents(v, nv, gpuSkin ? s.rawTangents : s.tangents);
                 glGenBuffers(1, &g.ibo);
                 glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g.ibo);
                 glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(s.indices.size() * 2), s.indices.data(), GL_STATIC_DRAW);
@@ -1031,6 +1056,10 @@ bool ExteriorView::uploadCell(Cell& c) {
                 if (!s.glow.empty()) {
                     auto t = textures_.find(s.glow);
                     if (t != textures_.end()) g.glow = t->second.id;
+                }
+                if (!s.relief.empty() && !s.unlit) {
+                    auto t = textures_.find(s.relief);
+                    if (t != textures_.end()) g.relief = t->second.id, g.gloss = s.gloss;
                 }
                 // Con mezcla y recorte a la vez (muy común en Fallout 3: rejillas, bordes rotos, hojas), se pinta como
                 // opaca recortada: escribe profundidad y no depende del orden. Si no, lo de detrás podía taparla.
@@ -1373,9 +1402,10 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     const ObjectU* ou = &ou_;
     Sent* sent = &sentCut;
     fxgl::Uniforms* fx = &fxu_;
-    GLuint lastTex = 0, lastGlow = 0, lastVao = 0;
+    GLuint lastTex = 0, lastGlow = 0, lastRelief = 0, lastVao = 0;
+    bool closeUp = false;  // lo que se pinta ahora está a la distancia del relieve
     int lastCull = -1;
-    auto forget = [&] { lastTex = lastGlow = lastVao = 0, lastCull = -1; };  // otro ha tocado el estado de OpenGL
+    auto forget = [&] { lastTex = lastGlow = lastRelief = lastVao = 0, lastCull = -1; };  // otro ha tocado el estado de OpenGL
     auto use = [&](bool solid) {
         solid = solid && solidProg_ != objectProg_;
         glUseProgram(solid ? solidProg_ : objectProg_);
@@ -1395,6 +1425,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         glUniform4fv(ou->grade, 1, sky.grade); glUniform1f(ou->gradeOff, sky.gradeOff);
         glUniform1i(ou->tex, 0);
         glUniform1i(ou->glow, 1);
+        glUniform1i(ou->relief, fxgl::kReliefUnit);
         glUniform4f(ou->tint, 1, 1, 1, 1);
         glUniform2f(ou->holeCell0, float(centerX_ - kObjectRadius) * f3::kExteriorCellSize,
                     float(centerY_ - kObjectRadius) * f3::kExteriorCellSize);
@@ -1481,6 +1512,16 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
                 glBindTexture(GL_TEXTURE_2D, lastGlow = g.glow);
                 glActiveTexture(GL_TEXTURE0);
             }
+            if (fxgl::relief) {
+                const bool bumps = closeUp && g.relief;
+                put(ou->hasRelief, sent->hasRelief, bumps ? 1 : 0);
+                if (bumps) putf(ou->gloss, sent->gloss, g.gloss);
+                if (bumps && g.relief != lastRelief) {
+                    glActiveTexture(GL_TEXTURE0 + fxgl::kReliefUnit);
+                    glBindTexture(GL_TEXTURE_2D, lastRelief = g.relief);
+                    glActiveTexture(GL_TEXTURE0);
+                }
+            }
             put(ou->additive, sent->additive, fxgl::blendKind(g.blend, g.dst));
             if (lastCull != int(!g.doubleSided)) {
                 lastCull = !g.doubleSided;
@@ -1524,6 +1565,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         setHole(kind);
         const f3::Placement& bp = b.cell->data->scene.placements[b.placement];
         const float* pm = bp.m;
+        const float ex = bp.center[0] - eye[0], ey = bp.center[1] - eye[1], ez = bp.center[2] - eye[2], reach = f3::kReliefFar + bp.radius;
+        closeUp = kind == f3::ExteriorKind::Objects && ex * ex + ey * ey + ez * ez < reach * reach;
         glUniformMatrix4fv(ou->model, 1, GL_FALSE, pm);
         const bool dark = bp.lightCount <= 0 && !flashReaches(bp.center, bp.radius);
         if (!dark || sent->lights != 0)
@@ -2450,7 +2493,8 @@ void ExteriorView::setLights(GLint count, GLint pos, GLint color, GLint radius, 
         if (lights[i] < 0 || size_t(lights[i]) >= sc.lights.size()) continue;
         const f3::PointLight& L = sc.lights[size_t(lights[i])];
         std::memcpy(&lp[k * 3], L.pos, 12);
-        std::memcpy(&lc[k * 3], L.color, 12);
+        const float level = std::pow(f3::lightLevel(L, waterTime_), 2.2f);  // las que parpadean; aquí el color va en lineal
+        for (int c = 0; c < 3; ++c) lc[k * 3 + c] = L.color[c] * level;
         lr[k] = L.radius;
         ++k;
     }

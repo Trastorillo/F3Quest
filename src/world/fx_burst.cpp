@@ -1,4 +1,5 @@
 #include "world/fx_burst.h"
+#include "world/relief.h"
 
 #include <algorithm>
 #include <chrono>
@@ -135,6 +136,7 @@ BurstFx::Read BurstFx::read(const GameData& data, const AddOns& addOns, int mode
         if (s.diffuse.empty()) s.indices.clear();
         r.shapeTexture.push_back(s.indices.empty() ? -1 : texture(s.diffuse));
         if (!s.indices.empty()) texture(s.glow);  // su mapa de brillo (glowTexture lo busca por la ruta)
+        if (!s.indices.empty()) texture(s.relief);
     }
     if (r.nif.fx) for (const FxSystem& s : r.nif.fx->systems) r.fxTexture.push_back(texture(s.texture));
     if (bare != std::string::npos)
@@ -152,7 +154,7 @@ BurstFx::Read BurstFx::read(const GameData& data, const AddOns& addOns, int mode
     if (images && r.ok)
         for (size_t i = 0; i < r.textures.size(); ++i)
             if (std::find(have.begin(), have.end(), r.textures[i]) == have.end() && data.read(r.textures[i], bytes))
-                decodeDds(bytes.data(), bytes.size(), r.images[i], maxTexture);
+                decodeSceneTexture(r.textures[i], bytes, r.images[i], maxTexture);
     return r;
 }
 

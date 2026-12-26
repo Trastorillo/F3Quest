@@ -79,6 +79,9 @@
 #include "world/stereo_math.h"
 #include "world/draw_lists.h"
 #include "gpu_shape.h"
+#include "texture_gl.h"
+#include "display_rate.h"
+#include "world/light_flicker.h"
 #include "bones_gl.h"
 #include "burst_gl.h"
 #include "combat_vr.h"
@@ -178,6 +181,7 @@ uniform mat4 uMvp;         // modelo -> recorte
 uniform mat4 uModel;       // modelo -> mundo del juego
 uniform vec3 uEye;         // ojo en el mundo del juego (para la niebla)
 //FXVS
+//RELIEFVS
 out highp float vDist;
 out vec4 vCol;
 out highp vec3 vWorld;     // la luz se calcula por píxel (kFs)
@@ -187,6 +191,9 @@ void main() {
     vCol = aCol;
     vec3 pos = aPos;
     vec3 nrm = aNrm;
+#ifdef RELIEF
+    vec3 tangent = aTan.xyz;
+#endif
     if (uSkinned == 1) {
         // Los 4 pesos más fuertes no suman 1: se normalizan (igual que la comprobación de f3info)
         float tw = aWeight.x + aWeight.y + aWeight.z + aWeight.w;
@@ -201,11 +208,18 @@ void main() {
         vec4 p4 = vec4(aPos, 1.0);
         pos = vec3(dot(r0, p4), dot(r1, p4), dot(r2, p4));
         nrm = vec3(dot(r0.xyz, aNrm), dot(r1.xyz, aNrm), dot(r2.xyz, aNrm));
+#ifdef RELIEF
+        tangent = vec3(dot(r0.xyz, aTan.xyz), dot(r1.xyz, aTan.xyz), dot(r2.xyz, aTan.xyz));
+#endif
     }
     vec3 w = (uModel * vec4(pos, 1.0)).xyz;
     vWorld = w;
     vNrm = mat3(uModel) * nrm;
     vDist = length(w - EYE_OF(uEye));
+#ifdef RELIEF
+    vTan = vec4(mat3(uModel) * tangent, aTan.w);
+    vToEye = EYE_OF(uEye) - w;
+#endif
     vFall = fxFall(mat3(uModel) * nrm, EYE_OF(uEye) - w);
     gl_Position = TO_EYE(uMvp * vec4(pos, 1.0));
 })";
@@ -213,6 +227,7 @@ void main() {
 const char* kFs = R"(#version 300 es
 precision mediump float;
 //FXFS
+//RELIEFFS
 in vec4 vCol;
 in highp vec3 vWorld;
 in vec3 vNrm;
@@ -231,6 +246,13 @@ uniform highp float uLightRadius[8];
 uniform float uExposureG;  // exposición automática (world/exposure.h), ya pasada a gamma: multiplica a la suma
 vec3 cellLight(vec3 emissive) {
     vec3 n = normalize(vNrm);
+#ifdef RELIEF
+    if (uHasRelief == 1) {
+        reliefAt(n, vDist);
+        n = rBump;
+        shineFrom(uDirVec, uDirColor, 1.0);
+    }
+#endif
     vec3 lit = uAmbient + uDirColor * max(dot(n, uDirVec), 0.0) + emissive;
     for (int i = 0; i < 8; ++i) {
         if (i >= uLightCount) break;
@@ -238,7 +260,11 @@ vec3 cellLight(vec3 emissive) {
         highp float d2 = dot(d, d);
         float att = 1.0 - float(d2 / (uLightRadius[i] * uLightRadius[i]));
         if (att <= 0.0) continue;
-        float nl = dot(n, vec3(d / (sqrt(d2) + 1e-4)));
+        vec3 l = vec3(d / (sqrt(d2) + 1e-4));
+#ifdef RELIEF
+        if (uHasRelief == 1) shineFrom(l, uLightColor[i], att);
+#endif
+        float nl = dot(n, l);
         if (nl <= 0.0) continue;
         lit += uLightColor[i] * att * nl;
     }
@@ -290,7 +316,11 @@ void main() {
     if (uHasTex == 0) c.rgb *= 0.6;
     vec3 emissive = uEmissive;
     if (uHasGlow == 1) emissive *= pow(texture(uGlow, vUv).rgb, vec3(1.0 / 2.2));  // las luces se suman en gamma
-    oColor = vec4(fogged(c.rgb * cellLight(emissive)), c.a);
+    c.rgb *= cellLight(emissive);
+#ifdef RELIEF
+    if (uHasRelief == 1) c.rgb = addShine(c.rgb, min(shineSum() * uExposureG, vec3(1.0)));
+#endif
+    oColor = vec4(fogged(c.rgb), c.a);
 })";
 
 // Factores de mezcla de NiAlphaProperty -> GL
@@ -356,6 +386,7 @@ struct App {
     f3x::SavePicture savePicture;
     Swapchain swapchain;  // la de los dos ojos: una capa cada uno
     int activeRenderMode = f3::GameOptions::Custom;
+    DisplayRate rate;
     f3::RenderScale renderScale;
     int samples = 0;            // el suavizado y el trozo de la última imagen, para el registro
     float scaleSum = 0, scaleMin = 1;
@@ -385,7 +416,7 @@ struct App {
 
     // Mundo
     GLuint program = 0;
-    GLint uMvp = -1, uModel = -1, uTex = -1, uHasTex = -1, uUnlit = -1, uAlphaRef = -1, uAlphaTop = -1, uMatAlpha = -1, uEmissive = -1, uGlow = -1, uHasGlow = -1;
+    GLint uMvp = -1, uModel = -1, uTex = -1, uHasTex = -1, uUnlit = -1, uAlphaRef = -1, uAlphaTop = -1, uMatAlpha = -1, uEmissive = -1, uGlow = -1, uHasGlow = -1, uRelief = -1, uHasRelief = -1, uGloss = -1;
     GLint uSkinned = -1;
     GLint uEye = -1, uFogColor = -1, uFog = -1, uAdditive = -1, uCine = -1, uCellTint = -1, uOutdoors = -1, uGrade = -1, uGradeOff = -1, uExposureG = -1;
     // Exposición automática de los interiores y brillo de lo que emite luz (de la IMGS de la celda). Se mide cada
@@ -859,7 +890,7 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
                 std::vector<uint8_t> buf;
                 app.bodyImages.resize(body->textures.size());
                 for (size_t i = 0; i < body->textures.size(); ++i)
-                    if (gd->read(body->textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), app.bodyImages[i], 1024);
+                    if (gd->read(body->textures[i], buf)) f3::decodeSceneTexture(body->textures[i], buf, app.bodyImages[i], 1024);
                 app.body = body;
                 LOGI("cuerpo del jugador: %zu formas, %zu texturas", body->model.shapes.size(), body->textures.size());
             } else {
@@ -888,7 +919,7 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
             std::vector<uint8_t> buf;
             out->images.resize(out->scene.textures.size());
             for (size_t i = 0; i < out->scene.textures.size(); ++i)
-                if (gd->read(out->scene.textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), out->images[i], 1024);
+                if (gd->read(out->scene.textures[i], buf)) f3::decodeSceneTexture(out->scene.textures[i], buf, out->images[i], 1024);
             out->collision.build(out->scene);
             out->occlusion.build(out->scene);
             f3::placeActorsOnGround(out->scene, out->collision);
@@ -951,6 +982,9 @@ void applyOptions(App& app, bool changed) {
         c->bulletCamera = o.bulletCamera;
     app.combat.setVatsLook(f3::GameOptions::color(o.hudColor), o.vatsScale(), o.vatsMetres());
     app.combat.setAmmoAlpha(o.hudOpacity);
+    if (app.running && app.rate.set(o.refreshRate()))
+        LOGI("pantalla: %.0f Hz pedidos (%d), nivel alto de la GPU %s (%d)", double(o.refreshRate()), int(app.rate.result), o.refresh ? "pedido" : "sin pedir",
+             int(app.rate.gpu));
     if (!changed) return;
     f3a::volumes(o);
     // Giro y postura los guarda Android, con lo de la pantalla 2D
@@ -1235,20 +1269,7 @@ void checkExteriorStart(App& app) {
     enterExterior(app, world, name, pos, yaw, !exact);
 }
 
-GLuint makeTexture(const f3::Image& im) {
-    GLuint t = 0;
-    if (im.width <= 0) return 0;
-    glGenTextures(1, &t);
-    glBindTexture(GL_TEXTURE_2D, t);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, im.width, im.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, im.rgba.data());
-    glGenerateMipmap(GL_TEXTURE_2D);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    fxgl::sharpen();
-    return t;
-}
+GLuint makeTexture(const f3::Image& im) { return fxgl::uploadTexture(im); }
 
 // Sube una forma. animated: su modelo tiene esqueleto animado (la piel se hace en la GPU si cabe en la paleta).
 GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture, const std::vector<std::string>& textures) {
@@ -1281,7 +1302,7 @@ GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture,
     glBindVertexArray(g.vao);
     glGenBuffers(1, &g.vbo);
     glBindBuffer(GL_ARRAY_BUFFER, g.vbo);
-    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size()), v.data(), GL_STATIC_DRAW);
+    fxgl::verticesWithTangents(v, nv, gpuSkin ? s.rawTangents : s.tangents);
     glGenBuffers(1, &g.ibo);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g.ibo);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(s.indices.size() * 2), s.indices.data(), GL_STATIC_DRAW);
@@ -1303,6 +1324,8 @@ GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture,
     g.count = GLsizei(s.indices.size());
     g.texture = texture;
     g.glow = f3::glowTexture(textures, s);
+    g.relief = s.unlit ? -1 : f3::reliefTexture(textures, s);
+    g.gloss = s.gloss;
     g.hasColors = !s.colors.empty();
     g.blend = s.alphaBlend;
     g.hair = s.hair;
@@ -1421,6 +1444,14 @@ void setFoveation(App& app, bool on) {
     if (XR_FAILED(app.updateSwapchain(app.swapchain.handle, (XrSwapchainStateBaseHeaderFB*)&st))) app.foveation = false;
 }
 
+bool hasGlExtension(const char* name) {
+    GLint n = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &n);
+    for (GLint i = 0; i < n; ++i)
+        if (const auto* e = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, GLuint(i))); e && !std::strcmp(e, name)) return true;
+    return false;
+}
+
 bool initXr(App& app) {
     PFN_xrInitializeLoaderKHR initLoader = nullptr;
     xrGetInstanceProcAddr(XR_NULL_HANDLE, "xrInitializeLoaderKHR", (PFN_xrVoidFunction*)&initLoader);
@@ -1431,6 +1462,7 @@ bool initXr(App& app) {
         initLoader((const XrLoaderInitInfoBaseHeaderKHR*)&li);
     }
     // Foveación fija (XR_FB_foveation): menos resolución en los bordes de la imagen, si el sistema la tiene
+    bool rates = false, levels = false;  // elegir los Hz de la pantalla y pedir más a la GPU (display_rate.h)
     std::vector<const char*> exts = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME};
     {
         uint32_t n = 0;
@@ -1453,6 +1485,9 @@ bool initXr(App& app) {
         if (app.spaceWarp) exts.push_back(XR_FB_SPACE_WARP_EXTENSION_NAME);
         app.metrics.on = has(XR_META_PERFORMANCE_METRICS_EXTENSION_NAME);
         if (app.metrics.on) exts.push_back(XR_META_PERFORMANCE_METRICS_EXTENSION_NAME);
+        rates = has(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME), levels = has(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
+        if (rates) exts.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+        if (levels) exts.push_back(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
     }
     XrInstanceCreateInfoAndroidKHR android{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     android.applicationVM = app.android->activity->vm;
@@ -1488,6 +1523,12 @@ bool initXr(App& app) {
     if (!xrOk(xrCreateSession(app.instance, &sci, &app.session), "xrCreateSession")) return false;
 
     initMetrics(app);
+    app.rate.init(app.instance, app.session, rates, levels);
+    {
+        std::string list;
+        for (float hz : app.rate.offered) list += " " + std::to_string(int(std::lround(hz)));
+        LOGI("pantalla: a %.0f Hz; puede ir a%s", double(app.rate.current()), list.empty() ? " (no lo dice)" : list.c_str());
+    }
 
     // Espacio STAGE: el origen está en el suelo, en el centro del área de juego
     XrReferenceSpaceCreateInfo rs{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
@@ -1548,9 +1589,14 @@ bool initXr(App& app) {
         if (app.options.load(optionsPath(app))) LOGI("ajustes: leídos");
         fxgl::topSharpness = app.options.anisotropy();
         app.exterior.setObjectTextureSize(app.options.objectTextureSize());
-        LOGI("texturas: %s, objetos hasta %d y filtrado %.0fx", app.options.textures ? "altas" : "normales", app.options.objectTextureSize(),
+        LOGI("texturas: %s, objetos hasta %d y filtrado %.0fx", app.options.highTextures() ? "altas" : "normales", app.options.objectTextureSize(),
              double(app.options.anisotropy()));
-        app.activeRenderMode = disabled ? G::Custom : app.options.renderMode;
+        const bool quality = !disabled && app.options.renderMode == G::Quality;
+        app.activeRenderMode = disabled ? G::Custom : quality ? G::BothEyes : app.options.renderMode;
+        // Quality: se pinta como Performance 2, con relieve y brillo. Antes de leer ningún modelo y de montar los shaders
+        fxgl::relief = f3::nifRelief = quality;
+        if (quality) f3::reliefBlocks = hasGlExtension("GL_EXT_texture_compression_s3tc");
+        LOGI("modo Quality: %s", !quality ? "no" : f3::reliefBlocks ? "sí, con los relieves en bloques" : "sí, con los relieves descomprimidos");
         stereo.init(!disabled && app.activeRenderMode != G::Performance, sc.images[0].image, sc.width, sc.height);
         if (app.activeRenderMode == G::BothEyes && !stereo.enableMultiviewDepth(sc.images[0].image, sc.width, sc.height)) {
             // Estas gafas no pueden: como en Performance
@@ -1770,6 +1816,9 @@ bool initXr(App& app) {
     app.uEmissive = glGetUniformLocation(app.program, "uEmissive");
     app.uGlow = glGetUniformLocation(app.program, "uGlow");
     app.uHasGlow = glGetUniformLocation(app.program, "uHasGlow");
+    app.uRelief = glGetUniformLocation(app.program, "uRelief");
+    app.uHasRelief = glGetUniformLocation(app.program, "uHasRelief");
+    app.uGloss = glGetUniformLocation(app.program, "uGloss");
     app.uHasTex = glGetUniformLocation(app.program, "uHasTex");
     app.uEye = glGetUniformLocation(app.program, "uEye");
     app.uFogColor = glGetUniformLocation(app.program, "uFogColor");
@@ -1783,6 +1832,7 @@ bool initXr(App& app) {
     glUseProgram(app.program);  // sin imagen hasta que se diga (a 0 se vería todo negro)
     glUniform4f(app.uCine, 1, 0.5f, 1, 1);
     glUniform4f(app.uCellTint, 1, 1, 1, 0);
+    glUniform1i(app.uRelief, fxgl::kReliefUnit);
     glUniform1i(app.uOutdoors, 0);
     glUseProgram(0);
     app.uAdditive = glGetUniformLocation(app.program, "uAdditive");
@@ -1806,6 +1856,9 @@ void pollEvents(App& app) {
         if (ev.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
             // El jugador ha centrado la vista: así como está ahora, los ojos a la altura del personaje
             app.recenterAt = std::max<XrTime>(1, reinterpret_cast<XrEventDataReferenceSpaceChangePending*>(&ev)->changeTime);
+        } else if (ev.type == XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB) {
+            const auto* r = reinterpret_cast<XrEventDataDisplayRefreshRateChangedFB*>(&ev);
+            LOGI("pantalla: de %.0f a %.0f Hz", double(r->fromDisplayRefreshRate), double(r->toDisplayRefreshRate));
         } else if (ev.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             auto* sc = reinterpret_cast<XrEventDataSessionStateChanged*>(&ev);
             app.state = sc->state;
@@ -2770,12 +2823,17 @@ void setImageSpace(App& app) {
 }
 
 // Lo que emite luz, por el multiplicador de la imagen de la celda (3 en el Refugio)
-// Mapa de brillo de una forma, en la unidad 1 (0: no tiene, o no se pudo leer)
-void useGlow(const App& app, GLuint glow) {
+// Mapas de brillo y de relieve de una forma, en las unidades 1 y 2 (si no los tiene o no se pudieron leer, sin ellos). bumps:
+// está a la distancia a la que se nota el relieve
+void useMaps(const App& app, const GpuShape& g, const std::vector<GLuint>& textures, bool bumps = true) {
+    const GLuint glow = g.glow >= 0 ? textures[size_t(g.glow)] : 0;
     glUniform1i(app.uHasGlow, glow ? 1 : 0);
-    if (!glow) return;
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, glow);
+    if (glow) glActiveTexture(GL_TEXTURE1), glBindTexture(GL_TEXTURE_2D, glow);
+    if (fxgl::relief) {
+        const GLuint relief = bumps && g.relief >= 0 ? textures[size_t(g.relief)] : 0;
+        glUniform1i(app.uHasRelief, relief ? 1 : 0);
+        if (relief) glUniform1f(app.uGloss, g.gloss), glActiveTexture(GL_TEXTURE0 + fxgl::kReliefUnit), glBindTexture(GL_TEXTURE_2D, relief);
+    }
     glActiveTexture(GL_TEXTURE0);
 }
 std::array<float, 3> emissiveScaled(const App& app, const float e[3]) {
@@ -3264,7 +3322,8 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
             if (nl >= 8) break;
             const f3::PointLight& L = lights[i];
             std::memcpy(&lpos[nl * 3], L.pos, 12);
-            std::memcpy(&lcol[nl * 3], L.colorG, 12);
+            const float level = f3::lightLevel(L, app.fxTime);
+            for (int k = 0; k < 3; ++k) lcol[nl * 3 + k] = L.colorG[k] * level;
             lrad[nl] = L.radius;
             ++nl;
         }
@@ -3302,7 +3361,7 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
             glUniform1f(app.uAlphaRef, g.alphaRef);
             glUniform1f(app.uMatAlpha, g.matAlpha);
             glUniform3fv(app.uEmissive, 1, emissiveScaled(app, g.emissive).data());
-            useGlow(app, g.glow >= 0 ? textures[size_t(g.glow)] : 0);
+            useMaps(app, g, textures);
             if (g.doubleSided) glDisable(GL_CULL_FACE);
             else glEnable(GL_CULL_FACE);
             if (pass == 1) glBlendFunc(g.src, g.dst);
@@ -3327,7 +3386,7 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
                 glUniform1f(app.uAlphaRef, g.alphaRef);
                 glUniform1f(app.uMatAlpha, g.matAlpha);
                 glUniform3fv(app.uEmissive, 1, emissiveScaled(app, g.emissive).data());
-                useGlow(app, g.glow >= 0 ? textures[size_t(g.glow)] : 0);
+                useMaps(app, g, textures);
                 if (g.doubleSided) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
                 if (pass == 1) glBlendFunc(g.src, g.dst);
@@ -3470,7 +3529,7 @@ void updateFriendModel(App& app) {
             std::vector<uint8_t> buf;
             job->images.resize(body->textures.size());
             for (size_t i = 0; i < body->textures.size(); ++i)
-                if (gd->read(body->textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), job->images[i], 1024);
+                if (gd->read(body->textures[i], buf)) f3::decodeSceneTexture(body->textures[i], buf, job->images[i], 1024);
             job->body = body;
             job->done = true;
         }).detach();
@@ -3710,7 +3769,7 @@ void bringWeapon(App& app, uint32_t weap) {
             std::vector<uint8_t> buf;
             for (size_t i = old; load->ok && i < load->body->textures.size(); ++i) {
                 load->images.emplace_back();
-                if (data->read(load->body->textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), load->images.back(), 1024);
+                if (data->read(load->body->textures[i], buf)) f3::decodeSceneTexture(load->body->textures[i], buf, load->images.back(), 1024);
             }
         });
         return;
@@ -3767,7 +3826,7 @@ void rebuildBody(App& app) {
     app.bodyImages.clear();
     app.bodyImages.resize(body->textures.size());
     for (size_t i = 0; i < body->textures.size(); ++i)
-        if (app.gameData->read(body->textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), app.bodyImages[i], 1024);
+        if (app.gameData->read(body->textures[i], buf)) f3::decodeSceneTexture(body->textures[i], buf, app.bodyImages[i], 1024);
     app.body = body;
     app.bodyHeight = std::clamp(body->scale, 0.5f, 1.2f);
     app.bodyState = {};
@@ -3787,7 +3846,7 @@ void refreshFaces(App& app, const std::vector<uint32_t>& bases) {
     std::vector<uint8_t> buf;
     for (size_t i = firstTexture; i < scene.textures.size(); ++i) {
         f3::Image im;
-        if (app.gameData->read(scene.textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), im, 1024);
+        if (app.gameData->read(scene.textures[i], buf)) f3::decodeSceneTexture(scene.textures[i], buf, im, 1024);
         app.textures.push_back(makeTexture(im));
     }
     for (int mi : models) {
@@ -4559,7 +4618,8 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
             for (int i = 0; i < p.lightCount; ++i) {
                 const f3::PointLight& L = scene.lights[size_t(p.lights[i])];
                 std::memcpy(&lpos[i * 3], L.pos, 12);
-                std::memcpy(&lcol[i * 3], L.colorG, 12);
+                const float level = f3::lightLevel(L, app.fxTime);
+                for (int k = 0; k < 3; ++k) lcol[i * 3 + k] = L.colorG[k] * level;
                 lrad[i] = L.radius;
             }
             const f3::BurstFx* bursts = app.bursts.bursts();
@@ -4570,6 +4630,8 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 glUniform3fv(app.uLightColor, nl, lcol);
                 glUniform1fv(app.uLightRadius, nl, lrad);
             }
+            const float ex = p.center[0] - eye[0], ey = p.center[1] - eye[1], ez = p.center[2] - eye[2], reach = f3::kReliefFar + p.radius;
+            const bool bumps = p.radius <= 0 || ex * ex + ey * ey + ez * ez < reach * reach;
             const auto* pals = &p - placements.data() < ptrdiff_t(palettes.size())
                                    ? &palettes[size_t(&p - placements.data())] : nullptr;
             // Puerta abriéndose o abierta: cada pieza con su propia matriz
@@ -4610,7 +4672,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 glUniform1f(app.uAlphaRef, pass == kCore ? std::max(g.alphaRef, f3::kHairCore) : hairPass ? std::max(g.alphaRef, 0.004f) : g.alphaRef);
                 glUniform1f(app.uMatAlpha, st ? st->alpha : g.matAlpha);
                 glUniform3fv(app.uEmissive, 1, emissiveScaled(app, st && st->colored ? st->color : g.emissive).data());
-                useGlow(app, g.glow >= 0 ? textures[size_t(g.glow)] : 0);
+                useMaps(app, g, textures, bumps);
                 if (g.doubleSided) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
                 if (pass != kOpaque) glBlendFunc(g.src, g.dst);

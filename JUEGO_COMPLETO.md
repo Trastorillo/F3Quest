@@ -143,6 +143,13 @@ En multivista, cada programa de vértices usa `Stereo::vs()`, `TO_EYE` y, si nec
 
 - **Performance 2** (1.3) es Performance con los dos ojos de una vez: multivista, MSAA 2x implícito
   y `android/multiview_depth.h`. Si las gafas no pueden, se queda en Performance.
+- **Quality** (1.7, de prueba) es Performance 2 con el relieve y el brillo de las superficies (los mapas `_n.dds` del juego y las
+  tangentes de sus modelos) y las texturas altas. La cuenta está en `src/world/relief.h` y, repetida, en `android/relief_gl.h`: si se
+  cambia una, hay que cambiar la otra. Va por `#ifdef RELIEF`, así que los demás modos ni leen ni pintan nada de esto. Llega hasta
+  50 m y no lo llevan el terreno ni lo lejano. En el PC se ve con `F3_RELIEVE=1` delante de `f3info render` o `extrender`, y
+  `f3info relieve <Data>` comprueba los mapas y las tangentes. El brillo es uno por punto, no uno por luz como en el original.
+- **Refresh Rate** (1.7): 72 o 90 Hz, al momento y con cualquier modo (`android/display_rate.h`). A 90 se pide a la GPU un nivel alto.
+- Las luces que en el original parpadean o laten lo hacen en todos los modos (`src/world/light_flicker.h`).
 
 Puntos claros en los contornos (visto en Springvale con Performance 2): el controlador partía el dibujo en dos al llenarse su
 memoria de órdenes, y con MSAA implícito eso mezcla el objeto con el color de borrado. Lo llenaban los 192 vectores de huesos,

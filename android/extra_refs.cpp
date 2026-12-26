@@ -1,5 +1,6 @@
 #include "log.h"
 #include "extra_refs.h"
+#include "world/relief.h"
 
 
 #include <algorithm>
@@ -70,7 +71,7 @@ void ExtraRefs::update(std::shared_ptr<const f3::EsmFile> esm, std::shared_ptr<c
         std::vector<uint8_t> buf;
         b->images.resize(b->scene.textures.size());
         for (size_t i = 0; i < b->scene.textures.size(); ++i)
-            if (data->read(b->scene.textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), b->images[i], 1024);
+            if (data->read(b->scene.textures[i], buf)) f3::decodeSceneTexture(b->scene.textures[i], buf, b->images[i], 1024);
         b->collision.build(b->scene);
         return b;
     });

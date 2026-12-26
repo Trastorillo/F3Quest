@@ -1,0 +1,91 @@
+// Modo Quality en los shaders del mundo: relieve y brillo de las superficies. La misma cuenta que src/world/relief.h, que se
+// puede mirar en el PC (f3info render con F3_RELIEVE=1): si se cambia una, hay que cambiar la otra.
+//
+// Va detrás de #ifdef RELIEF: sin el modo, los shaders son los de siempre y no cuestan nada más.
+#pragma once
+#include <GLES3/gl3.h>
+
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "world/relief.h"
+
+namespace fxgl {
+
+inline bool relief = false;           // se pone al arrancar, antes de montar los shaders
+constexpr GLint kReliefUnit = 2;      // la unidad 1 es la del mapa de brillo
+constexpr GLuint kTangentSlot = 6;
+
+inline const char* reliefVertexCode() {
+    return R"(
+#ifdef RELIEF
+layout(location=6) in vec4 aTan;
+out vec4 vTan;
+out highp vec3 vToEye;
+#endif
+)";
+}
+
+inline const char* reliefFragmentCode() {
+    return R"(
+#ifdef RELIEF
+in vec4 vTan;
+in highp vec3 vToEye;
+uniform mediump sampler2D uRelief;
+uniform int uHasRelief;
+uniform float uGloss;      // exponente del brillo; 0: no brilla
+vec3 rSmooth, rBump, rDir, rColor;
+float rShine, rWeight;
+void reliefAt(vec3 n, highp float dist) {
+    vec4 map = texture(uRelief, vUv);
+    float amount = clamp(float((RELIEF_FAR - dist) / RELIEF_FADE), 0.0, 1.0);
+    vec3 t = vTan.xyz - n * dot(n, vTan.xyz);
+    t *= inversesqrt(max(dot(t, t), 1e-4));
+    vec3 b = cross(n, t) * (vTan.w < 0.0 ? -1.0 : 1.0);
+    vec2 slope = (map.xy * 2.0 - 1.0) * amount;
+    rSmooth = n;
+    rBump = normalize(t * slope.x + b * slope.y + n * max(map.z * 2.0 - 1.0, 0.1));
+    rShine = map.a * amount;
+    rDir = rColor = vec3(0.0);
+    rWeight = 0.0;
+}
+void shineFrom(vec3 l, vec3 color, float att) {
+    float facing = clamp(dot(rSmooth, l) * 4.0, 0.0, 1.0) * att;
+    float w = (color.r + color.g + color.b) * facing;
+    rDir += l * w;
+    rColor += color * facing;
+    rWeight += w;
+}
+vec3 shineSum() {
+    float len = length(rDir);
+    if (len < 1e-3 || uGloss <= 0.0) return vec3(0.0);
+    highp vec3 h = normalize(rDir / len + normalize(vToEye));
+    highp float nh = max(dot(vec3(rBump), h), 0.0);
+    return min(rColor * (float(pow(nh, uGloss)) * rShine * RELIEF_SHINE * len / rWeight), vec3(1.0));
+}
+vec3 addShine(vec3 c, vec3 s) { return c + s * (s + 2.0 * sqrt(max(c, 0.0))); }
+#endif
+)";
+}
+
+// Los nombres de src/world/relief.h, puestos en el shader
+inline std::string reliefDefines() {
+    return "#define RELIEF 1\n#define RELIEF_FAR " + std::to_string(f3::kReliefFar) + "\n#define RELIEF_FADE " + std::to_string(f3::kReliefFade) +
+           "\n#define RELIEF_SHINE " + std::to_string(f3::kShine) + "\n";
+}
+
+// Las tangentes de una forma, a continuación de sus vértices en el mismo búfer (que ya está puesto, con su VAO). count: los
+// vértices; si no hay una para cada uno, se sube sin ellas. Los vértices no cambian de tamaño, así que lo que los reescribe (face_anim_vr) no se entera.
+inline void verticesWithTangents(const std::vector<uint8_t>& vertices, size_t count, const std::vector<int8_t>& tangents) {
+    const GLsizeiptr bytes = GLsizeiptr(vertices.size()), more = GLsizeiptr(tangents.size());
+    if (!more || tangents.size() != count * 4) { glBufferData(GL_ARRAY_BUFFER, bytes, vertices.data(), GL_STATIC_DRAW); return; }
+    glBufferData(GL_ARRAY_BUFFER, bytes + more, nullptr, GL_STATIC_DRAW);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, bytes, vertices.data());
+    glBufferSubData(GL_ARRAY_BUFFER, bytes, more, tangents.data());
+    glEnableVertexAttribArray(kTangentSlot);
+    glVertexAttribPointer(kTangentSlot, 4, GL_BYTE, GL_TRUE, 4, reinterpret_cast<const void*>(size_t(bytes)));
+}
+
+}  // namespace fxgl

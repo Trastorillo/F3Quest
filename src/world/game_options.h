@@ -26,10 +26,15 @@ struct GameOptions {
     float vatsMetres() const { return vatsDistance == 0 ? 0.9f : vatsDistance == 1 ? 1.2f : 1.6f; }
     // Texturas: 0 normales; 1 altas, las del exterior a su tamaño (hasta 1024) y con más filtrado de lado. Se aplica al arrancar
     int textures = 0;
-    int objectTextureSize() const { return textures ? 1024 : 512; }
-    float anisotropy() const { return textures ? 8.0f : 4.0f; }
-    enum { Custom = 0, Performance = 1, BothEyes = 2 };  // BothEyes: como Performance, con los dos ojos de una vez
+    bool highTextures() const { return textures || renderMode == Quality; }
+    int objectTextureSize() const { return highTextures() ? 1024 : 512; }
+    float anisotropy() const { return highTextures() ? 8.0f : 4.0f; }
+    // BothEyes: como Performance, con los dos ojos de una vez. Quality: como BothEyes, con relieve y brillo en las superficies
+    // (world/relief.h) y las texturas altas
+    enum { Custom = 0, Performance = 1, BothEyes = 2, Quality = 3 };
     int renderMode = Performance;  // se aplica al arrancar, antes de compilar los shaders
+    int refresh = 0;                          // la pantalla de las gafas, a 72 o a 90 Hz. Se aplica al momento
+    float refreshRate() const { return refresh ? 90.0f : 72.0f; }
     bool spaceWarp = false;                   // SpaceWarp: se pinta uno de cada dos fotogramas (android/space_warp.h)
     int antialias = 2;                        // suavizado de bordes: no, 2x o 4x (android/stereo.h)
     int samples() const { return antialias == 0 ? 1 : antialias == 1 ? 2 : 4; }

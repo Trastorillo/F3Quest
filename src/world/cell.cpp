@@ -394,6 +394,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
             for (const FxSystem& s : nif.fx->systems) ft.push_back(s.texture.empty() ? -1 : addTexture(s.texture));
         for (const NifShape& sh : nif.shapes) {
             if (!sh.glow.empty()) addTexture(sh.glow);
+            if (!sh.relief.empty()) addTexture(sh.relief);
             if (sh.diffuse.empty()) {
                 st.push_back(-1);
                 out.diagnostics["forma sin textura [" + sh.propertyTypes + "]: " + key]++;

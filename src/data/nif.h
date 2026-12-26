@@ -10,6 +10,10 @@
 
 namespace f3 {
 
+// Modo Quality: los modelos traen también su mapa de relieve y las tangentes que hacen falta para usarlo. Se pone al arrancar,
+// antes de leer ninguno; apagado, ni se leen ni ocupan memoria.
+inline bool nifRelief = false;
+
 // Transformación de NiAVObject: x' = R * (s * x) + t (R en filas, como lo guarda el NIF)
 struct NifXform {
     float r[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
@@ -64,12 +68,18 @@ struct NifShape {
     std::vector<float> positions;  // xyz, ya en el espacio del modelo (transformaciones de nodos aplicadas)
     std::vector<float> normals;    // xyz (puede estar vacío)
     std::vector<float> uvs;        // uv (puede estar vacío)
+    // Hacia dónde crece la u de la textura, xyz por 127, y de qué lado cae la v (±127). 4 por vértice; vacío sin relieve
+    std::vector<int8_t> tangents, rawTangents;  // raw: como rawNormals
     std::vector<uint8_t> colors;   // rgba por vértice (puede estar vacío)
     std::vector<uint16_t> indices; // triángulos
     std::string diffuse;           // ruta de textura tal como la guarda el NIF ("textures\..."), puede estar vacía
     // Mapa de brillo (ranura 3 del conjunto de texturas, "_g.dds"), normalizada y con "textures\\" delante. Dice qué parte
     // de la forma emite luz: la luz propia (emissive) se multiplica por él. Vacía: emite toda la forma.
     std::string glow;
+    // Mapa de relieve (ranura 2, "_n.dds"), con la ruta como la de glow. Su alfa dice cuánto brilla cada punto. Solo con
+    // nifRelief, y solo si la forma tiene tangentes.
+    std::string relief;
+    float gloss = 0;               // lo cerrado que es el brillo (exponente); 0: no brilla
     bool alphaTest = false;
     bool alphaBlend = false;
     uint8_t alphaRef = 128;        // umbral del recorte por alfa (0-255)
@@ -133,10 +143,24 @@ inline int glowTexture(const std::vector<std::string>& textures, const NifShape&
         if (textures[i] == s.glow) return int(i);
     return -1;
 }
-// Lo añade a la lista si hace falta. Lo llama quien monta la lista de texturas de unos modelos.
-inline void addGlowTexture(std::vector<std::string>& textures, const NifShape& s) {
-    if (!s.glow.empty() && glowTexture(textures, s) < 0) textures.push_back(s.glow);
+// Lo mismo con el de relieve
+inline int reliefTexture(const std::vector<std::string>& textures, const NifShape& s) {
+    if (s.relief.empty()) return -1;
+    for (size_t i = 0; i < textures.size(); ++i)
+        if (textures[i] == s.relief) return int(i);
+    return -1;
 }
+// Los añade a la lista si hace falta. Lo llama quien monta la lista de texturas de unos modelos.
+inline void addMapTextures(std::vector<std::string>& textures, const NifShape& s) {
+    if (!s.glow.empty() && glowTexture(textures, s) < 0) textures.push_back(s.glow);
+    if (!s.relief.empty() && reliefTexture(textures, s) < 0) textures.push_back(s.relief);
+}
+// Una textura de relieve: no lleva color, así que se sube sin corregir la gamma
+inline bool isReliefPath(const std::string& path) {
+    return path.size() > 6 && path.compare(path.size() - 6, 6, "_n.dds") == 0;
+}
+// Gira unas tangentes con una transformación (la misma que lleve a las normales). in y out pueden ser el mismo.
+void turnTangents(const NifXform& x, const std::vector<int8_t>& in, std::vector<int8_t>& out);
 
 struct NifModel;
 // Mallas de colisión de Havok de un modelo fijo (paredes, suelos), en el espacio del modelo y en unidades del juego: 9
