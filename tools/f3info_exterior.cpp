@@ -1610,6 +1610,12 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                     std::printf("  %d,%d: %s\n", x, y, err.c_str());
                     continue;
                 }
+                // F3_SUELTA=<base en hex>,x,y,z,giro: alguien que no es de la celda, como lo pone la partida
+                if (const char* extra = std::getenv("F3_SUELTA"); extra && !dx && !dy) {
+                    RefPlace p;
+                    if (std::sscanf(extra, "%x,%f,%f,%f,%f", &p.base, &p.pos[0], &p.pos[1], &p.pos[2], &p.rot[2]) == 5)
+                        p.ref = 0xFF000001u, p.rot[2] *= 3.14159265f / 180, addPlaced(esm, gd, {p}, c.scene);
+                }
                 c.collision.build(c.scene);
                 placeActorsOnGround(c.scene, c.collision);
                 const TerrainChunk& t = c.terrain;

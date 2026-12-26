@@ -143,6 +143,19 @@ public class VrActivity extends NativeActivity {
         return openSetup(SetupActivity.EXTRA_SETTINGS);
     }
 
+    /** Trastorillo, en Megaton: la página del autor, en el navegador de las gafas. */
+    public boolean openCoffee() {
+        runOnUiThread(() -> {
+            try {
+                startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://ko-fi.com/H1K82BZQ35"))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (android.content.ActivityNotFoundException e) {
+                android.util.Log.w("f3quest", "no hay navegador", e);
+            }
+        });
+        return true;
+    }
+
     /** Import Saves del título: la pantalla 2D, eligiendo ya los .fos de un PC. */
     public boolean openImport() {
         return openSetup(SetupActivity.EXTRA_IMPORT);

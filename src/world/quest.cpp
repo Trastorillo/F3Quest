@@ -1,5 +1,8 @@
 #include "world/quest.h"
 
+#include "data/own_records.h"
+#include "world/wanderer.h"
+
 #include <cstring>
 
 namespace f3 {
@@ -86,6 +89,12 @@ bool QuestDb::load(const EsmFile& esm, std::string* error) {
         if (error) *error = "no hay misiones (QUST) en " + esm.path();
         return false;
     }
+    if (esm.byFormId(kWandererBase))
+        for (const auto& [id, t] : topics)
+            if (t.edid == "GREETING") {
+                addWandererDialogue(*this, id);
+                break;
+            }
     return true;
 }
 

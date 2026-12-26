@@ -1504,6 +1504,7 @@ int vatsCommand(int argc, char** argv);  // f3vats.cpp
 int punteriaCommand(int argc, char** argv);  // tools/f3punteria.cpp
 int brujulaCommand(int argc, char** argv);  // tools/f3brujula.cpp
 int tiendaCommand(int argc, char** argv);  // tools/f3tienda.cpp
+int vagabundoCommand(int argc, char** argv);  // tools/f3vagabundo.cpp
 int asientosCommand(int argc, char** argv);  // tools/f3asientos.cpp
 int terminalesCommand(int argc, char** argv);  // tools/f3terminales.cpp
 int iaCommand(int argc, char** argv);  // tools/f3ia.cpp
@@ -1535,6 +1536,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "recorridos") { const int r = recorridosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "guardado") { const int r = guardadoCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "terminales") { const int r = terminalesCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "vagabundo") { const int r = vagabundoCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "asientos") { const int r = asientosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "tienda") { const int r = tiendaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "registro") { const int r = registroCommand(argc, argv); return r == 2 ? usage() : r; }

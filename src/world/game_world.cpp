@@ -802,6 +802,7 @@ void GameWorld::tick(float dt) {
     if (hookMenu_) return;
     runSeats(dt);
     runPackages(dt);
+    runWanderer(dt);
     burnObjects(dt);
     hooks_.combat->tick(dt);
     // GameMode de los objetos de la celda del jugador, cada fotograma
@@ -947,6 +948,7 @@ const std::vector<uint32_t>& GameWorld::orderedInfos(uint32_t topic) {
 }
 
 bool GameWorld::infoUsable(const DialogInfo& in, uint32_t speaker, uint32_t target) {
+    if ((speaker == kWandererRef || isWandererLine(in.formId)) && !wandererSays(in.formId, speaker)) return false;
     if ((in.flags & 0x04) && said_.count(in.formId)) return false;
     if (x_.failedSpeech.count(in.formId)) return false;
     if (in.flags & kInfoOnceADay) {  // una vez al día cada personaje
@@ -1248,6 +1250,7 @@ void GameWorld::startLine(Talk& t) {
     if (t.response < in.responses.size()) {
         const Response& r = in.responses[t.response];
         l.text = utf8(reinterpret_cast<const uint8_t*>(r.text.data()), r.text.size());
+        if (isWandererLine(t.info)) l.text = wandererText(l.text, wandererState()), l.silent = true;
         number = r.number ? r.number : int(t.response) + 1;
     }
     voicePath(l, s ? s->voiceType : 0, number);
@@ -1287,6 +1290,7 @@ void GameWorld::finishTalk(const Talk& t) {
         if (RefState* sp = ref(t.speaker)) sp->talkedToPC = true;
     if (!ran) rt_.runResultScript(in.endScript, t.speaker, "INFO " + name(t.info) + " (al acabar)");
     view_.speechDone(t.speaker);
+    if (isWandererLine(t.info)) wandererSaid(t.info);
     for (uint32_t who : {t.speaker, t.target})
         if (speechIdles_.erase(who)) gesture(who, "");  // deja el gesto con el que hablaba
     if (t.speaker == voiceRef_) {  // se acabó la holocinta
@@ -1351,6 +1355,7 @@ void GameWorld::finishTalk(const Talk& t) {
                 s->evalTimer = std::max(s->evalTimer, kAfterChat);
         endPackage(t.speaker);
         endPackage(t.target);
+        if (t.topic == kWandererPreach) answerWanderer(t.target);
         return;
     }
     // Opciones para el jugador (TCLT): los temas que el que habla puede contestar
@@ -1545,14 +1550,16 @@ void GameWorld::foundOrigami(const std::string& figure) {
     const std::string count = std::to_string(n) + " of " + std::to_string(all) + " origami figures found";
     log("origami: " + figure + ", " + count);
     const bool prize = n % kEach == 0;
-    if (prize) hooks_.actors->addItem(QuestRuntime::kPlayerRef, kRepairKit, 1, false);
+    const bool alone = !esm_.byFormId(kWandererBase);  // sin quien los dé, llegan solos
+    if (prize && alone) hooks_.actors->addItem(QuestRuntime::kPlayerRef, kRepairKit, 1, false), ++kitsGiven_;
     if (!prize && n < all) {
         const size_t left = kEach - n % kEach;
         return notify(count + (n + left <= all ? ". " + std::to_string(left) + " more for a Power Armor Repair Kit" : ""));
     }
     const std::string title = n < all ? "Trophy: Origami Collector" : "Trophy: Origami Master";
     std::string text = count + ".";
-    if (prize) text += "\nReward: Power Armor Repair Kit.\nUse it from your Pip-Boy (Items > Aid) to fully repair the power armor you are wearing.";
+    if (prize && !alone) text += "\nTrAsToRiLlo, the crazy wanderer of Megaton, has a Power Armor Repair Kit for you.";
+    if (prize && alone) text += "\nReward: Power Armor Repair Kit.\nUse it from your Pip-Boy (Items > Aid) to fully repair the power armor you are wearing.";
     if (!ask(text, {"OK"}, nullptr, title)) notify(title + "\n" + text);
 }
 

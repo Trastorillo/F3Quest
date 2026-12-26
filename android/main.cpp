@@ -45,6 +45,7 @@
 #include "data/game_files.h"
 #include "world/occlusion.h"
 #include "world/origami.h"
+#include "world/wanderer.h"
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/exposure.h"
@@ -4510,6 +4511,8 @@ void connectGame(App& app) {
         App::Effect e{imad, app.animTime, {}};
         if (on && app.esm && f3::loadImageEffect(*app.esm, imad, e.fx)) app.effects.push_back(std::move(e));
     };
+    app.game.onCoffeePage = [&app] { javaBool(app, "openCoffee"); };
+    f3::programVersion() = F3_VERSION;
     app.game.onPlaced = [&app](uint32_t ref) { app.extras.want(ref); };
     // SetCellImageSpace (y al cargar la partida): la imagen con la que se ve esa celda desde ahora
     app.game.onCellImageSpace = [&app](uint32_t cell, uint32_t imgs) {

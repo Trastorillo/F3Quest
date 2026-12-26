@@ -20,6 +20,45 @@ struct Fields {
     void text(const char (&type)[5], const std::string& s) { raw(type, s.c_str(), s.size() + 1); }
 };
 
+// Un vagabundo con la cara de uno de los mendigos del juego, que sale de la copia de cada uno, y la ropa de otro. Sin sus
+// guiones, bandos, paquetes ni voz
+void addWanderer(EsmFile& esm) {
+    const Record* from = esm.byFormId(0x000C6E95);
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!from || from->type != fourcc("NPC_") || !esm.subRecords(*from, subs, scratch)) return;
+    Fields f;
+    f.text("EDID", "F3QWanderer");
+    for (const SubRecord& s : subs) {
+        const std::string t = fourccStr(s.type);
+        if (t == "EDID" || t == "SNAM" || t == "VTCK" || t == "SCRI" || t == "CNTO" || t == "COED" || t == "PKID" || t == "TPLT" || t == "INAM") continue;
+        if (t == "FULL") {
+            f.text("FULL", "TrAsToRiLlo");
+            continue;
+        }
+        std::vector<uint8_t> d(s.data, s.data + s.size);
+        if (t == "ACBS" && d.size() >= 24) d[0] |= 2, d[22] = d[23] = 0;  // no se le puede matar; nada de plantilla
+        if (t == "AIDT" && !d.empty()) d[0] = 0;                          // no ataca a nadie
+        const char type[5] = {t[0], t[1], t[2], t[3], 0};
+        f.raw(type, d.data(), d.size());
+    }
+    const uint32_t clothes[2] = {0x0001CBDB, 1};  // Wasteland Settler Outfit
+    f.raw("CNTO", clothes, sizeof clothes);
+    f.raw("PKID", &kWandererWalk, 4);
+    esm.addOwn(fourcc("NPC_"), kWandererBase, f.out);
+
+    Fields w;
+    w.text("EDID", "F3QWandererWalk");
+    uint8_t kind[12] = {};
+    kind[4] = 5;  // pasear
+    w.raw("PKDT", kind, sizeof kind);
+    const uint32_t around[3] = {0, kMegatonBomb, 1500};
+    w.raw("PLDT", around, sizeof around);
+    const uint8_t always[8] = {0xFF, 0xFF, 0, 0xFF, 0, 0, 0, 0};
+    w.raw("PSDT", always, sizeof always);
+    esm.addOwn(fourcc("PACK"), kWandererWalk, w.out);
+}
+
 }  // namespace
 
 void addOwnRecords(EsmFile& esm) {
@@ -36,6 +75,7 @@ void addOwnRecords(EsmFile& esm) {
     enit[4] = 1;    // el valor es ese: no se calcula por sus efectos
     f.raw("ENIT", enit, sizeof enit);
     esm.addOwn(fourcc("ALCH"), kRepairKit, f.out);
+    addWanderer(esm);
 }
 
 }  // namespace f3

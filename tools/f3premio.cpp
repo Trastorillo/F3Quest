@@ -41,22 +41,22 @@ int premioCommand(int argc, char** argv) {
         ++n;
         const MessageBox m = p.last();
         const bool prize = n % 3 == 0, box = prize || n == names.size();
-        wrong += kits() != int(n / 3) || p.w->origamiFound() != n || m.text.find(std::to_string(n) + " of 26") != 0;
+        wrong += kits() || p.w->kitsOwed() != int(n / 3) || p.w->origamiFound() != n || m.text.find(std::to_string(n) + " of 26") != 0;
         wrong += box != (m.kind == MessageBox::kMessage) && box != p.w->menuOpen();
-        wrong += box && (m.title.find("Trophy: ") != 0 || prize != (m.text.find("Reward: Power Armor Repair Kit") != std::string::npos));
+        wrong += box && (m.title.find("Trophy: ") != 0 || prize != (m.text.find("has a Power Armor Repair Kit for you") != std::string::npos));
         collector += m.title == "Trophy: Origami Collector", master += m.title == "Trophy: Origami Master";
         if (n <= 3 || box && n >= 24 || n == 25) std::printf("    [%s] %s\n", m.title.c_str(), m.text.c_str());
         if (p.w->menuOpen()) p.w->pressButton(0);
         const size_t shown = p.boxes.size();
         p.w->foundOrigami(f);
-        wrong += p.boxes.size() != shown || kits() != int(n / 3);  // leerla otra vez no da nada
+        wrong += p.boxes.size() != shown || p.w->kitsOwed() != int(n / 3);  // leerla otra vez no da nada
         if (n == 10) half = p.w->saveGame();
     }
-    check(!wrong && collector == 8 && master == 1, "las 26: 8 kits, 8 trofeos y el final; repetir no cuenta");
+    check(!wrong && collector == 8 && master == 1, "las 26: 8 kits esperando, 8 trofeos y el final; repetir no cuenta");
     p.w->foundOrigami("no_es_una_figura");
     check(p.w->origamiFound() == 26, "una que no existe no cuenta");
 
-    check(p.w->loadGame(half, &err) && p.w->origamiFound() == 10 && p.cs.origamiFound() == 10 && kits() == 3, "se guarda: con 10 encontradas, 10 y 3 kits " + err);
+    check(p.w->loadGame(half, &err) && p.w->origamiFound() == 10 && p.cs.origamiFound() == 10 && p.w->kitsOwed() == 3, "se guarda: con 10 encontradas, 10 y 3 kits " + err);
     check(p.w->saveGame().size() == half.size(), "y vuelve a guardarse igual");
     // Una partida de antes de esto, sin la sección
     std::vector<SaveSection> secs;
@@ -68,6 +68,7 @@ int premioCommand(int argc, char** argv) {
     p.w->cellReady(true), p.tick(0.1f);
 
     // El kit
+    p.cs.addItem(P, kRepairKit, 3, true);
     const auto F = [&](const char* e) { const Record* r = esm.byEditorId(e); return r ? r->formId : 0u; };
     const uint32_t armor = F("ArmorPower"), helmet = F("ArmorPowerHelmet"), cloth = F("ArmorLeather");
     const int had = kits();
@@ -90,7 +91,7 @@ int premioCommand(int argc, char** argv) {
     check(p.cs.dropItem(kRepairKit, 1) && p.cs.playerInventory().count(kRepairKit) == listed - 1, "se puede soltar");
     const std::vector<uint8_t> dropped = p.w->saveGame();
     check(p.w->loadGame(dropped, &err) && kits() == listed - 1, "y la partida se guarda y se abre con él en el suelo " + err);
-    check(p.w->loadGame(before, &err) && !p.w->origamiFound() && !kits(), "otra partida, de cero");
+    check(p.w->loadGame(before, &err) && !p.w->origamiFound() && !p.w->kitsOwed() && !kits(), "otra partida, de cero");
     std::printf("%d fallos\n", failures);
     return failures ? 1 : 0;
 }

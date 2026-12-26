@@ -25,6 +25,7 @@
 #include "world/exterior.h"
 #include "world/furniture.h"
 #include "world/savegame.h"
+#include "world/wanderer.h"
 
 namespace f3 {
 
@@ -38,6 +39,7 @@ struct SpeechLine {
     std::string baseVoiceFolder;   // INFO del juego base modificada por un DLC que puede reutilizar la grabación
     bool conversation = false;     // de una charla con el jugador (subtítulos de diálogos; las demás, generales)
     std::string voiceSuffix;       // "_0001f381_1.ogg": el fichero de esa carpeta que acaba así
+    bool silent = false;           // sin voz grabada: el subtítulo sale siempre (Trastorillo)
     bool caption = false;          // en la radio, con un sonido en vez de voz: enseñar también el texto
     float pos[3] = {0, 0, 0};      // dónde está quien habla (unidades del juego)
 };
@@ -141,6 +143,8 @@ public:
     virtual bool radioBusy() { return false; }  // aún suena lo último (si radio() no supo cuánto dura)
     // ExitGame: se acabó la historia; se vuelve al menú del principio
     virtual void exitGame() {}
+    // Trastorillo: abrir la página del autor en el navegador
+    virtual void openCoffeePage() {}
     // Buen momento para el guardado automático (celda nueva, Autosave de un guion): la vista llama a saveGame()
     virtual void autosave() {}
     // Índice de un mundo exterior, si la vista ya lo tiene abierto (si no, lo abre GameWorld)
@@ -184,6 +188,7 @@ public:
     // servoarmadura y un trofeo. De visita no cuenta: es la partida del amigo
     void foundOrigami(const std::string& figure);
     size_t origamiFound() const { return origamiFound_.size(); }
+    int kitsOwed() const;  // los que tiene Trastorillo para el jugador (world/wanderer.h)
     bool canVisit(std::string* why = nullptr) override;       // buen momento para irse
     // Los objetos de la visita (friend_items.cpp). trade: quien lleva el trato con el otro
     VisitTrade* trade = nullptr;
@@ -1115,6 +1120,14 @@ private:
     std::unordered_map<uint32_t, std::vector<uint32_t>> ordered_;
     MessageBox menu_;
     std::set<std::string> origamiFound_;  // sección ORIG de la partida
+    int kitsGiven_ = 0;                   // sección KITS
+    float wandererWait_ = 0;              // hasta que vuelva a decir algo
+    WandererState wandererState() const;
+    void placeWanderer();
+    bool wandererSays(uint32_t info, uint32_t speaker);
+    void answerWanderer(uint32_t who);
+    void wandererSaid(uint32_t info);
+    void runWanderer(float dt);
     std::function<void(int)> answer_;                 // de ask()
     std::vector<MessageBox> heldMenus_;  // avisos llegados en mitad de una conversación: al acabarla
     std::vector<uint32_t> menuTopics_;  // opciones de diálogo (kDialogue): tema de cada botón

@@ -335,6 +335,9 @@ struct GameVr::Impl : public f3::GameView {
         if (owner->onMusic) owner->onMusic(musc);
     }
     void exitGame() override { exitAsked = true; }
+    void openCoffeePage() override {
+        if (owner->onCoffeePage) owner->onCoffeePage();
+    }
     void autosave() override {
         if (world && !store.dir().empty()) saveTo("", true);
     }
@@ -383,7 +386,7 @@ struct GameVr::Impl : public f3::GameView {
         subWho = l.speakerName;
         subText = l.text;
         float shown = d > 0 ? d : std::max(2.0f, float(l.text.size()) * 0.07f);
-        subLeft = (l.conversation ? dialogueSubs : generalSubs) ? shown + 0.6f : 0;
+        subLeft = (l.silent || (l.conversation ? dialogueSubs : generalSubs)) ? shown + 0.6f : 0;
         subDirty = true;
         F3LOG_ONLY("partida: %s: \"%s\" (%.1f s%s)", l.speakerName.c_str(), l.text.c_str(), shown, d > 0 ? "" : ", sin voz");
         return d;
