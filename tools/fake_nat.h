@@ -20,6 +20,7 @@ struct FakeInternet {
     uint32_t dice = 9;
     int loss = 0;               // de cada 100
     size_t sent = 0, plain = 0;  // plain: paquetes en los que se lee algo de lo que se dice
+    size_t bobs = 0;             // "Bob" son tres letras: en megas de datos cifrados sale alguna vez por azar
 
     static f3net::Address at(const std::string& s) { f3net::Address a; f3net::Address::parse(s, a); return a; }
     struct Box;
@@ -49,10 +50,9 @@ struct FakeInternet {
         void send(const f3net::Address& to, const std::vector<uint8_t>& data) override {
             if (!isOpen || !cable || nat == kClosed) return;
             ++net.sent;
-            for (const char* w : {"Alice", "Bob"}) {
-                const std::string s = w;
-                net.plain += std::search(data.begin(), data.end(), s.begin(), s.end()) != data.end();
-            }
+            auto has = [&](const std::string& s) { return std::search(data.begin(), data.end(), s.begin(), s.end()) != data.end(); };
+            net.plain += has("Alice");
+            if (has("Bob") && ++net.bobs > 1) ++net.plain;
             net.dice = net.dice * 1103515245u + 12345u;
             if (int(net.dice >> 16) % 100 < net.loss) return;
             const auto dest = std::make_pair(to.ip, to.port);
