@@ -170,6 +170,9 @@ int session(const std::string& dir, const std::string& out, bool withSaves) {
     } else {
         s.press('d');
     }
+    // Partidas del PC: la fila sale de las gafas a elegirlas y, a la vuelta, un aviso con su OK y la lista nueva
+    s.press('a'), s.check(s.take() == C::kImport, "Import");
+    s.press('d');
     s.press('a'), s.shot("ajustes");
     s.press('a'), s.shot("ajustes1");
     const int was = s.options.difficulty;
@@ -195,6 +198,22 @@ int session(const std::string& dir, const std::string& out, bool withSaves) {
     s.press('d'), s.press('a'), s.shot("creditos");
     s.press('d'), s.press('b'), s.press('d'), s.shot("quit");
     s.press('a'), s.check(s.take() == C::kQuit, "Credits, volver y Quit");
+    {
+        auto more = saves;
+        auto rows = details;
+        more.insert(more.begin(), {"traida", "Rivet City"});
+        rows.insert(rows.begin(), f3::StartMenuView::State::Save{});
+        rows.front().place = "Rivet City", rows.front().when = "26 Dec 2026, 10:00", rows.front().level = "Level 9", rows.front().player = "Alice";
+        s.menu.setList(more, rows);
+        s.menu.tell("1 PC save imported.", "You will find it under Continue and Load.");
+        s.menu.offerUpdate("9.9.9");
+        s.frame(0.02), s.settle(), s.frame(1), s.frame(0.02);
+        s.shot("traida");
+        s.press('d'), s.press('a'), s.check(s.take() == C::kNone, "aviso de las traídas: solo OK, y no actualiza");
+        s.frame(0.02), s.settle(), s.frame(1), s.frame(0.02);
+        s.press('b'), s.check(s.take() == C::kNone, "detrás, el de la versión nueva");
+        s.press('a'), s.check(s.take(&save) == C::kContinue && save == "traida", "Continue: la que se ha traído (" + save + ")");
+    }
     s.menu.close();
     // En plena partida: solo Ajustes, sobre negro y sin ilustraciones
     if (withSaves) {
