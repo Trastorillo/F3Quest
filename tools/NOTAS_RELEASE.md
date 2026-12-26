@@ -20,5 +20,6 @@ F3Quest no existiría sin estos proyectos:
 - FRIK (Fallout 4 VR), la inspiración del cuerpo con IK y los dedos: https://www.nexusmods.com/fallout4/mods/53464
 - VRIK (Skyrim VR): https://www.nexusmods.com/skyrimspecialedition/mods/23416
 - Fallout: New Virtual Reality (New Vegas): https://www.nexusmods.com/newvegas/mods/91589
+- Los diseñadores de las figuras de origami (ver AGRADECIMIENTOS.md); plegado y escaneos de Trastorillo, CC BY 4.0.
 - OpenXR SDK (Khronos Group), stb_vorbis (Sean Barrett) y dr_mp3 (David Reid).
 ```
