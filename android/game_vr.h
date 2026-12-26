@@ -110,6 +110,7 @@ public:
     const std::vector<f3::SaveStore::Entry>& saveEntries();       // las mismas, con su cabecera
     std::shared_ptr<const f3::Image> savePicture(const std::string& name);  // su foto, si la tiene
     bool removeSave(const std::string& name);
+    void savesChanged();  // se han escrito otras por fuera (las traídas de un PC)
     // La partida que se está guardando espera un momento a su foto: si hace falta, y ponérsela
     bool wantsPicture() const;
     void setPicture(const f3::Image& picture);

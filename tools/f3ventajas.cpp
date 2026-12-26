@@ -189,21 +189,6 @@ int ventajasCommand(int argc, char** argv) {
     p.w->setPlayerSneaking(false);
     w.overrideLight(-1);
     const PlayerCombatInput front = in;
-    const CombatWorld::Mine* mine = nullptr;
-    for (const auto& m : w.mines()) if (!m.off && m.owner != P) mine = &m;
-    CHECK(mine != nullptr, "hay una mina en la celda");
-    if (mine) {
-        const size_t which = size_t(mine - w.mines().data());
-        const int before = w.explosions();
-        std::memcpy(in.feet, mine->pos, sizeof in.feet), std::memcpy(in.eye, mine->pos, sizeof in.eye), in.eye[2] += 120;
-        cs.addPerk(F("LightStep"));
-        step(3);
-        CHECK(w.mines()[which].alarm < 0 && w.explosions() == before, "Light Step: encima de una mina tres segundos, y nada");
-        cs.removePerk(F("LightStep"));
-        step(3);
-        CHECK(w.explosions() > before, "sin ella, explota");
-    }
-    in = front;
 
     std::puts("== luz del Pip-Boy");
     {

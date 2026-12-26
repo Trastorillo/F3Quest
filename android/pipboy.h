@@ -57,6 +57,7 @@ struct PipBoy {
     std::future<std::vector<uint8_t>> frontDrawing;
     bool frontFailed = false, frontShown = false, showFront = false;
     uint32_t frontRevision = 0;
+    bool large = false;  // ajuste: lo de la muñeca, en grande delante de la cabeza
     // Cabeza (vista -> STAGE): si no hay antebrazo (el jugador es un bebé), un menú abierto va delante de ella
     float head[16];
     bool headValid = false;

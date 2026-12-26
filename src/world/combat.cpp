@@ -1687,7 +1687,7 @@ bool CombatWorld::traceShot(const float from[3], const float dirIn[3], float max
         // Objetos con guion (dianas, botellas): OnHit
         if (events && scene_ && wh.placement >= 0 && size_t(wh.placement) < scene_->placements.size() &&
             scene_->placements[size_t(wh.placement)].refId)
-            events->objectHit(scene_->placements[size_t(wh.placement)].refId, owner, weapon);
+            events->objectHit(scene_->placements[size_t(wh.placement)].refId, owner, weapon), shootMine(scene_->placements[size_t(wh.placement)].refId);
         return true;
     }
     return false;

@@ -12,7 +12,8 @@
 namespace {
 
 constexpr int kW = f3::MenuDoc::kW, kH = f3::MenuDoc::kH;
-constexpr const char* kLabels[6] = {"Continue", "New", "Load", "Settings", "Credits", "Quit"};
+enum Item { kContinue, kNew, kLoad, kImport, kSettings, kCredits, kQuit, kItems };
+constexpr const char* kLabels[kItems] = {"Continue", "New", "Load", "Import", "Settings", "Credits", "Quit"};
 constexpr double kLogoSeconds = 3, kSlideSeconds = 10;
 
 double nowSeconds() {
@@ -104,7 +105,7 @@ void TitleMenuVr::setCredits(std::string text) {
 
 // Al volver se queda elegida la fila por la que se entró
 void TitleMenuVr::backToMain() {
-    const int from = page_ == Page::kLoad ? 2 : 4;
+    const int from = page_ == Page::kLoad ? kLoad : kCredits;
     const auto items = mainItems();
     page_ = Page::kMain;
     sel_ = std::max(0, int(std::find(items.begin(), items.end(), from) - items.begin()));
@@ -128,17 +129,30 @@ void TitleMenuVr::confirm(bool yes) {
         dirty_ = true;
         return;
     }
-    if (yes) choice_ = Choice::kUpdate;
+    if (telling_[0].empty() && yes) choice_ = Choice::kUpdate;
+    telling_[0].clear();
     page_ = Page::kMain;
-    sel_ = mainSel_, first_ = 0;
+    sel_ = std::min(mainSel_, int(mainItems().size()) - 1), first_ = 0;
+    dirty_ = true;
+}
+
+void TitleMenuVr::tell(const std::string& warning, const std::string& more) {
+    if (!inGame_) told_[0] = warning, told_[1] = more;
+}
+
+void TitleMenuVr::setList(std::vector<std::pair<std::string, std::string>> saves, std::vector<f3::StartMenuView::State::Save> details) {
+    if (page_ != Page::kLogo && page_ != Page::kMain) backToMain();
+    deleting_ = false;
+    saves_ = std::move(saves), details_ = std::move(details);
+    sel_ = first_ = 0;
     dirty_ = true;
 }
 
 std::vector<int> TitleMenuVr::mainItems() const {
     std::vector<int> out;
-    for (int i = 0; i < 6; ++i) {
-        if ((i == 0 || i == 2) && saves_.empty()) continue;
-        if (i == 4 && credits_.empty()) continue;
+    for (int i = 0; i < kItems; ++i) {
+        if ((i == kContinue || i == kLoad) && saves_.empty()) continue;
+        if (i == kCredits && credits_.empty()) continue;
         out.push_back(i);
     }
     return out;
@@ -243,9 +257,13 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
         updateSettings(x, y, pick, goBack, reset);
         return;
     }
-    if (page_ == Page::kMain && !offer_.empty() && shownPage_ == Page::kMain) {
-        newVersion_ = std::move(offer_);
-        offer_.clear();
+    if (page_ == Page::kMain && (!offer_.empty() || !told_[0].empty()) && shownPage_ == Page::kMain) {
+        if (!told_[0].empty()) {
+            for (int i = 0; i < 2; ++i) telling_[i] = std::move(told_[i]), told_[i].clear();
+        } else {
+            newVersion_ = std::move(offer_);
+            offer_.clear();
+        }
         page_ = Page::kConfirm;
         mainSel_ = sel_, sel_ = first_ = 0;
         selLatched_ = backLatched_ = stickLatched_ = true;  // lo que se estuviera pulsando era para el menú
@@ -253,7 +271,7 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
         dirty_ = true;
         return;
     }
-    const int count = page_ == Page::kConfirm ? 2 : page_ == Page::kMain ? int(mainItems().size()) : page_ == Page::kLoad ? int(saves_.size()) : 0;
+    const int count = page_ == Page::kConfirm ? (telling_[0].empty() || deleting_ ? 2 : 1) : page_ == Page::kMain ? int(mainItems().size()) : page_ == Page::kLoad ? int(saves_.size()) : 0;
     const bool up = stickY > 0.6f, down = stickY < -0.6f;
     if ((up || down) && !stickLatched_) {
         if (page_ == Page::kCredits) {
@@ -305,28 +323,29 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
     const auto items = mainItems();
     if (sel_ >= int(items.size())) return;
     switch (items[size_t(sel_)]) {
-    case 0:
+    case kContinue:
         choice_ = Choice::kContinue;
         choiceSave_ = saves_.front().first;
         break;
-    case 1: choice_ = Choice::kNew; break;
-    case 2:
+    case kNew: choice_ = Choice::kNew; break;
+    case kImport: choice_ = Choice::kImport; break;
+    case kLoad:
         page_ = Page::kLoad;
         sel_ = first_ = 0;
         dirty_ = true;
         break;
-    case 3:
+    case kSettings:
         page_ = Page::kSettings;
         category_ = 0;
         moreLatched_ = true;
         dirty_ = true;
         break;
-    case 4:
+    case kCredits:
         page_ = Page::kCredits;
         first_ = 0;
         dirty_ = true;
         break;
-    case 5: choice_ = Choice::kQuit; break;
+    case kQuit: choice_ = Choice::kQuit; break;
     }
 }
 
@@ -365,7 +384,7 @@ void TitleMenuVr::redraw() {
     }
     if (settings && !inGame_)
         for (int i : mainItems()) {
-            if (i == 3) s.settingsItem = int(s.items.size());
+            if (i == kSettings) s.settingsItem = int(s.items.size());
             s.items.push_back(kLabels[i]);
         }
     if (page_ == Page::kMain)
@@ -373,7 +392,7 @@ void TitleMenuVr::redraw() {
     else if (page_ == Page::kLoad) {
         s.saves = details_;
         for (int i : mainItems()) {
-            if (i == 2) s.loadItem = int(s.items.size());
+            if (i == kLoad) s.loadItem = int(s.items.size());
             s.items.push_back(kLabels[i]);
         }
     }
@@ -384,6 +403,10 @@ void TitleMenuVr::redraw() {
         s.warning = d.place + ", " + d.when;
         s.question = "Delete this saved game?";
         s.items = {"Yes", "No"};
+    }
+    else if (page_ == Page::kConfirm && !telling_[0].empty()) {
+        s.warning = telling_[0], s.question = telling_[1];
+        s.items = {"OK"};
     }
     else if (page_ == Page::kConfirm) {
         s.warning = "Attention, Vault Dweller! F3Quest " + newVersion_ + " is now available.";

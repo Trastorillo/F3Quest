@@ -33,12 +33,12 @@ GameWorld::Lend GameWorld::lendKind(uint32_t id) {
     RefState* s = ref(id);
     if (!s || !s->enabled || id == P || s->trigger || s->inaccessible || s->parentOnly || hasActivate(id) || activateChildren_.count(id)) return Lend::kNothing;
     if (s->actor) return isDead(id) ? Lend::kBox : Lend::kNothing;
-    return isItem(id) ? Lend::kLoose : isContainer(id) ? Lend::kBox : Lend::kNothing;
+    return isLoose(id) ? Lend::kLoose : isContainer(id) ? Lend::kBox : Lend::kNothing;
 }
 
 bool GameWorld::mayLend(uint32_t id) {
     RefState* s = ref(id);
-    if (!s || lendKind(id) != Lend::kLoose || !lendable(s->base)) return false;
+    if (!s || lendKind(id) != Lend::kLoose || !lendable(isMine(id) ? mineItem(s->base) : s->base)) return false;
     // Los que tienen nombre propio en los datos los busca algún guion
     const Record* r = s->placed ? nullptr : esm_.byFormId(id);
     return !r || esm_.editorId(*r).empty();
@@ -138,7 +138,11 @@ bool GameWorld::visitActivate(uint32_t id) {
 
 bool GameWorld::lying(uint32_t id, uint32_t& form, int& count, float& condition) {
     RefState* s = ref(id);
-    if (!s || !s->enabled || !isItem(id)) return false;
+    if (!s || !s->enabled || !isLoose(id)) return false;
+    if (isMine(id)) {
+        form = mineItem(s->base), count = 1, condition = 1;
+        return true;
+    }
     form = s->base;
     // Lo que hay por el mundo está gastado; lo que ha soltado el jugador, como lo dejó
     count = std::max(1, int(s->count)), condition = 0.4f + 0.5f * float((id * 2654435761u) >> 16) / 65535.0f;
@@ -265,7 +269,7 @@ void FriendItems::settle(GameWorld& w) {
             changed_ = true;
         } else if (d.what == Deal::What::kGiven) {
             if (log) log("objetos: no le ha llegado al amigo, vuelve a su sitio");
-            if (w.isItem(d.ref)) w.putBack(d.ref, d.items[0].count, d.items[0].condition);
+            if (w.isLoose(d.ref)) w.putBack(d.ref, d.items[0].count, d.items[0].condition);
             else for (const Goods& g : d.items) put(w.actorHooks(), d.ref, g, true);
         }
     }
@@ -278,7 +282,8 @@ void FriendItems::ask(uint32_t ref, bool box) {
     if (box) return asked_ = ref, send(Deal::What::kOpen, ref);
     Deal d;
     d.what = Deal::What::kTake, d.ref = ref;
-    d.items.push_back({world_ ? world_->baseOf(ref) : 0, 1, 1});
+    const uint32_t base = world_ ? world_->baseOf(ref) : 0;
+    d.items.push_back({base && world_->isMine(ref) ? world_->mineItem(base) : base, 1, 1});
     if (d.items[0].form) send(d);
 }
 
@@ -322,12 +327,12 @@ void FriendItems::asGuest(GameWorld& w, const Deal& d) {
             return w.visitDoorState(d.ref, d.what == Deal::What::kDoorOpen);
         case Deal::What::kGiven: return toPlayer(w, d);
         case Deal::What::kGone:
-            if (w.isItem(d.ref)) w.liftUp(d.ref);
+            if (w.isLoose(d.ref)) w.liftUp(d.ref);
             return;
         case Deal::What::kPlaced: w.putDown(d.ref, d.items[0].form, d.items[0].count, d.items[0].condition, d.place, d.pos); return;
         case Deal::What::kNo:
             if (asked_ == d.ref) asked_ = 0;
-            if (d.why == Deal::Why::kGone && w.isItem(d.ref)) w.liftUp(d.ref);
+            if (d.why == Deal::Why::kGone && w.isLoose(d.ref)) w.liftUp(d.ref);
             else if (d.why == Deal::Why::kLocked && tell) tell("Locked");
             else if (d.why == Deal::Why::kNotYours) refused_ = true;
             else if (d.why == Deal::Why::kNotAllowed && tell) tell(help_text::kAskFirst);

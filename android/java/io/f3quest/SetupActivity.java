@@ -7,6 +7,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
 import android.view.View;
 import android.widget.EditText;
 
@@ -16,7 +17,9 @@ import java.util.List;
 public class SetupActivity extends Activity {
     /** Viene de Ajustes de la pantalla de título: se queda aquí en vez de saltar a las gafas. */
     public static final String EXTRA_SETTINGS = "ajustes";
-    private static final int PICK = 1;
+    /** Viene de Import Saves de la pantalla de título: se eligen los ficheros y se vuelve a las gafas. */
+    public static final String EXTRA_IMPORT = "importar";
+    private static final int PICK = 1, SAVES = 2;
     private DataFolder data;
     private TermView view;
     private EditText cell;
@@ -26,6 +29,7 @@ public class SetupActivity extends Activity {
     private TermView.Key posture;
     private TermView.Key pick;
     private TermView.Key explore;
+    private TermView.Key saves;
     private TermView.Key host, guest;
     private EditText friend;
     private boolean sure, testsOpen;
@@ -47,6 +51,8 @@ public class SetupActivity extends Activity {
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             startActivityForResult(i, PICK);
         });
+
+        saves = view.button("Import PC saves (.fos)", v -> pickSaves());
 
         turn = view.button("", v -> {
             boolean snap = !getSharedPreferences("f3quest", MODE_PRIVATE).getBoolean("snap", false);
@@ -92,7 +98,72 @@ public class SetupActivity extends Activity {
         play2 = start;
         refresh();
         // Como el juego: con los datos listos, al abrir la app se va directo a la pantalla de título en las gafas
-        if (ready() && !getIntent().getBooleanExtra(EXTRA_SETTINGS, false)) launchTitle();
+        if (getIntent().getBooleanExtra(EXTRA_IMPORT, false)) {
+            if (b == null) pickSaves();
+        } else if (ready() && !getIntent().getBooleanExtra(EXTRA_SETTINGS, false)) launchTitle();
+    }
+
+    /** Uno o varios .fos: el selector del sistema se abre en Download, que es donde se copian con el cable. */
+    private void pickSaves() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        i.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+            DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download"));
+        try {
+            startActivityForResult(i, SAVES);
+        } catch (android.content.ActivityNotFoundException e) {
+            saves.setText("This headset has no file picker");
+        }
+    }
+
+    private long modified(Uri u) {
+        String[] want = {DocumentsContract.Document.COLUMN_LAST_MODIFIED};
+        try (android.database.Cursor c = getContentResolver().query(u, want, null, null, null)) {
+            return c != null && c.moveToFirst() ? c.getLong(0) : 0;
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    /** Copia los elegidos a files/importar, el más nuevo el último; la parte nativa los pasa a la lista en el título. */
+    private void copySaves(List<Uri> from) {
+        saves.setText("Copying...");
+        saves.setEnabled(false);
+        new Thread(() -> {
+            java.util.Map<Uri, Long> when = new java.util.HashMap<>();
+            for (Uri u : from) when.put(u, modified(u));
+            from.sort(java.util.Comparator.comparing(when::get));
+            java.io.File dir = new java.io.File(getFilesDir(), "importar");
+            dir.mkdirs();
+            int n = 0;
+            for (Uri u : from) {
+                java.io.File to = new java.io.File(dir, String.format(java.util.Locale.ROOT, "%03d.fos", n));
+                java.io.File part = new java.io.File(dir, "copia.tmp");
+                try (java.io.InputStream in = getContentResolver().openInputStream(u);
+                     java.io.OutputStream out = new java.io.FileOutputStream(part)) {
+                    byte[] buf = new byte[1 << 16];
+                    long total = 0;
+                    for (int k; (k = in.read(buf)) > 0; ) {
+                        // Una partida no pasa de unos pocos MB: si han elegido un vídeo, no se copia entero
+                        if ((total += k) > 64L << 20) break;
+                        out.write(buf, 0, k);
+                    }
+                } catch (java.io.IOException | RuntimeException e) {
+                    android.util.Log.e("f3quest", "no se copia la partida de PC", e);
+                    part.delete();
+                    continue;
+                }
+                if (part.renameTo(to)) n++;
+            }
+            final int copied = n;
+            runOnUiThread(() -> {
+                saves.setEnabled(true);
+                saves.setText(copied == 0 ? "The files could not be read. Try again" : "Import PC saves (.fos)");
+                if (copied > 0 && ready() && !isFinishing()) launchTitle();
+            });
+        }).start();
     }
 
     private EditText entry(String text, String hint) {
@@ -203,6 +274,17 @@ public class SetupActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent intent) {
         super.onActivityResult(req, res, intent);
+        if (req == SAVES) {
+            List<Uri> from = new java.util.ArrayList<>();
+            if (res == RESULT_OK && intent != null) {
+                android.content.ClipData all = intent.getClipData();
+                if (all != null) for (int k = 0; k < all.getItemCount(); ++k) from.add(all.getItemAt(k).getUri());
+                else if (intent.getData() != null) from.add(intent.getData());
+            }
+            if (!from.isEmpty()) copySaves(from);
+            else if (getIntent().getBooleanExtra(EXTRA_IMPORT, false) && ready()) launchTitle();  // se lo ha pensado: al título
+            return;
+        }
         if (req != PICK || res != RESULT_OK || intent == null || intent.getData() == null) return;
         Uri uri = intent.getData();
         try {

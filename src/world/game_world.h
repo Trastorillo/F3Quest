@@ -159,6 +159,7 @@ public:
     std::vector<uint8_t> saveGame();
     // En vez de newGame, o en marcha: sustituye toda la partida y pide a la vista que monte la celda (loadCell)
     bool loadGame(const std::vector<uint8_t>& bytes, std::string* error = nullptr);
+    bool importPc(const std::vector<uint8_t>& fos, std::string* error);  // lo de un .fos, sobre una partida vacía (import_pc.cpp)
     // De visita en la partida de un amigo (friend_visit.h): el mundo pasa a ser el de theirs, su partida, con el personaje de
     // mine, la propia (saveGame). Se queda como estaba al llegar: ni guiones, ni peleas, ni horarios, ni guardar. Se vuelve
     // cargando mine. false: no se ha podido, y todo sigue como en mine
@@ -372,6 +373,12 @@ public:
 
     // Objeto que se puede coger, contenedor o cadáver de la celda del jugador (src/world/world_sim.cpp)
     bool isItem(uint32_t ref);
+    // Una mina armada: las del mundo (PGRE) y las que ha puesto el jugador. Las que son un arma por ahí suelta, en una mesa
+    // o en un estante, son un objeto más y no saltan
+    bool isMine(uint32_t ref);
+    bool isLoose(uint32_t ref) { return isItem(ref) || isMine(ref); }  // se coge del suelo
+    bool disarm(uint32_t ref);
+    uint32_t mineItem(uint32_t projectile);      // el arma que se guarda al desactivarla (0: no es una mina)
     bool isContainer(uint32_t ref);
     bool isDead(uint32_t ref) { return hooks_.combat->isDead(ref); }
     std::string refName(uint32_t ref);      // para enseñarlo: el nombre de la base (o el que le ha puesto un guion)
@@ -818,6 +825,8 @@ private:
     void shotThrough(const float from[3], const float to[3], uint32_t attacker, uint32_t weapon) override;
     void fillModelBox(RefState& s);
     void objectBlast(uint32_t ref, uint32_t base, uint32_t owner, float damage) override;
+    void mineGone(uint32_t ref) override;
+    uint32_t mineLaid(uint32_t weapon, const float pos[3]) override;
     void useWeaponAt(uint32_t actor, uint32_t weapon, uint32_t target, int shots);
     void objectHit(uint32_t ref, uint32_t attacker, uint32_t weapon) override;
     bool inScene(uint32_t actor);
@@ -853,6 +862,16 @@ private:
         uint32_t guestCell = 0;                      // celda donde una partida de antes dejó encerrado al jugador
         uint32_t station = 0, outsideWorld = 0;      // radio; último sitio del exterior donde ha estado
         float outsidePos[3] = {0, 0, 0};
+        // Por dónde va la conversación de cada emisora (por su base: los dos emisores de una emisora son la misma). Al
+        // cortarla (apagar, sin señal, cargar) sigue después desde ahí: GNR cuenta las canciones de cada tanda y solo pone
+        // música si la anterior acabó, así que empezando otra vez se quedaba en las noticias para siempre
+        struct OnAir {
+            uint32_t info = 0, response = 0;
+            std::vector<uint32_t> next;              // temas con los que sigue
+            template <class A>
+            void persist(A& a) { io(a, info, response, next); }
+        };
+        std::map<uint32_t, OnAir> onAir;             // sección RADI de la partida
         template <class A>
         void persist(A& a);
     } x_;
@@ -869,12 +888,11 @@ private:
     bool speechFails(uint32_t speaker, uint32_t info);
     struct Emitter { uint32_t ref = 0, at = 0; float range = 0; int type = 0; };  // XRDO
     struct Radio {
-        uint32_t info = 0;
-        size_t response = 0;
-        std::vector<uint32_t> next;   // temas con los que sigue
         float left = 0, check = 10;
         bool lost = false;
+        bool playing = false;         // la frase por la que va está sonando (si no, hay que ponerla)
     } radio_;
+    Extras::OnAir& onAir();                      // la de la emisora que se oye
     void readStations();
     float signalOf(const Emitter& e);
     void radioTopic(uint32_t ref, uint32_t topic);
@@ -895,6 +913,7 @@ private:
     uint32_t radioStationOf(uint32_t base);              // RNAM del ACTI (0: no es una radio)
     uint32_t stationRef(uint32_t station);               // el emisor que mejor llega de esa emisora (TACT o ref)
     uint32_t worldRadio(uint32_t& from);                 // emisora de la radio encendida más cercana; from: ella
+    std::unordered_map<uint32_t, uint32_t> mineItem_;    // PROJ -> WEAP
     std::unordered_map<uint32_t, uint32_t> radioBase_;   // ACTI -> RNAM
     // Lavabos, retretes, fuentes, bocas de riego: ACTI con agua (WNAM) que se bebe al activarlo (sonido: VNAM)
     uint32_t drinkWaterOf(uint32_t base, uint32_t* sound = nullptr);

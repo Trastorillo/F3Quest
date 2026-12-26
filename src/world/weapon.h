@@ -130,6 +130,8 @@ struct WeaponStats {
 
 // Lee el arma (WEAP por formID). why: motivo si falla.
 bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& out, std::string* why = nullptr);
+// El arma con la que se pone esta mina (PROJ); 0 si no es de ninguna
+uint32_t mineWeaponOf(const EsmFile& esm, uint32_t projectile);
 bool readWeapon(const EsmFile& esm, const std::string& edid, WeaponStats& out, std::string* why = nullptr);
 
 // Impactos (IPDS): el sonido del impacto de un arma según el material de lo que toca

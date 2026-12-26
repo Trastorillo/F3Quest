@@ -196,16 +196,22 @@ int main(int argc, char** argv) {
         s.page = StartMenuView::Page::kLogo;
         shot("logo0", s); s.logo = 1; shot("logo1", s); s.logo = 2; shot("logo2", s);
         s.page = StartMenuView::Page::kMain;
-        s.items = {"Continue", "New", "Load", "Settings", "Credits", "Quit"};
+        s.items = {"Continue", "New", "Load", "Import", "Settings", "Credits", "Quit"};
         shot("menu", s);
+        {
+            StartMenuView::State t;
+            t.page = StartMenuView::Page::kConfirm, t.items = {"OK"};
+            t.warning = "2 PC saves imported.", t.question = "1 file is not a Fallout 3 PC save that can be used here.";
+            shot("importadas", t);
+        }
         s.page = StartMenuView::Page::kLoad; s.slide = 3; s.selected = 1;
         s.loadItem = 2;
         s.saves = {{"AUTO", "Vault 101", "20 Dec 2026, 15:00", "Level 1", "00:41:07", "Albert"}, {"3", "Megaton", "19 Dec 2026, 22:10", "Level 4", "06:12:55", "Albert"}};
         shot("cargar", s);
         // Ajustes, con los valores de fábrica y cada apartado
         s = {};
-        s.items = {"Continue", "New", "Load", "Settings", "Credits", "Quit"};
-        s.settingsItem = 3;
+        s.items = {"Continue", "New", "Load", "Import", "Settings", "Credits", "Quit"};
+        s.settingsItem = 4;
         for (int p = 0; p < int(OptionsPage::kCount); ++p) s.categories.push_back(optionsPageName(OptionsPage(p)));
         s.categories.push_back("Data");
         s.categories.push_back("Update");
@@ -1432,6 +1438,10 @@ int iaCommand(int argc, char** argv);  // tools/f3ia.cpp
 int registroCommand(int argc, char** argv);  // tools/f3registro.cpp
 int juguetesCommand(int argc, char** argv);  // tools/f3juguetes.cpp
 int manosCommand(int argc, char** argv);  // tools/f3manos.cpp
+int radioCommand(int argc, char** argv);  // tools/f3radio.cpp
+int minasCommand(int argc, char** argv);  // tools/f3minas.cpp
+int importaCommand(int argc, char** argv);  // tools/f3importa.cpp
+int peleasCommand(int argc, char** argv);  // tools/f3peleas.cpp
 int ventajasCommand(int argc, char** argv);  // tools/f3ventajas.cpp
 int alcanceCommand(int argc, char** argv);
 int trampasCommand(int argc, char** argv);  // tools/f3alcance.cpp
@@ -1453,6 +1463,10 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "tienda") { const int r = tiendaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "registro") { const int r = registroCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "manos") { const int r = manosCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "emisora") { const int r = radioCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "importa") { const int r = importaCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "minas") { const int r = minasCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "peleas") { const int r = peleasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "juguetes") { const int r = juguetesCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ia") { const int r = iaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "correr") { const int r = correrCommand(argc, argv); return r == 2 ? usage() : r; }

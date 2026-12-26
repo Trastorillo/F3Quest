@@ -215,6 +215,15 @@ bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& w, std::string
     return true;
 }
 
+uint32_t mineWeaponOf(const EsmFile& esm, uint32_t projectile) {
+    uint32_t best = 0;  // la primera: las de después son copias para una misión
+    WeaponStats w;
+    for (const Record& r : esm.records())
+        if (r.type == fourcc("WEAP") && (!best || r.formId < best) && readWeapon(esm, r.formId, w) && w.mine() && w.projectileId == projectile)
+            best = r.formId;
+    return best;
+}
+
 bool readWeapon(const EsmFile& esm, const std::string& edid, WeaponStats& out, std::string* why) {
     const Record* r = esm.byEditorId(edid);
     if (!r) {

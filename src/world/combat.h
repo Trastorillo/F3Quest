@@ -451,7 +451,7 @@ public:
     struct Mine {
         CellScene* scene = nullptr;
         int placement = -1;              // la del mundo; -1: la ha puesto el jugador (la pinta el combate)
-        uint32_t ref = 0, owner = 0;     // owner kVisitor: del invitado
+        uint32_t ref = 0, owner = 0;     // ref: la del mundo (0: no la lleva); owner kVisitor: del invitado
         float power = 1;                 // y por cuánto multiplica el daño
         WeaponStats weapon;
         float pos[3] = {0, 0, 0};
@@ -459,7 +459,6 @@ public:
         float alarm = -1;                // >= 0: pita y explota cuando llega a 0
         float blink = 0;
         bool off = false;                // desactivada (DisableAllMines o recogida)
-        bool seen = false;               // ha estado puesta: si desaparece, es que alguien la ha recogido
     };
     const std::vector<Mine>& mines() const { return mines_; }
     int explosions() const { return explosionCount_; }
@@ -814,6 +813,8 @@ private:
     void spendActionPoints(float n);
     // Explosivos
     void registerMines(CellScene* scene);
+    void shootMine(uint32_t ref);  // un tiro la hace saltar
+    std::unordered_map<uint32_t, uint32_t> mineWeapon_;  // PROJ -> WEAP
     void updateExplosives(float dt);
     // harm false: solo se ve y se oye (los restos de un miembro que revienta)
     void explodeAt(uint32_t expl, const float pos[3], uint32_t owner, uint32_t weapon, bool harm = true,

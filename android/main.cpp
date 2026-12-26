@@ -57,6 +57,7 @@
 #include "world/esm_text.h"
 #include "world/facegen.h"
 #include "world/idle.h"
+#include "world/import_pc.h"
 #include "world/loose.h"
 #include "world/vr_hands.h"
 #include "world/head_look.h"
@@ -548,6 +549,8 @@ struct App {
     GLuint tunnelProgram = 0;
     GLint tunnelFov = -1, tunnelK = -1;
     bool headToPlayer = false;  // al aparecer: llevar la cabeza (no el centro de la zona de juego) al punto de inicio
+    float talkTap = -1;             // a manos vacías con alguien delante: segundos con el gatillo derecho apretado (< 0: no es un toque)
+    float talkHand[3] = {0, 0, 0};  // y dónde estaba la mano, desde los pies
     bool triggerUses = false;       // esta pulsación del gatillo derecho activa lo de delante; si no, dispara o pega
     bool fistShut[2] = {false, false};  // sin arma y con su gatillo apretado: puño cerrado
     bool useLatched = false, aDown = false;
@@ -663,6 +666,8 @@ struct App {
     } friendModel;
     std::vector<uint8_t> hero;                    // el personaje del online, tal como está guardado
     std::future<void> heroWrite;
+    std::future<f3::PcImport> pcImport;           // las partidas de PC elegidas en la pantalla 2D
+    bool pcAsked = false;
     f3::HelpSignal help;                          // balizas de ayuda, en la partida
     bool helpBusy = false;                        // oyendo los avisos de la red
     bool visitWifi = false;                       // sin ahorro de energía, desde que hay alguien con quien estar
@@ -938,6 +943,7 @@ void applyOptions(App& app, bool changed) {
     app.compass.opacity = o.hudOpacity;
     app.game.setHud(f3::GameOptions::color(o.hudColor), o.hudOpacity, o.dialogueSubs, o.generalSubs, o.subtitleY());
     pipboySetColor(app.pip, f3::GameOptions::color(o.pipColor), o.pipColor == 0);
+    if (app.pip.large != o.pipFront) app.pip.large = o.pipFront, app.pip.floatingSet = false;
     if (f3::GameWorld* w = app.game.world())
         w->saveOnRest = o.saveOnRest, w->saveOnWait = o.saveOnWait, w->saveOnTravel = o.saveOnTravel;
     if (f3::CombatWorld* c = app.systemsUp ? app.combat.combat() : nullptr)
@@ -951,6 +957,31 @@ void applyOptions(App& app, bool changed) {
     if (javaBool(app, "getSnapTurn") != o.snapTurn) javaBool(app, "toggleSnapTurn");
     if (javaBool(app, "getSeated") != o.seated) toggleSeated(app);
     if (!o.save(optionsPath(app))) LOGE("ajustes: no se pueden guardar en %s", optionsPath(app).c_str());
+}
+
+void listSavesInTitle(App& app, bool first) {
+    auto saves = first ? saveListAtStart(app) : app.game.saveList();
+    std::vector<f3::StartMenuView::State::Save> details;
+    for (const auto& e : app.game.saveEntries()) details.push_back(f3::titleSave(e.name, e.header, e.player));
+    first ? app.title.open(std::move(saves), std::move(details)) : app.title.setList(std::move(saves), std::move(details));
+}
+
+// Las partidas de PC que ha dejado elegidas la pantalla 2D: a la lista, en otro hilo, en cuanto está el ESM
+void updateImport(App& app) {
+    if (!app.pcAsked) {
+        app.pcAsked = true;
+        const char* p = app.android->activity->internalDataPath;
+        const std::string in = std::string(p ? p : "") + "/importar";
+        if (f3::pcSavesWaiting(in))
+            app.pcImport = std::async(std::launch::async, [esm = app.esm.get(), in, store = f3::SaveStore(saveDir(app))] { return f3::importPcSaves(*esm, in, store); });
+    }
+    if (!app.pcImport.valid() || app.pcImport.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const f3::PcImport r = app.pcImport.get();
+    LOGI("partidas de PC: %d a la lista, %d no se pueden traer %s", r.done, r.failed, r.errors.c_str());
+    if (r.done) app.game.savesChanged(), listSavesInTitle(app, false);
+    const std::string bad = r.failed == 1 ? "1 file is not a Fallout 3 PC save that can be used here." : std::to_string(r.failed) + " files are not Fallout 3 PC saves that can be used here.";
+    if (r.done) app.title.tell(r.done == 1 ? "1 PC save imported." : std::to_string(r.done) + " PC saves imported.", r.failed ? bad : "You will find it under Continue and Load.");
+    else app.title.tell("Nothing was imported.", bad);
 }
 
 // Pantalla de carga de una partida que empieza: la nueva o la de startSave
@@ -981,6 +1012,7 @@ void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
         f3a::titleMusic(true);
         }
     }
+    if (!app.title.inGame() && app.esm) updateImport(app);
     if (!app.title.inGame() && !app.updateTold && steadySeconds() >= app.updateAsk) {
         app.updateAsk = steadySeconds() + 0.5;
         if (const std::string v = javaString(app, "newVersion"); !v.empty()) app.title.offerUpdate(v), app.updateTold = true;
@@ -1008,6 +1040,7 @@ void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
         app.newGame = true;  // con startSave, GameVr carga la partida en vez de empezar CG00
         break;
     }
+    case TitleMenuVr::Choice::kImport: javaBool(app, "openImport"); return;
     case TitleMenuVr::Choice::kSettings: javaBool(app, "openSettings"); return;
     case TitleMenuVr::Choice::kUpdate: javaBool(app, "openUpdate"); return;
     case TitleMenuVr::Choice::kClosed:  // de Ajustes a la pausa, que sigue abierta
@@ -1045,12 +1078,9 @@ void startLoading(App& app) {
         // Pantalla de título: mientras se elige, se lee el ESM y el Refugio 101 por detrás (lo de Partida nueva)
         cell = "Vault101d";
         app.newGame = false;
-        auto saves = saveListAtStart(app);
-        std::vector<f3::StartMenuView::State::Save> details;
-        for (const auto& e : app.game.saveEntries()) details.push_back(f3::titleSave(e.name, e.header, e.player));
         app.title.setSaves([store = f3::SaveStore(saveDir(app))](const std::string& n) { return store.picture(n); },
                            [&app](const std::string& n) { return app.game.removeSave(n); });
-        app.title.open(std::move(saves), std::move(details));
+        listSavesInTitle(app, true);
     }
     f3::SaveHeader last;
     bool resume = false;
@@ -2318,9 +2348,34 @@ bool triggerIsForUse(App& app) {
     f3::CombatWorld& c = *app.combat.combat();
     for (const f3::Combatant& a : c.combatants())
         if (!a.off && a.state != f3::Combatant::kDead && c.isInCombat(a.ref) && c.combatTarget(a.ref) == f3::kHookPlayerRef) return false;
-    if (!app.character || !app.character->playerWeapon()) return true;
     const f3::Combatant* who = app.aimedUsable ? c.combatant(app.aimedUsable) : nullptr;
-    return who && who->state != f3::Combatant::kDead;
+    const bool alive = who && who->state != f3::Combatant::kDead;
+    if (!app.character || !app.character->playerWeapon()) return !alive;  // a manos vacías puede ser un puñetazo: talkWithTap
+    return alive;
+}
+
+// A manos vacías y con alguien delante, apretar el gatillo puede ser hablarle o pegarle: hablar es un toque con la mano
+// quieta, y se sabe al soltarlo. Antes hablaba siempre, y no había forma de empezar a pegar a los Tunnel Snakes con la derecha
+bool talkWithTap(App& app, bool trigger, bool edge) {
+    constexpr float kTap = 0.4f, kStill = 12;
+    float hand[3];
+    for (int k = 0; k < 3; ++k) hand[k] = app.rawHand[1].pos[k] - app.player[k];
+    if (edge) {
+        const f3::GameWorld* w = app.game.world();
+        const f3::Combatant* who = w && app.aimedUsable ? app.combat.combat()->combatant(app.aimedUsable) : nullptr;
+        const bool bare = !app.triggerUses && app.character && !app.character->playerWeapon();
+        app.talkTap = bare && who && who->state != f3::Combatant::kDead && !app.combat.combat()->isInCombat(who->ref) ? 0.0f : -1.0f;
+        std::memcpy(app.talkHand, hand, sizeof hand);
+    }
+    if (app.talkTap < 0) return false;
+    if (trigger) {
+        app.talkTap += app.frameDt;
+        const float d[3] = {hand[0] - app.talkHand[0], hand[1] - app.talkHand[1], hand[2] - app.talkHand[2]};
+        if (app.talkTap > kTap || d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > kStill * kStill) app.talkTap = -1;
+        return false;
+    }
+    app.talkTap = -1;
+    return true;
 }
 
 void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
@@ -2349,6 +2404,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         app.triggerMarks = app.markPressed = app.pointerOn && app.exterior.active() && !menuInFront(app);
     if (!trigger) app.triggerMarks = false;
     if (trigger && !app.triggerDown) app.triggerUses = triggerIsForUse(app);
+    const bool talk = talkWithTap(app, trigger && !app.triggerMarks, trigger && !app.triggerDown);
     app.triggerDown = trigger;
     const bool aHeld = use.isActive && use.currentState;
     const bool aPressed = aHeld && !app.aDown;
@@ -2418,6 +2474,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
              app.game.world()->skipDialogueLine())
         app.useTaken = true;
     if (app.useTaken || (!aHeld && !app.triggerUses)) usePressed = false;
+    if (talk && !app.useTaken && !app.title.active() && !app.loading.active() && !app.video.active() && !app.game.menuOpen() && !sysMenu) usePressed = true;
     if (app.game.menuOpen() || app.game.movementLocked() || sysMenu) mv.isActive = XR_FALSE;
     if (sysMenu) tv.isActive = XR_FALSE;
 

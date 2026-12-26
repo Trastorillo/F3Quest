@@ -37,6 +37,7 @@ struct GameOptions {
     bool laserDot = false;                    // punto rojo donde va a dar el tiro
     // Gestos con las manos (vr_hands.h) y la mira de las armas que la llevan
     bool holsters = true, chestStimpak = true, twoHands = true, scopes = true;
+    bool pipFront = false;                    // el Pip-Boy, en grande delante del jugador en vez de en la muñeca
     bool snapTurn = false, seated = true;     // de las gafas: los guarda Android con lo demás de la app
 
     static constexpr int kColors = 4;

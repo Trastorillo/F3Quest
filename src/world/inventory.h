@@ -70,7 +70,8 @@ public:
     // cual. Se añaden a out (formID, cantidad).
     void resolve(uint32_t form, int count, int level, std::vector<std::pair<uint32_t, int>>& out, int depth = 0);
     // Contenido inicial de un NPC_ (con su plantilla de inventario) o de un CONT, ya resuelto
-    std::vector<std::pair<uint32_t, int>> contents(uint32_t baseForm, int level);
+    // lists false: sin lo que sale de listas por nivel
+    std::vector<std::pair<uint32_t, int>> contents(uint32_t baseForm, int level, bool lists = true);
     // Formularios de una lista FLST (vacío si no lo es)
     std::vector<uint32_t> formList(uint32_t form) const;
     std::mt19937& rng() { return rng_; }
@@ -80,7 +81,7 @@ private:
     std::unordered_map<uint32_t, ItemInfo> items_;
     std::unordered_map<uint32_t, bool> missing_;
     std::mt19937 rng_{12345};
-    void contentsRec(const Record& r, int level, std::vector<std::pair<uint32_t, int>>& out, int depth);
+    void contentsRec(const Record& r, int level, std::vector<std::pair<uint32_t, int>>& out, int depth, bool lists);
 };
 
 struct InvEntry {

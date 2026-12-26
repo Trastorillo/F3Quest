@@ -8,6 +8,7 @@
 
 #include "world/combat.h"
 #include "world/effects.h"
+#include "world/player_stats.h"
 
 namespace f3 {
 namespace {
@@ -149,14 +150,23 @@ void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, u
 
 // ------------------------------------------------------------------ minas
 
+// Las armadas son referencias a un proyectil (PGRE); las que son un arma por ahí suelta (la de la tienda de Moira, las de los
+// armeros) son un objeto que se coge, y no saltan
 void CombatWorld::registerMines(CellScene* scene) {
     for (size_t pi = 0; pi < scene->placements.size(); ++pi) {
         const Placement& p = scene->placements[pi];
         if (p.actor || !p.baseId) continue;
         const Record* r = esm_.byFormId(p.baseId);
-        if (!r || r->type != fourcc("WEAP")) continue;
+        if (!r || r->type != fourcc("PROJ")) continue;
+        const auto [item, fresh] = mineWeapon_.try_emplace(p.baseId, 0);
+        if (fresh) item->second = mineWeaponOf(esm_, p.baseId);
         Mine m;
-        if (!readWeapon(esm_, p.baseId, m.weapon) || !m.weapon.mine()) continue;
+        if (!item->second || !readWeapon(esm_, item->second, m.weapon)) continue;
+        const Record* placed = esm_.byFormId(p.refId);
+        if (!placed || placed->type != fourcc("PGRE")) {  // la puso el jugador, y el sitio se ha vuelto a cargar
+            m.owner = kHookPlayerRef;
+            mines_.erase(std::remove_if(mines_.begin(), mines_.end(), [&](const Mine& o) { return o.ref == p.refId; }), mines_.end());
+        }
         wantWeaponFx(m.weapon);
         m.scene = scene;
         m.placement = int(pi);
@@ -164,6 +174,12 @@ void CombatWorld::registerMines(CellScene* scene) {
         m.pos[0] = p.m[12], m.pos[1] = p.m[13], m.pos[2] = p.m[14];
         mines_.push_back(std::move(m));
     }
+}
+
+void CombatWorld::shootMine(uint32_t ref) {
+    if (frozen_ || !ref) return;
+    for (Mine& m : mines_)
+        if (m.ref == ref && !m.off) m.alarm = 0;
 }
 
 void CombatWorld::disableAllMines(uint32_t ref) {
@@ -193,6 +209,7 @@ void CombatWorld::dropMine() {
     float z;
     if (groundAt(m.pos[0], m.pos[1], m.pos[2] + 60, m.pos[2] - 200, z)) m.pos[2] = z;
     m.armTime = 2.0f;
+    if (events) m.ref = events->mineLaid(w.formId, m.pos);
     mines_.push_back(m);
     if (coopPlace_) {
         f3net::Fight e;
@@ -366,21 +383,23 @@ void CombatWorld::ejectCasing(const float from[3], const float aim[3]) {
 // ------------------------------------------------------------------ cada fotograma
 
 void CombatWorld::updateExplosives(float dt) {
+    const float outside = exterior_ ? float(query ? query->gameSetting("fMineExteriorRadiusMult", 1.6) : 1.6) : 1;  // en la calle se notan de más lejos
     int light = -1;  // Light Step: con el jugador no saltan (se mira solo si hay una cerca)
     for (Mine& m : mines_) {
         if (m.off) continue;
         if (m.placement >= 0 && m.scene && m.scene->placements[size_t(m.placement)].hidden) {
-            m.off = true;  // recogida (activarla la desactiva y se la queda el jugador) o quitada por un guion
-            say("  mina desactivada");
-            if (m.seen && actors && haveInput_ && std::hypot(input_.feet[0] - m.pos[0], input_.feet[1] - m.pos[1]) < 250) actors->modMiscStat(kMinesDisarmed, 1);
+            m.off = true;  // desactivada (GameWorld::disarm), saltada en otra visita o quitada por un guion
             continue;
         }
-        m.seen = true;
+        if (m.ref && query && !query->refEnabled(m.ref)) {  // igual, sin esperar a que la vista la quite
+            m.off = true;
+            continue;
+        }
         if (m.armTime > 0) {
             m.armTime -= dt;
             continue;
         }
-        const float prox = m.weapon.projectile.proximity > 1 ? m.weapon.projectile.proximity : 90.0f;
+        const float prox = (m.weapon.projectile.proximity > 1 ? m.weapon.projectile.proximity : 90.0f) * outside;
         float pd[2] = {input_.feet[0] - m.pos[0], input_.feet[1] - m.pos[1]};
         const float playerDist = haveInput_ ? std::sqrt(pd[0] * pd[0] + pd[1] * pd[1]) : 1e9f;
         const bool laid = m.owner == kHookPlayerRef || m.owner == kVisitor;  // de uno de los dos: no salta con ellos
@@ -397,7 +416,10 @@ void CombatWorld::updateExplosives(float dt) {
                 near = dx * dx + dy * dy < prox * prox && std::fabs(c.pos[2] - m.pos[2]) < 90;
             }
             if (near) {
-                m.alarm = m.weapon.projectile.timer > 0.05f ? std::min(m.weapon.projectile.timer, 1.2f) : 0.6f;
+                // Cuanto más Explosives, más tiempo hay para desactivarla: con 100, el que da la mina
+                const float full = m.weapon.projectile.timer > 0.05f ? m.weapon.projectile.timer : 0.6f, least = std::min(full, 1.2f);
+                const float skill = !laid && actors ? std::clamp(float(actors->getAV(kHookPlayerRef, av::Explosives)) / 100, 0.0f, 1.0f) : 0;
+                m.alarm = least + (full - least) * skill;
                 sound(m.weapon.projectile.countdownSound, m.pos);
                 say("  una mina pita");
             }
@@ -416,6 +438,7 @@ void CombatWorld::updateExplosives(float dt) {
             if (m.alarm < 0) {
                 m.off = true;
                 if (m.placement >= 0 && m.scene) m.scene->placements[size_t(m.placement)].hidden = true;
+                if (events && m.ref) events->mineGone(m.ref);  // no vuelve
                 visitorPower_ = m.power, visitorActs_ = m.owner == kVisitor;
                 explodeAt(m.weapon.projectile.explosionId, m.pos, m.owner, m.weapon.formId);
                 visitorActs_ = false;

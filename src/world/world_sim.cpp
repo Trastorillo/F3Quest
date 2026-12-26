@@ -13,6 +13,7 @@
 #include "world/inventory.h"
 #include "world/leveled.h"
 #include "world/player_stats.h"
+#include "world/weapon.h"
 
 namespace f3 {
 namespace {
@@ -613,6 +614,51 @@ void GameWorld::respawn(uint32_t id) {
 bool GameWorld::isItem(uint32_t id) {
     RefState* s = ref(id);
     return s && !s->actor && ItemDb::isItemType(s->baseType);
+}
+
+bool GameWorld::isMine(uint32_t id) {
+    const RefState* s = ref(id);
+    return s && s->baseType == fourcc("PROJ") && mineItem(s->base) != 0;
+}
+
+uint32_t GameWorld::mineItem(uint32_t projectile) {
+    const auto [it, fresh] = mineItem_.try_emplace(projectile, 0);
+    if (fresh) it->second = mineWeaponOf(esm_, projectile);
+    return it->second;
+}
+
+bool GameWorld::disarm(uint32_t id) {
+    RefState* s = ref(id);
+    if (!s || !s->enabled) return false;
+    const uint32_t item = mineItem(s->base);
+    const bool own = s->placed;
+    log("  el jugador " + std::string(own ? "recoge su mina " : "desactiva ") + name(item));
+    hooks_.actors->addItem(QuestRuntime::kPlayerRef, item, 1, false);
+    if (!own) {
+        hooks_.actors->modMiscStat(kMinesDisarmed, 1);
+        hooks_.actors->rewardXP(int(gameSetting("iMineDisarmExperience", 5)));
+    }
+    setEnabled(id, false);
+    return true;
+}
+
+void GameWorld::mineGone(uint32_t id) {
+    if (!visiting_ && isMine(id)) setEnabled(id, false);
+}
+
+uint32_t GameWorld::mineLaid(uint32_t weapon, const float pos[3]) {
+    WeaponStats w;
+    if (visiting_ || !readWeapon(esm_, weapon, w) || mineItem(w.projectileId) != weapon) return 0;
+    RefState s;
+    s.ref = nextPlaced_++;
+    s.base = w.projectileId;
+    s.placed = true;
+    setCell(s, player().cell);
+    std::memcpy(s.pos, pos, sizeof(s.pos));
+    fillBase(s);
+    const RefState& r = refs_.emplace(s.ref, std::move(s)).first->second;
+    addHere(r.ref);  // la pinta el combate; al volver a cargar el sitio, como una más
+    return r.ref;
 }
 
 bool GameWorld::isContainer(uint32_t id) {

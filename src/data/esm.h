@@ -48,6 +48,9 @@ struct Record {
     bool compressed() const { return (flags & 0x00040000) != 0; }
 };
 
+// Lo que está puesto en una celda: objetos, personajes, criaturas y minas armadas (PGRE: su base es el proyectil)
+constexpr bool isPlacedType(uint32_t t) { return t == fourcc("REFR") || t == fourcc("ACHR") || t == fourcc("ACRE") || t == fourcc("PGRE"); }
+
 struct Group {
     uint32_t label;  // según el tipo: tipo de registro, formID o coordenadas
     int32_t type;

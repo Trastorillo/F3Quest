@@ -454,7 +454,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         const Record* ref = refs[refIndex];
         const RefPlace* place = places ? &(*places)[refIndex] : nullptr;
         bool isActor = ref->type == fourcc("ACHR") || ref->type == fourcc("ACRE");  // personaje o criatura
-        if (ref->type != fourcc("REFR") && !isActor) continue;
+        if (!isPlacedType(ref->type)) continue;
         // Desactivada al empezar (o su padre). Los personajes se cargan ocultos, para que el Enable de un guion los
         // pueda mostrar; lo demás no se carga.
         const bool enabledNow = place ? place->enabled : initiallyEnabled(esm, *ref);

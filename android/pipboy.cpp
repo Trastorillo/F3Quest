@@ -704,7 +704,7 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
     bool edge = grip && !pb.grabLatched;
     pb.grabLatched = grip;
     // La muerte y la pausa van delante de la cabeza aunque haya antebrazo
-    const bool floatMenu = pb.character && pb.character->menus().floats();
+    const bool floatMenu = pb.character && (pb.large || pb.character->menus().floats());
     if (forearmValid && pb.hasOffset && !floatMenu) mul(forearm, pb.offset, pb.anchor);
     pb.anchorValid = forearmValid && pb.hasOffset && !floatMenu;
     if (!pb.anchorValid && pb.open && pb.headValid) {
@@ -717,8 +717,10 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
             fx /= l, fz /= l;
             // El cuadro mide 1,5 x 1: sx, sy lo llevan al tamaño del panel
             using View = f3::PauseView;
-            const float away = pb.showFront ? View::kAway : 0.6f, sx = pb.showFront ? View::kWide / kAspect : 0.5f / kAspect;
-            const float sy = pb.showFront ? View::kWide * float(View::kH) / float(View::kW) : sx;
+            const bool big = pb.showFront || pb.large;
+            const float away = big ? View::kAway : 0.6f, wide = big ? View::kWide : 0.5f, sx = wide / kAspect;
+            const float sy = pb.showFront ? wide * float(View::kH) / float(View::kW)
+                             : pb.showView ? wide * float(f3::PipboyView::kH) / float(f3::PipboyView::kW) : sx;
             float* m = pb.floating;
             std::memset(m, 0, sizeof(pb.floating));
             m[0] = -fz * sx; m[2] = fx * sx;   // derecha
@@ -757,7 +759,8 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
         }
         if (!grip) {
             pb.grabbing = false;
-            if (forearmValid) {
+            if (pb.floatingSet) std::memcpy(pb.floating, pb.anchor, sizeof(pb.floating));  // ahí se queda hasta cerrarlo
+            else if (forearmValid) {
                 float inv[16];
                 inverseAffine(forearm, inv);
                 mul(inv, pb.anchor, pb.offset);

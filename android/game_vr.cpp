@@ -535,6 +535,8 @@ const std::vector<f3::SaveStore::Entry>& GameVr::saveEntries() {
     return d->saves;
 }
 
+void GameVr::savesChanged() { d->savesRead = false; }
+
 void GameVr::askSave(const std::string& name) {
     d->wantSave = name;
     d->saveAsked = true;

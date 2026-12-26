@@ -581,29 +581,36 @@ void GameWorld::tune(uint32_t id) {
 // Empieza la conversación de una emisora por otro tema (StartRadioConversation)
 void GameWorld::radioTopic(uint32_t id, uint32_t topic) {
     if (id != listen_) return;
-    if (radio_.info) view_.radioStop();
+    if (onAir().info) view_.radioStop();
     radio_ = {};
-    radio_.next = {topic ? topic : kRadioHello};
+    onAir() = {};
+    onAir().next = {topic ? topic : kRadioHello};
+}
+
+GameWorld::Extras::OnAir& GameWorld::onAir() {
+    const RefState* s = ref(listen_);
+    return x_.onAir[s ? s->base : listen_];
 }
 
 // Elige qué dice ahora: la primera frase que se puede, o una al azar de las que van juntas
 bool GameWorld::radioPick(uint32_t topic) {
     const uint32_t info = infoFor(topic, listen_, kPlayer);
     if (!info) return false;
-    radio_.info = info;
-    radio_.response = 0;
-    rt_.runResultScript(db_.infos.at(radio_.info).beginScript, listen_, "radio");
-    return radio_.info != 0;
+    onAir().info = info;
+    onAir().response = 0;
+    rt_.runResultScript(db_.infos.at(info).beginScript, listen_, "radio");
+    return onAir().info != 0;
 }
 
 void GameWorld::radioLine() {
-    const DialogInfo& in = db_.infos.at(radio_.info);
+    const auto& air = onAir();
+    const DialogInfo& in = db_.infos.at(air.info);
     SpeechLine l;
-    l.speaker = listen_, l.info = radio_.info, l.response = int(radio_.response);
+    l.speaker = listen_, l.info = air.info, l.response = int(air.response);
     uint32_t sound = 0;
-    int number = int(radio_.response) + 1;
-    if (radio_.response < in.responses.size()) {
-        const Response& r = in.responses[radio_.response];
+    int number = int(air.response) + 1;
+    if (air.response < in.responses.size()) {
+        const Response& r = in.responses[air.response];
         l.text = textOf(r.text);
         sound = r.sound;
         if (r.number) number = r.number;
@@ -620,6 +627,7 @@ void GameWorld::radioLine() {
     voicePath(l, voice, number);
     l.speakerName = refName(listen_);
     const float d = view_.radio(l, sound);
+    radio_.playing = true;
     radio_.left = (d >= 0 ? d : sound ? 60.0f : std::max(2.0f, float(l.text.size()) * 0.07f)) + 0.3f;
 }
 
@@ -745,27 +753,29 @@ void GameWorld::runRadio(float dt) {
         float signal = 0;
         for (const Emitter& e : emitters_)
             if (e.ref == listen_) signal = signalOf(e);
-        if (signal <= 0 && !radio_.lost) view_.radioStop(), radio_.info = 0;
+        if (signal <= 0 && !radio_.lost) view_.radioStop(), radio_.playing = false, radio_.left = 0;
         radio_.lost = signal <= 0;
     }
     if (radio_.lost) return;
     if ((radio_.left -= dt) > 0 || view_.radioBusy()) return;
     const uint32_t station = listen_;
-    if (radio_.info) {
-        const DialogInfo& in = db_.infos.at(radio_.info);
-        if (++radio_.response < in.responses.size()) {
+    auto& air = onAir();
+    if (air.info && !db_.infos.count(air.info)) air = {};  // de un DLC que ya no está
+    if (air.info) {
+        const DialogInfo& in = db_.infos.at(air.info);
+        if (!radio_.playing || ++air.response < in.responses.size()) {  // sigue por donde iba, o la frase de después
             radioLine();
             return;
         }
-        radio_.info = 0;
+        air.info = 0;
         markSaid(in, station);
-        radio_.next = (in.flags & 0x01) ? std::vector<uint32_t>{} : in.choices;
+        air.next = (in.flags & 0x01) ? std::vector<uint32_t>{} : in.choices;
         rt_.runResultScript(in.endScript, station, "radio (al acabar)");
         if (station != listen_) return;
     }
-    if (radio_.next.empty()) radio_.next = {kRadioHello};
-    const std::vector<uint32_t> next = radio_.next;
-    radio_.next.clear();
+    if (air.next.empty()) air.next = {kRadioHello};
+    const std::vector<uint32_t> next = air.next;
+    air.next.clear();
     for (uint32_t t : next)
         if (radioPick(t)) {
             radioLine();

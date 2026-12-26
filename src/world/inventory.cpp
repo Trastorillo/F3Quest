@@ -181,7 +181,7 @@ void ItemDb::resolve(uint32_t form, int count, int level, std::vector<std::pair<
     }
 }
 
-void ItemDb::contentsRec(const Record& r, int level, std::vector<std::pair<uint32_t, int>>& out, int depth) {
+void ItemDb::contentsRec(const Record& r, int level, std::vector<std::pair<uint32_t, int>>& out, int depth, bool lists) {
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
     if (depth > 6 || !esm_.subRecords(r, subs, scratch)) return;
@@ -193,20 +193,20 @@ void ItemDb::contentsRec(const Record& r, int level, std::vector<std::pair<uint3
     }
     if ((r.type == fourcc("NPC_") || r.type == fourcc("CREA")) && tplId && (tpl & kTplInventory)) {
         if (const Record* t = esm_.byFormId(pickLeveled(esm_, tplId, r.type))) {
-            contentsRec(*t, level, out, depth + 1);
+            contentsRec(*t, level, out, depth + 1, lists);
             return;
         }
     }
     for (const SubRecord& s : subs)
-        if (s.type == fourcc("CNTO") && s.size >= 8) resolve(rd32(s.data), int32_t(rd32(s.data + 4)), level, out);
+        if (s.type == fourcc("CNTO") && s.size >= 8 && (lists || item(rd32(s.data)))) resolve(rd32(s.data), int32_t(rd32(s.data + 4)), level, out);
 }
 
-std::vector<std::pair<uint32_t, int>> ItemDb::contents(uint32_t baseForm, int level) {
+std::vector<std::pair<uint32_t, int>> ItemDb::contents(uint32_t baseForm, int level, bool lists) {
     std::vector<std::pair<uint32_t, int>> out;
     if (LeveledScope::current()) rng_.seed(spawnSeed(baseForm));
     if (const Record* r = esm_.byFormId(baseForm); r && (r->type == fourcc("NPC_") || r->type == fourcc("CONT") ||
                                                         r->type == fourcc("CREA")))
-        contentsRec(*r, level, out, 0);
+        contentsRec(*r, level, out, 0, lists);
     return out;
 }
 

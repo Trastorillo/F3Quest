@@ -37,9 +37,7 @@ std::string texturePath(const char* p, size_t n) {
     return s;
 }
 
-bool isRef(uint32_t type) {
-    return type == fourcc("REFR") || type == fourcc("ACHR") || type == fourcc("ACRE");
-}
+bool isRef(uint32_t type) { return isPlacedType(type); }
 
 }  // namespace
 

@@ -101,6 +101,10 @@ public:
     void savePlayer(SaveWriter& w) override;
     void saveNewcomer(SaveWriter& w) override;
     bool loadBack(SaveReader& home, SaveReader& visit) override;
+    void importItems(uint32_t ref, uint32_t base, const std::vector<FosItem>& items) override;  // src/world/import_pc.cpp
+    void importPc(const FosPlayer& me, int level, const std::vector<uint32_t>& stats, const std::set<uint32_t>& read) override;
+    void playerBody(bool female, bool toddler, bool young) override { female_ = female, toddler_ = toddler, young_ = young; }
+    float pcCondition(uint32_t form, float health) override;
 
     // ---- MenuHooks: kSpecialBook (arg: puntos en total; 0 = los de SetSPECIALPoints o 40), kTagSkills (arg:
     // cuántas; 0 = las de SetTagSkills o 3), kPipboy. kName: false (sigue el cartel del mundo).

@@ -22,7 +22,7 @@ class GameData;
 
 class TitleMenuVr {
 public:
-    enum class Choice { kNone, kContinue, kNew, kLoad, kSettings, kUpdate, kQuit, kClosed };
+    enum class Choice { kNone, kContinue, kNew, kLoad, kImport, kSettings, kUpdate, kQuit, kClosed };
 
     // saves: (nombre, texto) de las partidas guardadas, la última primero
     // Los del menú Ajustes: se cambian aquí mismo
@@ -58,6 +58,10 @@ public:
 
     // Hay una versión más nueva publicada: se dice una vez, al llegar al menú principal (Yes da kUpdate)
     void offerUpdate(const std::string& version) { if (!inGame_) offer_ = version; }
+
+    // Un aviso con su OK, al llegar al menú principal. Con saves, han cambiado las partidas (se acaban de traer de un PC)
+    void tell(const std::string& warning, const std::string& more);
+    void setList(std::vector<std::pair<std::string, std::string>> saves, std::vector<f3::StartMenuView::State::Save> details);
 
     // Cada fotograma. stickX: derecha +1; stickY: arriba +1; select: A o gatillo; back: B; more: Y.
     void update(const XrPosef& head, float stickX, float stickY, bool select, bool back, bool more);
@@ -102,6 +106,7 @@ private:
     double pageTime_ = 0;  // reloj (s) del último rótulo o ilustración
     bool shown_ = false;
     std::string offer_, newVersion_;  // la que falta por decir y la que se está diciendo
+    std::string told_[2], telling_[2];  // el aviso que falta por dar y el que se está dando
     int mainSel_ = 0;
     std::function<std::shared_ptr<const f3::Image>(const std::string&)> picture_;
     std::function<bool(const std::string&)> remove_;

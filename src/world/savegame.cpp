@@ -818,6 +818,7 @@ std::vector<uint8_t> GameWorld::saveGame() {
     });
     add(fourcc("LSCR"), [&](SaveWriter& w) { io(w, placeScreensOnly_); });  // igual
     add(fourcc("SEAT"), [&](SaveWriter& w) { persistSeats(w); });
+    add(fourcc("RADI"), [&](SaveWriter& w) { io(w, x_.onAir); });
     add(fourcc("PAUS"), [&](SaveWriter& w) { persistPaused(w); });
     add(kBody, [&](SaveWriter& w) { for (uint32_t& s : bodySlots) io(w, s); });  // las armas de la cadera y la espalda
     add(kFace, [&](SaveWriter& w) {
@@ -949,7 +950,9 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     for (const SaveSection& s : secs) {
         SaveReader r(s.data, s.size);
         r.version = s.version;
-        if (s.tag == kQust) rt_.persist(r);
+        if (s.tag == fourcc("FOS3")) {  // una partida de PC recién traída
+            if (!importPc({s.data, s.data + s.size}, error)) return false;
+        } else if (s.tag == kQust) rt_.persist(r);
         else if (s.tag == kWrld) persist(r), oldLocks_ = r.version < 9;
         else if (s.tag == fourcc("CMPN")) persistCompanions(r);
         else if (s.tag == fourcc("LOOK")) io(r, looking_);
@@ -964,6 +967,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         else if (s.tag == fourcc("LSCR")) io(r, placeScreensOnly_);
         else if (s.tag == fourcc("SEAT")) persistSeats(r);
         else if (s.tag == fourcc("PAUS")) persistPaused(r);
+        else if (s.tag == fourcc("RADI")) io(r, x_.onAir);
         else if (s.tag == kBody) for (uint32_t& slot : bodySlots) io(r, slot);
         else if (s.tag == kChar) {
             const auto back = std::find_if(secs.begin(), secs.end(), [](const SaveSection& x) { return x.tag == kBack; });

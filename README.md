@@ -66,7 +66,7 @@ los mandos Touch, salvo B e Y, que están cambiados (saltar con la mano derecha 
 | B | Pip-Boy | Saltar. Con un menú delante: volver o cerrarlo |
 | X | Recargar | Con el Pip-Boy abierto, cambiar de pestaña |
 | Y | Saltar | Abrir el Pip-Boy; mantenido, su luz. Con un menú delante: más opciones |
-| Gatillo derecho | Disparar | Disparar o golpear con lo que lleva la mano derecha. Sin arma, apretado mientras se lanza la mano, un puñetazo; y fuera de una pelea activa, como A. Con un arma, solo habla con quien se tiene delante si no hay pelea: lo demás se activa con A. Con el puntero de depuración encendido solo marca: escribe el objeto señalado en el registro (`MARCA n:`), sin disparar ni activar |
+| Gatillo derecho | Disparar | Disparar o golpear con lo que lleva la mano derecha. Sin arma, apretado mientras se lanza la mano, un puñetazo; con un toque, habla, coge y abre, como A (hablar, si no hay pelea). Con un arma, solo habla con quien se tiene delante si no hay pelea: lo demás se activa con A. Con el puntero de depuración encendido solo marca: escribe el objeto señalado en el registro (`MARCA n:`), sin disparar ni activar |
 | Gatillo izquierdo | Apuntar | V.A.T.S. Sin arma, apretado mientras se lanza la mano, un puñetazo; V.A.T.S., con un toque |
 | Agarre derecho | Agarrar (Z en el PC) | Coge lo que toca la mano o lo que se mira de cerca (juguetes, botes...); al abrir la mano se suelta o se lanza. También arrastra a los muertos. En la cadera o por encima del hombro guarda el arma que lleva la mano, o saca la que hay ahí |
 | Agarre izquierdo | Granada | Coge lo que toca la mano, como el derecho. En el pecho saca un estimulante: se clava en el otro antebrazo o volviendo al pecho. En el cañón de un arma larga, la sujeta con las dos manos |
@@ -75,7 +75,11 @@ Las armas guardadas se ven en el cuerpo: dos en la cadera y dos a la espalda. Al
 su sitio. En las armas con mira telescópica, al acercar el ojo a la lente se ve con el aumento que tiene en el juego. Todo esto
 se quita y se pone en `Settings > Controls` (Body Holsters, Chest Stimpak, Two-Handed Aim, Scopes).
 
-Los brazos del cuerpo siguen a los mandos; el Pip-Boy va en la muñeca izquierda. Con el Pip-Boy abierto, el grip
+Las minas armadas pitan al acercarse: con A se desactivan y se guardan. Las que están puestas como un objeto más (en una mesa, en
+una tienda) no saltan.
+
+Los brazos del cuerpo siguen a los mandos; el Pip-Boy va en la muñeca izquierda (con `Settings > Display > Pip-Boy Screen` en
+`Large`, se lee en grande delante del jugador). Con el Pip-Boy abierto, el grip
 derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño). En el lanzador, "Postura: sentado"
 sube la vista a la altura de pie (se mide al entrar y al recentrar la vista). Al moverse, las piernas andan y corren con las animaciones del juego (de pie o agachado, hacia donde se va).
 
@@ -100,6 +104,14 @@ Y todo lo que es juego en sí: scripts, diálogo, combate, IA...
 2. Abre F3Quest, pulsa **Elegir carpeta Data** y elige esa carpeta. También vale la carpeta del juego que la
    contiene.
 3. Pulsa **Entrar en VR**.
+
+### Partidas del PC
+
+Las partidas del Fallout 3 de PC (`.fos`, en `Documentos/My Games/Fallout3/Saves`) se pueden seguir en las gafas: cópialas a
+`Download`, elige `Import` en el menú de inicio (o `Import PC saves` en la pantalla de la app) y marca una o varias. Salen en
+`Continue` y `Load`, y el fichero original no se toca. Pasan el personaje, lo que lleva, las misiones, el mapa, los
+contenedores, los muertos y los compañeros. No pasan los efectos de drogas a medias, lo que estuviera haciendo cada personaje ni
+lo que añadan mods que no estén en las gafas.
 
 Cada sesión deja su registro técnico en `Android/data/io.f3quest/files/registro_*.txt` (las 5 últimas, 2 MB como mucho cada
 una): versión, celdas, fases de misión, partidas, errores, fotogramas por segundo y tiempos. De los diálogos
@@ -135,6 +147,7 @@ Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/buil
     f3info sound    "<Data>" Vault101d [mezcla.wav] [segundos]  # qué suena en la celda (y una mezcla para oírla)
     f3info exttrip  "<Data>" Vault101a             # ida y vuelta por las puertas al exterior (suelo y puerta de vuelta)
     f3info partida  "<Data>/Fallout3.esm" 120      # simula en seco la partida nueva (misiones y guiones, ver INICIO.md)
+    f3info importa  "<Data>" [partida.fos]         # traer una partida del PC (sin fichero, una de prueba)
     f3info vmcheck  "<Data>/Fallout3.esm"          # ejecuta en seco todos los guiones del juego
     f3info doorinfo "<Data>" Vault101a             # modelo de cada puerta y las animaciones que trae
     f3info doorrender "<Data>" Vault101a 24710 0.5 v.png [-1]  # la puerta a medio abrir (fracción 0-1), vista de frente

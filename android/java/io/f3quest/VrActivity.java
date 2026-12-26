@@ -116,9 +116,18 @@ public class VrActivity extends NativeActivity {
 
     /** Llamado desde C++ (Ajustes en la pantalla de título): la pantalla 2D de la carpeta Data, giro y postura. */
     public boolean openSettings() {
+        return openSetup(SetupActivity.EXTRA_SETTINGS);
+    }
+
+    /** Import Saves del título: la pantalla 2D, eligiendo ya los .fos de un PC. */
+    public boolean openImport() {
+        return openSetup(SetupActivity.EXTRA_IMPORT);
+    }
+
+    private boolean openSetup(String extra) {
         runOnUiThread(() -> {
             android.content.Intent i = new android.content.Intent(this, SetupActivity.class);
-            i.putExtra(SetupActivity.EXTRA_SETTINGS, true);
+            i.putExtra(extra, true);
             startActivity(i);
             finish();
         });

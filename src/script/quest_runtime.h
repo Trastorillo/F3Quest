@@ -29,6 +29,9 @@ public:
     virtual void scriptsDone() {}
 };
 
+struct FosQuest;
+struct FosVars;
+
 class QuestRuntime : public ScriptHost {
 public:
     static constexpr uint32_t kPlayerRef = 0x14;
@@ -91,6 +94,10 @@ public:
     // Estado para guardar y cargar la partida (src/world/savegame.cpp)
     template <class A>
     void persist(A& a);
+
+    // De una partida de PC (src/world/import_pc.cpp)
+    void importQuest(uint32_t quest, const FosQuest& q);
+    void importVars(uint32_t ref, const FosVars& vars);
 
     uint32_t actionRef() const { return actionRef_; }
     const QuestDb& db() const { return db_; }

@@ -9,6 +9,7 @@
 //     CHAR  valores de actor, inventarios, notas, efectos (ActorHooks: CharacterSystem)
 //     CMBT  muertos, peleas, salud de los personajes (CombatHooks: CombatWorld)
 //     FACE  la cara del jugador y las que la copian (FaceState)
+//     FOS3  en vez de las anteriores: una partida de PC tal cual, que se convierte al cargarla (import_pc.h)
 // De las referencias solo se guardan las que ya no están como en el ESM. Todo son formID y números: nada del juego.
 //
 // Cada clase describe su estado una sola vez, en una plantilla persist(Ar&) que sirve para escribir (SaveWriter) y

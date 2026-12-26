@@ -165,7 +165,7 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
     for (uint32_t r : reading_)
         if (r == id) return nullptr;  // padres de activación en círculo
     const Record* r = esm_.byFormId(id);
-    if (!r || (r->type != fourcc("REFR") && r->type != fourcc("ACHR") && r->type != fourcc("ACRE"))) {
+    if (!r || !isPlacedType(r->type)) {
         notRefs_.insert(id);
         return nullptr;
     }
@@ -263,6 +263,10 @@ void GameWorld::fillBase(RefState& s) {
             s.script = scri;
             s.name = full;
             s.voiceType = vtck;
+            if (b->type == fourcc("PROJ"))  // mina armada: se llama como el arma que se saca de ella
+                if (const Record* w = esm_.byFormId(mineItem(s.base)); w && esm_.subRecords(*w, subs, scratch))
+                    for (const SubRecord& sr : subs)
+                        if (sr.type == fourcc("FULL")) s.name = utf8(sr.data, sr.size);
             break;
         }
         if (depth == 0) s.creature = b->type == fourcc("CREA");
@@ -329,7 +333,7 @@ void GameWorld::refreshEnabled(uint32_t id) {
             if (!s->enabled && s->actor) releaseSeat(*s);
             if (here(*s)) view_.enableRef(r, s->enabled);
             else if (s->enabled && s->world && s->world == player().world) hiddenAway_.insert(r);  // se enseña al acercarse
-            if (trade && !s->enabled && isItem(r)) trade->gone(r);
+            if (trade && !s->enabled && isLoose(r)) trade->gone(r);
             if (trade && !visiting_ && !s->actor && r == id) trade->refShown(r, s->enabled);  // las hijas van detrás, también allí
         }
         auto range = enableChildren_.equal_range(r);
@@ -466,7 +470,7 @@ void GameWorld::enterCell(uint32_t cell) {
                     for (const Record* r : ci->refs) add(ref(r->formId));
     } else if (const Record* c = esm_.byFormId(cell)) {
         for (const Record* r : esm_.cellChildren(*c))
-            if (r->type == fourcc("REFR") || r->type == fourcc("ACHR") || r->type == fourcc("ACRE")) add(ref(r->formId));
+            if (isPlacedType(r->type)) add(ref(r->formId));
     }
     // Los que a esta hora estarían en otra parte (o en otro punto) se van a su sitio antes de que se les vea
     if (!restoring_ && !inCharGen_ && !visiting_) {
@@ -1836,6 +1840,7 @@ bool GameWorld::defaultActivate(uint32_t id) {
         if (crimeListener) crimeListener->takingItem(id);  // si tiene dueño, es robar
         return take(id);
     }
+    if (isMine(id)) return disarm(id);
     if (isContainer(id)) return loot(id);
     if (s && s->baseType == fourcc("TERM")) {
         termPath_.clear();
@@ -2350,6 +2355,7 @@ std::string GameWorld::useText(uint32_t id) {
     } else if (grabOnly(id)) return grabText(id);
     else if (isContainer(id)) verb = "Open";
     else if (isItem(id)) verb = "Take";
+    else if (isMine(id)) verb = "Disarm";
     else if (s->baseType == fourcc("FURN")) verb = "Sit:";
     else if (s->baseType == fourcc("ACTI") && drinkWaterOf(s->base)) verb = "Drink:";
     else if (s->baseType == fourcc("ACTI") && what.empty()) verb = "Activate";
@@ -2386,7 +2392,7 @@ std::vector<uint32_t> GameWorld::usables() {
         if (s->baseType == fourcc("FURN") && std::hypot(s->pos[0] - player().pos[0], s->pos[1] - player().pos[1]) < 250 && !isBed(s->base) && playerPlace(id) < 0) continue;
         if (s->actor ? isDead(id) && !hasActivate(id)
                      : !hasActivate(id) && ((s->baseType == fourcc("ACTI") && !s->parentOnly && activateChildren_.count(id)) ||  // interruptor
-                                            s->baseType == fourcc("TERM") || s->baseType == fourcc("FURN") || s->baseType == fourcc("TACT") || isItem(id) || isContainer(id)))
+                                            s->baseType == fourcc("TERM") || s->baseType == fourcc("FURN") || s->baseType == fourcc("TACT") || isLoose(id) || isContainer(id)))
             out.push_back(id);
     }
     return out;
@@ -2423,7 +2429,7 @@ uint32_t GameWorld::usableAhead(const float eye[3], const float dir[3]) {
     float bestCos = std::cos(0.3f), bestDist = 1e9f;
     for (uint32_t id : usables()) {
         const RefState* s = ref(id);
-        if (!s || s->actor || isItem(id)) continue;
+        if (!s || s->actor || isLoose(id)) continue;
         if (std::fabs(s->pos[0] - eye[0]) > 1500 || std::fabs(s->pos[1] - eye[1]) > 1500) continue;
         const UseBox& b = useBox(id);
         if (b.half[0] < 0) continue;

@@ -35,6 +35,8 @@ namespace f3 {
 
 class SaveWriter;
 class SaveReader;
+struct FosItem;
+struct FosPlayer;
 
 constexpr uint32_t kHookPlayerRef = 0x14;
 
@@ -214,6 +216,9 @@ public:
     virtual void friendStands(uint32_t ref) { (void)ref; }
     // Un objeto (diana, arma...) recibe un disparo: OnHit / OnHitWith de una referencia que no es personaje
     virtual void objectHit(uint32_t ref, uint32_t attacker, uint32_t weapon) { actorHit(ref, attacker, weapon); }
+    // Una mina del mundo ha saltado; y el jugador pone una (devuelve su referencia, para poder recogerla y guardarla)
+    virtual void mineGone(uint32_t ref) { (void)ref; }
+    virtual uint32_t mineLaid(uint32_t weapon, const float pos[3]) { (void)weapon; (void)pos; return 0; }
     // Por dónde ha pasado un tiro: lo que hay en el aire, como el gas, no lo para pero lo recibe
     virtual void shotThrough(const float from[3], const float to[3], uint32_t attacker, uint32_t weapon) {
         (void)from; (void)to; (void)attacker; (void)weapon;
@@ -349,6 +354,11 @@ public:
     // Guardar y cargar la partida (src/world/savegame.h). load() sustituye todo el estado.
     virtual void save(SaveWriter& w);
     virtual bool load(SaveReader& r);
+    // De una partida de PC (src/world/import_pc.cpp): lo que lleva alguien, el jugador, y el estado (0-1) de un objeto
+    virtual void importItems(uint32_t ref, uint32_t base, const std::vector<FosItem>& items) { (void)ref; (void)base; (void)items; }
+    virtual void importPc(const FosPlayer& me, int level, const std::vector<uint32_t>& stats, const std::set<uint32_t>& read) { (void)me; (void)level; (void)stats; (void)read; }
+    virtual void playerBody(bool female, bool toddler, bool young) { (void)female; (void)toddler; (void)young; }
+    virtual float pcCondition(uint32_t form, float health) { (void)form; (void)health; return 1; }
     // De visita: los demás, como en theirs (la partida del amigo); el jugador, como en mine (la suya)
     virtual bool loadVisit(SaveReader& theirs, SaveReader& mine) { return load(theirs) && load(mine); }
     // El personaje del online (GameWorld::onlineGame): solo el jugador, sin nada de los demás; y uno recién salido del Refugio
@@ -407,6 +417,7 @@ public:
     // ¿Está atacando a alguien que tiene a ref como objetivo? (IsCombatTarget)
     virtual bool isCombatTarget(uint32_t ref);
     virtual bool isDead(uint32_t ref);
+    void markDead(uint32_t ref) { dead_.insert(ref); }  // ya lo estaba en una partida de PC: sin que pase nada
     // GetDeadCount: cuántos con esa base han muerto
     virtual int deadCount(uint32_t base);
     // Kill / KillActor: muere ya (el mundo recibe actorDied)

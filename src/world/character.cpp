@@ -31,7 +31,7 @@ uint32_t CharacterSystem::baseOf(uint32_t ref) {
         if (uint32_t b = query->refBase(ref)) return b;
     const Record* r = esm_.byFormId(ref);
     if (!r) return 0;
-    if (r->type != fourcc("REFR") && r->type != fourcc("ACHR") && r->type != fourcc("ACRE")) return ref;
+    if (!isPlacedType(r->type)) return ref;
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
     if (esm_.subRecords(*r, subs, scratch))
