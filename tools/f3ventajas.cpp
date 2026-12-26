@@ -197,8 +197,9 @@ int ventajasCommand(int argc, char** argv) {
         CHECK(lightOf(esm, F("PipboyLight640"), lamp) && lamp.radius == 768, "la LIGH del juego: radio 768");
         std::memcpy(lamp.pos, in.eye, sizeof lamp.pos);
         const float yaw = std::atan2(in.look[0], in.look[1]);
-        const SpotLight beam = pipBoySpot(lamp, in.eye, in.look);
-        const float ahead[3] = {in.eye[0] + in.look[0] * 100, in.eye[1] + in.look[1] * 100, in.eye[2] + in.look[2] * 100}, back[3] = {-in.look[0], -in.look[1], -in.look[2]};
+        const float dir[3] = {std::sin(yaw), std::cos(yaw), 0}, back[3] = {-dir[0], -dir[1], 0};
+        const SpotLight beam = pipBoySpot(lamp, in.eye, dir);
+        const float ahead[3] = {in.eye[0] + dir[0] * 100, in.eye[1] + dir[1] * 100, in.eye[2]};
         float beamed[3] = {0, 0, 0};
         addSpot(beam, ahead, back, 1, beamed);
         const size_t before = w.bursts().lights().size();
