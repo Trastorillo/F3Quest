@@ -58,8 +58,10 @@ uniform int uLightCount;             // luces puntuales (lineales, se suman a la
 uniform vec3 uLightPos[8];
 uniform vec3 uLightColor[8];
 uniform float uLightRadius[8];
+//LAMPVS
 out highp vec2 vUv;
 out vec3 vLit;
+out vec3 vCol;
 out vec4 vW0;
 out vec2 vW1;
 out highp float vDist;
@@ -76,7 +78,9 @@ void main() {
         float nl = dot(n, d) / (sqrt(d2) + 1e-4);
         if (nl > 0.0) lit += uLightColor[i] * att * nl;
     }
-    vLit = lit * aCol.rgb;
+    vLit = lit;
+    vCol = aCol.rgb;
+    lampAt(aPos, n);
     vW0 = aW0;
     vW1 = aW1;
     vDist = length(aPos - EYE_OF(uEye));
@@ -87,6 +91,7 @@ const char* kTerrainFs = R"(#version 300 es
 precision mediump float;
 in highp vec2 vUv;
 in vec3 vLit;
+in vec3 vCol;
 in vec4 vW0;
 in vec2 vW1;
 in highp float vDist;
@@ -96,6 +101,7 @@ uniform int uLayers;
 uniform vec3 uFogColor;
 uniform highp vec3 uFog;    // cerca, lejos, potencia
 //GRADE
+//LAMPFS
 out vec4 oColor;
 float fogAmount(highp float d) {  // en highp: la niebla de fuera llega a 250000, más de lo que cabe en mediump (65504)
     return uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - d) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
@@ -109,7 +115,7 @@ void main() {
     if (uLayers > 3) c = mix(c, texture(uL3, vUv).rgb, vW0.w);
     if (uLayers > 4) c = mix(c, texture(uL4, vUv).rgb, vW1.x);
     if (uLayers > 5) c = mix(c, texture(uL5, vUv).rgb, vW1.y);
-    c *= vLit;
+    c *= withLamp(vLit, -1.0) * vCol;
     oColor = vec4(grade(mix(c, uFogColor, fogAmount(vDist)), 1.0), 1.0);
 })";
 
@@ -136,6 +142,7 @@ uniform vec3 uSun;
 uniform vec3 uSunDir;
 //FXVS
 //RELIEFVS
+//LAMPVS
 #ifdef RELIEF
 out vec3 vNrm;
 out vec3 vPoint;       // lo que dan las luces cercanas (lineal) y por dónde les da
@@ -189,6 +196,7 @@ void main() {
 #endif
     }
     vLit = lit;
+    lampAt(w.xyz, n);
 #ifdef RELIEF
     vPoint = lit - sunOnly;
     vPointDir = from;
@@ -220,6 +228,7 @@ uniform vec3 uEmissive;
 uniform sampler2D uGlow;   // mapa de brillo: qué parte de la forma emite su luz propia
 uniform int uHasGlow;
 //RELIEFFS
+//LAMPFS
 #ifdef RELIEF
 in vec3 vNrm;
 in vec3 vPoint;
@@ -240,7 +249,12 @@ vec3 reliefLit() {
         shineFrom(l, sqrt(max(vPoint, 0.0)), 1.0);
     }
     // Donde se apaga el relieve queda la luz por vértice, la misma que llevan los que ya no lo tienen
-    return mix(vLit, lit, clamp(float((RELIEF_FAR - vDist) / RELIEF_FADE), 0.0, 1.0));
+    lit = mix(vLit, lit, clamp(float((RELIEF_FAR - vDist) / RELIEF_FADE), 0.0, 1.0));
+    if (uLamp == 0) return lit;
+    highp float far = length(vLamp.xyz) + 1e-4;
+    vec3 l = vec3(vLamp.xyz / far);
+    shineFrom(l, uLampColor, spotLevel(vLamp.xyz / far, far, uLampDir, uLampShape, 1e6));
+    return withLamp(lit, max(dot(rBump, l), 0.0));
 }
 #endif
 uniform vec4 uTint;
@@ -273,10 +287,12 @@ void main() {
     if (uUnlit == 1) c.rgb *= uFxColor;
     if (uSurface == 1) c.a = fxAlpha(c.a, c.rgb, uAdditive == 1);
     vec3 emissive = uHasGlow == 1 ? uEmissive * texture(uGlow, vUv).rgb : uEmissive;
-    vec3 rgb = uUnlit == 1 ? c.rgb : c.rgb * vLit + c.rgb * emissive;
+    vec3 rgb = c.rgb;
 #ifdef RELIEF
     if (uHasRelief == 1) rgb = addShine(c.rgb * (reliefLit() + emissive), shineSum());
+    else
 #endif
+    if (uUnlit == 0) rgb = c.rgb * (withLamp(vLit, -1.0) + emissive);
     highp float f = uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
     rgb = uAdditive == 1 ? rgb * (1.0 - f) : mix(rgb, uAdditive == 2 ? vec3(1.0) : uFogColor, f);
     if (uAdditive != 2) rgb = grade(rgb, uAdditive == 1 ? 0.0 : 1.0);
@@ -522,7 +538,7 @@ bool ExteriorView::init() {
     std::snprintf(tile, sizeof(tile), "%.1f", double(f3::kLandTextureTile));
     std::string tvs = kTerrainVs;
     tvs.replace(tvs.find("TILE"), 4, tile);
-    terrainProg_ = link(tvs, fxgl::expand(kTerrainFs).c_str());
+    terrainProg_ = link(fxgl::expand(tvs.c_str()), fxgl::expand(kTerrainFs).c_str());
     std::string ofs = kObjectFs;
     for (size_t at; (at = ofs.find("HOLE_SIDE")) != std::string::npos;) ofs.replace(at, 9, std::to_string(kHoleSide));
     bool linked = false;
@@ -590,6 +606,7 @@ bool ExteriorView::init() {
     tu_.lightCount = T("uLightCount"); tu_.lightPos = T("uLightPos"); tu_.lightColor = T("uLightColor");
     tu_.lightRadius = T("uLightRadius");
     tu_.base = T("uBase");
+    lampT_.find(terrainProg_);
     for (int i = 0; i < f3::kMaxLandLayers; ++i) {
         char n[8];
         std::snprintf(n, sizeof(n), "uL%d", i);
@@ -615,6 +632,7 @@ bool ExteriorView::init() {
     }
     fxu_.find(objectProg_);
     fxs_.find(solidProg_);
+    lampC_.find(objectProg_), lampS_.find(solidProg_);
 
     // Textura de reserva (tierra parda) para el suelo sin textura
     const uint8_t px[4] = {120, 104, 84, 255};
@@ -1363,6 +1381,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         glUniform3f(tu_.fog, sky.fogNear, sky.fogFar, sky.fogPower);
         glUniform4fv(tu_.grade, 1, sky.grade); glUniform1f(tu_.gradeOff, sky.gradeOff);
         glUniform1i(tu_.base, 0);
+        lampT_.set(lamp_);
         for (int i = 0; i < f3::kMaxLandLayers; ++i) glUniform1i(tu_.layer[i], 1 + i);
         const float half = f3::kExteriorCellSize / 2;
         ground_.clear();
@@ -1381,6 +1400,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             glUniform2f(tu_.origin, t.originX(), t.originY());
             setLights(tu_.lightCount, tu_.lightPos, tu_.lightColor, tu_.lightRadius, c.data->scene, c.terrainLights,
                       c.terrainLightCount, center, std::sqrt(2 * half * half + hz * hz));
+            lampT_.at(center, std::sqrt(2 * half * half + hz * hz));
             glBindVertexArray(c.tVao);
             const int first = (eye[0] > center[0] ? 1 : 0) | (eye[1] > center[1] ? 2 : 0);  // el cuadrante más cercano
             for (int i = 0; i < 4; ++i) {
@@ -1427,6 +1447,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         glUniform1i(ou->glow, 1);
         glUniform1i(ou->relief, fxgl::kReliefUnit);
         glUniform4f(ou->tint, 1, 1, 1, 1);
+        (ou == &os_ ? lampS_ : lampC_).set(lamp_);
         glUniform2f(ou->holeCell0, float(centerX_ - kObjectRadius) * f3::kExteriorCellSize,
                     float(centerY_ - kObjectRadius) * f3::kExteriorCellSize);
     };
@@ -1573,6 +1594,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             setLights(ou->lightCount, ou->lightPos, ou->lightColor, ou->lightRadius, b.cell->data->scene, bp.lights, bp.lightCount,
                       bp.center, bp.radius);
         sent->lights = dark ? 0 : -2;
+        (ou == &os_ ? lampS_ : lampC_).at(bp.center, bp.radius);
         track.scene = nullptr;
         // Los objetos quietos de lejos ni se miran: si algo se mueve allí, no se nota
         if (warp.recording() && kind == f3::ExteriorKind::Objects && (pass == kSolid || pass == kCut || pass == kCore) &&

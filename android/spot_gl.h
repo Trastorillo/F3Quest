@@ -1,0 +1,168 @@
+// Focos en los shaders del mundo: la luz del Pip-Boy, en todos y por píxel, y los de las lámparas (solo dentro y en el modo
+// Quality). La misma cuenta que src/world/spot.h: si se cambia una, hay que cambiar la otra. Apagados no cuestan más que
+// mirar si lo están.
+#pragma once
+#include <GLES3/gl3.h>
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "world/spot.h"
+
+namespace fxgl {
+
+// l: del punto al foco, normalizada. shape: coseno del borde, lo deprisa que se llena, lo que alumbra fuera del haz y 1/radio²
+inline const char* spotCode() {
+    return R"(
+uniform int uLamp;             // 1: la del Pip-Boy llega a lo que se pinta
+uniform highp vec3 uLampDir;
+uniform vec3 uLampColor;
+uniform highp vec4 uLampShape;
+float spotLevel(highp vec3 l, highp float dist, highp vec3 dir, highp vec4 shape, highp float end) {
+    float att = max(1.0 - float(dist * dist * shape.w), 0.0);
+    highp float c = -dot(l, dir);
+    float cone = float(clamp((c - shape.x) * shape.y, 0.0, 1.0));
+    cone = cone * cone * (3.0 - 2.0 * cone) * float(clamp((end - c * dist) / SPOT_FADE, 0.0, 1.0));
+    return max(cone, float(shape.z) * att) * att;
+}
+)";
+}
+// Dentro: detrás de cellLight, que ya tiene el sitio del píxel
+inline const char* insideSpotCode() {
+    return R"(
+uniform highp vec3 uLampPos;
+#ifdef RELIEF
+uniform int uSpotCount;
+uniform highp vec3 uSpotPos[SPOTS];
+uniform highp vec3 uSpotDir[SPOTS];
+uniform vec3 uSpotColor[SPOTS];
+uniform highp vec4 uSpotShape[SPOTS];
+uniform highp float uSpotEnd[SPOTS];
+#endif
+vec3 oneSpot(vec3 n, highp vec3 at, highp vec3 dir, vec3 color, highp vec4 shape, highp float end) {
+    highp vec3 d = at - vWorld;
+    highp float dist = length(d) + 1e-4;
+    highp vec3 l = d / dist;
+    float k = spotLevel(l, dist, dir, shape, end);
+    if (k <= 0.0) return vec3(0.0);
+#ifdef RELIEF
+    if (uHasRelief == 1) shineFrom(vec3(l), color, k);
+#endif
+    return color * (k * max(dot(n, vec3(l)), 0.0));
+}
+vec3 spotLight(vec3 n) {
+    vec3 sum = uLamp == 1 ? oneSpot(n, uLampPos, uLampDir, uLampColor, uLampShape, 1e6) : vec3(0.0);
+#ifdef RELIEF
+    for (int i = 0; i < SPOTS; ++i) {
+        if (i >= uSpotCount) break;
+        sum += oneSpot(n, uSpotPos[i], uSpotDir[i], uSpotColor[i], uSpotShape[i], uSpotEnd[i]);
+    }
+#endif
+    return sum;
+}
+)";
+}
+// Fuera: las demás luces van por vértice, pero un haz por vértice saldría a trozos. El vértice solo dice por dónde le llega
+// (vLamp: hacia la luz, y cuánto le da de frente, sin dividir por la distancia), y el haz se dibuja en el píxel
+inline const char* outsideLampVertexCode() {
+    return R"(
+uniform highp vec3 uLampPos;
+out highp vec4 vLamp;
+void lampAt(highp vec3 world, highp vec3 n) {
+    highp vec3 d = uLampPos - world;
+    vLamp = vec4(d, dot(n, d));
+}
+)";
+}
+inline const char* outsideLampCode() {
+    return R"(
+in highp vec4 vLamp;
+// lit: la luz que ya tiene (lineal). front: por si el relieve dice otra cosa; negativo, la del vértice. Se suma en gamma, como dentro
+vec3 withLamp(vec3 lit, float front) {
+    if (uLamp == 0) return lit;
+    highp float dist = length(vLamp.xyz) + 1e-4;
+    float k = spotLevel(vLamp.xyz / dist, dist, uLampDir, uLampShape, 1e6) * (front >= 0.0 ? front : max(float(vLamp.w / dist), 0.0));
+    if (k <= 0.0) return lit;
+    return max(lit, pow(min(pow(max(lit, 0.0), vec3(1.0 / 2.2)) + uLampColor * k, vec3(1.6)), vec3(2.2)));
+}
+)";
+}
+inline std::string spotDefines() {
+    return "#define SPOTS " + std::to_string(f3::kSpotsPerObject) + "\n#define SPOT_FADE " + std::to_string(f3::kSpotEndFade) + "\n";
+}
+
+// Los uniformes de la del Pip-Boy, en el programa que sea
+class LampUniforms {
+public:
+    void find(GLuint program) {
+        on_ = glGetUniformLocation(program, "uLamp"), pos_ = glGetUniformLocation(program, "uLampPos"), dir_ = glGetUniformLocation(program, "uLampDir");
+        color_ = glGetUniformLocation(program, "uLampColor"), shape_ = glGetUniformLocation(program, "uLampShape");
+    }
+    // Con el programa puesto, una vez por ojo. nullptr: apagada
+    void set(const f3::SpotLight* s) {
+        lamp_ = s, sent_ = 0;
+        glUniform1i(on_, 0);
+        if (!s) return;
+        glUniform3fv(pos_, 1, s->pos);
+        glUniform3fv(dir_, 1, s->dir);
+        glUniform3fv(color_, 1, s->colorG);
+        glUniform4f(shape_, s->cosOut, s->edge, s->spill, 1 / (s->radius * s->radius));
+    }
+    // Por cada cosa que se pinta: ¿le llega?
+    void at(const float center[3], float radius) {
+        if (!lamp_) return;
+        const int on = f3::spotReaches(*lamp_, center, radius) ? 1 : 0;
+        if (on != sent_) glUniform1i(on_, sent_ = on);
+    }
+
+private:
+    GLint on_ = -1, pos_ = -1, dir_ = -1, color_ = -1, shape_ = -1;
+    const f3::SpotLight* lamp_ = nullptr;
+    int sent_ = 0;
+};
+
+// Los de las lámparas (programa de interiores, modo Quality)
+class SpotUniforms {
+public:
+    void find(GLuint program) {
+        auto u = [&](const char* n) { return glGetUniformLocation(program, n); };
+        count_ = u("uSpotCount"), pos_ = u("uSpotPos"), dir_ = u("uSpotDir"), color_ = u("uSpotColor"), shape_ = u("uSpotShape"), end_ = u("uSpotEnd");
+        sent_ = -1;
+    }
+    // Por cada escena, con el programa puesto: los que se van a ver. seconds: para los que parpadean con su lámpara
+    template <class Frustum>
+    void begin(const f3::CellScene& scene, const Frustum& view, double seconds) {
+        if (count_ < 0) return;
+        scene_ = &scene, seconds_ = seconds;
+        on_ = f3::spotsOn(scene);
+        on_.erase(std::remove_if(on_.begin(), on_.end(), [&](const f3::SpotLight* s) { return !view.sphere(s->pos, s->radius); }), on_.end());
+    }
+    // Los que llegan a algo
+    void at(const float center[3], float radius) {
+        if (count_ < 0) return;
+        const f3::SpotLight* near[f3::kSpotsPerObject];
+        const int n = on_.empty() ? 0 : f3::spotsNear(on_, center, radius, near);
+        if (n != sent_) glUniform1i(count_, sent_ = n);
+        if (!n) return;
+        float pos[3 * f3::kSpotsPerObject], dir[3 * f3::kSpotsPerObject], color[3 * f3::kSpotsPerObject], shape[4 * f3::kSpotsPerObject], end[f3::kSpotsPerObject];
+        for (int i = 0; i < n; ++i) {
+            const f3::SpotLight& s = *near[i];
+            const float level = f3::spotPulse(*scene_, s, seconds_);
+            for (int k = 0; k < 3; ++k) pos[i * 3 + k] = s.pos[k], dir[i * 3 + k] = s.dir[k], color[i * 3 + k] = s.colorG[k] * level;
+            shape[i * 4] = s.cosOut, shape[i * 4 + 1] = s.edge, shape[i * 4 + 2] = s.spill, shape[i * 4 + 3] = 1 / (s.radius * s.radius);
+            end[i] = s.end;
+        }
+        glUniform3fv(pos_, n, pos), glUniform3fv(dir_, n, dir), glUniform3fv(color_, n, color);
+        glUniform4fv(shape_, n, shape), glUniform1fv(end_, n, end);
+    }
+
+private:
+    GLint count_ = -1, pos_ = -1, dir_ = -1, color_ = -1, shape_ = -1, end_ = -1;
+    int sent_ = -1;
+    const f3::CellScene* scene_ = nullptr;
+    std::vector<const f3::SpotLight*> on_;
+    double seconds_ = 0;
+};
+
+}  // namespace fxgl

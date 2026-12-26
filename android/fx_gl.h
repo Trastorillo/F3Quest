@@ -10,6 +10,7 @@
 
 #include "bones_gl.h"
 #include "relief_gl.h"
+#include "spot_gl.h"
 #include "world/fx.h"
 #include "world/weather.h"
 
@@ -101,16 +102,20 @@ vec3 grade(vec3 c, float part) {
 }
 )";
 }
-// Sustituye las marcas //FX, //RELIEF, //GRADE y //BONES de un shader
+// Sustituye las marcas //FX, //RELIEF, //SPOTIN, //LAMP, //GRADE y //BONES de un shader
 inline std::string expand(const char* src, bool effects = true) {
     std::string s = src;
     auto put = [&](const char* mark, const std::string& code) {
         const size_t at = s.find(mark);
         if (at != std::string::npos) s.replace(at, std::strlen(mark), code);
     };
+    s.insert(s.find('\n') + 1, spotDefines());
     if (relief && effects) s.insert(s.find('\n') + 1, reliefDefines());
     put("//RELIEFVS", reliefVertexCode());
     put("//RELIEFFS", reliefFragmentCode());
+    put("//SPOTIN", std::string(spotCode()) + insideSpotCode());
+    put("//LAMPVS", outsideLampVertexCode());
+    put("//LAMPFS", std::string(spotCode()) + outsideLampCode());
     put("//FXVS", effects ? vertexCode() : plainVertexCode());
     put("//GRADE", gradeCode());
     put("//BONES", std::string(f3x::BoneBuffer::kCode) + "  //");

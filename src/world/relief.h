@@ -14,6 +14,7 @@
 #include "data/dds.h"
 #include "data/nif.h"
 #include "world/lighting.h"
+#include "world/spot.h"
 
 namespace f3 {
 
@@ -84,7 +85,7 @@ inline float addShine(float linear, float s) { return linear + s * (s + 2 * std:
 
 // Interiores: pixelLight con relieve. shine: lo que hay que sumar con addShine
 inline void reliefLight(const CellScene& sc, const Placement& p, const float world[3], const ReliefPoint& r, const float toEye[3], float gloss,
-                        const float emissive[3], float out[3], float shine[3], float gain = 1) {
+                        const float emissive[3], float out[3], float shine[3], float gain = 1, const SpotLight* const* spots = nullptr, int spotCount = 0) {
     ShineSum sum;
     const float nd = std::max(r.bump[0] * sc.directionalDir[0] + r.bump[1] * sc.directionalDir[1] + r.bump[2] * sc.directionalDir[2], 0.0f);
     for (int k = 0; k < 3; ++k) out[k] = sc.ambientG[k] + sc.directionalG[k] * nd + emissive[k];
@@ -99,6 +100,16 @@ inline void reliefLight(const CellScene& sc, const Placement& p, const float wor
         const float nl = std::max(r.bump[0] * d[0] + r.bump[1] * d[1] + r.bump[2] * d[2], 0.0f);
         for (int k = 0; k < 3; ++k) out[k] += L.colorG[k] * att * nl;
         sum.add(r.n, d, L.colorG, att);
+    }
+    for (int i = 0; i < spotCount; ++i) {
+        const SpotLight& s = *spots[i];
+        const float d[3] = {s.pos[0] - world[0], s.pos[1] - world[1], s.pos[2] - world[2]};
+        float l[3];
+        const float level = spotLevel(s, d, l);
+        if (level <= 0) continue;
+        const float nl = std::max(r.bump[0] * l[0] + r.bump[1] * l[1] + r.bump[2] * l[2], 0.0f);
+        for (int k = 0; k < 3; ++k) out[k] += s.colorG[k] * level * nl;
+        sum.add(r.n, l, s.colorG, level);
     }
     const float g = gain == 1 ? 1.0f : std::pow(gain, 1.0f / 2.2f);
     for (int k = 0; k < 3; ++k) out[k] = std::pow(lightShoulder(out[k] * g), 2.2f);

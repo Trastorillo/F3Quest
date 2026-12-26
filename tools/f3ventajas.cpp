@@ -3,6 +3,7 @@
 // con saqueadores y minas (SuperDuperMart), y la luz del Pip-Boy: cuánto alumbra y cuánto se le ve con ella.
 #include "coop_player.h"
 
+#include "world/spot.h"
 #include "world/collision.h"
 #include "world/combat.h"
 #include "world/effects.h"
@@ -196,15 +197,16 @@ int ventajasCommand(int argc, char** argv) {
         CHECK(lightOf(esm, F("PipboyLight640"), lamp) && lamp.radius == 768, "la LIGH del juego: radio 768");
         std::memcpy(lamp.pos, in.eye, sizeof lamp.pos);
         const float yaw = std::atan2(in.look[0], in.look[1]);
-        const float dark = sceneLuminance(sc, cw, in.eye, yaw), lit = sceneLuminance(sc, cw, in.eye, yaw, &lamp);
+        const SpotLight beam = pipBoySpot(lamp, in.eye, in.look);
+        const float dark = sceneLuminance(sc, cw, in.eye, yaw), lit = sceneLuminance(sc, cw, in.eye, yaw, &beam);
+        const size_t before = w.bursts().lights().size();
         w.bursts().setLamp(&lamp);
-        const size_t on = w.bursts().lights().size();
         w.bursts().tick(0.02f);
         w.bursts().setLamp(&lamp);
-        CHECK(on >= 1 && w.bursts().lights().size() == on && w.bursts().lights().back().radius == 768, "encendida cuenta una sola vez, fotograma tras fotograma");
+        CHECK(w.bursts().lamp() && w.bursts().lamp()->radius == 768 && w.bursts().lights().size() <= before, "encendida cuenta para verle, y no alumbra además en redondo");
         const float with = seen();
         w.bursts().setLamp(nullptr);
-        CHECK(w.bursts().lights().size() == on - 1, "y apagada, ninguna");
+        CHECK(!w.bursts().lamp(), "y apagada, no");
         const float without = seen();
         std::printf("    luminosidad %.3f -> %.3f; a la vista %.1f -> %.1f\n", dark, lit, without, with);
         CHECK(lit > dark && with >= without, "alumbra, y con ella no se esconde uno mejor");
@@ -219,8 +221,7 @@ int ventajasCommand(int argc, char** argv) {
             const std::string out = argv[4];
             renderPreview(sc, imgs, cam, 960, 540, out + "_sin.png");
             CellScene bright = sc;
-            bright.lights.push_back(lamp);
-            for (Placement& q : bright.placements) relight(bright, q);
+            bright.spots.push_back(beam);
             renderPreview(bright, imgs, cam, 960, 540, out + "_con.png");
         }
     }

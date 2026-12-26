@@ -33,6 +33,8 @@ class ExteriorView {
 public:
     // Las luces breves de los disparos y las explosiones (burst_gl.h), para los próximos draw()
     void setFlashes(const std::vector<f3::PointLight>* lights) { flashes_ = lights; }
+    // La luz del Pip-Boy (world/spot.h), para los próximos draw(). nullptr: apagada
+    void setLamp(const f3::SpotLight* lamp) { lamp_ = lamp; }
     // Radios en celdas (4096 unidades): objetos y colisión cerca, solo terreno más lejos
     static constexpr int kObjectRadius = 2;
     static constexpr int kTerrainRadius = 4;
@@ -226,6 +228,8 @@ private:
     };
     std::vector<std::pair<float, Cell*>> fxOrder_;
     fxgl::Uniforms fxu_, fxs_;  // de objectProg_ y solidProg_
+    fxgl::LampUniforms lampT_, lampC_, lampS_;  // del terreno y de esos dos
+    const f3::SpotLight* lamp_ = nullptr;
     double waterTime_ = 0;  // reloj de las olas (s)
     float animTime_ = 0;  // reloj de las animaciones de los personajes (s)
     // Pose de los personajes: a menos de ~43 m cada fotograma; hasta ~100 m, uno de cada 2; más lejos, uno de cada 8

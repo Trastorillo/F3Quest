@@ -504,6 +504,20 @@ int pantallasCommand(int argc, char** argv) {
     }
     go(I::Right);
     shot("mapa_local_fuera");
+    {
+        // La flecha va hacia donde se mira, aunque el cuerpo no gire
+        float here[3], yaw = 0;
+        world.refPos(P, here);
+        const char* const kWay[4] = {"flecha_norte", "flecha_este", "flecha_sur", "flecha_oeste"};
+        bool all = true;
+        for (int i = 0; i < 4; ++i) {
+            world.setPlayerPos(here, 0.3f);
+            world.setPlayerLook(float(i) * 1.5707963f);
+            all = all && std::fabs(m.pipState().yaw - float(i) * 1.5707963f) < 1e-4f && m.mapHeading(yaw) && yaw == m.pipState().yaw;
+            shot(kWay[i]);
+        }
+        check("la flecha del mapa mira hacia donde se mira", all);
+    }
     go(I::Alt, 2);
     shot("mapa_local_niebla");
     {

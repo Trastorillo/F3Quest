@@ -26,6 +26,7 @@
 #include "audio/mixer.h"
 #include "world/menu_tiles.h"
 #include "world/cell.h"
+#include "world/spot.h"
 #include "world/actor.h"
 #include "world/collision.h"
 #include "world/exposure.h"
@@ -65,6 +66,7 @@ static int usage() {
     return 2;
 }
 
+int focosCommand(int argc, char** argv);  // tools/f3focos.cpp
 int relieveCommand(int argc, char** argv);  // tools/f3relieve.cpp
 int main(int argc, char** argv) {
     if (argc < 3) return usage();
@@ -73,6 +75,7 @@ int main(int argc, char** argv) {
     auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     if (int r = soundCommand(argc, argv); r >= 0) return r;
     if (std::getenv("F3_RELIEVE")) nifRelief = true;  // cualquier orden, como en el modo Quality
+    if (cmd == "focos") { const int r = focosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "relieve") { const int r = relieveCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "menus") { const int r = menusCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "carga") { const int r = cargaCommand(argc, argv); return r == 2 ? usage() : r; }
@@ -520,6 +523,27 @@ int main(int argc, char** argv) {
         } else if (argc > 8)
             for (int i = 0; i < 3; ++i) cam.pos[i] += float(std::atof(argv[6 + i]));
         if (argc > 9) cam.pitch = float(std::atof(argv[9])) * 3.14159265f / 180;
+        // F3_FOCOS=1: con los focos de las lámparas (modo Quality). F3_LINTERNA=1: con la luz del Pip-Boy hacia donde se mira,
+        // desde la mano izquierda
+        if (std::getenv("F3_FOCOS")) {
+            CollisionWorld walls;
+            walls.build(sc);
+            sceneSpots(sc, walls);
+            std::printf("focos: %zu\n", sc.spots.size());
+            for (const SpotLight& s : sc.spots)
+                std::printf("  (%.0f %.0f %.0f) hacia (%.2f %.2f %.2f) borde %.0f grados, hasta %.0f, radio %.0f, color %.2f %.2f %.2f%s, %s\n", s.pos[0], s.pos[1], s.pos[2], s.dir[0], s.dir[1],
+                            s.dir[2], std::acos(s.cosOut) * 57.3f, s.end, s.radius, s.colorG[0], s.colorG[1], s.colorG[2], s.pulse >= 0 ? " parpadea" : "",
+                            sc.modelKeys[size_t(sc.placements[size_t(s.source)].model)].c_str());
+        }
+        SpotLight lamp;
+        bool lampOn = false;
+        if (PointLight base; std::getenv("F3_LINTERNA") && esm.byEditorId("PipboyLight640") && lightOf(esm, esm.byEditorId("PipboyLight640")->formId, base)) {
+            const float sh = std::sin(cam.heading), ch = std::cos(cam.heading);
+            const float dir[3] = {sh * std::cos(cam.pitch), ch * std::cos(cam.pitch), std::sin(cam.pitch)};
+            const float hand[3] = {cam.pos[0] - ch * 15 + sh * 30, cam.pos[1] + sh * 15 + ch * 30, cam.pos[2] - 25};
+            sc.spots.push_back(lamp = pipBoySpot(base, hand, dir));
+            lampOn = true;
+        }
         // Exposición automática y brillo de lo que emite luz, como en las gafas (--sin-hdr: sin ellos)
         bool hdr = true;
         for (int i = 5; i < argc; ++i) hdr = hdr && std::string(argv[i]) != "--sin-hdr";

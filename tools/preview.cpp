@@ -3,6 +3,7 @@
 #include "world/fx.h"
 #include "world/lighting.h"
 #include "world/relief.h"
+#include "world/spot.h"
 #include "world/weather.h"
 
 #include <algorithm>
@@ -269,9 +270,12 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
             }
         }
     };
+    const std::vector<const SpotLight*> spotList = spotsOn(scene);
     for (int pass = 0; pass < kPasses; ++pass) {
         if (pass == kBlend && gSky && gWater) drawWater();
         auto drawShape = [&](const Placement& pl, const NifShape& s, const float* m, int ti, const FxShapeState* st) {
+            const SpotLight* spots[kSpotsPerObject];
+            const int spotCount = spotsNear(spotList, pl.center, pl.radius, spots);
             {
                 const bool fxSurface = s.unlit && s.alphaBlend;  // haz, brillo o partícula
                 const float shapeAlpha = st ? st->alpha : s.materialAlpha;
@@ -436,7 +440,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                             sun.shine(rp, eye, s.gloss, shine);
                                             for (int k = 0; k < 3; ++k) l[k] += em[k];
                                         } else {
-                                            reliefLight(scene, pl, wp, rp, eye, s.gloss, em, l, shine, cam.exposure);
+                                            reliefLight(scene, pl, wp, rp, eye, s.gloss, em, l, shine, cam.exposure, spots, spotCount);
                                         }
                                         for (int k = 0; k < 3; ++k) c[k] = addShine(c[k] * l[k], shine[k]);
                                     } else if (gSky) {
@@ -453,8 +457,9 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         }
                                         len = std::sqrt(len) + 1e-9f;
                                         for (float& q : nn) q /= len;
-                                        const float em[3] = {emis[0] * cam.emissiveMult, emis[1] * cam.emissiveMult,
+                                        float em[3] = {emis[0] * cam.emissiveMult, emis[1] * cam.emissiveMult,
                                                              emis[2] * cam.emissiveMult};
+                                        for (int i = 0; i < spotCount; ++i) addSpot(*spots[i], wp, nn, 1, em);
                                         pixelLight(scene, pl, wp, nn, em, l, cam.exposure);
                                         for (int k = 0; k < 3; ++k) c[k] *= l[k];
                                     }

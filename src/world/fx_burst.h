@@ -60,7 +60,7 @@ public:
     bool recent(int model, const float pos[3], float radius, float seconds) const;
     void light(const PointLight& L, float hold, float fade, Handle follow = 0);
     const std::vector<PointLight>& lights() const { return lit_; }  // las encendidas ahora, ya con su fuerza
-    // La luz del Pip-Boy del jugador: una más, la última, hasta que se quite. nullptr: apagada
+    // La luz del Pip-Boy del jugador, para saber cuánto se le ve (lightAt). nullptr: apagada. La que alumbra es un foco (world/spot.h)
     void setLamp(const PointLight* lamp);
     const PointLight* lamp() const { return lampOn_ ? &lamp_ : nullptr; }
 

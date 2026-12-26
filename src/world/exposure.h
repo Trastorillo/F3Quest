@@ -12,8 +12,9 @@ namespace f3 {
 
 // Luminosidad media (lineal) de lo que se ve: luz de la celda en los puntos que tocan los rayos por el albedo medio
 // de una pared del Refugio. < 0 si ningún rayo choca con nada.
-// lamp: una luz más, la del Pip-Boy
-float sceneLuminance(const CellScene& scene, const CollisionWorld& cw, const float eye[3], float yaw, const PointLight* lamp = nullptr);
+// lamp: una luz más, la del Pip-Boy. Los focos de las lámparas (CellScene::spots) no cuentan: el juego no los tiene, y la imagen
+// se le oscurecería al acercarse a uno
+float sceneLuminance(const CellScene& scene, const CollisionWorld& cw, const float eye[3], float yaw, const SpotLight* lamp = nullptr);
 
 constexpr float kMaxExposure = 3.0f;  // como mucho triplica (que una sala a oscuras no se vea de día)
 

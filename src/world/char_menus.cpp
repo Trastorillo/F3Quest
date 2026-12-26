@@ -129,6 +129,13 @@ void CharacterMenus::friendsChanged() {
     touch();
 }
 
+bool CharacterMenus::mapHeading(float& yaw) const {
+    float at[3];
+    if (kind_ != kPipBoy || tab_ != 2 || (subtab_[2] != kSubLocal && subtab_[2] != kSubMap) || !world()) return false;
+    world()->playerOnMap(at, yaw);
+    return true;
+}
+
 void CharacterMenus::publicChanged() {
     if (kind_ != kPause || !public_) return;
     clampSelection();

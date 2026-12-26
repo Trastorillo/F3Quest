@@ -112,6 +112,7 @@ public:
     // Cambia cada vez que lo que se ve puede haber cambiado (para no repintar el panel sin hacer falta)
     uint32_t revision() const { return revision_; }
     void touch() { ++revision_; }
+    bool mapHeading(float& yaw) const;  // hacia dónde mira la flecha del mapa. false: no hay ninguno a la vista
     // Han cambiado las balizas de los amigos: repinta los mapas o la radio, si están a la vista
     void friendsChanged();
     void publicChanged();           // ha llegado la lista de balizas públicas

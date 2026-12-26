@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "world/lighting.h"
+#include "world/spot.h"
 
 namespace f3 {
 
@@ -11,7 +12,7 @@ namespace f3 {
 // con la del Refugio (1,3), unos 0,2, la de los pasillos que ya se veían bien en las gafas
 constexpr float kRefPerTarget = 0.16f;
 
-float sceneLuminance(const CellScene& scene, const CollisionWorld& cw, const float eye[3], float yaw, const PointLight* lamp) {
+float sceneLuminance(const CellScene& scene, const CollisionWorld& cw, const float eye[3], float yaw, const SpotLight* lamp) {
     // 5 x 3 rayos en un abanico de ±50° a los lados y de -35° a +15° en vertical (más suelo y paredes que techo)
     constexpr float kAlbedo = 0.35f;  // media de las texturas del Refugio, en lineal
     float sum = 0;
@@ -29,12 +30,7 @@ float sceneLuminance(const CellScene& scene, const CollisionWorld& cw, const flo
             relight(scene, probe);
             float l[3];
             float extra[3] = {0, 0, 0};
-            if (lamp) {
-                const float d[3] = {lamp->pos[0] - at[0], lamp->pos[1] - at[1], lamp->pos[2] - at[2]};
-                const float d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2], att = 1 - d2 / (lamp->radius * lamp->radius);
-                const float nl = (h.n[0] * d[0] + h.n[1] * d[1] + h.n[2] * d[2]) / (std::sqrt(d2) + 1e-4f);
-                if (att > 0 && nl > 0) for (int k = 0; k < 3; ++k) extra[k] = lamp->colorG[k] * att * nl;
-            }
+            if (lamp) addSpot(*lamp, at, h.n, 1, extra);
             pixelLight(scene, probe, at, h.n, extra, l);
             sum += 0.2126f * l[0] + 0.7152f * l[1] + 0.0722f * l[2];
             ++n;

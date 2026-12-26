@@ -47,12 +47,12 @@ std::vector<WorldServices::Place> GameWorld::places() {
 
 bool GameWorld::playerOnMap(float pos[3], float& yaw) {
     const bool out = player().world != 0;
-    yaw = player().rot[2];
+    // La flecha del mapa va con la cabeza: el giro del jugador es el del mando
+    yaw = playerLookSet_ ? playerLook_ : player().rot[2];
     // Sin haber pisado aún la calle, por donde se saldría a ella
     if (!out && !x_.outsideWorld && targetAt(QuestRuntime::kPlayerRef, true, pos)) return false;
     std::memcpy(pos, out ? player().pos : x_.outsidePos, sizeof(x_.outsidePos));
     onMap(out ? player().world : x_.outsideWorld, pos);
-    yaw = player().rot[2];
     return out;
 }
 

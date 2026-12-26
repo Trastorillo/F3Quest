@@ -81,6 +81,18 @@ struct PointLight {
     uint32_t baseId;
 };
 
+// Un foco (world/spot.h)
+struct SpotLight {
+    float pos[3] = {0, 0, 0}, dir[3] = {0, 0, -1};  // hacia dónde alumbra
+    float colorG[3] = {0, 0, 0};                    // en gamma, como PointLight::colorG
+    float radius = 1;
+    float cosOut = 0.9f, edge = 10;   // coseno de su borde y lo deprisa que se llena hacia dentro
+    float spill = 0;                  // lo que alumbra fuera del haz
+    float end = 1e9f;                 // hasta dónde llega siguiendo su eje
+    int source = -1;                  // colocación de la que sale: si está escondida, no alumbra
+    int pulse = -1;                   // luz de la escena con la que parpadea
+};
+
 // Puerta. Con destino (XTEL) lleva a otra celda; sin destino se abre y se cierra en el sitio.
 struct Door {
     bool teleport = false;
@@ -112,6 +124,7 @@ struct CellScene {
     std::vector<ActorRig> rigs;
     std::vector<Placement> placements;
     std::vector<PointLight> lights;
+    std::vector<SpotLight> spots;  // solo en el modo Quality (sceneSpots)
     std::vector<Door> doors;
     // Iluminación de la celda (XCLL), en color lineal
     float ambient[3] = {0.25f, 0.25f, 0.25f};

@@ -271,8 +271,13 @@ bool updateView(PipBoy& pb, double now, bool opened) {
     }
     const bool touched = opened || menus.revision() != pb.viewRevision;
     if (touched) pb.viewAgain = now + 0.4;
-    if (pb.drawing.valid() || (!touched && (pb.viewAgain == 0 || now < pb.viewAgain))) return true;
-    if (!touched) pb.viewAgain = 0;
+    // En los mapas, también al girar la cabeza: la flecha va con ella
+    float yaw = pb.viewYaw;
+    menus.mapHeading(yaw);
+    const bool turned = std::fabs(std::remainder(yaw - pb.viewYaw, 6.2831853f)) > 0.07f && now > pb.viewTurned + 0.2;
+    if (pb.drawing.valid() || (!touched && !turned && (pb.viewAgain == 0 || now < pb.viewAgain))) return true;
+    if (!touched && now >= pb.viewAgain) pb.viewAgain = 0;
+    pb.viewYaw = yaw, pb.viewTurned = now;
     pb.viewRevision = menus.revision();
     pb.drawing = std::async(std::launch::async, [&pb, data = pb.data, s = menus.pipState(), color = pb.color]() {
         std::vector<uint8_t> px;

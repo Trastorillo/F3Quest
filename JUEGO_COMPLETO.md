@@ -148,6 +148,14 @@ En multivista, cada programa de vértices usa `Stereo::vs()`, `TO_EYE` y, si nec
   cambia una, hay que cambiar la otra. Va por `#ifdef RELIEF`, así que los demás modos ni leen ni pintan nada de esto. Llega hasta
   50 m y no lo llevan el terreno ni lo lejano. En el PC se ve con `F3_RELIEVE=1` delante de `f3info render` o `extrender`, y
   `f3info relieve <Data>` comprueba los mapas y las tangentes. El brillo es uno por punto, no uno por luz como en el original.
+- **Luz del Pip-Boy** (1.7.1): sale de la mano izquierda hacia donde apunta su mando, en haz (`src/world/spot.h`, repetido en
+  `android/spot_gl.h`). En el original (`PipboyLight640`) alumbra en redondo, 768 unidades: se quedan su color y un resto de ese
+  resplandor. Fuera, las demás luces van por vértice y ella por píxel. Para saber cuánto se le ve al jugador sigue contando la del
+  juego. En el PC, `F3_LINTERNA=1` delante de `f3info render`.
+- **Focos de las lámparas** (1.7.1, solo en Quality y en interiores): cada haz que el juego pinta (`fxlightbeam*`) alumbra también
+  el suelo, con su sitio, su abertura y su color. Cuatro o cinco mil haces en 380 celdas; los que dejan entrar la luz del cielo no
+  llevan. No cuentan para la exposición. En el PC, `F3_FOCOS=1`; `f3info focos` los cuenta. Fuera no hay sitio: en Megatón, en
+  Quality y a 90 Hz, la GPU ya va por 20-22 ms de 22,2; dentro sobraban unos 7.
 - **Refresh Rate** (1.7): 72 o 90 Hz, al momento y con cualquier modo (`android/display_rate.h`). A 90 se pide a la GPU un nivel alto.
 - Las luces que en el original parpadean o laten lo hacen en todos los modos (`src/world/light_flicker.h`).
 

@@ -244,6 +244,7 @@ uniform highp vec3 uLightPos[8];
 uniform vec3 uLightColor[8];
 uniform highp float uLightRadius[8];
 uniform float uExposureG;  // exposición automática (world/exposure.h), ya pasada a gamma: multiplica a la suma
+//SPOTIN
 vec3 cellLight(vec3 emissive) {
     vec3 n = normalize(vNrm);
 #ifdef RELIEF
@@ -268,6 +269,7 @@ vec3 cellLight(vec3 emissive) {
         if (nl <= 0.0) continue;
         lit += uLightColor[i] * att * nl;
     }
+    lit += spotLight(n);
     lit *= uExposureG;
     // Tope suave por encima de 1 (kLightMax = 1,6) y a lineal
     vec3 over = max(lit - 1.0, 0.0);
@@ -429,7 +431,12 @@ struct App {
     // Luz del Pip-Boy (Y mantenido): la LIGH del juego, en la muñeca. Encendida hasta que se apaga o se sale de la partida
     bool pipLight = false;
     f3::PointLight pipLamp{};       // radius 0: aún sin leer
-    float pipLampAt[3] = {0, 0, 0};  // dónde va este fotograma
+    float pipLampAt[3] = {0, 0, 0};  // la muñeca, este fotograma
+    // Alumbra como una linterna, hacia donde apunta la mano izquierda (world/spot.h)
+    f3::SpotLight pipSpot;
+    bool pipSpotOn = false;
+    fxgl::LampUniforms lampUniforms;
+    fxgl::SpotUniforms spotUniforms;  // las lámparas del juego, en el modo Quality
     float frameDt = 0;
     float exposureDt = 0, emissiveMult = 1, imgTarget = 0, imgAdapt = 0.3f;
     // Imagen de la celda interior (IMGS: la XCIM de la celda o la de SetCellImageSpace)
@@ -923,6 +930,10 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
             out->collision.build(out->scene);
             out->occlusion.build(out->scene);
             f3::placeActorsOnGround(out->scene, out->collision);
+            if (fxgl::relief) {
+                f3::sceneSpots(out->scene, out->collision);
+                LOGI("focos de las lámparas: %zu", out->scene.spots.size());
+            }
             LOGI("celda %s: %zu colocadas, %zu modelos, %zu texturas, %zu triángulos de colisión, %zu puertas",
                  cell.c_str(), out->scene.placements.size(), out->scene.models.size(), out->scene.textures.size(),
                  out->collision.triangleCount(), out->scene.doors.size());
@@ -1808,6 +1819,7 @@ bool initXr(App& app) {
     app.uLightPos = glGetUniformLocation(app.program, "uLightPos");
     app.uLightColor = glGetUniformLocation(app.program, "uLightColor");
     app.uLightRadius = glGetUniformLocation(app.program, "uLightRadius");
+    app.lampUniforms.find(app.program), app.spotUniforms.find(app.program);
     app.uTex = glGetUniformLocation(app.program, "uTex");
     app.uUnlit = glGetUniformLocation(app.program, "uUnlit");
     app.uAlphaRef = glGetUniformLocation(app.program, "uAlphaRef");
@@ -2851,7 +2863,7 @@ void updateExposure(App& app, float dt, const float eye[3], float yaw) {
     if (app.exposure.adapted >= 0 && ++app.exposureFrame < kExposureEvery) return;
     app.exposureFrame = 0;
     const float lum = f3::sceneLuminance(app.loaded->scene, app.loaded->collision, eye, yaw,
-                                         app.systemsUp ? app.combat.combat()->bursts().lamp() : nullptr);
+                                         app.pipSpotOn ? &app.pipSpot : nullptr);
     app.exposure.update(lum, app.exposureDt, app.imgTarget, app.imgAdapt, f3::kMaxExposure);
     app.exposureDt = 0;
 }
@@ -3337,6 +3349,10 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
         glUniform3fv(app.uLightColor, nl, lcol);
         glUniform1fv(app.uLightRadius, nl, lrad);
     }
+    app.lampUniforms.set(app.pipSpotOn ? &app.pipSpot : nullptr);
+    app.lampUniforms.at(chest, 90);
+    app.spotUniforms.begin(*light, f3x::Stereo::get().frustum(vp.m), app.fxTime);  // fuera no hay
+    app.spotUniforms.at(chest, 60);
     const bool his = other && app.friendModel.body;  // con lo que lleva él
     const f3::PlayerBody& b = his ? *app.friendModel.body : *app.body;
     const std::vector<GpuShape>&shapes = his ? app.friendModel.shapes : app.bodyShapes, &gunShapes = his ? app.friendModel.weaponShapes : app.weaponShapes;
@@ -4575,6 +4591,8 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     glUniform3fv(app.uFogColor, 1, light.fogColor);
     glUniform3f(app.uFog, light.fogNear, light.fogFar, light.fogPower);
     setImageSpace(app);
+    app.lampUniforms.set(app.pipSpotOn ? &app.pipSpot : nullptr);
+    app.spotUniforms.begin(light, fr, app.fxTime);
     // Opacos; pelo, en dos pasos (el núcleo, que escribe profundidad para que los haces de luz de detrás no lo borren, y
     // los bordes, que solo se mezclan); y transparentes (brillos, cristales, conos de luz) con la mezcla de cada modelo y
     // sin escribir profundidad.
@@ -4630,6 +4648,9 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 glUniform3fv(app.uLightColor, nl, lcol);
                 glUniform1fv(app.uLightRadius, nl, lrad);
             }
+            const float lampReach = p.radius > 0 ? p.radius : 1e5f;  // sin medida, por si acaso
+            app.lampUniforms.at(p.center, lampReach);
+            app.spotUniforms.at(p.center, lampReach);
             const float ex = p.center[0] - eye[0], ey = p.center[1] - eye[1], ez = p.center[2] - eye[2], reach = f3::kReliefFar + p.radius;
             const bool bumps = p.radius <= 0 || ex * ex + ey * ey + ez * ez < reach * reach;
             const auto* pals = &p - placements.data() < ptrdiff_t(palettes.size())
@@ -4691,6 +4712,21 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
 }
 
 // Partículas, haces y piezas que se mueven solas: una vez por fotograma, vistas desde entre los dos ojos
+// La linterna del Pip-Boy: sale de la mano izquierda, hacia donde apunta su mando (que es el derecho en espejo, HandAim). Sin
+// mando, de la muñeca hacia donde se mira
+void aimPipLight(App& app, const float look[3]) {
+    float at[3], dir[3];
+    const auto& hand = app.rawHand[0];
+    if (hand.valid) {
+        const float* a = app.handAim.dir;
+        for (int i = 0; i < 3; ++i) dir[i] = -hand.rot[i * 3] * a[0] + hand.rot[i * 3 + 1] * a[1] + hand.rot[i * 3 + 2] * a[2];
+        for (int i = 0; i < 3; ++i) at[i] = hand.pos[i] + dir[i] * 12;  // por delante de los dedos, que si no se los come la luz
+    } else {
+        std::memcpy(at, app.pipLampAt, sizeof at), std::memcpy(dir, look, sizeof dir);
+    }
+    app.pipSpot = f3::pipBoySpot(app.pipLamp, at, dir);
+}
+
 void updateFx(App& app, const XrPosef& head, float dt) {
     f3::FxView v;
     stageToWorld(app, head.position, v.eye);
@@ -4710,6 +4746,9 @@ void updateFx(App& app, const XrPosef& head, float dt) {
         const bool lamp = app.pipLight && app.pipLamp.radius > 0 && app.game.active() && app.character && app.character->pipBoyAvailable();
         std::memcpy(app.pipLamp.pos, app.pipLampAt, sizeof app.pipLamp.pos);
         c.bursts().setLamp(lamp ? &app.pipLamp : nullptr);
+        app.pipSpotOn = lamp;
+        if (lamp) aimPipLight(app, v.fwd);
+        app.exterior.setLamp(lamp ? &app.pipSpot : nullptr);
         c.bursts().update(v, app.fxFrame, from(app.bursts.textures));
         app.bursts.updateMarks(c.marks(), v, app.exterior.active() ? &app.exterior.lighting() : app.loaded ? &app.loaded->scene : nullptr);
         app.exterior.setFlashes(&c.bursts().lights());

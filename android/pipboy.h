@@ -50,6 +50,8 @@ struct PipBoy {
     std::future<std::vector<uint8_t>> drawing;
     bool viewFailed = false, viewShown = false, showView = false;
     uint32_t viewRevision = 0;
+    float viewYaw = 0;               // hacia dónde miraba la flecha del mapa la última vez que se pintó
+    double viewTurned = 0;           // cuándo: girar la cabeza no la repinta más de cinco veces por segundo
     double viewAgain = 0;             // se repite poco después de tocar algo: lo que se toma tarda un tic en hacer efecto
     // Los que van delante de la cabeza (pausa, balizas, muerte), con la letra del juego y a más resolución (world/pause_view.h).
     // Si la copia del jugador no trae las letras, se queda el panel de texto
