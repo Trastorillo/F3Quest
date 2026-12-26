@@ -194,6 +194,7 @@ public:
     void openBox(uint32_t id);
     bool canLend() const { return canSave() && !inCharGen_; }  // y para que entre otro en esta
     void visitMove(uint32_t space, const float pos[3], float yaw);  // detrás del amigo, a otro mundo o celda
+    uint32_t bodySlots[4] = {0, 0, 0, 0};            // armas en la cadera y la espalda (vr_hands.h): van con la partida
     uint32_t loads() const { return loads_; }        // cuántas partidas se han empezado o cargado en este mundo
     SaveHeader saveHeader() const;
     // Nombre de un sitio para el jugador: FULL de la celda o, en el exterior, del mundo

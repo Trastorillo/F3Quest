@@ -65,6 +65,8 @@ int juguetesCommand(int argc, char** argv) {
     lo.unsolid = [&](uint32_t ref) { cw.setEnabled(find(ref), false); };
     lo.gather = [&](const float a[3], const float b[3], std::vector<CollisionTri>& out) { cw.trianglesIn(a, b, out); };
     uint32_t want = 0;
+    int grabs = 0;
+    lo.onGrab = [&](uint32_t, bool) { ++grabs; };
     lo.onRest = [&](uint32_t ref, const float p[3], const float*) { if (ref == want) std::memcpy(rest, p, sizeof(rest)), rested = true; };
 
     std::vector<uint32_t> list;
@@ -102,15 +104,17 @@ int juguetesCommand(int argc, char** argv) {
         cam.heading = 135 * 3.14159265f / 180, cam.pitch = -0.4f;
         auto shot = [&](const char* w) { if (!png.empty()) renderPreview(sc, imgs, cam, 1280, 720, png + "_" + w + ".png"); };
         shot("antes");
-        LooseObjects::Hand hand;
+        LooseObjects::Hand hand, left;
         hand.valid = true;
+        int side = 0;
         float goal[3] = {o[0], o[1], o[2] + 40};
         if (hasTo) std::memcpy(goal, to, sizeof(goal));
         std::memcpy(hand.pos, probe.center(), sizeof(hand.pos));  // la mano va a cogerlo y lo lleva en medio segundo
         const float dt = 1.0f / 72;
         auto tick = [&] {
             const auto t0 = std::chrono::steady_clock::now();
-            lo.update(dt, hand, -1e9f);
+            if (side) left = hand;
+            lo.update(dt, side ? LooseObjects::Hand() : hand, -1e9f, &left);
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             if (ms > worst) worst = ms, worstRef = ref;
             total += ms, ++ticks;
@@ -120,6 +124,11 @@ int juguetesCommand(int argc, char** argv) {
             for (int k = 0; k < 3; ++k) hand.pos[k] = probe.center()[k] + (goal[k] - probe.center()[k]) * std::min(1.0f, float(i) / 36);
             tick();
         }
+        // De una mano a la otra: no se suelta por el camino ni se mueve del sitio
+        const int events = grabs;
+        const bool passed = lo.grab(ref, hand, {}, 1) && !lo.held(0) && lo.held(1) == ref && grabs == events;
+        side = 1;
+        for (int i = 0; i < 20; ++i) tick();
         LooseBody held;
         held.create(model, p.m);
         const float gap = std::hypot(held.center()[0] - goal[0], held.center()[1] - goal[1], held.center()[2] - goal[2]);
@@ -128,7 +137,9 @@ int juguetesCommand(int argc, char** argv) {
             for (int k = 0; k < 3; ++k) hand.pos[k] += thrown[k] * dt;
             tick();
         }
-        lo.release();
+        lo.release(0);  // la derecha ya no lo tiene
+        const bool kept = lo.held(1) == ref;
+        lo.release(1);
         float t = 0, last[3];
         for (; t < 20 && !rested; t += dt) tick();
         std::memcpy(last, p.m + 12, sizeof(last));
@@ -139,7 +150,7 @@ int juguetesCommand(int argc, char** argv) {
         const bool floor = cw.groundHeight(end.center()[0], end.center()[1], end.center()[2] + 1, end.center()[2] - 200, g);
         const float over = floor ? end.lowest() - g : 999;
         if (gap >= 15) ++stopped;  // algo lo frena por el camino (la balda de encima de una estantería)
-        const bool ok = rested && (all || gap < 15) && turned < 0.01f && over > -3 && over < 60 && t < 16;
+        const bool ok = rested && passed && kept && grabs == events + 1 && (all || gap < 15) && turned < 0.01f && over > -3 && over < 60 && t < 16;
         if (!ok) ++bad;
         if (!all || !ok)
             std::printf("%s %s [%08X] masa %.1f: en la mano a %.1f de donde toca, giro %.4f; de (%.0f, %.0f, %.0f) y se para en %.1f s en (%.0f, %.0f, %.0f), %.1f sobre lo que tiene debajo\n",

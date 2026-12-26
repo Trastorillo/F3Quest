@@ -1,0 +1,351 @@
+// f3info manos <Data>: los gestos con las manos (world/vr_hands) sin gafas.
+//   Un jugador de mentira mueve las manos: guarda y saca armas de la cadera y la espalda, se clava el estimulante y sujeta un
+//   rifle con las dos manos. Después, con las armas del juego: que cada una cuelgue hacia abajo y pegada al cuerpo, y que a
+//   las de mira se les encuentre la lente. Y que guardar un arma y sacarla no la recargue.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "data/bsa.h"
+#include "data/esm.h"
+#include "data/game_files.h"
+#include "data/nif.h"
+#include "world/cell.h"
+#include "world/collision.h"
+#include "world/combat.h"
+#include "world/vr_hands.h"
+#include "world/weapon.h"
+
+using namespace f3;
+bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);
+
+namespace {
+
+int bad = 0;
+void check(bool ok, const char* what) {
+    std::printf("  %s  %s\n", ok ? "ok " : "MAL", what);
+    bad += !ok;
+}
+
+constexpr uint32_t kPistol = 0x10, kRifle = 0x20, kShotgun = 0x21, kKnife = 0x11, kStim = 0x30;
+
+struct Sim {
+    VrHands h;
+    VrHandsInput in;
+    std::set<uint32_t> bag{kPistol, kRifle, kShotgun, kKnife};
+    int stims = 1, used = 0;
+    float buzz[2] = {0, 0};
+
+    Sim() {
+        in.dt = 1 / 72.0f, in.enabled = true, in.bodyYaw = 0.7f;
+        in.head[0] = 100, in.head[1] = -50, in.head[2] = 120;
+        in.has = [this](uint32_t w) { return bag.count(w) != 0; };
+        in.isLong = [](uint32_t w) { return w >= 0x20; };
+        in.stimpak = [this] { return stims > 0 ? kStim : 0u; };
+        for (int i = 0; i < 2; ++i) in.hand[i].valid = true;
+        away(0), away(1);
+    }
+    void set(int hand, const float p[3]) {
+        std::memcpy(in.hand[hand].pos, p, sizeof(in.hand[hand].pos));
+        for (int k = 0; k < 3; ++k) in.hand[hand].wrist[k] = p[k], in.hand[hand].elbow[k] = p[k] - (k == 2 ? 18.0f : 0.0f);
+    }
+    // Delante, a un lado, donde no hay ningún sitio
+    void away(int hand) {
+        const float c = std::cos(in.bodyYaw), s = std::sin(in.bodyYaw), r = hand ? 18.0f : -18.0f;
+        const float p[3] = {in.head[0] + c * r - s * 35, in.head[1] + s * r + c * 35, in.head[2] - 20};
+        set(hand, p);
+    }
+    void slot(int hand, int s) {
+        float p[3];
+        VrHands::place(s, in.head, in.bodyYaw, in.scale, p);
+        set(hand, p);
+    }
+    void chest(int hand) {
+        float p[3];
+        VrHands::chest(in.head, in.bodyYaw, in.scale, p);
+        set(hand, p);
+    }
+    VrHandsOutput step() {
+        const VrHandsOutput o = h.update(in);
+        if (o.change) in.weapon = o.equip, in.weaponLong = o.equip >= 0x20;
+        if (o.inject) --stims, ++used;
+        for (int i = 0; i < 2; ++i) buzz[i] = o.buzz[i];
+        return o;
+    }
+    VrHandsOutput press(int hand) {
+        in.hand[hand].grip = false, step();
+        in.hand[hand].grip = true;
+        const VrHandsOutput o = step();
+        in.hand[hand].grip = false;
+        const VrHandsOutput after = step();
+        (void)after;
+        return o;
+    }
+};
+
+float len(const float v[3]) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+
+void holsters() {
+    std::printf("armas en el cuerpo\n");
+    Sim s;
+    s.in.weapon = kPistol;
+    s.away(1);
+    check(!s.press(1).change && s.in.weapon == kPistol, "lejos del cuerpo el agarre no guarda nada");
+    s.slot(1, VrHands::kRightHip);
+    VrHandsOutput o = s.press(1);
+    check(o.change && !o.equip && o.taken[1] && s.h.slot(VrHands::kRightHip) == kPistol && !s.in.weapon, "la pistola, a la cadera derecha");
+    s.slot(1, VrHands::kLeftHip);
+    check(!s.press(1).change, "con la mano vacía, un sitio vacío no hace nada");
+    s.slot(1, VrHands::kRightHip);
+    o = s.press(1);
+    check(o.change && o.equip == kPistol && !s.h.slot(VrHands::kRightHip), "y de vuelta a la mano");
+    // Mantener el agarre apretado después de guardarla no agarra otra cosa
+    s.in.hand[1].grip = true;
+    s.step();
+    s.away(1);
+    check(s.step().taken[1], "sin soltar el agarre, no coge nada más");
+    s.in.hand[1].grip = false;
+    s.step();
+    s.in.hand[1].grip = true;
+    check(!s.step().taken[1], "al volver a apretarlo, sí");
+    s.in.hand[1].grip = false;
+    s.step();
+    // Desde el Pip-Boy
+    s.h.reset();
+    s.in.weapon = kPistol, s.in.weaponLong = false, s.step();
+    s.in.weapon = kRifle, s.in.weaponLong = true, s.step();
+    check(s.h.slot(VrHands::kRightHip) == kPistol, "al elegir otra en el Pip-Boy, la de antes va a la cadera");
+    s.in.weapon = kKnife, s.in.weaponLong = false, s.step();
+    check(s.h.slot(VrHands::kRightShoulder) == kRifle, "y el rifle, al hombro");
+    s.slot(1, VrHands::kRightShoulder);
+    o = s.press(1);
+    check(o.equip == kRifle && s.h.slot(VrHands::kRightShoulder) == kKnife, "con otra en la mano, se cambian");
+    s.bag.erase(kKnife), s.step();
+    check(!s.h.slot(VrHands::kRightShoulder), "lo que ya no lleva encima deja su sitio libre");
+    s.in.locked = true, s.slot(1, VrHands::kLeftHip);
+    check(!s.press(1).change && s.in.weapon == kRifle, "la que no se puede quitar se queda en la mano");
+    s.in.locked = false, s.in.enabled = false;
+    check(!s.press(1).change, "con un menú delante, nada");
+    s.in.enabled = true, s.in.holsters = false;
+    check(!s.press(1).change, "con la opción quitada, nada");
+    // Vibra al llegar y no a cada paso
+    Sim b;
+    b.in.weapon = kPistol;
+    int times = 0;
+    for (int i = 0; i < 72 * 6; ++i) {
+        if (i / 20 % 2) b.slot(1, VrHands::kRightHip);
+        else b.away(1);
+        b.step(), times += b.buzz[1] > 0;
+    }
+    check(times == 1, "al bracear no vibra a cada paso");
+}
+
+void stimpak() {
+    std::printf("estimulante en el pecho\n");
+    Sim s;
+    s.in.weapon = kPistol;
+    s.chest(1);
+    s.press(1);
+    check(s.h.stimHand() < 0, "la mano que lleva el arma no lo coge");
+    s.away(1), s.chest(0);
+    s.in.hand[0].grip = true;
+    VrHandsOutput o = s.step();
+    check(s.h.stimHand() == 0 && o.taken[0] && !o.inject, "la izquierda lo saca del pecho");
+    for (int i = 0; i < 40; ++i) s.step();
+    check(s.used == 0 && s.h.stimHand() == 0, "quieto en el pecho no se lo clava");
+    // Al otro brazo
+    float p[3];
+    for (int k = 0; k < 3; ++k) p[k] = (s.in.hand[1].elbow[k] + s.in.hand[1].wrist[k]) * 0.5f;
+    std::memcpy(s.in.hand[0].pos, p, sizeof(p));
+    o = s.step();
+    check(o.inject == kStim && s.used == 1 && s.h.stimHand() < 0, "en el antebrazo derecho, sí");
+    for (int i = 0; i < 40; ++i) s.step();
+    check(s.used == 1, "una sola vez");
+    s.in.hand[0].grip = false, s.step();
+    s.chest(0);
+    s.in.hand[0].grip = true, s.step();
+    check(s.h.stimHand() < 0 && s.buzz[0] > 0.7f, "sin estimulantes, avisa y no saca nada");
+    s.in.hand[0].grip = false, s.stims = 2, s.step();
+    s.in.hand[0].grip = true, s.step();
+    s.away(0), s.step();
+    s.in.hand[0].grip = false, s.step();
+    check(s.h.stimHand() < 0 && s.stims == 2, "si lo suelta no lo gasta");
+    s.chest(0), s.in.hand[0].grip = true, s.step();
+    s.away(0), s.step(), s.chest(0);
+    check(s.step().inject == kStim, "apartándolo y volviendo al pecho, también se lo clava");
+}
+
+void twoHands() {
+    std::printf("el arma con las dos manos\n");
+    Sim s;
+    s.in.weapon = kRifle, s.in.weaponLong = true;
+    const float right[3] = {110, -20, 95}, left[3] = {110, 5, 95};
+    s.set(1, right), s.set(0, left);
+    const auto weapon = [&] {
+        for (int k = 0; k < 3; ++k) s.in.grip[k] = right[k], s.in.tip[k] = right[k] + (k == 1 ? 55.0f : 0.0f);
+    };
+    weapon();
+    s.in.hand[0].grip = true;
+    check(s.step().taken[0] && s.h.twoHanded(), "la izquierda agarra el guardamanos");
+    // Giro del mando al agarrar: cualquiera; no puede saltar
+    const float a = 0.5f, c = std::cos(a), n = std::sin(a);
+    float rot[9] = {1, 0, 0, 0, c, -n, 0, n, c}, start[9], lp[3], lr[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    std::memcpy(start, rot, sizeof(rot));
+    std::memcpy(lp, left, sizeof(lp));
+    s.h.steady(1 / 72.0f, right, rot, lp, lr);
+    s.h.steady(1 / 72.0f, right, rot, lp, lr);
+    float jump = 0;
+    for (int i = 0; i < 9; ++i) jump = std::max(jump, std::fabs(rot[i] - start[i]));
+    check(jump < 0.002f, "al agarrarla no salta");
+    // Sube la izquierda: el cañón va detrás aunque la derecha no gire
+    const float up[3] = {110, 4, 105};
+    for (int i = 0; i < 72; ++i) {
+        std::memcpy(rot, start, sizeof(rot)), std::memcpy(lp, up, sizeof(lp));
+        s.h.steady(1 / 72.0f, right, rot, lp, lr);
+    }
+    float to[3], want[3];
+    for (int k = 0; k < 3; ++k) to[k] = lp[k] - right[k], want[k] = up[k] - right[k];
+    const float cosine = (to[0] * want[0] + to[1] * want[1] + to[2] * want[2]) / len(to) / len(want);
+    check(cosine > 0.9999f, "el cañón va hacia la mano izquierda");
+    check(std::fabs(len(to) - 25) < 0.1f, "la izquierda queda pegada al arma");
+    float ortho = 0;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            float d = 0;
+            for (int k = 0; k < 3; ++k) d += rot[i * 3 + k] * rot[j * 3 + k];
+            ortho = std::max(ortho, std::fabs(d - (i == j ? 1.0f : 0.0f)));
+        }
+    check(ortho < 1e-3f, "el giro sigue siendo un giro");
+    s.in.hand[0].grip = false, s.step();
+    check(!s.h.twoHanded(), "al soltar el agarre, la suelta");
+    s.in.hand[0].grip = true, s.step();
+    const float far[3] = {110, 60, 95};
+    s.set(0, far), s.step();
+    check(!s.h.twoHanded(), "y si se aparta mucho");
+    s.in.hand[0].grip = false, s.step(), s.set(0, left);
+    s.in.weapon = kPistol, s.in.weaponLong = false;
+    s.in.hand[0].grip = true, s.step();
+    check(!s.h.twoHanded(), "una pistola no se sujeta así");
+}
+
+void head() {
+    std::printf("la cabeza inclinada\n");
+    // Mirando 60° hacia abajo con yaw 0: gira alrededor del cuello, que no se mueve
+    const float a = -1.05f, c = std::cos(a), s = std::sin(a), eye0[3] = {0, 0, 120};
+    // Columnas: derecha, arriba y atrás, en el mundo del juego (adelante = +Y)
+    const float rot[9] = {1, 0, 0, 0, -s, -c, 0, c, -s}, flat[9] = {1, 0, 0, 0, 0, -1, 0, 1, 0};
+    float still[3], eye[3], level[3];
+    VrHands::levelHead(eye0, flat, 0, 1, still);
+    float off = 0;
+    for (int k = 0; k < 3; ++k) off = std::max(off, std::fabs(still[k] - eye0[k]));
+    check(off < 1e-3f, "derecha, son los ojos");
+    const float neck[3] = {0, -6, 113};
+    for (int k = 0; k < 3; ++k) eye[k] = neck[k] + rot[k * 3 + 1] * 7 - rot[k * 3 + 2] * 6;
+    VrHands::levelHead(eye, rot, 0, 1, level);
+    off = 0;
+    for (int k = 0; k < 3; ++k) off = std::max(off, std::fabs(level[k] - eye0[k]));
+    check(off < 1e-2f && eye[2] < 113, "mirándose la cadera, los sitios no se mueven");
+}
+
+void models(const EsmFile& esm, const GameData& gd) {
+    std::printf("las armas del juego\n");
+    int n = 0, wrong = 0, scopes = 0, blind = 0;
+    std::set<std::string> done;
+    for (const Record& r : esm.records()) {
+        if (r.type != fourcc("WEAP")) continue;
+        WeaponStats w;
+        if (!readWeapon(esm, r.formId, w) || w.model.empty() || !w.playable()) continue;
+        if (w.edid == "DLC05WeapClawArm") continue;  // la pinza de un robot, de dos metros
+        const bool scoped = (w.flags1 & 4) && scopeZoom(w.sightFov) > 1.1f;
+        if (!done.insert(w.model + (scoped ? "+" : "")).second) continue;
+        std::string key = BsaArchive::normalize(w.model), why;
+        if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
+        NifModel m;
+        if (!loadHeldModel(gd, key, m, &why)) continue;
+        ++n;
+        const HolsterFit f = holsterFit(m);
+        const float eye[3] = {0, 0, 120};
+        for (int slot = 0; slot < VrHands::kSlots; ++slot) {
+            float t[16], lo = 1e9f, hi = -1e9f, out = 0, det;
+            holsterPlace(f, slot, eye, 0, 1, t);
+            for (const NifShape& sh : m.shapes)
+                for (size_t i = 0; !sh.skinned && i + 2 < sh.positions.size(); i += 3) {  // con piel no se pinta
+                    const float* p = &sh.positions[i];
+                    float q[3];
+                    for (int k = 0; k < 3; ++k) q[k] = t[k] * p[0] + t[4 + k] * p[1] + t[8 + k] * p[2] + t[12 + k];
+                    lo = std::min(lo, q[2]), hi = std::max(hi, q[2]);
+                    out = std::max(out, std::hypot(q[0], q[1]));
+                }
+            det = t[0] * (t[5] * t[10] - t[6] * t[9]) - t[4] * (t[1] * t[10] - t[2] * t[9]) + t[8] * (t[1] * t[6] - t[2] * t[5]);
+            float along = 0;
+            for (int k = 0; k < 3; ++k) along += t[k * 4 + 2] * f.along[k];
+            if (along > -0.8f || std::fabs(det - 1) > 1e-3f || out > 75) {
+                ++wrong;
+                std::printf("    %s en el sitio %d: punta %.2f, giro %.3f, de %.0f a %.0f, a %.0f del eje\n", w.edid.c_str(), slot, along, det, lo, hi, out);
+            }
+        }
+        if (!scoped) continue;
+        ++scopes;
+        const ScopeFit s = scopeFit(m);
+        blind += !s.ok;
+        std::printf("    %-32s %.1f aumentos, lente (%.1f, %.1f, %.1f) radio %.1f; se ven %.1f grados%s\n", w.edid.c_str(), scopeZoom(w.sightFov), s.lens[0],
+                    s.lens[1], s.lens[2], s.radius, scopeFov(scopeLens(s.radius), scopeZoom(w.sightFov)) * 57.2958f, s.ok ? "" : "  SIN LENTE");
+    }
+    std::printf("  %d modelos, %d con mira\n", n, scopes);
+    check(n > 80 && !wrong, "todas cuelgan hacia abajo, del derecho y cerca del cuerpo");
+    check(scopes > 2 && !blind, "a todas las de mira se les encuentra la lente");
+    const float lens[3] = {0, 12, 100}, dir[3] = {0, 1, 0};
+    const float on[2][3] = {{-2, 0, 100}, {2.4f, 0, 100}}, aside[2][3] = {{-12, 10, 100}, {-8, 10, 100}}, front[2][3] = {{-2, 24, 100}, {2, 24, 100}};
+    check(atScope(on, lens, dir, 1, false) && !atScope(aside, lens, dir, 1, false) && !atScope(front, lens, dir, 1, false),
+          "se mira por ella desde detrás, no de lado ni por delante");
+}
+
+// Guardar un arma y volver a sacarla no la recarga
+void clip(const EsmFile& esm, const GameData& gd) {
+    std::printf("el cargador\n");
+    CellScene sc;
+    CollisionWorld cw;
+    std::string err;
+    if (!buildCell(esm, gd, "Vault101a", sc, &err)) return check(false, err.c_str());
+    cw.build(sc);
+    CombatWorld w(esm, gd);
+    w.setScene(&sc, &cw);
+    const Record* pistol = esm.byEditorId("Weap10mmPistol");
+    const Record* rifle = esm.byEditorId("WeapHuntingRifle");
+    WeaponStats a, b;
+    if (!pistol || !rifle || !readWeapon(esm, pistol->formId, a) || !readWeapon(esm, rifle->formId, b)) return check(false, "faltan las armas");
+    w.addAmmo(a.ammo, 100), w.addAmmo(b.ammo, 100);
+    w.equipPlayerWeapon(a.formId);
+    const int full = w.clip();
+    PlayerCombatInput in;
+    std::memcpy(in.feet, sc.spawn, sizeof(in.feet)), std::memcpy(in.eye, sc.spawn, sizeof(in.eye)), std::memcpy(in.muzzle, sc.spawn, sizeof(in.muzzle));
+    in.weaponPose = true, in.eye[2] += 112, in.muzzle[2] += 100;
+    for (int i = 0; i < 72 * 4 && w.clip() > full - 3; ++i) in.trigger = i % 30 < 5 ? 1.0f : 0.0f, w.playerInput(in), w.tick(1 / 72.0f);
+    const int left = w.clip();
+    w.unequipPlayerWeapon(), w.equipPlayerWeapon(b.formId), w.equipPlayerWeapon(a.formId);
+    std::printf("    %d de %d; guardada y sacada, %d\n", left, full, w.clip());
+    check(full == a.clipSize && left == full - 3 && w.clip() == left, "al guardarla y sacarla quedan las mismas balas");
+}
+
+}  // namespace
+
+int manosCommand(int argc, char** argv) {
+    if (argc < 3) return 2;
+    bad = 0;
+    holsters(), stimpak(), twoHands(), head();
+    EsmFile esm;
+    GameData gd;
+    std::string err;
+    if (!loadGame(esm, argv[2], &err) || !openGameData(esm, argv[2], gd, &err)) {
+        std::printf("%s\n", err.c_str());
+        return 1;
+    }
+    models(esm, gd);
+    clip(esm, gd);
+    std::printf(bad ? "%d comprobaciones mal\n" : "manos: todo bien\n", bad);
+    return bad ? 1 : 0;
+}

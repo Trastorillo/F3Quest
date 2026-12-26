@@ -209,6 +209,7 @@ int guardadoCommand(int argc, char** argv) {
             Game g(esm, db);
             if (!tried("se abre", g.w.loadGame(old, &err), err)) continue;
             before = stateOf(g, db);
+            g.w.bodySlots[1] = 0x434F, g.w.bodySlots[2] = 0x4353;
             now = g.w.saveGame();
         }
         check("se guarda en el formato nuevo", versionOf(now) == kSaveVersion, std::to_string(now.size()) + " bytes");
@@ -218,6 +219,7 @@ int guardadoCommand(int argc, char** argv) {
             Game g(esm, db);
             tried("se vuelve a abrir", g.w.loadGame(now, &err), err);
             same(before, stateOf(g, db));
+            check("las armas de la cadera y la espalda siguen en su sitio", !g.w.bodySlots[0] && g.w.bodySlots[1] == 0x434F && g.w.bodySlots[2] == 0x4353 && !g.w.bodySlots[3]);
             const Bytes again = g.w.saveGame();
             std::vector<SaveSection> a, b;
             unpackSave(now, a), unpackSave(again, b);

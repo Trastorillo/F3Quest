@@ -856,6 +856,7 @@ private:
     // Jugador
     WeaponStats playerWeapon_;
     int clip_ = 0;
+    std::map<uint32_t, int> clips_;   // lo que quedaba en el cargador de las que ha soltado (guardarla y sacarla no la recarga)
     std::map<uint32_t, int> ammo_;      // munición propia (sin ActorHooks)
     float shotCd_ = 0, reloadLeft_ = 0;
     bool triggerWas_ = false;

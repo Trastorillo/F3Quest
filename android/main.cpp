@@ -58,6 +58,7 @@
 #include "world/facegen.h"
 #include "world/idle.h"
 #include "world/loose.h"
+#include "world/vr_hands.h"
 #include "world/head_look.h"
 #include "world/text_depth.h"
 #include "world/title_saves.h"
@@ -72,6 +73,7 @@
 #include "space_warp.h"
 #include "save_picture.h"
 #include "stereo.h"
+#include "scope_gl.h"
 #include "world/render_scale.h"
 #include "world/stereo_math.h"
 #include "world/draw_lists.h"
@@ -469,6 +471,18 @@ struct App {
     bool systemsUp = false, combatScene = false;
     bool fireHeld = false, reloadHeld = false;
     uint32_t equippedWeapon = 0;
+    // El arma que se va a sacar: se leen y descomprimen sus texturas en otro hilo, para no perder fotogramas
+    struct WeaponLoad {
+        uint32_t weapon = 0;
+        std::shared_ptr<f3::PlayerBody> from, body;  // el cuerpo de ahora, y su copia con el arma puesta
+        std::vector<f3::Image> images;
+        std::string why;
+        bool ok = false;
+        std::future<void> done;
+        size_t up = 0;
+        std::vector<GLuint> textures;
+    };
+    std::unique_ptr<WeaponLoad> weaponLoad;
     uint32_t weaponModel = 0;  // arma cuyo modelo lleva la mano (0: la de 10 mm con la que se monta el cuerpo)
     // Rendimiento: se escribe en el registro cada 5 s (ms de CPU por fotograma, intervalo entre fotogramas,
     // colocaciones pintadas y descartadas por ojo)
@@ -546,6 +560,20 @@ struct App {
     f3::LooseObjects loose;
     uint32_t aimedGrab = 0;
     bool gripWas = false;
+    // Gestos con las manos (world/vr_hands): armas en el cuerpo, estimulante en el pecho y arma a dos manos
+    f3::VrHands hands;
+    uint32_t handsLoads = 0;          // GameWorld::loads() de la partida de la que son las armas guardadas
+    bool leftGrip = false, leftGripWas = false;
+    int dragHand = 1;                 // la mano que arrastra a un muerto
+    struct RawHand { bool valid = false; float pos[3] = {0, 0, 0}, rot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; } rawHand[2];  // los mandos, sin pegar al arma
+    float elbowAt[2][3] = {}, wristAt[2][3] = {};  // los antebrazos que se pintan
+    float headLevel[3] = {0, 0, 0};   // la cabeza sin su inclinación
+    // La mira del arma que lleva
+    f3x::ScopeView scope;
+    f3::ScopeFit scopeAt;
+    uint32_t scopeWeapon = 0;
+    float scopeZoom = 1;
+    bool scopeOn = false;
     float handBusy = 0;  // lo que queda sin pelear después de soltar algo: el gesto de lanzarlo no es un puñetazo
     float rightHandRot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     XrTime lastTime = 0;
@@ -1085,6 +1113,7 @@ void releaseCell(App& app) {
     app.loose.clear();
     app.extras.clear();
     if (app.combatScene) app.combat.setScene(nullptr, nullptr);  // antes de soltar la escena
+    app.combat.setWorn({}, nullptr, app.headLevel, 0, 1);
     app.combatScene = false;
     app.loaded.reset();
     f3a::leaveCell();
@@ -3000,6 +3029,20 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         app.rightHandValid = rightValid;
         if (rightValid) stageToWorld(app, loc.pose.position, app.rightHandPos), stageRotToWorld(app, loc.pose.orientation, app.rightHandRot);  // para agarrar
     }
+    for (int h = 0; h < 2; ++h) {  // las dos, también de bebé: cogen los juguetes
+        XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+        const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        auto& raw = app.rawHand[h];
+        raw.valid = app.gripSpace[h] != XR_NULL_HANDLE && XR_SUCCEEDED(xrLocateSpace(app.gripSpace[h], app.space, now, &loc)) && (loc.locationFlags & need) == need;
+        if (raw.valid) stageToWorld(app, loc.pose.position, raw.pos), stageRotToWorld(app, loc.pose.orientation, raw.rot);
+    }
+    {
+        XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+        gi.action = app.fingerGripAction, gi.subactionPath = app.handPath[0];
+        XrActionStateFloat squeeze{XR_TYPE_ACTION_STATE_FLOAT};
+        const bool on = app.rawHand[0].valid && XR_SUCCEEDED(xrGetActionStateFloat(app.session, &gi, &squeeze)) && squeeze.isActive;
+        app.leftGrip = on && squeeze.currentState > (app.leftGrip ? 0.4f : 0.6f);
+    }
     if (!app.bodyUp || !(app.ready || app.exterior.active()) || app.playerScale < 0.9f || beingBorn(app)) {
         // Sin cuerpo (tampoco de bebé: el de adulto no cabe bajo unos ojos tan bajos)
         app.bodyPalette.clear();
@@ -3064,8 +3107,13 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
     }
     std::memcpy(in.aim, app.handAim.dir, sizeof(in.aim));
     // En la partida, solo con un arma equipada (de niño no hay); sin partida, la de 10 mm como siempre
-    in.weaponDrawn = b.hasWeapon() && (!app.game.active() || app.equippedWeapon != 0);
+    // (y con su modelo ya leído: hasta entonces la mano lleva el del arma de antes)
+    in.weaponDrawn = b.hasWeapon() && (!app.game.active() || (app.equippedWeapon != 0 && app.weaponModel == app.equippedWeapon));
     if (app.systemsUp) in.weaponKick = app.combat.recoil(), in.weaponReload = app.combat.reloadProgress();
+    if (app.hands.twoHanded() && in.hand[0] && in.hand[1]) {
+        app.hands.steady(dt, in.handPos[1], in.handRot[1], in.handPos[0], in.handRot[0]);
+        in.weaponKick *= 0.5f;  // sujeta con las dos, salta menos
+    }
     in.vel[0] = app.moveVel[0];
     in.vel[1] = app.moveVel[1];
     in.run = app.gait.runBlend();
@@ -3080,6 +3128,13 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
     f3::posePlayerBody(b, app.bodyState, in, app.animTime, world);
     app.weaponShown = in.weaponDrawn && in.hand[1];
     if (app.weaponShown) app.weaponWorld = world[size_t(b.weaponBone)];
+    for (int h = 0; h < 2; ++h)
+        std::memcpy(app.elbowAt[h], world[size_t(b.fore[h])].t, sizeof(app.elbowAt[h])), std::memcpy(app.wristAt[h], world[size_t(b.hand[h])].t, sizeof(app.wristAt[h]));
+    {
+        float r[9];
+        stageRotToWorld(app, headRot, r);
+        f3::VrHands::levelHead(in.eye, r, app.bodyState.yaw, in.scale, app.headLevel);
+    }
     {
         const f3::NifXform& fore = world[size_t(b.fore[0])];
         const float* p = b.pipboyPivot;
@@ -3541,24 +3596,9 @@ void initSystems(App& app) {
     LOGI("enchufes: personaje, combate y editor de cara listos");
 }
 
-// Cambia el modelo del arma de la mano derecha (EquipItem de un WEAP): lo lee, sube sus texturas nuevas y sus formas
-void swapWeaponModel(App& app, uint32_t weap) {
-    app.weaponModel = weap;
-    const f3::Record* r = app.esm->byFormId(weap);
-    if (!r) return;
-    std::string edid = app.esm->editorId(*r), why;
+// Sube las formas del arma que tiene ahora el cuerpo
+void showWeaponShapes(App& app) {
     f3::PlayerBody& b = *app.body;
-    size_t oldTextures = b.textures.size();
-    if (!f3::loadPlayerWeapon(*app.esm, *app.gameData, edid, b, &why)) {
-        LOGE("arma: %s", why.c_str());
-        return;
-    }
-    std::vector<uint8_t> buf;
-    for (size_t i = oldTextures; i < b.textures.size(); ++i) {
-        f3::Image im;
-        if (app.gameData->read(b.textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), im, 1024);
-        app.bodyTextures.push_back(makeTexture(im));
-    }
     for (GpuShape& g : app.weaponShapes) {
         glDeleteVertexArrays(1, &g.vao);
         glDeleteBuffers(1, &g.vbo);
@@ -3567,7 +3607,61 @@ void swapWeaponModel(App& app, uint32_t weap) {
     app.weaponShapes.clear();
     for (size_t si = 0; si < b.weapon.shapes.size(); ++si)
         app.weaponShapes.push_back(makeGpuShape(b.weapon.shapes[si], int(si), false, b.weaponTexture[si], b.textures));
-    LOGI("arma en la mano: %s, %zu formas", edid.c_str(), b.weapon.shapes.size());
+    LOGI("arma en la mano: %s, %zu formas", b.weaponName.c_str(), b.weapon.shapes.size());
+}
+
+// Cambia el modelo del arma de la mano derecha (EquipItem de un WEAP).
+// Lo mismo sin parar el juego: lee en otro hilo y, cuando está, sube una textura por fotograma. Se llama cada fotograma
+// mientras el arma equipada no sea la de la mano
+void bringWeapon(App& app, uint32_t weap) {
+    auto& l = app.weaponLoad;
+    if (l && (l->weapon != weap || l->from != app.body)) {
+        // Ya no es esa, o el cuerpo es otro: se tira al acabar de leerse
+        if (l->done.valid() && l->done.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        if (!l->textures.empty()) glDeleteTextures(GLsizei(l->textures.size()), l->textures.data());
+        l.reset();
+    }
+    if (!l) {
+        const f3::Record* r = app.esm->byFormId(weap);
+        if (!r) {
+            app.weaponModel = weap;
+            return;
+        }
+        l = std::make_unique<App::WeaponLoad>();
+        l->weapon = weap, l->from = app.body, l->body = std::make_shared<f3::PlayerBody>(*app.body);
+        l->done = std::async(std::launch::async, [load = l.get(), esm = app.esm, data = app.gameData, edid = app.esm->editorId(*r)] {
+            const size_t old = load->body->textures.size();
+            load->ok = f3::loadPlayerWeapon(*esm, *data, edid, *load->body, &load->why);
+            std::vector<uint8_t> buf;
+            for (size_t i = old; load->ok && i < load->body->textures.size(); ++i) {
+                load->images.emplace_back();
+                if (data->read(load->body->textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), load->images.back(), 1024);
+            }
+        });
+        return;
+    }
+    if (l->done.valid()) {
+        if (l->done.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        l->done.get();
+    }
+    if (l->up < l->images.size()) {
+        l->textures.push_back(makeTexture(l->images[l->up]));
+        l->images[l->up++] = {};
+        return;
+    }
+    app.weaponModel = weap;
+    if (!l->ok) {
+        LOGE("arma: %s", l->why.c_str());
+        l.reset();
+        return;
+    }
+    // El asiento se pone en el cuerpo de ahora, y ha podido cambiar mientras tanto
+    l->body->seat = app.body->seat;
+    std::memcpy(l->body->seatEye, app.body->seatEye, sizeof(l->body->seatEye));
+    app.body = l->body;
+    app.bodyTextures.insert(app.bodyTextures.end(), l->textures.begin(), l->textures.end());
+    l.reset();
+    showWeaponShapes(app);
 }
 
 // Vuelve a montar el cuerpo del jugador con la ropa que lleva y su raza, sexo y edad de ahora. Va en el hilo
@@ -3632,6 +3726,103 @@ void refreshFaces(App& app, const std::vector<uint32_t>& bases) {
     LOGI("caras: %zu modelos montados otra vez", models.size());
 }
 
+// Los gestos de este fotograma: guarda y saca armas, y pone el estimulante
+f3::VrHandsOutput updateHands(App& app, float dt, bool rightGrip, bool leftGrip, bool enabled) {
+    f3::GameWorld* w = app.game.world();
+    if (!w || !app.character) return {};
+    f3::CharacterSystem& c = *app.character;
+    if (!app.hands.log) app.hands.log = [](const std::string& s) { LOGI("%s", s.c_str()); };
+    if (app.handsLoads != w->loads()) {  // otra partida: las suyas
+        app.handsLoads = w->loads();
+        app.hands.reset();
+        for (int i = 0; i < f3::VrHands::kSlots; ++i) app.hands.setSlot(i, w->bodySlots[i]);
+    }
+    f3::VrHandsInput in;
+    in.dt = dt;
+    in.enabled = enabled && w->fightingEnabled() && app.playerScale >= 0.9f && !app.bodyPalette.empty() && !c.playerDead();
+    std::memcpy(in.head, app.headLevel, sizeof(in.head));
+    in.bodyYaw = app.bodyState.yaw;
+    in.scale = playerSize(app);
+    const bool grips[2] = {leftGrip, rightGrip};
+    for (int h = 0; h < 2; ++h) {
+        auto& o = in.hand[h];
+        o.valid = app.rawHand[h].valid, o.grip = grips[h];
+        o.busy = app.loose.held(h ? 0 : 1) != 0 || (app.combat.combat()->grabbingBody() && app.dragHand == h);
+        std::memcpy(o.pos, app.rawHand[h].pos, sizeof(o.pos));
+        std::memcpy(o.elbow, app.elbowAt[h], sizeof(o.elbow));
+        std::memcpy(o.wrist, app.wristAt[h], sizeof(o.wrist));
+    }
+    in.weapon = c.playerWeapon();
+    in.locked = in.weapon && c.playerLocked(in.weapon);
+    const auto isLong = [&c](uint32_t id) {
+        const f3::WeaponStats* s = c.weaponStats(id);
+        return s && f3::weaponIsLong(s->anim);
+    };
+    in.weaponLong = in.weapon && app.weaponShown && isLong(in.weapon);
+    if (in.weaponLong) {
+        float muzzle[3], dir[3];
+        f3::weaponPoints(*app.body, app.weaponWorld, muzzle, dir, in.grip, in.tip);
+        if (app.body->gun) std::memcpy(in.tip, muzzle, sizeof(in.tip));
+    }
+    in.holsters = app.options.holsters, in.chest = app.options.chestStimpak, in.twoHands = app.options.twoHands;
+    in.has = [&c](uint32_t id) { return c.itemCount(f3::CharacterSystem::kPlayerRef, id) > 0; };
+    in.isLong = isLong;
+    in.stimpak = [&]() -> uint32_t {
+        for (const char* id : {"Stimpak", "SuperStimpak"})
+            if (const f3::Record* r = app.esm->byEditorId(id); r && c.itemCount(f3::CharacterSystem::kPlayerRef, r->formId) > 0) return r->formId;
+        return 0;
+    };
+    const f3::VrHandsOutput out = app.hands.update(in);
+    if (out.change) {
+        if (out.equip) c.useItem(out.equip);
+        else if (in.weapon) c.useItem(in.weapon);
+    }
+    if (out.inject) c.useItem(out.inject);
+    for (int h = 0; h < 2; ++h)
+        if (out.buzz[h] > 0) haptic(app, out.buzz[h], out.buzz[h] > 0.7f ? 160 : 40, h);
+    for (int i = 0; i < f3::VrHands::kSlots; ++i) w->bodySlots[i] = app.hands.slot(i);
+    return out;
+}
+
+// Lo que se pinta en el cuerpo y en el puño por esos gestos
+void showWorn(App& app) {
+    std::vector<CombatVr::Worn> worn;
+    const f3::CellScene* light = app.exterior.active() ? &app.exterior.lighting() : app.ready && app.loaded ? &app.loaded->scene : nullptr;
+    if (app.character && app.game.active() && !app.bodyPalette.empty()) {
+        for (int i = 0; app.options.holsters && i < f3::VrHands::kSlots; ++i)
+            if (const f3::WeaponStats* s = app.hands.slot(i) ? app.character->weaponStats(app.hands.slot(i)) : nullptr) {
+                CombatVr::Worn w;
+                w.model = s->model, w.slot = i;
+                worn.push_back(std::move(w));
+            }
+        if (const int h = app.hands.stimHand(); h >= 0 && app.rawHand[h].valid) {
+            const f3::Record* r = app.esm->byFormId(app.hands.stim());
+            std::vector<f3::SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            CombatVr::Worn w;
+            if (r && app.esm->subRecords(*r, subs, scratch))
+                for (const f3::SubRecord& s : subs)
+                    if (s.type == f3::fourcc("MODL")) w.model.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+            std::memcpy(w.pos, app.rawHand[h].pos, sizeof(w.pos)), std::memcpy(w.rot, app.rawHand[h].rot, sizeof(w.rot));
+            if (!w.model.empty()) worn.push_back(std::move(w));
+        }
+    }
+    app.combat.setWorn(std::move(worn), light, app.headLevel, app.bodyState.yaw, playerSize(app));
+}
+
+// La mira del arma que lleva en la mano, si la tiene
+void updateScope(App& app, uint32_t w) {
+    if (app.scopeWeapon == w || (w && app.weaponModel != w)) return;
+    app.scopeWeapon = w;
+    app.scopeAt = {};
+    app.scopeZoom = 1;
+    const f3::WeaponStats* s = w ? app.character->weaponStats(w) : nullptr;
+    if (!s || !(s->flags1 & 0x04) || !app.body || !app.body->hasWeapon()) return;
+    app.scopeZoom = f3::scopeZoom(s->sightFov);
+    if (app.scopeZoom > 1.1f) app.scopeAt = f3::scopeFit(app.body->weapon);
+    if (app.scopeAt.ok) LOGI("mira: %s aumenta %.1f", s->edid.c_str(), app.scopeZoom);
+}
+
 // Cada fotograma, con la partida: personaje y combate
 void updateSystems(App& app, float dt, const XrPosef& head) {
     if (!app.systemsUp) return;
@@ -3682,7 +3873,8 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         }
         // Modelo del arma en la mano
         if (w && w != app.weaponModel && app.bodyUp && app.body && app.loadDone)
-            swapWeaponModel(app, w);
+            bringWeapon(app, w);
+        updateScope(app, w);
         for (const std::string& n : app.character->takeNotices()) F3LOG_ONLY("personaje: %s", n.c_str());
     }
     // Editor de cara: los sticks eligen y cambian, A o el gatillo aceptan, B cierra
@@ -3740,7 +3932,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     // Grip derecho sin panel de por medio: coge lo que toca la mano; si no, agarra a un muerto y lo arrastra; y si
     // tampoco, coge lo que se mira de cerca (los juguetes de CG01)
     bool gripDown = false, gripEdge = false;
-    f3::LooseObjects::Hand hand;
+    f3::LooseObjects::Hand hand, left;
     f3::GameWorld* gw = app.game.world();
     {
         XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
@@ -3755,13 +3947,32 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         std::memcpy(hand.pos, app.rightHandPos, sizeof(hand.pos));
         std::memcpy(hand.rot, app.rightHandRot, sizeof(hand.rot));
         if (!grip) app.loose.release();
-        if (gripEdge) {
+        // La izquierda, igual, pero solo lo que toca
+        left.valid = app.rawHand[0].valid;
+        std::memcpy(left.pos, app.rawHand[0].pos, sizeof(left.pos));
+        std::memcpy(left.rot, app.rawHand[0].rot, sizeof(left.rot));
+        const bool leftGrip = app.leftGrip && left.valid;
+        bool leftDown = leftGrip && !menus;
+        const bool free = gw && app.combat.combat()->vatsMode() == 0 && !app.game.movementLocked() && !app.video.active();
+        bool leftEdge = leftDown && !app.leftGripWas && free && gw->activationEnabled();
+        app.leftGripWas = leftGrip;
+        if (!leftGrip) app.loose.release(1);
+        // Antes que nada, lo que lleva en el cuerpo
+        const f3::VrHandsOutput did = updateHands(app, dt, grip, leftGrip, !menus && !app.pip.open && !app.pip.grabbing && !app.loading.active() && free && (gw->activationEnabled() || gw->visiting()));
+        if (did.taken[1]) gripDown = gripEdge = false;
+        if (did.taken[0]) leftDown = leftEdge = false;
+        for (int side = 0; side < 2; ++side) {
+            if (!(side ? leftEdge : gripEdge)) continue;
+            const f3::LooseObjects::Hand& h = side ? left : hand;
             const std::vector<uint32_t> can = gw->grabCandidates();
-            if (const uint32_t id = app.loose.nearest(can, hand); id && app.loose.grab(id, hand, can)) haptic(app, 0.4f, 50);
+            if (const uint32_t id = app.loose.nearest(can, h); id && app.loose.grab(id, h, can, side)) haptic(app, 0.4f, 50, side ? 0 : 1);
         }
-        ci.grab = gripDown && !app.loose.held() && app.playerScale >= 0.9f;
-        ci.handPose = app.rightHandValid;
-        std::memcpy(ci.hand, app.rightHandPos, sizeof(ci.hand));
+        const bool drag[2] = {leftDown && !app.loose.held(1), gripDown && !app.loose.held()};
+        const int dragWas = app.dragHand;
+        if (!drag[app.dragHand] || !app.combat.combat()->grabbingBody()) app.dragHand = drag[1] ? 1 : 0;
+        ci.grab = drag[app.dragHand] && app.dragHand == dragWas && app.playerScale >= 0.9f;  // al cambiar de mano, otra pulsación
+        ci.handPose = app.dragHand ? app.rightHandValid : left.valid;
+        std::memcpy(ci.hand, app.dragHand ? app.rightHandPos : left.pos, sizeof(ci.hand));
     }
     ci.stick[0] = app.rightStick[0], ci.stick[1] = app.rightStick[1];
     // Pelear (golpes, disparos y V.A.T.S.) lo deciden los guiones con DisablePlayerControls, como en el original,
@@ -3776,7 +3987,8 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     if (gripEdge && !app.loose.held() && !app.combat.combat()->grabbingBody() && app.aimedGrab &&
         app.loose.grab(app.aimedGrab, hand, gw->grabCandidates()))
         haptic(app, 0.4f, 50);
-    if (gw && !menus) app.loose.update(dt, hand, app.player[2]);
+    if (gw && !menus) app.loose.update(dt, hand, app.player[2], &left);
+    showWorn(app);
     if (!app.game.active()) app.combat.tickWithoutGame(dt);
 }
 
@@ -4389,6 +4601,55 @@ double msSince(std::chrono::steady_clock::time_point t) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
 }
 
+// Lo que se ve por la mira, si hay un ojo en ella. lens, right y up: dónde va luego la lente (drawLens). La cámara va en la
+// línea del cañón, así que la cruz cae donde dará el tiro
+bool renderScope(App& app, const float eyes[2][3], bool outside, float lens[3], float right[3], float up[3]) {
+    const bool was = app.scopeOn;
+    app.scopeOn = false;
+    if (!app.options.scopes || !app.scopeAt.ok || !app.weaponShown || app.scopeWeapon != app.weaponModel || app.bulletOn || menuInFront(app) ||
+        app.pip.open || app.combat.vatsActive()) return false;
+    const f3::PlayerBody& b = *app.body;
+    float muzzle[3], dir[3], grip[3], tip[3];
+    app.weaponWorld.apply(app.scopeAt.lens, lens);
+    f3::weaponPoints(b, app.weaponWorld, muzzle, dir, grip, tip);
+    if (std::fabs(dir[2]) > 0.98f || !f3::atScope(eyes, lens, dir, 1, was)) return false;
+    f3::weaponPoints(b, app.bodyState.weaponStill, muzzle, dir, grip, tip);
+    float at[3], back = 0;
+    for (int k = 0; k < 3; ++k) back += (muzzle[k] - lens[k]) * dir[k];
+    for (int k = 0; k < 3; ++k) at[k] = muzzle[k] - dir[k] * std::max(back, 0.0f);
+    const float flat = std::hypot(dir[0], dir[1]);
+    right[0] = dir[1] / flat, right[1] = -dir[0] / flat, right[2] = 0;
+    up[0] = right[1] * dir[2] - right[2] * dir[1], up[1] = right[2] * dir[0] - right[0] * dir[2], up[2] = right[0] * dir[1] - right[1] * dir[0];
+    // En metros, como los ojos
+    Mat4 v = Mat4::identity();
+    for (int c = 0; c < 3; ++c) v.m[c * 4] = right[c] / kUnitsPerMeter, v.m[c * 4 + 1] = up[c] / kUnitsPerMeter, v.m[c * 4 + 2] = -dir[c] / kUnitsPerMeter;
+    for (int r = 0; r < 3; ++r) v.m[12 + r] = -(v.m[r] * at[0] + v.m[4 + r] * at[1] + v.m[8 + r] * at[2]);
+    const float half = f3::scopeFov(f3::scopeLens(app.scopeAt.radius), app.scopeZoom) * 0.5f;
+    const Mat4 p = projection(XrFovf{-half, half, half, -half}, 0.6f, f3x::ExteriorView::kFarMeters);  // lo que hay junto al arma no se ve
+    // Las dos capas, desde el mismo sitio
+    const Mat4 same = Mat4::identity();
+    float ps[2][16], vs[2][16], ats[2][3];
+    for (int e = 0; e < 2; ++e) std::memcpy(ps[e], p.m, sizeof(ps[e])), std::memcpy(vs[e], same.m, sizeof(vs[e])), std::memcpy(ats[e], at, sizeof(ats[e]));
+    float clear[3] = {0.02f, 0.02f, 0.02f};
+    if (outside) std::memcpy(clear, app.exterior.skyColor(), sizeof(clear));
+    if (!app.scope.bind(GLenum(app.swapchain.format), clear)) return false;
+    f3x::Stereo::get().frame(ps, vs, ats);
+    const Mat4 vp = p * v;
+    const bool ext = app.exterior.active();
+    if (ext) app.exterior.draw(vp.m, at);
+    if (app.ready) drawScene(app, app.loaded->scene, app.loaded->scene, app.models, app.textures, app.palettes, app.doorAnim, app.fx, vp, at);
+    if (app.ready || ext) {
+        const f3::CellScene& light = ext ? app.exterior.lighting() : app.loaded->scene;
+        for (auto& x : app.extras.batches()) drawScene(app, x->scene, light, x->models, x->textures, x->palettes, x->anim, x->fx, vp, at);
+    }
+    drawFriend(app, vp, at);
+    drawParticles(app, vp, at);
+    app.combat.draw(vp.m, at);
+    app.scope.finish();
+    if (!was) LOGI("mira: un ojo en ella");
+    return app.scopeOn = true;
+}
+
 void renderFrame(App& app) {
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState fs{XR_TYPE_FRAME_STATE};
@@ -4598,11 +4859,13 @@ void renderFrame(App& app) {
             std::memcpy(p[e], proj[e].m, sizeof p[e]), std::memcpy(v[e], view[e].m, sizeof v[e]);
             stageToWorld(app, views[e].pose.position, eyes[e]);
         }
+        const bool titleOnly = app.title.active() && !app.title.inGame();
+        const bool world = !app.video.active() && !titleOnly && !app.loading.active();
+        float lens[3], lensRight[3], lensUp[3];
+        const bool scoped = world && app.systemsUp && renderScope(app, eyes, ext && app.exterior.ready(app.player), lens, lensRight, lensUp);
         stereo.frame(p, v, eyes);
         const bool both = stereo.on();  // el mundo se pinta una vez, con las matrices del ojo izquierdo
 
-        const bool titleOnly = app.title.active() && !app.title.inGame();
-        const bool world = !app.video.active() && !titleOnly && !app.loading.active();
         Swapchain& sc = app.swapchain;
         app.samples = f3::eyeSamples(warp.on(), preset ? 2 : app.options.samples(), stereo.maxSamples(),
                                      stereo.explicitResolve() || stereo.multiviewDepth());
@@ -4669,6 +4932,7 @@ void renderFrame(App& app) {
                 drawFriend(app, vp, eye);
                 drawParticles(app, vp, eye);
                 if (app.systemsUp) app.combat.draw(vp.m, eye);
+                if (scoped) app.scope.drawLens(vp.m, lens, lensRight, lensUp, f3::scopeLens(app.scopeAt.radius));
 
                 app.compass.draw(eyeVp.m);  // antes del fundido: también la tapa
                 drawTunnel(app, views[e].fov);

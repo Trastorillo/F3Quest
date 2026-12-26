@@ -18,6 +18,8 @@ F3Quest no existiría sin el trabajo de estos proyectos. Este texto va también 
   mano que inspiraron a FRIK.
 - [Fallout: New Virtual Reality](https://www.nexusmods.com/newvegas/mods/91589) (New Vegas): por enseñar cómo se
   juega un Fallout de esta época en VR.
+- [FNVVRMC](https://www.nexusmods.com/newvegas/mods/100085) (New Vegas): la idea de llevar las armas
+  en el cuerpo, el estimulante en el pecho, sujetar el arma con las dos manos y las miras. No se copia código de él.
 - [FO3WithMe](https://github.com/Marcm2003/FO3WithMe): cooperativo para el Fallout 3 de PC. Solo ideas de diseño para el
   nuestro. No se copia código de él.
 - [Strikers-Quest-MR](https://github.com/LanceSweatpants/Strikers-Quest-MR): el ejemplo de salas por internet que se miró

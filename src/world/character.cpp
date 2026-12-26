@@ -278,7 +278,7 @@ void CharacterSystem::equipItem(uint32_t ref, uint32_t item, bool noUnequip, boo
     Actor& a = actor(ref);
     if (!a.inv.equip(items_, item)) return;
     if (noUnequip) a.locked.insert(item);
-    outfitChanged(ref);
+    outfitChanged(ref, !isWeapon(item));
     itemEvent(ref, item, WorldEvents::kEquipped);
     if (ref == kPlayerRef) {
         if (!silent) notice(formName(item) + " equipped");
@@ -290,7 +290,7 @@ void CharacterSystem::unequipItem(uint32_t ref, uint32_t item, bool silent) {
     Actor& a = actor(ref);
     if (!a.inv.unequip(items_, item)) return;
     a.locked.erase(item);
-    outfitChanged(ref);
+    outfitChanged(ref, !isWeapon(item));
     itemEvent(ref, item, WorldEvents::kUnequipped);
     if (ref == kPlayerRef) {
         if (!silent) notice(formName(item) + " removed");

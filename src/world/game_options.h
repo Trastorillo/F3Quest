@@ -35,6 +35,8 @@ struct GameOptions {
     int samples() const { return antialias == 0 ? 1 : antialias == 1 ? 2 : 4; }
     bool dynamicResolution = true;            // la resolución baja sola cuando la gráfica va justa (render_scale.h)
     bool laserDot = false;                    // punto rojo donde va a dar el tiro
+    // Gestos con las manos (vr_hands.h) y la mira de las armas que la llevan
+    bool holsters = true, chestStimpak = true, twoHands = true, scopes = true;
     bool snapTurn = false, seated = true;     // de las gafas: los guarda Android con lo demás de la app
 
     static constexpr int kColors = 4;

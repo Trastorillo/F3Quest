@@ -22,7 +22,7 @@ namespace {
 
 constexpr uint32_t kMagic = fourcc("F3QS");
 constexpr uint32_t kHead = fourcc("HEAD"), kSpwn = fourcc("SPWN"), kQust = fourcc("QUST"), kWrld = fourcc("WRLD"), kChar = fourcc("CHAR"),
-                   kCmbt = fourcc("CMBT"), kFace = fourcc("FACE"), kBack = fourcc("BACK"), kName = fourcc("NAME"), kPict = fourcc("PICT"), kHero = fourcc("HERO");  // BACK: el personaje tras una visita (carryHome)
+                   kCmbt = fourcc("CMBT"), kFace = fourcc("FACE"), kBack = fourcc("BACK"), kName = fourcc("NAME"), kPict = fourcc("PICT"), kHero = fourcc("HERO"), kBody = fourcc("BODY");  // BACK: el personaje tras una visita (carryHome)
 
 uint32_t crc32(const uint8_t* p, size_t n) {
     static const std::vector<uint32_t> table = [] {
@@ -593,6 +593,7 @@ bool CombatWorld::load(SaveReader& r) {
     remount_ = true;
     projectiles_.clear();
     effects_.clear();
+    clips_.clear();
     io(r, healthKeep_, relOverride_, extraFactions_, restrained_, ammo_, clip_, ownHealth_);
     fallen_.clear();
     grabbed_ = 0;
@@ -818,6 +819,7 @@ std::vector<uint8_t> GameWorld::saveGame() {
     add(fourcc("LSCR"), [&](SaveWriter& w) { io(w, placeScreensOnly_); });  // igual
     add(fourcc("SEAT"), [&](SaveWriter& w) { persistSeats(w); });
     add(fourcc("PAUS"), [&](SaveWriter& w) { persistPaused(w); });
+    add(kBody, [&](SaveWriter& w) { for (uint32_t& s : bodySlots) io(w, s); });  // las armas de la cadera y la espalda
     add(kFace, [&](SaveWriter& w) {
         std::string s = FaceState::get().save();
         io(w, s);
@@ -896,6 +898,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     RefState me = player();
     refs_.clear();
     x_ = Extras{};
+    for (uint32_t& s : bodySlots) s = 0;
     friendTuned_ = 0;
     roam_.clear();
     through_.clear();
@@ -961,6 +964,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         else if (s.tag == fourcc("LSCR")) io(r, placeScreensOnly_);
         else if (s.tag == fourcc("SEAT")) persistSeats(r);
         else if (s.tag == fourcc("PAUS")) persistPaused(r);
+        else if (s.tag == kBody) for (uint32_t& slot : bodySlots) io(r, slot);
         else if (s.tag == kChar) {
             const auto back = std::find_if(secs.begin(), secs.end(), [](const SaveSection& x) { return x.tag == kBack; });
             if (back == secs.end()) hooks_.actors->load(r);
@@ -1054,6 +1058,7 @@ std::vector<uint8_t> GameWorld::onlineGame() {
     });
     add(kName, [&](SaveWriter& w) { io(w, playerName_); });
     add(kChar, [&](SaveWriter& w) { hooks_.actors->savePlayer(w); });
+    add(kBody, [&](SaveWriter& w) { for (uint32_t& s : bodySlots) io(w, s); });
     add(kFace, [&](SaveWriter& w) {
         std::string s = FaceState::visit("", FaceState::get().save());
         io(w, s);
@@ -1176,6 +1181,11 @@ bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<ui
         loadGame(mine);
         return fail("el personaje no se lee");
     }
+    // Sus armas en la cadera y la espalda, no las del amigo
+    const SaveSection onBody = part(own, kBody);
+    SaveReader worn(onBody.data, onBody.size);
+    for (uint32_t& s : bodySlots)
+        if (io(worn, s), !worn.ok()) s = 0;
     // Nadie a medias de una frase, ni el jugador en el asiento del amigo
     talks_.clear(), paused_.clear(), heldMenus_.clear();
     conversation_ = voiceRef_ = 0;

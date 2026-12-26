@@ -400,24 +400,27 @@ bool LooseObjects::add(uint32_t ref) {
     return true;
 }
 
-bool LooseObjects::grab(uint32_t ref, const Hand& hand, const std::vector<uint32_t>& around) {
-    if (!hand.valid || held_ || !add(ref)) return false;
-    held_ = ref;
+bool LooseObjects::grab(uint32_t ref, const Hand& hand, const std::vector<uint32_t>& around, int side) {
+    if (!hand.valid || held_[side] || !add(ref)) return false;
+    const bool passed = held_[1 - side] == ref;  // de una mano a la otra: ni se suelta ni se vuelve a coger
+    if (passed) held_[1 - side] = 0;
+    held_[side] = ref;
     bodies_[ref].arrived = false;
     const LooseBody& b = bodies_[ref].body;
     // Si la mano lo toca, se queda como está en ella; si se ha cogido de lejos, viene a la palma
     float inv[9], o[3];
     transpose(hand.rot, inv);
-    mul(inv, b.rot(), relRot_);
+    mul(inv, b.rot(), relRot_[side]);
     if (b.distance(hand.pos) < kReach) {
         b.origin(o);
         for (int k = 0; k < 3; ++k) o[k] -= hand.pos[k];
-        unrotate(hand.rot, o, relPos_);
+        unrotate(hand.rot, o, relPos_[side]);
     } else {
         b.origin(o);
         for (int k = 0; k < 3; ++k) o[k] -= b.center()[k];
-        unrotate(hand.rot, o, relPos_);
+        unrotate(hand.rot, o, relPos_[side]);
     }
+    if (passed) return true;
     // Los que tenía encima se quedan sin apoyo
     for (uint32_t id : around) {
         const NifModel* model = nullptr;
@@ -432,10 +435,10 @@ bool LooseObjects::grab(uint32_t ref, const Hand& hand, const std::vector<uint32
     return true;
 }
 
-void LooseObjects::release() {
-    const uint32_t ref = held_;
+void LooseObjects::release(int side) {
+    const uint32_t ref = held_[side];
     if (!ref) return;
-    held_ = 0;
+    held_[side] = 0;
     if (auto it = bodies_.find(ref); it != bodies_.end()) {
         float o[3];
         it->second.body.origin(o);
@@ -445,25 +448,28 @@ void LooseObjects::release() {
 }
 
 void LooseObjects::clear() {
-    held_ = 0;  // sin avisar: puede ser otra partida
+    held_[0] = held_[1] = 0;  // sin avisar: puede ser otra partida
     bodies_.clear();
 }
 
-void LooseObjects::update(float dt, const Hand& hand, float floor) {
+void LooseObjects::update(float dt, const Hand& right, float floor, const Hand* left) {
+    static const Hand kNone;
     for (auto it = bodies_.begin(); it != bodies_.end();) {
         const uint32_t ref = it->first;
         LooseBody& b = it->second.body;
+        const int side = ref == held_[0] ? 0 : ref == held_[1] ? 1 : -1;
+        const Hand& hand = side == 1 ? (left ? *left : kNone) : right;
         const NifModel* model = nullptr;
         const float* m = nullptr;
         if (!place(ref, model, m)) {  // recogido, desactivado o de otra celda
-            if (ref == held_) release();
+            if (side >= 0) release(side);
             it = bodies_.erase(it);
             continue;
         }
-        if (ref == held_ && hand.valid) {
+        if (side >= 0 && hand.valid) {
             LooseBody::Target t;
-            mul(hand.rot, relRot_, t.rot);
-            rotate(hand.rot, relPos_, t.pos);
+            mul(hand.rot, relRot_[side], t.rot);
+            rotate(hand.rot, relPos_[side], t.pos);
             for (int k = 0; k < 3; ++k) t.pos[k] += hand.pos[k];
             t.pos[2] = std::max(t.pos[2], floor + b.radius());
             b.step(dt, it->second.arrived ? gather : LooseBody::GatherFn(), &t);
@@ -472,14 +478,14 @@ void LooseObjects::update(float dt, const Hand& hand, float floor) {
             const float d[3] = {t.pos[0] - o[0], t.pos[1] - o[1], t.pos[2] - o[2]};
             const float gap = std::sqrt(dot(d, d));
             if (gap < 5) it->second.arrived = true;
-            else if (gap > kLetGo && it->second.arrived) release();  // atascado detrás de algo
-        } else if (ref != held_) {
+            else if (gap > kLetGo && it->second.arrived) release(side);  // atascado detrás de algo
+        } else if (side < 0) {
             b.step(dt, gather);
         }
         float pos[3], rot[3];
         b.origin(pos);
         b.euler(rot);
-        if (ref != held_ && pos[2] < std::min(it->second.fromZ, it->second.home[2]) - 3000) {
+        if (side < 0 && pos[2] < std::min(it->second.fromZ, it->second.home[2]) - 3000) {
             // Se ha caído del mundo: vuelve a donde estaba
             if (move) move(ref, it->second.home, it->second.homeRot);
             if (onRest) onRest(ref, it->second.home, it->second.homeRot);
@@ -487,7 +493,7 @@ void LooseObjects::update(float dt, const Hand& hand, float floor) {
             continue;
         }
         if (move) move(ref, pos, rot);
-        if (ref != held_ && b.asleep()) {
+        if (side < 0 && b.asleep()) {
             if (onRest) onRest(ref, pos, rot);
             it = bodies_.erase(it);
             continue;

@@ -79,6 +79,7 @@ struct WeaponStats {
     uint8_t ammoUse = 1;         // balas por disparo
     uint8_t reloadAnim = 0;      // animación de recarga: 0 = A (1hpreloada.kf), 1 = B...
     float minSpread = 0, spread = 0;  // grados
+    float sightFov = 0;          // ángulo de visión al apuntar (grados): en las de mira, lo que aumenta
     uint32_t projectileId = 0;
     int numProjectiles = 1;
     float minRange = 0, maxRange = 0;  // para la IA (unidades)

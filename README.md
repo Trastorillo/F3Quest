@@ -66,10 +66,14 @@ los mandos Touch, salvo B e Y, que están cambiados (saltar con la mano derecha 
 | B | Pip-Boy | Saltar. Con un menú delante: volver o cerrarlo |
 | X | Recargar | Con el Pip-Boy abierto, cambiar de pestaña |
 | Y | Saltar | Abrir el Pip-Boy; mantenido, su luz. Con un menú delante: más opciones |
-| Gatillo derecho | Disparar | La pistola de 10 mm va en la mano derecha, pero aún no dispara: también activa. Con el puntero de depuración encendido solo marca: escribe el objeto señalado en el registro (`MARCA n:`), sin disparar ni activar |
-| Gatillo izquierdo | Apuntar | Reservado |
-| Agarre derecho | Agarrar (Z en el PC) | Coge lo que toca la mano o lo que se mira de cerca (juguetes, botes...); al abrir la mano se suelta o se lanza. También arrastra a los muertos |
-| Agarre izquierdo | Granada | Reservado |
+| Gatillo derecho | Disparar | Disparar o golpear con lo que lleva la mano derecha; también activa. Con el puntero de depuración encendido solo marca: escribe el objeto señalado en el registro (`MARCA n:`), sin disparar ni activar |
+| Gatillo izquierdo | Apuntar | V.A.T.S. |
+| Agarre derecho | Agarrar (Z en el PC) | Coge lo que toca la mano o lo que se mira de cerca (juguetes, botes...); al abrir la mano se suelta o se lanza. También arrastra a los muertos. En la cadera o por encima del hombro guarda el arma que lleva la mano, o saca la que hay ahí |
+| Agarre izquierdo | Granada | Coge lo que toca la mano, como el derecho. En el pecho saca un estimulante: se clava en el otro antebrazo o volviendo al pecho. En el cañón de un arma larga, la sujeta con las dos manos |
+
+Las armas guardadas se ven en el cuerpo: dos en la cadera y dos a la espalda. Al elegir otra en el Pip-Boy, la de antes va a
+su sitio. En las armas con mira telescópica, al acercar el ojo a la lente se ve con el aumento que tiene en el juego. Todo esto
+se quita y se pone en `Settings > Controls` (Body Holsters, Chest Stimpak, Two-Handed Aim, Scopes).
 
 Los brazos del cuerpo siguen a los mandos; el Pip-Boy va en la muñeca izquierda. Con el Pip-Boy abierto, el grip
 derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño). En el lanzador, "Postura: sentado"

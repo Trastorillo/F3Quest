@@ -227,6 +227,7 @@ public:
     bool takeBodyDirty();                    // la ropa del jugador ha cambiado: montar otra vez el cuerpo
     std::vector<uint32_t> playerOutfit();    // ARMO puestas, en orden (para buildPlayerBody)
     uint32_t playerWeapon();
+    bool playerLocked(uint32_t item) { return actor(kPlayerRef).locked.count(item) != 0; }  // no se lo puede quitar
     float playerEquippedWeight();            // lo que pesa lo que lleva puesto y el arma (frena al moverse)
     bool playerFemale() const { return female_; }
     bool playerToddler() const { return toddler_; }
@@ -323,7 +324,8 @@ private:
     void notice(const std::string& s) { notices_.push_back(s); }
     std::set<std::string> dictionary_;
     void trace(const std::string& s) { if (log) log(s); }
-    void outfitChanged(uint32_t ref) { if (ref == kPlayerRef) bodyDirty_ = true; dirtyMagic_.insert(ref); }
+    void outfitChanged(uint32_t ref, bool worn = true) { if (ref == kPlayerRef && worn) bodyDirty_ = true; dirtyMagic_.insert(ref); }
+    bool isWeapon(uint32_t item) { const ItemInfo* in = items_.item(item); return in && in->kind == ItemKind::Weapon; }  // no cambia la ropa: el cuerpo no se rehace
     bool allowed(const std::vector<Condition>& c, uint32_t ref, uint32_t target = 0);
     void refreshMagic(uint32_t ref);
     void change(uint32_t ref, const Effect& e, double amount, int spellType);  // al momento

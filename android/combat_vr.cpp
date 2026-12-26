@@ -37,6 +37,7 @@
 #include "data/bsa.h"
 #include "data/dds.h"
 #include "data/esm.h"
+#include "world/vr_hands.h"
 #include "world/ammo_label.h"
 #include "world/cell.h"
 #include "world/collision.h"
@@ -181,6 +182,7 @@ struct GpuPart {
 };
 struct GpuModel {
     bool ok = false;
+    f3::HolsterFit holster, hand;  // cómo va colgado del cuerpo y cómo se lleva en el puño
     std::vector<GpuPart> parts;
 };
 
@@ -214,6 +216,9 @@ struct CombatVr::Impl {
     std::map<std::string, GpuModel> models;
     std::map<std::string, GLuint> textures;
     std::vector<f3::HeldWeapon> held;
+    std::vector<Worn> worn;
+    const f3::CellScene* wornLight = nullptr;
+    float wornHead[3] = {0, 0, 0}, wornYaw = 0, wornScale = 1;
     int loadsThisFrame = 0;
     // Cartel de V.A.T.S.
     vrtext::Canvas canvas;
@@ -531,6 +536,7 @@ const GpuModel* CombatVr::Impl::model(const std::string& path) {
         CLOGI("combate: no se pudo leer %s %s", key.c_str(), why.c_str());
         return nullptr;
     }
+    g.holster = f3::holsterFit(m), g.hand = f3::handFit(m);
     for (const f3::NifShape& sh : m.shapes) {
         if (sh.positions.empty() || sh.indices.empty() || sh.skinned) continue;
         if (sh.startsHidden && key.find("\\weapons\\") != std::string::npos) continue;  // piezas de la recarga
@@ -666,12 +672,27 @@ void CombatVr::drawModel(const void* gm, const float worldToClip[16], const floa
     glBindVertexArray(0);
 }
 
+void CombatVr::setWorn(std::vector<Worn> worn, const f3::CellScene* light, const float head[3], float yaw, float scale) {
+    d->worn = std::move(worn);
+    d->wornLight = light;
+    std::memcpy(d->wornHead, head, sizeof(d->wornHead));
+    d->wornYaw = yaw, d->wornScale = scale;
+}
+
 void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
     if (!d->world || !d->prog) return;
     d->loadsThisFrame = 0;
     // Armas de los personajes (en la mano o en la funda): opacas, con la luz de su celda
     if (d->mprog) {
         d->world->heldWeapons(d->held);
+        for (const Worn& w : d->worn)
+            if (const GpuModel* g = d->model(w.model)) {
+                f3::HeldWeapon h;
+                h.scene = d->wornLight, h.model = w.model;
+                if (w.slot >= 0) f3::holsterPlace(g->holster, w.slot, d->wornHead, d->wornYaw, d->wornScale, h.m);
+                else f3::heldPlace(g->hand, w.pos, w.rot, 1, h.m);
+                d->held.push_back(std::move(h));
+            }
         bool any = false;
         for (const f3::HeldWeapon& h : d->held) {
             const GpuModel* g = d->model(h.model);

@@ -68,12 +68,13 @@ public:
     bool grabbable(uint32_t ref) const;
     // El más cercano a la mano, a menos de kReach (0: ninguno)
     uint32_t nearest(const std::vector<uint32_t>& refs, const Hand& hand) const;
-    bool grab(uint32_t ref, const Hand& hand, const std::vector<uint32_t>& around = {});
-    void release();
+    // side: con cuál (0 la derecha, 1 la izquierda). Lo que lleva una mano lo puede coger la otra
+    bool grab(uint32_t ref, const Hand& hand, const std::vector<uint32_t>& around = {}, int side = 0);
+    void release(int side = 0);
     // floor: por debajo no baja lo que se lleva (los pies del jugador: de bebé, la mano real queda bajo el suelo)
-    void update(float dt, const Hand& hand, float floor);
+    void update(float dt, const Hand& hand, float floor, const Hand* left = nullptr);
     void clear();                                // se cambia de sitio
-    uint32_t held() const { return held_; }
+    uint32_t held(int side = 0) const { return held_[side]; }
     bool moving(uint32_t ref) const { return bodies_.count(ref) != 0; }
     size_t movingCount() const { return bodies_.size(); }
 
@@ -85,8 +86,8 @@ private:
     };
     bool add(uint32_t ref);
     std::map<uint32_t, Item> bodies_;
-    uint32_t held_ = 0;
-    float relRot_[9], relPos_[3];                // el objeto respecto a la mano
+    uint32_t held_[2] = {0, 0};
+    float relRot_[2][9], relPos_[2][3];          // el objeto respecto a cada mano
 };
 
 }  // namespace f3

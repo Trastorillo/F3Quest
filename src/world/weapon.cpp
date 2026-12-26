@@ -176,6 +176,7 @@ bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& w, std::string
             w.reloadAnim = d[15] <= 10 ? d[15] : 0;
             w.minSpread = f32(d + 16);
             w.spread = f32(d + 20);
+            w.sightFov = f32(d + 28);
             w.projectileId = u32(d + 36);
             w.vatsChance = d[40];
             w.numProjectiles = std::max<int>(1, d[42]);

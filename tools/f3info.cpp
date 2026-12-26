@@ -1431,6 +1431,7 @@ int asientosCommand(int argc, char** argv);  // tools/f3asientos.cpp
 int iaCommand(int argc, char** argv);  // tools/f3ia.cpp
 int registroCommand(int argc, char** argv);  // tools/f3registro.cpp
 int juguetesCommand(int argc, char** argv);  // tools/f3juguetes.cpp
+int manosCommand(int argc, char** argv);  // tools/f3manos.cpp
 int ventajasCommand(int argc, char** argv);  // tools/f3ventajas.cpp
 int alcanceCommand(int argc, char** argv);
 int trampasCommand(int argc, char** argv);  // tools/f3alcance.cpp
@@ -1451,6 +1452,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "asientos") { const int r = asientosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "tienda") { const int r = tiendaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "registro") { const int r = registroCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "manos") { const int r = manosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "juguetes") { const int r = juguetesCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ia") { const int r = iaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "correr") { const int r = correrCommand(argc, argv); return r == 2 ? usage() : r; }

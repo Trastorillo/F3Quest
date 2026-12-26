@@ -1357,9 +1357,11 @@ bool CombatWorld::equipPlayerWeapon(uint32_t weap) {
     WeaponStats w;
     if (!readWeapon(esm_, weap, w)) return false;
     if (playerWeapon_.formId == weap) return true;
+    if (playerWeapon_.usesAmmo()) clips_[playerWeapon_.formId] = clip_;
     playerWeapon_ = w;
     wantWeaponFx(w);
     clip_ = w.usesAmmo() ? std::min(w.clipSize, playerAmmoCount()) : 0;
+    if (const auto left = clips_.find(weap); left != clips_.end()) clip_ = std::min(clip_, left->second);
     {
         // La animación de recarga de su tipo (1hpreloada.kf...): de ella salen los sonidos de la recarga
         static const char* kPrefix[] = {"h2h", "1hm", "2hm", "1hp", "1hp", "2hr", "2ha", "2hl", "2hh", "2hl", "1gt", "1lm", "1md"};
@@ -1382,6 +1384,7 @@ bool CombatWorld::equipPlayerWeapon(uint32_t weap) {
 
 void CombatWorld::unequipPlayerWeapon() {
     if (playerWeapon_.formId) sound(playerWeapon_.soundUnequip, nullptr);
+    if (playerWeapon_.usesAmmo()) clips_[playerWeapon_.formId] = clip_;
     playerWeapon_ = {};
     clip_ = 0;
 }

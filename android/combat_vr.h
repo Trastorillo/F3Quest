@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "data/nif.h"
@@ -95,6 +96,13 @@ public:
     void setVatsDistance(float metres);         // lo más lejos que puede ir (TextDepth::distance)
 
     void initGl();
+    // Lo que lleva encima el jugador (world/vr_hands.h): las armas guardadas y lo que tiene en la mano
+    struct Worn {
+        std::string model;                      // MODL
+        int slot = -1;                          // VrHands::Slot, o -1: en la mano
+        float pos[3], rot[9];                   // de la mano (en filas)
+    };
+    void setWorn(std::vector<Worn> worn, const f3::CellScene* light, const float head[3], float yaw, float scale);
     // Por ojo, después de pintar la escena: efectos en el mundo (worldToClip = proyección · vista · mundo->STAGE)
     // y el tinte rojo a toda la vista
     void draw(const float worldToClip[16], const float eyeWorld[3]);

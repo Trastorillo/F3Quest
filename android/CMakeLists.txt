@@ -24,7 +24,7 @@ target_link_options(f3quest PRIVATE -u ANativeActivity_onCreate)
 # Exteriores (terreno, celdas alrededor del jugador)
 target_sources(f3quest PRIVATE exterior_gl.cpp fx_gl.cpp)
 # SpaceWarp: profundidad y movimiento para que las gafas calculen la mitad de los fotogramas
-target_sources(f3quest PRIVATE space_warp.cpp stereo.cpp)
+target_sources(f3quest PRIVATE space_warp.cpp stereo.cpp scope_gl.cpp)
 
 # Combate en las gafas (fogonazos, impactos, destello rojo, sonidos y vibración del combate)
 target_sources(f3quest PRIVATE combat_vr.cpp)
