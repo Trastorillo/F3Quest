@@ -20,12 +20,16 @@ struct Friend : Player {
     std::vector<uint8_t> home;   // la partida propia al irse
     std::vector<uint8_t> kept;   // la última que se ha guardado sola
     int keeps = 0;
+    std::vector<uint8_t> hero;   // el personaje del online, como lo guardan las gafas
+    bool ownHero = false;        // false: se va con una copia del de su partida, para las pruebas que no van de esto
     Friend(const EsmFile& e, const QuestDb& db, const std::string& who) : Player(e, db, who) {
         cs.saves.save = [](const std::string&) {};  // que la línea exista
         help.visit().keep = [this](const std::vector<uint8_t>& mine) {
             if (help.visit().calling()) home = mine;
             kept = mine, ++keeps;
         };
+        help.visit().hero = [this] { return ownHero || w->visiting() ? hero : w->onlineGame(); };
+        help.visit().keepHero = [this](const std::vector<uint8_t>& h) { hero = h; };
         help.visit().beside = [this](const f3net::Pose& h) {
             const float at[3] = {h.eye[0] + 90, h.eye[1], h.feetZ};
             w->setPlayerPos(at, 0), ++besides;

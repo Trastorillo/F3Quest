@@ -22,7 +22,7 @@ namespace {
 
 constexpr uint32_t kMagic = fourcc("F3QS");
 constexpr uint32_t kHead = fourcc("HEAD"), kSpwn = fourcc("SPWN"), kQust = fourcc("QUST"), kWrld = fourcc("WRLD"), kChar = fourcc("CHAR"),
-                   kCmbt = fourcc("CMBT"), kFace = fourcc("FACE"), kBack = fourcc("BACK"), kName = fourcc("NAME"), kPict = fourcc("PICT");  // BACK: el personaje tras una visita (carryHome)
+                   kCmbt = fourcc("CMBT"), kFace = fourcc("FACE"), kBack = fourcc("BACK"), kName = fourcc("NAME"), kPict = fourcc("PICT"), kHero = fourcc("HERO");  // BACK: el personaje tras una visita (carryHome)
 
 uint32_t crc32(const uint8_t* p, size_t n) {
     static const std::vector<uint32_t> table = [] {
@@ -453,6 +453,66 @@ bool CharacterSystem::load(SaveReader& r) {
     return r.ok();
 }
 
+void CharacterSystem::savePlayer(SaveWriter& w) {
+    // Lo mismo que save(), con lo de los demás fuera mientras se escribe
+    actor(kPlayerRef);
+    std::map<uint32_t, Actor> others;
+    for (auto it = actors_.begin(); it != actors_.end();)
+        if (it->first == kPlayerRef) ++it;
+        else others[it->first] = std::move(it->second), it = actors_.erase(it);
+    const auto temps = temps_;
+    const auto active = active_;
+    const auto addicted = addicted_;
+    const CrimeState crime = crime_;
+    auto other = [](const auto& e) { return e.ref != kPlayerRef; };
+    temps_.erase(std::remove_if(temps_.begin(), temps_.end(), other), temps_.end());
+    active_.erase(std::remove_if(active_.begin(), active_.end(), other), active_.end());
+    crime_ = CrimeState{};  // con quién se lleva mal es de cada partida
+    save(w);
+    temps_ = temps, active_ = active, addicted_ = addicted, crime_ = crime;
+    for (auto& [id, a] : others) actors_[id] = std::move(a);
+}
+
+void CharacterSystem::saveNewcomer(SaveWriter& w) {
+    SaveWriter now, blank;
+    save(now);
+    {
+        uint32_t none = 0;
+        decltype(perks_) perks;
+        decltype(spells_) spells;
+        decltype(noteList_) notes;
+        decltype(temps_) temps;
+        decltype(misc_) misc;
+        decltype(tagOrder_) tags;
+        decltype(active_) active;
+        decltype(addicted_) addicted;
+        decltype(readNotes_) read;
+        int points = 0, count = 0, levels = 0;
+        bool no = false;
+        auto next = nextInstance_;
+        io(blank, none);
+        io(blank, perks, spells, notes, temps, misc, tags, points, count, no, no, no);
+        io(blank, active, addicted, levels, next);
+        CrimeState{}.persist(blank);
+        io(blank, read);
+    }
+    SaveReader from(blank.out.data(), blank.out.size());
+    load(from);
+    actor(kPlayerRef);
+    // Con lo que se sale del Refugio 101
+    auto give = [&](const char* edid, int n, bool wear) {
+        const Record* r = esm_.byEditorId(edid);
+        if (!r) return;
+        addItem(kPlayerRef, r->formId, n, true);
+        if (wear) equipItem(kPlayerRef, r->formId, false, true);
+    };
+    give("PipBoy", 1, true), give("PipboyGlove", 1, true), give("VaultSuit101", 1, true);
+    give("Weap10mmPistol", 1, true), give("Ammo10mm", 48, false), give("Stimpak", 5, false);
+    savePlayer(w);
+    SaveReader back(now.out.data(), now.out.size());
+    load(back);
+}
+
 bool CharacterSystem::loadVisit(SaveReader& theirs, SaveReader& mine) {
     if (!load(theirs)) return false;
     std::map<uint32_t, Actor> all;
@@ -812,6 +872,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     // Como recién creado
     ++loads_;
     visiting_ = false;
+    making_ = -1;
     rt_.setFrozen(false);
     hooks_.combat->setFrozen(false);
     menu_ = MessageBox{};
@@ -978,22 +1039,64 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     return true;
 }
 
-std::vector<uint8_t> GameWorld::carryHome(const std::vector<uint8_t>& home) {
-    std::vector<SaveSection> own;
+// Las secciones de siempre que son del personaje, y HERO con lo suelto. No es una partida: no se puede cargar
+std::vector<uint8_t> GameWorld::onlineGame() {
     std::vector<std::pair<uint32_t, std::vector<uint8_t>>> secs;
-    if (!unpackSave(home, own)) return home;
-    for (const SaveSection& s : own)
-        if (s.tag != kBack) secs.push_back({s.tag, {s.data, s.data + s.size}});
-    SaveWriter w;
-    hooks_.actors->save(w);
-    secs.push_back({kBack, std::move(w.out)});
+    auto add = [&](uint32_t tag, auto fn) {
+        SaveWriter w;
+        fn(w);
+        secs.push_back({tag, std::move(w.out)});
+    };
+    add(kHero, [&](SaveWriter& w) { io(w, female_, scale_); });
+    add(kName, [&](SaveWriter& w) { io(w, playerName_); });
+    add(kChar, [&](SaveWriter& w) { hooks_.actors->savePlayer(w); });
+    add(kFace, [&](SaveWriter& w) {
+        std::string s = FaceState::visit("", FaceState::get().save());
+        io(w, s);
+    });
     return packSave(secs);
 }
 
-bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<uint8_t>& theirs, std::string* error) {
+std::vector<uint8_t> GameWorld::newcomerGame() {
+    std::vector<std::pair<uint32_t, std::vector<uint8_t>>> secs;
+    auto add = [&](uint32_t tag, auto fn) {
+        SaveWriter w;
+        fn(w);
+        secs.push_back({tag, std::move(w.out)});
+    };
+    add(kHero, [&](SaveWriter& w) {
+        bool female = false;
+        float scale = 1;
+        io(w, female, scale);
+    });
+    add(kName, [&](SaveWriter& w) { io(w, playerName_); });  // el que sale escrito en el teclado
+    add(kChar, [&](SaveWriter& w) { hooks_.actors->saveNewcomer(w); });
+    add(kFace, [&](SaveWriter& w) {
+        std::string s = FaceState::visit("", "");
+        io(w, s);
+    });
+    return packSave(secs);
+}
+
+std::string GameWorld::onlineName(const std::vector<uint8_t>& hero) {
+    std::vector<SaveSection> secs;
+    std::string name;
+    bool good = false;
+    if (!unpackSave(hero, secs)) return {};
+    for (const SaveSection& s : secs) {
+        good = good || s.tag == kHero;
+        if (s.tag != kName) continue;
+        SaveReader r(s.data, s.size);
+        io(r, name);
+        if (!r.ok()) return {};
+    }
+    return good ? name : std::string();
+}
+
+bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<uint8_t>& hero, const std::vector<uint8_t>& theirs, std::string* error) {
     std::vector<SaveSection> own, his;
     SaveHeader head;
-    if (!unpackSave(mine, own, error) || !readSaveHeader(theirs, head, error) || !unpackSave(theirs, his, error)) return false;
+    if (!unpackSave(hero, own, error) || !readSaveHeader(theirs, head, error) || !unpackSave(theirs, his, error)) return false;
     auto fail = [&](const char* s) {
         if (error) *error = s;
         return false;
@@ -1012,9 +1115,15 @@ bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<ui
         io(r, t);
         return t;
     };
-    const std::string name = playerName_;
-    const bool female = female_, toddler = toddler_, child = child_;
-    const float scale = scale_;
+    std::string name;
+    bool female = false;
+    float scale = 1;
+    {
+        const SaveSection who = part(own, kHero), called = part(own, kName);
+        SaveReader r(who.data, who.size), n(called.data, called.size);
+        io(r, female, scale), io(n, name);
+        if (!r.ok() || !n.ok() || !(scale > 0.1f && scale < 4)) return fail("el personaje no se lee");
+    }
     const uint32_t station = x_.station;
     if (!loadGame(theirs, error)) {
         loadGame(mine);
@@ -1024,9 +1133,9 @@ bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<ui
         loadGame(mine);
         return fail("todavía es un niño");
     }
-    // El personaje es el propio
+    // El personaje es el del online, que ya es mayor
     playerName_ = name;
-    female_ = female, toddler_ = toddler, child_ = child, scale_ = scale;
+    female_ = female, toddler_ = child_ = false, scale_ = scale;
     x_.station = station, x_.markerSpace = 0;
     const SaveSection hisChar = part(his, kChar), ownChar = part(own, kChar);
     SaveReader a(hisChar.data, hisChar.size), b(ownChar.data, ownChar.size);

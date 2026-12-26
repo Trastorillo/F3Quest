@@ -390,6 +390,7 @@ bool RaceMenuVr::show(std::function<void()> onClose) {
 }
 
 bool RaceMenuVr::isOpen() const { return d->open; }
+void RaceMenuVr::drop() { d->open = false, d->done = nullptr; }
 
 void RaceMenuVr::initGl() {
     if (d->gl) return;

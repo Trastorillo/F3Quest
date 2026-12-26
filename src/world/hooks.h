@@ -128,6 +128,13 @@ public:
     virtual void gone(uint32_t ref) = 0;
     virtual void placed(uint32_t ref) = 0;
     virtual void boxChanged(uint32_t box) = 0;
+    // Del anfitrión: el escenario (net/scene.h)
+    virtual void groupPlayed(uint32_t ref, int group) = 0;
+    virtual void refShown(uint32_t ref, bool on) = 0;
+    virtual void refMoved(uint32_t ref) = 0;       // dónde está se mira al contarlo
+    virtual void refBroken(uint32_t ref, float left) = 0;
+    virtual void soundAt(uint32_t ref, uint32_t soun) = 0;
+    virtual void megatonGone() = 0;
 };
 
 // Lo que los sistemas pueden preguntar al mundo (lo implementa GameWorld)
@@ -344,6 +351,9 @@ public:
     virtual bool load(SaveReader& r);
     // De visita: los demás, como en theirs (la partida del amigo); el jugador, como en mine (la suya)
     virtual bool loadVisit(SaveReader& theirs, SaveReader& mine) { return load(theirs) && load(mine); }
+    // El personaje del online (GameWorld::onlineGame): solo el jugador, sin nada de los demás; y uno recién salido del Refugio
+    virtual void savePlayer(SaveWriter& w) { save(w); }
+    virtual void saveNewcomer(SaveWriter& w) { save(w); }
     // De vuelta: todo como en home, pero el jugador, como acabó la visita
     virtual bool loadBack(SaveReader& home, SaveReader& visit) { return loadVisit(home, visit); }
 

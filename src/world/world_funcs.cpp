@@ -46,6 +46,7 @@ struct WorldFuncs {
     static void moved(const Call& k) {
         if (k.t == kPlayer) k.w.view_.movePlayer(k.T->cell, k.w.cellName(k.T->cell), k.T->pos, k.T->rot[2]);
         else if (k.w.here(*k.T)) k.w.view_.moveRef(k.t, k.T->pos, k.T->rot);
+        if (k.w.trade && !k.w.visiting_ && !k.T->actor) k.w.trade->refMoved(k.t);
     }
     static void toggle(std::set<uint32_t>& s, uint32_t id, bool on) {
         if (on) s.insert(id);

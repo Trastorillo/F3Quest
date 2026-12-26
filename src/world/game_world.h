@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "data/esm.h"
+#include "net/scene.h"
 #include "script/quest_runtime.h"
 #include "world/character_crime.h"
 #include "world/destruction.h"
@@ -161,9 +162,18 @@ public:
     // De visita en la partida de un amigo (friend_visit.h): el mundo pasa a ser el de theirs, su partida, con el personaje de
     // mine, la propia (saveGame). Se queda como estaba al llegar: ni guiones, ni peleas, ni horarios, ni guardar. Se vuelve
     // cargando mine. false: no se ha podido, y todo sigue como en mine
-    bool visitGame(const std::vector<uint8_t>& mine, const std::vector<uint8_t>& theirs, std::string* error = nullptr);
+    // hero: con qué personaje se va (onlineGame o newcomerGame), que no es el de la partida propia
+    bool visitGame(const std::vector<uint8_t>& mine, const std::vector<uint8_t>& hero, const std::vector<uint8_t>& theirs, std::string* error = nullptr);
+    // El personaje del online: solo él (nombre, cara, estadísticas y lo que lleva), sin mundo ni misiones. onlineGame, el de
+    // ahora; newcomerGame, uno de nivel 1 recién salido del Refugio, que se hace al llegar con los menús del juego
+    std::vector<uint8_t> onlineGame();
+    std::vector<uint8_t> newcomerGame();
+    static std::string onlineName(const std::vector<uint8_t>& hero);  // vacío si no se lee
+    void makeHero() { making_ = 0; }                  // nombre, cara, S.P.E.C.I.A.L. y habilidades, uno detrás de otro
+    bool makingHero() const { return making_ >= 0; }
     bool visiting() const { return visiting_; }
     void visitDoorState(uint32_t id, bool open);
+    void visitScene(const f3net::SceneNews& n);       // friend_items.cpp: lo que ha cambiado en el escenario del amigo
     bool visitingFriend() const override { return visiting_; }
     bool canVisit(std::string* why = nullptr) override;       // buen momento para irse
     // Los objetos de la visita (friend_items.cpp). trade: quien lleva el trato con el otro
@@ -179,8 +189,6 @@ public:
     void putBack(uint32_t id, int count, float condition);
     uint32_t putDown(uint32_t id, uint32_t form, int count, float condition, uint32_t cell, const float pos[3]);  // id: 0, uno nuevo
     void openBox(uint32_t id);
-    // La partida propia con el personaje como está ahora, de visita: para guardarla y para volver
-    std::vector<uint8_t> carryHome(const std::vector<uint8_t>& home);
     bool canLend() const { return canSave() && !inCharGen_; }  // y para que entre otro en esta
     void visitMove(uint32_t space, const float pos[3], float yaw);  // detrás del amigo, a otro mundo o celda
     uint32_t loads() const { return loads_; }        // cuántas partidas se han empezado o cargado en este mundo
@@ -1085,6 +1093,8 @@ private:
     bool replayTalks_ = false;  // partida cargada a media frase: se vuelve a decir
     bool autosavePending_ = false;
     bool visiting_ = false;
+    int making_ = -1;                                 // por qué menú va makeHero; -1: por ninguno
+    void runMaking();
     uint32_t loads_ = 0;
     void tickVisit(float dt);
     uint32_t hourGlob_ = 0, dayGlob_ = 0, monthGlob_ = 0, yearGlob_ = 0, daysGlob_ = 0, scaleGlob_ = 0;

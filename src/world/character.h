@@ -98,6 +98,8 @@ public:
     void save(SaveWriter& w) override;  // src/world/savegame.cpp
     bool load(SaveReader& r) override;
     bool loadVisit(SaveReader& theirs, SaveReader& mine) override;
+    void savePlayer(SaveWriter& w) override;
+    void saveNewcomer(SaveWriter& w) override;
     bool loadBack(SaveReader& home, SaveReader& visit) override;
 
     // ---- MenuHooks: kSpecialBook (arg: puntos en total; 0 = los de SetSPECIALPoints o 40), kTagSkills (arg:

@@ -32,7 +32,7 @@ add_library(f3data STATIC
     src/net/protocol.cpp
     src/net/pose_track.cpp
     src/net/link.cpp
-    src/net/deal.cpp
+    src/net/deal.cpp src/net/scene.cpp src/net/look.cpp
     src/net/udp.cpp
     src/net/relay.cpp
     src/net/public_list.cpp

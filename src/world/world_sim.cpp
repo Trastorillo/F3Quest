@@ -1049,6 +1049,7 @@ void GameWorld::damageObject(uint32_t id, float damage, uint32_t by) {
         }
     it->second = left;
     if (left <= 0) x_.destroyed.insert(id);
+    if (trade && !visiting_ && now != was) trade->refBroken(id, left);
     uint32_t& last = burning_[id];
     if (by) last = by;
     by = last;

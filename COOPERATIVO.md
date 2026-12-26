@@ -2,7 +2,8 @@
 
 ## Modalidades acordadas para la 0.9 y siguientes
 
-- **Ayuda por baliza.** El visitante viaja con su personaje y vuelve con sus cosas. En la lista pública
+- **Ayuda por baliza.** El visitante viaja con su **personaje del online** (desde la 1.5; ver el punto 14), que va creciendo de
+  partida en partida. El de su partida personal ni se usa ni cambia. En la lista pública
   aparecen el nombre y nivel de quien pide ayuda. Al seleccionar una baliza se ve el lugar.
 - **Campaña cooperativa (diseño, pendiente de implementar).** Se entra por la misma vía, pero el visitante controla
   un compañero fijo de esa campaña. El anfitrión guarda el personaje, su inventario, equipo, experiencia y nivel.
@@ -338,6 +339,8 @@ cada uno.
 
 ### Qué lleva y qué se lleva el invitado (propuesta)
 
+Esto se cambió en la 1.5: ahora se va con el personaje del online, y a la partida propia no vuelve nada (punto 14).
+
 | | Entra con | Vuelve a su partida |
 |---|---|---|
 | Aspecto, S.P.E.C.I.A.L., habilidades, ventajas | Los suyos | Sí |
@@ -633,9 +636,35 @@ volver a buscarla. Cualquiera en la misma wifi con F3Quest puede ver la baliza: 
 
 ## 14. Viajar a la partida del amigo: qué hay y cómo se prueba
 
-**Qué hace.** Quien ha encontrado la baliza viaja desde el mapa a la partida de su amigo, con su propio personaje. Los dos se ven
-con cuerpo, cabeza y manos. El visitante lleva encima lo suyo, y **lo que coge allí se lo lleva a su partida**. El invitado recibe los cambios de las puertas normales y de los combatientes cercanos del anfitrión.
+**Qué hace.** Quien ha encontrado la baliza viaja desde el mapa a la partida de su amigo, con su personaje del online. Los dos se ven
+con cuerpo, cabeza y manos, cada uno con su cara, su ropa y su arma. **Lo que gana y coge allí se lo queda ese personaje.** El invitado recibe los cambios de las puertas normales y de los combatientes cercanos del anfitrión.
 El visitante pelea junto al anfitrión. La meta es una **alpha jugable en la 0.9**.
+
+### El personaje del online (1.5)
+
+Decidido: cada uno tiene un personaje solo para visitar, que sube de nivel en todas las partidas en las que entra y
+conserva lo que gana. No guarda nada más que lo suyo.
+
+- **La primera vez** se hace al llegar, con los menús del juego: nombre, cara, S.P.E.C.I.A.L. y tres habilidades. Empieza en el nivel 1
+  con el mono del Refugio 101, el Pip-Boy, la pistola de 10 mm, 48 balas y 5 estimulantes. Mientras lo hace no va detrás del anfitrión.
+  Si se corta a medias no se guarda, y la próxima vez se empieza otra vez.
+- **Qué se guarda:** nombre, cara, sexo, estadísticas, nivel, ventajas, efectos, karma, notas leídas, y lo que lleva y lleva puesto. Ni mundo,
+  ni misiones, ni delitos. Es el fichero `online/personaje.f3q`, aparte de las partidas (no sale en Load), de menos de 1 kB al empezar.
+- **Cuándo:** nada más hacerlo, cuando cambia lo que lleva, cada 10 segundos si ha cambiado algo, y al volver, también tras un corte
+  o al caer (vuelve vivo).
+- **La partida personal** se guarda al irse y vuelve igual byte a byte.
+- `GameWorld::onlineGame`, `newcomerGame` y `makeHero`; `FriendVisit::hero` y `keepHero`.
+
+### Cómo se ve al otro (1.5)
+
+`net/look.h`: raza, sexo, pelo, ojos, cara, ropa y arma, en un recado al encontrarse y cada vez que cambia algo. Las gafas montan ese
+cuerpo en un hilo y suben una textura por fotograma. Con una versión anterior, que no lo manda, se ve con el cuerpo propio.
+
+### El escenario del anfitrión (1.5)
+
+`net/scene.h`: lo que cambian los guiones después de llegar el invitado también lo ve él. Animaciones (`PlayGroup`: la entrada de Megatón,
+puentes, compuertas, maquinaria), lo que aparece, desaparece o se mueve, lo que un guion coloca, lo que se rompe por etapas (coches), los
+sonidos con sitio y Megatón destruido en el horizonte. Lo de antes de llegar ya venía en el mundo.
 
 ### Pelear juntos (0.9, en pruebas)
 
@@ -676,7 +705,7 @@ que pueden no dar justo donde los ve.
 3. **Allí.** Se aparece a su lado y se va detrás de él: si cruza una puerta a otro sitio o hace un viaje rápido, sale la carga y se
    le sigue. Las puertas a otro sitio no se cruzan solo. Si el anfitrión abre o cierra una puerta normal sin cambio de zona, el invitado recibe el
    cambio por el mismo canal fiable que los objetos. El visitante aún puede moverla localmente para no quedarse
-   atrás, sin cambiar la partida del anfitrión. Las puertas con activador especial quedan fuera de esta prueba.
+   atrás, sin cambiar la partida del anfitrión. Las que mueve un guion, desde la 1.5 (arriba).
 4. **Coger y dejar cosas.** Con `A`, como siempre: objetos sueltos, contenedores y muertos. Lo que se coge desaparece de la partida
    del amigo, y lo que se deja o se suelta se queda en ella: así se pueden pasar cosas el uno al otro. Si los dos van a por lo
    mismo, se lo queda uno solo. Robar quita karma, como en el juego, pero no hay testigos.
@@ -685,9 +714,9 @@ que pueden no dar justo donde los ve.
    que lo abra el amigo.
 6. **Lo que no se puede de visita:** hablar, usar terminales, agarrar con la mano (el grip), esperar, guardar ni cargar.
    No se muere: ver «Pelear juntos».
-7. **Volver: pausa > `BACK TO MY OWN BUSINESS`.** Se vuelve a la partida propia, donde se estaba y tal como estaba, pero con el
-   personaje como acabó la visita: lo cogido, lo dejado, lo gastado y los libros leídos. La puede elegir también el anfitrión. En
-   los dos casos se quita la baliza. La partida se guarda sola al volver y, durante la visita, cada vez que se coge o se deja algo.
+7. **Volver: pausa > `BACK TO MY OWN BUSINESS`.** Se vuelve a la partida propia, donde se estaba, tal como estaba y con el
+   personaje de siempre. Lo ganado es del personaje del online. La puede elegir también el anfitrión. En
+   los dos casos se quita la baliza. La partida propia se guarda sola al irse.
 8. **Si se corta la wifi** 10 segundos, o el anfitrión carga otra partida o cierra el juego, el invitado vuelve solo. Tras un corte
    la baliza sigue puesta, y se puede volver a entrar.
 
@@ -707,12 +736,13 @@ En la partida del anfitrión solo cambia lo que el invitado coge o deja, y puede
 | `src/net/link.*`, `protocol.*` | Pasar el mundo a trozos de 1.000 bytes: el invitado pide los que le faltan |
 | `src/world/friend_visit.*` | La puerta del anfitrión, y llamar, esperar, entrar, seguir y volver |
 | `src/net/link.*` (recados), `deal.*` | Los avisos de objetos: llegan todos, una vez y en orden, aunque se pierdan paquetes |
+| `src/net/look.*`, `scene.*` | Cómo es el otro, y lo que cambia en el escenario |
 | `src/world/friend_items.*` | El trato: el invitado pide y el anfitrión, que es quien manda, lo quita de su mundo y se lo da |
-| `src/world/savegame.cpp` | `GameWorld::visitGame`: el mundo de la partida del amigo con el personaje propio. `carryHome`: la partida propia con el personaje de la visita (sección `BACK`) |
+| `src/world/savegame.cpp` | `GameWorld::visitGame`: el mundo de la partida del amigo con el personaje del online. `BACK` ya no se escribe; se sigue leyendo, por las partidas de antes de la 1.5 |
 | `src/world/game_world.cpp`, `quest_runtime.*`, `combat.cpp` | El mundo quieto: ni guiones, ni horarios, ni combate |
 | `src/world/help_signal.*`, `player_menus.cpp`, `pipboy_state.cpp` | El viaje en el mapa, la línea de la pausa y los avisos |
 | `android/main.cpp`, `remote_player.*`, `game_vr.*` | La carga, el cuerpo del amigo en la partida y las puertas |
-| `tools/f3visita.cpp`, `coop_player.h` | `f3info red visita prueba <Data>`, `objetos <Data>` y `quietos <Data> <celda>` |
+| `tools/f3visita.cpp`, `coop_player.h` | `f3info red visita prueba <Data>`, `objetos <Data>`, `personaje <Data>` y `quietos <Data> <celda>`; `f3info red foto <Data> <salida> [NPC arma ropa...]` pinta al otro |
 
 **Comprobado en el PC.** `red visita prueba` monta tres partidas de verdad y pasa por todo lo de arriba: viajar, verse, seguir al
 amigo a una tienda, a Point Lookout y al Yermo, volver desde cada lado, el amigo ocupado, cortes, un tercero, enemigos cerca y un
@@ -728,9 +758,8 @@ amigo dentro de la partida, los fps con él delante, aparecer bien a su lado, y 
 
 **Límites:**
 
-- El amigo se ve con el cuerpo y la ropa del personaje propio, no con los suyos.
-- De visita, el mapa y las misiones del Pip-Boy son los del amigo; el inventario, el propio.
-- Lo que cambie en el mundo del anfitrión después de llegar, salvo personajes, objetos y puertas normales, no lo ve el invitado hasta que vuelva a entrar.
+- De visita, el mapa y las misiones del Pip-Boy son los del amigo; el inventario, el del personaje del online.
+- Lo que cambie en el mundo del anfitrión después de llegar, salvo personajes, objetos, puertas y lo del escenario (arriba), no lo ve el invitado hasta que vuelva a entrar.
 - Si el anfitrión sale sin guardar, o carga una partida de antes, recupera lo que se llevó el invitado, que también lo tiene.
 - Si la conexión se corta para siempre justo entre que llega un objeto y su acuse de recibo (centésimas), se queda en los dos sitios.
 - Lo que el anfitrión mueve con la mano, el invitado lo ve donde estaba.

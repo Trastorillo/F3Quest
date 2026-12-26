@@ -25,6 +25,8 @@ struct PipboySize {
     static float parse(const char* text);
 };
 
+struct ActorLook;
+
 struct PlayerBody {
     NifModel model;                    // formas con piel (skin.node apunta a rig.skeleton)
     ActorRig rig;
@@ -122,7 +124,7 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
 // Lo que no cubre esa ropa lo pone el NPC_ Player (Pip-Boy y guante) o la raza (cuerpo y manos). Hay que llamarlo
 // otra vez cuando CharacterSystem::takeBodyDirty() lo diga (y volver a cargar la locomoción y el arma).
 bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, const std::vector<uint32_t>& outfit,
-                     std::string* why = nullptr, bool onlyOutfit = false);  // onlyOutfit: sin el Pip-Boy ni lo demás del NPC_ Player
+                     std::string* why = nullptr, bool onlyOutfit = false, const ActorLook* look = nullptr);  // onlyOutfit: sin el Pip-Boy ni lo demás del NPC_ Player
 
 // Animaciones de andar y de agacharse (de pie y sneak). Después de buildPlayerBody. why: las que falten.
 bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why = nullptr);

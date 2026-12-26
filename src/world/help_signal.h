@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "net/look.h"
 #include "net/beacons.h"
 #include "net/public_list.h"
 #include "net/relay.h"
@@ -90,6 +91,8 @@ inline std::string metaOf(const std::string& name, const std::string& meta) {
 }
 // Viajar a su partida. kBack está decidido
 constexpr const char* kBack = "BACK TO MY OWN BUSINESS";
+// La primera vez, antes de los menús de hacer el personaje del online
+constexpr const char* kMakeHero = "First visit: create the character you will use in other players' games.";
 constexpr const char* kHome = "Back to your own business.";
 constexpr const char* kNotNow = "You cannot travel to your friend right now";
 constexpr const char* kVisitVersion = "Your friend has a different version of F3Quest. Update both.";
@@ -116,6 +119,9 @@ inline std::string coming(const std::string& name) { return (name.empty() ? "Som
 inline std::string left(const std::string& name) { return name + " has left your game."; }
 inline std::string dropped(const std::string& name) { return "Connection lost: " + name + " has left your game."; }
 }  // namespace help_text
+
+struct ActorLook;
+ActorLook lookOf(const f3net::Look& l);  // para montar su cuerpo (buildPlayerBody)
 
 class HelpSignal {
 public:
@@ -164,6 +170,9 @@ public:
     void goBack();               // cada uno a lo suyo: el invitado vuelve, o el anfitrión se queda solo
     FriendVisit& visit() { return visit_; }
     const FriendVisit& visit() const { return visit_; }
+    // Cómo es el otro, para pintarlo: nullptr si no lo ha dicho (una versión de antes) o no hay nadie. lookNumber cambia con cada uno
+    const f3net::Look* friendLook() const { return visit_.together() && lookNumber_ ? &look_ : nullptr; }
+    uint32_t lookNumber() const { return lookNumber_; }
     const f3net::Beacons& net() const { return net_; }
 
     std::function<void(const std::string&)> tell;  // aviso al jugador
@@ -184,6 +193,11 @@ private:
     bool saved(const std::string& who) const;
     void changeFriend(const std::string& who, const std::string& name);
     void updateMeta();
+    void updateLook(double now);
+    f3net::Look look_;
+    uint32_t lookNumber_ = 0, looks_ = 0;
+    std::vector<uint8_t> toldLook_;
+    double lookAt_ = -100;
     std::map<std::string, std::string> contacts_, metas_;  // metas_: su nombre de Meta, si lo han enseñado
     std::string meta_, friendMeta_, metaIn_;
     bool metaSent_ = false;

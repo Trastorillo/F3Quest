@@ -2,14 +2,17 @@
 // él y desaparece de la partida del anfitrión, y lo que deja, se queda en ella. Manda el anfitrión, para que nada se duplique: el
 // invitado pide y solo lo tiene cuando se lo dan (net/deal.h). No se puede coger lo que hace falta para sus misiones.
 #pragma once
+#include <chrono>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "net/deal.h"
 #include "net/link.h"
+#include "net/scene.h"
 #include "world/hooks.h"
 
 namespace f3 {
@@ -47,10 +50,18 @@ public:
     void gone(uint32_t ref) override;
     void placed(uint32_t ref) override;
     void boxChanged(uint32_t box) override;
+    void groupPlayed(uint32_t ref, int group) override;
+    void refShown(uint32_t ref, bool on) override;
+    void refMoved(uint32_t ref) override { if (side_ == kHost) moved_.insert(ref); }
+    void refBroken(uint32_t ref, float left) override;
+    void soundAt(uint32_t ref, uint32_t soun) override;
+    void megatonGone() override;
 
 private:
     using Deal = f3net::Deal;
-    void send(const Deal& d) { out_.push_back(d); }
+    void send(const Deal& d) { out_.push_back(f3net::packDeal(d)); }
+    void send(const f3net::SceneNews& n) { if (side_ == kHost) out_.push_back(f3net::packScene(n)); }
+    void sendMoved(GameWorld& w);
     void send(Deal::What what, uint32_t ref, Deal::Why why = Deal::Why::kNone);
     void showInside(GameWorld& w, uint32_t box);
     void asHost(GameWorld& w, const Deal& d);
@@ -60,7 +71,9 @@ private:
     Side side_ = kNobody;
     GameWorld* world_ = nullptr;                 // el de la última vuelta (es él quien llama)
     uint32_t loads_ = 0;                         // el mundo con el que se empezó
-    std::vector<Deal> out_;                      // por enviar
+    std::vector<std::vector<uint8_t>> out_;      // por enviar, ya escritos: los tratos y lo del escenario, en su orden
+    std::set<uint32_t> moved_;                   // lo que han movido los guiones: se cuenta a ratos, que puede ser en cada fotograma
+    std::chrono::steady_clock::time_point movedAt_{};
     std::vector<Deal> back_;                     // no llegaron: hay que devolverlos, si sigue siendo ese mundo
     uint32_t backLoads_ = 0;
     std::map<uint32_t, std::vector<f3net::Goods>> wish_;  // lo elegido en este fotograma, por contenedor

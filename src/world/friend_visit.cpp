@@ -14,7 +14,8 @@ void FriendVisit::stop() {
     link_.close();
     items_.closed(link_);
     items_.start(FriendItems::kNobody, nullptr);
-    actorsAt_ = 0, fellAt_ = -1, guestFell_ = false;
+    actorsAt_ = 0, fellAt_ = -1, guestFell_ = making_ = false;
+    alias_.clear();
     role_ = kOff;
     follow_ = {}, last_ = {};
     world_.clear();
@@ -84,7 +85,8 @@ void FriendVisit::host(double now, GameWorld* w) {
         if (was) say(fell ? News::kGuestFell : lost ? News::kGuestLost : News::kGuestLeft);
         return;
     }
-    friend_ = link_.friendName();
+    if (!met_) alias_.clear();
+    friend_ = alias_.empty() ? link_.friendName() : alias_;
     // Desde que se le da el mundo, se le cuenta lo que cambie en el suelo
     if (link_.worldAsked() && w && w->canLend()) link_.giveWorld(w->saveGame()), items_.start(FriendItems::kHost, w);
     if (heard_ && w && items_.side() == FriendItems::kNobody) items_.start(FriendItems::kHost, w);  // ha vuelto de un corte
@@ -117,10 +119,13 @@ void FriendVisit::call(double now, GameWorld* w, bool ready) {
         return;
     }
     home_ = w->saveGame();
-    health_ = w->actorHooks().getAV(kHookPlayerRef, kHealth);
     if (keep) keep(home_);
     std::string err;
-    const bool ok = w->visitGame(home_, world_, &err);
+    std::vector<uint8_t> own = hero ? hero() : std::vector<uint8_t>();
+    making_ = GameWorld::onlineName(own).empty();
+    keptHero_ = own;
+    if (making_) own = w->newcomerGame();
+    const bool ok = w->visitGame(home_, own, world_, &err);
     world_.clear();
     if (loaded) loaded();
     if (!ok) {
@@ -131,27 +136,36 @@ void FriendVisit::call(double now, GameWorld* w, bool ready) {
     role_ = kThere;
     loads_ = w->loads();
     stuck_ = -1;
+    health_ = w->actorHooks().getAV(kHookPlayerRef, kHealth);
+    if (making_) w->makeHero();
     items_.start(FriendItems::kGuest, w);
     say(News::kArrived);
 }
 
+// A medio hacer no se guarda: la próxima vez se empieza otra vez
+void FriendVisit::saveHero(GameWorld& w) {
+    if (!keepHero || making_ || !w.visiting()) return;
+    std::vector<uint8_t> now = w.onlineGame();
+    if (now == keptHero_) return;
+    keepHero(now);
+    keptHero_ = std::move(now);
+}
+
 void FriendVisit::home(GameWorld& w, News why) {
-    // Si ha caído, vuelve vivo y con la salud que tenía al irse
+    // Si ha caído, vuelve vivo y con la salud que tenía al llegar
     if (fellAt_ >= 0 || w.combatHooks().visitorFell()) {
         why = News::kFell;
         const double now = w.actorHooks().getAV(kHookPlayerRef, kHealth);
         if (now < health_) w.actorHooks().restoreAV(kHookPlayerRef, kHealth, health_ - now);
     }
+    const bool made = !making_;
     stop();
     items_.settle(w);
+    making_ = !made;
+    saveHero(w);
+    making_ = false;
     std::string err;
-    const std::vector<uint8_t> mine = w.carryHome(home_);
-    if (w.loadGame(mine, &err)) {
-        if (keep) keep(mine);
-    } else {
-        if (log) log("no se vuelve con lo que llevaba: " + err);
-        if (!w.loadGame(home_, &err) && log) log("no se vuelve a la partida propia: " + err);
-    }
+    if (!w.loadGame(home_, &err) && log) log("no se vuelve a la partida propia: " + err);
     home_.clear();
     if (loaded) loaded();
     say(why);
@@ -176,9 +190,15 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
     if (fellAt_ >= 0 && now - fellAt_ > kFallen && (link_.allHeard() || now - fellAt_ > 2 * kFallen + 1)) return home(*w, News::kFell);
     if (!link_.friendId()) return home(*w, News::kEnded);
     if (link_.silence(now) > kLost) return home(*w, News::kLostHost);
-    if (fellAt_ < 0 && now - keptAt_ > 2 && items_.takeChanged()) {
+    // En cuanto cambia lo que lleva, y a ratos por lo demás: experiencia, habilidades, ventajas
+    if (fellAt_ < 0 && ((now - keptAt_ > 2 && items_.takeChanged()) || now - keptAt_ > 10)) {
         keptAt_ = now;
-        if (keep) keep(w->carryHome(home_));
+        saveHero(*w);
+    }
+    if (making_) {  // en los menús: se queda donde está hasta que acabe
+        if (w->makingHero()) return;
+        making_ = false, health_ = w->actorHooks().getAV(kHookPlayerRef, kHealth);
+        saveHero(*w);
     }
     // Un sitio que no se llega a cargar
     if (ready) stuck_ = -1;

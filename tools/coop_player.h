@@ -2,11 +2,13 @@
 // personaje y su baliza, como en unas gafas, sin pintar nada
 #pragma once
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
@@ -144,6 +146,14 @@ struct Player : GameView {
     void movePlayer(uint32_t cell, const std::string&, const float*, float) override { movedTo = cell, ++moves; }
     void loadCell(uint32_t cell, const std::string&, const float*, float) override { movedTo = cell, ++fullLoads; }
     void playSound(uint32_t s, const float*) override { sounds.push_back(s); }
+    // El escenario, tal como lo tendría puesto la vista
+    std::map<uint32_t, int> played;
+    std::map<uint32_t, bool> shown;
+    std::map<uint32_t, std::array<float, 3>> put;
+    int plays = 0;
+    float animGroup(uint32_t ref, int group, float) override { return played[ref] = group, ++plays, 3.0f; }
+    void enableRef(uint32_t ref, bool on) override { shown[ref] = on; }
+    void moveRef(uint32_t ref, const float at[3], const float*) override { put[ref] = {at[0], at[1], at[2]}; }
     float radio(const SpeechLine& l, uint32_t soun) override {
         lines.push_back(l), lastSound = soun;
         return 1;

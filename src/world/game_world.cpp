@@ -330,6 +330,7 @@ void GameWorld::refreshEnabled(uint32_t id) {
             if (here(*s)) view_.enableRef(r, s->enabled);
             else if (s->enabled && s->world && s->world == player().world) hiddenAway_.insert(r);  // se enseña al acercarse
             if (trade && !s->enabled && isItem(r)) trade->gone(r);
+            if (trade && !visiting_ && !s->actor && r == id) trade->refShown(r, s->enabled);  // las hijas van detrás, también allí
         }
         auto range = enableChildren_.equal_range(r);
         for (auto it = range.first; it != range.second; ++it) todo.push_back(it->second);
@@ -815,6 +816,24 @@ void GameWorld::tickVisit(float dt) {
     if (!menu && player().cell != enteredCell_ && cellReady_) enterCell(player().cell);
     if (!menu) advanceHours(double(dt) * (scaleGlob_ ? rt_.getGlobal(scaleGlob_) : 30.0) / 3600.0);
     if (cellReady_) hooks_.combat->tick(dt);
+    if (!menu && cellReady_ && making_ >= 0) runMaking();
+}
+
+void GameWorld::runMaking() {
+    switch (making_++) {
+        case 0: return openHookMenu(GameMenu::kName, 0, "NAME", "");
+        case 1: return openHookMenu(GameMenu::kRace, 0, "FACE EDITOR", "");
+        case 2:
+            hooks_.actors->setSPECIALPoints(40);
+            return openHookMenu(GameMenu::kSpecialBook, 40, "S.P.E.C.I.A.L.", "");
+        case 3:
+            hooks_.actors->setTagSkills(3);
+            return openHookMenu(GameMenu::kTagSkills, 3, "SKILLS", "");
+        default:
+            hooks_.actors->resetHealth(QuestRuntime::kPlayerRef);  // la salud depende de lo elegido
+            making_ = -1;
+            log("  visita: personaje del online hecho: " + playerName_);
+    }
 }
 
 void GameWorld::friendKill(uint32_t id) {
@@ -1623,6 +1642,7 @@ void GameWorld::moveTo(uint32_t who, uint32_t marker, const float offset[3]) {
         view_.movePlayer(w->cell, cellName(w->cell), w->pos, w->rot[2]);
         return;
     }
+    if (trade && !visiting_ && !w->actor) trade->refMoved(who);
     if (here(*w)) {
         if (wasHere) {
             view_.moveRef(who, w->pos, w->rot);
@@ -2135,6 +2155,7 @@ uint32_t GameWorld::placeAtMe(uint32_t at, uint32_t base, int count) {
         if (in) addHere(r.ref);
         log("  aparece " + name(base) + " junto a " + name(at));
         if (in) view_.placed(r.ref, r.base, r.pos, r.rot);
+        if (trade && !visiting_ && !r.actor && !isItem(r.ref)) trade->refMoved(r.ref);
         if (in && r.script && !restoring_) rt_.runObjectScript(r.ref, r.script, kBlockOnLoad);
     }
     return last;
@@ -3774,6 +3795,7 @@ double GameWorld::call(const ScriptCall& c) {
     }
     if (f == "PlaySound" || f == "PlaySound3D") {
         view_.playSound(argForm(c, 0), f == "PlaySound3D" && T ? T->pos : nullptr);
+        if (trade && !visiting_ && f == "PlaySound3D" && T && here(*T)) trade->soundAt(t, argForm(c, 0));
         return 0;
     }
     if (f == "ShowRaceMenu") {
@@ -4037,11 +4059,17 @@ double GameWorld::call(const ScriptCall& c) {
         x_.lodApocalypse = true;
         log("  Megatón destruido en el horizonte");
         view_.lodApocalypse();
+        if (trade && !visiting_) trade->megatonGone();
         return 0;
     }
     if (f == "PlayGroup") {
         if (T) {
-            if (here(*T)) animGroups_[t] = {int(argNum(c, 0)), time_}, showGroup(t);
+            if (here(*T)) {
+                const int group = int(argNum(c, 0));
+                const auto was = animGroups_.find(t);  // hay guiones que lo repiten en cada fotograma
+                if (trade && !visiting_ && (was == animGroups_.end() || was->second.first != group || time_ - was->second.second > 0.5)) trade->groupPlayed(t, group);
+                animGroups_[t] = {group, time_}, showGroup(t);
+            }
         }
         return 0;
     }

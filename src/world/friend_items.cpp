@@ -65,6 +65,69 @@ void GameWorld::visitDoorState(uint32_t id, bool open) {
     if (here(*s)) view_.setOpenState(id, open, false);
 }
 
+void GameWorld::visitScene(const f3net::SceneNews& n) {
+    using W = f3net::SceneNews::What;
+    if (!visiting_) return;
+    if (n.what == W::kRuin) {
+        x_.lodApocalypse = true;
+        return view_.lodApocalypse();
+    }
+    RefState* s = n.ref == P ? nullptr : ref(n.ref);
+    // Lo ha puesto un guion después de llegar el invitado
+    if (const Record *c = esm_.byFormId(n.place), *b = esm_.byFormId(n.value); !s && n.what == W::kMove && n.ref >= kPlaced && b && c && c->type == fourcc("CELL")) {
+        if (ItemDb::isItemType(b->type) || b->type == fourcc("NPC_") || b->type == fourcc("CREA")) return;  // llegan por otro lado
+        notRefs_.erase(n.ref);
+        RefState fresh;
+        fresh.ref = n.ref, fresh.base = n.value, fresh.placed = true;
+        setCell(fresh, n.place);
+        std::memcpy(fresh.pos, n.pos, sizeof(fresh.pos)), std::memcpy(fresh.rot, n.rot, sizeof(fresh.rot));
+        fillBase(fresh);
+        const RefState& r = refs_.emplace(n.ref, std::move(fresh)).first->second;
+        if (here(r)) addHere(r.ref), view_.placed(r.ref, r.base, r.pos, r.rot);
+        return;
+    }
+    if (!s || s->actor) return;  // los personajes van por otro lado (applyActors)
+    switch (n.what) {
+        case W::kAnim:
+            animGroups_[n.ref] = {int(n.value), time_};
+            log("  visita: se mueve " + name(n.ref));
+            if (here(*s)) showGroup(n.ref);
+            return;
+        case W::kShow:
+            s->selfEnabled = n.value != 0;
+            refreshEnabled(n.ref);
+            if (s = ref(n.ref); s && s->enabled != (n.value != 0)) s->enableParent = 0, refreshEnabled(n.ref);
+            return;
+        case W::kMove: {
+            const Record* c = esm_.byFormId(n.place);
+            if (!c || c->type != fourcc("CELL")) return;
+            const bool was = here(*s);
+            std::memcpy(s->pos, n.pos, sizeof(s->pos)), std::memcpy(s->rot, n.rot, sizeof(s->rot));
+            setCell(*s, n.place);
+            if (here(*s) && was) view_.moveRef(n.ref, s->pos, s->rot);
+            else if (here(*s)) addHere(n.ref), syncView({n.ref});
+            else if (was) hideAway(n.ref);
+            return;
+        }
+        case W::kBreak: {
+            const Destruction& d = destruction(s->base);
+            if (d.health <= 0) return;
+            const float left = std::clamp(n.pos[0], 0.0f, d.health);
+            x_.objectHealth[n.ref] = left;
+            if (left <= 0) x_.destroyed.insert(n.ref);
+            const int at = d.stageAt(left), look = d.lookAt(left);
+            if (!here(*s)) return;
+            if (at >= 0) hooks_.combat->objectStage(n.ref, s->pos, d.stages[size_t(at)].number, 0, 0);
+            if (look) view_.setLook(n.ref, look, 0);
+            return;
+        }
+        case W::kSound:
+            if (const Record* r = esm_.byFormId(n.value); r && r->type == fourcc("SOUN") && here(*s)) view_.playSound(n.value, s->pos);
+            return;
+        default: return;
+    }
+}
+
 bool GameWorld::visitActivate(uint32_t id) {
     const Lend k = lendKind(id);
     if (!trade || k == Lend::kNothing) return true;  // no pasa nada: el mundo es de otro
@@ -142,7 +205,7 @@ void GameWorld::movedInBox(uint32_t box, uint32_t form, int put, float condition
 void FriendItems::start(Side side, const GameWorld* w) {
     side_ = side;
     loads_ = w ? w->loads() : 0;
-    out_.clear(), wish_.clear(), inside_.clear();
+    out_.clear(), wish_.clear(), inside_.clear(), moved_.clear();
     asked_ = shown_ = 0;
     boxNews_ = refused_ = changed_ = false;
 }
@@ -160,6 +223,10 @@ void FriendItems::update(GameWorld& w, f3net::Link& link) {
     if (side_ == kNobody || w.loads() != loads_) return;
     for (const std::vector<uint8_t>& m : mail) {
         Deal d;
+        if (f3net::SceneNews n; side_ == kGuest && f3net::unpackScene(m, n)) {
+            w.visitScene(n);
+            continue;
+        }
         if (!f3net::unpackDeal(m, d)) continue;
         if (side_ == kGuest) asGuest(w, d);
         // Si ya se ha ido, lo que ha dejado se queda; lo que pedía, no
@@ -175,8 +242,9 @@ void FriendItems::update(GameWorld& w, f3net::Link& link) {
     wish_.clear();
     if (std::exchange(refused_, false) && tell) tell(help_text::kStays);
     if (std::exchange(boxNews_, false) && shown_) showInside(w, shown_);
+    sendMoved(w);
     if (link.friendId())
-        for (const Deal& d : out_) link.post(f3net::packDeal(d));
+        for (auto& bytes : out_) link.post(std::move(bytes));
     out_.clear();
 }
 
@@ -290,6 +358,51 @@ void FriendItems::asGuest(GameWorld& w, const Deal& d) {
 
 void FriendItems::doorChanged(uint32_t ref, bool open) {
     if (side_ == kHost) send(open ? Deal::What::kDoorOpen : Deal::What::kDoorClosed, ref);
+}
+
+using f3net::SceneNews;
+
+void FriendItems::groupPlayed(uint32_t ref, int group) {
+    SceneNews n;
+    n.what = SceneNews::What::kAnim, n.ref = ref, n.value = uint32_t(group);
+    send(n);
+}
+
+void FriendItems::refShown(uint32_t ref, bool on) {
+    SceneNews n;
+    n.what = SceneNews::What::kShow, n.ref = ref, n.value = on;
+    send(n);
+}
+
+void FriendItems::refBroken(uint32_t ref, float left) {
+    SceneNews n;
+    n.what = SceneNews::What::kBreak, n.ref = ref, n.pos[0] = left;
+    send(n);
+}
+
+void FriendItems::soundAt(uint32_t ref, uint32_t soun) {
+    SceneNews n;
+    n.what = SceneNews::What::kSound, n.ref = ref, n.value = soun;
+    send(n);
+}
+
+void FriendItems::megatonGone() {
+    SceneNews n;
+    n.what = SceneNews::What::kRuin;
+    send(n);
+}
+
+void FriendItems::sendMoved(GameWorld& w) {
+    const auto now = std::chrono::steady_clock::now();
+    if (moved_.empty() || now - movedAt_ < std::chrono::milliseconds(100)) return;
+    movedAt_ = now;
+    for (uint32_t id : moved_) {
+        SceneNews n;
+        n.what = SceneNews::What::kMove, n.ref = id, n.place = w.refCell(id);
+        if (id >= kPlaced) n.value = w.refBase(id);  // allí puede no estar
+        if (w.refPos(id, n.pos) && w.refRot(id, n.rot)) send(n);
+    }
+    moved_.clear();
 }
 
 void FriendItems::gone(uint32_t ref) {

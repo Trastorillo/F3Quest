@@ -292,7 +292,7 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
 }
 
 bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, const std::vector<uint32_t>& outfit,
-                     std::string* why, bool onlyOutfit) {
+                     std::string* why, bool onlyOutfit, const ActorLook* look) {
     out = {};
     const Record* npc = esm.byFormId(kPlayerNpc);
     if (!npc || npc->type != fourcc("NPC_")) { if (why) *why = "no está el NPC_ Player"; return false; }
@@ -300,7 +300,7 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
     ActorBuilder builder(esm, data);
     builder.onlyExtraItems = onlyOutfit;
     std::string key;
-    if (!builder.build(*npc, out.model, key, out.scale, out.rig, why, &extra)) return false;
+    if (!builder.build(*npc, out.model, key, out.scale, out.rig, why, &extra, look)) return false;
     if (!out.rig.skeleton) { if (why) *why = "sin esqueleto"; return false; }
     const NifModel& skel = *out.rig.skeleton;
 

@@ -139,7 +139,8 @@ int test(const std::string& dir) {
     rooms.delay = 0.05, rooms.jitter = 0.03;
     t.run(1);
     b.told.clear();
-    CHECK(b.pause(help_text::kBack) && t.until(3, [&] { return !t.away(); }) && b.cs.itemCount(P, cola) == got, "vuelve a casa con las colas: " + b.last());
+    CHECK(b.pause(help_text::kBack) && t.until(3, [&] { return !t.away(); }) && b.cs.itemCount(P, cola) == had && !b.hero.empty(), "vuelve a casa; las colas son de su personaje del online: " + b.last());
+    (void)got;
     t.run(1);
     CHECK(a.said(help_text::left("Bob")) && !a.help.relay().active(), "Alice se entera y la sala se cierra");
     CHECK(t.until(12, [&] { return !b.help.busy(); }), "y Bob deja de usar la red");

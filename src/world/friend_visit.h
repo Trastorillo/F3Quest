@@ -43,6 +43,9 @@ public:
     bool together() const { return away() || guestHere(); }
     bool busy() const { return role_ != kOff; }              // hace falta la red
     const std::string& friendName() const { return friend_; }
+    void callFriend(const std::string& name) { if (role_ == kHost && !name.empty()) alias_ = friend_ = name; }  // se lo ha puesto al llegar
+    std::vector<uint8_t> takeLook() { return link_.takeLook(); }
+    void sendLook(const std::vector<uint8_t>& look) { link_.post(look); }
 
     // En cada fotograma. w: nullptr si no hay partida. ready: el sitio del jugador está cargado. mine: su postura, o nullptr
     void update(double now, GameWorld* w, bool ready, const f3net::Pose* mine);
@@ -63,8 +66,12 @@ public:
         kGuestHere, kGuestLeft, kGuestLost, kGuestFell
     };
     std::function<void(News, const std::string& why)> tell;
-    // La partida propia, para guardarla: justo antes de irse, cuando cambia lo que lleva encima, y al volver
+    // La partida propia, para guardarla justo antes de irse. Vuelve tal cual: con ella no se juega fuera
     std::function<void(const std::vector<uint8_t>& mine)> keep;
+    // El personaje del online, el que va a las partidas de los demás: el que haya (vacío: aún no hay, y se hace al llegar), y el
+    // que hay que guardar cuando cambia algo y al volver
+    std::function<std::vector<uint8_t>()> hero;
+    std::function<void(const std::vector<uint8_t>& hero)> keepHero;
     std::function<void()> loaded;                                    // el mundo ha cambiado entero (se ha ido o ha vuelto)
     std::function<void(const f3net::Pose& host)> beside;             // ponerse al lado del anfitrión
     std::function<void(const std::string&)> log;
@@ -84,7 +91,11 @@ private:
     f3net::Follow follow_;
     FriendItems items_;
     double actorsAt_ = 0, fellAt_ = -1;
-    double health_ = 0;                     // la que tenía al irse
+    double health_ = 0;                     // la que tenía al llegar
+    void saveHero(GameWorld& w);
+    std::vector<uint8_t> keptHero_;         // lo último que se ha guardado
+    bool making_ = false;                   // aún lo está haciendo
+    std::string alias_;                     // cómo se llama el personaje del otro: callFriend
     bool guestFell_ = false;
     std::vector<uint8_t> home_, world_;     // la partida propia, y la del amigo recién llegada
     f3net::Pose pose_, last_;

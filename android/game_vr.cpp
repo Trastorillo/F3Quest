@@ -552,6 +552,7 @@ void GameVr::saveAlone(std::vector<uint8_t> bytes) {
 
 void GameVr::worldChanged() {
     d->subLeft = 0;
+    d->naming = d->coding = false, d->nameDone = nullptr;  // lo que se estuviera escribiendo era de la otra
     d->subDirty = d->menuDirty = true;
     d->justLoaded = true;
 }

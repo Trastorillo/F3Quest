@@ -41,6 +41,7 @@ public:
     // Abrirlo sin guion (pruebas); onClose como el done de open()
     bool show(std::function<void()> onClose);
     bool isOpen() const;
+    void drop();  // la partida ha pasado a ser otra: se quita sin tocar nada
 
     // El jugador ha cambiado de sexo en el editor (el mundo debe saberlo para GetPCIsSex y las voces)
     std::function<void(bool female)> onSexChanged;

@@ -20,6 +20,7 @@
 #include <cstring>
 #include <map>
 #include <strings.h>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -614,6 +615,24 @@ struct App {
     f3net::Pose coopPose;
     FriendBody friendBody;                        // el otro jugador: en la sala o, de visita, en la partida
     std::vector<std::vector<float>> coopPalette;  // como bodyPalette
+    // Su aspecto (net/look.h): se monta en un hilo y se sube poco a poco. Sin body, se le pinta con el cuerpo propio
+    struct FriendModel {
+        struct Job {
+            std::shared_ptr<f3::PlayerBody> body;
+            std::vector<f3::Image> images;
+            uint32_t number = 0;
+            bool ok = false;
+            std::atomic<bool> done{false};
+        };
+        std::shared_ptr<Job> job;
+        std::vector<GLuint> fresh;       // las texturas de job ya subidas
+        uint32_t asked = 0;              // HelpSignal::lookNumber que se ha montado, o se está montando
+        std::shared_ptr<f3::PlayerBody> body;
+        std::vector<GpuShape> shapes, weaponShapes;
+        std::vector<GLuint> textures;
+    } friendModel;
+    std::vector<uint8_t> hero;                    // el personaje del online, tal como está guardado
+    std::future<void> heroWrite;
     f3::HelpSignal help;                          // balizas de ayuda, en la partida
     bool helpBusy = false;                        // oyendo los avisos de la red
     bool visitWifi = false;                       // sin ahorro de energía, desde que hay alguien con quien estar
@@ -2948,10 +2967,11 @@ uint32_t coopPlace(App& app) {
 
 // Paletas de huesos para la GPU. all: también la cabeza (la del amigo)
 void bodyRows(const App& app, const std::vector<f3::NifXform>& world, bool all, std::vector<std::vector<float>>& out) {
-    const f3::PlayerBody& b = *app.body;
+    const bool his = all && app.friendModel.body;
+    const f3::PlayerBody& b = his ? *app.friendModel.body : *app.body;
     std::vector<f3::NifXform> pal;
     out.resize(b.model.shapes.size());
-    for (const GpuShape& g : app.bodyShapes) {
+    for (const GpuShape& g : his ? app.friendModel.shapes : app.bodyShapes) {
         if (!g.skinned || !(b.visible[size_t(g.shape)] || (all && b.headShape[size_t(g.shape)]))) continue;
         f3::skinPalette(b.model.shapes[size_t(g.shape)].skin, world, pal);
         std::vector<float>& rows = out[size_t(g.shape)];
@@ -3129,28 +3149,31 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
         glUniform3fv(app.uLightColor, nl, lcol);
         glUniform1fv(app.uLightRadius, nl, lrad);
     }
-    const f3::PlayerBody& b = *app.body;
+    const bool his = other && app.friendModel.body;  // con lo que lleva él
+    const f3::PlayerBody& b = his ? *app.friendModel.body : *app.body;
+    const std::vector<GpuShape>&shapes = his ? app.friendModel.shapes : app.bodyShapes, &gunShapes = his ? app.friendModel.weaponShapes : app.weaponShapes;
+    const std::vector<GLuint>& textures = his ? app.friendModel.textures : app.bodyTextures;
     f3x::SpaceWarp& warp = f3x::SpaceWarp::get();
     for (int pass = 0; pass < 2; ++pass) {
         if (pass == 1) {
             glEnable(GL_BLEND);
             glDepthMask(GL_FALSE);
         }
-        for (const GpuShape& g : app.bodyShapes) {
+        for (const GpuShape& g : shapes) {
             if (g.blend != (pass == 1) || !g.skinned || !(b.visible[size_t(g.shape)] || (other && b.headShape[size_t(g.shape)]))) continue;
             if (!other && app.pip.open && b.glow[size_t(g.shape)]) continue;  // el brillo taparía el menú
             const std::vector<float>& rows = palette[size_t(g.shape)];
             if (rows.empty()) continue;
             glUniform1i(app.uSkinned, 1);
             f3x::BoneBuffer::get().set(rows);
-            GLuint tex = g.texture >= 0 ? app.bodyTextures[size_t(g.texture)] : 0;
+            GLuint tex = g.texture >= 0 ? textures[size_t(g.texture)] : 0;
             if (pass == 0) warp.addWorld(f3x::warpKey(&palette, 0, g.shape), g.vao, g.count, id.m, &rows, g.doubleSided, nullptr, tex, g.alphaRef, !other);
             glUniform1i(app.uHasTex, tex ? 1 : 0);
             glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
             glUniform1f(app.uAlphaRef, g.alphaRef);
             glUniform1f(app.uMatAlpha, g.matAlpha);
             glUniform3fv(app.uEmissive, 1, emissiveScaled(app, g.emissive).data());
-            useGlow(app, g.glow >= 0 ? app.bodyTextures[size_t(g.glow)] : 0);
+            useGlow(app, g.glow >= 0 ? textures[size_t(g.glow)] : 0);
             if (g.doubleSided) glDisable(GL_CULL_FACE);
             else glEnable(GL_CULL_FACE);
             if (pass == 1) glBlendFunc(g.src, g.dst);
@@ -3160,22 +3183,22 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
             glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
         }
         // Arma: rígida, con la matriz del nodo Weapon
-        if (weapon && !app.weaponShapes.empty()) {
+        if (weapon && !gunShapes.empty()) {
             Mat4 model = xformMatrix(*weapon);
             Mat4 mvp = vp * model;
             glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, mvp.m);
             glUniformMatrix4fv(app.uModel, 1, GL_FALSE, model.m);
             glUniform1i(app.uSkinned, 0);
-            for (const GpuShape& g : app.weaponShapes) {
+            for (const GpuShape& g : gunShapes) {
                 if (g.blend != (pass == 1)) continue;
-                GLuint tex = g.texture >= 0 ? app.bodyTextures[size_t(g.texture)] : 0;
+                GLuint tex = g.texture >= 0 ? textures[size_t(g.texture)] : 0;
                 if (pass == 0) warp.addWorld(f3x::warpKey(&palette, 1, g.shape), g.vao, g.count, model.m, nullptr, g.doubleSided, nullptr, tex, g.alphaRef, !other);
                 glUniform1i(app.uHasTex, tex ? 1 : 0);
                 glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
                 glUniform1f(app.uAlphaRef, g.alphaRef);
                 glUniform1f(app.uMatAlpha, g.matAlpha);
                 glUniform3fv(app.uEmissive, 1, emissiveScaled(app, g.emissive).data());
-                useGlow(app, g.glow >= 0 ? app.bodyTextures[size_t(g.glow)] : 0);
+                useGlow(app, g.glow >= 0 ? textures[size_t(g.glow)] : 0);
                 if (g.doubleSided) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
                 if (pass == 1) glBlendFunc(g.src, g.dst);
@@ -3204,7 +3227,7 @@ void drawFriend(App& app, const Mat4& vp, const float eye[3]) {
     const float* at = app.friendBody.eye();
     const float chest[3] = {at[0], at[1], at[2] - 40.0f};
     if (!Frustum(vp.m).sphere(chest, 140)) return;
-    drawBodyMesh(app, vp, eye, app.coopPalette, chest, true, app.friendBody.armed() ? &app.friendBody.bones()[size_t(app.body->weaponBone)] : nullptr);
+    drawBodyMesh(app, vp, eye, app.coopPalette, chest, true, app.friendBody.armed() ? &app.friendBody.bones()[size_t((app.friendModel.body ? app.friendModel.body : app.body)->weaponBone)] : nullptr);
 }
 
 // Huella de los datos: qué plugins hay, en qué orden y con cuántos registros. Sin leer los ficheros enteros
@@ -3247,7 +3270,22 @@ void initHelp(App& app) {
     app.help.changed = [&app] { if (app.character) app.character->menus().friendsChanged(); };
     f3::FriendVisit& v = app.help.visit();
     v.keep = [&app](const std::vector<uint8_t>& mine) { app.game.saveAlone(mine); };
-    v.loaded = [&app] { app.game.worldChanged(); };
+    v.loaded = [&app] { app.raceMenu.drop(), app.game.worldChanged(); };
+    // El personaje del online, en su propio sitio: no sale en la lista de partidas
+    if (const char* p = app.android->activity->internalDataPath) {
+        const f3::SaveStore store(std::string(p) + "/online");
+        store.read("personaje", app.hero);
+        LOGI("personaje del online: %s", app.hero.empty() ? "aún no hay" : std::to_string(app.hero.size()).c_str());
+        v.keepHero = [&app, store](const std::vector<uint8_t>& hero) {
+            app.hero = hero;
+            if (app.heroWrite.valid()) app.heroWrite.wait();
+            app.heroWrite = std::async(std::launch::async, [store, hero] {
+                std::string err;
+                if (!store.write("personaje", hero, &err)) LOGE("personaje del online: %s", err.c_str());
+            });
+        };
+    }
+    v.hero = [&app] { return app.hero; };
     v.beside = [&app](const f3net::Pose& host) { goBeside(app, host); };
 }
 
@@ -3257,8 +3295,76 @@ bool placeLoading(App& app) {
                                                                       : app.loaded && !app.ready && app.loaded->error.empty());
 }
 
+void dropShapes(std::vector<GpuShape>& shapes) {
+    for (GpuShape& g : shapes) {
+        glDeleteVertexArrays(1, &g.vao);
+        glDeleteBuffers(1, &g.vbo);
+        glDeleteBuffers(1, &g.ibo);
+    }
+    shapes.clear();
+}
+
+void dropTextures(std::vector<GLuint>& textures) {
+    for (GLuint t : textures)
+        if (t) glDeleteTextures(1, &t);
+    textures.clear();
+}
+
+// El cuerpo del amigo con su cara, su ropa y su arma. Montarlo tarda unas décimas: en un hilo; y aquí, una textura por fotograma
+void updateFriendModel(App& app) {
+    App::FriendModel& f = app.friendModel;
+    const f3net::Look* look = app.help.friendLook();
+    if (!look) {
+        if (f.body || f.asked) {
+            dropShapes(f.shapes), dropShapes(f.weaponShapes), dropTextures(f.textures), dropTextures(f.fresh);
+            f.body = nullptr, f.job = nullptr, f.asked = 0;
+        }
+        return;
+    }
+    if (!f.job && f.asked != app.help.lookNumber() && app.esm && app.gameData) {
+        f.asked = app.help.lookNumber();
+        f.job = std::make_shared<App::FriendModel::Job>();
+        ++app.loaders;
+        std::thread([&app, job = f.job, l = *look, esm = app.esm, gd = app.gameData] {
+            struct Leaving {
+                std::atomic<int>& n;
+                ~Leaving() { --n; }
+            } leaving{app.loaders};
+            auto body = std::make_shared<f3::PlayerBody>();
+            std::string why;
+            const f3::ActorLook a = f3::lookOf(l);
+            job->ok = f3::buildPlayerBody(*esm, *gd, *body, l.outfit, &why, true, &a);
+            if (!job->ok) LOGE("cuerpo del amigo: %s", why.c_str());
+            if (job->ok && !f3::loadPlayerLocomotion(*gd, *body, &why)) LOGE("andar del amigo: faltan %s", why.c_str());
+            if (const f3::Record* r = job->ok && l.weapon ? esm->byFormId(l.weapon) : nullptr; r && r->type == f3::fourcc("WEAP"))
+                if (!f3::loadPlayerWeapon(*esm, *gd, esm->editorId(*r), *body, &why)) LOGE("arma del amigo: %s", why.c_str());
+            std::vector<uint8_t> buf;
+            job->images.resize(body->textures.size());
+            for (size_t i = 0; i < body->textures.size(); ++i)
+                if (gd->read(body->textures[i], buf)) f3::decodeDds(buf.data(), buf.size(), job->images[i], 1024);
+            job->body = body;
+            job->done = true;
+        }).detach();
+    }
+    if (!f.job || !f.job->done) return;
+    if (!f.job->ok) return void(f.job = nullptr);  // se queda como estaba, hasta que cambie algo
+    if (f.fresh.size() < f.job->images.size()) {
+        f3::Image& im = f.job->images[f.fresh.size()];
+        f.fresh.push_back(makeTexture(im));
+        im = {};
+        return;
+    }
+    dropShapes(f.shapes), dropShapes(f.weaponShapes), dropTextures(f.textures);
+    f.textures.swap(f.fresh);
+    f.body = f.job->body, f.job = nullptr;
+    const f3::PlayerBody& b = *f.body;
+    for (size_t si = 0; si < b.model.shapes.size(); ++si) f.shapes.push_back(makeGpuShape(b.model.shapes[si], int(si), true, b.shapeTexture[si], b.textures));
+    for (size_t si = 0; si < b.weapon.shapes.size(); ++si) f.weaponShapes.push_back(makeGpuShape(b.weapon.shapes[si], int(si), false, b.weaponTexture[si], b.textures));
+    LOGI("cuerpo del amigo: %zu formas, %zu texturas, arma %s", b.model.shapes.size(), b.textures.size(), b.weaponName.c_str());
+}
+
 void poseFriend(App& app, const f3net::Pose* p, float dt) {
-    app.friendBody.update(dt, p, app.bodyUp ? app.body.get() : nullptr, [&app](float x, float y, float top, float bottom, float& z) {
+    app.friendBody.update(dt, p, app.friendModel.body ? app.friendModel.body.get() : app.bodyUp ? app.body.get() : nullptr, [&app](float x, float y, float top, float bottom, float& z) {
         if (app.exterior.active()) return app.exterior.groundHeight(x, y, top, bottom, z);
         return app.ready && app.loaded && app.loaded->collision.groundHeight(x, y, top, bottom, z);
     });
@@ -3274,6 +3380,7 @@ void updateHelp(App& app, float dt) {
     // Con el sitio del jugador en pantalla: hasta entonces ni se le ve ni se entra en ningún lado
     const bool here = app.exterior.active() || (app.ready && app.loaded);
     app.help.update(steadySeconds(), app.game.world(), here && !placeLoading(app) && !app.title.active(), app.coopMine ? &app.coopPose : nullptr);
+    updateFriendModel(app);
     if (app.coop.active()) return;
     f3net::Pose p;
     poseFriend(app, app.help.visit().friendPose(p) ? &p : nullptr, dt);

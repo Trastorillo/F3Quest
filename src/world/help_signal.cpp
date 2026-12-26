@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "world/character.h"
+#include "world/facegen.h"
 #include "world/game_world.h"
 
 namespace f3 {
@@ -339,7 +340,9 @@ void HelpSignal::travelTo(uint32_t id) {
     if (!world_->canVisit(&why)) return say(why);
     for (const Beacons::Found& f : net_.found()) {
         if (f.id != id) continue;
-        const std::string me = f3net::cleanName(world_->playerName());
+        // Con el nombre del personaje del online, si ya lo tiene
+        std::string me = f3net::cleanName(visit_.hero ? GameWorld::onlineName(visit_.hero()) : std::string());
+        if (me.empty()) me = f3net::cleanName(world_->playerName());
         if (me.empty()) return say(help_text::kNotYet);
         if (!f.beacon.door) return say(help_text::closed(f.beacon.name));
         visit_.closeDoor(), net_.lower();  // quien va a ayudar no pide ayuda
@@ -387,7 +390,10 @@ void HelpSignal::news(FriendVisit::News n, const std::string& why) {
         case N::kBusy: return say(help_text::full(who));
         case N::kFailed: return say(help_text::kFailed);
         case N::kBadMoment: return say(why.empty() ? help_text::kNotNow : why);
-        case N::kArrived: return say(help_text::arrived(who));
+        case N::kArrived:
+            say(help_text::arrived(who));
+            if (world_ && world_->makingHero()) say(help_text::kMakeHero);
+            return;
         case N::kBack: return say(help_text::kHome);
         case N::kEnded: return say(help_text::ended(who));
         case N::kLostHost: return say(help_text::cut(who));
@@ -404,6 +410,54 @@ void HelpSignal::news(FriendVisit::News n, const std::string& why) {
     }
 }
 
+// Cada uno le dice al otro cómo es, al encontrarse y cuando cambia de ropa, de arma o de cara
+void HelpSignal::updateLook(double now) {
+    if (!visit_.together()) {
+        look_ = {}, lookNumber_ = 0, toldLook_.clear(), lookAt_ = -100;
+        return;
+    }
+    if (const auto bytes = visit_.takeLook(); !bytes.empty())
+        if (f3net::Look l; f3net::unpackLook(bytes, l)) {
+            look_ = std::move(l), lookNumber_ = ++looks_;
+            visit_.callFriend(look_.name);
+        }
+    if (!world_ || !cs_ || now - lookAt_ < 0.5 || world_->makingHero()) return;
+    lookAt_ = now;
+    f3net::Look l;
+    l.name = world_->playerName();
+    FaceState::get().ensurePlayer(cs_->esm());
+    ActorLook a;
+    if (!FaceState::get().lookFor(cs_->esm(), kFacePlayerNpc, a)) return;
+    l.race = a.race, l.hair = a.hair, l.eyes = a.eyes, l.female = a.female, l.hasHairColor = a.hasHairColor, l.hasFace = a.hasFace;
+    std::copy(a.hairColor, a.hairColor + 3, l.hairColor);
+    l.headParts = a.headParts;
+    static_assert(f3net::kFaceNumbers == kFaceGS + kFaceGA + kFaceTS);
+    if (a.hasFace) {
+        l.face.assign(a.face.gs, a.face.gs + kFaceGS);
+        l.face.insert(l.face.end(), a.face.ga, a.face.ga + kFaceGA);
+        l.face.insert(l.face.end(), a.face.ts, a.face.ts + kFaceTS);
+    }
+    l.outfit = cs_->playerOutfit(), l.weapon = cs_->playerWeapon();
+    auto bytes = f3net::packLook(l);
+    if (bytes == toldLook_) return;
+    visit_.sendLook(bytes);
+    toldLook_ = std::move(bytes);
+}
+
+ActorLook lookOf(const f3net::Look& l) {
+    ActorLook a;
+    a.race = l.race, a.hair = l.hair, a.eyes = l.eyes, a.female = l.female, a.hasHairColor = l.hasHairColor;
+    a.headParts = l.headParts;
+    std::copy(l.hairColor, l.hairColor + 3, a.hairColor);
+    a.hasFace = l.hasFace && l.face.size() == f3net::kFaceNumbers;
+    if (a.hasFace) {
+        std::copy_n(l.face.data(), kFaceGS, a.face.gs);
+        std::copy_n(l.face.data() + kFaceGS, kFaceGA, a.face.ga);
+        std::copy_n(l.face.data() + kFaceGS + kFaceGA, kFaceTS, a.face.ts);
+    }
+    return a;
+}
+
 void HelpSignal::detect() {
     if (net_.scanning()) return;
     net_.scan(now_);
@@ -417,6 +471,7 @@ void HelpSignal::update(double now, GameWorld* w, bool ready, const f3net::Pose*
     updateOnline(now);
     visit_.update(now, w, ready, mine_);
     updateMeta();
+    updateLook(now);
     f3net::Beacon b;
     if (w && net_.raised() && mine(*w, b)) {
         net_.move(b);

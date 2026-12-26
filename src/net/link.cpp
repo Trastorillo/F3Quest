@@ -1,5 +1,7 @@
 #include "net/link.h"
 
+#include "net/look.h"
+
 #include <algorithm>
 #include <random>
 #include <vector>
@@ -37,7 +39,7 @@ bool Link::open(const Config& c, std::string* error) {
     seq_ = 0, stats_ = {};
     now_ = -1;
     asking_ = false;
-    mailIn_.clear(), unheard_.clear();
+    mailIn_.clear(), unheard_.clear(), lookIn_.clear();
     if (!udp_.open(cfg_.port, error)) return false;
     state_ = State::kSearching;
     return true;
@@ -59,7 +61,7 @@ void Link::drop() {
     track_.clear();
     latest_ = {}, actorsSeen_ = actorsSent_ = 0;
     fightIn_.clear();
-    metaIn_.clear();
+    metaIn_.clear(), lookIn_.clear();
     version_.clear(), name_.clear();
     forgetWorld();
     for (auto& m : mailOut_) unheard_.push_back(std::move(m));
@@ -260,6 +262,8 @@ void Link::takeMailPart(const Packet& k, double now) {
             if (fightIn_.size() < 64) fightIn_.push_back(event);
         } else if (std::string meta; unpackMeta(data, meta)) {
             metaIn_ = meta;
+        } else if (Look look; unpackLook(data, look)) {
+            lookIn_ = data;
         } else mailIn_.push_back(std::move(it->second));
     }
     send(peerAt_, packMailGot(id_, inBox_, inSeq_));

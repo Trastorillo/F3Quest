@@ -8,7 +8,7 @@
 //                                   (ip: solo a esa dirección, sin avisar a toda la red; -: a toda la red)
 //   red baliza ...                  la baliza de ayuda (f3baliza.cpp)
 //   red visita ...                  viajar a la partida del amigo (f3visita.cpp)
-//   red foto <Data> <salida>        cómo se ve al otro (salida_*.png), con la postura pasada por los paquetes
+//   red foto <Data> <salida> [NPC arma ropa...]    cómo se ve al otro (salida_*.png), con la postura pasada por los paquetes
 //   red hueco <Data> <celda>...     dónde se aparta el segundo jugador al empezar en el mismo punto
 //   red coste <Data>                lo que cuesta posar al otro en cada fotograma
 #include <algorithm>
@@ -32,7 +32,9 @@
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/collision.h"
+#include "world/facegen.h"
 #include "world/friend_body.h"
+#include "world/help_signal.h"
 
 using namespace f3;
 using namespace f3net;
@@ -716,22 +718,38 @@ int fakeHost(const std::string& ip, double howLong, const std::string& dir, int 
     return 0;
 }
 
-bool loadBody(const std::string& dir, EsmFile& esm, GameData& gd, PlayerBody& body) {
+bool loadBody(const std::string& dir, EsmFile& esm, GameData& gd, PlayerBody& body, const std::vector<std::string>& who = {}) {
     std::string err;
-    if (!loadGame(esm, dir, &err) || !openGameData(esm, dir, gd, &err) || !buildPlayerBody(esm, gd, body, &err)) {
+    if (!loadGame(esm, dir, &err) || !openGameData(esm, dir, gd, &err)) {
         std::fprintf(stderr, "error: %s\n", err.c_str());
         return false;
     }
+    if (who.size() > 1) {  // con la cara de ese NPC_, esa arma y esa ropa, y todo pasado por el recado
+        ActorLook a;
+        const Record *npc = esm.byEditorId(who[0]), *gun = esm.byEditorId(who[1]);
+        f3net::Look l, got;
+        if (!npc || !gun || !readNpcLook(esm, *npc, a)) return std::fprintf(stderr, "no está %s o %s\n", who[0].c_str(), who[1].c_str()), false;
+        l.race = a.race, l.hair = a.hair, l.eyes = a.eyes, l.female = a.female, l.hasHairColor = a.hasHairColor, l.hasFace = a.hasFace, l.headParts = a.headParts, l.weapon = gun->formId;
+        std::copy(a.hairColor, a.hairColor + 3, l.hairColor);
+        l.face.assign(a.face.gs, a.face.gs + kFaceGS), l.face.insert(l.face.end(), a.face.ga, a.face.ga + kFaceGA), l.face.insert(l.face.end(), a.face.ts, a.face.ts + kFaceTS);
+        for (size_t i = 2; i < who.size(); ++i)
+            if (const Record* r = esm.byEditorId(who[i])) l.outfit.push_back(r->formId);
+        const ActorLook b = f3net::unpackLook(f3net::packLook(l), got) ? lookOf(got) : ActorLook{};
+        if (!buildPlayerBody(esm, gd, body, got.outfit, &err, true, &b) || !loadPlayerLocomotion(gd, body, &err) || !loadPlayerWeapon(esm, gd, who[1], body, &err))
+            return std::fprintf(stderr, "error: %s\n", err.c_str()), false;
+        return true;
+    }
+    if (!buildPlayerBody(esm, gd, body, &err)) return std::fprintf(stderr, "error: %s\n", err.c_str()), false;
     if (!loadPlayerLocomotion(gd, body, &err)) std::printf("faltan animaciones: %s\n", err.c_str());
     if (!loadPlayerWeapon(esm, gd, "Weap10mmPistol", body, &err)) std::printf("arma: %s\n", err.c_str());
     return true;
 }
 
-int photos(const std::string& dir, const std::string& out) {
+int photos(const std::string& dir, const std::string& out, const std::vector<std::string>& who) {
     EsmFile esm;
     GameData gd;
     PlayerBody body;
-    if (!loadBody(dir, esm, gd, body)) return 1;
+    if (!loadBody(dir, esm, gd, body, who)) return 1;
     std::vector<Image> images(body.textures.size());
     std::vector<uint8_t> buf;
     for (size_t i = 0; i < images.size(); ++i)
@@ -776,9 +794,11 @@ int photos(const std::string& dir, const std::string& out) {
             const bool normals = sh.rawNormals.size() == nv * 3;
             sh.positions.assign(nv * 3, 0);
             if (normals) sh.normals.assign(nv * 3, 0);
-            for (size_t v = 0; v < nv; ++v)
-                for (size_t b = 0; b < 4; ++b) {
-                    const float w = sh.skin.vWeight[v * 4 + b];
+            for (size_t v = 0; v < nv; ++v) {
+                float all = 0;  // hay mallas del juego que no suman 1: como en las gafas
+                for (size_t b = 0; b < 4; ++b) all += std::max(0.0f, sh.skin.vWeight[v * 4 + b]);
+                for (size_t b = 0; b < 4 && all > 0; ++b) {
+                    const float w = sh.skin.vWeight[v * 4 + b] / all;
                     if (w <= 0) continue;
                     float o[3];
                     pal[sh.skin.vBone[v * 4 + b]].apply(&sh.rawPositions[v * 3], o);
@@ -787,6 +807,7 @@ int photos(const std::string& dir, const std::string& out) {
                     pal[sh.skin.vBone[v * 4 + b]].applyDir(&sh.rawNormals[v * 3], o);
                     for (size_t q = 0; q < 3; ++q) sh.normals[v * 3 + q] += w * o[q];
                 }
+            }
             sh.skinned = false;
             posed.shapes.push_back(std::move(sh)), tex.push_back(body.shapeTexture[i]);
         }
@@ -884,7 +905,7 @@ int redCommand(int argc, char** argv) {
     if (mode == "baliza") return balizaCommand(argc, argv);
     if (mode == "visita") return visitaCommand(argc, argv);
     if (mode == "internet") return internetCommand(argc, argv);
-    if (mode == "foto" && argc > 4) return photos(argv[3], argv[4]);
+    if (mode == "foto" && argc > 4) return photos(argv[3], argv[4], {argv + 5, argv + argc});
     if (mode == "hueco" && argc > 4) return room(argv[3], argc - 4, argv + 4);
     if (mode == "coste" && argc > 3) return cost(argv[3]);
     if (mode != "prueba") return 2;

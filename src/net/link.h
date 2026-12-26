@@ -83,6 +83,7 @@ public:
     void sendActors(const Actors& actors);
     std::vector<Fight> takeFight() { return std::move(fightIn_); }
     std::string takeMeta() { return std::exchange(metaIn_, {}); }  // el nombre de Meta que ha enseñado; vacío: nada nuevo
+    std::vector<uint8_t> takeLook() { return std::exchange(lookIn_, {}); }  // cómo es el otro (look.h); vacío: nada nuevo
     Actors takeActors() { Actors result; std::swap(result, latest_); return result; }
     void post(std::vector<uint8_t> bytes);
     bool allHeard() const { return mailOut_.empty(); }      // no queda ninguno sin respuesta
@@ -129,6 +130,7 @@ private:
     double wantAt_ = 0;
     // Recados: los que salen (el primero es el outSeq_ + 1) y los que llegan
     std::deque<std::vector<uint8_t>> mailOut_;
+    std::vector<uint8_t> lookIn_;
     std::vector<std::vector<uint8_t>> mailIn_, unheard_;
     std::map<uint32_t, std::vector<uint8_t>> early_;  // han llegado antes que los que van delante
     uint32_t outBox_ = 0, outSeq_ = 0, inBox_ = 0, inSeq_ = 0;
