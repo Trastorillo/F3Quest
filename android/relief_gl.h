@@ -36,8 +36,12 @@ in highp vec3 vToEye;
 uniform mediump sampler2D uRelief;
 uniform int uHasRelief;
 uniform float uGloss;      // exponente del brillo; 0: no brilla
+uniform mediump samplerCube uMirror;     // el entorno que reflejan los metales y los cristales (mirror_gl.h)
+uniform mediump sampler2D uMirrorMask;
+uniform int uMirrorMasked;  // 0: refleja según el alfa del relieve
+uniform float uMirrorScale; // 0: no refleja
 vec3 rSmooth, rBump, rDir, rColor;
-float rShine, rWeight;
+float rShine, rWeight, rAmount;
 void reliefAt(vec3 n, highp float dist) {
     vec4 map = texture(uRelief, vUv);
     float amount = clamp(float((RELIEF_FAR - dist) / RELIEF_FADE), 0.0, 1.0);
@@ -48,6 +52,7 @@ void reliefAt(vec3 n, highp float dist) {
     rSmooth = n;
     rBump = normalize(t * slope.x + b * slope.y + n * max(map.z * 2.0 - 1.0, 0.1));
     rShine = map.a * amount;
+    rAmount = amount;
     rDir = rColor = vec3(0.0);
     rWeight = 0.0;
 }
@@ -65,6 +70,13 @@ vec3 shineSum() {
     highp float nh = max(dot(vec3(rBump), h), 0.0);
     return min(rColor * (float(pow(nh, uGloss)) * rShine * RELIEF_SHINE * len / rWeight), vec3(1.0));
 }
+// lit: la luz que le llega (lineal), con todo
+vec3 mirrored(vec3 lit) {
+    if (uMirrorScale <= 0.0) return vec3(0.0);
+    float mask = uMirrorMasked == 1 ? texture(uMirrorMask, vUv).r * rAmount : rShine;
+    vec3 seen = texture(uMirror, reflect(-normalize(vToEye), rBump)).rgb;
+    return min(seen * (mask * uMirrorScale * RELIEF_MIRROR) * min(RELIEF_MIRROR_LIGHT * sqrt(max(lit, 0.0)), vec3(1.0)), vec3(1.0));
+}
 vec3 addShine(vec3 c, vec3 s) { return c + s * (s + 2.0 * sqrt(max(c, 0.0))); }
 #endif
 )";
@@ -73,7 +85,7 @@ vec3 addShine(vec3 c, vec3 s) { return c + s * (s + 2.0 * sqrt(max(c, 0.0))); }
 // Los nombres de src/world/relief.h, puestos en el shader
 inline std::string reliefDefines() {
     return "#define RELIEF 1\n#define RELIEF_FAR " + std::to_string(f3::kReliefFar) + "\n#define RELIEF_FADE " + std::to_string(f3::kReliefFade) +
-           "\n#define RELIEF_SHINE " + std::to_string(f3::kShine) + "\n";
+           "\n#define RELIEF_SHINE " + std::to_string(f3::kShine) + "\n#define RELIEF_MIRROR " + std::to_string(f3::kMirror) + "\n#define RELIEF_MIRROR_LIGHT " + std::to_string(f3::kMirrorLight) + "\n";
 }
 
 // Las tangentes de una forma, a continuación de sus vértices en el mismo búfer (que ya está puesto, con su VAO). count: los

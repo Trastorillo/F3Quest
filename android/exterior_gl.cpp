@@ -292,7 +292,10 @@ void main() {
     vec3 emissive = uHasGlow == 1 ? uEmissive * texture(uGlow, vUv).rgb : uEmissive;
     vec3 rgb = c.rgb;
 #ifdef RELIEF
-    if (uHasRelief == 1) rgb = addShine(c.rgb * (reliefLit() + emissive), shineSum());
+    if (uHasRelief == 1) {
+        vec3 lit = reliefLit();
+        rgb = addShine(c.rgb * (lit + emissive), shineSum() + mirrored(lit));
+    }
     else
 #endif
     if (uUnlit == 0) {
@@ -642,6 +645,7 @@ bool ExteriorView::init() {
     fxu_.find(objectProg_);
     fxs_.find(solidProg_);
     lampC_.find(objectProg_), lampS_.find(solidProg_);
+    mirrorC_.find(objectProg_), mirrorS_.find(solidProg_);
     spotT_.find(terrainProg_), spotC_.find(objectProg_), spotS_.find(solidProg_);
 
     // Textura de reserva (tierra parda) para el suelo sin textura
@@ -1087,7 +1091,7 @@ bool ExteriorView::uploadCell(Cell& c) {
                 }
                 if (!s.relief.empty() && !s.unlit) {
                     auto t = textures_.find(s.relief);
-                    if (t != textures_.end()) g.relief = t->second.id, g.gloss = s.gloss;
+                    if (t != textures_.end()) g.relief = t->second.id, g.gloss = s.gloss, g.mirror = fxgl::Mirrors::get().want(s);
                 }
                 // Con mezcla y recorte a la vez (muy común en Fallout 3: rejillas, bordes rotos, hojas), se pinta como
                 // opaca recortada: escribe profundidad y no depende del orden. Si no, lo de detrás podía taparla.
@@ -1448,7 +1452,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     GLuint lastTex = 0, lastGlow = 0, lastRelief = 0, lastVao = 0;
     bool closeUp = false;  // lo que se pinta ahora está a la distancia del relieve
     int lastCull = -1;
-    auto forget = [&] { lastTex = lastGlow = lastRelief = lastVao = 0, lastCull = -1; };  // otro ha tocado el estado de OpenGL
+    auto forget = [&] { lastTex = lastGlow = lastRelief = lastVao = 0, lastCull = -1, mirrorC_.forget(), mirrorS_.forget(); };  // otro ha tocado el estado de OpenGL
     auto use = [&](bool solid) {
         solid = solid && solidProg_ != objectProg_;
         glUseProgram(solid ? solidProg_ : objectProg_);
@@ -1469,6 +1473,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         glUniform1i(ou->tex, 0);
         glUniform1i(ou->glow, 1);
         glUniform1i(ou->relief, fxgl::kReliefUnit);
+        (ou == &os_ ? mirrorS_ : mirrorC_).begin();
         glUniform4f(ou->tint, 1, 1, 1, 1);
         (ou == &os_ ? lampS_ : lampC_).set(lamp_);
         (ou == &os_ ? spotS_ : spotC_).begin(spots_, eye, kSpotFar);
@@ -1560,7 +1565,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             if (fxgl::relief) {
                 const bool bumps = closeUp && g.relief;
                 put(ou->hasRelief, sent->hasRelief, bumps ? 1 : 0);
-                if (bumps) putf(ou->gloss, sent->gloss, g.gloss);
+                if (bumps) putf(ou->gloss, sent->gloss, g.gloss), (ou == &os_ ? mirrorS_ : mirrorC_).set(g.mirror);
                 if (bumps && g.relief != lastRelief) {
                     glActiveTexture(GL_TEXTURE0 + fxgl::kReliefUnit);
                     glBindTexture(GL_TEXTURE_2D, lastRelief = g.relief);

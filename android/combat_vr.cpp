@@ -43,6 +43,7 @@
 #include "world/collision.h"
 #include "world/combat.h"
 #include "world/player_body.h"
+#include "world/relief.h"
 #include "world/aim_dot.h"
 #include "world/vats_view.h"
 #include "vr_text.h"
@@ -75,38 +76,6 @@ void main() {
     float r = length(vUv);
     float a = clamp(1.0 - r, 0.0, 1.0);
     oColor = vec4(vColor.rgb, vColor.a * a * a);
-}
-)";
-
-// Modelos del juego (armas de los personajes, granadas, minas): textura por forma, sin esqueleto, opacos con recorte
-// por alfa y la luz de la celda.
-const char* kModelVs = R"(#version 300 es
-uniform mat4 uMvp;
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec2 aUv;
-layout(location = 2) in vec4 aColor;
-out vec2 vUv;
-out vec4 vColor;
-void main() {
-    vUv = aUv;
-    vColor = aColor;
-    gl_Position = TO_EYE(uMvp * vec4(aPos, 1.0));
-}
-)";
-const char* kModelFs = R"(#version 300 es
-precision mediump float;
-uniform sampler2D uTex;
-uniform int uHasTex;
-uniform float uAlphaRef;
-uniform vec4 uTint;
-in vec2 vUv;
-in vec4 vColor;
-out vec4 oColor;
-void main() {
-    vec4 t = uHasTex == 1 ? texture(uTex, vUv) : vec4(1.0);
-    t *= vColor;
-    if (t.a < uAlphaRef) discard;
-    oColor = vec4(t.rgb * uTint.rgb, 1.0);
 }
 )";
 
@@ -166,24 +135,14 @@ struct Vtx {
     float uv[2];
 };
 
-struct ModelVtx {
-    float p[3];
-    float uv[2];
-    uint8_t c[4];
-};
-
 // Un modelo del juego subido a la GPU
-struct GpuPart {
-    GLuint vao = 0, vbo = 0, ibo = 0;
-    GLsizei count = 0;
-    GLuint tex = 0;
-    bool blend = false, alphaTest = false, doubleSided = false;
-    float alphaRef = 0.5f;
-};
 struct GpuModel {
     bool ok = false;
     f3::HolsterFit holster, hand;  // cómo va colgado del cuerpo y cómo se lleva en el puño
-    std::vector<GpuPart> parts;
+    std::vector<GpuShape> shapes;
+    std::vector<std::string> names;  // sus texturas, y ya subidas
+    std::vector<GLuint> textures;
+    float center[3] = {0, 0, 0}, radius = 0;
 };
 
 }  // namespace
@@ -211,11 +170,12 @@ struct CombatVr::Impl {
     std::vector<Vtx> verts;
     f3::CellScene* scene = nullptr;
     // Modelos
-    GLuint mprog = 0;
-    GLint muMvp = -1, muHasTex = -1, muAlphaRef = -1, muTint = -1;
     std::map<std::string, GpuModel> models;
     std::map<std::string, GLuint> textures;
+    MakeTexture makeTexture = nullptr;
+    MakeShape makeShape = nullptr;
     std::vector<f3::HeldWeapon> held;
+    std::vector<HeldThing> things;
     std::vector<Worn> worn;
     const f3::CellScene* wornLight = nullptr;
     float wornHead[3] = {0, 0, 0}, wornYaw = 0, wornScale = 1;
@@ -510,16 +470,8 @@ GLuint CombatVr::Impl::texture(const std::string& path) {
     GLuint t = 0;
     std::vector<uint8_t> bytes;
     f3::Image im;
-    if (data->read(key, bytes) && f3::decodeDds(bytes.data(), bytes.size(), im, 512) && im.width > 0 && !im.rgba.empty()) {
-        glGenTextures(1, &t);
-        glBindTexture(GL_TEXTURE_2D, t);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, im.width, im.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, im.rgba.data());
-        glGenerateMipmap(GL_TEXTURE_2D);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    } else {
-        CLOGI("combate: sin textura %s", key.c_str());
-    }
+    if (data->read(key, bytes) && f3::decodeSceneTexture(key, bytes, im, 512)) t = makeTexture(im);
+    if (!t) CLOGI("combate: sin textura %s", key.c_str());
     textures[key] = t;
     return t;
 }
@@ -531,7 +483,7 @@ const GpuModel* CombatVr::Impl::model(const std::string& path) {
     if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
     auto it = models.find(key);
     if (it != models.end()) return it->second.ok ? &it->second : nullptr;
-    if (loadsThisFrame >= 2) return nullptr;
+    if (loadsThisFrame >= 2 || !makeShape) return nullptr;
     ++loadsThisFrame;
     GpuModel& g = models[key];
     f3::NifModel m;
@@ -541,43 +493,28 @@ const GpuModel* CombatVr::Impl::model(const std::string& path) {
         return nullptr;
     }
     g.holster = f3::holsterFit(m), g.hand = f3::handFit(m);
-    for (const f3::NifShape& sh : m.shapes) {
+    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+    for (size_t i = 0; i < m.shapes.size(); ++i) {
+        const f3::NifShape& sh = m.shapes[i];
         if (sh.positions.empty() || sh.indices.empty() || sh.skinned) continue;
         if (sh.startsHidden && key.find("\\weapons\\") != std::string::npos) continue;  // piezas de la recarga
-        const size_t nv = sh.positions.size() / 3;
-        std::vector<ModelVtx> v(nv);
-        for (size_t i = 0; i < nv; ++i) {
-            std::memcpy(v[i].p, &sh.positions[i * 3], sizeof(v[i].p));
-            v[i].uv[0] = sh.uvs.size() >= (i + 1) * 2 ? sh.uvs[i * 2] : 0.0f;
-            v[i].uv[1] = sh.uvs.size() >= (i + 1) * 2 ? sh.uvs[i * 2 + 1] : 0.0f;
-            for (int k = 0; k < 4; ++k) v[i].c[k] = sh.colors.size() >= (i + 1) * 4 ? sh.colors[i * 4 + size_t(k)] : 255;
+        f3::addMapTextures(g.names, sh);
+        int at = -1;
+        if (!sh.diffuse.empty()) {
+            at = int(std::find(g.names.begin(), g.names.end(), sh.diffuse) - g.names.begin());
+            if (size_t(at) == g.names.size()) g.names.push_back(sh.diffuse);
         }
-        GpuPart p;
-        p.count = GLsizei(sh.indices.size());
-        p.tex = texture(sh.diffuse);
-        p.blend = sh.alphaBlend;
-        p.alphaTest = sh.alphaTest;
-        p.alphaRef = sh.alphaTest ? sh.alphaRef / 255.0f : 0.02f;
-        p.doubleSided = sh.doubleSided || sh.alphaBlend;
-        glGenVertexArrays(1, &p.vao);
-        glGenBuffers(1, &p.vbo);
-        glGenBuffers(1, &p.ibo);
-        glBindVertexArray(p.vao);
-        glBindBuffer(GL_ARRAY_BUFFER, p.vbo);
-        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(ModelVtx)), v.data(), GL_STATIC_DRAW);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, p.ibo);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(sh.indices.size() * 2), sh.indices.data(), GL_STATIC_DRAW);
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(ModelVtx), reinterpret_cast<void*>(offsetof(ModelVtx, p)));
-        glEnableVertexAttribArray(1);
-        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(ModelVtx), reinterpret_cast<void*>(offsetof(ModelVtx, uv)));
-        glEnableVertexAttribArray(2);
-        glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(ModelVtx), reinterpret_cast<void*>(offsetof(ModelVtx, c)));
-        glBindVertexArray(0);
-        g.parts.push_back(p);
+        g.shapes.push_back(makeShape(sh, int(i), false, at, g.names));
+        for (size_t v = 0; v < sh.positions.size(); ++v) lo[v % 3] = std::min(lo[v % 3], sh.positions[v]), hi[v % 3] = std::max(hi[v % 3], sh.positions[v]);
     }
-    g.ok = !g.parts.empty();
-    CLOGI("combate: modelo %s, %zu formas", key.c_str(), g.parts.size());
+    for (const std::string& n : g.names) g.textures.push_back(texture(n));
+    if (!g.shapes.empty()) {
+        float r2 = 0;
+        for (int k = 0; k < 3; ++k) g.center[k] = (lo[k] + hi[k]) / 2, r2 += (hi[k] - lo[k]) * (hi[k] - lo[k]) / 4;
+        g.radius = std::sqrt(r2);
+    }
+    g.ok = !g.shapes.empty();
+    CLOGI("combate: modelo %s, %zu formas", key.c_str(), g.shapes.size());
     return g.ok ? &g : nullptr;
 }
 
@@ -611,20 +548,6 @@ void CombatVr::initGl() {
     glDeleteShader(dfs);
     d->dotMvp = glGetUniformLocation(d->dotProg, "uMvp");
 
-    GLuint mvs = compile(GL_VERTEX_SHADER, f3x::Stereo::get().vs(kModelVs).c_str()), mfs = compile(GL_FRAGMENT_SHADER, kModelFs);
-    d->mprog = glCreateProgram();
-    glAttachShader(d->mprog, mvs);
-    glAttachShader(d->mprog, mfs);
-    glLinkProgram(d->mprog);
-    glDeleteShader(mvs);
-    glDeleteShader(mfs);
-    d->muMvp = glGetUniformLocation(d->mprog, "uMvp");
-    d->muHasTex = glGetUniformLocation(d->mprog, "uHasTex");
-    d->muAlphaRef = glGetUniformLocation(d->mprog, "uAlphaRef");
-    d->muTint = glGetUniformLocation(d->mprog, "uTint");
-    glUseProgram(d->mprog);
-    glUniform1i(glGetUniformLocation(d->mprog, "uTex"), 0);
-    glUseProgram(0);
     d->canvas.resize(320, 208);
     d->panel.init(320, 208);
 
@@ -658,23 +581,7 @@ void CombatVr::initGl() {
     d->ammoPanel.init(f3::AmmoLabel::kW, f3::AmmoLabel::kH);
 }
 
-void CombatVr::drawModel(const void* gm, const float worldToClip[16], const float model[16], const float tint[4]) {
-    const GpuModel& g = *static_cast<const GpuModel*>(gm);
-    float mvp[16];
-    mul4(worldToClip, model, mvp);
-    glUniformMatrix4fv(d->muMvp, 1, GL_FALSE, mvp);
-    glUniform4fv(d->muTint, 1, tint);
-    for (const GpuPart& p : g.parts) {
-        glUniform1f(d->muAlphaRef, p.alphaTest ? p.alphaRef : 0.02f);
-        glUniform1i(d->muHasTex, p.tex ? 1 : 0);
-        glBindTexture(GL_TEXTURE_2D, p.tex);
-        if (p.doubleSided) glDisable(GL_CULL_FACE);
-        else glEnable(GL_CULL_FACE);
-        glBindVertexArray(p.vao);
-        glDrawElements(GL_TRIANGLES, p.count, GL_UNSIGNED_SHORT, nullptr);
-    }
-    glBindVertexArray(0);
-}
+void CombatVr::setMakers(MakeTexture texture, MakeShape shape) { d->makeTexture = texture, d->makeShape = shape; }
 
 void CombatVr::setWorn(std::vector<Worn> worn, const f3::CellScene* light, const float head[3], float yaw, float scale) {
     d->worn = std::move(worn);
@@ -683,45 +590,36 @@ void CombatVr::setWorn(std::vector<Worn> worn, const f3::CellScene* light, const
     d->wornYaw = yaw, d->wornScale = scale;
 }
 
+// Las armas de los personajes (en la mano o en la funda), las del cuerpo del jugador, granadas, minas, casquillos... Las pinta
+// main.cpp, con la misma luz que todo lo demás
+const std::vector<CombatVr::HeldThing>& CombatVr::heldThings() {
+    d->things.clear();
+    if (!d->world) return d->things;
+    d->loadsThisFrame = 0;
+    d->world->heldWeapons(d->held);
+    for (const Worn& w : d->worn)
+        if (const GpuModel* g = d->model(w.model)) {
+            f3::HeldWeapon h;
+            h.scene = d->wornLight, h.model = w.model;
+            if (w.slot >= 0) f3::holsterPlace(g->holster, w.slot, d->wornHead, d->wornYaw, d->wornScale, h.m);
+            else f3::heldPlace(g->hand, w.pos, w.rot, 1, h.m);
+            d->held.push_back(std::move(h));
+        }
+    for (size_t i = 0; i < d->held.size(); ++i) {
+        const f3::HeldWeapon& h = d->held[i];
+        const GpuModel* g = d->model(h.model);
+        if (!g) continue;
+        HeldThing t{h.scene, h.m, &g->shapes, &g->textures, g, i, {0, 0, 0}, 0};
+        const float scale = std::sqrt(h.m[0] * h.m[0] + h.m[1] * h.m[1] + h.m[2] * h.m[2]);
+        for (int k = 0; k < 3; ++k) t.center[k] = h.m[k] * g->center[0] + h.m[4 + k] * g->center[1] + h.m[8 + k] * g->center[2] + h.m[12 + k];
+        t.radius = g->radius * scale;
+        d->things.push_back(t);
+    }
+    return d->things;
+}
+
 void CombatVr::draw(const float worldToClip[16], const float eyeWorld[3]) {
     if (!d->world || !d->prog) return;
-    d->loadsThisFrame = 0;
-    // Armas de los personajes (en la mano o en la funda): opacas, con la luz de su celda
-    if (d->mprog) {
-        d->world->heldWeapons(d->held);
-        for (const Worn& w : d->worn)
-            if (const GpuModel* g = d->model(w.model)) {
-                f3::HeldWeapon h;
-                h.scene = d->wornLight, h.model = w.model;
-                if (w.slot >= 0) f3::holsterPlace(g->holster, w.slot, d->wornHead, d->wornYaw, d->wornScale, h.m);
-                else f3::heldPlace(g->hand, w.pos, w.rot, 1, h.m);
-                d->held.push_back(std::move(h));
-            }
-        bool any = false;
-        for (const f3::HeldWeapon& h : d->held) {
-            const GpuModel* g = d->model(h.model);
-            if (!g) continue;
-            if (!any) {
-                glUseProgram(d->mprog);
-                glActiveTexture(GL_TEXTURE0);
-                glDisable(GL_BLEND);
-                glDepthMask(GL_TRUE);
-                any = true;
-            }
-            const float* a = h.scene ? h.scene->ambient : nullptr;
-            const float* dl = h.scene ? h.scene->directional : nullptr;
-            float tint[4] = {0.45f, 0.45f, 0.45f, 1};
-            if (a)
-                for (int k = 0; k < 3; ++k) tint[k] = std::clamp(0.3f + a[k] * 1.5f + (dl ? dl[k] * 0.4f : 0.0f), 0.25f, 1.2f);
-            drawModel(g, worldToClip, h.m, tint);
-            if (f3x::SpaceWarp& warp = f3x::SpaceWarp::get(); warp.recording())  // por su sitio en la lista: casi siempre el mismo
-                for (size_t i = 0; i < g->parts.size(); ++i)
-                    if (const GpuPart& p = g->parts[i]; !p.blend)
-                        warp.addWorld(f3x::warpKey(g, size_t(&h - d->held.data()), int(i)), p.vao, p.count, h.m, nullptr, p.doubleSided, nullptr, p.tex,
-                                      p.alphaTest ? p.alphaRef : -1);
-        }
-        if (any) glEnable(GL_CULL_FACE);
-    }
     if (float q[4][3]; d->dotOn && f3::aimDotQuad(d->dot.pos, eyeWorld, q)) {
         Vtx o[6];
         const int order[6] = {0, 1, 2, 0, 2, 3};

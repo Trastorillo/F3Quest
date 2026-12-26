@@ -198,7 +198,9 @@ int ventajasCommand(int argc, char** argv) {
         std::memcpy(lamp.pos, in.eye, sizeof lamp.pos);
         const float yaw = std::atan2(in.look[0], in.look[1]);
         const SpotLight beam = pipBoySpot(lamp, in.eye, in.look);
-        const float dark = sceneLuminance(sc, cw, in.eye, yaw), lit = sceneLuminance(sc, cw, in.eye, yaw, &beam);
+        const float ahead[3] = {in.eye[0] + in.look[0] * 100, in.eye[1] + in.look[1] * 100, in.eye[2] + in.look[2] * 100}, back[3] = {-in.look[0], -in.look[1], -in.look[2]};
+        float beamed[3] = {0, 0, 0};
+        addSpot(beam, ahead, back, 1, beamed);
         const size_t before = w.bursts().lights().size();
         w.bursts().setLamp(&lamp);
         w.bursts().tick(0.02f);
@@ -208,8 +210,8 @@ int ventajasCommand(int argc, char** argv) {
         w.bursts().setLamp(nullptr);
         CHECK(!w.bursts().lamp(), "y apagada, no");
         const float without = seen();
-        std::printf("    luminosidad %.3f -> %.3f; a la vista %.1f -> %.1f\n", dark, lit, without, with);
-        CHECK(lit > dark && with >= without, "alumbra, y con ella no se esconde uno mejor");
+        std::printf("    da %.2f a 1,4 m; a la vista %.1f -> %.1f\n", beamed[1], without, with);
+        CHECK(beamed[1] > 0.2f && with >= without, "alumbra, y con ella no se esconde uno mejor");
         if (argc > 4) {
             std::vector<Image> imgs(sc.textures.size());
             std::vector<uint8_t> buf;

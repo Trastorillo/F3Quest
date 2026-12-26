@@ -3,6 +3,7 @@
 #include <GLES3/gl3.h>
 
 #include "fx_gl.h"
+#include "mirror_gl.h"
 
 struct GpuShape {
     GLuint vao = 0, vbo = 0, ibo = 0;
@@ -11,6 +12,7 @@ struct GpuShape {
     int glow = -1;           // mapa de brillo: qué parte emite su luz propia (-1: toda la forma)
     int relief = -1;         // mapa de relieve (-1: lisa) y lo cerrado que es su brillo
     float gloss = 0;
+    fxgl::ShapeMirror mirror;
     bool hasColors = false;
     bool blend = false;
     bool hair = false;       // pelo, cejas, barba: con mezcla, pero su núcleo escribe profundidad (kHairCore, src/data/nif.h)

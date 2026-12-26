@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "data/nif.h"
+#include "gpu_shape.h"
 #include "world/text_depth.h"
 
 namespace f3 {
@@ -105,6 +106,20 @@ public:
         float pos[3], rot[9];                   // de la mano (en filas)
     };
     void setWorn(std::vector<Worn> worn, const f3::CellScene* light, const float head[3], float yaw, float scale);
+    // Los modelos del combate que no son de la escena, para que main.cpp los pinte con la luz de su sitio. Vale hasta la siguiente
+    struct HeldThing {
+        const f3::CellScene* scene;             // de dónde salen sus luces; puede no haberla
+        const float* m;                         // modelo -> mundo
+        const std::vector<GpuShape>* shapes;
+        const std::vector<GLuint>* textures;
+        const void* model;                      // con place, para reconocerlo de un fotograma a otro
+        size_t place;
+        float center[3], radius;
+    };
+    const std::vector<HeldThing>& heldThings();
+    using MakeTexture = GLuint (*)(const f3::Image&);
+    using MakeShape = GpuShape (*)(const f3::NifShape&, int index, bool animated, int texture, const std::vector<std::string>& textures);
+    void setMakers(MakeTexture texture, MakeShape shape);
     // Por ojo, después de pintar la escena: efectos en el mundo (worldToClip = proyección · vista · mundo->STAGE)
     // y el tinte rojo a toda la vista
     void draw(const float worldToClip[16], const float eyeWorld[3]);
@@ -118,7 +133,6 @@ public:
     std::function<void()> onPlayerDeath;
 
 private:
-    void drawModel(const void* gpuModel, const float worldToClip[16], const float model[16], const float tint[4]);
     void updateVatsScreen(const CombatVrInput& in);
     void updateAmmo(const CombatVrInput& in);
     void placeAmmo(const CombatVrInput& in);

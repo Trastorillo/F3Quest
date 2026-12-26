@@ -1,11 +1,13 @@
 // Vista previa en el PC: renderizador por software que pinta una celda desde un punto y la guarda en PNG.
 // Sirve para comprobar cambios visuales sin las gafas. Imita lo que hace el shader de las gafas.
 #pragma once
+#include <map>
 #include <string>
 #include <vector>
 
 #include "data/dds.h"
 #include "world/cell.h"
+#include "world/relief.h"
 #include "world/water.h"
 
 namespace f3 {
@@ -57,6 +59,13 @@ struct PreviewQuad {
     const std::vector<uint8_t>* rgba = nullptr;  // fila 0 arriba
 };
 void setPreviewQuads(const std::vector<PreviewQuad>* quads);
+// Lo que reflejan los metales (modo Quality): los cubos y las máscaras, por su ruta
+struct PreviewMirrors {
+    std::map<std::string, Cube> cubes;
+    std::map<std::string, Image> masks;
+    void load(const GameData& data, const std::vector<NifModel>& models);
+};
+void setPreviewMirrors(const PreviewMirrors* m);
 void setPreviewOldHair(bool on);  // el pelo como un transparente más, sin escribir profundidad (para comparar)
 void setPreviewGlow(bool on);  // mapas de brillo (de serie, sí)
 // step: duración de cada fotograma. Devuelve los ms de CPU por fotograma (media) ya en marcha

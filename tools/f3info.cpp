@@ -33,6 +33,7 @@
 #include "world/actor.h"
 #include "world/collision.h"
 #include "world/exposure.h"
+#include "world/relief.h"
 #include "world/weather.h"
 #include "world/facegen.h"
 #include "world/combat_anim.h"
@@ -71,7 +72,8 @@ static int usage() {
 
 int focosCommand(int argc, char** argv);  // tools/f3focos.cpp
 int origamiCommand(int argc, char** argv);  // tools/f3origami.cpp
-int relieveCommand(int argc, char** argv);  // tools/f3relieve.cpp
+int relieveCommand(int argc, char** argv);
+int brilloCommand(int argc, char** argv);  // tools/f3brillo.cpp
 int main(int argc, char** argv) {
     if (argc < 3) return usage();
     std::string cmd = argv[1], err;
@@ -89,6 +91,7 @@ int main(int argc, char** argv) {
     if (cmd == "origami") { const int r = origamiCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "focos") { const int r = focosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "relieve") { const int r = relieveCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "brillo") { const int r = brilloCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "menus") { const int r = menusCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "carga") { const int r = cargaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ajustes") {
@@ -510,7 +513,9 @@ int main(int argc, char** argv) {
         std::vector<Image> imgs(sc.textures.size());
         std::vector<uint8_t> buf;
         for (size_t i = 0; i < sc.textures.size(); ++i)
-            if (gd.read(sc.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 256);
+            if (gd.read(sc.textures[i], buf)) decodeSceneTexture(sc.textures[i], buf, imgs[i], 256);
+        PreviewMirrors mirrors;
+        if (nifRelief && !std::getenv("F3_SIN_REFLEJOS")) mirrors.load(gd, sc.models), setPreviewMirrors(&mirrors);
         PreviewCamera cam;
         cam.pos[0] = sc.spawn[0];
         cam.pos[1] = sc.spawn[1];
@@ -569,6 +574,8 @@ int main(int argc, char** argv) {
             cam.emissiveMult = is.emissiveMult;
             std::printf("exposición: luminosidad %.3f, objetivo %.2f -> x%.2f; lo que emite luz x%.1f\n", lum, is.targetLum,
                         cam.exposure, cam.emissiveMult);
+            if (lampOn)  // la linterna, siempre igual de fuerte
+                for (float& c : sc.spots.back().colorG) c *= std::pow(cam.exposure, -1 / 2.2f);
         }
         for (int i = 5; i < argc; ++i)
             if (std::string(argv[i]) == "--sin-brillo") setPreviewGlow(false);  // sin mapas de brillo, para comparar

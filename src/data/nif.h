@@ -81,6 +81,10 @@ struct NifShape {
     // nifRelief, y solo si la forma tiene tangentes.
     std::string relief;
     float gloss = 0;               // lo cerrado que es el brillo (exponente); 0: no brilla
+    // Reflejo del entorno (ranuras 4 y 5 del conjunto de texturas): el cubo, dónde refleja (vacía: el alfa del relieve) y cuánto.
+    // Solo con nifRelief y si la forma lo pide (bit 0x80 de sus flags)
+    std::string mirror, mirrorMask;
+    float mirrorScale = 0;
     bool alphaTest = false;
     bool alphaBlend = false;
     uint8_t alphaRef = 128;        // umbral del recorte por alfa (0-255)

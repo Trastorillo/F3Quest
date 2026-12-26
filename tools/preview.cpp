@@ -89,6 +89,17 @@ enum Pass { kOpaque, kHairCorePass, kHairEdgePass, kBlend, kPasses };  // el ord
 void setPreviewSky(const SkyState* sky) { gSky = sky; }
 void setPreviewWater(const PreviewWater* water) { gWater = water; }
 void setPreviewGlow(bool on) { gGlow = on; }
+static const PreviewMirrors* gMirrors = nullptr;
+void setPreviewMirrors(const PreviewMirrors* m) { gMirrors = m; }
+void PreviewMirrors::load(const GameData& data, const std::vector<NifModel>& models) {
+    std::vector<uint8_t> b;
+    for (const NifModel& m : models)
+        for (const NifShape& s : m.shapes) {
+            if (s.mirror.empty()) continue;
+            if (Cube c; !cubes.count(s.mirror) && data.read(s.mirror, b) && decodeCube(b.data(), b.size(), c.face)) cubes[s.mirror] = c;
+            if (Image im; !s.mirrorMask.empty() && !masks.count(s.mirrorMask) && data.read(s.mirrorMask, b) && decodeDds(b.data(), b.size(), im, 256)) masks[s.mirrorMask] = im;
+        }
+}
 void setPreviewOldHair(bool on) { gOldHair = on; }
 void setPreviewFx(const PreviewFx* fx) { gFx = fx; }
 
@@ -304,6 +315,12 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 if (!s.relief.empty() && s.tangents.size() == s.positions.size() / 3 * 4)
                     for (size_t i = 0; i < own && i < scene.textures.size(); ++i)
                         if (scene.textures[i] == s.relief && !images[i].rgba.empty()) { R = &images[i]; break; }
+                const Cube* around = nullptr;  // lo que refleja
+                const Image* mirrorMask = nullptr;
+                if (gMirrors && R && !s.mirror.empty()) {
+                    if (auto it = gMirrors->cubes.find(s.mirror); it != gMirrors->cubes.end()) around = &it->second;
+                    if (auto it = gMirrors->masks.find(s.mirrorMask); it != gMirrors->masks.end()) mirrorMask = &it->second;
+                }
                 const LinearImage* G = nullptr;  // mapa de brillo
                 if (!s.glow.empty())
                     if (auto g = byPath.find(s.glow); g != byPath.end()) G = g->second;
@@ -464,6 +481,16 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                             for (int k = 0; k < 3; ++k) l[k] += em[k];
                                         } else {
                                             reliefLight(scene, pl, wp, rp, eye, s.gloss, em, l, shine, cam.exposure, spots, spotCount);
+                                        }
+                                        if (around) {
+                                            float mask = rp.shine, seen[3];
+                                            if (mirrorMask) {
+                                                const int mw = mirrorMask->width, mh = mirrorMask->height;
+                                                const int tx = ((int(std::floor(lerp(&V::u) * float(mw))) % mw) + mw) % mw, ty = ((int(std::floor(lerp(&V::v) * float(mh))) % mh) + mh) % mh;
+                                                mask = float(mirrorMask->rgba[size_t(ty * mw + tx) * 4]) / 255.0f * reliefAmount(el);
+                                            }
+                                            mirrorLight(*around, rp.bump, eye, mask, s.mirrorScale, l, seen);
+                                            for (int k = 0; k < 3; ++k) shine[k] += seen[k];
                                         }
                                         for (int k = 0; k < 3; ++k) c[k] = addShine(c[k] * l[k], shine[k]);
                                     } else if (gSky) {

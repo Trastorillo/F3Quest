@@ -200,4 +200,22 @@ bool ddsBlocks(const uint8_t* data, size_t size, Image& out, int maxSize) {
     return true;
 }
 
+bool ddsHasAlpha(const uint8_t* data, size_t size) {
+    if (size < 128) return false;
+    const uint32_t flags = rd32(data + 80);
+    return flags & 4 ? rd32(data + 84) != 0x31545844 : (flags & 1) != 0;
+}
+
+bool decodeCube(const uint8_t* data, size_t size, Image faces[6], int maxSize) {
+    if (size < 128 || std::memcmp(data, "DDS ", 4) != 0 || (rd32(data + 112) & 0xfe00) != 0xfe00 || (size - 128) % 6) return false;
+    const size_t each = (size - 128) / 6;  // cada cara, con sus niveles detrás
+    std::vector<uint8_t> one(data, data + 128 + each);
+    for (size_t f = 0; f < 6; ++f) {
+        std::memcpy(one.data() + 128, data + 128 + f * each, each);
+        if (!decodeDds(one.data(), one.size(), faces[f], maxSize) || faces[f].width != faces[f].height || faces[f].width != faces[0].width) return false;
+        faces[f].linear = true;
+    }
+    return true;
+}
+
 }  // namespace f3

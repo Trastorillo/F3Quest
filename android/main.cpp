@@ -321,9 +321,10 @@ void main() {
     if (uHasTex == 0) c.rgb *= 0.6;
     vec3 emissive = uEmissive;
     if (uHasGlow == 1) emissive *= pow(texture(uGlow, vUv).rgb, vec3(1.0 / 2.2));  // las luces se suman en gamma
-    c.rgb *= cellLight(emissive);
+    vec3 lit = cellLight(emissive);
+    c.rgb *= lit;
 #ifdef RELIEF
-    if (uHasRelief == 1) c.rgb = addShine(c.rgb, min(shineSum() * uExposureG, vec3(1.0)));
+    if (uHasRelief == 1) c.rgb = addShine(c.rgb, min(shineSum() * uExposureG, vec3(1.0)) + mirrored(lit));
 #endif
     oColor = vec4(fogged(c.rgb), c.a);
 })";
@@ -447,6 +448,8 @@ struct App {
     // Imagen de la celda interior (IMGS: la XCIM de la celda o la de SetCellImageSpace)
     std::map<std::string, uint32_t> cellImageSpace;  // EditorID de la celda en minúsculas -> IMGS
     std::string gradeCell;
+    mutable fxgl::MirrorUniforms mirrorUniforms;  // recuerda lo último que mandó
+    std::vector<std::pair<float, size_t>> nearLights;  // de lightsNear
     uint32_t gradeImgs = ~0u;
     float imgCine[4] = {1, 0.5f, 1, 1}, imgGrade[4] = {1, 1, 1, 0};
     GLint uAmbient = -1, uDirColor = -1, uDirVec = -1, uLightCount = -1, uLightPos = -1, uLightColor = -1, uLightRadius = -1;
@@ -1351,6 +1354,7 @@ GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture,
     g.glow = f3::glowTexture(textures, s);
     g.relief = s.unlit ? -1 : f3::reliefTexture(textures, s);
     g.gloss = s.gloss;
+    if (g.relief >= 0) g.mirror = fxgl::Mirrors::get().want(s);
     g.hasColors = !s.colors.empty();
     g.blend = s.alphaBlend;
     g.hair = s.hair;
@@ -1833,7 +1837,8 @@ bool initXr(App& app) {
     app.uLightPos = glGetUniformLocation(app.program, "uLightPos");
     app.uLightColor = glGetUniformLocation(app.program, "uLightColor");
     app.uLightRadius = glGetUniformLocation(app.program, "uLightRadius");
-    app.lampUniforms.find(app.program), app.spotUniforms.find(app.program);
+    app.lampUniforms.find(app.program), app.spotUniforms.find(app.program), app.mirrorUniforms.find(app.program);
+    fxgl::Mirrors::get().reset();
     app.uTex = glGetUniformLocation(app.program, "uTex");
     app.uUnlit = glGetUniformLocation(app.program, "uUnlit");
     app.uAlphaRef = glGetUniformLocation(app.program, "uAlphaRef");
@@ -1859,6 +1864,7 @@ bool initXr(App& app) {
     glUniform4f(app.uCine, 1, 0.5f, 1, 1);
     glUniform4f(app.uCellTint, 1, 1, 1, 0);
     glUniform1i(app.uRelief, fxgl::kReliefUnit);
+    app.mirrorUniforms.begin();
     glUniform1i(app.uOutdoors, 0);
     glUseProgram(0);
     app.uAdditive = glGetUniformLocation(app.program, "uAdditive");
@@ -2877,6 +2883,12 @@ void setImageSpace(App& app) {
     glUniform1f(app.uExposureG, std::pow(cell.empty() ? 1.0f : app.exposure.gain, 1.0f / 2.2f));
 }
 
+// La luz del Pip-Boy: siempre igual de fuerte. La exposición, que aclara las salas oscuras, no es para ella
+void setLamp(App& app) {
+    const float gain = app.exterior.active() || app.gradeCell.empty() ? 1.0f : std::max(app.exposure.gain, 1.0f);
+    app.lampUniforms.set(app.pipSpotOn ? &app.pipSpot : nullptr, std::pow(gain, -1.0f / 2.2f));
+}
+
 // Lo que emite luz, por el multiplicador de la imagen de la celda (3 en el Refugio)
 // Mapas de brillo y de relieve de una forma, en las unidades 1 y 2 (si no los tiene o no se pudieron leer, sin ellos). bumps:
 // está a la distancia a la que se nota el relieve
@@ -2887,7 +2899,7 @@ void useMaps(const App& app, const GpuShape& g, const std::vector<GLuint>& textu
     if (fxgl::relief) {
         const GLuint relief = bumps && g.relief >= 0 ? textures[size_t(g.relief)] : 0;
         glUniform1i(app.uHasRelief, relief ? 1 : 0);
-        if (relief) glUniform1f(app.uGloss, g.gloss), glActiveTexture(GL_TEXTURE0 + fxgl::kReliefUnit), glBindTexture(GL_TEXTURE_2D, relief);
+        if (relief) app.mirrorUniforms.set(g.mirror), glUniform1f(app.uGloss, g.gloss), glActiveTexture(GL_TEXTURE0 + fxgl::kReliefUnit), glBindTexture(GL_TEXTURE_2D, relief);
     }
     glActiveTexture(GL_TEXTURE0);
 }
@@ -2905,8 +2917,7 @@ void updateExposure(App& app, float dt, const float eye[3], float yaw) {
     }
     if (app.exposure.adapted >= 0 && ++app.exposureFrame < kExposureEvery) return;
     app.exposureFrame = 0;
-    const float lum = f3::sceneLuminance(app.loaded->scene, app.loaded->collision, eye, yaw,
-                                         app.pipSpotOn ? &app.pipSpot : nullptr);
+    const float lum = f3::sceneLuminance(app.loaded->scene, app.loaded->collision, eye, yaw);
     app.exposure.update(lum, app.exposureDt, app.imgTarget, app.imgAdapt, f3::kMaxExposure);
     app.exposureDt = 0;
 }
@@ -3331,6 +3342,116 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
     bodyRows(app, world, false, app.bodyPalette);
 }
 
+// Lo que no es de ninguna escena (cuerpos de los jugadores, armas de los personajes) con la luz de donde está
+void beginLit(App& app, const f3::CellScene& light, const Mat4& vp, const float eye[3]) {
+    glEnable(GL_DEPTH_TEST);
+    glFrontFace(GL_CCW);
+    glCullFace(GL_BACK);
+    glUseProgram(app.program);
+    glUniform1i(app.uTex, 0);
+    glUniform1i(app.uGlow, 1);
+    glActiveTexture(GL_TEXTURE0);
+    app.mirrorUniforms.begin();
+    const Mat4 id = Mat4::identity();
+    glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, vp.m);
+    glUniformMatrix4fv(app.uModel, 1, GL_FALSE, id.m);
+    glUniform3fv(app.uAmbient, 1, light.ambientG);
+    glUniform3fv(app.uDirColor, 1, light.directionalG);
+    glUniform3fv(app.uDirVec, 1, light.directionalDir);
+    glUniform3fv(app.uEye, 1, eye);
+    glUniform3fv(app.uFogColor, 1, light.fogColor);
+    glUniform3f(app.uFog, light.fogNear, light.fogFar, light.fogPower);
+    setImageSpace(app);
+}
+
+// Las ocho luces más fuertes de from (si la hay) que llegan a algo, y los fogonazos
+void lightsNear(App& app, const f3::CellScene* from, const float at[3], float radius, float flashRadius) {
+    float lpos[8 * 3], lcol[8 * 3], lrad[8];
+    int nl = 0;
+    if (from) {
+        app.nearLights.clear();
+        for (size_t i = 0; i < from->lights.size(); ++i) {
+            const f3::PointLight& L = from->lights[i];
+            float d2 = 0;
+            for (int k = 0; k < 3; ++k) d2 += (L.pos[k] - at[k]) * (L.pos[k] - at[k]);
+            if (d2 >= (L.radius + radius) * (L.radius + radius)) continue;
+            app.nearLights.push_back({-(L.color[0] + L.color[1] + L.color[2]) * std::max(1.0f - d2 / (L.radius * L.radius), 0.01f), i});
+        }
+        std::sort(app.nearLights.begin(), app.nearLights.end());
+        for (const auto& [neg, i] : app.nearLights) {
+            if (nl >= 8) break;
+            const f3::PointLight& L = from->lights[i];
+            std::memcpy(&lpos[nl * 3], L.pos, 12);
+            const float level = f3::lightLevel(L, app.fxTime);
+            for (int k = 0; k < 3; ++k) lcol[nl * 3 + k] = L.colorG[k] * level;
+            lrad[nl] = L.radius;
+            ++nl;
+        }
+    }
+    if (const f3::BurstFx* b = app.bursts.bursts()) nl = addFlashes(b->lights(), at, flashRadius, nl, lpos, lcol, lrad);
+    glUniform1i(app.uLightCount, nl);
+    if (nl > 0) {
+        glUniform3fv(app.uLightPos, nl, lpos);
+        glUniform3fv(app.uLightColor, nl, lcol);
+        glUniform1fv(app.uLightRadius, nl, lrad);
+    }
+}
+
+// Las armas que llevan los personajes (en la mano o en la funda), las del cuerpo del jugador, granadas, casquillos...
+void drawHeld(App& app, const Mat4& vp, const float eye[3]) {
+    if (!app.systemsUp) return;
+    const f3::CellScene* light = app.exterior.active() ? &app.exterior.lighting() : app.ready && app.loaded ? &app.loaded->scene : nullptr;
+    if (!light) return;
+    const std::vector<CombatVr::HeldThing>& things = app.combat.heldThings();
+    if (things.empty()) return;
+    beginLit(app, *light, vp, eye);
+    setLamp(app);
+    const f3x::EyesFrustum fr = f3x::Stereo::get().frustum(vp.m);
+    app.spotUniforms.begin(*light, fr, app.fxTime);
+    glUniform1i(app.uSkinned, 0);
+    glUniform1f(app.uAlphaTop, 0);
+    f3x::SpaceWarp& warp = f3x::SpaceWarp::get();
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass == 1) glEnable(GL_BLEND);
+        else glDisable(GL_BLEND);
+        glDepthMask(pass == 0 ? GL_TRUE : GL_FALSE);
+        for (const CombatVr::HeldThing& t : things) {
+            if (!fr.sphere(t.center, t.radius)) continue;
+            if (std::none_of(t.shapes->begin(), t.shapes->end(), [&](const GpuShape& g) { return g.blend == (pass == 1); })) continue;
+            const Mat4 model = fromArray(t.m), mvp = vp * model;
+            glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, mvp.m);
+            glUniformMatrix4fv(app.uModel, 1, GL_FALSE, model.m);
+            lightsNear(app, t.scene ? t.scene : light, t.center, t.radius, t.radius);
+            app.lampUniforms.at(t.center, t.radius);
+            app.spotUniforms.at(t.center, t.radius);
+            for (const GpuShape& g : *t.shapes) {
+                if (g.blend != (pass == 1)) continue;
+                const GLuint tex = g.texture >= 0 ? (*t.textures)[size_t(g.texture)] : 0;
+                if (pass == 0 && warp.recording())
+                    warp.addWorld(f3x::warpKey(t.model, t.place, g.shape), g.vao, g.count, t.m, nullptr, g.doubleSided, nullptr, tex, g.alphaRef);
+                app.fxUniforms.set(g.fx, nullptr);
+                glUniform1i(app.uHasTex, tex ? 1 : 0);
+                glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
+                glUniform1f(app.uAlphaRef, g.alphaRef);
+                glUniform1f(app.uMatAlpha, g.matAlpha);
+                glUniform3fv(app.uEmissive, 1, emissiveScaled(app, g.emissive).data());
+                useMaps(app, g, *t.textures);
+                if (g.doubleSided) glDisable(GL_CULL_FACE);
+                else glEnable(GL_CULL_FACE);
+                if (pass == 1) glBlendFunc(g.src, g.dst);
+                glUniform1i(app.uAdditive, fxgl::blendKind(g.blend, g.dst));
+                glBindTexture(GL_TEXTURE_2D, tex);
+                glBindVertexArray(g.vao);
+                glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+            }
+        }
+    }
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_CULL_FACE);
+    glBindVertexArray(0);
+}
+
 // Pinta el cuerpo con el programa del mundo. vp: la misma vista-proyección que el mundo (comparten profundidad).
 // palette: la de cada pieza (bodyRows). chest: por dónde se miran las luces. other: es el amigo, con cabeza. weapon: el nodo
 // del arma, o nullptr si no la lleva en la mano.
@@ -3341,58 +3462,11 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
     if (app.exterior.active()) light = &app.exterior.lighting();
     else if (app.ready && app.loaded) light = &app.loaded->scene;
     if (!light) return;
-    glEnable(GL_DEPTH_TEST);
-    glFrontFace(GL_CCW);
-    glCullFace(GL_BACK);
-    glUseProgram(app.program);
-    glUniform1i(app.uTex, 0);
-    glUniform1i(app.uGlow, 1);
-    glActiveTexture(GL_TEXTURE0);
-    Mat4 id = Mat4::identity();  // la paleta ya lleva al mundo del juego
-    glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, vp.m);
-    glUniformMatrix4fv(app.uModel, 1, GL_FALSE, id.m);
-    glUniform3fv(app.uAmbient, 1, light->ambientG);
-    glUniform3fv(app.uDirColor, 1, light->directionalG);
-    glUniform3fv(app.uDirVec, 1, light->directionalDir);
-    glUniform3fv(app.uEye, 1, eye);
-    glUniform3fv(app.uFogColor, 1, light->fogColor);
-    glUniform3f(app.uFog, light->fogNear, light->fogFar, light->fogPower);
-    setImageSpace(app);
+    const Mat4 id = Mat4::identity();  // la paleta ya lleva al mundo del juego
+    beginLit(app, *light, vp, eye);
     // Dentro: las luces de la celda más fuertes que llegan al pecho
-    float lpos[8 * 3], lcol[8 * 3], lrad[8];
-    int nl = 0;
-    if (!app.exterior.active() && app.ready && app.loaded) {
-        std::vector<std::pair<float, size_t>> near;
-        const auto& lights = app.loaded->scene.lights;
-        for (size_t i = 0; i < lights.size(); ++i) {
-            const f3::PointLight& L = lights[i];
-            float d2 = 0;
-            for (int k = 0; k < 3; ++k) d2 += (L.pos[k] - chest[k]) * (L.pos[k] - chest[k]);
-            if (d2 >= L.radius * L.radius) continue;
-            float strength = (L.color[0] + L.color[1] + L.color[2]) * (1.0f - d2 / (L.radius * L.radius));
-            near.push_back({-strength, i});
-        }
-        std::sort(near.begin(), near.end());
-        for (const auto& [neg, i] : near) {
-            if (nl >= 8) break;
-            const f3::PointLight& L = lights[i];
-            std::memcpy(&lpos[nl * 3], L.pos, 12);
-            const float level = f3::lightLevel(L, app.fxTime);
-            for (int k = 0; k < 3; ++k) lcol[nl * 3 + k] = L.colorG[k] * level;
-            lrad[nl] = L.radius;
-            ++nl;
-        }
-    }
-    if (const f3::BurstFx* b = app.bursts.bursts()) {  // y su propio fogonazo
-        nl = addFlashes(b->lights(), chest, 60, nl, lpos, lcol, lrad);
-    }
-    glUniform1i(app.uLightCount, nl);
-    if (nl > 0) {
-        glUniform3fv(app.uLightPos, nl, lpos);
-        glUniform3fv(app.uLightColor, nl, lcol);
-        glUniform1fv(app.uLightRadius, nl, lrad);
-    }
-    app.lampUniforms.set(app.pipSpotOn ? &app.pipSpot : nullptr);
+    lightsNear(app, !app.exterior.active() && app.ready && app.loaded ? &app.loaded->scene : nullptr, chest, 0, 60);
+    setLamp(app);
     app.lampUniforms.at(chest, 90);
     app.spotUniforms.begin(*light, f3x::Stereo::get().frustum(vp.m), app.fxTime);  // fuera no hay
     app.spotUniforms.at(chest, 60);
@@ -3699,6 +3773,7 @@ void initSystems(App& app) {
     app.character->log = [](const std::string& l) { F3LOG_ONLY("personaje: %s", l.c_str()); };
     if (std::vector<uint8_t> words; app.gameData->read("menus\\falloutdict.txt", words)) app.character->setDictionary(words);
     app.combat.init(app.esm, *app.gameData);
+    app.combat.setMakers(makeTexture, makeGpuShape);
     app.bursts.connect(app.combat.combat()->bursts(), *app.gameData, makeTexture, makeGpuShape);
     app.combat.haptic = [&app](float a, float s) { haptic(app, a, int(s * 1000)); };
     app.combat.leftHaptic = [&app](float a, float s) { haptic(app, a, int(s * 1000), 0); };
@@ -4648,6 +4723,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     glUniform1i(app.uTex, 0);
     glUniform1i(app.uGlow, 1);
     glActiveTexture(GL_TEXTURE0);
+    app.mirrorUniforms.begin();
     const f3x::EyesFrustum fr = f3x::Stereo::get().frustum(vp.m);
     const auto& placements = scene.placements;
     glUniform3fv(app.uAmbient, 1, light.ambientG);
@@ -4657,7 +4733,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     glUniform3fv(app.uFogColor, 1, light.fogColor);
     glUniform3f(app.uFog, light.fogNear, light.fogFar, light.fogPower);
     setImageSpace(app);
-    app.lampUniforms.set(app.pipSpotOn ? &app.pipSpot : nullptr);
+    setLamp(app);
     app.spotUniforms.begin(light, fr, app.fxTime);
     // Opacos; pelo, en dos pasos (el núcleo, que escribe profundidad para que los haces de luz de detrás no lo borren, y
     // los bordes, que solo se mezclan); y transparentes (brillos, cristales, conos de luz) con la mezcla de cada modelo y
@@ -4893,6 +4969,7 @@ bool renderScope(App& app, const float eyes[2][3], bool outside, float lens[3], 
         for (auto& x : app.extras.batches()) drawScene(app, x->scene, light, x->models, x->textures, x->palettes, x->anim, x->fx, vp, at);
     }
     drawFriend(app, vp, at);
+    drawHeld(app, vp, at);
     drawParticles(app, vp, at);
     app.combat.draw(vp.m, at);
     app.scope.finish();
@@ -4916,6 +4993,7 @@ void renderFrame(App& app) {
         // Sonido del exterior: el de la celda del jugador y sus regiones (solo se monta al cambiar de celda)
         f3a::enterExteriorCell(app.esm, app.exterior.cellFormId(f3::cellCoord(app.player[0]), f3::cellCoord(app.player[1])));
     }
+    fxgl::Mirrors::get().pump(app.gameData);
     uploadSome(app);
     uploadBody(app);
 
@@ -5180,6 +5258,7 @@ void renderFrame(App& app) {
                 if (app.loaded) app.loaded->occlusion.end();
                 if (!app.bulletOn) drawBody(app, vp, eye);
                 drawFriend(app, vp, eye);
+                drawHeld(app, vp, eye);
                 drawParticles(app, vp, eye);
                 if (app.systemsUp) app.combat.draw(vp.m, eye);
                 if (scoped) app.scope.drawLens(vp.m, lens, lensRight, lensUp, f3::scopeLens(app.scopeAt.radius));

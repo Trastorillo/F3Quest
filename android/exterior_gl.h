@@ -25,6 +25,7 @@
 #include "world/weather.h"
 #include "frustum.h"
 #include "fx_gl.h"
+#include "mirror_gl.h"
 #include "stereo.h"
 
 namespace f3x {
@@ -171,6 +172,7 @@ private:
         GLuint glow = 0;  // mapa de brillo (0: su luz propia sale de toda la forma)
         GLuint relief = 0;  // mapa de relieve (0: liso) y lo cerrado que es su brillo
         float gloss = 0;
+        fxgl::ShapeMirror mirror;
         bool blend = false;
         bool hair = false;  // pelo, cejas, barba: el núcleo escribe profundidad y los bordes se mezclan (kHairCore)
         GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;
@@ -229,6 +231,7 @@ private:
     std::vector<std::pair<float, Cell*>> fxOrder_;
     fxgl::Uniforms fxu_, fxs_;  // de objectProg_ y solidProg_
     fxgl::LampUniforms lampT_, lampC_, lampS_;  // del terreno y de esos dos
+    fxgl::MirrorUniforms mirrorC_, mirrorS_;
     const f3::SpotLight* lamp_ = nullptr;
     fxgl::SpotUniforms spotT_, spotC_, spotS_;  // los de las lámparas, en los mismos
     std::vector<const f3::SpotLight*> spots_, groundSpots_;  // los que se ven en este ojo

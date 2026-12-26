@@ -131,14 +131,14 @@ public:
         on_ = glGetUniformLocation(program, "uLamp"), pos_ = glGetUniformLocation(program, "uLampPos"), dir_ = glGetUniformLocation(program, "uLampDir");
         color_ = glGetUniformLocation(program, "uLampColor"), shape_ = glGetUniformLocation(program, "uLampShape");
     }
-    // Con el programa puesto, una vez por ojo. nullptr: apagada
-    void set(const f3::SpotLight* s) {
+    // Con el programa puesto, una vez por ojo. nullptr: apagada. level: por cuánto va, para quitarle la exposición de la sala
+    void set(const f3::SpotLight* s, float level = 1) {
         lamp_ = s, sent_ = 0;
         glUniform1i(on_, 0);
         if (!s) return;
         glUniform3fv(pos_, 1, s->pos);
         glUniform3fv(dir_, 1, s->dir);
-        glUniform3fv(color_, 1, s->colorG);
+        glUniform3f(color_, s->colorG[0] * level, s->colorG[1] * level, s->colorG[2] * level);
         glUniform4f(shape_, s->cosOut, s->edge, s->spill, 1 / (s->radius * s->radius));
     }
     // Por cada cosa que se pinta: ¿le llega?

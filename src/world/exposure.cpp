@@ -4,7 +4,6 @@
 #include <cmath>
 
 #include "world/lighting.h"
-#include "world/spot.h"
 
 namespace f3 {
 
@@ -12,7 +11,7 @@ namespace f3 {
 // con la del Refugio (1,3), unos 0,2, la de los pasillos que ya se veían bien en las gafas
 constexpr float kRefPerTarget = 0.16f;
 
-float sceneLuminance(const CellScene& scene, const CollisionWorld& cw, const float eye[3], float yaw, const SpotLight* lamp) {
+float sceneLuminance(const CellScene& scene, const CollisionWorld& cw, const float eye[3], float yaw) {
     // 5 x 3 rayos en un abanico de ±50° a los lados y de -35° a +15° en vertical (más suelo y paredes que techo)
     constexpr float kAlbedo = 0.35f;  // media de las texturas del Refugio, en lineal
     float sum = 0;
@@ -29,9 +28,8 @@ float sceneLuminance(const CellScene& scene, const CollisionWorld& cw, const flo
             probe.radius = 1;
             relight(scene, probe);
             float l[3];
-            float extra[3] = {0, 0, 0};
-            if (lamp) addSpot(*lamp, at, h.n, 1, extra);
-            pixelLight(scene, probe, at, h.n, extra, l);
+            const float none[3] = {0, 0, 0};
+            pixelLight(scene, probe, at, h.n, none, l);
             sum += 0.2126f * l[0] + 0.7152f * l[1] + 0.0722f * l[2];
             ++n;
         }

@@ -27,6 +27,9 @@ inline bool decodeSceneTexture(const std::string& path, const std::vector<uint8_
     const bool ok = (relief && reliefBlocks && ddsBlocks(bytes.data(), bytes.size(), out, maxSize)) ||
                     decodeDds(bytes.data(), bytes.size(), out, maxSize);
     out.linear = relief;
+    // Sin alfa no dice dónde brilla: sale todo a 1 y los escombros, el hormigón o la madera parecían de metal
+    if (relief && ok && (out.noAlpha = !ddsHasAlpha(bytes.data(), bytes.size())))
+        for (size_t i = 3; i < out.rgba.size(); i += 4) out.rgba[i] = 0;
     return ok;
 }
 
@@ -81,6 +84,33 @@ struct ShineSum {
     }
 };
 // Suma el brillo (en gamma, como el juego) a un color lineal: (√c + s)², que es casi la gamma
+
+// El reflejo del entorno de los metales y los cristales: un cubo del juego con un entorno cualquiera, no el de verdad.
+// lit: la luz que le llega (lineal), que a oscuras no puede brillar. mask: cuánto refleja ese punto. Se suma con addShine
+constexpr float kMirror = 1.5f;       // cuánto del reflejo del juego: el suyo, con sus máscaras, casi no se nota en las gafas
+constexpr float kMirrorLight = 1.6f;  // con qué poca luz refleja ya entero
+struct Cube { Image face[6]; };
+inline void cubeAt(const Cube& c, const float d[3], float out[3]) {
+    const float ax = std::fabs(d[0]), ay = std::fabs(d[1]), az = std::fabs(d[2]);
+    const int f = ax >= ay && ax >= az ? (d[0] > 0 ? 0 : 1) : ay >= az ? (d[1] > 0 ? 2 : 3) : (d[2] > 0 ? 4 : 5);
+    const float m = std::max({ax, ay, az, 1e-6f});
+    const float u = f == 0 ? -d[2] : f == 1 ? d[2] : f == 5 ? -d[0] : d[0], v = f == 2 ? d[2] : f == 3 ? -d[2] : -d[1];
+    const Image& im = c.face[f];
+    const float x = (u / m + 1) * 0.5f * float(im.width) - 0.5f, y = (v / m + 1) * 0.5f * float(im.height) - 0.5f;
+    out[0] = out[1] = out[2] = 0;
+    for (int j = 0; j < 4; ++j) {
+        const float fx = std::floor(x), fy = std::floor(y), k = (j & 1 ? x - fx : 1 - x + fx) * (j >> 1 ? y - fy : 1 - y + fy);
+        const int px = std::clamp(int(fx) + (j & 1), 0, im.width - 1), py = std::clamp(int(fy) + (j >> 1), 0, im.height - 1);
+        for (int q = 0; q < 3; ++q) out[q] += k * float(im.rgba[size_t(py * im.width + px) * 4 + size_t(q)]) / 255.0f;
+    }
+}
+inline void mirrorLight(const Cube& c, const float bump[3], const float toEye[3], float mask, float scale, const float lit[3], float out[3]) {
+    const float along = 2 * (bump[0] * toEye[0] + bump[1] * toEye[1] + bump[2] * toEye[2]);
+    const float d[3] = {bump[0] * along - toEye[0], bump[1] * along - toEye[1], bump[2] * along - toEye[2]};
+    cubeAt(c, d, out);
+    for (int k = 0; k < 3; ++k) out[k] = std::min(out[k] * mask * scale * kMirror * std::min(kMirrorLight * std::sqrt(std::max(lit[k], 0.0f)), 1.0f), 1.0f);
+}
+
 inline float addShine(float linear, float s) { return linear + s * (s + 2 * std::sqrt(std::max(linear, 0.0f))); }
 
 // Interiores: pixelLight con relieve. shine: lo que hay que sumar con addShine

@@ -625,7 +625,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
     // Textura difusa y modo alfa a partir de la lista de propiedades
     auto shadeInfo = [&](const std::vector<int32_t>& props, NifShape& sh) {
         bool emits = false;  // tiene luz propia, o un controlador que se la puede dar
-        float gloss = 0;
+        float gloss = 0, reflects = 0;
         for (int32_t pr : props) {
             const std::string& t = typeOf(pr);
             if (!sh.propertyTypes.empty()) sh.propertyTypes += ',';
@@ -653,7 +653,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                 Reader m = blockReader(pr);
                 m.i32(); m.skip(size_t(m.u32()) * 4);
                 const bool changes = m.i32() >= 0;
-                m.skip(12);  // especular
+                m.skip(12);  // color del brillo: casi todos lo traen a cero, y brillan
                 float e[3] = {m.f32(), m.f32(), m.f32()};
                 const float shine = m.f32();
                 float alpha = m.f32();
@@ -670,9 +670,10 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                 s.u16();                                        // flags de NiShadeProperty
                 const uint32_t kind = s.u32();                  // tipo
                 uint32_t flags = s.u32();
-                s.u32(); s.f32();                               // flags2, escala del mapa de entorno
+                s.u32();                                        // flags2
+                const float around = s.f32();                   // cuánto refleja el entorno
                 s.u32();                                        // modo de repetición de textura
-                if (!s.bad) sh.shaderFlags = flags, sh.shaderType = int(kind);
+                if (!s.bad) sh.shaderFlags = flags, sh.shaderType = int(kind), reflects = flags & 0x80 ? around : 0;
                 int32_t set = s.i32();
                 if (typeOf(set) == "BSShaderTextureSet") {
                     Reader ts = blockReader(set);
@@ -682,6 +683,11 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                         sh.relief = ts.sized();
                         sh.glow = ts.sized();
                         if (ts.bad) sh.glow.clear(), sh.relief.clear();
+                        else if (n > 5) {
+                            ts.sized();  // la de altura, que no se usa
+                            sh.mirror = ts.sized(), sh.mirrorMask = ts.sized();
+                            if (ts.bad) sh.mirror.clear(), sh.mirrorMask.clear();
+                        }
                     }
                 }
             } else if (t == "BSShaderNoLightingProperty") {
@@ -708,13 +714,25 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         // El mapa de brillo solo sirve con luz propia: sin ella no se carga
         if (!emits || sh.unlit) sh.glow.clear();
         if (!nifRelief || sh.unlit) sh.relief.clear();
-        for (std::string* path : {&sh.glow, &sh.relief}) {
+        if (!nifRelief || sh.unlit || !(reflects > 0) || sh.relief.empty()) sh.mirror.clear();
+        if (sh.mirror.empty()) sh.mirrorMask.clear();
+        else sh.mirrorScale = reflects;
+        for (std::string* path : {&sh.glow, &sh.relief, &sh.mirror, &sh.mirrorMask}) {
             if (path->empty()) continue;
             *path = BsaArchive::normalize(*path);
             if (path->rfind("data\\", 0) == 0) path->erase(0, 5);
             if (path->rfind("textures\\", 0) != 0) *path = "textures\\" + *path;
         }
         if (!isReliefPath(sh.relief)) sh.relief.clear();
+        // Los robots que el juego no hizo reflejar (centinelas, Mister Handy, torretas) se ven de plástico al lado de los que sí:
+        // el mismo cromado, donde su relieve dice que brillan
+        if (sh.mirror.empty() && !sh.relief.empty() && sh.shaderFlags >= 0 && (sh.shaderFlags & 1))
+            for (const char* robot : {"\\sentrybot", "\\snowsentrybot", "\\mrhandy", "\\misterhandy", "\\mistergutsy", "\\robobrain", "\\eyebot", "turret", "libertyprime", "protectron"})
+                if (sh.relief.find(robot) != std::string::npos && sh.relief.find("glass") == std::string::npos && sh.relief.find("brain_") == std::string::npos &&
+                    sh.relief.find("decal") == std::string::npos) {
+                    sh.mirror = "textures\\effects\\chrome_e.dds", sh.mirrorScale = 1;
+                    break;
+                }
         // Bit 0: brilla. Demasiado cerrado, en las gafas el brillo son puntos que chispean
         if (!sh.relief.empty() && sh.shaderFlags >= 0 && (sh.shaderFlags & 1) && gloss > 0) sh.gloss = std::min(std::max(gloss, 4.0f), 60.0f);
     };
