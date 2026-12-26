@@ -390,7 +390,7 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
     std::strcpy(ac.localizedActionName, "Back or close menu");
     xrCreateAction(set, &ac, &pb.backAction);
     std::strcpy(ac.actionName, "menu_pestana");
-    std::strcpy(ac.localizedActionName, "Switch tab");
+    std::strcpy(ac.localizedActionName, "Reload, or map in the Pip-Boy");
     xrCreateAction(set, &ac, &pb.tabAction);
     std::strcpy(ac.actionName, "menu_mas");
     std::strcpy(ac.localizedActionName, "Open Pip-Boy and more options");
@@ -405,8 +405,18 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
     std::strcpy(ac.actionName, "menu_mover");
     std::strcpy(ac.localizedActionName, "Move in menu");
     xrCreateAction(set, &ac, &pb.navAction);
+    std::strcpy(ac.actionName, "mapa_mover");
+    std::strcpy(ac.localizedActionName, "Pan map");
+    xrCreateAction(set, &ac, &pb.panAction);
+    ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+    std::strcpy(ac.actionName, "pestana_anterior");
+    std::strcpy(ac.localizedActionName, "Previous tab in menu");
+    xrCreateAction(set, &ac, &pb.prevAction);
+    std::strcpy(ac.actionName, "pestana_siguiente");
+    std::strcpy(ac.localizedActionName, "Next tab in menu");
+    xrCreateAction(set, &ac, &pb.nextAction);
 
-    // Y abre el Pip-Boy y B lo cierra (o vuelve atrás); sin menú, B es saltar (main.cpp). X cambia de pestaña (solo con el Pip-Boy abierto).
+    // Y abre el Pip-Boy y B lo cierra (o vuelve atrás); sin menú, B es saltar (main.cpp). X va al mapa (solo con el Pip-Boy abierto).
     XrPath grip, b, x, y;
     xrStringToPath(instance, "/user/hand/left/input/y/click", &y);
     bindings.push_back({pb.moreAction, y});
@@ -419,15 +429,18 @@ void pipboyCreateActions(PipBoy& pb, XrInstance instance, XrSession session, XrA
     bindings.push_back({pb.poseAction, grip});
     bindings.push_back({pb.backAction, b});
     bindings.push_back({pb.tabAction, x});
-    // Menús: stick derecho para moverse, A o el gatillo derecho para aceptar (main.cpp no los usa mientras
-    // pipboyCapturesInput)
-    XrPath stick, aClick, trigger;
+    // Menús (main.cpp no los usa mientras pipboyCapturesInput)
+    XrPath list, stick, aClick, trigger, leftTrigger;
+    xrStringToPath(instance, "/user/hand/left/input/thumbstick", &list);
     xrStringToPath(instance, "/user/hand/right/input/thumbstick", &stick);
+    xrStringToPath(instance, "/user/hand/left/input/trigger/value", &leftTrigger);
     xrStringToPath(instance, "/user/hand/right/input/a/click", &aClick);
     xrStringToPath(instance, "/user/hand/right/input/trigger/value", &trigger);
-    bindings.push_back({pb.navAction, stick});
+    bindings.push_back({pb.navAction, list});
+    bindings.push_back({pb.panAction, stick});
     bindings.push_back({pb.acceptAction, aClick});
-    bindings.push_back({pb.acceptAction, trigger});
+    bindings.push_back({pb.prevAction, leftTrigger});
+    bindings.push_back({pb.nextAction, trigger});
 
     XrActionSpaceCreateInfo si{XR_TYPE_ACTION_SPACE_CREATE_INFO};
     si.action = pb.poseAction;
@@ -489,6 +502,7 @@ void pipboyInitGl(PipBoy& pb) {
 
 void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTime, double now, const PipInfo& info) {
     static double lastNow = 0, fps = 0;
+    const float step = lastNow > 0 ? float(std::clamp(now - lastNow, 0.0, 0.1)) : 0.0f;
     if (lastNow > 0 && now > lastNow) fps = fps * 0.95 + (1.0 / (now - lastNow)) * 0.05;
     lastNow = now;
 
@@ -508,7 +522,7 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
     b = {XR_TYPE_ACTION_STATE_BOOLEAN};
     xrGetActionStateBoolean(session, &gi, &b);
     down = b.isActive && b.currentState;
-    if (down && !pb.tabLatched && cs && cs->menus().open()) cs->menus().input(f3::MenuInput::NextTab);
+    if (down && !pb.tabLatched && cs && cs->menus().open()) cs->menus().input(f3::MenuInput::Map);
     else if (down && !pb.tabLatched && pb.open) {
         pb.tab = (pb.tab + 1) % kTabCount;
         changed = true;
@@ -535,14 +549,26 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
         if (!(pb.requestOpen && pb.requestOpen())) cs->open(f3::GameMenu::kPipboy, 0, nullptr);
     }
     pb.moreLatched = down;
-    // Botón de menú: la pausa (o cerrarla)
+    // Botón de menú: la pausa (o cerrarla), al soltarlo; mantenido, el mapa
     gi.action = pb.pauseAction;
     b = {XR_TYPE_ACTION_STATE_BOOLEAN};
     xrGetActionStateBoolean(session, &gi, &b);
     down = b.isActive && b.currentState;
-    if (down && !pb.pauseLatched && cs) {
-        if (cs->menus().kind() == f3::CharacterMenus::kPause) cs->menus().input(f3::MenuInput::Back);
-        else cs->openPauseMenu();
+    if (cs && cs->menus().open()) {
+        if (down && !pb.pauseLatched) {
+            if (cs->menus().kind() == f3::CharacterMenus::kPause) cs->menus().input(f3::MenuInput::Back);
+            else cs->openPauseMenu();
+        }
+        pb.pauseSince = -1;
+    } else if (cs && down && !pb.pauseLatched) {
+        pb.pauseSince = now;
+    } else if (cs && down && pb.pauseSince >= 0 && now - pb.pauseSince >= kLightHold && cs->pipBoyAvailable()) {
+        pb.pauseSince = -1;
+        if (!(pb.requestOpen && pb.requestOpen())) cs->open(f3::GameMenu::kPipboy, 0, nullptr);
+        if (cs->menus().kind() == f3::CharacterMenus::kPipBoy) cs->menus().openMap();
+    } else if (cs && !down && pb.pauseSince >= 0) {
+        pb.pauseSince = -1;
+        cs->openPauseMenu();
     }
     pb.pauseLatched = down;
     // Menús del personaje: stick (con repetición al mantenerlo) y aceptar
@@ -551,6 +577,14 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
         gi.action = pb.navAction;
         xrGetActionStateVector2f(session, &gi, &v);
         float x = v.isActive ? v.currentState.x : 0, y = v.isActive ? v.currentState.y : 0;
+        v = {XR_TYPE_ACTION_STATE_VECTOR2F};
+        gi.action = pb.panAction;
+        xrGetActionStateVector2f(session, &gi, &v);
+        if (v.isActive && !pb.grabbing) {  // agarrando el panel, el derecho cambia su tamaño
+            const float px = v.currentState.x, py = v.currentState.y;
+            if (cs->menus().mapShown()) cs->menus().pan(px, py, step);
+            else if (std::max(std::fabs(px), std::fabs(py)) > std::max(std::fabs(x), std::fabs(y))) x = px, y = py;
+        }
         int dir = std::fabs(y) > 0.6f ? (y > 0 ? 1 : 2) : std::fabs(x) > 0.6f ? (x > 0 ? 3 : 4) : 0;
         int lastDir = std::fabs(pb.navLast[1]) > 0.6f ? (pb.navLast[1] > 0 ? 1 : 2)
                       : std::fabs(pb.navLast[0]) > 0.6f ? (pb.navLast[0] > 0 ? 3 : 4) : 0;
@@ -568,8 +602,18 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
         bool acc = ab.isActive && ab.currentState;
         if (acc && !pb.acceptLatched) cs->menus().input(f3::MenuInput::Accept);
         pb.acceptLatched = acc;
+        const auto tab = [&](XrAction action, bool& latched, f3::MenuInput in) {
+            XrActionStateBoolean t{XR_TYPE_ACTION_STATE_BOOLEAN};
+            gi.action = action;
+            xrGetActionStateBoolean(session, &gi, &t);
+            const bool on = t.isActive && t.currentState;
+            if (on && !latched && cs->menus().open()) cs->menus().input(in);
+            latched = on;
+        };
+        tab(pb.prevAction, pb.prevLatched, f3::MenuInput::PrevTab);
+        tab(pb.nextAction, pb.nextLatched, f3::MenuInput::NextTab);
     } else {
-        pb.acceptLatched = true;  // la pulsación que abrió el menú no cuenta
+        pb.acceptLatched = pb.prevLatched = pb.nextLatched = true;  // la pulsación que abrió el menú no cuenta
     }
 
     XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};

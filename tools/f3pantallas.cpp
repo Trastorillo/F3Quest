@@ -600,6 +600,47 @@ int pantallasCommand(int argc, char** argv) {
         if (s.buttonA == "Travel") break;
         go(I::Down);
     }
+    {
+        // Los botones de las gafas: X al mapa y al local, los gatillos cambian de pestaña y el stick derecho lo arrastra
+        go(I::PrevTab);
+        check("el gatillo izquierdo, la pestaña de antes", m.pipState().tab == PipState::kItems);
+        go(I::NextTab), go(I::NextTab), go(I::NextTab), go(I::NextTab);
+        check("el derecho da la vuelta", m.pipState().tab == PipState::kData);
+        go(I::PrevTab);
+        go(I::Map);
+        check("X, al mapa del mundo", m.pipState().tab == PipState::kData && m.pipState().sub == PipState::kWorldMap && m.mapShown());
+        go(I::Map);
+        check("y otra vez, al local", m.pipState().sub == PipState::kLocalMap);
+        const PipState l0 = m.pipState();
+        m.pan(1, 0, 0.1f);
+        check("el local se arrastra", m.pipState().atU > l0.atU + 0.01f);
+        go(I::Map);
+        const PipState w0 = m.pipState();
+        for (int i = 0; i < 5; ++i) m.pan(0, 1, 0.05f);
+        const PipState w1 = m.pipState();
+        check("y el del mundo, hacia el norte", w1.atV < w0.atV - 0.005f && std::fabs(w1.atU - w0.atU) < 0.001f);
+        go(I::Alt);
+        check("ampliar no lo mueve", std::fabs(m.pipState().atV - w1.atV) < 0.001f && m.pipState().zoom != w1.zoom);
+        go(I::Alt), go(I::Alt);
+        go(I::Back);
+        check("B vuelve a la lista", m.open() && std::fabs(m.pipState().atV - w0.atV) < 0.001f);
+        // Hasta un sitio conocido, arrastrando: queda elegido, y A pide confirmar el viaje
+        PipDot goal;
+        for (const PipDot& q : m.pipState().dots) if (q.kind == PipDot::kPlace) goal = q;
+        for (int i = 0; i < 2000; ++i) {
+            const PipState s = m.pipState();
+            const float du = goal.u - s.atU, dv = goal.v - s.atV, n = std::hypot(du, dv);
+            if (n < 0.004f) break;
+            m.pan(du / n, -dv / n, std::min(0.02f, n * 0.5f));
+        }
+        const PipState s = m.pipState();
+        shot("mapa_arrastrado");
+        check("sobre un sitio conocido, A viaja", s.buttonA == "Travel" && s.highlight == goal.name);
+        go(I::Accept);
+        check("y pide confirmarlo", m.open() && m.pipState().buttonA == "Sure? Travel");
+        go(I::Back);
+        check("B dice que no", m.open());
+    }
     float a[3], b[3], yaw;
     world.playerOnMap(a, yaw);
     go(I::Down, 12);

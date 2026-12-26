@@ -67,7 +67,7 @@ void CharacterMenus::openPipBoy() {
     sel_ = 0;
     reading_ = false;
     travel_ = 0;
-    cursor_ = keyring_ = false;
+    cursor_ = free_ = snap_ = keyring_ = false;
     limb_ = -1;
     scroll_ = 0;
     local_.reset();
@@ -168,6 +168,16 @@ void CharacterMenus::input(MenuInput in) {
     build(s, &rows);
     const Row* row = sel_ >= 0 && sel_ < int(rows.size()) ? &rows[size_t(sel_)] : nullptr;
     touch();
+    if (in == MenuInput::Map && kind_ == kPipBoy) {
+        const bool there = mapShown() && subtab_[2] == kSubMap;
+        const int zoom = zoom_;
+        openMap();
+        if (there) subtab_[2] = kSubLocal;
+        zoom_ = zoom;
+        return;
+    }
+    if (in == MenuInput::Map) in = MenuInput::NextTab;  // en los demás, al otro lado
+    if (item_ && (in == MenuInput::NextTab || in == MenuInput::PrevTab)) item_ = 0, sel_ = itemSel_;
     if (kind_ == kPipBoy && !item_ && inputPipBoy(in, row)) return;
     if (in == MenuInput::Up) { if (sel_ > 0) --sel_; return; }
     if (in == MenuInput::Down) { if (sel_ + 1 < int(rows.size())) ++sel_; return; }
@@ -228,7 +238,7 @@ void CharacterMenus::input(MenuInput in) {
     }
 
     if (kind_ == kContainer) {
-        if (in == MenuInput::Left || in == MenuInput::Right || in == MenuInput::NextTab) {
+        if (in == MenuInput::Left || in == MenuInput::Right || in == MenuInput::NextTab || in == MenuInput::PrevTab) {
             side_ = 1 - side_;
             sel_ = 0;
         } else if (in == MenuInput::Accept && row && row->kind == kRowItem) {
@@ -366,7 +376,7 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
     const char* const* names = tab_ == 0 ? kStatSub : tab_ == 1 ? kItemSub : kDataSub;
     for (int i = 0; i < kSubCount[tab_]; ++i) s.subtabs.push_back(names[i]);
     s.subtab = sub;
-    s.footer = tab_ == 1 ? "A: USE  Y: MORE  X: TAB" : "X: TAB  STICK: MOVE  A: USE";
+    s.footer = tab_ == 1 ? "A: USE  Y: MORE  TRIGGERS: TAB" : "TRIGGERS: TAB  X: MAP  A: USE";
     if (buildPages(s, rows)) return;
 
     if (tab_ == 0 && sub == kSubGeneral) {
@@ -392,7 +402,7 @@ void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {
                 info((a - av::PerceptionCondition == limb_ ? "> " : "") + db.name(a), fmt("%.0f", p.get(a)));
         }
         s.footer = limb_ >= 0 ? "STICK: LIMB  A: HEAL  B: BACK"
-                   : sel_ == 1 ? "A: RADAWAY   Y: RAD-X" : sel_ == 0 ? "A: STIMPAK   Y: HEAL A LIMB" : "X: TAB";
+                   : sel_ == 1 ? "A: RADAWAY   Y: RAD-X" : sel_ == 0 ? "A: STIMPAK   Y: HEAL A LIMB" : "TRIGGERS: TAB   X: MAP";
         return;
     }
     if (tab_ == 0 && sub == kSubSpecial) {

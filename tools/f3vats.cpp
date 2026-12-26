@@ -43,10 +43,12 @@ int vatsCommand(int argc, char** argv) {
     int travel = 0;
     std::string who, weapon = "Weap10mmPistol", err, cut;
     float away = 300, health = 0;
+    bool aiming = false;  // disparar la cola en el modo de apuntar con el arma
     int bullet = 0;
     for (int i = 5; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--arma" && i + 1 < argc) weapon = argv[++i];
+        if (a == "--apuntar") aiming = true;
+        else if (a == "--arma" && i + 1 < argc) weapon = argv[++i];
         else if (a == "--lejos" && i + 1 < argc) away = float(std::atof(argv[++i]));
         else if (a == "--bala" && i + 1 < argc) bullet = std::atoi(argv[++i]);
         else if (a == "--corte" && i + 1 < argc) cut = argv[++i];
@@ -112,6 +114,21 @@ int vatsCommand(int argc, char** argv) {
     w.playerInput(in), w.tick(0.014f);
     frame([](PlayerCombatInput& i) { i.vats = true; });
     check(w.vatsMode() == 1 && w.timeScale() == 0, "el gatillo izquierdo entra y para el mundo");
+    if (w.vatsMode() != 1) return 1;
+    // El modo de apuntar con el arma: B quita el último disparo, y sin ninguno sale
+    w.vatsClassic = false;
+    for (size_t i = 0; i < 12 && !w.vatsCanAdd(); ++i) frame([](PlayerCombatInput& p) { p.stick[1] = 1; });
+    frame([](PlayerCombatInput& p) { p.trigger = 1; });
+    const size_t one = w.vatsShots().size();
+    frame([](PlayerCombatInput& p) { p.back = true; });
+    check(one == 1 && w.vatsMode() == 1 && w.vatsShots().empty(), "apuntando con el arma, B quita el último disparo");
+    frame([](PlayerCombatInput& p) { p.accept = true; });
+    check(w.vatsMode() == 1, "y A sin cola no hace nada");
+    frame([](PlayerCombatInput& p) { p.back = true; });
+    check(w.vatsMode() == 0, "y B otra vez, sale");
+    w.vatsClassic = true;
+    sounds.clear();
+    frame([](PlayerCombatInput& i) { i.vats = true; });
     if (w.vatsMode() != 1) return 1;
     const auto& ts = w.vatsTargets();
     for (size_t i = 0; i < ts.size() && ts[size_t(w.vatsTargetIndex())].ref != first; ++i) frame([](PlayerCombatInput& p) { p.stick[0] = 1; });
@@ -301,7 +318,9 @@ int vatsCommand(int argc, char** argv) {
     // --- Disparar y salir
     if (w.vatsShots().empty()) frame([](PlayerCombatInput& p) { p.trigger = 1; });
     const size_t queued = w.vatsShots().size();
+    w.vatsClassic = !aiming;
     frame([](PlayerCombatInput& p) { p.accept = true; });
+    w.vatsClassic = true;
     check(w.vatsMode() == 2 && queued > 0, "A dispara la cola");
     int frames = 0;
     if (bullet && !cut.empty()) {

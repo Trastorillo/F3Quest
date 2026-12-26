@@ -201,7 +201,7 @@ bool CharacterMenus::inputPlayer(MenuInput in, const Row* row) {
             return true;
         }
         case kBarter:
-            if (left || right || in == MenuInput::NextTab) side_ = 1 - side_, sel_ = 0;
+            if (left || right || in == MenuInput::NextTab || in == MenuInput::PrevTab) side_ = 1 - side_, sel_ = 0;
             else if (ok && row) cs_.trade(container_, row->id, side_ == 0);
             else if (in == MenuInput::Back) {
                 cs_.closeMenu();
@@ -418,6 +418,15 @@ void CharacterMenus::selectRow(int kind) {
 // El stick mueve el mapa bajo el recuadro del centro; A pone ahí el marcador (o lo trae), Y lo quita y B lo deja como
 // estaba. false: la pulsación sigue su curso normal
 bool CharacterMenus::inputCursor(MenuInput in) {
+    if (free_) {
+        if (in == MenuInput::Alt) return false;  // ampliar, sin moverse de ahí
+        const bool here = in == MenuInput::Accept && !snap_;
+        if (!here) {  // la lista sigue por lo último elegido; A, sobre un sitio, es lo de ese sitio
+            cursor_ = free_ = snap_ = false;
+            return in == MenuInput::Back;
+        }
+        free_ = false;
+    }
     WorldServices* w = world();
     const bool big = subtab_[2] == kSubMap;
     float old[3];
@@ -445,6 +454,44 @@ bool CharacterMenus::inputCursor(MenuInput in) {
     }
     curX_ = std::clamp(curX_, mapLo_[0], mapHi_[0]), curY_ = std::clamp(curY_, mapLo_[1], mapHi_[1]);
     return true;
+}
+
+// El mapa bajo el centro del recuadro. Al pasar sobre un sitio conocido (o un amigo), queda elegido
+void CharacterMenus::pan(float x, float y, float dt) {
+    if (!mapShown() || reading_ || std::hypot(x, y) < 0.3f || dt <= 0) return;
+    MenuScreen s;
+    std::vector<Row> rows;
+    build(s, &rows);
+    if (s.map.empty()) return;
+    if (!cursor_) {
+        const MapDot* at = &s.map[0];
+        for (const MapDot& d : s.map)
+            if (d.row == sel_) at = &d;
+        curX_ = at->x, curY_ = at->y;
+        cursor_ = free_ = true;
+    }
+    travel_ = 0;
+    const bool big = subtab_[2] == kSubMap;
+    static const float kStep[3] = {2, 1, 0.5f};
+    // Se cruza lo que se ve en segundo y medio, con cualquier ampliación
+    const float w = mapHi_[0] - mapLo_[0], h = mapHi_[1] - mapLo_[1];
+    if (w <= 0 || h <= 0 || w > 1e8f) return;  // aún no se ha pintado
+    const float speed = 0.28f * std::max(w, h) * kStep[zoom_] * dt;
+    curX_ = std::clamp(curX_ + x * speed, mapLo_[0], mapHi_[0]), curY_ = std::clamp(curY_ + y * speed, mapLo_[1], mapHi_[1]);
+    if (free_) {
+        snap_ = false;
+        float best = 0.012f * kStep[zoom_];
+        if (big)
+            for (const MapDot& d : s.map) {
+                if (d.row < 0 || d.row >= int(rows.size())) continue;
+                const Row& r = rows[size_t(d.row)];
+                if (!(r.kind == kRowPlace && r.index) && r.kind != kRowFriend) continue;
+                if (const float far = std::hypot((d.x - curX_) / w, (d.y - curY_) / h); far < best) best = far, sel_ = d.row, snap_ = true;
+            }
+    }
+    if ((panWait_ -= dt) > 0) return;  // repintar la página cuesta: veinte veces por segundo sobran
+    panWait_ = 0.05f;
+    touch();
 }
 
 // De vuelta a la lista, en la partida que se iba a borrar (o en la que ha quedado en su sitio)
@@ -1013,7 +1060,7 @@ void CharacterMenus::buildMap(MenuScreen& s, std::vector<Row>* rows) const {
     }
     if (s.lines.empty()) s.lines.push_back({"(NO MAP)", "", false});
     s.footer = cursor_ ? "STICK: MOVE  A: PLACE  B: BACK"
-               : travel_ ? "A: CONFIRM TRAVEL   B: NO" : "A: TRAVEL  Y: ZOOM  B: EXIT";
+               : travel_ ? "A: CONFIRM TRAVEL   B: NO" : "A: TRAVEL  Y: ZOOM  RIGHT STICK: PAN";
 }
 
 void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
@@ -1059,7 +1106,7 @@ void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
         if (m.light <= 0) continue;
         add(m, kRowInfo);
     }
-    s.footer = cursor_ ? "STICK: MOVE  A: PLACE  B: BACK" : "A: MARK   Y: ZOOM   B: EXIT";
+    s.footer = cursor_ ? "STICK: MOVE  A: PLACE  B: BACK" : "A: MARK  Y: ZOOM  RIGHT STICK: PAN";
 }
 
 }  // namespace f3

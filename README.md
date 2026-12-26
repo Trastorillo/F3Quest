@@ -58,17 +58,18 @@ los mandos Touch, salvo B e Y, que están cambiados (saltar con la mano derecha 
 
 | Mando Touch | Fallout 3 en consola | En F3Quest |
 |---|---|---|
-| Stick izquierdo | Moverse: a medias anda, a tope corre | Andar hacia donde miras, o correr si está encendido (stick derecho pulsado), más o menos deprisa según lo que se empuje. Con un mensaje de la partida delante, arriba y abajo eligen (también el derecho) |
+| Stick izquierdo | Moverse: a medias anda, a tope corre | Andar hacia donde miras, o correr si está encendido (stick derecho pulsado), más o menos deprisa según lo que se empuje. Con un mensaje de la partida o un menú delante, arriba y abajo eligen, y en el Pip-Boy a los lados cambia de página |
 | Stick izquierdo pulsado | Agacharse (sigilo) | Agacharse y levantarse: la vista baja y se anda más despacio. Agacharse de verdad también agacha el cuerpo |
-| Stick derecho | Cámara | Girar (suave o por saltos de 45°, según el ajuste del lanzador) |
+| Stick derecho | Cámara | Girar (suave o por saltos de 45°, según el ajuste del lanzador). En los mapas del Pip-Boy, los arrastra: sobre un sitio conocido, A viaja; en otro punto, pone el marcador |
 | Stick derecho pulsado | Cambiar de cámara | Encender y apagar correr, con una vibración corta; se queda como está hasta volver a pulsarlo (al empezar o cargar partida, andando). También agachado; con demasiado peso no se corre |
 | Los dos sticks pulsados 3 s | — | Encender y apagar el puntero láser de depuración (solo en el exterior); ni agacha ni cambia correr |
 | A | Activar | Abrir y cruzar puertas. Con un mensaje o un menú de la partida delante: aceptar la opción marcada |
-| B | Pip-Boy | Saltar. Con un menú delante: volver o cerrarlo |
-| X | Recargar | Con el Pip-Boy abierto, cambiar de pestaña |
+| B | Pip-Boy | Saltar; sentado, levantarse (también con el stick izquierdo). Con un menú delante: volver o cerrarlo |
+| X | Recargar | Recargar. Con el Pip-Boy abierto, ir al mapa del mundo; otra vez, al local |
+| Botón de menú (izquierdo) | Pausa | Pausa; mantenido, el mapa del mundo |
 | Y | Saltar | Abrir el Pip-Boy; mantenido, su luz. Con un menú delante: más opciones |
-| Gatillo derecho | Disparar | Disparar o golpear con lo que lleva la mano derecha. Sin arma, apretado mientras se lanza la mano, un puñetazo; con un toque, habla, coge y abre, como A (hablar, si no hay pelea). Con un arma, solo habla con quien se tiene delante si no hay pelea: lo demás se activa con A. Con el puntero de depuración encendido solo marca: escribe el objeto señalado en el registro (`MARCA n:`), sin disparar ni activar |
-| Gatillo izquierdo | Apuntar | V.A.T.S. Sin arma, apretado mientras se lanza la mano, un puñetazo; V.A.T.S., con un toque |
+| Gatillo derecho | Disparar | Disparar o golpear con lo que lleva la mano derecha. Sin arma, apretado mientras se lanza la mano, un puñetazo; con un toque, habla, coge y abre, como A (hablar, si no hay pelea). Con un arma, solo habla con quien se tiene delante si no hay pelea: lo demás se activa con A. Con el puntero de depuración encendido solo marca: escribe el objeto señalado en el registro (`MARCA n:`), sin disparar ni activar. En el Pip-Boy y los menús, la pestaña siguiente |
+| Gatillo izquierdo | Apuntar | V.A.T.S. (dentro, el derecho añade un disparo, A o el izquierdo ejecutan, y B quita el último o sale). Sin arma, apretado mientras se lanza la mano, un puñetazo; V.A.T.S., con un toque. En el Pip-Boy y los menús, la pestaña anterior |
 | Agarre derecho | Agarrar (Z en el PC) | Coge lo que toca la mano o lo que se mira de cerca (juguetes, botes...); al abrir la mano se suelta o se lanza. También arrastra a los muertos. En la cadera o por encima del hombro guarda el arma que lleva la mano, o saca la que hay ahí |
 | Agarre izquierdo | Granada | Coge lo que toca la mano, como el derecho. En el pecho saca un estimulante: se clava en el otro antebrazo o volviendo al pecho. En el cañón de un arma larga, la sujeta con las dos manos |
 

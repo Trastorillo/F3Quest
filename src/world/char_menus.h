@@ -21,7 +21,8 @@ struct PipLocal;
 struct LoadPlayer;
 
 // Alt: qué más se puede hacer con lo que está elegido (reparar o soltar un objeto)
-enum class MenuInput { Up, Down, Left, Right, Accept, Back, NextTab, PrevTab, Alt };
+enum class MenuInput { Up, Down, Left, Right, Accept, Back, NextTab, PrevTab, Alt,
+                       Map };  // al mapa del mundo; ya en él, al local
 
 struct MenuLine {
     std::string text;    // izquierda
@@ -103,6 +104,9 @@ public:
     bool floats() const { return kind_ == kDeath || kind_ == kPause || kind_ == kChoice; }
 
     void input(MenuInput in);
+    // Hay un mapa a la vista, y se arrastra con el stick (x, y de -1 a 1; dt en segundos)
+    bool mapShown() const { return kind_ == kPipBoy && !item_ && tab_ == 2 && (subtab_[2] == kSubLocal || subtab_[2] == kSubMap); }
+    void pan(float x, float y, float dt);
     void tick(float dt);  // lo que se mueve solo: la onda de la radio, y la holocinta que acaba
     MenuScreen screen() const;
     // El Pip-Boy como lo pintan los menús del juego (pipboy_view.h); src/world/pipboy_state.cpp
@@ -213,6 +217,9 @@ private:
     int zoom_ = 1;
     // Poniendo el marcador: el punto del mapa que está en el centro, y hasta dónde llega el mapa que se enseña
     bool cursor_ = false;
+    // Con el mapa arrastrado: lo de siempre sigue a mano, y lo que cae en el centro queda elegido (snap_)
+    bool free_ = false, snap_ = false;
+    float panWait_ = 0;
     // Curando una parte del cuerpo (0 cabeza, 1 torso, 2 y 3 brazos, 4 y 5 piernas); -1: no
     int limb_ = -1;
     bool contacts_ = false;

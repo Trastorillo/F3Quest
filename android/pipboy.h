@@ -35,12 +35,14 @@ struct PipBoy {
     // Y mantenido, como en el original: enciende o apaga la luz
     std::function<void()> toggleLight;
     double moreSince = -1;  // desde cuándo está pulsado, sin menú (-1: no lo está, o ya ha hecho lo suyo)
-    // Mandos para moverse por los menús: stick derecho (arriba/abajo elige, izquierda/derecha cambia), A o
-    // gatillo derecho aceptan, X cambia de pestaña, B atrás/cierra
-    XrAction navAction = XR_NULL_HANDLE, acceptAction = XR_NULL_HANDLE;
+    // Mandos para moverse por los menús: stick izquierdo (arriba/abajo elige, izquierda/derecha cambia), A acepta, los
+    // gatillos cambian de pestaña, X va al mapa y B vuelve o cierra. El derecho arrastra el mapa; sin mapa, como el otro
+    XrAction navAction = XR_NULL_HANDLE, panAction = XR_NULL_HANDLE, prevAction = XR_NULL_HANDLE, nextAction = XR_NULL_HANDLE,
+             acceptAction = XR_NULL_HANDLE;
     float navLast[2] = {0, 0};
     double navRepeat = 0;
-    bool acceptLatched = false;
+    bool acceptLatched = false, prevLatched = false, nextLatched = false;
+    double pauseSince = -1;  // el botón de menú, como moreSince
     uint32_t drawnRevision = 0;
     // Páginas del Pip-Boy pintadas con los menús del juego (src/world/pipboy_view.h), en otro hilo. Si la copia del
     // jugador no los trae, se queda el panel de texto.
@@ -70,7 +72,7 @@ struct PipBoy {
              // backAction es B (vuelve o cierra); moreAction, Y: abre el Pip-Boy o, con un menú delante, qué más se
              // puede hacer con lo elegido
              moreAction = XR_NULL_HANDLE,
-             pauseAction = XR_NULL_HANDLE; // botón de menú izquierdo: pausa (seguir, guardar, cargar)
+             pauseAction = XR_NULL_HANDLE; // botón de menú izquierdo: pausa (seguir, guardar, cargar); mantenido, el mapa
     XrSpace handSpace = XR_NULL_HANDLE;
     bool handValid = false;
     float hand[16];  // mano izquierda (agarre) -> espacio de la escena (STAGE), en columnas

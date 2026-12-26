@@ -292,6 +292,9 @@ void CombatWorld::vatsInput(const PlayerCombatInput& in) {
             pointedT_ = bt, pointedP_ = bp;
         }
         if (trig && !vatsTrigWas_) vatsAddShot();
+        // Como en el otro modo: A ejecuta lo que hay en la cola, y B quita el último disparo o sale
+        if (in.accept && !acceptWas_ && !vatsShots_.empty()) vatsExecute();
+        else if (in.back && !backWas_) vatsUndo();
     }
     vatsTrigWas_ = trig;
     stickWas_[0] = in.stick[0], stickWas_[1] = in.stick[1];

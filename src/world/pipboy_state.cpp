@@ -258,7 +258,7 @@ PipState CharacterMenus::pipState() const {
         for (const MapDot& d : scr.map) {
             PipDot q;
             uv(d, q.u, q.v);
-            q.selected = d.row == sel_ && !cursor_;
+            q.selected = d.row == sel_ && (!cursor_ || snap_);
             q.light = d.light;
             if (q.selected) {
                 o.atU = std::clamp(q.u, 0.0f, 1.0f), o.atV = std::clamp(q.v, 0.0f, 1.0f);
@@ -281,8 +281,8 @@ PipState CharacterMenus::pipState() const {
             float best = (big ? 0.012f : 0.03f) / o.zoom;
             for (const PipDot& q : o.dots)
                 if (const float d = std::hypot(q.u - o.atU, q.v - o.atV); d < best) best = d, o.highlight = q.name;
-            o.buttonA = marked ? "Move Here" : "Place Here";
-            if (marked) o.buttonY = "Remove Marker";
+            o.buttonA = snap_ ? "Travel" : marked ? "Move Here" : "Place Here";
+            if (marked && !free_) o.buttonY = "Remove Marker";
         } else if (big && row && row->kind == kRowPlace) {
             if (row->index) o.buttonA = travel_ ? "Sure? Travel" : "Travel";
         } else if (big && row && row->kind == kRowFriend && cs_.saves.travelTo) {

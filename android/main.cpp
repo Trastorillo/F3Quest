@@ -408,6 +408,7 @@ struct App {
     f3::StickClicks clicks;
     XrAction vatsAction = XR_NULL_HANDLE;    // V.A.T.S.: gatillo izquierdo
     bool vatsHeld = false;
+    bool fireSpent = false, vatsSpent = false;  // apretados desde un menú
     float rightStick[2] = {0, 0}, leftStick[2] = {0, 0};
     XrAction moveAction = XR_NULL_HANDLE, turnAction = XR_NULL_HANDLE, useAction = XR_NULL_HANDLE,
              hapticAction = XR_NULL_HANDLE;
@@ -2518,7 +2519,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     if (mv.isActive && std::fabs(mv.currentState.y) > std::fabs(app.gameInput.stickY)) app.gameInput.stickY = mv.currentState.y;
     if (tv.isActive && std::fabs(tv.currentState.y) > std::fabs(app.gameInput.stickY)) app.gameInput.stickY = tv.currentState.y;
     app.fireHeld = trigger && !app.triggerMarks;
-    // X recarga (con el Pip-Boy cerrado; abierto, X cambia de pestaña)
+    // X recarga (con el Pip-Boy cerrado; abierto, X va al mapa)
     {
         XrActionStateBoolean x{XR_TYPE_ACTION_STATE_BOOLEAN};
         gi.action = app.pip.tabAction;
@@ -4131,6 +4132,11 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     ci.triggerBlocked = app.triggerUses && (app.aimedDoor >= 0 || app.aimedUsable != 0 || app.aimedOrigami);
     ci.reload = app.reloadHeld && !menus;
     ci.vats = app.vatsHeld && !menus;
+    // El gatillo que ha cambiado de pestaña no dispara ni entra en V.A.T.S. al cerrar el menú: hay que soltarlo
+    app.fireSpent = app.fireHeld && (menus || app.fireSpent);
+    app.vatsSpent = app.vatsHeld && (menus || app.vatsSpent);
+    if (app.fireSpent) ci.trigger = 0;
+    if (app.vatsSpent) ci.vats = false;
     ci.menus = menus || app.title.active() || app.loading.active() || app.video.active();
     if (!ci.menus) {
         std::memcpy(ci.leftStick, app.leftStick, sizeof ci.leftStick);
