@@ -43,6 +43,7 @@
 #include "world/actor.h"
 #include "world/door_anim.h"
 #include "world/exterior.h"
+#include "world/spot.h"
 #include "world/weather.h"
 
 using namespace f3;
@@ -84,6 +85,10 @@ void mergeScene(CellScene& dst, CellScene&& src) {
     dst.fxTexture.resize(dst.models.size());
     for (size_t i = 0; i < src.modelRig.size(); ++i) dst.modelRig.push_back(-1);  // la vista previa no anima
     for (auto& l : src.lights) dst.lights.push_back(l);
+    for (SpotLight s : src.spots) {
+        if (s.source >= 0) s.source += int(dst.placements.size());
+        dst.spots.push_back(s);
+    }
     for (Placement p : src.placements) {
         p.model += modelBase;
         for (int i = 0; i < p.lightCount; ++i) p.lights[i] += lightBase;
@@ -1664,6 +1669,12 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                     if (!gd.exists(p)) missing[p]++;
                 for (auto& [k, n] : c.scene.diagnostics) diag[k.substr(0, k.find(':'))] += n;
                 if (cmd == "extrender") {
+                    if (std::getenv("F3_FOCOS")) {
+                        exteriorSpots(esm, c.scene, c.collision, [&](float px, float py) { return c.hasLand ? c.terrain.heightAt(px, py) : -1e9f; });
+                        for (const SpotLight& s : c.scene.spots)
+                            std::printf("foco %s (%.0f %.0f %.0f) hacia %.2f %.2f %.2f, radio %.0f, llega a %.0f, abierto %.0f, color %.2f %.2f %.2f%s\n", c.scene.modelKeys[size_t(c.scene.placements[size_t(s.source)].model)].c_str(), s.pos[0], s.pos[1], s.pos[2],
+                                        s.dir[0], s.dir[1], s.dir[2], s.radius, s.end, std::acos(std::clamp(s.cosOut, -1.0f, 1.0f)) * 57.3f, s.tint[0], s.tint[1], s.tint[2], s.ground ? ", terreno" : "");
+                    }
                     for (WaterSurface& s : c.water)
                         if (s.placement < 0 || !c.scene.placements[size_t(s.placement)].hidden) water.surfaces.push_back(std::move(s));
                     if (firstScene) { all = std::move(c.scene); firstScene = false; }
@@ -1762,6 +1773,8 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             SceneFx fx;
             FxFrame fxFrame;
             double fxMax = 0;
+            RegionLight glow;
+            exteriorSpotsAt(all, h, [&](uint32_t r, float c[3]) { glow.color(esm, r, h, c); });
             const double fxMs = simulateFx(all, cam, 12, &esm, h, fx, fxFrame, &fxMax);
             std::printf("efectos: %d partículas a la vista en %d sistemas y %zu lotes (%zu triángulos), %d vivas; CPU %.3f ms, máx. %.3f\n",
                         fxFrame.particles, fxFrame.systems, fxFrame.batches.size(), fxFrame.vertices.size() / 2, fx.alive(), fxMs, fxMax);

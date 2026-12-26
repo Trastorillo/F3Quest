@@ -91,6 +91,10 @@ struct SpotLight {
     float end = 1e9f;                 // hasta dónde llega siguiendo su eje
     int source = -1;                  // colocación de la que sale: si está escondida, no alumbra
     int pulse = -1;                   // luz de la escena con la que parpadea
+    // Fuera se encienden de noche (exteriorSpots): colorG es tint por lo que da su región a esa hora
+    bool outside = false, ground = false;  // ground: llega al terreno
+    uint32_t region = 0;                   // 0: solo según la hora
+    float tint[3] = {0, 0, 0}, noon = 0, peak = 1;   // lo que da la región a mediodía (apagado) y a medianoche
 };
 
 // Puerta. Con destino (XTEL) lleva a otra celda; sin destino se abre y se cierra en el sitio.

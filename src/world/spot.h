@@ -3,6 +3,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 #include "world/cell.h"
@@ -53,5 +54,11 @@ SpotLight pipBoySpot(const PointLight& base, const float pos[3], const float dir
 // su abertura y su color, hasta el suelo. Los que salen juntos de la misma lámpara hacen uno. Los que dejan entrar la luz de
 // fuera no llevan: su color cambia con la hora.
 void sceneSpots(CellScene& scene, const CollisionWorld& cw);
+
+// Fuera: los haces que el juego enciende al anochecer (los de Megatón, casi todos), los resplandores que pone detrás de los
+// letreros, las ventanas con luz y los letreros que no tienen lámpara. heightAt: el terreno de la celda.
+void exteriorSpots(const EsmFile& esm, CellScene& scene, const CollisionWorld& cw, const std::function<float(float, float)>& heightAt);
+// Los pone como a esta hora. region: como SceneFx::RegionColor
+void exteriorSpotsAt(CellScene& scene, float hour, const std::function<void(uint32_t, float[3])>& region);
 
 }  // namespace f3

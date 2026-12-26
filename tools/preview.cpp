@@ -92,6 +92,14 @@ void setPreviewGlow(bool on) { gGlow = on; }
 void setPreviewOldHair(bool on) { gOldHair = on; }
 void setPreviewFx(const PreviewFx* fx) { gFx = fx; }
 
+// Los focos de fuera, como withLamp en las gafas (android/spot_gl.h): se suman en gamma a una luz que ya va en lineal
+static void skySpots(const SpotLight* const* spots, int count, const float world[3], const float n[3], float lit[3]) {
+    float more[3] = {0, 0, 0};
+    for (int i = 0; i < count; ++i) addSpot(*spots[i], world, n, 1, more);
+    if (more[0] + more[1] + more[2] <= 0) return;
+    for (int k = 0; k < 3; ++k) lit[k] = std::max(lit[k], std::pow(std::min(std::pow(std::max(lit[k], 0.0f), 1 / 2.2f) + more[k], 1.6f), 2.2f));
+}
+
 double simulateFx(const CellScene& scene, const PreviewCamera& cam, double seconds, const EsmFile* esm, float hour, SceneFx& fx,
                   FxFrame& frame, double* maxMs) {
     FxView v;
@@ -196,6 +204,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 skyColorAt(*gSky, d, &color[(size_t(y) * W + x) * 4]);
             }
     std::vector<float> depth(size_t(W) * H, 1e30f);
+    std::vector<uint8_t> perPoint(depth.size(), 0);  // cuántos focos se calculan en cada punto
 
     // Agua: entre lo opaco y lo transparente, como en las gafas. Cada píxel corta su rayo con el triángulo.
     auto drawWater = [&] {
@@ -271,11 +280,22 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
         }
     };
     const std::vector<const SpotLight*> spotList = spotsOn(scene);
+    struct Report {
+        const std::vector<uint8_t>& n;
+        size_t lamps;
+        ~Report() {
+            if (!lamps) return;
+            size_t any = 0, sum = 0, many = 0;
+            for (uint8_t c : n) any += c > 0, sum += c, many += c > 4;
+            std::printf("focos encendidos: %zu; el %.0f %% de los puntos calcula alguno (%.2f de media por punto; con más de 4, el %.0f %%)\n", lamps, 100.0 * double(any) / double(n.size()), double(sum) / double(n.size()), 100.0 * double(many) / double(n.size()));
+        }
+    } report{perPoint, spotList.size()};
     for (int pass = 0; pass < kPasses; ++pass) {
         if (pass == kBlend && gSky && gWater) drawWater();
         auto drawShape = [&](const Placement& pl, const NifShape& s, const float* m, int ti, const FxShapeState* st) {
             const SpotLight* spots[kSpotsPerObject];
-            const int spotCount = spotsNear(spotList, pl.center, pl.radius, spots);
+            const bool ground = gSky && pl.radius > 2000;  // el terreno, que en las gafas va por cuadrantes: aquí, por triángulos
+            int spotCount = ground ? 0 : spotsNear(spotList, pl.center, pl.radius, spots);
             {
                 const bool fxSurface = s.unlit && s.alphaBlend;  // haz, brillo o partícula
                 const float shapeAlpha = st ? st->alpha : s.materialAlpha;
@@ -333,6 +353,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
 
                 for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
                     V tri[3] = {cv[s.indices[t]], cv[s.indices[t + 1]], cv[s.indices[t + 2]]};
+                    if (ground) spotCount = spotsNear(spotList, tri[0].w, 200, spots);
                     // Recorte contra el plano cercano
                     V poly[4];
                     int np = 0;
@@ -404,6 +425,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                 } else {
                                     float emis[3];
                                     std::memcpy(emis, st && st->colored ? st->color : s.emissive, sizeof(emis));
+                                    if (gSky && !(st && st->colored)) for (float& e : emis) e = brightEmissive(e);
                                     if (G) {  // como en los shaders: en gamma dentro (suma de luces) y en lineal fuera
                                         const float u = lerp(&V::u), v = lerp(&V::v);
                                         int gx = int(std::floor(u * G->w)) % G->w; if (gx < 0) gx += G->w;
@@ -438,16 +460,23 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                             ShineSum sun;
                                             sun.add(rp.n, gSky->sunDir, gSky->sunlightG, 1);
                                             sun.shine(rp, eye, s.gloss, shine);
+                                            skySpots(spots, spotCount, wp, rp.bump, l);
                                             for (int k = 0; k < 3; ++k) l[k] += em[k];
                                         } else {
                                             reliefLight(scene, pl, wp, rp, eye, s.gloss, em, l, shine, cam.exposure, spots, spotCount);
                                         }
                                         for (int k = 0; k < 3; ++k) c[k] = addShine(c[k] * l[k], shine[k]);
                                     } else if (gSky) {
+                                        float l[3], wp[3], nn[3], len = 0;
                                         for (int k = 0; k < 3; ++k) {
-                                            float l = b[0] * P[0]->lit[k] + b[1] * P[1]->lit[k] + b[2] * P[2]->lit[k];
-                                            c[k] = c[k] * l + c[k] * emis[k] * cam.emissiveMult;
+                                            l[k] = b[0] * P[0]->lit[k] + b[1] * P[1]->lit[k] + b[2] * P[2]->lit[k];
+                                            wp[k] = b[0] * P[0]->w[k] + b[1] * P[1]->w[k] + b[2] * P[2]->w[k];
+                                            nn[k] = b[0] * P[0]->n[k] + b[1] * P[1]->n[k] + b[2] * P[2]->n[k];
+                                            len += nn[k] * nn[k];
                                         }
+                                        for (float& q : nn) q /= std::sqrt(len) + 1e-9f;
+                                        skySpots(spots, spotCount, wp, nn, l);
+                                        for (int k = 0; k < 3; ++k) c[k] = c[k] * l[k] + c[k] * emis[k] * cam.emissiveMult;
                                     } else {
                                         float wp[3], nn[3], l[3], len = 0;
                                         for (int k = 0; k < 3; ++k) {
@@ -476,7 +505,11 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         c[k] = additive ? c[k] * (1 - fog) : c[k] + (fc[k] - c[k]) * fog;
                                 }
                                 float* dst = &color[di * 4];
-                                if (pass == kOpaque || pass == kHairCorePass) depth[di] = z;
+                                if (pass == kOpaque || pass == kHairCorePass) depth[di] = z, perPoint[di] = uint8_t(std::count_if(spots, spots + spotCount, [&](const SpotLight* q) {
+                                    float r2 = 0;
+                                    for (int k = 0; k < 3; ++k) { const float at = b[0] * P[0]->w[k] + b[1] * P[1]->w[k] + b[2] * P[2]->w[k] - q->pos[k]; r2 += at * at; }
+                                    return r2 < q->radius * q->radius;
+                                }));
                                 if (pass == kOpaque) {
                                     std::memcpy(dst, c, 12);
                                 } else {

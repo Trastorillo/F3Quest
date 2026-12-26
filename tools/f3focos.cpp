@@ -23,6 +23,65 @@ int focosCommand(int argc, char** argv) {
     EsmFile esm;
     GameData gd;
     if (!loadGame(esm, argv[2], &err) || !openGameData(esm, argv[2], gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    // f3info focos <Data> modelo <ruta.nif...>: cómo brilla cada forma de un modelo
+    if (argc > 4 && !std::strcmp(argv[3], "modelo")) {
+        for (int i = 4; i < argc; ++i) {
+            std::vector<uint8_t> buf;
+            NifModel m;
+            std::string e;
+            if (!gd.read(BsaArchive::normalize(std::string("meshes/") + argv[i]), buf) || !loadNif(buf.data(), buf.size(), m, &e)) { std::printf("%s: no\n", argv[i]); continue; }
+            std::printf("== %s\n", argv[i]);
+            for (const NifShape& s : m.shapes) {
+                // Las piezas de un letrero, por separado
+                if (s.diffuse.find("SignScrap") != std::string::npos)
+                    for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
+                        float a[3] = {1e9f, 1e9f, 1e9f}, b[3] = {-1e9f, -1e9f, -1e9f};
+                        for (int q = 0; q < 3; ++q)
+                            for (int k = 0; k < 3; ++k) {
+                                const float v = s.positions[size_t(s.indices[t + size_t(q)]) * 3 + size_t(k)];
+                                a[k] = std::min(a[k], v), b[k] = std::max(b[k], v);
+                            }
+                        const float* nn = &s.normals[size_t(s.indices[t]) * 3];
+                        if (b[2] - a[2] > 20) std::printf("    letrero (%.0f %.0f %.0f)-(%.0f %.0f %.0f) normal %.1f %.1f %.1f\n", a[0], a[1], a[2], b[0], b[1], b[2], nn[0], nn[1], nn[2]);
+                    }
+                float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}, n[3] = {};
+                for (size_t v = 0; v < s.positions.size(); ++v) lo[v % 3] = std::min(lo[v % 3], s.positions[v]), hi[v % 3] = std::max(hi[v % 3], s.positions[v]);
+                for (size_t v = 0; v < s.normals.size(); ++v) n[v % 3] += s.normals[v] * 3 / float(s.normals.size());
+                std::printf("  %s%s%s propia %.2f %.2f %.2f, brillo %s, textura %s, %zu tri, (%.0f %.0f %.0f)-(%.0f %.0f %.0f) normal %.1f %.1f %.1f\n", s.unlit ? "sin luz " : "", s.alphaBlend ? "mezcla " : "",
+                            s.externalEmit ? "externa " : "", s.emissive[0], s.emissive[1], s.emissive[2], s.glow.c_str(), s.diffuse.c_str(), s.indices.size() / 3, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], n[0], n[1], n[2]);
+            }
+        }
+        return 0;
+    }
+    // f3info focos <Data> cerca <mundo> <x> <y> <radio>: lo que hay puesto alrededor, con su modelo
+    if (argc > 7 && !std::strcmp(argv[3], "cerca")) {
+        const Record* w = esm.byEditorId(argv[4]);
+        std::vector<SubRecord> subs, bs;
+        std::vector<uint8_t> scratch, bscratch;
+        for (const Record& r : esm.records()) {
+            if (r.type != fourcc("REFR") || !w || esm.worldOf(r) != w->formId || !esm.subRecords(r, subs, scratch)) continue;
+            uint32_t base = 0, emit = 0;
+            float at[6] = {}, scale = 1, radius = 0;
+            for (const SubRecord& s : subs) {
+                if (s.type == fourcc("NAME") && s.size >= 4) std::memcpy(&base, s.data, 4);
+                else if (s.type == fourcc("DATA") && s.size >= 24) std::memcpy(at, s.data, 24);
+                else if (s.type == fourcc("XSCL") && s.size >= 4) std::memcpy(&scale, s.data, 4);
+                else if (s.type == fourcc("XEMI") && s.size >= 4) std::memcpy(&emit, s.data, 4);
+                else if (s.type == fourcc("XRDS") && s.size >= 4) std::memcpy(&radius, s.data, 4);
+            }
+            if (std::hypot(at[0] - float(std::atof(argv[5])), at[1] - float(std::atof(argv[6]))) > float(std::atof(argv[7]))) continue;
+            const Record* b = esm.byFormId(base);
+            if (!b || !esm.subRecords(*b, bs, bscratch)) continue;
+            std::string model;
+            for (const SubRecord& s : bs) if (s.type == fourcc("MODL")) model.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+            PointLight L{};
+            if (b->type == fourcc("LIGH")) lightOf(esm, base, L);
+            const Record* e = emit ? esm.byFormId(emit) : nullptr;
+            std::printf("%08X %s %s (%.0f %.0f %.0f) giro %.0f %.0f %.0f x%.2f %s radio %.0f %.0f color %.2f %.2f %.2f marcas %x emite %s\n", r.formId, fourccStr(b->type).c_str(), esm.editorId(*b).c_str(), at[0], at[1], at[2],
+                        at[3] * 57.3f, at[4] * 57.3f, at[5] * 57.3f, scale, model.c_str(), L.radius, radius, L.colorG[0], L.colorG[1], L.colorG[2], r.flags, e ? esm.editorId(*e).c_str() : "-");
+        }
+        return 0;
+    }
     // f3info focos <Data> celda <celda...>: los focos de cada celda y a cuántas piezas les llegan más de los que caben
     if (argc > 4) {
         for (int a = 4; a < argc; ++a) {

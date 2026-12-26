@@ -230,6 +230,9 @@ private:
     fxgl::Uniforms fxu_, fxs_;  // de objectProg_ y solidProg_
     fxgl::LampUniforms lampT_, lampC_, lampS_;  // del terreno y de esos dos
     const f3::SpotLight* lamp_ = nullptr;
+    fxgl::SpotUniforms spotT_, spotC_, spotS_;  // los de las lámparas, en los mismos
+    std::vector<const f3::SpotLight*> spots_, groundSpots_;  // los que se ven en este ojo
+    static constexpr float kSpotFar = 7000.0f;  // unos 100 m
     double waterTime_ = 0;  // reloj de las olas (s)
     float animTime_ = 0;  // reloj de las animaciones de los personajes (s)
     // Pose de los personajes: a menos de ~43 m cada fotograma; hasta ~100 m, uno de cada 2; más lejos, uno de cada 8

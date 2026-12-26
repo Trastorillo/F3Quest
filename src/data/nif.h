@@ -2,6 +2,7 @@
 // Solo saca geometría rígida (NiTriShape / NiTriStrips) con su transformación y textura difusa.
 // Los bloques desconocidos se saltan gracias a la tabla de tamaños de la cabecera.
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -137,6 +138,8 @@ struct NifRagdoll {
 };
 
 // Índice del mapa de brillo de una forma en una lista de texturas (-1: no tiene o no está)
+// La luz propia de una forma, para sumarla en lineal: el juego la suma en gamma, y la que pasa de 1 (los neones) da más de lo que dice
+inline float brightEmissive(float e) { return e > 1 ? std::pow(e, 2.2f) : e; }
 inline int glowTexture(const std::vector<std::string>& textures, const NifShape& s) {
     if (s.glow.empty()) return -1;
     for (size_t i = 0; i < textures.size(); ++i)

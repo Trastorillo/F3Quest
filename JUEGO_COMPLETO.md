@@ -152,10 +152,14 @@ En multivista, cada programa de vértices usa `Stereo::vs()`, `TO_EYE` y, si nec
   `android/spot_gl.h`). En el original (`PipboyLight640`) alumbra en redondo, 768 unidades: se quedan su color y un resto de ese
   resplandor. Fuera, las demás luces van por vértice y ella por píxel. Para saber cuánto se le ve al jugador sigue contando la del
   juego. En el PC, `F3_LINTERNA=1` delante de `f3info render`.
-- **Focos de las lámparas** (1.7.1, solo en Quality y en interiores): cada haz que el juego pinta (`fxlightbeam*`) alumbra también
+- **Focos de las lámparas** (1.7.1, solo en Quality): dentro, cada haz que el juego pinta (`fxlightbeam*`) alumbra también
   el suelo, con su sitio, su abertura y su color. Cuatro o cinco mil haces en 380 celdas; los que dejan entrar la luz del cielo no
-  llevan. No cuentan para la exposición. En el PC, `F3_FOCOS=1`; `f3info focos` los cuenta. Fuera no hay sitio: en Megatón, en
-  Quality y a 90 Hz, la GPU ya va por 20-22 ms de 22,2; dentro sobraban unos 7.
+  llevan. No cuentan para la exposición. En el PC, `F3_FOCOS=1`; `f3info focos` los cuenta.
+- **Focos de fuera** (1.7.2, solo en Quality, `exteriorSpots`): los haces que el juego enciende de noche (los de las regiones
+  «InvertedDaylight»: en Megatón, todos), los resplandores de detrás de los letreros, las ventanas con luz y, a mano (`kSigns`), los
+  letreros del saloon y de la clínica. Se apagan de día. Se suman en gamma por píxel, en objetos y terreno; cada celda los saca al
+  cargarse. `F3_FOCOS=1 f3info extrender` los pinta y dice a cuántos les toca cada punto (en Megatón, 1-3). GPU a 90 Hz, de 22,2 ms:
+  dentro de Megatón iba por 14-17 sin ellos; delante de la puerta, por 21-25: ahí solo hay cuatro.
 - **Refresh Rate** (1.7): 72 o 90 Hz, al momento y con cualquier modo (`android/display_rate.h`). A 90 se pide a la GPU un nivel alto.
 - Las luces que en el original parpadean o laten lo hacen en todos los modos (`src/world/light_flicker.h`).
 

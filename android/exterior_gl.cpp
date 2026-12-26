@@ -115,7 +115,12 @@ void main() {
     if (uLayers > 3) c = mix(c, texture(uL3, vUv).rgb, vW0.w);
     if (uLayers > 4) c = mix(c, texture(uL4, vUv).rgb, vW1.x);
     if (uLayers > 5) c = mix(c, texture(uL5, vUv).rgb, vW1.y);
-    c *= withLamp(vLit, -1.0) * vCol;
+#ifdef RELIEF
+    vec3 more = uSpotCount > 0 ? lampSpots(normalize(vNrm)) : vec3(0.0);
+#else
+    vec3 more = vec3(0.0);
+#endif
+    c *= withLamp(vLit, -1.0, more) * vCol;
     oColor = vec4(grade(mix(c, uFogColor, fogAmount(vDist)), 1.0), 1.0);
 })";
 
@@ -144,7 +149,6 @@ uniform vec3 uSunDir;
 //RELIEFVS
 //LAMPVS
 #ifdef RELIEF
-out vec3 vNrm;
 out vec3 vPoint;       // lo que dan las luces cercanas (lineal) y por dónde les da
 out vec3 vPointDir;
 #endif
@@ -200,7 +204,6 @@ void main() {
 #ifdef RELIEF
     vPoint = lit - sunOnly;
     vPointDir = from;
-    vNrm = n;
     vTan = vec4(mat3(uModel) * tangent, aTan.w);
     vToEye = EYE_OF(uEye) - w.xyz;
 #endif
@@ -230,7 +233,6 @@ uniform int uHasGlow;
 //RELIEFFS
 //LAMPFS
 #ifdef RELIEF
-in vec3 vNrm;
 in vec3 vPoint;
 in vec3 vPointDir;
 uniform highp vec3 uAmbient;  // highp: como en el otro shader, o no se dejan juntar
@@ -250,11 +252,12 @@ vec3 reliefLit() {
     }
     // Donde se apaga el relieve queda la luz por vértice, la misma que llevan los que ya no lo tienen
     lit = mix(vLit, lit, clamp(float((RELIEF_FAR - vDist) / RELIEF_FADE), 0.0, 1.0));
-    if (uLamp == 0) return lit;
+    vec3 more = uSpotCount > 0 ? lampSpots(rBump) : vec3(0.0);
+    if (uLamp == 0) return withLamp(lit, -1.0, more);
     highp float far = length(vLamp.xyz) + 1e-4;
     vec3 l = vec3(vLamp.xyz / far);
     shineFrom(l, uLampColor, spotLevel(vLamp.xyz / far, far, uLampDir, uLampShape, 1e6));
-    return withLamp(lit, max(dot(rBump, l), 0.0));
+    return withLamp(lit, max(dot(rBump, l), 0.0), more);
 }
 #endif
 uniform vec4 uTint;
@@ -292,7 +295,13 @@ void main() {
     if (uHasRelief == 1) rgb = addShine(c.rgb * (reliefLit() + emissive), shineSum());
     else
 #endif
-    if (uUnlit == 0) rgb = c.rgb * (withLamp(vLit, -1.0) + emissive);
+    if (uUnlit == 0) {
+        vec3 more = vec3(0.0);
+#ifdef RELIEF
+        if (uSpotCount > 0) more = lampSpots(normalize(vNrm));
+#endif
+        rgb = c.rgb * (withLamp(vLit, -1.0, more) + emissive);
+    }
     highp float f = uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
     rgb = uAdditive == 1 ? rgb * (1.0 - f) : mix(rgb, uAdditive == 2 ? vec3(1.0) : uFogColor, f);
     if (uAdditive != 2) rgb = grade(rgb, uAdditive == 1 ? 0.0 : 1.0);
@@ -633,6 +642,7 @@ bool ExteriorView::init() {
     fxu_.find(objectProg_);
     fxs_.find(solidProg_);
     lampC_.find(objectProg_), lampS_.find(solidProg_);
+    spotT_.find(terrainProg_), spotC_.find(objectProg_), spotS_.find(solidProg_);
 
     // Textura de reserva (tierra parda) para el suelo sin textura
     const uint8_t px[4] = {120, 104, 84, 255};
@@ -1090,7 +1100,7 @@ bool ExteriorView::uploadCell(Cell& c) {
                 else if (s.alphaBlend) g.alphaRef = 0.004f;
                 g.unlit = s.unlit;
                 g.doubleSided = s.doubleSided || (s.alphaBlend && !s.hair);  // el pelo trae sus dos caras hechas
-                std::memcpy(g.emissive, s.emissive, sizeof(g.emissive));
+                for (int k = 0; k < 3; ++k) g.emissive[k] = f3::brightEmissive(s.emissive[k]);
                 g.matAlpha = s.materialAlpha;
                 (g.hair ? m.hasHair : g.blend ? m.hasBlend : g.solid() ? m.hasSolid : m.hasCut) = true;
                 g.shape = int(si);
@@ -1366,6 +1376,16 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glCullFace(GL_BACK);
     glEnable(GL_CULL_FACE);
     const f3::SkyState& sky = sky_.state();
+    // Los focos de las lámparas que se ven (modo Quality), en las celdas con objetos. Lejos no se distinguen
+    spots_.clear(), groundSpots_.clear();
+    for (const auto& [k, c] : cells_)
+        if (c.uploaded && !c.data->scene.spots.empty())
+            for (const f3::SpotLight* s : f3::spotsOn(c.data->scene)) {
+                const float d[3] = {s->pos[0] - eye[0], s->pos[1] - eye[1], s->pos[2] - eye[2]};
+                if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > kSpotFar * kSpotFar || !fr.sphere(s->pos, s->radius)) continue;
+                spots_.push_back(s);
+                if (s->ground) groundSpots_.push_back(s);
+            }
 
     // Orden: de cerca a lejos, para que la GPU descarte lo que ya queda detrás. Lo que tapa entero, el terreno, lo
     // recortado (rejillas, hojas), el LOD y el cielo; encima, lo que se mezcla con lo de detrás.
@@ -1382,6 +1402,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         glUniform4fv(tu_.grade, 1, sky.grade); glUniform1f(tu_.gradeOff, sky.gradeOff);
         glUniform1i(tu_.base, 0);
         lampT_.set(lamp_);
+        spotT_.begin(groundSpots_, eye, kSpotFar);
         for (int i = 0; i < f3::kMaxLandLayers; ++i) glUniform1i(tu_.layer[i], 1 + i);
         const float half = f3::kExteriorCellSize / 2;
         ground_.clear();
@@ -1410,6 +1431,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
                     glBindTexture(GL_TEXTURE_2D, c.quadTex[q][u] ? c.quadTex[q][u] : fallbackTex_);
                 }
                 glUniform1i(tu_.layers, c.quadLayers[q]);
+                const float corner[3] = {center[0] + (q & 1 ? half : -half) / 2, center[1] + (q & 2 ? half : -half) / 2, center[2]};
+                spotT_.at(corner, std::sqrt(half * half / 2 + hz * hz));
                 glDrawElements(GL_TRIANGLES, c.quadCount[q], GL_UNSIGNED_SHORT, (void*)(size_t(c.quadFirst[q]) * 2));
                 ++drawCalls_;
             }
@@ -1448,6 +1471,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         glUniform1i(ou->relief, fxgl::kReliefUnit);
         glUniform4f(ou->tint, 1, 1, 1, 1);
         (ou == &os_ ? lampS_ : lampC_).set(lamp_);
+        (ou == &os_ ? spotS_ : spotC_).begin(spots_, eye, kSpotFar);
         glUniform2f(ou->holeCell0, float(centerX_ - kObjectRadius) * f3::kExteriorCellSize,
                     float(centerY_ - kObjectRadius) * f3::kExteriorCellSize);
     };
@@ -1595,6 +1619,9 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
                       bp.center, bp.radius);
         sent->lights = dark ? 0 : -2;
         (ou == &os_ ? lampS_ : lampC_).at(bp.center, bp.radius);
+        fxgl::SpotUniforms& lamps = ou == &os_ ? spotS_ : spotC_;
+        if (kind == f3::ExteriorKind::Objects && !spots_.empty()) lamps.at(bp.center, bp.radius);
+        else lamps.none();
         track.scene = nullptr;
         // Los objetos quietos de lejos ni se miran: si algo se mueve allí, no se nota
         if (warp.recording() && kind == f3::ExteriorKind::Objects && (pass == kSolid || pass == kCut || pass == kCore) &&
@@ -2240,6 +2267,7 @@ void ExteriorView::updateFx(const f3::FxView& view, f3::FxFrame& frame, const f3
     }
     std::sort(fxOrder_.begin(), fxOrder_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     for (auto& [d, c] : fxOrder_) {
+        f3::exteriorSpotsAt(c->data->scene, sky_.hour(), region);
         const f3::CellScene& sc = c->data->scene;
         c->fx.update(sc, view, frame, [&](int t) {
             auto it = size_t(t) < sc.textures.size() ? textures_.find(sc.textures[size_t(t)]) : textures_.end();
