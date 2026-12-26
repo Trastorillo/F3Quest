@@ -307,7 +307,7 @@ public:
     bool hookMenuOpen() const { return hookMenu_; }
     // Una pregunta que no es del guion, con la caja de mensajes del juego. done, con el botón elegido. false: ahora no puede salir
     static constexpr uint32_t kAsk = 0xFFFFFFFF;  // menu().id
-    bool ask(const std::string& text, const std::vector<std::string>& buttons, std::function<void(int)> done);
+    bool ask(const std::string& text, const std::vector<std::string>& buttons, std::function<void(int)> done, const std::string& title = {});
     // El jugador abre el Pip-Boy (B): pasa por el enchufe del personaje y el mundo va en MenuMode.
     // false si no se puede (no lo lleva, es un bebé o ya hay un menú abierto).
     bool openPipBoy();

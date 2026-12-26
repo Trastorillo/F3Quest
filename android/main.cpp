@@ -598,6 +598,7 @@ struct App {
     bool useLatched = false, aDown = false;
     bool useTaken = false;  // esta pulsación ya ha saltado un vídeo o elegido en un menú: no activa hasta soltarla
     int aimedDoor = -1;
+    const f3::OrigamiSpot* aimedOrigami = nullptr;  // figura que se tiene delante: A lee su nota
     uint32_t aimedUsable = 0;  // objeto activable de la partida (el libro de CG01...) que se mira de cerca
     // Partida: tamaño del jugador (SetScale, 0,4 de bebé en CG01) y si anda como un bebé (SetPCToddler).
     // De bebé la vista baja a esa proporción de la altura de los ojos, se anda más despacio y no se pinta el cuerpo.
@@ -2403,10 +2404,11 @@ float moveSpeed(App& app, float stick, float dt) {
 }
 
 // Enseña lo que se mira de cerca: lo que se activa y, si no hay, lo que se puede coger con la mano
-void setAimed(App& app, uint32_t use, const float eye[3], float yaw) {
+void setAimed(App& app, uint32_t use, const float eye[3], float yaw, const std::string& own = {}) {
     const uint32_t was = app.aimedGrab;
     app.aimedGrab = app.game.active() && !app.loose.held()
                         ? app.game.aimedGrab(eye, yaw, [&app](uint32_t id) { return app.loose.grabbable(id); }) : 0;
+    if (!own.empty()) return app.game.setAim(0, false, own);
     if (!use && app.aimedGrab && app.aimedGrab != was) haptic(app, 0.25f, 30);
     app.game.setAim(use ? use : app.aimedGrab, !use);
 }
@@ -2418,6 +2420,18 @@ uint32_t usableAhead(App& app, float headYaw, const XrVector3f& headPos) {
     const float yaw = app.playerYaw + headYaw, across = std::cos(app.headPitch);
     const float dir[3] = {-std::sin(yaw) * across, std::cos(yaw) * across, std::sin(app.headPitch)};
     return app.game.usableAhead(eye, dir);
+}
+
+// La figura de origami que se tiene delante, si no hay nada de la partida o se la está mirando a ella
+const f3::OrigamiSpot* origamiAhead(App& app, float headYaw, const XrVector3f& headPos, bool other) {
+    if (!app.game.active() || !app.game.world() || (!app.game.world()->activationEnabled() && !app.game.world()->visiting())) return nullptr;
+    float eye[3];
+    stageToWorld(app, headPos, eye);
+    const float yaw = app.playerYaw + headYaw, across = std::cos(app.headPitch);
+    const float dir[3] = {-std::sin(yaw) * across, std::cos(yaw) * across, std::sin(app.headPitch)};
+    bool direct = false;
+    const f3::OrigamiSpot* s = f3::aimedOrigami(app.loaded->scene.cellEditorId, eye, app.player[2], dir, &direct, &app.loaded->collision);
+    return s && (direct || !other) && f3::origamiNote(s->figure) ? s : nullptr;
 }
 
 // El gatillo derecho hace de A solo cuando no es para pelear. Con un arma en la mano, disparar junto a un muerto o una caja
@@ -2719,6 +2733,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         f3x::ExteriorView::DoorRef aimed = app.exterior.aimedDoor(eye, app.playerYaw + headYaw);
         if (aimed.valid() && aimed != app.aimedExtDoor) haptic(app, 0.25f, 30);
         app.aimedExtDoor = aimed;
+        app.aimedOrigami = nullptr;
         uint32_t usable = !aimed.valid() ? app.game.aimedUsable(eye, app.playerYaw + headYaw) : 0;
         if (!usable && !aimed.valid()) usable = usableAhead(app, headYaw, headPos);
         if (usable && usable != app.aimedUsable) haptic(app, 0.25f, 30);
@@ -2751,14 +2766,21 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             else
                 usable = 0;
         }
-        if (!usable && aimed < 0) usable = usableAhead(app, headYaw, headPos);
+        const f3::OrigamiSpot* figure = origamiAhead(app, headYaw, headPos, usable || aimed >= 0);
+        if (figure) usable = 0, aimed = -1;
+        if (figure && figure != app.aimedOrigami) haptic(app, 0.25f, 30);
+        app.aimedOrigami = figure;
+        const f3::OrigamiNote* note = figure ? f3::origamiNote(figure->figure) : nullptr;
+        if (!usable && aimed < 0 && !figure) usable = usableAhead(app, headYaw, headPos);
         if (usable && usable != app.aimedUsable) haptic(app, 0.25f, 30);
         app.aimedUsable = usable;
         if (aimed >= 0 && aimed != app.aimedDoor) haptic(app, 0.25f, 30);  // aviso suave: se puede usar
         app.aimedDoor = aimed;
-        setAimed(app, aimed >= 0 ? app.loaded->scene.doors[size_t(aimed)].refId : usable, eye, app.playerYaw + headYaw);
+        setAimed(app, aimed >= 0 ? app.loaded->scene.doors[size_t(aimed)].refId : usable, eye, app.playerYaw + headYaw, note ? std::string("Read ") + note->title : std::string());
         bool pressed = usePressed;
-        if (pressed && !app.useLatched && aimed >= 0) useDoor(app, app.loaded->scene.doors[size_t(aimed)]);
+        if (pressed && !app.useLatched && note) {
+            if (app.game.readNote(note->title, f3::origamiNoteText(*note))) haptic(app, 0.5f, 60);
+        } else if (pressed && !app.useLatched && aimed >= 0) useDoor(app, app.loaded->scene.doors[size_t(aimed)]);
         else if (pressed && !app.useLatched && usable && app.game.activate(usable)) haptic(app, 0.5f, 60);
         else if (pressed && !app.useLatched && aimed < 0 && !usable && tryDrink(app, app.playerYaw + headYaw))
             haptic(app, 0.4f, 80);
@@ -4085,7 +4107,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
                         !app.loading.active() && !app.video.active() && !app.cine.on && !talking && !app.combat.vatsActive());
     bool menus = app.game.menuOpen() || app.raceMenu.isOpen() || pipboyCapturesInput(app.pip);
     ci.trigger = app.fireHeld && !menus ? 1.0f : 0.0f;
-    ci.triggerBlocked = app.triggerUses && (app.aimedDoor >= 0 || app.aimedUsable != 0);
+    ci.triggerBlocked = app.triggerUses && (app.aimedDoor >= 0 || app.aimedUsable != 0 || app.aimedOrigami);
     ci.reload = app.reloadHeld && !menus;
     ci.vats = app.vatsHeld && !menus;
     ci.menus = menus || app.title.active() || app.loading.active() || app.video.active();

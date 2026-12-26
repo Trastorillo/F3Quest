@@ -132,7 +132,9 @@ public:
     // Lo que se puede coger con la mano, igual. can: si su modelo tiene masa (LooseObjects::grabbable)
     uint32_t aimedGrab(const float eye[3], float yaw, const std::function<bool(uint32_t)>& can);
     // Lo que se mira de cerca: se enseña su nombre (0: nada). grab: se coge con el agarre, no se activa
-    void setAim(uint32_t ref, bool grab = false);
+    // own: lo que no es de la partida (una figura de origami), con su propio texto
+    void setAim(uint32_t ref, bool grab = false, const std::string& own = {});
+    bool readNote(const std::string& title, const std::string& text);  // una nota, en la caja de mensajes. false: ahora no
 
 private:
     struct Impl;

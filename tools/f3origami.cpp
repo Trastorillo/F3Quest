@@ -213,6 +213,30 @@ int origamiCommand(int argc, char** argv) {
             std::printf("%s %-24s %-14s %.0f cm, luces %d, separada %.2f, en el aire %d/%d, tocan %d %s, textura %dx%d; despejado hacia %d (%.0f)%s%s\n", ok ? "BIEN" : "MAL ", cell.c_str(), key.c_str() + 8, double(cm),
                         p.lightCount, double(gap), off, low, hits, with.c_str(), im.width, im.height, side, double(far),
                         later ? "; OJO, desactivado: " : "", laterWith.c_str());
+            // Con ella delante y mirándola, sale su nota
+            const OrigamiSpot* spot = nullptr;
+            for (const OrigamiSpot& o : origamiSpots())
+                if (cell == o.cell && key.substr(8) == o.figure) spot = &o;
+            const OrigamiNote* note = origamiNote(key.substr(8));
+            int sides = 0, wrong = 0, behind = 0;
+            for (int k = 0; k < 24; ++k) {
+                const float a = float(k) * 0.2618f, mid = (lo[2] + hi[2]) * 0.5f;
+                const float eye[3] = {p.m[12] + std::sin(a) * 70, p.m[13] + std::cos(a) * 70, p.m[14] + 50};
+                float d[3] = {p.m[12] - eye[0], p.m[13] - eye[1], mid - eye[2]};
+                const float n = std::hypot(d[0], d[1], d[2]);
+                for (float& x : d) x /= n;
+                bool direct = false;
+                const OrigamiSpot* got = aimedOrigami(cell, eye, p.m[14] - 60, d, &direct, &cw);
+                if (got == spot && direct) ++sides;
+                else if (got) ++wrong;
+                for (float& x : d) x = -x;
+                if (aimedOrigami(cell, eye, p.m[14] - 60, d, &direct, &cw) == spot) ++behind;
+            }
+            const bool reads = spot && note && sides >= 3 && !wrong && !behind;
+            bad += !reads;
+            std::string text = note ? origamiNoteText(*note) : "";
+            for (size_t at; (at = text.find('\n')) != std::string::npos;) text.replace(at, 1, " / ");
+            std::printf("%s   nota desde %d de 24 lados, otra %d, de espaldas %d: %s: %s\n", reads ? "BIEN" : "MAL ", sides, wrong, behind, note ? note->title : "?", text.c_str());
         }
         if (seen != want) std::printf("MAL  %s: hay %d de %d\n", cell.c_str(), seen, want), ++bad;
     }

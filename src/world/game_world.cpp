@@ -1519,10 +1519,10 @@ void GameWorld::openMenu(const MessageBox& in) {
     view_.showMessage(m);
 }
 
-bool GameWorld::ask(const std::string& text, const std::vector<std::string>& buttons, std::function<void(int)> done) {
+bool GameWorld::ask(const std::string& text, const std::vector<std::string>& buttons, std::function<void(int)> done, const std::string& title) {
     if (menuOpen() || hookMenu_ || conversation_ || !player().cell) return false;
     MessageBox m;
-    m.id = kAsk, m.text = text, m.buttons = buttons;
+    m.id = kAsk, m.title = title, m.text = text, m.buttons = buttons;
     answer_ = std::move(done);
     openMenu(m);
     return true;

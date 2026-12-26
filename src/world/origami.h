@@ -10,6 +10,8 @@
 
 namespace f3 {
 
+class CollisionWorld;
+
 struct OrigamiSpot {
     const char* cell;    // EditorID de la celda interior
     const char* figure;  // nombre en el fichero
@@ -18,6 +20,21 @@ struct OrigamiSpot {
     float cm;            // su lado mayor
 };
 const std::vector<OrigamiSpot>& origamiSpots();
+
+// La nota que se lee al acercarse y pulsar A
+struct OrigamiNote {
+    const char* figure;
+    const char* title;
+    const char* designer;  // "" si no se sabe
+};
+const OrigamiNote* origamiNote(const std::string& figure);
+std::string origamiNoteText(const OrigamiNote& note);
+
+// La figura de esa celda que se tiene delante, a la distancia de las demás cosas (GameVr::aimedUsable); null si ninguna.
+// eye: los ojos; feet: la altura del suelo; dir: hacia dónde se mira (unitario). direct: se la mira a ella, y entonces manda
+// sobre lo que haya alrededor (una taza, quien esté detrás de la barra)
+const OrigamiSpot* aimedOrigami(const std::string& cell, const float eye[3], float feet, const float dir[3], bool* direct,
+                                const CollisionWorld* walls = nullptr);
 
 // Una vez, al arrancar. false si no es un fichero de figuras
 bool loadOrigami(const std::vector<uint8_t>& bytes);

@@ -6,6 +6,7 @@
 #include <map>
 
 #include "data/bsa.h"
+#include "world/collision.h"
 
 namespace f3 {
 namespace {
@@ -17,6 +18,7 @@ struct Figure {
     NifModel model;  // su lado mayor mide 1, apoyada en z = 0
     std::vector<uint8_t> dds;
     float front = 0;  // hacia dónde mira en el fichero, en grados
+    float top = 0;    // lo alta que es
 };
 std::map<std::string, Figure>& figures() {
     static std::map<std::string, Figure> f;
@@ -30,6 +32,45 @@ const std::vector<OrigamiSpot>& origamiSpots() {
 #include "world/origami_spots.inc"
     };
     return k;
+}
+
+const OrigamiNote* origamiNote(const std::string& figure) {
+    static const OrigamiNote k[] = {
+#include "world/origami_names.inc"
+    };
+    for (const OrigamiNote& n : k)
+        if (figure == n.figure) return &n;
+    return nullptr;
+}
+
+std::string origamiNoteText(const OrigamiNote& n) {
+    return (*n.designer ? "Designed by " + std::string(n.designer) + "\n" : std::string()) + "Folded by Trastorillo";
+}
+
+const OrigamiSpot* aimedOrigami(const std::string& cell, const float eye[3], float feet, const float dir[3], bool* direct, const CollisionWorld* walls) {
+    const OrigamiSpot* best = nullptr;
+    float bestCos = -2;
+    const float flat = std::hypot(dir[0], dir[1]);
+    *direct = false;
+    for (const OrigamiSpot& s : origamiSpots()) {
+        if (cell != s.cell) continue;
+        const auto it = figures().find(s.figure);
+        if (it == figures().end()) continue;
+        const float size = s.cm * kUnitsPerCm, half = it->second.top * size * 0.5f;
+        const float v[3] = {s.x - eye[0], s.y - eye[1], s.z + half - eye[2]};
+        const float across = std::hypot(v[0], v[1]), d = std::hypot(across, v[2]);
+        if (across > 110 || s.z - feet < -80 || s.z - feet > 150 || d < 1) continue;
+        const float c = (v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2]) / d;
+        const bool at = c > 0 && d * std::sqrt(std::max(0.0f, 1 - c * c)) < size * 0.6f;
+        const bool ahead = across < 1 || (flat > 1e-3f && (v[0] * dir[0] + v[1] * dir[1]) / (across * flat) > std::cos(0.5f));
+        if ((!at && !ahead) || c <= bestCos) continue;
+        // Al otro lado de una pared, no. Lo que tenga pegado (la propia mesa, una taza) no la tapa
+        const float to[3] = {v[0], v[1], v[2] + half}, n = std::hypot(to[0], to[1], to[2]), u[3] = {to[0] / n, to[1] / n, to[2] / n};
+        CollisionWorld::RayHit h;
+        if (walls && walls->raycast(eye, u, n, h) && h.t < n - 25) continue;
+        best = &s, bestCos = c, *direct = at;
+    }
+    return best;
 }
 
 // Cabecera "F3OR", versión y cuántas; por figura: nombre (32), frente (float), vértices, índices y bytes de la textura; luego
@@ -61,6 +102,7 @@ bool loadOrigami(const std::vector<uint8_t>& b) {
             static_assert(sizeof q == 14, "vértice");
             if (!get(&q, sizeof q)) return false;
             for (int k = 0; k < 3; ++k) s.positions.push_back(q.p[k] / 32767.0f), s.normals.push_back(q.n[k] / 127.0f);
+            f.top = std::max(f.top, q.p[2] / 32767.0f);
             for (int k = 0; k < 2; ++k) s.uvs.push_back(q.uv[k] / 65535.0f);
         }
         s.indices.resize(ni);

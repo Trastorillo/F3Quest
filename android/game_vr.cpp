@@ -671,9 +671,16 @@ uint32_t GameVr::aimedGrab(const float eye[3], float yaw, const std::function<bo
     return d->world && d->world->activationEnabled() ? mostCentered(*d->world, d->world->grabCandidates(), eye, yaw, &can) : 0;
 }
 
-void GameVr::setAim(uint32_t ref, bool grab) {
+bool GameVr::readNote(const std::string& title, const std::string& text) {
+    if (!d->world || d->world->menuOpen()) return false;
+    if (d->world->ask(text, {"OK"}, nullptr, title)) return true;
+    d->notice(title + "\n" + text);  // en mitad de una conversación, sin caja
+    return true;
+}
+
+void GameVr::setAim(uint32_t ref, bool grab, const std::string& own) {
     Impl& s = *d;
-    std::string t = ref && s.world && !s.world->menuOpen() ? grab ? "Right grip: " + s.world->grabText(ref) : "A: " + s.world->useText(ref) : std::string();
+    std::string t = !own.empty() && s.world && !s.world->menuOpen() ? "A: " + own : ref && s.world && !s.world->menuOpen() ? grab ? "Right grip: " + s.world->grabText(ref) : "A: " + s.world->useText(ref) : std::string();
     if (ref == s.aim && t == s.aimText) return;
     s.aim = ref;
     s.aimText = t;
