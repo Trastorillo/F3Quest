@@ -160,7 +160,8 @@ En multivista, cada programa de vértices usa `Stereo::vs()`, `TO_EYE` y, si nec
   letreros del saloon y de la clínica. Se apagan de día. Se suman en gamma por píxel, en objetos y terreno; cada celda los saca al
   cargarse. `F3_FOCOS=1 f3info extrender` los pinta y dice a cuántos les toca cada punto (en Megatón, 1-3). GPU a 90 Hz, de 22,2 ms:
   dentro de Megatón iba por 14-17 sin ellos; delante de la puerta, por 21-25: ahí solo hay cuatro.
-- **Refresh Rate** (1.7): 72 o 90 Hz, al momento y con cualquier modo (`android/display_rate.h`). A 90 se pide a la GPU un nivel alto.
+- **Refresh Rate** (1.7): 72 o 90 Hz, al momento y con cualquier modo (`android/display_rate.h`). A 90 se pide a la GPU un nivel alto; a 72,
+  uno moderado (1.7.3), porque sin pedir nada las gafas ponen el alto. El registro apunta cada 30 s el calor (`android/thermal.h`).
 - Las luces que en el original parpadean o laten lo hacen en todos los modos (`src/world/light_flicker.h`).
 
 Puntos claros en los contornos (visto en Springvale con Performance 2): el controlador partía el dibujo en dos al llenarse su

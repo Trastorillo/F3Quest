@@ -81,6 +81,7 @@
 #include "gpu_shape.h"
 #include "texture_gl.h"
 #include "display_rate.h"
+#include "thermal.h"
 #include "world/light_flicker.h"
 #include "bones_gl.h"
 #include "burst_gl.h"
@@ -389,6 +390,7 @@ struct App {
     Swapchain swapchain;  // la de los dos ojos: una capa cada uno
     int activeRenderMode = f3::GameOptions::Custom;
     DisplayRate rate;
+    Thermal thermal;
     f3::RenderScale renderScale;
     int samples = 0;            // el suavizado y el trozo de la última imagen, para el registro
     float scaleSum = 0, scaleMin = 1;
@@ -994,7 +996,7 @@ void applyOptions(App& app, bool changed) {
     app.combat.setVatsLook(f3::GameOptions::color(o.hudColor), o.vatsScale(), o.vatsMetres());
     app.combat.setAmmoAlpha(o.hudOpacity);
     if (app.running && app.rate.set(o.refreshRate()))
-        LOGI("pantalla: %.0f Hz pedidos (%d), nivel alto de la GPU %s (%d)", double(o.refreshRate()), int(app.rate.result), o.refresh ? "pedido" : "sin pedir",
+        LOGI("pantalla: %.0f Hz pedidos (%d), nivel %s de la GPU pedido (%d)", double(o.refreshRate()), int(app.rate.result), app.rate.high ? "alto" : "moderado",
              int(app.rate.gpu));
     if (!changed) return;
     f3a::volumes(o);
@@ -1871,13 +1873,18 @@ void pollEvents(App& app) {
         } else if (ev.type == XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB) {
             const auto* r = reinterpret_cast<XrEventDataDisplayRefreshRateChangedFB*>(&ev);
             LOGI("pantalla: de %.0f a %.0f Hz", double(r->fromDisplayRefreshRate), double(r->toDisplayRefreshRate));
+        } else if (ev.type == XR_TYPE_EVENT_DATA_PERF_SETTINGS_EXT) {
+            // 0: normal; 25: aviso; 75: ya baja el rendimiento
+            const auto* p = reinterpret_cast<XrEventDataPerfSettingsEXT*>(&ev);
+            LOGI("aviso de las gafas: %s, %s, de %d a %d", p->domain == XR_PERF_SETTINGS_DOMAIN_GPU_EXT ? "GPU" : "CPU",
+                 p->subDomain == XR_PERF_SETTINGS_SUB_DOMAIN_THERMAL_EXT ? "calor" : "carga", int(p->fromLevel), int(p->toLevel));
         } else if (ev.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             auto* sc = reinterpret_cast<XrEventDataSessionStateChanged*>(&ev);
             app.state = sc->state;
             if (app.state == XR_SESSION_STATE_READY) {
                 XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
                 bi.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
-                if (xrOk(xrBeginSession(app.session, &bi), "xrBeginSession")) app.running = true;
+                if (xrOk(xrBeginSession(app.session, &bi), "xrBeginSession")) app.running = true, app.rate.forget();
                 app.eyes.recenter();  // se ha vuelto a poner las gafas, quizá en otra postura
                 app.perf = App::Perf{};  // el rato en pausa no es un fotograma lento
                 app.sessionPerf = App::SessionPerf{};
@@ -4447,6 +4454,7 @@ void noteSession(App& app, XrTime display, XrDuration period, double cpuMs) {
     App::Metrics& M = app.metrics;
     const double now = double(display) * 1e-9;
     if (P.start == 0) P.start = now;
+    app.thermal.note(now);
     if (app.perf.lastDisplay) {
         const double ms = double(display - app.perf.lastDisplay) * 1e-6;
         P.intervalMs += ms;

@@ -1,5 +1,6 @@
 // La pantalla de las gafas a 72 o a 90 Hz (XR_FB_display_refresh_rate), en caliente. A 90 hay un 20 % menos de tiempo por
-// imagen, así que además se pide a la GPU un nivel alto y sostenido (XR_EXT_performance_settings); a 72 no se le pide nada.
+// imagen, así que además se pide a la GPU un nivel alto y sostenido (XR_EXT_performance_settings). A 72, uno moderado, para que
+// se caliente menos: el alto es el que ponen las gafas si no se pide nada. Es solo el mínimo; con carga lo suben ellas.
 #pragma once
 #include <openxr/openxr.h>
 
@@ -26,14 +27,17 @@ public:
     bool set(float hz) {
         if (hz == asked_) return false;
         asked_ = hz;
-        result = XR_ERROR_FEATURE_UNSUPPORTED, gpu = XR_ERROR_FEATURE_UNSUPPORTED;
+        result = XR_ERROR_FEATURE_UNSUPPORTED;
+        high = hz > 80;
+        gpu = level_ ? level_(session_, XR_PERF_SETTINGS_DOMAIN_GPU_EXT, high ? XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT : XR_PERF_SETTINGS_LEVEL_SUSTAINED_LOW_EXT)
+                     : XR_ERROR_FEATURE_UNSUPPORTED;
         bool can = false;
         for (float o : offered) can |= std::fabs(o - hz) < 0.5f;
-        if (!can || !request_) return true;
-        result = request_(session_, hz);
-        if (hz > 80 && level_) gpu = level_(session_, XR_PERF_SETTINGS_DOMAIN_GPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT);
+        if (can && request_) result = request_(session_, hz);
         return true;
     }
+    void forget() { asked_ = 0; }  // al empezar otra vez la sesión: que se vuelva a pedir todo
+    bool high = false;             // el nivel de la GPU que se ha pedido
     std::vector<float> offered;
     XrResult result = XR_SUCCESS, gpu = XR_SUCCESS;
 
