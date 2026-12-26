@@ -69,7 +69,7 @@ const ItemInfo* ItemDb::item(uint32_t form) {
         else if (s.type == fourcc("ONAM") && s.size >= 4 && t == fourcc("NOTE")) in.noteQuests.push_back(rd32(s.data));
         else if (s.type == fourcc("BMDT") && s.size >= 4) {
             in.slots = rd32(s.data);
-            if (s.size >= 5) in.playable = (s.data[4] & kBmdtNonPlayable) == 0;
+            if (s.size >= 5) in.playable = (s.data[4] & kBmdtNonPlayable) == 0, in.powerArmor = (s.data[4] & 0x20) != 0;
         } else if (s.type == fourcc("NAM0") && s.size >= 4 && t == fourcc("WEAP")) in.ammo = rd32(s.data);
         else if (s.type == fourcc("DATA") && t == fourcc("NOTE") && s.size >= 1) in.noteType = s.data[0];
         else if (s.type == fourcc("TNAM") && t == fourcc("NOTE")) {

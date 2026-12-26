@@ -23,6 +23,20 @@ void arrow(vrtext::Canvas& c, int x, int y, bool up) {
     }
 }
 
+// La copa de los trofeos (figuras de origami), centrada en x
+constexpr int kCupDot = 8, kCupRows = 14;
+void cup(vrtext::Canvas& c, int x, int y) {
+    static const char* const k[kCupRows] = {"..#########..", "###########.#", "#.#########.#", "#.#########.#", "#.#########.#", ".##########.#", "..#########..",
+                                            "...#######...", "....#####....", ".....###.....", ".....###.....", "....#####....", "...#######...", "...#######..."};
+    for (int r = 0; r < kCupRows; ++r)
+        for (int i = 0; i < 13; ++i) {
+            // Simétrica: se dibuja la mitad izquierda y su reflejo
+            if (k[r][i < 7 ? i : 12 - i] != '#') continue;
+            const int px = x + (i * 2 - 13) * kCupDot / 2, py = y + r * kCupDot;
+            c.fill(px, py, px + kCupDot, py + kCupDot, i == 4 && r > 0 && r < 7 ? kWhite : kTitle);
+        }
+}
+
 }  // namespace
 
 void draw(vrtext::Canvas& c, const std::string& title, const std::string& text,
@@ -68,6 +82,7 @@ void draw(vrtext::Canvas& c, const std::string& title, const std::string& text,
 
     // Opciones: se ven enteras las que caben desde first; la elegida, siempre
     const int n = int(opts.size()), top = y1 - kFoot - viewH, bottom = top + viewH;
+    if (const int free = top - y - bodyH; title.rfind("Trophy: ", 0) == 0 && free >= kCupRows * kCupDot + 10) cup(c, kW / 2, y + bodyH + (free - kCupRows * kCupDot) / 2);
     if (n > 0) {
         s.selected = std::clamp(s.selected, 0, n - 1);
         s.first = std::clamp(s.first, 0, s.selected);

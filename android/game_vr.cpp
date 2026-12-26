@@ -671,10 +671,11 @@ uint32_t GameVr::aimedGrab(const float eye[3], float yaw, const std::function<bo
     return d->world && d->world->activationEnabled() ? mostCentered(*d->world, d->world->grabCandidates(), eye, yaw, &can) : 0;
 }
 
-bool GameVr::readNote(const std::string& title, const std::string& text) {
+bool GameVr::readNote(const std::string& figure, const std::string& title, const std::string& text) {
     if (!d->world || d->world->menuOpen()) return false;
-    if (d->world->ask(text, {"OK"}, nullptr, title)) return true;
+    if (d->world->ask(text, {"OK"}, [w = d->world.get(), figure](int) { w->foundOrigami(figure); }, title)) return true;
     d->notice(title + "\n" + text);  // en mitad de una conversación, sin caja
+    d->world->foundOrigami(figure);
     return true;
 }
 

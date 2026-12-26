@@ -64,6 +64,7 @@ public:
     virtual bool fastTravel(uint32_t place) = 0;
     virtual bool canWait(std::string* why) = 0;
     virtual bool canVisit(std::string* why) { return canWait(why); }  // irse a la partida de un amigo
+    virtual void notify(const std::string& text) { (void)text; }     // un aviso en pantalla
     virtual bool visitingFriend() const { return false; }             // está en ella
     virtual void passHours(double hours, bool sleeping) = 0;
     virtual std::string clock() = 0;                          // "14:30, día 3"
@@ -309,6 +310,7 @@ public:
     virtual bool isTagSkill(int av);
     // Estadísticas varias del Pip-Boy (GetPCMiscStat / ModPCMiscStat): índice del juego
     virtual double miscStat(int index) { (void)index; return 0; }
+    virtual void setOrigamiFound(int n) { (void)n; }  // figuras de origami con la nota leída, para las estadísticas
     virtual void modMiscStat(int index, double delta) { (void)index; (void)delta; }
     virtual bool hasPerk(uint32_t ref, uint32_t perk) { (void)ref; return perks_.count(perk) != 0; }
     virtual void addPerk(uint32_t perk) { ++perks_[perk]; }

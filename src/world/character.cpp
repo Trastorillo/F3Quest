@@ -1,5 +1,7 @@
 #include "world/character.h"
 
+#include "data/own_records.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -378,6 +380,7 @@ bool CharacterSystem::useItem(uint32_t form, int limb) {
             }
             return true;
         case ItemKind::Aid:
+            if (form == kRepairKit) return useRepairKit();
             p.inv.remove(form, 1);
             cast(kPlayerRef, form, 0, limb);
             notice(in->name + " used");
@@ -396,6 +399,29 @@ bool CharacterSystem::useItem(uint32_t form, int limb) {
         default:
             return false;
     }
+}
+
+// Deja como nueva la servoarmadura que se lleva puesta, casco incluido. Sin ella, o si no le hace falta, no se gasta
+bool CharacterSystem::useRepairKit() {
+    Inventory& inv = playerInventory();
+    WorldServices* ws = query ? query->services() : nullptr;
+    auto say = [&](const std::string& s) {
+        notice(s);
+        if (ws) ws->notify(s);
+    };
+    bool worn = false, worst = false;
+    for (uint32_t f : inv.equippedArmor(items_))
+        if (const ItemInfo* in = items_.item(f); in && in->powerArmor && in->health > 0) worn = true, worst = worst || inv.condition(f) < 0.995f;
+    if (!worst) {
+        say(worn ? "Your power armor does not need repairs" : "You are not wearing power armor");
+        return false;
+    }
+    for (uint32_t f : inv.equippedArmor(items_))
+        if (const ItemInfo* in = items_.item(f); in && in->powerArmor) inv.setCondition(f, 1);
+    inv.remove(kRepairKit, 1);
+    say("Power armor fully repaired");
+    menus_.touch();
+    return true;
 }
 
 int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toPlayer, bool paid) {

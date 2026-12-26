@@ -1,4 +1,5 @@
 #include "esm.h"
+#include "own_records.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -216,6 +217,7 @@ bool EsmFile::load(FILE* f, const std::string& path, std::string* error) {
     byId_.reserve(records_.size());
     for (size_t i = 0; i < records_.size(); ++i) byId_.emplace(records_[i].formId, i);
     pl.stats.added = records_.size();
+    addOwnRecords(*this);
     return true;
 }
 
@@ -351,8 +353,17 @@ bool EsmFile::parseRange(uint16_t file, size_t pos, size_t end, int32_t parent, 
 }
 
 const Record* EsmFile::byFormId(uint32_t id) const {
-    auto it = byId_.find(id);
-    return it == byId_.end() ? nullptr : &records_[it->second];
+    if (auto it = byId_.find(id); it != byId_.end()) return &records_[it->second];
+    for (const Record& r : own_)
+        if (r.formId == id) return &r;
+    return nullptr;
+}
+
+void EsmFile::addOwn(uint32_t type, uint32_t formId, const std::vector<uint8_t>& subRecords) {
+    const uint32_t at = uint32_t(ownData_.size());
+    ownData_.resize(at + kHeader);  // sin cabecera de verdad: todo lo que dice está en Record
+    ownData_.insert(ownData_.end(), subRecords.begin(), subRecords.end());
+    own_.push_back({type, 0, formId, at, uint32_t(subRecords.size()), -1, kOwnFile});
 }
 
 const Record* EsmFile::byEditorId(const std::string& edid) const {
@@ -366,8 +377,10 @@ const Record* EsmFile::byEditorId(const std::string& edid) const {
         }
         edidIndexed_ = true;
     }
-    auto it = byEdid_.find(lower(edid));
-    return it == byEdid_.end() ? nullptr : &records_[it->second];
+    if (auto it = byEdid_.find(lower(edid)); it != byEdid_.end()) return &records_[it->second];
+    for (const Record& r : own_)
+        if (lower(editorId(r)) == lower(edid)) return &r;
+    return nullptr;
 }
 
 bool EsmFile::subRecords(const Record& r, std::vector<SubRecord>& out, std::vector<uint8_t>& scratch) const {

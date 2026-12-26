@@ -2779,7 +2779,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         setAimed(app, aimed >= 0 ? app.loaded->scene.doors[size_t(aimed)].refId : usable, eye, app.playerYaw + headYaw, note ? std::string("Read ") + note->title : std::string());
         bool pressed = usePressed;
         if (pressed && !app.useLatched && note) {
-            if (app.game.readNote(note->title, f3::origamiNoteText(*note))) haptic(app, 0.5f, 60);
+            if (app.game.readNote(note->figure, note->title, f3::origamiNoteText(*note))) haptic(app, 0.5f, 60);
         } else if (pressed && !app.useLatched && aimed >= 0) useDoor(app, app.loaded->scene.doors[size_t(aimed)]);
         else if (pressed && !app.useLatched && usable && app.game.activate(usable)) haptic(app, 0.5f, 60);
         else if (pressed && !app.useLatched && aimed < 0 && !usable && tryDrink(app, app.playerYaw + headYaw))

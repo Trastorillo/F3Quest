@@ -179,6 +179,11 @@ public:
     std::vector<uint8_t> carryHome(const std::vector<uint8_t>& home);
     void visitScene(const f3net::SceneNews& n);       // friend_items.cpp: lo que ha cambiado en el escenario del amigo
     bool visitingFriend() const override { return visiting_; }
+    void notify(const std::string& text) override;
+    // Se ha leído la nota de una figura de origami (world/origami.h). La primera vez cuenta, y cada tres dan un kit para la
+    // servoarmadura y un trofeo. De visita no cuenta: es la partida del amigo
+    void foundOrigami(const std::string& figure);
+    size_t origamiFound() const { return origamiFound_.size(); }
     bool canVisit(std::string* why = nullptr) override;       // buen momento para irse
     // Los objetos de la visita (friend_items.cpp). trade: quien lleva el trato con el otro
     VisitTrade* trade = nullptr;
@@ -1097,6 +1102,7 @@ private:
     std::set<uint32_t> said_;         // INFO "di una vez" ya dichas
     std::unordered_map<uint32_t, std::vector<uint32_t>> ordered_;
     MessageBox menu_;
+    std::set<std::string> origamiFound_;  // sección ORIG de la partida
     std::function<void(int)> answer_;                 // de ask()
     std::vector<MessageBox> heldMenus_;  // avisos llegados en mitad de una conversación: al acabarla
     std::vector<uint32_t> menuTopics_;  // opciones de diálogo (kDialogue): tema de cada botón

@@ -603,6 +603,7 @@ std::vector<std::pair<std::string, double>> CharacterMenus::counters() const {
         "Robots Disabled", "Contracts Completed", "Corpses Eaten", "Mysterious Stranger Visits"};
     int i = 1;
     for (const char* t : kCounters) out.push_back({t, cs_.miscStat(i++)});
+    if (cs_.origamiFound()) out.push_back({"Origami Figures Found", double(cs_.origamiFound())});  // no es del original: solo si hay
     return out;
 }
 

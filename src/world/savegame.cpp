@@ -820,6 +820,7 @@ std::vector<uint8_t> GameWorld::saveGame() {
     add(fourcc("SEAT"), [&](SaveWriter& w) { persistSeats(w); });
     add(fourcc("RADI"), [&](SaveWriter& w) { io(w, x_.onAir); });
     add(fourcc("PAUS"), [&](SaveWriter& w) { persistPaused(w); });
+    add(fourcc("ORIG"), [&](SaveWriter& w) { io(w, origamiFound_); });
     add(kBody, [&](SaveWriter& w) { for (uint32_t& s : bodySlots) io(w, s); });  // las armas de la cadera y la espalda
     add(kFace, [&](SaveWriter& w) {
         std::string s = FaceState::get().save();
@@ -916,6 +917,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     waiting_.clear();
     fetching_.clear();
     looking_.clear();
+    origamiFound_.clear();
     paused_.clear();
     lateIdle_.clear();
     settled_.clear();
@@ -967,6 +969,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         else if (s.tag == fourcc("LSCR")) io(r, placeScreensOnly_);
         else if (s.tag == fourcc("SEAT")) persistSeats(r);
         else if (s.tag == fourcc("PAUS")) persistPaused(r);
+        else if (s.tag == fourcc("ORIG")) io(r, origamiFound_);
         else if (s.tag == fourcc("RADI")) io(r, x_.onAir);
         else if (s.tag == kBody) for (uint32_t& slot : bodySlots) io(r, slot);
         else if (s.tag == kChar) {
@@ -990,6 +993,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         }
     }
     if (!ok) return false;
+    hooks_.actors->setOrigamiFound(int(origamiFound_.size()));
     // Un DLC que no estaba cuando se guardó: sus misiones de inicio empiezan ahora
     if (int n = rt_.startMissingQuests()) log("cargar: " + std::to_string(n) + " misiones nuevas al empezar (DLC)");
     // Las puertas de adorno se podían abrir en versiones anteriores: en una partida de entonces, otra vez cerradas

@@ -52,6 +52,8 @@ public:
     bool isTagSkill(int a) override;
     double miscStat(int index) override;
     void modMiscStat(int index, double delta) override;
+    void setOrigamiFound(int n) override { origamiFound_ = n; }
+    int origamiFound() const { return origamiFound_; }
     void rewardXP(int xp) override;
     void rewardKarma(int karma) override;
     void addItem(uint32_t ref, uint32_t item, int count, bool silent) override;
@@ -349,6 +351,8 @@ private:
     float questClock_ = 0;
     std::function<void()> menuDone_;
     std::vector<std::string> notices_;
+    int origamiFound_ = 0;  // lo guarda GameWorld
+    bool useRepairKit();
     std::vector<uint32_t> noteList_;
     std::set<uint32_t> readNotes_;
     std::vector<TempEffect> temps_;

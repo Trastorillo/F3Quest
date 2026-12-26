@@ -134,7 +134,8 @@ public:
     // Lo que se mira de cerca: se enseña su nombre (0: nada). grab: se coge con el agarre, no se activa
     // own: lo que no es de la partida (una figura de origami), con su propio texto
     void setAim(uint32_t ref, bool grab = false, const std::string& own = {});
-    bool readNote(const std::string& title, const std::string& text);  // una nota, en la caja de mensajes. false: ahora no
+    // La nota de una figura, en la caja de mensajes; al cerrarla, la figura cuenta como encontrada. false: ahora no puede ser
+    bool readNote(const std::string& figure, const std::string& title, const std::string& text);
 
 private:
     struct Impl;

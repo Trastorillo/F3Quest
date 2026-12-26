@@ -1,4 +1,7 @@
 #include "world/game_world.h"
+
+#include "data/own_records.h"
+#include "world/origami.h"
 #include "world/idle.h"
 
 #include <algorithm>
@@ -1526,6 +1529,31 @@ bool GameWorld::ask(const std::string& text, const std::vector<std::string>& but
     answer_ = std::move(done);
     openMenu(m);
     return true;
+}
+
+void GameWorld::notify(const std::string& text) {
+    MessageBox m;
+    m.kind = MessageBox::kNotification, m.text = text;
+    openMenu(m);
+}
+
+void GameWorld::foundOrigami(const std::string& figure) {
+    if (visiting_ || !origamiNote(figure) || !origamiFound_.insert(figure).second) return;
+    constexpr size_t kEach = 3;
+    const size_t n = origamiFound_.size(), all = origamiSpots().size();
+    hooks_.actors->setOrigamiFound(int(n));
+    const std::string count = std::to_string(n) + " of " + std::to_string(all) + " origami figures found";
+    log("origami: " + figure + ", " + count);
+    const bool prize = n % kEach == 0;
+    if (prize) hooks_.actors->addItem(QuestRuntime::kPlayerRef, kRepairKit, 1, false);
+    if (!prize && n < all) {
+        const size_t left = kEach - n % kEach;
+        return notify(count + (n + left <= all ? ". " + std::to_string(left) + " more for a Power Armor Repair Kit" : ""));
+    }
+    const std::string title = n < all ? "Trophy: Origami Collector" : "Trophy: Origami Master";
+    std::string text = count + ".";
+    if (prize) text += "\nReward: Power Armor Repair Kit.\nUse it from your Pip-Boy (Items > Aid) to fully repair the power armor you are wearing.";
+    if (!ask(text, {"OK"}, nullptr, title)) notify(title + "\n" + text);
 }
 
 void GameWorld::pressButton(int index) {

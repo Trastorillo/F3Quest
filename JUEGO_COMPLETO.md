@@ -163,7 +163,10 @@ En multivista, cada programa de vértices usa `Stereo::vs()`, `TO_EYE` y, si nec
 - **Figuras de origami** (1.7.4): 26 escaneos del autor (CC BY 4.0), de adorno sobre mesas de interiores, de 20 a 30 cm. Van en el
   APK (`android/assets/origami.pak`): 6.000 triángulos y una textura de 512 cada una, aligeradas con `tools/origami/`. Los sitios están
   en `src/world/origami_spots.inc`. Fijas, sin referencia: ni se cogen ni salen en las partidas. Con una delante, A lee su nota
-  (1.7.5): quién la diseñó (`src/world/origami_names.inc`) y quién la plegó. `f3info origami <Data> sitios <celda>`
+  (1.7.5): quién la diseñó (`src/world/origami_names.inc`) y quién la plegó.
+- **Encontrar las figuras** (1.8): cada nota leída por primera vez cuenta (`GameWorld::foundOrigami`, sección `ORIG` de la partida, que
+  las versiones anteriores se saltan). Cada tres dan un trofeo y un **Power Armor Repair Kit**, y con las 26 sale el último trofeo. El kit
+  deja al 100 % la servoarmadura puesta, con su casco; no es del juego (`src/data/own_records.h`). De visita no cuentan. `f3info premio <Data>`. `f3info origami <Data> sitios <celda>`
   busca huecos en las mesas, y `comprueba`, que las puestas apoyan y no tocan nada.
 - **Refresh Rate** (1.7): 72 o 90 Hz, al momento y con cualquier modo (`android/display_rate.h`). A 90 se pide a la GPU un nivel alto; a 72,
   uno moderado (1.7.3), porque sin pedir nada las gafas ponen el alto. El registro apunta cada 30 s el calor (`android/thermal.h`).
