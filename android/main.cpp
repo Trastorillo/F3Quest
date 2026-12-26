@@ -485,6 +485,7 @@ struct App {
     // Sentado en un mueble de la partida: quieto en el asiento (sin gravedad, que lo subiría al asiento o a la mesa)
     // y con la vista a la altura de alguien sentado. Se levanta al mover el stick.
     bool sittingDown = false;
+    bool standPressed = false;  // B, sentado
     // Sentado, el stick solo levanta si se suelta primero (el que traía de elegir en un menú no cuenta) y luego se
     // empuja a fondo un rato: rozarlo levantaba sin querer en mitad del examen
     bool standArmed = false;
@@ -2319,8 +2320,9 @@ void readJump(App& app) {
     XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
     xrGetActionStateBoolean(app.session, &gi, &st);
     const bool down = st.isActive && st.currentState;
-    const bool busy = menuInFront(app) || app.game.movementLocked() || app.sittingDown;
-    app.jumpPressed = down && !app.jumpHeld && !busy;
+    const bool busy = menuInFront(app) || app.game.movementLocked(), fresh = down && !app.jumpHeld && !busy;
+    app.jumpPressed = fresh && !app.sittingDown;
+    app.standPressed = fresh && app.sittingDown;  // sentado, B levanta
     app.jumpHeld = down;
 }
 
@@ -2633,9 +2635,11 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     if (app.sittingDown) {
         if (!mv.isActive) app.standArmed = false, app.standHold = 0;  // menú o controles quitados: no cuenta
         else if (stickMag < 0.25f) app.standArmed = true, app.standHold = 0;
-        else if (app.standArmed && stickMag > 0.7f) app.standHold += dt;
+        else if (app.standArmed && stickMag > 0.6f) app.standHold += dt;
         else app.standHold = 0;
-        if (app.standHold < 0.5f) mv.isActive = XR_FALSE;  // aún sentado: el stick no anda
+        if (app.standHold < 0.3f) mv.isActive = XR_FALSE;  // aún sentado: el stick no anda
+        if (app.standPressed) app.game.standUp();
+        app.standPressed = false;
     }
     if (mv.isActive) {
         // Anda, o corre si se ha encendido con el stick derecho (moveSpeed). La dirección, la del stick

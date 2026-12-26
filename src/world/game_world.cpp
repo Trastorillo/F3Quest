@@ -1881,8 +1881,13 @@ bool GameWorld::defaultActivate(uint32_t id) {
         return true;
     }
     if (s && s->baseType == fourcc("FURN")) {
-        // Una cama: a dormir (si no se puede, a sentarse en ella)
-        if (isBed(s->base) && !hookMenu_ && controls_ && canWait()) {
+        // Una cama: a dormir. Si no se puede, se dice por qué, y no se queda sentado en ella
+        std::string why;
+        if (isBed(s->base) && !hookMenu_ && controls_ && !canWait(&why)) {
+            notify(why);
+            return true;
+        }
+        if (isBed(s->base) && !hookMenu_ && controls_) {
             hookMenu_ = true;
             if (hooks_.character->open(GameMenu::kWait, 1, [this] { hookMenu_ = false; })) return true;
             hookMenu_ = false;
@@ -2416,6 +2421,7 @@ std::vector<uint32_t> GameWorld::usables() {
     for (uint32_t id : hereRefs_) {
         RefState* s = ref(id);
         if (!s || !s->enabled || !here(*s) || s->trigger) continue;
+        if (id == player().sittingOn) continue;  // el suyo: activarlo lo volvía a sentar, sin dejarle levantarse
         // Un asiento ocupado no se ofrece, como en el original. Solo se mira en los que están a mano
         if (s->baseType == fourcc("FURN") && std::hypot(s->pos[0] - player().pos[0], s->pos[1] - player().pos[1]) < 250 && !isBed(s->base) && playerPlace(id) < 0) continue;
         if (s->actor ? isDead(id) && !hasActivate(id)
@@ -3013,6 +3019,63 @@ void GameWorld::stopWalking(uint32_t id) {
     walkers_.erase(it);
 }
 
+float GameWorld::apart(const RefState& a, const RefState& b) {
+    auto half = [&](const RefState& s) { return s.creature ? std::clamp(bodyRadius(s.base), 12.0f, 60.0f) : 17.0f; };
+    return half(a) + half(b);
+}
+
+bool GameWorld::inTheWay(const RefState& a, uint32_t other) {
+    const RefState* o = other == a.ref ? nullptr : ref(other);
+    return o && o->enabled && here(*o) && !o->sittingOn && std::fabs(o->pos[2] - a.pos[2]) < 60 && !hooks_.combat->isDead(other) &&
+           !hooks_.combat->knockedState(other);
+}
+
+// Los caminos de cada uno no saben de los demás: quien se cruza con otro se aparta de lado sin dejar de andar, y de frente
+// los dos a su derecha. Nunca se sale de la malla ni pierde de vista su siguiente punto; si no cabe, pasa como antes.
+void GameWorld::stepAside(RefState& a, const Walker& w, float yaw, float speed, float dt) {
+    const float fx = std::sin(yaw), fy = std::cos(yaw);
+    float shift = 0;
+    auto mind = [&](uint32_t id) {
+        if (!inTheWay(a, id)) return;
+        const RefState& o = *ref(id);
+        const float dx = o.pos[0] - a.pos[0], dy = o.pos[1] - a.pos[1], room = apart(a, o);
+        const float ahead = dx * fx + dy * fy, right = dx * fy - dy * fx;
+        if (ahead < -room * 0.5f || ahead > room + 50 || std::fabs(right) >= room) return;
+        const float want = room - std::fabs(right);
+        if (want > std::fabs(shift)) shift = right > 4 ? -want : want;
+    };
+    for (uint32_t id : actors_)
+        if (id != QuestRuntime::kPlayerRef) mind(id);
+    mind(QuestRuntime::kPlayerRef);
+    if (std::fabs(shift) < 0.5f || w.next >= w.pts.size()) return;
+    const float step = std::clamp(shift, -0.7f * speed * dt, 0.7f * speed * dt);
+    float to[3] = {a.pos[0] + fy * step, a.pos[1] - fx * step, a.pos[2]};
+    const std::vector<uint32_t> cells = navCells(a.world, a.cell, to);
+    const NavWorld::Spot s = nav().locate(cells, to, 40);
+    if (!s || std::hypot(s.p[0] - to[0], s.p[1] - to[1]) > 1) return;
+    const NavPoint& next = w.pts[w.next];
+    const float far = std::hypot(next[0] - to[0], next[1] - to[1]);
+    for (float d = 30; d < std::min(far, 121.0f); d += 30) {
+        const float k = d / far, q[3] = {to[0] + (next[0] - to[0]) * k, to[1] + (next[1] - to[1]) * k, s.p[2] + (next[2] - s.p[2]) * k};
+        const NavWorld::Spot on = nav().locate(cells, q, 60);
+        if (!on || std::hypot(on.p[0] - q[0], on.p[1] - q[1]) > 3) return;
+    }
+    for (size_t i = 0; i < 2; ++i) a.pos[i] = to[i];
+    a.pos[2] = s.p[2];
+}
+
+bool GameWorld::placeTaken(const RefState& a, const float goal[3]) {
+    auto there = [&](uint32_t id) {
+        if (!inTheWay(a, id)) return false;
+        const RefState& o = *ref(id);
+        const auto w = walkers_.find(id);
+        const float room = apart(a, o);
+        return (w == walkers_.end() || w->second.speed <= 0) && std::hypot(o.pos[0] - goal[0], o.pos[1] - goal[1]) < room &&
+               std::hypot(o.pos[0] - a.pos[0], o.pos[1] - a.pos[1]) < room + 4;
+    };
+    return there(QuestRuntime::kPlayerRef) || std::any_of(actors_.begin(), actors_.end(), there);
+}
+
 float GameWorld::walkStep(RefState& a, const float goal[3], float arrive, float speed, float dt) {
     const uint32_t id = a.ref;
     Walker& w = walkers_[id];
@@ -3048,6 +3111,8 @@ float GameWorld::walkStep(RefState& a, const float goal[3], float arrive, float 
             a.pos[1] += (p[1] - a.pos[1]) * s / d;
             left -= s;
         }
+        // A sentarse hay que llegar a la marca justa: ahí ya no se aparta
+        if (arrive > 2 || flat(a.pos, goal) > 80) stepAside(a, w, yaw, speed, dt);
     }
     // Gira hacia donde anda, sin saltos
     float turn = std::remainder(yaw - a.rot[2], 6.2831853f);
@@ -3075,6 +3140,7 @@ float GameWorld::walkStep(RefState& a, const float goal[3], float arrive, float 
     } else {
         rest = flat(a.pos, goal);
     }
+    if (arrive > 2 && rest > arrive && rest < 100 && placeTaken(a, goal)) rest = 0;  // a su lado, no encima
     // En cada paso, no solo al cambiar de velocidad: si la escena se monta (o se vuelve a montar) con el personaje ya
     // andando, el aviso anterior se perdió y se deslizaba con la postura de reposo
     if (rest > arrive) {

@@ -671,6 +671,64 @@ public:
             last_[c.ref] = now;
         }
     }
+    // Convivencia: cuánto rato pasa cada pareja metida una en la otra (de pie, a menos de medio cuerpo), y cuánto anda cada
+    // uno por encima de algo que no es el suelo (lo que se pinta, muy por encima de por donde le lleva la malla)
+    struct Shared { float still = 0, passing = 0, first = 0; float at[3] = {}; };
+    struct OnTop { float time = 0, first = 0, most = 0; std::string what; float at[3] = {}; };
+    std::map<std::pair<std::string, std::string>, Shared> shared_;
+    std::map<std::string, OnTop> onTop_;
+    std::map<uint32_t, std::array<float, 2>> crowdLast_;
+    float crowdTime_ = 0;
+    void crowd(float t, float dt) {
+        if (!scene_ || !world) return;
+        struct Body { uint32_t ref; const Placement* p; bool moving; };
+        std::vector<Body> all;
+        for (const Combatant& c : combat.combatants()) {
+            const Placement& p = c.scene->placements[size_t(c.placement)];
+            if (p.hidden || c.off || c.creature || c.state == Combatant::kDead || c.state == Combatant::kDown || world->sitting(c.ref) || world->isUnconscious(c.ref)) continue;
+            auto& was = crowdLast_[c.ref];
+            const float went = std::hypot(p.m[12] - was[0], p.m[13] - was[1]);
+            was = {p.m[12], p.m[13]};
+            all.push_back({c.ref, &p, went > 10 * dt && went < 64});
+            float at[3];
+            if (!world->refPos(c.ref, at) || went >= 64 || !world->sameSpaceAsPlayer(c.ref)) continue;
+            const float over = p.m[14] - at[2];
+            if (over < 13) continue;
+            OnTop& o = onTop_[c.edid];
+            if (!o.time) {
+                o.first = t, std::memcpy(o.at, p.m + 12, sizeof o.at);
+                CollisionWorld::RayHit h;
+                const float from[3] = {p.m[12], p.m[13], p.m[14] + 8}, down[3] = {0, 0, -1};
+                if (cw_->raycast(from, down, 30, h) && h.placement >= 0) {
+                    const Placement& s = scene_->placements[size_t(h.placement)];
+                    o.what = formName(esm_, world->refBase(s.refId));
+                }
+            }
+            o.time += dt, o.most = std::max(o.most, over);
+        }
+        crowdTime_ += dt;
+        for (size_t i = 0; i < all.size(); ++i)
+            for (size_t k = i + 1; k < all.size(); ++k) {
+                const float *a = all[i].p->m + 12, *b = all[k].p->m + 12;
+                if (std::hypot(a[0] - b[0], a[1] - b[1]) > 24 || std::fabs(a[2] - b[2]) > 60) continue;
+                Shared& s = shared_[std::minmax(formName(esm_, all[i].ref), formName(esm_, all[k].ref))];
+                if (s.still + s.passing == 0) s.first = t, std::memcpy(s.at, a, sizeof s.at);
+                (all[i].moving || all[k].moving ? s.passing : s.still) += dt;
+            }
+    }
+    void reportCrowd() const {
+        float still = 0, passing = 0, top = 0;
+        for (const auto& [who, s] : shared_) {
+            still += s.still, passing += s.passing;
+            if (s.still + s.passing > 0.5f)
+                std::printf("  solapados %s y %s: %.1f s quietos, %.1f s andando (desde %.0f, en %.0f %.0f %.0f)\n", who.first.c_str(), who.second.c_str(), s.still, s.passing, s.first, s.at[0], s.at[1], s.at[2]);
+        }
+        for (const auto& [who, o] : onTop_) {
+            top += o.time;
+            std::printf("  subido %s a %s: %.1f s, hasta %.0f (desde %.0f, en %.0f %.0f %.0f)\n", who.c_str(), o.what.c_str(), o.time, o.most, o.first, o.at[0], o.at[1], o.at[2]);
+        }
+        std::printf("convivencia en %.0f s: solapados %.1f s quietos y %.1f s andando (%zu parejas); subidos a algo %.1f s (%zu)\n", crowdTime_, still, passing, shared_.size(), top, onTop_.size());
+    }
     // Las cabezas que siguen a alguien (Look), como en las gafas
     void turnHeads(float t, IdlePlayer& idles, const float eye[3]) {
         for (size_t i = 0; scene_ && i < scene_->placements.size(); ++i) {
@@ -1644,7 +1702,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             if (vr) vr->frame(view.t, step);
             if (vr && vr->over()) break;
             world.tick(step);
-            if (stage) stage->updateExtras(), stage->measure(view.t, step, view.idles);
+            if (stage) stage->updateExtras(), stage->measure(view.t, step, view.idles), stage->crowd(view.t, step);
             if (stage) {
                 float eye[3];
                 world.refPos(QuestRuntime::kPlayerRef, eye);
@@ -1752,6 +1810,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             std::printf("\n");
         }
         if (stage && !vr) stage->report();
+        if (stage) stage->reportCrowd();
         if (vr && db.questByEdid("CG04") && world.quests().stageDone(db.questByEdid("CG04")->formId, 0)) vr->checkSkills();
         if (vr) std::printf("jugador: %s, %d fallos\n", vr->done() ? "todos los pasos" : "SIN ACABAR los pasos", vr->failures());
         std::printf("al cabo de %.1f s:", view.t);

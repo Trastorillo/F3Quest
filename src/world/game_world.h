@@ -1062,6 +1062,11 @@ private:
     // Un paso hacia goal. Devuelve lo que falta por andar (0: no puede acercarse más).
     float walkStep(RefState& a, const float goal[3], float arrive, float speed, float dt);
     void stopWalking(uint32_t id);
+    // A cuánto se quedan dos cuerpos para no meterse uno en otro, y si ese está de pie en medio
+    float apart(const RefState& a, const RefState& b);
+    bool inTheWay(const RefState& a, uint32_t other);
+    void stepAside(RefState& a, const Walker& w, float yaw, float speed, float dt);
+    bool placeTaken(const RefState& a, const float goal[3]);  // hay otro parado allí, y ya está a su lado
     void openDoorsAhead(const RefState& a);         // las que cruza su camino, no las que solo tiene cerca
     bool pathCrosses(const Walker& w, const RefState& a, const RefState& door);
     void passDoor(uint32_t actor, uint32_t door);   // un personaje cruza una puerta con destino

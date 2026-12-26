@@ -7,9 +7,11 @@
 //   - Huyen según lo que valen los dos bandos, no según su propia salud: la fuerza de cada uno es el daño por segundo que
 //     hace por lo que aguanta. Si la de los suyos entre la del otro bando no llega a lo que pide su confianza, se va; si
 //     vuelve a llegar, vuelve. Se repasa cada fCombatThreatRatioUpdateTime. Los frenéticos (agresividad 3) no huyen.
+//     A esa cuenta se le suma el ánimo, entre fCombatConfidenceModifierMax (entero) y Min (en las últimas). Sin él, todo lo
+//     cauto huía del jugador nada más verlo: las cucarachas del Refugio no le hacían ningún daño.
 //   - Al huir buscan dónde esconderse lejos (fCombatFlee*CoverDistance) y si no hay, corren fCombatFleeNormalDistance;
 //     allí esperan fCombatFleeWaitTime.
-// Estimado: los puntos que se prueban, cuánto se tarda en dar un sitio por imposible, y el golpe por segundo de quien va
+// Estimado: que el ánimo salga de la salud que le queda, los puntos que se prueban, cuánto se tarda en dar un sitio por imposible, y el golpe por segundo de quien va
 // sin arma. Sin hacer: salir por una puerta cercana, y las estrategias de grupo (flanquear, avanzar, replegarse).
 #include <algorithm>
 #include <cmath>
@@ -120,7 +122,9 @@ bool CombatWorld::wantsToFlee(Combatant& a, uint32_t target) {
         const auto g = [&](const char* n, double d) { return float(query ? query->gameSetting(n, d) : d); };
         a.threatTime = clock_ + g("fCombatThreatRatioUpdateTime", 7.5);
         const int c = std::clamp(a.confidence, 0, 4);
-        a.scared = a.aggression < 3 && threatRatio(a, target) < kConfidence[c];
+        const float low = g("fCombatConfidenceModifierMin", -0.25), high = g("fCombatConfidenceModifierMax", 1);
+        const float mood = low + (high - low) * std::clamp(a.health / std::max(a.maxHealth, 1.0f), 0.0f, 1.0f);
+        a.scared = a.aggression < 3 && threatRatio(a, target) + mood < kConfidence[c];
     }
     return a.scared;
 }

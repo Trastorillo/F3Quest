@@ -52,10 +52,15 @@ struct CollisionTri {
 // `down` por debajo (la malla de navegación no lo sigue del todo). En un mueble, la del mueble: lo que hay debajo es la
 // colisión del propio asiento, y pegado a ella se le veía sentado en el aire o encima de la silla. Para todas las vistas
 // (la celda, los que llegan de otra y el exterior). ground(x, y, zTop, zBottom, z): como CollisionWorld::groundHeight.
+// Primero, lo que haya a la altura de la malla: si se coge sin más lo más alto, al pasar junto a una mesa o por una puerta
+// automática se subía a ella.
 template <class Ground>
 float actorFloor(const float pos[3], bool inFurniture, float up, float down, const Ground& ground) {
+    constexpr float kOver = 16, kUnder = 24;
     float z;
-    return !inFurniture && ground(pos[0], pos[1], pos[2] + up, pos[2] - down, z) ? z : pos[2];
+    if (inFurniture) return pos[2];
+    if (ground(pos[0], pos[1], pos[2] + kOver, pos[2] - kUnder, z)) return z;
+    return ground(pos[0], pos[1], pos[2] + up, pos[2] - down, z) ? z : pos[2];
 }
 
 class CollisionWorld {
