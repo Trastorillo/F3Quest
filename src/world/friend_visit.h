@@ -58,6 +58,11 @@ public:
     const f3net::Link& link() const { return link_; }
     std::string takeMeta() { return link_.takeMeta(); }
     void sendMeta(const std::string& name) { if (together()) link_.post(f3net::packMeta(name)); }
+    // Chat de voz
+    void sendVoiceOn(bool on) { if (together()) link_.post(f3net::packVoiceOn(on)); }
+    int friendVoice() const { return link_.voiceOn(); }
+    void sendVoice(const std::vector<f3net::VoiceFrame>& frames) { if (together()) link_.sendVoice(frames); }
+    std::vector<f3net::VoiceFrame> takeVoice() { return link_.takeVoice(); }
     FriendItems& items() { return items_; }
 
     enum class News {

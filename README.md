@@ -17,7 +17,8 @@ Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu pro
 
 - La misión principal y los cinco DLC llegan al final en las pruebas automáticas del PC, por 106 recorridos distintos. En las
   gafas solo se ha jugado una parte (ver [MISIONES.md](MISIONES.md)).
-- Cooperativo para dos, en alfa: se pide ayuda desde la pausa y un amigo viaja a tu partida, en la misma wifi o por internet
+- Cooperativo para dos, en alfa: se pide ayuda desde la pausa y un amigo viaja a tu partida, en la misma wifi o por internet,
+  con chat de voz opcional
   (ver [COOPERATIVO.md](COOPERATIVO.md)).
 - **Conexión a internet.** Al abrirse, pregunta a GitHub si hay una versión nueva. Con el cooperativo por internet, además,
   usa un servidor de salas ([qué ve cada uno](servidor/LEEME.md)). No envía nada más.

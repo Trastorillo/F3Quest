@@ -62,6 +62,7 @@ void Link::drop() {
     latest_ = {}, actorsSeen_ = actorsSent_ = 0;
     fightIn_.clear();
     metaIn_.clear(), lookIn_.clear();
+    voiceIn_.clear(), voiceOn_ = -1;
     version_.clear(), name_.clear();
     forgetWorld();
     for (auto& m : mailOut_) unheard_.push_back(std::move(m));
@@ -156,6 +157,10 @@ void Link::take(const Packet& k, const Address& from, double now) {
         }
         return;
     }
+    if (k.kind == Kind::kVoice) {
+        if (voiceIn_.size() < 100) voiceIn_.insert(voiceIn_.end(), k.voice.begin(), k.voice.end());
+        return;
+    }
     if (k.kind != Kind::kPose) return;
     heard_ = now;
     track_.add(k.seq, k.pose, now);
@@ -239,6 +244,12 @@ void Link::sendActors(const Actors& actors) {
     if (!bytes.empty()) send(peerAt_, bytes);
 }
 
+void Link::sendVoice(const std::vector<VoiceFrame>& frames) {
+    if (!peer_) return;
+    const auto bytes = packVoice(id_, frames);
+    if (!bytes.empty()) send(peerAt_, bytes);
+}
+
 void Link::post(std::vector<uint8_t> bytes) {
     if (peer_ && !bytes.empty() && bytes.size() <= kPiece) mailOut_.push_back(std::move(bytes));
 }
@@ -262,6 +273,8 @@ void Link::takeMailPart(const Packet& k, double now) {
             if (fightIn_.size() < 64) fightIn_.push_back(event);
         } else if (std::string meta; unpackMeta(data, meta)) {
             metaIn_ = meta;
+        } else if (bool on = false; unpackVoiceOn(data, on)) {
+            voiceOn_ = on;
         } else if (Look look; unpackLook(data, look)) {
             lookIn_ = data;
         } else mailIn_.push_back(std::move(it->second));

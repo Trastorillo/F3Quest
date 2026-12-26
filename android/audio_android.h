@@ -17,6 +17,8 @@ struct Pcm;
 }
 }
 
+namespace f3net { class VoicePlayer; }
+
 namespace f3a {
 
 struct LooseFiles {
@@ -77,6 +79,14 @@ void npcFootsteps(uint32_t ref, const float feet[3], float dt, float speed, cons
 void underwater(bool on);
 // FadeSFX: los efectos a 0 (out) o de vuelta, en esos segundos
 void fadeEffects(bool out, float seconds);
+
+// Chat de voz. El micrófono (con el permiso ya dado): se llama cada fotograma con lo que se quiere, y dice cómo está. Se abre y se
+// cierra en otro hilo. micRead: lo oído desde la última vez, en mono
+enum class Mic { kOff, kOpening, kOn, kFailed };
+Mic mic(bool want);
+size_t micRead(int16_t* out, size_t most, int& rate);
+// Lo que dice el amigo, desde pos (nullptr: en los dos oídos). Cada fotograma; player nullptr: nadie
+void talker(const std::shared_ptr<f3net::VoicePlayer>& player, const float* pos, float gain);
 
 // Sonido de un vídeo, por el canal de la música (nullptr: lo quita)
 void videoSound(std::unique_ptr<f3::audio::Stream> s);

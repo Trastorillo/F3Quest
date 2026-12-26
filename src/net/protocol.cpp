@@ -172,6 +172,25 @@ bool unpackMeta(const std::vector<uint8_t>& bytes, std::string& name) {
     return !name.empty();
 }
 
+std::vector<uint8_t> packVoiceOn(bool on) { return {kVoiceTag, uint8_t(on)}; }
+
+bool unpackVoiceOn(const std::vector<uint8_t>& bytes, bool& on) {
+    if (bytes.size() != 2 || bytes[0] != kVoiceTag || bytes[1] > 1) return false;
+    on = bytes[1];
+    return true;
+}
+
+std::vector<uint8_t> packVoice(uint32_t from, const std::vector<VoiceFrame>& frames) {
+    if (frames.empty() || frames.size() > kVoicePacket) return {};
+    Writer w = start(Kind::kVoice, from);
+    w.u8(uint32_t(frames.size()));
+    for (const VoiceFrame& f : frames) {
+        w.u32(f.seq), w.u16(uint16_t(f.first)), w.u8(f.step);
+        for (const uint8_t b : f.bits) w.u8(b);
+    }
+    return w.out;
+}
+
 std::vector<uint8_t> packActors(uint32_t from, uint32_t seq, const Actors& a) {
     if (!a.place || (a.all.empty() && a.shots.empty()) || a.all.size() > kMaxActors || a.shots.size() > kMaxSeen) return {};
     Writer w = start(Kind::kActors, from);
@@ -332,6 +351,18 @@ Packet unpack(const uint8_t* data, size_t size) {
             if (n < 0.5f || n > 1.5f) return bad;
             for (float& v : p.vel) v = r.part(kFast);
             p.run = r.unit();
+            break;
+        }
+        case uint32_t(Kind::kVoice): {
+            k.kind = Kind::kVoice;
+            const uint32_t n = r.u8();
+            if (!r.ok || !n || n > kVoicePacket || r.left != n * (7 + kVoiceSamples / 2)) return bad;
+            k.voice.resize(n);
+            for (VoiceFrame& f : k.voice) {
+                f.seq = r.u32(), f.first = int16_t(uint16_t(r.u16())), f.step = uint8_t(r.u8());
+                if (f.step > 88) return bad;
+                for (uint8_t& b : f.bits) b = uint8_t(r.u8());
+            }
             break;
         }
         case uint32_t(Kind::kBye): k.kind = Kind::kBye; break;

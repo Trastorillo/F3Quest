@@ -1,6 +1,7 @@
 #include "world/help_signal.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -25,6 +26,13 @@ void HelpSignal::attach(CharacterSystem& cs) {
     cs.saves.shareMeta = [this] { shareMeta(); };
     cs.saves.metaShared = [this] { return metaSent_; };
     cs.saves.friendMeta = [this] { return friendMeta_.empty() ? std::pair<std::string, std::string>() : std::pair(help_text::onMeta(visit_.friendName()), friendMeta_); };
+    cs.saves.voice = [this](std::string& who, std::string& theirs) {
+        who = help_text::voiceOf(visit_.friendName()), theirs = visit_.friendVoice() == 1 ? "ON" : "OFF";
+        return voice_;
+    };
+    cs.saves.toggleVoice = [this] { toggleVoice(); };
+    cs.saves.mic = [this]() -> std::string { return !micOn_ ? "OFF" : mic_ == Mic::kDenied ? "NOT ALLOWED" : mic_ == Mic::kFailed ? "NOT AVAILABLE" : "ON"; };
+    cs.saves.toggleMic = [this] { toggleMic(); };
     cs_ = &cs;
     net_.via(&relay_), visit_.via(&relay_);
     if (relay_.available()) {
@@ -241,10 +249,67 @@ void HelpSignal::updateMeta() {
     say(help_text::metaOf(visit_.friendName(), name));
 }
 
-// Primera línea: estas gafas. Un + distingue a los amigos de los bloqueados; @, el nombre de Meta propio, y =, el de un amigo.
+float voiceGain(const float from[3], const float at[3]) {
+    const float d = std::hypot(from[0] - at[0], from[1] - at[1], from[2] - at[2]);
+    return 1.4f * std::clamp(1.0f - (d - 350) / 4000, 0.5f, 1.0f);
+}
+
+void HelpSignal::toggleVoice() {
+    if (!visit_.together()) return;
+    voice_ = !voice_, micOn_ = true;
+    micSaid_ = Mic::kOff;
+    if (!withStranger()) voiceKept_ = voice_, write();
+    visit_.sendVoiceOn(voice_);
+    if (!voice_) return;
+    const std::string& who = visit_.friendName();
+    if (visit_.friendVoice() < 0) return say(help_text::voiceOld(who));
+    if (!visit_.friendVoice()) say(help_text::voiceWaiting(who));
+}
+
+void HelpSignal::updateVoice(double now) {
+    const uint32_t with = visit_.together() ? visit_.link().friendId() : 0;
+    if (with != voiceWith_) {                     // ha llegado, se ha ido, o ha vuelto a entrar
+        if (with) voice_ = voiceKept_ && !withStranger(), micOn_ = true, visit_.sendVoiceOn(voice_);
+        voiceWith_ = with, voiceAt_ = now, heardVoice_ = -1, micSaid_ = Mic::kOff;
+        if (!with) voice_ = false;
+        sender_.reset(), player_->reset();
+    }
+    // Se dice al empezar y al acabar; quien lo pide sin que se le haya abierto, como mucho cada minuto
+    if (const int theirs = with ? visit_.friendVoice() : -1; theirs != heardVoice_) {
+        const bool had = heardVoice_ == 1;
+        heardVoice_ = theirs;
+        if (theirs == 1 && !voice_ && now - voiceSaid_ > 60) voiceSaid_ = now, say(help_text::voiceAsks(visit_.friendName()));
+        if (theirs == 0 && had && voice_) say(help_text::voiceOff(visit_.friendName()));
+    }
+    const bool linked = with && voiceLinked();
+    if (linked != linked_) {
+        linked_ = linked, sender_.reset(), player_->reset();
+        if (linked) say(help_text::voiceBoth(visit_.friendName()));
+        if (log) log(linked ? "voz: abierta" : "voz: cerrada");
+    }
+    // El micrófono se abre solo cuando hay quien escuche
+    const Mic was = mic_;
+    mic_ = microphone ? microphone(linked && micOn_) : Mic::kOff;
+    if (mic_ != was && was == Mic::kOn) sender_.reset();
+    if ((mic_ == Mic::kDenied || mic_ == Mic::kFailed) && mic_ != micSaid_) micSaid_ = mic_, say(mic_ == Mic::kDenied ? help_text::kMicDenied : help_text::kMicFailed);
+    if (mic_ == Mic::kOn && hearMic) {
+        int16_t buf[2048];
+        int rate = f3net::kVoiceRate;
+        for (int i = 0; i < 16; ++i) {
+            const size_t n = hearMic(buf, std::size(buf), rate);
+            if (linked && micOn_) sender_.feed(buf, n, rate);
+            if (n < std::size(buf)) break;
+        }
+        for (std::vector<f3net::VoiceFrame> f; linked && !(f = sender_.take()).empty();) visit_.sendVoice(f);
+    }
+    for (const f3net::VoiceFrame& f : visit_.takeVoice())
+        if (linked) player_->push(f);
+}
+
+// Primera línea: estas gafas. ~, que se quiere el chat de voz con los amigos. Un + distingue a los amigos de los bloqueados; @, el nombre de Meta propio, y =, el de un amigo.
 void HelpSignal::remember(const std::string& file) {
     auto hex = [](const std::string& s, size_t n) { return s.size() == n && s.find_first_not_of("0123456789abcdef") == std::string::npos; };
-    file_ = file, id_.clear(), blocked_.clear(), contacts_.clear(), metas_.clear(), meta_.clear();
+    file_ = file, id_.clear(), blocked_.clear(), contacts_.clear(), metas_.clear(), meta_.clear(), voiceKept_ = false;
     std::ifstream in(file, std::ios::binary);
     std::string line;
     if (std::getline(in, line) && hex(line, 32)) id_ = line;
@@ -253,6 +318,8 @@ void HelpSignal::remember(const std::string& file) {
             contacts_[line.substr(1, 16)] = f3net::cleanName(line.substr(18));
         else if (!line.empty() && line[0] == '@')
             meta_ = f3net::cleanMeta(line.substr(1));
+        else if (line == "~voice")
+            voiceKept_ = true;
         else if (line.size() > 18 && line[0] == '=' && line[17] == ' ' && contacts_.count(line.substr(1, 16)) && !f3net::cleanMeta(line.substr(18)).empty())
             metas_[line.substr(1, 16)] = f3net::cleanMeta(line.substr(18));
         else if (line.size() > 17 && line[16] == ' ' && hex(line.substr(0, 16), 16) && blocked_.size() < kMostBlocked)
@@ -273,6 +340,7 @@ void HelpSignal::write() const {
     std::ofstream out(file_, std::ios::binary | std::ios::trunc);
     out << id_ << "\n";
     if (!meta_.empty()) out << "@" << meta_ << "\n";
+    if (voiceKept_) out << "~voice\n";
     for (const auto& [who, name] : contacts_) out << "+" << who << " " << name << "\n";
     for (const auto& [who, name] : metas_) out << "=" << who << " " << name << "\n";
     for (const auto& [who, name] : blocked_) out << who << " " << name << "\n";
@@ -498,6 +566,7 @@ void HelpSignal::update(double now, GameWorld* w, bool ready, const f3net::Pose*
     visit_.update(now, w, ready, mine_);
     updateMeta();
     updateLook(now);
+    updateVoice(now);
     f3net::Beacon b;
     if (w && net_.raised() && mine(*w, b)) {
         net_.move(b);

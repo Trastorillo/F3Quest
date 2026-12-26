@@ -20,6 +20,9 @@
     <!-- Cooperativo: oír los avisos de las otras gafas y que la wifi no ahorre energía mientras dura -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Chat de voz con el amigo: se pide la primera vez que se enciende en la pausa, y solo se oye mientras los dos lo tienen puesto -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <queries>

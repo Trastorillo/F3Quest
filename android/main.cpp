@@ -3506,6 +3506,20 @@ void initHelp(App& app) {
     app.help.askMeta = [&app](const std::string& now, std::function<void(const std::string&)> done) {
         app.game.askMeta(now, [done](const std::string& name) { if (!name.empty()) done(name); });
     };
+    // Chat de voz: el permiso se pide la primera vez que hace falta
+    app.help.microphone = [&app, allowed = false, asked = false, lookAt = 0.0](bool want) mutable {
+        using M = f3::HelpSignal::Mic;
+        if (want && !allowed) {
+            const double now = steadySeconds();
+            if (!asked) asked = true, lookAt = now + 0.5, (allowed = javaBool(app, "micAllowed")) || javaBool(app, "askMic");
+            else if (now >= lookAt) lookAt = now + 0.5, allowed = javaBool(app, "micAllowed");
+            if (!allowed) return javaBool(app, "micDenied") ? M::kDenied : M::kAsking;
+        }
+        if (!want) asked = false;
+        const f3a::Mic m = f3a::mic(want);
+        return m == f3a::Mic::kOn ? M::kOn : m == f3a::Mic::kFailed ? M::kFailed : m == f3a::Mic::kOff ? M::kOff : M::kAsking;
+    };
+    app.help.hearMic = f3a::micRead;
     app.help.attach(*app.character);
     app.help.log = [](const std::string& s) { LOGI("%s", s.c_str()); };
     app.help.tell = [&app](const std::string& s) { app.game.notify(s); };
@@ -3625,6 +3639,9 @@ void updateHelp(App& app, float dt) {
     updateFriendModel(app);
     if (app.coop.active()) return;
     f3net::Pose p;
+    // La voz viene de su cabeza, y de lejos se sigue oyendo; si está en otro sitio, en los dos oídos
+    const bool near = app.help.visit().friendPose(p);
+    f3a::talker(app.help.friendVoice(), near ? p.eye : nullptr, near ? f3::voiceGain(p.eye, app.player) : 1.0f);
     poseFriend(app, app.help.visit().friendPose(p) ? &p : nullptr, dt);
 }
 

@@ -540,6 +540,8 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
             cs_.closeMenu();
             cs_.saves.shareMeta();
             break;
+        case kRowVoice: cs_.saves.toggleVoice(); break;
+        case kRowMic: cs_.saves.toggleMic(); break;
         case kRowContacts:
             contacts_ = true, sel_ = 0;
             break;
@@ -813,6 +815,16 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     if (!dead && cs_.saves.toggleSeated)
         ADD_ROW((MenuLine{"PLAY", cs_.saves.seated && cs_.saves.seated() ? "SEATED" : "STANDING"}), (Row{kRowPosture, 0, 0}));
     if (together) ADD_ROW((MenuLine{help_text::kBack, ""}), (Row{kRowBack, 0, 0}));
+    if (std::string who, theirs; together && cs_.saves.toggleVoice) {
+        const auto chosen = [&] { return std::count_if(s.lines.begin(), s.lines.end(), [](const MenuLine& l) { return l.selectable; }) == sel_; };
+        const bool on = cs_.saves.voice(who, theirs);
+        if (chosen()) s.info.push_back(help_text::kVoiceHow);
+        ADD_ROW((MenuLine{help_text::kVoice, on ? "ON" : "OFF"}), (Row{kRowVoice, 0, 0}));
+        if (on) {
+            ADD_ROW((MenuLine{help_text::kMic, cs_.saves.mic()}), (Row{kRowMic, 0, 0}));
+            s.lines.push_back({who, theirs, false});
+        }
+    }
     if (together && cs_.saves.friendAction) {
         const auto action = cs_.saves.friendAction();
         if (!action.empty()) ADD_ROW(online(action, ""), (Row{kRowSaveFriend, 0, 0}));

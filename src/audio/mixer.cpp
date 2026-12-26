@@ -479,6 +479,40 @@ void Mixer::mixVoice(Voice& v, float* out, size_t frames) {
     if (loop) v.pos = std::fmod(v.pos, double(pcm.frames()));
 }
 
+void Mixer::setLive(std::function<void(int16_t*, size_t)> pull, int rate) {
+    std::lock_guard<std::mutex> lk(mu_);
+    livePull_ = std::move(pull);
+    livePcm_ = std::make_shared<Pcm>();
+    livePcm_->rate = std::max(1, rate), livePcm_->channels = 1;
+    live_ = Voice();
+    live_.pcm = livePcm_;
+    live_.p.bus = kBusVoice;
+    live_.p.minDist = 1e9f, live_.p.maxDist = 2e9f;  // lo que se oye de lejos lo dice gain
+    live_.step = double(livePcm_->rate) / rate_;
+}
+
+void Mixer::setLivePlace(const float* pos, float gain) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (pos && !(std::isfinite(pos[0]) && std::isfinite(pos[1]) && std::isfinite(pos[2]))) pos = nullptr;
+    if (pos) std::copy(pos, pos + 3, live_.p.pos);
+    if (live_.p.positional != (pos != nullptr)) live_.primed = false;
+    live_.p.positional = pos != nullptr;
+    live_.p.gain = gain;
+}
+
+void Mixer::mixLive(float* out, size_t frames) {
+    if (!livePull_) return;
+    constexpr size_t kBehind = 64;       // para el retardo entre los oídos
+    std::vector<int16_t>& s = livePcm_->samples;
+    if (const size_t used = size_t(live_.pos); used > kBehind) {
+        s.erase(s.begin(), s.begin() + long(std::min(used - kBehind, s.size())));
+        live_.pos -= double(used - kBehind);
+    }
+    const size_t need = size_t(live_.pos + live_.step * double(frames)) + 2;
+    if (const size_t had = s.size(); had < need) s.resize(need), livePull_(s.data() + had, need - had);
+    mixVoice(live_, out, frames);
+}
+
 void Mixer::render(float* out, size_t frames) {
     std::memset(out, 0, frames * 2 * sizeof(float));
     std::lock_guard<std::mutex> lk(mu_);
@@ -518,6 +552,7 @@ void Mixer::render(float* out, size_t frames) {
                                  }),
                   voices_.end());
     for (Music& m : music_) mixMusic(m, out, frames);
+    mixLive(out, frames);
     // Volumen general y un limitador suave para que la suma de muchas voces no sature
     for (size_t i = 0; i < frames * 2; ++i) {
         float x = out[i] * master_, ax = std::abs(x);

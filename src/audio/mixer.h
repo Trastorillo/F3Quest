@@ -5,6 +5,7 @@
 // Hilos: todo se llama desde el hilo principal, salvo render(), que lo llama el hilo de audio.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -62,6 +63,11 @@ public:
     float takePeak();
     float effectsLevel() const;
 
+    // La voz del amigo, en directo: pull da siempre las muestras que se le piden (mono, a rate), desde el hilo de audio. Vacío: nadie.
+    // No la apagan ni FadeSFX ni el agua. pos: de dónde viene (nullptr: de ningún sitio, en los dos oídos)
+    void setLive(std::function<void(int16_t* out, size_t n)> pull, int rate);
+    void setLivePlace(const float* pos, float gain);
+
     // Música (2D). La anterior se funde mientras entra la nueva.
     int playMusic(std::unique_ptr<Stream> s, float gain, float fadeSeconds = 2.0f);  // número de la pista, 0 si no se puede
     void stopMusic(float fadeSeconds = 2.0f, int id = 0);                             // id: solo esa pista, si sigue sonando
@@ -118,6 +124,10 @@ private:
     void spatialize(const Voice& v, float& gl, float& gr, float& kl, float& kr, float& itd) const;
     void mixVoice(Voice& v, float* out, size_t frames);
     void mixMusic(Music& m, float* out, size_t frames);
+    void mixLive(float* out, size_t frames);
+    std::function<void(int16_t*, size_t)> livePull_;
+    std::shared_ptr<Pcm> livePcm_;        // un poco de lo ya oído, y lo siguiente
+    Voice live_;
 
     int rate_;
     mutable std::mutex mu_;

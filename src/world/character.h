@@ -163,6 +163,10 @@ public:
         std::function<void()> shareMeta;
         std::function<bool()> metaShared;
         std::function<std::pair<std::string, std::string>()> friendMeta;
+        // Chat de voz con el amigo: si se tiene puesto (y de quién es el otro, y cómo lo tiene), cambiarlo, y el micrófono
+        std::function<bool(std::string& who, std::string& theirs)> voice;
+        std::function<std::string()> mic;
+        std::function<void()> toggleVoice, toggleMic;
         // Con un desconocido en la partida propia: su nombre (vacío: no lo hay), si puede coger cosas, y cambiarlo
         std::function<std::string()> stranger;
         std::function<bool()> mayTake;

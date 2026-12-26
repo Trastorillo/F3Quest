@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "net/voice.h"
+
 namespace f3net {
 
 constexpr uint8_t kProtocol = 7;     // 2: anfitrión e invitado, y place es el formID; 3: nombres, y viajar a la partida del
@@ -84,7 +86,7 @@ struct Mail {
 
 // kSeek: alguien busca balizas, o sigue la que ha encontrado
 enum class Kind : uint8_t { kBad = 0, kHello = 1, kPose = 2, kBye = 3, kSeek = 4, kBeacon = 5, kWant = 6, kWorld = 7, kPiece = 8,
-                            kMail = 9, kMailGot = 10, kActors = 11 };
+                            kMail = 9, kMailGot = 10, kActors = 11, kVoice = 12 };  // kVoice: desde la 1.8; las de antes lo tiran
 
 // Estado absoluto: el siguiente paquete corrige las pérdidas sin retrasar las posturas ni los objetos.
 constexpr size_t kMaxActors = 36, kMaxSeen = 7;
@@ -133,6 +135,10 @@ constexpr size_t kMaxMeta = 32;
 std::string cleanMeta(const std::string& s);   // letras, números, punto, guion y guion bajo; vacío si no puede ser uno
 std::vector<uint8_t> packMeta(const std::string& name);
 bool unpackMeta(const std::vector<uint8_t>& bytes, std::string& name);
+// Si se tiene puesto el chat de voz: hasta que los dos lo tengan no se envía nada
+constexpr uint8_t kVoiceTag = 0xF5;
+std::vector<uint8_t> packVoiceOn(bool on);
+bool unpackVoiceOn(const std::vector<uint8_t>& bytes, bool& on);
 std::vector<uint8_t> packFight(const Fight& event);
 bool unpackFight(const std::vector<uint8_t>& bytes, Fight& event);
 
@@ -155,6 +161,7 @@ struct Packet {
     Beacon beacon;
     WorldPart world;
     Mail mail;
+    std::vector<VoiceFrame> voice;
 };
 
 std::vector<uint8_t> packHello(uint32_t from, const Hello& h);
@@ -166,6 +173,7 @@ std::vector<uint8_t> packWant(uint32_t from, uint32_t id, const std::vector<uint
 std::vector<uint8_t> packWorld(uint32_t from, uint32_t id, uint32_t size);
 std::vector<uint8_t> packPiece(uint32_t from, uint32_t id, uint16_t index, const uint8_t* data, size_t size);
 std::vector<uint8_t> packMail(uint32_t from, uint32_t box, uint32_t seq, const std::vector<uint8_t>& bytes);
+std::vector<uint8_t> packVoice(uint32_t from, const std::vector<VoiceFrame>& frames);  // seguidos, hasta kVoicePacket
 std::vector<uint8_t> packMailGot(uint32_t from, uint32_t box, uint32_t seq);
 // Kind::kBad si no es nuestro, está cortado, sobra algo o trae números imposibles. Con otra versión del protocolo da
 // kHello con solo protocol y from

@@ -103,6 +103,30 @@ public class VrActivity extends NativeActivity {
         super.onDestroy();
     }
 
+    private volatile boolean micDenied;
+
+    /** Llamado desde C++ (chat de voz): si ya se puede usar el micrófono. */
+    public boolean micAllowed() {
+        return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Pide el permiso. La respuesta, en micAllowed o en micDenied. */
+    public boolean askMic() {
+        micDenied = false;
+        runOnUiThread(() -> requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, 1));
+        return true;
+    }
+
+    public boolean micDenied() {
+        return micDenied;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        super.onRequestPermissionsResult(code, names, results);
+        if (code == 1) micDenied = !micAllowed();
+    }
+
     /** Llamado desde C++ al acabar la historia: vuelve a la pantalla de título, como el juego. */
     public boolean backToMenu() {
         runOnUiThread(() -> {

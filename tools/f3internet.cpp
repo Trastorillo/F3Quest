@@ -598,6 +598,29 @@ int open(const std::string& dir) {
     c.cs.closeMenu();
     CHECK(t.travel() && t.until(15, [&] { return t.away(); }) && t.until(4, [&] { return a.said(help_text::here("Bob")); }), "Bob viaja");
     CHECK(t.until(6, [&] { return direct(b); }), "y entonces van directos");
+    // El chat de voz con un desconocido: por internet, y sin que se quede puesto para el siguiente
+    {
+        size_t got = 0;
+        for (Friend* p : {&a, &b}) {
+            p->help.microphone = [](bool want) { return want ? HelpSignal::Mic::kOn : HelpSignal::Mic::kOff; };
+            p->help.hearMic = [k = 0](int16_t* o, size_t n, int& rate) mutable {
+                rate = 16000;
+                const size_t m = std::min<size_t>(n, 800);
+                for (size_t i = 0; i < m; ++i) o[i] = int16_t(++k / 40 % 2 ? 3000 : -3000);
+                return m;
+            };
+            p->pause(help_text::kVoice), p->cs.closeMenu();
+        }
+        CHECK(t.until(3, [&] { return a.help.voiceLinked() && b.help.voiceLinked() && a.help.talking(); }), "chat de voz con un desconocido, cuando los dos quieren");
+        t.run(1);
+        for (int i = 0; i < 50; ++i) { int16_t pcm[320]; b.help.friendVoice()->pull(pcm, 320); got += std::abs(pcm[100]) > 500; }
+        CHECK(got > 5, "y se le oye: " + std::to_string(got));
+        std::ifstream in(bobFile);
+        CHECK(std::string(std::istreambuf_iterator<char>(in), {}).find("~voice") == std::string::npos, "con el siguiente vuelve a estar apagado");
+        for (Friend* p : {&a, &b}) p->pause(help_text::kVoice), p->cs.closeMenu();
+        t.run(0.5);
+        CHECK(!a.help.micLive() && !b.help.micLive(), "apagado, los micrófonos se cierran");
+    }
     CHECK(a.pause("ADD FRIEND Bob") && b.pause("ADD FRIEND Alice"), "se guardan mutuamente durante la visita");
     CHECK(a.line("REMOVE FRIEND Bob") && b.line("REMOVE FRIEND Alice"), "ambos pueden borrar al amigo");
     b.help.remember(bobFile);

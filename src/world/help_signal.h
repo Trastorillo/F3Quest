@@ -10,6 +10,7 @@
 #pragma once
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,6 +19,7 @@
 #include "net/beacons.h"
 #include "net/public_list.h"
 #include "net/relay.h"
+#include "net/voice.h"
 #include "world/friend_visit.h"
 
 namespace f3 {
@@ -89,6 +91,18 @@ inline std::string metaSent(const std::string& name, const std::string& meta) { 
 inline std::string metaOf(const std::string& name, const std::string& meta) {
     return name + "'s Meta name is " + meta + ". To use the headset's voice chat, press the Meta button, search for it in Chats and follow it.";
 }
+// Chat de voz
+constexpr const char* kVoice = "VOICE CHAT";
+constexpr const char* kMic = "MICROPHONE";
+constexpr const char* kVoiceHow = "You only hear each other when both have it on. Your voice is never recorded.";
+constexpr const char* kMicDenied = "F3Quest cannot use the microphone. Allow it in your headset settings, in the app permissions.";
+constexpr const char* kMicFailed = "The microphone is not available. You can still hear your friend.";
+inline std::string voiceOf(const std::string& name) { return name + "'S VOICE CHAT"; }
+inline std::string voiceBoth(const std::string& name) { return "Voice chat with " + name + " is on."; }
+inline std::string voiceWaiting(const std::string& name) { return "Voice chat is on. " + name + " has to turn it on from the pause menu too."; }
+inline std::string voiceAsks(const std::string& name) { return name + " wants to talk. Turn on Voice Chat from the pause menu."; }
+inline std::string voiceOff(const std::string& name) { return name + " has turned off voice chat."; }
+inline std::string voiceOld(const std::string& name) { return name + " needs F3Quest 1.8 for voice chat."; }
 // Viajar a su partida. kBack está decidido
 constexpr const char* kBack = "BACK TO MY OWN BUSINESS";
 // Con quién se va. El propio vuelve con lo que gane; el otro es solo para esto
@@ -126,6 +140,9 @@ inline std::string coming(const std::string& name) { return (name.empty() ? "Som
 inline std::string left(const std::string& name) { return name + " has left your game."; }
 inline std::string dropped(const std::string& name) { return "Connection lost: " + name + " has left your game."; }
 }  // namespace help_text
+
+// Cuánto se oye al amigo: entero hasta 5 m, y de lejos, la mitad
+float voiceGain(const float from[3], const float at[3]);
 
 struct ActorLook;
 ActorLook lookOf(const f3net::Look& l);  // para montar su cuerpo (buildPlayerBody)
@@ -165,13 +182,25 @@ public:
     const std::string& friendMeta() const { return friendMeta_; }  // el que ha enseñado el otro
     std::function<void(const std::string& now, std::function<void(const std::string&)> done)> askMeta;  // el teclado. No llama si se cancela
 
+    // Chat de voz con quien se está. Apagado mientras no se pide; con los amigos se recuerda, y con un desconocido, nunca
+    enum class Mic { kOff, kOn, kAsking, kDenied, kFailed };
+    std::function<Mic(bool want)> microphone;      // en cada fotograma: si tiene que estar abierto, y cómo está
+    std::function<size_t(int16_t* out, size_t most, int& rate)> hearMic;  // lo que se ha oído desde la última vez, en mono
+    void toggleVoice();
+    void toggleMic() { micOn_ = !micOn_; }
+    bool voiceOn() const { return voice_; }        // el propio
+    bool voiceLinked() const { return voice_ && visit_.together() && visit_.friendVoice() == 1; }  // los dos
+    bool micLive() const { return mic_ == Mic::kOn; }
+    bool talking() const { return sender_.talking(); }
+    const std::shared_ptr<f3net::VoicePlayer>& friendVoice() const { return player_; }  // lo que dice el otro, para el sonido
+
     void toggle();       // lanza la baliza, o la quita
     void detect();       // busca las de los amigos
     // En cada fotograma, también con la pausa o el Pip-Boy abiertos. w: nullptr mientras no hay partida (cargando): la
     // baliza sigue donde estaba, y lo encontrado se le da a la partida nueva
     // ready y mine, como en FriendVisit::update
     void update(double now, GameWorld* w, bool ready = true, const f3net::Pose* mine = nullptr);
-    void close() { visit_.close(); net_.close(); relay_.leave(); list_.stop(); friends_ = 0; public_ = stranger_ = asking_ = false, goUntil_ = -1; }
+    void close() { visit_.close(); net_.close(); relay_.leave(); list_.stop(); friends_ = 0; public_ = stranger_ = asking_ = false, goUntil_ = -1; if (microphone) microphone(false); }
     bool busy() const { return net_.busy() || visit_.busy() || relay_.active(); }
     bool travelTo(uint32_t id);  // a la partida de ese amigo (FriendMark::id): pregunta con qué personaje. false: no se puede, y ya se ha dicho
     void goBack();               // cada uno a lo suyo: el invitado vuelve, o el anfitrión se queda solo
@@ -206,6 +235,15 @@ private:
     bool saved(const std::string& who) const;
     void changeFriend(const std::string& who, const std::string& name);
     void updateMeta();
+    void updateVoice(double now);
+    bool withStranger() const { return visit_.link().friendRelayed() && (public_ || stranger_) && !saved(relay_.friendWho()); }
+    f3net::VoiceSender sender_;
+    std::shared_ptr<f3net::VoicePlayer> player_ = std::make_shared<f3net::VoicePlayer>();
+    bool voice_ = false, voiceKept_ = false, micOn_ = true, linked_ = false;
+    int heardVoice_ = -1;                         // lo último que se ha sabido del otro
+    uint32_t voiceWith_ = 0;
+    double voiceAt_ = -100, voiceSaid_ = -100;
+    Mic mic_ = Mic::kOff, micSaid_ = Mic::kOff;
     void updateLook(double now);
     f3net::Look look_;
     uint32_t lookNumber_ = 0, looks_ = 0;

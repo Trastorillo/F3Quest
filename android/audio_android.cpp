@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <map>
@@ -18,6 +19,7 @@
 #include "audio/soundscape.h"
 #include "data/bsa.h"
 #include "data/esm.h"
+#include "net/voice.h"
 
 #define ALOGI(...) F3LOG(ANDROID_LOG_INFO, __VA_ARGS__)
 #define ALOGE(...) F3LOG(ANDROID_LOG_ERROR, __VA_ARGS__)
@@ -38,6 +40,7 @@ struct State : std::enable_shared_from_this<State> {
     std::atomic<uint32_t> blocks{0};  // las veces que la salida ha pedido sonido
     uint32_t seenBlocks = 0;          // vigilancia, en el hilo del juego
     float still = 0, report = 0;
+    std::shared_ptr<f3net::VoicePlayer> talker;
 };
 std::shared_ptr<State> g;
 
@@ -109,7 +112,92 @@ bool openStream(State& s) {
     return true;
 }
 
+// El micrófono. Abrirlo puede tardar: en otro hilo, que es el único que lo tiene mientras busy
+struct MicInput {
+    AAudioStream* stream = nullptr;
+    int rate = 0;
+    std::atomic<bool> busy{false};
+    bool failed = false;
+    double retryAt = 0;
+};
+const std::shared_ptr<MicInput> m = std::make_shared<MicInput>();
+
+double micClock() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+AAudioStream* openMic() {
+    AAudioStreamBuilder* b = nullptr;
+    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return nullptr;
+    AAudioStreamBuilder_setDirection(b, AAUDIO_DIRECTION_INPUT);
+    AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
+    AAudioStreamBuilder_setChannelCount(b, 1);
+    AAudioStreamBuilder_setSharingMode(b, AAUDIO_SHARING_MODE_SHARED);
+    // El de hablar: las gafas quitan el eco de sus altavoces y el ruido
+    AAudioStreamBuilder_setInputPreset(b, AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION);
+    AAudioStreamBuilder_setBufferCapacityInFrames(b, 48000 / 4);  // un cuarto de segundo, por si el juego se para un momento
+    AAudioStream* s = nullptr;
+    aaudio_result_t r = AAudioStreamBuilder_openStream(b, &s);
+    AAudioStreamBuilder_delete(b);
+    if (r == AAUDIO_OK) r = AAudioStream_requestStart(s);
+    if (r == AAUDIO_OK && (AAudioStream_getFormat(s) != AAUDIO_FORMAT_PCM_I16 || AAudioStream_getChannelCount(s) != 1)) r = AAUDIO_ERROR_INVALID_FORMAT;
+    if (r == AAUDIO_OK) return s;
+    ALOGE("voz: no se pudo abrir el micrófono: %s", AAudio_convertResultToText(r));
+    if (s) AAudioStream_close(s);
+    return nullptr;
+}
+
+void closeMic() {
+    if (m->busy || !m->stream) return;
+    m->busy = true;
+    std::thread([m = m] {
+        AAudioStream_requestStop(m->stream);
+        AAudioStream_close(m->stream);
+        m->stream = nullptr;
+        ALOGI("voz: micrófono cerrado");
+        m->busy = false;
+    }).detach();
+}
+
 }  // namespace
+
+Mic mic(bool want) {
+    if (m->busy) return Mic::kOpening;
+    if (!want) {
+        m->failed = false, m->retryAt = 0;
+        closeMic();
+        return Mic::kOff;
+    }
+    if (m->stream) return Mic::kOn;
+    if (micClock() < m->retryAt) return m->failed ? Mic::kFailed : Mic::kOpening;
+    m->busy = true;
+    std::thread([m = m] {
+        m->stream = openMic();
+        m->failed = !m->stream;
+        m->retryAt = micClock() + 5;
+        if (m->stream) m->rate = AAudioStream_getSampleRate(m->stream), ALOGI("voz: micrófono abierto, %d Hz", m->rate);
+        m->busy = false;
+    }).detach();
+    return Mic::kOpening;
+}
+
+size_t micRead(int16_t* out, size_t most, int& rate) {
+    if (m->busy || !m->stream) return 0;
+    rate = m->rate;
+    const aaudio_result_t n = AAudioStream_read(m->stream, out, int32_t(most), 0);
+    if (n >= 0) return size_t(n);
+    ALOGE("voz: %s, se reabre el micrófono", AAudio_convertResultToText(n));
+    m->retryAt = micClock() + 1;
+    closeMic();
+    return 0;
+}
+
+void talker(const std::shared_ptr<f3net::VoicePlayer>& player, const float* pos, float gain) {
+    if (!g || !g->mixer) return;
+    if (g->talker != player) {
+        g->talker = player;
+        g->mixer->setLive(player ? [player](int16_t* o, size_t n) { player->pull(o, n); } : std::function<void(int16_t*, size_t)>(), f3net::kVoiceRate);
+    }
+    if (player) g->mixer->setLivePlace(pos, gain);
+}
 
 bool start(const std::vector<int>& bsaFds, LooseFiles loose) {
     // Android puede volver a abrir la actividad sin reiniciar el proceso.
@@ -153,6 +241,7 @@ bool start(const std::vector<int>& bsaFds, LooseFiles loose) {
 static void clearSessionAudio();
 
 void shutdown() {
+    mic(false);
     if (!g) return;
     {
         std::lock_guard<std::mutex> lk(g->streamMu);
@@ -172,6 +261,7 @@ void shutdown() {
 }
 
 void pause(bool paused) {
+    if (paused) mic(false);  // con las gafas quitadas no se escucha
     if (!g) return;
     std::lock_guard<std::mutex> lk(g->streamMu);
     if (g->paused == paused) return;

@@ -879,3 +879,20 @@ ahí. Volver a elegirla sirve para corregirlo. No sale nada sin pedirlo, ni en l
 el menú de las gafas. El botón oficial de agregar amigos pide la biblioteca cerrada de Meta y registrar la app.
 
 **Sin comprobar [S]:** en las gafas, y que la llamada de Meta siga sonando con el juego abierto.
+
+## 18. El chat de voz (1.8)
+
+En la pausa, con el amigo en la partida, `VOICE CHAT` y, encendido, `MICROPHONE` y cómo lo tiene el otro. Solo se oyen cuando los dos lo
+han encendido; hasta entonces no se abre ningún micrófono ni se envía nada. Con un amigo (misma wifi, código o amigo guardado) se
+recuerda para la próxima visita (`~voice` en `cooperativo.txt`); con un desconocido de las balizas públicas hay que encenderlo cada vez.
+Android pide el permiso del micrófono la primera vez; sin él se oye al otro igual.
+
+- **`src/net/voice.*`**: 16 kHz, mono, tramos de 20 ms en ADPCM (4 bits por muestra, código propio). `VoiceSender` detecta cuándo se habla
+  (callado no envía nada), iguala el volumen y repite en cada paquete el último tramo del anterior. `VoicePlayer` espera 60 ms (hasta 160
+  si la red va a tirones), disimula lo perdido y salta lo atrasado.
+- **La red**: paquetes sueltos `kVoice`, como la postura, por el mismo camino (directo y cifrado, o el servidor de salas, que no ha
+  cambiado: van en los mismos mensajes que la postura). Si el chat está encendido se dice con un recado, `kVoiceTag`. El protocolo sigue
+  siendo el 7: las versiones anteriores tiran los dos, y al encenderlo con una de ellas se avisa de que el amigo necesita la 1.8.
+- **El sonido**: `Mixer::setLive`, desde la cabeza del amigo si está en el mismo sitio y en los dos oídos si no, con el volumen de las voces.
+  El micrófono, en `android/audio_android` (AAudio, modo de hablar: las gafas quitan el eco). Con las gafas quitadas se cierra.
+- **Pruebas**: `f3info red voz prueba <Data> [salida.wav]`, y con un desconocido por internet en `red internet publicas`.
