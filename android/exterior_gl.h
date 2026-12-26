@@ -77,6 +77,13 @@ public:
     // Variables globales de la partida, para los tiempos cuya probabilidad depende de una
     void setGlobals(std::function<float(uint32_t)> f) { sky_.globalOf = std::move(f); }
     const f3::SkySystem& sky() const { return sky_; }
+    // Cada celda con objetos ya subida
+    template <class F> void eachScene(const F& f) const {
+        for (const auto& [k, c] : cells_)
+            if (c.uploaded && c.data && c.data->kind == f3::ExteriorKind::Objects) f(c.data->scene, c.fx);
+    }
+    std::function<void(const f3::CellScene&, int placement, const f3::NifModel& skeleton, const std::vector<f3::NifXform>& world)> onPose;  // la postura de un personaje, cuando cambia
+    std::function<void(const f3::CellScene&)> onDrop;  // antes de soltar una celda
     // Luz y niebla del exterior (para pintar con ellas lo que no es del mundo: el cuerpo del jugador)
     const f3::CellScene& lighting() const { return light_; }
 

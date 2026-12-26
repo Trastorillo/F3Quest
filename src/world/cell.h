@@ -114,6 +114,15 @@ struct Door {
     std::string name;            // FULL de la base ("Puerta de la Sala de...")
 };
 
+// Algo que da luz y lleva un resplandor alrededor (world/halo.h), en el espacio de su modelo
+struct Halo {
+    int placement = 0, shape = 0;
+    float at[3] = {0, 0, 0}, normal[3] = {0, 0, 0}, radius = 0;
+    float color[3] = {1, 1, 1}, strength = 0;     // color en gamma, con el máximo en 1
+    float emissive[3] = {0, 0, 0};                // la luz de su material, que lo multiplica si lit
+    bool lit = false, flat = false;               // flat: solo da por delante
+};
+
 struct CellScene {
     std::string cellEditorId;
     std::vector<NifModel> models;
@@ -129,6 +138,7 @@ struct CellScene {
     std::vector<Placement> placements;
     std::vector<PointLight> lights;
     std::vector<SpotLight> spots;  // solo en el modo Quality (sceneSpots)
+    std::vector<Halo> halos;       // lo mismo (sceneHalos)
     std::vector<Door> doors;
     // Iluminación de la celda (XCLL), en color lineal
     float ambient[3] = {0.25f, 0.25f, 0.25f};

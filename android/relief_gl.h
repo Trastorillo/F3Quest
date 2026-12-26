@@ -40,8 +40,10 @@ uniform mediump samplerCube uMirror;     // el entorno que reflejan los metales 
 uniform mediump sampler2D uMirrorMask;
 uniform int uMirrorMasked;  // 0: refleja según el alfa del relieve
 uniform float uMirrorScale; // 0: no refleja
+uniform mediump sampler2D uDetail;       // el grano de lo que se mira de cerca (detailImage)
+uniform int uHasDetail;
 vec3 rSmooth, rBump, rDir, rColor;
-float rShine, rWeight, rAmount;
+float rShine, rWeight, rAmount, rDetail;
 void reliefAt(vec3 n, highp float dist) {
     vec4 map = texture(uRelief, vUv);
     float amount = clamp(float((RELIEF_FAR - dist) / RELIEF_FADE), 0.0, 1.0);
@@ -49,6 +51,13 @@ void reliefAt(vec3 n, highp float dist) {
     t *= inversesqrt(max(dot(t, t), 1e-4));
     vec3 b = cross(n, t) * (vTan.w < 0.0 ? -1.0 : 1.0);
     vec2 slope = (map.xy * 2.0 - 1.0) * amount;
+    rDetail = 1.0;
+    if (uHasDetail == 1) {
+        highp vec2 at = vUv * vec2(textureSize(uRelief, 0)) / DETAIL_TEXELS;
+        vec3 fine = (texture(uDetail, at).rgb * 2.0 - 1.0) * clamp(float((DETAIL_FAR - dist) / DETAIL_FAR) * 2.0, 0.0, 1.0);
+        rDetail = 1.0 + fine.r * DETAIL_COLOR;
+        slope += fine.gb * DETAIL_SLOPE;
+    }
     rSmooth = n;
     rBump = normalize(t * slope.x + b * slope.y + n * max(map.z * 2.0 - 1.0, 0.1));
     rShine = map.a * amount;
@@ -84,7 +93,8 @@ vec3 addShine(vec3 c, vec3 s) { return c + s * (s + 2.0 * sqrt(max(c, 0.0))); }
 
 // Los nombres de src/world/relief.h, puestos en el shader
 inline std::string reliefDefines() {
-    return "#define RELIEF 1\n#define RELIEF_FAR " + std::to_string(f3::kReliefFar) + "\n#define RELIEF_FADE " + std::to_string(f3::kReliefFade) +
+    return "#define DETAIL_FAR " + std::to_string(f3::kDetailFar) + "\n#define DETAIL_TEXELS " + std::to_string(f3::kDetailTexels) + "\n#define DETAIL_COLOR " +
+           std::to_string(f3::kDetailColor) + "\n#define DETAIL_SLOPE " + std::to_string(f3::kDetailSlope) + "\n#define RELIEF 1\n#define RELIEF_FAR " + std::to_string(f3::kReliefFar) + "\n#define RELIEF_FADE " + std::to_string(f3::kReliefFade) +
            "\n#define RELIEF_SHINE " + std::to_string(f3::kShine) + "\n#define RELIEF_MIRROR " + std::to_string(f3::kMirror) + "\n#define RELIEF_MIRROR_LIGHT " + std::to_string(f3::kMirrorLight) + "\n";
 }
 

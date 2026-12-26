@@ -43,7 +43,8 @@ struct ReliefPoint {
     float n[3];        // la normal lisa, normalizada
     float bump[3];     // la del relieve
     float shine = 0;   // alfa del mapa por lo que se ve
-    ReliefPoint(const float normal[3], const float tangent[3], float side, const float map[4], float amount) {
+    // fine: el grano (detailImage), ya con su fuerza
+    ReliefPoint(const float normal[3], const float tangent[3], float side, const float map[4], float amount, const float* fine = nullptr) {
         std::copy(normal, normal + 3, n);
         float t[3];
         const float along = n[0] * tangent[0] + n[1] * tangent[1] + n[2] * tangent[2];
@@ -52,7 +53,7 @@ struct ReliefPoint {
         for (float& v : t) v *= tl;
         const float s = side < 0 ? -1.0f : 1.0f;
         const float b[3] = {(n[1] * t[2] - n[2] * t[1]) * s, (n[2] * t[0] - n[0] * t[2]) * s, (n[0] * t[1] - n[1] * t[0]) * s};
-        const float x = (map[0] * 2 - 1) * amount, y = (map[1] * 2 - 1) * amount, z = std::max(map[2] * 2 - 1, 0.1f);
+        const float x = (map[0] * 2 - 1) * amount + (fine ? fine[1] : 0), y = (map[1] * 2 - 1) * amount + (fine ? fine[2] : 0), z = std::max(map[2] * 2 - 1, 0.1f);
         float len = 0;
         for (int k = 0; k < 3; ++k) bump[k] = t[k] * x + b[k] * y + n[k] * z, len += bump[k] * bump[k];
         len = std::sqrt(len) + 1e-6f;
@@ -60,6 +61,50 @@ struct ReliefPoint {
         shine = map[3] * amount;
     }
 };
+
+// Grano fino para lo que se mira de cerca: las texturas del juego, casi todas de 256, a un palmo son una mancha. Una textura
+// hecha aquí, sin nada del juego, que se repite sobre la suya y al alejarse desaparece sola (su media es neutra).
+// r: más claro o más oscuro; g y b: hacia dónde se inclina
+constexpr float kDetailFar = 420.0f;      // unidades (6 m)
+constexpr float kDetailTexels = 40.0f;    // cada cuántos puntos del relieve se repite
+constexpr float kDetailColor = 0.5f, kDetailSlope = 0.17f;
+inline float detailAmount(float dist) { return std::clamp((kDetailFar - dist) / kDetailFar * 2, 0.0f, 1.0f); }
+inline Image detailImage() {
+    constexpr int n = 128;
+    auto dice = [](uint32_t x, uint32_t y, uint32_t s) {
+        uint32_t h = x * 374761393u + y * 668265263u + s * 2246822519u;
+        h = (h ^ (h >> 13)) * 1274126177u;
+        return float((h ^ (h >> 16)) & 0xffff) / 65535.0f - 0.5f;
+    };
+    std::vector<float> high(size_t(n) * n);
+    const struct { int cells; float much; } kOctaves[] = {{10, 0.45f}, {24, 0.8f}, {52, 0.9f}, {128, 0.45f}};
+    float mean = 0, spread = 0;
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            float v = 0;
+            for (const auto& o : kOctaves) {
+                const float fx = float(x) * float(o.cells) / n, fy = float(y) * float(o.cells) / n;
+                const int ix = int(fx), iy = int(fy);
+                const float ax = fx - float(ix), ay = fy - float(iy), sx = ax * ax * (3 - 2 * ax), sy = ay * ay * (3 - 2 * ay);
+                auto at = [&](int i, int j) { return dice(uint32_t((ix + i) % o.cells), uint32_t((iy + j) % o.cells), uint32_t(o.cells)); };
+                v += o.much * ((at(0, 0) * (1 - sx) + at(1, 0) * sx) * (1 - sy) + (at(0, 1) * (1 - sx) + at(1, 1) * sx) * sy);
+            }
+            high[size_t(y) * n + size_t(x)] = v, mean += v / (n * n);
+        }
+    for (float& v : high) v -= mean, spread += v * v / (n * n);
+    spread = std::sqrt(spread);
+    Image im;
+    im.width = im.height = n, im.linear = true;
+    im.rgba.assign(size_t(n) * n * 4, 255);
+    auto put = [](float v) { return uint8_t(std::lround(std::clamp(v * 0.5f + 0.5f, 0.0f, 1.0f) * 255)); };
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            auto h = [&](int i, int j) { return high[size_t((y + j + n) % n) * n + size_t((x + i + n) % n)] / spread; };
+            uint8_t* o = &im.rgba[(size_t(y) * n + size_t(x)) * 4];
+            o[0] = put(h(0, 0) * 0.36f), o[1] = put((h(-1, 0) - h(1, 0)) * 0.4f), o[2] = put((h(0, -1) - h(0, 1)) * 0.4f);
+        }
+    return im;
+}
 
 // Las luces de un punto, para su brillo: de dónde vienen y de qué color, según lo que pesa cada una
 struct ShineSum {

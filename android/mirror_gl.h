@@ -17,7 +17,7 @@
 
 namespace fxgl {
 
-constexpr GLint kMirrorUnit = 7, kMirrorMaskUnit = 8;  // el terreno llega a la 6
+constexpr GLint kMirrorUnit = 7, kMirrorMaskUnit = 8, kDetailUnit = 9;  // el terreno llega a la 6
 
 struct MirrorMap { GLuint id = 0; bool ready = false; };  // id 0 y ready: no se pudo leer
 
@@ -31,13 +31,20 @@ struct ShapeMirror {
 class Mirrors {
 public:
     static Mirrors& get() { static Mirrors m; return m; }
-    void reset() { if (job_.valid()) job_.wait(), job_ = {}; maps_.clear(), queue_.clear(); }  // contexto nuevo: lo de antes ya no está
+    void reset() { if (job_.valid()) job_.wait(), job_ = {}; maps_.clear(), queue_.clear(), detail_ = 0; }  // contexto nuevo: lo de antes ya no está
     ShapeMirror want(const f3::NifShape& s) {
         ShapeMirror m;
         if (!relief || s.unlit || s.mirror.empty()) return m;
         m.cube = map(s.mirror, true), m.scale = s.mirrorScale;
         if (!s.mirrorMask.empty()) m.mask = map(s.mirrorMask, false);
         return m;
+    }
+    // El grano de lo que se mira de cerca (world/relief.h). Deja puesta la unidad 0
+    void bindDetail() {
+        glActiveTexture(GL_TEXTURE0 + kDetailUnit);
+        if (!detail_) detail_ = uploadTexture(f3::detailImage());
+        glBindTexture(GL_TEXTURE_2D, detail_);
+        glActiveTexture(GL_TEXTURE0);
     }
     // Una vez por fotograma: sube uno, si ha llegado, y pide el siguiente
     void pump(const std::shared_ptr<f3::GameData>& data) {
@@ -80,6 +87,7 @@ private:
         return t;
     }
     std::map<std::string, std::unique_ptr<MirrorMap>> maps_;
+    GLuint detail_ = 0;
     std::vector<Wanted> queue_;  // el último es el que se está leyendo
     std::future<std::vector<f3::Image>> job_;
 };
@@ -89,17 +97,20 @@ class MirrorUniforms {
 public:
     void find(GLuint program) {
         scale_ = glGetUniformLocation(program, "uMirrorScale"), masked_ = glGetUniformLocation(program, "uMirrorMasked");
+        detail_ = glGetUniformLocation(program, "uDetail"), hasDetail_ = glGetUniformLocation(program, "uHasDetail");
         cube_ = glGetUniformLocation(program, "uMirror"), mask_ = glGetUniformLocation(program, "uMirrorMask");
         forget();
     }
     // Con el programa puesto, antes de pintar: un cubo no puede quedarse en la unidad de una textura normal
     void begin() {
         if (cube_ >= 0) glUniform1i(cube_, kMirrorUnit), glUniform1i(mask_, kMirrorMaskUnit);
+        if (detail_ >= 0) glUniform1i(detail_, kDetailUnit), Mirrors::get().bindDetail();
         forget();
     }
-    void forget() { sent_ = -1, sentMasked_ = -1, boundCube_ = boundMask_ = 0; }
-    // Por cada forma con relieve. Deja puesta la unidad 0
-    void set(const ShapeMirror& m) {
+    void forget() { sent_ = -1, sentMasked_ = -1, sentDetail_ = -1, boundCube_ = boundMask_ = 0; }
+    // Por cada forma con relieve. fine: con el grano de cerca. Deja puesta la unidad 0
+    void set(const ShapeMirror& m, bool fine) {
+        if (hasDetail_ >= 0 && int(fine) != sentDetail_) glUniform1i(hasDetail_, sentDetail_ = int(fine));
         if (scale_ < 0) return;
         const float scale = m.on() ? m.scale : 0;
         if (scale != sent_) glUniform1f(scale_, sent_ = scale);
@@ -112,9 +123,9 @@ public:
     }
 
 private:
-    GLint scale_ = -1, masked_ = -1, cube_ = -1, mask_ = -1;
+    GLint scale_ = -1, masked_ = -1, cube_ = -1, mask_ = -1, detail_ = -1, hasDetail_ = -1;
     float sent_ = -1;
-    int sentMasked_ = -1;
+    int sentMasked_ = -1, sentDetail_ = -1;
     GLuint boundCube_ = 0, boundMask_ = 0;
 };
 

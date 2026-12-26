@@ -1,6 +1,10 @@
 #include "preview.h"
 
+#include "world/actor.h"
+#include "world/collision.h"
 #include "world/fx.h"
+#include "world/ground_shadow.h"
+#include "world/halo.h"
 #include "world/lighting.h"
 #include "world/relief.h"
 #include "world/spot.h"
@@ -10,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace f3 {
@@ -111,6 +116,81 @@ static void skySpots(const SpotLight* const* spots, int count, const float world
     for (int k = 0; k < 3; ++k) lit[k] = std::max(lit[k], std::pow(std::min(std::pow(std::max(lit[k], 0.0f), 1 / 2.2f) + more[k], 1.6f), 2.2f));
 }
 
+void simulateShadows(const CellScene& scene, const PreviewCamera& cam, const SkyState* sky, std::vector<Image>& images, FxFrame& marks) {
+    CollisionWorld cw;
+    cw.build(scene);
+    FxView v;
+    std::memcpy(v.eye, cam.pos, sizeof(v.eye));
+    v.fwd[0] = std::sin(cam.heading) * std::cos(cam.pitch), v.fwd[1] = std::cos(cam.heading) * std::cos(cam.pitch), v.fwd[2] = std::sin(cam.pitch);
+    GroundShadows g;
+    if (std::getenv("F3_SOMBRAS")) g.trace = [](const CellScene& s, int i, const float* at, float a, float b, float h) { const int m = s.placements[size_t(i)].model; std::printf("  sombra %s en (%.0f %.0f %.0f) %.0f x %.0f, alto %.0f\n", size_t(m) < s.modelKeys.size() ? s.modelKeys[size_t(m)].c_str() : "?", at[0], at[1], at[2], a * 2, b * 2, h); };
+    std::vector<NifXform> world;
+    const float sunlight = sky ? shadowSun(*sky) : 0;
+    double first = 0, sum = 0, top = 0;
+    int asked = 0;
+    for (int i = 0; i < 120; ++i) {
+        const auto t0 = std::chrono::steady_clock::now();
+        g.begin(v, sky ? sky->sunDir : nullptr, sunlight);
+        for (size_t pi = 0; i == 0 && pi < scene.placements.size(); ++pi) {
+            const Placement& p = scene.placements[pi];
+            const int ri = p.actor && size_t(p.model) < scene.modelRig.size() ? scene.modelRig[size_t(p.model)] : -1;
+            if (ri < 0) continue;
+            rigWorld(scene.rigs[size_t(ri)], p.animPhase, world);
+            g.pose(scene, int(pi), *scene.rigs[size_t(ri)].skeleton, world);
+        }
+        g.add(scene);
+        g.build(marks, uint32_t(images.size() + 1), [&](float x, float y, float t, float b, float& z) { return cw.groundHeight(x, y, t, b, z); });
+        asked += g.asked;
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (!i) first = ms;
+        else { if (i >= 60) sum += ms; top = std::max(top, ms); }
+    }
+    images.push_back(GroundShadows::atlas());
+    std::printf("sombras: %d cosas y %d personajes, %zu cuadrados, %d veces buscando el suelo; %.2f ms el primero, luego %.3f de media y %.2f como mucho\n", g.objects, g.actors,
+                marks.vertices.size() / 4, asked, first, sum / 60, top);
+}
+
+void simulateHalos(const CellScene& scene, const PreviewCamera& cam, const SkyState* sky, const SceneFx& fx, std::vector<Image>& images, FxFrame& frame) {
+    CollisionWorld cw;
+    cw.build(scene);
+    FxView v;
+    std::memcpy(v.eye, cam.pos, sizeof(v.eye));
+    v.fwd[0] = std::sin(cam.heading) * std::cos(cam.pitch), v.fwd[1] = std::cos(cam.heading) * std::cos(cam.pitch), v.fwd[2] = std::sin(cam.pitch);
+    v.dt = 1.0f / 72;
+    Halos h;
+    FxFrame own;
+    double sum = 0;
+    for (int i = 0; i < 180; ++i) {
+        const auto t0 = std::chrono::steady_clock::now();
+        h.begin(v);
+        h.add(scene, fx, sky ? Halos::daylight(*sky) : cam.emissiveMult);
+        h.build(own, uint32_t(images.size() + 1), [&](const float* a, const float* d, float far) { CollisionWorld::RayHit hit; return cw.raycast(a, d, far, hit) ? hit.t : -1.0f; });
+        sum += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    }
+    images.push_back(Halos::texture());
+    std::printf("resplandores: %zu en la celda, %d a la vista y %d puestos; %.3f ms de media\n", scene.halos.size(), h.found, h.shown, sum / 180);
+    if (std::getenv("F3_HALOS"))
+        for (size_t m = 0; m < scene.models.size(); ++m)
+            for (const NifShape& s : scene.models[m].shapes) {
+                const float e = std::max({s.emissive[0], s.emissive[1], s.emissive[2]});
+                float lo = 1e9f, hi = -1e9f;
+                for (float x : s.positions) lo = std::min(lo, x), hi = std::max(hi, x);
+                if (e > 0.05f || s.unlit || s.externalEmit || !s.glow.empty())
+                    std::printf("  emite %s %s luz %.2f%s%s%s%s, %.0f, brillo %s, color %s\n", m < scene.modelKeys.size() ? scene.modelKeys[m].c_str() : "?", s.name.c_str(), e, s.unlit ? " sin luz" : "", s.alphaBlend ? " mezcla" : "", s.alphaTest ? " recorte" : "", s.externalEmit ? " de fuera" : "", hi - lo, s.glow.c_str(), s.diffuse.c_str());
+            }
+    if (std::getenv("F3_HALOS"))
+        for (const Halo& o : scene.halos) {
+            const Placement& p = scene.placements[size_t(o.placement)];
+            float at[3];
+            for (int k = 0; k < 3; ++k) at[k] = p.m[k] * o.at[0] + p.m[4 + k] * o.at[1] + p.m[8 + k] * o.at[2] + p.m[12 + k];
+            std::printf("  halo %s forma %d en (%.0f %.0f %.0f) radio %.0f fuerza %.2f color %.2f %.2f %.2f luz %.2f%s%s\n", size_t(p.model) < scene.modelKeys.size() ? scene.modelKeys[size_t(p.model)].c_str() : "?", o.shape,
+                        at[0], at[1], at[2], o.radius, o.strength, o.color[0], o.color[1], o.color[2], std::max({o.emissive[0], o.emissive[1], o.emissive[2]}), o.lit ? "" : " sin luz", o.flat ? " de frente" : "");
+        }
+    const uint32_t first = uint32_t(frame.vertices.size() / 4);
+    frame.vertices.insert(frame.vertices.end(), own.vertices.begin(), own.vertices.end());
+    for (FxBatch b : own.batches) b.firstQuad += first, frame.batches.push_back(b);
+}
+
 double simulateFx(const CellScene& scene, const PreviewCamera& cam, double seconds, const EsmFile* esm, float hour, SceneFx& fx,
                   FxFrame& frame, double* maxMs) {
     FxView v;
@@ -174,6 +254,9 @@ bool writePng(const std::string& path, int w, int h, const std::vector<uint8_t>&
 
 static const std::vector<PreviewQuad>* gQuads = nullptr;
 void setPreviewQuads(const std::vector<PreviewQuad>* quads) { gQuads = quads; }
+
+// F3_SUAVE=1: texturas suavizadas, como en las gafas. F3_SIN_GRANO=1: sin el grano de cerca
+static const bool gSmooth = std::getenv("F3_SUAVE") != nullptr, gDetail = std::getenv("F3_SIN_GRANO") == nullptr;
 
 bool renderPreview(const CellScene& scene, const std::vector<Image>& images, const PreviewCamera& cam, int W, int H,
                    const std::string& pngPath) {
@@ -427,6 +510,14 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                     int tx = int(std::floor(u * T->w)) % T->w; if (tx < 0) tx += T->w;
                                     int ty = int(std::floor(v * T->h)) % T->h; if (ty < 0) ty += T->h;
                                     std::memcpy(c, &T->px[(size_t(ty) * T->w + tx) * 4], 16);
+                                    if (gSmooth) {  // como la gráfica, de cerca
+                                        const float fu = u * float(T->w) - 0.5f, fv = v * float(T->h) - 0.5f, ax = fu - std::floor(fu), ay = fv - std::floor(fv);
+                                        c[0] = c[1] = c[2] = c[3] = 0;
+                                        for (int j = 0; j < 4; ++j) {
+                                            const int xi = ((int(std::floor(fu)) + (j & 1)) % T->w + T->w) % T->w, yi = ((int(std::floor(fv)) + (j >> 1)) % T->h + T->h) % T->h;
+                                            for (int q = 0; q < 4; ++q) c[q] += (j & 1 ? ax : 1 - ax) * (j >> 1 ? ay : 1 - ay) * T->px[(size_t(yi) * T->w + size_t(xi)) * 4 + size_t(q)];
+                                        }
+                                    }
                                 } else {
                                     c[0] = c[1] = c[2] = c[3] = 1;
                                 }
@@ -470,7 +561,19 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                             const int tx = ((xi % R->width) + R->width) % R->width, ty = ((yi % R->height) + R->height) % R->height;
                                             for (int q = 0; q < 4; ++q) map[q] += k * R->rgba[(size_t(ty) * size_t(R->width) + size_t(tx)) * 4 + size_t(q)] / 255.0f;
                                         }
-                                        const ReliefPoint rp(nn, tt, float(s.tangents[size_t(s.indices[t]) * 4 + 3]), map, reliefAmount(el));
+                                        float fine[3] = {0, 0, 0};
+                                        if (gDetail && !G && !pl.actor && !s.alphaBlend && detailAmount(el) > 0) {
+                                            static const Image grain = detailImage();
+                                            const float gu = lerp(&V::u) * R->width / kDetailTexels * grain.width - 0.5f, gv = lerp(&V::v) * R->height / kDetailTexels * grain.height - 0.5f;
+                                            for (int j = 0; j < 4; ++j) {
+                                                const int xi = int(std::floor(gu)) + (j & 1), yi = int(std::floor(gv)) + (j >> 1);
+                                                const float ax = gu - std::floor(gu), ay = gv - std::floor(gv), k = (j & 1 ? ax : 1 - ax) * (j >> 1 ? ay : 1 - ay) * detailAmount(el);
+                                                const uint8_t* q = &grain.rgba[size_t(((yi % grain.height) + grain.height) % grain.height * grain.width + ((xi % grain.width) + grain.width) % grain.width) * 4];
+                                                for (int n = 0; n < 3; ++n) fine[n] += k * (q[n] / 127.5f - 1) * (n ? kDetailSlope : kDetailColor);
+                                            }
+                                            for (int k = 0; k < 3; ++k) c[k] *= 1 + fine[0];
+                                        }
+                                        const ReliefPoint rp(nn, tt, float(s.tangents[size_t(s.indices[t]) * 4 + 3]), map, reliefAmount(el), fine);
                                         const float em[3] = {emis[0] * cam.emissiveMult, emis[1] * cam.emissiveMult, emis[2] * cam.emissiveMult};
                                         if (gSky) {
                                             skyVertexLight(*gSky, rp.bump, l);

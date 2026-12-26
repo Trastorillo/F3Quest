@@ -48,6 +48,8 @@ add_library(f3data STATIC
     src/world/weather.cpp
     src/world/fx.cpp
     src/world/fx_burst.cpp
+    src/world/ground_shadow.cpp
+    src/world/halo.cpp
     src/world/combat_fx.cpp
     src/world/water.cpp
     src/world/exposure.cpp

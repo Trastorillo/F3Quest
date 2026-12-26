@@ -87,6 +87,7 @@
 #include "world/light_flicker.h"
 #include "bones_gl.h"
 #include "burst_gl.h"
+#include "soft_gl.h"
 #include "combat_vr.h"
 #include "compass_vr.h"
 #include "game_vr.h"
@@ -324,7 +325,7 @@ void main() {
     vec3 lit = cellLight(emissive);
     c.rgb *= lit;
 #ifdef RELIEF
-    if (uHasRelief == 1) c.rgb = addShine(c.rgb, min(shineSum() * uExposureG, vec3(1.0)) + mirrored(lit));
+    if (uHasRelief == 1) c.rgb = rDetail * c.rgb, c.rgb = addShine(c.rgb, min(shineSum() * uExposureG, vec3(1.0)) + mirrored(lit));
 #endif
     oColor = vec4(fogged(c.rgb), c.a);
 })";
@@ -635,6 +636,7 @@ struct App {
     f3::SceneFx fx;
     f3::FxFrame fxFrame;
     fxgl::Particles particles;
+    SoftGl soft;     // sombras del suelo y resplandores del modo Quality (soft_gl.h)
     BurstGl bursts;  // fogonazos, impactos, sangre y explosiones (burst_gl.h)
     fxgl::Uniforms fxUniforms;
     f3::RegionLight regionLight;
@@ -949,7 +951,8 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
             f3::placeActorsOnGround(out->scene, out->collision);
             if (fxgl::relief) {
                 f3::sceneSpots(out->scene, out->collision);
-                LOGI("focos de las lámparas: %zu", out->scene.spots.size());
+                f3::sceneHalos(*gd, out->scene);
+                LOGI("focos de las lámparas: %zu; resplandores: %zu", out->scene.spots.size(), out->scene.halos.size());
             }
             LOGI("celda %s: %zu colocadas, %zu modelos, %zu texturas, %zu triángulos de colisión, %zu puertas",
                  cell.c_str(), out->scene.placements.size(), out->scene.models.size(), out->scene.textures.size(),
@@ -1209,6 +1212,7 @@ void releaseCell(App& app) {
     if (app.combatScene) app.combat.setScene(nullptr, nullptr);  // antes de soltar la escena
     app.combat.setWorn({}, nullptr, app.headLevel, 0, 1);
     app.combatScene = false;
+    app.soft.clear();
     app.loaded.reset();
     f3a::leaveCell();
 }
@@ -2901,14 +2905,14 @@ void setLamp(App& app) {
 // Lo que emite luz, por el multiplicador de la imagen de la celda (3 en el Refugio)
 // Mapas de brillo y de relieve de una forma, en las unidades 1 y 2 (si no los tiene o no se pudieron leer, sin ellos). bumps:
 // está a la distancia a la que se nota el relieve
-void useMaps(const App& app, const GpuShape& g, const std::vector<GLuint>& textures, bool bumps = true) {
+void useMaps(const App& app, const GpuShape& g, const std::vector<GLuint>& textures, bool bumps = true, bool close = false) {
     const GLuint glow = g.glow >= 0 ? textures[size_t(g.glow)] : 0;
     glUniform1i(app.uHasGlow, glow ? 1 : 0);
     if (glow) glActiveTexture(GL_TEXTURE1), glBindTexture(GL_TEXTURE_2D, glow);
     if (fxgl::relief) {
         const GLuint relief = bumps && g.relief >= 0 ? textures[size_t(g.relief)] : 0;
         glUniform1i(app.uHasRelief, relief ? 1 : 0);
-        if (relief) app.mirrorUniforms.set(g.mirror), glUniform1f(app.uGloss, g.gloss), glActiveTexture(GL_TEXTURE0 + fxgl::kReliefUnit), glBindTexture(GL_TEXTURE_2D, relief);
+        if (relief) app.mirrorUniforms.set(g.mirror, close && !glow && !g.skinned && !g.blend && !g.hair), glUniform1f(app.uGloss, g.gloss), glActiveTexture(GL_TEXTURE0 + fxgl::kReliefUnit), glBindTexture(GL_TEXTURE_2D, relief);
     }
     glActiveTexture(GL_TEXTURE0);
 }
@@ -3069,6 +3073,7 @@ void posePalettes(App& app, const EyesView& eyes, const f3::CellScene& scene, co
         if (combat) app.combat.notePose(&scene, int(pi), world);  // su arma va con esta pose
         app.textDepth.addActor(scene, p, world);
         fx.setBones(scene, int(pi), world);
+        if (fxgl::relief) app.soft.shadows.pose(scene, int(pi), *scene.rigs[size_t(ri)].skeleton, world);
         const f3::NifModel& m = scene.models[size_t(p.model)];
         out.resize(m.shapes.size());
         for (const GpuShape& g : models[size_t(p.model)]) {
@@ -4804,6 +4809,8 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
             app.spotUniforms.at(p.center, lampReach);
             const float ex = p.center[0] - eye[0], ey = p.center[1] - eye[1], ez = p.center[2] - eye[2], reach = f3::kReliefFar + p.radius;
             const bool bumps = p.radius <= 0 || ex * ex + ey * ey + ez * ez < reach * reach;
+            const float close = f3::kDetailFar + p.radius;
+            const bool fine = !p.actor && ex * ex + ey * ey + ez * ez < close * close;
             const auto* pals = &p - placements.data() < ptrdiff_t(palettes.size())
                                    ? &palettes[size_t(&p - placements.data())] : nullptr;
             // Puerta abriéndose o abierta: cada pieza con su propia matriz
@@ -4844,7 +4851,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 glUniform1f(app.uAlphaRef, pass == kCore ? std::max(g.alphaRef, f3::kHairCore) : hairPass ? std::max(g.alphaRef, 0.004f) : g.alphaRef);
                 glUniform1f(app.uMatAlpha, st ? st->alpha : g.matAlpha);
                 glUniform3fv(app.uEmissive, 1, emissiveScaled(app, st && st->colored ? st->color : g.emissive).data());
-                useMaps(app, g, textures, bumps);
+                useMaps(app, g, textures, bumps, fine);
                 if (g.doubleSided) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
                 if (pass != kOpaque) glBlendFunc(g.src, g.dst);
@@ -4878,6 +4885,38 @@ void aimPipLight(App& app, const float look[3]) {
     app.pipSpot = f3::pipBoySpot(app.pipLamp, at, dir);
 }
 
+// Sombras del suelo y resplandores (modo Quality), con lo que se acaba de mover
+void updateSoft(App& app, const f3::FxView& v) {
+    const bool out = app.exterior.active();
+    if (!out && !(app.ready && app.loaded)) return;
+    const f3::SkyState* sky = out ? &app.exterior.sky().state() : nullptr;
+    const float gain = out ? f3::Halos::daylight(*sky) : app.emissiveMult;
+    if (out && !app.exterior.onPose) {
+        app.exterior.onDrop = [&app](const f3::CellScene& sc) { app.soft.forget(sc); };
+        app.exterior.onPose = [&app](const f3::CellScene& sc, int pi, const f3::NifModel& s, const std::vector<f3::NifXform>& w) { if (fxgl::relief) app.soft.shadows.pose(sc, pi, s, w); };
+    }
+    app.soft.begin(v, sky);
+    if (out) app.exterior.eachScene([&](const f3::CellScene& sc, const f3::SceneFx& fx) { app.soft.add(sc, fx, gain); });
+    else app.soft.add(app.loaded->scene, app.fx, gain);
+    for (auto& b : app.extras.batches()) app.soft.add(b->scene, b->fx, gain);
+    if (app.onGround && !app.swim.swimming && !app.bulletOn) {  // la del propio cuerpo
+        const float feet[3] = {v.eye[0], v.eye[1], app.player[2]};
+        app.soft.shadows.blob(feet, 26);
+    }
+    app.soft.finish(
+        [&](float x, float y, float top, float bottom, float& z) { return out ? app.exterior.groundHeight(x, y, top, bottom, z) : app.loaded->collision.groundHeight(x, y, top, bottom, z); },
+        [&](const float from[3], const float dir[3], float far) {
+            if (out) return app.exterior.raycast(from, dir, far);
+            f3::CollisionWorld::RayHit hit;
+            return app.loaded->collision.raycast(from, dir, far, hit) ? hit.t : -1.0f;
+        });
+    if (app.frame % 800 == 100) {
+        LOGI("sombras: %d cosas y %d personajes; resplandores: %d de %d; %.2f ms de media y %.2f como mucho", app.soft.shadows.objects, app.soft.shadows.actors, app.soft.halos.shown,
+             app.soft.halos.found, double(app.soft.mean()), double(app.soft.top()));
+        app.soft.restart();
+    }
+}
+
 void updateFx(App& app, const XrPosef& head, float dt) {
     f3::FxView v;
     stageToWorld(app, head.position, v.eye);
@@ -4909,6 +4948,7 @@ void updateFx(App& app, const XrPosef& head, float dt) {
     for (auto& b : app.extras.batches()) b->fx.update(b->scene, v, app.fxFrame, from(b->textures), region);
     app.fxFrame.finish();
     app.particles.upload(app.fxFrame);
+    if (fxgl::relief) updateSoft(app, v);
     if (app.frame % 800 == 100)
         LOGI("efectos: %d partículas en %d sistemas y %zu lotes por ojo", app.fxFrame.particles, app.fxFrame.systems, app.fxFrame.batches.size());
 }
@@ -4924,11 +4964,13 @@ void drawParticles(App& app, const Mat4& vp, const float eye[3]) {
         std::memcpy(look.cine, app.imgCine, sizeof(look.cine));
         std::memcpy(look.grade, app.imgGrade, sizeof(look.grade));
     }
+    if (fxgl::relief) app.soft.drawShadows(vp.m, eye, look);
     if (app.systemsUp) {
         app.bursts.drawMarks(vp.m, eye, look);
         const f3::BurstFx& b = *app.bursts.bursts();
         drawScene(app, b.scene, light, app.bursts.models, app.bursts.textures, {}, kStillDoors, b.fx(), vp, eye);
     }
+    if (fxgl::relief) app.soft.drawHalos(vp.m, eye, look);
     app.particles.draw(vp.m, eye, look);
 }
 

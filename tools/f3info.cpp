@@ -25,6 +25,7 @@
 #include "data/nif.h"
 #include "preview.h"
 #include "world/fx.h"
+#include "world/halo.h"
 #include "audio/mixer.h"
 #include "world/menu_tiles.h"
 #include "world/cell.h"
@@ -587,7 +588,10 @@ int main(int argc, char** argv) {
         const double fxMs = simulateFx(sc, cam, 12, &esm, 12, fx, fxFrame, &fxMax);
         std::printf("efectos: %d partículas a la vista en %d sistemas y %zu lotes (%zu triángulos), %d vivas; CPU %.3f ms, máx. %.3f\n",
                     fxFrame.particles, fxFrame.systems, fxFrame.batches.size(), fxFrame.vertices.size() / 2, fx.alive(), fxMs, fxMax);
-        const PreviewFx pfx{&fx, &fxFrame};
+        PreviewFx pfx{&fx, &fxFrame};
+        FxFrame marks;
+        if (nifRelief && !std::getenv("F3_SIN_SOMBRAS")) simulateShadows(sc, cam, nullptr, imgs, marks), pfx.marks = &marks;
+        if (nifRelief && !std::getenv("F3_SIN_HALOS")) sceneHalos(gd, sc), simulateHalos(sc, cam, nullptr, fx, imgs, fxFrame);
         setPreviewFx(&pfx);
         if (!renderPreview(sc, imgs, cam, 1280, 720, argv[4])) { std::fprintf(stderr, "no se pudo escribir\n"); return 1; }
         std::printf("%s (%.1f s)\n", argv[4], secs());

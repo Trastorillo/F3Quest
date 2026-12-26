@@ -294,6 +294,7 @@ void main() {
 #ifdef RELIEF
     if (uHasRelief == 1) {
         vec3 lit = reliefLit();
+        c.rgb *= rDetail;
         rgb = addShine(c.rgb * (lit + emissive), shineSum() + mirrored(lit));
     }
     else
@@ -725,7 +726,10 @@ void ExteriorView::stop() {
     if (opening_.valid()) opening_.wait();
     opening_ = {};
     streamer_.reset();  // para el hilo antes de soltar nada
-    for (auto& [k, c] : cells_) freeCell(c);
+    for (auto& [k, c] : cells_) {
+        if (onDrop && c.data) onDrop(c.data->scene);
+        freeCell(c);
+    }
     cells_.clear();
     uploadOrder_.clear();
     deferredUnload_.clear();
@@ -861,6 +865,7 @@ void ExteriorView::update(const float player[3]) {
         if (it != cells_.end() && !it->second.uploaded) wait = true;  // primero se termina de subir
         if (wait) { ++i; continue; }
         if (it != cells_.end()) {
+            if (onDrop && it->second.data) onDrop(it->second.data->scene);
             freeCell(it->second);
             cells_.erase(it);
         }
@@ -1451,6 +1456,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     fxgl::Uniforms* fx = &fxu_;
     GLuint lastTex = 0, lastGlow = 0, lastRelief = 0, lastVao = 0;
     bool closeUp = false;  // lo que se pinta ahora está a la distancia del relieve
+    bool fineUp = false;   // y a la del grano
     int lastCull = -1;
     auto forget = [&] { lastTex = lastGlow = lastRelief = lastVao = 0, lastCull = -1, mirrorC_.forget(), mirrorS_.forget(); };  // otro ha tocado el estado de OpenGL
     auto use = [&](bool solid) {
@@ -1565,7 +1571,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             if (fxgl::relief) {
                 const bool bumps = closeUp && g.relief;
                 put(ou->hasRelief, sent->hasRelief, bumps ? 1 : 0);
-                if (bumps) putf(ou->gloss, sent->gloss, g.gloss), (ou == &os_ ? mirrorS_ : mirrorC_).set(g.mirror);
+                if (bumps) putf(ou->gloss, sent->gloss, g.gloss), (ou == &os_ ? mirrorS_ : mirrorC_).set(g.mirror, fineUp && !g.glow && !g.skinned && !g.blend && !g.hair);
                 if (bumps && g.relief != lastRelief) {
                     glActiveTexture(GL_TEXTURE0 + fxgl::kReliefUnit);
                     glBindTexture(GL_TEXTURE_2D, lastRelief = g.relief);
@@ -1617,6 +1623,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         const float* pm = bp.m;
         const float ex = bp.center[0] - eye[0], ey = bp.center[1] - eye[1], ez = bp.center[2] - eye[2], reach = f3::kReliefFar + bp.radius;
         closeUp = kind == f3::ExteriorKind::Objects && ex * ex + ey * ey + ez * ez < reach * reach;
+        const float fine = f3::kDetailFar + bp.radius;
+        fineUp = closeUp && !bp.actor && ex * ex + ey * ey + ez * ez < fine * fine;
         glUniformMatrix4fv(ou->model, 1, GL_FALSE, pm);
         const bool dark = bp.lightCount <= 0 && !flashReaches(bp.center, bp.radius);
         if (!dark || sent->lights != 0)
@@ -2600,6 +2608,7 @@ void ExteriorView::poseActors(const EyesView& eyes, const std::function<bool(uin
             if (!actorPose || !actorPose(sc, int(pi), world))
                 f3::rigWorld(sc.rigs[size_t(ri)], animTime_ + p.animPhase, world);
             c.fx.setBones(sc, int(pi), world);
+            if (onPose) onPose(sc, int(pi), *sc.rigs[size_t(ri)].skeleton, world);
             const f3::NifModel& nm = sc.models[size_t(p.model)];
             out.resize(nm.shapes.size());
             for (const Shape& g : m->shapes) {

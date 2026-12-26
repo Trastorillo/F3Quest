@@ -68,6 +68,11 @@ struct PreviewMirrors {
 void setPreviewMirrors(const PreviewMirrors* m);
 void setPreviewOldHair(bool on);  // el pelo como un transparente más, sin escribir profundidad (para comparar)
 void setPreviewGlow(bool on);  // mapas de brillo (de serie, sí)
+// Sombras del suelo (world/ground_shadow.h) como en el modo Quality, en marks. Añade su textura a images. sky: fuera
+void simulateShadows(const CellScene& scene, const PreviewCamera& cam, const SkyState* sky, std::vector<Image>& images, FxFrame& marks);
+// Lo mismo con los resplandores (world/halo.h), detrás de lo que haya en frame. scene.halos ya tiene que estar
+class SceneFx;
+void simulateHalos(const CellScene& scene, const PreviewCamera& cam, const SkyState* sky, const SceneFx& fx, std::vector<Image>& images, FxFrame& frame);
 // step: duración de cada fotograma. Devuelve los ms de CPU por fotograma (media) ya en marcha
 double simulateFx(const CellScene& scene, const PreviewCamera& cam, double seconds, const EsmFile* esm, float hour, SceneFx& fx,
                   FxFrame& frame, double* maxMs = nullptr);

@@ -33,6 +33,7 @@
 
 #include "data/bsa.h"
 #include "world/fx.h"
+#include "world/halo.h"
 #include "world/collision.h"
 #include "data/dds.h"
 #include "data/esm.h"
@@ -1778,10 +1779,15 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             const double fxMs = simulateFx(all, cam, 12, &esm, h, fx, fxFrame, &fxMax);
             std::printf("efectos: %d partículas a la vista en %d sistemas y %zu lotes (%zu triángulos), %d vivas; CPU %.3f ms, máx. %.3f\n",
                         fxFrame.particles, fxFrame.systems, fxFrame.batches.size(), fxFrame.vertices.size() / 2, fx.alive(), fxMs, fxMax);
-            const PreviewFx pfx{&fx, &fxFrame};
+            PreviewFx pfx{&fx, &fxFrame};
+            FxFrame marks;
+            const size_t own = imgs.size();
+            if (nifRelief && !std::getenv("F3_SIN_SOMBRAS")) simulateShadows(all, cam, &sky.state(), imgs, marks), pfx.marks = &marks;
+            if (nifRelief && !std::getenv("F3_SIN_HALOS")) sceneHalos(gd, all), simulateHalos(all, cam, &sky.state(), fx, imgs, fxFrame);
             setPreviewFx(&pfx);
             renderPreview(all, imgs, cam, 1280, 720, out);
             setPreviewFx(nullptr);
+            imgs.resize(own);
             std::printf("%s: %s a las %.1f (%.1f s)\n", out.c_str(), w ? w->editorId.c_str() : "?", h, secs());
             while (*p && *p != ',') ++p;
             if (*p == ',') ++p;
