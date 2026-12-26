@@ -333,23 +333,49 @@ void HelpSignal::updateOnline(double now) {
     }
 }
 
-void HelpSignal::travelTo(uint32_t id) {
-    if (!world_ || visit_.away() || visit_.calling()) return;
-    if (visit_.guestHere()) return say(help_text::kNotNow);  // con un invitado no se le deja solo
+bool HelpSignal::travelTo(uint32_t id) {
+    auto no = [&](const std::string& s) { return say(s), false; };
+    if (!world_ || visit_.away() || visit_.calling()) return false;
+    if (visit_.guestHere()) return no(help_text::kNotNow);  // con un invitado no se le deja solo
     std::string why;
+    if (!world_->canVisit(&why)) return no(why);
+    for (const Beacons::Found& f : net_.found()) {
+        if (f.id != id) continue;
+        if (f3net::cleanName(world_->playerName()).empty()) return no(help_text::kNotYet);
+        if (!f.beacon.door) return no(help_text::closed(f.beacon.name));
+        asking_ = true, askFor_ = id, askName_ = f.beacon.name, askUntil_ = now_ + kGoing;
+        return true;
+    }
+    return no(help_text::kNotNow);
+}
+
+void HelpSignal::askWho(double now) {
+    if (!asking_ || !world_) return;
+    if (now > askUntil_) return asking_ = false, say(help_text::kNotNow);
+    const std::vector<uint8_t> hero = visit_.hero ? visit_.hero() : std::vector<uint8_t>();
+    std::vector<std::string> who = {help_text::own(world_->playerName(), cs_ ? cs_->level(CharacterSystem::kPlayerRef) : 1),
+                                    help_text::traveler(GameWorld::onlineName(hero), GameWorld::onlineLevel(hero)), help_text::kCancel};
+    const bool shown = world_->ask(help_text::who(askName_), who, [this, id = askFor_, name = askName_](int i) {
+        if (i == 0 || i == 1) return leaveFor(id, name, i == 0);
+        if (stranger_ && relay_.joined()) relay_.leave(), net_.forgetOnline();  // que no ocupe el sitio de otro
+    });
+    if (shown) asking_ = false;
+}
+
+void HelpSignal::leaveFor(uint32_t id, const std::string& name, bool own) {
+    std::string why;
+    if (!world_ || (visit_.busy() && !visit_.door())) return say(help_text::kNotNow);
     if (!world_->canVisit(&why)) return say(why);
     for (const Beacons::Found& f : net_.found()) {
         if (f.id != id) continue;
-        // Con el nombre del personaje del online, si ya lo tiene
-        std::string me = f3net::cleanName(visit_.hero ? GameWorld::onlineName(visit_.hero()) : std::string());
+        if (!f.beacon.door) return say(help_text::closed(name));
+        std::string me = own || !visit_.hero ? std::string() : f3net::cleanName(GameWorld::onlineName(visit_.hero()));
         if (me.empty()) me = f3net::cleanName(world_->playerName());
-        if (me.empty()) return say(help_text::kNotYet);
-        if (!f.beacon.door) return say(help_text::closed(f.beacon.name));
         visit_.closeDoor(), net_.lower();  // quien va a ayudar no pide ayuda
-        say(help_text::traveling(f.beacon.name));
-        visit_.travel(f.beacon.name, {f.at.ip, f.beacon.door}, me);
-        return;
+        say(help_text::traveling(name));
+        return visit_.travel(name, {f.at.ip, f.beacon.door}, me, own);
     }
+    say(help_text::noAnswer(name));  // la ha quitado mientras se elegía
 }
 
 // A la baliza elegida en la lista, en cuanto se sabe dónde está. Si no se puede, queda en el mapa y se dice cómo ir
@@ -359,8 +385,7 @@ void HelpSignal::goToBeacon(double now) {
     for (const Beacons::Found& f : net_.found()) {
         if (!f.at.relayed() || (!f.beacon.door && now < goUntil_)) continue;
         goUntil_ = -1;
-        travelTo(f.id);
-        if (!visit_.calling()) say(help_text::found(f.beacon.name));
+        if (!travelTo(f.id)) say(help_text::found(f.beacon.name));
         return;
     }
     if (now >= goUntil_) goUntil_ = -1, say(help_text::noAnswer(answered_));
@@ -469,6 +494,7 @@ void HelpSignal::update(double now, GameWorld* w, bool ready, const f3net::Pose*
     world_ = w;
     net_.log = visit_.log = log;
     updateOnline(now);
+    askWho(now);
     visit_.update(now, w, ready, mine_);
     updateMeta();
     updateLook(now);

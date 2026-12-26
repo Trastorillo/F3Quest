@@ -173,6 +173,9 @@ public:
     bool makingHero() const { return making_ >= 0; }
     bool visiting() const { return visiting_; }
     void visitDoorState(uint32_t id, bool open);
+    static int onlineLevel(const std::vector<uint8_t>& hero);         // 0 si no lo dice (los de la 1.5)
+    // La partida propia con el personaje como está ahora, de visita con él: para guardarla y para volver
+    std::vector<uint8_t> carryHome(const std::vector<uint8_t>& home);
     void visitScene(const f3net::SceneNews& n);       // friend_items.cpp: lo que ha cambiado en el escenario del amigo
     bool visitingFriend() const override { return visiting_; }
     bool canVisit(std::string* why = nullptr) override;       // buen momento para irse
@@ -300,6 +303,9 @@ public:
     CombatHooks& combatHooks() { return *hooks_.combat; }
     // Un menú de los enchufes (editor de cara...) está abierto: el mundo está en MenuMode
     bool hookMenuOpen() const { return hookMenu_; }
+    // Una pregunta que no es del guion, con la caja de mensajes del juego. done, con el botón elegido. false: ahora no puede salir
+    static constexpr uint32_t kAsk = 0xFFFFFFFF;  // menu().id
+    bool ask(const std::string& text, const std::vector<std::string>& buttons, std::function<void(int)> done);
     // El jugador abre el Pip-Boy (B): pasa por el enchufe del personaje y el mundo va en MenuMode.
     // false si no se puede (no lo lleva, es un bebé o ya hay un menú abierto).
     bool openPipBoy();
@@ -1071,6 +1077,7 @@ private:
     std::set<uint32_t> said_;         // INFO "di una vez" ya dichas
     std::unordered_map<uint32_t, std::vector<uint32_t>> ordered_;
     MessageBox menu_;
+    std::function<void(int)> answer_;                 // de ask()
     std::vector<MessageBox> heldMenus_;  // avisos llegados en mitad de una conversación: al acabarla
     std::vector<uint32_t> menuTopics_;  // opciones de diálogo (kDialogue): tema de cada botón
     uint32_t menuSpeaker_ = 0;

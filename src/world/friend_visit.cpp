@@ -49,10 +49,10 @@ void FriendVisit::closeDoor() {
     if (role_ == kHost) stop();
 }
 
-void FriendVisit::travel(const std::string& friendName, const f3net::Address& door, const std::string& myName) {
+void FriendVisit::travel(const std::string& friendName, const f3net::Address& door, const std::string& myName, bool own) {
     if (role_ == kCalling || role_ == kThere) return;
     stop();
-    friend_ = friendName;
+    friend_ = friendName, own_ = own;
     Link::Config c;
     c.role = f3net::Role::kGuest, c.version = version_, c.name = myName, c.data = data_;
     c.port = 0, c.broadcast = false, c.address = door.text(true);
@@ -121,11 +121,11 @@ void FriendVisit::call(double now, GameWorld* w, bool ready) {
     home_ = w->saveGame();
     if (keep) keep(home_);
     std::string err;
-    std::vector<uint8_t> own = hero ? hero() : std::vector<uint8_t>();
-    making_ = GameWorld::onlineName(own).empty();
-    keptHero_ = own;
-    if (making_) own = w->newcomerGame();
-    const bool ok = w->visitGame(home_, own, world_, &err);
+    std::vector<uint8_t> who = own_ ? w->onlineGame() : hero ? hero() : std::vector<uint8_t>();
+    making_ = !own_ && GameWorld::onlineName(who).empty();
+    keptHero_ = own_ ? home_ : who;
+    if (making_) who = w->newcomerGame();
+    const bool ok = w->visitGame(home_, who, world_, &err);
     world_.clear();
     if (loaded) loaded();
     if (!ok) {
@@ -142,12 +142,13 @@ void FriendVisit::call(double now, GameWorld* w, bool ready) {
     say(News::kArrived);
 }
 
-// A medio hacer no se guarda: la próxima vez se empieza otra vez
+// El personaje como está: en su partida, o en su sitio el del online. A medio hacer no se guarda: la próxima vez se empieza otra vez
 void FriendVisit::saveHero(GameWorld& w) {
-    if (!keepHero || making_ || !w.visiting()) return;
-    std::vector<uint8_t> now = w.onlineGame();
+    const auto& save = own_ ? keep : keepHero;
+    if (!save || making_ || !w.visiting()) return;
+    std::vector<uint8_t> now = own_ ? w.carryHome(home_) : w.onlineGame();
     if (now == keptHero_) return;
-    keepHero(now);
+    save(now);
     keptHero_ = std::move(now);
 }
 
@@ -165,7 +166,10 @@ void FriendVisit::home(GameWorld& w, News why) {
     saveHero(w);
     making_ = false;
     std::string err;
-    if (!w.loadGame(home_, &err) && log) log("no se vuelve a la partida propia: " + err);
+    bool back = false;
+    if (own_) back = w.loadGame(w.carryHome(home_), &err);
+    if (own_ && !back && log) log("no se vuelve con lo que llevaba: " + err);
+    if (!back && !w.loadGame(home_, &err) && log) log("no se vuelve a la partida propia: " + err);
     home_.clear();
     if (loaded) loaded();
     say(why);

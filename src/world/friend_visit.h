@@ -34,7 +34,9 @@ public:
     uint16_t door() const { return role_ == kHost && !link_.friendId() ? link_.port() : uint16_t(0); }
 
     // Invitado: door, la dirección del amigo con su puerta
-    void travel(const std::string& friendName, const f3net::Address& door, const std::string& myName);
+    // own: con el personaje de su partida, que vuelve a ella con lo que gane y gaste. Si no, con el del online (hero)
+    void travel(const std::string& friendName, const f3net::Address& door, const std::string& myName, bool own = true);
+    bool own() const { return own_; }
     void goBack() { if (role_ == kThere) back_ = true; }
 
     bool calling() const { return role_ == kCalling; }
@@ -66,7 +68,8 @@ public:
         kGuestHere, kGuestLeft, kGuestLost, kGuestFell
     };
     std::function<void(News, const std::string& why)> tell;
-    // La partida propia, para guardarla justo antes de irse. Vuelve tal cual: con ella no se juega fuera
+    // La partida propia, para guardarla: justo antes de irse y, si se ha ido con su personaje, cuando cambia algo y al volver.
+    // Con el del online vuelve tal cual
     std::function<void(const std::vector<uint8_t>& mine)> keep;
     // El personaje del online, el que va a las partidas de los demás: el que haya (vacío: aún no hay, y se hace al llegar), y el
     // que hay que guardar cuando cambia algo y al volver
@@ -93,6 +96,7 @@ private:
     double actorsAt_ = 0, fellAt_ = -1;
     double health_ = 0;                     // la que tenía al llegar
     void saveHero(GameWorld& w);
+    bool own_ = true;
     std::vector<uint8_t> keptHero_;         // lo último que se ha guardado
     bool making_ = false;                   // aún lo está haciendo
     std::string alias_;                     // cómo se llama el personaje del otro: callFriend

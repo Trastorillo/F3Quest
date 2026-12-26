@@ -1,7 +1,8 @@
 // Viajar a la partida de un amigo (world/friend_visit), sin gafas:
 //   red visita prueba <Data>            partidas de verdad en este PC, sin avisar a la red: viajar desde el mapa, verse, ir detrás
 //                                       del amigo, volver desde la pausa, y todo lo que puede ir mal
-//   red visita objetos <Data>           coger, dejar y repartirse objetos en la partida del amigo, y volver con lo que se lleve encima
+//   red visita objetos <Data> [viajero] coger, dejar y repartirse objetos en la partida del amigo, y volver con lo que se lleve encima;
+//                                       viajero: con el personaje del online, que es quien se lo queda
 //   red visita enemigos <Data> <celda> [mala|buena] [registro]  (mala: con una red que pierde y tarda) dos mundos en red: posición, salud, muerte y vuelta a la partida propia
 //   red visita personaje <Data>        el personaje del online, cómo se ven los dos y el escenario del anfitrión
 //   red visita quietos <Data> <celda>   con el combate de verdad: de visita nadie anda, pelea ni le hace daño al jugador
@@ -57,7 +58,7 @@ int test(const std::string& dir) {
     b.told.clear(), a.told.clear();
     b.fullLoads = 0;
     m.input(MenuInput::Accept);
-    CHECK(!m.open() && b.said(help_text::traveling("Alice")), "la segunda vez se va: " + b.last());
+    CHECK(!m.open() && until(1, [&] { return b.said(help_text::traveling("Alice")); }) && b.asked == 1, "la segunda vez se va: " + b.last());
     const double t0 = now;
     CHECK(until(10, away), "llega");
     std::printf("     en %.2f s; su mundo ocupa %zu bytes\n", now - t0, a.save().size());
@@ -144,8 +145,8 @@ int test(const std::string& dir) {
         // Bob ha seguido 1 fotograma: se compara recién cargada
         b.as([&] { return b.w->loadGame(b.home, &err); });
         CHECK(!body(b.home).empty() && body(b.save()) == body(clean) && body(clean) == body(b.home) && body(before).size() == body(b.home).size(), "su partida es la misma, byte a byte");
-        CHECK(b.kept == b.home && !b.hero.empty() && GameWorld::onlineName(b.hero) == "Bob" && !d.as([&] { return d.w->loadGame(b.hero, &err); }),
-              "y su personaje del online va en otro sitio (" + std::to_string(b.hero.size()) + " bytes), que no es una partida");
+        d.as([&] { return d.w->loadGame(b.kept, &err); });
+        CHECK(b.kept != b.home && b.hero.empty() && body(d.save()) == body(clean), "y con lo que llevaba puesto encima, que es lo mismo, también");
     }
     CHECK(b.cs.itemCount(P, caps) == bobCaps && b.w->quests().getStage(quest) == stageB && !b.w->isDead(dead) && b.w->canSave() && b.w->fightingEnabled(), "con lo suyo, y todo otra vez en marcha");
     run(1);
@@ -227,7 +228,7 @@ int test(const std::string& dir) {
     until(2, [&] { return !away(); });
     run(1);
     b.told.clear();
-    CHECK(offer() && travel(), "la última: Alice cierra el juego mientras Bob llama");
+    CHECK(offer() && travel() && until(1, [&] { return b.help.visit().calling(); }), "la última: Alice cierra el juego mientras Bob llama");
     a.on = false;
     CHECK(until(15, [&] { return !b.help.visit().calling(); }) && !away() && b.said(help_text::noAnswer("Alice")) && b.w->canSave(), "y se queda en su partida: " + b.last());
     {
@@ -235,9 +236,9 @@ int test(const std::string& dir) {
         const std::vector<uint8_t> own = b.save();
         std::vector<uint8_t> theirs = a.save(), bad = theirs;
         bad[bad.size() / 2] ^= 0x40;
-        const bool no = b.as([&] { return b.w->visitGame(own, b.hero, bad, &err); });
+        const bool no = b.as([&] { return b.w->visitGame(own, b.w->onlineGame(), bad, &err); });
         std::vector<uint8_t> cut(theirs.begin(), theirs.begin() + long(theirs.size() / 2));
-        const bool no2 = b.as([&] { return b.w->visitGame(own, b.hero, cut, &err); });
+        const bool no2 = b.as([&] { return b.w->visitGame(own, b.w->onlineGame(), cut, &err); });
         CHECK(!no && !no2 && !b.w->visiting() && body(b.save()) == body(own), "un mundo que llega mal no toca nada: " + err);
     }
     for (Friend* p : {&a, &b, &c}) p->help.close();
@@ -245,7 +246,7 @@ int test(const std::string& dir) {
     return failures ? 1 : 0;
 }
 
-int items(const std::string& dir) {
+int items(const std::string& dir, bool traveler) {
     EsmFile esm;
     QuestDb db;
     std::string err;
@@ -284,6 +285,7 @@ int items(const std::string& dir) {
     const int stage = b.w->quests().getStage(quest);
     a.go(supply), b.go(supply);
     t.run(0.5);
+    if (b.traveler = traveler; traveler) b.hero = b.as([&] { return b.w->onlineGame(); });  // uno igual que el suyo
     CHECK(t.offer() && t.travel() && t.until(5, [&] { return t.away(); }), "Bob llega a la partida de Alice");
     CHECK(has(b, caps) == a.cs.itemCount(P, caps) + 645 && has(b, stim) >= 5 && b.cs.isEquipped(P, pistol), "con lo que llevaba encima, y su pistola en la mano");
     t.run(1);
@@ -419,23 +421,44 @@ int items(const std::string& dir) {
     };
     {
         Friend d(esm, db, "Dan");
-        // Lo que lleva el personaje guardado, en una partida cualquiera
-        auto wear = [&](const std::vector<uint8_t>& hero) { return d.as([&] { return d.w->visitGame(b.home, hero, a.save(), &err); }); };
-        CHECK(wear(b.hero) && same(d), "si se cierra la app en plena visita, su personaje del online ya tiene lo que lleva encima");
+        // Lo que lleva el personaje guardado: el del online, en una partida cualquiera; el suyo, en la suya
+        auto wear = [&] { return d.as([&] { return traveler ? d.w->visitGame(b.home, b.hero, a.save(), &err) : d.w->loadGame(b.kept, &err); }); };
+        CHECK(wear() && same(d) && (traveler || (!d.w->visiting() && d.w->quests().getStage(quest) == stage)), "si se cierra la app en plena visita, ya está guardado lo que lleva encima");
+        std::vector<int> counts;
+        for (uint32_t f : bag) counts.push_back(has(b, f));
         const double k = karma(b);
         b.pause(help_text::kBack);
         CHECK(t.until(3, [&] { return !t.away(); }), "BACK TO MY OWN BUSINESS");
-        CHECK(wear(b.hero) && d.cs.itemsOf(P) == bag && karma(d) == k, "el personaje del online se queda con todo lo que ha ganado");
+        if (!traveler) {
+            bool ok = b.cs.itemsOf(P) == bag;
+            for (size_t i = 0; i < bag.size() && ok; ++i) ok = has(b, bag[i]) == counts[i];
+            CHECK(ok && karma(b) == k && b.w->quests().getStage(quest) == stage && lies(b, loose[0]), "con todo lo que llevaba, y su tienda como estaba");
+            CHECK(wear() && same(d) && b.hero.empty(), "y ya guardado");
+            // Lo demás de su partida, igual
+            std::vector<SaveSection> was, is;
+            d.as([&] { return d.w->loadGame(b.home, &err); });
+            const auto s1 = d.save();
+            d.as([&] { return d.w->loadGame(b.kept, &err); });
+            const auto s2 = d.save();
+            bool rest = unpackSave(s1, was) && unpackSave(s2, is) && was.size() == is.size();
+            for (size_t i = 0; rest && i < was.size(); ++i)
+                if (const std::string tag = fourccStr(was[i].tag); tag != "HEAD" && tag != "CHAR") rest = was[i].size == is[i].size && !std::memcmp(was[i].data, is[i].data, was[i].size);
+            CHECK(rest, "y lo que no es el personaje, byte a byte");
+        }
+        if (traveler) {
+        CHECK(wear() && d.cs.itemsOf(P) == bag && karma(d) == k, "el personaje del online se queda con todo lo que ha ganado");
         d.as([&] { return d.w->loadGame(b.home, &err); });
         CHECK(d.cs.itemsOf(P) != bag && d.cs.itemsOf(P) == b.cs.itemsOf(P) && karma(d) == karma(b) && b.w->quests().getStage(quest) == stage && lies(b, loose[0]), "y el de su partida sigue con lo que tenía al irse");
         const auto clean = d.save();
         b.as([&] { return b.w->loadGame(b.kept, &err); });
         CHECK(b.kept == b.home && body(b.save()) == body(clean), "byte a byte");
+        }
     }
 
     std::puts("Cortes");
     t.run(1.5);
     auto kept = [&](uint32_t form) {  // cuántos lleva el personaje guardado
+        if (!traveler) return has(b, form);
         Friend d(esm, db, "Dan");
         return d.as([&] { return d.w->visitGame(b.home.empty() ? b.kept : b.home, b.hero, a.save(), &err); }) ? has(d, form) : -1;
     };
@@ -472,7 +495,7 @@ int items(const std::string& dir) {
         t.until(1, [&] { return has(b, form) > his; });
         const int now = has(b, form);
         a.pause(help_text::kBack);
-        CHECK(now > his && t.until(3, [&] { return !t.away(); }) && kept(form) == now && has(b, form) == his && !lies(a, ref), "la termina Alice: Bob se lleva lo cogido (" + name(form) + ", " + std::to_string(his) + " -> " + std::to_string(now) + " -> " + std::to_string(has(b, form)) + ")");
+        CHECK(now > his && t.until(3, [&] { return !t.away(); }) && kept(form) == now && has(b, form) == (traveler ? his : now) && !lies(a, ref), "la termina Alice: Bob se lleva lo cogido (" + name(form) + ", " + std::to_string(his) + " -> " + std::to_string(now) + " -> " + std::to_string(has(b, form)) + ")");
     }
 
     std::puts("Que nada se pierda ni se duplique");
@@ -533,7 +556,7 @@ int hero(const std::string& dir) {
     if (!loadGame(esm, dir, &err) || !db.load(esm, &err)) { std::printf("%s\n", err.c_str()); return 1; }
     Table t(esm, db);
     Friend &a = t.a, &b = t.b;
-    b.ownHero = true;
+    b.traveler = true;
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (!t.start()) return 1;
     const uint32_t caps = t.form("Caps001"), suit = t.form("VaultSuit101"), pistol = t.form("Weap10mmPistol"), rifle = t.form("WeapHuntingRifle"), stim = t.form("Stimpak"),
@@ -551,9 +574,31 @@ int hero(const std::string& dir) {
     a.go(supply), b.go(supply);
     t.run(0.5);
     for (int i = 0; i < 6 && b.cs.menus().open(); ++i) b.cs.closeMenu();
-    const int level = b.cs.level(P), bobCaps = has(b, caps);
+    const int level = b.cs.level(P);
+    int bobCaps = has(b, caps);
     const auto before = b.save();
     CHECK(level > 3 && bobCaps >= 777, "Bob, en su partida: nivel " + std::to_string(level) + " y " + std::to_string(bobCaps) + " chapas");
+
+    std::puts("Con quién");
+    b.picks = false;
+    auto ask = [&] { return t.until(5, [&] { return b.w->menuOpen() && !b.w->hookMenuOpen() && b.w->menu().id == GameWorld::kAsk; }); };
+    CHECK(t.offer() && t.travel() && ask() && !b.help.visit().calling(), "al elegir la baliza se pregunta con quién se va");
+    {
+        const auto& box = b.w->menu();
+        CHECK(box.buttons == (std::vector<std::string>{"Bob, level " + std::to_string(level), "New traveler", "Cancel"}) && box.text.find("Alice's game") != std::string::npos, box.buttons.empty() ? "" : box.buttons[0] + " / " + box.buttons[1] + " / " + box.buttons[2]);
+        b.w->pressButton(2);
+        t.run(2);
+        CHECK(!t.away() && !b.help.visit().calling() && !b.w->menuOpen() && b.w->canSave() && !b.all().empty(), "con Cancel no va a ningún sitio, y la baliza sigue ahí");
+        CHECK(t.travel() && ask(), "se vuelve a elegir");
+        a.pause(help_text::kRemove);
+        t.run(2);
+        b.told.clear();
+        b.w->pressButton(1);
+        t.run(1);
+        CHECK(!t.away() && !b.told.empty() && !b.help.visit().calling(), "si Alice la quita mientras se elige, se dice: " + b.last());
+        t.until(20, [&] { return b.all().empty() && !b.help.net().scanning(); });
+    }
+    b.picks = true;
 
     std::puts("La primera vez");
     b.name = "Lone";  // lo que va a escribir
@@ -693,6 +738,32 @@ int hero(const std::string& dir) {
         const auto now = b.hero;
         t.run(12);
         CHECK(b.hero == now, "y sin cambios no se vuelve a escribir");
+    }
+    std::puts("Con el de su partida");
+    b.pause(help_text::kBack);
+    t.until(3, [&] { return !t.away(); });
+    t.run(1.5);
+    {
+        const auto lone = b.hero;
+        const std::string row = help_text::traveler(GameWorld::onlineName(lone), GameWorld::onlineLevel(lone));
+        CHECK(GameWorld::onlineLevel(lone) == 1 && row == "Lone, level 1 (traveler)", row);
+        if (const auto near = b.w->actorsInPlayerCell(); !near.empty()) b.cs.commitCrime(CharacterSystem::Crime::Steal, near[0], 0, 1, near[0]);
+        const int crimes = b.cs.minorCrimes();
+        b.go(t.form("Vault101a"));  // lejos de los que se han enfadado
+        t.run(1);
+        const double xpBob = Table::xp(b);
+        b.traveler = false;
+        CHECK(visit() && !b.w->makingHero() && b.w->playerName() == "Bob" && b.cs.level(P) == level && has(b, caps) == bobCaps && b.cs.isEquipped(P, rifle), "Bob va tal como es, sin hacer ninguna ficha");
+        CHECK(t.until(3, [&] { return look(a) && look(a)->name == "Bob" && look(a)->weapon == rifle; }) && a.help.visit().friendName() == "Bob", "y así lo ve Alice");
+        b.cs.addItem(P, caps, 11, true), b.cs.rewardXP(20);
+        t.run(1);
+        CHECK(b.pause(help_text::kBack) && t.until(3, [&] { return !t.away(); }) && has(b, caps) == bobCaps + 11 && Table::xp(b) == xpBob + 20 && b.cs.level(P) == level, "vuelve a su partida con lo que ha ganado");
+        CHECK(crimes > 0 && b.cs.minorCrimes() == crimes && b.w->quests().getStage(quest) == 10, "con sus delitos y sus misiones");
+        CHECK(b.hero == lone, "y el del online ni se entera");
+        bobCaps = has(b, caps);
+        b.traveler = true;
+        t.run(1.5);
+        CHECK(visit() && b.w->playerName() == "Lone" && has(b, caps) == 33, "y a la siguiente, otra vez con el del online");
     }
     std::puts("Cortes");
     b.cs.addItem(P, caps, 7, true);
@@ -1119,7 +1190,7 @@ int still(const std::string& dir, const std::string& cell) {
 int visitaCommand(int argc, char** argv) {
     const std::string mode = argc > 3 ? argv[3] : "";
     if (mode == "prueba" && argc > 4) return test(argv[4]);
-    if (mode == "objetos" && argc > 4) return items(argv[4]);
+    if (mode == "objetos" && argc > 4) return items(argv[4], argc > 5 && !std::strcmp(argv[5], "viajero"));
     if (mode == "personaje" && argc > 4) return hero(argv[4]);
     if (mode == "enemigos" && argc > 5) return enemies(argv[4], argv[5], argc > 6 && !std::strcmp(argv[6], "mala"), argc > 7);
     if (mode == "quietos" && argc > 5) return still(argv[4], argv[5]);

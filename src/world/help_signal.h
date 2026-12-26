@@ -91,8 +91,15 @@ inline std::string metaOf(const std::string& name, const std::string& meta) {
 }
 // Viajar a su partida. kBack está decidido
 constexpr const char* kBack = "BACK TO MY OWN BUSINESS";
+// Con quién se va. El propio vuelve con lo que gane; el otro es solo para esto
+inline std::string who(const std::string& name) {
+    return "Who will travel to " + name + "'s game?\n\nYour own character brings everything back to your game. Your traveler only visits other players, and keeps their level and items from one visit to the next.";
+}
+inline std::string own(const std::string& me, int level) { return me + ", level " + std::to_string(level); }
+inline std::string traveler(const std::string& me, int level) { return me.empty() ? "New traveler" : me + (level > 0 ? ", level " + std::to_string(level) : "") + " (traveler)"; }
+constexpr const char* kCancel = "Cancel";
 // La primera vez, antes de los menús de hacer el personaje del online
-constexpr const char* kMakeHero = "First visit: create the character you will use in other players' games.";
+constexpr const char* kMakeHero = "Create your traveler, the character you will use only in other players' games.";
 constexpr const char* kHome = "Back to your own business.";
 constexpr const char* kNotNow = "You cannot travel to your friend right now";
 constexpr const char* kVisitVersion = "Your friend has a different version of F3Quest. Update both.";
@@ -164,9 +171,9 @@ public:
     // baliza sigue donde estaba, y lo encontrado se le da a la partida nueva
     // ready y mine, como en FriendVisit::update
     void update(double now, GameWorld* w, bool ready = true, const f3net::Pose* mine = nullptr);
-    void close() { visit_.close(); net_.close(); relay_.leave(); list_.stop(); friends_ = 0; public_ = stranger_ = false, goUntil_ = -1; }
+    void close() { visit_.close(); net_.close(); relay_.leave(); list_.stop(); friends_ = 0; public_ = stranger_ = asking_ = false, goUntil_ = -1; }
     bool busy() const { return net_.busy() || visit_.busy() || relay_.active(); }
-    void travelTo(uint32_t id);  // a la partida de ese amigo (FriendMark::id)
+    bool travelTo(uint32_t id);  // a la partida de ese amigo (FriendMark::id): pregunta con qué personaje. false: no se puede, y ya se ha dicho
     void goBack();               // cada uno a lo suyo: el invitado vuelve, o el anfitrión se queda solo
     FriendVisit& visit() { return visit_; }
     const FriendVisit& visit() const { return visit_; }
@@ -186,6 +193,12 @@ private:
 
     void updateOnline(double now);
     void goToBeacon(double now);
+    void askWho(double now);
+    void leaveFor(uint32_t id, const std::string& name, bool own);
+    bool asking_ = false;                         // falta preguntar, en cuanto no haya otro menú delante
+    uint32_t askFor_ = 0;
+    std::string askName_;
+    double askUntil_ = -1;
     void send(bool open);
     void join(const std::string& code);
     std::string card(GameWorld& w, const f3net::Beacon& b) const;

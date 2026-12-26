@@ -541,6 +541,7 @@ bool CharacterSystem::loadBack(SaveReader& home, SaveReader& visit) {
     };
     const auto temps = others(temps_);
     const auto active = others(active_);
+    const CrimeState crime = crime_;  // de visita no hay testigos: los delitos son los de casa
     std::map<uint32_t, Actor> all;
     for (auto& [id, a] : actors_)
         if (id != kPlayerRef) all[id] = std::move(a);
@@ -554,6 +555,7 @@ bool CharacterSystem::loadBack(SaveReader& home, SaveReader& visit) {
     actors_[kPlayerRef] = std::move(me);
     temps_.insert(temps_.end(), temps.begin(), temps.end());
     active_.insert(active_.end(), active.begin(), active.end());
+    crime_ = crime;
     dirtyMagic_.clear();
     for (const auto& [id, a] : actors_) dirtyMagic_.insert(id);
     return true;
@@ -875,7 +877,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     making_ = -1;
     rt_.setFrozen(false);
     hooks_.combat->setFrozen(false);
-    menu_ = MessageBox{};
+    menu_ = MessageBox{}, answer_ = nullptr;
     menu_.kind = MessageBox::kNotification;
     hookMenu_ = pipBoyOpen_ = false;
     noteNow_ = 0;
@@ -1047,7 +1049,9 @@ std::vector<uint8_t> GameWorld::onlineGame() {
         fn(w);
         secs.push_back({tag, std::move(w.out)});
     };
-    add(kHero, [&](SaveWriter& w) { io(w, female_, scale_); });
+    add(kHero, [&](SaveWriter& w) { int level = hooks_.actors->level(QuestRuntime::kPlayerRef);
+        io(w, female_, scale_, level);
+    });
     add(kName, [&](SaveWriter& w) { io(w, playerName_); });
     add(kChar, [&](SaveWriter& w) { hooks_.actors->savePlayer(w); });
     add(kFace, [&](SaveWriter& w) {
@@ -1067,7 +1071,8 @@ std::vector<uint8_t> GameWorld::newcomerGame() {
     add(kHero, [&](SaveWriter& w) {
         bool female = false;
         float scale = 1;
-        io(w, female, scale);
+        int level = 1;
+        io(w, female, scale, level);
     });
     add(kName, [&](SaveWriter& w) { io(w, playerName_); });  // el que sale escrito en el teclado
     add(kChar, [&](SaveWriter& w) { hooks_.actors->saveNewcomer(w); });
@@ -1091,6 +1096,33 @@ std::string GameWorld::onlineName(const std::vector<uint8_t>& hero) {
         if (!r.ok()) return {};
     }
     return good ? name : std::string();
+}
+
+int GameWorld::onlineLevel(const std::vector<uint8_t>& hero) {
+    std::vector<SaveSection> secs;
+    bool female = false;
+    float scale = 1;
+    int level = 0;
+    if (!unpackSave(hero, secs)) return 0;
+    for (const SaveSection& s : secs)
+        if (s.tag == kHero) {
+            SaveReader r(s.data, s.size);
+            io(r, female, scale, level);
+            if (!r.ok()) return 0;
+        }
+    return std::max(level, 0);
+}
+
+std::vector<uint8_t> GameWorld::carryHome(const std::vector<uint8_t>& home) {
+    std::vector<SaveSection> own;
+    std::vector<std::pair<uint32_t, std::vector<uint8_t>>> secs;
+    if (!unpackSave(home, own)) return home;
+    for (const SaveSection& s : own)
+        if (s.tag != kBack) secs.push_back({s.tag, {s.data, s.data + s.size}});
+    SaveWriter w;
+    hooks_.actors->savePlayer(w);
+    secs.push_back({kBack, std::move(w.out)});
+    return packSave(secs);
 }
 
 bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<uint8_t>& hero, const std::vector<uint8_t>& theirs, std::string* error) {
@@ -1133,7 +1165,7 @@ bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<ui
         loadGame(mine);
         return fail("todavía es un niño");
     }
-    // El personaje es el del online, que ya es mayor
+    // El personaje es el que ha venido, y ya es mayor
     playerName_ = name;
     female_ = female, toddler_ = child_ = false, scale_ = scale;
     x_.station = station, x_.markerSpace = 0;

@@ -1515,12 +1515,25 @@ void GameWorld::openMenu(const MessageBox& in) {
     view_.showMessage(m);
 }
 
+bool GameWorld::ask(const std::string& text, const std::vector<std::string>& buttons, std::function<void(int)> done) {
+    if (menuOpen() || hookMenu_ || conversation_ || !player().cell) return false;
+    MessageBox m;
+    m.id = kAsk, m.text = text, m.buttons = buttons;
+    answer_ = std::move(done);
+    openMenu(m);
+    return true;
+}
+
 void GameWorld::pressButton(int index) {
     if (!menuOpen() || hookMenu_) return;
     MessageBox m = menu_;
     menu_ = MessageBox{};
     menu_.kind = MessageBox::kNotification;
     log("  botón " + std::to_string(index) + (index >= 0 && size_t(index) < m.buttons.size() ? " (" + m.buttons[size_t(index)] + ")" : ""));
+    if (m.id == kAsk && m.kind == MessageBox::kMessage) {  // los guiones no se enteran
+        if (const auto done = std::exchange(answer_, nullptr)) done(index);
+        return;
+    }
     if (m.kind == MessageBox::kDialogue) {
         uint32_t topic = index >= 0 && size_t(index) < menuTopics_.size() ? menuTopics_[size_t(index)] : 0;
         if (!topic) {  // adiós

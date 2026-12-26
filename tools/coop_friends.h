@@ -21,14 +21,16 @@ struct Friend : Player {
     std::vector<uint8_t> kept;   // la última que se ha guardado sola
     int keeps = 0;
     std::vector<uint8_t> hero;   // el personaje del online, como lo guardan las gafas
-    bool ownHero = false;        // false: se va con una copia del de su partida, para las pruebas que no van de esto
+    bool traveler = false;       // con qué personaje viaja: el de su partida, o el del online
+    bool picks = true;           // contesta él a la pregunta
+    int asked = 0;
     Friend(const EsmFile& e, const QuestDb& db, const std::string& who) : Player(e, db, who) {
         cs.saves.save = [](const std::string&) {};  // que la línea exista
         help.visit().keep = [this](const std::vector<uint8_t>& mine) {
             if (help.visit().calling()) home = mine;
             kept = mine, ++keeps;
         };
-        help.visit().hero = [this] { return ownHero || w->visiting() ? hero : w->onlineGame(); };
+        help.visit().hero = [this] { return hero; };
         help.visit().keepHero = [this](const std::vector<uint8_t>& h) { hero = h; };
         help.visit().beside = [this](const f3net::Pose& h) {
             const float at[3] = {h.eye[0] + 90, h.eye[1], h.feetZ};
@@ -45,6 +47,7 @@ struct Friend : Player {
         if (!on) return;
         as([&] {
             tick(dt);
+            if (picks && w->menuOpen() && !w->hookMenuOpen() && w->menu().id == GameWorld::kAsk) ++asked, w->pressButton(traveler ? 1 : 0);
             float at[3];
             pose = {};
             pose.place = w->playerSpace(at);
@@ -168,7 +171,10 @@ struct Table {
     static double xp(Friend& p) { return p.cs.getAV(P, av::XP); }
     bool away() const { return b.help.visit().away(); }
     bool offer() {  // Alice pide ayuda y Bob la encuentra
-        if (!a.help.net().raised()) a.pause(help_text::kSend);
+        if (!a.help.net().raised()) {
+            until(20, [&] { return b.all().empty() && !b.help.net().scanning(); });  // que se haya apagado la de antes
+            a.pause(help_text::kSend);
+        }
         if (b.all().empty()) b.pause(help_text::kDetect);
         return until(5, [&] { return !b.all().empty() && b.help.net().found()[0].beacon.door; });
     }
