@@ -44,7 +44,7 @@ peticiones para encontrarse, y ese tiempo no cuenta.
 ## Quién ve qué
 
 La conexión va cifrada entre cada gafa y Cloudflare, no de una gafa a otra: el servidor podría leer lo que pasa por él (la partida del
-anfitrión, posturas, objetos y el nombre del personaje). Cloudflare ve la IP de cada uno; el amigo también, si
+anfitrión, posturas, objetos, el nombre del personaje y, si los dos encienden el chat de voz, lo que hablan). No lo guarda. Cloudflare ve la IP de cada uno; el amigo también, si
 van directos. Lo directo va cifrado de una gafa a la otra, con claves que se dan por el servidor. Quien tenga el código
 puede entrar mientras la baliza esté puesta. Son unos cuatro millones de códigos, y cambia cada vez que se pone.
 

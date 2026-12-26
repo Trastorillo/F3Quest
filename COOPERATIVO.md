@@ -875,7 +875,7 @@ local, y lo explica al elegirla. `SEND HELP BEACON` sale a la vez para la red lo
 **El nombre de Meta.** Con el amigo en la partida, `SHARE MY META NAME` pide el nombre con el teclado (la primera vez), lo guarda en
 `cooperativo.txt` y se lo enseña al otro, que ve un aviso y lo tiene en la pausa mientras dura la visita; si está en los amigos guardados, también
 ahí. Volver a elegirla sirve para corregirlo. No sale nada sin pedirlo, ni en la lista pública ni en la ficha de la sala. Va como un recado más
-(`kMetaTag`), así que el protocolo sigue siendo el 7: la 1.2 lo descarta. La app no agrega a nadie ni usa el micrófono: seguirse y llamar se hace en
+(`kMetaTag`), así que el protocolo sigue siendo el 7: la 1.2 lo descarta. La app no agrega a nadie (y su propio chat de voz llegó en la 1.8, apartado 18): seguirse y llamar se hace en
 el menú de las gafas. El botón oficial de agregar amigos pide la biblioteca cerrada de Meta y registrar la app.
 
 **Sin comprobar [S]:** en las gafas, y que la llamada de Meta siga sonando con el juego abierto.
