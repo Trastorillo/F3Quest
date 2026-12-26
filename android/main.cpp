@@ -1362,13 +1362,14 @@ GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture,
     if (g.relief >= 0) g.mirror = fxgl::Mirrors::get().want(s);
     g.hasColors = !s.colors.empty();
     g.blend = s.alphaBlend;
+    g.cut = s.cutSolid();
     g.hair = s.hair;
     g.src = blendFactor(s.blendSrc);
     g.dst = blendFactor(s.blendDst);
     if (s.alphaTest) g.alphaRef = s.alphaRef / 255.0f;
     else if (s.alphaBlend) g.alphaRef = 0.004f;  // descarta lo totalmente transparente
     g.unlit = s.unlit;
-    g.doubleSided = s.doubleSided || (s.alphaBlend && !s.hair);  // el pelo trae sus dos caras hechas: se pelearían
+    g.doubleSided = s.doubleSided || (s.alphaBlend && !s.hair && !g.cut);  // el pelo y lo macizo traen sus dos caras hechas: se pelearían
     g.fx = fxgl::ShapeFx(s);
     std::memcpy(g.emissive, s.emissive, sizeof(g.emissive));
     g.matAlpha = s.materialAlpha;
@@ -3442,7 +3443,8 @@ void drawHeld(App& app, const Mat4& vp, const float eye[3]) {
             for (const GpuShape& g : *t.shapes) {
                 if (g.blend != (pass == 1)) continue;
                 const GLuint tex = g.texture >= 0 ? (*t.textures)[size_t(g.texture)] : 0;
-                if (pass == 0 && warp.recording())
+                glDepthMask(pass == 0 || g.cut ? GL_TRUE : GL_FALSE);
+                if ((pass == 0 || g.cut) && warp.recording())
                     warp.addWorld(f3x::warpKey(t.model, t.place, g.shape), g.vao, g.count, t.m, nullptr, g.doubleSided, nullptr, tex, g.alphaRef);
                 app.fxUniforms.set(g.fx, nullptr);
                 glUniform1i(app.uHasTex, tex ? 1 : 0);
@@ -3503,7 +3505,8 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
             glUniform1i(app.uSkinned, 1);
             f3x::BoneBuffer::get().set(rows);
             GLuint tex = g.texture >= 0 ? textures[size_t(g.texture)] : 0;
-            if (pass == 0) warp.addWorld(f3x::warpKey(&palette, 0, g.shape), g.vao, g.count, id.m, &rows, g.doubleSided, nullptr, tex, g.alphaRef, !other);
+            glDepthMask(pass == 0 || g.cut ? GL_TRUE : GL_FALSE);
+            if (pass == 0 || g.cut) warp.addWorld(f3x::warpKey(&palette, 0, g.shape), g.vao, g.count, id.m, &rows, g.doubleSided, nullptr, tex, g.alphaRef, !other);
             glUniform1i(app.uHasTex, tex ? 1 : 0);
             glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
             glUniform1f(app.uAlphaRef, g.alphaRef);
@@ -3528,7 +3531,8 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
             for (const GpuShape& g : gunShapes) {
                 if (g.blend != (pass == 1)) continue;
                 GLuint tex = g.texture >= 0 ? textures[size_t(g.texture)] : 0;
-                if (pass == 0) warp.addWorld(f3x::warpKey(&palette, 1, g.shape), g.vao, g.count, model.m, nullptr, g.doubleSided, nullptr, tex, g.alphaRef, !other);
+                glDepthMask(pass == 0 || g.cut ? GL_TRUE : GL_FALSE);
+                if (pass == 0 || g.cut) warp.addWorld(f3x::warpKey(&palette, 1, g.shape), g.vao, g.count, model.m, nullptr, g.doubleSided, nullptr, tex, g.alphaRef, !other);
                 glUniform1i(app.uHasTex, tex ? 1 : 0);
                 glUniform1i(app.uUnlit, g.unlit ? 1 : 0);
                 glUniform1f(app.uAlphaRef, g.alphaRef);
@@ -4752,12 +4756,12 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     setImageSpace(app);
     setLamp(app);
     app.spotUniforms.begin(light, fr, app.fxTime);
-    // Opacos; pelo, en dos pasos (el núcleo, que escribe profundidad para que los haces de luz de detrás no lo borren, y
+    // Opacos; macizos con mezcla (armarios, rejillas: escriben profundidad, de lejos a cerca); pelo, en dos pasos (el núcleo, que escribe profundidad para que los haces de luz de detrás no lo borren, y
     // los bordes, que solo se mezclan); y transparentes (brillos, cristales, conos de luz) con la mezcla de cada modelo y
     // sin escribir profundidad.
-    enum { kOpaque, kCore, kEdge, kBlend, kPasses };
+    enum { kOpaque, kCut, kCore, kEdge, kBlend, kPasses };
     auto inPass = [](const GpuShape& g, int pass) {
-        return g.hair ? pass == kCore || pass == kEdge : pass == (g.blend ? kBlend : kOpaque);
+        return g.hair ? pass == kCore || pass == kEdge : pass == (g.cut ? kCut : g.blend ? kBlend : kOpaque);
     };
     f3x::SpaceWarp& warp = f3x::SpaceWarp::get();
     auto& lists = app.drawLists;
@@ -4778,12 +4782,17 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
         ++app.perf.drawn, ++app.sessionPerf.drawn;
         lists.add(i, size_t(p.model), models[size_t(p.model)]);
     }
+    auto far2 = [&](size_t i) {
+        const float* c = placements[i].center;
+        return (c[0] - eye[0]) * (c[0] - eye[0]) + (c[1] - eye[1]) * (c[1] - eye[1]) + (c[2] - eye[2]) * (c[2] - eye[2]);
+    };
+    std::sort(lists.cut.begin(), lists.cut.end(), [&](size_t a, size_t b) { return far2(a) > far2(b); });
     for (int pass = 0; pass < kPasses; ++pass) {
         const bool hairPass = pass == kCore || pass == kEdge;
         if (pass != kOpaque) glEnable(GL_BLEND);
-        glDepthMask(pass == kOpaque || pass == kCore ? GL_TRUE : GL_FALSE);
+        glDepthMask(pass == kOpaque || pass == kCut || pass == kCore ? GL_TRUE : GL_FALSE);
         glUniform1f(app.uAlphaTop, pass == kEdge ? f3::kHairCore : 0.0f);
-        const auto& indices = hairPass ? lists.hair : (pass == kOpaque ? lists.opaque : lists.blend);
+        const auto& indices = hairPass ? lists.hair : (pass == kOpaque ? lists.opaque : pass == kCut ? lists.cut : lists.blend);
         for (size_t index : indices) {
             const f3::Placement& p = placements[index];
             const auto& shapes = models[size_t(p.model)];
@@ -4820,7 +4829,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
             const std::vector<f3::NifXform>* deltas = doors.shapeDeltas(int(&p - placements.data()));
             const std::vector<f3::FxShapeState>* states = fx.shapes(int(&p - placements.data()));
             // SpaceWarp: lo que se mueve por su cuenta, apuntado al pintarlo (lo transparente no cuenta)
-            const bool track = warp.recording() && (pass == kOpaque || pass == kCore);
+            const bool track = warp.recording() && (pass == kOpaque || pass == kCut || pass == kCore);
             const float* was = track ? warp.moved(f3x::warpKey(&scene, size_t(&p - placements.data()), -1), p.m) : nullptr;
             for (const GpuShape& g : shapes) {
                 if (!inPass(g, pass)) continue;

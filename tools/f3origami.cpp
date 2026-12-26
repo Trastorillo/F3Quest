@@ -1,5 +1,6 @@
 // Figuras de origami (src/world/origami.h):
 //   f3info origami <Data> sitios <celda...>     dónde cabe una sobre las mesas: base, sitio, hueco libre a los lados
+//   f3info origami <Data> paredes <celda> <x> <y> <z>   trozos lisos de pared a la vista desde un punto
 //   f3info origami <Data> comprueba [celda]    las colocadas: que apoyan, que no tocan nada y que están en su celda
 #include <algorithm>
 #include <array>
@@ -112,6 +113,71 @@ int openSide(const CollisionWorld& cw, float x, float y, float z, float* far) {
     return best * 15;
 }
 
+// Primera cara a la vista en esa dirección (unitaria), hasta far. normal: la de la cara, hacia quien mira
+float rayTo(const std::vector<Tri>& all, const float* o, const float* d, float far, int skip, float* normal = nullptr, int* who = nullptr) {
+    float best = far;
+    for (const Tri& t : all) {
+        if (t.placement == skip) continue;
+        float e1[3], e2[3], s[3];
+        for (int k = 0; k < 3; ++k) e1[k] = t.b[k] - t.a[k], e2[k] = t.c[k] - t.a[k], s[k] = o[k] - t.a[k];
+        const float h[3] = {d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
+        const float det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
+        if (std::fabs(det) < 1e-7f) continue;
+        const float u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) / det;
+        if (u < 0 || u > 1) continue;
+        const float q[3] = {s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]};
+        const float v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det, at = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
+        if (v < 0 || u + v > 1 || at < 0.01f || at >= best) continue;
+        best = at;
+        if (who) *who = t.placement;
+        if (normal) {
+            float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+            const float len = std::hypot(n[0], n[1], n[2]), side = n[0] * d[0] + n[1] * d[1] + n[2] * d[2] > 0 ? -1.0f : 1.0f;
+            for (int k = 0; k < 3; ++k) normal[k] = n[k] / len * side;
+        }
+    }
+    return best;
+}
+
+// Cuánto se aparta de lisa la pared detrás de una figura de w x h unidades con lo de abajo en at (y 1e9 si hay algo delante)
+float wallRough(const std::vector<Tri>& all, const float* at, float yaw, float w, float h, int skip) {
+    const float a = yaw * 3.14159265f / 180, out[3] = {std::sin(a), std::cos(a), 0}, in[3] = {-out[0], -out[1], 0};
+    float lo = 1e9f, hi = -1e9f;
+    for (int i = -3; i <= 3; ++i)
+        for (int j = 0; j <= 8; ++j) {
+            const float u = w * float(i) / 6, o[3] = {at[0] + out[0] * 30 - out[1] * u, at[1] + out[1] * 30 + out[0] * u, at[2] + h * float(j) / 8};
+            const float t = rayTo(all, o, in, 60, skip) - 30;
+            lo = std::min(lo, t), hi = std::max(hi, t);
+        }
+    return hi > 20 ? 1e9f : std::max(std::fabs(lo), std::fabs(hi));
+}
+
+int wallsFrom(const EsmFile& esm, const GameData& gd, const char* cell, const float* eye) {
+    CellScene sc;
+    std::string err;
+    if (!buildCell(esm, gd, cell, sc, &err)) return std::printf("%s: %s\n", cell, err.c_str()), 1;
+    std::vector<Tri> all = triangles(sc), close;
+    for (const Tri& t : all)
+        if (std::hypot(t.a[0] - eye[0], t.a[1] - eye[1]) < 700) close.push_back(t);
+    for (int k = 0; k < 180; ++k) {
+        const float a = float(k) * 0.0349066f, d[3] = {std::sin(a), std::cos(a), 0};
+        float n[3] = {};
+        int who = -1;
+        const float t = rayTo(close, eye, d, 500, -1, n, &who);
+        if (who < 0 || std::fabs(n[2]) > 0.12f) continue;
+        const float yaw = std::atan2(n[0], n[1]) * 57.29578f, at[3] = {eye[0] + d[0] * t, eye[1] + d[1] * t, eye[2] - 10.5f};
+        const float rough = wallRough(close, at, yaw, 11, 21, -1);
+        float lit = 0;  // la luz que le da de frente
+        for (const PointLight& L : sc.lights) {
+            float v[3] = {L.pos[0] - at[0] - n[0] * 3, L.pos[1] - at[1] - n[1] * 3, L.pos[2] - at[2] - 10};
+            const float len = std::hypot(v[0], v[1], v[2]), att = 1 - len * len / (L.radius * L.radius);
+            if (att > 0) lit += att * std::max(0.0f, (v[0] * n[0] + v[1] * n[1] + v[2] * n[2]) / len) * (L.colorG[0] + L.colorG[1] + L.colorG[2]) / 3;
+        }
+        if (rough < 2) std::printf("  luz %.2f hacia %3d a %3.0f: (%.1f, %.1f, %.1f) mira a %.0f, rugosa %.2f, %s\n", double(lit), k * 2, double(t), double(at[0]), double(at[1]), double(at[2]), double(yaw), double(rough), sc.modelKeys[size_t(sc.placements[size_t(who)].model)].c_str());
+    }
+    return 0;
+}
+
 int spotsIn(const EsmFile& esm, const GameData& gd, const char* cell) {
     CellScene sc;
     std::string err;
@@ -155,6 +221,11 @@ int origamiCommand(int argc, char** argv) {
         for (int i = 4; i < argc; ++i) bad += spotsIn(esm, gd, argv[i]);
         return bad ? 1 : 0;
     }
+    if (what == "paredes") {
+        if (argc < 8) return 2;
+        const float eye[3] = {float(std::atof(argv[5])), float(std::atof(argv[6])), float(std::atof(argv[7]))};
+        return wallsFrom(esm, gd, argv[4], eye);
+    }
     if (what != "comprueba") return 2;
     const std::string only = argc > 4 ? argv[4] : "";  // una celda
     std::map<std::string, int> cells;
@@ -184,6 +255,9 @@ int origamiCommand(int argc, char** argv) {
                 }
                 if (k % 21 == 0) pts.push_back(q);
             }
+            const OrigamiSpot* hung = nullptr;
+            for (const OrigamiSpot& o : origamiSpots())
+                if (o.wall && cell == o.cell && key.substr(8) == o.figure) hung = &o;
             const auto near = nearby(all, lo[0], lo[1], hi[0], hi[1]);
             int hits = 0, off = 0, low = 0, who = -1;
             float gap = 1e9f;
@@ -208,7 +282,20 @@ int origamiCommand(int argc, char** argv) {
             Image im;
             const bool tex = gd.read(sc.textures[size_t(sc.shapeTexture[size_t(p.model)][0])], dds) && decodeDds(dds.data(), dds.size(), im, 1024, &err);
             const float cm = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]}) / 0.7f;
-            const bool ok = !hits && off * 4 <= low && gap < 1 && tex && cm >= 14 && cm <= 43;  // girada, su caja crece hasta 1,41
+            bool ok = !hits && off * 4 <= low && gap < 1 && tex && cm >= 14 && cm <= 43;  // girada, su caja crece hasta 1,41
+            if (hung) {  // colgada: la pared lisa detrás, y nada delante de ella hasta medio metro
+                const float a = hung->yaw * 3.14159265f / 180, out[3] = {std::sin(a), std::cos(a), 0}, at[3] = {hung->x, hung->y, hung->z};
+                const float rough = wallRough(all, at, hung->yaw, 11, hung->cm * 0.7f, int(i));
+                int covered = 0;
+                for (size_t k = 0; k < pts.size(); k += 6) {
+                    const float o[3] = {pts[k][0] + out[0] * 0.5f, pts[k][1] + out[1] * 0.5f, pts[k][2]};
+                    covered += rayTo(all, o, out, 35, int(i)) < 35;
+                }
+                float back = 1e9f;  // su espalda, en la pared
+                for (const auto& q : pts) back = std::min(back, (q[0] - at[0]) * out[0] + (q[1] - at[1]) * out[1]);
+                ok = rough < 2 && !covered && std::fabs(back) < 0.3f && std::fabs(lo[2] - hung->z) < 0.1f && tex && cm >= 29 && cm <= 31;
+                gap = rough, off = low = 0, hits = covered, with = covered ? "delante" : "";
+            }
             bad += !ok;
             std::printf("%s %-24s %-14s %.0f cm, luces %d, separada %.2f, en el aire %d/%d, tocan %d %s, textura %dx%d; despejado hacia %d (%.0f)%s%s\n", ok ? "BIEN" : "MAL ", cell.c_str(), key.c_str() + 8, double(cm),
                         p.lightCount, double(gap), off, low, hits, with.c_str(), im.width, im.height, side, double(far),
@@ -221,16 +308,16 @@ int origamiCommand(int argc, char** argv) {
             int sides = 0, wrong = 0, behind = 0;
             for (int k = 0; k < 24; ++k) {
                 const float a = float(k) * 0.2618f, mid = (lo[2] + hi[2]) * 0.5f;
-                const float eye[3] = {p.m[12] + std::sin(a) * 70, p.m[13] + std::cos(a) * 70, p.m[14] + 50};
+                const float eye[3] = {p.m[12] + std::sin(a) * 70, p.m[13] + std::cos(a) * 70, p.m[14] + (hung ? 0 : 50)};
                 float d[3] = {p.m[12] - eye[0], p.m[13] - eye[1], mid - eye[2]};
                 const float n = std::hypot(d[0], d[1], d[2]);
                 for (float& x : d) x /= n;
                 bool direct = false;
-                const OrigamiSpot* got = aimedOrigami(cell, eye, p.m[14] - 60, d, &direct, &cw);
+                const OrigamiSpot* got = aimedOrigami(cell, eye, p.m[14] - (hung ? 130 : 60), d, &direct, &cw);
                 if (got == spot && direct) ++sides;
                 else if (got) ++wrong;
                 for (float& x : d) x = -x;
-                if (aimedOrigami(cell, eye, p.m[14] - 60, d, &direct, &cw) == spot) ++behind;
+                if (aimedOrigami(cell, eye, p.m[14] - (hung ? 130 : 60), d, &direct, &cw) == spot) ++behind;
             }
             const bool reads = spot && note && sides >= 3 && !wrong && !behind;
             bad += !reads;

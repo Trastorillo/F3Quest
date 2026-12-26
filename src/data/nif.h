@@ -93,6 +93,9 @@ struct NifShape {
     bool doubleSided = false;      // NiStencilProperty: se pintan las dos caras
     float emissive[3] = {0, 0, 0};
     float materialAlpha = 1;
+    // Con mezcla y recorte a la vez (armarios, rejillas, bordes rotos): es un objeto macizo, así que escribe profundidad y
+    // solo enseña las caras que mandan. Si no, sus tablas de dentro tapan las de fuera
+    bool cutSolid() const { return alphaBlend && alphaTest && !unlit && !hair && materialAlpha > 0.99f && blendSrc == 6 && blendDst == 7; }
     int parentNode = -1;           // nodo que la contiene (índice en NifModel::nodes), para colgar piezas rígidas
     int block = -1;                // bloque del fichero (para los efectos, nif_fx.h)
     // Superficies sin luz: se desvanecen según el ángulo con que se miran. Coseno donde empieza y donde acaba, y

@@ -21,7 +21,7 @@ void check(bool ok, const char* what) {
 }
 
 void drawLists() {
-    struct Shape { bool hair, blend; };
+    struct Shape { bool hair, blend, cut = false; };
     f3::DrawLists lists;
     bool same = true;
     for (unsigned mask = 0; mask < 16; ++mask) {
@@ -30,12 +30,13 @@ void drawLists() {
             if (mask & (1u << k)) shapes.push_back({bool(k & 2), bool(k & 1)});
         lists.begin(2);
         lists.add(3, 0, shapes);
-        lists.add(5, 1, std::vector<Shape>{{false, true}, {true, false}, {false, false}});
+        lists.add(5, 1, std::vector<Shape>{{false, true}, {true, false}, {false, false}, {false, true, true}});
         lists.add(9, 0, shapes);
         const std::vector<std::size_t> both{3, 5, 9}, single{5};
         same &= lists.opaque == ((mask & 1) ? both : single);
         same &= lists.blend == ((mask & 2) ? both : single);
         same &= lists.hair == ((mask & 12) ? both : single);
+        same &= lists.cut == single;  // lo macizo con mezcla, en su lista y no en la de transparentes
     }
     check(same, "orden y selección de opacos, pelo y transparentes en 16 combinaciones, con modelos repetidos");
 }

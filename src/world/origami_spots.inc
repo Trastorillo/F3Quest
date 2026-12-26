@@ -1,4 +1,4 @@
-// celda, figura, x, y, z, hacia dónde mira, cm
+// celda, figura, x, y, z, hacia dónde mira, cm y si cuelga de una pared
 {"MegatonPlayerHouse", "sparrow", 3205, 2189, 7694.0f, 210, 24},
 {"MegatonMoriartysSaloon", "fox", 1374, 34, -56.0f, 105, 28},
 {"MegatonCratersideSupply", "owl", 558, 84, 5.3f, 45, 30},
@@ -23,5 +23,5 @@
 {"RCUpperDeckMid", "ship", -774, 3382, 823.2f, 150, 30},
 {"RCLowerDeck", "seahorse", -1407, 2661, 398.2f, 0, 30},
 {"RCTower", "butterflyfish", 2877, 2119, 7239.0f, 225, 28},
-{"CanterburyUncleRoesHouse", "cuckoo_clock", 806, 319, 127.3f, 30, 30},
+{"MegatonMoriartysSaloon", "cuckoo_clock", 1046, 478.2f, -10.0f, 180, 30, true},
 {"GirderShadeSierraHouse", "cuckoo", 1715, 296, -23.4f, 210, 30},

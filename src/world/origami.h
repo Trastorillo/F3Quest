@@ -1,4 +1,4 @@
-// Figuras de origami de adorno sobre algunas mesas. No son del juego: las ha plegado y escaneado el autor de F3Quest y van
+// Figuras de origami de adorno sobre algunas mesas (y un reloj en una pared). No son del juego: las ha plegado y escaneado el autor de F3Quest y van
 // en android/assets/origami.pak (lo hace tools/origami/empaqueta.py). Son objetos fijos sin referencia: ni se cogen ni
 // salen en las partidas guardadas. Sin el fichero cargado, no hay ninguna.
 #pragma once
@@ -18,6 +18,7 @@ struct OrigamiSpot {
     float x, y, z;       // donde se apoya (unidades del juego)
     float yaw;           // hacia dónde mira, en grados (0: +Y, como las referencias)
     float cm;            // su lado mayor
+    bool wall = false;   // colgada: (x, y) en la pared y z abajo del todo; yaw, hacia dónde da la pared
 };
 const std::vector<OrigamiSpot>& origamiSpots();
 

@@ -87,7 +87,7 @@ const PreviewWater* gWater = nullptr;
 const PreviewFx* gFx = nullptr;
 bool gGlow = true;
 bool gOldHair = false;
-enum Pass { kOpaque, kHairCorePass, kHairEdgePass, kBlend, kPasses };  // el orden de drawScene (android/main.cpp)
+enum Pass { kOpaque, kCutPass, kHairCorePass, kHairEdgePass, kBlend, kPasses };  // el orden de drawScene (android/main.cpp)
 
 }  // namespace
 
@@ -407,7 +407,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 const LinearImage* G = nullptr;  // mapa de brillo
                 if (!s.glow.empty())
                     if (auto g = byPath.find(s.glow); g != byPath.end()) G = g->second;
-                bool doubleSided = s.doubleSided || (s.alphaBlend && (!s.hair || gOldHair));  // el pelo trae sus dos caras hechas
+                bool doubleSided = s.doubleSided || (s.alphaBlend && (!s.hair || gOldHair) && (gSky || !s.cutSolid()));  // el pelo trae sus dos caras hechas
                 float alphaRef = s.alphaTest ? s.alphaRef / 255.0f : s.alphaBlend ? 0.004f : -1.0f;
                 float alphaMax = 2;
                 if (pass == kHairCorePass) alphaRef = std::max(alphaRef, kHairCore);
@@ -635,7 +635,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         c[k] = additive ? c[k] * (1 - fog) : c[k] + (fc[k] - c[k]) * fog;
                                 }
                                 float* dst = &color[di * 4];
-                                if (pass == kOpaque || pass == kHairCorePass) depth[di] = z, perPoint[di] = uint8_t(std::count_if(spots, spots + spotCount, [&](const SpotLight* q) {
+                                if (pass == kOpaque || pass == kCutPass || pass == kHairCorePass) depth[di] = z, perPoint[di] = uint8_t(std::count_if(spots, spots + spotCount, [&](const SpotLight* q) {
                                     float r2 = 0;
                                     for (int k = 0; k < 3; ++k) { const float at = b[0] * P[0]->w[k] + b[1] * P[1]->w[k] + b[2] * P[2]->w[k] - q->pos[k]; r2 += at * at; }
                                     return r2 < q->radius * q->radius;
@@ -680,7 +680,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
             if (pl.hidden) continue;  // puerta abierta o personaje desactivado
             float d2 = 0;
             for (int k = 0; k < 3; ++k) d2 += (pl.center[k] - cam.pos[k]) * (pl.center[k] - cam.pos[k]);
-            order.push_back({pass == kBlend && gSky ? -d2 : 0.0f, pi});  // fuera, los transparentes de lejos a cerca; dentro no se ordenan
+            order.push_back({(pass == kBlend && gSky) || pass == kCutPass ? -d2 : 0.0f, pi});  // fuera, los transparentes de lejos a cerca; dentro, solo los macizos
         }
         std::stable_sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first < b.first; });
         for (auto& [far, pi] : order) {
@@ -691,7 +691,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 const NifShape& s = model.shapes[si];
                 const bool hair = s.hair && !gOldHair;
                 const bool blends = s.alphaBlend && (!gSky || !s.alphaTest || s.unlit);  // fuera, con recorte van como opacas (exterior_gl.cpp)
-                if (hair ? pass != kHairCorePass && pass != kHairEdgePass : pass != (blends ? kBlend : kOpaque)) continue;
+                if (hair ? pass != kHairCorePass && pass != kHairEdgePass : pass != (!blends ? kOpaque : !gSky && s.cutSolid() ? kCutPass : kBlend)) continue;
                 if (gSky && gWater && isWaterShape(s)) continue;
                 if (s.unlit && s.alphaBlend && !gFx) continue;
                 const FxShapeState* st = states ? &(*states)[si] : nullptr;

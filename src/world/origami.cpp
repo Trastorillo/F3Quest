@@ -56,7 +56,7 @@ const OrigamiSpot* aimedOrigami(const std::string& cell, const float eye[3], flo
         if (cell != s.cell) continue;
         const auto it = figures().find(s.figure);
         if (it == figures().end()) continue;
-        const float size = s.cm * kUnitsPerCm, half = it->second.top * size * 0.5f;
+        const float size = s.cm * kUnitsPerCm, half = (s.wall ? 1.0f : it->second.top) * size * 0.5f;
         const float v[3] = {s.x - eye[0], s.y - eye[1], s.z + half - eye[2]};
         const float across = std::hypot(v[0], v[1]), d = std::hypot(across, v[2]);
         if (across > 110 || s.z - feet < -80 || s.z - feet > 150 || d < 1) continue;
@@ -152,6 +152,13 @@ void placeOrigami(CellScene& scene, const OrigamiSpot& spot) {
     p.model = int(m);
     const float pos[3] = {spot.x, spot.y, spot.z}, rot[3] = {0, 0, (spot.yaw - f.front) * 3.14159265f / 180};
     refMatrix(pos, rot, spot.cm * kUnitsPerCm, p.m);
+    if (spot.wall) {  // las que se cuelgan vienen boca arriba, con lo de arriba hacia +Y: el frente (+Z) sale de la pared
+        const float size = spot.cm * kUnitsPerCm, a = spot.yaw * 3.14159265f / 180, out[3] = {std::sin(a), std::cos(a), 0};
+        const float axes[3][3] = {{-out[1], out[0], 0}, {0, 0, 1}, {out[0], out[1], 0}};
+        for (int c = 0; c < 3; ++c)
+            for (int r = 0; r < 3; ++r) p.m[c * 4 + r] = axes[c][r] * size;
+        p.m[14] = spot.z + size * 0.5f;
+    }
     float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
     const std::vector<float>& v = f.model.shapes[0].positions;
     for (size_t i = 0; i < v.size(); ++i) lo[i % 3] = std::min(lo[i % 3], v[i]), hi[i % 3] = std::max(hi[i % 3], v[i]);
