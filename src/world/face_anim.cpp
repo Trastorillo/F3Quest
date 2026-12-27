@@ -296,13 +296,13 @@ bool FaceAnimator::speaking(uint32_t ref) const {
 bool FaceAnimator::weights(uint32_t ref, float w[kFaceMorphs]) {
     std::lock_guard<std::mutex> lk(mu_);
     std::fill(w, w + kFaceMorphs, 0.0f);
+    if (idle_.size() > 400) idle_.clear();  // celdas viejas; antes de coger el suyo, que si no se borraba en uso
     auto [it, fresh] = idle_.try_emplace(ref);
     Idle& id = it->second;
     if (fresh) {
         id.phase = rnd() * 100.0f;
         id.blinkIn = 0.5f + rnd() * 4.0f;
     }
-    if (idle_.size() > 400) idle_.clear();  // celdas viejas
     // Parpadeo: cierra en 0.07 s y abre en 0.11 s
     if (id.blinkT >= 0) {
         float b = id.blinkT < 0.07f ? id.blinkT / 0.07f : 1.0f - (id.blinkT - 0.07f) / 0.11f;
