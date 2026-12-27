@@ -71,6 +71,8 @@ bool openData(const std::string& dir, EsmFile& esm, GameData& gd) {
 // Junta varias escenas en una (para la vista previa, que pinta una sola)
 void mergeScene(CellScene& dst, CellScene&& src) {
     int modelBase = int(dst.models.size()), texBase = int(dst.textures.size()), lightBase = int(dst.lights.size());
+    dst.modelKeys.resize(dst.models.size()), src.modelKeys.resize(src.models.size());
+    for (auto& k : src.modelKeys) dst.modelKeys.push_back(std::move(k));
     for (auto& m : src.models) dst.models.push_back(std::move(m));
     for (auto& t : src.textures) dst.textures.push_back(std::move(t));
     for (auto st : src.shapeTexture) {
@@ -1797,6 +1799,29 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                 sunMap.build(at, all, imgs);
                 setPreviewSun(&sunMap);
                 std::printf("sol: hacia %.2f %.2f %.2f, %d objetos dan sombra (%.1f s)\n", sky.state().sunDir[0], sky.state().sunDir[1], sky.state().sunDir[2], sunMap.drawn, secs() - t);
+            }
+            // F3_AL_SOL=<media anchura>: en una rejilla alrededor de la cámara, si el rayo hasta el sol (la mano y el arma del jugador,
+            // ExteriorView::sunAt) dice lo mismo que el mapa
+            if (const char* wide = std::getenv("F3_AL_SOL")) {
+                CollisionWorld cw;
+                cw.build(all);
+                std::map<std::string, int> blame;
+                int both[2][2] = {};
+                const float* sd = sky.state().sunDir;
+                for (int gy = -12; gy <= 12; ++gy)
+                    for (int gx = -12; gx <= 12; ++gx) {
+                        float at[3] = {cam.pos[0] + float(gx) / 12 * float(std::atof(wide)), cam.pos[1] + float(gy) / 12 * float(std::atof(wide)), 0}, up[3] = {0, 0, 0};
+                        if (!cw.groundHeight(at[0], at[1], cam.pos[2] + 200, cam.pos[2] - 1500, at[2])) continue;
+                        at[2] += 90;
+                        const bool map = sunMap.seen(at, up) > 0.5f;
+                        const float from[3] = {at[0] + sd[0] * 20, at[1] + sd[1] * 20, at[2] + sd[2] * 20};
+                        CollisionWorld::RayHit hit;
+                        const bool ray = !cw.raycast(from, sd, 6000, hit);
+                        ++both[map][ray];
+                        if (map && !ray) ++blame[hit.placement >= 0 ? all.modelKeys[size_t(all.placements[size_t(hit.placement)].model)] : "?"];
+                    }
+                std::printf("al sol en los dos %d, a la sombra en los dos %d, solo el mapa al sol %d, solo el rayo %d\n", both[1][1], both[0][0], both[1][0], both[0][1]);
+                for (const auto& [k, n] : blame) std::printf("  %4d  lo tapa %s\n", n, k.c_str());
             }
             if (nifRelief && !std::getenv("F3_SIN_SOMBRAS")) simulateShadows(all, cam, &sky.state(), imgs, marks), pfx.marks = &marks;
             if (nifRelief && !std::getenv("F3_SIN_HALOS")) sceneHalos(gd, all), simulateHalos(all, cam, &sky.state(), fx, imgs, fxFrame);
