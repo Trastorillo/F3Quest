@@ -725,14 +725,18 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         }
         if (!isReliefPath(sh.relief)) sh.relief.clear();
         // Los robots que el juego no hizo reflejar (centinelas, Mister Handy, torretas) se ven de plástico al lado de los que sí:
-        // el mismo cromado, donde su relieve dice que brillan
-        if (sh.mirror.empty() && !sh.relief.empty() && sh.shaderFlags >= 0 && (sh.shaderFlags & 1))
+        // el mismo cromado, donde su relieve dice que brillan. Y todos, el doble que un metal cualquiera, que van pulidos; el protectron
+        // y el robocerebro, el cuádruple: su máscara es la más floja (0,09 y 0,12 de media; las de los demás, de 0,14 a 0,34)
+        auto has = [&](const char* part) { return sh.relief.find(part) != std::string::npos; };
+        if (!sh.relief.empty() && !has("glass") && !has("brain_") && !has("decal"))
             for (const char* robot : {"\\sentrybot", "\\snowsentrybot", "\\mrhandy", "\\misterhandy", "\\mistergutsy", "\\robobrain", "\\eyebot", "turret", "libertyprime", "protectron"})
-                if (sh.relief.find(robot) != std::string::npos && sh.relief.find("glass") == std::string::npos && sh.relief.find("brain_") == std::string::npos &&
-                    sh.relief.find("decal") == std::string::npos) {
-                    sh.mirror = "textures\\effects\\chrome_e.dds", sh.mirrorScale = 1;
+                if (has(robot)) {
+                    if (sh.mirror.empty() && sh.shaderFlags >= 0 && (sh.shaderFlags & 1)) sh.mirror = "textures\\effects\\chrome_e.dds", sh.mirrorScale = 1;
+                    if (!sh.mirror.empty()) sh.mirrorScale *= has("\\protectron_n.") || has("\\protectron(bosoutcast)_n.") || has("\\constructionprotectron_n.") || has("\\robobrain_n.") ? 4.0f : 2.0f;
                     break;
                 }
+        // Los cristales apenas tienen más color que su reflejo: el doble también, que kMirrorSoft es para los metales pintados
+        if (!sh.mirror.empty() && sh.alphaBlend && !sh.alphaTest) sh.mirrorScale *= 2;
         // Bit 0: brilla. Demasiado cerrado, en las gafas el brillo son puntos que chispean
         if (!sh.relief.empty() && sh.shaderFlags >= 0 && (sh.shaderFlags & 1) && gloss > 0) sh.gloss = std::min(std::max(gloss, 4.0f), 60.0f);
     };

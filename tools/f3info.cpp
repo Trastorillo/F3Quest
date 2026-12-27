@@ -75,6 +75,8 @@ int focosCommand(int argc, char** argv);  // tools/f3focos.cpp
 int origamiCommand(int argc, char** argv);  // tools/f3origami.cpp
 int relieveCommand(int argc, char** argv);
 int brilloCommand(int argc, char** argv);  // tools/f3brillo.cpp
+int halosCommand(int argc, char** argv);
+int reflejosCommand(int argc, char** argv);
 int main(int argc, char** argv) {
     if (argc < 3) return usage();
     std::string cmd = argv[1], err;
@@ -92,6 +94,8 @@ int main(int argc, char** argv) {
     if (cmd == "origami") { const int r = origamiCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "focos") { const int r = focosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "relieve") { const int r = relieveCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "reflejos") { const int r = reflejosCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "halos") { const int r = halosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "brillo") { const int r = brilloCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "menus") { const int r = menusCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "carga") { const int r = cargaCommand(argc, argv); return r == 2 ? usage() : r; }

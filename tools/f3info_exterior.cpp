@@ -46,6 +46,7 @@
 #include "world/door_anim.h"
 #include "world/exterior.h"
 #include "world/spot.h"
+#include "world/relief.h"
 #include "world/weather.h"
 
 using namespace f3;
@@ -1660,6 +1661,10 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                                 "f3info sound)\n", lr, le, c.scene.lights.size(),
                                 ws.cell(x, y)->cell ? ws.cell(x, y)->cell->formId : 0u);
                 }
+                if (const char* what = std::getenv("F3_LISTA"))  // dónde está lo que lleva eso en su ruta
+                    for (const Placement& p : c.scene.placements)
+                        if (size_t(p.model) < c.scene.modelKeys.size() && c.scene.modelKeys[size_t(p.model)].find(what) != std::string::npos)
+                            std::printf("  %08X %s en (%.0f, %.0f, %.0f) radio %.0f%s\n", p.refId, c.scene.modelKeys[size_t(p.model)].c_str(), p.center[0], p.center[1], p.center[2], p.radius, p.hidden ? " (oculto)" : "");
                 for (const Placement& p : c.scene.placements) {
                     lit += p.lightCount > 0;
                     if (!p.actor) continue;
@@ -1715,7 +1720,9 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         std::vector<uint8_t> buf;
         for (size_t i = 0; i < all.textures.size(); ++i)
             if (all.textures[i] == "ballena") imgs[i] = paintedWhale();
-            else if (gd.read(all.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 256);
+            else if (gd.read(all.textures[i], buf)) decodeSceneTexture(all.textures[i], buf, imgs[i], 256);
+        PreviewMirrors mirrors;
+        if (nifRelief && !std::getenv("F3_SIN_REFLEJOS")) mirrors.load(gd, all.models), setPreviewMirrors(&mirrors);
         PreviewCamera cam;
         std::memcpy(cam.pos, spawn, sizeof(spawn));
         cam.pos[2] += 112 + (argc > 8 ? float(std::atof(argv[8])) : 0.0f);

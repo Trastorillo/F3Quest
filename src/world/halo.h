@@ -19,6 +19,7 @@ class GameData;
 
 // Mira qué parte de cada forma emite luz (su mapa de brillo, o entera) y deja en scene.halos dónde y de qué color
 void sceneHalos(const GameData& data, CellScene& scene);
+inline bool haloShare = true;  // reparte la luz entre los que se ven juntos. false: como antes, para comparar (f3info halos)
 
 class Halos {
 public:
@@ -39,7 +40,8 @@ public:
 
 private:
     struct Seen { float level = 0; bool clear = false; int asked = -1000, last = 0; };
-    struct One { uint64_t key; float at[3], color[3], radius, dist, weight; };
+    struct One { uint64_t key; float at[3], color[3], radius, dist, weight, share = 1; };
+    void share(size_t n);
     static uint64_t key(const CellScene& s, size_t i) { return uint64_t(reinterpret_cast<uintptr_t>(&s)) * 1099511628211ull + i; }
     FxView view_;
     int frame_ = 0;

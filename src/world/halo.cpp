@@ -16,6 +16,7 @@ namespace f3 {
 namespace {
 constexpr float kStrength = 0.62f, kSpread = 3.0f;
 constexpr int kRayEvery = 30;
+constexpr float kShare = 1.35f, kLeast = 0.65f;  // Halos::share
 
 float top3(const float* c) { return std::max({c[0], c[1], c[2]}); }
 
@@ -213,6 +214,33 @@ void Halos::add(const CellScene& scene, const SceneFx& fx, float gain) {
     }
 }
 
+// Lo que se ve en muchos halos, uno encima de otro (la lámpara de las dos figuras de Dukov, las teclas del Proyecto Pureza, una
+// ristra vista de punta), se suma y lo dejaba todo blanco. Cada uno baja según lo que le echan encima los demás, para que juntos
+// den lo que uno solo y algo menos, que ya llenan más sitio. Los que no se tocan, igual
+void Halos::share(size_t n) {
+    for (size_t i = 0; i < n; ++i) all_[i].share = 1;
+    if (!haloShare) return;
+    std::array<float, kMax> light, reach;
+    for (size_t i = 0; i < n; ++i) light[i] = std::min(top3(all_[i].color), 1.0f) * seen_[all_[i].key].level, reach[i] = all_[i].radius * kSpread;
+    for (size_t i = 0; i < n; ++i) {
+        if (light[i] <= 0) continue;
+        One& o = all_[i];
+        float sum = 0;
+        for (size_t j = 0; j < n; ++j) {
+            if (light[j] <= 0) continue;
+            float d[3], along = 0, far = 0;  // de la línea del ojo a este halo, a cuánto pasa el centro del otro
+            for (int k = 0; k < 3; ++k) d[k] = all_[j].at[k] - view_.eye[k], along += d[k] * (o.at[k] - view_.eye[k]) / o.dist;
+            if (along <= 0) continue;
+            for (int k = 0; k < 3; ++k) { const float e = d[k] - (o.at[k] - view_.eye[k]) / o.dist * along; far += e * e; }
+            if (far >= reach[j] * reach[j]) continue;
+            const float t = 1 - std::sqrt(far) / reach[j];
+            sum += light[j] * t * std::sqrt(t);  // casi lo que pinta texture()
+        }
+        sum /= std::max(light[i], kStrength);
+        if (sum > 1) o.share = std::max(std::pow(sum, -kShare), kLeast / sum);
+    }
+}
+
 void Halos::build(FxFrame& frame, uint32_t texture, const Ray& ray) {
     frame.begin(view_);
     shown = 0, found = int(all_.size());
@@ -240,6 +268,11 @@ void Halos::build(FxFrame& frame, uint32_t texture, const Ray& ray) {
         Seen& s = seen_[o.key];
         s.last = frame_;
         s.level = std::clamp(s.level + (s.clear ? 1 : -1) * std::max(view_.dt, 0.001f) / 0.18f, 0.0f, 1.0f);
+    }
+    share(n);
+    for (size_t i = 0; i < n; ++i) {
+        const One& o = all_[i];
+        const Seen& s = seen_[o.key];
         if (s.level <= 0) continue;
         float at[3], to[3], right[3], up[3];
         for (int k = 0; k < 3; ++k) to[k] = (view_.eye[k] - o.at[k]) / o.dist;
@@ -255,7 +288,7 @@ void Halos::build(FxFrame& frame, uint32_t texture, const Ray& ray) {
             for (int k = 0; k < 3; ++k) v.pos[k] = at[k] + (right[k] * x + up[k] * y) * size;
             v.uv[0] = (x + 1) / 2, v.uv[1] = (y + 1) / 2;
             for (int k = 0; k < 3; ++k) v.color[k] = uint8_t(std::lround(o.color[k] / top * 255));
-            v.color[3] = uint8_t(std::lround(std::min(top * s.level, 1.0f) * 255));
+            v.color[3] = uint8_t(std::lround(std::min(top * s.level, 1.0f) * o.share * 255));
             frame.vertices.push_back(v);
         }
         ++frame.batches.back().quads, ++shown;

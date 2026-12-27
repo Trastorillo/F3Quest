@@ -138,6 +138,9 @@ struct ShineSum {
 // lit: la luz que le llega (lineal), que a oscuras no puede brillar. mask: cuánto refleja ese punto. Se suma con addShine
 constexpr float kMirror = 1.5f;       // cuánto del reflejo del juego: el suyo, con sus máscaras, casi no se nota en las gafas
 constexpr float kMirrorLight = 1.6f;  // con qué poca luz refleja ya entero
+// El reflejo se suma a lo pintado: donde la máscara llega a 1 (el metal pelado de las alas y la hélice de Megatón) tapaba la
+// textura y parecía tener luz propia. Cuanto más fuerte, más se frena: lo flojo queda casi igual y nada pasa de scale / kMirrorSoft
+constexpr float kMirrorSoft = 2.5f;
 struct Cube { Image face[6]; };
 inline void cubeAt(const Cube& c, const float d[3], float out[3]) {
     const float ax = std::fabs(d[0]), ay = std::fabs(d[1]), az = std::fabs(d[2]);
@@ -157,7 +160,7 @@ inline void mirrorLight(const Cube& c, const float bump[3], const float toEye[3]
     const float along = 2 * (bump[0] * toEye[0] + bump[1] * toEye[1] + bump[2] * toEye[2]);
     const float d[3] = {bump[0] * along - toEye[0], bump[1] * along - toEye[1], bump[2] * along - toEye[2]};
     cubeAt(c, d, out);
-    for (int k = 0; k < 3; ++k) out[k] = std::min(out[k] * mask * scale * kMirror * std::min(kMirrorLight * std::sqrt(std::max(lit[k], 0.0f)), 1.0f), 1.0f);
+    for (int k = 0; k < 3; ++k) out[k] *= mask * kMirror * std::min(kMirrorLight * std::sqrt(std::max(lit[k], 0.0f)), 1.0f), out[k] = std::min(out[k] * scale / (1 + out[k] * kMirrorSoft), 1.0f);
 }
 
 inline float addShine(float linear, float s) { return linear + s * (s + 2 * std::sqrt(std::max(linear, 0.0f))); }

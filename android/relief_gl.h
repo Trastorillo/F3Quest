@@ -84,7 +84,8 @@ vec3 mirrored(vec3 lit) {
     if (uMirrorScale <= 0.0) return vec3(0.0);
     float mask = uMirrorMasked == 1 ? texture(uMirrorMask, vUv).r * rAmount : rShine;
     vec3 seen = texture(uMirror, reflect(-normalize(vToEye), rBump)).rgb;
-    return min(seen * (mask * uMirrorScale * RELIEF_MIRROR) * min(RELIEF_MIRROR_LIGHT * sqrt(max(lit, 0.0)), vec3(1.0)), vec3(1.0));
+    seen *= (mask * RELIEF_MIRROR) * min(RELIEF_MIRROR_LIGHT * sqrt(max(lit, 0.0)), vec3(1.0));
+    return min(seen * uMirrorScale / (1.0 + seen * RELIEF_MIRROR_SOFT), vec3(1.0));
 }
 vec3 addShine(vec3 c, vec3 s) { return c + s * (s + 2.0 * sqrt(max(c, 0.0))); }
 #endif
@@ -95,7 +96,7 @@ vec3 addShine(vec3 c, vec3 s) { return c + s * (s + 2.0 * sqrt(max(c, 0.0))); }
 inline std::string reliefDefines() {
     return "#define DETAIL_FAR " + std::to_string(f3::kDetailFar) + "\n#define DETAIL_TEXELS " + std::to_string(f3::kDetailTexels) + "\n#define DETAIL_COLOR " +
            std::to_string(f3::kDetailColor) + "\n#define DETAIL_SLOPE " + std::to_string(f3::kDetailSlope) + "\n#define RELIEF 1\n#define RELIEF_FAR " + std::to_string(f3::kReliefFar) + "\n#define RELIEF_FADE " + std::to_string(f3::kReliefFade) +
-           "\n#define RELIEF_SHINE " + std::to_string(f3::kShine) + "\n#define RELIEF_MIRROR " + std::to_string(f3::kMirror) + "\n#define RELIEF_MIRROR_LIGHT " + std::to_string(f3::kMirrorLight) + "\n";
+           "\n#define RELIEF_SHINE " + std::to_string(f3::kShine) + "\n#define RELIEF_MIRROR " + std::to_string(f3::kMirror) + "\n#define RELIEF_MIRROR_LIGHT " + std::to_string(f3::kMirrorLight) + "\n#define RELIEF_MIRROR_SOFT " + std::to_string(f3::kMirrorSoft) + "\n";
 }
 
 // Las tangentes de una forma, a continuación de sus vértices en el mismo búfer (que ya está puesto, con su VAO). count: los
