@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <vector>
 
 #include "data/dds.h"
@@ -17,6 +18,7 @@
 #include "world/cell.h"
 #include "world/face_editor.h"
 #include "world/facegen.h"
+#include "world/leveled.h"
 #include "world/face_anim.h"
 
 using namespace f3;
@@ -189,6 +191,72 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
         std::printf("\nguardar y cargar: %zu bytes, %s, igual: %s\n", saved.size(), loaded ? "bien" : "MAL",
                     fs.save() == saved ? "sí" : "NO");
         return 0;
+    }
+    if (cmd == "razas") {
+        // f3info razas <Data> [celda...]: con cada raza del jugador, ¿cambia de aspecto alguien que no deba? Solo pueden
+        // cambiar los que nombra MatchRace (aquí, los "Dad" de cada celda)
+        EsmFile esm;
+        GameData gd;
+        if (!openFace(argv[2], esm, gd)) return 1;
+        std::vector<std::string> cells(argv + 3, argv + argc);
+        if (cells.empty()) cells = {"Vault101a", "Vault101d", "MegatonPlayerHouse", "MegatonMoriartys"};
+        FaceState& fs = FaceState::get();
+        const auto edid = [&](uint32_t id) {
+            const Record* r = esm.byFormId(id);
+            return r ? esm.editorId(*r) : std::string("?");
+        };
+        int bad = 0;
+        for (const std::string& name : cells) {
+            fs.reset();
+            CellScene plain;
+            std::string why;
+            if (!buildCell(esm, gd, name, plain, &why)) { std::printf("%s: %s\n", name.c_str(), why.c_str()); ++bad; continue; }
+            std::map<std::string, int> census;
+            for (const Placement& p : plain.placements)
+                if (ActorLook l; p.actor)
+                    if (const Record* r = esm.byFormId(p.baseId); r && r->type == fourcc("NPC_")) {
+                        LeveledScope scope(p.refId);
+                        if (readNpcLook(esm, *r, l)) ++census[edid(l.race)];
+                    }
+            std::printf("%s, razas del ESM:", name.c_str());
+            for (const auto& [r, n] : census) std::printf(" %s=%d", r.c_str(), n);
+            std::printf("\n");
+            for (uint32_t race : playableRaces(esm)) {
+                fs.reset();
+                fs.ensurePlayer(esm);
+                ActorLook me;
+                fs.playerLook(me);
+                me.race = race;
+                fs.setPlayerLook(me);
+                for (const Placement& p : plain.placements)
+                    if (p.actor && edid(p.baseId).find("Dad") != std::string::npos) fs.matchRace(esm, p.baseId, me);
+                CellScene now;
+                if (!buildCell(esm, gd, name, now, &why)) { ++bad; continue; }
+                int actors = 0, dads = 0, others = 0;
+                std::map<uint32_t, std::string> before;
+                for (const Placement& p : plain.placements)
+                    if (p.actor) before[p.refId] = plain.modelKeys[size_t(p.model)];
+                for (const Placement& p : now.placements) {
+                    if (!p.actor) continue;
+                    ++actors;
+                    if (before[p.refId] == now.modelKeys[size_t(p.model)]) continue;
+                    if (edid(p.baseId).find("Dad") != std::string::npos) {
+                        ActorLook l;
+                        fs.lookFor(esm, p.baseId, l);
+                        std::printf("    %s: %s\n", edid(p.baseId).c_str(), describeLook(esm, l).c_str());
+                        ++dads;
+                    } else {
+                        std::printf("    MAL, cambia %s\n", edid(p.baseId).c_str());
+                        ++others;
+                    }
+                }
+                bad += others;
+                std::printf("  jugador %s: %d actores, cambian %d padres y %d más\n", edid(race).c_str(), actors, dads, others);
+            }
+        }
+        fs.reset();
+        std::printf(bad ? "MAL: %d\n" : "bien\n", bad);
+        return bad ? 1 : 0;
     }
     if (cmd == "facegen-nif") {
         // f3info facegen-nif <Data> <ruta.nif>...: vértices de cada forma y del .egm de al lado
