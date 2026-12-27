@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "data/esm.h"
+#include "world/whale.h"
 #include "world/cell.h"
 #include "world/destruction.h"
 #include "world/door_anim.h"
@@ -67,6 +68,7 @@ public:
     // La celda del jugador está en la GPU y tiene colisiones
     bool ready(const float player[3]) const;
     // Pinta el mundo. vp: vista-proyección (mundo del juego -> recorte, columnas). eye: ojo en el mundo.
+    void setWhale(const f3::WhaleFlight* w) { whale_ = w; }  // en cada fotograma; nullptr: no hay partida
     void draw(const float vp[16], const float eye[3]);
     // Las sombras del sol (modo Quality): una vez por fotograma, antes de ponerse a pintar los ojos
     // load: qué parte de su tiempo gasta la gráfica (RenderScale::load)
@@ -378,6 +380,17 @@ private:
     CloudMesh clouds_[4];  // capas de meshes\sky\clouds.nif: CloudDome, HorizonLayerClear, HorizonLayerOvercast, LowerLayer
     bool cloudsLoaded_ = false;
     void loadClouds();
+    // La ballena de origami (world/whale.h), entre el cielo y lo demás
+    const f3::WhaleFlight* whale_ = nullptr;
+    struct {
+        GLuint prog = 0, vao = 0, vbo = 0, ibo = 0, tex = 0, number = 0;
+        GLsizei count = 0;
+        int digit = -1;
+        bool tried = false;
+        GLint vp, model, eye, time, ambient, sun, sunDir, fogColor, fog, alpha, grade, gradeOff;
+    } wh_{};
+    bool loadWhale();
+    void drawWhale(const float vp[16], const float eye[3]);
     GLuint cloudProg_ = 0;
     struct {
         GLint vp, eye, upper, lower, horizon, fogColor, sunPos, sunColor, sunVis, stars, grade, gradeOff, hasSun, hasGlare, hasStars, domeN, domeS, domeW,

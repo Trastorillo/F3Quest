@@ -32,7 +32,21 @@ enum WandererLine : uint32_t {
     kOpinionFirst = kWandererLines + 0xC0,
 };
 
-inline bool isWandererLine(uint32_t info) { return info >= kWandererLines && info < kWandererLines + 0x100; }
+// La ballena (world/whale.h): "About the paper whale...", y las cifras que se le dicen
+constexpr uint32_t kWandererWhale = 0xF3000900;
+constexpr uint32_t kWhaleMine = 0xF3000910;    // + la cifra; + 10, "I didn't see it."
+constexpr uint32_t kWhaleTheirs = 0xF3000920;  // igual, la del amigo
+enum WhaleLine : uint32_t {
+    kWhaleLines = 0xF3000A00,
+    kWhaleTale = kWhaleLines, kWhaleAsk, kWhaleDone, kWhaleRiddleMine, kWhaleRiddleTheirs,
+    kWhaleHeard = kWhaleLines + 0x10,  // + la cifra propia
+    kWhaleWrong = kWhaleLines + 0x20,  // + la del amigo
+    kWhaleYes = kWhaleLines + 0x30,    // + la del amigo, si las dos están bien
+};
+std::string whaleRiddle(int digit);
+
+inline bool isWhaleLine(uint32_t info) { return info >= kWhaleLines && info < kWhaleLines + 0x40; }
+inline bool isWandererLine(uint32_t info) { return (info >= kWandererLines && info < kWandererLines + 0x100) || isWhaleLine(info); }
 
 // Al leer las misiones del juego: su "misión" (sin nombre: no sale en el Pip-Boy), sus temas y sus frases
 void addWandererDialogue(QuestDb& db, uint32_t greeting);
@@ -40,6 +54,7 @@ void addWandererDialogue(QuestDb& db, uint32_t greeting);
 struct WandererState {
     std::string version;  // la de F3Quest
     int found = 0, all = 0, kits = 0;  // figuras encontradas, las que hay y kits por entregar
+    int mine = 0, theirs = 0;          // las cifras de la ballena
 };
 std::string wandererText(const std::string& line, const WandererState& s);
 

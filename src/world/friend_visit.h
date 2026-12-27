@@ -98,7 +98,7 @@ private:
     f3net::Link link_;
     f3net::Follow follow_;
     FriendItems items_;
-    double actorsAt_ = 0, fellAt_ = -1;
+    double actorsAt_ = 0, fellAt_ = -1, whaleAt_ = 0;
     double health_ = 0;                     // la que tenía al llegar
     void saveHero(GameWorld& w);
     bool own_ = true;

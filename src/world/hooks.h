@@ -31,6 +31,8 @@
 
 namespace f3net { struct Actors; struct Pose; struct Fight; }
 
+namespace f3net { struct SceneNews; }
+
 namespace f3 {
 
 class SaveWriter;
@@ -138,6 +140,7 @@ public:
     virtual void refBroken(uint32_t ref, float left) = 0;
     virtual void soundAt(uint32_t ref, uint32_t soun) = 0;
     virtual void megatonGone() = 0;
+    virtual void whale(const f3net::SceneNews& n) = 0;
 };
 
 // Lo que los sistemas pueden preguntar al mundo (lo implementa GameWorld)

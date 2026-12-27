@@ -128,6 +128,32 @@ void addWandererDialogue(QuestDb& db, uint32_t greeting) {
     ask.choices = {kWandererOpen, kWandererLater};
     line(kCoffeeOpen, kWandererOpen, 0, {"Bless you, friend. I'll put your name on a cloud."});
     line(kCoffeeLater, kWandererLater, 0, {"No hurry. The world isn't going anywhere. I'd know."});
+    // La ballena. Las cifras, de una en una
+    topic(kWandererWhale, "F3QWandererWhale", "About the paper whale...", kTopicTopic, 0x02);
+    std::vector<uint32_t> mine, theirs;
+    for (uint32_t i = 0; i <= 10; ++i) {
+        topic(kWhaleMine + i, ("F3QWhaleMine" + std::to_string(i)).c_str(), i < 10 ? std::to_string(i).c_str() : "I didn't see it.", kTopicTopic, 0);
+        topic(kWhaleTheirs + i, ("F3QWhaleTheirs" + std::to_string(i)).c_str(), i < 10 ? std::to_string(i).c_str() : "My friend didn't see it.", kTopicTopic, 0);
+        mine.push_back(kWhaleMine + i), theirs.push_back(kWhaleTheirs + i);
+    }
+    line(kWhaleTale, kWandererWhale, 0,
+         {"I folded one too big for any table. So I let her go.",
+          "She only crosses the sky when two of you are out there together. And she never shows you both the same thing."});
+    line(kWhaleAsk, kWandererWhale, 0,
+         {"She came! You both saw her, didn't you? She's carrying the way to my museum. I painted it on her myself.",
+          "One number is a riddle. Two numbers are a place. What did she show you?"}).choices = mine;
+    line(kWhaleDone, kWandererWhale, 0,
+         {"She won't come back. She's done what I folded her for. Go west, past Shalebridge. Look for the train that never came down."});
+    line(kWhaleRiddleMine, kWhaleMine + 10, 0, {"You blinked! All right, creator's privilege. {riddle}", "So, what was it?"}).choices = mine;
+    line(kWhaleRiddleTheirs, kWhaleTheirs + 10, 0, {"Two of you, and nobody looks up. {riddle2}", "So, what was it?"}).choices = theirs;
+    for (uint32_t i = 0; i < 10; ++i) {
+        const std::string n = std::to_string(i);
+        line(kWhaleHeard + i, kWhaleMine + i, 0, {"A " + n + ". Black paint, my best brush. And your friend? What did she show them?"}).choices = theirs;
+        line(kWhaleYes + i, kWhaleTheirs + i, 0,
+             {"Yes. Yes! That's it, that's exactly what I painted. Give me your map.",
+              "There. West, past Shalebridge, under a train that never came down. Everything I ever folded is waiting for you."});
+        line(kWhaleWrong + i, kWhaleTheirs + i, 0, {"No, no. That's not what I painted. Talk to each other, and come back when you agree."});
+    }
     topic(kWandererReply, "F3QWandererReply", "", kTopicMisc, 0);
     topic(kWandererWho, "F3QWandererWho", "Who's the man who says he made the world?", kTopicTopic, 0x02);
     for (uint32_t i = 0; i < std::size(kNeighbours); ++i) {
@@ -144,7 +170,7 @@ std::string wandererText(const std::string& in, const WandererState& s) {
     const std::string next = s.found + left > s.all ? "Just the last ones left. No more kits, but it would mean the world to me."
                                                     : std::to_string(left) + " more and I'll have a repair kit for you.";
     const std::pair<const char*, std::string> words[] = {
-        {"{version}", s.version}, {"{found}", std::to_string(s.found)}, {"{all}", std::to_string(s.all)}, {"{next}", next},
+        {"{version}", s.version}, {"{found}", std::to_string(s.found)}, {"{all}", std::to_string(s.all)}, {"{next}", next}, {"{riddle}", whaleRiddle(s.mine)}, {"{riddle2}", whaleRiddle(s.theirs)},
         {"{kits}", s.kits == 1 ? "one Power Armor Repair Kit" : std::to_string(s.kits) + " Power Armor Repair Kits"}};
     std::string out = in;
     for (const auto& [what, by] : words)
@@ -157,7 +183,7 @@ std::string wandererText(const std::string& in, const WandererState& s) {
 int GameWorld::kitsOwed() const { return int(origamiFound_.size()) / kEach - kitsGiven_; }
 
 WandererState GameWorld::wandererState() const {
-    return {programVersion(), int(origamiFound_.size()), int(origamiSpots().size()), kitsOwed()};
+    return {programVersion(), int(origamiFound_.size()), int(origamiSpots().size()), kitsOwed(), whaleSecret_.mine, whaleSecret_.theirs};
 }
 
 // En Megaton: la primera vez aparece junto a la bomba, y desde entonces es uno más de la partida
@@ -184,7 +210,13 @@ void GameWorld::placeWanderer() {
 
 // Sus frases dependen de cómo vaya la búsqueda; y solo dice las suyas
 bool GameWorld::wandererSays(uint32_t info, uint32_t speaker) {
-    if (!isWandererLine(info) || (speaker == kWandererRef) != (info < kReplyFirst)) return false;
+    if (!isWandererLine(info) || (speaker == kWandererRef) != (info < kReplyFirst || isWhaleLine(info))) return false;
+    if (isWhaleLine(info)) {
+        const WhaleSecret& k = whaleSecret_;
+        if (info >= kWhaleYes) return whaleGuess_ == k.mine && int(info - kWhaleYes) == k.theirs;
+        if (info >= kWhaleWrong) return whaleGuess_ != k.mine || int(info - kWhaleWrong) != k.theirs;
+        return info == kWhaleTale ? k.stage == WhaleSecret::kNone : info == kWhaleAsk ? k.stage == WhaleSecret::kSeen : info == kWhaleDone ? k.stage == WhaleSecret::kFound : true;
+    }
     if (info >= kReplyFirst) {  // los vecinos
         if (info < kRetortFirst) return true;
         if (info >= kOpinionFirst && !said_.count(kMeet)) return false;
@@ -201,6 +233,13 @@ bool GameWorld::wandererSays(uint32_t info, uint32_t speaker) {
 }
 
 void GameWorld::wandererSaid(uint32_t info) {
+    if (info >= kWhaleHeard && info < kWhaleHeard + 10) whaleGuess_ = int(info - kWhaleHeard);
+    if (info >= kWhaleYes && info < kWhaleYes + 10 && whaleSecret_.stage == WhaleSecret::kSeen) {
+        whaleSecret_.stage = WhaleSecret::kFound;
+        x_.markerSpace = kWasteland;
+        std::memcpy(x_.markerPos, kMuseum, sizeof(x_.markerPos));
+        notify("The place is marked on your map.");
+    }
     if (info == kGiveKits && kitsOwed() > 0) {
         const int n = kitsOwed();
         kitsGiven_ += n;

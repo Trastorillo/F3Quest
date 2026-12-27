@@ -45,6 +45,7 @@
 #include "data/game_files.h"
 #include "world/occlusion.h"
 #include "world/origami.h"
+#include "world/whale.h"
 #include "world/wanderer.h"
 #include "world/actor.h"
 #include "world/cell.h"
@@ -855,6 +856,11 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
                 const bool ok = AAsset_read(a, pak.data(), pak.size()) == int(pak.size()) && f3::loadOrigami(pak);
                 AAsset_close(a);
                 LOGI("figuras de origami: %zu%s", f3::origamiCount(), ok ? "" : " (no se leen)");
+            }
+            if (AAsset* a = AAssetManager_open(app.android->activity->assetManager, "whale_numbers.r8", AASSET_MODE_BUFFER)) {
+                std::vector<uint8_t> all(size_t(AAsset_getLength64(a)));
+                if (AAsset_read(a, all.data(), all.size()) != int(all.size()) || !f3::loadWhaleNumbers(std::move(all))) LOGE("ballena: las cifras no se leen");
+                AAsset_close(a);
             }
             auto closeAll = [&](size_t from) {
                 for (size_t i = from; i < plugins.size(); ++i) {
@@ -5087,6 +5093,7 @@ void renderFrame(App& app) {
     const bool onBullet = app.systemsUp && app.combat.combat()->bulletView().on;
     app.textDepth.begin(onBullet ? app.combat.combat()->bulletView().pos : app.eyeWorld);
     checkExteriorStart(app);
+    app.exterior.setWhale(app.game.active() && app.game.world() ? app.game.world()->whaleHere() : nullptr);
     if (app.exterior.active()) {
         app.exterior.update(app.player);  // pide celdas alrededor del jugador y sube un poco a la GPU
         // Sonido del exterior: el de la celda del jugador y sus regiones (solo se monta al cambiar de celda)

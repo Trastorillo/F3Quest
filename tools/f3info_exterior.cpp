@@ -102,6 +102,9 @@ void mergeScene(CellScene& dst, CellScene&& src) {
 
 }  // namespace
 
+void addWhale(CellScene& scene, float t, int digit, const float eye[3], float yaw);  // tools/f3ballena.cpp
+Image paintedWhale();
+
 int exteriorCommand(const std::string& cmd, int argc, char** argv) {
     auto t0 = std::chrono::steady_clock::now();
     auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
@@ -1702,10 +1705,17 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         if (cmd == "exterior") return 0;
 
         exteriorDaylight(all);
+        // F3_BALLENA=<s desde que asoma>,<cifra>[,x,y,z,rumbo]: la ballena de origami, vista por un anfitrión que está ahí
+        if (const char* wh = std::getenv("F3_BALLENA")) {
+            float v[6] = {90, 7, spawn[0], spawn[1], spawn[2] + 112, 0};
+            std::sscanf(wh, "%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
+            addWhale(all, v[0], int(v[1]), &v[2], v[5] * 3.14159265f / 180);
+        }
         std::vector<Image> imgs(all.textures.size());
         std::vector<uint8_t> buf;
         for (size_t i = 0; i < all.textures.size(); ++i)
-            if (gd.read(all.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 256);
+            if (all.textures[i] == "ballena") imgs[i] = paintedWhale();
+            else if (gd.read(all.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 256);
         PreviewCamera cam;
         std::memcpy(cam.pos, spawn, sizeof(spawn));
         cam.pos[2] += 112 + (argc > 8 ? float(std::atof(argv[8])) : 0.0f);

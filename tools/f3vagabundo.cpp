@@ -109,7 +109,7 @@ int vagabundoCommand(int argc, char** argv) {
     // La primera vez
     auto s = p.greet();
     check(has(s, "creator of this world") && has(s, "version 2.0.0") && has(s, "26 of them"), "se presenta, con la versión y las figuras");
-    if (!check(p.choosing() && p.menu().title == "TrAsToRiLlo" && p.menu().buttons.size() == 4, "tres temas y adiós, ninguno del juego")) {
+    if (!check(p.choosing() && p.menu().title == "TrAsToRiLlo" && p.menu().buttons.size() == 5, "cuatro temas y adiós, ninguno del juego")) {
         for (const std::string& b : p.menu().buttons) std::printf("      <%s>\n", b.c_str());
     }
     s = p.choose("About your origami figures...");

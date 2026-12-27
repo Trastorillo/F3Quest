@@ -728,6 +728,7 @@ void GameWorld::runTalks(float dt, uint32_t only) {
 void GameWorld::tick(float dt) {
     time_ += dt;
     runRadio(dt);
+    runWhale(dt);
     if (visiting_) return tickVisit(dt);
     if (!heldMenus_.empty() && !menuOpen() && !hookMenu_ && !conversation_) {
         MessageBox m = heldMenus_.front();

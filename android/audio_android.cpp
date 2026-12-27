@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "audio/mixer.h"
+#include "world/whale.h"
 #include "audio/soundscape.h"
 #include "data/bsa.h"
 #include "data/esm.h"
@@ -511,6 +512,14 @@ void sound(uint32_t sounFormId, const float* pos) {
         return;
     }
     g->world->playSound(sounFormId, pos);
+}
+
+void whale(const float pos[3]) {
+    if (!g || !g->mixer) return;
+    f3::audio::VoiceParams p;
+    p.positional = true, p.gain = 0.55f, p.minDist = 60000, p.maxDist = 260000;  // está a un kilómetro
+    for (int i = 0; i < 3; ++i) p.pos[i] = pos[i];
+    g->mixer->play(f3::whaleSong(), p);
 }
 
 void menuSound(const f3::EsmFile& esm, const std::string& edid) {

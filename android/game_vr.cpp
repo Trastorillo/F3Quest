@@ -332,6 +332,7 @@ struct GameVr::Impl : public f3::GameView {
     void openCoffeePage() override {
         if (owner->onCoffeePage) owner->onCoffeePage();
     }
+    void whaleSings(const float pos[3]) override { f3a::whale(pos); }
     void autosave() override {
         if (world && !store.dir().empty()) saveTo("", true);
     }

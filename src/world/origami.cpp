@@ -121,6 +121,10 @@ bool loadOrigami(const std::vector<uint8_t>& b) {
 
 size_t origamiCount() { return figures().size(); }
 bool origamiHas(const std::string& figure) { return figures().count(figure) != 0; }
+const NifModel* origamiModel(const std::string& figure) {
+    const auto it = figures().find(figure);
+    return it == figures().end() ? nullptr : &it->second.model;
+}
 
 bool origamiFile(const std::string& path, std::vector<uint8_t>* out) {
     if (figures().empty() || path.find("origami") == std::string::npos) return false;

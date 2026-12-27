@@ -72,6 +72,7 @@ void GameWorld::visitScene(const f3net::SceneNews& n) {
         x_.lodApocalypse = true;
         return view_.lodApocalypse();
     }
+    if (n.what == W::kWhale) return whaleComes(n, false);
     RefState* s = n.ref == P ? nullptr : ref(n.ref);
     // Lo ha puesto un guion después de llegar el invitado
     if (const Record *c = esm_.byFormId(n.place), *b = esm_.byFormId(n.value); !s && n.what == W::kMove && n.ref >= kPlaced && b && c && c->type == fourcc("CELL")) {

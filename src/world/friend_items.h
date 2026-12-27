@@ -56,6 +56,7 @@ public:
     void refBroken(uint32_t ref, float left) override;
     void soundAt(uint32_t ref, uint32_t soun) override;
     void megatonGone() override;
+    void whale(const f3net::SceneNews& n) override { send(n); }
 
 private:
     using Deal = f3net::Deal;

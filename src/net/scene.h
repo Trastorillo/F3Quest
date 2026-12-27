@@ -14,7 +14,8 @@ struct SceneNews {
         kMove = 3,     // place: la celda; pos y rot
         kBreak = 4,    // pos[0]: la salud que le queda
         kSound = 5,    // value: el SOUN, en el sitio de ref
-        kRuin = 6      // Megatón destruido en el horizonte
+        kRuin = 6,     // Megatón destruido en el horizonte
+        kWhale = 7     // la ballena de origami (world/whale.h). value: las dos cifras y hacia qué lado cruza; pos y rot: el anfitrión
     } what = What::kAnim;
     uint32_t ref = 0, value = 0, place = 0;
     float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0};

@@ -17,6 +17,7 @@
 #include "data/esm.h"
 #include "net/scene.h"
 #include "script/quest_runtime.h"
+#include "world/whale.h"
 #include "world/character_crime.h"
 #include "world/destruction.h"
 #include "world/hooks.h"
@@ -145,6 +146,7 @@ public:
     virtual void exitGame() {}
     // Trastorillo: abrir la página del autor en el navegador
     virtual void openCoffeePage() {}
+    virtual void whaleSings(const float pos[3]) { (void)pos; }  // world/whale.h
     // Buen momento para el guardado automático (celda nueva, Autosave de un guion): la vista llama a saveGame()
     virtual void autosave() {}
     // Índice de un mundo exterior, si la vista ya lo tiene abierto (si no, lo abre GameWorld)
@@ -187,6 +189,11 @@ public:
     // Se ha leído la nota de una figura de origami (world/origami.h). La primera vez cuenta, y cada tres dan un kit para la
     // servoarmadura y un trofeo. De visita no cuenta: es la partida del amigo
     void foundOrigami(const std::string& figure);
+    // La ballena (world/whale.h). whaleTogether: el anfitrión, en cada fotograma en que ve al amigo
+    void whaleTogether(float dt);
+    const WhaleFlight& whale() const { return whale_; }
+    const WhaleFlight* whaleHere() { return whale_.on && player().world == kWasteland ? &whale_ : nullptr; }  // para pintarla
+    const WhaleSecret& whaleSecret() const { return whaleSecret_; }
     size_t origamiFound() const { return origamiFound_.size(); }
     int kitsOwed() const;  // los que tiene Trastorillo para el jugador (world/wanderer.h)
     bool canVisit(std::string* why = nullptr) override;       // buen momento para irse
@@ -1123,6 +1130,14 @@ private:
     int kitsGiven_ = 0;                   // sección KITS
     float wandererWait_ = 0;              // hasta que vuelva a decir algo
     WandererState wandererState() const;
+    WhaleFlight whale_;
+    WhaleSecret whaleSecret_;             // sección WHAL
+    WhaleSecret whaleNumbers_;            // las del vuelo de ahora
+    WhaleSecret whaleTaken_;              // de visita: lo que el invitado se lleva a su partida
+    int whaleGuess_ = -1;                 // la cifra que ha dicho el jugador, hasta que diga la de su amigo
+    float whaleWait_ = 0;
+    void whaleComes(const f3net::SceneNews& n, bool host);
+    void runWhale(float dt);
     void placeWanderer();
     bool wandererSays(uint32_t info, uint32_t speaker);
     void answerWanderer(uint32_t who);

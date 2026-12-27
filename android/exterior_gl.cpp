@@ -6,6 +6,7 @@
 #include "space_warp.h"
 #include "stereo.h"
 #include "texture_gl.h"
+#include "world/origami.h"
 #include "world/light_flicker.h"
 
 #include <algorithm>
@@ -522,6 +523,62 @@ void main() {
     vec4 t = texture(uTex, vUv);
     vec3 c = t.rgb * uColor;
     oColor = vec4(grade(c, 1.0), t.a * vA * uAlpha);
+})";
+
+// La ballena de origami: el papel se mueve como whaleSwim y la cifra cae donde dice whalePaint (src/world/whale.cpp)
+const char* kWhaleVs = R"(#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNrm;
+layout(location=2) in vec2 aUv;
+uniform mat4 uVp;
+uniform mat4 uModel;
+uniform vec3 uEye;
+uniform highp float uTime;
+out vec2 vUv;
+out highp vec2 vPaint;
+out float vSide;
+out vec3 vNrm;
+out highp float vDist;
+void main() {
+    float w = uTime * 0.571199;
+    float tail = clamp(0.12 - aPos.x, 0.0, 0.7), fin = clamp(abs(aPos.y) - 0.10, 0.0, 0.25) * smoothstep(-0.05, 0.10, aPos.x);
+    vec3 p = aPos;
+    p.z += 0.22 * tail * tail * sin(w + aPos.x * 3.0) + 0.45 * fin * sin(w * 0.5);
+    float side = aNrm.y > 0.0 ? 1.0 : -1.0;
+    vPaint = vec2(side * (-0.035 - aPos.x) / 0.135714 + 0.5, 0.5 - (aPos.z - 0.190) / 0.19);
+    vSide = abs(aNrm.y);
+    vUv = aUv;
+    vNrm = mat3(uModel) * aNrm;
+    vec4 world = uModel * vec4(p, 1.0);
+    vDist = length(world.xyz - uEye);
+    gl_Position = TO_EYE(uVp * world);
+})";
+
+const char* kWhaleFs = R"(#version 300 es
+precision mediump float;
+in vec2 vUv;
+in highp vec2 vPaint;
+in float vSide;
+in highp vec3 vNrm;
+in highp float vDist;
+uniform sampler2D uTex;
+uniform sampler2D uNumber;
+uniform vec3 uAmbient, uSun, uSunDir, uFogColor;
+uniform highp vec3 uFog;
+uniform float uAlpha;       // lo que deja ver la bruma
+//GRADE
+out vec4 oColor;
+void main() {
+    vec3 n = normalize(vNrm);
+    if (!gl_FrontFacing) n = -n;
+    vec3 c = texture(uTex, vUv).rgb;
+    float paint = texture(uNumber, vPaint).r;
+    if (any(lessThan(vPaint, vec2(0.0))) || any(greaterThan(vPaint, vec2(1.0))) || vSide < 0.05 || !gl_FrontFacing) paint = 0.0;
+    c = mix(c, vec3(0.012) + 0.05 * c, paint * 0.95);
+    vec3 lit = pow(min(uAmbient + uSun * max(dot(n, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
+    float f = uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
+    c = mix(c * lit, uFogColor, min(f, 0.35));  // con un tiempo muy cerrado, la cifra se tiene que leer igual
+    oColor = vec4(grade(c, 1.0), uAlpha);
 })";
 
 GLuint compileShader(GLenum type, const char* src) {
@@ -1823,6 +1880,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         if (b->model->hasCut) drawOne(*b, kCut);
     for (const Blended& b : lod_) drawOne(b, kLod);
     drawSky(vp, eye);
+    drawWhale(vp, eye);
     use(false, false);
     glEnable(GL_BLEND);
     for (const Blended& b : hairy_) drawOne(b, kCore);
@@ -2639,6 +2697,125 @@ void ExteriorView::drawSky(const float vp[16], const float eye[3]) {
     glDepthMask(GL_TRUE);
     glDepthFunc(GL_LESS);
     glBindVertexArray(0);
+}
+
+// ---------------------------------------------------------------- la ballena
+
+bool ExteriorView::loadWhale() {
+    if (wh_.tried) return wh_.count > 0;
+    wh_.tried = true;
+    const f3::NifModel* m = f3::origamiModel("whale");
+    std::vector<uint8_t> dds;
+    f3::Image img;
+    if (!m || m->shapes.empty() || !f3::origamiFile("textures\\origami\\whale.dds", &dds) || !f3::decodeDds(dds.data(), dds.size(), img, 1024)) {
+        XLOGE("ballena: no está la figura");
+        return false;
+    }
+    bool ok = false;
+    wh_.prog = link(kWhaleVs, fxgl::expand(kWhaleFs).c_str(), &ok);
+    if (!ok) return false;
+    auto U = [&](const char* n) { return glGetUniformLocation(wh_.prog, n); };
+    wh_.vp = U("uVp"), wh_.model = U("uModel"), wh_.eye = U("uEye"), wh_.time = U("uTime"), wh_.ambient = U("uAmbient"), wh_.sun = U("uSun"), wh_.sunDir = U("uSunDir");
+    wh_.fogColor = U("uFogColor"), wh_.fog = U("uFog"), wh_.alpha = U("uAlpha"), wh_.grade = U("uGrade"), wh_.gradeOff = U("uGradeOff");
+    glUseProgram(wh_.prog);
+    glUniform1i(U("uTex"), 0);
+    glUniform1i(U("uNumber"), 1);
+    const f3::NifShape& s = m->shapes[0];
+    const size_t n = s.positions.size() / 3;
+    std::vector<float> v;
+    v.reserve(n * 8);
+    for (size_t i = 0; i < n; ++i) {
+        v.insert(v.end(), &s.positions[i * 3], &s.positions[i * 3] + 3);
+        v.insert(v.end(), &s.normals[i * 3], &s.normals[i * 3] + 3);
+        v.insert(v.end(), &s.uvs[i * 2], &s.uvs[i * 2] + 2);
+    }
+    glGenVertexArrays(1, &wh_.vao);
+    glBindVertexArray(wh_.vao);
+    glGenBuffers(1, &wh_.vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, wh_.vbo);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * 4), v.data(), GL_STATIC_DRAW);
+    glGenBuffers(1, &wh_.ibo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, wh_.ibo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(s.indices.size() * 2), s.indices.data(), GL_STATIC_DRAW);
+    const GLint size[3] = {3, 3, 2};
+    const size_t from[3] = {0, 12, 24};
+    for (GLuint a = 0; a < 3; ++a) {
+        glEnableVertexAttribArray(a);
+        glVertexAttribPointer(a, size[a], GL_FLOAT, GL_FALSE, 32, reinterpret_cast<const void*>(from[a]));
+    }
+    glBindVertexArray(0);
+    auto texture = [](GLuint& id, GLenum inside, int w, int h, GLenum format, const void* pixels) {
+        if (!id) glGenTextures(1, &id);
+        glBindTexture(GL_TEXTURE_2D, id);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GLint(inside), w, h, 0, format, GL_UNSIGNED_BYTE, pixels);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    };
+    glActiveTexture(GL_TEXTURE0);
+    texture(wh_.tex, GL_SRGB8_ALPHA8, img.width, img.height, GL_RGBA, img.rgba.data());
+    const uint8_t none[1] = {0};
+    const uint8_t* number = f3::whaleNumber(whale_->digit);
+    if (!number) XLOGE("ballena: no están las cifras");
+    texture(wh_.number, GL_R8, number ? f3::kNumberWide : 1, number ? f3::kNumberHigh : 1, GL_RED, number ? number : none);
+    wh_.digit = whale_->digit;
+    wh_.count = GLsizei(s.indices.size());
+    XLOGI("ballena: %d triángulos, con un %d", int(wh_.count / 3), wh_.digit);
+    return true;
+}
+
+// Detrás del cielo pintado y tapada por el terreno. Se funde con el cielo que haya, así que primero va su profundidad: que no se le
+// vea el otro costado a través del papel
+void ExteriorView::drawWhale(const float vp[16], const float eye[3]) {
+    const float haze = whale_ ? whale_->haze() : 0;
+    if (haze <= 0.004f) {
+        if (!whale_ || !whale_->on) {  // ya se ha ido: solo pasa una vez, así que no se queda nada en la GPU
+            if (wh_.vao) glDeleteVertexArrays(1, &wh_.vao), glDeleteBuffers(1, &wh_.vbo), glDeleteBuffers(1, &wh_.ibo);
+            for (GLuint t : {wh_.tex, wh_.number}) if (t) glDeleteTextures(1, &t);
+            if (wh_.prog) glDeleteProgram(wh_.prog);
+            wh_ = {};
+        }
+        return;
+    }
+    if (!loadWhale()) return;
+    const f3::SkyState& st = sky_.state();
+    float m[16];
+    whale_->matrix(m);
+    glUseProgram(wh_.prog);
+    glUniformMatrix4fv(wh_.vp, 1, GL_FALSE, vp);
+    glUniformMatrix4fv(wh_.model, 1, GL_FALSE, m);
+    glUniform3fv(wh_.eye, 1, eye);
+    glUniform1f(wh_.time, whale_->t);
+    glUniform3fv(wh_.ambient, 1, st.ambientG);
+    glUniform3fv(wh_.sun, 1, st.sunlightG);
+    glUniform3fv(wh_.sunDir, 1, st.sunDir);
+    glUniform3fv(wh_.fogColor, 1, st.fogColor);
+    glUniform3f(wh_.fog, st.fogNear, st.fogFar, st.fogPower);
+    glUniform1f(wh_.alpha, haze);
+    glUniform4fv(wh_.grade, 1, st.grade);
+    glUniform1f(wh_.gradeOff, st.gradeOff);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, wh_.number);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, wh_.tex);
+    glBindVertexArray(wh_.vao);
+    glDisable(GL_CULL_FACE);  // es papel
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glDrawElements(GL_TRIANGLES, wh_.count, GL_UNSIGNED_SHORT, nullptr);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthFunc(GL_LEQUAL);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDrawElements(GL_TRIANGLES, wh_.count, GL_UNSIGNED_SHORT, nullptr);
+    glDisable(GL_BLEND);
+    glDepthFunc(GL_LESS);
+    glEnable(GL_CULL_FACE);
+    glBindVertexArray(0);
+    drawCalls_ += 2, triangles_ += size_t(wh_.count / 3) * 2;
 }
 
 // ---------------------------------------------------------------- personajes y luces

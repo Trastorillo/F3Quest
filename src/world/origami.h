@@ -41,6 +41,7 @@ const OrigamiSpot* aimedOrigami(const std::string& cell, const float eye[3], flo
 bool loadOrigami(const std::vector<uint8_t>& bytes);
 size_t origamiCount();
 bool origamiHas(const std::string& figure);
+const NifModel* origamiModel(const std::string& figure);  // su lado mayor mide 1; nullptr si no está
 // La textura de una figura ("textures\\origami\\<figura>.dds"). La usa GameData
 bool origamiFile(const std::string& path, std::vector<uint8_t>* out);
 // Pone en la escena las figuras de su celda. Al final de buildCell: no cambia los índices de lo demás

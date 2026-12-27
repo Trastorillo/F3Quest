@@ -822,6 +822,7 @@ std::vector<uint8_t> GameWorld::saveGame() {
     add(fourcc("PAUS"), [&](SaveWriter& w) { persistPaused(w); });
     add(fourcc("ORIG"), [&](SaveWriter& w) { io(w, origamiFound_); });
     add(fourcc("KITS"), [&](SaveWriter& w) { io(w, kitsGiven_); });
+    if (whaleSecret_.stage) add(fourcc("WHAL"), [&](SaveWriter& w) { io(w, whaleSecret_.stage, whaleSecret_.mine, whaleSecret_.theirs); });
     add(kBody, [&](SaveWriter& w) { for (uint32_t& s : bodySlots) io(w, s); });  // las armas de la cadera y la espalda
     add(kFace, [&](SaveWriter& w) {
         std::string s = FaceState::get().save();
@@ -920,6 +921,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     looking_.clear();
     origamiFound_.clear();
     kitsGiven_ = -1;
+    whale_ = {}, whaleSecret_ = {}, whaleTaken_ = {}, whaleNumbers_ = {};
+    whaleGuess_ = -1, whaleWait_ = 0;
     wandererWait_ = 0;
     paused_.clear();
     lateIdle_.clear();
@@ -974,6 +977,10 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         else if (s.tag == fourcc("PAUS")) persistPaused(r);
         else if (s.tag == fourcc("ORIG")) io(r, origamiFound_);
         else if (s.tag == fourcc("KITS")) io(r, kitsGiven_);
+        else if (s.tag == fourcc("WHAL")) {
+            io(r, whaleSecret_.stage, whaleSecret_.mine, whaleSecret_.theirs);
+            if (whaleSecret_.stage < 0 || whaleSecret_.stage > WhaleSecret::kFound || whaleSecret_.mine < 0 || whaleSecret_.mine > 9 || whaleSecret_.theirs < 0 || whaleSecret_.theirs > 9) whaleSecret_ = {};
+        }
         else if (s.tag == fourcc("RADI")) io(r, x_.onAir);
         else if (s.tag == kBody) for (uint32_t& slot : bodySlots) io(r, slot);
         else if (s.tag == kChar) {
@@ -1137,6 +1144,12 @@ std::vector<uint8_t> GameWorld::carryHome(const std::vector<uint8_t>& home) {
     if (!unpackSave(home, own)) return home;
     for (const SaveSection& s : own)
         if (s.tag != kBack) secs.push_back({s.tag, {s.data, s.data + s.size}});
+    // La ballena que ha visto de visita, si en su partida aún no había pasado
+    if (whaleTaken_.stage && std::none_of(secs.begin(), secs.end(), [](const auto& s) { return s.first == fourcc("WHAL"); })) {
+        SaveWriter seen;
+        io(seen, whaleTaken_.stage, whaleTaken_.mine, whaleTaken_.theirs);
+        secs.push_back({fourcc("WHAL"), std::move(seen.out)});
+    }
     SaveWriter w;
     hooks_.actors->savePlayer(w);
     secs.push_back({kBack, std::move(w.out)});
