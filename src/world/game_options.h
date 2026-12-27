@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "world/menu_place.h"
+
 namespace f3 {
 
 struct GameOptions {
@@ -16,6 +18,13 @@ struct GameOptions {
     bool dialogueSubs = true, generalSubs = true;
     int subtitleHeight = 1;  // Original, Low, Lower. Metros desde la mirada a 1,5 m de distancia.
     float subtitleY() const { return subtitleHeight == 0 ? -0.38f : subtitleHeight == 1 ? -0.84f : -0.96f; }
+    // Los menús que se abren delante: si siguen a la cabeza o se quedan quietos, lo grandes que son y a qué distancia
+    bool menusFixed = false;
+    int menuSize = 1, menuDistance = 1;
+    MenuLook menuLook() const {
+        static constexpr float kSize[4] = {0.8f, 1, 1.25f, 1.5f}, kAway[3] = {0.8f, 1, 1.4f};
+        return {menusFixed, kSize[menuSize], kAway[menuDistance]};
+    }
     float volume[kVolumes] = {1, 0.4f, 0.5f, 0.75f, 1, 0.5f};
     float turnSpeed = 0.5f;                   // giro suave; 0,5 es el de siempre
     // V.A.T.S.: 0 apuntando con el arma a las partes, 1 como en el original, con el blanco flotando delante

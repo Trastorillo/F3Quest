@@ -1006,6 +1006,12 @@ void applyOptions(App& app, bool changed) {
     app.compass.color = f3::GameOptions::color(o.hudColor);
     app.compass.opacity = o.hudOpacity;
     app.game.setHud(f3::GameOptions::color(o.hudColor), o.hudOpacity, o.dialogueSubs, o.generalSubs, o.subtitleY());
+    const f3::MenuLook look = o.menuLook();
+    app.game.setMenus(look);
+    app.raceMenu.setMenus(look.sizeFor(0.56f), look.distance);
+    app.loading.setMenus(look);
+    app.coop.setMenus(look);
+    pipboySetMenus(app.pip, look);
     pipboySetColor(app.pip, f3::GameOptions::color(o.pipColor), o.pipColor == 0);
     if (app.pip.large != o.pipFront) app.pip.large = o.pipFront, app.pip.floatingSet = false;
     if (f3::GameWorld* w = app.game.world())
@@ -5110,7 +5116,7 @@ void renderFrame(App& app) {
     float animBefore = app.animTime;
     if (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) {
         const bool centered = app.recenterAt && fs.predictedDisplayTime >= app.recenterAt;
-        if (centered) app.recenterAt = 0, app.eyes.recenter(), app.seatPlace = app.sittingDown;
+        if (centered) app.recenterAt = 0, app.eyes.recenter(), app.seatPlace = app.sittingDown, app.game.recentered(), app.title.recentered(), app.pip.floatingSet = false;
         const float target = app.bodyUp && app.body ? app.body->eyeHeight : 120.0f, was = app.eyes.base();
         app.heightOffset = app.eyes.update(headPos.y, std::min(app.frameDt, 0.1f), app.seated, target);
         if (app.eyes.base() != was)
@@ -5370,6 +5376,7 @@ void renderFrame(App& app) {
                     XrPosef head = views[0].pose;
                     head.position = headPos;
                     Mat4 m;
+                    app.game.textPose(head);
                     poseMatrix(head, m.m);
                     app.coop.drawText((eyeVp * m).m);
                 }

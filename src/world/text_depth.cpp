@@ -111,11 +111,12 @@ void TextDepth::addPoint(const float world[3]) {
 }
 
 float TextDepth::nearest(const TextPanel& p) const {
+    const float* at = origin(p);
     float best = kReach;
     for (const Solid& s : staged_) {
         float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, z = 1e30f;
         for (const float* c : s.c) {
-            const float d[3] = {c[0] - head_[0], c[1] - head_[1], c[2] - head_[2]};
+            const float d[3] = {c[0] - at[0], c[1] - at[1], c[2] - at[2]};
             const float f = dot(d, p.fwd);
             if (f < kInFront) continue;
             const float x = dot(d, p.right) / f, y = dot(d, p.up) / f;
@@ -131,7 +132,7 @@ float TextDepth::nearest(const TextPanel& p) const {
     if (!(k2 > 0)) return best;
     const float k = std::sqrt(k2);
     float from[3];
-    const float h[3] = {head_[0] - toStage_[12], head_[1] - toStage_[13], head_[2] - toStage_[14]};
+    const float h[3] = {at[0] - toStage_[12], at[1] - toStage_[13], at[2] - toStage_[14]};
     for (int c = 0; c < 3; ++c) from[c] = dot(&toStage_[c * 4], h) / k2;
     for (int i = 0; i < 5; ++i) {
         const unsigned n = unsigned(i) * 4 + turn_ % 4;  // 20 puntos: cuatro filas de cinco, salteados
@@ -148,7 +149,7 @@ float TextDepth::nearest(const TextPanel& p) const {
 
 float TextDepth::update(float dt, const std::vector<TextPanel>& shown) {
     if (shown.empty()) {
-        shown_ = false;
+        shown_ = still_ = false;
         return cap_;
     }
     float free = kReach, own = 0;
@@ -156,13 +157,18 @@ float TextDepth::update(float dt, const std::vector<TextPanel>& shown) {
     for (const TextPanel& p : shown) free = std::min(free, nearest(p)), own = std::max(own, p.dist);
     // Más allá de la distancia propia de los carteles no hay nada que mover
     const float want = std::clamp(free * kGap, kNearest, own);
+    // Un menú quieto empieza a la distancia que toca ahora, y de ahí solo se acerca
+    bool still = false;
+    for (const TextPanel& p : shown) still = still || p.still;
+    if (still && !still_) shown_ = false;
+    still_ = still;
     if (!shown_) {
         cap_ = want, farther_ = 0;
     } else if (want <= cap_) {
         cap_ += (want - cap_) * (1 - std::exp(-dt / 0.06f));
         cap_ = std::min(cap_, std::max(kNearest, free * 0.96f));  // ni un fotograma detrás
         farther_ = 0;
-    } else if (want > cap_ * 1.06f || farther_ > 0.6f) {
+    } else if (!still && (want > cap_ * 1.06f || farther_ > 0.6f)) {
         // Se aleja solo si lo que estorbaba lleva un rato sin estar: los gestos al hablar no lo mueven
         if ((farther_ += dt) > 0.6f) cap_ += (want - cap_) * (1 - std::exp(-dt / 0.4f));
         if (want - cap_ < 0.005f) farther_ = 0;
@@ -178,7 +184,7 @@ void TextDepth::modelAt(const TextPanel& p, float dist, float o[16]) const {
         o[c] = p.right[c] * 2 * p.halfW * dist;
         o[4 + c] = p.up[c] * 2 * p.halfH * dist;
         o[8 + c] = -p.fwd[c];
-        o[12 + c] = head_[c] + (p.fwd[c] + p.right[c] * p.x + p.up[c] * p.y) * dist;
+        o[12 + c] = origin(p)[c] + (p.fwd[c] + p.right[c] * p.x + p.up[c] * p.y) * dist;
     }
     o[3] = o[7] = o[11] = 0, o[15] = 1;
 }

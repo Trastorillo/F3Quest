@@ -704,6 +704,12 @@ void pipboySetScreen(PipBoy& pb, const void* owner, const std::vector<float>& me
     glBindVertexArray(0);
 }
 
+void pipboySetMenus(PipBoy& pb, const f3::MenuLook& look) {
+    if (look == pb.look) return;
+    pb.look = look;
+    pb.floatingSet = false;  // se vuelve a colocar
+}
+
 void pipboySetColor(PipBoy& pb, const float rgb[3], bool factory) {
     const std::array<float, 3> c{rgb[0], rgb[1], rgb[2]};
     if (c == pb.color) return;
@@ -767,7 +773,8 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
             // El cuadro mide 1,5 x 1: sx, sy lo llevan al tamaño del panel
             using View = f3::PauseView;
             const bool big = pb.showFront || pb.large;
-            const float away = big ? View::kAway : 0.6f, wide = big ? View::kWide : 0.5f, sx = wide / kAspect;
+            const float near = big ? View::kAway : 0.6f, normal = big ? View::kWide : 0.5f, away = near * pb.look.distance;
+            const float wide = normal * pb.look.sizeFor(normal / 2 / near), sx = wide / kAspect;
             const float sy = pb.showFront ? wide * float(View::kH) / float(View::kW)
                              : pb.showView ? wide * float(f3::PipboyView::kH) / float(f3::PipboyView::kW) : sx;
             float* m = pb.floating;

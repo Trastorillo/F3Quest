@@ -35,7 +35,8 @@ public:
     f3::TextPanel panel() const;
     const float* anchor() const { return anchor_; }  // dónde está puesta, para seguir ahí al cargar
     float yaw() const { return yaw_; }
-    void setDistance(float metres) { dist_ = metres < kDist ? metres : kDist; }
+    void setDistance(float metres) { dist_ = metres; }
+    void recentered() { anchored_ = false; }  // el jugador ha centrado la vista
     // details: lo que enseña Load de cada una, en el mismo orden
     void open(std::vector<std::pair<std::string, std::string>> saves, std::vector<f3::StartMenuView::State::Save> details = {});
     // Para Load: la foto de una partida (se pide desde otro hilo) y borrarla

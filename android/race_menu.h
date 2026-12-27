@@ -50,8 +50,10 @@ public:
     void update(float dt, const XrPosef& head, const RaceMenuInput& in);
     // eyeVp: proyección · vista del ojo en el espacio STAGE
     void draw(const float eyeVp[16]);
+    void setMenus(float size, float distance) { size_ = size, distance_ = distance; }  // menú Ajustes
 
 private:
     struct Impl;
     std::unique_ptr<Impl> d;
+    float size_ = 1, distance_ = 1;
 };

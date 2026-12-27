@@ -122,6 +122,115 @@ int main(int argc, char** argv) {
         GameOptions high;
         check(height.objectTextureSize() == 1024 && height.anisotropy() == 8 && height.save(file) && high.load(file) && high.textures == 1,
               "Textures High: se elige y se guarda");
+        // Los menús que se abren delante (world/menu_place.h)
+        {
+            GameOptions m, r;
+            const TextPanel box = TextPanel::upright(0, 0.9f, 0.9f * 520 / 640, 1.2f, -0.05f), same = m.menuLook().fit(box);
+            check(!m.menuLook().fixed && m.menuLook().usual() && same.halfW == box.halfW && same.halfH == box.halfH && same.dist == box.dist && same.y == box.y,
+                  "menús de fábrica: siguen a la cabeza, con el tamaño y la distancia de siempre");
+            m.menusFixed = true, m.menuSize = 3, m.menuDistance = 2;
+            check(m.save(file) && r.load(file) && r.menuLook() == m.menuLook(), "menús: se guardan quietos, el tamaño y la distancia");
+            bool shape = true, wide = true, bigger = true, still = true;
+            // Conversaciones y mensajes, el menú de pausa, el Pip-Boy grande y los subtítulos
+            for (const TextPanel& p : {box, TextPanel::upright(0, 2.4f, 1.8f, 2.5f, 0), TextPanel::upright(0, 0.97f, 0.73f, 1.0f, -0.1f), TextPanel::upright(0, 1.1f, 0.2f, 1.5f, -0.84f)})
+                for (int d = 0; d < 3; ++d)
+                    for (int z = 0; z < 4; ++z) {
+                        GameOptions g;
+                        g.menuDistance = d, g.menuSize = z;
+                        const TextPanel q = g.menuLook().fit(p);
+                        shape = shape && std::fabs(q.halfW / q.halfH - p.halfW / p.halfH) < 0.001f;
+                        wide = wide && std::max(q.halfW, q.halfH) <= MenuLook::kWidest + 0.001f;
+                        still = still && q.x == p.x && q.y == p.y && std::fabs(q.dist - p.dist * g.menuLook().distance) < 0.001f;
+                        if (z) {
+                            GameOptions less = g;
+                            less.menuSize = z - 1;
+                            bigger = bigger && q.halfW > less.menuLook().fit(p).halfW * 1.02f;
+                        }
+                    }
+            check(shape && still, "menús: a otra distancia, hacia el mismo sitio y sin deformarse");
+            check(wide, "menús: ninguno se sale de la vista");
+            check(bigger, "menús: cada tamaño se ve más grande que el anterior");
+            bool clear = true;
+            for (int d = 0; d < 3; ++d)
+                for (int z = 0; z < 4; ++z) {
+                    GameOptions g;
+                    g.menuDistance = d, g.menuSize = z;
+                    const MenuLook k = g.menuLook();
+                    if (k.usual()) continue;
+                    const TextPanel menu = k.fit(box);
+                    TextPanel note = k.fit(TextPanel::upright(0, 0.9f, 0.9f * 176 / 640, 1.5f, 0.42f)), sub = k.fit(TextPanel::upright(0, 1.1f, 1.1f * 144 / 768, 1.5f, -0.84f));
+                    clearOfMenu(menu, note), clearOfMenu(menu, sub);
+                    clear = clear && note.y - note.halfH > menu.y + menu.halfH && sub.y + sub.halfH < menu.y - menu.halfH && note.y < 0.9f && sub.y > -0.9f;
+                }
+            check(clear, "menús: el aviso y el subtítulo no quedan debajo del menú");
+
+            // Mirando a los lados y moviendo la cabeza, a 72 por segundo
+            const float dt = 1 / 72.0f;
+            MenuLook quiet, follow;
+            quiet.fixed = true;
+            auto look = [&](MenuAnchor& a, const MenuLook& l, float yaw, float x, float seconds, bool menu) {
+                const float head[3] = {x, 1.7f, 0};
+                float moved = 0;
+                for (float t = 0; t < seconds; t += dt) {
+                    const float y = a.yaw(), px = a.pos()[0];
+                    a.update(dt, yaw, head, menu, l);
+                    if (t > 0) moved += std::fabs(a.yaw() - y) + std::fabs(a.pos()[0] - px);
+                }
+                return moved;
+            };
+            MenuAnchor a;
+            look(a, quiet, 0.2f, 0, 0.1f, true);
+            check(look(a, quiet, 1.0f, 0.3f, 10, true) + look(a, quiet, -0.7f, -0.3f, 10, true) == 0 && a.yaw() == 0.2f, "quieto: el menú no se mueve al mirar a los lados ni al inclinarse");
+            a.reset();
+            look(a, quiet, 0.5f, 0.1f, 0.1f, true);
+            check(a.yaw() == 0.2f, "quieto: el menú siguiente de una conversación sale en el mismo sitio");
+            a.reset();
+            look(a, quiet, 1.2f, 0, 0.1f, true);
+            check(a.yaw() == 1.2f, "quieto: un menú nuevo se abre delante de donde se mira");
+            look(a, quiet, -2.0f, 0, 1.0f, true);
+            const bool waits = a.yaw() == 1.2f;
+            look(a, quiet, -2.0f, 0, 1.0f, true);
+            check(waits && a.yaw() == -2.0f, "quieto: al darle la espalda un rato, vuelve a ponerse delante");
+            look(a, quiet, -2.0f, 1.5f, 2.0f, true);
+            check(std::fabs(a.pos()[0] - 1.5f) < 0.001f, "quieto: al irse lejos, vuelve a ponerse delante");
+            a.recentered();
+            look(a, quiet, 0.1f, 0, 0.1f, true);
+            check(a.yaw() == 0.1f && a.pos()[0] == 0, "quieto: al centrar la vista, vuelve a ponerse delante");
+            check(look(a, quiet, 0.4f, 0.1f, 5, false) == 0, "quieto: los subtítulos no siguen los movimientos pequeños");
+            look(a, quiet, 1.4f, 0.6f, 5, false);
+            check(std::fabs(a.yaw() - 1.4f) < 0.06f && std::fabs(a.pos()[0] - 0.6f) < 0.04f, "quieto: los subtítulos no se quedan atrás al girarse o andar");
+            MenuAnchor b;
+            look(b, follow, 0, 0, 0.1f, true);
+            look(b, follow, 1.0f, 0, 3, true);
+            TextPanel p = box;
+            b.pin(p, true);
+            check(std::fabs(b.yaw() - 1.0f) < 0.06f && !p.own, "siguiendo a la cabeza: como antes");
+
+            // El cartel en su sitio: la cabeza se mueve y él no; con el menú puesto, solo se acerca
+            const float unit[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            TextDepth depth;
+            const float h0[3] = {0, 1.7f, 0}, h1[3] = {0.2f, 1.6f, -0.1f};
+            float m0[16], m1[16];
+            MenuAnchor c;
+            c.update(dt, 0, h0, true, quiet);
+            TextPanel pin = box, loose = box;
+            c.pin(pin, true);
+            depth.view(h0, unit), depth.update(dt, {pin}), depth.model(pin, m0);
+            depth.view(h1, unit), depth.update(dt, {pin}), depth.model(pin, m1);
+            bool stays = true;
+            for (int i = 0; i < 16; ++i) stays = stays && m0[i] == m1[i];
+            depth.model(loose, m1);
+            check(stays && m1[12] != m0[12], "quieto: el cartel no va con la cabeza");
+            float wall = 0.6f;
+            depth.ray = [&](const float*, const float*, float) { return wall; };
+            for (int i = 0; i < 72; ++i) depth.update(dt, {pin});
+            const float near = depth.distance();
+            wall = -1;
+            for (int i = 0; i < 72 * 5; ++i) depth.update(dt, {pin});
+            const float after = depth.distance();
+            for (int i = 0; i < 72 * 5; ++i) depth.update(dt, {box});
+            check(near < 0.65f && std::fabs(after - near) < 0.01f && depth.distance() > 1.1f, "quieto: si algo se pone delante se acerca, y no va y viene");
+        }
         int rows = 0;
         for (int p = 0; p < int(OptionsPage::kCount); ++p)
             for (size_t r = 0; r < optionRows(o, OptionsPage(p)).size(); ++r, ++rows) {

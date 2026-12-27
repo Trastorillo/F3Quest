@@ -428,13 +428,15 @@ void TitleMenuVr::initGl() {
 }
 
 f3::TextPanel TitleMenuVr::panel() const {
-    return f3::TextPanel::upright(yaw_, kWidth, kWidth * float(kH) / float(kW), kDist, 0);
+    const f3::TextPanel p = f3::TextPanel::upright(yaw_, kWidth, kWidth * float(kH) / float(kW), kDist, 0);
+    return options_ ? options_->menuLook().fit(p) : p;
 }
 
 void TitleMenuVr::draw(const float eyeVp[16]) {
     if (!open_ || !gl_ || !anchored_ || !shown_) return;
     // Pantalla de 2,4 m de ancho a 2,5 m, a la altura de los ojos; más cerca, más pequeña
-    const float dist = inGame_ ? dist_ : kDist, width = kWidth * dist / kDist, height = width * float(kH) / float(kW);
+    const f3::TextPanel at = panel();  // con el tamaño y la distancia de los ajustes
+    const float dist = inGame_ ? std::min(dist_, at.dist) : at.dist, width = 2 * at.halfW * dist, height = width * float(kH) / float(kW);
     const float fx = -std::sin(yaw_), fz = -std::cos(yaw_), rx = -fz, rz = fx;
     const float c[3] = {anchor_[0] + fx * dist, anchor_[1], anchor_[2] + fz * dist};
     const float model[16] = {rx * width, 0, rz * width, 0, 0, height, 0, 0, -fx, 0, -fz, 0, c[0], c[1], c[2], 1};

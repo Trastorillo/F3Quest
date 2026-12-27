@@ -466,7 +466,7 @@ void RaceMenuVr::draw(const float eyeVp[16]) {
     const XrVector3f& hp = s.anchorHead.position;
     // Panel: 0,75 m de ancho, 1,1 m delante, un poco a la izquierda
     {
-        float w = 0.62f, h = w * kH / kW, dist = 1.1f, side = -0.30f;
+        float w = 0.62f * size_, h = w * kH / kW, dist = 1.1f * distance_, side = -0.30f * size_;
         float c[3] = {hp.x + f[0] * dist + r[0] * side, hp.y - 0.05f, hp.z + f[2] * dist + r[2] * side};
         float m[16] = {r[0] * w, 0, r[2] * w, 0, 0, h, 0, 0, -f[0], 0, -f[2], 0, c[0], c[1], c[2], 1};
         float mvp[16];
@@ -475,14 +475,15 @@ void RaceMenuVr::draw(const float eyeVp[16]) {
     }
     if (s.gpu.empty()) return;
     // Cabeza: a la derecha del panel, mirando al jugador y girando ±40°
-    float k = kUnit * kPreviewScale;
+    float k = kUnit * kPreviewScale * size_;
     float yaw = 0.7f * std::sin(s.spin * 0.6f);
     float cy = std::cos(yaw), sy = std::sin(yaw);
     // Actor (X derecha del actor, Y adelante, Z arriba) -> STAGE: su adelante hacia el jugador (-f), su derecha a
     // nuestra izquierda (-r), arriba igual; antes, el giro alrededor de Z
     float ax[3] = {-r[0] * cy - f[0] * sy, 0, -r[2] * cy - f[2] * sy};   // X del actor girado
+    const float away = 0.9f * distance_, aside = 0.33f * size_;
     float ay[3] = {r[0] * sy - f[0] * cy, 0, r[2] * sy - f[2] * cy};     // Y del actor girado
-    float c[3] = {hp.x + f[0] * 0.9f + r[0] * 0.33f, hp.y - 0.02f, hp.z + f[2] * 0.9f + r[2] * 0.33f};
+    float c[3] = {hp.x + f[0] * away + r[0] * aside, hp.y - 0.02f, hp.z + f[2] * away + r[2] * aside};
     float m[16] = {ax[0] * k, 0, ax[2] * k, 0, ay[0] * k, 0, ay[2] * k, 0, 0, k, 0, 0, 0, 0, 0, 1};
     for (int i = 0; i < 3; ++i) m[12 + i] = c[i] - (m[i] * s.center[0] + m[4 + i] * s.center[1] + m[8 + i] * s.center[2]);
     float mvp[16];

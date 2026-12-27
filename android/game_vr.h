@@ -21,6 +21,7 @@ class EsmFile;
 class GameWorld;
 class Worldspace;
 class TextDepth;
+struct MenuLook;
 struct TextPanel;
 }
 
@@ -93,6 +94,9 @@ public:
     void draw(const float eyeVp[16]);
 
     // Menú Ajustes: color (sRGB, 0-255) y opacidad de los avisos, y qué subtítulos se ven
+    void setMenus(const f3::MenuLook& look);  // si siguen a la cabeza, su tamaño y su distancia (menú Ajustes)
+    void recentered();  // el jugador ha centrado la vista: lo que haya delante, otra vez delante
+    bool textPose(XrPosef& pose) const;  // con los menús quietos, desde dónde se ponen los demás textos. false: desde la cabeza
     void setHud(const float rgb[3], float opacity, bool dialogueSubs, bool generalSubs, float subtitleY);
 
     bool menuOpen() const;       // hay que elegir: el gatillo y A no abren puertas

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "net/follow.h"
+#include "world/menu_place.h"
 #include "net/link.h"
 #include "vr_text.h"
 #include "world/player_body.h"
@@ -52,11 +53,13 @@ public:
 
     // Cartel, delante de la vista. eyeHead: proyección · vista del ojo · cabeza (en STAGE), en columnas
     void drawText(const float eyeHead[16]);
+    void setMenus(const f3::MenuLook& look) { look_ = look; }  // el tamaño y la distancia del menú Ajustes
 
 private:
     f3net::Link link_;
     bool on_ = false, seen_ = false, met_ = false;
     f3net::Follow follow_;
+    f3::MenuLook look_;
     f3net::Follow::Do do_ = f3net::Follow::Do::kNothing;
     f3net::Pose heard_;
     std::string address_, failed_;

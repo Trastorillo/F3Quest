@@ -232,8 +232,9 @@ void LoadScreenVr::compose(double t) {
 
 void LoadScreenVr::draw(const float eyeVp[16]) const {
     if (!open_ || !visible_ || !anchored_) return;
-    const float height = kWidth * float(kH) / float(kW), fx = -std::sin(yaw_), fz = -std::cos(yaw_);
-    const float model[16] = {-fz * kWidth, 0, fx * kWidth, 0, 0, height, 0, 0, -fx, 0, -fz, 0, anchor_[0] + fx * kDist, anchor_[1], anchor_[2] + fz * kDist, 1};
+    const float dist = kDist * look_.distance, width = kWidth * look_.sizeFor(kWidth / 2 / kDist);
+    const float height = width * float(kH) / float(kW), fx = -std::sin(yaw_), fz = -std::cos(yaw_);
+    const float model[16] = {-fz * width, 0, fx * width, 0, 0, height, 0, 0, -fx, 0, -fz, 0, anchor_[0] + fx * dist, anchor_[1], anchor_[2] + fz * dist, 1};
     float mvp[16];
     for (int c = 0; c < 4; ++c)
         for (int r = 0; r < 4; ++r) {

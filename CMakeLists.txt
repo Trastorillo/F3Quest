@@ -90,6 +90,7 @@ add_library(f3data STATIC
     src/world/pause_view.cpp
     src/world/compass.cpp
     src/world/text_depth.cpp
+    src/world/menu_place.cpp
     src/world/text_canvas.cpp
     src/world/hooks.cpp
     src/world/weapon.cpp

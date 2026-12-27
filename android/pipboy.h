@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "world/menu_place.h"
+
 namespace f3 { class CharacterSystem; class GameData; class PauseView; class PipboyView; }
 
 struct PipInfo {
@@ -67,6 +69,7 @@ struct PipBoy {
     bool headValid = false;
     float floating[16];
     bool floatingSet = false;
+    f3::MenuLook look;  // menú Ajustes: tamaño y distancia
     // OpenXR
     XrAction poseAction = XR_NULL_HANDLE, backAction = XR_NULL_HANDLE, tabAction = XR_NULL_HANDLE,
              // backAction es B (vuelve o cierra); moreAction, Y: abre el Pip-Boy o, con un menú delante, qué más se
@@ -114,6 +117,7 @@ void pipboySetHead(PipBoy& pb, const float headStage[16]);
 void pipboyDraw(const PipBoy& pb, const float viewProj[16]);
 
 // Lee la colocación guardada (si no hay, se queda la de defaultOffset)
+void pipboySetMenus(PipBoy& pb, const f3::MenuLook& look);
 void pipboySetColor(PipBoy& pb, const float rgb[3], bool factory);
 // Los botones que estén pulsados no cuentan hasta soltarlos (al cerrar algo que estaba delante)
 void pipboyIgnoreHeld(PipBoy& pb);

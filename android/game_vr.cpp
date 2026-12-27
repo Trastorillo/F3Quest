@@ -21,6 +21,7 @@
 #include "world/game_world.h"
 #include "world/help_signal.h"
 #include "world/menu_buttons.h"
+#include "world/menu_place.h"
 #include "world/quest.h"
 #include "world/text_depth.h"
 
@@ -56,12 +57,6 @@ float headYaw(const XrQuaternionf& q) {
     float fx = -2 * (q.x * q.z + q.w * q.y);
     float fz = -(1 - 2 * (q.x * q.x + q.y * q.y));
     return std::atan2(-fx, -fz);
-}
-
-float wrapAngle(float a) {
-    while (a > 3.14159265f) a -= 6.2831853f;
-    while (a < -3.14159265f) a += 6.2831853f;
-    return a;
 }
 
 }  // namespace
@@ -204,7 +199,7 @@ struct GameVr::Impl : public f3::GameView {
         nameDone = std::move(done);
         keyRow = keyCol = 0;
         buttons.select = true;
-        anchorSet = false;
+        anchor.reset();
         menuDirty = true;
         return true;
     }
@@ -274,9 +269,8 @@ struct GameVr::Impl : public f3::GameView {
     }
     bool subDirty = false, menuDirty = false, noteDirty = false;
     f3::MenuButtons buttons;
-    float anchorYaw = 0;
-    bool anchorSet = false;
-    bool turning = false;
+    f3::MenuAnchor anchor;
+    f3::MenuLook look;
     uint32_t aim = 0;
     std::string aimText;
     vrtext::Canvas subCanvas, menuCanvas, noteCanvas, aimCanvas, sneakCanvas;
@@ -427,7 +421,7 @@ struct GameVr::Impl : public f3::GameView {
         box = {};
         buttons.select = true;  // hay que soltar el botón antes de elegir (no vale el que abrió el menú)
         menuDirty = true;
-        anchorSet = false;     // el menú aparece delante de donde se mire
+        anchor.reset();        // el menú aparece delante de donde se mire
     }
     void playSound(uint32_t soun, const float* pos) override { f3a::sound(soun, pos); }
     void log(const std::string& s) override {
@@ -485,8 +479,12 @@ struct GameVr::Impl : public f3::GameView {
     };
     std::vector<Shown> shown;
     // De width × height metros, a dist metros delante del ancla y dy por encima de los ojos
-    void show(const vrtext::Panel& panel, float width, float height, float dist, float dy) {
-        shown.push_back({&panel, f3::TextPanel::upright(anchorYaw, width, height, dist, dy), {}});
+    // place: con el tamaño y la distancia del menú Ajustes y, si van quietos, en su sitio
+    void show(const vrtext::Panel& panel, float width, float height, float dist, float dy, bool place = true, bool menu = false) {
+        shown.push_back({&panel, f3::TextPanel::upright(anchor.yaw(), width, height, dist, dy), {}});
+        if (!place) return;
+        shown.back().at = look.fit(shown.back().at);
+        anchor.pin(shown.back().at, menu);
     }
 };
 
@@ -694,6 +692,17 @@ void GameVr::setAim(uint32_t ref, bool grab, const std::string& own) {
     s.aimPanel.upload(s.aimCanvas);
 }
 
+void GameVr::setMenus(const f3::MenuLook& look) { d->look = look; }
+void GameVr::recentered() { d->anchor.recentered(); }
+
+bool GameVr::textPose(XrPosef& pose) const {
+    if (!d->look.fixed || !d->anchor.placed()) return false;
+    const float half = d->anchor.yaw() / 2, *at = d->anchor.pos();
+    pose.orientation = {0, std::sin(half), 0, std::cos(half)};
+    pose.position = {at[0], at[1], at[2]};
+    return true;
+}
+
 void GameVr::setHud(const float rgb[3], float opacity, bool dialogueSubs, bool generalSubs, float subtitleY) {
     Impl& s = *d;
     s.dialogueSubs = dialogueSubs, s.generalSubs = generalSubs;
@@ -843,7 +852,7 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
             if (screen) s.termAt[w.menu().id] = s.box.selected;
             w.pressButton(s.box.selected);
             if (screen && w.menuOpen() && w.menu().kind == f3::MessageBox::kTerminal) {
-                s.anchorSet = true;
+                s.anchor.keep();
                 if (const auto at = s.termAt.find(w.menu().id); at != s.termAt.end()) s.box.selected = std::min(at->second, int(w.menu().buttons.size()) - 1);
             } else {
                 s.termAt.clear();
@@ -867,18 +876,8 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
         s.noteLeft -= dt;
         if (s.noteLeft <= 0) s.nextNote();
     }
-    // Los paneles siguen a la cabeza con calma: solo giran si se mira a más de 35° de ellos
-    float hy = headYaw(head.orientation);
-    if (!s.anchorSet) {
-        s.anchorYaw = hy;
-        s.anchorSet = true;
-    }
-    float diff = wrapAngle(hy - s.anchorYaw);
-    if (std::fabs(diff) > 0.6f) s.turning = true;
-    if (s.turning) {
-        s.anchorYaw = wrapAngle(s.anchorYaw + diff * std::min(1.0f, dt * 4.0f));
-        if (std::fabs(diff) < 0.05f) s.turning = false;
-    }
+    const float at[3] = {head.position.x, head.position.y, head.position.z};
+    s.anchor.update(dt, headYaw(head.orientation), at, s.naming || (w.menuOpen() && !w.menu().buttons.empty()), s.look);
     if (s.gl) {
         if (s.subDirty) { s.drawSub(); s.subPanel.upload(s.subCanvas); s.subDirty = false; }
         if (s.menuDirty) { s.drawMenu(); s.menuPanel.upload(s.menuCanvas); s.menuDirty = false; }
@@ -892,9 +891,9 @@ void GameVr::placeText(f3::TextDepth& depth, float dt, float pitch, std::vector<
     if (s.gl && s.world) {
         const bool menu = s.world->menuOpen();
         if (s.subLeft > 0) s.show(s.subPanel, 1.1f, 1.1f * kSubH / kSubW, 1.5f, s.subtitleY);
-        if (s.sneakShown >= 0 && !menu) s.show(s.sneakPanel, 0.32f, 0.32f * kSneakH / kSneakW, 1.4f, -0.13f);
+        if (s.sneakShown >= 0 && !menu) s.show(s.sneakPanel, 0.32f, 0.32f * kSneakH / kSneakW, 1.4f, -0.13f, false);
         if (!s.aimText.empty() && !menu) {
-            s.show(s.aimPanel, 0.8f, 0.8f * kAimH / kAimW, 1.4f, -0.2f);
+            s.show(s.aimPanel, 0.8f, 0.8f * kAimH / kAimW, 1.4f, -0.2f, false);
             // El nombre de un personaje, encima de él (y por debajo de los avisos, si hay)
             const bool over = depth.above(s.aim, dt, pitch, s.noteLeft > 0 ? 0.17f : 10.0f, s.shown.back().at);
             float at[3];
@@ -903,9 +902,14 @@ void GameVr::placeText(f3::TextDepth& depth, float dt, float pitch, std::vector<
         if (s.naming || (menu && !s.world->menu().buttons.empty())) {
             // El teclado del nombre solo usa la parte alta del lienzo: se baja para que quede centrado
             const float dy = s.naming ? -0.05f - 0.45f * float(menubox::kH - kMenuH) / kMenuW : -0.05f;
-            s.show(s.menuPanel, 0.9f, 0.9f * menubox::kH / kMenuW, 1.2f, dy);
+            s.show(s.menuPanel, 0.9f, 0.9f * menubox::kH / kMenuW, 1.2f, dy, true, true);
         }
         if (s.noteLeft > 0) s.show(s.notePanel, 0.9f, 0.9f * kNoteH / kNoteW, 1.5f, 0.42f);
+        if (!s.look.usual())
+            for (const auto& m : s.shown)
+                if (m.panel == &s.menuPanel)
+                    for (auto& p : s.shown)
+                        if (p.panel == &s.notePanel || p.panel == &s.subPanel) f3::clearOfMenu(m.at, p.at);
     }
     for (const auto& p : s.shown) all.push_back(p.at);
     depth.update(dt, all);

@@ -125,6 +125,13 @@ conversación retiene el guardado, sale un aviso. Se comprueba con `f3info guard
 Se aplica en la partida sin reiniciar. Se guarda como `alturaSubtitulos` y se recupera con los demás ajustes.
 Los controles de visibilidad de los dos tipos de subtítulos siguen siendo independientes.
 
+`Menu Position`, `Menu Size` y `Menu Distance` (2.1.4, `src/world/menu_place.h`) son para los menús que se abren delante: conversaciones,
+mensajes, terminales, pausa, título, pantallas de carga, editor de cara y Pip-Boy en grande, además de los subtítulos y avisos. De fábrica
+(`Follow Head`, `Normal`, `Medium`) todo queda como antes. Con `Fixed`, un menú se queda donde se abrió; solo vuelve a ponerse delante
+al centrar la vista, o si se le da la espalda o se va uno a más de un metro durante segundo y medio. La brújula, el nombre de lo que se
+mira y el indicador de sigilo siguen yendo con la vista, y la pantalla de V.A.T.S. tiene sus propios ajustes. Se comprueba con
+`f3info ajustes <carpeta>`.
+
 En `Settings > Display > Mode (restart)` se elige el perfil. Cierra y vuelve a abrir el juego para aplicarlo.
 La aplicación elige el tipo de renderizado antes de compilar los shaders.
 

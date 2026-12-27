@@ -127,13 +127,14 @@ void RemotePlayer::drawText(const float eyeHead[16]) {
         panel_.upload(canvas_);
     }
     // Cuadro de 1 × 1 -> delante de la cabeza y un poco por debajo de la vista
-    const float w = kWidth, h = kWidth * kH / kW;
+    const float dist = kDist * look_.distance, down = kDown * look_.distance;
+    const float w = kWidth * look_.sizeFor(kWidth / 2 / kDist), h = w * kH / kW;
     float mvp[16];
     for (int r = 0; r < 4; ++r) {
         mvp[r] = eyeHead[r] * w;
         mvp[4 + r] = eyeHead[4 + r] * h;
         mvp[8 + r] = eyeHead[8 + r];
-        mvp[12 + r] = eyeHead[4 + r] * -kDown + eyeHead[8 + r] * -kDist + eyeHead[12 + r];
+        mvp[12 + r] = eyeHead[4 + r] * -down + eyeHead[8 + r] * -dist + eyeHead[12 + r];
     }
     panel_.draw(mvp);
 }

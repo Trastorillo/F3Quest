@@ -20,6 +20,9 @@ struct TextPanel {
     float right[3] = {1, 0, 0}, up[3] = {0, 1, 0}, fwd[3] = {0, 0, -1};
     float x = 0, y = 0, halfW = 0, halfH = 0;
     float dist = 1.5f;  // la suya, si no hay nada cerca
+    // Con sitio propio (menu_place.h): from hace de cabeza, y el cartel no se mueve con ella. still: tampoco se aleja
+    bool own = false, still = false;
+    float from[3] = {0, 0, 0};
     // De pie, girado yaw alrededor de Y (adelante = (-sin, 0, -cos)), de width x height metros a dist, dy por encima
     static TextPanel upright(float yaw, float width, float height, float dist, float dy);
 };
@@ -28,7 +31,7 @@ class TextDepth {
 public:
     static constexpr float kNearest = 0.24f;  // de aquí no pasa. Meta aconseja 0,5 m: más cerca solo si el personaje lo está
     static constexpr float kGap = 0.92f;      // parte de la distancia al obstáculo a la que se queda
-    static constexpr float kReach = 3.0f;     // lo que esté más lejos no estorba a ningún cartel
+    static constexpr float kReach = 4.0f;     // lo que esté más lejos no estorba a ningún cartel
 
     // Empieza un fotograma: se vacía. eye: por dónde anda el jugador en el mundo (los de lejos no se miran)
     void begin(const float eye[3]);
@@ -67,7 +70,8 @@ private:
     std::map<uint32_t, Top> tops_;
     float eye_[3] = {0, 0, 0}, head_[3] = {0, 0, 0}, toStage_[16] = {};
     float cap_ = kReach, farther_ = 0;
-    bool shown_ = false;
+    bool shown_ = false, still_ = false;
+    const float* origin(const TextPanel& p) const { return p.own ? p.from : head_; }
     unsigned turn_ = 0;  // qué rayos tocan en este fotograma
     uint32_t named_ = 0;
     float anchor_[3] = {0, 0, 0};  // en el mundo: así no se arrastra cuando el jugador gira o anda

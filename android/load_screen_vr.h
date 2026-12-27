@@ -12,6 +12,7 @@
 
 #include "title_gl.h"
 #include "world/load_screens.h"
+#include "world/menu_place.h"
 
 class LoadScreenVr {
 public:
@@ -42,6 +43,7 @@ public:
     // Cada fotograma, fuera del dibujo de los ojos
     void update(const XrPosef& head);
     void draw(const float eyeVp[16]) const;
+    void setMenus(const f3::MenuLook& look) { look_ = look; }  // el tamaño y la distancia del menú Ajustes
 
     // Para el registro y las pruebas
     const TitleGl& gl() const { return screen_; }
@@ -98,4 +100,5 @@ private:
     TitleGl screen_;
     bool anchored_ = false;
     float anchor_[3] = {0, 0, 0}, yaw_ = 0;
+    f3::MenuLook look_;
 };
