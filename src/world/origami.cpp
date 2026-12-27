@@ -48,10 +48,13 @@ const std::vector<OrigamiSpot>& museumSpots() {
         std::vector<OrigamiSpot> v;
         for (int i = 0; i < kMuseumStands; ++i) {
             const MuseumStand s = museumStand(i);
-            OrigamiSpot at{kMuseumName, names[i], s.x, s.y, kMuseumStand, s.yaw, 55};
+            OrigamiSpot at{kMuseumName, names[i], s.x, s.y, kMuseumStand, s.yaw, 60};
+            // Las que son casi planas, más grandes: que se distingan desde el pasillo. La peana mide 118 cm
+            if (auto it = figures().find(names[i]); it != figures().end()) at.cm = std::clamp(44 / std::max(it->second.top, 0.1f), 60.0f, 100.0f);
+            if (std::string(names[i]) == "grim_reaper") at.yaw += 210;  // en el fichero está de espaldas
             if (std::string(names[i]) == "fox_bride") {  // los novios, juntos
                 const float a = s.yaw * 3.14159265f / 180, x = std::cos(a) * 17, y = -std::sin(a) * 17;
-                at.cm = 42, at.x -= x, at.y -= y;
+                at.cm = 48, at.x -= x, at.y -= y;
                 v.push_back(at);
                 at.figure = "fox_groom", at.x += 2 * x, at.y += 2 * y;
             }
@@ -59,7 +62,7 @@ const std::vector<OrigamiSpot>& museumSpots() {
         }
         constexpr float far = (kMuseumRows - 1) * kMuseumTile;
         v.push_back({kMuseumName, "cuckoo_clock", 0, far + 100, 130, 180, 70, true});
-        v.push_back({kMuseumName, "whale", 0, far / 2, kWhaleHangs, 0, kWhaleLong / kUnitsPerCm});
+        v.push_back({kMuseumName, "whale", 0, far / 2, kWhaleHangs, 90, kWhaleLong / kUnitsPerCm});
         return v;
     }();
     return k;
@@ -181,12 +184,13 @@ void placeOrigami(CellScene& scene, const OrigamiSpot& spot) {
         scene.models.push_back(f.model);
         if (hung) {  // de dos hilos, del color del papel
             NifShape& s = scene.models.back().shapes[0];
-            for (float x : {-0.22f, 0.20f})
+            const float back[2][3] = {{-0.22f, -0.075f, 0.18f}, {0.20f, 0.094f, 0.31f}};  // dónde se atan: un poco por dentro del lomo
+            for (const float* at : back)
                 for (int turn = 0; turn < 2; ++turn) {
                     const uint16_t first = uint16_t(s.positions.size() / 3);
                     for (int k = 0; k < 4; ++k) {
                         const float w = k % 2 ? 0.0022f : -0.0022f;
-                        const float p[3] = {turn ? x : x + w, turn ? w : 0, k < 2 ? 0.2f : (kGalleryTop - kWhaleHangs) / kWhaleLong};
+                        const float p[3] = {turn ? at[0] : at[0] + w, turn ? at[1] + w : at[1], k < 2 ? at[2] : (kGalleryTop - kWhaleHangs) / kWhaleLong};
                         s.positions.insert(s.positions.end(), p, p + 3);
                         const float n[3] = {0, 0, 1}, uv[2] = {s.uvs[0], s.uvs[1]};
                         s.normals.insert(s.normals.end(), n, n + 3), s.uvs.insert(s.uvs.end(), uv, uv + 2);
