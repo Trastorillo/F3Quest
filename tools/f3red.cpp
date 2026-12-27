@@ -730,6 +730,7 @@ bool loadBody(const std::string& dir, EsmFile& esm, GameData& gd, PlayerBody& bo
         const Record *npc = esm.byEditorId(who[0]), *gun = esm.byEditorId(who[1]);
         f3net::Look l, got;
         if (!npc || !gun || !readNpcLook(esm, *npc, a)) return std::fprintf(stderr, "no está %s o %s\n", who[0].c_str(), who[1].c_str()), false;
+        addRaceTone(esm, a);
         l.race = a.race, l.hair = a.hair, l.eyes = a.eyes, l.female = a.female, l.hasHairColor = a.hasHairColor, l.hasFace = a.hasFace, l.headParts = a.headParts, l.weapon = gun->formId;
         std::copy(a.hairColor, a.hairColor + 3, l.hairColor);
         l.face.assign(a.face.gs, a.face.gs + kFaceGS), l.face.insert(l.face.end(), a.face.ga, a.face.ga + kFaceGA), l.face.insert(l.face.end(), a.face.ts, a.face.ts + kFaceTS);

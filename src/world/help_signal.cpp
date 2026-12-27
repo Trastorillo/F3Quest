@@ -543,6 +543,7 @@ ActorLook lookOf(const f3net::Look& l) {
     a.headParts = l.headParts;
     std::copy(l.hairColor, l.hairColor + 3, a.hairColor);
     a.hasFace = l.hasFace && l.face.size() == f3net::kFaceNumbers;
+    a.withRace = true;  // la cara de un jugador ya lleva la raza
     if (a.hasFace) {
         std::copy_n(l.face.data(), kFaceGS, a.face.gs);
         std::copy_n(l.face.data() + kFaceGS, kFaceGA, a.face.ga);

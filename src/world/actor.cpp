@@ -253,22 +253,14 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
             info.headParts = l.headParts;
             info.hasHairColor = l.hasHairColor;
             std::memcpy(info.hairColor, l.hairColor, sizeof(info.hairColor));
-            info.hasFace = l.hasFace;
-            info.face = l.face;
             info.faceChanged = !hasEsm || !esmLook.hasFace || std::memcmp(l.face.ts, esmLook.face.ts, sizeof(l.face.ts)) != 0;
             info.raceChanged = !hasEsm || l.race != esmLook.race;
-        } else if (hasEsm) {
-            info.hasFace = esmLook.hasFace;
-            info.face = esmLook.face;
-        }
-        if (info.hasFace && !info.faceChanged) {
-            // El color de cara del NPC_ (FGTS) va sobre el de su raza: el juego suma los dos (medido contra sus facemods, error
-            // de 32 niveles sin la raza y de 2 con ella). Sin esto, el cuerpo, las manos y las caras sin facemod de los negros
-            // salían blancos. Las caras del editor ya parten de la raza
-            RaceInfo ri;
-            if (readRace(esm_, info.race, ri))
-                for (int k = 0; k < kFaceTS; ++k) info.face.ts[k] += ri.face[info.female ? 1 : 0].ts[k];
-        }
+        } else if (hasEsm) l = esmLook;
+        // El color de cara del NPC_ (FGTS) va sobre el de su raza: el juego suma los dos (medido contra sus facemods y bodymods).
+        // Sin esto, el cuerpo, las manos y las caras sin facemod de los negros salían blancos
+        if (l.hasFace) addRaceTone(esm_, l);
+        info.hasFace = l.hasFace;
+        info.face = l.face;
         if (!info.hasFace) {
             // Sin FaceGen propio: la cara media de la raza
             RaceInfo ri;

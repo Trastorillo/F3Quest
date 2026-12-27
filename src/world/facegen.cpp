@@ -187,6 +187,14 @@ bool readRace(const EsmFile& esm, uint32_t race, RaceInfo& out) {
     return true;
 }
 
+void addRaceTone(const EsmFile& esm, ActorLook& look) {
+    if (look.withRace) return;
+    look.withRace = true;
+    RaceInfo ri;
+    if (readRace(esm, look.race, ri))
+        for (int k = 0; k < kFaceTS; ++k) look.face.ts[k] += ri.face[look.female ? 1 : 0].ts[k];
+}
+
 std::vector<uint32_t> playableRaces(const EsmFile& esm) {
     std::vector<uint32_t> out;
     for (const Record& r : esm.records()) {
@@ -285,7 +293,7 @@ bool Egt::load(const uint8_t* data, size_t size) {
 void Egt::sum(const float* ts, std::vector<float>& rgb, bool flipRows) const {
     size_t plane = size_t(w) * size_t(h);
     rgb.assign(plane * 3, 0.0f);
-    for (int m = 0; m < nSym && m < kFaceTS; ++m) {
+    for (int m = 0; m < nSym && m < kFaceTSUsed; ++m) {
         float k = ts[m] * scale[size_t(m)];
         if (k == 0) continue;
         for (int c = 0; c < 3; ++c) {
@@ -718,7 +726,7 @@ bool FaceState::playerLook(ActorLook& out) const {
 void FaceState::setPlayerLook(const ActorLook& look) {
     std::lock_guard<std::mutex> lk(mu_);
     player_ = look;
-    player_.hasFace = true;
+    player_.hasFace = player_.withRace = true;
     hasPlayer_ = true;
     playerRev_ = ++rev_;
 }
@@ -731,6 +739,7 @@ void FaceState::ensurePlayer(const EsmFile& esm) {
     const Record* p = esm.byFormId(kFacePlayerNpc);
     ActorLook l;
     if (!p || !readNpcLook(esm, *p, l)) return;
+    addRaceTone(esm, l);  // el jugador, siempre con la raza dentro: lo que dan el editor y las partidas guardadas
     std::lock_guard<std::mutex> lk(mu_);
     if (hasPlayer_) return;
     player_ = l;
@@ -768,7 +777,7 @@ bool FaceState::setPlayerFemale(const EsmFile& esm, bool female) {
     RaceInfo ri;
     if (readRace(esm, player_.race, ri)) {
         int i = female ? 1 : 0;
-        if (ri.hasFace[i]) player_.face = ri.face[i], player_.hasFace = true;
+        if (ri.hasFace[i]) player_.face = ri.face[i], player_.hasFace = player_.withRace = true;
         if (ri.defaultHair[i]) player_.hair = ri.defaultHair[i];
     }
     playerRev_ = ++rev_;
@@ -991,7 +1000,7 @@ bool FaceState::load(const std::string& text) {
             p.female = fem != 0;
             young = yg != 0;
             p.hasHairColor = hc != 0;
-            p.hasFace = true;
+            p.hasFace = p.withRace = true;  // también las partidas de antes: el tono del jugador no cambia al cargar
             if (!getCoords(in, p.hairColor, 3) || !getCoords(in, p.face.gs, kFaceGS) ||
                 !getCoords(in, p.face.ga, kFaceGA) || !getCoords(in, p.face.ts, kFaceTS))
                 return false;

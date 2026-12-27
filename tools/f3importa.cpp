@@ -375,7 +375,9 @@ int importaCommand(int argc, char** argv) {
         ActorStats& s = c.player();
         check(GameWorld::onlineName(w.onlineGame()) == "Mar\xC3\xAD" "a" && c.playerFemale(), "se llama María y es una mujer");
         ActorLook look;
-        check(FaceState::get().playerLook(look) && look.race == race && std::abs(look.face.gs[10] - 0.1f) < 1e-4f && std::abs(look.face.ts[0] - 0.8f) < 1e-4f && std::abs(look.hairColor[0] - 0x30 / 255.f) < 1e-3f, "con su raza, su cara y su color de pelo");
+        RaceInfo tone;
+        readRace(esm, race, tone);
+        check(FaceState::get().playerLook(look) && look.race == race && std::abs(look.face.gs[10] - 0.1f) < 1e-4f && std::abs(look.face.ts[0] - 0.8f - tone.face[1].ts[0]) < 1e-4f && std::abs(look.hairColor[0] - 0x30 / 255.f) < 1e-3f, "con su raza, su cara y su color de pelo");
         check(c.level(P) == 9 && s.base(av::XP) == 6400 && s.base(av::Karma) == 312, "nivel 9, 6400 de experiencia y 312 de karma");
         check(s.base(av::Strength) == 7 && s.base(av::Intelligence) == 9 && s.base(av::Luck) == 3, "S.P.E.C.I.A.L. con lo que han sumado los guiones");
         const double guns = s.base(av::SmallGuns), barter = s.base(av::Barter);

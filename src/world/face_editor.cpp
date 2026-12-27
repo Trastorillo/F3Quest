@@ -157,6 +157,7 @@ void FaceEditor::begin(const ActorLook& look) {
     look_ = look;
     if (!look_.race && !races_.empty()) look_.race = races_.front();
     if (!look_.hasFace) resetFace();
+    addRaceTone(esm_, look_);
     fixHairAndEyes();
     // El color que ya lleva (no se pierde al abrir el editor): el de la paleta más parecido, para moverse desde ahí
     hairColor_ = nearestHairColor();
@@ -200,7 +201,7 @@ void FaceEditor::resetFace() {
     RaceInfo ri;
     look_.face = FaceGenCoords();
     if (readRace(esm_, look_.race, ri) && ri.hasFace[look_.female ? 1 : 0]) look_.face = ri.face[look_.female ? 1 : 0];
-    look_.hasFace = true;
+    look_.hasFace = look_.withRace = true;
 }
 
 void FaceEditor::fixHairAndEyes() {

@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <map>
 #include <vector>
 
@@ -253,6 +254,85 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
                 bad += others;
                 std::printf("  jugador %s: %d actores, cambian %d padres y %d más\n", edid(race).c_str(), actors, dads, others);
             }
+        }
+        fs.reset();
+        std::printf(bad ? "MAL: %d\n" : "bien\n", bad);
+        return bad ? 1 : 0;
+    }
+    if (cmd == "piel") {
+        // f3info piel <Data> [carpeta]: el tono de la raza se suma una sola vez. El jugador con cada raza, sexo y cara (media y al
+        // azar) sale del editor, se guarda, se carga y no cambia; Papá toma el de la raza nueva. Con carpeta, sus imágenes
+        EsmFile esm;
+        GameData gd;
+        if (!openFace(argv[2], esm, gd)) return 1;
+        const std::string out = argc > 3 ? argv[3] : "";
+        FaceState& fs = FaceState::get();
+        int bad = 0;
+        const auto check = [&](bool ok, const std::string& what) { std::printf("%s %s\n", ok ? "  bien" : "  MAL ", what.c_str()), bad += !ok; };
+        const auto draw = [&](const char* who, const std::string& name) {
+            if (out.empty()) return;
+            const std::string dir = out + "/" + name;
+            std::filesystem::create_directories(dir);
+            for (const bool body : {false, true}) {
+                std::vector<std::string> a = {"f3info", "facegen", argv[2], who, "--png", dir};
+                if (body) a.push_back("--cuerpo");
+                std::vector<char*> p;
+                for (std::string& s : a) p.push_back(s.data());
+                faceCommand("facegen", int(p.size()), p.data());
+            }
+        };
+        const auto edid = [&](uint32_t id) { const Record* r = esm.byFormId(id); return r ? esm.editorId(*r) : std::string("?"); };
+        const auto off = [](const FaceGenCoords& a, const FaceGenCoords& b) {
+            float m = 0;
+            for (int k = 0; k < kFaceTS; ++k) m = std::max(m, std::fabs(a.ts[k] - b.ts[k]));
+            return m;
+        };
+        for (uint32_t race : playableRaces(esm))
+            for (const bool female : {false, true})
+                for (const int preset : {0, 3}) {
+                    fs.reset();
+                    fs.ensurePlayer(esm);
+                    ActorLook l, back;
+                    fs.playerLook(l);
+                    FaceEditor ed(esm, gd);
+                    ed.begin(l);
+                    for (int i = 0; i < 8 && ed.look().race != race; ++i) ed.change(+1);
+                    ed.move(+1);
+                    if (ed.look().female != female) ed.change(+1);
+                    ed.move(+1);
+                    ed.change(+1), ed.change(-1);  // media de la raza
+                    for (int i = 0; i < preset; ++i) ed.change(+1);
+                    fs.setPlayerLook(ed.look());
+                    RaceInfo ri;
+                    readRace(esm, race, ri);
+                    const std::string name = edid(race) + (female ? "_mujer" : "_hombre") + (preset ? "_azar" : "_media");
+                    if (!preset) check(off(ed.look().face, ri.face[female]) < 1e-4f, name + ": la media es la de la raza, una vez");
+                    const std::string saved = fs.save();
+                    fs.reset();
+                    const bool ok = fs.load(saved) && fs.lookFor(esm, kFacePlayerNpc, back);
+                    addRaceTone(esm, back);  // lo que hace ActorBuilder
+                    check(ok && back.race == race && off(back.face, ed.look().face) < 1e-4f, name + ": igual tras guardar y cargar");
+                    draw("Player", name);
+                }
+        for (uint32_t race : playableRaces(esm)) {
+            fs.reset();
+            fs.ensurePlayer(esm);
+            ActorLook me, dad, own;
+            fs.playerLook(me);
+            me.race = race;
+            const Record* r = esm.byEditorId("MQDad");
+            if (!r) return 1;
+            fs.matchRace(esm, r->formId, me);
+            fs.matchFaceGeometry(esm, r->formId, me, 50);
+            const std::string saved = fs.save();
+            fs.reset();
+            const bool ok = fs.load(saved) && fs.lookFor(esm, r->formId, dad) && readNpcLook(esm, *r, own);
+            RaceInfo ri;
+            readRace(esm, dad.race, ri);
+            for (int k = 0; k < kFaceTS; ++k) own.face.ts[k] += ri.face[0].ts[k];
+            addRaceTone(esm, dad);
+            check(ok && off(dad.face, own.face) < 1e-4f, "Papá " + edid(dad.race) + ": lo suyo más la raza nueva, tras cargar");
+            draw("MQDad", "Papa_" + edid(race));
         }
         fs.reset();
         std::printf(bad ? "MAL: %d\n" : "bien\n", bad);

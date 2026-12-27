@@ -36,6 +36,9 @@ class GameData;
 struct NifModel;
 
 constexpr int kFaceGS = 50, kFaceGA = 30, kFaceTS = 50;
+// El juego solo usa los 30 primeros modos de textura (medido contra sus facemods: a los demás les da peso 0). Con los 50 salían
+// ojeras claras y labios muy rojos en quien no trae facemod (CG04Amata)
+constexpr int kFaceTSUsed = 30;
 constexpr uint32_t kFacePlayerNpc = 0x7;  // NPC_ "Player"
 
 struct FaceGenCoords {
@@ -54,7 +57,11 @@ struct ActorLook {
     float hairColor[3] = {1, 1, 1};
     bool hasFace = false;  // trae FGGS/FGGA/FGTS (si no, se usan los de la raza)
     FaceGenCoords face;
+    // ¿face.ts ya lleva dentro el tono de su raza? El NPC_ del ESM trae solo lo suyo; el jugador (editor, partida, red), todo
+    bool withRace = false;
 };
+// Suma a face.ts el tono de la raza, como el juego, si no lo lleva ya
+void addRaceTone(const EsmFile& esm, ActorLook& look);
 
 // Rasgos de un NPC_ tal como los trae el ESM, con su plantilla (ACBS "usar rasgos")
 bool readNpcLook(const EsmFile& esm, const Record& npc, ActorLook& out);
@@ -158,7 +165,7 @@ bool faceDetailMap(const GameData& gd, const std::string& headModel, const FaceG
 // arrancar, antes de montar a nadie
 inline int bakedSkinSize = 512;
 
-// Textura de la cara horneada (base · 2 · detalle), en DXT1 con mips, registrada en gd. Devuelve su ruta
+// Textura de la cara horneada (base + 2 · (detalle - 128)), en DXT1 con mips, registrada en gd. Devuelve su ruta
 // ("textures\facegen\<huella>.dds") o "" si no se pudo (entonces se queda la textura de la raza).
 std::string bakeFaceTexture(const GameData& gd, const std::string& baseTexture, const std::string& headModel,
                             const FaceGenCoords& c, uint32_t npcFormId, uint32_t race, bool female,

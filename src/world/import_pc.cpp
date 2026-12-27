@@ -324,6 +324,8 @@ bool GameWorld::importPc(const std::vector<uint8_t>& bytes, std::string* error) 
             std::copy_n(me.face, kFaceGS, look.face.gs);
             std::copy_n(me.face + kFaceGS, kFaceGA, look.face.ga);
             std::copy_n(me.face + kFaceGS + kFaceGA, kFaceTS, look.face.ts);
+            look.withRace = false;  // la partida de PC guarda el NPC_ del jugador: solo lo suyo, como el ESM
+            addRaceTone(esm_, look);
         }
         faces.setPlayerLook(look);
         RaceInfo race;
