@@ -582,7 +582,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         const ReliefPoint rp(nn, tt, float(s.tangents[size_t(s.indices[t]) * 4 + 3]), map, reliefAmount(el), fine);
                                         const float em[3] = {emis[0] * cam.emissiveMult, emis[1] * cam.emissiveMult, emis[2] * cam.emissiveMult};
                                         if (gSky) {
-                                            const float seen = gSun ? gSun->seen(wp, rp.n) : 1.0f;
+                                            const float seen = gSun ? gSun->seen(wp, rp.n, std::hypot(wp[0] - cam.pos[0], wp[1] - cam.pos[1], wp[2] - cam.pos[2])) : 1.0f;
                                             skyVertexLight(*gSky, rp.bump, l, seen);
                                             ShineSum sun;
                                             sun.add(rp.n, gSky->sunDir, gSky->sunlightG, seen);
@@ -614,7 +614,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         for (float& q : nn) q /= std::sqrt(len) + 1e-9f;
                                         if (gSun) {
                                             float shade[3];
-                                            const float seen = gSun->seen(wp, nn);
+                                            const float seen = gSun->seen(wp, nn, std::hypot(wp[0] - cam.pos[0], wp[1] - cam.pos[1], wp[2] - cam.pos[2]));
                                             skyVertexLight(*gSky, nn, shade, 0);
                                             for (int k = 0; k < 3; ++k) l[k] = shade[k] + (l[k] - shade[k]) * seen;
                                         }

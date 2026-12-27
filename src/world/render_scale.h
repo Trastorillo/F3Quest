@@ -34,7 +34,9 @@ public:
     bool due(double now) const { return now >= next_ || now < next_ - 10; }
     // Hasta dónde puede bajar desde ahora. Si estaba más abajo, sube ya
     void setLeast(float least) { least_ = int(std::lround(least / kStep)), step_ = std::max(step_, least_); }
-    void reset() { step_ = kTop, tight_ = 0, calmSince_ = -1, next_ = 0; }
+    // La última medida: qué parte de su tiempo gasta la gráfica. 0 si no se sabe
+    float load() const { return load_; }
+    void reset() { load_ = 0, step_ = kTop, tight_ = 0, calmSince_ = -1, next_ = 0; }
 
     // gpuMs: lo que ha tardado la gráfica; periodMs: lo que tiene. true: ha cambiado
     bool update(double now, float gpuMs, float periodMs) {
@@ -42,6 +44,7 @@ public:
         if (!(gpuMs > 0) || !(periodMs > 0)) return false;
         const float load = gpuMs / periodMs;
         if (load > kAbsurd) return false;
+        load_ = load;
         const int was = step_;
         if (load > kFull) {
             calmSince_ = -1;
@@ -74,6 +77,7 @@ private:
     static constexpr int kTop = 20, kBottom = 14, kMost = 3;  // en pasos: 1, kMin y lo que baja de una vez
     int step_ = kTop, tight_ = 0, least_ = kBottom;
     double next_ = 0, calmSince_ = -1;
+    float load_ = 0;
 };
 
 }  // namespace f3

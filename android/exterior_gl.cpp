@@ -911,8 +911,8 @@ void ExteriorView::update(const float player[3]) {
               "%.2f/%.1f; %zu llamadas de pintado por ojo (máx. %zu)",
               perfUpdate_.avg(), perfUpdate_.max, perfUpload_.avg(), perfUpload_.max, perfAnimate_.avg(), perfAnimate_.max,
               perfDraw_.avg(), perfDraw_.max, drawPasses_ ? drawCalls_ / drawPasses_ : size_t(0), mostCalls_);
-        if (sunMap_.ready()) XLOGI("sombras del sol: %zu objetos en %d trozos, %.2f ms de media y %.1f como mucho; al jugador le da el %.0f %%", sunList_.size(), sunMap_.pieces, perfSun_.avg(), perfSun_.max, 100 * double(sunSeen_));
-        perfSun_ = Perf();
+        if (sunMap_.ready()) XLOGI("sombras del sol: %zu objetos en %d trozos, %.2f ms de media y %.1f como mucho; al jugador le da el %.0f %%; aligeradas el %d %% del rato", sunList_.size(), sunMap_.pieces, perfSun_.avg(), perfSun_.max, 100 * double(sunSeen_), 100 * sunLight_ / std::max(1, sunFrames_));
+        perfSun_ = Perf(), sunFrames_ = sunLight_ = 0;
         perfUpdate_ = perfUpload_ = perfAnimate_ = perfDraw_ = Perf();
         drawCalls_ = drawPasses_ = mostCalls_ = 0;
     }
@@ -1369,9 +1369,12 @@ void ExteriorView::drawWater(const float vp[16], const float eye[3], const EyesF
 }
 
 // Las sombras del sol: un trozo del mapa por fotograma, y al acabar se cambia por el anterior
-void ExteriorView::castSun(const float player[3]) {
+void ExteriorView::castSun(const float player[3], float load) {
     if (!fxgl::relief || !active_ || !sunMap_.ok()) return;
     const double t0 = nowMs();
+    sunTight_ = load > (sunTight_ ? kEase : kTight);
+    ++sunFrames_, sunLight_ += sunTight_;
+    sunSoft_ += std::clamp((sunTight_ ? 0.0f : f3::SunShadow::kNear) - sunSoft_, -30.0f, 30.0f);  // sin que se vea el cambio
     const f3::SkyState& sky = sky_.state();
     if (sky.sunlightG[0] + sky.sunlightG[1] + sky.sunlightG[2] < 0.03f) {  // al cambiar el sol por la luna no alumbra ninguno
         sunMap_.forget(), sunOn_ = 0;
@@ -1390,21 +1393,22 @@ void ExteriorView::castSun(const float player[3]) {
             const auto& places = c.data->scene.placements;
             for (size_t pi = 0; pi < places.size(); ++pi) {
                 const f3::Placement& p = places[pi];
-                if (!f3::SunShadow::casts(p) || size_t(p.model) >= c.models.size() || !c.models[size_t(p.model)] || !c.models[size_t(p.model)]->hasShadow) continue;
-                if (at.covers(p.center, p.radius)) sunList_.push_back({c.models[size_t(p.model)], &c, pi});
+                if (!at.takes(p) || size_t(p.model) >= c.models.size() || !c.models[size_t(p.model)] || !c.models[size_t(p.model)]->hasShadow) continue;
+                sunList_.push_back({c.models[size_t(p.model)], &c, pi});
             }
         }
         std::sort(sunList_.begin(), sunList_.end(), [](const SunCaster& a, const SunCaster& b) { return a.model < b.model; });
     }
     if (sunMap_.working()) {
         sunMap_.begin();
-        const size_t end = std::min(sunList_.size(), sunNext_ + kSunPiece);
-        for (; sunNext_ < end; ++sunNext_) {
+        const long most = !sunMap_.ready() ? kSunFirst : sunTight_ ? kSunTight : kSunTriangles;
+        long drawn = 0;
+        for (size_t end = std::min(sunList_.size(), sunNext_ + kSunObjects); sunNext_ < end && drawn < most; ++sunNext_) {
             const SunCaster& s = sunList_[sunNext_];
             if (s.cell->doors.shapeDeltas(int(s.placement))) continue;  // una puerta abierta
             sunMap_.place(s.cell->data->scene.placements[s.placement].m);
             for (const Shape& g : s.model->shapes)
-                if (g.shadow) sunMap_.draw(g.vao, g.count, g.tex, g.alphaRef);
+                if (g.shadow) sunMap_.draw(g.vao, g.count, g.tex, g.alphaRef), drawn += g.count / 3;
         }
         sunMap_.end(sunNext_ >= sunList_.size());
     }
@@ -1503,7 +1507,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         glUniform1i(tu_.base, 0);
         lampT_.set(lamp_);
         spotT_.begin(groundSpots_, eye, kSpotFar);
-        sunT_.set(sunMap_.now().m, sunOn_, sunShade);
+        sunT_.set(sunMap_.now().m, sunOn_, sunSoft_, sunShade);
         for (int i = 0; i < f3::kMaxLandLayers; ++i) glUniform1i(tu_.layer[i], 1 + i);
         const float half = f3::kExteriorCellSize / 2;
         ground_.clear();
@@ -1575,7 +1579,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         glUniform4f(ou->tint, 1, 1, 1, 1);
         (ou == &os_ ? lampS_ : lampC_).set(lamp_);
         (ou == &os_ ? spotS_ : spotC_).begin(spots_, eye, kSpotFar);
-        (ou == &os_ ? sunS_ : sunC_).set(sunMap_.now().m, sunOn_, sunShade);
+        (ou == &os_ ? sunS_ : sunC_).set(sunMap_.now().m, sunOn_, sunSoft_, sunShade);
         glUniform2f(ou->holeCell0, float(centerX_ - kObjectRadius) * f3::kExteriorCellSize,
                     float(centerY_ - kObjectRadius) * f3::kExteriorCellSize);
     };

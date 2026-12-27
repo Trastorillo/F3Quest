@@ -15,14 +15,16 @@ namespace f3 {
 
 struct SunShadow {
     static constexpr int kSide = 2048;             // puntos de lado
-    static constexpr float kReach = 6000;          // del centro al borde: 86 m, unos 8 cm por punto
+    static constexpr float kReach = 4500;          // del centro al borde: 64 m, unos 6 cm por punto
     static constexpr float kDepth = 14000;         // hacia el sol y hacia el otro lado
     static constexpr float kMoved = 700;           // lo que se aparta el jugador antes de rehacerlo
     static constexpr float kTurned = 0.9999976f;   // y lo que gira el sol (coseno de 0,125 grados: un segundo de juego normal)
     static constexpr float kLift = 8;              // se mira un poco por encima de la superficie, que si no se da sombra a sí misma
     static constexpr float kFade = 0.12f;          // se apaga en el último trozo antes del borde
     static constexpr float kLeast = 24;            // radio de lo más pequeño que sale; lo menor lleva su mancha
+    static constexpr float kSmall = 0.015f;        // y de lejos, según lo que se aleja: a 50 m, lo que no llega a 1,5 m de ancho
     static constexpr float kSoft = 0.8f;           // separación de las cuatro lecturas, en puntos
+    static constexpr float kNear = 900, kBlend = 500;  // las cuatro, hasta 13 m del ojo; se van juntando, y más allá basta una
 
     float m[16] = {};      // mundo -> 0..1 en los tres ejes, por columnas; z crece alejándose del sol
     float center[3] = {}, sun[3] = {0, 0, 1};
@@ -33,6 +35,8 @@ struct SunShadow {
     // ¿Cae dentro, él o su sombra?
     bool covers(const float at[3], float radius) const;
     void project(const float world[3], float out[3]) const;
+    // Lo que se pinta en este mapa
+    bool takes(const Placement& p) const;
 
     // Lo que da sombra: lo macizo. key: la clave del modelo (modelKeys)
     static bool casts(const std::string& key);
@@ -44,8 +48,8 @@ struct SunShadow {
 class SunDepth {
 public:
     void build(const SunShadow& s, const CellScene& scene, const std::vector<Image>& images);
-    // Cuánto sol llega: 0 en sombra, 1 al sol
-    float seen(const float world[3], const float normal[3]) const;
+    // Cuánto sol llega: 0 en sombra, 1 al sol. far: lo que hay hasta el ojo
+    float seen(const float world[3], const float normal[3], float far = 0) const;
     int drawn = 0;
 
 private:

@@ -40,6 +40,10 @@ bool SunShadow::covers(const float at[3], float radius) const {
     return p[0] > -more && p[0] < 1 + more && p[1] > -more && p[1] < 1 + more;
 }
 
+bool SunShadow::takes(const Placement& p) const {
+    return casts(p) && p.radius >= kSmall * std::hypot(p.center[0] - center[0], p.center[1] - center[1]) && covers(p.center, p.radius);
+}
+
 bool SunShadow::casts(const std::string& key) {
     if (key.rfind("terreno ", 0) == 0) return false;  // las cuestas ya se oscurecen solas según miran al sol
     for (const char* no : {"effects\\", "grass", "marker", "\\sky", "water", "decal", "shadow", "fxlight", "fxglow"})
@@ -53,7 +57,7 @@ void SunDepth::build(const SunShadow& s, const CellScene& scene, const std::vect
     depth_.assign(size_t(n) * n, 1.0f);
     std::vector<float> at;
     for (const Placement& p : scene.placements) {
-        if (!SunShadow::casts(p) || !s.covers(p.center, p.radius)) continue;
+        if (!s.takes(p)) continue;
         if (size_t(p.model) < scene.modelKeys.size() && (scene.modelKeys[size_t(p.model)].empty() || !SunShadow::casts(scene.modelKeys[size_t(p.model)]))) continue;
         ++drawn;
         const NifModel& model = scene.models[size_t(p.model)];
@@ -97,17 +101,17 @@ void SunDepth::build(const SunShadow& s, const CellScene& scene, const std::vect
     }
 }
 
-float SunDepth::seen(const float world[3], const float normal[3]) const {
+float SunDepth::seen(const float world[3], const float normal[3], float far) const {
     constexpr int n = SunShadow::kSide;
     float w[3], p[3];
     for (int k = 0; k < 3; ++k) w[k] = world[k] + normal[k] * SunShadow::kLift;
     at_.project(w, p);
     const float edge = std::clamp((1 - 2 * std::max(std::fabs(p[0] - 0.5f), std::fabs(p[1] - 0.5f))) / SunShadow::kFade, 0.0f, 1.0f);
     if (edge <= 0) return 1;
-    const float z = std::min(p[2], 1.0f);
+    const float z = std::min(p[2], 1.0f), soft = SunShadow::kSoft * std::clamp((SunShadow::kNear - far) / SunShadow::kBlend, 0.0f, 1.0f);
     float sum = 0;
     for (int i = 0; i < 4; ++i) {
-        const float x = p[0] * n - 0.5f + (i & 1 ? 1 : -1) * SunShadow::kSoft, y = p[1] * n - 0.5f + (i & 2 ? 1 : -1) * SunShadow::kSoft;
+        const float x = p[0] * n - 0.5f + (i & 1 ? 1 : -1) * soft, y = p[1] * n - 0.5f + (i & 2 ? 1 : -1) * soft;
         const int xi = int(std::floor(x)), yi = int(std::floor(y));
         for (int j = 0; j < 4; ++j) {  // como la gráfica: compara y luego mezcla
             const int tx = std::clamp(xi + (j & 1), 0, n - 1), ty = std::clamp(yi + (j >> 1), 0, n - 1);

@@ -68,7 +68,8 @@ public:
     // Pinta el mundo. vp: vista-proyección (mundo del juego -> recorte, columnas). eye: ojo en el mundo.
     void draw(const float vp[16], const float eye[3]);
     // Las sombras del sol (modo Quality): una vez por fotograma, antes de ponerse a pintar los ojos
-    void castSun(const float player[3]);
+    // load: qué parte de su tiempo gasta la gráfica (RenderScale::load)
+    void castSun(const float player[3], float load);
     bool sunReady() const { return sunMap_.ready(); }
     float sunAt(const float at[3]) const;  // 1 al sol, 0 si un objeto lo tapa
     // Color del cielo (lineal) para borrar la pantalla
@@ -253,7 +254,14 @@ private:
     struct SunCaster { const Model* model; const Cell* cell; size_t placement; };
     std::vector<SunCaster> sunList_;  // lo que falta por pintar del mapa que se está haciendo
     size_t sunNext_ = 0;
-    static constexpr size_t kSunPiece = 350;  // objetos por fotograma
+    // Lo que se pinta del mapa por fotograma: poco y siempre igual, sin golpes. Con la gráfica justa (kTight de su tiempo), aún
+    // menos, y sin suavizar los bordes; se le pasa cuando baja de kEase
+    static constexpr long kSunTriangles = 20000, kSunTight = 8000, kSunFirst = 60000;  // first: aún no hay ninguno que enseñar
+    static constexpr size_t kSunObjects = 80;
+    static constexpr float kTight = 0.84f, kEase = 0.72f;
+    bool sunTight_ = false;
+    float sunSoft_ = f3::SunShadow::kNear;
+    int sunFrames_ = 0, sunLight_ = 0;  // para el registro: fotogramas, y en cuántos iba justa
     float sunOn_ = 0, sunSeen_ = 1, sunGoal_ = 1;  // sunSeen_: cuánto sol le da al jugador
     unsigned sunFrame_ = 0;
     static constexpr float kSpotFar = 7000.0f;  // unos 100 m

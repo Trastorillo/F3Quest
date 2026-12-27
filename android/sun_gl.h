@@ -27,13 +27,16 @@ inline const char* sunFragmentCode() {
 in highp vec3 vSunAt;
 uniform highp sampler2DShadow uSunMap;
 uniform float uSunOn;       // 0: sin mapa todavía
+uniform highp float uSunSoft;  // hasta dónde se suavizan los bordes; 0 si la gráfica va justa
 uniform vec3 uSunShade;     // la luz de lo que está en sombra: solo la del cielo (lineal)
 // Cuánto sol llega: 0 en sombra, 1 al sol
 float sunSeen() {
     highp vec2 far = abs(vSunAt.xy - 0.5);
     float edge = clamp(float((1.0 - 2.0 * max(far.x, far.y)) / SUN_FADE), 0.0, 1.0) * uSunOn;
     if (edge <= 0.0) return 1.0;
-    highp float z = min(vSunAt.z, 1.0), s = SUN_SOFT;
+    highp float z = min(vSunAt.z, 1.0), s = clamp((uSunSoft - vDist) / SUN_BLEND, 0.0, 1.0);
+    if (s <= 0.0) return 1.0 - edge * (1.0 - textureLod(uSunMap, vec3(vSunAt.xy, z), 0.0));  // casi gratis; cuatro, 0,4 ms por ojo
+    s *= SUN_SOFT;
     float sum = textureLod(uSunMap, vec3(vSunAt.xy + vec2(-s, -s), z), 0.0) + textureLod(uSunMap, vec3(vSunAt.xy + vec2(s, -s), z), 0.0) +
                 textureLod(uSunMap, vec3(vSunAt.xy + vec2(-s, s), z), 0.0) + textureLod(uSunMap, vec3(vSunAt.xy + vec2(s, s), z), 0.0);
     return 1.0 - edge * (1.0 - sum * 0.25);
@@ -50,26 +53,27 @@ vec3 sunlit(vec3 lit, vec3 other) { return lit; }
 }
 inline std::string sunDefines() {
     return "#define SUN_LIFT " + std::to_string(f3::SunShadow::kLift) + "\n#define SUN_FADE " + std::to_string(f3::SunShadow::kFade) + "\n#define SUN_SOFT " +
-           std::to_string(f3::SunShadow::kSoft / float(f3::SunShadow::kSide)) + "\n";
+           std::to_string(f3::SunShadow::kSoft / float(f3::SunShadow::kSide)) + "\n#define SUN_BLEND " + std::to_string(f3::SunShadow::kBlend) + "\n";
 }
 
 class SunUniforms {
 public:
     void find(GLuint program) {
-        mat_ = glGetUniformLocation(program, "uSunMat"), on_ = glGetUniformLocation(program, "uSunOn"), shade_ = glGetUniformLocation(program, "uSunShade");
+        mat_ = glGetUniformLocation(program, "uSunMat"), on_ = glGetUniformLocation(program, "uSunOn"), shade_ = glGetUniformLocation(program, "uSunShade"), soft_ = glGetUniformLocation(program, "uSunSoft");
         // Siempre en su unidad: dos texturas de distinto tipo en la misma no dejan pintar
         glUseProgram(program);
         glUniform1i(glGetUniformLocation(program, "uSunMap"), kSunUnit);
     }
-    void set(const float m[16], float on, const float shade[3]) const {
+    void set(const float m[16], float on, float soft, const float shade[3]) const {
         if (on_ < 0) return;
         glUniformMatrix4fv(mat_, 1, GL_FALSE, m);
         glUniform1f(on_, on);
+        glUniform1f(soft_, soft);
         glUniform3fv(shade_, 1, shade);
     }
 
 private:
-    GLint mat_ = -1, on_ = -1, shade_ = -1;
+    GLint mat_ = -1, on_ = -1, shade_ = -1, soft_ = -1;
 };
 
 // Dos mapas: el que se lee y el que se está haciendo

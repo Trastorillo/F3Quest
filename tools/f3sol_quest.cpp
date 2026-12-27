@@ -65,13 +65,16 @@ int main() {
     constexpr int kW = 1680, kH = 1760;
     const std::string defines = "#define RELIEF 1\n" + fxgl::sunDefines(), head = "#version 300 es\n" + defines;
     const GLuint prog = program(head + fxgl::sunVertexCode() + R"(
+out highp float vDist;
+uniform highp float uFar;
 uniform highp vec4 uSpan;
 uniform highp float uZ;
 void main() {
     vec2 p = vec2(float(gl_VertexID & 1) * 2.0 - 1.0, float(gl_VertexID >> 1) * 2.0 - 1.0);
+    vDist = uFar;
     sunAt(vec3(uSpan.xy + p * uSpan.zw, uZ), vec3(0.0, 0.0, 1.0));
     gl_Position = vec4(p, 0.0, 1.0);
-})", head + "precision mediump float;\n" + fxgl::sunFragmentCode() + "uniform int uSkip;\nout vec4 o;\nvoid main() { o = vec4(uSkip == 1 ? vSunAt : vec3(sunSeen()), 1.0); }");
+})", head + "precision mediump float;\nin highp float vDist;\n" + fxgl::sunFragmentCode() + "uniform int uSkip;\nout vec4 o;\nvoid main() { o = vec4(uSkip == 1 ? vSunAt : vec3(sunSeen()), 1.0); }");
     GLuint image, fbo;
     glGenTextures(1, &image), glBindTexture(GL_TEXTURE_2D, image), glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, kW, kH);
     glGenFramebuffers(1, &fbo), glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -93,7 +96,7 @@ void main() {
         for (size_t at = 0; at < scene.placements.size();) {
             const double t = ms();
             map.begin();
-            for (size_t end = std::min(at + 350, scene.placements.size()); at < end; ++at) map.place(scene.placements[at].m), map.draw(vao, GLsizei(box.indices.size()), 0, -1);
+            for (size_t end = std::min(at + 80, scene.placements.size()); at < end; ++at) map.place(scene.placements[at].m), map.draw(vao, GLsizei(box.indices.size()), 0, -1);
             map.end(at >= scene.placements.size());
             glFinish();
             worst = std::max(worst, ms() - t);
@@ -104,29 +107,65 @@ void main() {
         glBindFramebuffer(GL_FRAMEBUFFER, fbo), glViewport(0, 0, kW, kH);
         glDisable(GL_DEPTH_TEST), glDisable(GL_CULL_FACE);
         glUseProgram(prog);
-        uniforms.set(map.now().m, 1, shade), map.bind();
+        uniforms.set(map.now().m, 1, f3::SunShadow::kNear, shade), map.bind();
         glUniform4f(glGetUniformLocation(prog, "uSpan"), mid[0], mid[1], span, span), glUniform1f(glGetUniformLocation(prog, "uZ"), mid[2]);
-        double cost[2];
-        for (int skip = 1; skip >= 0; --skip) {
-            glUniform1i(glGetUniformLocation(prog, "uSkip"), skip);
+        // Sin leer, de lejos (una lectura), a medias y de cerca (cuatro)
+        const float fars[4] = {0, 5000, f3::SunShadow::kNear - f3::SunShadow::kBlend * 0.4f, 0};
+        double cost[4];
+        long far = 0, dark = 0, all = 0;
+        for (int way = 0; way < 4; ++way) {
+            glUniform1i(glGetUniformLocation(prog, "uSkip"), way == 0), glUniform1f(glGetUniformLocation(prog, "uFar"), fars[way]);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), glFinish();
             const double t = ms();
             for (int i = 0; i < 40; ++i) glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), glFlush();
             glFinish();
-            cost[skip] = (ms() - t) / 40;
-        }
-        glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-        long far = 0, dark = 0, all = 0;
+            cost[way] = (ms() - t) / 40;
+            if (!way) continue;
+            glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
         for (int y = 2; y < kH; y += 5)
             for (int x = 2; x < kW; x += 5) {
                 const float at[3] = {mid[0] + ((float(x) + 0.5f) / kW * 2 - 1) * span, mid[1] + ((float(y) + 0.5f) / kH * 2 - 1) * span, mid[2]}, up[3] = {0, 0, 1};
-                const float want = cpu.seen(at, up), got = float(px[(size_t(y) * kW + size_t(x)) * 4]) / 255;
+                const float want = cpu.seen(at, up, fars[way]), got = float(px[(size_t(y) * kW + size_t(x)) * 4]) / 255;
                 ++all, dark += want < 0.5f, far += std::fabs(want - got) > 0.3f;
             }
+        }
         const bool fail = far * 100 > all || dark * 20 < all || glGetError() != GL_NO_ERROR;
         bad += fail;
-        std::printf("sol %.2f %.2f %.2f: %ld puntos, %ld en sombra, %ld distintos; mapa en %.1f ms (%d trozos, el peor %.1f); leerlo en %dx%d, %.2f ms (sin leer, %.2f)%s\n", double(sun[0]), double(sun[1]),
-                    double(sun[2]), all, dark, far, made, map.pieces, worst, kW, kH, cost[0], cost[1], fail ? "  MAL" : "");
+        std::printf("sol %.2f %.2f %.2f: %ld puntos, %ld en sombra, %ld distintos; mapa en %.1f ms (%d trozos, el peor %.1f); leerlo en %dx%d: de lejos %.2f ms, a medias %.2f, de cerca %.2f (sin leer, %.2f)%s\n", double(sun[0]), double(sun[1]),
+                    double(sun[2]), all, dark, far, made, map.pieces, worst, kW, kH, cost[1], cost[2], cost[3], cost[0], fail ? "  MAL" : "");
+    }
+    // Un trozo del mapa, con bolas de 600 triángulos: 350 de una vez, o 20000 y 8000 triángulos por fotograma
+    std::vector<float> ball;
+    std::vector<uint16_t> tris;
+    for (int i = 0; i <= 15; ++i)
+        for (int j = 0; j <= 20; ++j) {
+            const float t = float(i) * 3.14159f / 15, u = float(j) * 6.28319f / 20;
+            ball.insert(ball.end(), {std::sin(t) * std::cos(u), std::sin(t) * std::sin(u), std::cos(t)});
+        }
+    for (int i = 0; i < 15; ++i)
+        for (int j = 0; j < 20; ++j) {
+            const uint16_t k = uint16_t(i * 21 + j);
+            tris.insert(tris.end(), {k, uint16_t(k + 21), uint16_t(k + 1), uint16_t(k + 1), uint16_t(k + 21), uint16_t(k + 22)});
+        }
+    glGenVertexArrays(1, &vao), glBindVertexArray(vao), glGenBuffers(2, buf);
+    glBindBuffer(GL_ARRAY_BUFFER, buf[0]), glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(ball.size() * 4), ball.data(), GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buf[1]), glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(tris.size() * 2), tris.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0), glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 12, nullptr);
+    glBindVertexArray(0);
+    const float up[3] = {0.4f, 0.3f, 0.866f};
+    for (const size_t many : {size_t(350), size_t(33), size_t(13)}) {
+        double took[2] = {};
+        for (int round = 0; round < 2; ++round) {  // la primera, para calentar
+            const double t = ms();
+            for (int i = 0; i < 40; ++i) {
+                map.start(mid, up), map.begin();
+                for (size_t at = 0; at < many; ++at) map.place(scene.placements[(at + size_t(i) * many) % scene.placements.size()].m), map.draw(vao, GLsizei(tris.size()), 0, -1);
+                map.end(true), glFlush();
+            }
+            glFinish();
+            took[round] = (ms() - t) / 40;
+        }
+        std::printf("trozo de %zu triangulos: %.2f ms\n", many * tris.size() / 3, took[1]);
     }
     std::printf("fallos: %d\n", bad);
     return bad != 0;

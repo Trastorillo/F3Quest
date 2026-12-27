@@ -5281,7 +5281,7 @@ void renderFrame(App& app) {
         const bool titleOnly = app.title.active() && !app.title.inGame();
         const bool world = !app.video.active() && !titleOnly && !app.loading.active();
         float lens[3], lensRight[3], lensUp[3];
-        if (ext && world) app.exterior.castSun(app.player);
+        if (ext && world) app.exterior.castSun(app.player, app.renderScale.load());
         const bool scoped = world && app.systemsUp && renderScope(app, eyes, ext && app.exterior.ready(app.player), lens, lensRight, lensUp);
         stereo.frame(p, v, eyes);
         const bool both = stereo.on();  // el mundo se pinta una vez, con las matrices del ojo izquierdo
