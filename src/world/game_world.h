@@ -1141,6 +1141,7 @@ private:
     int saidDrunk_ = 0;                   // de visita: lo último que se le ha contado al anfitrión
     void whaleComes(const f3net::SceneNews& n, bool host);
     void runWhale(float dt);
+    void openMuseum();                    // la trampilla se ve desde que se sabe dónde está
     void placeWanderer();
     bool wandererSays(uint32_t info, uint32_t speaker);
     void answerWanderer(uint32_t who);

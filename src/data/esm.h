@@ -93,7 +93,9 @@ public:
     const std::vector<Record>& records() const { return records_; }
     const std::vector<Group>& groups() const { return groups_; }
     // Un registro que no es de ningún fichero (data/own_records.h): se encuentra por su formID o su nombre, y no está en records()
-    void addOwn(uint32_t type, uint32_t formId, const std::vector<uint8_t>& subRecords);
+    // inCell: la celda en la que está puesto, del juego o propia (cellChildren, cellOf y worldOf lo cuentan)
+    void addOwn(uint32_t type, uint32_t formId, const std::vector<uint8_t>& subRecords, uint32_t inCell = 0, uint32_t flags = 0);
+    const std::vector<Record>& own() const { return own_; }
     const std::string& path() const { return path_; }
     const std::vector<std::string>& masters() const { return masters_; }
 
@@ -130,6 +132,7 @@ private:
     std::vector<Record> records_;
     static constexpr uint16_t kOwnFile = 0xFFFF;
     std::vector<Record> own_;
+    std::unordered_map<uint32_t, size_t> ownId_;
     std::vector<uint8_t> ownData_;
     std::vector<Group> groups_;
     std::vector<std::string> masters_;

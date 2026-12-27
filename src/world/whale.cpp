@@ -1,5 +1,7 @@
 #include "world/whale.h"
 
+#include "data/own_records.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -133,6 +135,10 @@ void GameWorld::whaleComes(const f3net::SceneNews& n, bool host) {
     whaleNumbers_ = host ? WhaleSecret{WhaleSecret::kSeen, b, a} : WhaleSecret{WhaleSecret::kSeen, a, b};
     whale_.begin(n.pos, n.rot[2], (n.value >> 16 & 1) != 0, whaleNumbers_.mine);
     log("  asoma la ballena, con un " + std::to_string(whaleNumbers_.mine));
+}
+
+void GameWorld::openMuseum() {
+    if (RefState* s = ref(kMuseumHatch); s && !s->enabled) setEnabled(kMuseumHatch, true);
 }
 
 void GameWorld::runWhale(float dt) {

@@ -1544,6 +1544,7 @@ void GameWorld::notify(const std::string& text) {
 }
 
 void GameWorld::foundOrigami(const std::string& figure) {
+    if (player().cell == kMuseumCell) return;  // en el museo no se encuentran: ya están todas
     if (visiting_ || !origamiNote(figure) || !origamiFound_.insert(figure).second) return;
     constexpr size_t kEach = 3;
     const size_t n = origamiFound_.size(), all = origamiSpots().size();
@@ -2290,8 +2291,14 @@ const std::map<uint32_t, std::vector<GameWorld::DoorLink>>& GameWorld::doorGraph
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
     std::map<uint32_t, DoorLink> all;
-    for (const Record& r : esm_.records()) {
-        if (r.type != fourcc("REFR") || !(r.flags & 0x400) || !esm_.subRecords(r, subs, scratch)) continue;
+    std::vector<const Record*> refs;
+    for (const Record& r : esm_.records())
+        if (r.type == fourcc("REFR") && (r.flags & 0x400)) refs.push_back(&r);
+    for (const Record& r : esm_.own())
+        if (r.type == fourcc("REFR") && (r.flags & 0x400)) refs.push_back(&r);
+    for (const Record* each : refs) {
+        const Record& r = *each;
+        if (!esm_.subRecords(r, subs, scratch)) continue;
         for (const SubRecord& s : subs)
             if (s.type == fourcc("XTEL") && s.size >= 4) {
                 DoorLink l;

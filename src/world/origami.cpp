@@ -1,5 +1,7 @@
 #include "world/origami.h"
 
+#include "data/own_records.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -12,6 +14,7 @@ namespace f3 {
 namespace {
 
 constexpr float kUnitsPerCm = 0.7f;
+constexpr float kWhaleHangs = 70, kWhaleLong = 460, kGalleryTop = 338;  // la del museo: dónde tiene la tripa, su largo y el techo del foso
 const char kFolder[] = "textures\\origami\\";
 
 struct Figure {
@@ -34,6 +37,34 @@ const std::vector<OrigamiSpot>& origamiSpots() {
     return k;
 }
 
+const std::vector<OrigamiSpot>& museumSpots() {
+    static const std::vector<OrigamiSpot> k = [] {
+        // Por orden de las peanas (museumStand): la pared oeste, la este, el fondo, los lados de la entrada y las esquinas
+        static const char* const names[kMuseumStands] = {
+            "fox", "owl", "rabbit", "mouse", "red_panda", "bulldog", "hereford",
+            "sparrow", "butterflyfish", "seahorse", "ship", "unicorn", "griffin", "harpy",
+            "dragon", "cuckoo", "grim_reaper", "violin", "violinist",
+            "buddha", "cow_skull", "fox_wedding", "fox_bride"};
+        std::vector<OrigamiSpot> v;
+        for (int i = 0; i < kMuseumStands; ++i) {
+            const MuseumStand s = museumStand(i);
+            OrigamiSpot at{kMuseumName, names[i], s.x, s.y, kMuseumStand, s.yaw, 55};
+            if (std::string(names[i]) == "fox_bride") {  // los novios, juntos
+                const float a = s.yaw * 3.14159265f / 180, x = std::cos(a) * 17, y = -std::sin(a) * 17;
+                at.cm = 42, at.x -= x, at.y -= y;
+                v.push_back(at);
+                at.figure = "fox_groom", at.x += 2 * x, at.y += 2 * y;
+            }
+            v.push_back(at);
+        }
+        constexpr float far = (kMuseumRows - 1) * kMuseumTile;
+        v.push_back({kMuseumName, "cuckoo_clock", 0, far + 100, 130, 180, 70, true});
+        v.push_back({kMuseumName, "whale", 0, far / 2, kWhaleHangs, 0, kWhaleLong / kUnitsPerCm});
+        return v;
+    }();
+    return k;
+}
+
 const OrigamiNote* origamiNote(const std::string& figure) {
     static const OrigamiNote k[] = {
 #include "world/origami_names.inc"
@@ -52,14 +83,15 @@ const OrigamiSpot* aimedOrigami(const std::string& cell, const float eye[3], flo
     float bestCos = -2;
     const float flat = std::hypot(dir[0], dir[1]);
     *direct = false;
-    for (const OrigamiSpot& s : origamiSpots()) {
+    for (const OrigamiSpot& s : cell == kMuseumName ? museumSpots() : origamiSpots()) {
         if (cell != s.cell) continue;
         const auto it = figures().find(s.figure);
         if (it == figures().end()) continue;
         const float size = s.cm * kUnitsPerCm, half = (s.wall ? 1.0f : it->second.top) * size * 0.5f;
         const float v[3] = {s.x - eye[0], s.y - eye[1], s.z + half - eye[2]};
         const float across = std::hypot(v[0], v[1]), d = std::hypot(across, v[2]);
-        if (across > 110 || s.z - feet < -80 || s.z - feet > 150 || d < 1) continue;
+        const bool hung = s.z - feet > 0 && s.cm > 400;  // la ballena del museo, desde la barandilla
+        if (across > (hung ? 260 : 110) || s.z - feet < -80 || s.z - feet > 150 || d < 1) continue;
         const float c = (v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2]) / d;
         const bool at = c > 0 && d * std::sqrt(std::max(0.0f, 1 - c * c)) < size * 0.6f;
         const bool ahead = across < 1 || (flat > 1e-3f && (v[0] * dir[0] + v[1] * dir[1]) / (across * flat) > std::cos(0.5f));
@@ -142,10 +174,26 @@ void placeOrigami(CellScene& scene, const OrigamiSpot& spot) {
     if (it == figures().end()) return;
     const Figure& f = it->second;
     const std::string& texture = f.model.shapes[0].diffuse;
-    const std::string key = "origami\\" + it->first;
+    const bool hung = it->first == "whale" && !std::strcmp(spot.cell, kMuseumName);
+    const std::string key = "origami\\" + it->first + (hung ? "|colgada" : "");
     size_t m = std::find(scene.modelKeys.begin(), scene.modelKeys.end(), key) - scene.modelKeys.begin();
     if (m == scene.modelKeys.size()) {
         scene.models.push_back(f.model);
+        if (hung) {  // de dos hilos, del color del papel
+            NifShape& s = scene.models.back().shapes[0];
+            for (float x : {-0.22f, 0.20f})
+                for (int turn = 0; turn < 2; ++turn) {
+                    const uint16_t first = uint16_t(s.positions.size() / 3);
+                    for (int k = 0; k < 4; ++k) {
+                        const float w = k % 2 ? 0.0022f : -0.0022f;
+                        const float p[3] = {turn ? x : x + w, turn ? w : 0, k < 2 ? 0.2f : (kGalleryTop - kWhaleHangs) / kWhaleLong};
+                        s.positions.insert(s.positions.end(), p, p + 3);
+                        const float n[3] = {0, 0, 1}, uv[2] = {s.uvs[0], s.uvs[1]};
+                        s.normals.insert(s.normals.end(), n, n + 3), s.uvs.insert(s.uvs.end(), uv, uv + 2);
+                    }
+                    for (int k : {0, 1, 2, 1, 3, 2, 0, 2, 1, 1, 2, 3}) s.indices.push_back(uint16_t(first + k));
+                }
+        }
         scene.modelKeys.push_back(key);
         scene.shapeTexture.push_back({int(scene.textures.size())});
         scene.textures.push_back(texture);
@@ -180,8 +228,9 @@ void placeOrigami(CellScene& scene, const OrigamiSpot& spot) {
 
 void addOrigami(CellScene& scene) {
     if (figures().empty()) return;
-    for (const OrigamiSpot& s : origamiSpots())
-        if (scene.cellEditorId == s.cell) placeOrigami(scene, s);
+    for (const std::vector<OrigamiSpot>* all : {&origamiSpots(), &museumSpots()})
+        for (const OrigamiSpot& s : *all)
+            if (scene.cellEditorId == s.cell) placeOrigami(scene, s);
 }
 
 }  // namespace f3

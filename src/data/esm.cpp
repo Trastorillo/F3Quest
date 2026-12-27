@@ -364,16 +364,26 @@ bool EsmFile::parseRange(uint16_t file, size_t pos, size_t end, int32_t parent, 
 
 const Record* EsmFile::byFormId(uint32_t id) const {
     if (auto it = byId_.find(id); it != byId_.end()) return &records_[it->second];
-    for (const Record& r : own_)
-        if (r.formId == id) return &r;
+    if (auto it = ownId_.find(id); it != ownId_.end()) return &own_[it->second];
     return nullptr;
 }
 
-void EsmFile::addOwn(uint32_t type, uint32_t formId, const std::vector<uint8_t>& subRecords) {
+void EsmFile::addOwn(uint32_t type, uint32_t formId, const std::vector<uint8_t>& subRecords, uint32_t inCell, uint32_t flags) {
     const uint32_t at = uint32_t(ownData_.size());
     ownData_.resize(at + kHeader);  // sin cabecera de verdad: todo lo que dice está en Record
     ownData_.insert(ownData_.end(), subRecords.begin(), subRecords.end());
-    own_.push_back({type, 0, formId, at, uint32_t(subRecords.size()), -1, kOwnFile});
+    int32_t group = -1;
+    if (inCell) {
+        for (size_t g = groups_.size(); g-- > 0 && groups_[g].file == kOwnFile && group < 0;)
+            if (groups_[g].label == inCell) group = int32_t(g);
+        if (group < 0) {
+            const Record* cell = byFormId(inCell);
+            group = int32_t(groups_.size());
+            groups_.push_back({inCell, kGroupCellChildren, 0, 0, cell ? cell->parentGroup : -1, kOwnFile});
+        }
+    }
+    ownId_.emplace(formId, own_.size());
+    own_.push_back({type, flags, formId, at, uint32_t(subRecords.size()), group, kOwnFile});
 }
 
 const Record* EsmFile::byEditorId(const std::string& edid) const {
@@ -464,6 +474,8 @@ std::vector<const Record*> EsmFile::cellChildren(const Record& cell) const {
                 out.push_back(&r);
                 break;
             }
+    for (const Record& r : own_)
+        if (r.parentGroup >= 0 && groups_[size_t(r.parentGroup)].label == cell.formId) out.push_back(&r);
     return out;
 }
 

@@ -2,6 +2,7 @@
 // cifra; Trastorillo pregunta por las dos y marca el museo en el mapa; y el invitado se lo lleva a su partida.
 // Verla: F3_BALLENA=<s desde que asoma>,<cifra> f3info extrender ... (addWhale)
 #include <array>
+#include <set>
 #include <fstream>
 
 #include "audio/decode.h"
@@ -10,6 +11,7 @@
 #include "net/scene.h"
 #include "world/origami.h"
 #include "world/wanderer.h"
+#include "world/cell.h"
 #include "world/whale.h"
 
 namespace {
@@ -203,6 +205,23 @@ int ballenaCommand(int argc, char** argv) {
     CHECK(b.pause(help_text::kBack) && t.until(5, [&] { return !t.away(); }), "Bob vuelve a su partida");
     CHECK(b.w->whaleSecret().stage == WhaleSecret::kSeen && b.w->whaleSecret().mine == theirs && b.w->whaleSecret().theirs == mine, "con las cifras al revés que ella");
 
+    std::puts("El museo");
+    {
+        const Record *cell = esm.byEditorId(kMuseumName), *hatch = esm.byFormId(kMuseumHatch), *door = esm.byFormId(kMuseumDoor);
+        CHECK(cell && hatch && door && esm.cellOf(*door) == cell && !esm.worldOf(*door) && esm.worldOf(*hatch) == kWasteland, "la trampilla da al Yermo, y la puerta a la galería");
+        CellScene scene;
+        GameData none;
+        CHECK(buildCell(esm, none, kMuseumName, scene, &err) && scene.placements.size() == museumSpots().size() && scene.lights.size() > 10, "con sus figuras y sus luces");
+        std::set<std::string> here;
+        for (const OrigamiSpot& s : museumSpots()) here.insert(s.figure);
+        CHECK(here.size() == origamiCount(), "están todas");
+        CHECK(scene.doors.size() == 1 && scene.doors[0].teleport && scene.doors[0].destWorld == kWasteland, "y se sale");
+        for (Friend* who : {&a, &b}) {
+            who->as([&] { return who->go(kWasteland); });
+            CHECK(!who->w->enabled(kMuseumHatch), who->name + ": la trampilla no está hasta que se sepa");
+        }
+    }
+
     std::puts("Trastorillo, después");
     for (Friend* who : {&a, &b}) {
         const int x = who == &a ? mine : theirs, y = who == &a ? theirs : mine;
@@ -218,7 +237,10 @@ int ballenaCommand(int argc, char** argv) {
         k.bye();
         for (int i = 0; i < 20 && who->w->menuOpen(); ++i) who->w->pressButton(0), who->as([&] { who->tick(0.1f); });
         float at[3] = {};
-        CHECK(who->w->whaleSecret().stage == WhaleSecret::kFound && who->w->marker(true, at) && std::hypot(at[0] - kMuseum[0], at[1] - kMuseum[1]) < 1, "y el museo queda marcado en el mapa");
+        CHECK(who->w->whaleSecret().stage == WhaleSecret::kFound && who->w->marker(true, at) && std::hypot(at[0] - kMuseumAt[0], at[1] - kMuseumAt[1]) < 1, "y el museo queda marcado en el mapa");
+        CHECK(who->w->enabled(kMuseumHatch), "y la trampilla, a la vista");
+        const auto known = who->save();
+        CHECK(who->as([&] { return who->w->loadGame(known, &err); }) && who->w->enabled(kMuseumHatch), "también al volver a la partida");
     }
     std::printf("%d fallos\n", failures);
     return failures ? 1 : 0;

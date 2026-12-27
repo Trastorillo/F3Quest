@@ -237,7 +237,8 @@ void GameWorld::wandererSaid(uint32_t info) {
     if (info >= kWhaleYes && info < kWhaleYes + 10 && whaleSecret_.stage == WhaleSecret::kSeen) {
         whaleSecret_.stage = WhaleSecret::kFound;
         x_.markerSpace = kWasteland;
-        std::memcpy(x_.markerPos, kMuseum, sizeof(x_.markerPos));
+        std::memcpy(x_.markerPos, kMuseumAt, sizeof(x_.markerPos));
+        openMuseum();
         notify("The place is marked on your map.");
     }
     if (info == kGiveKits && kitsOwed() > 0) {

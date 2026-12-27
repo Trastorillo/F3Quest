@@ -173,6 +173,9 @@ bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error, 
         if (r.type == fourcc("LAND")) cells_[it->second].land = &r;
         else if (isRef(r.type)) cells_[it->second].refs.push_back(&r);
     }
+    for (const Record& r : esm.own())  // lo que pone F3Quest (data/own_records.h)
+        if (r.parentGroup >= 0 && inWorld[size_t(r.parentGroup)])
+            if (auto it = cellKey.find(cellLabel[size_t(r.parentGroup)]); it != cellKey.end() && isRef(r.type)) cells_[it->second].refs.push_back(&r);
     if (cells_.empty()) { setErr(error, "el espacio de mundo " + editorId_ + " no tiene celdas"); return false; }
     if (landParent_) {
         for (auto& [k, ci] : cells_) ci.land = nullptr;

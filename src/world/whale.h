@@ -51,8 +51,7 @@ struct WhaleSecret {
     int mine = 0, theirs = 0;   // la cifra que vio este jugador y la de su amigo
 };
 
-constexpr uint32_t kWasteland = 0x0000003C;
-constexpr float kMuseum[3] = {-115840, 61952, 14224};  // el llano del monorraíl, al oeste de Shalebridge
+constexpr uint32_t kWasteland = 0x0000003C;  // el museo está en data/own_records.h
 
 // Su canto, hecho aquí
 std::shared_ptr<const audio::Pcm> whaleSong();

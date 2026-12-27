@@ -14,6 +14,25 @@ constexpr uint32_t kWandererBase = 0xF3000810;  // Trastorillo (world/wanderer.h
 constexpr uint32_t kWandererWalk = 0xF3000811;  // y su paseo
 constexpr uint32_t kMegatonBomb = 0x00014BC8;   // la bomba, en medio de Megaton: su paseo es alrededor
 
+// El museo de origami (world/whale.h): una trampilla entre las rocas, bajo el tren parado al oeste de Shalebridge, escondida hasta
+// que Trastorillo dice dónde está, y una galería hecha con las piezas de los refugios. Las figuras, en world/origami.cpp
+constexpr uint32_t kMuseumCell = 0xF3001000;
+constexpr uint32_t kMuseumHatch = 0xF3001001;   // en el Yermo
+constexpr uint32_t kMuseumDoor = 0xF3001002;    // la de dentro
+constexpr uint32_t kMuseumRefs = 0xF3001010;    // y lo demás, en orden
+inline constexpr char kMuseumName[] = "F3QOrigamiMuseum";
+constexpr float kMuseumAt[3] = {-115700, 61640, 14224};  // la trampilla; z: la del suelo
+// La galería: casillas de 256 unidades; el foso, en medio, de la 1 a kMuseumRows - 2, y la entrada por -Y
+constexpr float kMuseumTile = 256;
+constexpr int kMuseumRows = 9, kMuseumSide = 2;
+constexpr float kMuseumStand = 61;  // lo que levantan las peanas
+
+struct MuseumStand {
+    float x, y, yaw;  // yaw: hacia dónde mira la figura
+};
+constexpr int kMuseumStands = 23;
+MuseumStand museumStand(int i);
+
 void addOwnRecords(EsmFile& esm);
 
 }  // namespace f3
