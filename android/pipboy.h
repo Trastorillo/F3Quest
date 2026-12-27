@@ -86,11 +86,14 @@ struct PipBoy {
     bool hasOffset = false;
     bool offsetSaved = false;  // la eligió el jugador (agarrándolo o de savePath): no se cambia por la del modelo
     float size = 1;            // tamaño del Pip-Boy de la muñeca ahora (pipboyFit)
+    float base[16];            // la de la pantalla del modelo, siempre a mano para comparar con la elegida
+    bool hasBase = false;
     float offsetSize = 1;      // tamaño del Pip-Boy (f3::PipboySize) con el que se eligió la guardada
     std::string savePath;
     float anchor[16];        // panel -> espacio STAGE en este fotograma
     bool anchorValid = false;
     bool grabbing = false;
+    bool grabFloating = false;  // lo agarrado iba delante de la cabeza: no tiene nada que ver con la muñeca
     float grabRel[16];       // panel respecto a la mano derecha mientras se agarra
     bool grabLatched = false;
     // GL

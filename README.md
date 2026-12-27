@@ -84,7 +84,7 @@ una tienda) no saltan.
 Los brazos del cuerpo siguen a los mandos; el Pip-Boy va en la muñeca izquierda (con `Settings > Display > Pip-Boy Screen` en
 `Large`, se lee en grande delante del jugador). En `Settings > Display`, `Menu Position` en `Fixed` deja quietos los menús que se abren
 delante en vez de seguir a la cabeza, y `Menu Size` y `Menu Distance` cambian su tamaño y su distancia. Con el Pip-Boy abierto, el grip
-derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño). En el lanzador, "Postura: sentado"
+derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño); si se suelta lejos de la muñeca, vuelve a su sitio. En el lanzador, "Postura: sentado"
 sube la vista a la altura de pie (se mide al entrar y al recentrar la vista). Al moverse, las piernas andan y corren con las animaciones del juego (de pie o agachado, hacia donde se va).
 
 ## Qué falta
