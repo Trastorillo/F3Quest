@@ -132,6 +132,39 @@ void holsters() {
     check(!s.press(1).change, "con un menú delante, nada");
     s.in.enabled = true, s.in.holsters = false;
     check(!s.press(1).change, "con la opción quitada, nada");
+    // Con todos los sitios llenos
+    {
+        constexpr uint32_t kGrenade = 0x12, kNew = 0x13;
+        Sim f;
+        f.bag.insert({kGrenade, kNew});
+        const auto fill = [&] {
+            f.h.reset(), f.in.hand[1].grip = false, f.away(1);
+            f.in.weapon = kNew, f.in.weaponLong = false;
+            f.h.setSlot(VrHands::kRightHip, kPistol), f.h.setSlot(VrHands::kLeftHip, kGrenade);
+            f.h.setSlot(VrHands::kRightShoulder, kRifle), f.h.setSlot(VrHands::kLeftShoulder, kShotgun);
+            f.step();
+        };
+        const auto hold = [&](float s) {
+            VrHandsOutput last;
+            f.in.hand[1].grip = true;
+            for (int i = 0; i < int(s * 72); ++i)
+                if (const VrHandsOutput o = f.step(); o.change) last = o;
+            return last;
+        };
+        fill(), f.slot(1, VrHands::kLeftHip), hold(0.3f), f.in.hand[1].grip = false, f.step();
+        check(f.in.weapon == kGrenade && f.h.slot(VrHands::kLeftHip) == kNew, "sitios llenos: un toque cambia la de la mano por la del sitio");
+        fill(), f.slot(1, VrHands::kLeftHip);
+        o = hold(1.5f);
+        check(o.change && !o.equip && !f.in.weapon && f.h.slot(VrHands::kLeftHip) == kNew, "sin soltar, la nueva se queda en el sitio y la de antes va al inventario");
+        check(f.h.slot(VrHands::kRightHip) == kPistol && f.h.slot(VrHands::kRightShoulder) == kRifle && f.h.slot(VrHands::kLeftShoulder) == kShotgun, "y las demás no se mueven");
+        check(f.step().taken[1] && !f.in.weapon, "seguir apretando no hace nada más");
+        fill(), f.slot(1, VrHands::kLeftHip), hold(0.3f), f.away(1), hold(1.5f);
+        check(f.in.weapon == kGrenade, "sacarla y llevársela sin soltar el agarre no la guarda");
+        fill(), f.in.weapon = 0, f.step(), f.h.setSlot(VrHands::kRightHip, kPistol), f.slot(1, VrHands::kRightHip), hold(1.5f);
+        check(!f.in.weapon && !f.h.slot(VrHands::kRightHip), "con la mano vacía, sin soltar, el sitio se vacía");
+        fill(), f.in.weapon = kKnife, f.step();
+        check(f.h.slot(VrHands::kRightHip) == kPistol && f.h.slot(VrHands::kLeftHip) == kGrenade, "elegir otra en el Pip-Boy no quita ninguna de las que lleva");
+    }
     // Vibra al llegar y no a cada paso
     Sim b;
     b.in.weapon = kPistol;

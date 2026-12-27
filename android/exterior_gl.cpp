@@ -2187,92 +2187,18 @@ bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt)
     const Cell* c = objectsCellAt(pos[0] + dx, pos[1] + dy);
     if (!c) c = objectsCellAt(pos[0], pos[1]);
     if (!c) return false;  // aún no ha llegado: el jugador espera quieto
-    const bool wasOnGround = velZ == 0;
-    const float start[2] = {pos[0], pos[1]};
-    const float z0 = pos[2];
-    // Paredes y suelo se buscan aquí, en la celda y en sus 8 vecinas (un objeto es de la celda donde está su origen, pero puede
-    // asomar a la de al lado: una curva de carretera larga) y en el terreno. Si no, el jugador saltaba cada
-    // fotograma entre el asfalto de la celda vecina y el terreno, y se veía doble.
-    // Paredes: las de la celda y sus 8 vecinas, en pasos cortos para no atravesar paredes finas
-    const Cell* near[9];
-    int nNear = 0;
-    {
-        int cx = f3::cellCoord(pos[0] + dx), cy = f3::cellCoord(pos[1] + dy);
-        for (int oy = -1; oy <= 1; ++oy)
-            for (int ox = -1; ox <= 1; ++ox) {
-                auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, cx + ox, cy + oy));
-                if (it != cells_.end() && it->second.data) near[nNear++] = &it->second;
-            }
-    }
-    float len = std::sqrt(dx * dx + dy * dy);
-    int steps = std::max(1, int(std::ceil(len / (f3::CollisionWorld::kRadius * 0.5f))));
-    for (int st = 0; st < steps; ++st) {
-        pos[0] += dx / float(steps);
-        pos[1] += dy / float(steps);
-        for (int k = 0; k < nNear; ++k) near[k]->data->collision.pushOut(pos);
-    }
-    pos[2] = z0;
-    // Personajes de las celdas vecinas (los de la propia ya los ha mirado move)
-    {
-        int cx = int(std::floor(pos[0] / f3::kExteriorCellSize)), cy = int(std::floor(pos[1] / f3::kExteriorCellSize));
-        for (int oy = -1; oy <= 1; ++oy)
-            for (int ox = -1; ox <= 1; ++ox) {
-                auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, cx + ox, cy + oy));
-                if (it == cells_.end() || !it->second.uploaded || &it->second == c) continue;
-                it->second.data->collision.pushOutActors(pos);
-            }
-    }
-    const bool rising = velZ > 0;  // saltando: no se pega al suelo hasta que empiece a caer
-    // Lo que se sube andando: escombros y trozos de carretera (en el juego la cápsula se sube a ellos)
-    const float climb = wasOnGround ? kExteriorStep : f3::CollisionWorld::kStepHeight;
-    float ground = -1e30f, h;
-    bool has = false;
-    if (objectGround(pos[0], pos[1], z0 + climb, z0 - 4096.0f, h)) { ground = h; has = true; }
-    if (terrainHeight(pos[0], pos[1], h) && h <= z0 + climb && h > ground) { ground = h; has = true; }
-    bool onGround = false;
-    // De pie: se sigue el suelo, también cuesta abajo (hasta 2 escalones) en vez de caer a saltos
-    if (!rising && has && (ground >= z0 - 2.0f || (wasOnGround && z0 - ground < f3::CollisionWorld::kStepHeight * 2))) {
-        pos[2] = ground;
-        velZ = 0;
-        onGround = true;
-    } else {
-        velZ -= kGravity * dt;
-        float nz = z0 + velZ * dt;
-        float top;
-        if (velZ > 0 && c->data->collision.ceilingHeight(pos[0], pos[1], z0 + f3::CollisionWorld::kHeight - 1.0f,
-                                                         nz + f3::CollisionWorld::kHeight, top)) {
-            nz = std::max(z0, top - f3::CollisionWorld::kHeight);
-            velZ = 0;
+    // La celda y sus 8 vecinas: un objeto es de la celda donde está su origen, pero puede asomar a la de al lado (una curva de
+    // carretera larga)
+    walk_.near.clear();
+    const int cx = f3::cellCoord(pos[0] + dx), cy = f3::cellCoord(pos[1] + dy);
+    for (int oy = -1; oy <= 1; ++oy)
+        for (int ox = -1; ox <= 1; ++ox) {
+            auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, cx + ox, cy + oy));
+            if (it != cells_.end() && it->second.data) walk_.near.push_back({&it->second.data->collision, it->second.uploaded});
         }
-        if (has && nz <= ground) {
-            nz = ground;
-            velZ = 0;
-            onGround = true;
-        }
-        pos[2] = nz;
-    }
-    // Nunca por debajo del terreno
-    if (terrainHeight(pos[0], pos[1], h) && pos[2] < h) {
-        pos[2] = h;
-        velZ = 0;
-        onGround = true;
-    }
-    // Desatascar: si se intenta andar y no se avanza durante un rato (metido en una roca o entre varias), se sube
-    // al jugador encima de lo que tenga debajo, como mucho kUnstuckClimb más arriba.
-    float want = dx * dx + dy * dy, got = (pos[0] - start[0]) * (pos[0] - start[0]) + (pos[1] - start[1]) * (pos[1] - start[1]);
-    if (want > 1.0f && got < want * 0.01f) stuckTime_ += dt;
-    else stuckTime_ = 0;
-    if (stuckTime_ > kUnstuckSeconds) {
-        stuckTime_ = 0;
-        float top;
-        if (c->data->collision.groundHeight(pos[0] + dx, pos[1] + dy, pos[2] + kUnstuckClimb, pos[2], top) ||
-            c->data->collision.groundHeight(pos[0], pos[1], pos[2] + kUnstuckClimb, pos[2], top)) {
-            pos[2] = top + 1;
-            velZ = 0;
-            onGround = true;
-        }
-    }
-    return onGround;
+    walk_.own = &c->data->collision;
+    if (!walk_.terrain) walk_.terrain = [this](float x, float y, float& h) { return terrainHeight(x, y, h); };
+    return walk_.move(pos, dx, dy, velZ, dt);
 }
 
 ExteriorView::DoorRef ExteriorView::aimedDoor(const float player[3], float yaw) const {

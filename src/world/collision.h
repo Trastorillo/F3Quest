@@ -120,11 +120,15 @@ public:
     bool move(float pos[3], float dx, float dy, float& velZ, float dt) const;
     // ¿Desde ahí se puede dar un paso largo hacia algún lado, o se está encajado?
     bool roomToWalk(const float pos[3]) const;
+    // ¿Metido dentro de una roca? Las que rodean ese punto: por encima y a casi todos los lados
+    // se ve la cara de detrás, la que no se pinta. Solo rocas: un túnel también rodea, y por sus paredes no se sale
+    void enclosing(const float p[3], std::vector<int>& out) const;
     // Solo empuja fuera de los personajes (para los de las celdas vecinas en el exterior)
     bool pushOutActors(float pos[3]) const;
     // Empuja al jugador (pies en pos) fuera de las paredes cercanas, solo en horizontal. Los exteriores lo usan con
     // la celda del jugador y sus vecinas.
-    void pushOut(float pos[3]) const;
+    // skip: colocaciones que no empujan (de las que está saliendo desde dentro, enclosing)
+    void pushOut(float pos[3], const std::vector<int>* skip = nullptr) const;
 
     // --- Consultas de rayo y cilindros que se mueven (combate, src/world/combat.*) ---
     struct RayHit {
@@ -134,7 +138,8 @@ public:
         int placement = -1;          // colocación tocada
     };
     // Rayo (dir unitario) contra la geometría que choca: el primer impacto a menos de maxDist
-    bool raycast(const float o[3], const float dir[3], float maxDist, RayHit& hit) const;
+    // rocks: solo las rocas
+    bool raycast(const float o[3], const float dir[3], float maxDist, RayHit& hit, bool rocks = false) const;
     // Rayo contra los cilindros de los personajes (sin contar ignorePlacement): el más cercano
     bool raycastActors(const float o[3], const float dir[3], float maxDist, RayHit& hit, int ignorePlacement = -1) const;
     // Añade los triángulos que tocan una caja (la caída con física, world/ragdoll.*)
@@ -170,6 +175,8 @@ private:
     std::vector<Actor> actors_;
     enum : uint8_t { kSolid = 0, kOff = 1, kOpened = 2 };
     std::vector<uint8_t> off_;  // por colocación: si choca (kSolid), no está (kOff) o es una puerta abierta (kOpened)
+    bool rocks_ = false;  // hay alguna
+    std::vector<uint8_t> rock_;  // por colocación: es una roca (por el nombre de su modelo)
     std::vector<uint32_t> first_;  // por colocación: su primer triángulo en tris_ (van seguidos)
     std::unordered_map<uint64_t, NifXform> posed_;  // (colocación, forma) -> desplazamiento que ya llevan sus triángulos
     static constexpr float kCell = 128.0f;

@@ -74,7 +74,8 @@ los mandos Touch, salvo B e Y, que están cambiados (saltar con la mano derecha 
 | Agarre izquierdo | Granada | Coge lo que toca la mano, como el derecho. En el pecho saca un estimulante: se clava en el otro antebrazo o volviendo al pecho. En el cañón de un arma larga, la sujeta con las dos manos |
 
 Las armas guardadas se ven en el cuerpo: dos en la cadera y dos a la espalda. Al elegir otra en el Pip-Boy, la de antes va a
-su sitio. En las armas con mira telescópica, al acercar el ojo a la lente se ve con el aumento que tiene en el juego. Todo esto
+su sitio, si está libre. Si en el sitio ya hay un arma, un toque del agarre la cambia por la de la mano; sin soltar el agarre algo
+menos de un segundo, la que había pasa al inventario y la mano queda libre. En las armas con mira telescópica, al acercar el ojo a la lente se ve con el aumento que tiene en el juego. Todo esto
 se quita y se pone en `Settings > Controls` (Body Holsters, Chest Stimpak, Two-Handed Aim, Scopes).
 
 Las minas armadas pitan al acercarse: con A se desactivan y se guardan. Las que están puestas como un objeto más (en una mesa, en

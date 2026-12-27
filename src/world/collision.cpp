@@ -64,11 +64,16 @@ void CollisionWorld::build(const CellScene& scene) {
     nonSolid_.clear();
     off_.assign(scene.placements.size(), 0);
     first_.assign(scene.placements.size() + 1, 0);
+    rock_.assign(scene.placements.size(), 0);
+    rocks_ = false;
     posed_.clear();
     for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
         const Placement& p = scene.placements[pi];
         first_[pi] = uint32_t(tris_.size());
         if (p.hidden) off_[pi] = kOff;
+        if (!p.actor && p.model >= 0 && size_t(p.model) < scene.modelKeys.size())
+            for (const char* w : {"rock", "boulder", "cliff"}) rock_[pi] |= scene.modelKeys[size_t(p.model)].find(w) != std::string::npos;
+        rocks_ = rocks_ || rock_[pi];
         if (p.actor) continue;  // los personajes no hacen de suelo ni de pared (de momento)
         const NifModel& model = scene.models[size_t(p.model)];
         for (size_t si = 0; si < model.shapes.size(); ++si) {
@@ -400,12 +405,13 @@ bool CollisionWorld::supportHeight(float x, float y, float zTop, float zBottom, 
     return found;
 }
 
-void CollisionWorld::pushOut(float pos[3]) const {
+void CollisionWorld::pushOut(float pos[3], const std::vector<int>* skip) const {
     // Tres esferas a lo largo del cuerpo, por encima de la altura de escalón
     const float heights[3] = {kStepHeight + kRadius, (kStepHeight + kHeight) * 0.5f, kHeight - kRadius};
     for (int iter = 0; iter < 3; ++iter) {
         bool moved = false;
         forNear(pos[0] - kRadius, pos[1] - kRadius, pos[0] + kRadius, pos[1] + kRadius, [&](const Tri& t) {
+            if (skip && std::find(skip->begin(), skip->end(), t.placement) != skip->end()) return;
             for (float hz : heights) {
                 float c[3] = {pos[0], pos[1], pos[2] + hz};
                 float q[3];
@@ -649,8 +655,36 @@ bool rayTri(const float* o, const float* d, const float* a, const float* b, cons
 }
 }  // namespace
 
-bool CollisionWorld::raycast(const float o[3], const float dir[3], float maxDist, RayHit& hit) const {
-    if (tris_.empty() || !(maxDist > 0)) return false;
+void CollisionWorld::enclosing(const float p[3], std::vector<int>& out) const {
+    out.clear();
+    if (!rocks_) return;
+    struct Lid { int placement; float h; bool behind; };
+    static thread_local std::vector<Lid> lids;  // por colocación, lo primero que hay encima
+    lids.clear();
+    forNear(p[0], p[1], p[0], p[1], [&](const Tri& t) {
+        float h;
+        if (!rock_[size_t(t.placement)] || !heightIn(t.a, t.b, t.c, p[0], p[1], h) || h <= p[2]) return;
+        auto it = std::find_if(lids.begin(), lids.end(), [&](const Lid& l) { return l.placement == t.placement; });
+        if (it == lids.end()) lids.push_back({t.placement, h, t.n[2] > 0});
+        else if (h < it->h) it->h = h, it->behind = t.n[2] > 0;
+    });
+    for (const Lid& l : lids) {
+        if (!l.behind) continue;
+        int sides = 0;
+        for (int k = 0; k < 8; ++k) {
+            const float a = float(k) * 0.78539816f + 0.1f, dir[3] = {std::sin(a), std::cos(a), 0};
+            float best = 1e30f, d;
+            bool behind = false;
+            for (uint32_t i = first_[size_t(l.placement)]; i < first_[size_t(l.placement) + 1]; ++i)
+                if (const Tri& t = tris_[i]; rayTri(p, dir, t.a, t.b, t.c, d) && d < best) best = d, behind = dot(t.n, dir) > 0;
+            sides += behind;
+        }
+        if (sides >= 6) out.push_back(l.placement);
+    }
+}
+
+bool CollisionWorld::raycast(const float o[3], const float dir[3], float maxDist, RayHit& hit, bool rocks) const {
+    if ((rocks && !rocks_) || tris_.empty() || !(maxDist > 0)) return false;
     // El tramo del rayo que pasa por encima de esta celda
     float from = 0, to = maxDist;
     for (int k = 0; k < 2; ++k) {
@@ -674,7 +708,7 @@ bool CollisionWorld::raycast(const float o[3], const float dir[3], float maxDist
         float x0 = o[0] + dir[0] * a, y0 = o[1] + dir[1] * a, x1 = o[0] + dir[0] * b, y1 = o[1] + dir[1] * b;
         forNear(std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1), [&](const Tri& t) {
             float d;
-            if (rayTri(o, dir, t.a, t.b, t.c, d) && d < best) {
+            if ((!rocks || rock_[size_t(t.placement)]) && rayTri(o, dir, t.a, t.b, t.c, d) && d < best) {
                 best = d;
                 bestTri = &t;
             }

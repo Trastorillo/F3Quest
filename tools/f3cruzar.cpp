@@ -35,6 +35,7 @@
 #include "world/collision.h"
 #include "world/door_anim.h"
 #include "world/exterior.h"
+#include "world/exterior_walk.h"
 #include "world/game_world.h"
 #include "world/hooks.h"
 
@@ -183,27 +184,17 @@ public:
         if (any) z = best;
         return any;
     }
-    // Como ExteriorView::move, sin saltos ni el desatasco (aquí interesa saber si se atasca)
+    // Como ExteriorView::move
+    ExteriorWalk step;
     bool walk(float dx, float dy, float dt) {
-        const float step = velZ == 0 ? 56.0f : CollisionWorld::kStepHeight, z0 = pos[2];
-        const int n = std::max(1, int(std::ceil(std::hypot(dx, dy) / (CollisionWorld::kRadius * 0.5f))));
-        for (int i = 0; i < n; ++i) {
-            pos[0] += dx / float(n);
-            pos[1] += dy / float(n);
-            for (const auto& [k, c] : cells)
-                if (c.data) c.data->collision.pushOut(pos);
-        }
-        float g;
-        const bool has = ground(pos[0], pos[1], z0 + step, z0 - 4096, g);
-        if (has && (g >= z0 - 2 || (velZ == 0 && z0 - g < CollisionWorld::kStepHeight * 2))) {
-            pos[2] = g;
-            velZ = 0;
-            return true;
-        }
-        velZ -= CollisionWorld::kGravity * dt;
-        pos[2] = z0 + velZ * dt;
-        if (has && pos[2] <= g) pos[2] = g, velZ = 0;
-        return velZ == 0;
+        step.near.clear(), step.own = nullptr;
+        for (const auto& [k, c] : cells)
+            if (c.data) {
+                step.near.push_back({&c.data->collision, true});
+                if (k == std::pair{cellCoord(pos[0]), cellCoord(pos[1])}) step.own = &c.data->collision;
+            }
+        if (!step.terrain) step.terrain = [this](float x, float y, float& h) { return terrain(x, y, h); };
+        return step.move(pos, dx, dy, velZ, dt);
     }
     // Qué hay a la altura del pecho en una dirección
     std::string ahead(float dx, float dy, float dist) const {

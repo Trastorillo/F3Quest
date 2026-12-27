@@ -1488,6 +1488,8 @@ int main(int argc, char** argv) {
     if (cmd == "sistemas") return sistemasCommand(argc, argv);
     int companerosCommand(int argc, char** argv);  // companeros <esm> <partida.f3q> [Nombre] [--forzar]
     if (cmd == "companeros") return companerosCommand(argc, argv);
+    int rocasCommand(int argc, char** argv);  // f3rocas.cpp
+    if (cmd == "rocas") return rocasCommand(argc, argv);
     int cruzarCommand(int argc, char** argv);  // f3cruzar.cpp
     if (cmd == "cruzar") return cruzarCommand(argc, argv);
 

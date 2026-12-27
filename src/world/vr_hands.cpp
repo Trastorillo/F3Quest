@@ -100,13 +100,17 @@ void VrHands::reset() {
     log = keep;
 }
 
-// Guarda un arma en el primer sitio libre de los suyos; sin sitio, en el primero
+// Guarda un arma en el primer sitio libre de los suyos; sin sitio, se queda en el inventario y no quita ninguna de las que lleva
 void VrHands::stow(uint32_t weapon, const VrHandsInput& in) {
     if (!weapon || !in.has || !in.has(weapon)) return;
     for (uint32_t s : slots_)
         if (s == weapon) return;
     const int first = in.isLong && in.isLong(weapon) ? kRightShoulder : kRightHip;
-    slots_[slots_[first] && !slots_[first + 1] ? first + 1 : first] = weapon;
+    for (int s : {first, first + 1})
+        if (!slots_[s]) {
+            slots_[s] = weapon;
+            return;
+        }
 }
 
 // Lo que ha cambiado por su cuenta: el Pip-Boy, un guion, algo vendido o soltado
@@ -136,7 +140,7 @@ VrHandsOutput VrHands::update(const VrHandsInput& in) {
     if (two_ && (!in.enabled || !in.twoHands || !in.weapon || !in.weaponLong || !gripWas_[0] || !in.hand[1].valid)) two_ = false;
     if (two_ && std::fabs(dist(in.hand[0].pos, in.hand[1].pos) - std::sqrt(dot(twoAt_, twoAt_))) > 22 * in.scale) two_ = false;  // se ha ido
     if (!in.enabled) {
-        stimHand_ = -1;
+        stimHand_ = swapAt_ = -1;
         zoneWas_[0] = zoneWas_[1] = -1;
         out.taken[0] = taken_[0], out.taken[1] = taken_[1];
         return out;
@@ -174,6 +178,7 @@ VrHandsOutput VrHands::update(const VrHandsInput& in) {
         const auto& me = in.hand[h];
         if (!me.valid || me.busy || (h == 0 && two_) || stimHand_ == h) {
             zoneWas_[h] = -1;
+            if (h == 1) swapAt_ = -1;
             continue;
         }
         // Dónde está: el sitio más cercano de los que ahora sirven para algo. Al salir, un poco más de margen
@@ -193,6 +198,17 @@ VrHandsOutput VrHands::update(const VrHandsInput& in) {
         if (in.chest && !(h == 1 && in.weapon)) near(kSlots, at, kChestReach);
         if (zone >= 0 && zone != zoneWas_[h] && buzzWait_[h] <= 0) out.buzz[h] = std::max(out.buzz[h], 0.2f);
         zoneWas_[h] = zone;
+        if (h == 1 && swapAt_ >= 0) {
+            if (!gripWas_[1] || zone != swapAt_ || !in.weapon) swapAt_ = -1;
+            else if ((swapTime_ += in.dt) >= kBagHold) {
+                swapAt_ = -1;
+                out.change = true, out.equip = 0;
+                out.buzz[1] = 0.8f;
+                seen_ = 0;  // al inventario, no a otro sitio del cuerpo
+                say("manos: lo que había en el sitio " + std::to_string(zone) + ", al inventario");
+                continue;
+            }
+        }
         if (zone >= 0) buzzWait_[h] = kBuzzEvery;  // vuelve a avisar cuando lleve un rato fuera
         if (!press[h] || zone < 0) continue;
         taken_[h] = true;
@@ -209,6 +225,7 @@ VrHandsOutput VrHands::update(const VrHandsInput& in) {
         out.change = true, out.equip = draw;
         out.buzz[h] = 0.5f;
         seen_ = draw;  // ya está guardada: sync no tiene que hacer nada
+        swapAt_ = draw ? zone : -1, swapTime_ = 0;
         say("manos: sitio " + std::to_string(zone) + (draw ? ", saca un arma" : ", guarda el arma"));
     }
     out.taken[0] = taken_[0], out.taken[1] = taken_[1];

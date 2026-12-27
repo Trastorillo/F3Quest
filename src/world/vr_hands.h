@@ -47,6 +47,9 @@ struct VrHandsOutput {
 class VrHands {
 public:
     enum Slot { kRightHip, kLeftHip, kRightShoulder, kLeftShoulder, kSlots };
+    // Con el agarre apretado este rato (s) sin moverse del sitio, lo que había en él se queda en el inventario: con todos los
+    // sitios llenos no había forma de cambiar un arma por otra y quedarse con las manos libres
+    static constexpr float kBagHold = 0.7f;
     static constexpr float kHipReach = 13, kShoulderReach = 16, kChestReach = 11;  // radio de cada sitio
 
     VrHandsOutput update(const VrHandsInput& in);
@@ -83,6 +86,8 @@ private:
     bool synced_ = false;
     bool gripWas_[2] = {false, false}, taken_[2] = {false, false};
     int zoneWas_[2] = {-1, -1};
+    int swapAt_ = -1;             // el sitio del que acaba de sacar un arma sin soltar el agarre
+    float swapTime_ = 0;
     float buzzWait_[2] = {0, 0};
     int stimHand_ = -1;
     uint32_t stim_ = 0;

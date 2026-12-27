@@ -22,6 +22,7 @@
 #include "world/destruction.h"
 #include "world/door_anim.h"
 #include "world/exterior.h"
+#include "world/exterior_walk.h"
 #include "world/weather.h"
 #include "frustum.h"
 #include "fx_gl.h"
@@ -300,8 +301,6 @@ private:
     void freeCell(Cell& c);
     const Cell* objectsCellAt(float x, float y) const;
     bool objectGround(float x, float y, float zTop, float zBottom, float& z) const;  // objetos de esta celda y vecinas
-    static constexpr float kGravity = 1400.0f;     // unidades/s², la misma que CollisionWorld
-    static constexpr float kExteriorStep = 56.0f;  // ~80 cm: lo que se sube andando en el exterior (objetos)
     struct Blended {
         float dist2;
         const Cell* cell;
@@ -318,8 +317,7 @@ private:
     float ptrHit_[3] = {0, 0, 0};
     unsigned marks_ = 0;
     GLuint ptrVao_ = 0, ptrVbo_ = 0;  // transparentes de este fotograma, para ordenarlos
-    static constexpr float kUnstuckSeconds = 1.5f, kUnstuckClimb = 600.0f;
-    mutable float stuckTime_ = 0;  // tiempo intentando andar sin avanzar (move() es const para main.cpp)  // de la celda cargada (entera o solo terreno) en (x, y)
+    mutable f3::ExteriorWalk walk_;  // move() es const para main.cpp
     void updateHoles();
     float holeTerrain_[4] = {1, 1, 0, 0};
     static constexpr int kHoleSide = 2 * kObjectRadius + 1;  // celdas con objetos alrededor del jugador (5x5 = 25 bits)
