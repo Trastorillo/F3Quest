@@ -34,6 +34,9 @@ public:
     // El cuerpo del jugador
     void blob(const float feet[3], float radius);
     void build(FxFrame& frame, uint32_t texture, const Ground& ground);
+    // Con las sombras del sol de verdad (world/sun_shadow.h): cuánto sol da en un punto. Lo que ya sale en su mapa se queda sin la
+    // mancha alargada, y lo demás solo la lleva al sol
+    std::function<float(const float at[3])> sunAt;
     std::function<void(const CellScene&, int placement, const float at[3], float a, float b, float high)> trace;  // para las pruebas
     // Antes de soltar una escena: otra nueva podría caer en su misma dirección
     void forget(const CellScene& s) {
@@ -56,10 +59,11 @@ private:
         float was[16] = {};
         bool use = false;
         float at[3] = {}, a[2] = {}, b[2] = {}, high = 0, margin = 0;
-        int last = 0;
+        int last = 0, sunAsked = -1000;
+        float sunny = -1, sunGoal = 1;  // cuánto sol le da (< 0: aún no se sabe)
         Patch under, away;
     };
-    struct Caster { Shape* shape; float dist, alpha; bool actor; };
+    struct Caster { Shape* shape; float dist, alpha; bool actor, mapped = false; };
     struct Near { std::vector<int> objects, actors; int at = -1000; size_t of = 0; };
 
     static uint64_t key(const CellScene& s, int i) { return uint64_t(reinterpret_cast<uintptr_t>(&s)) * 1099511628211ull + uint64_t(i); }

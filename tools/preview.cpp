@@ -3,6 +3,7 @@
 #include "world/actor.h"
 #include "world/collision.h"
 #include "world/fx.h"
+#include "world/sun_shadow.h"
 #include "world/ground_shadow.h"
 #include "world/halo.h"
 #include "world/lighting.h"
@@ -92,6 +93,8 @@ enum Pass { kOpaque, kCutPass, kHairCorePass, kHairEdgePass, kBlend, kPasses }; 
 }  // namespace
 
 void setPreviewSky(const SkyState* sky) { gSky = sky; }
+static const SunDepth* gSun = nullptr;
+void setPreviewSun(const SunDepth* sun) { gSun = sun; }
 void setPreviewWater(const PreviewWater* water) { gWater = water; }
 void setPreviewGlow(bool on) { gGlow = on; }
 static const PreviewMirrors* gMirrors = nullptr;
@@ -139,6 +142,7 @@ void simulateShadows(const CellScene& scene, const PreviewCamera& cam, const Sky
             g.pose(scene, int(pi), *scene.rigs[size_t(ri)].skeleton, world);
         }
         g.add(scene);
+        if (sky && gSun) g.sunAt = [](const float at[3]) { const float up[3] = {0, 0, 1}, a[3] = {at[0], at[1], at[2] + 4}; return gSun->seen(a, up); };
         g.build(marks, uint32_t(images.size() + 1), [&](float x, float y, float t, float b, float& z) { return cw.groundHeight(x, y, t, b, z); });
         asked += g.asked;
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -451,6 +455,8 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                     if (gSky) skyVertexLight(*gSky, o.n, o.lit);
                 }
 
+                const bool glass = pass == kBlend && s.glass();  // las caras de detrás, antes
+                for (int side = glass ? 0 : 1; side < 2; ++side)
                 for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
                     V tri[3] = {cv[s.indices[t]], cv[s.indices[t + 1]], cv[s.indices[t + 2]]};
                     if (ground) spotCount = spotsNear(spotList, tri[0].w, 200, spots);
@@ -486,7 +492,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                         float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
                         if (std::fabs(area) < 1e-6f) continue;
                         // Pantalla con Y hacia abajo: antihorario en GL = área negativa aquí
-                        if (!doubleSided && area > 0) continue;
+                        if (glass ? (area > 0) != (side == 0) : !doubleSided && area > 0) continue;
                         int x0 = std::max(0, int(std::floor(std::min({sx[0], sx[1], sx[2]}))));
                         int x1 = std::min(W - 1, int(std::ceil(std::max({sx[0], sx[1], sx[2]}))));
                         int y0 = std::max(0, int(std::floor(std::min({sy[0], sy[1], sy[2]}))));
@@ -576,9 +582,10 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         const ReliefPoint rp(nn, tt, float(s.tangents[size_t(s.indices[t]) * 4 + 3]), map, reliefAmount(el), fine);
                                         const float em[3] = {emis[0] * cam.emissiveMult, emis[1] * cam.emissiveMult, emis[2] * cam.emissiveMult};
                                         if (gSky) {
-                                            skyVertexLight(*gSky, rp.bump, l);
+                                            const float seen = gSun ? gSun->seen(wp, rp.n) : 1.0f;
+                                            skyVertexLight(*gSky, rp.bump, l, seen);
                                             ShineSum sun;
-                                            sun.add(rp.n, gSky->sunDir, gSky->sunlightG, 1);
+                                            sun.add(rp.n, gSky->sunDir, gSky->sunlightG, seen);
                                             sun.shine(rp, eye, s.gloss, shine);
                                             skySpots(spots, spotCount, wp, rp.bump, l);
                                             for (int k = 0; k < 3; ++k) l[k] += em[k];
@@ -605,6 +612,12 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                             len += nn[k] * nn[k];
                                         }
                                         for (float& q : nn) q /= std::sqrt(len) + 1e-9f;
+                                        if (gSun) {
+                                            float shade[3];
+                                            const float seen = gSun->seen(wp, nn);
+                                            skyVertexLight(*gSky, nn, shade, 0);
+                                            for (int k = 0; k < 3; ++k) l[k] = shade[k] + (l[k] - shade[k]) * seen;
+                                        }
                                         skySpots(spots, spotCount, wp, nn, l);
                                         for (int k = 0; k < 3; ++k) c[k] = c[k] * l[k] + c[k] * emis[k] * cam.emissiveMult;
                                     } else {
@@ -680,7 +693,10 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
             if (pl.hidden) continue;  // puerta abierta o personaje desactivado
             float d2 = 0;
             for (int k = 0; k < 3; ++k) d2 += (pl.center[k] - cam.pos[k]) * (pl.center[k] - cam.pos[k]);
-            order.push_back({(pass == kBlend && gSky) || pass == kCutPass ? -d2 : 0.0f, pi});  // fuera, los transparentes de lejos a cerca; dentro, solo los macizos
+            // Lo transparente, de lejos a cerca, y las sombras pintadas antes que nada (android/main.cpp)
+            const auto& shapes = sc.models[size_t(pl.model)].shapes;
+            const bool painted = pass == kBlend && !gSky && std::all_of(shapes.begin(), shapes.end(), [](const NifShape& s) { return !s.alphaBlend || s.hair || s.cutSolid() || s.paintedShadow(); });
+            order.push_back({painted ? -1e30f : pass == kBlend || pass == kCutPass ? -d2 : 0.0f, pi});
         }
         std::stable_sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first < b.first; });
         for (auto& [far, pi] : order) {

@@ -67,6 +67,10 @@ public:
     bool ready(const float player[3]) const;
     // Pinta el mundo. vp: vista-proyección (mundo del juego -> recorte, columnas). eye: ojo en el mundo.
     void draw(const float vp[16], const float eye[3]);
+    // Las sombras del sol (modo Quality): una vez por fotograma, antes de ponerse a pintar los ojos
+    void castSun(const float player[3]);
+    bool sunReady() const { return sunMap_.ready(); }
+    float sunAt(const float at[3]) const;  // 1 al sol, 0 si un objeto lo tapa
     // Color del cielo (lineal) para borrar la pantalla
     const float* skyColor() const { return light_.fogColor; }
     // Hora del juego (0-24) y tiempo atmosférico. El reloj avanza en animate() (TimeScale del ESM: 30 = un día
@@ -181,6 +185,8 @@ private:
         float gloss = 0;
         fxgl::ShapeMirror mirror;
         bool blend = false;
+        bool shadow = false;  // sale en el mapa de las sombras del sol
+        bool glass = false;  // cristal: primero sus caras de detrás
         bool hair = false;  // pelo, cejas, barba: el núcleo escribe profundidad y los bordes se mezclan (kHairCore)
         GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;
         float alphaRef = -1;
@@ -195,7 +201,7 @@ private:
     struct Model {
         std::vector<Shape> shapes;
         int refs = 0;
-        bool hasBlend = false, hasSolid = false, hasCut = false, hasHair = false;
+        bool hasBlend = false, hasSolid = false, hasCut = false, hasHair = false, hasShadow = false;
     };
     struct Tex {
         GLuint id = 0;
@@ -242,6 +248,14 @@ private:
     const f3::SpotLight* lamp_ = nullptr;
     fxgl::SpotUniforms spotT_, spotC_, spotS_;  // los de las lámparas, en los mismos
     std::vector<const f3::SpotLight*> spots_, groundSpots_;  // los que se ven en este ojo
+    fxgl::SunMap sunMap_;
+    fxgl::SunUniforms sunT_, sunC_, sunS_;
+    struct SunCaster { const Model* model; const Cell* cell; size_t placement; };
+    std::vector<SunCaster> sunList_;  // lo que falta por pintar del mapa que se está haciendo
+    size_t sunNext_ = 0;
+    static constexpr size_t kSunPiece = 350;  // objetos por fotograma
+    float sunOn_ = 0, sunSeen_ = 1, sunGoal_ = 1;  // sunSeen_: cuánto sol le da al jugador
+    unsigned sunFrame_ = 0;
     static constexpr float kSpotFar = 7000.0f;  // unos 100 m
     double waterTime_ = 0;  // reloj de las olas (s)
     float animTime_ = 0;  // reloj de las animaciones de los personajes (s)
@@ -371,7 +385,7 @@ private:
         void add(double ms) { sum += ms; max = ms > max ? ms : max; ++n; }
         double avg() const { return n ? sum / n : 0; }
     };
-    Perf perfUpdate_, perfAnimate_, perfDraw_, perfUpload_;
+    Perf perfUpdate_, perfAnimate_, perfDraw_, perfUpload_, perfSun_;
     size_t drawCalls_ = 0, drawPasses_ = 0, mostCalls_ = 0;
     struct {
         GLint vp, eye, ambient, sun, sunDir, fogColor, fog, origin, layers, base, layer[f3::kMaxLandLayers], grade, gradeOff,

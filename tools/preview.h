@@ -29,6 +29,9 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
 // gafas) en vez de la luz de la escena. nullptr: lo de siempre.
 struct SkyState;
 void setPreviewSky(const SkyState* sky);
+// Con cielo: las sombras del sol (world/sun_shadow.h), o nullptr
+class SunDepth;
+void setPreviewSun(const SunDepth* sun);
 
 // Agua del exterior (con cielo): se pinta con su fórmula en vez de como una forma más. waves: una por superficie.
 struct PreviewWater {

@@ -1,5 +1,7 @@
 #include "world/ground_shadow.h"
 
+#include "world/sun_shadow.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -150,7 +152,7 @@ void GroundShadows::add(const CellScene& s) {
         c.last = frame_;
         if (!c.use) continue;
         const float d = far(c.at), reach = std::min(kObjectReach, 150 + p.radius * 25);
-        casters_.push_back({&c, d, kDark * std::min(1.0f, 0.55f + c.high / 60) * std::clamp((reach - d) / (reach * 0.25f), 0.0f, 1.0f), false});
+        casters_.push_back({&c, d, kDark * std::min(1.0f, 0.55f + c.high / 60) * std::clamp((reach - d) / (reach * 0.25f), 0.0f, 1.0f), false, p.radius >= SunShadow::kLeast});
     }
     for (int i : near.actors) {
         const Placement& p = s.placements[size_t(i)];
@@ -257,7 +259,15 @@ void GroundShadows::build(FxFrame& frame, uint32_t texture, const Ground& ground
         for (int i : {5, 6, 9, 10}) level = std::max(level, s.under.on[i] > 0 ? s.under.z[i] : -1e9f);
         const float above = c.actor ? std::clamp(1 - (s.at[2] - 12 - level) / 90, 0.0f, 1.0f) : 1.0f;
         quad(frame, s.under, s.at, s.a, s.b, !c.actor, edgeA, edgeB, c.alpha * above);
-        if (sunlight_ <= 0 || s.high < 22) continue;
+        if (sunlight_ <= 0 || s.high < 22 || (sunAt && c.mapped)) continue;
+        if (!sunAt) {
+            s.sunny = 1;
+        } else {
+            // De vez en cuando, y cada uno en su fotograma; quieto, casi nunca
+            if (s.sunny < 0 || frame_ - s.sunAsked >= (c.actor ? 12 : 90)) s.sunGoal = sunAt(s.at), s.sunAsked = frame_;
+            s.sunny = s.sunny < 0 ? s.sunGoal : s.sunny + std::clamp(s.sunGoal - s.sunny, -0.08f, 0.08f);
+        }
+        if (s.sunny <= 0.02f) continue;
         // La del sol, tumbada hacia el otro lado
         const float flat = std::hypot(sun_[0], sun_[1]);
         if (flat < 0.05f) continue;
@@ -267,7 +277,7 @@ void GroundShadows::build(FxFrame& frame, uint32_t texture, const Ground& ground
         const float a[2] = {dir[0] * (len * 0.55f + across * 0.6f), dir[1] * (len * 0.55f + across * 0.6f)}, b[2] = {-dir[1] * across, dir[0] * across};
         const float moved = std::hypot(s.away.at[0] - at[0], s.away.at[1] - at[1]) + std::fabs(s.away.at[2] - at[2]);
         if ((!s.away.ok ? frame_ - s.away.asked > 90 : (moved > 6 && frame_ - s.away.asked >= 4) || frame_ - s.away.asked > 900) && asked < kAsksPerFrame * 2) settle(s.away, at, a, b, up + 0.5f * len, down + 0.5f * len, 0.34f, ground);
-        if (s.away.ok) quad(frame, s.away, at, a, b, false, 0.34f, 0.34f, c.alpha / kDark * kDarkSun * sunlight_ * above);
+        if (s.away.ok) quad(frame, s.away, at, a, b, false, 0.34f, 0.34f, c.alpha / kDark * kDarkSun * sunlight_ * above * s.sunny);
     }
 }
 

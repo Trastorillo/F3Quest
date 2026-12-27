@@ -193,6 +193,10 @@ En PC se comprueba con `f3info ojos x` y `f3info ajustes <carpeta vacía>`. En Q
 `tools/f3depth_quest.cpp` y `tools/f3multiview_quest.cpp`. La primera espera 64 y 191 de profundidad; la segunda, de 64 a 72 y de 191 a 199. Las dos, 255 y 255
 de color. La segunda mira además los puntos de un borde: ninguno sin la distancia de lo más cercano. También amplifica dos valores muy cercanos al plano lejano para comprobar la precisión.
 
+Las sombras del sol (modo Quality, `world/sun_shadow.h` y `android/sun_gl.h`) se comprueban con `tools/f3sol_quest.cpp`, otra prueba EGL: pinta el
+mapa con la gráfica y lo compara con el del procesador. El 27-12-2026, 8 puntos distintos de 118272 como mucho; leerlo cuesta 0,6 ms por ojo a 1680x1760.
+En PC salen en `f3info extrender` con `F3_RELIEVE=1` y horas; `F3_SIN_SOL=1` las quita, para comparar.
+
 ## SpaceWarp (0.9, opcional)
 
 En Performance está activo durante el juego. En Custom se puede elegir en Settings > Display. Se pinta uno de cada dos fotogramas y las gafas calculan el otro con la

@@ -147,8 +147,9 @@ struct SkyState {
 constexpr float kSkyLightMax = 1.0f;
 inline float skyToGamma(float lin) { return std::pow(std::max(lin, 0.0f), 1.0f / 2.2f); }
 // Luz de un vértice con normal n: ambiente + sol·max(n·d, 0), sumados en gamma y pasados a lineal
-inline void skyVertexLight(const SkyState& s, const float n[3], float out[3]) {
-    float nd = std::max(0.0f, n[0] * s.sunDir[0] + n[1] * s.sunDir[1] + n[2] * s.sunDir[2]);
+// seen: cuánto sol le llega (world/sun_shadow.h)
+inline void skyVertexLight(const SkyState& s, const float n[3], float out[3], float seen = 1) {
+    float nd = seen * std::max(0.0f, n[0] * s.sunDir[0] + n[1] * s.sunDir[1] + n[2] * s.sunDir[2]);
     for (int k = 0; k < 3; ++k) out[k] = std::pow(std::min(s.ambientG[k] + s.sunlightG[k] * nd, kSkyLightMax), 2.2f);
 }
 // Niebla: 1 - ((lejos - d) / (lejos - cerca)) ^ potencia, entre 0 y 1 (el juego le pasa al shader lejos,

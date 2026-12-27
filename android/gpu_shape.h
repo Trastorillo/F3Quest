@@ -16,6 +16,8 @@ struct GpuShape {
     bool hasColors = false;
     bool blend = false;
     bool cut = false;        // con mezcla, pero maciza: escribe profundidad (NifShape::cutSolid)
+    bool painted = false;    // sombra pintada (NifShape::paintedShadow)
+    bool glass = false;      // cristal con luz (NifShape::glass): primero sus caras de detrás y luego las de delante
     bool hair = false;       // pelo, cejas, barba: con mezcla, pero su núcleo escribe profundidad (kHairCore, src/data/nif.h)
     GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;
     float alphaRef = -1;     // < 0: sin recorte

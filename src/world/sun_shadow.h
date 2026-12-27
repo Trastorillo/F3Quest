@@ -1,0 +1,56 @@
+// Sombras del sol (y de la luna), fuera y en modo Quality: lo que hay alrededor del jugador, visto desde el sol, en un mapa de
+// profundidad. Lo que queda más lejos del sol que lo apuntado está en sombra: pierde la luz del sol y le queda la del cielo.
+// El sol tarda en moverse y los edificios no se mueven: el mapa se hace a trozos, unos cuantos objetos por fotograma, y se
+// cambia por el anterior cuando está entero. Los personajes no salen en él; llevan su mancha (ground_shadow.h).
+// Sin OpenGL: la gráfica lo pinta en android/sun_gl.h, y tools/preview.cpp, con SunDepth. La fórmula del final, igual en los dos.
+#pragma once
+#include <string>
+#include <vector>
+
+#include "data/dds.h"
+#include "data/nif.h"
+#include "world/cell.h"
+
+namespace f3 {
+
+struct SunShadow {
+    static constexpr int kSide = 2048;             // puntos de lado
+    static constexpr float kReach = 6000;          // del centro al borde: 86 m, unos 8 cm por punto
+    static constexpr float kDepth = 14000;         // hacia el sol y hacia el otro lado
+    static constexpr float kMoved = 700;           // lo que se aparta el jugador antes de rehacerlo
+    static constexpr float kTurned = 0.9999976f;   // y lo que gira el sol (coseno de 0,125 grados: un segundo de juego normal)
+    static constexpr float kLift = 8;              // se mira un poco por encima de la superficie, que si no se da sombra a sí misma
+    static constexpr float kFade = 0.12f;          // se apaga en el último trozo antes del borde
+    static constexpr float kLeast = 24;            // radio de lo más pequeño que sale; lo menor lleva su mancha
+    static constexpr float kSoft = 0.8f;           // separación de las cuatro lecturas, en puntos
+
+    float m[16] = {};      // mundo -> 0..1 en los tres ejes, por columnas; z crece alejándose del sol
+    float center[3] = {}, sun[3] = {0, 0, 1};
+
+    void aim(const float at[3], const float toSun[3]);
+    // ¿Hay que hacer otro para este sitio y este sol?
+    bool stale(const float at[3], const float toSun[3]) const;
+    // ¿Cae dentro, él o su sombra?
+    bool covers(const float at[3], float radius) const;
+    void project(const float world[3], float out[3]) const;
+
+    // Lo que da sombra: lo macizo. key: la clave del modelo (modelKeys)
+    static bool casts(const std::string& key);
+    static bool casts(const NifShape& s) { return (!s.alphaBlend || s.alphaTest) && !s.unlit && !s.hair && !s.startsHidden && !s.indices.empty(); }
+    static bool casts(const Placement& p) { return !p.actor && !p.hidden && p.model >= 0 && p.radius >= kLeast; }
+};
+
+// El mapa, hecho en el procesador (solo para el PC)
+class SunDepth {
+public:
+    void build(const SunShadow& s, const CellScene& scene, const std::vector<Image>& images);
+    // Cuánto sol llega: 0 en sombra, 1 al sol
+    float seen(const float world[3], const float normal[3]) const;
+    int drawn = 0;
+
+private:
+    SunShadow at_;
+    std::vector<float> depth_;
+};
+
+}  // namespace f3

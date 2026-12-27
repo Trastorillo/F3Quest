@@ -554,6 +554,7 @@ struct App {
         int halved = 0;  // con SpaceWarp
     } sessionPerf;
     f3::DrawLists drawLists;
+    std::vector<std::pair<float, size_t>> blendOrder;  // lo transparente, de lejos a cerca
     // Contadores del sistema (XR_META_performance_metrics), si los tiene: se leen una vez por segundo
     struct Metrics {
         struct Counter { XrPath path = XR_NULL_PATH; const char* label = ""; double sum = 0, max = 0; int n = 0; };
@@ -1363,6 +1364,8 @@ GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture,
     g.hasColors = !s.colors.empty();
     g.blend = s.alphaBlend;
     g.cut = s.cutSolid();
+    g.glass = s.glass();
+    g.painted = s.paintedShadow();
     g.hair = s.hair;
     g.src = blendFactor(s.blendSrc);
     g.dst = blendFactor(s.blendDst);
@@ -3455,12 +3458,17 @@ void drawHeld(App& app, const Mat4& vp, const float eye[3]) {
                 glUniform1f(app.uMatAlpha, g.matAlpha);
                 glUniform3fv(app.uEmissive, 1, emissiveScaled(app, g.emissive).data());
                 useMaps(app, g, *t.textures);
-                if (g.doubleSided) glDisable(GL_CULL_FACE);
+                if (g.doubleSided && !g.glass) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
                 if (pass == 1) glBlendFunc(g.src, g.dst);
                 glUniform1i(app.uAdditive, fxgl::blendKind(g.blend, g.dst));
                 glBindTexture(GL_TEXTURE_2D, tex);
                 glBindVertexArray(g.vao);
+                if (g.glass) {
+                    glCullFace(GL_FRONT);
+                    glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+                    glCullFace(GL_BACK);
+                }
                 glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
             }
         }
@@ -4789,6 +4797,17 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
         return (c[0] - eye[0]) * (c[0] - eye[0]) + (c[1] - eye[1]) * (c[1] - eye[1]) + (c[2] - eye[2]) * (c[2] - eye[2]);
     };
     std::sort(lists.cut.begin(), lists.cut.end(), [&](size_t a, size_t b) { return far2(a) > far2(b); });
+    // Lo transparente no escribe profundidad: si lo de detrás va después, se ve a través de lo de delante. Las sombras pintadas,
+    // antes que nada
+    auto& sorted = app.blendOrder;
+    sorted.clear();
+    for (size_t i : lists.blend) {
+        const auto& shapes = models[size_t(placements[i].model)];
+        const bool painted = std::all_of(shapes.begin(), shapes.end(), [](const GpuShape& g) { return !g.blend || g.cut || g.hair || g.painted; });
+        sorted.push_back({painted ? 1e30f : far2(i), i});
+    }
+    std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (size_t i = 0; i < sorted.size(); ++i) lists.blend[i] = sorted[i].second;
     for (int pass = 0; pass < kPasses; ++pass) {
         const bool hairPass = pass == kCore || pass == kEdge;
         if (pass != kOpaque) glEnable(GL_BLEND);
@@ -4866,12 +4885,17 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 glUniform1f(app.uMatAlpha, st ? st->alpha : g.matAlpha);
                 glUniform3fv(app.uEmissive, 1, emissiveScaled(app, st && st->colored ? st->color : g.emissive).data());
                 useMaps(app, g, textures, bumps, fine);
-                if (g.doubleSided) glDisable(GL_CULL_FACE);
+                if (g.doubleSided && !g.glass) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
                 if (pass != kOpaque) glBlendFunc(g.src, g.dst);
                 glUniform1i(app.uAdditive, fxgl::blendKind(g.blend, g.dst));
                 glBindTexture(GL_TEXTURE_2D, tex);
                 glBindVertexArray(g.vao);
+                if (g.glass) {
+                    glCullFace(GL_FRONT);
+                    glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+                    glCullFace(GL_BACK);
+                }
                 glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
             }
         }
@@ -4910,6 +4934,8 @@ void updateSoft(App& app, const f3::FxView& v) {
         app.exterior.onPose = [&app](const f3::CellScene& sc, int pi, const f3::NifModel& s, const std::vector<f3::NifXform>& w) { if (fxgl::relief) app.soft.shadows.pose(sc, pi, s, w); };
     }
     app.soft.begin(v, sky);
+    app.soft.shadows.sunAt = nullptr;
+    if (out && app.exterior.sunReady()) app.soft.shadows.sunAt = [&app](const float at[3]) { return app.exterior.sunAt(at); };
     if (out) app.exterior.eachScene([&](const f3::CellScene& sc, const f3::SceneFx& fx) { app.soft.add(sc, fx, gain); });
     else app.soft.add(app.loaded->scene, app.fx, gain);
     for (auto& b : app.extras.batches()) app.soft.add(b->scene, b->fx, gain);
@@ -5255,6 +5281,7 @@ void renderFrame(App& app) {
         const bool titleOnly = app.title.active() && !app.title.inGame();
         const bool world = !app.video.active() && !titleOnly && !app.loading.active();
         float lens[3], lensRight[3], lensUp[3];
+        if (ext && world) app.exterior.castSun(app.player);
         const bool scoped = world && app.systemsUp && renderScope(app, eyes, ext && app.exterior.ready(app.player), lens, lensRight, lensUp);
         stereo.frame(p, v, eyes);
         const bool both = stereo.on();  // el mundo se pinta una vez, con las matrices del ojo izquierdo

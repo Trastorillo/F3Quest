@@ -59,8 +59,12 @@ uniform vec3 uLightPos[8];
 uniform vec3 uLightColor[8];
 uniform float uLightRadius[8];
 //LAMPVS
+//SUNVS
 out highp vec2 vUv;
 out vec3 vLit;
+#ifdef RELIEF
+out vec3 vPoint;       // lo que dan las luces cercanas
+#endif
 out vec3 vCol;
 out vec4 vW0;
 out vec2 vW1;
@@ -69,6 +73,9 @@ void main() {
     vUv = (aPos.xy - uOrigin) / TILE;
     vec3 n = normalize(aNrm);
     vec3 lit = pow(min(uAmbient + uSun * max(dot(n, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
+#ifdef RELIEF
+    vPoint = lit;
+#endif
     for (int i = 0; i < 8; ++i) {
         if (i >= uLightCount) break;
         vec3 d = uLightPos[i] - aPos;
@@ -81,6 +88,10 @@ void main() {
     vLit = lit;
     vCol = aCol.rgb;
     lampAt(aPos, n);
+#ifdef RELIEF
+    vPoint = lit - vPoint;
+    sunAt(aPos, n);
+#endif
     vW0 = aW0;
     vW1 = aW1;
     vDist = length(aPos - EYE_OF(uEye));
@@ -91,6 +102,9 @@ const char* kTerrainFs = R"(#version 300 es
 precision mediump float;
 in highp vec2 vUv;
 in vec3 vLit;
+#ifdef RELIEF
+in vec3 vPoint;
+#endif
 in vec3 vCol;
 in vec4 vW0;
 in vec2 vW1;
@@ -102,6 +116,7 @@ uniform vec3 uFogColor;
 uniform highp vec3 uFog;    // cerca, lejos, potencia
 //GRADE
 //LAMPFS
+//SUNFS
 out vec4 oColor;
 float fogAmount(highp float d) {  // en highp: la niebla de fuera llega a 250000, más de lo que cabe en mediump (65504)
     return uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - d) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
@@ -117,10 +132,11 @@ void main() {
     if (uLayers > 5) c = mix(c, texture(uL5, vUv).rgb, vW1.y);
 #ifdef RELIEF
     vec3 more = uSpotCount > 0 ? lampSpots(normalize(vNrm)) : vec3(0.0);
+    vec3 lit = sunlit(vLit, vPoint);
 #else
-    vec3 more = vec3(0.0);
+    vec3 more = vec3(0.0), lit = vLit;
 #endif
-    c *= withLamp(vLit, -1.0, more) * vCol;
+    c *= withLamp(lit, -1.0, more) * vCol;
     oColor = vec4(grade(mix(c, uFogColor, fogAmount(vDist)), 1.0), 1.0);
 })";
 
@@ -148,6 +164,7 @@ uniform vec3 uSunDir;
 //FXVS
 //RELIEFVS
 //LAMPVS
+//SUNVS
 #ifdef RELIEF
 out vec3 vPoint;       // lo que dan las luces cercanas (lineal) y por dónde les da
 out vec3 vPointDir;
@@ -202,6 +219,7 @@ void main() {
     vLit = lit;
     lampAt(w.xyz, n);
 #ifdef RELIEF
+    sunAt(w.xyz, n);
     vPoint = lit - sunOnly;
     vPointDir = from;
     vTan = vec4(mat3(uModel) * tangent, aTan.w);
@@ -232,6 +250,7 @@ uniform sampler2D uGlow;   // mapa de brillo: qué parte de la forma emite su lu
 uniform int uHasGlow;
 //RELIEFFS
 //LAMPFS
+//SUNFS
 #ifdef RELIEF
 in vec3 vPoint;
 in vec3 vPointDir;
@@ -242,8 +261,9 @@ uniform highp vec3 uSunDir;
 vec3 reliefLit() {
     vec3 n = normalize(vNrm);
     reliefAt(n, vDist);
-    vec3 lit = pow(min(uAmbient + uSun * max(dot(rBump, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
-    shineFrom(uSunDir, uSun, 1.0);
+    float facing = max(dot(rBump, uSunDir), 0.0), seen = max(facing, dot(n, uSunDir)) > 0.0 ? sunSeen() : 1.0;
+    vec3 lit = pow(min(uAmbient + uSun * (facing * seen), vec3(1.0)), vec3(2.2));
+    shineFrom(uSunDir, uSun, seen);
     float near = length(vPointDir);
     if (near > 1e-3) {
         vec3 l = vPointDir / near;
@@ -251,7 +271,8 @@ vec3 reliefLit() {
         shineFrom(l, sqrt(max(vPoint, 0.0)), 1.0);
     }
     // Donde se apaga el relieve queda la luz por vértice, la misma que llevan los que ya no lo tienen
-    lit = mix(vLit, lit, clamp(float((RELIEF_FAR - vDist) / RELIEF_FADE), 0.0, 1.0));
+    vec3 shade = uSunShade + vPoint;
+    lit = mix(shade + (vLit - shade) * seen, lit, clamp(float((RELIEF_FAR - vDist) / RELIEF_FADE), 0.0, 1.0));
     vec3 more = uSpotCount > 0 ? lampSpots(rBump) : vec3(0.0);
     if (uLamp == 0) return withLamp(lit, -1.0, more);
     highp float far = length(vLamp.xyz) + 1e-4;
@@ -300,11 +321,12 @@ void main() {
     else
 #endif
     if (uUnlit == 0) {
-        vec3 more = vec3(0.0);
+        vec3 more = vec3(0.0), lit = vLit;
 #ifdef RELIEF
         if (uSpotCount > 0) more = lampSpots(normalize(vNrm));
+        lit = sunlit(vLit, vPoint);
 #endif
-        rgb = c.rgb * (withLamp(vLit, -1.0, more) + emissive);
+        rgb = c.rgb * (withLamp(lit, -1.0, more) + emissive);
     }
     highp float f = uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
     rgb = uAdditive == 1 ? rgb * (1.0 - f) : mix(rgb, uAdditive == 2 ? vec3(1.0) : uFogColor, f);
@@ -648,6 +670,7 @@ bool ExteriorView::init() {
     lampC_.find(objectProg_), lampS_.find(solidProg_);
     mirrorC_.find(objectProg_), mirrorS_.find(solidProg_);
     spotT_.find(terrainProg_), spotC_.find(objectProg_), spotS_.find(solidProg_);
+    if (fxgl::relief) sunT_.find(terrainProg_), sunC_.find(objectProg_), sunS_.find(solidProg_);
 
     // Textura de reserva (tierra parda) para el suelo sin textura
     const uint8_t px[4] = {120, 104, 84, 255};
@@ -753,6 +776,8 @@ void ExteriorView::stop() {
         lastWorld_ = world_;
         lastEsm_ = esm_;
     }
+    sunMap_.forget(), sunList_.clear();
+    sunOn_ = 0, sunSeen_ = sunGoal_ = 1;
     world_.reset();
     centerX_ = centerY_ = 1 << 30;
     active_ = false;
@@ -886,6 +911,8 @@ void ExteriorView::update(const float player[3]) {
               "%.2f/%.1f; %zu llamadas de pintado por ojo (máx. %zu)",
               perfUpdate_.avg(), perfUpdate_.max, perfUpload_.avg(), perfUpload_.max, perfAnimate_.avg(), perfAnimate_.max,
               perfDraw_.avg(), perfDraw_.max, drawPasses_ ? drawCalls_ / drawPasses_ : size_t(0), mostCalls_);
+        if (sunMap_.ready()) XLOGI("sombras del sol: %zu objetos en %d trozos, %.2f ms de media y %.1f como mucho; al jugador le da el %.0f %%", sunList_.size(), sunMap_.pieces, perfSun_.avg(), perfSun_.max, 100 * double(sunSeen_));
+        perfSun_ = Perf();
         perfUpdate_ = perfUpload_ = perfAnimate_ = perfDraw_ = Perf();
         drawCalls_ = drawPasses_ = mostCalls_ = 0;
     }
@@ -1102,6 +1129,7 @@ bool ExteriorView::uploadCell(Cell& c) {
                 // opaca recortada: escribe profundidad y no depende del orden. Si no, lo de detrás podía taparla.
                 g.hair = s.hair;
                 g.blend = s.alphaBlend && (!s.alphaTest || s.unlit);
+                g.glass = g.blend && s.glass();
                 g.fx = fxgl::ShapeFx(s);
                 g.src = blendFactor(s.blendSrc);
                 g.dst = blendFactor(s.blendDst);
@@ -1109,6 +1137,8 @@ bool ExteriorView::uploadCell(Cell& c) {
                 else if (s.alphaBlend) g.alphaRef = 0.004f;
                 g.unlit = s.unlit;
                 g.doubleSided = s.doubleSided || (s.alphaBlend && !s.hair);  // el pelo trae sus dos caras hechas
+                g.shadow = !gpuSkin && f3::SunShadow::casts(s) && f3::SunShadow::casts(key);
+                m.hasShadow = m.hasShadow || g.shadow;
                 for (int k = 0; k < 3; ++k) g.emissive[k] = f3::brightEmissive(s.emissive[k]);
                 g.matAlpha = s.materialAlpha;
                 (g.hair ? m.hasHair : g.blend ? m.hasBlend : g.solid() ? m.hasSolid : m.hasCut) = true;
@@ -1338,7 +1368,64 @@ void ExteriorView::drawWater(const float vp[16], const float eye[3], const EyesF
     if (ready) glUseProgram(objectProg_);
 }
 
+// Las sombras del sol: un trozo del mapa por fotograma, y al acabar se cambia por el anterior
+void ExteriorView::castSun(const float player[3]) {
+    if (!fxgl::relief || !active_ || !sunMap_.ok()) return;
+    const double t0 = nowMs();
+    const f3::SkyState& sky = sky_.state();
+    if (sky.sunlightG[0] + sky.sunlightG[1] + sky.sunlightG[2] < 0.03f) {  // al cambiar el sol por la luna no alumbra ninguno
+        sunMap_.forget(), sunOn_ = 0;
+        return;
+    }
+    if (sunMap_.ready()) {
+        const float* c = sunMap_.now().center;
+        if (std::hypot(player[0] - c[0], player[1] - c[1]) > f3::SunShadow::kReach * 0.5f) sunMap_.forget(), sunOn_ = 0;  // ha saltado a otro sitio
+    }
+    if (!sunMap_.working() && (!sunMap_.ready() || sunMap_.now().stale(player, sky.sunDir))) {
+        sunMap_.start(player, sky.sunDir);
+        sunList_.clear(), sunNext_ = 0;
+        const f3::SunShadow& at = sunMap_.next();
+        for (const auto& [k, c] : cells_) {
+            if (!c.uploaded || c.data->kind != f3::ExteriorKind::Objects) continue;
+            const auto& places = c.data->scene.placements;
+            for (size_t pi = 0; pi < places.size(); ++pi) {
+                const f3::Placement& p = places[pi];
+                if (!f3::SunShadow::casts(p) || size_t(p.model) >= c.models.size() || !c.models[size_t(p.model)] || !c.models[size_t(p.model)]->hasShadow) continue;
+                if (at.covers(p.center, p.radius)) sunList_.push_back({c.models[size_t(p.model)], &c, pi});
+            }
+        }
+        std::sort(sunList_.begin(), sunList_.end(), [](const SunCaster& a, const SunCaster& b) { return a.model < b.model; });
+    }
+    if (sunMap_.working()) {
+        sunMap_.begin();
+        const size_t end = std::min(sunList_.size(), sunNext_ + kSunPiece);
+        for (; sunNext_ < end; ++sunNext_) {
+            const SunCaster& s = sunList_[sunNext_];
+            if (s.cell->doors.shapeDeltas(int(s.placement))) continue;  // una puerta abierta
+            sunMap_.place(s.cell->data->scene.placements[s.placement].m);
+            for (const Shape& g : s.model->shapes)
+                if (g.shadow) sunMap_.draw(g.vao, g.count, g.tex, g.alphaRef);
+        }
+        sunMap_.end(sunNext_ >= sunList_.size());
+    }
+    if (sunMap_.ready()) sunOn_ = std::min(1.0f, sunOn_ + 0.05f);
+    // Lo que da en el jugador: sus manos y sus armas se pintan con otro programa, sin el mapa
+    if (++sunFrame_ % 9 == 0) {
+        const float eye[3] = {player[0], player[1], player[2] + 90};
+        sunGoal_ = 1 - sunOn_ * (1 - sunAt(eye));
+    }
+    sunSeen_ += std::clamp(sunGoal_ - sunSeen_, -0.06f, 0.06f);
+    perfSun_.add(nowMs() - t0);
+}
+
+float ExteriorView::sunAt(const float at[3]) const {
+    const float* d = sky_.state().sunDir;
+    const float from[3] = {at[0] + d[0] * 20, at[1] + d[1] * 20, at[2] + d[2] * 20};
+    return raycast(from, d, 6000) < 0 ? 1.0f : 0.0f;
+}
+
 void ExteriorView::freeCell(Cell& c) {
+    sunMap_.abandon();
     if (onArea && c.uploaded && c.data && c.data->kind == f3::ExteriorKind::Objects) onArea(c.data->scene, c.data->collision, false);
     if (c.tVao) glDeleteVertexArrays(1, &c.tVao);
     if (c.tVbo) glDeleteBuffers(1, &c.tVbo);
@@ -1385,6 +1472,10 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glCullFace(GL_BACK);
     glEnable(GL_CULL_FACE);
     const f3::SkyState& sky = sky_.state();
+    sunMap_.bind();
+    const float dark[3] = {0, 0, 0};
+    float sunShade[3];
+    f3::skyVertexLight(sky, dark, sunShade);
     // Los focos de las lámparas que se ven (modo Quality), en las celdas con objetos. Lejos no se distinguen
     spots_.clear(), groundSpots_.clear();
     for (const auto& [k, c] : cells_)
@@ -1412,6 +1503,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         glUniform1i(tu_.base, 0);
         lampT_.set(lamp_);
         spotT_.begin(groundSpots_, eye, kSpotFar);
+        sunT_.set(sunMap_.now().m, sunOn_, sunShade);
         for (int i = 0; i < f3::kMaxLandLayers; ++i) glUniform1i(tu_.layer[i], 1 + i);
         const float half = f3::kExteriorCellSize / 2;
         ground_.clear();
@@ -1483,6 +1575,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
         glUniform4f(ou->tint, 1, 1, 1, 1);
         (ou == &os_ ? lampS_ : lampC_).set(lamp_);
         (ou == &os_ ? spotS_ : spotC_).begin(spots_, eye, kSpotFar);
+        (ou == &os_ ? sunS_ : sunC_).set(sunMap_.now().m, sunOn_, sunShade);
         glUniform2f(ou->holeCell0, float(centerX_ - kObjectRadius) * f3::kExteriorCellSize,
                     float(centerY_ - kObjectRadius) * f3::kExteriorCellSize);
     };
@@ -1579,14 +1672,21 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
                 }
             }
             put(ou->additive, sent->additive, fxgl::blendKind(g.blend, g.dst));
-            if (lastCull != int(!g.doubleSided)) {
-                lastCull = !g.doubleSided;
-                if (g.doubleSided) glDisable(GL_CULL_FACE);
+            const bool open = g.doubleSided && !g.glass;
+            if (lastCull != int(!open)) {
+                lastCull = !open;
+                if (open) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
             }
             if (pass > kLod) glBlendFunc(g.src, g.dst);
             if (g.tex && g.tex != lastTex) glBindTexture(GL_TEXTURE_2D, lastTex = g.tex);  // sin textura no se lee
             if (g.vao != lastVao) glBindVertexArray(lastVao = g.vao);
+            if (g.glass) {
+                glCullFace(GL_FRONT);
+                glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+                glCullFace(GL_BACK);
+                ++drawCalls_;
+            }
             glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
             ++drawCalls_;
         }
@@ -2337,6 +2437,7 @@ void ExteriorView::updateSky(float dt) {
     uint32_t before = sky_.state().weather;
     sky_.update(dt);
     sky_.apply(light_);
+    for (int k = 0; k < 3; ++k) light_.directional[k] *= sunSeen_, light_.directionalG[k] *= sunSeen_;
     const f3::SkyState& st = sky_.state();
     if (st.weather != before) {
         const f3::WeatherDef* w = sky_.weather(st.weather);

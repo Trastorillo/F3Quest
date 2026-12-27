@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "data/bsa.h"
+#include "world/sun_shadow.h"
 #include "world/fx.h"
 #include "world/halo.h"
 #include "world/collision.h"
@@ -1788,11 +1789,20 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             PreviewFx pfx{&fx, &fxFrame};
             FxFrame marks;
             const size_t own = imgs.size();
+            SunDepth sunMap;
+            if (nifRelief && !std::getenv("F3_SIN_SOL")) {
+                SunShadow at;
+                at.aim(cam.pos, sky.state().sunDir);
+                const double t = secs();
+                sunMap.build(at, all, imgs);
+                setPreviewSun(&sunMap);
+                std::printf("sol: hacia %.2f %.2f %.2f, %d objetos dan sombra (%.1f s)\n", sky.state().sunDir[0], sky.state().sunDir[1], sky.state().sunDir[2], sunMap.drawn, secs() - t);
+            }
             if (nifRelief && !std::getenv("F3_SIN_SOMBRAS")) simulateShadows(all, cam, &sky.state(), imgs, marks), pfx.marks = &marks;
             if (nifRelief && !std::getenv("F3_SIN_HALOS")) sceneHalos(gd, all), simulateHalos(all, cam, &sky.state(), fx, imgs, fxFrame);
             setPreviewFx(&pfx);
             renderPreview(all, imgs, cam, 1280, 720, out);
-            setPreviewFx(nullptr);
+            setPreviewFx(nullptr), setPreviewSun(nullptr);
             imgs.resize(own);
             std::printf("%s: %s a las %.1f (%.1f s)\n", out.c_str(), w ? w->editorId.c_str() : "?", h, secs());
             while (*p && *p != ',') ++p;

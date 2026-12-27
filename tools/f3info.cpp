@@ -1378,6 +1378,9 @@ int main(int argc, char** argv) {
         for (const auto& m : sc.models)
             for (const auto& s : m.shapes) tris += s.indices.size() / 3;
         std::vector<uint8_t> buf;
+        if (const char* what = std::getenv("F3_LISTA"))  // dónde está lo que lleva eso en su ruta
+            for (const Placement& p : sc.placements)
+                if (sc.modelKeys[size_t(p.model)].find(what) != std::string::npos) std::printf("  %08X %s en (%.0f, %.0f, %.0f)\n", p.refId, sc.modelKeys[size_t(p.model)].c_str(), p.center[0], p.center[1], p.center[2]);
         for (const auto& t : sc.textures) {
             Image img;
             if (gd.read(t, buf) && decodeDds(buf.data(), buf.size(), img, 512)) ++texOk;

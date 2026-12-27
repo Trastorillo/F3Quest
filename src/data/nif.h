@@ -96,6 +96,10 @@ struct NifShape {
     // Con mezcla y recorte a la vez (armarios, rejillas, bordes rotos): es un objeto macizo, así que escribe profundidad y
     // solo enseña las caras que mandan. Si no, sus tablas de dentro tapan las de fuera
     bool cutSolid() const { return alphaBlend && alphaTest && !unlit && !hair && materialAlpha > 0.99f && blendSrc == 6 && blendDst == 7; }
+    // Cristal (botellas, vasos): se le ven las dos caras, pero la de detrás tiene que ir antes que la de delante
+    bool glass() const { return alphaBlend && !unlit && !hair && !doubleSided && !cutSolid(); }
+    // Una sombra pintada en el suelo o en la pared: sin luz, sin textura y sin sumar. Va debajo de todo lo demás
+    bool paintedShadow() const { return alphaBlend && unlit && diffuse.empty() && blendDst != 0; }
     int parentNode = -1;           // nodo que la contiene (índice en NifModel::nodes), para colgar piezas rígidas
     int block = -1;                // bloque del fichero (para los efectos, nif_fx.h)
     // Superficies sin luz: se desvanecen según el ángulo con que se miran. Coseno donde empieza y donde acaba, y
