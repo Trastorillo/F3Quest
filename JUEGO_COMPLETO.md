@@ -175,6 +175,14 @@ En multivista, cada programa de vértices usa `Stereo::vs()`, `TO_EYE` y, si nec
   las versiones anteriores se saltan). Cada tres dan un trofeo y un **Power Armor Repair Kit**, y con las 26 sale el último trofeo. El kit
   deja al 100 % la servoarmadura puesta, con su casco; no es del juego (`src/data/own_records.h`). De visita no cuentan. `f3info premio <Data>`. `f3info origami <Data> sitios <celda>`
   busca huecos en las mesas, y `comprueba`, que las puestas apoyan y no tocan nada.
+- **La ballena y el museo** (solo se descubre en cooperativo; no es del juego): cuando a los dos amigos les hace efecto el alcohol a la
+  vez, habiendo estado a menos de 14 m, y salen al Yermo, a los 20 s cruza el cielo una ballena de origami de 200 m, una sola vez por
+  partida. Dura 3 minutos y lleva una cifra pintada a brocha, distinta para cada uno (`src/world/whale.h`, sección `WHAL`;
+  `android/assets/whale_numbers.r8` lo hace `tools/origami/cifras.py`). Con las dos cifras, Trastorillo marca en el mapa el museo, y
+  entonces aparece su trampilla, bajo el tren parado al oeste de Shalebridge. A quien no la viera le da una adivinanza. La trampilla,
+  las piedras y la galería son registros propios hechos con modelos del juego (`src/data/own_records.cpp`); las figuras, en
+  `museumSpots()` (`src/world/origami.cpp`), y las notas leídas allí no cuentan como encontradas. `f3info ballena <Data>`; para verla
+  en una captura del exterior, `F3_BALLENA=<segundo>,<cifra>`.
 - **Refresh Rate** (1.7): 72 o 90 Hz, al momento y con cualquier modo (`android/display_rate.h`). A 90 se pide a la GPU un nivel alto; a 72,
   uno moderado (1.7.3), porque sin pedir nada las gafas ponen el alto. El registro apunta cada 30 s el calor (`android/thermal.h`).
 - Las luces que en el original parpadean o laten lo hacen en todos los modos (`src/world/light_flicker.h`).

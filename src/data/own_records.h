@@ -21,7 +21,7 @@ constexpr uint32_t kMuseumHatch = 0xF3001001;   // en el Yermo
 constexpr uint32_t kMuseumDoor = 0xF3001002;    // la de dentro
 constexpr uint32_t kMuseumRefs = 0xF3001010;    // y lo demás, en orden
 inline constexpr char kMuseumName[] = "F3QOrigamiMuseum";
-constexpr float kMuseumAt[3] = {-115700, 61640, 14224};  // la trampilla; z: la del suelo
+constexpr float kMuseumAt[3] = {-115700, 61640, 14207};  // la trampilla; z: la del suelo
 // La galería: casillas de 256 unidades; el foso, en medio, de la 1 a kMuseumRows - 2, y la entrada por -Y
 constexpr float kMuseumTile = 256;
 constexpr int kMuseumRows = 9, kMuseumSide = 2;

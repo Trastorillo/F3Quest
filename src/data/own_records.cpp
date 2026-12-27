@@ -136,14 +136,14 @@ void addMuseum(EsmFile& esm) {
     b.put(kSoft, 0, -T * 1.5f, 170, 0, 1, kMuseumCell, 400);
 
     const float in[3] = {0, -T * 2.5f, 0}, entry[3] = {0, -T * 2.5f + 100, 0};
-    const float hatch[3] = {kMuseumAt[0], kMuseumAt[1], kMuseumAt[2] + 34}, out[3] = {kMuseumAt[0], kMuseumAt[1] + 150, kMuseumAt[2] + 20};
+    const float hatch[3] = {kMuseumAt[0], kMuseumAt[1], kMuseumAt[2] + 20}, out[3] = {kMuseumAt[0], kMuseumAt[1] + 150, kMuseumAt[2] + 24};
     b.door(kMuseumDoor, kDoor, in, 0, kMuseumHatch, out, 0, kMuseumCell, 0x400);
     b.door(kMuseumHatch, 0x60733, hatch, 0, kMuseumDoor, entry, 0, kGalleryCell, 0x400 | 0x800);  // 0x800: escondida al empezar
     // Unas piedras alrededor, que ya estaban ahí antes de que nadie la encontrase
     constexpr uint32_t kRock = 0x464C3, kFlat = 0x47A61;  // RockCanyon06 y 13
     const struct { uint32_t base; float x, y, z, yaw, scale, pitch, roll; } rocks[] = {
-        {kRock, -150, -60, 4, 62, 0.96f, -15, 11}, {kRock, 118, -128, 0, 94, 0.72f, 12, 0}, {kFlat, 160, 40, -4, 131, 0.8f, 1, -5},
-        {kRock, -40, -170, -6, 8, 1.07f, -8, 14},  {kFlat, -168, 96, -6, 20, 0.6f, -6, 7},
+        {kRock, -150, -60, -15, 62, 0.96f, -15, 11}, {kRock, 118, -128, 0, 94, 0.72f, 12, 0}, {kFlat, 160, 40, -22, 131, 0.8f, 1, -5},
+        {kRock, -40, -170, 0, 8, 1.07f, -8, 14},  {kFlat, -168, 96, 12, 20, 0.6f, -6, 7},
     };
     for (const auto& r : rocks) b.put(r.base, kMuseumAt[0] + r.x, kMuseumAt[1] + r.y, kMuseumAt[2] + r.z, r.yaw, r.scale, kGalleryCell, 0, r.pitch, r.roll);
 }
