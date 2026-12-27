@@ -1800,6 +1800,21 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                 setPreviewSun(&sunMap);
                 std::printf("sol: hacia %.2f %.2f %.2f, %d objetos dan sombra (%.1f s)\n", sky.state().sunDir[0], sky.state().sunDir[1], sky.state().sunDir[2], sunMap.drawn, secs() - t);
             }
+            // F3_REPARTO=1: triángulos de los objetos y del suelo a cada lado de los 64 m, mirando en ocho rumbos (90 grados de ancho)
+            if (std::getenv("F3_REPARTO"))
+                for (int way = 0; way < 8; ++way) {
+                    const float h = float(way) * 0.7853982f, fwd[2] = {std::sin(h), std::cos(h)};
+                    long tris[2][2] = {};
+                    for (const Placement& p : all.placements) {
+                        const float d[3] = {p.center[0] - cam.pos[0], p.center[1] - cam.pos[1], p.center[2] - cam.pos[2]}, len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                        if (p.hidden || p.model < 0 || (p.radius < 60 && len > 6000)) continue;
+                        const float ahead = d[0] * fwd[0] + d[1] * fwd[1], side = std::fabs(d[0] * fwd[1] - d[1] * fwd[0]);
+                        if (side - ahead > p.radius * 1.4142f) continue;
+                        const bool land = size_t(p.model) < all.modelKeys.size() && all.modelKeys[size_t(p.model)].rfind("terreno ", 0) == 0;
+                        for (const NifShape& s : all.models[size_t(p.model)].shapes) tris[land][len - p.radius > SunShadow::kReach] += long(s.indices.size() / 3);
+                    }
+                    std::printf("reparto %3d: objetos %ld cerca y %ld lejos; suelo %ld y %ld\n", way * 45, tris[0][0], tris[0][1], tris[1][0], tris[1][1]);
+                }
             // F3_AL_SOL=<media anchura>: en una rejilla alrededor de la cámara, si el rayo hasta el sol (la mano y el arma del jugador,
             // ExteriorView::sunAt) dice lo mismo que el mapa
             if (const char* wide = std::getenv("F3_AL_SOL")) {

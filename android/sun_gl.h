@@ -32,7 +32,7 @@ uniform vec3 uSunShade;     // la luz de lo que está en sombra: solo la del cie
 // Cuánto sol llega: 0 en sombra, 1 al sol
 float sunSeen() {
     highp vec2 far = abs(vSunAt.xy - 0.5);
-    float edge = clamp(float((1.0 - 2.0 * max(far.x, far.y)) / SUN_FADE), 0.0, 1.0) * uSunOn;
+    float edge = clamp(float(min(1.0 - 2.0 * max(far.x, far.y), 1.0 - vDist / SUN_REACH) / SUN_FADE), 0.0, 1.0) * uSunOn;
     if (edge <= 0.0) return 1.0;
     highp float z = min(vSunAt.z, 1.0), s = clamp((uSunSoft - vDist) / SUN_BLEND, 0.0, 1.0);
     if (s <= 0.0) return 1.0 - edge * (1.0 - textureLod(uSunMap, vec3(vSunAt.xy, z), 0.0));  // casi gratis; cuatro, 0,4 ms por ojo
@@ -53,7 +53,7 @@ vec3 sunlit(vec3 lit, vec3 other) { return lit; }
 }
 inline std::string sunDefines() {
     return "#define SUN_LIFT " + std::to_string(f3::SunShadow::kLift) + "\n#define SUN_FADE " + std::to_string(f3::SunShadow::kFade) + "\n#define SUN_SOFT " +
-           std::to_string(f3::SunShadow::kSoft / float(f3::SunShadow::kSide)) + "\n#define SUN_BLEND " + std::to_string(f3::SunShadow::kBlend) + "\n";
+           std::to_string(f3::SunShadow::kSoft / float(f3::SunShadow::kSide)) + "\n#define SUN_REACH " + std::to_string(f3::SunShadow::kReach) + "\n#define SUN_BLEND " + std::to_string(f3::SunShadow::kBlend) + "\n";
 }
 
 class SunUniforms {

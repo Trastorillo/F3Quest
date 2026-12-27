@@ -106,7 +106,7 @@ float SunDepth::seen(const float world[3], const float normal[3], float far) con
     float w[3], p[3];
     for (int k = 0; k < 3; ++k) w[k] = world[k] + normal[k] * SunShadow::kLift;
     at_.project(w, p);
-    const float edge = std::clamp((1 - 2 * std::max(std::fabs(p[0] - 0.5f), std::fabs(p[1] - 0.5f))) / SunShadow::kFade, 0.0f, 1.0f);
+    const float edge = std::clamp(std::min(1 - 2 * std::max(std::fabs(p[0] - 0.5f), std::fabs(p[1] - 0.5f)), 1 - far / SunShadow::kReach) / SunShadow::kFade, 0.0f, 1.0f);
     if (edge <= 0) return 1;
     const float z = std::min(p[2], 1.0f), soft = SunShadow::kSoft * std::clamp((SunShadow::kNear - far) / SunShadow::kBlend, 0.0f, 1.0f);
     float sum = 0;

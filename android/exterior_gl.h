@@ -243,7 +243,7 @@ private:
         int terrainLightCount = 0;
     };
     std::vector<std::pair<float, Cell*>> fxOrder_;
-    fxgl::Uniforms fxu_, fxs_;  // de objectProg_ y solidProg_
+    fxgl::Uniforms fxu_, fxs_, fxf_[2];  // de objectProg_, solidProg_ y farProg_
     fxgl::LampUniforms lampT_, lampC_, lampS_;  // del terreno y de esos dos
     fxgl::MirrorUniforms mirrorC_, mirrorS_;
     const f3::SpotLight* lamp_ = nullptr;
@@ -352,6 +352,10 @@ private:
 
     f3::CellScene light_;  // luz y niebla del exterior
     GLuint terrainProg_ = 0, objectProg_ = 0, solidProg_ = 0;
+    // Modo Quality: los tres, sin relieve, focos ni sombras del sol, para lo que está más allá de kPlain. Ahí no se ve ninguno de
+    // esos, y sus datos por vértice cuestan el doble (medido en Quest 3: 800 mil triángulos, 9 ms contra 4)
+    GLuint farTerrain_ = 0, farProg_[2] = {0, 0};  // lo recortado y lo macizo
+    static constexpr float kPlain = std::max(f3::kReliefFar, f3::SunShadow::kReach);
     GLuint fallbackTex_ = 0;
     GLuint waterProg_ = 0;
     struct {
@@ -395,15 +399,16 @@ private:
     };
     Perf perfUpdate_, perfAnimate_, perfDraw_, perfUpload_, perfSun_;
     size_t drawCalls_ = 0, drawPasses_ = 0, mostCalls_ = 0;
-    struct {
+    size_t triangles_ = 0, plainTriangles_ = 0;  // los pintados, y cuántos con los programas de lejos
+    struct TerrainU {
         GLint vp, eye, ambient, sun, sunDir, fogColor, fog, origin, layers, base, layer[f3::kMaxLandLayers], grade, gradeOff,
             lightCount, lightPos, lightColor, lightRadius;
-    } tu_{};
+    } tu_{}, tf_{};  // de terrainProg_ y farTerrain_
     struct ObjectU {
         GLint vp, model, eye, ambient, sun, sunDir, fogColor, fog, tex, hasTex, unlit, alphaRef, alphaTop, matAlpha, emissive, glow, hasGlow, relief, hasRelief, gloss,
             additive, tint, hole, holeBits, holeCell0, grade, gradeOff, skinned, lightCount, lightPos, lightColor,
             lightRadius;
-    } ou_{}, os_{};  // de objectProg_ y solidProg_
+    } ou_{}, os_{}, uf_[2]{};  // de objectProg_, solidProg_ y farProg_
     // Lo último que se le ha mandado a cada programa en este ojo, para no repetirlo. -2 y NAN: no se sabe
     struct Sent {
         int skinned = -2, hasTex = -2, unlit = -2, hasGlow = -2, hasRelief = -2, additive = -2, lights = -2, hole = -2;

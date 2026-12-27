@@ -109,8 +109,8 @@ void main() {
         glUseProgram(prog);
         uniforms.set(map.now().m, 1, f3::SunShadow::kNear, shade), map.bind();
         glUniform4f(glGetUniformLocation(prog, "uSpan"), mid[0], mid[1], span, span), glUniform1f(glGetUniformLocation(prog, "uZ"), mid[2]);
-        // Sin leer, de lejos (una lectura), a medias y de cerca (cuatro)
-        const float fars[4] = {0, 5000, f3::SunShadow::kNear - f3::SunShadow::kBlend * 0.4f, 0};
+        // Sin leer, de lejos (una lectura, y apagándose), a medias y de cerca (cuatro)
+        const float fars[4] = {0, f3::SunShadow::kReach * 0.93f, f3::SunShadow::kNear - f3::SunShadow::kBlend * 0.4f, 0};
         double cost[4];
         long far = 0, dark = 0, all = 0;
         for (int way = 0; way < 4; ++way) {

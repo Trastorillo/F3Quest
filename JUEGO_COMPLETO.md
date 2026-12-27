@@ -194,6 +194,8 @@ En PC se comprueba con `f3info ojos x` y `f3info ajustes <carpeta vacía>`. En Q
 de color. La segunda mira además los puntos de un borde: ninguno sin la distancia de lo más cercano. También amplifica dos valores muy cercanos al plano lejano para comprobar la precisión.
 
 Las sombras del sol (modo Quality, `world/sun_shadow.h` y `android/sun_gl.h`) se comprueban con `tools/f3sol_quest.cpp`, otra prueba EGL: pinta el
+
+Fuera, en modo Quality, lo que está a más de 64 m se pinta con los programas sin relieve, focos ni sombras (`kPlain`, en `android/exterior_gl.h`): los datos por vértice de esos cuestan el doble. `F3_REPARTO=1 f3info extrender` dice cuántos triángulos caen a cada lado, y el registro de las gafas, cuántos se han pintado.
 mapa con la gráfica y lo compara con el del procesador. El 27-12-2026, 8 puntos distintos de 118272 como mucho; leerlo cuesta 0,6 ms por ojo a 1680x1760.
 En PC salen en `f3info extrender` con `F3_RELIEVE=1` y horas; `F3_SIN_SOL=1` las quita, para comparar.
 

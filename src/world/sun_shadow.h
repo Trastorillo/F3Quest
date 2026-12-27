@@ -15,7 +15,7 @@ namespace f3 {
 
 struct SunShadow {
     static constexpr int kSide = 2048;             // puntos de lado
-    static constexpr float kReach = 4500;          // del centro al borde: 64 m, unos 6 cm por punto
+    static constexpr float kReach = 4500;          // del centro al borde, y del ojo a donde se acaban: 64 m, unos 6 cm por punto
     static constexpr float kDepth = 14000;         // hacia el sol y hacia el otro lado
     static constexpr float kMoved = 700;           // lo que se aparta el jugador antes de rehacerlo
     static constexpr float kTurned = 0.9999976f;   // y lo que gira el sol (coseno de 0,125 grados: un segundo de juego normal)

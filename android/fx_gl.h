@@ -104,14 +104,15 @@ vec3 grade(vec3 c, float part) {
 )";
 }
 // Sustituye las marcas //FX, //RELIEF, //SPOTIN, //LAMP, //SUN, //GRADE y //BONES de un shader
-inline std::string expand(const char* src, bool effects = true) {
+// close = false: sin nada de lo que solo se nota de cerca (relieve, focos de lámpara y sombras del sol), también en modo Quality
+inline std::string expand(const char* src, bool effects = true, bool close = true) {
     std::string s = src;
     auto put = [&](const char* mark, const std::string& code) {
         const size_t at = s.find(mark);
         if (at != std::string::npos) s.replace(at, std::strlen(mark), code);
     };
     s.insert(s.find('\n') + 1, spotDefines() + sunDefines());
-    if (relief && effects) s.insert(s.find('\n') + 1, reliefDefines());
+    if (relief && effects && close) s.insert(s.find('\n') + 1, reliefDefines());
     put("//RELIEFVS", reliefVertexCode());
     put("//RELIEFFS", reliefFragmentCode());
     put("//SPOTIN", std::string(spotCode()) + insideSpotCode());
