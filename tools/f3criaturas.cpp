@@ -9,6 +9,10 @@
 //   f3info criaturas <Data> --llamas <salida> <EDID>...
 //       Las criaturas que se digan, en fila y con lo que se mueve solo en ellas (la llama de los propulsores, vista por
 //       SceneFx como en las gafas), desde cuatro lados y en dos momentos: <salida>_<giro>_<momento>.png. Lee también los DLC.
+//   f3info criaturas <Data> --cabeza <salida> [filtro]...
+//       Las piezas rígidas (ojos, sobre todo) de cada criatura distinta: de qué nodo cuelgan, con qué giro, y si quedan pegadas a
+//       la piel de al lado (distancia, y si miran hacia el mismo sitio). Con filtro, su cabeza de cerca desde cinco ángulos:
+//       <salida>_<EDID>.png.
 //   f3info criaturas <Data> --ejes
 //       En qué orden se componen los giros por ejes de los .kf, comparado con el reposo del esqueleto. Con --todo, cada fichero.
 #include <algorithm>
@@ -202,6 +206,172 @@ static int flames(const std::string& dir, const std::string& out, char** ids, in
     return bad ? 1 : 0;
 }
 
+// Las formas de una criatura con los huesos en world
+static void poseShapes(NifModel& m, const std::vector<NifXform>& world) {
+    std::vector<NifXform> pal;
+    for (NifShape& sh : m.shapes) {
+        skinPalette(sh.skin, world, pal);
+        const bool nr = sh.rawNormals.size() == sh.rawPositions.size() && sh.normals.size() == sh.positions.size();
+        for (size_t v = 0; v * 3 + 2 < sh.rawPositions.size() && v * 4 + 3 < sh.skin.vBone.size(); ++v) {
+            float o[3] = {0, 0, 0}, n[3] = {0, 0, 0}, q[3];
+            for (size_t k = 0; k < 4; ++k) {
+                const float g = sh.skin.vWeight[v * 4 + k];
+                const size_t b = sh.skin.vBone[v * 4 + k];
+                if (g <= 0 || b >= pal.size()) continue;
+                pal[b].apply(&sh.rawPositions[v * 3], q);
+                for (int c = 0; c < 3; ++c) o[c] += g * q[c];
+                if (!nr) continue;
+                pal[b].applyDir(&sh.rawNormals[v * 3], q);
+                for (int c = 0; c < 3; ++c) n[c] += g * q[c];
+            }
+            std::memcpy(&sh.positions[v * 3], o, sizeof(o));
+            if (nr) std::memcpy(&sh.normals[v * 3], n, sizeof(n));
+        }
+    }
+}
+
+// Lo pegada que queda una pieza a la piel: distancia media a su vértice más cercano, y parecido de las normales (-1 a 1)
+static void fit(const std::vector<float>& pos, const std::vector<float>& nrm, const NifModel& m, float& dist, float& along) {
+    dist = along = 0;
+    size_t n = 0;
+    for (size_t v = 0; v + 2 < pos.size(); v += 3, ++n) {
+        float best = 1e18f, dot = 0;
+        for (const NifShape& sh : m.shapes) {
+            if (sh.skin.bones.size() < 2) continue;
+            for (size_t w = 0; w + 2 < sh.positions.size(); w += 3) {
+                float d = 0;
+                for (int k = 0; k < 3; ++k) d += (pos[v + k] - sh.positions[w + k]) * (pos[v + k] - sh.positions[w + k]);
+                if (d >= best) continue;
+                best = d, dot = 0;
+                if (nrm.size() == pos.size() && sh.normals.size() == sh.positions.size())
+                    for (int k = 0; k < 3; ++k) dot += nrm[v + k] * sh.normals[w + k];
+            }
+        }
+        dist += std::sqrt(best), along += dot;
+    }
+    if (n) dist /= float(n), along /= float(n);
+}
+
+static int heads(const std::string& dir, const std::string& out, const std::vector<std::string>& filters) {
+    EsmFile esm;
+    GameData gd;
+    std::string err;
+    if (!loadGame(esm, dir, &err) || !openGameData(esm, dir, gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    ActorBuilder ab(esm, gd);
+    std::set<std::string> seen;
+    int bad = 0;
+    for (const Record& r : esm.records()) {
+        if (r.type != fourcc("CREA")) continue;
+        std::string id = esm.editorId(r), low = id;
+        for (char& c : low) c = char(std::tolower(uint8_t(c)));
+        bool want = filters.empty();
+        for (std::string f : filters) {
+            for (char& c : f) c = char(std::tolower(uint8_t(c)));
+            want = want || low.find(f) != std::string::npos;
+        }
+        NifModel m;
+        std::string key;
+        float scale = 1;
+        ActorRig rig;
+        if (!want || !ab.buildCreature(r, m, key, scale, rig, nullptr) || !rig.skeleton || !seen.insert(key).second) continue;
+        std::vector<NifXform> world;
+        rigWorld(rig, 0, world);
+        poseShapes(m, world);
+        size_t at = key.find('|', 5);
+        std::string folder = key.substr(5, at - 5);
+        for (char& c : folder) if (c == '/') c = '\\';
+        folder = "meshes\\" + folder.substr(0, folder.find_last_of('\\') + 1);
+        std::printf("%s  %s\n", id.c_str(), key.c_str());
+        while (at != std::string::npos) {
+            const size_t end = key.find('|', at + 1);
+            const std::string part = key.substr(at + 1, end == std::string::npos ? end : end - at - 1);
+            at = end;
+            std::vector<uint8_t> bytes;
+            NifModel raw;
+            if (!gd.read(folder + part, bytes) || !loadNif(bytes.data(), bytes.size(), raw, nullptr)) { std::printf("    %s: no se lee\n", part.c_str()); continue; }
+            for (const NifShape& sh : raw.shapes) {
+                if (sh.skinned) continue;
+                std::printf("    %s \"%s\" %zu vértices, %s, sombreador %d %llx, mezcla %d recorte %d\n", part.c_str(), sh.name.c_str(),
+                            sh.positions.size() / 3, sh.diffuse.c_str(), sh.shaderType, static_cast<unsigned long long>(sh.shaderFlags), sh.alphaBlend, sh.alphaTest);
+                auto show = [](const char* what, const NifXform& x) {
+                    std::printf("        %s giro (%.2f %.2f %.2f)(%.2f %.2f %.2f)(%.2f %.2f %.2f) en (%.1f %.1f %.1f) x%.2f\n", what, x.r[0], x.r[1],
+                                x.r[2], x.r[3], x.r[4], x.r[5], x.r[6], x.r[7], x.r[8], x.t[0], x.t[1], x.t[2], x.s);
+                };
+                show("forma", sh.local);
+                int bone = -1, node = -1;
+                bool prn = false;
+                for (int n = sh.parentNode; n >= 0; n = raw.nodes[size_t(n)].parent) {
+                    const NifNode& nd = raw.nodes[size_t(n)];
+                    show(("nodo \"" + nd.name + "\" prn \"" + nd.prn + "\"").c_str(), nd.local);
+                    if (bone >= 0) continue;
+                    bone = rig.skeleton->findNode(nd.name), node = n;
+                    if (bone < 0 && !nd.prn.empty()) bone = rig.skeleton->findNode(nd.prn), prn = true;
+                }
+                if (bone < 0) { std::puts("        sin hueso"); continue; }
+                const NifNode& nd = raw.nodes[size_t(node)];
+                const NifXform own = nd.parent >= 0 ? raw.nodes[size_t(nd.parent)].world.inverse() : NifXform();
+                NifXform placed = own;  // el sitio del nodo sin su giro
+                std::copy(nd.local.t, nd.local.t + 3, placed.t);
+                placed = placed * nd.world.inverse();
+                const std::pair<const char*, NifXform> ways[] = {{"con su giro", own}, {"sin su transformación", nd.world.inverse()}, {"solo con su sitio", placed}};
+                for (const auto& [name, way] : ways) {
+                    const NifXform x = world[size_t(bone)] * way;
+                    std::vector<float> p(sh.positions.size()), n(sh.normals.size());
+                    for (size_t v = 0; v + 2 < p.size(); v += 3) x.apply(&sh.positions[v], &p[v]);
+                    for (size_t v = 0; v + 2 < n.size(); v += 3) x.applyDir(&sh.normals[v], &n[v]);
+                    float d, a;
+                    fit(p, n, m, d, a);
+                    std::printf("        %s%s: a %.2f de la piel, normales %.2f\n", name, prn ? " (prn)" : "", d, a);
+                }
+            }
+        }
+        const int head = rig.skeleton->findNode("Bip01 Head");
+        if (filters.empty() || head < 0) continue;
+        // Cinco veces la misma, girada, con la cabeza delante de la cámara
+        CellScene sc;
+        std::vector<int> st;
+        for (const NifShape& sh : m.shapes) {
+            int t = -1;
+            if (!sh.diffuse.empty()) {
+                std::string path = BsaArchive::normalize(sh.diffuse);
+                if (path.rfind("textures\\", 0) != 0) path = "textures\\" + path;
+                t = int(std::find(sc.textures.begin(), sc.textures.end(), path) - sc.textures.begin());
+                if (t == int(sc.textures.size())) sc.textures.push_back(path);
+            }
+            st.push_back(t);
+        }
+        sc.models.push_back(m);
+        sc.shapeTexture.push_back(st);
+        sc.fxTexture.emplace_back();
+        sc.modelRig.push_back(-1);
+        const float* h = world[size_t(head)].t;
+        constexpr float kStep = 45;
+        for (int i = 0; i < 5; ++i) {
+            const float a = 3.1415927f + float(i - 2) * 0.7853982f, c = std::cos(a), s = std::sin(a);
+            Placement p{};
+            p.model = 0, p.actor = true;
+            const float x = float(i - 2) * kStep;
+            const float pm[16] = {c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, x - (c * h[0] - s * h[1]), -(s * h[0] + c * h[1]), -h[2], 1};
+            std::memcpy(p.m, pm, sizeof(pm));
+            p.center[0] = x, p.radius = 200;
+            sc.placements.push_back(p);
+        }
+        for (int k = 0; k < 3; ++k) sc.ambientG[k] = 0.75f, sc.directionalG[k] = 0.5f;
+        sc.directionalDir[0] = 0.3f, sc.directionalDir[1] = -0.7f, sc.directionalDir[2] = 0.65f;
+        std::vector<Image> images(sc.textures.size());
+        for (size_t i = 0; i < images.size(); ++i) {
+            std::vector<uint8_t> buf;
+            if (gd.read(sc.textures[i], buf)) decodeDds(buf.data(), buf.size(), images[i], 1024);
+            if (!images[i].width) std::printf("    sin textura %s\n", sc.textures[i].c_str());
+        }
+        PreviewCamera cam{};
+        cam.fovDeg = 20, cam.exposure = 1, cam.emissiveMult = 1;
+        cam.pos[1] = -2.5f * kStep / std::tan(10 * 3.14159265f / 180), cam.pos[2] = 2;
+        if (!renderPreview(sc, images, cam, 2400, 520, out + "_" + id + ".png")) ++bad;
+    }
+    return bad ? 1 : 0;
+}
+
 // Lámina con todas las criaturas (o las personas con las animaciones que se digan) en fila, cada una con su pose
 struct Sheet {
     CellScene scene;
@@ -300,6 +470,7 @@ int creatureCommand(const std::string& cmd, int argc, char** argv) {
         else filter = argv[i];
     }
     if (argc > 5 && std::string(argv[3]) == "--llamas") return flames(dir, argv[4], argv + 5, argc - 5);
+    if (argc > 4 && std::string(argv[3]) == "--cabeza") return heads(dir, argv[4], std::vector<std::string>(argv + 5, argv + argc));
     EsmFile esm;
     GameData gd;
     std::string err;
