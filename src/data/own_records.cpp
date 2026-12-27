@@ -132,7 +132,7 @@ void addMuseum(EsmFile& esm) {
     for (int y = 0; y < R; y += 2)
         for (float x : {-side + 90, side - 90}) b.put(kWarm, x, float(y) * T, 200, 0, 1, kMuseumCell, 420);
     b.put(kWarm, 0, far - 60, 200, 0, 1, kMuseumCell, 380);
-    for (float y : {0.3f, 0.7f}) b.put(kSoft, 0, far * y, 30, 0, 1, kMuseumCell, 620), b.put(kWarm, 0, far * y, 310, 0, 1, kMuseumCell, 520);
+    for (float y : {0.3f, 0.7f}) b.put(kSoft, 0, far * y, 30, 0, 1, kMuseumCell, 620), b.put(kSoft, 0, far * (y < 0.5f ? 0.12f : 0.88f), 250, 0, 1, kMuseumCell, 620);
     b.put(kSoft, 0, -T * 1.5f, 170, 0, 1, kMuseumCell, 400);
 
     const float in[3] = {0, -T * 2.5f, 0}, entry[3] = {0, -T * 2.5f + 100, 0};

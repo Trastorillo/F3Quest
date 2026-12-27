@@ -14,7 +14,7 @@ namespace f3 {
 namespace {
 
 constexpr float kUnitsPerCm = 0.7f;
-constexpr float kWhaleHangs = 70, kWhaleLong = 460, kGalleryTop = 338;  // la del museo: dónde tiene la tripa, su largo y el techo del foso
+constexpr float kWhaleHangs = 70, kWhaleLong = 440, kGalleryTop = 338;  // la del museo: dónde tiene la tripa, su largo y el techo del foso
 const char kFolder[] = "textures\\origami\\";
 
 struct Figure {
@@ -62,7 +62,7 @@ const std::vector<OrigamiSpot>& museumSpots() {
         }
         constexpr float far = (kMuseumRows - 1) * kMuseumTile;
         v.push_back({kMuseumName, "cuckoo_clock", 0, far + 100, 130, 180, 70, true});
-        v.push_back({kMuseumName, "whale", 0, far / 2, kWhaleHangs, 90, kWhaleLong / kUnitsPerCm});
+        v.push_back({kMuseumName, "whale", 0, far / 2, kWhaleHangs, 270, kWhaleLong / kUnitsPerCm});
         return v;
     }();
     return k;
