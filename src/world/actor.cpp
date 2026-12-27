@@ -261,6 +261,14 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
             info.hasFace = esmLook.hasFace;
             info.face = esmLook.face;
         }
+        if (info.hasFace && !info.faceChanged) {
+            // El color de cara del NPC_ (FGTS) va sobre el de su raza: el juego suma los dos (medido contra sus facemods, error
+            // de 32 niveles sin la raza y de 2 con ella). Sin esto, el cuerpo, las manos y las caras sin facemod de los negros
+            // salían blancos. Las caras del editor ya parten de la raza
+            RaceInfo ri;
+            if (readRace(esm_, info.race, ri))
+                for (int k = 0; k < kFaceTS; ++k) info.face.ts[k] += ri.face[info.female ? 1 : 0].ts[k];
+        }
         if (!info.hasFace) {
             // Sin FaceGen propio: la cara media de la raza
             RaceInfo ri;
