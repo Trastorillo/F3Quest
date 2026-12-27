@@ -675,7 +675,8 @@ std::string bakeFaceTexture(const GameData& gd, const std::string& baseTexture, 
         return "";
     Image detail;
     if (!faceDetailMap(gd, headModel, c, npcFormId, race, female, detail, source, genericOk)) return "";
-    // base · 2 · detalle, con el detalle muestreado (bilineal) a la resolución de la base
+    // base + 2 · (detalle - 128), con el detalle muestreado (bilineal) a la resolución de la base. El .egt guarda lo que se
+    // SUMA al color (detalle = 128 + Σ/2). Multiplicando, a las pieles oscuras se les quitaba de menos y salían claras (Jonas)
     int W = img.width, H = img.height, dw = detail.width, dh = detail.height;
     for (int y = 0; y < H; ++y) {
         float fy = (float(y) + 0.5f) * float(dh) / float(H) - 0.5f;
@@ -689,7 +690,7 @@ std::string bakeFaceTexture(const GameData& gd, const std::string& baseTexture, 
             for (int k = 0; k < 3; ++k) {
                 auto at = [&](int X, int Y) { return float(detail.rgba[(size_t(Y) * size_t(dw) + size_t(X)) * 4 + size_t(k)]); };
                 float d = (at(x0, y0) * (1 - tx) + at(x1, y0) * tx) * (1 - ty) + (at(x0, y1) * (1 - tx) + at(x1, y1) * tx) * ty;
-                float v = float(o[k]) * d / 127.5f;
+                float v = float(o[k]) + 2.0f * d - 255.0f;
                 o[k] = uint8_t(std::clamp(v + 0.5f, 0.0f, 255.0f));
             }
         }

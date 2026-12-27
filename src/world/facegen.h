@@ -158,7 +158,7 @@ bool faceDetailMap(const GameData& gd, const std::string& headModel, const FaceG
 // arrancar, antes de montar a nadie
 inline int bakedSkinSize = 512;
 
-// Textura de la cara horneada (base · 2 · detalle), en DXT1 con mips, registrada en gd. Devuelve su ruta
+// Textura de la cara horneada (base + 2 · (detalle - 128)), en DXT1 con mips, registrada en gd. Devuelve su ruta
 // ("textures\facegen\<huella>.dds") o "" si no se pudo (entonces se queda la textura de la raza).
 std::string bakeFaceTexture(const GameData& gd, const std::string& baseTexture, const std::string& headModel,
                             const FaceGenCoords& c, uint32_t npcFormId, uint32_t race, bool female,
