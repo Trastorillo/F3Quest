@@ -62,7 +62,7 @@ const std::vector<OrigamiSpot>& museumSpots() {
         }
         constexpr float far = (kMuseumRows - 1) * kMuseumTile;
         v.push_back({kMuseumName, "cuckoo_clock", 0, far + 100, 130, 180, 70, true});
-        v.push_back({kMuseumName, "whale", 0, far / 2, kWhaleHangs, 270, kWhaleLong / kUnitsPerCm});
+        v.push_back({kMuseumName, "whale", -32, far / 2, kWhaleHangs, 270, kWhaleLong / kUnitsPerCm});
         return v;
     }();
     return k;
