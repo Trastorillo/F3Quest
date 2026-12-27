@@ -52,6 +52,7 @@ public:
     bool isTagSkill(int a) override;
     double miscStat(int index) override;
     void modMiscStat(int index, double delta) override;
+    bool drunk() override;
     void setOrigamiFound(int n) override { origamiFound_ = n; }
     int origamiFound() const { return origamiFound_; }
     void rewardXP(int xp) override;

@@ -141,6 +141,7 @@ public:
     virtual void soundAt(uint32_t ref, uint32_t soun) = 0;
     virtual void megatonGone() = 0;
     virtual void whale(const f3net::SceneNews& n) = 0;
+    virtual void toast(bool drunk) { (void)drunk; }  // el invitado: le hace (o ya no) efecto el alcohol
 };
 
 // Lo que los sistemas pueden preguntar al mundo (lo implementa GameWorld)
@@ -313,6 +314,7 @@ public:
     virtual bool isTagSkill(int av);
     // Estadísticas varias del Pip-Boy (GetPCMiscStat / ModPCMiscStat): índice del juego
     virtual double miscStat(int index) { (void)index; return 0; }
+    virtual bool drunk() { return false; }  // al jugador le está haciendo efecto el alcohol
     virtual void setOrigamiFound(int n) { (void)n; }  // figuras de origami con la nota leída, para las estadísticas
     virtual void modMiscStat(int index, double delta) { (void)index; (void)delta; }
     virtual bool hasPerk(uint32_t ref, uint32_t perk) { (void)ref; return perks_.count(perk) != 0; }

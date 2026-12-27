@@ -190,7 +190,8 @@ public:
     // servoarmadura y un trofeo. De visita no cuenta: es la partida del amigo
     void foundOrigami(const std::string& figure);
     // La ballena (world/whale.h). whaleTogether: el anfitrión, en cada fotograma en que ve al amigo
-    void whaleTogether(float dt);
+    void whaleTogether(float dt, float apart);  // apart: unidades entre los dos
+    void friendDrinks(bool on) { friendDrunk_ = on; }  // lo cuenta el invitado
     const WhaleFlight& whale() const { return whale_; }
     const WhaleFlight* whaleHere() { return whale_.on && player().world == kWasteland ? &whale_ : nullptr; }  // para pintarla
     const WhaleSecret& whaleSecret() const { return whaleSecret_; }
@@ -1136,6 +1137,8 @@ private:
     WhaleSecret whaleTaken_;              // de visita: lo que el invitado se lleva a su partida
     int whaleGuess_ = -1;                 // la cifra que ha dicho el jugador, hasta que diga la de su amigo
     float whaleWait_ = 0;
+    bool friendDrunk_ = false, toast_ = false;  // toast_: a los dos les hace efecto y han estado juntos
+    int saidDrunk_ = 0;                   // de visita: lo último que se le ha contado al anfitrión
     void whaleComes(const f3net::SceneNews& n, bool host);
     void runWhale(float dt);
     void placeWanderer();

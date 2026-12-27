@@ -251,7 +251,7 @@ void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose
     else if (role_ == kThere) there(now, w, ready);
     float at[3];
     seen_ = heard_ && ready && w && together() && pose_.place && pose_.place == w->playerSpace(at);
-    if (role_ == kHost && seen_) w->whaleTogether(whaleAt_ > 0 ? float(now - whaleAt_) : 0);
+    if (role_ == kHost && seen_) w->whaleTogether(whaleAt_ > 0 ? float(now - whaleAt_) : 0, std::hypot(at[0] - pose_.eye[0], at[1] - pose_.eye[1]));
     whaleAt_ = now;
     auto events = link_.takeFight();
     if (w) {

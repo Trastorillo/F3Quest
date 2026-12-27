@@ -1,5 +1,5 @@
-// La ballena de origami: solo en cooperativo. La primera vez que los dos amigos llevan un rato juntos por el Yermo, de día y sin
-// pelear, cruza el horizonte en línea recta, enorme y despacio, y se pierde en la bruma del otro lado. Lleva una cifra pintada a
+// La ballena de origami: solo en cooperativo. La primera vez que los dos amigos beben alcohol juntos y salen al Yermo antes de que
+// se les pase (4 minutos), cruza el horizonte en línea recta, enorme y despacio, y se pierde en la bruma del otro lado. Lleva una cifra pintada a
 // brocha, distinta para cada uno: con las dos, Trastorillo (world/wanderer.h) dice dónde está el museo. No es del juego, es de
 // F3Quest. La figura es la de world/origami.h. Lo que hace en la partida, en GameWorld; cómo se pinta, en android/exterior_gl.cpp.
 #pragma once

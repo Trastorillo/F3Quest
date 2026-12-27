@@ -176,11 +176,18 @@ int ballenaCommand(int argc, char** argv) {
     t.until(5, [&] { return a.help.visit().guestHere() && b.space() == a.space(); });
     b.w->cellReady(true);
     CHECK(!a.w->whale().on, "al llegar no hay ballena");
-    const float hour = float(a.w->hour());
+    CHECK(!t.until(60, [&] { return a.w->whale().on; }), "sobrios, no viene");
+    auto drink = [&](Friend& who, const char* what) {
+        const uint32_t form = t.form(what);
+        return who.as([&] { return who.cs.addItem(P, form, 1, true), who.cs.useItem(form); }) && who.cs.drunk();
+    };
+    CHECK(!drink(b, "NukaCola") && drink(b, "Beer"), "a Bob le hace efecto la cerveza, y no la Nuka-Cola");
+    CHECK(!t.until(60, [&] { return a.w->whale().on; }), "bebiendo uno solo, tampoco");
+    CHECK(drink(a, "Whiskey"), "Alice, un whisky");
     const double from = t.now;
-    const bool came = t.until(400, [&] { return a.w->whale().on; });
-    std::printf("    son las %.1f; asoma a los %.0f s\n", hour, t.now - from);
-    CHECK(came && t.now - from > 200, "asoma tras un rato juntos");
+    const bool came = t.until(100, [&] { return a.w->whale().on; });
+    std::printf("    son las %.1f; asoma a los %.0f s\n", a.w->hour(), t.now - from);
+    CHECK(came && t.now - from > 15, "los dos, sí: asoma");
     CHECK(t.until(2, [&] { return b.w->whale().on; }), "y la ve también Bob");
     const int mine = a.w->whale().digit, theirs = b.w->whale().digit;
     std::printf("    Alice ve un %d y Bob un %d\n", mine, theirs);

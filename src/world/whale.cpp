@@ -15,7 +15,8 @@ namespace f3 {
 namespace {
 constexpr float kPi = 3.14159265f;
 constexpr float kNoseDown = 12 * kPi / 180;  // la figura está con el morro en alto: así nada tendida
-constexpr float kTogether = 240;             // s juntos por el Yermo antes de que asome
+constexpr float kTogether = 20;              // s al aire libre, con los dos bebidos, antes de que asome
+constexpr float kToastNear = 1000;           // 14 m: beber juntos
 float smooth(float a, float b, float x) {
     x = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
     return x * x * (3 - 2 * x);
@@ -110,10 +111,11 @@ std::shared_ptr<const audio::Pcm> whaleSong() {
 // ---------------------------------------------------------------- en la partida
 
 // Del anfitrión, mientras ve al amigo cerca: cuánto llevan juntos por el Yermo. Una sola vez en cada partida
-void GameWorld::whaleTogether(float dt) {
-    if (visiting_ || whale_.on || whaleSecret_.stage != WhaleSecret::kNone || !trade || !origamiHas("whale")) return;
-    const double h = hour();
-    if (player().world != kWasteland || h < 7.5 || h > 17.5 || menuOpen() || hookMenu_ || conversation_ || inCharGen_ || hooks_.combat->isInCombat(QuestRuntime::kPlayerRef)) return;
+void GameWorld::whaleTogether(float dt, float apart) {
+    if (!friendDrunk_ || !hooks_.actors->drunk()) toast_ = false, whaleWait_ = 0;  // se les ha pasado a uno de los dos
+    else if (apart < kToastNear) toast_ = true;
+    if (!toast_ || visiting_ || whale_.on || whaleSecret_.stage != WhaleSecret::kNone || !trade || !origamiHas("whale")) return;
+    if (player().world != kWasteland || menuOpen() || hookMenu_ || conversation_ || inCharGen_ || hooks_.combat->isInCombat(QuestRuntime::kPlayerRef)) return;
     if ((whaleWait_ += std::min(dt, 0.1f)) < kTogether) return;
     whaleWait_ = 0;
     const int mine = int(dice_() % 10), theirs = (mine + 1 + int(dice_() % 9)) % 10;  // nunca la misma
@@ -134,6 +136,8 @@ void GameWorld::whaleComes(const f3net::SceneNews& n, bool host) {
 }
 
 void GameWorld::runWhale(float dt) {
+    if (visiting_ && trade)
+        if (const int now = hooks_.actors->drunk() ? 1 : 0; now != saidDrunk_) trade->toast(now != 0), saidDrunk_ = now;
     if (!whale_.on) return;
     const float was = whale_.t;
     whale_.advance(std::min(dt, 0.25f));

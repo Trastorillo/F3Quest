@@ -323,6 +323,15 @@ void CharacterSystem::change(uint32_t ref, const Effect& e, double amount, int s
     else damageAV(ref, e.av, amount);
 }
 
+bool CharacterSystem::drunk() {
+    constexpr uint32_t kAlcohol = 0x0006698C;  // WithdrawalAlcohol: la abstinencia de la cerveza, el vino, el vodka... y solo de ellos
+    for (const ActiveEffect& x : active_)
+        if (const EffectSource* s = x.ref == kPlayerRef && x.left > 0 ? effects_.source(x.source) : nullptr;
+            s && s->withdrawal == kAlcohol && size_t(x.index) < s->effects.size() && s->effects[size_t(x.index)].av >= 0)
+            return true;
+    return false;
+}
+
 void CharacterSystem::cast(uint32_t ref, uint32_t source, uint32_t caster, int limb) {
     (void)caster;
     const EffectSource* s = effects_.source(source);

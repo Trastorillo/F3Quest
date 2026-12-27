@@ -25,6 +25,13 @@ void put(ActorHooks& a, uint32_t who, const Goods& g, bool silent) {
 
 }  // namespace
 
+void FriendItems::toast(bool drunk) {
+    if (side_ != kGuest) return;
+    f3net::SceneNews n;
+    n.what = f3net::SceneNews::What::kToast, n.value = drunk;
+    out_.push_back(f3net::packScene(n));
+}
+
 // ------------------------------------------------------------------ en el mundo
 
 bool GameWorld::lendable(uint32_t form) { return !x_.questItems.count(form) && hooks_.actors->canLend(form); }
@@ -230,6 +237,10 @@ void FriendItems::update(GameWorld& w, f3net::Link& link) {
         Deal d;
         if (f3net::SceneNews n; side_ == kGuest && f3net::unpackScene(m, n)) {
             w.visitScene(n);
+            continue;
+        }
+        if (f3net::SceneNews n; side_ == kHost && f3net::unpackScene(m, n)) {
+            if (n.what == f3net::SceneNews::What::kToast) w.friendDrinks(n.value != 0);
             continue;
         }
         if (!f3net::unpackDeal(m, d)) continue;

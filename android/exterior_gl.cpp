@@ -73,6 +73,7 @@ out highp float vDist;
 void main() {
     vUv = (aPos.xy - uOrigin) / TILE;
     vec3 n = normalize(aNrm);
+    // De noche el papel se ve pálido: es cosa de la bebida, y la cifra se tiene que leer igual
     vec3 lit = pow(min(uAmbient + uSun * max(dot(n, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
 #ifdef RELIEF
     vPoint = lit;
@@ -576,6 +577,7 @@ void main() {
     if (any(lessThan(vPaint, vec2(0.0))) || any(greaterThan(vPaint, vec2(1.0))) || vSide < 0.05 || !gl_FrontFacing) paint = 0.0;
     c = mix(c, vec3(0.012) + 0.05 * c, paint * 0.95);
     vec3 lit = pow(min(uAmbient + uSun * max(dot(n, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
+    lit = max(lit, vec3(0.16, 0.18, 0.22) * (0.75 + 0.25 * n.z));
     float f = uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
     c = mix(c * lit, uFogColor, min(f, 0.35));  // con un tiempo muy cerrado, la cifra se tiene que leer igual
     oColor = vec4(grade(c, 1.0), uAlpha);

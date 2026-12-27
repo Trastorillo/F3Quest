@@ -922,7 +922,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     origamiFound_.clear();
     kitsGiven_ = -1;
     whale_ = {}, whaleSecret_ = {}, whaleTaken_ = {}, whaleNumbers_ = {};
-    whaleGuess_ = -1, whaleWait_ = 0;
+    whaleGuess_ = -1, whaleWait_ = 0, friendDrunk_ = toast_ = false, saidDrunk_ = 0;
     wandererWait_ = 0;
     paused_.clear();
     lateIdle_.clear();

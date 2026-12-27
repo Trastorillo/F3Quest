@@ -138,13 +138,13 @@ void addWandererDialogue(QuestDb& db, uint32_t greeting) {
     }
     line(kWhaleTale, kWandererWhale, 0,
          {"I folded one too big for any table. So I let her go.",
-          "She only crosses the sky when two of you are out there together. And she never shows you both the same thing."});
+          "Nobody has ever seen her sober. And nobody has ever seen her alone. So bring a friend, share a bottle, and look up at the open sky."});
     line(kWhaleAsk, kWandererWhale, 0,
          {"She came! You both saw her, didn't you? She's carrying the way to my museum. I painted it on her myself.",
           "One number is a riddle. Two numbers are a place. What did she show you?"}).choices = mine;
     line(kWhaleDone, kWandererWhale, 0,
          {"She won't come back. She's done what I folded her for. Go west, past Shalebridge. Look for the train that never came down."});
-    line(kWhaleRiddleMine, kWhaleMine + 10, 0, {"You blinked! All right, creator's privilege. {riddle}", "So, what was it?"}).choices = mine;
+    line(kWhaleRiddleMine, kWhaleMine + 10, 0, {"Too much to drink? All right, creator's privilege. {riddle}", "So, what was it?"}).choices = mine;
     line(kWhaleRiddleTheirs, kWhaleTheirs + 10, 0, {"Two of you, and nobody looks up. {riddle2}", "So, what was it?"}).choices = theirs;
     for (uint32_t i = 0; i < 10; ++i) {
         const std::string n = std::to_string(i);
