@@ -51,6 +51,12 @@ struct PlayerBody {
     // Ejes de la mano en el espacio de su hueso: knuckles, el de los nudillos (los dedos se cierran girando a su alrededor;
     // el signo es el de cada mano) y palmN, hacia dónde mira la palma (el pulgar se cierra hacia ella)
     float knuckles[2][3], palmN[2][3];
+    // Estimulante en cada mano: su modelo (Stimpak01.nif) respecto al hueso de la mano, y los dedos que lo sujetan (como
+    // relaxed). Los de la izquierda son los del juego al ponérselo (objeto AnimStempax y 3rdp_specialidle_stempak.kf); los
+    // de la derecha, en espejo.
+    NifXform stimHold[2];
+    bool hasStimFingers = false;
+    float stimFingers[2][5][3][9];
     // Calibración de cada mano: espacio del mando (agarre) -> espacio del hueso de la mano, y el centro de la palma
     // en el espacio del hueso (va al origen del agarre)
     float gripToHand[2][9];
@@ -136,6 +142,9 @@ bool loadPlayerSeat(const GameData& data, const std::string& kf, PlayerBody& b);
 bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::string& edid, PlayerBody& b,
                       std::string* why = nullptr);
 
+// Colocación (modelo -> mundo, en columnas) de un estimulante en la mano h, con la pose del hueso de esa mano
+void stimpakPlace(const PlayerBody& b, int h, const NifXform& handWorld, float out[16]);
+
 // Puntos del arma en el mundo con la pose del nodo Weapon (weaponWorld): boca del cañón, dirección del cañón
 // (unitaria), empuñadura (origen del arma) y punta. Para disparar y golpear (src/world/combat).
 void weaponPoints(const PlayerBody& b, const NifXform& weaponWorld, float muzzle[3], float dir[3], float grip[3],
@@ -173,6 +182,7 @@ struct BodyPoseInput {
     // Dedos según el mando (0 abierto, 1 cerrado): índice (gatillo), los otros tres (grip) y pulgar (tocando los
     // botones o el stick). Sin datos, un puño suave sobre el mando.
     float index[2] = {0.6f, 0.6f}, grip[2] = {0.8f, 0.8f}, thumb[2] = {1.0f, 1.0f};
+    int stim = -1;             // mano que lleva un estimulante (VrHands::stimHand): lo sujeta en vez de seguir al mando
     float aim[3] = {-0.122f, -0.702f, -0.702f};  // HandAim::dir: ahí va el cañón, si el arma tiene
     bool weaponDrawn = false;  // el arma está en la mano derecha (la mano la empuña y el cañón sigue al mando)
     // Gesto del arma en la mano (CombatWorld::playerRecoil y playerReloadProgress): retroceso 0-1 (el cañón sube y

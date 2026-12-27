@@ -471,6 +471,11 @@ bool loadHeldModel(const GameData& data, const std::string& key, NifModel& out, 
     const bool weapon = path.find("\\weapons\\") != std::string::npos;
     if (!data.read(path, bytes) || !loadNif(bytes.data(), bytes.size(), out, why, weapon)) return false;
     if (!weapon) return true;
+    const std::string what = cut == std::string::npos ? "" : key.substr(cut + 1), kOut = "sacada:";
+    if (what.rfind(kOut, 0) == 0) {
+        KfAnim equip;
+        if (data.read(weaponEquipPath(what.substr(kOut.size())), bytes) && loadKf(bytes.data(), bytes.size(), equip)) unfoldWeapon(equip, out);
+    }
     // La mochila de las armas pesadas va aparte ("ruta#mochila"). Y las formas sin sombreador (la caja "Minigun:0") el
     // juego no las pinta: aquí salían como un trozo blanco.
     const auto inPack = [&](int n) {
@@ -478,11 +483,22 @@ bool loadHeldModel(const GameData& data, const std::string& key, NifModel& out, 
             if (out.nodes[size_t(n)].name == "Backpack") return true;
         return false;
     };
-    const bool pack = cut != std::string::npos;
+    const bool pack = what == "mochila";
     out.shapes.erase(std::remove_if(out.shapes.begin(), out.shapes.end(), [&](const NifShape& s) {
         return inPack(s.parentNode) != pack || s.propertyTypes.find("Shader") == std::string::npos;
     }), out.shapes.end());
     return true;
+}
+
+std::pair<float, float> CombatWorld::foldTimes(const std::string& model, const CombatAnimSet& s) {
+    auto [it, fresh] = folds_.try_emplace(model, -1.0f, -1.0f);
+    if (!fresh || !s.equip) return it->second;
+    std::string key = BsaArchive::normalize(model);
+    if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
+    NifModel m;
+    if (!loadHeldModel(data_, key, m)) return it->second;
+    it->second = {unfoldTime(*s.equip, m), s.unequip ? unfoldTime(*s.unequip, m) : -1.0f};
+    return it->second;
 }
 
 // Hueso del que cuelga la mochila del arma (vacío si no tiene)
@@ -509,6 +525,7 @@ void CombatWorld::heldWeapons(std::vector<HeldWeapon>& out) const {
             HeldWeapon h;
             h.scene = c.scene;
             h.model = c.weapon.model;
+            if (c.unfolded()) h.model += std::string("#sacada:") + weaponAnimPrefix(int(c.weapon.anim));
             std::memcpy(h.m, c.weaponM, sizeof(h.m));
             out.push_back(h);
             if (c.backpackNode >= 0) {

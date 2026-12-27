@@ -90,6 +90,67 @@ bool readWeaponHold(const KfAnim& equip, WeaponHold& out) {
     return !out.bone.empty();
 }
 
+std::string weaponEquipPath(const std::string& prefix) { return "meshes\\characters\\_male\\" + prefix + "equip.kf"; }
+
+namespace {
+// Nombre de la pista de una pieza que se mueve ("##BatonShaft" -> "##batonshaft"); vacío en los demás nodos
+std::string partTrack(const NifNode& n) {
+    if (n.name.rfind("##", 0) != 0) return {};
+    std::string l = n.name;
+    for (char& c : l) c = char(std::tolower(uint8_t(c)));
+    return l;
+}
+}  // namespace
+
+bool unfoldWeapon(const KfAnim& equip, NifModel& w) {
+    std::map<std::string, KfKey> keys;
+    equip.sample(equip.duration, keys);
+    // Solo se deslizan: el giro no cambia, así que normales y tangentes valen como están
+    std::vector<NifXform> world(w.nodes.size());
+    bool any = false;
+    for (size_t i = 0; i < w.nodes.size(); ++i) {
+        const NifNode& n = w.nodes[i];
+        NifXform local = n.local;
+        if (const std::string t = partTrack(n); !t.empty())
+            if (const auto it = keys.find(t); it != keys.end() && it->second.hasT) {
+                std::memcpy(local.t, it->second.t, sizeof(local.t));
+                any = true;
+            }
+        world[i] = n.parent >= 0 ? world[size_t(n.parent)] * local : local;
+    }
+    if (!any) return false;
+    for (NifShape& sh : w.shapes) {
+        if (sh.skinned || sh.parentNode < 0) continue;
+        const NifXform move = world[size_t(sh.parentNode)] * w.nodes[size_t(sh.parentNode)].world.inverse();
+        for (size_t v = 0; v + 2 < sh.positions.size(); v += 3) {
+            float o[3];
+            move.apply(&sh.positions[v], o);
+            std::memcpy(&sh.positions[v], o, sizeof(o));
+        }
+    }
+    for (size_t i = 0; i < w.nodes.size(); ++i) {
+        w.nodes[i].world = world[i];
+        const int p = w.nodes[i].parent;
+        w.nodes[i].local = p >= 0 ? world[size_t(p)].inverse() * world[i] : world[i];
+    }
+    return true;
+}
+
+float unfoldTime(const KfAnim& a, const NifModel& w) {
+    std::map<std::string, KfKey> from, to, k;
+    a.sample(0, from), a.sample(a.duration, to);
+    const auto apart = [](const KfKey& x, const KfKey& y) { return std::hypot(x.t[0] - y.t[0], x.t[1] - y.t[1], x.t[2] - y.t[2]); };
+    for (const NifNode& n : w.nodes) {
+        const std::string t = partTrack(n);
+        if (t.empty() || !from.count(t) || !to.count(t) || !to[t].hasT || apart(from[t], to[t]) < 1) continue;
+        for (float s = 0; s < a.duration; s += 1.0f / 60) {
+            a.sample(s, k);
+            if (apart(k[t], to[t]) <= apart(k[t], from[t])) return s;
+        }
+    }
+    return -1;
+}
+
 const char* weaponAnimPrefix(int weaponAnim) {
     // Como en el juego: 1hp pistola, 1hm cuerpo a cuerpo con una mano...
     // Los rifles de energía (7) son 2hr: las piezas del rifle láser (##LR_*, ##MicrofusionCell) solo salen en esos .kf; con

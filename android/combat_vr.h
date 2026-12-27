@@ -104,7 +104,7 @@ public:
         std::string model;                      // MODL
         uint32_t weapon = 0;                    // de qué arma, para verla con sus texturas de cerca
         int slot = -1;                          // VrHands::Slot, o -1: en la mano
-        float pos[3], rot[9];                   // de la mano (en filas)
+        float m[16];                            // en la mano: modelo -> mundo, en columnas (stimpakPlace)
     };
     void setWorn(std::vector<Worn> worn, const f3::CellScene* light, const float head[3], float yaw, float scale);
     // Los modelos del combate que no son de la escena, para que main.cpp los pinte con la luz de su sitio. Vale hasta la siguiente

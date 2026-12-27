@@ -47,6 +47,14 @@ struct WeaponHold {
 
 // El arma en la mano según su animación de sacarla (*equip.kf). false si el fichero no lo dice.
 bool readWeaponHold(const KfAnim& equip, WeaponHold& out);
+// Piezas de un arma que se despliegan al sacarla (nodos "##..."): la porra de policía es extensible y la navaja automática
+// guarda la hoja en las cachas. El modelo las trae plegadas y es *equip.kf quien las saca (y *unequip.kf quien las mete).
+// unfoldWeapon deja el modelo como acaba esa animación; false si no despliega nada.
+bool unfoldWeapon(const KfAnim& equip, NifModel& weapon);
+// Segundo de esa animación (equip o unequip) en que sus piezas van por la mitad del recorrido; -1 si no se mueven
+float unfoldTime(const KfAnim& a, const NifModel& weapon);
+// Lo de sacarla, para las de cuerpo a cuerpo ("meshes\\characters\\_male\\1hmequip.kf"...)
+std::string weaponEquipPath(const std::string& prefix);
 // Prefijo de las animaciones de ese tipo de arma (WeaponAnim): "1hp", "2hm"... "h2h" si no es ninguno
 const char* weaponAnimPrefix(int weaponAnim);
 

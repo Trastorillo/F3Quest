@@ -262,6 +262,23 @@ void VrHands::steady(float dt, const float rightPos[3], float rightRot[9], float
     for (int i = 0; i < 3; ++i) leftPos[i] = rightPos[i] + now[i];
 }
 
+// Su centro y su eje más largo
+static HolsterFit handFit(const NifModel& m) {
+    HolsterFit f;
+    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+    for (const NifShape& sh : m.shapes)
+        for (size_t i = 0; i + 2 < sh.positions.size(); i += 3)
+            for (size_t k = 0; k < 3; ++k) lo[k] = std::min(lo[k], sh.positions[i + k]), hi[k] = std::max(hi[k], sh.positions[i + k]);
+    if (lo[0] > hi[0]) return f;
+    int longest = 0;
+    for (int k = 0; k < 3; ++k) {
+        f.grip[k] = (lo[k] + hi[k]) * 0.5f, f.along[k] = f.up[k] = 0;
+        if (hi[k] - lo[k] > hi[longest] - lo[longest]) longest = k;
+    }
+    f.along[longest] = 1, f.up[(longest + 1) % 3] = 1;
+    return f;
+}
+
 HolsterFit holsterFit(const NifModel& w) {
     HolsterFit f;
     // Las que en el juego son una malla de la mano (puños de pinchos, nudilleras) no tienen la empuñadura en el origen
@@ -330,33 +347,6 @@ void holsterPlace(const HolsterFit& f, int slot, const float head[3], float yaw,
     out[3] = out[7] = out[11] = 0, out[15] = 1;
     for (int row = 0; row < 3; ++row)
         out[12 + row] = at[row] - (out[row] * f.grip[0] + out[4 + row] * f.grip[1] + out[8 + row] * f.grip[2]);
-}
-
-HolsterFit handFit(const NifModel& m) {
-    HolsterFit f;
-    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
-    for (const NifShape& sh : m.shapes)
-        for (size_t i = 0; i + 2 < sh.positions.size(); i += 3)
-            for (size_t k = 0; k < 3; ++k) lo[k] = std::min(lo[k], sh.positions[i + k]), hi[k] = std::max(hi[k], sh.positions[i + k]);
-    if (lo[0] > hi[0]) return f;
-    int longest = 0;
-    for (int k = 0; k < 3; ++k) {
-        f.grip[k] = (lo[k] + hi[k]) * 0.5f, f.along[k] = f.up[k] = 0;
-        if (hi[k] - lo[k] > hi[longest] - lo[longest]) longest = k;
-    }
-    f.along[longest] = 1, f.up[(longest + 1) % 3] = 1;
-    return f;
-}
-
-void heldPlace(const HolsterFit& f, const float pos[3], const float rot[9], float scale, float out[16]) {
-    // A lo largo del puño, hacia el meñique (atrás en el mando), que es por donde se clava
-    float lm[3], lw[3];
-    const float along[3] = {rot[2], rot[5], rot[8]}, up[3] = {rot[1], rot[4], rot[7]};
-    cross(f.along, f.up, lm), cross(along, up, lw);
-    for (int col = 0; col < 3; ++col)
-        for (int row = 0; row < 3; ++row) out[col * 4 + row] = scale * (along[row] * f.along[col] + up[row] * f.up[col] + lw[row] * lm[col]);
-    out[3] = out[7] = out[11] = 0, out[15] = 1;
-    for (int row = 0; row < 3; ++row) out[12 + row] = pos[row] - (out[row] * f.grip[0] + out[4 + row] * f.grip[1] + out[8 + row] * f.grip[2]);
 }
 
 ScopeFit scopeFit(const NifModel& w) {

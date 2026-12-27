@@ -4,6 +4,8 @@
 //     marca Attach, sacada (frente, derecha, espalda) y muerto. =ARMA le cambia el arma.
 //     Con --apuntando detrás: sacada y apuntando quieto (derecha), andando con ella (derecha, frente) y atacando (derecha, frente,
 //     espalda). Dice dónde quedan el arma y la mano, en unidades del actor.
+// f3info armas <Data> --piezas [ARMA...]   piezas que se mueven ("##...") de las armas de cuerpo a cuerpo (todas, o esas): dónde
+//     las trae el modelo y dónde las dejan las animaciones de su clase al empezar y al acabar
 // f3info armas <Data> --quien <filtro>...   personajes cuyo EditorID lleva el filtro y arma que les toca
 #include <algorithm>
 #include <cmath>
@@ -60,7 +62,57 @@ NifModel baked(const NifModel& src, const std::vector<NifXform>& world) {
 }
 }  // namespace
 
+static int partsCommand(int argc, char** argv, const EsmFile& esm, const GameData& gd) {
+    CombatAnimLibrary lib(gd);
+    std::vector<std::string> done;
+    for (const Record& r : esm.records()) {
+        WeaponStats w;
+        if (r.type != fourcc("WEAP") || !readWeapon(esm, r.formId, w) || w.model.empty() || w.anim > kAnimMelee2H) continue;
+        if (argc > 4 && std::none_of(argv + 4, argv + argc, [&](const char* a) { return w.edid == a; })) continue;
+        std::string key = BsaArchive::normalize(w.model);
+        if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
+        if (std::find(done.begin(), done.end(), key) != done.end()) continue;
+        done.push_back(key);
+        NifModel m;
+        if (!loadHeldModel(gd, key, m)) continue;
+        bool any = false;
+        for (const NifNode& n : m.nodes) {
+            if (n.name.rfind("##", 0) != 0) continue;
+            if (!any) std::printf("%s (%s)\n", w.edid.c_str(), key.c_str());
+            any = true;
+            std::printf("  %-18s modelo (%.2f %.2f %.2f)\n", n.name.c_str(), n.local.t[0], n.local.t[1], n.local.t[2]);
+            for (const char* dir : {"meshes\\characters\\_male\\", "meshes\\characters\\_1stperson\\"})
+                for (const char* clip : {"equip", "aim", "idle", "attackright_a", "attackpower", "blockidle", "unequip", "holster"}) {
+                    const auto a = lib.load(std::string(dir) + weaponAnimPrefix(int(w.anim)) + clip + ".kf");
+                    if (!a) continue;
+                    std::map<std::string, KfKey> k0, k1;
+                    a->sample(0, k0), a->sample(a->duration, k1);
+                    const auto i0 = k0.find(low(n.name)), i1 = k1.find(low(n.name));
+                    if (i0 == k0.end() || i1 == k1.end()) continue;
+                    const KfKey &p = i0->second, &q = i1->second;
+                    std::printf("    %-9s %-14s (%.2f %.2f %.2f) -> (%.2f %.2f %.2f)%s%s  giro %.2f %.2f %.2f %.2f\n", dir[18] == '_' && dir[19] == 'm' ? "3.a" : "1.a", clip,
+                                p.t[0], p.t[1], p.t[2], q.t[0], q.t[1], q.t[2], q.hasT ? "" : " sin sitio", q.hasR ? "" : " sin giro", q.q[0], q.q[1], q.q[2], q.q[3]);
+                    // Cuándo se mueve, entre las marcas de cogerla y soltarla
+                    float from = -1, to = -1;
+                    std::map<std::string, KfKey> k;
+                    for (float t = 0; t <= a->duration; t += 1.0f / 60) {
+                        a->sample(t, k);
+                        const float* at = k[low(n.name)].t;
+                        const auto far = [&](const KfKey& o) { return std::fabs(at[0] - o.t[0]) + std::fabs(at[1] - o.t[1]) + std::fabs(at[2] - o.t[2]); };
+                        if (from < 0 && far(p) > 0.05f) from = t;
+                        if (far(q) > 0.05f) to = t;
+                    }
+                    if (from >= 0) std::printf("              se mueve de %.2f a %.2f s, de %.2f\n", from, to, a->duration);
+                    for (const auto& [t, mark] : a->textKeys)
+                        if (from >= 0 && (low(mark).rfind("attach", 0) == 0 || low(mark).rfind("detach", 0) == 0)) std::printf("              %.2f s: %.40s\n", t, mark.c_str());
+                }
+        }
+    }
+    return 0;
+}
+
 int armasPosesCommand(int argc, char** argv, const EsmFile& esm, const GameData& gd) {
+    if (argc > 3 && std::string(argv[3]) == "--piezas") return partsCommand(argc, argv, esm, gd);
     if (argc > 4 && std::string(argv[3]) == "--quien") {
 
         for (const Record& rec : esm.records()) {

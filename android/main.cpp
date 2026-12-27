@@ -624,6 +624,7 @@ struct App {
     int dragHand = 1;                 // la mano que arrastra a un muerto
     struct RawHand { bool valid = false; float pos[3] = {0, 0, 0}, rot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; } rawHand[2];  // los mandos, sin pegar al arma
     float elbowAt[2][3] = {}, wristAt[2][3] = {};  // los antebrazos que se pintan
+    f3::NifXform handBone[2];                      // y las manos
     float headLevel[3] = {0, 0, 0};   // la cabeza sin su inclinación
     // La mira del arma que lleva
     f3x::ScopeView scope;
@@ -3339,6 +3340,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         }
     }
     std::memcpy(in.aim, app.handAim.dir, sizeof(in.aim));
+    in.stim = app.hands.stimHand();
     // En la partida, solo con un arma equipada (de niño no hay); sin partida, la de 10 mm como siempre
     // (y con su modelo ya leído: hasta entonces la mano lleva el del arma de antes)
     in.weaponDrawn = b.hasWeapon() && (!app.game.active() || (app.equippedWeapon != 0 && app.weaponModel == app.equippedWeapon));
@@ -3362,7 +3364,8 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
     app.weaponShown = in.weaponDrawn && in.hand[1];
     if (app.weaponShown) app.weaponWorld = world[size_t(b.weaponBone)];
     for (int h = 0; h < 2; ++h)
-        std::memcpy(app.elbowAt[h], world[size_t(b.fore[h])].t, sizeof(app.elbowAt[h])), std::memcpy(app.wristAt[h], world[size_t(b.hand[h])].t, sizeof(app.wristAt[h]));
+        std::memcpy(app.elbowAt[h], world[size_t(b.fore[h])].t, sizeof(app.elbowAt[h])), std::memcpy(app.wristAt[h], world[size_t(b.hand[h])].t, sizeof(app.wristAt[h])),
+            app.handBone[h] = world[size_t(b.hand[h])];
     {
         float r[9];
         stageRotToWorld(app, headRot, r);
@@ -4131,7 +4134,7 @@ void showWorn(App& app) {
             if (r && app.esm->subRecords(*r, subs, scratch))
                 for (const f3::SubRecord& s : subs)
                     if (s.type == f3::fourcc("MODL")) w.model.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
-            std::memcpy(w.pos, app.rawHand[h].pos, sizeof(w.pos)), std::memcpy(w.rot, app.rawHand[h].rot, sizeof(w.rot));
+            f3::stimpakPlace(*app.body, h, app.handBone[h], w.m);
             if (!w.model.empty()) worn.push_back(std::move(w));
         }
     }

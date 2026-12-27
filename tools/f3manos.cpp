@@ -14,9 +14,11 @@
 #include "data/esm.h"
 #include "data/game_files.h"
 #include "data/nif.h"
+#include "world/actor.h"
 #include "world/cell.h"
 #include "world/collision.h"
 #include "world/combat.h"
+#include "world/player_body.h"
 #include "world/vr_hands.h"
 #include "world/weapon.h"
 
@@ -337,6 +339,46 @@ void models(const EsmFile& esm, const GameData& gd) {
           "se mira por ella desde detrás, no de lado ni por delante");
 }
 
+// Las que se despliegan al sacarlas (la porra y la navaja), y cómo se coge un estimulante
+void held(const EsmFile& esm, const GameData& gd) {
+    std::printf("lo que lleva en la mano\n");
+    const auto top = [&](const char* edid, const char* how) {
+        const Record* r = esm.byEditorId(edid);
+        WeaponStats w;
+        NifModel m;
+        if (!r || !readWeapon(esm, r->formId, w)) return -1e9f;
+        std::string key = BsaArchive::normalize(w.model);
+        if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
+        float hi = -1e9f;
+        if (loadHeldModel(gd, key + how, m))
+            for (const NifShape& sh : m.shapes)
+                for (size_t i = 1; i < sh.positions.size(); i += 3) hi = std::max(hi, sh.positions[i]);
+        return hi;
+    };
+    PlayerBody body;
+    std::string err;
+    if (!buildPlayerBody(esm, gd, body, &err)) return check(false, err.c_str());
+    for (const auto& [edid, folds] : std::vector<std::pair<const char*, bool>>{{"WeapPoliceBaton", true}, {"WeapSwitchblade", true}, {"WeapKnife", false}, {"WeapLeadPipe", false}}) {
+        const float in = top(edid, ""), out = top(edid, "#sacada:1hm");
+        const bool ok = loadPlayerWeapon(esm, gd, edid, body, &err);
+        std::printf("    %-16s punta a %.1f guardada, %.1f sacada, %.1f en la mano del jugador\n", edid, in, out, body.tip[1]);
+        check(ok && (folds ? out > in + 5 : out == in) && std::fabs(body.tip[1] - out) < 0.5f, folds ? "se despliega al sacarla" : "no cambia");
+    }
+    check(body.hasStimFingers, "están los dedos de coger un estimulante");
+    std::vector<NifXform> rest;
+    rigWorld(body.rig, 0, rest);
+    for (int h = 0; h < 2; ++h) {
+        float m[16], palm[3], side[3], off = 0, along = 0, l = 0;
+        const NifXform& hand = rest[size_t(body.hand[h])];
+        stimpakPlace(body, h, hand, m);
+        hand.apply(body.palm[h], palm);
+        for (int k = 0; k < 3; ++k) side[k] = rest[size_t(body.fingers[h][3][0])].t[k] - rest[size_t(body.fingers[h][0][0])].t[k], l += side[k] * side[k];
+        for (int k = 0; k < 3; ++k) along -= m[8 + k] * side[k] / std::sqrt(l), off += (m[12 + k] - palm[k]) * (m[12 + k] - palm[k]);
+        const float det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
+        check(along > 0.9f && std::sqrt(off) < 8 && det > 0, h ? "el estimulante en la derecha: en el puño y la aguja hacia el meñique" : "y en la izquierda");
+    }
+}
+
 // Guardar un arma y volver a sacarla no la recarga
 void clip(const EsmFile& esm, const GameData& gd) {
     std::printf("el cargador\n");
@@ -378,6 +420,7 @@ int manosCommand(int argc, char** argv) {
         return 1;
     }
     models(esm, gd);
+    held(esm, gd);
     clip(esm, gd);
     std::printf(bad ? "%d comprobaciones mal\n" : "manos: todo bien\n", bad);
     return bad ? 1 : 0;

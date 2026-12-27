@@ -138,7 +138,7 @@ struct Vtx {
 // Un modelo del juego subido a la GPU
 struct GpuModel {
     bool ok = false;
-    f3::HolsterFit holster, hand;  // cómo va colgado del cuerpo y cómo se lleva en el puño
+    f3::HolsterFit holster;  // cómo va colgado del cuerpo
     std::vector<GpuShape> shapes;
     std::vector<std::string> names;  // sus texturas, y ya subidas
     std::vector<GLuint> textures;
@@ -494,7 +494,7 @@ const GpuModel* CombatVr::Impl::model(const std::string& path) {
         return nullptr;
     }
     if (own != std::string::npos && esm) f3::closeTextures(*esm, *data, uint32_t(std::stoul(key.substr(own + 1))), m);
-    g.holster = f3::holsterFit(m), g.hand = f3::handFit(m);
+    g.holster = f3::holsterFit(m);
     float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
     for (size_t i = 0; i < m.shapes.size(); ++i) {
         const f3::NifShape& sh = m.shapes[i];
@@ -604,7 +604,7 @@ const std::vector<CombatVr::HeldThing>& CombatVr::heldThings() {
             f3::HeldWeapon h;
             h.scene = d->wornLight, h.model = key;
             if (w.slot >= 0) f3::holsterPlace(g->holster, w.slot, d->wornHead, d->wornYaw, d->wornScale, h.m);
-            else f3::heldPlace(g->hand, w.pos, w.rot, 1, h.m);
+            else std::memcpy(h.m, w.m, sizeof(h.m));
             d->held.push_back(std::move(h));
         }
     for (size_t i = 0; i < d->held.size(); ++i) {

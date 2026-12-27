@@ -2,7 +2,7 @@
 // montaje del esqueleto, en el reposo del juego, en los .kf que se pidan (primera o tercera persona, según su carpeta) y en
 // las posturas del jugador en VR (abierta, tocando los botones, puño...).
 // f3info dedos <carpeta Data> fotos <salida> [arma...]: las manos de cerca, vistas desde los ojos del jugador (palma, dorso
-// y de lado): vacías o, si se piden, con cada arma. Deja además <salida>_huesos.txt con los huesos de las manos y del arma, para
+// y de lado): vacías o, si se piden, con cada arma ("Stimpak": un estimulante en cada mano, como al sacarlo del pecho). Deja además <salida>_huesos.txt con los huesos de las manos y del arma, para
 // comparar dos versiones número a número.
 #include <algorithm>
 #include <cmath>
@@ -233,6 +233,43 @@ void buildScene(const PlayerBody& body, const std::vector<NifXform>& world, bool
     }
 }
 
+// Un estimulante en cada mano, donde lo pintan las gafas
+void addStimpaks(const PlayerBody& body, const std::vector<NifXform>& world, const GameData& gd, Scene& out) {
+    std::vector<uint8_t> buf;
+    NifModel m;
+    if (!gd.read("meshes\\clutter\\health\\stimpak01.nif", buf) || !loadNif(buf.data(), buf.size(), m, nullptr)) return;
+    std::vector<int> tex;
+    for (const NifShape& sh : m.shapes) {
+        std::string t = BsaArchive::normalize(sh.diffuse);
+        if (t.rfind("textures\\", 0) != 0) t = "textures\\" + t;
+        tex.push_back(int(out.sc.textures.size()));
+        out.sc.textures.push_back(t);
+        out.imgs.emplace_back();
+        if (gd.read(t, buf)) decodeDds(buf.data(), buf.size(), out.imgs.back(), 1024);
+    }
+    for (int h = 0; h < 2; ++h) {
+        Placement p = out.sc.placements[0];
+        p.model = int(out.sc.models.size());
+        const NifXform& hand = world[size_t(body.hand[h])];
+        stimpakPlace(body, h, hand, p.m);
+        // Hacia dónde va la aguja (la -Z del modelo): del índice al meñique es +1
+        const float needle[3] = {-p.m[8], -p.m[9], -p.m[10]};
+        float side[3], palm[3], d[3];
+        for (int k = 0; k < 3; ++k) side[k] = world[size_t(body.fingers[h][3][0])].t[k] - world[size_t(body.fingers[h][0][0])].t[k];
+        norm3(side);
+        hand.apply(body.palm[h], palm);
+        for (int k = 0; k < 3; ++k) d[k] = p.m[12 + k] - palm[k];
+        const float along = dot3(d, needle);
+        for (int k = 0; k < 3; ++k) d[k] -= needle[k] * along;
+        std::printf("estimulante %s: aguja hacia el meñique %.2f; su eje, a %.1f u del centro de la palma; su centro, %.1f u hacia la aguja\n",
+                    h ? "der" : "izq", dot3(needle, side), std::sqrt(dot3(d, d)), along);
+        out.sc.models.push_back(m);
+        out.sc.modelRig.push_back(-1);
+        out.sc.shapeTexture.push_back(tex);
+        out.sc.placements.push_back(p);
+    }
+}
+
 void look(PreviewCamera& c, const float* from, const float* to, float fov) {
     std::memcpy(c.pos, from, sizeof(c.pos));
     const float d[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
@@ -264,10 +301,21 @@ int photos(const EsmFile& esm, const GameData& gd, PlayerBody& body, const std::
             // Con arma se mira la derecha: la izquierda, siempre en puño
             if (h == 0 && !weapon.empty()) in.index[h] = in.grip[h] = in.thumb[h] = 1;
         }
-        in.weaponDrawn = !weapon.empty();
+        const bool stim = weapon == "Stimpak";
+        in.weaponDrawn = !weapon.empty() && !stim;
+        if (stim) in.index[0] = in.index[1] = f.index, in.stim = 0;
         BodyPoseState st;
         std::vector<NifXform> world;
         posePlayerBody(body, st, in, 0, world);
+        if (in.stim == 0) {  // la otra mano, con la misma cuenta
+            std::vector<NifXform> right;
+            BodyPoseState s2;
+            in.stim = 1;
+            posePlayerBody(body, s2, in, 0, right);
+            for (size_t i = 0; i < world.size(); ++i)
+                for (int n = int(i); n >= 0; n = body.rig.skeleton->nodes[size_t(n)].parent)
+                    if (n == body.upper[1]) { world[i] = right[i]; break; }
+        }
         const std::string tag = (weapon.empty() ? "vacia" : weapon) + "_" + f.name + "_" + v.name;
         const auto dump = [&](int n) {
             if (n < 0) return;
@@ -291,6 +339,7 @@ int photos(const EsmFile& esm, const GameData& gd, PlayerBody& body, const std::
         }
         Scene s;
         buildScene(body, world, in.weaponDrawn, gd, cache, s);
+        if (stim) addStimpaks(body, world, gd, s);
         for (int h = from; h < 2; ++h) {
             PreviewCamera c;
             const float* hp = in.handPos[h];
@@ -307,6 +356,10 @@ int photos(const EsmFile& esm, const GameData& gd, PlayerBody& body, const std::
     int bad = 0;
     for (const std::string& w : weapons) {
         std::string err;
+        if (w == "Stimpak") {
+            for (const View& v : views) shoot(w, kFingers[4], v, 0);
+            continue;
+        }
         if (!loadPlayerWeapon(esm, gd, w, body, &err)) { std::printf("arma %s: %s\n", w.c_str(), err.c_str()); ++bad; continue; }
         for (const View& v : views) shoot(w, kFingers[0], v, 1);
         for (const View& v : views) shoot(w, kFingers[4], v, 1);

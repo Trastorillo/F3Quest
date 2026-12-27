@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <tuple>
 
 #include "data/bsa.h"
 #include "world/actor.h"
@@ -427,6 +428,7 @@ void CombatWorld::setupHolster(Combatant& c, const ActorRig& rig) {
     if (c.creature || !c.hasWeapon || c.weaponNode < 0 || !c.anims) return;
     if (!c.anims->grip.bone.empty()) c.gripNode = rig.skeleton->findNode(c.anims->grip.bone);
     if (!c.anims->holster.bone.empty()) c.holsterNode = rig.skeleton->findNode(c.anims->holster.bone);
+    std::tie(c.unfoldAt, c.foldAt) = c.weapon.anim == kAnimMelee1H || c.weapon.anim == kAnimMelee2H ? foldTimes(c.weapon.model, *c.anims) : std::pair{-1.0f, -1.0f};
     if (c.weapon.anim == 8)  // pesadas (2hh): ametralladora, lanzallamas y láser gatling llevan mochila
         if (const std::string& bone = backpackBone(c.weapon.model); !bone.empty()) c.backpackNode = rig.skeleton->findNode(bone);
 }
@@ -681,6 +683,12 @@ bool CombatWorld::actorPose(const CellScene* scene, int placement, std::vector<N
         }
     }
     return true;
+}
+
+bool Combatant::unfolded() const {
+    if (unfoldAt < 0) return false;
+    if (weaponOut) return anim.clip != kClipEquip || anim.finished() || anim.t >= unfoldAt;
+    return anim.clip == kClipUnequip && !anim.finished() && anim.t < foldAt;
 }
 
 NifXform CombatWorld::weaponPlace(const Combatant& c, const std::vector<NifXform>& world) const {

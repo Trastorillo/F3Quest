@@ -358,7 +358,7 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
         }
         return 0;
     }
-    if (cmd == "armas" && argc > 3 && (std::string(argv[3]) == "--poses" || std::string(argv[3]) == "--quien")) {
+    if (cmd == "armas" && argc > 3 && (std::string(argv[3]) == "--poses" || std::string(argv[3]) == "--quien" || std::string(argv[3]) == "--piezas")) {
         EsmFile esm;
         GameData gd;
         return openData(dir, esm, gd) ? armasPosesCommand(argc, argv, esm, gd) : 1;

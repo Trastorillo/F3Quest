@@ -105,8 +105,6 @@ struct HolsterFit {
     float grip[3] = {0, 0, 0}, along[3] = {0, 1, 0}, up[3] = {0, 0, 1};  // en el modelo: empuñadura, hacia la punta y arriba
 };
 HolsterFit holsterFit(const NifModel& weapon);
-HolsterFit handFit(const NifModel& model);  // algo que va en el puño: su centro y su eje más largo
-void heldPlace(const HolsterFit& f, const float pos[3], const float rot[9], float scale, float out[16]);
 void holsterPlace(const HolsterFit& f, int slot, const float head[3], float yaw, float scale, float out[16]);
 
 // La mira de un arma, en el espacio de su modelo: el centro de su lente de atrás y su radio

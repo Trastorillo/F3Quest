@@ -15,6 +15,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "data/esm.h"
@@ -56,7 +57,8 @@ struct HeldWeapon {
 };
 
 // Lee el modelo de un HeldWeapon (ruta normalizada, "meshes\\...") como lo pintan las gafas y f3info. Con "#mochila"
-// detrás, solo la mochila del arma; sin eso, el arma sin ella.
+// detrás, solo la mochila del arma; sin eso, el arma sin ella. Con "#sacada:1hm", desplegada como la deja 1hmequip.kf
+// (unfoldWeapon): la porra de policía y la navaja automática vienen plegadas.
 bool loadHeldModel(const GameData& data, const std::string& key, NifModel& out, std::string* why = nullptr);
 
 // Lo que hace el jugador en este fotograma (las gafas o la simulación de f3info)
@@ -151,6 +153,8 @@ struct Combatant {
     int gripNode = -1;               // hueso del que cuelga sacada (CombatAnimSet::grip; -1: el nodo Weapon tal cual)
     int holsterNode = -1;            // y guardada (CombatAnimSet::holster: pelvis, espalda con las largas...)
     bool servoArmor = false;         // lleva servoarmadura: guarda las armas largas más atrás
+    float unfoldAt = -1, foldAt = -1;  // segundo de equip y de unequip en que el arma se despliega y se pliega; -1: no se pliega
+    bool unfolded() const;           // ahora mismo está desplegada
     bool weaponShown = false;        // weaponM vale (se ha posado este personaje)
     float weaponM[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     int backpackNode = -1;           // hueso de la mochila de las armas pesadas (-1: el arma no tiene)
@@ -343,8 +347,11 @@ public:
     // La pose con la que se ha pintado (la de actorPose o la de reposo de la escena): con ella se coloca el arma
     void notePose(const CellScene* scene, int placement, const std::vector<NifXform>& world);
     // El nodo Weapon de un personaje con esa pose (espacio del actor): en la mano, en la funda o cambiando de una a otra
+    // Cuándo se despliega y se pliega (-1: nunca) un arma de cuerpo a cuerpo con esas animaciones
+    std::pair<float, float> foldTimes(const std::string& model, const CombatAnimSet& s);
     const std::string& backpackBone(const std::string& model);
     std::map<std::string, std::string> backpacks_;
+    std::map<std::string, std::pair<float, float>> folds_;  // foldTimes por modelo
     NifXform weaponPlace(const Combatant& c, const std::vector<NifXform>& world) const;
     // Armas de los personajes que se ven (las que se han posado con notePose), en la mano o en la funda
     void heldWeapons(std::vector<HeldWeapon>& out) const;
