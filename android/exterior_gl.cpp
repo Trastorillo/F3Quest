@@ -2132,7 +2132,7 @@ bool ExteriorView::groundHeight(float x, float y, float zTop, float zBottom, flo
     return found;
 }
 
-bool ExteriorView::waterAt(float x, float y, float zTop, float& z, uint32_t* type) const {
+bool ExteriorView::waterAt(float x, float y, float zTop, float& z, uint32_t* type, bool deep) const {
     int cx = f3::cellCoord(x), cy = f3::cellCoord(y);
     bool found = false;
     float best = -1e30f, h;
@@ -2141,7 +2141,7 @@ bool ExteriorView::waterAt(float x, float y, float zTop, float& z, uint32_t* typ
             auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, cx + ox, cy + oy));
             if (it == cells_.end() || !it->second.uploaded) continue;
             const f3::CollisionWorld& cw = it->second.data->collision;
-            if (cw.waterAt(x, y, zTop, h) && h > best) {
+            if (cw.waterAt(x, y, zTop, h, deep) && h > best) {
                 best = h;
                 found = true;
                 if (type) *type = cw.waterType();

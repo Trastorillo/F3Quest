@@ -2226,8 +2226,10 @@ bool swimMove(App& app, float body[3], float dx, float dy, float dt) {
     const bool outside = app.exterior.active();
     float wz = -1e30f;
     uint32_t type = 0;
-    bool water = outside ? app.exterior.waterAt(body[0], body[1], body[2] + 400, wz, &type)
-                         : app.loaded->collision.waterAt(body[0], body[1], body[2] + 400, wz);
+    // Fuera, el agua de la celda cuenta por honda que sea: el río de Rivet City baja 1200 unidades, y con un límite de 400 quien
+    // caía de la pasarela dejaba de nadar y se quedaba andando por el fondo. Dentro, el límite vale hasta que se nada
+    bool water = outside ? app.exterior.waterAt(body[0], body[1], body[2] + 400, wz, &type, true)
+                         : app.loaded->collision.waterAt(body[0], body[1], body[2] + 400, wz, app.swim.swimming);
     if (water && !outside) type = app.loaded->collision.waterType();
     app.waterType = water ? type : 0;
     if (!water) {

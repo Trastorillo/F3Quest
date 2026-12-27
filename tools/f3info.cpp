@@ -1599,6 +1599,8 @@ int main(int argc, char** argv) {
     if (cmd == "companeros") return companerosCommand(argc, argv);
     int rocasCommand(int argc, char** argv);  // f3rocas.cpp
     if (cmd == "rocas") return rocasCommand(argc, argv);
+    int afloteCommand(int argc, char** argv);  // f3aflote.cpp
+    if (cmd == "aflote") return afloteCommand(argc, argv);
     int cruzarCommand(int argc, char** argv);  // f3cruzar.cpp
     if (cmd == "cruzar") return cruzarCommand(argc, argv);
 

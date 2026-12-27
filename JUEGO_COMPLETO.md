@@ -205,6 +205,8 @@ Las sombras del sol (modo Quality, `world/sun_shadow.h` y `android/sun_gl.h`) se
 Fuera, en modo Quality, lo que está a más de 64 m se pinta con los programas sin relieve, focos ni sombras (`kPlain`, en `android/exterior_gl.h`): los datos por vértice de esos cuestan el doble. `F3_REPARTO=1 f3info extrender` dice cuántos triángulos caen a cada lado, y el registro de las gafas, cuántos se han pintado.
 
 El andar por el exterior está en `src/world/exterior_walk`: una roca no se cruza por la cara que se ve, tampoco cayendo encima, y si se está dentro no frena, para poder salir. `f3info rocas` corre y salta contra las rocas del Yermo y dice cuántas veces se acaba dentro (`--antes`, con el andar viejo).
+
+Fuera, el agua cuenta por honda que sea (2.1.5): hasta la 2.1.4 solo se buscaba a 400 unidades por encima de los pies, y quien caía al río desde la pasarela de Rivet City (1200 de hondo) dejaba de nadar y se quedaba andando por el fondo. `f3info aflote` tira al jugador al agua alrededor del portaaviones y mira que salga a flote y pueda irse; con `--fondo` empieza abajo, también bajo el casco, y con `--antes` busca el agua como antes.
 mapa con la gráfica y lo compara con el del procesador. El 27-12-2026, 8 puntos distintos de 118272 como mucho; leerlo cuesta 0,6 ms por ojo a 1680x1760.
 En PC salen en `f3info extrender` con `F3_RELIEVE=1` y horas; `F3_SIN_SOL=1` las quita, para comparar.
 

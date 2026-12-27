@@ -108,8 +108,8 @@ public:
 
     // Agua: el plano de la celda (CellScene::hasWater, dentro de waterArea) y las superficies de los modelos con
     // WaterShaderProperty (estanques, charcos, el agua de los interiores), que no chocan. La superficie más alta
-    // en (x, y) por debajo de zTop. type: el WATR de la celda.
-    bool waterAt(float x, float y, float zTop, float& z) const;
+    // en (x, y) por debajo de zTop. type: el WATR de la celda. deep: el plano de la celda, por muy arriba que quede
+    bool waterAt(float x, float y, float zTop, float& z, bool deep = false) const;
     uint32_t waterType() const { return waterType_; }
 
     // Techo: lo más bajo (no pared) sobre (x, y) entre zBottom y zTop. Devuelve false si no hay nada.

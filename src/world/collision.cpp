@@ -302,11 +302,11 @@ bool CollisionWorld::groundSurface(float x, float y, float zTop, float zBottom, 
     return t != nullptr;
 }
 
-bool CollisionWorld::waterAt(float x, float y, float zTop, float& z) const {
+bool CollisionWorld::waterAt(float x, float y, float zTop, float& z, bool deep) const {
     bool found = false;
     float best = -1e30f;
     if (hasWaterPlane_ && x >= waterArea_[0] && x < waterArea_[2] && y >= waterArea_[1] && y < waterArea_[3] &&
-        waterPlane_ <= zTop)
+        (deep || waterPlane_ <= zTop))
         best = waterPlane_, found = true;
     for (const Tri& t : water_) {
         float h;
