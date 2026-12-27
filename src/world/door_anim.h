@@ -29,10 +29,11 @@ public:
     static float lasts(const KfAnim& a) { return a.cycle == 2 ? a.duration : kEndless; }
     // PlayGroup de un guion sobre un activador: número del grupo (3 Forward, 4 Backward, 5 Left...). Devuelve lo que
     // dura (kEndless si se repite), o < 0 si el modelo no la trae. Al acabar se queda como esté. since: segundos que
-    // hace que empezó.
-    float playGroup(const CellScene& sc, int placement, int group, float since = 0);
+    // hace que empezó. collision: la de la celda, para que choque ya donde se pinta: al volver a la celda o cargar una
+    // partida la animación llega acabada, y update() no toca lo que ya no se mueve.
+    float playGroup(const CellScene& sc, int placement, int group, float since = 0, CollisionWorld* collision = nullptr);
     // Lo mismo con una secuencia por su nombre
-    float playSequence(const CellScene& sc, int placement, const char* name, float since = 0);
+    float playSequence(const CellScene& sc, int placement, const char* name, float since = 0, CollisionWorld* collision = nullptr);
     static const char* groupName(int group);  // nullptr si no es de objeto
     // Avanza el reloj. collision: la de la celda; lo que mueve un PlayGroup choca donde se pinta, y las puertas al acabar.
     void update(const CellScene& sc, float dt, CollisionWorld* collision = nullptr);

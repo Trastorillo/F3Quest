@@ -218,8 +218,7 @@ bool setObjectLook(CellScene& scene, CollisionWorld& collision, DoorAnimator& an
     p.disabled = !on;
     if (!on) return true;
     showObject(scene, collision, placement, true);
-    if (look && anim.playSequence(scene, placement + look, kThrowSequence, since) > 0 && !anim.moving(placement + look))
-        if (const auto* d = anim.shapeDeltas(placement + look)) collision.poseShapes(scene, placement + look, *d);
+    if (look) anim.playSequence(scene, placement + look, kThrowSequence, since, &collision);
     return true;
 }
 

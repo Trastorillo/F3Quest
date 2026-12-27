@@ -4486,7 +4486,7 @@ void connectGame(App& app) {
         if (d >= 0) return d;
         if (app.exterior.active()) return app.exterior.playGroup(ref, group, since);
         int pi = placementOfRef(app, ref);
-        return pi < 0 ? -1.0f : app.doorAnim.playGroup(app.loaded->scene, pi, group, since);
+        return pi < 0 ? -1.0f : app.doorAnim.playGroup(app.loaded->scene, pi, group, since, &app.loaded->collision);
     };
     app.game.onPlayAnim = [&app](uint32_t ref, const std::string& idle) {
         if (ref != 0x14) return app.idles.play(ref, idle, app.animTime);

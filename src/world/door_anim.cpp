@@ -93,12 +93,12 @@ const char* DoorAnimator::groupName(int group) {
     }
 }
 
-float DoorAnimator::playGroup(const CellScene& sc, int placement, int group, float since) {
+float DoorAnimator::playGroup(const CellScene& sc, int placement, int group, float since, CollisionWorld* collision) {
     const char* n = groupName(group);
-    return n ? playSequence(sc, placement, n, since) : -1;
+    return n ? playSequence(sc, placement, n, since, collision) : -1;
 }
 
-float DoorAnimator::playSequence(const CellScene& sc, int placement, const char* n, float since) {
+float DoorAnimator::playSequence(const CellScene& sc, int placement, const char* n, float since, CollisionWorld* collision) {
     if ( placement < 0 || size_t(placement) >= sc.placements.size()) return -1;
     const size_t mi = size_t(sc.placements[size_t(placement)].model);
     if (mi >= sc.modelAnims.size() || !sc.modelAnims[mi]) return -1;
@@ -113,6 +113,7 @@ float DoorAnimator::playSequence(const CellScene& sc, int placement, const char*
     s.t = loops ? std::fmod(std::max(0.0f, since), 2 * q->anim.duration) : std::clamp(since, 0.0f, q->anim.duration);
     s.running = loops || s.t < q->anim.duration;
     pose(sc, placement, s);
+    if (collision) collision->poseShapes(sc, placement, s.delta);
     return lasts(q->anim);
 }
 

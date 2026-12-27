@@ -188,7 +188,7 @@ bool ExtraRefs::openRef(uint32_t ref, bool open, bool instant) {
 float ExtraRefs::playGroup(uint32_t ref, int group, float since) {
     Batch* b = nullptr;
     int i = 0;
-    return find(ref, &b, &i) ? b->anim.playGroup(b->scene, i, group, since) : -1.0f;
+    return find(ref, &b, &i) ? b->anim.playGroup(b->scene, i, group, since, &b->collision) : -1.0f;
 }
 
 void ExtraRefs::remove(uint32_t ref) {

@@ -107,7 +107,7 @@ public:
     float animGroup(uint32_t ref, int group, float since) override {
         int pi;
         Cell* c = find(ref, pi);
-        const float d = c ? c->doors.playGroup(c->data->scene, pi, group, since) : -1.0f;
+        const float d = c ? c->doors.playGroup(c->data->scene, pi, group, since, follow ? &c->data->collision : nullptr) : -1.0f;
         const char* n = DoorAnimator::groupName(group);
         std::printf("[%6.2f]   PlayGroup %s %s: %s (%.2f s)\n", t, formName(esm_, ref).c_str(), n ? n : "?",
                     c ? "montado" : "SIN MONTAR", d);

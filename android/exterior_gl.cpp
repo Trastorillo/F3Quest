@@ -2312,7 +2312,7 @@ const std::vector<f3::NifXform>* ExteriorView::deltas(const f3::CellScene* scene
 float ExteriorView::playGroup(uint32_t ref, int group, float since) {
     int pi;
     Cell* c = cellOfRef(ref, pi);
-    return c ? c->doors.playGroup(c->data->scene, pi, group, since) : -1.0f;
+    return c ? c->doors.playGroup(c->data->scene, pi, group, since, &c->data->collision) : -1.0f;
 }
 
 void ExteriorView::lodApocalypse() {

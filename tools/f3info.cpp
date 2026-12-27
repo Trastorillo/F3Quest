@@ -1601,6 +1601,8 @@ int main(int argc, char** argv) {
     if (cmd == "rocas") return rocasCommand(argc, argv);
     int afloteCommand(int argc, char** argv);  // f3aflote.cpp
     if (cmd == "aflote") return afloteCommand(argc, argv);
+    int puenteCommand(int argc, char** argv);  // f3puente
+    if (cmd == "puente") return puenteCommand(argc, argv);
     int cruzarCommand(int argc, char** argv);  // f3cruzar.cpp
     if (cmd == "cruzar") return cruzarCommand(argc, argv);
 
