@@ -1,5 +1,9 @@
 #include "weapon.h"
 
+#include "data/bsa.h"
+#include "data/nif.h"
+#include "world/cell.h"
+
 #include <algorithm>
 #include <cctype>
 #include <map>
@@ -127,6 +131,47 @@ bool readExplosion(const EsmFile& esm, uint32_t formId, ExplosionStats& x) {
         }
     }
     return true;
+}
+
+int closeTextures(const EsmFile& esm, const GameData& data, uint32_t weapon, NifModel& model) {
+    std::vector<SubRecord> subs, ts;
+    std::vector<uint8_t> scratch, tscratch;
+    const Record* r = esm.byFormId(weapon);
+    if (!r || r->type != fourcc("WEAP") || !esm.subRecords(*r, subs, scratch)) return 0;
+    uint32_t stat = 0;
+    for (const SubRecord& s : subs)
+        if (s.type == fourcc("WNAM") && s.size >= 4) stat = u32(s.data);
+    r = stat ? esm.byFormId(stat) : nullptr;
+    if (!r || r->type != fourcc("STAT") || !esm.subRecords(*r, subs, scratch)) return 0;
+    int changed = 0;
+    for (const SubRecord& s : subs) {
+        if (s.type != fourcc("MODS") || s.size < 4) continue;
+        // Cuántas y, de cada una: largo del nombre, nombre de la forma, TXST y su número en el modelo
+        size_t at = 4;
+        for (uint32_t n = u32(s.data); n && at + 4 <= s.size; --n) {
+            const size_t len = u32(s.data + at);
+            if (len > s.size || at + 4 + len + 8 > s.size) break;
+            const std::string shape(reinterpret_cast<const char*>(s.data + at + 4), len);
+            const Record* tx = esm.byFormId(u32(s.data + at + 4 + len));
+            at += 4 + len + 8;
+            if (!tx || tx->type != fourcc("TXST") || !esm.subRecords(*tx, ts, tscratch)) continue;
+            const auto swap = [&](uint32_t slot, std::string& old) {
+                for (const SubRecord& t : ts) {
+                    if (t.type != slot || old.empty()) continue;
+                    std::string path = BsaArchive::normalize(zstr(t));
+                    if (path.rfind("textures\\", 0) != 0) path = "textures\\" + path;
+                    if (data.exists(path)) old = path;
+                }
+            };
+            for (NifShape& sh : model.shapes) {
+                if (sh.name != shape) continue;
+                swap(fourcc("TX00"), sh.diffuse), swap(fourcc("TX01"), sh.relief);
+                swap(fourcc("TX02"), sh.mirrorMask), swap(fourcc("TX03"), sh.glow);
+                ++changed;
+            }
+        }
+    }
+    return changed;
 }
 
 bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& w, std::string* why) {

@@ -43,7 +43,7 @@ struct GameData::Generated {
 GameData::GameData() : generated_(std::make_shared<Generated>()) {}
 
 void GameData::putGenerated(const std::string& path, std::vector<uint8_t> bytes) const {
-    constexpr size_t kMaxBytes = 48u << 20;
+    constexpr size_t kMaxBytes = 96u << 20;  // una cara a 1024 ocupa 0,7 MB
     std::string key = BsaArchive::normalize(path);
     auto data = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
     Generated& g = *generated_;

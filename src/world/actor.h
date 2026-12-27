@@ -41,6 +41,7 @@ class ActorBuilder {
 public:
     ActorBuilder(const EsmFile& esm, const GameData& data) : esm_(esm), data_(data) {}
 
+    bool closeHands = false;      // manos con la piel de primera persona ("_1st"), el mismo dibujo a 1024: las del jugador
     bool onlyExtraItems = false;  // build: solo lo de extraItems, sin el inventario del NPC_ (ropa del jugador)
 
     // Modelo en el primer fotograma de la animación de reposo (espacio del actor: pies en el origen, Z arriba,

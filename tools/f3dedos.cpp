@@ -227,7 +227,7 @@ void buildScene(const PlayerBody& body, const std::vector<NifXform>& world, bool
         auto it = cache.find(t);
         if (it == cache.end()) {
             it = cache.emplace(t, Image()).first;
-            if (gd.read(t, buf)) decodeDds(buf.data(), buf.size(), it->second, 512);
+            if (gd.read(t, buf)) decodeDds(buf.data(), buf.size(), it->second, 1024);
         }
         out.imgs.push_back(it->second);
     }

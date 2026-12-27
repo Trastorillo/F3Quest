@@ -82,6 +82,7 @@ int egtCheck(int argc, char** argv) {
 }  // namespace
 
 int faceCommand(const std::string& cmd, int argc, char** argv) {
+    if (const char* s = std::getenv("F3_PIEL")) bakedSkinSize = std::atoi(s);  // 1024: como con las texturas altas
     if (cmd == "facegen-egt") return egtCheck(argc, argv);
     if (cmd == "caraeditor") {
         // f3info caraeditor <Data>: abre el editor con el jugador, cambia unas filas, lo guarda en FaceState,
@@ -331,7 +332,7 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
                     sc.textures.push_back(t);
                     Image im;
                     std::vector<uint8_t> b;
-                    if (gd.read(t, b)) decodeDds(b.data(), b.size(), im, 512);
+                    if (gd.read(t, b)) decodeDds(b.data(), b.size(), im, 1024);
                     imgs.push_back(std::move(im));
                 }
                 sc.models.push_back(std::move(hm));
@@ -356,7 +357,7 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
                 }
                 std::string png = outDir + "/" + argv[i] + (fg ? "_facegen" : "_defecto") + (anyGesture ? "_gesto" : "") +
                                   (wholeBody ? "_cuerpo" : "") + ".png";
-                if (renderPreview(sc, imgs, cam, 320, 320, png)) std::printf("    -> %s\n", png.c_str());
+                if (renderPreview(sc, imgs, cam, 640, 640, png)) std::printf("    -> %s\n", png.c_str());
             }
         }
     }

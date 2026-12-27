@@ -20,11 +20,15 @@ namespace f3 {
 
 // La gráfica lee bloques DXT tal cual: los relieves se quedan comprimidos, que son cuatro veces menos memoria. Se pone al arrancar
 inline bool reliefBlocks = false;
+// Y los colores también (con su gamma): el exterior ya lo hacía. Una de 1024 ocupa menos que una de 512 descomprimida
+inline bool colorBlocks = false;
 
 // Descomprime una textura de una escena. Los relieves, marcados para subirse sin gamma. false: no se entiende
 inline bool decodeSceneTexture(const std::string& path, const std::vector<uint8_t>& bytes, Image& out, int maxSize) {
     const bool relief = isReliefPath(path);
-    const bool ok = (relief && reliefBlocks && ddsBlocks(bytes.data(), bytes.size(), out, maxSize)) ||
+    // Un color sin sus niveles pequeños parpadearía de lejos: ese se descomprime, y los niveles los hace la gráfica
+    const bool ok = ((relief ? reliefBlocks : colorBlocks) && ddsBlocks(bytes.data(), bytes.size(), out, maxSize) &&
+                     (relief || out.mipSizes.size() > 2)) ||
                     decodeDds(bytes.data(), bytes.size(), out, maxSize);
     out.linear = relief;
     // Sin alfa no dice dónde brilla: sale todo a 1 y los escombros, el hormigón o la madera parecían de metal

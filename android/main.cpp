@@ -1624,6 +1624,7 @@ bool initXr(App& app) {
         if (app.options.load(optionsPath(app))) LOGI("ajustes: leídos");
         fxgl::topSharpness = app.options.anisotropy();
         app.exterior.setObjectTextureSize(app.options.objectTextureSize());
+        f3::bakedSkinSize = app.options.objectTextureSize();
         LOGI("texturas: %s, objetos hasta %d y filtrado %.0fx", app.options.highTextures() ? "altas" : "normales", app.options.objectTextureSize(),
              double(app.options.anisotropy()));
         const bool quality = !disabled && app.options.renderMode == G::Quality;
@@ -1631,6 +1632,7 @@ bool initXr(App& app) {
         // Quality: se pinta como Performance 2, con relieve y brillo. Antes de leer ningún modelo y de montar los shaders
         fxgl::relief = f3::nifRelief = quality;
         if (quality) f3::reliefBlocks = hasGlExtension("GL_EXT_texture_compression_s3tc");
+        f3::colorBlocks = hasGlExtension("GL_EXT_texture_compression_s3tc") && hasGlExtension("GL_EXT_texture_compression_s3tc_srgb");
         LOGI("modo Quality: %s", !quality ? "no" : f3::reliefBlocks ? "sí, con los relieves en bloques" : "sí, con los relieves descomprimidos");
         stereo.init(!disabled && app.activeRenderMode != G::Performance, sc.images[0].image, sc.width, sc.height);
         if (app.activeRenderMode == G::BothEyes && !stereo.enableMultiviewDepth(sc.images[0].image, sc.width, sc.height)) {
@@ -4096,7 +4098,7 @@ void showWorn(App& app) {
         for (int i = 0; app.options.holsters && i < f3::VrHands::kSlots; ++i)
             if (const f3::WeaponStats* s = app.hands.slot(i) ? app.character->weaponStats(app.hands.slot(i)) : nullptr) {
                 CombatVr::Worn w;
-                w.model = s->model, w.slot = i;
+                w.model = s->model, w.weapon = s->formId, w.slot = i;
                 worn.push_back(std::move(w));
             }
         if (const int h = app.hands.stimHand(); h >= 0 && app.rawHand[h].valid) {

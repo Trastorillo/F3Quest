@@ -6,6 +6,7 @@
 // f3info punteria <Data> foto <salida> [EDID]... cada arma desde los ojos y de lado, antes y ahora: en verde, la dirección del
 //                                               mando; en rojo, la del tiro
 // f3info punteria <Data> balas <salida> [EDID]... las balas junto al arma, desde los ojos, con varias posturas (world/ammo_label.h)
+// f3info punteria <Data> cerca                  las texturas de primera persona de todas las armas: existen y son mejores
 // f3info punteria <Data> punto <celda> <salida> [NPC]  el punto rojo en la celda, visto con los dos ojos
 #include <algorithm>
 #include <array>
@@ -261,6 +262,50 @@ int guns(const std::string& dir) {
     check(worstFlash < 0.01f, "sin gesto, la boca del tiro es la que se ve (peor " + std::to_string(worstFlash) + " unidades)");
     check(turned < 0.1f, "el arma no se alabea respecto al mando (peor " + std::to_string(turned) + " grados)");
     return gBad ? 1 : 0;
+}
+
+// ---------------------------------------------------------------- texturas de cerca
+int closeUp(const char* dir) {
+    EsmFile esm;
+    GameData gd;
+    if (!openAll(dir, esm, gd)) return 1;
+    nifRelief = true;
+    int weapons = 0, same = 0, bad = 0, noModel = 0;
+    std::map<int, int> before, after;
+    std::vector<uint8_t> buf;
+    const auto side = [&](const std::string& path) {
+        std::string k = BsaArchive::normalize(path);
+        if (k.rfind("textures\\", 0) != 0) k = "textures\\" + k;
+        Image im;
+        return gd.read(k, buf) && decodeDds(buf.data(), buf.size(), im, 4096) ? std::max(im.width, im.height) : 0;
+    };
+    for (const Record& r : esm.records()) {
+        if (r.type != fourcc("WEAP")) continue;
+        WeaponStats w;
+        NifModel m;
+        if (!readWeapon(esm, r.formId, w) || w.model.empty()) { ++noModel; continue; }
+        std::string key = BsaArchive::normalize(w.model);
+        if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
+        if (!loadHeldModel(gd, key, m)) { ++noModel; continue; }
+        const NifModel old = m;
+        ++weapons;
+        if (!closeTextures(esm, gd, r.formId, m)) { ++same; continue; }
+        for (size_t i = 0; i < m.shapes.size(); ++i) {
+            const NifShape &a = old.shapes[i], &b = m.shapes[i];
+            for (const auto& [x, y] : {std::pair(&a.diffuse, &b.diffuse), std::pair(&a.relief, &b.relief), std::pair(&a.mirrorMask, &b.mirrorMask), std::pair(&a.glow, &b.glow)}) {
+                if (*x == *y) continue;
+                const int from = side(*x), to = side(*y);
+                if (x == &a.diffuse) ++before[from], ++after[to];
+                if (to < from || !to) ++bad, std::printf("  peor: %s %s: %s %d -> %s %d\n", w.edid.c_str(), b.name.c_str(), x->c_str(), from, y->c_str(), to);
+            }
+        }
+    }
+    std::printf("%d armas, %d sin cambio, %d sin modelo\nantes:", weapons, same, noModel);
+    for (const auto& [k, n] : before) std::printf(" %d:%d", k, n);
+    std::printf("\nahora:");
+    for (const auto& [k, n] : after) std::printf(" %d:%d", k, n);
+    std::printf("\n%d fallos\n", bad);
+    return bad ? 1 : 0;
 }
 
 // ---------------------------------------------------------------- tiros
@@ -716,7 +761,7 @@ int photos(int argc, char** argv) {
         else if (!loadPlayerWeapon(esm, gd, n, b, &err)) { std::fprintf(stderr, "%s\n", err.c_str()); continue; }
         std::vector<Image> imgs(b.textures.size());
         std::vector<uint8_t> buf;
-        for (size_t i = 0; i < imgs.size(); ++i) if (gd.read(b.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 512);
+        for (size_t i = 0; i < imgs.size(); ++i) if (gd.read(b.textures[i], buf)) decodeDds(buf.data(), buf.size(), imgs[i], 1024);
         for (int now = bare; now < 2; ++now)
             for (int kick = 0; kick < 2; ++kick) {
                 const Posture p{"", {7, 36, 104}, 0, 0, 0};
@@ -929,6 +974,7 @@ int ammoPhotos(int argc, char** argv) {
 int punteriaCommand(int argc, char** argv) {
     if (argc < 4) return 2;
     const std::string what = argv[3];
+    if (what == "cerca") return closeUp(argv[2]);
     if (what == "armas") return guns(argv[2]);
     if (what == "tiros") return shots(argc, argv);
     if (what == "fuera") return outside(argc, argv);

@@ -154,6 +154,10 @@ std::string hairEgmModel(const std::string& hairModel, bool hat);
 bool faceDetailMap(const GameData& gd, const std::string& headModel, const FaceGenCoords& c, uint32_t npcFormId,
                    uint32_t race, bool female, Image& out, std::string* source = nullptr, bool genericOk = true);
 
+// Lado mayor de las texturas de cara y piel horneadas: 512 o, con las texturas altas, las del juego (1024). Se fija al
+// arrancar, antes de montar a nadie
+inline int bakedSkinSize = 512;
+
 // Textura de la cara horneada (base · 2 · detalle), en DXT1 con mips, registrada en gd. Devuelve su ruta
 // ("textures\facegen\<huella>.dds") o "" si no se pudo (entonces se queda la textura de la raza).
 std::string bakeFaceTexture(const GameData& gd, const std::string& baseTexture, const std::string& headModel,

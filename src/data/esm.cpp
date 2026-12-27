@@ -164,7 +164,17 @@ bool rewrite(const std::vector<uint8_t>& in, size_t pos, size_t end, std::vector
                 }
                 if (big) sz = big, big = 0;
                 if (q + sz > len) break;
-                if (!opaqueSub(st))
+                if (st == fourcc("MODS") || st == fourcc("MO2S") || st == fourcc("MO3S") || st == fourcc("MO4S")) {
+                    // Texturas alternativas: cuántas y, de cada una, largo del nombre, nombre, TXST y número. No van alineadas
+                    size_t a = 4;
+                    for (uint32_t n = sz >= 4 ? rd32(p + q) : 0; n && a + 4 <= sz; --n) {
+                        const size_t name = rd32(p + q + a);
+                        if (name > sz || a + 4 + name + 8 > sz) break;
+                        a += 4 + name;
+                        wr32(out, body + q + a, m.id(rd32(p + q + a)));
+                        a += 8;
+                    }
+                } else if (!opaqueSub(st))
                     for (size_t k = 0; k + 4 <= sz; k += 4) {
                         uint32_t v = rd32(p + q + k), nv = m.word(v);
                         if (nv != v) wr32(out, body + q + k, nv);

@@ -470,7 +470,7 @@ GLuint CombatVr::Impl::texture(const std::string& path) {
     GLuint t = 0;
     std::vector<uint8_t> bytes;
     f3::Image im;
-    if (data->read(key, bytes) && f3::decodeSceneTexture(key, bytes, im, 512)) t = makeTexture(im);
+    if (data->read(key, bytes) && f3::decodeSceneTexture(key, bytes, im, 1024)) t = makeTexture(im);
     if (!t) CLOGI("combate: sin textura %s", key.c_str());
     textures[key] = t;
     return t;
@@ -488,10 +488,12 @@ const GpuModel* CombatVr::Impl::model(const std::string& path) {
     GpuModel& g = models[key];
     f3::NifModel m;
     std::string why;
-    if (!f3::loadHeldModel(*data, key, m, &why)) {
+    const size_t own = key.find('@');  // "ruta@arma": la del jugador, con sus texturas de cerca
+    if (!f3::loadHeldModel(*data, key.substr(0, own), m, &why)) {
         CLOGI("combate: no se pudo leer %s %s", key.c_str(), why.c_str());
         return nullptr;
     }
+    if (own != std::string::npos && esm) f3::closeTextures(*esm, *data, uint32_t(std::stoul(key.substr(own + 1))), m);
     g.holster = f3::holsterFit(m), g.hand = f3::handFit(m);
     float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
     for (size_t i = 0; i < m.shapes.size(); ++i) {
@@ -598,9 +600,9 @@ const std::vector<CombatVr::HeldThing>& CombatVr::heldThings() {
     d->loadsThisFrame = 0;
     d->world->heldWeapons(d->held);
     for (const Worn& w : d->worn)
-        if (const GpuModel* g = d->model(w.model)) {
+        if (const std::string key = w.weapon ? w.model + "@" + std::to_string(w.weapon) : w.model; const GpuModel* g = d->model(key)) {
             f3::HeldWeapon h;
-            h.scene = d->wornLight, h.model = w.model;
+            h.scene = d->wornLight, h.model = key;
             if (w.slot >= 0) f3::holsterPlace(g->holster, w.slot, d->wornHead, d->wornYaw, d->wornScale, h.m);
             else f3::heldPlace(g->hand, w.pos, w.rot, 1, h.m);
             d->held.push_back(std::move(h));

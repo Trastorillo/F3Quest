@@ -102,6 +102,7 @@ public:
     // Lo que lleva encima el jugador (world/vr_hands.h): las armas guardadas y lo que tiene en la mano
     struct Worn {
         std::string model;                      // MODL
+        uint32_t weapon = 0;                    // de qué arma, para verla con sus texturas de cerca
         int slot = -1;                          // VrHands::Slot, o -1: en la mano
         float pos[3], rot[9];                   // de la mano (en filas)
     };

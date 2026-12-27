@@ -299,6 +299,7 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
     std::vector<uint32_t> extra = outfit;
     ActorBuilder builder(esm, data);
     builder.onlyExtraItems = onlyOutfit;
+    builder.closeHands = true;
     std::string key;
     if (!builder.build(*npc, out.model, key, out.scale, out.rig, why, &extra, look)) return false;
     if (!out.rig.skeleton) { if (why) *why = "sin esqueleto"; return false; }
@@ -848,6 +849,7 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
         b.weapon = {};
         return false;
     }
+    closeTextures(esm, data, w->formId, b.weapon);
     const std::string skinBone = rigidFromSkin(b.weapon);
     // Fuera lo que no se ve en la mano: formas sin geometría, piezas que solo salen al recargar, la mochila de las armas
     // pesadas (va a la espalda) y lo que no tiene sombreador, que el juego no pinta (como en loadHeldModel)

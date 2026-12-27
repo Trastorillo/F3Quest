@@ -370,9 +370,16 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
             suffix = bodyEgt.substr(q + 9);
             if (suffix.rfind("human", 0) == 0) suffix = suffix.substr(5);
         }
+        for (int h = 1; h <= 2 && closeHands; ++h) {
+            std::string& t = body[h].texture;
+            const size_t dot = t.rfind('.');
+            if (dot == std::string::npos) continue;
+            const std::string near = t.substr(0, dot) + "_1st" + t.substr(dot);
+            if (data_.exists(lower(near).rfind("textures\\", 0) == 0 ? near : "textures\\" + near)) t = near;
+        }
         auto skin = [&](const std::string& tex, const std::string& egt) {
             if (!faceGen_ || !info.hasFace || tex.empty() || egt.empty() || !data_.exists(egtKey(egt))) return tex;
-            std::string baked = bakeFaceTexture(data_, tex, egt, info.face, 0, info.race, info.female, 512);
+            std::string baked = bakeFaceTexture(data_, tex, egt, info.face, 0, info.race, info.female, closeHands ? 1024 : bakedSkinSize);
             return baked.empty() ? tex : baked;
         };
         std::string dir = bodyEgt.substr(0, bodyEgt.find_last_of('\\') + 1);
@@ -388,7 +395,7 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
         std::string headTex = head[0].texture;
         if (faceGen_ && info.hasFace && !headTex.empty()) {
             std::string baked = bakeFaceTexture(data_, headTex, head[0].model, info.face,
-                                                info.faceChanged ? 0 : npc.formId, info.race, info.female, 512,
+                                                info.faceChanged ? 0 : npc.formId, info.race, info.female, bakedSkinSize,
                                                 &faceSource_, !info.raceChanged);
             if (!baked.empty()) headTex = baked;
         }
@@ -538,6 +545,8 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
                 std::string t = p.texture;
                 if (lower(t).rfind("textures\\", 0) != 0) t = "textures\\" + t;
                 sh.diffuse = t;
+                if (const size_t n = sh.relief.rfind("_n.dds"); closeHands && n != std::string::npos && sh.relief.find("\\hand") != std::string::npos)
+                    if (const std::string near = sh.relief.substr(0, n) + "_1st_n.dds"; data_.exists(near)) sh.relief = near;
             }
             sh.hair = p.hair && sh.alphaBlend && !sh.unlit;
             if (sh.hair) sh.gloss = 0;  // el alfa del relieve de los pelos no es su brillo
