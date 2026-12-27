@@ -304,11 +304,21 @@ static int heads(const std::string& dir, const std::string& out, const std::vect
                     const NifNode& nd = raw.nodes[size_t(n)];
                     show(("nodo \"" + nd.name + "\" prn \"" + nd.prn + "\"").c_str(), nd.local);
                     if (bone >= 0) continue;
-                    bone = rig.skeleton->findNode(nd.name), node = n;
-                    if (bone < 0 && !nd.prn.empty()) bone = rig.skeleton->findNode(nd.prn), prn = true;
+                    // Como ActorBuilder::buildCreature: el dato "Prn" manda sobre el nombre
+                    node = n;
+                    if (!nd.prn.empty() && nd.prn != nd.name) bone = rig.skeleton->findNode(nd.prn);
+                    prn = bone >= 0;
+                    if (!prn) bone = rig.skeleton->findNode(nd.name);
                 }
                 if (bone < 0) { std::puts("        sin hueso"); continue; }
                 const NifNode& nd = raw.nodes[size_t(node)];
+                for (const NifShape& b : m.shapes)  // y dónde ha quedado de verdad en la criatura montada
+                    if (b.skin.bones.size() == 1 && b.name == sh.name && b.rawPositions == sh.positions) {
+                        float d, a;
+                        fit(b.positions, b.normals, m, d, a);
+                        std::printf("        en el juego, de \"%s\": a %.2f de la piel, normales %.2f\n", b.skin.bones[0].c_str(), d, a);
+                        break;
+                    }
                 const NifXform own = nd.parent >= 0 ? raw.nodes[size_t(nd.parent)].world.inverse() : NifXform();
                 NifXform placed = own;  // el sitio del nodo sin su giro
                 std::copy(nd.local.t, nd.local.t + 3, placed.t);

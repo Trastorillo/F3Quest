@@ -708,8 +708,10 @@ bool ActorBuilder::buildCreature(const Record& crea, NifModel& out, std::string&
         auto carrier = [&](int n, NifXform& toBone) {
             for (; n >= 0 && size_t(n) < m.nodes.size(); n = m.nodes[size_t(n)].parent) {
                 std::string nm = lower(m.nodes[size_t(n)].name);
-                // O el que diga su dato "Prn": el cerebro de los protectrones, que si no se queda en el suelo
-                if (const std::string prn = lower(m.nodes[size_t(n)].prn); !bones->count(nm) && bones->count(prn)) {
+                // Antes, el que diga su dato "Prn": el cerebro de los protectrones, que si no se queda en el suelo. Manda sobre
+                // su nombre: el esqueleto de los perros también tiene un EyesBlue y un EyesOneBlue, y los ojos de Albóndiga,
+                // colgados de ahí, flotaban junto al cuello
+                if (const std::string prn = lower(m.nodes[size_t(n)].prn); prn != nm && bones->count(prn)) {
                     // El juego cuelga el nodo entero del hueso, con su giro propio. Sin él, los propulsores echaban la llama
                     // de lado; también lo traen los ojos de los perros y la peluca de Button Gwinnett
                     const int up = m.nodes[size_t(n)].parent;
