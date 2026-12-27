@@ -670,6 +670,8 @@ void inverseAffine(const float* m, float* o) {
 }
 
 void pipboySetDefault(PipBoy& pb, const float offset[16]) {
+    std::memcpy(pb.base, offset, sizeof(pb.base));
+    pb.hasBase = true;
     if (pb.offsetSaved || pb.grabbing) return;
     std::memcpy(pb.offset, offset, sizeof(pb.offset));
     pb.hasOffset = true;
@@ -753,6 +755,31 @@ static void saveOffset(const PipBoy& pb) {
     F3LOG(ANDROID_LOG_INFO, "Pip-Boy: colocación guardada en %s", pb.savePath.c_str());
 }
 
+// La colocación elegida ya no es la de una pantalla de muñeca: está a más de un alcance de la del modelo (con la mano en el
+// Pip-Boy no se podría volver a agarrar), vista por detrás, o tan pequeña o tan grande que no se lee
+static bool offWrist(const PipBoy& pb, const float forearm[16]) {
+    if (!pb.hasBase) return false;
+    float base[16], now[16];
+    mul(forearm, pb.base, base);
+    mul(forearm, pb.offset, now);
+    float away = 0, facing = 0, was = 0, is = 0;
+    for (int i = 0; i < 3; ++i) {
+        away += (now[12 + i] - base[12 + i]) * (now[12 + i] - base[12 + i]);
+        facing += now[8 + i] * base[8 + i];
+        was += base[i] * base[i], is += now[i] * now[i];
+    }
+    const float reach = kGrabReach * std::max(1.0f, pb.size), k = std::sqrt(is / std::max(was, 1e-12f));
+    return !(away <= reach * reach && facing > 0 && k > 0.4f && k < 4.0f);  // así, un NaN del fichero también cuenta
+}
+
+// De vuelta a la pantalla del modelo, y sin colocación guardada
+static void backToWrist(PipBoy& pb) {
+    std::memcpy(pb.offset, pb.base, sizeof(pb.offset));
+    pb.offsetSaved = false;
+    if (!pb.savePath.empty()) std::remove(pb.savePath.c_str());
+    F3LOG(ANDROID_LOG_INFO, "Pip-Boy: colocación fuera de la muñeca; vuelve a la pantalla del modelo");
+}
+
 bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool handValid, const float rightHand[16],
                   bool grip, float stickY, float dt) {
     bool started = false;
@@ -760,8 +787,13 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
     pb.grabLatched = grip;
     // La muerte y la pausa van delante de la cabeza aunque haya antebrazo
     const bool floatMenu = pb.character && (pb.large || pb.character->menus().floats());
-    if (forearmValid && pb.hasOffset && !floatMenu) mul(forearm, pb.offset, pb.anchor);
-    pb.anchorValid = forearmValid && pb.hasOffset && !floatMenu;
+    const bool wrist = forearmValid && pb.hasOffset && !floatMenu;
+    // Si lo agarrado se cierra o cambia de sitio (de la cabeza a la muñeca o al revés), se suelta sin guardar nada: antes, al
+    // cerrar la pausa o el Pip-Boy grande sin soltar el grip, su sitio en el aire quedaba como el de la muñeca para siempre
+    if (pb.grabbing && (!pb.open || (pb.grabFloating ? !pb.floatingSet || wrist : !wrist))) pb.grabbing = false;
+    if (wrist && !pb.grabbing && pb.offsetSaved && offWrist(pb, forearm)) backToWrist(pb);
+    if (wrist) mul(forearm, pb.offset, pb.anchor), pb.floatingSet = false;
+    pb.anchorValid = wrist;
     if (!pb.anchorValid && pb.open && pb.headValid) {
         // Sin antebrazo (bebé, o el cuerpo aún no está): el menú queda quieto delante de la cabeza, a 0,6 m, en
         // horizontal, con 0,5 m de ancho. La pausa y los que son como ella, algo más lejos y más grandes (PauseView)
@@ -799,6 +831,7 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
             inverseAffine(rightHand, inv);
             mul(inv, pb.anchor, pb.grabRel);
             pb.grabbing = true;
+            pb.grabFloating = !wrist;
             started = true;
         }
     }
@@ -815,14 +848,20 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
         }
         if (!grip) {
             pb.grabbing = false;
-            if (pb.floatingSet) std::memcpy(pb.floating, pb.anchor, sizeof(pb.floating));  // ahí se queda hasta cerrarlo
-            else if (forearmValid) {
+            if (pb.grabFloating) std::memcpy(pb.floating, pb.anchor, sizeof(pb.floating));  // ahí se queda hasta cerrarlo
+            else {
                 float inv[16];
                 inverseAffine(forearm, inv);
                 mul(inv, pb.anchor, pb.offset);
                 pb.offsetSaved = true;
                 pb.offsetSize = pb.size;
-                saveOffset(pb);
+                // Soltarlo lejos de la muñeca lo devuelve a su sitio
+                if (offWrist(pb, forearm)) {
+                    backToWrist(pb);
+                    mul(forearm, pb.offset, pb.anchor);
+                } else {
+                    saveOffset(pb);
+                }
             }
         }
     }
