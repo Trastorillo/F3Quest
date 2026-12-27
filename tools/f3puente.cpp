@@ -1,8 +1,8 @@
 // f3info puente <Data> [opciones]: ¿lo que un guion ha movido (el puente giratorio de Rivet City) sostiene donde se pinta?
 //   Monta las celdas de alrededor de Rivet City y a cada activador con animaciones de PlayGroup le pone cada una como al
 //   volver a la celda o cargar una partida: ya acabada. Mira si se pisa lo que se pinta y anda su tablero (la altura con más
-//   suelo pintado, sin la torre ni los cables) de punta a punta y de vuelta por tres carriles, con el mismo andar que en las
-//   gafas.
+//   suelo pintado, sin la torre ni los cables) de punta a punta y de vuelta por tres carriles, y por el centro las juntas de
+//   sus dos extremos, desde lo que hay fijo delante y hasta allí, con el mismo andar que en las gafas.
 //   --antes            como hasta la 2.1.5: la colisión se quedaba en la pose guardada
 //   --reciente         en vez de acabada, la animación se ve entera (como al pulsar el interruptor)
 //   --zona x0,y0,x1,y1 otro sitio, en unidades
@@ -185,6 +185,44 @@ int puenteCommand(int argc, char** argv) {
                             std::printf("; %s a %.2f del ancho: %s a los %.0f", way ? "vuelta" : "ida", part, whole ? "llega" : down ? "SE CAE" : "SE PARA", done);
                         }
                     }
+                    // Las juntas: por el centro, de 400 antes de cada extremo a 400 después y al revés
+                    const P mid[2] = {across(a, 0.5f), across(b, 0.5f)};
+                    const float ml = std::hypot(mid[1][0] - mid[0][0], mid[1][1] - mid[0][1]), mx = (mid[1][0] - mid[0][0]) / ml, my = (mid[1][1] - mid[0][1]) / ml;
+                    int joints = 0, crossed = 0;
+                    std::string failed;
+                    for (int j = 0; j < 2; ++j) {
+                        const float deckZ = (j ? b : a)[2];
+                        for (int way = 0; way < 2; ++way)
+                            for (float speed : {140.0f, 300.0f})
+                                for (float fps : {36.0f, 72.0f, 90.0f}) {
+                                    const float x = way ? -mx : mx, y = way ? -my : my;
+                                    float at[3] = {mid[j][0] - x * 400, mid[j][1] - y * 400, 0}, velZ = 0, done = 0;
+                                    ++joints;
+                                    around(at);
+                                    const char* what = "SIN SUELO";
+                                    if (walk.ground(at[0], at[1], deckZ + 90, deckZ - 90, at[2])) {
+                                        what = "SE PARA";
+                                        for (int n = 0; n < int(fps * 800 / speed * 2) && done < 800; ++n) {
+                                            around(at);
+                                            walk.move(at, x * speed / fps, y * speed / fps, velZ, 1 / fps);
+                                            done = (at[0] - mid[j][0]) * x + (at[1] - mid[j][1]) * y + 400;
+                                            if (at[2] < deckZ - 90) {
+                                                what = "SE CAE";
+                                                break;
+                                            }
+                                        }
+                                        if (done >= 800 && at[2] >= deckZ - 90) {
+                                            ++crossed;
+                                            continue;
+                                        }
+                                    }
+                                    char line[160];
+                                    std::snprintf(line, sizeof line, "\n    junta de (%.0f %.0f), %s a %.0f u/s y %.0f fps: %s a los %.0f de 800", mid[j][0], mid[j][1], way ? "vuelta" : "ida", speed, fps, what, done);
+                                    failed += line;
+                                }
+                    }
+                    fell = fell || crossed != joints;
+                    std::printf("; juntas: pasa %d de %d%s", crossed, joints, failed.c_str());
                 }
                 const bool wrong = held != deck.size() || fell;
                 bad += wrong;

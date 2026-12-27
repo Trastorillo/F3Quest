@@ -22,7 +22,7 @@ public:
     const CollisionWorld* own = nullptr;
     std::function<bool(float x, float y, float& h)> terrain;
     mutable int held[4] = {0, 0, 0, 0};  // diagnóstico: pasos sin dar, caídas paradas, subidas sin dar y veces desatascado
-    bool guard = true;  // false: como antes, sin mirar si se atraviesa algo (f3info rocas, para comparar)
+    bool guard = true;  // false: como antes, sin mirar si se atraviesa algo ni salvar rendijas (f3info rocas, para comparar)
 
     // Mueve al jugador (pies en pos). velZ: velocidad vertical. Devuelve true si pisa suelo
     bool move(float pos[3], float dx, float dy, float& velZ, float dt);

@@ -93,7 +93,20 @@ bool ExteriorWalk::move(float pos[3], float dx, float dy, float& velZ, float dt)
     // Lo que se sube andando: escombros y trozos de carretera (en el juego la cápsula se sube a ellos)
     const float climb = wasOnGround ? kStep : CollisionWorld::kStepHeight;
     float floor = -1e30f, h;
-    const bool has = ground(pos[0], pos[1], z0 + climb, z0 - 4096.0f, floor);
+    bool has = ground(pos[0], pos[1], z0 + climb, z0 - 4096.0f, floor);
+    // Una rendija más estrecha que el cuerpo no deja caer (CollisionWorld::bridge, lo mismo que en interiores): con suelo a
+    // los dos lados, a menos de un radio, se pisa entre ellos
+    if (guard && wasOnGround && (!has || floor < z0 - CollisionWorld::kStepHeight))
+        for (int k = 0; k < 4; ++k) {
+            const float a = float(k) * 0.7853982f, x = std::cos(a) * CollisionWorld::kRadius, y = std::sin(a) * CollisionWorld::kRadius;
+            float g, l;
+            if (!ground(pos[0] + x, pos[1] + y, z0 + CollisionWorld::kStepHeight, z0 - CollisionWorld::kStepHeight, g) ||
+                !ground(pos[0] - x, pos[1] - y, z0 + CollisionWorld::kStepHeight, z0 - CollisionWorld::kStepHeight, l) ||
+                std::fabs(g - l) > CollisionWorld::kStepHeight)
+                continue;
+            floor = (g + l) * 0.5f, has = true;
+            break;
+        }
     bool onGround = false;
     // De pie: se sigue el suelo, también cuesta abajo (hasta 2 escalones) en vez de caer a saltos
     if (!rising && has && (floor >= z0 - 2.0f || (wasOnGround && z0 - floor < CollisionWorld::kStepHeight * 2))) {
