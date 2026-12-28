@@ -561,6 +561,7 @@ public:
     double gameSetting(const std::string& n, double fallback) override { return hooks_.actors->gameSetting(n, fallback); }
     std::string editorId(uint32_t form) override { return name(form); }
     bool navStep(uint32_t actor, const float from[3], const float to[3], float next[3]) override;
+    bool ashore(uint32_t actor) override { auto it = walkers_.find(actor); return it != walkers_.end() && it->second.ashore; }
     bool conditions(const std::vector<Condition>& c, uint32_t subject, uint32_t target) override;
     WorldServices* services() override { return this; }
 
@@ -1089,12 +1090,16 @@ private:
         float retry = 0;        // segundos hasta poder calcular otro
         float speed = 0;        // a la que anda ahora (para la animación)
         float waited = 0;       // parado sin poder llegar
+        bool shore = false;     // lo que falta es agua, y no sabe nadar
+        bool sunkGoal = false;  // y goal está en lo hondo
+        bool ashore = false;    // ya está en la orilla (navStep)
     };
     std::unordered_map<uint32_t, Walker> walkers_;
     float stepDt_ = 0;          // lo que dura este paso
     int plansLeft_ = 0;         // caminos que se pueden calcular todavía en este paso
     std::unique_ptr<NavWorld> nav_;
     NavWorld& nav();
+    float cellWater(uint32_t cell, const float p[3]);  // NavMesh::kDry: no tiene
     std::vector<uint32_t> navCells(uint32_t world, uint32_t cell, const float p[3]);
     // Sigue (o calcula) el camino hacia goal. false si no hay malla.
     bool plan(uint32_t id, Walker& w, const float from[3], const float goal[3]);

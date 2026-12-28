@@ -142,6 +142,7 @@ public:
     std::function<void(f3::CellScene& scene, f3::CollisionWorld& cw, bool up)> onArea;
     // ¿Está en un mueble? A ese no se le pega al suelo (f3::actorFloor)
     std::function<bool(uint32_t ref)> inFurniture;
+    std::function<float(uint32_t ref, const float pos[3])> waterLine;  // CombatWorld::waterLine
     // Pose de un personaje que lleva otro (combate, andar). false: la de reposo.
     std::function<bool(const f3::CellScene& scene, int placement, std::vector<f3::NifXform>& world)> actorPose;
     // Celdas con objetos que han terminado de subir desde la última llamada: el mundo les pone lo que ha cambiado

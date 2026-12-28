@@ -52,6 +52,16 @@ void NavMesh::centroid(int t, float out[3]) const {
     for (int k = 0; k < 3; ++k) out[k] = (vert(tr.v[0])[k] + vert(tr.v[1])[k] + vert(tr.v[2])[k]) / 3;
 }
 
+float NavMesh::depth(int t) const {
+    float c[3];
+    centroid(t, c);
+    return water - c[2];
+}
+
+bool NavMesh::wet(int t) const {
+    return (tris[size_t(t)].flags & kWater) != 0 || (water > kDry && depth(t) > 90);
+}
+
 bool NavMesh::heightAt(int t, float x, float y, float& z) const {
     const Tri& tr = tris[size_t(t)];
     const float *a = vert(tr.v[0]), *b = vert(tr.v[1]), *c = vert(tr.v[2]);
@@ -110,6 +120,7 @@ const NavMesh* NavWorld::mesh(uint32_t id) {
         for (uint16_t v : t.v)
             if (v >= nv) return nullptr;
     if (m->tris.empty()) return nullptr;
+    if (waterOf) m->water = waterOf(m->cell, m->verts.data());
     m->first = next_;
     next_ += uint32_t(m->tris.size());
     float hi[2] = {-1e30f, -1e30f};
@@ -169,8 +180,9 @@ NavWorld::Spot NavWorld::locate(const std::vector<uint32_t>& cells, const float 
     return best;
 }
 
-bool NavWorld::randomNear(const std::vector<uint32_t>& cells, const float p[3], float r, uint32_t seed, NavPoint& out) {
+bool NavWorld::randomNear(const std::vector<uint32_t>& cells, const float p[3], float r, uint32_t seed, NavPoint& out, float deepest) {
     int n = 0;
+    bool dry = false;
     const bool anywhere = r >= kWholeCell;  // sin punto de partida: a cualquier altura
     for (uint32_t c : cells)
         for (uint32_t id : ofCell(c)) {
@@ -181,6 +193,11 @@ bool NavWorld::randomNear(const std::vector<uint32_t>& cells, const float p[3], 
                 m->centroid(t, q);
                 float dx = q[0] - p[0], dy = q[1] - p[1];
                 if (!anywhere && (dx * dx + dy * dy > r * r || std::fabs(q[2] - p[2]) > 300)) continue;
+                if (const bool d = m->water - q[2] <= deepest; d != dry) {
+                    if (dry) continue;
+                    dry = true;
+                    n = 0;
+                }
                 // Muestreo de embalse: todos con la misma probabilidad
                 seed = seed * 1664525u + 1013904223u;
                 if ((seed >> 8) % uint32_t(++n) == 0) out = {q[0], q[1], q[2]};
@@ -190,7 +207,8 @@ bool NavWorld::randomNear(const std::vector<uint32_t>& cells, const float p[3], 
 }
 
 bool NavWorld::path(const Spot& a, const Spot& b, std::vector<NavPoint>& out, bool& complete, int maxNodes,
-                    const std::function<float(const NavPoint&)>& penalty) {
+                    const std::function<float(const NavPoint&)>& penalty, float wade, bool* shore) {
+    if (shore) *shore = false;
     out.clear();
     complete = false;
     lastNodes_ = 0;
@@ -213,6 +231,10 @@ bool NavWorld::path(const Spot& a, const Spot& b, std::vector<NavPoint>& out, bo
     open.push({dist3(a.p, b.p), start});
     uint32_t best = start;
     float bestH = dist3(a.p, b.p);
+    // Si ya está donde no hace pie puede seguir por lo hondo, para salir; desde la orilla, no se entra
+    const auto tooDeep = [wade](const NavMesh& m, int t, const NavPoint& at) { return m.water - at[2] > wade || m.depth(t) > wade; };
+    const bool sunk = wade > 0 && a.mesh->water - a.p[2] > wade * 1.15f;
+    bool wall = false;
     while (!open.empty()) {
         uint32_t k = open.top().second;
         open.pop();
@@ -244,7 +266,16 @@ bool NavWorld::path(const Spot& a, const Spot& b, std::vector<NavPoint>& out, bo
             float ex = vb[0] - va[0], ey = vb[1] - va[1], el = ex * ex + ey * ey;
             float u = el > 1e-6f ? std::clamp(((n.at[0] - va[0]) * ex + (n.at[1] - va[1]) * ey) / el, 0.2f, 0.8f) : 0.5f;
             NavPoint at = {va[0] + ex * u, va[1] + ey * u, va[2] + (vb[2] - va[2]) * u};
-            float g = n.g + dist3(n.at, at);
+            float step = dist3(n.at, at);
+            if (wade >= 0) {
+                if (wade > 0 && tooDeep(*nm, nt, at) && !(sunk && (k == start || tooDeep(*n.mesh, n.tri, n.at)))) {
+                    wall = true;
+                    continue;
+                }
+                const bool from = n.mesh->wet(n.tri), to = nm->wet(nt);
+                if (from || to) step *= from == to ? 4.0f : 5.0f;
+            }
+            float g = n.g + step;
             if (penalty) g += penalty(at);
             auto it = nodes.find(nk);
             if (it != nodes.end() && (it->second.closed || it->second.g <= g)) continue;
@@ -254,6 +285,7 @@ bool NavWorld::path(const Spot& a, const Spot& b, std::vector<NavPoint>& out, bo
             open.push({g + h * 1.1f, nk});
         }
     }
+    if (shore) *shore = wall && !complete;
     // Lados que se cruzan, de la salida a la llegada
     struct Portal { NavPoint l, r; };
     std::vector<Portal> portals;

@@ -176,7 +176,7 @@ bool GameWorld::settle(uint32_t id) {
     if (!exact) {
         NavPoint q;
         if (nav().randomNear(navCells(world, cell, pos), pos, std::clamp(radius, 120.0f, 1200.0f),
-                             id * 31u + uint32_t(hour()), q))
+                             id * 31u + uint32_t(hour()), q, 45))
             for (size_t i = 0; i < 3; ++i) pos[i] = q[i];
     }
     setCell(*a, cell);
@@ -451,7 +451,8 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
         }
         if (!r.at) {
             NavPoint q;
-            if (!nav().randomNear(navCells(a.world, a.cell, c), c, radius, dice, q)) {
+            const float wade = hooks_.combat->wade(id);
+            if (!nav().randomNear(navCells(a.world, a.cell, c), c, radius, dice, q, wade > 0 ? wade : 1e30f)) {
                 if (!a.sittingOn) a.furnitureGoal = 0;
                 r.wait = 30;
                 return true;

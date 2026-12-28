@@ -33,8 +33,14 @@ struct NavMesh {
     std::vector<Tri> tris;
     std::vector<Link> links;
     std::vector<DoorTri> doors;
+    static constexpr float kDry = -1e30f;
+    float water = kDry;  // altura del agua de su celda
     const float* vert(int i) const { return &verts[size_t(i) * 3]; }
     void centroid(int t, float out[3]) const;
+    // De agua: lo dice el bit 9 de sus banderas; hay hondos sin marcar (todo FFRadioCache07), y esos salen de la altura
+    static constexpr uint32_t kWater = 1u << 9;
+    bool wet(int t) const;
+    float depth(int t) const;  // en su centro; negativa, fuera del agua
     // Altura del triángulo en (x, y); inside: si el punto cae dentro
     bool heightAt(int t, float x, float y, float& z) const;
 
@@ -65,13 +71,17 @@ public:
     Spot locate(const std::vector<uint32_t>& cells, const float p[3], float maxOff = 300);
     // Un punto al azar (según seed) de la malla a menos de r de p; si no hay, false
     static constexpr float kWholeCell = 1e6f;  // con este radio o más vale cualquier punto de esas celdas
-    bool randomNear(const std::vector<uint32_t>& cells, const float p[3], float r, uint32_t seed, NavPoint& out);
+    // deepest: sin meterse en agua más honda, si hay dónde elegir
+    bool randomNear(const std::vector<uint32_t>& cells, const float p[3], float r, uint32_t seed, NavPoint& out, float deepest = 1e30f);
 
     // Camino de a a b: puntos por los que pasar (sin el de salida; el último es b). Si no se llega (o se pasa de
     // maxNodes triángulos), hasta lo más cerca posible y complete = false.
     // penalty: coste de más de un triángulo (puertas cerradas con llave...); puede ser nulo.
+    // wade: hasta qué hondura se mete quien anda (0: sabe nadar; negativa: el agua no cuenta). Como el original, por el agua
+    // cuesta 4 veces más, y 5 entrar o salir. shore: no se llega porque lo que falta es agua honda.
     bool path(const Spot& a, const Spot& b, std::vector<NavPoint>& out, bool& complete, int maxNodes = 12000,
-              const std::function<float(const NavPoint&)>& penalty = nullptr);
+              const std::function<float(const NavPoint&)>& penalty = nullptr, float wade = -1, bool* shore = nullptr);
+    std::function<float(uint32_t cell, const float p[3])> waterOf;  // altura del agua de una celda (NavMesh::kDry: no tiene)
     int lastNodes() const { return lastNodes_; }
     std::set<uint32_t> disabled;  // DisableNavMesh: mallas por las que no se pasa
 

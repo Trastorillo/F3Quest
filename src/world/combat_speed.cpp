@@ -11,6 +11,8 @@
 namespace f3 {
 
 float CombatWorld::runSpeed(const Combatant& a) const {
+    // Nadando, lo mismo que pierde el jugador (swimMove)
+    const float wet = a.swimming ? 0.75f : 1.0f;
     PlayerMoveSettings g;
     if (query) g.read([this](const std::string& n, double d) { return query->gameSetting(n, d); });
     const bool real = query && query->isActor(a.ref);
@@ -21,12 +23,12 @@ float CombatWorld::runSpeed(const Combatant& a) const {
     if (real) mult *= std::clamp(float(query->actorValue(a.ref, av::SpeedMult)) / 100, 0.0f, 5.0f);
     if (a.creature) {
         const float own = a.anims ? std::max(a.anims->runSpeed, a.anims->walkSpeed) : 0;
-        return (own > 10 ? own : 240.0f) * mult * (legs == 0 ? 1.0f : legs == 1 ? g.oneLeg : g.twoLegs) * a.scale;
+        return (own > 10 ? own : 240.0f) * mult * (legs == 0 ? 1.0f : legs == 1 ? g.oneLeg : g.twoLegs) * a.scale * wet;
     }
     // Cuentan todas las armas iguales que lleve, como en Inventory::equippedWeight
     const int copies = a.hasWeapon && !a.weapon.thrown() && actors ? std::max(1, actors->itemCount(a.ref, a.weapon.formId)) : 1;
     const MoveLoad load{a.armorWeight + (a.hasWeapon ? a.weapon.weight * float(copies) : 0), a.weaponOut};
-    return g.runSpeed(mult * 100, legs, load, 0) * a.scale;
+    return g.runSpeed(mult * 100, legs, load, 0) * a.scale * wet;
 }
 
 }  // namespace f3

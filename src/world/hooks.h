@@ -199,6 +199,8 @@ public:
         (void)actor; (void)from; (void)to; (void)next;
         return false;
     }
+    // Ha llegado a la orilla y de ahí no pasa: no sabe nadar y no hay otro camino hacia donde pidió ir a navStep
+    virtual bool ashore(uint32_t actor) { (void)actor; return false; }
 };
 
 // Lo que los sistemas avisan al mundo (lo implementa GameWorld: corre los bloques de guion y las condiciones)
@@ -405,6 +407,10 @@ public:
 
     // Un personaje anda por su cuenta (paquetes de IA) a speed unidades/s; 0: se ha parado. Para su animación.
     virtual void walking(uint32_t actor, float speed) { (void)actor; (void)speed; }
+    // El agua: hasta qué hondura se mete andando (0: nada o vuela, la cruza), y a qué altura van sus pies andando por pos
+    virtual float wade(uint32_t actor) { (void)actor; return 0; }
+    virtual bool sinks(uint32_t actor, const float pos[3]) { (void)actor; (void)pos; return false; }  // yendo a pos dejaría de hacer pie
+    virtual float waterLine(uint32_t actor, const float pos[3]) { (void)actor; return pos[2]; }
     // Cada fotograma, después de los paquetes de IA. El combate mueve a los suyos y decide golpes y muertes.
     virtual void tick(float dt);
     // Pelear juntos (combat_visit.cpp). Anfitrión: lo que ve el invitado; invitado: ponerlo en su copia

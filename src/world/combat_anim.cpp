@@ -192,6 +192,44 @@ std::shared_ptr<const CombatAnimSet> withIdle(std::shared_ptr<const CombatAnimSe
 }
 }  // namespace
 
+const std::shared_ptr<const KfAnim>& CombatAnimSet::swimClip(int clip) const {
+    static const std::shared_ptr<const KfAnim> none;
+    const auto or2 = [](const std::shared_ptr<const KfAnim>& a, const std::shared_ptr<const KfAnim>& b) -> const std::shared_ptr<const KfAnim>& { return a ? a : b; };
+    switch (clip) {
+        case kClipIdle: case kClipRest: return swimIdle;
+        case kClipWalk: case kClipWalkRest: return swim;
+        case kClipRun: case kClipRunRest: return or2(swimFast, swim);
+        case kClipBack: return or2(swimBack, swim);
+        case kClipLeft: return or2(swimLeft, swim);
+        case kClipRight: return or2(swimRight, swim);
+        case kClipTurnLeft: return or2(swimTurnLeft, swimIdle);
+        case kClipTurnRight: return or2(swimTurnRight, swimIdle);
+        default: return none;
+    }
+}
+
+namespace {
+// La que falte no es un fallo: casi ninguna criatura nada
+void loadSwim(CombatAnimLibrary& lib, CombatAnimSet& s, const std::string& dir) {
+    const auto get = [&](std::initializer_list<const char*> names) {
+        for (const char* n : names)
+            if (auto a = lib.load(dir + n)) return s.loaded.push_back(dir + n), a;
+        return std::shared_ptr<const KfAnim>();
+    };
+    s.swimIdle = get({"swimmtidle.kf", "swimidle.kf"});
+    s.swim = get({"swimmtforward.kf", "swimforward.kf"});
+    s.swimFast = get({"swimmtfastforward.kf", "swimfastforward.kf"});
+    s.swimBack = get({"swimmtfastbackward.kf", "swimmtbackward.kf"});
+    s.swimLeft = get({"swimmtfastleft.kf", "swimmtleft.kf"});
+    s.swimRight = get({"swimmtfastright.kf", "swimmtright.kf"});
+    s.swimTurnLeft = get({"swimmtturnleft.kf", "swimturnleft.kf"});
+    s.swimTurnRight = get({"swimmtturnright.kf", "swimturnright.kf"});
+    if (!s.swimIdle) s.swimIdle = s.swim;
+    if (s.swim) s.swimSpeed = rootSpeed(*s.swim);
+    if (s.swimFast) s.swimFastSpeed = rootSpeed(*s.swimFast);
+}
+}  // namespace
+
 std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureSet(const std::string& folder,
                                                                     std::shared_ptr<const KfAnim> idle) {
     std::string key = "c:" + folder;
@@ -242,6 +280,7 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureSet(const std::s
     if (!s->run) s->run = s->walk;
     if (s->walk) s->walkSpeed = rootSpeed(*s->walk);
     if (s->run) s->runSpeed = rootSpeed(*s->run);
+    loadSwim(*this, *s, folder);
     s->walkRest = s->walk, s->runRest = s->run;
     s->walkRestSpeed = s->walkSpeed, s->runRestSpeed = s->runSpeed;
     sets_[key] = s;
@@ -402,6 +441,7 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::humanSet(int weaponAnim,
                         : first(*this, *s, dir, {"idleanims\\3rdp_specialidle_stempak.kf"});
     s->walkRest = first(*this, *s, loc, {"male\\mtforward.kf"});
     s->runRest = first(*this, *s, loc, {"male\\mtfastforward.kf"});
+    loadSwim(*this, *s, dir);
     // Morir: caer de espaldas o de bruces (las de levantarse, al revés). deathpose2 es de pie y no vale.
     all(*this, *s, dir, {"idleanims\\mt_knockdownfaceup.kf", "idleanims\\mt_knockdownfacedown.kf"}, s->deaths);
     s->deathReverse.assign(s->deaths.size(), true);
