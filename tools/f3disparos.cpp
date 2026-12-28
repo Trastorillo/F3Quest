@@ -8,6 +8,8 @@
 //       --arma WEAP   --en x,y,z (pies)   --rumbo g   --cabeceo g   --tiros n   --momentos s,s,...
 //       --a PERSONAJE [--dist u] [--parte cabeza]   se pone delante de él y le dispara
 //       --suyo                            dispara él, no el jugador
+//       --con WEAP                        con --a: lleva esa arma (nada: ninguna)   --pelea   con --a: pelea él solo, como en el juego (la
+//                                         cámara de --aparte lo sigue, y se le ve a él solo, con luz de estudio; el momento 0, antes de empezar)
 //       --explota EXPL                    hace explotar esto donde apunta
 //       --corta                           le arranca un miembro
 //   f3info disparos <Data> coste <celda>  un tiroteo cargado: partículas, dibujados y ms
@@ -302,11 +304,11 @@ struct Stage {
 int photo(int argc, char** argv) {
     if (argc < 6) return 2;
     const std::string cell = argv[4], base = argv[5];
-    std::string gun = "Weap10mmPistol", who, boom;
+    std::string gun = "Weap10mmPistol", who, boom, theirs;
     std::vector<float> at, moments{0.02f, 0.1f, 0.3f, 1.0f}, apart;
     float yaw = 1e9f, pitch = 0, dist = 220;
     int shots = 1;
-    bool his = false, cut = false, head = false;
+    bool his = false, brawl = false, cut = false, head = false;
     for (int i = 6; i < argc; ++i) {
         const std::string a = argv[i];
         const char* v = i + 1 < argc ? argv[i + 1] : "";
@@ -321,6 +323,8 @@ int photo(int argc, char** argv) {
         else if (a == "--explota") boom = v, ++i;
         else if (a == "--aparte") apart = numbers(v), ++i;
         else if (a == "--suyo") his = true;
+        else if (a == "--con") theirs = v, ++i;
+        else if (a == "--pelea") his = brawl = true;
         else if (a == "--corta") cut = true;
         else if (a == "--cabeza") head = true;
         else return 2;
@@ -333,6 +337,10 @@ int photo(int argc, char** argv) {
     if (!buildCell(esm, gd, cell, sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     CollisionWorld cw;
     cw.build(sc);
+    // Al que se pide, activado aunque lo tenga que activar un guion
+    if (!who.empty())
+        for (Placement& p : sc.placements)
+            if (const Record* r = p.actor && p.baseId ? esm.byFormId(p.baseId) : nullptr; r && esm.editorId(*r).find(who) != std::string::npos) p.hidden = p.disabled = false;
     placeActorsOnGround(sc, cw);
     CombatWorld w(esm, gd);
     w.bursts().wantImages = true;
@@ -347,6 +355,10 @@ int photo(int argc, char** argv) {
         for (const Combatant& c : w.combatants()) std::fprintf(stderr, " %s", c.edid.c_str());
         std::fprintf(stderr, "\n");
         return 1;
+    }
+    if (target && !theirs.empty()) {
+        const Record* r = esm.byEditorId(theirs);
+        if ((!r && theirs != "nada") || !w.setActorWeapon(target->ref, r ? r->formId : 0)) { std::fprintf(stderr, "no puede llevar %s\n", theirs.c_str()); return 1; }
     }
     float feet[3] = {sc.spawn[0], sc.spawn[1], sc.spawn[2]};
     if (at.size() == 3) std::memcpy(feet, at.data(), sizeof(feet));
@@ -459,7 +471,15 @@ int photo(int argc, char** argv) {
     };
     for (int i = 0; i < 40; ++i) step();
     if (target) w.setRestrained(target->ref, !his);
+    const float height = aimAt[2] - (target ? target->pos[2] : 0);
+    auto follow = [&] {
+        if (!brawl || !target || apart.size() < 2) return;
+        const float c[3] = {target->pos[0], target->pos[1], target->pos[2] + height};
+        eye.pos[0] = c[0] - std::sin(eye.heading) * apart[1], eye.pos[1] = c[1] - std::cos(eye.heading) * apart[1];
+        eye.pos[2] = c[2] + (apart.size() > 2 ? apart[2] : apart[1] * 0.35f);
+    };
     auto act = [&] {
+        if (brawl) return;
         if (!boom.empty()) {
             const Record* x = esm.byEditorId(boom);
             float p[3];
@@ -475,8 +495,23 @@ int photo(int argc, char** argv) {
     act();
     float since = 0;
     for (size_t shot = 0; shot < moments.size(); ++shot) {
+        if (brawl && target && moments[shot] > 0 && !w.isInCombat(target->ref)) w.startCombat(target->ref, kHookPlayerRef);
         for (; since < moments[shot]; since += kDt) step();
+        follow();
+        if (brawl && target)
+            std::printf("  %s: estado %d, clip %d (%s) a los %.2f s, a %.0f del jugador, arma %s%s\n", target->edid.c_str(), int(target->state), target->anim.clip,
+                        w.nameOfClip(*target).c_str(), double(target->anim.t), std::hypot(target->pos[0] - feet[0], target->pos[1] - feet[1]),
+                        target->hasWeapon ? target->weapon.edid.c_str() : "ninguna", target->weaponShown ? " (se ve)" : "");
         CellScene out = sc;
+        if (brawl && target) {
+            for (size_t i = 0; i < out.placements.size(); ++i) {
+                Placement& p = out.placements[i];
+                p.hidden = int(i) != target->placement;
+                p.lightCount = 0;
+            }
+            out.fogFar = out.fogNear = 0;
+            for (int k = 0; k < 3; ++k) out.ambientG[k] = 0.75f, out.directionalG[k] = 0.6f;
+        }
         out.lights.reserve(sc.lights.size() + 3);
         for (const PointLight& L : w.bursts().lights()) {
             out.lights.push_back(L);
@@ -513,7 +548,7 @@ int photo(int argc, char** argv) {
         std::vector<HeldWeapon> held;
         w.heldWeapons(held);
         for (const HeldWeapon& h : held) stage.addModel(out, h.model, h.m, eye);
-        stage.addModel(out, ws.model, gunM, eye);
+        if (!brawl) stage.addModel(out, ws.model, gunM, eye);
         // Las texturas de los efectos van detrás de todas las demás: se rehace el último fotograma con esa cuenta
         std::vector<Image> extra = w.bursts().images;
         const size_t own = stage.images.size();

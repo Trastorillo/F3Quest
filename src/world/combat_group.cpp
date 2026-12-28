@@ -97,7 +97,7 @@ float CombatWorld::strengthOf(uint32_t ref) const {
         if (!c || c->off || c->state == Combatant::kDead) return 0;
         health = c->health;
         hurts = float(c->unarmedDamage);
-        if (!c->creature && c->hasWeapon) {
+        if (c->hasWeapon) {
             const auto m = std::find_if(c->arms.begin(), c->arms.end(), [&](const Combatant::Arm& x) { return x.w.formId == c->weapon.formId; });
             if (m != c->arms.end()) hurts = armScore(*c, *m);
         }

@@ -151,6 +151,27 @@ const Record* fromTemplate(const EsmFile& esm, const Record* r, uint16_t flag) {
     }
     return r;
 }
+// Carpeta del esqueleto de una criatura y las animaciones especiales que pide su ficha
+void creatureFolder(Combatant& c, const Record& model, const EsmFile& esm) {
+    Subs s;
+    if (!esm.subRecords(model, s.s, s.scratch)) return;
+    if (const SubRecord* m = s.get(fourcc("MODL"))) {
+        const std::string path = BsaArchive::normalize(std::string(reinterpret_cast<const char*>(m->data), strnlen(reinterpret_cast<const char*>(m->data), m->size)));
+        const size_t sl = path.rfind('\\');
+        c.animDir = "meshes\\" + (sl == std::string::npos ? std::string() : path.substr(0, sl + 1));
+    }
+    const auto list = [&](uint32_t type, std::vector<std::string>& out) {
+        const SubRecord* k = s.get(type);
+        std::string one;
+        for (uint32_t i = 0; k && i < k->size; ++i) {
+            if (k->data[i]) one += char(std::tolower(k->data[i]));
+            else if (!one.empty()) out.push_back(std::move(one)), one.clear();
+        }
+        if (!one.empty()) out.push_back(one);
+    };
+    list(fourcc("KFFZ"), c.specialAnims);
+    list(fourcc("NIFZ"), c.pieces);
+}
 }  // namespace
 
 void CombatWorld::loadStats(Combatant& c, const Record& base) {
@@ -165,10 +186,12 @@ void CombatWorld::loadStats(Combatant& c, const Record& base) {
         if (Subs s; esm_.subRecords(*rb, s.s, s.scratch))
             if (const SubRecord* f = s.get(fourcc("FULL"))) c.name.assign(reinterpret_cast<const char*>(f->data), strnlen(reinterpret_cast<const char*>(f->data), f->size));
     int level = 1;
+    if (c.creature) creatureFolder(c, *fromTemplate(esm_, &base, 0x40), esm_);
     if (Subs s; esm_.subRecords(*rb, s.s, s.scratch))
         if (const SubRecord* a = s.get(fourcc("ACBS")); a && a->size >= 24) {
             uint32_t fl = u32(a->data);
             c.essential = (fl & 0x02) != 0;
+            c.immobile = c.creature && (fl & 0x800000) != 0;
             c.speedMult = std::clamp(u16(a->data + 14) / 100.0f, 0.3f, 3.0f);
             level = int16_t(u16(a->data + 8));
             if (fl & 0x80) level = std::max(1, level / 1000);  // nivel relativo al del jugador (nivel 1)
@@ -223,13 +246,11 @@ void CombatWorld::loadStats(Combatant& c, const Record& base) {
             if (x.type == fourcc("SNAM") && x.size >= 5) c.factions.push_back(u32(x.data));
     ItemDb items(esm_);
     const std::vector<std::pair<uint32_t, int>> carried = items.contents(base.formId, currentSpawn().level);
-    if (c.creature) {
-        for (const auto& [form, n] : carried)
-            if (const Record* w = esm_.byFormId(form); w && w->type == fourcc("WEAP") && readWeapon(esm_, form, c.weapon)) {
-                c.hasWeapon = true;
-                break;
-            }
-    } else {
+    // Las que puede usar. Una criatura, solo aquellas con las que su esqueleto sabe pelear: las demás son botín
+    for (const auto& [form, n] : carried) addArm(c, c.arms, form);
+    c.wielder = c.creature && (!c.arms.empty() || data_.exists(c.animDir + "2hmaim.kf"));
+    c.bites = c.wielder && !anims_.creatureArmed(c.animDir, nullptr, nullptr, c.specialAnims)->attacks.empty();
+    if (!c.creature || c.wielder) {
         // Estilo de combate (ZNAM -> CSTY, CSSD): qué clase de arma quiere y hasta dónde le parece que llega
         const Record* rz = fromTemplate(esm_, &base, 0x01);
         if (Subs s; esm_.subRecords(*rz, s.s, s.scratch))
@@ -248,7 +269,6 @@ void CombatWorld::loadStats(Combatant& c, const Record& base) {
                             if (const SubRecord* f = t.get(fourcc("CSTD")); f && f->size >= 82) c.style = u16(f->data + 80);
                         }
         // La mejor de las que puede usar (combat_arms.cpp)
-        for (const auto& [form, n] : carried) addArm(c.arms, form);
         for (Combatant::Arm& m : c.arms)
             m.hasAmmo = !m.w.usesAmmo() || std::any_of(carried.begin(), carried.end(), [&](const auto& i) {
                 if (i.first == m.w.ammo) return true;
@@ -379,16 +399,21 @@ void CombatWorld::removeArea(const CellScene* scene) {
 
 bool CombatWorld::setActorWeapon(uint32_t ref, uint32_t weapon) {
     Combatant* c = combatant(ref);
-    if (!c || c->creature || !c->scene || c->placement < 0) return false;
+    if (!c || !c->scene || c->placement < 0) return false;
+    if (!weapon && c->wielder) {  // una criatura, con las manos vacías
+        wield(*c, 0);
+        return c->fixedWeapon = true;
+    }
     WeaponStats w;
     if (!readWeapon(esm_, weapon, w)) return false;
+    if (c->creature && !canWield(*c, w)) return false;
     c->weapon = w;
     wantWeaponFx(w);
     c->hasWeapon = c->fixedWeapon = true;
     const Placement& p = c->scene->placements[size_t(c->placement)];
     int ri = p.model >= 0 && size_t(p.model) < c->scene->modelRig.size() ? c->scene->modelRig[size_t(p.model)] : -1;
     std::shared_ptr<const KfAnim> idle = ri >= 0 ? c->scene->rigs[size_t(ri)].anim : nullptr;
-    c->anims = anims_.humanSet(int(w.anim), idle, c->servoArmor);
+    c->anims = animsFor(*c, idle);
     if (ri >= 0) setupHolster(*c, c->scene->rigs[size_t(ri)]);
     return true;
 }
@@ -425,10 +450,40 @@ void CombatWorld::setupHolster(Combatant& c, const ActorRig& rig) {
     c.weaponNode = rig.skeleton->findNode("Weapon");
     c.rounds = c.hasWeapon ? std::max(1, c.weapon.clipSize) : 0;
     c.gripNode = c.holsterNode = c.backpackNode = -1;
-    if (c.creature || !c.hasWeapon || c.weaponNode < 0 || !c.anims) return;
+    c.eyeUp = Combatant::kNoEye;
+    if (!c.hasWeapon || !c.anims) return;
+    if (c.weapon.embedded()) {
+        // Parte del cuerpo: el tiro sale de su nodo. Las que no se mueven miran desde ahí (las del techo cuelgan por debajo)
+        const int at = c.weapon.node.empty() ? -1 : rig.skeleton->findNode(c.weapon.node);
+        c.nodeLocal = {};
+        if (at >= 0) c.weaponNode = at;
+        // En el Protectron no es del esqueleto: viene en una pieza aparte, que dice de qué hueso cuelga
+        for (size_t i = 0; at < 0 && i < c.pieces.size() && !c.weapon.node.empty(); ++i) {
+            std::vector<uint8_t> bytes;
+            NifModel m;
+            if (!data_.read(c.animDir + c.pieces[i], bytes) || !loadNif(bytes.data(), bytes.size(), m, nullptr)) continue;
+            const int n = m.findNode(c.weapon.node);
+            for (int k = n; k >= 0; k = m.nodes[size_t(k)].parent)
+                if (const int bone = m.nodes[size_t(k)].prn.empty() ? -1 : rig.skeleton->findNode(m.nodes[size_t(k)].prn); bone >= 0) {
+                    c.weaponNode = bone, c.nodeLocal = m.nodes[size_t(n)].world;
+                    break;
+                }
+            if (n >= 0) break;
+        }
+        if (c.immobile && c.weaponNode >= 0 && c.anims->aim) {
+            std::map<std::string, KfKey> keys;
+            std::vector<NifXform> world;
+            PoseFix fix = rig.fix;
+            c.anims->aim->sample(0, keys);
+            poseSkeleton(*rig.skeleton, keys, world, &fix);
+            if (size_t(c.weaponNode) < world.size()) c.eyeUp = (world[size_t(c.weaponNode)] * c.nodeLocal).t[2] * c.scale;
+        }
+        return;
+    }
+    if (c.weaponNode < 0) return;
     if (!c.anims->grip.bone.empty()) c.gripNode = rig.skeleton->findNode(c.anims->grip.bone);
     if (!c.anims->holster.bone.empty()) c.holsterNode = rig.skeleton->findNode(c.anims->holster.bone);
-    std::tie(c.unfoldAt, c.foldAt) = c.weapon.anim == kAnimMelee1H || c.weapon.anim == kAnimMelee2H ? foldTimes(c.weapon.model, *c.anims) : std::pair{-1.0f, -1.0f};
+    std::tie(c.unfoldAt, c.foldAt) = c.weapon.anim == kAnimMelee1H || c.weapon.anim == kAnimMelee2H ? foldTimes(c.weapon.model, c.creature ? *anims_.humanSet(int(c.weapon.anim), nullptr) : *c.anims) : std::pair{-1.0f, -1.0f};
     if (c.weapon.anim == 8)  // pesadas (2hh): ametralladora, lanzallamas y láser gatling llevan mochila
         if (const std::string& bone = backpackBone(c.weapon.model); !bone.empty()) c.backpackNode = rig.skeleton->findNode(bone);
 }
@@ -530,22 +585,14 @@ void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
         int ri = p.model >= 0 && size_t(p.model) < scene_->modelRig.size() ? scene_->modelRig[size_t(p.model)] : -1;
         std::shared_ptr<const KfAnim> idle = ri >= 0 ? scene_->rigs[size_t(ri)].anim : nullptr;
         if (c.creature) {
-            const Record* rm = fromTemplate(esm_, base, 0x40);
-            Subs s;
-            std::string folder;
-            if (esm_.subRecords(*rm, s.s, s.scratch))
-                if (const SubRecord* m = s.get(fourcc("MODL"))) {
-                    std::string path = BsaArchive::normalize(std::string(reinterpret_cast<const char*>(m->data), strnlen(reinterpret_cast<const char*>(m->data), m->size)));
-                    size_t sl = path.rfind('\\');
-                    folder = "meshes\\" + (sl == std::string::npos ? std::string() : path.substr(0, sl + 1));
-                }
-            c.anims = anims_.creatureSet(folder, idle);
+            const std::string folder = c.animDir + (c.hasWeapon ? " con " + std::string(weaponAnimPrefix(int(c.weapon.anim))) : "");
+            c.anims = animsFor(c, idle);
             if (reported.insert(folder).second) {
                 animReport_.push_back(folder + ": " + std::to_string(c.anims->loaded.size()) + " animaciones");
                 for (const std::string& m : c.anims->missing) animReport_.push_back("  falta " + m);
             }
         } else {
-            c.anims = anims_.humanSet(c.hasWeapon ? int(c.weapon.anim) : -1, idle, c.servoArmor);
+            c.anims = animsFor(c, idle);
             std::string k = "persona " + std::to_string(c.hasWeapon ? int(c.weapon.anim) : -1);
             if (reported.insert(k).second) {
                 animReport_.push_back(k + ": " + std::to_string(c.anims->loaded.size()) + " animaciones");
@@ -662,7 +709,7 @@ bool CombatWorld::actorPose(const CellScene* scene, int placement, std::vector<N
         const NifModel& skel = *rig.skeleton;
         int sp = -1;
         for (size_t i = 0; i < skel.nodes.size() && sp < 0; ++i)
-            if (skel.nodes[i].name == "Bip01 Spine1") sp = int(i);
+            if (skel.nodes[i].name == (c.immobile ? "Bip01 Pitch" : "Bip01 Spine1")) sp = int(i);  // las torretas, su bisagra
         if (sp >= 0 && world.size() == skel.nodes.size()) {
             const float a = c.aimPitch, ca = std::cos(a), sa = std::sin(a);
             const float R[9] = {1, 0, 0, 0, ca, -sa, 0, sa, ca};  // Rx: el frente (+Y) sube hacia +Z
@@ -703,6 +750,7 @@ NifXform CombatWorld::weaponPlace(const Combatant& c, const std::vector<NifXform
     if ((drawing || stowing) && c.anim.cur && weaponTrack(*c.anim.cur, c.anim.t, local)) {
         const bool stowed = drawing ? c.anim.t < s.attachTime : c.anim.t >= s.detachTime;
         const int bone = stowed ? c.holsterNode : c.gripNode;
+        if (stowed && s.keepsInHand) local = s.grip.local;
         if (valid(bone)) return world[size_t(bone)] * local;
     }
     if (!c.weaponOut && valid(c.holsterNode)) return world[size_t(c.holsterNode)] * s.holster.local;
@@ -725,7 +773,7 @@ void CombatWorld::notePose(const CellScene* scene, int placement, const std::vec
     if (!cp) return;
     Combatant& c = *cp;
     c.weaponShown = false;
-    if (c.creature || !c.hasWeapon || c.weapon.model.empty() || c.weaponNode < 0 || size_t(c.weaponNode) >= world.size())
+    if (!c.hasWeapon || (c.weapon.model.empty() && !c.weapon.embedded()) || c.weaponNode < 0 || size_t(c.weaponNode) >= world.size())
         return;
     const float* pm = scene->placements[size_t(placement)].m;
     const auto toWorld = [pm](const NifXform& x, float* out) {
@@ -738,7 +786,7 @@ void CombatWorld::notePose(const CellScene* scene, int placement, const std::vec
                 out[col * 4 + row] = v;
             }
     };
-    toWorld(weaponPlace(c, world), c.weaponM);
+    toWorld(c.weapon.embedded() ? world[size_t(c.weaponNode)] * c.nodeLocal : weaponPlace(c, world), c.weaponM);
     if (c.backpackNode >= 0 && size_t(c.backpackNode) < world.size()) toWorld(world[size_t(c.backpackNode)], c.backpackM);
     c.weaponShown = true;
 }
@@ -746,7 +794,7 @@ void CombatWorld::notePose(const CellScene* scene, int placement, const std::vec
 bool CombatWorld::drawWeapon(Combatant& a) {
     if (a.weaponOut) return a.anim.clip == kClipEquip && !a.anim.finished();
     a.weaponOut = true;
-    if (a.creature || !a.hasWeapon || !a.anims || !a.anims->equip) return false;
+    if (!a.hasWeapon || !a.anims || !a.anims->equip) return false;
     playClip(a, kClipEquip, false, 1, 0.15f);
     sound(a.weapon.soundEquip, a.pos);
     return true;
@@ -755,7 +803,7 @@ bool CombatWorld::drawWeapon(Combatant& a) {
 bool CombatWorld::holsterWeapon(Combatant& a) {
     if (!a.weaponOut) return a.anim.clip == kClipUnequip && !a.anim.finished();
     a.weaponOut = false;
-    if (a.creature || !a.hasWeapon || !a.anims || !a.anims->unequip || a.state == Combatant::kDead) return false;
+    if (!a.hasWeapon || !a.anims || !a.anims->unequip || a.state == Combatant::kDead) return false;
     playClip(a, kClipUnequip, false, 1, 0.15f);
     sound(a.weapon.soundUnequip, a.pos);
     return true;
@@ -843,11 +891,19 @@ void CombatWorld::playClip(Combatant& a, int clip, bool loop, float rate, float 
     }
     if (!k) k = a.anims->idle;
     if (!k) return;
+    a.anim.steady = a.wielder;
     const bool fresh = restart || k != a.anim.cur || clip != a.anim.clip || a.anim.finished();
     a.anim.play(k, clip, loop, rate, fade, restart);
     if (clip == kClipDeath && deathPick < s.deathReverse.size() && s.deathReverse[deathPick] && k == s.deaths[deathPick]) {
         a.anim.reverse = true;
         a.anim.deathFixed = false;
+    }
+    if (clip == kClipAttack && s.attackFrom > 0) a.anim.t = std::min(s.attackFrom, k->duration);  // ya dando vueltas
+    // Moviéndose con el arma fuera, de cintura para arriba apunta. Con un tiro o una recarga encima da igual: mandan más
+    if (s.layered) {
+        const bool moving = clip == kClipWalk || clip == kClipRun || clip == kClipLeft || clip == kClipRight || clip == kClipBack || clip == kClipTurnLeft || clip == kClipTurnRight;
+        if (moving && a.weaponOut) a.anim.setOver(s.aim);
+        else if (clip != kClipAttack && clip != kClipReload && clip != kClipHit) a.anim.setOver(nullptr);
     }
     a.driven = true;
     if (fresh && onClip) onClip(a, clip, anims_.nameOf(k.get()));
@@ -946,7 +1002,7 @@ CombatWorld::Target CombatWorld::targetOf(uint32_t ref) const {
 void CombatWorld::eyeOf(const Combatant& a, float out[3]) const {
     out[0] = a.pos[0];
     out[1] = a.pos[1];
-    out[2] = a.pos[2] + std::max(8.0f, a.height * 0.85f);
+    out[2] = a.pos[2] + (a.eyeUp < Combatant::kNoEye ? a.eyeUp : std::max(8.0f, a.height * 0.85f));
 }
 
 bool CombatWorld::canSee(const Combatant& a, const float eye[3]) const {
@@ -1985,6 +2041,7 @@ void CombatWorld::faceTowards(Combatant& a, const float p[3], float dt) {
 }
 
 bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float dt) {
+    if (a.immobile) return false;
     float l = std::sqrt(dx * dx + dy * dy);
     if (l < 1e-4f || speed <= 0 || dt <= 0) return false;
     dx /= l;
@@ -2040,16 +2097,16 @@ void CombatWorld::meleeStrike(Combatant& a, uint32_t target) {
     Target t = targetOf(target);
     if (!t.valid) return;
     float dx = t.pos[0] - a.pos[0], dy = t.pos[1] - a.pos[1];
-    float reach = a.radius + t.radius + (a.creature ? 30.0f : 50.0f * (a.hasWeapon ? a.weapon.reach : 1.0f)) + 15;
+    float reach = a.radius + t.radius + a.meleeReach() + 15;
     if (dx * dx + dy * dy > reach * reach || std::fabs(t.pos[2] - a.pos[2]) > 90) return;  // se apartó a tiempo
     // Sin pared en medio (una ventana o una reja no se atraviesan de un mordisco)
     float mid[3] = {t.pos[0], t.pos[1], t.pos[2] + std::min(40.0f, (t.eye[2] - t.pos[2]) * 0.5f)};
     if (!canSee(a, mid) && !canSee(a, t.eye)) return;
     // Probabilidad de acertar según la habilidad
     if (rnd() > std::clamp(0.55f + a.combatSkill / 250.0f, 0.4f, 0.95f)) return;
-    float dmg = a.creature || !a.hasWeapon || !a.weapon.melee() ? float(a.unarmedDamage) : float(a.weapon.damage);
+    float dmg = !a.hasWeapon || !a.weapon.melee() ? float(a.unarmedDamage) : float(a.weapon.damage);
     dmg *= 0.8f + rnd() * 0.4f;
-    const bool armed = !a.creature && a.hasWeapon && a.weapon.melee();
+    const bool armed = a.hasWeapon && a.weapon.melee();
     float limb = 1;
     if (target == kVisitor) return hitVisitor(a.ref, armed ? a.weapon.formId : 0, dmg, true);
     if (actors) dmg = strike(a.ref, target, armed ? a.weapon.formId : 0, true, dmg, armed ? float(a.weapon.critDamage) : 0,
@@ -2124,8 +2181,8 @@ bool CombatWorld::stayOut(const float from[3], float to[3]) const {
 void CombatWorld::shoot(Combatant& a, const WeaponStats& w, uint32_t target, const float aimAt[3]) {
     // Boca del cañón: delante del arma que lleva en la mano (si se ha pintado), si no a la altura del pecho
     float fwd[2] = {std::sin(a.yaw), std::cos(a.yaw)};
-    float muzzle[3] = {a.pos[0] + fwd[0] * (a.radius + 8), a.pos[1] + fwd[1] * (a.radius + 8), a.pos[2] + a.height * 0.72f};
-    const float chest[3] = {a.pos[0], a.pos[1], a.pos[2] + a.height * 0.72f};
+    float muzzle[3] = {a.pos[0] + fwd[0] * (a.radius + 8), a.pos[1] + fwd[1] * (a.radius + 8), a.pos[2] + a.chestUp()};
+    const float chest[3] = {a.pos[0], a.pos[1], a.pos[2] + a.chestUp()};
     float hand[3] = {a.weaponM[12], a.weaponM[13], a.weaponM[14]};
     const bool stuck = a.weaponShown && stayOut(chest, hand);  // la mano ya está al otro lado
     if (stuck) std::memcpy(muzzle, hand, sizeof(muzzle));
@@ -2144,7 +2201,8 @@ void CombatWorld::shoot(Combatant& a, const WeaponStats& w, uint32_t target, con
     float dist = len3(d);
     for (float& v : d) v /= std::max(dist, 1e-3f);
     sound(w.soundShoot3D, muzzle);
-    muzzleFlash(w, muzzle, gun ? barrel : d, gun ? a.ref : 0);
+    std::memcpy(a.shotDir, d, sizeof(d));
+    muzzleFlash(w, muzzle, gun && !w.embedded() ? barrel : d, gun ? a.ref : 0);
     // Lo que cae por el camino (Fat Man) se apunta más alto, para que llegue
     if (float vel[3]; !w.projectile.hitscan && w.projectile.explosionId && w.projectile.gravity > 0.01f && throwArc(muzzle, aimAt, w, vel)) {
         const float v = std::max(1e-3f, len3(vel));
@@ -2313,14 +2371,14 @@ void CombatWorld::tick(float dt) {
         // Inclinación hacia el blanco (personas con arma de fuego en combate)
         {
             float want = 0;
-            if (!a.creature && a.hasWeapon && !a.weapon.melee() && a.weaponOut && a.state != Combatant::kDead &&
+            if (a.hasWeapon && !a.weapon.melee() && a.weaponOut && a.state != Combatant::kDead &&
                 a.state != Combatant::kDown && fighting_.count(a.ref)) {
                 uint32_t aimTarget = fighting_[a.ref];
                 if (aimTarget == kHookPlayerRef && visitor_.valid && a.sightOf == kVisitor) aimTarget = kVisitor;
                 const Target t = targetOf(aimTarget);
                 if (t.valid) {
                     float dx = t.pos[0] - a.pos[0], dy = t.pos[1] - a.pos[1];
-                    float dz = t.pos[2] + (t.eye[2] - t.pos[2]) * 0.7f - (a.pos[2] + a.height * 0.72f);
+                    float dz = t.pos[2] + (t.eye[2] - t.pos[2]) * 0.7f - (a.pos[2] + a.chestUp());
                     want = std::clamp(std::atan2(dz, std::max(30.0f, std::sqrt(dx * dx + dy * dy))), -0.8f, 0.8f);
                 }
             }

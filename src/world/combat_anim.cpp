@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "world/actor.h"
+#include "world/weapon.h"
 
 namespace f3 {
 
@@ -176,11 +177,26 @@ bool weaponTrack(const KfAnim& a, float t, NifXform& local) {
     return true;
 }
 
+namespace {
+// Las de andar y correr que traen casi todas las criaturas
+constexpr const char* kForward[] = {"locomotion\\mtforward.kf", "mtforward.kf", "locomotion\\mtfastforward.kf", "mtfastforward.kf"};
+// Los finales de los golpes: h2hattackright_chop.kf
+constexpr const char* kSwings[] = {"", "_a", "_b", "_chop", "_slash", "_stab", "_uppercut", "_poke", "_cross", "_backhand", "_jab", "_slice", "_bashing"};
+
+// Un juego que se cargó sin saber el reposo de la escena (para mirar si hay animaciones): el primero que lo traiga lo pone
+std::shared_ptr<const CombatAnimSet> withIdle(std::shared_ptr<const CombatAnimSet>& s, const std::shared_ptr<const KfAnim>& idle) {
+    if (s->idle || !idle) return s;
+    auto n = std::make_shared<CombatAnimSet>(*s);
+    n->idle = idle;
+    return s = n;
+}
+}  // namespace
+
 std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureSet(const std::string& folder,
                                                                     std::shared_ptr<const KfAnim> idle) {
     std::string key = "c:" + folder;
     auto it = sets_.find(key);
-    if (it != sets_.end()) return it->second;
+    if (it != sets_.end()) return withIdle(it->second, idle);
     auto s = std::make_shared<CombatAnimSet>();
     s->creature = true;
     s->idle = idle;
@@ -191,23 +207,36 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureSet(const std::s
         for (const std::string& n : names) v.push_back("locomotion\\" + n), v.push_back(n);
         return first(*this, *s, folder, v);
     };
-    s->walk = moving({"mtforward.kf", "mtfastforward.kf"});
-    s->run = moving({"mtfastforward.kf", "mtforward.kf"});
+    // Las de los DLC no siempre se llaman mt*: el alienígena, los robots de Zeta y un paleto de Point Lookout se deslizaban. Esos
+    // otros nombres, solo en las carpetas que no traen ninguno de los de siempre
+    const bool usual = std::any_of(std::begin(kForward), std::end(kForward), [&](const char* n) { return load(folder + n) != nullptr; });
+    const auto movingOr = [&](std::vector<std::string> names, const std::vector<std::string>& others) {
+        if (!usual) names.insert(names.end(), others.begin(), others.end());
+        return moving(names);
+    };
+    s->walk = movingOr({"mtforward.kf", "mtfastforward.kf"}, {"forwardwalk.kf", "forward.kf", "fastforward.kf"});
+    s->run = movingOr({"mtfastforward.kf", "mtforward.kf"}, {"fastforward.kf", "forwardwalk.kf", "forward.kf"});
     // Ataques de las criaturas: los de cuerpo a cuerpo (cada carpeta tiene los suyos)
     all(*this, *s, folder,
         {"h2hattackleft.kf", "h2hattackright.kf", "h2hattackleft_a.kf", "h2hattackright_a.kf", "h2hattackforward.kf",
          "h2hattackforwardpower.kf", "1hmattackleft.kf", "1hmattackright.kf"},
         s->attacks);
+    // Y las que solo los tienen con otro final (el rey de los mirelurks, el Protectron y ese paleto, sin arma), esos
+    const bool hadAttacks = !s->attacks.empty();
+    for (const char* side : {"right", "left"})
+        for (const char* how : kSwings)
+            if (const std::string name = std::string("h2hattack") + side + how + ".kf"; !hadAttacks)
+                if (auto a = load(folder + name)) s->attacks.push_back(a), s->loaded.push_back(folder + name);
     s->hit = first(*this, *s, folder, {"idleanims\\mt_hittorso.kf", "mt_hit.kf"});
     all(*this, *s, folder, {"death.kf", "idleanims\\death.kf", "idleanims\\specialidle_death.kf"}, s->deaths);
     s->deathReverse.assign(s->deaths.size(), false);
     s->equip = first(*this, *s, folder, {"h2hequip.kf"});
     s->unequip = first(*this, *s, folder, {"h2hunequip.kf"});
-    s->turnLeft = moving({"mtturnleft.kf"});
-    s->turnRight = moving({"mtturnright.kf"});
-    s->left = moving({"mtfastleft.kf", "mtleft.kf"});
-    s->right = moving({"mtfastright.kf", "mtright.kf"});
-    s->back = moving({"mtfastbackward.kf", "mtbackward.kf"});
+    s->turnLeft = movingOr({"mtturnleft.kf"}, {"turnleft.kf"});
+    s->turnRight = movingOr({"mtturnright.kf"}, {"turnright.kf"});
+    s->left = movingOr({"mtfastleft.kf", "mtleft.kf"}, {"h2hleft.kf"});
+    s->right = movingOr({"mtfastright.kf", "mtright.kf"}, {"h2hright.kf"});
+    s->back = movingOr({"mtfastbackward.kf", "mtbackward.kf"}, {"backward.kf"});
     if (s->deaths.empty()) s->getUp = first(*this, *s, folder, {"idleanims\\specialidle_getup.kf", "specialidle_getup.kf"});
     if (!s->walk) s->walk = s->run;
     if (!s->run) s->run = s->walk;
@@ -219,11 +248,90 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureSet(const std::s
     return s;
 }
 
+std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureArmed(const std::string& folder, std::shared_ptr<const KfAnim> idle,
+                                                                      const WeaponStats* weapon, const std::vector<std::string>& special) {
+    const std::string p = weapon ? weaponAnimPrefix(int(weapon->anim)) : "h2h";
+    std::string key = "a:" + folder + p + (weapon ? std::to_string(weapon->attackAnim) + (weapon->embedded() ? "e" : "") : "");
+    for (const std::string& f : special) key += "|" + f;
+    auto it = sets_.find(key);
+    if (it != sets_.end()) return withIdle(it->second, idle);
+    // Lo de moverse, caer y morir es lo mismo; cambia lo que hace con el arma
+    auto s = std::make_shared<CombatAnimSet>(*creatureSet(folder, idle));
+    s->attacks.clear();
+    s->equip = s->unequip = nullptr;
+    const auto find = [&](const std::string& suffix) -> std::shared_ptr<const KfAnim> {
+        const std::string name = p + suffix + ".kf", extra = "specialanims\\" + name;
+        const bool asked = std::find(special.begin(), special.end(), name) != special.end();
+        for (const std::string& n : {asked ? extra : name, name, p + "_" + suffix + ".kf", extra})
+            if (auto a = load(folder + n)) {
+                s->loaded.push_back(folder + n);
+                return a;
+            }
+        return nullptr;
+    };
+    if (auto a = find("aim")) s->aim = a, s->layered = weapon != nullptr;
+    // El alienígena anda de otra manera con la porra
+    if (weapon) {
+        const auto w = load(folder + "locomotion\\" + p + "forwardwalk.kf"), r = load(folder + "locomotion\\" + p + "fastforward.kf");
+        if (w && r) {
+            s->walk = s->walkRest = w, s->run = s->runRest = r;
+            s->walkSpeed = s->walkRestSpeed = rootSpeed(*w), s->runSpeed = s->runRestSpeed = rootSpeed(*r);
+            s->loaded.push_back(folder + "locomotion\\" + p + "forwardwalk.kf"), s->loaded.push_back(folder + "locomotion\\" + p + "fastforward.kf");
+        }
+    }
+    if (!weapon || weapon->melee()) {
+        // Un golpe o el otro, siempre con lo que lleva en la mano. Los de avanzar pegando (*power) no: la animación se lleva al
+        // cuerpo dos metros hacia delante, y aquí quien lo mueve es el combate, así que se quedaba dando zancadas en el sitio
+        for (const char* side : {"attackright", "attackleft"})
+            for (const char* how : kSwings)
+                if (auto a = find(std::string(side) + how)) {
+                    s->attacks.push_back(a);
+                    if (const float t = markTime(*a, "hit"); t > 0) s->hitTimes[a.get()] = t;
+                }
+    } else if (weapon->thrown()) {
+        if (auto a = find("attackthrow")) s->attacks.push_back(a), s->releaseTime = std::max(0.0f, markTime(*a, "release"));
+    } else {
+        // La que dice el arma; si su carpeta no la trae, la que haya
+        static const std::pair<int, const char*> kCoded[] = {{26, "attackleft"}, {32, "attackright"}, {38, "attack3"}, {44, "attack4"}, {50, "attack5"},
+                                                             {56, "attack6"}, {62, "attack7"}, {68, "attackloop"}, {74, "attackspin"}, {80, "attackspin2"}};
+        std::vector<const char*> names;
+        for (const auto& [code, n] : kCoded)
+            if (code == weapon->attackAnim) names.push_back(n);
+        for (const char* n : {"attackright", "attackleft", "attack3", "attack4", "attack5", "attack6", "attackloop", "attackspin", "attack"}) names.push_back(n);
+        for (const char* n : names)
+            if (auto a = find(n)) {
+                s->attacks.push_back(a);
+                s->attackFrom = std::max(0.0f, markTime(*a, "fire"));
+                break;
+            }
+    }
+    if (weapon) {
+        if (s->attacks.empty()) s->missing.push_back(folder + p + "attack*.kf");
+        s->equip = find("equip"), s->unequip = find("unequip");
+        for (char c = 'a'; c <= 'k'; ++c) s->reloads.push_back(find(std::string("reload") + c));
+        while (!s->reloads.empty() && !s->reloads.back()) s->reloads.pop_back();
+        if (!weapon->embedded()) {
+            readHold(s->equip.get(), s->grip);
+            readHold(find("holster").get(), s->holster);
+            // Las pesadas no se cuelgan. Las del supermutante guardan un sitio de la espalda, pero dicen que cuelga de la mano: se
+            // quedaba en el aire, a medio metro
+            if (!s->holster.bone.empty() && s->holster.bone == s->grip.bone) s->holster = s->grip, s->keepsInHand = true;
+        }
+        if (s->equip) s->attachTime = std::max(0.0f, markTime(*s->equip, "attach"));
+        if (s->unequip) {
+            s->detachTime = markTime(*s->unequip, "detach");
+            if (s->detachTime < 0) s->detachTime = s->unequip->duration;
+        }
+    }
+    sets_[key] = s;
+    return s;
+}
+
 std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::humanSet(int weaponAnim, std::shared_ptr<const KfAnim> idle, bool servo) {
     std::string p = weaponAnimPrefix(weaponAnim);
     std::string key = (servo ? "h:pa" : "h:") + p;
     auto it = sets_.find(key);
-    if (it != sets_.end()) return it->second;
+    if (it != sets_.end()) return withIdle(it->second, idle);
     auto s = std::make_shared<CombatAnimSet>();
     s->idle = idle;
     const std::string dir = "meshes\\characters\\_male\\";
@@ -323,11 +431,13 @@ void CombatAnimState::play(std::shared_ptr<const KfAnim> a, int clipId, bool loo
     // Muerte o levantarse: el cuerpo entero, sin capa de abajo
     if (clipId == kClipDeath || clipId == kClipGetUp) {
         base.reset();
-        baseW = baseTarget = 0;
+        over.reset();
+        baseW = baseTarget = overW = overTarget = 0;
     }
     prev = cur;
     prevT = sampleTime();
     prevReverse_ = reverse;
+    prevHold_ = steady && !loop;
     reverse = false;
     cur = a;
     clip = clipId;
@@ -359,6 +469,13 @@ void CombatAnimState::setBase(std::shared_ptr<const KfAnim> a, float rateIt) {
     baseTarget = 1;
 }
 
+void CombatAnimState::setOver(std::shared_ptr<const KfAnim> a) {
+    overTarget = a ? 1.0f : 0.0f;
+    if (!a || a == over) return;
+    over = a;
+    overT = 0;
+}
+
 void CombatAnimState::advance(float dt) {
     t += dt * rate;
     if (cur && cur->duration > 0) {
@@ -367,7 +484,7 @@ void CombatAnimState::advance(float dt) {
     }
     if (prev && prev->duration > 0) {
         prevT += prevReverse_ ? -dt : dt;
-        prevT = std::clamp(std::fmod(prevT + prev->duration, prev->duration), 0.0f, prev->duration);
+        prevT = prevHold_ ? std::clamp(prevT, 0.0f, prev->duration) : std::clamp(std::fmod(prevT + prev->duration, prev->duration), 0.0f, prev->duration);
     }
     blend = std::min(1.0f, blend + dt * blendSpeed_);
     if (blend >= 1) prev.reset();
@@ -376,6 +493,12 @@ void CombatAnimState::advance(float dt) {
         const float step = dt * 6.0f;  // ~0.17 s en entrar o salir
         baseW = baseW < baseTarget ? std::min(baseTarget, baseW + step) : std::max(baseTarget, baseW - step);
         if (baseW <= 0 && baseTarget <= 0) base.reset();
+    }
+    if (over) {
+        if (over->duration > 0) overT = std::fmod(overT + dt, over->duration);
+        const float step = dt * 6.0f;
+        overW = overW < overTarget ? std::min(overTarget, overW + step) : std::max(overTarget, overW - step);
+        if (overW <= 0 && overTarget <= 0) over.reset();
     }
     if (flip >= 0 && flip < 1) flip = std::min(1.0f, flip + dt * 2.5f);
 }
@@ -496,6 +619,7 @@ void combatPose(const ActorRig& rig, CombatAnimState& st, std::vector<NifXform>&
     else if (rig.anim) layers.push_back({rig.anim.get(), 0.0f, 1.0f});
     if (mixing) layers.push_back({st.prev.get(), st.prevT, 1 - st.blend});
     if (st.base && st.baseW > 0) layers.push_back({st.base.get(), st.baseT, st.baseW});
+    if (st.over && st.overW > 0) layers.push_back({st.over.get(), st.overT, st.overW});
     layeredKeys(layers, pose);
     PoseFix fix = rig.fix;
     poseSkeleton(*rig.skeleton, pose, world, &fix);

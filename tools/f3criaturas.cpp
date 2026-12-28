@@ -13,6 +13,11 @@
 //       Las piezas rígidas (ojos, sobre todo) de cada criatura distinta: de qué nodo cuelgan, con qué giro, y si quedan pegadas a
 //       la piel de al lado (distancia, y si miran hacia el mismo sitio). Con filtro, su cabeza de cerca desde cinco ángulos:
 //       <salida>_<EDID>.png.
+//   f3info criaturas <Data> --armadas [filtro]
+//       Las criaturas que llevan armas (con los DLC): carpeta, cada arma con su tipo de animación, si va incrustada y en qué
+//       nodo, si tienen munición, y las animaciones que carga creatureSet para la que les toca.
+//   f3info criaturas <Data> --pistas <carpeta> <kf>...
+//       Prioridad de cada hueso en esas animaciones, cuánto se desplaza la raíz y sus marcas; y los nodos de arma del esqueleto.
 //   f3info criaturas <Data> --ejes
 //       En qué orden se componen los giros por ejes de los .kf, comparado con el reposo del esqueleto. Con --todo, cada fichero.
 #include <algorithm>
@@ -34,6 +39,8 @@
 #include "world/actor.h"
 #include "world/combat_anim.h"
 #include "world/fx.h"
+#include "world/inventory.h"
+#include "world/weapon.h"
 
 using namespace f3;
 
@@ -466,9 +473,107 @@ struct Sheet {
     }
 };
 
+static int armed(const std::string& dir, const std::string& filter) {
+    EsmFile esm;
+    GameData gd;
+    std::string err;
+    if (!loadGame(esm, dir, &err) || !openGameData(esm, dir, gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    ItemDb items(esm);
+    std::map<std::string, std::vector<std::string>> groups;
+    // En qué interiores hay cada una
+    std::map<uint32_t, std::set<std::string>> rooms;
+    for (const Record& r : esm.records())
+        if (r.type == fourcc("CELL"))
+            if (const std::string id = esm.editorId(r); !id.empty())
+                for (const Record* c : esm.cellChildren(r)) {
+                    if (c->type != fourcc("ACRE")) continue;
+                    std::vector<SubRecord> subs;
+                    std::vector<uint8_t> scratch;
+                    if (esm.subRecords(*c, subs, scratch))
+                        for (const SubRecord& s : subs)
+                            if (s.type == fourcc("NAME") && s.size >= 4) rooms[s.data[0] | s.data[1] << 8 | s.data[2] << 16 | uint32_t(s.data[3]) << 24].insert(id);
+                }
+    for (const Record& r : esm.records()) {
+        if (r.type != fourcc("CREA")) continue;
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        std::string own, kffz, znam;
+        uint32_t flags = 0;
+        if (!esm.subRecords(r, subs, scratch)) continue;
+        for (const SubRecord& s : subs) {
+            const auto text = [&] { return std::string(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size)); };
+            if (s.type == fourcc("MODL")) own = text();
+            if (s.type == fourcc("ACBS") && s.size >= 4) flags = s.data[0] | s.data[1] << 8 | s.data[2] << 16 | uint32_t(s.data[3]) << 24;
+            if (s.type == fourcc("KFFZ")) for (uint32_t i = 0; i < s.size; ++i) kffz += s.data[i] ? char(s.data[i]) : ' ';
+            if (s.type == fourcc("ZNAM") && s.size >= 4) if (const Record* z = esm.byFormId(s.data[0] | s.data[1] << 8 | s.data[2] << 16 | uint32_t(s.data[3]) << 24)) znam = esm.editorId(*z);
+        }
+        std::string line = own + " |";
+        bool any = false;
+        const auto carried = items.contents(r.formId, 10);
+        for (const auto& [form, n] : carried) {
+            WeaponStats w;
+            const Record* it = esm.byFormId(form);
+            if (!it || it->type != fourcc("WEAP") || !readWeapon(esm, form, w)) continue;
+            any = true;
+            bool ammo = !w.usesAmmo();
+            const auto list = items.formList(w.ammo);
+            for (const auto& c : carried) ammo = ammo || c.first == w.ammo || std::find(list.begin(), list.end(), c.first) != list.end();
+            char b[320];
+            std::snprintf(b, sizeof b, " %s{%s%u f1=%02x f2=%x nodo=%s daño=%d carg=%d alc=%.0f %s%s}", w.edid.c_str(), weaponAnimPrefix(int(w.anim)), w.anim, w.flags1, w.flags2, w.node.c_str(), w.damage,
+                          w.clipSize, w.maxRange, w.model.c_str(), ammo ? "" : " SIN MUNICIÓN");
+            line += b;
+        }
+        if (!any) continue;
+        const std::string id = esm.editorId(r);
+        if (!filter.empty() && line.find(filter) == std::string::npos && id.find(filter) == std::string::npos) continue;
+        groups[line + " | kf: " + kffz + "| estilo " + znam + (flags & 0x800000 ? " INMÓVIL" : "")].push_back(id);
+        if (const auto at = rooms.find(r.formId); at != rooms.end()) {
+            groups[line + " | kf: " + kffz + "| estilo " + znam + (flags & 0x800000 ? " INMÓVIL" : "")].back() += " (" + *at->second.begin() + (at->second.size() > 1 ? "," + *at->second.rbegin() : "") + ")";
+        }
+    }
+    for (const auto& [k, v] : groups) {
+        std::printf("%zu x %s\n    ", v.size(), k.c_str());
+        for (size_t i = 0; i < v.size() && i < 6; ++i) std::printf("%s ", v[i].c_str());
+        std::printf("\n");
+    }
+    return 0;
+}
+
+static int tracks(const std::string& dir, const std::string& folder, char** names, int n) {
+    EsmFile esm;
+    GameData gd;
+    std::string err;
+    if (!loadGame(esm, dir, &err) || !openGameData(esm, dir, gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    std::vector<uint8_t> b;
+    NifModel sk;
+    if (gd.read(folder + "skeleton.nif", b) && loadNif(b.data(), b.size(), sk, nullptr))
+        for (const NifNode& x : sk.nodes)
+            if (x.name.find("Weapon") != std::string::npos || x.name.find("Projectile") != std::string::npos || x.name.find("Spine") != std::string::npos)
+                std::printf("nodo %s (de %s)\n", x.name.c_str(), x.parent >= 0 ? sk.nodes[size_t(x.parent)].name.c_str() : "-");
+    CombatAnimLibrary lib(gd);
+    for (int i = 0; i < n; ++i) {
+        const auto a = lib.load(folder + names[i]);
+        if (!a) { std::printf("%s: no está\n", names[i]); continue; }
+        std::map<std::string, KfKey> k0, k1;
+        a->sample(0, k0), a->sample(a->duration, k1);
+        std::printf("%s %.2f s\n   ", names[i], a->duration);
+        for (const auto& [node, k] : k0) std::printf(" %s:%d", node.c_str(), k.prio);
+        std::printf("\n");
+        for (const char* root : {"bip01", "bip01 nonaccum"})
+            if (k0.count(root) && k0[root].hasT)
+                std::printf("    %s (%.0f %.0f %.0f) -> (%.0f %.0f %.0f)\n", root, k0[root].t[0], k0[root].t[1], k0[root].t[2], k1[root].t[0], k1[root].t[1], k1[root].t[2]);
+        for (const float at : {0.0f, a->duration})
+            if (NifXform x; weaponTrack(*a, at, x)) std::printf("    el arma a los %.2f s: (%.1f %.1f %.1f)\n", at, x.t[0], x.t[1], x.t[2]);
+        for (const auto& [t, m] : a->textKeys) std::printf("    %.2f %s\n", t, m.c_str());
+    }
+    return 0;
+}
+
 int creatureCommand(const std::string& cmd, int argc, char** argv) {
     if (cmd != "criaturas") return -1;
     const std::string dir = argv[2];
+    if (argc > 5 && std::string(argv[3]) == "--pistas") return tracks(dir, argv[4], argv + 5, argc - 5);
+    if (argc > 3 && std::string(argv[3]) == "--armadas") return armed(dir, argc > 4 ? argv[4] : "");
     if (argc > 3 && std::string(argv[3]) == "--ejes") return axisOrder(dir, argc > 4 && std::string(argv[4]) == "--todo");
     std::string filter, sheetPath;
     std::vector<std::string> human;

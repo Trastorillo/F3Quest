@@ -98,6 +98,11 @@ void CombatWorld::wantBodyFx(const Combatant& c) {
 
 bool CombatWorld::gunMuzzle(const Combatant& a, float pos[3], float dir[3]) {
     if (!a.weaponShown || !a.hasWeapon) return false;
+    if (a.weapon.embedded()) {  // el nodo de su cuerpo; el eje del nodo no siempre es el del cañón
+        std::memcpy(pos, &a.weaponM[12], sizeof(float) * 3);
+        std::memcpy(dir, a.shotDir, sizeof(float) * 3);
+        return true;
+    }
     GunPoints& g = gunPoints_[a.weapon.model];
     if (!g.known) {
         g.known = true;

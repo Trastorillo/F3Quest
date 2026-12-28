@@ -489,6 +489,9 @@ void CombatWorld::applyActors(const f3net::Actors& frame) {
         if (s.weapon && s.weapon != a.remoteWeapon) {
             a.remoteWeapon = s.weapon;
             if (!a.hasWeapon || a.weapon.formId != s.weapon) setActorWeapon(a.ref, s.weapon);
+        } else if (!s.weapon && a.wielder && a.hasWeapon) {  // allí pelea con las manos vacías
+            a.remoteWeapon = 0;
+            setActorWeapon(a.ref, 0);
         }
         const float dist = dist3(a.pos, s.pos);
         if ((dist > 25 || s.action > A::Rest) && events) events->friendStands(a.ref);

@@ -16,7 +16,7 @@ namespace {
 constexpr float kSuppress = 2;  // segundos
 constexpr float kBlocked = 0.7f;
 
-bool usesMelee(const Combatant& a) { return a.creature || !a.hasWeapon || a.weapon.melee(); }
+bool usesMelee(const Combatant& a) { return !a.hasWeapon || a.weapon.melee(); }
 
 // Las que no se cortan para correr o quedarse quieto (se acaban antes)
 bool busyClip(const Combatant& a) {
@@ -256,7 +256,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
     }
     // Saca el arma antes de nada (mirando al objetivo)
     if (w.drawWeapon(a)) {
-        if (!a.creature && usesMelee(a) && a.state != Combatant::kFlee) closeIn();
+        if (usesMelee(a) && a.state != Combatant::kFlee) closeIn();
         else w.faceTowards(a, t.pos, dt);
         return;
     }
@@ -283,6 +283,11 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         if (lv == CombatWorld::kSeen && (a.searching || a.searches)) a.searching = false, a.searches = 0, a.goalTime = 0;
         if (lv == CombatWorld::kLost && !suppress) {
             a.state = Combatant::kChase;
+            if (a.immobile) {  // no puede ir: mira hacia donde estaba
+                w.faceTowards(a, last, dt);
+                locomotion(w, a, dt);
+                return;
+            }
             const float* to = a.searching ? a.goal : last;
             const bool there = std::hypot(to[0] - a.pos[0], to[1] - a.pos[1]) < 60;
             a.goalTime -= dt;
@@ -307,7 +312,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
     float gap = dist - a.radius - t.radius;
 
     // Huir, o volver, según lo que valen los dos bandos (combat_group.cpp)
-    if (w.wantsToFlee(a, tref == CombatWorld::kVisitor ? kHookPlayerRef : tref) != (a.state == Combatant::kFlee) && a.state != Combatant::kMelee) {
+    if (!a.immobile && w.wantsToFlee(a, tref == CombatWorld::kVisitor ? kHookPlayerRef : tref) != (a.state == Combatant::kFlee) && a.state != Combatant::kMelee) {
         const bool flee = a.state != Combatant::kFlee;
         a.state = flee ? Combatant::kFlee : Combatant::kChase;
         a.stateTime = a.fleeWait = 0;
@@ -353,8 +358,10 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         }
         case Combatant::kMelee: {
             w.faceTowards(a, t.pos, dt);
-            float p = a.anim.progress();
-            if (!a.attackHitDone && p >= 0.45f) {
+            bool lands = a.anim.progress() >= 0.45f;
+            if (a.anims)
+                if (const auto it = a.anims->hitTimes.find(a.anim.cur.get()); it != a.anims->hitTimes.end()) lands = a.anim.t >= it->second;
+            if (!a.attackHitDone && lands) {
                 a.attackHitDone = true;
                 w.meleeStrike(a, tref);
             }
@@ -383,8 +390,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         }
         default: {
             if (usesMelee(a)) {
-                float reach = (a.creature ? 30.0f : 50.0f * (a.hasWeapon ? a.weapon.reach : 1.0f));
-                if (gap > reach || !w.seesTarget(a, t, dt)) {
+                if (gap > a.meleeReach() || !w.seesTarget(a, t, dt)) {
                     a.state = Combatant::kChase;
                     if (!runTo(w, a, t.pos, w.runSpeed(a), dt)) w.faceTowards(a, t.pos, dt);
                 } else {
@@ -409,7 +415,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
                 }
             } else {
                 // Arma de fuego
-                float maxR = a.weapon.maxRange > 100 ? std::min(a.weapon.maxRange, 1800.0f) : 1200.0f;
+                float maxR = a.weapon.maxRange > 100 ? a.immobile ? a.weapon.maxRange : std::min(a.weapon.maxRange, 1800.0f) : 1200.0f;
                 const bool see = dist <= maxR && w.seesTarget(a, t, dt);  // si no llega, va a acercarse igual
                 const bool blind = !see && suppress;
                 const float* mark = blind ? a.seenAt : t.pos;
@@ -417,8 +423,8 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
                 const bool safe = !see || w.launchSafe(a, t.pos, tref);
                 if ((!see && !blind) || dist > maxR) {
                     a.state = Combatant::kChase;
-                    runTo(w, a, t.pos, w.runSpeed(a), dt);
-                } else if (dist < 120 || (!safe && dist < 1200)) {
+                    if (!runTo(w, a, t.pos, w.runSpeed(a), dt) && a.immobile) w.faceTowards(a, t.pos, dt);
+                } else if (!a.immobile && (dist < 120 || (!safe && dist < 1200))) {
                     w.moveActor(a, -dx, -dy, w.runSpeed(a) * 0.5f, dt);  // demasiado cerca: un paso atrás
                     w.faceTowards(a, t.pos, dt);
                 } else {
@@ -456,6 +462,8 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
                         } else {
                             a.attackCd = std::max(0.35f, a.weapon.shotInterval() * 2.5f);
                         }
+                        // Tiro a tiro, las criaturas no disparan otra vez hasta acabar la animación (la torreta y la ametralladora, sí)
+                        if (a.creature && !a.weapon.automatic() && a.anim.cur) a.attackCd = std::max(a.attackCd, (a.anim.cur->duration - a.anim.t) / std::max(0.1f, a.anim.rate));
                     } else if (a.strafeTime > 0) {
                         a.strafeTime -= dt;
                         // A la derecha de donde mira: (cos yaw, -sin yaw)
@@ -466,7 +474,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
                     if (a.fireTime < 0) a.fireTime = between(w, a.fireFor);
                     if ((a.fireTime -= dt) <= 0) {
                         a.fireTime = -1;
-                        if (w.rnd() < a.coverChance && w.coverSpot(a, t)) {
+                        if (!a.immobile && w.rnd() < a.coverChance && w.coverSpot(a, t)) {
                             a.state = Combatant::kCover;
                             a.stateTime = 0;
                             a.waitTime = between(w, a.coverWait);
