@@ -112,7 +112,7 @@ struct Combatant {
     float limb[kPartCount] = {100, 100, 100, 100, 100, 100};
     // IA del ESM (AIDT): agresión 0-3, confianza 0-4, asistencia 0-2
     int aggression = 0, confidence = 2, assistance = 0;
-    float aggroRadius = 0;
+    float aggroRadius = 0;           // AIDT, si está activado: a los neutrales y enemigos que entren en él, los ataca
     float speedMult = 1;             // SpeedMult de su ficha (ACBS), 1 = 100
     float armorWeight = 0;           // lo que pesa la ropa que lleva puesta
     int combatSkill = 50;
@@ -531,6 +531,8 @@ public:
     static constexpr uint32_t kVisitor = 0xFFFFFFFEu;
     Target targetOf(uint32_t ref) const;
     bool preferVisitor(const Combatant& a);
+    // Una torreta de agresividad 0 no es pacífica: vigila lo que tiene cerca (RobCo, el Capitolio, las de 768 y 384)
+    static bool guards(const Combatant& a) { return a.immobile && a.aggression == 0 && a.aggroRadius > 0; }
     bool hostileTo(const Combatant& a, uint32_t other) const;  // lo atacaría por sí mismo (o por rencor)
     int reaction(const Combatant& a, uint32_t other) const;    // 0 neutral, 1 enemigo, 2 aliado, 3 amigo
     bool canSee(const Combatant& a, const float eye[3]) const;

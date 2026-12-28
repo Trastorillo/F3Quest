@@ -34,6 +34,7 @@
 //     --vida P       empiezan con ese tanto por ciento de salud           --quieto    el jugador no dispara
 //     --dispara EDID con qué dispara el jugador, un tiro cada medio segundo al más cercano que vea (Weap10mmPistol)
 //     --esconde T    a los T segundos el jugador se mete donde ninguno lo vea
+//     --solos        no se les manda pelear: que lo vean y ataquen ellos
 //     --guarda T     a los T segundos se guarda y se carga la partida, y la pelea sigue
 // Sin --enemigo dice, por anillo de celdas (0: la del jugador), cuántos personajes hay y cuántos han actuado, y lo que
 // cuestan los paquetes, el combate y los efectos (partículas, girando la vista) por fotograma.
@@ -186,7 +187,7 @@ int iaCommand(int argc, char** argv) {
     std::string wreck, photo;
     float blow = 120;
     float life = 100, hideAt = -1, saveAt = -1;
-    bool still = false;
+    bool still = false, alone = false;
     auto pack = [](const std::string& v) {
         const size_t c = v.find(':');
         return std::pair<std::string, int>{v.substr(0, c), c == std::string::npos ? 1 : std::atoi(v.c_str() + c + 1)};
@@ -217,6 +218,7 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--vida" && i + 1 < argc) life = float(std::atof(argv[++i]));
         else if (a == "--dispara" && i + 1 < argc) playerGun = argv[++i];
         else if (a == "--quieto") still = true;
+        else if (a == "--solos") alone = true;
         else if (a == "--esconde" && i + 1 < argc) hideAt = float(std::atof(argv[++i]));
         else if (a == "--guarda" && i + 1 < argc) saveAt = float(std::atof(argv[++i]));
         else if (a == "--rayos") rays = true;
@@ -1037,7 +1039,7 @@ int iaCommand(int argc, char** argv) {
             for (const auto& [sign, name] : kSigns) count[name] += s.find(sign) != std::string::npos;
             if (verbose) std::printf("> %6.2f %s\n", view.t, s.c_str());
         };
-        for (uint32_t ref : foes) combat.startCombat(ref, kHookPlayerRef);
+        if (!alone) for (uint32_t ref : foes) combat.startCombat(ref, kHookPlayerRef);
         if (mate) { float p[3] = {feet[0] + 80, feet[1] - 60, feet[2]}; view.ground(p[0], p[1], feet[2] + 100, feet[2] - 200, p[2]); combat.placeActor(mate, p, 0); std::memcpy(combat.combatant(mate)->pos, p, sizeof p); }
         step();
         for (const auto& [ref, s] : spots) combat.placeActor(ref, s.first.data(), s.second);
