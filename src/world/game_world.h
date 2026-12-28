@@ -1155,6 +1155,8 @@ private:
     MessageBox menu_;
     std::set<std::string> origamiFound_;  // sección ORIG de la partida
     int kitsGiven_ = 0;                   // sección KITS
+    int clueAt_ = 0;                      // la pista por la que va Trastorillo. No se guarda: al cargar, por la primera que falte
+    int nextClue() const;
     float wandererWait_ = 0;              // hasta que vuelva a decir algo
     WandererState wandererState() const;
     WhaleFlight whale_;
