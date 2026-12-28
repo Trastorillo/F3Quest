@@ -409,12 +409,12 @@ void main() {
     vec3 up = skyAt(sat(r.z));
     float rt = max(r.z, 0.0) / (length(r.xy) + 1e-4);
     vec4 b = textureLod(uBank, vec2(atan(r.y, r.x) * 0.15915494, 0.5), 0.0);
-    float over = (1.0 - smoothstep(b.x - 0.05, b.x + 0.05, rt)) * sat((b.y * 1.1 - length(vEye.xy)) / (b.y * 0.2));
+    float over = (1.0 - smoothstep(b.x - 0.08, b.x + 0.08, rt)) * sat((b.y * 1.1 - length(vEye.xy)) / (b.y * 0.2));
     vec3 own = mix(uBankGround, uBankObject, b.z) * (0.7 + 0.3 * sat(rt / max(b.x, 0.01)));
     up = mix(up, mix(own, uFogColor, b.w), over);
     vec3 mirror = mix(uReflection * light, up, uOptics.y);
     // Destellos: las dos capas a la vez hacia el sol
-    float glint = sat(-1.6 * dot(w.xy, uSunPos.xy) / uGlint.w) * sat(-1.6 * dot(w.zw, uSunPos.xy) / uGlint.w);
+    float glint = sat(-2.6 * dot(w.xy, uSunPos.xy) / uGlint.w) * sat(-2.6 * dot(w.zw, uSunPos.xy) / uGlint.w);
     glint = smoothstep(0.10, 0.35, glint) * edge * flat_;
     float sun = pow(max(sat(dot(r, uSunPos)), 1e-4), uOptics.x) * edge;
     vec3 c = body * murk * (1.0 - f) + mirror * f + uSunColor * sun + uGlint.rgb * glint;

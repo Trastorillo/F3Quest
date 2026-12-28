@@ -118,6 +118,7 @@ void Skyline::march(const float eye[3], const SkyState& sky, int count) {
     for (; count > 0; --count, next_ = (next_ + 1) % kDirs) {
         const float a = (float(next_) + 0.5f) * 6.2831853f / kDirs, dx = std::cos(a), dy = std::sin(a);
         Dir best;
+        float far_ = kFar;  // la distancia de verdad, para la niebla
         float level = kNone;  // el agua que refleja en este rumbo: la primera que aparece
         for (float d = 0.5f; ; d += std::max(0.7f, d * 0.025f)) {
             const float x = ex + dx * d, y = ey + dy * d;
@@ -135,9 +136,9 @@ void Skyline::march(const float eye[3], const SkyState& sky, int count) {
             const float high = std::max(land, top_[g]);
             if (high <= level) continue;
             const float dist = d * kLandSpacing, t = (high - 2 * level + eye[2]) / dist;  // desde el ojo reflejado
-            if (t > best.tan) best.tan = t, best.dist = std::min(dist, kFar), best.object = top_[g] > land + 40 ? 1.0f : 0.0f;
+            if (t > best.tan) best.tan = t, far_ = dist, best.dist = high > eye[2] ? kFar : std::min(dist, kFar), best.object = top_[g] > land + 40 ? 1.0f : 0.0f;
         }
-        if (best.tan > -10) best.fog = skyFog(sky, best.dist);
+        if (best.tan > -10) best.fog = skyFog(sky, far_);
         else best.tan = -0.1f, best.dist = kFar;  // nada: por debajo de cualquier reflejo
         dirs_[next_] = best;
     }
