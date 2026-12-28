@@ -11,13 +11,14 @@ struct Megaton : Player {
     using Player::Player;
     std::vector<SpeechLine> said, replies;
     uint32_t conversationWith = 0;
-    int pages = 0;
+    int pages = 0, ports = 0;
     float speak(const SpeechLine& l) override {
         if (l.speaker == kWandererRef || conversationWith == l.speaker) said.push_back(l);
         else if (l.target == kWandererRef) replies.push_back(l);
         return -1;
     }
     void openCoffeePage() override { ++pages; }
+    void openPortsPage() override { ++ports; }
     const MessageBox& menu() { return w->menu(); }
     bool choosing() { return w->menuOpen() && menu().kind == MessageBox::kDialogue; }
     // Hasta el siguiente menú, o hasta que se acabe la charla
@@ -109,7 +110,7 @@ int vagabundoCommand(int argc, char** argv) {
     // La primera vez
     auto s = p.greet();
     check(has(s, "creator of this world") && has(s, "version 2.0.0") && has(s, "26 of them"), "se presenta, con la versión y las figuras");
-    if (!check(p.choosing() && p.menu().title == "TrAsToRiLlo" && p.menu().buttons.size() == 5, "cuatro temas y adiós, ninguno del juego")) {
+    if (!check(p.choosing() && p.menu().title == "TrAsToRiLlo" && p.menu().buttons.size() == 6, "cinco temas y adiós, ninguno del juego")) {
         for (const std::string& b : p.menu().buttons) std::printf("      <%s>\n", b.c_str());
     }
     s = p.choose("About your origami figures...");
@@ -123,6 +124,13 @@ int vagabundoCommand(int argc, char** argv) {
     p.choose("Can I buy you a coffee?");
     p.choose("Sure. Open your page in the web browser.");
     check(p.pages == 1, "que sí: abre la página, una vez");
+    s = p.choose("Have you made any other worlds?");
+    check(has(s, "WakerQuest") && has(s, "Sunshine") && has(s, "Mario Kart GP") && has(s, "github.com/Trastorillo") && !p.ports && p.menu().buttons.size() == 2, "los otros ports: primero pregunta");
+    p.choose("I think you need to lie down.");
+    check(!p.ports, "que no: no abre nada");
+    p.choose("Have you made any other worlds?");
+    p.choose("Show me. Open your GitHub in the web browser.");
+    check(p.ports == 1 && p.pages == 1, "que sí: abre el GitHub, una vez, y no el café");
     p.bye();
 
     // Lo que opinan de él: a Moira, en su tienda

@@ -145,9 +145,18 @@ public class VrActivity extends NativeActivity {
 
     /** Trastorillo, en Megaton: la página del autor, en el navegador de las gafas. */
     public boolean openCoffee() {
+        return openPage("https://ko-fi.com/H1K82BZQ35");
+    }
+
+    /** Trastorillo otra vez: el GitHub del autor, con sus otros ports. */
+    public boolean openPorts() {
+        return openPage("https://github.com/Trastorillo");
+    }
+
+    private boolean openPage(String url) {
         runOnUiThread(() -> {
             try {
-                startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://ko-fi.com/H1K82BZQ35"))
+                startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
             } catch (android.content.ActivityNotFoundException e) {
                 android.util.Log.w("f3quest", "no hay navegador", e);
