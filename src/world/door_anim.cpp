@@ -161,4 +161,9 @@ bool DoorAnimator::moving(int placement) const {
     return it != states_.end() && it->second.running;
 }
 
+bool DoorAnimator::swinging(int placement) const {
+    auto it = states_.find(placement);
+    return it != states_.end() && it->second.running && !it->second.group;
+}
+
 }  // namespace f3

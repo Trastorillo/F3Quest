@@ -200,7 +200,7 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
     computeEnabled(s);
     reading_.pop_back();
     fillBase(s);
-    s.inaccessible = (r->flags & 0x100) != 0 && s.baseType == fourcc("DOOR");
+    s.inaccessible = s.baseType == fourcc("DOOR") && doorToNowhere(*r);
     s.pristine = refHash(s);
     if (s.enableParent) enableChildren_.emplace(s.enableParent, id);
     for (const auto& [parent, link] : activatedBy) activateChildren_.emplace(parent, link);
@@ -1742,6 +1742,13 @@ bool GameWorld::activate(uint32_t id) {
     if (!s || !s->enabled) return false;
     if (visiting_) return visitActivate(id);
     if (s->inaccessible || s->parentOnly) return true;  // no es cosa del jugador: no pasa nada
+    if (s->baseType == fourcc("DOOR") && !s->teleport) {
+        // A medio abrir no se le hace caso: otra pulsación la volvía a cerrar
+        if (view_.doorMoving(id)) return true;
+        // En las escenas de la infancia en que aún no se anda, tampoco: la verja del parque, abierta antes de que papá se
+        // vaya, la cerraba después su guion justo al pedir que se abriera
+        if (inCharGen_ && !controls_) return true;
+    }
     const Because why(*this, "botón A");
     if (hasActivate(id) && !activating_.count(id)) {
         activating_.insert(id);

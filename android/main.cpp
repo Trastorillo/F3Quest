@@ -4893,6 +4893,12 @@ void connectGame(App& app) {
         const bool moves = app.doorAnim.setOpen(app.loaded->scene, app.loaded->collision, pi, open, instant);
         LOGI("partida: %08X %s%s", ref, open ? "abierta" : "cerrada", moves ? "" : " (sin animación)");
     };
+    app.game.onDoorMoving = [&app](uint32_t ref) {
+        if (app.extras.doorMoving(ref)) return true;
+        if (app.exterior.active()) return app.exterior.doorMoving(ref);
+        const int pi = placementOfRef(app, ref);
+        return pi >= 0 && app.doorAnim.swinging(pi);
+    };
     app.game.onPlayerScale = [&app](float scale, bool toddler) {
         app.playerScale = std::clamp(scale, 0.2f, 1.5f);
         app.toddler = toddler;

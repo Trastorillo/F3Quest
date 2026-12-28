@@ -1121,6 +1121,7 @@ public:
         if (vr) vr->doorSet(ref, open);
         std::printf("[%6.2f]   puerta %s %s\n", t, formName(esm_, ref).c_str(), open ? "abierta" : "cerrada");
     }
+    bool doorMoving(uint32_t ref) override { return vr && vr->doorMoving(ref); }
     void playerScale(float scale, bool toddler) override {
         std::printf("[%6.2f]   jugador: escala %.2f%s\n", t, scale, toddler ? ", anda como un bebé" : "");
     }

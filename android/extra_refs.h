@@ -63,6 +63,7 @@ public:
     // Su modelo y dónde está (LooseObjects). false: no la lleva o no se ve
     bool place(uint32_t ref, const f3::NifModel*& model, const float*& m);
     bool openRef(uint32_t ref, bool open, bool instant = false);
+    bool doorMoving(uint32_t ref);
     float playGroup(uint32_t ref, int group, float since);  // duración, < 0 si no la lleva o no tiene esa animación
     void remove(uint32_t ref);                 // la escena de verdad se hace cargo
 

@@ -2485,6 +2485,12 @@ void ExteriorView::toggleDoor(const DoorRef& d, bool instant) {
     it->second.doors.setOpen(c.scene, c.collision, door.placement, door.open, instant);
 }
 
+bool ExteriorView::doorMoving(uint32_t ref) {
+    int pi;
+    const Cell* c = cellOfRef(ref, pi);
+    return c && c->doors.swinging(pi);
+}
+
 void ExteriorView::animate(float dt) {
     const double t0 = nowMs();
     updateSky(dt);

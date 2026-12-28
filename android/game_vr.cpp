@@ -352,6 +352,7 @@ struct GameVr::Impl : public f3::GameView {
     void setOpenState(uint32_t ref, bool open, bool instant) override {
         if (owner->onSetOpenState) owner->onSetOpenState(ref, open, instant);
     }
+    bool doorMoving(uint32_t ref) override { return owner->onDoorMoving && owner->onDoorMoving(ref); }
     void playerScale(float scale, bool toddler) override {
         if (owner->onPlayerScale) owner->onPlayerScale(scale, toddler);
     }

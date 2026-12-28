@@ -97,10 +97,14 @@ struct SpotLight {
     float tint[3] = {0, 0, 0}, noon = 0, peak = 1;   // lo que da la región a mediodía (apagado) y a medianoche
 };
 
+// De adorno: detrás no hay nada. Las marca el indicador 0x100 de su REFR, menos la del pasillo del cuarto del bebé
+// (Vault101d): en los datos ni lleva la marca ni cerradura, y daba al vacío
+inline bool doorToNowhere(const Record& ref) { return (ref.flags & 0x100) != 0 || ref.formId == 0x000BB7B4; }
+
 // Puerta. Con destino (XTEL) lleva a otra celda; sin destino se abre y se cierra en el sitio.
 struct Door {
     bool teleport = false;
-    bool inaccessible = false;   // de adorno (indicador 0x100 de su REFR): no se abre, detrás no hay nada
+    bool inaccessible = false;   // de adorno (doorToNowhere): no se abre
     bool open = false;
     int placement = -1;          // índice en CellScene::placements (-1 si no se pinta)
     float pos[3] = {0, 0, 0};
