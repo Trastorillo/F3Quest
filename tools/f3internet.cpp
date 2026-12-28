@@ -793,7 +793,7 @@ int portDev(const std::string& dir, const std::string& server, const std::string
     a.go(megaton);
     a.cs.addItem(P, caps, 55, true), b.cs.addItem(P, caps, 777, true), b.cs.addItem(P, stimpak, 5, true);
     t.run(0.5);
-    auto button = [](Friend& p) { p.cs.openPauseMenu(), p.cs.closeMenu(); };
+    auto button = [](Friend& p) { p.line(help_text::kLive); };  // se pregunta al dibujar la pausa, no al abrirla
 
     std::puts("Sin Port Dev");
     button(a);
