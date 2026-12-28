@@ -550,6 +550,8 @@ public:
     bool questCompleted(uint32_t quest) override { return rt_.completed(quest); }
     bool isGhost(uint32_t ref) override { return x_.ghosts.count(ref) != 0; }
     // Sin sentido, o con la IA parada por un guion: ni anda ni pelea ni se entera de nada
+    bool radiusApplies(uint32_t actor, uint32_t target) override;
+    void warned(uint32_t ref, uint32_t target, int number) override;
     bool isUnconscious(uint32_t ref) override { return x_.unconscious.count(ref) != 0 || x_.noAi.count(ref) != 0; }
     bool isFrozen(uint32_t ref) override { return x_.noAi.count(ref) != 0; }
     bool gettingUp(uint32_t id) override { const RefState* s = ref(id); return s && s->sittingOn && s->sitStep; }
@@ -661,6 +663,7 @@ private:
         uint32_t target2 = 0;        // PTD2: a qué se dispara (usar un arma)
         uint32_t topic = 0;          // PKDD: tema del paquete de diálogo (0: GREETING al jugador, HELLO a otro)
         uint32_t flags = 0;          // PKDT
+        uint16_t behavior = 0;       // PKDT: qué comportamientos de fondo deja (solo cuenta con el 0x1000 de flags)
         std::vector<Condition> conditions;
         ScriptCode begin, end, change;  // POBA / POEA / POCA
         std::string idleBegin, idleEnd, idleChange;  // INAM detrás de POBA, POEA y POCA: al empezar, acabar y cambiar
@@ -1203,6 +1206,7 @@ private:
     bool inCharGen_ = false;
     bool hookMenu_ = false;
     bool crossed_ = false;
+    int warnLevel_ = -1;         // mientras se elige la frase de un aviso (warned): GetTrespassWarningLevel
     uint32_t conversation_ = 0;  // con quién habla el jugador (menú de temas al acabar cada frase)
     uint32_t greeting_ = 0, hello_ = 0, goodbye_ = 0;
     std::set<uint32_t> knownTopics_;

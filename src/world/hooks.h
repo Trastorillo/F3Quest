@@ -190,6 +190,8 @@ public:
     virtual bool playerSneaking() const { return false; }
     // Qué sabe observer de target (0 no lo ve, 1 lo nota, 2 lo ha perdido, 3 lo ve); -1 si el mundo no lo lleva
     virtual int detectionLevel(uint32_t observer, uint32_t target) { (void)observer; (void)target; return -1; }
+    // El radio de agresión de actor vale ahora contra target: su paquete lo deja y ninguno está en una escena o una charla
+    virtual bool radiusApplies(uint32_t actor, uint32_t target) { (void)actor; (void)target; return true; }
     // Navegación (src/world/navmesh): hacia dónde tiene que andar ahora un personaje que está en from para llegar a
     // to sin atravesar paredes. false: no hay malla o no hay camino (que vaya recto).
     virtual bool navStep(uint32_t actor, const float from[3], const float to[3], float next[3]) {
@@ -209,6 +211,8 @@ public:
     // Bloques OnStartCombat (target) y OnCombatEnd
     virtual void combatStarted(uint32_t ref, uint32_t target) = 0;
     virtual void combatEnded(uint32_t ref) = 0;
+    // Avisa a quien ha entrado en su radio de agresión (number: 1 el primero): su frase, si los datos la traen
+    virtual void warned(uint32_t ref, uint32_t target, int number) { (void)ref; (void)target; (void)number; }
     // El combate ha movido a uno de los suyos (el mundo guarda dónde está; la vista ya lo sabe)
     virtual void actorMoved(uint32_t ref, const float pos[3], float yaw) { (void)ref; (void)pos; (void)yaw; }
     // El jugador coge o suelta algo con la mano (OnGrab / OnRelease del objeto)
@@ -444,6 +448,8 @@ public:
         else held_.erase(actor);
     }
     virtual bool isRestrained(uint32_t actor) { return held_.count(actor) != 0; }
+    // A quién está avisando porque ha entrado en su radio de agresión (0: a nadie). Mientras, no sigue su paquete
+    virtual uint32_t warningAt(uint32_t actor) { (void)actor; return 0; }
     virtual bool lineOfSight(uint32_t a, uint32_t b) { (void)a; (void)b; return true; }
     // GetKnockedState: 0 de pie, 1 en el suelo (inconsciente o despedido), 2 levantándose
     virtual int knockedState(uint32_t ref) { (void)ref; return 0; }

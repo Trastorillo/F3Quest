@@ -2153,6 +2153,29 @@ void GameWorld::combatStarted(uint32_t id, uint32_t target) {
     if (s && s->script) rt_.runObjectScript(id, s->script, kBlockOnStartCombat, target);
 }
 
+// En el PKDT de los paquetes: 0x1000 deja los comportamientos de fondo a los que diga behavior (0x40, el del radio de
+// agresión), y 0x10000000 quita avisos y ataques, los que haga y los que le hagan. Es lo que frena a las cucarachas del
+// Refugio 101 mientras huyen.
+bool GameWorld::radiusApplies(uint32_t actor, uint32_t target) {
+    const auto pack = [&](uint32_t id) { const RefState* s = ref(id); return s && id != QuestRuntime::kPlayerRef ? package(s->current) : nullptr; };
+    const Package *mine = pack(actor), *its = pack(target);
+    if (mine && ((mine->flags & 0x10000000) || ((mine->flags & 0x1000) && !(mine->behavior & 0x40)))) return false;
+    if (its && (its->flags & 0x10000000)) return false;
+    if (inScene(actor) || inScene(target) || (conversation_ && (conversation_ == actor || conversation_ == target))) return false;
+    return target != QuestRuntime::kPlayerRef || !playerInConversation(actor);
+}
+
+// El tema de los guardias del juego (GuardTrespass). Sus frases miran GetTrespassWarningLevel, 0 o 1: aquí, el primer aviso
+// y los demás (estimado). Las criaturas sin voz no tienen ninguna
+void GameWorld::warned(uint32_t id, uint32_t target, int number) {
+    const Record* topic = esm_.byEditorId("GuardTrespass");
+    if (!topic) return;
+    const Because why(*this, "aviso");
+    warnLevel_ = number > 1 ? 1 : 0;
+    say(id, target, topic->formId);
+    warnLevel_ = -1;
+}
+
 void GameWorld::combatEnded(uint32_t id) {
     walkers_.erase(id);
     RefState* s = ref(id);
@@ -2756,6 +2779,7 @@ const GameWorld::Package* GameWorld::package(uint32_t id) {
         if (s.type == fourcc("PKDT") && s.size >= 5) {
             p.type = s.data[4];
             p.flags = rd32(s.data);
+            if (s.size >= 8) p.behavior = uint16_t(s.data[6] | s.data[7] << 8);
         } else if (s.type == fourcc("PLDT") && s.size >= 12 && firstLoc) {
             p.locType = int32_t(rd32(s.data));
             p.locRef = rd32(s.data + 4);
@@ -3419,6 +3443,10 @@ void GameWorld::runPackages(float dt) {
             evaluatePackage(id, true);
             a = ref(id);
             if (seatBusy(*a)) continue;  // para el paquete nuevo, primero se levanta
+        }
+        if (hooks_.combat->warningAt(id)) {  // avisando a quien ha entrado en su radio de agresión: quieto
+            stopWalking(id);
+            continue;
         }
         if (!a->current || a->packageDone) {
             if (const Package* done = a->current ? package(a->current) : nullptr) runIdles(id, *done, dt);

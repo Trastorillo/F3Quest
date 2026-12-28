@@ -390,7 +390,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         CRIME("CreateDetectionEvent"),
         CRIME("SetCellPublicFlag"),
         CRIME("SetCellOwnership"),
-        CRIME("GetTrespassWarningLevel"),
+        {"GetTrespassWarningLevel", FN(k.w.warnLevel_ >= 0 ? k.w.warnLevel_ : k.w.crimeFunction("GetTrespassWarningLevel", k.t, 0, 0, 0, 0))},
         CRIME("IsTrespassing"),
         CRIME("GetMinorCrimeCount"),
         CRIME("GetMajorCrimeCount"),

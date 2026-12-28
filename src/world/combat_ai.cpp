@@ -91,6 +91,65 @@ uint32_t lookForEnemy(CombatWorld& w, Combatant& a, float range) {
     return best;
 }
 
+// Radio de agresión (AIDT) de los que no buscan pelea. Como el original: cuando nota dentro a un neutral o enemigo, deja lo
+// que hacía, saca el arma, se vuelve hacia él y le avisa; si llega a la mitad del radio lo ataca en el acto, y si sigue
+// dentro repite el aviso cada fWarningTimer (5 s) hasta 1 + iGuardWarnings (3) y al plazo siguiente, a los 15 s, lo ataca.
+// Para notarlo tiene que detectarlo; ya avisado, solo cuenta la distancia. Si sale, vuelve a lo suyo y se olvida.
+// true: está avisando (o acaba de atacar).
+bool warnThink(CombatWorld& w, Combatant& a, float dt) {
+    const auto g = [&](const char* n, double d) { return float(w.query ? w.query->gameSetting(n, d) : d); };
+    const auto asRef = [](uint32_t ref) { return ref == CombatWorld::kVisitor ? kHookPlayerRef : ref; };
+    const auto inside = [&](uint32_t ref, float radius, float* d2 = nullptr) {
+        const CombatWorld::Target t = w.targetOf(ref);
+        if (!t.valid) return false;
+        const float dx = t.pos[0] - a.pos[0], dy = t.pos[1] - a.pos[1], dz = t.pos[2] - a.pos[2], d = dx * dx + dy * dy + dz * dz;
+        if (d2) *d2 = d;
+        if (d >= radius * radius || !w.wary(a, asRef(ref)) || (w.query && w.query->isUnconscious(asRef(ref)))) return false;
+        if (const Combatant* o = w.combatant(ref); o && o->state == Combatant::kDown) return false;
+        return !w.query || w.query->radiusApplies(a.ref, asRef(ref));
+    };
+    const bool able = CombatWorld::guards(a) && !a.restrained && !(w.query && (w.query->isTeammate(a.ref) || w.query->gettingUp(a.ref)));
+    const uint32_t before = a.warnAt;
+    if (a.warnAt && (!able || !inside(a.warnAt, a.aggroRadius))) a.warnAt = 0;
+    a.warnScan -= dt;
+    if (!a.warnAt && able && a.warnScan <= 0) {
+        a.warnScan = 0.2f;  // como la detección del jugador (detection.cpp)
+        float best = 0, d2 = 0;
+        const auto consider = [&](uint32_t ref) {
+            if (!inside(ref, a.aggroRadius, &d2) || (a.warnAt && d2 >= best)) return;
+            if (ref == kHookPlayerRef ? w.detectionLevel(a.ref, ref) != CombatWorld::kSeen : !w.canSee(a, w.targetOf(ref).eye)) return;
+            best = d2, a.warnAt = ref;
+        };
+        consider(kHookPlayerRef);
+        consider(CombatWorld::kVisitor);
+        for (const Combatant& o : w.all())
+            if (o.ref != a.ref) consider(o.ref);
+        a.warnings = 0;
+    }
+    if (!a.warnAt) {
+        if (before) w.playClip(a, kClipIdle, true, 1, 0.3f);  // y de ahí vuelve a lo que hacía
+        return false;
+    }
+    const uint32_t who = asRef(a.warnAt);
+    const auto attack = [&] {
+        a.warnAt = 0;
+        w.beginCombat(a, who);
+        return true;
+    };
+    if (a.warnings) a.warnTime += dt;
+    if (inside(a.warnAt, a.aggroRadius * g("fGuardPackageAttackRadiusMult", 0.5))) return attack();
+    if (!a.warnings || a.warnTime >= g("fWarningTimer", 5)) {
+        if (a.warnings > int(g("iGuardWarnings", 2))) return attack();
+        ++a.warnings, a.warnTime = 0;
+        w.say("  " + a.edid + " avisa a " + (who == kHookPlayerRef || !w.query ? std::string("jugador") : w.query->editorId(who)) + " (" + std::to_string(a.warnings) + ")");
+        if (w.events) w.events->warned(a.ref, who, a.warnings);
+    }
+    w.drawWeapon(a);
+    w.faceTowards(a, w.targetOf(a.warnAt).pos, dt);
+    locomotion(w, a, dt);
+    return true;
+}
+
 // Compañero del jugador: el más cercano que luche contra el jugador (o al que el jugador ha atacado). 0 si ninguno.
 uint32_t playerEnemy(CombatWorld& w, Combatant& a, float range) {
     uint32_t best = 0;
@@ -133,6 +192,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
 
     // Inconsciente (esencial): se levanta al rato con algo de salud
     if (a.state == Combatant::kDown) {
+        a.warnAt = 0;
         a.downTime -= dt;
         if (a.downTime <= 0) {
             if (a.health <= 0) w.setHealth(a.ref, a.maxHealth * 0.5f);  // esencial que vuelve en sí
@@ -145,13 +205,17 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         }
         return;
     }
-    if (a.state == Combatant::kDead || (w.query && w.query->isUnconscious(a.ref))) return;
+    if (a.state == Combatant::kDead || (w.query && w.query->isUnconscious(a.ref))) {
+        a.warnAt = 0;
+        return;
+    }
     if (w.query && a.think <= 0) a.aggression = int(w.query->actorValue(a.ref, 0));  // SetAV Aggression
 
     uint32_t tref = w.combatTarget(a.ref);
     bool fighting = w.isInCombat(a.ref);
 
     // Fuera de combate: los agresivos vigilan
+    if (fighting) a.warnAt = 0;
     if (!fighting) {
         if (a.state != Combatant::kIdle) {
             a.state = Combatant::kIdle;
@@ -161,6 +225,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         // Levantándose del suelo: que acabe
         if (a.anim.clip == kClipGetUp && !a.anim.finished()) return;
         if (a.driven && a.anim.clip == kClipGetUp) w.playClip(a, kClipRest, true, 1, 0.3f);
+        if ((CombatWorld::guards(a) || a.warnAt) && warnThink(w, a, dt)) return;
         // Guarda el arma (y espera a que acabe); si va andando, las piernas siguen andando por debajo
         if (w.holsterWeapon(a)) {
             if (a.walk > 1 && a.anims) {
@@ -196,13 +261,11 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
                 w.beginCombat(a, e);
                 return;
             }
-        const bool guards = CombatWorld::guards(a);
-        if ((a.aggression > 0 || guards) && !a.restrained && a.think <= 0) {
+        if (a.aggression > 0 && !a.restrained && a.think <= 0) {
             a.think = 0.4f + w.rnd() * 0.3f;
             float range = std::max(a.aggroRadius, a.alert ? 2500.0f : 1000.0f);
             // Al jugador lo busca en todo lo que alcanza la detección (lo que lo deja verlo ya lo dice ella)
             if (w.detectionLevel(a.ref, kHookPlayerRef) == CombatWorld::kSeen) range = std::max(range, 6000.0f);
-            if (guards) range = a.aggroRadius;
             if (uint32_t e = lookForEnemy(w, a, range)) {
                 w.beginCombat(a, e);
                 return;
