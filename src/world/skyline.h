@@ -34,9 +34,10 @@ public:
     // Celdas cargadas alrededor de la del jugador. Hay que repetirlo si entra o sale alguna
     void begin(int cx, int cy);
     void add(const ExteriorCell& c);
-    // Recalcula count rumbos seguidos desde el ojo; entre varios fotogramas se dan todos
-    void march(const float eye[3], const SkyState& sky, int count);
-    const Dir* dirs() const { return dirs_; }
+    // Recalcula count rumbos seguidos desde el ojo; entre varios fotogramas se dan todos. dt: segundos desde la vez anterior (0:
+    // todos y sin fundido, como al llegar a un sitio)
+    void march(const float eye[3], const SkyState& sky, int count, float dt);
+    const Dir* dirs() const { return shown_; }
     // Rumbo de la dirección (x, y), con lo de los dos rumbos vecinos mezclado, como la textura
     Dir at(float x, float y) const;
 
@@ -44,7 +45,8 @@ private:
     static constexpr int kCells = 7, kSide = kCells * kTopSide;
     int x0_ = 0, y0_ = 0, next_ = 0;
     std::vector<float> ground_, top_, water_;
-    Dir dirs_[kDirs];
+    float eye_[3] = {1e30f, 1e30f, 0};
+    Dir dirs_[kDirs], shown_[kDirs];  // lo calculado y lo que se enseña
 };
 
 // Color de lo reflejado antes de la luz (lineal). ESTIMADO: tierra seca del Yermo y hormigón sucio

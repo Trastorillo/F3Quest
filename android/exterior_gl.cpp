@@ -420,7 +420,9 @@ void main() {
     vec3 up = skyAt(sat(r.z));
     float rt = max(r.z, 0.0) / (length(r.xy) + 1e-4);
     vec4 b = textureLod(uBank, vec2(atan(r.y, r.x) * 0.15915494, 0.5), 0.0);
-    float over = (1.0 - smoothstep(b.x - 0.08, b.x + 0.08, rt)) * sat((b.y * 1.1 - length(vEye.xy)) / (b.y * 0.2));
+    // De lejos una ola ocupa menos que un píxel: el borde se ensancha con lo que cambia rt de uno a otro, y no chispea
+    float soft = max(0.08, fwidth(rt));
+    float over = (1.0 - smoothstep(b.x - soft, b.x + soft, rt)) * sat((b.y * 1.1 - length(vEye.xy)) / (b.y * 0.2));
     vec3 own = mix(uBankGround, uBankObject, b.z) * (0.45 + 0.8 * sat(rt / max(b.x, 0.01)));
     up = mix(up, mix(own, uFogColor, b.w), over);
     vec3 mirror = mix(uReflection * light, up, uOptics.y);
@@ -1446,7 +1448,8 @@ ExteriorView::Waves ExteriorView::waves(const f3::WaterLook& look) {
 void ExteriorView::updateBank(const float eye[3]) {
     const int cx = f3::cellCoord(eye[0]), cy = f3::cellCoord(eye[1]);
     const bool all = bankStale_ || cx != bankX_ || cy != bankY_;
-    if (!all && bankTime_ == waterTime_) return;
+    if (bankTime_ == waterTime_) return;  // el otro ojo: usa la misma, aunque caiga en la celda de al lado
+    const float dt = bankTime_ < 0 ? 0.0f : float(waterTime_ - bankTime_);
     bankTime_ = waterTime_;
     if (all) {
         bankStale_ = false, bankX_ = cx, bankY_ = cy;
@@ -1454,7 +1457,7 @@ void ExteriorView::updateBank(const float eye[3]) {
         for (const auto& [k, c] : cells_)
             if (c.uploaded && c.data) bank_.add(*c.data);
     }
-    bank_.march(eye, sky_.state(), all ? f3::Skyline::kDirs : f3::Skyline::kDirs / 8);
+    bank_.march(eye, sky_.state(), all ? f3::Skyline::kDirs : f3::Skyline::kDirs / 8, dt);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, bankTex_);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, f3::Skyline::kDirs, 1, GL_RGBA, GL_FLOAT, bank_.dirs());

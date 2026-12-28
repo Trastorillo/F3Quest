@@ -10,7 +10,8 @@
 namespace f3 {
 namespace {
 constexpr float kNone = CellTops::kNone;
-constexpr float kRoof = 12;       // cuadros
+constexpr float kRoof = 8;        // cuadros: hasta aquí no cuenta, y al doble cuenta entero
+constexpr float kEase = 0.35f;    // segundos
 constexpr float kTanMax = 0.9f;   // más arriba siempre se ve cielo
 
 int square(float v) { return int(std::floor(v / kLandSpacing)); }
@@ -114,8 +115,11 @@ void Skyline::add(const ExteriorCell& c) {
     }
 }
 
-void Skyline::march(const float eye[3], const SkyState& sky, int count) {
+void Skyline::march(const float eye[3], const SkyState& sky, int count, float dt) {
     if (ground_.empty()) return;
+    const bool jump = dt <= 0 || std::hypot(eye[0] - eye_[0], eye[1] - eye_[1]) > 1000;
+    if (jump) count = kDirs;
+    for (int k = 0; k < 3; ++k) eye_[k] = eye[k];
     const float ex = eye[0] / kLandSpacing - float(x0_), ey = eye[1] / kLandSpacing - float(y0_);
     for (; count > 0; --count, next_ = (next_ + 1) % kDirs) {
         const float a = (float(next_) + 0.5f) * 6.2831853f / kDirs, dx = std::cos(a), dy = std::sin(a);
@@ -135,24 +139,41 @@ void Skyline::march(const float eye[3], const SkyState& sky, int count) {
             float land = kNone;
             if (std::min({ground_[g], ground_[g + 1], ground_[g + kSide], ground_[g + kSide + 1]}) > kNone)
                 land = (ground_[g] * (1 - fx) + ground_[g + 1] * fx) * (1 - fy) + (ground_[g + kSide] * (1 - fx) + ground_[g + kSide + 1] * fx) * fy;
-            // Lo que cuelga sobre el agua cerca del ojo (una pasarela, la cubierta de Rivet City) no llega hasta abajo: si contara,
-            // toda el agua de alrededor saldría de un solo color
-            const bool roof = water_[g] > kNone && d < kRoof;
-            const float high = roof ? land : std::max(land, top_[g]);
+            // Los objetos, mezclados entre cuadros vecinos: con el cuadro a secas, mover la cabeza un centímetro cambiaba de cuadro
+            // y el reflejo de un edificio entero aparecía y desaparecía
+            const float bed = std::max(land, level), sx = std::floor(x - 0.5f), sy = std::floor(y - 0.5f), tx = x - 0.5f - sx, ty = y - 0.5f - sy;
+            float tall = 0;
+            for (int j = 0; j < 2; ++j)
+                for (int i = 0; i < 2; ++i) {
+                    const size_t o = size_t(std::max(0, int(sy) + j) * kSide + std::max(0, int(sx) + i));
+                    // Lo que cuelga sobre el agua cerca del ojo (una pasarela, la cubierta de Rivet City) no llega hasta abajo: si
+                    // contara, toda el agua de alrededor saldría de un solo color
+                    const float far_ = water_[o] > kNone ? std::clamp(d / kRoof - 1, 0.0f, 1.0f) : 1.0f;
+                    tall += std::max(0.0f, top_[o] - bed) * far_ * (i ? tx : 1 - tx) * (j ? ty : 1 - ty);
+                }
+            const float high = tall > 0 ? bed + tall : land;
             if (high <= level) continue;
             const float dist = d * kLandSpacing, t = std::min((high - 2 * level + eye[2]) / dist, kTanMax);  // desde el ojo reflejado
-            if (t > best.tan) best.tan = t, far_ = dist, best.dist = high > eye[2] ? kFar : std::min(dist, kFar), best.object = top_[g] > land + 40 ? 1.0f : 0.0f;
+            if (t > best.tan) best.tan = t, far_ = dist, best.dist = high > eye[2] ? kFar : std::min(dist, kFar), best.object = std::clamp(tall / 80, 0.0f, 1.0f);
         }
         if (best.tan > -10) best.fog = skyFog(sky, far_);
         else best.tan = -0.1f, best.dist = kFar;  // nada: por debajo de cualquier reflejo
         dirs_[next_] = best;
+    }
+    // Lo que se enseña va hacia lo calculado poco a poco: si algo cambia de golpe, el reflejo se funde en vez de saltar
+    const float k = jump ? 1.0f : 1 - std::exp(-dt / kEase);
+    for (int i = 0; i < kDirs; ++i) {
+        Dir& s = shown_[i];
+        const Dir& w = dirs_[i];
+        s.tan += (w.tan - s.tan) * k, s.object += (w.object - s.object) * k, s.fog += (w.fog - s.fog) * k;
+        s.dist = 1 / (1 / s.dist + (1 / w.dist - 1 / s.dist) * k);
     }
 }
 
 Skyline::Dir Skyline::at(float x, float y) const {
     float u = std::atan2(y, x) / 6.2831853f * kDirs - 0.5f;
     const float f = std::floor(u), t = u - f;
-    const Dir &a = dirs_[(int(f) + kDirs) % kDirs], &b = dirs_[(int(f) + 1 + kDirs) % kDirs];
+    const Dir &a = shown_[(int(f) + kDirs) % kDirs], &b = shown_[(int(f) + 1 + kDirs) % kDirs];
     auto mix = [t](float p, float q) { return p + (q - p) * t; };
     return {mix(a.tan, b.tan), mix(a.dist, b.dist), mix(a.object, b.object), mix(a.fog, b.fog)};
 }

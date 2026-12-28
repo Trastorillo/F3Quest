@@ -1800,7 +1800,23 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         for (const char* p = argc > 10 ? argv[10] : "12"; *p;) {
             float h = float(std::atof(p));
             sky.setHour(h);
-            bank.march(cam.pos, sky.state(), Skyline::kDirs);
+            // El reflejo del agua no salta al mover la cabeza unos centímetros (parpadeaba en la 2.3.0)
+            if (!water.surfaces.empty()) {
+                std::vector<Skyline::Dir> was;
+                int jumps = 0;
+                float worst = 0;
+                for (int f = 0; f < 720; ++f) {
+                    const float t = float(f) / 72, e[3] = {cam.pos[0] + 3 * std::sin(t * 1.7f), cam.pos[1] + 2 * std::sin(t * 2.3f), cam.pos[2] + 1.5f * std::sin(t * 3.1f)};
+                    bank.march(e, sky.state(), Skyline::kDirs / 8, f ? 1.0f / 72 : 0.0f);
+                    for (size_t i = 0; i < was.size(); ++i) {
+                        const float d = std::fabs(bank.dirs()[i].tan - was[i].tan);
+                        jumps += d > 0.03f, worst = std::max(worst, d);
+                    }
+                    was.assign(bank.dirs(), bank.dirs() + Skyline::kDirs);
+                }
+                std::printf("reflejo del agua con la cabeza moviéndose 10 s: %d saltos, el mayor cambio de un fotograma a otro %.3f\n", jumps, worst);
+            }
+            bank.march(cam.pos, sky.state(), Skyline::kDirs, 0);
             const WeatherDef* w = sky.weather(sky.state().weather);
             std::string out = base + "_" + std::to_string(int(h)) + ".png";
             SceneFx fx;
