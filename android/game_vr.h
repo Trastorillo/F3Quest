@@ -71,6 +71,7 @@ public:
     std::function<bool(const std::string& file, std::function<void()> done)> onPlayVideo;    // fundidos (ApplyImageSpaceModifier)
     std::function<void(uint32_t ref)> onPlaced;  // referencia que no está en la celda (PlaceAtMe, llega de otra)
     std::function<void(uint32_t musc)> onMusic;
+    std::function<void()> onPortsPage;           // y su GitHub
     std::function<void()> onCoffeePage;          // abrir en el navegador la página del autor
     std::function<void()> onExit;                // ExitGame: se acabó la historia
     // Recién creado el mundo, con los enchufes puestos y antes de la partida nueva
