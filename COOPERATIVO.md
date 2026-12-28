@@ -911,5 +911,5 @@ servidor que lo compruebe, y no hay insignia.
 - **Lo que se lleva**: el final del registro del jugador (`player_N.txt`) y, por cada marca, cómo está ese objeto en la partida de él (`there`, en `marks.jsonl`). Van como
   recados `Debug`; las versiones de antes los tiran, y por eso no cambia el protocolo.
 
-Se prueba con `f3info red internet portdev <Data>`, y contra un servidor de verdad con `f3info red internet portdev <Data> ws://localhost:8788 <clave>`. El aspecto se mira con
+Se prueba con `f3info red internet portdev <Data>`, y contra un servidor de verdad con `f3info red internet portdev <Data> ws://localhost:8788 <clave>` (`local.mjs` con `F3_FAST=15`). El aspecto se mira con
 `f3info body <Data> <salida> --quien MisterBurkeRef`. Sin probar: dos gafas de verdad.

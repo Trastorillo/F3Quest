@@ -4,7 +4,7 @@
 //   red internet publicas <Data>                balizas públicas: la lista, permiso para coger cosas, echar y bloquear
 //   red internet acudir <Data>                  elegir una baliza lleva hasta ella; los avisos, y dónde está cada uno
 //   red internet portdev <Data> [ws://... clave]  Live Report, la insignia y la visita de solo mirar (con el servidor de mentira, o con
-//                                               servidor/local.mjs y su DEV_KEY)
+//                                               servidor/local.mjs con su DEV_KEY y F3_FAST=15)
 //   red internet servidor <Data> <ws://...> [directo]  lo principal con uno de verdad (node servidor/local.mjs, o el de Cloudflare)
 //   red internet pausa <Data> <salida>          la pausa, sola y con un amigo, dibujada como en las gafas (<salida>_*.png)
 //   red internet lista <Data> <wss://...>       las balizas públicas que hay ahora mismo para esos datos (solo mirar)
@@ -884,8 +884,10 @@ int portDev(const std::string& dir, const std::string& server, const std::string
 
     std::puts("Otro");
     t.stride = 1;
+    if (!server.empty()) t.napMs = 220;  // más de un minuto de verdad: lo que hace esperar el servidor entre uno y otro, con F3_FAST=15
     t.run(301);
     t.stride = 0.05;
+    if (!server.empty()) t.napMs = 50;
     button(c);
     t.run(3);
     c.pause(help_text::kLive);
