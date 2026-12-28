@@ -1,6 +1,6 @@
-# Continuar desde F3Quest 2.3.1
+# Continuar desde F3Quest 2.4.0
 
-Comprueba la rama y el commit antes de empezar. La etiqueta `v2.3.1` corresponde a `5608cac` (APK 53).
+Comprueba la rama y el commit antes de empezar. La etiqueta `v2.4.0` corresponde a `9c165e5` (APK 54).
 Consulta el [README](README.md) para instalar, compilar y revisar los controles.
 
 ## Pruebas recomendadas en Quest 3
