@@ -1,6 +1,7 @@
 // Viajar a la partida de un amigo (world/friend_visit), sin gafas:
 //   red visita prueba <Data>            partidas de verdad en este PC, sin avisar a la red: viajar desde el mapa, verse, ir detrás
 //                                       del amigo, volver desde la pausa, y todo lo que puede ir mal
+//   red visita radio <Data>            Galaxy News Radio, dos horas cada uno: jugando solo y de visita pone canciones entre las noticias
 //   red visita objetos <Data> [viajero] coger, dejar y repartirse objetos en la partida del amigo, y volver con lo que se lleve encima;
 //                                       viajero: con el personaje del online, que es quien se lo queda
 //   red visita enemigos <Data> <celda> [mala|buena] [registro]  (mala: con una red que pierde y tarda) dos mundos en red: posición, salud, muerte y vuelta a la partida propia
@@ -8,6 +9,7 @@
 //   red visita voces <Data> [mala]      el invitado oye lo que le dicen al anfitrión, donde se lo dicen, y solo mira
 //   red visita quietos <Data> <celda>   con el combate de verdad: de visita nadie anda, pelea ni le hace daño al jugador
 #include <random>
+#include <set>
 
 #include "coop_friends.h"
 #include "world/collision.h"
@@ -15,6 +17,54 @@
 #include "world/facegen.h"
 
 namespace {
+
+// Las canciones las elige la emisora con guiones que cuentan las que lleva: de visita también tienen que correr
+int radio(const std::string& dir) {
+    EsmFile esm;
+    QuestDb db;
+    std::string err;
+    if (!loadGame(esm, dir, &err) || !db.load(esm, &err)) { std::printf("%s\n", err.c_str()); return 1; }
+    Table t(esm, db);
+    Friend &a = t.a, &b = t.b, &c = t.c;
+    if (!t.start()) return 1;
+    a.go(t.form("MegatonWorld")), c.go(t.form("MegatonWorld"));
+    t.run(0.5);
+    struct Heard { int songs = 0, talk = 0, longest = 0; std::set<uint32_t> which; };
+    auto listen = [&](Friend& p) {
+        Heard h;
+        p.as([&] {
+            uint32_t gnr = 0;
+            for (const auto& s : p.w->stations())
+                if (s.name == "Galaxy News Radio") gnr = s.ref;
+            p.w->tune(0), p.w->tune(gnr);
+            p.lines.clear();
+            const int marker = p.w->quests().getStage(t.form("MS18"));
+            // En la prueba cada frase o canción dura 1 s: 2 horas son miles de trozos
+            for (int i = 0; i < 7200 * 5; ++i) p.w->tick(0.2f);
+            CHECK(gnr && p.w->quests().getStage(t.form("MS18")) == marker, "llega Galaxy News Radio, y oírla no mueve misiones");
+        });
+        int row = 0;
+        for (const SpeechLine& l : p.lines) {
+            const auto it = db.infos.find(l.info);
+            const bool song = it != db.infos.end() && size_t(l.response) < it->second.responses.size() && it->second.responses[size_t(l.response)].sound;
+            if (song) ++h.songs, h.which.insert(it->second.responses[size_t(l.response)].sound), row = 0;
+            else ++h.talk, h.longest = std::max(h.longest, ++row);
+        }
+        std::printf("     %d canciones (%zu distintas) y %d frases; lo más que habla seguido, %d\n", h.songs, h.which.size(), h.talk, h.longest);
+        return h;
+    };
+    std::puts("Jugando solo");
+    const Heard alone = listen(c);
+    CHECK(alone.songs > 100 && alone.which.size() >= 15 && alone.longest < 60, "pone música");
+    CHECK(t.offer() && t.travel() && t.until(10, [&] { return t.away(); }), "Bob viaja a la partida de Alice: " + b.last());
+    std::puts("El anfitrión, con visita");
+    const Heard host = listen(a);
+    CHECK(host.songs > 100 && host.which.size() >= 15 && host.longest < 60, "pone música");
+    std::puts("El invitado");
+    const Heard guest = listen(b);
+    CHECK(guest.songs > 100 && guest.which.size() >= 15 && guest.longest < 60, "pone música");
+    return failures ? 1 : 0;
+}
 
 int test(const std::string& dir) {
     EsmFile esm;
@@ -1324,6 +1374,7 @@ int voices(const std::string& dir, bool bad) {
 int visitaCommand(int argc, char** argv) {
     const std::string mode = argc > 3 ? argv[3] : "";
     if (mode == "prueba" && argc > 4) return test(argv[4]);
+    if (mode == "radio" && argc > 4) return radio(argv[4]);
     if (mode == "objetos" && argc > 4) return items(argv[4], argc > 5 && !std::strcmp(argv[5], "viajero"));
     if (mode == "personaje" && argc > 4) return hero(argv[4]);
     if (mode == "voces" && argc > 4) return voices(argv[4], argc > 5 && !std::strcmp(argv[5], "mala"));

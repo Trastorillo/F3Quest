@@ -598,7 +598,7 @@ bool GameWorld::radioPick(uint32_t topic) {
     if (!info) return false;
     onAir().info = info;
     onAir().response = 0;
-    rt_.runResultScript(db_.infos.at(info).beginScript, listen_, "radio");
+    rt_.runRadioScript(db_.infos.at(info).beginScript, listen_, "radio");
     return onAir().info != 0;
 }
 
@@ -770,11 +770,14 @@ void GameWorld::runRadio(float dt) {
         air.info = 0;
         markSaid(in, station);
         air.next = (in.flags & 0x01) ? std::vector<uint32_t>{} : in.choices;
-        rt_.runResultScript(in.endScript, station, "radio (al acabar)");
+        rt_.runRadioScript(in.endScript, station, "radio (al acabar)");
         if (station != listen_) return;
     }
     if (air.next.empty()) air.next = {kRadioHello};
-    const std::vector<uint32_t> next = air.next;
+    // Con varios temas detrás, el original elige uno a suertes y, si no tiene nada que decir, otro de los que quedan. En orden, GNR
+    // nunca ponía las 8 piezas instrumentales ni contaba lo que ha hecho el jugador
+    std::vector<uint32_t> next = air.next;
+    std::shuffle(next.begin(), next.end(), dice_);
     air.next.clear();
     for (uint32_t t : next)
         if (radioPick(t)) {

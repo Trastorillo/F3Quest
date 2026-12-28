@@ -311,6 +311,28 @@ void QuestRuntime::runResultScript(const ScriptCode& sc, uint32_t self, const st
     leaveScript();
 }
 
+namespace {
+// Las variables, las de siempre; las funciones, ninguna
+struct OnlyVars : ScriptHost {
+    ScriptHost& all;
+    explicit OnlyVars(ScriptHost& h) : all(h) {}
+    double call(const ScriptCall&) override { return 0; }
+    double getRemoteVar(uint32_t owner, uint32_t index) override { return all.getRemoteVar(owner, index); }
+    void setRemoteVar(uint32_t owner, uint32_t index, double value) override { all.setRemoteVar(owner, index, value); }
+    double getGlobal(uint32_t glob) override { return all.getGlobal(glob); }
+    void setGlobal(uint32_t, double) override {}
+};
+}  // namespace
+
+void QuestRuntime::runRadioScript(const ScriptCode& sc, uint32_t self, const std::string& what) {
+    if (!frozen_) return runResultScript(sc, self, what);
+    if (sc.empty()) return;
+    ScriptLocals locals;
+    OnlyVars host(*this);
+    std::string err;
+    if (!runScript(sc, locals, self, host, 0xFFFF, &err)) trace("error en " + what + ": " + err);
+}
+
 bool QuestRuntime::blockMatches(uint16_t blockType, const std::vector<ScriptArg>& params, uint16_t wanted) {
     if (blockType != wanted) return false;
     // SayToDone con tema: solo el de la frase que acaba de terminar
