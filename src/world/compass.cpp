@@ -22,8 +22,8 @@ constexpr uint32_t kPipBoyItem = 0x15038;
 // Sitios que en el juego pone el programa, no el XML: alto de los grupos de iconos y medio ancho por donde se mueven
 constexpr float kIconsY = 30, kActorsY = 10, kHalf = 137;
 // La salud: el menú solo trae las piezas (plantillas de hudtemplates.xml), y el programa las coloca. La tira de la brújula
-// empieza en y 65: las letras y las rayitas van encima. La del enemigo, como en V.A.T.S. (vats_view.cpp)
-constexpr float kHpX = 24, kHpMeterX = 68, kHpY = 40, kTickH = 20;
+// empieza en y 65, y el triángulo del corchete en 52: las letras y las rayitas van encima de los dos. La del enemigo, como en V.A.T.S. (vats_view.cpp)
+constexpr float kHpX = 24, kHpMeterX = 68, kHpY = 31, kTickH = 20;
 constexpr int kHpTicks = 36, kFoeTicks = 41;
 constexpr float kFoeW = 356, kFoeH = 92, kFoeMeterX = 14, kFoeMeterY = 12, kFoeBracketX = -7, kFoeBracketY = 26, kFoeNameY = 62;
 constexpr int kWordsH = 64, kFont = 7;  // renglón del atlas para cada texto, y la letra de esas plantillas
