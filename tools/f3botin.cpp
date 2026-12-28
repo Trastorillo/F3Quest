@@ -1,4 +1,8 @@
 // f3info botin <Data> [celda]
+// f3info botin <Data> --armados <celda>...
+//     Las criaturas de esas celdas pelean (gastan munición, cambian de arma), mueren y se saquean: que suelten lo que llevaban y
+//     lo de morir, sin repetir ni perder nada, que el arma que se les ve la lleven encima, que lo que forma parte de su cuerpo
+//     no se pueda coger, y que tras guardar y cargar siga igual.
 // Lo que sueltan los muertos (INAM): sin el mundo, cuántas veces sale vacío cada uno frente a lo que dicen los datos, y la
 // global de Scrounger; y en una celda, con el mundo, el personaje y el combate de verdad, matando a todos, guardando y cargando,
 // y volviendo cuando ya se ha restablecido.
@@ -6,7 +10,9 @@
 
 #include "world/collision.h"
 #include "world/combat.h"
+#include "world/actor.h"
 #include "world/leveled.h"
+#include "world/weapon.h"
 
 namespace {
 int total(const std::vector<std::pair<uint32_t, int>>& v) {
@@ -14,10 +20,216 @@ int total(const std::vector<std::pair<uint32_t, int>>& v) {
     for (const auto& [f, c] : v) n += c;
     return n;
 }
+
+using Bag = std::map<uint32_t, int>;
+Bag bagOf(CharacterSystem& cs, uint32_t id) {
+    Bag b;
+    for (const InvEntry& e : cs.inventory(id).items()) b[e.form] += e.count;
+    return b;
+}
+std::string written(CharacterSystem& cs, const Bag& b) {
+    std::string s;
+    for (const auto& [f, n] : b) s += (s.empty() ? "" : ", ") + cs.formName(f) + (n > 1 ? " x" + std::to_string(n) : "");
+    return s.empty() ? "nada" : s;
+}
+
+// Lo que se ve de cada uno, como en las gafas
+void pose(CombatWorld& w, const CellScene& sc, float t) {
+    for (const Combatant& c : w.combatants()) {
+        if (c.off || c.placement < 0) continue;
+        const Placement& p = sc.placements[size_t(c.placement)];
+        const int ri = p.model >= 0 ? sc.modelRig[size_t(p.model)] : -1;
+        if (ri < 0) continue;
+        std::vector<NifXform> world;
+        if (!w.actorPose(&sc, c.placement, world)) rigWorld(sc.rigs[size_t(ri)], t, world);
+        w.notePose(&sc, c.placement, world);
+    }
+}
+
+int armedBodies(const EsmFile& esm, const QuestDb& db, const GameData& gd, const std::string& cell) {
+    std::string err;
+    const Record* room = esm.byEditorId(cell);
+    CellScene sc;
+    if (!room || !buildCell(esm, gd, cell, sc, &err)) return check(false, cell + ": " + err), 0;
+    std::printf("== %s\n", cell.c_str());
+    CollisionWorld cw;
+    cw.build(sc);
+    placeActorsOnGround(sc, cw);
+    CombatWorld w(esm, gd);
+    Player p(esm, db, "Alice");
+    GameHooks h;
+    h.actors = &p.cs, h.character = &p.cs, h.combat = &w;
+    p.w->setHooks(h);
+    if (!p.start() || !p.go(room->formId)) return check(false, "se llega"), 0;
+    p.tick(0.02f);
+    w.setScene(&sc, &cw);
+    ItemDb items(esm);
+    const auto innate = [&](uint32_t f) {
+        WeaponStats s;
+        const Record* r = esm.byFormId(f);
+        return r && r->type == fourcc("WEAP") && readWeapon(esm, f, s) && !s.playable();
+    };
+    // El arma que se le ve: 0, ninguna
+    const auto shown = [&](CombatWorld& cw2, uint32_t id) {
+        const Combatant* c = cw2.combatant(id);
+        return c && c->weaponShown && !c->weapon.embedded() ? c->weapon.formId : 0u;
+    };
+    const auto scripted = [&](uint32_t id) {
+        LeveledScope scope(id);
+        const Record* r = esm.byFormId(pickLeveled(esm, p.w->baseOf(id), fourcc("CREA")));
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (!r || !esm.subRecords(*r, subs, scratch)) return false;
+        return std::any_of(subs.begin(), subs.end(), [](const SubRecord& s) { return s.type == fourcc("SCRI"); });
+    };
+    // Por nombre: el cañón de los drones, al cogerlo, se cambia por el del jugador (su guion)
+    const auto named = [&](const Bag& b, const std::string& n) {
+        int k = 0;
+        for (const auto& [f, c] : b) k += p.cs.formName(f) == n ? c : 0;
+        return k;
+    };
+    std::map<uint32_t, Bag> bodies;
+    float t = 0;
+    int wrong = 0, twice = 0, ghost = 0, unequipped = 0, spent = 0, taken = 0, badTake = 0, still = 0, offered = 0, negative = 0, guns = 0;
+    std::map<std::string, int> kinds;
+    std::vector<uint32_t> ids;
+    for (const Combatant& c : w.combatants())
+        if (c.creature && !c.off && c.state != Combatant::kDead && !p.w->isDead(c.ref) && !c.essential) ids.push_back(c.ref);
+    for (uint32_t id : ids) {
+        Combatant* c = w.combatant(id);
+        if (!c) continue;
+        const Bag whole = bagOf(p.cs, id);
+        // Delante de él, a ocho pasos, y que pelee
+        PlayerCombatInput in;
+        for (float d : {500.0f, 250.0f, 120.0f})
+            if (float g, x = c->pos[0] + std::sin(c->yaw) * d, y = c->pos[1] + std::cos(c->yaw) * d; cw.groundHeight(x, y, c->pos[2] + 60, c->pos[2] - 200, g)) {
+                in.feet[0] = in.eye[0] = x, in.feet[1] = in.eye[1] = y, in.feet[2] = g, in.eye[2] = g + 112;
+                float to[3] = {in.eye[0] - c->pos[0], in.eye[1] - c->pos[1], in.eye[2] - c->pos[2] - 80};
+                const float l = std::hypot(to[0], to[1], to[2]), from[3] = {c->pos[0], c->pos[1], c->pos[2] + 80};
+                for (float& v : to) v /= l;
+                if (CollisionWorld::RayHit hit; !cw.raycast(from, to, l, hit)) break;
+            }
+        w.startCombat(id, P);
+        for (float k = 0; k < 6; k += 0.05f, t += 0.05f) {
+            p.cs.restoreAV(P, 16, 10000);
+            w.setAnimTime(t), w.playerInput(in), w.tick(0.05f), pose(w, sc, t);
+        }
+        c = w.combatant(id);
+        if (!c || p.w->isDead(id)) continue;
+        ++kinds[c->edid];
+        const Bag alive = bagOf(p.cs, id);
+        spent += alive != whole;
+        if (const uint32_t s = shown(w, id)) {
+            ++guns;
+            if (!alive.count(s)) ++ghost, std::printf("    %08X %s lleva a la vista %s, y no la tiene\n", id, c->edid.c_str(), p.cs.formName(s).c_str());
+            if (!p.cs.inventory(id).equipped(s)) ++unequipped, std::printf("    %08X %s empuña %s sin tenerla puesta\n", id, c->edid.c_str(), p.cs.formName(s).c_str());
+        }
+        for (const auto& [f, n] : alive) negative += n <= 0;
+        Bag want = alive;
+        {
+            LeveledScope scope(id);
+            for (const auto& [f, n] : items.deathItems(p.w->baseOf(id), currentSpawn().level)) want[f] += n;
+        }
+        p.w->killActor(id, P);
+        if (!p.w->isDead(id)) continue;
+        Bag dead = bagOf(p.cs, id);
+        p.w->killActor(id, P);
+        twice += bagOf(p.cs, id) != dead;
+        // Lo que añade su guion al morir (los drones del laboratorio de Zeta, el cañón Ex-B) no sale en los datos de la ficha
+        Bag extra;
+        for (const auto& [f, n] : dead)
+            if (n > want[f] && scripted(id)) extra[f] = n - want[f], want[f] = n;
+        for (auto x = want.begin(); x != want.end();) x = x->second ? std::next(x) : want.erase(x);
+        if (!extra.empty()) std::printf("    %08X %s: su guion le pone %s\n", id, c->edid.c_str(), written(p.cs, extra).c_str());
+        if (dead != want) ++wrong, std::printf("    %08X %s: suelta %s; tocaba %s\n", id, c->edid.c_str(), written(p.cs, dead).c_str(), written(p.cs, want).c_str());
+        w.tick(0.05f), pose(w, sc, t);
+        const uint32_t hand = shown(w, id);
+        if (hand && !dead.count(hand)) ++ghost, std::printf("    %08X %s, muerto con %s a la vista y sin tenerla\n", id, c->edid.c_str(), p.cs.formName(hand).c_str());
+        // Lo que ofrece la ventana, y cogerlo
+        p.cs.menus().openContainer(id);
+        const MenuScreen s = p.cs.menus().screen();
+        size_t lines = 0;
+        for (const MenuLine& l : s.lines) lines += l.text != "(EMPTY)" && l.text != "TAKE ALL";
+        size_t loot = 0;
+        for (const auto& [f, n] : dead) loot += !innate(f);
+        if (lines != loot) ++offered, std::printf("    %08X %s ofrece %zu cosas y son %zu: %s\n", id, c->edid.c_str(), lines, loot, written(p.cs, dead).c_str());
+        if (ids.size() < 40 || bodies.size() < 12) std::printf("    %08X %-34s %s%s%s\n", id, c->edid.c_str(), hand ? ("[" + p.cs.formName(hand) + "] ").c_str() : "", written(p.cs, dead).c_str(), alive != whole ? " (gastó)" : "");
+        if (hand ? guns % 2 == 1 : bodies.size() % 2 == 0) {  // a uno de cada dos, TODO
+            const Bag mine = bagOf(p.cs, P);
+            for (int k = 0; k < 40 && p.cs.menus().open() && p.cs.menus().screen().selected > 0; ++k) p.cs.menus().input(MenuInput::Up);
+            p.cs.menus().input(MenuInput::Accept);
+            Bag now = bagOf(p.cs, P), left = bagOf(p.cs, id);
+            for (const auto& [f, n] : dead) {
+                const std::string name = p.cs.formName(f);
+                const int got = innate(f) ? now[f] - (mine.count(f) ? mine.at(f) : 0) : named(now, name) - named(mine, name) - named(dead, name) + n;
+                const ItemInfo* in2 = items.item(f);
+                const bool note = in2 && in2->kind == ItemKind::Note;
+                const bool bad = note ? false : innate(f) ? got != 0 : got != n || left.count(f);
+                badTake += bad;
+                if (bad) std::printf("    %08X %s: de %s x%d se cogen %d y quedan %d\n", id, c->edid.c_str(), p.cs.formName(f).c_str(), n, got, left.count(f) ? left[f] : 0);
+            }
+            ++taken;
+            w.tick(0.05f), pose(w, sc, t);
+            if (const uint32_t g = shown(w, id); g && !left.count(g)) ++still;
+            dead = left;
+        }
+        p.cs.closeMenu();
+        bodies[id] = dead;
+    }
+    std::printf("    %zu criaturas muertas de %zu:", bodies.size(), ids.size());
+    for (const auto& [k, n] : kinds) std::printf(" %s x%d", k.c_str(), n);
+    std::printf("\n    %d con el arma a la vista, %d han gastado algo peleando, %d saqueadas\n", guns, spent, taken);
+    check(!bodies.empty(), "hay a quien saquear");
+    check(!wrong && !negative, "sueltan lo que llevaban al morir y lo de los datos, ni más ni menos");
+    check(!twice, "y una sola vez");
+    check(!ghost, "el arma que se les ve la llevan encima");
+    check(!unequipped, "y es la que tienen puesta");
+    check(!offered, "la ventana ofrece todo menos lo que es parte de su cuerpo");
+    check(!badTake, "con TODO se coge cada cosa una vez, y no queda");
+    check(!still, "sin su arma, no se le ve en la mano (" + std::to_string(still) + ")");
+    // Guardar, y cargar como al abrir la aplicación
+    const std::vector<uint8_t> save = p.w->saveGame();
+    CombatWorld w2(esm, gd);
+    Player q(esm, db, "Alice");
+    GameHooks h2;
+    h2.actors = &q.cs, h2.character = &q.cs, h2.combat = &w2;
+    q.w->setHooks(h2);
+    restoreSpawns({});
+    const bool ok = q.w->loadGame(save, &err);
+    CellScene sc2;
+    CollisionWorld cw2;
+    if (!buildCell(esm, gd, cell, sc2, &err)) return 0;
+    cw2.build(sc2);
+    q.w->cellReady(true);
+    w2.setScene(&sc2, &cw2);
+    for (int i = 0; i < 10; ++i) q.tick(0.05f), pose(w2, sc2, i * 0.05f);
+    int differ = 0, risen = 0, wrongGun = 0;
+    for (const auto& [id, b] : bodies) {
+        risen += !q.w->isDead(id);
+        if (bagOf(q.cs, id) != b) ++differ, std::printf("    %08X al cargar: %s; era %s\n", id, written(q.cs, bagOf(q.cs, id)).c_str(), written(q.cs, b).c_str());
+        const uint32_t g = shown(w2, id);
+        if (g && !b.count(g)) ++wrongGun;
+        else if (g && !q.cs.inventory(id).equipped(g)) ++wrongGun;
+    }
+    check(ok && !risen && !differ, "al cargar, muertos y con lo mismo " + err);
+    check(bagOf(q.cs, P) == bagOf(p.cs, P), "y el jugador, con lo que cogió");
+    check(!wrongGun, "y se les ve la misma arma, o ninguna (" + std::to_string(wrongGun) + " mal)");
+    return int(bodies.size());
+}
 }  // namespace
 
 int botinCommand(int argc, char** argv) {
     if (argc < 3) return 2;
+    if (argc > 4 && std::string(argv[3]) == "--armados") {
+        EsmFile esm;
+        GameData gd;
+        QuestDb db;
+        std::string err;
+        if (!loadGame(esm, argv[2], &err) || !db.load(esm, &err) || !openGameData(esm, argv[2], gd, &err)) return std::fprintf(stderr, "error: %s\n", err.c_str()), 1;
+        for (int i = 4; i < argc; ++i) armedBodies(esm, db, gd, argv[i]);
+        std::printf("%s (%d fallos)\n", failures ? "MAL" : "bien", failures);
+        return failures ? 1 : 0;
+    }
     const std::string dir = argv[2], cell = argc > 3 ? argv[3] : "RedRacer01";
     EsmFile esm;
     std::string err;
