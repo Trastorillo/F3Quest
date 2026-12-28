@@ -102,8 +102,9 @@ public:
     void openDeath();
     void openPause();
     void openChoice();
-    // Va delante de la cabeza y no en el antebrazo (muerte y pausa)
-    bool floats() const { return kind_ == kDeath || kind_ == kPause || kind_ == kChoice; }
+    // Va delante de la cabeza y no en el antebrazo: los que se abren solos. En la muñeca no se veían, y como paran la partida
+    // y no se cierran hasta acabar, parecía que el juego se había colgado (las habilidades, al dar el trabajo del G.O.A.T.)
+    bool floats() const { return kind_ == kDeath || kind_ == kPause || kind_ == kChoice || kind_ == kSpecial || kind_ == kTags || kind_ == kLevelUp; }
 
     void input(MenuInput in);
     // Hay un mapa a la vista, y se arrastra con el stick (x, y de -1 a 1; dt en segundos)
