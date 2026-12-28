@@ -344,6 +344,35 @@ void relight(const CellScene& scene, Placement& p) {
     for (int i = 0; i < p.lightCount; ++i) p.lights[i] = cand[size_t(i)].second;
 }
 
+// Lo más que se aparta de c (espacio del modelo) alguna forma mientras hace cualquiera de sus secuencias
+static float sequenceReach(const NifModel& m, const NifSequences& seqs, const float c[3]) {
+    std::vector<std::array<float, 4>> ball(m.shapes.size());
+    for (size_t g = 0; g < ball.size(); ++g) {
+        const std::vector<float>& v = m.shapes[g].positions;
+        float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f}, r2 = 0;
+        for (size_t i = 0; i + 2 < v.size(); i += 3)
+            for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], v[i + k]), hi[k] = std::max(hi[k], v[i + k]);
+        for (int k = 0; k < 3; ++k) ball[g][k] = (lo[k] + hi[k]) / 2, r2 += (hi[k] - lo[k]) * (hi[k] - lo[k]) / 4;
+        ball[g][3] = v.empty() ? -1 : std::sqrt(r2);
+    }
+    float reach = 0;
+    std::vector<NifXform> delta;
+    for (const NifSequence& q : seqs.sequences)
+        for (int i = 0; i <= 12; ++i) {
+            std::map<std::string, KfKey> keys;
+            q.anim.sample(q.anim.start + q.anim.duration * float(i) / 12, keys);
+            poseRigidShapes(m, keys, delta);
+            for (size_t g = 0; g < delta.size(); ++g) {
+                const NifXform& x = delta[g];
+                if (ball[g][3] < 0 || x.s < 1e-3f) continue;
+                float at[3];
+                x.apply(ball[g].data(), at);
+                reach = std::max(reach, std::hypot(at[0] - c[0], at[1] - c[1], at[2] - c[2]) + ball[g][3] * x.s);
+            }
+        }
+    return reach;
+}
+
 static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<const Record*>& refs,
                     const std::vector<RefPlace>* places, CellScene& out);
 
@@ -634,8 +663,10 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
             nif.looseMass = nifLooseMass(bytes.data(), bytes.size());
             mi = addModel(std::move(nif), key);
             modelIndex[key] = mi;
-            if (doorIdx >= 0 || base->type == fourcc("ACTI") || base->type == fourcc("TACT") || base->type == fourcc("FURN")) {
-                // Puertas: sus animaciones de abrir y cerrar. Activadores: las que pone PlayGroup
+            if (!weapon) {
+                // Puertas: sus animaciones de abrir y cerrar. Lo demás: las que pone PlayGroup, sea del tipo que sea. En Zeta los
+                // guiones mueven también MSTT, STAT y LIGH (la compuerta del hangar, la vagoneta, la nave enemiga, el núcleo del
+                // rayo), que se quedaban quietos. Sin secuencias, en el modelo solo se mira la cabecera
                 auto seqs = std::make_shared<NifSequences>();
                 if (loadNifSequences(bytes.data(), bytes.size(), *seqs) && !seqs->sequences.empty()) {
                     if (out.modelAnims.size() <= size_t(mi)) out.modelAnims.resize(size_t(mi) + 1);
@@ -693,6 +724,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
 
     // Esfera envolvente de cada modelo (espacio del modelo)
     std::vector<std::array<float, 4>> bounds(out.models.size());
+    std::vector<float> reach(out.models.size(), 0.0f);  // hasta dónde lo llevan sus secuencias
     for (size_t mi = 0; mi < out.models.size(); ++mi) {
         float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
         for (const NifShape& s : out.models[mi].shapes)
@@ -714,6 +746,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
             }
         auto thrown = thrownTo.find(int(mi));
         bounds[mi] = {c[0], c[1], c[2], std::max(std::sqrt(r2), thrown == thrownTo.end() ? 0.0f : thrown->second)};
+        if (mi < out.modelAnims.size() && out.modelAnims[mi]) reach[mi] = sequenceReach(out.models[mi], *out.modelAnims[mi], c);
     }
     // A cada objeto, las luces que más le afectan (como hace el juego, que limita las luces por objeto)
     for (Placement& p : out.placements) {
@@ -721,7 +754,9 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         for (int r = 0; r < 3; ++r) p.center[r] = p.m[r] * b[0] + p.m[4 + r] * b[1] + p.m[8 + r] * b[2] + p.m[12 + r];
         float sc = std::sqrt(p.m[0] * p.m[0] + p.m[1] * p.m[1] + p.m[2] * p.m[2]);
         p.radius = b[3] * sc;
-        relight(out, p);
+        relight(out, p);  // con el tamaño que tiene parado
+        // Con esta esfera se mira si está a la vista: lo que se mueve lejos (la compuerta del hangar) dejaba de pintarse
+        p.radius = std::max(p.radius, reach[size_t(p.model)] * sc);
     }
 }
 

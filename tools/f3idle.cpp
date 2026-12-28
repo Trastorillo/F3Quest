@@ -1,6 +1,7 @@
 // f3info idle <carpeta Data> <celda> <salida.png> <segundo> [--ojos X Y Z giro] PERSONAJE=IDLE[@MARCADOR] ...
 // Pinta una celda con personajes haciendo animaciones sueltas (registros IDLE) en ese segundo. PERSONAJE es el EditorID
-// de la referencia; "jugador" pone la cámara en la de su esqueleto (CG00: la vista del recién nacido).
+// de la referencia; "jugador" pone la cámara en la de su esqueleto (CG00: la vista del recién nacido). OBJETO=grupo:Forward:
+// la secuencia de un objeto, como con PlayGroup. Lee también los DLC.
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -12,13 +13,17 @@
 #include "data/bsa.h"
 #include "data/dds.h"
 #include "data/esm.h"
+#include "data/game_files.h"
 #include "preview.h"
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/collision.h"
+#include "world/door_anim.h"
 #include "world/idle.h"
 
 using namespace f3;
+
+bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);  // f3info.cpp
 
 static bool refPlace(const EsmFile& esm, const std::string& edid, float pos[3], float rot[3], uint32_t* id = nullptr) {
     // También un sitio suelto: "x,y,z,giro" (grados, horario desde +Y)
@@ -46,13 +51,8 @@ int idleCommand(int argc, char** argv) {
     if (argc < 7) return 2;
     std::string dir = argv[2], err;
     EsmFile esm;
-    if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     GameData gd;
-    for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
-        auto a = std::make_unique<BsaArchive>();
-        if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
-        gd.addArchive(std::move(a));
-    }
+    if (!loadGame(esm, dir, &err) || !openGameData(esm, dir, gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     CellScene sc;
     if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     CollisionWorld cw;
@@ -116,6 +116,25 @@ int idleCommand(int argc, char** argv) {
             if (p.refId != id) continue;
             if (placed) movePlacement(p, pos, rot);
             p.hidden = false;
+            if (idle.rfind("grupo:", 0) == 0) {
+                DoorAnimator anim;
+                const float d = anim.playSequence(sc, int(&p - sc.placements.data()), idle.c_str() + 6, t);
+                std::printf("  %s: %s %.2f s\n", who.c_str(), idle.c_str() + 6, d);
+                const std::vector<NifXform>* delta = anim.shapeDeltas(int(&p - sc.placements.data()));
+                if (!delta) break;  // en su sitio, como se ve en el juego si no trae la secuencia
+                NifModel m = sc.models[size_t(p.model)];
+                for (size_t g = 0; g < m.shapes.size() && g < delta->size(); ++g)
+                    for (size_t v = 0; v + 2 < m.shapes[g].positions.size(); v += 3) {
+                        float o[3];
+                        (*delta)[g].apply(&m.shapes[g].positions[v], o);
+                        std::memcpy(&m.shapes[g].positions[v], o, sizeof(o));
+                    }
+                sc.modelRig.push_back(-1);
+                sc.shapeTexture.push_back(std::vector<int>(sc.shapeTexture[size_t(p.model)]));
+                p.model = int(sc.models.size());
+                sc.models.push_back(std::move(m));
+                break;
+            }
             int ri = sc.modelRig[size_t(p.model)];
             if (ri < 0) { std::printf("  %s: sin esqueleto\n", who.c_str()); break; }
             const NifModel& skel = *sc.rigs[size_t(ri)].skeleton;
