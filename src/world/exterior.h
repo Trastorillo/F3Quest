@@ -22,6 +22,7 @@
 #include "data/esm.h"
 #include "world/cell.h"
 #include "world/collision.h"
+#include "world/skyline.h"
 #include "world/water.h"
 
 namespace f3 {
@@ -151,6 +152,7 @@ struct ExteriorCell {
     float waterHeight = 0;
     bool hasWater = false;
     std::vector<WaterSurface> water;  // lo que se pinta: el plano de la celda y los charcos
+    CellTops tops;                 // para el reflejo en el agua (world/skyline.h)
     CollisionWorld collision;      // solo si objects
     std::vector<Image> images;     // por scene.textures (objects) o terrain.textures (solo terreno); vacías si
                                    // ya estaban en la GPU

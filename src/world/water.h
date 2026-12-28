@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "data/dds.h"
+#include "world/skyline.h"
 #include "world/weather.h"
 
 namespace f3 {
@@ -41,6 +42,18 @@ constexpr float kWaterWind = 0.1f;
 constexpr float kWaterFlatDistance = 4096.0f;
 // Desplazamiento de la capa pintada i (0 o 1) a los t segundos, entre 0 y 1
 void waterScroll(const WaterLook& w, int i, double t, float out[2]);
+// El oleaje ancho: la primera capa otra vez, kWaterSwell veces más grande, girada y sin alisarse hasta cuatro veces más
+// lejos. Sin él el agua de lejos es un espejo liso y de cerca se nota que la textura se repite
+constexpr float kWaterSwell = 0.17f, kWaterSwellTall = 0.55f;
+void waterSwell(const WaterLook& w, double t, float out[2]);
+// Dónde cae en esa textura el punto (x, y) del mundo, sin el desplazamiento
+inline void waterSwellUv(const WaterLook& w, float x, float y, float out[2]) {
+    out[0] = (x * 0.8f - y * 0.6f) / w.uvScale * kWaterSwell;
+    out[1] = (x * 0.6f + y * 0.8f) / w.uvScale * kWaterSwell;
+}
+// Destellos: donde las dos capas se inclinan a la vez hacia la luz (la idea del mar de los juegos de GameCube: dos capas que
+// se cruzan y solo brilla lo que coincide). Cuánto suman, del sol y del cielo
+constexpr float kWaterGlintSun = 0.10f, kWaterGlintSky = 0.22f;
 
 // Pendiente de las dos capas de olas, lista para subir: RG = la primera, BA = la segunda; valor = (px - 128) / 127 ·
 // range. Promediar pendientes en los mips es correcto (de lejos el agua se alisa sola).
@@ -74,10 +87,11 @@ inline void waterSky(const SkyState& s, float out[kWaterSky][3]) {
 }
 
 // La fórmula del agua, la misma que el shader kWaterFs de android/exterior_gl.cpp (si se cambia aquí, también allí).
-// slope: pendiente de las olas ya sumada; toEye: del agua al ojo, sin normalizar. Da el color ya multiplicado por
+// slope: pendiente de cada capa de olas (dos y dos) y del oleaje ancho; bank: lo que se ve en el agua por el rumbo del
+// reflejo (nullptr: solo cielo, como hasta la 2.2.4, sin oleaje ancho ni destellos); toEye: del agua al ojo, sin normalizar. Da el color ya multiplicado por
 // su opacidad (lineal, con niebla y sin tinte) y cuánto se ve de lo que hay detrás (through).
-inline void shadeWater(const WaterLook& w, const SkyState& s, const float sky[kWaterSky][3], const float slope[2],
-                       float depth, const float toEye[3], float rgb[3], float& through) {
+inline void shadeWater(const WaterLook& w, const SkyState& s, const float sky[kWaterSky][3], const float slope[6],
+                       float range, float depth, const float toEye[3], const Skyline* bank, float rgb[3], float& through) {
     auto sat = [](float v) { return std::min(1.0f, std::max(0.0f, v)); };
     const float dist = std::sqrt(toEye[0] * toEye[0] + toEye[1] * toEye[1] + toEye[2] * toEye[2]) + 1e-4f;
     const float v[3] = {toEye[0] / dist, toEye[1] / dist, std::fabs(toEye[2] / dist)};
@@ -87,8 +101,10 @@ inline void shadeWater(const WaterLook& w, const SkyState& s, const float sky[kW
     const float edge = sat((path / std::max(w.fogFar, 1e-3f) - w.edgeStart) / std::max(w.edgeEnd - w.edgeStart, 1e-3f));
     // La normal de la ola se suma a la vertical (como en el juego): por muy alta que sea la ola, inclina 45° como
     // mucho, y en la orilla el agua queda plana
-    const float sl = edge / std::sqrt(slope[0] * slope[0] + slope[1] * slope[1] + 1);
-    float n[3] = {-slope[0] * sl * flat, -slope[1] * sl * flat, sl + 1};
+    const float swell = bank ? kWaterSwellTall * (1 - sat(dist / (4 * kWaterFlatDistance))) : 0.0f;
+    const float sx = (slope[0] + slope[2]) * flat + slope[4] * swell, sy = (slope[1] + slope[3]) * flat + slope[5] * swell;
+    const float sl = edge / std::sqrt(sx * sx + sy * sy + 1);
+    float n[3] = {-sx * sl, -sy * sl, sl + 1};
     const float nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
     for (float& c : n) c /= nl;
     const float nv = n[0] * v[0] + n[1] * v[1] + n[2] * v[2];
@@ -100,8 +116,26 @@ inline void shadeWater(const WaterLook& w, const SkyState& s, const float sky[kW
     int i = 0;
     while (i + 2 < kWaterSky && kWaterSkyZ[i + 1] < rz) ++i;
     const float t = sat((rz - kWaterSkyZ[i]) / (kWaterSkyZ[i + 1] - kWaterSkyZ[i]));
-    float light[3];
+    float light[3], up[3], bankLit[3];
     skyVertexLight(s, n, light);
+    for (int k = 0; k < 3; ++k) up[k] = sky[i][k] + (sky[i + 1][k] - sky[i][k]) * t;
+    float glint = 0;
+    if (bank) {
+        const float flatLen = std::sqrt(r[0] * r[0] + r[1] * r[1]) + 1e-4f, rt = std::max(r[2], 0.0f) / flatLen;
+        const Skyline::Dir b = bank->at(r[0], r[1]);
+        const float away = std::sqrt(toEye[0] * toEye[0] + toEye[1] * toEye[1]);
+        auto smooth = [&](float lo, float hi, float x) { const float q = sat((x - lo) / (hi - lo)); return q * q * (3 - 2 * q); };
+        const float in = (1 - smooth(b.tan - 0.05f, b.tan + 0.05f, rt)) * sat((b.dist * 1.1f - away) / (b.dist * 0.2f));
+        bankLight(s, bankLit);
+        const float shade = 0.7f + 0.3f * sat(rt / std::max(b.tan, 0.01f));  // más oscuro al pie, donde toca el agua
+        for (int k = 0; k < 3; ++k) {
+            const float own = (kBankGround[k] + (kBankObject[k] - kBankGround[k]) * b.object) * bankLit[k] * shade;
+            up[k] += (own + (s.fogColor[k] - own) * b.fog - up[k]) * in;
+        }
+        const float a = sat((slope[0] * s.sunPos[0] + slope[1] * s.sunPos[1]) * -1.6f / range);
+        const float c = sat((slope[2] * s.sunPos[0] + slope[3] * s.sunPos[1]) * -1.6f / range);
+        glint = smooth(0.10f, 0.35f, a * c) * edge * flat;
+    }
     const float rs = sat(r[0] * s.sunPos[0] + r[1] * s.sunPos[1] + r[2] * s.sunPos[2]);
     const float sun = std::pow(std::max(rs, 1e-4f), w.sunPower) * s.sunVisible * edge;
     const float fog = skyFog(s, dist);
@@ -109,8 +143,9 @@ inline void shadeWater(const WaterLook& w, const SkyState& s, const float sky[kW
     for (int k = 0; k < 3; ++k) {
         const float body = std::pow(w.shallow[k] + (w.deep[k] - w.shallow[k]) * murk, 2.2f) * light[k];
         const float tint = std::pow(w.reflection[k], 2.2f) * light[k];
-        const float mirror = tint + (sky[i][k] + (sky[i + 1][k] - sky[i][k]) * t - tint) * w.reflectivity;
-        const float c = body * murk * (1 - f) + mirror * f + s.sunColor[k] * sun;
+        const float mirror = tint + (up[k] - tint) * w.reflectivity;
+        const float c = body * murk * (1 - f) + mirror * f + s.sunColor[k] * sun +
+                        (s.sunColor[k] * s.sunVisible * kWaterGlintSun + sky[1][k] * kWaterGlintSky) * glint;
         rgb[k] = c * (1 - fog) + s.fogColor[k] * fog * (1 - through);  // lo de detrás ya trae su niebla
     }
 }

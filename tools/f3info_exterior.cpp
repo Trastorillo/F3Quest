@@ -1603,6 +1603,8 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         CellScene all;
         bool firstScene = true;
         PreviewWater water;
+        Skyline bank;  // F3_AGUA_VIEJA=1: sin ella, el agua como hasta la 2.2.4
+        bank.begin(cx, cy);
         size_t placements = 0, models = 0, refs = 0, doors = 0, collTris = 0;
         // Personajes (con y sin animación), formas con piel que caben en la GPU (64 huesos) y luces
         size_t actors = 0, animated = 0, gpuShapes = 0, bigShapes = 0, lights = 0, lit = 0;
@@ -1693,6 +1695,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                             std::printf("foco %s (%.0f %.0f %.0f) hacia %.2f %.2f %.2f, radio %.0f, llega a %.0f, abierto %.0f, color %.2f %.2f %.2f%s\n", c.scene.modelKeys[size_t(c.scene.placements[size_t(s.source)].model)].c_str(), s.pos[0], s.pos[1], s.pos[2],
                                         s.dir[0], s.dir[1], s.dir[2], s.radius, s.end, std::acos(std::clamp(s.cosOut, -1.0f, 1.0f)) * 57.3f, s.tint[0], s.tint[1], s.tint[2], s.ground ? ", terreno" : "");
                     }
+                    bank.add(c);
                     for (WaterSurface& s : c.water)
                         if (s.placement < 0 || !c.scene.placements[size_t(s.placement)].hidden) water.surfaces.push_back(std::move(s));
                     if (firstScene) { all = std::move(c.scene); firstScene = false; }
@@ -1789,12 +1792,14 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             std::printf("agua en (%.0f, %.0f, %.0f): %zu triángulos, profundidad máxima %.1f\n", s.center[0], s.center[1],
                         s.center[2], s.indices.size() / 3, deepest);
         }
+        if (!std::getenv("F3_AGUA_VIEJA")) water.bank = &bank;
         setPreviewWater(&water);
         std::string base = argv[6];
         if (base.size() > 4 && base.compare(base.size() - 4, 4, ".png") == 0) base.resize(base.size() - 4);
         for (const char* p = argc > 10 ? argv[10] : "12"; *p;) {
             float h = float(std::atof(p));
             sky.setHour(h);
+            bank.march(cam.pos, sky.state(), Skyline::kDirs);
             const WeatherDef* w = sky.weather(sky.state().weather);
             std::string out = base + "_" + std::to_string(int(h)) + ".png";
             SceneFx fx;

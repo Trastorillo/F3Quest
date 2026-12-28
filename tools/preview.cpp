@@ -311,7 +311,8 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
         for (size_t si = 0; si < gWater->surfaces.size(); ++si) {
             const WaterSurface& s = gWater->surfaces[si];
             const WaterWaves& ww = gWater->waves[si];
-            float scroll[2][2];
+            float scroll[2][2], swell[2];
+            waterSwell(*s.look, gWater->time, swell);
             for (int i = 0; i < 2; ++i) waterScroll(*s.look, i, gWater->time, scroll[i]);
             // Pendiente de una capa, bilineal
             auto wave = [&](int layer, float u, float v, float out[2]) {
@@ -361,16 +362,15 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                         if (b1 < 0 || b2 < 0 || b1 + b2 > 1 || z < nearZ || z >= depth[size_t(y) * W + x]) continue;
                         const float dw = P[0][3] + (P[1][3] - P[0][3]) * b1 + (P[2][3] - P[0][3]) * b2;
                         if (dw <= 0) continue;
-                        float slope[2] = {0, 0}, toEye[3], c[3], through;
-                        for (int i = 0; i < 2; ++i) {
-                            float g[2];
+                        float slope[6], toEye[3], c[3], through;
+                        for (int i = 0; i < 2; ++i)
                             wave(i, (cam.pos[0] + d[0] * z) / s.look->uvScale + scroll[i][0],
-                                 (cam.pos[1] + d[1] * z) / s.look->uvScale + scroll[i][1], g);
-                            slope[0] += g[0];
-                            slope[1] += g[1];
-                        }
+                                 (cam.pos[1] + d[1] * z) / s.look->uvScale + scroll[i][1], slope + i * 2);
+                        float wide[2];
+                        waterSwellUv(*s.look, cam.pos[0] + d[0] * z, cam.pos[1] + d[1] * z, wide);
+                        wave(0, wide[0] + swell[0], wide[1] + swell[1], slope + 4);
                         for (int k = 0; k < 3; ++k) toEye[k] = -d[k] * z;
-                        shadeWater(*s.look, *gSky, sky, slope, dw, toEye, c, through);
+                        shadeWater(*s.look, *gSky, sky, slope, ww.range, dw, toEye, gWater->bank, c, through);
                         float* dst = &color[(size_t(y) * W + x) * 4];
                         for (int k = 0; k < 3; ++k) dst[k] = c[k] + dst[k] * through;
                     }

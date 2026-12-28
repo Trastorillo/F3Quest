@@ -163,6 +163,14 @@ void waterScroll(const WaterLook& w, int i, double t, float out[2]) {
     out[1] = float(v - std::floor(v));
 }
 
+void waterSwell(const WaterLook& w, double t, float out[2]) {
+    const double a = double(w.windDir[w.layer[0]]) * 3.14159265358979 / 180;
+    const double d = t * double(w.windSpeed[w.layer[0]] * kWaterWind * kWaterSwell);
+    const double u = std::sin(a) * d, v = std::cos(a) * d;
+    out[0] = float(u - std::floor(u));
+    out[1] = float(v - std::floor(v));
+}
+
 bool waterWaves(const Image& img, const WaterLook& w, WaterWaves& out) {
     const int W = img.width, H = img.height;
     if (W < 2 || H < 2 || img.rgba.size() < size_t(W) * size_t(H) * 4) return false;
