@@ -202,7 +202,48 @@ bool waterWaves(const Image& img, const WaterLook& w, WaterWaves& out) {
     return true;
 }
 
+const WaterWaves& waterPattern() {
+    static const WaterWaves made = [] {
+        constexpr int N = 512, kWaves = 64;
+        WaterWaves w;
+        w.size[0] = w.size[1] = N;
+        std::vector<float> g(size_t(N) * N * 4, 0.0f);
+        uint32_t seed = 20261228;
+        auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1 << 24); };
+        for (int layer = 0; layer < 2; ++layer)
+            for (int i = 0; i < kWaves; ++i) {
+                // De 3 a 70 ondas por lado, casi todas a favor del viento
+                const float f = 3 * std::pow(70.0f / 3, (float(i) + rnd()) / kWaves);
+                const float a = (rnd() + rnd() + rnd() - 1.5f) * 1.5f + 1.5708f;
+                const int fx = int(std::lround(std::cos(a) * f)), fy = int(std::lround(std::sin(a) * f));
+                if (!fx && !fy) continue;
+                const float tall = std::pow(std::hypot(float(fx), float(fy)), -0.35f), phase = rnd() * 6.2831853f;
+                float slope[N];  // una vuelta de la onda: cresta afilada y valle ancho
+                for (int k = 0; k < N; ++k) {
+                    const float q = float(k) * 6.2831853f / N + phase;
+                    slope[k] = std::cos(q) * std::exp(1.3f * (std::sin(q) - 1)) * tall;
+                }
+                const float len = std::hypot(float(fx), float(fy)), ux = float(fx) / len, uy = float(fy) / len;
+                for (int y = 0; y < N; ++y) {
+                    float* o = &g[size_t(y) * N * 4 + size_t(layer) * 2];
+                    uint32_t at = uint32_t(fy * y);
+                    for (int x = 0; x < N; ++x, o += 4, at += uint32_t(fx)) o[0] += slope[at & (N - 1)] * ux, o[1] += slope[at & (N - 1)] * uy;
+                }
+            }
+        double sum = 0;
+        for (float v : g) sum += double(v) * double(v);
+        const float unit = 1 / float(std::sqrt(sum / double(size_t(N) * N * 2)));  // pendiente media 1 por capa
+        w.range = 3.5f;  // lo que se sale es rarísimo
+        w.rgba.resize(g.size());
+        for (size_t i = 0; i < g.size(); ++i)
+            w.rgba[i] = uint8_t(std::lround(std::clamp(g[i] * unit / w.range, -1.0f, 1.0f) * 127.0f) + 128);
+        return w;
+    }();
+    return made;
+}
+
 void buildWater(const EsmFile& esm, ExteriorCell& c) {
+    waterPattern();  // que la primera vez no toque en el hilo que pinta
     c.water.clear();
     if (c.hasWater && c.hasLand && c.terrain.minZ < c.waterHeight) {
         WaterSurface s;

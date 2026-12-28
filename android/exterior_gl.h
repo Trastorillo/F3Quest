@@ -360,7 +360,7 @@ private:
     GLuint waterProg_ = 0;
     struct {
         GLint vp, eye, scroll, uvScale, range, shallow, deep, reflection, optics, murk, sky, ambient, sun, sunDir, sunPos,
-            sunColor, fogColor, fog, grade, gradeOff, swell, swellUv, bankGround, bankObject, glint;
+            sunColor, fogColor, fog, grade, gradeOff, swell, swellUv, bankGround, bankObject, glint, heave, tall;
     } wu_{};
     // Orillas y edificios en el reflejo del agua (world/skyline.h): una textura de una fila, un texel por rumbo
     f3::Skyline bank_;

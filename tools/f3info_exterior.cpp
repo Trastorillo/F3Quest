@@ -1784,7 +1784,8 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         for (const WaterSurface& s : water.surfaces) {
             Image img;
             water.waves.emplace_back();
-            if (!gd.read(s.look->noise, buf) || !decodeDds(buf.data(), buf.size(), img, 256) ||
+            if (!std::getenv("F3_AGUA_VIEJA")) water.waves.back() = waterPattern();
+            else if (!gd.read(s.look->noise, buf) || !decodeDds(buf.data(), buf.size(), img, 256) ||
                 !waterWaves(img, *s.look, water.waves.back()))
                 std::printf("agua sin olas: %s\n", s.look->noise.c_str());
             float deepest = 0;
