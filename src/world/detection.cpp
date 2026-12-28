@@ -205,7 +205,7 @@ void CombatWorld::updateDetection(float dt) {
         const Awareness& w = it->second;
         const auto f = fighting_.find(a.ref);
         const bool fightingPlayer = f != fighting_.end() && f->second == kHookPlayerRef;
-        if (hostileTo(a, kHookPlayerRef)) top = std::max(top, w.level == kLost ? 1 : w.level);
+        if (hostileTo(a, kHookPlayerRef) || trespassed(a, kHookPlayerRef)) top = std::max(top, w.level == kLost ? 1 : w.level);
         else if (fightingPlayer) top = std::max(top, w.level == kLost ? 1 : w.level);
     }
     // El indicador: el peor de los que le son hostiles (perdido cuenta como atención)
@@ -239,7 +239,8 @@ std::vector<CombatWorld::Sensed> CombatWorld::sensed() const {
         std::memcpy(s.pos, a.pos, sizeof(s.pos));
         s.dist = std::hypot(a.pos[0] - input_.feet[0], a.pos[1] - input_.feet[1]);
         const auto f = fighting_.find(a.ref);
-        s.hostile = hostileTo(a, kHookPlayerRef) || (f != fighting_.end() && f->second == kHookPlayerRef);
+        // En rojo también el neutral con radio de agresión, aunque esté lejos de él: así lo hace el juego
+        s.hostile = hostileTo(a, kHookPlayerRef) || wary(a, kHookPlayerRef) || (f != fighting_.end() && f->second == kHookPlayerRef);
         out.push_back(s);
     }
     std::sort(out.begin(), out.end(), [](const Sensed& x, const Sensed& y) { return x.dist < y.dist; });

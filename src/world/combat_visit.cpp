@@ -123,7 +123,7 @@ void CombatWorld::projectileBlast(const Projectile& p, const float at[3]) {
 
 bool CombatWorld::visitorMayHurt(const Combatant& c) {
     if (query && query->isTeammate(c.ref)) return false;
-    if (hostileTo(c, kHookPlayerRef)) return true;
+    if (hostileTo(c, kHookPlayerRef) || trespassed(c, kHookPlayerRef)) return true;
     const uint32_t t = fighting_.count(c.ref) ? fighting_[c.ref] : 0;
     return t && (t == kHookPlayerRef || (query && query->isTeammate(t)));
 }

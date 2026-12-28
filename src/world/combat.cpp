@@ -978,18 +978,26 @@ bool CombatWorld::wouldAttack(const Combatant& a, uint32_t other) const {
     // Quien está de parte del jugador no va a por sus compañeros porque no los conozca (las torretas pasadas a su bando)
     if (r == 0 && other != kHookPlayerRef && query && query->isTeammate(other) && reaction(a, kHookPlayerRef) >= 2) return false;
     switch (a.aggression) {
-        case 0: return guards(a) && !(query && query->isUnconscious(a.ref));  // las torretas encendidas
+        case 0: return guards(a) && !(query && query->isUnconscious(a.ref));  // los de radio de agresión; sin sentido, apagados
         case 1: return r == 1 || (a.creature && other == kHookPlayerRef);  // las criaturas agresivas van a por el jugador
         default: return true;
     }
 }
 
 bool CombatWorld::hostileTo(const Combatant& a, uint32_t other) const {
-    if (a.grudges.count(other)) return true;
-    if (!wouldAttack(a, other)) return false;
-    if (a.aggression > 0) return true;
-    const auto near = [&](const Target& t) { return t.valid && std::hypot(t.pos[0] - a.pos[0], t.pos[1] - a.pos[1], t.pos[2] - a.pos[2]) <= a.aggroRadius; };
+    // Los de agresividad 0 no buscan pelea; lo de su radio, en warnThink (combat_ai.cpp)
+    return a.grudges.count(other) || (a.aggression > 0 && wouldAttack(a, other));
+}
+
+bool CombatWorld::trespassed(const Combatant& a, uint32_t other) const {
+    if (!wary(a, other)) return false;
+    const auto near = [&](const Target& t) { return t.valid && std::hypot(t.pos[0] - a.pos[0], t.pos[1] - a.pos[1], t.pos[2] - a.pos[2]) < a.aggroRadius; };
     return near(targetOf(other)) || (other == kHookPlayerRef && near(targetOf(kVisitor)));
+}
+
+uint32_t CombatWorld::warningAt(uint32_t ref) {
+    const Combatant* c = combatant(ref);
+    return c ? c->warnAt == kVisitor ? kHookPlayerRef : c->warnAt : 0;
 }
 
 CombatWorld::Target CombatWorld::targetOf(uint32_t ref) const {

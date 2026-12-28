@@ -112,7 +112,11 @@ struct Combatant {
     float limb[kPartCount] = {100, 100, 100, 100, 100, 100};
     // IA del ESM (AIDT): agresión 0-3, confianza 0-4, asistencia 0-2
     int aggression = 0, confidence = 2, assistance = 0;
-    float aggroRadius = 0;           // AIDT, si está activado: a los neutrales y enemigos que entren en él, los ataca
+    float aggroRadius = 0;           // AIDT, si está activado: a los neutrales y enemigos que entren en él, los avisa y ataca
+    // A quién está avisando (0: a nadie), cuántos avisos lleva, segundos desde el último y hasta volver a mirar. No se guarda
+    uint32_t warnAt = 0;
+    int warnings = 0;
+    float warnTime = 0, warnScan = 0;
     float speedMult = 1;             // SpeedMult de su ficha (ACBS), 1 = 100
     float armorWeight = 0;           // lo que pesa la ropa que lleva puesta
     int combatSkill = 50;
@@ -532,7 +536,12 @@ public:
     Target targetOf(uint32_t ref) const;
     bool preferVisitor(const Combatant& a);
     // Una torreta de agresividad 0 no es pacífica: vigila lo que tiene cerca (RobCo, el Capitolio, las de 768 y 384)
-    static bool guards(const Combatant& a) { return a.immobile && a.aggression == 0 && a.aggroRadius > 0; }
+    // Radio de agresión (AIDT) de los que no buscan pelea (agresividad 0): avisan al neutral o enemigo que entra en él y, si
+    // no se va o se acerca a la mitad, lo atacan (combat_ai.cpp, warnThink)
+    static bool guards(const Combatant& a) { return a.aggression == 0 && a.aggroRadius > 0; }
+    bool wary(const Combatant& a, uint32_t other) const { return guards(a) && wouldAttack(a, other); }  // la brújula lo pinta hostil
+    bool trespassed(const Combatant& a, uint32_t other) const;  // y además lo tiene dentro del radio
+    uint32_t warningAt(uint32_t ref) override;
     bool wouldAttack(const Combatant& a, uint32_t other) const;  // por el trato y su agresividad, sin mirar la distancia
     bool hostileTo(const Combatant& a, uint32_t other) const;  // lo atacaría por sí mismo (o por rencor)
     int reaction(const Combatant& a, uint32_t other) const;    // 0 neutral, 1 enemigo, 2 aliado, 3 amigo
