@@ -177,6 +177,10 @@ En multivista, cada programa de vértices usa `Stereo::vs()`, `TO_EYE` y, si nec
   las versiones anteriores se saltan). Cada tres dan un trofeo y un **Power Armor Repair Kit**, y con las 26 sale el último trofeo. El kit
   deja al 100 % la servoarmadura puesta, con su casco; no es del juego (`src/data/own_records.h`). De visita no cuentan. `f3info premio <Data>`. `f3info origami <Data> sitios <celda>`
   busca huecos en las mesas, y `comprueba`, que las puestas apoyan y no tocan nada.
+- **Pistas de las figuras**: a Trastorillo se le pregunta "Can you give me a clue?" y dice dónde puede estar una de las que faltan; cada
+  vez, otra. Van por zonas, empezando por Megaton (`kClues`, en `src/world/wanderer.cpp`). Sin misión en el Pip-Boy ni marca en el
+  mapa. La del panda rojo avisa de que su aula (`Vault101d`) no se vuelve a pisar: al regresar al refugio se entra en
+  `Vault101dMS16`, que es otra celda. `f3info vagabundo <Data>`.
 - **La ballena y el museo** (solo se descubre en cooperativo; no es del juego): cuando a los dos amigos les hace efecto el alcohol a la
   vez, habiendo estado a menos de 14 m, y salen al Yermo, a los 20 s cruza el cielo una ballena de origami de 200 m, una sola vez por
   partida. Dura 3 minutos y lleva una cifra pintada a brocha, distinta para cada uno (`src/world/whale.h`, sección `WHAL`;

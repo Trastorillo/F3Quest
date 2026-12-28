@@ -23,6 +23,7 @@ constexpr uint32_t kWandererWho = 0xF3000837;      // y lo que opinan de él: "W
 constexpr uint32_t kWandererPorts = 0xF3000838;    // "Have you made any other worlds?": los otros ports del autor
 constexpr uint32_t kWandererPortsOpen = 0xF3000839;  // y sus dos respuestas
 constexpr uint32_t kWandererPortsLater = 0xF300083A;
+constexpr uint32_t kWandererClue = 0xF300083B;     // "Can you give me a clue?"
 constexpr uint32_t kWandererLines = 0xF3000840;    // desde aquí, frases (WandererLine)
 
 enum WandererLine : uint32_t {
@@ -31,6 +32,7 @@ enum WandererLine : uint32_t {
     kWorldLine, kCoffeeAsk, kCoffeeOpen, kCoffeeLater,
     kPreachFirst,  // y las siguientes: lo que dice al pasar
     kPortsAsk = kWandererLines + 0x20, kPortsOpen, kPortsLater,
+    kClueFirst,  // y las siguientes: una pista por figura, en el orden de kClues (wanderer.cpp). Hasta kReplyFirst
     kReplyFirst = kWandererLines + 0x40,    // las de cualquiera; las de los demás, en el orden de kNeighbours
     kRetortFirst = kWandererLines + 0x80,
     kOpinionFirst = kWandererLines + 0xC0,
@@ -60,6 +62,9 @@ struct WandererState {
     int found = 0, all = 0, kits = 0;  // figuras encontradas, las que hay y kits por entregar
     int mine = 0, theirs = 0;          // las cifras de la ballena
 };
+// Las pistas, en el orden en que las da: las de Megaton, las primeras
+int wandererClues();
+const char* wandererClueFigure(int i);
 std::string wandererText(const std::string& line, const WandererState& s);
 
 // La versión del programa, que la dice él. La pone main.cpp

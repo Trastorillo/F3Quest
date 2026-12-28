@@ -1,5 +1,5 @@
 // f3info vagabundo <Data>: Trastorillo (world/wanderer.h). Aparece en Megaton una sola vez, pasea, va diciendo lo suyo, da los
-// kits de las figuras encontradas y abre la página del autor solo si se le dice que sí
+// kits de las figuras encontradas y las pistas de las que faltan, y abre la página del autor solo si se le dice que sí
 #include <set>
 
 #include "coop_player.h"
@@ -110,11 +110,27 @@ int vagabundoCommand(int argc, char** argv) {
     // La primera vez
     auto s = p.greet();
     check(has(s, "creator of this world") && has(s, "version 2.0.0") && has(s, "26 of them"), "se presenta, con la versión y las figuras");
-    if (!check(p.choosing() && p.menu().title == "TrAsToRiLlo" && p.menu().buttons.size() == 6, "cinco temas y adiós, ninguno del juego")) {
+    if (!check(p.choosing() && p.menu().title == "TrAsToRiLlo" && p.menu().buttons.size() == 7, "seis temas y adiós, ninguno del juego")) {
         for (const std::string& b : p.menu().buttons) std::printf("      <%s>\n", b.c_str());
     }
     s = p.choose("About your origami figures...");
     check(has(s, "1 of 26") && has(s, "2 more") && !kits(), "con una, faltan dos");
+    const std::string clue = "Can you give me a clue?";
+    {
+        std::set<std::string> told, with, spots(names.begin(), names.end());
+        for (int i = 0; i < wandererClues(); ++i) with.insert(wandererClueFigure(i));
+        check(with == spots && size_t(wandererClues()) == names.size(), "hay una pista para cada figura");
+        std::string first;
+        for (size_t i = 0; i + 1 < names.size(); ++i) {
+            s = p.choose(clue);
+            if (!check(s.size() == 1 && p.choosing(), "una pista cada vez")) break;
+            if (!i) first = s[0];
+            told.insert(s[0]);
+        }
+        check(told.size() == names.size() - 1, "ninguna repetida, ni de la que ya está encontrada: " + std::to_string(told.size()));
+        s = p.choose(clue);
+        check(s.size() == 1 && s[0] == first, "y vuelta a empezar");
+    }
     s = p.choose("Did you really create the world?");
     check(has(s, "2.0.0"), "la versión");
     s = p.choose("Can I buy you a coffee?");
@@ -194,6 +210,7 @@ int vagabundoCommand(int argc, char** argv) {
     p.choose("About your origami figures...");
     s = p.choose("About your origami figures...");
     check(kits() == 8 && has(s, "All 26"), "las 26: 8 kits en total");
+    check(p.choosing() && !std::count(p.menu().buttons.begin(), p.menu().buttons.end(), clue), "y ya no hay pistas que pedir");
     p.bye();
 
     // Partidas

@@ -65,7 +65,42 @@ const Neighbour kNeighbours[] = {
     {0x00000A64, "If you made the pipes, you made them badly!", "Says the leaks are on his list. Everything's on his list. Crazy old coot."},
 };
 
+// Una pista por figura (origami_spots.inc). Da la siguiente de las que faltan, así que van por zonas, de lo más cercano a lo más lejano
+struct Clue { const char* figure; const char* says; };
+const Clue kClues[] = {
+    {"bulldog", "The bulldog went where the noodles are, right here in Megaton. Follow the smell of an old brass lantern."},
+    {"fox", "The fox likes bad company. He's in the saloon up the ramp, where the drinks are watered and the owner counts every cap."},
+    {"cuckoo_clock", "You won't find the cuckoo clock on a table. Look up, at a wall in Moriarty's. It's right twice a day. I checked."},
+    {"owl", "The owl moved in with a woman who writes books. If she asks you to help with the research, run."},
+    {"mouse", "The mouse went where nobody asks you for rent. In Megaton, the ones with no house of their own all share one. Check the dinner table."},
+    {"buddha", "The Buddha is sitting very still among people who pray to a bomb. He doesn't mind. He doesn't mind anything."},
+    {"sparrow", "The sparrow is nesting in an empty house in Megaton. The sheriff has been known to give it to whoever takes care of that bomb."},
+    {"hereford", "The Hereford is a cow with one head. People here find that disturbing. She's up on a broken bridge, in Arefu, in the house of a family that's very, very quiet."},
+    {"cow_skull", "The cow skull is in Arefu too, at Evan King's. He guards that whole bridge, and he hasn't noticed it's paper."},
+    {"unicorn", "The unicorn joined a club. It's in a big town that isn't big at all, full of kids who got too old for a cave."},
+    {"violinist", "The violinist found the last real music in the wasteland. An old lady lives there alone, with a radio and no strings to play on. Be polite."},
+    {"cuckoo", "The cuckoo is in Girdershade, with the biggest Nuka-Cola fan alive. It's the one thing in that house that isn't a bottle."},
+    {"rabbit", "The rabbit went down a hole, of course. It's in a cave where nobody is over sixteen, in the shop where they used to sell souvenirs."},
+    {"fox_wedding", "The foxes got married at sea, on a ship that never sails. I wasn't invited, and I folded the groom! Try the upper deck."},
+    {"fox_bride", "The fox bride slipped away from her own party. She's still on that upper deck in Rivet City, and she isn't alone."},
+    {"fox_groom", "The fox groom? Find the bride. He hasn't left her side since the wedding. Rivet City, upper deck."},
+    {"whale", "This whale is a small one, don't get excited. She picked the only ship that swims worse than she does. Rivet City, upper deck, on a low table."},
+    {"ship", "I folded a ship and she sailed into a bigger ship. Rivet City, upper deck. Somebody has set the table around her."},
+    {"seahorse", "The seahorse drinks. It's in the belly of Rivet City, in a bar with a muddy name. Count the empty bottles."},
+    {"butterflyfish", "The butterflyfish swam up instead of down. It's in the bridge tower of Rivet City, watching a game of chess nobody finishes."},
+    {"harpy", "The harpy went down to Underworld, and she kept going, to the ninth circle. They serve drinks there."},
+    {"grim_reaper", "The Grim Reaper took a room in a city where everybody already looks dead. He says business is slow. Ask Carol, in Underworld."},
+    {"violin", "The violin has expensive taste. It's in a suite in the tallest tower in the wasteland, the one with the doorman who hates everybody."},
+    {"dragon", "The dragon sleeps at the very top of Tenpenny Tower, in the penthouse. Dragons always end up with the rich."},
+    {"griffin", "The griffin signed up with the Brotherhood. It's inside the Citadel, on a desk in the B Ring. They won't let just anybody walk in."},
+    {"red_panda", "The red panda never saw the sun. I left it by the projector, in the classroom of the vault you grew up in. If you missed it, that room is shut for good. I won't hold it against you."},
+};
+static_assert(kClueFirst + std::size(kClues) <= kReplyFirst);
+
 }  // namespace
+
+int wandererClues() { return int(std::size(kClues)); }
+const char* wandererClueFigure(int i) { return kClues[i].figure; }
 
 std::string& programVersion() {
     static std::string v = "?";
@@ -83,6 +118,7 @@ void addWandererDialogue(QuestDb& db, uint32_t greeting) {
         db.topics[id] = t;
     };
     topic(kWandererFigures, "F3QWandererFigures", "About your origami figures...", kTopicTopic, 0x02);
+    topic(kWandererClue, "F3QWandererClue", "Can you give me a clue?", kTopicTopic, 0x02);
     topic(kWandererWorld, "F3QWandererWorld", "Did you really create the world?", kTopicTopic, 0x02);
     topic(kWandererCoffee, "F3QWandererCoffee", "Can I buy you a coffee?", kTopicTopic, 0x02);
     topic(kWandererOpen, "F3QWandererOpen", "Sure. Open your page in the web browser.", kTopicTopic, 0);
@@ -126,6 +162,7 @@ void addWandererDialogue(QuestDb& db, uint32_t greeting) {
          {"Nothing yet? Start here in Megaton. The saloon, the store, the Brass Lantern... I think I left one in each.",
           "Get close, read the note, and keep count. Three figures, one Power Armor Repair Kit."});
     line(kSomeFound, kWandererFigures, 0, {"That's {found} of {all}. {next}"});
+    for (uint32_t i = 0; i < std::size(kClues); ++i) line(kClueFirst + i, kWandererClue, 0, {kClues[i].says});
     line(kWorldLine, kWandererWorld, 0,
          {"Well... other people dreamed it first, a long time ago. But I'm the one who ported it. Rock by rock, so you could stand in it.",
           "It's on version {version} now. If you fall through the floor, that's not a bug. That's an unfinished basement."});
@@ -196,6 +233,14 @@ std::string wandererText(const std::string& in, const WandererState& s) {
 
 // ---------------------------------------------------------------- en el mundo
 
+// La siguiente de las que faltan, detrás de la última que ha dicho; -1 si están todas
+int GameWorld::nextClue() const {
+    const int n = wandererClues();
+    for (int i = 0; i < n; ++i)
+        if (const int at = (clueAt_ + i) % n; !origamiFound_.count(wandererClueFigure(at))) return at;
+    return -1;
+}
+
 int GameWorld::kitsOwed() const { return int(origamiFound_.size()) / kEach - kitsGiven_; }
 
 WandererState GameWorld::wandererState() const {
@@ -238,6 +283,7 @@ bool GameWorld::wandererSays(uint32_t info, uint32_t speaker) {
         if (info >= kOpinionFirst && !said_.count(kMeet)) return false;
         return baseOf(speaker) == kNeighbours[info - (info >= kOpinionFirst ? kOpinionFirst : kRetortFirst)].base;
     }
+    if (info >= kClueFirst && info < kClueFirst + std::size(kClues)) return int(info - kClueFirst) == nextClue();
     const int found = int(origamiFound_.size()), all = int(origamiSpots().size()), kits = kitsOwed();
     switch (info) {
         case kHasKits: case kGiveKits: return kits > 0;
@@ -249,6 +295,7 @@ bool GameWorld::wandererSays(uint32_t info, uint32_t speaker) {
 }
 
 void GameWorld::wandererSaid(uint32_t info) {
+    if (info >= kClueFirst && info < kClueFirst + std::size(kClues)) clueAt_ = int(info - kClueFirst) + 1;  // la próxima vez, otra
     if (info >= kWhaleHeard && info < kWhaleHeard + 10) whaleGuess_ = int(info - kWhaleHeard);
     if (info >= kWhaleYes && info < kWhaleYes + 10 && whaleSecret_.stage == WhaleSecret::kSeen) {
         whaleSecret_.stage = WhaleSecret::kFound;
