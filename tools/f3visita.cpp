@@ -1023,6 +1023,7 @@ int enemies(const std::string& dir, const std::string& cell, bool bad, bool chat
     settle(115);
     const auto grudges = enemy->grudges;
     const double temper = t.a.cs.getAV(id, 0);
+    const float radius = std::exchange(enemy->aggroRadius, 0.0f);  // con radio de agresión, tan cerca ataca: sería enemigo
     t.a.cs.setAV(id, 0, 0), enemy->grudges.clear();
     host.stopCombat(id);
     const float calm = x->health;
@@ -1030,7 +1031,7 @@ int enemies(const std::string& dir, const std::string& cell, bool bad, bool chat
     press(0.1);
     t.run(1);
     CHECK(x->health == calm, "a quien no es enemigo no le hace nada");
-    enemy->grudges = grudges, t.a.cs.setAV(id, 0, temper);
+    enemy->grudges = grudges, enemy->aggroRadius = radius, t.a.cs.setAV(id, 0, temper);
     f3net::Fight far;
     far.type = f3net::Fight::Shot, far.place = frame.place, far.weapon = gun, far.amount = 40, far.dir[1] = 1;
     for (int c = 0; c < 3; ++c) far.from[c] = x->pos[c];
