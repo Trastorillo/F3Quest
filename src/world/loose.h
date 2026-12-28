@@ -20,7 +20,8 @@ public:
     static constexpr float kMaxSpeed = 900.0f;   // unidades/s (~13 m/s)
 
     // m: su colocación (columnas, con la escala). false si el modelo no tiene malla
-    bool create(const NifModel& model, const float m[16]);
+    // fine: con más puntos en los objetos grandes, para el que se va a mover (cuesta más: no para tantear cuál está cerca)
+    bool create(const NifModel& model, const float m[16], bool fine = false);
     // Avanza dt segundos. target: a dónde tiene que ir el origen y con qué giro (la mano); nullptr: suelto
     struct Target { float pos[3]; float rot[9]; };
     void step(float dt, const GatherFn& gather, const Target* target = nullptr);

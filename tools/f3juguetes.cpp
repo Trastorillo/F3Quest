@@ -78,6 +78,17 @@ int juguetesCommand(int argc, char** argv) {
         const Record* r = esm.byEditorId(argv[4]);
         list.push_back(r ? r->formId : uint32_t(std::strtoul(argv[4], nullptr, 16)));
     }
+    // Lo que se mete en el suelo su peor vértice, cada uno sobre el suelo que tiene en su sitio (en lo grande, el del centro no vale)
+    auto sunk = [&](const NifModel& model, const float* m) {
+        float most = 0;
+        for (const NifShape& sh : model.shapes)
+            for (size_t i = 0; i + 2 < sh.positions.size(); i += 3 * 4) {
+                float v[3], g = 0;
+                for (int k = 0; k < 3; ++k) v[k] = m[k] * sh.positions[i] + m[4 + k] * sh.positions[i + 1] + m[8 + k] * sh.positions[i + 2] + m[12 + k];
+                if (cw.groundHeight(v[0], v[1], v[2] + 20, v[2], g)) most = std::max(most, g - v[2]);
+            }
+        return most;
+    };
     size_t bad = 0, stopped = 0;
     double worst = 0, total = 0;
     size_t ticks = 0;
@@ -152,9 +163,12 @@ int juguetesCommand(int argc, char** argv) {
         if (gap >= 15) ++stopped;  // algo lo frena por el camino (la balda de encima de una estantería)
         const bool ok = rested && passed && kept && grabs == events + 1 && (all || gap < 15) && turned < 0.01f && over > -3 && over < 60 && t < 16;
         if (!ok) ++bad;
-        if (!all || !ok)
+        if (!all || !ok) {
+            cw.setEnabled(pi, false);
+            std::printf("     hundido %.1f al empezar y %.1f al final; radio %.0f\n", sunk(model, before), sunk(model, p.m), end.radius());
             std::printf("%s %s [%08X] masa %.1f: en la mano a %.1f de donde toca, giro %.4f; de (%.0f, %.0f, %.0f) y se para en %.1f s en (%.0f, %.0f, %.0f), %.1f sobre lo que tiene debajo\n",
                         ok ? "OK  " : "MAL ", edid.c_str(), ref, model.looseMass, gap, turned, o[0], o[1], o[2], t, last[0], last[1], last[2], over);
+        }
         shot("despues");
         lo.clear();
         cw.setEnabled(pi, true);

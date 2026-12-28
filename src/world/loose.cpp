@@ -101,7 +101,7 @@ constexpr float kStep = 1.0f / 240.0f;
 
 }  // namespace
 
-bool LooseBody::create(const NifModel& model, const float m[16]) {
+bool LooseBody::create(const NifModel& model, const float m[16], bool fine) {
     const float s = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
     if (!(s > 1e-5f)) return false;
     float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
@@ -130,6 +130,31 @@ bool LooseBody::create(const NifModel& model, const float m[16]) {
                     dup = std::fabs(pts_[i] - p[0]) + std::fabs(pts_[i + 1] - p[1]) + std::fabs(pts_[i + 2] - p[2]) < 0.2f;
                 if (!dup) pts_.insert(pts_.end(), p, p + 3);
             }
+    // Los grandes y desparramados (un esqueleto tirado) se hundirían entre punto y punto: se añade el vértice más alejado de los
+    // que ya hay, hasta que ninguno quede a más de kGap
+    constexpr float kGap = 9;
+    constexpr size_t kMost = 72;
+    if (fine && std::max({half_[0], half_[1], half_[2]}) > 30) {
+        std::vector<float> all, away;
+        for (const NifShape& sh : model.shapes)
+            for (size_t i = 0; i + 2 < sh.positions.size(); i += 3)
+                for (int k = 0; k < 3; ++k) all.push_back(sh.positions[i + k] * s - c_[k]);
+        away.assign(all.size() / 3, 1e18f);
+        size_t seen = 0;
+        while (true) {
+            size_t far = 0;
+            for (size_t v = 0; v < away.size(); ++v) {
+                for (size_t i = seen; i < pts_.size(); i += 3) {
+                    const float d[3] = {all[v * 3] - pts_[i], all[v * 3 + 1] - pts_[i + 1], all[v * 3 + 2] - pts_[i + 2]};
+                    away[v] = std::min(away[v], dot(d, d));
+                }
+                if (away[v] > away[far]) far = v;
+            }
+            seen = pts_.size();
+            if (away[far] < kGap * kGap || seen >= kMost * 3) break;
+            pts_.insert(pts_.end(), &all[far * 3], &all[far * 3] + 3);
+        }
+    }
     radius_ = 0;
     for (size_t i = 0; i < pts_.size(); i += 3) radius_ = std::max(radius_, std::sqrt(dot(&pts_[i], &pts_[i])));
     radius_ = std::max(radius_, 0.5f);
@@ -391,7 +416,7 @@ bool LooseObjects::add(uint32_t ref) {
     const float* m = nullptr;
     if (!place || !place(ref, model, m) || !model || !(model->looseMass > 0)) return false;
     Item it;
-    if (!it.body.create(*model, m)) return false;
+    if (!it.body.create(*model, m, true)) return false;
     it.body.origin(it.home);
     it.body.euler(it.homeRot);
     it.fromZ = it.home[2];
