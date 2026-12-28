@@ -37,7 +37,7 @@ struct Visits : WorldEvents {
 int listPerks(const EsmFile& esm) {
     EffectDb db(esm);
     const std::set<int> done = {entry::WeaponDamage, entry::CritChance, entry::CritDamage, entry::MineExplodes, entry::LimbDamage, entry::HitChance,
-        entry::Experience, entry::SkillPoints, entry::BookSkill, entry::HealthRecovered, entry::BuyPrice, entry::RetryTerminal, entry::DeathItems,
+        entry::Experience, entry::SkillPoints, entry::BookSkill, entry::BuyPrice, entry::RetryTerminal, entry::DeathItems,
         entry::MaxCarry, entry::AddictionChance, entry::ChemDuration, entry::DrinkRadiation, 27 /* activar */, entry::Stranger, entry::ParalyzingPalm,
         entry::SilentRunning, entry::RetryLock, entry::ConcentratedFire, entry::GunSpread, entry::ActionPoints, entry::EnemyCritChance};
     int missing = 0;
@@ -116,6 +116,288 @@ void levelUpMenus(Player& p, uint32_t training, uint32_t tag) {
     CHECK(!menu.open() && now.size() == tags.size() + 1 && std::includes(now.begin(), now.end(), tags.begin(), tags.end()), "una destacada más, y las de antes se quedan");
 }
 
+// Las que no hacen nada por sí mismas (lo pregunta otro: una condición o un guion), las de guion y las que ponen una etapa.
+// Con otro jugador, al aire libre y sin combate: cambian al personaje para siempre
+void scriptPerks(const EsmFile& esm, const QuestDb& db) {
+    std::puts("== las que van por guiones y condiciones");
+    CombatHooks fight;
+    Player q(esm, db, "Bob");
+    GameHooks h;
+    h.actors = &q.cs, h.character = &q.cs, h.combat = &fight;
+    q.w->setHooks(h);
+    CharacterSystem& cs = q.cs;
+    auto F = [&](const char* edid) {
+        const Record* r = esm.byEditorId(edid);
+        if (!r) check(false, std::string("no está ") + edid);
+        return r ? r->formId : 0u;
+    };
+    if (!q.start() || !q.go(0x3C)) return void(check(false, "al yermo"));
+    const std::map<std::string, int> before = q.w->unsupported();
+    auto ask = [&](uint16_t fn, uint32_t param, uint32_t who, float value) {
+        Condition c;
+        c.function = fn, c.param1 = param, c.value = value;
+        return q.w->conditions({c}, who, P);
+    };
+    auto run = [&](float secs) {
+        for (float t = 0; t < secs; t += 0.1f) {
+            q.tick(0.1f);
+            for (int i = 0; i < 8 && q.w->menuOpen(); ++i) q.w->pressButton(0), q.tick(0.01f);  // los avisos paran el mundo
+        }
+    };
+    auto hourIs = [&](double to) { q.w->advanceHours(std::fmod(to - q.w->hour() + 24, 24)); };
+    auto value = [&](int a) { return cs.getAV(P, a); };
+    char text[200];
+    cs.setAV(P, av::Health, 5000), cs.restoreAV(P, av::Health, 1e6);
+    run(1);
+
+    // Child at Heart: cada respuesta que pregunta por ella
+    {
+        const uint32_t perk = F("ChildAtHeart");
+        std::vector<Condition> asks;
+        for (const auto& [id, info] : db.infos)
+            for (const Condition& c : info.conditions)
+                if (c.function == 449 && c.param1 == perk) asks.push_back(c);
+        auto results = [&] { std::vector<bool> r; for (const Condition& c : asks) r.push_back(q.w->conditions({c}, F("LucasSimmsRef"), P)); return r; };
+        const std::vector<bool> without = results();
+        cs.addPerk(perk);
+        const std::vector<bool> with = results();
+        cs.removePerk(perk);
+        int turned = 0, fighting = 0;
+        for (size_t i = 0; i < asks.size(); ++i) {
+            turned += without[i] != with[i], fighting += asks[i].runOn == 3;  // esas, al objetivo del combate, que aquí no hay
+        }
+        std::snprintf(text, sizeof text, "Child at Heart: cambia %d condiciones de diálogo de %zu (%d son para peleas)", turned, asks.size(), fighting);
+        CHECK(turned > 0 && turned + fighting == int(asks.size()), text);
+    }
+    // Fast Metabolism
+    {
+        auto cure = [&] {
+            cs.damageAV(P, av::Health, 1000);
+            const double was = value(av::Health);
+            cs.castOnSelf(P, F("Stimpak"));
+            return value(av::Health) - was;
+        };
+        const double plain = cure();
+        cs.addPerk(F("FastMetabolism"));
+        const double more = cure();
+        cs.removePerk(F("FastMetabolism"));
+        std::snprintf(text, sizeof text, "Fast Metabolism: el estimulante cura un 20 %% más (%.1f -> %.1f)", plain, more);
+        CHECK(plain > 0 && std::fabs(more / plain - 1.2) < 0.01, text);
+    }
+    // Party Boy/Girl: sin abstinencia del alcohol; Rad Tolerance: sin lo malo de la primera radiación
+    auto spared = [&](const char* perk, int a, const char* what) {
+        run(1);
+        const double bad = value(a);
+        cs.addPerk(F(perk));
+        run(1);
+        const double good = value(a);
+        cs.removePerk(F(perk));
+        std::snprintf(text, sizeof text, "%s: %s (%s %.0f -> %.0f)", perk, what, av::codeName(a), bad, good);
+        CHECK(good == bad + 1, text);
+    };
+    const uint32_t hangover = F("WithdrawalAlcohol");
+    cs.addSpell(P, hangover);
+    spared("DLC03PartyBoy", av::Agility, "sin la abstinencia del alcohol");
+    spared("DLC03PartyGirl", av::Agility, "sin la abstinencia del alcohol");
+    cs.removeSpell(P, hangover);
+    cs.damageAV(P, av::RadiationRads, 250);
+    spared("DLC03RadTolerance", av::Endurance, "sin efectos de la primera radiación");
+
+    // Las que tienen guion propio. Primero sin ellas, el mismo rato
+    auto gains = [&](const char* perk, int a, float secs) {
+        run(1);
+        const double was = value(a);
+        run(secs);
+        const double alone = value(a) - was;
+        cs.addPerk(F(perk));
+        run(1);
+        const double from = value(a);
+        run(secs);
+        const double with = value(a) - from;
+        cs.removePerk(F(perk));
+        return with - alone;
+    };
+    const double rads = gains("DLC03RadAbsorption", av::RadiationRads, 40);
+    std::snprintf(text, sizeof text, "Rad Absorption: en 40 s la radiación baja 2 (%.2f)", rads);
+    CHECK(rads < -1.8 && rads > -2.2, text);
+    cs.restoreAV(P, av::RadiationRads, 1e4);
+    cs.damageAV(P, av::Health, 1000);
+    hourIs(12);
+    const double sun = gains("SolarPowered", av::Health, 20);
+    cs.addPerk(F("SolarPowered")), run(1);
+    const double strong = value(av::Strength);
+    hourIs(22), run(1);
+    const double weak = value(av::Strength);
+    cs.removePerk(F("SolarPowered"));
+    const double night = gains("SolarPowered", av::Health, 20);
+    std::snprintf(text, sizeof text, "Solar Powered: en 20 s cura %.2f de día y %.2f de noche; Fuerza %.0f y %.0f", sun, night, strong, weak);
+    CHECK(sun > 1.8 && sun < 2.2 && night == 0 && strong == weak + 2, text);
+    cs.damageAV(P, av::ActionPoints, 1e4);
+    cs.setAV(P, av::ActionPoints, 1000);
+    cs.damageAV(P, av::ActionPoints, 900);
+    const double points = gains("DLC03NervesOfSteel", av::ActionPoints, 20);
+    std::snprintf(text, sizeof text, "Nerves of Steel: en 20 s, %.2f puntos de acción más", points);
+    CHECK(points > 1.8 && points < 2.2, text);
+
+    // Las dos que mira el guion de DLC03CreatorQuest, y dormir en cualquier cama
+    const uint32_t cola = F("NukaCola"), quantum = F("MS05NukaColaQtm");
+    cs.addItem(P, cola, 25 - cs.itemCount(P, cola), true);
+    run(12);
+    const int idle = cs.itemCount(P, cola), had = cs.itemCount(P, quantum);
+    cs.addPerk(F("DLC03QuantumChemist"));
+    run(12);
+    CHECK(idle == 25 && cs.itemCount(P, cola) == 5 && cs.itemCount(P, quantum) == had + 2, "Quantum Chemist: 25 Nuka-Colas son 2 Quantum y 5 de las otras");
+    cs.removePerk(F("DLC03QuantumChemist"));
+    const uint32_t rested = F("WellRestedPerk");
+    auto sleep = [&] {
+        q.w->passHours(8, true);
+        run(12);
+        return cs.perkRank(rested) > 0;
+    };
+    const bool slept = sleep();
+    cs.addPerk(F("DLC03DeepSleep"));
+    CHECK(!slept && sleep(), "Deep Sleep: descansa bien en cualquier cama, y sin ella no");
+    cs.removePerk(F("DLC03DeepSleep"));
+    if (cs.perkRank(rested)) cs.removePerk(rested);
+    // Puppies!: Dogmeat muerto y lejos; el guion mira con un menú delante
+    {
+        const uint32_t dog = F("DogmeatRef");
+        auto pause = [&] {
+            cs.openPauseMenu();
+            for (int i = 0; i < 10; ++i) q.tick(0.1f);
+            cs.closeMenu();
+            q.tick(0.1f);
+            return fight.isDead(dog);
+        };
+        fight.kill(dog, 0);
+        const bool gone = pause();
+        cs.addPerk(F("DLC03Puppies"));
+        const bool still = pause();
+        CHECK(gone && !still && q.w->isTeammate(dog), "Puppies!: vuelve Dogmeat, y de compañero");
+        cs.removePerk(F("DLC03Puppies"));
+    }
+
+    // Las que ponen una etapa
+    {
+        // Animales de esa facción: 0 y 1 no son amigos, 3 amigo, 2 aliado
+        const uint32_t pals = F("AnimalFriendFaction");
+        std::vector<uint32_t> beasts;
+        for (const Record& r : esm.records())
+            if (r.type == fourcc("ACRE") && beasts.size() < 40 && ask(71, pals, r.formId, 1)) beasts.push_back(r.formId);
+        auto all = [&](int want) { return std::all_of(beasts.begin(), beasts.end(), [&](uint32_t b) { return q.w->reaction(b, P) == want; }); };
+        const bool foes = std::none_of(beasts.begin(), beasts.end(), [&](uint32_t b) { return q.w->reaction(b, P) >= 2; });
+        cs.addPerk(F("AnimalFriend"));
+        const bool calm = all(3);
+        cs.addPerk(F("AnimalFriend"));
+        std::snprintf(text, sizeof text, "Animal Friend: %zu animales, amigos con un rango y aliados con dos", beasts.size());
+        CHECK(!beasts.empty() && foes && calm && all(2), text);
+    }
+    auto shown = [&] {
+        int n = 0;
+        for (const auto& m : q.w->mapMarkers(true)) n += m.state > 0;
+        return n;
+    };
+    const int seen = shown(), places = int(q.w->mapMarkers(true).size());
+    cs.addPerk(F("Explorer"));
+    std::snprintf(text, sizeof text, "Explorer: del mapa se ven %d sitios de %d, y con ella %d", seen, places, shown());
+    CHECK(seen < places && shown() == places, text);
+    // Lo que sale de una lista de objetos, de muchas veces, con la global de antes y la de después
+    auto loot = [&](const char* list) {
+        int n = 0;
+        for (int i = 0; i < 400; ++i) {
+            std::vector<std::pair<uint32_t, int>> out;
+            cs.items().resolve(F(list), 1, 10, out);
+            n += !out.empty();
+        }
+        return n;
+    };
+    for (const auto& [perk, list] : {std::pair("FortuneFinder", "CapsFortuneFinder"), std::pair("Scrounger", "Ammo308CaliberScrounger")}) {
+        const int few = loot(list);
+        cs.addPerk(F(perk));
+        const int many = loot(list);
+        std::snprintf(text, sizeof text, "%s: de 400 veces sale algo %d, y con ella %d", perk, few, many);
+        CHECK(many > few, text);
+    }
+    const int level = cs.player().level();
+    cs.addPerk(F("HereandNow"));
+    CHECK(cs.player().level() == level + 1, "Here and Now: un nivel más");
+    cs.autoLevelUp();
+    q.tick(0.1f);
+    const int low[7] = {1, 3, 4, 5, 6, 9, 10};
+    cs.setSpecial(low);
+    std::array<double, 7> was{};
+    for (int i = 0; i < 7; ++i) was[size_t(i)] = cs.getPermanentAV(P, av::Strength + i);
+    auto raised = [&](double to) {
+        bool ok = true;
+        for (int i = 0; i < 7; ++i) ok &= cs.getPermanentAV(P, av::Strength + i) == std::max(to, was[size_t(i)]);
+        return ok;
+    };
+    cs.addPerk(F("DLC03NoWeakness"));
+    CHECK(raised(5), "No Weakness: todo lo que no llega a 5, a 5");
+    cs.addPerk(F("DLC03AlmostPerfect"));
+    CHECK(raised(9), "Almost Perfect: todo a 9, y el 10 se queda");
+    auto karma = [&](double start, const char* perk) {
+        cs.setAV(P, av::Karma, start);
+        cs.addPerk(F(perk));
+        cs.removePerk(F(perk));
+        return value(av::Karma);
+    };
+    const double evil = karma(1000, "DLC03DevilsHighway"), good = karma(-1000, "DLC03EscalatorToHeaven"), even = karma(-700, "DLC03KarmicRebalance");
+    std::snprintf(text, sizeof text, "Karma: Devil's Highway 1000 -> %.0f, Escalator to Heaven -1000 -> %.0f, Karmic Rebalance -700 -> %.0f", evil, good, even);
+    CHECK(evil <= -750 && good >= 750 && even == 0, text);
+    cs.addPerk(F("DLC03Warmonger"));
+    int notes = 0;
+    for (const char* n : {"BottlecapMine", "DartGun", "DeathclawGauntlet", "NukaCocktail", "RailwayRifle", "RockitLauncher", "Shishkebab"})
+        notes += cs.hasNote(F((std::string("Schematics") + n + "Note20").c_str()));
+    CHECK(notes == 7, "Warmonger: los siete esquemas, en su mejor versión");
+    std::string undone;
+    for (const auto& [f, n] : q.w->unsupported())
+        if (auto it = before.find(f); it == before.end() || it->second < n) undone += " " + f;
+    std::printf("    funciones de guion sin hacer en todo esto:%s\n", undone.empty() ? " ninguna" : undone.c_str());
+}
+
+// Con el combate: la explosión de Nuclear Anomaly y lo que revienta Bloody Mess, con un blanco vivo a mano
+void bloodyPerks(Player& p, CombatWorld& w, uint32_t ref, uint32_t mess, uint32_t nuclear) {
+    std::puts("== a lo bruto");
+    CharacterSystem& cs = p.cs;
+    auto run = [&](float secs) { for (float t = 0; t < secs; t += 0.05f) p.tick(0.05f); };
+    auto burst = [&] {  // de 40 muertes de un tiro normal en el pecho o la cabeza, en cuántas pierde algo
+        int n = 0;
+        for (int i = 0; i < 40; ++i) {
+            w.resurrect(ref);
+            Combatant& c = *w.combatant(ref);
+            c.lastAttacker = P, c.lastDamage = 10, c.lastCrit = c.lastExplosive = false, c.lastWeapon = 0;
+            c.killLimb = i % 2 ? kLimbHead1 : kLimbTorso;
+            w.kill(ref, P);
+            n += w.combatant(ref)->limbsGone != 0;
+            run(0.2f);
+        }
+        return n;
+    };
+    const int without = burst();
+    cs.addPerk(mess);
+    const int with = burst();
+    cs.removePerk(mess);
+    char text[160];
+    std::snprintf(text, sizeof text, "Bloody Mess: de 40 muertes revientan %d, y con ella %d", without, with);
+    CHECK(without == 0 && with >= 20, text);
+    w.resurrect(ref);
+    cs.addPerk(nuclear);
+    run(1);
+    const int blasts = w.explosions();
+    cs.restoreAV(P, av::Health, 1e6);
+    run(1);
+    const int healthy = w.explosions();
+    cs.damageAV(P, av::Health, cs.getAV(P, av::Health) - 15);
+    run(1);
+    const double left = cs.getAV(P, av::Health);
+    const int hurt = w.explosions();
+    run(5);
+    std::snprintf(text, sizeof text, "Nuclear Anomaly: con 15 de salud estalla una vez, y sigue vivo (salud %.0f)", left);
+    CHECK(healthy == blasts && hurt == blasts + 1 && w.explosions() == hurt && left > 0, text);
+    cs.removePerk(nuclear);
+}
+
 }  // namespace
 
 int ventajasCommand(int argc, char** argv) {
@@ -157,9 +439,6 @@ int ventajasCommand(int argc, char** argv) {
         if (const WeaponStats* s = w.playerWeapon(); s && s->ammo) cs.addItem(P, s->ammo, 500, true);
     };
     cs.setAV(P, av::Health, 5000), cs.restoreAV(P, av::Health, 1e6);
-
-    std::puts("== al subir de nivel");
-    levelUpMenus(p, F("IntenseTraining"), F("Tag"));
 
     std::puts("== armas");
     auto damage = [&](const char* gun) { return cs.perkValue(entry::WeaponDamage, 100, 0, gun ? F(gun) : 0); };
@@ -477,6 +756,14 @@ int ventajasCommand(int argc, char** argv) {
     const uint32_t real = p.w->strangerComes(in.feet, 0);
     CHECK(real && p.w->refBase(real) == F("Stranger"), "y el de verdad sale en el mundo");
     p.w->strangerLeaves(real);
+
+    bloodyPerks(p, w, other ? other : ref, F("BloodyMess"), F("DLC03NuclearAnomaly"));
+    std::puts("== al subir de nivel");
+    {
+        Player fresh(esm, db, "Carol");  // otro: deja puestas ventajas que cambiarían lo que se mide en los demás
+        if (check(fresh.start(), "otro jugador")) levelUpMenus(fresh, F("IntenseTraining"), F("Tag"));
+    }
+    scriptPerks(esm, db);
     std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
     return failures ? 1 : 0;
 }

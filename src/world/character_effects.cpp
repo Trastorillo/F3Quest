@@ -533,9 +533,6 @@ void CharacterSystem::tickEffects(float dt) {
     if (secondTimer_ < 1) return;
     const double secs = secondTimer_;
     secondTimer_ = 0;
-    // Salud por segundo que dan las ventajas (Solar Powered)
-    if (const double heal = perkValue(entry::HealthRecovered, 0); heal > 0 && stats(kPlayerRef).get(av::Health) > 0)
-        restoreAV(kPlayerRef, av::Health, heal * secs);
     std::vector<std::pair<uint32_t, std::pair<int, double>>> flow;
     for (const auto& [id, a] : actors_)
         for (const auto& f : a.perSecond) flow.push_back({id, f});
