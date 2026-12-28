@@ -27,7 +27,7 @@ class Skyline {
 public:
     static constexpr int kDirs = 256;  // rumbos: el 0 mira al este (+x) y crecen hacia el norte
     // Por rumbo: tangente de la altura del borde, distancia hasta él (kFar si es más alto que el ojo: no deja ver agua
-    // detrás, y si es un techo, como la cubierta de Rivet City, se refleja en toda la de debajo), cuánto es de objeto (0: suelo) y su niebla
+    // detrás), cuánto es de objeto (0: suelo) y su niebla
     static constexpr float kFar = 60000;  // cabe en 16 bits
     struct Dir { float tan = -10, dist = kFar, object = 0, fog = 0; };
 

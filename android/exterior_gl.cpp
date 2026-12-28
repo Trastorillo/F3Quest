@@ -421,7 +421,7 @@ void main() {
     float rt = max(r.z, 0.0) / (length(r.xy) + 1e-4);
     vec4 b = textureLod(uBank, vec2(atan(r.y, r.x) * 0.15915494, 0.5), 0.0);
     float over = (1.0 - smoothstep(b.x - 0.08, b.x + 0.08, rt)) * sat((b.y * 1.1 - length(vEye.xy)) / (b.y * 0.2));
-    vec3 own = mix(uBankGround, uBankObject, b.z) * (0.7 + 0.3 * sat(rt / max(b.x, 0.01)));
+    vec3 own = mix(uBankGround, uBankObject, b.z) * (0.45 + 0.8 * sat(rt / max(b.x, 0.01)));
     up = mix(up, mix(own, uFogColor, b.w), over);
     vec3 mirror = mix(uReflection * light, up, uOptics.y);
     // Destellos: las dos capas a la vez hacia el sol

@@ -10,6 +10,8 @@
 namespace f3 {
 namespace {
 constexpr float kNone = CellTops::kNone;
+constexpr float kRoof = 12;       // cuadros
+constexpr float kTanMax = 0.9f;   // más arriba siempre se ve cielo
 
 int square(float v) { return int(std::floor(v / kLandSpacing)); }
 
@@ -133,9 +135,12 @@ void Skyline::march(const float eye[3], const SkyState& sky, int count) {
             float land = kNone;
             if (std::min({ground_[g], ground_[g + 1], ground_[g + kSide], ground_[g + kSide + 1]}) > kNone)
                 land = (ground_[g] * (1 - fx) + ground_[g + 1] * fx) * (1 - fy) + (ground_[g + kSide] * (1 - fx) + ground_[g + kSide + 1] * fx) * fy;
-            const float high = std::max(land, top_[g]);
+            // Lo que cuelga sobre el agua cerca del ojo (una pasarela, la cubierta de Rivet City) no llega hasta abajo: si contara,
+            // toda el agua de alrededor saldría de un solo color
+            const bool roof = water_[g] > kNone && d < kRoof;
+            const float high = roof ? land : std::max(land, top_[g]);
             if (high <= level) continue;
-            const float dist = d * kLandSpacing, t = (high - 2 * level + eye[2]) / dist;  // desde el ojo reflejado
+            const float dist = d * kLandSpacing, t = std::min((high - 2 * level + eye[2]) / dist, kTanMax);  // desde el ojo reflejado
             if (t > best.tan) best.tan = t, far_ = dist, best.dist = high > eye[2] ? kFar : std::min(dist, kFar), best.object = top_[g] > land + 40 ? 1.0f : 0.0f;
         }
         if (best.tan > -10) best.fog = skyFog(sky, far_);
