@@ -1,6 +1,6 @@
-# Continuar desde F3Quest 2.4.0
+# Continuar desde F3Quest 2.4.1
 
-Comprueba la rama y el commit antes de empezar. La etiqueta `v2.4.0` corresponde a `9c165e5` (APK 54).
+Comprueba la rama y el commit antes de empezar. La versión publicada es la etiqueta `v2.4.1` (APK 55). La elección de habilidades tras el G.O.A.T., S.P.E.C.I.A.L. y la subida de nivel se abren delante de ti, no en la muñeca.
 Consulta el [README](README.md) para instalar, compilar y revisar los controles.
 
 ## Pruebas recomendadas en Quest 3

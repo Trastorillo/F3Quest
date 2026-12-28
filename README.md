@@ -24,11 +24,12 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
-## Estado de la versión 2.4.0
+## Estado de la versión 2.4.1
 
+- La elección de habilidades tras el G.O.A.T., S.P.E.C.I.A.L. y la subida de nivel se abren delante de ti, no en la muñeca.
 - Tu vida sale encima de la brújula, y el nombre y la vida del enemigo al apuntarle, mirarle o darle.
 - En cooperativo, el invitado oye a los personajes que hablan con el anfitrión y también la música de Galaxy News Radio. Los diálogos necesitan la 2.4 en las dos gafas.
-- Intense Training y Tag! abren su menú al subir de nivel, y funcionan Bloody Mess, Deep Sleep y el descanso en la cama propia. Los cambios de la 2.4.0 se han probado en PC; falta comprobarlos jugando en las gafas.
+- Intense Training y Tag! abren su menú al subir de nivel, y funcionan Bloody Mess, Deep Sleep y el descanso en la cama propia. Los cambios de la 2.4.0 y la 2.4.1 se han probado en PC; falta comprobarlos jugando en las gafas.
 - Las personas y criaturas que saben nadar salen a flote. Las demás evitan el agua profunda. Los reflejos de las orillas se atenúan a 24 metros para evitar parpadeos al mover la cabeza.
 - Port Dev empieza desactivado y el cielo mantiene la hora elegida.
 - El motor incluye interiores y exteriores, ciclo de día y noche, clima, diálogos, inventario, combate, V.A.T.S., guardado e importación de partidas de PC.
