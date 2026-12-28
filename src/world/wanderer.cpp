@@ -135,10 +135,10 @@ void addWandererDialogue(QuestDb& db, uint32_t greeting) {
     ask.choices = {kWandererOpen, kWandererLater};
     line(kCoffeeOpen, kWandererOpen, 0, {"Bless you, friend. I'll put your name on a cloud."});
     line(kCoffeeLater, kWandererLater, 0, {"No hurry. The world isn't going anywhere. I'd know."});
-    // Sus otros ports: WakerQuest, Super Mario Sunshine y Mario Kart GP. Todo verdad, y no hay quien se lo crea
+    // Sus otros ports: WakerQuest, Mareshine Quest (Super Mario Sunshine) y Mario Kart GP. Todo verdad, y no hay quien se lo crea
     DialogInfo& ports = line(kPortsAsk, kWandererPorts, 0,
          {"Others? Ha! In WakerQuest I flooded a whole kingdom and gave a boy in green a boat that talks. The boat had opinions. Mostly about the wind.",
-          "Then there's Sunshine. An island, blue sky, and a plumber washing the walls with a water pump on his back. The pump talks too. No, I don't know why they all talk to me.",
+          "Then there's Mareshine. An island, all sunshine, and a plumber washing the walls with a water pump on his back. The pump talks too. No, I don't know why they all talk to me.",
           "And Mario Kart GP! That same plumber, a gorilla and a princess, throwing turtle shells at each other at full speed. I told Doctor Church. He took my temperature twice.",
           "You don't believe me either. But I keep my worlds in a place called GitHub: github.com/Trastorillo. Shall I open the door?"});
     ports.choices = {kWandererPortsOpen, kWandererPortsLater};
