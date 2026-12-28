@@ -685,6 +685,7 @@ bool GameWorld::skipDialogueLine() {
         l.speaker = t.speaker;
         l.voiceSuffix = t.voiceSuffix;
         view_.hush(l);
+        tellHush(t.speaker);
         speaking_.erase(t.speaker);
         log("diálogo: A pasa la línea " + std::to_string(t.response + 1) + " de " + hex8(t.info));
         t.left = 0;  // runTalks pasa a la siguiente respuesta o ejecuta el guion final una sola vez
@@ -817,6 +818,12 @@ void GameWorld::tickVisit(float dt) {
     if (!menu && player().cell != enteredCell_ && cellReady_) enterCell(player().cell);
     if (!menu) advanceHours(double(dt) * (scaleGlob_ ? rt_.getGlobal(scaleGlob_) : 30.0) / 3600.0);
     if (cellReady_) hooks_.combat->tick(dt);
+    for (auto it = friendLines_.begin(); it != friendLines_.end();) {
+        const uint32_t who = it->first;
+        const bool done = time_ >= it->second.until;
+        ++it;
+        if (done) friendHushes(who, false);
+    }
     if (!menu && cellReady_ && making_ >= 0) runMaking();
 }
 
@@ -891,6 +898,7 @@ bool GameWorld::friendAppears(uint32_t id, uint32_t base, const float pos[3], fl
 void GameWorld::visitMove(uint32_t space, const float pos[3], float yaw) {
     const Record* r = esm_.byFormId(space);
     if (!visiting_ || !r || (r->type != fourcc("WRLD") && r->type != fourcc("CELL"))) return;
+    friendSilence();  // los de donde estaba
     RefState& p = player();
     std::memcpy(p.pos, pos, sizeof(p.pos));
     p.rot[2] = yaw;
@@ -1250,6 +1258,7 @@ void GameWorld::startLine(Talk& t) {
     t.voiceSuffix = l.voiceSuffix;
     if (t.speaker == voiceRef_) noteSuffix_ = l.voiceSuffix;
     float d = view_.speak(l);
+    tellLine(t, l, s ? s->voiceType : 0);
     {
         Speaking& sp = speaking_[t.speaker];
         sp.emotion = t.response < in.responses.size() ? int(in.responses[t.response].emotionType) : 0;
@@ -3715,6 +3724,7 @@ void GameWorld::pauseScene(uint32_t actor) {
         l.speaker = t.speaker;
         l.voiceSuffix = t.voiceSuffix;
         view_.hush(l);
+        tellHush(t.speaker);
         speaking_.erase(t.speaker);
         for (uint32_t who : {t.speaker, t.target})
             if (speechIdles_.erase(who)) gesture(who, "");

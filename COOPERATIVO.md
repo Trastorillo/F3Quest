@@ -723,6 +723,12 @@ que pueden no dar justo donde los ve.
 5. **Lo que se queda en su partida:** objetos de misión, llaves, notas y los que tienen guion o nombre propio en los datos, para no
    estropearle las misiones. Sale `This has to stay in your friend's game.` Tampoco se abre lo que está cerrado con llave, hasta
    que lo abra el amigo.
+   **Oír a los personajes (2.4).** Lo que le dicen al anfitrión, y lo que hablan entre ellos, suena también en las gafas del invitado: desde donde está
+   quien habla, con el movimiento de labios, los gestos y el subtítulo (según las opciones de cada uno; a más de 57 m no sale). Si el anfitrión pasa una
+   frase con `A`, se calla para los dos. Las respuestas las elige solo él, y no se ven. Por la red va qué frase es (`SceneNews::kSay` y `kHush`, 48 y 38 bytes),
+   nunca el texto ni el audio; el servidor y el protocolo no cambian, y las versiones anteriores tiran esos avisos. Hace falta la 2.4 en las dos
+   gafas. No llegan: lo que se dice mientras el invitado carga un sitio, el principio de una frase ya empezada, ni las holocintas y la radio, que son de cada uno.
+   Se prueba con `f3info red visita voces <Data> [mala]`. Sin comprobar: el sonido en dos gafas.
 6. **Lo que no se puede de visita:** hablar, usar terminales, agarrar con la mano (el grip), esperar, guardar ni cargar.
    No se muere: ver «Pelear juntos».
 7. **Volver: pausa > `BACK TO MY OWN BUSINESS`.** Se vuelve a la partida propia, donde se estaba y tal como estaba. Lo
@@ -753,7 +759,7 @@ En la partida del anfitrión solo cambia lo que el invitado coge o deja, y puede
 | `src/world/game_world.cpp`, `quest_runtime.*`, `combat.cpp` | El mundo quieto: ni guiones, ni horarios, ni combate |
 | `src/world/help_signal.*`, `player_menus.cpp`, `pipboy_state.cpp` | El viaje en el mapa, la línea de la pausa y los avisos |
 | `android/main.cpp`, `remote_player.*`, `game_vr.*` | La carga, el cuerpo del amigo en la partida y las puertas |
-| `tools/f3visita.cpp`, `coop_player.h` | `f3info red visita prueba <Data>`, `objetos <Data> [viajero]`, `personaje <Data>` y `quietos <Data> <celda>`; `f3info red foto <Data> <salida> [NPC arma ropa...]` pinta al otro |
+| `tools/f3visita.cpp`, `coop_player.h` | `f3info red visita prueba <Data>`, `objetos <Data> [viajero]`, `personaje <Data>`, `voces <Data>` y `quietos <Data> <celda>`; `f3info red foto <Data> <salida> [NPC arma ropa...]` pinta al otro |
 
 **Comprobado en el PC.** `red visita prueba` monta tres partidas de verdad y pasa por todo lo de arriba: viajar, verse, seguir al
 amigo a una tienda, a Point Lookout y al Yermo, volver desde cada lado, el amigo ocupado, cortes, un tercero, enemigos cerca y un
@@ -770,7 +776,7 @@ amigo dentro de la partida, los fps con él delante, aparecer bien a su lado, y 
 **Límites:**
 
 - De visita, el mapa y las misiones del Pip-Boy son los del amigo; el inventario, el del personaje con el que se va.
-- Lo que cambie en el mundo del anfitrión después de llegar, salvo personajes, objetos, puertas y lo del escenario (arriba), no lo ve el invitado hasta que vuelva a entrar.
+- Lo que cambie en el mundo del anfitrión después de llegar, salvo personajes, lo que dicen, objetos, puertas y lo del escenario (arriba), no lo ve el invitado hasta que vuelva a entrar.
 - Si el anfitrión sale sin guardar, o carga una partida de antes, recupera lo que se llevó el invitado, que también lo tiene.
 - Si la conexión se corta para siempre justo entre que llega un objeto y su acuse de recibo (centésimas), se queda en los dos sitios.
 - Lo que el anfitrión mueve con la mano, el invitado lo ve donde estaba.
