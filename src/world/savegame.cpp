@@ -327,6 +327,7 @@ void QuestRuntime::persist(A& a) {
         globals_.clear();
         for (const auto& [id, x] : db_.globals) globals_[id] = x.value;
         for (const auto& [id, v] : g) globals_[id] = v;
+        for (const auto& [id, v] : globals_) setListGlobal(id, v);
         secondsPassed_ = 0;
         actionRef_ = blockParam_ = 0;
         depth_ = 0;

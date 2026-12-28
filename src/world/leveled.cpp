@@ -1,6 +1,7 @@
 #include "world/leveled.h"
 
 #include <algorithm>
+#include <cstring>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -15,6 +16,7 @@ thread_local uint32_t tlRef = 0;
 std::mutex mutex_;
 std::unordered_map<uint32_t, LeveledSpawn> spawns_;
 int playerLevel_ = 1;
+std::unordered_map<uint32_t, double> globals_;
 
 uint32_t mix(uint32_t h) {
     h ^= h >> 16;
@@ -66,6 +68,28 @@ void restoreSpawns(const std::map<uint32_t, std::pair<int, uint32_t>>& m) {
     std::lock_guard<std::mutex> lk(mutex_);
     spawns_.clear();
     for (const auto& [id, s] : m) spawns_[id] = {s.first, s.second};
+}
+
+void setListGlobal(uint32_t glob, double value) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    globals_[glob] = value;
+}
+
+double listGlobal(const EsmFile& esm, uint32_t glob) {
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        if (auto it = globals_.find(glob); it != globals_.end()) return it->second;
+    }
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (const Record* r = esm.byFormId(glob); r && r->type == fourcc("GLOB") && esm.subRecords(*r, subs, scratch))
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("FLTV") && s.size >= 4) {
+                float v;
+                std::memcpy(&v, s.data, 4);
+                return v;
+            }
+    return 0;
 }
 
 uint32_t pickLeveled(const EsmFile& esm, uint32_t id, uint32_t wantType, int depth) {

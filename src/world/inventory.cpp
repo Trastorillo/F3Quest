@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
 
 #include "world/esm_text.h"
 #include "world/leveled.h"
@@ -21,7 +22,7 @@ float rdf(const uint8_t* p) {
 }
 
 constexpr uint8_t kBmdtNonPlayable = 0x40;
-constexpr uint16_t kTplInventory = 0x100;
+constexpr uint16_t kTplTraits = 0x1, kTplInventory = 0x100;
 constexpr uint8_t kLvlAllLevels = 0x1, kLvlEach = 0x2, kLvlUseAll = 0x4;
 constexpr uint32_t kMgefDetrimental = 0x4, kMgefRecover = 0x2;
 
@@ -150,20 +151,31 @@ void ItemDb::resolve(uint32_t form, int count, int level, std::vector<std::pair<
     std::vector<uint8_t> scratch;
     if (!esm_.subRecords(*r, subs, scratch)) return;
     int chanceNone = 0;
+    uint32_t chanceGlobal = 0;  // LVLG: la probabilidad de que no salga nada la pone una global (la de Scrounger)
     uint8_t flags = 0;
     struct E { int level; uint32_t form; int count; };
     std::vector<E> entries;
     for (const SubRecord& s : subs) {
         if (s.type == fourcc("LVLD") && s.size >= 1) chanceNone = s.data[0];
+        else if (s.type == fourcc("LVLG") && s.size >= 4) chanceGlobal = rd32(s.data);
         else if (s.type == fourcc("LVLF") && s.size >= 1) flags = s.data[0];
         else if (s.type == fourcc("LVLO") && s.size >= 10)
             entries.push_back({int16_t(rd16(s.data)), rd32(s.data + 4), int16_t(rd16(s.data + 8))});
     }
     for (const AddedItem& a : addedItems(form)) entries.push_back({a.level, a.item, a.count});
+    const int chanceNow = chanceGlobal ? int(listGlobal(esm_, chanceGlobal)) : chanceNone;
     std::uniform_int_distribution<int> pct(0, 99);
     int rolls = (flags & kLvlEach) ? count : 1;
     for (int k = 0; k < rolls; ++k) {
-        if (pct(rng_) < chanceNone) continue;
+        const int roll = pct(rng_);
+        // Una global que cambia no mueve las tiradas de lo demás: quien pide lo que lleva alguien (el modelo, el combate,
+        // el inventario) lo hace en momentos distintos y ha de salirle lo mismo
+        std::vector<std::pair<uint32_t, int>> unused;
+        std::vector<std::pair<uint32_t, int>>& to = roll < chanceNow ? unused : out;
+        const bool drawn = roll >= chanceNone;
+        if (!drawn && roll < chanceNow) continue;
+        std::optional<std::mt19937> before;
+        if (!drawn) before = rng_;
         std::vector<const E*> ok;
         int best = -1;
         for (const E& e : entries)
@@ -173,11 +185,12 @@ void ItemDb::resolve(uint32_t form, int count, int level, std::vector<std::pair<
         if (ok.empty()) continue;
         int mult = (flags & kLvlEach) ? 1 : count;
         if (flags & kLvlUseAll) {
-            for (const E* e : ok) resolve(e->form, e->count * mult, level, out, depth + 1);
+            for (const E* e : ok) resolve(e->form, e->count * mult, level, to, depth + 1);
         } else {
             const E* e = ok[size_t(std::uniform_int_distribution<int>(0, int(ok.size()) - 1)(rng_))];
-            resolve(e->form, e->count * mult, level, out, depth + 1);
+            resolve(e->form, e->count * mult, level, to, depth + 1);
         }
+        if (before) rng_ = *before;
     }
 }
 
@@ -207,6 +220,33 @@ std::vector<std::pair<uint32_t, int>> ItemDb::contents(uint32_t baseForm, int le
     if (const Record* r = esm_.byFormId(baseForm); r && (r->type == fourcc("NPC_") || r->type == fourcc("CONT") ||
                                                         r->type == fourcc("CREA")))
         contentsRec(*r, level, out, 0, lists);
+    return out;
+}
+
+std::vector<std::pair<uint32_t, int>> ItemDb::deathItems(uint32_t baseForm, int level) {
+    std::vector<std::pair<uint32_t, int>> out;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    const Record* r = esm_.byFormId(baseForm);
+    for (int depth = 0; r && depth <= 6; ++depth) {
+        if ((r->type != fourcc("NPC_") && r->type != fourcc("CREA")) || !esm_.subRecords(*r, subs, scratch)) break;
+        uint16_t tpl = 0;
+        uint32_t tplId = 0, item = 0;
+        for (const SubRecord& s : subs) {
+            if (s.type == fourcc("ACBS") && s.size >= 24) tpl = rd16(s.data + 22);
+            else if (s.type == fourcc("TPLT") && s.size >= 4) tplId = rd32(s.data);
+            else if (s.type == fourcc("INAM") && s.size >= 4) item = rd32(s.data);
+        }
+        if (tplId && (tpl & kTplTraits))
+            if (const Record* t = esm_.byFormId(pickLeveled(esm_, tplId, r->type))) {
+                r = t;
+                continue;
+            }
+        if (!item) break;
+        if (LeveledScope::current()) rng_.seed(spawnSeed(baseForm ^ item));
+        resolve(item, 1, level, out);
+        break;
+    }
     return out;
 }
 
