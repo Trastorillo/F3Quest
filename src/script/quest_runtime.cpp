@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "script/opcodes.h"
+#include "world/leveled.h"
 
 namespace f3 {
 namespace {
@@ -32,7 +33,7 @@ double num(const ScriptCall& c, size_t i) { return i < c.args.size() ? c.args[i]
 
 QuestRuntime::QuestRuntime(const EsmFile& esm, const QuestDb& db, WorldHost* world)
     : esm_(esm), db_(db), world_(world) {
-    for (const auto& [id, g] : db_.globals) globals_[id] = g.value;
+    for (const auto& [id, g] : db_.globals) setGlobal(id, g.value);
 }
 
 std::string QuestRuntime::name(uint32_t formId) const {
@@ -63,7 +64,7 @@ const ScriptCode* QuestRuntime::script(uint32_t formId) {
 void QuestRuntime::newGame() {
     quests_.clear();
     refLocals_.clear();
-    for (const auto& [id, g] : db_.globals) globals_[id] = g.value;
+    for (const auto& [id, g] : db_.globals) setGlobal(id, g.value);
     for (const auto& [id, q] : db_.quests)
         if (q.flags & 0x01) startQuest(id);
 }
@@ -381,6 +382,9 @@ double QuestRuntime::getGlobal(uint32_t glob) {
     return it == globals_.end() ? 0.0 : it->second;
 }
 
-void QuestRuntime::setGlobal(uint32_t glob, double value) { globals_[glob] = value; }
+void QuestRuntime::setGlobal(uint32_t glob, double value) {
+    globals_[glob] = value;
+    setListGlobal(glob, value);  // las listas de objetos que dependen de ella
+}
 
 }  // namespace f3

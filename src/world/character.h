@@ -247,6 +247,7 @@ public:
     // ---- Ventajas y niveles
     EffectDb& effects() { return effects_; }
     double perkValue(int point, double v, uint32_t target = 0, uint32_t weapon = 0, int limb = -1);  // lo que cambian las del jugador
+    void dropDeathItems(uint32_t dead);  // lo que suelta cualquiera al morir, lo mate quien lo mate
     void giveDeathItems(uint32_t dead);  // lo que ponen en los que mata (Contract Killer, Lawbringer)
     int perkRank(uint32_t perk) const { auto i = perks_.find(perk); return i == perks_.end() ? 0 : i->second; }
     const std::map<uint32_t, int>& perkRanks() const { return perks_; }

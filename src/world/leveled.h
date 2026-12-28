@@ -40,6 +40,11 @@ void forgetSpawn(uint32_t ref);  // la próxima vez le toca otra cosa
 std::map<uint32_t, std::pair<int, uint32_t>> dumpSpawns();
 void restoreSpawns(const std::map<uint32_t, std::pair<int, uint32_t>>& m);
 
+// Las listas de objetos con LVLG miran una global del juego (Scrounger, las inversiones en las caravanas). Las apunta aquí
+// quien lleva las globales; la que no ha apuntado nadie vale lo que dice su registro.
+void setListGlobal(uint32_t glob, double value);
+double listGlobal(const EsmFile& esm, uint32_t glob);
+
 // id es una lista o un registro: el registro del tipo pedido que le toca (0 si no hay)
 uint32_t pickLeveled(const EsmFile& esm, uint32_t id, uint32_t wantType, int depth = 0);
 // ¿La plantilla de este personaje sale de una lista?

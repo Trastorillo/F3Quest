@@ -73,6 +73,8 @@ public:
     // Contenido inicial de un NPC_ (con su plantilla de inventario) o de un CONT, ya resuelto
     // lists false: sin lo que sale de listas por nivel
     std::vector<std::pair<uint32_t, int>> contents(uint32_t baseForm, int level, bool lists = true);
+    // Lo que suelta al morir (INAM de NPC_ y CREA, que con plantilla va con sus rasgos): no lo lleva encima en vida
+    std::vector<std::pair<uint32_t, int>> deathItems(uint32_t baseForm, int level);
     // Formularios de una lista FLST (vacío si no lo es)
     std::vector<uint32_t> formList(uint32_t form) const;
     std::mt19937& rng() { return rng_; }

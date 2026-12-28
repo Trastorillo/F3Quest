@@ -252,6 +252,7 @@ bool CharacterSystem::pickpocket(uint32_t actor) {
 // ---------------------------------------------------------------- matar
 
 void CharacterSystem::actorKilled(uint32_t ref, uint32_t killer) {
+    dropDeathItems(ref);
     if (killer != kPlayerRef || !query || crime_.murdered.count(ref)) return;
     crime_.murdered.insert(ref);
     giveDeathItems(ref);

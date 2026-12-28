@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "world/character.h"
+#include "world/leveled.h"
 
 namespace f3 {
 namespace {
@@ -90,6 +91,19 @@ double CharacterSystem::perkValue(int point, double v, uint32_t target, uint32_t
         }
     }
     return v;
+}
+
+void CharacterSystem::dropDeathItems(uint32_t dead) {
+    if (dead == kPlayerRef) return;
+    Actor& a = actor(dead);
+    LeveledScope scope(dead);
+    uint32_t h = spawnSeed(a.base);
+    for (const auto& [form, n] : items_.deathItems(a.base, currentSpawn().level)) {
+        h = h * 1664525u + 1013904223u;
+        a.inv.add(form, n, 0.35f + 0.5f * float(h >> 16) / 65535.0f);  // gastado, como lo que llevan
+        trace("  (personaje) " + formName(a.base) + " suelta " + formName(form) + " x" + std::to_string(n));
+    }
+    menus_.boxChanged(dead);
 }
 
 void CharacterSystem::giveDeathItems(uint32_t dead) {

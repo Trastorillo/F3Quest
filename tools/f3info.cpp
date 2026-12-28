@@ -1641,6 +1641,7 @@ int importaCommand(int argc, char** argv);  // tools/f3importa.cpp
 int peleasCommand(int argc, char** argv);  // tools/f3peleas.cpp
 int refugioCommand(int argc, char** argv);  // tools/f3refugio.cpp
 int ventajasCommand(int argc, char** argv);  // tools/f3ventajas.cpp
+int botinCommand(int argc, char** argv);  // tools/f3botin.cpp
 int alcanceCommand(int argc, char** argv);
 int premioCommand(int argc, char** argv);  // tools/f3premio.cpp
 int trampasCommand(int argc, char** argv);  // tools/f3alcance.cpp
@@ -1649,6 +1650,7 @@ int redCommand(int argc, char** argv);  // tools/f3red.cpp
 int misionesCommand(int argc, char** argv);  // tools/f3misiones.cpp
 int recorridosCommand(int argc, char** argv);  // tools/f3recorridos.cpp
 int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
+    if (cmd == "botin") { const int r = botinCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ventajas") { const int r = ventajasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ojos") return eyesCheck();
     if (cmd == "trampas") { const int r = trampasCommand(argc, argv); return r == 2 ? usage() : r; }
