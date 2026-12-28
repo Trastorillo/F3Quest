@@ -39,6 +39,7 @@ struct NifStageSpot {
 // Piel de una malla con esqueleto (NiSkinInstance + NiSkinData)
 struct NifSkin {
     std::vector<std::string> bones;   // nombres de los huesos
+    std::vector<int> boneBlock;       // sus bloques en el fichero: hay modelos con dos nodos del mismo nombre
     std::vector<NifXform> boneSkin;   // por hueso: espacio de la malla -> espacio del hueso (pose de unión)
     NifXform overall;                 // transformación global de NiSkinData
     std::vector<uint16_t> vBone;      // 4 por vértice
@@ -279,6 +280,17 @@ void poseRigidShapes(const NifModel& model, const std::map<std::string, KfKey>& 
 // false si no trae cuerpos con articulaciones. skipped: tipos de forma o de articulación que no se saben leer.
 bool loadNifRagdoll(const uint8_t* data, size_t size, const NifModel& skel, NifRagdoll& out,
                     std::map<std::string, int>* skipped = nullptr);
+
+// Postura guardada de un objeto con varios cuerpos (XRGD de su referencia): los esqueletos tirados, el asa de un cubo, los
+// osos de peluche... Un hueso por cuerpo, en el orden en que salen en el árbol.
+struct PlacedBone {
+    int depth = 0;                 // cuántos cuerpos tiene por encima (0: suelto)
+    float t[3] = {0, 0, 0}, rot[3] = {0, 0, 0};  // respecto a su nodo padre; ángulos como los de una referencia
+};
+// Nodos del modelo que llevan un cuerpo de la física, en el orden del árbol (índices en NifModel::nodes)
+std::vector<int> nifBodyNodes(const uint8_t* data, size_t size, const NifModel& model);
+// Deja las formas y los nodos del modelo en esa postura. false (y no toca nada) si no es de este modelo.
+bool applyPlacedPose(NifModel& model, const std::vector<int>& bodyNodes, const std::vector<PlacedBone>& pose);
 
 // Masa de los cuerpos de un objeto que se mueve con la física. 0: está fijo, lo mueve una animación o no trae cuerpo
 float nifLooseMass(const uint8_t* data, size_t size);

@@ -483,6 +483,32 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         return mi;
     };
 
+    // Lo que trae guardada la postura de sus piezas (XRGD): cada referencia, con su propio modelo ya colocado. En su postura de
+    // origen los esqueletos salían de pie, con los brazos abiertos
+    struct Jointed { NifModel nif; std::vector<int> bodies; };
+    std::map<std::string, std::unique_ptr<Jointed>> jointed;
+    auto posedModel = [&](const std::string& path, const std::vector<PlacedBone>& pose, uint32_t refId) -> int {
+        auto [it, fresh] = jointed.try_emplace(path);
+        if (fresh) {
+            std::vector<uint8_t> file;
+            auto j = std::make_unique<Jointed>();
+            NifFx fx;
+            if (data.read(path, file) && loadNif(file.data(), file.size(), j->nif, nullptr, true) && !j->nif.shapes.empty() &&
+                !loadNifFx(file.data(), file.size(), j->nif, fx)) {  // con piezas que se mueven solas, como hasta ahora
+                j->bodies = nifBodyNodes(file.data(), file.size(), j->nif);
+                j->nif.looseMass = nifLooseMass(file.data(), file.size());
+                if (!j->bodies.empty()) it->second = std::move(j);
+            }
+        }
+        if (!it->second) return -1;
+        NifModel nif = it->second->nif;
+        if (!applyPlacedPose(nif, it->second->bodies, pose)) return -1;
+        char tail[16];
+        std::snprintf(tail, sizeof(tail), "#%08x", refId);
+        out.diagnostics["con su postura guardada: " + path]++;
+        return addModel(std::move(nif), path + tail);
+    };
+
     for (size_t refIndex = 0; refIndex < refs.size(); ++refIndex) {
         const Record* ref = refs[refIndex];
         const RefPlace* place = places ? &(*places)[refIndex] : nullptr;
@@ -502,12 +528,21 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         bool hasXtel = false;
         uint32_t xtelRef = 0, emit = 0;
         float xtelPos[3] = {0, 0, 0}, xtelRot[3] = {0, 0, 0};
+        std::vector<PlacedBone> pose;
         for (const SubRecord& s : subs) {
             if (s.type == fourcc("NAME") && s.size >= 4) baseId = rd32(s.data);
             else if (s.type == fourcc("DATA") && s.size >= 24)
                 for (int i = 0; i < 3; ++i) { pos[i] = rdf(s.data + i * 4); rot[i] = rdf(s.data + 12 + i * 4); }
             else if (s.type == fourcc("XSCL") && s.size >= 4) scale = rdf(s.data);
             else if (s.type == fourcc("XEMI") && s.size >= 4) emit = rd32(s.data);
+            else if (s.type == fourcc("XRGD") && !isActor) {
+                for (uint32_t at = 0; at + 28 <= s.size; at += 28) {
+                    PlacedBone b;
+                    b.depth = s.data[at];
+                    for (int i = 0; i < 3; ++i) b.t[i] = rdf(s.data + at + 4 + i * 4), b.rot[i] = rdf(s.data + at + 16 + i * 4);
+                    pose.push_back(b);
+                }
+            }
             else if (s.type == fourcc("XRDS") && s.size >= 4) radiusOverride = rdf(s.data);
             else if (s.type == fourcc("XTEL") && s.size >= 28) {
                 hasXtel = true;
@@ -627,9 +662,13 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         std::string key = BsaArchive::normalize("meshes\\" + model);
         if (key.find("marker") != std::string::npos) { out.diagnostics["marcador omitido: " + key]++; continue; }
 
-        int mi;
+        int mi = -1;
+        // Adornos y objetos sueltos (y los dos cadáveres del metro, que son activadores)
+        if (!pose.empty() && (base->type == fourcc("MSTT") || base->type == fourcc("MISC") || key.find("\\clutter\\skeleton\\") != std::string::npos))
+            mi = posedModel(key, pose, ref->formId);
         auto it = modelIndex.find(key);
-        if (it != modelIndex.end()) {
+        if (mi >= 0) {
+        } else if (it != modelIndex.end()) {
             mi = it->second;
         } else {
             NifModel nif;

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <set>
 
 #include "data/bsa.h"
 
@@ -79,6 +80,8 @@ void poseSkinnedShapes(NifModel& model, BonePoseFn pose, const void* ctx) {
             NifXform world;
             if (!pose || !pose(ctx, sk.bones[b], world)) {
                 int n = model.findNode(sk.bones[b]);
+                for (size_t i = 0; b < sk.boneBlock.size() && i < model.nodes.size(); ++i)
+                    if (model.nodes[i].block == sk.boneBlock[b] && model.nodes[i].name == sk.bones[b]) n = int(i);
                 if (n >= 0) world = model.nodes[size_t(n)].world;
             }
             m[b] = world * sk.boneSkin[b];  // la global (raíz -> piel) no se aplica: el hueso ya da el mundo
@@ -294,6 +297,115 @@ float nifLooseMass(const uint8_t* data, size_t size) {
         mass += m;
     }
     return mass;
+}
+
+std::vector<int> nifBodyNodes(const uint8_t* data, size_t size, const NifModel& model) {
+    std::vector<int> out;
+    Header h;
+    if (!parseHeader(data, size, h, nullptr)) return out;
+    std::set<int32_t> targets;
+    for (size_t b = 0; b < h.blockType.size(); ++b) {
+        const std::string& t = h.typeNames[h.blockType[b]];
+        if (t != "bhkCollisionObject" && t != "bhkBlendCollisionObject") continue;
+        Reader r{data + h.blockStart[b], h.blockSize[b]};
+        const int32_t node = r.i32();
+        r.u16();
+        const int32_t body = r.i32();
+        if (r.bad || body < 0 || size_t(body) >= h.blockType.size()) continue;
+        const std::string& bt = h.typeNames[h.blockType[size_t(body)]];
+        if (bt == "bhkRigidBody" || bt == "bhkRigidBodyT") targets.insert(node);
+    }
+    for (size_t i = 0; i < model.nodes.size(); ++i)
+        if (targets.count(model.nodes[i].block)) out.push_back(int(i));
+    return out;
+}
+
+// Rx * Ry * Rz con los ángulos en sentido horario, como el giro de una referencia (refMatrix, cell.cpp)
+static void placedTurn(const float a[3], float r[9]) {
+    const float cx = std::cos(a[0]), sx = std::sin(a[0]), cy = std::cos(a[1]), sy = std::sin(a[1]), cz = std::cos(a[2]), sz = std::sin(a[2]);
+    const float m[9] = {cy * cz, cy * sz, -sy,
+                        sx * sy * cz - cx * sz, sx * sy * sz + cx * cz, sx * cy,
+                        cx * sy * cz + sx * sz, cx * sy * sz - sx * cz, cx * cy};
+    std::memcpy(r, m, sizeof(m));
+}
+
+bool applyPlacedPose(NifModel& model, const std::vector<int>& bodyNodes, const std::vector<PlacedBone>& pose) {
+    if (bodyNodes.empty() || pose.empty()) return false;
+    constexpr float kFar = 1000;  // más lejos es un dato estropeado (hay uno con la pieza a un millón de unidades)
+    auto within = [](const float* a, const float* b, float d) {
+        const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+        return x * x + y * y + z * z <= d * d;
+    };
+    for (const PlacedBone& b : pose)
+        for (int k = 0; k < 3; ++k)
+            if (!std::isfinite(b.t[k]) || !std::isfinite(b.rot[k])) return false;
+    std::vector<int> boneAt(model.nodes.size(), -1);
+    for (size_t i = 0; i < bodyNodes.size(); ++i) boneAt[size_t(bodyNodes[i])] = int(i);
+    // Cuerpo que lleva a cada uno (-1: suelto)
+    std::vector<int> carrier(bodyNodes.size(), -1);
+    std::vector<int> depth(bodyNodes.size(), 0);
+    for (size_t i = 0; i < bodyNodes.size(); ++i) {
+        int n = model.nodes[size_t(bodyNodes[i])].parent;
+        while (n >= 0 && boneAt[size_t(n)] < 0) n = model.nodes[size_t(n)].parent;
+        if (n >= 0) carrier[i] = boneAt[size_t(n)], depth[i] = depth[size_t(carrier[i])] + 1;
+    }
+    // Unas pocas referencias cambiaron de modelo después de guardar la postura (una pierna con la de un torso). De esas solo
+    // vale el primer cuerpo. Se conocen porque ni las profundidades ni los largos de los huesos son los del modelo; las
+    // profundidades solas no bastan: las del esqueleto de mujer son de una versión anterior, con los mismos huesos.
+    bool same = pose.size() >= bodyNodes.size();
+    int joined = 0, fits = 0;
+    bool depths = same;
+    for (size_t i = 0; same && i < bodyNodes.size(); ++i) {
+        depths = depths && pose[i].depth == depth[i];
+        if (carrier[i] < 0) continue;
+        ++joined, fits += within(pose[i].t, model.nodes[size_t(bodyNodes[i])].local.t, 6);
+    }
+    same = same && (depths || fits * 2 > joined);
+
+    const std::vector<NifNode> was = model.nodes;
+    for (size_t n = 0; n < was.size(); ++n) {
+        NifNode& node = model.nodes[n];
+        const NifXform up = node.parent < 0 ? NifXform() : model.nodes[size_t(node.parent)].world;
+        const int b = boneAt[n];
+        node.world = up * node.local;
+        // En la raíz del fichero, la postura es la de la referencia, que ya manda
+        if (b < 0 || node.parent < 0 || (b > 0 && !same)) continue;
+        const PlacedBone& p = pose[size_t(b)];
+        const int c = carrier[size_t(b)];
+        NifXform x;
+        const float none[3] = {0, 0, 0};
+        if (within(p.t, none, kFar)) {
+            std::memcpy(x.t, p.t, sizeof(x.t));
+        } else if (c < 0 && b > 0) {  // en su sitio respecto al primero
+            const size_t first = size_t(bodyNodes[0]);
+            node.world = model.nodes[first].world * (was[first].world.inverse() * was[n].world);
+            node.local = up.inverse() * node.world;
+            continue;
+        } else {
+            return model.nodes = was, false;
+        }
+        placedTurn(p.rot, x.r);
+        x.s = node.local.s;
+        node.local = x;
+        node.world = up * x;
+    }
+
+    for (NifShape& sh : model.shapes) {
+        if (sh.skinned || sh.parentNode < 0) continue;
+        const size_t n = size_t(sh.parentNode);
+        const NifXform move = model.nodes[n].world * was[n].world.inverse();
+        for (size_t i = 0; i + 2 < sh.positions.size(); i += 3) {
+            const float v[3] = {sh.positions[i], sh.positions[i + 1], sh.positions[i + 2]};
+            move.apply(v, &sh.positions[i]);
+        }
+        for (size_t i = 0; i + 2 < sh.normals.size(); i += 3) {
+            const float v[3] = {sh.normals[i], sh.normals[i + 1], sh.normals[i + 2]};
+            move.applyDir(v, &sh.normals[i]);
+        }
+        turnTangents(move, sh.tangents, sh.tangents);
+    }
+    poseSkinnedShapes(model, nullptr, nullptr);
+    return true;
 }
 
 bool loadNifCollision(const uint8_t* data, size_t size, const NifModel& model, std::vector<float>& tris,
@@ -862,6 +974,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             if (b < 0 || uint32_t(b) >= numBlocks) return false;
             Reader nr = blockReader(b);
             sk.bones.push_back(nameOf(nr.i32()));
+            sk.boneBlock.push_back(b);
         }
         if (it == "BSDismemberSkinInstance") {
             const uint32_t np = r.u32();

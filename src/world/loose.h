@@ -20,7 +20,8 @@ public:
     static constexpr float kMaxSpeed = 900.0f;   // unidades/s (~13 m/s)
 
     // m: su colocación (columnas, con la escala). false si el modelo no tiene malla
-    bool create(const NifModel& model, const float m[16]);
+    // fine: con más puntos en los objetos grandes, para el que se va a mover (cuesta más: no para tantear cuál está cerca)
+    bool create(const NifModel& model, const float m[16], bool fine = false);
     // Avanza dt segundos. target: a dónde tiene que ir el origen y con qué giro (la mano); nullptr: suelto
     struct Target { float pos[3]; float rot[9]; };
     void step(float dt, const GatherFn& gather, const Target* target = nullptr);
@@ -39,6 +40,7 @@ public:
 private:
     void substep(float h, const Target* target, const std::vector<CollisionTri>& tris);
     std::vector<float> pts_;                     // puntos salientes, desde el centro, ya con la escala
+    size_t held_ = 0;                            // los primeros, que bastan en la mano (con más tropieza con todo)
     float c_[3] = {0, 0, 0};                     // centro desde el origen (ejes del modelo, con la escala)
     float invI_[3] = {1, 1, 1};                  // inversa de la inercia por unidad de masa
     float half_[3] = {1, 1, 1}, radius_ = 1;
