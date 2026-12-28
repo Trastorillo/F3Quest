@@ -89,7 +89,7 @@ Se comprueban con `f3info recorridos` (`tools/recorridos.txt`). La principal va 
 | DLC04FF01, FF02 (dos finales), FF03, FF06 | bien | recorridos, también guardando y cargando | verla en las gafas |
 | DLC04FF04 | arreglada | recorrido, también guardando y cargando | el tiro al blanco y el escondite, en las gafas |
 | DLC04FF05 | bien | recorridos, hasta escapar del búnker (100) | verla en las gafas |
-| DLC05MZ1 (abducción, pelea fingida, sala de máquinas) | arreglada | recorridos; con Somah viva y muerta, también guardando y cargando | en la abducción no se ve levitar al jugador |
+| DLC05MZ1 (abducción, pelea fingida, sala de máquinas) | arreglada | recorridos; con Somah viva y muerta, también guardando y cargando | el rayo ya sube al jugador y en la mesa ve tumbado: verlo en las gafas |
 | DLC05MZ2 (tres generadores, paseo espacial) | bien | recorridos, también guardando y cargando | la levitación |
 | DLC05MZ3 (laboratorios, rayo de la muerte, puente, batalla) | arreglada | recorridos, también guardando y cargando | verla en las gafas |
 | DLC05Post (volver al Yermo y a la nave) | bien | recorrido, también guardando y cargando | verla en las gafas |
@@ -177,7 +177,7 @@ Paquetes:
 | `IsGoreDisabled` = 0 | Fuego | Bien |
 | `GetAnimAction`, `SetActorAlpha`, `TriggerHitShader`, `SetWeaponHealthPerc`, `AddItemToLeveledList`, `RemapWaterType` | Solo DLC | Efectos y detalles; ningún recorrido se para por ellas |
 | `SetScale` en personajes | Zeta, un encuentro al azar | Una criatura no crece |
-| `AddScriptPackage` al jugador | Abducción, paseo espacial y vagoneta de Zeta | El jugador no levita ni cae; la misión sigue |
+| `AddScriptPackage` al jugador | Abducción, paseo espacial y vagoneta de Zeta | La vista va con la cámara de la animación (`f3info sonda`); por ver en las gafas |
 
 ## Lo que dice el decomp de tres dudas (25-12-2026)
 

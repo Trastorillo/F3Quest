@@ -35,6 +35,7 @@ public:
     // vuelta, o < 0 si no se puede.
     float play(uint32_t ref, const std::string& idle, double now, int anchor = -1, const std::string& match = "");
     bool playing(uint32_t ref) const { return playing_.count(ref) != 0; }
+    float length(uint32_t ref) const;  // lo que dura la que está haciendo; < 0 si no se acaba, 0 si no hace ninguna
     bool active(uint32_t ref) const { return playing_.count(ref) != 0 || base_.count(ref) != 0; }
     // Postura de fondo (sentado): lo que hace cuando no hay otra cosa. Vacía: la de siempre.
     void setBase(uint32_t ref, const std::string& kf, double now);  // now: desde cuándo (tras la de sentarse)
@@ -67,6 +68,19 @@ private:
     std::map<uint32_t, Play> playing_;
     struct Base { Clip clip; double start = 0; };
     std::map<uint32_t, Base> base_;
+};
+
+// La cámara del jugador mientras lo lleva una animación suya: al nacer, en el rayo, la mesa y los paseos de Mothership Zeta.
+// El nodo Camera1st dice dónde van los ojos respecto a base. Para las gafas (android/main.cpp) y f3info sonda.
+struct PlayerCamera {
+    float base[3] = {0, 0, 0}, yaw = 0;  // sitio en el que empieza, y su giro (horario desde +Y)
+    // La cámara está o ha estado tumbada, caída o de lado en esta animación: el cuerpo no se pinta. Se pone de pie bajo los
+    // ojos, y en la mesa de la sonda (ojos a 50 unidades del suelo) quedaba hundido en él hasta el pecho.
+    bool lying = false;
+    // marker: el último sitio en el que lo puso el mundo (MoveTo). Si sigue en él, desde ahí; si ha andado, desde donde está:
+    // contar siempre desde el marcador se lo llevaba a la puerta por la que entró.
+    void begin(const float marker[3], float markerYaw, const float feet[3], float facing);
+    void eye(const NifXform& camera, float out[3]);
 };
 
 // Efecto de imagen (IMAD): de momento el color que tapa la vista (fundidos a negro o a blanco, pantalla en negro)

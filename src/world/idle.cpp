@@ -215,6 +215,11 @@ float IdlePlayer::play(uint32_t ref, const std::string& idle, double now, int an
     return c.loops < 0 ? c.anim->duration : c.length();
 }
 
+float IdlePlayer::length(uint32_t ref) const {
+    const auto it = playing_.find(ref);
+    return it == playing_.end() ? 0 : it->second.clip.length();
+}
+
 void IdlePlayer::setBase(uint32_t ref, const std::string& kf, double now) {
     if (kf.empty()) { base_.erase(ref); return; }
     Base b;
@@ -301,6 +306,21 @@ bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vecto
     if (len >= 0 && rest && !p.clip.hold && t > len - kFade) blend(w, world, 1 - (len - t) / kFade);
     world.swap(w);
     return true;
+}
+
+void PlayerCamera::begin(const float marker[3], float markerYaw, const float feet[3], float facing) {
+    // El margen, por la cabeza fuera del centro y por lo que el suelo se aparta del marcador
+    const bool there = std::hypot(marker[0] - feet[0], marker[1] - feet[1]) < 64 && std::fabs(marker[2] - feet[2]) < 128;
+    std::memcpy(base, there ? marker : feet, sizeof(base));
+    yaw = there ? markerYaw : facing;
+    lying = false;
+}
+
+void PlayerCamera::eye(const NifXform& x, float out[3]) {
+    constexpr float kLow = 90;  // de pie está a 118: un escalón por debajo ya no son ojos de alguien de pie
+    lying = lying || x.t[2] < kLow || x.r[8] < 0.7f;
+    const float c = std::cos(yaw), s = std::sin(yaw);
+    out[0] = base[0] + c * x.t[0] + s * x.t[1], out[1] = base[1] - s * x.t[0] + c * x.t[1], out[2] = base[2] + x.t[2];
 }
 
 bool ImageEffect::sample(const std::vector<float>& keys, float t, float out[4]) const {

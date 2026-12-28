@@ -586,6 +586,8 @@ struct App {
         bool on = false;
         float pos[3] = {0, 0, 0}, yaw = 0;  // marcador en el que está (último MoveTo del jugador)
         XrVector3f head{0, 0, 0};           // cabeza al empezar: lo que se mueva desde ahí se suma
+        bool moved = false;                 // lo acaban de mover: la cámara cuenta desde el marcador nuevo
+        f3::PlayerCamera camera;
     } cine;
     // Efectos de imagen en marcha (fundidos) y el cuadro que los pinta
     struct Effect { uint32_t imad; double start; f3::ImageEffect fx; float tint = 0; };  // tint: cuánto se tiñe (explosiones)
@@ -2834,13 +2836,19 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     }
 }
 
-// Cámara del jugador animada (CG00: el recién nacido). La cabeza va donde diga el nodo de la cámara y el giro se pone
-// una vez, al empezar: a partir de ahí se mira con la cabeza de verdad (girar la vista sola marea).
+// Cámara del jugador animada (CG00: el recién nacido; Zeta: el rayo que lo sube, la mesa de la sonda). La cabeza va
+// donde diga el nodo de la cámara y el giro se pone una vez, al empezar: a partir de ahí se mira con la cabeza de verdad
+// (girar la vista sola marea).
 void updateCine(App& app, float headYaw, const XrVector3f& headPos) {
-    const bool want = app.game.active() && app.ready && app.idles.playing(0x14) && app.gameData;
+    const bool here = app.exterior.active() ? app.exterior.ready(app.player) : app.ready;
+    // Fuera, solo las largas (el rayo de la baliza, 27 s): empujar a un brahmin son 0,7 s y no puede llevarse la cabeza
+    const float lasts = app.idles.length(0x14);
+    const bool want = app.game.active() && here && !app.move.wanted && app.idles.playing(0x14) && app.gameData &&
+                      (!app.exterior.active() || lasts < 0 || lasts > 2 || app.cine.on);
     if (!want) {
-        if (app.cine.on) app.player[2] = app.cine.pos[2];  // de la altura de la cámara al suelo del marcador
-        app.cine.on = false;
+        // De la altura de la cámara al suelo de donde empezó, salvo que lo acaben de mover (ya está en su sitio)
+        if (app.cine.on && !app.cine.moved) app.player[2] = app.cine.camera.base[2];
+        app.cine.on = app.cine.moved = false;
         return;
     }
     if (!app.cameraSkeleton) {
@@ -2852,9 +2860,16 @@ void updateCine(App& app, float headYaw, const XrVector3f& headPos) {
     std::vector<f3::NifXform> w;
     if (cam < 0 || !app.idles.pose(0x14, *app.cameraSkeleton, app.animTime, w)) return;
     const f3::NifXform& x = w[size_t(cam)];
-    const float c = std::cos(app.cine.yaw), s = std::sin(app.cine.yaw);  // horario desde +Y
-    const float at[3] = {app.cine.pos[0] + c * x.t[0] + s * x.t[1], app.cine.pos[1] - s * x.t[0] + c * x.t[1],
-                         app.cine.pos[2] + x.t[2]};
+    if (!app.cine.on || app.cine.moved) {
+        float feet[3];
+        if (app.headToPlayer) std::memcpy(feet, app.player, sizeof(feet));  // la cabeza irá ahí, pero todavía no está
+        else stageToWorld(app, headPos, feet), feet[2] = app.player[2];
+        app.cine.camera.begin(app.cine.pos, app.cine.yaw, app.cine.moved ? app.cine.pos : feet, -(app.playerYaw + headYaw));
+        app.cine.moved = false;
+    }
+    const float c = std::cos(app.cine.camera.yaw), s = std::sin(app.cine.camera.yaw);  // horario desde +Y
+    float at[3];
+    app.cine.camera.eye(x, at);
     if (!app.cine.on) {
         app.cine.on = true;
         app.cine.head = headPos;
@@ -3277,8 +3292,9 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         const bool on = app.rawHand[0].valid && XR_SUCCEEDED(xrGetActionStateFloat(app.session, &gi, &squeeze)) && squeeze.isActive;
         app.leftGrip = on && squeeze.currentState > (app.leftGrip ? 0.4f : 0.6f);
     }
-    if (!app.bodyUp || !(app.ready || app.exterior.active()) || app.playerScale < 0.9f || beingBorn(app)) {
-        // Sin cuerpo (tampoco de bebé: el de adulto no cabe bajo unos ojos tan bajos)
+    if (!app.bodyUp || !(app.ready || app.exterior.active()) || app.playerScale < 0.9f || beingBorn(app) ||
+        (app.cine.on && app.cine.camera.lying)) {
+        // Sin cuerpo (tampoco de bebé ni tumbado: el de adulto no cabe bajo unos ojos tan bajos)
         app.bodyPalette.clear();
         stageToWorld(app, headPos, app.pipLampAt), app.pipLampAt[2] -= 35 * app.playerScale;  // la luz, a la altura del pecho
         updatePipPanel(app, false, Mat4::identity(), rightValid, rightHand, dt);
@@ -4422,6 +4438,7 @@ void connectGame(App& app) {
         uint32_t world = rec ? app.esm->worldOf(*rec) : 0;
         std::memcpy(app.cine.pos, pos, sizeof(app.cine.pos));
         app.cine.yaw = yaw;
+        app.cine.moved = true;
         auto later = [&] {
             app.move.wanted = true;
             app.move.world = world;
@@ -5172,7 +5189,9 @@ void renderFrame(App& app) {
         stageToWorld(app, headPos, body);
         std::memcpy(app.eyeWorld, body, sizeof(app.eyeWorld));
         if (app.headToPlayer) std::memcpy(body, app.player, sizeof(body));  // lo acaban de mover: ahí irá la cabeza
-        body[2] = app.player[2];
+        // Los pies. Con la cámara animada, el suelo del que salió: player va colgado de los ojos, y tumbado en la mesa de la
+        // sonda la partida (y lo que se guardara ahí) tenía al jugador 75 unidades bajo el suelo
+        body[2] = app.cine.on && !app.cine.moved ? app.cine.camera.base[2] : app.player[2];
         app.gameInput.sneaking = app.clicks.crouched;
         app.gameInput.lookYaw = -(app.playerYaw + headYaw);
         if (f3::Image im; app.savePicture.poll(im)) app.game.setPicture(im);
