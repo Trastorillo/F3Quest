@@ -125,7 +125,7 @@ int vagabundoCommand(int argc, char** argv) {
     p.choose("Sure. Open your page in the web browser.");
     check(p.pages == 1, "que sí: abre la página, una vez");
     s = p.choose("Have you made any other worlds?");
-    check(has(s, "WakerQuest") && has(s, "Mareshine") && has(s, "Mario Kart GP") && has(s, "github.com/Trastorillo") && !p.ports && p.menu().buttons.size() == 2, "los otros ports: primero pregunta");
+    check(has(s, "WakerQuest") && has(s, "Mareshine") && has(s, "QuestGP") && has(s, "github.com/Trastorillo") && !p.ports && p.menu().buttons.size() == 2, "los otros ports: primero pregunta");
     p.choose("I think you need to lie down.");
     check(!p.ports, "que no: no abre nada");
     p.choose("Have you made any other worlds?");
