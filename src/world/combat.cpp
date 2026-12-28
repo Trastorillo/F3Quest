@@ -611,6 +611,10 @@ void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
             a.health = 0;
             a.state = Combatant::kDead;
             a.driven = true;
+            // Con la que murió en la mano, no con la que elegiría ahora
+            if (a.hasWeapon && !a.weapon.embedded() && actors && query && query->isActor(a.ref))
+                for (uint32_t form : actors->equipped(a.ref))
+                    if (std::any_of(a.arms.begin(), a.arms.end(), [form](const Combatant::Arm& m) { return m.w.formId == form; })) wield(a, form);
             if (!a.anims->deaths.empty()) {
                 a.anim.play(a.anims->deaths[0], kClipDeath, false, 1, 0);
                 a.anim.reverse = !a.anims->deathReverse.empty() && a.anims->deathReverse[0];
@@ -774,6 +778,10 @@ void CombatWorld::notePose(const CellScene* scene, int placement, const std::vec
     Combatant& c = *cp;
     c.weaponShown = false;
     if (!c.hasWeapon || (c.weapon.model.empty() && !c.weapon.embedded()) || c.weaponNode < 0 || size_t(c.weaponNode) >= world.size())
+        return;
+    // Al muerto que le han quitado el arma ya no se le ve
+    if (c.state == Combatant::kDead && !c.fixedWeapon && !c.weapon.embedded() && actors && query && query->isActor(c.ref) &&
+        !actors->itemCount(c.ref, c.weapon.formId))
         return;
     const float* pm = scene->placements[size_t(placement)].m;
     const auto toWorld = [pm](const NifXform& x, float* out) {
