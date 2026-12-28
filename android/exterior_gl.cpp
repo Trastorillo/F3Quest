@@ -2125,7 +2125,7 @@ const f3::CellScene* ExteriorView::pointed(bool& terrain) const {
 }
 
 void ExteriorView::skipHours(float hours) {
-    sky_.setHour(sky_.hour() + hours);
+    sky_.setShift(sky_.shift() + hours);
     const f3::WeatherDef* w = sky_.weather(sky_.state().weather);
     XLOGI("cielo: ahora son las %.1f, tiempo %s", double(sky_.hour()), w ? w->editorId.c_str() : "-");
 }

@@ -83,7 +83,7 @@ public:
     // Hora del juego (0-24) y tiempo atmosférico. El reloj avanza en animate() (TimeScale del ESM: 30 = un día
     // en 48 minutos reales). Empieza en GameHour del ESM y se conserva al entrar y salir de interiores.
     float hour() const { return sky_.hour(); }
-    void setHour(float h) { sky_.setHour(h); }
+    void setHour(float h) { sky_.setClock(h); }  // más el desfase de skipHours
     void setDays(double d) { sky_.setDays(d); }  // días pasados: la fase de la luna
     // Variables globales de la partida, para los tiempos cuya probabilidad depende de una
     void setGlobals(std::function<float(uint32_t)> f) { sky_.globalOf = std::move(f); }
@@ -173,7 +173,9 @@ public:
     void stopPointing() { ptrPlacement_ = -1; }
     const f3::CellScene* pointed(bool& terrain) const;  // la escena de lo señalado; nullptr: nada
     void highlight(bool on) { ptrShown_ = on; }
-    void skipHours(float hours);                        // el cielo a otra hora, para ver la luz
+    // El cielo a otra hora, para ver la luz: se suma a la de la partida hasta quitarlo (el reloj, las misiones y los horarios no cambian)
+    void skipHours(float hours);
+    float skipped() const { return sky_.shift(); }
     static constexpr float kPointerRange = 6000.0f;  // ~85 m
 
     std::string stats() const;  // para el registro

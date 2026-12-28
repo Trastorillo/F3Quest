@@ -132,6 +132,7 @@ constexpr const char* kReportNo = "DISMISS LIVE REPORT";
 constexpr const char* kReportBlock = "BLOCK THIS PLAYER'S REPORTS";
 constexpr const char* kReportUnblock = "UNBLOCK ALL REPORTERS";
 constexpr const char* kReportGone = "The Live Report is no longer there.";
+constexpr const char* kDevAway = "Go back to your game first.";
 constexpr const char* kLookOnly = "You are only looking around in this game.";
 constexpr const char* kBadKey = "The server does not recognise this Port Dev key.";
 inline std::string reportFrom(const std::string& name, int level, const std::string& place) {
@@ -195,8 +196,12 @@ public:
         relay_.setup(std::move(pipe), server), relay_.direct(std::move(net), stun), list_.setup(std::move(list), server);
         desk_.setup(std::move(desk), server);
     }
-    // Estas gafas son las de Port Dev: su clave. Después de attach()
+    // Estas gafas son las de Port Dev: su clave. Después de attach(). El modo empieza apagado: hasta encenderlo es un jugador como los demás, y la
+    // clave no sale de las gafas. devMode: false, ahora no se puede apagar (está en la visita de un Live Report)
     void portDev(const std::string& key);
+    bool devMode(bool on);
+    bool devOn() const { return devOn_; }
+    std::function<void(bool on)> devChanged;
     // Live Report. liveReport: 0, no se puede; 1, sí; 2, ya se ha enviado
     int liveReport();
     void toggleLiveReport();                     // pregunta antes de enviarlo
@@ -317,8 +322,11 @@ private:
     void endReport(const std::string& why);
     bool debugVisitor() const { return debug_ && visit_.away(); }
     void updateReports(double now);
+    void devRows();
     bool dev_ = false, serveOn_ = true, playing_ = false;  // Port Dev: con clave, atiende, y ya ha entrado en una partida
     bool debug_ = false;                          // Port Dev va a un Live Report, o está en él
+    std::string devKey_;
+    bool devOn_ = false;       // el modo; dev_, además, con servidor
     bool badKeySaid_ = false;
     size_t avatar_ = 0;
     int avatarReady_ = -1;                        // el de avatarLook_

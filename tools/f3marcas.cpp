@@ -11,6 +11,7 @@
 #include <string>
 
 #include "world/bug_marks.h"
+#include "world/weather.h"
 
 namespace fs = std::filesystem;
 using namespace f3;
@@ -150,6 +151,26 @@ int marcasCommand(int argc, char** argv) {
     BugMarks again;
     again.unlock(own, shared);
     check("otra sesión, otra carpeta", again.add(m) == 1 && again.folder() != at);
+
+    // ---- El cielo a otra hora: la de la partida lo pone en cada fotograma, y el desfase se queda
+    SkySystem sky;
+    const auto near = [&](float h) { return std::fabs(sky.hour() - h) < 0.01f; };
+    float clock = 22;
+    const auto frames = [&] { for (int i = 0; i < 100; ++i) clock += 0.001f, sky.setClock(clock), sky.update(1 / 72.0f); };
+    frames();
+    check("sin desfase, la hora de la partida", near(22.1f) && sky.shift() == 0);
+    sky.setShift(sky.shift() + 3);
+    check("se ve en el acto", near(1.1f));
+    frames();
+    check("y sigue fotograma a fotograma, pasada la medianoche", near(1.2f) && sky.shift() == 3);
+    sky.setShift(sky.shift() + 3), frames();
+    check("otras tres", near(4.3f) && sky.shift() == 6);
+    sky.setShift(0);
+    check("al quitarlo vuelve", near(22.3f) && sky.shift() == 0);
+    frames();
+    check("y ahí se queda", near(22.4f));
+    for (int i = 0; i < 8; ++i) sky.setShift(sky.shift() + 3);
+    check("ocho veces, la vuelta entera", std::fabs(sky.shift()) < 0.01f || std::fabs(sky.shift() - 24) < 0.01f);
     std::printf("%s\n", at.c_str());
     std::printf(bad ? "%d mal\n" : "todo bien\n", bad);
     return bad ? 1 : 0;

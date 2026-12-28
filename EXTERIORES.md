@@ -177,11 +177,11 @@ Con el gatillo derecho se escribe en el registro una línea `MARCA n:` (esa puls
 forma tocada (textura, recorte, mezcla, espejo) y la posición. El mando vibra fuerte si ha señalado un objeto.
 
 Marcas de Port Dev (`src/world/bug_marks.h`): con una clave en las gafas (`tools/clave_port_dev.py`; ni en el repositorio ni en el
-APK), la pausa tiene la página `PORT DEV`, el láser vale también dentro y cada marca se guarda en
+APK), la pausa tiene la página `PORT DEV`. El modo empieza apagado en cada arranque; al encenderlo ahí (`DEV MODE`), el láser vale también dentro y cada marca se guarda en
 `Android/data/io.f3quest/files/marks/<fecha>`: una línea en `marks.jsonl` (tipo de fallo, objeto, modelo, forma, textura, sitio,
 versión y modo de imagen) y una foto sin el resalte. El rayo sigue la pose de los personajes y las puertas abiertas, y atraviesa los
 haces de luz, que quedan apuntados en `through`. Con la clave, apuntar a nada también marca (un muro invisible, algo que falta); la
-hora del cielo se adelanta en la página. No señala las armas en la mano ni al otro jugador. `f3info marcas <carpeta vacía>` lo prueba.
+hora del cielo se adelanta en la página (`SkySystem::setShift`: solo el cielo, no el reloj de la partida) y vuelve a la suya al apagar el modo. No señala las armas en la mano ni al otro jugador. `f3info marcas <carpeta vacía>` lo prueba.
 
 ## Agua y sonido del jugador
 

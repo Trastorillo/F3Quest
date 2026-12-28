@@ -807,9 +807,44 @@ int portDev(const std::string& dir, const std::string& server, const std::string
     int marked = 0;
     b.help.marked = [&](int n, const std::string& s) { marked = n, markText = s; };
     b.help.playerLog = [&](const std::string&, const std::string& v, const std::string& s) { aboutThem = v, got = s; };
+    b.cs.saves.dev.jetpack = nullptr;
     b.help.portDev(rooms.devKey);
     b.cs.saves.dev.toggleLaser = [] {}, b.cs.saves.dev.laser = [] { return false; }, b.cs.saves.dev.kind = [] { return std::string("GRAPHICS"); };
     b.cs.saves.dev.count = [] { return 0; }, b.cs.saves.dev.outside = [] { return false; };
+    std::puts("Con la clave y el modo apagado");
+    const auto page = [&](Friend& p) {  // las líneas de PORT DEV
+        std::string all;
+        p.cs.openPauseMenu();
+        for (int i = 0; i < 40 && all.empty(); ++i) {
+            const MenuScreen s = p.cs.menus().screen();
+            if (s.selected >= 0 && s.lines[size_t(s.selected)].text == "PORT DEV") p.cs.menus().input(MenuInput::Accept), all = "|";
+            else p.cs.menus().input(MenuInput::Down);
+        }
+        for (const MenuLine& l : p.cs.menus().screen().lines) all += l.text + " " + l.value + "|";
+        p.cs.closeMenu();
+        return all;
+    };
+    t.run(3);
+    CHECK(page(b) == "|DEV MODE OFF|", "la página solo deja encenderlo: " + page(b));
+    CHECK(!b.help.devOn() && !b.help.desk().serving() && (!server.empty() || !rooms.devAt), "no se conecta como Port Dev");
+    CHECK(!b.cs.saves.dev.serving && !b.cs.saves.dev.report, "ni atiende Live Reports");
+    a.pause(help_text::kSend);
+    CHECK(t.until(8, [&] { return a.help.relay().in(); }), "Alice pide ayuda");
+    type(b, a.help.relay().code());
+    CHECK(t.until(8, [&] { return b.all().size() == 1; }) && t.travel() && t.until(20, [&] { return t.away(); }) && t.until(3, [&] { return a.sees(b); }), "y Bob va");
+    CHECK(a.help.visit().friendName() == "Bob" && !a.help.relay().friendDev(), "sin insignia: " + a.help.visit().friendName());
+    if (server.empty()) CHECK(room[1]->key.size() == 32 && !room[1]->dev, "la sala no recibe la clave");
+    b.help.goBack();
+    CHECK(t.until(8, [&] { return !t.away(); }), "y vuelve");
+    t.run(1);  // que a Alice le llegue que se ha ido
+    if (a.help.relay().active()) a.pause(help_text::kRemove);
+    CHECK(t.until(8, [&] { return !a.help.relay().active() && !b.help.relay().active(); }), "y se recoge todo");
+
+    std::puts("Con el modo encendido");
+    int changes = 0;
+    b.help.devChanged = [&](bool) { ++changes; };
+    b.cs.saves.dev.toggleOn();
+    CHECK(b.help.devOn() && changes == 1 && page(b).find("|DEV MODE ON|LASER OFF|") != std::string::npos, "salen las demás: " + page(b));
     CHECK(t.until(5, [&] { return b.help.desk().serving(); }) && b.cs.saves.dev.serving() == "ON", "Bob, con la clave, atiende");
     CHECK(!b.line(help_text::kLive) && b.line("PORT DEV"), "él tiene PORT DEV, y no el botón");
     button(a);
@@ -850,6 +885,7 @@ int portDev(const std::string& dir, const std::string& server, const std::string
     b.help.goToReport();
     CHECK(t.until(20, [&] { return t.away(); }), "Bob va: " + b.last());
     CHECK(t.until(5, [&] { return b.sees(a) && a.sees(b); }) && a.help.visit().friendName() == "Bob [PORT DEV]", "se ven, y Alice sabe quién es: " + a.help.visit().friendName());
+    CHECK(!b.help.devMode(false) && b.help.devOn() && b.said(help_text::kDevAway), "de visita no se puede apagar: " + b.last());
     CHECK(a.said(help_text::liveHere("Bob [PORT DEV]")) && a.help.debugVisit() && b.help.debugVisit(), a.last());
     CHECK(t.until(10, [&] { return got == log.substr(log.size() - got.size()) && got.size() > 1000; }) && aboutThem == "2.3.0 prueba, Quality", "llega su registro, " + std::to_string(got.size()) + " bytes, y con qué juega");
     a.cs.addItem(P, cola, 3, true);
@@ -916,6 +952,21 @@ int portDev(const std::string& dir, const std::string& server, const std::string
     CHECK(t.until(3, [&] { return b.cs.itemCount(P, cola) > before; }), "y ahí sí coge cosas");
     b.help.goBack();
     t.run(3);
+
+    std::puts("Y se apaga");
+    b.cs.saves.dev.toggleServing();
+    if (a.help.relay().active()) a.pause(help_text::kRemove);
+    CHECK(t.until(8, [&] { return b.help.desk().serving() && (!server.empty() || rooms.devAt); }), "vuelve a atender");
+    t.run(1);
+    b.cs.saves.dev.toggleOn();
+    t.run(1);
+    CHECK(!b.help.devOn() && !b.help.desk().serving() && (!server.empty() || !rooms.devAt) && changes == 2, "se cierra la conexión");
+    CHECK(page(b) == "|DEV MODE OFF|", "y la página se queda como al principio: " + page(b));
+    f3net::Desk look;  // otro jugador que pregunta ahora
+    look.setup(pipe(), server.empty() ? "wss://prueba" : server);
+    look.ask(t.now, std::string(64, 'c'));
+    t.until(5, [&] { return look.update(t.now); });
+    CHECK(look.status() == f3net::Desk::Status::kClosed, "a los demás les dice que no está");
     CHECK(f3net::cleanName("P0rt Dev") == "Player" && f3net::cleanName("Trasto") == "Trasto", "nadie más se llama así");
     std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
     return failures ? 1 : 0;

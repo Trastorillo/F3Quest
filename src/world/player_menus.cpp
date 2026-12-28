@@ -543,6 +543,10 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
         case kRowDev:
             dev_ = true, sel_ = 0;
             break;
+        case kRowDevMode:
+            cs_.saves.dev.toggleOn();
+            selectRow(kRowDevMode);
+            break;
         case kRowLaser:
             cs_.closeMenu();
             cs_.saves.dev.toggleLaser();
@@ -867,6 +871,12 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     if (dev_) {
         const auto& dev = cs_.saves.dev;
         s.title = "PORT DEV";
+        const bool on = !dev.on || dev.on();
+        if (!on) {
+            ADD_ROW((MenuLine{"DEV MODE", "OFF"}), (Row{kRowDevMode, 0, 0}));
+            s.footer = "A: ACCEPT   B: BACK";
+            return;
+        }
         if (dev.report)
             if (const auto [who, what] = dev.report(); !who.empty()) {
                 ADD_ROW((MenuLine{std::string(help_text::kReportGo) + " " + who, ""}), (Row{kRowGoReport, 0, 0}));
@@ -874,9 +884,10 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
                 ADD_ROW((MenuLine{help_text::kReportBlock, ""}), (Row{kRowBar, 0, 0}));
                 s.info.push_back(who + "  " + what);
             }
+        if (dev.on) ADD_ROW((MenuLine{"DEV MODE", "ON"}), (Row{kRowDevMode, 0, 0}));
         ADD_ROW((MenuLine{"LASER", dev.laser() ? "ON" : "OFF"}), (Row{kRowLaser, 0, 0}));
         ADD_ROW((MenuLine{"BUG TYPE", dev.kind()}), (Row{kRowKind, 0, 0}));
-        if (dev.outside()) ADD_ROW((MenuLine{"SKY TIME", "+3 HR"}), (Row{kRowHours, 0, 0}));
+        if (dev.outside()) ADD_ROW((MenuLine{"SKY TIME", "+" + std::to_string(dev.skipped ? dev.skipped() : 0) + " HR"}), (Row{kRowHours, 0, 0}));
         s.lines.push_back({"MARKS", pad(dev.count()), false});
         if (dev.count()) {
             ADD_ROW((MenuLine{"DELETE LAST MARK", ""}), (Row{kRowUndo, 0, 0}));

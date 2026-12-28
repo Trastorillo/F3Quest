@@ -2217,8 +2217,11 @@ bool menuInFront(App& app) {
            app.game.menuOpen() || (app.systemsUp && app.combat.vatsActive());
 }
 
-// Fuera, siempre; dentro, solo con la clave de Port Dev
-bool laserWorks(const App& app) { return app.exterior.active() || (app.marks.dev() && app.ready && app.loaded); }
+// Fuera, siempre; dentro, solo en el modo de Port Dev. Quien tiene la clave y el modo apagado, en ningún sitio
+bool laserWorks(const App& app) {
+    if (app.marks.dev() && !app.help.devOn()) return false;
+    return app.exterior.active() || (app.help.devOn() && app.ready && app.loaded);
+}
 
 void notePointed(App& app);
 
@@ -2316,6 +2319,13 @@ void notePointed(App& app) {
     if (!number) LOGE("marcas: no se puede escribir en %s", app.marks.folder().c_str());
 }
 
+// Lo que quita el modo de Port Dev al apagarse
+void devModeChanged(App& app, bool on) {
+    LOGI("Port Dev: modo %s", on ? "encendido" : "apagado");
+    app.pointerOn = app.jetpack = false;
+    app.exterior.skipHours(-app.exterior.skipped());
+}
+
 // La página PORT DEV de la pausa, si está la clave
 void initMarks(App& app) {
     const char *own = app.android->activity->internalDataPath, *shared = app.android->activity->externalDataPath;
@@ -2333,6 +2343,7 @@ void initMarks(App& app) {
     dev.toggleJetpack = [&app] { app.jetpack = !app.jetpack; };
     dev.outside = [&app] { return app.exterior.active(); };
     dev.skipHours = [&app] { app.exterior.skipHours(3); };
+    dev.skipped = [&app] { return int(std::lround(app.exterior.skipped())) % 24; };
 }
 
 // Nadar (f3::swimStep): con agua bastante honda bajo el jugador, en vez de andar. Devuelve true si nada.
@@ -2520,8 +2531,9 @@ void readClicks(App& app, float dt) {
             app.heavySaid = true;
         }
     }
-    if (e.laser) {
+    if (e.laser && (!app.marks.dev() || app.help.devOn())) {
         app.pointerOn = !app.pointerOn;
+        if (!app.pointerOn && !app.marks.dev()) app.exterior.skipHours(-app.exterior.skipped());  // con la clave, se quita en PORT DEV
         haptic(app, 0.5f, 150);
         LOGI("puntero de depuración %s", app.pointerOn ? "encendido" : "apagado");
     }
@@ -3936,6 +3948,7 @@ void initHelp(App& app) {
         if (!app.marks.keep(file, about + "\n" + log)) LOGE("Live Report: no se puede guardar el registro del jugador");
     };
     if (app.marks.dev()) app.help.portDev(app.marks.key());
+    app.help.devChanged = [&app](bool on) { devModeChanged(app, on); };
     app.help.log = [](const std::string& s) { LOGI("%s", s.c_str()); };
     app.help.tell = [&app](const std::string& s) { app.game.notify(s); };
     app.help.changed = [&app] { if (app.character) app.character->menus().friendsChanged(); };
@@ -5283,7 +5296,7 @@ void updateFx(App& app, const XrPosef& head, float dt) {
     if (app.exterior.active()) std::memcpy(v.wind, app.exterior.sky().state().wind, sizeof(v.wind));
     app.fxFrame.begin(v);
     const f3::GameWorld* w = app.game.world();
-    const float hour = w ? float(w->hour()) : app.exterior.active() ? app.exterior.hour() : 12.0f;
+    const float hour = app.exterior.active() ? app.exterior.hour() : w ? float(w->hour()) : 12.0f;
     auto region = [&](uint32_t id, float out[3]) { if (app.esm) app.regionLight.color(*app.esm, id, hour, out); };
     auto from = [](const std::vector<GLuint>& t) { return [&t](int i) { return size_t(i) < t.size() ? t[size_t(i)] : 0u; }; };
     if (app.systemsUp) {  // primero lo de los disparos: si se llega al tope de partículas, que no falte
@@ -5497,7 +5510,7 @@ void renderFrame(App& app) {
                 w->exteriorCellShown(x, y);
             }
             app.exterior.setDays(w->daysPassed());
-            app.exterior.setHour(float(w->hour()));  // el reloj es el de la partida
+            app.exterior.setHour(float(w->hour()));  // el reloj es el de la partida, más el desfase del cielo
         }
     }
     if (app.game.active() && (app.exterior.active() || (app.ready && app.loaded)))

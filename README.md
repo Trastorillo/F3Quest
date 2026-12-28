@@ -62,7 +62,7 @@ los mandos Touch, salvo B e Y, que están cambiados (saltar con la mano derecha 
 | Stick izquierdo pulsado | Agacharse (sigilo) | Agacharse y levantarse: la vista baja y se anda más despacio. Agacharse de verdad también agacha el cuerpo |
 | Stick derecho | Cámara | Girar (suave o por saltos de 45°, según el ajuste del lanzador). En los mapas del Pip-Boy, los arrastra: sobre un sitio conocido, A viaja; en otro punto, pone el marcador |
 | Stick derecho pulsado | Cambiar de cámara | Encender y apagar correr, con una vibración corta; se queda como está hasta volver a pulsarlo (al empezar o cargar partida, andando). También agachado; con demasiado peso no se corre |
-| Los dos sticks pulsados 3 s | — | Encender y apagar el puntero láser de depuración (solo en el exterior; con la clave de Port Dev, también dentro); ni agacha ni cambia correr |
+| Los dos sticks pulsados 3 s | — | Encender y apagar el puntero láser de depuración (solo en el exterior; con el modo de Port Dev encendido, también dentro; con su clave y el modo apagado, no sale); ni agacha ni cambia correr |
 | A | Activar | Abrir y cruzar puertas. Con un mensaje o un menú de la partida delante: aceptar la opción marcada |
 | B | Pip-Boy | Saltar; sentado, levantarse (también con el stick izquierdo). Con un menú delante: volver o cerrarlo |
 | X | Recargar | Recargar. Con el Pip-Boy abierto, ir al mapa del mundo; otra vez, al local |

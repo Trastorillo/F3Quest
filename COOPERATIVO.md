@@ -903,7 +903,10 @@ El autor del port lleva una clave en sus gafas (`world/bug_marks.h`); el servido
 salen la insignia `[PORT DEV]` en los avisos y los menús y el letrero sobre su cabeza. Nadie más puede llamarse así (`cleanName`, `nameOf`). En la red local no hay
 servidor que lo compruebe, y no hay insignia.
 
-- **Live Report** (`net/desk.h`, `servidor/salas.js`, `Desk`). Con Port Dev jugando y los `LIVE REPORTS` encendidos, a los demás les sale `LIVE REPORT` en la pausa.
+- **El modo** (`HelpSignal::devMode`) empieza apagado en cada arranque, y `PORT DEV` solo tiene `DEV MODE`. Apagado, es un jugador como los demás: la clave no sale
+  de las gafas (`Relay::dev` vacía), no conecta con `/dev`, no hay insignia ni avisos, y tampoco láser, marcas, mochila ni desfase del cielo. Durante la visita de un Live
+  Report no se puede apagar. Con una partida ya empezada, la insignia cambia en la siguiente conexión.
+- **Live Report** (`net/desk.h`, `servidor/salas.js`, `Desk`). Con Port Dev jugando, el modo y los `LIVE REPORTS` encendidos, a los demás les sale `LIVE REPORT` en la pausa.
   Pide permiso, abre una sala como la de la baliza (sin avisar a la red local) y ocupa el único sitio. Él lo ve en su mapa y en `PORT DEV`, y puede ir, descartarlo o bloquear a
   ese jugador. Los plazos están en `DESK`: 10 minutos sin ir, 1 si se corta el jugador, 2 si se corta él, 15 entre uno y otro.
 - **La visita** es la de siempre con `FriendVisit::lookOnly`: no coge, ni deja, ni pelea, ni le ven los enemigos, y su personaje vuelve como se fue. El chat de

@@ -272,6 +272,12 @@ void SkySystem::setHour(float h) {
     compute();
 }
 
+void SkySystem::setShift(float h) {
+    const float was = shift_;
+    shift_ = frac(h / 24.0f) * 24.0f;
+    setHour(hour_ + shift_ - was);
+}
+
 void SkySystem::setRegionWeathers(const std::vector<ClimateDef::Entry>& list) {
     bool same = list.size() == region_.size();
     for (size_t i = 0; same && i < list.size(); ++i)

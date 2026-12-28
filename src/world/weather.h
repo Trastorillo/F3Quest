@@ -245,6 +245,10 @@ public:
     float hour() const { return hour_; }
     double days() const { return days_; }  // días de juego pasados (GLOB GameDaysPassed): de él sale la fase de la luna
     void setHour(float h);
+    // Desfase del cielo, en horas (0-24), para ver otra luz: se suma a la hora de la partida, que no cambia. setClock: esa hora, en cada fotograma
+    float shift() const { return shift_; }
+    void setShift(float h);
+    void setClock(float h) { setHour(h + shift_); }
     void setDays(double d) { days_ = d; }
     // Valor de una variable global de la partida (hay tiempos cuya probabilidad la pone una misión: el de Megatón). Sin
     // ella, el valor inicial
@@ -277,7 +281,7 @@ private:
     ImageSpace base_;          // la del mundo
     std::unordered_map<uint32_t, WeatherDef> weathers_;
     std::vector<ClimateDef::Entry> region_;
-    float hour_ = 12;
+    float hour_ = 12, shift_ = 0;
     double days_ = 0;
     uint32_t cur_ = 0, prev_ = 0;
     float trans_ = 1;          // 0..1

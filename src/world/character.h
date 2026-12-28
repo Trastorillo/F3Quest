@@ -175,14 +175,18 @@ public:
         // Viajar a la partida del amigo (WorldServices::FriendMark::id), si se está con él, y volver cada uno a la suya
         std::function<void(uint32_t id)> travelTo;
         std::function<bool()> together;
-        // La página PORT DEV (world/bug_marks.h). Sin toggleLaser no sale: solo la tiene quien ha puesto su clave
+        // La página PORT DEV (world/bug_marks.h). Sin toggleLaser no sale: solo la tiene quien ha puesto su clave. Con el modo apagado (on), solo
+        // se puede encender
         struct PortDev {
+            std::function<bool()> on;
+            std::function<void()> toggleOn;
             std::function<bool()> laser;
             std::function<void()> toggleLaser, nextKind, undo;
             std::function<std::string()> kind, last;   // last: la última marca de la sesión; vacío, ninguna
             std::function<int()> count;
             std::function<bool()> outside;             // fuera se puede adelantar la hora del cielo, para ver otra luz
             std::function<void()> skipHours;
+            std::function<int()> skipped;              // cuántas lleva adelantadas
             // Volar, y con qué aspecto se va a las visitas de Live Report
             std::function<bool()> jetpack;
             std::function<void()> toggleJetpack, nextAvatar;

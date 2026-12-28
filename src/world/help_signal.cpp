@@ -157,10 +157,34 @@ void HelpSignal::nextAvatar() {
 }
 
 void HelpSignal::portDev(const std::string& key) {
-    relay_.dev(key);
-    dev_ = desk_.available() && relay_.devKey().size() > 64;
-    if (!dev_ || !cs_) return;
+    devKey_ = key;
+    if (key.empty() || !cs_) return;
+    cs_->saves.dev.on = [this] { return devOn_; };
+    cs_->saves.dev.toggleOn = [this] { devMode(!devOn_); };
+}
+
+bool HelpSignal::devMode(bool on) {
+    if (on == devOn_ || devKey_.empty()) return true;
+    if (!on && debug_) return say(help_text::kDevAway), false;
+    devOn_ = on;
+    relay_.dev(on ? devKey_ : "");
+    dev_ = on && desk_.available() && relay_.devKey().size() > 64;
+    if (dev_) serveOn_ = true;
+    else desk_.serve(now_, false, "", ""), told_.clear();  // a partir de aquí nadie más lo cierra
+    badKeySaid_ = false;
+    if (cs_) devRows();
+    if (devChanged) devChanged(on);
+    return true;
+}
+
+// Lo de PORT DEV que lleva el servidor; con el modo apagado, nada
+void HelpSignal::devRows() {
     auto& d = cs_->saves.dev;
+    if (!dev_) {
+        d.avatar = d.serving = nullptr, d.nextAvatar = d.toggleServing = d.goToReport = d.unblock = nullptr;
+        d.report = nullptr, d.dismiss = nullptr;
+        return;
+    }
     d.avatar = [this] { return avatar(); };
     d.nextAvatar = [this] { nextAvatar(); };
     d.serving = [this]() -> std::string { return !serveOn_ ? "OFF" : desk_.serving() ? "ON" : desk_.refused() ? "WRONG KEY" : "CONNECTING"; };

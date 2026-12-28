@@ -3,7 +3,8 @@
 // Solo lo tiene quien haya puesto su clave en las gafas (la página PORT DEV de la pausa). La clave es un fichero,
 // port_dev.txt, con 64 cifras hexadecimales (tools/clave_port_dev.py): se deja en Android/data/io.f3quest/files y al arrancar
 // pasa a la carpeta privada. No va en el APK ni en el repositorio. Aquí solo abre la página; que quien la tiene es quien dice
-// ser lo tendrá que mirar el servidor.
+// ser lo mira el servidor. Con la clave puesta, el modo empieza apagado en cada arranque (HelpSignal::devMode): hasta encenderlo en esa página no hay
+// láser, ni marcas, ni nada de esto.
 //
 // Cada sesión con marcas es una carpeta, marks/<fecha>, con marks.jsonl (una línea por marca) y una foto de cada una. Borrar
 // una marca añade otra línea que lo dice: lo ya escrito no se toca. No se envía nada a ningún sitio.

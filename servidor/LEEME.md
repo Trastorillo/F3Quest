@@ -53,7 +53,7 @@ puede deshacer (para que nadie llene la lista). Se borra al quitarla, o a los 12
 Cada baliza pública gasta unas pocas peticiones por hora, y mirar la lista, dos.
 
 **Port Dev y Live Report.** El autor del port tiene una clave en sus gafas (`tools/clave_port_dev.py`) y el servidor, la misma en el secreto `DEV_KEY`. Con
-ella el servidor le dice al otro jugador que es él, reserva el nombre «Port Dev» y sabe cuándo está jugando. Un jugador puede entonces enviarle un Live Report: su
+ella el servidor le dice al otro jugador que es él, reserva el nombre «Port Dev» y sabe cuándo está jugando. Todo eso, solo mientras tenga encendido `DEV MODE` en la pausa: al arrancar está apagado y la clave no se envía. Un jugador puede entonces enviarle un Live Report: su
 nombre, nivel, sitio y versión, que solo ve él, y solo él puede entrar en esa sala. Hay uno a la vez y se borra al acabar. Del jugador se guarda 15 minutos un
 resumen, para que no envíe otro, y el de los que se bloquean, hasta desbloquearlos. Preguntar si está gasta dos peticiones, como mucho cada 5 minutos.
 
