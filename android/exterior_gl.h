@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "data/esm.h"
+#include "world/bug_marks.h"
 #include "world/whale.h"
 #include "world/cell.h"
 #include "world/destruction.h"
@@ -164,11 +165,13 @@ public:
     // Partículas y demás efectos de las celdas cargadas, vistos desde view. Después de animate() y antes de draw()
     void updateFx(const f3::FxView& view, f3::FxFrame& frame, const f3::SceneFx::RegionColor& region);
 
-    // Puntero láser de depuración (mando derecho): rayo en el mundo del juego (dir normalizada). Busca el objeto
-    // al que apunta y lo resalta. markPointed() escribe en el registro qué es (referencia, base, modelo, forma);
-    // si apunta al cielo (nada), adelanta el reloj 3 horas (para probar la luz a otras horas).
-    void setPointer(bool on, const float origin[3], const float dir[3]);
-    bool markPointed();
+    // Puntero láser de depuración (main.cpp pinta el rayo): busca a qué apunta (dir normalizada) y lo resalta al pintar.
+    // Con dist, solo lo que esté más cerca. false: nada
+    bool point(const float origin[3], const float dir[3], float dist, f3::RayPick& pick);
+    void stopPointing() { ptrPlacement_ = -1; }
+    const f3::CellScene* pointed(bool& terrain) const;  // la escena de lo señalado; nullptr: nada
+    void highlight(bool on) { ptrShown_ = on; }
+    void skipHours(float hours);                        // el cielo a otra hora, para ver la luz
     static constexpr float kPointerRange = 6000.0f;  // ~85 m
 
     std::string stats() const;  // para el registro
@@ -311,14 +314,10 @@ private:
     };
     std::vector<std::pair<float, const Cell*>> ground_;  // terreno, de cerca a lejos
     std::vector<Blended> blended_, hairy_, near_, lod_;  // near_ y lod_: lo opaco, de cerca a lejos
-    void drawPointer();
-    bool pointerOn_ = false;
-    float ptrOrigin_[3] = {0, 0, 0}, ptrDir_[3] = {0, 0, 1}, ptrDist_ = 0;
+    void drawPointed();
+    bool ptrShown_ = true;
     uint64_t ptrCell_ = 0;
-    int ptrPlacement_ = -1, ptrShape_ = -1;
-    float ptrHit_[3] = {0, 0, 0};
-    unsigned marks_ = 0;
-    GLuint ptrVao_ = 0, ptrVbo_ = 0;  // transparentes de este fotograma, para ordenarlos
+    int ptrPlacement_ = -1;
     mutable f3::ExteriorWalk walk_;  // move() es const para main.cpp
     void updateHoles();
     float holeTerrain_[4] = {1, 1, 0, 0};

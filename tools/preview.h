@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "data/png.h"
 #include "data/dds.h"
 #include "world/cell.h"
 #include "world/relief.h"
@@ -79,7 +80,5 @@ void simulateHalos(const CellScene& scene, const PreviewCamera& cam, const SkySt
 // step: duración de cada fotograma. Devuelve los ms de CPU por fotograma (media) ya en marcha
 double simulateFx(const CellScene& scene, const PreviewCamera& cam, double seconds, const EsmFile* esm, float hour, SceneFx& fx,
                   FxFrame& frame, double* maxMs = nullptr);
-
-bool writePng(const std::string& path, int w, int h, const std::vector<uint8_t>& rgb);
 
 }  // namespace f3

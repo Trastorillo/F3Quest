@@ -62,6 +62,7 @@
 #include "world/facegen.h"
 #include "world/idle.h"
 #include "world/import_pc.h"
+#include "world/bug_marks.h"
 #include "world/loose.h"
 #include "world/vr_hands.h"
 #include "world/head_look.h"
@@ -393,6 +394,7 @@ struct App {
     XrSessionState state = XR_SESSION_STATE_UNKNOWN;
     bool running = false;
     f3x::SavePicture savePicture;
+    f3x::SavePicture markPicture{800, 600};  // la de cada marca del láser de depuración
     Swapchain swapchain;  // la de los dos ojos: una capa cada uno
     int activeRenderMode = f3::GameOptions::Custom;
     DisplayRate rate;
@@ -417,13 +419,25 @@ struct App {
     XrAction moveAction = XR_NULL_HANDLE, turnAction = XR_NULL_HANDLE, useAction = XR_NULL_HANDLE,
              hapticAction = XR_NULL_HANDLE;
     XrPath rightHand = XR_NULL_PATH;
-    // Puntero láser de depuración (exterior): pose del mando derecho.
+    // Puntero láser de depuración (con la clave de Port Dev, también dentro: world/bug_marks.h): pose del mando derecho.
     // El gatillo derecho marca (updatePlayer)
     XrAction aimAction = XR_NULL_HANDLE;
     XrSpace aimSpace = XR_NULL_HANDLE;
     bool pointerOn = false;  // apagado al empezar; se enciende y apaga manteniendo los dos sticks pulsados 3 s
     bool triggerDown = false, triggerMarks = false;  // gatillo derecho apretado, y esa pulsación es para marcar
     bool markPressed = false;                        // recién apretado para marcar
+    f3::BugMarks marks;
+    unsigned marked = 0;                             // las del registro
+    std::vector<int> markPhotos;                     // marcas que esperan su foto
+    int markTaken = 0;                               // la de la foto que está en camino
+    struct Laser {
+        bool on = false;
+        float from[3] = {0, 0, 0}, dir[3] = {0, 0, 1};
+        f3::RayPick pick;
+        enum { kNothing, kOutside, kRoom, kExtra } where = kNothing;
+        const void* batch = nullptr;  // kExtra: su tanda, que puede no estar ya al pintar
+        GLuint vao = 0, vbo = 0;
+    } laser;
 
     // Mundo
     GLuint program = 0;
@@ -2199,17 +2213,22 @@ bool menuInFront(App& app) {
            app.game.menuOpen() || (app.systemsUp && app.combat.vatsActive());
 }
 
-// Puntero láser de depuración, solo en el exterior: se enciende y apaga manteniendo los dos sticks pulsados 3 s (readClicks).
+// Fuera, siempre; dentro, solo con la clave de Port Dev
+bool laserWorks(const App& app) { return app.exterior.active() || (app.marks.dev() && app.ready && app.loaded); }
+
+void notePointed(App& app);
+
+// Puntero láser de depuración: se enciende y apaga manteniendo los dos sticks pulsados 3 s (readClicks) o en PORT DEV.
 // El rayo del mando derecho señala objetos y el gatillo derecho escribe en el registro qué es cada uno (para localizar los
-// fallos de las pruebas); esa pulsación no hace nada más (updatePlayer). Va después de mover al jugador.
+// fallos de las pruebas) y, con la clave, en un fichero con su foto; esa pulsación no hace nada más (updatePlayer). Va
+// después de mover al jugador.
 void updatePointer(App& app, XrTime now) {
     const bool mark = app.markPressed;
     app.markPressed = false;
-    if (!app.exterior.active() || app.aimSpace == XR_NULL_HANDLE) return;
-    if (!app.pointerOn) {
-        app.exterior.setPointer(false, nullptr, nullptr);
-        return;
-    }
+    App::Laser& z = app.laser;
+    z.on = false, z.where = App::Laser::kNothing;
+    app.exterior.stopPointing();
+    if (!app.pointerOn || !laserWorks(app) || app.aimSpace == XR_NULL_HANDLE) return;
     XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
     const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     bool ok = XR_SUCCEEDED(xrLocateSpace(app.aimSpace, app.space, now, &loc)) && (loc.locationFlags & need) == need;
@@ -2227,8 +2246,83 @@ void updatePointer(App& app, XrTime now) {
         float l = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
         if (l > 0) for (float& v : dir) v /= l;
     }
-    app.exterior.setPointer(ok, origin, dir);
-    if (mark) haptic(app, app.exterior.markPointed() ? 0.6f : 0.2f, 60);
+    if (!ok) return;
+    z.on = true;
+    std::memcpy(z.from, origin, sizeof z.from), std::memcpy(z.dir, dir, sizeof z.dir);
+    z.pick = {};
+    z.pick.dist = f3x::ExteriorView::kPointerRange;
+    if (app.exterior.active() && app.exterior.point(origin, dir, z.pick.dist, z.pick)) z.where = App::Laser::kOutside;
+    const auto look = [&](const f3::CellScene& scene, const std::vector<std::vector<std::vector<float>>>& palettes, const f3::DoorAnimator& doors, const f3::SceneFx& fx) {
+        return f3::pickScene(scene, origin, dir, [&](int pi) {
+            f3::PickPose p;
+            if (size_t(pi) < palettes.size()) p.bones = &palettes[size_t(pi)];
+            p.pieces = doors.shapeDeltas(pi), p.fx = fx.shapes(pi);
+            return p;
+        }, z.pick);
+    };
+    if (!app.exterior.active() && look(app.loaded->scene, app.palettes, app.doorAnim, app.fx)) z.where = App::Laser::kRoom;
+    for (const auto& b : app.extras.batches())
+        if (look(b->scene, b->palettes, b->anim, b->fx)) z.where = App::Laser::kExtra, z.batch = b.get(), app.exterior.stopPointing();
+    if (mark) notePointed(app);
+}
+
+// La tanda a la que apunta el láser, si sigue ahí
+ExtraRefs::Batch* laserBatch(App& app) {
+    for (const auto& b : app.extras.batches())
+        if (b.get() == app.laser.batch) return b.get();
+    return nullptr;
+}
+
+// Al registro y, con la clave de Port Dev, al fichero de marcas
+void notePointed(App& app) {
+    const App::Laser& z = app.laser;
+    f3::BugMark m;
+    std::memcpy(m.player, app.player, sizeof m.player), std::memcpy(m.origin, z.from, sizeof m.origin), std::memcpy(m.dir, z.dir, sizeof m.dir);
+    m.dist = z.pick.dist;
+    for (int i = 0; i < 3; ++i) m.point[i] = z.from[i] + z.dir[i] * z.pick.dist;
+    const f3::CellScene* scene = nullptr;
+    if (z.where == App::Laser::kOutside) scene = app.exterior.pointed(m.terrain);
+    else if (z.where == App::Laser::kRoom) scene = &app.loaded->scene;
+    else if (z.where == App::Laser::kExtra)
+        if (const auto* b = laserBatch(app)) scene = &b->scene;
+    if (scene) f3::describe(*scene, app.esm.get(), z.pick, m);
+    if (app.exterior.active()) {
+        char at[64];
+        std::snprintf(at, sizeof at, "world %08X cell %d,%d", unsigned(app.exterior.worldId()), f3::cellCoord(app.player[0]), f3::cellCoord(app.player[1]));
+        m.place = at;
+    } else m.place = app.loaded->scene.cellEditorId;
+    LOGI("MARCA %u: %s", ++app.marked, f3::markText(m).c_str());
+    if (!app.marks.dev()) {
+        haptic(app, m.hit ? 0.6f : 0.2f, 60);
+        if (!m.hit) app.exterior.skipHours(3);  // apuntando al cielo, para ver la luz a otras horas
+        return;
+    }
+    static const char* const kModes[] = {"Custom", "Performance", "Performance 2", "Quality"};
+    m.version = std::string(F3_VERSION) + " " + F3_COMMIT;
+    m.mode = app.activeRenderMode >= 0 && app.activeRenderMode < 4 ? kModes[app.activeRenderMode] : "?";
+    if (f3::GameWorld* w = app.game.world()) m.clock = w->clock();
+    const int number = app.marks.add(m);
+    haptic(app, number ? 0.6f : 0.2f, number ? 60 : 250);
+    if (number) app.markPhotos.push_back(number);
+    app.game.notify(number ? "Mark " + std::to_string(number) + " saved. " + app.marks.lastText() : "The mark could not be saved.");
+    if (!number) LOGE("marcas: no se puede escribir en %s", app.marks.folder().c_str());
+}
+
+// La página PORT DEV de la pausa, si está la clave
+void initMarks(App& app) {
+    const char *own = app.android->activity->internalDataPath, *shared = app.android->activity->externalDataPath;
+    if (!app.marks.unlock(own ? own : "", shared ? shared : "")) return;
+    LOGI("Port Dev: con clave");
+    auto& dev = app.character->saves.dev;
+    dev.laser = [&app] { return app.pointerOn; };
+    dev.toggleLaser = [&app] { app.pointerOn = !app.pointerOn; };
+    dev.kind = [&app] { return app.marks.kind(); };
+    dev.nextKind = [&app] { app.marks.nextKind(); };
+    dev.count = [&app] { return app.marks.count(); };
+    dev.last = [&app] { return app.marks.count() ? "Mark " + std::to_string(app.marks.last()) + ". " + app.marks.lastText() : std::string(); };
+    dev.undo = [&app] { app.marks.undo(); };
+    dev.outside = [&app] { return app.exterior.active(); };
+    dev.skipHours = [&app] { app.exterior.skipHours(3); };
 }
 
 // Nadar (f3::swimStep): con agua bastante honda bajo el jugador, en vez de andar. Devuelve true si nada.
@@ -2543,7 +2637,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     // activa, no elige y no dispara
     const bool trigger = fire.isActive && fire.currentState;
     if (trigger && !app.triggerDown)
-        app.triggerMarks = app.markPressed = app.pointerOn && app.exterior.active() && !menuInFront(app);
+        app.triggerMarks = app.markPressed = app.pointerOn && laserWorks(app) && !menuInFront(app);
     if (!trigger) app.triggerMarks = false;
     if (trigger && !app.triggerDown) app.triggerUses = triggerIsForUse(app);
     const bool talk = talkWithTap(app, trigger && !app.triggerMarks, trigger && !app.triggerDown);
@@ -3615,6 +3709,111 @@ void drawFriend(App& app, const Mat4& vp, const float eye[3]) {
     drawBodyMesh(app, vp, eye, app.coopPalette, chest, true, app.friendBody.armed() ? &app.friendBody.bones()[size_t((app.friendModel.body ? app.friendModel.body : app.body)->weaponBone)] : nullptr);
 }
 
+// El láser de depuración: un prisma fino y rojo, del mando a lo que toca, y lo señalado sumando rojo (lo de fuera lo resalta
+// ExteriorView). En la foto de una marca, sin resaltar: se tiene que ver como es
+void drawLaser(App& app, const Mat4& vp, const float eye[3]) {
+    App::Laser& z = app.laser;
+    if (!z.on) return;
+    const f3::CellScene* light = app.exterior.active() ? &app.exterior.lighting() : app.ready && app.loaded ? &app.loaded->scene : nullptr;
+    if (!light) return;
+    float up[3] = {0, 0, 1};
+    if (std::fabs(z.dir[2]) > 0.9f) up[0] = 1, up[2] = 0;
+    const float* d = z.dir;
+    float u[3] = {d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]};
+    const float ul = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    for (float& x : u) x /= ul;
+    const float v[3] = {d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]};
+    const float r = 0.5f, start = 8, end = std::max(z.pick.dist, start + 1);  // ~7 mm de grueso; empieza por delante del mando
+    float line[18 * 3];
+    int n = 0;
+    const auto put = [&](int k, float t) {
+        const float a = float(k % 3) * 2.0943951f;
+        for (int i = 0; i < 3; ++i) line[n * 3 + i] = z.from[i] + d[i] * t + (std::cos(a) * u[i] + std::sin(a) * v[i]) * r;
+        ++n;
+    };
+    for (int k = 0; k < 3; ++k) put(k, start), put(k + 1, start), put(k + 1, end), put(k, start), put(k + 1, end), put(k, end);
+
+    beginLit(app, *light, vp, eye);
+    app.fxUniforms.reset();
+    glUniform1i(app.uSkinned, 0);
+    glUniform1i(app.uHasTex, 0);
+    glUniform1i(app.uHasGlow, 0);
+    if (app.uHasRelief >= 0) glUniform1i(app.uHasRelief, 0);
+    glUniform1f(app.uAlphaRef, -1);
+    glUniform1f(app.uAlphaTop, 0);
+    glUniform1f(app.uMatAlpha, 1);
+    glUniform1i(app.uLightCount, 0);
+    glUniform1i(app.uAdditive, 0);
+    glUniform1i(app.uUnlit, 1);
+    if (!z.vao) {
+        glGenVertexArrays(1, &z.vao);
+        glGenBuffers(1, &z.vbo);
+        glBindVertexArray(z.vao);
+        glBindBuffer(GL_ARRAY_BUFFER, z.vbo);
+        glBufferData(GL_ARRAY_BUFFER, sizeof line, nullptr, GL_DYNAMIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 12, nullptr);
+    }
+    glBindVertexArray(z.vao);
+    glBindBuffer(GL_ARRAY_BUFFER, z.vbo);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof line, line);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glVertexAttrib3f(1, 0, 0, 1);  // sin lista: el mismo para todos los vértices
+    glVertexAttrib2f(2, 0, 0);
+    glVertexAttrib4f(3, 1, 0.1f, 0.1f, 1);
+    glDisable(GL_CULL_FACE);
+    glDrawArrays(GL_TRIANGLES, 0, n);
+    glVertexAttrib4f(3, 1, 1, 1, 1);
+
+    const f3::CellScene* scene = nullptr;
+    const std::vector<std::vector<GpuShape>>* models = nullptr;
+    const std::vector<std::vector<std::vector<float>>>* palettes = nullptr;
+    const f3::DoorAnimator* doors = nullptr;
+    const f3::SceneFx* fx = nullptr;
+    if (z.where == App::Laser::kRoom && app.ready && app.loaded) scene = &app.loaded->scene, models = &app.models, palettes = &app.palettes, doors = &app.doorAnim, fx = &app.fx;
+    else if (z.where == App::Laser::kExtra)
+        if (const auto* b = laserBatch(app)) scene = &b->scene, models = &b->models, palettes = &b->palettes, doors = &b->anim, fx = &b->fx;
+    const size_t at = size_t(z.pick.placement);
+    if (app.markPhotos.empty() && scene && z.pick.placement >= 0 && at < scene->placements.size() && size_t(scene->placements[at].model) < models->size()) {
+        const f3::Placement& p = scene->placements[at];
+        const Mat4 place = fromArray(p.m);
+        const auto* pieces = doors->shapeDeltas(int(at));
+        const auto* states = fx->shapes(int(at));
+        const float black[3] = {0, 0, 0}, red[3] = {0.9f, 0.2f, 0};
+        glUniform3fv(app.uAmbient, 1, black);
+        glUniform3fv(app.uDirColor, 1, black);
+        glUniform3fv(app.uEmissive, 1, red);
+        glUniform1i(app.uUnlit, 0);
+        glUniform1i(app.uAdditive, 1);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE);
+        glDepthMask(GL_FALSE);
+        glDepthFunc(GL_LEQUAL);
+        for (const GpuShape& g : (*models)[size_t(p.model)]) {
+            const size_t si = size_t(g.shape);
+            const f3::FxShapeState* st = states && si < states->size() ? &(*states)[si] : nullptr;
+            if (st && st->hidden) continue;
+            const f3::NifXform* delta = pieces && si < pieces->size() ? &(*pieces)[si] : st && st->moved ? &st->delta : nullptr;
+            const Mat4 model = delta ? place * xformMatrix(*delta) : place, mvp = vp * model;
+            const std::vector<float>* rows = g.skinned && at < palettes->size() && si < (*palettes)[at].size() ? &(*palettes)[at][si] : nullptr;
+            if (rows && rows->empty()) rows = nullptr;
+            glUniform1i(app.uSkinned, rows ? 1 : 0);
+            if (rows) f3x::BoneBuffer::get().set(*rows);
+            glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, mvp.m);
+            glUniformMatrix4fv(app.uModel, 1, GL_FALSE, model.m);
+            glBindVertexArray(g.vao);
+            glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+        }
+        glUniform1i(app.uSkinned, 0);
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+    }
+    glUniform1i(app.uAdditive, 0);
+    glEnable(GL_CULL_FACE);
+    glBindVertexArray(0);
+}
+
 // Huella de los datos: qué plugins hay, en qué orden y con cuántos registros. Sin leer los ficheros enteros
 uint32_t dataPrint(const f3::EsmFile& esm) {
     uint32_t data = fnv(2166136261u, std::to_string(esm.records().size()));
@@ -3878,6 +4077,7 @@ void initSystems(App& app) {
     app.character->saves.seated = [&app] { return app.seated; };
     app.character->saves.toggleSeated = [&app] { toggleSeated(app); };
     app.character->saves.settings = [&app] { app.title.openSettings(); };
+    initMarks(app);
     initHelp(app);
     app.raceMenu.setData(app.esm, app.gameData.get());
     app.raceMenu.onSexChanged = [&app](bool female) {
@@ -5198,6 +5398,7 @@ void renderFrame(App& app) {
         app.gameInput.sneaking = app.clicks.crouched;
         app.gameInput.lookYaw = -(app.playerYaw + headYaw);
         if (f3::Image im; app.savePicture.poll(im)) app.game.setPicture(im);
+        if (f3::Image im; app.markPicture.poll(im)) app.marks.photo(app.markTaken, im);
         if (f3::GameWorld* w = app.game.world()) {
             const bool led = app.cine.on && !app.cine.moved;
             w->setPlayerCamera(led ? app.cine.camera.base : nullptr, app.cine.camera.yaw);
@@ -5367,6 +5568,7 @@ void renderFrame(App& app) {
                 app.loading.draw(eyeVp.m);
             } else {
                 warp.begin(e, both);
+                app.exterior.highlight(app.markPhotos.empty());
                 if (ext) app.exterior.draw(vp.m, eye);
                 if (app.ready) {
                     const auto coverStart = std::chrono::steady_clock::now();
@@ -5398,6 +5600,7 @@ void renderFrame(App& app) {
                 drawHeld(app, vp, eye);
                 drawParticles(app, vp, eye);
                 if (app.systemsUp) app.combat.draw(vp.m, eye);
+                drawLaser(app, vp, eye);
                 if (scoped) app.scope.drawLens(vp.m, lens, lensRight, lensUp, f3::scopeLens(app.scopeAt.radius));
 
                 app.compass.draw(eyeVp.m);  // antes del fundido: también la tapa
@@ -5428,6 +5631,11 @@ void renderFrame(App& app) {
 
         if (world && app.game.wantsPicture())
             app.savePicture.take(sc.images[idx].image, 0, rect.x, rect.y, rect.w, rect.h, p[0], sc.format);
+        if (world && !app.markPhotos.empty() && !app.markPicture.busy()) {
+            app.markTaken = app.markPhotos.front();
+            app.markPhotos.erase(app.markPhotos.begin());
+            app.markPicture.take(sc.images[idx].image, 0, rect.x, rect.y, rect.w, rect.h, p[0], sc.format);
+        }
 
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         xrReleaseSwapchainImage(sc.handle, &ri);

@@ -51,7 +51,7 @@ void CharacterMenus::start(Kind k, uint32_t ref) {
     kind_ = k;
     container_ = ref;
     sel_ = side_ = step_ = 0;
-    contacts_ = public_ = false;
+    contacts_ = public_ = dev_ = false;
     deleting_.clear();
     touch();
 }
@@ -521,6 +521,7 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
         if (!deleting_.empty()) return stopDeleting();
         if (contacts_) return contacts_ = false, selectRow(kRowContacts);
         if (public_) return public_ = false, selectRow(kRowPublic);
+        if (dev_) return dev_ = false, selectRow(kRowDev);
         if (kind_ == kPause) cs_.closeMenu();  // al morir no hay vuelta atrás
         return;
     }
@@ -539,6 +540,19 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
             cs_.saves.toggleSeated();
             break;
         case kRowSettings: cs_.saves.settings(); break;
+        case kRowDev:
+            dev_ = true, sel_ = 0;
+            break;
+        case kRowLaser:
+            cs_.closeMenu();
+            cs_.saves.dev.toggleLaser();
+            break;
+        case kRowKind: cs_.saves.dev.nextKind(); break;
+        case kRowUndo:
+            cs_.saves.dev.undo();
+            if (!cs_.saves.dev.count()) sel_ = 0;
+            break;
+        case kRowHours: cs_.saves.dev.skipHours(); break;
         case kRowBeacon:
             cs_.closeMenu();
             cs_.saves.toggleBeacon();
@@ -831,6 +845,21 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
         return;
     }
     if (public_) return buildPublic(s, rows);
+    if (dev_) {
+        const auto& dev = cs_.saves.dev;
+        s.title = "PORT DEV";
+        ADD_ROW((MenuLine{"LASER", dev.laser() ? "ON" : "OFF"}), (Row{kRowLaser, 0, 0}));
+        ADD_ROW((MenuLine{"BUG TYPE", dev.kind()}), (Row{kRowKind, 0, 0}));
+        if (dev.outside()) ADD_ROW((MenuLine{"SKY TIME", "+3 HR"}), (Row{kRowHours, 0, 0}));
+        s.lines.push_back({"MARKS", pad(dev.count()), false});
+        if (dev.count()) {
+            ADD_ROW((MenuLine{"DELETE LAST MARK", ""}), (Row{kRowUndo, 0, 0}));
+            s.info.push_back(dev.last());
+        }
+        s.info.push_back("With the laser on, the right trigger marks what it points at.");
+        s.footer = "A: ACCEPT   B: BACK";
+        return;
+    }
     auto card = [&](const std::string& name) {
         if (!cs_.saves.card) return;
         const SaveCard c = cs_.saves.card(name);
@@ -900,6 +929,7 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     if (!dead && !together && world() && cs_.saves.enterCode) ADD_ROW(online(help_text::kEnter, ""), (Row{kRowCode, 0, 0}));
     if (!dead && !together && world() && cs_.saves.lookPublic) ADD_ROW(online(help_text::kPublicList, ""), (Row{kRowPublic, 0, 0}));
     if (!dead && cs_.saves.settings) ADD_ROW((MenuLine{"SETTINGS", ""}), (Row{kRowSettings, 0, 0}));
+    if (!dead && cs_.saves.dev.toggleLaser) ADD_ROW((MenuLine{"PORT DEV", ""}), (Row{kRowDev, 0, 0}));
     std::vector<std::pair<std::string, std::string>> all;
     if (!visiting && cs_.saves.list && cs_.saves.load) all = cs_.saves.list();
     const int firstSave = int(std::count_if(s.lines.begin(), s.lines.end(), [](const MenuLine& l) { return l.selectable; }));

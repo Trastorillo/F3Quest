@@ -1633,6 +1633,7 @@ int asientosCommand(int argc, char** argv);  // tools/f3asientos.cpp
 int terminalesCommand(int argc, char** argv);  // tools/f3terminales.cpp
 int iaCommand(int argc, char** argv);  // tools/f3ia.cpp
 int registroCommand(int argc, char** argv);  // tools/f3registro.cpp
+int marcasCommand(int argc, char** argv);    // tools/f3marcas.cpp
 int juguetesCommand(int argc, char** argv);  // tools/f3juguetes.cpp
 int manosCommand(int argc, char** argv);  // tools/f3manos.cpp
 int radioCommand(int argc, char** argv);  // tools/f3radio.cpp
@@ -1672,6 +1673,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "asientos") { const int r = asientosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "tienda") { const int r = tiendaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "registro") { const int r = registroCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "marcas") { const int r = marcasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "manos") { const int r = manosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "emisora") { const int r = radioCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "importa") { const int r = importaCommand(argc, argv); return r == 2 ? usage() : r; }

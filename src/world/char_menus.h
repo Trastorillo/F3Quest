@@ -128,6 +128,7 @@ private:
                    kRowCondition, kRowTarget, kRowMarker,
                    kRowKeyring, kRowFriend, kRowBeacon, kRowDetect, kRowCode, kRowBack,
                    kRowSendPublic, kRowPublic, kRowAnswer, kRowUnblock, kRowMayTake, kRowBlock, kRowSaveFriend, kRowMeta, kRowVoice, kRowMic, kRowContacts, kRowForget,
+                   kRowDev, kRowLaser, kRowKind, kRowUndo, kRowHours,
                    kRowKeep, kRowDelete };
 public:
     // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.
@@ -226,6 +227,7 @@ private:
     std::string deleting_;      // la partida que se está a punto de borrar, por confirmar
     int deletingAt_ = 0;        // su sitio en la lista
     bool public_ = false;       // en la pausa, mirando las balizas públicas
+    bool dev_ = false;          // en la pausa, en la página PORT DEV
     bool keyring_ = false;      // mirando las llaves
     bool notesActive_ = false;  // solo las notas de la misión activa
     uint32_t playing_ = 0;      // holocinta que sonaba la última vez que se miró

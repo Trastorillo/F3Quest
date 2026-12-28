@@ -14,6 +14,7 @@ namespace f3x {
 
 class SavePicture {
 public:
+    explicit SavePicture(int w = f3::kSavePictureW, int h = f3::kSavePictureH) : kW(w), kH(h), kBytes(GLsizeiptr(w) * h * 4) {}
     bool busy() const { return fence_ != nullptr; }
 
     // color, layer: la imagen ya acabada; x, y, w, h: la parte pintada; projection: la del ojo, en columnas; format: el de color
@@ -74,8 +75,8 @@ public:
     }
 
 private:
-    static constexpr int kW = f3::kSavePictureW, kH = f3::kSavePictureH;
-    static constexpr GLsizeiptr kBytes = GLsizeiptr(kW) * kH * 4;
+    const int kW, kH;
+    const GLsizeiptr kBytes;
 
     bool make(GLenum format) {
         if (bad_) return false;
