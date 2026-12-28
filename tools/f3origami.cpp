@@ -229,8 +229,9 @@ int origamiCommand(int argc, char** argv) {
     if (what != "comprueba") return 2;
     const std::string only = argc > 4 ? argv[4] : "";  // una celda
     std::map<std::string, int> cells;
-    for (const OrigamiSpot& s : origamiSpots())
-        if (only.empty() || only == s.cell) ++cells[s.cell];
+    for (const std::vector<OrigamiSpot>* spots : {&origamiSpots(), &againSpots()})
+        for (const OrigamiSpot& s : *spots)
+            if (only.empty() || only == s.cell) ++cells[s.cell];
     for (const auto& [cell, want] : cells) {
         CellScene sc;
         if (!buildCell(esm, gd, cell, sc, &err)) { std::printf("%s: %s\n", cell.c_str(), err.c_str()), ++bad; continue; }
