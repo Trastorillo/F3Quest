@@ -87,6 +87,8 @@ public:
 
     void openPipBoy();
     void openSpecial(int totalPoints);              // SetSPECIALPoints / Ssbmp
+    void addSpecial(int points);                    // AddSpecialPoints (Intense Training): solo subir
+    void addTags(int count);                        // AddTagSkills (Tag!): las que ya hay se quedan
     void openTags(int count, bool keepCurrent);     // SetTagSkills
     void openContainer(uint32_t ref);
     void close();
@@ -191,9 +193,12 @@ private:
     // Libro S.P.E.C.I.A.L.
     int special_[7] = {5, 5, 5, 5, 5, 5, 5};
     int specialTotal_ = 40;
+    int specialLow_[7] = {1, 1, 1, 1, 1, 1, 1};  // de ahí no baja
+    int specialMore_[7] = {};                    // lo que ya suman los guiones (los cabezones): cuenta para el tope de 10
     // Habilidades destacadas
     int tagCount_ = 3;
     std::vector<int> tagPick_;
+    size_t tagKept_ = 0;  // las primeras de tagPick_, que no se pueden quitar
     // Contenedor
     uint32_t container_ = 0;
     int side_ = 0;  // 0 el contenedor (o comprar), 1 el jugador (o vender)

@@ -283,13 +283,17 @@ void CombatWorld::loseLimb(Combatant& v, const BodyPartDef& part, bool exploded)
 
 void CombatWorld::dismember(Combatant& v) {
     if (!v.bodyParts) return;
+    // Bloody Mess (valor de actor del juego, el 55): a quien mata el jugador lo revienta como una explosión. Cuánto, es nuestro
+    const bool mess = actors && v.lastAttacker == kHookPlayerRef && actors->getAV(kHookPlayerRef, 55) > 0;
     // Explosión: cada parte que puede reventar, con su probabilidad
-    if (v.lastExplosive) {
+    if (v.lastExplosive || mess) {
         for (const BodyPartDef& p : v.bodyParts->parts)
             if (p.explodable() && p.limb != kLimbTorso && rnd() * 100.0f < float(p.explodeChance) * 0.6f) loseLimb(v, p, true);
         const BodyPartDef* torso = v.bodyParts->byLimb(kLimbTorso);
-        if (torso && torso->explodable() && v.lastDamage > v.maxHealth * 1.5f && rnd() * 100.0f < float(torso->explodeChance))
+        if (torso && torso->explodable() && (mess || v.lastDamage > v.maxHealth * 1.5f) && rnd() * 100.0f < float(torso->explodeChance))
             loseLimb(v, *torso, true);
+        const BodyPartDef* hit = mess && v.killLimb >= 0 && v.killLimb != kLimbTorso ? v.bodyParts->byLimb(v.killLimb) : nullptr;
+        if (hit && (hit->explodable() || hit->severable())) loseLimb(v, *hit, hit->explodable());
         return;
     }
     // Golpe que mata: corta o revienta la parte que recibió el golpe si es fuerte (crítico o el doble de lo que le

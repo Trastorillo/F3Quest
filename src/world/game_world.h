@@ -1172,6 +1172,8 @@ private:
     void wandererSaid(uint32_t info);
     void runWanderer(float dt);
     std::function<void(int)> answer_;                 // de ask()
+    struct HeldHook { GameMenu menu; int arg; std::string title, text; };
+    std::vector<HeldHook> heldHooks_;    // menús del personaje pedidos con otro abierto (Intense Training, al subir de nivel)
     std::vector<MessageBox> heldMenus_;  // avisos llegados en mitad de una conversación: al acabarla
     std::vector<uint32_t> menuTopics_;  // opciones de diálogo (kDialogue): tema de cada botón
     uint32_t menuSpeaker_ = 0;

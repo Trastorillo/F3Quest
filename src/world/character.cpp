@@ -570,10 +570,12 @@ bool CharacterSystem::open(GameMenu menu, int arg, std::function<void()> done) {
     if (menuDone_) closeMenu();  // uno encima de otro: el primero se da por cerrado, que alguien lo espera
     switch (menu) {
         case GameMenu::kSpecialBook:
-            menus_.openSpecial(arg > 0 ? arg : specialPoints_ > 0 ? specialPoints_ : 40);
+            if (arg < 0) menus_.addSpecial(-arg);
+            else menus_.openSpecial(arg > 0 ? arg : specialPoints_ > 0 ? specialPoints_ : 40);
             break;
         case GameMenu::kTagSkills:
-            menus_.openTags(arg > 0 ? arg : tagCount_ > 0 ? tagCount_ : 3, true);
+            if (arg < 0) menus_.addTags(-arg);
+            else menus_.openTags(arg > 0 ? arg : tagCount_ > 0 ? tagCount_ : 3, true);
             break;
         case GameMenu::kContainer:
             menus_.openContainer(uint32_t(arg));

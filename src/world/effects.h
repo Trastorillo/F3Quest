@@ -59,6 +59,7 @@ inline int weaponAnimGroup(uint32_t anim) {
 struct PerkEffect {
     int kind = 0;                 // 0 etapa de misión, 1 habilidad (SPEL), 2 punto del juego
     int rank = 0;
+    int priority = 0;             // las de más prioridad se aplican antes
     uint32_t form = 0;            // QUST o SPEL
     int stage = 0;
     int point = 0, function = 0;  // función: 1 pone, 2 suma, 3 multiplica

@@ -1,7 +1,10 @@
+// f3info ventajas <Data> --lista      todas las ventajas con lo que hacen, y lo que el port no aplica
 // f3info ventajas <Data> [celda] [captura.png]
 // Las ventajas que actúan fuera de los números del personaje, con el mundo, el personaje y el combate de verdad en una celda
 // con saqueadores y minas (SuperDuperMart), y la luz del Pip-Boy: cuánto alumbra y cuánto se le ve con ella.
 #include "coop_player.h"
+
+#include <set>
 
 #include "world/spot.h"
 #include "world/collision.h"
@@ -30,6 +33,89 @@ struct Visits : WorldEvents {
     void strangerLeaves(uint32_t ref) override { left = ref; }
 };
 
+// Qué hace cada ventaja según los datos. "SIN HACER": un punto del juego o una función que nadie mira en el port
+int listPerks(const EsmFile& esm) {
+    EffectDb db(esm);
+    const std::set<int> done = {entry::WeaponDamage, entry::CritChance, entry::CritDamage, entry::MineExplodes, entry::LimbDamage, entry::HitChance,
+        entry::Experience, entry::SkillPoints, entry::BookSkill, entry::HealthRecovered, entry::BuyPrice, entry::RetryTerminal, entry::DeathItems,
+        entry::MaxCarry, entry::AddictionChance, entry::ChemDuration, entry::DrinkRadiation, 27 /* activar */, entry::Stranger, entry::ParalyzingPalm,
+        entry::SilentRunning, entry::RetryLock, entry::ConcentratedFire, entry::GunSpread, entry::ActionPoints, entry::EnemyCritChance};
+    int missing = 0;
+    for (uint32_t id : db.playablePerks()) {
+        const Perk* p = db.perk(id);
+        std::printf("%s (%s) nivel %d, %d rangos\n", p->name.c_str(), p->edid.c_str(), p->minLevel, p->ranks);
+        for (const PerkEffect& e : p->effects) {
+            std::printf("  rango %d, prioridad %d: ", e.rank + 1, e.priority);
+            if (e.kind == 0) {
+                const Record* q = esm.byFormId(e.form);
+                std::printf("etapa %d de %s\n", e.stage, q ? esm.editorId(*q).c_str() : "?");
+            } else if (e.kind == 1) {
+                const EffectSource* s = db.source(e.form);
+                std::printf("habilidad %s\n", s ? s->name.c_str() : "?");
+                for (size_t i = 0; s && i < s->effects.size(); ++i) {
+                    const Effect& f = s->effects[i];
+                    std::printf("      tipo %d, valor %s %s%g%s, %zu condiciones\n", int(f.kind), f.av >= 0 ? av::codeName(f.av) : "-", f.detrimental ? "-" : "+",
+                                f.magnitude, f.recover ? "" : " (por segundo si se gasta)", f.conditions.size());
+                }
+            } else {
+                const bool ok = done.count(e.point) && (e.function <= 3 || e.list || e.point == 27);
+                missing += !ok;
+                std::printf("punto %d, función %d, %g%s\n", e.point, e.function, e.value, ok ? "" : "   SIN HACER");
+            }
+        }
+    }
+    std::printf("%d efectos sin hacer\n", missing);
+    return 0;
+}
+
+// Las que abren un menú, cogidas con el de subir de nivel delante
+void levelUpMenus(Player& p, uint32_t training, uint32_t tag) {
+    CharacterSystem& cs = p.cs;
+    CharacterMenus& menu = cs.menus();
+    auto steps = [&](int n) { for (int i = 0; i < n; ++i) p.tick(0.05f); };
+    auto down = [&](int n) { for (int i = 0; i < n; ++i) menu.input(MenuInput::Down); };
+    auto pick = [&](uint32_t perk) {  // sube de nivel y coge esa
+        cs.rewardXP(int(cs.xpForNextLevel() - cs.player().base(av::XP)) + 1);
+        for (int i = 0; i < 40 && menu.kind() != CharacterMenus::kLevelUp; ++i) steps(1);
+        for (int i = 0; i < 13; ++i) { for (int k = 0; k < 30; ++k) menu.input(MenuInput::Right); down(1); }
+        menu.input(MenuInput::Accept);
+        const std::vector<uint32_t> all = cs.perkChoices();
+        const auto at = std::find(all.begin(), all.end(), perk);
+        if (menu.kind() != CharacterMenus::kLevelUp || at == all.end()) return false;
+        down(int(at - all.begin()));
+        menu.input(MenuInput::Accept);
+        steps(2);
+        return cs.perkRank(perk) > 0;
+    };
+    const double was = cs.getBaseAV(P, av::Strength), other = cs.getBaseAV(P, av::Luck);
+    CHECK(pick(training) && menu.kind() == CharacterMenus::kSpecial, "Intense Training: al cerrar el nivel sale el libro");
+    menu.input(MenuInput::Accept), menu.input(MenuInput::Left);
+    CHECK(menu.kind() == CharacterMenus::kSpecial, "no se cierra sin gastar el punto");
+    menu.input(MenuInput::Right), menu.input(MenuInput::Right);
+    down(7);
+    menu.input(MenuInput::Accept);
+    steps(2);
+    CHECK(!menu.open() && !p.w->hookMenuOpen() && !p.w->menuOpen(), "y se cierra al gastarlo");
+    CHECK(cs.getBaseAV(P, av::Strength) == was + 1 && cs.getBaseAV(P, av::Luck) == other, "un punto más de Fuerza, y nada más");
+    if (!tag) return;
+    while (cs.player().level() < 16) cs.rewardXP(int(cs.xpForNextLevel() - cs.player().base(av::XP)) + 1);
+    cs.autoLevelUp();
+    if (cs.perkRank(tag)) cs.removePerk(tag);
+    steps(2);
+    for (int i = 0; i < 40 && menu.open(); ++i) {  // lo que hayan dejado abierto las de en medio
+        for (int k = 0; k < 14; ++k) menu.input(MenuInput::Right), menu.input(MenuInput::Accept), down(1);
+        menu.input(MenuInput::Accept);
+        steps(1);
+    }
+    const std::set<int> tags = cs.player().tags();
+    CHECK(pick(tag) && menu.kind() == CharacterMenus::kTags, "Tag!: sale la lista de habilidades");
+    for (int k = 0; k < 13; ++k) menu.input(MenuInput::Accept), down(1);
+    menu.input(MenuInput::Accept);
+    steps(2);
+    const std::set<int> now = cs.player().tags();
+    CHECK(!menu.open() && now.size() == tags.size() + 1 && std::includes(now.begin(), now.end(), tags.begin(), tags.end()), "una destacada más, y las de antes se quedan");
+}
+
 }  // namespace
 
 int ventajasCommand(int argc, char** argv) {
@@ -40,7 +126,9 @@ int ventajasCommand(int argc, char** argv) {
     QuestDb db;
     CellScene sc;
     std::string err;
-    if (!loadGame(esm, dir, &err) || !db.load(esm, &err) || !openGameData(esm, dir, gd, &err) || !buildCell(esm, gd, cell, sc, &err)) {
+    const bool list = argc > 3 && std::string(argv[3]) == "--lista";
+    if (list && loadGame(esm, dir, &err)) return listPerks(esm);
+    if (list || !loadGame(esm, dir, &err) || !db.load(esm, &err) || !openGameData(esm, dir, gd, &err) || !buildCell(esm, gd, cell, sc, &err)) {
         std::fprintf(stderr, "error: %s\n", err.c_str());
         return 1;
     }
@@ -69,6 +157,9 @@ int ventajasCommand(int argc, char** argv) {
         if (const WeaponStats* s = w.playerWeapon(); s && s->ammo) cs.addItem(P, s->ammo, 500, true);
     };
     cs.setAV(P, av::Health, 5000), cs.restoreAV(P, av::Health, 1e6);
+
+    std::puts("== al subir de nivel");
+    levelUpMenus(p, F("IntenseTraining"), F("Tag"));
 
     std::puts("== armas");
     auto damage = [&](const char* gun) { return cs.perkValue(entry::WeaponDamage, 100, 0, gun ? F(gun) : 0); };

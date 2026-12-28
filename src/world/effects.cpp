@@ -92,6 +92,7 @@ const Perk* EffectDb::perk(uint32_t form) {
             e = &out.effects.back();
             e->kind = s.data[0];
             e->rank = s.data[1];
+            e->priority = s.size >= 3 ? s.data[2] : 0;
         } else if (s.type == fourcc("PRKF")) {
             e = nullptr;
         } else if (s.type == fourcc("CTDA")) {

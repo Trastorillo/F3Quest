@@ -112,6 +112,7 @@ public:
 
     double get(int a) const;            // GetAV
     double base(int a) const;           // GetBaseAV
+    double scripted(int a) const { return a >= 0 && a < av::Count ? mod_[size_t(a)] : 0; }  // lo que suman ModAV y ForceAV
     double permanent(int a) const;      // GetPermanentAV
     double damageOf(int a) const { return valid(a) ? damage_[size_t(a)] : 0; }
     void setBase(int a, double v);      // SetAV

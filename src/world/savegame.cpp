@@ -755,7 +755,7 @@ void GameWorld::persist(A& a) {
 }
 
 bool GameWorld::canSave() const {
-    return !visiting_ && !menuOpen() && waitingLines_.empty() && heldMenus_.empty() && !hookMenu_ && activating_.empty() && player().cell != 0;
+    return !visiting_ && !menuOpen() && waitingLines_.empty() && heldMenus_.empty() && heldHooks_.empty() && !hookMenu_ && activating_.empty() && player().cell != 0;
 }
 
 SaveHeader GameWorld::saveHeader() const {
@@ -938,7 +938,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     chatRest_.clear();
     loggedTalk_ = 0;
     placeScreensOnly_ = false;
-    heldMenus_.clear();
+    heldMenus_.clear(), heldHooks_.clear();
     refs_[QuestRuntime::kPlayerRef] = me;
     // Las listas por nivel se reparten como en la partida guardada: antes de leer ninguna referencia
     {
@@ -1224,7 +1224,7 @@ bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<ui
     for (uint32_t& s : bodySlots)
         if (io(worn, s), !worn.ok()) s = 0;
     // Nadie a medias de una frase, ni el jugador en el asiento del amigo
-    talks_.clear(), paused_.clear(), heldMenus_.clear();
+    talks_.clear(), paused_.clear(), heldMenus_.clear(), heldHooks_.clear();
     conversation_ = voiceRef_ = 0;
     replayTalks_ = false;
     seatPlayer_ = false;

@@ -89,6 +89,8 @@ entre sistemas. Las puertas con destino pasan por `GameWorld::useTeleportDoor`.
 - Las ventajas que no son un número del personaje las pregunta el combate con `ActorHooks::perkEntry` (`entry` en `effects.h`):
   probabilidad en V.A.T.S., Concentrated Fire, Paralyzing Palm, Mysterious Stranger, Grim Reaper's Sprint, minas, correr
   agachado y lo que dejan los muertos. Lo que suma Concentrated Fire por disparo (5 %) es nuestro: no está en los datos.
+- Las ventajas que abren un menú (Intense Training, Tag!) se cogen con el de subir de nivel delante: el suyo espera en
+  `heldHooks_` a que se cierre. `f3info ventajas <Data> --lista` dice qué hace cada ventaja y lo que falta por aplicar.
 - Lo que se usa se busca por su punto de referencia (`mostCentered`) y, si no hay nada, por su cuerpo (`usableAhead`, OBND):
   en la bomba de Megatón, el relé de MQ02 o las teclas del purificador ese punto no se alcanza.
 - Mandos en los menús: stick derecho mueve, A o gatillo derecho acepta, B vuelve, X cambia de pestaña, Y (sobre un objeto

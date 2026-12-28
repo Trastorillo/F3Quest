@@ -109,8 +109,8 @@ public:
     void playerBody(bool female, bool toddler, bool young) override { female_ = female, toddler_ = toddler, young_ = young; }
     float pcCondition(uint32_t form, float health) override;
 
-    // ---- MenuHooks: kSpecialBook (arg: puntos en total; 0 = los de SetSPECIALPoints o 40), kTagSkills (arg:
-    // cuántas; 0 = las de SetTagSkills o 3), kPipboy. kName: false (sigue el cartel del mundo).
+    // ---- MenuHooks: kSpecialBook (arg: puntos en total; 0 = los de SetSPECIALPoints o 40; negativo: esos de más), kTagSkills (arg:
+    // cuántas; 0 = las de SetTagSkills o 3; negativo: esas de más), kPipboy. kName: false (sigue el cartel del mundo).
     bool open(GameMenu menu, int arg, std::function<void()> done) override;
 
     // ---- Más enganches del mundo

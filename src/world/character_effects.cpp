@@ -77,6 +77,7 @@ double CharacterSystem::perkValue(int point, double v, uint32_t target, uint32_t
         }
         return true;
     };
+    std::vector<const PerkEffect*> on;
     for (const auto& [id, rank] : perks_) {
         const Perk* p = effects_.perk(id);
         if (!p) continue;
@@ -84,11 +85,14 @@ double CharacterSystem::perkValue(int point, double v, uint32_t target, uint32_t
             if (e.kind != 2 || e.point != point || e.rank != rank - 1) continue;
             bool ok = true;
             for (const auto& [tab, cs] : e.conditions) ok = ok && tabOk(tab, cs);
-            if (!ok) continue;
-            if (e.function == 1) v = e.value;
-            else if (e.function == 2) v += e.value;
-            else if (e.function == 3) v *= e.value;
+            if (ok) on.push_back(&e);
         }
+    }
+    std::stable_sort(on.begin(), on.end(), [](const PerkEffect* a, const PerkEffect* b) { return a->priority > b->priority; });
+    for (const PerkEffect* e : on) {
+        if (e->function == 1) v = e->value;
+        else if (e->function == 2) v += e->value;
+        else if (e->function == 3) v *= e->value;
     }
     return v;
 }
@@ -529,6 +533,9 @@ void CharacterSystem::tickEffects(float dt) {
     if (secondTimer_ < 1) return;
     const double secs = secondTimer_;
     secondTimer_ = 0;
+    // Salud por segundo que dan las ventajas (Solar Powered)
+    if (const double heal = perkValue(entry::HealthRecovered, 0); heal > 0 && stats(kPlayerRef).get(av::Health) > 0)
+        restoreAV(kPlayerRef, av::Health, heal * secs);
     std::vector<std::pair<uint32_t, std::pair<int, double>>> flow;
     for (const auto& [id, a] : actors_)
         for (const auto& f : a.perSecond) flow.push_back({id, f});

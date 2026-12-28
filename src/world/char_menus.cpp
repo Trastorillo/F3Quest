@@ -77,15 +77,36 @@ void CharacterMenus::openPipBoy() {
 void CharacterMenus::openSpecial(int totalPoints) {
     kind_ = kSpecial;
     specialTotal_ = totalPoints;
-    for (int i = 0; i < 7; ++i) special_[i] = int(cs_.player().base(av::Strength + i));
+    for (int i = 0; i < 7; ++i) special_[i] = int(cs_.player().base(av::Strength + i)), specialLow_[i] = 1, specialMore_[i] = 0;
     sel_ = 0;
     touch();
+}
+
+void CharacterMenus::addSpecial(int points) {
+    openSpecial(0);
+    int room = 0;
+    for (int i = 0; i < 7; ++i) {
+        specialLow_[i] = special_[i];
+        specialMore_[i] = int(cs_.player().scripted(av::Strength + i));
+        specialTotal_ += special_[i];
+        room += std::max(0, 10 - special_[i] - specialMore_[i]);
+    }
+    specialTotal_ += std::min(points, room);
+}
+
+void CharacterMenus::addTags(int count) {
+    const int had = int(cs_.player().tags().size());
+    int all = 0;
+    for (int a = av::Barter; a <= av::Unarmed; ++a) all += av::usedSkill(a);
+    openTags(std::min(all, had + count), true);
+    tagKept_ = tagPick_.size();
 }
 
 void CharacterMenus::openTags(int count, bool keepCurrent) {
     kind_ = kTags;
     tagCount_ = count;
     tagPick_.clear();
+    tagKept_ = 0;
     if (keepCurrent)
         for (int t : cs_.player().tags())
             if (int(tagPick_.size()) < count) tagPick_.push_back(t);
@@ -222,8 +243,8 @@ void CharacterMenus::input(MenuInput in) {
         for (int v : special_) sum += v;
         if (row && row->kind == kRowSpecial && (in == MenuInput::Left || in == MenuInput::Right)) {
             int& v = special_[row->index];
-            if (in == MenuInput::Left && v > 1) --v;
-            if (in == MenuInput::Right && v < 10 && sum < specialTotal_) ++v;
+            if (in == MenuInput::Left && v > specialLow_[row->index]) --v;
+            if (in == MenuInput::Right && v + specialMore_[row->index] < 10 && sum < specialTotal_) ++v;
         } else if (in == MenuInput::Accept && row && row->kind == kRowDone && sum == specialTotal_) {
             cs_.setSpecial(special_);
             cs_.closeMenu();
@@ -234,7 +255,9 @@ void CharacterMenus::input(MenuInput in) {
     if (kind_ == kTags) {
         if (in == MenuInput::Accept && row && row->kind == kRowSkill) {
             auto it = std::find(tagPick_.begin(), tagPick_.end(), row->index);
-            if (it != tagPick_.end()) tagPick_.erase(it);
+            if (it != tagPick_.end()) {
+                if (size_t(it - tagPick_.begin()) >= tagKept_) tagPick_.erase(it);
+            }
             else if (int(tagPick_.size()) < tagCount_) tagPick_.push_back(row->index);
         } else if (in == MenuInput::Accept && row && row->kind == kRowDone && int(tagPick_.size()) == tagCount_) {
             cs_.setTags(std::set<int>(tagPick_.begin(), tagPick_.end()));
@@ -300,7 +323,7 @@ void CharacterMenus::buildSpecial(MenuScreen& s, std::vector<Row>* rows) const {
     for (int i = 0; i < 7; ++i) {
         MenuLine l;
         l.text = db.name(av::Strength + i);
-        l.value = "< " + std::to_string(special_[i]) + " >";
+        l.value = "< " + std::to_string(special_[i] + specialMore_[i]) + " >";
         ADD_ROW(l, (Row{kRowSpecial, 0, i}));
     }
     MenuLine done;

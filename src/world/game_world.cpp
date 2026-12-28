@@ -720,6 +720,11 @@ void GameWorld::tick(float dt) {
     time_ += dt;
     runRadio(dt);
     runWhale(dt);
+    if (!heldHooks_.empty() && !menuOpen() && !hookMenu_) {
+        const HeldHook m = heldHooks_.front();
+        heldHooks_.erase(heldHooks_.begin());
+        openHookMenu(m.menu, m.arg, m.title, m.text);
+    }
     if (visiting_) return tickVisit(dt);
     if (!heldMenus_.empty() && !menuOpen() && !hookMenu_ && !conversation_) {
         MessageBox m = heldMenus_.front();
@@ -2211,7 +2216,12 @@ void GameWorld::openHookMenu(GameMenu menu, int arg, const std::string& title, c
         hookMenu_ = false;
     }
     MenuHooks* h = menu == GameMenu::kRace ? hooks_.race : hooks_.character;
-    if (h && !hookMenu_) {
+    if (h && hookMenu_) {  // una ventaja cogida al subir de nivel (Intense Training, Tag!): al cerrarse el que hay
+        heldHooks_.push_back({menu, arg, title, text});
+        log("  (menú para después: " + title + ")");
+        return;
+    }
+    if (h) {
         hookMenu_ = true;
         bool opened = h->open(menu, arg, [this, menu]() {
             hookMenu_ = false;
