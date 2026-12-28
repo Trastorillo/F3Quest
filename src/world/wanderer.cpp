@@ -24,6 +24,9 @@ const char* const kPreachLines[] = {
     "If something looks broken, don't worry. I'm fixing it in the next version.",
     "I ported all of this! Ported! Why does nobody here know what that means?",
     "A creator runs on coffee. And there isn't a decent cup left in this town.",
+    "I had an ocean once. A whole ocean, and a boy in green to sail it. Here I get a puddle with a bomb in it.",
+    "Beep, beep! Out of the way! Can't you hear the karts? They're on the last lap!",
+    "The plumber said he'd come and wash all this off. Any day now.",
 };
 
 // Lo que le contesta cualquiera
@@ -35,6 +38,7 @@ const char* const kReplies[] = {
     "Goggles, versions, paper birds... You've been out in the sun too long.",
     "Uh-huh. And I'm the President of the United States.",
     "Keep walking, crazy.",
+    "Plumbers, karts, talking boats... What have you been drinking?",
 };
 // Los que tienen algo suyo que decir. what: a él; about: al jugador que pregunta
 struct Neighbour { uint32_t base; const char* what; const char* about; };
@@ -83,6 +87,9 @@ void addWandererDialogue(QuestDb& db, uint32_t greeting) {
     topic(kWandererCoffee, "F3QWandererCoffee", "Can I buy you a coffee?", kTopicTopic, 0x02);
     topic(kWandererOpen, "F3QWandererOpen", "Sure. Open your page in the web browser.", kTopicTopic, 0);
     topic(kWandererLater, "F3QWandererLater", "Maybe later.", kTopicTopic, 0);
+    topic(kWandererPorts, "F3QWandererPorts", "Have you made any other worlds?", kTopicTopic, 0x02);
+    topic(kWandererPortsOpen, "F3QWandererPortsOpen", "Show me. Open your GitHub in the web browser.", kTopicTopic, 0);
+    topic(kWandererPortsLater, "F3QWandererPortsLater", "I think you need to lie down.", kTopicTopic, 0);
     topic(kWandererPreach, "F3QWandererPreach", "", kTopicMisc, 0);
     auto line = [&](uint32_t id, uint32_t of, uint16_t flags, std::vector<std::string> says) -> DialogInfo& {
         DialogInfo in;
@@ -128,6 +135,15 @@ void addWandererDialogue(QuestDb& db, uint32_t greeting) {
     ask.choices = {kWandererOpen, kWandererLater};
     line(kCoffeeOpen, kWandererOpen, 0, {"Bless you, friend. I'll put your name on a cloud."});
     line(kCoffeeLater, kWandererLater, 0, {"No hurry. The world isn't going anywhere. I'd know."});
+    // Sus otros ports: WakerQuest, Super Mario Sunshine y Mario Kart GP. Todo verdad, y no hay quien se lo crea
+    DialogInfo& ports = line(kPortsAsk, kWandererPorts, 0,
+         {"Others? Ha! In WakerQuest I flooded a whole kingdom and gave a boy in green a boat that talks. The boat had opinions. Mostly about the wind.",
+          "Then there's Sunshine. An island, blue sky, and a plumber washing the walls with a water pump on his back. The pump talks too. No, I don't know why they all talk to me.",
+          "And Mario Kart GP! That same plumber, a gorilla and a princess, throwing turtle shells at each other at full speed. I told Doctor Church. He took my temperature twice.",
+          "You don't believe me either. But I keep my worlds in a place called GitHub: github.com/Trastorillo. Shall I open the door?"});
+    ports.choices = {kWandererPortsOpen, kWandererPortsLater};
+    line(kPortsOpen, kWandererPortsOpen, 0, {"Go on, look! And if you meet a plumber, tell him he still owes me a coffee."});
+    line(kPortsLater, kWandererPortsLater, 0, {"That's what the talking boat said."});
     // La ballena. Las cifras, de una en una
     topic(kWandererWhale, "F3QWandererWhale", "About the paper whale...", kTopicTopic, 0x02);
     std::vector<uint32_t> mine, theirs;
@@ -247,6 +263,8 @@ void GameWorld::wandererSaid(uint32_t info) {
         hooks_.actors->addItem(QuestRuntime::kPlayerRef, kRepairKit, n, false);
     } else if (info == kCoffeeOpen) {
         view_.openCoffeePage();
+    } else if (info == kPortsOpen) {
+        view_.openPortsPage();
     }
 }
 

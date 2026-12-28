@@ -148,6 +148,7 @@ public:
     virtual void exitGame() {}
     // Trastorillo: abrir la página del autor en el navegador
     virtual void openCoffeePage() {}
+    virtual void openPortsPage() {}  // el GitHub del autor
     virtual void whaleSings(const float pos[3]) { (void)pos; }  // world/whale.h
     // Buen momento para el guardado automático (celda nueva, Autosave de un guion): la vista llama a saveGame()
     virtual void autosave() {}

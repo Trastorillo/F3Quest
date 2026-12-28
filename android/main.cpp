@@ -4762,6 +4762,7 @@ void connectGame(App& app) {
         App::Effect e{imad, app.animTime, {}};
         if (on && app.esm && f3::loadImageEffect(*app.esm, imad, e.fx)) app.effects.push_back(std::move(e));
     };
+    app.game.onPortsPage = [&app] { javaBool(app, "openPorts"); };
     app.game.onCoffeePage = [&app] { javaBool(app, "openCoffee"); };
     f3::programVersion() = F3_VERSION;
     app.game.onPlaced = [&app](uint32_t ref) { app.extras.want(ref); };
