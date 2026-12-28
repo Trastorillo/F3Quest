@@ -395,6 +395,7 @@ void VrPlayer::pickSkills() {
 // Cada pulsación dura un fotograma y se suelta 0,2 s
 void VrPlayer::buttons() {
     const bool tags = cs_->menus().kind() == CharacterMenus::kTags;
+    if (tags && !cs_->menus().floats()) fail("las habilidades se abren en la muñeca, donde no se ven");
     if (key_) key_ = 0, keyAt_ = t_ + 0.2f;
     else if (t_ >= keyAt_) {
         if (keys_.empty() && tags && std::none_of(whens_.begin(), whens_.end(), [](const When& w) { return w.what == "habilidades" && !w.done; })) pickSkills();
