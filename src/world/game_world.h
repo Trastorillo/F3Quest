@@ -924,6 +924,7 @@ private:
     // Sistemas del jugador (world_player.cpp)
     bool tryTerminal(uint32_t id);
     bool isBed(uint32_t base);
+    uint32_t bed_ = 0;  // la última en la que se ha acostado: al despertar corre su guion (passTime)
     void rewardKill(uint32_t id, uint32_t killer);
     void runPlayer(float dt);
     int speechChance(const DialogInfo& in);

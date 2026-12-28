@@ -1021,7 +1021,12 @@ void GameWorld::passTime(double hours, bool sleeping) {
     hooks_.actors->timePassed(hours, sleeping);
     // El menú de dormir también es MenuMode: ahí miran los guiones IsPCSleeping (Deep Sleep). Al despertar, para que lo que
     // den no se gaste durmiendo
-    if (sleeping) rt_.runMenuMode();
+    if (sleeping) {
+        rt_.runMenuMode();
+        // Y el de la cama, solo el de esa: las del jugador (PlayerBedSCRIPT) dan así el Well Rested
+        if (const RefState* b = bed_ ? ref(bed_) : nullptr) rt_.runObjectScript(bed_, b->script, 1 /* MenuMode */);
+        bed_ = 0;
+    }
     sleeping_ = false;
     if (!inCharGen_) {
         const std::vector<uint32_t> list = actors_;

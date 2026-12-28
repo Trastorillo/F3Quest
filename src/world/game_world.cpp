@@ -1942,6 +1942,7 @@ bool GameWorld::defaultActivate(uint32_t id) {
         }
         if (isBed(s->base) && !hookMenu_ && controls_) {
             hookMenu_ = true;
+            bed_ = id;
             if (hooks_.character->open(GameMenu::kWait, 1, [this] { hookMenu_ = false; })) return true;
             hookMenu_ = false;
         }

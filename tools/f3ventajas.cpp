@@ -398,6 +398,78 @@ void bloodyPerks(Player& p, CombatWorld& w, uint32_t ref, uint32_t mess, uint32_
     cs.removePerk(nuclear);
 }
 
+// Dormir: en una cama del jugador (PlayerBedSCRIPT) se descansa bien; en las demás, solo con Deep Sleep
+void ownBeds(const EsmFile& esm, const QuestDb& db) {
+    std::puts("== camas");
+    Player q(esm, db, "Dave");
+    CombatHooks fight;
+    GameHooks h;
+    h.actors = &q.cs, h.character = &q.cs, h.combat = &fight;
+    q.w->setHooks(h);
+    CharacterSystem& cs = q.cs;
+    auto F = [&](const char* edid) { const Record* r = esm.byEditorId(edid); return r ? r->formId : 0u; };
+    const uint32_t rested = F("WellRestedPerk"), deep = F("DLC03DeepSleep"), script = F("PlayerBedSCRIPT");
+    const uint32_t own = 0x7B281;  // la de la casa de Megaton
+    if (!check(q.start() && q.go(F("MegatonPlayerHouse")), "a la casa de Megaton")) return;
+    auto run = [&](float secs) {
+        for (float t = 0; t < secs; t += 0.1f) {
+            q.tick(0.1f);
+            for (int i = 0; i < 8 && q.w->menuOpen(); ++i) q.w->pressButton(0), q.tick(0.01f);
+        }
+    };
+    auto fresh = [&] {
+        for (int i = 0; i < 2 && cs.perkRank(rested); ++i) q.w->passHours(13, false), run(1);
+        return cs.perkRank(rested) == 0;
+    };
+    auto lie = [&](uint32_t bed) { return q.w->activate(bed) && cs.menus().kind() == CharacterMenus::kWait; };
+    auto sleep = [&](uint32_t bed, int hours) {
+        if (!fresh() || !lie(bed)) return -1;
+        for (int i = hours; i < 8; ++i) cs.menus().input(MenuInput::Left);
+        cs.menus().input(MenuInput::Accept);
+        run(6);
+        return cs.perkRank(rested);
+    };
+    ScriptCall on;
+    on.op = 0x1021, on.target = own, on.explicitTarget = true;  // Enable: viene con la decoración
+    q.w->call(on);
+    run(2);
+    CHECK(sleep(own, 8) == 1, "en la propia se descansa bien");
+    const double was = cs.player().base(av::XP);
+    cs.rewardXP(100);
+    CHECK(cs.player().base(av::XP) == was + 110, "y se gana un 10 % más de experiencia");
+    q.w->passHours(11, false), run(1);
+    const bool still = cs.perkRank(rested) == 1;
+    q.w->passHours(2, false), run(1);
+    CHECK(still && !cs.perkRank(rested), "le dura las 12 horas de los datos");
+    CHECK(sleep(own, 1) == 1, "también con una hora: el guion no pide más");
+    const bool lay = fresh() && lie(own);
+    cs.closeMenu();
+    q.w->passHours(8, false), run(6);
+    CHECK(lay && !cs.perkRank(rested), "acostarse, dejarlo y esperar, no");
+    // La que no es suya: la primera que se deje de las que no llevan ese guion
+    uint32_t other = 0;
+    for (const Record& r : esm.records()) {
+        if (r.type != fourcc("REFR") || esm.worldOf(r)) continue;
+        const Record* b = esm.byFormId(q.w->refBase(r.formId));
+        if (!b || b->type != fourcc("FURN") || esm.editorId(*b).find("Bed") == std::string::npos) continue;
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        bool mine = false;
+        if (esm.subRecords(*b, subs, scratch))
+            for (const SubRecord& s : subs) mine |= s.type == fourcc("SCRI");
+        if (mine || !lie(r.formId)) { cs.closeMenu(); continue; }
+        cs.closeMenu(), other = r.formId;
+        break;
+    }
+    CHECK(script && other && sleep(other, 8) == 0, "en otra cualquiera, no (" + (other ? esm.editorId(*esm.byFormId(q.w->refBase(other))) : std::string("ninguna")) + ")");
+    cs.addPerk(deep);
+    CHECK(sleep(other, 8) == 1, "con Deep Sleep, también en esa");
+    CHECK(sleep(own, 8) == 1, "y en la propia, una sola vez");
+    const double from = cs.player().base(av::XP);
+    cs.rewardXP(100);
+    CHECK(cs.player().base(av::XP) == from + 110, "sin sumar dos veces la experiencia");
+}
+
 }  // namespace
 
 int ventajasCommand(int argc, char** argv) {
@@ -764,6 +836,7 @@ int ventajasCommand(int argc, char** argv) {
         if (check(fresh.start(), "otro jugador")) levelUpMenus(fresh, F("IntenseTraining"), F("Tag"));
     }
     scriptPerks(esm, db);
+    ownBeds(esm, db);
     std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
     return failures ? 1 : 0;
 }
