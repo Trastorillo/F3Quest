@@ -314,6 +314,13 @@ void PlayerCamera::begin(const float marker[3], float markerYaw, const float fee
     std::memcpy(base, there ? marker : feet, sizeof(base));
     yaw = there ? markerYaw : facing;
     lying = false;
+    measured_ = false;
+}
+
+float PlayerCamera::stand(float eyeZ, float units) {
+    if (!measured_) zero_ = units, measured_ = true;
+    const float lowest = std::min(eyeZ, base[2] + 24);
+    return std::max(eyeZ + units - zero_, lowest) - units;
 }
 
 void PlayerCamera::eye(const NifXform& x, float out[3]) {

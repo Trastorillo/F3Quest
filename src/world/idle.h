@@ -81,6 +81,14 @@ struct PlayerCamera {
     // contar siempre desde el marcador se lo llevaba a la puerta por la que entró.
     void begin(const float marker[3], float markerYaw, const float feet[3], float facing);
     void eye(const NifXform& camera, float out[3]);
+    // Dónde poner al jugador (z) para que los ojos queden en eyeZ. units: la altura de los ojos ahora (la de verdad, más lo que
+    // se sube la vista jugando sentado, menos lo que se agacha). Lo que se mueva la cabeza desde el principio se nota; al
+    // levantarse o sentarse de verdad, la corrige EyeHeight como siempre. Nunca con los ojos en el suelo.
+    float stand(float eyeZ, float units);
+
+private:
+    float zero_ = 0;
+    bool measured_ = false;
 };
 
 // Efecto de imagen (IMAD): de momento el color que tapa la vista (fundidos a negro o a blanco, pantalla en negro)

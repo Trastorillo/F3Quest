@@ -586,6 +586,7 @@ struct App {
         bool on = false;
         float pos[3] = {0, 0, 0}, yaw = 0;  // marcador en el que está (último MoveTo del jugador)
         XrVector3f head{0, 0, 0};           // cabeza al empezar: lo que se mueva desde ahí se suma
+        bool centered = false;              // se ha centrado la vista: las gafas miden desde otro sitio
         bool moved = false;                 // lo acaban de mover: la cámara cuenta desde el marcador nuevo
         f3::PlayerCamera camera;
     } cine;
@@ -2848,7 +2849,7 @@ void updateCine(App& app, float headYaw, const XrVector3f& headPos) {
     if (!want) {
         // De la altura de la cámara al suelo de donde empezó, salvo que lo acaben de mover (ya está en su sitio)
         if (app.cine.on && !app.cine.moved) app.player[2] = app.cine.camera.base[2];
-        app.cine.on = app.cine.moved = false;
+        app.cine.on = app.cine.moved = app.cine.centered = false;
         return;
     }
     if (!app.cameraSkeleton) {
@@ -2870,8 +2871,9 @@ void updateCine(App& app, float headYaw, const XrVector3f& headPos) {
     const float c = std::cos(app.cine.camera.yaw), s = std::sin(app.cine.camera.yaw);  // horario desde +Y
     float at[3];
     app.cine.camera.eye(x, at);
-    if (!app.cine.on) {
+    if (!app.cine.on || app.cine.centered) {
         app.cine.on = true;
+        app.cine.centered = false;
         app.cine.head = headPos;
         const float fx = c * x.r[1] + s * x.r[4], fy = -s * x.r[1] + c * x.r[4];  // hacia dónde mira (eje Y del nodo)
         app.playerYaw = -std::atan2(fx, fy) - headYaw;
@@ -2882,7 +2884,7 @@ void updateCine(App& app, float headYaw, const XrVector3f& headPos) {
     const float cy = std::cos(app.playerYaw), sy = std::sin(app.playerYaw);
     app.player[0] = at[0] - (cy * ax - sy * ay);
     app.player[1] = at[1] - (sy * ax + cy * ay);
-    app.player[2] = at[2] - (app.heightOffset - app.crouchView + h.y * kUnitsPerMeter);
+    app.player[2] = app.cine.camera.stand(at[2], app.heightOffset - app.crouchView + headPos.y * kUnitsPerMeter);
     app.velZ = 0;
 }
 
@@ -5145,7 +5147,7 @@ void renderFrame(App& app) {
     float animBefore = app.animTime;
     if (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) {
         const bool centered = app.recenterAt && fs.predictedDisplayTime >= app.recenterAt;
-        if (centered) app.recenterAt = 0, app.eyes.recenter(), app.seatPlace = app.sittingDown, app.game.recentered(), app.title.recentered(), app.pip.floatingSet = false;
+        if (centered) app.cine.centered = true, app.recenterAt = 0, app.eyes.recenter(), app.seatPlace = app.sittingDown, app.game.recentered(), app.title.recentered(), app.pip.floatingSet = false;
         const float target = app.bodyUp && app.body ? app.body->eyeHeight : 120.0f, was = app.eyes.base();
         app.heightOffset = app.eyes.update(headPos.y, std::min(app.frameDt, 0.1f), app.seated, target);
         if (app.eyes.base() != was)
