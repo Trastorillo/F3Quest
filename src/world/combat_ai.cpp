@@ -297,6 +297,9 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
             t = w.targetOf(tref);
         } else {
             w.stopCombat(a.ref);
+            // Los del radio de agresión miran ya si hay otro dentro: lo que ven ahora, antes de que dejen de mirar hacia allí
+            a.warnScan = 0;
+            if (CombatWorld::guards(a)) warnThink(w, a, dt);
             return;
         }
     }
