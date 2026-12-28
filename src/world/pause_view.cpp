@@ -91,17 +91,17 @@ int PauseView::render(const MenuScreen& m, const float rgb[3], std::vector<uint8
     }
     const uint8_t bar[4] = {uint8_t(ink[0]), uint8_t(ink[1]), uint8_t(ink[2]), 255};
     fill(out, 0, 0, kW, 4, bar), fill(out, 0, kH - 4, kW, kH, bar), fill(out, 0, 0, 4, kH, bar), fill(out, kW - 4, 0, kW, kH, bar);
-    text(out, kFont, kEdge, 28, fit(kFont, utf8ToCp1252(m.title), kW - 2 * kEdge), ink);
+    text(out, kFont, kEdge, 28, fit(kFont, utf8ToGameText(m.title), kW - 2 * kEdge), ink);
     fill(out, kEdge, kHead - 4, kW - kEdge, kHead - 2, bar);
     fill(out, kEdge, kH - kFoot, kW - kEdge, kH - kFoot + 2, bar);
-    text(out, kSmall, kEdge, float(kH - kFoot + 20), fit(kSmall, utf8ToCp1252(m.footer), kW - 2 * kEdge), ink);
+    text(out, kSmall, kEdge, float(kH - kFoot + 20), fit(kSmall, utf8ToGameText(m.footer), kW - 2 * kEdge), ink);
 
     // Lo elegido, debajo de la lista
     const bool photo = m.picture && m.picture->width > 0 && m.picture->rgba.size() == size_t(m.picture->width) * size_t(m.picture->height) * 4;
     const int infoX = photo ? kEdge + kPhotoW + 20 : kEdge;
     std::vector<std::string> info;
     for (const std::string& t : m.info)
-        for (std::string& l : wrap(kFont, utf8ToCp1252(t), float(kW - kEdge - infoX))) info.push_back(std::move(l));
+        for (std::string& l : wrap(kFont, utf8ToGameText(t), float(kW - kEdge - infoX))) info.push_back(std::move(l));
     if (info.size() > 4) info.resize(4), info.back() = fit(kFont, info.back() + "   ...", float(kW - kEdge - infoX));
     const int infoH = photo ? kPhotoH + 16 : info.empty() ? 0 : int(info.size()) * kRow + 12;
     const int infoY = kH - kFoot - infoH, rows = std::max(1, (infoY - kHead - 4) / kRow), n = int(m.lines.size());
@@ -127,11 +127,11 @@ int PauseView::render(const MenuScreen& m, const float rgb[3], std::vector<uint8
         const bool sel = i == m.selected;
         if (sel) fill(out, kEdge - 8, top, kW - kEdge - 10, top + kRow - 2, bar);
         const float* c = sel ? dark : l.dim ? soft : ink;
-        const std::string value = utf8ToCp1252(l.value);
+        const std::string value = utf8ToGameText(l.value);
         const float right = float(kW - kEdge - 24), valueW = value.empty() ? 0 : doc_.textWidth(kFont, value) + 24, x = float(kTextX + l.indent * 16);
         if (l.icon == MenuLine::kOnline) signal(out, 42, float(top + 33), c);
         if (l.mark) text(out, kFont, 34, float(top + 15), "*", c);
-        text(out, kFont, x, float(top + 15), fit(kFont, utf8ToCp1252(l.text), right - valueW - x), c);
+        text(out, kFont, x, float(top + 15), fit(kFont, utf8ToGameText(l.text), right - valueW - x), c);
         if (!value.empty()) text(out, kFont, right - valueW + 24, float(top + 15), value, c);
     }
     if (first > 0) arrow(out, kW - kEdge, kHead + 8, true, bar);

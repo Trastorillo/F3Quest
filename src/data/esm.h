@@ -117,6 +117,7 @@ public:
     uint32_t worldOf(const Record& ref) const;
 
 private:
+    void findCharset(size_t file) const;  // pone la página de códigos de los textos (data/charset.h)
     struct Plugin {
         std::string name;
         std::vector<uint8_t> data;

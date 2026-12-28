@@ -62,7 +62,7 @@ const ItemInfo* ItemDb::item(uint32_t form) {
     ItemEffect* cur = nullptr;
     for (const SubRecord& s : subs) {
         if (s.type == fourcc("EDID")) in.edid = zstring(s);
-        else if (s.type == fourcc("FULL")) in.name = cp1252ToUtf8(s.data, s.size);
+        else if (s.type == fourcc("FULL")) in.name = gameTextToUtf8(s.data, s.size);
         else if (s.type == fourcc("ICON")) in.icon = zstring(s);
         else if (s.type == fourcc("SCRI") && s.size >= 4) in.script = rd32(s.data);
         else if (s.type == fourcc("REPL") && s.size >= 4) in.repairList = rd32(s.data);
@@ -74,7 +74,7 @@ const ItemInfo* ItemDb::item(uint32_t form) {
         else if (s.type == fourcc("DATA") && t == fourcc("NOTE") && s.size >= 1) in.noteType = s.data[0];
         else if (s.type == fourcc("TNAM") && t == fourcc("NOTE")) {
             if (in.noteType == 3 && s.size == 4) in.noteTopic = rd32(s.data);
-            else in.text = cp1252ToUtf8(s.data, s.size);
+            else in.text = gameTextToUtf8(s.data, s.size);
         } else if (s.type == fourcc("SNAM") && t == fourcc("NOTE") && s.size >= 4) in.noteSpeaker = rd32(s.data);
         else if (s.type == fourcc("DNAM") && s.size >= 4 && t == fourcc("WEAP")) in.thrown = rd32(s.data) == kAnimGrenadeThrow;
         else if (s.type == fourcc("DNAM") && s.size >= 2 && t == fourcc("ARMO")) in.dr = float(int16_t(rd16(s.data))) / 100;

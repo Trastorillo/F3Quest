@@ -28,7 +28,7 @@ void EffectDb::readMgef(Effect& e) {
     Subs m;
     if (!r || r->type != fourcc("MGEF") || !esm_.subRecords(*r, m.s, m.scratch)) return;
     for (const SubRecord& s : m.s) {
-        if (s.type == fourcc("FULL")) e.name = cp1252ToUtf8(s.data, s.size);
+        if (s.type == fourcc("FULL")) e.name = gameTextToUtf8(s.data, s.size);
         if (s.type != fourcc("DATA") || s.size < 72) continue;
         const uint32_t flags = rd32(s.data);
         e.recover = (flags & kRecover) != 0;
@@ -50,7 +50,7 @@ const EffectSource* EffectDb::source(uint32_t form) {
         return nullptr;
     out.form = form;
     for (const SubRecord& s : d.s) {
-        if (s.type == fourcc("FULL")) out.name = cp1252ToUtf8(s.data, s.size);
+        if (s.type == fourcc("FULL")) out.name = gameTextToUtf8(s.data, s.size);
         else if (s.type == fourcc("SPIT") && s.size >= 4) out.spellType = int(rd32(s.data));
         else if (s.type == fourcc("ENIT") && s.size >= 20 && r->type == fourcc("ALCH")) {
             out.medicine = (s.data[4] & kMedicine) != 0;
@@ -115,8 +115,8 @@ const Perk* EffectDb::perk(uint32_t form) {
                 listed = s.data[0] == 3;
             }
         } else if (s.type == fourcc("EDID")) out.edid = zstring(s);
-        else if (s.type == fourcc("FULL")) out.name = cp1252ToUtf8(s.data, s.size);
-        else if (s.type == fourcc("DESC")) out.text = cp1252ToUtf8(s.data, s.size);
+        else if (s.type == fourcc("FULL")) out.name = gameTextToUtf8(s.data, s.size);
+        else if (s.type == fourcc("DESC")) out.text = gameTextToUtf8(s.data, s.size);
         else if (s.type == fourcc("DATA") && s.size >= 4) {
             out.trait = s.data[0] != 0;
             out.minLevel = s.data[1];

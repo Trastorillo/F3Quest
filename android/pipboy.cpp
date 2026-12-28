@@ -190,7 +190,7 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
             size_t b = t.find('\n', a);
             std::string part = t.substr(a, b == std::string::npos ? std::string::npos : b - a);
             if (!part.empty() && part.back() == '\r') part.pop_back();
-            for (const std::string& w : vrtext::wrap(part, kCols - 1 - infoCol))
+            for (const std::string& w : vrtext::wrap(plain(part), kCols - 1 - infoCol))
                 if (info.size() < 4) info.push_back(w);
             if (b == std::string::npos) break;
             a = b + 1;

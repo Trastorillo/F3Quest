@@ -68,7 +68,7 @@ const std::vector<ActivateEntry>& activateEntries(const EsmFile& esm, uint32_t p
             Condition c;
             if (readCondition(s, c)) (tab == 0 ? cur.owner : cur.target).push_back(c);
         } else if (s.type == fourcc("EPF2")) {
-            cur.label = zstring(s);
+            cur.label = gameTextToUtf8(s.data, s.size);
         } else if (s.type == fourcc("EPF3") && s.size >= 1) {
             cur.immediate = (s.data[0] & 0x1) != 0;
         } else if (s.type == fourcc("SCHR")) {

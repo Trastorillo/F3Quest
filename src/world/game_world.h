@@ -218,7 +218,7 @@ public:
     SaveHeader saveHeader() const;
     // Nombre de un sitio para el jugador: FULL de la celda o, en el exterior, del mundo
     std::string placeName(uint32_t cell) const;
-    static std::string textOf(const std::string& cp1252);  // texto del ESM en UTF-8
+    static std::string textOf(const std::string& raw);  // texto del ESM en UTF-8
 
     // ---- Reloj del juego (globales GameHour, GameDay, GameMonth, GameYear, GameDaysPassed y TimeScale)
     double hour() const;

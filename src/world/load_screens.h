@@ -23,7 +23,7 @@ class GameData;
 struct LoadCard {
     uint32_t id = 0;
     bool mainMenu = false;         // marca 0x400: sale en el menú principal
-    std::string icon, text;        // ruta como viene en el ESM (dentro de textures\); texto en Windows-1252
+    std::string icon, text;        // ruta como viene en el ESM (dentro de textures\); texto como viene en el ESM (data/charset.h)
     std::vector<uint32_t> places;  // LNAM: celdas y mundos donde sale. Sin ninguno: en cualquier sitio
 };
 
@@ -43,7 +43,7 @@ private:
     std::vector<LoadCard> all_;
 };
 
-// El personaje, como sale a la derecha. objective, en Windows-1252
+// El personaje, como sale a la derecha. objective, como viene en el ESM
 struct LoadPlayer {
     std::string objective;
     int level = 1;

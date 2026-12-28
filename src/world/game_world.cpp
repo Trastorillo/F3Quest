@@ -1,5 +1,6 @@
 #include "world/game_world.h"
 
+#include "data/charset.h"
 #include "data/own_records.h"
 #include "world/origami.h"
 #include "world/idle.h"
@@ -25,24 +26,6 @@ float rdf(const uint8_t* p) {
     float f;
     std::memcpy(&f, p, 4);
     return f;
-}
-
-// Los textos del ESM van en Windows-1252: a UTF-8 (lo que no es Latin-1 se queda en '?')
-std::string utf8(const uint8_t* p, size_t n) {
-    std::string o;
-    for (size_t i = 0; i < n && p[i]; ++i) {
-        uint8_t c = p[i];
-        if (c < 0x80) o += char(c);
-        else if (c >= 0xA0) {
-            o += char(0xC0 | (c >> 6));
-            o += char(0x80 | (c & 0x3F));
-        } else if (c == 0x92 || c == 0x91) o += '\'';
-        else if (c == 0x93 || c == 0x94) o += '"';
-        else if (c == 0x85) o += "...";
-        else if (c == 0x96 || c == 0x97) o += '-';
-        else o += '?';
-    }
-    return o;
 }
 
 uint32_t argForm(const ScriptCall& c, size_t i) { return i < c.args.size() ? c.args[i].form : 0; }
@@ -127,7 +110,7 @@ void GameWorld::advanceHours(double h) {
 }
 
 std::string GameWorld::textOf(const std::string& s) {
-    return utf8(reinterpret_cast<const uint8_t*>(s.data()), s.size());
+    return gameTextToUtf8(reinterpret_cast<const uint8_t*>(s.data()), s.size());
 }
 
 std::string GameWorld::placeName(uint32_t cell) const {
@@ -137,7 +120,7 @@ std::string GameWorld::placeName(uint32_t cell) const {
         std::vector<uint8_t> scratch;
         if (r && esm_.subRecords(*r, subs, scratch))
             for (const SubRecord& s : subs)
-                if (s.type == fourcc("FULL")) return utf8(s.data, s.size);
+                if (s.type == fourcc("FULL")) return gameTextToUtf8(s.data, s.size);
         return std::string();
     };
     if (auto it = x_.names.find(cell); it != x_.names.end()) return it->second;
@@ -253,7 +236,7 @@ void GameWorld::fillBase(RefState& s) {
             else if (sr.type == fourcc("VTCK") && sr.size >= 4) vtck = rd32(sr.data);
             else if (sr.type == fourcc("VNAM") && sr.size == 4 && b->type == fourcc("TACT")) vtck = rd32(sr.data);
             else if (sr.type == fourcc("TPLT") && sr.size >= 4) tpl = rd32(sr.data);
-            else if (sr.type == fourcc("FULL")) full = utf8(sr.data, sr.size);
+            else if (sr.type == fourcc("FULL")) full = gameTextToUtf8(sr.data, sr.size);
             else if (sr.type == fourcc("ACBS") && sr.size >= 24) {
                 flags = rd32(sr.data);
                 tplFlags = uint16_t(sr.data[22] | (sr.data[23] << 8));
@@ -269,7 +252,7 @@ void GameWorld::fillBase(RefState& s) {
             if (b->type == fourcc("PROJ"))  // mina armada: se llama como el arma que se saca de ella
                 if (const Record* w = esm_.byFormId(mineItem(s.base)); w && esm_.subRecords(*w, subs, scratch))
                     for (const SubRecord& sr : subs)
-                        if (sr.type == fourcc("FULL")) s.name = utf8(sr.data, sr.size);
+                        if (sr.type == fourcc("FULL")) s.name = gameTextToUtf8(sr.data, sr.size);
             break;
         }
         if (depth == 0) s.creature = b->type == fourcc("CREA");
@@ -1250,7 +1233,7 @@ void GameWorld::startLine(Talk& t) {
     int number = 1;
     if (t.response < in.responses.size()) {
         const Response& r = in.responses[t.response];
-        l.text = utf8(reinterpret_cast<const uint8_t*>(r.text.data()), r.text.size());
+        l.text = gameTextToUtf8(reinterpret_cast<const uint8_t*>(r.text.data()), r.text.size());
         if (isWandererLine(t.info)) l.text = wandererText(l.text, wandererState()), l.silent = true;
         number = r.number ? r.number : int(t.response) + 1;
     }
@@ -1376,7 +1359,7 @@ void GameWorld::finishTalk(const Talk& t) {
             const std::string& prompt = ii->second.prompt;
             std::string text = !prompt.empty() ? prompt
                                : db_.topics.count(topic) ? db_.topics.at(topic).name : name(topic);
-            m.buttons.push_back(challengeTag(ii->second) + utf8(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+            m.buttons.push_back(challengeTag(ii->second) + gameTextToUtf8(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
             topics.push_back(topic);
             break;
         }
@@ -1649,9 +1632,9 @@ void GameWorld::showMessage(uint32_t mesg, const std::vector<double>& args) {
     m.id = mesg;
     uint32_t flags = 0;
     for (const SubRecord& s : subs) {
-        if (s.type == fourcc("FULL")) m.title = utf8(s.data, s.size);
-        else if (s.type == fourcc("DESC")) m.text = utf8(s.data, s.size);
-        else if (s.type == fourcc("ITXT")) m.buttons.push_back(utf8(s.data, s.size));
+        if (s.type == fourcc("FULL")) m.title = gameTextToUtf8(s.data, s.size);
+        else if (s.type == fourcc("DESC")) m.text = gameTextToUtf8(s.data, s.size);
+        else if (s.type == fourcc("ITXT")) m.buttons.push_back(gameTextToUtf8(s.data, s.size));
         else if (s.type == fourcc("DNAM") && s.size >= 4) flags = rd32(s.data);
     }
     // DNAM 0x1: caja de mensaje (espera un botón). Si no, aviso en una esquina.
@@ -1803,13 +1786,13 @@ bool GameWorld::openTerminal(uint32_t ref, uint32_t term, const std::string& sho
     std::vector<TermItem> all;
     for (size_t i = 0; i < subs.size(); ++i) {
         const SubRecord& s = subs[i];
-        if (s.type == fourcc("FULL")) m.title = utf8(s.data, s.size);
-        else if (s.type == fourcc("DESC")) m.text = utf8(s.data, s.size);
+        if (s.type == fourcc("FULL")) m.title = gameTextToUtf8(s.data, s.size);
+        else if (s.type == fourcc("DESC")) m.text = gameTextToUtf8(s.data, s.size);
         else if (s.type == fourcc("ITXT")) {
             all.push_back({});
-            all.back().text = utf8(s.data, s.size);
+            all.back().text = gameTextToUtf8(s.data, s.size);
         } else if (all.empty()) continue;
-        else if (s.type == fourcc("RNAM")) all.back().result = utf8(s.data, s.size);
+        else if (s.type == fourcc("RNAM")) all.back().result = gameTextToUtf8(s.data, s.size);
         else if (s.type == fourcc("ANAM") && s.size >= 1) all.back().flags = s.data[0];
         else if (s.type == fourcc("INAM") && s.size >= 4) all.back().note = rd32(s.data);
         else if (s.type == fourcc("TNAM") && s.size >= 4) all.back().submenu = rd32(s.data);
@@ -1847,7 +1830,7 @@ std::string GameWorld::noteText(uint32_t note) {
     if (r && r->type == fourcc("NOTE") && esm_.subRecords(*r, subs, scratch))
         for (const SubRecord& s : subs) {
             if (s.type == fourcc("DATA") && s.size >= 1) written = s.data[0] == 1;  // en las de voz, TNAM es otra cosa
-            else if (s.type == fourcc("TNAM")) text = utf8(s.data, s.size);
+            else if (s.type == fourcc("TNAM")) text = gameTextToUtf8(s.data, s.size);
         }
     return written && text.find_first_not_of(" \r\n\t") != std::string::npos ? text : std::string();
 }
@@ -2436,7 +2419,7 @@ std::string GameWorld::useText(uint32_t id) {
             std::vector<uint8_t> scratch;
             if (c && esm_.subRecords(*c, subs, scratch))
                 for (const SubRecord& r : subs)
-                    if (r.type == fourcc("FULL")) what = utf8(r.data, r.size), verb = "Go to";
+                    if (r.type == fourcc("FULL")) what = gameTextToUtf8(r.data, r.size), verb = "Go to";
         }
     } else if (grabOnly(id)) return grabText(id);
     else if (isContainer(id)) verb = "Open";
@@ -3742,7 +3725,7 @@ bool GameWorld::openTopicMenu(uint32_t speaker) {
             if (!infoUsable(ii->second, speaker, QuestRuntime::kPlayerRef)) continue;
             const std::string& prompt = ii->second.prompt;
             std::string text = !prompt.empty() ? prompt : topic.name;
-            m.buttons.push_back(challengeTag(ii->second) + utf8(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+            m.buttons.push_back(challengeTag(ii->second) + gameTextToUtf8(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
             topics.push_back(tid);
             break;
         }
@@ -3765,7 +3748,7 @@ bool GameWorld::openTopicMenu(uint32_t speaker) {
     std::string byeText = "Goodbye";
     if (hasBye && db_.topics.count(bye) && !db_.topics.at(bye).name.empty()) {
         const std::string& n = db_.topics.at(bye).name;
-        byeText = utf8(reinterpret_cast<const uint8_t*>(n.data()), n.size());
+        byeText = gameTextToUtf8(reinterpret_cast<const uint8_t*>(n.data()), n.size());
     }
     m.buttons.push_back(byeText);
     topics.push_back(hasBye ? bye : 0);
@@ -4303,7 +4286,7 @@ double GameWorld::call(const ScriptCall& c) {
             MessageBox m;
             m.kind = MessageBox::kNotification;
             m.title = "Objective";
-            m.text = utf8(reinterpret_cast<const uint8_t*>(o->text.data()), o->text.size());
+            m.text = gameTextToUtf8(reinterpret_cast<const uint8_t*>(o->text.data()), o->text.size());
             if (killUpdatesAt_ != time_) openMenu(m);  // KillQuestUpdates en este mismo momento: sin aviso
         }
         return 0;

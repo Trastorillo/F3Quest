@@ -1087,7 +1087,7 @@ void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
             size_t n;
             while ((n = fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n);
             fclose(f);
-            app.title.setCredits(f3::cp1252ToUtf8(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+            app.title.setCredits(f3::gameTextToUtf8(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
         }
         f3a::titleMusic(true);
         }

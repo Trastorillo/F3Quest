@@ -10,8 +10,10 @@
 #include <unordered_map>
 #include <vector>
 
+#include "data/charset.h"
 #include "data/dds.h"
 #include "world/game_options.h"
+#include "world/menu_font.h"
 
 namespace f3 {
 class GameData;
@@ -33,9 +35,6 @@ struct MenuTile {
     uint32_t knownRound = 0;
     MenuTile* find(const std::string& wanted);  // por nombre, él o sus descendientes
 };
-
-// UTF-8 -> Windows-1252, que es como están numeradas las letras de las fuentes (á, ñ, ¿... incluidas)
-std::string utf8ToCp1252(const std::string& s);
 
 class MenuDoc {
 public:
@@ -59,8 +58,8 @@ public:
     // Copia de una <template> del menú como hijo de parent. nullptr si no está
     MenuTile* instance(const std::string& templ, MenuTile* parent);
     void removeKids(MenuTile* parent, const std::string& name);
-    // Renglones en que se parte un texto (cp1252) a ese ancho
-    int lineCount(int font, const std::string& cp1252, float width) { return int(lines(font, cp1252, width).size()); }
+    // Renglones en que se parte un texto (con las letras del juego, utf8ToGameText) a ese ancho
+    int lineCount(int font, const std::string& s, float width) { return int(lines(font, s, width).size()); }
     static void set(MenuTile* t, const std::string& trait, float v);
     static void set(MenuTile* t, const std::string& trait, const std::string& v);
     float number(MenuTile* t, const std::string& trait);
@@ -74,15 +73,15 @@ public:
     void draw(std::vector<uint8_t>& out);
     // Una textura del juego estirada a toda la pantalla / una línea de texto suelta con una de sus fuentes
     bool drawTexture(std::vector<uint8_t>& out, const std::string& path);
-    void drawText(std::vector<uint8_t>& out, int font, float x, float y, const std::string& cp1252);
-    float textWidth(int font, const std::string& cp1252);
+    void drawText(std::vector<uint8_t>& out, int font, float x, float y, const std::string& s);
+    float textWidth(int font, const std::string& s);
     float lineHeight(int font);
 
 private:
     struct Value { float n = 0; std::string s; bool str = false; };
-    struct Glyph { float u0, v0, u1, v1, w, h, left, right, ascent; };
+    using Glyph = FontGlyph;
     struct Clip { float x0, y0, x1, y1; };
-    struct Font { Glyph g[256]; int w = 0, h = 0; float ascent = 0, height = 0; std::vector<uint8_t> px; };
+    using Font = MenuFont;
     bool parse(const std::string& xml, MenuTile* into, int depth);
     Value trait(MenuTile* t, const std::string& name);
     Value operand(MenuTile* t, const MenuOp& op);

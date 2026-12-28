@@ -39,7 +39,7 @@ const char* markerIcon(int type) {
     return kIcons[type > 0 && type < 15 ? type : 0];
 }
 
-std::string cp(const std::string& s) { return utf8ToCp1252(s); }
+std::string cp(const std::string& s) { return utf8ToGameText(s); }
 void put(MenuDoc& d, const char* tile, const char* trait, float v) { MenuDoc::set(d.find(tile), trait, v); }
 void put(MenuDoc& d, const char* tile, const char* trait, const std::string& v) { MenuDoc::set(d.find(tile), trait, v); }
 // Las rutas de los registros no siempre dicen de qué carpeta cuelgan

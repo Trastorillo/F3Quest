@@ -71,7 +71,7 @@ std::string CharacterSystem::formName(uint32_t form) const {
     std::string edid;
     if (esm_.subRecords(*r, subs, scratch))
         for (const SubRecord& s : subs) {
-            if (s.type == fourcc("FULL")) return cp1252ToUtf8(s.data, s.size);
+            if (s.type == fourcc("FULL")) return gameTextToUtf8(s.data, s.size);
             if (s.type == fourcc("EDID")) edid = zstring(s);
         }
     return edid;

@@ -161,7 +161,7 @@ void LoadView::render(const State& s, std::vector<uint8_t>& out) {
         const auto& c = p->counters[k % p->counters.size()];
         char b[24];
         std::snprintf(b, sizeof b, "%.0f", c.second);
-        put(tile + "_label", utf8ToCp1252(c.first)), put(tile + "_val", b);
+        put(tile + "_label", utf8ToGameText(c.first)), put(tile + "_val", b);
     }
     doc_.draw(out);
 }

@@ -133,20 +133,6 @@ MenuTile* MenuTile::find(const std::string& wanted) {
     return nullptr;
 }
 
-std::string utf8ToCp1252(const std::string& s) {
-    std::string o;
-    for (size_t i = 0; i < s.size(); ++i) {
-        const uint8_t c = uint8_t(s[i]);
-        if (c < 0x80) o += char(c);
-        else if ((c == 0xC2 || c == 0xC3) && i + 1 < s.size()) o += char(((c & 3) << 6) | (uint8_t(s[++i]) & 0x3F));
-        else {
-            while (i + 1 < s.size() && (uint8_t(s[i + 1]) & 0xC0) == 0x80) ++i;
-            o += '?';
-        }
-    }
-    return o;
-}
-
 bool MenuDoc::parse(const std::string& xml, MenuTile* into, int depth) {
     if (depth > 8) return false;
     Node top;
@@ -229,7 +215,7 @@ MenuDoc::Value MenuDoc::literal(const std::string& s) const {
     if (console_ && lower(s) == "&xbox;") { v.n = kTrue; return v; }
     if (s.size() > 3 && s.compare(0, 2, "&-") == 0) {  // rótulo del programa (a alguno le falta el ; final)
         v.str = true;
-        if (label) v.s = utf8ToCp1252(label(s.substr(2, s.size() - (s.back() == ';' ? 3 : 2))));
+        if (label) v.s = utf8ToGameText(label(s.substr(2, s.size() - (s.back() == ';' ? 3 : 2))));
         return v;
     }
     auto it = kNames.find(lower(s));
@@ -475,6 +461,7 @@ const MenuDoc::Font* MenuDoc::font(int id) {
     // Los menús dan la altura contando con que la línea base queda bajo "y" lo que mide una minúscula: así salen centrados
     // los textos en sus recuadros (text_box.xml, listas)
     f->ascent = f->g['x'].ascent;
+    if (textCharset() == Charset::kCyrillic && !hasCyrillic(*f)) addCyrillic(*f);
     slot = std::move(f);
     return slot.get();
 }
@@ -637,7 +624,7 @@ void StartMenuView::render(const State& s, std::vector<uint8_t>& out) {
         // El fondo liso de credits_menu.xml, que tapa la ilustración
         for (size_t i = 0; i < out.size(); i += 4) out[i] = 8, out[i + 1] = 8, out[i + 2] = 20, out[i + 3] = 255;
         for (int i = 0; i < kCreditRows && s.first + i < int(s.items.size()); ++i) {
-            const std::string line = utf8ToCp1252(s.items[size_t(s.first + i)]);
+            const std::string line = utf8ToGameText(s.items[size_t(s.first + i)]);
             doc_.drawText(out, 7, (MenuDoc::kW - doc_.textWidth(7, line)) / 2, 60 + i * 42.0f, line);
         }
         return;
@@ -671,7 +658,7 @@ void StartMenuView::saves(const State& s) {
         {"saveload_playerlevel", at ? &level : nullptr}, {"saveload_playtime", at ? &at->played : nullptr}};
     for (const auto& t : texts) {
         MenuDoc::set(doc_.find(t.first), "visible", t.second ? kTrue : kFalse);
-        MenuDoc::set(doc_.find(t.first), "string", t.second ? utf8ToCp1252(*t.second) : std::string());
+        MenuDoc::set(doc_.find(t.first), "string", t.second ? utf8ToGameText(*t.second) : std::string());
     }
     // La foto: el sitio lo da el menú (encima del nombre) y el tamaño, el código
     MenuTile* photo = doc_.find("saveload_screenshot");
@@ -698,8 +685,8 @@ void StartMenuView::saves(const State& s) {
     for (int i = 0; i < shown; ++i) {
         MenuTile* t = doc_.instance("lb_saveload_template", box);
         if (!t) break;
-        MenuDoc::set(t, "user0", utf8ToCp1252(s.saves[size_t(s.first + i)].prefix));
-        MenuDoc::set(t, "user1", utf8ToCp1252(s.saves[size_t(s.first + i)].place));
+        MenuDoc::set(t, "user0", utf8ToGameText(s.saves[size_t(s.first + i)].prefix));
+        MenuDoc::set(t, "user1", utf8ToGameText(s.saves[size_t(s.first + i)].place));
         MenuDoc::set(t, "visible", kTrue);
         MenuDoc::set(t, "_y", float(s.first + i) * row);  // la barra ya resta lo desplazado
         MenuDoc::set(t, "height", row);
@@ -720,8 +707,8 @@ void StartMenuView::confirm(const State& s) {
     MenuDoc::set(box, "x", doc_.number(main, "x"));
     MenuDoc::set(box, "y", (float(MenuDoc::kH) - h) / 2);
     MenuDoc::set(box, "clipwindow", kFalse);  // los textos van fuera de la lista, y en el juego solo se recorta lo que lleva clips
-    const std::string warning = utf8ToCp1252(s.warning);
-    MenuDoc::set(box->find("confirm_question"), "string", utf8ToCp1252(s.question));
+    const std::string warning = utf8ToGameText(s.warning);
+    MenuDoc::set(box->find("confirm_question"), "string", utf8ToGameText(s.question));
     MenuDoc::set(box->find("confirm_warning"), "string", warning);
     // El aviso, acabando donde la pregunta: el del menú empieza donde ella y, más largo, se saldría por la derecha
     MenuDoc::set(box->find("confirm_warning"), "x", -20 - doc_.textWidth(7, warning));
@@ -747,7 +734,7 @@ void StartMenuView::list(const char* name, const std::vector<std::string>& items
     for (int i = 0; i < shown; ++i) {
         MenuTile* t = doc_.instance("lb_item_template", box);
         if (!t) break;
-        MenuDoc::set(t, "string", utf8ToCp1252(items[size_t(first + i)]));
+        MenuDoc::set(t, "string", utf8ToGameText(items[size_t(first + i)]));
         MenuDoc::set(t, "_y", float(i) * row);
         MenuDoc::set(t, "listindex", float(i));
         MenuDoc::set(t, "_selected", first + i == selected ? kTrue : kFalse);
@@ -767,8 +754,8 @@ void StartMenuView::options(const State& s) {
     MenuDoc::set(doc_.find("main_defaults_button"), "_target", s.page == Page::kLoad ? kTrue : kFalse);  // hay una elegida
     MenuDoc::set(menu, "user5", any ? kTrue : kFalse);  // con mando: los botones, con su dibujo
     MenuDoc::set(doc_.find("main_back_button"), "_alpha", any ? 255.0f : 0.0f);
-    MenuDoc::set(doc_.find("main_defaults_button"), "string", utf8ToCp1252(s.page == Page::kLoad ? "Delete" : "Defaults"));
-    MenuDoc::set(doc_.find("main_back_button"), "string", utf8ToCp1252("Back"));
+    MenuDoc::set(doc_.find("main_defaults_button"), "string", utf8ToGameText(s.page == Page::kLoad ? "Delete" : "Defaults"));
+    MenuDoc::set(doc_.find("main_back_button"), "string", utf8ToGameText("Back"));
     for (const char* n : {"main_defaults_button", "main_back_button"})
         if (MenuTile* b = doc_.find(n)) MenuDoc::set(b->find("xbox_button"), "_360controller", kTrue);
     if (!on) return;
@@ -786,7 +773,7 @@ void StartMenuView::options(const State& s) {
         const OptionRow& o = s.options[i];
         MenuTile* t = doc_.instance(o.meter ? "lb_meter_template" : "lb_toggle_template", box);
         if (!t) break;
-        MenuDoc::set(t, "string", utf8ToCp1252(o.label));
+        MenuDoc::set(t, "string", utf8ToGameText(o.label));
         MenuDoc::set(t, "_y", float(int(i) - first) * row);
         MenuDoc::set(t, "height", row);
         MenuDoc::set(t, "listindex", float(i));
@@ -794,7 +781,7 @@ void StartMenuView::options(const State& s) {
         MenuDoc::set(t, "user2", o.less && o.more ? 1.0f : o.less ? 0.0f : 2.0f);
         if (o.meter) MenuDoc::set(t, "user3", 20.0f), MenuDoc::set(t, "user0", std::round(o.amount * 20));
         else {
-            const std::string value = utf8ToCp1252(o.value);
+            const std::string value = utf8ToGameText(o.value);
             MenuDoc::set(t, "user0", value);
             // Hueco hasta las flechas: el de la plantilla, o más si el valor es largo (las pisaría)
             MenuDoc::set(t, "user4", std::max(45.0f, std::ceil(doc_.textWidth(7, value) / 2) + 8));

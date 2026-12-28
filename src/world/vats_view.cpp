@@ -291,7 +291,7 @@ void VatsView::render(const VatsScreen& s, const float rgb[3], std::vector<uint8
         std::snprintf(buf, sizeof buf, "%d%%", int(std::lround(at[i].chance * 100)));
         put(t, "string", std::string(buf));
         put(t, "_meterpercent", at[i].condition);
-        put(t, "_limbname", utf8ToCp1252(at[i].name));
+        put(t, "_limbname", utf8ToGameText(at[i].name));
         put(t, "_limbnamevisible", sel ? 1.0f : 0.0f);
         put(t, "depth", sel ? 20.0f : 0.0f);
     }
@@ -311,7 +311,7 @@ void VatsView::render(const VatsScreen& s, const float rgb[3], std::vector<uint8
             MenuTile* t = doc_.instance("queued_action", list);
             if (!t) break;
             put(t, "height", line), put(t, "y", top + float(i - from) * line - 14), put(t, "x", 0);
-            put(t, "string", utf8ToCp1252(s.queue[i]));
+            put(t, "string", utf8ToGameText(s.queue[i]));
             put(t, "listindex", float(i - from));
             if (MenuTile* text = t->find("ListItemText")) put(text, "x", 335);
         }
@@ -327,7 +327,7 @@ void VatsView::render(const VatsScreen& s, const float rgb[3], std::vector<uint8
             put(t, "x", x), put(t, "y", y), put(t, "width", std::round(n) * 8), put(t, "alpha", alpha);
     };
     auto words = [&](MenuTile* in, const char* templ, float x, float y, const std::string& text) {
-        if (MenuTile* t = doc_.instance(templ, in)) put(t, "x", x), put(t, "y", y), put(t, "string", utf8ToCp1252(text)), put(t, "visible", 1), put(t, "alpha", 255);
+        if (MenuTile* t = doc_.instance(templ, in)) put(t, "x", x), put(t, "y", y), put(t, "string", utf8ToGameText(text)), put(t, "visible", 1), put(t, "alpha", 255);
     };
     const float all = std::round(ticks * std::clamp(s.points / s.most, 0.0f, 1.0f)), free = std::round(ticks * std::clamp(s.left / s.most, 0.0f, 1.0f));
     bar(ap_, 60, 22, free, 255);

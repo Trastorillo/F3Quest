@@ -106,9 +106,9 @@ bool StatsDb::load(const EsmFile& esm, std::string* error) {
         ++avif;
         AvText& t = text_[size_t(a)];
         for (const SubRecord& s : subs) {
-            if (s.type == fourcc("FULL")) t.name = cp1252ToUtf8(s.data, s.size);
-            else if (s.type == fourcc("ANAM")) t.abbrev = cp1252ToUtf8(s.data, s.size);
-            else if (s.type == fourcc("DESC")) t.desc = cp1252ToUtf8(s.data, s.size);
+            if (s.type == fourcc("FULL")) t.name = gameTextToUtf8(s.data, s.size);
+            else if (s.type == fourcc("ANAM")) t.abbrev = gameTextToUtf8(s.data, s.size);
+            else if (s.type == fourcc("DESC")) t.desc = gameTextToUtf8(s.data, s.size);
             else if (s.type == fourcc("ICON")) t.icon = zstring(s);
         }
     }

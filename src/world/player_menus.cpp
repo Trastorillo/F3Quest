@@ -1009,7 +1009,7 @@ std::vector<MapDot> CharacterMenus::questDots(bool worldMap) const {
             if (!w->targetAt(t.ref, worldMap, p)) continue;
             MapDot d;
             d.x = p[0], d.y = p[1], d.kind = 4;
-            d.name = cp1252ToUtf8(reinterpret_cast<const uint8_t*>(o.text.data()), o.text.size());
+            d.name = gameTextToUtf8(reinterpret_cast<const uint8_t*>(o.text.data()), o.text.size());
             out.push_back(std::move(d));
         }
     }

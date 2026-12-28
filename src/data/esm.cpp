@@ -7,6 +7,7 @@
 #include <mutex>
 #include <unordered_set>
 
+#include "charset.h"
 #include "inflate.h"
 
 namespace f3 {
@@ -227,8 +228,33 @@ bool EsmFile::load(FILE* f, const std::string& path, std::string* error) {
     byId_.reserve(records_.size());
     for (size_t i = 0; i < records_.size(); ++i) byId_.emplace(records_[i].formId, i);
     pl.stats.added = records_.size();
+    setTextCharset(Charset::kWestern);
+    findCharset(0);
     addOwnRecords(*this);
     return true;
+}
+
+// Basta con que una parte de los textos esté en cirílico: hay traducciones a medias, con nombres en inglés
+void EsmFile::findCharset(size_t file) const {
+    constexpr size_t kEnough = 200;
+    size_t texts = 0, cyrillic = 0;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    for (const Record& r : records_) {
+        if (r.file != file || (r.type != fourcc("INFO") && r.type != fourcc("WEAP") && r.type != fourcc("ARMO") && r.type != fourcc("MISC") &&
+                               r.type != fourcc("ALCH") && r.type != fourcc("NOTE") && r.type != fourcc("QUST") && r.type != fourcc("MESG") &&
+                               r.type != fourcc("TERM") && r.type != fourcc("DIAL")))
+            continue;
+        if (!subRecords(r, subs, scratch)) continue;
+        for (const SubRecord& s : subs) {
+            if (s.type != fourcc("FULL") && s.type != fourcc("DESC") && s.type != fourcc("NAM1")) continue;
+            if (s.size < 4) continue;
+            ++texts;
+            cyrillic += looksCyrillic(s.data, s.size);
+        }
+        if (cyrillic >= kEnough) break;
+    }
+    if (cyrillic >= kEnough || (cyrillic >= 10 && cyrillic * 10 >= texts)) setTextCharset(Charset::kCyrillic);
 }
 
 bool EsmFile::addPlugin(const std::string& path, std::string* error) {

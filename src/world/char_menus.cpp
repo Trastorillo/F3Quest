@@ -24,7 +24,7 @@ std::string fmt(const char* f, double v) {
 }
 
 std::string str(const std::string& raw) {
-    return cp1252ToUtf8(reinterpret_cast<const uint8_t*>(raw.data()), raw.size());
+    return gameTextToUtf8(reinterpret_cast<const uint8_t*>(raw.data()), raw.size());
 }
 
 bool kindInSub(ItemKind k, int sub) {

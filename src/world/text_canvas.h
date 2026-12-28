@@ -9,7 +9,8 @@ namespace vrtext {
 
 // Filas del carácter (bit 4 = columna izquierda), o nullptr si va en blanco. Las minúsculas salen en mayúscula.
 const uint8_t* glyph(char c);
-// UTF-8 -> lo que sabe pintar la tipografía (las letras con tilde y la eñe pasan a su letra base)
+// UTF-8 -> lo que sabe pintar la tipografía (las letras con tilde y la eñe pasan a su letra base). Un byte por
+// letra, también en cirílico; pasarlo dos veces da lo mismo
 std::string plain(const std::string& s);
 // Parte un texto en líneas de como mucho cols caracteres, por los espacios
 std::vector<std::string> wrap(const std::string& s, int cols);

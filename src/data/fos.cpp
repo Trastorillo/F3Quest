@@ -41,7 +41,7 @@ std::string FosReader::text() {
         if (n) bad_ = true;
         return {};
     }
-    std::string s = cp1252ToUtf8(p_, n);
+    std::string s = gameTextToUtf8(p_, n);
     p_ += n;
     bar();
     return bad_ ? std::string() : s;
