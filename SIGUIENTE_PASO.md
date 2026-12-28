@@ -1,4 +1,21 @@
-# Siguiente paso: clima y hora del día en el exterior, y FaceGen
+# Continuar desde F3Quest 2.3.1
+
+Comprueba la rama y el commit antes de empezar. La etiqueta `v2.3.1` corresponde a `5608cac` (APK 53).
+Consulta el [README](README.md) para instalar, compilar y revisar los controles.
+
+## Pruebas recomendadas en Quest 3
+
+1. Actualizar sobre 2.3.0 y cargar una partida anterior con los mismos DLC. Guardar en otra ranura y volver a cargar.
+2. Acercarse a una orilla con personajes que nadan y con criaturas que evitan aguas profundas. Comprobar la salida a tierra y las rutas durante el combate.
+3. Girar la cabeza junto al agua y alejarse de la orilla. Revisar la transición del reflejo y la fluidez en ambos ojos.
+4. Comprobar que Port Dev empieza apagado y que se mantiene la hora elegida. Probar Live Report con el autor disponible y cancelar la solicitud.
+5. Registrar la versión, el lugar, la partida utilizada y los pasos para reproducir cada fallo. Contrastar el resultado con [MISIONES.md](MISIONES.md).
+
+## Archivo de desarrollo
+
+Las notas siguientes describen versiones anteriores. El clima, la hora, el combate y el Pip-Boy ya están integrados.
+
+## Plan original de diciembre sobre clima y hora del día en el exterior, y FaceGen
 
 Nota para quien continúe el proyecto (diciembre de 2026). El README.md explica qué es F3Quest, cómo se compila
 y cómo se prepara en las Quest. Léelo primero.

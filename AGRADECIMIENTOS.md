@@ -1,7 +1,6 @@
 # Agradecimientos
 
-F3Quest no existiría sin el trabajo de estos proyectos. Este texto va también al final de las notas de cada release
-(ver `tools/NOTAS_RELEASE.md`).
+F3Quest no existiría sin el trabajo de estos proyectos.
 
 ## Juego
 

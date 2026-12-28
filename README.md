@@ -2,28 +2,52 @@
 
 Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu propia copia de Fallout 3 para PC**.
 
+[Descargar F3quest.apk](https://github.com/Trastorillo/F3Quest/releases/latest/download/F3quest.apk) · [Versiones anteriores](https://github.com/Trastorillo/F3Quest/releases) · [Controles](#controles) · [Cooperativo](COOPERATIVO.md)
+
+## Instalar o actualizar en Quest 3
+
+**Si ya juegas**, instala el APK encima del anterior. **Desinstalar borra las partidas locales.**
+Conserva los DLC que usaste y guarda en otra ranura si quieres poder volver a una versión anterior.
+
+1. Activa el modo desarrollador desde Meta Horizon. Conecta las gafas al PC por USB y acepta la depuración en las gafas.
+2. Instala `F3quest.apk` con SideQuest o ejecuta `adb install -r F3quest.apk` en la carpeta de la descarga.
+3. La primera vez, copia la carpeta `Data` de Fallout 3 para PC a `Download/Fallout3/Data` en las gafas. El APK no incluye el juego.
+4. Abre **F3Quest** en **Orígenes desconocidos**. Pulsa **Choose the Data folder**, selecciona la carpeta y concede acceso.
+5. Cuando veas **Data ready**, pulsa **Play**. Elige **New** para empezar o **Continue** para seguir jugando. Puedes cambiar de carpeta en **Settings > Data**.
+
+Si falta algún archivo, comprueba los nombres en `Data`.
+
+| Contenido | Archivos |
+|---|---|
+| Imprescindible | `Fallout3.esm`, `Fallout - Meshes.bsa`, `Fallout - Textures.bsa`, `Fallout - Misc.bsa` |
+| Sonido y voces | `Fallout - Sound.bsa`, `Fallout - Voices.bsa`, `Fallout - MenuVoices.bsa` |
+| Música y vídeos | Carpetas `Music` y `Video` |
+| DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
+
+## Estado de la versión 2.3.1
+
+- Las personas y criaturas que saben nadar salen a flote. Las demás evitan el agua profunda. Los reflejos de las orillas se atenúan a 24 metros para evitar parpadeos al mover la cabeza.
+- Port Dev empieza desactivado y el cielo mantiene la hora elegida.
+- El motor incluye interiores y exteriores, ciclo de día y noche, clima, diálogos, inventario, combate, V.A.T.S., guardado e importación de partidas de PC.
+- [La revisión de misiones](MISIONES.md) documenta 106 recorridos automáticos en PC que incluyen la campaña y los cinco DLC. Solo se ha probado parte del juego en las gafas.
+- El [cooperativo para dos](COOPERATIVO.md) sigue en alfa. Puedes pedir ayuda por baliza desde la pausa y usar chat de voz opcional.
+
+## Conexiones y Live Report
+
+Al iniciar, F3Quest consulta GitHub para buscar actualizaciones. Al abrir la pausa, consulta al servidor de salas como máximo una vez cada cinco minutos para saber si el autor está disponible. Envía un identificador aleatorio de las gafas. El cooperativo por internet también usa [el servidor de salas](servidor/LEEME.md).
+
+Si aparece **LIVE REPORT**, puedes invitar al autor a observar un fallo. Al confirmar, compartes el nombre y nivel del personaje, su ubicación y la versión de F3Quest. Si el autor entra, recibe el final del registro técnico y datos de los objetos que señale. Puede ver tu dirección IP. Desde la pausa puedes cancelar la solicitud con **CANCEL LIVE REPORT** o terminar la visita.
+
+## Motor y formatos
+
 - **Sin código propietario.** Todo el código es propio. Las únicas bibliotecas de terceros son el cargador OpenXR de
   Khronos (Apache 2.0, `third_party/openxr_loader_1.1.63`), dos decodificadores de sonido de dominio público
   (`third_party/stb_vorbis` para OGG y `third_party/dr_mp3` para MP3) y FFmpeg (LGPL, solo para los vídeos Bink). No se usa ningún SDK cerrado de Meta.
-- **Sin nada del juego.** El APK no lleva ningún fichero de Fallout 3. Al abrirlo, pide la carpeta `Data` de tu copia
-  con el selector de archivos de Android y lee de ahí el `.esm`, los modelos y las texturas.
 - **Referencia.** La decompilación [f3_decomp](https://github.com/momusdigital/f3_decomp) sirve solo para consultar
   cómo funciona el juego (formatos, convenciones). No se copia código de ella: está reconstruida a partir del
   ejecutable original.
 
 > **¿Vas a continuar el proyecto?** Empieza por [SIGUIENTE_PASO.md](SIGUIENTE_PASO.md).
-
-## Estado (1.0)
-
-- La misión principal y los cinco DLC llegan al final en las pruebas automáticas del PC, por 106 recorridos distintos. En las
-  gafas solo se ha jugado una parte (ver [MISIONES.md](MISIONES.md)).
-- Cooperativo para dos, en alfa: se pide ayuda desde la pausa y un amigo viaja a tu partida, en la misma wifi o por internet,
-  con chat de voz opcional
-  (ver [COOPERATIVO.md](COOPERATIVO.md)).
-- **Conexión a internet.** Al abrirse, pregunta a GitHub si hay una versión nueva. Con el cooperativo por internet, además,
-  usa un servidor de salas ([qué ve cada uno](servidor/LEEME.md)). No envía nada más.
-
-Lo demás, por partes:
 
 - Lectores propios de BSA (v104), ESM (TES4), NIF (20.2.0.7 / BS 34) y DDS (DXT1/3/5), con descompresión zlib propia.
   Probados con los datos de la versión GOG 1.7.0.3:
@@ -84,32 +108,10 @@ una tienda) no saltan.
 Los brazos del cuerpo siguen a los mandos; el Pip-Boy va en la muñeca izquierda (con `Settings > Display > Pip-Boy Screen` en
 `Large`, se lee en grande delante del jugador). En `Settings > Display`, `Menu Position` en `Fixed` deja quietos los menús que se abren
 delante en vez de seguir a la cabeza, y `Menu Size` y `Menu Distance` cambian su tamaño y su distancia. Con el Pip-Boy abierto, el grip
-derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño); si se suelta lejos de la muñeca, vuelve a su sitio. En el lanzador, "Postura: sentado"
+derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño); si se suelta lejos de la muñeca, vuelve a su sitio. En el lanzador, **Posture > Seated**
 sube la vista a la altura de pie (se mide al entrar y al recentrar la vista). Al moverse, las piernas andan y corren con las animaciones del juego (de pie o agachado, hacia donde se va).
 
-## Qué falta
-
-Por orden de interés (detalles en [SIGUIENTE_PASO.md](SIGUIENTE_PASO.md)):
-
-1. Confirmar en las gafas la animación de reposo de los personajes y la colocación del pelo y del Pip-Boy.
-2. Criaturas (ACRE / CREA): montadas, falta revisarlas en las gafas.
-3. Caras con FaceGen. Ahora todos tienen la cara por defecto de la raza.
-4. ~~Colisión con los personajes~~ (hecho).
-5. Exteriores: hechos, con puertas de ida y vuelta y sonido. Faltan el clima, la hora del día y los árboles lejanos.
-6. Menú del Pip-Boy, inventario.
-
-Y todo lo que es juego en sí: scripts, diálogo, combate, IA...
-
-## Cómo se prepara en las gafas
-
-1. Copia al Quest la carpeta `Data` de tu Fallout 3 (por cable, por ejemplo a `Download/Fallout3/Data`). Bastan
-   `Fallout3.esm`, `Fallout - Meshes.bsa`, `Fallout - Textures.bsa` y `Fallout - Misc.bsa`. Para el sonido, añade
-   `Fallout - Sound.bsa` y, para la música, la carpeta `Music`.
-2. Abre F3Quest, pulsa **Elegir carpeta Data** y elige esa carpeta. También vale la carpeta del juego que la
-   contiene.
-3. Pulsa **Entrar en VR**.
-
-### Partidas del PC
+## Partidas del PC
 
 Las partidas del Fallout 3 de PC (`.fos`, en `Documentos/My Games/Fallout3/Saves`) se pueden seguir en las gafas: cópialas a
 `Download`, elige `Import` en el menú de inicio (o `Import PC saves` en la pantalla de la app) y marca una o varias. Salen en
@@ -119,7 +121,7 @@ lo que añadan mods que no estén en las gafas.
 
 Cada sesión deja su registro técnico en `Android/data/io.f3quest/files/registro_*.txt` (las 5 últimas, 2 MB como mucho cada
 una): versión, celdas, fases de misión, partidas, errores, fotogramas por segundo y tiempos. De los diálogos
-apunta quién habla y el número de la frase, no el texto. No lleva el nombre del personaje, y no se envía a ningún sitio.
+apunta quién habla y el número de la frase, no el texto. El registro no contiene el nombre del personaje. Si aceptas una visita de Live Report, el autor recibe el tramo final.
 
 Alternativa para pruebas: copiar esos ficheros a `Android/data/io.f3quest/files/Data`. Si están ahí, la app los usa
 sin preguntar.
@@ -172,7 +174,7 @@ Herramienta de PC para probar los lectores con tus datos (MSVC 2019, `tools/buil
 
 ## Agradecimientos
 
-A los proyectos que han hecho posible F3Quest (f3_decomp, FRIK, VRIK, Fallout: New Virtual Reality, OpenXR, stb_vorbis y dr_mp3): ver [AGRADECIMIENTOS.md](AGRADECIMIENTOS.md). Las notas de cada release los incluyen siempre ([plantilla](tools/NOTAS_RELEASE.md)).
+A los proyectos que han hecho posible F3Quest (f3_decomp, FRIK, VRIK, Fallout: New Virtual Reality, OpenXR, stb_vorbis y dr_mp3): ver [AGRADECIMIENTOS.md](AGRADECIMIENTOS.md).
 
 Fallout 3 es una marca de ZeniMax Media Inc. Este proyecto no está afiliado ni respaldado por Bethesda ni por
 ZeniMax.

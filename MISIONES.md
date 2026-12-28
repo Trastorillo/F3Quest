@@ -14,7 +14,7 @@ Estados: **bien** (nunca falló), **arreglada** (fallaba y ya no), **con fallo**
   Zeta, que se pierde porque guardar tras cada disparo la alarga. `--salida <partida>` guarda al acabar bien.
 - `f3info partida <esm> 4000 --hasta MS16` (hombre y con `--mujer`): 0 funciones sin hacer, mismas etapas que antes.
 - `f3info partida ... --mision MQ01,...`: el piloto, de la salida del Refugio al final (llega a `DLC03BS1`).
-- `f3info misiones`: reglas sueltas del motor de misiones (40 comprobaciones).
+- `f3info misiones <Fallout3.esm> <salida.f3q> [--detalle]`: reglas sueltas del motor de misiones (40 comprobaciones).
 - La partida de salida es la de JUEGO_COMPLETO.md (`--hasta MS16 --guardar 1575`).
 
 Los recorridos se teletransportan, no pelean y ponen a mano lo que haría falta conseguir. Prueban la dinámica de la

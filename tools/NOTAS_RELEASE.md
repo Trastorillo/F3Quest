@@ -1,25 +1,27 @@
-# Plantilla de notas de release
+# Notas de publicación
 
-Cada release de GitHub se escribe con esta forma. La sección de agradecimientos va siempre, copiada de
-`AGRADECIMIENTOS.md` (si se añade un proyecto, se añade allí primero).
+Compara la etiqueta con la última versión publicada. Resume solo las correcciones y novedades de esa entrega en español e inglés. Incluye los pasos de instalación y actualización. Ajusta el nombre del APK y los avisos de compatibilidad si cambian.
+
+El historial se consulta en GitHub. Los controles y los créditos se mantienen en el [README](../README.md) y en [Agradecimientos](../AGRADECIMIENTOS.md).
 
 ```markdown
-## F3Quest X.Y.Z
+## Cambios · X.Y.Z
 
-### Novedades
-- ...
+[Cambios de esta versión y efecto para el jugador.]
 
-### Cómo instalar
-1. Instala `F3quest.apk` en las gafas (SideQuest o `adb install`).
-2. Copia la carpeta Data de tu Fallout 3 a las gafas y elígela al abrir F3Quest.
+### Cómo jugar
 
-### Agradecimientos
-F3Quest no existiría sin estos proyectos:
-- Fallout 3, de Bethesda Game Studios (F3Quest no incluye nada del juego ni está afiliado a Bethesda).
-- f3_decomp, la decompilación de Fallout 3 usada como referencia: https://github.com/momusdigital/f3_decomp
-- FRIK (Fallout 4 VR), la inspiración del cuerpo con IK y los dedos: https://www.nexusmods.com/fallout4/mods/53464
-- VRIK (Skyrim VR): https://www.nexusmods.com/skyrimspecialedition/mods/23416
-- Fallout: New Virtual Reality (New Vegas): https://www.nexusmods.com/newvegas/mods/91589
-- Los diseñadores de las figuras de origami (ver AGRADECIMIENTOS.md); plegado y escaneos de Trastorillo, CC BY 4.0.
-- OpenXR SDK (Khronos Group), stb_vorbis (Sean Barrett) y dr_mp3 (David Reid).
+1. Activa el modo desarrollador de Quest 3, conecta por USB y acepta la depuración. Instala `F3quest.apk` desde **Assets** con SideQuest o `adb install -r F3quest.apk`.
+2. Copia la carpeta `Data` de tu Fallout 3 de PC a `Download/Fallout3/Data` en las gafas. Abre F3Quest en **Orígenes desconocidos**, selecciona esa carpeta y concede acceso. Pulsa **Play** y elige **New** para empezar.
+3. **Si actualizas**, instala encima sin desinstalar para conservar las partidas. Mantén los mismos DLC y guarda en una ranura nueva.
+
+## Changes · X.Y.Z
+
+[Changes in this release and their impact on players.]
+
+### How to play
+
+1. Enable developer mode on Quest 3, connect via USB and allow debugging. Install `F3quest.apk` from **Assets** using SideQuest or `adb install -r F3quest.apk`.
+2. Copy the `Data` folder from Fallout 3 on your PC to `Download/Fallout3/Data` on the headset. Open F3Quest under **Unknown Sources**, select the folder and grant access. Press **Play**, then **New** to start.
+3. **Updating?** Install over the existing app to keep your saves. Keep the same DLC and save in a new slot.
 ```
