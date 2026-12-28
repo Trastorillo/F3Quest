@@ -432,6 +432,7 @@ int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toP
         if (in && (in->quest || !in->playable)) return 0;  // lo de misión y el Pip-Boy no se dejan
         if (actor(kPlayerRef).locked.count(form)) return 0;
     }
+    if (const ItemInfo* in = items_.item(form); toPlayer && in && !in->lootable()) return 0;
     int have = from.count(form);
     if (n < 0 || n > have) n = have;
     if (n <= 0) return 0;

@@ -77,7 +77,10 @@ const ItemInfo* ItemDb::item(uint32_t form) {
             if (in.noteType == 3 && s.size == 4) in.noteTopic = rd32(s.data);
             else in.text = gameTextToUtf8(s.data, s.size);
         } else if (s.type == fourcc("SNAM") && t == fourcc("NOTE") && s.size >= 4) in.noteSpeaker = rd32(s.data);
-        else if (s.type == fourcc("DNAM") && s.size >= 4 && t == fourcc("WEAP")) in.thrown = rd32(s.data) == kAnimGrenadeThrow;
+        else if (s.type == fourcc("DNAM") && s.size >= 4 && t == fourcc("WEAP")) {
+            in.thrown = rd32(s.data) == kAnimGrenadeThrow;
+            if (s.size >= 13) in.playable = (s.data[12] & 0x80) == 0;
+        }
         else if (s.type == fourcc("DNAM") && s.size >= 2 && t == fourcc("ARMO")) in.dr = float(int16_t(rd16(s.data))) / 100;
         else if (s.type == fourcc("DATA")) {
             if (t == fourcc("WEAP") && s.size >= 15) {

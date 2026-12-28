@@ -345,15 +345,19 @@ void CharacterMenus::buildContainer(MenuScreen& s, std::vector<Row>* rows) const
     s.tabs = {pocket ? "THEIR POCKETS" : owned ? "CONTAINER (OWNED)" : "CONTAINER", "YOUR ITEMS"};
     s.tab = side_;
     Inventory& inv = side_ == 0 ? cs_.inventory(container_) : cs_.playerInventory();
-    if (side_ == 0 && !inv.items().empty() && !pocket) {
+    const bool any = std::any_of(inv.items().begin(), inv.items().end(), [&](const InvEntry& e) {
+        const ItemInfo* in = cs_.items().item(e.form);
+        return in && in->lootable();
+    });
+    if (side_ == 0 && any && !pocket) {
         MenuLine l;
         l.text = owned ? "STEAL ALL" : "TAKE ALL";
         ADD_ROW(l, (Row{kRowTakeAll, 0, 0}));
     }
-    int k = side_ == 0 && !inv.items().empty() && !pocket ? 1 : 0;
+    int k = side_ == 0 && any && !pocket ? 1 : 0;
     for (const InvEntry& e : inv.items()) {
         const ItemInfo* in = cs_.items().item(e.form);
-        if (!in || (!in->playable && side_ == 1)) continue;
+        if (!in || !in->lootable() || (!in->playable && side_ == 1)) continue;
         MenuLine l;
         l.text = in->name + (e.count > 1 ? " (" + std::to_string(e.count) + ")" : "");
         l.mark = e.equipped;

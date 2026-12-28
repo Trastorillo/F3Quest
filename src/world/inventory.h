@@ -36,7 +36,9 @@ struct ItemInfo {
     int health = 0;         // estado máximo (armas y ropa)
     uint32_t slots = 0;     // ARMO BMDT: ranuras del cuerpo que ocupa
     bool powerArmor = false;  // ARMO BMDT, indicador 0x20: servoarmadura (también sus cascos)
-    bool playable = true;   // ARMO no jugable (el Pip-Boy, el guante): no sale en la lista ni se quita
+    bool playable = true;   // ARMO no jugable (el Pip-Boy, el guante): no sale en la lista ni se quita. WEAP no jugable (el láser de
+                            // una torreta, las de los compañeros): solo para quien la lleva; no se saquea
+    bool lootable() const { return playable || kind != ItemKind::Weapon; }
     float dr = 0;           // resistencia al daño (ARMO DNAM)
     int damage = 0;         // WEAP: daño base
     uint32_t ammo = 0;      // WEAP: munición (NAM0)
