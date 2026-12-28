@@ -2,6 +2,7 @@
 // Dice qué página de códigos se ha reconocido en los plugins, comprueba que ningún texto acaba en '?', y pinta una muestra con las
 // ocho fuentes del juego y con la nuestra de 5×7. Para probar sin una copia rusa, tools/ruso_de_mentira.py hace una a partir de la inglesa.
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -59,14 +60,46 @@ int rusoCommand(int argc, char** argv) {
     MenuDoc doc(gd, kW, kH, ink, false);
     std::vector<uint8_t> px(size_t(kW) * kH * 4, 0);
     const char* const kLines[] = {"АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ", "абвгдеёжзийклмнопрстуфхцчшщъыьэюя", "Съешь ещё этих мягких булок, да выпей чаю. Vault 101"};
+    // El trazo de las letras que se dibujan aquí, contra el de las latinas de la fuente: la luz de una fila que corta los dos palos, o la
+    // de una columna que corta el trazo de arriba
+    auto ink1 = [&](int f, const char* letter, bool bar) {
+        std::vector<uint8_t> p(px.size(), 0);
+        doc.drawText(p, f, 100, 100, utf8ToGameText(letter));
+        auto lit = [&](int x, int y) { const size_t i = (size_t(y) * kW + size_t(x)) * 4; return int(p[i + 1]) * p[i + 3] / 255; };
+        int x0 = kW, y0 = kH, x1 = 0, y1 = 0, sum = 0;
+        for (int y = 0; y < 300; ++y)
+            for (int x = 0; x < 300; ++x)
+                if (lit(x, y) > 150) x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+        if (bar) for (int y = 0; y < y0 + (y1 - y0) * 3 / 10; ++y) sum += lit(x0 + (x1 - x0) * 6 / 10, y);
+        else for (int x = 0; x < 300; ++x) sum += lit(x, y0 + (y1 - y0) * (letter[0] == 'n' || !std::strcmp(letter, "п") ? 7 : 3) / 10);
+        return sum;
+    };
+    for (int f = 1; f <= 8; ++f) {
+        const struct { const char *latin, *russian; bool bar; } kTwins[] = {{"H", "П", false}, {"n", "п", false}, {"E", "Г", true}};
+        std::string what = "fuente " + std::to_string(f) + ": trazo como el de las latinas:";
+        bool ok = true;
+        for (const auto& t : kTwins) {
+            if (f == 8 && t.latin[0] == 'n') continue;  // sin minúsculas
+            const int a = ink1(f, t.latin, t.bar), b = ink1(f, t.russian, t.bar);
+            const double diff = a ? 100.0 * (b - a) / a : 100;
+            char one[64];
+            std::snprintf(one, sizeof one, " %s/%s %+.0f %%", t.russian, t.latin, diff);
+            what += one, ok = ok && std::fabs(diff) < (f == 8 ? 15 : 10);  // la 8 trae los huecos rellenos de resplandor
+        }
+        check(ok, what);
+    }
     float y = 10;
-    for (int f = 1; f <= 8; ++f)
+    for (int f = 1; f <= 8; ++f) {
+        if (f == 8) y += 40;  // no trae minúsculas y se pinta de la línea base hacia arriba
+        std::string all;
+        for (const char* l : kLines) all += utf8ToGameText(l);
+        check(doc.hasLetters(f, all), "fuente " + std::to_string(f) + ": están todas las letras rusas");
         for (const char* l : kLines) {
             const std::string t = utf8ToGameText(l);
-            check(doc.textWidth(f, t) > 0, "fuente " + std::to_string(f));
             doc.drawText(px, f, 20, y, t);
             y += doc.lineHeight(f) + 4;
         }
+    }
     vrtext::Canvas c;
     c.resize(kW, kH);
     const uint8_t white[4] = {235, 235, 235, 255};

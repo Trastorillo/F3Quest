@@ -473,6 +473,13 @@ float MenuDoc::textWidth(int id, const std::string& s) {
         for (char c : s) w += f->g[uint8_t(c)].left + f->g[uint8_t(c)].w + f->g[uint8_t(c)].right;
     return w;
 }
+bool MenuDoc::hasLetters(int id, const std::string& s) {
+    const Font* f = font(id);
+    return f && (textCharset() != Charset::kCyrillic || hasCyrillic(*f)) && std::all_of(s.begin(), s.end(), [&](char c) {
+        const Glyph& g = f->g[uint8_t(c)];
+        return c == ' ' || (g.w > 0 && g.h > 0);
+    });
+}
 float MenuDoc::lineHeight(int id) { const Font* f = font(id); return f ? f->height : 0; }
 
 void MenuDoc::text(std::vector<uint8_t>& out, const Font& f, float x, float y, const std::string& s, const float rgb[3], float a,

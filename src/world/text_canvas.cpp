@@ -99,7 +99,8 @@ std::string plain(const std::string& s) {
             o += char(c);
         } else if (c == 0xC2 && i + 1 < s.size()) {  // ¿ y ¡ tienen dibujo
             unsigned char d = (unsigned char)s[++i];
-            o += d == 0xBF || d == 0xA1 ? char(d) : d == 0xA0 ? ' ' : d == 0xAB || d == 0xBB ? '"' : '?';
+            if (d == 0xA9) o += "(C)";
+            else o += d == 0xBF || d == 0xA1 ? char(d) : d == 0xA0 ? ' ' : d == 0xAB || d == 0xBB ? '"' : '?';
         } else if (c >= 0xD0 && c <= 0xD2 && i + 1 < s.size()) {
             o += cyrillic((unsigned(c & 0x1F) << 6) | ((unsigned char)s[++i] & 0x3F));
         } else if (c == 0xE2 && i + 2 < s.size() && (unsigned char)s[i + 1] == 0x84 && (unsigned char)s[i + 2] == 0x96) {  // №

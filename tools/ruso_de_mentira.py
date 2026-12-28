@@ -15,7 +15,7 @@ RUSSIAN = "абцдефгхийклмнопярстувшыжз"
 TABLE = bytes.maketrans((LATIN + LATIN.upper()).encode(), (RUSSIAN + RUSSIAN.upper()).encode("cp1251"))
 # Registro -> subregistros con texto
 SHOWN = {b"FULL", b"DESC", b"NAM1", b"ITXT", b"CNAM", b"NNAM", b"RNAM", b"TNAM", b"EPF2"}
-ONLY = {b"CNAM": {b"QUST"}, b"NNAM": {b"QUST"}, b"RNAM": {b"TERM", b"INFO"}, b"TNAM": {b"NOTE"}, b"DESC": None, b"EPF2": {b"PERK"}}
+ONLY = {b"NAM1": {b"INFO"}, b"CNAM": {b"QUST"}, b"NNAM": {b"QUST"}, b"RNAM": {b"TERM", b"INFO"}, b"TNAM": {b"NOTE"}, b"DESC": None, b"EPF2": {b"PERK"}}
 KEEP = re.compile(rb"%[0-9.]*[a-z]|&[^;\s]*;?|<[^>]*>")
 
 

@@ -76,6 +76,8 @@ public:
     void drawText(std::vector<uint8_t>& out, int font, float x, float y, const std::string& s);
     float textWidth(int font, const std::string& s);
     float lineHeight(int font);
+    // ¿Están todas las letras del texto (en la codificación del juego) en esa fuente? Con textos rusos, además, que sean las cirílicas
+    bool hasLetters(int font, const std::string& s);
 
 private:
     struct Value { float n = 0; std::string s; bool str = false; };

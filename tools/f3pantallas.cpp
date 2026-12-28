@@ -146,9 +146,9 @@ int pantallasCommand(int argc, char** argv) {
         if (!in || in->name.empty() || in->noteType < 0 || in->noteType > 3 || (in->noteType == 1 && in->text.size() < 700 && notes[1] > 2)) continue;
         if (notes[in->noteType]++ < 4) cs.addNote(r.formId);
     }
-    int perks = 0;
-    for (uint32_t f : cs.effects().playablePerks())
-        if (++perks % 9 == 0 && perks < 60) cs.addPerk(f);
+    // Por EditorID: el orden de los nombres cambia con el idioma, y algunas ventajas abren un menú al ponerlas
+    for (const char* e : {"ChemResistant", "DaddysBoy", "GrimReaperSprint", "Lawbringer", "NightPerson", "SizeMatters"})
+        if (const uint32_t f = F(e)) cs.addPerk(f);
     cs.modMiscStat(1, 7), cs.modMiscStat(2, 3), cs.modMiscStat(3, 21), cs.modMiscStat(4, 5);
     // Sitios: como si los hubiera puesto un guion
     {
