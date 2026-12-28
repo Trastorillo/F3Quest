@@ -32,6 +32,13 @@ int premioCommand(int argc, char** argv) {
     std::set<std::string> names;
     for (const OrigamiSpot& s : origamiSpots()) names.insert(s.figure);
     check(names.size() == origamiSpots().size(), "cada figura sale una vez: " + std::to_string(names.size()));
+    for (const OrigamiSpot& s : againSpots()) {
+        check(names.count(s.figure) && esm.byEditorId(s.cell), std::string("la repetida es de las que cuentan, en una celda del juego: ") + s.figure);
+        const float eye[3] = {s.x - 60, s.y, s.z + 40}, dir[3] = {0.83f, 0, -0.55f};
+        bool direct = false;
+        const OrigamiSpot* o = aimedOrigami(s.cell, eye, s.z - 55, dir, &direct);
+        check(!origamiCount() || (o == &s && direct), "y se lee al mirarla");
+    }
     size_t n = 0;
     int wrong = 0, collector = 0, master = 0;
     std::vector<uint8_t> half;

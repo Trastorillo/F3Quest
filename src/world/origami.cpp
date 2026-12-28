@@ -37,6 +37,13 @@ const std::vector<OrigamiSpot>& origamiSpots() {
     return k;
 }
 
+const std::vector<OrigamiSpot>& againSpots() {
+    // Al volver al Refugio 101 (MS16) se entra en otra copia. En la misma mesa del aula, junto al proyector: el sitio de Vault101d
+    // llevado con el giro de la mesa
+    static const std::vector<OrigamiSpot> k = {{"Vault101dMS16", "red_panda", 813.8f, 2388, 6135.3f, 321, 28}};
+    return k;
+}
+
 const std::vector<OrigamiSpot>& museumSpots() {
     static const std::vector<OrigamiSpot> k = [] {
         // Por orden de las peanas (museumStand): la pared oeste, la este, el fondo, los lados de la entrada y las esquinas
@@ -86,7 +93,8 @@ const OrigamiSpot* aimedOrigami(const std::string& cell, const float eye[3], flo
     float bestCos = -2;
     const float flat = std::hypot(dir[0], dir[1]);
     *direct = false;
-    for (const OrigamiSpot& s : cell == kMuseumName ? museumSpots() : origamiSpots()) {
+    const bool again = std::any_of(againSpots().begin(), againSpots().end(), [&](const OrigamiSpot& s) { return cell == s.cell; });
+    for (const OrigamiSpot& s : cell == kMuseumName ? museumSpots() : again ? againSpots() : origamiSpots()) {
         if (cell != s.cell) continue;
         const auto it = figures().find(s.figure);
         if (it == figures().end()) continue;
@@ -232,7 +240,7 @@ void placeOrigami(CellScene& scene, const OrigamiSpot& spot) {
 
 void addOrigami(CellScene& scene) {
     if (figures().empty()) return;
-    for (const std::vector<OrigamiSpot>* all : {&origamiSpots(), &museumSpots()})
+    for (const std::vector<OrigamiSpot>* all : {&origamiSpots(), &againSpots(), &museumSpots()})
         for (const OrigamiSpot& s : *all)
             if (scene.cellEditorId == s.cell) placeOrigami(scene, s);
 }

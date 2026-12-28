@@ -21,6 +21,7 @@ struct OrigamiSpot {
     bool wall = false;   // colgada: (x, y) en la pared y z abajo del todo; yaw, hacia dónde da la pared
 };
 const std::vector<OrigamiSpot>& origamiSpots();
+const std::vector<OrigamiSpot>& againSpots();   // las mismas en otra celda, por si la suya ya no se pisa: cuentan como la misma
 const std::vector<OrigamiSpot>& museumSpots();  // las del museo (data/own_records.h): están todas, y no cuentan como encontradas
 
 // La nota que se lee al acercarse y pulsar A

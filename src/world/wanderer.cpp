@@ -93,7 +93,7 @@ const Clue kClues[] = {
     {"violin", "The violin has expensive taste. It's in a suite in the tallest tower in the wasteland, the one with the doorman who hates everybody."},
     {"dragon", "The dragon sleeps at the very top of Tenpenny Tower, in the penthouse. Dragons always end up with the rich."},
     {"griffin", "The griffin signed up with the Brotherhood. It's inside the Citadel, on a desk in the B Ring. They won't let just anybody walk in."},
-    {"red_panda", "The red panda never saw the sun. I left it by the projector, in the classroom of the vault you grew up in. If you missed it, that room is shut for good. I won't hold it against you."},
+    {"red_panda", "The red panda never saw the sun. I left it by the projector, in the classroom of the vault you grew up in. If you missed it, be patient. That door opens one more time."},
 };
 static_assert(kClueFirst + std::size(kClues) <= kReplyFirst);
 
