@@ -60,6 +60,7 @@ public:
     void soundAt(uint32_t ref, uint32_t soun) override;
     void megatonGone() override;
     void whale(const f3net::SceneNews& n) override { send(n); }
+    void said(const f3net::SceneNews& n) override { send(n); }
     void toast(bool drunk) override;
 
 private:

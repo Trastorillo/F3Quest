@@ -5,6 +5,7 @@
 //                                       viajero: con el personaje del online, que es quien se lo queda
 //   red visita enemigos <Data> <celda> [mala|buena] [registro]  (mala: con una red que pierde y tarda) dos mundos en red: posición, salud, muerte y vuelta a la partida propia
 //   red visita personaje <Data>        el personaje del online, cómo se ven los dos y el escenario del anfitrión
+//   red visita voces <Data> [mala]      el invitado oye lo que le dicen al anfitrión, donde se lo dicen, y solo mira
 //   red visita quietos <Data> <celda>   con el combate de verdad: de visita nadie anda, pelea ni le hace daño al jugador
 #include <random>
 
@@ -1186,6 +1187,138 @@ int still(const std::string& dir, const std::string& cell) {
     return failures ? 1 : 0;
 }
 
+// Lo que dicen los personajes del anfitrión
+int voices(const std::string& dir, bool bad) {
+    EsmFile esm;
+    QuestDb db;
+    std::string err;
+    if (!loadGame(esm, dir, &err) || !db.load(esm, &err)) { std::printf("%s\n", err.c_str()); return 1; }
+    Table t(esm, db);
+    Friend &a = t.a, &b = t.b;
+    if (!t.start() || !a.go(t.form("MegatonCratersideSupply"))) return 1;
+    t.run(1);
+    Bridge bridge;
+    t.before = [&](double now) { bridge.step(now); };
+    auto travel = [&] {
+        if (!t.offer()) return false;
+        if (!bad) return t.travel();
+        if (!bridge.open(b.help.net().found()[0].beacon.door)) return false;
+        b.help.visit().travel("Alice", bridge.at(), "Bob");
+        return true;
+    };
+    CHECK(travel() && t.until(20, [&] { return t.away() && a.sees(b); }), "Alice y Bob, en la tienda de Moira");
+    if (!t.away()) return 1;
+    b.w->cellReady(true);
+    uint32_t moira = 0;
+    for (uint32_t id : a.w->actorsInPlayerCell())
+        if (esm.editorId(*esm.byFormId(a.w->refBase(id))) == "MoiraBrown") moira = id;
+    if (!check(moira != 0, "está Moira")) return 1;
+    // Las que le han dicho a Alice desde aquí, y las que ha oído Bob
+    size_t fromA = 0, fromB = 0;
+    auto mark = [&] { fromA = a.spoken.size(), fromB = b.spoken.size(), b.hushed.clear(); };
+    auto same = [&] {
+        if (a.spoken.size() - fromA != b.spoken.size() - fromB) return false;
+        for (size_t i = 0; i < a.spoken.size() - fromA; ++i) {
+            const SpeechLine &x = a.spoken[fromA + i], &y = b.spoken[fromB + i];
+            if (x.speaker != y.speaker || x.info != y.info || x.response != y.response || x.text != y.text || x.speakerName != y.speakerName ||
+                x.voiceFolder != y.voiceFolder || x.baseVoiceFolder != y.baseVoiceFolder || x.voiceSuffix != y.voiceSuffix || x.conversation != y.conversation || x.silent != y.silent ||
+                std::memcmp(x.pos, y.pos, sizeof(x.pos))) return false;
+        }
+        return true;
+    };
+    auto choosing = [&] { return a.w->menuOpen() && a.w->menu().kind == MessageBox::kDialogue; };
+    mark();
+    bool talks = false;
+    CHECK(t.until(20, [&] { return talks = talks || a.w->talkTo(moira); }), "Alice le habla");
+    CHECK(t.until(90, choosing), "hasta que le toca contestar");
+    t.run(1);
+    CHECK(a.spoken.size() > fromA && same(), "Bob oye lo mismo: " + std::to_string(b.spoken.size() - fromB) + " frases, con su voz, su sitio, su subtítulo y quién las dice");
+    for (size_t i = fromB; i < b.spoken.size(); ++i) std::printf("      %s: \"%s\"  %s ...%s\n", b.spoken[i].speakerName.c_str(), b.spoken[i].text.c_str(), b.spoken[i].voiceFolder.c_str(), b.spoken[i].voiceSuffix.c_str());
+    CHECK(b.spoken.size() > fromB && b.spoken.back().speaker == moira && b.spoken.back().conversation && !b.spoken.back().voiceFolder.empty(), "es Moira, en una conversación");
+    CHECK(!b.w->menuOpen() && !b.w->conversationWith(), "y a él no le sale ningún menú");
+    if (choosing()) {
+        mark();
+        a.w->pressButton(0);
+        t.until(60, choosing), t.run(1);
+        CHECK(a.spoken.size() > fromA && same(), "también lo que ella contesta");
+    }
+    // Pasar una frase con A
+    for (int i = 0; i < 4 && choosing(); ++i) {
+        mark();
+        a.w->pressButton(0);
+        t.run(0.5);
+        if (a.spoken.size() > fromA) break;
+    }
+    if (check(a.spoken.size() > fromA && b.spoken.size() > fromB, "otra respuesta")) {
+        const std::string was = b.spoken.back().voiceSuffix;
+        CHECK(a.w->skipDialogueLine() && t.until(2, [&] { return std::find(b.hushed.begin(), b.hushed.end(), was) != b.hushed.end(); }), "Alice la pasa con A, y para Bob también se calla");
+        t.until(60, choosing), t.run(1);
+        CHECK(same(), "y siguen a la par");
+    }
+    // Lejos: suena (el volumen es cosa de la distancia), sin subtítulo
+    auto say = [&] {
+        const SpeechLine l = a.spoken.back();
+        f3net::SceneNews n;
+        n.what = f3net::SceneNews::What::kSay, n.ref = l.speaker, n.value = l.info, n.place = b.space(), n.listener = P, n.talk = true;
+        std::memcpy(n.pos, l.pos, sizeof(n.pos));
+        return n;
+    };
+    {
+        f3net::SceneNews n = say(), back;
+        n.voice = esm.byFormId(a.w->refBase(moira)) ? 7 : 0;
+        const auto bytes = f3net::packScene(n);
+        bool cut = false;
+        for (size_t i = 0; i < bytes.size(); ++i) cut = cut || f3net::unpackScene({bytes.begin(), bytes.begin() + long(i)}, back);
+        CHECK(!cut && f3net::unpackScene(bytes, back) && back.voice == n.voice && back.listener == P && back.talk, "el recado va y vuelve, y cortado no vale");
+        mark();
+        n.voice = 0, n.pos[0] += 2 * GameWorld::kVoiceReach;
+        b.w->visitScene(n);
+        CHECK(b.spoken.size() == fromB + 1 && b.spoken.back().text.empty(), "lo que se dice muy lejos no saca subtítulo");
+        n = say(), n.line = 200, b.w->visitScene(n);
+        n = say(), n.value = P, b.w->visitScene(n);
+        n = say(), n.place = P, b.w->visitScene(n);
+        CHECK(b.spoken.size() == fromB + 1, "una frase que no existe, o de otro sitio, no suena");
+        mark();
+        a.w->visitScene(say());
+        CHECK(a.spoken.size() == fromA, "y nadie de visita hace hablar a los del anfitrión");
+    }
+    // Sin wifi 6 s mientras Alice sigue con otras respuestas
+    if (choosing()) {
+        mark();
+        b.on = false;
+        for (double end = t.now + 6; t.now < end;) {
+            if (choosing()) a.w->pressButton(0);
+            else a.w->skipDialogueLine();
+            t.run(0.5);
+        }
+        b.on = true;
+        CHECK(t.until(3, [&] { return b.spoken.size() > fromB && b.spoken.back().info == a.spoken.back().info; }) && b.hushed.size() + 1 >= b.spoken.size() - fromB,
+              "tras un corte se pone al día (" + std::to_string(b.spoken.size() - fromB) + " frases) y solo le queda sonando la última");
+        t.until(60, choosing), t.run(1);
+    }
+    // Varias juntas, tras un corte: cada uno dice una cada vez
+    b.w->visitScene(say()), b.w->visitScene(say());
+    CHECK(b.hushed.size() >= 1, "si llegan varias juntas, no se pisan");
+    b.hushed.clear();
+    b.w->visitScene(say());
+    b.hushed.clear();
+    b.pause(help_text::kBack);
+    CHECK(t.until(5, [&] { return !t.away(); }) && !b.hushed.empty(), "al volver a su partida se callan");
+    t.run(1);
+    mark();
+    for (int i = 0; i < 4 && choosing(); ++i) {
+        a.w->pressButton(0);
+        t.run(1);
+        if (a.spoken.size() > fromA) break;
+    }
+    CHECK(a.spoken.size() > fromA, "Alice sigue hablando sola");
+    for (size_t i = fromB; i < b.spoken.size(); ++i)
+        if (b.spoken[i].info == a.spoken.back().info) CHECK(false, "y Bob ya no lo oye");
+    for (Friend* p : {&a, &b, &t.c}) p->help.close();
+    std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
+    return failures ? 1 : 0;
+}
+
 }  // namespace
 
 int visitaCommand(int argc, char** argv) {
@@ -1193,6 +1326,7 @@ int visitaCommand(int argc, char** argv) {
     if (mode == "prueba" && argc > 4) return test(argv[4]);
     if (mode == "objetos" && argc > 4) return items(argv[4], argc > 5 && !std::strcmp(argv[5], "viajero"));
     if (mode == "personaje" && argc > 4) return hero(argv[4]);
+    if (mode == "voces" && argc > 4) return voices(argv[4], argc > 5 && !std::strcmp(argv[5], "mala"));
     if (mode == "enemigos" && argc > 5) return enemies(argv[4], argv[5], argc > 6 && !std::strcmp(argv[6], "mala"), argc > 7);
     if (mode == "quietos" && argc > 5) return still(argv[4], argv[5]);
     return 2;
