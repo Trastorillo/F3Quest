@@ -330,6 +330,9 @@ struct GameVr::Impl : public f3::GameView {
         if (owner->onMusic) owner->onMusic(musc);
     }
     void exitGame() override { exitAsked = true; }
+    void openPortsPage() override {
+        if (owner->onPortsPage) owner->onPortsPage();
+    }
     void openCoffeePage() override {
         if (owner->onCoffeePage) owner->onCoffeePage();
     }
