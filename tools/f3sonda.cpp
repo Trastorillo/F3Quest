@@ -3,12 +3,15 @@
 //   la cabeza centrada, descentrada o girada, y a varios fps (72 y 10 si no se piden), con la celda de verdad. Mide en cada
 //   paso los pies frente al suelo de la colisión, y al final que esté sobre el suelo, fuera de las paredes y que pueda andar.
 //   Mientras lo lleva la cámara de una animación (la mesa de la sonda), que el cuerpo de pie que cuelga de los ojos no se
-//   pinte hundido en el suelo. --mesa: solo esa parte (acaba 5 s después de empezar la animación).
+//   pinte hundido en el suelo. El jugador juega sentado (de serie, como en las gafas) o --depie, y con EyeHeight. Pruebas
+//   (--solo lisa | guardar | postura | pausa): guardar y cargar en el rayo, en la mesa y nada más llegar; cambiar de sentado a de
+//   pie y al revés en la mesa, también con el ajuste de la pausa; y 10 s de pausa en el rayo y en la mesa. --mesa: solo esa parte (acaba 5 s después de empezar la animación).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -16,6 +19,7 @@
 #include "coop_player.h"
 #include "f3jugador.h"
 #include "world/collision.h"
+#include "world/eye_height.h"
 #include "world/door_anim.h"
 #include "world/furniture.h"
 #include "world/idle.h"
@@ -35,6 +39,9 @@ struct ProbeView : Player {
     PlayerCamera camera;  // como updateCine en android/main.cpp
     bool cine = false, moved = false;
     float marker[3] = {0, 0, 0}, markerYaw = 0;
+    EyeHeight height;
+    float headY = 1.15f, units = 0, wanted = 0;  // la cabeza de verdad (m), la altura de los ojos y la que pide la animación (z)
+    bool seated = true, outside = true;
     std::vector<std::string> notes;
 
     ProbeView(const EsmFile& e, const QuestDb& db, const GameData& g) : Player(e, db, "Sonda"), gd(g) { 
@@ -46,12 +53,14 @@ struct ProbeView : Player {
     bool eyes(float out[3]) {
         std::vector<NifXform> x;
         const int cam = skel.findNode("Camera1st");
-        if (!ready || cam < 0 || !idles.playing(P) || !idles.pose(P, skel, t, x)) return cine = moved = false;
+        if (cam < 0 || !idles.playing(P) || !idles.pose(P, skel, t, x)) return cine = moved = false;
         float feet[3];
         w->refPos(P, feet);
         if (!cine || moved) camera.begin(marker, markerYaw, moved ? marker : feet, 0);
         cine = true, moved = false;
         camera.eye(x[size_t(cam)], out);
+        wanted = out[2];
+        out[2] = camera.stand(out[2], units) + units;
         return true;
     }
     void note(const std::string& s) {
@@ -75,11 +84,16 @@ struct ProbeView : Player {
             collision.build(scene);
             placeActorsOnGround(scene, collision);
             collision.setActors(scene);
-            ready = true;
+            ready = true, outside = false;
         }
         std::memcpy(marker, p, sizeof(marker)), markerYaw = yaw, moved = true;
         if (vr) vr->moved(p, yaw);
     }
+    void loadCell(uint32_t cell, const std::string& edid, const float p[3], float yaw) override {
+        scene = CellScene(), ready = false, outside = true;
+        movePlayer(cell, edid, p, yaw);
+    }
+    void animSince(uint32_t ref, float s) override { idles.since(ref, s); }
     void enableRef(uint32_t ref, bool on) override {
         const int i = at(ref);
         if (i < 0) return;
@@ -105,6 +119,7 @@ struct ProbeView : Player {
     }
     int restGroup(uint32_t base) override { return modelRestGroup(esm, gd, base); }
     float playAnim(uint32_t ref, const std::string& a) override {
+        if (ref == P && a.empty()) return idles.forget(P), 0.0f;
         const float d = idles.play(ref, a, t);
         char b[200];
         std::snprintf(b, sizeof b, "%s anima %s: %.1f s", w->editorIdOf(ref).c_str(), a.c_str(), d);
@@ -162,6 +177,147 @@ static int cameraPath(int argc, char** argv, const EsmFile& esm, const GameData&
     return 0;
 }
 
+namespace {
+
+// Una vuelta entera, desde el rayo hasta andar en la celda de Somah
+struct Trip {
+    float fps = 10;
+    const char* head = "";      // paso "cabeza" del jugador de prueba
+    bool seated = true, trace = false, table = false;
+    std::string test;           // lisa, guardar, postura o pausa
+};
+
+struct Span { float lo = 1e9f, hi = -1e9f; void add(float v) { lo = std::min(lo, v), hi = std::max(hi, v); } };
+
+void travel(const EsmFile& esm, const QuestDb& db, const GameData& gd, const Trip& trip) {
+    auto F = [&](const char* e) { const Record* r = esm.byEditorId(e); return r ? r->formId : 0u; };
+    const uint32_t quest = F("DLC05MZ1"), beacon = F("AlienRadioBeaconREF"), cellMark = F("DLC05PlayerHoldingCellMarker");
+    std::printf("a %.0f fps, %s, %s, prueba %s\n", trip.fps, trip.seated ? "sentado" : "de pie", trip.head, trip.test.c_str());
+    constexpr float kTarget = 120, kSit = 1.15f, kStand = 1.65f;
+    ProbeView v(esm, db, gd);
+    v.trace = trip.trace;
+    v.seated = trip.seated, v.headY = trip.seated ? kSit : kStand;
+    if (!v.start()) { check(false, "empieza la partida"); return; }
+    v.w->setQuestStage(quest, 10);
+    v.vr = std::make_unique<VrPlayer>(esm, db, *v.w, std::string(trip.head) + ";esperar 900");
+    v.vr->scene = [&v] { return v.ready ? &v.scene : nullptr; };
+    v.vr->collision = [&v] { return v.ready ? &v.collision : nullptr; };
+    v.ready = false, v.outside = true, v.scene = CellScene();
+    v.call(0x109E, beacon);
+    const float dt = 1 / trip.fps;
+    enum { kBefore, kBeam, kTable, kCell };
+    int where = kBefore, saves = 0, stops = 0, turns = 0;
+    float since = 0, cineTime = 0, idle = 0, freeAt = -1, settle = 0, lying = 0, sunk = 0, off = 0, jump = 0, worst = 0, arrived = -1;
+    float beamStart = -1, beamTop = 0, tableEye = 0;
+    Span eyesAt[4], feetAt[4];
+    std::function<void()> resume;
+    float frozen = 0, drift = 0, held[3] = {0, 0, 0};  // lo que se mueve la vista con el mundo parado
+    for (; v.t < 320 && freeAt < 0; v.t += dt) {
+        // La vista: EyeHeight y la cabeza, y luego los choques; con el mundo parado no anda la escena
+        v.units = v.headY * EyeHeight::kUnitsPerMeter + v.height.update(v.headY, dt, v.seated, kTarget);
+        if (v.w->frozen()) v.idles.hold(dt);
+        else v.vr->frame(v.t, dt);
+        v.w->setPlayerCamera(v.cine && !v.moved ? v.camera.base : nullptr, v.camera.yaw);
+        v.doors.update(v.scene, dt, &v.collision);
+        v.tick(dt);
+        if (frozen > 0 && (frozen -= dt) <= 0 && resume) resume(), resume = nullptr;
+        float p[3], m[3], eye[3];
+        v.w->refPos(P, p);
+        const bool led = v.eyes(eye);
+        if (led && v.w->frozen()) drift = std::max(drift, std::hypot(eye[0] - held[0], eye[1] - held[1], eye[2] - held[2]));
+        else if (led) std::memcpy(held, eye, sizeof(held));
+        const int before = where;
+        if (v.outside) where = led || where == kBeam ? kBeam : kBefore;
+        else if (v.w->refPos(cellMark, m) && std::hypot(m[0] - p[0], m[1] - p[1]) < 200) where = kCell;
+        else where = kTable;
+        if (where != before) {
+            since = cineTime = 0;
+            if (where == kCell) arrived = v.t;
+            if (where == kBeam) beamStart = v.t;
+        }
+        if (!v.w->frozen()) since += dt, cineTime += led ? dt : 0, idle += (where == kBeam || (where == kTable && cineTime > 0)) && !led ? dt : 0;
+        settle = std::max(0.0f, settle - dt);
+        // Los ojos y los pies del cuerpo, frente al suelo de verdad (fuera, el del sitio del que sale)
+        float floor = led ? v.camera.base[2] : p[2], z;
+        if (!v.outside && v.collision.groundHeight(led ? eye[0] : p[0], led ? eye[1] : p[1], (led ? eye[2] : p[2] + 28), p[2] - 2000, z)) floor = z;
+        const float eyeZ = led ? eye[2] : p[2] + v.units, feet = led ? v.camera.base[2] : p[2];
+        if (where != kBefore && since > 0.2f) {
+            eyesAt[where].add(eyeZ - floor), feetAt[where].add(feet - floor);
+            if (std::fabs(feet - floor) > std::fabs(worst)) worst = feet - floor;
+            if (led && settle <= 0) off = std::max(off, std::fabs(eyeZ - v.wanted));
+        }
+        if (where == kBeam) beamTop = std::max(beamTop, eyeZ - floor);
+        if (where == kTable && led) tableEye = eyeZ - floor;
+        if (led && v.camera.lying) lying += dt;
+        else if (led) sunk = std::max(sunk, v.camera.base[2] - (eyeZ - v.units));
+        if (trip.table && where == kTable && since > 5) break;
+        // Lo que se prueba
+        const bool now = !v.w->frozen() && ((where == kBeam && cineTime > 12) || (where == kTable && cineTime > 20) || (where == kCell && since > 0.5f));
+        if (trip.test == "guardar" && now && saves <= where - kBeam && v.w->canSave()) {
+            ++saves;
+            const std::vector<uint8_t> b = v.w->saveGame();
+            float was[3], is[3];
+            const bool on = v.eyes(was);
+            v.idles.forget(P), v.cine = false;
+            std::string why;
+            if (!check(v.w->loadGame(b, &why), "carga la partida guardada " + std::string(where == kBeam ? "en el rayo" : where == kTable ? "en la mesa" : "al llegar") + why)) return;
+            v.vr->frame(v.t, dt), v.tick(dt);
+            const bool still = v.eyes(is);
+            if (on) {
+                const float d = still ? std::hypot(is[0] - was[0], is[1] - was[1], is[2] - was[2]) : 9999;
+                char c[120];
+                std::snprintf(c, sizeof c, "y la vista sigue por donde iba (a %.1f de donde estaba)", d);
+                check(d < 25, c), jump = std::max(jump, d);
+            } else check(!still, "y no vuelve a empezar ninguna animación");
+        }
+        if (trip.test == "postura" && where == kTable && ((turns == 0 && cineTime > 10) || (turns == 1 && cineTime > 20) || (turns == 2 && cineTime > 30) || (turns == 3 && cineTime > 40))) {
+            // Se levanta y se sienta: las dos primeras con el ajuste de la pausa; las otras, sin tocar nada
+            const bool up = v.headY < 1.4f;
+            v.headY = up ? kStand : kSit;
+            if (turns < 2) v.seated = !up, v.height.recenter();
+            else v.seated = true;
+            ++turns, settle = 4;
+        }
+        if (trip.test == "pausa" && now && where != kCell && stops <= where - kBeam) {
+            ++stops, frozen = 10;
+            v.w->holdMenu([&](std::function<void()> done) { return resume = std::move(done), true; });
+        }
+        if (where == kCell && v.heard && v.w->controlsEnabled()) freeAt = v.t;
+    }
+    char c[240];
+    const char* names[] = {"", "rayo", "mesa", "celda"};
+    for (int i = kBeam; i <= kCell; ++i)
+        if (eyesAt[i].lo < 1e8f) std::printf("        %s: ojos de %.0f a %.0f sobre el suelo, pies de %.1f a %.1f\n", names[i], eyesAt[i].lo, eyesAt[i].hi, feetAt[i].lo, feetAt[i].hi);
+    check(where >= kTable, "entra en la nave");
+    if (trip.test == "pausa") {
+        std::snprintf(c, sizeof c, "en %d pausas de 10 s la vista no se mueve (%.1f)", stops, drift);
+        check(stops == 2 && drift < 20, c);
+    }
+    std::snprintf(c, sizeof c, "los ojos, donde los lleva la animación (a %.1f como mucho); %.1f s tumbado sin cuerpo y, pintado, %.0f bajo el suelo", off, lying, sunk);
+    check(off < 8 && sunk < 28 && eyesAt[kTable].lo > 12, c);
+    std::snprintf(c, sizeof c, "la animación dura lo que la escena (%.1f s de pie a medias)", idle);
+    check(idle < 1.5f, c);
+    std::snprintf(c, sizeof c, "el rayo lo sube (%.0f unidades)", beamTop);
+    check(beamTop > 2800, c);
+    if (trip.table) return;
+    check(freeAt > 0, "llega a la celda de Somah y se puede andar" + (freeAt > 0 ? " a los " + std::to_string(int(freeAt)) + " s" : std::string()));
+    std::snprintf(c, sizeof c, "los pies, siempre en el suelo (lo peor: %.1f)", worst);
+    check(std::fabs(worst) < 30, c);
+    if (freeAt < 0) return;
+    // Andar: desde donde ha quedado, en ocho direcciones, con los choques de las gafas
+    float p[3], z, best = 0;
+    v.w->refPos(P, p);
+    for (int k = 0; k < 8; ++k) {
+        float q[3] = {p[0], p[1], p[2]}, vel = 0;
+        for (float s = 0; s < 1; s += dt) v.collision.move(q, std::sin(k * 0.7854f) * 150 * dt, std::cos(k * 0.7854f) * 150 * dt, vel, dt);
+        best = std::max(best, std::hypot(q[0] - p[0], q[1] - p[1]));
+    }
+    std::snprintf(c, sizeof c, "sobre el suelo de la celda, los ojos a %.0f, y con sitio para andar (%.0f, %.0f, %.0f; %.0f en un segundo)", v.units, p[0], p[1], p[2], best);
+    check(v.collision.groundHeight(p[0], p[1], p[2] + 28, p[2] - 28, z) && std::fabs(p[2] - z) < 3 && std::fabs(v.units - kTarget) < 8 && best > 90, c);
+}
+
+}  // namespace
+
 int sondaCommand(int argc, char** argv) {
     if (argc < 3) return 2;
     EsmFile esm;
@@ -174,90 +330,29 @@ int sondaCommand(int argc, char** argv) {
     }
     if (argc > 4 && std::string(argv[3]) == "--camara") return cameraPath(argc, argv, esm, gd);
     std::vector<float> rates;
-    bool trace = false, table = false;
+    std::vector<std::string> tests = {"lisa", "guardar", "postura", "pausa"};
+    Trip trip;
     int only = -1;  // --cabeza 0-2: solo una (a 72 fps tarda casi un minuto cada una)
-    for (int i = 3; i < argc; ++i)
-        if (std::string(argv[i]) == "--traza") trace = true;
-        else if (std::string(argv[i]) == "--mesa") table = true;
-        else if (std::string(argv[i]) == "--cabeza" && i + 1 < argc) only = std::atoi(argv[++i]);
+    for (int i = 3; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--traza") trip.trace = true;
+        else if (a == "--mesa") trip.table = true;
+        else if (a == "--depie") trip.seated = false;
+        else if (a == "--cabeza" && i + 1 < argc) only = std::atoi(argv[++i]);
+        else if (a == "--solo" && i + 1 < argc) tests = {argv[++i]};
         else if (std::atof(argv[i]) >= 5) rates.push_back(float(std::atof(argv[i])));
         else return std::fprintf(stderr, "no entiendo %s\n", argv[i]), 2;
+    }
     if (rates.empty()) rates = {72, 10};
-    auto F = [&](const char* e) { const Record* r = esm.byEditorId(e); return r ? r->formId : 0u; };
-    const uint32_t quest = F("DLC05MZ1"), beacon = F("AlienRadioBeaconREF"), cellMark = F("DLC05PlayerHoldingCellMarker");
-    struct Head { const char* name; const char* steps; };
-    // x y z de la cabeza en la zona de juego (m) y su giro
-    const Head heads[] = {{"en el centro", "cabeza 0 0 0"}, {"descentrada y girada", "cabeza 0.9 -0.7 130"}, {"al otro lado", "cabeza -1.2 0.8 -75"}};
+    // x y z de la cabeza en la zona de juego (m) y su giro: en el centro, descentrada y girada, y al otro lado
+    const char* heads[] = {"cabeza 0 0 0", "cabeza 0.9 -0.7 130", "cabeza -1.2 0.8 -75"};
     for (float fps : rates)
-        for (const Head& head : heads) {
-            if (only >= 0 && &head != &heads[only]) continue;
-            std::printf("a %.0f fps, la cabeza %s\n", fps, head.name);
-            ProbeView v(esm, db, gd);
-            v.trace = trace;
-            if (!v.start()) { check(false, "empieza la partida"); continue; }
-            v.w->setQuestStage(quest, 10);
-            v.vr = std::make_unique<VrPlayer>(esm, db, *v.w, std::string(head.steps) + ";esperar 900");
-            v.vr->scene = [&v] { return v.ready ? &v.scene : nullptr; };
-            v.vr->collision = [&v] { return v.ready ? &v.collision : nullptr; };
-            v.ready = false, v.scene = CellScene();
-            v.call(0x109E, beacon);
-            const float dt = 1 / fps;
-            float worst = 0, worstAt = 0, inScene[3] = {0, 0, 0};
-            bool there = false, holding = false, spoke = false;
-            float freeAt = -1, cineFrom = -1, lying = 0, sunk = 0, eyeLow = 1e9f;
-            std::string was;
-            for (; v.t < 260 && freeAt < 0; v.t += dt) {
-                if (table && cineFrom >= 0 && v.t > cineFrom + 5) break;
-                v.vr->frame(v.t, dt);
-                v.doors.update(v.scene, dt, &v.collision);
-                v.tick(dt);
-                if (!v.ready) continue;
-                float p[3], m[3], z;
-                v.w->refPos(P, p);
-                there = true;
-                if (float eye[3]; v.eyes(eye)) {
-                    if (cineFrom < 0) cineFrom = v.t;
-                    if (float under; v.collision.groundHeight(eye[0], eye[1], eye[2], eye[2] - 2000, under)) eyeLow = std::min(eyeLow, eye[2] - under);
-                    // Los pies del cuerpo de pie, colgado de esos ojos (118 es la altura de la cámara del juego)
-                    if (v.camera.lying) lying += dt;
-                    else sunk = std::max(sunk, v.camera.base[2] - (eye[2] - 118));
-                }
-                if (v.w->refPos(cellMark, m) && std::hypot(m[0] - p[0], m[1] - p[1]) < 200) holding = true;
-                const bool floor = v.collision.groundHeight(p[0], p[1], p[2] + 28, p[2] - 2000, z);
-                const float off = floor ? p[2] - z : -9999;
-                if (std::fabs(off) > std::fabs(worst)) worst = off, worstAt = v.t;
-                char b[160];
-                std::snprintf(b, sizeof b, "pies %.0f sobre el suelo%s", off, v.collision.roomToWalk(p) ? "" : ", encajado");
-                if (trace && b != was) {
-                    was = b;
-                    std::printf("  [%6.2f] (%.1f, %.1f, %.1f) %s\n", v.t, p[0], p[1], p[2], b);
-                }
-                if (!holding) std::memcpy(inScene, p, sizeof(p));
-                if (holding && v.heard && v.w->controlsEnabled()) freeAt = v.t;
+        for (int h = 0; h < 3; ++h)
+            for (const std::string& test : tests) {
+                if (only >= 0 && only != h) continue;
+                trip.fps = fps, trip.head = heads[h], trip.test = test;
+                travel(esm, db, gd, trip);
             }
-            check(there, "entra en la nave");
-            char c[160];
-            std::snprintf(c, sizeof c, "en la mesa no se pinta el cuerpo hundido (ojos a %.0f del suelo, %.1f s tumbado sin cuerpo; pintado, %.0f bajo el suelo)", eyeLow, lying, sunk);
-            check(cineFrom >= 0 && sunk < 28, c);
-            if (table) continue;
-            check(holding, "llega a la celda de Somah");
-            check(freeAt > 0, "y se puede andar" + (freeAt > 0 ? " a los " + std::to_string(int(freeAt)) + " s" : std::string()));
-            char b[120];
-            std::snprintf(b, sizeof b, "siempre sobre el suelo (lo peor: %.1f, a los %.1f s)", worst, worstAt);
-            check(std::fabs(worst) < 30, b);
-            if (freeAt < 0) continue;
-            // Andar: desde donde ha quedado, en ocho direcciones, con los choques de las gafas
-            float p[3], z;
-            v.w->refPos(P, p);
-            float best = 0;
-            for (int k = 0; k < 8; ++k) {
-                float q[3] = {p[0], p[1], p[2]}, vel = 0;
-                for (float s = 0; s < 1; s += dt) v.collision.move(q, std::sin(k * 0.7854f) * 150 * dt, std::cos(k * 0.7854f) * 150 * dt, vel, dt);
-                best = std::max(best, std::hypot(q[0] - p[0], q[1] - p[1]));
-            }
-            std::snprintf(b, sizeof b, "sobre el suelo de la celda y con sitio para andar (%.0f, %.0f, %.0f; %.0f en un segundo)", p[0], p[1], p[2], best);
-            check(v.collision.groundHeight(p[0], p[1], p[2] + 28, p[2] - 28, z) && std::fabs(p[2] - z) < 3 && best > 90, b);
-        }
     std::printf("%d mal\n", failures);
     return failures ? 1 : 0;
 }

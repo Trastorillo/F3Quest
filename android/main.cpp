@@ -4526,6 +4526,7 @@ void connectGame(App& app) {
         LOGI("partida: cámara %s (%.1f s)", idle.c_str(), d);
         return d;
     };
+    app.game.onAnimSince = [&app](uint32_t ref, float s) { app.idles.since(ref, s); };
     app.game.onRoomToWalk = [&app](const float pos[3]) {
         return app.exterior.active() || !app.ready || !app.loaded || app.loaded->collision.roomToWalk(pos);
     };
@@ -5197,6 +5198,11 @@ void renderFrame(App& app) {
         app.gameInput.sneaking = app.clicks.crouched;
         app.gameInput.lookYaw = -(app.playerYaw + headYaw);
         if (f3::Image im; app.savePicture.poll(im)) app.game.setPicture(im);
+        if (f3::GameWorld* w = app.game.world()) {
+            const bool led = app.cine.on && !app.cine.moved;
+            w->setPlayerCamera(led ? app.cine.camera.base : nullptr, app.cine.camera.yaw);
+            if (w->frozen()) app.idles.hold(app.animTime - animBefore);  // en pausa, la escena de la sonda no sigue sin el mundo
+        }
         app.game.update(app.animTime - animBefore, cellReady, body, -app.playerYaw, head, app.gameInput);
         if (f3::GameWorld* w = app.game.world(); w && app.exterior.active()) {
             for (auto [x, y] : app.exterior.takeShown()) {

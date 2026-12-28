@@ -215,6 +215,15 @@ float IdlePlayer::play(uint32_t ref, const std::string& idle, double now, int an
     return c.loops < 0 ? c.anim->duration : c.length();
 }
 
+void IdlePlayer::since(uint32_t ref, float seconds) {
+    if (const auto it = playing_.find(ref); it != playing_.end()) it->second.start -= seconds, it->second.from = Clip();
+}
+
+void IdlePlayer::hold(float dt) {
+    for (auto& [ref, p] : playing_) p.start += dt, p.fromStart += dt;
+    for (auto& [ref, b] : base_) b.start += dt;
+}
+
 float IdlePlayer::length(uint32_t ref) const {
     const auto it = playing_.find(ref);
     return it == playing_.end() ? 0 : it->second.clip.length();

@@ -177,7 +177,7 @@ Paquetes:
 | `IsGoreDisabled` = 0 | Fuego | Bien |
 | `GetAnimAction`, `SetActorAlpha`, `TriggerHitShader`, `SetWeaponHealthPerc`, `AddItemToLeveledList`, `RemapWaterType` | Solo DLC | Efectos y detalles; ningún recorrido se para por ellas |
 | `SetScale` en personajes | Zeta, un encuentro al azar | Una criatura no crece |
-| `AddScriptPackage` al jugador | Abducción, paseo espacial y vagoneta de Zeta | La vista va con la cámara de la animación (`f3info sonda`); por ver en las gafas |
+| `AddScriptPackage` al jugador | Abducción, paseo espacial y vagoneta de Zeta | La vista va con la cámara de la animación (`f3info sonda`, sentado y de pie), sigue al cargar y se para en la pausa; por ver en las gafas |
 
 ## Lo que dice el decomp de tres dudas (25-12-2026)
 

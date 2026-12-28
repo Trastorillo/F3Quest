@@ -514,6 +514,9 @@ void GameWorld::enterCell(uint32_t cell) {
         const int type = seatSpot(p.sittingOn, p.sitPlace, seat) ? seat.type : 0;
         view_.sit(QuestRuntime::kPlayerRef, SitPhase::kSeated, seatClips(QuestRuntime::kPlayerRef, baseOf(p.sittingOn), type));
     }
+    if (restoring_ && !playerAnim_.idle.empty()) {  // guardada con el jugador en la mesa de la sonda, en el rayo...
+        if (view_.playAnim(QuestRuntime::kPlayerRef, playerAnim_.idle) > 0) view_.animSince(QuestRuntime::kPlayerRef, playerAnim_.at);
+    }
     bool restored = restoring_;
     restoring_ = false;
     (void)restored;
@@ -602,6 +605,11 @@ void GameWorld::exteriorCellShown(int x, int y) {
     for (uint32_t id : hereRefs_)  // y las que no son de aquí pero han venido
         if (RefState* s = ref(id); s && s->placed && cellCoord(s->pos[0]) == x && cellCoord(s->pos[1]) == y) ids.push_back(id);
     syncView(ids);
+}
+
+void GameWorld::setPlayerCamera(const float* base, float yaw) {
+    playerAnim_.based = base != nullptr;
+    if (base) std::memcpy(playerAnim_.base, base, sizeof(playerAnim_.base)), playerAnim_.yaw = yaw;
 }
 
 void GameWorld::setPlayerPos(const float pos[3], float yaw) {
@@ -723,6 +731,7 @@ void GameWorld::tick(float dt) {
         if (pipBoyOpen_ && voiceRef_) runTalks(dt, voiceRef_);  // la holocinta sigue con el Pip-Boy abierto
         return;
     }
+    if (!playerAnim_.idle.empty() && cellReady_ && !restoring_ && (playerAnim_.at += dt) >= playerAnim_.length) playerAnim_ = {};
     runActivations(dt);
     if (player().cell != enteredCell_ && cellReady_) {
         // De una celda a otra por una puerta o un guion; en el exterior, andar de una a otra no cuenta

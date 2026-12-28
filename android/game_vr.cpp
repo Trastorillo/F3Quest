@@ -311,6 +311,7 @@ struct GameVr::Impl : public f3::GameView {
         return owner->onPlayGroup ? owner->onPlayGroup(ref, group, since) : -1;
     }
     float playAnim(uint32_t ref, const std::string& a) override { return owner->onPlayAnim ? owner->onPlayAnim(ref, a) : -1; }
+    void animSince(uint32_t ref, float s) override { if (owner->onAnimSince) owner->onAnimSince(ref, s); }
     float sit(uint32_t ref, f3::SitPhase phase, const f3::SeatClips& clips) override {
         return owner->onSit ? owner->onSit(ref, phase, clips) : 0;
     }

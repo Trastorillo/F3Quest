@@ -194,7 +194,12 @@ float GameWorld::gesture(uint32_t id, const std::string& idle, bool keep) {
     const RefState* s = ref(id);
     if (!s || id == QuestRuntime::kPlayerRef || !seatBusy(*s)) {
         if (s && s->sittingOn && !idle.empty()) gestureAt_[id] = time_;
-        return view_.playAnim(id, idle);
+        const float d = view_.playAnim(id, idle);
+        if (id == QuestRuntime::kPlayerRef) {
+            playerAnim_ = {};
+            if (!idle.empty() && d > 0) playerAnim_.idle = idle, playerAnim_.length = d;
+        }
+        return d;
     }
     if (idle.empty()) lateIdle_.erase(id);
     else if (keep) lateIdle_[id] = idle;

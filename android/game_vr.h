@@ -61,6 +61,7 @@ public:
     std::function<float(uint32_t ref, int group, float since)> onPlayGroup;
     // Animación suelta de un personaje, o del jugador (0x14: la cámara de CG00); vacía, la quita. Lo que dura, o < 0
     std::function<float(uint32_t ref, const std::string& idle)> onPlayAnim;
+    std::function<void(uint32_t ref, float seconds)> onAnimSince;  // la que acaba de ponerse iba ya por ahí
     std::function<float(uint32_t ref, f3::SitPhase phase, const f3::SeatClips& clips)> onSit;  // cuánto dura
     std::function<bool(const float pos[3])> onRoomToWalk;
     std::function<bool(uint32_t base, std::vector<f3::FurnitureMarker>& out)> onFurnitureMarks;

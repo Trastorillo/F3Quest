@@ -35,6 +35,8 @@ public:
     // vuelta, o < 0 si no se puede.
     float play(uint32_t ref, const std::string& idle, double now, int anchor = -1, const std::string& match = "");
     bool playing(uint32_t ref) const { return playing_.count(ref) != 0; }
+    void since(uint32_t ref, float seconds);  // la que acaba de empezar iba ya por ahí
+    void hold(float dt);  // el mundo ha estado parado dt: todas siguen donde estaban
     float length(uint32_t ref) const;  // lo que dura la que está haciendo; < 0 si no se acaba, 0 si no hace ninguna
     bool active(uint32_t ref) const { return playing_.count(ref) != 0 || base_.count(ref) != 0; }
     // Postura de fondo (sentado): lo que hace cuando no hay otra cosa. Vacía: la de siempre.

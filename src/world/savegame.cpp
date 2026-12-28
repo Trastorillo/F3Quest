@@ -818,6 +818,9 @@ std::vector<uint8_t> GameWorld::saveGame() {
     });
     add(fourcc("LSCR"), [&](SaveWriter& w) { io(w, placeScreensOnly_); });  // igual
     add(fourcc("SEAT"), [&](SaveWriter& w) { persistSeats(w); });
+    if (!playerAnim_.idle.empty()) add(fourcc("PCAM"), [&](SaveWriter& w) {
+        io(w, playerAnim_.idle, playerAnim_.at, playerAnim_.length, playerAnim_.based, playerAnim_.base, playerAnim_.yaw);
+    });
     add(fourcc("RADI"), [&](SaveWriter& w) { io(w, x_.onAir); });
     add(fourcc("PAUS"), [&](SaveWriter& w) { persistPaused(w); });
     add(fourcc("ORIG"), [&](SaveWriter& w) { io(w, origamiFound_); });
@@ -926,6 +929,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     wandererWait_ = 0;
     paused_.clear();
     lateIdle_.clear();
+    playerAnim_ = {};
+    view_.playAnim(QuestRuntime::kPlayerRef, "");  // la de la partida de antes
     settled_.clear();
     noWay_.clear();
     seatPlayer_ = false;
@@ -974,6 +979,10 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         else if (s.tag == fourcc("ANIM")) io(r, animGroups_);
         else if (s.tag == fourcc("LSCR")) io(r, placeScreensOnly_);
         else if (s.tag == fourcc("SEAT")) persistSeats(r);
+        else if (s.tag == fourcc("PCAM")) {
+            io(r, playerAnim_.idle, playerAnim_.at, playerAnim_.length, playerAnim_.based, playerAnim_.base, playerAnim_.yaw);
+            if (!r.ok()) playerAnim_ = {};
+        }
         else if (s.tag == fourcc("PAUS")) persistPaused(r);
         else if (s.tag == fourcc("ORIG")) io(r, origamiFound_);
         else if (s.tag == fourcc("KITS")) io(r, kitsGiven_);
@@ -1037,6 +1046,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         const RefState* f = ref(s->sittingOn);
         s->sitPlace = f && size_t(place) < spotsOf(f->base).size() ? place : 0;
     }
+    if (playerAnim_.based) std::memcpy(player().pos, playerAnim_.base, sizeof(playerAnim_.base)), player().rot[2] = playerAnim_.yaw;
     seatPlayer_ = player().sittingOn != 0;
     if (seatPlayer_) showSeated(player());
     else view_.sit(QuestRuntime::kPlayerRef, SitPhase::kNone, {});  // que no siga sentado de la partida de antes

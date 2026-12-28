@@ -96,6 +96,8 @@ public:
     // IDLE, de un paquete, un guion (PlayIdle) o una frase. Vacía: la quita.
     // Devuelve cuánto dura, o < 0 si no se sabe.
     virtual float playAnim(uint32_t ref, const std::string& anim) { (void)ref; (void)anim; return -1; }
+    // La que acaba de poner playAnim iba ya por ese segundo (partida guardada a mitad)
+    virtual void animSince(uint32_t ref, float seconds) { (void)ref; (void)seconds; }
     // Un personaje se sienta, ya está sentado, se levanta o deja el asiento (y el jugador, 0x14, sin animaciones). Su
     // sitio llega aparte (moveRef). Devuelve cuánto dura la animación; 0 si no hay.
     virtual float sit(uint32_t ref, SitPhase phase, const SeatClips& clips) { (void)ref; (void)phase; (void)clips; return 0; }
@@ -231,6 +233,11 @@ public:
     void pressButton(int index);
     // El juego dice dónde está de verdad el jugador (se mueve con el mando)
     void setPlayerPos(const float pos[3], float yaw);
+    // La vista del jugador la lleva una animación suya que empezó en base (PlayerCamera); nullptr: no. Lo que se guarda es base:
+    // la cámara vuelve a contar desde ahí, no desde donde estuviera la cabeza
+    void setPlayerCamera(const float* base, float yaw);
+    // El mundo está parado: menús, avisos y el Pip-Boy (eligiendo respuesta, los demás siguen gesticulando)
+    bool frozen() const { return hookMenu_ || (menuOpen() && menu_.kind != MessageBox::kDialogue); }
     // Hacia dónde mira: en las gafas, el giro del cuerpo (stick) más el de la cabeza. Lo usa GetHeadingAngle (la foto
     // del cumpleaños pide mirar a Jonas). Quien no lo dé, mira hacia donde está girado el cuerpo.
     void setPlayerLook(float yaw) { playerLook_ = yaw, playerLookSet_ = true; }
@@ -702,6 +709,13 @@ private:
     std::map<uint32_t, std::vector<SeatSpot>> spots_;  // por base
     std::map<uint32_t, std::string> lateIdle_;  // gesto de paquete para cuando acabe de sentarse o levantarse
     std::map<uint32_t, double> enterUntil_;  // en una marca de hacer algo de pie: hasta cuándo dura su primer gesto
+    // La animación del jugador en marcha, para seguirla al cargar
+    struct PlayerAnim {
+        std::string idle;
+        float at = 0, length = 0;  // por dónde va y lo que dura
+        float base[3] = {0, 0, 0}, yaw = 0;
+        bool based = false;        // base vale: la lleva la cámara
+    } playerAnim_;
     std::map<uint32_t, double> gestureAt_;  // sentado: cuándo empezó su último gesto
     std::map<uint32_t, double> settled_;  // ya estaban en la celda al entrar el jugador (y cuándo): aparecen en su asiento
     std::map<std::pair<uint32_t, uint32_t>, double> noWay_;  // (quién, mueble) al que no hay camino, hasta cuándo
