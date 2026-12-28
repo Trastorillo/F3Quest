@@ -51,8 +51,8 @@ private:
 
 // Color de la silueta antes de la luz (lineal). ESTIMADO: entre la tierra seca del Yermo y el hormigón sucio
 constexpr float kBankColor[3] = {0.215f, 0.183f, 0.14f};
-// El reflejo solo se ve cerca de la orilla: entero hasta kShoreNear de ella, y nada desde kShoreFar (14 y 50 m)
-constexpr float kShoreNear = 1000, kShoreFar = 3500;
+// El reflejo solo se ve cerca de la orilla: entero hasta kShoreNear de ella, y nada desde kShoreFar (3,5 y 24 m)
+constexpr float kShoreNear = 250, kShoreFar = 1700;
 // Luz con la que se ve: la del ambiente y una parte de la del sol
 void bankLight(const SkyState& s, float out[3]);
 
