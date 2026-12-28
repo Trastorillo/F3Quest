@@ -533,6 +533,7 @@ public:
     bool preferVisitor(const Combatant& a);
     // Una torreta de agresividad 0 no es pacífica: vigila lo que tiene cerca (RobCo, el Capitolio, las de 768 y 384)
     static bool guards(const Combatant& a) { return a.immobile && a.aggression == 0 && a.aggroRadius > 0; }
+    bool wouldAttack(const Combatant& a, uint32_t other) const;  // por el trato y su agresividad, sin mirar la distancia
     bool hostileTo(const Combatant& a, uint32_t other) const;  // lo atacaría por sí mismo (o por rencor)
     int reaction(const Combatant& a, uint32_t other) const;    // 0 neutral, 1 enemigo, 2 aliado, 3 amigo
     bool canSee(const Combatant& a, const float eye[3]) const;

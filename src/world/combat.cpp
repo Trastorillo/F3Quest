@@ -972,20 +972,24 @@ int CombatWorld::reaction(const Combatant& a, uint32_t other) const {
     return friendly ? best : 0;
 }
 
-bool CombatWorld::hostileTo(const Combatant& a, uint32_t other) const {
-    if (a.grudges.count(other)) return true;
-    int r = reaction(a, other);
+bool CombatWorld::wouldAttack(const Combatant& a, uint32_t other) const {
+    const int r = reaction(a, other);
     if (r >= 2) return false;
+    // Quien está de parte del jugador no va a por sus compañeros porque no los conozca (las torretas pasadas a su bando)
+    if (r == 0 && other != kHookPlayerRef && query && query->isTeammate(other) && reaction(a, kHookPlayerRef) >= 2) return false;
     switch (a.aggression) {
-        case 0: {
-            if (!guards(a) || (query && query->isUnconscious(a.ref))) return false;  // apagada
-            const auto near = [&](const Target& t) { return t.valid && std::hypot(t.pos[0] - a.pos[0], t.pos[1] - a.pos[1], t.pos[2] - a.pos[2]) <= a.aggroRadius; };
-            return near(targetOf(other)) || (other == kHookPlayerRef && near(targetOf(kVisitor)));
-        }
+        case 0: return guards(a) && !(query && query->isUnconscious(a.ref));  // las torretas encendidas
         case 1: return r == 1 || (a.creature && other == kHookPlayerRef);  // las criaturas agresivas van a por el jugador
-        case 2: return true;
         default: return true;
     }
+}
+
+bool CombatWorld::hostileTo(const Combatant& a, uint32_t other) const {
+    if (a.grudges.count(other)) return true;
+    if (!wouldAttack(a, other)) return false;
+    if (a.aggression > 0) return true;
+    const auto near = [&](const Target& t) { return t.valid && std::hypot(t.pos[0] - a.pos[0], t.pos[1] - a.pos[1], t.pos[2] - a.pos[2]) <= a.aggroRadius; };
+    return near(targetOf(other)) || (other == kHookPlayerRef && near(targetOf(kVisitor)));
 }
 
 CombatWorld::Target CombatWorld::targetOf(uint32_t ref) const {

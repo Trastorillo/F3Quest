@@ -4,6 +4,7 @@
 //     qué es el jugador para ella (0 neutral, 1 enemigo, 2-3 de los suyos), si lo detecta, cuánto dispara y cuánto le quita.
 //     --enciende  si no dispara, la enciende como el jugador: con el terminal que lleva hasta ella ("Activate Turret System"),
 //                 o en RobCo con el ordenador central de la misión de Moira, y vuelve a mirar
+//     --amigas    si es de las del jugador (o pasándola a su facción, como los terminales de The Forge), a qué compañeros atacaría
 //     --fuerza    además, como las pruebas de combate: StartCombat (una inconsciente no pelea ni así)
 #include "coop_player.h"
 
@@ -190,12 +191,14 @@ bool powerOn(Player& p, const EsmFile& esm, const Record& room, uint32_t id) {
 int torretasCommand(int argc, char** argv) {
     if (argc < 3) return 2;
     std::string filter;
-    bool on = false, force = false;
+    bool on = false, force = false, friends = false;
+    int betrayed = 0, checked = 0;
     float seconds = 12, wanted = 500;
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--enciende") on = true;
         else if (a == "--fuerza") force = true;
+        else if (a == "--amigas") friends = true;
         else if (a == "--segundos" && i + 1 < argc) seconds = float(std::atof(argv[++i]));
         else if (a == "--lejos" && i + 1 < argc) wanted = float(std::atof(argv[++i]));
         else if (a[0] == '-') return 2;
@@ -247,6 +250,35 @@ int torretasCommand(int argc, char** argv) {
             for (int i = 0; i < 6; ++i) p.tick(0.05f), r.sync(), w.tick(0.05f), r.pose();
             const Combatant* c = w.combatant(id);
             if (!c || c->off) { std::printf("  %08X no está puesta (desactivada)\n", id); continue; }
+            if (friends) {
+                const Record* ours = esm.byEditorId("PlayerFaction");
+                for (int turn = 0; turn < 2 && ours; ++turn) {
+                    if (turn) {
+                        ScriptCall k;
+                        k.op = 0x117F, k.target = id, k.explicitTarget = true, k.args.resize(2);
+                        k.args[0].kind = ScriptArg::kForm, k.args[0].form = ours->formId, k.args[1].num = 1;
+                        if (w.reaction(*c, P) >= 2) break;
+                        p.w->call(k);
+                    }
+                    const int r = w.reaction(*c, P);
+                    if (r < 2) { if (turn) std::printf("  %08X %s: con PlayerFaction, trato %d\n", id, c->edid.c_str(), r); continue; }
+                    std::printf("  %08X %s%s: trato %d con el jugador, %s\n", id, c->edid.c_str(), turn ? " (pasada a su bando)" : "", r, w.hostileTo(*c, P) ? "LO ATACA" : "no lo ataca");
+                    betrayed += w.hostileTo(*c, P);
+                    for (const char* e : {"DogmeatREF", "CloverREF", "StarPaladinCrossREF", "RL3REF", "JerichoREF", "CharonREF", "ButchREF", "MQ08FawkesRef"}) {
+                        const Record* m = esm.byEditorId(e);
+                        if (!m) continue;
+                        ScriptCall k;
+                        k.op = 0x11C5, k.target = m->formId, k.explicitTarget = true, k.args.resize(1);
+                        k.args[0].num = 1;
+                        p.w->call(k);
+                        ++checked;
+                        if (!w.wouldAttack(*c, m->formId)) continue;
+                        ++betrayed;
+                        std::printf("      ATACARÍA a %s, trato %d%s\n", e, w.reaction(*c, m->formId), p.w->isTeammate(m->formId) ? "" : " (no es compañero)");
+                    }
+                }
+                continue;
+            }
             WeaponStats gun = c->weapon;
             PlayerCombatInput in;
             float far = 0;
@@ -267,5 +299,6 @@ int torretasCommand(int argc, char** argv) {
             }
         }
     }
-    return 0;
+    if (friends) std::printf("%d tratos mirados, %d mal\n", checked, betrayed);
+    return betrayed ? 1 : 0;
 }
