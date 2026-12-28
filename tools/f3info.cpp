@@ -1645,12 +1645,14 @@ int alcanceCommand(int argc, char** argv);
 int premioCommand(int argc, char** argv);  // tools/f3premio.cpp
 int trampasCommand(int argc, char** argv);  // tools/f3alcance.cpp
 int eyesCheck();  // tools/f3ojos.cpp
+int esqueletosCommand(int argc, char** argv);  // tools/f3esqueletos.cpp
 int redCommand(int argc, char** argv);  // tools/f3red.cpp
 int misionesCommand(int argc, char** argv);  // tools/f3misiones.cpp
 int recorridosCommand(int argc, char** argv);  // tools/f3recorridos.cpp
 int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "ventajas") { const int r = ventajasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ojos") return eyesCheck();
+    if (cmd == "esqueletos") { const int r = esqueletosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "trampas") { const int r = trampasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "premio") { const int r = premioCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "alcance") { const int r = alcanceCommand(argc, argv); return r == 2 ? usage() : r; }
