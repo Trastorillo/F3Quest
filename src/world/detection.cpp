@@ -230,6 +230,62 @@ bool CombatWorld::playerSenses(const Combatant& a) const {
     return clearLine(input_.eye, e);
 }
 
+bool CombatWorld::redToPlayer(const Combatant& a) const {
+    const auto f = fighting_.find(a.ref);
+    // En rojo también el neutral con radio de agresión, aunque esté lejos de él: así lo hace el juego
+    return hostileTo(a, kHookPlayerRef) || wary(a, kHookPlayerRef) || (f != fighting_.end() && f->second == kHookPlayerRef);
+}
+
+// El enemigo vivo y a la vista más cerca de esa línea, con slack radianes de holgura alrededor del cuerpo
+uint32_t CombatWorld::underRay(const float from[3], const float dir[3], float slack) const {
+    constexpr float kFar = 6000;  // unos 85 metros
+    std::vector<std::pair<float, const Combatant*>> near;
+    for (const Combatant& a : actors_) {
+        if (a.off || a.ashed || a.state == Combatant::kDead || a.health <= 0) continue;
+        float to[3] = {a.pos[0] - from[0], a.pos[1] - from[1], 0};
+        const float flat = std::hypot(to[0], to[1]);
+        if (flat > kFar) continue;
+        // El punto de su altura por el que pasa la línea
+        const float run = std::max(std::hypot(dir[0], dir[1]), 0.05f);
+        to[2] = std::clamp(from[2] + dir[2] / run * flat, a.pos[2], a.pos[2] + a.height) - from[2];
+        const float l = std::max(std::sqrt(flat * flat + to[2] * to[2]), 1.0f);
+        const float off = std::acos(std::clamp((to[0] * dir[0] + to[1] * dir[1] + to[2] * dir[2]) / l, -1.0f, 1.0f)) - std::atan2(a.radius, l);
+        if (off < slack && redToPlayer(a)) near.push_back({std::max(off, 0.0f) + l * 1e-6f, &a});
+    }
+    std::sort(near.begin(), near.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+    for (size_t i = 0; i < near.size() && i < 3; ++i) {
+        float e[3];
+        eyeOf(*near[i].second, e);
+        if (clearLine(from, e)) return near[i].second->ref;
+    }
+    return 0;
+}
+
+bool CombatWorld::watchedFoe(float dt, const float eye[3], const float look[3], Watched& out) {
+    watchLeft_ -= dt, watchWait_ -= dt;
+    if (watchWait_ <= 0) {
+        watchWait_ = 0.1f;
+        constexpr float kDegree = 3.14159265f / 180;
+        const bool gun = haveInput_ && input_.weaponPose && input_.fight && playerWeapon_.formId && !playerWeapon_.melee() &&
+                         !playerWeapon_.thrown() && !playerWeapon_.mine();
+        uint32_t ref = gun ? underRay(input_.muzzle, input_.aim, 1 * kDegree) : 0;
+        if (!ref) {
+            // Con uno recién apuntado o herido, mirar a otro no lo cambia
+            const uint32_t seen = underRay(eye, look, 3 * kDegree);
+            if (seen == watched_ || watchLeft_ <= 0) ref = seen;
+        }
+        if (ref) watched_ = ref, watchLeft_ = kWatchHold;
+    }
+    const Combatant* c = watchLeft_ > 0 && watched_ ? combatant(watched_) : nullptr;
+    if (!c || c->off || c->ashed || c->state == Combatant::kDead || c->health <= 0) {
+        watched_ = 0;
+        return false;
+    }
+    out.ref = c->ref, out.name = c->name;
+    out.health = std::clamp(c->health / std::max(1.0f, c->maxHealth), 0.0f, 1.0f);
+    return true;
+}
+
 std::vector<CombatWorld::Sensed> CombatWorld::sensed() const {
     std::vector<Sensed> out;
     for (const Combatant& a : actors_) {
@@ -238,9 +294,7 @@ std::vector<CombatWorld::Sensed> CombatWorld::sensed() const {
         s.ref = a.ref;
         std::memcpy(s.pos, a.pos, sizeof(s.pos));
         s.dist = std::hypot(a.pos[0] - input_.feet[0], a.pos[1] - input_.feet[1]);
-        const auto f = fighting_.find(a.ref);
-        // En rojo también el neutral con radio de agresión, aunque esté lejos de él: así lo hace el juego
-        s.hostile = hostileTo(a, kHookPlayerRef) || wary(a, kHookPlayerRef) || (f != fighting_.end() && f->second == kHookPlayerRef);
+        s.hostile = redToPlayer(a);
         out.push_back(s);
     }
     std::sort(out.begin(), out.end(), [](const Sensed& x, const Sensed& y) { return x.dist < y.dist; });

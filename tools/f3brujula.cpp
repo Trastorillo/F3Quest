@@ -311,6 +311,48 @@ int brujulaCommand(int argc, char** argv) {
                     if (look(d, k ? 10 : 1)) limit[k] = d;
             std::printf("     se le nota hasta %.0f con Percepción 1 y %.0f con 10\n", limit[0], limit[1]);
             check("con más Percepción se le nota desde más lejos", limit[1] > limit[0]);
+            // --- Su salud, al apuntarle o mirarlo, y la del jugador
+            {
+                look(300, 5);
+                float eye[3] = {at[0] + 300, at[1], at[2] + 100}, to[3] = {-1, 0, 0}, away[3] = {1, 0, 0};
+                Compass bar;
+                auto run = [&](const float dir[3], float seconds) {
+                    const CompassInfo* c = nullptr;
+                    for (float t = 0; t < seconds; t += 0.05f) c = &bar.update(0.05f, world, cs.get(), &combat, eye, dir);
+                    return *c;
+                };
+                check("mirando a otro lado no hay barra de enemigo", !run(away, 0.5f).foe);
+                CompassInfo c1 = run(to, 0.5f);
+                check("mirándolo, sí, llena", c1.foe && c1.foeHealth > 0.99f && c1.foeName == combat.combatant(id)->name);
+                check("se queda un rato y se va", run(away, 2).foe && !run(away, 2).foe);
+                combat.setHealth(id, combat.combatant(id)->maxHealth * 0.4f);
+                c1 = run(to, 0.5f);
+                check("herido, a medias", c1.foe && std::fabs(c1.foeHealth - 0.4f) < 0.05f);
+                combat.damagePlayer(combat.playerHealth() * 0.5f, 0, 0);
+                c1 = run(to, 0.2f);
+                std::printf("     jugador %.2f, enemigo %.2f (%s)\n", c1.health, c1.foeHealth, combat.combatant(id)->edid.c_str());
+                check("la salud del jugador baja", c1.health > 0.3f && c1.health < 0.7f);
+                view.setFoeName(c1.foeName);
+                view.build(c1, eye, -kPi / 2, q);
+                alone("salud");
+                inView("salud_en_la_vista");
+                auto bars = [&](float mine, float his) {
+                    CompassInfo c;
+                    c.shown = c.foe = true, c.health = mine, c.foeHealth = his;
+                    view.build(c, zero, 0, q);
+                    const size_t n = q.size();
+                    c.health = -1, c.foe = false;
+                    view.build(c, zero, 0, q);
+                    return n - q.size();
+                };
+                // Letras HP, 36 rayitas; dibujo, nombre y 41 rayitas
+                check("llenas y vacías", bars(1, 1) == 1 + 36 + 2 + 41 && bars(0, 0) == 3 && bars(0.001f, 0.001f) == 5);
+                CompassInfo c;
+                c.shown = c.foe = true, c.health = 1, c.foeHealth = 1;
+                view.setFoeName("Enclave Hellfire Trooper Commander of the Wasteland");
+                view.build(c, zero, 0, q);
+                inView("salud_nombre_largo");
+            }
             combat.kill(id, P);
             combat.tick(0.1f);
             const auto all = combat.sensed();

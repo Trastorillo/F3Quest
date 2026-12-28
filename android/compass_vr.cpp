@@ -113,15 +113,24 @@ bool CompassVr::init(const f3::GameData& data) {
     return true;
 }
 
-void CompassVr::update(float dt, f3::GameWorld* world, f3::CharacterSystem* cs, const f3::CombatWorld* combat, const f3::GameData* data,
-                       bool clear, const float head[16], const float me[3], float yaw) {
+void CompassVr::update(float dt, f3::GameWorld* world, f3::CharacterSystem* cs, f3::CombatWorld* combat, const f3::GameData* data,
+                       bool clear, const float head[16], const float me[3], float yaw, const float look[3]) {
     count_ = 0;
     if (off || !f3::kCompass.enabled || !clear || !world || !data) {
         compass_.refresh();  // al volver, lo de ese momento
         return;
     }
-    const f3::CompassInfo& info = compass_.update(dt, *world, cs, combat);
+    const f3::CompassInfo& info = compass_.update(dt, *world, cs, combat, me, look);
     if (!info.shown || (!view_ && (tried_ || !init(*data)))) return;
+    foe_ = info.foe;
+    if (info.foe && view_->setFoeName(info.foeName)) {
+        const f3::Image& a = view_->atlas();
+        const int row = view_->foeRow();
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, tex_);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, row, a.width, a.height - row, GL_RGBA, GL_UNSIGNED_BYTE, &a.rgba[size_t(row) * size_t(a.width) * 4]);
+    }
     view_->build(info, me, yaw, quads_);
     float main[3], alt[3];
     for (int i = 0; i < 3; ++i) main[i] = linear(color[i]), alt[i] = linear(f3::CompassView::kAlt[i]);
@@ -151,6 +160,16 @@ f3::TextPanel CompassVr::panel() const {
     p.x = std::tan(s.right * rad), p.y = std::tan(s.up * rad);
     p.halfW = std::tan(s.width / 2 * rad), p.halfH = p.halfW * f3::CompassView::kH / f3::CompassView::kW;
     p.dist = s.distance;
+    return p;
+}
+
+f3::TextPanel CompassVr::foePanel() const {
+    f3::TextPanel p = panel();
+    float b[4];
+    f3::CompassView::foeBox(b);
+    const float unit = 2 * p.halfW / f3::CompassView::kW;
+    p.x += (b[0] + b[2] / 2 - f3::CompassView::kW / 2.0f) * unit, p.y -= (b[1] + b[3] / 2 - f3::CompassView::kH / 2.0f) * unit;
+    p.halfW = b[2] / 2 * unit, p.halfH = b[3] / 2 * unit;
     return p;
 }
 

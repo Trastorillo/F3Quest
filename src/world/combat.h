@@ -370,6 +370,10 @@ public:
     // A quién nota el jugador (la brújula), del más cercano al más lejano. Se repasa a uno por fotograma
     struct Sensed { uint32_t ref = 0; float pos[3] = {0, 0, 0}; float dist = 0; bool hostile = false; };
     std::vector<Sensed> sensed() const;
+    // De qué enemigo enseñar la salud (world/compass.h): al que apunta el arma; si no, al que se mira; y un rato más, el
+    // último al que se ha apuntado o herido. look: hacia dónde mira la cabeza (unitario). false: a ninguno
+    struct Watched { uint32_t ref = 0; std::string name; float health = 0; };  // health: 0 a 1
+    bool watchedFoe(float dt, const float eye[3], const float look[3], Watched& out);
 
     // --- Para pintar
     // Pose del esqueleto (espacio del actor) de una colocación que lleva el combate. false: la de siempre.
@@ -963,6 +967,11 @@ private:
     std::set<uint32_t> sensed_;
     size_t senseNext_ = 0;
     bool playerSenses(const Combatant& a) const;
+    bool redToPlayer(const Combatant& a) const;  // le es hostil: en la brújula sale en rojo
+    uint32_t underRay(const float from[3], const float dir[3], float slack) const;
+    uint32_t watched_ = 0;
+    float watchLeft_ = 0, watchWait_ = 0;
+    static constexpr float kWatchHold = 3;       // segundos que se queda al dejar de apuntarle o tras herirlo
     // Para los guiones (GetFriendHit, GetAttacked, GetLastPlayerAction, IsFacingUp/IsLeftUp)
     std::map<uint32_t, int> friendHits_;
     std::set<uint32_t> attacked_;
