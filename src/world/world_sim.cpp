@@ -1019,6 +1019,9 @@ void GameWorld::passTime(double hours, bool sleeping) {
         if (menu_.kind != MessageBox::kNotification && !menu_.buttons.empty()) break;  // un guion interrumpe
     }
     hooks_.actors->timePassed(hours, sleeping);
+    // El menú de dormir también es MenuMode: ahí miran los guiones IsPCSleeping (Deep Sleep). Al despertar, para que lo que
+    // den no se gaste durmiendo
+    if (sleeping) rt_.runMenuMode();
     sleeping_ = false;
     if (!inCharGen_) {
         const std::vector<uint32_t> list = actors_;
