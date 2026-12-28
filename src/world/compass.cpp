@@ -5,11 +5,11 @@
 #include <cstring>
 
 #include "data/bsa.h"
+#include "data/charset.h"
 #include "world/cell.h"
 #include "world/character.h"
 #include "world/combat.h"
 #include "world/game_world.h"
-#include "world/menu_tiles.h"
 
 namespace f3 {
 namespace {
@@ -21,11 +21,18 @@ constexpr uint32_t kPipBoyItem = 0x15038;
 
 // Sitios que en el juego pone el programa, no el XML: alto de los grupos de iconos y medio ancho por donde se mueven
 constexpr float kIconsY = 30, kActorsY = 10, kHalf = 137;
+// La salud: el menú solo trae las piezas (plantillas de hudtemplates.xml), y el programa las coloca. La tira de la brújula
+// empieza en y 65: las letras y las rayitas van encima. La del enemigo, como en V.A.T.S. (vats_view.cpp)
+constexpr float kHpX = 24, kHpMeterX = 68, kHpY = 40, kTickH = 20;
+constexpr int kHpTicks = 36, kFoeTicks = 41;
+constexpr float kFoeW = 356, kFoeH = 92, kFoeMeterX = 14, kFoeMeterY = 12, kFoeBracketX = -7, kFoeBracketY = 26, kFoeNameY = 62;
+constexpr int kWordsH = 64, kFont = 7;  // renglón del atlas para cada texto, y la letra de esas plantillas
 constexpr float kFadeFrom = 0.8f;  // desde aquí hasta el borde derecho se apagan
 
 }  // namespace
 
-const CompassInfo& Compass::update(float dt, GameWorld& w, CharacterSystem* cs, const CombatWorld* combat) {
+const CompassInfo& Compass::update(float dt, GameWorld& w, CharacterSystem* cs, CombatWorld* combat, const float eye[3],
+                                   const float look[3]) {
     wait_ -= dt;
     info_.marks.resize(std::min(still_, info_.marks.size()));
     if (wait_ <= 0) {
@@ -82,6 +89,12 @@ const CompassInfo& Compass::update(float dt, GameWorld& w, CharacterSystem* cs, 
             k.hostile = s.hostile;
             info_.marks.push_back(k);
         }
+    }
+    info_.health = -1, info_.foe = false;
+    if (info_.shown && combat) {
+        info_.health = std::clamp(combat->playerHealth() / std::max(1.0f, combat->playerMaxHealth()), 0.0f, 1.0f);
+        CombatWorld::Watched w;
+        if (eye && look && combat->watchedFoe(dt, eye, look, w)) info_.foe = true, info_.foeName = w.name, info_.foeHealth = w.health;
     }
     return info_;
 }
@@ -153,12 +166,14 @@ bool CompassView::load(std::string* error) {
         for (int y = 0; y < img.height; ++y)
             std::memcpy(&atlas_.rgba[(size_t(py + y) * 1024 + size_t(px)) * 4], &img.rgba[size_t(y) * size_t(img.width) * 4], size_t(img.width) * 4);
         o.tex = {px, py, img.width, img.height};
-        px += img.width;
+        px += img.width + 2;  // sin rozar al de al lado, al suavizar
         o.x = gx + doc.number(m, "x"), o.y = gy + doc.number(m, "y");
         o.w = doc.number(m, "width"), o.h = doc.number(m, "height");
         o.scaled = doc.number(m, "zoom") < 0;  // &scale;: estirado al cuadro; si no, a su tamaño y recortado por él
         return true;
     };
+    if (!place(doc.instance("template_meter", corner), tick_, 0, 0) ||
+        !place(doc.instance("template_enemy_health_bracket", corner), foeBracket_, 0, 0)) return false;
     if (!place(strip, strip_, 0, 0) || !place(bracket, bracket_, 0, 0)) return false;
     left_ = strip_.x;
     for (int i = 0; i < CompassMark::kKinds; ++i) {
@@ -171,6 +186,14 @@ bool CompassView::load(std::string* error) {
     const float k = float(f.tex.w) / 128, size = 34;
     f.tex = {f.tex.x + int(25 * k), f.tex.y + int(26 * k), int(76 * k), int(76 * k)};
     f.x = like.x + 18 - size / 2, f.w = f.h = size, f.scaled = true;
+    // Debajo de los dibujos, dos renglones de letras: el nuestro, fijo, y el nombre del enemigo
+    words_ = std::make_unique<MenuDoc>(data_, 1024, kWordsH, white, true);
+    words_->setTransparent(true);
+    const int top = atlas_.height;
+    foeRow_ = top + kWordsH, foeName_.clear(), foeText_ = {};
+    atlas_.height = foeRow_ + kWordsH;
+    atlas_.rgba.resize(size_t(atlas_.width) * size_t(atlas_.height) * 4);
+    hp_ = write("HP", top);
     return true;
 }
 
@@ -179,6 +202,43 @@ void CompassView::add(std::vector<CompassQuad>& out, const Icon& i, float x, flo
     const float tw = i.scaled ? float(i.tex.w) : w, th = i.scaled ? float(i.tex.h) : h;
     const float W = float(atlas_.width), H = float(atlas_.height);
     out.push_back({x, i.y, w, h, float(i.tex.x) / W, float(i.tex.y) / H, (float(i.tex.x) + tw) / W, (float(i.tex.y) + th) / H, alpha, alt});
+}
+
+CompassView::Piece CompassView::write(const std::string& text, int row) {
+    // Transparente, pero ya blanco: al suavizar no salen bordes negros
+    std::vector<uint8_t> px(size_t(1024) * kWordsH * 4, 255);
+    for (size_t i = 3; i < px.size(); i += 4) px[i] = 0;
+    words_->drawText(px, kFont, 4, 16, utf8ToGameText(text));
+    std::memcpy(&atlas_.rgba[size_t(row) * 1024 * 4], px.data(), px.size());
+    int x0 = 1024, y0 = kWordsH, x1 = 0, y1 = 0;
+    for (int y = 0; y < kWordsH; ++y)
+        for (int x = 0; x < 1024; ++x)
+            if (px[(size_t(y) * 1024 + size_t(x)) * 4 + 3] > 8) x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x + 1), y1 = std::max(y1, y + 1);
+    return x1 > x0 ? Piece{x0, row + y0, x1 - x0, y1 - y0} : Piece{};
+}
+
+bool CompassView::setFoeName(const std::string& name) {
+    if (name == foeName_ || !words_) return false;
+    foeName_ = name;
+    foeText_ = write(name, foeRow_);
+    return true;
+}
+
+void CompassView::foeBox(float out[4]) {
+    const float rad = kPi / 180, unit = 2 * std::tan(kCompass.width / 2 * rad) / float(kW), k = kFoeBar.scale;
+    const float x = float(kW) / 2 - std::tan(kCompass.right * rad) / unit, y = float(kH) / 2 + (std::tan(kCompass.up * rad) - std::tan(kFoeBar.up * rad)) / unit;
+    out[0] = x - kFoeW * k / 2, out[1] = y - kFoeH * k / 2, out[2] = kFoeW * k, out[3] = kFoeH * k;
+}
+
+void CompassView::put(std::vector<CompassQuad>& out, const Piece& p, float x, float y, float w, float h) const {
+    const float W = float(atlas_.width), H = float(atlas_.height);
+    if (p.w > 0) out.push_back({x, y, w, h, float(p.x) / W, float(p.y) / H, float(p.x + p.w) / W, float(p.y + p.h) / H});
+}
+
+void CompassView::meter(std::vector<CompassQuad>& out, float x, float y, float k, int most, float amount) const {
+    const int n = amount > 0 ? std::max(1, int(std::lround(amount * float(most)))) : 0;
+    const Piece one{tick_.tex.x, tick_.tex.y, std::min(tick_.tex.w, 8), std::min(tick_.tex.h, int(kTickH))};
+    for (int i = 0; i < n; ++i) put(out, one, x + float(i * 8) * k, y, 8 * k, kTickH * k);
 }
 
 void CompassView::build(const CompassInfo& c, const float me[3], float yaw, std::vector<CompassQuad>& out) const {
@@ -203,6 +263,22 @@ void CompassView::build(const CompassInfo& c, const float me[3], float yaw, std:
             else if (at > kFadeFrom * 2 * kHalf) alpha = (2 * kHalf - at) / ((1 - kFadeFrom) * 2 * kHalf);
             add(out, icon_[kind], icon_[kind].x + at + (kind == CompassMark::kActor ? 2.0f : 0.0f), alpha, m.hostile);
         }
+    if (c.health >= 0) {
+        put(out, hp_, kHpX, kHpY + (kTickH - float(hp_.h)) / 2, float(hp_.w), float(hp_.h));
+        meter(out, kHpMeterX, kHpY, 1, kHpTicks, c.health);
+    }
+    if (c.foe) {
+        float b[4];
+        foeBox(b);
+        const float k = kFoeBar.scale;
+        const Piece& t = foeBracket_.tex;
+        const Piece art{t.x, t.y, std::min(t.w, int(foeBracket_.w)), std::min(t.h, int(foeBracket_.h))};
+        put(out, art, b[0] + kFoeBracketX * k, b[1] + kFoeBracketY * k, float(art.w) * k, float(art.h) * k);
+        meter(out, b[0] + kFoeMeterX * k, b[1] + kFoeMeterY * k, k, kFoeTicks, c.foeHealth);
+        // Un nombre muy largo se encoge hasta caber
+        const float s = foeText_.w > 0 ? std::min(k, b[2] / float(foeText_.w)) : k, w = float(foeText_.w) * s;
+        put(out, foeText_, b[0] + (b[2] - w) / 2, b[1] + kFoeNameY * k, w, float(foeText_.h) * s);
+    }
 }
 
 }  // namespace f3

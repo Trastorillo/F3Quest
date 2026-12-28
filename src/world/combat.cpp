@@ -1182,6 +1182,7 @@ void CombatWorld::applyDamage(Combatant& v, float dmg, int part, uint32_t attack
     v.limb[part] = std::max(0.0f, v.limb[part] - d * limbMult * 100.0f / std::max(v.maxHealth, 1.0f));
     v.lastDamage = d;
     v.lastAttacker = attacker;
+    if (attacker == kHookPlayerRef) watched_ = v.ref, watchLeft_ = kWatchHold;  // su salud, en el visor
     // Para los guiones: le han atacado, y si fue un amigo (fuego amigo: las frases de "cuidado con dónde disparas")
     if (attacker && attacker != v.ref) {
         attacked_.insert(v.ref);

@@ -5533,6 +5533,9 @@ void renderFrame(App& app) {
         poseMatrix(head, m);
         stageToWorld(app, headPos, me);
         stageToWorld(app, {headPos.x - m[8], headPos.y - m[9], headPos.z - m[10]}, front);
+        float look[3], far = 0;
+        for (int i = 0; i < 3; ++i) look[i] = front[i] - me[i], far += look[i] * look[i];
+        for (float& v : look) v /= std::max(std::sqrt(far), 1e-3f);
         // Mirando casi a plomo el rumbo sale de lo alto de la cabeza
         if (std::hypot(m[8], m[10]) < 0.2f) {
             const float s = m[9] > 0 ? 1.0f : -1.0f;  // mirando abajo, lo alto de la cabeza cae hacia delante
@@ -5540,7 +5543,7 @@ void renderFrame(App& app) {
         }
         const bool clear = app.systemsUp && !menuInFront(app) && !app.pip.open && !app.cine.on;
         app.compass.update(app.animTime - animBefore, app.game.world(), app.character.get(), app.systemsUp ? app.combat.combat() : nullptr,
-                           app.gameData.get(), clear, m, me, std::atan2(front[0] - me[0], front[1] - me[1]));
+                           app.gameData.get(), clear, m, me, std::atan2(front[0] - me[0], front[1] - me[1]), look);
     }
     updateCine(app, headYaw, headPos);
     {
@@ -5589,6 +5592,7 @@ void renderFrame(App& app) {
         app.textDepth.view(at, worldToStage(app).m);
         std::vector<f3::TextPanel> more;
         if (app.compass.shown()) more.push_back(app.compass.panel());
+        if (app.compass.foeShown()) more.push_back(app.compass.foePanel());
         if (app.systemsUp && app.combat.vatsScreenShown()) more.push_back(app.combat.vatsPanel());
         if (app.title.inGame()) more = {app.title.panel()};
         app.game.placeText(app.textDepth, app.frameDt, app.headPitch, std::move(more));

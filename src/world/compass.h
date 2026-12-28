@@ -1,13 +1,17 @@
-// Brújula del visor (HUDMainMenu del juego): el rumbo de la mirada y lo que hay alrededor. Sin GL:
-//   - Compass (hilo del juego) junta lo que se marca: sitios, objetivos, tu marcador y personajes, y el amigo con el que se juega.
+// Brújula y salud del visor (HUDMainMenu del juego): el rumbo de la mirada, lo que hay alrededor, tu salud encima y la del
+// enemigo al que se apunta. Sin GL:
+//   - Compass (hilo del juego) junta lo que se marca: sitios, objetivos, tu marcador y personajes, el amigo con el que se
+//     juega, y la salud de los dos.
 //   - CompassView la monta con el menú y las texturas de la copia del jugador (menus\main\hud_main_menu.xml) y da los
 //     cuadros que hay que pintar; en las gafas los pinta android/compass_vr.cpp y en el PC, f3info brujula.
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "data/dds.h"
+#include "world/menu_tiles.h"
 
 namespace f3 {
 
@@ -30,6 +34,14 @@ struct CompassStyle {
 };
 inline constexpr CompassStyle kCompass{};
 
+// La salud del enemigo: en el original va abajo en el centro. Aquí también en el centro, pero por encima de la brújula y de
+// los subtítulos (en las gafas no caben los tres en la misma fila). En el mismo plano que la brújula
+struct FoeBarStyle {
+    float up = -13;          // centro, en grados desde el de la vista
+    float scale = 0.8f;      // respecto a las medidas del menú (con las de la brújula)
+};
+inline constexpr FoeBarStyle kFoeBar{};
+
 // Del lienzo de la brújula (unidades del menú) al espacio de la cabeza (metros, -Z delante), en columnas
 void compassToHead(float m[16], const CompassStyle& s = kCompass);
 
@@ -44,12 +56,18 @@ struct CompassInfo {
     bool shown = false;      // el juego la deja ver ahora (los menús de las gafas los mira quien la pinta)
     float north = 0;         // hacia dónde cae el norte de la celda (radianes, como el giro del jugador)
     std::vector<CompassMark> marks;
+    float health = -1;       // la del jugador, 0 a 1 (< 0: no se sabe y no se pinta)
+    bool foe = false;        // hay un enemigo del que enseñar la salud
+    std::string foeName;     // UTF-8
+    float foeHealth = 0;
 };
 
 class Compass {
 public:
     // Cada fotograma. Los sitios y los objetivos se miran cada medio segundo; los personajes se mueven siempre
-    const CompassInfo& update(float dt, GameWorld& w, CharacterSystem* cs, const CombatWorld* combat);
+    // eye, look: dónde está la cabeza y hacia dónde mira (unitario), en el mundo; sin ellos no hay salud del enemigo
+    const CompassInfo& update(float dt, GameWorld& w, CharacterSystem* cs, CombatWorld* combat, const float eye[3] = nullptr,
+                              const float look[3] = nullptr);
     void refresh() { wait_ = 0; }
 
 private:
@@ -74,6 +92,11 @@ public:
     explicit CompassView(const GameData& data) : data_(data) {}
     bool load(std::string* error = nullptr);  // false: a la copia del jugador le faltan el menú o los dibujos
     const Image& atlas() const { return atlas_; }  // todos los dibujos juntos: se pinta de una vez
+    // El nombre del enemigo va escrito en el atlas, abajo. true: ha cambiado y hay que volver a subir esos renglones
+    bool setFoeName(const std::string& name);
+    int foeRow() const { return foeRow_; }    // desde aquí hasta el final del atlas
+    // Lo que ocupa la salud del enemigo en el lienzo de la brújula (se sale de él: x, y, ancho y alto)
+    static void foeBox(float out[4]);
     // me, yaw: dónde está y hacia dónde mira (0 al +Y, a derechas)
     void build(const CompassInfo& c, const float me[3], float yaw, std::vector<CompassQuad>& out) const;
     float centre() const { return left_ + kNorthAt * 1024; }  // x del rumbo al que se mira
@@ -86,8 +109,17 @@ private:
     struct Piece { int x = 0, y = 0, w = 0, h = 0; };
     struct Icon { Piece tex; float x = 0, y = 0, w = 0, h = 0; bool scaled = false; };
     void add(std::vector<CompassQuad>& out, const Icon& i, float x, float alpha, bool alt) const;
+    // Rayitas de una barra: las que tocan de most (una por lo menos si queda algo)
+    void meter(std::vector<CompassQuad>& out, float x, float y, float k, int most, float amount) const;
+    void put(std::vector<CompassQuad>& out, const Piece& p, float x, float y, float w, float h) const;
+    Piece write(const std::string& text, int row);  // en el atlas, en blanco; lo que ocupa de verdad
     const GameData& data_;
     Image atlas_;
+    std::unique_ptr<MenuDoc> words_;
+    Piece hp_, foeText_;
+    Icon tick_, foeBracket_;
+    std::string foeName_;
+    int foeRow_ = 0;
     Icon bracket_, strip_, icon_[CompassMark::kKinds];
     float left_ = 0;
 };
