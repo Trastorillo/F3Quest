@@ -85,6 +85,8 @@ struct WeaponStats {
     uint8_t flags1 = 0;          // 0x02 automática, 0x04 mira telescópica...
     uint8_t ammoUse = 1;         // balas por disparo
     uint8_t reloadAnim = 0;      // animación de recarga: 0 = A (1hpreloada.kf), 1 = B...
+    uint8_t attackAnim = 255;    // animación de ataque: 26 left, 32 right, 38 attack3, 44 attack4... 255: la de siempre
+    std::string node;            // NNAM: nodo del esqueleto del que sale el tiro, en las incrustadas en el cuerpo
     float minSpread = 0, spread = 0;  // grados
     float sightFov = 0;          // ángulo de visión al apuntar (grados): en las de mira, lo que aumenta
     uint32_t projectileId = 0;
@@ -126,6 +128,7 @@ struct WeaponStats {
     bool playable() const { return (flags1 & 0x80) == 0; }
     bool melee() const { return anim <= kAnimMelee2H; }
     bool automatic() const { return (flags1 & 0x02) != 0; }
+    bool embedded() const { return (flags1 & 0x20) != 0; }  // parte del cuerpo de quien la lleva: no se dibuja aparte
     bool usesAmmo() const { return !melee() && ammo != 0; }
     bool thrown() const { return anim == kAnimGrenadeThrow; }
     bool mine() const { return anim == kAnimLandMine || anim == kAnimMineDrop; }

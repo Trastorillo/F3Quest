@@ -211,7 +211,9 @@ bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& w, std::string
             w.damage = int16_t(u16(s.data + 12));
             w.clipSize = s.data[14];
             haveData = true;
-        } else if (t == fourcc("DNAM") && s.size >= 136) {
+        } else if (t == fourcc("NNAM")) w.node = zstr(s);
+        else if (t == fourcc("DNAM") && s.size >= 120) {
+            // Las de algunos robots (EyeBot1HP, la sierra del Sr. Manitas) son de un formato anterior: 120 o 124 bytes
             const uint8_t* d = s.data;
             w.anim = u32(d);
             w.animMult = f32(d + 4);
@@ -224,6 +226,7 @@ bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& w, std::string
             w.sightFov = f32(d + 28);
             w.projectileId = u32(d + 36);
             w.vatsChance = d[40];
+            w.attackAnim = d[41];
             w.numProjectiles = std::max<int>(1, d[42]);
             w.apCost = f32(d + 68);
             w.rumble[0] = f32(d + 72);
@@ -238,8 +241,7 @@ bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& w, std::string
             w.reloadTime = f32(d + 92);
             w.skill = u32(d + 104);
             w.limbDamageMult = f32(d + 116);
-            w.semiAutoDelayMin = f32(d + 128);
-            w.semiAutoDelayMax = f32(d + 132);
+            if (s.size >= 136) w.semiAutoDelayMin = f32(d + 128), w.semiAutoDelayMax = f32(d + 132);
         } else if (t == fourcc("CRDT") && s.size >= 8) {
             w.critDamage = int16_t(u16(s.data));
             w.critChanceMult = f32(s.data + 4);

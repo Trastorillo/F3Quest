@@ -21,6 +21,7 @@ constexpr float kKeepBonus = 1.2f;      // la de la mano: que no cambie por casi
 constexpr float kWrongStyle = 0.01f;    // la que no quiere el estilo: solo si no hay otra
 constexpr float kOutOfReach = 0.1f;     // no llega, o le estallaría encima
 constexpr float kGrenadeWorth = 0.1f;   // una granada vale la décima parte de lo que hace al estallar
+constexpr float kBiteDist = 120, kBiteTime = 1.5f;  // a qué distancia y cada cuánto muerde la que además dispara
 constexpr float kBaseCrit = 0.05f;      // probabilidad de crítico con Suerte 5
 }  // namespace
 
@@ -30,13 +31,13 @@ bool CombatWorld::npcCanUse(const WeaponStats& w) const {
 }
 
 void CombatWorld::refreshArms(Combatant& a) {
-    if (a.creature || a.fixedWeapon || !actors || !query || !query->isActor(a.ref)) return;
+    if ((a.creature && !a.wielder) || a.fixedWeapon || !actors || !query || !query->isActor(a.ref)) return;
     // Lo que lleva ahora de verdad: le han podido robar el arma, o se la ha dado un guion
     std::vector<Combatant::Arm> now;
     for (uint32_t form : actors->itemsOf(a.ref)) {
         const auto had = std::find_if(a.arms.begin(), a.arms.end(), [form](const Combatant::Arm& m) { return m.w.formId == form; });
         if (had != a.arms.end()) now.push_back(*had);
-        else addArm(now, form);
+        else addArm(a, now, form);
     }
     for (Combatant::Arm& m : now) {
         m.hasAmmo = !m.w.usesAmmo() || actors->itemCount(a.ref, m.w.ammo) > 0;
@@ -45,10 +46,23 @@ void CombatWorld::refreshArms(Combatant& a) {
     a.arms = std::move(now);
 }
 
-void CombatWorld::addArm(std::vector<Combatant::Arm>& to, uint32_t form) const {
+std::shared_ptr<const CombatAnimSet> CombatWorld::animsFor(const Combatant& a, std::shared_ptr<const KfAnim> idle) {
+    if (!a.creature) return anims_.humanSet(a.hasWeapon ? int(a.weapon.anim) : -1, idle, a.servoArmor);
+    if (!a.wielder) return anims_.creatureSet(a.animDir, idle);
+    return anims_.creatureArmed(a.animDir, idle, a.hasWeapon ? &a.weapon : nullptr, a.specialAnims);
+}
+
+bool CombatWorld::canWield(const Combatant& a, const WeaponStats& w) {
+    if (!a.creature) return true;
+    // Un arma que se pone en el puño, solo si es parte de su cuerpo: un perro con unos puños americanos no se los pone
+    if (w.anim == kAnimHandToHand && !w.embedded()) return false;
+    return !anims_.creatureArmed(a.animDir, nullptr, &w, a.specialAnims)->attacks.empty();
+}
+
+void CombatWorld::addArm(const Combatant& a, std::vector<Combatant::Arm>& to, uint32_t form) {
     Combatant::Arm m;
     const Record* r = esm_.byFormId(form);
-    if (!r || r->type != fourcc("WEAP") || !readWeapon(esm_, form, m.w) || !npcCanUse(m.w)) return;
+    if (!r || r->type != fourcc("WEAP") || !readWeapon(esm_, form, m.w) || !npcCanUse(m.w) || !canWield(a, m.w)) return;
     if (ExplosionStats x; m.w.projectile.explosionId && readExplosion(esm_, m.w.projectile.explosionId, x))
         m.blastDamage = x.damage, m.blastRadius = x.radius;
     to.push_back(std::move(m));
@@ -84,6 +98,11 @@ uint32_t CombatWorld::bestArm(const Combatant& a, float dist) const {
         if (held) s *= kKeepBonus;
         if (s > best) best = s, pick = m.w.formId;
     }
+    // Las que tienen el arma en el cuerpo también muerden o golpean: de cerca, si hace más daño (el centauro, la hormiga de fuego)
+    if (pick && a.creature && a.anims && dist >= 0 && dist < a.radius + kBiteDist && !a.immobile &&
+        std::all_of(a.arms.begin(), a.arms.end(), [](const Combatant::Arm& m) { return m.w.embedded(); }) &&
+        a.bites && float(a.unarmedDamage) / kBiteTime > best)
+        return 0;
     return pick;
 }
 
@@ -103,7 +122,7 @@ void CombatWorld::wield(Combatant& a, uint32_t form) {
         wantWeaponFx(a.weapon);
     }
     const ActorRig* rig = rigOf(a);
-    a.anims = anims_.humanSet(a.hasWeapon ? int(a.weapon.anim) : -1, rig ? rig->anim : nullptr, a.servoArmor);
+    a.anims = animsFor(a, rig ? rig->anim : nullptr);
     if (rig) setupHolster(a, *rig);
     if (rounds >= 0) a.rounds = rounds;
     if (spendsAmmo(a) && a.weapon.usesAmmo()) a.rounds = std::min(a.rounds, actors->itemCount(a.ref, a.weapon.ammo));
@@ -114,7 +133,7 @@ void CombatWorld::wield(Combatant& a, uint32_t form) {
 }
 
 bool CombatWorld::chooseArm(Combatant& a, float dist, float dt) {
-    if (a.creature || a.fixedWeapon) return false;
+    if ((a.creature && !a.wielder) || a.fixedWeapon) return false;
     if (!a.swapping) {
         a.armTime -= dt;
         // En mitad de un disparo, un golpe o una recarga, no

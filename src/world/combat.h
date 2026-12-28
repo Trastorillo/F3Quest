@@ -134,6 +134,20 @@ struct Combatant {
     uint16_t style = kIgnoreGroup | kIgnoreSpectators;  // CSTY: a quién no le importa alcanzar con una explosión
     int weaponRule = 0;              // CSTY: 0 cualquiera, 1 solo cuerpo a cuerpo, 2 solo a distancia
     float rangeMult = 1;             // CSTY: multiplica el alcance de las armas
+    // Criaturas que usan armas (supermutantes, robots, torretas...). Las demás pelean como siempre, con lo suyo
+    bool wielder = false;            // sabe pelear con alguna arma de las que lleva, o con las de los supermutantes
+    bool bites = false;              // tiene golpes propios, sin arma
+    bool immobile = false;           // ACBS: no se mueve del sitio (torretas)
+    std::string animDir;             // carpeta de su esqueleto ("meshes\\creatures\\smspinebreaker\\")
+    std::vector<std::string> specialAnims;  // KFFZ, en minúsculas
+    std::vector<std::string> pieces;        // NIFZ: las piezas de su cuerpo; el arma incrustada puede venir en una
+    NifXform nodeLocal;              // la boca de esa arma respecto a weaponNode (en su sitio si el nodo es del esqueleto)
+    float shotDir[3] = {0, 1, 0};    // hacia dónde ha disparado: el fogonazo de las armas incrustadas en el cuerpo
+    float eyeUp = kNoEye;            // altura del cañón sobre los pies de las que no se mueven (las del techo, negativa)
+    static constexpr float kNoEye = 1e9f;
+    float chestUp() const { return eyeUp < kNoEye ? eyeUp : height * 0.72f; }  // de dónde salen los tiros sin arma a la vista
+    // Hasta dónde llega con un golpe, sin contar lo que abultan los dos
+    float meleeReach() const { return creature && !hasWeapon ? 30.0f : 50.0f * (hasWeapon ? weapon.reach : 1.0f); }
     bool fixedWeapon = false;        // puesta a mano (setActorWeapon): no la cambia
     bool swapping = false;           // guardando una para sacar otra
     uint32_t nextArm = 0;
@@ -354,6 +368,7 @@ public:
     std::map<std::string, std::pair<float, float>> folds_;  // foldTimes por modelo
     NifXform weaponPlace(const Combatant& c, const std::vector<NifXform>& world) const;
     // Armas de los personajes que se ven (las que se han posado con notePose), en la mano o en la funda
+    std::string nameOfClip(const Combatant& c) const { return c.anim.cur ? anims_.nameOf(c.anim.cur.get()) : "reposo"; }  // diagnóstico
     void heldWeapons(std::vector<HeldWeapon>& out) const;
     const std::vector<CombatEffect>& effects() const { return effects_; }
     // Disparos, impactos, explosiones y sangre, con los modelos del juego (combat_fx.cpp)
@@ -625,7 +640,10 @@ private:
     void loadStats(Combatant& c, const Record& base);
     // Armas de los personajes (combat_arms.cpp)
     bool npcCanUse(const WeaponStats& w) const;
-    void addArm(std::vector<Combatant::Arm>& to, uint32_t form) const;
+    void addArm(const Combatant& a, std::vector<Combatant::Arm>& to, uint32_t form);  // si sabe usarla
+    bool canWield(const Combatant& a, const WeaponStats& w);
+    // Las animaciones que le tocan con lo que tiene en la mano
+    std::shared_ptr<const CombatAnimSet> animsFor(const Combatant& a, std::shared_ptr<const KfAnim> idle);
     void refreshArms(Combatant& a);
     void wield(Combatant& a, uint32_t form);  // 0: a puñetazos
     bool spendsAmmo(const Combatant& a) const;

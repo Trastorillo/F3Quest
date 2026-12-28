@@ -15,6 +15,7 @@
 namespace f3 {
 
 class GameData;
+struct WeaponStats;
 
 enum CombatClip {
     kClipIdle,     // reposo (el de la escena) o el de combate con el arma
@@ -83,6 +84,11 @@ struct CombatAnimSet {
     std::shared_ptr<const KfAnim> getUp;
     std::vector<std::string> loaded, missing;  // diagnóstico: rutas
     bool creature = false;
+    // Criaturas con un arma (creatureArmed)
+    bool layered = false;    // andan y corren con las de siempre (mt*), y encima va aim: apunta de cintura para arriba
+    bool keepsInHand = false;  // las pesadas: guardadas, siguen en la mano
+    float attackFrom = 0;    // segundo de attacks en que sale el tiro: las que giran antes de disparar (marca Fire)
+    std::map<const KfAnim*, float> hitTimes;  // segundo en que da cada golpe (marca Hit)
 };
 
 // Velocidad a la que avanza una animación de andar (desplazamiento de la raíz por segundo; en player_body.cpp)
@@ -95,6 +101,10 @@ public:
     std::shared_ptr<const KfAnim> load(const std::string& path);  // ruta normalizada "meshes\..."; nullptr si falta
     // Criatura: carpeta de su esqueleto ("meshes\creatures\radroach\")
     std::shared_ptr<const CombatAnimSet> creatureSet(const std::string& folder, std::shared_ptr<const KfAnim> idle);
+    // La misma, de una criatura que usa armas: con esa en la mano o en el cuerpo, o con las manos vacías (nullptr). special:
+    // las animaciones que pide su ficha (KFFZ), en specialanims\. Sin ataques: con esa arma no sabe pelear.
+    std::shared_ptr<const CombatAnimSet> creatureArmed(const std::string& folder, std::shared_ptr<const KfAnim> idle,
+                                                       const WeaponStats* weapon, const std::vector<std::string>& special);
     // Persona: tipo de animación del arma (WeaponAnim; -1 sin arma). servo: con servoarmadura, que abulta más y tiene
     // sus propias animaciones de sacar, guardar y llevar guardadas las armas largas (pa2hrequip.kf...)
     std::shared_ptr<const CombatAnimSet> humanSet(int weaponAnim, std::shared_ptr<const KfAnim> idle, bool servo = false);
@@ -125,7 +135,7 @@ struct CombatAnimState {
     bool sloped = false;   // ya se ha mirado la cuesta en la que cae (CombatWorld::lieOnSlope)
     float slope[2] = {0, 0}, slopeAt[2] = {0, 0}, lift = 0;  // lo que sube el suelo por unidad, y lo que se levanta el cuerpo
     float blendSpeed_ = 5;
-    bool prevReverse_ = false;
+    bool prevReverse_ = false, prevHold_ = false;
     // Capa de abajo: la de moverse (andar, correr, de lado...) mientras cur es una acción (recargar, disparar, sacar
     // el arma, un golpe). Cada hueso se queda con la pista de más prioridad de las dos, como en el juego: los .kf de
     // acción llevan el tronco y los brazos con prioridad alta y las piernas baja, así que las piernas siguen andando.
@@ -133,6 +143,12 @@ struct CombatAnimState {
     float baseT = 0, baseRate = 1;
     float baseW = 0, baseTarget = 0;  // peso de la capa de abajo (entra y sale poco a poco)
 
+    // Capa de encima: apuntar con el arma mientras cur o base son las de moverse, que no saben de armas (criaturas)
+    std::shared_ptr<const KfAnim> over;
+    bool steady = false;     // la que acaba se mezcla desde su último fotograma, no desde el primero
+    float overT = 0, overW = 0, overTarget = 0;
+
+    void setOver(std::shared_ptr<const KfAnim> a);  // nullptr: se va apagando
     // nullptr: la capa de abajo se va apagando
     void setBase(std::shared_ptr<const KfAnim> a, float rateIt = 1);
 

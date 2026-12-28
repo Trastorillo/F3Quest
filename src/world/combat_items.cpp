@@ -140,7 +140,7 @@ bool CombatWorld::canThrowAt(const Combatant& a, const Combatant::Arm& m, const 
 }
 
 bool CombatWorld::grenadeThink(Combatant& a, const Target& t, float dt) {
-    if (a.creature) return false;
+    if (a.creature && !a.wielder) return false;
     // Lanzándola: sale en la marca Release de la animación
     if (a.throwing) {
         faceTowards(a, a.throwAt, dt);
