@@ -457,6 +457,7 @@ bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspac
     if (!objects) {
         if (!out.hasLand) { setErr(error, terr.empty() ? "sin terreno" : terr); return false; }
         buildWater(esm, out);
+        buildTops(out);
         return true;
     }
     CellScene& sc = out.scene;
@@ -501,6 +502,7 @@ bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspac
         sc.placements.push_back(p);
     }
     buildWater(esm, out);
+    buildTops(out);
     return true;
 }
 

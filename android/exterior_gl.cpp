@@ -344,19 +344,38 @@ uniform mat4 uVp;
 uniform highp vec3 uEye;
 uniform highp vec4 uScroll;          // desplazamiento de las dos capas de olas
 uniform highp float uUvScale;
+uniform highp vec4 uSwellUv;         // giro y tamaño del oleaje ancho (waterSwellUv)
+uniform highp vec2 uSwell;
 out highp vec4 vUv;
+out highp vec2 vSwell;
 out highp vec4 vEye;                 // del agua al ojo, y profundidad
+out highp vec2 vRise;                // pendiente de la ondulación
+uniform highp vec3 uHeave[HEAVES];   // waterHeave
+uniform highp vec3 uTall;            // alto de cada onda
 void main() {
     vec2 uv = aPos.xy / uUvScale;
-    vUv = vec4(uv, uv) + uScroll;
-    vEye = vec4(EYE_OF(uEye) - aPos.xyz, aPos.w);
-    gl_Position = TO_EYE(uVp * vec4(aPos.xyz, 1.0));
+    vUv = vec4(uv, vec2(dot(uv, vec2(0.88, 0.475)), dot(uv, vec2(-0.475, 0.88))) * 1.37) + uScroll;  // waterLayerUv
+    // waterRise: la superficie sube y baja
+    vec3 p = aPos.xyz;
+    vec3 tall = uTall * clamp(aPos.w / HEAVE_DEPTH, 0.0, 1.0) * (1.0 - clamp(distance(aPos.xy, EYE_OF(uEye).xy) / HEAVE_FAR, 0.0, 1.0));
+    vec3 a = vec3(dot(uHeave[0].xy, p.xy), dot(uHeave[1].xy, p.xy), dot(uHeave[2].xy, p.xy)) - vec3(uHeave[0].z, uHeave[1].z, uHeave[2].z);
+    vec3 c = cos(a) * tall;
+    p.z += dot(sin(a), tall);
+    vRise = uHeave[0].xy * c.x + uHeave[1].xy * c.y + uHeave[2].xy * c.z;
+    vSwell = vec2(dot(aPos.xy, uSwellUv.xy), dot(aPos.xy, uSwellUv.zw)) + uSwell;
+    vEye = vec4(EYE_OF(uEye) - p, aPos.w);
+    gl_Position = TO_EYE(uVp * vec4(p, 1.0));
 })";
 
 const char* kWaterFs = R"(#version 300 es
 precision highp float;
 in highp vec4 vUv;
 in highp vec4 vEye;
+in highp vec2 vSwell;
+in highp vec2 vRise;
+uniform highp sampler2D uBank;       // por rumbo: tangente del borde, distancia, si es objeto y su niebla
+uniform vec3 uBankGround, uBankObject;  // ya con su luz
+uniform vec4 uGlint;                 // color de los destellos (con lo que suman) y pendiente media
 uniform highp sampler2D uWaves;      // pendiente de las dos capas (RG y BA)
 uniform float uRange;
 uniform vec3 uShallow, uDeep, uReflection;
@@ -378,8 +397,11 @@ vec3 skyAt(float z) {
 void main() {
     if (vEye.w <= 0.0) discard;
     vec4 w = (texture(uWaves, vUv.xy) * vec4(1.0, 1.0, 0.0, 0.0) + texture(uWaves, vUv.zw) * vec4(0.0, 0.0, 1.0, 1.0)) * 255.0;
-    vec2 slope = (w.xy + w.zw - 256.0) / 127.0 * uRange;
+    w = (w - 128.0) / 127.0 * uRange;
+    vec2 wide = (texture(uWaves, vSwell).xy * 255.0 - 128.0) / 127.0 * uRange;
     float dist = length(vEye.xyz) + 1e-4;
+    float flat_ = 1.0 - sat(dist / FLAT);
+    vec2 slope = (w.xy + w.zw) * flat_ + wide * SWELL_TALL * (1.0 - sat(dist / (4.0 * FLAT))) + vRise * HEAVE_SHADE;
     vec3 v = vEye.xyz / dist;
     v.z = abs(v.z);
     float path = vEye.w / max(v.z, 0.25);
@@ -387,16 +409,26 @@ void main() {
     float edge = sat((path / max(uMurk.y, 1e-3) - uOptics.w) / max(uMurk.z - uOptics.w, 1e-3));
     // La normal de la ola se suma a la vertical: inclina 45 grados como mucho, y en la orilla queda plana
     float sl = edge / sqrt(dot(slope, slope) + 1.0);
-    vec3 n = normalize(vec3(-slope * sl * (1.0 - sat(dist / FLAT)), sl + 1.0));
+    vec3 n = normalize(vec3(-slope * sl, sl + 1.0));
     float nv = dot(n, v);
     float g = 1.0 - sat(nv), g2 = g * g;
     float f = (uOptics.z + (1.0 - uOptics.z) * g2 * g2 * g) * edge;
     vec3 r = 2.0 * nv * n - v;
     vec3 light = pow(min(uAmbient + uSun * max(dot(n, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
     vec3 body = pow(mix(uShallow, uDeep, murk), vec3(2.2)) * light;
-    vec3 mirror = mix(uReflection * light, skyAt(sat(r.z)), uOptics.y);
+    // Orilla o edificio, si el reflejo queda por debajo de su borde y lo que se mira está antes que él
+    vec3 up = skyAt(sat(r.z));
+    float rt = max(r.z, 0.0) / (length(r.xy) + 1e-4);
+    vec4 b = textureLod(uBank, vec2(atan(r.y, r.x) * 0.15915494, 0.5), 0.0);
+    float over = (1.0 - smoothstep(b.x - 0.08, b.x + 0.08, rt)) * sat((b.y * 1.1 - length(vEye.xy)) / (b.y * 0.2));
+    vec3 own = mix(uBankGround, uBankObject, b.z) * (0.45 + 0.8 * sat(rt / max(b.x, 0.01)));
+    up = mix(up, mix(own, uFogColor, b.w), over);
+    vec3 mirror = mix(uReflection * light, up, uOptics.y);
+    // Destellos: las dos capas a la vez hacia el sol
+    float glint = sat(-0.35 * dot(w.xy, uSunPos.xy) / uGlint.w) * sat(-0.35 * dot(w.zw, uSunPos.xy) / uGlint.w);
+    glint = smoothstep(0.10, 0.35, glint) * edge * flat_;
     float sun = pow(max(sat(dot(r, uSunPos)), 1e-4), uOptics.x) * edge;
-    vec3 c = body * murk * (1.0 - f) + mirror * f + uSunColor * sun;
+    vec3 c = body * murk * (1.0 - f) + mirror * f + uSunColor * sun + uGlint.rgb * glint;
     float through = (1.0 - murk) * (1.0 - f);
     float fog = uFog.y > uFog.x ? 1.0 - pow(sat((uFog.y - dist) / (uFog.y - uFog.x)), uFog.z) : 0.0;
     c = c * (1.0 - fog) + uFogColor * fog * (1.0 - through);
@@ -760,16 +792,34 @@ bool ExteriorView::init() {
     // Agua
     std::string wfs = fxgl::expand(kWaterFs);
     wfs.replace(wfs.find("SKY_N"), 5, std::to_string(f3::kWaterSky));
-    wfs.replace(wfs.find("FLAT"), 4, std::to_string(f3::kWaterFlatDistance));
-    waterProg_ = link(kWaterVs, wfs.c_str());
+    for (size_t at; (at = wfs.find("FLAT")) != std::string::npos;) wfs.replace(at, 4, std::to_string(f3::kWaterFlatDistance));
+    wfs.replace(wfs.find("SWELL_TALL"), 10, std::to_string(f3::kWaterSwellTall));
+    wfs.replace(wfs.find("HEAVE_SHADE"), 11, std::to_string(f3::kHeaveShade));
+    std::string wvs = kWaterVs;
+    static_assert(f3::kHeaves == 3, "el shader lleva las tres a mano");
+    wvs.replace(wvs.find("HEAVES"), 6, std::to_string(f3::kHeaves));
+    wvs.replace(wvs.find("HEAVE_DEPTH"), 11, std::to_string(f3::kHeaveDepth));
+    wvs.replace(wvs.find("HEAVE_FAR"), 9, std::to_string(f3::kHeaveFar));
+    waterProg_ = link(wvs.c_str(), wfs.c_str());
     auto A = [&](const char* n) { return glGetUniformLocation(waterProg_, n); };
     wu_.vp = A("uVp"); wu_.eye = A("uEye"); wu_.scroll = A("uScroll"); wu_.uvScale = A("uUvScale");
     wu_.range = A("uRange"); wu_.shallow = A("uShallow"); wu_.deep = A("uDeep"); wu_.reflection = A("uReflection");
     wu_.optics = A("uOptics"); wu_.murk = A("uMurk"); wu_.sky = A("uSky"); wu_.ambient = A("uAmbient");
     wu_.sun = A("uSun"); wu_.sunDir = A("uSunDir"); wu_.sunPos = A("uSunPos"); wu_.sunColor = A("uSunColor");
     wu_.fogColor = A("uFogColor"); wu_.fog = A("uFog"); wu_.grade = A("uGrade"); wu_.gradeOff = A("uGradeOff");
+    wu_.swell = A("uSwell"); wu_.swellUv = A("uSwellUv"); wu_.glint = A("uGlint"); wu_.heave = A("uHeave"); wu_.tall = A("uTall");
+    wu_.bankGround = A("uBankGround"); wu_.bankObject = A("uBankObject");
     glUseProgram(waterProg_);
     glUniform1i(A("uWaves"), 0);
+    glUniform1i(A("uBank"), 1);
+    glGenTextures(1, &bankTex_);
+    glBindTexture(GL_TEXTURE_2D, bankTex_);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA16F, f3::Skyline::kDirs, 1);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    bankStale_ = true;
     glUseProgram(0);
 
     // ¿La GPU acepta DXT en sRGB? (Quest 3: sí, GL_EXT_texture_compression_s3tc_srgb)
@@ -1238,6 +1288,7 @@ bool ExteriorView::uploadCell(Cell& c) {
     }
     uploadWater(c);
     c.uploaded = true;
+    bankStale_ = true;
     if (d.kind == f3::ExteriorKind::Objects) {
         shown_.push_back({d.x, d.y});
         if (onArea) onArea(d.scene, d.collision, true);
@@ -1378,16 +1429,10 @@ ExteriorView::Waves ExteriorView::waves(const f3::WaterLook& look) {
     auto [it, fresh] = waves_.try_emplace(&look);
     Waves& w = it->second;
     if (!fresh) return w;
-    std::vector<uint8_t> buf;
-    f3::Image img;
-    f3::WaterWaves ww;
-    if (look.noise.empty() || !data_->read(look.noise, buf) || !f3::decodeDds(buf.data(), buf.size(), img, 256) ||
-        !f3::waterWaves(img, look, ww)) {
-        XLOGE("agua: sin olas (%s)", look.noise.c_str());
-        ww.size[0] = ww.size[1] = 1;
-        ww.rgba.assign(4, 128);
-    }
-    w.range = ww.range;
+    const f3::WaterWaves& ww = f3::waterPattern();
+    w.range = ww.range * f3::waterSteepness(look);
+    for (const auto& [l, o] : waves_)  // la textura es la misma para todas
+        if (o.tex) { w.tex = o.tex; return w; }
     glGenTextures(1, &w.tex);
     glBindTexture(GL_TEXTURE_2D, w.tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, ww.size[0], ww.size[1], 0, GL_RGBA, GL_UNSIGNED_BYTE, ww.rgba.data());
@@ -1395,6 +1440,25 @@ ExteriorView::Waves ExteriorView::waves(const f3::WaterLook& look) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     return w;
+}
+
+// La silueta que refleja el agua: un trozo por fotograma (da la vuelta en ocho); entera al cambiar las celdas
+void ExteriorView::updateBank(const float eye[3]) {
+    const int cx = f3::cellCoord(eye[0]), cy = f3::cellCoord(eye[1]);
+    const bool all = bankStale_ || cx != bankX_ || cy != bankY_;
+    if (!all && bankTime_ == waterTime_) return;
+    bankTime_ = waterTime_;
+    if (all) {
+        bankStale_ = false, bankX_ = cx, bankY_ = cy;
+        bank_.begin(cx, cy);
+        for (const auto& [k, c] : cells_)
+            if (c.uploaded && c.data) bank_.add(*c.data);
+    }
+    bank_.march(eye, sky_.state(), all ? f3::Skyline::kDirs : f3::Skyline::kDirs / 8);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, bankTex_);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, f3::Skyline::kDirs, 1, GL_RGBA, GL_FLOAT, bank_.dirs());
+    glActiveTexture(GL_TEXTURE0);
 }
 
 void ExteriorView::drawWater(const float vp[16], const float eye[3], const EyesFrustum& fr) {
@@ -1408,7 +1472,20 @@ void ExteriorView::drawWater(const float vp[16], const float eye[3], const EyesF
             if (!fr.sphere(s.center, s.radius)) continue;
             if (!ready) {
                 ready = true;
+                updateBank(eye);
                 glUseProgram(waterProg_);
+                glActiveTexture(GL_TEXTURE1);
+                glBindTexture(GL_TEXTURE_2D, bankTex_);
+                glActiveTexture(GL_TEXTURE0);
+                float lit[3], own[2][3];
+                f3::bankLight(sky, lit);
+                for (int i = 0; i < 3; ++i) own[0][i] = f3::kBankGround[i] * lit[i], own[1][i] = f3::kBankObject[i] * lit[i];
+                float heave[f3::kHeaves][3];
+                for (int i = 0; i < f3::kHeaves; ++i) f3::waterHeave(i, waterTime_, heave[i]);
+                glUniform3fv(wu_.heave, f3::kHeaves, heave[0]);
+                glUniform3f(wu_.tall, f3::kHeave[0].tall, f3::kHeave[1].tall, f3::kHeave[2].tall);
+                glUniform3fv(wu_.bankGround, 1, own[0]);
+                glUniform3fv(wu_.bankObject, 1, own[1]);
                 glUniformMatrix4fv(wu_.vp, 1, GL_FALSE, vp);
                 glUniform3fv(wu_.eye, 1, eye);
                 float colors[f3::kWaterSky][3];
@@ -1434,6 +1511,15 @@ void ExteriorView::drawWater(const float vp[16], const float eye[3], const EyesF
             glUniform4fv(wu_.scroll, 1, scroll);
             glUniform1f(wu_.uvScale, l.uvScale);
             glUniform1f(wu_.range, w.waves.range);
+            float swell[2], ux[2], uy[2], shine[3], colors[f3::kWaterSky][3];
+            f3::waterSwell(l, waterTime_, swell);
+            f3::waterSwellUv(l, 1, 0, ux), f3::waterSwellUv(l, 0, 1, uy);
+            glUniform2fv(wu_.swell, 1, swell);
+            glUniform4f(wu_.swellUv, ux[0], uy[0], ux[1], uy[1]);
+            f3::waterSky(sky, colors);
+            for (int i = 0; i < 3; ++i)
+                shine[i] = sky.sunColor[i] * sky.sunVisible * f3::kWaterGlintSun + colors[1][i] * f3::kWaterGlintSky;
+            glUniform4f(wu_.glint, shine[0], shine[1], shine[2], f3::waterSteepness(l));
             glUniform3fv(wu_.shallow, 1, l.shallow);
             glUniform3fv(wu_.deep, 1, l.deep);
             glUniform3fv(wu_.reflection, 1, refl);
@@ -1509,6 +1595,7 @@ float ExteriorView::sunAt(const float at[3]) const {
 }
 
 void ExteriorView::freeCell(Cell& c) {
+    bankStale_ = true;
     sunMap_.abandon();
     if (onArea && c.uploaded && c.data && c.data->kind == f3::ExteriorKind::Objects) onArea(c.data->scene, c.data->collision, false);
     if (c.tVao) glDeleteVertexArrays(1, &c.tVao);

@@ -359,8 +359,15 @@ private:
     GLuint waterProg_ = 0;
     struct {
         GLint vp, eye, scroll, uvScale, range, shallow, deep, reflection, optics, murk, sky, ambient, sun, sunDir, sunPos,
-            sunColor, fogColor, fog, grade, gradeOff;
+            sunColor, fogColor, fog, grade, gradeOff, swell, swellUv, bankGround, bankObject, glint, heave, tall;
     } wu_{};
+    // Orillas y edificios en el reflejo del agua (world/skyline.h): una textura de una fila, un texel por rumbo
+    f3::Skyline bank_;
+    GLuint bankTex_ = 0;
+    bool bankStale_ = true;   // ha entrado o salido una celda
+    double bankTime_ = -1;    // una vez por fotograma, aunque se pinte ojo a ojo
+    int bankX_ = 1 << 30, bankY_ = 1 << 30;
+    void updateBank(const float eye[3]);
     GLuint skyProg_ = 0, skyVao_ = 0, skyVbo_ = 0, skyIbo_ = 0;
     // Cielo: clima, hora, nubes, sol y estrellas
     f3::SkySystem sky_;

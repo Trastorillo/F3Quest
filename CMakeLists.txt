@@ -56,6 +56,7 @@ add_library(f3data STATIC
     src/world/halo.cpp
     src/world/combat_fx.cpp
     src/world/water.cpp
+    src/world/skyline.cpp
     src/world/exposure.cpp
     src/world/spot.cpp
     src/world/origami.cpp

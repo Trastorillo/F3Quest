@@ -1,0 +1,56 @@
+// Lo que el agua refleja además del cielo: orillas, colinas y edificios. No se vuelve a pintar el mundo del revés (costaría
+// casi un segundo fotograma): se guarda, por cada rumbo, hasta qué altura llega lo que hay detrás del agua visto desde el ojo
+// reflejado en ella, y el shader mira ahí. Para agua plana esa silueta es la exacta; las olas la rompen. No depende de OpenGL.
+#pragma once
+#include <cstdint>
+#include <vector>
+
+namespace f3 {
+
+struct ExteriorCell;
+struct WaterSurface;
+struct SkyState;
+
+constexpr int kTopSide = 32;  // cuadros por lado de una celda (kLandSpacing cada uno)
+
+// Lo que aporta una celda, por cuadros del mundo (cuadro = coordenada / kLandSpacing)
+struct CellTops {
+    int x0 = 0, y0 = 0, w = 0, h = 0;  // los objetos pueden salirse de la celda
+    std::vector<float> top;            // lo más alto de los objetos en cada cuadro (kNone: nada)
+    std::vector<float> water;          // kTopSide², altura del agua que se pinta (kNone: seco)
+    static constexpr float kNone = -1e9f;
+};
+// En el hilo de carga, después de colocar los objetos y buildWater
+void buildTops(ExteriorCell& c);
+
+class Skyline {
+public:
+    static constexpr int kDirs = 256;  // rumbos: el 0 mira al este (+x) y crecen hacia el norte
+    // Por rumbo: tangente de la altura del borde, distancia hasta él (kFar si es más alto que el ojo: no deja ver agua
+    // detrás), cuánto es de objeto (0: suelo) y su niebla
+    static constexpr float kFar = 60000;  // cabe en 16 bits
+    struct Dir { float tan = -10, dist = kFar, object = 0, fog = 0; };
+
+    // Celdas cargadas alrededor de la del jugador. Hay que repetirlo si entra o sale alguna
+    void begin(int cx, int cy);
+    void add(const ExteriorCell& c);
+    // Recalcula count rumbos seguidos desde el ojo; entre varios fotogramas se dan todos
+    void march(const float eye[3], const SkyState& sky, int count);
+    const Dir* dirs() const { return dirs_; }
+    // Rumbo de la dirección (x, y), con lo de los dos rumbos vecinos mezclado, como la textura
+    Dir at(float x, float y) const;
+
+private:
+    static constexpr int kCells = 7, kSide = kCells * kTopSide;
+    int x0_ = 0, y0_ = 0, next_ = 0;
+    std::vector<float> ground_, top_, water_;
+    Dir dirs_[kDirs];
+};
+
+// Color de lo reflejado antes de la luz (lineal). ESTIMADO: tierra seca del Yermo y hormigón sucio
+constexpr float kBankGround[3] = {0.24f, 0.19f, 0.13f};
+constexpr float kBankObject[3] = {0.19f, 0.175f, 0.15f};
+// Luz con la que se ve: la del ambiente y una parte de la del sol
+void bankLight(const SkyState& s, float out[3]);
+
+}  // namespace f3

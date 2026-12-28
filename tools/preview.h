@@ -39,6 +39,7 @@ struct PreviewWater {
     std::vector<WaterSurface> surfaces;
     std::vector<WaterWaves> waves;
     double time = 0;
+    const Skyline* bank = nullptr;  // nullptr: solo refleja el cielo (como hasta la 2.2.4)
 };
 void setPreviewWater(const PreviewWater* water);
 

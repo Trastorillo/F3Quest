@@ -251,7 +251,11 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
         for (size_t si = 0; si < gWater->surfaces.size(); ++si) {
             const WaterSurface& s = gWater->surfaces[si];
             const WaterWaves& ww = gWater->waves[si];
-            float scroll[2][2];
+            float scroll[2][2], swell[2];
+            waterSwell(*s.look, gWater->time, swell);
+            float heave[kHeaves][3];
+            for (int i = 0; i < kHeaves; ++i) waterHeave(i, gWater->time, heave[i]);
+            const float steep = gWater->bank ? waterSteepness(*s.look) : 1.0f;
             for (int i = 0; i < 2; ++i) waterScroll(*s.look, i, gWater->time, scroll[i]);
             // Pendiente de una capa, bilineal
             auto wave = [&](int layer, float u, float v, float out[2]) {
@@ -270,10 +274,18 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
             };
             for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
                 const float* P[3];
+                float moved[3][4];
                 float lx = 1e30f, hx = -1e30f, ly = 1e30f, hy = -1e30f;
                 int behind = 0;
                 for (int i = 0; i < 3; ++i) {
                     P[i] = &s.vertices[size_t(s.indices[t + i]) * 4];
+                    if (gWater->bank) {
+                        float unused[2];
+                        const float away = std::hypot(P[i][0] - cam.pos[0], P[i][1] - cam.pos[1]);
+                        std::copy(P[i], P[i] + 4, moved[i]);
+                        moved[i][2] += waterRise(heave, P[i][0], P[i][1], P[i][3], away, unused);
+                        P[i] = moved[i];
+                    }
                     float d[3], c[3] = {0, 0, 0};
                     for (int k = 0; k < 3; ++k) d[k] = P[i][k] - cam.pos[k];
                     for (int k = 0; k < 3; ++k) c[0] += d[k] * right[k], c[1] += d[k] * up[k], c[2] += d[k] * fwd[k];
@@ -301,16 +313,21 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                         if (b1 < 0 || b2 < 0 || b1 + b2 > 1 || z < nearZ || z >= depth[size_t(y) * W + x]) continue;
                         const float dw = P[0][3] + (P[1][3] - P[0][3]) * b1 + (P[2][3] - P[0][3]) * b2;
                         if (dw <= 0) continue;
-                        float slope[2] = {0, 0}, toEye[3], c[3], through;
-                        for (int i = 0; i < 2; ++i) {
-                            float g[2];
-                            wave(i, (cam.pos[0] + d[0] * z) / s.look->uvScale + scroll[i][0],
-                                 (cam.pos[1] + d[1] * z) / s.look->uvScale + scroll[i][1], g);
-                            slope[0] += g[0];
-                            slope[1] += g[1];
+                        float slope[8] = {}, toEye[3], c[3], through;
+                        for (int i = 0; i < 2; ++i)
+                        {
+                            float uv[2];
+                            waterLayerUv(*s.look, gWater->bank ? i : 0, cam.pos[0] + d[0] * z, cam.pos[1] + d[1] * z, uv);
+                            wave(i, uv[0] + scroll[i][0], uv[1] + scroll[i][1], slope + i * 2);
                         }
+                        float wide[2];
+                        waterSwellUv(*s.look, cam.pos[0] + d[0] * z, cam.pos[1] + d[1] * z, wide);
+                        wave(0, wide[0] + swell[0], wide[1] + swell[1], slope + 4);
+                        for (int i = 0; i < 6; ++i) slope[i] *= steep;
+                        if (gWater->bank)
+                            waterRise(heave, cam.pos[0] + d[0] * z, cam.pos[1] + d[1] * z, dw, std::hypot(d[0], d[1]) * z, slope + 6);
                         for (int k = 0; k < 3; ++k) toEye[k] = -d[k] * z;
-                        shadeWater(*s.look, *gSky, sky, slope, dw, toEye, c, through);
+                        shadeWater(*s.look, *gSky, sky, slope, steep, dw, toEye, gWater->bank, c, through);
                         float* dst = &color[(size_t(y) * W + x) * 4];
                         for (int k = 0; k < 3; ++k) dst[k] = c[k] + dst[k] * through;
                     }
