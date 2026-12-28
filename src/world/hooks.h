@@ -141,6 +141,7 @@ public:
     virtual void refBroken(uint32_t ref, float left) = 0;
     virtual void soundAt(uint32_t ref, uint32_t soun) = 0;
     virtual void megatonGone() = 0;
+    virtual void said(const f3net::SceneNews& n) = 0;  // alguien empieza una frase, o se calla a medias
     virtual void whale(const f3net::SceneNews& n) = 0;
     virtual void toast(bool drunk) { (void)drunk; }  // el invitado: le hace (o ya no) efecto el alcohol
 };

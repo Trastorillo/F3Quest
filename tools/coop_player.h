@@ -159,6 +159,10 @@ struct Player : GameView {
         return 1;
     }
     void radioStop() override { ++stops; }
+    std::vector<SpeechLine> spoken;        // lo que han dicho los personajes
+    std::vector<std::string> hushed;       // y las voces que se han callado a medias
+    float speak(const SpeechLine& l) override { return spoken.push_back(l), -1.0f; }
+    void hush(const SpeechLine& l) override { hushed.push_back(l.voiceSuffix); }
 };
 
 // Las secciones de la partida, menos la cabecera (lleva la fecha)

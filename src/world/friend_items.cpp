@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "world/game_world.h"
+#include "world/esm_text.h"
 #include "world/help_signal.h"
 #include "world/inventory.h"
 
@@ -72,6 +73,68 @@ void GameWorld::visitDoorState(uint32_t id, bool open) {
     if (here(*s)) view_.setOpenState(id, open, false);
 }
 
+// ---- Lo que dicen los personajes del anfitrión, a él o entre ellos: el invitado lo oye donde lo dicen y lee el subtítulo. Solo
+// viaja qué frase es. Las respuestas y los menús siguen siendo del anfitrión.
+void GameWorld::tellLine(const Talk& t, const SpeechLine& l, uint32_t voice) {
+    if (!trade || visiting_ || t.speaker == voiceRef_) return;  // una holocinta es del Pip-Boy de cada uno
+    f3net::SceneNews n;
+    n.what = f3net::SceneNews::What::kSay, n.ref = t.speaker, n.value = t.info, n.place = spaceOf(player());
+    std::memcpy(n.pos, l.pos, sizeof(n.pos));
+    n.voice = voice, n.listener = t.target, n.line = uint8_t(t.response), n.talk = l.conversation;
+    trade->said(n);
+}
+
+void GameWorld::tellHush(uint32_t speaker) {
+    if (!trade || visiting_ || speaker == voiceRef_) return;
+    f3net::SceneNews n;
+    n.what = f3net::SceneNews::What::kHush, n.ref = speaker;
+    trade->said(n);
+}
+
+void GameWorld::friendSays(const f3net::SceneNews& n) {
+    friendHushes(n.ref, true);  // dice una cada vez: tras un corte de la red llegan juntas, y vale la última
+    const auto in = db_.infos.find(n.value);
+    if (in == db_.infos.end() || n.line >= in->second.responses.size() || n.ref == P) return;
+    if (!cellReady_ || n.place != spaceOf(player())) return;  // aún no ha llegado donde está el anfitrión
+    const Response& r = in->second.responses[n.line];
+    const RefState* s = ref(n.ref);
+    SpeechLine l;
+    l.speaker = n.ref, l.target = n.listener, l.info = n.value, l.response = n.line, l.conversation = n.talk;
+    std::memcpy(l.pos, n.pos, sizeof(l.pos));
+    if (s) l.speakerName = refName(n.ref);
+    const float* me = player().pos;
+    if (std::hypot(std::hypot(me[0] - n.pos[0], me[1] - n.pos[1]), me[2] - n.pos[2]) < kVoiceReach)
+        l.text = gameTextToUtf8(reinterpret_cast<const uint8_t*>(r.text.data()), r.text.size());
+    if (isWandererLine(n.value)) l.text = wandererText(l.text, wandererState()), l.silent = true;
+    const Record* type = n.voice ? esm_.byFormId(n.voice) : nullptr;
+    voicePath(l, type && type->type == fourcc("VTYP") ? n.voice : 0, r.number ? r.number : n.line + 1);
+    const float d = view_.speak(l);
+    FriendLine& now = friendLines_[n.ref];
+    now.suffix = l.voiceSuffix;
+    now.until = time_ + (d > 0 ? d : std::max(2.0f, float(r.text.size()) * 0.07f)) + 0.4;
+    if (r.speakerIdle && s && here(*s)) gesture(n.ref, name(r.speakerIdle)), speechIdles_.insert(n.ref);
+    if (const RefState* o = ref(n.listener); r.listenerIdle && o && here(*o) && n.listener != P)
+        gesture(n.listener, name(r.listenerIdle)), speechIdles_.insert(n.listener), now.listener = n.listener;
+}
+
+void GameWorld::friendHushes(uint32_t speaker, bool voice) {
+    const auto it = friendLines_.find(speaker);
+    if (it == friendLines_.end()) return;
+    const FriendLine was = it->second;
+    friendLines_.erase(it);
+    if (voice) {
+        SpeechLine l;
+        l.speaker = speaker, l.voiceSuffix = was.suffix;
+        view_.hush(l);
+    }
+    for (uint32_t who : {speaker, was.listener})
+        if (who && speechIdles_.erase(who)) gesture(who, "");
+}
+
+void GameWorld::friendSilence() {
+    while (!friendLines_.empty()) friendHushes(friendLines_.begin()->first, true);
+}
+
 void GameWorld::visitScene(const f3net::SceneNews& n) {
     using W = f3net::SceneNews::What;
     if (!visiting_) return;
@@ -80,6 +143,8 @@ void GameWorld::visitScene(const f3net::SceneNews& n) {
         return view_.lodApocalypse();
     }
     if (n.what == W::kWhale) return whaleComes(n, false);
+    if (n.what == W::kSay) return friendSays(n);
+    if (n.what == W::kHush) return friendHushes(n.ref, true);
     RefState* s = n.ref == P ? nullptr : ref(n.ref);
     // Lo ha puesto un guion después de llegar el invitado
     if (const Record *c = esm_.byFormId(n.place), *b = esm_.byFormId(n.value); !s && n.what == W::kMove && n.ref >= kPlaced && b && c && c->type == fourcc("CELL")) {

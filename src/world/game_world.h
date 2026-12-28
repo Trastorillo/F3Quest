@@ -187,6 +187,7 @@ public:
     // La partida propia con el personaje como está ahora, de visita con él: para guardarla y para volver
     std::vector<uint8_t> carryHome(const std::vector<uint8_t>& home);
     void visitScene(const f3net::SceneNews& n);       // friend_items.cpp: lo que ha cambiado en el escenario del amigo
+    static constexpr float kVoiceReach = 4000;        // unidades: más lejos no se oye una voz (f3a::voice), ni sale su subtítulo de visita
     bool visitingFriend() const override { return visiting_; }
     void notify(const std::string& text) override;
     // Se ha leído la nota de una figura de origami (world/origami.h). La primera vez cuenta, y cada tres dan un kit para la
@@ -1223,6 +1224,14 @@ private:
     // Frase que dice cada uno ahora: emoción (GetDialogueEmotion) y hasta cuándo; si habla por un interfono
     struct Speaking { int emotion = 0, value = 0; double until = 0; bool throughActivator = false; };
     std::map<uint32_t, Speaking> speaking_;
+    // De visita: lo que dice cada uno en la partida del anfitrión, y quién más está con el gesto de esa frase
+    struct FriendLine { std::string suffix; uint32_t listener = 0; double until = 0; };
+    std::map<uint32_t, FriendLine> friendLines_;
+    void friendSays(const f3net::SceneNews& n);
+    void friendHushes(uint32_t speaker, bool voice);  // voice: también la voz, si aún suena
+    void friendSilence();                             // todos: se va, o carga otro sitio
+    void tellLine(const Talk& t, const SpeechLine& l, uint32_t voice);  // el anfitrión se lo cuenta al invitado
+    void tellHush(uint32_t speaker);
     // Con quién se habla por un activador (el interfono, SetTalkingActivatorActor), desde antes de elegir la primera frase
     // (IsActorTalkingThroughActivator) hasta que acaba la charla
     std::set<uint32_t> through_;

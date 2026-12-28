@@ -883,6 +883,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         log("cargar: la partida se guardó con otro Fallout3.esm; lo que falte se ignora");
     // Como recién creado
     ++loads_;
+    friendSilence();
     visiting_ = false;
     making_ = -1;
     rt_.setFrozen(false);

@@ -381,10 +381,11 @@ struct GameVr::Impl : public f3::GameView {
         float d = f3a::voice(l.voiceFolder, l.voiceSuffix, l.pos, lips);
         if (d < 0 && !l.baseVoiceFolder.empty())
             d = f3a::voice(l.baseVoiceFolder, l.voiceSuffix, l.pos, lips);
+        const float shown = d > 0 ? d : std::max(2.0f, float(l.text.size()) * 0.07f);
+        if (l.text.empty() && world && world->visiting()) return d;  // de visita, alguien lejos: no quita el subtítulo de otro
         subVoice = l.voiceSuffix;
         subWho = l.speakerName;
         subText = l.text;
-        float shown = d > 0 ? d : std::max(2.0f, float(l.text.size()) * 0.07f);
         subLeft = (l.silent || (l.conversation ? dialogueSubs : generalSubs)) ? shown + 0.6f : 0;
         subDirty = true;
         F3LOG_ONLY("partida: %s: \"%s\" (%.1f s%s)", l.speakerName.c_str(), l.text.c_str(), shown, d > 0 ? "" : ", sin voz");
