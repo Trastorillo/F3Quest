@@ -26,10 +26,10 @@ void buildTops(ExteriorCell& c);
 class Skyline {
 public:
     static constexpr int kDirs = 256;  // rumbos: el 0 mira al este (+x) y crecen hacia el norte
-    // Por rumbo: tangente de la altura del borde, distancia hasta él (kFar si es más alto que el ojo: no deja ver agua
-    // detrás), cuánto es de objeto (0: suelo) y su niebla
+    // Por rumbo: tangente de la altura del borde, distancia hasta la orilla (lo primero que asoma tras el agua), si el
+    // borde es más alto que el ojo (1: no deja ver agua detrás) y su niebla
     static constexpr float kFar = 60000;  // cabe en 16 bits
-    struct Dir { float tan = -10, dist = kFar, object = 0, fog = 0; };
+    struct Dir { float tan = -10, dist = kFar, tall = 0, fog = 0; };
 
     // Celdas cargadas alrededor de la del jugador. Hay que repetirlo si entra o sale alguna
     void begin(int cx, int cy);
@@ -49,9 +49,10 @@ private:
     Dir dirs_[kDirs], shown_[kDirs];  // lo calculado y lo que se enseña
 };
 
-// Color de lo reflejado antes de la luz (lineal). ESTIMADO: tierra seca del Yermo y hormigón sucio
-constexpr float kBankGround[3] = {0.24f, 0.19f, 0.13f};
-constexpr float kBankObject[3] = {0.19f, 0.175f, 0.15f};
+// Color de la silueta antes de la luz (lineal). ESTIMADO: entre la tierra seca del Yermo y el hormigón sucio
+constexpr float kBankColor[3] = {0.215f, 0.183f, 0.14f};
+// El reflejo solo se ve cerca de la orilla: entero hasta kShoreNear de ella, y nada desde kShoreFar (14 y 50 m)
+constexpr float kShoreNear = 1000, kShoreFar = 3500;
 // Luz con la que se ve: la del ambiente y una parte de la del sol
 void bankLight(const SkyState& s, float out[3]);
 

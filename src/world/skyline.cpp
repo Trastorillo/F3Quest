@@ -154,10 +154,11 @@ void Skyline::march(const float eye[3], const SkyState& sky, int count, float dt
             const float high = tall > 0 ? bed + tall : land;
             if (high <= level) continue;
             const float dist = d * kLandSpacing, t = std::min((high - 2 * level + eye[2]) / dist, kTanMax);  // desde el ojo reflejado
-            if (t > best.tan) best.tan = t, far_ = dist, best.dist = high > eye[2] ? kFar : std::min(dist, kFar), best.object = std::clamp(tall / 80, 0.0f, 1.0f);
+            if (best.dist == kFar && high > level + 6) best.dist = std::min(dist, kFar);
+            if (t > best.tan) best.tan = t, far_ = dist, best.tall = std::clamp((high - eye[2]) / 60, 0.0f, 1.0f);
         }
         if (best.tan > -10) best.fog = skyFog(sky, far_);
-        else best.tan = -0.1f, best.dist = kFar;  // nada: por debajo de cualquier reflejo
+        else best.tan = -0.1f;  // nada: por debajo de cualquier reflejo
         dirs_[next_] = best;
     }
     // Lo que se enseña va hacia lo calculado poco a poco: si algo cambia de golpe, el reflejo se funde en vez de saltar
@@ -165,8 +166,11 @@ void Skyline::march(const float eye[3], const SkyState& sky, int count, float dt
     for (int i = 0; i < kDirs; ++i) {
         Dir& s = shown_[i];
         const Dir& w = dirs_[i];
-        s.tan += (w.tan - s.tan) * k, s.object += (w.object - s.object) * k, s.fog += (w.fog - s.fog) * k;
-        s.dist = 1 / (1 / s.dist + (1 / w.dist - 1 / s.dist) * k);
+        s.tan += (w.tan - s.tan) * k, s.tall += (w.tall - s.tall) * k, s.fog += (w.fog - s.fog) * k;
+        // La orilla, suavizada con los rumbos vecinos (unos 6 grados a cada lado): donde acaba, el reflejo se funde también de lado
+        float near_ = 0;
+        for (int j = -4; j <= 4; ++j) near_ += float(5 - std::abs(j)) / 25 / dirs_[(i + j + kDirs) % kDirs].dist;
+        s.dist = 1 / (1 / s.dist + (near_ - 1 / s.dist) * k);
     }
 }
 
@@ -175,7 +179,7 @@ Skyline::Dir Skyline::at(float x, float y) const {
     const float f = std::floor(u), t = u - f;
     const Dir &a = shown_[(int(f) + kDirs) % kDirs], &b = shown_[(int(f) + 1 + kDirs) % kDirs];
     auto mix = [t](float p, float q) { return p + (q - p) * t; };
-    return {mix(a.tan, b.tan), mix(a.dist, b.dist), mix(a.object, b.object), mix(a.fog, b.fog)};
+    return {mix(a.tan, b.tan), mix(a.dist, b.dist), mix(a.tall, b.tall), mix(a.fog, b.fog)};
 }
 
 void bankLight(const SkyState& s, float out[3]) {

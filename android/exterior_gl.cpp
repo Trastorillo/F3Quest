@@ -349,6 +349,8 @@ uniform highp vec2 uSwell;
 out highp vec4 vUv;
 out highp vec2 vSwell;
 out highp vec4 vEye;                 // del agua al ojo, y profundidad
+out highp vec3 vFrom;                // de la cámara del reflejo al agua
+uniform highp vec3 uMirPos;
 out highp vec2 vRise;                // pendiente de la ondulación
 uniform highp vec3 uHeave[HEAVES];   // waterHeave
 uniform highp vec3 uTall;            // alto de cada onda
@@ -361,6 +363,7 @@ void main() {
     vec3 a = vec3(dot(uHeave[0].xy, p.xy), dot(uHeave[1].xy, p.xy), dot(uHeave[2].xy, p.xy)) - vec3(uHeave[0].z, uHeave[1].z, uHeave[2].z);
     vec3 c = cos(a) * tall;
     p.z += dot(sin(a), tall);
+    vFrom = p - uMirPos;
     vRise = uHeave[0].xy * c.x + uHeave[1].xy * c.y + uHeave[2].xy * c.z;
     vSwell = vec2(dot(aPos.xy, uSwellUv.xy), dot(aPos.xy, uSwellUv.zw)) + uSwell;
     vEye = vec4(EYE_OF(uEye) - p, aPos.w);
@@ -373,8 +376,12 @@ in highp vec4 vUv;
 in highp vec4 vEye;
 in highp vec2 vSwell;
 in highp vec2 vRise;
-uniform highp sampler2D uBank;       // por rumbo: tangente del borde, distancia, si es objeto y su niebla
-uniform vec3 uBankGround, uBankObject;  // ya con su luz
+in highp vec3 vFrom;
+uniform sampler2D uMirror;           // lo que se refleja, pintado desde la cámara de water_mirror.h (solo Quality)
+uniform highp vec3 uMirAhead, uMirRight, uMirUp;
+uniform float uMirOn;
+uniform highp sampler2D uBank;       // por rumbo: tangente del borde, distancia a la orilla, si tapa y su niebla
+uniform vec3 uBankColor;             // ya con su luz
 uniform vec4 uGlint;                 // color de los destellos (con lo que suman) y pendiente media
 uniform highp sampler2D uWaves;      // pendiente de las dos capas (RG y BA)
 uniform float uRange;
@@ -422,9 +429,22 @@ void main() {
     vec4 b = textureLod(uBank, vec2(atan(r.y, r.x) * 0.15915494, 0.5), 0.0);
     // De lejos una ola ocupa menos que un píxel: el borde se ensancha con lo que cambia rt de uno a otro, y no chispea
     float soft = max(0.08, fwidth(rt));
-    float over = (1.0 - smoothstep(b.x - soft, b.x + soft, rt)) * sat((b.y * 1.1 - length(vEye.xy)) / (b.y * 0.2));
-    vec3 own = mix(uBankGround, uBankObject, b.z) * (0.45 + 0.8 * sat(rt / max(b.x, 0.01)));
-    up = mix(up, mix(own, uFogColor, b.w), over);
+    float away = length(vEye.xy);
+    float shore = max(b.z, sat((b.y * 1.1 - away) / (b.y * 0.2))) * (1.0 - smoothstep(SHORE_NEAR, SHORE_FAR, b.y - away));
+    float over = (1.0 - smoothstep(b.x - soft, b.x + soft, rt)) * shore;
+    vec3 own = uBankColor * (0.45 + 0.8 * sat(rt / max(b.x, 0.01)));
+    vec3 bank = mix(up, mix(own, uFogColor, b.w), over);
+    if (uMirOn * shore > 0.0) {
+        // El reflejo, como si estuviera a 11 m del agua: cada ojo mira su punto, y la imagen queda dentro y no pegada encima.
+        // Lo que la cámara no llega a ver (los lados, o al girar deprisa) se queda con la silueta
+        highp vec3 to = vFrom + vec3(r.xy, max(r.z, 0.0)) * 800.0;
+        highp float deep = max(dot(to, uMirAhead), 1.0);
+        highp vec2 at = vec2(dot(to, uMirRight), dot(to, uMirUp)) / deep;
+        float in_ = sat((1.0 - abs(at.x)) * 8.0) * sat((1.0 - abs(at.y)) * 8.0) * uMirOn;
+        vec4 seen = textureLod(uMirror, at * 0.5 + 0.5, 0.0) * shore;  // donde solo hay cielo, vacía
+        bank = mix(bank, up * (1.0 - seen.a) + seen.rgb, in_);
+    }
+    up = bank;
     vec3 mirror = mix(uReflection * light, up, uOptics.y);
     // Destellos: las dos capas a la vez hacia el sol
     float glint = sat(-0.35 * dot(w.xy, uSunPos.xy) / uGlint.w) * sat(-0.35 * dot(w.zw, uSunPos.xy) / uGlint.w);
@@ -796,6 +816,8 @@ bool ExteriorView::init() {
     wfs.replace(wfs.find("SKY_N"), 5, std::to_string(f3::kWaterSky));
     for (size_t at; (at = wfs.find("FLAT")) != std::string::npos;) wfs.replace(at, 4, std::to_string(f3::kWaterFlatDistance));
     wfs.replace(wfs.find("SWELL_TALL"), 10, std::to_string(f3::kWaterSwellTall));
+    wfs.replace(wfs.find("SHORE_NEAR"), 10, std::to_string(f3::kShoreNear));
+    wfs.replace(wfs.find("SHORE_FAR"), 9, std::to_string(f3::kShoreFar));
     wfs.replace(wfs.find("HEAVE_SHADE"), 11, std::to_string(f3::kHeaveShade));
     std::string wvs = kWaterVs;
     static_assert(f3::kHeaves == 3, "el shader lleva las tres a mano");
@@ -810,10 +832,13 @@ bool ExteriorView::init() {
     wu_.sun = A("uSun"); wu_.sunDir = A("uSunDir"); wu_.sunPos = A("uSunPos"); wu_.sunColor = A("uSunColor");
     wu_.fogColor = A("uFogColor"); wu_.fog = A("uFog"); wu_.grade = A("uGrade"); wu_.gradeOff = A("uGradeOff");
     wu_.swell = A("uSwell"); wu_.swellUv = A("uSwellUv"); wu_.glint = A("uGlint"); wu_.heave = A("uHeave"); wu_.tall = A("uTall");
-    wu_.bankGround = A("uBankGround"); wu_.bankObject = A("uBankObject");
+    wu_.bankColor = A("uBankColor"); wu_.mirPos = A("uMirPos"); wu_.mirAhead = A("uMirAhead");
+    wu_.mirRight = A("uMirRight"); wu_.mirUp = A("uMirUp"); wu_.mirOn = A("uMirOn");
     glUseProgram(waterProg_);
     glUniform1i(A("uWaves"), 0);
     glUniform1i(A("uBank"), 1);
+    glUniform1i(A("uMirror"), 2);
+    mirror_.reset(), mirrorList_.clear(), mirrorSeen_ = false;
     glGenTextures(1, &bankTex_);
     glBindTexture(GL_TEXTURE_2D, bankTex_);
     glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA16F, f3::Skyline::kDirs, 1);
@@ -907,6 +932,7 @@ void ExteriorView::stop() {
         lastEsm_ = esm_;
     }
     sunMap_.forget(), sunList_.clear();
+    mirror_.forget(), mirrorList_.clear(), mirrorSeen_ = false;
     sunOn_ = 0, sunSeen_ = sunGoal_ = 1;
     world_.reset();
     centerX_ = centerY_ = 1 << 30;
@@ -1480,15 +1506,23 @@ void ExteriorView::drawWater(const float vp[16], const float eye[3], const EyesF
                 glActiveTexture(GL_TEXTURE1);
                 glBindTexture(GL_TEXTURE_2D, bankTex_);
                 glActiveTexture(GL_TEXTURE0);
-                float lit[3], own[2][3];
+                float lit[3], own[3];
                 f3::bankLight(sky, lit);
-                for (int i = 0; i < 3; ++i) own[0][i] = f3::kBankGround[i] * lit[i], own[1][i] = f3::kBankObject[i] * lit[i];
+                for (int i = 0; i < 3; ++i) own[i] = f3::kBankColor[i] * lit[i];
                 float heave[f3::kHeaves][3];
                 for (int i = 0; i < f3::kHeaves; ++i) f3::waterHeave(i, waterTime_, heave[i]);
                 glUniform3fv(wu_.heave, f3::kHeaves, heave[0]);
                 glUniform3f(wu_.tall, f3::kHeave[0].tall, f3::kHeave[1].tall, f3::kHeave[2].tall);
-                glUniform3fv(wu_.bankGround, 1, own[0]);
-                glUniform3fv(wu_.bankObject, 1, own[1]);
+                glUniform3fv(wu_.bankColor, 1, own);
+                const fxgl::MirrorEye& m = mirror_.now();
+                glUniform3fv(wu_.mirPos, 1, m.pos), glUniform3fv(wu_.mirAhead, 1, m.ahead);
+                glUniform3fv(wu_.mirRight, 1, m.right), glUniform3fv(wu_.mirUp, 1, m.up);
+                mirror_.bind(2);
+                // Para la próxima imagen: el ojo y hacia dónde mira (mirando muy abajo vale lo de antes)
+                const float len = std::sqrt(vp[3] * vp[3] + vp[7] * vp[7] + vp[11] * vp[11]), flat = std::hypot(vp[3], vp[7]);
+                if (flat > 0.3f * len) mirrorWay_[0] = vp[3] / flat, mirrorWay_[1] = vp[7] / flat;
+                std::memcpy(mirrorEye_, eye, sizeof mirrorEye_);
+                mirrorNear_ = 1e30f;
                 glUniformMatrix4fv(wu_.vp, 1, GL_FALSE, vp);
                 glUniform3fv(wu_.eye, 1, eye);
                 float colors[f3::kWaterSky][3];
@@ -1506,6 +1540,10 @@ void ExteriorView::drawWater(const float vp[16], const float eye[3], const EyesF
                 glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
                 glDisable(GL_CULL_FACE);
             }
+            // La cámara vale para el agua de una altura: la de la superficie más cercana
+            const float gap = std::hypot(s.center[0] - eye[0], s.center[1] - eye[1]) - s.radius;
+            if (gap < mirrorNear_ && eye[2] > s.center[2]) mirrorNear_ = gap, mirrorLevel_ = s.center[2], mirrorSeen_ = true;
+            glUniform1f(wu_.mirOn, fxgl::relief && mirror_.ready() && std::fabs(mirror_.now().level - s.center[2]) < 4 ? mirrorOn_ : 0.0f);
             const f3::WaterLook& l = *s.look;
             float scroll[4], refl[3];
             f3::waterScroll(l, 0, waterTime_, scroll);
@@ -1535,6 +1573,73 @@ void ExteriorView::drawWater(const float vp[16], const float eye[3], const EyesF
         }
     }
     if (ready) glUseProgram(objectProg_);
+}
+
+// Lo que se refleja en el agua (water_mirror.h): un trozo por fotograma. Solo si en el anterior se ha visto agua
+void ExteriorView::castMirror() {
+    const bool wanted = mirrorSeen_ && mirrorNear_ < 6000;
+    mirrorSeen_ = false;
+    if (!fxgl::relief || !active_) return;
+    if (!wanted) {
+        mirror_.forget(), mirrorList_.clear(), mirrorOn_ = 0;
+        return;
+    }
+    if (!mirror_.working()) {
+        mirror_.start(mirrorEye_, mirrorWay_[0], mirrorWay_[1], mirrorLevel_);
+        mirrorList_.clear(), mirrorNext_ = 0;
+        if (!mirror_.working()) return;
+        const fxgl::MirrorEye& at = mirror_.next();
+        for (const auto& [k, c] : cells_) {
+            if (!c.uploaded) continue;
+            const bool full = c.data->kind == f3::ExteriorKind::Objects;
+            if (!full && c.data->kind != f3::ExteriorKind::Terrain) continue;
+            if (c.tVao && c.data->hasLand) {
+                const f3::TerrainChunk& t = c.data->terrain;
+                const float half = f3::kExteriorCellSize / 2, hz = (t.maxZ - t.minZ) / 2, center[3] = {t.originX() + half, t.originY() + half, (t.minZ + t.maxZ) / 2};
+                const float r = std::sqrt(2 * half * half + hz * hz);
+                if (at.sees(center, r)) mirrorList_.push_back({std::hypot(center[0] - at.pos[0], center[1] - at.pos[1]) - r, nullptr, &c, 0});
+            }
+            if (!full) continue;
+            const auto& places = c.data->scene.placements;
+            for (size_t pi = 0; pi < places.size(); ++pi) {
+                const f3::Placement& p = places[pi];
+                if (p.hidden || p.actor || p.radius < 60 || p.model < 0 || size_t(p.model) >= c.models.size() || !c.models[size_t(p.model)]) continue;
+                const float far = std::hypot(p.center[0] - at.pos[0], p.center[1] - at.pos[1]);
+                if (p.radius < far * 0.03f || !at.sees(p.center, p.radius)) continue;  // no abulta ni 3 grados
+                mirrorList_.push_back({far - p.radius, c.models[size_t(p.model)], &c, pi});
+            }
+        }
+        // De cerca a lejos: lo tapado no se pinta, y si hay demasiado se queda fuera lo lejano
+        std::sort(mirrorList_.begin(), mirrorList_.end(), [](const Mirrored& a, const Mirrored& b) { return a.far < b.far; });
+        mirrorTris_ = mirrorPieces_ = 0;
+    }
+    static constexpr float kStill[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    mirror_.begin(sky_.state());
+    long drawn = 0;
+    for (size_t end = std::min(mirrorList_.size(), mirrorNext_ + kMirrorObjects); mirrorNext_ < end && drawn < kMirrorTriangles; ++mirrorNext_) {
+        const Mirrored& s = mirrorList_[mirrorNext_];
+        if (!s.model) {
+            mirror_.place(kStill);
+            for (int q = 0; q < 4; ++q) {
+                mirror_.draw(s.cell->tVao, s.cell->quadCount[q], size_t(s.cell->quadFirst[q]), s.cell->quadTex[q][0] ? s.cell->quadTex[q][0] : fallbackTex_, -1, true, nullptr);
+                drawn += s.cell->quadCount[q] / 3;
+            }
+            continue;
+        }
+        if (s.cell->doors.shapeDeltas(int(s.placement))) continue;  // una puerta abierta
+        mirror_.place(s.cell->data->scene.placements[s.placement].m);
+        for (const Shape& g : s.model->shapes) {
+            if (g.blend || g.hair || g.skinned || g.fx.surface) continue;
+            mirror_.draw(g.vao, g.count, 0, g.tex ? g.tex : fallbackTex_, g.alphaRef > 0 ? g.alphaRef : -1, false, g.unlit ? g.emissive : nullptr);
+            drawn += g.count / 3;
+        }
+    }
+    mirrorTris_ += drawn, ++mirrorPieces_;
+    const bool whole = mirrorNext_ >= mirrorList_.size() || mirrorTris_ > kMirrorMost;
+    mirror_.end(whole);
+    if (whole && ++mirrorCount_ % 200 == 1)
+        XLOGI("reflejo del agua: %zu objetos, %ld triángulos en %d trozos", mirrorNext_, mirrorTris_, mirrorPieces_);
+    if (mirror_.ready()) mirrorOn_ = std::min(1.0f, mirrorOn_ + 0.05f);
 }
 
 // Las sombras del sol: un trozo del mapa por fotograma, y al acabar se cambia por el anterior
@@ -1598,6 +1703,7 @@ float ExteriorView::sunAt(const float at[3]) const {
 }
 
 void ExteriorView::freeCell(Cell& c) {
+    mirror_.abandon(), mirrorList_.clear();
     bankStale_ = true;
     sunMap_.abandon();
     if (onArea && c.uploaded && c.data && c.data->kind == f3::ExteriorKind::Objects) onArea(c.data->scene, c.data->collision, false);

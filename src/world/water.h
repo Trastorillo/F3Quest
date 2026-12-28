@@ -167,11 +167,12 @@ inline void shadeWater(const WaterLook& w, const SkyState& s, const float sky[kW
         const Skyline::Dir b = bank->at(r[0], r[1]);
         const float away = std::sqrt(toEye[0] * toEye[0] + toEye[1] * toEye[1]);
         auto smooth = [&](float lo, float hi, float x) { const float q = sat((x - lo) / (hi - lo)); return q * q * (3 - 2 * q); };
-        const float in = (1 - smooth(b.tan - 0.08f, b.tan + 0.08f, rt)) * sat((b.dist * 1.1f - away) / (b.dist * 0.2f));
+        const float in = (1 - smooth(b.tan - 0.08f, b.tan + 0.08f, rt)) * std::max(b.tall, sat((b.dist * 1.1f - away) / (b.dist * 0.2f))) *
+                         (1 - smooth(kShoreNear, kShoreFar, b.dist - away));
         bankLight(s, bankLit);
         const float shade = 0.45f + 0.8f * sat(rt / std::max(b.tan, 0.01f));  // más oscuro al pie, donde toca el agua
         for (int k = 0; k < 3; ++k) {
-            const float own = (kBankGround[k] + (kBankObject[k] - kBankGround[k]) * b.object) * bankLit[k] * shade;
+            const float own = kBankColor[k] * bankLit[k] * shade;
             up[k] += (own + (s.fogColor[k] - own) * b.fog - up[k]) * in;
         }
         const float a = sat((slope[0] * s.sunPos[0] + slope[1] * s.sunPos[1]) * -0.35f / steep);

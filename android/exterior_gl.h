@@ -30,6 +30,7 @@
 #include "fx_gl.h"
 #include "mirror_gl.h"
 #include "stereo.h"
+#include "water_mirror.h"
 
 namespace f3x {
 
@@ -74,6 +75,7 @@ public:
     // Las sombras del sol (modo Quality): una vez por fotograma, antes de ponerse a pintar los ojos
     // load: qué parte de su tiempo gasta la gráfica (RenderScale::load)
     void castSun(const float player[3], float load);
+    void castMirror();  // lo mismo con el reflejo del agua
     bool sunReady() const { return sunMap_.ready(); }
     float sunAt(const float at[3]) const;  // 1 al sol, 0 si un objeto lo tapa
     // Color del cielo (lineal) para borrar la pantalla
@@ -359,7 +361,7 @@ private:
     GLuint waterProg_ = 0;
     struct {
         GLint vp, eye, scroll, uvScale, range, shallow, deep, reflection, optics, murk, sky, ambient, sun, sunDir, sunPos,
-            sunColor, fogColor, fog, grade, gradeOff, swell, swellUv, bankGround, bankObject, glint, heave, tall;
+            sunColor, fogColor, fog, grade, gradeOff, swell, swellUv, bankColor, mirPos, mirAhead, mirRight, mirUp, mirOn, glint, heave, tall;
     } wu_{};
     // Orillas y edificios en el reflejo del agua (world/skyline.h): una textura de una fila, un texel por rumbo
     f3::Skyline bank_;
@@ -368,6 +370,17 @@ private:
     double bankTime_ = -1;    // una vez por fotograma, aunque se pinte ojo a ojo
     int bankX_ = 1 << 30, bankY_ = 1 << 30;
     void updateBank(const float eye[3]);
+    // Reflejo con cámara (water_mirror.h, modo Quality)
+    fxgl::WaterMirror mirror_;
+    struct Mirrored { float far; const Model* model; const Cell* cell; size_t placement; };  // model nullptr: el suelo de la celda
+    std::vector<Mirrored> mirrorList_;
+    size_t mirrorNext_ = 0;
+    static constexpr long kMirrorTriangles = 30000, kMirrorMost = 150000;  // por fotograma y en total. A OJO: sin medir en las gafas
+    static constexpr size_t kMirrorObjects = 80;
+    long mirrorTris_ = 0;
+    int mirrorPieces_ = 0, mirrorCount_ = 0;
+    float mirrorEye_[3] = {}, mirrorWay_[2] = {1, 0}, mirrorLevel_ = 0, mirrorNear_ = 1e30f, mirrorOn_ = 0;
+    bool mirrorSeen_ = false;  // se ha pintado agua en el último fotograma
     GLuint skyProg_ = 0, skyVao_ = 0, skyVbo_ = 0, skyIbo_ = 0;
     // Cielo: clima, hora, nubes, sol y estrellas
     f3::SkySystem sky_;
