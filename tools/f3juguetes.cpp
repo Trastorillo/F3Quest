@@ -150,6 +150,7 @@ int juguetesCommand(int argc, char** argv) {
         }
         lo.release(0);  // la derecha ya no lo tiene
         const bool kept = lo.held(1) == ref;
+        rested = false;  // la de antes no cuenta, si se le escapó al primer tirón
         lo.release(1);
         float t = 0, last[3];
         for (; t < 20 && !rested; t += dt) tick();

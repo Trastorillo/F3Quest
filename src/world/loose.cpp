@@ -130,10 +130,11 @@ bool LooseBody::create(const NifModel& model, const float m[16], bool fine) {
                     dup = std::fabs(pts_[i] - p[0]) + std::fabs(pts_[i + 1] - p[1]) + std::fabs(pts_[i + 2] - p[2]) < 0.2f;
                 if (!dup) pts_.insert(pts_.end(), p, p + 3);
             }
+    held_ = pts_.size();
     // Los grandes y desparramados (un esqueleto tirado) se hundirían entre punto y punto: se añade el vértice más alejado de los
     // que ya hay, hasta que ninguno quede a más de kGap
     constexpr float kGap = 9;
-    constexpr size_t kMost = 72;
+    constexpr size_t kMost = 48;
     if (fine && std::max({half_[0], half_[1], half_[2]}) > 30) {
         std::vector<float> all, away;
         for (const NifShape& sh : model.shapes)
@@ -279,7 +280,8 @@ void LooseBody::substep(float h, const Target* target, const std::vector<Collisi
 
     struct Contact { float r[3], n[3], depth; };
     std::vector<Contact> hits;
-    for (size_t i = 0; i < pts_.size(); i += 3) {
+    const size_t used = target ? held_ : pts_.size();
+    for (size_t i = 0; i < used; i += 3) {
         float a[3], r[3], p[3];
         rotate(rwas, &pts_[i], a);
         rotate(r_, &pts_[i], r);

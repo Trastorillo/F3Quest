@@ -40,6 +40,7 @@ public:
 private:
     void substep(float h, const Target* target, const std::vector<CollisionTri>& tris);
     std::vector<float> pts_;                     // puntos salientes, desde el centro, ya con la escala
+    size_t held_ = 0;                            // los primeros, que bastan en la mano (con más tropieza con todo)
     float c_[3] = {0, 0, 0};                     // centro desde el origen (ejes del modelo, con la escala)
     float invI_[3] = {1, 1, 1};                  // inversa de la inercia por unidad de masa
     float half_[3] = {1, 1, 1}, radius_ = 1;
