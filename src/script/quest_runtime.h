@@ -67,6 +67,9 @@ public:
                          uint32_t blockParam = 0, float seconds = 0);
     // Guion suelto sin variables propias (resultado de una INFO), ejecutado por self
     void runResultScript(const ScriptCode& sc, uint32_t self, const std::string& what);
+    // El de una frase de radio. De visita también corre, porque la emisora lleva en sus variables qué toca poner (GNR no
+    // llega a la música sin ellas), pero solo pone variables: ni misiones ni nada del mundo del amigo
+    void runRadioScript(const ScriptCode& sc, uint32_t self, const std::string& what);
     // ¿Tiene este guion un bloque de ese tipo? (carga el SCPT la primera vez)
     // Guion de un efecto de magia sobre self: sus variables son de la instancia, no de quien lo recibe
     void runEffectScript(uint32_t instance, uint32_t scriptId, uint16_t blockType, uint32_t self, float seconds);
