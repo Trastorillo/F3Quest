@@ -196,11 +196,13 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
                 w.beginCombat(a, e);
                 return;
             }
-        if (a.aggression > 0 && !a.restrained && a.think <= 0) {
+        const bool guards = CombatWorld::guards(a);
+        if ((a.aggression > 0 || guards) && !a.restrained && a.think <= 0) {
             a.think = 0.4f + w.rnd() * 0.3f;
             float range = std::max(a.aggroRadius, a.alert ? 2500.0f : 1000.0f);
             // Al jugador lo busca en todo lo que alcanza la detección (lo que lo deja verlo ya lo dice ella)
             if (w.detectionLevel(a.ref, kHookPlayerRef) == CombatWorld::kSeen) range = std::max(range, 6000.0f);
+            if (guards) range = a.aggroRadius;
             if (uint32_t e = lookForEnemy(w, a, range)) {
                 w.beginCombat(a, e);
                 return;

@@ -977,7 +977,11 @@ bool CombatWorld::hostileTo(const Combatant& a, uint32_t other) const {
     int r = reaction(a, other);
     if (r >= 2) return false;
     switch (a.aggression) {
-        case 0: return false;
+        case 0: {
+            if (!guards(a) || (query && query->isUnconscious(a.ref))) return false;  // apagada
+            const auto near = [&](const Target& t) { return t.valid && std::hypot(t.pos[0] - a.pos[0], t.pos[1] - a.pos[1], t.pos[2] - a.pos[2]) <= a.aggroRadius; };
+            return near(targetOf(other)) || (other == kHookPlayerRef && near(targetOf(kVisitor)));
+        }
         case 1: return r == 1 || (a.creature && other == kHookPlayerRef);  // las criaturas agresivas van a por el jugador
         case 2: return true;
         default: return true;
