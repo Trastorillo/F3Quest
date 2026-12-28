@@ -26,7 +26,7 @@ void put(ActorHooks& a, uint32_t who, const Goods& g, bool silent) {
 }  // namespace
 
 void FriendItems::toast(bool drunk) {
-    if (side_ != kGuest) return;
+    if (side_ != kGuest || lookOnly_) return;
     f3net::SceneNews n;
     n.what = f3net::SceneNews::What::kToast, n.value = drunk;
     out_.push_back(f3net::packScene(n));
@@ -136,6 +136,25 @@ void GameWorld::visitScene(const f3net::SceneNews& n) {
     }
 }
 
+std::string GameWorld::refText(uint32_t id) {
+    const RefState* s = ref(id);
+    char t[640];
+    if (!s) return std::snprintf(t, sizeof t, "%08X does not exist", unsigned(id)), t;
+    int n = std::snprintf(t, sizeof t, "ref %08X base %08X cell %08X world %08X pos %.1f %.1f %.1f rot %.3f %.3f %.3f enabled %d self %d open %d locked %d",
+        unsigned(id), unsigned(s->base), unsigned(s->cell), unsigned(s->world), double(s->pos[0]), double(s->pos[1]), double(s->pos[2]),
+        double(s->rot[0]), double(s->rot[1]), double(s->rot[2]), s->enabled, s->selfEnabled, s->open, s->locked);
+    std::string out(t, size_t(std::max(0, n)));
+    if (const auto a = animGroups_.find(id); a != animGroups_.end()) out += " anim " + std::to_string(a->second.first);
+    if (const auto h = x_.objectHealth.find(id); h != x_.objectHealth.end()) out += " objectHealth " + std::to_string(h->second);
+    if (x_.destroyed.count(id)) out += " destroyed";
+    if (s->placed) out += " placed";
+    if (s->actor) {
+        n = std::snprintf(t, sizeof t, " health %.0f dead %d package %08X sitting %08X", hooks_.actors->getAV(id, 16), isDead(id), unsigned(s->current), unsigned(s->sittingOn));
+        out.append(t, size_t(std::max(0, n)));
+    }
+    return out;
+}
+
 bool GameWorld::visitActivate(uint32_t id) {
     const Lend k = lendKind(id);
     if (!trade || k == Lend::kNothing) return true;  // no pasa nada: el mundo es de otro
@@ -201,7 +220,7 @@ bool GameWorld::takeFromFriend(uint32_t box, uint32_t form, int n) {
 
 bool GameWorld::leaveWithFriend(uint32_t form) {
     if (!visiting_) return true;
-    if (trade && lendable(form)) return true;
+    if (trade && !trade->lookOnly() && lendable(form)) return true;
     if (trade) trade->refuse(true);
     return false;
 }
@@ -240,7 +259,7 @@ void FriendItems::update(GameWorld& w, f3net::Link& link) {
             continue;
         }
         if (f3net::SceneNews n; side_ == kHost && f3net::unpackScene(m, n)) {
-            if (n.what == f3net::SceneNews::What::kToast) w.friendDrinks(n.value != 0);
+            if (n.what == f3net::SceneNews::What::kToast && !lookOnly_) w.friendDrinks(n.value != 0);
             continue;
         }
         if (!f3net::unpackDeal(m, d)) continue;
@@ -291,6 +310,10 @@ void FriendItems::settle(GameWorld& w) {
 
 void FriendItems::ask(uint32_t ref, bool box) {
     if (side_ != kGuest) return;
+    if (lookOnly_) {
+        if (tell) tell(help_text::kLookOnly);
+        return;
+    }
     if (box) return asked_ = ref, send(Deal::What::kOpen, ref);
     Deal d;
     d.what = Deal::What::kTake, d.ref = ref;
@@ -321,7 +344,7 @@ void FriendItems::drop(uint32_t form, int n, float condition, uint32_t cell, con
 }
 
 void FriendItems::refuse(bool leaving) {
-    if (leaving && tell) tell(help_text::kNotHere);
+    if (leaving && tell) tell(lookOnly_ ? help_text::kLookOnly : help_text::kNotHere);
     else refused_ = true;  // con todo el contenedor a la vez, se dice una vez
 }
 
@@ -455,6 +478,7 @@ void FriendItems::asHost(GameWorld& w, const Deal& d) {
     using W = GameWorld::Lend;
     ActorHooks& a = w.actorHooks();
     const W kind = w.lendKind(d.ref);
+    if (lookOnly_) return;
     if (askFirst_ && (d.what == Deal::What::kTake || d.what == Deal::What::kOpen || d.what == Deal::What::kTakeFrom)) {
         if (wants) wants();
         return send(Deal::What::kNo, d.ref, Deal::Why::kNotAllowed);

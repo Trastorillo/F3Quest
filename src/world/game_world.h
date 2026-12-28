@@ -491,6 +491,7 @@ public:
     };
     void setFriends(const std::vector<Friend>& all);
     std::vector<FriendMark> friendMarks(bool worldMap) override;
+    std::string refText(uint32_t ref);           // cómo está ahora, para corregir fallos (Port Dev)
     const Friend* companion() const;             // con quien se está jugando, o nullptr
     bool friendAt(const Friend& f, bool worldMap, float pos[3]);  // false: no está en ese mapa, ni hay puerta que lleve
     uint32_t playerSpace(float pos[3]);          // mundo o celda del jugador, y dónde

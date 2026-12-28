@@ -83,6 +83,7 @@ public:
     void sendActors(const Actors& actors);
     std::vector<Fight> takeFight() { return std::move(fightIn_); }
     std::string takeMeta() { return std::exchange(metaIn_, {}); }  // el nombre de Meta que ha enseñado; vacío: nada nuevo
+    std::vector<Debug> takeDebug() { return std::exchange(debugIn_, {}); }  // de o para Port Dev; quien lo recoge mira si toca
     std::vector<uint8_t> takeLook() { return std::exchange(lookIn_, {}); }  // cómo es el otro (look.h); vacío: nada nuevo
     // Chat de voz (voice.h): va suelto, como la postura. voiceOn: si el otro lo tiene puesto; -1: no lo ha dicho (una versión de antes)
     void sendVoice(const std::vector<VoiceFrame>& frames);
@@ -143,6 +144,7 @@ private:
     Actors latest_;
     std::vector<Fight> fightIn_;
     std::string metaIn_;
+    std::vector<Debug> debugIn_;
     std::vector<VoiceFrame> voiceIn_;
     int voiceOn_ = -1;
     uint32_t actorsSent_ = 0, actorsSeen_ = 0;

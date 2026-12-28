@@ -234,10 +234,11 @@ bool BugMarks::unlock(const std::string& own, const std::string& shared) {
         }
         if (readKey(mine) == key) fs::remove(left, ec);  // si no se ha guardado bien, se queda para la próxima
     }
-    return dev_ = !readKey(mine).empty();
+    key_ = readKey(mine);
+    return dev_ = !key_.empty();
 }
 
-bool BugMarks::write(const std::string& line) {
+bool BugMarks::begin() {
     std::error_code ec;
     if (folder_.empty()) {
         const std::string name = root_ + "/" + stamp("%Y-%m-%d_%H-%M-%S");
@@ -246,6 +247,22 @@ bool BugMarks::write(const std::string& line) {
         if (!fs::create_directories(fs::u8path(dir), ec)) return false;
         folder_ = dir;
     }
+    return true;
+}
+
+bool BugMarks::there(int number, const std::string& text) {
+    return dev_ && write("{\"mark\":" + std::to_string(number) + ",\"there\":" + quoted(text) + "}");
+}
+
+bool BugMarks::keep(const std::string& name, const std::string& text) {
+    if (!dev_ || !begin()) return false;
+    std::ofstream out(fs::u8path(folder_ + "/" + name), std::ios::binary | std::ios::trunc);
+    out << text;
+    return bool(out);
+}
+
+bool BugMarks::write(const std::string& line) {
+    if (!begin()) return false;
     std::ofstream out(fs::u8path(folder_ + "/marks.jsonl"), std::ios::binary | std::ios::app);
     out << line << "\n";
     out.flush();

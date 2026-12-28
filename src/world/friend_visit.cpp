@@ -49,10 +49,10 @@ void FriendVisit::closeDoor() {
     if (role_ == kHost) stop();
 }
 
-void FriendVisit::travel(const std::string& friendName, const f3net::Address& door, const std::string& myName, bool own) {
+void FriendVisit::travel(const std::string& friendName, const f3net::Address& door, const std::string& myName, bool own, bool look) {
     if (role_ == kCalling || role_ == kThere) return;
     stop();
-    friend_ = friendName, own_ = own;
+    friend_ = friendName, own_ = own || look, look_ = look;
     Link::Config c;
     c.role = f3net::Role::kGuest, c.version = version_, c.name = myName, c.data = data_;
     c.port = 0, c.broadcast = false, c.address = door.text(true);
@@ -145,7 +145,7 @@ void FriendVisit::call(double now, GameWorld* w, bool ready) {
 // El personaje como está: en su partida, o en su sitio el del online. A medio hacer no se guarda: la próxima vez se empieza otra vez
 void FriendVisit::saveHero(GameWorld& w) {
     const auto& save = own_ ? keep : keepHero;
-    if (!save || making_ || !w.visiting()) return;
+    if (!save || making_ || look_ || !w.visiting()) return;
     std::vector<uint8_t> now = own_ ? w.carryHome(home_) : w.onlineGame();
     if (now == keptHero_) return;
     save(now);
@@ -167,8 +167,8 @@ void FriendVisit::home(GameWorld& w, News why) {
     making_ = false;
     std::string err;
     bool back = false;
-    if (own_) back = w.loadGame(w.carryHome(home_), &err);
-    if (own_ && !back && log) log("no se vuelve con lo que llevaba: " + err);
+    if (own_ && !look_) back = w.loadGame(w.carryHome(home_), &err);
+    if (own_ && !look_ && !back && log) log("no se vuelve con lo que llevaba: " + err);
     if (!back && !w.loadGame(home_, &err) && log) log("no se vuelve a la partida propia: " + err);
     home_.clear();
     if (loaded) loaded();
@@ -192,6 +192,8 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
         link_.post(f3net::packFight(e));
     }
     if (fellAt_ >= 0 && now - fellAt_ > kFallen && (link_.allHeard() || now - fellAt_ > 2 * kFallen + 1)) return home(*w, News::kFell);
+    if (look_ && fellAt_ < 0)  // ni el agua, ni la radiación, ni una caída
+        if (const double at = w->actorHooks().getAV(kHookPlayerRef, kHealth); at < health_) w->actorHooks().restoreAV(kHookPlayerRef, kHealth, health_ - at);
     if (!link_.friendId()) return home(*w, News::kEnded);
     if (link_.silence(now) > kLost) return home(*w, News::kLostHost);
     // En cuanto cambia lo que lleva, y a ratos por lo demás: experiencia, habilidades, ventajas
@@ -235,6 +237,7 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
 void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose* mine) {
     items_.log = log;
     if (w) w->trade = &items_, items_.settle(*w);
+    items_.onlyLook(look_);
     if (role_ == kOff) {
         if (w) w->combatHooks().resetVisitFight();
         return;
@@ -251,12 +254,13 @@ void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose
     else if (role_ == kThere) there(now, w, ready);
     float at[3];
     seen_ = heard_ && ready && w && together() && pose_.place && pose_.place == w->playerSpace(at);
-    if (role_ == kHost && seen_) w->whaleTogether(whaleAt_ > 0 ? float(now - whaleAt_) : 0, std::hypot(at[0] - pose_.eye[0], at[1] - pose_.eye[1]));
+    if (role_ == kHost && seen_ && !look_) w->whaleTogether(whaleAt_ > 0 ? float(now - whaleAt_) : 0, std::hypot(at[0] - pose_.eye[0], at[1] - pose_.eye[1]));
     whaleAt_ = now;
     auto events = link_.takeFight();
     if (w) {
         const bool received = !events.empty();
         for (const Fight& e : events) guestFell_ |= role_ == kHost && e.type == Fight::Fell;
+        w->combatHooks().visitLook(look_);
         w->combatHooks().visitFight(seen_ && !back_ ? &pose_ : nullptr, role_ == kThere, w->menuOpen() || w->hookMenuOpen(), events);
         if (role_ == kThere && (received || !events.empty())) items_.playerChanged();
         if (seen_) for (const auto& event : events) link_.post(f3net::packFight(event));

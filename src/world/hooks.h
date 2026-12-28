@@ -127,6 +127,7 @@ public:
     virtual void takeFrom(uint32_t box, uint32_t form, int n) = 0;
     virtual void putIn(uint32_t box, uint32_t form, int n, float condition) = 0;
     virtual void drop(uint32_t form, int n, float condition, uint32_t cell, const float pos[3]) = 0;
+    virtual bool lookOnly() const { return false; }  // solo ha venido a mirar: ni coge ni deja
     virtual void refuse(bool leaving) = 0;     // eso no se puede coger, o dejar
     // Del anfitrión: un objeto que ya no está en el suelo, uno nuevo, y un contenedor que ha tocado
     virtual void doorChanged(uint32_t ref, bool open) = 0;
@@ -411,6 +412,7 @@ public:
     virtual void applyActors(const f3net::Actors&) {}
     // Los recados: entran los del otro, salen los propios. peer: el otro, si está a la vista. busy: con un menú delante
     virtual void visitFight(const f3net::Pose* peer, bool guest, bool busy, std::vector<f3net::Fight>& mail) { (void)peer; (void)guest; (void)busy; (void)mail; }
+    virtual void visitLook(bool only) { (void)only; }     // el invitado solo mira: ni pelea, ni le ven, ni le pueden dar
     virtual bool visitorArmed() const { return false; }   // el invitado puede pelear, y le pueden dar
     virtual bool visitorFell() const { return false; }    // lo han tumbado: que se vuelva a su partida
     virtual void resetVisitFight() {}

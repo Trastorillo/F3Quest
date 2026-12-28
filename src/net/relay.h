@@ -47,6 +47,12 @@ public:
         kNobody,      // nadie con ese código
         kFull,        // el amigo ya está con otro
         kUnlisted,    // pública, pero no cabe en la lista
+        // Live Report (report): lo que contesta el servidor
+        kReportOk, kReportBusy, kReportClosed,
+        kReportOther, // Port Dev no tiene los mismos datos o protocolo
+        kReportWait,  // hace poco que se envió otro: reportWait()
+        kReportNo,    // no ha podido ser, o ya ha acabado
+        kReportOff,   // Port Dev se ha ido
         kHere         // ha entrado alguien: friendWho(). Solo a quien abre
     };
 
@@ -60,9 +66,16 @@ public:
     // 32 cifras hexadecimales que son siempre las mismas en estas gafas; el otro solo ve un resumen (friendWho)
     void identity(const std::string& id) { id_ = id; }
     const std::string& friendWho() const { return who_; }  // vacío: aún no ha entrado nadie
+    // La clave de Port Dev (world/bug_marks.h): el servidor la mira y le dice al otro que es él. Solo se envía cifrada, o a este mismo equipo
+    void dev(const std::string& key) { devKey_ = key; }
+    bool friendDev() const { return dev_; }                // quien está en la sala es Port Dev: lo dice el servidor
+    std::string devKey();                                  // key() con la clave detrás, si se puede enviar
     std::string key();
     // Baliza pública: lo que se enseña en la lista (public_list.h), como lo quiere servidor/salas.js. Vacía: no es pública
     void publish(const std::string& card) { card_ = card; }
+    // Live Report, con la sala ya abierta (host): mientras dure solo entra Port Dev. Se retira al salir
+    void report(const std::string& card) { report_ = card, reportAt_ = -1; }
+    int reportWait() const { return reportWait_; }         // minutos
     bool isDirect() const { return direct_.up(); }
     bool available() const { return pipe_ && !server_.empty(); }
 
@@ -102,12 +115,17 @@ private:
 
     static constexpr size_t kOffers = kChannels;  // canal de la sala para presentarse
     static constexpr uint8_t kCard = 3;           // primer byte del mensaje con la ficha: es para el servidor
+    static constexpr uint8_t kReport = 4;         // y con el Live Report
     static constexpr double kCardEvery = 10, kCardAgain = 300;  // s: si cambia, y si no
     void showCard(double now);
+    void showReport(double now);
 
     std::unique_ptr<Pipe> pipe_;
     Direct direct_;
-    std::string server_, wanted_, code_, key_, id_, who_, card_, shown_;
+    std::string server_, wanted_, code_, key_, id_, who_, card_, shown_, devKey_, report_;
+    bool dev_ = false;
+    int reportWait_ = 0;
+    double reportAt_ = -1;
     bool in_ = false, other_ = false, been_ = false, trying_ = false, told_ = false;
     bool allowed_ = true;
     double cardAt_ = -1;

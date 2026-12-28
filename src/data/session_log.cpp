@@ -7,6 +7,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <system_error>
@@ -271,6 +272,20 @@ SessionLog::Stats SessionLog::stats() const {
 std::string SessionLog::file() const {
     std::lock_guard<std::mutex> lock(d->m);
     return d->path;
+}
+
+std::string SessionLog::tail(size_t most) const {
+    const std::string path = file();
+    if (path.empty()) return "";
+    std::ifstream in(std::filesystem::u8path(path), std::ios::binary | std::ios::ate);
+    const std::streamoff size = in ? std::streamoff(in.tellg()) : 0;
+    if (size <= 0) return "";
+    std::string s(size_t(std::min<std::streamoff>(size, std::streamoff(most))), 0);
+    in.seekg(size - std::streamoff(s.size()));
+    in.read(s.data(), std::streamsize(s.size()));
+    s.resize(size_t(std::max<std::streamsize>(0, in.gcount())));
+    const size_t first = std::streamoff(s.size()) < size ? s.find('\n') : std::string::npos;
+    return first == std::string::npos ? s : s.substr(first + 1);
 }
 
 bool SessionLog::technical(const char* text) {

@@ -180,6 +180,27 @@ bool unpackVoiceOn(const std::vector<uint8_t>& bytes, bool& on) {
     return true;
 }
 
+std::vector<uint8_t> packDebug(const Debug& d) {
+    std::vector<uint8_t> out{kDebugTag, uint8_t(d.what)};
+    for (const uint32_t v : {d.number, d.ref})
+        for (int i = 0; i < 4; ++i) out.push_back(uint8_t(v >> (8 * i)));
+    out.push_back(d.parts);
+    const std::string text = d.text.substr(0, kMaxDebugText);
+    out.insert(out.end(), text.begin(), text.end());
+    return out;
+}
+
+bool unpackDebug(const std::vector<uint8_t>& b, Debug& d) {
+    if (b.size() < 11 || b.size() > 11 + kMaxDebugText || b[0] != kDebugTag || b[1] < Debug::Ask || b[1] > Debug::Log) return false;
+    auto u32 = [&](size_t at) { return uint32_t(b[at]) | uint32_t(b[at + 1]) << 8 | uint32_t(b[at + 2]) << 16 | uint32_t(b[at + 3]) << 24; };
+    d.what = Debug::What(b[1]), d.number = u32(2), d.ref = u32(6), d.parts = b[10];
+    if (d.what == Debug::Log && (!d.parts || d.parts > kMaxLogParts || d.number >= d.parts)) return false;
+    d.text.assign(b.begin() + 11, b.end());
+    for (char& c : d.text)
+        if (uint8_t(c) < 32 && c != '\n') c = ' ';
+    return true;
+}
+
 std::vector<uint8_t> packVoice(uint32_t from, const std::vector<VoiceFrame>& frames) {
     if (frames.empty() || frames.size() > kVoicePacket) return {};
     Writer w = start(Kind::kVoice, from);
@@ -245,7 +266,13 @@ std::string cleanName(const std::string& s) {
         i += n;
     }
     const size_t a = out.find_first_not_of(' '), b = out.find_last_not_of(' ');
-    return a == std::string::npos ? std::string() : out.substr(a, b - a + 1);
+    out = a == std::string::npos ? std::string() : out.substr(a, b - a + 1);
+    std::string plain;
+    for (const char c : out) {
+        const char l = c == '0' ? 'o' : c == '3' ? 'e' : c >= 'A' && c <= 'Z' ? char(c + 32) : c;
+        if (l >= 'a' && l <= 'z') plain += l;
+    }
+    return plain.find("portdev") != std::string::npos ? "Player" : out;
 }
 
 std::vector<uint8_t> packPose(uint32_t from, uint32_t seq, const Pose& p) {

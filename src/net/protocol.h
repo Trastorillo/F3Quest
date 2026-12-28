@@ -62,6 +62,7 @@ struct Beacon {
 };
 constexpr size_t kMaxName = 40;        // bytes
 // Un nombre que se puede enseñar: sin controles, marcas de los textos del juego ni letras cortadas, y sin pasarse de largo
+// Y que no se haga pasar por Port Dev: esa insignia la da el servidor (relay.h, friendDev)
 std::string cleanName(const std::string& s);
 
 // El mundo del anfitrión (sus cambios, como en una partida guardada) para el invitado que llega: más grande que un paquete,
@@ -139,6 +140,22 @@ bool unpackMeta(const std::vector<uint8_t>& bytes, std::string& name);
 constexpr uint8_t kVoiceTag = 0xF5;
 std::vector<uint8_t> packVoiceOn(bool on);
 bool unpackVoiceOn(const std::vector<uint8_t>& bytes, bool& on);
+// Con Port Dev de visita por un Live Report: lo que se le cuenta para corregir el fallo. Una versión que no lo conoce lo tira
+constexpr uint8_t kDebugTag = 0xF7;
+constexpr size_t kMaxDebugText = 900, kMaxLogParts = 40;
+struct Debug {
+    enum What : uint8_t {
+        Ask = 1,   // él: cómo está ref en la partida del jugador. number: la marca
+        State,     // el jugador: number y ref, y en text cómo está
+        About,     // el jugador: versión y modo de imagen
+        Log        // el jugador: el final de su registro, el trozo number (desde 0) de parts
+    } what = Ask;
+    uint32_t number = 0, ref = 0;
+    uint8_t parts = 0;
+    std::string text;
+};
+std::vector<uint8_t> packDebug(const Debug& d);
+bool unpackDebug(const std::vector<uint8_t>& bytes, Debug& d);
 std::vector<uint8_t> packFight(const Fight& event);
 bool unpackFight(const std::vector<uint8_t>& bytes, Fight& event);
 

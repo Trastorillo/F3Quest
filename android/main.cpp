@@ -428,6 +428,7 @@ struct App {
     bool markPressed = false;                        // recién apretado para marcar
     f3::BugMarks marks;
     unsigned marked = 0;                             // las del registro
+    int playerLogs = 0;                              // registros recibidos en visitas de Live Report
     std::vector<int> markPhotos;                     // marcas que esperan su foto
     int markTaken = 0;                               // la de la foto que está en camino
     struct Laser {
@@ -493,6 +494,8 @@ struct App {
     float heightOffset = 0;
     bool snapLatched = false;
     float velZ = 0;
+    bool jetpack = false, debugVisit = false;    // Port Dev: puede volar; y está en la visita de un Live Report
+    f3::FlyState fly;
     bool updateTold = false;  // el aviso de versión nueva, en el título
     double updateAsk = 0;
     bool onGround = false;   // pisa suelo (se puede saltar)
@@ -717,6 +720,7 @@ struct App {
     std::string coopAddress, coopCell;  // coopCell y coopCellId: la última celda buscada (coopPlace)
     uint32_t coopCellId = 0;
     f3net::Pose coopPose;
+    vrtext::Panel badge;                          // PORT DEV, sobre su cabeza
     FriendBody friendBody;                        // el otro jugador: en la sala o, de visita, en la partida
     std::vector<std::vector<float>> coopPalette;  // como bodyPalette
     // Su aspecto (net/look.h): se monta en un hilo y se sube poco a poco. Sin body, se le pinta con el cuerpo propio
@@ -2274,6 +2278,11 @@ ExtraRefs::Batch* laserBatch(App& app) {
 }
 
 // Al registro y, con la clave de Port Dev, al fichero de marcas
+const char* modeName(const App& app) {
+    static const char* const kModes[] = {"Custom", "Performance", "Performance 2", "Quality"};
+    return app.activeRenderMode >= 0 && app.activeRenderMode < 4 ? kModes[app.activeRenderMode] : "?";
+}
+
 void notePointed(App& app) {
     const App::Laser& z = app.laser;
     f3::BugMark m;
@@ -2297,13 +2306,12 @@ void notePointed(App& app) {
         if (!m.hit) app.exterior.skipHours(3);  // apuntando al cielo, para ver la luz a otras horas
         return;
     }
-    static const char* const kModes[] = {"Custom", "Performance", "Performance 2", "Quality"};
     m.version = std::string(F3_VERSION) + " " + F3_COMMIT;
-    m.mode = app.activeRenderMode >= 0 && app.activeRenderMode < 4 ? kModes[app.activeRenderMode] : "?";
+    m.mode = modeName(app);
     if (f3::GameWorld* w = app.game.world()) m.clock = w->clock();
     const int number = app.marks.add(m);
     haptic(app, number ? 0.6f : 0.2f, number ? 60 : 250);
-    if (number) app.markPhotos.push_back(number);
+    if (number) app.markPhotos.push_back(number), app.help.askThere(number, m.ref);
     app.game.notify(number ? "Mark " + std::to_string(number) + " saved. " + app.marks.lastText() : "The mark could not be saved.");
     if (!number) LOGE("marcas: no se puede escribir en %s", app.marks.folder().c_str());
 }
@@ -2321,6 +2329,8 @@ void initMarks(App& app) {
     dev.count = [&app] { return app.marks.count(); };
     dev.last = [&app] { return app.marks.count() ? "Mark " + std::to_string(app.marks.last()) + ". " + app.marks.lastText() : std::string(); };
     dev.undo = [&app] { app.marks.undo(); };
+    dev.jetpack = [&app] { return app.jetpack; };
+    dev.toggleJetpack = [&app] { app.jetpack = !app.jetpack; };
     dev.outside = [&app] { return app.exterior.active(); };
     dev.skipHours = [&app] { app.exterior.skipHours(3); };
 }
@@ -2355,6 +2365,25 @@ bool swimMove(App& app, float body[3], float dx, float dy, float dt) {
                        : app.loaded->collision.groundHeight(x, y, top, bottom, z);
     };
     return f3::swimStep(app.swim, body, vel, wz, app.velZ, dt, walk, ground);
+}
+
+// La mochila de Port Dev (f3::flyStep). Devuelve true si vuela, y entonces ya se ha movido
+bool flyMove(App& app, float body[3], float dx, float dy, float dt) {
+    if (!app.jetpack) return app.fly = {}, false;
+    float vel[3] = {2 * dx / dt, 2 * dy / dt, 0};  // para cruzar la zona, el doble de deprisa
+    if (!app.fly.flying) vel[0] /= 2, vel[1] /= 2;
+    else if (std::fabs(app.headPitch) > 0.25f) {
+        const float speed = std::hypot(vel[0], vel[1]), c = std::cos(app.headPitch);
+        vel[0] *= c, vel[1] *= c, vel[2] = speed * std::sin(app.headPitch);
+    }
+    const bool outside = app.exterior.active(), up = app.jumpHeld && !menuInFront(app) && !app.game.movementLocked();
+    if (!f3::flyStep(app.fly, body, vel, up, dt, [&app, outside](float* p, float x, float y, float& vz, float t) {
+            return outside ? app.exterior.move(p, x, y, vz, t) : app.loaded->collision.move(p, x, y, vz, t);
+        })) return false;
+    app.velZ = 0;
+    app.swim.swimming = app.swim.wading = app.swim.underwater = false;
+    app.onGround = !app.fly.flying;
+    return true;
 }
 
 // Lo que el agua le hace al jugador (sin aire se ahoga; el agua irradiada da rads) y lo que el juego sabe de
@@ -2839,8 +2868,9 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
                 app.player[2] = body[2] = ground;
                 app.exteriorSnap = false;
             }
-            jump(app);
-            if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
+            if (!app.jetpack) jump(app);
+            if (flyMove(app, body, dx, dy, dt)) {
+            } else if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
             else app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
             app.extras.collide(body, app.velZ, app.onGround);
             app.player[0] = body[0] - offX;
@@ -2851,8 +2881,9 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         // Sentado: no se mueve ni cae
     } else if (app.ready && app.loaded && dt > 0) {
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
-        jump(app);
-        if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
+        if (!app.jetpack) jump(app);
+        if (flyMove(app, body, dx, dy, dt)) {
+        } else if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
         else app.onGround = app.loaded->collision.move(body, dx, dy, app.velZ, dt);
         app.extras.collide(body, app.velZ, app.onGround);
         app.player[0] = body[0] - offX;
@@ -3709,6 +3740,38 @@ void drawFriend(App& app, const Mat4& vp, const float eye[3]) {
     drawBodyMesh(app, vp, eye, app.coopPalette, chest, true, app.friendBody.armed() ? &app.friendBody.bones()[size_t((app.friendModel.body ? app.friendModel.body : app.body)->weaponBone)] : nullptr);
 }
 
+// La insignia de Port Dev, encima de su cabeza y de cara a quien mira. Solo si lo ha dicho el servidor
+void drawBadge(App& app, const Mat4& vp, const float eye[3]) {
+    if (!app.friendBody.shown() || !app.help.visit().friendIsDev()) return;
+    constexpr int kW = 128, kH = 32;
+    vrtext::Panel& p = app.badge;
+    if (!p.program) {
+        vrtext::Canvas c;
+        c.resize(kW, kH);
+        const uint8_t paper[4] = {0, 0, 0, 150}, ink[4] = {255, 182, 66, 255};
+        c.fill(0, 0, kW, kH, paper);
+        c.text((kW - 8 * 12) / 2, 9, "PORT DEV", ink);
+        p.init(kW, kH);
+        p.upload(c);
+    }
+    const float* head = app.friendBody.eye();
+    const float at[3] = {head[0], head[1], head[2] + 26};
+    float n[2] = {eye[0] - at[0], eye[1] - at[1]};
+    const float l = std::hypot(n[0], n[1]);
+    if (l < 1) return;
+    n[0] /= l, n[1] /= l;
+    const float w = std::clamp(l * 0.09f, 36.0f, 160.0f), h = w * kH / kW;  // de lejos crece, para que se lea
+    const float x[3] = {-n[1] * w, n[0] * w, 0}, y[3] = {0, 0, h}, o[3] = {at[0], at[1], at[2] + h / 2};
+    float m[16];
+    for (int r = 0; r < 4; ++r) {
+        m[r] = vp.m[r] * x[0] + vp.m[4 + r] * x[1];
+        m[4 + r] = vp.m[8 + r] * y[2];
+        m[8 + r] = vp.m[r] * n[0] + vp.m[4 + r] * n[1];
+        m[12 + r] = vp.m[r] * o[0] + vp.m[4 + r] * o[1] + vp.m[8 + r] * o[2] + vp.m[12 + r];
+    }
+    p.draw(m);
+}
+
 // El láser de depuración: un prisma fino y rojo, del mando a lo que toca, y lo señalado sumando rojo (lo de fuera lo resalta
 // ExteriorView). En la foto de una marca, sin resaltar: se tiene que ver como es
 void drawLaser(App& app, const Mat4& vp, const float eye[3]) {
@@ -3841,7 +3904,7 @@ void initHelp(App& app) {
     c.address = javaString(app, "getCoopAddress");
     app.help.setup(c, F3_VERSION);
     if (const char* p = app.android->activity->internalDataPath) app.help.remember(std::string(p) + "/cooperativo.txt");
-    if (*F3_RELAY) app.help.online(makeRelayPipe(app.env, app.android->activity->clazz), F3_RELAY, f3net::makeDatagrams(), makeRelayPipe(app.env, app.android->activity->clazz));
+    if (*F3_RELAY) app.help.online(makeRelayPipe(app.env, app.android->activity->clazz), F3_RELAY, f3net::makeDatagrams(), makeRelayPipe(app.env, app.android->activity->clazz), f3net::kStunHost, makeRelayPipe(app.env, app.android->activity->clazz));
     app.help.askCode = [&app](std::function<void(const std::string&)> done) {
         app.game.askCode([done](const std::string& code) { if (!code.empty()) done(code); });
     };
@@ -3863,6 +3926,16 @@ void initHelp(App& app) {
     };
     app.help.hearMic = f3a::micRead;
     app.help.attach(*app.character);
+    // Live Report: lo que recibe Port Dev de la partida del jugador, y lo que apunta con sus marcas
+    app.help.about = [&app] { return std::string("F3Quest ") + F3_VERSION + " " + F3_COMMIT + ", " + modeName(app); };
+    app.help.logTail = [] { return f3::SessionLog::get().tail(f3net::kMaxDebugText * f3net::kMaxLogParts); };
+    app.help.marked = [&app](int mark, const std::string& text) { app.marks.there(mark, text); };
+    app.help.playerLog = [&app](const std::string&, const std::string& about, const std::string& log) {
+        const std::string file = "player_" + std::to_string(++app.playerLogs) + ".txt";
+        LOGI("Live Report: %s, de %s", file.c_str(), about.c_str());
+        if (!app.marks.keep(file, about + "\n" + log)) LOGE("Live Report: no se puede guardar el registro del jugador");
+    };
+    if (app.marks.dev()) app.help.portDev(app.marks.key());
     app.help.log = [](const std::string& s) { LOGI("%s", s.c_str()); };
     app.help.tell = [&app](const std::string& s) { app.game.notify(s); };
     app.help.changed = [&app] { if (app.character) app.character->menus().friendsChanged(); };
@@ -3978,6 +4051,10 @@ void updateHelp(App& app, float dt) {
     // Con el sitio del jugador en pantalla: hasta entonces ni se le ve ni se entra en ningún lado
     const bool here = app.exterior.active() || (app.ready && app.loaded);
     app.help.update(steadySeconds(), app.game.world(), here && !placeLoading(app) && !app.title.active(), app.coopMine ? &app.coopPose : nullptr);
+    if (const bool visit = app.help.visit().looking() && app.help.visit().away(); visit != app.debugVisit) {
+        app.debugVisit = app.jetpack = visit;  // se enciende al llegar y se apaga al volver
+        if (visit) app.game.notify("Jetpack on. Hold B to rise. To go down, look down and move forward.");
+    }
     updateFriendModel(app);
     if (app.coop.active()) return;
     f3net::Pose p;
@@ -5602,6 +5679,7 @@ void renderFrame(App& app) {
                 drawParticles(app, vp, eye);
                 if (app.systemsUp) app.combat.draw(vp.m, eye);
                 drawLaser(app, vp, eye);
+                drawBadge(app, vp, eye);
                 if (scoped) app.scope.drawLens(vp.m, lens, lensRight, lensUp, f3::scopeLens(app.scopeAt.radius));
 
                 app.compass.draw(eyeVp.m);  // antes del fundido: también la tapa

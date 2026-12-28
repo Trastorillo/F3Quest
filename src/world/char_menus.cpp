@@ -136,6 +136,12 @@ bool CharacterMenus::mapHeading(float& yaw) const {
     return true;
 }
 
+void CharacterMenus::pauseChanged() {
+    if (kind_ != kPause) return;
+    clampSelection();
+    touch();
+}
+
 void CharacterMenus::publicChanged() {
     if (kind_ != kPause || !public_) return;
     clampSelection();

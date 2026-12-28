@@ -30,7 +30,7 @@ float dist3(const float* a, const float* b) { return std::hypot(a[0] - b[0], a[1
 void CombatWorld::resetVisitFight() {
     visitor_ = {};
     coopPlace_ = 0;
-    busy_ = peerAway_ = fell_ = told_ = visitorActs_ = false;
+    busy_ = peerAway_ = fell_ = told_ = visitorActs_ = lookOnly_ = false;
     nextGuestShot_ = 0;
     fightOut_.clear(), fightLater_.clear(), seenOut_.clear();
     shown_.clear(), askedFor_.clear();
@@ -76,7 +76,7 @@ void CombatWorld::visitFight(const f3net::Pose* peer, bool guest, bool busy, std
         std::memcpy(visitor_.eye, peer->eye, sizeof(visitor_.eye));
         visitor_.pos[0] = peer->eye[0], visitor_.pos[1] = peer->eye[1], visitor_.pos[2] = peer->feetZ;
         visitor_.radius = CollisionWorld::kRadius;
-        visitor_.valid = !peerAway_;
+        visitor_.valid = !peerAway_ && !lookOnly_;
         if (!busy_ && !areas_.empty()) {  // sin parar el mundo a medias de un menú: los guiones de quien muere esperan
             std::vector<Fight> now;
             now.swap(fightLater_);
@@ -146,6 +146,7 @@ void CombatWorld::takeGuest(const Fight& e) {
         std::memcpy(s.from, c->pos, sizeof(s.from));
         return sendVisit(s);
     }
+    if (lookOnly_) return;
     const WeaponStats* w = weaponOf(e.weapon);
     if (!w) return;
     visitorPower_ = std::clamp(e.amount, 0.0f, kMostPower);

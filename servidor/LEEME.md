@@ -52,6 +52,20 @@ puede entrar mientras la baliza esté puesta. Son unos cuatro millones de códig
 puede deshacer (para que nadie llene la lista). Se borra al quitarla, o a los 12 minutos si se pierde. El nombre, el nivel y el sitio los ve cualquiera.
 Cada baliza pública gasta unas pocas peticiones por hora, y mirar la lista, dos.
 
+**Port Dev y Live Report.** El autor del port tiene una clave en sus gafas (`tools/clave_port_dev.py`) y el servidor, la misma en el secreto `DEV_KEY`. Con
+ella el servidor le dice al otro jugador que es él, reserva el nombre «Port Dev» y sabe cuándo está jugando. Un jugador puede entonces enviarle un Live Report: su
+nombre, nivel, sitio y versión, que solo ve él, y solo él puede entrar en esa sala. Hay uno a la vez y se borra al acabar. Del jugador se guarda 15 minutos un
+resumen, para que no envíe otro, y el de los que se bloquean, hasta desbloquearlos. Preguntar si está gasta dos peticiones, como mucho cada 5 minutos.
+
+Se pone una vez, antes de dejar la clave en las gafas, y se pega cuando la pide (nunca en un fichero del repositorio). Subirlo corta un momento las partidas:
+
+```powershell
+npx wrangler secret put DEV_KEY
+npx wrangler deploy
+```
+
+Si la clave se pierde o la ve alguien, se hace otra y se cambian las dos.
+
 ## Probar en este PC
 
 ```powershell
@@ -65,6 +79,15 @@ Las balizas públicas, contra ese servidor o contra el motor de Cloudflare en es
 
 ```powershell
 node servidor/prueba/publicas.mjs ws://localhost:8787
+```
+
+Port Dev y los Live Report, con una clave cualquiera de 64 cifras hexadecimales y los plazos 600 veces más cortos:
+
+```powershell
+$env:DEV_KEY = "<64 cifras>"; $env:F3_FAST = "600"; node servidor/local.mjs 8788
+```
+```powershell
+$env:DEV_KEY = "<las mismas>"; node servidor/prueba/portdev.mjs ws://localhost:8788
 ```
 
 La conexión de las gafas (con `tls` mira también que rechace certificados malos, en badssl.com):

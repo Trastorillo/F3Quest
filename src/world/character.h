@@ -183,7 +183,20 @@ public:
             std::function<int()> count;
             std::function<bool()> outside;             // fuera se puede adelantar la hora del cielo, para ver otra luz
             std::function<void()> skipHours;
+            // Volar, y con qué aspecto se va a las visitas de Live Report
+            std::function<bool()> jetpack;
+            std::function<void()> toggleJetpack, nextAvatar;
+            std::function<std::string()> avatar;
+            // Live Reports: si se atienden, el que espera (de quién, y nivel, sitio y versión; vacío: ninguno), ir, o quitarlo
+            std::function<std::string()> serving;
+            std::function<void()> toggleServing, goToReport, unblock;
+            std::function<std::pair<std::string, std::string>()> report;
+            std::function<void(bool forGood)> dismiss;
         } dev;
+        // Live Report (help_signal.h): 0, no se puede; 1, sí; 2, ya enviado. debugVisit: es la visita de Port Dev, que solo mira
+        std::function<int()> liveReport;
+        std::function<void()> toggleLiveReport;
+        std::function<bool()> debugVisit;
         std::function<void()> goBack;
     } saves;
 

@@ -6,13 +6,15 @@
   "durable_objects": {
     "bindings": [
       { "name": "ROOMS", "class_name": "Room" },
-      { "name": "BOARDS", "class_name": "Board" }
+      { "name": "BOARDS", "class_name": "Board" },
+      { "name": "DESKS", "class_name": "Desk" }
     ]
   },
   // Las ya subidas no se tocan: las clases nuevas van en otra
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Room"] },
-    { "tag": "v2", "new_sqlite_classes": ["Board"] }
+    { "tag": "v2", "new_sqlite_classes": ["Board"] },
+    { "tag": "v3", "new_sqlite_classes": ["Desk"] }
   ],
   "observability": { "enabled": false }
 }

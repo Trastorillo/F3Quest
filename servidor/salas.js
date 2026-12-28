@@ -4,7 +4,10 @@
 //   wss://<servidor>/public/<LISTA>    las balizas públicas: un mensaje de texto con una por línea, y se cierra
 //   X-F3-Role: host | guest            quien ha puesto la baliza, o quien ha escrito el código
 //   X-F3-Key: 64 cifras hexadecimales  32 al azar en cada arranque (quien vuelve de un corte ocupa su propio sitio) y 32 que
-//                                      siempre son las mismas en esas gafas, para poder bloquear a alguien
+//                                      siempre son las mismas en esas gafas, para poder bloquear a alguien. Port Dev añade
+//                                      detrás las 64 de su clave, que se comparan con el secreto DEV_KEY
+//   wss://<servidor>/dev               como guest: si se puede mandar un Live Report, en un mensaje, y se cierra. Como host, y
+//                                      solo con la clave: Port Dev está jugando, y por ahí le llegan (Desk)
 //
 // En una sala caben dos: uno que la abre y uno que entra. Lo que envía uno (mensajes binarios) le llega al otro. El servidor
 // solo dice "here <quién>" y "gone", cuando el otro llega o se va. <quién> sale de esas 32 cifras, pero no se puede volver atrás.
@@ -13,14 +16,21 @@
 // Baliza pública: el que abre envía su ficha, un mensaje binario que empieza por CARD y no se le pasa al otro. Líneas: lista
 // (huella de los datos y protocolo: solo se ven los que pueden jugar juntos), nombre, nivel, sitio, 1 si no puede entrar nadie, y
 // los bloqueados. Sale de la lista al quitar la baliza, y mientras tiene a alguien. "unlisted": no cabe.
+//
+// Port Dev: a quien está con él se le dice "here <quién> dev". Lo dice el servidor, que es quien ha visto la clave, y no el nombre.
+//
+// Live Report: el que abre la sala envía un mensaje que empieza por REPORT, tampoco se le pasa al otro. Líneas: lista, nombre,
+// nivel, sitio, versión y dónde está (formID en hexadecimal, x, y, z). Vacío: lo retira. Desde que lo envía, en esa sala solo entra
+// Port Dev. Le contestan "report <qué>": ok; busy, ya hay otro; closed, Port Dev no está; other, no tiene los mismos datos o
+// protocolo; wait <min>, hace poco que envió uno; y luego, si se acaba, no (no ha podido ser) u off (Port Dev se ha ido).
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 
 const ROOM = /^\/room\/([BCDFGHJKLMNPQRSTVWXYZ]{5})$/;
 const PUBLIC = /^\/public\/([0-9a-f]{8}-\d{1,3})$/;
 const BIGGEST = 16384;       // bytes por mensaje
 const SILENT = 15000;        // ms: un invitado habla cada segundo; callado tanto tiempo, ya no está
-const CARD = 3;
+const CARD = 3, REPORT = 4;
 const MOST_BLOCKED = 100;
 const REPEAT = 4 * 60000;    // ms: la ficha que no cambia no se vuelve a apuntar antes
 const BURST = 20, REFILL = 5000;  // fichas seguidas, y ms por cada una más: cada cambio es otra petición a la lista
@@ -29,19 +39,31 @@ const PER_HOME = 3;          // balizas públicas a la vez desde la misma conexi
 const MOST = 300;            // en una lista
 const SHOWN = 30;            // las que se enseñan: las últimas
 const OPEN = 1;
+export const DESK = {        // ms
+  unanswered: 10 * 60000,    // Port Dev no va: se libera el sitio
+  playerLost: 60000,         // el jugador se corta y no vuelve
+  devLost: 2 * 60000,        // Port Dev se corta y no vuelve
+  silent: 12 * 60000,        // el jugador lo repite cada 5 minutos: si no, se ha perdido
+  again: 15 * 60000,         // entre un Live Report y el siguiente del mismo jugador
+};
 
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     const room = path.match(ROOM);
     const list = path.match(PUBLIC);
-    if (!room && !list) return new Response("F3Quest\n");
+    const desk = path === "/dev";
+    if (!room && !list && !desk) return new Response("F3Quest\n");
     if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") return new Response("websocket\n", { status: 426 });
-    if (!/^(host|guest)$/.test(request.headers.get("X-F3-Role") || "") || !/^[0-9a-f]{64}$/.test(request.headers.get("X-F3-Key") || ""))
+    if (!/^(host|guest)$/.test(request.headers.get("X-F3-Role") || "") || !/^([0-9a-f]{64}){1,2}$/.test(request.headers.get("X-F3-Key") || ""))
       return new Response("role, key\n", { status: 400 });
     if (room) return env.ROOMS.get(env.ROOMS.idFromName(room[1])).fetch(request);
 
-    const all = await (await board(env, list[1], "list", { viewer: hash(request.headers.get("X-F3-Key").slice(32)) })).text();
+    if (desk && request.headers.get("X-F3-Role") === "host")
+      return isDev(request, env) ? theDesk(env).fetch(request) : new Response("key\n", { status: 403 });
+
+    const viewer = whoIs(request);
+    const all = await (await (desk ? tellDesk(env, "status", { viewer }) : board(env, list[1], "list", { viewer }))).text();
     const [client, server] = Object.values(new WebSocketPair());
     server.accept();
     say(server, all);
@@ -52,6 +74,24 @@ export default {
 
 function board(env, list, what, body) {
   return env.BOARDS.get(env.BOARDS.idFromName(list)).fetch("https://board/" + what, { method: "POST", body: JSON.stringify(body || {}) });
+}
+
+function theDesk(env) {
+  return env.DESKS.get(env.DESKS.idFromName("desk"));
+}
+
+function tellDesk(env, what, body) {
+  return theDesk(env).fetch("https://desk/" + what, { method: "POST", body: JSON.stringify(body) });
+}
+
+function whoIs(request) {
+  return hash(request.headers.get("X-F3-Key").slice(32, 64));
+}
+
+function isDev(request, env) {
+  const key = request.headers.get("X-F3-Key").slice(64);
+  if (!/^[0-9a-f]{64}$/.test(key) || !/^[0-9a-f]{64}$/.test(env.DEV_KEY || "")) return false;
+  return timingSafeEqual(createHash("sha256").update(key).digest(), createHash("sha256").update(env.DEV_KEY).digest());
 }
 
 export class Room {
@@ -66,9 +106,10 @@ export class Room {
   }
 
   async fetch(request) {
+    if (new URL(request.url).pathname === "/told") return this.told(await request.text());  // solo la llama Desk
     const role = request.headers.get("X-F3-Role");
     const key = request.headers.get("X-F3-Key").slice(0, 32);
-    const who = hash(request.headers.get("X-F3-Key").slice(32));
+    const who = whoIs(request), dev = isDev(request, this.env);
     const other = role === "host" ? "guest" : "host";
     const there = this.in(role);
     const mine = there.filter((ws) => ws.deserializeAttachment().key === key);
@@ -76,19 +117,22 @@ export class Room {
     const gone = role === "guest" ? taken.filter((ws) => Date.now() - (this.heard.get(ws) || 0) > SILENT) : [];
     if (taken.length > gone.length) return new Response("taken\n", { status: 409 });
     const others = this.in(other);
-    if (role === "guest" && !others.length) return new Response("nobody\n", { status: 404 });
+    const reports = role === "guest" && others.some((ws) => ws.deserializeAttachment().report);
+    if (role === "guest" && (!others.length || (reports && !dev))) return new Response("nobody\n", { status: 404 });
     if (role === "guest" && others.some((ws) => ws.deserializeAttachment().not.includes(who))) return new Response("taken\n", { status: 409 });
 
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [role]);
-    const me = { key, who, not: [], room: new URL(request.url).pathname.match(ROOM)[1], home: home(request.headers.get("CF-Connecting-IP") || "") };
+    const me = { key, who, dev, not: [], room: new URL(request.url).pathname.match(ROOM)[1], home: home(request.headers.get("CF-Connecting-IP") || "") };
     server.serializeAttachment(me);
     this.heard.set(server, Date.now());
     for (const ws of [...mine, ...gone]) shut(ws, 4000, "replaced");
     for (const ws of others) {
-      say(ws, "here " + who);
-      say(server, "here " + ws.deserializeAttachment().who);
+      const o = ws.deserializeAttachment();
+      say(ws, "here " + who + (dev ? " dev" : ""));
+      say(server, "here " + o.who + (o.dev ? " dev" : ""));
     }
+    if (reports) await this.desk("in", { code: me.room });
     if (role === "guest") await this.list();
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -97,19 +141,61 @@ export class Room {
     if (ws.readyState !== OPEN || typeof message === "string" || message.byteLength > BIGGEST || !message.byteLength) return;
     this.heard.set(ws, Date.now());
     const host = this.ctx.getTags(ws)[0] === "host";
-    if (new Uint8Array(message, 0, 1)[0] === CARD) return host ? this.card(ws, message.slice(1)) : undefined;
+    const first = new Uint8Array(message, 0, 1)[0];
+    if (first === CARD) return host ? this.card(ws, message.slice(1)) : undefined;
+    if (first === REPORT) return host ? this.report(ws, message.slice(1)) : undefined;
     for (const to of this.in(host ? "guest" : "host")) say(to, message);
+  }
+
+  async desk(what, body) {
+    try {
+      return await (await tellDesk(this.env, what, body)).text();
+    } catch {
+      return "closed";
+    }
+  }
+
+  async report(ws, bytes) {
+    const me = ws.deserializeAttachment();
+    if (me.list) return;  // una baliza pública no se vuelve privada
+    if (!bytes.byteLength) {
+      if (me.report) ws.serializeAttachment({ ...me, report: false }), await this.desk("drop", { code: me.room });
+      return;
+    }
+    if (!spend(me)) return ws.serializeAttachment(me);
+    const [list, name, level, place, version, space, ...at] = new TextDecoder().decode(bytes).split("\n");
+    if (!PUBLIC.test("/public/" + list) || !clean(name)) return;
+    const was = me.report;
+    me.report = true;  // ya: mientras contesta Desk no debe entrar nadie
+    ws.serializeAttachment(me);
+    const card = [me.room, me.who, levelOf(level), nameOf(name), clean(place), clean(version), /^[0-9a-f]{1,8}$/.test(space) ? space : "0",
+      ...[0, 1, 2].map((i) => Math.round(Number(at[i])) || 0)].join("\t");
+    const word = await this.desk("ask", { code: me.room, who: me.who, home: me.home, list, card });
+    if (word !== "ok") ws.serializeAttachment({ ...ws.deserializeAttachment(), report: false });
+    if (word === "ok" && was) return;  // lo ha repetido
+    if (word === "ok") {
+      for (const guest of this.in("guest")) if (!guest.deserializeAttachment().dev) shut(guest, 4001, "report");
+    }
+    say(ws, "report " + word);
+  }
+
+  // Desk ha acabado con el de esta sala
+  told(word) {
+    for (const ws of this.in("host")) {
+      const me = ws.deserializeAttachment();
+      if (!me.report) continue;
+      ws.serializeAttachment({ ...me, report: false });
+      say(ws, "report " + word);
+    }
+    return new Response();
   }
 
   async card(ws, bytes) {
     const [list, name, level, place, busy, ...not] = new TextDecoder().decode(bytes).split("\n");
     if (!PUBLIC.test("/public/" + list) || !clean(name)) return;
     const me = ws.deserializeAttachment();
-    if (me.list && me.list !== list) return;
-    const now = Date.now(), left = Math.min(BURST, (me.left ?? BURST) + (now - (me.cardAt || now)) / REFILL);
-    if (left < 1) return;
-    me.left = left - 1, me.cardAt = now;
-    Object.assign(me, { list, name: clean(name), level: Math.min(99, Math.max(1, parseInt(level) || 1)), place: clean(place), busy: busy !== "0" });
+    if (me.report || (me.list && me.list !== list) || !spend(me)) return;
+    Object.assign(me, { list, name: nameOf(name), level: levelOf(level), place: clean(place), busy: busy !== "0" });
     me.not = not.filter((w) => /^[0-9a-f]{16}$/.test(w)).slice(0, MOST_BLOCKED);
     me.contacts = not.filter((w) => /^\+[0-9a-f]{16}$/.test(w) && !me.not.includes(w.slice(1))).slice(0, 50).map(w => w.slice(1));
     ws.serializeAttachment(me);
@@ -151,11 +237,147 @@ export class Room {
     const me = ws.deserializeAttachment();
     shut(ws, 1000, "bye");
     if (this.in(role).some((o) => o !== ws)) return;  // ya ha vuelto por otra conexión
-    for (const to of this.in(role === "host" ? "guest" : "host")) say(to, "gone");
+    const others = this.in(role === "host" ? "guest" : "host");
+    for (const to of others) say(to, "gone");
+    if (role === "guest" && me?.dev && others.some((o) => o.deserializeAttachment().report)) await this.desk("out", { code: me.room });
+    if (role === "host" && me?.report) await this.desk("lost", { code: me.room });
     if (role === "guest") return this.list();
     try {
       if (me?.list) await board(this.env, me.list, "drop", { code: me.room });
     } catch {}
+  }
+}
+
+// La mesa de Port Dev, una sola: si está jugando, y el único Live Report que puede haber. Él entra con un WebSocket (tag "dev") y dice
+// "on\n<lista>", "done\n<sala>" (ha acabado, o no puede ir), "block\n<sala>" (y que ese jugador no vuelva a enviar ninguno), "unblock"
+// (a todos) y "off".
+// Se le dice "report\t<sala>\t<quién>\t<nivel>\t<nombre>\t<sitio>\t<versión>\t<dónde>\t<x>\t<y>\t<z>", y "report" solo, cuando ya no lo hay.
+// Las salas y la pregunta de los jugadores llegan por fetch; desde fuera no se llega
+export class Desk {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.sql = ctx.storage.sql;
+    this.sql.exec("CREATE TABLE IF NOT EXISTS state (what TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS asked (who TEXT PRIMARY KEY, home TEXT, at INTEGER) WITHOUT ROWID");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS barred (who TEXT PRIMARY KEY) WITHOUT ROWID");
+    if (!this.get("salt")) this.set("salt", randomUUID());
+  }
+
+  get(what) {
+    const [row] = this.sql.exec("SELECT value FROM state WHERE what = ?", what).toArray();
+    return row ? JSON.parse(row.value) : null;
+  }
+
+  set(what, value) {
+    if (value === null) this.sql.exec("DELETE FROM state WHERE what = ?", what);
+    else this.sql.exec("INSERT INTO state VALUES (?, ?) ON CONFLICT (what) DO UPDATE SET value = excluded.value", what, JSON.stringify(value));
+  }
+
+  sockets() {
+    return this.ctx.getWebSockets("dev").filter((ws) => ws.readyState === OPEN);
+  }
+
+  // Lo que ha caducado, fuera; y despertarse para lo siguiente
+  async tidy() {
+    const now = Date.now();
+    let dev = this.get("dev"), slot = this.get("slot");
+    if (dev && !dev.gone && !this.sockets().length) dev.gone = now, this.set("dev", dev);  // al servidor lo han reiniciado
+    if (dev?.gone && now >= dev.gone + DESK.devLost) this.set("dev", dev = null);
+    const ends = slot && [slot.lost && slot.lost + DESK.playerLost, !slot.in && slot.at + DESK.unanswered, slot.seen + DESK.silent].filter(Boolean);
+    if (slot && !dev) await this.free("off"), slot = null;
+    else if (slot && ends.some((t) => now >= t)) await this.free("no"), slot = null;
+    const next = [...(slot ? ends : []), ...(dev?.gone ? [dev.gone + DESK.devLost] : [])];
+    if (next.length) await this.ctx.storage.setAlarm(Math.min(...next));
+    else await this.ctx.storage.deleteAlarm();
+    return { dev: this.get("dev"), slot: this.get("slot") };
+  }
+
+  alarm() {
+    return this.tidy();
+  }
+
+  async free(word) {
+    const slot = this.get("slot");
+    if (!slot) return;
+    this.set("slot", null);
+    if (word === "off") this.sql.exec("DELETE FROM asked WHERE who = ?", slot.who);  // no ha sido cosa suya: puede volver a probar
+    for (const ws of this.sockets()) say(ws, "report");
+    if (word) try {
+      await this.env.ROOMS.get(this.env.ROOMS.idFromName(slot.code)).fetch("https://room/told", { method: "POST", body: word });
+    } catch {}
+  }
+
+  async fetch(request) {
+    const what = new URL(request.url).pathname;
+    if (what === "/dev") {
+      const [client, server] = Object.values(new WebSocketPair());
+      const old = this.sockets();
+      this.ctx.acceptWebSocket(server, ["dev"]);
+      server.serializeAttachment({ who: whoIs(request) });
+      for (const ws of old) shut(ws, 4000, "replaced");
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    const b = await request.json();
+    const { dev, slot } = await this.tidy();
+    const mine = slot && slot.code === b.code;
+    const barred = (who) => this.sql.exec("SELECT who FROM barred WHERE who = ?", who).toArray().length > 0;
+    if (what === "/status") return new Response(!dev || barred(b.viewer) ? "closed" : slot ? "busy" : ["open", dev.list, dev.who].join("\t"));
+    if (what === "/ask") return new Response(await this.ask(b, dev, slot, barred(b.who)));
+    if (what === "/drop" && mine) await this.free("");
+    if (what === "/lost" && mine) this.set("slot", { ...slot, lost: Date.now() });
+    if (what === "/in" && mine) this.set("slot", { ...slot, in: true });
+    if (what === "/out" && mine) this.set("slot", { ...slot, in: false, at: Date.now() });
+    await this.tidy();
+    return new Response();
+  }
+
+  async ask(b, dev, slot, barred) {
+    const now = Date.now();
+    if (!dev || barred) return "closed";
+    if (slot && slot.code === b.code && slot.who === b.who) {
+      this.set("slot", { ...slot, seen: now, lost: 0 });
+      await this.tidy();
+      return "ok";
+    }
+    if (slot) return "busy";
+    if (dev.list !== b.list) return "other";
+    const home = hash(this.get("salt") + b.home);
+    this.sql.exec("DELETE FROM asked WHERE at < ?", now - DESK.again);
+    const [{ last }] = this.sql.exec("SELECT MAX(at) AS last FROM asked WHERE who = ? OR home = ?", b.who, home).toArray();
+    if (last) return "wait " + Math.ceil((last + DESK.again - now) / 60000);
+    this.sql.exec("INSERT INTO asked VALUES (?, ?, ?)", b.who, home, now);
+    this.set("slot", { code: b.code, who: b.who, card: b.card, at: now, seen: now, lost: 0, in: false });
+    for (const ws of this.sockets()) say(ws, "report\t" + b.card);
+    await this.tidy();
+    return "ok";
+  }
+
+  async webSocketMessage(ws, message) {
+    if (ws.readyState !== OPEN) return;
+    const [word, about] = (typeof message === "string" ? message : new TextDecoder().decode(message)).split("\n");
+    const slot = this.get("slot"), that = slot && slot.code === about;
+    if (word === "on" && PUBLIC.test("/public/" + about)) {
+      this.set("dev", { list: about, who: ws.deserializeAttachment().who, gone: 0 });
+      say(ws, slot ? "report\t" + slot.card : "report");
+    }
+    if (word === "off") this.set("dev", null);
+    if (word === "block" && that) this.sql.exec("INSERT INTO barred VALUES (?) ON CONFLICT DO NOTHING", slot.who);
+    if (word === "unblock") this.sql.exec("DELETE FROM barred");
+    if (that && (word === "done" || word === "block")) await this.free("no");
+    await this.tidy();
+  }
+
+  async webSocketClose(ws) {
+    shut(ws, 1000, "bye");
+    if (this.sockets().some((o) => o !== ws)) return;
+    const dev = this.get("dev");
+    if (dev && !dev.gone) this.set("dev", { ...dev, gone: Date.now() });
+    await this.tidy();
+  }
+
+  async webSocketError(ws) {
+    await this.webSocketClose(ws);
   }
 }
 
@@ -201,6 +423,25 @@ export class Board {
 
 function clean(text) {
   return (text || "").replace(/[\p{C}\p{Zl}\p{Zp}<>]/gu, "").trim().slice(0, 40);
+}
+
+// Nadie se llama como Port Dev: la insignia la da la clave
+function nameOf(text) {
+  const name = clean(text);
+  const plain = name.normalize("NFKD").toLowerCase().replace(/0/g, "o").replace(/3/g, "e").replace(/[^a-z]/g, "");
+  return plain.includes("portdev") ? "Player" : name;
+}
+
+function levelOf(text) {
+  return Math.min(99, Math.max(1, parseInt(text) || 1));
+}
+
+// Fichas y avisos seguidos: cada uno es otra petición
+function spend(me) {
+  const now = Date.now(), left = Math.min(BURST, (me.left ?? BURST) + (now - (me.cardAt || now)) / REFILL);
+  if (left < 1) return false;
+  me.left = left - 1, me.cardAt = now;
+  return true;
 }
 
 function hash(text) {

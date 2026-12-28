@@ -3,6 +3,8 @@
 //   red internet directo <Data>                 y de unas gafas a otras, sin pasar por el servidor, con routers de mentira
 //   red internet publicas <Data>                balizas públicas: la lista, permiso para coger cosas, echar y bloquear
 //   red internet acudir <Data>                  elegir una baliza lleva hasta ella; los avisos, y dónde está cada uno
+//   red internet portdev <Data> [ws://... clave]  Live Report, la insignia y la visita de solo mirar (con el servidor de mentira, o con
+//                                               servidor/local.mjs y su DEV_KEY)
 //   red internet servidor <Data> <ws://...> [directo]  lo principal con uno de verdad (node servidor/local.mjs, o el de Cloudflare)
 //   red internet pausa <Data> <salida>          la pausa, sola y con un amigo, dibujada como en las gafas (<salida>_*.png)
 //   red internet lista <Data> <wss://...>       las balizas públicas que hay ahora mismo para esos datos (solo mirar)
@@ -29,11 +31,11 @@ bool openGame(const std::string& dir, EsmFile& esm, QuestDb& db) {
 }
 
 // Sin nada en común en la red local: solo internet
-void online(Friend& p, std::unique_ptr<f3net::Pipe> pipe, const std::string& server, std::unique_ptr<f3net::Datagrams> net = nullptr, std::unique_ptr<f3net::Pipe> list = nullptr) {
+void online(Friend& p, std::unique_ptr<f3net::Pipe> pipe, const std::string& server, std::unique_ptr<f3net::Datagrams> net = nullptr, std::unique_ptr<f3net::Pipe> list = nullptr, std::unique_ptr<f3net::Pipe> desk = nullptr) {
     Beacons::Config k;
     k.port = 0, k.broadcast = false, k.data = 77;
     p.help.setup(k, "0.9");
-    p.help.online(std::move(pipe), server, std::move(net), std::move(list));
+    p.help.online(std::move(pipe), server, std::move(net), std::move(list), f3net::kStunHost, std::move(desk));
     p.help.attach(p.cs);
 }
 std::string pauseValue(Friend& p, const char* line) {
@@ -765,6 +767,158 @@ int open(const std::string& dir) {
     return failures ? 1 : 0;
 }
 
+// Bob es Port Dev; Alice le manda un Live Report; Carol, después
+int portDev(const std::string& dir, const std::string& server, const std::string& key) {
+    EsmFile esm;
+    QuestDb db;
+    if (!openGame(dir, esm, db)) return 1;
+    FakeRooms rooms;
+    Table t(esm, db);
+    Friend &a = t.a, &b = t.b, &c = t.c;
+    if (!t.start()) return 1;
+    rooms.devKey = key.empty() ? std::string(64, 'b') : key;
+    FakeRooms::Client* room[3] = {};
+    Friend* all[3] = {&a, &b, &c};
+    auto pipe = [&](FakeRooms::Client** keep = nullptr) -> std::unique_ptr<f3net::Pipe> {
+        if (!server.empty()) return makeWebPipe();
+        auto p = std::make_unique<FakeRooms::Client>(rooms);
+        if (keep) *keep = p.get();
+        return p;
+    };
+    for (int i = 0; i < 3; ++i) online(*all[i], pipe(&room[i]), server.empty() ? "wss://prueba" : server, nullptr, pipe(), pipe());
+    t.before = [&](double now) { rooms.now = now; };
+    if (!server.empty()) t.napMs = 50;
+    if (std::getenv("F3_TRAZA")) for (Friend* p : all) p->help.log = [p, &t](const std::string& s) { std::printf("  [%.2f %s] %s\n", t.now, p->name.c_str(), s.c_str()); };
+    const uint32_t megaton = t.form("MegatonWorld"), caps = t.form("Caps001"), cola = t.form("NukaCola"), stimpak = t.form("Stimpak");
+    a.go(megaton);
+    a.cs.addItem(P, caps, 55, true), b.cs.addItem(P, caps, 777, true), b.cs.addItem(P, stimpak, 5, true);
+    t.run(0.5);
+    auto button = [](Friend& p) { p.cs.openPauseMenu(), p.cs.closeMenu(); };
+
+    std::puts("Sin Port Dev");
+    button(a);
+    t.run(2);
+    CHECK(!a.line(help_text::kLive), "no sale el botón");
+    a.help.about = [] { return std::string("2.3.0 prueba, Quality"); };
+    std::string log;
+    for (int i = 0; i < 400; ++i) log += "12:00:00.000 I línea " + std::to_string(i) + "\n";
+    a.help.logTail = [&] { return log; };
+    std::string markText, got, aboutThem;
+    int marked = 0;
+    b.help.marked = [&](int n, const std::string& s) { marked = n, markText = s; };
+    b.help.playerLog = [&](const std::string&, const std::string& v, const std::string& s) { aboutThem = v, got = s; };
+    b.help.portDev(rooms.devKey);
+    b.cs.saves.dev.toggleLaser = [] {}, b.cs.saves.dev.laser = [] { return false; }, b.cs.saves.dev.kind = [] { return std::string("GRAPHICS"); };
+    b.cs.saves.dev.count = [] { return 0; }, b.cs.saves.dev.outside = [] { return false; };
+    CHECK(t.until(5, [&] { return b.help.desk().serving(); }) && b.cs.saves.dev.serving() == "ON", "Bob, con la clave, atiende");
+    CHECK(!b.line(help_text::kLive) && b.line("PORT DEV"), "él tiene PORT DEV, y no el botón");
+    button(a);
+    t.run(3);
+    CHECK(!a.line(help_text::kLive), "Alice no vuelve a preguntar hasta los cinco minutos");
+    t.stride = 1;
+    t.run(300);
+    t.stride = 0.05;
+    button(a), button(c);
+    t.run(3);
+    CHECK(a.line(help_text::kLive) && c.line(help_text::kLive), "y entonces sale el botón");
+
+    std::puts("El Live Report");
+    a.picks = false;
+    a.pause(help_text::kLive);
+    t.run(0.3);
+    CHECK(a.w->menuOpen() && !a.help.relay().active(), "pide permiso antes de enviar nada");
+    a.w->pressButton(1);
+    t.run(1);
+    CHECK(!a.help.relay().active() && !b.help.desk().report(), "si dice que no, nada");
+    a.picks = true;
+    a.pause(help_text::kLive);
+    CHECK(t.until(8, [&] { return b.help.desk().report() != nullptr; }) && t.until(3, [&] { return a.said(help_text::kLiveSent); }), "si dice que sí, le llega a Bob: " + b.last());
+    CHECK(b.marks().size() == 1 && b.help.desk().report()->name == "Alice" && c.marks().empty(), "la baliza la ve él, y Carol no");
+    CHECK(a.line(help_text::kLiveCancel) && !a.line(help_text::kRemove) && !a.line(help_text::kSend), "Alice puede retirarlo");
+    c.pause(help_text::kDetect);
+    t.run(5);
+    CHECK(c.said(help_text::kNone), "ni buscando en la red local");
+    c.pause(help_text::kLive);
+    CHECK(t.until(8, [&] { return c.said(help_text::kLiveBusy); }), "Carol lo intenta, y está ocupado");
+    CHECK(t.until(3, [&] { return !c.help.relay().active(); }) && !c.help.net().raised(), "y no se queda a medias");
+    const std::string secret = a.help.relay().code();
+    type(c, secret);
+    CHECK(t.until(5, [&] { return !c.help.relay().active(); }) && c.last() == help_text::nobody(secret), "ni entra sabiendo el código: " + c.last());
+
+    std::puts("La visita");
+    const int caps0 = b.cs.itemCount(P, caps), stims = b.cs.itemCount(P, stimpak);
+    b.help.goToReport();
+    CHECK(t.until(20, [&] { return t.away(); }), "Bob va: " + b.last());
+    CHECK(t.until(5, [&] { return b.sees(a) && a.sees(b); }) && a.help.visit().friendName() == "Bob [PORT DEV]", "se ven, y Alice sabe quién es: " + a.help.visit().friendName());
+    CHECK(a.said(help_text::liveHere("Bob [PORT DEV]")) && a.help.debugVisit() && b.help.debugVisit(), a.last());
+    CHECK(t.until(10, [&] { return got == log.substr(log.size() - got.size()) && got.size() > 1000; }) && aboutThem == "2.3.0 prueba, Quality", "llega su registro, " + std::to_string(got.size()) + " bytes, y con qué juega");
+    a.cs.addItem(P, cola, 3, true);
+    a.cs.dropItem(cola, 2);
+    uint32_t lying = 0;
+    CHECK(t.until(3, [&] {
+        for (uint32_t id : b.w->visitUsables())
+            if (b.w->refBase(id) == cola) lying = id;
+        return lying != 0;
+    }), "Alice deja unas colas y Bob las ve");
+    const int had = b.cs.itemCount(P, cola);
+    b.w->activate(lying);
+    t.run(1.5);
+    CHECK(b.cs.itemCount(P, cola) == had && b.said(help_text::kLookOnly) && a.w->isLoose(lying), "no puede cogerlas");
+    b.cs.dropItem(caps, 100);
+    t.run(1);
+    CHECK(b.cs.itemCount(P, caps) == caps0, "ni soltar nada");
+    b.help.askThere(7, lying);
+    CHECK(t.until(3, [&] { return marked == 7; }) && markText.find("enabled 1") != std::string::npos, "cómo está allí lo que marca: " + markText);
+    CHECK(!b.w->combatHooks().visitorArmed(), "no puede pelear");
+    CHECK(t.until(3, [&] { return a.help.friendLook() != nullptr; }) && !a.help.friendLook()->outfit.empty() && !a.help.friendLook()->weapon && a.help.friendLook()->name == "Bob" && b.help.avatar() == "MISTER BURKE",
+          "va vestido de Mister Burke: " + std::to_string(a.help.friendLook() ? a.help.friendLook()->outfit.size() : 0) + " prendas");
+    CHECK(b.help.voiceOn() && !a.help.voiceOn() && !a.help.voiceLinked(), "su voz se enciende sola; la de Alice, no");
+    a.help.toggleVoice();
+    CHECK(t.until(3, [&] { return a.help.voiceLinked() && b.help.voiceLinked(); }), "si ella la enciende, se oyen");
+    CHECK(a.line(help_text::block("Bob [PORT DEV]")) && !a.line(help_text::kMayTake) && a.line(help_text::kBack), "Alice puede echarlo o bloquearlo");
+    b.cs.addItem(P, stimpak, 20, true);  // lo que le pase allí no vuelve
+    a.pause(help_text::kBack);
+    CHECK(t.until(8, [&] { return !t.away(); }) && a.said(help_text::kLiveOver), "Alice lo termina: " + a.last());
+    CHECK(b.cs.itemCount(P, stimpak) == stims && b.cs.itemCount(P, caps) == caps0, "Bob vuelve con lo mismo que tenía");
+    CHECK(t.until(12, [&] { return !b.help.relay().active() && !b.help.desk().report(); }) && !a.help.relay().active() && !a.help.net().raised(), "y no queda nada abierto");
+
+    std::puts("Otro");
+    t.stride = 1;
+    t.run(301);
+    t.stride = 0.05;
+    button(c);
+    t.run(3);
+    c.pause(help_text::kLive);
+    CHECK(t.until(8, [&] { return b.help.desk().report() != nullptr && c.said(help_text::kLiveSent); }), "Carol envía el suyo: " + c.last());
+    b.cs.saves.dev.dismiss(false);
+    CHECK(t.until(5, [&] { return c.said(help_text::kLiveNo); }) && !c.help.relay().active(), "Bob no puede ir: " + c.last());
+    b.cs.saves.dev.toggleServing();
+    CHECK(t.until(3, [&] { return !b.help.desk().serving(); }) && b.cs.saves.dev.serving() == "OFF", "y los apaga");
+
+    std::puts("Con un amigo");
+    a.pause(help_text::kSend);
+    CHECK(t.until(8, [&] { return a.help.relay().in(); }), "Alice pide ayuda");
+    type(b, a.help.relay().code());
+    CHECK(t.until(8, [&] { return b.all().size() == 1; }) && t.travel() && t.until(20, [&] { return t.away(); }), "y Bob va como siempre");
+    CHECK(t.until(3, [&] { return a.sees(b); }) && a.help.visit().friendName() == "Bob [PORT DEV]" && !a.help.debugVisit(), "también se sabe que es él");
+    t.run(1);
+    a.cs.addItem(P, cola, 1, true), a.cs.dropItem(cola, 1);
+    lying = 0;
+    t.until(3, [&] {
+        for (uint32_t id : b.w->visitUsables())
+            if (b.w->refBase(id) == cola) lying = id;
+        return lying != 0;
+    });
+    const int before = b.cs.itemCount(P, cola);
+    b.w->activate(lying);
+    CHECK(t.until(3, [&] { return b.cs.itemCount(P, cola) > before; }), "y ahí sí coge cosas");
+    b.help.goBack();
+    t.run(3);
+    CHECK(f3net::cleanName("P0rt Dev") == "Player" && f3net::cleanName("Trasto") == "Trasto", "nadie más se llama así");
+    std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
+    return failures ? 1 : 0;
+}
+
 int real(const std::string& dir, const std::string& server, bool direct) {
     EsmFile esm;
     QuestDb db;
@@ -909,6 +1063,7 @@ int internetCommand(int argc, char** argv) {
     if (mode == "acudir" && argc > 4) return answering(argv[4]);
     if (mode == "directo" && argc > 4) return straight(argv[4]);
     if (mode == "pausa" && argc > 5) return pauseShots(argv[4], argv[5]);
+    if (mode == "portdev" && argc > 4) return portDev(argv[4], argc > 6 ? argv[5] : "", argc > 6 ? argv[6] : "");
     if (mode == "lista" && argc > 5) return look(argv[4], argv[5]);
     if (mode == "coste" && argc > 4) return cost(argv[4]);
     return 2;

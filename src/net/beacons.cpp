@@ -45,13 +45,15 @@ void Beacons::forgetOnline() {
 
 void Beacons::toAll(const std::vector<uint8_t>& data) {
     if (udp_.friendOnline()) udp_.send(Address::relay(), data);
+    if (onlineOnly_) return;  // al buscar no se tiene puesta
     if (manual_.ip) udp_.send(manual_, data);
     if (cfg_.broadcast)
         for (const Net& n : nets()) udp_.send({n.broadcast, kPort}, data);
 }
 
-bool Beacons::raise(const Beacon& mine) {
+bool Beacons::raise(const Beacon& mine, bool onlineOnly) {
     if (!start()) return false;
+    onlineOnly_ = onlineOnly;
     raised_ = true;
     mine_ = mine;
     shoutAt_ = tellAt_ = 0;
@@ -67,6 +69,7 @@ void Beacons::lower() {
         toAll(bye);
     }
     followers_.clear();
+    onlineOnly_ = false;
 }
 
 void Beacons::scan(double now) {
@@ -94,7 +97,7 @@ void Beacons::take(const Packet& k, const Address& from, double now) {
         return;
     }
     if (k.kind == Kind::kSeek) {
-        if (!raised_) return;
+        if (!raised_ || (onlineOnly_ && !from.relayed())) return;
         for (Follower& f : followers_)
             if (f.id == k.from) {
                 if (better(f.at, f.heard, from, now)) f.at = from, f.heard = now;

@@ -267,7 +267,8 @@ public:
     void applyActors(const f3net::Actors& frame) override;
     void visitFight(const f3net::Pose* peer, bool guest, bool busy, std::vector<f3net::Fight>& events) override;
     void resetVisitFight() override;
-    bool visitorArmed() const override { return frozen_ && coopPlace_ && !fell_ && !busy_ && !peerAway_; }
+    void visitLook(bool only) override { lookOnly_ = only; }
+    bool visitorArmed() const override { return frozen_ && !lookOnly_ && coopPlace_ && !fell_ && !busy_ && !peerAway_; }
     bool visitorFell() const override { return fell_; }
     void startCombat(uint32_t actor, uint32_t target) override;
     void stopCombat(uint32_t actor) override;
@@ -609,6 +610,7 @@ private:
     // Pelear juntos, de visita (combat_visit.cpp)
     float nextGuestShot_ = 0;
     bool busy_ = false, peerAway_ = false, fell_ = false, told_ = false;
+    bool lookOnly_ = false;            // el invitado es Port Dev, que solo mira
     bool visitorActs_ = false;         // lo que se resuelve ahora lo ha hecho el invitado
     float visitorPower_ = 1;
     bool visitorCrit_ = false, quietBlast_ = false;

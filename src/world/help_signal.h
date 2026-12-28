@@ -17,6 +17,7 @@
 
 #include "net/look.h"
 #include "net/beacons.h"
+#include "net/desk.h"
 #include "net/public_list.h"
 #include "net/relay.h"
 #include "net/voice.h"
@@ -44,9 +45,10 @@ constexpr const char* kNoNetwork = "No network. Turn on the Wi-Fi.";
 constexpr const char* kNotYet = "You cannot do that yet";
 constexpr const char* kVersion = "Another headset was detected, but it has a different version of F3Quest. Update both.";
 constexpr const char* kData = "A friend beacon was detected, but it has different game data. Both need the same DLC.";
-inline std::string station(const std::string& name) { return name + " Emergency Frequency"; }  // como las del juego
+inline bool isReport(const std::string& name) { return name.compare(0, 13, "LIVE REPORT: ") == 0; }  // la de un Live Report, en el mapa de Port Dev
+inline std::string station(const std::string& name) { return isReport(name) ? name : name + " Emergency Frequency"; }  // como las del juego
 inline std::string sos(const std::string& name) { return "SOS. This is " + name + ". Requesting help."; }
-inline std::string mark(const std::string& name) { return name + "'s help beacon"; }
+inline std::string mark(const std::string& name) { return isReport(name) ? name : name + "'s help beacon"; }
 inline std::string found(const std::string& name) { return "Friend beacon detected: " + name + ". To go there, press Y, open the World Map and travel to the beacon."; }
 inline std::string away(const std::string& name) { return "Friend beacon detected: " + name + ". It is on another map, but you can travel to it from your World Map."; }
 inline std::string moved(const std::string& name, bool onMap) { return name + (onMap ? "'s help beacon is back on your map." : "'s help beacon is no longer on your map."); }
@@ -103,6 +105,38 @@ inline std::string voiceWaiting(const std::string& name) { return "Voice chat is
 inline std::string voiceAsks(const std::string& name) { return name + " wants to talk. Turn on Voice Chat from the pause menu."; }
 inline std::string voiceOff(const std::string& name) { return name + " has turned off voice chat."; }
 inline std::string voiceOld(const std::string& name) { return name + " needs F3Quest 1.8 for voice chat."; }
+// Live Report: el jugador
+constexpr const char* kLive = "LIVE REPORT";
+constexpr const char* kLiveCancel = "CANCEL LIVE REPORT";
+constexpr const char* kLiveHow = "The Port Dev is playing now. Ask them to come and look at a bug in your game.";
+constexpr const char* kLiveAsk = "Send a Live Report?\n\nThe Port Dev will be able to join your game to look at the bug. They will see your character name, level, location and game version, and may see your IP address. The end of your technical log will be sent. You can end the visit at any time.";
+constexpr const char* kLiveYes = "Send Live Report";
+constexpr const char* kLiveSending = "Sending your Live Report...";
+constexpr const char* kLiveSent = "Live Report sent. Stay near the bug: the Port Dev will come as soon as possible.";
+constexpr const char* kLiveBusy = "The Port Dev is busy with another report. Try again later.";
+constexpr const char* kLiveClosed = "The Port Dev is not available right now.";
+constexpr const char* kLiveNo = "The Port Dev couldn't make it this time.";
+constexpr const char* kLiveOff = "The Port Dev has disconnected.";
+constexpr const char* kLiveOver = "Live Report finished. Thank you.";
+constexpr const char* kLiveCancelled = "Live Report cancelled.";
+constexpr const char* kLiveVersion = "The Port Dev has a different version of F3Quest. Update yours to send a Live Report.";
+constexpr const char* kLiveData = "The Port Dev has different game data and cannot join your game.";
+constexpr const char* kLiveOffline = "No internet connection. Your Live Report was not sent.";
+inline std::string liveWait(int minutes) { return "You can send another Live Report in " + std::to_string(minutes) + (minutes == 1 ? " minute." : " minutes."); }
+constexpr const char* kLiveComing = "The Port Dev is on the way.";
+inline std::string liveHere(const std::string& name) { return name + " is here to look at the bug. They can only look: nothing in your game will change. Voice Chat is in the pause menu."; }
+// Y Port Dev
+constexpr const char* kReports = "LIVE REPORTS";
+constexpr const char* kReportGo = "GO TO";
+constexpr const char* kReportNo = "DISMISS LIVE REPORT";
+constexpr const char* kReportBlock = "BLOCK THIS PLAYER'S REPORTS";
+constexpr const char* kReportUnblock = "UNBLOCK ALL REPORTERS";
+constexpr const char* kReportGone = "The Live Report is no longer there.";
+constexpr const char* kLookOnly = "You are only looking around in this game.";
+constexpr const char* kBadKey = "The server does not recognise this Port Dev key.";
+inline std::string reportFrom(const std::string& name, int level, const std::string& place) {
+    return "Live Report from " + name + ", level " + std::to_string(level) + (place.empty() ? "" : ", " + place) + ". Answer it from PORT DEV in the pause menu, or from your World Map.";
+}
 // Viajar a su partida. kBack está decidido
 constexpr const char* kBack = "BACK TO MY OWN BUSINESS";
 // Con quién se va. El propio vuelve con lo que gane; el otro es solo para esto
@@ -145,19 +179,37 @@ inline std::string dropped(const std::string& name) { return "Connection lost: "
 float voiceGain(const float from[3], const float at[3]);
 
 struct ActorLook;
+class EsmFile;
+bool npcLook(const EsmFile& esm, const std::string& who, f3net::Look& out);  // la cara y la ropa de un personaje del juego (NPC_ o ACHR)
 ActorLook lookOf(const f3net::Look& l);  // para montar su cuerpo (buildPlayerBody)
 
 class HelpSignal {
 public:
     // Pone las dos líneas en la pausa
     void attach(CharacterSystem& cs);
-    void setup(const f3net::Beacons::Config& c, const std::string& version = "") { data_ = c.data, net_.setup(c), visit_.setup(version, c.data); }
+    void setup(const f3net::Beacons::Config& c, const std::string& version = "") { data_ = c.data, version_ = version, net_.setup(c), visit_.setup(version, c.data); }
 
     // Por internet. server: "wss://...", o vacío: solo la red local, y en la pausa no sale nada de esto. Antes que attach()
     // list: otra conexión, para ver las balizas públicas; nullptr, sin ellas. net: para hablarse sin pasar por él cuando los routers dejan; nullptr, siempre por él
-    void online(std::unique_ptr<f3net::Pipe> pipe, const std::string& server, std::unique_ptr<f3net::Datagrams> net = nullptr, std::unique_ptr<f3net::Pipe> list = nullptr, const std::string& stun = f3net::kStunHost) {
+    void online(std::unique_ptr<f3net::Pipe> pipe, const std::string& server, std::unique_ptr<f3net::Datagrams> net = nullptr, std::unique_ptr<f3net::Pipe> list = nullptr, const std::string& stun = f3net::kStunHost, std::unique_ptr<f3net::Pipe> desk = nullptr) {
         relay_.setup(std::move(pipe), server), relay_.direct(std::move(net), stun), list_.setup(std::move(list), server);
+        desk_.setup(std::move(desk), server);
     }
+    // Estas gafas son las de Port Dev: su clave. Después de attach()
+    void portDev(const std::string& key);
+    // Live Report. liveReport: 0, no se puede; 1, sí; 2, ya se ha enviado
+    int liveReport();
+    void toggleLiveReport();                     // pregunta antes de enviarlo
+    bool debugVisit() const { return (reporting_ && visit_.guestHere() && relay_.friendDev()) || (debug_ && visit_.away()); }
+    const f3net::Desk& desk() const { return desk_; }
+    void goToReport();
+    // Con qué aspecto se le ve en esas visitas: alguien del juego bien vestido, o su personaje
+    std::string avatar() const;
+    void nextAvatar();
+    std::function<std::string()> about, logTail;  // el jugador: versión y modo de imagen, y el final de su registro
+    void askThere(int mark, uint32_t ref);       // Port Dev: cómo está ref allí. Llega en marked
+    std::function<void(int mark, const std::string& text)> marked;
+    std::function<void(const std::string& name, const std::string& about, const std::string& log)> playerLog;
     const f3net::Relay& relay() const { return relay_; }
     // Dónde se guarda quién son estas gafas (un número al azar) y a quién se ha bloqueado
     void remember(const std::string& file);
@@ -166,7 +218,7 @@ public:
     void lookPublic() { list_.look(f3net::publicList(data_), relay_.key()); }
     void answerPublic(size_t i);                 // al código de esa
     const f3net::PublicList& publicList() const { return list_; }
-    bool isStranger() const { return public_ && visit_.guestHere(); }
+    bool isStranger() const { return (public_ || reporting_) && visit_.guestHere(); }
     void allowItems(bool yes);
     void block();                                // echa al visitante, y no vuelve
     void unblockAll();
@@ -200,8 +252,8 @@ public:
     // baliza sigue donde estaba, y lo encontrado se le da a la partida nueva
     // ready y mine, como en FriendVisit::update
     void update(double now, GameWorld* w, bool ready = true, const f3net::Pose* mine = nullptr);
-    void close() { visit_.close(); net_.close(); relay_.leave(); list_.stop(); friends_ = 0; public_ = stranger_ = asking_ = false, goUntil_ = -1; if (microphone) microphone(false); }
-    bool busy() const { return net_.busy() || visit_.busy() || relay_.active(); }
+    void close() { visit_.close(); net_.close(); relay_.leave(); list_.stop(); desk_.stop(); debug_ = reporting_ = wantReport_ = false; friends_ = 0; public_ = stranger_ = asking_ = false, goUntil_ = -1; if (microphone) microphone(false); }
+    bool busy() const { return net_.busy() || visit_.busy() || relay_.active() || desk_.serving(); }
     bool travelTo(uint32_t id);  // a la partida de ese amigo (FriendMark::id): pregunta con qué personaje. false: no se puede, y ya se ha dicho
     void goBack();               // cada uno a lo suyo: el invitado vuelve, o el anfitrión se queda solo
     FriendVisit& visit() { return visit_; }
@@ -236,7 +288,7 @@ private:
     void changeFriend(const std::string& who, const std::string& name);
     void updateMeta();
     void updateVoice(double now);
-    bool withStranger() const { return visit_.link().friendRelayed() && (public_ || stranger_) && !saved(relay_.friendWho()); }
+    bool withStranger() const { return visit_.link().friendRelayed() && (public_ || stranger_ || reporting_) && !saved(relay_.friendWho()); }
     f3net::VoiceSender sender_;
     std::shared_ptr<f3net::VoicePlayer> player_ = std::make_shared<f3net::VoicePlayer>();
     bool voice_ = false, voiceKept_ = false, micOn_ = true, linked_ = false;
@@ -259,6 +311,23 @@ private:
     static constexpr double kIdler = 180;         // s que puede estar alguien en la sala pública sin venir
     CharacterSystem* cs_ = nullptr;
     f3net::PublicList list_;
+    f3net::Desk desk_;
+    static constexpr uint32_t kReportMark = 0xF3DE0001;  // la baliza del Live Report en el mapa de Port Dev
+    void launchReport();
+    void endReport(const std::string& why);
+    bool debugVisitor() const { return debug_ && visit_.away(); }
+    void updateReports(double now);
+    bool dev_ = false, serveOn_ = true, playing_ = false;  // Port Dev: con clave, atiende, y ya ha entrado en una partida
+    bool debug_ = false;                          // Port Dev va a un Live Report, o está en él
+    bool badKeySaid_ = false;
+    size_t avatar_ = 0;
+    int avatarReady_ = -1;                        // el de avatarLook_
+    f3net::Look avatarLook_;
+    std::string told_;                            // sala del último que se ha anunciado
+    bool wantReport_ = false, reporting_ = false, devCame_ = false, logSent_ = false;  // el jugador
+    double wantUntil_ = -1;
+    std::string theirAbout_;
+    std::vector<std::string> theirLog_;
     std::string file_, id_;
     std::vector<std::pair<std::string, std::string>> blocked_;
     static constexpr double kGoing = 15;          // s buscando la baliza elegida para ir a ella
@@ -283,6 +352,7 @@ private:
     std::map<uint32_t, bool> onMap_;
     uint32_t mapOf_ = 0;
     uint32_t data_ = 0;
+    std::string version_;
 };
 
 }  // namespace f3

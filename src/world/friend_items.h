@@ -36,6 +36,9 @@ public:
     // Anfitrión con un desconocido: no coge nada sin permiso. Dejar sí puede
     void askFirst(bool on) { askFirst_ = on; }
     bool asksFirst() const { return askFirst_; }
+    // El invitado es Port Dev y solo mira: ni coge, ni deja, ni brinda. Lo saben los dos
+    void onlyLook(bool on) { lookOnly_ = on; }
+    bool lookOnly() const override { return lookOnly_; }
     std::function<void()> wants;                 // ha querido coger algo y no se le ha dejado
 
     std::function<void(const std::string&)> tell, log;
@@ -82,7 +85,7 @@ private:
     uint32_t asked_ = 0;                         // contenedor que se va a abrir en cuanto digan qué hay
     std::vector<f3net::Goods> inside_;           // lo que va llegando de él
     uint32_t shown_ = 0;                         // anfitrión: el que está mirando el invitado
-    bool askFirst_ = false;
+    bool askFirst_ = false, lookOnly_ = false;
     bool boxNews_ = false, refused_ = false, changed_ = false;
 };
 

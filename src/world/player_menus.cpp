@@ -553,6 +553,25 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
             if (!cs_.saves.dev.count()) sel_ = 0;
             break;
         case kRowHours: cs_.saves.dev.skipHours(); break;
+        case kRowJetpack:
+            cs_.closeMenu();
+            cs_.saves.dev.toggleJetpack();
+            break;
+        case kRowAvatar: cs_.saves.dev.nextAvatar(); break;
+        case kRowServing: cs_.saves.dev.toggleServing(); break;
+        case kRowGoReport:
+            cs_.closeMenu();
+            cs_.saves.dev.goToReport();
+            break;
+        case kRowDismiss: case kRowBar:
+            cs_.saves.dev.dismiss(row->kind == kRowBar);
+            sel_ = 0;
+            break;
+        case kRowUnbar: cs_.saves.dev.unblock(); break;
+        case kRowLive:
+            cs_.closeMenu();
+            cs_.saves.toggleLiveReport();
+            break;
         case kRowBeacon:
             cs_.closeMenu();
             cs_.saves.toggleBeacon();
@@ -848,6 +867,13 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     if (dev_) {
         const auto& dev = cs_.saves.dev;
         s.title = "PORT DEV";
+        if (dev.report)
+            if (const auto [who, what] = dev.report(); !who.empty()) {
+                ADD_ROW((MenuLine{std::string(help_text::kReportGo) + " " + who, ""}), (Row{kRowGoReport, 0, 0}));
+                ADD_ROW((MenuLine{help_text::kReportNo, ""}), (Row{kRowDismiss, 0, 0}));
+                ADD_ROW((MenuLine{help_text::kReportBlock, ""}), (Row{kRowBar, 0, 0}));
+                s.info.push_back(who + "  " + what);
+            }
         ADD_ROW((MenuLine{"LASER", dev.laser() ? "ON" : "OFF"}), (Row{kRowLaser, 0, 0}));
         ADD_ROW((MenuLine{"BUG TYPE", dev.kind()}), (Row{kRowKind, 0, 0}));
         if (dev.outside()) ADD_ROW((MenuLine{"SKY TIME", "+3 HR"}), (Row{kRowHours, 0, 0}));
@@ -855,6 +881,15 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
         if (dev.count()) {
             ADD_ROW((MenuLine{"DELETE LAST MARK", ""}), (Row{kRowUndo, 0, 0}));
             s.info.push_back(dev.last());
+        }
+        if (dev.jetpack) {
+            ADD_ROW((MenuLine{"JETPACK", dev.jetpack() ? "ON" : "OFF"}), (Row{kRowJetpack, 0, 0}));
+            s.info.push_back("Jetpack: hold B to rise. To go down, look down and move forward.");
+        }
+        if (dev.avatar) ADD_ROW((MenuLine{"LOOK AS", dev.avatar()}), (Row{kRowAvatar, 0, 0}));
+        if (dev.serving) {
+            ADD_ROW((MenuLine{help_text::kReports, dev.serving()}), (Row{kRowServing, 0, 0}));
+            ADD_ROW((MenuLine{help_text::kReportUnblock, ""}), (Row{kRowUnbar, 0, 0}));
         }
         s.info.push_back("With the laser on, the right trigger marks what it points at.");
         s.footer = "A: ACCEPT   B: BACK";
@@ -912,22 +947,28 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     if (!dead && !together && cs_.saves.contacts && !cs_.saves.contacts().empty())
         ADD_ROW(online(help_text::kFriends, pad(int(cs_.saves.contacts().size()))), (Row{kRowContacts, 0, 0}));
     if (const std::string who = together && cs_.saves.stranger ? cs_.saves.stranger() : ""; !who.empty()) {
-        ADD_ROW((MenuLine{help_text::kMayTake, cs_.saves.mayTake() ? "YES" : "NO"}), (Row{kRowMayTake, 0, 0}));
+        if (!cs_.saves.debugVisit || !cs_.saves.debugVisit()) ADD_ROW((MenuLine{help_text::kMayTake, cs_.saves.mayTake() ? "YES" : "NO"}), (Row{kRowMayTake, 0, 0}));
         ADD_ROW((MenuLine{help_text::block(who), ""}), (Row{kRowBlock, 0, 0}));
     }
-    if (!dead && !together && world() && cs_.saves.toggleBeacon) {
+    const int live = !dead && !together && world() && cs_.saves.liveReport ? cs_.saves.liveReport() : 0;
+    if (live) {
+        if (live == 1 && std::count_if(s.lines.begin(), s.lines.end(), [](const MenuLine& l) { return l.selectable; }) == sel_) s.info.push_back(help_text::kLiveHow);
+        ADD_ROW(online(live == 2 ? help_text::kLiveCancel : help_text::kLive, ""), (Row{kRowLive, 0, 0}));
+    }
+    if (live == 2) {  // hasta que venga o se retire, lo demás no va a la vez
+    } else if (!dead && !together && world() && cs_.saves.toggleBeacon) {
         MenuLine l{cs_.saves.beaconOn() ? help_text::kRemove : help_text::kSend, cs_.saves.friendCode ? cs_.saves.friendCode() : ""};
         if (cs_.saves.friendCode) l.icon = MenuLine::kOnline;
         ADD_ROW(l, (Row{kRowBeacon, 0, 0}));
     }
-    if (!dead && !together && world() && cs_.saves.togglePublic && !cs_.saves.beaconOn())
+    if (live != 2 && !dead && !together && world() && cs_.saves.togglePublic && !cs_.saves.beaconOn())
         ADD_ROW(online(help_text::kSendPublic, ""), (Row{kRowSendPublic, 0, 0}));
-    if (!dead && !together && world() && cs_.saves.detectBeacons) {
+    if (live != 2 && !dead && !together && world() && cs_.saves.detectBeacons) {
         if (std::count_if(s.lines.begin(), s.lines.end(), [](const MenuLine& l) { return l.selectable; }) == sel_) s.info.push_back(help_text::kDetectHow);
         ADD_ROW((MenuLine{help_text::kDetect, cs_.saves.searching() ? help_text::kSearching : ""}), (Row{kRowDetect, 0, 0}));
     }
-    if (!dead && !together && world() && cs_.saves.enterCode) ADD_ROW(online(help_text::kEnter, ""), (Row{kRowCode, 0, 0}));
-    if (!dead && !together && world() && cs_.saves.lookPublic) ADD_ROW(online(help_text::kPublicList, ""), (Row{kRowPublic, 0, 0}));
+    if (live != 2 && !dead && !together && world() && cs_.saves.enterCode) ADD_ROW(online(help_text::kEnter, ""), (Row{kRowCode, 0, 0}));
+    if (live != 2 && !dead && !together && world() && cs_.saves.lookPublic) ADD_ROW(online(help_text::kPublicList, ""), (Row{kRowPublic, 0, 0}));
     if (!dead && cs_.saves.settings) ADD_ROW((MenuLine{"SETTINGS", ""}), (Row{kRowSettings, 0, 0}));
     if (!dead && cs_.saves.dev.toggleLaser) ADD_ROW((MenuLine{"PORT DEV", ""}), (Row{kRowDev, 0, 0}));
     std::vector<std::pair<std::string, std::string>> all;

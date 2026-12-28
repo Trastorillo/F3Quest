@@ -119,6 +119,7 @@ public:
     bool mapHeading(float& yaw) const;  // hacia dónde mira la flecha del mapa. false: no hay ninguno a la vista
     // Han cambiado las balizas de los amigos: repinta los mapas o la radio, si están a la vista
     void friendsChanged();
+    void pauseChanged();            // algo de la pausa que llega de fuera
     void publicChanged();           // ha llegado la lista de balizas públicas
     void boxChanged(uint32_t ref);  // alguien más ha puesto o quitado algo del contenedor abierto
 
@@ -128,7 +129,7 @@ private:
                    kRowCondition, kRowTarget, kRowMarker,
                    kRowKeyring, kRowFriend, kRowBeacon, kRowDetect, kRowCode, kRowBack,
                    kRowSendPublic, kRowPublic, kRowAnswer, kRowUnblock, kRowMayTake, kRowBlock, kRowSaveFriend, kRowMeta, kRowVoice, kRowMic, kRowContacts, kRowForget,
-                   kRowDev, kRowLaser, kRowKind, kRowUndo, kRowHours,
+                   kRowDev, kRowLaser, kRowKind, kRowUndo, kRowHours, kRowServing, kRowGoReport, kRowDismiss, kRowBar, kRowUnbar, kRowLive, kRowJetpack, kRowAvatar,
                    kRowKeep, kRowDelete };
 public:
     // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.

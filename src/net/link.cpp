@@ -61,7 +61,7 @@ void Link::drop() {
     track_.clear();
     latest_ = {}, actorsSeen_ = actorsSent_ = 0;
     fightIn_.clear();
-    metaIn_.clear(), lookIn_.clear();
+    metaIn_.clear(), debugIn_.clear(), lookIn_.clear();
     voiceIn_.clear(), voiceOn_ = -1;
     version_.clear(), name_.clear();
     forgetWorld();
@@ -277,6 +277,8 @@ void Link::takeMailPart(const Packet& k, double now) {
             voiceOn_ = on;
         } else if (Look look; unpackLook(data, look)) {
             lookIn_ = data;
+        } else if (Debug d; unpackDebug(data, d)) {
+            if (debugIn_.size() < 64) debugIn_.push_back(std::move(d));
         } else mailIn_.push_back(std::move(it->second));
     }
     send(peerAt_, packMailGot(id_, inBox_, inSeq_));

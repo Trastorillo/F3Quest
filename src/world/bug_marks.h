@@ -78,6 +78,10 @@ public:
     int add(const BugMark& mark);                  // su número, desde 1; 0: no se ha podido escribir
     void photo(int number, const Image& picture);  // en otro hilo
     int undo();                                    // borra la última; su número, 0 si no queda ninguna
+    // De visita en la partida de quien ha enviado un Live Report: cómo está allí lo de esa marca, y un fichero con su registro
+    bool there(int number, const std::string& text);
+    bool keep(const std::string& name, const std::string& text);
+    const std::string& key() const { return key_; }  // la clave: solo para el servidor
     int count() const { return int(marks_.size()); }
     int last() const { return marks_.empty() ? 0 : marks_.back().first; }
     std::string lastText() const { return marks_.empty() ? "" : marks_.back().second; }
@@ -85,11 +89,12 @@ public:
     void wait();                                   // a que acaben las fotos
 
 private:
+    bool begin();
     bool write(const std::string& line);
     std::string picturePath(int number) const;
     bool dev_ = false;
     size_t kind_ = 0;
-    std::string root_, folder_;
+    std::string root_, folder_, key_;
     int next_ = 1;
     std::vector<std::pair<int, std::string>> marks_;  // número y qué es
     std::map<int, std::future<void>> saving_;

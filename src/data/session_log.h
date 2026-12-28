@@ -31,6 +31,7 @@ public:
 
     struct Stats { uint64_t lines = 0, lost = 0, failures = 0; };
     Stats stats() const;
+    std::string tail(size_t most) const;           // el final de lo ya escrito, en líneas enteras
     std::string file() const;                      // el trozo que se está escribiendo (vacío: ninguno)
     // Para las pruebas: hace de fwrite (disco lleno)
     size_t (*writer)(const void*, size_t, std::FILE*) = nullptr;

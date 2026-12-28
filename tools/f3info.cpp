@@ -38,6 +38,7 @@
 #include "world/weather.h"
 #include "world/facegen.h"
 #include "world/combat_anim.h"
+#include "world/help_signal.h"
 #include "world/player_body.h"
 
 using namespace f3;
@@ -822,9 +823,17 @@ int main(int argc, char** argv) {
         PlayerBody body;
         // --mujer, --nino (AgeRace -1) y --ropa EDID[,EDID...] ("--ropa -" sin nada): como en la partida
         bool custom = false;
+        ActorLook who;
+        bool hasWho = false;
         std::vector<uint32_t> outfit;
         for (int i = 4; i < argc; ++i) {
             std::string o = argv[i];
+            if (o == "--quien" && i + 1 < argc) {  // la cara y la ropa de un personaje: --quien MisterBurkeRef
+                f3net::Look l;
+                if (!npcLook(esm, argv[++i], l)) { std::fprintf(stderr, "no se puede vestir de %s\n", argv[i]); return 1; }
+                for (uint32_t id : l.outfit) std::printf("  lleva %s\n", esm.editorId(*esm.byFormId(id)).c_str());
+                who = lookOf(l), hasWho = custom = true, outfit = l.outfit;
+            }
             if (o == "--mujer") FaceState::get().setPlayerFemale(esm, true);
             if (o == "--nino") FaceState::get().agePlayer(esm, -1);
             if (o == "--ropa" && i + 1 < argc) {
@@ -837,7 +846,7 @@ int main(int argc, char** argv) {
                 }
             }
         }
-        if (!(custom ? buildPlayerBody(esm, gd, body, outfit, &err, true) : buildPlayerBody(esm, gd, body, &err))) { std::fprintf(stderr, "cuerpo: %s\n", err.c_str()); return 1; }
+        if (!(custom ? buildPlayerBody(esm, gd, body, outfit, &err, true, hasWho ? &who : nullptr) : buildPlayerBody(esm, gd, body, &err))) { std::fprintf(stderr, "cuerpo: %s\n", err.c_str()); return 1; }
         size_t hidden = 0, maxBones = 0;
         for (size_t i = 0; i < body.model.shapes.size(); ++i) {
             hidden += body.visible[i] ? 0 : 1;

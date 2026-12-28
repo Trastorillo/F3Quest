@@ -35,7 +35,13 @@ public:
 
     // Invitado: door, la dirección del amigo con su puerta
     // own: con el personaje de su partida, que vuelve a ella con lo que gane y gaste. Si no, con el del online (hero)
-    void travel(const std::string& friendName, const f3net::Address& door, const std::string& myName, bool own = true);
+    void travel(const std::string& friendName, const f3net::Address& door, const std::string& myName, bool own = true, bool look = false);
+    // look: Port Dev acude a un Live Report. Solo mira (FriendItems, CombatHooks), y su personaje vuelve como se fue. El anfitrión, antes de que llegue
+    void lookOnly(bool on) { look_ = on; }
+    bool looking() const { return look_; }
+    void friendIsDev(bool on) { dev_ = on; }
+    bool friendIsDev() const { return dev_ && together(); }
+                 // lo ha dicho el servidor: lleva la insignia
     bool own() const { return own_; }
     void goBack() { if (role_ == kThere) back_ = true; }
 
@@ -44,7 +50,8 @@ public:
     bool guestHere() const { return role_ == kHost && met_; }
     bool together() const { return away() || guestHere(); }
     bool busy() const { return role_ != kOff; }              // hace falta la red
-    const std::string& friendName() const { return friend_; }
+    std::string friendName() const { return dev_ ? friend_ + " [PORT DEV]" : friend_; }  // para enseñarlo
+    const std::string& plainName() const { return friend_; }
     void callFriend(const std::string& name) { if (role_ == kHost && !name.empty()) alias_ = friend_ = name; }  // se lo ha puesto al llegar
     std::vector<uint8_t> takeLook() { return link_.takeLook(); }
     void sendLook(const std::vector<uint8_t>& look) { link_.post(look); }
@@ -56,6 +63,8 @@ public:
     // Dónde está el otro, aunque sea en otro sitio o esté cargando (lo último que se supo)
     bool friendPlace(f3net::Pose& out) const { return together() && last_.place ? (out = last_, true) : false; }
     const f3net::Link& link() const { return link_; }
+    std::vector<f3net::Debug> takeDebug() { return link_.takeDebug(); }
+    void sendDebug(const f3net::Debug& d) { if (together()) link_.post(f3net::packDebug(d)); }
     std::string takeMeta() { return link_.takeMeta(); }
     void sendMeta(const std::string& name) { if (together()) link_.post(f3net::packMeta(name)); }
     // Chat de voz
@@ -101,7 +110,7 @@ private:
     double actorsAt_ = 0, fellAt_ = -1, whaleAt_ = 0;
     double health_ = 0;                     // la que tenía al llegar
     void saveHero(GameWorld& w);
-    bool own_ = true;
+    bool own_ = true, look_ = false, dev_ = false;
     std::vector<uint8_t> keptHero_;         // lo último que se ha guardado
     bool making_ = false;                   // aún lo está haciendo
     std::string alias_;                     // cómo se llama el personaje del otro: callFriend

@@ -341,6 +341,26 @@ const char* surfaceFolder(Surface s) {
     return size_t(s) < sizeof(names) / sizeof(names[0]) ? names[size_t(s)] : "conc_solid";
 }
 
+bool flyStep(FlyState& s, float pos[3], const float vel[3], bool up, float dt, const WalkFn& walk) {
+    if (!s.flying) {
+        if (!up) return false;
+        s.flying = true, s.vz = 0;
+    }
+    if (dt <= 0) return true;
+    const float target = up ? FlyState::kRise : vel[2];
+    s.vz += (target - s.vz) * std::min(1.0f, 5.0f * dt);
+    if (!up && std::fabs(vel[2]) < 1 && std::fabs(s.vz) < 3) s.vz = 0;
+    float vz = s.vz + CollisionWorld::kGravity * dt;  // la que quita walk, que es la de caer
+    if (vz == 0) vz = 0.01f;                          // 0 es estar de pie
+    const float before = pos[2];
+    if (walk(pos, vel[0] * dt, vel[1] * dt, vz, dt)) {
+        s = {};
+        return true;
+    }
+    if (s.vz > 0 && pos[2] <= before) s.vz = 0;       // el techo
+    return true;
+}
+
 bool swimStep(SwimState& s, float pos[3], const float vel[3], float waterZ, float& velZ, float dt, const WalkFn& walk,
               const GroundFn& ground) {
     const float floatZ = waterZ - SwimState::kSwimDepth;

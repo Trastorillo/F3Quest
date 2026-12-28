@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <utility>
@@ -55,6 +56,11 @@ std::string Relay::key() {
     return key_ + id_;
 }
 
+std::string Relay::devKey() {
+    const bool safe = server_.compare(0, 6, "wss://") == 0 || server_.compare(0, 14, "ws://localhost") == 0 || server_.compare(0, 14, "ws://127.0.0.1") == 0;
+    return key() + (safe && devKey_.size() == 64 ? devKey_ : "");
+}
+
 void Relay::host() {
     if (available()) start(kHost, randomCode());
 }
@@ -69,13 +75,15 @@ bool Relay::join(const std::string& typed) {
 void Relay::leave() {
     if (role_ != kNone) {
         flush(0, true);
+        if (role_ == kHost && in_ && !report_.empty()) pipe_->send({kReport});  // se retira
         pipe_->close();
         direct_.stop();
     }
     role_ = kNone;
     in_ = other_ = been_ = trying_ = told_ = false;
-    code_.clear(), wanted_.clear(), batch_.clear(), who_.clear(), shown_.clear();
-    cardAt_ = -1;
+    code_.clear(), wanted_.clear(), batch_.clear(), who_.clear(), shown_.clear(), report_.clear();
+    dev_ = false;
+    cardAt_ = reportAt_ = -1;
     retryAt_ = outSince_ = -1;
     for (auto& q : inbox_) q.clear();
 }
@@ -83,7 +91,7 @@ void Relay::leave() {
 void Relay::connect() {
     trying_ = true;
     retryAt_ = -1;
-    pipe_->open(server_ + "/room/" + wanted_, role_ == kHost ? "host" : "guest", key());
+    pipe_->open(server_ + "/room/" + wanted_, role_ == kHost ? "host" : "guest", devKey());
 }
 
 void Relay::failed(double now) {
@@ -150,6 +158,14 @@ void Relay::showCard(double now) {
     if (m.size() <= kBiggest) pipe_->send(m);
 }
 
+void Relay::showReport(double now) {
+    if (role_ != kHost || !in_ || report_.empty() || (reportAt_ >= 0 && now - reportAt_ < kCardAgain)) return;
+    std::vector<uint8_t> m = {kReport};
+    m.insert(m.end(), report_.begin(), report_.end());
+    reportAt_ = now;
+    if (m.size() <= kBiggest) pipe_->send(m);
+}
+
 void Relay::update(double now) {
     if (role_ == kNone) return;
     if (retryAt_ >= 0) {
@@ -164,7 +180,7 @@ void Relay::update(double now) {
         const bool isNew = code_ != wanted_;
         code_ = wanted_;
         been_ = true;
-        cardAt_ = -1;
+        cardAt_ = reportAt_ = -1;
         say("internet: dentro de la sala");  // el código, no: el registro se comparte
         if (isNew) events_.push_back(Event::kIn);
     }
@@ -175,13 +191,19 @@ void Relay::update(double now) {
         if (word.compare(0, 5, "here ") == 0) {
             const bool was = std::exchange(other_, true);
             who_ = word.substr(5, 16);
+            dev_ = word.size() > 21 && word.compare(21, std::string::npos, " dev") == 0;
             if (!was && role_ == kHost) events_.push_back(Event::kHere);
         }
         if (word == "unlisted") events_.push_back(Event::kUnlisted);
         if (word == "gone") other_ = false;
+        if (word.compare(0, 7, "report ") == 0 && !report_.empty()) {
+            const std::string what = word.substr(7);
+            if (what.compare(0, 5, "wait ") == 0) reportWait_ = std::clamp(std::atoi(what.c_str() + 5), 1, 60), events_.push_back(Event::kReportWait);
+            else events_.push_back(what == "ok" ? Event::kReportOk : what == "busy" ? Event::kReportBusy : what == "other" ? Event::kReportOther : what == "off" ? Event::kReportOff : what == "no" ? Event::kReportNo : Event::kReportClosed);
+        }
     }
     if (s == Pipe::State::kClosed) failed(now);
-    if (role_ != kNone) showCard(now), talk(now);
+    if (role_ != kNone) showCard(now), showReport(now), talk(now);
 }
 
 void Relay::flush(double now, bool all) {

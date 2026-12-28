@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -11,9 +13,24 @@
 #include "world/character.h"
 #include "world/facegen.h"
 #include "world/game_world.h"
+#include "world/inventory.h"
 
 namespace f3 {
 using f3net::Beacons;
+
+namespace {
+void packFace(const ActorLook& a, f3net::Look& l) {
+    l.race = a.race, l.hair = a.hair, l.eyes = a.eyes, l.female = a.female, l.hasHairColor = a.hasHairColor, l.hasFace = a.hasFace;
+    std::copy(a.hairColor, a.hairColor + 3, l.hairColor);
+    l.headParts = a.headParts;
+    l.face.clear();
+    static_assert(f3net::kFaceNumbers == kFaceGS + kFaceGA + kFaceTS);
+    if (!a.hasFace) return;
+    l.face.assign(a.face.gs, a.face.gs + kFaceGS);
+    l.face.insert(l.face.end(), a.face.ga, a.face.ga + kFaceGA);
+    l.face.insert(l.face.end(), a.face.ts, a.face.ts + kFaceTS);
+}
+}  // namespace
 
 void HelpSignal::attach(CharacterSystem& cs) {
     cs.saves.beaconOn = [this] { return net_.raised(); };
@@ -68,7 +85,7 @@ void HelpSignal::attach(CharacterSystem& cs) {
         };
         cs.saves.toggleFriend = [this] {
             if (visit_.together() && visit_.link().friendRelayed() && relay_.friendHere())
-                changeFriend(relay_.friendWho(), visit_.friendName());
+                changeFriend(relay_.friendWho(), visit_.plainName());
         };
         cs.saves.contacts = [this] {
             std::vector<std::string> names;
@@ -87,6 +104,11 @@ void HelpSignal::attach(CharacterSystem& cs) {
         };
         cs.saves.blockStranger = [this] { block(); };
     }
+    if (relay_.available() && desk_.available()) {
+        cs.saves.liveReport = [this] { return liveReport(); };
+        cs.saves.toggleLiveReport = [this] { toggleLiveReport(); };
+        cs.saves.debugVisit = [this] { return debugVisit(); };
+    }
     visit_.tell = [this](FriendVisit::News n, const std::string& why) { news(n, why); };
     visit_.items().tell = [this](const std::string& s) { say(s); };
     visit_.items().wants = [this] {
@@ -95,6 +117,191 @@ void HelpSignal::attach(CharacterSystem& cs) {
         say(help_text::wants(visit_.friendName()));
     };
 }
+
+// ------------------------------------------------------------------ Live Report
+
+namespace {
+constexpr struct { const char *name, *ref; } kAvatars[] = {{"MISTER BURKE", "MisterBurkeRef"}, {"EULOGY JONES", "EulogyJonesRef"}, {"MY CHARACTER", ""}};
+}  // namespace
+
+bool npcLook(const EsmFile& esm, const std::string& who, f3net::Look& out) {
+    const Record* r = esm.byEditorId(who);
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (r && r->type == fourcc("ACHR") && esm.subRecords(*r, subs, scratch))
+        for (const SubRecord& s : subs)
+            if (s.type == fourcc("NAME") && s.size >= 4) {
+                uint32_t base;
+                std::memcpy(&base, s.data, 4);
+                r = esm.byFormId(base);
+                break;
+            }
+    ActorLook a;
+    if (!r || r->type != fourcc("NPC_") || !readNpcLook(esm, *r, a)) return false;
+    addRaceTone(esm, a);
+    packFace(a, out);
+    ItemDb db(esm);
+    Inventory inv;
+    for (const auto& [form, n] : db.contents(r->formId, 1))
+        if (const ItemInfo* i = db.item(form); i && n > 0) inv.add(form, n);
+    inv.autoEquip(db);
+    out.outfit = inv.equippedArmor(db), out.weapon = 0;
+    return !out.outfit.empty();
+}
+
+std::string HelpSignal::avatar() const { return kAvatars[avatar_].name; }
+
+void HelpSignal::nextAvatar() {
+    avatar_ = (avatar_ + 1) % std::size(kAvatars);
+    write();
+}
+
+void HelpSignal::portDev(const std::string& key) {
+    relay_.dev(key);
+    dev_ = desk_.available() && relay_.devKey().size() > 64;
+    if (!dev_ || !cs_) return;
+    auto& d = cs_->saves.dev;
+    d.avatar = [this] { return avatar(); };
+    d.nextAvatar = [this] { nextAvatar(); };
+    d.serving = [this]() -> std::string { return !serveOn_ ? "OFF" : desk_.serving() ? "ON" : desk_.refused() ? "WRONG KEY" : "CONNECTING"; };
+    d.toggleServing = [this] { serveOn_ = !serveOn_; };
+    d.report = [this]() -> std::pair<std::string, std::string> {
+        const f3net::LiveReport* r = visit_.together() || debug_ ? nullptr : desk_.report();
+        return r ? std::pair(r->name, help_text::level(r->level) + "  " + r->place + "  " + r->version) : std::pair<std::string, std::string>();
+    };
+    d.goToReport = [this] { goToReport(); };
+    d.dismiss = [this](bool forGood) { forGood ? desk_.block() : desk_.done(), told_.clear(); };
+    d.unblock = [this] { desk_.unblock(); };
+}
+
+int HelpSignal::liveReport() {
+    if (reporting_ || wantReport_) return 2;
+    if (dev_ || !desk_.available() || !relay_.available() || (visit_.busy() && !net_.raised()) || !world_) return 0;
+    desk_.ask(now_, relay_.key());
+    if (desk_.status() == f3net::Desk::Status::kClosed) return 0;
+    return std::any_of(blocked_.begin(), blocked_.end(), [&](const auto& b) { return b.first == desk_.devWho(); }) ? 0 : 1;
+}
+
+void HelpSignal::toggleLiveReport() {
+    using S = f3net::Desk::Status;
+    if (reporting_) return endReport(help_text::kLiveCancelled);
+    f3net::Beacon b;
+    if (!world_ || !mine(*world_, b)) return say(help_text::kNotYet);
+    if (visit_.together() || visit_.calling()) return say(help_text::kNotNow);
+    if (desk_.status() == S::kBusy) return desk_.askAgain(), say(help_text::kLiveBusy);
+    if (desk_.status() == S::kClosed) return say(help_text::kLiveClosed);
+    // Lo mismo que mira el servidor, para no pedirle permiso y luego decir que no
+    const std::string ours = f3net::publicList(data_), &his = desk_.list();
+    if (ours != his) return say(ours.substr(ours.find('-') + 1) != his.substr(his.find('-') + 1) ? help_text::kLiveVersion : help_text::kLiveData);
+    wantReport_ = true, wantUntil_ = now_ + kGoing;
+}
+
+void HelpSignal::launchReport() {
+    f3net::Beacon b;
+    if (reporting_ || visit_.together() || visit_.calling() || !world_ || !mine(*world_, b)) return say(help_text::kNotNow);
+    if (net_.raised()) send(false);  // la de ayuda y esta no van a la vez
+    if (relay_.active()) relay_.leave();
+    if (!net_.raise(b, true)) return say(help_text::kLiveOffline);
+    visit_.openDoor(b.name);
+    public_ = stranger_ = devCame_ = logSent_ = false, reporting_ = true, allowed_.clear();
+    visit_.lookOnly(true);
+    relay_.publish("");
+    net_.forgetOnline(), relay_.host();
+    char at[96];
+    std::snprintf(at, sizeof at, "%x\n%.0f\n%.0f\n%.0f", unsigned(b.place), double(b.pos[0]), double(b.pos[1]), double(b.pos[2]));
+    relay_.report(f3net::publicList(data_) + "\n" + b.name + "\n" + std::to_string(cs_ ? cs_->level(CharacterSystem::kPlayerRef) : 1) + "\n" +
+                  f3net::cleanName(world_->placeName(world_->playerCellId())) + "\n" + version_ + "\n" + at);
+    say(help_text::kLiveSending);
+}
+
+void HelpSignal::endReport(const std::string& why) {
+    if (!reporting_) return;
+    reporting_ = false;
+    visit_.closeDoor(), visit_.lookOnly(false);
+    net_.lower();
+    relay_.leave();
+    desk_.askAgain();
+    if (!why.empty()) say(why);
+}
+
+void HelpSignal::goToReport() {
+    const f3net::LiveReport* r = desk_.report();
+    if (!r) return say(help_text::kReportGone);
+    if (visit_.together() || visit_.calling()) return say(help_text::kNotNow);
+    if (!world_ || f3net::cleanName(world_->playerName()).empty()) return say(help_text::kNotYet);
+    if (std::string why; !world_->canVisit(&why)) return say(why);
+    const f3net::LiveReport to = *r;
+    join(to.code);
+    if (!relay_.joined()) return;
+    stranger_ = debug_ = true, answered_ = to.name;
+    theirAbout_.clear(), theirLog_.clear();
+    goUntil_ = now_ + kGoing;
+    say(help_text::answering(to.name));
+}
+
+void HelpSignal::askThere(int mark, uint32_t ref) {
+    if (!debug_ || !visit_.away() || mark <= 0 || !ref) return;
+    f3net::Debug d;
+    d.number = uint32_t(mark), d.ref = ref;
+    visit_.sendDebug(d);
+}
+
+void HelpSignal::updateReports(double now) {
+    using D = f3net::Debug;
+    // Port Dev: se le puede llamar mientras juega solo
+    if (world_) playing_ = true;
+    if (dev_) {
+        desk_.serve(now, serveOn_ && playing_ && (debug_ || (!visit_.together() && !visit_.calling())), f3net::publicList(data_), relay_.devKey());
+        if (debug_ && !relay_.joined() && !visit_.away() && !visit_.calling()) debug_ = false, desk_.done();
+    }
+    if (desk_.update(now)) {
+        if (cs_) cs_->menus().pauseChanged();
+        if (desk_.refused() && !std::exchange(badKeySaid_, true)) say(help_text::kBadKey);
+        const f3net::LiveReport* r = dev_ ? desk_.report() : nullptr;
+        if (r && r->code != told_) {
+            told_ = r->code;
+            if (world_) world_->radioSignal(true);
+            say(help_text::reportFrom(r->name, r->level, r->place));
+        } else if (!r && !told_.empty() && desk_.heard()) {
+            told_.clear();
+            if (!debug_) say(help_text::kReportGone);
+        }
+    }
+    // El jugador: el permiso, en cuanto no haya otro menú delante
+    if (wantReport_ && now > wantUntil_) wantReport_ = false;
+    if (wantReport_ && world_ && world_->ask(help_text::kLiveAsk, {help_text::kLiveYes, help_text::kCancel}, [this](int i) { if (i == 0) launchReport(); }))
+        wantReport_ = false;
+    if (reporting_ && !net_.raised()) endReport("");
+    const bool theirs = reporting_ && visit_.guestHere() && relay_.friendDev() && visit_.link().friendRelayed();
+    if (theirs && !std::exchange(logSent_, true)) {
+        D d;
+        d.what = D::About, d.text = about ? about() : version_;
+        visit_.sendDebug(d);
+        const std::string all = logTail ? logTail() : "";
+        const size_t most = f3net::kMaxDebugText * f3net::kMaxLogParts, from = all.size() > most ? all.size() - most : 0;
+        d.what = D::Log, d.parts = uint8_t((all.size() - from + f3net::kMaxDebugText - 1) / f3net::kMaxDebugText);
+        for (d.number = 0; d.number < d.parts; ++d.number) d.text = all.substr(from + d.number * f3net::kMaxDebugText, f3net::kMaxDebugText), visit_.sendDebug(d);
+    }
+    for (D& d : visit_.takeDebug()) {
+        if (theirs && d.what == D::Ask && world_) {
+            d.what = D::State, d.text = world_->refText(d.ref);
+            visit_.sendDebug(d);
+        } else if (debug_ && visit_.away() && d.what == D::State) {
+            if (marked) marked(int(d.number), d.text);
+        } else if (debug_ && visit_.away() && d.what == D::About) {
+            theirAbout_ = d.text;
+        } else if (debug_ && visit_.away() && d.what == D::Log) {
+            if (theirLog_.size() != d.parts) theirLog_.assign(d.parts, "");
+            theirLog_[d.number] = d.text;
+            if (d.number + 1 < d.parts || !playerLog) continue;
+            std::string all;
+            for (const std::string& s : theirLog_) all += s;
+            playerLog(visit_.plainName(), theirAbout_, all);
+        }
+    }
+}
+
+// ------------------------------------------------------------------
 
 bool HelpSignal::mine(GameWorld& w, f3net::Beacon& out) const {
     out.name = f3net::cleanName(w.playerName());
@@ -113,6 +320,7 @@ void HelpSignal::send(bool open) {
         visit_.closeDoor();
         net_.lower();
         if (relay_.hosting()) relay_.leave();
+        if (std::exchange(reporting_, false)) visit_.lookOnly(false);
         say(help_text::kTakenBack);
         return;
     }
@@ -146,6 +354,7 @@ void HelpSignal::joinCode(const std::string& typed) {
 
 void HelpSignal::join(const std::string& code) {
     if (net_.raised()) toggle();  // quien va a ayudar no pide ayuda
+    if (debug_) debug_ = false, desk_.done();
     net_.forgetOnline();
     typed_ = code, goUntil_ = -1;
     relay_.join(typed_);
@@ -181,7 +390,7 @@ void HelpSignal::allowItems(bool yes) {
 }
 
 void HelpSignal::block() {
-    const std::string who = visit_.link().friendRelayed() ? relay_.friendWho() : "", name = visit_.friendName();
+    const std::string who = visit_.link().friendRelayed() ? relay_.friendWho() : "", name = visit_.plainName();
     if (!isStranger()) return;
     if (!who.empty()) {
         blocked_.erase(std::remove_if(blocked_.begin(), blocked_.end(), [&](const auto& b) { return b.first == who; }), blocked_.end());
@@ -269,7 +478,7 @@ void HelpSignal::toggleVoice() {
 void HelpSignal::updateVoice(double now) {
     const uint32_t with = visit_.together() ? visit_.link().friendId() : 0;
     if (with != voiceWith_) {                     // ha llegado, se ha ido, o ha vuelto a entrar
-        if (with) voice_ = voiceKept_ && !withStranger(), micOn_ = true, visit_.sendVoiceOn(voice_);
+        if (with) voice_ = (voiceKept_ && !withStranger()) || debugVisitor(), micOn_ = true, visit_.sendVoiceOn(voice_);
         voiceWith_ = with, voiceAt_ = now, heardVoice_ = -1, micSaid_ = Mic::kOff;
         if (!with) voice_ = false;
         sender_.reset(), player_->reset();
@@ -318,6 +527,8 @@ void HelpSignal::remember(const std::string& file) {
             contacts_[line.substr(1, 16)] = f3net::cleanName(line.substr(18));
         else if (!line.empty() && line[0] == '@')
             meta_ = f3net::cleanMeta(line.substr(1));
+        else if (line.compare(0, 8, "~avatar ") == 0)
+            avatar_ = size_t(std::clamp(std::atoi(line.c_str() + 8), 0, int(std::size(kAvatars)) - 1));
         else if (line == "~voice")
             voiceKept_ = true;
         else if (line.size() > 18 && line[0] == '=' && line[17] == ' ' && contacts_.count(line.substr(1, 16)) && !f3net::cleanMeta(line.substr(18)).empty())
@@ -340,6 +551,7 @@ void HelpSignal::write() const {
     std::ofstream out(file_, std::ios::binary | std::ios::trunc);
     out << id_ << "\n";
     if (!meta_.empty()) out << "@" << meta_ << "\n";
+    if (avatar_) out << "~avatar " << avatar_ << "\n";
     if (voiceKept_) out << "~voice\n";
     for (const auto& [who, name] : contacts_) out << "+" << who << " " << name << "\n";
     for (const auto& [who, name] : metas_) out << "=" << who << " " << name << "\n";
@@ -362,8 +574,9 @@ void HelpSignal::updateOnline(double now) {
     // Quien entra en una sala pública y no viene ocupa el sitio de otro
     if (!public_ || !relay_.hosting() || !relay_.friendHere() || visit_.guestHere()) idleAt_ = now;
     if (now - idleAt_ > kIdler) idleAt_ = now, relay_.host();
-    relay_.allowDirect(relay_.hosting() ? !public_ || visit_.guestHere() : !stranger_ || visit_.away());
+    relay_.allowDirect(relay_.hosting() ? (!public_ && !reporting_) || visit_.guestHere() : !stranger_ || visit_.away());
     relay_.update(now);
+    visit_.friendIsDev(relay_.friendDev() && (!visit_.link().friendId() || visit_.link().friendRelayed()));
     // El servidor puede anunciar un cambio de visitante en este mismo fotograma.
     // Revisar el permiso antes de entregar las peticiones de objetos a la visita.
     if (public_ && relay_.hosting() && relay_.friendWho() != allowed_) visit_.items().askFirst(true);
@@ -377,11 +590,15 @@ void HelpSignal::updateOnline(double now) {
         const bool host = relay_.hosting();
         switch (e) {
             case E::kIn:
+                if (host && reporting_) break;
                 if (host) say(public_ ? std::string(help_text::kPublicOn) : help_text::code(relay_.code()));
                 else usedAt_ = now, net_.scan(now);
                 break;
-            case E::kNoServer: say(host ? help_text::kNoServer : help_text::kNoInternet); break;
-            case E::kNobody: say(stranger_ ? std::string(help_text::kPublicGone) : help_text::nobody(typed_)); break;
+            case E::kNoServer:
+                if (reporting_) endReport(help_text::kLiveOffline);
+                else say(host ? help_text::kNoServer : help_text::kNoInternet);
+                break;
+            case E::kNobody: say(debug_ ? std::string(help_text::kReportGone) : stranger_ ? std::string(help_text::kPublicGone) : help_text::nobody(typed_)); break;
             case E::kFull: say(stranger_ ? help_text::full(answered_) : help_text::codeFull()); break;
             case E::kHere: {
                 const std::string& who = relay_.friendWho();
@@ -391,9 +608,16 @@ void HelpSignal::updateOnline(double now) {
                 if (log) log("baliza: alguien responde");
                 if (world_) world_->radioSignal(true);
                 const auto c = contacts_.find(who);
-                say(help_text::coming(c == contacts_.end() ? "" : c->second));
+                say(reporting_ ? std::string(help_text::kLiveComing) : help_text::coming(c == contacts_.end() ? (relay_.friendDev() ? "The Port Dev" : "") : c->second));
                 break;
             }
+            case E::kReportOk: say(help_text::kLiveSent); break;
+            case E::kReportBusy: endReport(help_text::kLiveBusy); break;
+            case E::kReportClosed: endReport(help_text::kLiveClosed); break;
+            case E::kReportOther: endReport(help_text::kLiveData); break;
+            case E::kReportWait: endReport(help_text::liveWait(relay_.reportWait())); break;
+            case E::kReportNo: endReport(devCame_ ? help_text::kLiveOver : help_text::kLiveNo); break;
+            case E::kReportOff: endReport(help_text::kLiveOff); break;
             case E::kUnlisted:
                 if (!std::exchange(unlisted_, true)) say(help_text::kUnlisted);
                 break;
@@ -402,6 +626,7 @@ void HelpSignal::updateOnline(double now) {
 }
 
 bool HelpSignal::travelTo(uint32_t id) {
+    if (id == kReportMark) return goToReport(), debug_;
     auto no = [&](const std::string& s) { return say(s), false; };
     if (!world_ || visit_.away() || visit_.calling()) return false;
     if (visit_.guestHere()) return no(help_text::kNotNow);  // con un invitado no se le deja solo
@@ -411,6 +636,7 @@ bool HelpSignal::travelTo(uint32_t id) {
         if (f.id != id) continue;
         if (f3net::cleanName(world_->playerName()).empty()) return no(help_text::kNotYet);
         if (!f.beacon.door) return no(help_text::closed(f.beacon.name));
+        if (debug_) return leaveFor(id, f.beacon.name, true), true;  // a mirar, con el suyo, que vuelve como se fue
         asking_ = true, askFor_ = id, askName_ = f.beacon.name, askUntil_ = now_ + kGoing;
         return true;
     }
@@ -441,7 +667,7 @@ void HelpSignal::leaveFor(uint32_t id, const std::string& name, bool own) {
         if (me.empty()) me = f3net::cleanName(world_->playerName());
         visit_.closeDoor(), net_.lower();  // quien va a ayudar no pide ayuda
         say(help_text::traveling(name));
-        return visit_.travel(name, {f.at.ip, f.beacon.door}, me, own);
+        return visit_.travel(name, {f.at.ip, f.beacon.door}, me, own, debug_);
     }
     say(help_text::noAnswer(name));  // la ha quitado mientras se elegía
 }
@@ -462,6 +688,7 @@ void HelpSignal::goToBeacon(double now) {
 void HelpSignal::goBack() {
     if (visit_.away()) return visit_.goBack();
     if (!visit_.guestHere()) return;
+    if (reporting_) return endReport(help_text::kLiveOver);
     const std::string who = visit_.friendName();
     visit_.closeDoor();
     net_.lower();
@@ -490,8 +717,11 @@ void HelpSignal::news(FriendVisit::News n, const std::string& why) {
         case N::kBack: return say(help_text::kHome);
         case N::kEnded: return say(help_text::ended(who));
         case N::kLostHost: return say(help_text::cut(who));
-        case N::kGuestHere: return say(help_text::here(who));
+        case N::kGuestHere:
+            if (reporting_) return devCame_ = true, say(help_text::liveHere(who));
+            return say(help_text::here(who));
         case N::kGuestLeft: {  // ya ha ayudado. En un corte la baliza sigue, para que pueda volver
+            if (reporting_) return endReport(help_text::kLiveOver);
             const std::string name = who;
             visit_.closeDoor();
             net_.lower();
@@ -521,16 +751,15 @@ void HelpSignal::updateLook(double now) {
     FaceState::get().ensurePlayer(cs_->esm());
     ActorLook a;
     if (!FaceState::get().lookFor(cs_->esm(), kFacePlayerNpc, a)) return;
-    l.race = a.race, l.hair = a.hair, l.eyes = a.eyes, l.female = a.female, l.hasHairColor = a.hasHairColor, l.hasFace = a.hasFace;
-    std::copy(a.hairColor, a.hairColor + 3, l.hairColor);
-    l.headParts = a.headParts;
-    static_assert(f3net::kFaceNumbers == kFaceGS + kFaceGA + kFaceTS);
-    if (a.hasFace) {
-        l.face.assign(a.face.gs, a.face.gs + kFaceGS);
-        l.face.insert(l.face.end(), a.face.ga, a.face.ga + kFaceGA);
-        l.face.insert(l.face.end(), a.face.ts, a.face.ts + kFaceTS);
-    }
+    packFace(a, l);
     l.outfit = cs_->playerOutfit(), l.weapon = cs_->playerWeapon();
+    if (debugVisitor() && *kAvatars[avatar_].ref) {
+        if (avatarReady_ != int(avatar_)) {
+            avatarReady_ = int(avatar_), avatarLook_ = {};
+            if (!npcLook(cs_->esm(), kAvatars[avatar_].ref, avatarLook_) && log) log(std::string("Port Dev: no se puede vestir de ") + kAvatars[avatar_].name);
+        }
+        if (avatarLook_.race) avatarLook_.name = l.name, l = avatarLook_;
+    }
     auto bytes = f3net::packLook(l);
     if (bytes == toldLook_) return;
     visit_.sendLook(bytes);
@@ -563,6 +792,7 @@ void HelpSignal::update(double now, GameWorld* w, bool ready, const f3net::Pose*
     world_ = w;
     net_.log = visit_.log = log;
     updateOnline(now);
+    updateReports(now);
     askWho(now);
     visit_.update(now, w, ready, mine_);
     updateMeta();
@@ -585,6 +815,12 @@ void HelpSignal::update(double now, GameWorld* w, bool ready, const f3net::Pose*
         GameWorld::Friend g;
         g.id = f.id, g.name = f.beacon.name, g.space = f.beacon.place;
         std::memcpy(g.pos, f.beacon.pos, sizeof(g.pos));
+        all.push_back(std::move(g));
+    }
+    if (const f3net::LiveReport* r = dev_ && !debug_ && !with ? desk_.report() : nullptr) {
+        GameWorld::Friend g;
+        g.id = kReportMark, g.name = "LIVE REPORT: " + r->name, g.space = r->space;
+        std::memcpy(g.pos, r->pos, sizeof(g.pos));
         all.push_back(std::move(g));
     }
     std::vector<GameWorld::Friend> shown = all;
@@ -625,7 +861,7 @@ void HelpSignal::update(double now, GameWorld* w, bool ready, const f3net::Pose*
         }
     }
     for (const GameWorld::Friend& g : all)
-        if (auto o = was.find(g.id); o != was.end() && o->second != onMap_[g.id] && std::find(said.begin(), said.end(), g.id) == said.end())
+        if (auto o = was.find(g.id); o != was.end() && g.id != kReportMark && o->second != onMap_[g.id] && std::find(said.begin(), said.end(), g.id) == said.end())
             news = true, say(help_text::moved(g.name, onMap_[g.id]));
     for (auto it = onMap_.begin(); it != onMap_.end();)
         it = std::any_of(all.begin(), all.end(), [&](const GameWorld::Friend& g) { return g.id == it->first; }) ? std::next(it) : onMap_.erase(it);

@@ -43,7 +43,7 @@ public:
     void close();                 // quita la propia y deja de seguir a las demás
 
     // La baliza propia. false: no hay red, y no se pone
-    bool raise(const Beacon& mine);
+    bool raise(const Beacon& mine, bool onlineOnly = false);  // onlineOnly: que no se entere la red local
     void lower();
     bool raised() const { return raised_; }
     void move(const Beacon& mine) { if (raised_) mine_ = mine; }
@@ -72,7 +72,7 @@ private:
     Udp udp_;
     Address manual_;
     uint32_t id_ = 0;
-    bool raised_ = false;
+    bool raised_ = false, onlineOnly_ = false;
     Beacon mine_;
     std::vector<Follower> followers_;
     std::vector<Found> found_;

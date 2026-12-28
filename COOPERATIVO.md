@@ -896,3 +896,20 @@ Android pide el permiso del micrófono la primera vez; sin él se oye al otro ig
 - **El sonido**: `Mixer::setLive`, desde la cabeza del amigo si está en el mismo sitio y en los dos oídos si no, con el volumen de las voces.
   El micrófono, en `android/audio_android` (AAudio, modo de hablar: las gafas quitan el eco). Con las gafas quitadas se cierra.
 - **Pruebas**: `f3info red voz prueba <Data> [salida.wav]`, y con un desconocido por internet en `red internet publicas`.
+
+## 19. Port Dev y Live Report (2.3)
+
+El autor del port lleva una clave en sus gafas (`world/bug_marks.h`); el servidor la comprueba y se lo dice al otro (`here <quién> dev`). De ahí
+salen la insignia `[PORT DEV]` en los avisos y los menús y el letrero sobre su cabeza. Nadie más puede llamarse así (`cleanName`, `nameOf`). En la red local no hay
+servidor que lo compruebe, y no hay insignia.
+
+- **Live Report** (`net/desk.h`, `servidor/salas.js`, `Desk`). Con Port Dev jugando y los `LIVE REPORTS` encendidos, a los demás les sale `LIVE REPORT` en la pausa.
+  Pide permiso, abre una sala como la de la baliza (sin avisar a la red local) y ocupa el único sitio. Él lo ve en su mapa y en `PORT DEV`, y puede ir, descartarlo o bloquear a
+  ese jugador. Los plazos están en `DESK`: 10 minutos sin ir, 1 si se corta el jugador, 2 si se corta él, 15 entre uno y otro.
+- **La visita** es la de siempre con `FriendVisit::lookOnly`: no coge, ni deja, ni pelea, ni le ven los enemigos, y su personaje vuelve como se fue. El chat de
+  voz se le enciende a él; el jugador decide. Llega con la mochila (`flyStep`) encendida y con el aspecto elegido en `LOOK AS` (`npcLook`).
+- **Lo que se lleva**: el final del registro del jugador (`player_N.txt`) y, por cada marca, cómo está ese objeto en la partida de él (`there`, en `marks.jsonl`). Van como
+  recados `Debug`; las versiones de antes los tiran, y por eso no cambia el protocolo.
+
+Se prueba con `f3info red internet portdev <Data>`, y contra un servidor de verdad con `f3info red internet portdev <Data> ws://localhost:8788 <clave>`. El aspecto se mira con
+`f3info body <Data> <salida> --quien MisterBurkeRef`. Sin probar: dos gafas de verdad.

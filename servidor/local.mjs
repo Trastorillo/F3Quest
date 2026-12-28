@@ -1,4 +1,5 @@
 // Las mismas salas en este PC, para probar sin cuenta de Cloudflare: node servidor/local.mjs [puerto]
+// Con DEV_KEY=<64 cifras> en el entorno, esa es la clave de Port Dev; y con F3_FAST=<n>, los plazos de Live Report van n veces más deprisa.
 // salas.js va tal cual; aquí está lo poco de Cloudflare que usa, hecho con lo que trae Node.
 import http from "node:http";
 import crypto from "node:crypto";
@@ -96,20 +97,50 @@ class Side {
   }
 }
 
-const { default: worker, Room, Board } = await import("./salas.js");
+const { default: worker, Room, Board, Desk, DESK } = await import("./salas.js");
+for (const k in DESK) DESK[k] /= Number(process.env.F3_FAST) || 1;
 const rooms = new Map();
 const boards = new Map();
+const sqlite = () => {
+  const db = new DatabaseSync(":memory:");
+  return {
+    exec(q, ...a) {
+      const s = db.prepare(q), rows = /^SELECT/.test(q) ? s.all(...a) : (s.run(...a), []);
+      return { toArray: () => rows };
+    },
+  };
+};
+const sockets = (home) => ({
+  acceptWebSocket(ws, tags) { ws.tags = tags, ws.room = home, home.sockets.add(ws); },
+  getWebSockets: (tag) => [...home.sockets].filter((ws) => !tag || ws.tags.includes(tag)),
+  getTags: (ws) => ws.tags,
+});
+// De fuera llega tal cual; de dentro, como en Cloudflare
+const inside = (o) => ({ fetch: (what, init) => o.fetch(typeof what === "string" ? new Request(what, init) : what) });
+let desk;
 const env = {
+  DEV_KEY: process.env.DEV_KEY,
+  DESKS: {
+    idFromName: (n) => n,
+    get() {
+      if (!desk) {
+        desk = { sockets: new Set() };
+        let bell;
+        const storage = {
+          sql: sqlite(),
+          async setAlarm(t) { clearTimeout(bell), bell = setTimeout(() => desk.object.alarm(), Math.max(0, t - Date.now())); },
+          async deleteAlarm() { clearTimeout(bell); },
+        };
+        desk.object = new Desk({ ...sockets(desk), storage }, env);
+      }
+      return inside(desk.object);
+    },
+  },
   BOARDS: {
     idFromName: (n) => n,
     get(name) {
       if (!boards.has(name)) {
-        const db = new DatabaseSync(":memory:");
-        const exec = (q, ...a) => {
-          const s = db.prepare(q), rows = /^SELECT/.test(q) ? s.all(...a) : (s.run(...a), []);
-          return { toArray: () => rows };
-        };
-        boards.set(name, new Board({ storage: { sql: { exec } } }));
+        boards.set(name, new Board({ storage: { sql: sqlite() } }));
       }
       return { fetch: (url, init) => boards.get(name).fetch(new Request(url, init)) };
     },
@@ -119,14 +150,10 @@ const env = {
     get(name) {
       if (!rooms.has(name)) {
         const room = { sockets: new Set() };
-        room.object = new Room({
-          acceptWebSocket(ws, tags) { ws.tags = tags, ws.room = room, room.sockets.add(ws); },
-          getWebSockets: (tag) => [...room.sockets].filter((ws) => !tag || ws.tags.includes(tag)),
-          getTags: (ws) => ws.tags,
-        }, env);
+        room.object = new Room(sockets(room), env);
         rooms.set(name, room);
       }
-      return rooms.get(name).object;
+      return inside(rooms.get(name).object);
     },
   },
 };

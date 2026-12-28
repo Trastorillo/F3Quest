@@ -41,6 +41,7 @@ add_library(f3data STATIC
     src/net/voice.cpp
     src/net/relay.cpp
     src/net/public_list.cpp
+    src/net/desk.cpp
     src/net/direct.cpp
     src/net/seal.cpp
     src/net/beacons.cpp
