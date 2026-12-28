@@ -142,6 +142,10 @@ struct Combatant {
     bool wielder = false;            // sabe pelear con alguna arma de las que lleva, o con las de los supermutantes
     bool bites = false;              // tiene golpes propios, sin arma
     bool immobile = false;           // ACBS: no se mueve del sitio (torretas)
+    bool swims = true, flies = false;  // ACBS (combat_water.cpp)
+    bool swimming = false;           // va nadando
+    bool held = false;               // lo sostiene el agua: la altura de sus pies no es la del suelo
+    float wetAt[3] = {1e30f, 0, 0};  // dónde se miró
     std::string animDir;             // carpeta de su esqueleto ("meshes\\creatures\\smspinebreaker\\")
     std::vector<std::string> specialAnims;  // KFFZ, en minúsculas
     std::vector<std::string> pieces;        // NIFZ: las piezas de su cuerpo; el arma incrustada puede venir en una
@@ -262,6 +266,13 @@ public:
 
     // --- CombatHooks
     void walking(uint32_t actor, float speed) override;
+    // El agua (combat_water.cpp)
+    float wade(uint32_t actor) override {
+        const Combatant* c = combatant(actor);
+        return !c || c->swims || c->flies ? 0 : floatDepth(*c) * 0.9f;  // un poco menos: que no se quede a medio paso de lo hondo
+    }
+    bool sinks(uint32_t actor, const float pos[3]) override;
+    float waterLine(uint32_t actor, const float pos[3]) override;
     void tick(float dt) override;
     void collectActors(const float* eye, f3net::Actors& frame) override;
     void applyActors(const f3net::Actors& frame) override;
@@ -685,6 +696,12 @@ private:
     void lieOnSlope(const Combatant& c, const ActorRig& rig, CombatAnimState& st) const;
     bool groundAt(float x, float y, float zTop, float zBottom, float& z) const;
     bool clearLine(const float a[3], const float b[3]) const;
+    static float floatDepth(const Combatant& a);  // lo que quedan sus pies bajo la superficie al nadar
+    bool waterAt(float x, float y, float zTop, float& z) const;
+    void noteWater(Combatant& a);
+    // Un paso a (x, y), con el suelo en z (ground: lo hay): deja en z la altura de sus pies. false: no puede entrar ahí
+    bool waterStep(const Combatant& a, float x, float y, float dt, float& z, bool& ground) const;
+    void riseAfloat(Combatant& a, float dt);
     void syncFromScene(Combatant& c);
     void writePlacement(Combatant& c);
     void updatePlayerWeapon(float dt);

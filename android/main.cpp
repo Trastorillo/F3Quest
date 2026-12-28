@@ -4654,6 +4654,10 @@ void connectExtras(App& app) {
         f3::GameWorld* w = app.game.world();
         return w && w->sitting(ref);
     };
+    app.extras.waterLine = app.exterior.waterLine = [&app](uint32_t ref, const float pos[3]) {
+        f3::GameWorld* w = app.game.world();
+        return !app.systemsUp || (w && w->sitting(ref)) ? pos[2] : app.combat.combat()->waterLine(ref, pos);
+    };
     app.extras.makeTexture = [](const f3::Image& im) { return makeTexture(im); };
     app.extras.makeShape = [](const f3::CellScene& sc, size_t mi, size_t si) {
         return makeGpuShape(sc.models[mi].shapes[si], int(si), sc.modelRig[mi] >= 0, sc.shapeTexture[mi][si], sc.textures);
@@ -4782,6 +4786,7 @@ void connectGame(App& app) {
             const float dx = pos[0] - p.m[12], dy = pos[1] - p.m[13], moved = std::sqrt(dx * dx + dy * dy);
             const bool walking = moved > 0.5f && moved < 64.0f;
             if (ground <= pos[2] || walking) to[2] = ground;
+            if (app.systemsUp && !(w && w->sitting(ref))) to[2] = app.combat.combat()->waterLine(ref, to);
         }
         f3::movePlacement(p, to, rot);
         app.loaded->collision.setActors(sc);

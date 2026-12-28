@@ -66,6 +66,10 @@ struct CombatAnimSet {
     std::shared_ptr<const KfAnim> walkRest, runRest;
     std::shared_ptr<const KfAnim> aid;     // se pone un estimulante (IDLE ActStimpakSource)
     WeaponHold grip, holster;            // el arma en la mano (al acabar *equip.kf) y guardada (*holster.kf)
+    // Nadando (swim*.kf): solo las personas, los perros, los mirelurks y los supermutantes las tienen
+    std::shared_ptr<const KfAnim> swimIdle, swim, swimFast, swimBack, swimLeft, swimRight, swimTurnLeft, swimTurnRight;
+    float swimSpeed = 0, swimFastSpeed = 0;
+    const std::shared_ptr<const KfAnim>& swimClip(int clip) const;  // la que toca en vez de clip; nullptr si esa no cambia
     float releaseTime = 0;               // marca Release de lanzar una granada
     float attachTime = 0, detachTime = 0;  // marcas Attach de equip y Detach de unequip: ahí cambia de hueso
     // Golpe recibido por parte del cuerpo (mismo orden que BodyPart de combat.h: tronco, cabeza, brazo izq., brazo

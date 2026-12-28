@@ -192,6 +192,8 @@ void CombatWorld::loadStats(Combatant& c, const Record& base) {
             uint32_t fl = u32(a->data);
             c.essential = (fl & 0x02) != 0;
             c.immobile = c.creature && (fl & 0x800000) != 0;
+            c.swims = !c.creature || (fl & 0x11) != 0;
+            c.flies = c.creature && (fl & 0x20) != 0;
             c.speedMult = std::clamp(u16(a->data + 14) / 100.0f, 0.3f, 3.0f);
             level = int16_t(u16(a->data + 8));
             if (fl & 0x80) level = std::max(1, level / 1000);  // nivel relativo al del jugador (nivel 1)
@@ -539,6 +541,10 @@ bool CombatWorld::steer(const Combatant& a, const float to[3], float& dx, float&
     float next[3];
     if (dx * dx + dy * dy > 60 * 60 && query && query->navStep(a.ref, a.pos, to, next)) {
         float x = next[0] - a.pos[0], y = next[1] - a.pos[1];
+        if (query->ashore(a.ref)) {  // en la orilla se queda
+            dx = dy = 0;
+            return true;
+        }
         if (x * x + y * y > 1) {
             dx = x, dy = y;
             return true;
@@ -644,6 +650,7 @@ void CombatWorld::syncFromScene(Combatant& c) {
     c.pos[2] = p.m[14];
     c.yaw = std::atan2(p.m[4], p.m[5]);
     c.off = p.hidden;
+    if (!c.off) noteWater(c);
 }
 
 void CombatWorld::writePlacement(Combatant& c) {
@@ -657,6 +664,7 @@ void CombatWorld::writePlacement(Combatant& c) {
     std::memcpy(p.m, m, sizeof(m));
     for (int i = 0; i < 3; ++i) p.center[i] += d[i];
     if (c.cw) c.cw->updateActor(c.placement, c.pos);
+    noteWater(c);
     if (d[0] != 0 || d[1] != 0 || d[2] != 0) {
         if (events) events->actorMoved(c.ref, c.pos, c.yaw);
         if (onActorMoved) onActorMoved(c.ref, c.pos, c.yaw);
@@ -850,6 +858,8 @@ void CombatWorld::playBase(Combatant& a, int clip, float rate) {
         case kClipRunRest: k = s.runRest; break;
         default: break;
     }
+    if (a.swimming)
+        if (const auto& swim = s.swimClip(clip)) k = swim;
     a.anim.setBase(k, rate);
 }
 
@@ -897,6 +907,8 @@ void CombatWorld::playClip(Combatant& a, int clip, bool loop, float rate, float 
             // La caída que hizo, hacia delante (acaba de pie)
             if (a.anim.clip == kClipDeath && a.anim.reverse) k = a.anim.cur;
     }
+    if (a.swimming)
+        if (const auto& swim = s.swimClip(clip)) k = swim;
     if (!k) k = a.anims->idle;
     if (!k) return;
     a.anim.steady = a.wielder;
@@ -2090,8 +2102,9 @@ bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float
         }
         float nx = a.pos[0] + mx * step, ny = a.pos[1] + my * step, nz = a.pos[2];
         if (!areas_.empty()) {
-            float g;
-            if (!groundAt(nx, ny, a.pos[2] + CollisionWorld::kStepHeight, a.pos[2] - 150, g)) continue;
+            float g = 0;
+            bool any = groundAt(nx, ny, a.pos[2] + CollisionWorld::kStepHeight, a.pos[2] - 150, g);
+            if (!waterStep(a, nx, ny, dt, g, any) || !any) continue;
             nz = g;
         }
         // No meterse en otros (ni en el jugador)
@@ -2416,6 +2429,7 @@ void CombatWorld::tick(float dt) {
             a.push[0] *= std::max(0.0f, 1 - 4 * dt), a.push[1] *= std::max(0.0f, 1 - 4 * dt);
             a.pushTime -= dt;
         }
+        if (a.swimming && !a.off && !a.ragdoll && a.moveSpeed <= 0 && fighting_.count(a.ref)) riseAfloat(a, dt);
         if (a.driven && !a.ragdoll) {
             const KfAnim* k = a.anim.cur.get();
             const float t0 = a.anim.t;

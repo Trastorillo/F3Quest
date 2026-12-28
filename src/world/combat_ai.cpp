@@ -18,6 +18,16 @@ constexpr float kBlocked = 0.7f;
 
 bool usesMelee(const Combatant& a) { return !a.hasWeapon || a.weapon.melee(); }
 
+// Nadando no se lleva el arma en la mano: ni dispara ni golpea con ella hasta que hace pie
+bool handsFull(const Combatant& a) { return a.swimming && a.hasWeapon && !a.weapon.embedded(); }
+
+// A cuánto avanzan las animaciones de moverse que tocan ahora
+float strideOf(const Combatant& a, bool run, bool rest) {
+    if (!a.anims) return 0;
+    if (a.swimming && a.anims->swim) return run && a.anims->swimFast ? a.anims->swimFastSpeed : a.anims->swimSpeed;
+    return run ? (rest ? a.anims->runRestSpeed : a.anims->runSpeed) : a.anims->walkRestSpeed;
+}
+
 // Las que no se cortan para correr o quedarse quieto (se acaban antes)
 bool busyClip(const Combatant& a) {
     switch (a.anim.clip) {
@@ -40,7 +50,8 @@ void locomotion(CombatWorld& w, Combatant& a, float dt) {
         return;
     }
     if (a.moveSpeed > 1) {
-        float nominal = a.anims && a.anims->runSpeed > 10 ? a.anims->runSpeed : a.creature ? 260.0f : 230.0f;
+        const float stride = strideOf(a, true, false);
+        float nominal = stride > 10 ? stride : a.creature ? 260.0f : 230.0f;
         float rate = std::clamp(a.moveSpeed / (nominal * a.scale), 0.5f, 2.0f);
         // Hacia dónde va respecto a donde mira: adelante, atrás, derecha o izquierda
         float f = a.moveDir[0] * std::sin(a.yaw) + a.moveDir[1] * std::cos(a.yaw);
@@ -170,6 +181,10 @@ bool runTo(CombatWorld& w, Combatant& a, const float to[3], float speed, float d
     float gx, gy;
     const bool path = w.steer(a, to, gx, gy);
     a.pushOn = std::max(0.0f, a.pushOn - dt);
+    if (path && gx == 0 && gy == 0) {  // en la orilla, sin poder seguir
+        w.faceTowards(a, to, dt);
+        return false;
+    }
     if (!w.moveActor(a, gx, gy, speed, dt)) {
         if (path && (a.blockedFor += dt) > kBlocked) a.blockedFor = 0, a.pushOn = 0.6f;
         return false;
@@ -230,7 +245,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         if (w.holsterWeapon(a)) {
             if (a.walk > 1 && a.anims) {
                 bool run = a.walk > 150;
-                float nominal = run ? a.anims->runRestSpeed : a.anims->walkRestSpeed;
+                float nominal = strideOf(a, run, true);
                 if (nominal < 10) nominal = run ? 230.0f : 85.0f;
                 w.playBase(a, run ? kClipRunRest : kClipWalkRest, std::clamp(a.walk / (nominal * a.scale), 0.4f, 2.0f));
             } else {
@@ -242,15 +257,20 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         // Anda por un paquete de IA: animación de andar o correr a su velocidad, con el arma guardada
         if (a.walk > 1 && a.anims) {
             bool run = a.walk > 150;
-            float nominal = run ? a.anims->runRestSpeed : a.anims->walkRestSpeed;
+            float nominal = strideOf(a, run, true);
             if (nominal < 10) nominal = run ? 230.0f : 85.0f;
             w.playClip(a, run ? kClipRunRest : kClipWalkRest, true, std::clamp(a.walk / (nominal * a.scale), 0.4f, 2.0f), 0.25f);
             a.moveSpeed = a.walk;
         } else if (a.driven && (a.anim.clip == kClipWalkRest || a.anim.clip == kClipRunRest || a.anim.clip == kClipWalk ||
                                 a.anim.clip == kClipRun)) {
             w.playClip(a, kClipRest, true, 1, 0.3f);
+        } else if (a.swimming && a.anims && a.anims->swimIdle && a.anim.cur != a.anims->swimIdle) {
+            w.playClip(a, kClipRest, true, 1, 0.3f);
         }
-        if (a.driven && a.anim.blend >= 1 && a.anim.clip == kClipRest) a.driven = false;
+        if (a.driven && a.anim.blend >= 1 && a.anim.clip == kClipRest && !a.swimming) {
+            if (a.anims && a.anims->swimIdle && a.anim.cur == a.anims->swimIdle) w.playClip(a, kClipRest, true, 1, 0.3f);  // ya hace pie
+            else a.driven = false;
+        }
         // Vuelve a manos del reposo de la escena cuando acaba de mezclar
         if (a.driven && a.anim.blend >= 1 && a.anim.clip == kClipIdle && a.anim.flip < 0) a.driven = false;
         // Compañero: a por quien luche contra el jugador, aunque no sea agresivo
@@ -316,20 +336,22 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
         if (away < a.radius + t.radius + 50 || !runTo(w, a, t.pos, w.runSpeed(a), dt)) w.faceTowards(a, t.pos, dt);
         locomotion(w, a, dt);
     };
-    if (w.chooseArm(a, away, dt)) {
+    const bool full = handsFull(a);
+    if (full && w.holsterWeapon(a) && a.state == Combatant::kMelee) a.state = Combatant::kChase;
+    if (!full && w.chooseArm(a, away, dt)) {
         const auto next = std::find_if(a.arms.begin(), a.arms.end(), [&](const Combatant::Arm& m) { return m.w.formId == a.nextArm; });
         if (next == a.arms.end() || next->w.melee()) closeIn();
         else w.faceTowards(a, t.pos, dt);
         return;
     }
     // Saca el arma antes de nada (mirando al objetivo)
-    if (w.drawWeapon(a)) {
+    if (!full && w.drawWeapon(a)) {
         if (usesMelee(a) && a.state != Combatant::kFlee) closeIn();
         else w.faceTowards(a, t.pos, dt);
         return;
     }
     // Una granada: es lo que mejor le va, o para sacarlo de donde se ha escondido
-    if (a.state != Combatant::kFlee && a.state != Combatant::kMelee && w.grenadeThink(a, t, dt)) {
+    if (!full && a.state != Combatant::kFlee && a.state != Combatant::kMelee && w.grenadeThink(a, t, dt)) {
         locomotion(w, a, dt);
         return;
     }
@@ -389,6 +411,11 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
     }
     if (a.hitStun > 0) {
         w.faceTowards(a, t.pos, dt);
+        return;
+    }
+    if (full && a.state != Combatant::kFlee) {  // hacia él, hasta donde haga pie
+        a.state = Combatant::kChase;
+        closeIn();
         return;
     }
     switch (a.state) {

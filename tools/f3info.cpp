@@ -1619,6 +1619,7 @@ int main(int argc, char** argv) {
     int cruzarCommand(int argc, char** argv);  // f3cruzar.cpp
     if (cmd == "cruzar") return cruzarCommand(argc, argv);
 
+    int nadanCommand(int argc, char** argv);  // nadan <Data> <x,y> ... (f3nadan.cpp)
     int caidaCommand(int argc, char** argv);  // caida <Data> --esqueletos | <celda> ... (f3caida.cpp)
 int correrCommand(int argc, char** argv);  // tools/f3correr.cpp
 int pipboyCommand(int argc, char** argv);  // tools/f3pipboy.cpp
@@ -1711,6 +1712,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "suelo") { const int r = sueloCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "dedos") { const int r = dedosCommand(argc, argv); return r == 2 ? usage() : r; }
 
+    if (cmd == "nadan") { const int r = nadanCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "caida") return caidaCommand(argc, argv) == 2 ? usage() : 0;
     int personajeCommand(const std::string& cmd, int argc, char** argv);
     if (int r = personajeCommand(cmd, argc, argv); r >= 0) return r == 2 ? usage() : r;

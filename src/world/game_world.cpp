@@ -2999,8 +2999,30 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
 
 // Adónde va un personaje con su paquete. false: se queda donde está.
 NavWorld& GameWorld::nav() {
-    if (!nav_) nav_ = std::make_unique<NavWorld>(esm_);
+    if (!nav_) {
+        nav_ = std::make_unique<NavWorld>(esm_);
+        nav_->waterOf = [this](uint32_t cell, const float p[3]) { return cellWater(cell, p); };
+    }
     return *nav_;
+}
+
+float GameWorld::cellWater(uint32_t cell, const float p[3]) {
+    if (const uint32_t world = worldOfCell(cell)) {
+        auto ws = worldspace(world);
+        const Worldspace::CellInfo* ci = ws ? ws->cell(cellCoord(p[0]), cellCoord(p[1])) : nullptr;
+        return ci && ci->hasWater ? ci->waterHeight : NavMesh::kDry;
+    }
+    const Record* c = esm_.byFormId(cell);
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    bool has = false;
+    float h = NavMesh::kDry;
+    if (c && esm_.subRecords(*c, subs, scratch))
+        for (const SubRecord& s : subs) {
+            if (s.type == fourcc("DATA") && s.size >= 1) has = (s.data[0] & 0x02) != 0;
+            else if (s.type == fourcc("XCLW") && s.size >= 4) std::memcpy(&h, s.data, 4);
+        }
+    return has && std::fabs(h) < 1e30f ? h : NavMesh::kDry;
 }
 
 // Celdas en las que buscar la malla de un punto: la interior, o la del punto y sus vecinas
@@ -3026,7 +3048,7 @@ bool GameWorld::plan(uint32_t id, Walker& w, const float from[3], const float go
     w.retry = 0.7f;
     std::memcpy(w.goal, goal, sizeof(w.goal));
     w.next = 0;
-    w.found = w.complete = false;
+    w.found = w.complete = w.shore = w.sunkGoal = false;
     if (!a) return false;
     NavWorld::Spot s = nav().locate(navCells(a->world, a->cell, from), from, 250);
     NavWorld::Spot e = nav().locate(navCells(a->world, a->cell, goal), goal, 500);
@@ -3042,7 +3064,12 @@ bool GameWorld::plan(uint32_t id, Walker& w, const float from[3], const float go
         }
         return 0.0f;
     };
-    w.found = nav().path(s, e, w.pts, w.complete, 12000, locked.empty() ? std::function<float(const NavPoint&)>() : penalty);
+    const float wade = hooks_.combat ? hooks_.combat->wade(id) : 0;
+    w.found = nav().path(s, e, w.pts, w.complete, 12000, locked.empty() ? std::function<float(const NavPoint&)>() : penalty, wade, &w.shore);
+    if (w.shore) {  // no sabe nadar y no hay otro camino: ha mirado toda su orilla, que cuesta. No tan a menudo
+        w.retry = 3;
+        w.sunkGoal = e.mesh->water - e.p[2] > wade;
+    }
     // Lo que lleva parado solo se olvida si el camino nuevo llega o le acerca de verdad. Antes se olvidaba siempre, y como
     // se recalcula a los 4 s nunca pasaba de ahí: Crimson se quedaba en su balcón sin bajar a hablar con Forty (MQ07)
     const auto off = [&](const float* p) { return std::hypot(p[0] - goal[0], p[1] - goal[1], p[2] - goal[2]); };
@@ -3187,6 +3214,13 @@ float GameWorld::walkStep(RefState& a, const float goal[3], float arrive, float 
         if (d > 1) {
             float s = std::min(left, d);
             yaw = std::atan2(goal[0] - a.pos[0], goal[1] - a.pos[1]);
+            const float ahead[3] = {a.pos[0] + (goal[0] - a.pos[0]) * s / d, a.pos[1] + (goal[1] - a.pos[1]) * s / d, a.pos[2]};
+            if (hooks_.combat->sinks(id, ahead)) {  // agua honda, y no sabe nadar: en la orilla se queda
+                w.waited += dt;
+                if (w.speed > 0) hooks_.combat->walking(id, w.speed = 0);
+                if (w.retry <= -4) w.planned = false;
+                return 1e9f;
+            }
             a.pos[2] += (goal[2] - a.pos[2]) * s / d;
             a.pos[0] += (goal[0] - a.pos[0]) * s / d;
             a.pos[1] += (goal[1] - a.pos[1]) * s / d;
@@ -3226,7 +3260,7 @@ float GameWorld::walkStep(RefState& a, const float goal[3], float arrive, float 
             // El camino no llega (una compuerta, un hueco): espera a que se abra y, si no, se le deja en el sitio
             w.waited += dt;
             if (w.speed > 0) hooks_.combat->walking(id, w.speed = 0);
-            if (w.waited < 8) {
+            if (w.waited < 8 || w.sunkGoal) {
                 if (w.waited > 4 && w.retry <= -4) w.planned = false;
                 return 1e9f;
             }
@@ -3271,7 +3305,13 @@ void GameWorld::passDoor(uint32_t id, uint32_t door) {
 bool GameWorld::navStep(uint32_t id, const float from[3], const float to[3], float next[3]) {
     Walker& w = walkers_[id];
     w.retry -= stepDt_;  // en combate no pasa por walkStep: sin esto seguía para siempre el primer camino
-    if (!plan(id, w, from, to) || w.pts.empty()) return false;
+    const bool found = plan(id, w, from, to);
+    w.ashore = found && w.shore && (w.pts.empty() || std::hypot(w.pts.back()[0] - from[0], w.pts.back()[1] - from[1]) < 40);
+    if (w.ashore) {
+        std::memcpy(next, from, sizeof(float) * 3);
+        return true;
+    }
+    if (!found || w.pts.empty()) return false;
     // Los que ya ha pasado
     while (w.next + 1 < w.pts.size() && std::hypot(w.pts[w.next][0] - from[0], w.pts[w.next][1] - from[1]) < 20) ++w.next;
     if (w.next >= w.pts.size()) return false;
