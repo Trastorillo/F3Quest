@@ -22,6 +22,7 @@
 
 #include "data/bsa.h"
 #include "data/esm.h"
+#include "data/game_files.h"
 #include "world/character.h"
 #include "world/actor.h"
 #include "world/cell.h"
@@ -33,6 +34,7 @@
 #include "world/weapon.h"
 
 using namespace f3;
+bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);  // tools/f3info.cpp
 
 namespace {
 
@@ -358,10 +360,12 @@ int combatCommand(const std::string& cmd, int argc, char** argv) {
         }
         return 0;
     }
-    if (cmd == "armas" && argc > 3 && (std::string(argv[3]) == "--poses" || std::string(argv[3]) == "--quien" || std::string(argv[3]) == "--piezas")) {
+    if (cmd == "armas" && argc > 3 && (std::string(argv[3]) == "--poses" || std::string(argv[3]) == "--quien" || std::string(argv[3]) == "--piezas" || std::string(argv[3]) == "--mano")) {
         EsmFile esm;
         GameData gd;
-        return openData(dir, esm, gd) ? armasPosesCommand(argc, argv, esm, gd) : 1;
+        std::string err;  // con los DLC, que traen las suyas
+        if (!loadGame(esm, dir, &err) || !openGameData(esm, dir, gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        return armasPosesCommand(argc, argv, esm, gd);
     }
     if (cmd == "armas" && argc > 3 && std::string(argv[3]) == "--pista") {
         // f3info armas <Data> --pista: marcas prn/Attach/Detach de cada .kf de personas y, en las de sacar y guardar (o

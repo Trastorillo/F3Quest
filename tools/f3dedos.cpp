@@ -16,6 +16,7 @@
 #include "data/bsa.h"
 #include "data/dds.h"
 #include "data/esm.h"
+#include "data/game_files.h"
 #include "data/nif.h"
 #include "preview.h"
 #include "world/actor.h"
@@ -23,20 +24,17 @@
 #include "world/player_body.h"
 
 using namespace f3;
+bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);  // tools/f3info.cpp
 
 namespace {
 
 constexpr float kDeg = 57.2957795f;
 
-bool openData(const std::string& dir, EsmFile& esm, GameData& gd) {
+bool openData(const std::string& dir, EsmFile& esm, GameData& gd) {  // con los DLC
     std::string err;
-    if (!esm.load(dir + "/Fallout3.esm", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return false; }
-    for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
-        auto a = std::make_unique<BsaArchive>();
-        if (!a->open(dir + "/" + n, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return false; }
-        gd.addArchive(std::move(a));
-    }
-    return true;
+    if (loadGame(esm, dir, &err) && openGameData(esm, dir, gd, &err)) return true;
+    std::fprintf(stderr, "error: %s\n", err.c_str());
+    return false;
 }
 
 float dot3(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }

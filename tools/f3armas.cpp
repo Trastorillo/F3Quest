@@ -6,6 +6,8 @@
 //     espalda). Dice dónde quedan el arma y la mano, en unidades del actor.
 // f3info armas <Data> --piezas [ARMA...]   piezas que se mueven ("##...") de las armas de cuerpo a cuerpo (todas, o esas): dónde
 //     las trae el modelo y dónde las dejan las animaciones de su clase al empezar y al acabar
+// f3info armas <Data> --mano [ARMA...]   cada arma de cuerpo a cuerpo (todas, o esas) en la mano del jugador: que no pierda formas
+//     que el juego pinta, que tenga sus texturas, que la palma quede en el arma y que asome del puño lo que mide su modelo sacado
 // f3info armas <Data> --quien <filtro>...   personajes cuyo EditorID lleva el filtro y arma que les toca
 #include <algorithm>
 #include <cmath>
@@ -24,6 +26,7 @@
 #include "world/cell.h"
 #include "world/combat.h"
 #include "world/combat_anim.h"
+#include "world/player_body.h"
 
 using namespace f3;
 
@@ -111,7 +114,81 @@ static int partsCommand(int argc, char** argv, const EsmFile& esm, const GameDat
     return 0;
 }
 
+static int inHandCommand(int argc, char** argv, const EsmFile& esm, const GameData& gd) {
+    PlayerBody body;
+    std::string err;
+    if (!buildPlayerBody(esm, gd, body, &err) || !loadPlayerLocomotion(gd, body, &err)) std::printf("cuerpo: %s\n", err.c_str());
+    if (!body.valid()) return 1;
+    int bad = 0, seen = 0;
+    for (const Record& r : esm.records()) {
+        WeaponStats w;
+        if (r.type != fourcc("WEAP") || !readWeapon(esm, r.formId, w) || w.model.empty() || w.anim > kAnimMelee2H) continue;
+        if (argc > 4 ? std::none_of(argv + 4, argv + argc, [&](const char* a) { return w.edid == a; }) : !w.playable()) continue;
+        ++seen;
+        std::string key = BsaArchive::normalize(w.model), why, wrong;
+        if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
+        NifModel raw;
+        std::vector<uint8_t> bytes;
+        if (!gd.read(key, bytes) || !loadNif(bytes.data(), bytes.size(), raw, nullptr)) { std::printf("MAL  %s: no se lee %s\n", w.edid.c_str(), key.c_str()); ++bad; continue; }
+        if (!loadPlayerWeapon(esm, gd, w.edid, body, &why)) { std::printf("MAL  %s: %s\n", w.edid.c_str(), why.c_str()); ++bad; continue; }
+        std::string lost;
+        for (const NifShape& sh : raw.shapes) {
+            const bool kept = std::any_of(body.weapon.shapes.begin(), body.weapon.shapes.end(), [&](const NifShape& k) { return k.block == sh.block; });
+            if (!kept) lost += " " + sh.name + (sh.skinned ? "(piel)" : sh.startsHidden ? "(escondida)" : sh.propertyTypes.find("Shader") == std::string::npos ? "(sin sombreador)" : "(?)");
+        }
+        for (const NifShape& sh : body.weapon.shapes) {
+            std::string t = BsaArchive::normalize(sh.diffuse);
+            if (t.rfind("textures\\", 0) != 0) t = "textures\\" + t;
+            if (sh.name.rfind("##VisCtrl", 0) == 0) continue;  // una mota de décimas que solo lleva el interruptor de los efectos
+            if (sh.diffuse.empty() || !gd.exists(t)) {
+                float a[3] = {1e9f, 1e9f, 1e9f}, b[3] = {-1e9f, -1e9f, -1e9f};
+                for (size_t i = 0; i < sh.positions.size(); ++i) a[i % 3] = std::min(a[i % 3], sh.positions[i]), b[i % 3] = std::max(b[i % 3], sh.positions[i]);
+                char box[160];
+                std::snprintf(box, sizeof box, " (de %.1f %.1f %.1f a %.1f %.1f %.1f, alfa %.2f, mezcla %d, %s)", a[0], a[1], a[2], b[0], b[1], b[2], sh.materialAlpha, int(sh.alphaBlend), sh.propertyTypes.c_str());
+                wrong += " sin textura " + sh.name + " " + sh.diffuse + box;
+            }
+        }
+        // En la mano quieta: la palma, en el espacio del arma, y lo que asoma por el lado de la punta
+        BodyPoseInput in;
+        in.eye[0] = in.eye[1] = 0, in.eye[2] = 120, in.headYaw = 0, in.feetZ = 0;
+        in.hand[0] = in.hand[1] = true, in.weaponDrawn = true;
+        in.handPos[0][0] = -13, in.handPos[1][0] = 13;
+        const float rot[9] = {1, 0, 0, 0, 0, -1, 0, 1, 0};  // el mando de frente
+        for (int h = 0; h < 2; ++h) in.handPos[h][1] = 32, in.handPos[h][2] = 100, std::memcpy(in.handRot[h], rot, sizeof(rot));
+        BodyPoseState st;
+        std::vector<NifXform> world;
+        posePlayerBody(body, st, in, 0, world);
+        float palmW[3], palm[3], lo = 1e9f, hi = -1e9f, near2 = 1e9f;
+        world[size_t(body.hand[1])].apply(body.palm[1], palmW);
+        world[size_t(body.weaponBone)].inverse().apply(palmW, palm);
+        for (const NifShape& sh : body.weapon.shapes)
+            for (size_t i = 0; i + 2 < sh.positions.size(); i += 3) {
+                const float* p = &sh.positions[i];
+                lo = std::min(lo, p[1]), hi = std::max(hi, p[1]);
+                near2 = std::min(near2, std::hypot(p[0] - palm[0], p[1] - palm[1], p[2] - palm[2]));
+            }
+        // Las piezas que despliega la animación de sacarla ya no están donde las trae el modelo
+        KfAnim equip;
+        if (gd.read(weaponEquipPath(weaponAnimPrefix(int(w.anim))), bytes) && loadKf(bytes.data(), bytes.size(), equip) && unfoldTime(equip, raw) >= 0) {
+            std::map<std::string, KfKey> end;
+            equip.sample(equip.duration, end);
+            for (const NifNode& n : body.weapon.nodes)
+                if (const auto k = end.find(low(n.name)); n.name.rfind("##", 0) == 0 && k != end.end() && k->second.hasT) {
+                    const float* t = k->second.t;
+                    const bool out = std::hypot(n.local.t[0] - t[0], n.local.t[1] - t[1], n.local.t[2] - t[2]) < 0.1f;
+                    (out ? lost : wrong) += (out ? "  sacada " : " plegada ") + n.name;
+                }
+        }
+        std::printf("%-4s %-34s formas %zu/%zu  largo %.1f  asoma %.1f  palma a %.1f (%.1f %.1f %.1f)%s%s%s\n", wrong.empty() ? "OK" : "MAL", w.edid.c_str(), body.weapon.shapes.size(),
+                    raw.shapes.size(), hi - lo, hi - palm[1], near2, palm[0], palm[1], palm[2], lost.empty() ? "" : " |", lost.c_str(), wrong.c_str());
+        bad += !wrong.empty();
+    }
+    std::printf("%d armas, %d mal\n", seen, bad);
+    return bad ? 1 : 0;
+}
+
 int armasPosesCommand(int argc, char** argv, const EsmFile& esm, const GameData& gd) {
+    if (argc > 3 && std::string(argv[3]) == "--mano") return inHandCommand(argc, argv, esm, gd);
     if (argc > 3 && std::string(argv[3]) == "--piezas") return partsCommand(argc, argv, esm, gd);
     if (argc > 4 && std::string(argv[3]) == "--quien") {
 
