@@ -67,6 +67,7 @@ bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std:
     return openGameArchives(esm, dir, gd, err);
 }
 
+void layPlacedDead(const EsmFile& esm, const GameData& gd, CellScene& sc);  // tools/f3muertos.cpp
 static int usage() {
     std::puts("uso: f3info bsa|extract|checkbsa|esm|cells|cell|creatures|kfcheck ...");
     return 2;
@@ -625,6 +626,7 @@ int main(int argc, char** argv) {
         if (!openGameArchives(esm, dir, gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         CellScene sc;
         if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        layPlacedDead(esm, gd, sc);
         std::vector<Image> imgs(sc.textures.size());
         std::vector<uint8_t> buf;
         for (size_t i = 0; i < sc.textures.size(); ++i)

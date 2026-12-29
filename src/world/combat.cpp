@@ -613,7 +613,7 @@ void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
         wantImpactFx(a.impactData);
         wantBodyFx(a);
         // Los que ya murieron en otra visita, o están muertos desde el principio: tendidos
-        if (const Record* placed = esm_.byFormId(a.ref); placed && placedDead(esm_, *placed)) dead_.insert(a.ref);
+        if (const Record* placed = esm_.byFormId(a.ref); placed && placedDead(esm_, *placed)) markBornDead(a.ref);
         if (dead_.count(a.ref)) {
             a.health = 0;
             a.state = Combatant::kDead;

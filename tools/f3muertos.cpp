@@ -6,6 +6,7 @@
 
 #include "world/actor.h"
 #include "world/combat.h"
+#include "world/exterior.h"
 #include "world/ragdoll.h"
 
 namespace {
@@ -33,15 +34,23 @@ void placedBodies(const EsmFile& esm, const GameData& gd) {
             std::vector<SubRecord> subs;
             std::vector<uint8_t> scratch;
             bool saved = false;
-            float at[3] = {0, 0, 0};
+            float at[3] = {0, 0, 0}, off = 0;  // off: lo que la postura misma aparta el cuerpo de la referencia
             if (r && esm.subRecords(*r, subs, scratch))
                 for (const SubRecord& s : subs) {
-                    saved |= s.type == fourcc("XRGD");
+                    if (s.type == fourcc("XRGD") && s.size >= 28) {
+                        float t[3];
+                        std::memcpy(t, s.data + 4, sizeof(t));
+                        const float* m = sc.placements[size_t(c.placement)].m;
+                        saved = true, off = std::hypot(t[0], t[1], t[2]) * std::hypot(m[0], m[1], m[2]);
+                    }
                     if (s.type == fourcc("DATA") && s.size >= 24) std::memcpy(at, s.data, sizeof(at));
                 }
             if (!saved) continue;
             if (!c.ragdoll) {
-                ++unposed, std::printf("    %08X %s: sin su postura\n", c.ref, where().c_str());
+                const NifModel* sk = nullptr;
+                if (const Placement& pl = sc.placements[size_t(c.placement)]; size_t(pl.model) < sc.modelRig.size() && sc.modelRig[size_t(pl.model)] >= 0)
+                    sk = sc.rigs[size_t(sc.modelRig[size_t(pl.model)])].skeleton.get();
+                ++unposed, std::printf("    %08X %s: sin su postura (esqueleto de %zu cuerpos)\n", c.ref, where().c_str(), sk && sk->ragdoll ? sk->ragdoll->bodies.size() : size_t(0));
                 continue;
             }
             ++posed;
@@ -50,7 +59,8 @@ void placedBodies(const EsmFile& esm, const GameData& gd) {
             float lo = 1e30f, hi = -1e30f;
             for (const auto& k : caps) lo = std::min({lo, k.a[2] - k.r, k.b[2] - k.r}), hi = std::max({hi, k.a[2] + k.r, k.b[2] + k.r});
             high.push_back(hi - lo), under.push_back(at[2] - lo);
-            far += std::hypot(c.pos[0] - at[0], c.pos[1] - at[1]) > 60 || !(lo < at[2] + 10) || !(hi > at[2] - 10);
+            if (std::hypot(c.pos[0] - at[0], c.pos[1] - at[1]) > 60 + off || !(lo < at[2] + 10) || !(hi > at[2] - 10))
+                ++far, std::printf("    %08X %s: a (%.0f, %.0f) de su referencia, z %+.0f..%+.0f\n", c.ref, where().c_str(), c.pos[0] - at[0], c.pos[1] - at[1], lo - at[2], hi - at[2]);
             if (!c.creature && hi - lo > 95) ++tall, std::printf("    %08X %s: alto %.0f\n", c.ref, where().c_str(), hi - lo);
             if (c.ref == kJennings)
                 for (const auto& k : caps) std::printf("    Jennings %d: (%.0f, %.0f, %.0f) - (%.0f, %.0f, %.0f) r %.0f\n", k.body, k.a[0], k.a[1], k.a[2], k.b[0], k.b[1], k.b[2], k.r);
@@ -66,6 +76,34 @@ void placedBodies(const EsmFile& esm, const GameData& gd) {
     std::printf("    %d personas con más de 95 de alto (sentadas, colgadas...)\n", tall);
 }
 }  // namespace
+
+// Los muertos de una escena, como los deja el combate, para las capturas (render, extrender)
+void layPlacedDead(const EsmFile& esm, const GameData& gd, CellScene& sc) {
+    if (std::getenv("F3_SIN_MUERTOS")) return;  // como hasta la 2.4.1: de pie
+    CombatWorld w(esm, gd);
+    w.setScene(&sc, nullptr);
+    for (const Combatant& c : w.combatants()) {
+        if (c.state != Combatant::kDead) continue;
+        Placement& p = sc.placements[size_t(c.placement)];
+        std::vector<NifXform> pose;
+        if (!w.actorPose(&sc, c.placement, pose)) continue;
+        const size_t was = size_t(p.model);
+        NifModel m = sc.models[was];
+        const std::pair<const std::vector<NifXform>*, const NifModel*> ctx{&pose, sc.rigs[size_t(sc.modelRig[was])].skeleton.get()};
+        poseSkinnedShapes(m, [](const void* x, const std::string& bone, NifXform& out) {
+            const auto& q = *static_cast<const std::pair<const std::vector<NifXform>*, const NifModel*>*>(x);
+            const int n = q.second->findNode(bone);
+            if (n < 0 || size_t(n) >= q.first->size()) return false;
+            return out = (*q.first)[size_t(n)], true;
+        }, &ctx);
+        p.model = int(sc.models.size());
+        sc.models.push_back(std::move(m));
+        sc.modelKeys.push_back(std::string(sc.modelKeys[was]));
+        sc.shapeTexture.push_back(std::vector<int>(sc.shapeTexture[was]));
+        sc.modelRig.resize(sc.models.size(), -1);
+        std::printf("  muerto %08X %s en (%.0f, %.0f, %.0f)%s\n", c.ref, c.edid.c_str(), p.center[0], p.center[1], c.pos[2], c.ragdoll ? ", con su postura" : "");
+    }
+}
 
 int muertosCommand(int argc, char** argv) {
     if (argc < 3) return 2;
@@ -95,6 +133,27 @@ int muertosCommand(int argc, char** argv) {
     std::printf("    lleva:%s\n", bag.c_str());
     check(!armed(p).empty(), "con su pistola láser encima");
 
+    // Los de RobCo (MS03) nacen muertos y el ordenador central los resucita: siguen en pie al volver a la celda y al cargar
+    std::puts("== un protectrón resucitado");
+    constexpr uint32_t kRisen = 0x4B36D, kStill = 0x4B36C;
+    const auto stands = [&](CombatWorld& cw, uint32_t id) {
+        CellScene sc;
+        addReferences(esm, gd, {esm.byFormId(id)}, sc);
+        cw.setScene(&sc, nullptr);
+        const Combatant* c = cw.combatant(id);
+        const bool up = c && c->state != Combatant::kDead;
+        cw.setScene(nullptr, nullptr);
+        return up;
+    };
+    for (uint32_t id : {kRisen, kStill}) p.w->enabled(id);  // las mira por primera vez, como un guion
+    check(p.w->isDead(kRisen) && p.w->isDead(kStill) && !stands(w, kRisen), "nacen muertos");
+    ScriptCall c;
+    c.op = 0x108C;  // Resurrect
+    c.target = kRisen;
+    p.w->call(c);
+    check(!p.w->isDead(kRisen) && stands(w, kRisen), "resucitado, y en pie al volver a su celda");
+    check(p.w->isDead(kStill) && !stands(w, kStill), "el otro sigue muerto");
+
     std::puts("== la servoarmadura");
     const uint32_t armor = F("ArmorPower"), helmet = F("ArmorPowerHelmet"), leather = F("ArmorLeather"), perk = F("PowerArmorTraining");
     for (uint32_t f : {armor, helmet, leather}) p.cs.addItem(P, f, 1, true);
@@ -112,6 +171,7 @@ int muertosCommand(int argc, char** argv) {
         q.w->setHooks(h2);
         check(q.w->loadGame(save, &err), "se carga " + err);
         check(q.w->isDead(kJennings) && armed(q) == armed(p), "Jennings sigue muerto y con lo mismo");
+        check(!q.w->isDead(kRisen) && stands(w2, kRisen) && q.w->isDead(kStill), "el protectrón resucitado sigue en pie, y el otro muerto");
         check(q.cs.isEquipped(P, armor), "la que se llevaba puesta sigue puesta");
         check(q.cs.useItem(armor) && !q.cs.isEquipped(P, armor) && q.cs.itemCount(P, armor) == 1, "se puede quitar, y no se pierde");
         check(!q.cs.useItem(armor), "y no volver a ponérsela");

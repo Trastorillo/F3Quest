@@ -200,7 +200,7 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
     computeEnabled(s);
     reading_.pop_back();
     fillBase(s);
-    if (s.actor && placedDead(esm_, *r)) s.bornDead = true, hooks_.combat->markDead(id);
+    if (s.actor && placedDead(esm_, *r)) s.bornDead = true, hooks_.combat->markBornDead(id);
     s.inaccessible = (r->flags & 0x100) != 0 && s.baseType == fourcc("DOOR");
     s.pristine = refHash(s);
     if (s.enableParent) enableChildren_.emplace(s.enableParent, id);
@@ -4236,7 +4236,11 @@ double GameWorld::call(const ScriptCall& c) {
     if (f == "StopCombat") { C.stopCombat(t); return 0; }
     if (f == "StopCombatAlarmOnActor") { C.stopCombatAlarm(t); return 0; }
     if (f == "Kill" || f == "KillActor") { C.kill(t, argForm(c, 0)); return 0; }
-    if (f == "Resurrect") { C.resurrect(t); return 0; }
+    if (f == "Resurrect") {
+        if (const RefState* s = ref(t); s && s->bornDead) C.risen.insert(t);
+        C.resurrect(t);
+        return 0;
+    }
     if (f == "SetEnemy" || f == "SetAlly") {
         // Con 1 en cada bandera, solo neutral (enemigos) o amigos (aliados) en ese sentido
         const bool enemy = f == "SetEnemy";

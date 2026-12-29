@@ -824,6 +824,7 @@ std::vector<uint8_t> GameWorld::saveGame() {
     });
     add(fourcc("RADI"), [&](SaveWriter& w) { io(w, x_.onAir); });
     add(fourcc("PAUS"), [&](SaveWriter& w) { persistPaused(w); });
+    if (!hooks_.combat->risen.empty()) add(fourcc("RISN"), [&](SaveWriter& w) { io(w, hooks_.combat->risen); });  // cadáveres que un guion ha resucitado
     add(fourcc("ORIG"), [&](SaveWriter& w) { io(w, origamiFound_); });
     add(fourcc("KITS"), [&](SaveWriter& w) { io(w, kitsGiven_); });
     if (whaleSecret_.stage) add(fourcc("WHAL"), [&](SaveWriter& w) { io(w, whaleSecret_.stage, whaleSecret_.mine, whaleSecret_.theirs); });
@@ -962,6 +963,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         setScriptEdits(e);
     }
     bool ok = true;
+    hooks_.combat->risen.clear();
     for (const SaveSection& s : secs) {
         SaveReader r(s.data, s.size);
         r.version = s.version;
@@ -986,6 +988,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
             if (!r.ok()) playerAnim_ = {};
         }
         else if (s.tag == fourcc("PAUS")) persistPaused(r);
+        else if (s.tag == fourcc("RISN")) io(r, hooks_.combat->risen);
         else if (s.tag == fourcc("ORIG")) io(r, origamiFound_);
         else if (s.tag == fourcc("KITS")) io(r, kitsGiven_);
         else if (s.tag == fourcc("WHAL")) {
@@ -1016,7 +1019,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     }
     if (!ok) return false;
     for (const auto& [id, s] : refs_)  // leídas antes que la lista de muertos de la partida
-        if (s.bornDead) hooks_.combat->markDead(id);
+        if (s.bornDead) hooks_.combat->markBornDead(id);
     hooks_.actors->setOrigamiFound(int(origamiFound_.size()));
     if (kitsGiven_ < 0) kitsGiven_ = int(origamiFound_.size()) / 3;  // antes de Trastorillo los daba la propia figura
     // Un DLC que no estaba cuando se guardó: sus misiones de inicio empiezan ahora

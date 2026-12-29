@@ -439,6 +439,9 @@ public:
     virtual bool isCombatTarget(uint32_t ref);
     virtual bool isDead(uint32_t ref);
     void markDead(uint32_t ref) { dead_.insert(ref); }  // ya lo estaba en una partida de PC: sin que pase nada
+    // Cadáver colocado en los datos: muerto, salvo que un guion lo haya resucitado (los protectrones de RobCo, MS03). risen se guarda
+    void markBornDead(uint32_t ref) { if (!risen.count(ref)) dead_.insert(ref); }
+    std::set<uint32_t> risen;
     // GetDeadCount: cuántos con esa base han muerto
     virtual int deadCount(uint32_t base);
     // Kill / KillActor: muere ya (el mundo recibe actorDied)

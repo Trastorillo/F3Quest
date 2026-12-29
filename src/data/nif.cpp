@@ -339,6 +339,7 @@ bool placedSkeleton(const NifModel& sk, const std::vector<PlacedBone>& pose, con
     if (size_t(n) > pose.size()) return false;
     std::vector<NifXform> out(sk.nodes.size());
     int joined = 0, fits = 0;
+    std::vector<float> size;  // largo guardado de cada hueso frente al del esqueleto
     for (size_t i = 0; i < sk.nodes.size(); ++i) {
         const NifNode& node = sk.nodes[i];
         const NifXform up = node.parent < 0 ? NifXform() : out[size_t(node.parent)];
@@ -348,9 +349,16 @@ bool placedSkeleton(const NifModel& sk, const std::vector<PlacedBone>& pose, con
         }
         const PlacedBone& p = pose[size_t(boneAt[i])];
         NifXform x;
+        bool broken = false;
         for (int k = 0; k < 3; ++k) {
-            if (!std::isfinite(p.t[k]) || !std::isfinite(p.rot[k]) || std::fabs(p.t[k]) > 1000) return false;
+            if (!std::isfinite(p.t[k]) || !std::isfinite(p.rot[k])) return false;
+            broken = broken || std::fabs(p.t[k]) > 1000;
             x.t[k] = p.t[k];
+        }
+        if (broken) {  // una pieza suelta a miles de unidades (dos protectrones): esa, como en el esqueleto
+            if (boneAt[i] == 0) return false;
+            out[i] = up * node.local;
+            continue;
         }
         placedTurn(p.rot, x.r);
         x.s = node.local.s;
@@ -362,9 +370,21 @@ bool placedSkeleton(const NifModel& sk, const std::vector<PlacedBone>& pose, con
         }
         const float d[3] = {x.t[0] - node.local.t[0], x.t[1] - node.local.t[1], x.t[2] - node.local.t[2]};
         ++joined, fits += d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 36;
+        const float own = std::hypot(node.local.t[0], node.local.t[1], node.local.t[2]);
+        if (own > 8) size.push_back(std::hypot(x.t[0], x.t[1], x.t[2]) / own);
         out[i] = up * x;
     }
-    if (fits * 2 < joined) return false;
+    if (fits * 2 < joined) {
+        // Alguno se guardó con otro tamaño (una hormiga, un tercio mayor): la misma postura, a la medida del esqueleto
+        if (size.empty()) return false;
+        std::nth_element(size.begin(), size.begin() + size.size() / 2, size.end());
+        const float k = size[size.size() / 2];
+        if (!(k > 0.5f && k < 2) || std::fabs(k - 1) < 0.03f) return false;
+        std::vector<PlacedBone> fitted = pose;
+        for (PlacedBone& b : fitted)
+            for (float& t : b.t) t /= k;
+        return placedSkeleton(sk, fitted, biped, world);
+    }
     world = std::move(out);
     return true;
 }
