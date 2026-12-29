@@ -272,7 +272,8 @@ public:
     // alturas): sin esto, en campo abierto nadie tiene suelo y no puede dar un paso.
     std::function<bool(float x, float y, float& z)> terrain;
     // Ajuste Solid NPCs in Combat. false: un solo rayo delante, como siempre. true: el cuerpo entero (movePrecise)
-    bool preciseMoves = false;
+    static inline bool solidByDefault = true;  // las pruebas del PC pueden pedir el otro (F3_SOLIDOS=0)
+    bool preciseMoves = solidByDefault;
     // Reloj de las animaciones de la escena (el de main.cpp) para las poses de reposo
     void setAnimTime(float t) { animTime_ = t; }
     // Antes de tick, cada fotograma

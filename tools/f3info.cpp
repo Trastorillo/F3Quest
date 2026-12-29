@@ -37,6 +37,7 @@
 #include "world/relief.h"
 #include "world/weather.h"
 #include "world/facegen.h"
+#include "world/combat.h"
 #include "world/combat_anim.h"
 #include "world/help_signal.h"
 #include "world/player_body.h"
@@ -85,6 +86,7 @@ int main(int argc, char** argv) {
     auto t0 = std::chrono::steady_clock::now();
     auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     if (int r = soundCommand(argc, argv); r >= 0) return r;
+    if (const char* e = std::getenv("F3_SOLIDOS")) CombatWorld::solidByDefault = std::atoi(e) != 0;  // Solid NPCs in Combat, en cualquier orden
     if (std::getenv("F3_RELIEVE")) nifRelief = true;  // cualquier orden, como en el modo Quality
     {
         // Las figuras de origami, desde la carpeta del repositorio o desde F3_ORIGAMI (vacía: sin ellas)
@@ -295,19 +297,26 @@ int main(int argc, char** argv) {
         check(vatsOf("iDifficulty=3.000\n") == 1, "ajustes guardados sin el modo de V.A.T.S.: Classic");
         check(vatsOf("vatsModo=0.000\n") == 0 && vatsOf("vatsModo=1.000\n") == 1, "ajustes guardados con el modo de V.A.T.S.: el suyo");
         {
-            // Solid NPCs in Combat: apagado de fábrica y en los ajustes de antes; se cambia en el menú, se guarda y se lee
-            GameOptions x, y;
+            // Solid NPCs in Combat: encendido de fábrica, también viniendo de la 2.4.1 o de la 2.5 (que lo guardaba apagado con otra
+            // clave); si se apaga aquí, así se queda
             const std::string f = file + ".choque";
-            if (FILE* h = std::fopen(f.c_str(), "w")) std::fputs("iDifficulty=3.000\n", h), std::fclose(h);
-            check(!x.solidNpcs && x.load(f) && x.difficulty == 3 && !x.solidNpcs, "Solid NPCs in Combat: apagado de fábrica y con ajustes de antes");
+            const auto from = [&](const char* text) {
+                GameOptions g;
+                if (FILE* h = std::fopen(f.c_str(), "w")) std::fputs(text, h), std::fclose(h);
+                return g.load(f) && g.difficulty == 3 && g.solidNpcs;
+            };
+            GameOptions x, y;
+            std::remove(f.c_str());
+            check(x.solidNpcs && !y.load(f) && y.solidNpcs, "Solid NPCs in Combat: encendido de fábrica y sin archivo");
+            check(from("iDifficulty=3.000\n"), "Solid NPCs in Combat: encendido con ajustes de la 2.4.1");
+            check(from("iDifficulty=3.000\nbSolidNpcs=0.000\n") && from("iDifficulty=3.000\nbSolidNpcs=1.000\n"), "Solid NPCs in Combat: encendido con ajustes de la 2.5");
             const auto page = OptionsPage::kGameplay;
             int row = -1;
             for (int i = 0; i < int(optionRows(x, page).size()); ++i) if (optionRows(x, page)[size_t(i)].label == "Solid NPCs in Combat") row = i;
-            check(row >= 0 && optionRows(x, page)[size_t(row)].value == "Off" && changeOption(x, page, row, 1) && x.solidNpcs &&
-                  optionRows(x, page)[size_t(row)].value == "On" && x.save(f) && y.load(f) && y.solidNpcs, "Solid NPCs in Combat: se enciende en el menú, se guarda y se lee");
-            check(changeOption(x, page, row, -1) && !x.solidNpcs && x.save(f) && y.load(f) && !y.solidNpcs, "Solid NPCs in Combat: se apaga");
-            resetOptions(x = [] { GameOptions g; g.solidNpcs = true; return g; }(), page);
-            check(!x.solidNpcs, "Solid NPCs in Combat: restablecer lo apaga");
+            check(row >= 0 && optionRows(x, page)[size_t(row)].value == "On" && changeOption(x, page, row, 1) && !x.solidNpcs &&
+                  optionRows(x, page)[size_t(row)].value == "Off" && x.save(f) && y.load(f) && !y.solidNpcs && y.save(f) && x.load(f) && !x.solidNpcs, "Solid NPCs in Combat: se apaga en el menú y sigue apagado al volver");
+            resetOptions(x, page);
+            check(x.solidNpcs && x.save(f) && y.load(f) && y.solidNpcs, "Solid NPCs in Combat: restablecer lo enciende, y se guarda");
         }
         for (int i = 0; i < 30; ++i) changeOption(o, OptionsPage::kAudio, 1, -1);
         check(o.volume[GameOptions::kMusic] == 0 && !changeOption(o, OptionsPage::kAudio, 1, -1), "la barra se para en 0");

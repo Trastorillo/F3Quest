@@ -38,7 +38,7 @@
 //     --atraviesa N  en vez de una pelea, N seguidas de --segundos, todos (los de --enemigo; "" para todos) desde su sitio contra el
 //                    jugador, cada vez donde estaba otro: cuántos fotogramas pasan metidos en lo sólido, cuántas veces lo cruzan,
 //                    con qué, si iban pasando a propósito (Combatant::pushOn), si se hunden en el suelo y cuántos llegan
-//     --preciso      con el ajuste Solid NPCs in Combat encendido (vale para cualquiera de estas pruebas)
+//     --sencillo     con el ajuste Solid NPCs in Combat apagado (en cualquier orden de f3info, F3_SOLIDOS=0)
 //     --bandos       (con --atraviesa) la mitad va a por el jugador y la otra, por parejas, unos contra otros
 //     --alterna S    enciende y apaga ese ajuste cada S segundos, en plena pelea
 //     --guarda T     a los T segundos se guarda y se carga la partida, y la pelea sigue
@@ -188,7 +188,7 @@ int iaCommand(int argc, char** argv) {
     uint32_t seed = 0;
     std::string gift;
     int battle = -1, through = 0;
-    bool precise = false, sides = false;
+    bool precise = CombatWorld::solidByDefault, sides = false;
     double toggle = 0;
     std::vector<std::pair<std::string, int>> only, extra, mine;
     int volley = 0;
@@ -219,7 +219,7 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--semilla" && i + 1 < argc) seed = uint32_t(std::atoi(argv[++i])) * 2654435769u;
         else if (a == "--semillas" && i + 1 < argc) seeds = std::atoi(argv[++i]);
         else if (a == "--pelea" && i + 1 < argc) battle = std::atoi(argv[++i]);
-        else if (a == "--preciso") precise = true;
+        else if (a == "--sencillo") precise = false;
         else if (a == "--bandos") sides = true;
         else if (a == "--alterna" && i + 1 < argc) toggle = std::atof(argv[++i]);
         else if (a == "--atraviesa" && i + 1 < argc) battle = 0, through = std::atoi(argv[++i]);

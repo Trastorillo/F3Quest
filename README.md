@@ -24,6 +24,12 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 2.6.0
+
+- **Solid NPCs in Combat** está optimizado: en las pruebas en PC, las peleas cuestan ahora menos con la opción encendida que apagada. Ahora viene encendida de fábrica, también al actualizar; se apaga en **Settings > Gameplay**. Falta medirla en las gafas.
+
+**English:** Solid NPCs in Combat has been optimized: on PC tests, fights now cost less with it on than with it off. It is now on by default, also after updating; you can turn it off in **Settings > Gameplay**. It has not been measured on the headset yet.
+
 ## Estado de la versión 2.5.0
 
 - La subida de nivel y la pausa ya no pueden quedarse abiertas sin verse.

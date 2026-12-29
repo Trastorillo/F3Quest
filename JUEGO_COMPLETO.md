@@ -108,13 +108,13 @@ entre sistemas. Las puertas con destino pasan por `GameWorld::useTeleportDoor`.
 - En una pelea, el 80 % del tiempo se iba en mirar si cada enemigo ve a su blanco. Ahora `lineOfSight` para en lo primero
   que tapa, y cada uno mira unas diez veces por segundo (`seesTarget`): mismos tiros y aciertos, y 16 asaltantes pasan de
   0,48 a 0,16 ms por fotograma en el PC. Que los lejanos pensaran menos veces casi no ahorraba y les cambiaba el paso: no.
-- Con **Settings > Gameplay > Solid NPCs in Combat** encendido (de fábrica, apagado; se guarda como `bSolidNpcs` y se aplica
+- Con **Settings > Gameplay > Solid NPCs in Combat** encendido (de fábrica, desde la 2.6; se guarda como `bSolidCombat` y se aplica
   al momento), peleando no atraviesan el escenario: `CombatWorld::movePrecise` cuenta con el ancho y
   el alto del cuerpo, resbala por lo que toca y no cae por las rendijas del suelo. Si se atascan lo rodean y, si ni así,
   pasan a través de muebles, nunca de paredes ni puertas (`runPrecise`). Apagado, `moveActor` y `runTo` son los de siempre.
   Lo caro es buscar lo sólido que hay cerca, no la forma del cuerpo: cada personaje se lo guarda (`Combatant::close`) hasta que
   sale de esa zona o algo de la celda se abre, se mueve o desaparece (`CollisionWorld::version`).
-  Prueba: `f3info ia <Data> <celda o mundo> <x> <y> --atraviesa N --enemigo "" --quieto [--preciso | --alterna S] [--bandos]`.
+  Prueba: `f3info ia <Data> <celda o mundo> <x> <y> --atraviesa N --enemigo "" --quieto [--sencillo | --alterna S] [--bandos]`. En cualquier otra orden de `f3info`, `F3_SOLIDOS=0` lo apaga.
 - Al personaje que no se va a pintar se le calcula la postura uno de cada 8 fotogramas (2 si pelea). El margen es mayor que el
   de pintar, así que el que asoma ya la trae hecha. El registro dice cuántos se han posado.
 
