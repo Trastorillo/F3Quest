@@ -5076,6 +5076,8 @@ float chooseScale(App& app, const XrFrameState& fs, bool half, bool world) {
         if (XR_SUCCEEDED(M.query(app.session, M.counters[size_t(M.gpu)].path, &v)) &&
             (v.counterFlags & XR_PERFORMANCE_METRICS_COUNTER_FLOAT_VALUE_VALID_BIT_META)) ms = v.floatValue;
         R.update(now, ms, budget);
+        if (app.rate.follow(now, R.load()))
+            LOGI("pantalla: la gráfica va al %.0f %%, nivel %s pedido (%d)", 100 * double(R.load()), app.rate.high ? "alto" : "moderado", int(app.rate.gpu));
     }
     ++app.scaleFrames, app.scaleSum += R.value(), app.scaleMin = std::min(app.scaleMin, R.value());
     return R.value();

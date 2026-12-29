@@ -196,7 +196,8 @@ En multivista, cada programa de vértices usa `Stereo::vs()`, `TO_EYE` y, si nec
   `museumSpots()` (`src/world/origami.cpp`), y las notas leídas allí no cuentan como encontradas. `f3info ballena <Data>`; para verla
   en una captura del exterior, `F3_BALLENA=<segundo>,<cifra>`.
 - **Refresh Rate** (1.7): 72 o 90 Hz, al momento y con cualquier modo (`android/display_rate.h`). A 90 se pide a la GPU un nivel alto; a 72,
-  uno moderado (1.7.3), porque sin pedir nada las gafas ponen el alto. El registro apunta cada 30 s el calor (`android/thermal.h`).
+  uno moderado (1.7.3), porque sin pedir nada las gafas ponen el alto. El moderado tiene techo (545 MHz; el alto, 599), así que a 72 se pide el alto mientras la
+  gráfica pasa del 87 % de su tiempo y se vuelve al moderado tras 15 s por debajo del 65 % (`DisplayRate::follow`). El registro apunta cada 30 s el calor (`android/thermal.h`).
 - Las luces que en el original parpadean o laten lo hacen en todos los modos (`src/world/light_flicker.h`).
 
 Puntos claros en los contornos (visto en Springvale con Performance 2): el controlador partía el dibujo en dos al llenarse su
