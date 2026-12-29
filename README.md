@@ -24,6 +24,15 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 2.6.4
+
+- El agua de cuevas, túneles y edificios ya no sale como un plano blanco: tiene su color, olas y profundidad.
+- Los brazos, el cuello y el escote que deja ver la ropa tienen el mismo tono que la cara, también en los necrófagos.
+- Al volar en modo desarrollador, las piernas cuelgan sueltas en vez de andar en el aire.
+- Los cambios de la 2.6.4 se han probado en PC; falta comprobarlos en las gafas, también cuánto tardan en cargar los sitios con mucha gente o mucha agua.
+
+**English:** Water in caves, tunnels and buildings no longer shows as a flat white plane: it has its own colour, waves and depth. Arms, neck and chest left visible by clothes now match the face, on ghouls too. When flying in developer mode, legs hang loose instead of walking in the air. The 2.6.4 changes have been tested on PC, but not yet on the headset, including loading times in places with many people or a lot of water.
+
 ## Estado de la versión 2.6.3
 
 - Menos tirones en el exterior a 72 Hz jugando con batería: las gafas suben la velocidad de la gráfica cuando va justa. En los sitios más cargados, en modo Quality, puede seguir bajando de 36 fotogramas.
