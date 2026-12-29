@@ -599,6 +599,7 @@ void GameWorld::respawn(uint32_t id) {
     RefState* s = ref(id);
     if (!s) return;
     hooks_.combat->resurrect(id);
+    if (s->bornDead) hooks_.combat->risen.erase(id), hooks_.combat->markBornDead(id);
     hooks_.actors->forget(id);
     releaseSeat(*s);
     forgetSpawn(id);

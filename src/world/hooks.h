@@ -165,6 +165,7 @@ public:
     virtual int reaction(uint32_t a, uint32_t b) { (void)a; (void)b; return -1; }
     // Compañero del jugador (SetPlayerTeammate): lucha contra quien luche contra él
     virtual bool isTeammate(uint32_t ref) { (void)ref; return false; }
+    virtual bool powerArmorTrained() const { return true; }  // al jugador le han enseñado a llevar servoarmadura
     // a atacaría a b nada más verlo: por sus facciones y su agresividad (0 nunca, 1 a enemigos, 2 también a neutrales,
     // 3 a todos)
     bool hostile(uint32_t a, uint32_t b) {
@@ -438,6 +439,9 @@ public:
     virtual bool isCombatTarget(uint32_t ref);
     virtual bool isDead(uint32_t ref);
     void markDead(uint32_t ref) { dead_.insert(ref); }  // ya lo estaba en una partida de PC: sin que pase nada
+    // Cadáver colocado en los datos: muerto, salvo que un guion lo haya resucitado (los protectrones de RobCo, MS03). risen se guarda
+    void markBornDead(uint32_t ref) { if (!risen.count(ref)) dead_.insert(ref); }
+    std::set<uint32_t> risen;
     // GetDeadCount: cuántos con esa base han muerto
     virtual int deadCount(uint32_t base);
     // Kill / KillActor: muere ya (el mundo recibe actorDied)

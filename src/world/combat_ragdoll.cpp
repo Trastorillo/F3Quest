@@ -241,6 +241,42 @@ void CombatWorld::keepRagdoll(const Combatant& c) {
     fallen_[c.ref] = std::move(f);
 }
 
+bool CombatWorld::placeCorpse(Combatant& c) {
+    const Record* ref = esm_.byFormId(c.ref);
+    const ActorRig* rig = rigOf(c);
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!ref || !rig || !rig->skeleton || !rig->skeleton->ragdoll || !esm_.subRecords(*ref, subs, scratch)) return false;
+    std::vector<PlacedBone> pose;
+    float at[6] = {0, 0, 0, 0, 0, 0}, biped[3] = {0, 0, 0};
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("DATA") && s.size >= 24) std::memcpy(at, s.data, sizeof(at));
+        else if (s.type == fourcc("XRGB") && s.size >= 12) std::memcpy(biped, s.data, sizeof(biped));
+        else if (s.type == fourcc("XRGD"))
+            for (uint32_t k = 0; k + 28 <= s.size; k += 28) {
+                PlacedBone b;
+                b.depth = s.data[k];
+                std::memcpy(b.t, s.data + k + 4, sizeof(b.t)), std::memcpy(b.rot, s.data + k + 16, sizeof(b.rot));
+                pose.push_back(b);
+            }
+    }
+    // En otro sitio (lo ha llevado un guion, o andaba vivo en una partida de antes) esa postura no vale. La altura sí puede
+    // cambiar: a los personajes se les pone de pie en el suelo
+    if (pose.empty() || std::hypot(c.pos[0] - at[0], c.pos[1] - at[1]) > 2 || std::fabs(c.pos[2] - at[2]) > 200) return false;
+    std::vector<NifXform> world;
+    if (!placedSkeleton(*rig->skeleton, pose, biped, world)) return false;
+    // La referencia está en la cadera del cuerpo, no en sus pies
+    std::memcpy(c.pos, at, sizeof(c.pos));
+    c.yaw = at[5];
+    writePlacement(c);
+    c.ragdoll = Ragdoll::create(*rig->skeleton, world, c.scene->placements[size_t(c.placement)].m);
+    if (!c.ragdoll) return false;
+    c.ragdoll->freeze();
+    lying_[c.ref] = uint8_t((c.ragdoll->faceUp() ? 1 : 0) | (c.ragdoll->leftUp() ? 2 : 0));
+    followBody(c);
+    return true;
+}
+
 void CombatWorld::restoreRagdoll(Combatant& c) {
     auto it = fallen_.find(c.ref);
     const ActorRig* rig = rigOf(c);

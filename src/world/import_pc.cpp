@@ -394,6 +394,9 @@ bool GameWorld::importPc(const std::vector<uint8_t>& bytes, std::string* error) 
         if (r.teammate == 1 && r.life != 1 && r.life != 2) x_.teammates.insert(x.id);
     }
     hooks_.actors->importPc(me, f.level, f.stats, read);
+    // El permiso para la servoarmadura va con su ventaja: al darla corre la etapa que lo concede
+    if (const Record* training = esm_.byEditorId("PowerArmorTraining"))
+        for (const auto& [perk, rank] : me.perks) x_.powerArmor |= perk == training->formId;
     hooks_.actors->playerBody(female_, toddler_, child_);
     log("partida de PC: nivel " + std::to_string(f.level) + ", " + std::to_string(f.forms.size()) + " cambios (" +
         std::to_string(f.missing) + " de plugins que no están); " + std::to_string(quests) + " misiones (" + std::to_string(badQuests) + " a medias), " +

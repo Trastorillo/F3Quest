@@ -50,6 +50,7 @@
 #include "world/weather.h"
 
 using namespace f3;
+void layPlacedDead(const EsmFile& esm, const GameData& gd, CellScene& sc);  // tools/f3muertos.cpp
 
 namespace {
 
@@ -1627,6 +1628,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                 }
                 c.collision.build(c.scene);
                 placeActorsOnGround(c.scene, c.collision);
+                if (cmd == "extrender") layPlacedDead(esm, gd, c.scene);
                 const TerrainChunk& t = c.terrain;
                 int layers = 0, dropped = 0;
                 for (const auto& q : t.quad) { layers += q.layerCount; dropped += q.droppedLayers; }

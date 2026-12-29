@@ -824,6 +824,7 @@ std::vector<uint8_t> GameWorld::saveGame() {
     });
     add(fourcc("RADI"), [&](SaveWriter& w) { io(w, x_.onAir); });
     add(fourcc("PAUS"), [&](SaveWriter& w) { persistPaused(w); });
+    if (!hooks_.combat->risen.empty()) add(fourcc("RISN"), [&](SaveWriter& w) { io(w, hooks_.combat->risen); });  // cadáveres que un guion ha resucitado
     add(fourcc("ORIG"), [&](SaveWriter& w) { io(w, origamiFound_); });
     add(fourcc("KITS"), [&](SaveWriter& w) { io(w, kitsGiven_); });
     if (whaleSecret_.stage) add(fourcc("WHAL"), [&](SaveWriter& w) { io(w, whaleSecret_.stage, whaleSecret_.mine, whaleSecret_.theirs); });
@@ -962,6 +963,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         setScriptEdits(e);
     }
     bool ok = true;
+    hooks_.combat->risen.clear();
     for (const SaveSection& s : secs) {
         SaveReader r(s.data, s.size);
         r.version = s.version;
@@ -986,6 +988,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
             if (!r.ok()) playerAnim_ = {};
         }
         else if (s.tag == fourcc("PAUS")) persistPaused(r);
+        else if (s.tag == fourcc("RISN")) io(r, hooks_.combat->risen);
         else if (s.tag == fourcc("ORIG")) io(r, origamiFound_);
         else if (s.tag == fourcc("KITS")) io(r, kitsGiven_);
         else if (s.tag == fourcc("WHAL")) {
@@ -1015,6 +1018,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         }
     }
     if (!ok) return false;
+    for (const auto& [id, s] : refs_)  // leídas antes que la lista de muertos de la partida
+        if (s.bornDead) hooks_.combat->markBornDead(id);
     hooks_.actors->setOrigamiFound(int(origamiFound_.size()));
     if (kitsGiven_ < 0) kitsGiven_ = int(origamiFound_.size()) / 3;  // antes de Trastorillo los daba la propia figura
     // Un DLC que no estaba cuando se guardó: sus misiones de inicio empiezan ahora
@@ -1200,6 +1205,7 @@ bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<ui
         if (!r.ok() || !n.ok() || !(scale > 0.1f && scale < 4)) return fail("el personaje no se lee");
     }
     const uint32_t station = x_.station;
+    const bool trained = x_.powerArmor;  // la servoarmadura la sabe llevar él, no el amigo
     if (!loadGame(theirs, error)) {
         loadGame(mine);
         return false;
@@ -1211,7 +1217,7 @@ bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<ui
     // El personaje es el que ha venido, y ya es mayor
     playerName_ = name;
     female_ = female, toddler_ = child_ = false, scale_ = scale;
-    x_.station = station, x_.markerSpace = 0;
+    x_.station = station, x_.powerArmor = trained, x_.markerSpace = 0;
     const SaveSection hisChar = part(his, kChar), ownChar = part(own, kChar);
     SaveReader a(hisChar.data, hisChar.size), b(ownChar.data, ownChar.size);
     a.version = hisChar.version, b.version = ownChar.version;

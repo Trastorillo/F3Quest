@@ -1,5 +1,6 @@
 #include "world/character.h"
 
+#include "data/charset.h"
 #include "data/own_records.h"
 
 #include <algorithm>
@@ -376,6 +377,19 @@ bool CharacterSystem::useItem(uint32_t form, int limb) {
                 }
                 unequipItem(kPlayerRef, form, true);
             } else {
+                // Solo al ponérsela el jugador: la que ya llevara (o le ponga un guion) se queda, y siempre se la puede quitar
+                if (in->powerArmor && query && !query->powerArmorTrained()) {
+                    // El aviso es el del juego (MESG), en el idioma de los datos
+                    std::string why = "You lack the specialized training needed to move in Power Armor.";
+                    std::vector<SubRecord> subs;
+                    std::vector<uint8_t> scratch;
+                    if (const Record* m = esm_.byEditorId("PowerArmorMessage"); m && esm_.subRecords(*m, subs, scratch))
+                        for (const SubRecord& s : subs)
+                            if (s.type == fourcc("DESC") && s.size > 1) why = gameTextToUtf8(s.data, s.size);
+                    notice(why);
+                    if (WorldServices* ws = query->services()) ws->notify(why);
+                    return false;
+                }
                 equipItem(kPlayerRef, form, false, true);
             }
             return true;
