@@ -3474,7 +3474,8 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         std::memcpy(in.seatPos, app.cine.pos, sizeof(in.seatPos));
         in.seatYaw = -app.cine.yaw;
     }
-    // En el aire o nadando los pies cuelgan; si no, cada uno en su suelo
+    in.air = app.jetpack && app.fly.flying && !app.sittingDown && !app.cine.on;  // las piernas cuelgan
+    // En el aire o nadando no hay suelo que buscar; si no, cada pie en el suyo
     if (app.onGround && !app.swim.swimming)
         in.ground = [&app](float x, float y, float top, float bottom, float& z) {
             if (app.exterior.active()) return app.exterior.groundHeight(x, y, top, bottom, z);

@@ -189,6 +189,7 @@ struct BodyPoseInput {
     float scale = 0;       // tamaño del personaje; 0: el de su raza (PlayerBody::scale). No sale de la altura de los ojos
     // Suelo en un punto (lo más alto entre top y bottom): cada pie se apoya en el suyo. Sin ella, los dos en feetZ
     std::function<bool(float x, float y, float top, float bottom, float& z)> ground;
+    bool air = false;  // volando: las piernas ni andan ni se plantan, cuelgan sueltas
     // Sentado en un mueble (PlayerBody::seat): el cuerpo se queda en el asiento, mirando a seatYaw (como headYaw)
     bool seated = false;
     float seatPos[3] = {0, 0, 0}, seatYaw = 0;
@@ -216,6 +217,8 @@ struct BodyPoseState {
     float phase = 0;     // fase del paso (0-1), común a todas las animaciones de andar
     float crouch = 0;    // 0 de pie, 1 agachado (sale de la altura de los ojos, suavizado)
     float move = 0;      // 0 quieto, 1 andando (suavizado)
+    float airGo = 0, air = 0;      // 0 en el suelo, 1 volando (un cuarto de segundo de uno a otro), y lo mismo suavizado
+    float airVel[2] = {0, 0};      // velocidad volando, adelante y a la derecha del cuerpo (suavizada): las piernas se quedan atrás
     // Suelo de cada pie respecto a feetZ y su inclinación (normal en x, y), suavizados
     bool grounded = false;
     float footLift[2] = {0, 0}, footTilt[2][2] = {{0, 0}, {0, 0}};
