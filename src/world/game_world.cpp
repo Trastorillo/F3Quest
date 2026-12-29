@@ -2470,7 +2470,7 @@ std::string GameWorld::useText(uint32_t id) {
     if (!s) return {};
     std::string what = refName(id);
     const char* verb = "Use";
-    if (s->actor) verb = isDead(id) ? "Search" : "Talk to";
+    if (s->actor) verb = isDead(id) ? "Search" : visiting_ ? "Trade with" : "Talk to";
     else if (s->baseType == fourcc("DOOR")) {
         verb = s->open ? "Close" : "Open";
         if (const RefState* to = s->teleport ? ref(s->teleport) : nullptr) {

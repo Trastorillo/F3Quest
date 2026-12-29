@@ -685,6 +685,7 @@ int CharacterSystem::merchantCaps(uint32_t merchant) {
 bool CharacterSystem::trade(uint32_t merchant, uint32_t form, bool buying) {
     const uint32_t box = stockOf(merchant);
     if (!items_.item(form) || form == kCaps) return false;
+    WorldServices* ws = query ? query->services() : nullptr;
     if (buying) {
         const int cost = price(form, inventory(box).condition(form), true);
         if (!inventory(box).count(form)) return false;
@@ -692,6 +693,7 @@ bool CharacterSystem::trade(uint32_t merchant, uint32_t form, bool buying) {
             notice("You don't have enough caps");
             return false;
         }
+        if (ws && ws->barterWithFriend(merchant, form, cost, true)) return true;  // de visita
         if (transfer(box, form, 1, true, true) != 1) return false;
         removeItem(kPlayerRef, kCaps, cost, true);
         inventory(box).add(kCaps, cost);
@@ -702,6 +704,8 @@ bool CharacterSystem::trade(uint32_t merchant, uint32_t form, bool buying) {
         notice("They don't have enough caps");
         return false;
     }
+    if (const ItemInfo* in = items_.item(form); ws && !in->quest && in->playable && !actor(kPlayerRef).locked.count(form) &&
+                                                ws->barterWithFriend(merchant, form, pay, false)) return true;
     if (transfer(box, form, 1, false, true) != 1) return false;
     const int fromBox = std::min(pay, inventory(box).count(kCaps));
     if (fromBox > 0) inventory(box).remove(kCaps, fromBox);

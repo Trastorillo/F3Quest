@@ -114,6 +114,8 @@ public:
     virtual bool takeFromFriend(uint32_t box, uint32_t form, int n) { (void)box; (void)form; (void)n; return false; }
     virtual bool leaveWithFriend(uint32_t form) { (void)form; return true; }
     virtual void movedInBox(uint32_t box, uint32_t form, int put, float condition) { (void)box; (void)form; (void)put; (void)condition; }
+    // De visita, comprar o vender uno: price, lo que le sale al jugador. true si es de visita: el trato lo cierra el amigo, y llega luego
+    virtual bool barterWithFriend(uint32_t merchant, uint32_t form, int price, bool buying) { (void)merchant; (void)form; (void)price; (void)buying; return false; }
     virtual uint32_t notePlaying() { return 0; }  // holocinta que está sonando
     virtual void stopNote() {}
 };
@@ -127,6 +129,8 @@ public:
     virtual void takeFrom(uint32_t box, uint32_t form, int n) = 0;
     virtual void putIn(uint32_t box, uint32_t form, int n, float condition) = 0;
     virtual void drop(uint32_t form, int n, float condition, uint32_t cell, const float pos[3]) = 0;
+    virtual void askShop(uint32_t merchant) = 0;  // qué vende, y luego comprarle o venderle uno
+    virtual void barter(uint32_t merchant, uint32_t form, int price, bool buying) = 0;
     virtual bool lookOnly() const { return false; }  // solo ha venido a mirar: ni coge ni deja
     virtual void refuse(bool leaving) = 0;     // eso no se puede coger, o dejar
     // Del anfitrión: un objeto que ya no está en el suelo, uno nuevo, y un contenedor que ha tocado

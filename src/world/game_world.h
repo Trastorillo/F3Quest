@@ -206,8 +206,10 @@ public:
     bool canVisit(std::string* why = nullptr) override;       // buen momento para irse
     // Los objetos de la visita (friend_items.cpp). trade: quien lleva el trato con el otro
     VisitTrade* trade = nullptr;
-    enum class Lend { kNothing, kLoose, kBox };
-    Lend lendKind(uint32_t id);                       // un objeto suelto, un contenedor o un muerto
+    enum class Lend { kNothing, kLoose, kBox, kShop };
+    Lend lendKind(uint32_t id);                       // un objeto suelto, un contenedor o un muerto, o un comerciante
+    bool sells(uint32_t id);                          // comercia ahora: alguna frase suya abre la tienda
+    void openShop(uint32_t id);
     bool lendable(uint32_t form);                     // puede cambiar de partida
     bool mayLend(uint32_t id);                        // ese suelto, también por cuál es
     bool boxLocked(uint32_t id);
@@ -509,6 +511,7 @@ public:
     void tune(uint32_t ref) override;
     uint32_t merchantStock(uint32_t merchant) override;
     int itemValue(uint32_t form) override;
+    bool barterWithFriend(uint32_t merchant, uint32_t form, int price, bool buying) override;
     bool jammed(uint32_t ref) override;
     void lockPicked(uint32_t ref) override;
     void lockBroken(uint32_t ref) override;
@@ -1061,6 +1064,9 @@ private:
     uint32_t zoneOf(const RefState& s);
     bool take(uint32_t id);
     bool visitActivate(uint32_t id);
+    std::vector<uint32_t> shopLines_;                   // las INFO cuyo guion abre el comercio
+    bool shopLinesRead_ = false;
+    std::unordered_map<uint32_t, std::pair<double, bool>> sellsSeen_;  // sells(), de visita: hasta cuándo vale lo mirado
     bool tryLock(uint32_t id);
     bool loot(uint32_t id);
     void addHere(uint32_t id);
