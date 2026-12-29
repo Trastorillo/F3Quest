@@ -399,6 +399,14 @@ void QuestRuntime::setRemoteVar(uint32_t owner, uint32_t index, double value) {
     else refLocals_[owner].v[index] = value;
 }
 
+void QuestRuntime::setQuestVar(uint32_t quest, const char* name, double value) {
+    const auto q = db_.quests.find(quest);
+    const ScriptCode* sc = q != db_.quests.end() ? script(q->second.script) : nullptr;
+    if (!sc) return;
+    for (const ScriptVar& v : sc->vars)
+        if (v.name == name) setRemoteVar(quest, v.index, value);
+}
+
 double QuestRuntime::getGlobal(uint32_t glob) {
     auto it = globals_.find(glob);
     return it == globals_.end() ? 0.0 : it->second;

@@ -745,18 +745,25 @@ float radioVoice(const std::string& folder, const std::string& suffix) {
 bool radioSong(const f3::EsmFile& esm, uint32_t soun) {
     radioStop();
     f3::audio::SoundDef d;
-    if (!g || !f3::audio::readSoundDef(esm, soun, d)) return false;
+    if (!g) return false;
+    if (!f3::audio::readSoundDef(esm, soun, d)) {
+        ALOGE("audio: radio, el sonido %08X no se lee", soun);
+        return false;
+    }
     std::string file = d.file;
     if (d.isDir) {
         const std::vector<std::string> all = g->files->listArchived(file);
-        if (all.empty()) return false;
+        if (all.empty()) {
+            ALOGE("audio: radio, no hay nada en %s", file.c_str());
+            return false;
+        }
         file = all[size_t(rand()) % all.size()];
     }
     auto bytes = std::make_shared<std::vector<uint8_t>>();
     if (!g->files->readArchived(file, *bytes)) {
         FILE* f = g->files->openLoose ? g->files->openLoose(file) : nullptr;
         if (!f) {
-            ALOGI("radio: no está %s", file.c_str());
+            ALOGE("audio: radio, no está %s", file.c_str());
             return false;
         }
         uint8_t buf[65536];
@@ -765,9 +772,12 @@ bool radioSong(const f3::EsmFile& esm, uint32_t soun) {
     }
     auto song = std::make_shared<Song>();
     radioNext = song;
-    std::thread([song, bytes]() {
+    std::thread([song, bytes, file]() {
         std::string err;
-        song->state = f3::audio::decode(bytes->data(), bytes->size(), song->pcm, &err) ? 1 : 2;
+        const bool ok = f3::audio::decode(bytes->data(), bytes->size(), song->pcm, &err);
+        if (ok) ALOGI("audio: radio, canción %s, %.0f s", file.c_str(), song->pcm.seconds());
+        else ALOGE("audio: radio, %s: %s", file.c_str(), err.c_str());
+        song->state = ok ? 1 : 2;
     }).detach();
     return true;
 }

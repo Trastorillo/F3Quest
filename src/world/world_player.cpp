@@ -602,6 +602,15 @@ bool GameWorld::radioPick(uint32_t topic) {
     return onAir().info != 0;
 }
 
+// GNR cuenta en su misión las canciones de la tanda, y solo la última pone la cuenta a cero. Si la emisión empieza de nuevo con
+// una tanda a medias (la antena de Three Dog, una visita, una partida de PC), ninguna canción de las primeras cumple
+// sus condiciones: anuncia la música y vuelve a las noticias, para siempre. Al empezar, la tanda también empieza.
+void GameWorld::radioRound() {
+    const uint32_t quest = db_.infos.at(onAir().info).quest;
+    rt_.setQuestVar(quest, "SongsPlayed", 0);
+    rt_.setQuestVar(quest, "SongIntro", 0);
+}
+
 void GameWorld::radioLine() {
     const auto& air = onAir();
     const DialogInfo& in = db_.infos.at(air.info);
@@ -781,6 +790,7 @@ void GameWorld::runRadio(float dt) {
     air.next.clear();
     for (uint32_t t : next)
         if (radioPick(t)) {
+            if (t == kRadioHello) radioRound();
             radioLine();
             return;
         }

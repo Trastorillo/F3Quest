@@ -1,7 +1,8 @@
 // Viajar a la partida de un amigo (world/friend_visit), sin gafas:
 //   red visita prueba <Data>            partidas de verdad en este PC, sin avisar a la red: viajar desde el mapa, verse, ir detrás
 //                                       del amigo, volver desde la pausa, y todo lo que puede ir mal
-//   red visita radio <Data>            Galaxy News Radio, dos horas cada uno: jugando solo y de visita pone canciones entre las noticias
+//   red visita radio <Data>            Galaxy News Radio, dos horas cada uno: jugando solo, con la tanda de canciones cortada y de visita pone
+//                                       canciones entre las noticias; con Fallout - Sound.bsa, además, que todas se abren y suenan
 //   red visita objetos <Data> [viajero] coger, dejar y repartirse objetos en la partida del amigo, y volver con lo que se lleve encima;
 //                                       viajero: con el personaje del online, que es quien se lo queda
 //   red visita comercio <Data>          el invitado compra y vende a los comerciantes, con cortes y los dos a por lo mismo
@@ -12,12 +13,45 @@
 #include <random>
 #include <set>
 
+#include "audio/decode.h"
+#include "audio/mixer.h"
+#include "audio/soundscape.h"
 #include "coop_friends.h"
+#include "data/bsa.h"
+#include "script/opcodes.h"
 #include "world/collision.h"
 #include "world/combat.h"
 #include "world/facegen.h"
 
 namespace {
+
+// Que las canciones no solo se elijan: se sacan del BSA, se decodifican enteras y suenan
+void songsPlay(const EsmFile& esm, const std::string& dir, const std::set<uint32_t>& songs) {
+    f3::audio::SoundFiles files;
+    auto bsa = std::make_unique<BsaArchive>();
+    if (!bsa->open(dir + "/Fallout - Sound.bsa")) { std::puts("     (sin Fallout - Sound.bsa: no se prueba el sonido)"); return; }
+    files.addArchive(std::move(bsa));
+    size_t good = 0;
+    for (uint32_t id : songs) {
+        f3::audio::SoundDef d;
+        std::vector<uint8_t> bytes;
+        auto pcm = std::make_shared<f3::audio::Pcm>();
+        std::string err = "no está";
+        if (!f3::audio::readSoundDef(esm, id, d) || !files.readArchived(d.file, bytes) ||
+            !f3::audio::decode(bytes.data(), bytes.size(), *pcm, &err)) {
+            std::printf("     %08X %s: %s\n", id, d.file.c_str(), err.c_str());
+            continue;
+        }
+        f3::audio::Mixer mixer(48000);
+        const int voice = mixer.play(pcm, {});
+        std::vector<float> out(4800 * 2);
+        for (int i = 0; i < 100; ++i) mixer.render(out.data(), 4800);  // 10 s
+        const bool ok = voice && mixer.playing(voice) && mixer.takePeak() > 0.01f && pcm->seconds() > 30;
+        good += ok;
+        if (!ok) std::printf("     %s: %.0f s, no suena\n", d.file.c_str(), pcm->seconds());
+    }
+    CHECK(good == songs.size(), std::to_string(good) + " de " + std::to_string(songs.size()) + " canciones se abren y suenan");
+}
 
 // Las canciones las elige la emisora con guiones que cuentan las que lleva: de visita también tienen que correr
 int radio(const std::string& dir) {
@@ -57,6 +91,30 @@ int radio(const std::string& dir) {
     std::puts("Jugando solo");
     const Heard alone = listen(c);
     CHECK(alone.songs > 100 && alone.which.size() >= 15 && alone.longest < 60, "pone música");
+    songsPlay(esm, dir, alone.which);
+
+    // Con dos canciones puestas de la tanda de tres, que la emisión empiece otra vez
+    const uint32_t gnrQuest = t.form("RadioGalaxyNewsQuest");
+    constexpr uint32_t kSongsPlayed = 9;
+    auto call = [&](const char* fn, uint32_t target) {
+        ScriptCall k;
+        k.op = opcodeByName(fn), k.target = target, k.explicitTarget = target != 0;
+        c.as([&] { c.w->quests().call(k); });
+    };
+    auto twoSongs = [&] {
+        for (int i = 0; i < 20000 && c.w->quests().getRemoteVar(gnrQuest, kSongsPlayed) != 2; ++i) c.as([&] { c.w->tick(0.2f); });
+        return c.w->quests().getRemoteVar(gnrQuest, kSongsPlayed) == 2;
+    };
+    std::puts("Jugando solo, y un DLC hace mirar las emisoras a mitad de la tanda");
+    CHECK(twoSongs(), "van dos canciones");
+    call("ForceRadioStationUpdate", 0);
+    const Heard updated = listen(c);
+    CHECK(updated.songs > 100 && updated.which.size() >= 15 && updated.longest < 60, "sigue poniendo música");
+    std::puts("Jugando solo, y la antena de Three Dog empieza la emisión de nuevo a mitad de la tanda");
+    CHECK(twoSongs(), "van dos canciones");
+    call("StartRadioConversation", c.w->station());
+    const Heard again = listen(c);
+    CHECK(again.songs > 100 && again.which.size() >= 15 && again.longest < 60, "sigue poniendo música");
     CHECK(t.offer() && t.travel() && t.until(10, [&] { return t.away(); }), "Bob viaja a la partida de Alice: " + b.last());
     std::puts("El anfitrión, con visita");
     const Heard host = listen(a);

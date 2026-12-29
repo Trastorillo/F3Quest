@@ -87,6 +87,7 @@ public:
     double call(const ScriptCall& c) override;
     double getRemoteVar(uint32_t owner, uint32_t index) override;
     void setRemoteVar(uint32_t owner, uint32_t index, double value) override;
+    void setQuestVar(uint32_t quest, const char* name, double value);  // por su nombre; si no la tiene, nada
     double getGlobal(uint32_t glob) override;
     void setGlobal(uint32_t glob, double value) override;
     bool blockMatches(uint16_t blockType, const std::vector<ScriptArg>& params, uint16_t wanted) override;

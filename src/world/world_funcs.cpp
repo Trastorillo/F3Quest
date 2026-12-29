@@ -316,7 +316,9 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         // ---- radio
         {"SetBroadcastState", DO(k.w.x_.broadcast[k.t] = k.on(0))},
         {"StartRadioConversation", DO(k.w.radioTopic(k.t, k.form(0)))},
-        {"ForceRadioStationUpdate", DO(k.w.radioTopic(k.w.x_.station, 0))},
+        // Solo hace que el Pip-Boy mire otra vez qué emisoras llegan, y aquí se mira siempre. No empieza de nuevo la que suena:
+        // Operation: Anchorage y The Pitt lo llaman al poco de salir del refugio, y dejaba a GNR con la tanda de canciones a medias
+        {"ForceRadioStationUpdate", NOOP},
         {"PipBoyRadioOff", DO(k.w.tune(0))},
         // Encender (enable, on, 1), apagar (disable, off, 0) o cambiar de emisora (tune: solo si ya está encendida)
         {"PipboyRadio", [](const Call& k) -> double {

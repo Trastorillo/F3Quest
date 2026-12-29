@@ -27,8 +27,9 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 ## Estado de la versión 2.6.1
 
 - Menos tirones en el exterior a 72 Hz jugando con batería: las gafas suben la velocidad de la gráfica cuando va justa. En los sitios más cargados, en modo Quality, puede seguir bajando de 36 fotogramas.
+- Galaxy News Radio ya no se queda dando solo noticias: vuelven a sonar las canciones.
 
-**English:** Less stutter outdoors at 72 Hz on battery: the headset raises the GPU speed when it is struggling. The heaviest places can still drop below 36 frames in Quality mode.
+**English:** Less stutter outdoors at 72 Hz on battery: the headset raises the GPU speed when it is struggling. The heaviest places can still drop below 36 frames in Quality mode. Galaxy News Radio no longer gets stuck on news: the songs play again.
 
 ## Estado de la versión 2.6.0
 

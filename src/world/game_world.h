@@ -949,6 +949,7 @@ private:
     void readStations();
     float signalOf(const Emitter& e);
     void radioTopic(uint32_t ref, uint32_t topic);
+    void radioRound();
     bool radioPick(uint32_t topic);
     void radioLine();
     void runRadio(float dt);
