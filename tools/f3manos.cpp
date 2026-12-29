@@ -420,7 +420,7 @@ void grabs(const EsmFile& esm, const GameData& gd) {
         t = std::clamp(t / std::max(l, 1e-3f), 0.0f, 1.0f);
         for (int k = 0; k < 3; ++k) d += (f[k] - t * body.muzzle[k]) * (f[k] - t * body.muzzle[k]), far += f[k] * f[k];
         d = std::sqrt(d), far = std::sqrt(far);
-        const bool fits = body.hasForeGrip && far > 9;
+        const bool fits = body.hasForeGrip && far > 9 && weaponGap(body, NifXform(), f) < 4;  // la palma, en el arma
         bad2 += !fits;
         std::printf("    %-30s tipo %u: izquierda del juego (%.1f %.1f %.1f), a %.1f de la derecha y %.1f del cañón%s, a %.1f del modelo; boca (%.1f %.1f %.1f)%s\n",
                     w.edid.c_str(), w.anim, f[0], f[1], f[2], far, d, d > 10 ? " (ANTES NO SE PODIA)" : "", weaponGap(body, NifXform(), f), body.muzzle[0], body.muzzle[1],

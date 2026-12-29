@@ -991,7 +991,14 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
         poseSkeleton(skel, pose, aw);
         float palm[3];
         aw[size_t(b.hand[0])].apply(b.palm[0], palm);
-        aw[size_t(bone)].inverse().apply(palm, b.foreGrip);
+        // Si apuntar no mueve el nodo del arma (las pesadas), está donde la dejó sacarla (como en CombatWorld::weaponPlace)
+        NifXform at = aw[size_t(bone)];
+        KfAnim equip;
+        WeaponHold hold;
+        if (std::none_of(aimKf.tracks.begin(), aimKf.tracks.end(), [](const KfTrack& k) { return k.node == "weapon"; }) &&
+            data.read(weaponEquipPath(weaponAnimPrefix(int(ws.anim))), bytes) && loadKf(bytes.data(), bytes.size(), equip) && readWeaponHold(equip, hold))
+            if (const int n = skel.findNode(hold.bone); n >= 0) at = aw[size_t(n)] * hold.local;
+        at.inverse().apply(palm, b.foreGrip);
         b.hasForeGrip = true;
     }
     for (int k = 0; k < 3; ++k) b.foreBox[0][k] = 1e9f, b.foreBox[1][k] = -1e9f;
