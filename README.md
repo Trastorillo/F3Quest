@@ -30,7 +30,7 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 - El Fat Man y las armas pesadas se sujetan con las dos manos, y las nudilleras se ven puestas.
 - Los cadáveres colocados del juego aparecen tendidos en su postura, y la servoarmadura pide entrenamiento.
 - El Pip-Boy marca con (+) o (-) las armas y la ropa mejores o peores que lo que llevas.
-- Peleando, los personajes rodean paredes y muebles y no se hunden en el suelo. Una puerta a medio abrir no hace caso a otra pulsación.
+- Con la opción **Settings > Gameplay > Solid NPCs in Combat** (apagada de fábrica, porque gasta más procesador), los personajes que pelean rodean paredes y muebles y casi no se hunden en el suelo. Una puerta a medio abrir no hace caso a otra pulsación.
 - En cooperativo, el invitado puede comprar y vender a los comerciantes. Necesita la 2.5 en las dos gafas.
 - Trastorillo da pistas de las figuras de origami que faltan, y el panda rojo está también en el aula al volver al Refugio 101.
 - Los cambios de la 2.5.0 se han probado en PC; falta comprobarlos jugando en las gafas.
