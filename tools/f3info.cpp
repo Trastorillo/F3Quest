@@ -294,6 +294,21 @@ int main(int argc, char** argv) {
         check(GameOptions().bulletCamera == 0, "cámara de la bala: apagada de fábrica");
         check(vatsOf("iDifficulty=3.000\n") == 1, "ajustes guardados sin el modo de V.A.T.S.: Classic");
         check(vatsOf("vatsModo=0.000\n") == 0 && vatsOf("vatsModo=1.000\n") == 1, "ajustes guardados con el modo de V.A.T.S.: el suyo");
+        {
+            // Solid NPCs in Combat: apagado de fábrica y en los ajustes de antes; se cambia en el menú, se guarda y se lee
+            GameOptions x, y;
+            const std::string f = file + ".choque";
+            if (FILE* h = std::fopen(f.c_str(), "w")) std::fputs("iDifficulty=3.000\n", h), std::fclose(h);
+            check(!x.solidNpcs && x.load(f) && x.difficulty == 3 && !x.solidNpcs, "Solid NPCs in Combat: apagado de fábrica y con ajustes de antes");
+            const auto page = OptionsPage::kGameplay;
+            int row = -1;
+            for (int i = 0; i < int(optionRows(x, page).size()); ++i) if (optionRows(x, page)[size_t(i)].label == "Solid NPCs in Combat") row = i;
+            check(row >= 0 && optionRows(x, page)[size_t(row)].value == "Off" && changeOption(x, page, row, 1) && x.solidNpcs &&
+                  optionRows(x, page)[size_t(row)].value == "On" && x.save(f) && y.load(f) && y.solidNpcs, "Solid NPCs in Combat: se enciende en el menú, se guarda y se lee");
+            check(changeOption(x, page, row, -1) && !x.solidNpcs && x.save(f) && y.load(f) && !y.solidNpcs, "Solid NPCs in Combat: se apaga");
+            resetOptions(x = [] { GameOptions g; g.solidNpcs = true; return g; }(), page);
+            check(!x.solidNpcs, "Solid NPCs in Combat: restablecer lo apaga");
+        }
         for (int i = 0; i < 30; ++i) changeOption(o, OptionsPage::kAudio, 1, -1);
         check(o.volume[GameOptions::kMusic] == 0 && !changeOption(o, OptionsPage::kAudio, 1, -1), "la barra se para en 0");
         // Un tono por cada clase de sonido: solo se calla la suya

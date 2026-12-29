@@ -2095,6 +2095,61 @@ void CombatWorld::faceTowards(Combatant& a, const float p[3], float dt) {
     a.yaw += std::clamp(d, -step, step);
 }
 
+bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float dt) {
+    if (preciseMoves) return movePrecise(a, dx, dy, speed, dt);
+    if (a.immobile) return false;
+    float l = std::sqrt(dx * dx + dy * dy);
+    if (l < 1e-4f || speed <= 0 || dt <= 0) return false;
+    dx /= l;
+    dy /= l;
+    float step = speed * dt;
+    // Prueba la dirección y, si hay pared delante, a los lados
+    static const float tries[] = {0, 0.6f, -0.6f, 1.2f, -1.2f};
+    for (float tr : tries) {
+        float c = std::cos(tr), s = std::sin(tr);
+        float mx = dx * c - dy * s, my = dx * s + dy * c;
+        if (!areas_.empty()) {
+            float o[3] = {a.pos[0], a.pos[1], a.pos[2] + std::clamp(a.height * 0.5f, 6.0f, 40.0f)};
+            float d[3] = {mx, my, 0};
+            CollisionWorld::RayHit h;
+            const CellScene* in = nullptr;
+            if (rayObjects(o, d, a.radius + step + 4, h, &in)) {
+                // Lleva un rato parado contra algo que el camino atraviesa: pasa, como cuando anda por su cuenta. Las puertas, no
+                const uint32_t what = in && h.placement >= 0 && query ? query->refBase(in->placements[size_t(h.placement)].refId) : 0;
+                const Record* base = what ? esm_.byFormId(what) : nullptr;
+                if (a.pushOn <= 0 || tr != 0 || !base || base->type == fourcc("DOOR")) continue;
+            }
+        }
+        float nx = a.pos[0] + mx * step, ny = a.pos[1] + my * step, nz = a.pos[2];
+        if (!areas_.empty()) {
+            float g = 0;
+            bool any = groundAt(nx, ny, a.pos[2] + CollisionWorld::kStepHeight, a.pos[2] - 150, g);
+            if (!waterStep(a, nx, ny, dt, g, any) || !any) continue;
+            nz = g;
+        }
+        // No meterse en otros (ni en el jugador)
+        bool blocked = false;
+        for (const Combatant& o : actors_) {
+            if (&o == &a || o.off || o.state == Combatant::kDead) continue;
+            float ex = nx - o.pos[0], ey = ny - o.pos[1], minD = a.radius + o.radius;
+            if (ex * ex + ey * ey < minD * minD && ex * mx + ey * my < 0) { blocked = true; break; }
+        }
+        if (!blocked && haveInput_) {
+            float ex = nx - input_.feet[0], ey = ny - input_.feet[1], minD = a.radius + CollisionWorld::kRadius;
+            if (ex * ex + ey * ey < minD * minD && ex * mx + ey * my < 0) blocked = true;
+        }
+        if (blocked) continue;
+        a.pos[0] = nx;
+        a.pos[1] = ny;
+        a.pos[2] = nz;
+        a.moveSpeed = speed;
+        a.moveDir[0] = mx;
+        a.moveDir[1] = my;
+        return true;
+    }
+    return false;
+}
+
 // Las alturas del cuerpo que chocan: por encima de lo que se sube de un paso, y sin la cabeza (un dintel o una lámpara no
 // paran a nadie). Los más altos que una persona se agachan: si no, un supermutante no pasaba por muchas puertas
 void CombatWorld::bodySpan(const Combatant& a, float& lo, float& hi) {
@@ -2150,7 +2205,8 @@ bool CombatWorld::stepGround(const Combatant& a, float x, float y, float& z) con
     return any;
 }
 
-bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float dt) {
+// Con el ajuste Solid NPCs in Combat encendido: cuenta con lo que abulta el cuerpo y no atraviesa nada
+bool CombatWorld::movePrecise(Combatant& a, float dx, float dy, float speed, float dt) {
     if (a.immobile) return false;
     float l = std::sqrt(dx * dx + dy * dy);
     if (l < 1e-4f || speed <= 0 || dt <= 0) return false;
@@ -2158,7 +2214,7 @@ bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float
     if (const int n = int(std::ceil(speed * dt / 9.0f)); n > 1 && !areas_.empty()) {
         const float from[2] = {a.pos[0], a.pos[1]};
         int done = 0;
-        while (done < n && moveActor(a, dx, dy, speed, dt / float(n))) ++done;
+        while (done < n && movePrecise(a, dx, dy, speed, dt / float(n))) ++done;
         if (!done) return false;
         const float mx = a.pos[0] - from[0], my = a.pos[1] - from[1], m = std::sqrt(mx * mx + my * my);
         a.moveSpeed = m / dt;
