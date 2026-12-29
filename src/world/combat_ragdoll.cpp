@@ -114,8 +114,8 @@ bool CombatWorld::startRagdoll(Combatant& c, const float* velocity) {
     for (Combatant& o : actors_) {
         if (!o.ragdoll || o.ragdoll->frozen()) continue;
         ++active;
-        // Se puede parar ya al que casi ha terminado; a uno en el aire, no: se quedaría colgado
-        if (!o.ragdoll->grabbed() && o.ragdoll->age() > 1.0f && o.ragdoll->maxSpeed() < 40 &&
+        // Se puede parar ya al que casi ha terminado; a uno en el aire o de pie, no: se quedaría así
+        if (!o.ragdoll->grabbed() && o.ragdoll->age() > 1.0f && o.ragdoll->maxSpeed() < 40 && !o.ragdoll->upright() &&
             (!oldest || o.ragdoll->age() > oldest->ragdoll->age()))
             oldest = &o;
     }
@@ -220,6 +220,13 @@ void CombatWorld::updateRagdolls(float dt) {
         c.ragdoll->step(dt, gather);
         followBody(c);
         if (!c.ragdoll->frozen()) continue;
+        if (c.ragdoll->upright() && c.ragdoll->tall() > 40) {  // encajado de pie entre cosas y ni a empujones: cae con la animación
+            c.ragdoll.reset();
+            fallen_.erase(c.ref);
+            c.anim.sloped = c.anim.deathFixed = false;
+            dropAnimated(c);
+            continue;
+        }
         lying_[c.ref] = uint8_t((c.ragdoll->faceUp() ? 1 : 0) | (c.ragdoll->leftUp() ? 2 : 0));
         const Ragdoll::Cost& k = c.ragdoll->cost();
         char line[200];

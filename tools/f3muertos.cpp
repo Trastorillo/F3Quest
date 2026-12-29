@@ -77,7 +77,8 @@ void placedBodies(const EsmFile& esm, const GameData& gd) {
 }
 }  // namespace
 
-// Los muertos de una escena, como los deja el combate, para las capturas (render, extrender). F3_MATAR=texto mata antes a más
+// Los muertos de una escena, como los deja el combate, para las capturas (render, extrender). F3_MATAR=texto mata antes a más,
+// y F3_A_MEDIAS=1 deja la celda y vuelve cuando apenas han empezado a caer
 void layPlacedDead(const EsmFile& esm, const GameData& gd, CellScene& sc) {
     if (std::getenv("F3_SIN_MUERTOS")) return;  // como hasta la 2.4.1: de pie
     CombatWorld w(esm, gd);
@@ -90,12 +91,19 @@ void layPlacedDead(const EsmFile& esm, const GameData& gd, CellScene& sc) {
         for (float& v : far.feet) v = 1e5f;
         std::memcpy(far.eye, far.feet, sizeof(far.eye));
         w.playerInput(far);
+        const bool half = std::getenv("F3_A_MEDIAS") != nullptr;
+        if (half) std::memset(far.feet, 0, sizeof far.feet), w.ragdollLimits.maxActive = 20, w.ragdollLimits.maxDistance = 1e9f;
         std::vector<uint32_t> refs;
         for (const Combatant& c : w.combatants())
             if (c.state != Combatant::kDead && c.edid.find(kill) != std::string::npos) refs.push_back(c.ref);
         for (uint32_t ref : refs) {
             w.kill(ref, 0);
-            for (int i = 0; i < 72 * 5; ++i) w.tick(1.0f / 72);
+            for (int i = 0; i < 72 * 5 && !half; ++i) w.tick(1.0f / 72);
+        }
+        if (half) {
+            for (int i = 0; i < 18; ++i) w.tick(1.0f / 72);
+            w.setScene(nullptr, nullptr), w.setScene(&sc, &cw), w.playerInput(far);
+            for (int i = 0; i < 72 * 13; ++i) w.tick(1.0f / 72);
         }
     }
     for (const Combatant& c : w.combatants()) {

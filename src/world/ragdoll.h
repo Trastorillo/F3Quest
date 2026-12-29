@@ -48,6 +48,7 @@ public:
     // Centro de la cadera y lo más bajo del cuerpo (mundo)
     void rootPos(float out[3]) const;
     float lowest() const;
+    bool upright() const;   // sigue en pie
     // Boca arriba / con el costado izquierdo arriba (para los guiones)
     bool faceUp() const;
     bool leftUp() const;
@@ -55,13 +56,15 @@ public:
     // Partida guardada: 7 números (sitio y giro, respecto a origin) por cada hueso del esqueleto que trae cuerpo,
     // también los que aquí van pegados a otro: así manos y pies vuelven a quedar como estaban
     void save(const NifModel& skel, const float origin[3], std::vector<float>& out) const;
-    // Congelada en esa postura. world: una postura cualquiera, para los huesos sin cuerpo (dedos, cara)
+    // Congelada en esa postura; si se guardó a medio caer (un número más: lo alta que era de pie), sigue cayendo.
+    // world: una postura cualquiera, para los huesos sin cuerpo (dedos, cara)
     static std::shared_ptr<Ragdoll> restore(const NifModel& skel, std::vector<NifXform> world, const float m[16],
                                             const float origin[3], const std::vector<float>& in);
 
     // --- Medidas y pruebas
     struct Capsule { float a[3], b[3], r; int body; };
     void capsules(std::vector<Capsule>& out) const;      // mundo
+    float tall() const { return tall_; }
     float mass() const { return totalMass_; }
     size_t bodyCount() const { return bodies_.size(); }
     size_t jointCount() const { return joints_.size(); }
@@ -123,7 +126,7 @@ private:
     void keepOut();
     void solveContacts(float h);
     void calmContacts();
-    bool upright() const;
+    bool kneels() const;
     void nudge();
     void bounds(V& lo, V& hi, float margin) const;
 
@@ -143,7 +146,9 @@ private:
     float age_ = 0, still_ = 0;
     float tall_ = 0;                  // altura de la cadera al empezar (de pie)
     float nextNudge_ = 0, grip_ = 1;  // cuándo toca el siguiente; rozamiento (menos si se resiste a caer)
-    int nudges_ = 0;                  // empujoncitos dados a uno que se queda de pie
+    int nudges_ = 0;                  // empujoncitos dados a uno que se queda de pie o de rodillas
+    bool seated_ = false;             // la cadera se apoya en algo
+    V up_;                            // hacia arriba al empezar, en el cuerpo del tronco
     int grabBody_ = -1;
     V grabAt_, grabTo_;
     Cost cost_;

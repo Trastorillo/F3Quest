@@ -1261,6 +1261,26 @@ void CombatWorld::applyDamage(Combatant& v, float dmg, int part, uint32_t attack
     }
 }
 
+// La caída sin física: la animación de muerte o, si no la trae, al suelo de golpe
+void CombatWorld::dropAnimated(Combatant& v) {
+    if (v.anims && !v.anims->deaths.empty()) {
+        playClip(v, kClipDeath, false, 1, 0.1f);
+    } else if (v.anims && v.anims->getUp) {
+        // Sin animación de muerte pero con la de levantarse (la cucaracha): esa, al revés, y se queda tendida
+        v.anim.play(v.anims->getUp, kClipDeath, false, 2.2f, 0.1f);
+        v.anim.reverse = true;
+        v.anim.deathFixed = false;
+        v.driven = true;
+        if (onClip) onClip(v, kClipDeath, anims_.nameOf(v.anims->getUp.get()) + " (al revés)");
+    } else {
+        // Sin animación de muerte ni sitio para otra caída con física: al suelo desde su postura de reposo, como al volver a la celda
+        v.anim = CombatAnimState{};
+        v.anim.flip = 0;
+        v.anim.flipHeight = v.modelHeight;
+        v.driven = true;
+    }
+}
+
 void CombatWorld::die(Combatant& v, uint32_t killer) {
     vatsKill_ |= vatsMode_ == 2 && killer == kHookPlayerRef && !stranger_.ref;
     // Cómo queda tendido: el golpe de frente lo tira de espaldas (boca arriba); de lado, sobre el otro costado
@@ -1304,21 +1324,8 @@ void CombatWorld::die(Combatant& v, uint32_t killer) {
             const float at[3] = {v.pos[0], v.pos[1], v.pos[2] + v.height * 0.7f};
             bodyHit(v, at, d, v.lastDamage);
         }
-    } else if (v.anims && !v.anims->deaths.empty()) {
-        playClip(v, kClipDeath, false, 1, 0.1f);
-    } else if (v.anims && v.anims->getUp) {
-        // Sin animación de muerte pero con la de levantarse (la cucaracha): esa, al revés, y se queda tendida
-        v.anim.play(v.anims->getUp, kClipDeath, false, 2.2f, 0.1f);
-        v.anim.reverse = true;
-        v.anim.deathFixed = false;
-        v.driven = true;
-        if (onClip) onClip(v, kClipDeath, anims_.nameOf(v.anims->getUp.get()) + " (al revés)");
     } else {
-        // Sin animación de muerte ni sitio para otra caída con física: al suelo desde su postura de reposo, como al volver a la celda
-        v.anim = CombatAnimState{};
-        v.anim.flip = 0;
-        v.anim.flipHeight = v.modelHeight;
-        v.driven = true;
+        dropAnimated(v);
     }
     if (v.cw) v.cw->setActorSolid(v.placement, false);
     say("  " + v.edid + " muere");

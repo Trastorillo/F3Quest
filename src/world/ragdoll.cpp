@@ -16,6 +16,7 @@ constexpr float kDepenetrate = 150.0f;   // a lo que sale de donde se haya metid
 constexpr float kFriction = 0.8f;
 constexpr float kStillMove = 1.0f, kStillTurn = 0.05f, kStillTime = 0.3f;  // en ese rato, menos que esto: parado
 constexpr float kSunken = 100.0f;       // hundido en el terreno hasta esto, vuelve arriba; más, es que está en algo bajo tierra
+constexpr int kNudges = 8;               // empujones a uno que no cae
 constexpr float kTired = 5.0f, kGiveUp = 12.0f;  // segundos: a partir de aquí se congela aunque tiemble / pase lo que pase
 
 std::string lowered(std::string s) {
@@ -289,6 +290,7 @@ std::shared_ptr<Ragdoll> Ragdoll::create(const NifModel& skel, const std::vector
         if (lowered(skel.nodes[i].name).find("spine") != std::string::npos) { rd->chest_ = rd->nodeBody_[i]; break; }
     const Q cq = rd->bodies_[size_t(rd->chest_)].q;
     rd->front_ = unrot(cq, norm({place.r[1], place.r[4], place.r[7]}));
+    rd->up_ = unrot(cq, {0, 0, 1});
     rd->left_ = unrot(cq, norm({-place.r[0], -place.r[3], -place.r[6]}));
     // Al empezar, los puntos de choque "vienen" de la cadera: un brazo metido en la pared sale por su lado
     for (Sphere& s : rd->spheres_) s.prev = rd->bodies_[0].x;
@@ -536,6 +538,7 @@ void Ragdoll::solveContacts(float h) {
         const float d = dot(sub(add(b.x, r), k.q), k.n) - s.r;
         if (d >= 0) continue;
         touching_ = k.pressed = true;
+        seated_ = seated_ || (s.body == 0 && k.n.z > 0.5f);
         r = sub(r, mul(k.n, s.r));  // el punto de la superficie que toca
         const float depth = std::min(-d, kDepenetrate * h + std::max(0.0f, -dot(sub(b.x, b.px), k.n)) + 0.02f);
         const float ln = depth / invMassAt(b, r, k.n);
@@ -563,7 +566,7 @@ void Ragdoll::step(float dt, const GatherFn& gather) {
     const float h = dt / float(n);
     // Ya en el suelo y casi parado: se va frenando para que acabe de asentarse en vez de temblar
     const float calm = touching_ && age_ > 0.8f && !upright() && grabBody_ < 0 && maxSpeed() < 70 ? 5.0f + 8.0f * std::max(0.0f, age_ - 2.0f) : 0.0f;
-    touching_ = false;
+    touching_ = seated_ = false;
     for (int i = 0; i < n; ++i) {
         for (Body& b : bodies_) {
             b.px = b.x, b.pq = b.q;
@@ -628,10 +631,10 @@ void Ragdoll::step(float dt, const GatherFn& gather) {
         c.stuck = apart ? c.stuck + dt : 0;
         if (c.stuck > 0.12f) c.ghost = 0.25f;
     }
-    const bool stands = grabBody_ < 0 && age_ > 0.9f && fast < 90 && upright();
+    const bool stands = grabBody_ < 0 && age_ > 0.9f && fast < 90 && nudges_ < kNudges && (upright() || kneels());
     grip_ = stands ? 0.12f : 1.0f;  // los pies le resbalan
-    if (stands && age_ > nextNudge_ && nudges_ < 6) nudge();
-    if (grabBody_ < 0 && ((stopped && !stands) || (age_ > kTired && touching_ && fast < 25) || age_ > kGiveUp)) freeze();
+    if (stands && age_ > nextNudge_) nudge();
+    if (grabBody_ < 0 && ((stopped && !stands) || (age_ > kTired && touching_ && fast < 25 && !stands) || age_ > kGiveUp)) freeze();
     const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
     cost_.total += us;
     cost_.worst = std::max(cost_.worst, us);
@@ -640,6 +643,11 @@ void Ragdoll::step(float dt, const GatherFn& gather) {
 
 // ¿Sigue en pie? (un perro sobre sus patas, una persona apoyada en las rodillas con el tronco recto)
 bool Ragdoll::upright() const { return tall_ > 12 && bodies_[0].x.z + origin_[2] - lowest() > tall_ * 0.62f; }
+
+// De rodillas o encajado, con el tronco derecho y la cadera en el aire. En una silla o contra un bulto, sentado, se puede quedar
+bool Ragdoll::kneels() const {
+    return tall_ > 40 && !seated_ && rot(bodies_[size_t(chest_)].q, up_).z > 0.7f && bodies_[0].x.z + origin_[2] - lowest() > tall_ * 0.3f;
+}
 
 // Un muerto no se tiene en pie: un empujón de lado, cada vez más fuerte
 void Ragdoll::nudge() {
@@ -776,11 +784,14 @@ void Ragdoll::save(const NifModel& skel, const float origin[3], std::vector<floa
         quatOf(x.r, q);
         out.insert(out.end(), {x.t[0], x.t[1], x.t[2], q[0], q[1], q[2], q[3]});
     }
+    if (!frozen_) out.push_back(tall_);  // a medio caer
 }
 
 std::shared_ptr<Ragdoll> Ragdoll::restore(const NifModel& skel, std::vector<NifXform> world, const float m[16],
                                           const float origin[3], const std::vector<float>& in) {
-    if (!skel.ragdoll || in.size() != skel.ragdoll->bodies.size() * 7 || world.size() != skel.nodes.size()) return nullptr;
+    const size_t full = skel.ragdoll ? skel.ragdoll->bodies.size() * 7 : 0;
+    const bool falling = in.size() == full + 1;
+    if (!skel.ragdoll || (in.size() != full && !falling) || world.size() != skel.nodes.size()) return nullptr;
     for (float v : in)
         if (!std::isfinite(v)) return nullptr;
     float s;
@@ -807,7 +818,8 @@ std::shared_ptr<Ragdoll> Ragdoll::restore(const NifModel& skel, std::vector<NifX
         world[i] = inv * x;
     }
     auto rd = create(skel, world, m);
-    if (rd) rd->freeze();
+    if (rd && falling) rd->tall_ = in.back();
+    else if (rd) rd->freeze();
     return rd;
 }
 
