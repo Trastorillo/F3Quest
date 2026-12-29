@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <utility>
 
 #include "data/bsa.h"
@@ -37,6 +38,8 @@ constexpr uint32_t kSlotHat = 0x400, kSlotMask = 0x4000;
 
 // Plantilla (ACBS, bytes 22-23)
 constexpr uint16_t kTplTraits = 0x1, kTplModel = 0x40, kTplInventory = 0x100;
+
+constexpr int kSkinShader = 14;  // BSShaderPPLightingProperty: piel
 
 const char* kIdleAnim = "meshes\\characters\\_male\\locomotion\\mtidle.kf";
 
@@ -390,7 +393,17 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
     std::vector<Piece> pieces;
     for (const auto& [m, slots] : armor)
         pieces.push_back({m, "", false, (slots & kSlotPipBoy) ? kForearm : (slots & kHeadSlots) ? kHeadSkin : kRoot});
-    if (!headOnly) {
+    // La piel de cada uno, con su tono: cuerpo, manos y cabeza. La lleva también la que enseña la ropa, que trae sus propias formas de
+    // piel dentro del NIF (los brazos y el escote de Three Dog) con la textura de una persona blanca. Se hace solo si hace falta
+    enum Skin { kBody, kLeft, kRight, kFace, kSkins };
+    std::function<std::string(Skin)> makeSkin;
+    std::string madeSkin[kSkins];
+    bool triedSkin[kSkins] = {};
+    auto skinOf = [&](Skin s) -> const std::string& {
+        if (!triedSkin[s]) triedSkin[s] = true, madeSkin[s] = makeSkin(s);
+        return madeSkin[s];
+    };
+    {
         // Piel del cuerpo y de las manos con el mismo tono que la cara: su .egt (el del torso va en el INDX 3 del
         // cuerpo de la raza; los de las manos se llaman igual cambiando "upperbody[human]" por "lefthand" /
         // "righthand") con las coordenadas de textura de la cara, horneado como la cara
@@ -413,22 +426,24 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
         };
         std::string dir = bodyEgt.substr(0, bodyEgt.find_last_of('\\') + 1);
         auto handEgt = [&](const char* side) { return suffix.empty() ? std::string() : dir + side + suffix; };
-        if (!(taken & kSlotUpper) && !body[0].model.empty()) pieces.push_back({body[0].model, skin(body[0].texture, bodyEgt), false, kRoot});
-        if (!(taken & kSlotLeftHand) && !body[1].model.empty()) pieces.push_back({body[1].model, skin(body[1].texture, handEgt("lefthand")), false, kRoot});
-        if (!(taken & kSlotRightHand) && !body[2].model.empty()) pieces.push_back({body[2].model, skin(body[2].texture, handEgt("righthand")), false, kRoot});
+        const std::string egts[3] = {bodyEgt, handEgt("lefthand"), handEgt("righthand")};
+        makeSkin = [this, &info, &npc, &head, &body, skin, egts](Skin s) {
+            if (s != kFace) return skin(body[s].texture, egts[s]);
+            // La cara: la de la raza con el mapa de detalle de FaceGen, horneada
+            const std::string& tex = head[0].texture;
+            if (!faceGen_ || !info.hasFace || tex.empty()) return tex;
+            std::string baked = bakeFaceTexture(data_, tex, head[0].model, info.face, info.faceChanged ? 0 : npc.formId, info.race, info.female, bakedSkinSize,
+                                                &faceSource_, !info.raceChanged);
+            return baked.empty() ? tex : baked;
+        };
+        const uint32_t slots[3] = {kSlotUpper, kSlotLeftHand, kSlotRightHand};
+        for (int b = 0; b < 3 && !headOnly; ++b)
+            if (!(taken & slots[b]) && !body[b].model.empty()) pieces.push_back({body[b].model, skinOf(Skin(b)), false, kRoot});
     }
     // Solo la ranura de la cabeza la sustituye. La de máscara no: la llevan todas las gafas (Jonas) y los cascos con la
     // cara al aire (guardias del Refugio), y quitarla los dejaba sin cara; los cascos cerrados traen las dos.
     if (!(taken & kSlotHead) && !head[0].model.empty()) {
-        // Textura de la cara: la de la raza con el mapa de detalle de FaceGen, horneada
-        std::string headTex = head[0].texture;
-        if (faceGen_ && info.hasFace && !headTex.empty()) {
-            std::string baked = bakeFaceTexture(data_, headTex, head[0].model, info.face,
-                                                info.faceChanged ? 0 : npc.formId, info.race, info.female, bakedSkinSize,
-                                                &faceSource_, !info.raceChanged);
-            if (!baked.empty()) headTex = baked;
-        }
-        pieces.push_back({head[0].model, headTex, false, kHeadSkin});
+        pieces.push_back({head[0].model, skinOf(kFace), false, kHeadSkin});
         // Boca, dientes de abajo y de arriba y lengua: van en el espacio del hueso de la cabeza, como los ojos
         for (int e : {2, 3, 4, 5})
             if (!head[e].model.empty()) pieces.push_back({head[e].model, head[e].texture, false, kHeadBone});
@@ -570,8 +585,17 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
             NifShape& sh = m.shapes[si];
             // Tapas de desmembramiento: solo se ven al cortar un miembro
             if (lower(sh.diffuse).find("\\gore\\") != std::string::npos) continue;
-            if (!p.texture.empty()) {
-                std::string t = p.texture;
+            std::string t = p.texture;
+            if (t.empty() && !p.hair && sh.shaderType == kSkinShader) {  // piel que enseña la ropa
+                const std::string was = lower(sh.diffuse), part = lower(sh.name);
+                const Skin s = was.find("head") != std::string::npos   ? kFace
+                               : was.find("hand") == std::string::npos ? kBody
+                               : part.find("right") != std::string::npos ? kRight
+                                                                         : kLeft;
+                t = skinOf(s);
+                if (!t.empty()) key += "|piel" + std::to_string(out.shapes.size()) + "#" + lower(t);
+            }
+            if (!t.empty()) {
                 if (lower(t).rfind("textures\\", 0) != 0) t = "textures\\" + t;
                 sh.diffuse = t;
                 if (const size_t n = sh.relief.rfind("_n.dds"); closeHands && n != std::string::npos && sh.relief.find("\\hand") != std::string::npos)
