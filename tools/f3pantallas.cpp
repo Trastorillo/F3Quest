@@ -342,6 +342,61 @@ int pantallasCommand(int argc, char** argv) {
     }
     go(I::Right);
     shot("ropa");
+    {
+        // Los signos de la ficha: cada objeto de la lista frente a lo que se quitaría al ponérselo, con los números que se leen
+        const uint32_t extra[] = {F("WeapMinigun"), F("WeapKnife"), F("ArmorLeather")};
+        for (uint32_t f : extra) cs.addItem(P, f, 1, true);
+        cs.setItemCondition(P, extra[2], 0.5f);
+        struct Seen { uint32_t form; bool worn; int value; std::string sign; };
+        auto walk = [&](ItemKind kind) {
+            std::vector<Seen> all;
+            go(I::Up, 80);
+            for (int i = 0; i < 80; ++i, go(I::Down)) {
+                const PipState s = m.pipState();
+                if (s.selected != i) break;
+                const std::string& t = kind == ItemKind::Weapon ? s.item.damage : s.item.dr;
+                Seen e{0, false, std::atoi(t.c_str()), t.find(' ') == std::string::npos ? "" : t.substr(t.find(' ') + 1)};
+                for (const InvEntry& x : cs.playerInventory().items())
+                    if (const ItemInfo* in = cs.items().item(x.form); in && in->kind == kind && in->playable && s.rows[size_t(i)].text.rfind(cs.formName(x.form), 0) == 0)
+                        e.form = x.form, e.worn = x.equipped;
+                all.push_back(e);
+            }
+            return all;
+        };
+        auto signs = [&](const std::vector<Seen>& all, bool weapon) {
+            int up = 0, down = 0, wrong = 0;
+            for (const Seen& e : all) {
+                int off = 0;
+                bool any = false;
+                for (const Seen& o : all)
+                    if (o.worn && o.form != e.form && (weapon || (cs.items().item(o.form)->slots & cs.items().item(e.form)->slots))) off += o.value, any = true;
+                const std::string want = e.worn || !any || e.value == off ? "" : e.value > off ? "(+)" : "(-)";
+                if (e.sign != want) ++wrong;
+                up += e.sign == "(+)", down += e.sign == "(-)";
+                std::printf("   %-28s %4d %-3s %s\n", cs.formName(e.form).c_str(), e.value, e.sign.c_str(), e.worn ? "puesto" : "");
+            }
+            std::printf("   %d mejores, %d peores, %d mal\n", up, down, wrong);
+            return !wrong && up + down > 0;
+        };
+        auto pick = [&](uint32_t f, const char* name) {
+            go(I::Up, 80);
+            for (int i = 0; i < 80 && m.pipState().rows[size_t(m.pipState().selected)].text.rfind(cs.formName(f), 0) != 0; ++i) go(I::Down);
+            return shot(name);
+        };
+        check("la ropa se compara con la puesta", signs(walk(ItemKind::Apparel), false));
+        check("peor que la puesta, (-)", pick(extra[2], "ropa_peor").item.dr.find("(-)") != std::string::npos);
+        go(I::Left);
+        const uint32_t held = cs.playerWeapon();
+        cs.equipItem(P, F("WeapHuntingRifle"), false, true);
+        check("las armas se comparan con la empuñada", signs(walk(ItemKind::Weapon), true));
+        check("mejor, (+)", pick(extra[0], "arma_mejor").item.damage.find("(+)") != std::string::npos);
+        check("peor, (-)", pick(extra[1], "arma_peor").item.damage.find("(-)") != std::string::npos);
+        const std::string own = pick(F("WeapHuntingRifle"), "arma_empunada").item.damage;
+        check("la empuñada, sin signo", !own.empty() && own.find('(') == std::string::npos);
+        if (held) cs.equipItem(P, held, false, true);
+        for (uint32_t f : extra) cs.removeItem(P, f, 1, true);
+        go(I::Right);
+    }
     go(I::Right);
     shot("ayuda");
     go(I::Right);
