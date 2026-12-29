@@ -90,6 +90,7 @@ public:
     void render(const PipState& s, std::vector<uint8_t>& out);  // RGBA, kW × kH
     // Cuántos pasos se puede bajar el texto de lo último pintado
     int textEnd() const { return textEnd_; }
+    bool cardFits() const { return cardFits_; }  // DAM y DR de lo último pintado caben en su casilla con el signo
 
 private:
     using Rows = std::vector<PipRow>;
@@ -108,6 +109,7 @@ private:
     std::shared_ptr<const PipLocal> drawn_;  // mapa local que ya está en la textura
     std::vector<uint8_t> canvas_;
     std::atomic<int> textEnd_{0};
+    std::atomic<bool> cardFits_{true};
 };
 
 // El mapa local visto desde arriba (gris, RGBA de n × n)

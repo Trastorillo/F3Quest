@@ -342,6 +342,102 @@ int pantallasCommand(int argc, char** argv) {
     }
     go(I::Right);
     shot("ropa");
+    {
+        // Los signos de la ficha: cada objeto de la lista frente a lo que se quitaría al ponérselo, con los números que se leen
+        const uint32_t extra[] = {F("WeapMinigun"), F("WeapKnife"), F("ArmorLeather")};
+        for (uint32_t f : extra) cs.addItem(P, f, 1, true);
+        cs.setItemCondition(P, extra[2], 0.5f);
+        struct Seen { uint32_t form; bool worn; int value; std::string sign; };
+        auto walk = [&](ItemKind kind) {
+            std::vector<Seen> all;
+            go(I::Up, 80);
+            for (int i = 0; i < 80; ++i, go(I::Down)) {
+                const PipState s = m.pipState();
+                if (s.selected != i) break;
+                const std::string& t = kind == ItemKind::Weapon ? s.item.damage : s.item.dr;
+                Seen e{0, false, std::atoi(t.c_str()), t.find(' ') == std::string::npos ? "" : t.substr(t.find(' ') + 1)};
+                for (const InvEntry& x : cs.playerInventory().items())
+                    if (const ItemInfo* in = cs.items().item(x.form); in && in->kind == kind && in->playable && s.rows[size_t(i)].text.rfind(cs.formName(x.form), 0) == 0)
+                        e.form = x.form, e.worn = x.equipped;
+                all.push_back(e);
+            }
+            return all;
+        };
+        auto signs = [&](const std::vector<Seen>& all, bool weapon) {
+            int up = 0, down = 0, wrong = 0;
+            for (const Seen& e : all) {
+                int off = 0;
+                bool any = false;
+                for (const Seen& o : all)
+                    if (o.worn && o.form != e.form && (weapon || (cs.items().item(o.form)->slots & cs.items().item(e.form)->slots))) off += o.value, any = true;
+                const std::string want = e.worn || !any || e.value == off ? "" : e.value > off ? "(+)" : "(-)";
+                if (e.sign != want) ++wrong;
+                up += e.sign == "(+)", down += e.sign == "(-)";
+                std::printf("   %-28s %4d %-3s %s\n", cs.formName(e.form).c_str(), e.value, e.sign.c_str(), e.worn ? "puesto" : "");
+            }
+            std::printf("   %d mejores, %d peores, %d mal\n", up, down, wrong);
+            return !wrong && up + down > 0;
+        };
+        auto pick = [&](uint32_t f, const char* name) {
+            go(I::Up, 80);
+            for (int i = 0; i < 80 && m.pipState().rows[size_t(m.pipState().selected)].text.rfind(cs.formName(f), 0) != 0; ++i) go(I::Down);
+            const PipState s = shot(name);
+            if (!view.cardFits()) check("el número y su signo caben en la casilla", false);
+            return s;
+        };
+        check("la ropa se compara con la puesta", signs(walk(ItemKind::Apparel), false));
+        check("peor que la puesta, (-)", pick(extra[2], "ropa_peor").item.dr.find("(-)") != std::string::npos);
+        {
+            const uint32_t best = F("ArmorCombat");
+            const float worn = cs.itemCondition(P, best);
+            cs.setItemCondition(P, best, 1);
+            cs.equipItem(P, extra[2], false, true);
+            check("mejor que la puesta, (+)", pick(best, "ropa_mejor").item.dr.find("(+)") != std::string::npos);
+            cs.equipItem(P, best, false, true);
+            cs.setItemCondition(P, best, worn);
+        }
+        go(I::Left);
+        const uint32_t held = cs.playerWeapon();
+        cs.equipItem(P, F("WeapHuntingRifle"), false, true);
+        check("las armas se comparan con la empuñada", signs(walk(ItemKind::Weapon), true));
+        check("mejor, (+)", pick(extra[0], "arma_mejor").item.damage.find("(+)") != std::string::npos);
+        check("peor, (-)", pick(extra[1], "arma_peor").item.damage.find("(-)") != std::string::npos);
+        {
+            // El DAM de las automáticas y las explosivas, a mano con los datos de cada arma (habilidad 100 y estado entero)
+            const char* const kAuto[] = {"WeapMinigun", "Weap10mmSubmachineGun", "WeapChineseAssaultRifle", "WeapAssaultRifle", "WeapGatlingLaser"};
+            const int kWant[] = {75, 37, 51, 38, 128};
+            for (int i = 0; i < 5; ++i) {
+                const uint32_t f = F(kAuto[i]);
+                const WeaponStats* w = cs.weaponStats(f);
+                const double was = w ? cs.getAV(P, int(w->skill)) : 0;
+                const bool had = cs.playerInventory().count(f) > 0;
+                if (!had) cs.addItem(P, f, 1, true);
+                const float cond = cs.itemCondition(P, f);
+                cs.setItemCondition(P, f, 1);
+                if (w) cs.setAV(P, int(w->skill), 100);
+                const int got = std::atoi(pick(f, (std::string("dam_") + kAuto[i]).c_str()).item.damage.c_str());
+                std::printf("   %s: DAM %d, el del original %d\n", kAuto[i], got, kWant[i]);
+                check("el DAM de la automática es el del original", got == kWant[i]);
+                if (w) cs.setAV(P, int(w->skill), was);
+                cs.setItemCondition(P, f, cond);
+                if (!had) cs.removeItem(P, f, 1, true);
+            }
+            for (const char* e : {"WeapFatMan", "WeapMissileLauncher", "WeapGrenadeFrag"})
+                if (const uint32_t f = F(e)) {
+                    const bool had = cs.playerInventory().count(f) > 0;
+                    if (!had) cs.addItem(P, f, 1, true);
+                    const std::string d = pick(f, (std::string("dam_") + e).c_str()).item.damage;
+                    std::printf("   %s: DAM %s\n", e, d.c_str());
+                    check("la explosiva cuenta su explosión", std::atoi(d.c_str()) > 40 && d.find("(+)") != std::string::npos);
+                    if (!had) cs.removeItem(P, f, 1, true);
+                }
+        }
+        const std::string own = pick(F("WeapHuntingRifle"), "arma_empunada").item.damage;
+        check("la empuñada, sin signo", !own.empty() && own.find('(') == std::string::npos);
+        if (held) cs.equipItem(P, held, false, true);
+        for (uint32_t f : extra) cs.removeItem(P, f, 1, true);
+        go(I::Right);
+    }
     go(I::Right);
     shot("ayuda");
     go(I::Right);

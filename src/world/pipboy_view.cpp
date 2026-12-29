@@ -262,8 +262,26 @@ void PipboyView::items(const PipState& s) {
         return t;
     };
     const PipState::Item none, &it = s.item.shown ? s.item : none;
-    card("DPSInfo", it.damage);
-    card("DamageResistInfo", it.dr);
+    // El número con su signo tiene que caber en un renglón de la casilla: con cuatro cifras (Fat Man), más junto
+    cardFits_ = true;
+    auto stat = [&](const char* name, const std::string& value) {
+        MenuTile* t = card(name, value);
+        MenuTile* text = t ? t->find("CI_ValueText") : nullptr;
+        const size_t cut = value.find(" (");
+        if (!text || cut == std::string::npos || cut + 2 >= value.size()) return;
+        d.changed();
+        const float room = d.number(text, "wrapwidth");
+        const int font = int(d.number(text, "font"));
+        const std::string n = value.substr(0, cut), sign(1, value[cut + 2]);
+        for (const std::string& s : {value, n + "(" + sign + ")", n + " " + sign, n + sign}) {
+            MenuDoc::set(t, "_value", cp(s));
+            cardFits_ = d.textWidth(font, cp(s)) <= room;
+            if (cardFits_) break;
+        }
+        d.changed();
+    };
+    stat("DPSInfo", it.damage);
+    stat("DamageResistInfo", it.dr);
     card("WeightInfo", it.weight);
     card("ValueInfo", it.value);
     MenuTile* cond = info ? info->find("ConditionInfo") : nullptr;
