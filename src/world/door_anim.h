@@ -40,6 +40,7 @@ public:
     // Desplazamiento de cada forma de la colocación (nullptr: está en su pose guardada)
     const std::vector<NifXform>* shapeDeltas(int placement) const;
     bool moving(int placement) const;
+    bool swinging(int placement) const;  // abriéndose o cerrándose (un PlayGroup no cuenta)
     void clear() { states_.clear(); }
 
 private:

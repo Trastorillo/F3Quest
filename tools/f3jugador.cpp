@@ -91,6 +91,15 @@ void VrPlayer::doorSet(uint32_t ref, bool open) {
         }
 }
 
+bool VrPlayer::doorMoving(uint32_t ref) const {
+    const CellScene* sc = scene();
+    if (!sc) return false;
+    for (const Door& d : sc->doors)
+        if (d.refId == ref)
+            return std::any_of(swings_.begin(), swings_.end(), [&](const Swing& s) { return s.placement == d.placement; });
+    return false;
+}
+
 void VrPlayer::head(float o[3]) const {  // stageToWorld: adelante es -Z
     const float c = std::cos(yaw_), s = std::sin(yaw_), x = headX_, y = -headZ_;
     o[0] = player_[0] + c * x - s * y;

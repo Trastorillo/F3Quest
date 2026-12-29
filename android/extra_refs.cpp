@@ -186,6 +186,12 @@ bool ExtraRefs::openRef(uint32_t ref, bool open, bool instant) {
     return true;
 }
 
+bool ExtraRefs::doorMoving(uint32_t ref) {
+    Batch* b = nullptr;
+    int i = 0;
+    return find(ref, &b, &i) && b->anim.swinging(i);
+}
+
 float ExtraRefs::playGroup(uint32_t ref, int group, float since) {
     Batch* b = nullptr;
     int i = 0;

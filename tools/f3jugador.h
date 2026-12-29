@@ -49,6 +49,7 @@ public:
     void moved(const float pos[3], float yaw);
     void sat(SitPhase phase);
     void doorSet(uint32_t ref, bool open);
+    bool doorMoving(uint32_t ref) const;
 
     void frame(float t, float dt);  // antes de world.tick
     bool done() const { return at_ >= steps_.size(); }
