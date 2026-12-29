@@ -100,7 +100,12 @@ bool CombatWorld::startRagdoll(Combatant& c, const float* velocity) {
     if (!ragdollLimits.on || c.off || c.ashed || !c.scene || c.placement < 0) return false;
     if (haveInput_) {
         const float d[3] = {c.pos[0] - input_.feet[0], c.pos[1] - input_.feet[1], c.pos[2] - input_.feet[2]};
-        if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > ragdollLimits.maxDistance * ragdollLimits.maxDistance) return false;
+        // Lejos basta con la animación de muerte. Quien no la trae (necrófagos, supermutantes) cae igual, si su suelo está cargado; las torretas, no
+        const bool acts = c.immobile || (c.anims && (!c.anims->deaths.empty() || c.anims->getUp));
+        float z;
+        if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > ragdollLimits.maxDistance * ragdollLimits.maxDistance &&
+            (acts || !groundAt(c.pos[0], c.pos[1], c.pos[2] + 40, c.pos[2] - 200, z)))
+            return false;
     }
     const ActorRig* rig = rigOf(c);
     if (!rig || !rig->skeleton || !rig->skeleton->ragdoll) return false;

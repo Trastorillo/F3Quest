@@ -77,11 +77,27 @@ void placedBodies(const EsmFile& esm, const GameData& gd) {
 }
 }  // namespace
 
-// Los muertos de una escena, como los deja el combate, para las capturas (render, extrender)
+// Los muertos de una escena, como los deja el combate, para las capturas (render, extrender). F3_MATAR=texto mata antes a más
 void layPlacedDead(const EsmFile& esm, const GameData& gd, CellScene& sc) {
     if (std::getenv("F3_SIN_MUERTOS")) return;  // como hasta la 2.4.1: de pie
     CombatWorld w(esm, gd);
-    w.setScene(&sc, nullptr);
+    CollisionWorld cw;
+    const char* kill = std::getenv("F3_MATAR");  // los de ese nombre (texto dentro del EditorID) mueren con el jugador lejos
+    if (kill) cw.build(sc);
+    w.setScene(&sc, kill ? &cw : nullptr);
+    if (kill) {
+        PlayerCombatInput far;
+        for (float& v : far.feet) v = 1e5f;
+        std::memcpy(far.eye, far.feet, sizeof(far.eye));
+        w.playerInput(far);
+        std::vector<uint32_t> refs;
+        for (const Combatant& c : w.combatants())
+            if (c.state != Combatant::kDead && c.edid.find(kill) != std::string::npos) refs.push_back(c.ref);
+        for (uint32_t ref : refs) {
+            w.kill(ref, 0);
+            for (int i = 0; i < 72 * 5; ++i) w.tick(1.0f / 72);
+        }
+    }
     for (const Combatant& c : w.combatants()) {
         if (c.state != Combatant::kDead) continue;
         Placement& p = sc.placements[size_t(c.placement)];

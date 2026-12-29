@@ -1314,8 +1314,8 @@ void CombatWorld::die(Combatant& v, uint32_t killer) {
         v.driven = true;
         if (onClip) onClip(v, kClipDeath, anims_.nameOf(v.anims->getUp.get()) + " (al revés)");
     } else {
-        // Sin animación de muerte (la cucaracha): se da la vuelta
-        if (v.anims && v.anims->idle) playClip(v, kClipIdle, false, 0.0f, 0.1f);
+        // Sin animación de muerte ni sitio para otra caída con física: al suelo desde su postura de reposo, como al volver a la celda
+        v.anim = CombatAnimState{};
         v.anim.flip = 0;
         v.anim.flipHeight = v.modelHeight;
         v.driven = true;
