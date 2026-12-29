@@ -77,7 +77,9 @@ bool readExplosion(const EsmFile& esm, uint32_t formId, ExplosionStats& out);
 struct WeaponStats {
     uint32_t formId = 0;
     std::string edid, name, model;  // model: MODL tal como viene ("Weapons\1HandPistol\10mmPistol.NIF")
-    std::string worldModel;         // MOD4: el de suelo de las que se ponen en la mano (nudilleras) y no traen MODL
+    std::string worldModel;         // MOD4: el de suelo de las que se ponen en la mano (nudilleras, servopuño...)
+    // El que se ve colgado del cuerpo: el puesto de las de puño es una malla de la mano
+    const std::string& lyingModel() const { return anim == kAnimHandToHand && !worldModel.empty() ? worldModel : model; }
     uint32_t anim = kAnimHandToHand;
     // DATA
     int value = 0, health = 0;

@@ -794,9 +794,8 @@ constexpr float kFist[4][3] = {{72, 73, 72}, {65, 65, 65}, {63, 64, 63}, {59, 62
 // Sin las animaciones del arma (no debería faltar ninguna), lo que se cierra la mano al empuñarla
 constexpr float kFistArmed = 0.7f;
 
-// Armas que son una malla con esqueleto (los puños de pinchos): traen su propia mano, que sobra porque ya está la del
-// jugador, y una pieza para cada mano. Se queda la de la derecha, rígida en el espacio de su hueso. Devuelve ese hueso
-// ("" si no hay formas con piel).
+}  // namespace
+
 std::string rigidFromSkin(NifModel& m) {
     std::string hold;
     std::vector<NifShape> keep;
@@ -865,7 +864,22 @@ std::string rigidFromSkin(NifModel& m) {
     m.shapes = std::move(keep);
     return hold;
 }
-}  // namespace
+
+std::string gloveModel(const EsmFile& esm, const GameData& data, const WeaponStats& w, std::string& bone) {
+    bone.clear();
+    if (w.anim != kAnimHandToHand) return {};
+    std::vector<uint8_t> bytes;
+    for (const std::string& one : w.model.empty() ? bipedModels(esm, w.formId) : std::vector<std::string>{w.model}) {
+        std::string key = BsaArchive::normalize(one);
+        if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
+        NifModel m;
+        if (!data.read(key, bytes) || !loadNif(bytes.data(), bytes.size(), m, nullptr)) continue;
+        bone = rigidFromSkin(m);
+        if (!bone.empty() && !m.shapes.empty()) return key;
+        bone.clear();
+    }
+    return {};
+}
 
 bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::string& edid, PlayerBody& b,
                       std::string* why) {
@@ -889,18 +903,9 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
                 model.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
                 break;
             }
-    // Las que se ponen como un guante (nudilleras) no traen modelo, sino una lista con el de cada mano: el que tenga algo en
-    // la derecha
-    if (model.empty())
-        for (const std::string& one : bipedModels(esm, w->formId)) {
-            std::string k = BsaArchive::normalize(one);
-            if (k.rfind("meshes\\", 0) != 0) k = "meshes\\" + k;
-            NifModel m;
-            if (data.read(k, bytes) && loadNif(bytes.data(), bytes.size(), m, nullptr) && !rigidFromSkin(m).empty() && !m.shapes.empty()) {
-                model = k;
-                break;
-            }
-        }
+    WeaponStats ws;
+    readWeapon(esm, w->formId, ws);
+    if (std::string bone; model.empty()) model = gloveModel(esm, data, ws, bone);
     if (model.empty()) { if (why) *why = edid + " sin modelo"; return false; }
     std::string key = BsaArchive::normalize(model);
     if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
@@ -911,8 +916,6 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
     }
     closeTextures(esm, data, w->formId, b.weapon);
     // La porra y la navaja vienen plegadas: en la mano va como la deja la animación de sacarla
-    WeaponStats ws;
-    readWeapon(esm, w->formId, ws);
     if (ws.anim == kAnimMelee1H || ws.anim == kAnimMelee2H) {
         KfAnim equip;
         if (data.read(weaponEquipPath(weaponAnimPrefix(int(ws.anim))), bytes) && loadKf(bytes.data(), bytes.size(), equip)) unfoldWeapon(equip, b.weapon);

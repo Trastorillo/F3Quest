@@ -179,6 +179,8 @@ struct Combatant {
     bool unfolded() const;           // ahora mismo está desplegada
     bool weaponShown = false;        // weaponM vale (se ha posado este personaje)
     float weaponM[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    std::string glove;               // las que se ponen en la mano (nudilleras): su modelo (gloveModel)...
+    int gloveNode = -1;              // ...y el hueso del que cuelga (-1: no es de esas)
     int backpackNode = -1;           // hueso de la mochila de las armas pesadas (-1: el arma no tiene)
     float backpackM[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     int rounds = 0;                  // balas en el cargador (personajes con arma de fuego)

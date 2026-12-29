@@ -304,11 +304,11 @@ void models(const EsmFile& esm, const GameData& gd) {
     for (const Record& r : esm.records()) {
         if (r.type != fourcc("WEAP")) continue;
         WeaponStats w;
-        if (!readWeapon(esm, r.formId, w) || w.model.empty() || !w.playable()) continue;
+        if (!readWeapon(esm, r.formId, w) || w.lyingModel().empty() || !w.playable()) continue;
         if (w.edid == "DLC05WeapClawArm") continue;  // la pinza de un robot, de dos metros
         const bool scoped = (w.flags1 & 4) && scopeZoom(w.sightFov) > 1.1f;
-        if (!done.insert(w.model + (scoped ? "+" : "")).second) continue;
-        std::string key = BsaArchive::normalize(w.model), why;
+        if (!done.insert(w.lyingModel() + (scoped ? "+" : "")).second) continue;
+        std::string key = BsaArchive::normalize(w.lyingModel()), why;
         if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
         NifModel m;
         if (!loadHeldModel(gd, key, m, &why)) continue;
@@ -403,6 +403,8 @@ void grabs(const EsmFile& esm, const GameData& gd) {
         if (r.type != fourcc("WEAP") || !readWeapon(esm, r.formId, w) || !w.playable()) continue;
         const bool fist = w.anim == kAnimHandToHand, isLong = weaponIsLong(w.anim) && !w.melee();
         if ((!fist && !isLong) || (!w.model.empty() && !done.insert(w.model).second)) continue;
+        // Los puños sin nada (Fists) y el arma que da nombre a la trampa de gas no tienen ningún modelo en el juego
+        if (fist && w.lyingModel().empty() && bipedModels(esm, r.formId).empty()) continue;
         const bool ok = loadPlayerWeapon(esm, gd, w.edid, body, &err);
         if (fist) {
             ++fists, unseen += !ok;

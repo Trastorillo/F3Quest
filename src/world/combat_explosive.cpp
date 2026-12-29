@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "world/player_body.h"
 #include "world/combat.h"
 #include "world/effects.h"
 #include "world/player_stats.h"
@@ -476,6 +477,7 @@ bool loadHeldModel(const GameData& data, const std::string& key, NifModel& out, 
         KfAnim equip;
         if (data.read(weaponEquipPath(what.substr(kOut.size())), bytes) && loadKf(bytes.data(), bytes.size(), equip)) unfoldWeapon(equip, out);
     }
+    if (what == "guante") rigidFromSkin(out);
     // La mochila de las armas pesadas va aparte ("ruta#mochila"). Y las formas sin sombreador (la caja "Minigun:0") el
     // juego no las pinta: aquí salían como un trozo blanco.
     const auto inPack = [&](int n) {
@@ -524,7 +526,7 @@ void CombatWorld::heldWeapons(std::vector<HeldWeapon>& out) const {
         if (c.weaponShown && !c.weapon.embedded() && !c.ashed && !(c.throwing && c.thrown)) {  // la granada ya va por el aire
             HeldWeapon h;
             h.scene = c.scene;
-            h.model = c.weapon.model;
+            h.model = c.gloveNode >= 0 ? c.glove + "#guante" : c.weapon.model;
             if (c.unfolded()) h.model += std::string("#sacada:") + weaponAnimPrefix(int(c.weapon.anim));
             std::memcpy(h.m, c.weaponM, sizeof(h.m));
             out.push_back(h);
