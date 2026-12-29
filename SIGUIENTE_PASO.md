@@ -1,6 +1,6 @@
-# Continuar desde F3Quest 2.4.1
+# Continuar desde F3Quest 2.5.0
 
-Comprueba la rama y el commit antes de empezar. La versión publicada es la etiqueta `v2.4.1` (APK 55). La elección de habilidades tras el G.O.A.T., S.P.E.C.I.A.L. y la subida de nivel se abren delante de ti, no en la muñeca.
+Comprueba la rama y el commit antes de empezar. La versión es la 2.5.0 (APK 56), etiqueta `v2.5.0` cuando se publique; sus cambios están en el [README](README.md).
 Consulta el [README](README.md) para instalar, compilar y revisar los controles.
 
 ## Pruebas recomendadas en Quest 3

@@ -1,6 +1,6 @@
 # Tareas de F3Quest
 
-> El tablero conserva el reparto histórico de diciembre. Para el estado de 2.4.1 y las pruebas pendientes, consulta [SIGUIENTE_PASO.md](SIGUIENTE_PASO.md).
+> El tablero conserva el reparto histórico de diciembre. Para el estado de 2.5.0 y las pruebas pendientes, consulta [SIGUIENTE_PASO.md](SIGUIENTE_PASO.md).
 
 Tablero común para que dos personas (o dos hilos de Claude) no hagan lo mismo a la vez. **Antes de empezar algo,
 mira aquí; si no está, apúntalo con tu nombre y tu rama.**
