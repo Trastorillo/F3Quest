@@ -428,7 +428,7 @@ public:
     bool fastTravel(uint32_t marker) override;       // pasa el tiempo del viaje y aparece allí
     void passTime(double hours, bool sleeping = false);  // esperar o dormir
     bool canWait(std::string* why = nullptr) override;
-    bool powerArmorTrained() const { return x_.powerArmor; }
+    bool powerArmorTrained() const override { return x_.powerArmor; }
     void itemEvent(uint32_t owner, uint32_t item, ItemEvent what) override;
     void notePlayed(uint32_t note) override;
     void setPlayerSneaking(bool on) { sneaking_ = on; }

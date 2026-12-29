@@ -376,6 +376,13 @@ bool CharacterSystem::useItem(uint32_t form, int limb) {
                 }
                 unequipItem(kPlayerRef, form, true);
             } else {
+                // Solo al ponérsela el jugador: la que ya llevara (o le ponga un guion) se queda, y siempre se la puede quitar
+                if (in->powerArmor && query && !query->powerArmorTrained()) {
+                    const char* why = "You lack the proper training to wear Power Armor.";
+                    notice(why);
+                    if (WorldServices* ws = query->services()) ws->notify(why);
+                    return false;
+                }
                 equipItem(kPlayerRef, form, false, true);
             }
             return true;

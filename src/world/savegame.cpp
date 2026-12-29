@@ -1200,6 +1200,7 @@ bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<ui
         if (!r.ok() || !n.ok() || !(scale > 0.1f && scale < 4)) return fail("el personaje no se lee");
     }
     const uint32_t station = x_.station;
+    const bool trained = x_.powerArmor;  // la servoarmadura la sabe llevar él, no el amigo
     if (!loadGame(theirs, error)) {
         loadGame(mine);
         return false;
@@ -1211,7 +1212,7 @@ bool GameWorld::visitGame(const std::vector<uint8_t>& mine, const std::vector<ui
     // El personaje es el que ha venido, y ya es mayor
     playerName_ = name;
     female_ = female, toddler_ = child_ = false, scale_ = scale;
-    x_.station = station, x_.markerSpace = 0;
+    x_.station = station, x_.powerArmor = trained, x_.markerSpace = 0;
     const SaveSection hisChar = part(his, kChar), ownChar = part(own, kChar);
     SaveReader a(hisChar.data, hisChar.size), b(ownChar.data, ownChar.size);
     a.version = hisChar.version, b.version = ownChar.version;
