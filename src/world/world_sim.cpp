@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "world/esm_text.h"
 #include "world/game_world.h"
 #include "world/inventory.h"
 #include "world/leveled.h"
@@ -922,7 +923,7 @@ float GameWorld::cellNorth() {
 }
 
 // Las ciudades y las calles de Washington son mundos aparte que usan el mapa del Yermo: WNAM dice de quién cuelgan, PNAM
-// si toman su mapa y ONAM a qué escala y dónde caen en él
+// si toman su mapa, y mapFit cómo caen en él. El del propio mapa lo pone quien lo pinta (mapFrame): aquí se descuenta
 const GameWorld::MapSpace& GameWorld::mapSpace(uint32_t world) {
     if (auto it = mapSpaces_.find(world); it != mapSpaces_.end()) return it->second;
     MapSpace m;
@@ -936,10 +937,14 @@ const GameWorld::MapSpace& GameWorld::mapSpace(uint32_t world) {
         for (const SubRecord& s : subs) {
             if (s.type == fourcc("WNAM") && s.size >= 4) parent = rd32(s.data);
             else if (s.type == fourcc("PNAM") && s.size >= 1) use = s.data[0];
-            else if (s.type == fourcc("ONAM") && s.size >= 12 && rdf(s.data) > 0) m.scale = rdf(s.data), m.x = rdf(s.data + 4), m.y = rdf(s.data + 8);
         }
-    if (parent && parent != world && (use & 4)) m.root = parent;
-    else m.scale = 1, m.x = m.y = 0;
+    if (parent && parent != world && (use & 4)) {
+        m.root = parent;
+        const MapFit mine = mapFit(subs);
+        MapFit its;
+        if (const Record* p = esm_.byFormId(parent); p && esm_.subRecords(*p, subs, scratch)) its = mapFit(subs);
+        m.scale = mine.scale / its.scale, m.x = (mine.x - its.x) / its.scale, m.y = (mine.y - its.y) / its.scale;
+    }
     return mapSpaces_[world] = m;
 }
 

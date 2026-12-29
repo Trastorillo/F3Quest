@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <queue>
 #include <random>
 
 #include "script/opcodes.h"
@@ -2335,6 +2337,19 @@ const std::map<uint32_t, std::vector<GameWorld::DoorLink>>& GameWorld::doorGraph
     std::vector<uint8_t> scratch;
     std::map<uint32_t, DoorLink> all;
     std::vector<const Record*> refs;
+    std::map<uint32_t, bool> little;  // DOOR -> FNAM con «uso mínimo» (0x08)
+    const auto avoided = [&](const std::vector<SubRecord>& door) {
+        uint32_t base = 0;
+        for (const SubRecord& s : door)
+            if (s.type == fourcc("NAME") && s.size >= 4) base = rd32(s.data);
+        auto [it, fresh] = little.try_emplace(base, false);
+        std::vector<SubRecord> its;
+        std::vector<uint8_t> raw;
+        if (const Record* b = fresh ? esm_.byFormId(base) : nullptr; b && esm_.subRecords(*b, its, raw))
+            for (const SubRecord& s : its)
+                if (s.type == fourcc("FNAM") && s.size >= 1) it->second = (s.data[0] & 0x08) != 0;
+        return it->second;
+    };
     for (const Record& r : esm_.records())
         if (r.type == fourcc("REFR") && (r.flags & 0x400)) refs.push_back(&r);
     for (const Record& r : esm_.own())
@@ -2351,6 +2366,7 @@ const std::map<uint32_t, std::vector<GameWorld::DoorLink>>& GameWorld::doorGraph
                     uint32_t w = esm_.worldOf(*c);
                     l.space = w ? w : c->formId;
                 }
+                l.avoided = avoided(subs);
                 all[r.formId] = l;
             }
     }
@@ -2413,6 +2429,54 @@ uint32_t GameWorld::doorBetween(uint32_t start, uint32_t goal, const float from[
         if (d2 < bestD) bestD = d2, best = l.door;
     }
     return best;
+}
+
+const std::vector<uint32_t>& GameWorld::doorRoute(uint32_t start, uint32_t goal, const float from[3]) {
+    // Varios objetivos suelen estar en el mismo sitio, y buscar el camino mira muchas puertas
+    if (routes_.start != start || routes_.at != time_ || std::memcmp(routes_.from, from, sizeof routes_.from)) {
+        routes_.start = start, routes_.at = time_, routes_.to.clear();
+        std::memcpy(routes_.from, from, sizeof routes_.from);
+    }
+    auto [memo, first] = routes_.to.try_emplace(goal);
+    std::vector<uint32_t>& out = memo->second;
+    if (!first || !start || !goal || start == goal) return out;
+    constexpr float kDetour = 409600;  // lo que se rodea antes que pasar por una puerta cerrada o de uso mínimo (100 celdas)
+    struct Stop { float walked = 0; const DoorLink* by = nullptr; float at[3] = {0, 0, 0}; bool done = false; };
+    const auto& graph = doorGraph();
+    std::unordered_map<uint32_t, Stop> stops;
+    std::priority_queue<std::pair<float, uint32_t>, std::vector<std::pair<float, uint32_t>>, std::greater<>> next;
+    std::memcpy(stops[start].at, from, 3 * sizeof(float));
+    next.push({0, start});
+    while (!next.empty()) {
+        const uint32_t space = next.top().second;
+        next.pop();
+        if (stops[space].done) continue;
+        stops[space].done = true;
+        if (space == goal) break;
+        const Stop here = stops[space];
+        auto g = graph.find(space);
+        if (g == graph.end()) continue;
+        for (const DoorLink& l : g->second) {
+            if (auto known = stops.find(l.toSpace); known != stops.end() && known->second.done) continue;
+            const RefState* s = ref(l.door);
+            if (!s || !s->enabled) continue;
+            const float dx = s->pos[0] - here.at[0], dy = s->pos[1] - here.at[1], dz = s->pos[2] - here.at[2];
+            float walked = here.walked + std::sqrt(dx * dx + dy * dy + dz * dz);
+            const RefState* k = ref(lockRef(l.door));
+            const bool shut = s->inaccessible || (k && k->locked && !(k->lockKey && hooks_.actors->itemCount(QuestRuntime::kPlayerRef, k->lockKey) > 0));
+            if (shut || l.avoided) walked += kDetour;
+            auto [it, fresh] = stops.try_emplace(l.toSpace);
+            if (!fresh && it->second.walked <= walked) continue;
+            it->second.walked = walked, it->second.by = &l;
+            std::memcpy(it->second.at, s->teleportPos, 3 * sizeof(float));
+            next.push({walked, l.toSpace});
+        }
+    }
+    auto end = stops.find(goal);
+    if (end == stops.end()) return out;
+    for (const DoorLink* l = end->second.by; l; l = stops[l->space].by) out.push_back(l->door);
+    std::reverse(out.begin(), out.end());
+    return out;
 }
 
 bool GameWorld::useTeleportDoor(uint32_t door) {

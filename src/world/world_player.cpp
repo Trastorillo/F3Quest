@@ -97,7 +97,8 @@ bool GameWorld::targetAt(uint32_t id, bool worldMap, float pos[3]) {
     return s && pointAt(spaceOf(*s), s->pos, worldMap, pos);
 }
 
-// Dónde se señala un punto de un mundo o un interior: él mismo o, si está en otro sitio, la puerta que lleva a él
+// Dónde se señala un punto de un mundo o un interior: él mismo o, si está en otro sitio, la puerta que lleva a él. En el mapa
+// grande, un interior sale en la última puerta de la calle del camino
 bool GameWorld::pointAt(uint32_t space, const float at[3], bool worldMap, float pos[3]) {
     auto isWorld = [&](uint32_t form) {
         const Record* r = esm_.byFormId(form);
@@ -107,19 +108,42 @@ bool GameWorld::pointAt(uint32_t space, const float at[3], bool worldMap, float 
     std::memcpy(pos, at, 3 * sizeof(float));
     if (!worldMap) {
         if (space == here) return true;
-        const RefState* s = ref(doorBetween(here, space, player().pos));
+        const std::vector<uint32_t>& route = doorRoute(here, space, player().pos);
+        const RefState* s = route.empty() ? nullptr : ref(route.front());
         if (s) std::memcpy(pos, s->pos, sizeof(s->pos));
         return s != nullptr;
     }
-    // Desde un interior, puerta a puerta hasta salir a la calle
     const uint32_t goal = mapWorld();
+    if (isWorld(space) && mapSpace(space).root == goal) {
+        onMap(space, pos);
+        return true;
+    }
+    bool near = space == here;
+    if (!near) {
+        const std::vector<uint32_t>& route = doorRoute(here, space, player().pos);
+        for (size_t i = route.size(); i-- > 0;)
+            if (const RefState* s = ref(route[i]); s && s->world && mapSpace(s->world).root == goal) {
+                std::memcpy(pos, s->pos, sizeof(s->pos));
+                onMap(s->world, pos);
+                return true;
+            }
+        near = !route.empty();
+    }
+    // Sin pisar la calle por el camino (los dos dentro del mismo edificio): donde está la flecha del jugador
+    if (near && !isWorld(space) && x_.outsideWorld && mapSpace(x_.outsideWorld).root == goal) {
+        std::memcpy(pos, x_.outsidePos, sizeof(x_.outsidePos));
+        onMap(x_.outsideWorld, pos);
+        return true;
+    }
+    // Aún no ha salido, o no hay camino: puerta a puerta desde el objetivo hasta la calle
     for (int i = 0; space && !isWorld(space) && i < 16; ++i) {
         const RefState* d = ref(doorBetween(space, goal, pos));
         const RefState* s = d && d->teleport ? ref(d->teleport) : nullptr;
         space = s ? spaceOf(*s) : 0;
         if (s) std::memcpy(pos, s->pos, sizeof(s->pos));
     }
-    if (!isWorld(space)) return false;
+    // Un mundo con otro mapa (Point Lookout, el Pitt) no tiene sitio en este; uno sin mapa (la Ciudadela) va en el del Yermo
+    if (!isWorld(space) || (mapSpace(space).root != goal && hasMap(mapSpace(space).root))) return false;
     onMap(space, pos);
     return true;
 }
