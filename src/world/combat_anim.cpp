@@ -230,6 +230,20 @@ void loadSwim(CombatAnimLibrary& lib, CombatAnimSet& s, const std::string& dir) 
 }
 }  // namespace
 
+namespace {
+// Lo que mide de alto el esqueleto en un momento de una animación
+float tallAt(const NifModel& skel, const KfAnim& a, float t) {
+    std::map<std::string, KfKey> keys;
+    std::vector<NifXform> world;
+    a.sample(t, keys);
+    poseSkeleton(skel, keys, world);
+    float lo = 1e9f, hi = -1e9f;
+    for (size_t i = 0; i < world.size(); ++i)
+        if (skel.nodes[i].name.rfind("Bip01", 0) == 0) lo = std::min(lo, world[i].t[2]), hi = std::max(hi, world[i].t[2]);
+    return hi - lo;
+}
+}  // namespace
+
 std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureSet(const std::string& folder,
                                                                     std::shared_ptr<const KfAnim> idle) {
     std::string key = "c:" + folder;
@@ -268,6 +282,19 @@ std::shared_ptr<const CombatAnimSet> CombatAnimLibrary::creatureSet(const std::s
     s->hit = first(*this, *s, folder, {"idleanims\\mt_hittorso.kf", "mt_hit.kf"});
     all(*this, *s, folder, {"death.kf", "idleanims\\death.kf", "idleanims\\specialidle_death.kf"}, s->deaths);
     s->deathReverse.assign(s->deaths.size(), false);
+    // La de los robots es un espasmo de pie: en el original los tira la física. Sin ella, la de levantarse al revés, si empieza
+    // tendido (el Protectron); si no, ninguna, y se les tumba
+    std::vector<uint8_t> bytes;
+    NifModel skel;
+    if (!s->deaths.empty() && data_.read(folder + "skeleton.nif", bytes) && loadNif(bytes.data(), bytes.size(), skel, nullptr)) {
+        const float tall = tallAt(skel, *s->deaths[0], 0);
+        if (tall > 90 && tallAt(skel, *s->deaths[0], s->deaths[0]->duration) > 0.8f * tall) {
+            s->deaths.clear();
+            all(*this, *s, folder, {"idleanims\\mtspecialidle_knockdownfaceup.kf", "idleanims\\mtspecialidle_knockdownfacedown.kf"}, s->deaths);
+            s->deaths.erase(std::remove_if(s->deaths.begin(), s->deaths.end(), [&](const auto& a) { return tallAt(skel, *a, 0) > 0.6f * tall; }), s->deaths.end());
+            s->deathReverse.assign(s->deaths.size(), true);
+        }
+    }
     s->equip = first(*this, *s, folder, {"h2hequip.kf"});
     s->unequip = first(*this, *s, folder, {"h2hunequip.kf"});
     s->turnLeft = movingOr({"mtturnleft.kf"}, {"turnleft.kf"});

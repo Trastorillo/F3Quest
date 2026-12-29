@@ -548,11 +548,18 @@ int runLand(const std::string& dir, const std::string& world, int cx, int cy, in
 
 }  // namespace
 
+int dePieCommand(const EsmFile& esm, const GameData& gd, int argc, char** argv);  // f3depie.cpp
+
 int caidaCommand(int argc, char** argv) {
     if (argc < 4) return 2;
     const std::string dir = argv[2];
     if (std::string(argv[3]) == "--esqueletos") return listSkeletons(dir);
     if (std::string(argv[3]) == "--topes") return checkLimits(dir);
+    if (std::string(argv[3]) == "--de-pie") {
+        EsmFile esm;
+        GameData gd;
+        return !openAll(dir, esm, gd) || dePieCommand(esm, gd, argc - 4, argv + 4);
+    }
     if (std::string(argv[3]) == "--fuera" && argc >= 7)
         return runLand(dir, argv[4], std::atoi(argv[5]), std::atoi(argv[6]), argc >= 9 && std::string(argv[7]) == "--max" ? std::atoi(argv[8]) : 40);
     Options o;

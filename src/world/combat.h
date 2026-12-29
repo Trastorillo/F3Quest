@@ -835,6 +835,7 @@ private:
     void hideGone(const Combatant& c, const ActorRig& rig, std::vector<NifXform>& world) const;
     // Pose de quien lleva el combate: la de su caída con física o la de sus animaciones
     void drivenPose(const Combatant& c, const ActorRig& rig, CombatAnimState& st, std::vector<NifXform>& world) const;
+    void dropAnimated(Combatant& v);  // la caída sin física
     // Muerto que empieza a caer. false: que use la animación (lejos, demasiados a la vez o sin datos)
     bool startRagdoll(Combatant& c, const float* velocity);
     // Vuelve a moverse uno ya congelado. false si no puede (demasiados a la vez)
