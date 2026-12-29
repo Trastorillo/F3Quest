@@ -31,7 +31,7 @@
 
 namespace f3net { struct Actors; struct Pose; struct Fight; }
 
-namespace f3net { struct SceneNews; }
+namespace f3net { struct SceneNews; struct Use; }
 
 namespace f3 {
 
@@ -133,6 +133,8 @@ public:
     virtual void barter(uint32_t merchant, uint32_t form, int price, bool buying) = 0;
     virtual bool lookOnly() const { return false; }  // solo ha venido a mirar: ni coge ni deja
     virtual void refuse(bool leaving) = 0;     // eso no se puede coger, o dejar
+    // De los dos: puertas, cerraduras y ordenadores (net/use.h)
+    virtual void use(const f3net::Use& u) = 0;
     // Del anfitrión: un objeto que ya no está en el suelo, uno nuevo, y un contenedor que ha tocado
     virtual void doorChanged(uint32_t ref, bool open) = 0;
     virtual void gone(uint32_t ref) = 0;

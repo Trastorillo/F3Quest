@@ -75,12 +75,12 @@ constexpr const char* kPublicFailed = "NO INTERNET CONNECTION";
 constexpr const char* kPublicGone = "That help beacon is no longer there.";
 constexpr const char* kUnblock = "UNBLOCK ALL PLAYERS";
 constexpr const char* kUnblocked = "All players are unblocked.";
-constexpr const char* kMayTake = "VISITOR CAN TAKE ITEMS";
-constexpr const char* kAskFirst = "Your friend has to give you permission to take items.";
+constexpr const char* kMayTake = "VISITOR CAN TAKE & UNLOCK";
+constexpr const char* kAskFirst = "Your friend has to give you permission first.";
 inline std::string answering(const std::string& name) { return "Connecting to " + name + "..."; }
 inline std::string level(int n) { return "LEVEL " + std::to_string(n); }
-inline std::string wants(const std::string& name) { return name + " wants to take items. You can allow it from the pause menu."; }
-inline std::string allowed(const std::string& name, bool yes) { return name + (yes ? " can now take items from your game." : " can no longer take items from your game."); }
+inline std::string wants(const std::string& name) { return name + " wants to take items, open locks or use terminals. You can allow it from the pause menu."; }
+inline std::string allowed(const std::string& name, bool yes) { return name + (yes ? " can now take items, open locks and use terminals in your game." : " can no longer take items, open locks or use terminals in your game."); }
 inline std::string block(const std::string& name) { return "BLOCK " + name; }
 inline std::string blocked(const std::string& name) { return name + " is blocked and cannot come back."; }
 // El nombre de Meta, para seguirse y usar el chat de voz de las gafas
@@ -155,6 +155,10 @@ constexpr const char* kVisitVersion = "Your friend has a different version of F3
 constexpr const char* kVisitData = "Your friend has different game data. Both need the same DLC.";
 constexpr const char* kFailed = "You could not travel to your friend.";
 constexpr const char* kDoor = "Your friend has to go through this door first. You will follow.";
+// Puertas y ordenadores (friend_use.cpp)
+constexpr const char* kUnlocked = "Unlocked. Your friend has to go through this door first.";
+constexpr const char* kHostBusy = "Your friend is busy right now. Try again in a moment.";
+constexpr const char* kNoReply = "Your friend's game is not responding.";
 // Coger y dejar cosas allí (friend_items.h)
 constexpr const char* kStays = "This has to stay in your friend's game.";
 constexpr const char* kNotHere = "You cannot leave this in your friend's game.";

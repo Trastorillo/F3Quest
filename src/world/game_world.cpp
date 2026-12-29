@@ -833,6 +833,7 @@ void GameWorld::tickVisit(float dt) {
         if (done) friendHushes(who, false);
     }
     if (!menu && cellReady_ && making_ >= 0) runMaking();
+    tickAsked();
 }
 
 void GameWorld::runMaking() {
@@ -907,6 +908,7 @@ void GameWorld::visitMove(uint32_t space, const float pos[3], float yaw) {
     const Record* r = esm_.byFormId(space);
     if (!visiting_ || !r || (r->type != fourcc("WRLD") && r->type != fourcc("CELL"))) return;
     friendSilence();  // los de donde estaba
+    visitScreenOff();
     RefState& p = player();
     std::memcpy(p.pos, pos, sizeof(p.pos));
     p.rot[2] = yaw;
@@ -1576,6 +1578,7 @@ void GameWorld::foundOrigami(const std::string& figure) {
 
 void GameWorld::pressButton(int index) {
     if (!menuOpen() || hookMenu_) return;
+    if (visiting_ && menu_.kind == MessageBox::kTerminal && trade) return visitPress(index);
     MessageBox m = menu_;
     menu_ = MessageBox{};
     menu_.kind = MessageBox::kNotification;
@@ -1693,6 +1696,14 @@ void GameWorld::showMessage(uint32_t mesg, const std::vector<double>& args) {
         i = j;
     }
     m.text = text;
+    if (guestActs_ && trade && args.empty() && m.buttons.size() < 2) {  // solo informa: a quien lo ha tocado. Lo que se elige, al anfitrión
+        f3net::Use u;
+        u.what = f3net::Use::What::kTell, u.ref = guestActs_, u.form = mesg;
+        trade->use(u);
+        button_ = m.buttons.empty() ? -1 : 0;
+        guestTold_ = guestTold_ || !m.buttons.empty();
+        return;
+    }
     button_ = -1;
     openMenu(m);
 }
@@ -1807,23 +1818,21 @@ bool GameWorld::isTerminal(uint32_t id) {
     return s && (s->baseType == fourcc("TERM") || s->baseType == fourcc("TACT"));
 }
 
-bool GameWorld::openTerminal(uint32_t ref, uint32_t term, const std::string& shown) {
+bool GameWorld::readTerminal(uint32_t term, MessageBox& m, std::vector<TermItem>& all) {
     const Record* r = esm_.byFormId(term);
     if (!r || r->type != fourcc("TERM")) return false;
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
     if (!esm_.subRecords(*r, subs, scratch)) return false;
-    MessageBox m;
     m.kind = MessageBox::kTerminal;
     m.id = term;
-    std::vector<TermItem> all;
     for (size_t i = 0; i < subs.size(); ++i) {
         const SubRecord& s = subs[i];
         if (s.type == fourcc("FULL")) m.title = gameTextToUtf8(s.data, s.size);
         else if (s.type == fourcc("DESC")) m.text = gameTextToUtf8(s.data, s.size);
         else if (s.type == fourcc("ITXT")) {
             all.push_back({});
-            all.back().text = gameTextToUtf8(s.data, s.size);
+            all.back().text = gameTextToUtf8(s.data, s.size), all.back().index = uint8_t(all.size() - 1);
         } else if (all.empty()) continue;
         else if (s.type == fourcc("RNAM")) all.back().result = gameTextToUtf8(s.data, s.size);
         else if (s.type == fourcc("ANAM") && s.size >= 1) all.back().flags = s.data[0];
@@ -1836,6 +1845,13 @@ bool GameWorld::openTerminal(uint32_t ref, uint32_t term, const std::string& sho
             if (readCondition(s, c)) all.back().conditions.push_back(c);
         }
     }
+    return true;
+}
+
+bool GameWorld::openTerminal(uint32_t ref, uint32_t term, const std::string& shown) {
+    MessageBox m;
+    std::vector<TermItem> all;
+    if (!readTerminal(term, m, all)) return false;
     termRef_ = ref;
     termBase_ = term;
     termPage_ = false;
@@ -1934,6 +1950,12 @@ bool GameWorld::defaultActivate(uint32_t id) {
     if (isMine(id)) return disarm(id);
     if (isContainer(id)) return loot(id);
     if (s && s->baseType == fourcc("TERM")) {
+        if (guestActs_) {  // la pantalla la ve el invitado
+            if (guestActs_ != id) return true;
+            guestTerm_ = {id, terminalOf(id) < 0 ? s->base : 0, {}};
+            if (guestTerm_.base) guestScreen(f3net::Use::View::kMenu);
+            return true;
+        }
         termPath_.clear();
         return tryTerminal(id) ? openTerminal(id, s->base) : true;
     }
@@ -2621,7 +2643,7 @@ uint32_t GameWorld::usableAhead(const float eye[3], const float dir[3]) {
     constexpr float kAcross = 110;  // en planta, lo mismo que para todo lo demás
     uint32_t best = 0;
     float bestCos = std::cos(0.3f), bestDist = 1e9f;
-    for (uint32_t id : usables()) {
+    for (uint32_t id : visiting_ ? visitUsables() : usables()) {
         const RefState* s = ref(id);
         if (!s || s->actor || isLoose(id)) continue;
         if (std::fabs(s->pos[0] - eye[0]) > 1500 || std::fabs(s->pos[1] - eye[1]) > 1500) continue;
@@ -2670,7 +2692,7 @@ uint32_t GameWorld::pickUsable(uint32_t flat, const float eye[3], const float di
     if (across <= 0) return flat;
     uint32_t best = flat;
     float bestCos = -1;
-    for (uint32_t id : usables()) {
+    for (uint32_t id : visiting_ ? visitUsables() : usables()) {
         const RefState* s = ref(id);
         if (!s || std::hypot(s->pos[0] - eye[0], s->pos[1] - eye[1]) > 110 || !small(id, s)) continue;
         const UseBox& b = useBox(id);
@@ -4202,9 +4224,11 @@ double GameWorld::call(const ScriptCall& c) {
     }
     if (f == "Lock" || f == "Unlock") {
         if (RefState* k = T ? ref(lockRef(t)) : nullptr) {
+            const bool was = k->locked;
             k->locked = f == "Lock";
             x_.pickedLocks.erase(k->ref);
             if (k->locked && !c.args.empty()) k->lockDiff = uint8_t(argNum(c, 0));
+            if (k->locked != was) tellLock(k->ref);
         }
         return 0;
     }

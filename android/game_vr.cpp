@@ -270,6 +270,7 @@ struct GameVr::Impl : public f3::GameView {
     bool subDirty = false, menuDirty = false, noteDirty = false;
     f3::MenuButtons buttons;
     f3::MenuAnchor anchor;
+    bool nextScreen = false;  // de visita, con un ordenador: ha elegido, y falta que conteste el amigo
     f3::MenuLook look;
     uint32_t aim = 0;
     std::string aimText;
@@ -429,6 +430,10 @@ struct GameVr::Impl : public f3::GameView {
         buttons.select = true;  // hay que soltar el botón antes de elegir (no vale el que abrió el menú)
         menuDirty = true;
         anchor.reset();        // el menú aparece delante de donde se mire
+        if (!nextScreen || m.kind != f3::MessageBox::kTerminal) return;
+        // De visita, el menú siguiente de un ordenador llega un poco después de elegir: como los de aquí, en su sitio y su opción
+        anchor.keep();
+        if (const auto at = termAt.find(m.id); at != termAt.end()) box.selected = std::min(at->second, int(m.buttons.size()) - 1);
     }
     void playSound(uint32_t soun, const float* pos) override { f3a::sound(soun, pos); }
     void log(const std::string& s) override {
@@ -634,8 +639,8 @@ bool GameVr::active() const { return d->world != nullptr; }
 
 bool GameVr::activate(uint32_t ref) {
     if (!d->world || d->world->menuOpen()) return false;
-    // De visita, solo objetos, contenedores y muertos; las puertas las abre la vista
-    if (d->world->visiting() ? d->world->lendKind(ref) == f3::GameWorld::Lend::kNothing : !d->world->activationEnabled()) return false;
+    // De visita, puertas, ordenadores, objetos, contenedores, muertos y tiendas
+    if (d->world->visiting() ? !d->world->visitUsable(ref) : !d->world->activationEnabled()) return false;
     bool handled = d->world->activate(ref);
     GLOGI("partida: activa %08X%s", ref, handled ? "" : " (nada)");
     return handled;
@@ -663,7 +668,7 @@ static uint32_t mostCentered(f3::GameWorld& w, const std::vector<uint32_t>& all,
 }
 
 uint32_t GameVr::aimedUsable(const float eye[3], float yaw, const float eyes[3], const float dir[3]) {
-    if (d->world && d->world->visiting()) return mostCentered(*d->world, d->world->visitUsables(), eye, yaw, nullptr);
+    if (d->world && d->world->visiting()) return d->world->pickUsable(mostCentered(*d->world, d->world->visitUsables(), eye, yaw, nullptr), eyes, dir);
     if (!d->world || !d->world->activationEnabled()) return 0;
     std::vector<uint32_t> all = d->world->usables();
     // Los personajes: se les habla
@@ -673,7 +678,7 @@ uint32_t GameVr::aimedUsable(const float eye[3], float yaw, const float eyes[3],
 }
 
 uint32_t GameVr::usableAhead(const float eye[3], const float dir[3]) {
-    return d->world && !d->world->visiting() && d->world->activationEnabled() ? d->world->usableAhead(eye, dir) : 0;
+    return d->world && (d->world->visiting() || d->world->activationEnabled()) ? d->world->usableAhead(eye, dir) : 0;
 }
 
 uint32_t GameVr::aimedGrab(const float eye[3], float yaw, const std::function<bool(uint32_t)>& can) {
@@ -864,9 +869,11 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
             } else {
                 s.termAt.clear();
             }
+            s.nextScreen = screen && w.visiting() && w.menuOpen();
             s.menuDirty = true;
         }
     }
+    if (!w.menuOpen()) s.nextScreen = false;
     if (s.exitAsked && !w.menuOpen()) {
         s.exitAsked = false;
         s.waitWrite();

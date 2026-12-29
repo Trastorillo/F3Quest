@@ -2140,9 +2140,10 @@ bool gameCrossDoor(App& app, const f3::Door& d, const float center[3]) {
     return true;
 }
 
-// En la partida de un amigo. Las puertas sin destino sí se abren, solo aquí: si no, se quedaría detrás de las que él ha abierto
+// En la partida de un amigo. Las puertas sin destino las abre en las dos partidas (friend_use.cpp)
 bool visiting(const App& app) { return app.help.visit().away(); }
-void visitDoor(App& app) {
+void visitDoor(App& app, uint32_t door) {
+    if (app.game.world() && app.game.world()->visitLock(door)) return haptic(app, 0.5f, 60);  // con llave: a abrírsela
     app.game.notify(f3::help_text::kDoor);
     haptic(app, 0.8f, 250);
 }
@@ -2167,8 +2168,8 @@ void useDoor(App& app, const f3::Door& d) {
         return;
     }
     const bool within = d.destInterior && f3::BsaArchive::normalize(d.destCell) == f3::BsaArchive::normalize(sc.cellEditorId);
-    if (visiting(app)) {  // de visita se va detrás del amigo; dentro del mismo sitio, libre
-        if (!within) return visitDoor(app);
+    if (visiting(app)) {  // de visita se va detrás del amigo; dentro del mismo sitio, libre si no está cerrada con llave
+        if (!within || (app.game.world() && app.game.world()->visitLock(d.refId))) return visitDoor(app, d.refId);
     } else if (gameCrossDoor(app, d, d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos)) return;
     if (!d.destInterior && d.destWorld) {
         f3a::door(d.baseId, d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos, true);
@@ -2230,7 +2231,7 @@ void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
         haptic(app, 0.8f, 250);
         return;
     }
-    if (visiting(app)) return visitDoor(app);
+    if (visiting(app)) return visitDoor(app, d->refId);
     if (gameCrossDoor(app, *d, d->pos)) return;
     if (d->destInterior || d->destWorld) f3a::door(d->baseId, d->pos, true);
     float pos[3];

@@ -896,7 +896,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     menuTopics_.clear();
     termItems_.clear();
     termPath_.clear();
-    termBack_ = termPage_ = false;
+    termBack_ = termPage_ = termDeeper_ = false;
+    waits_ = {}, guestTerm_ = {};
     activating_.clear();
     waitingLines_.clear();
     activateControls_ = true;

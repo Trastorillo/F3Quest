@@ -36,6 +36,16 @@ void FriendItems::toast(bool drunk) {
     out_.push_back(f3net::packScene(n));
 }
 
+void FriendItems::use(const f3net::Use& u) {
+    if (side_ == kNobody) return;
+    if (side_ == kGuest && lookOnly_) {
+        if (tell) tell(help_text::kLookOnly);
+        return;
+    }
+    if (u.what == f3net::Use::What::kUnlocked) changed_ = true;  // la ganzúa y la experiencia
+    out_.push_back(f3net::packUse(u));
+}
+
 // ------------------------------------------------------------------ en el mundo
 
 bool GameWorld::lendable(uint32_t form) { return !x_.questItems.count(form) && hooks_.actors->canLend(form); }
@@ -101,7 +111,7 @@ bool GameWorld::boxLocked(uint32_t id) {
 std::vector<uint32_t> GameWorld::visitUsables() {
     std::vector<uint32_t> out;
     for (uint32_t id : hereRefs_)
-        if (const RefState* s = ref(id); s && s->enabled && here(*s) && lendKind(id) != Lend::kNothing) out.push_back(id);
+        if (const RefState* s = ref(id); s && s->enabled && here(*s) && (visitTerminal(id) || lendKind(id) != Lend::kNothing)) out.push_back(id);
     return out;
 }
 
@@ -111,6 +121,7 @@ void GameWorld::visitDoorState(uint32_t id, bool open) {
     if (!s || s->teleport || s->baseType != fourcc("DOOR")) return;
     // El visitante puede haber movido la hoja solo en la vista. Reconciliarla incluso si el dato ya coincide.
     s->open = open;
+    if (waits_.ref == id) waits_ = {};
     if (here(*s)) view_.setOpenState(id, open, false);
 }
 
@@ -262,6 +273,7 @@ std::string GameWorld::refText(uint32_t id) {
 }
 
 bool GameWorld::visitActivate(uint32_t id) {
+    if (visitUse(id)) return true;
     const Lend k = lendKind(id);
     if (!trade || k == Lend::kNothing) return true;  // no pasa nada: el mundo es de otro
     if (k == Lend::kShop) trade->askShop(id);
@@ -368,6 +380,11 @@ void FriendItems::update(GameWorld& w, f3net::Link& link) {
         }
         if (f3net::SceneNews n; side_ == kHost && f3net::unpackScene(m, n)) {
             if (n.what == f3net::SceneNews::What::kToast && !lookOnly_) w.friendDrinks(n.value != 0);
+            continue;
+        }
+        if (f3net::Use u; f3net::unpackUse(m, u)) {
+            if (side_ == kGuest) w.hostAnswers(u);
+            else if (link.friendId() && !lookOnly_) hostUse(w, u);
             continue;
         }
         if (!f3net::unpackDeal(m, d)) continue;
@@ -672,6 +689,14 @@ void FriendItems::hostTrade(GameWorld& w, const Deal& d) {
     done.what = buys ? Deal::What::kSold : Deal::What::kBought, done.ref = d.ref, done.price = d.price, done.items.push_back(g);
     send(done);
     if (shop_ == d.ref) boxNews_ = true;
+}
+
+void FriendItems::hostUse(GameWorld& w, const f3net::Use& u) {
+    if (!askFirst_ || u.what == f3net::Use::What::kDoor) return w.guestUses(u);
+    if (wants) wants();
+    f3net::Use no;
+    no.what = f3net::Use::What::kNo, no.ref = u.ref, no.why = f3net::Use::Why::kNotAllowed;
+    use(no);
 }
 
 void FriendItems::sendInside(GameWorld& w, uint32_t box) {
