@@ -298,7 +298,7 @@ bool updateFront(PipBoy& pb, bool opened) {
     using View = f3::PauseView;
     if (pb.frontFailed || !pb.data) return false;
     f3::CharacterMenus& menus = pb.character->menus();
-    if (opened) pb.frontShown = false, pb.frontRevision = menus.revision() - 1;
+    if (opened) pb.frontPaint.open();
     if (pb.frontDrawing.valid() && pb.frontDrawing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         const std::vector<uint8_t> px = pb.frontDrawing.get();
         if (px.empty()) {
@@ -308,15 +308,14 @@ bool updateFront(PipBoy& pb, bool opened) {
             F3LOG(ANDROID_LOG_WARN, "pausa: no están las letras del juego; sigue el panel de texto");
             return false;
         }
-        if (pb.frontRevision == menus.revision() || pb.frontShown) {
+        if (pb.frontPaint.done()) {
             glBindTexture(GL_TEXTURE_2D, pb.frontTex);
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, View::kW, View::kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
             glGenerateMipmap(GL_TEXTURE_2D);
-            pb.frontShown = true;
         }
     }
-    if (pb.frontDrawing.valid() || menus.revision() == pb.frontRevision) return true;
-    pb.frontRevision = menus.revision();
+    if (pb.frontDrawing.valid() || !pb.frontPaint.stale(menus.revision())) return true;
+    pb.frontPaint.start(menus.revision());
     pb.frontDrawing = std::async(std::launch::async, [&pb, data = pb.data, s = menus.screen(), color = pb.color]() {
         std::vector<uint8_t> px;
         if (!pb.front) {
@@ -870,7 +869,7 @@ bool pipboyFollow(PipBoy& pb, bool forearmValid, const float forearm[16], bool h
 
 void pipboyDraw(const PipBoy& pb, const float viewProj[16]) {
     const bool view = pb.showView && pb.viewShown;
-    if (!(pb.open || pb.grabbing) || !pb.anchorValid || (pb.showFront ? !pb.frontShown : pb.pixels.empty() && !view)) return;
+    if (!(pb.open || pb.grabbing) || !pb.anchorValid || (pb.showFront ? !pb.frontPaint.shown() : pb.pixels.empty() && !view)) return;
     float mvp[16];
     mul(viewProj, pb.anchor, mvp);
     glUseProgram(pb.program);

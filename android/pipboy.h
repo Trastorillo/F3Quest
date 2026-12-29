@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "world/front_paint.h"
 #include "world/menu_place.h"
 
 namespace f3 { class CharacterSystem; class GameData; class PauseView; class PipboyView; }
@@ -61,8 +62,8 @@ struct PipBoy {
     // Si la copia del jugador no trae las letras, se queda el panel de texto
     std::shared_ptr<f3::PauseView> front;
     std::future<std::vector<uint8_t>> frontDrawing;
-    bool frontFailed = false, frontShown = false, showFront = false;
-    uint32_t frontRevision = 0;
+    bool frontFailed = false, showFront = false;
+    f3::FrontPaint frontPaint;
     bool large = false;  // ajuste: lo de la muñeca, en grande delante de la cabeza
     // Cabeza (vista -> STAGE): si no hay antebrazo (el jugador es un bebé), un menú abierto va delante de ella
     float head[16];

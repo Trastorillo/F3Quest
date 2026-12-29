@@ -12,6 +12,7 @@
 #include "coop_friends.h"
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <thread>
 
 #include "fake_nat.h"
@@ -19,6 +20,7 @@
 #include "world/cell.h"
 #include "preview.h"
 #include "world/compass.h"
+#include "world/front_paint.h"
 #include "world/pause_view.h"
 
 namespace {
@@ -361,6 +363,66 @@ int pauseShots(const std::string& dir, const std::string& to) {
     CHECK(select(a, "Save 8"), "una partida"); shot(a, "partida");
     CHECK(select(a, "Save 1"), "la última"); shot(a, "ultima");
     a.cs.closeMenu();
+
+    std::puts("Con algo que cambia al jugador en cada fotograma");
+    // Los mismos pasos que updateFront (android/pipboy.cpp): en qué fotograma se ve el menú, o -1. old: la regla de antes
+    auto visible = [&](bool old) {
+        CharacterMenus& m = a.cs.menus();
+        FrontPaint paint;
+        paint.open();
+        std::future<void> drawing;
+        std::vector<uint8_t> px;
+        uint32_t revision = m.revision() - 1;
+        int at = -1, painted = 0;
+        for (int i = 0; i < 140; ++i) {
+            a.cs.damageAV(P, av::RadiationRads, 0.0001);
+            if (drawing.valid() && drawing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                drawing.get(), ++painted;
+                const bool show = paint.done();
+                if ((old ? at >= 0 || revision == m.revision() : show) && at < 0) at = i;
+            }
+            if (!drawing.valid() && (old ? revision != m.revision() : paint.stale(m.revision()))) {
+                revision = m.revision(), paint.start(revision);
+                drawing = std::async(std::launch::async, [&view, &px, &green, s = m.screen()] { view.render(s, green, px); });
+            }
+            nap(14);
+        }
+        if (drawing.valid()) drawing.get();
+        std::printf("    %s: %d pintados, %s\n", old ? "antes" : "ahora", painted, at < 0 ? "no se ve nunca" : ("se ve en el fotograma " + std::to_string(at)).c_str());
+        return at;
+    };
+    auto both = [&](const std::string& what) {
+        CHECK(visible(true) < 0, what + ": con la regla de antes no salía");
+        const int at = visible(false);
+        CHECK(at >= 0 && at < 40, what + ": ahora sale");
+    };
+    a.cs.openPauseMenu();
+    CHECK(a.cs.menus().kind() == CharacterMenus::kPause, "la pausa, abierta");
+    both("la pausa");
+    a.cs.closeMenu();
+    {
+        FrontPaint paint;
+        paint.open(), paint.start(1), paint.open();
+        CHECK(!paint.done() && !paint.shown() && paint.stale(1), "lo que se estaba pintando al abrir otro menú no se enseña");
+        paint.start(1);
+        CHECK(paint.done() && paint.shown() && !paint.stale(1) && paint.stale(2), "y lo siguiente sí");
+    }
+    const int level = a.cs.player().level();
+    a.cs.rewardXP(1500);
+    t.run(1);
+    CHECK(a.cs.menus().kind() == CharacterMenus::kLevelUp, "subir de nivel, abierto");
+    shot(a, "nivel");
+    both("subir de nivel");
+    // A ciegas, como quien no lo ve
+    const int ups = a.cs.player().level() - level;
+    for (int k = 0; k < ups; ++k) {
+        CharacterMenus& m = a.cs.menus();
+        for (int i = 0; i < 40; ++i) m.input(MenuInput::Right);
+        for (int i = 0; i < 20; ++i) m.input(MenuInput::Down);
+        m.input(MenuInput::Accept), m.input(MenuInput::Accept);
+        t.run(1);
+    }
+    CHECK(ups > 0 && !a.cs.menus().open() && !a.w->hookMenuOpen(), "a ciegas también se cierra (" + std::to_string(ups) + " niveles)");
     a.pause(help_text::kSend);
     t.until(3, [&] { return a.help.relay().in(); });
     type(b, a.help.relay().code());
