@@ -17,6 +17,9 @@ struct NifModel;
 // WNAM, forma a forma). Devuelve cuántas formas cambia; las que no están en los datos se quedan como estaban
 int closeTextures(const EsmFile& esm, const GameData& data, uint32_t weapon, NifModel& model);
 
+// Las nudilleras y los puños de pinchos se ponen como la ropa: sus modelos son los ARMA de la lista de BIPL (vacío en las demás)
+std::vector<std::string> bipedModels(const EsmFile& esm, uint32_t weapon);
+
 // Tipo de animación del arma (DNAM, primer u32): dice cómo se coge y qué animaciones usa quien la lleva
 enum WeaponAnim : uint32_t {
     kAnimHandToHand = 0,
@@ -74,6 +77,7 @@ bool readExplosion(const EsmFile& esm, uint32_t formId, ExplosionStats& out);
 struct WeaponStats {
     uint32_t formId = 0;
     std::string edid, name, model;  // model: MODL tal como viene ("Weapons\1HandPistol\10mmPistol.NIF")
+    std::string worldModel;         // MOD4: el de suelo de las que se ponen en la mano (nudilleras) y no traen MODL
     uint32_t anim = kAnimHandToHand;
     // DATA
     int value = 0, health = 0;

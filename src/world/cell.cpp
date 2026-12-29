@@ -275,7 +275,8 @@ std::string modelPathOf(const EsmFile& esm, const Record& base, std::vector<SubR
         for (const SubRecord& s : subs)
             if (s.type == want && s.size > 1)
                 return std::string(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
-        want = fourcc("MODL");
+        // Las nudilleras no traen MODL: el de suelo es MOD4 y el puesto, el de su lista (bipedModels)
+        want = base.type == fourcc("WEAP") ? fourcc("MOD4") : fourcc("MODL");
     }
     return {};
 }

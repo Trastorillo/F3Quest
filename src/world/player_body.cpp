@@ -873,7 +873,7 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
     b.weaponTexture.clear();
     b.weaponBone = b.weaponHold = -1;
     b.weaponGrip[1] = 0;
-    b.gun = b.hasWeaponFingers = false;
+    b.gun = b.hasWeaponFingers = b.hasForeGrip = false;
     if (!b.valid()) { if (why) *why = "sin cuerpo"; return false; }
     const NifModel& skel = *b.rig.skeleton;
     int bone = skel.findNode("Weapon");
@@ -889,6 +889,18 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
                 model.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
                 break;
             }
+    // Las que se ponen como un guante (nudilleras) no traen modelo, sino una lista con el de cada mano: el que tenga algo en
+    // la derecha
+    if (model.empty())
+        for (const std::string& one : bipedModels(esm, w->formId)) {
+            std::string k = BsaArchive::normalize(one);
+            if (k.rfind("meshes\\", 0) != 0) k = "meshes\\" + k;
+            NifModel m;
+            if (data.read(k, bytes) && loadNif(bytes.data(), bytes.size(), m, nullptr) && !rigidFromSkin(m).empty() && !m.shapes.empty()) {
+                model = k;
+                break;
+            }
+        }
     if (model.empty()) { if (why) *why = edid + " sin modelo"; return false; }
     std::string key = BsaArchive::normalize(model);
     if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
@@ -968,8 +980,26 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
 
     // Dedos: los de la animación del juego de tener en la mano esa clase de arma
     if (KfAnim aimKf; data.read(std::string("meshes\\characters\\_male\\") + weaponAnimPrefix(int(ws.anim)) + "aim.kf", bytes) &&
-                      loadKf(bytes.data(), bytes.size(), aimKf))
+                      loadKf(bytes.data(), bytes.size(), aimKf)) {
         b.hasWeaponFingers = fingerTurns(b, 1, aimKf, b.weaponFingers);
+        std::map<std::string, KfKey> pose;
+        aimKf.sample(0, pose);
+        std::vector<NifXform> aw;
+        poseSkeleton(skel, pose, aw);
+        float palm[3];
+        aw[size_t(b.hand[0])].apply(b.palm[0], palm);
+        aw[size_t(bone)].inverse().apply(palm, b.foreGrip);
+        b.hasForeGrip = true;
+    }
+    for (int k = 0; k < 3; ++k) b.foreBox[0][k] = 1e9f, b.foreBox[1][k] = -1e9f;
+    for (const NifShape& sh : b.weapon.shapes)
+        for (size_t i = 0; i + 2 < sh.positions.size(); i += 3)
+            for (int k = 0; k < 3; ++k)
+                b.foreBox[0][k] = std::min(b.foreBox[0][k], sh.positions[i + size_t(k)]), b.foreBox[1][k] = std::max(b.foreBox[1][k], sh.positions[i + size_t(k)]);
+    for (int k = 0; k < 3; ++k) {
+        if (b.barrel[k] > 0.5f) b.foreBox[0][k] = std::max(b.foreBox[0][k], 0.0f);
+        if (b.barrel[k] < -0.5f) b.foreBox[1][k] = std::min(b.foreBox[1][k], 0.0f);
+    }
 
     // Sin cañón (bate, cuchillo, puños, granadas, minas): la mano va como sin arma y es el arma la que se coloca en ella,
     // donde la deja la animación de sacarla del juego. Llevar el bate a donde apuntan los dedos, como un cañón, doblaba la
@@ -1081,6 +1111,17 @@ void weaponPoints(const PlayerBody& b, const NifXform& w, float muzzle[3], float
         for (int i = 0; i < 3; ++i) dir[i] /= l;
     w.apply(b.weaponGrip, grip);
     w.apply(b.tip, tip);
+}
+
+float weaponGap(const PlayerBody& b, const NifXform& weapon, const float p[3]) {
+    if (!b.gun) return 1e9f;
+    float q[3], d2 = 0;
+    weapon.inverse().apply(p, q);
+    for (int k = 0; k < 3; ++k) {
+        const float d = std::max({b.foreBox[0][k] - q[k], q[k] - b.foreBox[1][k], 0.0f});
+        d2 += d * d;
+    }
+    return std::sqrt(d2) * weapon.s;
 }
 
 bool loadPlayerSeat(const GameData& data, const std::string& kf, PlayerBody& b) {
