@@ -32,6 +32,27 @@ const char* better(double mine, double worn) {
     return a > b ? " (+)" : a < b ? " (-)" : "";
 }
 
+// El DAM de la ficha, como el del original: con la explosión de lo que dispara y, en las automáticas, lo que hacen por segundo
+// contando la recarga. No es lo que hace cada bala: eso lo dice weaponPower
+double cardDamage(CharacterSystem& cs, uint32_t form) {
+    const ItemInfo* in = cs.items().item(form);
+    const WeaponStats* w = cs.weaponStats(form);
+    if (!in || !w) return in ? cs.weaponPower(P, form, in->damage, false) : 0;
+    StatsDb& db = cs.statsDb();
+    const double cond = std::clamp(double(cs.playerInventory().condition(form)), 0.0, 1.0);
+    double dmg = in->damage;
+    ExplosionStats x;
+    if (w->projectile.explosionId && readExplosion(cs.esm(), w->projectile.explosionId, x))
+        dmg += x.damage * (w->health > 0 ? db.gmst("fDamageGunWeapCondBase", 0.66f) + db.gmst("fDamageGunWeapCondMult", 0.34f) * cond : 1.0);
+    dmg = cs.weaponPower(P, form, dmg, w->melee());
+    if (!w->automatic() || w->melee() || !(w->fireRate > 0)) return dmg;
+    const int step = int(cond * 10);  // diez escalones; con el estado entero, sin merma
+    const double wear = step > 9 ? 1.0 : double(db.gmst(("fWeaponConditionRateOfFire" + std::to_string(step + 1)).c_str(), step == 9 ? 1.0f : 0.82f + 0.02f * float(step)));
+    const int clip = w->anim <= kAnimLauncher ? std::max(1, w->clipSize) : 1;
+    const double rate = 1 / (1 / double(w->fireRate) + double(w->reloadTime) * w->animMult / clip);
+    return dmg * w->numProjectiles * wear * w->animMult * rate * w->attackMult;
+}
+
 std::string textField(const EsmFile& esm, uint32_t form, uint32_t tag) {
     const Record* r = form ? esm.byFormId(form) : nullptr;
     std::vector<SubRecord> subs;
@@ -176,16 +197,10 @@ PipState CharacterMenus::pipState() const {
         o.item.value = num(cs_.itemWorth(form, cond));
         if ((weapon || armor) && in->health > 0) o.item.condition = cond;
         if (weapon) {
-            const WeaponStats* ws = cs_.weaponStats(form);
-            const bool melee = ws && ws->melee();
-            const double power = cs_.weaponPower(P, form, in->damage, melee);
+            const double power = cardDamage(cs_, form);
             o.item.damage = num(power);
             // Frente al arma empuñada
-            const uint32_t held = inv.equippedWeapon(cs_.items());
-            if (const ItemInfo* other = held && held != form ? cs_.items().item(held) : nullptr) {
-                const WeaponStats* hs = cs_.weaponStats(held);
-                o.item.damage += better(power, cs_.weaponPower(P, held, other->damage, hs && hs->melee()));
-            }
+            if (const uint32_t held = inv.equippedWeapon(cs_.items()); held && held != form) o.item.damage += better(power, cardDamage(cs_, held));
             if (in->ammo) {
                 o.item.ammo = cs_.formName(in->ammo);
                 o.item.ammoCount = std::to_string(cs_.itemCount(P, in->ammo));

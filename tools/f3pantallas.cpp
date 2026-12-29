@@ -385,12 +385,51 @@ int pantallasCommand(int argc, char** argv) {
         };
         check("la ropa se compara con la puesta", signs(walk(ItemKind::Apparel), false));
         check("peor que la puesta, (-)", pick(extra[2], "ropa_peor").item.dr.find("(-)") != std::string::npos);
+        {
+            const uint32_t best = F("ArmorCombat");
+            const float worn = cs.itemCondition(P, best);
+            cs.setItemCondition(P, best, 1);
+            cs.equipItem(P, extra[2], false, true);
+            check("mejor que la puesta, (+)", pick(best, "ropa_mejor").item.dr.find("(+)") != std::string::npos);
+            cs.equipItem(P, best, false, true);
+            cs.setItemCondition(P, best, worn);
+        }
         go(I::Left);
         const uint32_t held = cs.playerWeapon();
         cs.equipItem(P, F("WeapHuntingRifle"), false, true);
         check("las armas se comparan con la empuñada", signs(walk(ItemKind::Weapon), true));
         check("mejor, (+)", pick(extra[0], "arma_mejor").item.damage.find("(+)") != std::string::npos);
         check("peor, (-)", pick(extra[1], "arma_peor").item.damage.find("(-)") != std::string::npos);
+        {
+            // El DAM de las automáticas y las explosivas, a mano con los datos de cada arma (habilidad 100 y estado entero)
+            const char* const kAuto[] = {"WeapMinigun", "Weap10mmSubmachineGun", "WeapChineseAssaultRifle", "WeapAssaultRifle", "WeapGatlingLaser"};
+            const int kWant[] = {75, 37, 51, 38, 128};
+            for (int i = 0; i < 5; ++i) {
+                const uint32_t f = F(kAuto[i]);
+                const WeaponStats* w = cs.weaponStats(f);
+                const double was = w ? cs.getAV(P, int(w->skill)) : 0;
+                const bool had = cs.playerInventory().count(f) > 0;
+                if (!had) cs.addItem(P, f, 1, true);
+                const float cond = cs.itemCondition(P, f);
+                cs.setItemCondition(P, f, 1);
+                if (w) cs.setAV(P, int(w->skill), 100);
+                const int got = std::atoi(pick(f, (std::string("dam_") + kAuto[i]).c_str()).item.damage.c_str());
+                std::printf("   %s: DAM %d, el del original %d\n", kAuto[i], got, kWant[i]);
+                check("el DAM de la automática es el del original", got == kWant[i]);
+                if (w) cs.setAV(P, int(w->skill), was);
+                cs.setItemCondition(P, f, cond);
+                if (!had) cs.removeItem(P, f, 1, true);
+            }
+            for (const char* e : {"WeapFatMan", "WeapMissileLauncher", "WeapGrenadeFrag"})
+                if (const uint32_t f = F(e)) {
+                    const bool had = cs.playerInventory().count(f) > 0;
+                    if (!had) cs.addItem(P, f, 1, true);
+                    const std::string d = pick(f, (std::string("dam_") + e).c_str()).item.damage;
+                    std::printf("   %s: DAM %s\n", e, d.c_str());
+                    check("la explosiva cuenta su explosión", std::atoi(d.c_str()) > 40 && d.find("(+)") != std::string::npos);
+                    if (!had) cs.removeItem(P, f, 1, true);
+                }
+        }
         const std::string own = pick(F("WeapHuntingRifle"), "arma_empunada").item.damage;
         check("la empuñada, sin signo", !own.empty() && own.find('(') == std::string::npos);
         if (held) cs.equipItem(P, held, false, true);
