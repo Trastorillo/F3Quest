@@ -3,7 +3,7 @@
 //   1. Sin datos del juego: lo que hace EyeHeight cuando el jugador se levanta del sofá, se sienta, se agacha, centra la vista...
 //   2. Con <Data>: el cuerpo en cada momento de esas escenas (mide siempre lo mismo y los pies pisan el suelo), los pies en
 //      el Yermo (en llano, en cuesta, andando) y sentado en los asientos de una celda.
-//   --solo escenas | yermo | asientos
+//   --solo escenas | vuelo | yermo | asientos
 //   base: capturas <base>_*.png     --celda EDID  dónde probar los asientos (MegatonMoriartysSaloon)
 //   --mundo x,y  celda del Yermo del centro (-4,-4)
 #include <algorithm>
@@ -302,6 +302,78 @@ void scenes(const PlayerBody* b, const GameData* gd, const std::string& base) {
     }
 }
 
+#ifndef F3_ANTES
+// Volando con la mochila de Port Dev: de pie, sube, quieto en el aire, avanza, baja y se posa. before: como antes, sin saber que vuela
+void flight(const PlayerBody& b, const GameData& gd, const std::string& base, bool before) {
+    std::printf("vuelo%s\n", before ? " (como antes)" : "");
+    const float kAt[] = {0.5f, 3, 5, 9};
+    const char* const kWhat[] = {"de pie", "quieto en el aire", "avanzando", "posado"};
+    const float dt = 1 / 72.0f;
+    float feet[3] = {0, 0, 0}, z = 0, headGap = 0, step = 0, stepAt = 0, last[2][3] = {}, walked[2] = {0, 0}, hang = 1e9f;
+    BodyPoseState st;
+    CellScene pic;
+    std::vector<NifXform> w;
+    size_t next = 0;
+    for (int f = 0; next < 4; ++f) {
+        const float t = float(f) * dt;
+        const bool ahead = t >= 3.5f && t < 5.5f;
+        if (t >= 1 && t < 1.5f) z += 240 * dt;
+        if (t >= 6) z = std::max(0.0f, z - 120 * dt);
+        if (ahead) feet[1] += 200 * dt;
+        feet[0] = float(next) * 90, feet[2] = z;
+        BodyPoseInput in = inputAt(feet, z + b.eyeHeight, 0);
+        in.air = z > 0 && !before;
+        in.vel[1] = ahead ? 200.0f : 0.0f;
+        posePlayerBody(b, st, in, t, w);
+        const float* h = w[size_t(b.head)].t;
+        headGap = std::max(headGap, std::hypot(std::hypot(h[0] - in.eye[0], h[1] - in.eye[1]), h[2] - in.eye[2]));
+        for (int k = 0; k < 2; ++k) {
+            const float* foot = w[size_t(b.feet[k])].t;
+            float d = 0;
+            for (int i = 0; i < 3; ++i) {
+                const float rel = foot[i] - feet[i];
+                if (f) d += (rel - last[k][i]) * (rel - last[k][i]);
+                last[k][i] = rel;
+            }
+            d = std::sqrt(d);
+            if (d > step) step = d, stepAt = t;
+            if (t >= 4.5f && t <= 5.4f) walked[k] += d;
+            if (t >= 2 && t <= 5.9f) hang = std::min(hang, w[size_t(b.thigh[k])].t[2] - foot[2]);
+        }
+        if (t < kAt[next]) continue;
+        std::printf("   %.1f s, %s: a %.0f unidades del suelo\n", t, kWhat[next], z);
+        if (next == 3) {
+            const Soles so = soles(b, w, 0, nullptr);
+            const float low = std::max(so.deep[0], so.deep[1]);
+            check(std::fabs(low) < 1.5f, "posado, la suela más baja bajo el suelo", low, "unidades");
+        }
+        if (!base.empty()) {
+            std::vector<NifXform> here = w;
+            for (NifXform& x : here) x.t[1] -= feet[1];
+            std::vector<int> tex;
+            NifModel m = skinned(b, here, tex);
+            addModel(pic, std::move(m), tex, b.textures);
+        }
+        ++next;
+    }
+    if (before) {
+        std::printf("   avanzando, lo que se mueve cada pie de 4,5 a 5,4 s: %.1f y %.1f unidades\n", walked[0], walked[1]);
+    } else {
+        check(walked[0] < 6, "avanzando no da pasos: lo que se mueve el pie izquierdo de 4,5 a 5,4 s", walked[0], "unidades");
+        check(walked[1] < 6, "avanzando no da pasos: lo que se mueve el pie derecho de 4,5 a 5,4 s", walked[1], "unidades");
+        check(hang >= 40, "cuelgan: del tobillo a su cadera, lo menos", hang, "unidades");
+    }
+    check(headGap < 14, "de los ojos a la cabeza, lo más", headGap, "unidades");
+    std::printf("   (lo que más se mueve un pie, a los %.2f s)\n", stepAt);
+    check(step < 8, "lo más que se mueve un pie en un fotograma", step, "unidades");
+    if (base.empty()) return;
+    addFloor(pic, -70, 340);
+    light(pic);
+    const float at[3] = {135, 0, 40};
+    render(gd, pic, at, 520, 3.14159265f + 0.9f, -0.05f, 60, base + (before ? "_volando_antes.png" : "_volando.png"));
+}
+#endif
+
 void merge(CellScene& dst, CellScene&& src) {
     const int modelBase = int(dst.models.size()), texBase = int(dst.textures.size());
     for (auto& m : src.models) dst.models.push_back(std::move(m));
@@ -519,7 +591,7 @@ int alturaCommand(int argc, char** argv) {
         const std::string a = argv[i];
         if (a == "--celda" && i + 1 < argc) cell = argv[++i];
         else if (a == "--mundo" && i + 1 < argc) std::sscanf(argv[++i], "%d,%d", &cx, &cy);
-        else if (a == "--solo" && i + 1 < argc) what = argv[++i];  // escenas, yermo o asientos
+        else if (a == "--solo" && i + 1 < argc) what = argv[++i];  // escenas, vuelo, yermo o asientos
         else if (a.rfind("--", 0) == 0) return 2;
         else if (a == "-") continue;
         else if (dir.empty()) dir = a;
@@ -556,6 +628,9 @@ int alturaCommand(int argc, char** argv) {
         }
 #endif
         if (what.empty() || what == "escenas") scenes(&b, &gd, base);
+#ifndef F3_ANTES
+        if (what.empty() || what == "vuelo") flight(b, gd, base, false), flight(b, gd, base, true);
+#endif
         if (what.empty() || what == "yermo") wasteland(esm, gd, b, cx, cy, base);
 #ifndef F3_ANTES
         if (what.empty() || what == "asientos") seats(esm, gd, b, cell, base);

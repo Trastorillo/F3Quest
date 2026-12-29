@@ -1198,7 +1198,8 @@ void plantFeet(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput& in, 
         const int T = b.thigh[k], C = b.calf[k], F = b.feet[k];
         const V3 H = v3(act[size_t(T)].t), K0 = v3(act[size_t(C)].t), A0 = v3(act[size_t(F)].t);
         V3 A = A0;
-        A.z = (in.feetZ + st.footLift[k] + height[k] - root.t[2]) / s;
+        // Volando no hay suelo que buscar: el pie, donde cuelga
+        A.z = (1 - st.air) * (in.feetZ + st.footLift[k] + height[k] - root.t[2]) / s + st.air * A0.z;
         float foot[9];
         std::memcpy(foot, act[size_t(F)].r, sizeof(foot));
         if (std::fabs(A.z - A0.z) > 0.01f) {
@@ -1236,6 +1237,30 @@ void plantFeet(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput& in, 
     }
 }
 
+// Volando, las piernas cuelgan de las caderas: rodillas algo dobladas, puntas hacia abajo, un vaivén suave (cada una a su aire) y,
+// al avanzar, se quedan un poco atrás. No es una animación del juego, que no vuela: los ángulos (radianes) son a ojo
+void dangleLegs(const PlayerBody& b, const BodyPoseState& st, float t, const std::vector<NifXform>& local, std::vector<NifXform>& act) {
+    const float back = 0.35f * std::clamp(st.airVel[0] / 300, -1.0f, 1.0f), side = 0.2f * std::clamp(st.airVel[1] / 300, -1.0f, 1.0f);
+    for (int k = 0; k < 2; ++k) {
+        if (b.thigh[k] < 0 || b.calf[k] < 0 || b.feet[k] < 0) continue;
+        const float sway = std::sin(t * 1.7f + float(k) * 2.1f), late = std::sin(t * 1.7f + float(k) * 2.1f - 0.8f);
+        // Alrededor de X (la derecha): + lleva hacia delante lo que cuelga
+        const float turn[3] = {(k ? 0.26f : 0.16f) + 0.05f * sway - back, (k ? -0.5f : -0.36f) + 0.07f * late, -0.35f};
+        const int bones[3] = {b.thigh[k], b.calf[k], b.feet[k]};
+        for (int i = 0; i < 3; ++i) {
+            float q[9], r[9];
+            rotAxis(V3{1, 0, 0}, turn[i] * st.air, q);
+            mul(q, act[size_t(bones[i])].r, r);
+            if (i == 0) {
+                rotAxis(V3{0, 1, 0}, side * st.air, q);
+                mul(q, r, r);
+            }
+            setRot(act[size_t(bones[i])], r);
+            propagate(*b.rig.skeleton, local, act, bones[i]);
+        }
+    }
+}
+
 }  // namespace
 
 void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput& in, float t, std::vector<NifXform>& world) {
@@ -1257,7 +1282,7 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
     const float eyeH = in.eye[2] - in.feetZ;
     const float scale = in.scale > 0 ? in.scale : b.scale;
     const bool seated = in.seated && b.seat;
-    if (seated) st.yaw = in.seatYaw, st.crouch = st.move = 0;
+    if (seated) st.yaw = in.seatYaw, st.crouch = st.move = st.air = st.airGo = 0;
 
     // Pose del esqueleto (espacio del actor: pies en el origen, mirando a +Y)
     if (seated) {
@@ -1266,13 +1291,19 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         // Agachado: de 0 a 1 según lo que han bajado los ojos respecto a la bajada del agachado del juego
         float drop = (b.crouchDrop > 1 ? b.crouchDrop : 40.0f) * scale;
         float target = std::clamp((b.eyeHeight * scale - eyeH - drop * 0.2f) / (drop * 0.6f), 0.0f, 1.0f);
+        if (in.air) target = 0;  // sin suelo no se agacha: con los ojos más bajos, cuelga más abajo
         float kSmooth = in.dt > 0 ? std::min(1.0f, in.dt * 8.0f) : 1.0f;
         st.crouch += (target - st.crouch) * kSmooth;
         // Movimiento respecto al cuerpo: adelante (-sin, cos) y derecha (cos, sin)
         float cy = std::cos(st.yaw), sy = std::sin(st.yaw);
         float vf = in.vel[0] * -sy + in.vel[1] * cy, vr = in.vel[0] * cy + in.vel[1] * sy;
         float speed = std::sqrt(vf * vf + vr * vr);
-        st.move += ((speed > 5 ? 1.0f : 0.0f) - st.move) * kSmooth;
+        st.move += ((speed > 5 && !in.air ? 1.0f : 0.0f) - st.move) * kSmooth;
+        const float airStep = in.dt > 0 ? in.dt * 4 : 1.0f;
+        st.airGo = std::clamp(st.airGo + (in.air ? airStep : -airStep), 0.0f, 1.0f);
+        st.air = st.airGo * st.airGo * (3 - 2 * st.airGo);
+        const float lag = in.dt > 0 ? std::min(1.0f, in.dt * 4) : 1.0f;
+        st.airVel[0] += ((in.air ? vf : 0) - st.airVel[0]) * lag, st.airVel[1] += ((in.air ? vr : 0) - st.airVel[1]) * lag;
         // Fase del paso: la animación avanza lo que avanza el jugador
         // (vueltas por segundo = velocidad / lo que avanza una vuelta, que es su velocidad por lo que dura)
         const float run = std::clamp(in.run, 0.0f, 1.0f);
@@ -1348,14 +1379,19 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         // Al correr o andar agachado la animación baja la cabeza más que los ojos del jugador: el cuerpo sube con ellos (las
         // piernas, que ahí van dobladas, llegan al suelo), o los hombros quedarían bajos para los brazos
         root.t[2] = std::min(in.feetZ + 6.0f * scale * std::max(st.move, st.crouch), in.eye[2] - modelEye * root.s);
+        root.t[2] += (in.eye[2] - modelEye * root.s - root.t[2]) * st.air;  // volando cuelga de la cabeza
     }
 
     // Locales de la pose animada, para recolocar a los hijos de lo que mueva la IK
     std::vector<NifXform> local(act.size());
-    for (size_t i = 0; i < act.size(); ++i) {
-        int p = skel.nodes[i].parent;
-        local[i] = p >= 0 ? act[size_t(p)].inverse() * act[i] : act[i];
-    }
+    const auto locals = [&] {
+        for (size_t i = 0; i < act.size(); ++i) {
+            int p = skel.nodes[i].parent;
+            local[i] = p >= 0 ? act[size_t(p)].inverse() * act[i] : act[i];
+        }
+    };
+    locals();
+    if (!seated && st.air > 1e-3f) dangleLegs(b, st, t, local, act), locals();
 
     if (!seated) plantFeet(b, st, in, local, act, root);
 
