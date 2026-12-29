@@ -734,7 +734,7 @@ que pueden no dar justo donde los ve.
    tienda en ese momento, con las condiciones de los datos (`GameWorld::sells`). Nada cambia de manos hasta que contesta el anfitrión: un
    corte no cuesta chapas ni objetos. Hace falta la 2.5 en las dos gafas; con una anterior, no pasa nada al pulsar. A un desconocido hay
    que darle permiso, como para coger. No está: que le reparen cosas al invitado, ni los médicos. Se prueba con `f3info red visita comercio <Data>`.
-   **Puertas y ordenadores (versión siguiente a la 2.6.4).** El visitante abre y cierra puertas en la partida del anfitrión, y usa sus ordenadores: lo que
+   **Puertas y ordenadores (2.6.5).** El visitante abre y cierra puertas en la partida del anfitrión, y usa sus ordenadores: lo que
    desbloquea o apaga (puertas, torretas) cambia allí y se queda así.
    - Puerta con llave: vale la llave de cualquiera de los dos. Si no hay, la fuerza el visitante con sus ganzúas y su habilidad, y la experiencia es
      suya. Si la atasca, solo se le atasca a él. A otro sitio se sigue yendo detrás del anfitrión, pero la puerta ya queda sin llave para él.

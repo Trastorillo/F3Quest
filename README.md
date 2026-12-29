@@ -24,6 +24,15 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 2.6.5
+
+- Los muertos ya no se quedan de pie hasta que los coges. Pasaba sobre todo al salir de un sitio o guardar mientras un cuerpo caía, y con los robots. Los que ya se guardaron de pie siguen así hasta que los cojas.
+- Al visitar la partida de un amigo se pueden abrir puertas, forzar sus cerraduras y usar ordenadores: lo que se desbloquea o se apaga, como puertas y torretas, cambia también en la partida del anfitrión.
+- Para lo del visitante, los dos jugadores necesitan la 2.6.5. Un desconocido necesita permiso del anfitrión para las cerraduras y los ordenadores. Las cajas cerradas con llave y los botones de pared aún no se pueden usar de visita.
+- Los cambios de la 2.6.5 se han probado en PC; falta comprobarlos en las gafas, también entre dos gafas.
+
+**English:** Dead bodies no longer stay standing until you grab them. It mostly happened when leaving a place or saving while a body was falling, and with robots. Bodies already saved standing stay that way until you grab them. When visiting a friend's game you can open doors, pick their locks and use computers: whatever you unlock or turn off, such as doors and turrets, also changes in the host's game. Both players need 2.6.5 for this, and a stranger needs the host's permission for locks and computers. Locked containers and wall buttons can't be used while visiting yet. The 2.6.5 changes have been tested on PC, but not yet on the headset or between two headsets.
+
 ## Estado de la versión 2.6.4
 
 - El agua de cuevas, túneles y edificios ya no sale como un plano blanco: tiene su color, olas y profundidad.
