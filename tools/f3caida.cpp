@@ -9,6 +9,8 @@
 //       lo que cuesta la postura de un muerto congelado frente a la de la animación
 //   f3info caida <Data> --fuera <mundo> <x> <y> [--max n]   en campo abierto: los personajes de alrededor mueren en n sitios
 //       de esa celda, con física y con la animación, y se mira cuánto queda cada uno por debajo del suelo
+//   f3info caida <Data> --lejos <celda> [--activar filtro]... [--max n]   mueren con el jugador lejos, y sin física, y al volver
+//       a la celda: que acaben tendidos y no de pie ni cabeza abajo
 //   f3info caida <Data> --pruebas <celda>   congelarse, volver a la celda, guardar, tiro, agarrar y los límites
 #include <algorithm>
 #include <chrono>
@@ -136,7 +138,7 @@ struct Options {
     std::string cell, png;
     std::vector<std::string> enable;
     int maxActors = 8, together = 1, limit = 3;
-    bool cost = false, tests = false;
+    bool cost = false, tests = false, away = false;
 };
 
 int runCell(const std::string& dir, const Options& o) {
@@ -172,6 +174,61 @@ int runCell(const std::string& dir, const Options& o) {
         in.eye[2] += 110;
         w.playerInput(in);
     };
+
+    if (o.away) {
+        // Lo más alto de su esqueleto y su cabeza, sobre sus pies
+        struct Tall { float top = -1e9f, head = 0; };
+        auto tall = [&](CombatWorld& in, uint32_t ref) {
+            Tall t;
+            const Combatant& c = *in.combatant(ref);
+            const Placement& p = c.scene->placements[size_t(c.placement)];
+            const NifModel& sk = *c.scene->rigs[size_t(c.scene->modelRig[size_t(p.model)])].skeleton;
+            std::vector<NifXform> world;
+            if (!in.actorPose(c.scene, c.placement, world)) poseSkeleton(sk, {}, world);
+            float floor = c.pos[2];
+            cw.groundHeight(c.pos[0], c.pos[1], c.pos[2] + 40, c.pos[2] - 300, floor);
+            for (size_t i = 0; i < world.size() && i < sk.nodes.size(); ++i) {
+                if (sk.nodes[i].name.rfind("Bip01", 0) != 0) continue;
+                const float* x = world[i].t;
+                const float z = p.m[2] * x[0] + p.m[6] * x[1] + p.m[10] * x[2] + p.m[14] - floor;
+                t.top = std::max(t.top, z);
+                if (low(sk.nodes[i].name) == "bip01 head") t.head = z;
+            }
+            return t;
+        };
+        int bad = 0;
+        std::printf("%-28s %8s | %-24s | %-24s | %-24s\n", "personaje", "de pie", "lejos: alto, cabeza", "sin física", "al volver a la celda");
+        for (uint32_t ref : refs) {
+            const Combatant& c = *w.combatant(ref);
+            if (c.state == Combatant::kDead) continue;  // ya estaba muerto en los datos
+            const Tall up = tall(w, ref);
+            std::string line;
+            char b[120];
+            bool ok = true;
+            for (int how = 0; how < 3; ++how) {
+                CombatWorld other(esm, gd);
+                other.ragdollLimits.on = how == 0;
+                other.setScene(&sc, &cw);
+                in.feet[0] = c.pos[0] + 5000, in.feet[1] = c.pos[1], in.feet[2] = c.pos[2];
+                std::memcpy(in.eye, in.feet, sizeof(in.eye));
+                other.playerInput(in);
+                other.kill(ref, 0);
+                for (int f = 0; f < (how == 2 ? 2 : 72 * 8); ++f) other.tick(dt);
+                if (how == 2) other.setScene(nullptr, nullptr), other.setScene(&sc, &cw), other.playerInput(in), other.tick(dt);
+                const Tall t = tall(other, ref);
+                // Con física manda ella: basta con que no haya quedado tan alto como de pie (un centauro se queda sentado)
+                // Sin ella, los de cuatro patas se quedan patas arriba; lo que no puede ser es la cabeza en el suelo y los pies en alto
+                const bool lies = t.top > -20 && (other.combatant(ref)->ragdoll ? t.top < std::max(up.top, 60.0f) : t.top < 60 || t.head > 0.2f * t.top);
+                ok = ok && lies;
+                std::snprintf(b, sizeof b, " | %5.0f %5.0f %-8s %s", t.top, t.head, other.combatant(ref)->ragdoll ? "física" : "", lies ? "    " : "MAL ");
+                line += b;
+            }
+            bad += !ok;
+            std::printf("%-28s %8.0f%s\n", c.edid.c_str(), up.top, line.c_str());
+        }
+        std::printf("%d mal de %zu\n", bad, refs.size());
+        return bad ? 1 : 0;
+    }
 
     if (o.cost) {
         // La postura de cada fotograma: animación de muerte, cayendo y congelado
@@ -281,7 +338,9 @@ int runCell(const std::string& dir, const Options& o) {
         for (float& v : in.feet) v += 5000;
         w.playerInput(in);
         w.kill(ref, 0);
-        check("lejos del jugador, con la animación", !w.combatant(ref)->ragdoll, 0);
+        const Combatant& far = *w.combatant(ref);
+        const bool acts = far.anims && (!far.anims->deaths.empty() || far.anims->getUp);
+        check(acts ? "lejos del jugador, con la animación" : "lejos del jugador y sin animación de muerte, con física", acts == !far.ragdoll, 0);
         std::printf("%d fallos\n", failed);
         return failed != 0;
     }
@@ -505,6 +564,7 @@ int caidaCommand(int argc, char** argv) {
         else if (a == "--limite" && i + 1 < argc) o.limit = std::atoi(argv[++i]);
         else if (a == "--coste") o.cost = true;
         else if (a == "--pruebas") o.tests = true;
+        else if (a == "--lejos") o.away = true;
         else if (o.cell.empty()) o.cell = a;
         else o.png = a;
     }

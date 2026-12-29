@@ -184,6 +184,12 @@ struct NifModel;
 bool loadNifCollision(const uint8_t* data, size_t size, const NifModel& model, std::vector<float>& tris,
                       std::map<std::string, int>* skipped = nullptr);
 
+// Las formas sin ninguna propiedad de sombreado (BSShader...) no se cargan: el original no tiene con qué pintarlas. Son restos
+// de quien hizo el modelo (el volumen que dispara un cepo o un hilo, huesos, emisores, guías) y salían como cajas lisas. Las
+// que no traen ninguna propiedad son del LOD del terreno, que toma su textura del fichero (buildLodBlock): esas sí.
+// Las herramientas de PC lo ponen para contarlas (f3info cajas)
+extern bool nifKeepUnshaded;
+
 struct NifFx;  // efectos del modelo (src/data/nif_fx.h)
 
 struct NifModel {
@@ -194,6 +200,7 @@ struct NifModel {
     std::vector<NifShape> shapes;
     size_t skippedEditorMarkers = 0;  // nodos EditorMarker descartados
     size_t skippedRefraction = 0;  // formas que solo deforman lo de detrás (kShaderRefraction), descartadas
+    size_t skippedUnshaded = 0;  // formas sin sombreador, descartadas (nifKeepUnshaded)
     size_t skippedSkinned = 0;  // formas con esqueleto (se pintan quietas, en pose de reposo)
     std::vector<NifNode> nodes;  // todos los nodos recorridos, en orden (el padre antes que el hijo)
     int findNode(const std::string& name) const;  // sin distinguir mayúsculas, -1 si no está

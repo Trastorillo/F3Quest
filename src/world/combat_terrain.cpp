@@ -1,6 +1,6 @@
 // El terreno del exterior corta la vista y los disparos.
 // Es un campo de alturas y no está en la colisión de las celdas, así que los rayos se cruzan aquí con él. Entre dos cortes
-// seguidos con la rejilla de vértices (líneas en x, en y, y la diagonal de cada cuadro) el terreno es un solo triángulo:
+// seguidos con la rejilla de vértices (líneas en x, en y, y las dos diagonales, que se alternan) el terreno es un solo triángulo:
 // basta mirar la altura en esos cortes para no saltarse ninguna loma, sin tantear a pasos fijos.
 #include <algorithm>
 #include <cmath>
@@ -26,9 +26,9 @@ bool CombatWorld::rayTerrain(const float o[3], const float dir[3], float maxDist
     float gap = known ? o[2] - h : 0, t = 0;
     // Próximo corte con cada familia de líneas y cuánto hay entre dos cortes
     const float inf = std::numeric_limits<float>::infinity();
-    const float at[3] = {o[0], o[1], o[0] - o[1]}, speed[3] = {dir[0], dir[1], dir[0] - dir[1]};
-    float next[3], every[3];
-    for (int k = 0; k < 3; ++k) {
+    const float at[4] = {o[0], o[1], o[0] - o[1], o[0] + o[1]}, speed[4] = {dir[0], dir[1], dir[0] - dir[1], dir[0] + dir[1]};
+    float next[4], every[4];
+    for (int k = 0; k < 4; ++k) {
         if (std::fabs(speed[k]) < 1e-5f) { next[k] = every[k] = inf; continue; }
         const float cell = std::floor(at[k] / kLandSpacing);
         const float line = (speed[k] > 0 ? cell + 1 : cell) * kLandSpacing;
@@ -36,8 +36,8 @@ bool CombatWorld::rayTerrain(const float o[3], const float dir[3], float maxDist
         every[k] = kLandSpacing / std::fabs(speed[k]);
     }
     while (t < maxDist) {
-        const float to = std::min({next[0], next[1], next[2], maxDist});
-        for (int k = 0; k < 3; ++k)
+        const float to = std::min({next[0], next[1], next[2], next[3], maxDist});
+        for (int k = 0; k < 4; ++k)
             if (next[k] <= to) next[k] += every[k];
         const float x = o[0] + dir[0] * to, y = o[1] + dir[1] * to;
         const bool here = terrain(x, y, h);
@@ -72,9 +72,10 @@ void CombatWorld::terrainIn(const float lo[3], const float hi[3], std::vector<Co
             }
             if (!known) continue;
             // Cortado como lo corta TerrainChunk::heightAt
+            const int from = landSplitsOther(y, x) ? 1 : 0;
             for (int k = 1; k < 3; ++k) {
                 CollisionTri t;
-                std::memcpy(t.a, p[0], sizeof(t.a)), std::memcpy(t.b, p[k], sizeof(t.b)), std::memcpy(t.c, p[k + 1], sizeof(t.c));
+                std::memcpy(t.a, p[from], sizeof(t.a)), std::memcpy(t.b, p[from + k], sizeof(t.b)), std::memcpy(t.c, p[(from + k + 1) % 4], sizeof(t.c));
                 t.land = true;
                 if (std::max({t.a[2], t.b[2], t.c[2]}) >= lo[2]) out.push_back(t);
             }

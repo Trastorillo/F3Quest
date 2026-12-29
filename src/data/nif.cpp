@@ -778,6 +778,8 @@ bool loadNifRagdoll(const uint8_t* data, size_t size, const NifModel& skel, NifR
     return !out.bodies.empty() && !out.joints.empty();
 }
 
+bool nifKeepUnshaded = false;
+
 bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error, bool ignoreRoot, int stage) {
     out = {};
     Header h;
@@ -1108,6 +1110,10 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         hiddenAtStart[size_t(target)] = on == 0;
     }
     int hiddenDepth = 0;
+    int shadedDepth = 0;  // nodos por encima con un sombreador, que vale para lo que cuelga de ellos
+    const auto shaded = [&](const std::vector<int32_t>& props) {
+        return std::any_of(props.begin(), props.end(), [&](int32_t p) { return typeOf(p).find("Shader") != std::string::npos; });
+    };
 
     std::function<void(int32_t, const Xform&, int)> walk = [&](int32_t b, const Xform& parent, int parentNode) {
         if (b < 0 || uint32_t(b) >= numBlocks || visited[b]) return;
@@ -1134,7 +1140,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             const bool on;
             Depth(int& c, bool o) : n(c), on(o) { n += on; }
             ~Depth() { n -= on; }
-        } depth(hiddenDepth, hiddenAtStart[size_t(b)]);
+        } depth(hiddenDepth, hiddenAtStart[size_t(b)]), lit(shadedDepth, isNode && shaded(av.properties));
         std::string name = (av.name >= 0 && size_t(av.name) < h.strings.size()) ? h.strings[size_t(av.name)] : "";
         // Los nodos "EditorMarker" solo se ven en el editor del juego: el motor los descarta por el nombre.
         if (name.size() >= 12) {
@@ -1190,6 +1196,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             sh.startsHidden = hiddenDepth > 0;
             sh.local = av.xf;
             shadeInfo(av.properties, sh);
+            if (!nifKeepUnshaded && !av.properties.empty() && !shadedDepth && !shaded(av.properties)) { out.skippedUnshaded++; return; }
             // Deformar lo de detrás pediría copiar la imagen a medio pintar, muy caro en las gafas: no se cargan. Pintadas
             // como una malla cualquiera son manchas blancas (los propulsores de Andy en el cumpleaños)
             if (sh.shaderFlags >= 0 && (sh.shaderFlags & kShaderRefraction)) { out.skippedRefraction++; return; }

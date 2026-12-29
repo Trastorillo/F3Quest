@@ -35,6 +35,16 @@ constexpr int kMaxLandLayers = 6;       // capas por cuadrante que se pintan (ad
 // La textura del suelo se repite cada kLandTextureTile unidades. Valor por comprobar en las gafas.
 constexpr float kLandTextureTile = 512.0f;
 
+// Por dónde se parte en dos triángulos el cuadro (fila r, columna c) del terreno. Como en el original, alterna en damero:
+// los pares por la diagonal 00-11 y los impares por la 10-01. Las mallas de navegación, hechas sobre el terreno, lo dicen
+// (`f3info papeles <Data> --diagonal Wasteland`). Vale lo mismo contando dentro de un cuadrante, que tiene 16 de lado.
+inline bool landSplitsOther(int r, int c) { return ((r + c) & 1) != 0; }
+// Sus dos triángulos, por esquinas: 0 = 00, 1 = 10, 2 = 01, 3 = 11 (primero la columna)
+inline const int* landCorners(int r, int c) {
+    static constexpr int kCorners[2][6] = {{0, 1, 3, 0, 3, 2}, {0, 1, 2, 1, 3, 2}};
+    return kCorners[landSplitsOther(r, c)];
+}
+
 inline int cellCoord(float v) { return int(std::floor(v / kExteriorCellSize)); }
 
 // Índice de un espacio de mundo: qué celda hay en cada (x, y), su terreno y sus referencias.

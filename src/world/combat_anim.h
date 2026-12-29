@@ -131,7 +131,8 @@ struct CombatAnimState {
     bool loop = true;
     bool hold = false;     // al acabar se queda en el último fotograma (muerte)
     bool reverse = false;  // cur se reproduce al revés (la muerte de la cucaracha: levantarse hacia atrás)
-    // Caída de una criatura sin animación de muerte: se da la vuelta (0-1) y se queda patas arriba
+    // Caída de una criatura sin animación de muerte: se da la vuelta (0-1) y se queda patas arriba. Si va
+    // erguida (un necrófago, un supermutante), cae de espaldas: con la vuelta quedaría cabeza abajo
     float flip = -1;
     float flipHeight = 10;
     PoseFix deathFix;      // apoyo en el suelo del cuerpo muerto (se calcula una vez)

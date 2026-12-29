@@ -697,8 +697,9 @@ int iaCommand(int argc, char** argv) {
                     if (!view.terrain(x + 0.01f, y + 0.01f, z[0]) || !view.terrain(x + g - 0.01f, y + 0.01f, z[1]) ||
                         !view.terrain(x + g - 0.01f, y + g - 0.01f, z[2]) || !view.terrain(x + 0.01f, y + g - 0.01f, z[3])) continue;
                     const float p[4][3] = {{x, y, z[0]}, {x + g, y, z[1]}, {x + g, y + g, z[2]}, {x, y + g, z[3]}};
-                    std::memcpy(a.a, p[0], 12), std::memcpy(a.b, p[1], 12), std::memcpy(a.c, p[2], 12);
-                    std::memcpy(b.a, p[0], 12), std::memcpy(b.b, p[2], 12), std::memcpy(b.c, p[3], 12);
+                    const int k = landSplitsOther(int(std::lround(y / g)), int(std::lround(x / g))) ? 1 : 0;
+                    std::memcpy(a.a, p[k], 12), std::memcpy(a.b, p[k + 1], 12), std::memcpy(a.c, p[k + 2], 12);
+                    std::memcpy(b.a, p[k], 12), std::memcpy(b.b, p[k + 2], 12), std::memcpy(b.c, p[(k + 3) % 4], 12);
                     out.push_back(a), out.push_back(b);
                 }
         };

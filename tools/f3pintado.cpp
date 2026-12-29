@@ -604,8 +604,8 @@ int paintedOutsideCommand(int argc, char** argv) {
                                 for (int row = 0; row < 4; ++row) v[n][row] = vp[row] * q[0] + vp[4 + row] * q[1] + vp[8 + row] * q[2] + vp[12 + row];
                             }
                             float a[3][4], b[3][4];
-                            std::memcpy(a[0], v[0], 16), std::memcpy(a[1], v[1], 16), std::memcpy(a[2], v[3], 16);
-                            std::memcpy(b[0], v[0], 16), std::memcpy(b[1], v[3], 16), std::memcpy(b[2], v[2], 16);
+                            const int* at = landCorners(r, k);
+                            for (int n = 0; n < 3; ++n) std::memcpy(a[n], v[at[n]], 16), std::memcpy(b[n], v[at[3 + n]], 16);
                             R.tri(a, int(i), false), R.tri(b, int(i), false);
                         }
                     return;

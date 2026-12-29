@@ -69,12 +69,15 @@ void addTriangle(WaterSurface& s, const ExteriorCell& c, const P4 tri[3]) {
                 if (gx < kLast) clipPoly(poly, -1, 0, wx + kLandSpacing);
                 if (gy > 0) clipPoly(poly, 0, 1, -wy);
                 if (gy < kLast) clipPoly(poly, 0, -1, wy + kLandSpacing);
-                // La diagonal va de (0,0) a (1,1), como al pintar el terreno
+                // Partido como al pintar el terreno (landSplitsOther)
                 const float sg = half ? -1.0f : 1.0f;
-                clipPoly(poly, sg, -sg, sg * (wy - wx));
+                const bool other = landSplitsOther(gy, gx);
+                if (other) clipPoly(poly, -sg, -sg, sg * (wx + wy + kLandSpacing));
+                else clipPoly(poly, sg, -sg, sg * (wy - wx));
                 for (P4& p : poly) {
                     const float u = (p.x - wx) / kLandSpacing, v = (p.y - wy) / kLandSpacing;
-                    const float g = half ? h00 + (h11 - h01) * u + (h01 - h00) * v : h00 + (h10 - h00) * u + (h11 - h10) * v;
+                    const float g = other ? half ? h10 + h01 - h11 + (h11 - h01) * u + (h11 - h10) * v : h00 + (h10 - h00) * u + (h01 - h00) * v
+                                    : half ? h00 + (h11 - h01) * u + (h01 - h00) * v : h00 + (h10 - h00) * u + (h11 - h10) * v;
                     p.d = p.z - g;
                 }
                 addPiece(s, poly);
@@ -260,11 +263,12 @@ void buildWater(const EsmFile& esm, ExteriorCell& c) {
         };
         for (int y = 0; y + 1 < kLandSide; ++y)
             for (int x = 0; x + 1 < kLandSide; ++x) {
-                const int v00 = y * kLandSide + x, v11 = v00 + kLandSide + 1;
-                for (int mid : {v00 + 1, v00 + kLandSide}) {
-                    if (std::min({c.terrain.heights[v00], c.terrain.heights[mid], c.terrain.heights[v11]}) >= c.waterHeight)
-                        continue;
-                    const uint32_t a = vertex(v00), b = vertex(mid), d = vertex(v11);
+                const int v00 = y * kLandSide + x, corner[4] = {v00, v00 + 1, v00 + kLandSide, v00 + kLandSide + 1};
+                for (int half = 0; half < 2; ++half) {
+                    const int* k = landCorners(y, x) + half * 3;
+                    const int i0 = corner[k[0]], i1 = corner[k[1]], i2 = corner[k[2]];
+                    if (std::min({c.terrain.heights[i0], c.terrain.heights[i1], c.terrain.heights[i2]}) >= c.waterHeight) continue;
+                    const uint32_t a = vertex(i0), b = vertex(i1), d = vertex(i2);
                     s.indices.insert(s.indices.end(), {a, b, d});
                 }
             }

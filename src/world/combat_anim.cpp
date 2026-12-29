@@ -684,6 +684,18 @@ void combatPose(const ActorRig& rig, CombatAnimState& st, std::vector<NifXform>&
     }
     // Criatura sin animación de muerte: se da la vuelta sobre su eje largo y queda patas arriba
     if (st.flip >= 0) {
+        float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+        for (size_t i = 0; i < world.size(); ++i)
+            if (rig.skeleton->nodes[i].name.rfind("Bip01", 0) == 0)
+                for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], world[i].t[k]), hi[k] = std::max(hi[k], world[i].t[k]);
+        if (hi[2] - lo[2] > hi[1] - lo[1]) {
+            const float k = std::min(st.flip, 1.0f), a = 1.5707963f * k, c = std::cos(a), s = std::sin(a), tall = hi[2] - lo[2];
+            NifXform back;  // alrededor del eje X (a su derecha), con el cuerpo centrado donde estaba y la espalda en el suelo
+            back.r[4] = c, back.r[5] = -s, back.r[7] = s, back.r[8] = c;
+            back.t[1] = tall * 0.5f * k, back.t[2] = (0.07f * tall - lo[1]) * k;
+            for (NifXform& x : world) x = back * x;
+            return;
+        }
         float ang = 3.14159265f * std::min(st.flip, 1.0f) * (1.0f - 0.08f);  // casi del todo, un poco ladeada
         float c = std::cos(ang), s = std::sin(ang), h = st.flipHeight * 0.5f;
         NifXform rot;

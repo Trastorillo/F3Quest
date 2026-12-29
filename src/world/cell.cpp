@@ -1,5 +1,6 @@
 #include "cell.h"
 
+#include "world/settle.h"
 #include "world/leveled.h"
 #include "world/script_edits.h"
 #include "world/actor.h"
@@ -313,6 +314,7 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
         out.waterType = type;
     }
     addReferences(esm, data, esm.cellChildren(*cell), out);
+    settleDecals(out);  // los papeles del suelo
     addOrigami(out);
     return true;
 }
