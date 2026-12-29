@@ -381,7 +381,9 @@ int pantallasCommand(int argc, char** argv) {
         auto pick = [&](uint32_t f, const char* name) {
             go(I::Up, 80);
             for (int i = 0; i < 80 && m.pipState().rows[size_t(m.pipState().selected)].text.rfind(cs.formName(f), 0) != 0; ++i) go(I::Down);
-            return shot(name);
+            const PipState s = shot(name);
+            if (!view.cardFits()) check("el número y su signo caben en la casilla", false);
+            return s;
         };
         check("la ropa se compara con la puesta", signs(walk(ItemKind::Apparel), false));
         check("peor que la puesta, (-)", pick(extra[2], "ropa_peor").item.dr.find("(-)") != std::string::npos);
