@@ -39,6 +39,7 @@
 //                    jugador, cada vez donde estaba otro: cuántos fotogramas pasan metidos en lo sólido, cuántas veces lo cruzan,
 //                    con qué, si iban pasando a propósito (Combatant::pushOn), si se hunden en el suelo y cuántos llegan
 //     --preciso      con el ajuste Solid NPCs in Combat encendido (vale para cualquiera de estas pruebas)
+//     --bandos       (con --atraviesa) la mitad va a por el jugador y la otra, por parejas, unos contra otros
 //     --alterna S    enciende y apaga ese ajuste cada S segundos, en plena pelea
 //     --guarda T     a los T segundos se guarda y se carga la partida, y la pelea sigue
 // Sin --enemigo dice, por anillo de celdas (0: la del jugador), cuántos personajes hay y cuántos han actuado, y lo que
@@ -187,7 +188,7 @@ int iaCommand(int argc, char** argv) {
     uint32_t seed = 0;
     std::string gift;
     int battle = -1, through = 0;
-    bool precise = false;
+    bool precise = false, sides = false;
     double toggle = 0;
     std::vector<std::pair<std::string, int>> only, extra, mine;
     int volley = 0;
@@ -219,6 +220,7 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--semillas" && i + 1 < argc) seeds = std::atoi(argv[++i]);
         else if (a == "--pelea" && i + 1 < argc) battle = std::atoi(argv[++i]);
         else if (a == "--preciso") precise = true;
+        else if (a == "--bandos") sides = true;
         else if (a == "--alterna" && i + 1 < argc) toggle = std::atof(argv[++i]);
         else if (a == "--atraviesa" && i + 1 < argc) battle = 0, through = std::atoi(argv[++i]);
         else if (a == "--solo" && i + 1 < argc) only.push_back(pack(argv[++i]));
@@ -971,6 +973,8 @@ int iaCommand(int argc, char** argv) {
             float pos[3], yaw = 0;
             bool inside = false, known = false, pushed = false, arrived = false;
             float last[3], still = 0, chase = 0;
+            uint32_t rival = kHookPlayerRef;
+            int group = -1;
         };
         std::vector<One> who;
         for (const Combatant& c : combat.combatants()) {
@@ -982,6 +986,7 @@ int iaCommand(int argc, char** argv) {
         }
         if (who.size() < 2) { std::printf("faltan personajes: %zu\n", who.size()); return 1; }
         struct Sum { int frames = 0, in = 0, inPush = 0, enter = 0, enterPush = 0, cross = 0, crossPush = 0, sunk = 0, sunkIn = 0, air = 0, drop = 0; } sum;
+        struct Side { int frames = 0, in = 0, cross = 0, jumps = 0, turned = 0; } side[2];  // van a por el jugador, y los demás
         std::map<std::string, std::array<int, 2>> what;
         std::map<std::string, int> whoIn;
         const auto nameOf = [&](const ExteriorCell& c, int placement) {
@@ -998,6 +1003,8 @@ int iaCommand(int argc, char** argv) {
             std::memcpy(feet, spot.pos, sizeof feet);
             for (One& o : who) combat.stopCombat(o.ref);
             for (int i = 0; i < 4; ++i) step();
+            if (sides)
+                for (size_t n = 0; n < who.size(); ++n) who[n].rival = n % 4 < 2 ? kHookPlayerRef : who[n % 4 == 2 && n + 1 < who.size() ? n + 1 : n - 1].ref;
             for (One& o : who) {
                 combat.placeActor(o.ref, o.pos, o.yaw);
                 o.inside = o.known = o.pushed = o.arrived = false, o.still = o.chase = 0;
@@ -1008,7 +1015,7 @@ int iaCommand(int argc, char** argv) {
                 // El jugador no se esconde: si lo pierden, se les vuelve a mandar
                 if (i % 36 == 0)
                     for (const One& o : who)
-                        if (o.ref != spot.ref && !combat.isInCombat(o.ref) && !combat.isDead(o.ref)) combat.startCombat(o.ref, kHookPlayerRef);
+                        if (o.ref != spot.ref && !combat.isInCombat(o.ref) && !combat.isDead(o.ref)) combat.startCombat(o.ref, combat.isDead(o.rival) || o.rival == spot.ref ? kHookPlayerRef : o.rival);
                 step();
                 for (One& o : who) {
                     const Combatant* c = combat.combatant(o.ref);
@@ -1031,6 +1038,11 @@ int iaCommand(int argc, char** argv) {
                             gap = g, std::memcpy(at, q, sizeof q), with = nameOf(*cell, pl);
                     }
                     const bool in = !with.empty();
+                    const int gr = combat.combatTarget(o.ref) != kHookPlayerRef;
+                    Side& sd = side[gr];
+                    ++sd.frames, sd.in += in, sd.jumps += moved > 30;
+                    if (o.known && o.group >= 0 && gr != o.group) ++sd.turned;
+                    o.group = gr;
                     ++sum.frames, sum.in += in;
                     if (in && verbose) ++whoIn[std::to_string(k) + " " + c->edid + " en " + with + (o.known ? "" : " DESDE EL PRINCIPIO")];
                     if (in && !o.inside && o.known) {
@@ -1054,6 +1066,7 @@ int iaCommand(int argc, char** argv) {
                                     if (verbose) std::printf("  CRUZA %s (alto %.0f) %s%s%s\n", c->edid.c_str(), c->height, nameOf(*cell, hit.placement).c_str(), hit.behind ? " por detrás" : "", c->pushOn > 0 ? " a propósito" : "");
                                 }
                         }
+                        side[combat.combatTarget(o.ref) != kHookPlayerRef].cross += cross;
                         if (cross) ++(c->pushOn > 0 ? sum.crossPush : sum.cross);
                     }
                     // El suelo: hundido en el terreno o en una pieza, sin nada debajo, o cayendo de golpe
@@ -1087,6 +1100,10 @@ int iaCommand(int argc, char** argv) {
         std::printf("  suelo: bajo el terreno %d, atravesados por una superficie %d, sin suelo a los pies %d, caídas de golpe %d\n", sum.sunk, sum.sunkIn, sum.air, sum.drop);
         std::printf("  llegan %d de %d, a los %.1f s de media; parados sin llegar %.1f s de %.1f; combate %.3f ms de media, %.3f p95, %.3f p99.9, %.3f el peor\n", arrived, tries,
                     when / std::max(1, arrived), stuck, chasing, cost / double(std::max<size_t>(1, fight.size())), percentile(fight, 0.95), percentile(fight, 0.999), percentile(fight, 1));
+        for (int g = 0; g < 2; ++g)
+            if (const Side& s = side[g]; s.frames)
+                std::printf("  %s: %.0f %% de los fotogramas; metidos %.2f %% (%d), cruces %d, saltos %d; pasan a este grupo %d veces\n", g ? "a por otro    " : "a por el jugador",
+                            100 * s.frames / n, 100.0 * s.in / s.frames, s.in, s.cross, s.jumps, s.turned);
         for (const auto& [name, v] : whoIn) if (v > 72) std::printf("  DENTRO %5d fotogramas: pelea %s\n", v, name.c_str());
         std::vector<std::pair<int, std::string>> top;
         for (const auto& [name, v] : what) top.push_back({v[0] + v[1], name});
