@@ -215,6 +215,7 @@ bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& w, std::string
         uint32_t t = s.type;
         if (t == fourcc("FULL")) w.name = zstr(s);
         else if (t == fourcc("MODL")) w.model = zstr(s);
+        else if (t == fourcc("MOD2")) w.casing = zstr(s);
         else if (t == fourcc("MOD4")) w.worldModel = zstr(s);
         else if (t == fourcc("NAM0") && s.size >= 4) w.ammo = u32(s.data);
         else if (t == fourcc("SNAM") && s.size >= 4) w.soundShoot3D = u32(s.data);

@@ -27,6 +27,7 @@
 #include "world/exterior_walk.h"
 #include "world/occlusion.h"
 #include "world/weather.h"
+#include "decal_gl.h"
 #include "frustum.h"
 #include "fx_gl.h"
 #include "mirror_gl.h"
@@ -208,6 +209,7 @@ private:
         float alphaRef = -1;
         bool solid() const { return !blend && !hair && alphaRef <= 0; }  // sin recorte: tapa entera
         bool unlit = false, doubleSided = false;
+        bool decal = false;  // pegada a otra superficie (NifShape::decal)
         float emissive[3] = {0, 0, 0};
         float matAlpha = 1;
         fxgl::ShapeFx fx;  // haz, brillo o sombra pintada

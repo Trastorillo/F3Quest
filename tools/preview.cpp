@@ -242,6 +242,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 skyColorAt(*gSky, d, &color[(size_t(y) * W + x) * 4]);
             }
     std::vector<float> depth(size_t(W) * H, 1e30f);
+    static const bool old = std::getenv("F3_SIN_CALCAS") != nullptr;  // como antes, para comparar
     std::vector<uint8_t> perPoint(depth.size(), 0);  // cuántos focos se calculan en cada punto
 
     // Agua: entre lo opaco y lo transparente, como en las gafas. Cada píxel corta su rayo con el triángulo.
@@ -448,6 +449,13 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                         }
                         float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
                         if (std::fabs(area) < 1e-6f) continue;
+                        // Las calcas, por delante como en android/decal_gl.h: un punto de pendiente y cuatro pasos de 24 bits
+                        float leanX = 0, leanY = 0;
+                        if (s.decal() && !old) {
+                            leanX = std::fabs(((sy[1] - sy[2]) * iz[0] + (sy[2] - sy[0]) * iz[1] + (sy[0] - sy[1]) * iz[2]) / area);
+                            leanY = std::fabs(((sx[2] - sx[1]) * iz[0] + (sx[0] - sx[2]) * iz[1] + (sx[1] - sx[0]) * iz[2]) / area);
+                        }
+                        const float nudge = s.decal() && !old ? std::max(leanX, leanY) + 4.0f / 16777216.0f / (gSky ? 7.0f : 3.5f) : 0;
                         // Pantalla con Y hacia abajo: antihorario en GL = área negativa aquí
                         if (glass ? (area > 0) != (side == 0) : !doubleSided && area > 0) continue;
                         int x0 = std::max(0, int(std::floor(std::min({sx[0], sx[1], sx[2]}))));
@@ -463,8 +471,9 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                 if (w0 < 0 || w1 < 0 || w2 < 0) continue;
                                 float izp = w0 * iz[0] + w1 * iz[1] + w2 * iz[2];
                                 float z = 1.0f / izp;
+                                const float zd = nudge > 0 ? 1.0f / (izp + nudge) : z;  // la que se compara y se guarda
                                 size_t di = size_t(y) * W + x;
-                                if (z >= depth[di]) continue;
+                                if (zd >= depth[di]) continue;
                                 float b[3] = {w0 * iz[0] * z, w1 * iz[1] * z, w2 * iz[2] * z};
                                 auto lerp = [&](float V::*f) { return b[0] * (P[0]->*f) + b[1] * (P[1]->*f) + b[2] * (P[2]->*f); };
                                 float c[4];
@@ -605,7 +614,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         c[k] = additive ? c[k] * (1 - fog) : c[k] + (fc[k] - c[k]) * fog;
                                 }
                                 float* dst = &color[di * 4];
-                                if (pass == kOpaque || pass == kCutPass || pass == kHairCorePass) depth[di] = z, perPoint[di] = uint8_t(std::count_if(spots, spots + spotCount, [&](const SpotLight* q) {
+                                if (pass == kOpaque || pass == kCutPass || pass == kHairCorePass) depth[di] = zd, perPoint[di] = uint8_t(std::count_if(spots, spots + spotCount, [&](const SpotLight* q) {
                                     float r2 = 0;
                                     for (int k = 0; k < 3; ++k) { const float at = b[0] * P[0]->w[k] + b[1] * P[1]->w[k] + b[2] * P[2]->w[k] - q->pos[k]; r2 += at * at; }
                                     return r2 < q->radius * q->radius;

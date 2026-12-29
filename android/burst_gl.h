@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "decal_gl.h"
 #include "data/bsa.h"
 #include "data/dds.h"
 #include "data/game_files.h"
@@ -41,10 +42,9 @@ public:
     // Antes que lo demás que se transparenta: pegadas a la pared, un poco por delante en profundidad
     void drawMarks(const float vp[16], const float eye[3], const fxgl::Particles::Look& look) {
         if (!ready_) return;
-        glEnable(GL_POLYGON_OFFSET_FILL);
-        glPolygonOffset(-1.0f, -4.0f);
+        fxgl::DepthNudge::marks(true);
         quads_.draw(vp, eye, look);
-        glDisable(GL_POLYGON_OFFSET_FILL);
+        fxgl::DepthNudge::marks(false);
     }
 
     const f3::BurstFx* bursts() const { return bursts_; }

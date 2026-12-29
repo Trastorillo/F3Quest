@@ -2,6 +2,7 @@
 #pragma once
 #include <GLES3/gl3.h>
 
+#include "decal_gl.h"
 #include "fx_gl.h"
 #include "mirror_gl.h"
 
@@ -21,6 +22,7 @@ struct GpuShape {
     bool hair = false;       // pelo, cejas, barba: con mezcla, pero su núcleo escribe profundidad (kHairCore, src/data/nif.h)
     GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;
     float alphaRef = -1;     // < 0: sin recorte
+    bool decal = false;      // pegada a otra superficie (NifShape::decal)
     bool unlit = false;
     bool doubleSided = false;
     float emissive[3] = {0, 0, 0};

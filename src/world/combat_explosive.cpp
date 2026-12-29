@@ -355,18 +355,22 @@ bool CombatWorld::flyProjectile(Projectile& p, float dt) {
 
 // ------------------------------------------------------------------ casquillos
 
+// El de su ficha, y solo si su modelo tiene por dónde sacarlo: los láseres y el Gauss llevan uno en la ficha que nunca sale, y las
+// escopetas de abrir y los revólveres los sueltan al recargar
+void CombatWorld::wantCasing(const WeaponStats& w) {
+    casing_.clear();
+    std::vector<uint8_t> raw;
+    static const std::string kNode = "ShellCasingNode";
+    if (w.casing.empty() || !data_.read(BsaArchive::normalize("meshes\\" + w.model), raw) || std::search(raw.begin(), raw.end(), kNode.begin(), kNode.end()) == raw.end()) return;
+    NifModel m;
+    if (!data_.read(BsaArchive::normalize("meshes\\" + w.casing), raw) || !loadNif(raw.data(), raw.size(), m) || m.shapes.empty()) return;
+    casing_ = w.casing, casingHalf_ = 0;
+    for (const NifShape& s : m.shapes)
+        for (size_t v = 2; v < s.positions.size(); v += 3) casingHalf_ = std::max(casingHalf_, -s.positions[v]);
+}
+
 void CombatWorld::ejectCasing(const float from[3], const float aim[3]) {
-    const WeaponStats& w = playerWeapon_;
-    if (!w.usesAmmo() || w.anim == kAnimPistolEnergy || w.anim == kAnimRifleEnergy || w.anim == kAnimLauncher) return;
-    const std::string e = lower(w.edid);
-    std::string model;
-    if (e.find("shotgun") != std::string::npos) model = "Projectiles\\ShotgunShellCasing.NIF";
-    else if (e.find("minigun") != std::string::npos) model = "Weapons\\2HandHandle\\MinigunShellCasing.NIF";
-    else if (e.find("lincoln") != std::string::npos) model = "Weapons\\2HandRifle\\LincolnRifleCasing.NIF";
-    else if (w.anim == kAnimRifleAutomatic) model = "Weapons\\2HandAutomatic\\AssaultRifleShellCasing.NIF";
-    else if (w.anim == kAnimRifleBallistic) model = "Projectiles\\762mmCasing.NIF";
-    else if (w.anim == kAnimPistolBallistic) model = "Projectiles\\45calCasing.NIF";
-    if (model.empty()) return;
+    if (casing_.empty()) return;
     // Sale a la derecha del arma y un poco hacia arriba
     float right[3] = {aim[1], -aim[0], 0};
     float rl = std::max(0.01f, std::sqrt(right[0] * right[0] + right[1] * right[1]));
@@ -376,7 +380,8 @@ void CombatWorld::ejectCasing(const float from[3], const float aim[3]) {
     c.vel[2] += 120 + rnd() * 60;
     c.life = 10;
     c.spin = rnd() * 6;
-    c.model = model;
+    c.model = casing_;
+    c.half = casingHalf_;
     if (casings_.size() >= 40) casings_.erase(casings_.begin());
     casings_.push_back(c);
 }
@@ -455,8 +460,8 @@ void CombatWorld::updateExplosives(float dt) {
         for (int k = 0; k < 3; ++k) c.pos[k] += c.vel[k] * dt;
         c.spin += dt * 25;
         float z;
-        if (c.vel[2] < 0 && groundAt(c.pos[0], c.pos[1], c.pos[2] + 10, c.pos[2] - 5, z) && c.pos[2] <= z + 0.5f) {
-            c.pos[2] = z + 0.5f;
+        if (c.vel[2] < 0 && groundAt(c.pos[0], c.pos[1], c.pos[2] + 10, c.pos[2] - 5, z) && c.pos[2] <= z + c.half) {
+            c.pos[2] = z + c.half;
             if (std::fabs(c.vel[2]) < 50) c.rest = true;
             c.vel[2] = -c.vel[2] * 0.3f, c.vel[0] *= 0.5f, c.vel[1] *= 0.5f;
         }
@@ -568,7 +573,7 @@ void CombatWorld::heldWeapons(std::vector<HeldWeapon>& out) const {
         h.scene = light;
         h.model = c.model;
         float f[3] = {std::cos(c.spin), std::sin(c.spin), 0};
-        orientY(c.pos, f, c.rest ? 1.57f : c.spin * 0.7f, h.m);
+        orientY(c.pos, f, c.rest ? 0 : c.spin * 0.7f, h.m);  // posado, tumbado: a lo largo van por X o por Y, nunca por Z
         out.push_back(std::move(h));
     }
 }

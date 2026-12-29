@@ -1409,6 +1409,7 @@ GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture,
     if (s.alphaTest) g.alphaRef = s.alphaRef / 255.0f;
     else if (s.alphaBlend) g.alphaRef = 0.004f;  // descarta lo totalmente transparente
     g.unlit = s.unlit;
+    g.decal = s.decal();
     g.doubleSided = s.doubleSided || (s.alphaBlend && !s.hair && !g.cut);  // el pelo y lo macizo traen sus dos caras hechas: se pelearían
     g.fx = fxgl::ShapeFx(s);
     std::memcpy(g.emissive, s.emissive, sizeof(g.emissive));
@@ -5176,6 +5177,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     }
     std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     for (size_t i = 0; i < sorted.size(); ++i) lists.blend[i] = sorted[i].second;
+    fxgl::DepthNudge nudge;
     for (int pass = 0; pass < kPasses; ++pass) {
         const bool hairPass = pass == kCore || pass == kEdge;
         if (pass != kOpaque) glEnable(GL_BLEND);
@@ -5255,6 +5257,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 useMaps(app, g, textures, bumps, fine);
                 if (g.doubleSided && !g.glass) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
+                nudge.decal(g.decal);
                 if (pass != kOpaque) glBlendFunc(g.src, g.dst);
                 glUniform1i(app.uAdditive, fxgl::blendKind(g.blend, g.dst));
                 glBindTexture(GL_TEXTURE_2D, tex);
