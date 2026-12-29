@@ -1480,6 +1480,7 @@ bool CombatWorld::equipPlayerWeapon(uint32_t weap) {
     if (playerWeapon_.usesAmmo()) clips_[playerWeapon_.formId] = clip_;
     playerWeapon_ = w;
     wantWeaponFx(w);
+    wantCasing(w);
     clip_ = w.usesAmmo() ? std::min(w.clipSize, playerAmmoCount()) : 0;
     if (const auto left = clips_.find(weap); left != clips_.end()) clip_ = std::min(clip_, left->second);
     {

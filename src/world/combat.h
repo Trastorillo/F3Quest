@@ -904,6 +904,7 @@ private:
                    float top = -1e9f, uint32_t source = 0);  // source: el objeto que estalla; top: ver QueuedBlast
     // Casquillo que sale del arma del jugador
     void ejectCasing(const float from[3], const float aim[3]);
+    void wantCasing(const WeaponStats& w);  // al empuñarla: qué casquillo tira, si es que tira alguno
     void playerThrow(float dt);
     void dropMine();
     // Avanza un proyectil; true si hay que quitarlo
@@ -1043,11 +1044,13 @@ private:
     int ownThrown_ = -1;  // granadas o minas propias sin ActorHooks (f3info): -1 sin límite
     struct Casing {
         float pos[3], vel[3];
-        float life, spin;
+        float life, spin, half;
         std::string model;
         bool rest = false;
     };
     std::vector<Casing> casings_;
+    std::string casing_;       // el del arma del jugador (vacío: ninguno)
+    float casingHalf_ = 0.5f;  // lo que baja su modelo desde su centro, tumbado
     // Sonidos de las marcas de texto de las animaciones ("Sound: WPNPistol10mmReloadOut")
     std::map<std::string, uint32_t> soundIds_;
     std::shared_ptr<const KfAnim> playerReloadKf_;  // la recarga del arma del jugador (sus sonidos)

@@ -1658,6 +1658,7 @@ int sueloCommand(int argc, char** argv);  // tools/f3suelo.cpp
 int papelesCommand(int argc, char** argv);  // tools/f3papeles.cpp
 int cajasCommand(int argc, char** argv);  // tools/f3cajas.cpp
 int calcasCommand(int argc, char** argv);  // tools/f3calcas.cpp
+int casquillosCommand(int argc, char** argv);  // tools/f3casquillos.cpp
 int pantallasCommand(int argc, char** argv);  // tools/f3pantallas.cpp
 int guardadoCommand(int argc, char** argv);  // tools/f3guardado.cpp
 int letrerosCommand(int argc, char** argv);  // tools/f3letreros.cpp
@@ -1744,6 +1745,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "papeles") { const int r = papelesCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "cajas") { const int r = cajasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "calcas") { const int r = calcasCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "casquillos") { const int r = casquillosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "dedos") { const int r = dedosCommand(argc, argv); return r == 2 ? usage() : r; }
 
     if (cmd == "nadan") { const int r = nadanCommand(argc, argv); return r == 2 ? usage() : r; }
