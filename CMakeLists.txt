@@ -36,7 +36,7 @@ add_library(f3data STATIC
     src/net/protocol.cpp
     src/net/pose_track.cpp
     src/net/link.cpp
-    src/net/deal.cpp src/net/scene.cpp src/net/look.cpp
+    src/net/deal.cpp src/net/scene.cpp src/net/use.cpp src/net/look.cpp
     src/net/udp.cpp
     src/net/voice.cpp
     src/net/relay.cpp
@@ -45,7 +45,7 @@ add_library(f3data STATIC
     src/net/direct.cpp
     src/net/seal.cpp
     src/net/beacons.cpp
-    src/world/help_signal.cpp src/world/friend_visit.cpp src/world/friend_items.cpp
+    src/world/help_signal.cpp src/world/friend_visit.cpp src/world/friend_items.cpp src/world/friend_use.cpp
     src/world/player_move.cpp
     src/world/eye_height.cpp
     src/world/exterior.cpp

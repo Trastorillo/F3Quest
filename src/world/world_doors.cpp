@@ -83,6 +83,7 @@ void GameWorld::keepDoors(uint32_t actor, uint32_t cell, bool lock, bool force) 
         if (!lock || s->locked != lock) x_.pickedLocks.erase(l);
         if (s->locked == lock) continue;
         s->locked = lock;
+        tellLock(l);
         log("  " + name(actor) + (lock ? " cierra con llave " : " abre la cerradura de ") + name(l));
     }
 }

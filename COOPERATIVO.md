@@ -715,14 +715,14 @@ que pueden no dar justo donde los ve.
 2. **Si el amigo no puede en ese momento** (un menú, una conversación), se sigue jugando y se entra en cuanto acabe.
 3. **Allí.** Se aparece a su lado y se va detrás de él: si cruza una puerta a otro sitio o hace un viaje rápido, sale la carga y se
    le sigue. Las puertas a otro sitio no se cruzan solo. Si el anfitrión abre o cierra una puerta normal sin cambio de zona, el invitado recibe el
-   cambio por el mismo canal fiable que los objetos. El visitante aún puede moverla localmente para no quedarse
-   atrás, sin cambiar la partida del anfitrión. Las que mueve un guion, desde la 1.5 (arriba).
+   cambio por el mismo canal fiable que los objetos. Las que abre o cierra el visitante cambian también en la partida del anfitrión
+   (ver «Puertas y ordenadores»). Las que mueve un guion, desde la 1.5 (arriba).
 4. **Coger y dejar cosas.** Con `A`, como siempre: objetos sueltos, contenedores y muertos. Lo que se coge desaparece de la partida
    del amigo, y lo que se deja o se suelta se queda en ella: así se pueden pasar cosas el uno al otro. Si los dos van a por lo
    mismo, se lo queda uno solo. Robar quita karma, como en el juego, pero no hay testigos.
 5. **Lo que se queda en su partida:** objetos de misión, llaves, notas y los que tienen guion o nombre propio en los datos, para no
-   estropearle las misiones. Sale `This has to stay in your friend's game.` Tampoco se abre lo que está cerrado con llave, hasta
-   que lo abra el amigo.
+   estropearle las misiones. Sale `This has to stay in your friend's game.` Tampoco se abren las cajas cerradas con llave, hasta
+   que las abra el amigo; las puertas, sí.
    **Oír a los personajes (2.4).** Lo que le dicen al anfitrión, y lo que hablan entre ellos, suena también en las gafas del invitado: desde donde está
    quien habla, con el movimiento de labios, los gestos y el subtítulo (según las opciones de cada uno; a más de 57 m no sale). Si el anfitrión pasa una
    frase con `A`, se calla para los dos. Las respuestas las elige solo él, y no se ven. Por la red va qué frase es (`SceneNews::kSay` y `kHush`, 48 y 38 bytes),
@@ -734,7 +734,20 @@ que pueden no dar justo donde los ve.
    tienda en ese momento, con las condiciones de los datos (`GameWorld::sells`). Nada cambia de manos hasta que contesta el anfitrión: un
    corte no cuesta chapas ni objetos. Hace falta la 2.5 en las dos gafas; con una anterior, no pasa nada al pulsar. A un desconocido hay
    que darle permiso, como para coger. No está: que le reparen cosas al invitado, ni los médicos. Se prueba con `f3info red visita comercio <Data>`.
-6. **Lo que no se puede de visita:** hablar, usar terminales, agarrar con la mano (el grip), esperar, guardar ni cargar.
+   **Puertas y ordenadores (versión siguiente a la 2.6.4).** El visitante abre y cierra puertas en la partida del anfitrión, y usa sus ordenadores: lo que
+   desbloquea o apaga (puertas, torretas) cambia allí y se queda así.
+   - Puerta con llave: vale la llave de cualquiera de los dos. Si no hay, la fuerza el visitante con sus ganzúas y su habilidad, y la experiencia es
+     suya. Si la atasca, solo se le atasca a él. A otro sitio se sigue yendo detrás del anfitrión, pero la puerta ya queda sin llave para él.
+   - Ordenador: lo piratea el visitante con su Ciencia. Las condiciones y los guiones los lleva el anfitrión, que dice qué opciones se ven; el texto sale de
+     los datos de cada uno. Cada uno puede tener el suyo abierto. Las notas van al Pip-Boy del anfitrión.
+   - Un guion no corre mientras el anfitrión tenga un menú o una conversación (`Your friend is busy`): su mundo está parado. Lo que un guion solo avisa le
+     sale a quien ha tocado; si pide elegir, elige el anfitrión.
+   - Un desconocido abre las puertas sin llave; para cerraduras y ordenadores hace falta el mismo permiso que para coger. La visita de Live Report sigue siendo
+     de solo mirar.
+   - Por la red va un aviso nuevo, 0xF8 (`net/use.h`); el protocolo y el servidor no cambian. Hace falta la versión nueva en las dos gafas.
+   - No está: cajas y cajas fuertes con llave, ni botones e interruptores de pared (ACTI), como el de la puerta de Megaton.
+   Se prueba con `f3info red visita puertas <Data>`. Sin comprobar en las gafas.
+6. **Lo que no se puede de visita:** hablar, agarrar con la mano (el grip), esperar, guardar ni cargar.
    No se muere: ver «Pelear juntos».
 7. **Volver: pausa > `BACK TO MY OWN BUSINESS`.** Se vuelve a la partida propia, donde se estaba y tal como estaba. Lo
    ganado es del personaje con el que se ha ido: el propio lo trae, y el del online se lo guarda. La puede elegir también el anfitrión. En

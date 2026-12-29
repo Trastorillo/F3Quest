@@ -782,6 +782,7 @@ void GameWorld::unlock(uint32_t id) {
     if (!s || !s->locked) return;
     s->locked = false;
     x_.pickedLocks.insert(id);
+    tellLock(id);
     log("  " + name(id) + ": cerradura abierta");
 }
 
@@ -793,8 +794,10 @@ bool GameWorld::tryLock(uint32_t id) {
     if (s->lockKey && hooks_.actors->itemCount(QuestRuntime::kPlayerRef, s->lockKey) > 0) {
         log("  " + name(id) + ": el jugador la abre con " + name(s->lockKey));
         s->locked = false;
+        tellLock(id);
         return true;
     }
+    if (guestActs_) return false;  // el menú, si acaso, en las gafas del invitado
     log("  " + name(id) + " está cerrada con llave");
     if (s->lockDiff < 255 && !hookMenu_) {
         // Forzar: si el enchufe no tiene ese menú, solo el aviso

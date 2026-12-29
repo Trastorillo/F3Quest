@@ -16,6 +16,7 @@
 
 #include "data/esm.h"
 #include "net/scene.h"
+#include "net/use.h"
 #include "script/quest_runtime.h"
 #include "world/whale.h"
 #include "world/character_crime.h"
@@ -213,6 +214,11 @@ public:
     bool lendable(uint32_t form);                     // puede cambiar de partida
     bool mayLend(uint32_t id);                        // ese suelto, también por cuál es
     bool boxLocked(uint32_t id);
+    // Puertas y ordenadores de la visita (friend_use.cpp)
+    bool visitUsable(uint32_t id);                    // el invitado puede hacer algo con ella
+    bool visitLock(uint32_t door);                    // el invitado, ante una puerta: true si estaba cerrada con llave, y ya se intenta abrir
+    void hostAnswers(const f3net::Use& u);            // el invitado: lo que contesta el anfitrión
+    void guestUses(const f3net::Use& u);              // el anfitrión: lo que pide el invitado
     std::vector<uint32_t> visitUsables();             // usables(), de visita
     bool lying(uint32_t id, uint32_t& form, int& count, float& condition);  // qué hay ahí en el suelo
     void liftUp(uint32_t id);
@@ -841,7 +847,7 @@ private:
     // o abre otro terminal. La última opción sale.
     struct TermItem {
         std::string text, result;
-        uint8_t flags = 0;
+        uint8_t flags = 0, index = 0;       // index: cuál es del menú, contando las que no se ven
         uint32_t note = 0, submenu = 0;
         ScriptCode script;
         std::vector<Condition> conditions;
@@ -851,6 +857,7 @@ private:
     std::string noteSuffix_;                 // su frase de ahora
     bool pipBoyOpen_ = false;
     bool openTerminal(uint32_t ref, uint32_t term, const std::string& shown = std::string());
+    bool readTerminal(uint32_t term, MessageBox& m, std::vector<TermItem>& all);  // el título, el texto y todas las opciones
     // Lo que se lee en la pantalla al elegir una opción (una nota, un texto largo), con «Back» para volver al menú
     void showTerminalPage(uint32_t note, const std::string& title, const std::string& text);
     std::string noteText(uint32_t note);     // de una nota de texto; vacío si es un sonido o una imagen
@@ -1069,6 +1076,25 @@ private:
     uint32_t zoneOf(const RefState& s);
     bool take(uint32_t id);
     bool visitActivate(uint32_t id);
+    // friend_use.cpp. El invitado:
+    struct Asked { uint32_t ref = 0; double at = 0; } waits_;  // la puerta o el ordenador del que espera respuesta
+    bool termDeeper_ = false;                           // su pantalla tiene «Back»: el camino lo lleva el anfitrión
+    bool visitDoor(uint32_t id);
+    bool visitTerminal(uint32_t id);
+    bool visitUse(uint32_t id);
+    void askHost(const f3net::Use& u);
+    void visitPress(int index);
+    void visitScreen(const f3net::Use& u);
+    void visitScreenOff();
+    void tickAsked();
+    // El anfitrión:
+    struct GuestTerm { uint32_t ref = 0, base = 0; std::vector<uint32_t> path; } guestTerm_;  // la pantalla que ve el invitado. base 0: cerrado
+    bool guestTold_ = false;                            // y le han sacado una caja a él
+    uint32_t guestActs_ = 0;                            // lo que está usando el invitado, mientras corren sus guiones: aquí no se abre ningún menú
+    void tellLock(uint32_t ref);                        // ha cambiado esa cerradura
+    void guestScreen(f3net::Use::View view, uint32_t from = 0, uint8_t line = 0);
+    void guestChooses(const f3net::Use& u, bool busy);
+    void asBusy(uint32_t ref);
     std::vector<uint32_t> shopLines_;                   // las INFO cuyo guion abre el comercio
     bool shopLinesRead_ = false;
     std::unordered_map<uint32_t, std::pair<double, bool>> sellsSeen_;  // sells(), de visita: hasta cuándo vale lo mirado

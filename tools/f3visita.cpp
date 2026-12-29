@@ -6,6 +6,7 @@
 //   red visita objetos <Data> [viajero] coger, dejar y repartirse objetos en la partida del amigo, y volver con lo que se lleve encima;
 //                                       viajero: con el personaje del online, que es quien se lo queda
 //   red visita comercio <Data>          el invitado compra y vende a los comerciantes, con cortes y los dos a por lo mismo
+//   red visita puertas <Data>           el invitado abre puertas, fuerza cerraduras y usa ordenadores: torretas y puertas del anfitrión
 //   red visita enemigos <Data> <celda> [mala|buena] [registro]  (mala: con una red que pierde y tarda) dos mundos en red: posición, salud, muerte y vuelta a la partida propia
 //   red visita personaje <Data>        el personaje del online, cómo se ven los dos y el escenario del anfitrión
 //   red visita voces <Data> [mala]      el invitado oye lo que le dicen al anfitrión, donde se lo dicen, y solo mira
@@ -496,6 +497,242 @@ int trading(const std::string& dir) {
         std::printf("     Bob: %d -> %d chapas, %d -> %d; en total %d -> %d y %d -> %d\n", before, has(b, caps), n, has(b, stim), total, all(caps), each, all(stim));
         CHECK(!t.away() && has(b, caps) == before && has(b, stim) == n && has(a, stim, box) + has(a, stim) + n == each, "si se corta para siempre, el trato no se hace");
     }
+    return failures ? 1 : 0;
+}
+
+// Puertas, cerraduras y ordenadores de visita, en el Museo de Historia: su ordenador manda en las torretas y en las puertas del archivo
+int doorsAndTerminals(const std::string& dir) {
+    EsmFile esm;
+    QuestDb db;
+    std::string err;
+    if (!loadGame(esm, dir, &err) || !db.load(esm, &err)) { std::printf("%s\n", err.c_str()); return 1; }
+    Table t(esm, db);
+    Friend &a = t.a, &b = t.b;
+    if (!t.start()) return 1;
+    constexpr uint32_t kTerm = 0xBAE99;
+    const uint32_t museum = t.form("MuseumAmerican03"), racer = t.form("RedRacer03"), left = t.form("doorMoAHArchivesLeft"), right = t.form("doorMoAHArchivesRight");
+    const uint32_t cage = t.form("redRacerStefansCageDoor"), cageKey = 0xC71E2;
+    auto is = [](Friend& p, uint32_t ref, const char* what) { return p.w->refText(ref).find(std::string(" ") + what + " 1") != std::string::npos; };
+    auto both = [&](uint32_t ref, const char* what, bool on) { return is(a, ref, what) == on && is(b, ref, what) == on; };
+    auto lock = [&](uint32_t ref, bool on) {
+        ScriptCall c;
+        c.op = on ? 0x1072 : 0x1073, c.target = ref, c.explicitTarget = true;
+        a.w->call(c);
+    };
+    CharacterMenus& m = b.cs.menus();
+    auto pressed = [&](const std::string& start) {
+        t.run(0.2);  // la pantalla de antes ya ha llegado
+        const auto& all = b.w->menu().buttons;
+        for (size_t i = 0; i < all.size(); ++i)
+            if (all[i].rfind(start, 0) == 0) return b.as([&] { b.w->pressButton(int(i)); }), true;
+        return false;
+    };
+    auto screen = [&] { return b.w->menuOpen() && b.w->menu().kind == MessageBox::kTerminal; };
+    auto offers = [&](const std::string& start) {
+        const auto& all = b.w->menu().buttons;
+        return screen() && std::any_of(all.begin(), all.end(), [&](const std::string& x) { return x.rfind(start, 0) == 0; });
+    };
+    auto go = [&](uint32_t space) { return a.go(space) && t.until(6, [&] { return b.space() == space; }) && (b.w->cellReady(true), t.run(1), true); };
+    // Con el stick, buscando el punto bueno
+    auto pick = [&] {
+        for (int i = 0; i < 50 && m.kind() == CharacterMenus::kLockpick && b.cs.menus().open(); ++i) m.input(MenuInput::Left);
+        for (int i = 0; i < 50 && b.cs.menus().open(); ++i) m.input(MenuInput::Accept), m.input(MenuInput::Right);
+        return !b.cs.menus().open();
+    };
+    std::vector<uint32_t> plain, away;  // las que se abren sin más, y las que llevan a otro sitio
+    for (const Record* r : esm.cellChildren(*esm.byFormId(museum))) {
+        const Record* base = r->type == fourcc("REFR") ? esm.byFormId(a.w->baseOf(r->formId)) : nullptr;
+        if (!base || base->type != fourcc("DOOR") || !a.w->enabled(r->formId) || a.w->lockLevel(r->formId)) continue;
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        esm.subRecords(*r, subs, scratch);
+        const bool leads = std::any_of(subs.begin(), subs.end(), [](const SubRecord& x) { return x.type == fourcc("XTEL"); });
+        if (leads) away.push_back(r->formId);
+        else if (!a.w->hasActivate(r->formId)) plain.push_back(r->formId);
+    }
+    uint32_t turret = 0;
+    {
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        esm.subRecords(*esm.byFormId(kTerm), subs, scratch);
+        for (const SubRecord& x : subs) if (x.type == fourcc("XLKR") && x.size >= 4) std::memcpy(&turret, x.data, 4);
+    }
+    a.go(museum), b.go(museum);
+    t.run(0.5);
+    CHECK(!plain.empty() && !away.empty() && turret, "el sitio: " + std::to_string(plain.size()) + " puertas, " + std::to_string(away.size()) + " salidas y la torreta " + std::to_string(turret));
+    CHECK(t.offer() && t.travel() && t.until(5, [&] { return t.away(); }), "Bob llega a la partida de Alice");
+    t.run(1);
+    if (failures) return 1;
+
+    std::puts("Puertas");
+    const uint32_t door = plain[0];
+    b.w->activate(door);
+    CHECK(is(b, door, "open"), "al abrirla Bob, en sus gafas se abre al momento");
+    CHECK(t.until(1, [&] { return is(a, door, "open"); }), "y en la partida de Alice, también");
+    b.w->activate(door);
+    CHECK(t.until(1, [&] { return both(door, "open", false); }), "y la cierra");
+    a.w->activate(door);
+    CHECK(t.until(1, [&] { return both(door, "open", true); }), "la abre Alice");
+    b.w->activate(door);
+    CHECK(t.until(1, [&] { return both(door, "open", false); }), "y la cierra Bob");
+    a.cs.openPauseMenu();
+    b.w->activate(door);
+    CHECK(t.until(1, [&] { return both(door, "open", true); }), "aunque Alice esté en un menú");
+    a.cs.closeMenu();
+
+    std::puts("Cerraduras");
+    CHECK(both(left, "locked", true) && b.w->useText(left).find("[Locked") != std::string::npos, "la del archivo, con llave: " + b.w->useText(left));
+    b.cs.takeNotices();
+    b.w->activate(left);
+    t.run(0.5);
+    CHECK(!b.w->menuOpen() && !a.w->menuOpen() && both(left, "locked", true) && !is(b, left, "open"), "sin ganzúas no se abre, ni a Alice le sale nada");
+    b.cs.addItem(P, CharacterSystem::kLockpick, 30, true), b.cs.setAV(P, av::Lockpick, 100);
+    const double xp = t.xp(b), hers = t.xp(a);
+    b.w->activate(left);
+    CHECK(t.until(1, [&] { return b.w->menuOpen() && m.kind() == CharacterMenus::kLockpick; }) && !a.w->menuOpen(), "con ganzúas, a forzarla él");
+    CHECK(pick() && t.until(1, [&] { return both(left, "locked", false); }), "la abre, y queda abierta en las dos partidas");
+    CHECK(t.xp(b) > xp && t.xp(a) == hers, "la experiencia, para quien la ha forzado");
+    b.w->activate(left);
+    CHECK(t.until(1, [&] { return both(left, "open", true); }), "y ya se abre");
+    lock(door, true);
+    CHECK(t.until(1, [&] { return both(door, "locked", true); }), "si un guion cierra una, Bob lo ve");
+    lock(door, false);
+    CHECK(t.until(1, [&] { return both(door, "locked", false); }), "y si la abre");
+    const uint32_t out = away[0];
+    CHECK(!b.w->visitLock(out), "una salida abierta: hay que esperar a que pase Alice");
+    lock(out, true);
+    CHECK(t.until(1, [&] { return b.w->lockLevel(out) > 0; }) && b.w->visitLock(out) && t.until(1, [&] { return m.kind() == CharacterMenus::kLockpick && b.w->menuOpen(); }), "cerrada, la puede forzar");
+    CHECK(pick() && t.until(1, [&] { return !a.w->lockLevel(out) && !b.w->lockLevel(out); }) && b.space() == museum, "y Alice ya puede pasar");
+
+    std::puts("El ordenador");
+    const auto near = b.w->visitUsables();
+    CHECK(std::count(near.begin(), near.end(), kTerm), "se le ofrece: " + b.w->useText(kTerm));
+    b.cs.setAV(P, av::Science, 0), b.cs.takeNotices();
+    b.w->activate(kTerm);
+    t.run(0.5);
+    CHECK(!b.w->menuOpen() && !a.w->menuOpen() && a.w->terminalOf(kTerm) == 50, "sin saber de Ciencia, no");
+    b.cs.setAV(P, av::Science, 100);
+    b.w->activate(kTerm);
+    CHECK(t.until(1, [&] { return b.w->menuOpen() && m.kind() == CharacterMenus::kHack; }), "sabiendo, a piratearlo");
+    b.w->terminalDone(kTerm, true), b.cs.closeMenu();
+    CHECK(t.until(1, screen) && a.w->terminalOf(kTerm) < 0 && !a.w->menuOpen(), "pirateado: le sale la pantalla a él, y a Alice no");
+    std::string all;
+    for (const std::string& x : b.w->menu().buttons) all += " <" + x + ">";
+    std::printf("     %s:%s\n", b.w->menu().title.c_str(), all.c_str());
+    const bool on = !a.w->isUnconscious(turret);
+    for (int turn = 0; turn < 2; ++turn) {
+        const bool now = !a.w->isUnconscious(turret);
+        CHECK(pressed(now ? "Deactivate Turret" : "Activate Turret") && screen(), now ? "apagar la torreta" : "encender la torreta");
+        CHECK(t.until(1, [&] { return a.w->isUnconscious(turret) == now; }) && t.until(1, [&] { return offers(now ? "Activate Turret" : "Deactivate Turret"); }), "hecho en la partida de Alice, y el menú cambia: " + b.w->menu().text);
+    }
+    CHECK(on == !a.w->isUnconscious(turret), "como estaba");
+    if (offers("Secure Archives")) pressed("Secure Archives"), t.until(1, [&] { return offers("Open Archive"); });
+    CHECK(t.until(1, [&] { return both(left, "locked", true) && both(left, "open", false); }), "cierra las puertas del archivo");
+    CHECK(pressed("Open Archive") && t.until(1, [&] { return both(left, "open", true) && both(right, "open", true) && both(left, "locked", false) && both(right, "locked", false); }), "y las abre, en las dos partidas");
+    t.run(0.3);
+    const uint32_t top = b.w->menu().id;
+    a.w->activate(kTerm);
+    CHECK(a.w->menuOpen() && a.w->menu().id == top, "Alice usa el mismo a la vez");
+    const bool was = a.w->isUnconscious(turret);
+    b.told.clear();
+    CHECK(pressed(was ? "Activate Turret" : "Deactivate Turret"), "Bob manda algo mientras");
+    t.run(0.5);
+    CHECK(a.w->isUnconscious(turret) == was && screen() && b.w->menu().id == top && a.w->menu().id == top, "su mundo está parado: tiene que esperar, y a ninguno se le cierra");
+    a.w->pressButton(int(a.w->menu().buttons.size()) - 1);
+    t.run(0.2);
+    CHECK(pressed(was ? "Activate Turret" : "Deactivate Turret") && t.until(1, [&] { return a.w->isUnconscious(turret) != was; }), "cuando sale, sí");
+    t.run(0.5);
+    CHECK(pressed("Exit") && !b.w->menuOpen(), "Exit la apaga");
+
+    std::puts("Lo que no");
+    a.help.visit().items().askFirst(true);
+    b.told.clear(), a.told.clear();
+    b.w->activate(kTerm);
+    t.run(0.5);
+    CHECK(!screen() && a.said(help_text::wants("Bob")), "un desconocido sin permiso no usa ordenadores: " + a.last());
+    lock(right, true), t.run(0.3);
+    b.w->activate(right), t.run(0.5);
+    CHECK(!b.w->menuOpen() && both(right, "locked", true), "ni abre cerraduras");
+    b.w->activate(door);
+    CHECK(t.until(1, [&] { return is(a, door, "open") == is(b, door, "open"); }), "las puertas sin llave, sí");
+    a.help.visit().items().askFirst(false);
+    b.w->activate(kTerm);
+    CHECK(t.until(1, screen), "con permiso, otra vez");
+    a.on = false;
+    const bool off = a.w->isUnconscious(turret);
+    pressed(off ? "Activate Turret" : "Deactivate Turret");
+    CHECK(t.until(7, [&] { return !b.w->menuOpen(); }) && t.away(), "si Alice deja de contestar, la pantalla se apaga");
+    a.on = true;
+    t.run(3);
+    CHECK(t.away() && a.w->isUnconscious(turret) != off && !b.w->menuOpen(), "la orden llega después, una vez, y no se le abre sola");
+    b.w->activate(kTerm);
+    CHECK(t.until(1, screen), "la vuelve a abrir");
+
+    std::puts("Llaves");
+    CHECK(go(racer) && !b.w->menuOpen(), "Alice se va: la pantalla de Bob se apaga, y va detrás");
+    CHECK(both(cage, "locked", true), "una jaula con llave");
+    a.cs.addItem(P, cageKey, 1, true);
+    b.w->activate(cage);
+    CHECK(t.until(1, [&] { return both(cage, "locked", false) && both(cage, "open", true); }), "con la que tiene Alice, Bob la abre");
+    lock(cage, true), t.run(0.3);
+    a.cs.removeItem(P, cageKey, 1, true), b.cs.addItem(P, cageKey, 1, true);
+    b.w->activate(cage);
+    CHECK(t.until(1, [&] { return both(cage, "locked", false); }), "y con la suya");
+
+    std::puts("Con guion");
+    {
+        constexpr uint32_t kElsewhere = 0x25F70, kGame = 0x9595D, kScripted = 0x172E8;  // una que se abre desde otro sitio, y el juego de un ordenador
+        CHECK(go(t.form("NtlGuardDepot01")), "a otro sitio");
+        const auto last = [&](Friend& p) { return p.w->menu().title + p.w->menu().text; };
+        const std::string hers = last(a);
+        b.shownText.clear(), a.shownText.clear();
+        b.w->activate(kElsewhere);
+        t.run(0.5);
+        CHECK(both(kElsewhere, "open", false) && !b.shownText.empty() && a.shownText.empty() && !a.w->menuOpen() && last(a) == hers, "una que se abre desde otro sitio se lo dice a Bob: " + b.shownText);
+        for (int i = 0; i < 5 && b.w->menuOpen(); ++i) b.w->pressButton(0);
+        CHECK(go(t.form("Tenpenny01")), "a la torre Tenpenny");
+        const bool was = both(kScripted, "open", true);
+        b.w->activate(kScripted);
+        CHECK(t.until(2, [&] { return both(kScripted, "open", !was); }), "una con guion que la abre, en las dos partidas");
+        CHECK(go(t.form("HubrisComics01")), "y a otro");
+        b.w->activate(kGame);
+        CHECK(t.until(1, screen) && !a.w->menuOpen(), "un ordenador con guion y submenús: " + b.w->menu().title);
+        const uint32_t root = b.w->menu().id;
+        int deep = 0, pages = 0, steps = 0;
+        std::vector<uint32_t> path;
+        std::set<std::pair<uint32_t, std::string>> tried;
+        for (; steps < 200 && screen(); ++steps) {
+            const MessageBox now = b.w->menu();
+            const bool page = now.buttons.size() == 1 && now.buttons[0] == "Back";
+            std::string to;
+            for (const std::string& x : now.buttons) if (to.empty() && x != "Exit" && x != "Back" && tried.insert({now.id, x}).second) to = x;
+            if (page) ++pages, to = "Back";
+            if (to.empty()) to = offers("Back") ? "Back" : "Exit";
+            pressed(to);
+            t.run(0.25);
+            if (screen() && b.w->menu().id != now.id && !page && to != "Back") ++deep;
+        }
+        CHECK(!b.w->menuOpen() && !a.w->menuOpen() && deep > 3 && steps < 200, "Bob lo recorre entero: " + std::to_string(steps) + " pasos, " + std::to_string(deep) + " submenús o páginas, " + std::to_string(pages) + " páginas; desde " + std::to_string(root));
+    }
+
+    std::puts("La vuelta");
+    b.pause(help_text::kBack);
+    CHECK(t.until(3, [&] { return !t.away(); }) && !b.w->visiting() && !b.w->menuOpen(), "Bob vuelve");
+    CHECK(is(b, left, "locked") && b.w->terminalOf(kTerm) == 50 && !is(a, left, "locked") && a.w->terminalOf(kTerm) < 0, "en su partida todo sigue cerrado, y en la de Alice, abierto");
+
+    std::puts("Recados");
+    {
+        f3net::Use u, back;
+        u.what = f3net::Use::What::kScreen, u.ref = kTerm, u.form = top, u.view = f3net::Use::View::kResult, u.from = top, u.line = 2, u.deeper = true, u.options = {0, 2, 7};
+        const auto good = f3net::packUse(u);
+        CHECK(f3net::unpackUse(good, back) && back.options == u.options && back.deeper && back.line == 2 && back.from == top, "va y vuelve");
+        bool cut = false;
+        for (size_t i = 0; i < good.size(); ++i) cut = cut || f3net::unpackUse({good.begin(), good.begin() + long(i)}, back);
+        f3net::Deal d;
+        f3net::SceneNews n;
+        CHECK(!cut && !f3net::unpackDeal(good, d) && !f3net::unpackScene(good, n), "cortado no vale, y una versión de antes lo tira");
+    }
+    std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
     return failures ? 1 : 0;
 }
 
@@ -1578,6 +1815,7 @@ int visitaCommand(int argc, char** argv) {
     if (mode == "prueba" && argc > 4) return test(argv[4]);
     if (mode == "radio" && argc > 4) return radio(argv[4]);
     if (mode == "comercio" && argc > 4) return trading(argv[4]);
+    if (mode == "puertas" && argc > 4) return doorsAndTerminals(argv[4]);
     if (mode == "objetos" && argc > 4) return items(argv[4], argc > 5 && !std::strcmp(argv[5], "viajero"));
     if (mode == "personaje" && argc > 4) return hero(argv[4]);
     if (mode == "voces" && argc > 4) return voices(argv[4], argc > 5 && !std::strcmp(argv[5], "mala"));

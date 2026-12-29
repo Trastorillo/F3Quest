@@ -162,6 +162,8 @@ struct Player : GameView {
     std::vector<SpeechLine> spoken;        // lo que han dicho los personajes
     std::vector<std::string> hushed;       // y las voces que se han callado a medias
     float speak(const SpeechLine& l) override { return spoken.push_back(l), -1.0f; }
+    std::string shownText;                 // el último aviso, o caja
+    void showMessage(const MessageBox& m) override { shownText = m.title + m.text; }
     void hush(const SpeechLine& l) override { hushed.push_back(l.voiceSuffix); }
 };
 

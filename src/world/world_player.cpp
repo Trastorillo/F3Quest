@@ -308,6 +308,11 @@ void GameWorld::lockPicked(uint32_t id) {
     const int level = lockLevel(id);
     if (!level) return;
     unlock(id);
+    if (visiting_ && trade) {  // y en la partida del amigo
+        f3net::Use u;
+        u.what = f3net::Use::What::kUnlocked, u.ref = id;
+        trade->use(u);
+    }
     hooks_.actors->modMiscStat(kLocksPicked, 1);
     const std::string n = std::string("iXPRewardPickLock") + kGrades[gradeOf(level)];
     hooks_.actors->rewardXP(int(hooks_.actors->gameSetting(n, 20 + 10 * gradeOf(level))));
@@ -359,7 +364,12 @@ bool GameWorld::tryTerminal(uint32_t id) {
         hookMenu_ = true;
         const bool opened = hooks_.character->open(GameMenu::kHack, int(id), [this, id] {
             hookMenu_ = false;
-            if (RefState* s = ref(id); s && x_.hacked.count(id)) openTerminal(id, s->base);
+            RefState* s = ref(id);
+            if (!s || !x_.hacked.count(id)) return;
+            if (!visiting_) return void(openTerminal(id, s->base));
+            f3net::Use u;  // la pantalla la pone el amigo
+            u.what = f3net::Use::What::kHacked, u.ref = id;
+            if (trade) askHost(u);
         });
         if (opened) return false;
         hookMenu_ = false;

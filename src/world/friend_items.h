@@ -13,6 +13,7 @@
 #include "net/deal.h"
 #include "net/link.h"
 #include "net/scene.h"
+#include "net/use.h"
 #include "world/hooks.h"
 
 namespace f3 {
@@ -33,13 +34,13 @@ public:
     void playerChanged() { changed_ = true; }  // salud, munición y desgaste durante el combate
     bool takeChanged() { return std::exchange(changed_, false); }  // el inventario del invitado ha cambiado: guardarlo
 
-    // Anfitrión con un desconocido: no coge nada sin permiso. Dejar sí puede
+    // Anfitrión con un desconocido: sin permiso no coge nada, ni abre cerraduras, ni usa ordenadores. Dejar cosas y abrir puertas sí puede
     void askFirst(bool on) { askFirst_ = on; }
     bool asksFirst() const { return askFirst_; }
     // El invitado es Port Dev y solo mira: ni coge, ni deja, ni brinda. Lo saben los dos
     void onlyLook(bool on) { lookOnly_ = on; }
     bool lookOnly() const override { return lookOnly_; }
-    std::function<void()> wants;                 // ha querido coger algo y no se le ha dejado
+    std::function<void()> wants;                 // ha querido algo de eso y no se le ha dejado
 
     std::function<void(const std::string&)> tell, log;
 
@@ -51,6 +52,7 @@ public:
     void askShop(uint32_t merchant) override;
     void barter(uint32_t merchant, uint32_t form, int price, bool buying) override;
     void refuse(bool leaving) override;
+    void use(const f3net::Use& u) override;
     void doorChanged(uint32_t ref, bool open) override;
     void gone(uint32_t ref) override;
     void placed(uint32_t ref) override;
@@ -75,6 +77,7 @@ private:
     void showShop(GameWorld& w, uint32_t merchant);
     void sendInside(GameWorld& w, uint32_t box);
     void hostTrade(GameWorld& w, const Deal& d);
+    void hostUse(GameWorld& w, const f3net::Use& u);
     bool answered(const Deal& d);                // era de un trato pedido: ya no está pendiente
     void asHost(GameWorld& w, const Deal& d);
     void asGuest(GameWorld& w, const Deal& d);
