@@ -309,11 +309,13 @@ bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cell
                 else if (s.type == fourcc("XCWT") && s.size >= 4) type = rd32(s.data);
                 else if (s.type == fourcc("XCIM") && s.size >= 4) out.imageSpace = rd32(s.data);
             }
-        out.hasWater = (flags & 0x02) && h < 1e30f && h > -1e30f;
+        out.hasWater = (flags & 0x02) && std::fabs(h) < 1e9f;  // casi todas dicen -2147483648 o el máximo: ninguna
         out.waterHeight = h;
         out.waterType = type;
     }
     addReferences(esm, data, esm.cellChildren(*cell), out);
+    // El puente de mando de Zeta (DLC05SpaceBridge02) dice tener agua doce metros por encima de la entrada y de todo su suelo: no se cuenta
+    if (out.hasSpawn && out.waterHeight > out.spawn[2] + 200) out.hasWater = false;
     settleDecals(out);  // los papeles del suelo
     addOrigami(out);
     return true;

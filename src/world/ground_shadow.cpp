@@ -1,4 +1,5 @@
 #include "world/ground_shadow.h"
+#include "world/water.h"
 
 #include "world/sun_shadow.h"
 
@@ -88,7 +89,7 @@ void GroundShadows::measure(const CellScene& s, const Placement& p, Shape& out) 
     std::memcpy(out.was, p.m, sizeof out.was);
     const NifModel& model = s.models[size_t(p.model)];
     size_t total = 0;
-    auto solid = [](const NifShape& f) { return !f.unlit && !f.alphaBlend && !f.startsHidden && !f.indices.empty(); };
+    auto solid = [](const NifShape& f) { return !f.unlit && !f.alphaBlend && !f.startsHidden && !f.indices.empty() && !isWaterShape(f); };
     for (const NifShape& f : model.shapes) if (solid(f)) total += f.positions.size() / 3;
     if (!total) return;
     const size_t step = total / 500 + 1;

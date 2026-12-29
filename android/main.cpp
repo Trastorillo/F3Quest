@@ -90,6 +90,7 @@
 #include "world/light_flicker.h"
 #include "bones_gl.h"
 #include "burst_gl.h"
+#include "indoor_water.h"
 #include "soft_gl.h"
 #include "combat_vr.h"
 #include "compass_vr.h"
@@ -361,6 +362,7 @@ struct Loaded {
     std::vector<f3::Image> images;  // en el mismo orden que scene.textures
     f3::CollisionWorld collision;
     f3::Occlusion occlusion;        // lo que tapan las paredes y las puertas cerradas
+    std::vector<f3::WaterSurface> water;  // vacía en cuanto está en la GPU
     bool hasSpawnOverride = false;  // al entrar por una puerta: donde dice la puerta, no el marcador de la celda
     float spawnPos[3] = {0, 0, 0};
     float spawnYaw = 0;
@@ -462,6 +464,7 @@ struct App {
     // Alumbra como una linterna, hacia donde apunta la mano izquierda (world/spot.h)
     f3::SpotLight pipSpot;
     bool pipSpotOn = false;
+    fxgl::IndoorWater indoorWater;
     fxgl::LampUniforms lampUniforms;
     fxgl::SpotUniforms spotUniforms;  // las lámparas del juego, en el modo Quality
     float frameDt = 0;
@@ -981,6 +984,10 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
                 if (gd->read(out->scene.textures[i], buf)) f3::decodeSceneTexture(out->scene.textures[i], buf, out->images[i], 1024);
             out->collision.build(out->scene);
             out->occlusion.build(out->scene);
+            const auto waterStart = std::chrono::steady_clock::now();
+            f3::buildIndoorWater(*esm, out->scene, out->collision, out->water);
+            if (!out->water.empty())
+                LOGI("agua de la celda: %zu superficies, %.1f ms", out->water.size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waterStart).count());
             f3::placeActorsOnGround(out->scene, out->collision);
             if (fxgl::relief) {
                 f3::sceneSpots(out->scene, out->collision);
@@ -1237,6 +1244,7 @@ void releaseCell(App& app) {
             glDeleteBuffers(1, &g.ibo);
         }
     app.models.clear();
+    app.indoorWater.clear();
     for (GLuint t : app.textures)
         if (t) glDeleteTextures(1, &t);
     app.textures.clear();
@@ -1432,10 +1440,12 @@ void uploadSome(App& app) {
         const f3::NifModel& m = L.scene.models[mi];
         std::vector<GpuShape> shapes;
         for (size_t si = 0; si < m.shapes.size(); ++si)
-            shapes.push_back(makeGpuShape(m.shapes[si], int(si), L.scene.modelRig[mi] >= 0, L.scene.shapeTexture[mi][si], L.scene.textures));
+            if (!f3::isWaterShape(m.shapes[si]) || !app.indoorWater.works())  // el agua, con su programa
+                shapes.push_back(makeGpuShape(m.shapes[si], int(si), L.scene.modelRig[mi] >= 0, L.scene.shapeTexture[mi][si], L.scene.textures));
         app.models.push_back(std::move(shapes));
     }
     if (app.uploadedTextures == L.images.size() && app.uploadedModels == L.scene.models.size()) {
+        app.indoorWater.upload(L.water);
         L.images.clear();
         L.images.shrink_to_fit();
         std::memcpy(app.player, L.hasSpawnOverride ? L.spawnPos : L.scene.spawn, sizeof(app.player));
@@ -1946,6 +1956,7 @@ bool initXr(App& app) {
     app.loading.initGl();
     app.fxUniforms.find(app.program);
     if (!app.particles.init()) LOGE("efectos: se sigue sin partículas");
+    app.indoorWater.init();
     app.combat.initGl();
     app.raceMenu.initGl();
     return true;
@@ -5181,6 +5192,14 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     for (int pass = 0; pass < kPasses; ++pass) {
         const bool hairPass = pass == kCore || pass == kEdge;
         if (pass != kOpaque) glEnable(GL_BLEND);
+        if (pass == kBlend && app.loaded && &scene == &app.loaded->scene) {  // antes que lo transparente, que casi siempre está por encima
+            nudge.decal(false);
+            const f3::BurstFx* bursts = app.bursts.bursts();
+            const fxgl::IndoorWater::Look look{app.imgCine, app.imgGrade, app.gradeCell.empty() ? 1.0f : app.exposure.gain, app.fxTime,
+                                               app.pipSpotOn ? &app.pipSpot : nullptr, bursts ? &bursts->lights() : nullptr};
+            app.indoorWater.draw(scene, vp.m, eye, fr, look, [&](int i) { return behindWalls(app, scene, doors, fx, i); });
+            glUseProgram(app.program);
+        }
         glDepthMask(pass == kOpaque || pass == kCut || pass == kCore ? GL_TRUE : GL_FALSE);
         glUniform1f(app.uAlphaTop, pass == kEdge ? f3::kHairCore : 0.0f);
         const auto& indices = hairPass ? lists.hair : (pass == kOpaque ? lists.opaque : pass == kCut ? lists.cut : lists.blend);

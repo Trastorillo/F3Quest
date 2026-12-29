@@ -248,7 +248,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
     // Agua: entre lo opaco y lo transparente, como en las gafas. Cada píxel corta su rayo con el triángulo.
     auto drawWater = [&] {
         float sky[kWaterSky][3];
-        waterSky(*gSky, sky);
+        if (gSky) waterSky(*gSky, sky);
         for (size_t si = 0; si < gWater->surfaces.size(); ++si) {
             const WaterSurface& s = gWater->surfaces[si];
             const WaterWaves& ww = gWater->waves[si];
@@ -256,7 +256,8 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
             waterSwell(*s.look, gWater->time, swell);
             float heave[kHeaves][3];
             for (int i = 0; i < kHeaves; ++i) waterHeave(i, gWater->time, heave[i]);
-            const float steep = gWater->bank ? waterSteepness(*s.look) : 1.0f;
+            const bool made = gWater->bank || !gSky;  // las olas de waterPattern
+            const float steep = made ? waterSteepness(*s.look) : 1.0f;
             for (int i = 0; i < 2; ++i) waterScroll(*s.look, i, gWater->time, scroll[i]);
             // Pendiente de una capa, bilineal
             auto wave = [&](int layer, float u, float v, float out[2]) {
@@ -318,7 +319,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                         for (int i = 0; i < 2; ++i)
                         {
                             float uv[2];
-                            waterLayerUv(*s.look, gWater->bank ? i : 0, cam.pos[0] + d[0] * z, cam.pos[1] + d[1] * z, uv);
+                            waterLayerUv(*s.look, made ? i : 0, cam.pos[0] + d[0] * z, cam.pos[1] + d[1] * z, uv);
                             wave(i, uv[0] + scroll[i][0], uv[1] + scroll[i][1], slope + i * 2);
                         }
                         float wide[2];
@@ -328,9 +329,12 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                         if (gWater->bank)
                             waterRise(heave, cam.pos[0] + d[0] * z, cam.pos[1] + d[1] * z, dw, std::hypot(d[0], d[1]) * z, slope + 6);
                         for (int k = 0; k < 3; ++k) toEye[k] = -d[k] * z;
-                        shadeWater(*s.look, *gSky, sky, slope, steep, dw, toEye, gWater->bank, c, through);
+                        const float at[3] = {cam.pos[0] + d[0] * z, cam.pos[1] + d[1] * z, cam.pos[2] + d[2] * z};
+                        if (gSky) shadeWater(*s.look, *gSky, sky, slope, steep, dw, toEye, gWater->bank, c, through);
+                        else shadeIndoorWater(scene, s, at, slope, dw, toEye, cam.exposure, c, through);
                         float* dst = &color[(size_t(y) * W + x) * 4];
                         for (int k = 0; k < 3; ++k) dst[k] = c[k] + dst[k] * through;
+                        if (!gSky && s.murky) depth[size_t(y) * W + x] = z;
                     }
             }
         }
@@ -347,7 +351,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
         }
     } report{perPoint, spotList.size()};
     for (int pass = 0; pass < kPasses; ++pass) {
-        if (pass == kBlend && gSky && gWater) drawWater();
+        if (pass == kBlend && gWater) drawWater();
         auto drawShape = [&](const Placement& pl, const NifShape& s, const float* m, int ti, const FxShapeState* st) {
             const SpotLight* spots[kSpotsPerObject];
             const bool ground = gSky && pl.radius > 2000;  // el terreno, que en las gafas va por cuadrantes: aquí, por triángulos
@@ -674,7 +678,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 const bool hair = s.hair && !gOldHair;
                 const bool blends = s.alphaBlend && (!gSky || !s.alphaTest || s.unlit);  // fuera, con recorte van como opacas (exterior_gl.cpp)
                 if (hair ? pass != kHairCorePass && pass != kHairEdgePass : pass != (!blends ? kOpaque : !gSky && s.cutSolid() ? kCutPass : kBlend)) continue;
-                if (gSky && gWater && isWaterShape(s)) continue;
+                if (gWater && isWaterShape(s)) continue;
                 if (s.unlit && s.alphaBlend && !gFx) continue;
                 const FxShapeState* st = states ? &(*states)[si] : nullptr;
                 if (st && st->hidden) continue;

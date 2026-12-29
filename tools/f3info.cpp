@@ -722,6 +722,15 @@ int main(int argc, char** argv) {
             if (std::string(argv[i]) == "--sin-brillo") setPreviewGlow(false);  // sin mapas de brillo, para comparar
             else if (std::string(argv[i]) == "--pelo-viejo") setPreviewOldHair(true);
         std::printf("cámara (%.0f, %.0f, %.0f) rumbo %.1f (inicio %.1f)\n", cam.pos[0], cam.pos[1], cam.pos[2], cam.heading * 180 / 3.14159265f, sc.spawnYaw * 180 / 3.14159265f);
+        PreviewWater water;  // F3_SIN_AGUA=1: como hasta la 2.6.3, un objeto liso
+        if (!std::getenv("F3_SIN_AGUA")) {
+            CollisionWorld ground;
+            ground.build(sc);
+            buildIndoorWater(esm, sc, ground, water.surfaces);
+            water.waves.assign(water.surfaces.size(), waterPattern());
+            water.time = 12;
+            setPreviewWater(&water);
+        }
         SceneFx fx;
         FxFrame fxFrame;
         double fxMax = 0;
@@ -1657,6 +1666,7 @@ int paintedOutsideCommand(int argc, char** argv);
 int sueloCommand(int argc, char** argv);  // tools/f3suelo.cpp
 int papelesCommand(int argc, char** argv);  // tools/f3papeles.cpp
 int cajasCommand(int argc, char** argv);  // tools/f3cajas.cpp
+int aguasCommand(int argc, char** argv);  // tools/f3aguas.cpp
 int calcasCommand(int argc, char** argv);  // tools/f3calcas.cpp
 int casquillosCommand(int argc, char** argv);  // tools/f3casquillos.cpp
 int pantallasCommand(int argc, char** argv);  // tools/f3pantallas.cpp
@@ -1746,6 +1756,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "suelo") { const int r = sueloCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "papeles") { const int r = papelesCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "cajas") { const int r = cajasCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "aguas") { const int r = aguasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "calcas") { const int r = calcasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "casquillos") { const int r = casquillosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "dedos") { const int r = dedosCommand(argc, argv); return r == 2 ? usage() : r; }

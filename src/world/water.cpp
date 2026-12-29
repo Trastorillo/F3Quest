@@ -7,7 +7,9 @@
 
 #include "data/bsa.h"
 #include "data/esm.h"
+#include "world/collision.h"
 #include "world/exterior.h"
+#include "world/lighting.h"
 
 namespace f3 {
 namespace {
@@ -85,7 +87,7 @@ void addTriangle(WaterSurface& s, const ExteriorCell& c, const P4 tri[3]) {
         }
 }
 
-void finish(ExteriorCell& c, WaterSurface&& s) {
+void finish(std::vector<WaterSurface>& to, WaterSurface&& s) {
     if (s.indices.empty()) return;
     float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
     for (size_t i = 0; i < s.vertices.size(); i += 4)
@@ -99,12 +101,23 @@ void finish(ExteriorCell& c, WaterSurface&& s) {
         r2 += (hi[k] - lo[k]) * (hi[k] - lo[k]) / 4;
     }
     s.radius = std::sqrt(r2);
-    c.water.push_back(std::move(s));
+    s.murky = (15 - s.look->fogNear) / std::max(s.look->fogFar - s.look->fogNear, 1e-3f) > 0.75f;
+    to.push_back(std::move(s));
 }
 
 }  // namespace
 
 bool isWaterShape(const NifShape& s) { return s.propertyTypes.find("WaterShaderProperty") != std::string::npos; }
+
+uint32_t placedWater(const EsmFile& esm, uint32_t base, uint32_t cell) {
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    const Record* b = esm.byFormId(base);
+    if (b && b->type == fourcc("PWAT") && esm.subRecords(*b, subs, scratch))
+        for (const SubRecord& r : subs)
+            if (r.type == fourcc("DNAM") && r.size >= 8) std::memcpy(&cell, r.data + 4, 4);
+    return cell;
+}
 
 const WaterLook& waterLook(const EsmFile& esm, uint32_t watr) {
     watr = waterNow(watr);
@@ -272,10 +285,8 @@ void buildWater(const EsmFile& esm, ExteriorCell& c) {
                     s.indices.insert(s.indices.end(), {a, b, d});
                 }
             }
-        finish(c, std::move(s));
+        finish(c.water, std::move(s));
     }
-    std::vector<SubRecord> subs;
-    std::vector<uint8_t> scratch;
     const CellScene& sc = c.scene;
     for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
         const Placement& p = sc.placements[pi];
@@ -295,15 +306,168 @@ void buildWater(const EsmFile& esm, ExteriorCell& c) {
             }
         }
         if (s.indices.empty()) continue;
-        // El agua colocable (PWAT) dice su WATR en el DNAM, detrás de los indicadores; lo demás, el de la celda
-        uint32_t type = c.scene.waterType;
-        const Record* b = esm.byFormId(p.baseId);
-        if (b && b->type == fourcc("PWAT") && esm.subRecords(*b, subs, scratch))
-            for (const SubRecord& r : subs)
-                if (r.type == fourcc("DNAM") && r.size >= 8) std::memcpy(&type, r.data + 4, 4);
-        s.look = &waterLook(esm, type);
+        s.look = &waterLook(esm, placedWater(esm, p.baseId, c.scene.waterType));
         s.placement = int(pi);
-        finish(c, std::move(s));
+        finish(c.water, std::move(s));
+    }
+}
+
+namespace {
+
+// Agua que hay en (x, y) con la superficie a esa altura. Donde la superficie se mete en la roca, casi nada, y no 0: ahí ya la tapa la
+// roca, y con 0 se dejaría de pintar antes de llegar a la orilla
+float indoorDepth(const CollisionWorld& ground, float x, float y, float z) {
+    constexpr float kShore = 0.01f, kNone = 1000;
+    float h;
+    if (ground.groundHeight(x, y, z + 40, z, h)) return kShore;  // la orilla, que ya asoma
+    if (ground.groundHeight(x, y, z, z - 2000, h)) return std::max(z - h, kShore);
+    const float from[3] = {x, y, z}, up[3] = {0, 0, 1};
+    CollisionWorld::RayHit hit;
+    return ground.raycast(from, up, 300, hit) && hit.behind ? kShore : kNone;
+}
+
+// Trocea un triángulo en cuadros de lado step y mira la profundidad en cada esquina
+void addIndoorTriangle(WaterSurface& s, const CollisionWorld& ground, const P4 tri[3], float step, std::map<std::pair<int, int>, float>& known) {
+    const int x0 = int(std::floor(std::min({tri[0].x, tri[1].x, tri[2].x}) / step)), x1 = int(std::floor(std::max({tri[0].x, tri[1].x, tri[2].x}) / step));
+    const int y0 = int(std::floor(std::min({tri[0].y, tri[1].y, tri[2].y}) / step)), y1 = int(std::floor(std::max({tri[0].y, tri[1].y, tri[2].y}) / step));
+    for (int gy = y0; gy <= y1; ++gy)
+        for (int gx = x0; gx <= x1; ++gx) {
+            std::vector<P4> poly(tri, tri + 3);
+            const float ax = float(gx) * step, ay = float(gy) * step;
+            clipPoly(poly, 1, 0, -ax), clipPoly(poly, -1, 0, ax + step), clipPoly(poly, 0, 1, -ay), clipPoly(poly, 0, -1, ay + step);
+            for (P4& p : poly) {
+                auto [it, fresh] = known.try_emplace({int(std::lround(p.x)), int(std::lround(p.y))});
+                if (fresh) it->second = indoorDepth(ground, p.x, p.y, p.z);
+                p.d = it->second;
+            }
+            addPiece(s, poly);
+        }
+}
+
+float indoorStep(float extent) { return std::max(64.0f, extent / 48); }
+
+// El plano de la celda: por los cuadros donde hay suelo debajo y que no cubre ya un agua colocada a esa altura o más arriba
+void addPlane(const EsmFile& esm, const CellScene& sc, const CollisionWorld& ground, std::vector<WaterSurface>& out) {
+    const float z = sc.waterHeight;
+    float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+    for (const Placement& p : sc.placements) {
+        if (p.actor || p.hidden || p.model < 0 || std::fabs(p.center[2] - z) > p.radius) continue;
+        for (int k = 0; k < 2; ++k) lo[k] = std::min(lo[k], p.center[k] - p.radius), hi[k] = std::max(hi[k], p.center[k] + p.radius);
+    }
+    if (lo[0] >= hi[0]) return;
+    const float step = indoorStep(std::max(hi[0] - lo[0], hi[1] - lo[1]));
+    const int nx = int(std::ceil((hi[0] - lo[0]) / step)), ny = int(std::ceil((hi[1] - lo[1]) / step));
+    CollisionWorld placed;  // solo las aguas colocadas
+    CellScene none = sc;
+    none.hasWater = false;
+    placed.build(none);
+    WaterSurface s;
+    s.look = &waterLook(esm, sc.waterType);
+    auto wet = [&](float x, float y) { float h; return ground.groundHeight(x, y, z, z - 2000, h); };
+    auto covered = [&](float x, float y) { float h; return placed.waterAt(x, y, z + 40, h) && h > z - 1; };
+    for (int j = 0; j < ny; ++j)
+        for (int i = 0; i < nx; ++i) {
+            const float x = lo[0] + float(i) * step, y = lo[1] + float(j) * step;
+            bool any = false, all = true;
+            for (int k = 0; k < 9; ++k) {
+                const float px = x + float(k % 3) * step / 2, py = y + float(k / 3) * step / 2;
+                any = any || wet(px, py), all = all && covered(px, py);
+            }
+            if (!any || all) continue;
+            std::vector<P4> quad = {{x, y, z, 0}, {x + step, y, z, 0}, {x + step, y + step, z, 0}, {x, y + step, z, 0}};
+            for (P4& p : quad) p.d = indoorDepth(ground, p.x, p.y, z);
+            addPiece(s, quad);
+        }
+    finish(out, std::move(s));
+}
+
+}  // namespace
+
+void buildIndoorWater(const EsmFile& esm, const CellScene& sc, const CollisionWorld& ground, std::vector<WaterSurface>& out) {
+    out.clear();
+    for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
+        const Placement& p = sc.placements[pi];
+        if (p.model < 0) continue;
+        WaterSurface s;
+        std::map<std::pair<int, int>, float> known;
+        const float step = indoorStep(p.radius * 1.42f);
+        for (const NifShape& sh : sc.models[size_t(p.model)].shapes) {
+            if (!isWaterShape(sh)) continue;
+            for (size_t i = 0; i + 2 < sh.indices.size(); i += 3) {
+                P4 tri[3];
+                for (size_t k = 0; k < 3; ++k) {
+                    const float* v = &sh.positions[size_t(sh.indices[i + k]) * 3];
+                    float w[3];
+                    for (int r = 0; r < 3; ++r) w[r] = p.m[r] * v[0] + p.m[4 + r] * v[1] + p.m[8 + r] * v[2] + p.m[12 + r];
+                    tri[k] = {w[0], w[1], w[2], 0};
+                }
+                addIndoorTriangle(s, ground, tri, step, known);
+            }
+        }
+        if (s.indices.empty()) continue;
+        s.look = &waterLook(esm, placedWater(esm, p.baseId, sc.waterType));
+        s.placement = int(pi);
+        s.lightCount = p.lightCount;
+        std::copy(p.lights, p.lights + p.lightCount, s.lights);
+        finish(out, std::move(s));
+    }
+    if (sc.hasWater) {
+        const size_t before = out.size();
+        addPlane(esm, sc, ground, out);
+        if (out.size() > before) {
+            Placement p{};
+            std::copy(out.back().center, out.back().center + 3, p.center);
+            p.radius = out.back().radius;
+            relight(sc, p);
+            out.back().lightCount = p.lightCount;
+            std::copy(p.lights, p.lights + p.lightCount, out.back().lights);
+        }
+    }
+    if (!out.empty()) waterPattern();  // que la primera vez no toque en el hilo que pinta
+}
+
+void shadeIndoorWater(const CellScene& sc, const WaterSurface& s, const float world[3], const float slope[6], float depth, const float toEye[3],
+                      float gain, float rgb[3], float& through) {
+    auto sat = [](float v) { return std::min(1.0f, std::max(0.0f, v)); };
+    const WaterLook& w = *s.look;
+    const float dist = std::sqrt(toEye[0] * toEye[0] + toEye[1] * toEye[1] + toEye[2] * toEye[2]) + 1e-4f;
+    const float v[3] = {toEye[0] / dist, toEye[1] / dist, std::fabs(toEye[2] / dist)};
+    const float path = depth / std::max(v[2], 0.25f);
+    const float murk = sat((path - w.fogNear) / std::max(w.fogFar - w.fogNear, 1e-3f));
+    const float edge = sat((path / std::max(w.fogFar, 1e-3f) - w.edgeStart) / std::max(w.edgeEnd - w.edgeStart, 1e-3f));
+    const float flat = 1 - sat(dist / kWaterFlatDistance);
+    const float sx = (slope[0] + slope[2]) * flat + slope[4] * kWaterSwellTall, sy = (slope[1] + slope[3]) * flat + slope[5] * kWaterSwellTall;
+    const float sl = edge / std::sqrt(sx * sx + sy * sy + 1);
+    float n[3] = {-sx * sl, -sy * sl, sl + 1};
+    const float nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    for (float& c : n) c /= nl;
+    const float nv = n[0] * v[0] + n[1] * v[1] + n[2] * v[2], g = 1 - sat(nv);
+    const float f = (w.fresnel + (1 - w.fresnel) * g * g * g * g * g) * edge;
+    float r[3];
+    for (int k = 0; k < 3; ++k) r[k] = 2 * nv * n[k] - v[k];
+    Placement p{};  // las mismas luces que un objeto
+    p.lightCount = s.lightCount;
+    std::copy(s.lights, s.lights + s.lightCount, p.lights);
+    const float none[3] = {0, 0, 0};
+    float light[3], up[3];
+    pixelLight(sc, p, world, n, none, light, gain);
+    for (int k = 0; k < 3; ++k) up[k] = kIndoorWall * std::pow(std::min(sc.ambientG[k], 1.0f), 2.2f) * gain;
+    for (int i = 0; i < s.lightCount; ++i) {
+        const PointLight& L = sc.lights[size_t(s.lights[i])];
+        const float d[3] = {L.pos[0] - world[0], L.pos[1] - world[1], L.pos[2] - world[2]}, d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        const float att = 1 - d2 / (L.radius * L.radius);
+        if (att <= 0) continue;
+        float hit = sat((r[0] * d[0] + r[1] * d[1] + r[2] * d[2]) / (std::sqrt(d2) + 1e-4f));
+        for (int q = 0; q < 6; ++q) hit *= hit;  // a la 64
+        for (int k = 0; k < 3; ++k) up[k] += std::pow(L.colorG[k], 2.2f) * att * hit * kIndoorLamp * gain;
+    }
+    for (float& c : up) c = std::min(c, 1.0f);
+    const float fog = fogFactor(sc, dist);
+    through = (1 - murk) * (1 - f);
+    for (int k = 0; k < 3; ++k) {
+        const float body = std::pow(w.shallow[k] + (w.deep[k] - w.shallow[k]) * murk, 2.2f) * light[k], tint = std::pow(w.reflection[k], 2.2f) * light[k];
+        const float c = body * murk * (1 - f) + (tint + (up[k] - tint) * w.reflectivity) * f;
+        rgb[k] = c * (1 - fog) + sc.fogColor[k] * fog * (1 - through);  // lo de detrás ya trae su niebla
     }
 }
 

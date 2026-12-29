@@ -14,6 +14,7 @@
 namespace f3 {
 
 class EsmFile;
+class CollisionWorld;
 struct ExteriorCell;
 struct NifShape;
 // Forma de agua de un modelo (WaterShaderProperty): no se pinta como un objeto, sino con su WaterSurface
@@ -34,6 +35,8 @@ struct WaterLook {
     int layer[2] = {0, 1};           // las dos capas de más amplitud (las que se pintan; la otra apenas se nota)
 };
 const WaterLook& waterLook(const EsmFile& esm, uint32_t watr);
+// El tipo de un agua colocada: el agua colocable (PWAT) lo dice en el DNAM, detrás de los indicadores; lo demás, el de la celda
+uint32_t placedWater(const EsmFile& esm, uint32_t base, uint32_t cell);
 
 // El WATR no dice en qué unidad va la velocidad del viento. Es un desplazamiento de textura, pero tomado como
 // texturas por segundo un charco correría a 3,4 m/s. ESTIMADO: una décima parte (0,34 m/s en el charco).
@@ -114,9 +117,17 @@ struct WaterSurface {
     float radius = 0;
     std::vector<float> vertices;  // x, y, z, profundidad (negativa bajo tierra: la orilla cae en el 0 exacto)
     std::vector<uint32_t> indices;
+    // Solo dentro. Las luces de la celda que le llegan
+    int lights[kMaxLightsPerObject] = {}, lightCount = 0;
+    // Turbia: a un palmo ya no se ve el fondo. Escribe profundidad y tapa lo que se pinta después (vapor, personajes, piernas); en la
+    // clara, eso tiene que verse a través
+    bool murky = false;
 };
 // Las de una celda exterior: el plano de la celda y los modelos con WaterShaderProperty
 void buildWater(const EsmFile& esm, ExteriorCell& cell);
+// Las de una celda interior, en el hilo de carga: las colocadas (PWAT) y el plano de la celda (XCLW), que casi ninguna tiene. La
+// profundidad se mira cada 64 unidades o más, con el suelo que haya debajo. Del plano, solo los trozos con suelo debajo
+void buildIndoorWater(const EsmFile& esm, const CellScene& scene, const CollisionWorld& ground, std::vector<WaterSurface>& out);
 
 // Color del cielo a unas pocas alturas, para el reflejo (skyColorAt sin repetirlo por píxel)
 constexpr int kWaterSky = 5;
@@ -192,5 +203,15 @@ inline void shadeWater(const WaterLook& w, const SkyState& s, const float sky[kW
         rgb[k] = c * (1 - fog) + s.fogColor[k] * fog * (1 - through);  // lo de detrás ya trae su niebla
     }
 }
+
+
+// Dentro no hay cielo ni sol: el agua recibe la luz de la celda, como una pared (pixelLight), y refleja las lámparas y lo que la
+// rodea, que se supone una pared en penumbra con la luz ambiente de la celda. No sube ni baja: son charcos y túneles, no el río.
+constexpr float kIndoorWall = 0.16f;   // cuánta luz devuelve lo que se refleja
+constexpr float kIndoorLamp = 10;      // cuánto brilla el reflejo de una lámpara: mirarla deslumbra más que lo que alumbra
+// La misma fórmula que el shader de android/indoor_water.h. slope: las dos capas y el oleaje ancho, ya con su altura. gain: la exposición
+// (world/exposure.h). Da lo mismo que shadeWater
+void shadeIndoorWater(const CellScene& scene, const WaterSurface& s, const float world[3], const float slope[6], float depth, const float toEye[3],
+                      float gain, float rgb[3], float& through);
 
 }  // namespace f3
