@@ -29,14 +29,22 @@ struct Deal {
         kNo = 8,           // ref, why
         kGone = 9,         // ref: ya no está en el suelo
         kDoorOpen = 11, kDoorClosed = 12,  // ref: puerta sin cambio de zona, solo del anfitrión
-        kPlaced = 10       // ref, place, pos, items[0]: hay uno nuevo en el suelo
+        kPlaced = 10,      // ref, place, pos, items[0]: hay uno nuevo en el suelo
+        // Comerciar (2.5). El invitado pide el trato con el precio que le sale a él, y nada cambia de manos hasta que el anfitrión
+        // contesta. ref: el comerciante. price: las chapas de todo
+        kShop = 13,        // del invitado: qué vende (contesta kInside, primero de su caja y luego de él)
+        kBuy = 14, kSell = 15,     // del invitado: items[0]
+        kSold = 16, kBought = 17   // del anfitrión: hecho. Se lo ha vendido al invitado, o se lo ha comprado
     } what = What::kOpen;
     enum class Why : uint8_t { kNone = 0, kGone = 1, kLocked = 2, kNotYours = 3, kNotAllowed = 4 } why = Why::kNone;
     bool more = false;
     uint32_t ref = 0, place = 0;           // place: la celda
     float pos[3] = {0, 0, 0};
+    int price = 0;                         // va donde place: ningún trato lleva las dos cosas
     std::vector<Goods> items;
 };
+
+inline bool priced(Deal::What w) { return w >= Deal::What::kBuy && w <= Deal::What::kBought; }
 
 std::vector<uint8_t> packDeal(const Deal& d);
 // false si está cortado, sobra algo o trae algo imposible

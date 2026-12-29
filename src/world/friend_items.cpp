@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "script/bytecode.h"
 #include "world/game_world.h"
 #include "world/esm_text.h"
 #include "world/help_signal.h"
@@ -14,6 +15,8 @@ using f3net::Goods;
 namespace {
 
 constexpr uint32_t P = QuestRuntime::kPlayerRef;
+constexpr uint32_t kCaps = 0xF;
+constexpr uint16_t kShowBarterMenu = 0x1173;
 constexpr uint32_t kPlaced = 0xFF000000;  // desde aquí, lo que se ha puesto en la partida, que no es de nadie
 
 // Sin guiones ni listas: el montón se queda con el mejor estado de los dos, como al pasarlo de un contenedor a otro
@@ -39,6 +42,7 @@ bool GameWorld::lendable(uint32_t form) { return !x_.questItems.count(form) && h
 
 GameWorld::Lend GameWorld::lendKind(uint32_t id) {
     RefState* s = ref(id);
+    if (s && s->actor && id != P && !isDead(id)) return sells(id) ? Lend::kShop : Lend::kNothing;
     if (!s || !s->enabled || id == P || s->trigger || s->inaccessible || s->parentOnly || hasActivate(id) || activateChildren_.count(id)) return Lend::kNothing;
     if (s->actor) return isDead(id) ? Lend::kBox : Lend::kNothing;
     return isLoose(id) ? Lend::kLoose : isContainer(id) ? Lend::kBox : Lend::kNothing;
@@ -50,6 +54,43 @@ bool GameWorld::mayLend(uint32_t id) {
     // Los que tienen nombre propio en los datos los busca algún guion
     const Record* r = s->placed ? nullptr : esm_.byFormId(id);
     return !r || esm_.editorId(*r).empty();
+}
+
+// Las tiendas no están marcadas en los datos: la abre el guion de una frase (ShowBarterMenu), con sus condiciones de sitio, hora y
+// misión. Quien pueda decir una ahora, comercia. En las gafas se pregunta en cada fotograma: de visita vale un rato
+bool GameWorld::sells(uint32_t id) {
+    const RefState* s = ref(id);
+    if (!s || !s->actor || !s->enabled || id == P || !here(*s) || isDead(id) || hooks_.combat->isInCombat(id) || hooks_.combat->knockedState(id)) return false;
+    if (!shopLinesRead_) {
+        shopLinesRead_ = true;
+        for (const auto& [form, in] : db_.infos) {
+            bool opens = false;
+            for (const ScriptCode* sc : {&in.beginScript, &in.endScript})
+                if (!sc->empty()) forEachCall(sc->code, [&](const CallSite& c) { opens = opens || c.op == kShowBarterMenu; });
+            if (opens) shopLines_.push_back(form);
+        }
+        std::sort(shopLines_.begin(), shopLines_.end());
+    }
+    if (visiting_)
+        if (const auto it = sellsSeen_.find(id); it != sellsSeen_.end() && time_ < it->second.first && time_ > it->second.first - 2) return it->second.second;
+    const bool yes = std::any_of(shopLines_.begin(), shopLines_.end(), [&](uint32_t f) {
+        const auto in = db_.infos.find(f);
+        return in != db_.infos.end() && infoUsable(in->second, id, P);
+    });
+    if (visiting_) sellsSeen_[id] = {time_ + 1, yes};
+    return yes;
+}
+
+void GameWorld::openShop(uint32_t id) {
+    if (!menuOpen() && !hookMenu_) openHookMenu(GameMenu::kBarter, int(id), refName(id), "");
+}
+
+bool GameWorld::barterWithFriend(uint32_t merchant, uint32_t form, int price, bool buying) {
+    if (!visiting_) return false;
+    if (!trade) return true;
+    if (lendable(form)) trade->barter(merchant, form, price, buying);
+    else trade->refuse(!buying);
+    return true;
 }
 
 bool GameWorld::boxLocked(uint32_t id) {
@@ -223,7 +264,8 @@ std::string GameWorld::refText(uint32_t id) {
 bool GameWorld::visitActivate(uint32_t id) {
     const Lend k = lendKind(id);
     if (!trade || k == Lend::kNothing) return true;  // no pasa nada: el mundo es de otro
-    if (k == Lend::kLoose && !mayLend(id)) trade->refuse(false);
+    if (k == Lend::kShop) trade->askShop(id);
+    else if (k == Lend::kLoose && !mayLend(id)) trade->refuse(false);
     else trade->ask(id, k == Lend::kBox);
     return true;
 }
@@ -301,8 +343,9 @@ void GameWorld::movedInBox(uint32_t box, uint32_t form, int put, float condition
 void FriendItems::start(Side side, const GameWorld* w) {
     side_ = side;
     loads_ = w ? w->loads() : 0;
-    out_.clear(), wish_.clear(), inside_.clear(), moved_.clear();
-    asked_ = shown_ = 0;
+    out_.clear(), wish_.clear(), inside_.clear(), moved_.clear(), pending_.clear();
+    asked_ = shown_ = shop_ = 0;
+    askedShop_ = false;
     boxNews_ = refused_ = changed_ = false;
 }
 
@@ -341,7 +384,7 @@ void FriendItems::update(GameWorld& w, f3net::Link& link) {
         }
     wish_.clear();
     if (std::exchange(refused_, false) && tell) tell(help_text::kStays);
-    if (std::exchange(boxNews_, false) && shown_) showInside(w, shown_);
+    if (std::exchange(boxNews_, false) && shown_) shop_ ? showShop(w, shop_) : showInside(w, shown_);
     sendMoved(w);
     if (link.friendId())
         for (auto& bytes : out_) link.post(std::move(bytes));
@@ -367,6 +410,15 @@ void FriendItems::settle(GameWorld& w) {
             if (log) log("objetos: no le ha llegado al amigo, vuelve a su sitio");
             if (w.isLoose(d.ref)) w.putBack(d.ref, d.items[0].count, d.items[0].condition);
             else for (const Goods& g : d.items) put(w.actorHooks(), d.ref, g, true);
+        } else if (d.what == Deal::What::kSold || d.what == Deal::What::kBought) {  // el trato no se ha cerrado: se deshace
+            if (log) log("comercio: no le ha llegado al amigo, se deshace");
+            ActorHooks& a = w.actorHooks();
+            const uint32_t box = w.merchantStock(d.ref);
+            const bool sold = d.what == Deal::What::kSold;
+            if (sold) put(a, box, d.items[0], true);
+            else a.removeItem(box, d.items[0].form, d.items[0].count, true);
+            if (d.price > 0 && sold) a.removeItem(box, kCaps, d.price, true);
+            else if (d.price > 0) a.addItem(box, kCaps, d.price, true);
         }
     }
 }
@@ -379,7 +431,7 @@ void FriendItems::ask(uint32_t ref, bool box) {
         if (tell) tell(help_text::kLookOnly);
         return;
     }
-    if (box) return asked_ = ref, send(Deal::What::kOpen, ref);
+    if (box) return asked_ = ref, askedShop_ = false, send(Deal::What::kOpen, ref);
     Deal d;
     d.what = Deal::What::kTake, d.ref = ref;
     const uint32_t base = world_ ? world_->baseOf(ref) : 0;
@@ -408,6 +460,43 @@ void FriendItems::drop(uint32_t form, int n, float condition, uint32_t cell, con
     changed_ = true;
 }
 
+void FriendItems::askShop(uint32_t merchant) {
+    if (side_ != kGuest) return;
+    if (lookOnly_) {
+        if (tell) tell(help_text::kLookOnly);
+        return;
+    }
+    asked_ = merchant, askedShop_ = true;
+    send(Deal::What::kShop, merchant);
+}
+
+// Aún no cambia nada de manos: se hace todo de una vez cuando contesta el anfitrión. Así un corte a medias no cuesta ni chapas ni cosas
+void FriendItems::barter(uint32_t merchant, uint32_t form, int price, bool buying) {
+    if (side_ != kGuest || lookOnly_ || !world_ || price < 0) return;
+    ActorHooks& a = world_->actorHooks();
+    int caps = a.itemCount(P, kCaps), have = a.itemCount(P, form);
+    for (const Deal& p : pending_)
+        if (p.what == Deal::What::kBuy) caps -= p.price;
+        else if (p.items[0].form == form) --have;
+    if (buying ? caps < price : have <= 0) return;
+    Deal d;
+    d.what = buying ? Deal::What::kBuy : Deal::What::kSell, d.ref = merchant, d.price = price;
+    d.items.push_back({form, 1, buying ? 1 : a.itemCondition(P, form)});
+    send(d);
+    pending_.push_back(std::move(d));
+}
+
+bool FriendItems::answered(const Deal& d) {
+    for (size_t i = 0; i < pending_.size(); ++i) {
+        const Deal& p = pending_[i];
+        if (p.ref != d.ref || d.items.empty() || p.items[0].form != d.items[0].form) continue;
+        if (d.what != Deal::What::kNo && (d.what == Deal::What::kSold) != (p.what == Deal::What::kBuy)) continue;
+        pending_.erase(pending_.begin() + long(i));
+        return true;
+    }
+    return false;
+}
+
 void FriendItems::refuse(bool leaving) {
     if (leaving && tell) tell(lookOnly_ ? help_text::kLookOnly : help_text::kNotHere);
     else refused_ = true;  // con todo el contenedor a la vez, se dice una vez
@@ -430,8 +519,19 @@ void FriendItems::asGuest(GameWorld& w, const Deal& d) {
             if (w.isLoose(d.ref)) w.liftUp(d.ref);
             return;
         case Deal::What::kPlaced: w.putDown(d.ref, d.items[0].form, d.items[0].count, d.items[0].condition, d.place, d.pos); return;
+        case Deal::What::kSold: case Deal::What::kBought: {
+            if (!answered(d)) return;
+            const bool mine = d.what == Deal::What::kSold;
+            if (mine) put(w.actorHooks(), P, d.items[0], true);
+            else w.actorHooks().removeItem(P, d.items[0].form, 1, true);
+            if (d.price > 0 && mine) w.actorHooks().removeItem(P, kCaps, d.price, true);
+            else if (d.price > 0) w.actorHooks().addItem(P, kCaps, d.price, true);
+            changed_ = true;
+            return;
+        }
         case Deal::What::kNo:
             if (asked_ == d.ref) asked_ = 0;
+            if (answered(d) && d.why == Deal::Why::kNone && tell) tell("They don't have enough caps");
             if (d.why == Deal::Why::kGone && w.isLoose(d.ref)) w.liftUp(d.ref);
             else if (d.why == Deal::Why::kLocked && tell) tell("Locked");
             else if (d.why == Deal::Why::kNotYours) refused_ = true;
@@ -452,7 +552,7 @@ void FriendItems::asGuest(GameWorld& w, const Deal& d) {
                 a.setItemCondition(d.ref, g.form, g.condition);
             }
             inside_.clear();
-            if (asked_ == d.ref) asked_ = 0, w.openBox(d.ref);
+            if (asked_ == d.ref) asked_ = 0, askedShop_ ? w.openShop(d.ref) : w.openBox(d.ref);
             return;
         }
         default: return;
@@ -524,11 +624,57 @@ void FriendItems::placed(uint32_t ref) {
 }
 
 void FriendItems::boxChanged(uint32_t box) {
-    if (side_ == kHost && box == shown_) boxNews_ = true;
+    if (side_ == kHost && box && (box == shown_ || box == shop_)) boxNews_ = true;
 }
 
 void FriendItems::showInside(GameWorld& w, uint32_t box) {
-    shown_ = box;
+    shown_ = box, shop_ = 0;
+    sendInside(w, box);
+}
+
+// Primero la caja, y luego lo que lleva él, que también son sus chapas: al llegar eso, el invitado abre la tienda
+void FriendItems::showShop(GameWorld& w, uint32_t merchant) {
+    shown_ = w.merchantStock(merchant), shop_ = merchant;
+    if (shown_ != merchant) sendInside(w, shown_);
+    sendInside(w, merchant);
+}
+
+// Manda el anfitrión: comprueba que sigue habiendo y que le llegan las chapas. El precio es el del invitado, que depende de su
+// Trueque y de sus ventajas; es fiarse de un amigo, como con el daño de sus armas
+void FriendItems::hostTrade(GameWorld& w, const Deal& d) {
+    ActorHooks& a = w.actorHooks();
+    const uint32_t box = w.merchantStock(d.ref);
+    const bool buys = d.what == Deal::What::kBuy;
+    Goods g = d.items[0];
+    g.count = 1;
+    auto no = [&](Deal::Why why) {
+        Deal n;
+        n.what = Deal::What::kNo, n.ref = d.ref, n.why = why, n.items.push_back(g);
+        send(n);
+        boxNews_ = true;
+    };
+    if (w.lendKind(d.ref) != GameWorld::Lend::kShop) return no(Deal::Why::kGone);
+    if (g.form == kCaps || !w.lendable(g.form)) return no(Deal::Why::kNotYours);
+    const int inBox = a.itemCount(box, kCaps), own = box != d.ref ? a.itemCount(d.ref, kCaps) : 0;
+    if (buys) {
+        if (a.itemCount(box, g.form) <= 0) return no(Deal::Why::kGone);  // se ha adelantado el anfitrión
+        g.condition = a.itemCondition(box, g.form);
+        a.removeItem(box, g.form, 1, true);
+        if (d.price > 0) a.addItem(box, kCaps, d.price, true);
+    } else {
+        if (inBox + own < d.price) return no(Deal::Why::kNone);
+        put(a, box, g, true);
+        const int first = std::min(inBox, d.price);
+        if (first > 0) a.removeItem(box, kCaps, first, true);
+        if (d.price > first) a.removeItem(d.ref, kCaps, d.price - first, true);
+    }
+    Deal done;
+    done.what = buys ? Deal::What::kSold : Deal::What::kBought, done.ref = d.ref, done.price = d.price, done.items.push_back(g);
+    send(done);
+    if (shop_ == d.ref) boxNews_ = true;
+}
+
+void FriendItems::sendInside(GameWorld& w, uint32_t box) {
     ActorHooks& a = w.actorHooks();
     Deal d;
     d.what = Deal::What::kInside, d.ref = box;
@@ -544,9 +690,13 @@ void FriendItems::asHost(GameWorld& w, const Deal& d) {
     ActorHooks& a = w.actorHooks();
     const W kind = w.lendKind(d.ref);
     if (lookOnly_) return;
-    if (askFirst_ && (d.what == Deal::What::kTake || d.what == Deal::What::kOpen || d.what == Deal::What::kTakeFrom)) {
+    if (askFirst_ && (d.what == Deal::What::kTake || d.what == Deal::What::kOpen || d.what == Deal::What::kTakeFrom ||
+                     d.what == Deal::What::kShop || d.what == Deal::What::kBuy || d.what == Deal::What::kSell)) {
         if (wants) wants();
-        return send(Deal::What::kNo, d.ref, Deal::Why::kNotAllowed);
+        Deal no;
+        no.what = Deal::What::kNo, no.ref = d.ref, no.why = Deal::Why::kNotAllowed;
+        if (f3net::priced(d.what)) no.items = d.items;
+        return send(no);
     }
     switch (d.what) {
         case Deal::What::kTake: {
@@ -575,6 +725,10 @@ void FriendItems::asHost(GameWorld& w, const Deal& d) {
             if (!give.items.empty()) send(give);
             return showInside(w, d.ref);
         }
+        case Deal::What::kShop:
+            if (kind != W::kShop) return send(Deal::What::kNo, d.ref, Deal::Why::kGone);
+            return showShop(w, d.ref);
+        case Deal::What::kBuy: case Deal::What::kSell: return hostTrade(w, d);
         case Deal::What::kPutIn:
             // Si el contenedor ya no está, a los pies del anfitrión: no se pierde nada
             for (const Goods& g : d.items)

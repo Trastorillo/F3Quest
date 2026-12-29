@@ -48,6 +48,8 @@ public:
     void takeFrom(uint32_t box, uint32_t form, int n) override;
     void putIn(uint32_t box, uint32_t form, int n, float condition) override;
     void drop(uint32_t form, int n, float condition, uint32_t cell, const float pos[3]) override;
+    void askShop(uint32_t merchant) override;
+    void barter(uint32_t merchant, uint32_t form, int price, bool buying) override;
     void refuse(bool leaving) override;
     void doorChanged(uint32_t ref, bool open) override;
     void gone(uint32_t ref) override;
@@ -70,6 +72,10 @@ private:
     void sendMoved(GameWorld& w);
     void send(Deal::What what, uint32_t ref, Deal::Why why = Deal::Why::kNone);
     void showInside(GameWorld& w, uint32_t box);
+    void showShop(GameWorld& w, uint32_t merchant);
+    void sendInside(GameWorld& w, uint32_t box);
+    void hostTrade(GameWorld& w, const Deal& d);
+    bool answered(const Deal& d);                // era de un trato pedido: ya no está pendiente
     void asHost(GameWorld& w, const Deal& d);
     void asGuest(GameWorld& w, const Deal& d);
     void toPlayer(GameWorld& w, const Deal& d);
@@ -86,6 +92,9 @@ private:
     uint32_t asked_ = 0;                         // contenedor que se va a abrir en cuanto digan qué hay
     std::vector<f3net::Goods> inside_;           // lo que va llegando de él
     uint32_t shown_ = 0;                         // anfitrión: el que está mirando el invitado
+    uint32_t shop_ = 0;                          // y de qué comerciante es, si está comprando
+    bool askedShop_ = false;                     // asked_ es un comerciante
+    std::vector<Deal> pending_;                  // tratos pedidos sin contestar: sus chapas y sus cosas ya están comprometidas
     bool askFirst_ = false, lookOnly_ = false;
     bool boxNews_ = false, refused_ = false, changed_ = false;
 };

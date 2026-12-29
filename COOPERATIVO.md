@@ -271,8 +271,8 @@ Los guiones solo corren en el anfitrión. Para ellos, «el jugador» es siempre 
 ### Diálogo
 
 - **Se rompe:** hay una sola conversación y un solo menú abierto (`conversation_`, `menu_`).
-- **Solución:** habla el anfitrión. El invitado oye la voz en su sitio y lee los subtítulos, sin poder elegir. Comerciar
-  por su cuenta puede venir más adelante.
+- **Solución:** habla el anfitrión. El invitado oye la voz en su sitio y lee los subtítulos, sin poder elegir. Comerciar,
+  sí, por su cuenta (2.5).
 
 ### Combate
 
@@ -729,6 +729,11 @@ que pueden no dar justo donde los ve.
    nunca el texto ni el audio; el servidor y el protocolo no cambian, y las versiones anteriores tiran esos avisos. Hace falta la 2.4 en las dos
    gafas. No llegan: lo que se dice mientras el invitado carga un sitio, el principio de una frase ya empezada, ni las holocintas y la radio, que son de cada uno.
    Se prueba con `f3info red visita voces <Data> [mala]`. Sin comprobar: el sonido en dos gafas.
+   **Comerciar (2.5).** Al mirar a un comerciante sale `Trade with ...`; con `A` se abre su tienda, sin pasar por la charla. Cada uno compra con
+   sus chapas y a su precio (su Trueque y sus ventajas), y lo que vende sale de la misma caja para los dos. Comercia quien pueda abrir la
+   tienda en ese momento, con las condiciones de los datos (`GameWorld::sells`). Nada cambia de manos hasta que contesta el anfitrión: un
+   corte no cuesta chapas ni objetos. Hace falta la 2.5 en las dos gafas; con una anterior, no pasa nada al pulsar. A un desconocido hay
+   que darle permiso, como para coger. No está: que le reparen cosas al invitado, ni los médicos. Se prueba con `f3info red visita comercio <Data>`.
 6. **Lo que no se puede de visita:** hablar, usar terminales, agarrar con la mano (el grip), esperar, guardar ni cargar.
    No se muere: ver «Pelear juntos».
 7. **Volver: pausa > `BACK TO MY OWN BUSINESS`.** Se vuelve a la partida propia, donde se estaba y tal como estaba. Lo

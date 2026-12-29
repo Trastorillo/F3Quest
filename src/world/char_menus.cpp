@@ -170,7 +170,7 @@ void CharacterMenus::publicChanged() {
 }
 
 void CharacterMenus::boxChanged(uint32_t ref) {
-    if (kind_ != kContainer || container_ != ref) return;
+    if (!(kind_ == kContainer && container_ == ref) && !(kind_ == kBarter && (container_ == ref || cs_.stockOf(container_) == ref))) return;
     clampSelection();
     touch();
 }

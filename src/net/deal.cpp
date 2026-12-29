@@ -6,7 +6,7 @@ namespace f3net {
 
 std::vector<uint8_t> packDeal(const Deal& d) {
     Writer w;
-    w.u8(uint32_t(d.what)), w.u8(uint32_t(d.why)), w.u8(d.more), w.u32(d.ref), w.u32(d.place);
+    w.u8(uint32_t(d.what)), w.u8(uint32_t(d.why)), w.u8(d.more), w.u32(d.ref), w.u32(priced(d.what) ? uint32_t(d.price) : d.place);
     for (float v : d.pos) w.f32(v);
     const size_t n = std::min(d.items.size(), kMaxDealItems);
     w.u8(uint32_t(n));
@@ -22,7 +22,7 @@ bool unpackDeal(const std::vector<uint8_t>& bytes, Deal& out) {
     Reader r{bytes.data(), bytes.size()};
     out = {};
     const uint32_t what = r.u8(), why = r.u8(), more = r.u8();
-    if (what < uint32_t(W::kTake) || what > uint32_t(W::kDoorClosed) || why > uint32_t(Deal::Why::kNotAllowed) || more > 1) return false;
+    if (what < uint32_t(W::kTake) || what > uint32_t(W::kBought) || why > uint32_t(Deal::Why::kNotAllowed) || more > 1) return false;
     out.what = W(what), out.why = Deal::Why(why), out.more = more != 0;
     out.ref = r.u32(), out.place = r.u32();
     for (float& v : out.pos) v = r.f32(4.0e6f);
@@ -38,6 +38,11 @@ bool unpackDeal(const std::vector<uint8_t>& bytes, Deal& out) {
         out.items.push_back(g);
     }
     if (!r.ok || r.left) return false;
+    if (priced(out.what)) {
+        if (out.place > uint32_t(kMaxGoods)) return false;
+        out.price = int(out.place), out.place = 0;
+        return out.ref && out.items.size() == 1 && !more && !why;
+    }
     switch (out.what) {
         case W::kDoorOpen: case W::kDoorClosed:
             return out.ref && !n && !out.place && !more && !why;

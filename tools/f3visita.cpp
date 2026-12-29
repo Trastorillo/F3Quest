@@ -4,6 +4,7 @@
 //   red visita radio <Data>            Galaxy News Radio, dos horas cada uno: jugando solo y de visita pone canciones entre las noticias
 //   red visita objetos <Data> [viajero] coger, dejar y repartirse objetos en la partida del amigo, y volver con lo que se lleve encima;
 //                                       viajero: con el personaje del online, que es quien se lo queda
+//   red visita comercio <Data>          el invitado compra y vende a los comerciantes, con cortes y los dos a por lo mismo
 //   red visita enemigos <Data> <celda> [mala|buena] [registro]  (mala: con una red que pierde y tarda) dos mundos en red: posición, salud, muerte y vuelta a la partida propia
 //   red visita personaje <Data>        el personaje del online, cómo se ven los dos y el escenario del anfitrión
 //   red visita voces <Data> [mala]      el invitado oye lo que le dicen al anfitrión, donde se lo dicen, y solo mira
@@ -297,6 +298,147 @@ int test(const std::string& dir) {
     return failures ? 1 : 0;
 }
 
+// Comprar y vender de visita, con Moira en su tienda: cada uno con sus chapas, y ni se pierde ni se duplica nada
+int trading(const std::string& dir) {
+    EsmFile esm;
+    QuestDb db;
+    std::string err;
+    if (!loadGame(esm, dir, &err) || !db.load(esm, &err)) { std::printf("%s\n", err.c_str()); return 1; }
+    Table t(esm, db);
+    Friend &a = t.a, &b = t.b;
+    if (!t.start()) return 1;
+    const uint32_t supply = t.form("MegatonCratersideSupply"), caps = t.form("Caps001"), stim = t.form("Stimpak"), pistol = t.form("Weap10mmPistol"), cola = t.form("NukaCola");
+    auto has = [&](Friend& p, uint32_t form, uint32_t who = P) { return p.cs.itemCount(who, form); };
+    auto row = [&](const std::string& start) {
+        CharacterMenus& m = b.cs.menus();
+        for (int i = 0; i < 90; ++i) m.input(MenuInput::Up);
+        for (int i = 0; i < 90; ++i) {
+            const MenuScreen s = m.screen();
+            if (s.selected >= 0 && s.lines[size_t(s.selected)].text.rfind(start, 0) == 0) return true;
+            m.input(MenuInput::Down);
+        }
+        return false;
+    };
+    auto name = [&](uint32_t form) { return a.cs.formName(form); };
+    b.cs.addItem(P, caps, 1000, true), b.cs.addItem(P, pistol, 1, true), b.cs.setItemCondition(P, pistol, 0.5f), b.cs.equipItem(P, pistol, false, true);
+    a.go(supply), b.go(supply);
+    t.run(0.5);
+    a.w->passTime(std::fmod(12 - a.w->hour() + 48, 24), false);
+    t.run(1);
+    uint32_t moira = 0;
+    int shops = 0, people = 0;
+    for (uint32_t id : a.w->actorsInPlayerCell()) {
+        const bool s = a.w->sells(id);
+        std::printf("     %08X %s%s\n", id, a.w->refName(id).c_str(), s ? ": comercia" : "");
+        ++people, shops += s;
+        if (s) moira = id;
+    }
+    if (!check(moira != 0 && shops < people, "en la tienda comercia quien debe")) return 1;
+    CHECK(t.offer() && t.travel() && t.until(5, [&] { return t.away(); }), "Bob llega a la partida de Alice");
+    t.run(1);
+    const uint32_t box = a.w->merchantStock(moira);
+    CharacterMenus& m = b.cs.menus();
+    auto shown = [&] { return m.kind() == CharacterMenus::kBarter; };
+    auto all = [&](uint32_t form) { return has(a, form) + has(b, form) + has(a, form, moira) + (box != moira ? has(a, form, box) : 0); };
+    auto same = [&] { return b.cs.itemsOf(box) == a.cs.itemsOf(box) && b.cs.merchantCaps(moira) == a.cs.merchantCaps(moira); };
+    a.cs.addItem(box, stim, 3, true), a.cs.addItem(box, cola, 1, true), a.cs.addItem(box, caps, 200, true);
+
+    std::puts("Abrir");
+    const auto near = b.w->visitUsables();
+    CHECK(std::count(near.begin(), near.end(), moira) && b.w->useText(moira).rfind("Trade with", 0) == 0, "al mirarla: " + b.w->useText(moira));
+    b.w->activate(moira);
+    CHECK(t.until(1, shown) && same(), "Bob abre la tienda y ve lo que vende ahora (" + std::to_string(a.cs.itemsOf(box).size()) + " cosas, " + std::to_string(a.cs.merchantCaps(moira)) + " chapas)");
+    CHECK(!a.w->conversationWith() && !a.w->menuOpen(), "a Alice no se le abre nada");
+
+    std::puts("Comprar");
+    const int stims = all(stim), money = all(caps), colas = all(cola);
+    {
+        const int cost = b.cs.price(stim, 1, true), his = has(b, stim), purse = has(b, caps), there = has(a, stim, box);
+        CHECK(row(name(stim)), "elige " + name(stim));
+        m.input(MenuInput::Accept);
+        CHECK(has(b, stim) == his && has(b, caps) == purse, "hasta que contesta Alice no cambia nada");
+        CHECK(t.until(1, [&] { return has(b, stim) == his + 1; }) && has(b, caps) == purse - cost && has(a, stim, box) == there - 1, "lo tiene, por " + std::to_string(cost) + " chapas");
+        CHECK(t.until(1, same) && all(caps) == money && all(stim) == stims, "ella las cobra, y la lista queda igual en las dos gafas");
+    }
+    {
+        const int left = has(b, caps), cost = b.cs.price(stim, 1, true), his = has(b, stim);
+        b.cs.removeItem(P, caps, left - cost, true);
+        const int total = all(caps);
+        row(name(stim));
+        m.input(MenuInput::Accept), m.input(MenuInput::Accept);
+        t.run(1);
+        CHECK(has(b, stim) == his + 1 && !has(b, caps) && all(caps) == total && all(stim) == stims, "con chapas para uno, dos toques seguidos compran uno");
+        b.told.clear(), b.cs.takeNotices();
+        row(name(stim)), m.input(MenuInput::Accept);
+        const auto n = b.cs.takeNotices();
+        t.run(0.5);
+        CHECK(!n.empty() && has(b, stim) == his + 1, "sin chapas, no: " + (n.empty() ? "" : n[0]));
+        b.cs.addItem(P, caps, 500, true);
+    }
+    {
+        const int n = has(a, cola, box), his = has(b, cola), purse = has(b, caps);
+        CHECK(row(name(cola)), "elige " + name(cola));
+        a.cs.transfer(box, cola, -1, true, true);
+        m.input(MenuInput::Accept);
+        t.run(1);
+        CHECK(n && has(b, cola) == his && has(b, caps) == purse && all(cola) == colas && same(), "si Alice se lo lleva a la vez, Bob no paga");
+    }
+
+    std::puts("Vender");
+    {
+        const int pay = b.cs.price(pistol, 0.5f, false), purse = has(b, caps), total = all(caps), guns = all(pistol), hers = a.cs.merchantCaps(moira);
+        m.input(MenuInput::Right);
+        CHECK(row(name(pistol)), "elige " + name(pistol));
+        m.input(MenuInput::Accept), m.input(MenuInput::Accept);
+        CHECK(t.until(1, [&] { return !has(b, pistol); }) && has(b, caps) == purse + pay && !b.cs.isEquipped(P, pistol), "la vende una vez, por " + std::to_string(pay) + " chapas, y ya no la lleva en la mano");
+        t.run(0.5);
+        CHECK(all(caps) == total && all(pistol) == guns && a.cs.merchantCaps(moira) == hers - pay && same(), "y la tiene ella");
+    }
+    {
+        b.cs.addItem(P, pistol, 1, true);
+        const int inBox = has(a, caps, box), on = box != moira ? has(a, caps, moira) : 0;
+        a.cs.removeItem(box, caps, inBox, true);
+        if (on) a.cs.removeItem(moira, caps, on, true);
+        t.run(0.1);
+        const int purse = has(b, caps);
+        b.told.clear();
+        if (row(name(pistol))) m.input(MenuInput::Accept);  // la lista de Bob aún puede no saberlo
+        t.run(1);
+        CHECK(has(b, pistol) == 1 && has(b, caps) == purse, "si no le quedan chapas, no compra");
+        a.cs.addItem(box, caps, inBox + on, true);
+        t.run(0.5);
+    }
+
+    std::puts("Cortes");
+    b.cs.closeMenu();
+    t.run(0.3);
+    b.w->activate(moira);
+    CHECK(t.until(1, shown), "abre otra vez");
+    for (int round = 0; round < 2; ++round) {
+        const int total = all(caps), each = all(stim);
+        row(name(stim));
+        m.input(MenuInput::Accept);
+        if (round) t.run(0.05);
+        a.on = false;                       // las gafas de Alice se apagan un momento
+        t.run(3);
+        a.on = true;
+        t.run(2);
+        CHECK(all(caps) == total && all(stim) == each && same(), "tras un corte corto, las cuentas cuadran");
+    }
+    {
+        const int before = has(b, caps), n = has(b, stim), total = all(caps), each = all(stim);
+        row(name(stim));
+        m.input(MenuInput::Accept);
+        a.on = false;
+        t.until(15, [&] { return !t.away(); });
+        a.on = true;
+        t.run(12);
+        std::printf("     Bob: %d -> %d chapas, %d -> %d; en total %d -> %d y %d -> %d\n", before, has(b, caps), n, has(b, stim), total, all(caps), each, all(stim));
+        CHECK(!t.away() && has(b, caps) == before && has(b, stim) == n && has(a, stim, box) + has(a, stim) + n == each, "si se corta para siempre, el trato no se hace");
+    }
+    return failures ? 1 : 0;
+}
+
 int items(const std::string& dir, bool traveler) {
     EsmFile esm;
     QuestDb db;
@@ -419,10 +561,10 @@ int items(const std::string& dir, bool traveler) {
     {
         uint32_t dead = 0;
         for (uint32_t id : a.w->actorsInPlayerCell())
-            if (!dead && a.w->enabled(id) && !a.w->isEssential(id)) dead = id;
+            if (!dead && a.w->enabled(id) && !a.w->isEssential(id) && !a.w->sells(id)) dead = id;
         if (dead) {
             a.cs.addItem(dead, stim, 2, true);
-            CHECK(b.w->lendKind(dead) == GameWorld::Lend::kNothing, "a alguien vivo no se le registra");
+            CHECK(b.w->lendKind(dead) != GameWorld::Lend::kBox, "a alguien vivo no se le registra");
             const int n = has(b, stim);
             a.w->combatHooks().kill(dead, P), b.w->combatHooks().kill(dead, P);
             b.w->activate(dead);
@@ -1375,6 +1517,7 @@ int visitaCommand(int argc, char** argv) {
     const std::string mode = argc > 3 ? argv[3] : "";
     if (mode == "prueba" && argc > 4) return test(argv[4]);
     if (mode == "radio" && argc > 4) return radio(argv[4]);
+    if (mode == "comercio" && argc > 4) return trading(argv[4]);
     if (mode == "objetos" && argc > 4) return items(argv[4], argc > 5 && !std::strcmp(argv[5], "viajero"));
     if (mode == "personaje" && argc > 4) return hero(argv[4]);
     if (mode == "voces" && argc > 4) return voices(argv[4], argc > 5 && !std::strcmp(argv[5], "mala"));
