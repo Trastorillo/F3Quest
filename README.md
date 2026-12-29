@@ -24,16 +24,17 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
-## Estado de la versión 2.6.2
+## Estado de la versión 2.6.3
 
 - Menos tirones en el exterior a 72 Hz jugando con batería: las gafas suben la velocidad de la gráfica cuando va justa. En los sitios más cargados, en modo Quality, puede seguir bajando de 36 fotogramas.
 - Galaxy News Radio ya no se queda dando solo noticias: vuelven a sonar las canciones.
 - Los papeles y las manchas de las calles ya no flotan: quedan pegados al suelo.
 - Los cepos y otras trampas ya no llevan encima una caja gris.
 - Los necrófagos y supermutantes que mueren lejos de ti caen tendidos, no cabeza abajo.
-- Los cambios de la 2.6.2 se han probado en PC; falta comprobarlos jugando en las gafas.
+- Modo Quality: en los sitios más cargados del exterior ya no se pinta lo que tapan los edificios. Si aun así la gráfica va justa con SpaceWarp, baja un poco la resolución de toda la imagen.
+- Los cambios de la 2.6.3 se han probado en PC; falta comprobarlos jugando en las gafas.
 
-**English:** Less stutter outdoors at 72 Hz on battery: the headset raises the GPU speed when it is struggling. The heaviest places can still drop below 36 frames in Quality mode. Galaxy News Radio no longer gets stuck on news: the songs play again. Street papers and stains no longer float above the ground. Bear traps and other traps no longer show a grey box on top. Ghouls and super mutants that die far from you now lie on the ground instead of standing on their heads. The 2.6.2 changes have been tested on PC, but not yet on the headset.
+**English:** Less stutter outdoors at 72 Hz on battery: the headset raises the GPU speed when it is struggling. The heaviest places can still drop below 36 frames in Quality mode. Galaxy News Radio no longer gets stuck on news: the songs play again. Street papers and stains no longer float above the ground. Bear traps and other traps no longer show a grey box on top. Ghouls and super mutants that die far from you now lie on the ground instead of standing on their heads. Quality mode: in the busiest outdoor places, what buildings hide is no longer drawn. If the GPU still struggles with SpaceWarp on, the whole image drops slightly in resolution. The 2.6.3 changes have been tested on PC, but not yet on the headset.
 
 ## Estado de la versión 2.6.0
 

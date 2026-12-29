@@ -33,6 +33,7 @@ public:
     void init(bool wanted, GLuint color, int width, int height);
     bool enableEyeResolve(int width, int height, GLenum format);
     bool enableMultiviewDepth(GLuint color, int width, int height);
+    bool fits(GLuint color);  // si se puede pintar en una imagen más pequeña, con la profundidad de la grande
     bool multiviewDepth() const { return mvFbo_ != 0 && !resolveFailed_; }
     bool explicitResolve() const { return resolve_.samples() > 1 && !resolveFailed_; }
     bool on() const { return on_; }

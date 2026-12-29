@@ -489,21 +489,18 @@ int paintedOutsideCommand(int argc, char** argv) {
     }
     if (from.empty()) return 2;
     const int cx = cellCoord(from[0].p[0]), cy = cellCoord(from[0].p[1]);
-    const float kArea = std::getenv("AREA") ? float(std::atof(std::getenv("AREA"))) : 1000;
     const int most = std::getenv("TRIS") ? std::atoi(std::getenv("TRIS")) : 12000;
+    const auto pick = Occlusion::Pick(std::getenv("ORDEN") ? std::atoi(std::getenv("ORDEN")) : 0);
     constexpr int kObjects = 2, kTerrain = 4, kLod = 40, kLodObjects = 12;  // android/exterior_gl.h
     LandTextures tex(esm, gd);
     std::vector<std::unique_ptr<ExteriorCell>> cells;
     std::vector<Occluders> sets;
     double prep = 0;
     auto put = [&](std::unique_ptr<ExteriorCell> c) {
-        Occluders o;
         const auto t = std::chrono::steady_clock::now();
-        if (c->kind != ExteriorKind::Terrain) o.build(c->scene, kArea, c->kind == ExteriorKind::Objects);
-        if (c->terrainPlacement >= 0) o.models[size_t(c->scene.placements[size_t(c->terrainPlacement)].model)].tris.clear();
-        if (c->hasLand) o.addLand(c->terrain);
+        buildCover(*c);
         prep += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
-        cells.push_back(std::move(c)), sets.push_back(std::move(o));
+        sets.push_back(c->cover), cells.push_back(std::move(c));
     };
     for (int dy = -kTerrain; dy <= kTerrain; ++dy)
         for (int dx = -kTerrain; dx <= kTerrain; ++dx) {
@@ -538,7 +535,7 @@ int paintedOutsideCommand(int argc, char** argv) {
         for (size_t p = 0; p < cells[c]->scene.placements.size(); ++p)
             if (int(p) != cells[c]->terrainPlacement) items.push_back({int(c), int(p), -1});
     }
-    struct Result { int calls = 0, kept = 0, wrong = 0, wrongPx = 0, tris = 0; double ms = 0, land = 0, raster = 0; long before = 0, after = 0, screen = 0; std::string lost; };
+    struct Result { int calls = 0, kept = 0, wrong = 0, wrongPx = 0, tris = 0; double ms = 0, land = 0, raster = 0; long before = 0, after = 0, screen = 0, inTris = 0, keptTris = 0; std::string lost; };
     std::vector<Result> all(from.size() * 4);
     std::atomic<size_t> next{0};
     auto work = [&] {
@@ -560,7 +557,7 @@ int paintedOutsideCommand(int argc, char** argv) {
             for (auto& l : land) std::fill(l.begin(), l.end(), 0u);
             auto once = [&] {
                 const auto t0 = std::chrono::steady_clock::now();
-                oc.start(vp, eye, most);
+                oc.start(vp, eye, most, pick);
                 for (size_t c = 0; c < cells.size(); ++c) oc.add(mine[c], cells[c]->scene);
                 const auto t1 = std::chrono::steady_clock::now();
                 oc.finish([](const Occluders&, int) { return true; });
@@ -640,6 +637,14 @@ int paintedOutsideCommand(int argc, char** argv) {
                 const Item& it = items[i];
                 return it.quad >= 0 ? 1 : int(cells[size_t(it.cell)]->scene.models[size_t(cells[size_t(it.cell)]->scene.placements[size_t(it.placement)].model)].shapes.size());
             };
+            auto trisOf = [&](size_t i) {
+                const Item& it = items[i];
+                if (it.quad >= 0) return 512L;
+                const CellScene& s = cells[size_t(it.cell)]->scene;
+                long n = 0;
+                for (const NifShape& f : s.models[size_t(s.placements[size_t(it.placement)].model)].shapes) n += long(f.indices.size() / 3);
+                return n;
+            };
             R.clear();
             std::fill(px.begin(), px.end(), 0);
             for (int pass = 0; pass < 2; ++pass) {
@@ -652,7 +657,8 @@ int paintedOutsideCommand(int argc, char** argv) {
                 if (w >= 0) ++px[size_t(w)];
             for (size_t i = 0; i < items.size(); ++i) {
                 if (!in[i]) continue;
-                res.calls += callsOf(i);
+                res.calls += callsOf(i), res.inTris += trisOf(i);
+                if (!gone[i]) res.keptTris += trisOf(i);
                 if (!gone[i]) { res.kept += callsOf(i); continue; }
                 if (!px[i]) continue;
                 ++res.wrong, res.wrongPx = std::max(res.wrongPx, px[i]);
@@ -699,13 +705,13 @@ int paintedOutsideCommand(int argc, char** argv) {
     double worst = 0;
     for (size_t i = 0; i < all.size(); ++i) {
         const Result& r = all[i];
-        if (i / 4 < 4) std::printf("  (%.0f, %.0f, %.0f) a %3d: %5d órdenes -> %5d, %5d triángulos que tapan, %.2f ms, píxeles pintados %.2f -> %.2f por píxel\n", from[i / 4].p[0], from[i / 4].p[1], from[i / 4].p[2], int(i % 4) * 90, r.calls, r.kept, r.tris, r.ms, double(r.before) / kN / kN, double(r.after) / kN / kN);
+        if (i / 4 < 4) std::printf("  (%.0f, %.0f, %.0f) a %3d: %5d órdenes -> %5d, %7ld triángulos -> %7ld, %5d triángulos que tapan, %.2f ms, píxeles pintados %.2f -> %.2f por píxel\n", from[i / 4].p[0], from[i / 4].p[1], from[i / 4].p[2], int(i % 4) * 90, r.calls, r.kept, r.inTris, r.keptTris, r.tris, r.ms, double(r.before) / kN / kN, double(r.after) / kN / kN);
         if (r.wrong) std::printf("  MAL desde (%.0f, %.0f, %.0f) a %d grados, faltan %d:\n%s", from[i / 4].p[0], from[i / 4].p[1], from[i / 4].p[2], int(i % 4) * 90, r.wrong, r.lost.c_str());
-        sum.calls += r.calls, sum.kept += r.kept, sum.wrong += r.wrong, sum.ms += r.ms, sum.land += r.land, sum.raster += r.raster, sum.before += r.before, sum.after += r.after;
+        sum.calls += r.calls, sum.kept += r.kept, sum.wrong += r.wrong, sum.ms += r.ms, sum.land += r.land, sum.raster += r.raster, sum.before += r.before, sum.after += r.after, sum.inTris += r.inTris, sum.keptTris += r.keptTris;
         worst = std::max(worst, r.ms);
     }
     const double n = double(all.size());
-    std::printf("órdenes de pintado por ojo: media %.0f -> %.0f; %.2f ms de media (terreno %.2f, objetos %.2f) y %.2f el peor; píxeles pintados %.2f -> %.2f por píxel; %d quitados que se ven\n",
-                sum.calls / n, sum.kept / n, sum.ms / n, sum.land / n, sum.raster / n, worst, double(sum.before) / n / kN / kN, double(sum.after) / n / kN / kN, sum.wrong);
+    std::printf("órdenes de pintado por ojo: media %.0f -> %.0f; triángulos %.0f -> %.0f; %.2f ms de media (terreno %.2f, objetos %.2f) y %.2f el peor; píxeles pintados %.2f -> %.2f por píxel; %d quitados que se ven\n",
+                sum.calls / n, sum.kept / n, double(sum.inTris) / n, double(sum.keptTris) / n, sum.ms / n, sum.land / n, sum.raster / n, worst, double(sum.before) / n / kN / kN, double(sum.after) / n / kN / kN, sum.wrong);
     return sum.wrong ? 1 : 0;
 }

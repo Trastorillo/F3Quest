@@ -22,6 +22,7 @@
 #include "data/esm.h"
 #include "world/cell.h"
 #include "world/collision.h"
+#include "world/occlusion.h"
 #include "world/skyline.h"
 #include "world/water.h"
 
@@ -164,6 +165,7 @@ struct ExteriorCell {
     std::vector<WaterSurface> water;  // lo que se pinta: el plano de la celda y los charcos
     CellTops tops;                 // para el reflejo en el agua (world/skyline.h)
     CollisionWorld collision;      // solo si objects
+    Occluders cover;               // lo que tapa a lo de detrás (buildCover)
     std::vector<Image> images;     // por scene.textures (objects) o terrain.textures (solo terreno); vacías si
                                    // ya estaban en la GPU
 };
@@ -187,6 +189,7 @@ bool buildLodBlock(const GameData& data, const std::string& world, const LodBloc
 void setLodPostApocalypse(bool on);
 
 // Luz de día fija para los exteriores (hasta que se lean el clima y la hora)
+void buildCover(ExteriorCell& c);
 void exteriorDaylight(CellScene& scene);
 
 // Monta una celda exterior. objects = false: solo el terreno.

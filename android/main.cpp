@@ -372,6 +372,7 @@ struct Swapchain {
     XrSwapchain handle = XR_NULL_HANDLE;
     GLenum format = 0;
     int32_t width = 0, height = 0;
+    float scale = 1;  // qué parte de la grande mide de lado
     std::vector<XrSwapchainImageOpenGLESKHR> images;
 };
 
@@ -396,6 +397,8 @@ struct App {
     f3x::SavePicture savePicture;
     f3x::SavePicture markPicture{800, 600};  // la de cada marca del láser de depuración
     Swapchain swapchain;  // la de los dos ojos: una capa cada uno
+    std::vector<Swapchain> smaller;  // con SpaceWarp y la gráfica justa, una de cada tamaño (RenderScale::kWhole). Vacío: no se baja
+    float fixedScale = 0;  // para probar: el fichero resolucion_80 la deja al 80 % con SpaceWarp
     int activeRenderMode = f3::GameOptions::Custom;
     DisplayRate rate;
     Thermal thermal;
@@ -1638,15 +1641,18 @@ bool initXr(App& app) {
         ci2.faceCount = 1;
         ci2.arraySize = 2;
         ci2.mipCount = 1;
-        if (!xrOk(xrCreateSwapchain(app.session, &ci2, &sc.handle), "xrCreateSwapchain")) return false;
-        sc.format = GLenum(format);
-        sc.width = int32_t(ci2.width);
-        sc.height = int32_t(ci2.height);
-        uint32_t nImg = 0;
-        xrEnumerateSwapchainImages(sc.handle, 0, &nImg, nullptr);
-        sc.images.assign(nImg, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
-        xrEnumerateSwapchainImages(sc.handle, nImg, &nImg, (XrSwapchainImageBaseHeader*)sc.images.data());
-        if (sc.images.empty()) return false;
+        auto create = [&](Swapchain& s) {
+            if (!xrOk(xrCreateSwapchain(app.session, &ci2, &s.handle), "xrCreateSwapchain")) return false;
+            s.format = GLenum(format);
+            s.width = int32_t(ci2.width);
+            s.height = int32_t(ci2.height);
+            uint32_t nImg = 0;
+            xrEnumerateSwapchainImages(s.handle, 0, &nImg, nullptr);
+            s.images.assign(nImg, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
+            xrEnumerateSwapchainImages(s.handle, nImg, &nImg, (XrSwapchainImageBaseHeader*)s.images.data());
+            return !s.images.empty();
+        };
+        if (!create(sc)) return false;
         const char* dir = app.android->activity->externalDataPath;
         auto flag = [dir](const char* name) {
             if (!dir) return false;
@@ -1679,6 +1685,23 @@ bool initXr(App& app) {
             stereo.init(false, sc.images[0].image, sc.width, sc.height);
         }
         if (app.activeRenderMode == G::Performance) stereo.enableEyeResolve(sc.width, sc.height, GLenum(format));
+        app.smaller.clear();
+        app.fixedScale = flag("resolucion_80") ? 0.8f : 0.0f;
+        if (quality && app.activeRenderMode == G::BothEyes)
+            for (float scale : f3::RenderScale::kWhole) {
+                const auto r = f3::RenderScale::rect(sc.width, sc.height, scale);
+                ci2.width = uint32_t(r.w), ci2.height = uint32_t(r.h);
+                Swapchain s;
+                s.scale = scale;
+                if (create(s) && stereo.fits(s.images[0].image)) { app.smaller.push_back(std::move(s)); continue; }
+                if (s.handle != XR_NULL_HANDLE) xrDestroySwapchain(s.handle);
+                for (Swapchain& made : app.smaller) xrDestroySwapchain(made.handle);  // o todos los tamaños, o ninguno
+                app.smaller.clear();
+                break;
+            }
+        std::string sizes;
+        for (const Swapchain& s : app.smaller) sizes += " " + std::to_string(s.width) + "x" + std::to_string(s.height);
+        LOGI("resolución con SpaceWarp: %s%s", app.smaller.empty() ? "siempre entera" : "imágenes más pequeñas de", sizes.c_str());
     }
     // Foveación alta y dinámica: el sistema la sube hasta ese nivel solo cuando la GPU va justa
     if (app.foveation) {
@@ -5067,7 +5090,9 @@ float chooseScale(App& app, const XrFrameState& fs, bool half, bool world) {
         said = budget;
         LOGI("resolución: la gráfica tiene %.1f ms por fotograma (periodo que dan las gafas: %.1f)", budget, period);
     }
-    R.setLeast(half ? f3::RenderScale::kMinWarp : f3::RenderScale::kMin);
+    if (!half) R.setLeast(f3::RenderScale::kMin);
+    else if (app.smaller.empty()) R.setLeast(f3::RenderScale::kMinWarp);
+    else R.setLeast(f3::RenderScale::kMinWhole, f3::RenderScale::kWholeSteps);
     if ((app.activeRenderMode == f3::GameOptions::Custom && !app.options.dynamicResolution) || !M.on || M.gpu < 0) {
         R.reset();
     } else if (world && R.due(now)) {  // cargando o en el título no dice nada de cómo va el juego
@@ -5079,8 +5104,9 @@ float chooseScale(App& app, const XrFrameState& fs, bool half, bool world) {
         if (app.rate.follow(now, R.load()))
             LOGI("pantalla: la gráfica va al %.0f %%, nivel %s pedido (%d)", 100 * double(R.load()), app.rate.high ? "alto" : "moderado", int(app.rate.gpu));
     }
-    ++app.scaleFrames, app.scaleSum += R.value(), app.scaleMin = std::min(app.scaleMin, R.value());
-    return R.value();
+    const float scale = half && app.fixedScale > 0 && !app.smaller.empty() ? app.fixedScale : R.value();
+    ++app.scaleFrames, app.scaleSum += scale, app.scaleMin = std::min(app.scaleMin, scale);
+    return scale;
 }
 
 // Pinta una escena (la celda interior o una tanda de referencias sueltas) para los ojos de esta pasada. light: de dónde salen la luz
@@ -5641,10 +5667,16 @@ void renderFrame(App& app) {
         stereo.frame(p, v, eyes);
         const bool both = stereo.on();  // el mundo se pinta una vez, con las matrices del ojo izquierdo
 
-        Swapchain& sc = app.swapchain;
         app.samples = f3::eyeSamples(warp.on(), preset ? 2 : app.options.samples(), stereo.maxSamples(),
                                      stereo.explicitResolve() || stereo.multiviewDepth());
-        const f3::RenderScale::Rect rect = f3::RenderScale::rect(sc.width, sc.height, chooseScale(app, fs, warp.on(), world));
+        const float scale = chooseScale(app, fs, warp.on(), world);
+        // Con SpaceWarp, una imagen de ese tamaño y entera; sin él, un trozo de la grande
+        Swapchain* whole = nullptr;
+        if (warp.on())
+            for (Swapchain& s : app.smaller)
+                if (std::fabs(s.scale - scale) < 0.01f) whole = &s;
+        Swapchain& sc = whole ? *whole : app.swapchain;
+        const f3::RenderScale::Rect rect = f3::RenderScale::rect(sc.width, sc.height, whole ? 1.0f : scale);
         uint32_t idx = 0;
         const auto waitStart = std::chrono::steady_clock::now();
         XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -5678,7 +5710,7 @@ void renderFrame(App& app) {
             } else {
                 warp.begin(e, both);
                 app.exterior.highlight(app.markPhotos.empty());
-                if (ext) app.exterior.draw(vp.m, eye);
+                if (ext) app.exterior.draw(vp.m, eye, true);
                 if (app.ready) {
                     const auto coverStart = std::chrono::steady_clock::now();
                     auto cover = [&](const float m[16], const float at[3]) {

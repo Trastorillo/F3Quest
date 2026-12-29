@@ -21,6 +21,9 @@ public:
     // Con SpaceWarp, entera. Al 70 % se veía doble, y más hacia las esquinas (la brújula): es lo que saldría si las gafas aplican
     // el movimiento a la imagen completa y no al trozo pintado. No está documentado
     static constexpr float kMinWarp = 1.0f;
+    // Con una imagen de cada tamaño, pintada entera, no hay trozo: se puede bajar. Pocos tamaños, que cada uno gasta memoria
+    static constexpr float kWhole[] = {0.9f, 0.8f}, kMinWhole = 0.8f;
+    static constexpr int kWholeSteps = 2;
     static constexpr float kFull = 0.93f;   // parte del tiempo que hay a partir de la cual va justa. Por debajo, el sistema
                                             // aún le puede subir la velocidad a la gráfica, y es lo que se quiere
     static constexpr float kAim = 0.88f;    // a lo que se baja
@@ -32,8 +35,12 @@ public:
 
     float value() const { return float(step_) * kStep; }
     bool due(double now) const { return now >= next_ || now < next_ - 10; }
-    // Hasta dónde puede bajar desde ahora. Si estaba más abajo, sube ya
-    void setLeast(float least) { least_ = int(std::lround(least / kStep)), step_ = std::max(step_, least_); }
+    // Hasta dónde puede bajar desde ahora, y de cuántos en cuántos pasos se mueve. Si estaba más abajo o entre dos, sube ya
+    void setLeast(float least, int stride = 1) {
+        least_ = int(std::lround(least / kStep)), stride_ = stride;
+        step_ = std::max(step_, least_);
+        step_ = std::min(kTop, kTop - (kTop - step_) / stride_ * stride_);
+    }
     // La última medida: qué parte de su tiempo gasta la gráfica. 0 si no se sabe
     float load() const { return load_; }
     void reset() { load_ = 0, step_ = kTop, tight_ = 0, calmSince_ = -1, next_ = 0; }
@@ -50,13 +57,14 @@ public:
             calmSince_ = -1;
             if (++tight_ < 2) return false;  // un pico suelto no cuenta
             const int want = int(std::floor(value() * std::sqrt(kAim / load) / kStep + 1e-3f));
-            step_ = std::clamp(std::clamp(want, step_ - kMost, step_ - 1), least_, kTop);
+            const int fits = kTop - (kTop - want + stride_ - 1) / stride_ * stride_;  // el tamaño que hay, por debajo
+            step_ = std::clamp(std::clamp(fits, step_ - std::max(kMost, 2 * stride_), step_ - stride_), least_, kTop);
         } else {
             tight_ = 0;
-            const float up = float(step_ + 1) / float(step_);
+            const float up = float(step_ + stride_) / float(step_);
             if (step_ == kTop || load * up * up > kRoom) calmSince_ = -1;
             else if (calmSince_ < 0) calmSince_ = now;
-            else if (now - calmSince_ >= kCalm) ++step_;
+            else if (now - calmSince_ >= kCalm) step_ += stride_;
         }
         if (step_ == was) return false;
         tight_ = 0, calmSince_ = -1;
@@ -75,7 +83,7 @@ public:
 
 private:
     static constexpr int kTop = 20, kBottom = 14, kMost = 3;  // en pasos: 1, kMin y lo que baja de una vez
-    int step_ = kTop, tight_ = 0, least_ = kBottom;
+    int step_ = kTop, tight_ = 0, least_ = kBottom, stride_ = 1;
     double next_ = 0, calmSince_ = -1;
     float load_ = 0;
 };

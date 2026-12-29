@@ -56,7 +56,8 @@ public:
 
     // Lo mismo con varias escenas: start, add con cada una, finish, y luego hides
     using Solid = std::function<bool(const Occluders&, int)>;
-    void start(const float vp[16], const float eye[3], int maxTriangles = kMaxTriangles);
+    enum class Pick { Nearest, Largest, Cheapest };
+    void start(const float vp[16], const float eye[3], int maxTriangles = kMaxTriangles, Pick pick = Pick::Nearest);
     void add(Occluders& s, const CellScene& scene);
     void finish(const Solid& solid);
     bool hides(Occluders& s, const CellScene& scene, int i, bool moves);
@@ -82,7 +83,7 @@ private:
     std::vector<float> near_ = std::vector<float>(kSize * kSize);  // la más lejana de cada píxel y sus vecinos
     std::vector<float> tiles_ = std::vector<float>((kSize / 8) * (kSize / 8));
     struct Near {
-        float dist;
+        float key;
         const Occluders* set;
         const CellScene* scene;
         int placement;
@@ -92,6 +93,7 @@ private:
     float vp_[16] = {};
     bool on_ = false;
     int used_ = 0, most_ = kMaxTriangles;
+    Pick pick_ = Pick::Nearest;
     uint32_t call_ = kKeep + 1;               // cuántas veces se ha llamado a begin
     std::unordered_map<uint32_t, uint32_t> seenRefs_;
 };

@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "world/exterior.h"
+#include "world/water.h"
 
 namespace f3 {
 namespace {
@@ -41,7 +42,7 @@ void Occluders::build(const CellScene& scene, float minArea, bool solids) {
                 }
             if (!solids) continue;
             // Con recorte, mezcla o transparencia se ve a través; y los personajes se mueven
-            if (s.alphaBlend || s.alphaTest || s.skinned || s.hair || s.startsHidden || s.materialAlpha < 1 || scene.modelRig[mi] >= 0) continue;
+            if (isWaterShape(s) || s.alphaBlend || s.alphaTest || s.skinned || s.hair || s.startsHidden || s.materialAlpha < 1 || scene.modelRig[mi] >= 0) continue;
             for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
                 const float* p[3];
                 for (int k = 0; k < 3; ++k) p[k] = &s.positions[size_t(s.indices[t + size_t(k)]) * 3];
@@ -94,8 +95,8 @@ void Occlusion::begin(const CellScene& scene, const float vp[16], const float ey
     finish([&](const Occluders&, int i) { return solid(i); });
 }
 
-void Occlusion::start(const float vp[16], const float eye[3], int maxTriangles) {
-    most_ = maxTriangles;
+void Occlusion::start(const float vp[16], const float eye[3], int maxTriangles, Pick pick) {
+    most_ = maxTriangles, pick_ = pick;
     on_ = false;
     used_ = 0;
     std::memcpy(vp_, vp, sizeof(vp_));
@@ -139,12 +140,14 @@ void Occlusion::add(Occluders& s, const CellScene& scene) {
         float c[4];
         transform(vp_, p.center, c);
         if (c[3] < -p.radius * scale) continue;
-        order_.push_back({dist, &s, &scene, int(i)});
+        const float wide = p.radius / (dist + p.radius);
+        const float key = pick_ == Pick::Nearest ? dist : pick_ == Pick::Largest ? -wide : -wide * wide / float(s.models[size_t(p.model)].twoSided.size());
+        order_.push_back({key, &s, &scene, int(i)});
     }
 }
 
 void Occlusion::finish(const Solid& solid) {
-    std::sort(order_.begin(), order_.end(), [](const Near& a, const Near& b) { return a.dist < b.dist; });  // de cerca a lejos
+    std::sort(order_.begin(), order_.end(), [](const Near& a, const Near& b) { return a.key < b.key; });
     for (const Near& o : order_) {
         const Placement& p = o.scene->placements[size_t(o.placement)];
         const Occluders::Model& m = o.set->models[size_t(p.model)];

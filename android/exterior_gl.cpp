@@ -971,6 +971,7 @@ void ExteriorView::prepare(f3::ExteriorCell& c) {
                 f3::decodeDds(buf.data(), buf.size(), c.images[i], maxSize);
         }
     }
+    if (fxgl::relief) f3::buildCover(c);
 }
 
 void ExteriorView::update(const float player[3]) {
@@ -1069,6 +1070,9 @@ void ExteriorView::update(const float player[3]) {
               perfDraw_.avg(), perfDraw_.max, drawPasses_ ? drawCalls_ / drawPasses_ : size_t(0), mostCalls_, triangles_ / std::max<size_t>(1, drawPasses_) / 1000,
               plainTriangles_ / std::max<size_t>(1, drawPasses_) / 1000);
         triangles_ = plainTriangles_ = 0;
+        if (perfCover_.n) XLOGI("lo que tapan los edificios: %.2f ms de media y %.1f como mucho, en %u de %zu veces; %zu llamadas de pintado menos por ojo, con %d y %d triángulos",
+                                perfCover_.avg(), perfCover_.max, perfCover_.n, drawPasses_, covered_ / perfCover_.n, cover_[0].triangles(), cover_[1].triangles());
+        perfCover_ = Perf(), covered_ = 0;
         if (sunMap_.ready()) XLOGI("sombras del sol: %zu objetos en %d trozos, %.2f ms de media y %.1f como mucho; al jugador le da el %.0f %%; aligeradas el %d %% del rato", sunList_.size(), sunMap_.pieces, perfSun_.avg(), perfSun_.max, 100 * double(sunSeen_), 100 * sunLight_ / std::max(1, sunFrames_));
         perfSun_ = Perf(), sunFrames_ = sunLight_ = 0;
         perfUpdate_ = perfUpload_ = perfAnimate_ = perfDraw_ = Perf();
@@ -1735,8 +1739,59 @@ void ExteriorView::freeCell(Cell& c) {
     c.texPaths.clear();
 }
 
-void ExteriorView::draw(const float vp[16], const float eye[3]) {
+// Quita de lo que se va a pintar lo que no ve ninguno de los dos ojos. Los dos mapas a la vez, uno en otro hilo
+void ExteriorView::hideCovered(const float vp[16], const float eye[3]) {
+    const double t0 = nowMs();
+    const bool two = Stereo::get().on();
+    float right[16];
+    if (two) Stereo::get().right(vp, right);
+    std::vector<Cell*> cells;
+    for (auto& [k, c] : cells_) {
+        if (!c.uploaded || (c.data->cover.models.empty() && c.data->cover.land.empty())) continue;
+        c.data->cover.owner = &c;
+        c.data->cover.seen.resize(c.data->scene.placements.size(), 0);  // aquí y no en los dos hilos
+        cells.push_back(&c);
+    }
+    auto still = [](const Cell& c, int i) { return !c.doors.shapeDeltas(i) && !c.fx.shapes(i); };
+    auto look = [&](f3::Occlusion& o, const float m[16]) {
+        o.start(m, eye, kCoverTriangles, f3::Occlusion::Pick::Cheapest);
+        for (Cell* c : cells) o.add(c->data->cover, c->data->scene);
+        o.finish([&](const f3::Occluders& s, int i) { return still(*static_cast<const Cell*>(s.owner), i); });
+    };
+    if (two) coverTask_.run([&] { look(cover_[1], right); });
+    look(cover_[0], vp);
+    if (two) coverTask_.wait();
+    auto gone = [&](const Blended& b) {
+        Cell& c = const_cast<Cell&>(*b.cell);
+        const f3::CellScene& sc = c.data->scene;
+        const bool moves = !still(c, int(b.placement));
+        for (int e = 0; e < (two ? 2 : 1); ++e)
+            if (!cover_[e].hides(c.data->cover, sc, int(b.placement), moves)) return false;
+        return true;
+    };
+    for (std::vector<Blended>* list : {&near_, &lod_, &blended_, &hairy_})
+        list->erase(std::remove_if(list->begin(), list->end(), [&](const Blended& b) {
+            const bool out = gone(b);
+            if (out && list != &blended_ && list != &hairy_) covered_ += b.model->shapes.size();
+            return out;
+        }), list->end());
+    for (Cell* c : cells) {
+        if (!c->terrainUp || !c->tVao) continue;
+        if (!c->quadBoxed) {
+            for (int q = 0; q < 4; ++q) f3::terrainBox(c->data->terrain, q, c->quadLo[q], c->quadHi[q]);
+            c->quadBoxed = true;
+        }
+        for (int q = 0; q < 4; ++q) {
+            c->quadGone[q] = true;
+            for (int e = 0; e < (two ? 2 : 1) && c->quadGone[q]; ++e) c->quadGone[q] = cover_[e].hidesBox(c->quadSeen[q], c->quadLo[q], c->quadHi[q]);
+        }
+    }
+    perfCover_.add(nowMs() - t0);
+}
+
+void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
     if (!active_) return;
+    coverOn_ = false;
     struct Measure {
         Perf& p;
         double t;
@@ -1831,7 +1886,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             const int first = (eye[0] > center[0] ? 1 : 0) | (eye[1] > center[1] ? 2 : 0);  // el cuadrante más cercano
             for (int i = 0; i < 4; ++i) {
                 const int q = first ^ i;
-                if (!mine[q]) continue;
+                if (!mine[q] || (coverOn_ && c.quadGone[q])) continue;
                 for (int u = 0; u <= c.quadLayers[q]; ++u) {
                     glActiveTexture(GLenum(GL_TEXTURE0 + u));
                     glBindTexture(GL_TEXTURE_2D, c.quadTex[q][u] ? c.quadTex[q][u] : fallbackTex_);
@@ -2021,6 +2076,11 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
             if (m->hasSolid || m->hasCut)
                 (c.data->kind == f3::ExteriorKind::Objects ? near_ : lod_).push_back({std::max(0.0f, std::sqrt(d2) - p.radius), &c, pi, m});
         }
+    }
+    if (cover && fxgl::relief) {
+        size_t calls = 0;
+        for (const Blended& b : near_) calls += b.model->shapes.size();
+        if (calls >= kCoverFrom) hideCovered(vp, eye), coverOn_ = true;
     }
     auto closer = [](const Blended& a, const Blended& b) { return a.dist2 < b.dist2; };
     std::sort(near_.begin(), near_.end(), closer);

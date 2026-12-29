@@ -25,10 +25,12 @@
 #include "world/door_anim.h"
 #include "world/exterior.h"
 #include "world/exterior_walk.h"
+#include "world/occlusion.h"
 #include "world/weather.h"
 #include "frustum.h"
 #include "fx_gl.h"
 #include "mirror_gl.h"
+#include "side_task.h"
 #include "stereo.h"
 #include "water_mirror.h"
 
@@ -71,7 +73,8 @@ public:
     bool ready(const float player[3]) const;
     // Pinta el mundo. vp: vista-proyección (mundo del juego -> recorte, columnas). eye: ojo en el mundo.
     void setWhale(const f3::WhaleFlight* w) { whale_ = w; }  // en cada fotograma; nullptr: no hay partida
-    void draw(const float vp[16], const float eye[3]);
+    // cover: sin lo que tapan los edificios y el terreno (modo Quality). Solo para los ojos, no para la mira
+    void draw(const float vp[16], const float eye[3], bool cover = false);
     // Las sombras del sol (modo Quality): una vez por fotograma, antes de ponerse a pintar los ojos
     // load: qué parte de su tiempo gasta la gráfica (RenderScale::load)
     void castSun(const float player[3], float load);
@@ -253,6 +256,11 @@ private:
         // Luces puntuales que tocan al terreno de la celda (las más fuertes de la celda)
         int terrainLights[f3::kMaxLightsPerObject];
         int terrainLightCount = 0;
+        // Lo que tapan los edificios (hideCovered): la caja de cada cuadrante del terreno y cuándo se vio
+        float quadLo[4][3] = {}, quadHi[4][3] = {};
+        bool quadBoxed = false;
+        uint32_t quadSeen[4] = {0, 0, 0, 0};
+        bool quadGone[4] = {false, false, false, false};
     };
     std::vector<std::pair<float, Cell*>> fxOrder_;
     fxgl::Uniforms fxu_, fxs_, fxf_[2];  // de objectProg_, solidProg_ y farProg_
@@ -318,6 +326,14 @@ private:
         size_t placement;
         const Model* model;
     };
+    // Lo que tapan los edificios y el terreno, un mapa por ojo (world/occlusion.h). Solo si hay tanto que pintar que sale a cuenta
+    static constexpr size_t kCoverFrom = 700;  // llamadas de pintado
+    static constexpr int kCoverTriangles = 20000;  // en las peores vistas de la plaza de la radio entran 18756
+    f3::Occlusion cover_[2];
+    SideTask coverTask_;
+    bool coverOn_ = false;
+    size_t covered_ = 0;  // para el registro: llamadas que se han quitado
+    void hideCovered(const float vp[16], const float eye[3]);
     std::vector<std::pair<float, const Cell*>> ground_;  // terreno, de cerca a lejos
     std::vector<Blended> blended_, hairy_, near_, lod_;  // near_ y lod_: lo opaco, de cerca a lejos
     void drawPointed();
@@ -431,7 +447,7 @@ private:
         void add(double ms) { sum += ms; max = ms > max ? ms : max; ++n; }
         double avg() const { return n ? sum / n : 0; }
     };
-    Perf perfUpdate_, perfAnimate_, perfDraw_, perfUpload_, perfSun_;
+    Perf perfUpdate_, perfAnimate_, perfDraw_, perfUpload_, perfSun_, perfCover_;
     size_t drawCalls_ = 0, drawPasses_ = 0, mostCalls_ = 0;
     size_t triangles_ = 0, plainTriangles_ = 0;  // los pintados, y cuántos con los programas de lejos
     struct TerrainU {

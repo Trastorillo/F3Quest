@@ -417,6 +417,14 @@ NifModel terrainModel(const TerrainChunk& t) {
 
 // ---------------------------------------------------------------- celdas exteriores
 
+void buildCover(ExteriorCell& c) {
+    constexpr float kMinArea = 1000;  // unidades²: fuera hay sitio, y lo menudo gasta triángulos sin tapar nada
+    // El LOD lleva huecos donde ya está lo de cerca: de él, solo las cajas
+    if (c.kind != ExteriorKind::Terrain) c.cover.build(c.scene, kMinArea, c.kind == ExteriorKind::Objects);
+    if (c.terrainPlacement >= 0 && !c.cover.models.empty()) c.cover.models[size_t(c.scene.placements[size_t(c.terrainPlacement)].model)].tris.clear();
+    if (c.hasLand) c.cover.addLand(c.terrain);
+}
+
 void exteriorDaylight(CellScene& scene) {
     // Mediodía con el cielo neblinoso del Yermo (color lineal)
     const float amb[3] = {0.30f, 0.30f, 0.32f};

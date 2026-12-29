@@ -83,6 +83,14 @@ bool Stereo::enableMultiviewDepth(GLuint color, int width, int height) {
     return true;
 }
 
+bool Stereo::fits(GLuint color) {
+    if (!multiviewDepth()) return false;
+    glBindFramebuffer(GL_FRAMEBUFFER, mvFbo_);
+    const bool whole = attach(color, maxSamples_);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    return whole;
+}
+
 bool Stereo::enableEyeResolve(int width, int height, GLenum format) {
     if (on_ || !resolve_.init(width, height, format)) {
         F3LOG(ANDROID_LOG_ERROR, "ojos: Performance no disponible, se mantiene una muestra");

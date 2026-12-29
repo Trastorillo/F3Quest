@@ -192,6 +192,26 @@ void scale() {
         const float low = calm.value();
         calm.setLeast(f3::RenderScale::kMinWarp);
         check(low < 0.71f && calm.value() > 0.999f, "al volver de un menú a SpaceWarp, sube en el acto");
+        // Con una imagen de cada tamaño: solo esos tamaños, sin ir y venir, y sin pasarse de tiempo si basta con el menor
+        using R = f3::RenderScale;
+        bool sizes = true, settles = true, fits = true;
+        for (float ms = 15; ms < 60; ms += 0.5f) {
+            R w;
+            w.setLeast(R::kMin);
+            for (double t = 0; t < 10; t += 1 / 72.0)
+                if (w.due(t)) w.update(t, 40, title);  // al 70 %, por un menú
+            int moves = 0;
+            for (double t = 10; t < 80; t += 1 / 36.0) {
+                w.setLeast(R::kMinWhole, R::kWholeSteps);
+                const float was = w.value(), cost = ms * (0.25f + 0.75f * was * was);
+                sizes &= was > 0.999f || std::any_of(std::begin(R::kWhole), std::end(R::kWhole), [&](float s) { return std::fabs(s - was) < 1e-3f; });
+                if (w.due(t)) moves += w.update(t, cost, doubled);
+                if (t > 40 && ms * (0.25f + 0.75f * R::kMinWhole * R::kMinWhole) < doubled * R::kFull) fits &= cost <= doubled * R::kFull + 0.01f;
+            }
+            settles &= moves <= 4;
+        }
+        check(sizes, "con imágenes enteras, solo los tamaños que hay");
+        check(settles && fits, "y se queda en el que cabe, sin ir y venir");
     }
     const Run spike = run([](double t) { return t > 9.9 && t < 11.1 ? 18000.0f : 10.0f; }, 30, hz72);
     check(spike.changes == 0, "las medidas absurdas de una carga no la mueven");
