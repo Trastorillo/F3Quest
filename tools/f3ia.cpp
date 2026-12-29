@@ -38,6 +38,8 @@
 //     --atraviesa N  en vez de una pelea, N seguidas de --segundos, todos (los de --enemigo; "" para todos) desde su sitio contra el
 //                    jugador, cada vez donde estaba otro: cuántos fotogramas pasan metidos en lo sólido, cuántas veces lo cruzan,
 //                    con qué, si iban pasando a propósito (Combatant::pushOn), si se hunden en el suelo y cuántos llegan
+//     --preciso      con el ajuste Solid NPCs in Combat encendido (vale para cualquiera de estas pruebas)
+//     --alterna S    enciende y apaga ese ajuste cada S segundos, en plena pelea
 //     --guarda T     a los T segundos se guarda y se carga la partida, y la pelea sigue
 // Sin --enemigo dice, por anillo de celdas (0: la del jugador), cuántos personajes hay y cuántos han actuado, y lo que
 // cuestan los paquetes, el combate y los efectos (partículas, girando la vista) por fotograma.
@@ -93,8 +95,10 @@ class TimedCombat : public CombatWorld {
 public:
     using CombatWorld::CombatWorld;
     double lastMs = 0;
+    float toggle = 0, since = 0;  // cada cuántos segundos cambia el ajuste, en plena pelea
     void tick(float dt) override {
         const auto a = Clock::now();
+        if (toggle > 0 && (since += dt) >= toggle) since = 0, preciseMoves = !preciseMoves;
         CombatWorld::tick(dt);
         lastMs = msSince(a);
     }
@@ -183,6 +187,8 @@ int iaCommand(int argc, char** argv) {
     uint32_t seed = 0;
     std::string gift;
     int battle = -1, through = 0;
+    bool precise = false;
+    double toggle = 0;
     std::vector<std::pair<std::string, int>> only, extra, mine;
     int volley = 0;
     float eyes = 112;
@@ -212,6 +218,8 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--semilla" && i + 1 < argc) seed = uint32_t(std::atoi(argv[++i])) * 2654435769u;
         else if (a == "--semillas" && i + 1 < argc) seeds = std::atoi(argv[++i]);
         else if (a == "--pelea" && i + 1 < argc) battle = std::atoi(argv[++i]);
+        else if (a == "--preciso") precise = true;
+        else if (a == "--alterna" && i + 1 < argc) toggle = std::atof(argv[++i]);
         else if (a == "--atraviesa" && i + 1 < argc) battle = 0, through = std::atoi(argv[++i]);
         else if (a == "--solo" && i + 1 < argc) only.push_back(pack(argv[++i]));
         else if (a == "--mas" && i + 1 < argc) extra.push_back(pack(argv[++i]));
@@ -258,6 +266,7 @@ int iaCommand(int argc, char** argv) {
     if (!character.load(&err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     TimedCombat combat(esm, gd);
     combat.bursts().wantImages = !photo.empty();
+    combat.preciseMoves = precise, combat.toggle = float(toggle);
     if (seed) combat.seed(seed);
     if (verbose) combat.log = [&](const std::string& s) { view.log(s); };
     if (!noTerrain) combat.terrain = [&](float x, float y, float& z) { return view.terrain(x, y, z); };
@@ -1076,8 +1085,8 @@ int iaCommand(int argc, char** argv) {
         std::printf("  metidos en algo %.2f%% (%d; a propósito %d); entran %d veces y %d a propósito; el eje cruza algo %d veces y %d a propósito\n",
                     100 * sum.in / n, sum.in, sum.inPush, sum.enter, sum.enterPush, sum.cross, sum.crossPush);
         std::printf("  suelo: bajo el terreno %d, atravesados por una superficie %d, sin suelo a los pies %d, caídas de golpe %d\n", sum.sunk, sum.sunkIn, sum.air, sum.drop);
-        std::printf("  llegan %d de %d, a los %.1f s de media; parados sin llegar %.1f s de %.1f; combate %.3f ms de media, %.3f p95\n", arrived, tries,
-                    when / std::max(1, arrived), stuck, chasing, cost / double(std::max<size_t>(1, fight.size())), percentile(fight, 0.95));
+        std::printf("  llegan %d de %d, a los %.1f s de media; parados sin llegar %.1f s de %.1f; combate %.3f ms de media, %.3f p95, %.3f p99.9, %.3f el peor\n", arrived, tries,
+                    when / std::max(1, arrived), stuck, chasing, cost / double(std::max<size_t>(1, fight.size())), percentile(fight, 0.95), percentile(fight, 0.999), percentile(fight, 1));
         for (const auto& [name, v] : whoIn) if (v > 72) std::printf("  DENTRO %5d fotogramas: pelea %s\n", v, name.c_str());
         std::vector<std::pair<int, std::string>> top;
         for (const auto& [name, v] : what) top.push_back({v[0] + v[1], name});

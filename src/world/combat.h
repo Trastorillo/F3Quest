@@ -194,8 +194,8 @@ struct Combatant {
     int groupLevel = 0, searches = 0;   // cuánto saben del jugador; sitios donde ya ha mirado
     bool searching = false, scared = false;
     float lookAround = 0;               // segundos hasta mirar otra vez
-    float pushOn = 0;                   // segundos en los que sigue el camino aunque atraviese un mueble (nunca una pared)
-    // No avanza (runTo): dónde estaba y cuánto lleva sin alejarse de ahí; por qué lado rodea y cuánto le queda; cuántas
+    float pushOn = 0;                   // segundos en los que sigue el camino aunque roce un mueble (con preciseMoves, solo muebles)
+    // Con preciseMoves, no avanza (runTo): dónde estaba y cuánto lleva sin alejarse de ahí; por qué lado rodea y cuánto le queda; cuántas
     // veces seguidas lo ha intentado; y cuánto falta para volver a probar un paso que no se podía dar
     float anchor[2] = {1e30f, 0}, blockedFor = 0;
     float detourTime = 0, detourSide = 1, blockedWait = 0;
@@ -265,6 +265,8 @@ public:
     // Altura del terreno en (x, y). En el exterior el terreno no está en la colisión de las celdas (es un campo de
     // alturas): sin esto, en campo abierto nadie tiene suelo y no puede dar un paso.
     std::function<bool(float x, float y, float& z)> terrain;
+    // Ajuste Solid NPCs in Combat. false: un solo rayo delante, como siempre. true: el cuerpo entero (movePrecise), que cuesta más
+    bool preciseMoves = false;
     // Reloj de las animaciones de la escena (el de main.cpp) para las poses de reposo
     void setAnimTime(float t) { animTime_ = t; }
     // Antes de tick, cada fotograma
@@ -705,8 +707,9 @@ private:
                   const CellScene** scene = nullptr) const;
     void lieOnSlope(const Combatant& c, const ActorRig& rig, CombatAnimState& st) const;
     bool groundAt(float x, float y, float zTop, float zBottom, float& z) const;
-    // Moverse sin atravesar nada (moveActor): el hueco entre el eje del cuerpo, de pie en (x, y, z), y lo sólido más cercano
+    // Moverse sin atravesar nada (movePrecise): el hueco entre el eje del cuerpo, de pie en (x, y, z), y lo sólido más cercano
     // (como mucho reach); si yendo hasta ahí en línea recta cruza una pared; y el suelo de un paso
+    bool movePrecise(Combatant& a, float dx, float dy, float speed, float dt);
     static void bodySpan(const Combatant& a, float& lo, float& hi);
     float bodyGap(const Combatant& a, float x, float y, float z, float reach, float near[2]) const;
     bool crossesWall(const Combatant& a, float x, float y) const;

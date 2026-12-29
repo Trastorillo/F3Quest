@@ -1046,7 +1046,7 @@ void applyOptions(App& app, bool changed) {
         w->saveOnRest = o.saveOnRest, w->saveOnWait = o.saveOnWait, w->saveOnTravel = o.saveOnTravel;
     if (f3::CombatWorld* c = app.systemsUp ? app.combat.combat() : nullptr)
         c->byPlayer = o.damageByPlayer(), c->toPlayer = o.damageToPlayer(), c->vatsClassic = o.vatsMode == 1,
-        c->bulletCamera = o.bulletCamera;
+        c->bulletCamera = o.bulletCamera, c->preciseMoves = o.solidNpcs;
     app.combat.setVatsLook(f3::GameOptions::color(o.hudColor), o.vatsScale(), o.vatsMetres());
     app.combat.setAmmoAlpha(o.hudOpacity);
     if (app.running && app.rate.set(o.refreshRate()))

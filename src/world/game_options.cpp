@@ -37,7 +37,7 @@ const std::vector<Option>& options(OptionsPage p) {
     static const std::vector<Option> kAll[int(OptionsPage::kCount)] = {
         {list("Difficulty", &G::difficulty, {"Very Easy", "Easy", "Normal", "Hard", "Very Hard"}),
          flag("Save on Rest", &G::saveOnRest), flag("Save on Wait", &G::saveOnWait),
-         flag("Save on Travel", &G::saveOnTravel)},
+         flag("Save on Travel", &G::saveOnTravel), flag("Solid NPCs in Combat", &G::solidNpcs, "Off", "On")},
         {bar("Brightness", &G::brightness), bar("HUD Opacity", &G::hudOpacity), list("HUD Color", &G::hudColor, kColorNames),
          list("Pip-Boy Color", &G::pipColor, kColorNames),
          flag("Pip-Boy Screen", &G::pipFront, "Wrist", "Large"), flag("Dialogue Subtitles", &G::dialogueSubs),
@@ -76,7 +76,7 @@ const std::vector<Named>& saved() {
     auto s = [](const char* k, int i) { return Named{k, [i](const G& o) { return o.volume[i]; }, [i](G& o, float v) { o.volume[i] = std::clamp(v, 0.0f, 1.0f); }}; };
     static const std::vector<Named> kSaved = {
         n("iDifficulty", &G::difficulty, 4), b("bSaveOnRest", &G::saveOnRest), b("bSaveOnWait", &G::saveOnWait),
-        b("bSaveOnTravel", &G::saveOnTravel), f("brillo", &G::brightness), f("fHudOpacity", &G::hudOpacity),
+        b("bSaveOnTravel", &G::saveOnTravel), b("bSolidNpcs", &G::solidNpcs), f("brillo", &G::brightness), f("fHudOpacity", &G::hudOpacity),
         n("colorVisor", &G::hudColor, G::kColors - 1), n("colorPipBoy", &G::pipColor, G::kColors - 1), b("pipBoyDelante", &G::pipFront),
         b("bDialogueSubtitles", &G::dialogueSubs), b("bGeneralSubtitles", &G::generalSubs),
         n("alturaSubtitulos", &G::subtitleHeight, 2), b("menusQuietos", &G::menusFixed), n("menusTamano", &G::menuSize, 3), n("menusDistancia", &G::menuDistance, 2),
