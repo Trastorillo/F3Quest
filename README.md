@@ -31,10 +31,13 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 - Los papeles y las manchas de las calles ya no flotan: quedan pegados al suelo.
 - Los cepos y otras trampas ya no llevan encima una caja gris.
 - Los necrófagos y supermutantes que mueren lejos de ti caen tendidos, no cabeza abajo.
-- Modo Quality: en los sitios más cargados del exterior ya no se pinta lo que tapan los edificios. Si aun así la gráfica va justa con SpaceWarp, baja un poco la resolución de toda la imagen.
+- Las calcomanías de las paredes y del suelo (carteles, marcas, losas) ya no se ven con un punteado.
+- Cada arma suelta su casquillo, o ninguno si no le toca, y los casquillos quedan tumbados en el suelo.
+- Los objetivos de las misiones salen en su sitio en el mapa, y la flecha de la brújula lleva por el camino más corto.
+- El modo Quality es más ligero al aire libre: no pinta lo que tapan los edificios, y baja un poco la resolución cuando la gráfica no llega. Esto último está por confirmar en las gafas.
 - Los cambios de la 2.6.3 se han probado en PC; falta comprobarlos jugando en las gafas.
 
-**English:** Less stutter outdoors at 72 Hz on battery: the headset raises the GPU speed when it is struggling. The heaviest places can still drop below 36 frames in Quality mode. Galaxy News Radio no longer gets stuck on news: the songs play again. Street papers and stains no longer float above the ground. Bear traps and other traps no longer show a grey box on top. Ghouls and super mutants that die far from you now lie on the ground instead of standing on their heads. Quality mode: in the busiest outdoor places, what buildings hide is no longer drawn. If the GPU still struggles with SpaceWarp on, the whole image drops slightly in resolution. The 2.6.3 changes have been tested on PC, but not yet on the headset.
+**English:** Less stutter outdoors at 72 Hz on battery: the headset raises the GPU speed when it is struggling. The heaviest places can still drop below 36 frames in Quality mode. Galaxy News Radio no longer gets stuck on news: the songs play again. Street papers and stains no longer float above the ground. Bear traps and other traps no longer show a grey box on top. Ghouls and super mutants that die far from you now lie on the ground instead of standing on their heads. Decals on walls and floors no longer flicker with dots. Each weapon ejects its own casing, or none if it should not, and casings lie flat on the ground. Quest objectives appear in the right place on the map, and the compass arrow follows the shortest route. Quality mode is lighter outdoors: it does not draw what buildings hide, and it lowers the resolution a little when the GPU cannot keep up (the resolution change is yet to be confirmed on the headset). The 2.6.3 changes have been tested on PC, but not yet on the headset.
 
 ## Estado de la versión 2.6.0
 
