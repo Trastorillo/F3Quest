@@ -1,5 +1,6 @@
 #include "combat.h"
 #include "net/protocol.h"
+#include "world/player_body.h"
 #include "world/inventory.h"
 #include "world/leveled.h"
 
@@ -451,7 +452,7 @@ void CombatWorld::setupHolster(Combatant& c, const ActorRig& rig) {
     if (!rig.skeleton) return;
     c.weaponNode = rig.skeleton->findNode("Weapon");
     c.rounds = c.hasWeapon ? std::max(1, c.weapon.clipSize) : 0;
-    c.gripNode = c.holsterNode = c.backpackNode = -1;
+    c.gripNode = c.holsterNode = c.backpackNode = c.gloveNode = -1;
     c.eyeUp = Combatant::kNoEye;
     if (!c.hasWeapon || !c.anims) return;
     if (c.weapon.embedded()) {
@@ -483,6 +484,10 @@ void CombatWorld::setupHolster(Combatant& c, const ActorRig& rig) {
         return;
     }
     if (c.weaponNode < 0) return;
+    if (std::string bone; c.weapon.anim == kAnimHandToHand) {
+        c.glove = gloveModel(esm_, data_, c.weapon, bone);
+        if (!bone.empty()) c.gloveNode = rig.skeleton->findNode(bone);
+    }
     if (!c.anims->grip.bone.empty()) c.gripNode = rig.skeleton->findNode(c.anims->grip.bone);
     if (!c.anims->holster.bone.empty()) c.holsterNode = rig.skeleton->findNode(c.anims->holster.bone);
     std::tie(c.unfoldAt, c.foldAt) = c.weapon.anim == kAnimMelee1H || c.weapon.anim == kAnimMelee2H ? foldTimes(c.weapon.model, c.creature ? *anims_.humanSet(int(c.weapon.anim), nullptr) : *c.anims) : std::pair{-1.0f, -1.0f};
@@ -785,7 +790,7 @@ void CombatWorld::notePose(const CellScene* scene, int placement, const std::vec
     if (!cp) return;
     Combatant& c = *cp;
     c.weaponShown = false;
-    if (!c.hasWeapon || (c.weapon.model.empty() && !c.weapon.embedded()) || c.weaponNode < 0 || size_t(c.weaponNode) >= world.size())
+    if (!c.hasWeapon || (c.weapon.model.empty() && !c.weapon.embedded() && c.gloveNode < 0) || c.weaponNode < 0 || size_t(c.weaponNode) >= world.size())
         return;
     // Al muerto que le han quitado el arma ya no se le ve
     if (c.state == Combatant::kDead && !c.fixedWeapon && !c.weapon.embedded() && actors && query && query->isActor(c.ref) &&
@@ -802,6 +807,17 @@ void CombatWorld::notePose(const CellScene* scene, int placement, const std::vec
                 out[col * 4 + row] = v;
             }
     };
+    // Las nudilleras se ponen como un guante: cuelgan del dedo y solo se ven mientras están sacadas
+    if (c.gloveNode >= 0 && size_t(c.gloveNode) < world.size()) {
+        const bool moving = c.anims && !c.anim.finished();
+        const bool on = moving && c.weaponOut && c.anim.clip == kClipEquip      ? c.anim.t >= c.anims->attachTime
+                        : moving && !c.weaponOut && c.anim.clip == kClipUnequip ? c.anim.t < c.anims->detachTime
+                                                                                : c.weaponOut;
+        if (!on) return;
+        toWorld(world[size_t(c.gloveNode)], c.weaponM);
+        c.weaponShown = true;
+        return;
+    }
     toWorld(c.weapon.embedded() ? world[size_t(c.weaponNode)] * c.nodeLocal : weaponPlace(c, world), c.weaponM);
     if (c.backpackNode >= 0 && size_t(c.backpackNode) < world.size()) toWorld(world[size_t(c.backpackNode)], c.backpackM);
     c.weaponShown = true;

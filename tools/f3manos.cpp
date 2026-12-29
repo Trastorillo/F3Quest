@@ -262,6 +262,17 @@ void twoHands() {
     s.set(0, far), s.step();
     check(!s.h.twoHanded(), "y si se aparta mucho");
     s.in.hand[0].grip = false, s.step(), s.set(0, left);
+    // Una pesada: la mano, donde la pone el juego, lejos de la línea del cañón
+    const float side[3] = {92, 5, 95};
+    s.set(0, side), s.in.hand[0].grip = true, s.step();
+    check(!s.h.twoHanded(), "lejos del cañón no la agarra");
+    s.in.hand[0].grip = false, s.step();
+    s.in.hasFore = true, std::memcpy(s.in.fore, side, sizeof(side)), s.in.hand[0].grip = true, s.step();
+    check(s.h.twoHanded(), "salvo que el juego la coja por ahí");
+    s.in.hand[0].grip = false, s.step();
+    s.in.hasFore = false, s.in.gap = 2, s.in.hand[0].grip = true, s.step();
+    check(s.h.twoHanded(), "o que toque su modelo");
+    s.in.hand[0].grip = false, s.in.gap = 1e9f, s.step(), s.set(0, left);
     s.in.weapon = kPistol, s.in.weaponLong = false;
     s.in.hand[0].grip = true, s.step();
     check(!s.h.twoHanded(), "una pistola no se sujeta así");
@@ -293,11 +304,11 @@ void models(const EsmFile& esm, const GameData& gd) {
     for (const Record& r : esm.records()) {
         if (r.type != fourcc("WEAP")) continue;
         WeaponStats w;
-        if (!readWeapon(esm, r.formId, w) || w.model.empty() || !w.playable()) continue;
+        if (!readWeapon(esm, r.formId, w) || w.lyingModel().empty() || !w.playable()) continue;
         if (w.edid == "DLC05WeapClawArm") continue;  // la pinza de un robot, de dos metros
         const bool scoped = (w.flags1 & 4) && scopeZoom(w.sightFov) > 1.1f;
-        if (!done.insert(w.model + (scoped ? "+" : "")).second) continue;
-        std::string key = BsaArchive::normalize(w.model), why;
+        if (!done.insert(w.lyingModel() + (scoped ? "+" : "")).second) continue;
+        std::string key = BsaArchive::normalize(w.lyingModel()), why;
         if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
         NifModel m;
         if (!loadHeldModel(gd, key, m, &why)) continue;
@@ -379,6 +390,46 @@ void held(const EsmFile& esm, const GameData& gd) {
     }
 }
 
+// Todas las largas con cañón se cogen con la izquierda por donde el juego, y todas las de puño se ven
+void grabs(const EsmFile& esm, const GameData& gd) {
+    std::printf("las largas con las dos manos, y las de puño\n");
+    PlayerBody body;
+    std::string err;
+    if (!buildPlayerBody(esm, gd, body, &err)) return check(false, err.c_str());
+    int longs = 0, bad2 = 0, fists = 0, unseen = 0;
+    std::set<std::string> done;
+    for (const Record& r : esm.records()) {
+        WeaponStats w;
+        if (r.type != fourcc("WEAP") || !readWeapon(esm, r.formId, w) || !w.playable()) continue;
+        const bool fist = w.anim == kAnimHandToHand, isLong = weaponIsLong(w.anim) && !w.melee();
+        if ((!fist && !isLong) || (!w.model.empty() && !done.insert(w.model).second)) continue;
+        // Los puños sin nada (Fists) y el arma que da nombre a la trampa de gas no tienen ningún modelo en el juego
+        if (fist && w.lyingModel().empty() && bipedModels(esm, r.formId).empty()) continue;
+        const bool ok = loadPlayerWeapon(esm, gd, w.edid, body, &err);
+        if (fist) {
+            ++fists, unseen += !ok;
+            std::printf("    %-30s %s, MODL '%s', MOD4 '%s', %zu puestos, %zu formas %s\n", w.edid.c_str(), ok ? "se ve" : "NO SE VE", w.model.c_str(),
+                        w.worldModel.c_str(), bipedModels(esm, r.formId).size(), body.weapon.shapes.size(), ok ? "" : err.c_str());
+            continue;
+        }
+        if (!ok) continue;
+        ++longs;
+        const float* f = body.foreGrip;
+        float l = 0, t = 0, d = 0, far = 0;
+        for (int k = 0; k < 3; ++k) l += body.muzzle[k] * body.muzzle[k], t += body.muzzle[k] * f[k];
+        t = std::clamp(t / std::max(l, 1e-3f), 0.0f, 1.0f);
+        for (int k = 0; k < 3; ++k) d += (f[k] - t * body.muzzle[k]) * (f[k] - t * body.muzzle[k]), far += f[k] * f[k];
+        d = std::sqrt(d), far = std::sqrt(far);
+        const bool fits = body.hasForeGrip && far > 9 && weaponGap(body, NifXform(), f) < 4;  // la palma, en el arma
+        bad2 += !fits;
+        std::printf("    %-30s tipo %u: izquierda del juego (%.1f %.1f %.1f), a %.1f de la derecha y %.1f del cañón%s, a %.1f del modelo; boca (%.1f %.1f %.1f)%s\n",
+                    w.edid.c_str(), w.anim, f[0], f[1], f[2], far, d, d > 10 ? " (ANTES NO SE PODIA)" : "", weaponGap(body, NifXform(), f), body.muzzle[0], body.muzzle[1],
+                    body.muzzle[2], fits ? "" : "  MAL");
+    }
+    check(longs > 10 && !bad2, "todas las largas se agarran por donde el juego");
+    check(fists > 2 && !unseen, "todas las de puño se ven en la mano");
+}
+
 // Guardar un arma y volver a sacarla no la recarga
 void clip(const EsmFile& esm, const GameData& gd) {
     std::printf("el cargador\n");
@@ -421,6 +472,7 @@ int manosCommand(int argc, char** argv) {
     }
     models(esm, gd);
     held(esm, gd);
+    grabs(esm, gd);
     clip(esm, gd);
     std::printf(bad ? "%d comprobaciones mal\n" : "manos: todo bien\n", bad);
     return bad ? 1 : 0;

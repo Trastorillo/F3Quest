@@ -174,6 +174,27 @@ int closeTextures(const EsmFile& esm, const GameData& data, uint32_t weapon, Nif
     return changed;
 }
 
+std::vector<std::string> bipedModels(const EsmFile& esm, uint32_t weapon) {
+    std::vector<std::string> out;
+    std::vector<SubRecord> subs, one;
+    std::vector<uint8_t> scratch, oneScratch;
+    const Record* r = esm.byFormId(weapon);
+    if (!r || r->type != fourcc("WEAP") || !esm.subRecords(*r, subs, scratch)) return out;
+    uint32_t list = 0;
+    for (const SubRecord& s : subs)
+        if (s.type == fourcc("BIPL") && s.size >= 4) list = u32(s.data);
+    r = list ? esm.byFormId(list) : nullptr;
+    if (!r || r->type != fourcc("FLST") || !esm.subRecords(*r, subs, scratch)) return out;
+    for (const SubRecord& s : subs) {
+        if (s.type != fourcc("LNAM") || s.size < 4) continue;
+        const Record* a = esm.byFormId(u32(s.data));
+        if (!a || (a->type != fourcc("ARMA") && a->type != fourcc("ARMO")) || !esm.subRecords(*a, one, oneScratch)) continue;
+        for (const SubRecord& m : one)
+            if (m.type == fourcc("MODL")) { out.push_back(zstr(m)); break; }
+    }
+    return out;
+}
+
 bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& w, std::string* why) {
     w = {};
     const Record* r = esm.byFormId(formId);
@@ -194,6 +215,7 @@ bool readWeapon(const EsmFile& esm, uint32_t formId, WeaponStats& w, std::string
         uint32_t t = s.type;
         if (t == fourcc("FULL")) w.name = zstr(s);
         else if (t == fourcc("MODL")) w.model = zstr(s);
+        else if (t == fourcc("MOD4")) w.worldModel = zstr(s);
         else if (t == fourcc("NAM0") && s.size >= 4) w.ammo = u32(s.data);
         else if (t == fourcc("SNAM") && s.size >= 4) w.soundShoot3D = u32(s.data);
         else if (t == fourcc("XNAM") && s.size >= 4) w.soundShoot2D = u32(s.data);

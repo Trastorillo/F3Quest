@@ -10,6 +10,7 @@
 #include "data/esm.h"
 #include "data/nif.h"
 #include "world/cell.h"
+#include "world/weapon.h"
 
 namespace f3 {
 
@@ -93,6 +94,10 @@ struct PlayerBody {
     float weaponFingers[5][3][9];
     float weaponGrip[3] = {};         // centro del agarre en el modelo, para la trayectoria del golpe
     float tip[3] = {0, 20, 0};         // punta del arma (lo más lejano de la empuñadura): golpes cuerpo a cuerpo
+    // Para cogerla también con la izquierda (las que tienen cañón): dónde queda esa palma en la animación del juego de apuntar
+    // con ella y la caja del modelo de la empuñadura hacia delante, en el espacio del arma
+    bool hasForeGrip = false;
+    float foreGrip[3] = {}, foreBox[2][3] = {};
     bool hasWeapon() const { return weaponBone >= 0 && !weapon.shapes.empty(); }
     // Andar y agacharse con las animaciones del juego: [0] de pie, [1] agachado (sneak); en cada una reposo,
     // adelante, atrás, izquierda y derecha. Las piernas van con la que toque según hacia dónde se mueve el jugador;
@@ -138,6 +143,17 @@ bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why 
 // Postura de estar sentado (ruta del .kf, SeatClips::pose; vacía la quita). Después de loadPlayerLocomotion.
 bool loadPlayerSeat(const GameData& data, const std::string& kf, PlayerBody& b);
 
+// Armas que son una malla con esqueleto (nudilleras, puños de pinchos, guantelete de sanguinario): traen su propia mano, que
+// sobra porque ya está la de quien la lleva, y una pieza para cada mano. Se queda la de la derecha, rígida en el espacio de su
+// hueso. Devuelve ese hueso ("" si no hay formas con piel).
+std::string rigidFromSkin(NifModel& m);
+// El modelo (con "meshes\\") de esas armas y el hueso de la mano derecha del que cuelga: su MODL o, si no trae, el de bipedModels.
+// Vacío en las demás
+std::string gloveModel(const EsmFile& esm, const GameData& data, const WeaponStats& w, std::string& bone);
+
+// Lo que le falta a un punto para tocar el modelo del arma de la empuñadura hacia delante, en unidades del mundo (weapon: el
+// nodo del arma en el mundo). Sin cañón, 1e9
+float weaponGap(const PlayerBody& b, const NifXform& weapon, const float p[3]);
 // Carga un arma (WEAP por editor ID) para la mano derecha. Después de buildPlayerBody. why: motivo si falla.
 bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::string& edid, PlayerBody& b,
                       std::string* why = nullptr);

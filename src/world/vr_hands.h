@@ -27,6 +27,10 @@ struct VrHandsInput {
     bool weaponLong = false;      // de dos manos (weaponIsLong)
     // Del arma larga: por dónde se la puede agarrar con la izquierda, desde la empuñadura hasta la punta
     float grip[3] = {0, 0, 0}, tip[3] = {0, 0, 0};
+    // Las pesadas no se cogen por el cañón: dónde pone la izquierda la animación del juego, y lo que le falta a la mano para
+    // tocar el modelo de la empuñadura hacia delante (0: dentro)
+    bool hasFore = false;
+    float fore[3] = {0, 0, 0}, gap = 1e9f;
     bool holsters = true, chest = true, twoHands = true;  // las opciones
     // De quién lleva qué
     std::function<bool(uint32_t weapon)> has;     // la sigue llevando encima

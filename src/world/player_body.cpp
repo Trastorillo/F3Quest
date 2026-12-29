@@ -794,9 +794,8 @@ constexpr float kFist[4][3] = {{72, 73, 72}, {65, 65, 65}, {63, 64, 63}, {59, 62
 // Sin las animaciones del arma (no debería faltar ninguna), lo que se cierra la mano al empuñarla
 constexpr float kFistArmed = 0.7f;
 
-// Armas que son una malla con esqueleto (los puños de pinchos): traen su propia mano, que sobra porque ya está la del
-// jugador, y una pieza para cada mano. Se queda la de la derecha, rígida en el espacio de su hueso. Devuelve ese hueso
-// ("" si no hay formas con piel).
+}  // namespace
+
 std::string rigidFromSkin(NifModel& m) {
     std::string hold;
     std::vector<NifShape> keep;
@@ -865,7 +864,22 @@ std::string rigidFromSkin(NifModel& m) {
     m.shapes = std::move(keep);
     return hold;
 }
-}  // namespace
+
+std::string gloveModel(const EsmFile& esm, const GameData& data, const WeaponStats& w, std::string& bone) {
+    bone.clear();
+    if (w.anim != kAnimHandToHand) return {};
+    std::vector<uint8_t> bytes;
+    for (const std::string& one : w.model.empty() ? bipedModels(esm, w.formId) : std::vector<std::string>{w.model}) {
+        std::string key = BsaArchive::normalize(one);
+        if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
+        NifModel m;
+        if (!data.read(key, bytes) || !loadNif(bytes.data(), bytes.size(), m, nullptr)) continue;
+        bone = rigidFromSkin(m);
+        if (!bone.empty() && !m.shapes.empty()) return key;
+        bone.clear();
+    }
+    return {};
+}
 
 bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::string& edid, PlayerBody& b,
                       std::string* why) {
@@ -873,7 +887,7 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
     b.weaponTexture.clear();
     b.weaponBone = b.weaponHold = -1;
     b.weaponGrip[1] = 0;
-    b.gun = b.hasWeaponFingers = false;
+    b.gun = b.hasWeaponFingers = b.hasForeGrip = false;
     if (!b.valid()) { if (why) *why = "sin cuerpo"; return false; }
     const NifModel& skel = *b.rig.skeleton;
     int bone = skel.findNode("Weapon");
@@ -889,6 +903,9 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
                 model.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
                 break;
             }
+    WeaponStats ws;
+    readWeapon(esm, w->formId, ws);
+    if (std::string bone; model.empty()) model = gloveModel(esm, data, ws, bone);
     if (model.empty()) { if (why) *why = edid + " sin modelo"; return false; }
     std::string key = BsaArchive::normalize(model);
     if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
@@ -899,8 +916,6 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
     }
     closeTextures(esm, data, w->formId, b.weapon);
     // La porra y la navaja vienen plegadas: en la mano va como la deja la animación de sacarla
-    WeaponStats ws;
-    readWeapon(esm, w->formId, ws);
     if (ws.anim == kAnimMelee1H || ws.anim == kAnimMelee2H) {
         KfAnim equip;
         if (data.read(weaponEquipPath(weaponAnimPrefix(int(ws.anim))), bytes) && loadKf(bytes.data(), bytes.size(), equip)) unfoldWeapon(equip, b.weapon);
@@ -968,8 +983,33 @@ bool loadPlayerWeapon(const EsmFile& esm, const GameData& data, const std::strin
 
     // Dedos: los de la animación del juego de tener en la mano esa clase de arma
     if (KfAnim aimKf; data.read(std::string("meshes\\characters\\_male\\") + weaponAnimPrefix(int(ws.anim)) + "aim.kf", bytes) &&
-                      loadKf(bytes.data(), bytes.size(), aimKf))
+                      loadKf(bytes.data(), bytes.size(), aimKf)) {
         b.hasWeaponFingers = fingerTurns(b, 1, aimKf, b.weaponFingers);
+        std::map<std::string, KfKey> pose;
+        aimKf.sample(0, pose);
+        std::vector<NifXform> aw;
+        poseSkeleton(skel, pose, aw);
+        float palm[3];
+        aw[size_t(b.hand[0])].apply(b.palm[0], palm);
+        // Si apuntar no mueve el nodo del arma (las pesadas), está donde la dejó sacarla (como en CombatWorld::weaponPlace)
+        NifXform at = aw[size_t(bone)];
+        KfAnim equip;
+        WeaponHold hold;
+        if (std::none_of(aimKf.tracks.begin(), aimKf.tracks.end(), [](const KfTrack& k) { return k.node == "weapon"; }) &&
+            data.read(weaponEquipPath(weaponAnimPrefix(int(ws.anim))), bytes) && loadKf(bytes.data(), bytes.size(), equip) && readWeaponHold(equip, hold))
+            if (const int n = skel.findNode(hold.bone); n >= 0) at = aw[size_t(n)] * hold.local;
+        at.inverse().apply(palm, b.foreGrip);
+        b.hasForeGrip = true;
+    }
+    for (int k = 0; k < 3; ++k) b.foreBox[0][k] = 1e9f, b.foreBox[1][k] = -1e9f;
+    for (const NifShape& sh : b.weapon.shapes)
+        for (size_t i = 0; i + 2 < sh.positions.size(); i += 3)
+            for (int k = 0; k < 3; ++k)
+                b.foreBox[0][k] = std::min(b.foreBox[0][k], sh.positions[i + size_t(k)]), b.foreBox[1][k] = std::max(b.foreBox[1][k], sh.positions[i + size_t(k)]);
+    for (int k = 0; k < 3; ++k) {
+        if (b.barrel[k] > 0.5f) b.foreBox[0][k] = std::max(b.foreBox[0][k], 0.0f);
+        if (b.barrel[k] < -0.5f) b.foreBox[1][k] = std::min(b.foreBox[1][k], 0.0f);
+    }
 
     // Sin cañón (bate, cuchillo, puños, granadas, minas): la mano va como sin arma y es el arma la que se coloca en ella,
     // donde la deja la animación de sacarla del juego. Llevar el bate a donde apuntan los dedos, como un cañón, doblaba la
@@ -1081,6 +1121,17 @@ void weaponPoints(const PlayerBody& b, const NifXform& w, float muzzle[3], float
         for (int i = 0; i < 3; ++i) dir[i] /= l;
     w.apply(b.weaponGrip, grip);
     w.apply(b.tip, tip);
+}
+
+float weaponGap(const PlayerBody& b, const NifXform& weapon, const float p[3]) {
+    if (!b.gun) return 1e9f;
+    float q[3], d2 = 0;
+    weapon.inverse().apply(p, q);
+    for (int k = 0; k < 3; ++k) {
+        const float d = std::max({b.foreBox[0][k] - q[k], q[k] - b.foreBox[1][k], 0.0f});
+        d2 += d * d;
+    }
+    return std::sqrt(d2) * weapon.s;
 }
 
 bool loadPlayerSeat(const GameData& data, const std::string& kf, PlayerBody& b) {

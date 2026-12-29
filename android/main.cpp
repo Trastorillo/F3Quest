@@ -4289,11 +4289,7 @@ void bringWeapon(App& app, uint32_t weap) {
         return;
     }
     app.weaponModel = weap;
-    if (!l->ok) {
-        LOGE("arma: %s", l->why.c_str());
-        l.reset();
-        return;
-    }
+    if (!l->ok) LOGE("arma: %s", l->why.c_str());  // y sigue: el cuerpo viene sin arma; si no, se quedaba a la vista la de antes
     // El asiento se pone en el cuerpo de ahora, y ha podido cambiar mientras tanto
     l->body->seat = app.body->seat;
     std::memcpy(l->body->seatEye, app.body->seatEye, sizeof(l->body->seatEye));
@@ -4401,7 +4397,12 @@ f3::VrHandsOutput updateHands(App& app, float dt, bool rightGrip, bool leftGrip,
     if (in.weaponLong) {
         float muzzle[3], dir[3];
         f3::weaponPoints(*app.body, app.weaponWorld, muzzle, dir, in.grip, in.tip);
-        if (app.body->gun) std::memcpy(in.tip, muzzle, sizeof(in.tip));
+        if (app.body->gun) {
+            std::memcpy(in.tip, muzzle, sizeof(in.tip));
+            in.hasFore = app.body->hasForeGrip;
+            app.weaponWorld.apply(app.body->foreGrip, in.fore);
+            in.gap = f3::weaponGap(*app.body, app.weaponWorld, in.hand[0].pos);
+        }
     }
     in.holsters = app.options.holsters, in.chest = app.options.chestStimpak, in.twoHands = app.options.twoHands;
     in.has = [&c](uint32_t id) { return c.itemCount(f3::CharacterSystem::kPlayerRef, id) > 0; };
@@ -4431,7 +4432,7 @@ void showWorn(App& app) {
         for (int i = 0; app.options.holsters && i < f3::VrHands::kSlots; ++i)
             if (const f3::WeaponStats* s = app.hands.slot(i) ? app.character->weaponStats(app.hands.slot(i)) : nullptr) {
                 CombatVr::Worn w;
-                w.model = s->model, w.weapon = s->formId, w.slot = i;
+                w.model = s->lyingModel(), w.weapon = s->formId, w.slot = i;
                 worn.push_back(std::move(w));
             }
         if (const int h = app.hands.stimHand(); h >= 0 && app.rawHand[h].valid) {

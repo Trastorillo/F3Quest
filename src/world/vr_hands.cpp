@@ -72,6 +72,7 @@ void around(const float head[3], float yaw, float scale, float right, float ahea
 constexpr float kStimReach = 7;      // a esto del antebrazo o del pecho, se clava
 constexpr float kStimAway = 9;       // lo que hay que separarlo antes de que el pecho cuente
 constexpr float kBarrelReach = 10;   // a esto del arma larga, la izquierda la agarra
+constexpr float kSkinReach = 5;      // o a esto de su modelo, que en las pesadas es mucho más ancho que el cañón
 constexpr float kBuzzEvery = 1.5f;   // s, para que no vibre a cada braceo al andar
 
 }  // namespace
@@ -147,7 +148,9 @@ VrHandsOutput VrHands::update(const VrHandsInput& in) {
     }
     if (press[0] && in.twoHands && in.weapon && in.weaponLong && in.hand[1].valid && !in.hand[0].busy && stimHand_ != 0) {
         float at;
-        if (toSegment(in.hand[0].pos, in.grip, in.tip, at) < kBarrelReach * in.scale && dist(in.hand[0].pos, in.hand[1].pos) > 9 * in.scale) {
+        const bool near = toSegment(in.hand[0].pos, in.grip, in.tip, at) < kBarrelReach * in.scale || in.gap < kSkinReach * in.scale ||
+                          (in.hasFore && dist(in.hand[0].pos, in.fore) < kBarrelReach * in.scale);
+        if (near && dist(in.hand[0].pos, in.hand[1].pos) > 9 * in.scale) {
             two_ = twoFresh_ = true;
             press[0] = false, taken_[0] = true, out.buzz[0] = 0.3f;
         }
