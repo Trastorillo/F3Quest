@@ -82,6 +82,9 @@ struct Raster {
         }
         for (int i = 2; i < n; ++i) flat(p[0], p[i - 1], p[i], who, twoSided);
     }
+    static float side(double x0, double y0, double x1, double y1, double px, double py, double area) {
+        return float(((x1 - x0) * (py - y0) - (px - x0) * (y1 - y0)) / area);
+    }
     void flat(const float* a, const float* b, const float* c, int who, bool twoSided) {
         float x[3], y[3], w[3];
         const float* q[3] = {a, b, c};
@@ -93,9 +96,9 @@ struct Raster {
         for (int j = y0; j <= y1; ++j)
             for (int i = x0; i <= x1; ++i) {
                 const float px = i + 0.5f, py = j + 0.5f;
-                const float e0 = ((x[2] - x[1]) * (py - y[1]) - (px - x[1]) * (y[2] - y[1])) / area;
-                const float e1 = ((x[0] - x[2]) * (py - y[2]) - (px - x[2]) * (y[0] - y[2])) / area;
-                const float e2 = 1 - e0 - e1;
+                // En double y cada lado por su cuenta: dos triángulos que comparten un lado no dejan píxeles sueltos entre medias,
+                // como en la gráfica
+                const float e0 = side(x[1], y[1], x[2], y[2], px, py, area), e1 = side(x[2], y[2], x[0], y[0], px, py, area), e2 = side(x[0], y[0], x[1], y[1], px, py, area);
                 if (e0 < 0 || e1 < 0 || e2 < 0) continue;
                 const float d = 1 / (e0 * w[0] + e1 * w[1] + e2 * w[2]);
                 const size_t k = size_t(j) * kN + size_t(i);
