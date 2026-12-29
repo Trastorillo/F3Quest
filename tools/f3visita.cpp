@@ -314,7 +314,9 @@ int trading(const std::string& dir) {
         for (int i = 0; i < 90; ++i) m.input(MenuInput::Up);
         for (int i = 0; i < 90; ++i) {
             const MenuScreen s = m.screen();
-            if (s.selected >= 0 && s.lines[size_t(s.selected)].text.rfind(start, 0) == 0) return true;
+            // Entero, o seguido de la cantidad: "Nuka-Cola" no es "Nuka-Cola Truck"
+            const std::string text = s.selected >= 0 ? s.lines[size_t(s.selected)].text : "";
+            if (text == start || text.rfind(start + " (", 0) == 0) return true;
             m.input(MenuInput::Down);
         }
         return false;
