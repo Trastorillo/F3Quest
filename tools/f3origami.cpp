@@ -303,8 +303,9 @@ int origamiCommand(int argc, char** argv) {
                         later ? "; OJO, desactivado: " : "", laterWith.c_str());
             // Con ella delante y mirándola, sale su nota
             const OrigamiSpot* spot = nullptr;
-            for (const OrigamiSpot& o : origamiSpots())
-                if (cell == o.cell && key.substr(8) == o.figure) spot = &o;
+            for (const std::vector<OrigamiSpot>* spots : {&origamiSpots(), &againSpots()})
+                for (const OrigamiSpot& o : *spots)
+                    if (cell == o.cell && key.substr(8) == o.figure) spot = &o;
             const OrigamiNote* note = origamiNote(key.substr(8));
             int sides = 0, wrong = 0, behind = 0;
             for (int k = 0; k < 24; ++k) {
