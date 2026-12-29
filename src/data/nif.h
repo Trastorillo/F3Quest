@@ -114,6 +114,9 @@ struct NifShape {
     NifXform local;                // su transformación respecto al nodo padre
     // Flags de BSShaderPPLightingProperty (-1 si no tiene). Bit 3 (0x8): usa el alfa de los colores de vértice.
     int64_t shaderFlags = -1;
+    // Calca (Decal_Single_Pass y Dynamic_Decal_Single_Pass): mugre, bordes de carretera, papeles... pegados a otra superficie, muchas
+    // veces justo a su misma altura. Se pinta un poco por delante en profundidad (android/decal_gl.h); si no, las dos se pelean
+    bool decal() const { return shaderFlags >= 0 && (shaderFlags & 0x0C000000); }
     int shaderType = -1;           // tipo de BSShaderPPLightingProperty (1 normal, 14 piel...)
     bool mirrored = false;         // la transformación de sus nodos es un espejo: se dio la vuelta a los triángulos
     std::string propertyTypes;     // diagnóstico: tipos de las propiedades, separados por comas

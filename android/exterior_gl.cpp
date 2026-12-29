@@ -1294,6 +1294,7 @@ bool ExteriorView::uploadCell(Cell& c) {
                 if (s.alphaTest) g.alphaRef = s.alphaRef / 255.0f;
                 else if (s.alphaBlend) g.alphaRef = 0.004f;
                 g.unlit = s.unlit;
+                g.decal = s.decal();
                 g.doubleSided = s.doubleSided || (s.alphaBlend && !s.hair);  // el pelo trae sus dos caras hechas
                 g.shadow = !gpuSkin && f3::SunShadow::casts(s) && f3::SunShadow::casts(key);
                 m.hasShadow = m.hasShadow || g.shadow;
@@ -1615,10 +1616,12 @@ void ExteriorView::castMirror() {
     }
     static constexpr float kStill[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     mirror_.begin(sky_.state());
+    fxgl::DepthNudge nudge;
     long drawn = 0;
     for (size_t end = std::min(mirrorList_.size(), mirrorNext_ + kMirrorObjects); mirrorNext_ < end && drawn < kMirrorTriangles; ++mirrorNext_) {
         const Mirrored& s = mirrorList_[mirrorNext_];
         if (!s.model) {
+            nudge.decal(false);
             mirror_.place(kStill);
             for (int q = 0; q < 4; ++q) {
                 mirror_.draw(s.cell->tVao, s.cell->quadCount[q], size_t(s.cell->quadFirst[q]), s.cell->quadTex[q][0] ? s.cell->quadTex[q][0] : fallbackTex_, -1, true, nullptr);
@@ -1630,6 +1633,7 @@ void ExteriorView::castMirror() {
         mirror_.place(s.cell->data->scene.placements[s.placement].m);
         for (const Shape& g : s.model->shapes) {
             if (g.blend || g.hair || g.skinned || g.fx.surface) continue;
+            nudge.decal(g.decal);
             mirror_.draw(g.vao, g.count, 0, g.tex ? g.tex : fallbackTex_, g.alphaRef > 0 ? g.alphaRef : -1, false, g.unlit ? g.emissive : nullptr);
             drawn += g.count / 3;
         }
@@ -1857,6 +1861,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     bool closeUp = false;  // lo que se pinta ahora está a la distancia del relieve
     bool fineUp = false;   // y a la del grano
     int lastCull = -1;
+    fxgl::DepthNudge nudge;
     auto forget = [&] { lastTex = lastGlow = lastRelief = lastVao = 0, lastCull = -1, mirrorC_.forget(), mirrorS_.forget(); };  // otro ha tocado el estado de OpenGL
     auto use = [&](bool solid, bool far) {
         distant = far;
@@ -1988,6 +1993,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
                 if (open) glDisable(GL_CULL_FACE);
                 else glEnable(GL_CULL_FACE);
             }
+            nudge.decal(g.decal);
             if (pass > kLod) glBlendFunc(g.src, g.dst);
             if (g.tex && g.tex != lastTex) glBindTexture(GL_TEXTURE_2D, lastTex = g.tex);  // sin textura no se lee
             if (g.vao != lastVao) glBindVertexArray(lastVao = g.vao);
@@ -2069,6 +2075,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     if (plainFrom != near_.end()) start(true, true);
     for (auto b = plainFrom; b != near_.end(); ++b)
         if (b->model->hasSolid) drawOne(*b, kSolid);
+    nudge.decal(false);
     drawTerrain();
     start(false, false);
     for (auto b = near_.begin(); b != plainFrom; ++b)
@@ -2077,6 +2084,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     for (auto b = plainFrom; b != near_.end(); ++b)
         if (b->model->hasCut) drawOne(*b, kCut);
     for (const Blended& b : lod_) drawOne(b, kLod);
+    nudge.decal(false);
     drawSky(vp, eye);
     drawWhale(vp, eye);
     use(false, false);
@@ -2086,6 +2094,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glUniform1f(ou->alphaTop, f3::kHairCore);
     for (const Blended& b : hairy_) drawOne(b, kEdge);
     glUniform1f(ou->alphaTop, 0);
+    nudge.decal(false);
     drawWater(vp, eye, fr);  // antes que los demás transparentes, que casi siempre están por encima del agua
     forget();
     for (const Blended& b : blended_) drawOne(b, kBlend);
@@ -2093,6 +2102,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3]) {
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
     glEnable(GL_CULL_FACE);
+    nudge.decal(false);
     if (ptrPlacement_ >= 0 && ptrShown_) drawPointed();
     glBindVertexArray(0);
 }

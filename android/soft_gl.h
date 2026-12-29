@@ -3,6 +3,7 @@
 #pragma once
 #include <chrono>
 
+#include "decal_gl.h"
 #include "fx_gl.h"
 #include "texture_gl.h"
 #include "world/ground_shadow.h"
@@ -35,10 +36,9 @@ public:
     // Pegadas al suelo, un poco por delante en profundidad. Antes que todo lo que se transparenta
     void drawShadows(const float vp[16], const float eye[3], const fxgl::Particles::Look& look) {
         if (!ready_) return;
-        glEnable(GL_POLYGON_OFFSET_FILL);
-        glPolygonOffset(-1.0f, -4.0f);
+        fxgl::DepthNudge::marks(true);
         shadowQuads_.draw(vp, eye, look);
-        glDisable(GL_POLYGON_OFFSET_FILL);
+        fxgl::DepthNudge::marks(false);
     }
     void drawHalos(const float vp[16], const float eye[3], const fxgl::Particles::Look& look) {
         if (ready_) haloQuads_.draw(vp, eye, look);

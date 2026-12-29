@@ -12,7 +12,6 @@ bool settleOn = true;
 
 namespace {
 
-constexpr int64_t kDecalFlags = 0x0C000000;  // Decal_Single_Pass y Dynamic_Decal_Single_Pass
 constexpr float kRest = 0.3f;    // a esto del suelo dejan los datos los papeles que no son decal
 constexpr float kReach = 8.0f;   // lo que esté más arriba no se apoya ahí: se deja donde está
 // Y alguno está enrasado con el suelo o metido hasta medio cm: el original adelanta los decals en profundidad y se ve igual;
@@ -24,7 +23,7 @@ constexpr float kNone = -1e30f;
 bool looseDecal(const NifModel& m) {
     if (m.shapes.empty()) return false;
     for (const NifShape& s : m.shapes) {
-        if (s.shaderFlags < 0 || !(s.shaderFlags & kDecalFlags) || s.skinned || s.normals.size() != s.positions.size()) return false;
+        if (!s.decal() || s.skinned || s.normals.size() != s.positions.size()) return false;
         float z = 0;
         for (size_t v = 2; v < s.normals.size(); v += 3) z += s.normals[v];
         if (z < 0.7f * float(s.normals.size() / 3)) return false;
