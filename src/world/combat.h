@@ -194,8 +194,14 @@ struct Combatant {
     int groupLevel = 0, searches = 0;   // cuánto saben del jugador; sitios donde ya ha mirado
     bool searching = false, scared = false;
     float lookAround = 0;               // segundos hasta mirar otra vez
-    float pushOn = 0;                   // segundos en los que sigue el camino aunque roce un mueble
-    float blockedFor = 0;
+    float pushOn = 0;                   // segundos en los que sigue el camino aunque atraviese un mueble (nunca una pared)
+    // No avanza (runTo): dónde estaba y cuánto lleva sin alejarse de ahí; por qué lado rodea y cuánto le queda; cuántas
+    // veces seguidas lo ha intentado; y cuánto falta para volver a probar un paso que no se podía dar
+    float anchor[2] = {1e30f, 0}, blockedFor = 0;
+    float detourTime = 0, detourSide = 1, blockedWait = 0;
+    int detours = 0;
+    bool running = false;               // lo mueve runTo: solo entonces rodea o pasa por los muebles, no al dar un paso de lado
+    bool squeeze = false;               // cerca de un punto del camino, que va pegado a las esquinas: encogido, para llegar
     float goalTime = 0, stuckTime = 0;  // segundos para llegar a goal; los que lleva sin poder moverse
     float threatTime = 0, fleeWait = 0; // cuándo repasa si huir; cuánto lleva escondido
     // Granadas y curas (combat_items.cpp)
@@ -699,6 +705,13 @@ private:
                   const CellScene** scene = nullptr) const;
     void lieOnSlope(const Combatant& c, const ActorRig& rig, CombatAnimState& st) const;
     bool groundAt(float x, float y, float zTop, float zBottom, float& z) const;
+    // Moverse sin atravesar nada (moveActor): el hueco entre el eje del cuerpo, de pie en (x, y, z), y lo sólido más cercano
+    // (como mucho reach); si yendo hasta ahí en línea recta cruza una pared; y el suelo de un paso
+    static void bodySpan(const Combatant& a, float& lo, float& hi);
+    float bodyGap(const Combatant& a, float x, float y, float z, float reach, float near[2]) const;
+    bool crossesWall(const Combatant& a, float x, float y) const;
+    bool stepGround(const Combatant& a, float x, float y, float& z) const;
+    std::vector<CollisionTri> around_;  // lo sólido alrededor del que se mueve
     bool clearLine(const float a[3], const float b[3]) const;
     static float floatDepth(const Combatant& a);  // lo que quedan sus pies bajo la superficie al nadar
     bool waterAt(float x, float y, float zTop, float& z) const;

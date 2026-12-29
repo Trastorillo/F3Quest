@@ -14,7 +14,8 @@ namespace f3 {
 namespace {
 
 constexpr float kSuppress = 2;  // segundos
-constexpr float kBlocked = 0.7f;
+constexpr float kBlocked = 0.5f;  // segundos sin avanzar hasta rodear lo que haya delante
+constexpr int kDetours = 3;       // rodeos seguidos sin salir de ahí hasta pasar a través de los muebles
 
 bool usesMelee(const Combatant& a) { return !a.hasWeapon || a.weapon.melee(); }
 
@@ -180,16 +181,24 @@ uint32_t playerEnemy(CombatWorld& w, Combatant& a, float range) {
 bool runTo(CombatWorld& w, Combatant& a, const float to[3], float speed, float dt) {
     float gx, gy;
     const bool path = w.steer(a, to, gx, gy);
-    a.pushOn = std::max(0.0f, a.pushOn - dt);
     if (path && gx == 0 && gy == 0) {  // en la orilla, sin poder seguir
         w.faceTowards(a, to, dt);
         return false;
     }
-    if (!w.moveActor(a, gx, gy, speed, dt)) {
-        if (path && (a.blockedFor += dt) > kBlocked) a.blockedFor = 0, a.pushOn = 0.6f;
-        return false;
+    // Lleva un rato sin salir del sitio (contra algo, o yendo y viniendo): lo rodea, primero por un lado y luego por el otro, cada
+    // vez más rato. Si ni así, y va por el camino de la malla, es que lo que estorba es un mueble que el camino atraviesa
+    const float gone = std::hypot(a.pos[0] - a.anchor[0], a.pos[1] - a.anchor[1]);
+    if (gone > 90) a.detours = 0;
+    if (gone > (a.detours ? 90.0f : 30.0f)) a.anchor[0] = a.pos[0], a.anchor[1] = a.pos[1], a.blockedFor = 0;
+    else if (a.detourTime <= 0 && a.pushOn <= 0 && (a.blockedFor += dt) > kBlocked) {
+        a.blockedFor = a.blockedWait = 0;
+        if (path && a.detours >= kDetours) a.detours = 0, a.pushOn = 0.6f;
+        else ++a.detours, a.detourSide = -a.detourSide, a.detourTime = 0.4f * float(std::min(a.detours, 3));
     }
-    a.blockedFor = 0;
+    a.squeeze = path && std::hypot(gx, gy) < 60, a.running = true;
+    const bool moved = w.moveActor(a, gx, gy, speed, dt);
+    a.squeeze = a.running = false;
+    if (!moved) return false;
     const float ahead[3] = {a.pos[0] + gx, a.pos[1] + gy, a.pos[2]};
     w.faceTowards(a, ahead, dt * 3);
     return true;
@@ -203,6 +212,8 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
     a.stateTime += dt;
     a.think -= dt;
     a.attackCd = std::max(0.0f, a.attackCd - dt);
+    a.pushOn = std::max(0.0f, a.pushOn - dt);
+    a.detourTime = std::max(0.0f, a.detourTime - dt);
     if (a.state != Combatant::kBlock && a.blockTime < 0) a.blockTime = std::min(0.0f, a.blockTime + dt);
 
     // Inconsciente (esencial): se levanta al rato con algo de salud

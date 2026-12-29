@@ -2077,57 +2077,147 @@ void CombatWorld::faceTowards(Combatant& a, const float p[3], float dt) {
     a.yaw += std::clamp(d, -step, step);
 }
 
+// Las alturas del cuerpo que chocan: por encima de lo que se sube de un paso, y sin la cabeza (un dintel o una lámpara no
+// paran a nadie). Los más altos que una persona se agachan: si no, un supermutante no pasaba por muchas puertas
+void CombatWorld::bodySpan(const Combatant& a, float& lo, float& hi) {
+    lo = std::min(CollisionWorld::kStepHeight + 2, a.height * 0.5f);
+    hi = std::max(lo + 4, std::min(a.height, CollisionWorld::kHeight) * 0.85f);
+}
+
+float CombatWorld::bodyGap(const Combatant& a, float x, float y, float z, float reach, float near[2]) const {
+    float lo, hi;
+    bodySpan(a, lo, hi);
+    for (const CollisionTri& t : around_) bodyGapTo(t, x, y, z + lo, z + hi, reach, near);
+    return reach;
+}
+
+bool CombatWorld::crossesWall(const Combatant& a, float x, float y) const {
+    const float d[2] = {x - a.pos[0], y - a.pos[1]};
+    float span[2];
+    bodySpan(a, span[0], span[1]);
+    for (const CollisionTri& t : around_) {
+        const float e1[3] = {t.b[0] - t.a[0], t.b[1] - t.a[1], t.b[2] - t.a[2]}, e2[3] = {t.c[0] - t.a[0], t.c[1] - t.a[1], t.c[2] - t.a[2]};
+        // Por detrás es que sale de dentro de algo
+        const float facing = d[0] * (e1[1] * e2[2] - e1[2] * e2[1]) + d[1] * (e1[2] * e2[0] - e1[0] * e2[2]);
+        if (facing >= -1e-6f) continue;
+        for (float h : {span[0], (span[0] + span[1]) * 0.5f, span[1]}) {
+            // El tramo contra el triángulo (Möller-Trumbore, con d horizontal)
+            const float p[3] = {d[1] * e2[2], -d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
+            const float det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+            if (std::fabs(det) < 1e-8f) continue;
+            const float s[3] = {a.pos[0] - t.a[0], a.pos[1] - t.a[1], a.pos[2] + h - t.a[2]};
+            const float u = (s[0] * p[0] + s[1] * p[1] + s[2] * p[2]) / det;
+            if (u < 0 || u > 1) continue;
+            const float q[3] = {s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]};
+            const float v = (d[0] * q[0] + d[1] * q[1]) / det, at = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
+            if (v >= 0 && u + v <= 1 && at >= 0 && at <= 1) return true;
+        }
+    }
+    return false;
+}
+
+// Suelo para un paso. Una rendija entre dos piezas no lo tira abajo: con suelo a los dos lados, se pisa entre ellos
+bool CombatWorld::stepGround(const Combatant& a, float x, float y, float& z) const {
+    const float top = a.pos[2] + CollisionWorld::kStepHeight, low = a.pos[2] - CollisionWorld::kStepHeight;
+    const bool any = groundAt(x, y, top, a.pos[2] - 150, z);
+    if (any && z >= low) return true;
+    const float r = std::min(a.radius, CollisionWorld::kRadius);
+    for (int k = 0; k < 4; ++k) {
+        const float ang = float(k) * 0.7853982f, ox = std::cos(ang) * r, oy = std::sin(ang) * r;
+        float g, h;
+        if (!groundAt(x + ox, y + oy, top, low, g) || !groundAt(x - ox, y - oy, top, low, h) || std::fabs(g - h) > CollisionWorld::kStepHeight) continue;
+        z = (g + h) * 0.5f;
+        return true;
+    }
+    return any;
+}
+
 bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float dt) {
     if (a.immobile) return false;
     float l = std::sqrt(dx * dx + dy * dy);
     if (l < 1e-4f || speed <= 0 || dt <= 0) return false;
-    dx /= l;
-    dy /= l;
-    float step = speed * dt;
-    // Prueba la dirección y, si hay pared delante, a los lados
-    static const float tries[] = {0, 0.6f, -0.6f, 1.2f, -1.2f};
-    for (float tr : tries) {
-        float c = std::cos(tr), s = std::sin(tr);
-        float mx = dx * c - dy * s, my = dx * s + dy * c;
-        if (!areas_.empty()) {
-            float o[3] = {a.pos[0], a.pos[1], a.pos[2] + std::clamp(a.height * 0.5f, 6.0f, 40.0f)};
-            float d[3] = {mx, my, 0};
-            CollisionWorld::RayHit h;
-            const CellScene* in = nullptr;
-            if (rayObjects(o, d, a.radius + step + 4, h, &in)) {
-                // Lleva un rato parado contra algo que el camino atraviesa: pasa, como cuando anda por su cuenta. Las puertas, no
-                const uint32_t what = in && h.placement >= 0 && query ? query->refBase(in->placements[size_t(h.placement)].refId) : 0;
-                const Record* base = what ? esm_.byFormId(what) : nullptr;
-                if (a.pushOn <= 0 || tr != 0 || !base || base->type == fourcc("DOOR")) continue;
-            }
-        }
-        float nx = a.pos[0] + mx * step, ny = a.pos[1] + my * step, nz = a.pos[2];
-        if (!areas_.empty()) {
-            float g = 0;
-            bool any = groundAt(nx, ny, a.pos[2] + CollisionWorld::kStepHeight, a.pos[2] - 150, g);
-            if (!waterStep(a, nx, ny, dt, g, any) || !any) continue;
-            nz = g;
-        }
-        // No meterse en otros (ni en el jugador)
-        bool blocked = false;
-        for (const Combatant& o : actors_) {
-            if (&o == &a || o.off || o.state == Combatant::kDead) continue;
-            float ex = nx - o.pos[0], ey = ny - o.pos[1], minD = a.radius + o.radius;
-            if (ex * ex + ey * ey < minD * minD && ex * mx + ey * my < 0) { blocked = true; break; }
-        }
-        if (!blocked && haveInput_) {
-            float ex = nx - input_.feet[0], ey = ny - input_.feet[1], minD = a.radius + CollisionWorld::kRadius;
-            if (ex * ex + ey * ey < minD * minD && ex * mx + ey * my < 0) blocked = true;
-        }
-        if (blocked) continue;
-        a.pos[0] = nx;
-        a.pos[1] = ny;
-        a.pos[2] = nz;
-        a.moveSpeed = speed;
-        a.moveDir[0] = mx;
-        a.moveDir[1] = my;
+    // Pasos cortos: con un fotograma largo no se salta una pared fina
+    if (const int n = int(std::ceil(speed * dt / 9.0f)); n > 1 && !areas_.empty()) {
+        const float from[2] = {a.pos[0], a.pos[1]};
+        int done = 0;
+        while (done < n && moveActor(a, dx, dy, speed, dt / float(n))) ++done;
+        if (!done) return false;
+        const float mx = a.pos[0] - from[0], my = a.pos[1] - from[1], m = std::sqrt(mx * mx + my * my);
+        a.moveSpeed = m / dt;
+        if (m > 1e-4f) a.moveDir[0] = mx / m, a.moveDir[1] = my / m;
         return true;
     }
+    // Rodeado: no se vuelve a mirar todo en cada fotograma
+    if ((a.blockedWait -= dt) > 0) return false;
+    dx /= l;
+    dy /= l;
+    const float step = speed * dt;
+    // Lo que abulta: con holgura si cabe y, si no, encogido, que el camino pasa por sitios justos
+    const float full = std::clamp(a.radius * 0.9f, 6.0f, 36.0f), tight = std::min(full, 12.0f), wide = a.squeeze ? std::min(full, 20.0f) : full;
+    float near[2];
+    // Lo sólido que hay cerca, una sola vez para todo lo que se pruebe
+    around_.clear();
+    const float reach = wide + step * 2, lo[3] = {a.pos[0] - reach, a.pos[1] - reach, a.pos[2] - 4};
+    const float hi[3] = {a.pos[0] + reach, a.pos[1] + reach, a.pos[2] + a.height + CollisionWorld::kStepHeight};
+    for (const Area& r : areas_) if (r.cw) r.cw->trianglesIn(lo, hi, around_, a.running && a.pushOn > 0 ? CollisionWorld::kBuilding : CollisionWorld::kClosed);
+    const float now = areas_.empty() ? wide : bodyGap(a, a.pos[0], a.pos[1], a.pos[2], wide, near);
+    // No meterse en otros (ni en el jugador)
+    const auto crowded = [&](float nx, float ny, float mx, float my) {
+        for (const Combatant& o : actors_) {
+            if (&o == &a || o.off || o.state == Combatant::kDead) continue;
+            const float ex = nx - o.pos[0], ey = ny - o.pos[1], minD = a.radius + o.radius;
+            if (ex * ex + ey * ey < minD * minD && ex * mx + ey * my < 0) return true;
+        }
+        if (!haveInput_) return false;
+        const float ex = nx - input_.feet[0], ey = ny - input_.feet[1], minD = a.radius + CollisionWorld::kRadius;
+        return ex * ex + ey * ey < minD * minD && ex * mx + ey * my < 0;
+    };
+    // Prueba la dirección y, si no puede, a los lados
+    static const float kAhead[] = {0, 0.6f, -0.6f, 1.2f, -1.2f}, kAround[] = {0.6f, 1.2f, 1.8f, 2.4f, 0};
+    const bool around = a.running && a.detourTime > 0;  // rodeando: siempre por el mismo lado, aunque tenga que ir hacia atrás
+    for (float body : {wide, tight}) {
+        for (int k = 0; k < 5; ++k) {
+            const float tr = around ? kAround[k] * a.detourSide : kAhead[k];
+            const float c = std::cos(tr), s = std::sin(tr);
+            float mx = dx * c - dy * s, my = dx * s + dy * c;
+            float nx = a.pos[0] + mx * step, ny = a.pos[1] + my * step, nz = a.pos[2];
+            if (crowded(nx, ny, mx, my)) continue;  // lo más barato, primero
+            if (!areas_.empty()) {
+                float g = 0;
+                bool any = stepGround(a, nx, ny, g);
+                if (!waterStep(a, nx, ny, dt, g, any) || !any) continue;
+                // Al bajar de un salto, el canto que deja atrás no cuenta: se mira a la altura de la que viene
+                const bool drop = g < a.pos[2] - CollisionWorld::kStepHeight;
+                const float at = drop ? a.pos[2] : g;
+                // Resbala por lo que toca. Si ya estaba más pegado que eso, basta con no arrimarse más
+                const float keep = std::min(body, now);
+                float gap = bodyGap(a, nx, ny, at, keep, near);
+                for (int turn = 0; turn < 4 && gap < keep - 0.01f && gap > 1e-3f; ++turn) {
+                    const float out = (keep - gap) / gap;
+                    nx += (nx - near[0]) * out, ny += (ny - near[1]) * out;
+                    gap = bodyGap(a, nx, ny, at, keep, near);
+                }
+                if (gap < keep - 0.5f) continue;
+                float ex = nx - a.pos[0], ey = ny - a.pos[1];
+                const float went = std::sqrt(ex * ex + ey * ey);
+                if (ex * mx + ey * my < step * 0.25f || went > step * 1.5f || crossesWall(a, nx, ny)) continue;
+                if (went > 1e-4f) mx = ex / went, my = ey / went;
+                any = stepGround(a, nx, ny, g);
+                if (!waterStep(a, nx, ny, dt, g, any) || !any) continue;
+                nz = g;
+            }
+            if (crowded(nx, ny, mx, my)) continue;
+            a.moveSpeed = std::hypot(nx - a.pos[0], ny - a.pos[1]) / dt;
+            a.pos[0] = nx;
+            a.pos[1] = ny;
+            a.pos[2] = nz;
+            a.moveDir[0] = mx;
+            a.moveDir[1] = my;
+            return true;
+        }
+        if (areas_.empty() || tight >= wide) break;
+    }
+    a.blockedWait = 0.05f;
     return false;
 }
 
