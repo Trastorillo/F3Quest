@@ -21,6 +21,9 @@ class GameData;
 // ¿Está activada la referencia al empezar? Tiene en cuenta la bandera "desactivada" (0x800) y la cadena de
 // padres de activación (XESP, con su opción de "al revés").
 bool initiallyEnabled(const EsmFile& esm, const Record& ref);
+// ¿Está ya muerto al empezar? Los cadáveres colocados: su ficha dice 0 de salud (o la de su plantilla), o traen guardada la
+// postura en la que cayeron (XRGD)
+bool placedDead(const EsmFile& esm, const Record& ref);
 // Pone una pieza rígida de la cabeza en los ejes del hueso de la cabeza, si su modelo no los trae
 void alignHeadPart(NifModel& m);
 

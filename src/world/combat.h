@@ -817,6 +817,7 @@ private:
     bool startRagdoll(Combatant& c, const float* velocity);
     // Vuelve a moverse uno ya congelado. false si no puede (demasiados a la vez)
     bool wakeRagdoll(Combatant& c);
+    bool placeCorpse(Combatant& c);      // cadáver colocado en los datos: donde y como lo dejaron (XRGD)
     void restoreRagdoll(Combatant& c);   // muerto de otra visita o de la partida guardada
     void keepRagdoll(const Combatant& c);
     // Momento del golpe que lo mata o que recibe ya muerto

@@ -612,7 +612,8 @@ void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
         if (a.hasWeapon) wantWeaponFx(a.weapon);
         wantImpactFx(a.impactData);
         wantBodyFx(a);
-        // Los que ya murieron en otra visita: tendidos
+        // Los que ya murieron en otra visita, o están muertos desde el principio: tendidos
+        if (const Record* placed = esm_.byFormId(a.ref); placed && placedDead(esm_, *placed)) dead_.insert(a.ref);
         if (dead_.count(a.ref)) {
             a.health = 0;
             a.state = Combatant::kDead;
@@ -634,6 +635,7 @@ void CombatWorld::registerScene(CellScene* scene_, CollisionWorld* cw_) {
                 a.anim.flipHeight = a.modelHeight;
             }
             restoreRagdoll(a);
+            if (!a.ragdoll) placeCorpse(a);
             if (cw_) cw_->setActorSolid(a.placement, false);
         }
     }

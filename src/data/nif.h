@@ -292,6 +292,10 @@ std::vector<int> nifBodyNodes(const uint8_t* data, size_t size, const NifModel& 
 // Deja las formas y los nodos del modelo en esa postura. false (y no toca nada) si no es de este modelo.
 bool applyPlacedPose(NifModel& model, const std::vector<int>& bodyNodes, const std::vector<PlacedBone>& pose);
 
+// Lo mismo para el esqueleto de un personaje que la trae ya muerto: world, cada nodo respecto a la referencia. biped es el giro
+// de lo que cuelga el primer cuerpo (XRGB). false (y no toca nada) si no es de este esqueleto.
+bool placedSkeleton(const NifModel& skeleton, const std::vector<PlacedBone>& pose, const float biped[3], std::vector<NifXform>& world);
+
 // Masa de los cuerpos de un objeto que se mueve con la física. 0: está fijo, lo mueve una animación o no trae cuerpo
 float nifLooseMass(const uint8_t* data, size_t size);
 

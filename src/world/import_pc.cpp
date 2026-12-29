@@ -394,7 +394,7 @@ bool GameWorld::importPc(const std::vector<uint8_t>& bytes, std::string* error) 
         if (r.teammate == 1 && r.life != 1 && r.life != 2) x_.teammates.insert(x.id);
     }
     hooks_.actors->importPc(me, f.level, f.stats, read);
-    // El permiso para la servoarmadura va con su ventaja: los mismos guiones dan las dos cosas
+    // El permiso para la servoarmadura va con su ventaja: al darla corre la etapa que lo concede
     if (const Record* training = esm_.byEditorId("PowerArmorTraining"))
         for (const auto& [perk, rank] : me.perks) x_.powerArmor |= perk == training->formId;
     hooks_.actors->playerBody(female_, toddler_, child_);

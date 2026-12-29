@@ -66,6 +66,35 @@ bool initiallyEnabled(const EsmFile& esm, const Record& ref) {
     return !invert;
 }
 
+bool placedDead(const EsmFile& esm, const Record& ref) {
+    if (ref.type != fourcc("ACHR") && ref.type != fourcc("ACRE")) return false;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    uint32_t base = 0;
+    if (!esm.subRecords(ref, subs, scratch)) return false;
+    for (const SubRecord& s : subs) {
+        if (s.type == fourcc("XRGD") && s.size >= 28) return true;
+        if (s.type == fourcc("NAME") && s.size >= 4) base = rd32(s.data);
+    }
+    LeveledScope scope(ref.formId);
+    for (int depth = 0; depth < 8 && base; ++depth) {
+        const Record* b = esm.byFormId(base);
+        if (!b || !esm.subRecords(*b, subs, scratch)) return false;
+        uint16_t use = 0;
+        uint32_t tpl = 0;
+        int health = -1;
+        for (const SubRecord& s : subs) {
+            if (s.type == fourcc("ACBS") && s.size >= 24) use = rd16(s.data + 22);
+            else if (s.type == fourcc("TPLT") && s.size >= 4) tpl = rd32(s.data);
+            else if (s.type == fourcc("DATA") && b->type == fourcc("CREA") && s.size >= 6) health = rd16(s.data + 4);
+            else if (s.type == fourcc("DATA") && b->type == fourcc("NPC_") && s.size >= 4) health = int(rd32(s.data));
+        }
+        if (!tpl || !(use & 0x2)) return health == 0;
+        base = pickLeveled(esm, tpl, b->type);
+    }
+    return false;
+}
+
 void rigWorld(const ActorRig& rig, float t, std::vector<NifXform>& world) {
     std::map<std::string, KfKey> pose;
     if (rig.anim && rig.anim->duration > 0) {

@@ -595,6 +595,7 @@ private:
         bool enableOpposite = false;
         bool actor = false;
         bool creature = false;
+        bool bornDead = false;    // cadáver colocado en los datos (placedDead)
         bool essential = false;   // ACBS 0x2
         bool child = false;       // su raza es de niño (IsChild)
         uint32_t race = 0, npcClass = 0;

@@ -329,6 +329,46 @@ static void placedTurn(const float a[3], float r[9]) {
     std::memcpy(r, m, sizeof(m));
 }
 
+bool placedSkeleton(const NifModel& sk, const std::vector<PlacedBone>& pose, const float biped[3], std::vector<NifXform>& world) {
+    if (!sk.ragdoll || sk.ragdoll->bodies.empty()) return false;
+    std::vector<int> boneAt(sk.nodes.size(), -1);
+    for (const NifRigidBody& b : sk.ragdoll->bodies) boneAt[size_t(b.node)] = 0;
+    int n = 0;
+    for (int& b : boneAt)
+        if (b == 0) b = n++;
+    if (size_t(n) > pose.size()) return false;
+    std::vector<NifXform> out(sk.nodes.size());
+    int joined = 0, fits = 0;
+    for (size_t i = 0; i < sk.nodes.size(); ++i) {
+        const NifNode& node = sk.nodes[i];
+        const NifXform up = node.parent < 0 ? NifXform() : out[size_t(node.parent)];
+        if (boneAt[i] < 0) {
+            out[i] = up * node.local;
+            continue;
+        }
+        const PlacedBone& p = pose[size_t(boneAt[i])];
+        NifXform x;
+        for (int k = 0; k < 3; ++k) {
+            if (!std::isfinite(p.t[k]) || !std::isfinite(p.rot[k]) || std::fabs(p.t[k]) > 1000) return false;
+            x.t[k] = p.t[k];
+        }
+        placedTurn(p.rot, x.r);
+        x.s = node.local.s;
+        if (boneAt[i] == 0) {  // el primero cuelga de la referencia misma, con el giro del bípedo
+            NifXform turn;
+            placedTurn(biped, turn.r);
+            out[i] = turn * x;
+            continue;
+        }
+        const float d[3] = {x.t[0] - node.local.t[0], x.t[1] - node.local.t[1], x.t[2] - node.local.t[2]};
+        ++joined, fits += d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 36;
+        out[i] = up * x;
+    }
+    if (fits * 2 < joined) return false;
+    world = std::move(out);
+    return true;
+}
+
 bool applyPlacedPose(NifModel& model, const std::vector<int>& bodyNodes, const std::vector<PlacedBone>& pose) {
     if (bodyNodes.empty() || pose.empty()) return false;
     constexpr float kFar = 1000;  // más lejos es un dato estropeado (hay uno con la pieza a un millón de unidades)

@@ -200,6 +200,7 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
     computeEnabled(s);
     reading_.pop_back();
     fillBase(s);
+    if (s.actor && placedDead(esm_, *r)) s.bornDead = true, hooks_.combat->markDead(id);
     s.inaccessible = (r->flags & 0x100) != 0 && s.baseType == fourcc("DOOR");
     s.pristine = refHash(s);
     if (s.enableParent) enableChildren_.emplace(s.enableParent, id);

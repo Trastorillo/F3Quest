@@ -1015,6 +1015,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         }
     }
     if (!ok) return false;
+    for (const auto& [id, s] : refs_)  // leídas antes que la lista de muertos de la partida
+        if (s.bornDead) hooks_.combat->markDead(id);
     hooks_.actors->setOrigamiFound(int(origamiFound_.size()));
     if (kitsGiven_ < 0) kitsGiven_ = int(origamiFound_.size()) / 3;  // antes de Trastorillo los daba la propia figura
     // Un DLC que no estaba cuando se guardó: sus misiones de inicio empiezan ahora
