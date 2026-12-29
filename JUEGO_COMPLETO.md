@@ -108,6 +108,9 @@ entre sistemas. Las puertas con destino pasan por `GameWorld::useTeleportDoor`.
 - En una pelea, el 80 % del tiempo se iba en mirar si cada enemigo ve a su blanco. Ahora `lineOfSight` para en lo primero
   que tapa, y cada uno mira unas diez veces por segundo (`seesTarget`): mismos tiros y aciertos, y 16 asaltantes pasan de
   0,48 a 0,16 ms por fotograma en el PC. Que los lejanos pensaran menos veces casi no ahorraba y les cambiaba el paso: no.
+- Peleando no atraviesan el escenario: `CombatWorld::moveActor` cuenta con el ancho y el alto del cuerpo, resbala por lo que
+  toca y no cae por las rendijas del suelo. Si se atascan lo rodean y, si ni así, pasan a través de muebles, nunca de
+  paredes ni puertas (`runTo`). Prueba: `f3info ia <Data> <celda o mundo> <x> <y> --atraviesa N --enemigo "" --quieto`.
 - Al personaje que no se va a pintar se le calcula la postura uno de cada 8 fotogramas (2 si pelea). El margen es mayor que el
   de pintar, así que el que asoma ya la trae hecha. El registro dice cuántos se han posado.
 

@@ -35,6 +35,9 @@
 //     --dispara EDID con qué dispara el jugador, un tiro cada medio segundo al más cercano que vea (Weap10mmPistol)
 //     --esconde T    a los T segundos el jugador se mete donde ninguno lo vea
 //     --solos        no se les manda pelear: que lo vean y ataquen ellos
+//     --atraviesa N  en vez de una pelea, N seguidas de --segundos, todos (los de --enemigo; "" para todos) desde su sitio contra el
+//                    jugador, cada vez donde estaba otro: cuántos fotogramas pasan metidos en lo sólido, cuántas veces lo cruzan,
+//                    con qué, si iban pasando a propósito (Combatant::pushOn), si se hunden en el suelo y cuántos llegan
 //     --guarda T     a los T segundos se guarda y se carga la partida, y la pelea sigue
 // Sin --enemigo dice, por anillo de celdas (0: la del jugador), cuántos personajes hay y cuántos han actuado, y lo que
 // cuestan los paquetes, el combate y los efectos (partículas, girando la vista) por fotograma.
@@ -179,7 +182,7 @@ int iaCommand(int argc, char** argv) {
     int seeds = 0;
     uint32_t seed = 0;
     std::string gift;
-    int battle = -1;
+    int battle = -1, through = 0;
     std::vector<std::pair<std::string, int>> only, extra, mine;
     int volley = 0;
     float eyes = 112;
@@ -209,6 +212,7 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--semilla" && i + 1 < argc) seed = uint32_t(std::atoi(argv[++i])) * 2654435769u;
         else if (a == "--semillas" && i + 1 < argc) seeds = std::atoi(argv[++i]);
         else if (a == "--pelea" && i + 1 < argc) battle = std::atoi(argv[++i]);
+        else if (a == "--atraviesa" && i + 1 < argc) battle = 0, through = std::atoi(argv[++i]);
         else if (a == "--solo" && i + 1 < argc) only.push_back(pack(argv[++i]));
         else if (a == "--mas" && i + 1 < argc) extra.push_back(pack(argv[++i]));
         else if (a == "--disparos" && i + 1 < argc) volley = std::atoi(argv[++i]);
@@ -948,6 +952,137 @@ int iaCommand(int argc, char** argv) {
             combat.stopCombat(who);
         }
 
+        return 0;
+    }
+
+    if (through > 0) {
+        for (int i = 0; i < 72; ++i) step();
+        struct One {
+            uint32_t ref = 0;
+            float pos[3], yaw = 0;
+            bool inside = false, known = false, pushed = false, arrived = false;
+            float last[3], still = 0, chase = 0;
+        };
+        std::vector<One> who;
+        for (const Combatant& c : combat.combatants()) {
+            if (c.off || c.immobile || c.state == Combatant::kDead || lower(c.edid).find(enemy) == std::string::npos) continue;
+            One o;
+            o.ref = c.ref, o.yaw = c.yaw;
+            std::memcpy(o.pos, c.pos, sizeof o.pos);
+            who.push_back(o);
+        }
+        if (who.size() < 2) { std::printf("faltan personajes: %zu\n", who.size()); return 1; }
+        struct Sum { int frames = 0, in = 0, inPush = 0, enter = 0, enterPush = 0, cross = 0, crossPush = 0, sunk = 0, sunkIn = 0, air = 0, drop = 0; } sum;
+        std::map<std::string, std::array<int, 2>> what;
+        std::map<std::string, int> whoIn;
+        const auto nameOf = [&](const ExteriorCell& c, int placement) {
+            const Placement& p = c.scene.placements[size_t(placement)];
+            const Record* r = p.baseId ? esm.byFormId(p.baseId) : nullptr;
+            return r ? std::string(reinterpret_cast<const char*>(&r->type), 4) + " " + esm.editorId(*r) : std::string("terreno");
+        };
+        int runs = 0, arrived = 0, tries = 0;
+        double when = 0, stuck = 0, chasing = 0;
+        combat.log = [&](const std::string& s) { if (verbose) std::printf("> %6.2f %s\n", view.t, s.c_str()); };
+        fight.clear();
+        for (int k = 0; k < through; ++k) {
+            const One& spot = who[size_t(k) * who.size() / size_t(through)];
+            std::memcpy(feet, spot.pos, sizeof feet);
+            for (One& o : who) combat.stopCombat(o.ref);
+            for (int i = 0; i < 4; ++i) step();
+            for (One& o : who) {
+                combat.placeActor(o.ref, o.pos, o.yaw);
+                o.inside = o.known = o.pushed = o.arrived = false, o.still = o.chase = 0;
+            }
+            ++runs;
+            for (int i = 0; i < int(seconds * 72); ++i) {
+                character.restoreAV(kHookPlayerRef, av::Health, 1e9);
+                // El jugador no se esconde: si lo pierden, se les vuelve a mandar
+                if (i % 36 == 0)
+                    for (const One& o : who)
+                        if (o.ref != spot.ref && !combat.isInCombat(o.ref) && !combat.isDead(o.ref)) combat.startCombat(o.ref, kHookPlayerRef);
+                step();
+                for (One& o : who) {
+                    const Combatant* c = combat.combatant(o.ref);
+                    if (o.ref == spot.ref || !c || c->off || c->ragdoll || c->state == Combatant::kDead || c->state == Combatant::kDown || !combat.isInCombat(o.ref)) { o.known = false; continue; }
+                    if (o.chase == 0) ++tries;
+                    o.chase += dt;
+                    if (!o.arrived && (c->state == Combatant::kMelee || c->state == Combatant::kShoot)) o.arrived = true, ++arrived, when += o.chase;
+                    if (!o.arrived) chasing += dt;
+                    const float moved = o.known ? std::hypot(c->pos[0] - o.last[0], c->pos[1] - o.last[1]) : 0;
+                    if (!o.arrived && o.known && moved < 0.2f && c->state == Combatant::kChase && c->weaponOut == (c->hasWeapon && !c->weapon.embedded())) stuck += dt;
+                    // El centro del cuerpo: medio radio, por encima de lo que se sube de un paso y sin contar la cabeza
+                    const float core = std::min(c->radius * 0.5f, 20.0f), lo = std::min(CollisionWorld::kStepHeight + 4, c->height * 0.5f);
+                    const float hi = std::max(lo + 4, c->height * 0.85f);
+                    float gap = core, at[2];
+                    std::string with;
+                    for (const auto& [key, cell] : view.cells) {
+                        int pl = -1;
+                        float q[2];
+                        if (const float g = cell->collision.bodyGap(c->pos[0], c->pos[1], c->pos[2] + lo, c->pos[2] + hi, core, q, pl); pl >= 0 && g < gap)
+                            gap = g, std::memcpy(at, q, sizeof q), with = nameOf(*cell, pl);
+                    }
+                    const bool in = !with.empty();
+                    ++sum.frames, sum.in += in;
+                    if (in && verbose) ++whoIn[std::to_string(k) + " " + c->edid + " en " + with + (o.known ? "" : " DESDE EL PRINCIPIO")];
+                    if (in && !o.inside && o.known) {
+                        o.pushed = c->pushOn > 0;
+                        ++(o.pushed ? sum.enterPush : sum.enter);
+                        ++what[with][o.pushed];
+                        if (verbose) std::printf("  %6.2f %s %08X se mete en %s%s, en %.0f %.0f %.0f\n", view.t, c->edid.c_str(), o.ref, with.c_str(), o.pushed ? " a propósito" : "", c->pos[0], c->pos[1], c->pos[2]);
+                    }
+                    if (in && o.pushed) ++sum.inPush;
+                    if (!in) o.pushed = false;
+                    // ¿Ha pasado su eje al otro lado de algo?
+                    if (o.known && moved > 0.01f) {
+                        const float d[3] = {(c->pos[0] - o.last[0]) / moved, (c->pos[1] - o.last[1]) / moved, 0};
+                        bool cross = false;
+                        for (float h : {lo, (lo + hi) / 2, hi}) {
+                            const float from[3] = {o.last[0], o.last[1], c->pos[2] + h};
+                            CollisionWorld::RayHit hit;
+                            for (const auto& [key, cell] : view.cells) 
+                                if (!cross && cell->collision.raycast(from, d, moved, hit)) {
+                                    cross = true;
+                                    if (verbose) std::printf("  CRUZA %s (alto %.0f) %s%s%s\n", c->edid.c_str(), c->height, nameOf(*cell, hit.placement).c_str(), hit.behind ? " por detrás" : "", c->pushOn > 0 ? " a propósito" : "");
+                                }
+                        }
+                        if (cross) ++(c->pushOn > 0 ? sum.crossPush : sum.cross);
+                    }
+                    // El suelo: hundido en el terreno o en una pieza, sin nada debajo, o cayendo de golpe
+                    float land = 0, g = 0;
+                    if (!indoors && view.terrain(c->pos[0], c->pos[1], land) && land > c->pos[2] + 8 && !c->held) ++sum.sunk;
+                    if (view.ground(c->pos[0], c->pos[1], c->pos[2] + hi, c->pos[2] + lo, g)) ++sum.sunkIn;
+                    bool stands = c->held || view.ground(c->pos[0], c->pos[1], c->pos[2] + 6, c->pos[2] - 6, g);
+                    for (int m = 0; m < 8 && !stands; ++m)  // sobre una rendija lo sostiene lo que hay al lado
+                        stands = view.ground(c->pos[0] + std::sin(float(m) * 0.7854f) * 18, c->pos[1] + std::cos(float(m) * 0.7854f) * 18, c->pos[2] + 16, c->pos[2] - 16, g);
+                    if (!stands) {
+                        if (++sum.air % 200 == 1 && verbose) std::printf("  %6.2f %s %08X sin suelo en %.0f %.0f %.0f\n", view.t, c->edid.c_str(), o.ref, c->pos[0], c->pos[1], c->pos[2]);
+                    }
+                    if (o.known && o.last[2] - c->pos[2] > 40) {
+                        ++sum.drop;
+                        if (verbose) std::printf("  %6.2f %s %08X cae %.0f de golpe en %.0f %.0f %.0f\n", view.t, c->edid.c_str(), o.ref, o.last[2] - c->pos[2], c->pos[0], c->pos[1], c->pos[2]);
+                    }
+                    if (verbose && i == int(seconds * 72) - 1)
+                        std::printf("  FIN %d %08X %s %s a %.0f, en %.0f %.0f %.0f, estado %d, radio %.0f alto %.0f, clip %d\n", k, o.ref, c->edid.c_str(), o.arrived ? "llegó" : "NO", std::hypot(c->pos[0] - feet[0], c->pos[1] - feet[1]),
+                                    c->pos[0], c->pos[1], c->pos[2], int(c->state), c->radius, c->height, c->anim.clip);
+                    o.inside = in, o.known = true;
+                    std::memcpy(o.last, c->pos, sizeof o.last);
+                }
+            }
+        }
+        const double n = std::max(1, sum.frames);
+        double cost = 0;
+        for (double x : fight) cost += x;
+        std::printf("%s %d,%d: %zu personajes, %d peleas de %.0f s, %d fotogramas\n", argv[3], cx, cy, who.size(), runs, seconds, sum.frames);
+        std::printf("  metidos en algo %.2f%% (%d; a propósito %d); entran %d veces y %d a propósito; el eje cruza algo %d veces y %d a propósito\n",
+                    100 * sum.in / n, sum.in, sum.inPush, sum.enter, sum.enterPush, sum.cross, sum.crossPush);
+        std::printf("  suelo: bajo el terreno %d, atravesados por una superficie %d, sin suelo a los pies %d, caídas de golpe %d\n", sum.sunk, sum.sunkIn, sum.air, sum.drop);
+        std::printf("  llegan %d de %d, a los %.1f s de media; parados sin llegar %.1f s de %.1f; combate %.3f ms de media, %.3f p95\n", arrived, tries,
+                    when / std::max(1, arrived), stuck, chasing, cost / double(std::max<size_t>(1, fight.size())), percentile(fight, 0.95));
+        for (const auto& [name, v] : whoIn) if (v > 72) std::printf("  DENTRO %5d fotogramas: pelea %s\n", v, name.c_str());
+        std::vector<std::pair<int, std::string>> top;
+        for (const auto& [name, v] : what) top.push_back({v[0] + v[1], name});
+        std::sort(top.rbegin(), top.rend());
+        for (size_t i = 0; i < top.size() && i < 8; ++i) std::printf("    %-44s %3d y %3d a propósito\n", top[i].second.c_str(), what[top[i].second][0], what[top[i].second][1]);
         return 0;
     }
 

@@ -57,6 +57,10 @@ struct CollisionTri {
     bool land = false;  // del terreno: un campo de alturas, solo tiene cara de arriba
 };
 
+// Hueco en horizontal entre el eje de un cuerpo que está en (x, y) y lo que tenga el triángulo entre las alturas zLo y zHi: 0
+// si lo atraviesa. Si es menor que best, lo cambia, con el punto más cercano (en planta) en near, y devuelve true
+bool bodyGapTo(const CollisionTri& t, float x, float y, float zLo, float zHi, float& best, float near[2]);
+
 // Altura a la que se pinta un personaje que la partida tiene en pos: la del suelo de verdad, entre `up` por encima y
 // `down` por debajo (la malla de navegación no lo sigue del todo). En un mueble, la del mueble: lo que hay debajo es la
 // colisión del propio asiento, y pegado a ella se le veía sentado en el aire o encima de la silla. Para todas las vistas
@@ -151,10 +155,18 @@ public:
     bool raycast(const float o[3], const float dir[3], float maxDist, RayHit& hit, bool rocks = false) const;
     // Rayo contra los cilindros de los personajes (sin contar ignorePlacement): el más cercano
     bool raycastActors(const float o[3], const float dir[3], float maxDist, RayHit& hit, int ignorePlacement = -1) const;
-    // Añade los triángulos que tocan una caja (la caída con física, world/ragdoll.*)
-    void trianglesIn(const float lo[3], const float hi[3], std::vector<CollisionTri>& out) const;
+    // Añade los triángulos que tocan una caja (la caída con física, world/ragdoll.*; los pasos de los personajes)
+    enum Which : uint8_t {
+        kEverything,  // también los de las puertas abiertas
+        kClosed,      // sin las puertas abiertas
+        kBuilding     // y sin muebles ni trastos: paredes, puertas, rocas
+    };
+    void trianglesIn(const float lo[3], const float hi[3], std::vector<CollisionTri>& out, Which which = kEverything) const;
     // ¿Se ve b desde a? (sin geometría en medio)
     bool lineOfSight(const float a[3], const float b[3]) const;
+    // bodyGapTo con todo lo de la celda: el hueco, como mucho reach. Las puertas abiertas no cuentan. placement: de qué
+    // colocación es lo más cercano (-1: no hay nada a menos de reach)
+    float bodyGap(float x, float y, float zLo, float zHi, float reach, float near[2], int& placement) const;
     // Un personaje se mueve (sin volver a medir su modelo) o deja de estorbar (muerto). Lo recuerda aunque se
     // vuelva a llamar a setActors.
     void updateActor(int placement, const float pos[3]);
@@ -185,6 +197,7 @@ private:
     enum : uint8_t { kSolid = 0, kOff = 1, kOpened = 2 };
     std::vector<uint8_t> off_;  // por colocación: si choca (kSolid), no está (kOff) o es una puerta abierta (kOpened)
     bool rocks_ = false;  // hay alguna
+    std::vector<uint8_t> building_;  // por colocación: del edificio o del terreno, no un mueble (por la carpeta de su modelo)
     std::vector<uint8_t> rock_;  // por colocación: es una roca (por el nombre de su modelo)
     std::vector<uint32_t> first_;  // por colocación: su primer triángulo en tris_ (van seguidos)
     std::unordered_map<uint64_t, NifXform> posed_;  // (colocación, forma) -> desplazamiento que ya llevan sus triángulos

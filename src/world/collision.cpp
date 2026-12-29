@@ -65,6 +65,7 @@ void CollisionWorld::build(const CellScene& scene) {
     off_.assign(scene.placements.size(), 0);
     first_.assign(scene.placements.size() + 1, 0);
     rock_.assign(scene.placements.size(), 0);
+    building_.assign(scene.placements.size(), 0);
     rocks_ = false;
     posed_.clear();
     for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
@@ -74,6 +75,9 @@ void CollisionWorld::build(const CellScene& scene) {
         if (!p.actor && p.model >= 0 && size_t(p.model) < scene.modelKeys.size())
             for (const char* w : {"rock", "boulder", "cliff"}) rock_[pi] |= scene.modelKeys[size_t(p.model)].find(w) != std::string::npos;
         rocks_ = rocks_ || rock_[pi];
+        building_[pi] = rock_[pi];
+        if (!p.actor && p.model >= 0 && size_t(p.model) < scene.modelKeys.size())
+            for (const char* w : {"architecture", "dungeons", "door", "gate"}) building_[pi] |= scene.modelKeys[size_t(p.model)].find(w) != std::string::npos;
         if (p.actor) continue;  // los personajes no hacen de suelo ni de pared (de momento)
         const NifModel& model = scene.models[size_t(p.model)];
         for (size_t si = 0; si < model.shapes.size(); ++si) {
@@ -744,9 +748,10 @@ bool CollisionWorld::raycast(const float o[3], const float dir[3], float maxDist
     return true;
 }
 
-void CollisionWorld::trianglesIn(const float lo[3], const float hi[3], std::vector<CollisionTri>& out) const {
+void CollisionWorld::trianglesIn(const float lo[3], const float hi[3], std::vector<CollisionTri>& out, Which which) const {
     if (tris_.empty()) return;
     forNear(lo[0], lo[1], hi[0], hi[1], [&](const Tri& t) {
+        if (which == kBuilding && !building_[size_t(t.placement)]) return;
         for (int i = 0; i < 3; ++i)
             if (std::max({t.a[i], t.b[i], t.c[i]}) < lo[i] || std::min({t.a[i], t.b[i], t.c[i]}) > hi[i]) return;
         CollisionTri o;
@@ -754,7 +759,59 @@ void CollisionWorld::trianglesIn(const float lo[3], const float hi[3], std::vect
         std::memcpy(o.b, t.b, sizeof(o.b));
         std::memcpy(o.c, t.c, sizeof(o.c));
         out.push_back(o);
-    }, true);
+    }, which == kEverything);
+}
+
+bool bodyGapTo(const CollisionTri& t, float x, float y, float zLo, float zHi, float& best, float near[2]) {
+    if (std::max({t.a[2], t.b[2], t.c[2]}) < zLo || std::min({t.a[2], t.b[2], t.c[2]}) > zHi) return false;
+    // Lo que queda del triángulo entre las dos alturas (hasta cinco esquinas), respecto al eje
+    float poly[2][8][3];
+    int n = 3, cur = 0;
+    for (int k = 0; k < 3; ++k) {
+        const float* v = k == 0 ? t.a : k == 1 ? t.b : t.c;
+        poly[0][k][0] = v[0] - x, poly[0][k][1] = v[1] - y, poly[0][k][2] = v[2];
+    }
+    for (int side = 0; side < 2 && n; ++side) {
+        const float limit = side ? -zHi : zLo, sign = side ? -1.0f : 1.0f;
+        int m = 0;
+        for (int i = 0; i < n; ++i) {
+            const float *p = poly[cur][i], *q = poly[cur][(i + 1) % n];
+            const float dp = p[2] * sign - limit, dq = q[2] * sign - limit;
+            if (dp >= 0) std::memcpy(poly[1 - cur][m++], p, 12);
+            if ((dp >= 0) != (dq >= 0)) {
+                const float u = dp / (dp - dq);
+                for (int k = 0; k < 3; ++k) poly[1 - cur][m][k] = p[k] + (q[k] - p[k]) * u;
+                ++m;
+            }
+        }
+        n = m, cur = 1 - cur;
+    }
+    if (!n) return false;
+    bool left = true, right = true, closer = false;
+    float area = 0, d2best = best * best;
+    for (int i = 0; i < n; ++i) {
+        const float *p = poly[cur][i], *q = poly[cur][(i + 1) % n];
+        const float ex = q[0] - p[0], ey = q[1] - p[1], l2 = ex * ex + ey * ey;
+        const float u = l2 > 1e-9f ? std::clamp(-(p[0] * ex + p[1] * ey) / l2, 0.0f, 1.0f) : 0.0f;
+        const float cx = p[0] + ex * u, cy = p[1] + ey * u, d2 = cx * cx + cy * cy;
+        if (d2 < d2best) d2best = d2, near[0] = x + cx, near[1] = y + cy, closer = true;
+        const float side = p[0] * q[1] - p[1] * q[0];
+        left = left && side >= 0, right = right && side <= 0, area += side;
+    }
+    if ((left || right) && std::fabs(area) > 1e-3f && d2best > 0) d2best = 0, near[0] = x, near[1] = y, closer = true;
+    if (closer) best = std::sqrt(d2best);
+    return closer;
+}
+
+float CollisionWorld::bodyGap(float x, float y, float zLo, float zHi, float reach, float near[2], int& placement) const {
+    placement = -1;
+    if (tris_.empty()) return reach;
+    forNear(x - reach, y - reach, x + reach, y + reach, [&](const Tri& t) {
+        CollisionTri c;
+        std::memcpy(c.a, t.a, 12), std::memcpy(c.b, t.b, 12), std::memcpy(c.c, t.c, 12);
+        if (bodyGapTo(c, x, y, zLo, zHi, reach, near)) placement = t.placement;
+    });
+    return reach;
 }
 
 bool CollisionWorld::raycastActors(const float o[3], const float dir[3], float maxDist, RayHit& hit,
