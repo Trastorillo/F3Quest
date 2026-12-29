@@ -14,6 +14,7 @@
 
 #include "data/bsa.h"
 #include "world/halo.h"
+#include "world/settle.h"
 #include "world/spot.h"
 
 namespace f3 {
@@ -254,7 +255,10 @@ float TerrainChunk::heightAt(float wx, float wy) const {
     float tx = fx - float(c), ty = fy - float(r);
     float h00 = heights[r * kLandSide + c], h10 = heights[r * kLandSide + c + 1];
     float h01 = heights[(r + 1) * kLandSide + c], h11 = heights[(r + 1) * kLandSide + c + 1];
-    // Los triángulos son (00, 10, 11) y (00, 11, 01), como en terrainModel()
+    if (landSplitsOther(r, c)) {
+        if (tx + ty <= 1) return h00 + tx * (h10 - h00) + ty * (h01 - h00);
+        return h11 + (1 - tx) * (h01 - h11) + (1 - ty) * (h10 - h11);
+    }
     if (tx >= ty) return h00 + tx * (h10 - h00) + ty * (h11 - h10);
     return h00 + ty * (h01 - h00) + tx * (h11 - h01);
 }
@@ -399,9 +403,9 @@ NifModel terrainModel(const TerrainChunk& t) {
             }
         for (int r = 0; r + 1 < kQuadSide; ++r)
             for (int c = 0; c + 1 < kQuadSide; ++c) {
-                uint16_t v00 = uint16_t(r * kQuadSide + c), v10 = uint16_t(v00 + 1);
-                uint16_t v01 = uint16_t(v00 + kQuadSide), v11 = uint16_t(v01 + 1);
-                s.indices.insert(s.indices.end(), {v00, v10, v11, v00, v11, v01});
+                const uint16_t v00 = uint16_t(r * kQuadSide + c), v01 = uint16_t(v00 + kQuadSide);
+                const uint16_t corner[4] = {v00, uint16_t(v00 + 1), v01, uint16_t(v01 + 1)};
+                for (int k = 0; k < 6; ++k) s.indices.push_back(corner[landCorners(r, c)[k]]);
             }
         const TerrainQuadrant& Q = t.quad[q];
         if (Q.baseTexture >= 0) s.diffuse = t.textures[size_t(Q.baseTexture)];
@@ -431,6 +435,53 @@ void exteriorDaylight(CellScene& scene) {
     scene.fogFar = 160000;
     scene.hasCellLighting = true;
     syncLightingGamma(scene);
+}
+
+// Los papeles del suelo, posados (world/settle.h). Los del borde pueden estar sobre una acera de la celda de al lado
+static void settleLitter(const EsmFile& esm, const GameData& data, const Worldspace& ws, LandTextures& tex, ExteriorCell& c) {
+    std::map<std::pair<int, int>, TerrainChunk> near;
+    const auto land = [&](float x, float y, float& z) {
+        const int cx = cellCoord(x), cy = cellCoord(y);
+        const TerrainChunk* t = &c.terrain;
+        if (cx != c.x || cy != c.y) {
+            auto it = near.find({cx, cy});
+            if (it == near.end()) {
+                it = near.emplace(std::make_pair(cx, cy), TerrainChunk()).first;
+                buildTerrain(esm, ws, cx, cy, tex, it->second);
+            }
+            t = &it->second;
+        }
+        if (!t->valid) return false;
+        z = t->heightAt(x, y);
+        return true;
+    };
+    const auto around = [&](const float box[4]) {
+        // Solo lo que puede hacer de suelo ahí: fijo y a menos de media celda (las piezas de carretera más largas)
+        constexpr float kFar = kExteriorCellSize / 2;
+        std::vector<const Record*> refs;
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx) {
+                const Worldspace::CellInfo* n = dx || dy ? ws.cell(c.x + dx, c.y + dy) : nullptr;
+                if (!n) continue;
+                for (const Record* r : n->refs) {
+                    if (r->type != fourcc("REFR") || !esm.subRecords(*r, subs, scratch)) continue;
+                    const Record* base = nullptr;
+                    bool close = false;
+                    for (const SubRecord& s : subs)
+                        if (s.type == fourcc("NAME") && s.size >= 4) base = esm.byFormId(rd32(s.data));
+                        else if (s.type == fourcc("DATA") && s.size >= 24)
+                            close = rdf(s.data) > box[0] - kFar && rdf(s.data) < box[2] + kFar && rdf(s.data + 4) > box[1] - kFar && rdf(s.data + 4) < box[3] + kFar;
+                    if (close && base && base->type == fourcc("STAT")) refs.push_back(r);
+                }
+            }
+        if (refs.empty()) return std::unique_ptr<CellScene>();
+        auto sc = std::make_unique<CellScene>();
+        addReferences(esm, data, refs, *sc);
+        return sc;
+    };
+    settleDecals(c.scene, land, around);
 }
 
 bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspace& ws, LandTextures& tex, int x, int y,
@@ -467,6 +518,7 @@ bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspac
         if (!e.empty()) sc.cellEditorId += " (" + e + ")";
     }
     addReferences(esm, data, ci->refs, sc);
+    settleLitter(esm, data, ws, tex, out);
     exteriorDaylight(sc);
     sc.spawn[0] = float(x) * kExteriorCellSize + kExteriorCellSize / 2;
     sc.spawn[1] = float(y) * kExteriorCellSize + kExteriorCellSize / 2;

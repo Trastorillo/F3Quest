@@ -1355,9 +1355,9 @@ void ExteriorView::uploadTerrain(Cell& c) {
             }
         for (int r = 0; r + 1 < f3::kQuadSide; ++r)
             for (int cc = 0; cc + 1 < f3::kQuadSide; ++cc) {
-                uint16_t v00 = uint16_t(q * kQv + r * f3::kQuadSide + cc), v10 = uint16_t(v00 + 1);
-                uint16_t v01 = uint16_t(v00 + f3::kQuadSide), v11 = uint16_t(v01 + 1);
-                idx.insert(idx.end(), {v00, v10, v11, v00, v11, v01});
+                const uint16_t v00 = uint16_t(q * kQv + r * f3::kQuadSide + cc), v01 = uint16_t(v00 + f3::kQuadSide);
+                const uint16_t corner[4] = {v00, uint16_t(v00 + 1), v01, uint16_t(v01 + 1)};
+                for (int k = 0; k < 6; ++k) idx.push_back(corner[f3::landCorners(r, cc)[k]]);
             }
         // Bordes de la celda que toca este cuadrante: sur u oeste (lado 0) o norte o este (lado 16)
         std::vector<uint16_t> si;
@@ -2242,8 +2242,9 @@ void ExteriorView::trianglesIn(const float lo[3], const float hi[3], std::vector
                 for (int y = 0; y + 1 < f3::kLandSide; ++y)
                     for (int x = 0; x + 1 < f3::kLandSide; ++x) {
                         f3::CollisionTri a, b;
-                        put(a.a, x, y), put(a.b, x + 1, y), put(a.c, x + 1, y + 1);
-                        put(b.a, x, y), put(b.b, x + 1, y + 1), put(b.c, x, y + 1);
+                        const int* k = f3::landCorners(y, x);  // esquina: bit 0, la columna; bit 1, la fila
+                        put(a.a, x + (k[0] & 1), y + (k[0] >> 1)), put(a.b, x + (k[1] & 1), y + (k[1] >> 1)), put(a.c, x + (k[2] & 1), y + (k[2] >> 1));
+                        put(b.a, x + (k[3] & 1), y + (k[3] >> 1)), put(b.b, x + (k[4] & 1), y + (k[4] >> 1)), put(b.c, x + (k[5] & 1), y + (k[5] >> 1));
                         for (const f3::CollisionTri& c : {a, b})
                             if (std::max({c.a[0], c.b[0], c.c[0]}) >= lo[0] && std::min({c.a[0], c.b[0], c.c[0]}) <= hi[0] &&
                                 std::max({c.a[1], c.b[1], c.c[1]}) >= lo[1] && std::min({c.a[1], c.b[1], c.c[1]}) <= hi[1])
