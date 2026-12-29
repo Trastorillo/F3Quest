@@ -200,6 +200,10 @@ struct Combatant {
     float anchor[2] = {1e30f, 0}, blockedFor = 0;
     float detourTime = 0, detourSide = 1, blockedWait = 0;
     int detours = 0;
+    // Lo sólido que tiene cerca (movePrecise): se vuelve a buscar si sale de la zona, sube o baja, o si algo cambia
+    std::vector<CollisionTri> close;
+    float closeAt[3] = {0, 0, 0}, closeReach = -1;
+    uint64_t closeKey = 0;
     bool running = false;               // lo mueve runTo: solo entonces rodea o pasa por los muebles, no al dar un paso de lado
     bool squeeze = false;               // cerca de un punto del camino, que va pegado a las esquinas: encogido, para llegar
     float goalTime = 0, stuckTime = 0;  // segundos para llegar a goal; los que lleva sin poder moverse
@@ -265,7 +269,7 @@ public:
     // Altura del terreno en (x, y). En el exterior el terreno no está en la colisión de las celdas (es un campo de
     // alturas): sin esto, en campo abierto nadie tiene suelo y no puede dar un paso.
     std::function<bool(float x, float y, float& z)> terrain;
-    // Ajuste Solid NPCs in Combat. false: un solo rayo delante, como siempre. true: el cuerpo entero (movePrecise), que cuesta más
+    // Ajuste Solid NPCs in Combat. false: un solo rayo delante, como siempre. true: el cuerpo entero (movePrecise)
     bool preciseMoves = false;
     // Reloj de las animaciones de la escena (el de main.cpp) para las poses de reposo
     void setAnimTime(float t) { animTime_ = t; }
@@ -714,7 +718,6 @@ private:
     float bodyGap(const Combatant& a, float x, float y, float z, float reach, float near[2]) const;
     bool crossesWall(const Combatant& a, float x, float y) const;
     bool stepGround(const Combatant& a, float x, float y, float& z) const;
-    std::vector<CollisionTri> around_;  // lo sólido alrededor del que se mueve
     bool clearLine(const float a[3], const float b[3]) const;
     static float floatDepth(const Combatant& a);  // lo que quedan sus pies bajo la superficie al nadar
     bool waterAt(float x, float y, float zTop, float& z) const;

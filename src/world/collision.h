@@ -167,6 +167,8 @@ public:
     // bodyGapTo con todo lo de la celda: el hueco, como mucho reach. Las puertas abiertas no cuentan. placement: de qué
     // colocación es lo más cercano (-1: no hay nada a menos de reach)
     float bodyGap(float x, float y, float zLo, float zHi, float reach, float near[2], int& placement) const;
+    // Cambia cuando algo deja de chocar, se abre o se mueve, y no lo repite ninguna otra celda: vale para guardarse trianglesIn
+    uint32_t version() const { return version_; }
     // Un personaje se mueve (sin volver a medir su modelo) o deja de estorbar (muerto). Lo recuerda aunque se
     // vuelva a llamar a setActors.
     void updateActor(int placement, const float pos[3]);
@@ -196,6 +198,8 @@ private:
     std::vector<Actor> actors_;
     enum : uint8_t { kSolid = 0, kOff = 1, kOpened = 2 };
     std::vector<uint8_t> off_;  // por colocación: si choca (kSolid), no está (kOff) o es una puerta abierta (kOpened)
+    uint32_t version_ = 0;
+    void changed();
     bool rocks_ = false;  // hay alguna
     std::vector<uint8_t> building_;  // por colocación: del edificio o del terreno, no un mueble (por la carpeta de su modelo)
     std::vector<uint8_t> rock_;  // por colocación: es una roca (por el nombre de su modelo)

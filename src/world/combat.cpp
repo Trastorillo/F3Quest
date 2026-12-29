@@ -2132,6 +2132,10 @@ bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float
     return false;
 }
 
+// Lo sólido que guarda cada personaje: con cuánto margen, y cuánto puede subir o bajar sin volver a buscarlo. kLevel: lo que
+// sube o baja un paso llano
+constexpr float kCloseMargin = 24.0f, kCloseRise = 8.0f, kLevel = 6.0f;
+
 // Las alturas del cuerpo que chocan: por encima de lo que se sube de un paso, y sin la cabeza (un dintel o una lámpara no
 // paran a nadie). Los más altos que una persona se agachan: si no, un supermutante no pasaba por muchas puertas
 void CombatWorld::bodySpan(const Combatant& a, float& lo, float& hi) {
@@ -2142,7 +2146,7 @@ void CombatWorld::bodySpan(const Combatant& a, float& lo, float& hi) {
 float CombatWorld::bodyGap(const Combatant& a, float x, float y, float z, float reach, float near[2]) const {
     float lo, hi;
     bodySpan(a, lo, hi);
-    for (const CollisionTri& t : around_) bodyGapTo(t, x, y, z + lo, z + hi, reach, near);
+    for (const CollisionTri& t : a.close) bodyGapTo(t, x, y, z + lo, z + hi, reach, near);
     return reach;
 }
 
@@ -2150,7 +2154,10 @@ bool CombatWorld::crossesWall(const Combatant& a, float x, float y) const {
     const float d[2] = {x - a.pos[0], y - a.pos[1]};
     float span[2];
     bodySpan(a, span[0], span[1]);
-    for (const CollisionTri& t : around_) {
+    const float x0 = std::min(x, a.pos[0]), x1 = std::max(x, a.pos[0]), y0 = std::min(y, a.pos[1]), y1 = std::max(y, a.pos[1]);
+    for (const CollisionTri& t : a.close) {
+        if (std::max({t.a[0], t.b[0], t.c[0]}) < x0 || std::min({t.a[0], t.b[0], t.c[0]}) > x1 || std::max({t.a[1], t.b[1], t.c[1]}) < y0 ||
+            std::min({t.a[1], t.b[1], t.c[1]}) > y1) continue;
         const float e1[3] = {t.b[0] - t.a[0], t.b[1] - t.a[1], t.b[2] - t.a[2]}, e2[3] = {t.c[0] - t.a[0], t.c[1] - t.a[1], t.c[2] - t.a[2]};
         // Por detrás es que sale de dentro de algo
         const float facing = d[0] * (e1[1] * e2[2] - e1[2] * e2[1]) + d[1] * (e1[2] * e2[0] - e1[0] * e2[2]);
@@ -2211,12 +2218,30 @@ bool CombatWorld::movePrecise(Combatant& a, float dx, float dy, float speed, flo
     // Lo que abulta: con holgura si cabe y, si no, encogido, que el camino pasa por sitios justos
     const float full = std::clamp(a.radius * 0.9f, 6.0f, 36.0f), tight = std::min(full, 12.0f), wide = a.squeeze ? std::min(full, 20.0f) : full;
     float near[2];
-    // Lo sólido que hay cerca, una sola vez para todo lo que se pruebe
-    around_.clear();
-    const float reach = wide + step * 2, lo[3] = {a.pos[0] - reach, a.pos[1] - reach, a.pos[2] - 4};
-    const float hi[3] = {a.pos[0] + reach, a.pos[1] + reach, a.pos[2] + a.height + CollisionWorld::kStepHeight};
-    for (const Area& r : areas_) if (r.cw) r.cw->trianglesIn(lo, hi, around_, a.running && a.pushOn > 0 ? CollisionWorld::kBuilding : CollisionWorld::kClosed);
-    const float now = areas_.empty() ? wide : bodyGap(a, a.pos[0], a.pos[1], a.pos[2], wide, near);
+    // Lo sólido que hay cerca. Buscarlo es lo más caro: se coge con margen y sirve mientras no salga de ahí
+    const CollisionWorld::Which which = a.running && a.pushOn > 0 ? CollisionWorld::kBuilding : CollisionWorld::kClosed;
+    uint64_t key = uint64_t(which) + 1;
+    for (const Area& r : areas_) if (r.cw) key = key * 1099511628211ull + r.cw->version();
+    const float need = wide + step * 2, gone = std::max(std::fabs(a.pos[0] - a.closeAt[0]), std::fabs(a.pos[1] - a.closeAt[1]));
+    if (a.closeKey != key || gone + need > a.closeReach || std::fabs(a.pos[2] - a.closeAt[2]) > kCloseRise) {
+        a.close.clear();
+        a.closeKey = key, a.closeReach = need + kCloseMargin;
+        std::memcpy(a.closeAt, a.pos, sizeof(a.closeAt));
+        const float lo[3] = {a.pos[0] - a.closeReach, a.pos[1] - a.closeReach, a.pos[2] - 4 - kCloseRise};
+        const float hi[3] = {a.pos[0] + a.closeReach, a.pos[1] + a.closeReach, a.pos[2] + a.height + CollisionWorld::kStepHeight + kCloseRise};
+        for (const Area& r : areas_) if (r.cw) r.cw->trianglesIn(lo, hi, a.close, which);
+    }
+    // Con sitio de sobra para el paso, aunque suba o baje un poco, no hay nada que mirar al probarlo
+    bool open = false;
+    float now = wide;
+    if (!areas_.empty()) {
+        float zLo, zHi, room = wide + step + 0.01f;
+        bodySpan(a, zLo, zHi);
+        open = true;
+        for (const CollisionTri& t : a.close)
+            if (bodyGapTo(t, a.pos[0], a.pos[1], a.pos[2] + zLo - kLevel, a.pos[2] + zHi + kLevel, room, near)) { open = false; break; }
+        if (!open) now = bodyGap(a, a.pos[0], a.pos[1], a.pos[2], wide, near);
+    }
     // No meterse en otros (ni en el jugador)
     const auto crowded = [&](float nx, float ny, float mx, float my) {
         for (const Combatant& o : actors_) {
@@ -2245,21 +2270,26 @@ bool CombatWorld::movePrecise(Combatant& a, float dx, float dy, float speed, flo
                 // Al bajar de un salto, el canto que deja atrás no cuenta: se mira a la altura de la que viene
                 const bool drop = g < a.pos[2] - CollisionWorld::kStepHeight;
                 const float at = drop ? a.pos[2] : g;
-                // Resbala por lo que toca. Si ya estaba más pegado que eso, basta con no arrimarse más
-                const float keep = std::min(body, now);
-                float gap = bodyGap(a, nx, ny, at, keep, near);
-                for (int turn = 0; turn < 4 && gap < keep - 0.01f && gap > 1e-3f; ++turn) {
-                    const float out = (keep - gap) / gap;
-                    nx += (nx - near[0]) * out, ny += (ny - near[1]) * out;
-                    gap = bodyGap(a, nx, ny, at, keep, near);
+                if (!open || std::fabs(at - a.pos[2]) > kLevel) {
+                    // Resbala por lo que toca. Si ya estaba más pegado que eso, basta con no arrimarse más
+                    const float keep = std::min(body, now);
+                    const float straight[2] = {nx, ny};
+                    float gap = bodyGap(a, nx, ny, at, keep, near);
+                    for (int turn = 0; turn < 4 && gap < keep - 0.01f && gap > 1e-3f; ++turn) {
+                        const float out = (keep - gap) / gap;
+                        nx += (nx - near[0]) * out, ny += (ny - near[1]) * out;
+                        gap = bodyGap(a, nx, ny, at, keep, near);
+                    }
+                    if (gap < keep - 0.5f) continue;
+                    float ex = nx - a.pos[0], ey = ny - a.pos[1];
+                    const float went = std::sqrt(ex * ex + ey * ey);
+                    if (ex * mx + ey * my < step * 0.25f || went > step * 1.5f || crossesWall(a, nx, ny)) continue;
+                    if (went > 1e-4f) mx = ex / went, my = ey / went;
+                    if (nx != straight[0] || ny != straight[1]) {  // ha resbalado: otro suelo
+                        any = stepGround(a, nx, ny, g);
+                        if (!waterStep(a, nx, ny, dt, g, any) || !any) continue;
+                    }
                 }
-                if (gap < keep - 0.5f) continue;
-                float ex = nx - a.pos[0], ey = ny - a.pos[1];
-                const float went = std::sqrt(ex * ex + ey * ey);
-                if (ex * mx + ey * my < step * 0.25f || went > step * 1.5f || crossesWall(a, nx, ny)) continue;
-                if (went > 1e-4f) mx = ex / went, my = ey / went;
-                any = stepGround(a, nx, ny, g);
-                if (!waterStep(a, nx, ny, dt, g, any) || !any) continue;
                 nz = g;
             }
             if (crowded(nx, ny, mx, my)) continue;

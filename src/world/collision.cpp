@@ -1,6 +1,7 @@
 #include "collision.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -62,6 +63,7 @@ void CollisionWorld::build(const CellScene& scene) {
     std::memcpy(waterArea_, scene.waterArea, sizeof(waterArea_));
     waterType_ = scene.waterType;
     nonSolid_.clear();
+    changed();
     off_.assign(scene.placements.size(), 0);
     first_.assign(scene.placements.size() + 1, 0);
     rock_.assign(scene.placements.size(), 0);
@@ -183,6 +185,7 @@ void CollisionWorld::poseShapes(const CellScene& scene, int placement, const std
         any = true;
     }
     if (!any) return;
+    changed();
     for (uint32_t i = first_[size_t(placement)]; i < first_[size_t(placement) + 1]; ++i) {
         Tri& t = tris_[i];
         if (t.shape >= moves.size() || !moves[t.shape]) continue;
@@ -234,12 +237,21 @@ void CollisionWorld::setActors(const CellScene& scene) {
     }
 }
 
+void CollisionWorld::changed() {
+    static std::atomic<uint32_t> next{0};  // las celdas se montan en varios hilos
+    version_ = ++next;
+}
+
 void CollisionWorld::setEnabled(int placement, bool on) {
-    if (placement >= 0 && size_t(placement) < off_.size()) off_[size_t(placement)] = on ? kSolid : kOff;
+    if (placement < 0 || size_t(placement) >= off_.size()) return;
+    uint8_t& o = off_[size_t(placement)];
+    const uint8_t to = on ? kSolid : kOff;
+    if (o != to) o = to, changed();
 }
 
 void CollisionWorld::setOpened(int placement) {
-    if (placement >= 0 && size_t(placement) < off_.size()) off_[size_t(placement)] = kOpened;
+    if (placement < 0 || size_t(placement) >= off_.size() || off_[size_t(placement)] == kOpened) return;
+    off_[size_t(placement)] = kOpened, changed();
 }
 
 template <typename F>
@@ -764,6 +776,10 @@ void CollisionWorld::trianglesIn(const float lo[3], const float hi[3], std::vect
 
 bool bodyGapTo(const CollisionTri& t, float x, float y, float zLo, float zHi, float& best, float near[2]) {
     if (std::max({t.a[2], t.b[2], t.c[2]}) < zLo || std::min({t.a[2], t.b[2], t.c[2]}) > zHi) return false;
+    // Ni su caja en planta llega
+    const float bx = std::max({std::min({t.a[0], t.b[0], t.c[0]}) - x, x - std::max({t.a[0], t.b[0], t.c[0]}), 0.0f});
+    const float by = std::max({std::min({t.a[1], t.b[1], t.c[1]}) - y, y - std::max({t.a[1], t.b[1], t.c[1]}), 0.0f});
+    if (bx * bx + by * by >= best * best) return false;
     // Lo que queda del triángulo entre las dos alturas (hasta cinco esquinas), respecto al eje
     float poly[2][8][3];
     int n = 3, cur = 0;

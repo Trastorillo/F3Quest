@@ -13,7 +13,7 @@ struct GameOptions {
     // Los de fábrica, los de FalloutPrefs.ini del original (subtítulos generales aparte: allí vienen quitados)
     int difficulty = 2;  // 0 muy fácil ... 4 muy difícil
     bool saveOnRest = true, saveOnWait = true, saveOnTravel = true;
-    bool solidNpcs = false;                   // peleando no atraviesan paredes ni muebles (CombatWorld::preciseMoves): cuesta más
+    bool solidNpcs = false;                   // peleando no atraviesan paredes ni muebles (CombatWorld::preciseMoves)
     float brightness = 0.5f, hudOpacity = 1;  // 0 a 1; el brillo, 0,5 es sin tocar
     int hudColor = 0, pipColor = 0;           // kColors
     bool dialogueSubs = true, generalSubs = true;
