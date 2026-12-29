@@ -798,10 +798,14 @@ private:
     bool sameSpace(const RefState& a, const RefState& b) const;  // misma celda interior o mismo mundo
     uint32_t spaceOf(const RefState& s) const { return s.world ? s.world : s.cell; }
     void fixPlayerCell();
-    struct DoorLink { uint32_t door = 0, other = 0, space = 0, toSpace = 0; };
+    struct DoorLink { uint32_t door = 0, other = 0, space = 0, toSpace = 0; bool avoided = false; };  // avoided: «uso mínimo» en su DOOR
     const std::map<uint32_t, std::vector<DoorLink>>& doorGraph();
     uint32_t doorBetween(uint32_t start, uint32_t goal, const float from[3]);
     uint32_t doorBetween(uint32_t start, uint32_t goal, const float from[3], bool sealed);  // sealed: también las que no se abren
+    // Puertas que hay que cruzar para ir andando de un sitio a otro por el camino más corto, como el que señala el original:
+    // cuenta lo que se anda entre puerta y puerta, y rodea las cerradas sin llave si puede. Vacío: el mismo sitio o no hay camino
+    const std::vector<uint32_t>& doorRoute(uint32_t start, uint32_t goal, const float from[3]);
+    struct Routes { uint32_t start = 0; float from[3] = {0, 0, 0}; double at = -1; std::map<uint32_t, std::vector<uint32_t>> to; } routes_;  // las de este fotograma
     std::map<uint32_t, std::vector<DoorLink>> doorGraph_;
     std::unordered_map<uint32_t, uint32_t> cellWorld_;
     std::map<uint32_t, std::shared_ptr<const Worldspace>> worlds_;

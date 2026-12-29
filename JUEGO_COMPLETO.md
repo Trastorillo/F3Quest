@@ -82,6 +82,11 @@ entre sistemas. Las puertas con destino pasan por `GameWorld::useTeleportDoor`.
   por muertes y retos de Conversación.
 - `src/world/player_menus.cpp`: subir de nivel, ganzúa, terminales, comercio, reparar, esperar y dormir, mapa con viaje
   rápido, radio, ventajas, efectos, y qué hacer con un objeto.
+- Dónde se señala un objetivo (`GameWorld::pointAt`), como en el original: la brújula y el mapa local, en la primera puerta del
+  camino más corto (`doorRoute`: distancia andada, y las cerradas sin llave se rodean si se puede); el mapa grande, en el sitio
+  mismo si está en la calle y, si está dentro, en la última puerta de la calle de ese camino. Los mundos de Washington encogen
+  alrededor de su propio centro (`mapFit`) y el dibujo del mapa lleva un margen de 104 puntos de 1024 (`kMapMargin`).
+  `f3info objetivos <Data> [celda o mundo]` lista los de todas las misiones y lo comprueba.
 - Combate (`CombatWorld`): la salud de todos es su valor de actor. `strike()` pasa cada golpe por `ActorHooks::hit`.
   Un guion dispara con `fireWeapon`; morir por radiación o veneno pasa por `playerDies`.
 - Y abre el Pip-Boy (al soltarlo) y B lo cierra; sin menú, B salta. Y mantenido enciende y apaga su luz: es la LIGH del

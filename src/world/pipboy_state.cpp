@@ -63,12 +63,15 @@ std::string textField(const EsmFile& esm, uint32_t form, uint32_t tag) {
     return {};
 }
 
-// WRLD: dibujo del mapa (ICON), las celdas de sus esquinas (MNAM) y cómo cae el mundo sobre él (ONAM)
+// WRLD: dibujo del mapa (ICON), las celdas de sus esquinas (MNAM) y cómo cae el mundo sobre él (mapFit). Las celdas no llegan
+// al filo del dibujo: tiene un margen de 104 puntos de 1024 por cada lado, que el original descuenta en todos los mapas
+constexpr float kMapMargin = 104.0f / 1024;
 struct MapFrame {
     std::string texture;
     float x0 = -30 * 4096.0f, y0 = 30 * 4096.0f, x1 = 20 * 4096.0f, y1 = -20 * 4096.0f, scale = 1, offX = 0, offY = 0;
-    float u(float x) const { return (x * scale + offX - x0) / (x1 - x0); }
-    float v(float y) const { return (y * scale + offY - y0) / (y1 - y0); }
+    static float inside(float t) { return kMapMargin + t * (1 - 2 * kMapMargin); }
+    float u(float x) const { return inside((x * scale + offX - x0) / (x1 - x0)); }
+    float v(float y) const { return inside((y * scale + offY - y0) / (y1 - y0)); }
 };
 MapFrame mapFrame(const EsmFile& esm, uint32_t world) {
     MapFrame f;
@@ -83,12 +86,10 @@ MapFrame mapFrame(const EsmFile& esm, uint32_t world) {
             std::memcpy(c, s.data + 8, sizeof c);
             if (c[2] == c[0] || c[3] == c[1]) continue;
             f.x0 = c[0] * 4096.0f, f.y0 = c[1] * 4096.0f, f.x1 = c[2] * 4096.0f, f.y1 = c[3] * 4096.0f;
-        } else if (s.type == fourcc("ONAM") && s.size >= 12) {
-            float v[3];
-            std::memcpy(v, s.data, sizeof v);
-            if (v[0] > 0) f.scale = v[0], f.offX = v[1], f.offY = v[2];
         }
     }
+    const MapFit fit = mapFit(subs);
+    f.scale = fit.scale, f.offX = fit.x, f.offY = fit.y;
     return f;
 }
 
