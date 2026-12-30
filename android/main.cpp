@@ -2741,7 +2741,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         f.pipWrist = f.pip && !app.pip.floatingSet;
         f.map = pip && (app.pip.character->menus().mapShown() || app.pip.character->menus().questsShown());
         f.still = app.game.movementLocked();
-        f.armed = app.weaponShown;
+        f.armed = app.weaponShown, f.crouched = app.clicks.crouched;
+        for (int h = 0; h < 2; ++h) f.busy[h] = app.loose.held(h ? 0 : 1) != 0 || app.hands.stimHand() == h || (app.systemsUp && app.combat.combat()->grabbingBody() && app.dragHand == h);
         f.focused = app.state == XR_SESSION_STATE_FOCUSED;
         if (HandInput::get().update(app.session, f)) haptic(app, 0.3f, 60);
         if (f.pip && HandInput::get().out().closePip) app.pip.character->closeMenu();

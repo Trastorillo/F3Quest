@@ -157,20 +157,25 @@ bool HandInput::update(XrSession session, const HandInputFrame& f) {
     std::memcpy(in.look, f.look, sizeof in.look);
     in.headYaw = f.headYaw;
     right_ = in.hand[1], std::memcpy(head_, f.head, sizeof head_), yaw_ = f.headYaw;
-    in.menu = menu_ = f.menu, in.pointer = f.pointer, in.pip = f.pip, in.pipWrist = f.pipWrist, in.vats = f.vats, in.map = f.map, in.still = f.still, in.armed = f.armed;
+    in.menu = menu_ = f.menu, in.pointer = f.pointer, in.pip = f.pip, in.pipWrist = f.pipWrist, in.vats = f.vats, in.map = f.map, in.still = f.still, in.armed = f.armed, in.crouched = f.crouched;
+    in.busy[0] = f.busy[0], in.busy[1] = f.busy[1];
     in.menuPressed = menuPressed && !menuWas_;
     menuWas_ = menuPressed;
     for (int h = 0; h < 2; ++h) {
         if (f3::HandShape s; handShape(in.hand[h], s)) shape_[h] = s, held_[h] = 0;
         have_[h] = held_[h] < f3::HandGestures::kLost;
     }
+    const f3::HandGesturesOutput was_ = out_;
     if (f.focused) out_ = gestures_.update(in);
     else gestures_.reset(), out_ = {};
+    if (out_.crouch && !was_.crouch) LOGI("manos: %s", f.crouched ? "se levanta" : "se agacha");
+    if (out_.jump && !was_.jump) LOGI("manos: salta");
     if ((logTime_ += f.dt) > 30) {
         logTime_ = 0;
         auto& s = gestures_.stats;
-        LOGI("manos: pulgares apoyados %d y %d veces, toques %d y %d, recorrido %.0f y %.0f mm, hueco mínimo %.0f y %.0f mm", s.touches[0], s.touches[1], s.taps[0],
-             s.taps[1], s.reach[0] * 1000, s.reach[1] * 1000, s.gap[0] * 1000, s.gap[1] * 1000);
+        const auto deg = [](float r) { return r * 57.29578f; };
+        LOGI("manos: puños %d y %d; izquierdo, grados: adelante %.0f, atrás %.0f, izquierda %.0f, derecha %.0f; derecha a los lados %.0f y %.0f; mano plana %d; toques %d y %d",
+             s.fists[0], s.fists[1], deg(s.tilt[0]), deg(s.tilt[1]), deg(s.tilt[2]), deg(s.tilt[3]), deg(s.roll[0]), deg(s.roll[1]), s.waves, s.taps[0], s.taps[1]);
         s = {};
     }
     return on_ != was;

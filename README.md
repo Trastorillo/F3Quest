@@ -24,6 +24,11 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 2.9.2 (prueba)
+
+- Sin mandos se anda inclinando el puño izquierdo cerrado, como una palanca, y se gira inclinando la mano derecha a los lados, también con el arma. El pulgar ya no hace de stick.
+- Agacharse, levantarse y saltar van con la mano izquierda abierta y plana.
+
 ## Estado de la versión 2.9.1 (prueba)
 
 - Sin mandos, con el puño cerrado el pulgar es un stick: responde al momento, anda mientras lo empujas y se para al levantarlo.
@@ -219,15 +224,15 @@ sube la vista a la altura de pie (se mide al entrar y al recentrar la vista). Al
 
 | Acción | Gesto |
 |---|---|
-| Andar | Puño izquierdo cerrado y el pulgar sobre el índice: empujar hacia donde se quiera ir (más lejos, correr). Se para al levantarlo |
-| Girar | Lo mismo con la derecha, a los lados |
-| Saltar / agacharse | Pulgar derecho hacia delante / hacia atrás |
+| Andar | Cerrar el puño izquierdo e inclinarlo hacia donde se quiera ir (más, correr). Se para al enderezarlo o abrirlo |
+| Girar | Inclinar la mano derecha a los lados, con el puño cerrado o con el arma |
+| Agacharse | La mano izquierda abierta y plana, con la palma hacia abajo: bajarla |
+| Levantarse / saltar | Igual, con la palma hacia arriba: subirla. Agachado, levanta; de pie, salta |
 | Andar y girar, de otra forma | Pellizcar y arrastrar, como un stick: con la izquierda se anda y con la derecha se gira |
 | Usar, hablar, abrir | Un pellizco corto con la derecha, o un toque del pulgar con el puño cerrado |
 | Sacar el arma | Mano de pistola: tres dedos cerrados, el índice estirado y el pulgar hacia arriba |
 | Disparar | Doblar ese índice |
 | Guardar el arma | Con el índice estirado, bajar el pulgar |
-| Girar con el arma en la mano | Pellizcar y arrastrar, o abrir la mano y cerrar el puño |
 | V.A.T.S. | Con la mano izquierda cerrada y el índice estirado, doblarlo |
 | Recargar | Un toque del pulgar izquierdo con el puño cerrado |
 | Coger cosas, armas del cuerpo | Cerrar la mano |
