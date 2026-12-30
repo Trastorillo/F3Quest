@@ -1713,6 +1713,7 @@ int main(int argc, char** argv) {
 int correrCommand(int argc, char** argv);  // tools/f3correr.cpp
 int pipboyCommand(int argc, char** argv);  // tools/f3pipboy.cpp
 int dedosCommand(int argc, char** argv);  // tools/f3dedos.cpp
+int libresCommand(int argc, char** argv);  // tools/f3libres.cpp
 int alturaCommand(int argc, char** argv);  // tools/f3altura.cpp
 int peloCommand(int argc, char** argv);  // tools/f3pelo.cpp
 int paintedCommand(int argc, char** argv);  // tools/f3pintado.cpp
@@ -1823,6 +1824,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "ropa") { const int r = ropaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "calcas") { const int r = calcasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "casquillos") { const int r = casquillosCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "libres") { const int r = libresCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "dedos") { const int r = dedosCommand(argc, argv); return r == 2 ? usage() : r; }
 
     if (cmd == "nadan") { const int r = nadanCommand(argc, argv); return r == 2 ? usage() : r; }

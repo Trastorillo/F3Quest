@@ -1,5 +1,7 @@
 #include "log.h"
 #include "pipboy.h"
+
+#include "hand_input.h"
 #include "stereo.h"
 #include "vr_text.h"
 
@@ -509,7 +511,7 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
     XrActionStateBoolean b{XR_TYPE_ACTION_STATE_BOOLEAN};
     bool changed = false;
     gi.action = pb.backAction;
-    xrGetActionStateBoolean(session, &gi, &b);
+    HandInput::get().boolean(session, &gi, &b);
     bool down = b.isActive && b.currentState;
     bool backEdge = down && !pb.backLatched;
     pb.backLatched = down;
@@ -519,7 +521,7 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
     else if (backEdge && cs->menus().open()) cs->menus().input(f3::MenuInput::Back);
     gi.action = pb.tabAction;
     b = {XR_TYPE_ACTION_STATE_BOOLEAN};
-    xrGetActionStateBoolean(session, &gi, &b);
+    HandInput::get().boolean(session, &gi, &b);
     down = b.isActive && b.currentState;
     if (down && !pb.tabLatched && cs && cs->menus().open()) cs->menus().input(f3::MenuInput::Map);
     else if (down && !pb.tabLatched && pb.open) {
@@ -529,7 +531,7 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
     pb.tabLatched = down;
     gi.action = pb.moreAction;
     b = {XR_TYPE_ACTION_STATE_BOOLEAN};
-    xrGetActionStateBoolean(session, &gi, &b);
+    HandInput::get().boolean(session, &gi, &b);
     down = b.isActive && b.currentState;
     // Y: con un menú abierto, más opciones. Si no, al soltarlo abre el Pip-Boy (por el mundo, para que pare el juego), y si
     // se mantiene, la luz. Cada pulsación hace una sola cosa
@@ -551,7 +553,7 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
     // Botón de menú: la pausa (o cerrarla), al soltarlo; mantenido, el mapa
     gi.action = pb.pauseAction;
     b = {XR_TYPE_ACTION_STATE_BOOLEAN};
-    xrGetActionStateBoolean(session, &gi, &b);
+    HandInput::get().boolean(session, &gi, &b);
     down = b.isActive && b.currentState;
     if (cs && cs->menus().open()) {
         if (down && !pb.pauseLatched) {
@@ -574,11 +576,11 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
     if (cs && cs->menus().open()) {
         XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};
         gi.action = pb.navAction;
-        xrGetActionStateVector2f(session, &gi, &v);
+        HandInput::get().stick(session, &gi, &v);
         float x = v.isActive ? v.currentState.x : 0, y = v.isActive ? v.currentState.y : 0;
         v = {XR_TYPE_ACTION_STATE_VECTOR2F};
         gi.action = pb.panAction;
-        xrGetActionStateVector2f(session, &gi, &v);
+        HandInput::get().stick(session, &gi, &v);
         if (v.isActive && !pb.grabbing) {  // agarrando el panel, el derecho cambia su tamaño
             const float px = v.currentState.x, py = v.currentState.y;
             if (cs->menus().mapShown() || (cs->menus().questsShown() && std::fabs(py) >= std::fabs(px))) cs->menus().pan(px, py, step);
@@ -597,14 +599,14 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
         pb.navLast[1] = y;
         XrActionStateBoolean ab{XR_TYPE_ACTION_STATE_BOOLEAN};
         gi.action = pb.acceptAction;
-        xrGetActionStateBoolean(session, &gi, &ab);
+        HandInput::get().boolean(session, &gi, &ab);
         bool acc = ab.isActive && ab.currentState;
         if (acc && !pb.acceptLatched) cs->menus().input(f3::MenuInput::Accept);
         pb.acceptLatched = acc;
         const auto tab = [&](XrAction action, bool& latched, f3::MenuInput in) {
             XrActionStateBoolean t{XR_TYPE_ACTION_STATE_BOOLEAN};
             gi.action = action;
-            xrGetActionStateBoolean(session, &gi, &t);
+            HandInput::get().boolean(session, &gi, &t);
             const bool on = t.isActive && t.currentState;
             if (on && !latched && cs->menus().open()) cs->menus().input(in);
             latched = on;
@@ -617,7 +619,7 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
 
     XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
     pb.handValid = false;
-    if (XR_SUCCEEDED(xrLocateSpace(pb.handSpace, space, displayTime, &loc)) &&
+    if (XR_SUCCEEDED(HandInput::get().locate(pb.handSpace, space, displayTime, &loc)) &&
         (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
         (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
         const XrQuaternionf& q = loc.pose.orientation;

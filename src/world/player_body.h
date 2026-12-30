@@ -61,6 +61,11 @@ struct PlayerBody {
     // Calibración de cada mano: espacio del mando (agarre) -> espacio del hueso de la mano, y el centro de la palma
     // en el espacio del hueso (va al origen del agarre)
     float gripToHand[2][9];
+    // Ejes de cada mano en el espacio de su hueso (columnas: dedos, lado del pulgar y su producto) y hacia dónde se cierra cada
+    // falange del pulgar en el del suyo: para ponerle los dedos de una mano de verdad (BodyPoseInput::real)
+    float handAxes[2][9];
+    float thumbHinge[2][3][3];
+    bool hasThumbHinge = false;
     float palm[2][3];
     // Antebrazo izquierdo respecto a su mano con la muñeca como al mirar el Pip-Boy en el original (_1stperson
     // pipboy.kf): dice hacia dónde sigue el brazo desde la mano y, con ello, dónde cae el codo
@@ -199,6 +204,10 @@ struct BodyPoseInput {
     // Dedos según el mando (0 abierto, 1 cerrado): índice (gatillo), los otros tres (grip) y pulgar (tocando los
     // botones o el stick). Sin datos, un puño suave sobre el mando.
     float index[2] = {0.6f, 0.6f}, grip[2] = {0.8f, 0.8f}, thumb[2] = {1.0f, 1.0f};
+    // Sin mandos: los dedos que ven las cámaras (world/free_hands.h, HandShape::dir y hinge). Con un arma o un estimulante en
+    // esa mano mandan los que lo sujetan
+    bool real[2] = {false, false};
+    float realDir[2][5][3][3], realHinge[2][5][3][3];
     int stim = -1;             // mano que lleva un estimulante (VrHands::stimHand): lo sujeta en vez de seguir al mando
     float aim[3] = {-0.122f, -0.702f, -0.702f};  // HandAim::dir: ahí va el cañón, si el arma tiene
     bool weaponDrawn = false;  // el arma está en la mano derecha (la mano la empuña y el cañón sigue al mando)

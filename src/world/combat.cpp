@@ -1858,7 +1858,7 @@ void CombatWorld::updateFists(float dt) {
     // ~2,4 m/s con el brazo; más de 17 no es un golpe: el mando ha saltado, o el jugador ha girado de golpe
     constexpr float kPunchSpeed = 170, kJump = 1200, kKnuckles = 8;
     const WeaponStats& w = fists_;
-    const bool held[2] = {input_.vats, input_.trigger > 0.55f && !input_.triggerBlocked};
+    const bool held[2] = {input_.vats || input_.fistShut[0], (input_.trigger > 0.55f && !input_.triggerBlocked) || input_.fistShut[1]};
     if (input_.vats) leftHeld_ += dt;
     for (int h = 0; h < 2; ++h) {
         Fist& f = fist_[h];

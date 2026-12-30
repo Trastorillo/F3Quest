@@ -438,6 +438,7 @@ bool buildPlayerBody(const EsmFile& esm, const GameData& data, PlayerBody& out, 
         tl = norm(tl - fl * dot(tl, fl));
         float bl[9], blT[9], bc[9];
         columns(fl, tl, cross(fl, tl), bl);
+        std::memcpy(out.handAxes[h], bl, sizeof(bl));
         transpose(bl, blT);
         // Con el mando en la mano, los dedos no siguen a -Z del agarre: van más hacia abajo (si no, la mano
         // queda apuntando hacia arriba). Se inclinan kHandPitch alrededor del eje X del agarre.
@@ -703,6 +704,16 @@ bool loadPlayerLocomotion(const GameData& data, PlayerBody& b, std::string* why)
         for (int seg = 0; seg < 3; ++seg) {
             std::memcpy(b.fistThumb[0][seg], fist[4][seg], sizeof(fist[4][seg]));
             mirrorTurn(fist[4][seg], b.fistThumb[1][seg]);
+        }
+    // Bisagra del pulgar: alrededor de lo que gira la última falange del reposo al puño, en el espacio del hueso
+    b.hasThumbHinge = b.hasFistThumb && b.hasRelaxed;
+    for (int h = 0; h < 2 && b.hasThumbHinge; ++h)
+        for (int seg = 0; seg < 3; ++seg) {
+            float open[9], turn[9];
+            transpose(b.relaxed[h][4][2], open);
+            mul(open, b.fistThumb[h][2], turn);
+            const V3 k = norm({0, turn[2] - turn[6], turn[3] - turn[1]});
+            std::memcpy(b.thumbHinge[h][seg], &k, sizeof(b.thumbHinge[h][seg]));
         }
     // Cuánto bajan los ojos agachado: el hueso de la cabeza en el reposo de pie y en el agachado
     if (b.valid() && b.head >= 0 && b.loco[0][0] && b.loco[1][0]) {
@@ -1547,6 +1558,32 @@ void posePlayerBody(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput&
         // Mano
         setRot(act[size_t(H)], handR);
         propagate(skel, local, act, H);
+
+        // Sin mandos: cada falange, hacia donde va la de verdad. Los huesos van a lo largo de su X; la bisagra dice cómo giran
+        // sobre sí mismos
+        if (in.real[h] && !armed && in.stim != h) {
+            float axesW[9];
+            mul(handR, b.handAxes[h], axesW);
+            for (int f = 0; f < 5; ++f)
+                for (int seg = 0; seg < 3; ++seg) {
+                    const int n = f == 4 ? b.thumbs[h][seg] : b.fingers[h][f][seg];
+                    if (n < 0) continue;
+                    const V3 d = norm(apply(axesW, v3(in.realDir[h][f][seg]))), want = apply(axesW, v3(in.realHinge[h][f][seg]));
+                    // La misma bisagra en el hueso: los nudillos en los dedos (en el reposo del esqueleto) y la suya en el pulgar
+                    V3 own = v3(b.knuckles[h]);
+                    if (f == 4 && b.hasThumbHinge) own = v3(b.thumbHinge[h][seg]);
+                    own = norm({0, own.y, own.z});
+                    const V3 k = norm(want - d * dot(want, d));
+                    float to[9], from[9], fromT[9];
+                    columns(d, k, cross(d, k), to);
+                    columns({1, 0, 0}, own, cross({1, 0, 0}, own), from);
+                    transpose(from, fromT);
+                    mul(to, fromT, r);
+                    setRot(act[size_t(n)], r);
+                    propagate(skel, local, act, n);
+                }
+            continue;
+        }
 
         // Dedos: cada falange parte de la mano relajada del juego (con un arma, de la que la empuña) y se cierra girando
         // alrededor de los nudillos. El eje va con la mano, no con el mando, así que los dedos bajan paralelos a ella en

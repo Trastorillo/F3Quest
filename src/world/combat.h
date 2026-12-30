@@ -94,6 +94,7 @@ struct PlayerCombatInput {
     // Las manos vacías, izquierda y derecha: sin arma pegan las dos, cada una con su gatillo apretado
     bool fistPose[2] = {false, false};
     float fist[2][3] = {};
+    bool fistShut[2] = {false, false};  // sin mandos no hay gatillo: el puño cerrado de verdad
 };
 
 // Un personaje o criatura de la celda del jugador, con lo que el combate sabe de él

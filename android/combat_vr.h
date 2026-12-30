@@ -56,6 +56,7 @@ struct CombatVrInput {
     bool fight = true;            // puede pelear (ver PlayerCombatInput::fight)
     bool fistPose[2] = {false, false};  // manos vacías (izquierda, derecha) y dónde están
     float fist[2][3] = {};
+    bool fistShut[2] = {false, false};  // cerradas de verdad (sin mandos): pegan sin gatillo
 };
 
 class CombatVr {

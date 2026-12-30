@@ -95,6 +95,7 @@
 #include "combat_vr.h"
 #include "compass_vr.h"
 #include "game_vr.h"
+#include "hand_input.h"
 #include "pipboy.h"
 #include "race_menu.h"
 #include "relay_android.h"
@@ -1582,6 +1583,7 @@ bool initXr(App& app) {
         rates = has(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME), levels = has(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
         if (rates) exts.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
         if (levels) exts.push_back(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
+        HandInput::get().wanted(has, exts);  // jugar sin mandos
     }
     XrInstanceCreateInfoAndroidKHR android{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     android.applicationVM = app.android->activity->vm;
@@ -1617,6 +1619,7 @@ bool initXr(App& app) {
     if (!xrOk(xrCreateSession(app.instance, &sci, &app.session), "xrCreateSession")) return false;
 
     initMetrics(app);
+    HandInput::get().init(app.instance, app.system, app.session);
     app.rate.init(app.instance, app.session, rates, levels);
     {
         std::string list;
@@ -1882,6 +1885,7 @@ bool initXr(App& app) {
     sb.suggestedBindings = b.data();
     sb.countSuggestedBindings = uint32_t(b.size());
     xrOk(xrSuggestInteractionProfileBindings(app.instance, &sb), "bindings");
+    HandInput::get().createActions(app.instance, app.actionSet);
     XrSessionActionSetsAttachInfo at{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
     at.countActionSets = 1;
     at.actionSets = &app.actionSet;
@@ -1895,6 +1899,15 @@ bool initXr(App& app) {
         asi.action = app.handPoseAction;
         asi.subactionPath = app.handPath[h];
         xrCreateActionSpace(app.session, &asi, &app.gripSpace[h]);
+    }
+    {
+        HandInput::Actions& a = HandInput::get().actions;
+        a.move = app.moveAction, a.turn = app.turnAction, a.use = app.useAction, a.jump = app.jumpAction, a.fire = app.fireAction;
+        a.crouch = app.crouchAction, a.vats = app.vatsAction, a.grab = app.grabAction, a.squeeze = app.fingerGripAction;
+        a.nav = app.pip.navAction, a.pan = app.pip.panAction, a.accept = app.pip.acceptAction, a.back = app.pip.backAction;
+        a.tab = app.pip.tabAction, a.more = app.pip.moreAction, a.pause = app.pip.pauseAction, a.prev = app.pip.prevAction, a.next = app.pip.nextAction;
+        a.left = app.handPath[0], a.gripPose = app.handPoseAction, a.pipHand = app.pip.handSpace, a.aim = app.aimSpace;
+        for (int h = 0; h < 2; ++h) a.grip[h] = app.gripSpace[h], a.hands[h] = app.handPath[h];
     }
 
     // Shaders
@@ -2259,7 +2272,7 @@ void updatePointer(App& app, XrTime now) {
     if (!app.pointerOn || !laserWorks(app) || app.aimSpace == XR_NULL_HANDLE) return;
     XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
     const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-    bool ok = XR_SUCCEEDED(xrLocateSpace(app.aimSpace, app.space, now, &loc)) && (loc.locationFlags & need) == need;
+    bool ok = XR_SUCCEEDED(HandInput::get().locate(app.aimSpace, app.space, now, &loc)) && (loc.locationFlags & need) == need;
     float origin[3] = {0, 0, 0}, dir[3] = {0, 0, 1};
     if (ok) {
         stageToWorld(app, loc.pose.position, origin);
@@ -2510,7 +2523,7 @@ void readJump(App& app) {
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
     gi.action = app.jumpAction;
     XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
-    xrGetActionStateBoolean(app.session, &gi, &st);
+    HandInput::get().boolean(app.session, &gi, &st);
     const bool down = st.isActive && st.currentState;
     const bool busy = menuInFront(app) || app.game.movementLocked(), fresh = down && !app.jumpHeld && !busy;
     app.jumpPressed = fresh && !app.sittingDown;
@@ -2539,7 +2552,7 @@ void readClicks(App& app, float dt) {
         XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
         gi.action = action;
         XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
-        return XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &st)) && st.isActive && st.currentState;
+        return XR_SUCCEEDED(HandInput::get().boolean(app.session, &gi, &st)) && st.isActive && st.currentState;
     };
     const bool menu = menuInFront(app);
     const f3::StickClicks::Events e = app.clicks.update(down(app.crouchAction), down(app.runAction),
@@ -2568,7 +2581,7 @@ float moveSpeed(App& app, float stick, float dt) {
     in.dt = dt;
     in.toddler = app.toddler;
     in.swimming = app.swim.swimming;
-    in.run = app.clicks.run;
+    in.run = app.clicks.run || HandInput::get().running();
     in.sneaking = app.clicks.crouched || app.bodyState.crouch > 0.5f;
     if (f3::GameWorld* w = app.game.active() && app.systemsUp ? app.game.world() : nullptr) {
         constexpr uint32_t kPlayer = 0x14;
@@ -2683,19 +2696,32 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     si.countActiveActionSets = 1;
     si.activeActionSets = &aas;
     xrSyncActions(app.session, &si);
+    {
+        HandInputFrame f;
+        f.space = app.space, f.time = now, f.dt = app.frameDt;
+        f.head[0] = headPos.x, f.head[1] = headPos.y, f.head[2] = headPos.z, f.headYaw = headYaw;
+        f.menu = menuInFront(app);
+        f.vats = app.systemsUp && app.combat.vatsActive();
+        const bool pip = pipboyCapturesInput(app.pip) && app.pip.character;
+        f.map = pip && (app.pip.character->menus().mapShown() || app.pip.character->menus().questsShown());
+        f.still = app.game.movementLocked();
+        f.armed = app.weaponShown;
+        f.focused = app.state == XR_SESSION_STATE_FOCUSED;
+        if (HandInput::get().update(app.session, f)) haptic(app, 0.3f, 60);
+    }
     readJump(app);
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
     XrActionStateVector2f mv{XR_TYPE_ACTION_STATE_VECTOR2F}, tv{XR_TYPE_ACTION_STATE_VECTOR2F};
     gi.action = app.moveAction;
-    xrGetActionStateVector2f(app.session, &gi, &mv);
+    HandInput::get().stick(app.session, &gi, &mv);
     gi.action = app.turnAction;
-    xrGetActionStateVector2f(app.session, &gi, &tv);
+    HandInput::get().stick(app.session, &gi, &tv);
 
     XrActionStateBoolean use{XR_TYPE_ACTION_STATE_BOOLEAN}, fire{XR_TYPE_ACTION_STATE_BOOLEAN};
     gi.action = app.useAction;
-    xrGetActionStateBoolean(app.session, &gi, &use);
+    HandInput::get().boolean(app.session, &gi, &use);
     gi.action = app.fireAction;
-    xrGetActionStateBoolean(app.session, &gi, &fire);
+    HandInput::get().boolean(app.session, &gi, &fire);
     // El gatillo también activa. Con el puntero de depuración encendido marca, y esa pulsación, hasta soltarla, no
     // activa, no elige y no dispara
     const bool trigger = fire.isActive && fire.currentState;
@@ -2730,13 +2756,13 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         XrActionStateBoolean x{XR_TYPE_ACTION_STATE_BOOLEAN};
         gi.action = app.pip.tabAction;
         app.reloadHeld = app.pip.tabAction != XR_NULL_HANDLE && !app.pip.open &&
-                         XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &x)) && x.isActive && x.currentState;
+                         XR_SUCCEEDED(HandInput::get().boolean(app.session, &gi, &x)) && x.isActive && x.currentState;
     }
     {
         // V.A.T.S.: gatillo izquierdo; mientras está activo, el stick derecho elige y los sticks no mueven
         XrActionStateBoolean vb{XR_TYPE_ACTION_STATE_BOOLEAN};
         gi.action = app.vatsAction;
-        app.vatsHeld = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &vb)) && vb.isActive && vb.currentState;
+        app.vatsHeld = XR_SUCCEEDED(HandInput::get().boolean(app.session, &gi, &vb)) && vb.isActive && vb.currentState;
         app.rightStick[0] = tv.isActive ? tv.currentState.x : 0.0f;
         app.rightStick[1] = tv.isActive ? tv.currentState.y : 0.0f;
         app.leftStick[0] = mv.isActive ? mv.currentState.x : 0.0f;
@@ -2747,10 +2773,10 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         // Pantalla de título: los sticks eligen, A o el gatillo aceptan, B vuelve; no se anda ni se usa nada
         XrActionStateBoolean bb{XR_TYPE_ACTION_STATE_BOOLEAN};
         gi.action = app.pip.backAction;
-        app.titleBack = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &bb)) && bb.isActive && bb.currentState;
+        app.titleBack = XR_SUCCEEDED(HandInput::get().boolean(app.session, &gi, &bb)) && bb.isActive && bb.currentState;
         bb = {XR_TYPE_ACTION_STATE_BOOLEAN};
         gi.action = app.pip.moreAction;
-        app.titleMore = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &bb)) && bb.isActive && bb.currentState;
+        app.titleMore = XR_SUCCEEDED(HandInput::get().boolean(app.session, &gi, &bb)) && bb.isActive && bb.currentState;
         app.gameInput.select = usePressed;
         usePressed = false;
         mv.isActive = tv.isActive = XR_FALSE;
@@ -3378,10 +3404,10 @@ void updatePipPanel(App& app, bool forearmValid, const Mat4& forearmStage, bool 
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
     gi.action = app.grabAction;
     XrActionStateBoolean g{XR_TYPE_ACTION_STATE_BOOLEAN};
-    xrGetActionStateBoolean(app.session, &gi, &g);
+    HandInput::get().boolean(app.session, &gi, &g);
     gi.action = app.turnAction;
     XrActionStateVector2f tv{XR_TYPE_ACTION_STATE_VECTOR2F};
-    xrGetActionStateVector2f(app.session, &gi, &tv);
+    HandInput::get().stick(app.session, &gi, &tv);
     if (pipboyFollow(app.pip, forearmValid, forearmStage.m, rightValid, rightHand, g.isActive && g.currentState,
                      tv.isActive ? tv.currentState.y : 0.0f, dt))
         haptic(app, 0.4f, 40);
@@ -3440,7 +3466,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
         const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
         rightValid = app.gripSpace[1] != XR_NULL_HANDLE &&
-                     XR_SUCCEEDED(xrLocateSpace(app.gripSpace[1], app.space, now, &loc)) && (loc.locationFlags & need) == need;
+                     XR_SUCCEEDED(HandInput::get().locate(app.gripSpace[1], app.space, now, &loc)) && (loc.locationFlags & need) == need;
         if (rightValid) poseMatrix(loc.pose, rightHand);
         app.rightHandValid = rightValid;
         if (rightValid) stageToWorld(app, loc.pose.position, app.rightHandPos), stageRotToWorld(app, loc.pose.orientation, app.rightHandRot);  // para agarrar
@@ -3449,14 +3475,14 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
         const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
         auto& raw = app.rawHand[h];
-        raw.valid = app.gripSpace[h] != XR_NULL_HANDLE && XR_SUCCEEDED(xrLocateSpace(app.gripSpace[h], app.space, now, &loc)) && (loc.locationFlags & need) == need;
+        raw.valid = app.gripSpace[h] != XR_NULL_HANDLE && XR_SUCCEEDED(HandInput::get().locate(app.gripSpace[h], app.space, now, &loc)) && (loc.locationFlags & need) == need;
         if (raw.valid) stageToWorld(app, loc.pose.position, raw.pos), stageRotToWorld(app, loc.pose.orientation, raw.rot);
     }
     {
         XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
         gi.action = app.fingerGripAction, gi.subactionPath = app.handPath[0];
         XrActionStateFloat squeeze{XR_TYPE_ACTION_STATE_FLOAT};
-        const bool on = app.rawHand[0].valid && XR_SUCCEEDED(xrGetActionStateFloat(app.session, &gi, &squeeze)) && squeeze.isActive;
+        const bool on = app.rawHand[0].valid && XR_SUCCEEDED(HandInput::get().number(app.session, &gi, &squeeze)) && squeeze.isActive;
         app.leftGrip = on && squeeze.currentState > (app.leftGrip ? 0.4f : 0.6f);
     }
     if (!app.bodyUp || !(app.ready || app.exterior.active()) || app.playerScale < 0.9f || beingBorn(app) ||
@@ -3489,7 +3515,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
     for (int h = 0; h < 2; ++h) {
         XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
         in.hand[h] = app.gripSpace[h] != XR_NULL_HANDLE &&
-                     XR_SUCCEEDED(xrLocateSpace(app.gripSpace[h], app.space, now, &loc)) && (loc.locationFlags & need) == need;
+                     XR_SUCCEEDED(HandInput::get().locate(app.gripSpace[h], app.space, now, &loc)) && (loc.locationFlags & need) == need;
         if (!in.hand[h]) continue;
         stageToWorld(app, loc.pose.position, in.handPos[h]);
         stageRotToWorld(app, loc.pose.orientation, in.handRot[h]);
@@ -3499,23 +3525,31 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         XrActionStateFloat fv{XR_TYPE_ACTION_STATE_FLOAT};
         XrActionStateBoolean bv{XR_TYPE_ACTION_STATE_BOOLEAN};
         fi.action = app.fingerIndexAction;
-        float trigger = XR_SUCCEEDED(xrGetActionStateFloat(app.session, &fi, &fv)) && fv.isActive ? fv.currentState : 0.0f;
+        float trigger = XR_SUCCEEDED(HandInput::get().number(app.session, &fi, &fv)) && fv.isActive ? fv.currentState : 0.0f;
         fi.action = app.fingerIndexTouchAction;
-        bool triggerTouch = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &fi, &bv)) && bv.isActive && bv.currentState;
+        bool triggerTouch = XR_SUCCEEDED(HandInput::get().boolean(app.session, &fi, &bv)) && bv.isActive && bv.currentState;
         fv = {XR_TYPE_ACTION_STATE_FLOAT};
         fi.action = app.fingerGripAction;
-        float squeeze = XR_SUCCEEDED(xrGetActionStateFloat(app.session, &fi, &fv)) && fv.isActive ? fv.currentState : 0.0f;
+        float squeeze = XR_SUCCEEDED(HandInput::get().number(app.session, &fi, &fv)) && fv.isActive ? fv.currentState : 0.0f;
         bv = {XR_TYPE_ACTION_STATE_BOOLEAN};
         fi.action = app.fingerThumbAction;
-        bool thumbTouch = XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &fi, &bv)) && bv.isActive && bv.currentState;
+        bool thumbTouch = XR_SUCCEEDED(HandInput::get().boolean(app.session, &fi, &bv)) && bv.isActive && bv.currentState;
         // Índice: estirado si no toca el gatillo (señalar), apoyado si lo toca y cerrándose al apretarlo
         in.index[h] = triggerTouch || trigger > 0.05f ? 0.35f + 0.65f * trigger : 0.0f;
         in.grip[h] = 0.15f + 0.85f * (app.fistShut[h] ? std::max(squeeze, trigger) : squeeze);
         in.thumb[h] = thumbTouch ? 1.0f : 0.0f;
+        if (const HandInput& free = HandInput::get(); free.valid(h)) {
+            // Sin mandos: cada dedo como el suyo. A las gafas de un amigo le llegan el índice, los otros tres y el pulgar
+            const f3::HandShape& s = free.shape(h);
+            in.real[h] = true;
+            std::memcpy(in.realDir[h], s.dir, sizeof(in.realDir[h]));
+            std::memcpy(in.realHinge[h], s.hinge, sizeof(in.realHinge[h]));
+            in.index[h] = s.curl[0], in.grip[h] = 0.15f + 0.85f * (s.curl[1] + s.curl[2] + s.curl[3]) / 3, in.thumb[h] = s.curl[4];
+        }
     }
     if (in.hand[1] && app.aimSpace != XR_NULL_HANDLE) {
         XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
-        if (XR_SUCCEEDED(xrLocateSpace(app.aimSpace, app.gripSpace[1], now, &loc)) && (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
+        if (XR_SUCCEEDED(HandInput::get().locate(app.aimSpace, app.gripSpace[1], now, &loc)) && (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
             const XrQuaternionf& q = loc.pose.orientation;
             const float forward[3] = {-2 * (q.x * q.z + q.w * q.y), -2 * (q.y * q.z - q.w * q.x), -(1 - 2 * (q.x * q.x + q.y * q.y))};
             if (app.handAim.update(forward))
@@ -3524,6 +3558,8 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         }
     }
     std::memcpy(in.aim, app.handAim.dir, sizeof(in.aim));
+    // Sin mando no hay ángulo de mando que corregir: el cañón va recto con la mano, de la muñeca a los nudillos (HandShape::rot)
+    if (HandInput::get().valid(1)) in.aim[0] = 0, in.aim[1] = -std::sin(0.6f), in.aim[2] = -std::cos(0.6f);
     in.stim = app.hands.stimHand();
     // En la partida, solo con un arma equipada (de niño no hay); sin partida, la de 10 mm como siempre
     // (y con su modelo ya leído: hasta entonces la mano lleva el del arma de antes)
@@ -4430,7 +4466,7 @@ f3::VrHandsOutput updateHands(App& app, float dt, bool rightGrip, bool leftGrip,
             in.gap = f3::weaponGap(*app.body, app.weaponWorld, in.hand[0].pos);
         }
     }
-    in.holsters = app.options.holsters, in.chest = app.options.chestStimpak, in.twoHands = app.options.twoHands;
+    in.holsters = app.options.holsters, in.chest = app.options.chestStimpak, in.twoHands = app.options.twoHands && !HandInput::get().on();  // sin mandos se dispara solo con la derecha
     in.has = [&c](uint32_t id) { return c.itemCount(f3::CharacterSystem::kPlayerRef, id) > 0; };
     in.isLong = isLong;
     in.stimpak = [&]() -> uint32_t {
@@ -4565,9 +4601,9 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
         XrActionStateVector2f mv{XR_TYPE_ACTION_STATE_VECTOR2F}, tv{XR_TYPE_ACTION_STATE_VECTOR2F};
         gi.action = app.moveAction;
-        xrGetActionStateVector2f(app.session, &gi, &mv);
+        HandInput::get().stick(app.session, &gi, &mv);
         gi.action = app.turnAction;
-        xrGetActionStateVector2f(app.session, &gi, &tv);
+        HandInput::get().stick(app.session, &gi, &tv);
         RaceMenuInput in;
         const XrVector2f& st = tv.isActive && (std::fabs(tv.currentState.x) + std::fabs(tv.currentState.y) > 0.1f)
                                    ? tv.currentState : mv.currentState;
@@ -4576,7 +4612,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         in.select = app.gameInput.select;
         XrActionStateBoolean b{XR_TYPE_ACTION_STATE_BOOLEAN};
         gi.action = app.pip.backAction;
-        in.back = app.pip.backAction != XR_NULL_HANDLE && XR_SUCCEEDED(xrGetActionStateBoolean(app.session, &gi, &b)) &&
+        in.back = app.pip.backAction != XR_NULL_HANDLE && XR_SUCCEEDED(HandInput::get().boolean(app.session, &gi, &b)) &&
                   b.isActive && b.currentState;
         app.raceMenu.update(dt, head, in);
     }
@@ -4626,7 +4662,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
         gi.action = app.grabAction;
         XrActionStateBoolean g{XR_TYPE_ACTION_STATE_BOOLEAN};
-        xrGetActionStateBoolean(app.session, &gi, &g);
+        HandInput::get().boolean(app.session, &gi, &g);
         const bool grip = g.isActive && g.currentState;
         gripDown = grip && !menus && !app.pip.grabbing;
         gripEdge = gripDown && !app.gripWas && gw && app.combat.combat()->vatsMode() == 0 && gw->activationEnabled() && !app.game.movementLocked() && !app.video.active();
@@ -4679,6 +4715,8 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         std::memcpy(ci.fist[h], app.rawHand[h].pos, sizeof(ci.fist[h]));
         app.fistShut[h] = ci.fistPose[h] && app.combat.combat()->vatsMode() == 0 && (h ? ci.trigger > 0 && !ci.triggerBlocked : ci.vats);
     }
+    for (int h = 0; h < 2; ++h)
+        ci.fistShut[h] = ci.fistPose[h] && app.combat.combat()->vatsMode() == 0 && HandInput::get().shut(h) && HandInput::get().shape(h).curl[0] > 0.55f;
     app.combat.update(ci);
     if (gripEdge && !app.loose.held() && !app.combat.combat()->grabbingBody() && app.aimedGrab &&
         app.loose.grab(app.aimedGrab, hand, gw->grabCandidates()))
@@ -5926,6 +5964,7 @@ void android_main(android_app* a) {
     app.help.close();
     app.help.online(nullptr, "");  // suelta lo que tiene de Java, con el hilo aún unido a él
     f3a::shutdown();
+    HandInput::get().quit();
     if (app.session) xrDestroySession(app.session);
     if (app.instance) xrDestroyInstance(app.instance);
     faceAnimReset();

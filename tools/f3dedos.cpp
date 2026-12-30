@@ -1,6 +1,7 @@
 // f3info dedos <carpeta Data> angulos [animación.kf...]: cuánto dobla cada nudillo de las dos manos (grados) en la pose de
 // montaje del esqueleto, en el reposo del juego, en los .kf que se pidan (primera o tercera persona, según su carpeta) y en
 // las posturas del jugador en VR (abierta, tocando los botones, puño...).
+// f3info dedos <carpeta Data> reales <salida>: las manos con los dedos de una mano de verdad (jugar sin mandos).
 // f3info dedos <carpeta Data> fotos <salida> [arma...]: las manos de cerca, vistas desde los ojos del jugador (palma, dorso
 // y de lado): vacías o, si se piden, con cada arma ("Stimpak": un estimulante en cada mano, como al sacarlo del pecho). Deja además <salida>_huesos.txt con los huesos de las manos y del arma, para
 // comparar dos versiones número a número.
@@ -22,6 +23,7 @@
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/player_body.h"
+#include "fake_hand.h"
 
 using namespace f3;
 bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);  // tools/f3info.cpp
@@ -277,6 +279,64 @@ void look(PreviewCamera& c, const float* from, const float* to, float fov) {
     c.exposure = 2.6f;  // de cerca y sin escenario, que se vean los nudillos
 }
 
+// Cuánto se aparta cada falange del juego de la de verdad, y la foto de las dos manos
+int realPhotos(const GameData& gd, PlayerBody& body, const std::string& out) {
+    std::map<std::string, Image> cache;
+    float worst = 0;
+    for (const FakePose& f : kFakePoses) {
+        BodyPoseInput in;
+        in.eye[0] = in.eye[1] = 0, in.eye[2] = 120, in.headYaw = 0, in.feetZ = 0;
+        HandShape shape[2];
+        for (int h = 0; h < 2; ++h) {
+            const TrackedHand t = fakeHand(h, f);
+            if (!handShape(t, shape[h])) { std::printf("%s: sin forma\n", f.name); return 1; }
+            in.hand[h] = in.real[h] = true;
+            // De la sala (y arriba, -z adelante) al juego (z arriba, y adelante)
+            const auto turn = [](const float* v, float* o) { o[0] = v[0], o[1] = -v[2], o[2] = v[1]; };
+            for (int c = 0; c < 3; ++c) {
+                const float v[3] = {shape[h].rot[c], shape[h].rot[3 + c], shape[h].rot[6 + c]};
+                float w[3];
+                turn(v, w);
+                for (int k = 0; k < 3; ++k) in.handRot[h][k * 3 + c] = w[k];
+            }
+            in.handPos[h][0] = h ? 9.0f : -9.0f, in.handPos[h][1] = 30, in.handPos[h][2] = 104;
+            std::memcpy(in.realDir[h], shape[h].dir, sizeof in.realDir[h]);
+            std::memcpy(in.realHinge[h], shape[h].hinge, sizeof in.realHinge[h]);
+        }
+        BodyPoseState st;
+        std::vector<NifXform> world;
+        posePlayerBody(body, st, in, 0, world);
+        float off = 0;
+        for (int h = 0; h < 2; ++h) {
+            const TrackedHand t = fakeHand(h, f);
+            for (int d = 0; d < 5; ++d)
+                for (int s = 0; s < 3; ++s) {
+                    const int a = (d == 4 ? kThumb0 : kIndex1 + d * 5) + s, n = d == 4 ? body.thumbs[h][s] : body.fingers[h][d][s];
+                    if (n < 0) continue;
+                    float v[3] = {t.pos[a + 1][0] - t.pos[a][0], -(t.pos[a + 1][2] - t.pos[a][2]), t.pos[a + 1][1] - t.pos[a][1]}, x[3];
+                    norm3(v);
+                    for (int k = 0; k < 3; ++k) x[k] = world[size_t(n)].r[k * 3];
+                    norm3(x);
+                    off = std::max(off, std::acos(std::clamp(dot3(v, x), -1.0f, 1.0f)) * kDeg);
+                }
+        }
+        worst = std::max(worst, off);
+        std::printf("%-8s la falange que más se aparta de la de verdad: %.1f grados; dedos %.2f %.2f %.2f %.2f, pulgar %.2f\n", f.name, off,
+                    shape[1].curl[0], shape[1].curl[1], shape[1].curl[2], shape[1].curl[3], shape[1].curl[4]);
+        Scene s;
+        buildScene(body, world, false, gd, cache, s);
+        for (int side = 0; side < 2; ++side) {
+            PreviewCamera c;
+            const float eye[3] = {side ? 45.0f : 0.0f, side ? 34.0f : 6.0f, side ? 108.0f : 128.0f}, at[3] = {0, 34, 102};
+            look(c, eye, at, 50);
+            renderPreview(s.sc, s.imgs, c, 640, 420, out + "_" + f.name + (side ? "_lado.png" : ".png"));
+        }
+    }
+    printAngles(*body.rig.skeleton, [&] { std::vector<NifXform> w; poseSkeleton(*body.rig.skeleton, {}, w); return w; }(), "reposo");
+    std::printf("%s\n", worst < 1 ? "TODO BIEN" : "MAL");
+    return worst < 1 ? 0 : 1;
+}
+
 int photos(const EsmFile& esm, const GameData& gd, PlayerBody& body, const std::string& out, const std::vector<std::string>& weapons) {
     std::map<std::string, Image> cache;
     FILE* bones = std::fopen((out + "_huesos.txt").c_str(), "w");
@@ -371,7 +431,7 @@ int photos(const EsmFile& esm, const GameData& gd, PlayerBody& body, const std::
 int dedosCommand(int argc, char** argv) {
     if (argc < 4) return 2;
     const std::string mode = argv[3];
-    if (mode != "angulos" && (mode != "fotos" || argc < 5)) return 2;
+    if (mode != "angulos" && ((mode != "fotos" && mode != "reales") || argc < 5)) return 2;
     EsmFile esm;
     GameData gd;
     std::string err;
@@ -379,6 +439,7 @@ int dedosCommand(int argc, char** argv) {
     PlayerBody body;
     if (!buildPlayerBody(esm, gd, body, &err)) { std::fprintf(stderr, "cuerpo: %s\n", err.c_str()); return 1; }
     if (!loadPlayerLocomotion(gd, body, &err)) std::printf("faltan animaciones: %s\n", err.c_str());
+    if (mode == "reales") return realPhotos(gd, body, argv[4]);
     if (mode == "fotos") {
         std::vector<std::string> weapons;
         for (int i = 5; i < argc; ++i) weapons.push_back(argv[i]);

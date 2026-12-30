@@ -24,6 +24,12 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 2.9.0 (prueba)
+
+- Jugar sin mandos: al soltarlos y pasar las gafas a las manos, el juego las sigue dedo a dedo y los botones pasan a ser
+  gestos (ver «Sin mandos», más abajo). Al coger un mando todo vuelve a ser como antes.
+- En el exterior los personajes también parpadean, miran y mueven los labios al hablar. Antes solo lo hacían en interiores.
+
 ## Estado de la versión 2.8.1
 
 - En las misiones del Pip-Boy, el stick derecho sube y baja los objetivos que no caben.
@@ -200,6 +206,25 @@ Los brazos del cuerpo siguen a los mandos; el Pip-Boy va en la muñeca izquierda
 delante en vez de seguir a la cabeza, y `Menu Size` y `Menu Distance` cambian su tamaño y su distancia. Con el Pip-Boy abierto, el grip
 derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño); si se suelta lejos de la muñeca, vuelve a su sitio. En el lanzador, **Posture > Seated**
 sube la vista a la altura de pie (se mide al entrar y al recentrar la vista). Al moverse, las piernas andan y corren con las animaciones del juego (de pie o agachado, hacia donde se va).
+
+### Sin mandos
+
+| Acción | Gesto |
+|---|---|
+| Andar | Pulgar izquierdo sobre el lado del índice: deslizar hacia delante (otra vez, correr). Un toque o deslizar hacia atrás, parar |
+| Paso atrás o al lado | Parado, deslizar el pulgar izquierdo hacia ese lado |
+| Andar, de otra forma | Pellizcar con la izquierda y arrastrar, como un stick (más lejos, correr) |
+| Girar | Deslizar el pulgar derecho a los lados, o pellizcar con la derecha y arrastrar |
+| Usar, hablar, abrir | Un toque del pulgar derecho o un pellizco corto |
+| Saltar / agacharse | Pulgar derecho hacia delante / hacia atrás |
+| Coger cosas, armas del cuerpo | Cerrar la mano |
+| Disparar | Con el arma en la mano, doblar el índice derecho |
+| V.A.T.S. | Con la mano izquierda cerrada y el índice estirado, doblarlo |
+| Recargar | Un toque del pulgar izquierdo, parado |
+| Puñetazos | Sin arma, el puño cerrado |
+| Pip-Boy | Tocarse la muñeca izquierda con el índice derecho (otra vez, cerrarlo; mantenido, la luz) |
+| Pausa | Pellizcar con la palma izquierda hacia la cara |
+| Menús | Pulgar derecho: mover y, con un toque, elegir. Izquierdo: un toque, volver; a los lados, pestañas; adelante, más opciones. También pellizcar y arrastrar para mover, y un pellizco corto para elegir (derecha) o volver (izquierda) |
 
 ## Partidas del PC
 
