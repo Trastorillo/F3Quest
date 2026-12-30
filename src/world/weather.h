@@ -237,6 +237,7 @@ inline void skyColorAt(const SkyState& s, const float d[3], float out[3]) {
 // Reloj, clima y transiciones. Se le llama cada fotograma con los segundos reales.
 class SkySystem {
 public:
+    bool winterLight = false;
     bool open(const EsmFile& esm, uint32_t worldId, std::string* error = nullptr);
     bool valid() const { return !climate_.weathers.empty() || !weathers_.empty(); }
     const ClimateDef& climate() const { return climate_; }

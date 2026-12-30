@@ -28,6 +28,7 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 
 - Las palancas de las puertas de los Refugios 92, 106 y 112, y la del 101 al volver, abren su puerta. Antes desaparecía la consola y la puerta no se movía. Las partidas en las que ya había desaparecido la recuperan al cargar.
 - Modo Quality: los robots, el portón de Megaton, las puertas y otras cosas de metal brillan como el acero de las armas, con el óxido mate. En las casas de chapa cada plancha tiene su propio grado, de mate a acero; sus puertas no llevan ese brillo, y la de la muralla de Megaton, por dentro, muy poco.
+- La última nevada del Yermo: el 1 de enero, según el reloj de las gafas, nieva en todo el Yermo Capital, también en Megaton y en Washington, con luz de invierno y un aviso de Vault-Tec al salir. No hace falta conexión, no cambia la partida y el 2 de enero ya no está.
 - Sin mandos, junto a cada mano salen pistas con el dibujo del gesto que hace falta, hasta que se aprende. En `Settings > Hands` está la lista entera de gestos y se quitan o se vuelven a ver las pistas (`Hand Hints`).
 - Sin mandos, los avisos del juego nombran el gesto en vez del botón (`Pinch: Talk to...`).
 

@@ -142,6 +142,7 @@ public:
     void askCode(std::function<void(const std::string&)> done);
     void askMeta(const std::string& now, std::function<void(const std::string&)> done);  // igual, para el nombre de Meta
     void notify(const std::string& text);  // un aviso del motor, como los de la partida
+    bool tellBox(const std::string& title, const std::string& text);  // lo mismo en una caja con OK. false si ahora no puede ser
     // Lo que se puede coger con la mano, igual. can: si su modelo tiene masa (LooseObjects::grabbable)
     uint32_t aimedGrab(const float eye[3], float yaw, const std::function<bool(uint32_t)>& can);
     // Lo que se mira de cerca: se enseña su nombre (0: nada). grab: se coge con el agarre, no se activa

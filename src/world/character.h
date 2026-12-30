@@ -191,6 +191,8 @@ public:
             std::function<int()> skipped;              // cuántas lleva adelantadas
             // Volar, y con qué aspecto se va a las visitas de Live Report
             std::function<bool()> jetpack;
+            std::function<std::string()> snow;
+            std::function<void()> cycleSnow;
             std::function<void()> toggleJetpack, nextAvatar;
             std::function<std::string()> avatar;
             // Live Reports: si se atienden, el que espera (de quién, y nivel, sitio y versión; vacío: ninguno), ir, o quitarlo

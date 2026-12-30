@@ -1723,6 +1723,7 @@ int correrCommand(int argc, char** argv);  // tools/f3correr.cpp
 int pipboyCommand(int argc, char** argv);  // tools/f3pipboy.cpp
 int dedosCommand(int argc, char** argv);  // tools/f3dedos.cpp
 int libresCommand(int argc, char** argv);  // tools/f3libres.cpp
+int nieveCommand(int argc, char** argv);  // tools/f3nieve.cpp
 int gestosCommand(int argc, char** argv);  // tools/f3gestos.cpp
 int punteroCommand(int argc, char** argv);  // tools/f3puntero.cpp
 int alturaCommand(int argc, char** argv);  // tools/f3altura.cpp
@@ -1838,6 +1839,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "calcas") { const int r = calcasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "casquillos") { const int r = casquillosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "gestos") { const int r = gestosCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "nieve") { const int r = nieveCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "libres") { const int r = libresCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "puntero") { const int r = punteroCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "dedos") { const int r = dedosCommand(argc, argv); return r == 2 ? usage() : r; }

@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "data/bsa.h"
+#include "world/new_year.h"
 #include "world/sun_shadow.h"
 #include "world/fx.h"
 #include "world/halo.h"
@@ -1805,6 +1806,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         if (base.size() > 4 && base.compare(base.size() - 4, 4, ".png") == 0) base.resize(base.size() - 4);
         for (const char* p = argc > 10 ? argv[10] : "12"; *p;) {
             float h = float(std::atof(p));
+            sky.winterLight = std::getenv("F3_NIEVE") != nullptr;  // la nevada de Año Nuevo
             sky.setHour(h);
             // El reflejo del agua no salta al mover la cabeza unos centímetros (parpadeaba en la 2.3.0)
             if (!water.surfaces.empty()) {
@@ -1885,6 +1887,32 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             }
             if (nifRelief && !std::getenv("F3_SIN_SOMBRAS")) simulateShadows(all, cam, &sky.state(), imgs, marks), pfx.marks = &marks;
             if (nifRelief && !std::getenv("F3_SIN_HALOS")) sceneHalos(gd, all), simulateHalos(all, cam, &sky.state(), fx, imgs, fxFrame);
+            if (std::getenv("F3_NIEVE")) {
+                CollisionWorld cw;
+                cw.build(all);
+                NewYear snow;
+                snow.mode = NewYear::On;
+                snow.check(true, 0);
+                FxView v;
+                std::memcpy(v.eye, cam.pos, sizeof(v.eye));
+                v.fwd[0] = std::sin(cam.heading) * std::cos(cam.pitch), v.fwd[1] = std::cos(cam.heading) * std::cos(cam.pitch), v.fwd[2] = std::sin(cam.pitch);
+                v.dt = 1.0f / 72;
+                double asked = 0;
+                const NewYear::Top top = [&](float x, float y, float z1, float z0, float& z) {
+                    const auto t0 = std::chrono::steady_clock::now();
+                    const bool is = cw.groundHeight(x, y, z1, z0, z);
+                    asked += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                    return is;
+                };
+                const float day = std::clamp(sky.state().sunPos[2] * 2, 0.0f, 1.0f);
+                for (int f = 0; f < 144; ++f) {
+                    FxFrame waste;
+                    waste.budget = 3000;
+                    snow.draw(v, f == 143 ? fxFrame : waste, uint32_t(imgs.size() + 1), 0.5f, 1, top, day);
+                }
+                std::printf("nieve: %u copos a la vista; mirar el techo, %.3f ms en 144 fotogramas\n", fxFrame.batches.empty() ? 0 : fxFrame.batches.back().quads, asked);
+                imgs.push_back(NewYear::texture());
+            }
             setPreviewFx(&pfx);
             renderPreview(all, imgs, cam, 1280, 720, out);
             setPreviewFx(nullptr), setPreviewSun(nullptr);

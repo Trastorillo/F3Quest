@@ -444,6 +444,25 @@ void SkySystem::compute() {
     col(kSkyLower, s.skyLower);
     col(kHorizonColor, s.horizon);
     col(kSunColor, s.sunColor);
+    if (winterLight) {
+        // Cielo gris azulado y luz fría, con la misma claridad (de noche sigue siendo de noche). El color de cada zona (imageSpace)
+        // lo entibia después: por eso el azul va cargado. Al atardecer se queda un sol dorado
+        const float dusk = std::min(1.f, 2.2f*std::max(tw[kSunset], tw[kSunrise]));
+        auto cool = [](float* c, float mix, float more = 0) {
+            const float y = .213f*c[0] + .715f*c[1] + .072f*c[2];
+            const float blue[3] = {.78f - .14f*more, 1.01f, 1.42f + .43f*more};
+            for (int i=0; i<3; ++i) c[i] += mix*(y*blue[i]-c[i]);
+        };
+        cool(s.ambient, .6f);
+        cool(s.skyUpper, .95f - .8f*dusk, 1);
+        cool(s.skyLower, .95f - .8f*dusk, 1);
+        cool(s.horizon, .95f - .7f*dusk, 1);
+        cool(s.fogColor, .95f - .7f*dusk, 1);
+        for (float& c : s.fogColor) c *= 1.10f;
+        cool(s.sunlight, .45f*(1 - dusk));
+        s.sunlight[0] *= 1.f + .12f*dusk;
+        s.sunlight[2] *= 1.f - .15f*dusk;
+    }
     float stars[3];
     col(kStarsColor, stars);
     s.classification = (t >= 0.5f || !wp ? wc : wp)->classification;

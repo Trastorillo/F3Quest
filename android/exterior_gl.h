@@ -92,6 +92,7 @@ public:
     void setDays(double d) { sky_.setDays(d); }  // días pasados: la fase de la luna
     // Variables globales de la partida, para los tiempos cuya probabilidad depende de una
     void setGlobals(std::function<float(uint32_t)> f) { sky_.globalOf = std::move(f); }
+    void winterLight(bool on) { sky_.winterLight = on; }
     const f3::SkySystem& sky() const { return sky_; }
     // Cada celda con objetos ya subida
     template <class F> void eachScene(const F& f) const {

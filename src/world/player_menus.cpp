@@ -665,6 +665,7 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
             cs_.closeMenu();
             cs_.saves.dev.toggleJetpack();
             break;
+        case kRowSnow: cs_.saves.dev.cycleSnow(); break;
         case kRowAvatar: cs_.saves.dev.nextAvatar(); break;
         case kRowServing: cs_.saves.dev.toggleServing(); break;
         case kRowGoReport:
@@ -1002,6 +1003,7 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
             ADD_ROW((MenuLine{"JETPACK", dev.jetpack() ? "ON" : "OFF"}), (Row{kRowJetpack, 0, 0}));
             s.info.push_back("Jetpack: hold B to rise. To go down, look down and move forward.");
         }
+        if (dev.snow) ADD_ROW((MenuLine{"NEW YEAR SNOW", dev.snow()}), (Row{kRowSnow, 0, 0}));
         if (dev.avatar) ADD_ROW((MenuLine{"LOOK AS", dev.avatar()}), (Row{kRowAvatar, 0, 0}));
         if (dev.serving) {
             ADD_ROW((MenuLine{help_text::kReports, dev.serving()}), (Row{kRowServing, 0, 0}));

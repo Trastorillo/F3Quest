@@ -713,6 +713,10 @@ bool GameVr::readNote(const std::string& figure, const std::string& title, const
     return true;
 }
 
+bool GameVr::tellBox(const std::string& title, const std::string& text) {
+    return d->world && !d->world->menuOpen() && d->world->ask(text, {"OK"}, [](int) {}, title);
+}
+
 void GameVr::setAim(uint32_t ref, bool grab, const std::string& own) {
     Impl& s = *d;
     const bool hands = s.world && s.world->freeHands;

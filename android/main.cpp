@@ -106,6 +106,7 @@
 #include "world/help_signal.h"
 #include "face_anim_vr.h"
 #include "exterior_gl.h"
+#include "world/new_year.h"
 
 #define LOGI(...) F3LOG(ANDROID_LOG_INFO, __VA_ARGS__)
 #define LOGE(...) F3LOG(ANDROID_LOG_ERROR, __VA_ARGS__)
@@ -680,6 +681,8 @@ struct App {
     // Efectos: los de la celda interior, los que se ven en este fotograma (también los de fuera) y su programa
     f3::SceneFx fx;
     f3::FxFrame fxFrame;
+    f3::NewYear snow;
+    GLuint snowTexture = 0;
     fxgl::Particles particles;
     SoftGl soft;     // sombras del suelo y resplandores del modo Quality (soft_gl.h)
     BurstGl bursts;  // fogonazos, impactos, sangre y explosiones (burst_gl.h)
@@ -2420,6 +2423,7 @@ void notePointed(App& app) {
 void devModeChanged(App& app, bool on) {
     LOGI("Port Dev: modo %s", on ? "encendido" : "apagado");
     app.pointerOn = app.jetpack = false;
+    app.snow.mode = f3::NewYear::Auto;
     app.exterior.skipHours(-app.exterior.skipped());
 }
 
@@ -2436,6 +2440,8 @@ void initMarks(App& app) {
     dev.count = [&app] { return app.marks.count(); };
     dev.last = [&app] { return app.marks.count() ? "Mark " + std::to_string(app.marks.last()) + ". " + app.marks.lastText() : std::string(); };
     dev.undo = [&app] { app.marks.undo(); };
+    dev.snow = [&app] { return std::string(app.snow.label()); };
+    dev.cycleSnow = [&app] { app.snow.cycle(); };
     dev.jetpack = [&app] { return app.jetpack; };
     dev.toggleJetpack = [&app] { app.jetpack = !app.jetpack; };
     dev.outside = [&app] { return app.exterior.active(); };
@@ -5512,6 +5518,14 @@ void updateFx(App& app, const XrPosef& head, float dt) {
     else if (app.ready && app.loaded) app.fx.update(app.loaded->scene, v, app.fxFrame, from(app.textures), region);
     for (auto& b : app.extras.batches()) b->fx.update(b->scene, v, app.fxFrame, from(b->textures), region);
     app.fxFrame.finish();
+    if (app.snow.enabled && app.exterior.active() && !app.swim.underwater && !placeLoading(app)) {
+        if (!app.snowTexture) app.snowTexture = makeTexture(f3::NewYear::texture());
+        const bool calm = !app.game.menuOpen() && !app.title.active() && !app.cine.on;
+        if (app.snow.wantsToTell(v.dt, calm)) app.snow.announced = app.game.tellBox(f3::NewYear::kTitle, f3::NewYear::kText);
+        const float day = std::clamp(app.exterior.sky().state().sunPos[2]*2.f,0.f,1.f);
+        app.snow.draw(v, app.fxFrame, app.snowTexture, app.renderScale.load(), app.renderScale.value(),
+                      [&app](float x, float y, float z1, float z0, float& z) { return app.exterior.groundHeight(x, y, z1, z0, z); }, day);
+    }
     app.particles.upload(app.fxFrame);
     if (fxgl::relief) updateSoft(app, v);
     if (app.frame % 800 == 100)
@@ -5604,6 +5618,8 @@ void renderFrame(App& app) {
     const bool onBullet = app.systemsUp && app.combat.combat()->bulletView().on;
     app.textDepth.begin(onBullet ? app.combat.combat()->bulletView().pos : app.eyeWorld);
     checkExteriorStart(app);
+    app.snow.check(app.game.active() && app.exterior.active() && app.esm && app.snow.snowsIn(*app.esm, app.exterior.worldId()), std::time(nullptr));
+    app.exterior.winterLight(app.snow.enabled);
     app.exterior.setWhale(app.game.active() && app.game.world() ? app.game.world()->whaleHere() : nullptr);
     if (app.exterior.active()) {
         app.exterior.update(app.player);  // pide celdas alrededor del jugador y sube un poco a la GPU
@@ -6052,6 +6068,7 @@ void android_main(android_app* a) {
     app.coop.close();
     app.help.close();
     app.help.online(nullptr, "");  // suelta lo que tiene de Java, con el hilo aún unido a él
+    if (app.snowTexture) glDeleteTextures(1, &app.snowTexture);
     f3a::shutdown();
     HandInput::get().quit();
     if (app.session) xrDestroySession(app.session);
