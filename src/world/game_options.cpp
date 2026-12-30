@@ -55,6 +55,7 @@ const std::vector<Option>& options(OptionsPage p) {
          flag("Save on Rest", &G::saveOnRest), flag("Save on Wait", &G::saveOnWait),
          flag("Save on Travel", &G::saveOnTravel), flag("Solid NPCs in Combat", &G::solidNpcs, "Off", "On")},
         {bar("Brightness", &G::brightness), bar("HUD Opacity", &G::hudOpacity), list("HUD Color", &G::hudColor, kColorNames),
+         flag("Health Bar", &G::handHealth, "HUD", "Left Hand"),
          list("Pip-Boy Color", &G::pipColor, kColorNames),
          flag("Pip-Boy Screen", &G::pipFront, "Wrist", "Large"), flag("Dialogue Subtitles", &G::dialogueSubs),
          flag("General Subtitles", &G::generalSubs), list("Subtitle Height", &G::subtitleHeight, {"Original", "Low", "Lower"}),
@@ -96,7 +97,7 @@ const std::vector<Named>& saved() {
     static const std::vector<Named> kSaved = {
         n("iDifficulty", &G::difficulty, 4), b("bSaveOnRest", &G::saveOnRest), b("bSaveOnWait", &G::saveOnWait),
         b("bSaveOnTravel", &G::saveOnTravel), b("bSolidCombat", &G::solidNpcs), b("rescueFlight", &G::rescueFlight), f("brillo", &G::brightness), f("fHudOpacity", &G::hudOpacity),
-        n("colorVisor", &G::hudColor, G::kColors - 1), n("colorPipBoy", &G::pipColor, G::kColors - 1), b("pipBoyDelante", &G::pipFront),
+        n("colorVisor", &G::hudColor, G::kColors - 1), n("colorPipBoy", &G::pipColor, G::kColors - 1), b("saludEnMano", &G::handHealth), b("pipBoyDelante", &G::pipFront),
         b("bDialogueSubtitles", &G::dialogueSubs), b("bGeneralSubtitles", &G::generalSubs),
         n("alturaSubtitulos", &G::subtitleHeight, 2), b("menusQuietos", &G::menusFixed), n("menusTamano", &G::menuSize, 3), n("menusDistancia", &G::menuDistance, 2),
         s("fDefaultMasterVolume", G::kMaster), s("fDefaultMusicVolume", G::kMusic), s("fDefaultFootVolume", G::kFoot),

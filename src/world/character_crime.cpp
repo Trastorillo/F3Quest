@@ -27,6 +27,9 @@ float rdf(const uint8_t* p) {
 }
 
 constexpr uint32_t kP = CharacterSystem::kPlayerRef;
+constexpr double kForgiveDays = 3;
+// Cuándo fue lo último (horas de juego), junto a su recompensa en CrimeState::gold: así la partida sigue valiendo en versiones anteriores
+constexpr uint32_t kWhen = 0x80000000u;
 constexpr int kEntryActivate = 0x1B;  // punto de entrada de las ventajas: activar (añade una opción)
 
 // Opción de activar de una ventaja (PRKE de punto de entrada Activate): condiciones por pestaña (0 el jugador,
@@ -208,6 +211,7 @@ void CharacterSystem::commitCrime(Crime c, uint32_t owner, uint32_t victim, int 
         int& g = crime_.gold[f];
         g += std::max(value, major ? 1000 : 10);
         if (major || g >= 500) crime_.angry.insert(f);
+        if (cw) crime_.gold[f | kWhen] = int(cw->daysNow() * 24);
     }
     static const char* const kShown[] = {"stealing", "pickpocketing", "trespassing", "murder", "cannibalism", "assault"};
     notice("You were caught: " + std::string(kShown[int(c)]));
@@ -361,11 +365,11 @@ double CharacterSystem::crimeCall(const std::string& fn, uint32_t self, uint32_t
     }
     if (fn == "ClearFactionPlayerEnemyFlag") {
         crime_.angry.erase(form0);
-        crime_.gold.erase(form0);
+        crime_.gold.erase(form0), crime_.gold.erase(form0 | kWhen);
         return 0;
     }
     if (fn == "ClearActorsFactionsPlayerEnemyFlag") {
-        for (uint32_t f : factionsOf(baseOf(self))) crime_.angry.erase(f), crime_.gold.erase(f);
+        for (uint32_t f : factionsOf(baseOf(self))) crime_.angry.erase(f), crime_.gold.erase(f), crime_.gold.erase(f | kWhen);
         return 0;
     }
     if (fn == "StartMisterSandman") {  // en el dormido: lo mata el jugador sin ruido
@@ -386,6 +390,29 @@ double CharacterSystem::crimeCall(const std::string& fn, uint32_t self, uint32_t
     return 0;
 }
 
+// ---------------------------------------------------------------- olvidar
+
+void CharacterSystem::forgiveCrimes() {
+    CrimeWorld* cw = crimeWorld();
+    if (!cw || !query || crime_.gold.empty()) return;
+    const int now = int(cw->daysNow() * 24);
+    std::vector<uint32_t> over;
+    for (const auto& [f, g] : crime_.gold) {
+        (void)g;
+        if (f & kWhen) continue;
+        auto when = crime_.gold.find(f | kWhen);
+        bool again = when == crime_.gold.end() || when->second > now;  // de una partida anterior: desde ahora
+        if (!again && crime_.angry.count(f))
+            for (uint32_t a : query->actorsInPlayerCell()) again = again || (query->factionRank(a, f) >= 0 && cw->fightingPlayer(a));
+        if (again) crime_.gold[f | kWhen] = now;  // añadir a un map no estropea el recorrido
+        else if (now - when->second >= kForgiveDays * 24) over.push_back(f);
+    }
+    for (uint32_t f : over) {
+        trace("olvidan los delitos: " + formName(f) + (crime_.angry.count(f) ? " (ya no atacan)" : ""));
+        crime_.angry.erase(f), crime_.gold.erase(f), crime_.gold.erase(f | kWhen);
+    }
+}
+
 // ---------------------------------------------------------------- allanamiento
 
 void CharacterSystem::tickCrime(float dt) {
@@ -396,6 +423,7 @@ void CharacterSystem::tickCrime(float dt) {
     crimeTimer_ = 0;
     CrimeWorld* cw = crimeWorld();
     if (!cw || !query || dead_) return;
+    forgiveCrimes();
     const uint32_t cell = query->playerCell();
     if (cell != lastCell_) {
         lastCell_ = cell;

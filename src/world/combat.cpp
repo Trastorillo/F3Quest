@@ -1095,7 +1095,8 @@ void CombatWorld::beginCombat(Combatant& a, uint32_t target) {
     if (!was) {
         fightTime_[a.ref] = 0;
         if (a.soundAware) sound(a.soundAware, a.pos);
-        say("  combate: " + a.edid + " ataca a " + (target == kHookPlayerRef ? std::string("jugador") : (query ? query->editorId(target) : std::to_string(target))));
+        say("  combate: " + a.edid + " ataca a " + (target == kHookPlayerRef ? std::string("jugador") : (query ? query->editorId(target) : std::to_string(target))) +
+            (target != kHookPlayerRef ? "" : a.grudges.count(target) ? " (le ha dado)" : reaction(a, target) == 1 ? " (enemigo)" : " (neutral)"));
         if (events) events->combatStarted(a.ref, target);
     }
 }

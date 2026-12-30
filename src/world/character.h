@@ -232,6 +232,7 @@ public:
     void tookFromFriend(uint32_t ref) override;
     void actorKilled(uint32_t ref, uint32_t killer) override;
     void actorAssaulted(uint32_t ref) override;
+    void forgiveCrimes();  // las facciones olvidan a los tres días sin delitos ni peleas con el jugador
     bool factionAngry(uint32_t faction) override { return crime_.angry.count(faction) != 0; }
     bool pickpocket(uint32_t actor) override;
     bool activateChoice(uint32_t ref) override;

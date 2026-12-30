@@ -45,6 +45,7 @@
 #include "data/game_files.h"
 #include "world/occlusion.h"
 #include "world/origami.h"
+#include "world/report.h"
 #include "world/whale.h"
 #include "world/wanderer.h"
 #include "world/actor.h"
@@ -818,6 +819,38 @@ bool javaBool(App& app, const char* method) {
     return v;
 }
 
+// Report a Problem: el navegador, con el issue ya relleno, y el registro entero en el portapapeles
+void openReport(App& app) {
+    f3::SessionLog::get().flush();
+    f3::ReportInfo info;
+    info.version = "" F3_VERSION " (" F3_COMMIT ")";
+    info.headset = javaString(app, "headset");
+    if (f3::GameWorld* w = app.game.active() ? app.game.world() : nullptr) {
+        info.place = w->placeName(w->playerCellId());
+        char at[160];
+        float p[3];
+        const uint32_t space = w->playerSpace(p);
+        std::snprintf(at, sizeof(at), "Position: %08X (%.0f, %.0f, %.0f)", space, double(p[0]), double(p[1]), double(p[2]));
+        info.state = at;
+    }
+    const std::string raw = f3::SessionLog::get().tail(200 * 1024);
+    std::string whole = f3::reportLog(raw, false);
+    constexpr size_t kMost = 50 * 1024;  // GitHub admite 65536 letras por issue
+    if (whole.size() > kMost) whole = whole.substr(whole.find('\n', whole.size() - kMost) + 1);
+    const std::string url = f3::reportUrl(info, f3::reportLog(raw, true));
+    LOGI("informe: %zu letras de registro copiadas", whole.size());
+    jobject act = app.android->activity->clazz;
+    jclass cls = app.env->GetObjectClass(act);
+    jmethodID mid = app.env->GetMethodID(cls, "openReport", "(Ljava/lang/String;[B)Z");
+    jstring link = app.env->NewStringUTF(url.c_str());
+    jbyteArray text = app.env->NewByteArray(jsize(whole.size()));  // NewStringUTF no admite cualquier UTF-8
+    app.env->SetByteArrayRegion(text, 0, jsize(whole.size()), reinterpret_cast<const jbyte*>(whole.data()));
+    app.env->CallBooleanMethod(act, mid, link, text);
+    app.env->DeleteLocalRef(text);
+    app.env->DeleteLocalRef(link);
+    app.env->DeleteLocalRef(cls);
+}
+
 std::vector<std::string> javaList(App& app, const std::string& dir) {
     std::vector<std::string> out;
     jobject act = app.android->activity->clazz;
@@ -1069,6 +1102,7 @@ void applyOptions(App& app, bool changed) {
     app.snapTurn = o.snapTurn;
     app.compass.color = f3::GameOptions::color(o.hudColor);
     app.compass.opacity = o.hudOpacity;
+    app.compass.onHand = o.handHealth;
     app.game.setHud(f3::GameOptions::color(o.hudColor), o.hudOpacity, o.dialogueSubs, o.generalSubs, o.subtitleY());
     const f3::MenuLook look = o.menuLook();
     app.game.setMenus(look);
@@ -1180,6 +1214,7 @@ void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
     case TitleMenuVr::Choice::kImport: javaBool(app, "openImport"); return;
     case TitleMenuVr::Choice::kSettings: javaBool(app, "openSettings"); return;
     case TitleMenuVr::Choice::kUpdate: javaBool(app, "openUpdate"); return;
+    case TitleMenuVr::Choice::kReport: openReport(app); return;
     case TitleMenuVr::Choice::kClosed:  // de Ajustes a la pausa, que sigue abierta
         app.title.close();
         pipboyIgnoreHeld(app.pip);

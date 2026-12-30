@@ -30,6 +30,10 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 - Las palancas de las puertas de los Refugios 92, 106 y 112, y la del 101 al volver, abren su puerta. Antes desaparecía la consola y la puerta no se movía. Las partidas en las que ya había desaparecido la recuperan al cargar.
 - Modo Quality: los robots, el portón de Megaton, las puertas y otras cosas de metal brillan como el acero de las armas, con el óxido mate. En las casas de chapa cada plancha tiene su propio grado, de mate a acero; sus puertas no llevan ese brillo, y la de la muralla de Megaton, por dentro, muy poco.
 - La última nevada del Yermo: el 1 de enero, según el reloj de las gafas, nieva en todo el Yermo Capital, también en Megaton y en Washington, con luz de invierno y un aviso de Vault-Tec al salir. Megaton se llena de luces: el árbol junto a la bomba, guirnaldas entre las pasarelas y en el bar de Moriarty, y un «Happy New Year» con su estrella en el portón. Son objetos del propio juego, leídos de tu copia; en el bar hay además un cartel y una corona hechos para F3Quest. No hace falta conexión, no cambia la partida y el 2 de enero ya no está.
+- Viaje rápido: ya no lo impide un enemigo que está lejos ni se queda apagado al salir por una puerta de una zona que no lo permite, como la entrada de Project Purity.
+- Las facciones que te atacan por un delito lo olvidan a los tres días de juego sin más delitos ni peleas. Antes no lo olvidaban nunca: tras matar a un comerciante, los robots de Tinker Joe disparaban siempre.
+- La barra de salud vuelve al visor. En `Settings > Display > Health Bar` se elige: `HUD` o `Left Hand`.
+- `Settings > Report a Problem` abre en el navegador de las gafas un informe de GitHub ya relleno, con la versión, el sitio y el final del registro. Lo envías tú, con tu cuenta, después de leerlo.
 - Sin mandos, junto a cada mano salen pistas con el dibujo del gesto que hace falta, hasta que se aprende. En `Settings > Hands` está la lista entera de gestos y se quitan o se vuelven a ver las pistas (`Hand Hints`).
 - Sin mandos, los avisos del juego nombran el gesto en vez del botón (`Pinch: Talk to...`).
 
@@ -61,6 +65,7 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 - Las granadas conservan el impulso al soltar el gatillo y salen con un arco hacia delante aunque la mano ya esté bajando.
 - Los personajes buscan el suelo más próximo a sus pies al aparecer y mantienen la animación del asiento. Gob usa sus puestos de barra tras la escena de la radio.
 - Los objetos lejanos del atlas de edificios, incluidas las torres eléctricas, usan la transparencia de la textura.
+- Si algo falla, usa **Settings > Report a Problem**. Los informes son públicos: revisa el texto antes de enviarlo.
 - Para salir de un atasco, activa **Settings > Emergency Flight**, sube con **B** y baja con **A**. Desactiva el vuelo al aterrizar.
 
 ## Estado de la versión 2.6.6

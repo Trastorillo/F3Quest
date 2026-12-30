@@ -9,6 +9,7 @@
 
 #include "data/esm.h"
 #include "world/text_canvas.h"
+#include "world/report.h"
 #include "world/cell.h"
 
 namespace {
@@ -165,6 +166,7 @@ std::vector<std::string> TitleMenuVr::categories() const {
     for (int i = 0; i < int(f3::OptionsPage::kCount); ++i) out.push_back(f3::optionsPageName(f3::OptionsPage(i)));
     if (!inGame_) out.push_back("Data");  // la pantalla 2D donde se elige la carpeta Data: hay que salir de las gafas
     if (!inGame_) out.push_back("Update");  // solo en el título: al instalarse se cierra la app
+    out.push_back(f3::kReportLabel);  // siempre el último
     return out;
 }
 
@@ -189,7 +191,8 @@ void TitleMenuVr::updateSettings(int moveX, int moveY, bool pick, bool goBack, b
             if (inGame_) choice_ = Choice::kClosed;
             else page_ = Page::kMain;
         } else if (pick) {
-            if (category_ >= int(f3::OptionsPage::kCount)) choice_ = category_ == int(f3::OptionsPage::kCount) ? Choice::kSettings : Choice::kUpdate;
+            if (category_ == n - 1) choice_ = Choice::kReport;
+            else if (category_ >= int(f3::OptionsPage::kCount)) choice_ = category_ == int(f3::OptionsPage::kCount) ? Choice::kSettings : Choice::kUpdate;
             else page_ = Page::kOptions, option_ = 0;
         }
         return;

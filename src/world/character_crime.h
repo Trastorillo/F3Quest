@@ -23,6 +23,7 @@ public:
     // Personajes vivos y despiertos de la celda del jugador que no son de los suyos y tienen línea de vista hasta él
     virtual std::vector<uint32_t> onlookers() = 0;
     virtual double hourNow() = 0;
+    virtual double daysNow() = 0;                      // días de juego desde el principio
     virtual void attackPlayer(uint32_t actor) = 0;
     virtual bool fightingPlayer(uint32_t actor) = 0;   // está peleando con el jugador
     virtual void killActor(uint32_t actor, uint32_t killer) = 0;

@@ -153,6 +153,25 @@ public class VrActivity extends NativeActivity {
         return openPage("https://github.com/Trastorillo");
     }
 
+    /** Report a Problem: el issue de GitHub ya relleno, y el registro en el portapapeles para pegarlo. Lo envía quien juega. */
+    public boolean openReport(String url, byte[] log) {
+        final String text = new String(log, java.nio.charset.StandardCharsets.UTF_8);
+        runOnUiThread(() -> {
+            try {
+                android.content.ClipboardManager c = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                c.setPrimaryClip(android.content.ClipData.newPlainText("F3Quest log", text));
+            } catch (RuntimeException e) {
+                android.util.Log.w("f3quest", "informe: no se puede copiar el registro", e);
+            }
+        });
+        return openPage(url);
+    }
+
+    /** El modelo de las gafas y su sistema: "Quest 3S, Android 14". */
+    public String headset() {
+        return android.os.Build.MODEL + ", Android " + android.os.Build.VERSION.RELEASE;
+    }
+
     private boolean openPage(String url) {
         runOnUiThread(() -> {
             try {

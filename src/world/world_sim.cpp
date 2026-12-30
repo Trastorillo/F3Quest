@@ -998,9 +998,17 @@ bool GameWorld::canWait(std::string* why) {
     if (visiting_) return no("You cannot do that in your friend's game");
     if ((menuOpen() && !hookMenu_) || conversation_) return no("You cannot do that right now");
     if (inCharGen_) return no("You cannot do that yet");
-    for (uint32_t id : actors_)
-        if (hooks_.combat->isInCombat(id) && hooks_.combat->combatTarget(id) == QuestRuntime::kPlayerRef)
-            return no("You cannot wait when enemies are nearby.");  // sNoWaitHostilActorsNear
+    // Cerca: a 3000 unidades fuera y 2000 dentro. Sin mirar la distancia, uno que seguía buscando al jugador a más de cien metros
+    // no dejaba ni esperar ni viajar
+    const double near = player().world ? gameSetting("fHostileActorExteriorDistance", 3000) : gameSetting("fHostileActorInteriorDistance", 2000);
+    for (uint32_t id : actors_) {
+        if (!hooks_.combat->isInCombat(id) || hooks_.combat->combatTarget(id) != QuestRuntime::kPlayerRef) continue;
+        const RefState* s = ref(id);
+        if (!s || !s->enabled || isDead(id)) continue;
+        const double away = std::hypot(s->pos[0] - player().pos[0], s->pos[1] - player().pos[1], s->pos[2] - player().pos[2]);
+        if (why) log("  esperar o viajar: " + name(id) + " va a por el jugador, a " + std::to_string(int(away)) + (away > near ? " (lejos: no cuenta)" : ""));
+        if (away <= near) return no("You cannot wait when enemies are nearby.");  // sNoWaitHostilActorsNear
+    }
     return true;
 }
 
@@ -1013,7 +1021,10 @@ bool GameWorld::canFastTravel(std::string* why) {
         if (why) *why = s;
         return false;
     };
-    if (!x_.canTravel || !controls_) return no("You cannot fast travel right now");
+    if (!x_.canTravel || !controls_) {
+        if (why) log(std::string("  viajar: ") + (x_.canTravel ? "sin controles" : "lo tiene apagado un guion"));
+        return no("You cannot fast travel right now");
+    }
     if (!player().world) return no("You cannot fast travel from inside");
     return true;
 }

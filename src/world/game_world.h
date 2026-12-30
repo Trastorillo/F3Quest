@@ -548,6 +548,7 @@ public:
     bool cellShut(uint32_t cell) override;
     std::vector<uint32_t> onlookers() override;
     double hourNow() override { return hour(); }
+    double daysNow() override { return daysPassed(); }
     void attackPlayer(uint32_t actor) override;
     bool fightingPlayer(uint32_t actor) override;
     void killActor(uint32_t actor, uint32_t killer) override;

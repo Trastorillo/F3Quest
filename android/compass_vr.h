@@ -11,6 +11,7 @@
 struct CompassVr {
     float opacity = 1;                               // y color del visor: menú Ajustes
     const float* color = f3::CompassView::kMain;
+    bool onHand = false;  // la salud, junto a la mano izquierda y no con la brújula
     bool off = false;  // fichero "sin_brujula" en Android/data/io.f3quest/files
 
     // Cada fotograma, en el hilo de GL. clear: no hay ningún menú delante. head: vista -> STAGE, en columnas.

@@ -437,6 +437,18 @@ void GameWorld::enterCell(uint32_t cell) {
     for (uint32_t id : hereRefs_)  // cuándo se ha dejado cada celda, para restablecerlas
         if (RefState* s = ref(id); s && !s->placed && !here(*s)) x_.cellLeft[s->homeCell] = daysPassed();
     if (moving) before.insert(hereRefs_.begin(), hereRefs_.end());
+    // Se ha ido por una puerta (o lo han llevado) estando en una zona sin viaje rápido: también es salir de ella. Sin esto se
+    // quedaba apagado para siempre
+    if (!restoring_ && !x_.canTravel) {
+        const Record* zone = esm_.byEditorId("DefaultDisableFastTravelSCRIPT");
+        const std::vector<uint32_t> left = scripted_;
+        for (uint32_t id : left)
+            if (RefState* s = ref(id); s && zone && s->script == zone->formId && s->inside && !here(*s)) {
+                s->inside = false;
+                log("  el jugador sale de " + name(id));
+                rt_.runObjectScript(id, zone->formId, kBlockOnTriggerLeave, QuestRuntime::kPlayerRef);
+            }
+    }
     if (x_.guestCell != cell) x_.guestCell = 0;  // ha salido: ya no es un encerrado
     arriving_ = !restoring_ && !visiting_;
     if (!visiting_) settleArrivals(world ? world : cell);

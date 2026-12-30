@@ -139,7 +139,7 @@ void CompassVr::update(float dt, f3::GameWorld* world, f3::CharacterSystem* cs, 
     for (int part = 1; part >= 0; --part) {
     verts_.clear();
     for (const f3::CompassQuad& q : quads_) {
-        if (q.hand != (part == 1)) continue;
+        if ((q.hand && onHand) != (part == 1)) continue;
         const float* c = q.alt ? alt : main;
         const float a = q.alpha * f3::kCompass.alpha * opacity;
         for (int i : {0, 1, 2, 0, 2, 3}) {
