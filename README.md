@@ -24,6 +24,18 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 2.6.6
+
+- Rivet City: los comerciantes que se iban a dormir y volvían con el jugador delante podían quedarse invisibles. Ahora vuelven a verse. También se suben bien las escaleras del portaaviones.
+- Las puertas que el juego pone abiertas desde el principio, como los mamparos del Jefferson Memorial, ya no salen cerradas, y las torretas de techo ya no caen al suelo.
+- Trepando por los escombros de la ciudad ya no se sale del mapa: están los muros invisibles del original.
+- Los saqueadores ya no cruzan las barricadas; como mucho apartan cosas sueltas, como un carrito.
+- La servoarmadura de los Proscritos se ve negra y roja, y sus torretas ya no disparan a quien no es su enemigo.
+- La salud del enemigo sale en rojo cuando es hostil, la luz del Pip-Boy sale del casco si se lleva uno de servoarmadura, y se puede curar a un compañero acercándole un estimulante.
+- Los cambios de la 2.6.6 se han probado en PC; falta comprobarlos en las gafas.
+
+**English:** Rivet City vendors who went to sleep and came back while you were there could stay invisible; now they show up again, and the carrier's stairs can be climbed properly. Doors the game leaves open from the start, such as the Jefferson Memorial bulkheads, are no longer closed, and ceiling turrets no longer drop to the floor. Climbing over city debris no longer takes you out of the map: the original's invisible walls are in place. Raiders no longer cross barricades; at most they push loose things aside, such as a cart. Outcast power armor is black and red, and Outcast turrets no longer shoot at anyone who isn't their enemy. Enemy health shows in red when hostile, the Pip-Boy light comes from the helmet when wearing a power armor one, and you can heal a companion by holding a stimpak to them. The 2.6.6 changes have been tested on PC, but not yet on the headset.
+
 ## Estado de la versión 2.6.5
 
 - Los muertos ya no se quedan de pie hasta que los coges. Pasaba sobre todo al salir de un sitio o guardar mientras un cuerpo caía, y con los robots. Los que ya se guardaron de pie siguen así hasta que los cojas.

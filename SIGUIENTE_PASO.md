@@ -1,6 +1,6 @@
-# Continuar desde F3Quest 2.6.5
+# Continuar desde F3Quest 2.6.6
 
-Comprueba la rama y el commit antes de empezar. La versión es la 2.6.5 (APK 62), etiqueta `v2.6.5` cuando se publique; sus cambios están en el [README](README.md).
+Comprueba la rama y el commit antes de empezar. La versión es la 2.6.6 (APK 63), etiqueta `v2.6.6` cuando se publique; sus cambios están en el [README](README.md).
 Consulta el [README](README.md) para instalar, compilar y revisar los controles.
 
 ## Pruebas recomendadas en Quest 3
