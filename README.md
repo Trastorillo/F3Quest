@@ -24,29 +24,16 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
-## Estado de la versión 2.9.2 (prueba)
+## Estado de la versión 3.0
 
-- Sin mandos se anda inclinando el puño izquierdo cerrado, como una palanca, y se gira inclinando la mano derecha a los lados, también con el arma. El pulgar ya no hace de stick.
-- Agacharse, levantarse y saltar van con la mano izquierda abierta y plana.
-
-## Estado de la versión 2.9.1 (prueba)
-
-- Sin mandos, con el puño cerrado el pulgar es un stick: responde al momento, anda mientras lo empujas y se para al levantarlo.
-- El arma se saca y se guarda con el pulgar: con el índice estirado y los otros tres dedos cerrados, arriba la saca y abajo la guarda.
+- Jugar sin mandos: al soltarlos, el juego sigue tus manos dedo a dedo y los botones pasan a ser gestos (ver [Sin mandos](#sin-mandos)). Al coger un mando todo vuelve a ser como antes.
+- Se anda inclinando el puño izquierdo cerrado, como una palanca, y se gira inclinando la mano derecha a los lados, también con el arma.
+- El arma se saca y se guarda con el pulgar: con el índice estirado y los otros tres dedos cerrados, arriba la saca y abajo la guarda. Ese índice es el gatillo.
 - Los menús se manejan con un láser que sale de la mano derecha: señalar elige y pellizcar acepta. De cerca, se tocan con el índice.
 - El Pip-Boy se abre al mirarse la muñeca izquierda, como un reloj.
 - La salud va en pequeño encima de la mano izquierda, siempre derecha y de cara a los ojos. También con los mandos.
-
-## Estado de la versión 2.9.0 (prueba)
-
-- Jugar sin mandos: al soltarlos y pasar las gafas a las manos, el juego las sigue dedo a dedo y los botones pasan a ser
-  gestos (ver «Sin mandos», más abajo). Al coger un mando todo vuelve a ser como antes.
-- En el exterior los personajes también parpadean, miran y mueven los labios al hablar. Antes solo lo hacían en interiores.
-
-## Estado de la versión 2.8.1
-
-- En las misiones del Pip-Boy, el stick derecho sube y baja los objetivos que no caben.
-- La misión activa se guarda con la partida: al cargar, la brújula sigue señalando la misma.
+- En el exterior los personajes también parpadean, miran y mueven los labios al hablar.
+- En las misiones del Pip-Boy, el stick derecho sube y baja los objetivos que no caben. La misión activa se guarda con la partida.
 
 ## Estado de la versión 2.8
 
