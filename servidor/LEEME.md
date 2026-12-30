@@ -10,6 +10,7 @@ plan gratuito de Cloudflare y no necesita mantenimiento.
 | `local.mjs` | El mismo servidor en este PC, para probar sin cuenta. No instala nada |
 | `prueba/Prueba.java` | Prueba de la conexión de las gafas en el PC |
 | `prueba/publicas.mjs` | Prueba de las balizas públicas y de los abusos |
+| `prueba/tres.mjs` | Prueba de la tercera plaza, de los amigos y de que las versiones de antes no notan nada |
 
 ## Ponerlo en marcha (una vez)
 
@@ -40,6 +41,13 @@ agotarse deja de funcionar hasta las 00:00 UTC, sin cobrar nada; en la misma wif
 
 Cuando los routers dejan que las gafas se hablen directamente, que es lo que se intenta siempre, una pareja gasta solo unas pocas
 peticiones para encontrarse, y ese tiempo no cuenta.
+
+## Tres jugadores
+
+El servidor ya lo admite, pero el juego no hasta la 2.8.1. El anfitrión abre una segunda conexión en `/room/<CÓDIGO>/third` y por ahí entra
+el tercero: son dos parejas en la misma sala, y el anfitrión le cuenta a cada invitado lo que tiene que saber del otro. Mientras nadie la
+abra, la sala es de dos, como hasta ahora, y las versiones anteriores ni la ven ni reciben nada distinto. Está todo explicado al principio
+de `salas.js`. Tres jugadores que pasen por el servidor gastan el doble que dos.
 
 ## Quién ve qué
 
@@ -79,6 +87,9 @@ Las balizas públicas, contra ese servidor o contra el motor de Cloudflare en es
 
 ```powershell
 node servidor/prueba/publicas.mjs ws://localhost:8787
+```
+```powershell
+node servidor/prueba/tres.mjs ws://localhost:8787
 ```
 
 Port Dev y los Live Report, con una clave cualquiera de 64 cifras hexadecimales y los plazos 600 veces más cortos:

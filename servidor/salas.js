@@ -1,7 +1,10 @@
 // Salas de F3Quest: pasa a unas gafas lo que dicen las otras, y nada más (Cloudflare Workers, plan gratuito).
 //
 //   wss://<servidor>/room/<CÓDIGO>     cinco letras, sin vocales (no salen palabras) y en mayúsculas
+//   wss://<servidor>/room/<CÓDIGO>/third   la tercera plaza (desde la 2.8.1): otra pareja en la misma sala
 //   wss://<servidor>/public/<LISTA>    las balizas públicas: un mensaje de texto con una por línea, y se cierra
+//   wss://<servidor>/public/<LISTA>/3  y también las que ya tienen a uno y aún admiten a otro (desde la 2.8.1)
+//   wss://<servidor>/friends           quién de los amigos está jugando (Room.presence)
 //   X-F3-Role: host | guest            quien ha puesto la baliza, o quien ha escrito el código
 //   X-F3-Key: 64 cifras hexadecimales  32 al azar en cada arranque (quien vuelve de un corte ocupa su propio sitio) y 32 que
 //                                      siempre son las mismas en esas gafas, para poder bloquear a alguien. Port Dev añade
@@ -12,6 +15,13 @@
 // En una sala caben dos: uno que la abre y uno que entra. Lo que envía uno (mensajes binarios) le llega al otro. El servidor
 // solo dice "here <quién>" y "gone", cuando el otro llega o se va. <quién> sale de esas 32 cifras, pero no se puede volver atrás.
 // Respuestas sin entrar: 404 no hay nadie con ese código; 409 el sitio está ocupado, o no se le quiere; 400 y 426, no es F3Quest.
+//
+// La tercera plaza: el anfitrión que la admite abre otra conexión en /third, como host y con las mismas 64 cifras, y mientras la
+// tenga cabe otro invitado, que entra por /third como guest. Lo de esa pareja va igual que lo de la primera ("here", "gone" y los
+// mensajes) y no se cruza con ella: lo que un invitado tenga que saber del otro se lo cuenta el anfitrión. Quien solo tiene un código
+// prueba la sala, y si le dicen 409, /third: 404, no la hay (ningún anfitrión de antes de la 2.8.1 la abre); 409, ocupada, o no se le
+// quiere; 403, quiere abrirla quien no es el anfitrión. En /public/<LISTA>/3 esas balizas llevan un sexto campo: third.
+// Las versiones de antes no notan nada: ni ven la plaza ni cambia lo que reciben.
 //
 // Baliza pública: el que abre envía su ficha, un mensaje binario que empieza por CARD y no se le pasa al otro. Líneas: lista
 // (huella de los datos y protocolo: solo se ven los que pueden jugar juntos), nombre, nivel, sitio, 1 si no puede entrar nadie, y
@@ -26,8 +36,10 @@
 
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 
-const ROOM = /^\/room\/([BCDFGHJKLMNPQRSTVWXYZ]{5})$/;
-const PUBLIC = /^\/public\/([0-9a-f]{8}-\d{1,3})$/;
+const ROOM = /^\/room\/([BCDFGHJKLMNPQRSTVWXYZ]{5})(\/third)?$/;
+const PUBLIC = /^\/public\/([0-9a-f]{8}-\d{1,3})(\/3)?$/;
+const LIST = /^[0-9a-f]{8}-\d{1,3}$/;
+const FACING = { host: "guest", guest: "host", host3: "guest3", guest3: "host3" };  // con quién habla cada uno
 const BIGGEST = 16384;       // bytes por mensaje
 const SILENT = 15000;        // ms: un invitado habla cada segundo; callado tanto tiempo, ya no está
 const CARD = 3, REPORT = 4;
@@ -53,17 +65,19 @@ export default {
     const room = path.match(ROOM);
     const list = path.match(PUBLIC);
     const desk = path === "/dev";
-    if (!room && !list && !desk) return new Response("F3Quest\n");
+    const friends = path === "/friends";
+    if (!room && !list && !desk && !friends) return new Response("F3Quest\n");
     if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") return new Response("websocket\n", { status: 426 });
     if (!/^(host|guest)$/.test(request.headers.get("X-F3-Role") || "") || !/^([0-9a-f]{64}){1,2}$/.test(request.headers.get("X-F3-Key") || ""))
       return new Response("role, key\n", { status: 400 });
+    if (friends) return env.ROOMS.get(env.ROOMS.idFromName("friends")).fetch(request);
     if (room) return env.ROOMS.get(env.ROOMS.idFromName(room[1])).fetch(request);
 
     if (desk && request.headers.get("X-F3-Role") === "host")
       return isDev(request, env) ? theDesk(env).fetch(request) : new Response("key\n", { status: 403 });
 
     const viewer = whoIs(request);
-    const all = await (await (desk ? tellDesk(env, "status", { viewer }) : board(env, list[1], "list", { viewer }))).text();
+    const all = await (await (desk ? tellDesk(env, "status", { viewer }) : board(env, list[1], "list", { viewer, third: !!list[2] }))).text();
     const [client, server] = Object.values(new WebSocketPair());
     server.accept();
     say(server, all);
@@ -107,14 +121,24 @@ export class Room {
 
   async fetch(request) {
     if (new URL(request.url).pathname === "/told") return this.told(await request.text());  // solo la llama Desk
-    const role = request.headers.get("X-F3-Role");
+    const path = new URL(request.url).pathname;
+    if (path === "/friends") return this.friend(request);
+    const third = !!path.match(ROOM)[2];
+    const role = request.headers.get("X-F3-Role") + (third ? "3" : ""), guest = role.startsWith("guest");
     const key = request.headers.get("X-F3-Key").slice(0, 32);
     const who = whoIs(request), dev = isDev(request, this.env);
-    const other = role === "host" ? "guest" : "host";
+    if (third) {
+      const owner = this.in("host")[0]?.deserializeAttachment();
+      if (!owner || (guest && (owner.report || !this.in("host3").length))) return new Response("nobody\n", { status: 404 });
+      if (!guest && (owner.key !== key || owner.who !== who)) return new Response("owner\n", { status: 403 });
+      const twice = guest && [owner, ...this.in("guest").map((ws) => ws.deserializeAttachment())].some((o) => o.who === who);
+      if (twice || (guest && owner.not.includes(who))) return new Response("taken\n", { status: 409 });
+    }
+    const other = FACING[role];
     const there = this.in(role);
     const mine = there.filter((ws) => ws.deserializeAttachment().key === key);
     const taken = there.filter((ws) => !mine.includes(ws));
-    const gone = role === "guest" ? taken.filter((ws) => Date.now() - (this.heard.get(ws) || 0) > SILENT) : [];
+    const gone = guest ? taken.filter((ws) => Date.now() - (this.heard.get(ws) || 0) > SILENT) : [];
     if (taken.length > gone.length) return new Response("taken\n", { status: 409 });
     const others = this.in(other);
     const reports = role === "guest" && others.some((ws) => ws.deserializeAttachment().report);
@@ -123,28 +147,72 @@ export class Room {
 
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [role]);
-    const me = { key, who, dev, not: [], room: new URL(request.url).pathname.match(ROOM)[1], home: home(request.headers.get("CF-Connecting-IP") || "") };
+    const me = { key, who, dev, not: [], room: path.match(ROOM)[1], home: home(request.headers.get("CF-Connecting-IP") || "") };
     server.serializeAttachment(me);
     this.heard.set(server, Date.now());
     for (const ws of [...mine, ...gone]) shut(ws, 4000, "replaced");
+    if (role === "host") for (const ws of this.in("host3")) if (ws.deserializeAttachment().key !== key) shut(ws, 4000, "replaced");
     for (const ws of others) {
       const o = ws.deserializeAttachment();
       say(ws, "here " + who + (dev ? " dev" : ""));
       say(server, "here " + o.who + (o.dev ? " dev" : ""));
     }
     if (reports) await this.desk("in", { code: me.room });
-    if (role === "guest") await this.list();
+    if (role !== "host") await this.list();
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  // Los amigos, en una sala solo para eso ("friends"): cada uno dice a quién tiene guardado (identificadores, uno por línea), y solo se
+  // cuentan algo los que se tienen el uno al otro. Se les dice "+<quién>" al llegar, "-<quién>" al irse y "ready" tras la lista entera.
+  // Aquí las etiquetas de las conexiones son los identificadores
+  friend(request) {
+    const who = whoIs(request);
+    const [client, server] = Object.values(new WebSocketPair());
+    const old = this.in(who);
+    this.ctx.acceptWebSocket(server, [who]);
+    server.serializeAttachment({ who, friend: true, contacts: [] });
+    for (const ws of old) {
+      this.farewell(ws);
+      shut(ws, 4000, "replaced");
+    }
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  mutual(who, contacts) {
+    return contacts.flatMap((id) => this.in(id)).filter((ws) => ws.deserializeAttachment().contacts.includes(who));
+  }
+
+  farewell(ws) {
+    const me = ws.deserializeAttachment();
+    for (const to of this.mutual(me.who, me.contacts)) say(to, "-" + me.who);
+  }
+
+  presence(ws, message) {
+    const me = ws.deserializeAttachment();
+    if (typeof message === "string" || message.byteLength > 1024) return;
+    const allowed = spend(me);
+    if (allowed) {
+      const before = me.contacts;
+      me.contacts = [...new Set(new TextDecoder().decode(message).split("\n"))].filter((id) => id !== me.who && /^[0-9a-f]{16}$/.test(id)).slice(0, 50);
+      for (const to of this.mutual(me.who, before.filter((id) => !me.contacts.includes(id)))) say(to, "-" + me.who);
+      for (const to of this.mutual(me.who, me.contacts)) {
+        if (!before.includes(to.deserializeAttachment().who)) say(to, "+" + me.who);
+        say(ws, "+" + to.deserializeAttachment().who);
+      }
+      say(ws, "ready");
+    }
+    ws.serializeAttachment(me);
+  }
+
   async webSocketMessage(ws, message) {
+    if (ws.readyState === OPEN && ws.deserializeAttachment()?.friend) return this.presence(ws, message);
     if (ws.readyState !== OPEN || typeof message === "string" || message.byteLength > BIGGEST || !message.byteLength) return;
     this.heard.set(ws, Date.now());
-    const host = this.ctx.getTags(ws)[0] === "host";
+    const role = this.ctx.getTags(ws)[0], host = role === "host";
     const first = new Uint8Array(message, 0, 1)[0];
     if (first === CARD) return host ? this.card(ws, message.slice(1)) : undefined;
     if (first === REPORT) return host ? this.report(ws, message.slice(1)) : undefined;
-    for (const to of this.in(host ? "guest" : "host")) say(to, message);
+    for (const to of this.in(FACING[role])) say(to, message);
   }
 
   async desk(what, body) {
@@ -164,7 +232,7 @@ export class Room {
     }
     if (!spend(me)) return ws.serializeAttachment(me);
     const [list, name, level, place, version, space, ...at] = new TextDecoder().decode(bytes).split("\n");
-    if (!PUBLIC.test("/public/" + list) || !clean(name)) return;
+    if (!LIST.test(list) || !clean(name)) return;
     const was = me.report;
     me.report = true;  // ya: mientras contesta Desk no debe entrar nadie
     ws.serializeAttachment(me);
@@ -174,7 +242,7 @@ export class Room {
     if (word !== "ok") ws.serializeAttachment({ ...ws.deserializeAttachment(), report: false });
     if (word === "ok" && was) return;  // lo ha repetido
     if (word === "ok") {
-      for (const guest of this.in("guest")) if (!guest.deserializeAttachment().dev) shut(guest, 4001, "report");
+      for (const guest of [...this.in("guest"), ...this.in("guest3")]) if (!guest.deserializeAttachment().dev) shut(guest, 4001, "report");
     }
     say(ws, "report " + word);
   }
@@ -192,7 +260,7 @@ export class Room {
 
   async card(ws, bytes) {
     const [list, name, level, place, busy, ...not] = new TextDecoder().decode(bytes).split("\n");
-    if (!PUBLIC.test("/public/" + list) || !clean(name)) return;
+    if (!LIST.test(list) || !clean(name)) return;
     const me = ws.deserializeAttachment();
     if (me.report || (me.list && me.list !== list) || !spend(me)) return;
     Object.assign(me, { list, name: nameOf(name), level: levelOf(level), place: clean(place), busy: busy !== "0" });
@@ -204,6 +272,11 @@ export class Room {
       shut(guest, 4001, "blocked");
       say(ws, "gone");  // ya: él puede no contestar al cierre
     }
+    for (const guest of this.in("guest3")) {
+      if (!me.not.includes(guest.deserializeAttachment().who)) continue;
+      shut(guest, 4001, "blocked");
+      for (const to of this.in("host3")) say(to, "gone");
+    }
     await this.list();
   }
 
@@ -213,6 +286,7 @@ export class Room {
       const me = ws.deserializeAttachment();
       if (!me.list) continue;
       const card = { code: me.room, owner: me.who, contacts: me.contacts || [], name: me.name, level: me.level, place: me.place, busy: me.busy || this.in("guest").length > 0, home: me.home };
+      card.third = !me.busy && this.in("guest").length > 0 && this.in("host3").length > 0 && !this.in("guest3").length;
       const now = JSON.stringify(card);
       if (now === me.told && Date.now() - me.toldAt < REPEAT) continue;
       Object.assign(me, { told: now, toldAt: Date.now() });
@@ -232,13 +306,20 @@ export class Room {
   }
 
   async left(ws) {
+    if (ws.deserializeAttachment()?.friend) {
+      shut(ws, 1000, "bye");
+      if (!this.in(this.ctx.getTags(ws)[0]).some((o) => o !== ws)) this.farewell(ws);
+      return;
+    }
     this.heard.delete(ws);
     const role = this.ctx.getTags(ws)[0];
     const me = ws.deserializeAttachment();
     shut(ws, 1000, "bye");
     if (this.in(role).some((o) => o !== ws)) return;  // ya ha vuelto por otra conexión
-    const others = this.in(role === "host" ? "guest" : "host");
+    const others = this.in(FACING[role]);
     for (const to of others) say(to, "gone");
+    if (role === "host3" || role === "guest3") return this.list();
+    if (role === "host") for (const to of this.in("host3")) shut(to, 4000, "ended");  // sin la baliza no hay plaza
     if (role === "guest" && me?.dev && others.some((o) => o.deserializeAttachment().report)) await this.desk("out", { code: me.room });
     if (role === "host" && me?.report) await this.desk("lost", { code: me.room });
     if (role === "guest") return this.list();
@@ -357,7 +438,7 @@ export class Desk {
     if (ws.readyState !== OPEN) return;
     const [word, about] = (typeof message === "string" ? message : new TextDecoder().decode(message)).split("\n");
     const slot = this.get("slot"), that = slot && slot.code === about;
-    if (word === "on" && PUBLIC.test("/public/" + about)) {
+    if (word === "on" && LIST.test(about)) {
       this.set("dev", { list: about, who: ws.deserializeAttachment().who, gone: 0 });
       say(ws, slot ? "report\t" + slot.card : "report");
     }
@@ -412,12 +493,12 @@ export class Board {
         return new Response("full\n", { status: 429 });
       }
       this.sql.exec("INSERT INTO beacons VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (code) DO UPDATE SET name = excluded.name, level = excluded.level, place = excluded.place, busy = excluded.busy, home = excluded.home, seen = excluded.seen",
-        b.code, b.name, b.level, b.place, b.busy ? 1 : 0, from, now, now);
+        b.code, b.name, b.level, b.place, b.third ? 2 : b.busy ? 1 : 0, from, now, now);
       if (b.contacts?.length) this.sql.exec("INSERT INTO audience VALUES (?, ?, ?)", b.code, b.owner, "|" + b.contacts.join("|") + "|");
       return new Response();
     }
-    const all = this.sql.exec("SELECT code, level, name, place, CASE WHEN instr(contacts, ?) > 0 THEN owner END AS contact FROM beacons LEFT JOIN audience USING(code) WHERE busy = 0 AND seen >= ? ORDER BY (contact IS NOT NULL) DESC, since DESC LIMIT ?", "|" + b.viewer + "|", now - FORGET, SHOWN).toArray();
-    return new Response(all.map((r) => [r.code, r.level, r.name, r.place].join("\t") + (r.contact ? "\t" + r.contact : "")).join("\n"));
+    const all = this.sql.exec("SELECT code, level, name, place, busy, CASE WHEN instr(contacts, ?) > 0 THEN owner END AS contact FROM beacons LEFT JOIN audience USING(code) WHERE (busy = 0 OR busy = ?) AND seen >= ? ORDER BY (contact IS NOT NULL) DESC, since DESC LIMIT ?", "|" + b.viewer + "|", b.third ? 2 : 0, now - FORGET, SHOWN).toArray();
+    return new Response(all.map((r) => [r.code, r.level, r.name, r.place].join("\t") + (r.busy === 2 ? "\t" + (r.contact || "") + "\tthird" : r.contact ? "\t" + r.contact : "")).join("\n"));
   }
 }
 
