@@ -238,7 +238,7 @@ Fuera, el agua cuenta por honda que sea (2.1.5): hasta la 2.1.4 solo se buscaba 
 mapa con la gráfica y lo compara con el del procesador. El 27-12-2026, 8 puntos distintos de 118272 como mucho; leerlo cuesta 0,6 ms por ojo a 1680x1760.
 En PC salen en `f3info extrender` con `F3_RELIEVE=1` y horas; `F3_SIN_SOL=1` las quita, para comparar.
 
-## Cristales, puertas grandes y acentos (2.7.2)
+## Cristales, puertas grandes y acentos (2.8)
 
 - Cristales: una luna que solo tiñe (`NifShape::pane`) multiplica lo de detrás en vez de sumarle un velo. En un modelo con varios vidrios, cada uno
   se ordena por su sitio (`alone`), y los trozos sueltos de una misma forma, entre ellos (`parts`, `android/glass_gl.h`). `f3info cristales <Data>`.
