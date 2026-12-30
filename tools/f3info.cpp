@@ -96,6 +96,9 @@ int main(int argc, char** argv) {
         std::ifstream f(at ? at : "android/assets/origami.pak", std::ios::binary);
         std::vector<uint8_t> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         if (!b.empty() && !loadOrigami(b)) std::fprintf(stderr, "origami.pak no se lee\n");
+        std::ifstream y("android/assets/new_year.pak", std::ios::binary);
+        const std::vector<uint8_t> own((std::istreambuf_iterator<char>(y)), std::istreambuf_iterator<char>());
+        if (!own.empty() && !loadFestive(own)) std::fprintf(stderr, "new_year.pak no se lee\n");
     }
     if (cmd == "origami") { const int r = origamiCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "focos") { const int r = focosCommand(argc, argv); return r == 2 ? usage() : r; }

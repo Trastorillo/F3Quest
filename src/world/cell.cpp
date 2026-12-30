@@ -7,6 +7,7 @@
 #include "world/collision.h"
 #include "world/destruction.h"
 #include "world/fx.h"
+#include "world/new_year_decor.h"
 #include "world/origami.h"
 
 #include <algorithm>
@@ -187,7 +188,7 @@ std::string GameData::localized(const std::string& path) const {
 }
 
 bool GameData::exists(const std::string& path) const {
-    if (generated_->find(path) || origamiFile(path, nullptr)) return true;
+    if (generated_->find(path) || origamiFile(path, nullptr) || festiveFile(path, nullptr)) return true;
     const std::string p = localized(path);
     for (const auto& a : archives_)
         if (a->find(p)) return true;
@@ -199,7 +200,7 @@ bool GameData::read(const std::string& path, std::vector<uint8_t>& out) const {
         out = *g;
         return true;
     }
-    if (origamiFile(path, &out)) return true;
+    if (origamiFile(path, &out) || festiveFile(path, &out)) return true;
     const std::string p = localized(path);
     for (auto it = archives_.rbegin(); it != archives_.rend(); ++it)
         if (const auto* e = (*it)->find(p)) return (*it)->read(*e, out);
@@ -731,6 +732,16 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
             p.wall = uint8_t(wall);
             std::memcpy(p.wallHalf, wallHalf, sizeof(wallHalf));
             refMatrix(pos, rot, scale, p.m);
+            out.placements.push_back(p);
+            continue;
+        }
+        if (place && isFestive(baseId)) {  // el cartel y la corona de Año Nuevo, que no son del juego
+            const auto [it, fresh] = modelIndex.try_emplace("adorno " + std::to_string(baseId), -1);
+            if (NifModel own; fresh && festiveModel(baseId, own)) it->second = addModel(std::move(own), it->first);
+            if (it->second < 0) continue;
+            Placement p;
+            p.model = it->second, p.refId = ref->formId, p.baseId = baseId, p.ghost = place->ghost;
+            refMatrix(pos, rot, place->scale, p.m);
             out.placements.push_back(p);
             continue;
         }

@@ -1,10 +1,10 @@
 # F3Quest
 
-Motor libre para jugar en VR, en Meta Quest 3 (standalone, OpenXR), con **tu propia copia de Fallout 3 para PC**.
+Motor libre para jugar en VR, en Meta Quest 3, 3S y 2 (standalone, OpenXR), con **tu propia copia de Fallout 3 para PC**.
 
 [Descargar F3quest.apk](https://github.com/Trastorillo/F3Quest/releases/latest/download/F3quest.apk) · [Versiones anteriores](https://github.com/Trastorillo/F3Quest/releases) · [Controles](#controles) · [Cooperativo](COOPERATIVO.md)
 
-## Instalar o actualizar en Quest 3
+## Instalar o actualizar en Quest 3 y Quest 2
 
 **Si ya juegas**, instala el APK encima del anterior. **Desinstalar borra las partidas locales.**
 Conserva los DLC que usaste y guarda en otra ranura si quieres poder volver a una versión anterior.
@@ -26,9 +26,10 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 
 ## Estado de la versión 3.0.1
 
+- También funciona en Quest 2.
 - Las palancas de las puertas de los Refugios 92, 106 y 112, y la del 101 al volver, abren su puerta. Antes desaparecía la consola y la puerta no se movía. Las partidas en las que ya había desaparecido la recuperan al cargar.
 - Modo Quality: los robots, el portón de Megaton, las puertas y otras cosas de metal brillan como el acero de las armas, con el óxido mate. En las casas de chapa cada plancha tiene su propio grado, de mate a acero; sus puertas no llevan ese brillo, y la de la muralla de Megaton, por dentro, muy poco.
-- La última nevada del Yermo: el 1 de enero, según el reloj de las gafas, nieva en todo el Yermo Capital, también en Megaton y en Washington, con luz de invierno y un aviso de Vault-Tec al salir. Megaton se llena de luces: el árbol junto a la bomba, guirnaldas entre las pasarelas y en el bar de Moriarty, y un «Happy New Year» con su estrella en el portón. Son objetos del propio juego, leídos de tu copia. No hace falta conexión, no cambia la partida y el 2 de enero ya no está.
+- La última nevada del Yermo: el 1 de enero, según el reloj de las gafas, nieva en todo el Yermo Capital, también en Megaton y en Washington, con luz de invierno y un aviso de Vault-Tec al salir. Megaton se llena de luces: el árbol junto a la bomba, guirnaldas entre las pasarelas y en el bar de Moriarty, y un «Happy New Year» con su estrella en el portón. Son objetos del propio juego, leídos de tu copia; en el bar hay además un cartel y una corona hechos para F3Quest. No hace falta conexión, no cambia la partida y el 2 de enero ya no está.
 - Sin mandos, junto a cada mano salen pistas con el dibujo del gesto que hace falta, hasta que se aprende. En `Settings > Hands` está la lista entera de gestos y se quitan o se vuelven a ver las pistas (`Hand Hints`).
 - Sin mandos, los avisos del juego nombran el gesto en vez del botón (`Pinch: Talk to...`).
 

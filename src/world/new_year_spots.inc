@@ -37,5 +37,6 @@
     {kSaloon, 0x0001D3ED, {1398.0f, -152.0f, 90.0f}, {0.0000f, 0.0000f, 1.5708f}, 0.357f},  // el hueco de la escalera
     {kSaloon, 0x0001D3EB, {1150.0f, -151.0f, 88.0f}, {0.0000f, 0.0000f, -3.1416f}, 0.240f},
     {kSaloon, 0x0001D3ED, {1396.0f, 215.0f, 88.0f}, {0.0000f, 0.0000f, 0.0000f}, 0.240f},
-    {kSaloon, 0x00026543, {1300.0f, -148.0f, 84.0f}, {1.5708f, 0.0000f, 0.0000f}, 0.720f},  // la corona: un neumático
     {kSaloon, 0x00068AC0, {1392.0f, -112.0f, -31.0f}, {0.0000f, 0.1500f, 0.0000f}, 1.100f},  // gorro de fiesta en la caja
+    {kSaloon, 0xFD0000F0, {1392.5f, 30.0f, 139.0f}, {0.0000f, 0.0000f, 0.0000f}, 78.000f},  // el cartel, en la barandilla del altillo
+    {kSaloon, 0xFD0000F1, {971.5f, 20.0f, 75.0f}, {0.0000f, 0.0000f, 3.1416f}, 50.000f},  // la corona, sobre la puerta

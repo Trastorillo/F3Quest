@@ -905,6 +905,12 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
                 AAsset_close(a);
                 LOGI("figuras de origami: %zu%s", f3::origamiCount(), ok ? "" : " (no se leen)");
             }
+            // Y el cartel y la corona de Año Nuevo
+            if (AAsset* a = AAssetManager_open(app.android->activity->assetManager, "new_year.pak", AASSET_MODE_BUFFER)) {
+                std::vector<uint8_t> all(size_t(AAsset_getLength64(a)));
+                if (AAsset_read(a, all.data(), all.size()) != int(all.size()) || !f3::loadFestive(all)) LOGE("new_year.pak no se lee");
+                AAsset_close(a);
+            }
             if (AAsset* a = AAssetManager_open(app.android->activity->assetManager, "whale_numbers.r8", AASSET_MODE_BUFFER)) {
                 std::vector<uint8_t> all(size_t(AAsset_getLength64(a)));
                 if (AAsset_read(a, all.data(), all.size()) != int(all.size()) || !f3::loadWhaleNumbers(std::move(all))) LOGE("ballena: las cifras no se leen");
