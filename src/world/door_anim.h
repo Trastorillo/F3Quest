@@ -21,7 +21,8 @@ public:
     // sigue desde donde iba.
     bool start(const CellScene& sc, int placement, bool open);
     // Abre o cierra una colocación, con su colisión. Mientras se mueve choca cerrada; al acabar de abrirse deja pasar,
-    // pero sigue sosteniendo donde se pinta (CollisionWorld::setOpened). Sin animación, abierta se quita de en medio.
+    // pero sigue sosteniendo donde se pinta (CollisionWorld::setOpened). Sin animación, una puerta abierta se quita
+    // de en medio, y lo que no es una puerta se queda donde está.
     // instant: ya está así (al cargar una partida o volver a la celda), no se la ve moverse. Devuelve si se mueve.
     bool setOpen(CellScene& sc, CollisionWorld& collision, int placement, bool open, bool instant = false);
     // Lo que "dura" una animación en bucle: no se acaba hasta que le ponen otra

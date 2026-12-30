@@ -1754,6 +1754,22 @@ bool GameWorld::hasActivate(uint32_t id) {
     return s && s->script && rt_.scriptHasBlock(s->script, kBlockOnActivate);
 }
 
+// Puerta que se abre y se cierra: las DOOR y los activadores con modelo de puerta (la engranaje del Refugio 101)
+bool GameWorld::isGate(const RefState& s) const {
+    if (s.baseType == fourcc("DOOR")) return true;
+    const Record* r = s.baseType == fourcc("ACTI") ? esm_.byFormId(s.base) : nullptr;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!r || !esm_.subRecords(*r, subs, scratch)) return false;
+    for (const SubRecord& m : subs)
+        if (m.type == fourcc("MODL")) {
+            std::string path(reinterpret_cast<const char*>(m.data), m.size);
+            for (char& c : path) c = char(std::tolower(uint8_t(c)));
+            return path.find("door") != std::string::npos;
+        }
+    return false;
+}
+
 bool GameWorld::activate(uint32_t id) {
     RefState* s = ref(id);
     if (!s || !s->enabled) return false;
@@ -4026,8 +4042,9 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "GetIsCurrentPackage") return T && T->current == argForm(c, 0);
-    // 1 abierta, 3 cerrada; también muebles y activadores con animación de abrir (el escritorio del supervisor)
-    if (f == "GetOpenState") return T ? (T->open ? 1 : 3) : 0;
+    // 1 abierta, 2 abriéndose, 3 cerrada, 4 cerrándose; también muebles y activadores con animación de abrir (el escritorio del
+    // supervisor). A medio abrir, la palanca de un refugio no hace nada
+    if (f == "GetOpenState") return T ? (T->open ? 1 : 3) + (here(*T) && view_.doorMoving(t)) : 0;
     if (f == "GetLocked") return T && doorLocked(t);
     if (f == "GetScale") return t == QuestRuntime::kPlayerRef ? scale_ : 1;
     if (f == "GetObjectiveCompleted") return (double)objectivesDone_.count({argForm(c, 0), uint32_t(argNum(c, 1))});
@@ -4506,7 +4523,10 @@ double GameWorld::call(const ScriptCall& c) {
         else {
             RefState* a = ref(t);
             // "Activate" a secas desde otro bloque de su guion: lo de siempre. Con 1 detrás, su OnActivate
-            if (a && hasActivate(t) && !(t == c.self && argNum(c, 1) == 0)) {
+            // Una puerta "activada por el jugador" desde otro guion, sin el 1: se abre. Su OnActivate es para cuando la toca él, y solo
+            // dice que se abre desde otro sitio: las palancas de los refugios 92, 101, 106 y 112 no abrían nada
+            const bool opens = a && !a->teleport && argNum(c, 1) == 0 && argForm(c, 0) == QuestRuntime::kPlayerRef && isGate(*a);
+            if (a && hasActivate(t) && !opens && !(t == c.self && argNum(c, 1) == 0)) {
                 uint32_t who = argForm(c, 0) ? argForm(c, 0) : c.self ? c.self : QuestRuntime::kPlayerRef;
                 activating_.insert(t);
                 rt_.runObjectScript(t, a->script, kBlockOnActivate, who);

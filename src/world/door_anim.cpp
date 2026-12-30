@@ -48,6 +48,8 @@ bool DoorAnimator::start(const CellScene& sc, int placement, bool open) {
 bool DoorAnimator::setOpen(CellScene& sc, CollisionWorld& collision, int placement, bool open, bool instant) {
     if (placement < 0 || size_t(placement) >= sc.placements.size()) return false;
     if (!start(sc, placement, open)) {
+        // Un activador cualquiera (la consola con la palanca de los refugios): no es una puerta, se queda en su sitio
+        if (std::none_of(sc.doors.begin(), sc.doors.end(), [&](const Door& d) { return d.placement == placement; })) return false;
         sc.placements[size_t(placement)].hidden = open;
         collision.setEnabled(placement, !open);
         return false;

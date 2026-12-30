@@ -742,6 +742,7 @@ private:
     const std::vector<SeatSpot>& spotsOf(uint32_t base);
     bool seatSpot(uint32_t furniture, int place, SeatSpot& out);
     int freePlace(uint32_t furniture, uint32_t who, const float* near = nullptr);
+    bool isGate(const RefState& s) const;
     bool reachable(const RefState& a, uint32_t furniture, const SeatSpot& s);
     void loadSeatIdles();
     const SeatIdle* seatIdle(uint32_t who, uint32_t furnitureBase, int type, int state);
