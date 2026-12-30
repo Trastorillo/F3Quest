@@ -54,6 +54,8 @@ public:
     void modMiscStat(int index, double delta) override;
     bool drunk() override;
     void setOrigamiFound(int n) override { origamiFound_ = n; }
+    std::vector<uint32_t> questsFollowed() const override { return menus_.followed(); }
+    void followQuests(const std::vector<uint32_t>& all) override { menus_.follow(all); }
     int origamiFound() const { return origamiFound_; }
     void rewardXP(int xp) override;
     void rewardKarma(int karma) override;

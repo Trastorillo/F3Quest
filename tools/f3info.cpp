@@ -1730,6 +1730,7 @@ int letrerosCommand(int argc, char** argv);  // tools/f3letreros.cpp
 int rusoCommand(int argc, char** argv);  // tools/f3ruso.cpp
 int acentosCommand(int argc, char** argv);
 int rejasCommand(int argc, char** argv);  // tools/f3rejas.cpp
+int cintasCommand(int argc, char** argv);  // tools/f3cintas.cpp
 int texturasCommand(int argc, char** argv);  // tools/f3texturas.cpp
 int vatsCommand(int argc, char** argv);  // f3vats.cpp
 int punteriaCommand(int argc, char** argv);  // tools/f3punteria.cpp
@@ -1805,6 +1806,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "letreros") { const int r = letrerosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "acentos") { const int r = acentosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "rejas") { const int r = rejasCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "cintas") { const int r = cintasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "texturas") { const int r = texturasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ruso") { const int r = rusoCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "brujula") { const int r = brujulaCommand(argc, argv); return r == 2 ? usage() : r; }

@@ -331,6 +331,9 @@ public:
     virtual double miscStat(int index) { (void)index; return 0; }
     virtual bool drunk() { return false; }  // al jugador le está haciendo efecto el alcohol
     virtual void setOrigamiFound(int n) { (void)n; }  // figuras de origami con la nota leída, para las estadísticas
+    // La misión que sigue la brújula (0: sin elegir) y, detrás, las conocidas en el orden en que llegaron
+    virtual std::vector<uint32_t> questsFollowed() const { return {}; }
+    virtual void followQuests(const std::vector<uint32_t>& all) { (void)all; }
     virtual void modMiscStat(int index, double delta) { (void)index; (void)delta; }
     virtual bool hasPerk(uint32_t ref, uint32_t perk) { (void)ref; return perks_.count(perk) != 0; }
     virtual void addPerk(uint32_t perk) { ++perks_[perk]; }

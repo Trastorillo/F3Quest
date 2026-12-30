@@ -139,6 +139,17 @@ public:
     uint32_t activeQuest() const;
     std::vector<MapDot> questDots(bool world) const;  // objetivos pendientes de la misión activa en ese mapa
     void setActiveQuest(uint32_t q) { activeQuest_ = q; touch(); }
+    // Para la partida guardada: la activa y, detrás, las conocidas por orden de llegada. Vacío: una partida anterior, sin apuntar
+    std::vector<uint32_t> followed() const {
+        std::vector<uint32_t> all = questOrder();
+        all.insert(all.begin(), activeQuest());
+        return all;
+    }
+    void follow(const std::vector<uint32_t>& all) {
+        activeQuest_ = all.empty() ? 0 : all.front();
+        questSeen_.assign(all.begin() + (all.empty() ? 0 : 1), all.end());
+        touch();
+    }
     LoadPlayer loadPlayer() const;  // lo que enseñan las pantallas de carga (load_screens.h)
     // Cada rato (CharacterSystem::tick): apunta las misiones nuevas para saber cuál llegó la última
     void noteQuests() const { questOrder(); }

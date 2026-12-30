@@ -827,6 +827,10 @@ std::vector<uint8_t> GameWorld::saveGame() {
     if (!hooks_.combat->risen.empty()) add(fourcc("RISN"), [&](SaveWriter& w) { io(w, hooks_.combat->risen); });  // cadáveres que un guion ha resucitado
     add(fourcc("ORIG"), [&](SaveWriter& w) { io(w, origamiFound_); });
     add(fourcc("KITS"), [&](SaveWriter& w) { io(w, kitsGiven_); });
+    add(fourcc("ACTQ"), [&](SaveWriter& w) {  // la misión que sigue la brújula
+        std::vector<uint32_t> all = hooks_.actors->questsFollowed();
+        io(w, all);
+    });
     if (whaleSecret_.stage) add(fourcc("WHAL"), [&](SaveWriter& w) { io(w, whaleSecret_.stage, whaleSecret_.mine, whaleSecret_.theirs); });
     add(kBody, [&](SaveWriter& w) { for (uint32_t& s : bodySlots) io(w, s); });  // las armas de la cadera y la espalda
     add(kFace, [&](SaveWriter& w) {
@@ -965,6 +969,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     }
     bool ok = true;
     hooks_.combat->risen.clear();
+    std::vector<uint32_t> followed;
     for (const SaveSection& s : secs) {
         SaveReader r(s.data, s.size);
         r.version = s.version;
@@ -992,6 +997,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         else if (s.tag == fourcc("RISN")) io(r, hooks_.combat->risen);
         else if (s.tag == fourcc("ORIG")) io(r, origamiFound_);
         else if (s.tag == fourcc("KITS")) io(r, kitsGiven_);
+        else if (s.tag == fourcc("ACTQ")) io(r, followed);
         else if (s.tag == fourcc("WHAL")) {
             io(r, whaleSecret_.stage, whaleSecret_.mine, whaleSecret_.theirs);
             if (whaleSecret_.stage < 0 || whaleSecret_.stage > WhaleSecret::kFound || whaleSecret_.mine < 0 || whaleSecret_.mine > 9 || whaleSecret_.theirs < 0 || whaleSecret_.theirs > 9) whaleSecret_ = {};
@@ -1021,6 +1027,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     if (!ok) return false;
     for (const auto& [id, s] : refs_)  // leídas antes que la lista de muertos de la partida
         if (s.bornDead) hooks_.combat->markBornDead(id);
+    hooks_.actors->followQuests(followed);
     hooks_.actors->setOrigamiFound(int(origamiFound_.size()));
     if (kitsGiven_ < 0) kitsGiven_ = int(origamiFound_.size()) / 3;  // antes de Trastorillo los daba la propia figura
     // Un DLC que no estaba cuando se guardó: sus misiones de inicio empiezan ahora
