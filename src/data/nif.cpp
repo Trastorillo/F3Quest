@@ -906,8 +906,8 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
     };
     auto blockReader = [&](int32_t b) { return Reader{data + blockStart[b], blockSize[b]}; };
 
-    // El portón de Megaton comparte texturas con las casas, pero el que se alza, por fuera, lleva el acero entero. Por dentro es otro modelo
-    // (las hojas y su muro), con poco. out.nodes: la raíz ya está puesta al leer sus formas
+    // El portón de Megaton comparte texturas con las casas, pero lleva su propio brillo: poco por fuera, donde se alza, y menos por dentro, que es
+    // otro modelo (las hojas y su muro). out.nodes: la raíz ya está puesta al leer sus formas
     auto rootHas = [&](const char* part) {
         std::string n = out.nodes.empty() ? "" : out.nodes[0].name;
         for (char& c : n) c = char(std::tolower(uint8_t(c)));
@@ -1053,7 +1053,10 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                 if (has(metal)) {
                     if (has("\\metalscrapdoor")) break;  // las puertas de las casas de Megaton quedan mejor mates
                     sh.steel = 0.27f, sh.mirrorScale = 1.0f, gloss = 40;
+                    // Con el acero entero, unas chapas tan grandes son negras con rayas blancas y no se les ve la textura
                     if (rootHas("megatongates") || rootHas("megatongatehouseout")) sh.steel = 0.1f, sh.mirrorScale = 0.5f, gloss = 20;
+                    else if (rootHas("megatongatehouse") && !has("\\metalfuselag04")) sh.steel = 0.13f, sh.mirrorScale = 0.6f, gloss = 25;  // menos el motor
+                    else if (has("\\metalscrapshingle") || has("\\metalscrapbeams")) sh.steel = 0.2f, sh.mirrorScale = 0.8f, gloss = 30;
                     break;
                 }
         if (sh.steel > 0) sh.mirror = "textures\\effects\\shinybright_e.dds", sh.shaderFlags = sh.shaderFlags < 0 ? 1 : sh.shaderFlags | 1;
@@ -1350,7 +1353,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             // como una malla cualquiera son manchas blancas (los propulsores de Andy en el cumpleaños)
             if (sh.shaderFlags >= 0 && (sh.shaderFlags & kShaderRefraction)) { out.skippedRefraction++; return; }
             if (!readGeometry(dataRef, xf, sh)) return;
-            if (sh.steel > 0 && skin < 0 && !rootHas("megatongatehouse01") && (sh.relief.find("\\metalscrapshingle") != std::string::npos || sh.relief.find("\\metalscrapbeams") != std::string::npos)) weatherPlates(sh);
+            if (sh.steel > 0 && skin < 0 && (sh.relief.find("\\metalscrapshingle") != std::string::npos || sh.relief.find("\\metalscrapbeams") != std::string::npos)) weatherPlates(sh);
             sh.ordered = orderedDepth > 0;
             finishGlass(sh);
             if (skin >= 0) {
