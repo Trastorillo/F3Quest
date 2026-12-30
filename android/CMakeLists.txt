@@ -46,8 +46,8 @@ target_sources(f3quest PRIVATE race_menu.cpp)
 target_sources(f3quest PRIVATE remote_player.cpp relay_android.cpp)
 # Brújula del visor
 target_sources(f3quest PRIVATE compass_vr.cpp)
-# Láser de los menús, sin mandos
-target_sources(f3quest PRIVATE pointer_vr.cpp)
+# Láser de los menús y pistas de los gestos, sin mandos
+target_sources(f3quest PRIVATE pointer_vr.cpp hand_hints_vr.cpp)
 # Gestos de la cara (parpadeo, mirada, labios con la voz)
 target_sources(f3quest PRIVATE face_anim_vr.cpp)
 # Prueba de los vídeos desde adb (no va en el APK): cmake --build build-android/native --target f3videotest

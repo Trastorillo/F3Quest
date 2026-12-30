@@ -1485,7 +1485,7 @@ std::string GameWorld::expandText(const std::string& s) const {
     if (s.find('&') == std::string::npos) return s;
     std::string out = s;
     // El original agarra con una tecla y suelta con la misma; aquí se suelta al abrir la mano
-    if (const size_t at = out.find("&sUActnGrab; again"); at != std::string::npos) out.replace(at, 18, "release the right grip");
+    if (const size_t at = out.find("&sUActnGrab; again"); at != std::string::npos) out.replace(at, 18, freeHands ? "open your right hand" : "release the right grip");
     const std::pair<const char*, std::string> keys[] = {
         {"&PCName;", playerName_.empty() ? std::string("Vault Dweller") : playerName_},
         {"&PCSex;", female_ ? "Female" : "Male"},
@@ -1494,26 +1494,26 @@ std::string GameWorld::expandText(const std::string& s) const {
         for (size_t at = 0; (at = out.find(k, at)) != std::string::npos; at += v.size()) out.replace(at, std::strlen(k), v);
     // Los controles que nombran los avisos del juego: "&sUActnJump;" es la frase ("push B") y "&-sUActnJump;" solo el
     // botón. Los de los mandos Touch (README, Controles)
-    struct Control { const char* name; const char* phrase; const char* button; };
+    struct Control { const char* name; const char* phrase; const char* button; const char* gesture; const char* hand; };
     static const Control kControls[] = {
-        {"sUActnJump", "push B", "B"},
-        {"sUActnMenumode", "push Y", "Y"},
-        {"sUActnRun", "push in the right stick", "right stick click"},
-        {"sUActnForward", "push the left stick", "the left stick"},
-        {"sUActnBack", "push the left stick", "the left stick"},
-        {"sUActnSldleft", "push the left stick", "the left stick"},
-        {"sUActnSldright", "push the left stick", "the left stick"},
-        {"sUActnActivate", "push A", "A"},
-        {"sUActnRdyitem", "push X", "X"},
-        {"sUActnUse", "pull the right trigger", "the right trigger"},
-        {"sUActnBlock", "point the right controller", "the right controller"},
-        {"sUActnVats", "pull the left trigger", "the left trigger"},
-        {"sUActnCrouch", "push in the left stick", "left stick click"},
-        {"sUActnGrab", "squeeze the right grip", "the right grip"},
+        {"sUActnJump", "push B", "B", "raise your flat left hand, palm up", "flat left hand up"},
+        {"sUActnMenumode", "push Y", "Y", "look at your left wrist", "left wrist"},
+        {"sUActnRun", "push in the right stick", "right stick click", "tilt your closed left fist further", "left fist"},
+        {"sUActnForward", "push the left stick", "the left stick", "close your left fist and tilt it", "your left fist"},
+        {"sUActnBack", "push the left stick", "the left stick", "close your left fist and tilt it", "your left fist"},
+        {"sUActnSldleft", "push the left stick", "the left stick", "close your left fist and tilt it", "your left fist"},
+        {"sUActnSldright", "push the left stick", "the left stick", "close your left fist and tilt it", "your left fist"},
+        {"sUActnActivate", "push A", "A", "pinch with your right hand", "right pinch"},
+        {"sUActnRdyitem", "push X", "X", "raise your right thumb with the index finger straight", "right thumb"},
+        {"sUActnUse", "pull the right trigger", "the right trigger", "bend your right index finger", "your right index finger"},
+        {"sUActnBlock", "point the right controller", "the right controller", "raise your right hand", "your right hand"},
+        {"sUActnVats", "pull the left trigger", "the left trigger", "close your left hand with the index finger straight and bend it", "your left index finger"},
+        {"sUActnCrouch", "push in the left stick", "left stick click", "lower your flat left hand, palm down", "flat left hand down"},
+        {"sUActnGrab", "squeeze the right grip", "the right grip", "close your right hand", "your right hand"},
     };
     for (const Control& c : kControls)
         for (bool phrase : {true, false}) {
-            const std::string k = std::string(phrase ? "&" : "&-") + c.name + ";", v = phrase ? c.phrase : c.button;
+            const std::string k = std::string(phrase ? "&" : "&-") + c.name + ";", v = freeHands ? phrase ? c.gesture : c.hand : phrase ? c.phrase : c.button;
             for (size_t at = 0; (at = out.find(k, at)) != std::string::npos; at += v.size()) out.replace(at, k.size(), v);
         }
     return out;

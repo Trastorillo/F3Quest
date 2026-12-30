@@ -53,6 +53,8 @@ struct GameOptions {
     bool laserDot = false;                    // punto rojo donde va a dar el tiro
     // Gestos con las manos (vr_hands.h) y la mira de las armas que la llevan
     bool holsters = true, chestStimpak = true, twoHands = true, scopes = true;
+    bool handHints = true;                    // pistas junto a las manos al jugar sin mandos (world/hand_hints.h)
+    int handsKnown = 0;                       // y los gestos que ya se ha visto hacer, un bit cada uno
     bool pipFront = false;                    // el Pip-Boy, en grande delante del jugador en vez de en la muñeca
     bool snapTurn = false, seated = true;     // de las gafas: los guarda Android con lo demás de la app
 
@@ -76,9 +78,11 @@ struct OptionRow {
     bool meter = false;
     float amount = 0;                         // barra, 0 a 1
     bool less = true, more = true;            // qué flechas se ven
+    bool info = false;                        // solo se lee
+    std::string about;                        // lo que sale debajo de la lista con ella elegida
 };
 
-enum class OptionsPage { kGameplay, kDisplay, kAudio, kControls, kVats, kFlight, kCount };
+enum class OptionsPage { kGameplay, kDisplay, kAudio, kControls, kHands, kVats, kFlight, kCount };
 const char* optionsPageName(OptionsPage p);
 std::vector<OptionRow> optionRows(const GameOptions& o, OptionsPage p);
 // Mueve la fila un paso (dir -1 o 1). true: ha cambiado

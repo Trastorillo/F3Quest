@@ -134,6 +134,23 @@ struct ShineSum {
 };
 // Suma el brillo (en gamma, como el juego) a un color lineal: (√c + s)², que es casi la gamma
 
+// Cuánto de metal pelado tiene un punto, por su color (lineal): el gris brilla entero y el óxido y la pintura, casi nada. Lo claro,
+// más que lo oscuro, que así el rayado de la textura sale en el reflejo como en la Magnum
+constexpr float kSteelRust = 2.2f, kSteelLight = 2.6f;
+// Y de color propio, menos: el metal se ve por lo que refleja
+constexpr float kSteelDim = 2.0f;
+// Lo que refleja: casi todo oscuro, con una franja clara y estrecha por encima del horizonte y otra floja por debajo, en gris. La Magnum lleva esos degradados pintados
+// en su textura; con el cubo del juego (casi negro y verdoso), un robot o una puerta quedaban planos. up: cuánto mira arriba el reflejo
+inline float steelSky(float up) {
+    auto step = [](float a, float b, float x) { x = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return x * x * (3 - 2 * x); };
+    return 0.02f + 1.6f * step(0.2f, 0.45f, up) * (1 - 0.88f * step(0.48f, 0.75f, up)) + 0.18f * step(0.1f, 0.4f, -up) * (1 - 0.8f * step(0.4f, 0.8f, -up));
+}
+inline float steelBare(const float c[3]) {
+    const float r = std::sqrt(std::max(c[0], 0.0f)), g = std::sqrt(std::max(c[1], 0.0f)), b = std::sqrt(std::max(c[2], 0.0f));
+    const float hi = std::max({r, g, b, 0.02f}), lo = std::min({r, g, b});
+    return std::clamp(1.3f - (hi - lo) / hi * kSteelRust, 0.1f, 1.0f) * std::min(hi * kSteelLight, 1.6f);
+}
+
 // El reflejo del entorno de los metales y los cristales: un cubo del juego con un entorno cualquiera, no el de verdad.
 // lit: la luz que le llega (lineal), que a oscuras no puede brillar. mask: cuánto refleja ese punto. Se suma con addShine
 constexpr float kMirror = 1.5f;       // cuánto del reflejo del juego: el suyo, con sus máscaras, casi no se nota en las gafas
@@ -156,10 +173,11 @@ inline void cubeAt(const Cube& c, const float d[3], float out[3]) {
         for (int q = 0; q < 3; ++q) out[q] += k * float(im.rgba[size_t(py * im.width + px) * 4 + size_t(q)]) / 255.0f;
     }
 }
-inline void mirrorLight(const Cube& c, const float bump[3], const float toEye[3], float mask, float scale, const float lit[3], float out[3]) {
+inline void mirrorLight(const Cube& c, const float bump[3], const float toEye[3], float mask, float scale, const float lit[3], float out[3], bool steel = false) {
     const float along = 2 * (bump[0] * toEye[0] + bump[1] * toEye[1] + bump[2] * toEye[2]);
     const float d[3] = {bump[0] * along - toEye[0], bump[1] * along - toEye[1], bump[2] * along - toEye[2]};
-    cubeAt(c, d, out);
+    if (steel) out[0] = out[1] = out[2] = steelSky(d[2]);
+    else cubeAt(c, d, out);
     for (int k = 0; k < 3; ++k) out[k] *= mask * kMirror * std::min(kMirrorLight * std::sqrt(std::max(lit[k], 0.0f)), 1.0f), out[k] = std::min(out[k] * scale / (1 + out[k] * kMirrorSoft), 1.0f);
 }
 

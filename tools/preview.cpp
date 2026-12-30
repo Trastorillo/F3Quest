@@ -567,7 +567,10 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                             }
                                             for (int k = 0; k < 3; ++k) c[k] *= 1 + fine[0];
                                         }
-                                        const ReliefPoint rp(nn, tt, float(s.tangents[size_t(s.indices[t]) * 4 + 3]), map, reliefAmount(el), fine);
+                                        ReliefPoint rp(nn, tt, float(s.tangents[size_t(s.indices[t]) * 4 + 3]), map, reliefAmount(el), fine);
+                                        const float steel = s.steel > 0 ? s.steel * reliefAmount(el) * steelBare(c) : 0;
+                                        rp.shine = std::max(rp.shine, steel);
+                                        for (int k = 0; k < 3; ++k) c[k] *= 1 - steel * kSteelDim;
                                         const float em[3] = {emis[0] * cam.emissiveMult, emis[1] * cam.emissiveMult, emis[2] * cam.emissiveMult};
                                         if (gSky) {
                                             const float seen = gSun ? gSun->seen(wp, rp.n, std::hypot(wp[0] - cam.pos[0], wp[1] - cam.pos[1], wp[2] - cam.pos[2])) : 1.0f;
@@ -587,7 +590,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                                 const int tx = ((int(std::floor(lerp(&V::u) * float(mw))) % mw) + mw) % mw, ty = ((int(std::floor(lerp(&V::v) * float(mh))) % mh) + mh) % mh;
                                                 mask = float(mirrorMask->rgba[size_t(ty * mw + tx) * 4]) / 255.0f * reliefAmount(el);
                                             }
-                                            mirrorLight(*around, rp.bump, eye, mask, s.mirrorScale, l, seen);
+                                            mirrorLight(*around, rp.bump, eye, std::max(mask, steel), s.mirrorScale, l, seen, s.steel > 0);
                                             for (int k = 0; k < 3; ++k) shine[k] += seen[k];
                                         }
                                         for (int k = 0; k < 3; ++k) c[k] = addShine(c[k] * l[k], shine[k]);

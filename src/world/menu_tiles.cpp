@@ -657,6 +657,12 @@ void StartMenuView::render(const State& s, std::vector<uint8_t>& out) {
     list("settings_container", settings ? s.categories : std::vector<std::string>{}, s.category, 0, int(s.categories.size()), s.page == Page::kSettings);
     options(s);
     doc_.draw(out);
+    // Lo que hace la opción elegida, debajo de su lista
+    if (float r[4]; open && s.selected >= 0 && s.selected < int(s.options.size()) && !s.options[size_t(s.selected)].about.empty() && doc_.where(doc_.find("options_container"), r)) {
+        const float row = doc_.lineHeight(7);
+        float y = r[1] + float(kRows) * doc_.number(doc_.find("StartMenu"), "_item_height") + 14;
+        for (const std::string& line : doc_.wrap(7, utf8ToGameText(s.options[size_t(s.selected)].about), r[2] - r[0] - 56)) doc_.drawText(out, 7, r[0] + 28, y, line), y += row;
+    }
     collect(s);
 }
 
@@ -705,6 +711,7 @@ void StartMenuView::collect(const State& s) {
                 if (k->name != item || !doc_.where(k.get(), r)) continue;
                 const int i = int(doc_.number(k.get(), "listindex"));
                 hits_.add(r[0] / w, r[1] / h, r[2] / w, r[3] / h, MenuHit::kRow, i);
+                if (i >= 0 && i < int(s.options.size()) && s.options[size_t(i)].info) continue;
                 // Las flechas del valor: de la mitad hacia cada lado
                 const float mid = r[0] + doc_.number(doc_.find("StartMenu"), "_center_x"), reach = doc_.number(k.get(), "user4") + 60 + (k->name[3] == 'm' ? 80 : 0);
                 if (doc_.number(k.get(), "user2") < 2) hits_.add((mid - reach) / w, r[1] / h, mid / w, r[3] / h, MenuHit::kLess, i);
@@ -833,7 +840,7 @@ void StartMenuView::options(const State& s) {
         if (MenuTile* b = doc_.find(n)) MenuDoc::set(b->find("xbox_button"), "_360controller", kTrue);
     if (!on) return;
     // Centro de los valores de cada apartado: user1 a user4 del propio menú
-    MenuDoc::set(menu, "_center_x", doc_.number(menu, "user" + std::to_string(std::clamp(s.category, 0, 3) + 1)));
+    MenuDoc::set(menu, "_center_x", doc_.number(menu, "user" + std::to_string(std::clamp(s.category, 0, 3) + 1)) - (s.selected < int(s.options.size()) && s.options.back().info ? 14.0f : 0.0f));  // los gestos son textos largos
     const float row = doc_.number(menu, "_item_height");
     MenuDoc::set(box, "height", float(kRows) * row);
     const int first = s.optionFirst >= 0 ? s.optionFirst : std::max(0, s.selected - kRows + 1);
@@ -850,7 +857,7 @@ void StartMenuView::options(const State& s) {
         MenuDoc::set(t, "_y", float(int(i) - first) * row);
         MenuDoc::set(t, "height", row);
         MenuDoc::set(t, "listindex", float(i));
-        MenuDoc::set(t, "mouseover", int(i) == s.selected ? kTrue : kFalse);  // las flechas, solo en la elegida
+        MenuDoc::set(t, "mouseover", int(i) == s.selected && !o.info ? kTrue : kFalse);  // las flechas, solo en la elegida
         MenuDoc::set(t, "user2", o.less && o.more ? 1.0f : o.less ? 0.0f : 2.0f);
         if (o.meter) MenuDoc::set(t, "user3", 20.0f), MenuDoc::set(t, "user0", std::round(o.amount * 20));
         else {

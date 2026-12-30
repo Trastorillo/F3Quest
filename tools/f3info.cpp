@@ -268,6 +268,10 @@ int main(int argc, char** argv) {
         for (int p = 0; p < int(OptionsPage::kCount); ++p)
             for (size_t r = 0; r < optionRows(o, OptionsPage(p)).size(); ++r, ++rows) {
                 const auto was = optionRows(o, OptionsPage(p))[r];
+                if (was.info) {  // la lista de gestos: ni se cambia ni se sale de su sitio
+                    check(!changeOption(o, OptionsPage(p), int(r), 1) && !was.about.empty() && was.about.size() <= 108 && was.value.size() <= 16, (std::string(optionsPageName(OptionsPage(p))) + ": " + was.label).c_str());
+                    continue;
+                }
                 // El modo, a Custom: es el que enseña los ajustes que siguen
                 const bool mode = OptionsPage(p) == display && was.value == "Performance";
                 const bool moved = changeOption(o, OptionsPage(p), int(r), was.more && !mode ? 1 : -1);
@@ -422,6 +426,8 @@ int main(int argc, char** argv) {
             s.category = p, s.selected = p == 1 ? 2 : 0;
             s.options = optionRows(GameOptions{}, OptionsPage(p));
             shot(("ajustes" + std::to_string(p + 1)).c_str(), s);
+            if (p == int(OptionsPage::kHands))
+                for (int i : {1, 6, 11, 12, 16}) s.selected = i, shot(("gestos" + std::to_string(i)).c_str(), s);
             if (p == int(OptionsPage::kDisplay)) {
                 GameOptions custom;
                 custom.renderMode = GameOptions::Custom;
@@ -1717,6 +1723,7 @@ int correrCommand(int argc, char** argv);  // tools/f3correr.cpp
 int pipboyCommand(int argc, char** argv);  // tools/f3pipboy.cpp
 int dedosCommand(int argc, char** argv);  // tools/f3dedos.cpp
 int libresCommand(int argc, char** argv);  // tools/f3libres.cpp
+int gestosCommand(int argc, char** argv);  // tools/f3gestos.cpp
 int punteroCommand(int argc, char** argv);  // tools/f3puntero.cpp
 int alturaCommand(int argc, char** argv);  // tools/f3altura.cpp
 int peloCommand(int argc, char** argv);  // tools/f3pelo.cpp
@@ -1830,6 +1837,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "ropa") { const int r = ropaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "calcas") { const int r = calcasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "casquillos") { const int r = casquillosCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "gestos") { const int r = gestosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "libres") { const int r = libresCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "puntero") { const int r = punteroCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "dedos") { const int r = dedosCommand(argc, argv); return r == 2 ? usage() : r; }

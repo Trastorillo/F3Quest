@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <functional>
 
+#include "world/hand_hints.h"
+
 namespace f3 {
 namespace {
 
@@ -18,6 +20,8 @@ struct Option {
     std::function<float*(GameOptions&)> bar;
     std::function<int*(GameOptions&)> list;
     std::vector<const char*> names;  // de la lista, o de no y sí
+    const char* about = "";          // qué hace, debajo de la lista
+    bool info = false;               // no se cambia: names[0] es su texto
 };
 
 Option flag(const char* l, bool GameOptions::* m, const char* off = "No", const char* on = "Yes") {
@@ -27,6 +31,18 @@ Option bar(const char* l, float GameOptions::* m) { return {l, {}, [m](GameOptio
 Option volume(const char* l, int i) { return {l, {}, [i](GameOptions& o) { return &o.volume[i]; }, {}, {}}; }
 Option list(const char* l, int GameOptions::* m, std::vector<const char*> names) {
     return {l, {}, {}, [m](GameOptions& o) { return &(o.*m); }, std::move(names)};
+}
+
+// Hands: el interruptor de las pistas y la lista de gestos
+std::vector<Option> handRows() {
+    Option hints = flag("Hand Hints", &GameOptions::handHints, "Off", "On");
+    hints.about = "Without controllers, shows the gestures you have not used yet next to your hands. Off and on: all again.";
+    std::vector<Option> out{hints};
+    for (int i = 0; i < int(HandHint::kCount); ++i) {
+        const HandHintInfo& h = handHint(HandHint(i));
+        out.push_back({h.name, {}, {}, {}, {h.brief}, h.about, true});
+    }
+    return out;
 }
 
 // Las del original que aquí hacen algo, en su orden. No están las de los gráficos del PC, el punto de mira, invertir el
@@ -57,6 +73,7 @@ const std::vector<Option>& options(OptionsPage p) {
          flag("Body Holsters", &G::holsters, "Off", "On"), flag("Chest Stimpak", &G::chestStimpak, "Off", "On"),
          flag("Two-Handed Aim", &G::twoHands, "Off", "On"),
          flag("Scopes", &G::scopes, "Off", "On")},
+        handRows(),
         // Todo este apartado es nuestro: en el original no hay nada que elegir
         {list("V.A.T.S. Mode", &G::vatsMode, {"Aim", "Classic"}), list("Target Size", &G::vatsSize, {"Small", "Medium", "Large"}),
          list("Target Distance", &G::vatsDistance, {"Near", "Medium", "Far"}),
@@ -86,7 +103,7 @@ const std::vector<Named>& saved() {
         s("fDefaultVoiceVolume", G::kVoice), s("fDefaultEffectsVolume", G::kEffects), s("fDefaultRadioVolume", G::kRadio),
         f("giro", &G::turnSpeed), n("vatsModo", &G::vatsMode, 1), n("vatsTamano", &G::vatsSize, 2),
         n("vatsDistancia", &G::vatsDistance, 2), b("puntoRojo", &G::laserDot), b("armasEnCuerpo", &G::holsters), b("estimulantePecho", &G::chestStimpak),
-        b("dosManos", &G::twoHands), b("miras", &G::scopes), b("spaceWarp", &G::spaceWarp),
+        b("dosManos", &G::twoHands), b("miras", &G::scopes), b("pistasManos", &G::handHints), n("gestosSabidos", &G::handsKnown, (1 << int(HandHint::kCount)) - 1), b("spaceWarp", &G::spaceWarp),
         n("texturas", &G::textures, 1), n("modoRender", &G::renderMode, G::Quality), n("pantallaHz", &G::refresh, 1), n("suavizado", &G::antialias, 2), b("resolucionVariable", &G::dynamicResolution),
         n("camaraBala", &G::bulletCamera, 2)};
     return kSaved;
@@ -142,7 +159,7 @@ bool GameOptions::save(const std::string& path) const {
 }
 
 const char* optionsPageName(OptionsPage p) {
-    static const char* const k[] = {"Gameplay", "Display", "Audio", "Controls", "V.A.T.S.", "Emergency Flight"};
+    static const char* const k[] = {"Gameplay", "Display", "Audio", "Controls", "Hands", "V.A.T.S.", "Emergency Flight"};
     return k[std::clamp(int(p), 0, int(OptionsPage::kCount) - 1)];
 }
 
@@ -151,8 +168,10 @@ std::vector<OptionRow> optionRows(const GameOptions& now, OptionsPage p) {
     std::vector<OptionRow> out;
     for (const Option& d : options(p)) {
         OptionRow r;
-        r.label = d.label;
-        if (d.bar) {
+        r.label = d.label, r.about = d.about;
+        if (d.info) {
+            r.info = true, r.value = d.names[0];
+        } else if (d.bar) {
             r.meter = true;
             r.amount = *d.bar(o);
             r.less = r.amount > 0.001f, r.more = r.amount < 0.999f;
@@ -172,8 +191,10 @@ bool changeOption(GameOptions& o, OptionsPage p, int row, int dir) {
     const auto& all = options(p);
     if (row < 0 || row >= int(all.size()) || !dir) return false;
     const Option& d = all[size_t(row)];
+    if (d.info) return false;
     if (d.flag) {
         *d.flag(o) = !*d.flag(o);
+        if (p == OptionsPage::kHands) o.handsKnown = 0;  // otra vez desde el principio
         return true;
     }
     if (d.list) {  // da la vuelta
@@ -192,10 +213,12 @@ bool changeOption(GameOptions& o, OptionsPage p, int row, int dir) {
 void resetOptions(GameOptions& o, OptionsPage p) {
     GameOptions factory;
     for (const Option& d : options(p)) {
+        if (d.info) continue;
         if (d.flag) *d.flag(o) = *d.flag(factory);
         else if (d.list) *d.list(o) = *d.list(factory);
         else *d.bar(o) = *d.bar(factory);
     }
+    if (p == OptionsPage::kHands) o.handsKnown = 0;
 }
 
 }  // namespace f3

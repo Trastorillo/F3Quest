@@ -24,6 +24,13 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 3.0.1
+
+- Las palancas de las puertas de los Refugios 92, 106 y 112, y la del 101 al volver, abren su puerta. Antes desaparecía la consola y la puerta no se movía. Las partidas en las que ya había desaparecido la recuperan al cargar.
+- Modo Quality: los robots, el portón de Megaton, las puertas y otras cosas de metal brillan como el acero de las armas, con el óxido mate.
+- Sin mandos, junto a cada mano salen pistas con el dibujo del gesto que hace falta, hasta que se aprende. En `Settings > Hands` está la lista entera de gestos y se quitan o se vuelven a ver las pistas (`Hand Hints`).
+- Sin mandos, los avisos del juego nombran el gesto en vez del botón (`Pinch: Talk to...`).
+
 ## Estado de la versión 3.0
 
 - Jugar sin mandos: al soltarlos, el juego sigue tus manos dedo a dedo y los botones pasan a ser gestos (ver [Sin mandos](#sin-mandos)). Al coger un mando todo vuelve a ser como antes.
@@ -208,6 +215,8 @@ derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño)
 sube la vista a la altura de pie (se mide al entrar y al recentrar la vista). Al moverse, las piernas andan y corren con las animaciones del juego (de pie o agachado, hacia donde se va).
 
 ### Sin mandos
+
+La misma lista, en el juego: `Settings > Hands`.
 
 | Acción | Gesto |
 |---|---|

@@ -86,6 +86,7 @@ struct NifShape {
     // Solo con nifRelief y si la forma lo pide (bit 0x80 de sus flags)
     std::string mirror, mirrorMask;
     float mirrorScale = 0;
+    float steel = 0;  // metal pelado: cuánto brilla y refleja aunque su mapa diga menos (steelBare en world/relief.h). 0: lo que diga
     bool alphaTest = false;
     bool alphaBlend = false;
     uint8_t alphaRef = 128;        // umbral del recorte por alfa (0-255)

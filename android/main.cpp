@@ -94,6 +94,7 @@
 #include "soft_gl.h"
 #include "combat_vr.h"
 #include "compass_vr.h"
+#include "hand_hints_vr.h"
 #include "pointer_vr.h"
 #include "game_vr.h"
 #include "hand_input.h"
@@ -329,6 +330,9 @@ void main() {
     vec3 emissive = uEmissive;
     if (uHasGlow == 1) emissive *= pow(texture(uGlow, vUv).rgb, vec3(1.0 / 2.2));  // las luces se suman en gamma
     vec3 lit = cellLight(emissive);
+#ifdef RELIEF
+    if (uHasRelief == 1) c.rgb = steelAt(c.rgb);
+#endif
     c.rgb *= lit;
 #ifdef RELIEF
     if (uHasRelief == 1) c.rgb = rDetail * c.rgb, c.rgb = addShine(c.rgb, min(shineSum() * uExposureG, vec3(1.0)) + mirrored(lit));
@@ -459,6 +463,7 @@ struct App {
     bool exposureOff = false;
     PointerVr menuRay;                               // láser de los menús, sin mandos
     bool menuRayOn = false;                          // hay un menú que señalar
+    HandHintsVr handHints;                           // pistas de los gestos, sin mandos
     CompassVr compass;                               // brújula del visor (world/compass.h: sitio y tamaño)
     int exposureFrame = 0;
     // Luz del Pip-Boy (Y mantenido): la LIGH del juego, en la muñeca. Encendida hasta que se apaga o se sale de la partida
@@ -2253,6 +2258,32 @@ void useExteriorDoor(App& app, f3x::ExteriorView::DoorRef ref) {
 bool menuInFront(App& app) {
     return app.title.active() || app.loading.active() || app.video.active() || app.raceMenu.isOpen() || pipboyCapturesInput(app.pip) ||
            app.game.menuOpen() || (app.systemsUp && app.combat.vatsActive());
+}
+
+// Las pistas de los gestos junto a cada mano, con el cuerpo ya colocado (elbow y wrist, en STAGE). Lo aprendido va con los ajustes
+void updateHandHints(App& app, const float elbow[2][3], const float wrist[2][3], const float eye[3]) {
+    const HandInput& hands = HandInput::get();
+    if (f3::GameWorld* w = app.game.world()) w->freeHands = hands.on();
+    f3::CombatWorld* c = app.systemsUp ? app.combat.combat() : nullptr;
+    f3::HandHintsInput in;
+    in.dt = app.frameDt;
+    in.on = hands.on() && app.options.handHints && c && !app.bodyPalette.empty() && !app.bulletOn && !app.cine.on && !app.loading.active() &&
+            !app.video.active() && !app.raceMenu.isOpen() && !app.combat.vatsActive() && app.state == XR_SESSION_STATE_FOCUSED;
+    if (in.on) {
+        in.menu = menuInFront(app), in.pip = pipboyCapturesInput(app.pip);
+        in.armed = app.weaponShown, in.crouched = app.clicks.crouched;
+        in.weapon = app.character && app.character->playerWeapon() != 0;
+        in.combat = c->isInCombat(f3::CharacterSystem::kPlayerRef) || c->isCombatTarget(f3::CharacterSystem::kPlayerRef);
+        in.dry = in.armed && c->clip() == 0 && c->reserve() > 0;
+        for (int h = 0; h < 2; ++h) in.valid[h] = hands.valid(h) && app.rawHand[h].valid;
+        in.out = hands.out();
+    }
+    if (!app.options.handsKnown && app.handHints.logic.known) app.handHints.logic = {};  // en los ajustes se han pedido otra vez
+    app.handHints.logic.known = app.options.handsKnown;
+    if (app.handHints.update(in, app.gameData.get(), elbow, wrist, eye, app.compass.color, app.options.hudOpacity)) {
+        app.options.handsKnown = app.handHints.logic.known;
+        if (!app.options.save(optionsPath(app))) LOGE("ajustes: no se pueden guardar en %s", optionsPath(app).c_str());
+    }
 }
 
 // Sin mandos, los menús se manejan con el láser que sale de la mano derecha: señalar elige, pellizcar acepta y arrastrar mueve
@@ -5768,9 +5799,10 @@ void renderFrame(App& app) {
         app.combat.setVatsDistance(app.textDepth.distance());
         const Mat4 toStage = worldToStage(app);
         const auto stage = [&](const float w[3], float o[3]) { for (int i = 0; i < 3; ++i) o[i] = toStage.m[i] * w[0] + toStage.m[4 + i] * w[1] + toStage.m[8 + i] * w[2] + toStage.m[12 + i]; };
-        float elbow[3], wrist[3];
-        stage(app.elbowAt[0], elbow), stage(app.wristAt[0], wrist);
-        app.compass.setHand(app.rawHand[0].valid && !app.bodyPalette.empty() && !app.bulletOn ? elbow : nullptr, wrist, at, app.frameDt);
+        float elbow[2][3], wrist[2][3];
+        for (int h = 0; h < 2; ++h) stage(app.elbowAt[h], elbow[h]), stage(app.wristAt[h], wrist[h]);
+        app.compass.setHand(app.rawHand[0].valid && !app.bodyPalette.empty() && !app.bulletOn ? elbow[0] : nullptr, wrist[0], at, app.frameDt);
+        updateHandHints(app, elbow, wrist, at);
     }
     updateMenuRay(app, headPos);
     parts.poseMs += msSince(poseStart);
@@ -5894,6 +5926,7 @@ void renderFrame(App& app) {
                     pipboyDraw(app.pip, eyeVp.m);
                     app.game.draw(eyeVp.m);
                 }
+                app.handHints.draw(eyeVp.m);
                 if (app.raceMenu.isOpen()) app.raceMenu.draw(eyeVp.m);
                 app.menuRay.draw(eyeVp.m);
                 if (app.coop.active()) {

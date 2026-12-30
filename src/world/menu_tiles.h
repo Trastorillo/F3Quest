@@ -60,6 +60,7 @@ public:
     MenuTile* instance(const std::string& templ, MenuTile* parent);
     void removeKids(MenuTile* parent, const std::string& name);
     // Renglones en que se parte un texto (con las letras del juego, utf8ToGameText) a ese ancho
+    std::vector<std::string> wrap(int font, const std::string& s, float width) { return lines(font, s, width); }
     int lineCount(int font, const std::string& s, float width) { return int(lines(font, s, width).size()); }
     static void set(MenuTile* t, const std::string& trait, float v);
     static void set(MenuTile* t, const std::string& trait, const std::string& v);

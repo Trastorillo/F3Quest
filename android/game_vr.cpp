@@ -715,7 +715,9 @@ bool GameVr::readNote(const std::string& figure, const std::string& title, const
 
 void GameVr::setAim(uint32_t ref, bool grab, const std::string& own) {
     Impl& s = *d;
-    std::string t = !own.empty() && s.world && !s.world->menuOpen() ? "A: " + own : ref && s.world && !s.world->menuOpen() ? grab ? "Right grip: " + s.world->grabText(ref) : "A: " + s.world->useText(ref) : std::string();
+    const bool hands = s.world && s.world->freeHands;
+    const std::string use = hands ? "Pinch: " : "A: ";
+    std::string t = !own.empty() && s.world && !s.world->menuOpen() ? use + own : ref && s.world && !s.world->menuOpen() ? grab ? (hands ? "Close hand: " : "Right grip: ") + s.world->grabText(ref) : use + s.world->useText(ref) : std::string();
     if (ref == s.aim && t == s.aimText) return;
     s.aim = ref;
     s.aimText = t;

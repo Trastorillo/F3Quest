@@ -867,6 +867,12 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
     auto blockReader = [&](int32_t b) { return Reader{data + blockStart[b], blockSize[b]}; };
 
     // Textura difusa y modo alfa a partir de la lista de propiedades
+    // Puertas, chapas, máquinas y muebles de metal que el juego dejó mates, por su mapa de relieve. Ni paredes ni suelos: son media pantalla
+    static constexpr const char* kSteel[] = {
+        "\\metalscrapdoor", "\\metalscrapshingle", "\\metalscrapbeams", "\\metalfuselag", "\\mainfuselag", "\\metalpiperusted", "\\metalscraplight",
+        "\\utilitydoor", "\\enclavedoor", "\\metalinddoor", "\\rcsmdoor", "\\vdoor", "\\vgeardoor", "\\vgeardrill", "\\citadelmaingate", "\\washmetalgate",
+        "\\rollupgates", "\\metalconsolebase", "\\controlpanelvault", "\\vcontrolpanels", "\\industrialmachine", "\\enclavepod", "\\metallamp",
+        "\\mailbox", "\\vertibird", "\\dlc03vertibird", "\\locker", "\\metalbox", "\\metaldesk", "\\filecabinet", "\\safe0", "\\bankvault"};
     auto shadeInfo = [&](const std::vector<int32_t>& props, NifShape& sh) {
         bool emits = false;  // tiene luz propia, o un controlador que se la puede dar
         bool changesColor = false;   // le cambia el color un controlador propio, no una animación que se pone aparte
@@ -986,17 +992,22 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             if (path->rfind("textures\\", 0) != 0) *path = "textures\\" + *path;
         }
         if (!isReliefPath(sh.relief)) sh.relief.clear();
-        // Los robots que el juego no hizo reflejar (centinelas, Mister Handy, torretas) se ven de plástico al lado de los que sí:
-        // el mismo cromado, donde su relieve dice que brillan. Y todos, el doble que un metal cualquiera, que van pulidos; el protectron
-        // y el robocerebro, el cuádruple: su máscara es la más floja (0,09 y 0,12 de media; las de los demás, de 0,14 a 0,34)
+        // El acero de la Magnum .44, que es el que mejor queda de todo el juego: el metal pelado es oscuro y refleja una franja de luz,
+        // con un brillo cerrado; cuánto y dónde, steelBare y steelSky (world/relief.h). El cubo de abajo solo enciende el reflejo. Los robots reflejaban uno claro, muy fuerte y solo a manchas, y las puertas y las chapas, nada
         auto has = [&](const char* part) { return sh.relief.find(part) != std::string::npos; };
         if (!sh.relief.empty() && !has("glass") && !has("brain_") && !has("decal"))
             for (const char* robot : {"\\sentrybot", "\\snowsentrybot", "\\mrhandy", "\\misterhandy", "\\mistergutsy", "\\robobrain", "\\eyebot", "turret", "libertyprime", "protectron"})
                 if (has(robot)) {
-                    if (sh.mirror.empty() && sh.shaderFlags >= 0 && (sh.shaderFlags & 1)) sh.mirror = "textures\\effects\\chrome_e.dds", sh.mirrorScale = 1;
-                    if (!sh.mirror.empty()) sh.mirrorScale *= has("\\protectron_n.") || has("\\protectron(bosoutcast)_n.") || has("\\constructionprotectron_n.") || has("\\robobrain_n.") ? 4.0f : 2.0f;
+                    sh.steel = 0.36f, sh.mirrorScale = 1.45f, gloss = 50;
                     break;
                 }
+        if (!sh.relief.empty() && sh.steel <= 0 && !sh.alphaBlend)  // también las que ya reflejaban algo: el motor y las aletas del portón de Megaton
+            for (const char* metal : kSteel)
+                if (has(metal)) {
+                    sh.steel = 0.27f, sh.mirrorScale = 1.0f, gloss = 40;
+                    break;
+                }
+        if (sh.steel > 0) sh.mirror = "textures\\effects\\shinybright_e.dds", sh.shaderFlags = sh.shaderFlags < 0 ? 1 : sh.shaderFlags | 1;
         // Los cristales apenas tienen más color que su reflejo: el doble también, que kMirrorSoft es para los metales pintados
         if (!sh.mirror.empty() && sh.alphaBlend && !sh.alphaTest) sh.mirrorScale *= 2;
         // Bit 0: brilla. Demasiado cerrado, en las gafas el brillo son puntos que chispean

@@ -319,7 +319,7 @@ void main() {
 #ifdef RELIEF
     if (uHasRelief == 1) {
         vec3 lit = reliefLit();
-        c.rgb *= rDetail;
+        c.rgb = steelAt(c.rgb) * rDetail;
         rgb = addShine(c.rgb * (lit + emissive), shineSum() + mirrored(lit));
     }
     else

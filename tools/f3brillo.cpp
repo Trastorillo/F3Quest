@@ -1,5 +1,5 @@
 // f3info brillo <Data> <trozo de la ruta>...: con qué brilla y qué refleja cada forma de los modelos que lo llevan en su nombre
-// f3info brillo <Data> <trozo> <salida.png> [viejo]: una foto del primero, bajo una lámpara. viejo: sin reflejos, y con los
+// f3info brillo <Data> <trozo> <salida.png> [viejo|grados]: una foto del primero, bajo una lámpara. grados: desde dónde. viejo: sin reflejos, y con los
 // relieves sin alfa brillando enteros
 // f3info halos <Data>: todos los modelos con resplandor, cuánto suman sus halos juntos (antes y después de repartir la luz) y en cuántas
 // celdas salen; y las celdas donde se amontonan los de cosas distintas
@@ -29,7 +29,7 @@
 using namespace f3;
 bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);
 
-static int photo(const GameData& gd, const std::string& part, const std::string& out, bool old) {
+static int photo(const GameData& gd, const std::string& part, const std::string& out, bool old, float turn) {
     std::vector<uint8_t> b;
     for (const std::string& path : gd.list("meshes\\", ".nif")) {
         NifModel m;
@@ -65,9 +65,9 @@ static int photo(const GameData& gd, const std::string& part, const std::string&
         mirrors.load(gd, sc.models);
         setPreviewMirrors(old ? nullptr : &mirrors);
         PreviewCamera cam{};
-        cam.heading = -0.5f, cam.pitch = -0.2f, cam.fovDeg = 60, cam.exposure = cam.emissiveMult = 1;
+        cam.heading = -0.5f + turn, cam.pitch = -0.2f, cam.fovDeg = 60, cam.exposure = cam.emissiveMult = 1;
         const float away = size * 1.25f;
-        cam.pos[0] = p.center[0] + std::sin(0.5f) * away, cam.pos[1] = p.center[1] - std::cos(0.5f) * away, cam.pos[2] = p.center[2] + away * 0.2f;
+        cam.pos[0] = p.center[0] + std::sin(0.5f - turn) * away, cam.pos[1] = p.center[1] - std::cos(0.5f - turn) * away, cam.pos[2] = p.center[2] + away * 0.2f;
         const bool ok = renderPreview(sc, images, cam, 900, 700, out);
         setPreviewMirrors(nullptr);
         std::printf("%s\n", path.c_str());
@@ -83,7 +83,7 @@ int brilloCommand(int argc, char** argv) {
     GameData gd;
     if (!loadGame(esm, argv[2], &err) || !openGameData(esm, argv[2], gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     nifRelief = true;
-    if (const std::string out = argc > 4 ? argv[4] : ""; out.size() > 4 && out.compare(out.size() - 4, 4, ".png") == 0) return photo(gd, argv[3], out, argc > 5);
+    if (const std::string out = argc > 4 ? argv[4] : ""; out.size() > 4 && out.compare(out.size() - 4, 4, ".png") == 0) return photo(gd, argv[3], out, argc > 5 && !std::atof(argv[5]), argc > 5 ? float(std::atof(argv[5])) / 57.2958f : 0);
     std::vector<uint8_t> b;
     std::map<std::string, std::string> alphas;
     auto alpha = [&](const std::string& path) -> const std::string& {

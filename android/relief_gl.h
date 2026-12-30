@@ -36,6 +36,7 @@ in highp vec3 vToEye;
 uniform mediump sampler2D uRelief;
 uniform int uHasRelief;
 uniform float uGloss;      // exponente del brillo; 0: no brilla
+uniform float uSteel;      // metal pelado: lo que brilla como poco (steelBare)
 uniform mediump samplerCube uMirror;     // el entorno que reflejan los metales y los cristales (mirror_gl.h)
 uniform mediump sampler2D uMirrorMask;
 uniform int uMirrorMasked;  // 0: refleja según el alfa del relieve
@@ -43,7 +44,7 @@ uniform float uMirrorScale; // 0: no refleja
 uniform mediump sampler2D uDetail;       // el grano de lo que se mira de cerca (detailImage)
 uniform int uHasDetail;
 vec3 rSmooth, rBump, rDir, rColor;
-float rShine, rWeight, rAmount, rDetail;
+float rShine, rWeight, rAmount, rDetail, rSteel;
 void reliefAt(vec3 n, highp float dist) {
     vec4 map = texture(uRelief, vUv);
     float amount = clamp(float((RELIEF_FAR - dist) / RELIEF_FADE), 0.0, 1.0);
@@ -63,7 +64,16 @@ void reliefAt(vec3 n, highp float dist) {
     rShine = map.a * amount;
     rAmount = amount;
     rDir = rColor = vec3(0.0);
-    rWeight = 0.0;
+    rWeight = rSteel = 0.0;
+}
+// c: el color de la superficie (lineal), sin luz; devuelve el que le queda. Antes de shineSum y mirrored
+vec3 steelAt(vec3 c) {
+    if (uSteel <= 0.0) return c;
+    vec3 g = sqrt(max(c, 0.0));
+    float hi = max(max(g.r, g.g), max(g.b, 0.02)), lo = min(min(g.r, g.g), g.b);
+    rSteel = uSteel * rAmount * clamp(1.3 - (hi - lo) / hi * STEEL_RUST, 0.1, 1.0) * min(hi * STEEL_LIGHT, 1.6);
+    rShine = max(rShine, rSteel);
+    return c * (1.0 - rSteel * STEEL_DIM);
 }
 void shineFrom(vec3 l, vec3 color, float att) {
     float facing = clamp(dot(rSmooth, l) * 4.0, 0.0, 1.0) * att;
@@ -83,7 +93,11 @@ vec3 shineSum() {
 vec3 mirrored(vec3 lit) {
     if (uMirrorScale <= 0.0) return vec3(0.0);
     float mask = uMirrorMasked == 1 ? texture(uMirrorMask, vUv).r * rAmount : rShine;
-    vec3 seen = texture(uMirror, reflect(-normalize(vToEye), rBump)).rgb;
+    mask = max(mask, rSteel);
+    vec3 to = reflect(-normalize(vToEye), rBump), seen;
+    if (uSteel > 0.0) seen = vec3(0.02 + 1.6 * smoothstep(0.2, 0.45, to.z) * (1.0 - 0.88 * smoothstep(0.48, 0.75, to.z)) +
+                                     0.18 * smoothstep(0.1, 0.4, -to.z) * (1.0 - 0.8 * smoothstep(0.4, 0.8, -to.z)));  // steelSky
+    else seen = texture(uMirror, to).rgb;
     seen *= (mask * RELIEF_MIRROR) * min(RELIEF_MIRROR_LIGHT * sqrt(max(lit, 0.0)), vec3(1.0));
     return min(seen * uMirrorScale / (1.0 + seen * RELIEF_MIRROR_SOFT), vec3(1.0));
 }
@@ -96,7 +110,8 @@ vec3 addShine(vec3 c, vec3 s) { return c + s * (s + 2.0 * sqrt(max(c, 0.0))); }
 inline std::string reliefDefines() {
     return "#define DETAIL_FAR " + std::to_string(f3::kDetailFar) + "\n#define DETAIL_TEXELS " + std::to_string(f3::kDetailTexels) + "\n#define DETAIL_COLOR " +
            std::to_string(f3::kDetailColor) + "\n#define DETAIL_SLOPE " + std::to_string(f3::kDetailSlope) + "\n#define RELIEF 1\n#define RELIEF_FAR " + std::to_string(f3::kReliefFar) + "\n#define RELIEF_FADE " + std::to_string(f3::kReliefFade) +
-           "\n#define RELIEF_SHINE " + std::to_string(f3::kShine) + "\n#define RELIEF_MIRROR " + std::to_string(f3::kMirror) + "\n#define RELIEF_MIRROR_LIGHT " + std::to_string(f3::kMirrorLight) + "\n#define RELIEF_MIRROR_SOFT " + std::to_string(f3::kMirrorSoft) + "\n";
+           "\n#define RELIEF_SHINE " + std::to_string(f3::kShine) + "\n#define RELIEF_MIRROR " + std::to_string(f3::kMirror) + "\n#define RELIEF_MIRROR_LIGHT " + std::to_string(f3::kMirrorLight) + "\n#define RELIEF_MIRROR_SOFT " + std::to_string(f3::kMirrorSoft) +
+           "\n#define STEEL_RUST " + std::to_string(f3::kSteelRust) + "\n#define STEEL_LIGHT " + std::to_string(f3::kSteelLight) + "\n#define STEEL_DIM " + std::to_string(f3::kSteelDim) + "\n";
 }
 
 // Las tangentes de una forma, a continuación de sus vértices en el mismo búfer (que ya está puesto, con su VAO). count: los

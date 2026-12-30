@@ -409,6 +409,7 @@ public:
     std::string useText(uint32_t ref);      // "Abrir: Taquilla", para enseñarlo al mirarlo de cerca
     bool sameSpaceAsPlayer(uint32_t ref);   // el mismo interior o el mismo mundo
     // Destinos de un objetivo (QSTA) que valen ahora: cumplen sus condiciones
+    bool freeHands = false;  // se juega sin mandos: los avisos nombran gestos, no botones
     std::vector<uint32_t> objectiveTargets(uint32_t quest, int index);
 
     // Objeto que se puede coger, contenedor o cadáver de la celda del jugador (src/world/world_sim.cpp)
