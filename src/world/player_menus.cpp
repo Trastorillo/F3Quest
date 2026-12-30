@@ -458,6 +458,18 @@ bool CharacterMenus::inputCursor(MenuInput in) {
 
 // El mapa bajo el centro del recuadro. Al pasar sobre un sitio conocido (o un amigo), queda elegido
 void CharacterMenus::pan(float x, float y, float dt) {
+    if (questsShown() && std::fabs(y) >= 0.3f && dt > 0) {
+        MenuScreen s;
+        std::vector<Row> rows;
+        build(s, &rows);
+        if (sel_ < 0 || size_t(sel_) >= rows.size() || rows[size_t(sel_)].kind != kRowQuest) return;
+        const uint32_t id = rows[size_t(sel_)].id;
+        if (goalsOf_ != id) goalsOf_ = id, goals_ = 0;
+        const int was = int(goals_);
+        goals_ = std::clamp(goals_ - y * 12 * dt, 0.0f, float(std::max(0, textEnd_)));  // renglones por segundo
+        if (int(goals_) != was) touch();
+        return;
+    }
     if (!mapShown() || reading_ || std::hypot(x, y) < 0.3f || dt <= 0) return;
     MenuScreen s;
     std::vector<Row> rows;

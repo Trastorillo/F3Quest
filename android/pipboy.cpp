@@ -581,7 +581,7 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
         xrGetActionStateVector2f(session, &gi, &v);
         if (v.isActive && !pb.grabbing) {  // agarrando el panel, el derecho cambia su tamaño
             const float px = v.currentState.x, py = v.currentState.y;
-            if (cs->menus().mapShown()) cs->menus().pan(px, py, step);
+            if (cs->menus().mapShown() || (cs->menus().questsShown() && std::fabs(py) >= std::fabs(px))) cs->menus().pan(px, py, step);
             else if (std::max(std::fabs(px), std::fabs(py)) > std::max(std::fabs(x), std::fabs(y))) x = px, y = py;
         }
         int dir = std::fabs(y) > 0.6f ? (y > 0 ? 1 : 2) : std::fabs(x) > 0.6f ? (x > 0 ? 3 : 4) : 0;

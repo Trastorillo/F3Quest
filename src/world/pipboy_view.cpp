@@ -64,7 +64,7 @@ bool PipboyView::load(std::string* error) {
 
 // Rellena una lista (list_box.xml) con copias de su plantilla, desplazada para que se vea la elegida
 void PipboyView::list(MenuDoc& d, MenuTile* box, const char* templ, const char* item, const Rows& rows, int selected, float width,
-                      const std::function<void(MenuTile*, const PipRow&)>& each) {
+                      const std::function<void(MenuTile*, const PipRow&)>& each, int steps) {
     if (!box) return;
     d.removeKids(box, item);
     const float height = d.number(box, "height"), line = d.lineHeight(2);
@@ -77,6 +77,7 @@ void PipboyView::list(MenuDoc& d, MenuTile* box, const char* templ, const char* 
     const float total = top.back(), room = std::max(0.0f, total - height);
     const bool any = selected >= 0 && size_t(selected) < rows.size();
     float scroll = any ? std::clamp((top[size_t(selected)] + top[size_t(selected) + 1] - height) / 2, 0.0f, room) : 0;
+    if (!any) textEnd_ = int(std::ceil(room / kStep)), scroll = float(std::clamp(steps, 0, textEnd_.load())) * kStep;
     scroll = std::ceil(scroll / kStep) * kStep;
     MenuTile* bar = box->find("lb_scrollbar");
     MenuDoc::set(bar, "_number_of_items", rows.empty() ? 0.0f : std::max(1.0f, std::ceil(total / kStep)));
@@ -380,7 +381,7 @@ void PipboyView::data(const PipState& s) {
             MenuDoc::set(t, "_selected", r.mark ? 1.0f : 0.0f);
             MenuDoc::set(t, "_showemptymarker", 1.0f);
             MenuDoc::set(t, "_textalpha", r.dim ? 110.0f : 255.0f);
-        });
+        }, s.scroll);
     } else if (type == 2) {
         put(d, "MM_DataImage", "filename", iconPath(d, s.image));
     } else if (type == 1) {

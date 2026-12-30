@@ -343,6 +343,7 @@ PipState CharacterMenus::pipState() const {
             r.dim = r.mark;
             o.objectives.push_back(std::move(r));
         }
+        if (goalsOf_ == row->id) o.scroll = int(goals_);
         if (!questFinished(row->id)) o.buttonA = row->id == activeQuest() ? "Active" : "Make Active Quest", o.buttonY = "Show Location";
     } else if (sub == kSubNotes && (!row || row->kind != kRowNote)) {
         if (notesActive_) o.buttonY = "Show All Notes", o.text = "None for the active quest.";

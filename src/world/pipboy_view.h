@@ -95,7 +95,7 @@ public:
 private:
     using Rows = std::vector<PipRow>;
     void list(MenuDoc& d, MenuTile* box, const char* templ, const char* item, const Rows& rows, int selected, float width,
-              const std::function<void(MenuTile*, const PipRow&)>& each);
+              const std::function<void(MenuTile*, const PipRow&)>& each, int steps = 0);  // steps: bajada, sin ninguna elegida
     void scrollText(MenuDoc& d, MenuTile* bar, MenuTile* text, float visible, int scroll);
     void stats(const PipState& s);
     void items(const PipState& s);

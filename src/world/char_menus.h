@@ -109,6 +109,8 @@ public:
     void input(MenuInput in);
     // Hay un mapa a la vista, y se arrastra con el stick (x, y de -1 a 1; dt en segundos)
     bool mapShown() const { return kind_ == kPipBoy && !item_ && tab_ == 2 && (subtab_[2] == kSubLocal || subtab_[2] == kSubMap); }
+    // En las misiones, ese stick baja y sube sus objetivos: con muchos, no caben a la derecha
+    bool questsShown() const { return kind_ == kPipBoy && !item_ && tab_ == 2 && subtab_[2] == kSubQuests; }
     void pan(float x, float y, float dt);
     void tick(float dt);  // lo que se mueve solo: la onda de la radio, y la holocinta que acaba
     MenuScreen screen() const;
@@ -232,6 +234,9 @@ private:
     // Leyendo un texto largo (arriba y abajo lo mueven), viaje por confirmar y ampliación de los mapas
     bool reading_ = false;
     int scroll_ = 0, textEnd_ = 1000;
+    // Objetivos bajados, y de qué misión: al elegir otra se empieza por arriba
+    float goals_ = 0;
+    uint32_t goalsOf_ = 0;
     uint32_t travel_ = 0;
     int zoom_ = 1;
     // Poniendo el marcador: el punto del mapa que está en el centro, y hasta dónde llega el mapa que se enseña

@@ -176,6 +176,8 @@ int pantallasCommand(int argc, char** argv) {
             if (i == 0 || quests == 4) done.insert({id, uint32_t(q.objectives[i].index)});
         }
     }
+    if (const Record* r = esm.byEditorId("MQ05"))  // una con muchos: no caben en la página
+        for (const QuestObjective& o : db.quests.at(r->formId).objectives) shown.insert({r->formId, uint32_t(o.index)});
     cs.attachQuests(&db, &shown, &done);
     run(1);
     load();
@@ -485,6 +487,33 @@ int pantallasCommand(int argc, char** argv) {
     go(I::Right);
     go(I::Down);
     shot("misiones");
+    {   // La misión con más objetivos: los de abajo se leen con el stick derecho
+        const int rows = int(m.pipState().rows.size());
+        size_t most = 0;
+        int which = 0;
+        const int first = m.pipState().selected;
+        go(I::Up, rows);
+        for (int i = 0; i < rows; ++i) {
+            const PipState s = m.pipState();
+            size_t letters = 0;
+            for (const PipRow& r : s.objectives) letters += r.text.size() + 20;
+            if (letters > most) most = letters, which = s.selected;
+            go(I::Down);
+        }
+        go(I::Up, rows);
+        for (int i = 0; i < rows && m.pipState().selected != which; ++i) go(I::Down);
+        shot("objetivos_arriba");
+        const int end = view.textEnd();
+        for (int i = 0; i < 100; ++i) m.pan(0, -1, 0.05f);
+        const PipState low = shot("objetivos_abajo");
+        check("los objetivos que no caben se bajan con el stick derecho", end > 0 && low.scroll == end);
+        for (int i = 0; i < 100; ++i) m.pan(0, 1, 0.05f);
+        check("y vuelven arriba", m.pipState().scroll == 0);
+        for (int i = 0; i < 100; ++i) m.pan(0, -1, 0.05f);
+        go(rows > 1 && which + 1 < rows ? I::Down : I::Up);
+        check("otra misión empieza por arriba", m.pipState().scroll == 0);
+        for (int i = 0; i < 2 * rows && m.pipState().selected != first; ++i) go(m.pipState().selected < first ? I::Down : I::Up);
+    }
     go(I::Accept);
     const uint32_t active = m.activeQuest();
     go(I::Alt);
