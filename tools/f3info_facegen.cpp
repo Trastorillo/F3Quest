@@ -15,6 +15,7 @@
 
 #include "data/bsa.h"
 #include "data/esm.h"
+#include "data/game_files.h"
 #include "world/actor.h"
 #include "world/cell.h"
 #include "world/face_editor.h"
@@ -23,6 +24,7 @@
 #include "world/face_anim.h"
 
 using namespace f3;
+bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);  // tools/f3info.cpp
 
 namespace {
 
@@ -361,6 +363,49 @@ int faceCommand(const std::string& cmd, int argc, char** argv) {
                             lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
             }
         }
+        return 0;
+    }
+    if (cmd == "caras") {
+        // caras <Data> <parte> <partes>: todos los NPC que pueden hablar, montados: ¿mueve la boca su cabeza, y parpadea? Y que la
+        // piel de esa forma quepa en la GPU, que es donde se mueve
+        if (argc < 5) return 2;
+        const size_t part = size_t(std::atoi(argv[3])), parts = size_t(std::max(1, std::atoi(argv[4])));
+        EsmFile esm;
+        GameData gd;
+        std::string err;
+        if (!loadGame(esm, argv[2], &err) || !openGameData(esm, argv[2], gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        ActorBuilder ab(esm, gd);
+        size_t i = 0, n = 0, mute = 0, still = 0, big = 0, none = 0;
+        std::map<std::string, int> why;
+        for (const Record& rec : esm.records()) {
+            const Record* r = &rec;
+            if (rec.type != fourcc("NPC_") || i++ % parts != part) continue;
+            NifModel m;
+            std::string key, w;
+            float scale = 1;
+            ActorRig rig;
+            if (!ab.build(*r, m, key, scale, rig, &w)) { ++none; continue; }
+            ++n;
+            const auto fr = FaceRigs::get().find(key);
+            bool mouth = false, blink = false, fits = true;
+            for (const FaceShapeRig& s : fr ? fr->shapes : std::vector<FaceShapeRig>()) {
+                const bool aah = !s.idx[kFmAah].empty();
+                mouth = mouth || aah, blink = blink || !s.idx[kFmBlinkLeft].empty();
+                if (aah && m.shapes[size_t(s.shape)].skin.bones.size() > 64) fits = false;
+            }
+            if (mouth && blink && fits) continue;
+            mute += !mouth, still += !blink, big += !fits;
+            std::string models;
+            for (size_t p = 0; (p = key.find('|', p)) != std::string::npos && models.size() < 160;) {
+                const size_t e = key.find_first_of("#|", ++p);
+                const std::string x = key.substr(p, e == std::string::npos ? std::string::npos : e - p);
+                if (x.find("head") != std::string::npos || x.find("mask") != std::string::npos || x.find("helmet") != std::string::npos) models += " " + x;
+            }
+            if (why[(mouth ? "" : "sin boca ") + std::string(blink ? "" : "sin parpadeo ") + (fits ? "" : "no cabe ") + models]++ == 0)
+                std::printf("  %08X %s%s%s%s:%s\n", r->formId, esm.editorId(*r).c_str(), mouth ? "" : ", sin boca", blink ? "" : ", sin parpadeo", fits ? "" : ", no cabe", models.c_str());
+        }
+        for (const auto& [k, c] : why) std::printf("total %d: %s\n", c, k.c_str());
+        std::printf("%zu montados (%zu no): %zu no mueven la boca, %zu no parpadean, %zu no caben\n", n, none, mute, still, big);
         return 0;
     }
     if (cmd != "facegen") return -1;

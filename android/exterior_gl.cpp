@@ -1,5 +1,7 @@
 #include "log.h"
 #include "exterior_gl.h"
+
+#include "face_anim_vr.h"
 #include "bones_gl.h"
 #include "burst_gl.h"
 #include "frustum.h"
@@ -2997,6 +2999,25 @@ bool ExteriorView::flashReaches(const float center[3], float reach) const {
 
 // Pose de los personajes de las celdas cercanas: su animación de reposo en bucle (como en los interiores). Los
 // cercanos, cada fotograma; los lejanos, y los que no se ven, de vez en cuando (no se nota y ahorra CPU).
+void ExteriorView::animateFaces(const float eye[3], float dt) {
+    std::vector<FaceNear> near;
+    for (auto& [k, c] : cells_) {
+        if (!c.uploaded || !c.data || c.data->kind != f3::ExteriorKind::Objects || c.data->scene.rigs.empty()) continue;
+        const f3::CellScene& sc = c.data->scene;
+        for (const f3::Placement& p : sc.placements) {
+            if (!p.actor || p.hidden || p.model < 0 || size_t(p.model) >= c.models.size() || size_t(p.model) >= sc.modelKeys.size()) continue;
+            const Model* m = c.models[size_t(p.model)];
+            FaceNear n;
+            if (!m || !faceIsNear(p.refId, &p.m[12], eye, n)) continue;
+            n.model = m, n.key = &sc.modelKeys[size_t(p.model)];
+            for (const Shape& g : m->shapes)
+                if (g.skinned && g.vbo) n.shapes.push_back({g.shape, g.vbo});
+            near.push_back(std::move(n));
+        }
+    }
+    faceAnimNear(near, dt);
+}
+
 void ExteriorView::poseActors(const EyesView& eyes, const std::function<bool(uint32_t)>& fighting) {
     ++animFrame_;
     float eye[3] = {0, 0, 0};

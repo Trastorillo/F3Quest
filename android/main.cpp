@@ -2787,7 +2787,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     app.frameDt = dt;
     if (dt > 0.1f) dt = 0.1f;
     app.animTime += app.systemsUp ? dt * app.combat.timeScale() : dt;  // V.A.T.S. para o frena el mundo
-    if (app.exterior.active()) app.exterior.animate(dt);
+    if (app.exterior.active()) app.exterior.animate(dt), app.exterior.animateFaces(app.player, dt);
     if (app.ready && app.loaded && !app.exterior.active()) {
         app.doorAnim.update(app.loaded->scene, dt, &app.loaded->collision);  // puertas que se mueven
         faceAnimFrame(app.loaded->scene, app.models, app.player, dt);  // parpadeo, mirada y labios

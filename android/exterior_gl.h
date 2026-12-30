@@ -171,6 +171,8 @@ public:
     void animate(float dt);
     // Pose de los personajes para este fotograma, con lo que ven los ojos. fighting: si está en combate
     void poseActors(const EyesView& eyes, const std::function<bool(uint32_t)>& fighting);
+    // Parpadeo, mirada y labios de los personajes cercanos. eye: donde está el jugador
+    void animateFaces(const float eye[3], float dt);
     // Partículas y demás efectos de las celdas cargadas, vistos desde view. Después de animate() y antes de draw()
     void updateFx(const f3::FxView& view, f3::FxFrame& frame, const f3::SceneFx::RegionColor& region);
 

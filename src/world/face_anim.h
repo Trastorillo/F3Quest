@@ -84,7 +84,9 @@ public:
 
 private:
     mutable std::mutex mu_;
-    std::map<std::string, std::shared_ptr<const FaceRig>> rigs_;
+    struct Entry { std::shared_ptr<const FaceRig> rig; uint64_t used = 0; };
+    mutable std::map<std::string, Entry> rigs_;
+    mutable uint64_t clock_ = 0;
 };
 
 // Pesos de los gestos de cada personaje a lo largo del tiempo

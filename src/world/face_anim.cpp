@@ -181,14 +181,23 @@ FaceRigs& FaceRigs::get() {
 
 void FaceRigs::put(const std::string& key, std::shared_ptr<const FaceRig> rig) {
     std::lock_guard<std::mutex> lk(mu_);
-    if (rigs_.size() > 512) rigs_.clear();  // no crece sin fin al cambiar de celda
-    rigs_[key] = std::move(rig);
+    rigs_[key] = {std::move(rig), ++clock_};
+    // No crece sin fin al cambiar de celda. Fuera los que hace más que no se usan: tirarlos todos dejaba con la cara quieta a
+    // los que seguían delante, que ya no se vuelven a montar
+    if (rigs_.size() <= 512) return;
+    std::vector<uint64_t> age;
+    for (const auto& [k, e] : rigs_) age.push_back(e.used);
+    std::nth_element(age.begin(), age.begin() + 128, age.end());
+    const uint64_t old = age[128];
+    for (auto it = rigs_.begin(); it != rigs_.end();) it = it->second.used < old ? rigs_.erase(it) : std::next(it);
 }
 
 std::shared_ptr<const FaceRig> FaceRigs::find(const std::string& key) const {
     std::lock_guard<std::mutex> lk(mu_);
     auto it = rigs_.find(key);
-    return it == rigs_.end() ? nullptr : it->second;
+    if (it == rigs_.end()) return nullptr;
+    it->second.used = ++clock_;
+    return it->second.rig;
 }
 
 void FaceRigs::clear() {
