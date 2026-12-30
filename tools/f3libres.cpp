@@ -161,6 +161,14 @@ int libresCommand(int, char**) {
     { Sim s; s.pose[0] = &open; s.roll[0] = -90; s.run(0.4f); s.slide(0, 0, -0.2f, 0, 0.35f); s.run(0.3f); check(s.quiet(), "ni de canto"); }
     { Sim s; s.pose[0] = &open; s.in.menu = true; s.run(0.4f); s.slide(0, 0, -0.2f, 0, 0.35f); s.in.menu = false; s.slide(0, 0, -0.2f, 0, 0.35f); s.run(0.3f); check(s.crouch == 0, "ni al bajar el brazo cerrando un menú"); }
 
+    { Sim s; s.pose[0] = &open; s.yaw[0] = -80; s.run(0.4f); s.slide(0, 0, -0.1f, 0, 0.5f); s.run(0.3f); check(s.crouch == 1, "con los dedos hacia un lado, delante del pecho, también");
+      s.in.crouched = true; s.roll[0] = 180; s.in.systemGesture[0] = true; s.run(0.5f); s.slide(0, 0, 0.1f, 0, 0.5f); s.run(0.3f); check(s.crouch == 2, "y se levanta aunque las gafas crean que se llama a su menú"); }
+    { Sim s; s.pose[0] = &open; s.roll[0] = 40; s.run(0.4f); s.slide(0, 0, -0.1f, 0, 0.6f); s.run(0.3f); check(s.crouch == 1, "torcida 40 grados y sin prisa, vale"); }
+    { static const FakePose half = {"medio", {12, 13, 14, 15}, 8}; Sim s; s.pose[0] = &half; s.run(0.4f); s.slide(0, 0, -0.05f, 0, 0.2f); s.roll[0] = 62; s.slide(0, 0, -0.06f, 0, 0.2f); s.run(0.3f); check(s.crouch == 1, "dedos algo doblados y torciéndose al bajar, también"); }
+    { Sim s; s.pose[0] = &open; s.run(0.3f); s.slide(0, 0, -0.03f, 0, 0.12f); s.seen[0] = false; s.run(0.1f); s.seen[0] = true; s.slide(0, 0, -0.06f, 0, 0.2f); s.run(0.3f); check(s.crouch == 1, "un parpadeo de las cámaras no lo corta"); }
+    { Sim s; s.fist(0); s.run(1); s.thumb[0] = -1; s.roll[0] = 0; s.pose[0] = &open; s.slide(0, 0, -0.25f, 0, 0.35f); s.run(0.5f); check(s.crouch == 0, "abrir el puño de andar y dejar caer el brazo no agacha"); }
+    { Sim s; s.pose[0] = &open; for (int i = 0; i < 12; ++i) s.slide(0, i & 1 ? 0.1f : -0.1f, i & 1 ? 0.03f : -0.03f, 0, 0.4f); check(s.quiet(), "gesticular con la mano abierta, tampoco"); }
+
     std::printf("pulgar, con el puño cerrado\n");
     { Sim s; s.fist(0); s.run(0.05f); s.lift(0); s.run(0.2f); check(s.reload == 1 && s.buttons() == 1 && s.moved == 0, "un toque con el izquierdo: recarga"); }
     { Sim s; s.fist(1); s.lift(1); s.rest(1); s.run(0.05f); s.lift(1); s.run(0.2f); check(s.use == 1 && s.buttons() == 1, "con el derecho: usa"); }

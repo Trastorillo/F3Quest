@@ -281,28 +281,38 @@ void HandGestures::roll(const HandGesturesInput& in, const HandShape& s, bool ha
 }
 
 // La izquierda abierta y plana, con los dedos hacia delante: bajarla agacha y subirla levanta
-void HandGestures::wave(const HandGesturesInput& in, const HandShape& s, bool have, const float ahead[3], float dt) {
+void HandGestures::wave(const HandGesturesInput& in, const HandShape& s, bool have, float dt) {
     Wave& W = wave_;
     W.wait -= dt;
+    const float open = (s.curl[0] + s.curl[1] + s.curl[2] + s.curl[3]) / 4;
+    if (in.menu) W.wait = 0.8f;                                   // al cerrar el Pip-Boy se baja el brazo
+    else if (have && open > 0.45f) W.wait = std::max(W.wait, 0.4f);  // y al abrir el puño de andar, a veces también
     int side = 0;
     float y = 0;
-    if (have && !in.menu && !in.still && !in.busy[0] && !in.systemGesture[0] && !pinch_[0].on && s.curl[0] < 0.22f && s.curl[1] < 0.22f && s.curl[2] < 0.25f && s.curl[3] < 0.3f) {
+    // El aviso del sistema (la palma hacia la cara) no lo impide: con la palma hacia arriba sale siempre
+    if (have && !in.menu && !in.still && !in.busy[0] && !pinch_[0].on) {
         float f[3], t[3], n[3];
         axes(in.hand[0], f, t, n);  // n sale por la palma
-        if (dot(f, ahead) > 0.45f) side = n[1] < -0.75f ? -1 : n[1] > 0.7f ? 1 : 0;
         y = in.hand[0].pos[kPalm][1];
+        // Los dedos, hacia donde caigan mientras no cuelguen: delante del pecho apuntan de lado. Ya empezado, se le perdona más
+        const bool on = W.side != 0 && W.time >= kWaveSeen;
+        if (open < (on ? 0.36f : 0.22f) && std::fabs(f[1]) < (on ? 0.85f : 0.65f) && std::fabs(n[1]) > (on ? 0.35f : 0.6f)) side = n[1] < 0 ? -1 : 1;
     }
-    if (in.menu) W.wait = 0.8f;  // al cerrar el Pip-Boy se baja el brazo
+    if (!side && W.side && !in.menu && !in.still && (W.lost += dt) < 0.15f) return;  // un parpadeo no lo corta
+    W.lost = 0;
     if (!side || side != W.side) {
-        W.side = side, W.time = 0, W.mean = y;
+        W.side = side, W.time = 0, W.from = y;
         return;
     }
     W.time += dt;
-    // Antes tiene que verse un momento así: bajar el brazo sin más no cuenta
-    const float off = (y - W.mean) * float(side);
-    W.mean += (y - W.mean) * (1 - std::exp(-dt / (W.time < 0.12f ? 0.05f : 0.45f)));
-    if (off < kWave || W.time < 0.12f || W.wait > 0) return;
-    W.wait = 0.7f, W.mean = y, ++stats.waves;
+    stats.flat[side > 0] += dt;
+    // Desde lo más lejos que ha estado. Ese sitio se va olvidando, y así no cuenta moverla despacio
+    if (W.wait > 0 || (y - W.from) * float(side) < 0) W.from = y;  // lo movido durante la espera no cuenta después
+    W.from += (y - W.from) * (1 - std::exp(-dt / 0.7f));
+    const float off = (y - W.from) * float(side);
+    stats.reach[side > 0] = std::max(stats.reach[side > 0], off);
+    if (off < kWave || W.time < kWaveSeen) return;
+    W.wait = 0.7f, W.from = y, ++stats.waves;
     if (side < 0) { if (!in.crouched) crouch_.hit(); }
     else in.crouched ? crouch_.hit() : jump_.hit();
 }
@@ -498,7 +508,7 @@ HandGesturesOutput HandGestures::update(const HandGesturesInput& in) {
     }
     lean(in, shape[0], closed[0], have[0] && !touching_, dt, o);
     roll(in, shape[1], have[1] && !touching_, dt, o);
-    wave(in, shape[0], have[0] && !touching_, ahead, dt);
+    wave(in, shape[0], have[0] && !touching_, dt);
     pistol(in, shape[1], closed[1], have[1] && !touching_, dt, o);
     wristLook(in, have[0], right, dt, o);
     if (in.menuPressed) pause();

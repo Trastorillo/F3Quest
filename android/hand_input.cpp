@@ -174,8 +174,8 @@ bool HandInput::update(XrSession session, const HandInputFrame& f) {
         logTime_ = 0;
         auto& s = gestures_.stats;
         const auto deg = [](float r) { return r * 57.29578f; };
-        LOGI("manos: puños %d y %d; izquierdo, grados: adelante %.0f, atrás %.0f, izquierda %.0f, derecha %.0f; derecha a los lados %.0f y %.0f; mano plana %d; toques %d y %d",
-             s.fists[0], s.fists[1], deg(s.tilt[0]), deg(s.tilt[1]), deg(s.tilt[2]), deg(s.tilt[3]), deg(s.roll[0]), deg(s.roll[1]), s.waves, s.taps[0], s.taps[1]);
+        LOGI("manos: puños %d y %d; izquierdo, grados: adelante %.0f, atrás %.0f, izquierda %.0f, derecha %.0f; derecha a los lados %.0f y %.0f; mano plana %d (palma abajo %.1f s y %.0f cm, arriba %.1f s y %.0f cm); toques %d y %d",
+             s.fists[0], s.fists[1], deg(s.tilt[0]), deg(s.tilt[1]), deg(s.tilt[2]), deg(s.tilt[3]), deg(s.roll[0]), deg(s.roll[1]), s.waves, s.flat[0], s.reach[0] * 100, s.flat[1], s.reach[1] * 100, s.taps[0], s.taps[1]);
         s = {};
     }
     return on_ != was;

@@ -90,7 +90,7 @@ public:
     static constexpr float kTiltDead = 0.105f, kTiltFull = 0.33f, kTiltBack = 0.26f, kTiltRun = 0.49f, kTiltWalk = 0.40f, kTiltFar = 0.80f;
     static constexpr float kRollDead = 0.14f, kRollFull = 0.52f, kGunDead = 0.26f, kGunFull = 0.70f;
     static constexpr float kFast = 1.1f;     // m/s: un golpe, no un giro
-    static constexpr float kWave = 0.065f;   // lo que la mano plana se adelanta a su media al bajarla o subirla
+    static constexpr float kWave = 0.05f, kWaveSeen = 0.12f;  // lo que baja o sube la mano plana, y cuánto tiene que verse antes así
     static constexpr float kThumbUp = 0.6f, kThumbDown = 0.4f;  // lo que apunta hacia arriba en la mano de pistola
     static constexpr float kReady = 0.12f, kPull = 0.62f, kRelease = 0.48f, kStraight = 0.42f;  // gatillo, según HandShape::curl
     static constexpr float kReadyLeft = 0.25f;  // el puño izquierdo se cierra a menudo, para andar
@@ -99,7 +99,7 @@ public:
     HandGesturesOutput update(const HandGesturesInput& in);
     void reset() { *this = HandGestures(); }
     // Para el registro: cuántas veces se ha cerrado cada puño y hasta dónde se ha inclinado
-    struct Stats { int fists[2] = {0, 0}, taps[2] = {0, 0}, waves = 0; float tilt[4] = {0, 0, 0, 0}, roll[2] = {0, 0}; } stats;  // tilt: adelante, atrás, izquierda y derecha; roll: a cada lado
+    struct Stats { int fists[2] = {0, 0}, taps[2] = {0, 0}, waves = 0; float tilt[4] = {0, 0, 0, 0}, roll[2] = {0, 0}, flat[2] = {0, 0}, reach[2] = {0, 0}; } stats;  // tilt: adelante, atrás, izquierda y derecha; roll: a cada lado; flat y reach: segundos plana y lo que ha recorrido, palma abajo y arriba
 
 private:
     struct Pinch {
@@ -123,7 +123,7 @@ private:
     void thumb(int h, const HandGesturesInput& in, const HandShape& s, float shut, float dt);
     void lean(const HandGesturesInput& in, const HandShape& s, float shut, bool have, float dt, HandGesturesOutput& o);
     void roll(const HandGesturesInput& in, const HandShape& s, bool have, float dt, HandGesturesOutput& o);
-    void wave(const HandGesturesInput& in, const HandShape& s, bool have, const float ahead[3], float dt);
+    void wave(const HandGesturesInput& in, const HandShape& s, bool have, float dt);
     void pistol(const HandGesturesInput& in, const HandShape& s, float shut, bool have, float dt, HandGesturesOutput& o);
     void wristLook(const HandGesturesInput& in, bool have, const float right[3], float dt, HandGesturesOutput& o);
     void step(int dx, int dy);
@@ -137,7 +137,7 @@ private:
         bool on = false, armed = false;
         float rest = 0, at = 0, time = 0, lost = 0, pos[3] = {0, 0, 0}, still = 0;
     } roll_;
-    struct Wave { int side = 0; float time = 0, mean = 0, wait = 0; } wave_;
+    struct Wave { int side = 0; float time = 0, from = 0, wait = 0, lost = 0; } wave_;
     float upTime_ = 0, downTime_ = 0;
     bool drawn_ = true, upSeen_ = false;  // drawn_: el gesto de sacarla ya ha contado, hasta deshacerlo
     float lookTime_ = 0, awayTime_ = 0, goneTime_ = 0;
