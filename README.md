@@ -24,6 +24,11 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 2.8.1
+
+- En las misiones del Pip-Boy, el stick derecho sube y baja los objetivos que no caben.
+- La misión activa se guarda con la partida: al cargar, la brújula sigue señalando la misma.
+
 ## Estado de la versión 2.8
 
 - Los cristales del centro de Proyecto Pureza son transparentes, sin el velo gris. Los tubos y frascos de cristal que van juntos se pintan en su orden, vistos desde cualquier lado.
